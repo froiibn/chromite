@@ -34,6 +34,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObjectLazy;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -43,6 +44,13 @@ import java.util.Map;
 
 /**
  * OracleTableIndex
+ *
+ * 설계(Chromite): DDL 글({@link #getObjectDefinitionText})은 서버에서 읽어 두고, DDL 생성기가 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})를
+ * 청하면 다시 읽는다(뷰와 같음). 글을 넣는 편집기가 없으므로 잃을 글이 없다.
+ *
+ * 변경 이력:
+ * - 2026-12-25 지워진 인덱스는 "권한이 없음" 대신 "… not found" 오류, 새로 읽기 옵션이면 다시 읽음. 한 번 읽은 인덱스는 다른 세션이 지운 뒤에도
+ *   DDL 탭이 옛 글이었다 (결함 708, docs/chromite/swing-routines.md "DDL 권한과 취소")
  */
 public class OracleTableIndex extends JDBCTableIndex<OracleSchema, OracleTableBase>
     implements DBSObjectLazy, DBPScriptObject, DBPNamedObject2 {
@@ -159,6 +167,9 @@ public class OracleTableIndex extends JDBCTableIndex<OracleSchema, OracleTableBa
     @Override
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        if (isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            indexDDL = null;
+        }
         if (indexDDL == null && isPersisted()) {
             // DBMS_METADATA was introduced in Oracle 9i. On Oracle 8.x the call fails with
             // ORA-00904], so we reconstruct a minimal CREATE INDEX statement from cached metadata instead.
@@ -169,6 +180,8 @@ public class OracleTableIndex extends JDBCTableIndex<OracleSchema, OracleTableBa
                         getTable().getSchema().getName()
                     );
                 } catch (SQLException e) {
+                    OracleUtils.checkObjectExists(monitor, this, getTable().getSchema().getName(), "INDEX",
+                        getFullyQualifiedName(DBPEvaluationContext.DDL), e);
                     throw new DBDatabaseException(e, getDataSource());
                 }
             } else {

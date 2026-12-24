@@ -71,7 +71,9 @@ import java.util.regex.Pattern;
  * 뒤에 다른 방법으로 DDL을 만들러 가서(빈 문자열을 받은 {@code DBStructUtils.getTableDDL}도 같음) 취소가 듣지 않고 빈 DDL이 나온다.
  * {@code ORA-01013}만으로는 사용자의 취소로 보지 않는다: 문장 시간 초과와 다른 세션의 {@code ALTER SYSTEM CANCEL SQL}도 같은 오류다.
  * 권한이 없어 DBMS_METADATA가 거절한 테이블(ORA-31603)은 업스트림처럼 사전 뷰로 만든 DDL로 대신하되, 서버의 거절과
- * 빠질 수 있다는 것을 머리 주석으로 밝힌다.
+ * 빠질 수 있다는 것을 머리 주석으로 밝힌다. 지워진 개체도 같은 ORA-31603이므로 먼저 카탈로그로 가른다({@link #checkObjectExists}): 없는 개체는
+ * "… not found" 오류이고, 서버 오류를 원인으로 두지 않는다(그 코드는 "권한 없음"으로 분류된다). 대신 만들 때 열이 하나도 없으면 서버의 오류를
+ * 올린다: 없던 표의 {@code CREATE TABLE … ( )}를 정의로 보이지 않게.
  *
  * 원본 글(ALL_SOURCE, CREATE 문)의 개체 이름은 {@link #SOURCE_IDENTIFIER}로 알아본다: Oracle이 쓰는 그대로(따옴표 이름은 {@code "}만 빼고
  * 아무 글자, 따옴표 없는 이름은 DB 문자 집합의 글자·숫자·{@code _ $ #}). Java의 {@code \w}는 ASCII만이라 한글 이름을 놓쳤다.
@@ -118,6 +120,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 {@link #getDDL}: {@link DBPScriptObject#OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS}가 없으면 외래 키를 따로 씀. 그 옵션을
  *   {@code REF_CONSTRAINTS}는 기본 true로, 따로 쓰는 곳은 기본 false로 읽어 옵션 없는 호출의 테이블 DDL에 외래 키가 없었다
  *   (결함 555, docs/chromite/model-fixes.md "Oracle 테이블 DDL의 외래 키 옵션 기본값")
+ * - 2026-12-25 {@link #getDDL}: 목록을 읽은 뒤 지워진 개체는 "… not found" 오류, 대신 만들 열이 없으면 서버의 오류. 지워진 테이블의 DDL이
+ *   앞서 읽은 열이나 빈 괄호로 만든 {@code CREATE TABLE}이었고, 지워진 뷰·구체화된 뷰·인덱스는 "권한이 없음"이라고 했다
+ *   (결함 708, docs/chromite/swing-routines.md "DDL 권한과 취소")
  */
 public class OracleUtils {
 
@@ -262,7 +267,8 @@ public class OracleUtils {
                 // the user's cancel: a statement timeout and another session's cancel raise it too
                 throw new DBInterruptedException("DDL reading canceled", e);
             }
-            if (object instanceof OracleTablePhysical) {
+            checkObjectExists(monitor, object, schema.getName(), objectType, objectFullName, e);
+            if (object instanceof OracleTablePhysical && !CommonUtils.isEmpty(object.getAttributes(monitor))) {
                 log.error("Error generating Oracle DDL. Generate default.", e);
                 // Marked with the server's refusal: the generated DDL has only what this account can read in the
                 // dictionary views (no storage, grants or trigger bodies of another schema's table)
@@ -271,6 +277,58 @@ public class OracleUtils {
                     DBStructUtils.generateTableDDL(monitor, object, options, true);
             } else {
                 throw new DBDatabaseException(e, dataSource);
+            }
+        }
+    }
+
+    /**
+     * Tells the two meanings of ORA-31603 apart after {@code DBMS_METADATA} refused a DDL: the object is gone since the
+     * object list was read, or this account may not read it.
+     *
+     * @param metadataType object type as {@code DBMS_METADATA} names it ({@code MATERIALIZED_VIEW})
+     * @throws DBException when the catalog has no such object; without the server's error as its cause, which stands for a
+     *     missing privilege ({@link OracleDataSource#discoverErrorType})
+     */
+    static void checkObjectExists(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObject object,
+        @NotNull String owner,
+        @NotNull String metadataType,
+        @NotNull String fullName,
+        @NotNull SQLException error
+    ) throws DBException {
+        if (error.getErrorCode() != OracleConstants.EC_METADATA_OBJECT_NOT_FOUND) {
+            return;
+        }
+        String objectType = metadataType.replace('_', ' ');
+        boolean exists;
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, object, "Check object in catalog")) {
+            exists = isObjectInCatalog(session, (OracleDataSource) object.getDataSource(), owner, object.getName(), objectType);
+        } catch (SQLException e) {
+            log.warn("Can't check " + fullName + " in the catalog", e);
+            return;
+        }
+        if (!exists) {
+            log.debug("Object not found", error);
+            throw new DBException(formatWord(objectType) + " " + fullName + " not found");
+        }
+    }
+
+    private static boolean isObjectInCatalog(
+        @NotNull JDBCSession session,
+        @NotNull OracleDataSource dataSource,
+        @NotNull String owner,
+        @NotNull String name,
+        @NotNull String objectType
+    ) throws SQLException {
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(
+            "SELECT COUNT(*) FROM " + getAdminAllViewPrefix(session.getProgressMonitor(), dataSource, "OBJECTS") +
+                " WHERE OWNER=? AND OBJECT_NAME=? AND OBJECT_TYPE=?")) {
+            dbStat.setString(1, owner);
+            dbStat.setString(2, name);
+            dbStat.setString(3, objectType);
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                return !dbResult.next() || dbResult.getInt(1) != 0;
             }
         }
     }
@@ -775,18 +833,9 @@ public class OracleUtils {
         @NotNull OracleSourceObject sourceObject,
         @NotNull String sourceType
     ) throws SQLException, DBCException {
-        try (JDBCPreparedStatement dbStat = session.prepareStatement(
-            "SELECT COUNT(*) FROM " + getAdminAllViewPrefix(session.getProgressMonitor(), sourceObject.getDataSource(), "OBJECTS") +
-                " WHERE OWNER=? AND OBJECT_NAME=? AND OBJECT_TYPE=?")) {
-            dbStat.setString(1, sourceObject.getSchema().getName());
-            dbStat.setString(2, sourceObject.getName());
-            dbStat.setString(3, sourceType);
-            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                if (dbResult.next() && dbResult.getInt(1) == 0) {
-                    throw new DBCException(formatWord(sourceType) + " " +
-                        DBUtils.getObjectFullName(sourceObject, DBPEvaluationContext.DDL) + " not found");
-                }
-            }
+        if (!isObjectInCatalog(session, sourceObject.getDataSource(), sourceObject.getSchema().getName(), sourceObject.getName(), sourceType)) {
+            throw new DBCException(formatWord(sourceType) + " " +
+                DBUtils.getObjectFullName(sourceObject, DBPEvaluationContext.DDL) + " not found");
         }
     }
 

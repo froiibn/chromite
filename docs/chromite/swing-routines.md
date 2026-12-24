@@ -186,6 +186,12 @@ SWT에 있었지만 Swing에 없던 것을 옮긴다.
   "이 계정이 읽을 수 있는 사전 뷰로 만들어 빠질 수 있음" 주석을 단다(저장소·권한 부여·트리거 본문이 빠짐). 대체 경로가 없는 인덱스 등은 기존 오류 창에
   첫 줄 "권한이 없어 개체 정의를 읽을 수 없습니다."와 서버 오류(코드, 글)를 보인다. `OracleDataSource.discoverErrorType`이 ORA-01031과 ORA-31603을
   권한 오류(`PERMISSION_DENIED`)로 알린다. 뷰는 전처럼 `ALL_VIEWS` 글로 대신한다(빠지는 것 없음).
+- **지워진 개체(2026-12-25, 결함 708).** 목록을 읽은 뒤 지워진 개체도 서버의 답은 같은 ORA-31603이다. 그래서 지운 테이블의 DDL은 앞서 읽은 열(읽은 적이
+  없으면 빈 괄호)로 만든 `CREATE TABLE`이었고, 지운 뷰·구체화된 뷰·인덱스의 오류는 첫 줄이 "권한이 없어 …"였다. 이제 ORA-31603이면 카탈로그
+  (`DBA_OBJECTS`, 볼 수 없으면 `ALL_OBJECTS`)에서 개체를 찾고(`OracleUtils.checkObjectExists`), 없으면 `Table <이름> not found` 오류다(루틴·패키지·형식·
+  트리거의 원본 읽기, 시퀀스와 같은 문구). 서버 오류를 원인으로 붙이지 않는다: 붙이면 그 코드가 다시 "권한 없음"으로 분류된다. 개체가 있으면 위의 대체
+  DDL 그대로이고, 대체 DDL에 쓸 열이 하나도 없으면 서버의 오류를 올린다. 인덱스는 새로 읽기 옵션(`OPTION_REFRESH`)이면 다시 읽어, 한 번 읽은 뒤 지워진
+  인덱스도 오류가 된다.
 - **메뉴를 흐리게 하지 않은 이유.** 계정이 DDL을 읽을 수 있는지는 소유자인지, SELECT_CATALOG_ROLE·역할 활성 상태, DBMS_METADATA 실행 권한이 함께
   정한다. 연결할 때 모델이 읽어 둔 것으로는 확실히 알 수 없고(역할은 세션마다 켜고 끌 수 있음), 메뉴를 열 때마다 서버에 묻는 것은 규칙에 어긋난다.
   잘못 꺼진 명령이 더 나쁘므로 메시지로 알린다([context-menus.md](context-menus.md)).
@@ -238,3 +244,8 @@ SWT에 있었지만 Swing에 없던 것을 옮긴다.
 - 2026-12-20 프로시저 실행: 일반 공급자의 SQL Server 연결도 SQL Server 스크립트로 부르고 OUTPUT 값을 보임(결함 566,
   `chromite/defect-566-generic-mssql-execute-procedure`, [model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 Execute Procedure").
   회귀 테스트는 실행하지 않았다.
+- 2026-12-25 Oracle: 지워진 테이블의 DDL이 없던 `CREATE TABLE`이고 지워진 뷰·구체화된 뷰·인덱스가 "권한이 없음"이던 것을 "… not found" 오류로
+  (결함 708, `chromite/defect-708-oracle-dropped-table-ddl`, 위 "DDL 권한과 취소"). Oracle 23ai에서 고치기 전과 고친 빌드로 확인했다: 지운 테이블·뷰·
+  구체화된 뷰·인덱스·시퀀스·패키지·프로시저·형식·트리거, 있는 테이블(글이 고치기 전과 같음), 역할을 끈 세션(`SET ROLE NONE`)에서 다른 스키마의
+  테이블(대체 DDL이 고치기 전과 같음). 열이 하나도 없는 대체 DDL은 만들어 보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle·
+  YashanDB 테이블·뷰·구체화된 뷰의 DDL 탭·DDL 보기·SQL 생성, Oracle 인덱스의 DDL

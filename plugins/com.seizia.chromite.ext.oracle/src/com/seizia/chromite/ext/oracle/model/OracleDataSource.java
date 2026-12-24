@@ -491,8 +491,8 @@ public class OracleDataSource extends JDBCDataSource implements DBPObjectStatist
         if (JDBCUtils.matchesSQLException(error, exception -> exception.getErrorCode() == OracleConstants.EC_FEATURE_NOT_SUPPORTED)) {
             return ErrorType.FEATURE_UNSUPPORTED;
         }
-        // ORA-31603 says "not found" for an object the account sees but may not read with DBMS_METADATA: the DDL
-        // commands only ask for objects the model listed, so for them it is the missing privilege
+        // ORA-31603 says "not found" for an object the account sees but may not read with DBMS_METADATA. The DDL readers
+        // raise their own error for an object that is gone (OracleUtils.checkObjectExists), so here it is the missing privilege
         if (JDBCUtils.matchesSQLException(error, exception -> exception.getErrorCode() == OracleConstants.EC_INSUFFICIENT_PRIVILEGES
             || exception.getErrorCode() == OracleConstants.EC_METADATA_OBJECT_NOT_FOUND)) {
             return ErrorType.PERMISSION_DENIED;
