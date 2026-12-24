@@ -19,6 +19,7 @@
 | `ext.postgresql` | `PostgreTableColumnManager` | 테이블 DDL과 ADD COLUMN의 열 형식: `getTypeNameInSQL` |
 | `ext.postgresql` | `PostgreDataType` (복합 형식 DDL) | 멤버 형식: 멤버의 형식 수식자로 `getTypeNameInSQL` (테이블 열과 같은 규칙) |
 | `ext.postgresql` | `PostgreDialect.generateStoredProcedureCall` | Generate SQL ▸ CALL의 `cast(:a as 형식)`: `getTypeNameInSQL(-1)` (인수에는 수식자가 없다) |
+| `ext.postgresql` | `PostgreDialect.mustBeQuoted` | 이름에 따옴표가 필요한지: 서버에서 읽은 형식 이름 때문에 달라지지 않음(아래 "이름의 따옴표") |
 | `ext.postgresql` | `PostgreUtils.resolveTypeFullName` | 글자에서 형식 찾기: 스키마 없이 따옴표로 싼 이름(`"char"`, `"bit"`)도 그 이름의 형식으로 찾음 |
 | `ext.kingbase` | `KingbaseProcedure` | 서버 정의가 없을 때 앱이 쓰는 머리글의 매개 변수 이름과 TABLE 열 이름에 따옴표(PostgreSQL 루틴과 같은 규칙) |
 
@@ -59,6 +60,19 @@ GaussDB, Greenplum 등 다른 PostgreSQL 계열 서버 형식은 같은 클래�
   화면에 보이는 `interval day to second(1)[]`을 다시 넣으면 형식을 찾지 못했다.
 - **일반 방언(`AbstractSQLDialect`)의 캐스트는 바꾸지 않았다.** 일반 DDL도 열 형식을 형식 이름 그대로 쓰므로(`SQLTableColumnManager`) 일반
   방언에는 따옴표·스키마를 붙일 형식 모델이 없다. 이 경로를 쓰는 Oracle의 인수는 형식 객체를 내주지 않는다(`OracleProcedureArgument`).
+
+## 이름의 따옴표 (2026-12-25, 결함 709)
+
+같은 테이블의 DDL이 한 세션에서 열 이름을 `name`으로 쓰다가 뒤에는 `"name"`으로 썼다.
+
+- 원인: 방언은 편집기나 SQL 미리 보기가 처음 열릴 때 서버의 형식 이름을 읽어(`JDBCSQLDialect.getDataTypes`) 형식 키워드로 더한다(색칠과 자동완성용).
+  공통 규칙(`AbstractSQLDialect.mustBeQuoted`)은 형식 키워드인 이름에 따옴표를 붙인다. 그래서 쿼리 창을 한 번 열면 `name`, `text`, `uuid`, `json`,
+  `money`, `oid`, `int4`와 사용자 형식 이름(도메인 `phone`)의 글이 바뀌었다. `pg_get_keywords`를 나중에 읽거나 방언을 두 번 초기화한 것이 아니다.
+- 고친 것: 연결할 때의 형식 키워드(`initialTypeWords`)에 없던 형식 이름은 보통 이름처럼 대소문자와 글자만 본다. PostgreSQL은 형식 이름을 예약하지
+  않으므로 따옴표가 필요 없다. 글은 연결 직후의 것 그대로이고, 연결할 때 이미 키워드인 이름(`date`, `timestamp`, `user`, `order`)은 전처럼 따옴표가 붙는다.
+- 함께 고친 것: 예약어(`pg_get_keywords`의 R)인 `current_date`, `current_role`, `current_time`, `current_timestamp`, `current_user`, `localtime`,
+  `localtimestamp`는 방언에 함수로 있거나 없어서 따옴표 없이 써졌고, 그 이름의 열이 있는 테이블 DDL은 문법 오류였다. 이제 따옴표를 붙인다.
+- 공통 방언은 바꾸지 않았다. 다른 JDBC 방언(일반 SQL Server 모델 등)에는 같은 일이 남아 있다.
 
 ## upstream 대비 변경점
 
@@ -114,3 +128,8 @@ PostgreSQL 17 시험용 데이터베이스에 `varchar(5)[]`, `bit(2)[]`, `numer
 - 2026-12-19 수식자가 있는 배열을 요소 형식과 수식자 뒤에 `[]`로 씀(테이블 DDL, 복합 형식 DDL, ALTER COLUMN … TYPE, Data type), 속성에서 고친
   배열 열 형식을 배열로 읽음. `_varchar`·`_bit`로 써서 길이를 잃고, 형식을 고치면 배열 열이 요소 형식 열이 되던 문제 (결함 475,
   `chromite/defect-475-pg-template-conflict`).
+- 2026-12-25 서버의 형식 이름을 읽은 뒤에도 이름의 따옴표가 그대로임, 함수로 등록된 예약어에 따옴표 (결함 709,
+  `chromite/defect-709-postgres-ddl-identifier-quoting`, 위 "이름의 따옴표"). PostgreSQL 17에서 고치기 전과 고친 빌드로 확인했다: 키워드 491개와 형식 이름을
+  더한 603개 이름의 따옴표가 쿼리 창을 연 뒤, 연결을 새로 고친 뒤, 다시 연결한 뒤에도 같고, 고치기 전의 연결 직후와는 위 예약어 일곱 개만 다르다. 예약어
+  (R, T)는 모두 따옴표가 붙는다. 그 603개를 열로 둔 테이블의 DDL을 실행하면 같은 열의 테이블이 된다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: PostgreSQL 계열(GaussDB, KingbaseES, Greenplum, Redshift 포함)의 DDL, SQL 생성, 자동완성, Schema Compare 스크립트의 이름

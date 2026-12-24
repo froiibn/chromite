@@ -98,6 +98,10 @@ import java.util.*;
  * - 2026-12-20 Chromite: {@link #isViewReplaceKeepingColumns}: {@code CREATE OR REPLACE VIEW} can't drop, rename or retype a
  *   column, so the schema compare script replaces a view in place only when its columns stay (defect 601,
  *   docs/chromite/schema-compare.md "뷰 바꾸기").
+ * - 2026-12-25 Chromite: {@link #mustBeQuoted}: reading the server's type names, at the first query window or SQL preview,
+ *   no longer changes which names are quoted (a column was name first and "name" later in the same session), and the
+ *   reserved words listed as functions (current_date, localtime, …) are quoted (defect 709,
+ *   docs/chromite/postgresql-type-names-in-sql.md "이름의 따옴표").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1067,7 +1071,18 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
 
     //endregion
 
+    /**
+     * Words PostgreSQL reserves that this dialect registers as functions, or not at all, for the SQL editor. The server
+     * reads them as a value where a name is expected.
+     */
+    private static final Set<String> RESERVED_VALUE_WORDS = Set.of(
+        "current_date", "current_role", "current_time", "current_timestamp", "current_user", "localtime", "localtimestamp"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+
     private PostgreServerExtension serverExtension;
+    /**
+     * The words (upper case) quoted as a type or another special word when the connection was opened; null before that.
+     */
+    private volatile Set<String> initialTypeWords;
 
     public PostgreDialect() {
         super("PostgreSQL", "postgresql");
@@ -1192,6 +1207,42 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
 
         // #12723 Redshift driver returns wrong infor about unquoted case
         setUnquotedIdentCase(DBPIdentifierCase.LOWER);
+
+        if (initialTypeWords == null) {
+            // Only once: a refresh of the connection comes here again, maybe with the server's type names registered
+            Set<String> words = new HashSet<>();
+            for (String word : getReservedWords()) {
+                if (isTypeWord(word)) {
+                    words.add(word.toUpperCase(Locale.ENGLISH));
+                }
+            }
+            initialTypeWords = words;
+        }
+    }
+
+    private boolean isTypeWord(@NotNull String word) {
+        DBPKeywordType type = getKeywordType(word);
+        return type == DBPKeywordType.TYPE || type == DBPKeywordType.OTHER;
+    }
+
+    /**
+     * The names of the server's types, user types included, become TYPE words when an editor first asks for them
+     * ({@link #loadDataTypesFromDatabase}). That is for coloring and completion: PostgreSQL has type names in a namespace
+     * of their own and reserves none of them, so such a word is quoted only for its case and characters, as before it was read.
+     */
+    @Override
+    public boolean mustBeQuoted(@NotNull String str, boolean forceCaseSensitive) {
+        if (RESERVED_VALUE_WORDS.contains(str.toLowerCase(Locale.ENGLISH))) {
+            return true;
+        }
+        Set<String> typeWords = initialTypeWords;
+        if (typeWords == null || !isTypeWord(str) || typeWords.contains(str.toUpperCase(Locale.ENGLISH))) {
+            return super.mustBeQuoted(str, forceCaseSensitive);
+        }
+        return isQuoteIdentifiersAlways()
+            || !validIdentifierStart(str.charAt(0))
+            || forceCaseSensitive && !str.equals(str.toLowerCase())
+            || !str.chars().allMatch(c -> validIdentifierPart((char) c, false));
     }
 
     @NotNull
