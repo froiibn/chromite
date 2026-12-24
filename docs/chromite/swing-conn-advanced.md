@@ -82,6 +82,30 @@ Connection Properties | SSH ✓ | SSL | Proxy | Driver Properties | Provider Pro
 - SWT와 다른 점(2026-11-08): Snowflake Authenticator 목록에 없는 저장값(예: `username_password_mfa`)을 SWT는 빈 칸으로 보였지만 여기서는 그 값을 그대로 보인다.
   Role을 비우면 SWT는 예전 값을 남겼지만 여기서는 지운다. Spanner 키 파일을 비우면 SWT는 빈 문자열을 남겨 공식 드라이버에 `credentials=""`가 넘어갔다(`SpannerDataSource`). 여기서는 속성을 지운다.
 
+### 운영체제에서 쓸 수 없는 인증 방식 (2026-12-25, 결함 698)
+
+SQL Server의 "Windows 인증"(`sqlserver_windows`)은 `integratedSecurity=true`만 넣는다. Microsoft 드라이버는 이때 Windows에만 있는
+`mssql-jdbc_auth` DLL을 찾으므로 macOS와 Linux에서는 연결되지 않는다.
+
+- **새로 고르는 목록에서만 뺀다.** 인증 모델이 `DBAAuthModel.isSupportedByLocalSystem(driver)`로 알리고 `ConnectionAuthModels.getChoices`가 거른다.
+  기본값은 true이고 `SQLServerAuthModelWindows`만 바꾼다.
+- **이미 쓰는 연결은 그대로 둔다.** 저장하거나 가져온 연결을 열면 "Windows 인증"이 목록에 있고 골라져 있으며, 저장해도 방식과 드라이버 속성이 바뀌지 않는다.
+- **`<enabledWhen>`(`dataSourceAuth` 확장 점)을 쓰지 않은 이유**: 그 조건은 연결할 때도 검사되어(`JDBCDataSource.openConnection`) 방식을 쓰는 연결을 모두 막는다.
+  드라이버 속성 `authenticationScheme=JavaKerberos`를 더한 연결은 DLL 없이 Kerberos로 가므로 다른 운영체제에서도 막으면 안 된다.
+- **jTDS는 빼지 않는다.** jTDS는 Windows가 아니면 사용자 이름이 없을 때 Java의 GSSAPI(Kerberos)를 쓴다(jTDS 소스 `TdsCore.sendMSLoginPkt`의 `createGssToken`).
+  기본 jTDS 드라이버는 `mssql` 제공자의 드라이버로 바뀌어 이 방식이 원래 없고, `sqlserver` 제공자에 직접 만든 jTDS 드라이버에만 해당한다.
+- **연결할 때의 오류**: `SQLServerDataSource.validateConnectionParameters`가 Windows가 아닌 곳에서 드라이버를 부르기 전에 멈추고, Windows에서만 쓸 수 있다는 것과
+  대신 쓸 방식을 알린다. 마지막 URL과 속성을 보므로 "사용자 지정"에 `integratedSecurity=true`를 적은 연결도 같다. `authenticationScheme`이 `JavaKerberos`나
+  `NTLM`이면 드라이버로 넘긴다. 드라이버의 오류("통합 인증에 대해 구성되어 있지 않습니다")만으로는 이유를 알 수 없다.
+- **다른 방식은 거르지 않는다.** NTLM, Active Directory 방식은 DLL이 없어도 Java로 처리한다(드라이버 13.4.0. Active Directory - 통합은 Windows에서 DLL이 있을 때만 DLL을 쓰고
+  아니면 MSAL을 쓴다). 새 연결에서 Kerberos를 쓰려면 "사용자 지정"을 고르고 드라이버 속성 `integratedSecurity=true`, `authenticationScheme=JavaKerberos`를 넣는다.
+
+확인(2026-12-25): Mac이 없어 Windows에서 앱의 운영체제 판단 값(`RuntimeUtils.isWindows()`)과 `os.name`을 바꿔 확인했다(`-os macosx`로는 앱이 AppKit 호출에서 끝난다).
+새 연결의 목록(SQL Server, Azure, Babelfish)에서 "Windows 인증"만 빠지고, PostgreSQL·Oracle·MySQL의 목록은 그대로였다. 저장한 연결과 `integratedSecurity=true`만 있는 옛 연결은
+"Windows 인증"이 골라진 채 열리고 저장 뒤에도 같은 방식과 속성이었으며, 연결하면 새 오류가 나왔다. `JavaKerberos`를 더한 연결은 드라이버의 Kerberos 단계까지, NTLM은 서버의
+로그인 거절까지 갔고, SQL Server 인증은 연결되었다. 값을 바꾸지 않은 Windows에서는 목록에 "Windows 인증"이 있고 드라이버까지 갔다. 실제 Mac, Kerberos 로그인 성공,
+Active Directory 방식의 로그인은 확인하지 못했다.
+
 ## 2. 네트워크 핸들러
 
 ### 탭 목록과 저장 (`ConnectionNetworkPage`)
@@ -1155,3 +1179,6 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 - 2026-12-19 "SSH 터널 비밀번호를 물을 때" 절: 다시 띄운 뒤 SSH 비밀번호 질문에 포트가 `22.0`처럼 보이고 다음 저장에서 설정 파일의 포트·수·시간이
   소수로 적히던 것을 고침. 핸들러 설정을 읽을 때 소수 없는 숫자를 정수로 읽음(`DataSourceParser`, 결함 456, `chromite/defect-456-ssh-port-decimal`).
   회귀 테스트는 실행하지 않았다.
+- 2026-12-25 macOS·Linux의 새 연결에서 SQL Server "Windows 인증"을 빼고, 이미 쓰는 연결은 이유를 알리는 오류로 멈춤(결함 698,
+  `chromite/defect-698-windows-auth-on-mac`). "운영체제에서 쓸 수 없는 인증 방식" 절. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Connect 대화상자의
+  Authentication 목록, Windows가 아닌 곳의 SQL Server 연결).

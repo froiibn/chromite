@@ -745,7 +745,8 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 - **근거**: Microsoft 제품에 관한 내용은 Microsoft 공식 페이지에서 확인한 것만 쓰고, 쪽 끝에 출처 링크와 확인 날짜를 적는다. 표에는 세 칸 모두 근거가 있는 행만 둔다.
   표의 첫 도구 열은 Chromite다: 375px에서 표를 옆으로 밀지 않아도 이 쪽이 소개하는 제품의 "일부"·"없음"까지 보이게 한다.
   Chromite에 관한 내용은 코드로 확인하고 확인한 버전을 적는다. 어느 쪽이든 내용을 고칠 때는 다시 확인하고 날짜와 버전을 함께 바꾼다.
-- **Mac 로그인**: Mac 사용자가 처음 막히는 곳이라 따로 절을 둔다. `ext.mssql`의 인증 방식은 운영체제로 거르지 않아 Mac에서도 모두 보인다.
+- **Mac 로그인**: Mac 사용자가 처음 막히는 곳이라 따로 절을 둔다. "Windows 인증"은 26.3.1까지 Mac의 목록에도 보이고, 그 뒤 버전은 새로 고르는 목록에서 뺀다
+  ([swing-conn-advanced.md](swing-conn-advanced.md) "운영체제에서 쓸 수 없는 인증 방식"). 쪽의 문장("목록에는 보이지만")은 그 버전을 낼 때 함께 고친다.
   "Windows 인증"(`SQLServerAuthModelWindows`)은 `integratedSecurity=true`만 넣어 드라이버가 Windows 전용 `mssql-jdbc_auth` DLL을 찾으므로 Mac에서 연결되지 않는다.
   SQL Server 인증, NTLM, Entra ID MFA는 Windows 전용 파일을 쓰지 않는다. Mac에서 방식마다 연결해 보지는 않았고, 쪽에도 그렇게 적었다. Kerberos는 확인하지 못했다고 적었다.
 - **다른 도구가 나은 경우와 한계**를 Chromite의 장점과 같은 크기로 적는다.

@@ -53,6 +53,7 @@ import java.util.Set;
  *     <li>보일 칸이 하나 이상이거나, 자격 증명이 필요 없는 방식이다({@code isCredentialsPromptRequired() == false}, 예: Windows 인증, OS 인증).
  *     자격 증명이 필요한데 두 속성을 모두 숨긴 방식(예: ClickHouse SSO·OIDC)은 브라우저 로그인이나 별도 설정이 필요하므로 뺀다.</li>
  *     <li>외부 인증 공급자가 필요 없다({@code getRequiredAuthProviderId}).</li>
+ *     <li>이 운영체제에서 쓸 수 있다({@link DBAAuthModel#isSupportedByLocalSystem}).</li>
  * </ul>
  * 연결이 이미 쓰는 방식은 위 조건과 관계없이 목록에 넣는다(편집할 때 다른 화면에서 고른 방식을 지우지 않기 위해서다).
  * 순서는 SWT {@code AuthModelSelector}와 같다(기본 방식 먼저, 그다음 이름순).
@@ -60,6 +61,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-06 최초 작성: SSMS식 Connect 대화상자 (docs/chromite/swing-frontend.md "Connect 대화상자 (SSMS식)")
  * - 2026-11-06 화면 문구를 ConnectionMessages로 옮김(OS 언어를 따름)
+ * - 2026-12-25 이 운영체제에서 쓸 수 없는 방식을 뺌(결함 698, docs/chromite/swing-conn-advanced.md "운영체제에서 쓸 수 없는 인증 방식")
  */
 final class ConnectionAuthModels {
 
@@ -105,7 +107,7 @@ final class ConnectionAuthModels {
     static List<DBPAuthModelDescriptor> getChoices(@NotNull DBPDriver driver, @NotNull DBPAuthModelDescriptor current) {
         List<DBPAuthModelDescriptor> models = new ArrayList<>();
         for (DBPAuthModelDescriptor model : DBWorkbench.getPlatform().getDataSourceProviderRegistry().getApplicableAuthModels(driver)) {
-            if (model == current || isGeneric(model)) {
+            if (model == current || isGeneric(model) && model.getInstance().isSupportedByLocalSystem(driver)) {
                 models.add(model);
             }
         }

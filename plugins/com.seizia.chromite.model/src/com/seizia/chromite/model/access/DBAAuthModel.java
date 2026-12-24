@@ -24,16 +24,28 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.util.Properties;
 
 /**
  * Auth model.
+ *
+ * 변경 이력:
+ * - 2026-12-25 Chromite: {@link #isSupportedByLocalSystem} (결함 698, docs/chromite/swing-conn-advanced.md "운영체제에서 쓸 수 없는 인증 방식")
  */
 public interface DBAAuthModel<CREDENTIALS extends DBAAuthCredentials> {
 
     default boolean isCredentialsPromptRequired() {
+        return true;
+    }
+
+    /**
+     * Whether the model can work with the driver on this operating system. Only the choice for a connection depends on it: a connection
+     * that already uses the model keeps it, because driver properties may make it work there (e.g. Kerberos).
+     */
+    default boolean isSupportedByLocalSystem(@NotNull DBPDriver driver) {
         return true;
     }
 
