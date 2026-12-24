@@ -52,12 +52,17 @@ import java.util.Map;
  * - 2026-12-20 Chromite: DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 루틴의 설명(MS_Description)을 정의 뒤의 배치에 씀.
  *   전에는 쓰지 않았다. 수정이 고치는 글({@link #getBody})에는 넣지 않는다 (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-20 Chromite: 그 배치에 매개변수의 설명도 씀 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-25 Chromite: 새로 읽기 옵션({@code OPTION_REFRESH}, DDL 생성기와 수정이 줌)이면 서버에서 읽은 정의를 다시 읽음(뷰와 같음, 편집기가 넣은
+ *   글은 그대로). 한 번 읽은 루틴은 다른 세션이 지우거나 바꾼 뒤에도 옛 글이 DDL로 보였다 (결함 707, docs/chromite/schema-compare.md
+ *   "읽을 수 없는 정의")
  */
 public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, SQLServerSchema> implements DBPRefreshableObject, DBSObjectWithScript, SQLServerObject {
     private static final Log log = Log.getLog(SQLServerProcedure.class);
 
     private DBSProcedureType procedureType;
     private String body;
+    // The body is the server's text, not one the editor put
+    private boolean bodyRead;
     private long objectId;
     private SQLServerObjectType objectType;
 
@@ -153,6 +158,10 @@ public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, S
     @NotNull
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        if (bodyRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            this.body = null;
+            this.bodyRead = false;
+        }
         if (body == null) {
             if (!persisted) {
                 this.body =
@@ -162,6 +171,7 @@ public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, S
                         "SELECT 1";
             } else {
                 this.body = SQLServerUtils.extractSource(monitor, this);
+                this.bodyRead = true;
             }
         }
         if (persisted && getDatabase() != null && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
@@ -187,6 +197,7 @@ public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, S
     @Override
     public void setObjectDefinitionText(String sourceText) {
         this.body = sourceText;
+        this.bodyRead = false;
     }
 
     @Override

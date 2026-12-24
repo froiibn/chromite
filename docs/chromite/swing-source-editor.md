@@ -222,7 +222,7 @@ MariaDB의 패키지(`CREATE PACKAGE` / `CREATE PACKAGE BODY`)는 Oracle 모드(
 - **취소와 권한 오류(2026-11-22, 앱 변경 #159):** 정의 읽기를 취소하면 모델은 읽은 데까지 돌려주므로 `SourceScripts.generateAlter`는 취소된 모니터면
   스크립트를 만들지 않는다. 권한 오류면 오류 창 첫 줄이 "권한이 없어 개체 정의를 읽을 수 없습니다."다([swing-routines.md](swing-routines.md) "DDL 권한과 취소").
 - **읽을 수 없는 정의(2026-12-11, 앱 변경 322):** 서버가 정의를 주지 않으면(SQL Server `WITH ENCRYPTION` 모듈, VIEW DEFINITION 권한 없음) 드라이버는 정의 자리에
-  주석 한 줄을 둔다(`-- <개체>의 원본을 읽을 수 없습니다(암호화되었거나 VIEW DEFINITION 권한이 없습니다).`, [schema-compare.md](schema-compare.md) "읽을 수 없는 정의").
+  까닭을 적은 주석 한 줄을 둔다(`-- <개체>의 원본을 읽을 수 없습니다(암호화되었습니다).`, 지운 개체는 오류, [schema-compare.md](schema-compare.md) "읽을 수 없는 정의").
   DDL 보기와 SQL 생성 ▸ DDL은 이 주석을 보여 준다. 수정·ALTER 대상은 읽은 정의가 비었거나 주석뿐이면 스크립트를 만들지 않고 오류 창
   "스크립트를 생성할 수 없습니다. / <개체>의 정의를 읽을 수 없습니다."를 띄운다. 그 정의로 만든 글은 개체를 아무것도 아닌 것으로 바꾸려 하기 때문이다
   (SQL Server는 `ALTER` 자리에 주석, 먼저 지우는 관리자는 지우기만). 전에는 JDBC의 NULL이 글 `null`로 이어져 수정 창에 `null` 문장이 열렸다.

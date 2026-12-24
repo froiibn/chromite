@@ -90,6 +90,9 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Chromite: Sybase 테이블 통계 문장이 테이블을 {@code o.name}으로 찾고 그것으로 정렬함. 작은따옴표의 {@code 'name'}은 ASE에서 글자라
  *   한 테이블을 읽으면 행이 없었다. SQL Server 문장이 모든 페이지 수를 {@code pages}로 돌려줌 (결함 623, docs/chromite/model-fixes.md
  *   "일반 SQL Server 모델의 테이블 통계")
+ * - 2026-12-25 Chromite: 정의가 없으면 카탈로그로 까닭을 가림({@link #explainMissingDefinition}): 없는 개체는 오류, 암호화·권한 없음·T-SQL 원본이
+ *   없는 개체(CLR, 확장 프로시저)는 저마다의 주석, 시스템 모듈은 그 정의. 전에는 지운 개체도 "암호화되었거나 권한이 없음" 주석이 DDL로
+ *   보였다 (결함 707, docs/chromite/schema-compare.md "읽을 수 없는 정의")
  */
 public class SQLServerUtils {
 
@@ -859,25 +862,80 @@ public class SQLServerUtils {
     }
 
     /**
-     * The definition of the object, or a comment saying it can't be read when the server gives none (a module created
-     * {@code WITH ENCRYPTION}, or no VIEW DEFINITION permission), as other drivers put a "-- … not available" comment in its
-     * place: the DDL view shows why, and readers that need a statement (Schema Compare, Modify) see only a comment.
+     * The definition of the object, or a comment saying why it can't be read when the server gives none
+     * ({@link #explainMissingDefinition}), as other drivers put a "-- … not available" comment in its place: the DDL view
+     * shows why, and readers that need a statement (Schema Compare, Modify) see only a comment.
      */
     @NotNull
     private static String doRequestObjectDefinition(
         @NotNull JDBCSession session,
         @NotNull SQLServerObject object,
         @NotNull String sqlQuery
-    ) throws DBCException, SQLException {
+    ) throws DBException, SQLException {
         try (JDBCPreparedStatement dbStat = session.prepareStatement(sqlQuery)) {
             try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                 String definition = readDefinitionRows(dbResult);
                 if (!CommonUtils.isEmptyTrimmed(definition)) {
                     return definition;
                 }
-                return NLS.bind(SQLServerMessages.source_unavailable, DBUtils.getObjectFullName(object, DBPEvaluationContext.UI));
             }
         }
+        return explainMissingDefinition(session, object);
+    }
+
+    /**
+     * Asks the catalog why the server gave no definition: {@code sys.sql_modules} answers alike (no row or NULL) for a
+     * dropped object, an encrypted module, a missing permission and an object without a Transact-SQL source.
+     * <p>
+     * The catalog hides an object from a login without any permission on it, so a missing row is not proof of a drop and
+     * the error doesn't claim one. An object dropped and created again has a new id, which this model doesn't know until the
+     * list is refreshed. A NULL definition of a visible module means encryption only when the login has VIEW DEFINITION. A
+     * system module has its definition in {@code sys.all_sql_modules} only.
+     *
+     * @return the definition of a system module, otherwise a comment
+     * @throws DBException when the catalog shows no object with the id
+     */
+    @NotNull
+    private static String explainMissingDefinition(@NotNull JDBCSession session, @NotNull SQLServerObject object) throws DBException {
+        String objectName = DBUtils.getObjectFullName(object, DBPEvaluationContext.UI);
+        String databaseName = object.getDatabase() == null ? null : object.getDatabase().getName();
+        String systemSchema = getSystemSchemaFQN(object.getDataSource(), databaseName, SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA);
+        // A database trigger is in sys.triggers only, and its permission is the database's
+        String query =
+            "SELECT m.definition, o.type_desc," +
+            " CASE WHEN o.type IN ('PC','FS','FT','AF','TA','X') THEN 1 ELSE 0 END," +
+            " CASE WHEN o.schema_id IS NULL THEN HAS_PERMS_BY_NAME(QUOTENAME(d.name), 'DATABASE', 'VIEW DEFINITION')" +
+            " ELSE HAS_PERMS_BY_NAME(QUOTENAME(d.name) + '.' + QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'VIEW DEFINITION') END\n" +
+            "FROM (SELECT object_id, schema_id, name, type, type_desc FROM " + systemSchema + ".all_objects" +
+            " UNION ALL SELECT object_id, NULL, name, type, type_desc FROM " + systemSchema + ".triggers WHERE parent_class = 0) o\n" +
+            "CROSS JOIN (SELECT COALESCE(?, DB_NAME()) AS name) d\n" +
+            "LEFT JOIN " + systemSchema + ".schemas s ON s.schema_id = o.schema_id\n" +
+            "LEFT JOIN " + systemSchema + ".all_sql_modules m ON m.object_id = o.object_id\n" +
+            "WHERE o.object_id = ?";
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(query)) {
+            dbStat.setString(1, databaseName);
+            dbStat.setLong(2, object.getObjectId());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                if (!dbResult.next()) {
+                    throw new DBException(objectName + " not found: it was dropped or created again, or this login has no permission to see it." +
+                        " Refresh the object list.");
+                }
+                String definition = dbResult.getString(1);
+                if (!CommonUtils.isEmptyTrimmed(definition)) {
+                    return definition;
+                }
+                if (dbResult.getInt(3) != 0) {
+                    return NLS.bind(SQLServerMessages.source_not_sql, objectName, dbResult.getString(2));
+                }
+                int viewDefinition = dbResult.getInt(4);
+                if (!dbResult.wasNull()) {
+                    return NLS.bind(viewDefinition == 0 ? SQLServerMessages.source_no_permission : SQLServerMessages.source_encrypted, objectName);
+                }
+            }
+        } catch (SQLException e) {
+            log.warn("Can't find out why " + objectName + " has no definition", e);
+        }
+        return NLS.bind(SQLServerMessages.source_unavailable, objectName);
     }
 
     /**
