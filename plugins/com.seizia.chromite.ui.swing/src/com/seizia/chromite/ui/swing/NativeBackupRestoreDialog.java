@@ -86,9 +86,8 @@ import java.util.function.Predicate;
  *     목록으로 주고, 찾아보기로 폴더를 더하면 드라이버의 사용자 위치로 저장한다({@code ClientHomesPanel}과 같음). 고른 위치는
  *     연결 설정의 클라이언트 홈({@code clientHomeId})으로 저장한다(SWT {@code NativeClientConfigDialog}와 같음).
  *     처리기는 연결의 클라이언트 홈을 읽는다.</li>
- *     <li>내려받는 클라이언트({@code RemoteNativeClientLocation}, 처음 쓸 때 원격 저장소에서 받음)는 목록에 넣지 않는다.
- *     연결에 홈이 없으면 처리기가 목록 첫 항목(내려받는 클라이언트일 수 있음)을 고르므로, 실행 전에 늘 로컬 위치를 정해 둔다.
- *     로컬 클라이언트가 없으면 안내만 하고 실행하지 않는다.</li>
+ *     <li>연결에 홈이 없으면 처리기가 찾은 첫 클라이언트를 고르므로, 실행 전에 늘 이 대화상자에서 고른 위치를 연결에 저장한다.
+ *     로컬 클라이언트가 없으면 안내만 하고 실행하지 않는다. Chromite는 클라이언트를 내려받지 않는다.</li>
  *     <li>명령줄 미리 보기: 처리기의 {@code getCommandLine}(보호 메서드)을 미리 보기용 하위 클래스로 불러 실제로 실행할 명령을
  *     보여 준다. 암호는 명령줄에 없다(PGPASSWORD·MYSQL_PWD 환경 변수로 넘김).</li>
  *     <li>도구 출력(명령줄, 진행 로그, 오류)은 처리기의 로그 스트림으로 받아 메시지 페이지에 줄 단위로 보인다.</li>
@@ -128,6 +127,7 @@ import java.util.function.Predicate;
  *   거절을 메시지 페이지에 보임(복원과 같음. 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-15 MySQL/MariaDB 백업에서 여러 데이터베이스를 한 번에 고름(개체 페이지의 데이터베이스 목록, 데이터베이스마다 mysqldump 한 번,
  *   겹치는 파일 이름 거절. 앱 변경 363, docs/chromite/swing-backup-restore.md "고급 백업·복원")
+ * - 2026-12-25 주석에서 내려받는 클라이언트를 뺌: 그런 클라이언트의 정의가 없어졌다(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
 
@@ -1133,7 +1133,6 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
 
     /**
      * Local client locations: the driver's own (custom) locations and the installations the client manager finds.
-     * Locations downloaded from a remote repository are left out (see the class comment).
      */
     private void loadClients(@Nullable String selectedId) {
         clientModel.removeAllElements();

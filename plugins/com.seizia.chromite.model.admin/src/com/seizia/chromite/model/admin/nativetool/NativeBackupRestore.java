@@ -62,7 +62,6 @@ import com.seizia.chromite.model.task.DBTTaskHandler;
 import com.seizia.chromite.model.task.DBTTaskManager;
 import com.seizia.chromite.model.task.DBTTaskType;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
-import com.seizia.chromite.registry.driver.RemoteNativeClientLocation;
 import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import com.seizia.chromite.registry.task.TaskPreferenceStore;
 import com.seizia.chromite.tasks.nativetool.AbstractNativeToolHandler;
@@ -94,8 +93,7 @@ import java.util.Set;
  *     종료한다. 그래서 PostgreSQL 복원은 {@link CheckedPostgreRestore}로 실행해 종료 코드 1을 결과로 돌려준다. 실패 문구는
  *     호출자가 정한다(대화상자는 화면 언어, 도구는 모델이 읽는 영어). 모델 처리기는 DBeaver 코드라 고치지 않았다.</li>
  *     <li>명령줄: 처리기의 {@code getCommandLine}(보호 메서드)을 하위 클래스로 불러 실제로 실행할 명령을 만든다(미리 보기, 확인 요청).</li>
- *     <li>로컬 클라이언트: 드라이버의 클라이언트 위치와 클라이언트 관리자가 찾은 설치. 내려받는 클라이언트
- *     ({@link RemoteNativeClientLocation}, 처음 쓸 때 원격 저장소에서 받음)는 빼서, 묻지 않고 클라이언트를 내려받지 않는다.
+ *     <li>로컬 클라이언트: 드라이버의 클라이언트 위치와 클라이언트 관리자가 찾은 설치. Chromite는 클라이언트를 내려받지 않는다.
  *     찾아보기로 고른 폴더는 드라이버의 사용자 위치로 저장한다({@link #addLocalClient}, 대화상자와 연결 편집기가 함께 씀).</li>
  *     <li>스크립트 실행: 모델의 스크립트 실행 작업 형식(pgScriptExecute, mysqlScriptExecute, oracleScriptExecute)을 같은 경로로
  *     실행한다. 도구는 따로 접속하는 새 세션이라 쿼리 창의 세션·트랜잭션과 상관없다. SQL*Plus는 암호를 명령줄이 아니라 표준 입력의
@@ -117,6 +115,8 @@ import java.util.Set;
  * - 2026-12-02 읽기 전용 연결에서 복원과 스크립트 실행(작업 형식의 {@code requiresMutability})을 도구를 시작하기 전에 거절
  *   ({@link #checkReadOnly}, 작업 실행기를 거치지 않는 대화상자·Chromite Agent 경로. 앱 변경 226,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-25 내려받는 클라이언트를 거르던 검사를 지움: 그런 클라이언트의 정의가 없어졌다(작업 714,
+ *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 public final class NativeBackupRestore {
 
@@ -212,16 +212,14 @@ public final class NativeBackupRestore {
     }
 
     /**
-     * Local client locations of the driver: its own (custom) locations and the installations the client manager finds,
-     * without the locations downloaded from a remote repository. One entry per location name.
+     * Local client locations of the driver: its own (custom) locations and the installations the client manager finds.
+     * One entry per location name.
      */
     @NotNull
     public static List<DBPNativeClientLocation> findLocalClients(@NotNull DBPDriver driver) {
         Map<String, DBPNativeClientLocation> locations = new LinkedHashMap<>();
         for (DBPNativeClientLocation location : driver.getNativeClientLocations()) {
-            if (isLocal(location)) {
-                locations.put(location.getName(), location);
-            }
+            locations.put(location.getName(), location);
         }
         DBPNativeClientLocationManager manager = driver.getNativeClientManager();
         if (manager != null) {
@@ -230,13 +228,6 @@ public final class NativeBackupRestore {
             }
         }
         return new ArrayList<>(locations.values());
-    }
-
-    /**
-     * The location is on this computer already (not one that is downloaded on first use).
-     */
-    public static boolean isLocal(@NotNull DBPNativeClientLocation location) {
-        return !(location instanceof RemoteNativeClientLocation);
     }
 
     /**
@@ -257,7 +248,7 @@ public final class NativeBackupRestore {
         // Keep the driver's custom locations and add this one, as the SWT client homes panel saves them
         List<DBPNativeClientLocation> custom = new ArrayList<>();
         for (DBPNativeClientLocation location : driver.getNativeClientLocations()) {
-            if (isLocal(location) && !location.getName().equals(path)) {
+            if (!location.getName().equals(path)) {
                 custom.add(location);
             }
         }
@@ -402,8 +393,8 @@ public final class NativeBackupRestore {
     }
 
     /**
-     * The connection's client home when it is a local client. Without one the handler would take the first location of the
-     * driver, which may be a client that is downloaded on first use: a saved task must not run then.
+     * The connection's client home when it is on this computer. Without one the handler would take the first client it finds,
+     * which the user did not choose: a saved task must not run then.
      */
     @Nullable
     public static DBPNativeClientLocation findConnectionClient(@NotNull DBPDataSourceContainer container) {

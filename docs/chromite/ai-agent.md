@@ -1970,8 +1970,7 @@ DANGEROUS 5)다. SQL Server의 `backupDatabase`·`restoreDatabase`(서버가 서
   ([swing-backup-restore.md](swing-backup-restore.md)). DBeaver 네이티브 도구 작업(`tasks.native`)의 설정 객체를 인수로 채우고 임시 작업에 저장한 뒤 작업 형식의
   처리기를 부른다. pg_restore 종료 코드 1(오류 있음, 로그인 실패도 같음)은 실패로 본다(대화상자와 같은 `CheckedPostgreRestore`).
 - **로컬 클라이언트**: 연결의 로컬 클라이언트 설정(`clientHomeId`)만 쓴다. Swing에서는 연결 편집기의 연결 속성 &gt; 로컬 클라이언트(2026-11-08)나
-  Object Explorer의 데이터베이스 &gt; Tasks &gt; Back Up… / Restore…의 로컬 클라이언트 페이지에서 고른다(대화상자는 실행할 때 연결에 저장). 설정이 없거나, 내려받는 클라이언트(`RemoteNativeClientLocation`)를 가리키거나,
-  그 폴더가 없어졌거나, 도구가 그 폴더에 없으면 실행하지 않고 무엇을 하면 되는지와 이 컴퓨터에서 찾은 클라이언트 폴더를 알린다. 클라이언트를 내려받지 않는다.
+  Object Explorer의 데이터베이스 &gt; Tasks &gt; Back Up… / Restore…의 로컬 클라이언트 페이지에서 고른다(대화상자는 실행할 때 연결에 저장). 설정이 없거나, 이 컴퓨터에 없는 클라이언트를 가리키거나, 도구가 그 폴더에 없으면 실행하지 않고 무엇을 하면 되는지와 이 컴퓨터에서 찾은 클라이언트 폴더를 알린다. 클라이언트를 내려받지 않는다.
   모델이 실행 파일 폴더를 인수로 고르게 하지 않았다(모델이 고른 실행 파일을 돌리는 길을 만들지 않으려는 것).
 - **비밀**: 암호는 명령줄에 없다. 처리기가 PostgreSQL은 `PGPASSWORD`, MySQL은 `MYSQL_PWD` 환경 변수로 넘긴다(Swing 대화상자와 같음). 확인 요청의 미리 보기와
   결과의 `command`는 실제로 실행할 명령줄이고, 처리기 로그의 명령줄도 암호 인수를 가린다.

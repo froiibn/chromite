@@ -41,8 +41,6 @@ import com.seizia.chromite.model.runtime.OSDescriptor;
 import com.seizia.chromite.model.sql.SQLDialectMetadata;
 import com.seizia.chromite.registry.DataSourceProviderDescriptor;
 import com.seizia.chromite.registry.DataSourceProviderRegistry;
-import com.seizia.chromite.registry.NativeClientDescriptor;
-import com.seizia.chromite.registry.NativeClientDistributionDescriptor;
 import com.seizia.chromite.registry.RegistryConstants;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -68,8 +66,8 @@ import java.util.stream.Stream;
  * - 2026-11-12 Chromite: 연결 시도의 처음({@link #validateFilesPresence(DBRProgressMonitor, DBPDataSourceContainer)})에 드라이버 파일을 내려받지
  *   않았으면 그 시도를 끝냄: 다운로드 질문에서 취소해도 연결 단계마다 다시 물어 한 번의 연결에 질문이 세 번 떴다(앱 변경 #85,
  *   docs/chromite/drivers.md "내려받기를 취소하면")
- * - 2026-12-25 {@link #getNativeClientLocations()}: 제공자가 정한 클라이언트는 파일이 이 컴퓨터에 있을 때만 준다. Chromite는 클라이언트를
- *   내려받지 않는다(작업 714, docs/chromite/swing-backup-restore.md "내려받는 클라이언트")
+ * - 2026-12-25 {@link #getNativeClientLocations()}: 사용자가 더한 폴더만 준다. DBeaver 서버에서 내려받던 클라이언트의 정의를 지웠다
+ *   (작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
     private static final Log log = Log.getLog(DriverDescriptor.class);
@@ -1010,19 +1008,7 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
     @NotNull
     @Override
     public List<DBPNativeClientLocation> getNativeClientLocations() {
-        List<DBPNativeClientLocation> ids = new ArrayList<>();
-        for (NativeClientDescriptor nc : getProviderDescriptor().getNativeClients()) {
-            NativeClientDistributionDescriptor distribution = nc.findDistribution(this);
-            if (distribution != null) {
-                RemoteNativeClientLocation location = new RemoteNativeClientLocation(nc, this);
-                if (distribution.isAvailable(location.getPath())) {
-                    ids.add(location);
-                }
-            }
-        }
-        ids.addAll(nativeClientHomes);
-
-        return ids;
+        return new ArrayList<>(nativeClientHomes);
     }
 
     public void setNativeClientLocations(Collection<DBPNativeClientLocation> locations) {

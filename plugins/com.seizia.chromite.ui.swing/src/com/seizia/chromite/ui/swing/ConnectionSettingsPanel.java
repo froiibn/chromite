@@ -165,6 +165,7 @@ import java.util.function.Supplier;
  *   "개체 탐색기 보기")
  * - 2026-12-15 {@link #getUnsavedCredentials}: Remember password를 끄고 입력한 로그인을 대화상자의 연결 한 번에 넘기기 위해 돌려줌
  *   (앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
+ * - 2026-12-25 로컬 클라이언트 칸의 주석에서 내려받는 클라이언트를 뺌(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -1222,8 +1223,8 @@ final class ConnectionSettingsPanel extends JPanel {
     }
 
     /**
-     * Local client: the client folders of the driver on this computer (as the Back Up / Restore dialog lists them, without
-     * clients that are downloaded on first use) and Browse… to add a folder. Native tools (backup, restore, Run Script with
+     * Local client: the client folders of the driver on this computer (as the Back Up / Restore dialog lists them)
+     * and Browse… to add a folder. Native tools (backup, restore, Run Script with
      * Native Client, saved tasks) run the tools of this folder.
      */
     @NotNull

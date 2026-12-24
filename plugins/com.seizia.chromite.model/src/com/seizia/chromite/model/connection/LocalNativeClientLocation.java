@@ -18,12 +18,15 @@
 package com.seizia.chromite.model.connection;
 
 import org.jkiss.code.NotNull;
-import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.io.File;
 
 /**
  * LocalNativeClientLocation
+ *
+ * 변경 이력:
+ * - 2026-12-25 처음 쓸 때 파일을 내려받던 {@code validateFilesPresence}를 지움: 클라이언트는 모두 이 컴퓨터의 폴더다(작업 714,
+ *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 public class LocalNativeClientLocation implements DBPNativeClientLocation {
     private final String id;
@@ -64,11 +67,6 @@ public class LocalNativeClientLocation implements DBPNativeClientLocation {
     @Override
     public String getDisplayName() {
         return displayName;
-    }
-
-    @Override
-    public boolean validateFilesPresence(@NotNull DBRProgressMonitor progressMonitor) {
-        return true;
     }
 
     @Override

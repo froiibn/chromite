@@ -72,7 +72,6 @@
             <element ref="treeInjection"/>
             <element ref="driver-properties"/>
             <element ref="drivers"/>
-            <element ref="nativeClients"/>
             <element ref="templates"/>
          </choice>
          <attribute name="id" type="string" use="required">
@@ -119,7 +118,6 @@
          <attribute name="migration-completed-property" type="string"/>
          <attribute name="inheritAuthModels" type="boolean"/>
          <attribute name="driverProvider" type="boolean"/>
-         <attribute name="inheritClients" type="boolean"/>
          <attribute name="inheritProviderProperties" type="boolean"/>
       </complexType>
    </element>
@@ -742,31 +740,6 @@
          <attribute name="message" type="string" use="required"/>
          <attribute name="title" type="string"/>
          <attribute name="description" type="string"/>
-      </complexType>
-   </element>
-
-   <element name="nativeClients">
-      <complexType><sequence><element ref="client" minOccurs="0" maxOccurs="unbounded"/></sequence></complexType>
-   </element>
-
-   <element name="client">
-      <complexType>
-         <sequence><element ref="dist" minOccurs="0" maxOccurs="unbounded"/></sequence>
-         <attribute name="id" type="string" use="required"/>
-         <attribute name="label" type="string"/>
-      </complexType>
-   </element>
-
-   <element name="dist">
-      <complexType>
-         <choice minOccurs="0" maxOccurs="unbounded">
-            <element ref="file"/>
-            <element ref="driver"/>
-         </choice>
-         <attribute name="os" type="string" use="required"/>
-         <attribute name="arch" type="string"/>
-         <attribute name="targetPath" type="string"/>
-         <attribute name="resourcePath" type="string"/>
       </complexType>
    </element>
 

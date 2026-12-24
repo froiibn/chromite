@@ -30,7 +30,7 @@
         <datasource class="com.seizia.chromite.ext.gaussdb.GaussDBDataSourceProvider"
                     description="%datasource.gaussdb.description" id="gaussdb"
                     dataSourceType="gaussdb" parent="postgresql" label="GaussDB"
-                    icon="icons/gaussdb_icon.png" dialect="gaussdb" inheritClients="false">
+                    icon="icons/gaussdb_icon.png" dialect="gaussdb">
             <drivers managable="true">
                 <driver
                         id="gaussdb-jdbc"

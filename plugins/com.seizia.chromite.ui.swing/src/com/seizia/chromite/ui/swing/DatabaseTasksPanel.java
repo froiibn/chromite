@@ -83,7 +83,7 @@ import java.util.Set;
  *     <li>실행: 백그라운드 작업({@link DBTTaskManager#scheduleTask})으로 돌리고, 끝나면 행을 다시 읽고 알림을 띄운다. 네이티브 도구 작업은
  *     처리기가 도구를 시작하기 전에 실제 명령줄을 셸 명령 승인 대화상자(Cancel이 기본)로 묻는다(저장된 설정이므로,
  *     docs/chromite/shell-command-approval.md). 그 밖의 형식은 이 창이 먼저 실행할지 묻는다(Cancel이 기본).
- *     연결에 로컬 클라이언트가 정해져 있지 않으면 실행하지 않는다: 처리기가 내려받는 클라이언트를 고를 수 있다.</li>
+ *     연결에 로컬 클라이언트가 정해져 있지 않으면 실행하지 않는다: 처리기가 사용자가 고르지 않은 클라이언트를 고를 수 있다.</li>
  *     <li>편집: 백업·복원·스크립트 실행 작업은 같은 대화상자로 연다({@link NativeBackupRestoreDialog#openTask}). 데이터 전송 작업(내보내기,
  *     가져오기, 테이블 복사; Swing이나 SWT에서 저장한 것)은 모델이 설정을 읽은 뒤(원본·대상을 찾으므로 연결함) 원본·대상 노드에 맞는 마법사를
  *     그 설정으로 연다: 파일 원본이면 가져오기, 아니면 내보내기·복사({@link DataImportWizard#openForTask}, {@link DataExportWizard#openForTask}).
@@ -120,6 +120,7 @@ import java.util.Set;
  * - 2026-12-15 실행 로그에 저장된 값으로 쓴 작업 변수의 이름, 도구 > 최근 작업 메뉴(실행은 이 창과 같은 {@link #runTask}). 앱 변경 385,
  *   docs/chromite/swing-database-tasks.md "작업 변수", "최근 작업"
  * - 2026-12-21 실행 기록 글의 뒤쪽만 남길 때 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-25 주석에서 내려받는 클라이언트를 뺌(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -424,7 +425,7 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
     /**
      * Runs a task in the background: Run of this window and Tools > Recent Tasks. A native tool task needs a local client on
-     * its connection (the handler would otherwise take the driver's first client, which may be downloaded); its command line
+     * its connection (the handler would otherwise take the first client it finds, which the user did not choose); its command line
      * is approved in the handler. Other task types are confirmed here.
      *
      * @param owner where the questions and the notification at the end go (this window, or the main window for the menu,

@@ -22,7 +22,6 @@ import com.seizia.chromite.model.connection.DBPNativeClientLocation;
 import com.seizia.chromite.model.connection.DBPNativeClientLocationManager;
 import com.seizia.chromite.model.connection.LocalNativeClientLocation;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
-import com.seizia.chromite.registry.driver.RemoteNativeClientLocation;
 import com.seizia.chromite.ui.swing.internal.DriverManagerMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -44,12 +43,13 @@ import java.util.Map;
  * 설계: 목록은 클라이언트 관리자({@link DBPNativeClientLocationManager#findLocalClientLocations()})가 이 컴퓨터에서 찾은 설치와
  * 사용자가 추가한 폴더(드라이버의 {@code nativeClientHomes}, {@code drivers.xml}에 저장)다. 같은 이름이면 찾은 설치로 본다.
  * 찾은 설치는 지울 수 없고(SWT와 같음), 추가한 폴더만 지운다. 지우기는 확인을 받고 기본 단추는 취소다.
- * 원격 저장소에서 받는 위치({@link RemoteNativeClientLocation})는 넣지 않는다. 고르면 내려받기 때문이고, 백업 대화상자도 넣지 않는다(폐쇄망 우선).
  * 고른 위치의 제품 이름·버전은 클라이언트 관리자가 도구를 실행해 읽을 수 있어 백그라운드({@link SwingWorker})에서 읽는다(SWT는 UI 스레드).
  * 바뀐 목록은 드라이버 편집 창의 OK가 {@code DriverDescriptor.setNativeClientLocations}로 쓴다({@link #getLocalLocations()}).
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-driver-manager.md "Local Client")
+ * - 2026-12-25 내려받는 클라이언트를 거르던 검사를 지움: 그런 클라이언트의 정의가 없어졌다(작업 714,
+ *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 final class ClientHomesPanel extends JPanel {
 
@@ -171,7 +171,7 @@ final class ClientHomesPanel extends JPanel {
         DBPNativeClientLocation defaultLocation = manager.getDefaultLocalClientLocation();
         String defaultName = defaultLocation == null ? null : defaultLocation.getName();
         for (DBPNativeClientLocation location : driver.getNativeClientLocations()) {
-            if (!(location instanceof RemoteNativeClientLocation) && !found.containsKey(location.getName())) {
+            if (!found.containsKey(location.getName())) {
                 model.addElement(new Home(location, false, location.getName().equals(defaultName)));
             }
         }
