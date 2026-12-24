@@ -104,7 +104,7 @@ public class PostgreForeignDataWrapper extends PostgreInformation implements Pos
                 "CREATE FOREIGN DATA WRAPPER " + getName() + "\n\t" +
                 (handler == null ? "" : "HANDLER " + handler.getName() + "\n\t") +
                 (validator == null ? "" : "VALIDATOR " + validator.getName() + "\n\t") +
-                "OPTIONS " + PostgreUtils.getOptionsString(this.options);
+                "OPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.options);
     }
 
     @Override

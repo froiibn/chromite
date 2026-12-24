@@ -71,7 +71,7 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
         if (column.getTable() instanceof PostgreTableForeign) {
             String[] foreignTableColumnOptions = column.getForeignTableColumnOptions();
             if (foreignTableColumnOptions != null && foreignTableColumnOptions.length != 0) {
-                sql.append(" OPTIONS").append(PostgreUtils.getOptionsString(foreignTableColumnOptions));
+                sql.append(" OPTIONS").append(PostgreUtils.getOptionsString(column.getDataSource(), foreignTableColumnOptions));
             }
         }
     };

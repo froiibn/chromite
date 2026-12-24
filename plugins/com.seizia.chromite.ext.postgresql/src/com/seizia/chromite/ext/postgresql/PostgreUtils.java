@@ -92,6 +92,8 @@ import java.util.regex.Pattern;
  * - 2026-12-19 Chromite: the comment written in place of a part of an object's extra DDL that could not be read (defect 508)
  *   moved to SQLDatabasePersistActionComment.makeReadErrorComment, shared with the generic table DDL (defect 511,
  *   docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-25 Chromite: {@link #getOptionsString} quotes the option names and values as SQL; a value with a quote or a name
+ *   that is not a plain identifier gave DDL that does not run (defect 704, docs/chromite/postgresql-foreign-options.md).
  */
 public class PostgreUtils {
 
@@ -845,8 +847,13 @@ public class PostgreUtils {
         return extractPermissionsFromACL(owner, aclValues, isDefault);
     }
 
+    /**
+     * The option list of an OPTIONS clause from a catalog's options column (fdwoptions, srvoptions, umoptions, ftoptions,
+     * attfdwoptions). The catalog holds each option as the plain text {@code name=value}, so both parts are quoted here as
+     * SQL. A name cannot hold {@code =}: the first one ends it, the others belong to the value.
+     */
     @NotNull
-    public static String getOptionsString(@NotNull String[] options) {
+    public static String getOptionsString(@NotNull DBPDataSource dataSource, @NotNull String[] options) {
         StringBuilder opt = new StringBuilder();
         opt.append("(");
         if (!ArrayUtils.isEmpty(options)) {
@@ -855,9 +862,11 @@ public class PostgreUtils {
                 if (i > 0) opt.append(", ");
                 int divPos = option.indexOf('=');
                 if (divPos < 0) {
-                    opt.append(option);
+                    opt.append(DBUtils.getQuotedIdentifier(dataSource, option));
                 } else {
-                    opt.append(option, 0, divPos).append(" '").append(option.substring(divPos + 1)).append("'");
+                    opt.append(DBUtils.getQuotedIdentifier(dataSource, option.substring(0, divPos)))
+                        .append(" ")
+                        .append(SQLUtils.quoteString(dataSource, option.substring(divPos + 1)));
                 }
             }
         }
