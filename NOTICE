@@ -163,6 +163,30 @@ The Chromite Swing frontend (plugins/com.seizia.chromite.ui.swing) includes:
   Licensed under the MIT License (included in the bundle as
   icons/ui/LICENSE-tabler.txt).
 
+The GitHub Copilot provider (plugins/com.seizia.chromite.bundle.copilot)
+includes:
+
+  Copilot SDK for Java 2.0.16 (com.microsoft:copilot-sdk)
+  https://github.com/github/copilot-sdk
+  Copyright GitHub, Inc.
+  Licensed under the MIT License (included in the bundle as
+  META-INF/LICENSE-copilot-sdk.txt).
+  Downloaded from Maven Central at build time; not stored in this repository.
+
+  Jackson 2.23.0 (jackson-core, jackson-databind, jackson-datatype-jsr310,
+  jackson-datatype-jdk8) and jackson-annotations 2.23
+  https://github.com/FasterXML/jackson
+  Copyright 2007-, Tatu Saloranta (tatu.saloranta@iki.fi)
+  Licensed under the Apache License, Version 2.0. The license and NOTICE
+  files are inside the jars, with those of the code jackson-core contains
+  (FastDoubleParser, Schubfach).
+  Downloaded from Maven Central at build time; not stored in this repository.
+
+The GitHub Copilot runtime is not part of Chromite. When a user first uses
+the provider and agrees, Chromite downloads it unmodified from Maven Central
+to that computer; the GitHub Copilot CLI License applies:
+https://github.com/github/copilot-cli/blob/main/LICENSE.md
+
 The Chromite Swing product also includes, for the Excel (XLSX) export of
 query results, the following unmodified third-party libraries. Unlike the
 SWT product, where they come only with the optional Office extension, they

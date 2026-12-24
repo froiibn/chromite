@@ -1,0 +1,24 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Vendor: Chromite contributors
+Bundle-Name: GitHub Copilot SDK
+Bundle-SymbolicName: com.seizia.chromite.bundle.copilot
+Bundle-Version: 1.0.0.qualifier
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Bundle-ClassPath: lib/copilot-sdk.jar,
+ lib/jackson-core.jar,
+ lib/jackson-databind.jar,
+ lib/jackson-annotations.jar,
+ lib/jackson-datatype-jsr310.jar,
+ lib/jackson-datatype-jdk8.jar
+Export-Package: com.fasterxml.jackson.core,
+ com.fasterxml.jackson.core.type,
+ com.fasterxml.jackson.databind,
+ com.fasterxml.jackson.databind.node,
+ com.microsoft.copilot,
+ com.microsoft.copilot.generated,
+ com.microsoft.copilot.generated.rpc,
+ com.microsoft.copilot.rpc,
+ com.microsoft.copilot.tool
+Import-Package: com.sun.jna;resolution:=optional
+Automatic-Module-Name: com.seizia.chromite.bundle.copilot

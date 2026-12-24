@@ -27,6 +27,7 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 397, docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
  * - 2026-12-19 동기화 틀과 함께 지운 AISyncUnit의 이름 문구(ai_sync_unit_name) 삭제(작업 507, docs/chromite/datadam-removal.md)
  * - 2026-12-24 {@code ai_command_no_provider}, {@code ai_command_provider_not_set_up}: {@code @ai}가 쓸 제공자가 없을 때의 오류 (작업 702)
+ * - 2026-12-25 {@code ai_copilot_*}: GitHub Copilot 제공자의 진행 표시와 오류 (작업 36, docs/chromite/copilot-provider.md)
  */
 public class AIMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.ai.internal.AIMessages"; //$NON-NLS-1$
@@ -62,6 +63,25 @@ public class AIMessages extends NLS {
     public static String ai_command_generate_sql;
     public static String ai_command_process_generated_sql;
     public static String ai_command_empty_response;
+
+    public static String ai_copilot_unsupported_system;
+    public static String ai_copilot_runtime_missing;
+    public static String ai_copilot_downloading;
+    public static String ai_copilot_unpacking;
+    public static String ai_copilot_download_failed;
+    public static String ai_copilot_download_cut;
+    public static String ai_copilot_download_damaged;
+    public static String ai_copilot_host_not_found;
+    public static String ai_copilot_start_failed;
+    public static String ai_copilot_runtime_ended;
+    public static String ai_copilot_no_answer;
+    public static String ai_copilot_no_connection;
+    public static String ai_copilot_token_missing;
+    public static String ai_copilot_token_rejected;
+    public static String ai_copilot_no_access;
+    public static String ai_copilot_limit_reached;
+    public static String ai_copilot_request_failed;
+    public static String ai_copilot_foreign_tool;
 
     public static String ai_error_request_timed_out;
     public static String ai_error_request_timed_out_linked;
