@@ -20,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPHiddenObject;
 import com.seizia.chromite.model.DBPNamedObject;
 import com.seizia.chromite.model.navigator.DBNDataSource;
@@ -116,7 +117,9 @@ import java.util.stream.Stream;
  *     <li>DDL 탭: View DDL로 DDL을 볼 수 있는 객체({@link ObjectScripts#canScriptCreate})는 마지막 탭이 DDL이다. View DDL과 같은 생성기와
  *     보기({@link DdlViewerPanel}, Oracle DDL 형식 포함)를 써서 글이 같다(SQL Server는 {@code USE}/{@code GO}로 시작). 처음 볼 때 작업 스레드에서
  *     읽고, 오류는 View DDL 오류 창처럼 첫 줄(권한 없음 등)과 그 아래 서버의 글(오류 번호·SQLSTATE 포함)로 보인다. SWT 객체 편집기의 DDL 탭에
- *     해당한다.</li>
+ *     해당한다. 도구 막대의 "쿼리 창에서 열기"는 탭에 지금 보이는 글(고른 Oracle DDL 형식 포함)을 "Script as > CREATE To"와 같은 길
+ *     ({@link ObjectExplorerPanel#openCreateScript})로 새 쿼리 창에 열기만 한다. 다시 만들지 않고 보이는 글을 넘기므로 본 것과 연 것이 다르지
+ *     않다. 보일 글이 없는 동안(읽는 중, 오류)에도 단추가 꺼진 채 자리를 지키도록 보기({@link DdlViewerPanel})가 아니라 탭에 둔다.</li>
  *     <li>탭 자리의 안내(읽는 중, 항목 없음, 오류)는 가운데 맞춘 {@link WrappingNote}다: 탭보다 넓거나 여러 줄인 오류를 줄을 바꿔 다 보인다.</li>
  *     <li>목록 탭의 메뉴: 행을 오른쪽 클릭하면 Object Explorer가 그 노드에 보이는 메뉴, 빈 곳이면 그 탭 폴더의 메뉴(New Column… 등)다.
  *     메뉴를 따로 만들지 않고 탐색기 메뉴를 그 노드들에 대해 받아 쓴다({@link ObjectExplorerPanel#createContextMenu}): 명령·켜짐·여러 개 선택 규칙·
@@ -169,6 +172,7 @@ import java.util.stream.Stream;
  * - 2026-12-20 자리 기억·풀기·다시 찾기·없어진 객체 판단을 {@link DocumentNodeBinding}으로 옮김: 테이블 디자이너와 ER 다이어그램도 같은 규칙을
  *   쓰므로 한 곳에 둠. 내비게이터 사건은 그 바인딩이 먼저 처리하고 넘겨 줌({@link #navigatorNodeChanged}) (결함 592,
  *   docs/chromite/swing-explorer-productivity.md "연결을 다시 열면 문서가 새 노드를 따른다")
+ * - 2026-12-25 DDL 탭에 "쿼리 창에서 열기" 단추 (작업 705, docs/chromite/swing-explorer-productivity.md "DDL 탭의 쿼리 창에서 열기")
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -205,6 +209,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
      * Gives the rows and the lists their Object Explorer context menu and keys.
      */
     private final ObjectExplorerPanel explorer;
+    private final ObjectExplorerPanel.QueryWindows queryWindows;
     /**
      * Saves a value edited in a list (script preview, transaction question, execution), as the Properties tab does.
      */
@@ -247,7 +252,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
     /**
      * @param reveal       selects a node in Object Explorer (double click on a row)
-     * @param queryWindows opens a property change script in a query window, and the table designer (Design)
+     * @param queryWindows opens a property change script or the DDL in a query window, and the table designer (Design)
      * @param explorer     the context menu and keys of the rows and lists (Object Explorer's commands)
      */
     ObjectDetailsPanel(@NotNull DBNDatabaseNode node, @NotNull Consumer<DBNNode> reveal, @NotNull ObjectExplorerPanel.QueryWindows queryWindows,
@@ -256,6 +261,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         this.node = node;
         this.reveal = reveal;
         this.explorer = explorer;
+        this.queryWindows = queryWindows;
         objectCommands = new ExplorerObjectCommands(this, List::of, queryWindows);
         propertiesPanel = node instanceof DBNDatabaseFolder ? null : new PropertiesPanel(queryWindows, false);
 
@@ -1350,9 +1356,20 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
      * The DDL tab: the text View DDL shows (the same generator, {@link ObjectScripts#generateCreate}, and viewer,
      * {@link DdlViewerPanel} with its DDL formats), read in a job the first time the tab is shown. An error shows the lines
      * of View DDL's error window: its first line (no privilege, or that the script cannot be generated), then the error
-     * with the server's message and code.
+     * with the server's message and code. Open in Query Window opens the text shown; it is off while there is none.
      */
     private final class DdlView extends JPanel {
+        private final Action openAction = new AbstractAction(ObjectExplorerMessages.oe_details_ddl_open) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                openInQueryWindow();
+            }
+        };
+        /**
+         * What the tab shows under its tool bar: the DDL, or a message.
+         */
+        @Nullable
+        private JComponent content;
         @Nullable
         private AbstractJob job;
         private int serial;
@@ -1360,6 +1377,14 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
         DdlView() {
             super(new BorderLayout());
+            openAction.putValue(Action.SHORT_DESCRIPTION, ObjectExplorerMessages.oe_details_ddl_open_tip);
+            openAction.setEnabled(false);
+            JToolBar toolBar = new JToolBar();
+            toolBar.setFloatable(false);
+            toolBar.setOpaque(false);
+            toolBar.setBorder(UiSizes.createPadding(UiSizes.TOOL_WINDOW_TOOL_BAR_PADDING));
+            toolBar.add(UiIcons.createToolButton(openAction, "new-query")); //$NON-NLS-1$
+            add(toolBar, BorderLayout.NORTH);
             // Read again when it is shown next (readAgain while another document or tab was in front)
             addHierarchyListener(e -> {
                 if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) {
@@ -1374,11 +1399,24 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             }
         }
 
+        /**
+         * Stops the reading. The text shown, if any, is out of date or its node is no longer the model's, so it can't be
+         * opened any more.
+         */
         void cancel() {
             serial++;
+            openAction.setEnabled(false);
             if (job != null) {
                 job.cancel();
                 job = null;
+            }
+        }
+
+        private void openInQueryWindow() {
+            DBPDataSourceContainer dataSource = node.getDataSourceContainer();
+            DBSObject object = node.getObject();
+            if (content instanceof DdlViewerPanel viewer && object != null && binding.isBound() && dataSource.isConnected()) {
+                ObjectExplorerPanel.openCreateScript(queryWindows, dataSource, object, viewer.getTextArea().getText());
             }
         }
 
@@ -1434,8 +1472,12 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         }
 
         private void setContent(@NotNull JComponent content) {
-            removeAll();
+            if (this.content != null) {
+                remove(this.content);
+            }
+            this.content = content;
             add(content, BorderLayout.CENTER);
+            openAction.setEnabled(content instanceof DdlViewerPanel);
             revalidate();
             repaint();
         }

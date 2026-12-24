@@ -362,6 +362,8 @@ import java.util.regex.Pattern;
  * - 2026-12-20 자식을 읽은 노드의 새로 고침이 펼친 하위 노드·선택·스크롤 위치를 지킴({@link #loadChildren}, {@link #showChildren}). 전에는 자식을
  *   "Loading…"으로 바꾸고 새 트리 노드를 만들어, 폴더의 F5(모델이 스키마를 새로 고침)는 폴더를 접고 선택을 지웠고 스키마·연결·테이블의 F5는
  *   그 아래를 모두 접었다. 없어진 개체의 선택은 부모로 옮김 (결함 621, docs/chromite/swing-frontend.md "Object Explorer 새로 고침과 펼친 상태")
+ * - 2026-12-25 CREATE 대상 창을 여는 곳을 {@link #openCreateScript}로 나눔: Object Details의 DDL 탭도 같은 길로 연다 (작업 705,
+ *   docs/chromite/swing-explorer-productivity.md "DDL 탭의 쿼리 창에서 열기")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -425,7 +427,7 @@ final class ObjectExplorerPanel extends JPanel {
         /**
          * Opens a query window, without running it, with a script that moves its session to the object's database/schema
          * (Schema Compare's script: SQL Server {@code USE}, the object managers' switch statements; an object's CREATE text
-         * from Script as or Generate SQL that starts with SQL Server {@code USE}), as
+         * from Script as, Generate SQL or the DDL tab that starts with SQL Server {@code USE}), as
          * {@link #openScript(DBPDataSourceContainer, DBSObject, String, long, boolean)}, and every run of the window happens
          * there ({@link SqlEditorPanel#setScriptPlace}): a window that shares the main session of a connection whose one
          * session holds every database/schema runs in a session of its own there instead of moving that session.
@@ -1459,7 +1461,20 @@ final class ObjectExplorerPanel extends JPanel {
         }
         if (toClipboard) {
             DBWorkbench.getPlatformUI().copyTextToClipboard(script, false);
-        } else if (!select && SourceScripts.switchesToObjectDatabase(object)) {
+        } else if (select) {
+            queryWindows.openScript(dataSource, object, script, 0, false);
+        } else {
+            openCreateScript(queryWindows, dataSource, object, script);
+        }
+    }
+
+    /**
+     * Opens an object's CREATE text ({@link ObjectScripts#generateCreate}) in a new query window in the object's
+     * database/schema, without running it: "Script as > CREATE To" and the DDL tab of Object Details.
+     */
+    static void openCreateScript(@NotNull QueryWindows queryWindows, @NotNull DBPDataSourceContainer dataSource, @NotNull DBSObject object,
+                                 @NotNull String script) {
+        if (SourceScripts.switchesToObjectDatabase(object)) {
             // The CREATE text moves its session to the object's database (SQL Server USE): every run of the window happens there
             queryWindows.openPlacedScript(dataSource, object, script);
         } else {
