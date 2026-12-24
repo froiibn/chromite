@@ -383,7 +383,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 | `/index.html` | 언어 선택. `assets/lang.js`가 브라우저 첫 언어가 한국어면 `/ko/`, 아니면 `/en/`으로 보낸다(서버는 정적 파일만) |
 | `/ko/`, `/en/` | 홈: 어두운 무대(첫 화면: 가로 로고·제목·부제·근거 두 묶음과 앱 창, 특장점 8장면, 마지막이 "모든 기능 무료": GitHub 저장소, Apache License 2.0, `LICENSE.md`·`NOTICE` 링크, 아래 "홈 무대"), 다운로드 블록(`#download`: 제품 소개, 들어 있는 것, Windows 설치 파일, macOS 디스크 이미지: 버전, 크기, 게시일, 방문자 운영체제 것이 먼저이고 다른 것은 단추로 펼침) |
 | `/ko|en/changelog.html` | 변경 내역. 버전마다 `<section id="v<버전>">` (`notes_url`의 앵커) |
-| `/ko|en/support.html` | 기능과 지원 범위: 데이터베이스(행 111개) × 기능(열 17개) 표, 찾기 칸, 열 설명, 데이터베이스별 기능, 라이선스와 출처(아래 "기능과 지원 범위 페이지") |
+| `/ko|en/support.html` | 기능과 지원 범위: 데이터베이스(행 111개) × 기능(열 18개) 표, 찾기 칸, 열 설명, 데이터베이스별 기능, 라이선스와 출처(아래 "기능과 지원 범위 페이지") |
 | `/ko|en/ssms-for-mac.html` | 비교 페이지: Mac에서 SSMS 대신 쓰는 SQL Server 도구(아래 "비교 페이지") |
 | `/ko|en/offline-database-client.html` | 비교 페이지: 폐쇄망에서 드라이버 넣기, SSMS 오프라인 설치, 오프라인 묶음(아래 "비교 페이지") |
 | `/ko|en/ai-database-client.html` | 비교 페이지: 앱 안의 AI와 MCP로 데이터베이스 쓰기(아래 "비교 페이지") |
@@ -630,12 +630,12 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   - 주요 데이터베이스 8개: SQL Server, Oracle, PostgreSQL, MySQL, MariaDB, ShardSphere, Altibase, SQLite(Chromite가 직접 시험하고 고친 DB와 미리 설치된 드라이버).
   - 그 밖의 데이터베이스 98개, 이름순("Apache "는 빼고 정렬).
   - 파일·연합 드라이버 5개: CSV, DBF, JDBCX, Apache Calcite Avatica, Apache Arrow Flight SQL.
-- 행을 만든 기준: `plugins/*/plugin.xml`에서 `label`이 있는 `<driver>` 144개(XML로 읽어 셈)를 제품 단위로 묶었다. 같은 제품의 옛·사용 중단·클라우드 판은 한 행이다(MySQL 5·MySQL (Old)는 MySQL,
+- 행을 만든 기준: `plugins/*/plugin.xml`에서 `label`이 있는 `<driver>` 145개(XML로 읽어 셈)를 제품 단위로 묶었다. 같은 제품의 옛·사용 중단·클라우드 판은 한 행이다(MySQL 5·MySQL (Old)는 MySQL,
   PostgreSQL (Old)는 PostgreSQL, Sybase jTDS·jConnect·SAP ASE jConnect는 SAP ASE, PrestoSQL은 Trino, TDengine Cloud는 TDengine, Timeplus Proton은 Timeplus, H2 서버·임베디드 판은 H2).
   기능이 다른 판은 따로 둔다: Azure SQL, Babelfish(같은 SQL Server 데이터 소스지만 실행 추적·에이전트·백업·계획 판단이 다름), OceanBase MySQL 모드·Oracle 모드, Db2 LUW·IBM i·z/OS.
-- 열 17개: 쿼리 편집기·결과, 프로시저 디버거, 실행 추적(SQL Server), 실제 실행 계획, 예상 실행 계획, 세션·잠금, 작업 스케줄러, 공간·로그, 유지 관리, 복제 상태, 보안 편집기,
+- 열 18개: 쿼리 편집기·결과, 프로시저 디버거, 실행 추적(SQL Server), 실제 실행 계획, 예상 실행 계획, 세션·잠금, 작업 스케줄러, 공간·로그, 저장소 관리(2026-12-25), 유지 관리, 복제 상태, 보안 편집기,
   네이티브 백업·복원, 스키마 비교, Chromite Agent 공통 도구(스키마·데이터·쿼리 도구와 `runReadOnlySql`), Agent 전용 진단 도구, 드라이버(미리 설치 / 처음 연결할 때 받음 / 직접 지정), 오프라인 묶음.
-  Agent를 두 열로 나눈 것은 "어느 데이터베이스에서나 진단"(공통 도구, 모든 행 지원)과 "전용 진단 도구는 다섯 계열만"을 한 칸에 "일부"로 섞으면 모든 DB가 제한된 것처럼 읽히기 때문이다.
+  Agent를 두 열로 나눈 것은 "어느 데이터베이스에서나 진단"(공통 도구, 세션이 하나뿐인 드라이버 말고 모두 지원)과 "전용 진단 도구는 다섯 계열만"을 한 칸에 "일부"로 섞으면 모든 DB가 제한된 것처럼 읽히기 때문이다.
 - 칸 판정 규칙:
   - 지원: 그 DB용 구현이 코드에 있고 그 DB를 위해 만든 것(Chromite가 시험했거나 upstream이 그 DB용으로 둔 코드). 작은 글씨는 조건(예: "이 PC의 pg_dump·pg_restore 사용").
   - 일부: 핵심의 일부가 빠짐. 빠진 것과 이유의 종류를 적었다. 작은 글씨는 "구체적인 이유(이유의 종류)" 순서다(예: "MySQL 8 역할은 없음(Chromite에서 아직 지원하지 않음)").
@@ -651,19 +651,26 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   - 관리 축(세션·잠금, 공간, 로그, 유지 관리, 복제, 보안): `com.seizia.chromite.model.admin`의 `ServerAdminProfile`·`ServerSpaceDialect`·`ServerLogDialect`·`MaintenanceDialect`·`ReplicationDialect`·`SecurityDialect`의 `forDataSource`
     ([swing-admin-tools.md](swing-admin-tools.md), [swing-security.md](swing-security.md)). PostgreSQL 축은 서버 종류가 `PostgreServerPostgreSQL`(TimescaleDB, Google Cloud SQL 포함)일 때만이라 다른 PostgreSQL 계열은 옛 세션 관리자(확인 필요) 또는 미지원.
     TiDB·OceanBase MySQL·NDB·YashanDB는 `MySQLDataSource`·`OracleDataSource`를 물려받아 확인 필요. Db2 LUW·Exasol은 프로세스 목록만(일부).
+  - 저장소 관리: 테이블스페이스·파일 그룹·데이터 파일의 객체 관리자와 명령(`ObjectMaintenanceActions`). SQL Server는 엔진 에디션 1~4의 사용자 데이터베이스([mssql-storage.md](mssql-storage.md), Azure SQL·Babelfish 제외),
+    Oracle([oracle-storage.md](oracle-storage.md)), PostgreSQL·TimescaleDB([swing-object-properties.md](swing-object-properties.md) "PostgreSQL 테이블스페이스"), Altibase([altibase.md](altibase.md) "테이블스페이스 관리"),
+    Mimer SQL(데이터뱅크, `MimerDatabankManager`). Db2 LUW는 지우기 전용 관리자(`DB2AbstractDropOnlyManager`)라 일부. 다른 PostgreSQL 계열은 `supportsTablespaces()`가 참이면 확인 필요, YashanDB도 물려받아 확인 필요.
+    ShardSphere는 명령은 있지만 그 서버에서 실행한 기록이 없어 확인 필요.
   - 작업 스케줄러: [swing-job-schedulers.md](swing-job-schedulers.md), [swing-sqlserver-agent.md](swing-sqlserver-agent.md). pg_cron 노드는 서버 종류가 확장을 지원할 때(Greenplum 계열, YugabyteDB, EDB, Yellowbrick은 확인 필요).
+    ShardSphere·Altibase는 만들기·바꾸기·사용 여부·삭제만 있고(`ObjectMaintenanceActions`의 작업 명령) 지금 실행과 실행 기록이 없어 일부.
   - 백업·복원: `BackupRestoreCommands.canBackUp`, `NativeBackupRestore.isSupported`([swing-backup-restore.md](swing-backup-restore.md)). Oracle은 RMAN·Data Pump가 없어 미지원.
   - 스키마 비교: [schema-compare.md](schema-compare.md)(개체 탐색기 기반, 모든 드라이버 같은 코드).
   - Agent: [ai-agent.md](ai-agent.md) "도구 카탈로그", `DbFamily.of`(드라이버 제공자 ID, 그다음 서버 제품 이름), `runReadOnlySql`(모든 DB, 읽기 판정 `AgentSqlClassifier`).
+    공통 도구가 일부인 드라이버: `plugin.xml`의 `singleConnection="true"`(Athena, BigQuery, ClickHouse, Databricks, Spanner, Snowflake, LibSQL, JDBCX, Phoenix, Gemfire XD, SnappyData, Spark, Kyuubi, Drill).
+    읽기·계획·내보내기 도구가 거절된다(`AgentSql.isSharedSession`, ai-agent.md "단일 연결 연결의 읽기 도구"). SQL Server의 MFA 로그인도 같지만 로그인 방법의 조건이라 열 설명에만 적는다.
   - 드라이버: `drivers.public` 번들 5개를 `bundle="drivers.…"`로 쓰는 드라이버가 미리 설치(SQL Server·Azure·Babelfish, Oracle, PostgreSQL·TimescaleDB·YugabyteDB·CockroachDB·CrateDB·RisingWave·Google Cloud SQL·Greenplum·Cloudberry·Greengage, MariaDB, SQLite).
-    파일 정의가 없는 Netezza·Cloudera Impala·OpenEdge·Pervasive SQL·EDB와 받을 수 없는 Cloudflare D1(404, [driver-licenses.md](driver-licenses.md))은 직접 지정. Db2 z/OS는 IBM 별도 라이선스 JAR.
+    파일 정의가 없는 Netezza·Cloudera Impala·OpenEdge·Pervasive SQL·EDB, 파일 정의가 제품에 없는 번들(`drivers.maxdb`)에만 있는 MaxDB와 받을 수 없는 Cloudflare D1(404, [driver-licenses.md](driver-licenses.md))은 직접 지정. Db2 z/OS는 IBM 별도 라이선스 JAR.
   - 오프라인 묶음: [driver-offline-bundle.md](driver-offline-bundle.md)(받을 파일이 있는 드라이버는 모두, 미리 설치된 것은 필요 없음).
-- 확인 필요 칸(111칸, 23행): Amazon Redshift(디버거, 세션, Agent 전용), Apache Doris·StarRocks(Agent 전용: MySQL 프로토콜이라 계열 판별 결과 미확인), Azure SQL·Babelfish(세션, 공간·로그, 유지 관리, 복제, 보안, Agent 전용),
+- 확인 필요 칸(122칸, 24행). 저장소 관리 11칸: Google Cloud SQL for PostgreSQL, Cloudberry, EDB, GaussDB, Greengage, Greenplum, Kingbase, Yellowbrick, YugabyteDB, YashanDB, ShardSphere. 그 밖의 111칸: Amazon Redshift(디버거, 세션, Agent 전용), Apache Doris·StarRocks(Agent 전용: MySQL 프로토콜이라 계열 판별 결과 미확인), Azure SQL·Babelfish(세션, 공간·로그, 유지 관리, 복제, 보안, Agent 전용),
   Cloudberry·Greengage·Greenplum·YugabyteDB·Yellowbrick(디버거, 세션, 작업 스케줄러, 보안, 백업, Agent 전용), CockroachDB(디버거, 예상 계획, 세션, 보안, 백업, Agent 전용), CrateDB(디버거, 세션, 백업, Agent 전용),
   EDB(세션, 작업 스케줄러, 보안, 백업, Agent 전용), GaussDB·Kingbase·RisingWave(디버거, 세션, 보안, Agent 전용), Google Cloud SQL for PostgreSQL(디버거), Materialize(디버거, 예상 계획, 세션, 백업, Agent 전용),
   NDB Cluster·TiDB·OceanBase MySQL 모드(세션, 공간·로그, 유지 관리, 복제, 보안, 백업, Agent 전용, NDB는 작업 스케줄러도), OceanBase Oracle 모드(Agent 전용), YashanDB(디버거, 실제 계획, 세션, 공간·로그, 유지 관리, 복제, 보안, Agent 전용).
   실제 서버로 시험하면 지원·미지원으로 바꾼다.
-- 데이터베이스별 기능 절: SQL Server 에이전트(Express에는 없음), Altibase(메모리·휘발성 테이블의 아이콘 색(2026-11-15 전에는 저장 방식별 글자색), 서버 출력, 세션과 잠금, 실제 계획, 복제 상태와 명령; 홈에서 지운 Altibase 줄의 내용).
+- 데이터베이스별 기능 절: SQL Server 에이전트(Express에는 없음), Altibase(메모리·휘발성 테이블의 아이콘 색(2026-11-15 전에는 저장 방식별 글자색), 서버 출력, 세션과 잠금, 개요 차트, 실제 계획, 작업과 큐, 복제 상태와 명령; 홈에서 지운 Altibase 줄의 내용).
 - 쓰기 편의: 표는 상자(`.matrix`) 안에서 가로·세로로 스크롤한다. sticky 칸은 가장 가까운 스크롤 상자에 붙으므로, 상자가 세로로도 스크롤해야 머리 행이 붙는다(상자 높이 `100vh - 96px`, 600px 아래 `75vh`).
   머리 행(`thead th`)과 첫 열(`tbody th`)이 sticky이고 왼쪽 위 칸이 가장 위(`z-index` 3). 묶음 행은 칸이 표 전체 폭이라 글자만 sticky(`span`). 쪽 자체는 가로로 스크롤하지 않는다.
   칸은 상태를 글로 쓰고(지원/일부/미지원/확인 필요), 점의 색과 모양은 같은 뜻을 되풀이할 뿐이다(색만으로 구별하지 않음).
@@ -675,12 +682,12 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   묶는 것을 싫어해 행과 설명 어디에도 Altibase 계열·기반·호환이라고 쓰지 않는다. 칸은 이 브랜치 시점의 코드와 ShardSphere 서버 확인([shardsphere.md](shardsphere.md),
   [altibase.md](altibase.md), [swing-admin-tools.md](swing-admin-tools.md), [drivers.md](drivers.md))으로 정했다:
   쿼리 편집기 지원; 디버거·실행 추적·네이티브 백업·Agent 전용 진단은 "Chromite에서 아직 지원하지 않음"(DB가 제공하지 않는지는 확인하지 않음); 실제 계획 지원(2026-11-17 ShardSphere
-  서버에서 `SELECT 1 FROM DUAL`의 실제 계획 확인); 예상 계획 지원(메타 노드에서 확인); 세션·잠금 지원(프로세스 7행, 잠금 탭 오류 없음); 작업 스케줄러는 읽기 전용 목록;
-  공간·로그는 일부(공간 사용량 탭만, 서버 로그 없음); 유지 관리는 확인 필요(같은 개체 동작 코드, 이 서버에서 TRUNCATE·컴파일을 실행해 보지 않음); 복제 상태는 GEMINI 읽기 전용;
+  서버에서 `SELECT 1 FROM DUAL`의 실제 계획 확인); 예상 계획 지원(메타 노드에서 확인); 세션·잠금 지원(프로세스 7행, 잠금 탭 오류 없음); 작업 스케줄러는 일부(만들기·바꾸기·사용 여부·삭제, 2026-11-21 서버 확인);
+  공간·로그는 일부(공간 사용량 탭만, 서버 로그 없음); 유지 관리는 일부(유지 관리 창은 없고 개체 동작만, 큐 압축을 이 서버에서 확인); 복제 상태는 GEMINI 읽기 전용;
   보안은 사용자 읽기 전용 목록; 스키마 비교·Agent 공통 도구 지원; 드라이버 미리 설치, 오프라인 묶음 필요 없음.
-  데이터베이스별 기능 절에 ShardSphere 줄(Altibase 줄 앞): 미리 설치된 드라이버, 개체 탐색기, 서버 예약어 강조, 저장소 관리, 작업 모니터의 개요 차트·잠금·공간·GEMINI 복제 상태,
-  메타 노드의 샤딩 탐색기, `NODE[...]`·`SHARD` 문장의 실행 전 확인과 자동 완성, 테이블 TTL과 샤드 키. "샤딩"의 `샤`·`딩`은 이전 사이트에 없던 글자라 헤드리스 Edge로 그려 확인했다.
-  남긴 것: 쪽 머리의 "Chromite 0.1.3의 코드와 설계 문서로 확인한 내용만"과 Altibase 행의 "공간·로그 미지원"은 그 뒤에 들어온 공간 사용량 탭(#323)과 맞지 않는다(이번 범위 밖, 보고만).
+  데이터베이스별 기능 절에 ShardSphere 줄(Altibase 줄 앞): 미리 설치된 드라이버, 개체 탐색기, 서버 예약어 강조, 작업과 큐, 스트림 개체, 테이블 TTL 설정, 작업 모니터의 개요 차트·잠금·공간·GEMINI 복제 상태,
+  메타 노드의 샤딩 탐색기, `NODE[...]`·`SHARD` 문장의 실행 전 확인과 자동 완성, 테이블의 샤드 키. "샤딩"의 `샤`·`딩`은 이전 사이트에 없던 글자라 헤드리스 Edge로 그려 확인했다.
+- 기준 버전: 쪽 머리의 "Chromite 26.3.1의 코드와 설계 문서로 확인한 내용만"(2026-12-25). 표를 코드와 다시 맞출 때 함께 올린다.
 
 ### 파비콘과 공유 이미지 (2026-11-07)
 
@@ -1485,3 +1492,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-24 개인정보 페이지의 `@ai` 문장을 바뀐 동작에 맞춤(작업 702, `chromite/task-702-ai-command-provider`): 요청은 Chromite Agent에서 마지막으로 고른 제공자로 가고, 그 제공자가 설정되어 있지 않으면 멈춘다(`AIAgentProviders.getRequestProfile`, [ai-agent.md](ai-agent.md) "`@ai`의 제공자"). 작업 700 항목의 `AISettings.getDefaultConfiguration`은 26.3.0까지의 동작이다. 이 동작이 든 버전과 함께 나가야 한다.
 - 2026-12-24 26.3.1 준비(`chromite/release-26-3-1`): `@ai`가 Chromite Agent에서 고른 제공자를 씀, 도구 결과의 저장된 비밀번호 가림, 사이트의 안내 쪽 다섯 개와 검색 엔진용 정보, 개인정보 페이지(#887-#894)
 - 2026-12-24 26.3.1 릴리스 기록(하네스 `record`): 26.3.0 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
+- 2026-12-25 지원 범위 페이지를 26.3.1 코드에 맞춤(작업 699, `chromite/task-699-support-page`): 고친 칸 20개(SQL Server 서버 역할 구성원, ShardSphere·Altibase 작업, ShardSphere 유지 관리, MaxDB 드라이버, 세션이 하나뿐인 드라이버 14개의 Agent 공통 도구), 저장소 관리 열, 스키마 비교 설명("사이트" > "기능과 지원 범위 페이지"). 다음 배포 때 나간다.
