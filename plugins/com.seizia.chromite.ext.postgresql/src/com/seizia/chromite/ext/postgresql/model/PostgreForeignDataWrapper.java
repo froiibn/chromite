@@ -20,9 +20,12 @@ package com.seizia.chromite.ext.postgresql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import org.jkiss.utils.ArrayUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -30,6 +33,13 @@ import java.util.Map;
 
 /**
  * PostgreForeignDataWrapper
+ *
+ * Design: the names of the handler and the validator are read together with the wrapper. The DDL names them with their
+ * schemas, and the schema of either may be hidden by the connection's filter, where the model has no such function.
+ *
+ * Change history:
+ * - 2026-12-25 Chromite: the DDL quotes the names, names the functions with their schemas and leaves out an empty OPTIONS;
+ *   the validator is looked up in its own schema, not the handler's (defect 713, docs/chromite/postgresql-foreign-options.md).
  */
 public class PostgreForeignDataWrapper extends PostgreInformation implements PostgreScriptObject {
 
@@ -40,6 +50,11 @@ public class PostgreForeignDataWrapper extends PostgreInformation implements Pos
     private long handlerProcId;
     private long validatorProcId;
     private long handlerSchemaId;
+    private String handlerSchemaName;
+    private String handlerName;
+    private long validatorSchemaId;
+    private String validatorSchemaName;
+    private String validatorName;
 
     public PostgreForeignDataWrapper(PostgreDatabase database, ResultSet dbResult)
         throws SQLException
@@ -57,6 +72,11 @@ public class PostgreForeignDataWrapper extends PostgreInformation implements Pos
         this.handlerProcId = JDBCUtils.safeGetLong(dbResult, "fdwhandler");
         this.validatorProcId = JDBCUtils.safeGetLong(dbResult, "fdwvalidator");
         this.handlerSchemaId = JDBCUtils.safeGetLong(dbResult, "handler_schema_id");
+        this.handlerSchemaName = JDBCUtils.safeGetString(dbResult, "handler_schema_name");
+        this.handlerName = JDBCUtils.safeGetString(dbResult, "handler_name");
+        this.validatorSchemaId = JDBCUtils.safeGetLong(dbResult, "validator_schema_id");
+        this.validatorSchemaName = JDBCUtils.safeGetString(dbResult, "validator_schema_name");
+        this.validatorName = JDBCUtils.safeGetString(dbResult, "validator_name");
         this.options = PostgreUtils.safeGetStringArray(dbResult, "fdwoptions");
     }
 
@@ -90,21 +110,25 @@ public class PostgreForeignDataWrapper extends PostgreInformation implements Pos
 
     @Property(viewable = false, order = 10)
     public PostgreProcedure getValidator(DBRProgressMonitor monitor) throws DBException {
-        return getDatabase().getProcedure(monitor, handlerSchemaId, validatorProcId);
+        return getDatabase().getProcedure(monitor, validatorSchemaId, validatorProcId);
     }
 
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
-        PostgreProcedure handler = getHandler(monitor);
-        PostgreProcedure validator = getValidator(monitor);
+        String quotedName = DBUtils.getQuotedIdentifier(this);
         return
-            "-- Foreign data wrapper: " + getName() + "\n\n" +
-                "-- DROP FOREIGN DATA WRAPPER " + getName() + ";\n\n" +
-                "CREATE FOREIGN DATA WRAPPER " + getName() + "\n\t" +
-                (handler == null ? "" : "HANDLER " + handler.getName() + "\n\t") +
-                (validator == null ? "" : "VALIDATOR " + validator.getName() + "\n\t") +
-                "OPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.options);
+            "-- Foreign data wrapper: " + CommonUtils.getSingleLineString(getName()) + "\n\n" +
+                "-- DROP FOREIGN DATA WRAPPER " + CommonUtils.getSingleLineString(quotedName) + ";\n\n" +
+                "CREATE FOREIGN DATA WRAPPER " + quotedName +
+                (handlerName == null ? "" : "\n\tHANDLER " + getFunctionNameInSQL(handlerSchemaName, handlerName)) +
+                (validatorName == null ? "" : "\n\tVALIDATOR " + getFunctionNameInSQL(validatorSchemaName, validatorName)) +
+                (ArrayUtils.isEmpty(this.options) ? "" : "\n\tOPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.options));
+    }
+
+    @NotNull
+    private String getFunctionNameInSQL(@NotNull String schemaName, @NotNull String functionName) {
+        return DBUtils.getQuotedIdentifier(getDataSource(), schemaName) + "." + DBUtils.getQuotedIdentifier(getDataSource(), functionName);
     }
 
     @Override

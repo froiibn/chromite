@@ -67,6 +67,8 @@ import java.util.*;
  * - 2026-12-06 {@link JobCache}: 이름으로 찾을 때 이름을 조건으로 묶음(첫 행을 돌려줘 "새 작업"의 이름 고르기가 끝나지 않던 것), 작업 표를
  *   찾았는지 기억({@link JobCache#isJobTableFound}, "새 작업"은 그때만), 읽기 오류를 모델이 대화상자로 띄우던 것을 지우고 호출한 쪽에 넘김
  *   (대화상자를 닫을 때까지 읽던 작업이 멈췄음) (앱 변경 264, docs/chromite/swing-job-schedulers.md "pgAgent 작업 이름 조회")
+ * - 2026-12-25 {@link ForeignDataWrapperCache}: 처리기와 검증 함수의 이름과 스키마를 래퍼와 함께 읽음 (결함 713,
+ *   docs/chromite/postgresql-foreign-options.md)
  */
 public class PostgreDatabase extends JDBCRemoteInstance
     implements
@@ -1254,9 +1256,14 @@ public class PostgreDatabase extends JDBCRemoteInstance
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull PostgreDatabase owner)
             throws SQLException {
             return session.prepareStatement(
-                "SELECT l.oid,l.*,p.pronamespace as handler_schema_id " +
+                "SELECT l.oid,l.*," +
+                    "\nh.pronamespace AS handler_schema_id,hn.nspname AS handler_schema_name,h.proname AS handler_name," +
+                    "\nv.pronamespace AS validator_schema_id,vn.nspname AS validator_schema_name,v.proname AS validator_name" +
                     "\nFROM pg_catalog.pg_foreign_data_wrapper l" +
-                    "\nLEFT OUTER JOIN pg_catalog.pg_proc p ON p.oid=l.fdwhandler " +
+                    "\nLEFT OUTER JOIN pg_catalog.pg_proc h ON h.oid=l.fdwhandler" +
+                    "\nLEFT OUTER JOIN pg_catalog.pg_namespace hn ON hn.oid=h.pronamespace" +
+                    "\nLEFT OUTER JOIN pg_catalog.pg_proc v ON v.oid=l.fdwvalidator" +
+                    "\nLEFT OUTER JOIN pg_catalog.pg_namespace vn ON vn.oid=v.pronamespace" +
                     "\nORDER BY l.fdwname"
             );
         }

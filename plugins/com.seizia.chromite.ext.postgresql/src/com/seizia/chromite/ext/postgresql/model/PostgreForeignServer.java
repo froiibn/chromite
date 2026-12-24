@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.postgresql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
@@ -28,6 +29,9 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectCache;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
+import org.jkiss.utils.ArrayUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -36,6 +40,11 @@ import java.util.Map;
 
 /**
  * PostgreForeignServer
+ *
+ * Change history:
+ * - 2026-12-25 Chromite: the DDL quotes the names, has TYPE and VERSION and leaves out an empty OPTIONS; the user mappings are
+ *   read from pg_user_mappings alone, which every user can read, unlike pg_authid (defect 713,
+ *   docs/chromite/postgresql-foreign-options.md).
  */
 public class PostgreForeignServer extends PostgreInformation implements PostgreScriptObject {
 
@@ -117,16 +126,11 @@ public class PostgreForeignServer extends PostgreInformation implements PostgreS
             throws SQLException
         {
             return session.prepareStatement(
-                "select distinct " +
-                "\nfs.srvname, " +
-                "\ncase when rolname is null then 'public' else rolname end rolname, " +
-                "\nsrvoptions,  " +
-                "\numoptions  " +
-                "\nfrom pg_user_mappings um  " +
-                "\njoin pg_foreign_server fs on um.srvid = fs.OID  " +
-                "\nleft join pg_authid pa on um.umuser = pa.OID " +
-                "\nwhere fs.OID = " + owner.getObjectId() +
-                "\nORDER BY srvname"
+                "SELECT um.umid AS oid,um.umuser,um.usename,fs.srvoptions,um.umoptions" +
+                "\nFROM pg_catalog.pg_user_mappings um" +
+                "\nJOIN pg_catalog.pg_foreign_server fs ON um.srvid=fs.oid" +
+                "\nWHERE fs.oid=" + owner.getObjectId() +
+                "\nORDER BY um.usename"
             );
         }
 
@@ -151,12 +155,15 @@ public class PostgreForeignServer extends PostgreInformation implements PostgreS
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        String quotedName = DBUtils.getQuotedIdentifier(this);
         return
-            "-- Foreign server: " + getName() + "\n\n" +
-                "-- DROP SERVER " + getName() + ";\n\n" +
-                "CREATE SERVER " + getName() + "\n\t" +
-                "FOREIGN DATA WRAPPER " + getForeignDataWrapper(monitor).getName() + "\n\t" +
-                "OPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.options);
+            "-- Foreign server: " + CommonUtils.getSingleLineString(getName()) + "\n\n" +
+                "-- DROP SERVER " + CommonUtils.getSingleLineString(quotedName) + ";\n\n" +
+                "CREATE SERVER " + quotedName +
+                (type == null ? "" : "\n\tTYPE " + SQLUtils.quoteString(this, type)) +
+                (version == null ? "" : "\n\tVERSION " + SQLUtils.quoteString(this, version)) +
+                "\n\tFOREIGN DATA WRAPPER " + DBUtils.getQuotedIdentifier(getForeignDataWrapper(monitor)) +
+                (ArrayUtils.isEmpty(this.options) ? "" : "\n\tOPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.options));
     }
 
     @Override
