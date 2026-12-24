@@ -13,6 +13,7 @@
     <packaging>pom</packaging>
 
     <modules>
+        <module>com.seizia.chromite.bundle.copilot</module>
         <module>com.seizia.chromite.model</module>
         <module>com.seizia.chromite.model.ai</module>
         <module>com.seizia.chromite.model.cli</module>

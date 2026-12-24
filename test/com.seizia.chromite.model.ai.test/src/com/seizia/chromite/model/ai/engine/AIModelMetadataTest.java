@@ -18,7 +18,6 @@
 package com.seizia.chromite.model.ai.engine;
 
 import com.google.gson.Gson;
-import com.seizia.chromite.model.ai.engine.copilot.dto.CopilotModel;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIModels;
 import com.seizia.chromite.model.ai.engine.openai.dto.OAIModel;
 import com.seizia.chromite.junit.ChromiteUnitTest;
@@ -30,7 +29,7 @@ import java.util.Set;
 /**
  * Model metadata parsed from provider model list responses.
  *
- * 설계: 제공자 응답(OpenAI 호환 models, Copilot models)에서 읽은 값만 검증한다.
+ * 설계: 제공자 응답(OpenAI 호환 models)에서 읽은 값만 검증한다.
  *
  * 변경 이력:
  * - 2026-11-06 dbeaver.com AI 모델 카탈로그 제거: 카탈로그 보강(AIModelCatalogEntry.enrich, CopilotModel.toAIModel(entry),
@@ -90,37 +89,5 @@ class AIModelMetadataTest extends ChromiteUnitTest {
             Assertions.assertNull(model.contextWindowSize());
         }
         Assertions.assertNull(OpenAIModels.fromApiModel(GSON.fromJson("{\"id\":\"custom\"}", OAIModel.class)).contextWindowSize());
-    }
-
-    @Test
-    void copilotPreservesSeparateLimitsAndExplicitCapabilities() {
-        CopilotModel response = GSON.fromJson("""
-            {"id":"custom-chat","capabilities":{
-              "type":"chat",
-              "limits":{"max_context_window_tokens":128000,"max_prompt_tokens":96000,"max_output_tokens":32000},
-              "supports":{"streaming":true,"tool_calls":true,"vision":false,"reasoning_effort":["low","high"]}
-            }}
-            """, CopilotModel.class);
-
-        AIModel model = response.toAIModel();
-
-        Assertions.assertEquals(128_000, model.contextWindowSize());
-        Assertions.assertEquals(96_000, model.inputTokenLimit());
-        Assertions.assertEquals(32_000, model.outputTokenLimit());
-        Assertions.assertFalse(model.imageInputSupported());
-        Assertions.assertEquals(Set.of(
-            AIModelFeature.CHAT, AIModelFeature.STREAMING, AIModelFeature.TOOL_CALL, AIModelFeature.REASONING
-        ), model.features());
-    }
-
-    @Test
-    void missingCopilotCapabilitiesDoNotInventLimitsOrStreamingSupport() {
-        AIModel model = GSON.fromJson("{\"id\":\"legacy-chat\"}", CopilotModel.class).toAIModel();
-
-        Assertions.assertEquals(Set.of(AIModelFeature.CHAT), model.features());
-        Assertions.assertNull(model.contextWindowSize());
-        Assertions.assertNull(model.inputTokenLimit());
-        Assertions.assertNull(model.outputTokenLimit());
-        Assertions.assertNull(model.maxTemperature());
     }
 }

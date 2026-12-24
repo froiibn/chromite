@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.seizia.chromite</groupId>
+    <artifactId>plugins</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <relativePath>../</relativePath>
+  </parent>
+  <artifactId>com.seizia.chromite.bundle.copilot</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>eclipse-plugin</packaging>
+
+  <properties>
+    <!-- A new SDK version needs its own runtime version and hashes: CopilotRuntimePackage (docs/chromite/copilot-provider.md) -->
+    <copilot.sdk.version>2.0.16</copilot.sdk.version>
+    <jackson.version>2.23.0</jackson.version>
+    <jackson.annotations.version>2.23</jackson.annotations.version>
+  </properties>
+
+  <build>
+    <plugins>
+      <!-- The Copilot SDK and Jackson are not in the target platform: embed them via Bundle-ClassPath (lib/*.jar), as the
+           Swing bundle does. The jars are copied from Maven Central before compilation instead of being committed.
+           The Copilot runtime (about 100 MB per system) is not here: Chromite downloads it on first use. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>copy-copilot-libraries</id>
+            <phase>generate-resources</phase>
+            <goals>
+              <goal>copy</goal>
+            </goals>
+            <configuration>
+              <artifactItems>
+                <artifactItem>
+                  <groupId>com.microsoft</groupId>
+                  <artifactId>copilot-sdk</artifactId>
+                  <version>${copilot.sdk.version}</version>
+                  <destFileName>copilot-sdk.jar</destFileName>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>com.fasterxml.jackson.core</groupId>
+                  <artifactId>jackson-core</artifactId>
+                  <version>${jackson.version}</version>
+                  <destFileName>jackson-core.jar</destFileName>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>com.fasterxml.jackson.core</groupId>
+                  <artifactId>jackson-databind</artifactId>
+                  <version>${jackson.version}</version>
+                  <destFileName>jackson-databind.jar</destFileName>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>com.fasterxml.jackson.core</groupId>
+                  <artifactId>jackson-annotations</artifactId>
+                  <version>${jackson.annotations.version}</version>
+                  <destFileName>jackson-annotations.jar</destFileName>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>com.fasterxml.jackson.datatype</groupId>
+                  <artifactId>jackson-datatype-jsr310</artifactId>
+                  <version>${jackson.version}</version>
+                  <destFileName>jackson-datatype-jsr310.jar</destFileName>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>com.fasterxml.jackson.datatype</groupId>
+                  <artifactId>jackson-datatype-jdk8</artifactId>
+                  <version>${jackson.version}</version>
+                  <destFileName>jackson-datatype-jdk8.jar</destFileName>
+                </artifactItem>
+              </artifactItems>
+              <outputDirectory>${project.basedir}/lib</outputDirectory>
+              <overWriteReleases>true</overWriteReleases>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

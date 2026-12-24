@@ -374,7 +374,7 @@ public class ChatCompletionsClient extends AbstractHttpAIClient {
      * A tool call of the response; the arguments are JSON text.
      */
     @NotNull
-    static AIFunctionCall toFunctionCall(
+    public static AIFunctionCall toFunctionCall(
         @Nullable String id,
         @Nullable String name,
         @Nullable String argumentsJson,
@@ -461,7 +461,7 @@ public class ChatCompletionsClient extends AbstractHttpAIClient {
     }
 
     @NotNull
-    private static String getToolCallId(@NotNull AIFunctionCall call) {
+    public static String getToolCallId(@NotNull AIFunctionCall call) {
         Map<String, String> metadata = call.getMessageMetadata();
         String id = metadata == null ? null : metadata.get(TOOL_CALL_ID);
         // Calls made by another engine earlier in the chat (or returned without an ID) get one that pairs call and result

@@ -48,6 +48,7 @@ import org.eclipse.osgi.util.NLS;
  *   제공자 질문({@code ai_model_provider})을 지움 (앱 변경 #110, docs/chromite/ai-agent.md "채팅 도구 창")
  * - 2026-12-15 {@code ai_options_command}, {@code ai_command_*}: Options의 @ai 명령 탭(실행 확인 규칙) (앱 변경 393,
  *   docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
+ * - 2026-12-25 {@code ai_copilot_*}: GitHub Copilot의 토큰 칸, 실행 파일 내려받기, 로그인 (작업 36, docs/chromite/copilot-provider.md)
  */
 public class AiMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.AiMessages"; //$NON-NLS-1$
@@ -191,6 +192,16 @@ public class AiMessages extends NLS {
     public static String ai_options_base_url_openai;
     public static String ai_options_host;
     public static String ai_options_model;
+    public static String ai_copilot_title;
+    public static String ai_copilot_token;
+    public static String ai_copilot_token_kind;
+    public static String ai_copilot_unsupported;
+    public static String ai_copilot_download_question;
+    public static String ai_copilot_download;
+    public static String ai_copilot_license;
+    public static String ai_copilot_sign_in;
+    public static String ai_copilot_enter_code;
+    public static String ai_copilot_open_github;
     public static String ai_options_test;
     public static String ai_options_testing;
     public static String ai_options_test_ok;

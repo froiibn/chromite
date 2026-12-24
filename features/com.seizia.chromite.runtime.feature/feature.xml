@@ -39,6 +39,7 @@
     <!-- our plugins -->
 
     <plugin id="org.jkiss.utils" version="0.0.0" />
+    <plugin id="com.seizia.chromite.bundle.copilot" version="0.0.0" />
     <plugin id="com.seizia.chromite.model" version="0.0.0" />
     <plugin id="com.seizia.chromite.model.security" version="0.0.0" />
     <plugin id="com.seizia.chromite.model.cli" version="0.0.0" />

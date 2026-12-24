@@ -1,7 +1,6 @@
 /*
- * DBeaver - Universal Database Manager
- * Copyright (C) 2010-2026 DBeaver Corp and others
- * Modifications Copyright (C) 2026 Chromite contributors
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,147 +17,102 @@
 package com.seizia.chromite.model.ai.engine.copilot;
 
 import com.google.gson.annotations.SerializedName;
-import org.jkiss.code.NotNull;
-import org.jkiss.code.Nullable;
-import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.ai.AIConfigurationProfile;
-import com.seizia.chromite.model.ai.engine.AIModel;
 import com.seizia.chromite.model.ai.engine.BaseAIEngineProperties;
 import com.seizia.chromite.model.ai.utils.AIUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.SecureProperty;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
-import java.util.List;
-
 /**
- * GitHub Copilot engine settings.
+ * Settings of the GitHub Copilot provider: the GitHub token and the model.
  *
- * 설계: 컨텍스트 크기는 사용자가 저장한 값이나 모델을 고를 때 Copilot 모델 목록 응답에서 받은 값(selectModel)만 쓴다.
- * temperature는 저장한 값을 쓰고, 값이 없으면 AIUtils.DEFAULT_TEMPERATURE를 쓴다.
+ * 설계:
+ * <ul>
+ *     <li>토큰은 사용자가 만든 fine-grained personal access token이거나 로그인({@link CopilotAccountAuthenticator})으로 받은 토큰이다. 실행 파일은 둘을
+ *     똑같이 받으므로 칸도 하나다. 다른 제공자의 키처럼 OS 보안 저장소에만 둔다.</li>
+ *     <li>비밀 이름과 설정 키는 옛 Copilot 엔진의 것({@value #LEGACY_TOKEN_SECRET}, {@code gpt.model})을 쓰지 않는다. 옛 토큰은 DBeaver Corp의 OAuth
+ *     앱에 준 것이라 다시 보내면 안 된다. 옛 설정은 읽어도 "설정하지 않음"이 되고, 저장하거나 지울 때 옛 토큰을 보안 저장소에서 지운다.</li>
+ *     <li>환경 변수({@code GH_TOKEN} 등)는 읽지 않는다. 다른 도구에 준 토큰이 모르게 쓰이지 않게 한다.</li>
+ * </ul>
  *
  * 변경 이력:
- * - 2026-11-06 dbeaver.com AI 모델 카탈로그 제거: 모델 이름으로 카탈로그에서 컨텍스트 크기와 기본 temperature를 찾던 코드
- *   (CopilotModels.getModelByName 사용)를 삭제했다. 그 결과 저장값과 같아진 getEffectiveTemperature(),
- *   getEffectiveContextWindowSize() 재정의, getConfiguredContextWindowSize()도 삭제했다.
+ * - 2026-12-25 최초 작성 (작업 36, docs/chromite/copilot-provider.md "설정")
  */
 public class CopilotProperties extends BaseAIEngineProperties {
-    public static final String ENV_TOKEN = "COPILOT_GITHUB_TOKEN";
-    public static final String ENV_GH_TOKEN = "GH_TOKEN";
-    public static final String ENV_GITHUB_TOKEN = "GITHUB_TOKEN";
-    public static final String ENV_MODEL = "COPILOT_MODEL";
-    public static final String ENV_AUTH_URL = "CHROMITE_AI_COPILOT_AUTH_URL";
 
-    private static final String COPILOT_ACCESS_TOKEN = "copilot.access.token";
-    private static final String GPT_MODEL = "gpt.model";
-    private static final String GPT_CONTEXT_WINDOW_SIZE = "gpt.contextWindowSize";
+    private static final String TOKEN_SECRET = "copilot.githubToken"; //$NON-NLS-1$
+    private static final String LEGACY_TOKEN_SECRET = "copilot.access.token"; //$NON-NLS-1$
 
     @Nullable
     @SecureProperty
-    @SerializedName(COPILOT_ACCESS_TOKEN)
-    private String token;
+    @SerializedName(TOKEN_SECRET)
+    private String gitHubToken;
 
     @Nullable
-    @SerializedName(GPT_MODEL)
+    @SerializedName("copilot.model")
     private String model;
 
     @Nullable
-    @SerializedName(GPT_CONTEXT_WINDOW_SIZE)
-    private Integer contextWindowSize;
-
-    @Nullable
-    @Property(order = 1, password = true, required = true)
-    public String getToken() {
-        return token;
+    @Property(order = 1, password = true)
+    public String getGitHubToken() {
+        return gitHubToken;
     }
 
-    @NotNull
-    public String getBaseAuthUrl() {
-        return CopilotConstants.BASE_AUTH_URL;
-    }
-
-    public void setToken(@Nullable String token) {
-        this.token = token;
+    public void setGitHubToken(@Nullable String gitHubToken) {
+        this.gitHubToken = CommonUtils.isEmptyTrimmed(gitHubToken) ? null : gitHubToken.trim();
     }
 
     @Nullable
-    @Property(order = 2)
+    @Override
+    @Property(order = 2, required = true)
     public String getModel() {
         return model;
     }
 
-    public void setModel(@Nullable String model) {
-        this.model = model;
+    @Override
+    public void setModel(@NotNull String model) {
+        this.model = CommonUtils.isEmptyTrimmed(model) ? null : model.trim();
     }
 
-    @Override
-    public void selectModel(@NotNull AIModel model) {
-        setModel(model.name());
-        setContextWindowSize(model.contextWindowSize());
-    }
-
-    @Override
-    @Property(order = 3)
-    public double getTemperature() {
-        return Double.isFinite(temperature) ? temperature : AIUtils.DEFAULT_TEMPERATURE;
-    }
-
-    @Override
+    /**
+     * Not a setting: the runtime knows the model's limit, and the chat assumes the size of hosted models.
+     */
     @Nullable
-    @Property(order = 4, min = 1)
+    @Override
     public Integer getContextWindowSize() {
-        return contextWindowSize;
-    }
-
-    public void setContextWindowSize(@Nullable Integer contextWindowSize) {
-        this.contextWindowSize = contextWindowSize;
-    }
-
-    /**
-     * Resolve secrets from the secret controller.
-     */
-    public void resolveSecrets(@NotNull AIConfigurationProfile profile) throws DBException {
-        if (token == null) {
-            token = AIUtils.getSecretValueOrDefault(profile, CopilotConstants.COPILOT_ACCESS_TOKEN, token);
-        }
-    }
-
-    /**
-     * Save secrets to the secret controller.
-     */
-    public void saveSecrets(@NotNull AIConfigurationProfile profile) throws DBException {
-        AIUtils.setSecretValue(profile, CopilotConstants.COPILOT_ACCESS_TOKEN, token);
+        return null;
     }
 
     @Override
-    public void deleteSecrets(@NotNull AIConfigurationProfile profile) throws DBException {
-        AIUtils.deleteSecretValue(profile, CopilotConstants.COPILOT_ACCESS_TOKEN);
+    public double getTemperature() {
+        return AIUtils.normalizeTemperature(temperature);
     }
 
     @Override
     public boolean isValidConfiguration() {
-        return !CommonUtils.isEmpty(getEffectiveToken());
+        return !CommonUtils.isEmpty(gitHubToken) && !CommonUtils.isEmpty(model);
     }
 
-    @NotNull
     @Override
-    public List<String> getEnvironmentVariables() {
-        return List.of(ENV_TOKEN, ENV_GH_TOKEN, ENV_GITHUB_TOKEN, ENV_MODEL, ENV_AUTH_URL);
+    public void resolveSecrets(@NotNull AIConfigurationProfile profile) throws DBException {
+        if (gitHubToken == null) {
+            gitHubToken = AIUtils.getSecretValueOrDefault(profile, TOKEN_SECRET, null);
+        }
     }
 
-    @Nullable
     @Override
-    protected String getEnvironmentModel() {
-        return getEnvironmentValue(ENV_MODEL);
+    public void saveSecrets(@NotNull AIConfigurationProfile profile) throws DBException {
+        AIUtils.setSecretValue(profile, TOKEN_SECRET, gitHubToken);
+        AIUtils.deleteSecretValue(profile, LEGACY_TOKEN_SECRET);
     }
 
-    @Nullable
-    public String getEffectiveToken() {
-        return resolveEnvironmentValue(getToken(), ENV_TOKEN, ENV_GH_TOKEN, ENV_GITHUB_TOKEN);
-    }
-
-    @NotNull
-    public String getEffectiveBaseAuthUrl() {
-        return resolveEnvironmentValue(getBaseAuthUrl(), ENV_AUTH_URL);
+    @Override
+    public void deleteSecrets(@NotNull AIConfigurationProfile profile) throws DBException {
+        AIUtils.deleteSecretValue(profile, TOKEN_SECRET);
+        AIUtils.deleteSecretValue(profile, LEGACY_TOKEN_SECRET);
     }
 }

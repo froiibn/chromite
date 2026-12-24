@@ -12,7 +12,6 @@ Export-Package: com.seizia.chromite.model.ai,
  com.seizia.chromite.model.ai.engine.anthropic,
  com.seizia.chromite.model.ai.engine.chatcompletions,
  com.seizia.chromite.model.ai.engine.copilot,
- com.seizia.chromite.model.ai.engine.copilot.dto,
  com.seizia.chromite.model.ai.engine.ollama,
  com.seizia.chromite.model.ai.engine.ollama.dto,
  com.seizia.chromite.model.ai.engine.openai,
@@ -29,7 +28,8 @@ Bundle-Release-Date: 20261116
 Bundle-RequiredExecutionEnvironment: JavaSE-21
 Bundle-ActivationPolicy: lazy
 Automatic-Module-Name: com.seizia.chromite.model.ai
-Require-Bundle: com.seizia.chromite.model.jdbc,
+Require-Bundle: com.seizia.chromite.bundle.copilot,
+ com.seizia.chromite.model.jdbc,
  com.seizia.chromite.model.security,
  com.seizia.chromite.model.sql,
  com.seizia.chromite.registry;visibility:=reexport

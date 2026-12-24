@@ -34,7 +34,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
  *   getCachedModelCatalog, getCachedCatalogEntry, findCatalogEntry, mapModels)를 삭제했다.
  *   컨텍스트 크기는 설정값만 쓴다(없으면 호출자 AIEngineRequestFactory가 AIConstants.DEFAULT_CONTEXT_WINDOW_SIZE를 쓴다).
  *   요청 temperature는 카탈로그의 미지원 표시로 빼지 않는다. 제공자가 temperature를 거부하면
- *   클라이언트(OpenAIClientResponses, CopilotClientResponses)가 temperature를 빼고 다시 보낸다.
+ *   클라이언트(OpenAIClientResponses)가 temperature를 빼고 다시 보낸다.
  */
 public abstract class BaseCompletionEngine<PROPS extends AIEngineProperties> implements AIEngine<PROPS> {
 

@@ -18,8 +18,6 @@
 package com.seizia.chromite.model.ai;
 
 import org.jkiss.code.NotNull;
-import com.seizia.chromite.model.ai.engine.copilot.CopilotCompletionEngine;
-import com.seizia.chromite.model.ai.engine.copilot.CopilotProperties;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIEngine;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIProperties;
 import com.seizia.chromite.model.ai.engine.openai.OpenAiUtils;
@@ -65,9 +63,6 @@ class AIImageDimensionsTest {
         OpenAIProperties openAIProperties = new OpenAIProperties();
         openAIProperties.setModel("gpt-4o-mini");
         Assertions.assertEquals(8500, new OpenAIEngine<>(openAIProperties).estimateImageTokens(image));
-        CopilotProperties copilotProperties = new CopilotProperties();
-        copilotProperties.setModel("gpt-4o-mini");
-        Assertions.assertEquals(8500, new CopilotCompletionEngine<>(copilotProperties).estimateImageTokens(image));
         Assertions.assertEquals(8500, OpenAiUtils.estimateImageTokens("gpt-4o-mini-2024-07-18", image));
         Assertions.assertEquals(AIImageAttachment.DEFAULT_TOKEN_ESTIMATE, OpenAiUtils.estimateImageTokens("gpt-4o", image));
         AIImageAttachment invalid = AIImageAttachment.fromBytes("invalid.png", new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10});

@@ -19,7 +19,6 @@ package com.seizia.chromite.model.ai.engine;
 
 import org.jkiss.code.NotNull;
 import com.seizia.chromite.model.ai.AIConstants;
-import com.seizia.chromite.model.ai.engine.copilot.CopilotProperties;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIEngine;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIProperties;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
@@ -72,11 +71,7 @@ class AIModelSelectionTest extends ChromiteUnitTest {
         properties.selectModel(new AIModel("custom-model-without-metadata", null, Set.of(AIModelFeature.CHAT)));
 
         Assertions.assertEquals("custom-model-without-metadata", properties.getModel());
-        if (properties instanceof OpenAIProperties) {
-            Assertions.assertEquals(AIConstants.DEFAULT_CONTEXT_WINDOW_SIZE, properties.getContextWindowSize());
-        } else {
-            Assertions.assertNull(properties.getContextWindowSize());
-        }
+        Assertions.assertEquals(AIConstants.DEFAULT_CONTEXT_WINDOW_SIZE, properties.getContextWindowSize());
     }
 
     @Test
@@ -104,8 +99,6 @@ class AIModelSelectionTest extends ChromiteUnitTest {
     private static Stream<AIEngineProperties> propertiesWithContextWindow(int contextWindowSize) {
         OpenAIProperties openAi = new OpenAIProperties();
         openAi.setContextWindowSize(contextWindowSize);
-        CopilotProperties copilot = new CopilotProperties();
-        copilot.setContextWindowSize(contextWindowSize);
-        return Stream.of(openAi, copilot);
+        return Stream.of(openAi);
     }
 }

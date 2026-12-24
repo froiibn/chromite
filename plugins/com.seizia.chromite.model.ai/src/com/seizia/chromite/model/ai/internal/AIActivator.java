@@ -19,6 +19,7 @@ package com.seizia.chromite.model.ai.internal;
 
 import org.eclipse.core.runtime.Plugin;
 import org.jkiss.code.NotNull;
+import com.seizia.chromite.model.ai.engine.copilot.CopilotRuntime;
 import com.seizia.chromite.model.impl.preferences.BundlePreferenceStore;
 import org.osgi.framework.BundleContext;
 
@@ -32,5 +33,11 @@ public class AIActivator extends Plugin {
         super.start(context);
         
         new BundlePreferenceStore(getBundle());
+    }
+
+    @Override
+    public void stop(@NotNull BundleContext context) throws Exception {
+        CopilotRuntime.shutdown();
+        super.stop(context);
     }
 }
