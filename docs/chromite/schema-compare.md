@@ -494,8 +494,8 @@ VIEW DEFINITION 권한이 없을 때도 같다.
   PostgreSQL은 형식 글에 스키마가 있어(`s1.phone`) 스키마를 옮기는 비교(`s1` → `s2`)에서 각 스키마의 같은 도메인·enum이 다르다고 나왔고, 스크립트는 `s2`의 열을 `s1`의 형식으로 바꾸었다.
   - 고침: 같은 종류 DB에서 열의 형식이 스키마에 속하면(`SchemaComparer.getSchemaTypeName`: 형식의 DDL 이름 `getFullyQualifiedName`이 `스키마.이름`인 것)
     `스키마.이름`과 괄호 안을 비교한다. 원본 이름의 스키마는 정의처럼 대상 이름으로 바꾼다(`SchemaNameMapper.remap`). 그래서 `sales` → `sales2` 비교에서 `sales2.phone`을 쓰는 열은 같다.
-  - 이름의 따옴표는 보지 않는다(`isSameSchemaType`). PostgreSQL 방언은 읽은 형식 이름을 키워드로 더해 따옴표를 붙이므로, 같은 형식이 한 연결에서는 `s1."only_src"`,
-    다른 연결에서는 `s1.only_src`로 쓰일 수 있다.
+  - 이름의 따옴표는 보지 않는다(`isSameSchemaType`). 방언이 읽은 형식 이름을 키워드로 더해 따옴표를 붙이면, 같은 형식이 한 연결에서는 `s1."only_src"`,
+    다른 연결에서는 `s1.only_src`로 쓰일 수 있다(PostgreSQL은 결함 709에서 고침, 공통 방언은 그대로).
   - 시스템 형식(이름에 스키마가 없는 것)은 전처럼 글만 비교하고, 다른 종류 DB 사이도 그대로다.
   - 항목 글: 형식 글이 같고 스키마만 다르면 스키마가 붙은 이름을 보인다(`형식: 원본 sales.phone, 대상 dbo.phone`). 속성 창과 디자이너의 형식 이름은 바꾸지 않았다.
 - 스크립트: 이미 있는 열은 형식을 데이터 원본 전체에서 이름으로 찾았고(`DBUtils.resolveDataType`), 새 열은 형식 글(`setFullTypeName`)을 넣었다. SQL Server 데이터 원본은
