@@ -21,28 +21,18 @@ package com.seizia.chromite.utils;
 import org.jkiss.code.NotNull;
 
 /**
- * Preferences utilities
+ * Addresses of the online help pages.
+ *
+ * 변경 이력:
+ * - 2026-12-25 부르는 곳이 없던 Team Edition·GitHub 위키 주소와 앵커를 받는 메서드를 지움(작업 701, docs/chromite/telemetry.md)
  */
 public class HelpUtils {
 
     public static final String GLOBAL_HELP_PREFIX = "https://dbeaver.com/docs/dbeaver/";
-    public static final String TE_HELP_PREFIX = "https://dbeaver.com/docs/team-edition/";
-
-    public static final String GITHUB_HELP_PREFIX = "https://github.com/dbeaver/dbeaver/wiki/";
 
     @NotNull
     public static String getHelpExternalReference(@NotNull String topicId) {
         return GLOBAL_HELP_PREFIX + topicId;
-    }
-
-    @NotNull
-    public static String getHelpExternalReference(@NotNull String topicId, @NotNull String anchor) {
-        return GLOBAL_HELP_PREFIX + topicId + '#' + anchor;
-    }
-
-    @NotNull
-    public static String getHelpGitHubReference(@NotNull String topicId) {
-        return GITHUB_HELP_PREFIX + topicId;
     }
 
 }

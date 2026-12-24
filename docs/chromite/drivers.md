@@ -30,7 +30,7 @@ JDBC 드라이버를 설치 파일에 미리 넣는다.
   앱이 `com.seizia.chromite.product.bundles` 확장 포인트로 `drivers.oracle` 묶음을 선언하면 설치 폴더의 `drivers/oracle`을 쓰고,
   선언하지 않으면 Maven에서 받는다([ProductBundleRegistry](../../plugins/com.seizia.chromite.registry/src/com/seizia/chromite/registry/ProductBundleRegistry.java)).
   이런 대체 정의가 있는 묶음은 약 45개다(`drivers.mssql.new`, `drivers.oracle`, `drivers.postgresql`, `drivers.mariadb`, `drivers.mysql`, `drivers.db2` 등).
-  upstream 저장소에는 묶음 선언이 없다. Chromite는 5개를 선언한다(아래 "구현").
+  upstream 저장소에는 묶음 선언이 없다. Chromite는 6개를 선언한다(아래 "구현").
 - **폴더 경로 해석:** `drivers/oracle` 같은 상대 경로는 설치 폴더 기준으로 먼저 찾는다
   ([DriverLibraryLocal.detectLocalFile](../../plugins/com.seizia.chromite.registry/src/com/seizia/chromite/registry/driver/DriverLibraryLocal.java:175)).
   경로가 폴더이면 그 폴더 **바로 아래의** `.jar`·`.zip` 파일만 클래스패스에 넣는다(하위 폴더는 보지 않음,
@@ -582,3 +582,4 @@ ShardSphere 드라이버는 Altibase 공급자(`altibase`)에 있으므로 공�
   묶음에서 정함(ShardSphere 들어옴, MySQL 빠짐), 묶음 선언 순서를 예전 목록 순서로. "ShardSphere 화면의 Altibase 이름": 연결의 설정 탭 제목을 고치고 나머지는 제안으로 남김.
 - 2026-11-17 "ShardSphere 화면의 Altibase 이름"(앱 변경 #149, `chromite/shardsphere-own-name`, 사용자 결정 "정리 후 배포한다"): 제품 이름이 필요 없는 글에서 이름을 뺌,
   Driver type은 드라이버 자기 유형(ShardSphere 하나만 바뀜), Options 전역 페이지 "ShardSphere · Altibase", 실제 계획 안내에 ShardSphere, 전체 표와 규칙.
+- 2026-12-25 선언한 드라이버 묶음의 수를 코드(`com.seizia.chromite.drivers.public/plugin.xml`)에 맞춰 6개로 고침(작업 701, `chromite/defect-701-small-leftovers`).

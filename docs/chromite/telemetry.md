@@ -153,3 +153,4 @@ DBeaver 소유 서버로 나가는 다른 요청은 이번 작업에서 조사�
 - 2026-11-07 내부 이름 변경([internal-rename.md](internal-rename.md)) 뒤에도 upstream 플러그인 이름을 가리키도록 "upstream 대비" 문구를 고침.
 - 2026-11-07 SWT 프런트엔드 삭제([swt-removal.md](swt-removal.md)): p2 업데이트 사이트 절에 `Chromite.p2.inf` 삭제를 적음. 외부 전송 현황의 SWT 번들 경로(업데이트 확인, `ui.datadam`)는 조사 당시 기록이며 그 번들은 삭제됐다.
 - 2026-12-19 외부 전송 3번(DataDam) 제거(작업 505, [datadam-removal.md](datadam-removal.md)). 공통 헤더의 DataDam REST 클라이언트 줄을 3번으로 옮김.
+- 2026-12-25 `HelpUtils`에서 부르는 곳이 없던 dbeaver.com Team Edition·GitHub 위키 주소를 지움(작업 701). 남은 `https://dbeaver.com/docs/dbeaver/`는 다중 사용자 앱의 오류 글에만 쓰이고, Chromite는 다중 사용자가 아니어서 보이지 않는다.
