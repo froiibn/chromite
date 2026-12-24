@@ -1357,6 +1357,20 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
   - GitHub Release v26.3.1은 배포 확인 뒤 공개했다(2026-12-24 04:10 KST, 최신 릴리스로 표시, 파일 4개와 `SHA256SUMS`).
   - 확인하지 않은 것: 실제 AI 제공자로 보내는 `@ai` 요청, 실제 FEDERATED·CONNECT·Spider 엔진 테이블의 비밀번호 가림, macOS에서 업데이트 알림. 회귀 테스트는 실행하지 않았다.
   - 새 안내 쪽 열 개, `robots.txt`, `sitemap.xml`이 운영에서 200이고 형식이 맞음(사이트맵의 주소 18개 모두 200)
+- 26.3.2 릴리스(2026-12-25, 태그 `v26.3.2` = `f273ebf114`, 따옴표가 든 비밀번호 가림, DDL 탭의 쿼리 창에서 열기, SQL Server·Oracle·PostgreSQL의 DDL 결함, Mac의 Windows 인증, 지원 범위 페이지(#897-#908)).
+  사용자 승인(이 대화에서 사용자가 한 말 그대로): 태그 "모두 권장대로", 운영 배포 "모두 권장대로", 공개 "모두 권장대로".
+  - 태그 전 수동 실행은 하지 않았다: `v26.3.1` 뒤로 서명 과정 경로(`.github`, `tools/release`, `tools/installer`, `tools/jre`, `product`)에 변경이 없음(버전과, `release.yml`이 쓰지 않는 하네스 자신의 파일 `tools/release/release.ps1`·`tools/release/harness/` 제외).
+  - 태그 실행(51637815482): 모든 작업이 첫 시도에 성공(약 16분, 다시 실행 없음). 초안 Release에 파일 4개와 `SHA256SUMS`, 내려받아 `sha256sum -c` 4개 OK.
+  - 리허설(하네스 `rehearse`, 다른 Linux 호스트의 리허설 서버): 운영 피드에 있는 26.3.0, 26.3.1 릴리스를 각 태그의 스크립트로 차례로 넣어 운영과 같은 상태로 만들고(`releases.json`이 `generated_at`만 빼고 운영과 같음), 태그 `v26.3.2`의 스크립트와 파일로 실행: `ALL CHECKS OK: 26.3.2 is live`(OK 35건, 실패 없음, "REHEARSAL, NOT CHECKED" 없음).
+    `setups listed: 26.3.2, 26.3.1`. 끝난 뒤 컨테이너·볼륨·이미지·복사한 폴더, 리허설 키 삭제(호스트의 컨테이너 목록이 리허설 전과 같음).
+  - 운영 배포(Chromite 세션이 하네스 `deploy`로 같은 태그의 스크립트와 같은 파일로 실행, `-DataGeneration 2`): `ALL CHECKS OK: 26.3.2 is live at https://chromite.seizia.com`(OK 35건, 실패 없음),
+    옮겨 둔 이전 파일 `/srv/chromite/old/20261224T180841Z`. `setups listed: 26.3.2, 26.3.1`. 같은 서버의 다른 서비스: 상태 주소 200, 내려받기 피드 목록이 배포 전과 같음.
+  - 배포 뒤 확인(하네스 `verify`): 운영 `releases.json`의 26.3.2 세 파일의 크기·SHA-256이 `SHA256SUMS`와 같음(세대 2, `notes_url`은 `#v26.3.2`), 설치 파일·dmg·zip 200과 같은 크기,
+    `/`, `/ko/`, `/en/`, 변경 내역·지원 범위·개인정보 두 쪽씩 200, `#v26.3.2` 있음. 26.3.0 설치 파일은 운영에서 내려감(404), 26.3.1 설치 파일은 되돌리기용으로 남음(200).
+  - 26.3.1에서 보이는지(하네스 `update-notice`): v26.3.1 릴리스의 포터블 zip을 풀어 임시 `-data`, `-configuration`, `CHROMITE_DATA`로 실행하니 약 22초 안에 제목 줄에 "새 버전 26.3.2" 표시가 떴다
+    (알림 모드. 내려받기·설치는 실행하지 않음).
+  - GitHub Release v26.3.2는 배포 확인 뒤 공개했다(2026-12-25 03:09 KST, 최신 릴리스로 표시, 파일 4개와 `SHA256SUMS`).
+  - 확인하지 않은 것: 실제 AI 제공자로 보내는 도구 결과의 가림, 실제 Mac에서 SQL Server 인증 방식 목록, PostgreSQL 계열 다른 서버의 외부 개체 DDL, macOS에서 업데이트 알림. 회귀 테스트는 실행하지 않았다.
 
 ## 변경 이력
 
@@ -1498,3 +1512,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-25 홈(ko·en) Chromite Agent 장면의 "어느 데이터베이스에서나 … 진단합니다"에 "세션을 둘 이상 열 수 있는 연결이면"을 붙임(작업 710, `chromite/task-710-home-agent-sentence`): 세션이 하나뿐인 연결(드라이버 14개, MFA로 로그인한 SQL Server 등)에서는 읽기·계획·내보내기 도구가 거절되고 스키마 도구와 사용자가 확인한 SQL만 된다(`AgentSql.isSharedSession`). 한국어 페이지를 모두 읽었고 같은 말이 있는 다른 곳(지원 범위 페이지의 "Chromite Agent 공통 도구")은 이미 그 제한을 함께 적고 있다. 새 글자는 모두 글꼴 부분 집합에 있다. 다음 배포 때 나간다.
 - 2026-12-25 비교 페이지 `/ko|en/ssms-for-mac.html`의 "Windows 인증" 문장을 바뀐 동작에 맞춤(작업 712, `chromite/task-712-ssms-for-mac-windows-auth`): Mac에서는 새 연결에서 고르는 목록에 나오지 않는다(결함 698, `ConnectionAuthModels.getChoices`, "사이트" > "비교 페이지"의 "Mac 로그인"). 두 언어의 다른 쪽에는 같은 말이 없다. 새 글자는 모두 글꼴 부분 집합에 있고, 밝은·어두운 화면과 1280px·375px에서 넘치는 곳이 없다. 이 동작이 든 버전과 함께 나가야 한다.
 - 2026-12-25 26.3.2 준비(`chromite/release-26-3-2`): 따옴표가 든 비밀번호 가림, DDL 탭의 쿼리 창에서 열기, SQL Server·Oracle·PostgreSQL의 DDL 결함, Mac의 Windows 인증, 지원 범위 페이지(#897-#908)
+- 2026-12-25 26.3.2 릴리스 기록(하네스 `record`): 26.3.1 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
