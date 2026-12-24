@@ -27,10 +27,7 @@ import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.connection.DBPNativeClientLocation;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.OSDescriptor;
-import com.seizia.chromite.registry.driver.DriverDescriptor;
-import com.seizia.chromite.registry.driver.DriverLibraryRepository;
 import com.seizia.chromite.registry.driver.DriverUtils;
-import com.seizia.chromite.runtime.WebUtils;
 import com.seizia.chromite.utils.ContentUtils;
 
 import java.io.*;
@@ -38,7 +35,13 @@ import java.net.URL;
 import java.util.*;
 
 /**
- * NativeClientDistributionDescriptor
+ * The files of a native client for one operating system and the folder they are used from.
+ *
+ * 설계: Chromite는 클라이언트를 내려받지 않는다. 정의는 전에 받아 둔 클라이언트(드라이버 폴더의 {@code clients/})를 쓰는 연결이 그대로 백업·복원하도록
+ * 남긴다({@link #isAvailable}, docs/chromite/swing-backup-restore.md "내려받는 클라이언트").
+ *
+ * 변경 이력:
+ * - 2026-12-25 파일 원본(DBeaver 서버)에서 내려받기를 지움(작업 714)
  */
 public class NativeClientDistributionDescriptor {
     private static final Log log = Log.getLog(NativeClientDistributionDescriptor.class);
@@ -47,7 +50,6 @@ public class NativeClientDistributionDescriptor {
     private final Set<String> supportedDrivers = new HashSet<>();
     private OSDescriptor os;
     private String targetPath;
-    private String remotePath;
     private String resourcePath;
 
     public NativeClientDistributionDescriptor(IConfigurationElement config) {
@@ -57,7 +59,6 @@ public class NativeClientDistributionDescriptor {
             config.getAttribute(RegistryConstants.ATTR_ARCH));
 
         this.targetPath = config.getAttribute("targetPath");
-        this.remotePath = config.getAttribute("remotePath");
         this.resourcePath = config.getAttribute("resourcePath");
         for (IConfigurationElement fileElement : config.getChildren("file")) {
             if (DriverUtils.matchesBundle(fileElement)) {
@@ -81,26 +82,39 @@ public class NativeClientDistributionDescriptor {
         return targetPath;
     }
 
-    public String getRemotePath() {
-        return remotePath;
-    }
-
     public String getResourcePath() {
         return resourcePath;
     }
 
-    public boolean downloadFiles(DBRProgressMonitor monitor, DBPNativeClientLocation location) throws DBException, InterruptedException {
+    /**
+     * Whether the client can be used on this computer: every file is in the client folder or comes with the product.
+     */
+    public boolean isAvailable(@NotNull File clientFolder) {
+        for (NativeClientFileDescriptor file : files) {
+            if (!new File(clientFolder, file.getName()).exists()
+                && DataSourceProviderRegistry.getInstance().findResourceURL(resourcePath + "/" + file.getName()) == null
+            ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Copies the client files that come with the product and are not in the client folder yet.
+     */
+    public boolean copyMissingFiles(DBRProgressMonitor monitor, DBPNativeClientLocation location) throws DBException, InterruptedException {
         File targetPath = location.getPath();
-        List<NativeClientFileDescriptor> filesToDownload = new ArrayList<>();
+        List<NativeClientFileDescriptor> missingFiles = new ArrayList<>();
         for (NativeClientFileDescriptor file : files) {
             String fileName = file.getName();
             File targetFile = new File(targetPath, fileName);
             if (!targetFile.exists()) {
-                filesToDownload.add(file);
+                missingFiles.add(file);
             }
         }
 
-        if (filesToDownload.isEmpty()) {
+        if (missingFiles.isEmpty()) {
             return true;
         }
 
@@ -109,15 +123,13 @@ public class NativeClientDistributionDescriptor {
                 throw new DBException("Can't create target folder '" + targetPath.getAbsolutePath() + "'");
             }
         }
-        for (int i = 0; i < filesToDownload.size(); i++) {
+        for (NativeClientFileDescriptor file : missingFiles) {
             if (monitor.isCanceled()) {
                 throw new InterruptedException();
             }
-            NativeClientFileDescriptor file = filesToDownload.get(i);
             String fileName = file.getName();
             File targetFile = new File(targetPath, fileName);
 
-            String fileRemotePath = remotePath + "/" + file.getName();
             String localResourcePath = resourcePath + "/" + file.getName();
 
             {
@@ -147,28 +159,7 @@ public class NativeClientDistributionDescriptor {
                     }
                 }
             }
-            // Try to download remote file
-            if (fileRemotePath.startsWith(DriverLibraryRepository.PATH_PREFIX)) {
-                // Repository file
-                fileRemotePath = fileRemotePath.substring(DriverLibraryRepository.PATH_PREFIX.length());
-                String primarySource = DriverDescriptor.getDriversPrimarySource();
-                if (!primarySource.endsWith("/") && !fileRemotePath.startsWith("/")) {
-                    primarySource += '/';
-                }
-                String externalURL = primarySource + fileRemotePath;
-                String taskName = "Download local client file '" + fileName + "'" + " (" + (i + 1) + "/" + filesToDownload.size() + ")";
-                monitor.beginTask(taskName, 1);
-                try {
-                    WebUtils.downloadRemoteFile(monitor,
-                        taskName,
-                        externalURL,
-                        targetFile.toPath(),
-                        null);
-                } catch (IOException e) {
-                    log.debug("Error downloading file '" + fileName + "'", e);
-                    throw new DBException("Error downloading file '" + fileName + "': " + e.getMessage());
-                }
-            }
+            throw new DBException("Client file '" + targetFile.getAbsolutePath() + "' not found");
         }
         return true;
     }

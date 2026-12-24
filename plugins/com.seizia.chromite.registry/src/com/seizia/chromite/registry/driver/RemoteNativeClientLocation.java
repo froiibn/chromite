@@ -28,7 +28,11 @@ import com.seizia.chromite.registry.NativeClientDistributionDescriptor;
 import java.io.File;
 
 /**
- * LocalNativeClientLocation
+ * A native client that the data source provider defines ({@code nativeClients} in the plugin.xml), in the drivers folder.
+ *
+ * 변경 이력:
+ * - 2026-12-25 원격 저장소에서 내려받지 않음: 드라이버 폴더에 있는 파일이나 제품에 든 파일만 씀(작업 714,
+ *   docs/chromite/swing-backup-restore.md "내려받는 클라이언트")
  */
 public class RemoteNativeClientLocation implements DBPNativeClientLocation {
     private final NativeClientDescriptor clientDescriptor;
@@ -66,7 +70,7 @@ public class RemoteNativeClientLocation implements DBPNativeClientLocation {
     public boolean validateFilesPresence(@NotNull DBRProgressMonitor progressMonitor) throws DBException, InterruptedException {
         NativeClientDistributionDescriptor distribution = clientDescriptor.findDistribution(driver);
         if (distribution != null) {
-            return distribution.downloadFiles(progressMonitor, this);
+            return distribution.copyMissingFiles(progressMonitor, this);
         }
         return false;
     }

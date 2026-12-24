@@ -48,6 +48,7 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-11-08 Maven 라이브러리의 ignore-dependencies·load-optional-dependencies·forced-version을 라이브러리를 찾거나 만든 뒤에 읽음.
  *   전에는 이미 있는 라이브러리에만 읽어서, 사용자가 추가한 Maven 아티팩트는 다시 시작하면 이 옵션을 잃었다(docs/chromite/swing-driver-manager.md).
+ * - 2026-12-25 드라이버에서 뺀 {@code repo:/} 라이브러리를 같은 파일의 로컬 항목에서도 뺌(작업 714, docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일").
  */
 public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer {
 
@@ -429,6 +430,17 @@ public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer
                         // Or this is predefined library from some previous version - as it wasn't defined in plugin.xml
                         // so let's just skip it
                         //log.debug("Skip obsolete custom library '" + path + "'");
+                        if (path != null && path.startsWith(DriverLibraryRepository.PATH_PREFIX)
+                            && CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_DISABLED))
+                        ) {
+                            // The drivers name these files by their local path now. A file the user removed from the
+                            // driver stays removed: an old copy in the drivers folder must not come before the user's file
+                            DBPDriverLibrary localLibrary = curDriver.getDriverLibrary(
+                                path.substring(DriverLibraryRepository.PATH_PREFIX.length()));
+                            if (localLibrary != null) {
+                                localLibrary.setDisabled(true);
+                            }
+                        }
                         return;
                     }
                     if (providedDrivers && lib == null && !(curDriver.getDriverLibraries().isEmpty())){

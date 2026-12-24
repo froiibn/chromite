@@ -27,7 +27,7 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
-| 다음 작업 | 4 | Swing이 읽지만 화면이 없는 키: 스마트 커밋 2키와 절전 때 닫기(아래 "다음 작업" 15), 참조 값 고르기가 읽는 `dictionary.max.rows`. 그 밖에는 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
+| 다음 작업 | 4 | Swing이 읽지만 화면이 없는 키: 스마트 커밋 2키와 절전 때 닫기(아래 "다음 작업" 15), 참조 값 고르기가 읽는 `dictionary.max.rows`. 그 밖에는 정할 일만 남음(아래 "다음 작업": Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
 | 효과 없음 | 185 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
@@ -445,7 +445,7 @@ SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과
 | 항목 | 키 | 읽는 곳 |
 |---|---|---|
 | 드라이버 폴더(비우면 기본 폴더) | `ui.drivers.home` | `DriverDescriptor.getCustomDriversHome` |
-| 파일 원본(한 줄에 하나, `\|`로 저장) | `ui.drivers.sources` | `DriverDescriptor.getDriversSources`·`getDriversPrimarySource` → `DriverLibraryRepository`, `NativeClientDistributionDescriptor` |
+| 파일 원본(한 줄에 하나, `\|`로 저장) | `ui.drivers.sources` | `DriverDescriptor.getDriversPrimarySource` → `DriverLibraryRepository` |
 | 제품을 업데이트하면 제품에 든 라이브러리 버전 사용 | `ui.drivers.version.update` | `DriverDescriptorSerializerLegacy`(드라이버 설정을 읽을 때) |
 | 프록시 호스트, 포트 | `ui.proxy.host`, `ui.proxy.port` | `WebUtils.openConnection`(드라이버 내려받기), `GlobalProxyAuthenticator` |
 | 프록시 사용자 이름, 비밀번호 | `ui.proxy.user`, `ui.proxy.password` | 보안 저장소(`GlobalProxyAuthenticator.readCredentials`·`saveCredentials`). 설정 파일에 두지 않는다 |
@@ -469,10 +469,8 @@ SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과
 | 저장소 Remove, Save | 두 키 남음 | 두 키 없음 |
 | 고치기 전 빌드가 저장한 값을 고친 빌드에서 비우고 Save, 다시 시작 | — | 비운 값 없음 |
 
-- dbeaver.io의 버전 확인이나 저장소 주소를 새로 넣지 않았다. 다만 파일 원본의 모델 기본값이 이미 `https://dbeaver.io/files/jdbc/`이다
-  (`ModelPreferences` 423행, upstream). 이 페이지는 그 값을 보일 뿐 바꾸지 않았다. 2026-11-08 사용자 결정: 그대로 둔다.
-  이 주소는 `repo:/…` 경로의 파일(Caché·jConnect 드라이버, jTDS SSO dll, DBF 라이브러리, Teradata 라이선스, Windows용 PostgreSQL·MySQL·MariaDB 로컬 클라이언트)에만 쓰이고,
-  주요 드라이버는 Maven Central에서 받는다. Chromite 서버로 옮기려면 파일별 재배포 라이선스부터 확인해야 한다.
+- 파일 원본의 기본값은 비어 있다(2026-12-25 사용자 결정, 작업 714). DBeaver 서버에서 받던 드라이버 파일은 사용자가 추가하고, 주요 드라이버는 그대로 Maven Central에서 받는다
+  ([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일"). 드라이버 정의에 `repo:/` 항목이 없어 이 설정은 전에 복사한 드라이버의 저장된 항목에만 쓰인다.
 
 ### Options > Logs (9순위, `LogsOptionsPage`, 전역만)
 
@@ -1262,8 +1260,8 @@ Swing 제품이 읽지만 화면이 없는 키다. 우선순위 순서로 적었
 6. ~~Client Identification~~: 2026-11-08.
 7. ~~Connections, General~~: 2026-11-08 오후 Options > Connections. 시간대의 앱 전체 적용(S12)과 IP 스택(S13)은 B9 2부.
 8. ~~Drivers·Classpath·Maven~~: 2026-11-08 오후 Options > Drivers. `ui.drivers.global.libraries`(전역 라이브러리)는 2026-11-08 Driver Manager >
-   Global Libraries…([swing-driver-manager.md](swing-driver-manager.md) "전역 라이브러리"). 파일 원본의 모델 기본값(`https://dbeaver.io/files/jdbc/`)은
-   2026-11-08 사용자 결정으로 그대로 둔다(Maven이 아닌 드라이버 파일과 네이티브 클라이언트 내려받기가 쓴다).
+   Global Libraries…([swing-driver-manager.md](swing-driver-manager.md) "전역 라이브러리"). 파일 원본의 기본값은
+   2026-12-25 비웠다([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일").
 9. ~~Query Manager, Error Logs~~: 2026-11-08 오후 Options > Logs.
 10. ~~Navigator~~: 2026-11-08 오후 Options > Object Explorer. `navigator.show.folder.placeholders`는 효과 없음.
 11. ~~Notifications, Data Transfer~~: 2026-11-08 오후 Options > Notifications·Data Transfer.
@@ -1460,6 +1458,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-20 Options > Oracle과 Oracle 연결의 Settings에서 "동의어 대상에 Java 클래스 표시"(`oracle.read.all.synonyms`)를 지움(사용자 결정 "권장대로").
   동의어는 늘 켠 것처럼 읽고, 저장된 값은 남지만 읽지 않음. 요약 수(추가함 111, 효과 없음 185), 페이지별 정리와 부록 갱신(작업 594,
   `chromite/task-594-remove-oracle-synonym-option`, 위 "Options > Oracle"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-25 파일 원본의 기본값(DBeaver 서버)을 비움(작업 714, 사용자 결정, [drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일"). 화면과 설정 키는 그대로.
 
 ## 부록: 키별 상태
 

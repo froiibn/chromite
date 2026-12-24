@@ -711,7 +711,7 @@
                     supportedConfigurationTypes="MANUAL,URL"
                     categories="sql,object">
                     <file type="license" path="licenses/external/asl-2.0.txt"/>
-                    <file type="jar" path="repo:/drivers/cache/CacheDB.jar" bundle="!drivers.cache"/>
+                    <file type="jar" path="drivers/cache/CacheDB.jar" bundle="!drivers.cache"/>
                     <file type="jar" path="drivers/cache" bundle="drivers.cache"/>
                 </driver>
                 <driver
@@ -764,10 +764,9 @@
                     categories="sql,analytic">
 
                     <file type="jar" path="maven:/com.teradata.jdbc:terajdbc:RELEASE" bundle="!drivers.teradata"/>
-                    <file type="license" path="repo:/drivers/teradata/LICENSE.txt" bundle="!drivers.teradata"/>
 
                     <file type="jar" path="drivers/teradata" bundle="drivers.teradata"/>
-                    <file type="license" path="drivers/teradata/LICENSE.txt" bundle="drivers.teradata"/>
+                    <file type="license" path="drivers/teradata/LICENSE.txt" optional="true"/>
 
                     <parameter name="supports-truncate" value="false"/>
                     <parameter name="supports-multiple-results" value="true"/>
@@ -841,7 +840,7 @@
                     <parameter name="read-only-meta-data" value="true"/>
 
                     <file type="jar" path="maven:/net.sourceforge.csvjdbc:csvjdbc:RELEASE" bundle="!drivers.csvjdbc"/>
-                    <file type="jar" path="repo:/drivers/dbf/dans-dbf-lib-1.0.0-beta-10.jar" bundle="!drivers.csvjdbc"/>
+                    <file type="jar" path="drivers/dbf/dans-dbf-lib-1.0.0-beta-10.jar" bundle="!drivers.csvjdbc"/>
                     <file type="jar" path="drivers/csvjdbc" bundle="drivers.csvjdbc"/>
                 </driver>
                 <driver

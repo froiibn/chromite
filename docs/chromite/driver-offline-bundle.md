@@ -34,7 +34,7 @@
 - **위치:** 온라인 다운로드가 쓰는 드라이버 폴더 그대로다. `DriverDescriptor.getCustomDriversHome()` = `<데이터 폴더>\drivers`
   (Windows 기본 `%APPDATA%\ChromiteData\drivers`, `CHROMITE_DATA`로 바뀜, 설정 `ui.drivers.home`이 있으면 그 폴더, [workspace-location.md](workspace-location.md)).
   Maven 파일은 `maven/<저장소 ID>/<groupId>/<artifactId>-<version>[-classifier].jar`(`MavenRepository.getLocalCacheDir`,
-  `MavenArtifactVersion.getCacheFile`), URL 파일은 `remote/<URL 경로>`(`DriverLibraryRemote.getLocalFilePath`), `repo:` 파일은 `<repo 경로>`다.
+  `MavenArtifactVersion.getCacheFile`), URL 파일은 `remote/<URL 경로>`(`DriverLibraryRemote.getLocalFilePath`), `repo:` 파일(전에 복사한 드라이버에만 있음)은 `<repo 경로>`다.
 - **새 조회 경로 없음:** 파일을 같은 상대 경로에 놓고, 평소 다운로드가 끝났을 때와 같이 드라이버 로더에 "해석된 파일"로 등록한다
   (`DriverLoaderDescriptor`의 `resolvedFiles`, `drivers.xml`의 `<library>` 아래 `<file>`). 로더는 등록된 파일이 모두 있으면 Maven 해석도
   다운로드도 하지 않으므로(`getDriverDependencies`가 `null`) 드라이버 관리자에 "다운로드됨"으로 보이고 인터넷 없이 로드된다.
@@ -184,3 +184,4 @@ upstream(DBeaver)에는 같은 기능이 없다. SWT의 "드라이버 라이브�
 - 2026-12-15 "upstream 대비 변경점": SWT 라이브러리 내보내기를 Swing으로 옮겨 "옮기지 않았다"를 고침(앱 변경 399).
 - 2026-12-25 묶음 만들기의 한국어 안내 글이 단추를 "오프라인 묶음 설치…"로 적던 것을 단추 이름("오프라인 묶음 설치")과 같게 함. 같은 어긋남이 있던 드라이버 삭제 질문,
   로컬 클라이언트 안내, 연결 URL 안내, 작업 목록 안내도 고침(작업 701, `chromite/defect-701-small-leftovers`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-25 드라이버 정의에서 `repo:/` 항목이 없어짐(작업 714, [drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일"): jConnect와 Caché는 묶음에 넣을 파일이 없고, 전에 만든 묶음의 `repo:/` 항목은 설치되지 않는다.

@@ -766,7 +766,6 @@
          <attribute name="os" type="string" use="required"/>
          <attribute name="arch" type="string"/>
          <attribute name="targetPath" type="string"/>
-         <attribute name="remotePath" type="string"/>
          <attribute name="resourcePath" type="string"/>
       </complexType>
    </element>

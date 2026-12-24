@@ -663,8 +663,8 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
     공통 도구가 일부인 드라이버: `plugin.xml`의 `singleConnection="true"`(Athena, BigQuery, ClickHouse, Databricks, Spanner, Snowflake, LibSQL, JDBCX, Phoenix, Gemfire XD, SnappyData, Spark, Kyuubi, Drill).
     읽기·계획·내보내기 도구가 거절된다(`AgentSql.isSharedSession`, ai-agent.md "단일 연결 연결의 읽기 도구"). SQL Server의 MFA 로그인도 같지만 로그인 방법의 조건이라 열 설명에만 적는다.
   - 드라이버: `drivers.public` 번들 5개를 `bundle="drivers.…"`로 쓰는 드라이버가 미리 설치(SQL Server·Azure·Babelfish, Oracle, PostgreSQL·TimescaleDB·YugabyteDB·CockroachDB·CrateDB·RisingWave·Google Cloud SQL·Greenplum·Cloudberry·Greengage, MariaDB, SQLite).
-    파일 정의가 없는 Netezza·Cloudera Impala·OpenEdge·Pervasive SQL·EDB, 파일 정의가 제품에 없는 번들(`drivers.maxdb`)에만 있는 MaxDB와 받을 수 없는 Cloudflare D1(404, [driver-licenses.md](driver-licenses.md))은 직접 지정. Db2 z/OS는 IBM 별도 라이선스 JAR.
-  - 오프라인 묶음: [driver-offline-bundle.md](driver-offline-bundle.md)(받을 파일이 있는 드라이버는 모두, 미리 설치된 것은 필요 없음).
+    파일 정의가 없는 Netezza·Cloudera Impala·OpenEdge·Pervasive SQL·EDB, 파일 정의가 제품에 없는 번들(`drivers.maxdb`)에만 있는 MaxDB와 받을 수 없는 Cloudflare D1(404, [driver-licenses.md](driver-licenses.md))은 직접 지정. 내려받지 않는 파일이 필요한 드라이버([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일", 2026-12-25)는 Caché가 직접 지정, SAP ASE(jTDS는 받음)와 DBF(csvjdbc는 받음)가 일부. Db2 z/OS는 IBM 별도 라이선스 JAR.
+  - 오프라인 묶음: [driver-offline-bundle.md](driver-offline-bundle.md)(받을 파일이 있는 드라이버는 모두, 미리 설치된 것은 필요 없음. SAP ASE는 jTDS만, DBF는 `dans-dbf-lib` 없이라 일부).
 - 확인 필요 칸(122칸, 24행). 저장소 관리 11칸: Google Cloud SQL for PostgreSQL, Cloudberry, EDB, GaussDB, Greengage, Greenplum, Kingbase, Yellowbrick, YugabyteDB, YashanDB, ShardSphere. 그 밖의 111칸: Amazon Redshift(디버거, 세션, Agent 전용), Apache Doris·StarRocks(Agent 전용: MySQL 프로토콜이라 계열 판별 결과 미확인), Azure SQL·Babelfish(세션, 공간·로그, 유지 관리, 복제, 보안, Agent 전용),
   Cloudberry·Greengage·Greenplum·YugabyteDB·Yellowbrick(디버거, 세션, 작업 스케줄러, 보안, 백업, Agent 전용), CockroachDB(디버거, 예상 계획, 세션, 보안, 백업, Agent 전용), CrateDB(디버거, 세션, 백업, Agent 전용),
   EDB(세션, 작업 스케줄러, 보안, 백업, Agent 전용), GaussDB·Kingbase·RisingWave(디버거, 세션, 보안, Agent 전용), Google Cloud SQL for PostgreSQL(디버거), Materialize(디버거, 예상 계획, 세션, 백업, Agent 전용),
@@ -1513,3 +1513,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-25 비교 페이지 `/ko|en/ssms-for-mac.html`의 "Windows 인증" 문장을 바뀐 동작에 맞춤(작업 712, `chromite/task-712-ssms-for-mac-windows-auth`): Mac에서는 새 연결에서 고르는 목록에 나오지 않는다(결함 698, `ConnectionAuthModels.getChoices`, "사이트" > "비교 페이지"의 "Mac 로그인"). 두 언어의 다른 쪽에는 같은 말이 없다. 새 글자는 모두 글꼴 부분 집합에 있고, 밝은·어두운 화면과 1280px·375px에서 넘치는 곳이 없다. 이 동작이 든 버전과 함께 나가야 한다.
 - 2026-12-25 26.3.2 준비(`chromite/release-26-3-2`): 따옴표가 든 비밀번호 가림, DDL 탭의 쿼리 창에서 열기, SQL Server·Oracle·PostgreSQL의 DDL 결함, Mac의 Windows 인증, 지원 범위 페이지(#897-#908)
 - 2026-12-25 26.3.2 릴리스 기록(하네스 `record`): 26.3.1 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
+- 2026-12-25 지원 범위 페이지(ko·en)의 Caché, SAP ASE, DBF 행에서 드라이버와 오프라인 묶음 칸을 고침(작업 714, `chromite/task-714-driver-file-source`): DBeaver 서버에서 받던 파일을 더 받지 않는다. 다음 배포 때 나간다.

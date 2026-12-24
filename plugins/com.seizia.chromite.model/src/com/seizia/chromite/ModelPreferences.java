@@ -51,6 +51,8 @@ import java.util.Locale;
  *   (docs/chromite/idle-transactions.md)
  * - 2026-11-08 {@code query.rollback-on-error}, {@code execute.cancel.checkTimeout}을 지움: 모델이 더 읽지 않고, 남은 값은 시작할 때
  *   {@code com.seizia.chromite.registry.RemovedPreferences}가 지움 (docs/chromite/swing-options.md "Errors and Timeouts")
+ * - 2026-12-25 {@link #UI_DRIVERS_SOURCES} 기본값을 비움: DBeaver 서버에서 아무것도 내려받지 않는다(사용자 결정, 작업 714,
+ *   docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일")
  */
 public final class ModelPreferences
 {
@@ -417,7 +419,7 @@ public final class ModelPreferences
         PrefUtils.setDefaultPreferenceValue(store, UI_PROXY_PASSWORD, "");
         PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_VERSION_UPDATE, true);
         PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_HOME, "");
-        PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_SOURCES, "https://dbeaver.io/files/jdbc/");
+        PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_SOURCES, "");
         PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_OFFLINE, false);
 
         PrefUtils.setDefaultPreferenceValue(store, PROP_USE_WIN_TRUST_STORE_TYPE, RuntimeUtils.isWindows());
