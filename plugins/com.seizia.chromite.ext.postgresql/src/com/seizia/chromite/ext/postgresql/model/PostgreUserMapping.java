@@ -20,21 +20,29 @@ package com.seizia.chromite.ext.postgresql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import org.jkiss.utils.ArrayUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Map;
 
 /**
- * PostgreForeignServer
+ * PostgreUserMapping
+ *
+ * Change history:
+ * - 2026-12-25 Chromite: the DDL quotes the names, writes PUBLIC for the mapping of all users and leaves out an empty OPTIONS
+ *   (defect 713, docs/chromite/postgresql-foreign-options.md).
  */
 public class PostgreUserMapping extends PostgreInformation implements PostgreScriptObject {
 
     private long oid;
     private PostgreForeignServer foreignServer;
+    private long userId;
     private String name;
     private String[] serverOptions;
     private String[] userMappingOptions;
@@ -52,7 +60,8 @@ public class PostgreUserMapping extends PostgreInformation implements PostgreScr
         throws SQLException
     {
         this.oid = JDBCUtils.safeGetLong(dbResult, "oid");
-        this.name = JDBCUtils.safeGetString(dbResult, "rolname");
+        this.userId = JDBCUtils.safeGetLong(dbResult, "umuser");
+        this.name = JDBCUtils.safeGetString(dbResult, "usename");
         this.serverOptions = PostgreUtils.safeGetStringArray(dbResult, "srvoptions");
         this.userMappingOptions = PostgreUtils.safeGetStringArray(dbResult, "umoptions");
     }
@@ -83,13 +92,17 @@ public class PostgreUserMapping extends PostgreInformation implements PostgreScr
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        // The catalog has no role (0) for the mapping of all users
+        String userName = userId == 0 ? "PUBLIC" : DBUtils.getQuotedIdentifier(this);
+        String serverName = DBUtils.getQuotedIdentifier(foreignServer);
         return
-            "-- User Mapping: " + getName() + "\n\n" +
-                "-- DROP USER MAPPING FOR " + getName() + " SERVER " + foreignServer.getName() + ";\n\n" +
-                "CREATE USER MAPPING" + "\n\t" + 
-                   "FOR " + getName() + "\n\t" +
-                   "SERVER " + foreignServer.getName() + "\n\t" +
-                   "OPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.userMappingOptions);
+            "-- User Mapping: " + CommonUtils.getSingleLineString(getName()) + "\n\n" +
+                "-- DROP USER MAPPING FOR " + CommonUtils.getSingleLineString(userName + " SERVER " + serverName) + ";\n\n" +
+                "CREATE USER MAPPING" +
+                "\n\tFOR " + userName +
+                "\n\tSERVER " + serverName +
+                (ArrayUtils.isEmpty(this.userMappingOptions) ? "" :
+                    "\n\tOPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.userMappingOptions));
     }
 
     @Override

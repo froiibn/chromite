@@ -36,15 +36,18 @@ import java.util.regex.Pattern;
  * - 2026-12-24 최초 작성 (작업 703)
  * - 2026-12-25 겹쳐 쓴 따옴표와 역슬래시로 적은 따옴표를 값의 일부로 읽음, 닫히지 않은 값은 글 끝까지 가림 (결함 706): 비밀번호 안의 따옴표 뒤가
  *   남던 문제. 글자를 담는 반복은 되돌아가지 않는 수량자({@code *+})로 쓴다: 긴 글에서 느려지거나 스택이 넘치지 않는다
+ * - 2026-12-25 앞의 이름이나 값이 {@code token '}처럼 끝나도 그 뒤의 진짜 비밀번호를 가림 (결함 713): 외부 서버의 DDL에 TYPE과 VERSION의 글이
+ *   생겨 그런 자리가 늘었다
  */
 public final class AISecretMask {
 
     private static final String MASK = "***"; //$NON-NLS-1$
 
+    private static final String SECRET_WORD =
+        "(?:password|passwd|passphrase|pwd|secret|token|credentials?|" + //$NON-NLS-1$
+            "(?:api|access|secret|private|account|auth|shared)[_\\-.]?key)"; //$NON-NLS-1$
     // A whole option name that ends in a secret word: password, sslpassword, api_key; not password_required, access_key_id
-    private static final String SECRET_NAME =
-        "(?<![\\w.\\-])[\\w.\\-]*(?:password|passwd|passphrase|pwd|secret|token|credentials?|" + //$NON-NLS-1$
-            "(?:api|access|secret|private|account|auth|shared)[_\\-.]?key)(?![\\w.\\-])"; //$NON-NLS-1$
+    private static final String SECRET_NAME = "(?<![\\w.\\-])[\\w.\\-]*" + SECRET_WORD + "(?![\\w.\\-])"; //$NON-NLS-1$ //$NON-NLS-2$
 
     // The rest of a text after an opening quote that is not closed. Before a space or a separator the quote is taken as a closing
     // one: 'the password ', 'jdbc:x?password='
@@ -56,12 +59,15 @@ public final class AISecretMask {
     // A string literal. '' is a quote in the value. \' is one too (MySQL, ClickHouse), but where PostgreSQL's option list goes on
     // after it, \ is the value's last character. In \'' the quotes are a doubled one, unless the next clause of ClickHouse
     // (USER 'u' without a comma) follows
-    private static final String LITERAL =
-        "'(?:(?:[^'\\\\]|''|\\\\\\\\|" + //$NON-NLS-1$
+    private static final String LITERAL_REST =
+        "(?:(?:[^'\\\\]|''|\\\\\\\\|" + //$NON-NLS-1$
             "\\\\'(?!" + LIST_GOES_ON + ")(?!'(?!\\s+\\w+\\s+'(?!'|" + LIST_GOES_ON + ")))|\\\\)*+'|" + UNCLOSED + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final String LITERAL = "'" + LITERAL_REST; //$NON-NLS-1$
 
-    // password 'x' (PostgreSQL OPTIONS, PASSWORD clauses)
-    private static final Pattern OPTION = Pattern.compile("(?i)(" + SECRET_NAME + "\"?\\s+)" + LITERAL); //$NON-NLS-1$ //$NON-NLS-2$
+    // password 'x' (PostgreSQL OPTIONS, PASSWORD clauses). A name or a value before it may end like one (TYPE 'my token '): then
+    // the quote that seems to end the value follows a secret name itself and starts the real one
+    private static final Pattern OPTION = Pattern.compile("(?i)(" + SECRET_NAME + "\"?\\s+)" + LITERAL + //$NON-NLS-1$ //$NON-NLS-2$
+        "(?:(?<=" + SECRET_WORD + "\"?\\s{1,9}')" + LITERAL_REST + ")*+"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     // 'hive.sql.dbcp.password'='x', "password" = "x", "password": "x"
     private static final Pattern QUOTED_NAME = Pattern.compile(
         "(?i)((['\"])" + SECRET_NAME + "\\2\\s*[=:]\\s*)(['\"])(?:(?:\\\\.|\\3\\3|(?!\\3).)*+\\3|" + UNCLOSED + ")", Pattern.DOTALL); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
