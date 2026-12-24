@@ -525,7 +525,7 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
     `comparePlans`의 `cost`·`estRows`), SQL Server 실행 계획 XML의 수 속성(`PlanParser.addNumber`의 `Double.parseDouble`). DB 값은 `AgentJson`이
     이미 문자열로 썼다.
   - 제공자: 요청을 만드는 코드(Anthropic `tool_result.content`, Chat Completions `tool` 메시지의 `content`, OpenAI Responses
-    `function_call_output.output`, Ollama·Copilot의 `tool` 메시지)는 결과를 문자열 하나로 넣는다. 그래서 요청 본문은 JSON이었지만 모델이 받는 결과
+    `function_call_output.output`, Ollama의 `tool` 메시지, Copilot의 도구 답)는 결과를 문자열 하나로 넣는다. 그래서 요청 본문은 JSON이었지만 모델이 받는 결과
     글은 JSON이 아니었다. MCP는 `content[].text`에 그 글을 넣고, `structuredContent`에는 느슨하게 읽은 객체를 넣어 둘의 값이 달랐다.
   - 규칙: 도구의 결과 글이 엄격한 JSON이면 바이트까지 그대로 둔다. 아니면 느슨하게 읽어 다시 쓴다. 느슨한 읽기는 맨 `NaN`·`Infinity`·
     `-Infinity`를 문자열로 읽는다. 그래서 그 수는 DB 값과 같은 꼴인 `"NaN"`·`"Infinity"`·`"-Infinity"`가 되고, 다른 값은 바뀌지 않는다. 다시
@@ -1386,6 +1386,7 @@ claude mcp add --transport http chromite http://127.0.0.1:47821/mcp --header "Au
 | OpenAI (`openai`) | 기존. Responses API(`OpenAiUtils.createOpenAiRequest`)가 `AIFunctionDescriptor` 목록을 `function` 도구로 보낸다. 이 작업의 도구도 같은 경로로 간다. `temperature`는 명시적으로 정했을 때만 보낸다(`OpenAIProperties.getRequestTemperature`, 2026-11-08, Anthropic과 같은 원인) | 예 |
 | Ollama (`ollama`) | 이미 `plugin.xml`에 등록되어 있다(브리프의 "등록 안 됨"은 이전 상태). `/api/chat`의 `tools` | 예(응답의 첫 도구 호출) |
 | vLLM (`vllm`, 2026-11-11) | OpenAI 호환 Chat Completions(`POST <기본 URL>/chat/completions`, 스트리밍), 엔진 `ChatCompletionsEngine` + 설정 `VllmProperties`. 아래 "Chat Completions 엔진" | 예(`tools`/`tool_calls`, 서버가 도구 호출을 켜고 떠 있어야 함) |
+| GitHub Copilot (`copilot`, 2026-12-25) | Copilot SDK가 띄우는 GitHub의 실행 파일. [copilot-provider.md](copilot-provider.md) | 예 |
 | Google Gemini (`gemini`, 2026-11-11) | Gemini API의 OpenAI 호환 엔드포인트, 같은 엔진 + `GeminiProperties`. 아래 "Chat Completions 엔진" | 예 |
 | Anthropic (`anthropic`, 새) | Messages API `POST /v1/messages`, `anthropic-version: 2023-06-01`, `x-api-key`. 모델: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`(목록 API `GET /v1/models`가 되면 그 목록). 도구: `tools[{name, description, input_schema}]`, 응답 `tool_use` → `AIFunctionCall`(메타데이터 `tool_use_id`), 결과는 `tool_result` 블록. `temperature`는 명시적으로 정했을 때만 보낸다(`AnthropicProperties.getRequestTemperature`, 아래 "실제 API 확인") | 예 |
 
@@ -1402,7 +1403,7 @@ values")에 썼기 때문이다. 결과는 `<작업 공간>/.metadata/.plugins/o
 
 | 항목 | 내용 |
 |---|---|
-| 대상 | `AIUtils.getSecretValueOrDefault`/`setSecretValue`/`deleteSecretValue`를 쓰는 AI 비밀 전부: Anthropic·OpenAI·Google Gemini·vLLM API 키(`gemini.apiKey`, `vllm.apiKey`, 2026-11-11), OpenAI 사용자 헤더, Copilot 토큰 |
+| 대상 | `AIUtils.getSecretValueOrDefault`/`setSecretValue`/`deleteSecretValue`를 쓰는 AI 비밀 전부: Anthropic·OpenAI·Google Gemini·vLLM API 키(`gemini.apiKey`, `vllm.apiKey`, 2026-11-11), OpenAI 사용자 헤더, GitHub Copilot 토큰(`copilot.githubToken`) |
 | 저장소 | Eclipse secure storage + OS 제공자(`DBSecurityUtils.findNativeOSProvider`): Windows는 `org.eclipse.equinox.security.win32`(마스터 비밀번호를 DPAPI로 보호, 값은 그 비밀번호로 암호화), macOS는 `model.security`의 키체인 제공자. 노드 `chromite`, 키 이름은 예전과 같다(`anthropic.apiKey_anthropic`). 파일은 기본 위치(`%USERPROFILE%\.eclipse\org.eclipse.equinox.security\secure_storage`, `-eclipse.keyring`으로 바꿀 수 있음)라 작업 공간이 아니라 OS 사용자 단위다. Swing 제품에 두 제공자 번들이 이미 있다(`com.seizia.chromite.swing.feature`) |
 | 쓰기 | 값을 쓰고 `isPrivateSecretEncrypted`로 암호화를 확인한 뒤 flush한다. 암호화되지 않았으면 지우고 예외. 이어서 같은 키의 평문 사본이 있으면 지운다 |
 | 이전 | 읽을 때 보안 저장소에 값이 없고 평문 사본이 있으면 보안 저장소에 쓰고(확인·flush) 평문 줄을 지운 뒤 설정 파일을 저장한다. 로그에는 키 이름만 남긴다(`AI secret '…' was moved from the workspace settings to the secure storage`). 보안 저장소에 이미 값이 있으면(다른 작업 공간이 먼저 옮김) 이 작업 공간의 평문 사본은 쓰이지 않으므로 지운다 |
@@ -1430,7 +1431,7 @@ values")에 썼기 때문이다. 결과는 `<작업 공간>/.metadata/.plugins/o
 
 ### Chat Completions 엔진 (vLLM, Google Gemini, 2026-11-11)
 
-앱 변경 #34(사용자: "llm을 연결하는 옵션에 vllm도 추가한다"), #35("코파일럿과 gemini도 추가한다" 중 Gemini). #36 Copilot은 사용자 결정을 기다려 이번 범위가 아니다.
+앱 변경 #34(사용자: "llm을 연결하는 옵션에 vllm도 추가한다"), #35("코파일럿과 gemini도 추가한다" 중 Gemini). #36 Copilot은 [copilot-provider.md](copilot-provider.md)에 있다.
 
 | 항목 | 내용 |
 |---|---|
@@ -1801,7 +1802,7 @@ OpenAI가 되었다.
 
 | 탭 | 내용 |
 |---|---|
-| Providers | 제공자(Anthropic Claude, OpenAI, Google Gemini, Ollama, vLLM)마다 API 키(Ollama 제외, vLLM은 "선택"), 기본 URL(OpenAI는 호환 엔드포인트, Ollama는 호스트, vLLM은 자리 표시 `http://localhost:8000/v1`, Gemini는 기본값이 보임), 기본 모델, Test. vLLM의 Test는 모델 목록 뒤에 그 모델로 도구 호출이 되는지도 확인한다(아래 "Chat Completions 엔진"). 키 입력란은 늘 비어 있고 "저장됨" 안내만 보인다(키를 화면에 다시 보이지 않음). 새 키를 넣을 때만 바꾸고, "제거"로 지운다. Test는 저장하지 않은 값으로 모델 목록을 받아 보고 받은 목록을 채팅 모델 선택에 남긴다. 저장은 OK에서 바뀐 제공자만 `AIAgentProviders.saveProperties`(설정 파일 `ai-configuration.json`에는 키가 없고 OS 보안 저장소에만, 위 "API 키 저장". 보안 저장소가 키를 저장하지 못하면 그 이유를 알리고 아무것도 저장하지 않음) |
+| Providers | 제공자(Anthropic Claude, OpenAI, Google Gemini, GitHub Copilot, Ollama, vLLM)마다 API 키(Ollama 제외, vLLM은 "선택", Copilot은 GitHub 토큰), 기본 URL(Copilot은 없음, OpenAI는 호환 엔드포인트, Ollama는 호스트, vLLM은 자리 표시 `http://localhost:8000/v1`, Gemini는 기본값이 보임), 기본 모델, Test. vLLM의 Test는 모델 목록 뒤에 그 모델로 도구 호출이 되는지도 확인한다(아래 "Chat Completions 엔진"). 키 입력란은 늘 비어 있고 "저장됨" 안내만 보인다(키를 화면에 다시 보이지 않음). 새 키를 넣을 때만 바꾸고, "제거"로 지운다. Test는 저장하지 않은 값으로 모델 목록을 받아 보고 받은 목록을 채팅 모델 선택에 남긴다. 저장은 OK에서 바뀐 제공자만 `AIAgentProviders.saveProperties`(설정 파일 `ai-configuration.json`에는 키가 없고 OS 보안 저장소에만, 위 "API 키 저장". 보안 저장소가 키를 저장하지 못하면 그 이유를 알리고 아무것도 저장하지 않음) |
 | Tool Policy | 맨 위에 늘 보이는 규칙 3개(운영 연결은 쓰기·위험 막힘, 읽기 전용 연결은 어떤 규칙으로도 바꿀 수 없음, 위험 도구 자동 실행은 연결 하나·도구 하나 규칙으로만). 규칙 대상(모든 연결 = 기본값, 또는 연결 하나, 운영 연결은 "(운영)" 표시), 분류별 규칙 3개, 도구 필터, 도구 표(도구, 그룹, 분류, 규칙: 상속/자동 실행/실행 전 확인/막음, 실제 권한). 실제 권한은 저장 전 규칙으로 `AIToolPolicy.resolve(Settings, …)` 판정(읽기 전용 연결이면 "실행 안 함"). OK에서 `setSettings` |
 | MCP Server | 사용 여부, 포트(OK에서 저장하면 서버가 바로 시작·중지·재시작), 상태(실행 중/중지/오류), 주소, 토큰(가림·보기·복사·다시 만들기는 묻고 즉시), Claude Code 명령(`<CHROMITE_MCP_TOKEN>` 자리 표시, 복사) |
 | Audit Log | `readRecent(2000)`을 작업에서 읽어 표(시각, 클라이언트, 도구, 분류, 연결, 정책, 결과, ms), 글자·클라이언트·결과로 거르기, 고른 기록의 JSON 전체, 파일 경로 |
@@ -3489,6 +3490,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-25 GitHub Copilot 제공자 추가(작업 36, [copilot-provider.md](copilot-provider.md)).
 - 2026-12-25 외부 개체의 새 DDL(결함 713, `chromite/defect-713-postgres-foreign-ddl`, [postgresql-foreign-options.md](postgresql-foreign-options.md))로 비밀번호
   가리기를 확인하고, 앞의 이름이나 값이 비밀 이름처럼 끝날 때 뒤의 비밀번호가 남던 것을 가림(위 "저장된 비밀번호 가리기"). 무작위 이름·`TYPE`·`VERSION`·옵션의 글
   여섯 가지를 각 20만 개씩 보았다: 따옴표와 구분 문자만 섞은 글 120만 개는 비밀번호만 정확히 가려졌다. 비밀 이름과 SQL 낱말을 일부러 섞은 120만 개에서 남은

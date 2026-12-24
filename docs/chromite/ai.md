@@ -15,7 +15,7 @@ DBeaver가 운영하는 카탈로그(`https://dbeaver.com/info/ai_models_api.jso
 
 | 구성 요소 | 위치 | 역할 |
 |---|---|---|
-| AI 엔진 등록 | `plugins/com.seizia.chromite.model.ai/plugin.xml` | OpenAI(`OpenAIEngine`), GitHub Copilot(`CopilotCompletionEngine`), Ollama(`OllamaCompletionEngine`), Anthropic(`AnthropicCompletionEngine`, 2026-11-07, [ai-agent.md](ai-agent.md) "엔진") |
+| AI 엔진 등록 | `plugins/com.seizia.chromite.model.ai/plugin.xml` | OpenAI(`OpenAIEngine`), GitHub Copilot(`CopilotEngine`, [copilot-provider.md](copilot-provider.md)), Ollama(`OllamaCompletionEngine`), Anthropic(`AnthropicCompletionEngine`, 2026-11-07, [ai-agent.md](ai-agent.md) "엔진") |
 | 설정 화면 | `plugins/com.seizia.chromite.ui.ai/plugin.xml` | 엔진별 `propertyConfigurator`(`OpenAiConfigurator`, `CopilotConfigurator`, `OllamaConfigurator`) |
 | 엔진 공통 | `model.ai/.../engine/BaseCompletionEngine.java` | 컨텍스트 크기(설정값), 요청 temperature |
 | 모델 정보 | `model.ai/.../engine/AIModel.java`, `AIModelFeature.java` | 이름, 컨텍스트 크기, 입출력 한도, 기능(CHAT, STREAMING, TOOL_CALL, REASONING, VISION 등) |
@@ -31,7 +31,7 @@ DataDam AI 엔진(`DDAIEngine`, 제품 피처에 없던 `model.datadam` 번들)�
 |---|---|---|---|
 | OpenAI, API 키 | 설정한 base URL의 `GET models`(기본 `https://api.openai.com/v1/models`). `OpenAiClientBase.getModels()` 79~81행, `OpenAIEngine.getModels()` 76~86행 | `id`, `context_length`(OpenAI 호환 서버가 줄 때만). 기능은 공식 엔드포인트면 모델 ID로 추정(`OpenAIModels.detectModelFeatures`), 아니면 CHAT·STREAMING | 공식 OpenAI API는 `context_length`를 주지 않는다. 컨텍스트 크기는 사용자 설정, 없으면 16384 |
 | OpenAI, ChatGPT 계정 로그인 | `GET https://chatgpt.com/backend-api/codex/models?client_version=...`. `OpenAIAccountAuthenticator.listModelDetails()` 252행 이후 | `slug`, `visibility`(`list`만 표시), `priority`(정렬), `context_window` | 기능은 모델 ID로 추정 |
-| GitHub Copilot | Copilot 세션의 `<apiBaseUrl>/models`. `CopilotClientBase.loadModels()` 134~143행, `CopilotCompletionEngine.getModels()` 82~89행 | `id`, `capabilities.limits`(컨텍스트, 프롬프트, 출력 한도), `capabilities.supports`(스트리밍, 도구 호출, 비전, 추론), `policy`, `model_picker_enabled` | 한도가 없으면 사용자 설정, 없으면 16384 |
+| GitHub Copilot | GitHub 실행 파일의 `models.list`. `CopilotEngine.getModels()` | `id`, `capabilities.limits`(컨텍스트 크기), `capabilities.supports.toolCalls`, `policy`(꺼진 모델을 뺌) | 요청에 쓰는 컨텍스트 크기는 기본값([copilot-provider.md](copilot-provider.md) "알려진 차이") |
 | Ollama | `<base URL>/api/tags`. `OllamaClient` 67행 | `name` | 컨텍스트 크기는 사용자 설정 |
 
 ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록을 두지 않았다. 세 방식 모두 목록 API가 있어 정적 목록이 필요 없다.
@@ -41,7 +41,7 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 - 실행 중에는 설정에 저장된 값만 쓴다(`BaseCompletionEngine.getContextWindowSize()`). 값이 없으면 `AIEngineRequestFactory`가 16384를 쓴다.
 - 설정 화면에서 모델을 고르면 제공자 목록이 준 크기를 보여 주고, 크기가 없으면 16384를 보여 준다
   (`AbstractAIEngineConfigurator.updateModelParameters()`). 보이는 값이 그대로 저장된다(`ContextWindowSizeField.getValue()`).
-- 채팅 화면의 모델 메뉴로 바꿀 때도 같다(`OpenAIProperties.selectModel()`은 크기가 없으면 16384, `CopilotProperties.selectModel()`은 목록 값).
+- 채팅 화면의 모델 메뉴로 바꿀 때도 같다(`OpenAIProperties.selectModel()`은 크기가 없으면 16384).
 - 사용자는 언제든 컨텍스트 크기를 직접 입력할 수 있다.
 
 ### temperature
@@ -49,12 +49,11 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 - 저장한 temperature를 보낸다. 비워 두면 보내지 않는다(서버 기본값).
 - 일부 모델(예: 추론 모델)은 temperature를 거부한다. 카탈로그가 없으므로 미리 알 수 없다. 대신 제공자가
   "Unsupported parameter ... temperature" 오류를 돌려주면 클라이언트가 temperature를 빼고 한 번 더 보내고, 그 모델을 기억한다
-  (`OpenAIClientResponses` 107~110·146~149행, `CopilotClientResponses` 123~126·157~160행, `MODELS_WITHOUT_TEMPERATURE`).
+  (`OpenAIClientResponses` 107~110·146~149행, `MODELS_WITHOUT_TEMPERATURE`).
 
 ### 이미지 입력
 
-- Copilot은 목록의 `capabilities.supports.vision`으로 이미지 지원 여부를 안다. 지원하지 않는 모델에 이미지를 붙이면 요청 전에 막는다
-  (`AIEngine.supportsImageInput()`, `AIEngineRequestFactory` 72행).
+- GitHub Copilot에는 이미지를 보내지 않는다([copilot-provider.md](copilot-provider.md)).
 - OpenAI 목록에는 이 정보가 없어 이미지 입력을 허용으로 본다. 모델이 이미지를 지원하지 않으면 제공자가 오류를 돌려준다.
 
 ### 모델 이름 직접 입력
@@ -98,6 +97,7 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ## 변경 이력
 
+- 2026-12-25 옛 Copilot 엔진을 지우고 Copilot SDK 제공자로 바꿈(작업 36, [copilot-provider.md](copilot-provider.md)).
 - 2026-12-21 엔진의 오류 글(ChatGPT 계정 로그인의 오류 본문, Chat Completions의 JSON이 아닌 도구 호출 인수, JSON이 아닌 HTTP 오류 본문)을 자를 때
   두 반쪽 문자를 가르지 않음(결함 654, [ai-agent.md](ai-agent.md) "모델에 가지 않는 글의 자르기").
 - 2026-12-21 대화 기록을 토큰 예산에 맞춰 줄일 때(`ChatTruncator`) 메시지를 두 반쪽 문자 사이에서 자르지 않음(결함 653,

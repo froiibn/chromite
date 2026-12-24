@@ -24,7 +24,8 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [datadam-removal.md](datadam-removal.md) | DataDam(DBeaver Corp 상용 클라우드 서비스: 팀 공유·동기화, 팀 AI, 사설망 연결) 제거: 결정과 이유, 지운 번들·`deps/datadam-api`·빌드 연결, 확인한 참조, 출하 번들에서 지운 DataDam 전용 공통 코드(동기화 틀, 설치 ID) |
 | [telemetry.md](telemetry.md) | 사용 통계(텔레메트리) 제거, DBeaver 소유 서버로 나가는 요청 현황 |
 | [ai.md](ai.md) | AI 제공자별 모델 목록과 모델 정보의 출처, dbeaver.com 모델 카탈로그 제거, 구독·API 키 연결 계획 |
-| [ai-agent.md](ai-agent.md) | Chromite Agent(에이전트 기능의 공식 이름): DBA 도구 카탈로그, 연결·도구별 권한 정책과 감사 기록, 로컬 MCP 서버, Anthropic·OpenAI·Google Gemini·Ollama·vLLM 엔진, 시나리오 플레이북(1단계), Chromite Agent 채팅 창·확인 대화상자·설정·기준값 편집(2단계) |
+| [ai-agent.md](ai-agent.md) | Chromite Agent(에이전트 기능의 공식 이름): DBA 도구 카탈로그, 연결·도구별 권한 정책과 감사 기록, 로컬 MCP 서버, Anthropic·OpenAI·Google Gemini·GitHub Copilot·Ollama·vLLM 엔진, 시나리오 플레이북(1단계), Chromite Agent 채팅 창·확인 대화상자·설정·기준값 편집(2단계) |
+| [copilot-provider.md](copilot-provider.md) | GitHub Copilot 제공자(Copilot SDK): 실행 파일을 처음 쓸 때 내려받기, 자식 프로세스, 도구는 설명만 넘기고 Chromite가 실행, 토큰과 로그인 |
 | [agent-tool-eval.md](agent-tool-eval.md) | Chromite Agent 도구 선택 평가 세트: 대표 질문 60개(한국어·영어)와 질문별 허용·틀린 첫 도구, 재는 방법, 도구 101개 목록 |
 | [swing-frontend.md](swing-frontend.md) | Swing 프런트엔드 구조, 재사용 분석, MVP 범위, 쿼리 실행(F5) 사양, 쿼리 실행 계층(SWT 없는 실행 API), A–G단계 구현 현황(D단계: 범용 연결 화면, 연결 명령, G단계: 결과 편집·저장) |
 | [swing-registered-servers.md](swing-registered-servers.md) | Swing Registered Servers 창(서버 그룹·서버 트리, 연결 폴더 재사용), 연 서버만 보이는 Object Explorer |
