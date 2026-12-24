@@ -38,6 +38,7 @@ import com.seizia.chromite.model.access.DBAPasswordChangeInfo;
 import com.seizia.chromite.model.access.DBAUserPasswordManager;
 import com.seizia.chromite.model.admin.sessions.DBAServerSessionManager;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.exec.jdbc.*;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlanner;
@@ -58,6 +59,7 @@ import com.seizia.chromite.model.sql.parser.SQLSemanticProcessor;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.GeneralUtils;
+import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -67,6 +69,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
 /**
  * SQL Server data source.
@@ -100,6 +103,8 @@ import java.util.Properties;
  *   시스템 형식 목록에 남아 열·매개변수의 형식과 DDL({@code c 259}, {@code FROM 240})에 쓰였다(결함 556, docs/chromite/model-fixes.md
  *   "SQL Server 형식 목록에 없는 형식")
  * - 2026-12-21 Chromite: 서버에 알리는 앱 이름(64자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-25 Chromite: {@link #validateConnectionParameters}: Windows가 아닌 곳에서 Microsoft 드라이버의 Windows 인증을 연결 전에 알기 쉬운 오류로
+ *   멈춤(결함 698, docs/chromite/swing-conn-advanced.md "운영체제에서 쓸 수 없는 인증 방식")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -107,6 +112,11 @@ public class SQLServerDataSource
 
     private static final Log log = Log.getLog(SQLServerDataSource.class);
     private static final String PROP_ENCRYPT_SSL = "encrypt";
+    private static final Pattern URL_INTEGRATED_SECURITY = Pattern.compile(
+        ";\\s*" + SQLServerConstants.PROP_CONNECTION_INTEGRATED_SECURITY + "\\s*=\\s*\\{?\\s*true", Pattern.CASE_INSENSITIVE);
+    private static final Pattern URL_JAVA_SCHEME = Pattern.compile(
+        ";\\s*" + SQLServerConstants.PROP_CONNECTION_AUTHENTICATION_SCHEME + "\\s*=\\s*\\{?\\s*("
+            + SQLServerConstants.AUTH_SCHEME_KERBEROS + "|" + SQLServerConstants.AUTH_NTLM + ")", Pattern.CASE_INSENSITIVE);
 
     // Delegate data type reading to the driver
     private final SystemDataTypeCache dataTypeCache = new SystemDataTypeCache();
@@ -334,6 +344,34 @@ public class SQLServerDataSource
         }
 
         return properties;
+    }
+
+    /**
+     * The driver's own error for a missing Windows library ("This driver is not configured for integrated authentication") does not tell
+     * that the library exists for Windows only. The final URL and properties are read, because each of them may ask for the integrated
+     * login or for a scheme that is written in Java and works everywhere.
+     */
+    @Override
+    protected void validateConnectionParameters(
+        @NotNull DBRProgressMonitor monitor,
+        @Nullable String url,
+        @NotNull Properties connectProps
+    ) throws DBCException {
+        super.validateConnectionParameters(monitor, url, connectProps);
+        DBPDriver driver = getContainer().getDriver();
+        if (RuntimeUtils.isWindows() || !SQLServerUtils.isDriverSqlServer(driver) || SQLServerUtils.isDriverJtds(driver)) {
+            return;
+        }
+        String connectionUrl = CommonUtils.notEmpty(url);
+        boolean integrated = URL_INTEGRATED_SECURITY.matcher(connectionUrl).find()
+            || CommonUtils.toBoolean(connectProps.getProperty(SQLServerConstants.PROP_CONNECTION_INTEGRATED_SECURITY));
+        String scheme = connectProps.getProperty(SQLServerConstants.PROP_CONNECTION_AUTHENTICATION_SCHEME);
+        boolean javaScheme = URL_JAVA_SCHEME.matcher(connectionUrl).find()
+            || SQLServerConstants.AUTH_SCHEME_KERBEROS.equalsIgnoreCase(scheme)
+            || SQLServerConstants.AUTH_NTLM.equalsIgnoreCase(scheme);
+        if (integrated && !javaScheme) {
+            throw new DBCException(SQLServerMessages.authentication_windows_unsupported);
+        }
     }
 
     private void initSSL(DBRProgressMonitor monitor, Properties properties, DBWHandlerConfiguration sslConfig) throws DBCException {

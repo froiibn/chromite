@@ -21,6 +21,7 @@ import org.eclipse.osgi.util.NLS;
 
 /**
  * 변경 이력:
+ * - 2026-12-25 Chromite: {@code authentication_windows_unsupported}: Windows가 아닌 곳의 Windows 인증(결함 698)
  * - 2026-12-11 Chromite: {@code source_unavailable}: 서버가 정의를 주지 않는 개체(암호화된 모듈)의 정의 자리에 두는 주석
  *   (앱 변경 322, docs/chromite/schema-compare.md "읽을 수 없는 정의")
  * - 2026-12-15 Chromite: {@code dependencies_*}: "종속성" 폴더의 두 묶음 이름과 설명 (앱 변경 400 P16, {@code SQLServerDependencyGroup})
@@ -34,6 +35,7 @@ public class SQLServerMessages extends NLS {
     public static String authentication_sql_server_description;
     public static String authentication_windows_title;
     public static String authentication_windows_description;
+    public static String authentication_windows_unsupported;
     public static String authentication_ad_password_title;
     public static String authentication_ad_password_description;
     public static String authentication_ad_msi_title;
