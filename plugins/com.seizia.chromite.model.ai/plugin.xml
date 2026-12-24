@@ -19,14 +19,6 @@
             default="true"
             supportsFunctions="true"
             fallbacks="openai-pro"/>
-        <completionEngine id="copilot"
-            label="Github Copilot"
-            icon="icons/engine_copilot.svg"
-            class="com.seizia.chromite.model.ai.engine.copilot.CopilotCompletionEngine"
-            properties="com.seizia.chromite.model.ai.engine.copilot.CopilotProperties"
-            promoted="true"
-            supportsFunctions="false"
-            fallbacks="copilot-pro"/>
         <completionEngine
             id="ollama"
             label="Ollama"

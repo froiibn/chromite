@@ -86,7 +86,6 @@ LOWER_KEEP = [
 ]
 UPPER_KEEP = [
     r'DBEAVER_COMMON_DIR',  # tools/build.sh: path of deps/dbeaver-common
-    r'DBEAVER_OAUTH_APP',  # GitHub OAuth app registered by DBeaver Corp (Copilot login), the value is theirs
     r'PRODUCT_PROPRIETARY_DBEAVER_DESKTOP_PREFIX',  # value "com.dbeaver": detects DBeaver Corp products
 ]
 

@@ -17,13 +17,6 @@
  */
 package com.seizia.chromite.model.ai.engine.openai.dto;
 
-import org.jkiss.code.NotNull;
-import com.seizia.chromite.model.ai.AIFunctionDescriptor;
-import com.seizia.chromite.model.ai.AIFunctionParameter;
-
-import java.util.ArrayList;
-import java.util.List;
-
 public class OAITool {
 
     public static final String TYPE_FUNCTION = "function";
@@ -34,33 +27,6 @@ public class OAITool {
     public OAIToolParameters parameters;
 
     public OAITool() {
-    }
-
-    @NotNull
-    public static OAITool fromDescriptor(@NotNull AIFunctionDescriptor fd) {
-        OAITool tool = new OAITool();
-        tool.type = OAITool.TYPE_FUNCTION;
-        tool.name = fd.getFullId();
-        tool.description = fd.getAiDescription();
-        if (fd.getParameters().length > 0) {
-            tool.parameters = new OAIToolParameters();
-            tool.parameters.type = OAIToolParameters.TYPE_OBJECT;
-            List<String> requiredFields = new ArrayList<>();
-            for (AIFunctionParameter param : fd.getParameters()) {
-                OAIToolParameter tp = new OAIToolParameter();
-                tp.type = param.getType();
-                tp.description = param.getDescription();
-                tp.enumItems = param.getValidValues();
-                if (param.isRequired()) {
-                    requiredFields.add(param.getName());
-                }
-                tool.parameters.properties.put(param.getName(), tp);
-            }
-            if (!requiredFields.isEmpty()) {
-                tool.parameters.required = requiredFields.toArray(new String[0]);
-            }
-        }
-        return tool;
     }
 
 }

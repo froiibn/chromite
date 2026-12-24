@@ -21,13 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.ai.engine.AIModel;
 import com.seizia.chromite.model.ai.engine.AIModelFeature;
-import com.seizia.chromite.model.ai.engine.copilot.CopilotClientChat;
-import com.seizia.chromite.model.ai.engine.copilot.CopilotClientResponses;
-import com.seizia.chromite.model.ai.engine.copilot.dto.CopilotChatRequest;
-import com.seizia.chromite.model.ai.engine.copilot.dto.CopilotMessage;
-import com.seizia.chromite.model.ai.engine.copilot.dto.CopilotSessionToken;
 import com.seizia.chromite.model.ai.engine.openai.dto.OAIMessageFactory;
-import com.seizia.chromite.model.ai.engine.openai.dto.OAIResponsesRequest;
 import com.seizia.chromite.model.ai.engine.openai.dto.legacy.ChatMessage;
 import com.seizia.chromite.model.ai.engine.openai.dto.legacy.ChatMessageContent;
 import com.seizia.chromite.model.ai.impl.ChatTruncator;
@@ -36,28 +30,16 @@ import com.seizia.chromite.model.ai.prompt.AIPromptGenerateSql;
 import com.seizia.chromite.model.ai.qm.QMAIChatHistoryMapper;
 import com.seizia.chromite.model.ai.qm.QMAIChatMessage;
 import com.seizia.chromite.model.data.json.JSONUtils;
-import com.seizia.chromite.model.runtime.VoidProgressMonitor;
-import org.jkiss.utils.Pair;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 public class AIImageAttachmentTest {
     private static final String PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1cAAAAASUVORK5CYII=";
@@ -180,95 +162,6 @@ public class AIImageAttachmentTest {
         Assertions.assertEquals(image().toDataUrl(), chatContent.get(1).getAsJsonObject()
             .getAsJsonObject("image_url").get("url").getAsString());
         Assertions.assertEquals("text only", ChatMessageContent.from(AIMessage.userMessage("text only")));
-    }
-
-    @Test
-    public void serializesCopilotImagesWithoutChangingTextMessages() {
-        var message = CopilotMessage.from(AIMessage.userMessage("Describe").withImages(List.of(image()))).getFirst();
-        var content = JSONUtils.GSON.toJsonTree(message).getAsJsonObject().getAsJsonArray("content");
-        Assertions.assertEquals(image().toDataUrl(), content.get(1).getAsJsonObject()
-            .getAsJsonObject("image_url").get("url").getAsString());
-        Assertions.assertEquals("text only", CopilotMessage.from(AIMessage.userMessage("text only")).getFirst().content());
-    }
-
-    @Test
-    public void addsCopilotVisionHeaderForBothApisOnlyWhenImagesArePresent() throws Exception {
-        try (var executor = Executors.newSingleThreadExecutor();
-            ServerSocket server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))) {
-            // leave time for class loading while the full EE test reactor runs concurrently.
-            server.setSoTimeout(30_000);
-            var requests = CompletableFuture.supplyAsync(() -> captureCopilotRequests(server), executor);
-            var session = new CopilotSessionToken("test-token",
-                new CopilotSessionToken.Endpoints("http://127.0.0.1:" + server.getLocalPort()));
-            try (var chatClient = new CopilotClientChat("https://github.com");
-                var responsesClient = new CopilotClientResponses("https://github.com") { }) {
-                var monitor = new VoidProgressMonitor() {
-                    @Override
-                    public boolean isCanceled() {
-                        return false;
-                    }
-                };
-                chatClient.setTimeout(30);
-                responsesClient.setTimeout(30);
-                for (boolean withImages : List.of(false, true)) {
-                    AIMessage message = AIMessage.userMessage("Describe");
-                    if (withImages) {
-                        message = message.withImages(List.of(image()));
-                    }
-                    final var chat = CopilotChatRequest.builder().withModel("test-model")
-                        .withMessages(CopilotMessage.from(message)).withTools(List.of()).build();
-                    var responses = new OAIResponsesRequest();
-                    responses.model = "test-model";
-                    responses.input = List.of(OAIMessageFactory.fromAIMessage(message));
-                    chatClient.chat(monitor, session, chat);
-                    responsesClient.chat(monitor, session, new Pair<>(responses, chat));
-                }
-            }
-            List<Map<String, String>> headers = requests.get(30, TimeUnit.SECONDS);
-            Assertions.assertEquals(4, headers.size());
-            for (int index = 0; index < headers.size(); index++) {
-                Assertions.assertEquals(index < 2 ? null : "true", headers.get(index).get("Copilot-Vision-Request"));
-                Assertions.assertEquals(index % 2 == 0 ? "/chat/completions" : "/v1/responses", headers.get(index).get("path"));
-            }
-        }
-    }
-
-    @NotNull
-    private static List<Map<String, String>> captureCopilotRequests(@NotNull ServerSocket server) {
-        List<Map<String, String>> requests = new ArrayList<>();
-        try {
-            for (int index = 0; index < 4; index++) {
-                try (Socket socket = server.accept()) {
-                    socket.setSoTimeout(30_000);
-                    ByteArrayOutputStream header = new ByteArrayOutputStream();
-                    int ending = 0;
-                    while (ending != 0x0d0a0d0a) {
-                        int value = socket.getInputStream().read();
-                        if (value < 0 || header.size() >= 8192) {
-                            throw new IOException("Incomplete HTTP request header");
-                        }
-                        header.write(value);
-                        ending = (ending << 8) | value;
-                    }
-                    String[] lines = header.toString(StandardCharsets.US_ASCII).split("\r\n");
-                    Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-                    headers.put("path", lines[0].split(" ")[1]);
-                    for (int line = 1; line < lines.length; line++) {
-                        String[] parts = lines[line].split(":", 2);
-                        headers.put(parts[0], parts[1].trim());
-                    }
-                    int length = Integer.parseInt(headers.getOrDefault("Content-Length", "0"));
-                    Assertions.assertEquals(length, socket.getInputStream().readNBytes(length).length);
-                    requests.add(headers);
-                    socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                        + "Content-Length: 2\r\nConnection: close\r\n\r\n{}").getBytes(StandardCharsets.US_ASCII));
-                    socket.getOutputStream().flush();
-                }
-            }
-        } catch (IOException exception) {
-            throw new UncheckedIOException(exception);
-        }
-        return requests;
     }
 
     @Test

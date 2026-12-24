@@ -22,8 +22,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.ai.AIConfigurationProfile;
 import com.seizia.chromite.model.ai.engine.BaseAIEngineProperties;
-import com.seizia.chromite.model.ai.engine.copilot.CopilotCompletionEngine;
-import com.seizia.chromite.model.ai.engine.copilot.CopilotProperties;
 import com.seizia.chromite.model.app.DBPPlatform;
 import com.seizia.chromite.model.impl.app.SecurePreferencesSecretController;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
@@ -41,7 +39,7 @@ import java.net.http.HttpRequest;
 import java.util.Map;
 
 /**
- * Environment variable handling of the OpenAI and Copilot settings.
+ * Environment variable handling of the OpenAI settings.
  *
  * 변경 이력:
  * - 2026-11-06 dbeaver.com AI 모델 카탈로그 제거: 카탈로그 픽스처를 삭제했다. 환경 변수로 지정한 모델에도 카탈로그 크기 대신
@@ -161,26 +159,6 @@ class OpenAIEnvironmentTest {
     }
 
     @Test
-    void copilotTokenAliasesHaveDocumentedPriority() {
-        CopilotProperties properties = withEnvironment(new CopilotProperties(), Map.of(
-            CopilotProperties.ENV_TOKEN, "copilot-token", CopilotProperties.ENV_GH_TOKEN, "gh-token",
-            CopilotProperties.ENV_GITHUB_TOKEN, "github-token", CopilotProperties.ENV_MODEL, "environment-model",
-            CopilotProperties.ENV_AUTH_URL, "https://github.example/"
-        ));
-        properties.setUseEnvVariables(true);
-        properties.setModel("saved-model");
-        Assertions.assertEquals("copilot-token", properties.getEffectiveToken());
-        Assertions.assertEquals("environment-model", properties.getModelDisplayName());
-        Assertions.assertEquals("https://github.example/", properties.getEffectiveBaseAuthUrl());
-        CopilotProperties fallback = withEnvironment(new CopilotProperties(), Map.of(
-            CopilotProperties.ENV_TOKEN, " ", CopilotProperties.ENV_GH_TOKEN, "gh-token",
-            CopilotProperties.ENV_GITHUB_TOKEN, "github-token"
-        ));
-        fallback.setUseEnvVariables(true);
-        Assertions.assertEquals("gh-token", fallback.getEffectiveToken());
-    }
-
-    @Test
     void openAiContextOverrideSurvivesSettingsSaveAndEnvironmentOptOut() throws DBException {
         OpenAIProperties properties = withEnvironment(new OpenAIProperties(), Map.of(OpenAIProperties.ENV_MODEL, "gpt-4o"));
         properties.setModel("gpt-4");
@@ -197,66 +175,11 @@ class OpenAIEnvironmentTest {
     }
 
     @Test
-    void copilotContextOverrideSurvivesSettingsSaveAndEnvironmentOptOut() throws DBException {
-        CopilotProperties properties = withEnvironment(new CopilotProperties(), Map.of(CopilotProperties.ENV_MODEL, "gpt-4o"));
-        properties.setModel("gpt-4");
-        properties.setContextWindowSize(4096);
-        properties.setUseEnvVariables(true);
-        try (CopilotCompletionEngine<CopilotProperties> engine = new CopilotCompletionEngine<>(properties)) {
-            Assertions.assertEquals(4096, engine.getContextWindowSize(new VoidProgressMonitor()));
-        }
-        properties.setContextWindowSize(properties.getContextWindowSize());
-        CopilotProperties saved = new Gson().fromJson(new Gson().toJson(properties, CopilotProperties.class), CopilotProperties.class);
-        saved.setUseEnvVariables(false);
-        Assertions.assertEquals(4096, saved.getContextWindowSize());
-        Assertions.assertEquals("gpt-4", saved.getModel());
-    }
-
-    @Test
-    void copilotExplicitZeroSurvivesSettingsSaveAndEnvironmentOptOut() {
-        CopilotProperties properties = withEnvironment(new CopilotProperties(), Map.of(CopilotProperties.ENV_MODEL, "gpt-5"));
-        properties.setModel("gpt-4o");
-        properties.setTemperature(0.0);
-        properties.setUseEnvVariables(true);
-        Assertions.assertEquals(0.0, properties.getTemperature());
-        Assertions.assertEquals(0.0, properties.getRequestTemperature());
-        properties.setTemperature(properties.getTemperature());
-        CopilotProperties saved = new Gson().fromJson(new Gson().toJson(properties, CopilotProperties.class), CopilotProperties.class);
-        saved.setUseEnvVariables(false);
-        Assertions.assertEquals(0.0, saved.getTemperature());
-        Assertions.assertEquals("gpt-4o", saved.getModel());
-    }
-
-    @Test
-    void copilotLegacyZeroKeepsTheEnvironmentModelFallback() {
-        CopilotProperties properties = new Gson().fromJson(
-            "{\"gpt.model\":\"gpt-4o\",\"gpt.model.temperature\":0.0,\"ai.useEnvVariables\":true}", CopilotProperties.class);
-        properties = withEnvironment(properties, Map.of(CopilotProperties.ENV_MODEL, "gpt-5"));
-        Assertions.assertEquals(0.0, properties.getTemperature());
-        CopilotProperties saved = new Gson().fromJson(new Gson().toJson(properties, CopilotProperties.class), CopilotProperties.class);
-        saved = withEnvironment(saved, Map.of(CopilotProperties.ENV_MODEL, "gpt-5"));
-        Assertions.assertEquals(0.0, saved.getTemperature());
-    }
-
-    @Test
-    void copilotExplicitTemperatureIsPreservedWithAnEnvironmentModel() {
-        CopilotProperties properties = withEnvironment(new CopilotProperties(), Map.of(CopilotProperties.ENV_MODEL, "gpt-5"));
-        properties.setModel("gpt-4o");
-        properties.setTemperature(0.5);
-        properties.setUseEnvVariables(true);
-        Assertions.assertEquals(0.5, properties.getTemperature());
-    }
-
-    @Test
     void unknownEnvironmentModelsRetainTheConfiguredContextLimit() {
         OpenAIProperties openAiProperties = withEnvironment(new OpenAIProperties(), Map.of(OpenAIProperties.ENV_MODEL, "custom-model"));
         openAiProperties.setUseEnvVariables(true);
         openAiProperties.setContextWindowSize(4096);
         Assertions.assertEquals(4096, openAiProperties.getEffectiveContextWindowSize());
-        CopilotProperties copilotProperties = withEnvironment(new CopilotProperties(), Map.of(CopilotProperties.ENV_MODEL, "custom-model"));
-        copilotProperties.setUseEnvVariables(true);
-        copilotProperties.setContextWindowSize(4096);
-        Assertions.assertEquals(4096, copilotProperties.getEffectiveContextWindowSize());
     }
 
     @NotNull

@@ -33,7 +33,7 @@ Chromite 이름으로 한 번에 바꾼다. 2026-11-06 독립 개발로 정하�
 | `org.jkiss.bundle.*`, `org.jkiss.wmi`, `org.jkiss.awt` | 외부에서 받은 바이너리 번들, JNI 라이브러리가 아는 이름 |
 | `${dbeaver-version}`, `repo.p2.dbeaver-*` | `deps/dbeaver-common/root/pom.xml`의 속성 |
 | http(s) 주소, 메일, `dbeaver.com/io/net` 호스트 | upstream 문서와 서비스를 가리킨다 |
-| OpenAI 로그인 `originator: dbeaver`, Copilot OAuth 앱 `DBEAVER_OAUTH_APP`, Snowflake `DBeaver_<앱>`, TiDB `dbeaver_tidb_plugin`, `jdbc:dbeaver:` | 외부 서비스에 등록된 값. 바꾸면 로그인·연결이 깨진다. DataDam 범위·클라이언트(`dbeaver-storage`, `dbeaver-desktop`)도 여기 있었으나 2026-12-19 DataDam과 함께 지웠고 `tools/rename/rules.py`의 유지 규칙도 뺐다([datadam-removal.md](datadam-removal.md)) |
+| OpenAI 로그인 `originator: dbeaver`, Snowflake `DBeaver_<앱>`, TiDB `dbeaver_tidb_plugin`, `jdbc:dbeaver:` | 외부 서비스에 등록된 값. 바꾸면 로그인·연결이 깨진다. DataDam 범위·클라이언트(`dbeaver-storage`, `dbeaver-desktop`)도 여기 있었으나 2026-12-19 DataDam과 함께 지웠고 `tools/rename/rules.py`의 유지 규칙도 뺐다([datadam-removal.md](datadam-removal.md)). DBeaver Corp의 Copilot OAuth 앱(`DBEAVER_OAUTH_APP`)은 2026-12-25 옛 Copilot 엔진과 함께 지웠다([copilot-provider.md](copilot-provider.md)) |
 | `dbeaver-ce` 애플리케이션 ID, `com.dbeaver.app.team`, `PRODUCT_PROPRIETARY_DBEAVER_DESKTOP_PREFIX` | DBeaver 판을 알아보는 값 |
 | upstream 이슈·저장소 참조(`dbeaver/dbeaver#…`, `dbeaver/pro#…`), `dbeaver-community-license.txt` | 출처 표기 |
 | DBeaver Corp 저작권 머리말, `NOTICE`, `LICENSE.md` | 라이선스(CLAUDE.md) |
