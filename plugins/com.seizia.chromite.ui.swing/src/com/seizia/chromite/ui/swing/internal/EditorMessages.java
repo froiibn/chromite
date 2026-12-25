@@ -143,6 +143,8 @@ public class EditorMessages extends NLS {
     public static String editor_sql_affected_delete;
     public static String editor_sql_affected_not_countable;
     public static String editor_sql_affected_open_transaction;
+    public static String editor_sql_affected_next_transaction;
+    public static String editor_sql_affected_not_sent;
     public static String editor_sql_affected_failed;
     public static String editor_sql_discard_and_execute;
     public static String editor_sql_discard_confirm_one;

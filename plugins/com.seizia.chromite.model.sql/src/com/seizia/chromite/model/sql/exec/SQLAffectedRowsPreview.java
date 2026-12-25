@@ -41,6 +41,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
+import java.util.concurrent.TimeUnit;
+
 /**
  * Counts and reads the rows an UPDATE or DELETE will hit ({@link SQLAffectedRowsQuery}), in the session that will run it.
  *
@@ -65,6 +67,12 @@ import org.jkiss.dbeaver.DBException;
  *     <li>{@link #run}은 부른 스레드에서 세고, 세션이 다시 빈 뒤에만 돌아온다. {@link #cancel}은 다른 스레드에서 부르고 기다리지 않는다.
  *     드라이버는 문장이 서버에 간 뒤의 취소만 받으므로 {@link #run}이 끝날 때까지 되풀이해 보낸다. 사용자의 작업을 멈추지 않도록 진행
  *     모니터는 취소하지 않는다.</li>
+ *     <li>취소는 문장이 아니라 세션이 그때 실행하는 것을 멈춘다(MySQL·MariaDB {@code KILL QUERY}는 두 번째 연결로 간다). 그래서 문장이 끝나면
+ *     ({@link #endCancel}) 새 취소를 보내지 않고, 보내는 중인 취소가 돌아올 때까지 문장을 닫지도, 롤백하지도, 돌아오지도 않는다. 늦은 취소가
+ *     사용자의 문장을 멈추지 못한다. 보낸 지 {@value #CANCEL_TIMEOUT_MS}ms가 지나도 돌아오지 않으면(끊긴 네트워크) 뒷정리만 해 보고
+ *     {@link Status#SESSION_NOT_FREE}로 끝나며, 부른 쪽은 사용자의 문장을 보내지 않는다.</li>
+ *     <li>MySQL·MariaDB의 {@code SET TRANSACTION}은 다음 트랜잭션에만 듣고, 세는 SELECT가 그 트랜잭션이 된다. 그런 설정이 기다릴 수 있으면
+ *     ({@link SQLNextTransactionSettings}) 세지 않는다. Oracle과 수동 커밋 PostgreSQL에서는 설정이 트랜잭션을 열므로 저장점으로 지켜진다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -80,6 +88,8 @@ public final class SQLAffectedRowsPreview {
     public static final int MAX_ROWS = 10;
 
     private static final int CANCEL_INTERVAL_MS = 200;
+    // From the start of a cancel. Longer than the PostgreSQL driver's own limit for sending one (10 s)
+    private static final int CANCEL_TIMEOUT_MS = 25_000;
 
     /**
      * How the preview ended.
@@ -91,10 +101,17 @@ public final class SQLAffectedRowsPreview {
         NOT_COUNTABLE,
         /** Not counted in this open transaction. */
         OPEN_TRANSACTION,
+        /** Not counted: the count could use up settings that the user made for the next transaction. */
+        NEXT_TRANSACTION,
         /** The server or the driver failed ({@link Result#error}). */
         FAILED,
         /** {@link #cancel} or the monitor ended it. */
-        CANCELED
+        CANCELED,
+        /**
+         * A cancel did not return ({@link Result#error}) and may still reach the session: the user's statement must not be
+         * sent now.
+         */
+        SESSION_NOT_FREE
     }
 
     public record Result(@NotNull Status status, @Nullable Throwable error) {
@@ -123,6 +140,11 @@ public final class SQLAffectedRowsPreview {
     private boolean canceled;
     private boolean canceling;
     private boolean finished;
+    // The driver's cancel is being sent
+    private boolean cancelInFlight;
+    // When it was started, System.nanoTime()
+    private long cancelStart;
+    private boolean cancelLost;
 
     /**
      * @param context the session that will run the statement
@@ -147,8 +169,13 @@ public final class SQLAffectedRowsPreview {
             if (rowsQuery == null) {
                 return new Result(Status.NOT_COUNTABLE, null);
             }
-            return run(monitor, rowsQuery, receiver);
+            Result result = run(monitor, rowsQuery, receiver);
+            return isCancelLost() ? new Result(Status.SESSION_NOT_FREE, null) : result;
         } catch (Throwable e) {
+            if (isCancelLost()) {
+                log.warn("The rows a statement will change: the cancel did not return in " + CANCEL_TIMEOUT_MS + " ms");
+                return new Result(Status.SESSION_NOT_FREE, e);
+            }
             if (isCanceled(monitor)) {
                 return new Result(Status.CANCELED, null);
             }
@@ -177,6 +204,12 @@ public final class SQLAffectedRowsPreview {
         if (!noTransaction && (transactSql || dialect.getExecutableCommentPrefixes().length > 0 || transaction == null
             || transaction.kind() == DBCServerTransaction.Kind.FAILED || transaction.holds().contains(DBCServerTransaction.Hold.ABORTED))) {
             return new Result(Status.OPEN_TRANSACTION, null);
+        }
+        // MySQL and MariaDB, and the databases that can't be asked whether a setting has begun a transaction. For the others
+        // it is a session setting (T-SQL) or has begun the transaction that the savepoint below keeps (Oracle, PostgreSQL)
+        if (!transactSql && (dialect.getExecutableCommentPrefixes().length > 0 || transaction == null)
+            && SQLNextTransactionSettings.mayBePending(context)) {
+            return new Result(Status.NEXT_TRANSACTION, null);
         }
         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read the rows a statement will change")) {
             session.enableLogging(false);
@@ -277,13 +310,48 @@ public final class SQLAffectedRowsPreview {
                     }
                 }
             } finally {
-                synchronized (lock) {
-                    statement = null;
-                }
+                endCancel();
             }
             if (isCanceled(session.getProgressMonitor())) {
                 throw new DBCException("Canceled");
             }
+        }
+    }
+
+    /**
+     * The statement has ended: no cancel starts any more, and one being sent is waited for before anything else runs in the
+     * session. Drivers send it over a second connection or beside the statement, and it stops what the session runs when it
+     * arrives.
+     */
+    private void endCancel() throws DBCException {
+        boolean interrupted = false;
+        try {
+            synchronized (lock) {
+                statement = null;
+                while (cancelInFlight) {
+                    // From the start of the cancel: reading the result has waited at the context's cancel gate already
+                    long left = CANCEL_TIMEOUT_MS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelStart);
+                    if (left <= 0) {
+                        cancelLost = true;
+                        throw new DBCException("The database did not answer the cancel of the row count");
+                    }
+                    try {
+                        lock.wait(left);
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    }
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private boolean isCancelLost() {
+        synchronized (lock) {
+            return cancelLost;
         }
     }
 
@@ -362,6 +430,8 @@ public final class SQLAffectedRowsPreview {
                 }
                 running = statement;
                 runMonitor = monitor;
+                cancelInFlight = running != null && runMonitor != null;
+                cancelStart = System.nanoTime();
             }
             if (running != null && runMonitor != null) {
                 try {
@@ -371,6 +441,8 @@ public final class SQLAffectedRowsPreview {
                 }
             }
             synchronized (lock) {
+                cancelInFlight = false;
+                lock.notifyAll();
                 if (finished) {
                     return;
                 }

@@ -24,6 +24,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
+import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rtextarea.RTextScrollPane;
@@ -178,7 +179,7 @@ final class SqlConfirmDialog extends JDialog {
      * @param context the session that will run the query
      * @param monitor the calling job's monitor: canceling it closes the dialog
      * @param query   the statement as it will be sent
-     * @return {@code true} only if the user chose Execute
+     * @return {@code true} only if the user chose Execute and no cancel of the count can still reach the session
      */
     static boolean confirmWithRows(
         @Nullable Component parent,
@@ -220,6 +221,13 @@ final class SqlConfirmDialog extends JDialog {
                 update(panel, rowsPanel -> rowsPanel.showRows(rows));
             }
         });
+        if (result.status() == SQLAffectedRowsPreview.Status.SESSION_NOT_FREE) {
+            // Only after an answer or a canceled monitor. A late cancel could stop the statement halfway
+            if (answer.getNow(false)) {
+                DBWorkbench.getPlatformUI().showError(title, EditorMessages.editor_sql_affected_not_sent);
+            }
+            return false;
+        }
         update(panel, rowsPanel -> rowsPanel.showResult(result));
         while (true) {
             try {
@@ -307,6 +315,7 @@ final class SqlConfirmDialog extends JDialog {
             }
             String text = switch (result.status()) {
                 case OPEN_TRANSACTION -> EditorMessages.editor_sql_affected_open_transaction;
+                case NEXT_TRANSACTION -> EditorMessages.editor_sql_affected_next_transaction;
                 case FAILED -> NLS.bind(EditorMessages.editor_sql_affected_failed, ErrorText.describeLine(result.error()));
                 default -> EditorMessages.editor_sql_affected_not_countable;
             };

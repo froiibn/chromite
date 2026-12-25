@@ -230,7 +230,7 @@ public final class SQLAffectedRowsQuery {
      * Whether the server reads the text as the tokens do: no comment whose content is run or that ends elsewhere on some
      * servers, no quote whose end depends on a session setting.
      */
-    private static boolean isPlainText(@NotNull String text, @NotNull List<CodeToken> tokens, boolean mysql) {
+    static boolean isPlainText(@NotNull String text, @NotNull List<CodeToken> tokens, boolean mysql) {
         int end = 0;
         for (CodeToken token : tokens) {
             if (!isPlainGap(text.substring(end, token.start()), mysql)) {
@@ -281,6 +281,21 @@ public final class SQLAffectedRowsQuery {
             }
         }
         return true;
+    }
+
+    /**
+     * Whether the word (upper case) stands before a parenthesis as a keyword or a type.
+     */
+    static boolean isKeywordBeforeParenthesis(@NotNull String word) {
+        return KEYWORDS_BEFORE_PARENTHESIS.contains(word) || TYPES.contains(word);
+    }
+
+    /**
+     * Whether the word (upper case) is known as a built-in function of the database.
+     */
+    static boolean isBuiltInFunction(@NotNull SQLDialect dialect, @NotNull String word, boolean mysql) {
+        return COMMON_FUNCTIONS.contains(word) || mysql && MYSQL_FUNCTIONS.contains(word)
+            || dialect.getFunctions().stream().anyMatch(word::equalsIgnoreCase);
     }
 
     private static boolean isCharacter(@NotNull CodeToken token, @NotNull String character) {
@@ -480,8 +495,7 @@ public final class SQLAffectedRowsQuery {
                 return false;
             }
             // T-SQL calls a user's scalar function only with its schema
-            return transactSql || COMMON_FUNCTIONS.contains(word) || mysql && MYSQL_FUNCTIONS.contains(word)
-                || dialect.getFunctions().stream().anyMatch(word::equalsIgnoreCase);
+            return transactSql || isBuiltInFunction(dialect, word, mysql);
         }
 
         /**
