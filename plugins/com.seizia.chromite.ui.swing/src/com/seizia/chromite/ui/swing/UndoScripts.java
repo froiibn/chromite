@@ -195,6 +195,7 @@ final class UndoScripts {
         private Path file;
         private long rows;
         private boolean failureMayChange;
+        private volatile boolean statementStarted;
 
         @NotNull
         @Override
@@ -265,7 +266,18 @@ final class UndoScripts {
         }
 
         /**
-         * Puts a line at the top of the script.
+         * The statement may be sent from now on: without its outcome the script must stay.
+         */
+        void setStatementStarted() {
+            statementStarted = true;
+        }
+
+        boolean isStatementStarted() {
+            return statementStarted;
+        }
+
+        /**
+         * Puts a line at the top of the script. When that fails the script stays as it is.
          */
         void addNote(@NotNull String note) {
             if (file == null) {
@@ -279,7 +291,7 @@ final class UndoScripts {
                     reader.transferTo(writer);
                 }
                 Files.move(part, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 log.warn("Can't write a note into an undo script: " + e.getMessage());
                 UndoScripts.delete(part);
             }

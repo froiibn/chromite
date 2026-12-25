@@ -481,7 +481,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-25 문장마다 묻는 연결 종류의 UPDATE·DELETE 질문이 바뀔 행을 보임({@code QueryHandler.confirmQueryExecution}). 다른 문장의 질문은 전과 같다
  *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 확인 질문이 저장한 되돌리기 스크립트를 문장의 결과와 견줌({@link #finishUndoScript}): 행 수가 같으면 여는 링크, 다르면 경고, 실패한
- *   문장의 파일은 지우고 결과를 모르면 남김. 여러 문장의 실행에서는 질문에 모두 실행 단추 (docs/chromite/undo-script.md)
+ *   문장의 파일은 지우고 결과를 모르면 남김. 문장이 시작한 뒤에는 끝 알림을 처리하다 실패해도 파일을 지우지 않음
+ *   ({@link #settleUndoScript}). 여러 문장의 실행에서는 질문에 모두 실행 단추 (docs/chromite/undo-script.md)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -2254,12 +2255,6 @@ final class SqlEditorPanel extends JPanel {
         execution = null;
         // The statement marks of errors stay until the next run; the running one goes
         clearRunningStatement();
-        UndoScripts.File undoScript = run.undoScript;
-        if (undoScript != null) {
-            // Its statement was never sent
-            run.undoScript = null;
-            undoScript.delete();
-        }
         if (resultReads.isEmpty()) {
             elapsedTimer.stop();
             tabSpinner.stop();
@@ -2611,6 +2606,7 @@ final class SqlEditorPanel extends JPanel {
             job.addJobChangeListener(new JobChangeAdapter() {
                 @Override
                 public void done(IJobChangeEvent event) {
+                    settleUndoScript(run);
                     // Also after errors and cancels: the connection must not keep returning plans
                     disableActualPlan(run);
                     // Canceling the parameter dialog (or the execution confirmation) stops the script without an error
@@ -2817,6 +2813,7 @@ final class SqlEditorPanel extends JPanel {
     }
 
     private void stopPreparation(@NotNull Execution run, @NotNull IStatus status) {
+        settleUndoScript(run);
         SwingUtilities.invokeLater(() -> finishExecution(run, status));
     }
 
@@ -2946,70 +2943,146 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * The statement of an undo script ended (job thread): compares the rows that were saved with the rows it changed, and
-     * tells in the Messages tab about the script, with a link that opens it. A statement that failed has no use for it; when it
-     * is not known whether the statement changed rows the script stays, with a note in it.
+     * What to tell about an undo script after its statement.
+     *
+     * @param file  null when no rows were saved
+     * @param names the database and schema the script opens in
      */
-    private void finishUndoScript(
-        @NotNull Execution run,
+    private record UndoOutcome(@Nullable Path file, @NotNull String message, boolean warning, @Nullable DefaultObjectNames names) {
+    }
+
+    /**
+     * The statement of an undo script ended (job thread): compares the rows that were saved with the rows it changed. The
+     * script of a statement that failed without changing rows is deleted; in every other case it stays, with a note in it
+     * when the rows differ or are not known. Never throws, and reads nothing from the session.
+     *
+     * @return what to tell, null when there is nothing to tell
+     */
+    @Nullable
+    private static UndoOutcome finishUndoScript(
         @NotNull DBCSession session,
         @NotNull SQLQueryResult result,
         @NotNull UndoScripts.File undoScript
     ) {
-        long rows = -1;
-        for (SQLQueryResult.ExecuteResult executeResult : result.getExecuteResults()) {
-            // The last one: a trigger's statements report before
-            if (!executeResult.isResultSet() && executeResult.getUpdateCount() != null && executeResult.getUpdateCount() >= 0) {
-                rows = executeResult.getUpdateCount();
+        try {
+            boolean changed = false;
+            long rows = -1;
+            for (SQLQueryResult.ExecuteResult executeResult : result.getExecuteResults()) {
+                // The last one: a trigger's statements report before
+                if (!executeResult.isResultSet() && executeResult.getUpdateCount() != null && executeResult.getUpdateCount() >= 0) {
+                    rows = executeResult.getUpdateCount();
+                    changed |= rows > 0;
+                }
             }
-        }
-        List<Throwable> errors = result.getErrors();
-        boolean stopped = errors.stream().map(error -> DBExecUtils.discoverErrorType(session.getDataSource(), error)).anyMatch(
-            type -> type == DBPErrorAssistant.ErrorType.CONNECTION_LOST || type == DBPErrorAssistant.ErrorType.EXECUTION_CANCELED);
-        if (!errors.isEmpty() && !stopped && !undoScript.isFailureMayChange()) {
-            undoScript.delete();
-            return;
-        }
-        String message;
-        boolean warning = true;
-        if (!errors.isEmpty() || rows < 0 && session.getProgressMonitor().isCanceled()) {
-            undoScript.addNote(EditorMessages.editor_sql_undo_note_unknown);
-            message = EditorMessages.editor_sql_undo_unknown;
-        } else if (rows < 0) {
-            // SET NOCOUNT ON
-            String note = NLS.bind(EditorMessages.editor_sql_undo_no_count, undoScript.getRows());
+            List<Throwable> errors = result.getErrors();
+            if (!errors.isEmpty()) {
+                // Rows reported before the error: it came after the statement (reading its results)
+                if (!changed && !undoScript.isFailureMayChange() && errors.stream().allMatch(error -> isRefusedByDatabase(session, error))) {
+                    undoScript.delete();
+                    return null;
+                }
+                return keepUnknownUndoScript(undoScript, session.getExecutionContext());
+            }
+            if (rows < 0 && (result.getExecuteResults().isEmpty() || session.getProgressMonitor().isCanceled())) {
+                // Stopped: the engine reports no error
+                return keepUnknownUndoScript(undoScript, session.getExecutionContext());
+            }
+            Path file = undoScript.getPath();
+            if (file == null) {
+                // There were no rows to save; tell only when the statement still changed some
+                return rows > 0 ? new UndoOutcome(null, EditorMessages.editor_sql_undo_none, true, null) : null;
+            }
+            DefaultObjectNames names = getDefaultNames(session.getExecutionContext());
+            if (rows == undoScript.getRows()) {
+                return new UndoOutcome(file, NLS.bind(EditorMessages.editor_sql_undo_saved, rows), false, names);
+            }
+            // No count: SET NOCOUNT ON
+            String note = rows < 0 ? NLS.bind(EditorMessages.editor_sql_undo_no_count, undoScript.getRows())
+                : NLS.bind(EditorMessages.editor_sql_undo_different, undoScript.getRows(), rows);
             undoScript.addNote(note);
-            message = note;
-        } else if (rows != undoScript.getRows()) {
-            String note = NLS.bind(EditorMessages.editor_sql_undo_different, undoScript.getRows(), rows);
-            undoScript.addNote(note);
-            message = note;
-        } else {
-            message = NLS.bind(EditorMessages.editor_sql_undo_saved, undoScript.getRows());
-            warning = false;
+            return new UndoOutcome(file, note, true, names);
+        } catch (Throwable e) {
+            log.warn("Can't compare an undo script with its statement", e);
+            return keepUnknownUndoScript(undoScript, session.getExecutionContext());
         }
+    }
+
+    /**
+     * Whether the database refused the statement. An error without a {@link SQLException} came from this process, possibly
+     * after the statement ran; after a lost connection or a cancel the outcome is not known.
+     */
+    private static boolean isRefusedByDatabase(@NotNull DBCSession session, @NotNull Throwable error) {
+        DBPErrorAssistant.ErrorType type = DBExecUtils.discoverErrorType(session.getDataSource(), error);
+        return type != DBPErrorAssistant.ErrorType.CONNECTION_LOST && type != DBPErrorAssistant.ErrorType.EXECUTION_CANCELED
+            && findSqlException(error) != null;
+    }
+
+    /**
+     * It is not known whether the statement changed rows: the script stays, with a note in it.
+     */
+    @Nullable
+    private static UndoOutcome keepUnknownUndoScript(@NotNull UndoScripts.File undoScript, @NotNull DBCExecutionContext context) {
         Path file = undoScript.getPath();
         if (file == null) {
-            // There were no rows to save; tell only when the statement still changed some
-            if (rows > 0) {
-                post(run, () -> resultsView.appendMessage(EditorMessages.editor_sql_undo_none, true, null));
-            }
+            return null;
+        }
+        undoScript.addNote(EditorMessages.editor_sql_undo_note_unknown);
+        return new UndoOutcome(file, EditorMessages.editor_sql_undo_unknown, true, getDefaultNames(context));
+    }
+
+    /**
+     * The session's database and schema as they were last read; null when it has none or they can't be told, as the script
+     * is still there to open.
+     */
+    @Nullable
+    private static DefaultObjectNames getDefaultNames(@NotNull DBCExecutionContext context) {
+        try {
+            DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
+            DBSCatalog catalog = defaults == null ? null : defaults.getDefaultCatalog();
+            DBSSchema schema = defaults == null ? null : defaults.getDefaultSchema();
+            return catalog == null && schema == null ? null
+                : new DefaultObjectNames(catalog == null ? null : catalog.getName(), schema == null ? null : schema.getName());
+        } catch (Throwable e) {
+            log.debug("Can't tell the database of an undo script", e);
+            return null;
+        }
+    }
+
+    /**
+     * Tells in the Messages tab about the undo script, with a link that opens it.
+     */
+    private void reportUndoScript(@NotNull Execution run, @Nullable UndoOutcome outcome) {
+        if (outcome == null) {
             return;
         }
-        DBCExecutionContextDefaults<?, ?> defaults = session.getExecutionContext().getContextDefaults();
-        DBSCatalog catalog = defaults == null ? null : defaults.getDefaultCatalog();
-        DBSSchema schema = defaults == null ? null : defaults.getDefaultSchema();
-        DefaultObjectNames names = catalog == null && schema == null ? null
-            : new DefaultObjectNames(catalog == null ? null : catalog.getName(), schema == null ? null : schema.getName());
-        boolean warn = warning;
+        Path file = outcome.file();
         post(run, () -> {
-            resultsView.appendMessage(message, warn, new QueryResultsView.ErrorAction(file.getFileName().toString(),
-                link -> host.openUndoScript(file, run.dataSourceContainer, names)));
-            if (run.terminal) {
-                terminalView.append(message + ' ' + file.getFileName());
+            resultsView.appendMessage(outcome.message(), outcome.warning(), file == null ? null
+                : new QueryResultsView.ErrorAction(file.getFileName().toString(),
+                    link -> host.openUndoScript(file, run.dataSourceContainer, outcome.names())));
+            if (run.terminal && file != null) {
+                terminalView.append(outcome.message() + ' ' + file.getFileName());
                 terminalView.append("");
             }
         });
+    }
+
+    /**
+     * Ends an undo script that no end event of its statement took (job threads): deletes it only when the statement never
+     * started, otherwise it stays as one whose outcome is not known. Never throws.
+     */
+    private void settleUndoScript(@NotNull Execution run) {
+        UndoScripts.File undoScript = run.undoScript;
+        if (undoScript == null) {
+            return;
+        }
+        run.undoScript = null;
+        SQLQueryExecuteJob engine = run.engine;
+        if (engine == null || !undoScript.isStatementStarted()) {
+            undoScript.delete();
+        } else {
+            reportUndoScript(run, keepUnknownUndoScript(undoScript, engine.getExecutionContext()));
+        }
     }
 
     /**
@@ -3477,6 +3550,7 @@ final class SqlEditorPanel extends JPanel {
             if (SQLAffectedRowsQuery.isUpdateOrDelete(context.getDataSource(), query)) {
                 SqlConfirmDialog.Answer answer = SqlExecutionSafety.confirmUpdateOrDelete(SqlEditorPanel.this, session, query, scriptMode);
                 choice = answer.choice();
+                settleUndoScript(run);
                 run.undoScript = answer.undoScript();
             } else {
                 choice = SqlExecutionSafety.confirmStatement(SqlEditorPanel.this, query, scriptMode);
@@ -3537,6 +3611,11 @@ final class SqlEditorPanel extends JPanel {
 
         @Override
         public void onStartQuery(@NotNull DBCSession session, @NotNull SQLQuery query) {
+            // First: whatever fails from here on, the statement may be sent
+            UndoScripts.File undoScript = run.undoScript;
+            if (undoScript != null) {
+                undoScript.setStatementStarted();
+            }
             run.gridResultSets.remove(query);
             wasAutoCommit = SmartCommit.isAutoCommit(session.getExecutionContext());
             syncServerOutput(session);
@@ -3556,27 +3635,30 @@ final class SqlEditorPanel extends JPanel {
 
         @Override
         public void onEndQuery(@NotNull DBCSession session, @NotNull SQLQueryResult result, @NotNull DBCStatistics statistics) {
-            // Oracle: read first, before anything else runs on the session (server output, smart commit)
-            SQLActualPlanProvider.Run actualPlan = run.actualPlan;
-            if (actualPlan != null && result.getError() == null && !run.cancelRequested) {
-                String text = result.getStatement().getText();
-                addActualPlan(run, text, () -> actualPlan.readStatementPlan(session, text));
-            }
-            if (SmartCommit.isEnabled(run.dataSourceContainer)) {
-                SmartCommit.afterStatement(session.getExecutionContext(), wasAutoCommit);
-            }
-            // A statement that may change the session's database or schema (USE, SET search_path, ALTER SESSION, a batch, a
-            // procedure call, COMMIT/ROLLBACK of a SET): read the session's real value now, so that the history entry and
-            // the next statements' display have it. Plain queries and DML do not change it and cost no extra round trip.
-            run.sessionDefaultsRead = result.getError() == null && !isPlainDataStatement(result.getStatement());
-            if (run.sessionDefaultsRead) {
-                readSessionDefaults(session.getProgressMonitor(), context);
-            }
-            reportQueryResult(run, session, result);
+            // Judged first and told also when one of the reads below fails: they must not lose the script or change its outcome
             UndoScripts.File undoScript = run.undoScript;
-            if (undoScript != null) {
-                run.undoScript = null;
-                finishUndoScript(run, session, result, undoScript);
+            run.undoScript = null;
+            UndoOutcome undoOutcome = undoScript == null ? null : finishUndoScript(session, result, undoScript);
+            try {
+                // Oracle: read first, before anything else runs on the session (server output, smart commit)
+                SQLActualPlanProvider.Run actualPlan = run.actualPlan;
+                if (actualPlan != null && result.getError() == null && !run.cancelRequested) {
+                    String text = result.getStatement().getText();
+                    addActualPlan(run, text, () -> actualPlan.readStatementPlan(session, text));
+                }
+                if (SmartCommit.isEnabled(run.dataSourceContainer)) {
+                    SmartCommit.afterStatement(session.getExecutionContext(), wasAutoCommit);
+                }
+                // A statement that may change the session's database or schema (USE, SET search_path, ALTER SESSION, a batch, a
+                // procedure call, COMMIT/ROLLBACK of a SET): read the session's real value now, so that the history entry and
+                // the next statements' display have it. Plain queries and DML do not change it and cost no extra round trip.
+                run.sessionDefaultsRead = result.getError() == null && !isPlainDataStatement(result.getStatement());
+                if (run.sessionDefaultsRead) {
+                    readSessionDefaults(session.getProgressMonitor(), context);
+                }
+                reportQueryResult(run, session, result);
+            } finally {
+                reportUndoScript(run, undoOutcome);
             }
             recordHistory(run, context, result);
             if (result.getError() == null) {
