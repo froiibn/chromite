@@ -292,9 +292,21 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
   `DefaultSQLQueryParameterParser.parseParametersAndVariables`([DefaultSQLQueryParameterParser.java:60-133](../../plugins/com.seizia.chromite.model.sql/src/com/seizia/chromite/model/sql/parser/DefaultSQLQueryParameterParser.java)).
   규칙 기반 스캐너의 `T_PARAMETER` 토큰이 `:name`(접두어는 연결 설정 `sql.parameter.prefix`, 기본 `:`)이고, `${name}`·`{{name}}`·`$P{name}` 변수는
   `SQLQueryParameter.getVariablePattern()`([SQLQueryParameter.java:32-33](../../plugins/com.seizia.chromite.model/src/com/seizia/chromite/model/sql/SQLQueryParameter.java))으로 찾는다.
-  문자열·주석 안, PostgreSQL `::type`, DDL 문장, `$$` 블록 안은 파서가 건너뛴다. GO 배치는 배치 전체 범위를 다시 파싱한다(`SQLScriptBatches.addBatch`).
-- **연결 없이(편집기의 Parameters…, 실행 대화상자 목록):** `QueryParameterBinder.detect`가 같은 규칙을 문자 단위로 따른다(작은따옴표·큰따옴표·백틱·`[]` 안, `--`·`/* */` 주석, `$tag$` 블록, `::`를 건너뜀).
+  `:name`은 문자열·따옴표 이름·주석 안, PostgreSQL `::type`, DDL 문장, `$$` 블록 안에서 파서가 건너뛴다. 변수는 그 자리에서도 찾는다(아래 표). GO 배치는 배치 전체 범위를 다시 파싱한다(`SQLScriptBatches.addBatch`).
+- **연결 없이(편집기의 Parameters…, 실행 대화상자 목록):** `QueryParameterBinder.detect`가 같은 규칙을 문자 단위로 따른다. `:name`은 작은따옴표·큰따옴표·백틱·`[]` 안, `--`·`/* */` 주석, `$tag$` 블록, `::`를 건너뛰고,
+  변수는 파서와 같은 `getVariablePattern()`으로 글 전체에서 찾는다. 파서를 그대로 쓰지 않는 까닭: 파서 문맥(`SQLScriptBatches.createParserContext`)은 연결된 데이터 소스의 방언과 규칙이 있어야 한다.
   실행할 때 파서가 찾은 이름에 값이 없으면 실행하지 않고 "No value for parameter :x" 오류를 Messages에 쓴다.
+
+  | 자리 | `:name` | `${name}`, `{{name}}`, `$P{name}`, `$P!{name}` |
+  |---|---|---|
+  | `'…'`(예: `LIKE '%${x}%'`), `"…"`, `` `…` ``, `[…]` | 찾지 않음 | 찾음 |
+  | `-- …`, `/* … */` | 찾지 않음 | 찾음 |
+  | `$$…$$`, `$tag$…$tag$` | 찾지 않음 | 찾음 |
+
+  이 자리의 변수도 "SQL text"다. 값은 이스케이프 없이 그대로 들어간다. `:name` 칸은 `detect`의 규칙이다. 파서는 방언의 따옴표를 쓰므로 PostgreSQL에서는 백틱 안의 `:name`을 찾는다.
+- `detect`는 문장을 나누지 않으므로 마지막 문장의 구분자 뒤 주석처럼 어느 문장에도 들지 않는 변수도 묻는다. 그 값은 쓰이지 않는다.
+- 파서가 이 자리들과 DDL 문장에서 찾은 변수는 `SQLQueryParameter.getOriginalName()`에 `${}`가 없다. 그래서 `QueryParameterBinder.rewrite`는 SQL의 그 자리에 쓰인 표식으로
+  바인딩할지(`:name`) 끼울지(`${name}`) 정한다.
 - 익명 `?`(연결 설정에서 켠 경우)는 이름이 없어 정의를 붙일 수 없으므로 받지 않는다(오류). 연결 설정에서 매개변수를 끈 경우(`sql.parameter.enabled = false`) 파서가 찾지 않으므로 `:name`이 그대로 서버로 간다.
 
 ### 정의 (Parameters…)
@@ -307,6 +319,12 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
 | Default | 기본값(처음 실행할 때 채움) |
 | Required | 비우면 실행하지 않음 |
 | Choices / lookup | Choice list는 `a|b|c`, Lookup query는 대상 연결에서 실행하는 SQL로 첫 열이 값, 둘째 열(있으면)이 그 값의 이름 |
+
+날짜 형식(`QueryLibraryParameter.toJdbcValue`, 실행·예약·기록에서 연 실행이 모두 씀):
+
+- Date는 `yyyy-mm-dd`. Date and time은 그 뒤에 빈칸이나 `T`와 `hh:mm[:ss]`를 붙일 수 있고, 시각이 없으면 00:00:00이다. `24:00`은 다음 날 00:00이다.
+- 달력에 없는 날짜(`2026-02-30`, `2026-02-30 10:00`)는 두 형식 모두 거절한다. 가까운 날짜로 바꾸면 사용자가 쓰지 않은 날의 결과가 나오기 때문이다.
+  예약이나 기록에 이미 저장된 그런 값도 실행할 때 오류가 된다.
 
 ### 실행할 때 (대화상자)
 
@@ -349,7 +367,7 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
     (2026-11-08, 아래 "매개변수 대화상자와 바인딩 하나로"). 2026-11-06부터 2026-11-08까지는 값이 그 실행의 핸들러에만 있어 다시 읽으면 `?`가 값 없이 나갔으므로
     (PostgreSQL "syntax error at end of input") 이 기능들을 막았다.
   - SQL Server `GO` 배치는 배치 하나가 prepared statement 하나다(`DECLARE`한 변수와 `?`를 함께 쓸 수 있음). JDBC가 아닌 연결은 바인딩할 수 없어 오류로 끝난다.
-  - Query History(쿼리 창 기록)에는 엔진이 보낸 `?` 문장이 아니라 `:name`이 남은 문장(`${name}`은 값을 넣은 글자)과 바인딩한 값·형식을 남긴다(2026-11-08).
+  - Query History(쿼리 창 기록)에는 엔진이 보낸 `?` 문장이 아니라 `:name`이 남은 문장(`${name}`은 따옴표나 주석 안이어도 값을 넣은 글자)과 바인딩한 값·형식을 남긴다(2026-11-08).
     기록에서 Execute하면 같은 값을 다시 바인딩하고, Open한 창은 실행할 때 기록된 값을 채운 대화상자로 묻는다(아래).
     2026-11-06에는 값을 SQL 리터럴로 넣은 글자를 남겼는데, 리터럴은 서버마다 뜻이 달라 다시 실행하면 처음과 다를 수 있었다
     (Oracle의 날짜 문자열은 세션의 `NLS_DATE_FORMAT`에 따라 바뀌고, SQL Server에는 불리언 리터럴이 없어 오류).
@@ -756,3 +774,7 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
 - 2026-12-26 `chromite/task-719-query-parameter-form`(앱 변경 719): 매개변수 입력 폼을 `QueryParameterForm`으로 떼어 예약 대화상자도 같은 폼을 씀(두 열 표
   삭제). 날짜 고르기, 조회 목록의 이름(둘째 열), 틀린 칸 모두 표시, 읽지 못한 조회 목록을 오류 줄에 보임. 예약은 바꾸지 않은 값과 SQL에 없는 매개변수의 값을 그대로 둠.
   "입력 폼", "예약 실행". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 라이브러리 쿼리·기록에서 연 쿼리·평범한 쿼리 창의 매개변수 대화상자, Schedule… 저장.
+- 2026-12-26 `chromite/task-720-library-parameter-defects`(앱 변경 720): (1) Date and time이 없는 날짜를 거절함. 전에는 `2026-02-30 10:00`이 2026-02-28로 바인딩됐다.
+  (2) 문자열·따옴표 이름·주석·`$$` 블록 안의 `${name}`을 묻고 값을 끼움. 전에는 묻지 않아 실행이 "No value for parameter"로 실패하고, 저장하면 그 정의가 없어졌다.
+  DDL의 `${name}`도 `?`로 나가던 것을 값을 끼움. "찾기", "정의 (Parameters…)". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 라이브러리 쿼리와 기록에서 연 쿼리의
+  실행, 예약 실행, Parameters…, 쿼리 저장.
