@@ -3377,7 +3377,7 @@ DDL·DML·작업·세션·파일을 바꾸는 확인과 스크립트 미리 보�
 |------|------|------|------|
 | 스크립트 미리 보기, 실행 단추 있음 (`ScriptPreviewDialog.show(…, true)`) | 테이블 디자이너 Save, SQL Server 에이전트 삭제·속성 OK, 작업 스케줄러 삭제·속성 OK의 스크립트 | Copy / Open / Execute / Cancel (Execute) | 같음 (Cancel, 포커스) |
 | 결과 표 저장 미리 보기, 개체 변경 미리 보기 (`confirmSave`, `confirmChange`) | 결과 표 DML, Object Explorer 삭제·이름 바꾸기·유지 관리, 보안 편집기 | 같음 (Cancel) | 같음 (Cancel, 포커스 추가) |
-| 모델의 경고 확인 (`SwingPlatformUI.confirmAction(…, true)`) | 확인이 필요한 연결 유형의 변경 쿼리(`SQLQueryExecuteHandler.confirmQueryExecution` 기본 구현), 결과 표 편집을 버리는 다시 읽기, 결과 집합이 많을 때 계속 읽기, Mimer 파일 이름 바꾸기, `@ai` 확인의 대체 경로 | 예 / 아니요 (예) | 예 / 아니요 (아니요) |
+| 모델의 경고 확인 (`SwingPlatformUI.confirmAction(…, true)`) | 확인이 필요한 연결 유형의 쿼리(`SQLQueryExecuteHandler.confirmQueryExecution` 기본 구현, 쿼리 창의 UPDATE·DELETE는 2026-12-25부터 `SqlConfirmDialog`), 결과 표 편집을 버리는 다시 읽기, 결과 집합이 많을 때 계속 읽기, Mimer 파일 이름 바꾸기, `@ai` 확인의 대체 경로 | 예 / 아니요 (예) | 예 / 아니요 (아니요) |
 | 에이전트 개체 삭제 (`AgentCommands.delete`) | 작업·경고·운영자 DROP | 예 / 아니요 (예) | 삭제 / 취소 (취소) |
 | 스케줄러 개체 삭제 (`SchedulerCommands.delete`) | 작업·이벤트 DROP | 예 / 아니요 (예) | 삭제 / 취소 (취소) |
 | 지금 실행 (`SchedulerCommands`, Oracle) | 작업 실행 | 확인 / 취소 (확인) | 지금 실행 / 취소 (취소) |

@@ -8,7 +8,8 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 SQL 스크립트 작업의 문장 거절(앱 변경 234, 아래 "SQL 스크립트 작업의 읽기 전용 연결"),
 읽기 전용 연결의 시작 쿼리 거절(앱 변경 284·317, 아래 "시작 쿼리의 읽기 전용 거절", "읽기·쓰기로 바꾸는 시작 쿼리"),
 모든 경로의 읽기·쓰기 전환 거절(앱 변경 326, 아래 "읽기·쓰기 전환을 모든 경로에서 거절"),
-MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT"), `@ai` 확인 규칙 설정(앱 변경 393, 아래 "@ai 명령의 확인 규칙")과 그 트랜잭션 문장 확인(앱 변경 397, 아래 "트랜잭션 문장")이다.
+MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT"), `@ai` 확인 규칙 설정(앱 변경 393, 아래 "@ai 명령의 확인 규칙")과 그 트랜잭션 문장 확인(앱 변경 397, 아래 "트랜잭션 문장"),
+UPDATE·DELETE 질문의 바뀔 행 수와 처음 몇 행(작업 717, 아래 "바뀔 행 미리 보기")이다.
 
 ## 목적
 
@@ -49,6 +50,7 @@ MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaD
    연결(또는 연결 유형)이 `edit.execute`를 막으면 오류 대화상자("쿼리를 실행할 수 없음")를 띄우고 끝낸다. 연결하지 않는다.
 2. 준비 Job: 연결 → 실행 문맥 → `SQLScriptBatches.extractQueries`로 문장(또는 `GO` 배치)을 나눔 → Query Library 바인딩
    → 읽기 전용 연결이면 `SqlExecutionSafety.checkReadOnly`(바꾸는 문장이 있으면 엔진을 예약하지 않고 오류로 끝냄) → `SqlExecutionSafety.confirmDangerousStatements`. 위험한 문이 있으면 EDT에서 `SqlConfirmDialog`를 띄우고 기다린다.
+   문장마다 묻는 연결 유형이면 엔진이 문장을 보내기 전에 한 번 더 묻는다(아래 "바뀔 행 미리 보기").
    취소하면 엔진을 예약하지 않고 실행을 취소 상태로 끝낸다(상태 줄 "쿼리가 취소되었습니다.", 메시지 탭 "사용자가 쿼리를 취소했습니다.").
 3. 엔진(`SQLQueryExecuteJob`) 안에서 `@ai` 명령 → `SQLCommandAI` → `AIUtils.confirmExecutionIfNeeded` → `SwingSqlService.confirmQueryExecution`
    → `SqlConfirmDialog`(AI가 만든 SQL을 보여 줌). 취소하면 명령이 실패 결과를 돌려주고 생성된 SQL은 실행되지 않는다. 문장 종류마다 물을지는
@@ -1987,6 +1989,159 @@ SQL을 답하고, `##!empty`면 빈 답)만 썼고 서버 기록으로 요청이
 
 OpenAI 제공자의 빈 출력(`ai_empty_engine_response`)은 앱에서 일으키지 않았다. 실행 중인 앱이 그 키를 한국어로 읽은 것만 확인했다.
 
+## 바뀔 행 미리 보기
+
+UPDATE·DELETE를 실행하기 전의 질문이 바뀔 행의 수와 처음 10행을 보여 준다([roadmap-post-1.0.md](roadmap-post-1.0.md) 1번). 조건이 뜻보다 넓은
+문장을 실행 전에 알아보게 하려는 것이다. 새 질문이나 설정은 없다. 이미 묻는 자리에만 붙는다.
+
+### 보이는 곳
+
+| 질문 | 조건 |
+|---|---|
+| "쿼리 실행 확인" | 문장마다 묻는 연결 유형(`isConfirmExecute`)의 쿼리 창에서 실행하는 UPDATE·DELETE. 다른 문장은 전의 예 / 아니요 질문 그대로 |
+| "위험한 문 실행 확인" | 실행이 WHERE 없는 UPDATE·DELETE 하나뿐일 때. 문장이 둘 이상이면 앞 문장이 행을 바꿀 수 있어 목록만 보인다 |
+
+SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처음 10행의 읽기 전용 표가 온다. 값의 모양은 결과 표와 같다(NULL, 날짜, LOB 자리
+표시). 0행이면 표가 없다. 셀 수 없으면 같은 자리에 이유 한 줄이 오고 질문은 전처럼 쓸 수 있다.
+
+| 한 줄 | 때 |
+|---|---|
+| 행 수를 미리 셀 수 없는 문장입니다. | 아래 "세는 문장"이 아니거나, SQL Server 세션에 `SET ROWCOUNT`가 켜져 있음 |
+| 열린 트랜잭션에서는 행 수를 미리 세지 않습니다. | 아래 "트랜잭션"의 이유 |
+| 앞에서 실행한 문장이 다음 트랜잭션의 설정을 바꿨을 수 있어 행 수를 세지 않습니다. | 아래 "다음 트랜잭션에만 듣는 설정" |
+| 행 수를 세지 못했습니다: (서버 오류) | 세는 SELECT가 실패함. 대개 문장도 같은 오류로 실패한다 |
+
+결과 표 저장, Chromite Agent, `@ai`, 예약 실행, MERGE, INSERT에는 없다.
+
+### 구조
+
+| 파일 | 역할 |
+|---|---|
+| `model.sql/exec/SQLAffectedRowsQuery.java` (새 파일) | 문장에서 같은 테이블과 조건의 SELECT를 만든다. 확실하지 않으면 null |
+| `model.sql/exec/SQLAffectedRowsPreview.java` (새 파일) | 실행할 세션에서 세고 읽는다. 트랜잭션 규칙, 취소. UI를 모르므로 되돌리기 스크립트(로드맵 2번)도 쓸 수 있다 |
+| `model.sql/exec/SQLNextTransactionSettings.java` (새 파일) | 세션이 다음 트랜잭션에만 듣는 설정을 쥐고 있을 수 있는지 앱의 실행 기록으로 판단한다 |
+| `model.sql/exec/SQLQueryExecuteHandler.java`, `SQLQueryExecuteJob.java` | `confirmQueryExecution`에 세션을 넘긴다. 매개변수를 질문보다 먼저 채운다 |
+| `model.sql/exec/SQLReadOnlyCheck.java` | 토큰 읽기(`getCodeTokens`)와 `isTransactSql`을 패키지 안에 연다. 판단은 같다 |
+| `ui.swing/SqlExecutionSafety.java`, `SqlEditorPanel.java` | 두 질문에서 미리 보기를 부른다 |
+| `ui.swing/SqlConfirmDialog.java` | `confirmWithRows`: 대화상자를 먼저 열고 부른 Job 스레드에서 센다 |
+| `ui.swing/ResultSetCursorView.java` | 행 읽기(`readRows`)와 표(`createTable`)를 메서드로 나눠 함께 쓴다. 커서 보기의 동작은 같다 |
+
+### 세는 문장
+
+틀린 수는 없는 것보다 나쁘다. 그래서 막을 형태를 나열하지 않고 셀 수 있는 형태만 받는다.
+
+- 받는 형태: `UPDATE 이름 [[AS] 별칭] SET … [WHERE …]`, `DELETE [FROM] 이름 [[AS] 별칭] [WHERE …]`. T-SQL은 이 자리의 별칭이 문법에 없어 받지 않는다.
+- 만드는 SELECT: `SELECT COUNT(*) FROM (테이블과 별칭) WHERE (조건)`. 테이블과 조건은 파서가 다시 쓴 글이 아니라 사용자의 글을 그대로 자른 것이다.
+  SQL Server는 `COUNT_BIG(*)`. 행은 `SELECT *`로 읽고 SQL Server는 `TOP 10`, MariaDB·MySQL은 `LIMIT 10`, 나머지는 드라이버의 최대 행 수로 막는다
+  (MySQL 드라이버의 최대 행 수는 사용자가 정한 `sql_select_limit`를 지운다).
+- 방언의 토큰과 JSQLParser가 모두 같은 형태라고 할 때만 만든다. 파서는 버린 글을 알려 주지 않고, 토큰만으로는 이어진 다음 문장을 놓친다.
+- WHERE의 함수는 읽기만 하는 내장 함수 목록에 있고 그 DB에 있는 것만 받는다. 사용자 함수는 데이터를 바꿀 수 있고 난수 함수는 부를 때마다 행이 다르다.
+
+받지 않는 것:
+
+- 다른 절: 조인, `FROM`·`USING`, `WITH`, `TOP`·`LIMIT`·`ORDER BY`, `RETURNING`·`OUTPUT`, `PARTITION`, `ONLY`, `IGNORE`, 힌트와 `OPTION`,
+  `CURRENT OF`, `LOG ERRORS`, `ROWNUM`, DB 링크, 인라인 뷰
+- 조건 안의 사용자 함수, 스키마가 붙은 함수, 난수·시퀀스·대기 함수, 변수(`@x`, `$1`), 채우지 않은 매개변수, `{fn …}`
+- 앞 문장의 상태를 읽는 문장(`@@ROWCOUNT`, `FOUND_ROWS()`, `ROW_COUNT()` 등). 세는 SELECT가 그 값을 바꾼다
+- 한 배치에 문장이 둘 이상(SQL Server는 `GO`까지가 질문 하나다), 앞에 다른 절이 붙은 문장, 실행 주석과 겹친 주석, 역슬래시로 이은 따옴표
+
+JSQLParser가 읽지 못하는 문장(MySQL `IF(a = 1, …)` 등)도 셀 수 없음이 된다.
+
+### 트랜잭션
+
+사용자의 트랜잭션을 커밋하거나 롤백하지 않고, 없던 트랜잭션을 남기지 않는다. 문장을 실행할 세션에서만 센다.
+
+| 세션의 상태 | 하는 일 |
+|---|---|
+| 열린 트랜잭션 없음, 자동 커밋 | 센다 |
+| 열린 트랜잭션 없음, 수동 커밋 | 세고 곧바로 세기가 연 트랜잭션을 롤백한다. 잃을 것이 없을 때만이다 |
+| 열린 트랜잭션, PostgreSQL·Oracle(수동 커밋) | 저장점을 만들고 세며, 실패나 취소면 저장점으로 돌아간다. 저장점을 만들 수 없으면(직접 쓴 `BEGIN`) 세지 않는다 |
+| 열린 트랜잭션, SQL Server | 세지 않는다. 변환 오류(245)가 `XACT_ABORT OFF`와 저장점이 있어도 트랜잭션 전체를 롤백한다 |
+| 열린 트랜잭션, MariaDB·MySQL | 세지 않는다. 기본 격리 수준에서 SELECT는 옛 스냅샷을, UPDATE는 지금 행을 보아 수가 다르다(시험: 3과 4) |
+| 열린 트랜잭션, 상태를 물을 수 없는 DB(SQLite 등) | 세지 않는다 |
+
+세는 문장은 쿼리 관리자, 트랜잭션 로그, 스마트 커밋에 들지 않는다(`DBCSession.enableLogging(false)`).
+
+#### 다음 트랜잭션에만 듣는 설정
+
+MariaDB·MySQL의 `SET TRANSACTION …`(SESSION·GLOBAL 없음)과 `SET @@transaction_read_only = …`는 다음 트랜잭션 하나에만 듣는다. 그 사이에
+InnoDB 테이블을 읽으면 그 읽기가 다음 트랜잭션이 되어 설정이 없어진다. `SET TRANSACTION READ ONLY` 뒤에 행을 세면 막혀야 할 UPDATE(오류 1792)가
+실행된다. 그래서 그런 설정이 기다릴 수 있으면 세지 않는다.
+
+- 서버는 알려 주지 않는다. `@@transaction_isolation`, `@@transaction_read_only`는 설정 뒤에도 세션의 값 그대로다. 그래서 앱이 그 세션에서
+  실행한 문장의 기록을 거꾸로 본다. 앱이 쓰는 다른 질의(`DO 0`, `SHOW WARNINGS`, `INNODB_TRX` 읽기)는 설정을 없애지 않는다.
+- 있을 수 있다고 보는 문장: 범위 없는 `SET TRANSACTION`과 위 변수의 SET, `CALL`, `EXECUTE`, 그 낱말이 든 실행 주석, 테이블을 읽지 않으면서
+  내장 함수가 아닌 함수를 부르는 SELECT·SET·DO(MariaDB는 함수 안의 설정을 받는다). `SET SESSION TRANSACTION …`은 아니다.
+- 직접 입력해 실행한 `COMMIT`이나 `ROLLBACK`이 그 뒤에 있으면 다시 센다. 두 서버 모두 열린 트랜잭션이 없어도 설정을 지운다. 다른 문장은 근거로
+  보지 않는다. MyISAM 테이블을 읽는 문장은 설정을 쓰지 않고, 도구 모음의 커밋은 열린 트랜잭션이 없으면 드라이버가 서버에 보내지 않는다.
+- 대가: 위 문장을 한 번 실행하면 `COMMIT`·`ROLLBACK`을 입력해 실행하거나 다시 연결할 때까지 그 세션에서는 수가 보이지 않는다. 실행은 전과 같다.
+- 상태를 물을 수 없는 DB도 같은 판단을 쓰고, `SET LOCAL`과 `SET CONSTRAINTS`도 든다.
+
+다른 DB에서는 설정이 사라지지 않는다. Oracle의 `SET TRANSACTION`과 수동 커밋 PostgreSQL의 `SET TRANSACTION`·`SET LOCAL`·`SET CONSTRAINTS`는
+트랜잭션을 열므로 저장점을 두고 세고, 설정은 그대로 남는다. 자동 커밋에서는 설정 자체가 듣지 않는다. SQL Server의 격리 수준은 세션 설정이다.
+
+### 취소
+
+대화상자는 바로 열리고 세는 동안에도 두 단추가 다 된다. 답하면 세기를 취소하고 **세션이 빈 뒤에** 문장을 보내거나 끝낸다. 드라이버는 문장이 서버에
+간 뒤의 취소만 받으므로 끝날 때까지 200ms마다 다시 보낸다. 기본 단추는 취소다.
+
+취소는 문장이 아니라 세션이 그때 실행하는 것을 멈춘다. MariaDB·MySQL의 취소(`KILL QUERY`)는 두 번째 연결로 가서, 세기가 끝난 뒤에 닿으면 사용자의
+문장을 멈출 수 있다. 그래서 세는 문장이 끝나면 새 취소를 보내지 않고, 보내는 중인 취소가 돌아올 때까지 문장을 닫지도, 롤백하지도, 돌아오지도 않는다.
+실행 문맥의 취소 관문(`JDBCExecutionContext.sendCancel`)은 10초를 넘기면 다음 호출을 보내지만 여기서는 보내지 않는다.
+
+취소가 보낸 지 25초가 지나도 돌아오지 않으면(끊긴 네트워크) 저장점이나 롤백의 뒷정리만 해 보고, 실행을 골랐어도 **문장을 보내지 않고** "데이터베이스가 행 수 세기의
+취소에 답하지 않아 문장을 실행하지 않았습니다."를 보인다. 뒷정리도 관문에서 기다릴 수 있어 오류가 보이기까지 10초쯤 더 걸릴 수 있다.
+
+### 바뀐 순서
+
+매개변수 창이 실행 질문보다 먼저 뜬다. 전에는 질문이 먼저여서 채우기 전의 문장을 보였다. 이제 질문이 보낼 문장 그대로를 보여 주고, 값이 있어야 셀 수 있다.
+문장마다 묻는 연결 유형에서만 다르다.
+
+### 한계
+
+- 보인 수는 센 순간의 것이다. 질문이 열린 동안 다른 세션이 바꾸거나 `NOW()` 같은 조건의 시각이 지나면 실제와 다를 수 있다.
+- 행 수준 보안이 SELECT와 UPDATE·DELETE에 다른 정책을 두었거나(PostgreSQL RLS, Oracle VPD) 규칙(`CREATE RULE`)·`INSTEAD OF` 트리거가 있으면 다를 수 있다.
+  트리거와 연쇄 삭제로 바뀌는 다른 테이블의 행은 세지 않는다.
+- 괄호 없이 부르는 Oracle 사용자 함수와 PostgreSQL의 `행.함수` 표기는 열과 모양이 같아 가리지 못한다. 보기와 계산된 열 안의 함수도 보지 않는다.
+- SQLite는 별칭 앞의 `AS`가 꼭 있어야 한다. `UPDATE t a SET …`은 수가 보이지만 실행하면 문법 오류로 끝난다.
+- MariaDB·MySQL: "단일 연결" 연결의 세션을 함께 쓰는 Chromite Agent가 실행한 `SET TRANSACTION`은 기록에 없어 가리지 못한다. 테이블을 읽는 문장이
+  부른 함수가 바꾼 설정도 보지 않는다(트랜잭션 없는 엔진의 테이블일 때만 남는다).
+- 느린 조건은 세는 시간만큼 서버가 일한다. 답하면 멈춘다.
+
+### 확인 (2026-12-25)
+
+이 브랜치의 빌드로 앱 안에서 Swing API로 조작해 확인했다. 서버 상태는 다른 세션에서 읽었다. 회귀 테스트는 실행하지 않았다.
+
+| 시험 | SQL Server | PostgreSQL | Oracle | MariaDB | MySQL 8.4 | SQLite |
+|---|---|---|---|---|---|---|
+| 센 수와 실행이 알린 수(1,200 / 2 / 0 / 4행, 인용한 이름, 주석, `N'…'`, 하위 쿼리) | 같음 | 같음 | 같음 | 같음 | 같음 | 같음 |
+| 수동 커밋, 트랜잭션 없음, 취소와 세기 실패 | 남은 것 없음 | 남은 것 없음 | 남은 것 없음 | 남은 것 없음 | 남은 것 없음 | 남은 것 없음 |
+| 커밋하지 않은 변경이 있을 때 취소 | 세지 않음, 변경 그대로 | 자기 변경까지 셈, 변경 그대로 | 자기 변경까지 셈, 변경 그대로 | 세지 않음, 변경 그대로 | 세지 않음, 변경 그대로 | 세지 않음, 변경 그대로 |
+| 열린 트랜잭션에서 세기 실패(변환 오류) | 세지 않음 | 트랜잭션 유지, 다음 INSERT 됨 | 트랜잭션 유지, 다음 INSERT 됨 | 세지 않음 | 세지 않음 | 세지 않음 |
+| 막히거나 느린 세기 중 취소(수동 커밋 포함) | 0.25~0.4초, 서버에 남은 것 없음 | 0.36~0.4초, 남은 것 없음 | 0.3~0.45초, 남은 것 없음 | 0.35~0.45초, 남은 것 없음 | 0.4~0.45초, 남은 것 없음 | 0.2초, 잠금 없음 |
+| 세는 중 실행 | 서버에 UPDATE만 있음, 잠금이 풀린 뒤 20행 | 같음 | UPDATE만 있음(중지로 끝냄) | 같음 | 20행(진행 중 문장의 글은 잘려 못 봄) | 문장이 실행됨(중지로 끝냄) |
+
+그 밖에: 직접 쓴 `BEGIN` 뒤에는 Oracle 말고 다섯 DB 모두 세지 않고 트랜잭션이 그대로였다. SET과 WHERE의 매개변수(PostgreSQL), 문장 셋인 스크립트의 둘째
+질문에서 취소(첫 문장만 실행됨), `SET ROWCOUNT 2`(세지 않음, 실행은 2행), `sql_select_limit`(그대로 남음), Esc, 묻지 않는 연결 유형의 WHERE 없는 DELETE,
+INSERT의 전과 같은 질문. 문장 100가지 남짓의 받음·거절을 SQL Server·PostgreSQL·Oracle·MariaDB 방언으로 보았다. 한국어 밝은 테마와 영어 어두운 테마의 화면을 보았다.
+
+세기가 끝날 무렵의 취소: 앱 안에서 세기를 돌리고 끝날 즈음의 아무 때나 취소한 뒤 같은 세션으로 바로 UPDATE를 보냈다. DB마다 자동·수동 커밋
+60번씩(SQLite는 자동 커밋만) 모두 660번에서 취소 오류로 실패한 UPDATE는 0번이다. 앱 없이 드라이버만으로 취소가 돌아오기를 기다리지 않고 보내면 60번에 MariaDB 7번,
+MySQL 1번이 "Query execution was interrupted"(1317)로 실패했고, 기다리면 150번에 0번이다. PostgreSQL·SQL Server·Oracle은 기다리지 않아도 0번이다.
+Oracle과 SQL Server의 취소 호출은 바로 돌아오지만, 끝난 문장에 보낸 취소 뒤의 UPDATE도 40번에 0번 실패했다.
+취소의 두 번째 연결이 답하지 않게 한 MariaDB에서는 25초 뒤 오류가 보이고 UPDATE가 실행되지 않았다.
+
+다음 트랜잭션에만 듣는 설정:
+
+| 시험 | MariaDB 11.8, MySQL 8.4 | PostgreSQL (수동 커밋) | Oracle (수동 커밋) | SQL Server |
+|---|---|---|---|---|
+| `SET TRANSACTION READ ONLY` 뒤 실행 | 세지 않음, UPDATE는 1792로 막힘. 드라이버로 세기를 끼우면 UPDATE가 실행됨 | 20행을 세고 UPDATE는 25006으로 막힘 | 20행을 세고 UPDATE는 ORA-01456으로 막힘 | 없는 문법 |
+| 그 밖의 설정 | `SET @@transaction_read_only = 1`, `CALL`, `EXECUTE`, MariaDB 함수 안의 SET: 세지 않음 | `SERIALIZABLE`, `SET LOCAL`: 센 뒤 실행한 다음에도 그대로 | `SERIALIZABLE`, `NAME`: 트랜잭션이 열려 저장점으로 셈 | `SERIALIZABLE`: 세션 설정이라 센 뒤에도 그대로 |
+
+`COMMIT`을 입력해 실행하면 다시 셌고, `SET SESSION TRANSACTION …`과 내장 함수만 부른 SELECT 뒤에는 그대로 셌다. 문장 45가지의 판단을 두 방언으로 보았다.
+
+확인하지 못한 것: Altibase(시험 서버 없음). 그 밖의 DB는 열린 트랜잭션이 없을 때만 세거나 저장점을 쓰는 같은 규칙을 따르지만 실행해 보지 않았다.
+
 ## upstream(SWT) 대비 변경점
 
 | 항목 | SWT | Swing |
@@ -2001,6 +2156,7 @@ OpenAI 제공자의 빈 출력(`ai_empty_engine_response`)은 앱에서 일으�
 | 읽기 전용 전환(`DataSourceReadonlyHandler`) | 도구 막대 토글, 저장 뒤 묻지 않고 세션 무효화 | 연결 메뉴의 체크 항목, 저장 뒤 다시 연결을 물음(대화상자와 같음), 잠긴 연결은 잠금 비밀번호(2026-12-15, 앱 변경 372) |
 | `@ai` 확인 | 메시지 상자 + "쿼리 보기" 단추 | 메시지와 SQL을 한 대화상자에 |
 | `@ai` 확인 규칙 기본값 | 조회는 묻지 않음, 나머지는 물음 | 모두 물음(설정 초기화 없음, 결정 D50). 바꾸는 곳은 Options > Chromite Agent > @ai 명령(2026-12-15) |
+| UPDATE·DELETE 질문의 바뀔 행 | 없음 | 행 수와 처음 10행(2026-12-25) |
 | `@ai`가 만든 COMMIT·ROLLBACK | 묻지 않음 | 규칙과 상관없이 늘 물음(2026-12-15, 앱 변경 397) |
 
 ## 검증 (2026-11-07)
@@ -2210,3 +2366,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   ([datadam-removal.md](datadam-removal.md))
 - 2026-12-24 작업 702(`chromite/task-702-ai-command-provider`): `@ai`가 Chromite Agent에서 마지막으로 고른 제공자를 씀([ai-agent.md](ai-agent.md) "`@ai`의 제공자").
   처음 쓸 때의 질문에 제공자 이름, 새 오류 문구 둘. "남은 것"의 "`@ai`가 쓰는 AI 설정" 항목을 뺌. 회귀 테스트는 실행하지 않았다
+- 2026-12-25 작업 717(`chromite/task-717-affected-rows-preview`): UPDATE·DELETE를 실행하기 전의 질문에 바뀔 행 수와 처음 10행. 매개변수 창이 실행 질문보다 먼저 뜸.
+  "바뀔 행 미리 보기". 세기의 취소가 돌아온 뒤에만 문장을 보내고,
+  MariaDB·MySQL에서 다음 트랜잭션의 설정이 기다릴 수 있으면 세지 않음. 회귀 테스트는 실행하지 않았다

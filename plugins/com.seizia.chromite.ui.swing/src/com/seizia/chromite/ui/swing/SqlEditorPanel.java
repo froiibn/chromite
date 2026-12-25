@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.model.sql.exec.SQLActualPlanProvider;
 import com.seizia.chromite.model.sql.exec.SQLActualPlanSupport;
+import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteHandler;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteJob;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
@@ -477,6 +478,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-19 {@link #confirmEndSession}: 연결의 기본 DB의 주 세션에서 도는 마지막 창도 닫히거나 연결을 바꾸기 전 그 세션의 열린 트랜잭션을 물음.
  *   전에는 "다음 새 창이 보인다"며 묻지 않아 창이 없는 동안 트랜잭션이 어느 창에도 보이지 않게 남았다(결함 449,
  *   docs/chromite/swing-sql-editor-session-ui.md "함께 쓰는 주 세션의 마지막 창이 떠날 때")
+ * - 2026-12-25 문장마다 묻는 연결 종류의 UPDATE·DELETE 질문이 바뀔 행을 보임({@code QueryHandler.confirmQueryExecution}). 다른 문장의 질문은 전과 같다
+ *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -2564,7 +2567,7 @@ final class SqlEditorPanel extends JPanel {
                 return;
             }
             // Asked here, not in execute(): the statements are known only after splitting with the connection's dialect
-            if (!SqlExecutionSafety.confirmDangerousStatements(this, dataSource, run.text, elements, null)) {
+            if (!SqlExecutionSafety.confirmDangerousStatements(this, dataSource, run.text, elements, null, context, monitor)) {
                 stopPreparation(run, Status.CANCEL_STATUS);
                 return;
             }
@@ -3375,7 +3378,17 @@ final class SqlEditorPanel extends JPanel {
                 return false;
             }
             return SqlExecutionSafety.confirmDangerousStatements(SqlEditorPanel.this, context.getDataSource(), script.getText(),
-                script.getScriptElements(), String.valueOf(script.getFile().getFileName()));
+                script.getScriptElements(), String.valueOf(script.getFile().getFileName()), null, null);
+        }
+
+        @NotNull
+        @Override
+        public QueryConfirmation confirmQueryExecution(@NotNull DBCSession session, @NotNull SQLQuery query, boolean scriptMode) {
+            if (!SQLAffectedRowsQuery.isUpdateOrDelete(context.getDataSource(), query)) {
+                return SQLQueryExecuteHandler.super.confirmQueryExecution(session, query, scriptMode);
+            }
+            return SqlExecutionSafety.confirmUpdateOrDelete(SqlEditorPanel.this, session, query)
+                ? QueryConfirmation.YES : QueryConfirmation.CANCEL;
         }
 
         @Override

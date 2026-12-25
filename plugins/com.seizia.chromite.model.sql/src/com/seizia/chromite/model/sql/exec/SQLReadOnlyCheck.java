@@ -200,6 +200,8 @@ import java.util.Set;
  *   쓰는 머리가 아니고 T-SQL만 첫 문장 뒤를 보아, {@code BEGIN INSERT …; END;}와 DECLARE·중첩 블록·조건·반복·예외 처리·지역 하위 프로그램·FORALL
  *   안의 쓰기가 읽기 전용 Oracle 연결에서 실행·커밋됐다. {@code CodeToken}에 글 안의 자리를 더해 블록의 문장을 쓴 그대로 자름(앱 변경 341,
  *   docs/chromite/swing-sql-exec-safety.md "PL/SQL 블록 안의 문장")
+ * - 2026-12-25 토큰 읽기({@code getCodeTokens})와 {@code isTransactSql}을 패키지 안에 엶: 바뀔 행 미리 보기({@link SQLAffectedRowsQuery})가
+ *   같은 토큰으로 문장을 읽음. 판단은 같다 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  */
 public final class SQLReadOnlyCheck {
 
@@ -370,7 +372,7 @@ public final class SQLReadOnlyCheck {
     private static final Set<String> EXPLAIN_WORDS = Set.of("EXPLAIN", "DESCRIBE", "DESC"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     // The text of the token of a string (getCodeTokens): it separates the words around it and is no name
-    private static final String STRING_TOKEN_TEXT = "'"; //$NON-NLS-1$
+    static final String STRING_TOKEN_TEXT = "'"; //$NON-NLS-1$
 
     // The words after which a FROM list's tables and aliases stand, and the words that end the list (getTablePositionNames).
     // OF (Oracle AS OF, T-SQL FOR SYSTEM_TIME AS OF) and VERSIONS start an expression of the table, not another table
@@ -402,7 +404,7 @@ public final class SQLReadOnlyCheck {
      * tokens. {@code start} and {@code end} are its place in the text, quotes included, so a block's statements are cut from
      * the text as written.
      */
-    private record CodeToken(@NotNull String text, boolean name, boolean quoted, int start, int end) {
+    record CodeToken(@NotNull String text, boolean name, boolean quoted, int start, int end) {
     }
 
     private SQLReadOnlyCheck() {
@@ -1260,7 +1262,7 @@ public final class SQLReadOnlyCheck {
      * them is split into words and single characters here.
      */
     @NotNull
-    private static List<CodeToken> getCodeTokens(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull String text) {
+    static List<CodeToken> getCodeTokens(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull String text) {
         SQLRuleManager ruleManager = new SQLRuleManager(syntaxManager);
         ruleManager.loadRules(dataSource, true);
         SQLPartitionScanner scanner = new SQLPartitionScanner(dataSource, syntaxManager.getDialect(), ruleManager);
@@ -1505,7 +1507,7 @@ public final class SQLReadOnlyCheck {
      * ({@code GO}). The dialect, not the syntax manager: ignoring the native delimiters (a preference) changes how the editor
      * splits a script, not what the server runs.
      */
-    private static boolean isTransactSql(@NotNull SQLDialect dialect) {
+    static boolean isTransactSql(@NotNull SQLDialect dialect) {
         return dialect.getBatchDelimiters().length > 0;
     }
 

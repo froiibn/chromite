@@ -53,6 +53,8 @@ import com.seizia.chromite.runtime.ui.DBPPlatformUI;
  *   (위험한 문 확인, 오류 위치) 끼우기 전에 알린다 (docs/chromite/swing-query-commands.md "@include")
  * - 2026-11-08 {@link #afterStatementExecuted}: Altibase는 실제 계획을 문장이 열려 있는 동안에만 드라이버에서 받을 수 있고, 엔진은
  *   결과를 읽은 뒤 바로 문장을 닫는다 (docs/chromite/swing-sql-editor-plus.md "실제 계획 토글을 Altibase·Oracle로")
+ * - 2026-12-25 {@link #confirmQueryExecution}에 세션을 넘김: 쿼리 창이 같은 세션에서 바뀔 행을 센다
+ *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  */
 public interface SQLQueryExecuteHandler {
 
@@ -120,10 +122,12 @@ public interface SQLQueryExecuteHandler {
     /**
      * Asks whether a modifying query may run on a connection type that requires confirmation.
      *
+     * @param session    the session that will run the query; it runs nothing while the question is open
+     * @param query      the query as it will be sent, its parameters filled in
      * @param scriptMode true if more queries follow (YES_TO_ALL and CANCEL make sense)
      */
     @NotNull
-    default QueryConfirmation confirmQueryExecution(@NotNull SQLQuery query, boolean scriptMode) {
+    default QueryConfirmation confirmQueryExecution(@NotNull DBCSession session, @NotNull SQLQuery query, boolean scriptMode) {
         boolean confirmed = DBWorkbench.getPlatformUI().confirmAction(
             ModelSQLMessages.model_sql_exec_confirm_title,
             NLS.bind(ModelSQLMessages.model_sql_exec_confirm_message, query.getText()),
