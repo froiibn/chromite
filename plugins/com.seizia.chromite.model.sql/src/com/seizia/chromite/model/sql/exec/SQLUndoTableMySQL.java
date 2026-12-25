@@ -1,0 +1,279 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.model.sql.exec;
+
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Undo scripts of MySQL 8.0.19 and later and MariaDB 10.5 and later.
+ *
+ * 설계:
+ * <ul>
+ *     <li>ASCII가 아닌 글과 역슬래시가 있는 글은 {@code _utf8mb4 X'…'}로 쓴다. 따옴표 안의 글은 {@code character_set_client}(SET NAMES)와
+ *     {@code sql_mode}(NO_BACKSLASH_ESCAPES)에 따라 달라진다.</li>
+ *     <li>TIMESTAMP는 UTC로 쓴다. 세션의 시간대로 쓰면 서머타임이 끝나는 한 시간이 두 가지로 읽힌다. MySQL은 시간대가 붙은 리터럴
+ *     ({@code '… +00:00'})을 읽고, MariaDB는 읽지 못하므로 문장 하나에만 듣는 {@code SET STATEMENT time_zone = '+00:00' FOR}를 앞에 붙인다.</li>
+ *     <li>{@code ON UPDATE CURRENT_TIMESTAMP} 열은 사용자의 SET에 없어도 문장이 바꾸고, 되돌리는 UPDATE도 다시 바꾼다. 그래서 원래 값을 함께 넣는다.</li>
+ *     <li>임시 테이블은 같은 이름의 테이블을 가리지만 {@code information_schema}에 없다. {@code SHOW CREATE TABLE}이 문장과 같은 테이블을 보여 준다.</li>
+ *     <li>{@code version()}으로 다른 제품(TiDB, OceanBase, Doris 등)을 거른다.</li>
+ * </ul>
+ *
+ * 변경 이력:
+ * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ */
+final class SQLUndoTableMySQL extends SQLUndoTable {
+
+    private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+).*", Pattern.DOTALL);
+    private static final Pattern OTHER_PRODUCT = Pattern.compile(
+        "tidb|oceanbase|doris|starrocks|vitess|singlestore|memsql|polardb|columnstore|xpand|clickhouse|manticore|dolt|databend",
+        Pattern.CASE_INSENSITIVE);
+    private static final Set<String> ENGINES = Set.of("INNODB", "MYISAM", "ARIA", "MEMORY");
+    private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ENGLISH);
+
+    private boolean mariaDb;
+    private boolean timestamps;
+
+    @Override
+    void load(@NotNull Reader reader, @NotNull SQLAffectedRowsQuery.Target target) throws DBException {
+        checkNames(target.parts(), 2);
+        String[] server = readRow(reader, "SELECT version(), @@version_comment, database()");
+        Matcher version = VERSION.matcher(server[0] == null ? "" : server[0]);
+        String comment = server[1] == null ? "" : server[1];
+        if (!version.matches() || OTHER_PRODUCT.matcher(server[0] + " " + comment).find()) {
+            throw refuseDatabase();
+        }
+        mariaDb = server[0].contains("MariaDB");
+        long number = toInt(version.group(1)) * 1_000_000L + toInt(version.group(2)) * 1000L + toInt(version.group(3));
+        if (mariaDb ? number < 10_005_000 : number < 8_000_019 || !comment.matches("(?s).*(MySQL|Percona|Source distribution).*")) {
+            throw refuseDatabase();
+        }
+        for (String[] variable : reader.read("SHOW SESSION VARIABLES WHERE Variable_name IN ('transaction_isolation', 'tx_isolation')")) {
+            if (variable[1] == null || variable[1].equalsIgnoreCase("READ-UNCOMMITTED")) {
+                throw refuseSession("READ UNCOMMITTED");
+            }
+        }
+        String[] definition = readRow(reader, "SHOW CREATE TABLE " + target.name());
+        if (definition.length != 2 || definition[1] == null || !definition[1].startsWith("CREATE TABLE ")) {
+            throw refuseTable();
+        }
+        String schema = target.parts().size() == 2 ? target.parts().getFirst().text() : server[2];
+        if (schema == null) {
+            throw refuseTable();
+        }
+        String[] table = selectTable(reader.read("SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, ENGINE FROM information_schema.TABLES"
+            + " WHERE TABLE_SCHEMA = " + writeText(schema) + " AND TABLE_NAME = " + writeText(target.parts().getLast().text())),
+            schema, target.parts().getLast().text());
+        if (!"BASE TABLE".equals(table[2]) || table[3] == null || !ENGINES.contains(table[3].toUpperCase(Locale.ENGLISH))) {
+            throw refuseTable();
+        }
+        // The others keep the rows changed before the error
+        failureMayChange = !"INNODB".equalsIgnoreCase(table[3]);
+        database = table[0];
+        name = table[1];
+        checkWrittenName(database);
+        checkWrittenName(name);
+        fullName = quoteName(database) + "." + quoteName(name);
+        String filter = "TABLE_SCHEMA = " + writeText(database) + " AND TABLE_NAME = " + writeText(name);
+        String exact = " AND BINARY TABLE_SCHEMA = BINARY " + writeText(database) + " AND BINARY TABLE_NAME = BINARY " + writeText(name);
+
+        for (String[] row : reader.read("SELECT COLUMN_NAME, LOWER(DATA_TYPE), LOWER(COLUMN_TYPE), LOWER(EXTRA), CHARACTER_SET_NAME"
+            + " FROM information_schema.COLUMNS WHERE " + filter + exact + " ORDER BY ORDINAL_POSITION")) {
+            checkWrittenName(row[0]);
+            String quoted = quoteName(row[0]);
+            String extra = row[3] == null ? "" : row[3];
+            boolean generated = extra.contains("virtual generated") || extra.contains("stored generated") || extra.contains("persistent");
+            columns.add(new Column(row[0], quoted, !generated, extra.contains("on update"),
+                getCodec(quoted, row[1], row[2], row[4], extra.contains("auto_increment"))));
+        }
+        KeyNames names = new KeyNames();
+        for (String[] row : reader.read("SELECT INDEX_NAME, COLUMN_NAME, CASE WHEN SUB_PART IS NULL AND COLUMN_NAME IS NOT NULL"
+            + " AND COALESCE(NULLABLE, '') <> 'YES' THEN 1 ELSE 0 END FROM information_schema.STATISTICS WHERE " + filter + exact
+            + " AND NON_UNIQUE = 0 ORDER BY CASE WHEN INDEX_NAME = 'PRIMARY' THEN 0 ELSE 1 END, INDEX_NAME, SEQ_IN_INDEX")) {
+            addKeyColumn(row[0], row[1] == null ? "" : row[1], isTrue(row[2]), names);
+        }
+        triggers = !reader.read("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = " + writeText(database)
+            + " AND EVENT_OBJECT_TABLE = " + writeText(name)).isEmpty();
+        KeyNames references = new KeyNames();
+        for (String[] row : reader.read("SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE"
+            + " FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r"
+            + " ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME"
+            + " WHERE k.TABLE_SCHEMA = " + writeText(database) + " AND k.TABLE_NAME = " + writeText(name)
+            + " AND k.REFERENCED_TABLE_SCHEMA = " + writeText(database) + " AND k.REFERENCED_TABLE_NAME = " + writeText(name)
+            + " ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION")) {
+            checkSelfReferenceAction(target, row[3]);
+            addSelfReferenceColumn(row[0], row[1], row[2], references);
+        }
+    }
+
+    // The names are compared as the server does, which may ignore case
+    @NotNull
+    private static String[] selectTable(@NotNull List<String[]> rows, @NotNull String schema, @NotNull String name) throws DBException {
+        if (rows.size() == 1) {
+            return rows.getFirst();
+        }
+        for (String[] row : rows) {
+            if (schema.equals(row[0]) && name.equals(row[1])) {
+                return row;
+            }
+        }
+        throw refuseTable();
+    }
+
+    @Nullable
+    private Codec getCodec(
+        @NotNull String column,
+        @NotNull String type,
+        @NotNull String fullType,
+        @Nullable String charset,
+        boolean autoIncrement
+    ) {
+        String text = "CAST(" + column + " AS CHAR)";
+        switch (type) {
+            case "tinyint", "smallint", "mediumint", "int", "bigint":
+                // An AUTO_INCREMENT column takes 0 as "the next number" in most settings
+                return Codec.of(text, (values, key) -> autoIncrement && !key && values[0].equals("0") ? null : values[0]);
+            case "decimal":
+                return Codec.of(text, (values, key) -> values[0]);
+            case "float", "double": {
+                if (fullType.contains(",")) {
+                    // FLOAT(M,D) rounds what it is given
+                    return null;
+                }
+                String value = type.equals("float") ? "CAST(" + column + " AS DOUBLE)" : column;
+                return Codec.checked("CAST(" + value + " AS CHAR)", "CONCAT(CAST(" + value + " AS CHAR)) + 0e0 = " + value,
+                    (values, key) -> values[0].contains("e") ? values[0] : values[0] + "e0").notComparable();
+            }
+            case "bit":
+                return Codec.of("BIN(" + column + " + 0)", (values, key) -> "b'" + values[0] + "'");
+            case "date":
+                return Codec.of(text, (values, key) -> writeDate(values[0]));
+            case "datetime":
+                return Codec.of(text, (values, key) -> writeDate(values[0]));
+            case "timestamp":
+                timestamps = true;
+                return Codec.of("CAST(UNIX_TIMESTAMP(" + column + ") AS CHAR)", (values, key) -> writeTimestamp(values[0]));
+            case "time", "year":
+                return Codec.of(text, (values, key) -> SQLUndoText.quote(values[0]));
+            case "char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set": {
+                if (charset == null || !charset.matches("\\w+")) {
+                    return null;
+                }
+                String unicode = "CONVERT(" + column + " USING utf8mb4)";
+                String same = "CAST(CONVERT(" + unicode + " USING " + charset + ") AS BINARY) = CAST(" + column + " AS BINARY)";
+                // The value of an ENUM that is no member
+                String check = type.equals("enum") ? same + " AND " + column + " + 0 > 0" : same;
+                Codec codec = Codec.checked(unicode, check, (values, key) -> writeText(values[0]));
+                return type.endsWith("text") ? codec.sized("LENGTH(" + column + ")").notComparable() : codec;
+            }
+            case "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob": {
+                Codec codec = Codec.of("HEX(" + column + ")", (values, key) -> "X'" + values[0] + "'").sized("2 * LENGTH(" + column + ")");
+                return type.endsWith("blob") ? codec.notComparable() : codec;
+            }
+            case "json": {
+                if (mariaDb) {
+                    return null;
+                }
+                String json = "CAST(" + column + " AS CHAR CHARACTER SET utf8mb4)";
+                String back = "CAST(" + json + " AS JSON)";
+                return Codec.checked(json,
+                    back + " = " + column + " AND CAST(CAST(" + back + " AS CHAR CHARACTER SET utf8mb4) AS BINARY) = CAST(" + json + " AS BINARY)",
+                    (values, key) -> writeText(values[0])).sized("LENGTH(" + json + ")").notComparable();
+            }
+            case "geometry", "point", "linestring", "polygon", "multipoint", "multilinestring", "multipolygon", "geometrycollection",
+                "geomcollection":
+                // The server's own form: the number of the coordinate system, then WKB
+                return Codec.of("HEX(" + column + ")", (values, key) -> "X'" + values[0] + "'").sized("LENGTH(HEX(" + column + "))").notComparable();
+            case "uuid", "inet4", "inet6":
+                return Codec.of(text, (values, key) -> SQLUndoText.quote(values[0]));
+            default:
+                return null;
+        }
+    }
+
+    // '0000-00-00' and '2026-00-00' depend on sql_mode
+    @Nullable
+    private static String writeDate(@NotNull String text) {
+        return text.startsWith("0000") || text.startsWith("-00", 4) || text.startsWith("-00", 7) ? null : SQLUndoText.quote(text);
+    }
+
+    @Nullable
+    private String writeTimestamp(@NotNull String seconds) {
+        BigDecimal value = new BigDecimal(seconds);
+        if (value.signum() <= 0) {
+            // '0000-00-00 00:00:00'
+            return null;
+        }
+        LocalDateTime time = LocalDateTime.ofInstant(Instant.ofEpochSecond(value.longValue()), ZoneOffset.UTC);
+        int point = seconds.indexOf('.');
+        return "'" + TIMESTAMP.format(time) + (point < 0 ? "" : seconds.substring(point)) + (mariaDb ? "'" : "+00:00'");
+    }
+
+    @NotNull
+    private static String writeText(@NotNull String text) {
+        return SQLUndoText.isAscii(text) && SQLUndoText.isPlain(text)
+            ? SQLUndoText.quote(text)
+            : "_utf8mb4 X'" + HexFormat.of().withUpperCase().formatHex(text.getBytes(StandardCharsets.UTF_8)) + "'";
+    }
+
+    @NotNull
+    private static String quoteName(@NotNull String name) {
+        return "`" + name.replace("`", "``") + "`";
+    }
+
+    @Nullable
+    @Override
+    Column findColumn(@NotNull SQLAffectedRowsQuery.Name name) {
+        return findColumnIgnoreCase(name.text());
+    }
+
+    @NotNull
+    @Override
+    String getInsert(@NotNull List<Column> columns, @NotNull List<String> values) {
+        return withTimeZone(super.getInsert(columns, values));
+    }
+
+    @NotNull
+    @Override
+    String getUpdate(
+        @NotNull List<Column> columns,
+        @NotNull List<String> values,
+        @NotNull List<Column> keys,
+        @NotNull List<String> keyValues
+    ) {
+        return withTimeZone(super.getUpdate(columns, values, keys, keyValues));
+    }
+
+    @NotNull
+    private String withTimeZone(@NotNull String statement) {
+        return mariaDb && timestamps ? "SET STATEMENT time_zone = '+00:00' FOR " + statement : statement;
+    }
+}

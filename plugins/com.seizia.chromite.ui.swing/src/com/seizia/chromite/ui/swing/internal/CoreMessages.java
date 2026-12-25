@@ -53,6 +53,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-12-15 끝내기 질문, "다시 묻지 않음", Options General의 Confirmations 절 문구 (앱 변경 384, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
  * - 2026-12-15 Options &gt; Editor &gt; Formatting의 서식기 세부 설정 문구 (앱 변경 389, docs/chromite/swing-options.md "서식기 세부 설정")
+ * - 2026-12-26 되돌리기 스크립트 열기 {@code main_undo_script} (docs/chromite/undo-script.md)
  */
 public class CoreMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CoreMessages"; //$NON-NLS-1$
@@ -123,6 +124,8 @@ public class CoreMessages extends NLS {
     public static String main_auto_complete_tip;
     public static String main_query_history;
     public static String main_query_history_tip;
+    public static String main_undo_script;
+    public static String main_undo_script_tip;
     public static String main_commit;
     public static String main_commit_tip;
     public static String main_rollback;

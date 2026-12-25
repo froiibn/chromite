@@ -9,7 +9,7 @@
 | 메뉴 | 한국어 | 하는 일 |
 |---|---|---|
 | Help > Collect Diagnostic Information… | 도움말 > 진단 정보 모으기 | 담길 파일 목록을 보이고, 고른 zip 파일 하나에 저장 |
-| Help > Clear History… | 도움말 > 기록 지우기 | 쿼리 기록, 최근 파일, 연결 기록을 골라 지움 |
+| Help > Clear History… | 도움말 > 기록 지우기 | 쿼리 기록, 최근 파일, 연결 기록, 되돌리기 스크립트를 골라 지움 |
 | Help > Reset Settings… | 도움말 > 설정 초기화 | 다음 시작 때 백업한 뒤 옵션과 창 배치를 기본값으로 |
 
 Help 메뉴의 순서는 세 명령, 구분선, About이다. macOS에서는 About이 앱 메뉴에 있어 Help 메뉴에는 세 명령만 있다([mac-ui.md](mac-ui.md)).
@@ -89,6 +89,7 @@ OS 보안 저장소와 자격 증명 파일, 연결 설정 파일(`.chromite/dat
 | 쿼리 기록 | `.metadata/chromite-query-history.jsonl`의 모든 항목(`QueryHistory.clear`, 열린 Query History 창도 비워짐) |
 | 최근 파일 | 설정 `sqlEditor.recentFiles`(File > Recent Files) |
 | 연결 기록 | 설정 `connectDialog.serverHistory.<드라이버>`(드라이버별 서버 이름)와 `connectDialog.recentDrivers`(최근 데이터베이스 종류) |
+| 되돌리기 스크립트 | `.metadata/chromite-undo`의 되돌리기 스크립트(`UndoScripts.deleteAll`, [undo-script.md](undo-script.md)) |
 
 지우는 것은 저장된 기록뿐이다. 실행 중인 문장, 열린 트랜잭션, 세션, 쿼리 관리자의 목록과 트랜잭션 로그는 건드리지 않는다. 쿼리 관리자의
 지우기처럼 실행 중이거나 열린 트랜잭션의 행을 감추는 일이 없고, 지운 뒤 끝나는 문장은 평소처럼 쿼리 기록에 새로 남는다.
@@ -157,7 +158,7 @@ IP 주소 선호([platform-startup.md](platform-startup.md))는 작업 공간을
 |---|---|---|
 | 진단 정보 | 설정 요약, 플랫폼 로그, 작업 로그, 디버그 로그. 거르기는 고를 수 있음 | 위 표. 작업 로그 뺌, 거르기 늘 켜짐, 담길 파일을 저장 전에 보임 |
 | 설정 초기화 | 확인 뒤 다시 시작, `.plugins` 전체 지움, 백업 없음 | 다음 시작 때, 백업 먼저, Chromite 설정 파일과 창 배치만 |
-| 기록 지우기 | 확장 포인트 `clearHistoryHandler`로 모은 항목, 다시 시작 | 세 항목 고정, 다시 시작 없음 |
+| 기록 지우기 | 확장 포인트 `clearHistoryHandler`로 모은 항목, 다시 시작 | 네 항목 고정, 다시 시작 없음 |
 
 ## 확인
 
@@ -178,3 +179,4 @@ IP 주소 선호([platform-startup.md](platform-startup.md))는 작업 공간을
 
 - 2026-12-15 최초 작성: Help 메뉴의 진단 정보 모으기, 기록 지우기, 설정 초기화(앱 변경 388, `chromite/port-support-tools`, SWT 이식 P38,
   결정 D16·D17·D18).
+- 2026-12-26 작업 718(`chromite/task-718-undo-script`): 기록 지우기에 되돌리기 스크립트([undo-script.md](undo-script.md)).

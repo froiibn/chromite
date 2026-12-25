@@ -1,0 +1,295 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.model.sql.exec;
+
+import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Undo scripts of Oracle Database 12.1 and later.
+ *
+ * 설계:
+ * <ul>
+ *     <li>날짜와 숫자는 NLS 매개변수를 식 안에 적어 읽고 쓴다. 세션의 NLS 설정과 달력을 타지 않는다.</li>
+ *     <li>VARCHAR2 값은 VARCHAR2 식으로만 만든다({@code TO_CHAR(UNISTR(…))}). NVARCHAR2가 섞이면 이어 붙인 결과의 한도가 2,000자로 준다.</li>
+ *     <li>CLOB은 {@value #CLOB_PART}자 조각을 {@code TO_CLOB}으로 이어 쓴다(리터럴의 한도 4,000바이트). 큰 BLOB은 SQL 문장 하나로 쓸 길이 없어
+ *     거절한다.</li>
+ *     <li>Data Redaction은 SELECT 목록의 값만 가리고 카탈로그에서는 권한 없이 알 수 없다. 그래서 열마다 값이 있는 첫 행의 리터럴로 그 행을 WHERE에서
+ *     다시 찾아 본다({@link #checkRow}). 가려진 값이면 찾지 못한다.</li>
+ *     <li>GENERATED ALWAYS 식별 열이 있는 테이블의 DELETE는 만들지 않는다. 원래 키로 다시 넣을 방법이 없다.</li>
+ * </ul>
+ *
+ * 변경 이력:
+ * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ */
+final class SQLUndoTableOracle extends SQLUndoTable {
+
+    private static final int MIN_VERSION = 12;
+    // A character takes at most 4 bytes, a pair of surrogates too
+    private static final int CLOB_PART = 1000;
+    // Characters. Longer chains of TO_CLOB are not proven to run
+    private static final int MAX_CLOB = 500_000;
+    // Bytes: the longest HEXTORAW literal
+    private static final int MAX_BLOB = 2000;
+
+    private static final String NUMBER_FORMAT = "'NLS_NUMERIC_CHARACTERS=''.,'''";
+    private static final String DATE_FORMAT = "'SYYYY-MM-DD HH24:MI:SS'";
+    private static final String CALENDAR = "'NLS_CALENDAR=GREGORIAN'";
+    private static final Pattern NUMBER = Pattern.compile("-?(\\d+(\\.\\d+)?|\\.\\d+)(E[+-]\\d+)?");
+    private static final Pattern DAY_INTERVAL = Pattern.compile("[+-]?\\d+ \\d\\d:\\d\\d:\\d\\d(\\.\\d+)?");
+    private static final Pattern MONTH_INTERVAL = Pattern.compile("[+-]?\\d+-\\d\\d");
+
+    // The database character set is Unicode: any character can stand in a literal
+    private boolean unicode;
+
+    @Override
+    void load(@NotNull Reader reader, @NotNull SQLAffectedRowsQuery.Target target) throws DBException {
+        checkNames(target.parts(), 2);
+        String[] server = readRow(reader, "SELECT (SELECT MAX(VERSION) FROM PRODUCT_COMPONENT_VERSION),"
+            + " (SELECT VALUE FROM NLS_DATABASE_PARAMETERS WHERE PARAMETER = 'NLS_CHARACTERSET'),"
+            + " (SELECT VALUE FROM NLS_SESSION_PARAMETERS WHERE PARAMETER = 'NLS_COMP'),"
+            + " (SELECT VALUE FROM NLS_SESSION_PARAMETERS WHERE PARAMETER = 'NLS_SORT'),"
+            + " SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'), SYS_CONTEXT('USERENV', 'DB_NAME') FROM DUAL");
+        if (server[0] == null || toInt(server[0].replaceFirst("\\..*", "")) < MIN_VERSION) {
+            throw refuseDatabase();
+        }
+        if (!"BINARY".equals(server[2]) && !"BINARY".equals(server[3])) {
+            throw refuseSession("NLS_COMP");
+        }
+        unicode = "AL32UTF8".equals(server[1]);
+        database = server[5] == null ? "" : server[5];
+        String schema = target.parts().size() == 2 ? getServerName(target.parts().getFirst()) : server[4];
+        name = getServerName(target.parts().getLast());
+        checkWrittenName(schema);
+        checkWrittenName(name);
+        fullName = quoteName(schema) + "." + quoteName(name);
+        String owner = SQLUndoText.quote(schema);
+        String tableName = SQLUndoText.quote(name);
+
+        String[] table = readRow(reader, "SELECT TEMPORARY, NESTED,"
+            + " (SELECT COUNT(*) FROM ALL_EXTERNAL_TABLES x WHERE x.OWNER = t.OWNER AND x.TABLE_NAME = t.TABLE_NAME),"
+            + " (SELECT COUNT(*) FROM ALL_MVIEWS m WHERE m.OWNER = t.OWNER AND m.CONTAINER_NAME = t.TABLE_NAME),"
+            + " (SELECT COUNT(*) FROM ALL_POLICIES p WHERE p.OBJECT_OWNER = t.OWNER AND p.OBJECT_NAME = t.TABLE_NAME AND p.ENABLE = 'YES'),"
+            + " (SELECT COUNT(*) FROM ALL_TRIGGERS g WHERE g.TABLE_OWNER = t.OWNER AND g.TABLE_NAME = t.TABLE_NAME AND g.STATUS = 'ENABLED'),"
+            + " (SELECT COUNT(*) FROM ALL_TAB_IDENTITY_COLS i WHERE i.OWNER = t.OWNER AND i.TABLE_NAME = t.TABLE_NAME"
+            + " AND i.GENERATION_TYPE = 'ALWAYS')"
+            + " FROM ALL_TABLES t WHERE t.OWNER = " + owner + " AND t.TABLE_NAME = " + tableName);
+        if (!"N".equals(table[0]) || !"NO".equals(table[1]) || !"0".equals(table[2]) || !"0".equals(table[3])) {
+            throw refuseTable();
+        }
+        if (!"0".equals(table[4])) {
+            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_row_security);
+        }
+        if (!target.update() && !"0".equals(table[6])) {
+            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_identity);
+        }
+        triggers = !"0".equals(table[5]);
+
+        Set<String> notNull = new HashSet<>();
+        for (String[] row : reader.read("SELECT COLUMN_NAME, DATA_TYPE, DATA_TYPE_OWNER, VIRTUAL_COLUMN, NULLABLE FROM ALL_TAB_COLS"
+            + " WHERE OWNER = " + owner + " AND TABLE_NAME = " + tableName + " AND USER_GENERATED = 'YES' ORDER BY INTERNAL_COLUMN_ID")) {
+            checkWrittenName(row[0]);
+            if ("N".equals(row[4])) {
+                notNull.add(row[0]);
+            }
+            String quoted = quoteName(row[0]);
+            columns.add(new Column(row[0], quoted, "NO".equals(row[3]), false,
+                row[1] == null || row[2] != null ? null : getCodec(quoted, row[1])));
+        }
+        // Joins of these views for the keys, the nullable columns and the parents took seconds for every new table
+        KeyNames names = new KeyNames();
+        KeyNames references = new KeyNames();
+        Map<String, List<String>> keyColumns = new HashMap<>();
+        for (String[] row : reader.read("SELECT c.CONSTRAINT_TYPE, c.CONSTRAINT_NAME, k.COLUMN_NAME, CASE WHEN c.STATUS = 'ENABLED'"
+            + " AND c.VALIDATED = 'VALIDATED' AND c.DEFERRABLE = 'NOT DEFERRABLE' THEN 1 ELSE 0 END,"
+            + " c.STATUS, c.R_OWNER, c.R_CONSTRAINT_NAME, c.DELETE_RULE, k.POSITION"
+            + " FROM ALL_CONSTRAINTS c JOIN ALL_CONS_COLUMNS k ON k.OWNER = c.OWNER AND k.CONSTRAINT_NAME = c.CONSTRAINT_NAME"
+            + " AND k.TABLE_NAME = c.TABLE_NAME"
+            + " WHERE c.OWNER = " + owner + " AND c.TABLE_NAME = " + tableName + " AND c.CONSTRAINT_TYPE IN ('P', 'U', 'R')"
+            + " ORDER BY DECODE(c.CONSTRAINT_TYPE, 'P', 1, 'U', 2, 3), c.CONSTRAINT_NAME, k.POSITION")) {
+            if (!"R".equals(row[0])) {
+                addKeyColumn(row[1], row[2], isTrue(row[3]) && notNull.contains(row[2]), names);
+                keyColumns.computeIfAbsent(row[1], key -> new ArrayList<>()).add(row[2]);
+            } else if ("ENABLED".equals(row[4]) && schema.equals(row[5]) && keyColumns.containsKey(row[6])) {
+                checkSelfReferenceAction(target, row[7]);
+                addSelfReferenceColumn(row[1], row[2], keyColumns.get(row[6]).get(toInt(row[8]) - 1), references);
+            }
+        }
+    }
+
+    @Nullable
+    private Codec getCodec(@NotNull String column, @NotNull String type) {
+        if (type.startsWith("TIMESTAMP(")) {
+            return getTimestampCodec(column, type);
+        }
+        if (type.startsWith("INTERVAL YEAR")) {
+            return Codec.of("TO_CHAR(" + column + ")", (values, key) -> MONTH_INTERVAL.matcher(values[0]).matches()
+                ? "INTERVAL '" + values[0] + "' YEAR(9) TO MONTH" : null);
+        }
+        if (type.startsWith("INTERVAL DAY")) {
+            return Codec.of("TO_CHAR(" + column + ")", (values, key) -> DAY_INTERVAL.matcher(values[0]).matches()
+                ? "INTERVAL '" + values[0] + "' DAY(9) TO SECOND(9)" : null);
+        }
+        return switch (type) {
+            case "NUMBER", "FLOAT" -> Codec.of("TO_CHAR(" + column + ", 'TM9', " + NUMBER_FORMAT + ")",
+                (values, key) -> NUMBER.matcher(values[0]).matches() ? values[0] : null);
+            case "BINARY_FLOAT" -> Codec.of("RAWTOHEX(UTL_RAW.CAST_FROM_BINARY_FLOAT(" + column + "))",
+                (values, key) -> "UTL_RAW.CAST_TO_BINARY_FLOAT(HEXTORAW('" + values[0] + "'))").notComparable();
+            case "BINARY_DOUBLE" -> Codec.of("RAWTOHEX(UTL_RAW.CAST_FROM_BINARY_DOUBLE(" + column + "))",
+                (values, key) -> "UTL_RAW.CAST_TO_BINARY_DOUBLE(HEXTORAW('" + values[0] + "'))").notComparable();
+            case "DATE" -> Codec.of("TO_CHAR(" + column + ", " + DATE_FORMAT + ", " + CALENDAR + ")",
+                (values, key) -> "TO_DATE('" + values[0] + "', " + DATE_FORMAT + ", " + CALENDAR + ")");
+            case "CHAR", "VARCHAR2" -> unicode
+                ? Codec.of(column, (values, key) -> writeText(values[0], false))
+                // As national text: the driver needs a library of its own to decode some character sets
+                : Codec.checked("TO_NCHAR(" + column + ")", "TO_CHAR(TO_NCHAR(" + column + ")) = " + column,
+                    (values, key) -> writeText(values[0], false));
+            case "NCHAR", "NVARCHAR2" -> Codec.of(column, (values, key) -> writeText(values[0], true));
+            case "RAW" -> Codec.of("RAWTOHEX(" + column + ")", (values, key) -> "HEXTORAW('" + values[0] + "')");
+            // Without Unicode the driver may not decode it
+            case "CLOB" -> !unicode ? null : new Codec(List.of(column), "DBMS_LOB.GETLENGTH(" + column + ")", false,
+                (values, key) -> writeLongText(values[0], false));
+            case "NCLOB" -> new Codec(List.of(column), "DBMS_LOB.GETLENGTH(" + column + ")", false,
+                (values, key) -> writeLongText(values[0], true));
+            case "BLOB" -> new Codec(List.of("DBMS_LOB.GETLENGTH(" + column + ")", "RAWTOHEX(DBMS_LOB.SUBSTR(" + column + ", " + MAX_BLOB + ", 1))"),
+                null, false, (values, key) -> writeBlob(toInt(values[0]), values[1]));
+            default -> null;
+        };
+    }
+
+    @NotNull
+    private static Codec getTimestampCodec(@NotNull String column, @NotNull String type) {
+        String format = "'SYYYY-MM-DD HH24:MI:SS.FF9'";
+        if (type.endsWith("WITH LOCAL TIME ZONE")) {
+            return Codec.of("TO_CHAR(SYS_EXTRACT_UTC(" + column + "), " + format + ", " + CALENDAR + ")",
+                (values, key) -> "TIMESTAMP '" + values[0].trim() + " +00:00'");
+        }
+        if (type.endsWith("WITH TIME ZONE")) {
+            // The region, and which of the two times it is in the hour that daylight saving repeats
+            format = "'SYYYY-MM-DD HH24:MI:SS.FF9 TZR TZD'";
+            String text = "TO_CHAR(" + column + ", " + format + ", " + CALENDAR + ")";
+            String back = "TO_TIMESTAMP_TZ(" + text + ", " + format + ", " + CALENDAR + ")";
+            return Codec.checked(text, "TO_CHAR(" + back + ", " + format + ", " + CALENDAR + ") = " + text,
+                (values, key) -> "TIMESTAMP '" + values[0].trim() + "'");
+        }
+        return Codec.of("TO_CHAR(" + column + ", " + format + ", " + CALENDAR + ")", (values, key) -> "TIMESTAMP '" + values[0].trim() + "'");
+    }
+
+    @NotNull
+    private String writeText(@NotNull String text, boolean national) {
+        return SQLUndoText.concatenate(text, national ? "N" : "", " || ", !unicode, c -> writeCharacter(c, national));
+    }
+
+    @NotNull
+    private static String writeCharacter(int codePoint, boolean national) {
+        if (codePoint < 0x80) {
+            return (national ? "NCHR(" : "CHR(") + codePoint + ")";
+        }
+        StringBuilder text = new StringBuilder("UNISTR('");
+        for (char c : Character.toChars(codePoint)) {
+            text.append("\\%04X".formatted((int) c));
+        }
+        text.append("')");
+        return national ? text.toString() : "TO_CHAR(" + text + ")";
+    }
+
+    @Nullable
+    private String writeLongText(@NotNull String text, boolean national) {
+        String function = national ? "TO_NCLOB(" : "TO_CLOB(";
+        if (text.isEmpty()) {
+            return national ? "TO_NCLOB(EMPTY_CLOB())" : "EMPTY_CLOB()";
+        }
+        if (text.length() > MAX_CLOB) {
+            return null;
+        }
+        List<String> parts = new ArrayList<>();
+        for (int i = 0; i < text.length(); ) {
+            int end = Math.min(i + CLOB_PART, text.length());
+            if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) {
+                end--;
+            }
+            parts.add(function + writeText(text.substring(i, end), national) + ")");
+            i = end;
+        }
+        return String.join(" || ", parts);
+    }
+
+    @Nullable
+    private static String writeBlob(int length, @Nullable String hex) {
+        if (length == 0) {
+            return "EMPTY_BLOB()";
+        }
+        return hex == null || hex.length() != length * 2 ? null : "HEXTORAW('" + hex + "')";
+    }
+
+    // As the server reads a name without quotes
+    @NotNull
+    private static String getServerName(@NotNull SQLAffectedRowsQuery.Name name) {
+        return name.quoted() ? name.text() : name.text().toUpperCase(Locale.ENGLISH);
+    }
+
+    @NotNull
+    private static String quoteName(@NotNull String name) {
+        return "\"" + name + "\"";
+    }
+
+    @Nullable
+    @Override
+    Column findColumn(@NotNull SQLAffectedRowsQuery.Name name) {
+        return findColumn(getServerName(name));
+    }
+
+    @NotNull
+    @Override
+    String getRowExpression() {
+        return "ROWIDTOCHAR(ROWID)";
+    }
+
+    @Nullable
+    @Override
+    Column checkRow(@NotNull Reader reader, @NotNull String row, @NotNull List<Column> columns, @NotNull List<String> values)
+        throws DBException {
+        StringBuilder text = new StringBuilder("SELECT ");
+        for (int i = 0; i < columns.size(); i++) {
+            String column = columns.get(i).quotedName();
+            String value = values.get(i);
+            // A LOB can't be compared with =
+            boolean lob = value.startsWith("TO_CLOB(") || value.startsWith("TO_NCLOB(") || value.startsWith("EMPTY_")
+                || columns.get(i).codec() != null && columns.get(i).codec().expressions().size() > 1 && value.startsWith("HEXTORAW(");
+            text.append(i == 0 ? "" : ", ").append("(SELECT COUNT(*) FROM ").append(fullName).append(" WHERE ROWID = '").append(row)
+                .append("' AND ").append(lob ? "DBMS_LOB.COMPARE(" + column + ", " + value + ") = 0" : column + " = " + value).append(")");
+        }
+        String[] counts = readRow(reader, text.append(" FROM DUAL").toString());
+        for (int i = 0; i < counts.length; i++) {
+            if (!"1".equals(counts[i])) {
+                return columns.get(i);
+            }
+        }
+        return null;
+    }
+}

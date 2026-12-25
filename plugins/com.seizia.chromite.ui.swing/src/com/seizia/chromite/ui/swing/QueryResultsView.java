@@ -131,6 +131,8 @@ import java.util.function.IntConsumer;
  *   결과 영역으로 끌어 놓기, 닫기 질문을 고정 탭과 함께 씀 (앱 변경 448, P44, 결정 D31, SWT 대조 B-S3,
  *   docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
  * - 2026-12-21 도구 설명의 SQL 첫 줄을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-26 {@link #appendMessage(String, boolean, ErrorAction)}: 되돌리기 스크립트의 알림과 여는 링크. 오류 수에 넣지 않음
+ *   (docs/chromite/undo-script.md)
  */
 final class QueryResultsView {
 
@@ -202,7 +204,7 @@ final class QueryResultsView {
     }
 
     /**
-     * A link under an error in Messages that leads to where the error's cause is changed (SWT {@code IResultSetErrorAction}).
+     * A link in Messages: under an error to where its cause is changed (SWT {@code IResultSetErrorAction}), or to an undo script.
      *
      * @param action runs on the EDT when the link is clicked; gets the link (the owner of a dialog it opens)
      */
@@ -1074,6 +1076,28 @@ final class QueryResultsView {
         append(text, null);
     }
 
+    /**
+     * A message, or one that needs the user's attention but is no error, followed by its link on the same line.
+     */
+    void appendMessage(@NotNull String text, boolean warning, @Nullable ErrorAction action) {
+        SimpleAttributeSet attributes = new SimpleAttributeSet();
+        Color color = warning ? UIManager.getColor("Chromite.status.warningForeground") : null; //$NON-NLS-1$
+        if (color != null) {
+            StyleConstants.setForeground(attributes, color);
+        }
+        if (action == null) {
+            append(text, attributes);
+            return;
+        }
+        StyledDocument document = messagesPane.getStyledDocument();
+        try {
+            document.insertString(document.getLength(), text + ' ', attributes);
+        } catch (BadLocationException e) {
+            throw new IllegalStateException(e);
+        }
+        appendLink(action);
+    }
+
     void appendError(@NotNull String text) {
         appendError(text, null);
     }
@@ -1102,15 +1126,21 @@ final class QueryResultsView {
      */
     void appendError(@NotNull String text, int sourceOffset, @Nullable FilePosition filePosition, @Nullable ErrorAction action) {
         appendError(text, filePosition != null ? filePosition : sourceOffset >= 0 ? (Object) sourceOffset : null);
-        if (action == null) {
-            return;
+        if (action != null) {
+            appendLink(action);
         }
+    }
+
+    private void appendLink(@NotNull ErrorAction action) {
         // The look of the app's other links (OptionsLinks); a button, so it is also reached with the keyboard
         JButton link = new JButton(action.label());
         link.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_BORDERLESS);
         link.putClientProperty(FlatClientProperties.STYLE, "foreground: $Component.linkColor; margin: 0,2,0,2"); //$NON-NLS-1$
         link.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         link.addActionListener(e -> action.action().accept(link));
+        // On the baseline of the text before it
+        Dimension size = link.getPreferredSize();
+        link.setAlignmentY((float) link.getBaseline(size.width, size.height) / size.height);
         // Put into the document: insertComponent refuses a read-only pane
         SimpleAttributeSet attributes = new SimpleAttributeSet();
         StyleConstants.setComponent(attributes, link);

@@ -30,6 +30,7 @@ import net.sf.jsqlparser.schema.Table;
 import net.sf.jsqlparser.statement.Statement;
 import net.sf.jsqlparser.statement.delete.Delete;
 import net.sf.jsqlparser.statement.update.Update;
+import net.sf.jsqlparser.statement.update.UpdateSet;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
@@ -61,6 +62,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-25 최초 작성: UPDATE·DELETE를 실행하기 전에 바뀔 행 보기 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 되돌리기 스크립트({@link SQLUndoScript})가 쓰는 테이블 이름의 부분, SET의 열, 열 목록을 정한 SELECT 추가
+ *   (docs/chromite/undo-script.md)
  */
 public final class SQLAffectedRowsQuery {
 
@@ -140,17 +143,49 @@ public final class SQLAffectedRowsQuery {
 
     private static final String CODE_CHARACTERS = "()[],.;=<>!+-*/%|&^~:0123456789"; //$NON-NLS-1$
 
-    private final String table;
+    private final Target target;
     @Nullable
     private final String condition;
     private final boolean transactSql;
     private final boolean limitClause;
 
-    private SQLAffectedRowsQuery(@NotNull String table, @Nullable String condition, boolean transactSql, boolean limitClause) {
-        this.table = table;
+    private SQLAffectedRowsQuery(@NotNull Target target, @Nullable String condition, boolean transactSql, boolean limitClause) {
+        this.target = target;
         this.condition = condition;
         this.transactSql = transactSql;
         this.limitClause = limitClause;
+    }
+
+    /**
+     * A name as the statement writes it.
+     *
+     * @param text without its quotes; quotes inside are as written
+     */
+    record Name(@NotNull String text, boolean quoted) {
+    }
+
+    /**
+     * What the statement changes.
+     *
+     * @param reference  the table with its alias, as written
+     * @param name       the table without the alias, as written
+     * @param parts      the parts of the name; T-SQL {@code db..t} has two
+     * @param update     UPDATE, else DELETE
+     * @param setColumns the columns that an UPDATE sets, each to one value of its own; null when SET has another form, and for
+     *                   a DELETE
+     */
+    record Target(
+        @NotNull String reference,
+        @NotNull String name,
+        @NotNull List<Name> parts,
+        boolean update,
+        @Nullable List<Name> setColumns
+    ) {
+    }
+
+    @NotNull
+    Target getTarget() {
+        return target;
     }
 
     /**
@@ -213,6 +248,14 @@ public final class SQLAffectedRowsQuery {
     }
 
     /**
+     * All rows with the select list given.
+     */
+    @NotNull
+    String getRowsText(@NotNull String selectList) {
+        return "SELECT " + selectList + getRowsClauses(); //$NON-NLS-1$
+    }
+
+    /**
      * Whether {@link #getRowsText} holds the limit. The drivers of SQL Server, MySQL and MariaDB limit a statement by a
      * session setting ({@code SET ROWCOUNT}, {@code SQL_SELECT_LIMIT}), which may be the user's own.
      */
@@ -223,7 +266,7 @@ public final class SQLAffectedRowsQuery {
     // Each part on its own line: the user's text may end with a line comment
     @NotNull
     private String getRowsClauses() {
-        return "\nFROM " + table + (condition == null ? "" : "\nWHERE " + condition); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "\nFROM " + target.reference() + (condition == null ? "" : "\nWHERE " + condition); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -318,6 +361,10 @@ public final class SQLAffectedRowsQuery {
         private final boolean mysql;
         // The parts of the table name and the alias, upper case: what may qualify a column
         private final Set<String> tableNames = new HashSet<>();
+        private final List<Name> nameParts = new ArrayList<>();
+        // The columns of SET, null once one of its assignments is not "column = value"
+        @Nullable
+        private List<Name> setColumns;
         private int pos;
 
         Reader(@NotNull String text, @NotNull List<CodeToken> tokens, @NotNull SQLDialect dialect, boolean transactSql, boolean mysql) {
@@ -339,10 +386,10 @@ public final class SQLAffectedRowsQuery {
                 pos++;
             }
             int tableStart = pos;
-            int nameParts = readTableName();
-            if (nameParts == 0) {
+            if (!readTableName()) {
                 return null;
             }
+            String name = getText(tableStart, pos);
             String alias = null;
             boolean aliasWord = isWordAt(pos, "AS"); //$NON-NLS-1$
             if (transactSql && pos < tokens.size() && !isWordAt(pos, update ? "SET" : "WHERE")) { //$NON-NLS-1$ //$NON-NLS-2$
@@ -372,31 +419,35 @@ public final class SQLAffectedRowsQuery {
                 }
                 condition = getText(pos + 1, tokens.size());
             }
-            if (!isSameStatement(update, nameParts, alias, condition != null)) {
+            if (!isSameStatement(update, alias, condition != null)) {
                 return null;
             }
-            return new SQLAffectedRowsQuery(table, condition, transactSql, mysql);
+            return new SQLAffectedRowsQuery(new Target(table, name, nameParts, update, setColumns), condition, transactSql, mysql);
         }
 
         /**
-         * Reads {@code name[.name…]} (T-SQL also {@code db..name}).
+         * Reads {@code name[.name…]} (T-SQL also {@code db..name}) into {@link #nameParts}.
          *
-         * @return the number of its parts, 0 when there is no such name
+         * @return false when there is no such name
          */
-        private int readTableName() {
-            int parts = 0;
-            while (parts == 0 ? isName(pos) : pos < tokens.size() && tokens.get(pos).name() && isPlainCode(pos)) {
+        private boolean readTableName() {
+            while (nameParts.isEmpty() ? isName(pos) : pos < tokens.size() && tokens.get(pos).name() && isPlainCode(pos)) {
                 tableNames.add(upper(tokens.get(pos)));
-                parts++;
+                nameParts.add(getName(pos));
                 pos++;
                 if (!isCharacterAt(pos, ".")) { //$NON-NLS-1$
-                    return parts;
+                    return true;
                 }
                 while (isCharacterAt(pos, ".")) { //$NON-NLS-1$
                     pos++;
                 }
             }
-            return 0;
+            return false;
+        }
+
+        @NotNull
+        private Name getName(int index) {
+            return new Name(tokens.get(index).text(), tokens.get(index).quoted());
         }
 
         /**
@@ -406,8 +457,13 @@ public final class SQLAffectedRowsQuery {
          */
         private boolean skipAssignments() {
             int depth = 0;
+            setColumns = new ArrayList<>();
+            readSetColumn(pos + 1);
             for (pos++; pos < tokens.size(); pos++) {
                 CodeToken token = tokens.get(pos);
+                if (depth == 0 && isCharacter(token, ",")) { //$NON-NLS-1$
+                    readSetColumn(pos + 1);
+                }
                 depth += getDepthChange(token);
                 if (depth < 0 || isStatementState(token)) {
                     return false;
@@ -422,6 +478,53 @@ public final class SQLAffectedRowsQuery {
                 }
             }
             return depth == 0;
+        }
+
+        /**
+         * Reads the {@code [table.]column =} that begins an assignment. Any other form (a variable, a list, an array element,
+         * a field, a method, {@code +=}) ends the reading of the columns: {@link #setColumns} is null then.
+         */
+        private void readSetColumn(int from) {
+            if (setColumns == null) {
+                return;
+            }
+            int column = from;
+            // In PostgreSQL the name before a dot is a column of a composite type
+            if (isCharacterAt(from + 1, ".") && !"postgresql".equals(dialect.getDialectId())) { //$NON-NLS-1$ //$NON-NLS-2$
+                if (!tokens.get(from).name() || !tableNames.contains(upper(tokens.get(from)))) {
+                    setColumns = null;
+                    return;
+                }
+                column += 2;
+            }
+            if (column >= tokens.size() || !tokens.get(column).name() || !isPlainCode(column) || !isCharacterAt(column + 1, "=")) { //$NON-NLS-1$
+                setColumns = null;
+                return;
+            }
+            setColumns.add(getName(column));
+        }
+
+        /**
+         * Whether JSQLParser reads the same columns of SET, each with one value.
+         */
+        private boolean isSameSetColumns(@NotNull Update update) {
+            List<UpdateSet> sets = update.getUpdateSets();
+            if (setColumns == null || sets == null || sets.size() != setColumns.size()) {
+                return false;
+            }
+            for (int i = 0; i < sets.size(); i++) {
+                UpdateSet set = sets.get(i);
+                if (set.getColumns() == null || set.getColumns().size() != 1 || set.getValues() == null || set.getValues().size() != 1) {
+                    return false;
+                }
+                String parsed = set.getColumns().getFirst().getColumnName();
+                Name column = setColumns.get(i);
+                if (parsed == null || !parsed.equals(column.text())
+                    && !(column.quoted() && parsed.length() == column.text().length() + 2 && parsed.startsWith(column.text(), 1))) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /**
@@ -501,7 +604,7 @@ public final class SQLAffectedRowsQuery {
         /**
          * Whether JSQLParser reads the statement as the tokens do, with nothing but the table, the assignments and the condition.
          */
-        private boolean isSameStatement(boolean update, int nameParts, @Nullable String alias, boolean hasCondition) {
+        private boolean isSameStatement(boolean update, @Nullable String alias, boolean hasCondition) {
             Statement statement;
             try {
                 statement = SQLSemanticProcessor.parseQuery(dialect, text);
@@ -519,6 +622,9 @@ public final class SQLAffectedRowsQuery {
                     || !CommonUtils.isEmpty(stat.getOrderByElements()) || stat.getLimit() != null || stat.getReturningClause() != null
                     || stat.getModifierPriority() != null || stat.isModifierIgnore() || stat.getOutputClause() != null) {
                     return false;
+                }
+                if (!isSameSetColumns(stat)) {
+                    setColumns = null;
                 }
             } else if (!update && statement instanceof Delete stat) {
                 target = stat.getTable();
@@ -539,7 +645,7 @@ public final class SQLAffectedRowsQuery {
             }
             long parsedParts = target.getNameParts().stream().filter(part -> !CommonUtils.isEmpty(part)).count();
             String parsedAlias = target.getAlias() == null ? null : target.getAlias().getName();
-            return parsedParts == nameParts && (alias == null ? parsedAlias == null : parsedAlias != null && parsedAlias.contains(alias));
+            return parsedParts == nameParts.size() && (alias == null ? parsedAlias == null : parsedAlias != null && parsedAlias.contains(alias));
         }
 
         @NotNull

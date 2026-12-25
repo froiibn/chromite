@@ -1998,7 +1998,7 @@ UPDATE·DELETE를 실행하기 전의 질문이 바뀔 행의 수와 처음 10�
 
 | 질문 | 조건 |
 |---|---|
-| "쿼리 실행 확인" | 문장마다 묻는 연결 유형(`isConfirmExecute`)의 쿼리 창에서 실행하는 UPDATE·DELETE. 다른 문장은 전의 예 / 아니요 질문 그대로 |
+| "쿼리 실행 확인" | 문장마다 묻는 연결 유형(`isConfirmExecute`)의 쿼리 창에서 실행하는 UPDATE·DELETE. 다른 문장은 행이 없는 같은 대화상자 |
 | "위험한 문 실행 확인" | 실행이 WHERE 없는 UPDATE·DELETE 하나뿐일 때. 문장이 둘 이상이면 앞 문장이 행을 바꿀 수 있어 목록만 보인다 |
 
 SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처음 10행의 읽기 전용 표가 온다. 값의 모양은 결과 표와 같다(NULL, 날짜, LOB 자리
@@ -2011,6 +2011,8 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 | 앞에서 실행한 문장이 다음 트랜잭션의 설정을 바꿨을 수 있어 행 수를 세지 않습니다. | 아래 "다음 트랜잭션에만 듣는 설정" |
 | 행 수를 세지 못했습니다: (서버 오류) | 세는 SELECT가 실패함. 대개 문장도 같은 오류로 실패한다 |
 
+표 아래의 확인란은 바뀔 행의 원래 값을 저장한다([undo-script.md](undo-script.md)). 문장이 여럿이면 질문에 모두 실행 단추가 있다(같은 문서).
+
 결과 표 저장, Chromite Agent, `@ai`, 예약 실행, MERGE, INSERT에는 없다.
 
 ### 구조
@@ -2018,7 +2020,7 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 | 파일 | 역할 |
 |---|---|
 | `model.sql/exec/SQLAffectedRowsQuery.java` (새 파일) | 문장에서 같은 테이블과 조건의 SELECT를 만든다. 확실하지 않으면 null |
-| `model.sql/exec/SQLAffectedRowsPreview.java` (새 파일) | 실행할 세션에서 세고 읽는다. 트랜잭션 규칙, 취소. UI를 모르므로 되돌리기 스크립트(로드맵 2번)도 쓸 수 있다 |
+| `model.sql/exec/SQLAffectedRowsPreview.java` (새 파일) | 실행할 세션에서 세고 읽는다. 트랜잭션 규칙, 취소. 되돌리기 스크립트의 저장도 같은 규칙으로 한다 |
 | `model.sql/exec/SQLNextTransactionSettings.java` (새 파일) | 세션이 다음 트랜잭션에만 듣는 설정을 쥐고 있을 수 있는지 앱의 실행 기록으로 판단한다 |
 | `model.sql/exec/SQLQueryExecuteHandler.java`, `SQLQueryExecuteJob.java` | `confirmQueryExecution`에 세션을 넘긴다. 매개변수를 질문보다 먼저 채운다 |
 | `model.sql/exec/SQLReadOnlyCheck.java` | 토큰 읽기(`getCodeTokens`)와 `isTransactSql`을 패키지 안에 연다. 판단은 같다 |
@@ -2369,3 +2371,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-25 작업 717(`chromite/task-717-affected-rows-preview`): UPDATE·DELETE를 실행하기 전의 질문에 바뀔 행 수와 처음 10행. 매개변수 창이 실행 질문보다 먼저 뜸.
   "바뀔 행 미리 보기". 세기의 취소가 돌아온 뒤에만 문장을 보내고,
   MariaDB·MySQL에서 다음 트랜잭션의 설정이 기다릴 수 있으면 세지 않음. 회귀 테스트는 실행하지 않았다
+- 2026-12-26 작업 718(`chromite/task-718-undo-script`): 두 질문에 되돌리기 스크립트의 확인란, 문장마다 묻는 질문에 모두 실행. 다른 문장의 질문도 SQL을 보이는
+  같은 대화상자로([undo-script.md](undo-script.md)). 회귀 테스트는 실행하지 않았다

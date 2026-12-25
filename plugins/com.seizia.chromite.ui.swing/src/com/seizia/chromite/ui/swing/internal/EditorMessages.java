@@ -94,6 +94,8 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 447 P43, docs/chromite/swing-data-transfer.md "Excel에서 열기")
  * - 2026-12-25 UPDATE·DELETE 확인 질문 {@code editor_sql_confirm_*}과 바뀔 행의 줄 {@code editor_sql_affected_*}
  *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 되돌리기 스크립트 {@code editor_sql_undo_*}와 모두 실행 단추 {@code editor_sql_confirm_execute_all}
+ *   (docs/chromite/undo-script.md)
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -138,6 +140,8 @@ public class EditorMessages extends NLS {
     public static String editor_sql_danger_truncate;
     public static String editor_sql_confirm_title;
     public static String editor_sql_confirm_message;
+    public static String editor_sql_confirm_execute_all;
+    public static String editor_sql_confirm_execute_all_tip;
     public static String editor_sql_affected_counting;
     public static String editor_sql_affected_update;
     public static String editor_sql_affected_delete;
@@ -146,6 +150,16 @@ public class EditorMessages extends NLS {
     public static String editor_sql_affected_next_transaction;
     public static String editor_sql_affected_not_sent;
     public static String editor_sql_affected_failed;
+    public static String editor_sql_undo_save;
+    public static String editor_sql_undo_saving;
+    public static String editor_sql_undo_not_saved;
+    public static String editor_sql_undo_not_sent;
+    public static String editor_sql_undo_saved;
+    public static String editor_sql_undo_different;
+    public static String editor_sql_undo_no_count;
+    public static String editor_sql_undo_unknown;
+    public static String editor_sql_undo_note_unknown;
+    public static String editor_sql_undo_none;
     public static String editor_sql_discard_and_execute;
     public static String editor_sql_discard_confirm_one;
     public static String editor_sql_discard_confirm_many;

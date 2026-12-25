@@ -480,6 +480,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *   docs/chromite/swing-sql-editor-session-ui.md "함께 쓰는 주 세션의 마지막 창이 떠날 때")
  * - 2026-12-25 문장마다 묻는 연결 종류의 UPDATE·DELETE 질문이 바뀔 행을 보임({@code QueryHandler.confirmQueryExecution}). 다른 문장의 질문은 전과 같다
  *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 확인 질문이 저장한 되돌리기 스크립트를 문장의 결과와 견줌({@link #finishUndoScript}): 행 수가 같으면 여는 링크, 다르면 경고, 실패한
+ *   문장의 파일은 지우고 결과를 모르면 남김. 여러 문장의 실행에서는 질문에 모두 실행 단추 (docs/chromite/undo-script.md)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -534,6 +536,14 @@ final class SqlEditorPanel extends JPanel {
          * Brings the query window into view: its tab selected, or its window of its own to the front.
          */
         void showQueryWindow(@NotNull SqlEditorPanel editor);
+
+        /**
+         * Opens an undo script in a query window of its connection and database (or shows the window that has it open). It is
+         * not run.
+         *
+         * @param names the database/schema its statement ran in, null when unknown
+         */
+        void openUndoScript(@NotNull Path file, @Nullable DBPDataSourceContainer dataSource, @Nullable DefaultObjectNames names);
 
         /**
          * Brings the Execution plan tab of the editor to the front.
@@ -2244,6 +2254,12 @@ final class SqlEditorPanel extends JPanel {
         execution = null;
         // The statement marks of errors stay until the next run; the running one goes
         clearRunningStatement();
+        UndoScripts.File undoScript = run.undoScript;
+        if (undoScript != null) {
+            // Its statement was never sent
+            run.undoScript = null;
+            undoScript.delete();
+        }
         if (resultReads.isEmpty()) {
             elapsedTimer.stop();
             tabSpinner.stop();
@@ -2567,10 +2583,13 @@ final class SqlEditorPanel extends JPanel {
                 return;
             }
             // Asked here, not in execute(): the statements are known only after splitting with the connection's dialect
-            if (!SqlExecutionSafety.confirmDangerousStatements(this, dataSource, run.text, elements, null, context, monitor)) {
+            SqlConfirmDialog.Answer answer = SqlExecutionSafety.confirmDangerousStatements(
+                this, dataSource, run.text, elements, null, context, monitor);
+            if (answer.choice() == SqlConfirmDialog.Choice.CANCEL) {
                 stopPreparation(run, Status.CANCEL_STATUS);
                 return;
             }
+            run.undoScript = answer.undoScript();
             if (run.includeActualPlan) {
                 prepareActualPlan(run, monitor, dataSource, context);
             }
@@ -2927,6 +2946,73 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
+     * The statement of an undo script ended (job thread): compares the rows that were saved with the rows it changed, and
+     * tells in the Messages tab about the script, with a link that opens it. A statement that failed has no use for it; when it
+     * is not known whether the statement changed rows the script stays, with a note in it.
+     */
+    private void finishUndoScript(
+        @NotNull Execution run,
+        @NotNull DBCSession session,
+        @NotNull SQLQueryResult result,
+        @NotNull UndoScripts.File undoScript
+    ) {
+        long rows = -1;
+        for (SQLQueryResult.ExecuteResult executeResult : result.getExecuteResults()) {
+            // The last one: a trigger's statements report before
+            if (!executeResult.isResultSet() && executeResult.getUpdateCount() != null && executeResult.getUpdateCount() >= 0) {
+                rows = executeResult.getUpdateCount();
+            }
+        }
+        List<Throwable> errors = result.getErrors();
+        boolean stopped = errors.stream().map(error -> DBExecUtils.discoverErrorType(session.getDataSource(), error)).anyMatch(
+            type -> type == DBPErrorAssistant.ErrorType.CONNECTION_LOST || type == DBPErrorAssistant.ErrorType.EXECUTION_CANCELED);
+        if (!errors.isEmpty() && !stopped && !undoScript.isFailureMayChange()) {
+            undoScript.delete();
+            return;
+        }
+        String message;
+        boolean warning = true;
+        if (!errors.isEmpty() || rows < 0 && session.getProgressMonitor().isCanceled()) {
+            undoScript.addNote(EditorMessages.editor_sql_undo_note_unknown);
+            message = EditorMessages.editor_sql_undo_unknown;
+        } else if (rows < 0) {
+            // SET NOCOUNT ON
+            String note = NLS.bind(EditorMessages.editor_sql_undo_no_count, undoScript.getRows());
+            undoScript.addNote(note);
+            message = note;
+        } else if (rows != undoScript.getRows()) {
+            String note = NLS.bind(EditorMessages.editor_sql_undo_different, undoScript.getRows(), rows);
+            undoScript.addNote(note);
+            message = note;
+        } else {
+            message = NLS.bind(EditorMessages.editor_sql_undo_saved, undoScript.getRows());
+            warning = false;
+        }
+        Path file = undoScript.getPath();
+        if (file == null) {
+            // There were no rows to save; tell only when the statement still changed some
+            if (rows > 0) {
+                post(run, () -> resultsView.appendMessage(EditorMessages.editor_sql_undo_none, true, null));
+            }
+            return;
+        }
+        DBCExecutionContextDefaults<?, ?> defaults = session.getExecutionContext().getContextDefaults();
+        DBSCatalog catalog = defaults == null ? null : defaults.getDefaultCatalog();
+        DBSSchema schema = defaults == null ? null : defaults.getDefaultSchema();
+        DefaultObjectNames names = catalog == null && schema == null ? null
+            : new DefaultObjectNames(catalog == null ? null : catalog.getName(), schema == null ? null : schema.getName());
+        boolean warn = warning;
+        post(run, () -> {
+            resultsView.appendMessage(message, warn, new QueryResultsView.ErrorAction(file.getFileName().toString(),
+                link -> host.openUndoScript(file, run.dataSourceContainer, names)));
+            if (run.terminal) {
+                terminalView.append(message + ' ' + file.getFileName());
+                terminalView.append("");
+            }
+        });
+    }
+
+    /**
      * A message line about a compile error, and its 0-based editor line (-1: none).
      */
     private record CompileErrorLine(@NotNull String text, int line, boolean error) {
@@ -3257,6 +3343,9 @@ final class SqlEditorPanel extends JPanel {
         volatile SQLQueryExecuteJob engine;
         // The files the run's @include commands read, by their script context (job thread only)
         final Map<SQLScriptContext, SQLIncludedScript> includedScripts = new IdentityHashMap<>();
+        // Saved before the statement that runs next, until its outcome is known
+        @Nullable
+        volatile UndoScripts.File undoScript;
         // SQL terminal (job thread only): the text tables of each query's result sets, written when the query ends
         final Map<SQLQuery, List<String>> terminalTables = new IdentityHashMap<>();
         // Grid result sets of each query so far (job thread only), counted again when the query starts again (GO 2)
@@ -3378,17 +3467,25 @@ final class SqlEditorPanel extends JPanel {
                 return false;
             }
             return SqlExecutionSafety.confirmDangerousStatements(SqlEditorPanel.this, context.getDataSource(), script.getText(),
-                script.getScriptElements(), String.valueOf(script.getFile().getFileName()), null, null);
+                script.getScriptElements(), String.valueOf(script.getFile().getFileName()), null, null).choice() != SqlConfirmDialog.Choice.CANCEL;
         }
 
         @NotNull
         @Override
         public QueryConfirmation confirmQueryExecution(@NotNull DBCSession session, @NotNull SQLQuery query, boolean scriptMode) {
-            if (!SQLAffectedRowsQuery.isUpdateOrDelete(context.getDataSource(), query)) {
-                return SQLQueryExecuteHandler.super.confirmQueryExecution(session, query, scriptMode);
+            SqlConfirmDialog.Choice choice;
+            if (SQLAffectedRowsQuery.isUpdateOrDelete(context.getDataSource(), query)) {
+                SqlConfirmDialog.Answer answer = SqlExecutionSafety.confirmUpdateOrDelete(SqlEditorPanel.this, session, query, scriptMode);
+                choice = answer.choice();
+                run.undoScript = answer.undoScript();
+            } else {
+                choice = SqlExecutionSafety.confirmStatement(SqlEditorPanel.this, query, scriptMode);
             }
-            return SqlExecutionSafety.confirmUpdateOrDelete(SqlEditorPanel.this, session, query)
-                ? QueryConfirmation.YES : QueryConfirmation.CANCEL;
+            return switch (choice) {
+                case EXECUTE -> QueryConfirmation.YES;
+                case EXECUTE_ALL -> QueryConfirmation.YES_TO_ALL;
+                case CANCEL -> QueryConfirmation.CANCEL;
+            };
         }
 
         @Override
@@ -3476,6 +3573,11 @@ final class SqlEditorPanel extends JPanel {
                 readSessionDefaults(session.getProgressMonitor(), context);
             }
             reportQueryResult(run, session, result);
+            UndoScripts.File undoScript = run.undoScript;
+            if (undoScript != null) {
+                run.undoScript = null;
+                finishUndoScript(run, session, result, undoScript);
+            }
             recordHistory(run, context, result);
             if (result.getError() == null) {
                 metadataRefresh.collect(session, result.getStatement());
