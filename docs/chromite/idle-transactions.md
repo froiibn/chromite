@@ -541,7 +541,7 @@ PostgreSQL·MariaDB 수동 커밋 창에서 결과 표를 "저장하고 커밋"�
 | 필터 팝업 값 목록(`SQLQueryColumnValues`) | `idle in transaction`, 표 AccessShareLock, ALTER 대기 | `innodb_trx` RUNNING, ALTER 1205 | 열린 트랜잭션 수 1, 잠금 0, ALTER 통과 | 트랜잭션 없음 |
 | 새 연결 없이 내보내기(전송 생산자) | 남지 않음 | `innodb_trx` RUNNING, ALTER 1205 | 위와 같음 | 트랜잭션 없음 |
 | 실행 계획(`SqlPlanExplainer`) | 남지 않음(`PostgreExecutionPlan`이 롤백, 아래 "범위 밖") | 메타데이터 잠금만(`innodb_trx` 행 없음), ALTER 1205 | 남지 않음 | `v$transaction` ACTIVE(PLAN_TABLE 행), 표 잠금 없음 |
-| 매개변수 값 목록(`QueryParameterDialog`) | 메타데이터 문맥에서 읽어 남지 않음 | 같음 | 같음 | 같음 |
+| 매개변수 값 목록(`QueryParameterForm`) | 메타데이터 문맥에서 읽어 남지 않음 | 같음 | 같음 | 같음 |
 | 단일 연결에서 매개변수 값 목록 | 주 세션 `idle in transaction`, ALTER 대기 | `innodb_trx` RUNNING, ALTER 대기 | 열린 트랜잭션 수 1, 잠금 0, ALTER 통과 | 남지 않음 |
 
 모든 경우 앱은 "트랜잭션 없음"이었다. 사용자의 미커밋 변경이 이미 있던 창에서는 상태가 "열린 트랜잭션 (변경 있음)"으로 그대로였다(MariaDB·SQL Server·Oracle).

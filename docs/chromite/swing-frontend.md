@@ -3182,7 +3182,7 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
 | `SqlPlanExplainer`, `ActualPlanReceiver`(실행 계획 탭) | `getAllExceptionMessages` | `describe` |
 | `ResultSetGrid`(저장 오류, 잘못된 값), `ResultSetGridReceiver`(셀 읽기 오류), `ResultSetEditModel`(읽기 전용 이유), `ResultSetViewerPanel`(다시 읽기 오류), `ResultSetValuePanel`(값 읽기, JSON·XML 오류) | `getMessage()`, `getAllExceptionMessages` | `describeLine` / `describe` |
 | `LockManagerPanel`, `SessionManagerPanel`(관리 도구 상태 줄·도구 설명), `ObjectSearchPanel`(개체 찾기 문제 목록) | `getMessage()` | `describeLine` |
-| `QueryScheduler`(예약 쿼리 실행 기록·알림), `QueryParameterDialog`(조회 값 오류), `QueryParameterBinder`·`QueryLibraryParameter`(매개 변수 값 오류) | `getAllExceptionMessages`, `getMessage()` | `describe` / `describeLine` |
+| `QueryScheduler`(예약 쿼리 실행 기록·알림), `QueryParameterForm`(조회 값 오류), `QueryParameterBinder`·`QueryLibraryParameter`(매개 변수 값 오류) | `getAllExceptionMessages`, `getMessage()` | `describe` / `describeLine` |
 | `ConnectionSettingsPanel`(URL·드라이버 속성 오류), `RegisteredServerCommands`(그룹 이름 검사), `PropertiesPanel`, `DatabaseCopyPages`·`DataImportWizard`(DDL 미리 보기, 파일 미리 보기), `ChromiteSwingApplication`(시작 오류) | `getMessage()`, `getAllExceptionMessages` | `describe` / `describeLine` |
 | `ProgressDialog.runTask` | 감싼 오류 `"Internal error"`(영어) | `ErrorMessages.error_unexpected`(지역화) |
 | `SwingConnectionService`(연결 실패 대화상자) | 제목 = 모델 Job 이름 `Connect to 'X'`(영어) | 제목 "연결", 문구 "'X'에 연결하지 못했습니다." |

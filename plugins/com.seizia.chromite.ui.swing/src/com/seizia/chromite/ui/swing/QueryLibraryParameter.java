@@ -45,6 +45,7 @@ import java.util.Locale;
  * - 2026-11-06 Query Library: 최초 작성 (docs/chromite/swing-query-library.md "매개변수")
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
  * - 2026-11-07 오류 문구를 {@link ErrorText}로 만듦(클래스 이름이 화면에 나오지 않게, docs/chromite/swing-frontend.md "오류 문구")
+ * - 2026-12-26 달력에서 고른 날짜의 글자({@link #formatDate})(앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
  */
 final class QueryLibraryParameter {
 
@@ -95,6 +96,7 @@ final class QueryLibraryParameter {
         .parseDefaulting(ChronoField.MINUTE_OF_HOUR, 0)
         .parseDefaulting(ChronoField.SECOND_OF_MINUTE, 0)
         .toFormatter(Locale.ROOT);
+    private static final DateTimeFormatter PICKED_DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT); //$NON-NLS-1$
 
     private String name;
     @Nullable
@@ -266,5 +268,15 @@ final class QueryLibraryParameter {
             };
             default -> value;
         };
+    }
+
+    /**
+     * The text of a picked date ({@link java.sql.Date}) or date and time ({@link java.sql.Timestamp}) that
+     * {@link #toJdbcValue} reads.
+     */
+    @NotNull
+    static String formatDate(@NotNull java.util.Date date) {
+        return date instanceof java.sql.Timestamp timestamp ? timestamp.toLocalDateTime().format(PICKED_DATE_TIME_FORMAT)
+            : ((java.sql.Date) date).toLocalDate().toString();
     }
 }
