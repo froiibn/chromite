@@ -41,6 +41,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -77,6 +79,8 @@ import java.util.concurrent.TimeUnit;
  *
  * 변경 이력:
  * - 2026-12-25 최초 작성: UPDATE·DELETE를 실행하기 전에 바뀔 행 보기 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 되돌리기 스크립트의 판단과 저장({@link #save})을 추가: 세기와 똑같은 트랜잭션, 저장점, 취소 규칙 안에서 읽는다
+ *   (docs/chromite/undo-script.md)
  */
 public final class SQLAffectedRowsPreview {
 
@@ -86,6 +90,9 @@ public final class SQLAffectedRowsPreview {
      * Rows read at most.
      */
     public static final int MAX_ROWS = 10;
+
+    // Rows that a driver fetches at a time for a script
+    private static final int SAVE_FETCH_SIZE = 200;
 
     private static final int CANCEL_INTERVAL_MS = 200;
     // From the start of a cancel. Longer than the PostgreSQL driver's own limit for sending one (10 s)
@@ -127,6 +134,19 @@ public final class SQLAffectedRowsPreview {
          * Reads the open result set ({@link #MAX_ROWS} rows at most) and leaves closing it to the caller.
          */
         void readRows(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBException;
+
+        /**
+         * Whether an undo script can be made for the rows; called after the rows, and only when it was asked for.
+         *
+         * @param refusal the reason why not, null when it can
+         */
+        default void undoChecked(@Nullable String refusal) {
+        }
+    }
+
+    private interface Action {
+        @NotNull
+        Status run(@NotNull DBCSession session, @NotNull SQLAffectedRowsQuery rowsQuery) throws DBException;
     }
 
     private final DBCExecutionContext context;
@@ -156,11 +176,113 @@ public final class SQLAffectedRowsPreview {
     }
 
     /**
-     * Counts and reads the rows. Returns when the session is free again and its transaction is as it was before. To be
-     * called once, never in the UI thread.
+     * Counts and reads the rows. Returns when the session is free again and its transaction is as it was before. One call of
+     * this or {@link #save} for one object, never in the UI thread.
+     *
+     * @param checkUndo also find out whether an undo script can be made ({@link Receiver#undoChecked})
      */
     @NotNull
-    public Result run(@NotNull DBRProgressMonitor monitor, @NotNull Receiver receiver) {
+    public Result run(@NotNull DBRProgressMonitor monitor, @NotNull Receiver receiver, boolean checkUndo) {
+        boolean[] undoFailed = {false};
+        Result result = run(monitor, (session, rowsQuery) -> {
+            long count = readCount(session, rowsQuery);
+            if (count < 0) {
+                return Status.NOT_COUNTABLE;
+            }
+            receiver.rowsCounted(count);
+            if (count > 0) {
+                execute(session, rowsQuery.getRowsText(MAX_ROWS), rowsQuery.isLimitInText() ? 0 : MAX_ROWS, MAX_ROWS,
+                    resultSet -> receiver.readRows(session, resultSet));
+            }
+            if (checkUndo) {
+                try {
+                    receiver.undoChecked(getUndoRefusal(session, rowsQuery, count));
+                } catch (DBException e) {
+                    if (!isCanceled(monitor)) {
+                        undoFailed[0] = true;
+                        receiver.undoChecked(e.getMessage());
+                    }
+                    // The savepoint is rolled back like after any other failure
+                    throw e;
+                }
+            }
+            return Status.DONE;
+        });
+        return undoFailed[0] && result.status() == Status.FAILED ? new Result(Status.DONE, null) : result;
+    }
+
+    /**
+     * Writes the undo script ({@link SQLUndoScript}) for all rows, by the same rules as {@link #run}. The user's statement
+     * may be sent only after {@link Status#DONE}.
+     *
+     * @return the error is a {@link SQLUndoRefusedException} when the app refused a script
+     */
+    @NotNull
+    public SaveResult save(@NotNull DBRProgressMonitor monitor, @NotNull SQLUndoScript.Output output) {
+        long[] rows = {0};
+        boolean[] failureMayChange = {false};
+        Result result = run(monitor, (session, rowsQuery) -> {
+            long count = readCount(session, rowsQuery);
+            if (count < 0) {
+                return Status.NOT_COUNTABLE;
+            }
+            if (count > 0) {
+                SQLUndoScript.checkCount(count);
+                SQLUndoTable.Reader reader = getReader(session);
+                SQLUndoScript script = SQLUndoScript.create(context.getDataSource(), reader, rowsQuery, query.getText());
+                script.checkSize(reader);
+                execute(session, script.getRowsText(), 0, SAVE_FETCH_SIZE, resultSet -> script.write(resultSet, count, output));
+                script.checkValues(reader);
+                failureMayChange[0] = script.isFailureMayChange();
+            }
+            rows[0] = count;
+            return Status.DONE;
+        });
+        return new SaveResult(result.status(), result.error(), rows[0], failureMayChange[0]);
+    }
+
+    /**
+     * How {@link #save} ended.
+     *
+     * @param rows             the rows saved; no file was opened when there are none
+     * @param failureMayChange the statement may have changed rows also when it ends with an error
+     */
+    public record SaveResult(@NotNull Status status, @Nullable Throwable error, long rows, boolean failureMayChange) {
+    }
+
+    @Nullable
+    private String getUndoRefusal(@NotNull DBCSession session, @NotNull SQLAffectedRowsQuery rowsQuery, long count) throws DBException {
+        try {
+            SQLUndoScript.checkCount(count);
+            SQLUndoScript.create(context.getDataSource(), getReader(session), rowsQuery, query.getText());
+            return null;
+        } catch (SQLUndoRefusedException e) {
+            return e.getMessage();
+        }
+    }
+
+    // The rows of a query as texts
+    @NotNull
+    private SQLUndoTable.Reader getReader(@NotNull DBCSession session) {
+        return text -> {
+            List<String[]> rows = new ArrayList<>();
+            execute(session, text, 0, SAVE_FETCH_SIZE, resultSet -> {
+                int columns = resultSet.getMeta().getAttributes().size();
+                while (resultSet.nextRow()) {
+                    String[] row = new String[columns];
+                    for (int i = 0; i < columns; i++) {
+                        Object value = resultSet.getAttributeValue(i);
+                        row[i] = value == null ? null : value.toString();
+                    }
+                    rows.add(row);
+                }
+            });
+            return rows;
+        };
+    }
+
+    @NotNull
+    private Result run(@NotNull DBRProgressMonitor monitor, @NotNull Action action) {
         synchronized (lock) {
             this.monitor = monitor;
         }
@@ -169,7 +291,7 @@ public final class SQLAffectedRowsPreview {
             if (rowsQuery == null) {
                 return new Result(Status.NOT_COUNTABLE, null);
             }
-            Result result = run(monitor, rowsQuery, receiver);
+            Result result = run(monitor, rowsQuery, action);
             return isCancelLost() ? new Result(Status.SESSION_NOT_FREE, null) : result;
         } catch (Throwable e) {
             if (isCancelLost()) {
@@ -179,7 +301,8 @@ public final class SQLAffectedRowsPreview {
             if (isCanceled(monitor)) {
                 return new Result(Status.CANCELED, null);
             }
-            log.debug("Can't read the rows a statement will change: " + e.getMessage());
+            // Without its message, which may hold a value
+            log.debug("Can't read the rows a statement will change: " + e.getClass().getName());
             return new Result(Status.FAILED, e);
         } finally {
             synchronized (lock) {
@@ -190,7 +313,7 @@ public final class SQLAffectedRowsPreview {
     }
 
     @NotNull
-    private Result run(@NotNull DBRProgressMonitor monitor, @NotNull SQLAffectedRowsQuery rowsQuery, @NotNull Receiver receiver)
+    private Result run(@NotNull DBRProgressMonitor monitor, @NotNull SQLAffectedRowsQuery rowsQuery, @NotNull Action action)
         throws DBException {
         SQLDialect dialect = context.getDataSource().getSQLDialect();
         boolean transactSql = SQLReadOnlyCheck.isTransactSql(dialect);
@@ -226,23 +349,9 @@ public final class SQLAffectedRowsPreview {
                     failed = false;
                     return new Result(isCanceled(monitor) ? Status.CANCELED : Status.NOT_COUNTABLE, null);
                 }
-                long[] count = {-1};
-                execute(session, rowsQuery.getCountText(), 0, resultSet -> {
-                    if (resultSet.nextRow() && resultSet.getAttributeValue(0) instanceof Number number) {
-                        count[0] = number.longValue();
-                    }
-                });
-                if (count[0] < 0) {
-                    failed = false;
-                    return new Result(Status.NOT_COUNTABLE, null);
-                }
-                receiver.rowsCounted(count[0]);
-                if (count[0] > 0) {
-                    execute(session, rowsQuery.getRowsText(MAX_ROWS), rowsQuery.isLimitInText() ? 0 : MAX_ROWS,
-                        resultSet -> receiver.readRows(session, resultSet));
-                }
+                Status status = action.run(session, rowsQuery);
                 failed = false;
-                return new Result(Status.DONE, null);
+                return new Result(status, null);
             } finally {
                 if (savepoint != null) {
                     endSavepoint(session, txnManager, savepoint, failed);
@@ -258,13 +367,24 @@ public final class SQLAffectedRowsPreview {
         }
     }
 
+    // -1 when the server gives no number
+    private long readCount(@NotNull DBCSession session, @NotNull SQLAffectedRowsQuery rowsQuery) throws DBException {
+        long[] count = {-1};
+        execute(session, rowsQuery.getCountText(), 0, MAX_ROWS, resultSet -> {
+            if (resultSet.nextRow() && resultSet.getAttributeValue(0) instanceof Number number) {
+                count[0] = number.longValue();
+            }
+        });
+        return count[0];
+    }
+
     /**
      * T-SQL: whether {@code SET ROWCOUNT} is off. It stops an UPDATE or DELETE after that many rows and does not change a count.
      */
     private boolean isRowCountUnlimited(@NotNull DBCSession session) {
         boolean[] state = {false, false};
         try {
-            execute(session, "DBCC USEROPTIONS WITH NO_INFOMSGS", 0, resultSet -> { //$NON-NLS-1$
+            execute(session, "DBCC USEROPTIONS WITH NO_INFOMSGS", 0, MAX_ROWS, resultSet -> { //$NON-NLS-1$
                 while (resultSet.nextRow()) {
                     state[0] = true;
                     if ("rowcount".equalsIgnoreCase(String.valueOf(resultSet.getAttributeValue(0)))) { //$NON-NLS-1$
@@ -286,15 +406,22 @@ public final class SQLAffectedRowsPreview {
     /**
      * Runs one SELECT as {@link #cancel} can stop it.
      *
-     * @param limit rows to read at most, 0 when the text limits them
+     * @param limit     rows to read at most, 0 when the text limits them
+     * @param fetchSize rows that the driver fetches at a time
      */
-    private void execute(@NotNull DBCSession session, @NotNull String text, int limit, @NotNull ResultReader reader) throws DBException {
+    private void execute(
+        @NotNull DBCSession session,
+        @NotNull String text,
+        int limit,
+        int fetchSize,
+        @NotNull ResultReader reader
+    ) throws DBException {
         // As plain text: the server reads the statement as it reads the user's one
         try (DBCStatement selectStatement = session.prepareStatement(DBCStatementType.SCRIPT, text, false, false, false)) {
             if (limit > 0) {
                 selectStatement.setLimit(0, limit);
             }
-            selectStatement.setResultsFetchSize(MAX_ROWS);
+            selectStatement.setResultsFetchSize(fetchSize);
             synchronized (lock) {
                 if (canceled || session.getProgressMonitor().isCanceled()) {
                     throw new DBCException("Canceled");

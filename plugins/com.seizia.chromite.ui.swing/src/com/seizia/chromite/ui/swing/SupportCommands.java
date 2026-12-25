@@ -59,6 +59,7 @@ import java.util.Locale;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 388, docs/chromite/support-tools.md)
+ * - 2026-12-26 기록 지우기에 되돌리기 스크립트 (docs/chromite/undo-script.md)
  */
 final class SupportCommands {
 
@@ -145,17 +146,19 @@ final class SupportCommands {
     }
 
     /**
-     * Help &gt; Clear History: query history, recent files and connection history, chosen in one dialog.
+     * Help &gt; Clear History: query history, recent files, connection history and undo scripts, chosen in one dialog.
      */
     static void clearHistory(@NotNull Component parent) {
         JCheckBox queries = createBox(SupportMessages.support_clear_queries, QueryHistory.getEntries().size());
         JCheckBox files = createBox(SupportMessages.support_clear_files, RecentFiles.get().size());
         JCheckBox connections = createBox(SupportMessages.support_clear_connections, ConnectionHistory.count());
+        JCheckBox undoScripts = createBox(SupportMessages.support_clear_undo_scripts, UndoScripts.count());
         JPanel message = new JPanel(new GridLayout(0, 1, 0, 4));
         message.add(new JLabel(SupportMessages.support_clear_choose));
         message.add(queries);
         message.add(files);
         message.add(connections);
+        message.add(undoScripts);
         if (!SwingPlatformUI.confirmChange(parent, message, SupportMessages.support_clear_title, SupportMessages.support_clear_button,
             JOptionPane.WARNING_MESSAGE)) {
             return;
@@ -172,6 +175,10 @@ final class SupportCommands {
         if (connections.isSelected()) {
             ConnectionHistory.clear();
             cleared.add(connections.getText());
+        }
+        if (undoScripts.isSelected()) {
+            UndoScripts.deleteAll();
+            cleared.add(undoScripts.getText());
         }
         if (!cleared.isEmpty()) {
             DBWorkbench.getPlatformUI().showNotification(SupportMessages.support_clear_title,

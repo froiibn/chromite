@@ -24,6 +24,8 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
+import com.seizia.chromite.model.sql.exec.SQLUndoRefusedException;
+import com.seizia.chromite.model.sql.exec.SQLUndoScript;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
@@ -35,12 +37,12 @@ import org.jkiss.dbeaver.DBException;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.KeyEvent;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -60,6 +62,8 @@ import java.util.function.Consumer;
  * - 2026-12-25 {@link #confirmWithRows}: UPDATE·DELETE가 바꿀 행의 수와 처음 몇 행을 SQL 아래에 보임. 세는 동안에도 답할 수 있도록 대화상자를
  *   먼저 열고 부른 Job 스레드에서 세며, 답하면 세기를 취소하고 세션이 빈 뒤에 답을 돌려줌
  *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 {@link #confirmWithRows}에 되돌리기 스크립트의 확인란과 모두 실행 단추를 더함. 저장하는 동안 대화상자를 열어 두고, 저장하지 못하면
+ *   문장을 보내지 않고 이유를 보인 뒤 다시 묻는다. 저장도 부른 Job 스레드에서 한다 (docs/chromite/undo-script.md)
  */
 final class SqlConfirmDialog extends JDialog {
 
@@ -67,17 +71,45 @@ final class SqlConfirmDialog extends JDialog {
 
     private static final int ANSWER_POLL_MS = 200;
 
-    private boolean confirmed;
+    enum Choice {
+        CANCEL,
+        EXECUTE,
+        /** Execute this one and ask no more in this run. */
+        EXECUTE_ALL
+    }
 
+    /**
+     * @param undoScript what was saved before the statement, null when the user did not ask for it
+     */
+    record Answer(@NotNull Choice choice, @Nullable UndoScripts.File undoScript) {
+        static final Answer CANCEL = new Answer(Choice.CANCEL, null);
+        static final Answer EXECUTE = new Answer(Choice.EXECUTE, null);
+    }
+
+    private final Consumer<Choice> listener;
+    @Nullable
+    private final AffectedRowsPanel rowsPanel;
+    private final JButton executeButton;
+    private final JButton executeAllButton;
+    private final JButton cancelButton;
+
+    /**
+     * @param listener takes the user's choices in the EDT. When the panel saves an undo script first the dialog stays open and
+     *                 another choice may follow; closing it any other way is {@link Choice#CANCEL}
+     */
     private SqlConfirmDialog(
         @Nullable Window owner,
         @NotNull String title,
         @NotNull String message,
         @NotNull String sql,
         boolean warning,
-        @Nullable AffectedRowsPanel rowsPanel
+        @Nullable AffectedRowsPanel rowsPanel,
+        boolean executeAll,
+        @NotNull Consumer<Choice> listener
     ) {
         super(owner, title, ModalityType.APPLICATION_MODAL);
+        this.listener = listener;
+        this.rowsPanel = rowsPanel;
         setIconImages(ChromiteIcons.getWindowIcons());
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
@@ -98,13 +130,19 @@ final class SqlConfirmDialog extends JDialog {
         }
         header.add(SwingPlatformUI.createMessageComponent(message), BorderLayout.CENTER);
 
-        JButton executeButton = new JButton(EditorMessages.editor_common_execute);
-        executeButton.addActionListener(e -> close(true));
-        JButton cancelButton = new JButton(EditorMessages.editor_common_cancel);
-        cancelButton.addActionListener(e -> close(false));
+        executeButton = new JButton(EditorMessages.editor_common_execute);
+        executeButton.addActionListener(e -> execute(Choice.EXECUTE));
+        executeAllButton = new JButton(EditorMessages.editor_sql_confirm_execute_all);
+        executeAllButton.setToolTipText(EditorMessages.editor_sql_confirm_execute_all_tip);
+        executeAllButton.addActionListener(e -> execute(Choice.EXECUTE_ALL));
+        cancelButton = new JButton(EditorMessages.editor_common_cancel);
+        cancelButton.addActionListener(e -> cancel());
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         buttons.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
         buttons.add(executeButton);
+        if (executeAll) {
+            buttons.add(executeAllButton);
+        }
         buttons.add(cancelButton);
 
         JPanel content = new JPanel(new BorderLayout());
@@ -121,17 +159,42 @@ final class SqlConfirmDialog extends JDialog {
         }
         setContentPane(content);
         getRootPane().setDefaultButton(cancelButton);
-        getRootPane().registerKeyboardAction(e -> close(false),
+        getRootPane().registerKeyboardAction(e -> cancel(),
             KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         // Room for the rows under the SQL
-        setSize(760, rowsPanel == null ? 480 : 600);
+        setSize(760, rowsPanel == null ? 480 : 640);
         setLocationRelativeTo(owner);
         SwingUtilities.invokeLater(cancelButton::requestFocusInWindow);
     }
 
-    private void close(boolean confirmed) {
-        this.confirmed = confirmed;
+    private void execute(@NotNull Choice choice) {
+        if (rowsPanel != null && rowsPanel.isUndoSelected()) {
+            setExecuteEnabled(false);
+            rowsPanel.showSaving();
+            cancelButton.requestFocusInWindow();
+            listener.accept(choice);
+        } else {
+            listener.accept(choice);
+            dispose();
+        }
+    }
+
+    private void cancel() {
+        listener.accept(Choice.CANCEL);
         dispose();
+    }
+
+    private void setExecuteEnabled(boolean enabled) {
+        executeButton.setEnabled(enabled);
+        executeAllButton.setEnabled(enabled);
+    }
+
+    // The statement was not sent: the user decides again
+    private void showNotSaved(@NotNull String reason) {
+        if (rowsPanel != null) {
+            rowsPanel.showNotSaved(reason);
+        }
+        setExecuteEnabled(true);
     }
 
     /**
@@ -148,12 +211,24 @@ final class SqlConfirmDialog extends JDialog {
         @NotNull String sql,
         boolean warning
     ) {
-        AtomicBoolean result = new AtomicBoolean();
-        Runnable show = () -> {
-            SqlConfirmDialog dialog = new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, warning, null);
-            dialog.setVisible(true);
-            result.set(dialog.confirmed);
-        };
+        return confirm(parent, title, message, sql, warning, false) == Choice.EXECUTE;
+    }
+
+    /**
+     * @param executeAll offer to execute the rest of the run without asking
+     */
+    @NotNull
+    static Choice confirm(
+        @Nullable Component parent,
+        @NotNull String title,
+        @NotNull String message,
+        @NotNull String sql,
+        boolean warning,
+        boolean executeAll
+    ) {
+        AtomicReference<Choice> result = new AtomicReference<>(Choice.CANCEL);
+        Runnable show = () -> new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, warning, null, executeAll,
+            result::set).setVisible(true);
         if (SwingUtilities.isEventDispatchThread()) {
             show.run();
             return result.get();
@@ -163,10 +238,10 @@ final class SqlConfirmDialog extends JDialog {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.debug("Interrupted while waiting for the execution confirmation");
-            return false;
+            return Choice.CANCEL;
         } catch (InvocationTargetException e) {
             log.error("Execution confirmation failed", e.getTargetException());
-            return false;
+            return Choice.CANCEL;
         }
         return result.get();
     }
@@ -178,35 +253,42 @@ final class SqlConfirmDialog extends JDialog {
      *
      * @param context the session that will run the query
      * @param monitor the calling job's monitor: canceling it closes the dialog
-     * @param query   the statement as it will be sent
-     * @return {@code true} only if the user chose Execute and no cancel of the count can still reach the session
+     * @param query      the statement as it will be sent
+     * @param executeAll offer to execute the rest of the run without asking
+     * @param offerUndo  offer to save an undo script ({@link SQLUndoScript}). The user's choice to execute is then returned
+     *                   only when the script is written
+     * @return {@link Choice#CANCEL} also when a cancel of the reading can still reach the session
      */
-    static boolean confirmWithRows(
+    @NotNull
+    static Answer confirmWithRows(
         @Nullable Component parent,
         @NotNull String title,
         @NotNull String message,
         @NotNull String sql,
         @NotNull DBCExecutionContext context,
         @NotNull DBRProgressMonitor monitor,
-        @NotNull SQLQuery query
+        @NotNull SQLQuery query,
+        boolean executeAll,
+        boolean offerUndo
     ) {
+        boolean checkUndo = offerUndo && UndoScripts.isSaving();
+        Question question = new Question();
         SQLAffectedRowsPreview preview = new SQLAffectedRowsPreview(context, query);
-        CompletableFuture<Boolean> answer = new CompletableFuture<>();
+        question.setReading(preview);
         // Set and read in the EDT
         AffectedRowsPanel[] panel = new AffectedRowsPanel[1];
         SqlConfirmDialog[] shown = new SqlConfirmDialog[1];
         SwingUtilities.invokeLater(() -> {
-            boolean execute = false;
             try {
-                panel[0] = new AffectedRowsPanel(query.getType() == SQLQueryType.DELETE, ResultSetDisplayOptions.read(context));
-                shown[0] = new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, true, panel[0]);
+                panel[0] = new AffectedRowsPanel(query.getType() == SQLQueryType.DELETE, ResultSetDisplayOptions.read(context), offerUndo);
+                shown[0] = new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, true, panel[0], executeAll,
+                    choice -> question.choose(choice, panel[0].isSaving()));
                 shown[0].setVisible(true);
-                execute = shown[0].confirmed;
             } catch (Throwable e) {
                 log.error("Execution confirmation failed", e);
             } finally {
-                preview.cancel();
-                answer.complete(execute);
+                // Closed by its title bar or by a failure; a choice made before stays the first one
+                question.choose(Choice.CANCEL, false);
             }
         });
         SQLAffectedRowsPreview.Result result = preview.run(monitor, new SQLAffectedRowsPreview.Receiver() {
@@ -220,31 +302,159 @@ final class SqlConfirmDialog extends JDialog {
                 ResultSetCursorView.Snapshot rows = ResultSetCursorView.readRows(session, resultSet, "", SQLAffectedRowsPreview.MAX_ROWS); //$NON-NLS-1$
                 update(panel, rowsPanel -> rowsPanel.showRows(rows));
             }
-        });
+
+            @Override
+            public void undoChecked(@Nullable String refusal) {
+                update(panel, rowsPanel -> rowsPanel.showUndoRefusal(refusal));
+            }
+        }, checkUndo);
         if (result.status() == SQLAffectedRowsPreview.Status.SESSION_NOT_FREE) {
             // Only after an answer or a canceled monitor. A late cancel could stop the statement halfway
-            if (answer.getNow(false)) {
-                DBWorkbench.getPlatformUI().showError(title, EditorMessages.editor_sql_affected_not_sent);
-            }
-            return false;
+            reportNotSent(title, question, shown);
+            return Answer.CANCEL;
         }
         update(panel, rowsPanel -> rowsPanel.showResult(result));
-        while (true) {
-            try {
-                return answer.get(ANSWER_POLL_MS, TimeUnit.MILLISECONDS) && !monitor.isCanceled();
-            } catch (TimeoutException e) {
+        try {
+            while (true) {
+                Question.Reply reply = question.poll();
                 if (monitor.isCanceled()) {
-                    closeUnanswered(shown);
-                    return false;
+                    close(shown);
+                    return Answer.CANCEL;
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                closeUnanswered(shown);
-                return false;
-            } catch (ExecutionException e) {
-                log.error("Execution confirmation failed", e.getCause());
-                return false;
+                if (reply == null) {
+                    continue;
+                }
+                if (reply.choice() == Choice.CANCEL || !reply.save()) {
+                    return new Answer(reply.choice(), null);
+                }
+                UndoScripts.File undoScript = new UndoScripts.File();
+                SQLAffectedRowsPreview saving = new SQLAffectedRowsPreview(context, query);
+                question.setReading(saving);
+                SQLAffectedRowsPreview.SaveResult saved = saving.save(monitor, undoScript);
+                Throwable error = saved.error();
+                if (saved.status() == SQLAffectedRowsPreview.Status.DONE) {
+                    try {
+                        undoScript.keep(saved.rows(), saved.failureMayChange());
+                        if (question.finish() && !monitor.isCanceled()) {
+                            close(shown);
+                            return new Answer(reply.choice(), undoScript);
+                        }
+                    } catch (IOException e) {
+                        error = e;
+                    }
+                }
+                undoScript.delete();
+                if (saved.status() == SQLAffectedRowsPreview.Status.SESSION_NOT_FREE) {
+                    reportNotSent(title, question, shown);
+                    return Answer.CANCEL;
+                }
+                if (question.isCanceled() || monitor.isCanceled()) {
+                    close(shown);
+                    return Answer.CANCEL;
+                }
+                String reason = describeNotSaved(saved.status(), error);
+                SwingUtilities.invokeLater(() -> {
+                    if (shown[0] != null) {
+                        shown[0].showNotSaved(reason);
+                    }
+                });
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            close(shown);
+            return Answer.CANCEL;
+        }
+    }
+
+    // The message only for a user who chose to execute
+    private static void reportNotSent(@NotNull String title, @NotNull Question question, @NotNull SqlConfirmDialog[] shown) {
+        boolean execute = question.isExecuteChosen();
+        close(shown);
+        if (execute) {
+            DBWorkbench.getPlatformUI().showError(title, EditorMessages.editor_sql_affected_not_sent);
+        }
+    }
+
+    @NotNull
+    private static String describeNotSaved(@NotNull SQLAffectedRowsPreview.Status status, @Nullable Throwable error) {
+        if (error instanceof SQLUndoRefusedException) {
+            return error.getMessage();
+        }
+        return error == null ? describeNotCounted(status, null)
+            : NLS.bind(EditorMessages.editor_sql_undo_not_saved, ErrorText.describeLine(error));
+    }
+
+    @NotNull
+    private static String describeNotCounted(@NotNull SQLAffectedRowsPreview.Status status, @Nullable Throwable error) {
+        return switch (status) {
+            case OPEN_TRANSACTION -> EditorMessages.editor_sql_affected_open_transaction;
+            case NEXT_TRANSACTION -> EditorMessages.editor_sql_affected_next_transaction;
+            case FAILED -> error == null ? EditorMessages.editor_sql_affected_not_countable
+                : NLS.bind(EditorMessages.editor_sql_affected_failed, ErrorText.describeLine(error));
+            default -> EditorMessages.editor_sql_affected_not_countable;
+        };
+    }
+
+    /**
+     * What the user chose, between the dialog and the thread that reads the rows.
+     */
+    private static final class Question {
+        record Reply(@NotNull Choice choice, boolean save) {
+        }
+
+        private final BlockingQueue<Reply> replies = new LinkedBlockingQueue<>();
+        // Guarded by this
+        @Nullable
+        private SQLAffectedRowsPreview reading;
+        private boolean executeChosen;
+        private boolean canceled;
+        private boolean finished;
+
+        synchronized void setReading(@NotNull SQLAffectedRowsPreview preview) {
+            reading = preview;
+            if (canceled) {
+                preview.cancel();
+            }
+        }
+
+        // Any choice stops what is being read
+        synchronized void choose(@NotNull Choice choice, boolean save) {
+            if (finished || canceled) {
+                return;
+            }
+            if (choice == Choice.CANCEL) {
+                canceled = true;
+            } else {
+                executeChosen = true;
+                finished = !save;
+            }
+            if (reading != null) {
+                reading.cancel();
+            }
+            replies.add(new Reply(choice, save));
+        }
+
+        /**
+         * The script is saved: a cancel comes too late now.
+         *
+         * @return false when the user canceled before
+         */
+        synchronized boolean finish() {
+            finished = !canceled;
+            return finished;
+        }
+
+        synchronized boolean isCanceled() {
+            return canceled;
+        }
+
+        synchronized boolean isExecuteChosen() {
+            return executeChosen && !canceled;
+        }
+
+        @Nullable
+        Reply poll() throws InterruptedException {
+            return replies.poll(ANSWER_POLL_MS, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -256,25 +466,31 @@ final class SqlConfirmDialog extends JDialog {
         });
     }
 
-    private static void closeUnanswered(@NotNull SqlConfirmDialog[] shown) {
+    private static void close(@NotNull SqlConfirmDialog[] shown) {
         SwingUtilities.invokeLater(() -> {
             if (shown[0] != null) {
-                shown[0].close(false);
+                shown[0].dispose();
             }
         });
     }
 
     /**
-     * The number of the rows and the first of them, under the SQL.
+     * The number of the rows and the first of them, under the SQL, and the choice of the undo script.
      */
     private static final class AffectedRowsPanel extends JPanel {
         private final boolean delete;
         private final ResultSetDisplayOptions displayOptions;
         private final JLabel spinner = SpinnerIcon.createLabel();
         private final JLabel line = new JLabel(EditorMessages.editor_sql_affected_counting);
+        private final JCheckBox undoBox = new JCheckBox(EditorMessages.editor_sql_undo_save);
+        // Why there is no script; hidden while there is nothing to say
+        private final JLabel undoLine = new JLabel(" "); //$NON-NLS-1$
         private boolean counted;
+        private boolean saving;
+        // What the line said before the script was being saved
+        private String countLine = EditorMessages.editor_sql_affected_not_countable;
 
-        AffectedRowsPanel(boolean delete, @NotNull ResultSetDisplayOptions displayOptions) {
+        AffectedRowsPanel(boolean delete, @NotNull ResultSetDisplayOptions displayOptions, boolean offerUndo) {
             super(new BorderLayout(0, 6));
             this.delete = delete;
             this.displayOptions = displayOptions;
@@ -284,9 +500,79 @@ final class SqlConfirmDialog extends JDialog {
             status.add(spinner, BorderLayout.WEST);
             status.add(line, BorderLayout.CENTER);
             add(status, BorderLayout.NORTH);
+            if (offerUndo) {
+                undoBox.setSelected(UndoScripts.isSaving());
+                // Only the user's own choice is remembered, not a box cleared because no script can be made
+                undoBox.addActionListener(e -> {
+                    UndoScripts.setSaving(undoBox.isSelected());
+                    showUndoLine(null, false);
+                });
+                undoLine.setVisible(false);
+                JPanel undo = new JPanel(new BorderLayout(0, 2));
+                undo.add(undoBox, BorderLayout.NORTH);
+                undo.add(undoLine, BorderLayout.CENTER);
+                add(undo, BorderLayout.SOUTH);
+            }
+        }
+
+        boolean isUndoSelected() {
+            return undoBox.isEnabled() && undoBox.isSelected();
+        }
+
+        boolean isSaving() {
+            return saving;
+        }
+
+        void showSaving() {
+            saving = true;
+            undoBox.setEnabled(false);
+            showUndoLine(null, false);
+            if (counted) {
+                countLine = line.getText();
+            }
+            line.setText(EditorMessages.editor_sql_undo_saving);
+            line.setToolTipText(null);
+            spinner.setVisible(true);
+        }
+
+        void showNotSaved(@NotNull String reason) {
+            saving = false;
+            spinner.setVisible(false);
+            line.setText(counted ? countLine : " "); //$NON-NLS-1$
+            undoBox.setEnabled(true);
+            undoBox.setSelected(false);
+            showUndoLine(NLS.bind(EditorMessages.editor_sql_undo_not_sent, reason), true);
+        }
+
+        void showUndoRefusal(@Nullable String refusal) {
+            if (refusal != null && !saving) {
+                undoBox.setSelected(false);
+                undoBox.setEnabled(false);
+                showUndoLine(refusal, false);
+            }
+        }
+
+        private void showUndoLine(@Nullable String text, boolean warning) {
+            String shown = text == null ? null : text.strip().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+            undoLine.setForeground(UIManager.getColor(
+                warning ? "Chromite.status.warningForeground" : "Label.disabledForeground")); //$NON-NLS-1$ //$NON-NLS-2$
+            undoLine.setText(shown);
+            undoLine.setToolTipText(shown);
+            undoLine.setVisible(shown != null);
+            validateWindow();
+        }
+
+        private void validateWindow() {
+            Window window = SwingUtilities.getWindowAncestor(this);
+            if (window != null) {
+                window.validate();
+            }
         }
 
         void showCount(long count) {
+            if (saving) {
+                return;
+            }
             counted = true;
             line.setText(NLS.bind(delete ? EditorMessages.editor_sql_affected_delete : EditorMessages.editor_sql_affected_update,
                 String.format("%,d", count))); //$NON-NLS-1$
@@ -302,25 +588,24 @@ final class SqlConfirmDialog extends JDialog {
                 + scrollPane.getHorizontalScrollBar().getPreferredSize().height + scrollPane.getInsets().top + scrollPane.getInsets().bottom;
             scrollPane.setPreferredSize(new Dimension(0, height));
             add(scrollPane, BorderLayout.CENTER);
-            Window window = SwingUtilities.getWindowAncestor(this);
-            if (window != null) {
-                window.validate();
-            }
+            validateWindow();
         }
 
         void showResult(@NotNull SQLAffectedRowsPreview.Result result) {
+            if (saving) {
+                // Execute stopped the count; the line tells about the script now
+                return;
+            }
             spinner.setVisible(false);
             if (counted) {
                 return;
             }
-            String text = switch (result.status()) {
-                case OPEN_TRANSACTION -> EditorMessages.editor_sql_affected_open_transaction;
-                case NEXT_TRANSACTION -> EditorMessages.editor_sql_affected_next_transaction;
-                case FAILED -> NLS.bind(EditorMessages.editor_sql_affected_failed, ErrorText.describeLine(result.error()));
-                default -> EditorMessages.editor_sql_affected_not_countable;
-            };
+            String text = describeNotCounted(result.status(), result.error());
             line.setText(text);
             line.setToolTipText(result.error() == null ? null : text);
+            // The line above is the reason
+            undoBox.setSelected(false);
+            undoBox.setEnabled(false);
         }
     }
 

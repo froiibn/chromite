@@ -90,6 +90,8 @@ import java.util.List;
  * - 2026-12-15 설정 값 읽기·쓰기를 {@link ConfirmationAnswers}로 옮김(끝내기·드라이버 다운로드 질문과 같은 규칙, 동작은 같음, 앱 변경 384)
  * - 2026-12-25 UPDATE·DELETE 질문이 바뀔 행의 수와 처음 몇 행을 보임: 문장마다 묻는 연결 종류의 질문({@link #confirmUpdateOrDelete})과 실행이 WHERE
  *   없는 UPDATE·DELETE 하나일 때의 질문 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 두 질문이 되돌리기 스크립트의 확인란을 보이고 저장한 스크립트를 돌려줌. 문장마다 묻는 연결 종류의 질문에는 여러 문장의 실행일 때
+ *   모두 실행 단추를 더함({@link #confirmStatement}은 UPDATE·DELETE가 아닌 문장의 질문) (docs/chromite/undo-script.md)
  */
 final class SqlExecutionSafety {
 
@@ -150,9 +152,10 @@ final class SqlExecutionSafety {
      * @param context  the session that will run the statements, to show the rows of a run of one UPDATE or DELETE; null
      *                 when statements before these may change them
      * @param monitor  the calling job's monitor, given with {@code context}
-     * @return {@code true} to execute, {@code false} if the user canceled
+     * @return what the user chose; an undo script only for a run of one UPDATE or DELETE
      */
-    static boolean confirmDangerousStatements(
+    @NotNull
+    static SqlConfirmDialog.Answer confirmDangerousStatements(
         @NotNull Component parent,
         @NotNull DBPDataSource dataSource,
         @NotNull String text,
@@ -164,7 +167,7 @@ final class SqlExecutionSafety {
         boolean deleteUpdate = isConfirmDangerousSql();
         boolean drop = isConfirmDropSql();
         if (!deleteUpdate && !drop) {
-            return true;
+            return SqlConfirmDialog.Answer.EXECUTE;
         }
         List<String> findings = new ArrayList<>();
         StringBuilder sql = new StringBuilder();
@@ -194,16 +197,19 @@ final class SqlExecutionSafety {
             sql.append("-- ").append(kind).append('\n').append(query.getText().strip()); //$NON-NLS-1$
         }
         if (findings.isEmpty()) {
-            return true;
+            return SqlConfirmDialog.Answer.EXECUTE;
         }
         String message = findings.size() == 1 ? EditorMessages.editor_sql_danger_message_one
             : NLS.bind(EditorMessages.editor_sql_danger_message_many, findings.size());
         // Other elements of the run (GO 5 repeats the batch) would run before it or run it again
         if (updateOrDelete != null && statements.size() == 1 && elements.size() == 1 && context != null && monitor != null) {
+            // On a connection type that confirms every statement the engine asks again right before the statement, and saves then
+            boolean confirmedAgain = context.getDataSource().getContainer().getConnectionConfiguration().getConnectionType().isConfirmExecute();
             return SqlConfirmDialog.confirmWithRows(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(),
-                context, monitor, updateOrDelete);
+                context, monitor, updateOrDelete, false, !confirmedAgain);
         }
-        return SqlConfirmDialog.confirm(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(), true);
+        return SqlConfirmDialog.confirm(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(), true)
+            ? SqlConfirmDialog.Answer.EXECUTE : SqlConfirmDialog.Answer.CANCEL;
     }
 
     /**
@@ -213,18 +219,42 @@ final class SqlExecutionSafety {
      *
      * @param session the session that will run the query
      * @param query   the query as it will be sent
-     * @return {@code true} to execute, {@code false} if the user canceled
+     * @param script  the run has more statements: offers to execute them all
      */
-    static boolean confirmUpdateOrDelete(@NotNull Component parent, @NotNull DBCSession session, @NotNull SQLQuery query) {
+    @NotNull
+    static SqlConfirmDialog.Answer confirmUpdateOrDelete(
+        @NotNull Component parent,
+        @NotNull DBCSession session,
+        @NotNull SQLQuery query,
+        boolean script
+    ) {
         String title = EditorMessages.editor_sql_confirm_title;
         String message = EditorMessages.editor_sql_confirm_message;
         String text = query.getText();
         UnattendedRuns.refuseQuestion(title, message + '\n' + text);
         if (SwingPlatformUI.skipWhileExiting(title, message + '\n' + text, null)) {
-            return false;
+            return SqlConfirmDialog.Answer.CANCEL;
         }
         return SqlConfirmDialog.confirmWithRows(parent, title, message, text, session.getExecutionContext(),
-            session.getProgressMonitor(), query);
+            session.getProgressMonitor(), query, script, true);
+    }
+
+    /**
+     * Engine job thread. The question of a connection type that confirms every statement, for another statement than an UPDATE
+     * or DELETE.
+     *
+     * @param script the run has more statements: offers to execute them all
+     */
+    @NotNull
+    static SqlConfirmDialog.Choice confirmStatement(@NotNull Component parent, @NotNull SQLQuery query, boolean script) {
+        String title = EditorMessages.editor_sql_confirm_title;
+        String message = EditorMessages.editor_sql_confirm_message;
+        String text = query.getText();
+        UnattendedRuns.refuseQuestion(title, message + '\n' + text);
+        if (SwingPlatformUI.skipWhileExiting(title, message + '\n' + text, null)) {
+            return SqlConfirmDialog.Choice.CANCEL;
+        }
+        return SqlConfirmDialog.confirm(parent, title, message, text, true, script);
     }
 
     private static int lineOf(@NotNull String text, int offset) {

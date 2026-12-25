@@ -451,6 +451,8 @@ import java.util.stream.Collectors;
  *   결함 581, docs/chromite/swing-explorer-productivity.md "Object Details")
  * - 2026-12-20 테이블 디자이너 탭의 아이콘도 {@link #designerChanged}에서 다시 읽음(테이블 노드의 아이콘, 고정한 탭은 핀을 그대로): 디자이너가
  *   노드의 갱신 사건마다 알림 (결함 584, docs/chromite/swing-table-designer.md "다른 곳에서 바꾼 이름")
+ * - 2026-12-26 되돌리기 스크립트 열기({@link #openUndoScript}, 쿼리 메뉴의 {@code main_undo_script})와 시작할 때 오래된 스크립트 정리
+ *   (docs/chromite/undo-script.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1191,6 +1193,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                     explorerPanel.focusTree();
                     // The query windows of the last session, once the window is there to show them
                     recovery.start();
+                    UndoScripts.scheduleCleanup();
                 });
             }
         });
@@ -2553,37 +2556,101 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     private void openFile(@NotNull Path path) {
         Path file = path.toAbsolutePath().normalize();
         lastDirectory = file.getParent();
-        for (SqlEditorPanel editor : getEditors()) {
-            if (file.equals(editor.getFile())) {
-                showQueryWindow(editor);
-                RecentFiles.add(file);
-                return;
-            }
+        if (showOpenFile(file)) {
+            RecentFiles.add(file);
+            return;
         }
         if (!Files.isRegularFile(file)) {
             RecentFiles.remove(file);
-            JOptionPane.showMessageDialog(this, NLS.bind(CoreMessages.main_file_not_found, file), CoreMessages.main_open_file_title, JOptionPane.WARNING_MESSAGE);
-            return;
         }
-        SqlFileContent content;
-        try {
-            content = SqlFileContent.read(file);
-        } catch (IOException e) {
-            DBWorkbench.getPlatformUI().showError(CoreMessages.main_open_file_title, NLS.bind(CoreMessages.main_cant_open, file), e);
+        SqlFileContent content = readFile(file);
+        if (content == null) {
             return;
         }
         // A script linked to a connection (Scripts tool window) opens with it, wherever it is opened from
         DBPDataSourceContainer dataSource = ScriptFiles.getLink(file).connection();
         if (dataSource == null) {
-            dataSource = explorerPanel.getSelectedDataSource();
-        }
-        if (dataSource == null) {
-            SqlEditorPanel activeEditor = getActiveEditor();
-            dataSource = activeEditor != null ? activeEditor.getDataSourceContainer() : null;
+            dataSource = getSelectedConnection();
         }
         SqlEditorPanel editor = openQueryEditor(dataSource, file.getFileName().toString());
         editor.setContent(content, file);
         RecentFiles.add(file);
+    }
+
+    /**
+     * The connection of Object Explorer's selection, else of the active query window.
+     */
+    @Nullable
+    private DBPDataSourceContainer getSelectedConnection() {
+        DBPDataSourceContainer dataSource = explorerPanel.getSelectedDataSource();
+        SqlEditorPanel activeEditor = getActiveEditor();
+        return dataSource != null || activeEditor == null ? dataSource : activeEditor.getDataSourceContainer();
+    }
+
+    private boolean showOpenFile(@NotNull Path file) {
+        for (SqlEditorPanel editor : getEditors()) {
+            if (file.equals(editor.getFile())) {
+                showQueryWindow(editor);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Null when the file is missing or can't be read, which the user was told.
+     */
+    @Nullable
+    private SqlFileContent readFile(@NotNull Path file) {
+        if (!Files.isRegularFile(file)) {
+            JOptionPane.showMessageDialog(this, NLS.bind(CoreMessages.main_file_not_found, file), CoreMessages.main_open_file_title, JOptionPane.WARNING_MESSAGE);
+            return null;
+        }
+        try {
+            return SqlFileContent.read(file);
+        } catch (IOException e) {
+            DBWorkbench.getPlatformUI().showError(CoreMessages.main_open_file_title, NLS.bind(CoreMessages.main_cant_open, file), e);
+            return null;
+        }
+    }
+
+    /**
+     * Not among the recent files, and File &gt; Open stays in its folder: the app deletes these files again.
+     */
+    @Override
+    public void openUndoScript(
+        @NotNull Path path,
+        @Nullable DBPDataSourceContainer dataSource,
+        @Nullable SqlEditorPanel.DefaultObjectNames names
+    ) {
+        Path file = path.toAbsolutePath().normalize();
+        if (showOpenFile(file)) {
+            return;
+        }
+        SqlFileContent content = readFile(file);
+        if (content == null) {
+            return;
+        }
+        SqlEditorPanel editor = openQueryEditor(dataSource, file.getFileName().toString());
+        if (names != null) {
+            editor.setRestoredDefaults(names);
+            editor.setScriptPlace(names);
+        }
+        editor.setContent(content, file);
+    }
+
+    /**
+     * Query &gt; Open Undo Script: a script of an earlier run, in the connection that is selected, as File &gt; Open.
+     */
+    private void openUndoScript() {
+        JFileChooser chooser = createSqlFileChooser(CoreMessages.main_undo_script);
+        Path folder = UndoScripts.getFolder();
+        if (Files.isDirectory(folder)) {
+            chooser.setCurrentDirectory(folder.toFile());
+        }
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            openUndoScript(chooser.getSelectedFile().toPath(), getSelectedConnection(), null);
+        }
     }
 
     /**
@@ -3496,6 +3563,10 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         historyItem.setToolTipText(CoreMessages.main_query_history_tip);
         historyItem.addActionListener(e -> openQueryHistory());
         queryMenu.add(historyItem);
+        JMenuItem undoScriptItem = new JMenuItem(CoreMessages.main_undo_script);
+        undoScriptItem.setToolTipText(CoreMessages.main_undo_script_tip);
+        undoScriptItem.addActionListener(e -> openUndoScript());
+        queryMenu.add(undoScriptItem);
         queryMenu.add(new JMenuItem(textCompareCommand.getAction()));
         queryMenu.add(new JMenuItem(queryLibraryPanel.getSaveToLibraryAction()));
         queryMenu.add(new JMenuItem(variablesAction));

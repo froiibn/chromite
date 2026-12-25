@@ -28,6 +28,7 @@ import org.eclipse.osgi.util.NLS;
  *   쿼리 창과 SQL 스크립트 작업이 같은 글을 쓴다 (앱 변경 234, docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결")
  * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 시작 쿼리의 거절 글(model_sql_exec_read_only_switch_refused) 추가. 바꾸는 문장의 거절 글은 그런
  *   문장에 맞지 않는다 (앱 변경 317, docs/chromite/swing-sql-exec-safety.md "읽기·쓰기로 바꾸는 시작 쿼리")
+ * - 2026-12-26 되돌리기 스크립트의 거절 이유와 머리글(model_sql_undo_*) 추가 (docs/chromite/undo-script.md)
  */
 public class ModelSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.sql.messages.ModelSQLResources"; //$NON-NLS-1$
@@ -69,6 +70,31 @@ public class ModelSQLMessages extends NLS {
     // A statement refused on a read-only connection (com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck)
     public static String model_sql_exec_read_only_refused;
     public static String model_sql_exec_read_only_switch_refused;
+
+    // An undo script for an UPDATE or DELETE (com.seizia.chromite.model.sql.exec.SQLUndoScript)
+    public static String model_sql_undo_refused_database;
+    public static String model_sql_undo_refused_table;
+    public static String model_sql_undo_refused_session;
+    public static String model_sql_undo_refused_set;
+    public static String model_sql_undo_refused_no_key;
+    public static String model_sql_undo_refused_key_changed;
+    public static String model_sql_undo_refused_columns;
+    public static String model_sql_undo_refused_rows;
+    public static String model_sql_undo_refused_size;
+    public static String model_sql_undo_refused_identity;
+    public static String model_sql_undo_refused_trigger;
+    public static String model_sql_undo_refused_row_security;
+    public static String model_sql_undo_refused_cascade;
+    public static String model_sql_undo_refused_changed;
+    public static String model_sql_undo_refused_unreadable;
+    public static String model_sql_undo_header_title;
+    public static String model_sql_undo_header_connection;
+    public static String model_sql_undo_header_rows;
+    public static String model_sql_undo_header_statement;
+    public static String model_sql_undo_header_limits;
+    public static String model_sql_undo_header_triggers;
+    public static String model_sql_undo_header_order;
+    public static String model_sql_undo_header_unique;
 
     static {
         // initialize resource bundle

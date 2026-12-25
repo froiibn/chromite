@@ -26,6 +26,7 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 388, docs/chromite/support-tools.md)
+ * - 2026-12-26 기록 지우기의 되돌리기 스크립트 (docs/chromite/undo-script.md)
  */
 public class SupportMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SupportMessages"; //$NON-NLS-1$
@@ -57,6 +58,7 @@ public class SupportMessages extends NLS {
     public static String support_clear_queries;
     public static String support_clear_files;
     public static String support_clear_connections;
+    public static String support_clear_undo_scripts;
     public static String support_clear_button;
     public static String support_clear_done;
 
