@@ -49,10 +49,12 @@ import java.util.Collections;
  *
  * 변경 이력:
  * - 2026-11-06 오프라인 모드({@link DriverUtils#isOfflineMode()})에서는 {@link #downloadLibraryFile}이 원격(file: 이외) 다운로드 대신
- *   안내 메시지와 함께 실패한다. Maven, URL, repo: 파일 모두 이 메서드로 내려받으므로 여기 한곳에서 막는다.
+ *   안내 메시지와 함께 실패한다. Maven, URL 파일 모두 이 메서드로 내려받으므로 여기 한곳에서 막는다.
  * - 2026-11-17 {@link #getProductBundle()}: 이 파일을 제품에 넣는 묶음({@code bundle="drivers.X"})을 기억한다. 새 연결의 기본
  *   데이터베이스 목록이 "드라이버 파일이 제품에 들어 있는 데이터베이스"를 손으로 적은 목록 없이 찾는 근거다
  *   ({@link DriverUtils#getBundledDrivers}, docs/chromite/drivers.md "새 연결의 기본 목록").
+ * - 2026-12-25 파일 원본에서 받던 {@code repo:/} 라이브러리({@code DriverLibraryRepository})를 지움: 저장된 항목은 읽을 때 로컬 경로가 된다
+ *   ({@link DriverDescriptorSerializerLegacy}, 작업 716, docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일").
  */
 public abstract class DriverLibraryAbstract implements DBPDriverLibrary {
     private static final Log log = Log.getLog(DriverLibraryAbstract.class);
@@ -77,9 +79,7 @@ public abstract class DriverLibraryAbstract implements DBPDriverLibrary {
         @NotNull String path,
         @Nullable String preferredVersion
     ) {
-        if (path.startsWith(DriverLibraryRepository.PATH_PREFIX)) {
-            return new DriverLibraryRepository(driver, type, path);
-        } else if (path.startsWith(DriverLibraryMavenArtifact.PATH_PREFIX)) {
+        if (path.startsWith(DriverLibraryMavenArtifact.PATH_PREFIX)) {
             return new DriverLibraryMavenArtifact(driver, type, path, preferredVersion);
         } else if (path.startsWith(DriverLibraryBundle.PATH_PREFIX)) {
             return new DriverLibraryBundle(driver, path);
@@ -107,9 +107,7 @@ public abstract class DriverLibraryAbstract implements DBPDriverLibrary {
         }
 
 
-        if (path.startsWith(DriverLibraryRepository.PATH_PREFIX)) {
-            return new DriverLibraryRepository(driver, config);
-        } else if (path.startsWith(DriverLibraryMavenArtifact.PATH_PREFIX)) {
+        if (path.startsWith(DriverLibraryMavenArtifact.PATH_PREFIX)) {
             return new DriverLibraryMavenArtifact(driver, config);
         } else if (path.startsWith(DriverLibraryBundle.PATH_PREFIX)) {
             return new DriverLibraryBundle(driver, config);
@@ -285,7 +283,7 @@ public abstract class DriverLibraryAbstract implements DBPDriverLibrary {
             throw new IOException("Unresolved file reference: " + getPath());
         }
         if (DriverUtils.isOfflineMode() && !externalURL.startsWith("file:")) {
-            // Every remote driver file (Maven artifact, URL, repo:) is fetched here, so this is the download gate.
+            // Every remote driver file (Maven artifact, URL) is fetched here, so this is the download gate.
             // file: sources (e.g. a Maven repository on a network share) are local copies, not downloads.
             throw new IOException(NLS.bind(RegistryMessages.driver_offline_download_blocked, getDisplayName()));
         }

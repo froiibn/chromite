@@ -37,7 +37,6 @@ import java.awt.*;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -48,10 +47,8 @@ import java.util.Objects;
  * 설계:
  * <ul>
  *     <li>드라이버 폴더({@code ui.drivers.home}): {@code DriverDescriptor.getCustomDriversHome}이 드라이버 파일을 찾고 내려받을 때마다 읽는다.
- *     파일 원본({@code ui.drivers.sources}, {@code |}로 나눔): {@code repo:/} 파일을 받을 주소. 전에 복사한 드라이버의 저장된 설정에만 그런 파일이 있다
- *     ({@code DriverLibraryRepository}, 첫 줄이 주 원본). 업데이트 뒤 라이브러리 버전({@code ui.drivers.version.update}): 드라이버 설정을 읽을 때
- *     ({@code DriverDescriptorSerializerLegacy}) 저장된 버전이 제품의 버전보다 낮으면 지운다. 이 페이지는 기본값을 바꾸지 않는다(파일 원본의 기본값은
- *     모델에 있다).</li>
+ *     업데이트 뒤 라이브러리 버전({@code ui.drivers.version.update}): 드라이버 설정을 읽을 때
+ *     ({@code DriverDescriptorSerializerLegacy}) 저장된 버전이 제품의 버전보다 낮으면 지운다. 이 페이지는 기본값을 바꾸지 않는다.</li>
  *     <li>프록시({@code ui.proxy.host}, {@code ui.proxy.port}): {@code WebUtils.openConnection}(드라이버 내려받기)과 {@code GlobalProxyAuthenticator}가
  *     읽는다. 사용자 이름과 비밀번호는 설정 파일에 두지 않고 모델의 저장 경로({@link GlobalProxyAuthenticator#saveCredentials}, 보안 저장소)로 쓴다.
  *     예전 설정 파일의 값은 그 경로가 지운다.</li>
@@ -66,17 +63,14 @@ import java.util.Objects;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
  * - 2026-11-12 Options 저장 표준: 프록시 인증 정보·저장소 목록의 바뀐 수와 되돌리기, 저장 실패는 대화상자 대신 페이지 아래 줄에,
  *   저장소의 스냅숏 체크 상자는 값(앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
- * - 2026-12-25 파일 원본이 받는 것을 주석에 바로 적음: 제품의 드라이버와 네이티브 클라이언트는 여기서 받지 않는다(작업 714,
+ * - 2026-12-25 파일 원본({@code ui.drivers.sources}) 칸을 지움(사용자 결정, 작업 716,
  *   docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일")
  */
 final class DriversOptionsPage extends SettingsPage {
 
     private static final Log log = Log.getLog(DriversOptionsPage.class);
-    // ui.drivers.sources separates the addresses with '|'
-    private static final char SOURCES_SEPARATOR = '|';
 
     private final JTextField driversHomeField = new JTextField(30);
-    private final JTextArea sourcesArea = new JTextArea(3, 30);
     private final JCheckBox versionUpdateBox = new JCheckBox(SettingsMessages.drivers_version_update);
     private final JTextField proxyHostField = new JTextField(20);
     private final JSpinner proxyPortSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 65535, 1));
@@ -92,7 +86,6 @@ final class DriversOptionsPage extends SettingsPage {
     private boolean repositoriesChanged;
 
     DriversOptionsPage() {
-        sourcesArea.setToolTipText(SettingsMessages.drivers_sources_tip);
         versionUpdateBox.setToolTipText(SettingsMessages.drivers_version_update_tip);
         // Port without digit grouping
         proxyPortSpinner.setEditor(new JSpinner.NumberEditor(proxyPortSpinner, "#")); //$NON-NLS-1$
@@ -105,7 +98,6 @@ final class DriversOptionsPage extends SettingsPage {
         JPanel form = new JPanel(new GridBagLayout());
         int row = OptionsDialog.addSection(form, 0, SettingsMessages.drivers_section_files);
         row = OptionsDialog.addRow(form, row, SettingsMessages.drivers_home, homeRow, SettingsMessages.drivers_home_hint);
-        row = OptionsDialog.addRow(form, row, SettingsMessages.drivers_sources, new JScrollPane(sourcesArea), null);
         row = OptionsDialog.addRow(form, row, null, versionUpdateBox, null);
         row = OptionsDialog.addSection(form, row, SettingsMessages.drivers_section_proxy);
         row = OptionsDialog.addRow(form, row, SettingsMessages.drivers_proxy_host, proxyHostField, SettingsMessages.drivers_proxy_host_hint);
@@ -175,14 +167,13 @@ final class DriversOptionsPage extends SettingsPage {
     @NotNull
     @Override
     Collection<String> getKeys() {
-        return List.of(ModelPreferences.UI_DRIVERS_HOME, ModelPreferences.UI_DRIVERS_SOURCES, ModelPreferences.UI_DRIVERS_VERSION_UPDATE,
+        return List.of(ModelPreferences.UI_DRIVERS_HOME, ModelPreferences.UI_DRIVERS_VERSION_UPDATE,
             ModelPreferences.UI_PROXY_HOST, ModelPreferences.UI_PROXY_PORT);
     }
 
     @Override
     void load(@NotNull DBPPreferenceStore store) {
         driversHomeField.setText(store.getString(ModelPreferences.UI_DRIVERS_HOME));
-        sourcesArea.setText(String.join("\n", CommonUtils.splitString(store.getString(ModelPreferences.UI_DRIVERS_SOURCES), SOURCES_SEPARATOR)));
         versionUpdateBox.setSelected(store.getBoolean(ModelPreferences.UI_DRIVERS_VERSION_UPDATE));
         proxyHostField.setText(store.getString(ModelPreferences.UI_PROXY_HOST));
         proxyPortSpinner.setValue(Math.clamp(store.getInt(ModelPreferences.UI_PROXY_PORT), 0, 65535));
@@ -191,9 +182,6 @@ final class DriversOptionsPage extends SettingsPage {
     @Override
     void save(@NotNull Writer writer) {
         writer.setString(ModelPreferences.UI_DRIVERS_HOME, driversHomeField.getText().trim());
-        List<String> sources = Arrays.stream(sourcesArea.getText().split("\\R")) //$NON-NLS-1$
-            .map(String::trim).filter(source -> !source.isEmpty()).toList();
-        writer.setString(ModelPreferences.UI_DRIVERS_SOURCES, String.join(String.valueOf(SOURCES_SEPARATOR), sources));
         writer.setBoolean(ModelPreferences.UI_DRIVERS_VERSION_UPDATE, versionUpdateBox.isSelected());
         writer.setString(ModelPreferences.UI_PROXY_HOST, proxyHostField.getText().trim());
         writer.setInt(ModelPreferences.UI_PROXY_PORT, ((Number) proxyPortSpinner.getValue()).intValue());

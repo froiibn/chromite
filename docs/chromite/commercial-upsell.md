@@ -87,7 +87,7 @@ DBeaver Community에는 DBeaver Corp의 상용판(PRO, Lite, Enterprise, Ultimat
 - zh의 `project_open_cannot_read_credentials_message`는 줄바꿈이 `\\n`으로 이중 이스케이프돼 있다(기존 문제, 화면에 `\n`이 그대로 보일 수 있음).
   이번 작업 범위가 아니라 고치지 않았다.
 - `pref_page_drivers_repo_info`의 원래 뜻은 "dbeaver.io 기본 저장소는 DBeaver로만 접근할 수 있다"였다. 기본 저장소 주소
-  (`ModelPreferences.UI_DRIVERS_SOURCES` 기본값, 2026-12-25에 비움)는 그때 바꾸지 않았고, 문구만 원격 서버라서
+  (`ModelPreferences.UI_DRIVERS_SOURCES` 기본값, 2026-12-25에 비우고 설정도 지움)는 그때 바꾸지 않았고, 문구만 원격 서버라서
   닫힌 네트워크에서는 닿지 않을 수 있다는 중립적인 안내로 바꿨다.
 
 ## CData 드라이버 라이선스 문구

@@ -257,8 +257,6 @@ public class SettingsMessages extends NLS {
     public static String drivers_home;
     public static String drivers_home_hint;
     public static String drivers_browse;
-    public static String drivers_sources;
-    public static String drivers_sources_tip;
     public static String drivers_version_update;
     public static String drivers_version_update_tip;
     public static String drivers_section_proxy;

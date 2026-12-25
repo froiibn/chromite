@@ -34,7 +34,7 @@
 - **위치:** 온라인 다운로드가 쓰는 드라이버 폴더 그대로다. `DriverDescriptor.getCustomDriversHome()` = `<데이터 폴더>\drivers`
   (Windows 기본 `%APPDATA%\ChromiteData\drivers`, `CHROMITE_DATA`로 바뀜, 설정 `ui.drivers.home`이 있으면 그 폴더, [workspace-location.md](workspace-location.md)).
   Maven 파일은 `maven/<저장소 ID>/<groupId>/<artifactId>-<version>[-classifier].jar`(`MavenRepository.getLocalCacheDir`,
-  `MavenArtifactVersion.getCacheFile`), URL 파일은 `remote/<URL 경로>`(`DriverLibraryRemote.getLocalFilePath`), `repo:` 파일(전에 복사한 드라이버에만 있음)은 `<repo 경로>`다.
+  `MavenArtifactVersion.getCacheFile`), URL 파일은 `remote/<URL 경로>`(`DriverLibraryRemote.getLocalFilePath`)다.
 - **새 조회 경로 없음:** 파일을 같은 상대 경로에 놓고, 평소 다운로드가 끝났을 때와 같이 드라이버 로더에 "해석된 파일"로 등록한다
   (`DriverLoaderDescriptor`의 `resolvedFiles`, `drivers.xml`의 `<library>` 아래 `<file>`). 로더는 등록된 파일이 모두 있으면 Maven 해석도
   다운로드도 하지 않으므로(`getDriverDependencies`가 `null`) 드라이버 관리자에 "다운로드됨"으로 보이고 인터넷 없이 로드된다.
@@ -65,7 +65,7 @@
 | `drivers[].libraries[].files[]` | 해석된 파일. 첫 항목이 라이브러리 자신, 나머지는 Maven 의존성(로더의 `collectLibraryFiles`와 같은 순서). `id`, `version`, `type`, `path`(상대 경로), `coordinates`(Maven `group:artifact[:classifier]:version`), `url`(받은 주소), `licenses`(POM이나 부모 POM의 라이선스 이름과 URL) |
 | `files[]` | 묶음의 모든 파일: `path`, `size`, `sha256`(소문자 16진수). 같은 파일은 한 번만 들어간다(예: Derby의 `derbyshared`는 세 라이브러리가 함께 씀) |
 
-- 라이선스: 드라이버 정의에 라이선스 파일(URL·`repo:`)이 있으면 평소 다운로드처럼 받아서 넣는다(예: H2·DuckDB의 `LICENSE`).
+- 라이선스: 드라이버 정의에 라이선스 파일(URL)이 있으면 평소 다운로드처럼 받아서 넣는다(예: H2·DuckDB의 `LICENSE`).
   모든 Maven 파일은 좌표와 POM의 라이선스 이름을 매니페스트에 적으므로, 넣지 않은 라이선스 원문도 찾아볼 수 있다.
 
 ## 만들기 (인터넷 PC)
@@ -74,7 +74,7 @@
 
 1. 드라이버마다 이 PC에서 내려받을 라이브러리(꺼지지 않음, `isDownloadable`, `matchesCurrentPlatform`)를 모은다.
 2. `DriverDependencies.resolveDependencies`로 Maven 전이 의존성을 해석하고, 각 라이브러리의 `downloadLibraryFile`로 받는다.
-   평소 다운로드와 같은 코드라 Maven·URL·`repo:` 모두 같고, 이미 받은 파일은 다시 받지 않는다. 다운로드 확인 대화상자는 띄우지 않는다.
+   평소 다운로드와 같은 코드라 Maven·URL 모두 같고, 이미 받은 파일은 다시 받지 않는다. 다운로드 확인 대화상자는 띄우지 않는다.
 3. 필수 파일을 받지 못하면 묶음을 만들지 않고 오류를 보인다. 선택(`optional`) 라이브러리와 라이선스 파일은 받지 못하면 빼고 결과에 적는다
    (평소 다운로드도 이 둘 없이 연결된다).
 4. 받은 파일을 이 PC의 드라이버에도 등록한다(평소 다운로드와 같음). 그래서 만든 뒤 이 PC에서도 "다운로드됨"이 된다.

@@ -68,6 +68,7 @@ import java.util.stream.Stream;
  *   docs/chromite/drivers.md "내려받기를 취소하면")
  * - 2026-12-25 {@link #getNativeClientLocations()}: 사용자가 더한 폴더만 준다. DBeaver 서버에서 내려받던 클라이언트의 정의를 지웠다
  *   (작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
+ * - 2026-12-25 파일 원본 설정({@code ui.drivers.sources})을 읽던 메서드를 지움(작업 716, docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일")
  */
 public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
     private static final Log log = Log.getLog(DriverDescriptor.class);
@@ -1622,22 +1623,6 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
         }
 
         return homeFolder;
-    }
-
-    @NotNull
-    public static String[] getDriversSources() {
-        String sourcesString = CommonUtils.notEmpty(
-            DBWorkbench.getPlatform().getPreferenceStore().getString(ModelPreferences.UI_DRIVERS_SOURCES));
-        List<String> pathList = CommonUtils.splitString(sourcesString, '|');
-        return pathList.toArray(new String[0]);
-    }
-
-    @NotNull
-    public static String getDriversPrimarySource() {
-        String sourcesString = CommonUtils.notEmpty(
-            DBWorkbench.getPlatform().getPreferenceStore().getString(ModelPreferences.UI_DRIVERS_SOURCES));
-        int divPos = sourcesString.indexOf('|');
-        return divPos == -1 ? sourcesString : sourcesString.substring(0, divPos);
     }
 
     @NotNull
