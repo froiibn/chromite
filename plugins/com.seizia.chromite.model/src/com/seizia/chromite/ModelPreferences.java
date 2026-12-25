@@ -51,7 +51,7 @@ import java.util.Locale;
  *   (docs/chromite/idle-transactions.md)
  * - 2026-11-08 {@code query.rollback-on-error}, {@code execute.cancel.checkTimeout}을 지움: 모델이 더 읽지 않고, 남은 값은 시작할 때
  *   {@code com.seizia.chromite.registry.RemovedPreferences}가 지움 (docs/chromite/swing-options.md "Errors and Timeouts")
- * - 2026-12-25 {@link #UI_DRIVERS_SOURCES} 기본값을 비움: DBeaver 서버에서 아무것도 내려받지 않는다(사용자 결정, 작업 714,
+ * - 2026-12-25 드라이버 파일 원본 설정 {@code ui.drivers.sources}를 지움: 저장된 값은 읽지 않는다(사용자 결정, 작업 714·716,
  *   docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일")
  */
 public final class ModelPreferences
@@ -275,10 +275,9 @@ public final class ModelPreferences
     public static final String UI_PROXY_PORT = "ui.proxy.port"; //$NON-NLS-1$
     public static final String UI_PROXY_USER = "ui.proxy.user"; //$NON-NLS-1$
     public static final String UI_PROXY_PASSWORD = "ui.proxy.password"; //$NON-NLS-1$
-    public static final String UI_DRIVERS_SOURCES = "ui.drivers.sources"; //$NON-NLS-1$
     public static final String UI_DRIVERS_GLOBAL_LIBRARIES = "ui.drivers.global.libraries"; //$NON-NLS-1$
     /**
-     * Offline mode: never download driver files (Maven artifacts, URL and repo: files).
+     * Offline mode: never download driver files (Maven artifacts and URL files).
      * Only bundled files, local Maven repositories/caches and manually added files are used.
      * Off by default (public edition); an edition can turn it on with plugin_customization.ini. The node is the
      * product bundle that owns the platform preference store ({@code com.seizia.chromite.ui.swing/ui.drivers.offline=true}).
@@ -419,7 +418,6 @@ public final class ModelPreferences
         PrefUtils.setDefaultPreferenceValue(store, UI_PROXY_PASSWORD, "");
         PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_VERSION_UPDATE, true);
         PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_HOME, "");
-        PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_SOURCES, "");
         PrefUtils.setDefaultPreferenceValue(store, UI_DRIVERS_OFFLINE, false);
 
         PrefUtils.setDefaultPreferenceValue(store, PROP_USE_WIN_TRUST_STORE_TYPE, RuntimeUtils.isWindows());

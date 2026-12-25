@@ -49,6 +49,7 @@ import java.util.stream.Collectors;
  * - 2026-11-08 Maven 라이브러리의 ignore-dependencies·load-optional-dependencies·forced-version을 라이브러리를 찾거나 만든 뒤에 읽음.
  *   전에는 이미 있는 라이브러리에만 읽어서, 사용자가 추가한 Maven 아티팩트는 다시 시작하면 이 옵션을 잃었다(docs/chromite/swing-driver-manager.md).
  * - 2026-12-25 드라이버에서 뺀 {@code repo:/} 라이브러리를 같은 파일의 로컬 항목에서도 뺌(작업 714, docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일").
+ * - 2026-12-25 저장된 {@code repo:/} 경로를 로컬 경로로 읽음(작업 716, 같은 절).
  */
 public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer {
 
@@ -430,17 +431,6 @@ public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer
                         // Or this is predefined library from some previous version - as it wasn't defined in plugin.xml
                         // so let's just skip it
                         //log.debug("Skip obsolete custom library '" + path + "'");
-                        if (path != null && path.startsWith(DriverLibraryRepository.PATH_PREFIX)
-                            && CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_DISABLED))
-                        ) {
-                            // The drivers name these files by their local path now. A file the user removed from the
-                            // driver stays removed: an old copy in the drivers folder must not come before the user's file
-                            DBPDriverLibrary localLibrary = curDriver.getDriverLibrary(
-                                path.substring(DriverLibraryRepository.PATH_PREFIX.length()));
-                            if (localLibrary != null) {
-                                localLibrary.setDisabled(true);
-                            }
-                        }
                         return;
                     }
                     if (providedDrivers && lib == null && !(curDriver.getDriverLibraries().isEmpty())){
@@ -558,12 +548,18 @@ public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer
 
         // TODO: support of 3.5.1 -> 3.5.2 maven dependencies migration
         private static final String PATH_VERSION_OBSOLETE_RELEASE = ":release";
+        private static final String PATH_PREFIX_OBSOLETE_REPOSITORY = "repo:/";
 
         private static String normalizeLibraryPath(String value) {
             if (value.startsWith(DriverLibraryMavenArtifact.PATH_PREFIX)) {
                 if (value.endsWith(PATH_VERSION_OBSOLETE_RELEASE)) {
                     value = value.substring(0, value.length() - PATH_VERSION_OBSOLETE_RELEASE.length()) + ":" + MavenArtifactReference.VERSION_PATTERN_RELEASE;
                 }
+            } else if (value.startsWith(PATH_PREFIX_OBSOLETE_REPOSITORY)) {
+                // Files once downloaded from a file server into the same path of the drivers folder. As a local path the entry
+                // still finds that file, and it is the same library as the local entry that replaced it in the driver:
+                // a file the user removed from the driver stays removed
+                value = value.substring(PATH_PREFIX_OBSOLETE_REPOSITORY.length());
             }
             return value;
         }

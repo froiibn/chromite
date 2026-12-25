@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 111 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기), 대체 출력 폴더 1키를 더함. 2026-12-19 결과 표 표시 6키. 2026-12-20 모든 동의어 읽기를 지움) |
+| 추가함 | 110 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기), 대체 출력 폴더 1키를 더함. 2026-12-19 결과 표 표시 6키. 2026-12-20 모든 동의어 읽기를 지움. 2026-12-25 드라이버 파일 원본을 지움) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 4 | Swing이 읽지만 화면이 없는 키: 스마트 커밋 2키와 절전 때 닫기(아래 "다음 작업" 15), 참조 값 고르기가 읽는 `dictionary.max.rows`. 그 밖에는 정할 일만 남음(아래 "다음 작업": Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 185 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 186 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -445,7 +445,6 @@ SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과
 | 항목 | 키 | 읽는 곳 |
 |---|---|---|
 | 드라이버 폴더(비우면 기본 폴더) | `ui.drivers.home` | `DriverDescriptor.getCustomDriversHome` |
-| 파일 원본(한 줄에 하나, `\|`로 저장) | `ui.drivers.sources` | `DriverDescriptor.getDriversPrimarySource` → `DriverLibraryRepository` |
 | 제품을 업데이트하면 제품에 든 라이브러리 버전 사용 | `ui.drivers.version.update` | `DriverDescriptorSerializerLegacy`(드라이버 설정을 읽을 때) |
 | 프록시 호스트, 포트 | `ui.proxy.host`, `ui.proxy.port` | `WebUtils.openConnection`(드라이버 내려받기), `GlobalProxyAuthenticator` |
 | 프록시 사용자 이름, 비밀번호 | `ui.proxy.user`, `ui.proxy.password` | 보안 저장소(`GlobalProxyAuthenticator.readCredentials`·`saveCredentials`). 설정 파일에 두지 않는다 |
@@ -469,8 +468,8 @@ SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과
 | 저장소 Remove, Save | 두 키 남음 | 두 키 없음 |
 | 고치기 전 빌드가 저장한 값을 고친 빌드에서 비우고 Save, 다시 시작 | — | 비운 값 없음 |
 
-- 파일 원본의 기본값은 비어 있다(2026-12-25 사용자 결정, 작업 714). DBeaver 서버에서 받던 드라이버 파일은 사용자가 추가하고, 주요 드라이버는 그대로 Maven Central에서 받는다
-  ([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일"). 드라이버 정의에 `repo:/` 항목이 없어 이 설정은 전에 복사한 드라이버의 저장된 항목에만 쓰인다.
+- 파일 원본(`ui.drivers.sources`)은 지웠다(2026-12-25 사용자 결정, 작업 716). 저장된 값은 남지만 읽지 않는다. DBeaver 서버에서 받던 드라이버 파일은 사용자가 추가하고, 주요 드라이버는 그대로 Maven Central에서 받는다
+  ([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일").
 
 ### Options > Logs (9순위, `LogsOptionsPage`, 전역만)
 
@@ -1228,7 +1227,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Metadata | **추가함**(2026-11-08, 연결별 값 있음) 5키. 별도 연결은 이미 있음 |
 | Client Identification | **추가함**(2026-11-08, 연결별 값 있음) 4키 |
 | General, Connections | **추가함**(2026-11-08 오후, Options > Connections): 시간대, 드라이버 매개 변수 거부, Windows 인증서 저장소. 셸 명령 인증 허용은 효과 없음 |
-| Drivers, Maven | **추가함**(2026-11-08 오후, Options > Drivers): 드라이버 폴더·파일 원본·버전 갱신, 프록시(사용자·비밀번호는 보안 저장소), Maven 저장소 목록 |
+| Drivers, Maven | **추가함**(2026-11-08 오후, Options > Drivers): 드라이버 폴더·버전 갱신, 프록시(사용자·비밀번호는 보안 저장소), Maven 저장소 목록. 파일 원본은 2026-12-25 지움(작업 716) |
 | Classpath | **추가함**(2026-11-08): Driver Manager > Global Libraries…(`ui.drivers.global.libraries`). Options > Drivers에서 드라이버 관리자를 연다 |
 | Query Manager, Error Logs | **추가함**(2026-11-08 오후, Options > Logs): SQL 로그 파일 5키, 디버그 로그 크기·개수 |
 | Navigator(정렬), Notifications(긴 작업 알림) | **추가함**(2026-11-08 오후, Options > Object Explorer·Notifications): 정렬 3키, 알림 2키. 폴더 자리 표시는 효과 없음. 2026-12-15 Notifications에 정보 알림 표시·닫힘 시간·작업 완료 소리 3키(앱 변경 379). 소리 크기는 효과 없음(시스템 소리에 크기가 없음), 알림 종류별 표는 두지 않음 |
@@ -1260,8 +1259,8 @@ Swing 제품이 읽지만 화면이 없는 키다. 우선순위 순서로 적었
 6. ~~Client Identification~~: 2026-11-08.
 7. ~~Connections, General~~: 2026-11-08 오후 Options > Connections. 시간대의 앱 전체 적용(S12)과 IP 스택(S13)은 B9 2부.
 8. ~~Drivers·Classpath·Maven~~: 2026-11-08 오후 Options > Drivers. `ui.drivers.global.libraries`(전역 라이브러리)는 2026-11-08 Driver Manager >
-   Global Libraries…([swing-driver-manager.md](swing-driver-manager.md) "전역 라이브러리"). 파일 원본의 기본값은
-   2026-12-25 비웠다([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일").
+   Global Libraries…([swing-driver-manager.md](swing-driver-manager.md) "전역 라이브러리"). 파일 원본은
+   2026-12-25 지웠다([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일").
 9. ~~Query Manager, Error Logs~~: 2026-11-08 오후 Options > Logs.
 10. ~~Navigator~~: 2026-11-08 오후 Options > Object Explorer. `navigator.show.folder.placeholders`는 효과 없음.
 11. ~~Notifications, Data Transfer~~: 2026-11-08 오후 Options > Notifications·Data Transfer.
@@ -1459,6 +1458,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   동의어는 늘 켠 것처럼 읽고, 저장된 값은 남지만 읽지 않음. 요약 수(추가함 111, 효과 없음 185), 페이지별 정리와 부록 갱신(작업 594,
   `chromite/task-594-remove-oracle-synonym-option`, 위 "Options > Oracle"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-25 파일 원본의 기본값(DBeaver 서버)을 비움(작업 714, 사용자 결정, [drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일"). 화면과 설정 키는 그대로.
+- 2026-12-25 Options > Drivers의 파일 원본(`ui.drivers.sources`)을 지움(사용자 결정). 요약 수(추가함 110, 효과 없음 186), 페이지별 정리와 부록 갱신(작업 716, `chromite/task-716-remove-file-sources`).
+  회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
@@ -1522,7 +1523,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Drivers | `driver.selector.showCommercialDrivers` | 효과 없음(읽는 곳 없음) |
 | Drivers | `ui.drivers.home` | **추가함**: Options > Drivers(2026-11-08) |
 | Drivers | `ui.drivers.offline` | 이미 있음: 드라이버 관리자 |
-| Drivers | `ui.drivers.sources` | **추가함**: Options > Drivers(2026-11-08) |
+| Drivers | `ui.drivers.sources` | 효과 없음: 2026-12-25 지움(읽는 곳 없음) |
 | Drivers | `ui.drivers.version.update` | **추가함**: Options > Drivers(2026-11-08) |
 | Drivers | `ui.proxy.host` | **추가함**: Options > Drivers(2026-11-08) |
 | Drivers | `ui.proxy.port` | **추가함**: Options > Drivers(2026-11-08) |

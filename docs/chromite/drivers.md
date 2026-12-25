@@ -208,7 +208,7 @@ Chromite는 **배포판이 하나다.** 내부판(전체 드라이버 내장)은
   값을 매번 읽으므로 켜는 즉시 적용된다.
 - **막는 곳(네트워크 접근 지점):**
   - [DriverLibraryAbstract.downloadLibraryFile](../../plugins/com.seizia.chromite.registry/src/com/seizia/chromite/registry/driver/DriverLibraryAbstract.java:266):
-    Maven·URL·`repo:` 파일을 실제로 내려받는 유일한 경로. `file:` 출처는 허용(네트워크 공유의 Maven 저장소 등).
+    Maven·URL 파일을 실제로 내려받는 유일한 경로. `file:` 출처는 허용(네트워크 공유의 Maven 저장소 등).
   - [MavenRepository.checkNetworkAccessAllowed](../../plugins/com.seizia.chromite.registry/src/com/seizia/chromite/registry/maven/MavenRepository.java:230):
     원격 저장소의 `maven-metadata.xml`([MavenArtifact.java:105](../../plugins/com.seizia.chromite.registry/src/com/seizia/chromite/registry/maven/MavenArtifact.java:105))과
     캐시에 없는 POM([MavenArtifactVersion.java:286](../../plugins/com.seizia.chromite.registry/src/com/seizia/chromite/registry/maven/MavenArtifactVersion.java:286)) 요청을 막는다.
@@ -271,7 +271,7 @@ Chromite는 **배포판이 하나다.** 내부판(전체 드라이버 내장)은
 - **전:** `repo:/…` 경로의 파일은 파일 원본(Options > Drivers, `ui.drivers.sources`)의 첫 주소에서 받았고, 그 기본값이 DBeaver 서버였다.
   드라이버 파일은 "드라이버 파일 내려받기" 질문 뒤에 받았다.
   네이티브 클라이언트도 이 원본에서 받게 정의되어 있었지만, 화면·저장된 작업·예약 실행·Agent가 내려받는 클라이언트를 쓰지 않아 실제로 받는 길은 없었다.
-- **지금:** 파일 원본의 기본값은 비어 있고, `plugin.xml`에는 `repo:/` 항목이 없다. 같은 파일을 드라이버 폴더 기준 로컬 경로로 적는다.
+- **지금:** 파일 원본 설정은 없고(아래), `plugin.xml`에는 `repo:/` 항목이 없다. 같은 파일을 드라이버 폴더 기준 로컬 경로로 적는다.
 
 | 드라이버 | 파일 | 파일이 없으면 |
 |---|---|---|
@@ -287,11 +287,15 @@ Chromite는 **배포판이 하나다.** 내부판(전체 드라이버 내장)은
   새 작업 공간에서 등록된 드라이버 181개를 모두 확인했고, 파일을 추가하라고 하는 것은 표의 처음 세 줄(드라이버 4개)뿐이다. 네 파일 모두 전에는 DBeaver 서버에서 받았다.
 - **무엇을 추가한 것으로 보나:** 사용자가 드라이버에 더한 JAR·폴더(있는 것)나 아티팩트가 하나라도 있으면 묻지 않는다. 파일 이름과 버전이 정의와 다를 수 있기 때문이다.
   전역 라이브러리가 있으면 그 안에 있을 수 있으므로 드라이버 클래스를 실제로 읽지 못했을 때만 안내한다.
-- **전에 받은 사용자:** 받은 파일은 드라이버 폴더의 같은 경로(`drivers/…`)에 있어 로컬 항목이 그대로 찾는다. `drivers.xml`의 옛 `repo:/` 라이브러리(`custom="false"`)는 읽을 때 넘어간다.
-  사용자가 뺀(`disabled`) `repo:/` 항목은 같은 파일의 로컬 항목도 뺀다: 옛 파일이 사용자의 JAR보다 먼저 쓰이지 않게 한다(`DriverDescriptorSerializerLegacy`).
-- **파일 원본 설정:** 남아 있다. 사용자가 저장한 값은 건드리지 않는다. 다만 `repo:/` 항목이 없어 이 설정은 전에 복사한 드라이버(라이브러리가 모두 사용자 정의로 저장됨)에만 쓰인다.
-  값이 비어 있으면 그런 항목도 내려받을지 묻지 않는다(`DriverLibraryRepository.isDownloadable`).
-- **전에 만든 오프라인 묶음:** `repo:/` 항목은 드라이버 정의와 맞지 않아 설치되지 않는다. 이 드라이버들의 파일은 새 묶음에 들어가지 않는다.
+- **전에 받은 사용자:** 받은 파일은 드라이버 폴더의 같은 경로(`drivers/…`)에 있어 로컬 항목이 그대로 찾는다. `drivers.xml`의 옛 `repo:/x` 경로는 읽을 때 로컬 경로 `x`가 되고
+  (`DriverDescriptorSerializerLegacy.normalizeLibraryPath`), 다음에 저장할 때 그 경로로 적힌다. 그래서 로컬 항목과 같은 항목이고 두 번 나오지 않는다.
+  드라이버 정의에 없어진 파일의 항목(`custom="false"`)은 읽을 때 넘어간다.
+  사용자가 뺀(`disabled`) `repo:/` 항목은 같은 파일의 로컬 항목도 뺀다: 옛 파일이 사용자의 JAR보다 먼저 쓰이지 않게 한다.
+- **전에 복사한 드라이버:** 라이브러리가 모두 사용자 정의로 저장되어 `repo:/` 항목이 남아 있을 수 있다. 위와 같이 로컬 파일로 읽으므로 드라이버 폴더에 파일이 있으면 그대로 동작하고,
+  없으면 내려받을지 묻지 않고 라이브러리 탭에 "없음"으로 보인다.
+- **파일 원본 설정:** 2026-12-25 사용자 결정으로 지웠다(작업 716). 화면의 칸, 설정 키 `ui.drivers.sources`, 내려받는 코드(`DriverLibraryRepository`)가 없다.
+  전에 저장한 값은 설정 파일에 남아도 읽지 않는다.
+- **전에 만든 오프라인 묶음:** `repo:/` 항목은 드라이버의 라이브러리와 맞지 않아 설치되지 않는다(전에 복사한 드라이버도 같다). 이 드라이버들의 파일은 새 묶음에 들어가지 않는다.
 
 ### 확인 결과 (2026-11-06, Windows x86_64 빌드)
 
@@ -613,3 +617,5 @@ ShardSphere 드라이버는 Altibase 공급자(`altibase`)에 있으므로 공�
 - 2026-12-25 선언한 드라이버 묶음의 수를 코드(`com.seizia.chromite.drivers.public/plugin.xml`)에 맞춰 6개로 고침(작업 701, `chromite/defect-701-small-leftovers`).
 - 2026-12-25 "사용자가 추가하는 드라이버 파일" 절 추가(작업 714, `chromite/task-714-driver-file-source`, 사용자 결정): 파일 원본 기본값을 비우고 `repo:/` 항목을 로컬 경로로 바꿈.
   DBeaver 서버에서 받던 네이티브 클라이언트의 정의와 코드도 지움. 회귀 테스트는 실행하지 않았다.
+- 2026-12-25 파일 원본 설정(`ui.drivers.sources`)을 지움(작업 716, `chromite/task-716-remove-file-sources`, 사용자 결정): 저장된 `repo:/` 경로는 로컬 경로로 읽음.
+  회귀 테스트는 실행하지 않았다.
