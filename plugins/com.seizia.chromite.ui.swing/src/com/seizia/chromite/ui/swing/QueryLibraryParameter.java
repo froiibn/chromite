@@ -23,6 +23,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
+import java.text.ParsePosition;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -46,6 +47,8 @@ import java.util.Locale;
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
  * - 2026-11-07 오류 문구를 {@link ErrorText}로 만듦(클래스 이름이 화면에 나오지 않게, docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-12-26 달력에서 고른 날짜의 글자({@link #formatDate})(앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
+ * - 2026-12-26 날짜와 시각도 없는 날짜를 거절함. 전에는 {@code 2026-02-30 10:00}이 2026-02-28로 바인딩됐다
+ *   (앱 변경 720, docs/chromite/swing-query-library.md "정의 (Parameters…)")
  */
 final class QueryLibraryParameter {
 
@@ -90,6 +93,8 @@ final class QueryLibraryParameter {
         }
     }
 
+    // The smart resolver accepts 24:00 (the next day's 00:00), but also moves a missing day to the month's last one:
+    // toJdbcValue checks the date by itself
     private static final DateTimeFormatter DATE_TIME_FORMAT = new DateTimeFormatterBuilder()
         .appendPattern("yyyy-MM-dd[[ ]['T']HH:mm[:ss]]") //$NON-NLS-1$
         .parseDefaulting(ChronoField.HOUR_OF_DAY, 0)
@@ -256,6 +261,8 @@ final class QueryLibraryParameter {
             }
             case DATETIME -> {
                 try {
+                    // The leading date, as strict as the DATE type
+                    DateTimeFormatter.ISO_LOCAL_DATE.parse(text, new ParsePosition(0));
                     yield java.sql.Timestamp.valueOf(LocalDateTime.parse(text, DATE_TIME_FORMAT));
                 } catch (DateTimeParseException e) {
                     throw new IllegalArgumentException(NLS.bind(ToolsMessages.param_error_datetime, value));
