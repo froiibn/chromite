@@ -461,8 +461,6 @@ public class ToolsMessages extends NLS {
     public static String schedule_weekdays;
     public static String schedule_unit_minutes;
     public static String schedule_unit_hours;
-    public static String schedule_column_parameter;
-    public static String schedule_column_value;
     public static String schedule_active;
     public static String schedule_title;
     public static String schedule_active_tip;

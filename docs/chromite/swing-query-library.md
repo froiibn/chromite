@@ -28,6 +28,7 @@ DBA가 자주 쓰는 상태 확인 쿼리(세션 수, 대기, 디스크 사용�
 | `QueryLibraryDefaultsPicker` | 머리말의 Database·Schema 칸: 직접 입력할 수 있는 콤보와 연결의 DB/스키마 목록(작업 스레드에서 읽음), 연결이 쓰지 않는 칸 끄기 |
 | `QueryParameterBinder` | 쿼리 창의 매개변수 바인딩 하나: `:name` → `?` + JDBC 바인딩, `${name}` → SQL 글자, 결과 다시 읽기의 바인딩, 기록용 글자·값, 기록에서 연 실행(`Recorded`), 평범한 쿼리 창의 엔진 매개변수 제공자(`ScriptProvider`), 연결 없이 매개변수 찾기 |
 | `QueryParameterDialog` | 실행할 때 값을 묻는 대화상자 하나(라이브러리 쿼리, 기록에서 연 실행, 평범한 쿼리 창의 스크립트 모드) |
+| `QueryParameterForm` | 매개변수 입력 폼: 형식별 입력 칸, 날짜 고르기, 조회 목록과 이름, 틀린 칸 표시. `QueryParameterDialog`와 `QueryScheduleDialog`가 함께 씀 |
 | `QueryParameterDefinitionsDialog` | 편집기의 "Parameters…": 매개변수 정의 표 |
 | `QueryLibraryRootsDialog` | "Library Roots…": 루트 목록 |
 | `SqlEditorExtension`, `SqlParameterBinding` | 쿼리 창(`SqlEditorPanel`)에 붙이는 확장 지점과 실행별 바인딩 계약 |
@@ -305,17 +306,32 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
 | Type | Text, Number, Date(`yyyy-mm-dd`), Date and time(`yyyy-mm-dd hh:mm[:ss]`), Boolean, Choice list, Lookup query |
 | Default | 기본값(처음 실행할 때 채움) |
 | Required | 비우면 실행하지 않음 |
-| Choices / lookup | Choice list는 `a|b|c`, Lookup query는 첫 열을 값 목록으로 쓰는 SQL(대상 연결에서 실행) |
+| Choices / lookup | Choice list는 `a|b|c`, Lookup query는 대상 연결에서 실행하는 SQL로 첫 열이 값, 둘째 열(있으면)이 그 값의 이름 |
 
 ### 실행할 때 (대화상자)
 
-- 매개변수마다 한 줄: 표시 이름(필수면 `*`), 형식에 맞는 입력(글자·숫자·날짜는 입력란과 형식 힌트, Boolean·Choice는 콤보, Lookup은 편집할 수 있는 콤보), `${name}`은 "SQL text" 표시.
+- 입력 칸은 아래 "입력 폼"이다.
 - 처음 값: 이 PC의 마지막 입력값(`QueryLibraryState`, 쿼리 ID별) → 없으면 정의의 기본값.
-- Lookup 목록은 대상 연결에서 작업 스레드로 읽는다(필요하면 연결, 최대 1000개). 읽는 동안에도 입력할 수 있다.
-- Run을 누르면 형식·필수를 검사하고(`QueryLibraryParameter.validate`), 틀리면 대화상자 안에 빨간 글자로 알리고 그 입력란으로 간다.
+- Lookup 목록은 대화상자를 열 때 대상 연결에서 읽는다(필요하면 연결).
+- Run을 누르면 값을 검사하고, 틀리면 닫지 않는다.
 - 입력값은 쿼리 파일이 아니라 이 PC의 설정(`queryLibrary.lastValues.<id>`)에 저장한다. 공유 쿼리에 개인 값이 섞이지 않게 하기 위해서다.
   SWT 편집기의 `SQLQueryParameterRegistry`([SQLQueryParameterBindDialog.java:89-92, :327-332](../../plugins/com.seizia.chromite.ui.editors.sql/src/com/seizia/chromite/ui/editors/sql/dialogs/SQLQueryParameterBindDialog.java))는
   이름 하나에 값 하나를 모든 쿼리가 함께 쓰므로 쿼리별 기억에 맞지 않아 쓰지 않았다.
+
+### 입력 폼
+
+`QueryParameterForm`이 실행할 때의 대화상자와 예약 대화상자의 입력을 맡는다(2026-12-26, 앱 변경 719).
+
+- **한 줄:** 표시 이름(필수면 `*`), 형식에 맞는 입력, 형식 힌트. 글자·숫자·날짜는 입력란, Boolean·Choice는 콤보, Lookup은 편집할 수 있는 콤보.
+  `${name}`은 "SQL text" 표시. 저장된 값이 Boolean·Choice의 목록에 없으면 목록에 더해 보인다(보이지 않은 채 빈 값으로 바뀌지 않음).
+- **날짜 고르기:** 날짜 칸 안의 단추나 Alt+Down으로 결과 표와 같은 선택 창(`ResultSetDateTimePicker`)을 연다. 고른 값은 입력하는 글자와 같은 형식
+  (`yyyy-mm-dd`, `yyyy-mm-dd hh:mm:ss`)으로 칸에 쓰므로 검사·바인딩·기억은 직접 입력한 값과 같다. 칸의 글자가 날짜가 아니면 지금 시각으로 열고, 취소하면 글자를 그대로 둔다.
+- **조회 목록의 이름:** 조회 쿼리의 둘째 열을 목록에서 값 옆에, 그리고 칸 옆에 지금 값의 이름으로 보인다. 셋째 열부터는 쓰지 않는다.
+  바인딩·기억·저장하는 것은 언제나 첫 열의 글자이고 목록에 없는 값도 입력할 수 있다. 같은 값이 여러 행이면 모두 보이고, 직접 입력한 값의 이름은 첫 행의 것이다.
+  이름이 NULL이면 비운다. 긴 이름은 줄여 보이고 전체는 칸 옆 이름의 도구 설명에 있다. 목록이 온 뒤에 배치가 바뀌지 않게 콤보의 폭은 내용과 상관없다.
+- **조회 읽기:** 작업 스레드에서 최대 1000행을 읽는다. 읽는 동안에도 입력할 수 있고, 온 목록은 입력한 글자를 바꾸지 않는다. 읽지 못하면(오류, 읽기 전용 연결의 거절)
+  칸에 경고 테두리를 두르고 까닭을 대화상자의 오류 줄에 보인다. 값은 그대로 입력할 수 있다.
+- **검사:** 틀린 칸(`QueryLibraryParameter.validate`)을 모두 오류 테두리로 표시하고 첫 칸으로 가며, 그 칸의 오류를 오류 줄에 보인다. 표시는 그 칸을 고치면 없어진다.
 
 ### 매개변수 바인딩
 
@@ -389,7 +405,7 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
 | Run this query on a schedule | 예약 사용 여부(파일의 `enabled`) |
 | When | Every N minutes/hours, Daily at hh:mm, Weekdays at hh:mm(월–금). cron 문법 없음 |
 | Connections | 실행할 서버(여러 개). 이 PC의 연결 목록 + 다른 PC에서 정한 대상 중 여기 없는 것("(not found)") |
-| Parameters | SQL의 매개변수마다 예약 실행용 값(비우면 정의의 기본값) |
+| Parameters | SQL의 매개변수마다 예약 실행용 값(비우면 정의의 기본값). 매개변수가 없는 쿼리에는 없는 줄 |
 | Alert when | 없음 / Row count `>` `>=` `=` X / First value(첫 행 첫 열) `>` `>=` `<` `<=` `=` `!=` X. 숫자면 숫자로, 아니면 글자로 비교 |
 | Active on this computer | 이 PC에서 돌릴지(로컬 설정, 아래) |
 | Remove Schedule | 예약 블록을 파일에서 지움 |
@@ -398,10 +414,13 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
 GridBagLayout은 모든 칸을 최소 크기로 놓는데, 스크롤 창의 최소 높이는 한 줄이라 Connections·Parameters 목록이 한 줄로 줄고 아래에 빈 띠가 남았다.
 두 목록에 최소 높이(몇 줄)와 세로 가중치를 주어 줄지 않게 하고, 창을 키우면 두 목록이 늘어난다.
 
-Parameters 열 폭(2026-11-12, 앱 변경 #81): 표가 목록 폭을 두 열에 반씩 나눠 영어 100%에서 머리글이 "Value for scheduled r…"로 잘렸다(목록 선호 폭 260 고정).
-이제 `QueryScheduleDialog.sizeParameterColumns`가 각 열의 선호 폭을 머리글과 값(매개변수 이름)의 렌더러 폭 + 12로 정하고, 목록의 선호 폭을
-그 합 + 세로 스크롤 막대 폭(최소 260)으로 한다. 문구는 바꾸지 않았다. 확인: 영어 100%·150%, 한국어 100%·150%에서 두 머리글이 모두 보임.
-회귀 테스트는 실행하지 않았다.
+Parameters는 실행할 때와 같은 입력 폼("입력 폼")이고, 매개변수가 많으면 목록 안에서 스크롤한다. 실행할 때와 다른 점:
+
+- 대화상자를 여는 것만으로 연결하지 않는다. Lookup 목록은 펼칠 때 첫 번째로 고른 연결에서 읽는다. 고른 연결이 없거나 이 PC에 없으면 읽지 못한 까닭으로 보인다.
+- 검사는 빈 값을 기본값으로 본다. 필수인데 값도 기본값도 없거나 형식이 틀리면 확인을 누를 때 막는다. 그런 값이 든 예전 예약도 열리고, 고쳐 저장하기 전까지는 전처럼
+  실행된다(빈 값은 NULL). 루트가 읽기 전용이면 정의를 저장하지 않으므로 검사하지 않는다.
+- 사용자가 바꾼 값만 파일에 쓴다. 바꾸지 않고 확인하면 파일이 그대로이고, 파일에 없던 값(기본값으로 실행)을 쓰지 않으며, 지금 SQL에 없는 매개변수의 값도 지우지 않는다.
+  값을 지우면 그 줄이 없어져 기본값으로 실행된다. 새 예약은 채워진 값을 모두 쓴다.
 
 파일 형식(`-- @schedule` 블록, 쿼리 머리말의 다른 항목과 같은 규칙):
 
@@ -734,3 +753,6 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
   보내지 않고 목록 칸의 도구 설명에 쿼리 창과 같은 거절 글을 보임(`QueryParameterDialog.loadLookupValues`, `SqlExecutionSafety.checkReadOnly`).
   전에는 SQL Server·Oracle에서 실행·커밋됐다. [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "사용자가 쓴 SQL을 보내는 다른 길".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 매개 변수 대화상자의 조회 목록(읽기 조회는 그대로).
+- 2026-12-26 `chromite/task-719-query-parameter-form`(앱 변경 719): 매개변수 입력 폼을 `QueryParameterForm`으로 떼어 예약 대화상자도 같은 폼을 씀(두 열 표
+  삭제). 날짜 고르기, 조회 목록의 이름(둘째 열), 틀린 칸 모두 표시, 읽지 못한 조회 목록을 오류 줄에 보임. 예약은 바꾸지 않은 값과 SQL에 없는 매개변수의 값을 그대로 둠.
+  "입력 폼", "예약 실행". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 라이브러리 쿼리·기록에서 연 쿼리·평범한 쿼리 창의 매개변수 대화상자, Schedule… 저장.

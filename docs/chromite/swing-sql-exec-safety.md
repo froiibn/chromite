@@ -744,7 +744,7 @@ SQL Server는 연결의 읽기 전용 설정을 무시하고(드라이버가 `se
 
 | 길 | 사용자가 쓴 글 | 고친 곳 | 거절이 보이는 곳 |
 |---|---|---|---|
-| Query Library 매개 변수의 조회 쿼리(LOOKUP) | 쿼리 파일의 매개 변수 설정 | `QueryParameterDialog.loadLookupValues`(ui.swing, `SqlExecutionSafety.checkReadOnly`) | 목록 칸의 도구 설명 "값을 읽지 못했습니다: 읽기 전용 연결이라…" |
+| Query Library 매개 변수의 조회 쿼리(LOOKUP) | 쿼리 파일의 매개 변수 설정 | `QueryParameterForm`(ui.swing, `SqlExecutionSafety.checkReadOnly`) | 대화상자의 오류 줄과 목록 칸의 도구 설명 "값을 읽지 못했습니다: 읽기 전용 연결이라…" |
 | 대시보드 사용자 정의 차트 | 작업 공간 설정의 `dashboards.xml` | `DashboardSampler.checkReadOnly`(model.admin, 새로 고칠 때마다 같은 글이라 판단을 글마다 기억) | 그 차트의 "이 차트를 읽지 못했습니다. 읽기 전용 연결이라…" |
 | 테이블 데이터의 필터 조건(저장한 필터·최근 필터, FK 이동·참조 패널로 연 테이블) | 연결 설정의 `chromite.savedFilters`(가져오거나 고칠 수 있음) | `JDBCTable.checkReadOnly`(model.jdbc, `readData`·`countData`, 필터가 있을 때만) | 결과 표 상태 줄 "읽기 실패: 읽기 전용 연결이라…", 행 수 세기 오류 |
 

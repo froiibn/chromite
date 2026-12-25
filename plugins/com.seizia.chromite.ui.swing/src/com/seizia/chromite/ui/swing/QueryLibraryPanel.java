@@ -111,6 +111,7 @@ import java.util.Set;
  *   읽기 전용 루트는 Library Roots에서 바꿀 수 있어 쓰기 명령은 전처럼 꺼짐({@link ContextMenus}, 앱 변경 #141, docs/chromite/context-menus.md)
  * - 2026-12-05 저장소의 무시된·추적하지 않는 폴더인 루트는 Git 작업 사본이 아님: 바깥 저장소의 상태를 보이거나 그 저장소에 Pull·Commit &amp; Push하지 않음
  *   ({@link QueryLibraryGit#isTracked}, 앱 변경 245, docs/chromite/swing-query-library.md "Git 루트")
+ * - 2026-12-26 Schedule… 대화상자에 루트가 읽기 전용인지 알림: 정의를 저장하지 않으므로 값 검사가 확인을 막지 않게 함(앱 변경 719)
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -775,7 +776,7 @@ final class QueryLibraryPanel extends JPanel {
         Path file = library.resolveFile(item);
         boolean readOnly = file == null || library.isReadOnly(file);
         QueryScheduleDialog.Result result = QueryScheduleDialog.open(host.getComponent(), item,
-            item.getId() != null && QueryLibraryState.isScheduleActive(item));
+            item.getId() != null && QueryLibraryState.isScheduleActive(item), readOnly);
         if (result == null) {
             return;
         }

@@ -22,16 +22,11 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSourceContainer;
-import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
-import javax.swing.table.DefaultTableModel;
-import javax.swing.table.TableCellRenderer;
-import javax.swing.table.TableColumn;
 import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -39,7 +34,10 @@ import java.util.Map;
  * 쿼리의 "Schedule…": 예약 실행 정의(언제, 어느 서버, 매개변수 값, 알림 조건, 사용 여부)와 이 PC에서 돌릴지를 정한다.
  *
  * 설계: cron 문법 없이 세 가지 형태(N분/N시간마다, 매일 HH:mm, 평일 HH:mm)만 고른다. 서버는 여러 개를 고를 수 있다(같은 쿼리를 서버마다 실행).
- * 매개변수 값은 SQL에서 찾은 매개변수마다 하나이고, 비우면 정의의 기본값이다. 정의는 파일에, "Active on this computer"는 이 PC의 설정에 저장한다
+ * 매개변수 값은 SQL에서 찾은 매개변수마다 하나이고, 비우면 정의의 기본값이다. 입력 칸과 검사는 실행할 때의 대화상자와 같은
+ * {@link QueryParameterForm}이다. 조회 목록은 펼칠 때 첫 번째로 고른 서버에서 읽는다(대화상자를 여는 것만으로 연결하지 않음). 사용자가 바꾸지 않은
+ * 값은 파일에 있던 대로 둔다: 파일에 없던 값(실행할 때의 기본값)을 새로 쓰지 않고, 지금 SQL에 없어 칸이 없는 매개변수의 값도 지우지 않는다.
+ * 정의는 파일에, "Active on this computer"는 이 PC의 설정에 저장한다
  * (docs/chromite/swing-query-library.md "예약 실행").
  *
  * 변경 이력:
@@ -48,14 +46,18 @@ import java.util.Map;
  *   GridBagLayout이 모든 칸을 최소 크기로 놓는데 스크롤 창의 최소 높이가 한 줄이었다. 두 목록에 최소 높이와 세로 가중치를 줌
  *   (docs/chromite/swing-query-library.md "예약 실행")
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
- * - 2026-11-12 Parameters 목록의 두 열을 머리글과 값의 폭으로({@link #sizeParameterColumns}): 표가 폭을 반씩 나눠 영어 머리글이
+ * - 2026-11-12 Parameters 목록의 두 열을 머리글과 값의 폭으로: 표가 폭을 반씩 나눠 영어 머리글이
  *   "Value for scheduled r…"로 잘렸다(앱 변경 #81, docs/chromite/swing-query-library.md "예약 실행")
  * - 2026-11-12 When 칸을 {@link ScheduleWhenPanel}로 떼어 저장된 작업의 예약 대화상자와 함께 씀(앱 변경 #104, docs/chromite/task-scheduling.md)
+ * - 2026-12-26 Parameters 표를 {@link QueryParameterForm}으로 바꿈(표시 이름, 형식별 입력, 확인할 때 검사), 바꾸지 않은 값과 칸이 없는 값을 그대로 둠
+ *   (앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
  */
 final class QueryScheduleDialog extends JDialog {
 
-    // Room around a Parameters column's text (cell margins and the header's sort area)
-    private static final int COLUMN_PADDING = 12;
+    // Room around the parameter fields inside their scroll pane
+    private static final int PARAMETERS_PADDING = 6;
+    // About four rows; more parameters scroll
+    private static final int MAX_PARAMETERS_HEIGHT = 150;
 
     /**
      * Condition choices: label and the subject/operator of the file's condition text.
@@ -94,25 +96,26 @@ final class QueryScheduleDialog extends JDialog {
     private final ScheduleWhenPanel when;
     private final List<JCheckBox> targetBoxes = new ArrayList<>();
     private final List<TargetChoice> targetChoices = new ArrayList<>();
-    private final DefaultTableModel parametersModel = new DefaultTableModel(
-        new Object[]{ToolsMessages.schedule_column_parameter, ToolsMessages.schedule_column_value}, 0) {
-        @Override
-        public boolean isCellEditable(int row, int column) {
-            return column == 1;
-        }
-    };
+    private final QueryParameterForm parametersForm;
+    // The values as the fields showed them first: what was not changed is not written
+    private final Map<String, String> openedValues;
+    // Null for a query without a schedule
+    @Nullable
+    private final QueryLibrarySchedule savedSchedule;
+    private final boolean readOnly;
     private final JComboBox<ConditionChoice> conditionCombo = new JComboBox<>(CONDITIONS);
     private final JTextField conditionValueField = new JTextField(8);
     private final JCheckBox activeBox = new JCheckBox(ToolsMessages.schedule_active);
     private final JLabel errorLabel = new JLabel(" ");
-    private final JTable parametersTable = new JTable(parametersModel);
     @Nullable
     private QueryLibrarySchedule result;
     private boolean removed;
 
-    private QueryScheduleDialog(@NotNull Window owner, @NotNull QueryLibraryItem item, boolean active) {
+    private QueryScheduleDialog(@NotNull Window owner, @NotNull QueryLibraryItem item, boolean active, boolean readOnly) {
         super(owner, NLS.bind(ToolsMessages.schedule_title, item.getName()), ModalityType.APPLICATION_MODAL);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        this.readOnly = readOnly;
+        savedSchedule = item.getSchedule();
         QueryLibrarySchedule schedule = item.getSchedule() != null ? item.getSchedule() : new QueryLibrarySchedule();
 
         when = new ScheduleWhenPanel(schedule);
@@ -148,19 +151,12 @@ final class QueryScheduleDialog extends JDialog {
         // and a scroll pane's minimum is one line: keep a few rows
         targetsScroll.setMinimumSize(new Dimension(160, 80));
 
-        for (String name : QueryParameterBinder.detect(item.getSql()).keySet()) {
-            String value = schedule.getParameterValues().get(name);
-            if (value == null) {
-                QueryLibraryParameter definition = item.findParameter(name);
-                value = definition != null ? CommonUtils.notEmpty(definition.getDefaultValue()) : ""; //$NON-NLS-1$
-            }
-            parametersModel.addRow(new Object[]{name, value});
-        }
-        parametersTable.setRowHeight(Math.max(parametersTable.getRowHeight(), 24));
-        parametersTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE); //$NON-NLS-1$
-        JScrollPane parametersScroll = new JScrollPane(parametersTable);
-        parametersScroll.setPreferredSize(new Dimension(Math.max(260, sizeParameterColumns()), 90));
-        parametersScroll.setMinimumSize(new Dimension(160, 70));
+        Map<String, Boolean> kinds = QueryParameterBinder.detect(item.getSql());
+        parametersForm = new QueryParameterForm(
+            QueryParameterForm.createFields(QueryParameterDefinitionsDialog.merge(item.getParameters(), kinds), kinds),
+            schedule.getParameterValues(), this::getLookupTarget, true, this::showParametersMessage);
+        openedValues = parametersForm.getValues();
+        JScrollPane parametersScroll = createParametersScroll(parametersForm);
 
         QueryLibrarySchedule.Condition condition = schedule.getCondition();
         if (condition != null) {
@@ -183,10 +179,15 @@ final class QueryScheduleDialog extends JDialog {
         JPanel form = new JPanel(new GridBagLayout());
         int row = 0;
         addRow(form, row++, null, enabledBox, 0);
-        addRow(form, row++, ToolsMessages.schedule_when, when, 0);
+        // In a wide dialog the panel alone would be placed in the middle of its cell
+        JPanel whenPanel = new JPanel(new BorderLayout());
+        whenPanel.add(when, BorderLayout.WEST);
+        addRow(form, row++, ToolsMessages.schedule_when, whenPanel, 0);
         // The two lists take the extra height of a larger dialog; the other rows keep theirs
         addRow(form, row++, ToolsMessages.schedule_connections, targetsScroll, 1);
-        addRow(form, row++, ToolsMessages.schedule_parameters, parametersScroll, 1);
+        if (!kinds.isEmpty()) {
+            addRow(form, row++, ToolsMessages.schedule_parameters, parametersScroll, 1);
+        }
         addRow(form, row++, ToolsMessages.schedule_alert_when, conditionPanel, 0);
         addRow(form, row, null, activeBox, 0);
 
@@ -233,13 +234,14 @@ final class QueryScheduleDialog extends JDialog {
     }
 
     /**
-     * @param active whether the query's schedule runs on this computer now
+     * @param active   whether the query's schedule runs on this computer now
+     * @param readOnly the query's file can't be changed: only whether the schedule runs on this computer is kept
      * @return the result, or null if canceled
      */
     @Nullable
-    static Result open(@NotNull Component parent, @NotNull QueryLibraryItem item, boolean active) {
+    static Result open(@NotNull Component parent, @NotNull QueryLibraryItem item, boolean active, boolean readOnly) {
         Window owner = SwingUtilities.getWindowAncestor(parent);
-        QueryScheduleDialog dialog = new QueryScheduleDialog(owner != null ? owner : JOptionPane.getRootFrame(), item, active);
+        QueryScheduleDialog dialog = new QueryScheduleDialog(owner != null ? owner : JOptionPane.getRootFrame(), item, active, readOnly);
         dialog.setVisible(true);
         if (dialog.removed) {
             return new Result(null, false);
@@ -248,27 +250,45 @@ final class QueryScheduleDialog extends JDialog {
     }
 
     /**
-     * Gives each Parameters column the width of its header and values (the table splits its width in equal halves, which
-     * cut the longer header: "Value for scheduled r…" in English).
-     *
-     * @return the width of the list that shows both columns whole, with a vertical scroll bar
+     * The parameter fields as wide as the scroll pane, so that they scroll only down.
      */
-    private int sizeParameterColumns() {
-        int total = 0;
-        TableCellRenderer headerRenderer = parametersTable.getTableHeader().getDefaultRenderer();
-        for (int column = 0; column < parametersTable.getColumnCount(); column++) {
-            TableColumn tableColumn = parametersTable.getColumnModel().getColumn(column);
-            int width = headerRenderer.getTableCellRendererComponent(parametersTable, tableColumn.getHeaderValue(), false, false, -1, column)
-                .getPreferredSize().width;
-            for (int row = 0; row < parametersTable.getRowCount(); row++) {
-                width = Math.max(width, parametersTable.prepareRenderer(parametersTable.getCellRenderer(row, column), row, column)
-                    .getPreferredSize().width);
+    @NotNull
+    private static JScrollPane createParametersScroll(@NotNull QueryParameterForm form) {
+        JPanel top = new JPanel(new BorderLayout());
+        top.setBorder(BorderFactory.createEmptyBorder(PARAMETERS_PADDING, PARAMETERS_PADDING, 0, 0));
+        top.add(form, BorderLayout.NORTH);
+        JScrollPane scroll = new JScrollPane(new OptionsDialog.PageView(top));
+        Insets insets = scroll.getInsets();
+        Dimension size = top.getPreferredSize();
+        scroll.setPreferredSize(new Dimension(
+            size.width + insets.left + insets.right + UIManager.getInt("ScrollBar.width"), //$NON-NLS-1$
+            Math.min(size.height + insets.top + insets.bottom, MAX_PARAMETERS_HEIGHT)));
+        scroll.setMinimumSize(new Dimension(160, 70));
+        return scroll;
+    }
+
+    /**
+     * The connection that lookup lists are read from: the first one that is checked.
+     */
+    @NotNull
+    private QueryParameterForm.LookupTarget getLookupTarget() {
+        for (int i = 0; i < targetBoxes.size(); i++) {
+            if (targetBoxes.get(i).isSelected()) {
+                TargetChoice choice = targetChoices.get(i);
+                return new QueryParameterForm.LookupTarget(choice.container(), choice.container() != null ? null : choice.toString());
             }
-            width += COLUMN_PADDING;
-            tableColumn.setPreferredWidth(width);
-            total += width;
         }
-        return total + UIManager.getInt("ScrollBar.width") + COLUMN_PADDING; //$NON-NLS-1$
+        return new QueryParameterForm.LookupTarget(null, ToolsMessages.schedule_error_connections);
+    }
+
+    private void showParametersMessage() {
+        showError(parametersForm.getMessage());
+    }
+
+    private void showError(@Nullable String message) {
+        errorLabel.setText(message != null ? message : " ");
+        // A server's error may be longer than the line
+        errorLabel.setToolTipText(message);
     }
 
     private void addTarget(@NotNull JPanel panel, @NotNull TargetChoice choice, boolean checked) {
@@ -303,13 +323,10 @@ final class QueryScheduleDialog extends JDialog {
     }
 
     private void accept() {
-        if (parametersTable.isEditing()) {
-            parametersTable.getCellEditor().stopCellEditing();
-        }
         QueryLibrarySchedule schedule = new QueryLibrarySchedule();
         schedule.setEnabled(enabledBox.isSelected());
         if (!when.apply(schedule)) {
-            errorLabel.setText(ToolsMessages.schedule_error_time);
+            showError(ToolsMessages.schedule_error_time);
             return;
         }
         for (int i = 0; i < targetBoxes.size(); i++) {
@@ -318,24 +335,46 @@ final class QueryScheduleDialog extends JDialog {
             }
         }
         if (schedule.getTargets().isEmpty()) {
-            errorLabel.setText(ToolsMessages.schedule_error_connections);
+            showError(ToolsMessages.schedule_error_connections);
             return;
         }
-        Map<String, String> values = new LinkedHashMap<>();
-        for (int i = 0; i < parametersModel.getRowCount(); i++) {
-            values.put(String.valueOf(parametersModel.getValueAt(i, 0)), CommonUtils.toString(parametersModel.getValueAt(i, 1)).trim());
+        // Nothing is saved for a file that can't be changed, so its values must not keep the user from OK
+        if (!readOnly && !parametersForm.check()) {
+            showParametersMessage();
+            return;
         }
-        schedule.getParameterValues().putAll(values);
+        applyParameterValues(schedule.getParameterValues());
         ConditionChoice choice = (ConditionChoice) conditionCombo.getSelectedItem();
         if (choice != null && choice.subject() != null) {
             String value = conditionValueField.getText().trim();
             if (value.isEmpty()) {
-                errorLabel.setText(ToolsMessages.schedule_error_condition);
+                showError(ToolsMessages.schedule_error_condition);
                 return;
             }
             schedule.setCondition(new QueryLibrarySchedule.Condition(choice.subject(), choice.operator(), value));
         }
         result = schedule;
         dispose();
+    }
+
+    /**
+     * The saved values with the user's changes. A value that was not changed stays as the file has it, also the missing
+     * one that runs with the default, and so does the value of a parameter that the SQL no longer has. A cleared value is
+     * removed: the run then uses the default ({@link QueryScheduler}).
+     */
+    private void applyParameterValues(@NotNull Map<String, String> values) {
+        if (savedSchedule != null) {
+            values.putAll(savedSchedule.getParameterValues());
+        }
+        parametersForm.getValues().forEach((name, value) -> {
+            if (savedSchedule != null && value.equals(openedValues.get(name))) {
+                return;
+            }
+            if (value.isEmpty()) {
+                values.remove(name);
+            } else {
+                values.put(name, value);
+            }
+        });
     }
 }

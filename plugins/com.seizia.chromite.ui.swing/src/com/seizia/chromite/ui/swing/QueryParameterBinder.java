@@ -110,6 +110,7 @@ import java.util.regex.Matcher;
  *   (docs/chromite/swing-sql-editor-session-ui.md "Query Library 머리말 DB: 주 세션을 함께 쓰는 창")
  * - 2026-11-29 주석만: SQL Server·MySQL/MariaDB·Oracle에서 주 세션을 함께 쓰는 창은 머리말 DB/스키마로 연 자기 세션에서 돎({@link #applyDefaults}
  *   설명, docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
+ * - 2026-12-26 대화상자의 줄을 {@link QueryParameterForm.Field}로 받음(입력 폼을 떼어 냄, 앱 변경 719)
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -631,7 +632,7 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
             parametersByName.computeIfAbsent(key, k -> new ArrayList<>()).add(parameter);
         }
         SQLQueryParameterRegistry registry = SQLQueryParameterRegistry.getInstance();
-        List<QueryParameterDialog.Field> fields = new ArrayList<>();
+        List<QueryParameterForm.Field> fields = new ArrayList<>();
         Map<String, String> initialValues = new LinkedHashMap<>();
         for (Map.Entry<String, List<SQLQueryParameter>> entry : parametersByName.entrySet()) {
             SQLQueryParameter first = entry.getValue().getFirst();
@@ -642,7 +643,7 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
             }
             initialValues.put(entry.getKey(), CommonUtils.notEmpty(value));
             String marker = first.isNamed() ? CommonUtils.notEmpty(first.getOriginalName()) : "?"; //$NON-NLS-1$
-            fields.add(new QueryParameterDialog.Field(new QueryLibraryParameter(entry.getKey()), marker, true));
+            fields.add(new QueryParameterForm.Field(new QueryLibraryParameter(entry.getKey()), marker, true));
         }
         QueryParameterDialog.Answer answer = QueryParameterDialog.openForScript(parent, query.getText(), fields, initialValues);
         if (answer.action() == QueryParameterDialog.Action.RUN) {

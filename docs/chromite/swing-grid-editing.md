@@ -31,7 +31,7 @@ SWT 대조 4순위 B3 작업이고 대상 항목은 다음과 같다([swt-parity
 | `ResultSetValuePanel` | 변경 | 글자 LOB 편집, JSON·XML 정리(Format)와 검사, 파일 단추 자리 |
 | `ResultSetCellContent` | 변경 | 칸 값 전체를 파일로 쓰기, 글자 내용 판단 |
 | `ResultSetCopyFormats` | 변경 | JSON·XML·HTML·SQL INSERT 형식, 고급 복사 대화상자, 결과 표 복사의 글자·HTML 표와 전송 처리기(2026-11-28, "엑셀로 붙여넣는 복사") |
-| `ResultSetDateTimePicker` | 새 | 날짜·시각 선택 대화상자 |
+| `ResultSetDateTimePicker` | 새 | 날짜·시각 선택 대화상자(쿼리 매개변수의 날짜 칸도 씀) |
 | `ResultSetEnumValues` | 새 | ENUM 열의 값(PostgreSQL·MySQL 모델에서 읽음) |
 | `ResultSetPaste` | 새 | 클립보드 글자 나누기, 특수 붙여넣기 설정 |
 | `ResultSetLobFiles` | 새 | LOB 파일 대화상자(마지막 폴더 기억), 파일 읽기·쓰기 |
@@ -570,7 +570,7 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 **같은 원인의 다른 경로**(수동 커밋 세션에서 표를 읽는 UTIL 문장, 이 변경에서 고치지 않았고 실행으로 확인하지 않음, 코드로 찾음):
 - 실행 계획(`SqlPlanExplainer.explain`, 창 문맥의 "Explain query" UTIL 세션): PostgreSQL `EXPLAIN`도 pgjdbc가 BEGIN을 보내고 계획이 표 잠금을 잡는다.
 - 열 값 목록(`SQLQueryColumnValues`, "Read column values" UTIL 세션, 필터 팝업): 결과 문맥에서 표를 읽는다.
-- 쿼리 매개변수 값 목록(`QueryParameterDialog`, 연결 기본 문맥의 "Read parameter values" UTIL 세션).
+- 쿼리 매개변수 값 목록(`QueryParameterForm`, 연결 기본 문맥의 "Read parameter values" UTIL 세션).
 - 같은 원인이 아닌 것: 새 행의 위치 읽기(`readByRowLocator`, UTIL)는 저장의 트랜잭션 안이라 남기는 것이 없다.
 
 위 세 경로는 앱 변경 294에서 추적기 한 곳으로 고쳤다(수동 커밋 문맥의 내부 세션이 끝날 때 DB에 물음,
