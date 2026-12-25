@@ -26,6 +26,9 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourcePermission;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
@@ -85,6 +88,8 @@ import java.util.List;
  *   실행, 조회 쿼리가 그 문장을 보내 세션이 읽기·쓰기가 되고 뒤의 프로시저 호출이 썼다(앱 변경 326, docs/chromite/swing-sql-exec-safety.md
  *   "읽기·쓰기 전환을 모든 경로에서 거절")
  * - 2026-12-15 설정 값 읽기·쓰기를 {@link ConfirmationAnswers}로 옮김(끝내기·드라이버 다운로드 질문과 같은 규칙, 동작은 같음, 앱 변경 384)
+ * - 2026-12-25 UPDATE·DELETE 질문이 바뀔 행의 수와 처음 몇 행을 보임: 문장마다 묻는 연결 종류의 질문({@link #confirmUpdateOrDelete})과 실행이 WHERE
+ *   없는 UPDATE·DELETE 하나일 때의 질문 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  */
 final class SqlExecutionSafety {
 
@@ -142,6 +147,9 @@ final class SqlExecutionSafety {
      *
      * @param text     the editor text that the offsets of the elements refer to (line numbers)
      * @param fileName the included file that {@code text} is, or null for the editor text
+     * @param context  the session that will run the statements, to show the rows of a run of one UPDATE or DELETE; null
+     *                 when statements before these may change them
+     * @param monitor  the calling job's monitor, given with {@code context}
      * @return {@code true} to execute, {@code false} if the user canceled
      */
     static boolean confirmDangerousStatements(
@@ -149,7 +157,9 @@ final class SqlExecutionSafety {
         @NotNull DBPDataSource dataSource,
         @NotNull String text,
         @NotNull List<SQLScriptElement> elements,
-        @Nullable String fileName
+        @Nullable String fileName,
+        @Nullable DBCExecutionContext context,
+        @Nullable DBRProgressMonitor monitor
     ) {
         boolean deleteUpdate = isConfirmDangerousSql();
         boolean drop = isConfirmDropSql();
@@ -159,13 +169,16 @@ final class SqlExecutionSafety {
         List<String> findings = new ArrayList<>();
         StringBuilder sql = new StringBuilder();
         SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
-        for (SQLReadOnlyCheck.Statement statement : SQLReadOnlyCheck.getStatements(dataSource, syntaxManager, elements)) {
+        List<SQLReadOnlyCheck.Statement> statements = SQLReadOnlyCheck.getStatements(dataSource, syntaxManager, elements);
+        SQLQuery updateOrDelete = null;
+        for (SQLReadOnlyCheck.Statement statement : statements) {
             SQLQuery query = statement.query();
             String kind;
             if (drop && SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, query)) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_drop, lineOf(text, statement.offset()));
             } else if (deleteUpdate && query.isDeleteUpdateDangerous()) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_no_where, lineOf(text, statement.offset()), query.getType().name());
+                updateOrDelete = query;
             } else if (deleteUpdate && query.isTruncate()) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_truncate, lineOf(text, statement.offset()));
             } else {
@@ -185,7 +198,33 @@ final class SqlExecutionSafety {
         }
         String message = findings.size() == 1 ? EditorMessages.editor_sql_danger_message_one
             : NLS.bind(EditorMessages.editor_sql_danger_message_many, findings.size());
+        // Other elements of the run (GO 5 repeats the batch) would run before it or run it again
+        if (updateOrDelete != null && statements.size() == 1 && elements.size() == 1 && context != null && monitor != null) {
+            return SqlConfirmDialog.confirmWithRows(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(),
+                context, monitor, updateOrDelete);
+        }
         return SqlConfirmDialog.confirm(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(), true);
+    }
+
+    /**
+     * Engine job thread. The question of a connection type that confirms every statement, for an UPDATE or DELETE: shows the
+     * rows it hits. As {@link SwingPlatformUI#confirmAction} the other statements are asked with, it is not shown in an
+     * unattended run or while exiting.
+     *
+     * @param session the session that will run the query
+     * @param query   the query as it will be sent
+     * @return {@code true} to execute, {@code false} if the user canceled
+     */
+    static boolean confirmUpdateOrDelete(@NotNull Component parent, @NotNull DBCSession session, @NotNull SQLQuery query) {
+        String title = EditorMessages.editor_sql_confirm_title;
+        String message = EditorMessages.editor_sql_confirm_message;
+        String text = query.getText();
+        UnattendedRuns.refuseQuestion(title, message + '\n' + text);
+        if (SwingPlatformUI.skipWhileExiting(title, message + '\n' + text, null)) {
+            return false;
+        }
+        return SqlConfirmDialog.confirmWithRows(parent, title, message, text, session.getExecutionContext(),
+            session.getProgressMonitor(), query);
     }
 
     private static int lineOf(@NotNull String text, int offset) {

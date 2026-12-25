@@ -92,6 +92,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 값 패널 이미지 확대 단추의 도구 설명 {@code editor_value_zoom_*} (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  * - 2026-12-19 결과 표의 Excel에서 열기 {@code editor_grid_open_xlsx}, {@code _tip}, {@code editor_export_cant_open_xlsx}
  *   (앱 변경 447 P43, docs/chromite/swing-data-transfer.md "Excel에서 열기")
+ * - 2026-12-25 UPDATE·DELETE 확인 질문 {@code editor_sql_confirm_*}과 바뀔 행의 줄 {@code editor_sql_affected_*}
+ *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -134,6 +136,14 @@ public class EditorMessages extends NLS {
     public static String editor_sql_danger_no_where;
     public static String editor_sql_danger_drop;
     public static String editor_sql_danger_truncate;
+    public static String editor_sql_confirm_title;
+    public static String editor_sql_confirm_message;
+    public static String editor_sql_affected_counting;
+    public static String editor_sql_affected_update;
+    public static String editor_sql_affected_delete;
+    public static String editor_sql_affected_not_countable;
+    public static String editor_sql_affected_open_transaction;
+    public static String editor_sql_affected_failed;
     public static String editor_sql_discard_and_execute;
     public static String editor_sql_discard_confirm_one;
     public static String editor_sql_discard_confirm_many;

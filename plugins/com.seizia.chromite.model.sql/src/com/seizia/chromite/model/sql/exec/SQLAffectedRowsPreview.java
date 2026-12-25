@@ -1,0 +1,386 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.model.sql.exec;
+
+import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBCResultSet;
+import com.seizia.chromite.model.exec.DBCSavepoint;
+import com.seizia.chromite.model.exec.DBCServerTransaction;
+import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.exec.DBCStatementType;
+import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.DBCTransactionProbe;
+import com.seizia.chromite.model.qm.QMTransactionState;
+import com.seizia.chromite.model.qm.QMUtils;
+import com.seizia.chromite.model.runtime.AbstractJob;
+import com.seizia.chromite.model.runtime.BlockCanceler;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLQuery;
+import org.eclipse.core.runtime.IStatus;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+
+/**
+ * Counts and reads the rows an UPDATE or DELETE will hit ({@link SQLAffectedRowsQuery}), in the session that will run it.
+ *
+ * 설계:
+ * <ul>
+ *     <li>같은 세션에서만 센다. 다른 연결은 커밋하지 않은 변경, 임시 테이블, 세션 설정을 보지 못해 다른 수를 준다.</li>
+ *     <li>사용자의 트랜잭션은 끝내지 않는다. 세기 전에 서버에 물어({@link DBCTransactionProbe}) 열린 트랜잭션이 없으면 세고, 수동 커밋이면
+ *     세느라 열린 트랜잭션을 바로 롤백한다. 사용자가 답을 고르는 동안 잠금이나 스냅숏을 쥐지 않기 위해서다.</li>
+ *     <li>열린 트랜잭션에서는 저장점을 두고 세며, 실패하거나 취소되면 그 저장점까지만 롤백한다(PostgreSQL은 실패한 문장이 트랜잭션을 중단시킨다).
+ *     저장점을 둘 수 없으면 세지 않는다. 다음 데이터베이스는 저장점이 있어도 열린 트랜잭션에서 세지 않는다.
+ *     <ul>
+ *         <li>SQL Server: 변환 오류(245)가 {@code XACT_ABORT OFF}에서도 트랜잭션 전체를 롤백하고, {@code ON}이면 취소도 그렇다. 쥔 것이 없는
+ *         트랜잭션({@link QMUtils#isNothingToLose})만 앱의 것으로 보고 센다.</li>
+ *         <li>MySQL·MariaDB: REPEATABLE READ(기본값)의 SELECT는 트랜잭션이 시작한 때의 행을 읽고 UPDATE는 지금의 행을 바꿔 수가 다르다.
+ *         지금 트랜잭션의 격리 수준은 권한 없이 확실히 읽을 수 없다.</li>
+ *         <li>서버에 물을 수 없는 데이터베이스: 실패한 문장이 트랜잭션에 무엇을 하는지 모른다. 앱의 기록에 열린 것이 없을 때만 센다.</li>
+ *     </ul></li>
+ *     <li>T-SQL의 {@code SET ROWCOUNT n}은 UPDATE를 n행에서 멈추지만 {@code COUNT_BIG}은 그대로다. 세기 전에 읽어({@code DBCC USEROPTIONS})
+ *     켜져 있거나 읽지 못하면 세지 않는다.</li>
+ *     <li>사용자가 실행한 문장이 아니므로 세션의 기록을 끈다({@link DBCSession#enableLogging}): 실행 기록과 트랜잭션 로그에 남지 않고, 스마트
+ *     커밋도 움직이지 않는다. 앱의 롤백은 트랜잭션 표시에 그대로 반영된다({@link QMUtils#handleUnloggedTransactionEnd}).</li>
+ *     <li>{@link #run}은 부른 스레드에서 세고, 세션이 다시 빈 뒤에만 돌아온다. {@link #cancel}은 다른 스레드에서 부르고 기다리지 않는다.
+ *     드라이버는 문장이 서버에 간 뒤의 취소만 받으므로 {@link #run}이 끝날 때까지 되풀이해 보낸다. 사용자의 작업을 멈추지 않도록 진행
+ *     모니터는 취소하지 않는다.</li>
+ * </ul>
+ *
+ * 변경 이력:
+ * - 2026-12-25 최초 작성: UPDATE·DELETE를 실행하기 전에 바뀔 행 보기 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ */
+public final class SQLAffectedRowsPreview {
+
+    private static final Log log = Log.getLog(SQLAffectedRowsPreview.class);
+
+    /**
+     * Rows read at most.
+     */
+    public static final int MAX_ROWS = 10;
+
+    private static final int CANCEL_INTERVAL_MS = 200;
+
+    /**
+     * How the preview ended.
+     */
+    public enum Status {
+        /** Counted; the rows were read when there are some. */
+        DONE,
+        /** The rows can't be told with certainty from the statement or because of a session setting. */
+        NOT_COUNTABLE,
+        /** Not counted in this open transaction. */
+        OPEN_TRANSACTION,
+        /** The server or the driver failed ({@link Result#error}). */
+        FAILED,
+        /** {@link #cancel} or the monitor ended it. */
+        CANCELED
+    }
+
+    public record Result(@NotNull Status status, @Nullable Throwable error) {
+    }
+
+    /**
+     * Takes what was read, in the thread of {@link #run}.
+     */
+    public interface Receiver {
+        void rowsCounted(long count);
+
+        /**
+         * Reads the open result set ({@link #MAX_ROWS} rows at most) and leaves closing it to the caller.
+         */
+        void readRows(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBException;
+    }
+
+    private final DBCExecutionContext context;
+    private final SQLQuery query;
+    // Guards the fields below
+    private final Object lock = new Object();
+    @Nullable
+    private DBCStatement statement;
+    @Nullable
+    private DBRProgressMonitor monitor;
+    private boolean canceled;
+    private boolean canceling;
+    private boolean finished;
+
+    /**
+     * @param context the session that will run the statement
+     * @param query   one statement as it will be sent, its parameters filled in
+     */
+    public SQLAffectedRowsPreview(@NotNull DBCExecutionContext context, @NotNull SQLQuery query) {
+        this.context = context;
+        this.query = query;
+    }
+
+    /**
+     * Counts and reads the rows. Returns when the session is free again and its transaction is as it was before. To be
+     * called once, never in the UI thread.
+     */
+    @NotNull
+    public Result run(@NotNull DBRProgressMonitor monitor, @NotNull Receiver receiver) {
+        synchronized (lock) {
+            this.monitor = monitor;
+        }
+        try {
+            SQLAffectedRowsQuery rowsQuery = SQLAffectedRowsQuery.create(context.getDataSource(), query);
+            if (rowsQuery == null) {
+                return new Result(Status.NOT_COUNTABLE, null);
+            }
+            return run(monitor, rowsQuery, receiver);
+        } catch (Throwable e) {
+            if (isCanceled(monitor)) {
+                return new Result(Status.CANCELED, null);
+            }
+            log.debug("Can't read the rows a statement will change: " + e.getMessage());
+            return new Result(Status.FAILED, e);
+        } finally {
+            synchronized (lock) {
+                finished = true;
+                lock.notifyAll();
+            }
+        }
+    }
+
+    @NotNull
+    private Result run(@NotNull DBRProgressMonitor monitor, @NotNull SQLAffectedRowsQuery rowsQuery, @NotNull Receiver receiver)
+        throws DBException {
+        SQLDialect dialect = context.getDataSource().getSQLDialect();
+        boolean transactSql = SQLReadOnlyCheck.isTransactSql(dialect);
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        boolean manualCommit = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
+        // Null when the database can't be asked: the app's record of the statements run decides
+        DBCServerTransaction transaction = context instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
+        boolean noTransaction = transaction == null
+            ? QMUtils.getTransactionState(context).getStatus() == QMTransactionState.Status.NONE
+            : transaction.kind() == DBCServerTransaction.Kind.NONE || transactSql && manualCommit && QMUtils.isNothingToLose(context);
+        if (!noTransaction && (transactSql || dialect.getExecutableCommentPrefixes().length > 0 || transaction == null
+            || transaction.kind() == DBCServerTransaction.Kind.FAILED || transaction.holds().contains(DBCServerTransaction.Hold.ABORTED))) {
+            return new Result(Status.OPEN_TRANSACTION, null);
+        }
+        try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read the rows a statement will change")) {
+            session.enableLogging(false);
+            DBCSavepoint savepoint = null;
+            if (!noTransaction) {
+                savepoint = setSavepoint(monitor, txnManager);
+                if (savepoint == null) {
+                    return new Result(Status.OPEN_TRANSACTION, null);
+                }
+            }
+            boolean failed = true;
+            try {
+                if (transactSql && !isRowCountUnlimited(session)) {
+                    failed = false;
+                    return new Result(isCanceled(monitor) ? Status.CANCELED : Status.NOT_COUNTABLE, null);
+                }
+                long[] count = {-1};
+                execute(session, rowsQuery.getCountText(), 0, resultSet -> {
+                    if (resultSet.nextRow() && resultSet.getAttributeValue(0) instanceof Number number) {
+                        count[0] = number.longValue();
+                    }
+                });
+                if (count[0] < 0) {
+                    failed = false;
+                    return new Result(Status.NOT_COUNTABLE, null);
+                }
+                receiver.rowsCounted(count[0]);
+                if (count[0] > 0) {
+                    execute(session, rowsQuery.getRowsText(MAX_ROWS), rowsQuery.isLimitInText() ? 0 : MAX_ROWS,
+                        resultSet -> receiver.readRows(session, resultSet));
+                }
+                failed = false;
+                return new Result(Status.DONE, null);
+            } finally {
+                if (savepoint != null) {
+                    endSavepoint(session, txnManager, savepoint, failed);
+                } else if (manualCommit) {
+                    // The transaction that the reads began holds nothing of the user's
+                    try {
+                        txnManager.rollback(session, null);
+                    } catch (Throwable e) {
+                        log.debug("Can't end the transaction of the preview", e);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * T-SQL: whether {@code SET ROWCOUNT} is off. It stops an UPDATE or DELETE after that many rows and does not change a count.
+     */
+    private boolean isRowCountUnlimited(@NotNull DBCSession session) {
+        boolean[] state = {false, false};
+        try {
+            execute(session, "DBCC USEROPTIONS WITH NO_INFOMSGS", 0, resultSet -> { //$NON-NLS-1$
+                while (resultSet.nextRow()) {
+                    state[0] = true;
+                    if ("rowcount".equalsIgnoreCase(String.valueOf(resultSet.getAttributeValue(0)))) { //$NON-NLS-1$
+                        state[1] = !"0".equals(String.valueOf(resultSet.getAttributeValue(1)).trim()); //$NON-NLS-1$
+                    }
+                }
+            });
+        } catch (DBException e) {
+            log.debug("Can't read the session's SET options: " + e.getMessage());
+            return false;
+        }
+        return state[0] && !state[1];
+    }
+
+    private interface ResultReader {
+        void read(@NotNull DBCResultSet resultSet) throws DBException;
+    }
+
+    /**
+     * Runs one SELECT as {@link #cancel} can stop it.
+     *
+     * @param limit rows to read at most, 0 when the text limits them
+     */
+    private void execute(@NotNull DBCSession session, @NotNull String text, int limit, @NotNull ResultReader reader) throws DBException {
+        // As plain text: the server reads the statement as it reads the user's one
+        try (DBCStatement selectStatement = session.prepareStatement(DBCStatementType.SCRIPT, text, false, false, false)) {
+            if (limit > 0) {
+                selectStatement.setLimit(0, limit);
+            }
+            selectStatement.setResultsFetchSize(MAX_ROWS);
+            synchronized (lock) {
+                if (canceled || session.getProgressMonitor().isCanceled()) {
+                    throw new DBCException("Canceled");
+                }
+                statement = selectStatement;
+            }
+            try {
+                if (selectStatement.executeStatement()) {
+                    try (DBCResultSet resultSet = selectStatement.openResultSet()) {
+                        if (resultSet != null) {
+                            reader.read(resultSet);
+                        }
+                    }
+                }
+            } finally {
+                synchronized (lock) {
+                    statement = null;
+                }
+            }
+            if (isCanceled(session.getProgressMonitor())) {
+                throw new DBCException("Canceled");
+            }
+        }
+    }
+
+    @Nullable
+    private static DBCSavepoint setSavepoint(@NotNull DBRProgressMonitor monitor, @Nullable DBCTransactionManager txnManager) {
+        if (txnManager == null) {
+            return null;
+        }
+        try {
+            // Tried, not asked: supportsSavepoints() of JDBC data sources is always false
+            return txnManager.setSavepoint(monitor, null);
+        } catch (Throwable e) {
+            log.debug("Can't set a savepoint before the preview: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static void endSavepoint(
+        @NotNull DBCSession session,
+        @NotNull DBCTransactionManager txnManager,
+        @NotNull DBCSavepoint savepoint,
+        boolean failed
+    ) {
+        if (failed) {
+            try {
+                txnManager.rollback(session, savepoint);
+            } catch (Throwable e) {
+                log.warn("Can't roll back the preview to its savepoint", e);
+            }
+        }
+        try {
+            txnManager.releaseSavepoint(session.getProgressMonitor(), savepoint);
+        } catch (Throwable e) {
+            // Oracle has no release: the savepoint stays until the transaction ends
+            log.debug("Can't release the savepoint of the preview: " + e.getMessage());
+        }
+    }
+
+    private boolean isCanceled(@NotNull DBRProgressMonitor monitor) {
+        synchronized (lock) {
+            return canceled || monitor.isCanceled();
+        }
+    }
+
+    /**
+     * Stops the preview; {@link #run} returns when it has stopped. Can be called from any thread, returns at once.
+     */
+    public void cancel() {
+        synchronized (lock) {
+            canceled = true;
+            if (finished || canceling) {
+                return;
+            }
+            canceling = true;
+        }
+        AbstractJob job = new AbstractJob("Cancel reading the rows a statement will change") {
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor cancelMonitor) {
+                cancelUntilFinished();
+                return org.eclipse.core.runtime.Status.OK_STATUS;
+            }
+        };
+        job.setSystem(true);
+        job.setUser(false);
+        job.schedule();
+    }
+
+    private void cancelUntilFinished() {
+        while (true) {
+            DBCStatement running;
+            DBRProgressMonitor runMonitor;
+            synchronized (lock) {
+                if (finished) {
+                    return;
+                }
+                running = statement;
+                runMonitor = monitor;
+            }
+            if (running != null && runMonitor != null) {
+                try {
+                    BlockCanceler.cancelBlock(runMonitor, running);
+                } catch (Throwable e) {
+                    log.debug("Can't cancel the preview: " + e.getMessage());
+                }
+            }
+            synchronized (lock) {
+                if (finished) {
+                    return;
+                }
+                try {
+                    lock.wait(CANCEL_INTERVAL_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+}

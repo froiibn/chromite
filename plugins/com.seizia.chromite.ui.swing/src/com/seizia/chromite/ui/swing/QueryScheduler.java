@@ -483,7 +483,7 @@ final class QueryScheduler {
 
         @NotNull
         @Override
-        public QueryConfirmation confirmQueryExecution(@NotNull SQLQuery query, boolean scriptMode) {
+        public QueryConfirmation confirmQueryExecution(@NotNull DBCSession session, @NotNull SQLQuery query, boolean scriptMode) {
             if (collector.error == null) {
                 collector.error = ToolsMessages.scheduler_confirmation_needed;
             }

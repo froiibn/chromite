@@ -103,6 +103,8 @@ import java.util.Map;
  *   쿼리 창과 Query Library 예약 실행으로 보내져 썼고, 예약 실행은 포함한 파일의 쓰는 문장도 보냈다. 거절은 명령의 오류로 실행을 멈추고(앞 문장은
  *   보낸 뒤) 거절한 문장은 보내지 않는다 (앱 변경 346, docs/chromite/swing-sql-exec-safety.md "명령이 만든 문장")
  * - 2026-12-21 Chromite: 진행 글의 쿼리(512자)를 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-25 Chromite: 매개변수를 실행 확인 질문보다 먼저 채움. 질문이 보낼 문장 그대로를 보여 주고 그 문장이 바꿀 행을 셀 수 있게. 질문에
+ *   세션을 넘김 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -615,11 +617,29 @@ public class SQLQueryExecuteJob extends DataSourceJob {
     ) {
         lastError = null;
 
+        final SQLQuery originalQuery = sqlQuery;
+
+        DBRProgressMonitor monitor = session.getProgressMonitor();
+        monitor.beginTask("Get data receiver", 1);
+        monitor.subTask("Create results view");
+        if (!elementContext.fillQueryParameters(
+            originalQuery,
+            () -> handler.getDataReceiver(originalQuery, resultSetNumber),
+            CommonUtils.isBitSet(fetchFlags, DBSDataContainer.FLAG_REFRESH)
+        )) {
+            // User canceled
+            canceledByUser = true;
+            return false;
+        }
+        monitor.done();
+
+        // Asked after the parameters are filled in: the question shows the statement that will be sent and the rows it hits
         if (!skipConfirmation && getDataSourceContainer().getConnectionConfiguration().getConnectionType().isConfirmExecute()) {
             // Validate all transactional queries
             if (!SQLSemanticProcessor.isSelectQuery(session.getDataSource().getSQLDialect(), sqlQuery.getText())) {
 
-                SQLQueryExecuteHandler.QueryConfirmation confirmResult = handler.confirmQueryExecution(sqlQuery, queries.size() > 1);
+                SQLQueryExecuteHandler.QueryConfirmation confirmResult = handler.confirmQueryExecution(
+                    session, sqlQuery, queries.size() > 1);
                 switch (confirmResult) {
                     case NO:
                         return true;
@@ -637,22 +657,6 @@ public class SQLQueryExecuteJob extends DataSourceJob {
 
         final DBCExecutionContext executionContext = getExecutionContext();
         final DBPDataSource dataSource = executionContext.getDataSource();
-
-        final SQLQuery originalQuery = sqlQuery;
-
-        DBRProgressMonitor monitor = session.getProgressMonitor();
-        monitor.beginTask("Get data receiver", 1);
-        monitor.subTask("Create results view");
-        if (!elementContext.fillQueryParameters(
-            originalQuery,
-            () -> handler.getDataReceiver(originalQuery, resultSetNumber),
-            CommonUtils.isBitSet(fetchFlags, DBSDataContainer.FLAG_REFRESH)
-        )) {
-            // User canceled
-            canceledByUser = true;
-            return false;
-        }
-        monitor.done();
 
         long startTime = System.currentTimeMillis();
         boolean startQueryAlerted = false;

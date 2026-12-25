@@ -32,6 +32,7 @@ import com.seizia.chromite.ui.swing.internal.ValueEditMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -75,6 +76,8 @@ import java.util.List;
  *   끝까지 실행하지 않음 (앱 변경 414 검토)
  * - 2026-12-19 표의 칸이 결과 표처럼 한 줄로 보임({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다
  *   (결함 486, docs/chromite/swing-value-editors.md "커서 보기")
+ * - 2026-12-25 행 읽기({@link #readRows})와 표({@link #createTable})를 메서드로 나눔: 실행 전 바뀔 행 미리 보기({@link SqlConfirmDialog})도 쓴다.
+ *   커서 보기의 동작은 같다 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  */
 final class ResultSetCursorView {
 
@@ -147,9 +150,6 @@ final class ResultSetCursorView {
     @NotNull
     static Snapshot read(@NotNull DBCSession session, @NotNull DBDCursor cursor, @NotNull String display, long maxRows) {
         long limit = maxRows > 0 ? maxRows : DEFAULT_MAX_ROWS;
-        List<String[]> rows = new ArrayList<>();
-        String[] columns = new String[0];
-        boolean truncated = false;
         // A failed FETCH aborts PostgreSQL's transaction; other databases keep it (and Oracle's SAVEPOINT would begin one)
         DBCSavepoint savepoint = cursor instanceof PostgreRefCursor ? setReadSavepoint(session) : null;
         boolean failed = true;
@@ -158,43 +158,55 @@ final class ResultSetCursorView {
         try (DBCResultSet resultSet = cursor instanceof PostgreRefCursor refCursor
             ? refCursor.openResultSet(session, limit + 1)
             : cursor.openResultSet(session)) {
-            List<? extends DBCAttributeMetaData> attributes = resultSet.getMeta().getAttributes();
-            int count = attributes.size();
-            columns = new String[count];
-            DBDValueHandler[] handlers = new DBDValueHandler[count];
-            for (int i = 0; i < count; i++) {
-                DBCAttributeMetaData attribute = attributes.get(i);
-                columns[i] = CommonUtils.isEmpty(attribute.getLabel()) ? attribute.getName() : attribute.getLabel();
-                handlers[i] = DBUtils.findValueHandler(session, attribute);
-            }
-            while (resultSet.nextRow()) {
-                if (rows.size() >= limit) {
-                    truncated = true;
-                    break;
-                }
-                String[] row = new String[count];
-                for (int i = 0; i < count; i++) {
-                    DBCAttributeMetaData attribute = attributes.get(i);
-                    Object value = null;
-                    try {
-                        value = handlers[i].fetchValueObject(session, resultSet, attribute, attribute.getOrdinalPosition());
-                        row[i] = DBUtils.isNullValue(value) ? null : handlers[i].getValueDisplayString(attribute, value, DBDDisplayFormat.UI);
-                    } finally {
-                        DBUtils.releaseValue(value);
-                    }
-                }
-                rows.add(row);
-            }
+            Snapshot snapshot = readRows(session, resultSet, display, limit);
             failed = false;
-            return new Snapshot(display, columns, rows, truncated, null);
+            return snapshot;
         } catch (Throwable e) {
             log.debug("Can't read the rows of cursor " + display, e);
-            return new Snapshot(display, columns, rows, false, ErrorText.describeLine(e));
+            return new Snapshot(display, new String[0], List.of(), false, ErrorText.describeLine(e));
         } finally {
             if (savepoint != null) {
                 endReadSavepoint(session, savepoint, failed);
             }
         }
+    }
+
+    /**
+     * Reads the rows of an open result set as the grid's display strings (a LOB as its placeholder) and releases the values.
+     *
+     * @param limit rows to read at most; one row more is asked for to tell whether there are more
+     */
+    @NotNull
+    static Snapshot readRows(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, @NotNull String display, long limit)
+        throws DBException {
+        List<String[]> rows = new ArrayList<>();
+        List<? extends DBCAttributeMetaData> attributes = resultSet.getMeta().getAttributes();
+        int count = attributes.size();
+        String[] columns = new String[count];
+        DBDValueHandler[] handlers = new DBDValueHandler[count];
+        for (int i = 0; i < count; i++) {
+            DBCAttributeMetaData attribute = attributes.get(i);
+            columns[i] = CommonUtils.isEmpty(attribute.getLabel()) ? attribute.getName() : attribute.getLabel();
+            handlers[i] = DBUtils.findValueHandler(session, attribute);
+        }
+        while (resultSet.nextRow()) {
+            if (rows.size() >= limit) {
+                return new Snapshot(display, columns, rows, true, null);
+            }
+            String[] row = new String[count];
+            for (int i = 0; i < count; i++) {
+                DBCAttributeMetaData attribute = attributes.get(i);
+                Object value = null;
+                try {
+                    value = handlers[i].fetchValueObject(session, resultSet, attribute, attribute.getOrdinalPosition());
+                    row[i] = DBUtils.isNullValue(value) ? null : handlers[i].getValueDisplayString(attribute, value, DBDDisplayFormat.UI);
+                } finally {
+                    DBUtils.releaseValue(value);
+                }
+            }
+            rows.add(row);
+        }
+        return new Snapshot(display, columns, rows, false, null);
     }
 
     /**
@@ -244,6 +256,27 @@ final class ResultSetCursorView {
      * @param displayOptions the display settings of the result's connection
      */
     static void show(@NotNull Component parent, @NotNull String columnName, @NotNull Snapshot snapshot, @NotNull ResultSetDisplayOptions displayOptions) {
+        JScrollPane scroll = new JScrollPane(createTable(snapshot, displayOptions));
+        scroll.setPreferredSize(new Dimension(620, 300));
+
+        JLabel status = new JLabel(snapshot.error() != null ? snapshot.error() : snapshot.describeRows());
+        status.setToolTipText(status.getText());
+        status.putClientProperty(FlatClientProperties.STYLE, snapshot.error() != null
+            ? "foreground: $Chromite.status.error" //$NON-NLS-1$
+            : "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+        JPanel content = new JPanel(new BorderLayout(0, 6));
+        if (snapshot.error() == null) {
+            content.add(scroll, BorderLayout.CENTER);
+        }
+        content.add(status, snapshot.error() == null ? BorderLayout.SOUTH : BorderLayout.CENTER);
+        ResultSetValueDialogs.showView(parent, NLS.bind(ValueEditMessages.valueedit_cursor_title, columnName), content, null);
+    }
+
+    /**
+     * A read-only table of the rows (EDT).
+     */
+    @NotNull
+    static JTable createTable(@NotNull Snapshot snapshot, @NotNull ResultSetDisplayOptions displayOptions) {
         JTable table = new JTable(new AbstractTableModel() {
             @Override
             public int getRowCount() {
@@ -286,19 +319,6 @@ final class ResultSetCursorView {
         for (int i = 0; i < snapshot.columns().length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(140);
         }
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setPreferredSize(new Dimension(620, 300));
-
-        JLabel status = new JLabel(snapshot.error() != null ? snapshot.error() : snapshot.describeRows());
-        status.setToolTipText(status.getText());
-        status.putClientProperty(FlatClientProperties.STYLE, snapshot.error() != null
-            ? "foreground: $Chromite.status.error" //$NON-NLS-1$
-            : "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
-        JPanel content = new JPanel(new BorderLayout(0, 6));
-        if (snapshot.error() == null) {
-            content.add(scroll, BorderLayout.CENTER);
-        }
-        content.add(status, snapshot.error() == null ? BorderLayout.SOUTH : BorderLayout.CENTER);
-        ResultSetValueDialogs.showView(parent, NLS.bind(ValueEditMessages.valueedit_cursor_title, columnName), content, null);
+        return table;
     }
 }
