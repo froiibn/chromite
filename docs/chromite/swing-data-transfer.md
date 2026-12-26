@@ -478,6 +478,18 @@ SQL Server·MariaDB 원본 22열). PostgreSQL → SQL Server·MariaDB의 `c_nume
     키 열은 NOT NULL로 만든다(SQL Server는 NULL 허용 열에 기본 키를 만들지 못하고, 괄호가 있는 형식은 원본의 NOT NULL이 옮겨지지 않았다).
     키 열 가운데 건너뛴 열이 있으면 만들지 않는다. 대상 DDL 탭에 같은 문장이 보인다. 고유 키·인덱스·외래 키는 옮기지 않는다(아래 "남긴 것").
     `ALTER TABLE … ADD PRIMARY KEY`는 PostgreSQL·SQL Server·MariaDB·Oracle이 같은 문법이라 드라이버별 제약 조건 관리자를 쓰지 않았다.
+  - 나중에 키를 더할 수 없는 대상(결함 729, 2026-12-26): SQLite에는 `ALTER TABLE … ADD PRIMARY KEY`가 없어, 기본 키가 있는 테이블을 복사하면 `CREATE TABLE`
+    다음 문장이 실패하고 빈 테이블만 남았다. 만드는 방법을 데이터베이스 이름이 아니라 대상 모델의 답으로 정한다.
+
+    | 대상 모델의 답 | 기본 키 | 해당 |
+    | --- | --- | --- |
+    | 방언이 `ALTER TABLE`을 지원(`supportsAlterTableStatement`) | 위의 `ALTER TABLE` 문장 | PostgreSQL, SQL Server, MySQL·MariaDB, Oracle, H2 등(문장이 전과 같음) |
+    | 지원하지 않음 | 키 관리자로 만든 키를 `CREATE TABLE` 안에 `CONSTRAINT <테이블>_pk PRIMARY KEY (…)`로 | SQLite(LibSQL·D1 포함), Hive, Databricks, CUBRID 샤드 |
+    | 키 관리자가 없거나 키를 만들 수 없다고 답함(`canCreateObject`) | 만들지 않음 | PrestoDB, Calcite Avatica, Kylin, Manticore(`supports-table-constraints=false`), Timeplus |
+
+    둘째 줄은 테이블 디자이너가 새 테이블을 만드는 길과 같다. 같은 명령 컨텍스트에서 만든 키를 `SQLTableManager`가 `CREATE TABLE`에 넣고, 이름도 디자이너가
+    제안하는 이름이다. 대상 DDL 탭은 같은 메서드의 결과를 보인다. 데이터 가져오기와 결과 표의 CREATE TABLE 생성도 이 메서드를 쓰지만 원본에 기본 키가 없어 달라지지 않는다.
+    셋째 줄과 Hive·Databricks·CUBRID 샤드는 시험 서버가 없어 실행해 보지 못했다.
 - **Oracle 열 복사의 문자 길이 단위(#51):** 테이블 디자이너에서 기존 열을 복사·붙여넣으면(`OracleTableColumnManager.copyColumnProperties`) 길이 숫자만 옮겨
   `VARCHAR2(50 CHAR)` 열의 복사본이 `VARCHAR2(50)`(바이트)이 되었다. 단위(`OracleTableColumn.setCharLengthSemantics`)도 옮긴다.
 - **`MAX_STRING_SIZE`(#52):** 다른 DB 문자열을 `VARCHAR2(n CHAR)`로 둘지 `CLOB`으로 둘지 정하는 한도가 4000으로 고정이었다(`OracleSQLDialect`).
@@ -1438,6 +1450,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 형식 매핑에 남은 것: MariaDB `TIME`의 24시간 넘는 값 → Oracle. (2026-11-07 오후에 Oracle 대상 값 바인딩, MariaDB `uuid`, 바이트 길이,
   정밀도 없는 `numeric`을, 밤에 `bit` → `boolean`, Oracle 열 복사의 길이 단위, `MAX_STRING_SIZE`를 고쳤고 `NUMBER(p,0)` → `numeric(p,0)`을 확인 —
   위 "Oracle 대상과 남은 매핑", "남은 매핑과 기본 키")
+- 새 테이블을 만든 뒤의 문장이 실패하면 오류에 실행한 스크립트를 보이고, 이미 만든 빈 테이블은 지우지 않고 남긴다.
 - 새 테이블에는 기본 키만 옮긴다. 고유 키·인덱스·외래 키·CHECK, 키가 아닌 열의 NOT NULL(괄호가 있는 형식일 때, 모델 그대로)은 옮기지 않는다.
 - `MAX_STRING_SIZE = EXTENDED` 경로는 시험 DB에서 확인하지 못했다.
 - 여러 스키마를 복사할 때 원본 스키마마다 같은 이름의 대상 스키마로 나눠 보내기(모델의 대상 컨테이너가 하나라 다루지 않음).
@@ -1536,3 +1549,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-21 결함 663(`chromite/defect-663-xlsx-other-cells-limit`): XLSX 내보내기의 머리글 칸(열 이름·설명), SQL 시트 칸, 형식 설정의 글로 쓰는 데이터
   칸도 32,767자 한도로 자르고 알림에 종류별로 셈(전에는 긴 열 설명·이름이 내보내기를 실패시켰고 긴 SQL은 SQL 시트를 말없이 비웠음). 위 "엑셀 칸 한도".
   회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: XLSX 내보내기의 머리글과 Export SQL 시트, 자른 칸 알림).
+- 2026-12-26 결함 729(`chromite/task-729-copy-to-sqlite`): `ALTER TABLE`이 없는 대상(SQLite 등)의 새 테이블은 기본 키를 `CREATE TABLE` 안에 넣고, 키가 없는
+  대상에는 키 문장을 만들지 않음(전에는 키 문장이 실패해 빈 테이블만 남고 행이 복사되지 않음). 다른 대상의 문장은 그대로. 위 "남은 매핑과 기본 키". 회귀 테스트는
+  실행하지 않았다(영향받을 수 있는 기능: 새 테이블을 만드는 테이블·데이터베이스 복사와 그 저장된 작업, 대상 DDL 탭).

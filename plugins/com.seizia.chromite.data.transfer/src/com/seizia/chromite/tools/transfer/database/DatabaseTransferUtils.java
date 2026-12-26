@@ -28,15 +28,18 @@ import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
+import com.seizia.chromite.model.impl.struct.AbstractTableConstraint;
 import com.seizia.chromite.model.navigator.DBNModel;
 import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
+import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
 import com.seizia.chromite.runtime.properties.PropertySourceEditable;
@@ -57,12 +60,18 @@ import java.util.*;
 *   (docs/chromite/model-fixes.md "작은 모델·안전·라이선스 수정")
 * - 2026-12-16 Chromite: 새 테이블에 원본 주석을 먼저 넣고 매핑의 바뀐 속성을 그 뒤에 넣음. 테이블 속성에 적은 설명이 원본 주석으로
 *   덮이던 것(결함 419, docs/chromite/swing-data-transfer.md "새 테이블 속성")
+* - 2026-12-26 Chromite: 새 테이블의 기본 키를 대상이 할 수 있는 방법으로 만듦. ALTER TABLE이 없는 대상(SQLite 등)은 CREATE TABLE
+*   안에 넣고, 키가 없는 대상에는 만들지 않음. 키 문장이 실패해 빈 테이블만 남던 것(결함 729, docs/chromite/swing-data-transfer.md
+*   "남은 매핑과 기본 키")
 */
 public class DatabaseTransferUtils {
 
     private static final Log log = Log.getLog(DatabaseTransferUtils.class);
 
     private static final boolean USE_STRUCT_DDL = true;
+
+    // As the table designer names a new primary key
+    private static final String PRIMARY_KEY_SUFFIX = "_pk";
 
     private static final Pair<DBPDataKind, String> DATA_TYPE_UNKNOWN = new Pair<>(DBPDataKind.UNKNOWN, null);
     private static final Pair<DBPDataKind, String> DATA_TYPE_INTEGER = new Pair<>(DBPDataKind.NUMERIC, "INTEGER");
@@ -404,7 +413,7 @@ public class DatabaseTransferUtils {
      * @param containerMapping mapping container
      * @param actions will be filled by persist actions
      * @param changedProperties list of properties what feature table must have
-     * @param createPrimaryKey whether a new table gets the primary key of the source table
+     * @param createPrimaryKey whether a new table gets the primary key of the source table (if the target can have one)
      * @return DBSEntity table object that can be used as temporary to work with its properties, for example
      * @throws DBException on any DB error
      */
@@ -428,7 +437,7 @@ public class DatabaseTransferUtils {
             }
             Class<? extends DBSEntityAttribute> attrClass;
             SQLObjectEditor<DBSEntityAttribute, ?> attributeManager;
-            Class<?>[] childTypes;
+            Class<? extends DBSEntityConstraint> keyClass = null;
             if (executionContext.getDataSource().getInfo().isDynamicMetadata()) {
                 attrClass = null;
                 attributeManager = null;
@@ -437,12 +446,13 @@ public class DatabaseTransferUtils {
                     throw new DBException(
                         "Table create not supported by " + executionContext.getDataSource().getContainer().getDriver().getName());
                 }
-                childTypes = dbeStructEditor.getChildTypes();
+                Class<?>[] childTypes = dbeStructEditor.getChildTypes();
                 attrClass = BeanUtils.findAssignableType(childTypes, DBSEntityAttribute.class);
                 if (attrClass == null) {
                     throw new DBException("Column manager not found for '" + tableClass.getName() + "'");
                 }
                 attributeManager = editorsRegistry.getObjectManager(attrClass, SQLObjectEditor.class);
+                keyClass = BeanUtils.findAssignableType(childTypes, DBSEntityConstraint.class);
             }
 
             Map<String, Object> options = new HashMap<>();
@@ -550,6 +560,26 @@ public class DatabaseTransferUtils {
                 }
             }
 
+            // No key when a key column is not copied or the target has no keys (its table or key manager says so)
+            SQLObjectEditor<DBSEntityConstraint, ?> keyManager =
+                keyClass == null || primaryKeyNames.isEmpty() || primaryKeyColumns.size() != primaryKeyNames.size() ?
+                    null : editorsRegistry.getObjectManager(keyClass, SQLObjectEditor.class);
+            boolean canCreateKey = keyManager != null && keyManager.canCreateObject(table);
+            SQLDialect dialect = SQLUtils.getDialectFromDataSource(executionContext.getDataSource());
+            boolean keyInTable = canCreateKey && !dialect.supportsAlterTableStatement();
+            if (keyInTable) {
+                // A key can't be added later here: the create command takes the new key into CREATE TABLE
+                DBSEntityConstraint key = keyManager.createNewObject(monitor, commandContext, table, null, options);
+                if (!(key instanceof AbstractTableConstraint<?, ?> tableKey)) {
+                    throw new DBException("Primary key columns cannot be set for " + keyClass.getName());
+                }
+                tableKey.setConstraintType(DBSEntityConstraintType.PRIMARY_KEY);
+                tableKey.setName(dialect.getUnquotedIdentifier(tableFinalName, true) + PRIMARY_KEY_SUFFIX);
+                for (String name : primaryKeyNames) {
+                    tableKey.addAttributeReference((DBSTableColumn) primaryKeyColumns.get(name));
+                }
+            }
+
             containerMapping.setTargetName(tableFinalName);
 
             actions.addAll(
@@ -559,9 +589,8 @@ public class DatabaseTransferUtils {
                     executionContext,
                     options,
                     null));
-            if (!primaryKeyNames.isEmpty() && primaryKeyColumns.size() == primaryKeyNames.size()) {
-                // The table managers create columns only, so a copied table had no primary key. A separate
-                // ALTER TABLE is the same statement in every database; it is skipped when a key column is not copied.
+            if (canCreateKey && !keyInTable) {
+                // The same statement in every database that can add a key; the database names the key
                 StringBuilder sql = new StringBuilder();
                 sql.append("ALTER TABLE ").append(DBUtils.getObjectFullName(table, DBPEvaluationContext.DDL)).append(" ADD PRIMARY KEY (");
                 for (int i = 0; i < primaryKeyNames.size(); i++) {
