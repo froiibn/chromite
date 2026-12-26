@@ -96,6 +96,8 @@ import java.util.List;
  * - 2026-12-07 읽기 전 트랜잭션이 잃을 것을 쥐지 않았으면 저장점을 잡지 않고, 실패하면 트랜잭션 전체를 롤백(앱 변경 294 B 검토, 290·291과 같은 판단).
  *   저장점이 아무것도 없던 창에 Oracle은 ACTIVE 트랜잭션을, SQL Server는 BEGIN TRAN을 남겨 값 목록을 열 때마다 열린 트랜잭션으로 보였다
  *   (docs/chromite/swing-grid-column-filters.md "같은 실행 문맥인 이유")
+ * - 2026-12-26 세션이 결과가 나온 DB·스키마에 없으면 읽지 않고 거절({@link SQLQueryDataContainer#checkResultPlace}). 저장점을 잡기 전에 본다
+ *   (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  */
 public final class SQLQueryColumnValues {
 
@@ -181,6 +183,9 @@ public final class SQLQueryColumnValues {
         }
         ValueReceiver receiver = new ValueReceiver(column);
         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read column values")) { //$NON-NLS-1$
+            if (queryContainer instanceof SQLQueryDataContainer resultContainer) {
+                resultContainer.checkResultPlace(session);
+            }
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
             boolean ownTransaction = false;
             DBCSavepoint savepoint = null;

@@ -525,6 +525,8 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
   - 별도 연결을 끄면 원본은 사용자의 세션에서 읽는다: 결과 표와 `@export`는 쿼리 창의 세션, 탐색기의 테이블·테이블 복사와 저장된 작업(테이블·쿼리)은 연결의 기본 세션(그 세션을
     함께 쓰는 쿼리 창과 Data 탭도 같은 세션). 수동 커밋이면 읽기는 사용자의 트랜잭션 안에서 돈다. 읽기는 그 트랜잭션을 끝내지 않고, 실패하거나 취소된 세기·읽기만
     읽기 앞에 잡은 저장점까지 되돌린다([transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션", 앱 변경 291).
+  - 쿼리 결과의 새 연결은 결과가 나온 DB/스키마에서 시작한다(2026-12-26, 작업 741). 별도 연결을 끄면 창의 세션이 그곳에 있을 때만 읽고, 아니면 거절한다
+    ([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "결과가 나온 DB에서만 다시 읽기").
   - 요약 줄(2026-12-07, 앱 변경 296): "별도 연결"을 끄면 요약에 "원본은 별도 연결 없이 읽습니다"(`summary_extract_no_new_connection`)를 적는다.
     전에는 "연결의 기본 세션으로 읽습니다"였는데 결과 표의 내보내기와 `@export`에서 틀렸다. 원본 읽기(`DatabaseTransferProducer.transferData`)는
     원본이 `DBPContextProvider`면 그 문맥을, 아니면 `DBUtils.getDefaultContext`(주 문맥)를 쓴다:
@@ -1556,3 +1558,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   [schema-compare.md](schema-compare.md) "ALTER TABLE이 없는 대상의 키"
 - 2026-12-26 결함 732(`chromite/task-732-quoted-names-in-copy`): 이름에 대상의 따옴표가 든 새 테이블·열을 만든 뒤 찾음(전에는 "New table … not found in container"로
   멈춰 행이 복사되지 않음). 이름을 벗기는 방언의 공통 메서드를 고쳤다. [model-fixes.md](model-fixes.md) "따옴표가 든 이름 벗기기". 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 작업 741(`chromite/task-741-result-place`): 쿼리 결과의 내보내기는 결과가 나온 DB/스키마에서 읽음. 새 연결은 거기서 시작하고(전에는 창이 지금 있는 곳), 창의 세션으로 읽을 때
+  세션이 다른 곳에 있으면 거절("고급 옵션", [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "결과가 나온 DB에서만 다시 읽기"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  쿼리 결과의 Export Data).

@@ -34,6 +34,7 @@ import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataFormatterProfile;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -168,6 +169,8 @@ import java.util.Set;
  * - 2026-12-16 출력 페이지의 스크롤 내용이 보기 폭을 따름({@link OptionsDialog.PageView}): 한 줄 폭으로 놓여 작은 마법사에서 옆으로
  *   스크롤되고 글이 줄을 바꾸지 않았다 (결함 419, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
  * - 2026-12-21 원본 이름(200자)과 요약의 원본 이름(300자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-26 쿼리 결과를 새 연결로 내보내면 결과가 나온 DB·스키마에서 시작({@link #readContextDefaults}). 전에는 창이 지금 있는 곳이라 옮긴 뒤에는
+ *   그곳의 같은 이름 테이블을 내보냈다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  */
 final class DataExportWizard extends DataTransferWizard {
 
@@ -848,10 +851,16 @@ final class DataExportWizard extends DataTransferWizard {
     }
 
     /**
-     * The new connection of the export starts in the editor's default catalog and schema, as the SWT wizard
-     * passes the editor context to the producer ({@code DataTransferPagePipes}: {@code setDefaultCatalog/Schema}).
+     * The new connection of the export starts where the statement of the result ran: the editor's session may have moved
+     * since. A query without a result (not run in the editor) starts in the editor's default catalog and schema.
      */
     private void readContextDefaults(@NotNull SQLQueryContainer queryContainer) {
+        DBCCachedContextDefaults place = queryContainer instanceof SQLQueryDataContainer container ? container.getResultPlace() : null;
+        if (place != null) {
+            sourceCatalog = place.catalogName();
+            sourceSchema = place.schemaName();
+            return;
+        }
         DBCExecutionContext context = queryContainer instanceof DBPContextProvider provider ? provider.getExecutionContext() : null;
         DBCExecutionContextDefaults<?, ?> defaults = context == null ? null : context.getContextDefaults();
         if (defaults != null) {

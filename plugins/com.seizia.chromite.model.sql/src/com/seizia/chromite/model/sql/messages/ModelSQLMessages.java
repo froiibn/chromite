@@ -30,6 +30,8 @@ import org.eclipse.osgi.util.NLS;
  *   문장에 맞지 않는다 (앱 변경 317, docs/chromite/swing-sql-exec-safety.md "읽기·쓰기로 바꾸는 시작 쿼리")
  * - 2026-12-26 되돌리기 스크립트의 거절 이유와 머리글(model_sql_undo_*) 추가 (docs/chromite/undo-script.md)
  * - 2026-12-26 키의 형식, ON UPDATE 동작, 트리거와 키의 글을 더하고, 바뀔 행의 표를 보이지 못하는 이유(model_sql_affected_rows_session)를 추가
+ * - 2026-12-26 세션이 결과가 나온 DB·스키마에 없을 때 다시 읽기를 거절하는 글(model_sql_exec_result_place_refused) 추가
+ *   (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  */
 public class ModelSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.sql.messages.ModelSQLResources"; //$NON-NLS-1$
@@ -71,6 +73,7 @@ public class ModelSQLMessages extends NLS {
     // A statement refused on a read-only connection (com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck)
     public static String model_sql_exec_read_only_refused;
     public static String model_sql_exec_read_only_switch_refused;
+    public static String model_sql_exec_result_place_refused;
 
     // The rows an UPDATE or DELETE will hit (com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview)
     public static String model_sql_affected_rows_session;
