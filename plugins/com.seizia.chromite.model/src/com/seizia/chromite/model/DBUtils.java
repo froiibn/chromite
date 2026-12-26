@@ -81,6 +81,9 @@ import java.util.*;
  *   docs/chromite/model-fixes.md "새 개체 이름 고르기의 취소")
  * - 2026-12-11 부르는 곳이 없던 {@code countDataFromQuery}를 지움(쿼리 글을 읽기 전용 판단 없이 보내는 길이 남지 않게, 앱 변경 277,
  *   docs/chromite/swing-sql-exec-safety.md "사용자가 쓴 SQL을 보내는 다른 길")
+ * - 2026-12-26 getUnQuotedIdentifier(이름, 따옴표들): 이름을 싼 따옴표 한 겹만 벗기고 이름 안의 두 번 쓴 닫는 따옴표를 하나로 되돌림. 전에는
+ *   모든 따옴표를 차례로 벗기고 되돌리지 않아 {@code "a""b"}가 카탈로그의 {@code a"b}와 달랐다(작업 744, docs/chromite/model-fixes.md
+ *   "따옴표가 든 이름 싸기와 나누기")
  */
 public final class DBUtils {
 
@@ -194,13 +197,20 @@ public final class DBUtils {
         return dataSource.getSQLDialect().getUnquotedIdentifier(str);
     }
 
+    /**
+     * The name a quoted identifier stands for: without its quotes, with the closing quotes doubled in it undone. An
+     * identifier without quotes is returned as it is.
+     */
     @NotNull
-    public static String getUnQuotedIdentifier(@NotNull String str, @NotNull String[][] quoteStrings) {
+    public static String getUnQuotedIdentifier(@NotNull String str, @Nullable String[][] quoteStrings) {
         if (ArrayUtils.isEmpty(quoteStrings)) {
             quoteStrings = BasicSQLDialect.DEFAULT_IDENTIFIER_QUOTES;
         }
         for (String[] quoteString : quoteStrings) {
-            str = getUnQuotedIdentifier(str, quoteString[0], quoteString[1]);
+            if (str.startsWith(quoteString[0]) && str.endsWith(quoteString[1])) {
+                return getUnQuotedIdentifier(str, quoteString[0], quoteString[1])
+                    .replace(quoteString[1] + quoteString[1], quoteString[1]);
+            }
         }
         return str;
     }

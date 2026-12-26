@@ -68,6 +68,8 @@ import java.util.regex.Pattern;
  *   "작업 중 찾은 죽은 코드와 틀린 주석")
  * - 2026-12-26 Chromite: {@link #getExecutedText}(서버가 실행하는 주석의 표시를 지운 글)를 {@code SQLReadOnlyCheck}에서 옮김. 실행 확인의
  *   판단({@code SQLSemanticProcessor.isSelectQuery})도 같은 글을 봄 (작업 724, docs/chromite/swing-sql-exec-safety.md "읽기만 하는 글의 증명")
+ * - 2026-12-26 Chromite: {@link #splitFullIdentifier}가 따옴표 안에 두 번 쓴 닫는 따옴표를 이름의 글자로 봄. 전에는 거기서 이름을 잘라
+ *   {@code "a""b".t}가 세 부분이 되었다 (작업 744, docs/chromite/model-fixes.md "따옴표가 든 이름 싸기와 나누기")
  */
 public final class SQLUtils {
 
@@ -1497,11 +1499,15 @@ public final class SQLUtils {
                 String endQuote = quotePair[1];
                 if (!CommonUtils.isEmpty(startQuote) && !CommonUtils.isEmpty(endQuote) && name.startsWith(startQuote)) {
                     int endPos = name.indexOf(endQuote, startQuote.length());
+                    while (endPos != -1 && name.startsWith(endQuote, endPos + endQuote.length())) {
+                        // A doubled closing quote is a character of the name
+                        endPos = name.indexOf(endQuote, endPos + endQuote.length() * 2);
+                    }
                     if (endPos != -1) {
                         // Quoted part
                         String partName = keepQuotes ?
                             name.substring(0, endPos + endQuote.length()) :
-                            name.substring(startQuote.length(), endPos);
+                            name.substring(startQuote.length(), endPos).replace(endQuote + endQuote, endQuote);
                         while (partName.endsWith(nameSeparator)) {
                             partName = partName.substring(0, partName.length() - 1);
                         }

@@ -3494,8 +3494,35 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   MariaDB → SQL Server, PostgreSQL → MariaDB로(열 이름에도 `"`, `]`, `` ` ``). 24건이 모두 2행씩 들어갔고 대상에서 따로 읽어 맞춰 보았다. 고치기 전에는 14건이 실패했다: 테이블을
   못 찾은 5건, 열을 못 찾아 원본의 따옴표로 쓴 `INSERT`가 구문 오류로 멈춘 9건. 마법사가 만드는 DDL 24개는 고치기 전과 글자까지 같다.
 - 확인하지 못한 것: 표의 다른 부르는 곳은 코드를 읽어 판단했고 화면에서 돌려 보지 않았다. Oracle과 다른 서버로의 복사도 돌려 보지 않았다.
-- 남긴 것: 따옴표 문자열을 받는 정적 `DBUtils.getUnQuotedIdentifier(이름, 따옴표)`와 `SQLUtils.splitFullIdentifier`(첫 닫는 따옴표에서 끝냄)는 되돌리지 않는다. 이름을
-  나누는 규칙이라 원인이 다르다. 이름 자체가 따옴표로 시작하고 끝나는 객체(`"a"`가 이름)는 따옴표를 붙인 `a`와 구별할 수 없다.
+- 남긴 것: 따옴표 문자열을 받는 정적 `DBUtils.getUnQuotedIdentifier(이름, 따옴표)`와 `SQLUtils.splitFullIdentifier`는 여기서 고치지 않았다(아래 "따옴표가 든 이름 싸기와
+  나누기"에서 고침). 이름 자체가 따옴표로 시작하고 끝나는 객체(`"a"`가 이름)는 따옴표를 붙인 `a`와 구별할 수 없다.
+
+## 따옴표가 든 이름 싸기와 나누기 (2026-12-26, 작업 744)
+
+- 증상: SQLite에서 이름이 `a'b`인 테이블의 SQL이 `"a''b"`로 나와 없는 테이블을 가리켰다. 백틱만 쓰는 방언(Hive, Databricks)은 이름 안의 백틱을 두 번 쓰지 않아 문장이
+  깨졌다. `"a""b".t`를 나누면 두 부분이 아니라 세 부분이 되었다.
+- 원인: `AbstractSQLDialect.quoteIdentifier`가 싸는 따옴표와 상관없이 방언이 아는 따옴표 중 `"`와 `'`만 두 번 썼다(SQLite 방언은 `'`도 안다). 이름 안에서 두 번 써야 하는 글자는 그 이름을 싸는 닫는 따옴표뿐이다.
+  `splitFullIdentifier`는 첫 닫는 따옴표에서 이름을 끝냈고, 정적 `getUnQuotedIdentifier`는 따옴표를 떼기만 했다.
+- 고친 것:
+  - `AbstractSQLDialect.quoteIdentifier`: 싸는 따옴표만 두 번 쓴다. 방언이 따로 만든 것(`SQLServerDialectBase`의 `]]`, `MySQLDialect`)은 전과 같다. 여는 것과 닫는 것이 다른
+    따옴표는 전처럼 그대로 싼다.
+  - `DBUtils.getUnQuotedIdentifier(이름, 따옴표)`: 싸고 있는 한 쌍만 떼고 두 번 쓴 닫는 따옴표를 하나로 되돌린다. 방언의 `getUnquotedIdentifier`도 이것을 쓴다.
+  - `SQLUtils.splitFullIdentifier`: 두 번 쓴 닫는 따옴표는 이름의 글자로 본다. `keepQuotes`면 적힌 그대로 준다.
+- 정적 메서드와 `splitFullIdentifier`를 부르는 곳(모두 검색해 읽음). 나눈 이름은 카탈로그의 이름과 비교하거나 다시 싸므로 공통 자리를 고쳤다.
+
+| 부르는 곳 | 나눈 이름을 쓰는 곳 |
+|---|---|
+| `SchemaComparer`(형식 이름) | 두 쪽을 같은 방법으로 나눠 비교 |
+| `SQLServerTableColumn`, `PostgreStructValueHandler`, `PostgreUtils` | 형식 이름을 카탈로그의 형식과 맞춤 |
+| `SQLCompletionAnalyzer`, `SQLScriptContext` | 테이블을 이름으로 찾음 |
+| `ERDAssociation` | JOIN 열 이름으로 열을 찾음 |
+| `SQLQuery`, `SQLIdentifierDetector` | 따옴표를 남겨(`keepQuotes`) 부분으로 나눔. 부분의 수가 맞게 됨 |
+| `SQLSemanticProcessor` | 별명의 따옴표를 떼고 다시 붙임(한 글자 따옴표 문자열을 받는 다른 형태, 바꾸지 않음) |
+
+- 확인: `'` `"` `` ` `` `]` `.`과 빈칸을 섞은 이름 14개를 SQLite·PostgreSQL·SQL Server·MariaDB·Oracle의 방언으로 싸고, 벗기고, `스키마.테이블`로 나눠 원래 이름과 맞춤. 틀린
+  이름이 SQLite 7개, PostgreSQL·Oracle 6개, MariaDB 3개, SQL Server 2개에서 모두 0개가 되었다. SQLite 파일에 그런 이름의 테이블·열·인덱스를 만들어 빈 파일과 비교하고, 만든 스크립트를
+  쿼리 창에서 실행하면 대상에 같은 이름으로 만들어지고, 다시 비교하면 테이블·열·키·인덱스가 같다.
+- 확인하지 못한 것: Hive, Databricks(서버 없음). Spanner는 이름에 백틱을 쓸 수 없어 해당이 없다.
 
 ## 확인 (2026-11-07)
 
@@ -3975,3 +4002,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   실행하지 않았다.
 - 2026-12-26 "따옴표가 든 이름 벗기기"(결함 732, `chromite/task-732-quoted-names-in-copy`): 방언의 `getUnquotedIdentifier`가 두 번 쓴 닫는 따옴표를 언제나
   하나로 되돌림(전에는 SQL Server와 매개변수로 고른 네 곳만). 따옴표가 든 이름의 새 테이블로 복사가 테이블을 만든 뒤 멈추던 것. 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 "따옴표가 든 이름 싸기와 나누기"(작업 744, `chromite/task-744-quoted-names`): 이름을 쌀 때 싸는 따옴표만 두 번 쓰고, 정적 `getUnQuotedIdentifier`와
+  `splitFullIdentifier`가 두 번 쓴 닫는 따옴표를 되돌림. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이름에 따옴표가 든 객체의 모든 SQL 만들기, 자동 완성, 형식 이름 찾기.
