@@ -65,6 +65,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 765, docs/chromite/undo-script.md "조인")
+ * - 2026-12-27 다시 읽어도 같은 행인지 보는 규칙을 {@link SQLAffectedRowsQuery.Reader}로 옮김: 조인이 없는 문장도 같은 규칙을 쓴다 (작업 774)
  */
 final class SQLAffectedRowsJoin {
 
@@ -80,14 +81,6 @@ final class SQLAffectedRowsJoin {
     // Words of a FROM clause that are no alias, and that a condition does not hold outside parentheses
     private static final Set<String> JOIN_WORDS = Set.of(
         "APPLY", "CROSS", "FULL", "INNER", "JOIN", "NATURAL", "ON", "OUTER", "STRAIGHT_JOIN", "USING");
-
-    // Words of a select list that name no column
-    private static final Set<String> EXPRESSION_WORDS = Set.of(
-        "AND", "BETWEEN", "CASE", "DISTINCT", "ELSE", "END", "IN", "IS", "LIKE", "NOT", "NULL", "OR", "THEN", "WHEN");
-
-    private static final Set<String> AGGREGATES = Set.of("AVG", "COUNT", "MAX", "MIN", "SUM");
-
-    private static final Set<String> SET_OPERATIONS = Set.of("EXCEPT", "INTERSECT", "MINUS", "UNION");
 
     // The table whose rows are read, when the statement has the same one in its FROM
     private static final String ROWS_ALIAS = "chr_rows";
@@ -410,7 +403,7 @@ final class SQLAffectedRowsJoin {
             SQLAffectedRowsQuery query = new SQLAffectedRowsQuery.Reader(text, tokens.subList(pos, tokens.size()),
                 getText(pos, tokens.size()), dialect, transactSql, mysql).read();
             if (query == null || isWithName(query.getTarget().parts()) || !isReading()
-                || !isDetermined(pos, tokens.size()) || !isSameSelect(with, null, null)) {
+                || !isSameSelect(with, null, null)) {
                 return null;
             }
             return query;
@@ -490,7 +483,7 @@ final class SQLAffectedRowsJoin {
                 readings.add(new int[] {pos + 1, tokens.size()});
             }
             String from = getText(fromStart, fromEnd);
-            if (!isReading() || !isDetermined(fromStart, tokens.size()) || !isSameSelect(with, from, condition)) {
+            if (!isReading() || !isSameSelect(with, from, condition)) {
                 return null;
             }
             if (update) {
@@ -755,7 +748,7 @@ final class SQLAffectedRowsJoin {
                 names.addAll(getUnqualifiedNames(reading[0], reading[1]));
             }
             for (int[] reading : readings) {
-                if (!isReadingCondition(reading[0], reading[1], names) || !isDetermined(reading[0], reading[1])) {
+                if (!isReadingCondition(reading[0], reading[1], names)) {
                     return false;
                 }
                 int depth = 0;
@@ -767,144 +760,6 @@ final class SQLAffectedRowsJoin {
                 }
             }
             return true;
-        }
-
-        /**
-         * Whether the queries among the tokens give the same rows at every reading as far as their clauses tell: the server
-         * is free to choose the row of a group that DISTINCT ON keeps, and that a column outside GROUP BY is taken from
-         * (MariaDB, MySQL and SQLite; the others refuse such a column).
-         */
-        private boolean isDetermined(int from, int to) {
-            for (int i = from; i < to; i++) {
-                if (isWordAt(i, "DISTINCT") && isWordAt(i + 1, "ON")
-                    || (mysql || dialectId.equals(SQLITE)) && isWordAt(i, "SELECT") && !isGroupingDetermined(i + 1)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        private boolean isGroupingDetermined(int from) {
-            int depth = 0;
-            int listEnd = -1;
-            int group = -1;
-            int having = -1;
-            int end = from;
-            boolean grouped = false;
-            for (; end < tokens.size(); end++) {
-                int change = getDepthChange(tokens.get(end));
-                if (depth + change < 0 || depth == 0 && isKeyword(end) && SET_OPERATIONS.contains(upper(end))) {
-                    break;
-                }
-                depth += change;
-                if (isCharacterAt(end, "(") && isWordAt(end + 1, "SELECT")) {
-                    // Its own groups are looked at by themselves
-                    int inner = 0;
-                    do {
-                        inner += getDepthChange(tokens.get(end++));
-                    } while (inner > 0 && end < tokens.size());
-                    end--;
-                    depth--;
-                    continue;
-                }
-                if (depth == 0 && listEnd < 0 && isWordAt(end, "FROM")) {
-                    listEnd = end;
-                } else if (depth == 0 && isWordAt(end, "GROUP")) {
-                    group = end;
-                } else if (depth == 0 && isWordAt(end, "HAVING")) {
-                    having = end;
-                }
-                grouped |= isAggregate(end);
-            }
-            if (!grouped && group < 0 && having < 0) {
-                return true;
-            }
-            Set<String> groupColumns = new HashSet<>();
-            if (group >= 0) {
-                if (!isWordAt(group + 1, "BY")) {
-                    return false;
-                }
-                int i = group + 1;
-                do {
-                    i++;
-                    int start = i;
-                    while (i < tokens.size() && tokens.get(i).name() && isCharacterAt(i + 1, ".")) {
-                        i += 2;
-                    }
-                    if (i >= tokens.size() || !tokens.get(i).name()) {
-                        return false;
-                    }
-                    groupColumns.add(getColumnText(start, ++i));
-                } while (isCharacterAt(i, ","));
-                if (i != (having < 0 ? end : having)) {
-                    return false;
-                }
-            }
-            return isGroupedList(from, listEnd < 0 ? end : listEnd, groupColumns)
-                && (having < 0 || isGroupedList(having + 1, end, groupColumns));
-        }
-
-        private boolean isAggregate(int index) {
-            return isCharacterAt(index + 1, "(") && isKeyword(index) && AGGREGATES.contains(upper(index));
-        }
-
-        // Whether the expressions use nothing of a group but its columns and aggregates
-        private boolean isGroupedList(int from, int to, @NotNull Set<String> groupColumns) {
-            int i = from;
-            while (i < to) {
-                if (isWordAt(i, "SELECT")) {
-                    return false;
-                }
-                if (isAggregate(i)) {
-                    int depth = 0;
-                    i++;
-                    do {
-                        depth += getDepthChange(tokens.get(i++));
-                    } while (depth > 0 && i < to);
-                    continue;
-                }
-                if (isCharacterAt(i, "*") && (i == from || isCharacterAt(i - 1, ",") || isCharacterAt(i - 1, "."))) {
-                    return false;
-                }
-                if (!tokens.get(i).name() || isKeyword(i) && (isCharacterAt(i + 1, "(") || EXPRESSION_WORDS.contains(upper(i)))) {
-                    i++;
-                    continue;
-                }
-                if (isWordAt(i, "AS")) {
-                    // An alias or the type of a cast
-                    i += 2;
-                    continue;
-                }
-                if (i > from && (i + 1 == to || isCharacterAt(i + 1, ",")) && isExpressionEnd(i - 1)) {
-                    // An alias without AS
-                    i++;
-                    continue;
-                }
-                int start = i;
-                while (isCharacterAt(i + 1, ".") && i + 2 < to) {
-                    i += 2;
-                }
-                if (!groupColumns.contains(getColumnText(start, ++i))) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        private boolean isExpressionEnd(int index) {
-            CodeToken token = tokens.get(index);
-            return token.name() ? !isKeyword(index) || !EXPRESSION_WORDS.contains(upper(index)) || isWordAt(index, "END")
-                : isCharacterAt(index, ")") || token.text().equals(SQLReadOnlyCheck.STRING_TOKEN_TEXT)
-                    || Character.isDigit(token.text().charAt(0));
-        }
-
-        @NotNull
-        private String getColumnText(int from, int to) {
-            StringBuilder result = new StringBuilder();
-            for (int i = from; i < to; i++) {
-                result.append(upper(i));
-            }
-            return result.toString();
         }
 
         /**

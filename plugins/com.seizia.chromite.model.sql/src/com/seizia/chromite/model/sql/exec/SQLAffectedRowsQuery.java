@@ -58,6 +58,8 @@ import java.util.Set;
  *     <li>WHERE가 부르는 함수는 읽기만 하는 내장 함수 목록({@link #READING_FUNCTIONS})에 있는 것만 받는다. 사용자 함수는 데이터를 바꿀 수 있고,
  *     난수 함수는 부를 때마다 행이 달라진다. 괄호 없이 부르는 함수(Oracle {@code DBMS_RANDOM.VALUE})는 열과 모양이 같으므로 한정자가 이 문장의
  *     테이블이나 별칭이 아니면 받지 않는다.</li>
+ *     <li>서버가 묶음의 어느 행을 고를지 정하는 하위 쿼리는 받지 않는다. 미리 센 행, 실행이 바꾸는 행, 되돌리기 스크립트가 저장한 행이 서로 다를 수
+ *     있다. 묶지 않은 열을 받지 않는 서버라고 아는 것({@link #STRICT_GROUPING}) 말고는 모두 글로 확인한다.</li>
  *     <li>앞 문장의 상태를 읽는 문장({@code @@ROWCOUNT}, {@code FOUND_ROWS()} 등)은 받지 않는다. 세는 SELECT가 그 값을 바꾼다.</li>
  *     <li>UI와 실행을 모른다. 실행은 {@link SQLAffectedRowsPreview}가 한다.</li>
  * </ul>
@@ -68,6 +70,8 @@ import java.util.Set;
  *   (docs/chromite/undo-script.md)
  * - 2026-12-26 미리 보기의 행에서 큰 값을 빼는 SELECT({@link SQLRowsSelectList})와 열만 읽는 SELECT 추가
  * - 2026-12-27 조인과 WITH가 있는 UPDATE·DELETE({@link SQLAffectedRowsJoin}): 읽는 규칙을 함께 쓰도록 {@link Reader}를 패키지 안에 엶
+ * - 2026-12-27 다시 읽으면 다른 행이 나올 수 있는 하위 쿼리({@code DISTINCT ON}, 묶지 않은 열)를 조인이 없는 문장에서도 받지 않음. 조인에만 있던
+ *   규칙을 {@link Reader}로 옮기고, 결과가 정해지는 형태(묶은 식, 바깥 쿼리의 열, 시각 함수, MySQL의 HAVING)는 받음 (작업 774)
  */
 public final class SQLAffectedRowsQuery {
 
@@ -144,6 +148,19 @@ public final class SQLAffectedRowsQuery {
     private static final Set<String> MYSQL_FUNCTIONS = Set.of(
         "CEIL", "CONVERT", "DATE", "GREATEST", "IF", "LAST_DAY", "LEFT", "MD5", "POSITION", "REPEAT", "RIGHT", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
         "SECOND", "STR_TO_DATE", "TIMESTAMPDIFF", "UNHEX", "UTC_TIMESTAMP"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+
+    // The databases that refuse a column of a grouped query that is neither grouped nor in an aggregate
+    private static final Set<String> STRICT_GROUPING = Set.of("oracle", "postgresql", "sqlserver"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    // Those of the READING_FUNCTIONS that make one row of many
+    private static final Set<String> AGGREGATES = Set.of("AVG", "COUNT", "COUNT_BIG", "MAX", "MIN", "SUM"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+
+    private static final Set<String> SET_OPERATIONS = Set.of("EXCEPT", "INTERSECT", "MINUS", "UNION"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+    // Words of an expression that name no column
+    private static final Set<String> EXPRESSION_WORDS = Set.of(
+        "AND", "BETWEEN", "CASE", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "DISTINCT", "ELSE", "END", "IN", "IS", "LIKE", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
+        "NOT", "NULL", "OR", "THEN", "WHEN"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
 
     private static final String CODE_CHARACTERS = "()[],.;=<>!+-*/%|&^~:0123456789"; //$NON-NLS-1$
 
@@ -690,7 +707,235 @@ public final class SQLAffectedRowsQuery {
                     return false;
                 }
             }
-            return depth == 0;
+            return depth == 0 && isDetermined(from, to);
+        }
+
+        /**
+         * Whether the queries among the tokens give the same rows at every reading as far as their clauses tell. The server is
+         * free to choose the row of a group that DISTINCT ON keeps, and the one a column outside GROUP BY is taken from.
+         */
+        private boolean isDetermined(int from, int to) {
+            boolean strict = STRICT_GROUPING.contains(dialect.getDialectId());
+            for (int i = from; i < to; i++) {
+                if (isWordAt(i, "DISTINCT") && isWordAt(i + 1, "ON") //$NON-NLS-1$ //$NON-NLS-2$
+                    || !strict && isWordAt(i, "SELECT") && !isGroupingDetermined(i + 1)) { //$NON-NLS-1$
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /**
+         * Whether the query uses nothing of a group but what all its rows share, and aggregates.
+         *
+         * @param from after its SELECT
+         */
+        private boolean isGroupingDetermined(int from) {
+            int depth = 0;
+            int listEnd = -1;
+            int group = -1;
+            int having = -1;
+            int end = from;
+            boolean grouped = false;
+            for (; end < tokens.size(); end++) {
+                if (isCharacterAt(end, "(") && isWordAt(end + 1, "SELECT")) { //$NON-NLS-1$ //$NON-NLS-2$
+                    // Its own groups are looked at by themselves
+                    end = getGroupEnd(end) - 1;
+                    continue;
+                }
+                int change = getDepthChange(tokens.get(end));
+                if (depth + change < 0 || depth == 0 && isKeyword(end) && SET_OPERATIONS.contains(upper(tokens.get(end)))) {
+                    break;
+                }
+                depth += change;
+                if (depth == 0 && listEnd < 0 && isWordAt(end, "FROM")) { //$NON-NLS-1$
+                    listEnd = end;
+                } else if (depth == 0 && isWordAt(end, "GROUP")) { //$NON-NLS-1$
+                    group = end;
+                } else if (depth == 0 && isWordAt(end, "HAVING")) { //$NON-NLS-1$
+                    having = end;
+                }
+                grouped |= isAggregate(end);
+            }
+            if (!grouped && group < 0 && (having < 0 || mysql)) {
+                // HAVING alone is a condition on each row in MySQL
+                return true;
+            }
+            if (listEnd < 0) {
+                listEnd = end;
+            }
+            Grouping grouping = new Grouping(getSingleSource(listEnd + 1, end), getUnqualifiedNames(listEnd, end), new HashSet<>());
+            if (group >= 0) {
+                readGrouping(group + 2, having < 0 ? end : having, grouping);
+            }
+            // In MySQL a name in HAVING is one of the select list, of GROUP BY or of the query around, never another column
+            return isGroupedList(from, listEnd, grouping) && (having < 0 || mysql || isGroupedList(having + 1, end, grouping));
+        }
+
+        /**
+         * What a grouped query groups.
+         *
+         * @param source what may qualify a column of its only table, null when it reads more than one
+         * @param names  every name that may be a table or alias of its FROM, upper case
+         * @param items  the columns and function calls of GROUP BY ({@link #getItemText})
+         */
+        private record Grouping(@Nullable String source, @NotNull Set<String> names, @NotNull Set<String> items) {
+        }
+
+        // Anything but a column or a call is left out: what the select list takes from it is refused then
+        private void readGrouping(int from, int to, @NotNull Grouping grouping) {
+            for (int i = from; i < to; i++) {
+                int itemEnd = getItemEnd(i);
+                if (itemEnd > i && (itemEnd == to || isCharacterAt(itemEnd, ","))) { //$NON-NLS-1$
+                    grouping.items().add(getItemText(i, itemEnd, grouping));
+                }
+                int depth = 0;
+                for (; i < to && !(depth == 0 && isCharacterAt(i, ",")); i++) { //$NON-NLS-1$
+                    depth += getDepthChange(tokens.get(i));
+                }
+            }
+        }
+
+        // The end of the column or the function call that begins here, the index itself when there is none
+        private int getItemEnd(int index) {
+            if (!tokens.get(index).name()) {
+                return index;
+            }
+            if (isCharacterAt(index + 1, "(")) { //$NON-NLS-1$
+                // NOT (…) and CASE (…) go on after the parenthesis
+                return KEYWORDS_BEFORE_PARENTHESIS.contains(upper(tokens.get(index))) ? index : getGroupEnd(index + 1);
+            }
+            int last = index;
+            while (isCharacterAt(last + 1, ".") && last + 2 < tokens.size() && tokens.get(last + 2).name()) { //$NON-NLS-1$
+                last += 2;
+            }
+            return last + 1;
+        }
+
+        // After the parenthesis that closes the one at the index
+        private int getGroupEnd(int index) {
+            int depth = 0;
+            int end = index;
+            do {
+                depth += getDepthChange(tokens.get(end++));
+            } while (depth > 0 && end < tokens.size());
+            return end;
+        }
+
+        /**
+         * The text to compare a column or call by. The columns of the only table of a query are the same with and without its name.
+         */
+        @NotNull
+        private String getItemText(int from, int to, @NotNull Grouping grouping) {
+            int start = from;
+            if (to - from == 3 && isCharacterAt(from + 1, ".") && upper(tokens.get(from)).equals(grouping.source())) { //$NON-NLS-1$
+                start += 2;
+            }
+            StringBuilder result = new StringBuilder();
+            for (int i = start; i < to; i++) {
+                CodeToken token = tokens.get(i);
+                result.append(token.name() ? upper(token) : text.substring(token.start(), token.end())).append(' ');
+            }
+            return result.toString();
+        }
+
+        // The alias or name of the table when it is all of the FROM clause
+        @Nullable
+        private String getSingleSource(int from, int to) {
+            int i = from;
+            while (i < to && isName(i) && isCharacterAt(i + 1, ".")) { //$NON-NLS-1$
+                i += 2;
+            }
+            if (i >= to || !isName(i)) {
+                return null;
+            }
+            int name = i++;
+            if (isWordAt(i, "AS")) { //$NON-NLS-1$
+                i++;
+            }
+            if (i < to && isName(i) && !isWordAt(i, "GROUP") && !isWordAt(i, "HAVING")) { //$NON-NLS-1$ //$NON-NLS-2$
+                name = i++;
+            }
+            return i >= to || isWordAt(i, "WHERE") || isWordAt(i, "GROUP") || isWordAt(i, "HAVING") ? upper(tokens.get(name)) : null; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+
+        private boolean isAggregate(int index) {
+            if (!isCharacterAt(index + 1, "(") || !isKeyword(index) || !AGGREGATES.contains(upper(tokens.get(index)))) { //$NON-NLS-1$
+                return false;
+            }
+            if (isWordAt(index, "MAX") || isWordAt(index, "MIN")) { //$NON-NLS-1$ //$NON-NLS-2$
+                // With more than one argument SQLite compares the values of one row
+                int depth = 0;
+                for (int i = index + 1; i < getGroupEnd(index + 1); i++) {
+                    depth += getDepthChange(tokens.get(i));
+                    if (depth == 1 && isCharacterAt(i, ",")) { //$NON-NLS-1$
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        private boolean isGroupedList(int from, int to, @NotNull Grouping grouping) {
+            int i = from;
+            while (i < to) {
+                if (isWordAt(i, "SELECT")) { //$NON-NLS-1$
+                    return false;
+                }
+                if (isAggregate(i)) {
+                    i = getGroupEnd(i + 1);
+                    continue;
+                }
+                if (isCharacterAt(i, "*") && (i == from || isCharacterAt(i - 1, ",") || isCharacterAt(i - 1, "."))) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    return false;
+                }
+                int itemEnd = getItemEnd(i);
+                if (itemEnd > i && grouping.items().contains(getItemText(i, itemEnd, grouping))) {
+                    i = itemEnd;
+                    continue;
+                }
+                if (mysql && isWordAt(i, "INTERVAL") && isLiteral(i + 1)) { //$NON-NLS-1$
+                    // INTERVAL 30 DAY
+                    do {
+                        i++;
+                    } while (isLiteral(i) || isCharacterAt(i, ".")); //$NON-NLS-1$
+                    i++;
+                    continue;
+                }
+                if (!tokens.get(i).name()
+                    || isKeyword(i) && (isCharacterAt(i + 1, "(") || EXPRESSION_WORDS.contains(upper(tokens.get(i))))) { //$NON-NLS-1$
+                    i++;
+                    continue;
+                }
+                if (isWordAt(i, "AS")) { //$NON-NLS-1$
+                    // An alias or the type of a cast
+                    i += 2;
+                    continue;
+                }
+                if (i > from && (i + 1 == to || isCharacterAt(i + 1, ",")) && isExpressionEnd(i - 1)) { //$NON-NLS-1$
+                    // An alias without AS
+                    i++;
+                    continue;
+                }
+                if (itemEnd - i < 3 || grouping.names().contains(upper(tokens.get(itemEnd - 3)))) {
+                    return false;
+                }
+                // A column of the query around, one value for all the groups
+                i = itemEnd;
+            }
+            return true;
+        }
+
+        private boolean isExpressionEnd(int index) {
+            return tokens.get(index).name()
+                ? !isKeyword(index) || !EXPRESSION_WORDS.contains(upper(tokens.get(index))) || isWordAt(index, "END") //$NON-NLS-1$
+                : isCharacterAt(index, ")") || isLiteral(index); //$NON-NLS-1$
+        }
+
+        // A string or a digit of a number
+        private boolean isLiteral(int index) {
+            return index < tokens.size() && (isString(tokens.get(index))
+                || !tokens.get(index).name() && Character.isDigit(tokens.get(index).text().charAt(0)));
         }
 
         // The names that no dot follows: columns, and the tables and aliases of the subqueries
