@@ -2307,6 +2307,30 @@ DELETE·UPDATE면 주 문장의 종류를, 목록에 여럿이면 첫 번째 것
 확인: 여섯 DB의 글 281개에서 WHERE가 있는 글은 묻지 않고 없는 글은 묻는다(MariaDB의 `DELETE HISTORY FROM t BEFORE …`도 묻는다). 파서가 읽는 문장 3,975개에서 토큰의 판단이 파서와 다른 것은 하나다(SQL Server 연결에 준 Oracle의 `q'[…]'`. 파서가 읽으므로 토큰의 판단은 쓰이지 않는다).
 여섯 DB의 쿼리 창에서 묻는지, 취소하면 행이 그대로인지, 실행하면 바뀌는지 보았다. 회귀 테스트는 실행하지 않았다.
 
+## WITH 목록의 SEARCH·CYCLE 절 (2026-12-27, 작업 784)
+
+PostgreSQL 14부터 `WITH RECURSIVE`의 항목 뒤에 `SEARCH DEPTH FIRST BY id SET ord`, `CYCLE id SET c USING path`가 올 수 있다. WITH 글이 데이터를 바꾸는지는 목록 안의 문장과 목록 뒤의
+문장이 정하는데, 세 곳이 그 자리를 저마다 "닫는 괄호 다음 낱말"로 찾았다. 읽기 전용 판단은 `SEARCH`를 문장의 머리로 보고 멈췄고, 스마트 커밋과 WHERE 없는 문장의 판단은 절이
+이름으로 끝나서 뒤의 `UPDATE t SET …`을 놓쳤다. 이제 `SQLWithListReader`(model) 하나가 목록의 문법을 읽고 `SQLReadOnlyCheck`, `SQLChangeFinder`, `SQLMissingWhereFinder`가 함께 쓴다.
+
+| 절 뒤의 바꾸는 글(PostgreSQL 17) | 전 | 후 |
+|---|---|---|
+| 읽기 전용 연결 | 앱이 보내고 서버가 거절(25006), 행은 그대로 | 앱이 거절 |
+| 쓰기 허용 시간 밖 | **실행되어 행이 바뀜** | 앱이 거절 |
+| 스마트 커밋, `UPDATE t SET …` | 자동 커밋으로 실행, 되돌릴 수 없음 | 수동 커밋으로 바꾼 뒤 실행 |
+| 위험한 문 확인, WHERE 없는 `UPDATE t SET …` | 묻지 않음 | 물음 |
+| 실행 확인이 켜진 연결 | 물음 | 같음 |
+| Chromite Agent의 분류 | DELETE·UPDATE는 DANGEROUS, INSERT는 WRITE | 같음 |
+
+- 낱말이 아니라 자리로 정한다. PostgreSQL에서 `update`, `delete`, `insert`, `set`은 열의 이름이 될 수 있다. `… CYCLE id SET c USING delete SELECT delete FROM r`은 읽기다. 전에는
+  `SELECT delete FROM r`이 든 WITH 글을 스마트 커밋이 바꾸는 글로 보았다.
+- 목록 뒤의 문장을 찾지 못한 글은 스마트 커밋에서 바꾸는 낱말이 있는지로 정한다.
+- Oracle의 USING 없는 CYCLE과 열의 정렬, MariaDB의 `CYCLE … RESTRICT`, T-SQL의 `WITH XMLNAMESPACES (…)`도 읽는다.
+- 절이 있는 글은 읽기여도 JSQLParser가 읽지 못해 증명이 없다. 실행 확인이 켜진 연결은 전처럼 묻는다.
+
+확인: 절 15가지와 문장 18가지를 짝지은 글 등 297개를 서버에서 실행해 문법을 보고(서버는 `WITH RECURSIVE` 뒤의 MERGE를 받지 않는다) 세 판단을 견줬다. 다른 글 5,091개의 판단은 위 절이
+있는 6개 말고는 전과 같다. 회귀 테스트는 실행하지 않았다.
+
 ## 고른 글의 문장 (2026-12-26, 작업 730)
 
 문장 실행(Ctrl+Enter)은 고른 글을 나누지 않고 한 글로 보낸다. PostgreSQL 드라이버는 `;`로 이어진 문장을 모두 실행하는데, `SQLReadOnlyCheck.getStatements`는
@@ -2398,8 +2422,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
   `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는 것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
-- **다른 문장 안의 WHERE 없는 DELETE·UPDATE.** PostgreSQL `EXPLAIN ANALYZE DELETE FROM t`, T-SQL `IF … DELETE FROM t`, SEARCH·CYCLE 절 바로 뒤의
-  `UPDATE t SET …`은 위험한 문 확인이 묻지 않는다. 실행 확인이 켜진 연결은 읽기의 증명이 없어 묻는다.
+- **다른 문장 안의 WHERE 없는 DELETE·UPDATE.** PostgreSQL `EXPLAIN ANALYZE DELETE FROM t`, T-SQL `IF … DELETE FROM t`는 위험한 문
+  확인이 묻지 않는다. 실행 확인이 켜진 연결은 읽기의 증명이 없어 묻는다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -2581,3 +2605,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   행 수와 되돌리기 스크립트
 - 2026-12-27 작업 775(`chromite/task-775-delete-join-no-where`): 파서가 읽지 못하는 WHERE 없는 DELETE·UPDATE도 위험한 문으로 물음(위 "파서가 읽지 못하는 DELETE·UPDATE").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위험한 문 확인, Chromite Agent의 위험 분류
+- 2026-12-27 작업 784(`chromite/task-784-with-search-cycle-change`): PostgreSQL의 SEARCH·CYCLE 절 뒤의 문장을 읽기 전용 거절, 쓰기 허용 시간, 스마트 커밋, 위험한 문 확인이 봄
+  (위 "WITH 목록의 SEARCH·CYCLE 절"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `WITH`로 시작하는 글의 위 네 판단, 쿼리 관리자의 트랜잭션 기록

@@ -42,13 +42,14 @@ import java.util.Deque;
  *     <li>조인의 ON과 USING은 WHERE가 아니다. 파서가 읽는 조인한 문장의 판단과 같다.</li>
  *     <li>대상이 괄호로 싼 쿼리면(Oracle) 바뀌는 것은 그 쿼리의 행이므로 그 쿼리의 WHERE도 센다. UPDATE는 괄호 뒤에 별칭 하나까지만 두고
  *     SET이 올 때만 그렇다. MySQL의 {@code UPDATE (SELECT … WHERE …) s JOIN t …}에서 바뀌는 것은 다른 테이블의 행이다.</li>
- *     <li>WITH 목록 안의 문장도 본다. 문장의 머리인지는 {@link SQLChangeFinder#isWithChange}가 정한다.</li>
+ *     <li>WITH 목록 안의 문장도 본다. 문장의 머리인지는 {@link SQLWithListReader}가 정한다.</li>
  *     <li>T-SQL은 구분자 없이 다음 문장이 이어지므로 다음 문장의 머리 낱말에서 멈춘다. 그 뒤의 WHERE는 이 문장의 것이 아니다.</li>
  *     <li>서버와 다르게 읽을 수 있는 토큰이 있으면 글에 WHERE라는 낱말이 아예 없을 때만 없다고 한다. 질문의 문구가 틀리면 안 된다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 775, docs/chromite/swing-sql-exec-safety.md "파서가 읽지 못하는 DELETE·UPDATE")
+ * - 2026-12-27 WITH의 문장의 머리를 {@link SQLWithListReader}로 찾음: SEARCH·CYCLE 절 바로 뒤의 {@code UPDATE t SET …}도 물음 (작업 784)
  */
 public final class SQLMissingWhereFinder {
 
@@ -115,13 +116,13 @@ public final class SQLMissingWhereFinder {
             token = SQLChangeFinder.nextToken(tokens);
         } while (token.kind == CCJSqlParserConstants.ST_SEMICOLON);
         Token next = SQLChangeFinder.nextToken(tokens);
-        boolean with = false;
+        SQLWithListReader withList = null;
         int depth = 0;
         while (token.kind != CCJSqlParserConstants.EOF && token.kind != CCJSqlParserConstants.ST_SEMICOLON) {
             if (previous == null) {
                 String word = SQLChangeFinder.upper(token);
-                with = "WITH".equals(word);
-                if (!with && !isChange(word) || transactSql && "STATISTICS".equals(SQLChangeFinder.upper(next))) {
+                withList = "WITH".equals(word) ? new SQLWithListReader() : null;
+                if (withList == null && !isChange(word) || transactSql && "STATISTICS".equals(SQLChangeFinder.upper(next))) {
                     return null;
                 }
                 first = word;
@@ -129,6 +130,7 @@ public final class SQLMissingWhereFinder {
             if (!reading.hasServerComments(token) || !reading.readsAsServer(token)) {
                 return findByWords(text);
             }
+            boolean startsInWith = previous != null && withList != null && withList.startsStatement(token.image);
             if ("(".equals(token.image)) {
                 depth++;
                 if (isTarget(beforePrevious, previous)) {
@@ -143,8 +145,7 @@ public final class SQLMissingWhereFinder {
             } else if (SQLChangeFinder.isWord(previous, token)) {
                 String word = SQLChangeFinder.upper(token);
                 Change change = open.peek();
-                if (isChange(word) && (previous == null
-                    || with && SQLChangeFinder.isWithChange(beforePrevious, previous, word, SQLChangeFinder.upper(next)))) {
+                if (isChange(word) && (previous == null || startsInWith)) {
                     open.push(new Change(KEYWORD_DELETE.equals(word) ? SQLQueryType.DELETE : SQLQueryType.UPDATE, depth));
                 } else if (change != null && KEYWORD_WHERE.equals(word)) {
                     change.where |= depth == change.depth;

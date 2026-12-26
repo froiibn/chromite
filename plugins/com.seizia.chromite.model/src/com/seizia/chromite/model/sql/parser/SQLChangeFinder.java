@@ -56,6 +56,8 @@ import java.util.function.Predicate;
  * - 2026-12-26 최초 작성 (작업 730, docs/chromite/connection-lifecycle.md "바꾸는 글의 판단")
  * - 2026-12-26 COMMIT, END, ROLLBACK을 바꾸는 문장에서 뺌. 자동 커밋에서 친 ROLLBACK이 세션을 수동 커밋으로 바꿨다 (작업 733)
  * - 2026-12-27 토큰과 문장의 머리를 읽는 메서드를 패키지 안에 엶: {@link SQLMissingWhereFinder}가 함께 씀. 판단은 바뀌지 않음 (작업 775)
+ * - 2026-12-27 WITH 목록과 그 뒤 문장의 머리를 {@link SQLWithListReader}로 찾음. PostgreSQL의 SEARCH·CYCLE 절 뒤의 {@code UPDATE t SET …}을 놓쳐
+ *   스마트 커밋이 자동 커밋으로 실행했고, {@code SELECT delete FROM r}은 바꾸는 글로 보았다. 목록을 끝까지 읽지 못한 글은 낱말로 정한다 (작업 784)
  */
 public final class SQLChangeFinder {
 
@@ -191,10 +193,10 @@ public final class SQLChangeFinder {
 
     private boolean findInStatements(@NotNull CCJSqlParserTokenManager tokens, @NotNull String text) {
         SQLSelectProof reading = new SQLSelectProof(dialect);
-        Token beforePrevious = null;
         Token previous = null;
         Token token = nextToken(tokens);
         Token next = nextToken(tokens);
+        SQLWithListReader withList = null;
         boolean start = true;
         Part part = Part.READ;
         boolean analyzed = false;
@@ -203,8 +205,16 @@ public final class SQLChangeFinder {
             if (!reading.hasServerComments(token) || !reading.readsAsServer(token)) {
                 return containsChangingWord(text);
             }
+            boolean startsInWith = false;
+            if (part == Part.WITH && !start && token.kind != CCJSqlParserConstants.ST_SEMICOLON) {
+                startsInWith = withList.startsStatement(token.image);
+            }
             if (token.kind == CCJSqlParserConstants.ST_SEMICOLON) {
+                if (part == Part.WITH && !withList.isListEnded()) {
+                    return containsChangingWord(text);
+                }
                 start = true;
+                part = Part.READ;
             } else if (start) {
                 // A query may start with parentheses
                 if (isWord(null, token)) {
@@ -218,6 +228,7 @@ public final class SQLChangeFinder {
                             return changingHead.test(word);
                         }
                         part = Part.WITH;
+                        withList = new SQLWithListReader();
                     } else if (SQLConstants.KEYWORD_EXPLAIN.equals(word)) {
                         part = Part.EXPLAIN;
                     } else if (changingHead.test(word)) {
@@ -245,34 +256,15 @@ public final class SQLChangeFinder {
                 }
             } else if (part != Part.EXPLAINED && isWord(previous, token)) {
                 String word = upper(token);
-                if (createsTable(word, next) || part == Part.WITH && isWithChange(beforePrevious, previous, word, upper(next))) {
+                if (createsTable(word, next) || startsInWith && WITH_CHANGES.contains(word)) {
                     return true;
                 }
             }
-            beforePrevious = previous;
             previous = token;
             token = next;
             next = nextToken(tokens);
         }
-        return !reading.hasServerComments(token) && containsChangingWord(text);
-    }
-
-    /**
-     * Whether the word of a WITH statement starts the changing statement after its list ({@code … ) DELETE FROM t}) or one in
-     * it ({@code AS (DELETE FROM t …)}, with a WITH list of its own too). After PostgreSQL's SEARCH and CYCLE clauses, which
-     * end with a name, its second word tells it.
-     */
-    static boolean isWithChange(Token beforePrevious, @NotNull Token previous, @NotNull String word, @NotNull String nextWord) {
-        if (!WITH_CHANGES.contains(word) || "REPLACE".equals(word) && "(".equals(nextWord)) {
-            return false;
-        }
-        return switch (upper(previous)) {
-            case ")" -> true;
-            case "(" -> beforePrevious != null && ("AS".equals(upper(beforePrevious)) || "MATERIALIZED".equals(upper(beforePrevious)));
-            // An alias, a list of names, a row lock
-            case "AS", ",", "FOR" -> false;
-            default -> "FROM".equals(nextWord) || "INTO".equals(nextWord);
-        };
+        return (!reading.hasServerComments(token) || part == Part.WITH && !withList.isListEnded()) && containsChangingWord(text);
     }
 
     /**
