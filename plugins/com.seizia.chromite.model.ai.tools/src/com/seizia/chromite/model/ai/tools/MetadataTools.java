@@ -22,6 +22,7 @@ import com.google.gson.JsonObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPOverloadedObject;
@@ -52,6 +53,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -92,8 +94,14 @@ import java.util.Set;
  * - 2026-12-24 getObjectDdl의 정의와 표·열·루틴의 주석에서 다른 서버의 비밀번호를 가림({@link AISecretMask}): 외부 서버·외부 표의 OPTIONS, MariaDB
  *   Spider의 표 주석이 비밀번호를 담은 채 AI 제공자로 갔다. DDL 탭의 글은 그대로다
  *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
+ * - 2026-12-27 드라이버가 구현하지 않은 메타데이터 호출을 오류와 구별함({@link #openIfSupported}): SQLite에서 listSchemas가 글 없는 오류로
+ *   실패했다. 거르는 인수가 있는 {@code getSchemas}가 없으면 인수 없는 것을 읽고, 드라이버가 알려 주지 않는 것은 {@code note}로 알린다.
+ *   SQL Server의 listSchemas에 dbo 같은 기본 스키마가 빠지던 것도 고침
+ *   (작업 773, docs/chromite/ai-agent.md "드라이버가 구현하지 않은 메타데이터")
  */
 public class MetadataTools extends AgentTool {
+
+    private static final Log log = Log.getLog(MetadataTools.class);
 
     // The text a name contains (listSchemas, listTables, listRoutines, searchObjects; "pattern" before 26.1.0)
     private static final String PARAM_CONTAINS = "contains"; //$NON-NLS-1$
@@ -124,33 +132,95 @@ public class MetadataTools extends AgentTool {
         });
     }
 
+    /**
+     * One call of the driver's metadata.
+     */
+    @FunctionalInterface
+    private interface MetadataCall {
+        @NotNull
+        ResultSet open() throws SQLException;
+    }
+
+    /**
+     * The rows of a metadata call that a driver may leave out because its database has no such objects (SQLite: schemas), or
+     * null when the driver does not implement it. An error of the call is thrown as always: only "not implemented" is no error.
+     */
+    @Nullable
+    private static ResultSet openIfSupported(@NotNull MetadataCall call) throws SQLException {
+        try {
+            return call.open();
+        } catch (SQLFeatureNotSupportedException | UnsupportedOperationException | AbstractMethodError e) {
+            log.debug("The driver does not implement a metadata call: " + e);
+            return null;
+        }
+    }
+
+    /**
+     * Says what the driver did not tell, so that the model does not take a missing answer for "there are none".
+     */
+    private static void addNotReported(@NotNull JsonObject json, @NotNull List<String> notReported) {
+        if (!notReported.isEmpty()) {
+            json.addProperty("note", "The database driver does not report: " + String.join(", ", notReported));
+        }
+    }
+
     @NotNull
     private static JsonObject listDatabases(@NotNull Connection connection) throws SQLException {
         JsonArray list = new JsonArray();
-        try (ResultSet rs = connection.getMetaData().getCatalogs()) {
-            while (rs.next()) {
+        List<String> notReported = new ArrayList<>();
+        try (ResultSet rs = openIfSupported(connection.getMetaData()::getCatalogs)) {
+            if (rs == null) {
+                notReported.add("databases");
+            }
+            while (rs != null && rs.next()) {
                 list.add(rs.getString(1));
             }
         }
         JsonObject json = new JsonObject();
         json.addProperty("current", connection.getCatalog());
         json.add("databases", list);
+        addNotReported(json, notReported);
         return json;
     }
 
     @NotNull
     private static JsonObject listSchemas(@NotNull Connection connection, @NotNull Map<String, Object> args) throws SQLException {
         JsonArray list = new JsonArray();
+        List<String> notReported = new ArrayList<>();
+        DatabaseMetaData meta = connection.getMetaData();
+        String catalog = connection.getCatalog();
         String pattern = AgentArgs.getString(args, PARAM_CONTAINS);
-        try (ResultSet rs = connection.getMetaData().getSchemas(connection.getCatalog(), pattern == null ? null : "%" + pattern + "%")) {
-            while (rs.next()) {
+        boolean filtered;
+        // "%" and not null for all: with a catalog and null, the SQL Server driver leaves out the built-in schemas (dbo)
+        try (ResultSet rs = openIfSupported(() -> meta.getSchemas(catalog, pattern == null ? "%" : "%" + pattern + "%"))) {
+            filtered = rs != null;
+            while (rs != null && rs.next()) {
                 list.add(rs.getString("TABLE_SCHEM"));
             }
         }
+        if (!filtered) {
+            // The call with a filter came with JDBC 4. Without it the driver may still have schemas (jTDS) or tell with the
+            // older call that there are none (SQLite: no rows), so the older one answers and is filtered here
+            try (ResultSet rs = openIfSupported(meta::getSchemas)) {
+                if (rs == null) {
+                    notReported.add("schemas");
+                }
+                while (rs != null && rs.next()) {
+                    String schema = rs.getString("TABLE_SCHEM");
+                    String schemaCatalog = safeString(rs, "TABLE_CATALOG");
+                    if (schema != null && (CommonUtils.isEmpty(catalog) || CommonUtils.isEmpty(schemaCatalog) || catalog.equals(schemaCatalog))
+                        && (pattern == null || schema.toLowerCase(Locale.ROOT).contains(pattern.toLowerCase(Locale.ROOT)))
+                    ) {
+                        list.add(schema);
+                    }
+                }
+            }
+        }
         JsonObject json = new JsonObject();
-        json.addProperty("database", connection.getCatalog());
+        json.addProperty("database", catalog);
         json.addProperty("current", AgentNames.currentSchema(connection));
         json.add("schemas", list);
+        addNotReported(json, notReported);
         return json;
     }
 
@@ -254,20 +324,28 @@ public class MetadataTools extends AgentTool {
         json.addProperty("table", name.display());
         json.addProperty("type", tableType);
         json.add("columns", columns);
-        json.add("primaryKey", primaryKey(meta, name));
-        json.add("indexes", indexes(connection, name).get("indexes"));
-        JsonObject keys = foreignKeys(connection, name);
-        json.add("foreignKeys", keys.get("outgoing"));
-        json.add("referencedBy", keys.get("incoming"));
+        List<String> notReported = new ArrayList<>();
+        json.add("primaryKey", primaryKey(meta, name, notReported));
+        json.add("indexes", indexes(meta, name, notReported));
+        json.add("foreignKeys", foreignKeys(() -> meta.getImportedKeys(name.catalog(), name.schema(), name.name()), "foreignKeys", notReported));
+        json.add("referencedBy", foreignKeys(() -> meta.getExportedKeys(name.catalog(), name.schema(), name.name()), "referencedBy", notReported));
+        addNotReported(json, notReported);
         return json;
     }
 
     @NotNull
-    private static JsonElement primaryKey(@NotNull DatabaseMetaData meta, @NotNull AgentNames.QName name) throws SQLException {
+    private static JsonElement primaryKey(
+        @NotNull DatabaseMetaData meta,
+        @NotNull AgentNames.QName name,
+        @NotNull List<String> notReported
+    ) throws SQLException {
         Map<Integer, String> columns = new java.util.TreeMap<>();
         String keyName = null;
-        try (ResultSet rs = meta.getPrimaryKeys(name.catalog(), name.schema(), name.name())) {
-            while (rs.next()) {
+        try (ResultSet rs = openIfSupported(() -> meta.getPrimaryKeys(name.catalog(), name.schema(), name.name()))) {
+            if (rs == null) {
+                notReported.add("primaryKey");
+            }
+            while (rs != null && rs.next()) {
                 columns.put(rs.getInt("KEY_SEQ"), rs.getString("COLUMN_NAME"));
                 keyName = rs.getString("PK_NAME");
             }
@@ -285,12 +363,18 @@ public class MetadataTools extends AgentTool {
      * Indexes of a table: name, unique, columns in order.
      */
     @NotNull
-    static JsonObject indexes(@NotNull Connection connection, @NotNull AgentNames.QName name) throws SQLException {
-        DatabaseMetaData meta = connection.getMetaData();
+    private static JsonArray indexes(
+        @NotNull DatabaseMetaData meta,
+        @NotNull AgentNames.QName name,
+        @NotNull List<String> notReported
+    ) throws SQLException {
         Map<String, JsonObject> indexes = new LinkedHashMap<>();
         Map<String, Map<Integer, String>> columns = new LinkedHashMap<>();
-        try (ResultSet rs = meta.getIndexInfo(name.catalog(), name.schema(), name.name(), false, true)) {
-            while (rs.next()) {
+        try (ResultSet rs = openIfSupported(() -> meta.getIndexInfo(name.catalog(), name.schema(), name.name(), false, true))) {
+            if (rs == null) {
+                notReported.add("indexes");
+            }
+            while (rs != null && rs.next()) {
                 String index = rs.getString("INDEX_NAME");
                 if (index == null || rs.getShort("TYPE") == DatabaseMetaData.tableIndexStatistic) {
                     continue;
@@ -313,27 +397,22 @@ public class MetadataTools extends AgentTool {
             e.getValue().addProperty("columns", String.join(", ", columns.get(e.getKey()).values()));
             list.add(e.getValue());
         }
-        JsonObject json = new JsonObject();
-        json.addProperty("table", name.display());
-        json.add("indexes", list);
-        return json;
+        return list;
     }
 
     /**
-     * Foreign keys of a table and the foreign keys of other tables that point to it.
+     * Foreign keys of a table, or the foreign keys of other tables that point to it: the call decides which.
      */
     @NotNull
-    static JsonObject foreignKeys(@NotNull Connection connection, @NotNull AgentNames.QName name) throws SQLException {
-        DatabaseMetaData meta = connection.getMetaData();
-        JsonObject json = new JsonObject();
-        json.addProperty("table", name.display());
-        try (ResultSet rs = meta.getImportedKeys(name.catalog(), name.schema(), name.name())) {
-            json.add("outgoing", readKeys(rs));
+    private static JsonArray foreignKeys(@NotNull MetadataCall call, @NotNull String member, @NotNull List<String> notReported)
+        throws SQLException {
+        try (ResultSet rs = openIfSupported(call)) {
+            if (rs == null) {
+                notReported.add(member);
+                return new JsonArray();
+            }
+            return readKeys(rs);
         }
-        try (ResultSet rs = meta.getExportedKeys(name.catalog(), name.schema(), name.name())) {
-            json.add("incoming", readKeys(rs));
-        }
-        return json;
     }
 
     @NotNull
@@ -395,8 +474,12 @@ public class MetadataTools extends AgentTool {
         String pattern = AgentArgs.getString(args, PARAM_CONTAINS);
         String namePattern = pattern == null ? "%" : "%" + AgentNames.pattern(meta, pattern) + "%";
         Map<String, JsonObject> routines = new LinkedHashMap<>();
-        try (ResultSet rs = meta.getProcedures(catalog, schemaPattern, namePattern)) {
-            while (rs.next()) {
+        List<String> notReported = new ArrayList<>();
+        try (ResultSet rs = openIfSupported(() -> meta.getProcedures(catalog, schemaPattern, namePattern))) {
+            if (rs == null) {
+                notReported.add("procedures");
+            }
+            while (rs != null && rs.next()) {
                 String name = rs.getString("PROCEDURE_NAME");
                 // SQL Server appends ";1" (procedure number)
                 int semicolon = name.indexOf(';');
@@ -437,6 +520,7 @@ public class MetadataTools extends AgentTool {
         json.add("routines", list);
         json.addProperty("count", list.size());
         json.addProperty("hint", "getRoutineSource gives the source with line numbers and the parameters");
+        addNotReported(json, notReported);
         return json;
     }
 
@@ -453,6 +537,7 @@ public class MetadataTools extends AgentTool {
         boolean wantColumns = types.stream().anyMatch(t -> t.equalsIgnoreCase("column"));
         AgentLimits limits = AgentLimits.of(args, 200);
         JsonArray list = new JsonArray();
+        List<String> notReported = new ArrayList<>();
         String catalog = connection.getCatalog();
         if (wantTables) {
             try (ResultSet rs = meta.getTables(catalog, null, pattern, new String[] {"TABLE", "VIEW"})) {
@@ -462,8 +547,11 @@ public class MetadataTools extends AgentTool {
             }
         }
         if (wantRoutines) {
-            try (ResultSet rs = meta.getProcedures(catalog, null, pattern)) {
-                while (rs.next() && list.size() < limits.maxRows()) {
+            try (ResultSet rs = openIfSupported(() -> meta.getProcedures(catalog, null, pattern))) {
+                if (rs == null) {
+                    notReported.add("procedures");
+                }
+                while (rs != null && rs.next() && list.size() < limits.maxRows()) {
                     String name = rs.getString("PROCEDURE_NAME");
                     int semicolon = name.indexOf(';');
                     list.add(found(rs.getString("PROCEDURE_SCHEM"), rs.getString("PROCEDURE_CAT"),
@@ -485,6 +573,7 @@ public class MetadataTools extends AgentTool {
         json.add("objects", list);
         json.addProperty("count", list.size());
         json.addProperty("hasMore", list.size() >= limits.maxRows());
+        addNotReported(json, notReported);
         return json;
     }
 

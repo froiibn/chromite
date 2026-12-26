@@ -27,6 +27,7 @@ import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionParameter;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.exec.SessionSavepoints;
 
 import java.sql.Connection;
@@ -64,6 +65,7 @@ import java.util.stream.Collectors;
  *   부르면 다른 지원하지 않는 DB와 같은 오류다 (docs/chromite/ai-agent.md "별칭")
  * - 2026-12-27 저장점이 없는 서버에 저장점을 보내지 않음. 그 실패로 도구의 문장이 모두 실패했다
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
+ * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
  */
 public class DiagnosticSqlTool extends AgentTool {
 
@@ -217,8 +219,9 @@ public class DiagnosticSqlTool extends AgentTool {
                         // the transaction is gone; the next statements report their own errors
                     }
                 }
-                errors.add(statement.name() + ": " + e.getMessage());
-                JsonObject error = AgentJson.error(e.getMessage(), null);
+                String message = AIToolExecutor.getMessage(e);
+                errors.add(statement.name() + ": " + message);
+                JsonObject error = AgentJson.error(message, null);
                 if (!block.requires().isEmpty()) {
                     JsonArray requires = new JsonArray();
                     block.requires().forEach(requires::add);

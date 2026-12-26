@@ -16,11 +16,10 @@ DBeaver가 운영하는 카탈로그(`https://dbeaver.com/info/ai_models_api.jso
 | 구성 요소 | 위치 | 역할 |
 |---|---|---|
 | AI 엔진 등록 | `plugins/com.seizia.chromite.model.ai/plugin.xml` | OpenAI(`OpenAIEngine`), GitHub Copilot(`CopilotEngine`, [copilot-provider.md](copilot-provider.md)), Ollama(`OllamaCompletionEngine`), Anthropic(`AnthropicCompletionEngine`, 2026-11-07, [ai-agent.md](ai-agent.md) "엔진") |
-| 설정 화면 | `plugins/com.seizia.chromite.ui.ai/plugin.xml` | 엔진별 `propertyConfigurator`(`OpenAiConfigurator`, `CopilotConfigurator`, `OllamaConfigurator`) |
+| 설정 화면 | `plugins/com.seizia.chromite.ui.swing/.../AiOptionsPage.java` | Options > Chromite Agent의 제공자 탭. 제공자마다 양식 하나(`ProviderForm`): 모델 콤보(직접 입력 가능), Ollama와 vLLM의 컨텍스트 크기([ai-agent.md](ai-agent.md) "설정 (Tools > Options > Chromite Agent)") |
 | 엔진 공통 | `model.ai/.../engine/BaseCompletionEngine.java` | 컨텍스트 크기(설정값), 요청 temperature |
 | 모델 정보 | `model.ai/.../engine/AIModel.java`, `AIModelFeature.java` | 이름, 컨텍스트 크기, 입출력 한도, 기능(CHAT, STREAMING, TOOL_CALL, REASONING, VISION 등) |
 | 요청 조립 | `model.ai/.../impl/AIEngineRequestFactory.java` | 컨텍스트 크기를 모르면 `AIConstants.DEFAULT_CONTEXT_WINDOW_SIZE`(16384)를 쓴다(240~248행) |
-| 설정 화면 공통 | `ui.ai/.../preferences/AbstractAIEngineConfigurator.java`, `ui.ai/.../model/ModelSelectorField.java`, `ContextWindowSizeField.java` | 모델 콤보(직접 입력 가능), 컨텍스트 크기 입력 |
 
 DataDam AI 엔진(`DDAIEngine`, 제품 피처에 없던 `model.datadam` 번들)은 2026-12-19 DataDam과 함께 지웠다
 ([datadam-removal.md](datadam-removal.md)).
@@ -97,6 +96,7 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ## 변경 이력
 
+- 2026-12-27 구조의 설정 화면을 지금의 Swing 화면(`AiOptionsPage`)으로 고침: 지운 번들과 클래스를 가리켰다(작업 773).
 - 2026-12-27 GitHub Copilot의 모델 목록에 `auto`(작업 772, [copilot-provider.md](copilot-provider.md) "설정").
 - 2026-12-25 옛 Copilot 엔진을 지우고 Copilot SDK 제공자로 바꿈(작업 36, [copilot-provider.md](copilot-provider.md)).
 - 2026-12-21 엔진의 오류 글(ChatGPT 계정 로그인의 오류 본문, Chat Completions의 JSON이 아닌 도구 호출 인수, JSON이 아닌 HTTP 오류 본문)을 자를 때

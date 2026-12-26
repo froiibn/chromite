@@ -585,7 +585,11 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
     `toString()`이라 ``java.lang.NullPointerException: …``처럼 클래스 이름까지 나왔다.
   - 규칙(앱 오류 창의 `ErrorText`와 같은 기준): NPE·`ClassCastException`·`IndexOutOfBoundsException`·`ArrayStoreException`의 글은 뺀다. 메시지가
     원인의 `toString()`인 감싼 예외는 건너뛰고 원인의 글을 읽는다. 남는 글이 없으면 사슬에 그런 프로그래밍 오류가 있을 때 `Unexpected internal
-    error`, 아니면 전처럼 예외의 짧은 클래스 이름이다. 원인의 쓸모 있는 글(게터가 던진 예외의 글, SQL 오류)은 그대로 잇는다.
+    error`, 아니면 가장 안쪽 오류가 무엇인지를 말로 적는다(2026-12-27): 드라이버가 구현하지 않은 호출은 `The database driver does not support this
+    operation`, 그 밖은 `<클래스> without a message`이고 드라이버의 오류면 SQL 상태와 오류 번호를 붙인다. 감싼 예외의 클래스 이름(`DBException`)만으로는
+    모델이 할 일을 알 수 없었다. 원인의 쓸모 있는 글(게터가 던진 예외의 글, SQL 오류)은 그대로 잇는다.
+  - 문장 하나의 오류를 결과 안에 적는 도구(`runSql`, `runScript`, `validateSql`, 진단 도구, `profileColumns`)는 `AIToolExecutor.getMessage`를 쓴다: 오류
+    자신의 글, 없으면 위의 글이다. `validateSql`은 글 없는 오류를 오류 없음으로 읽었다.
   - 같은 글을 쓰는 곳: 도구 오류 JSON과 감사 기록의 `error`, 채팅의 오류 항목(`AIAgentChatRunner`), 원시 백업 도구의 실패 글(`NativeBackupTools`).
 - 실행기가 쓰는 결과 글(결함 649): 실행기가 만들거나 다시 쓰는 결과 글은 모두 도구와 같은 설정(`AgentJson.GSON`: HTML 문자를 바꾸지 않고 null
   멤버를 남김)의 Gson 하나(`AIToolExecutor.RESULT_GSON`)로 쓴다. 엄격한 JSON으로 다시 쓴 글, 오류 결과(`finish`)와 거기 붙인 도구의 결과
@@ -1059,6 +1063,21 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 - 전에는 `getObjectDdl`이 개체의 스키마만 새로 고쳐, 새 스키마·새 DB의 개체를 찾지 못했다. `database` 인수의 새 DB는 "Database … not found …
   Call listDatabases."였고(`listDatabases`는 드라이버로 읽어 그 DB를 보여 주므로 다시 불러도 같았다), 새 스키마로의 `setCurrentDatabase`는 성공으로 답하고
   스키마를 바꾸지 않았다. 사용자는 Object Explorer에서 DB 노드를 새로 고쳐야 했다(결함 575).
+
+#### 드라이버가 구현하지 않은 메타데이터 (2026-12-27, 작업 773)
+
+- 원인: 메타데이터 도구는 드라이버의 `DatabaseMetaData`를 읽는데, "구현하지 않음"을 오류와 가르지 않았다. SQLite 드라이버의
+  `getSchemas(catalog, pattern)`는 글 없는 `SQLFeatureNotSupportedException`을 던져, 스키마가 없는 DB에서 `listSchemas`가 `DBException`이라는 글만
+  돌려주고 실패했다.
+- 규칙(`MetadataTools.openIfSupported`): `SQLFeatureNotSupportedException`, `UnsupportedOperationException`, `AbstractMethodError`(그 메서드보다 오래된
+  드라이버)만 "구현하지 않음"이다. 그 밖의 오류는 전처럼 도구의 오류다.
+- `listSchemas`: 거르는 인수가 있는 `getSchemas`(JDBC 4)가 없으면 인수 없는 것을 읽어 여기서 거른다. 구현하지 않은 것이 곧 스키마가 없다는 뜻은 아니기
+  때문이다: jTDS는 앞의 것이 없지만 스키마가 있고, SQLite는 뒤의 것이 빈 목록을 준다. 스키마가 없는 DB의 답은 빈 목록이다.
+  이름을 거르지 않을 때의 패턴은 null이 아니라 `%`다: SQL Server 드라이버는 DB와 null을 함께 받으면 기본 스키마(`dbo` 등)를 빼서, 새 DB는 스키마가 없는
+  것처럼 보였다. PostgreSQL, Oracle, MariaDB, MySQL은 둘의 결과가 같다.
+- 드라이버가 끝내 알려 주지 않는 것은 빈 값으로 두고 결과의 `note`에 적는다(`The database driver does not report: indexes`). 모델이 "인덱스가 없다"고
+  읽지 않게 하기 위해서다. `listDatabases`, `listSchemas`, `describeTable`의 기본 키·인덱스·외래 키, `listRoutines`·`searchObjects`의 프로시저가 그렇다.
+  표와 열(`getTables`, `getColumns`)이 없으면 도구가 할 일이 없으므로 오류다.
 
 ### 쿼리 (`agent.query`)
 
@@ -1715,7 +1734,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 | | `AIAgentChatRunner` | 한 차례 실행: 스트림 요청 → 도구 호출을 `AIToolExecutor.execute(…, AIToolClient.CHAT, …, null)`로 실행 → 결과를 보내고 반복(최대 40번). `connection` 인수가 없으면 대화의 연결을 넣는다. 시스템 프롬프트 = MCP의 `AIAgentPlaybooks.INSTRUCTIONS` + 현재 연결(운영·읽기 전용 표시)·데이터베이스 |
 | | `AIAgentChatStore` | 대화 저장: 작업 공간 `.metadata/chromite-ai/chats/<id>.json`(임시 파일 + 이동) |
 | | `AIAgentToolSelection` | 요청에 보낼 도구 고르기와 "도구를 모두 보냄" 설정(아래 "요청 크기", 2026-11-08) |
-| `model.ai` 패키지 `...model.ai.agent` | `AIAgentProviders` | 제공자 5개(`anthropic`, `openai`, `gemini`, `ollama`, `vllm`)의 설정 프로필(프로필 ID = 엔진 ID), 설정 사본·저장(비밀은 보안 저장소), 엔진 만들기(대화의 모델로 사본을 만들어 기본 모델은 그대로), 모델 목록, 마지막으로 고른 제공자·모델과 `@ai`의 제공자(아래 "`@ai`의 제공자") |
+| `model.ai` 패키지 `...model.ai.agent` | `AIAgentProviders` | 제공자 6개(`anthropic`, `openai`, `gemini`, `copilot`, `ollama`, `vllm`)의 설정 프로필(프로필 ID = 엔진 ID), 설정 사본·저장(비밀은 보안 저장소), 엔진 만들기(대화의 모델로 사본을 만들어 기본 모델은 그대로), 모델 목록, 마지막으로 고른 제공자·모델과 `@ai`의 제공자(아래 "`@ai`의 제공자") |
 | `model.ai` `AIToolPolicy` | `resolve(Settings, …)`, `setSettings` | 설정 화면이 저장 전 규칙으로 실행기와 같은 판정을 보이고, OK에서 한 번에 저장한다 |
 | Swing `com.seizia.chromite.ui.swing` | `AiAssistantPanel` | 도구 창 "Chromite Agent" |
 | | `AiMarkdownView` | 모델 글의 Markdown(제목, 굵게·기울임, 인라인 코드, 목록, 인용, 표, 가로줄)과 코드 블록(복사, 쿼리 창에서 열기) |
@@ -2200,8 +2219,12 @@ D: 드라이브에 이미 풀어 둔 PostgreSQL 17.11(`pgsql-17`)·MariaDB 11.8.
   - **정책**: 실행기와 같은 판정으로 막히는 도구(읽기 전용 연결의 DB 쓰기 도구, `AIToolPolicy.resolve`가 BLOCKED). 정적 분류로 판정한다. 호출별로
     분류가 올라가는 도구(`runSql` 등)는 정적 분류로 보내지고 실행기가 호출마다 다시 판정한다.
   - 연결 인수가 없는 도구(`listConnections`, `formatSql` 등)는 늘 보낸다. 대화에 연결이 없으면 모두 보낸다.
-- 빠진 도구 ID는 시스템 프롬프트 끝에 알린다("Tools the user's policy blocks on this connection are not offered: …", "Tools for other database types are not
+- 빠진 도구 ID는 시스템 프롬프트 끝에 알린다("Tools blocked on this connection are not offered: …", "Tools for other database types are not
   offered: …"). 모델이 막힌 도구를 사용자에게 설명하거나 연결을 바꾸라고 할 수 있게 하기 위해서다.
+- 막힌 도구 가운데 사용자가 권한 정책에서 허용할 수 있는 것(`Selection.allowable`)에만 그 탭을 알린다(2026-12-27, 작업 773). 읽기 전용 연결과 회사
+  정책은 어떤 규칙으로도 풀리지 않는데, 전에는 막힌 까닭을 가르지 않아 모델이 읽기 전용 연결에서도 권한 정책에서 쓰기를 허용하라고 답했다. 현재 연결의
+  설명도 읽기 전용이면 무엇으로 풀리는지(연결 설정의 "읽기 전용 연결", 회사 정책이면 관리자)를 말한다. 전체 묶음은 도구를 거르지 않으므로 이 설명만 간다.
+- 모델이 사용자에게 그대로 말하는 화면의 이름(권한 정책 탭의 길, "읽기 전용 연결")은 화면 언어로 보낸다(`AIToolsMessages`).
 - ~~**"도구를 모두 보냄"**: Options > Chromite Agent > Tool Policy 맨 위 확인란(`ai_policy_send_all_tools`, 기본 꺼짐). 번들 설정
   `chromite.ai.chat.sendAllTools`.~~ 2026-11-12 지움: 제공자별 도구 묶음의 "전체"가 같은 동작이고 저장값은 그리로 옮긴다(아래 "도구 묶음").
 - 2026-11-12부터 이 거르기는 최소·핵심 묶음 안에서 한다(아래 "도구 묶음").
@@ -3628,6 +3651,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 드라이버가 구현하지 않은 메타데이터를 오류와 가름(작업 773, `chromite/task-773-sqlite-list-schemas`, 위 "드라이버가 구현하지 않은 메타데이터"): SQLite의
+  `listSchemas`가 실패했고, SQL Server에서는 `dbo` 같은 기본 스키마가 빠졌다. 글 없는 드라이버 오류를 말로 적고(위 "도구 결과의 JSON과 오류 글"), 읽기 전용 연결과 회사 정책이 막은 도구를 권한 정책에서 허용하라고 알리지 않음(위 "요청 크기").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 메타데이터 도구, 도구의 오류 글, 채팅의 시스템 프롬프트.
 - 2026-12-27 저장점이 없는 서버(Redshift, Materialize, RisingWave)에서 `profileColumns`와 진단 도구가 모두 실패하던 것을 고침(작업 764, `chromite/task-764-no-savepoint-servers`, [transactions.md](transactions.md)
   "저장점이 없는 서버"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `profileColumns`, PostgreSQL의 진단 도구.
 - 2026-12-26 PostgreSQL `refcursor` 값을 커서의 이름으로 읽음(작업 763, `chromite/task-763-refcursor-close`, [swing-value-editors.md](swing-value-editors.md) "PostgreSQL 커서"): 드라이버가 커서를 읽고

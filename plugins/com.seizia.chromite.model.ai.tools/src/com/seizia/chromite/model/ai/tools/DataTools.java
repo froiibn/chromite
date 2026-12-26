@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.exec.SessionSavepoints;
@@ -65,6 +66,7 @@ import java.util.Set;
  * - 2026-12-26 compareQueryResults의 상대 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
  * - 2026-12-27 profileColumns가 저장점이 없는 서버에 저장점을 보내지 않음. 그 실패로 도구 전체가 실패했다
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
+ * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -211,7 +213,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             if (savepoint != null) {
                 connection.rollback(savepoint);
             }
-            return AgentJson.error(e.getMessage(), null);
+            return AgentJson.error(AIToolExecutor.getMessage(e), null);
         }
     }
 

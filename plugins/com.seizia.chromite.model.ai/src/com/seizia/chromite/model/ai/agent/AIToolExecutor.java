@@ -45,6 +45,8 @@ import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -128,6 +130,8 @@ import java.util.function.Consumer;
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 호출이 연결 인수 밖에서 정하는 연결({@link AIToolOtherConnections})에도 회사 정책의 상한을 적용 (작업 739,
  *   docs/chromite/company-policy.md "도구 권한의 상한")
+ * - 2026-12-27 글이 없는 오류를 말로 적음({@link #describe}, {@link #getMessage}): 드라이버가 글 없이 던진 오류가 모델에 클래스 이름("DBException")만
+ *   갔다 (작업 773, docs/chromite/ai-agent.md "드라이버가 구현하지 않은 메타데이터")
  */
 public final class AIToolExecutor {
 
@@ -457,15 +461,18 @@ public final class AIToolExecutor {
      *     the messages around it stay (a plan error says "The execution plan has a node that can't be read").</li>
      *     <li>A wrapper whose message is its cause's {@code toString()} ({@code Throwable(Throwable)}) adds only the cause's
      *     class name: it is left out, and the cause's own message is read.</li>
-     *     <li>Without any message left: "Unexpected internal error" when a programming error is in the chain, otherwise the
-     *     error's simple class name.</li>
+     *     <li>Without any message left: "Unexpected internal error" when a programming error is in the chain, otherwise what
+     *     the innermost error is ({@link #describeKind}): drivers throw errors without a message, and the wrapper's class name
+     *     alone ("DBException") told the model nothing.</li>
      * </ul>
      */
     @NotNull
     public static String describe(@NotNull Throwable error) {
         StringBuilder text = new StringBuilder();
         boolean internal = false;
+        Throwable innermost = error;
         for (Throwable e = error; e != null && text.length() < 4000; e = e.getCause() == e ? null : e.getCause()) {
+            innermost = e;
             if (isInternalError(e)) {
                 internal = true;
                 continue;
@@ -484,7 +491,29 @@ public final class AIToolExecutor {
         if (!text.isEmpty()) {
             return text.toString();
         }
-        return internal ? "Unexpected internal error" : error.getClass().getSimpleName();
+        return internal ? "Unexpected internal error" : describeKind(innermost);
+    }
+
+    /**
+     * An error without a message in words: a call the driver does not implement (a driver older than the JDBC method throws
+     * {@code AbstractMethodError}), otherwise its class and, for a driver's error, its SQL state and code.
+     */
+    @NotNull
+    private static String describeKind(@NotNull Throwable error) {
+        if (error instanceof SQLFeatureNotSupportedException || error instanceof AbstractMethodError) {
+            return "The database driver does not support this operation";
+        }
+        String text = error.getClass().getSimpleName() + " without a message";
+        return error instanceof SQLException e
+            ? text + " (SQL state " + e.getSQLState() + ", error code " + e.getErrorCode() + ")" : text;
+    }
+
+    /**
+     * The error's own message, or {@link #describe} when it has none: for a result that names the error of one statement.
+     */
+    @NotNull
+    public static String getMessage(@NotNull Throwable error) {
+        return CommonUtils.isEmpty(error.getMessage()) ? describe(error) : error.getMessage();
     }
 
     /**
