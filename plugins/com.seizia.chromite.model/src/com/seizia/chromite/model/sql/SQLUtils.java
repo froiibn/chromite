@@ -66,6 +66,8 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Chromite: {@code getScriptDescription}의 설명(500자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  * - 2026-12-21 Chromite: 부르는 곳이 없던 {@code getScriptDescription}을 지움 (작업 667, docs/chromite/model-fixes.md
  *   "작업 중 찾은 죽은 코드와 틀린 주석")
+ * - 2026-12-26 Chromite: {@link #getExecutedText}(서버가 실행하는 주석의 표시를 지운 글)를 {@code SQLReadOnlyCheck}에서 옮김. 실행 확인의
+ *   판단({@code SQLSemanticProcessor.isSelectQuery})도 같은 글을 봄 (작업 724, docs/chromite/swing-sql-exec-safety.md "읽기만 하는 글의 증명")
  */
 public final class SQLUtils {
 
@@ -228,6 +230,90 @@ public final class SQLUtils {
             }
         }
         return result.toString();
+    }
+
+    /**
+     * The text with the marks of the comments whose content the server runs ({@link SQLDialect#getExecutableCommentPrefixes}:
+     * the opening, the version number after it and the closing) replaced by spaces, so that the content reads as statement
+     * text at the same offsets. A version number counts whatever it is: whether the server runs the content depends on the
+     * server's version and kind (MySQL keeps {@code /*M!} a comment, MariaDB skips {@code /*!} numbers of MySQL 5.7 and
+     * later), which is not known without asking the server. A check then judges such a comment although the server skips
+     * it: a refusal or question for a statement that would not run, never a miss. Strings (with the dialect's escape character),
+     * quoted names, the dialect's line comments and other block comments are skipped; a block comment ends at its first
+     * closing, as the server and the script parser end it. Returns the text itself when nothing is replaced.
+     */
+    @NotNull
+    public static String getExecutedText(@NotNull SQLDialect dialect, @NotNull String text) {
+        String[] prefixes = dialect.getExecutableCommentPrefixes();
+        if (prefixes.length == 0 || !text.contains("/*")) { //$NON-NLS-1$
+            return text;
+        }
+        List<String> lineComments = ArrayUtils.safeArray(dialect.getSingleLineComments()).stream()
+            .filter(prefix -> !CommonUtils.isEmpty(prefix))
+            .toList();
+        char escape = dialect.getStringEscapeCharacter();
+        StringBuilder executed = null;
+        // The closing of the executable comment whose content is being read; -1 outside one
+        int contentEnd = -1;
+        int i = 0;
+        int length = text.length();
+        while (i < length) {
+            if (contentEnd >= 0 && i > contentEnd) {
+                // A string or a comment inside the content ran past its closing
+                contentEnd = -1;
+            }
+            char c = text.charAt(i);
+            if (i == contentEnd) {
+                contentEnd = -1;
+                i += 2;
+            } else if (c == '\'' || c == '"' || c == '`') {
+                String quote = String.valueOf(c);
+                i = skipQuoted(text, i, new String[] {quote, quote}, c == '`' ? 0 : escape);
+            } else if (startsWithAny(text, i, lineComments)) {
+                int lineEnd = text.indexOf('\n', i);
+                i = lineEnd < 0 ? length : lineEnd + 1;
+            } else if (c == '/' && i + 1 < length && text.charAt(i + 1) == '*') {
+                int commentEnd = text.indexOf("*/", i + 2); //$NON-NLS-1$
+                if (commentEnd < 0) {
+                    break;
+                }
+                int content = contentEnd < 0 ? executableContentStart(text, i, commentEnd, prefixes) : -1;
+                if (content < 0) {
+                    i = commentEnd + 2;
+                } else {
+                    if (executed == null) {
+                        executed = new StringBuilder(text);
+                    }
+                    for (int k = i; k < content; k++) {
+                        executed.setCharAt(k, ' ');
+                    }
+                    executed.setCharAt(commentEnd, ' ');
+                    executed.setCharAt(commentEnd + 1, ' ');
+                    contentEnd = commentEnd;
+                    i = content;
+                }
+            } else {
+                i++;
+            }
+        }
+        return executed == null ? text : executed.toString();
+    }
+
+    /**
+     * Where the content of an executable comment opening at {@code from} starts (after the opening and its version number),
+     * or -1 when the block comment there is an ordinary one.
+     */
+    private static int executableContentStart(@NotNull String text, int from, int commentEnd, @NotNull String[] prefixes) {
+        for (String prefix : prefixes) {
+            if (text.startsWith(prefix, from)) {
+                int content = from + prefix.length();
+                while (content < commentEnd && text.charAt(content) >= '0' && text.charAt(content) <= '9') {
+                    content++;
+                }
+                return content;
+            }
+        }
+        return -1;
     }
 
     /**

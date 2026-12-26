@@ -137,7 +137,7 @@ SWT `PrefPageConnectionTypes`의 Swing판이다. 지금까지 연결 유형은 �
 | 이름, 설명 | `name`, `description` | 연결 대화상자 연결 유형 콤보 |
 | 색, 다크 테마 색, 색 없음 | `colorLight`, `colorDark` | `ConnectionColors`(개체 탐색기·등록된 서버 알약, 쿼리 상태 줄) |
 | 기본으로 자동 커밋 | `autocommit` | `DataSourceDescriptor.isDefaultAutoCommit`(연결이 자체 값을 정하지 않았을 때) |
-| SQL 실행 확인 | `confirmExecute` | `SQLQueryExecuteJob`(SELECT가 아닌 문), Chromite Agent 도구 정책 |
+| SQL 실행 확인 | `confirmExecute` | `SQLQueryExecuteJob`(읽기뿐임이 증명되지 않은 글, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기만 하는 글의 증명"), Chromite Agent 도구 정책 |
 | 데이터 변경 확인 | `confirmDataChange` | `ResultSetGrid.isSavePreviewRequired` |
 | 유휴 트랜잭션 알림, 시간(분) | `autoCloseTransactions`, `closeIdleTransactionPeriod` | `IdleTransactionMonitor`(연결이 자체 값을 정하지 않았을 때) |
 | 조회만 한 트랜잭션은 문장이 끝나면 자동으로 끝내기(2026-11-09, 기본 꺼짐) | `autoEndReadOnlyTransactions`(Chromite가 더함) | `IdleTransactionMonitor.endReadOnlyAfterWork`([idle-transactions.md](idle-transactions.md) "조회만 한 트랜잭션 끝내기") |
@@ -172,8 +172,8 @@ SWT `PrefPageConnectionTypes`의 Swing판이다. 지금까지 연결 유형은 �
 | 결과 표 편집 | 막음(읽기 전용 "Data edit restricted") | `DBExecUtils.getResultSetReadOnlyStatus`(`DBExecUtils.java:1256`) | 유형·연결의 "데이터 편집 제한"(기본 유형은 모두 없음) | Connection Types 제한, 연결 대화상자 제한 |
 | 테이블 디자이너 저장, 탐색기 만들기·지우기·이름 바꾸기, 속성 편집, 일정·보안 명령 | 막음("바꿀 수 없습니다") | `TableDesignSession.java:913`, `DBUtils.isReadOnly`(`DBUtils.java:2617`) → `ExplorerObjectCommands.java:907`, `NewObjectCommands.java:340`, `ObjectPropertyEdits.java:127`, `SchedulerCommands`, `SecurityCommands` | "구조 편집 제한"(기본 없음) | 위와 같음 |
 | 데이터 가져오기 | 막음 | `DatabaseTransferConsumer.java:863`(가져오기), `DatabaseTransferUtils.java:819`(대상 테이블 만들기는 구조 편집) | "데이터 가져오기 제한"(기본 없음) | 위와 같음 |
-| 쿼리 창에 쓴 SELECT 아닌 문 | 확인(문장마다 예/아니요) | `SQLQueryExecuteJob.java:570` | 유형 `confirmExecute`(운영 켬) | Connection Types "SQL 실행 확인" |
-| 예약 쿼리의 SELECT 아닌 문 | 막음(확인할 사람이 없어 실행하지 않음) | `QueryScheduler.java:479` | `confirmExecute` | 위와 같음 |
+| 쿼리 창에 쓴, 읽기뿐임이 증명되지 않은 글 | 확인(문장마다 예/아니요) | `SQLQueryExecuteJob.java:570` | 유형 `confirmExecute`(운영 켬) | Connection Types "SQL 실행 확인" |
+| 예약 쿼리의, 읽기뿐임이 증명되지 않은 글 | 막음(확인할 사람이 없어 실행하지 않음) | `QueryScheduler.java:479` | `confirmExecute` | 위와 같음 |
 | 쿼리 창 실행 전체 | 막음 | `SqlExecutionSafety.java:122` | "스크립트 실행 제한"(기본 없음) | Connection Types 제한, 연결 대화상자 제한 |
 | 커밋 방식 | 수동 커밋(저장한 편집은 커밋할 때까지 열린 트랜잭션에 있음) | `DataSourceDescriptor.isDefaultAutoCommit`(`DataSourceDescriptor.java:552`) | 유형 `autocommit`(운영 끔), 연결의 자동 커밋 | Connection Types "기본으로 자동 커밋", 연결 대화상자 |
 | 유휴 트랜잭션 알림 | 알림(운영 10분, 개발 30분) | `IdleTransactionMonitor.java:151` | 유형 `autoCloseTransactions`·기간 | Connection Types, 연결 대화상자 |

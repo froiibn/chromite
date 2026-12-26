@@ -25,7 +25,9 @@ import com.seizia.chromite.model.runtime.DBRRunnableParametrized;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryContainer;
 import com.seizia.chromite.model.sql.SQLQueryType;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
+import com.seizia.chromite.model.sql.parser.SQLSemanticProcessor;
 import com.seizia.chromite.runtime.jobs.TransactionRecoveryGuard;
 import com.seizia.chromite.utils.GeneralUtils;
 import net.sf.jsqlparser.statement.Block;
@@ -56,9 +58,9 @@ import java.util.Set;
  *
  * 설계: 사용자 규칙(2026-11-12, 앱 변경 #75·#86) "결과를 모르는 문장은 Chromite가 스스로 다시 보내지 않는다".
  * <ul>
- *     <li>연결이 끊긴 뒤 자동으로 다시 실행하는 것은 허용 목록이다({@link #canRunAgain}): 파서가 한 문장으로 읽은 SELECT이고, INTO가 없고,
+ *     <li>연결이 끊긴 뒤 자동으로 다시 실행하는 것은 허용 목록이다({@link #canRunAgain}): 파서가 읽은 SELECT이고, INTO가 없고,
  *     잠그지 않으며(FOR UPDATE 등), WITH 안에 데이터를 바꾸는 부분(INSERT·UPDATE·DELETE … RETURNING)이 없을 때만. 그 밖(INSERT·UPDATE·
- *     DELETE·MERGE, DDL, EXEC·CALL, 여러 문장 배치, 블록, 파싱하지 못한 글)은 다시 실행하지 않는다. 모르면 다시 실행하지 않는다.
+ *     DELETE·MERGE, DDL, EXEC·CALL, 읽기뿐임이 증명되지 않은 배치, 블록, 파싱하지 못한 글)은 다시 실행하지 않는다. 모르면 다시 실행하지 않는다.
  *     전에는 반대로 하나로 파싱된 INSERT·UPDATE·DELETE·SELECT INTO만 뺀 금지 목록이라, SQL Server 배치(INSERT + WAITFOR)가 끊긴 뒤
  *     통째로 다시 실행되어 앞 INSERT가 두 번 커밋되었다.</li>
  *     <li>읽기라도 세션에 열린 트랜잭션이 있으면 다시 실행하지 않는다. 새 세션에서는 그 트랜잭션의 변경이 보이지 않아 결과가 달라지고,
@@ -83,6 +85,8 @@ import java.util.Set;
  *   커밋할 수 없는 한 문장(SELECT·INSERT·UPDATE·DELETE·MERGE)일 때만, 나머지(DDL, 배치, 블록, 프로시저 호출)는 "커밋했는지 알 수 없다"
  * - 2026-11-12 취소한 실행은 다시 실행하지 않음({@code DBExecUtils.preventRecovery}): 복구는 취소된 실행의 다시 연결만 건너뛰고 실행 함수는
  *   다시 불렀다. 그 사이 세션이 다시 열리면(연결 확인 작업) 허용 목록 밖의 문장도 다시 보내질 수 있었다 (검토에서 고침)
+ * - 2026-12-26 {@link #canRunAgain}이 글 전체를 봄: 첫 문장만 보아 SQL Server 배치 {@code SELECT …; DELETE …}가 연결이 끊긴 뒤 통째로 다시
+ *   실행될 수 있었다. 판단은 연결이 끊긴 뒤에만 함 (작업 724, docs/chromite/swing-sql-exec-safety.md "읽기만 하는 글의 증명")
  */
 public final class SQLQueryRecovery {
 
@@ -94,11 +98,14 @@ public final class SQLQueryRecovery {
     }
 
     /**
-     * Whether the query may be run again automatically after a lost connection: one parsed SELECT that only reads.
+     * Whether the query may be run again automatically after a lost connection: a parsed SELECT that only reads, in a text
+     * that holds nothing but such queries.
      */
     public static boolean canRunAgain(@NotNull SQLQuery query) {
         Statement statement = query.getStatement();
-        return query.getParseError() == null && statement instanceof Select select && onlyReads(select);
+        // The parsed statement is only the first one of the text: a batch may go on with a write
+        return query.getParseError() == null && statement instanceof Select select && onlyReads(select)
+            && SQLSemanticProcessor.isSelectQuery(SQLUtils.getDialectFromDataSource(query.getDataSource()), query.getText());
     }
 
     /**
@@ -176,7 +183,6 @@ public final class SQLQueryRecovery {
         boolean recoverAbortedWrites
     ) throws Throwable {
         TransactionRecoveryGuard.Attempt attempt = TransactionRecoveryGuard.Attempt.start(session.getExecutionContext());
-        boolean mayRunAgain = canRunAgain(query) && !attempt.transactionBefore().isOpen();
         // Whether the failed try lost the connection: only a repeat after that is told
         boolean[] lost = {false};
         int[] tries = {0};
@@ -193,7 +199,8 @@ public final class SQLQueryRecovery {
                     // A canceled run is never repeated: the recovery skips its reconnect for it but would call this again
                     DBExecUtils.preventRecovery();
                 } else if (DBExecUtils.discoverErrorType(session.getDataSource(), error) == DBPErrorAssistant.ErrorType.CONNECTION_LOST) {
-                    if (!mayRunAgain) {
+                    // Judged only now: reading a long text takes time that every run would pay
+                    if (attempt.transactionBefore().isOpen() || !canRunAgain(query)) {
                         throw notRunAgain(session, query, attempt, error);
                     }
                     lost[0] = true;

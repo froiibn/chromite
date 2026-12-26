@@ -24,6 +24,7 @@ import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
 import com.seizia.chromite.model.sql.parser.SQLRuleManager;
@@ -202,6 +203,8 @@ import java.util.Set;
  *   docs/chromite/swing-sql-exec-safety.md "PL/SQL 블록 안의 문장")
  * - 2026-12-25 토큰 읽기({@code getCodeTokens})와 {@code isTransactSql}을 패키지 안에 엶: 바뀔 행 미리 보기({@link SQLAffectedRowsQuery})가
  *   같은 토큰으로 문장을 읽음. 판단은 같다 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 서버가 실행하는 주석의 표시를 지우는 함수를 {@link SQLUtils#getExecutedText}로 옮김: 실행 확인의 판단
+ *   ({@code SQLSemanticProcessor.isSelectQuery})도 같은 글을 봄. 판단은 바뀌지 않음 (작업 724)
  */
 public final class SQLReadOnlyCheck {
 
@@ -458,7 +461,7 @@ public final class SQLReadOnlyCheck {
 
     /**
      * Whether one of the statements of the elements switches the session or its transactions to read-write
-     * ({@link #isReadWriteSwitch}), also inside a comment the server runs ({@link #getExecutedText}) and inside a PL/SQL
+     * ({@link #isReadWriteSwitch}), also inside a comment the server runs ({@link SQLUtils#getExecutedText}) and inside a PL/SQL
      * anonymous block ({@link #getBlockStatements}). Batches are split into their statements first ({@link #getStatements}).
      */
     public static boolean hasReadWriteSwitch(
@@ -467,7 +470,7 @@ public final class SQLReadOnlyCheck {
         @NotNull List<? extends SQLScriptElement> elements
     ) {
         for (Statement statement : getStatements(dataSource, syntaxManager, elements)) {
-            String text = getExecutedText(dataSource.getSQLDialect(), statement.query().getText());
+            String text = SQLUtils.getExecutedText(dataSource.getSQLDialect(), statement.query().getText());
             if (isReadWriteSwitch(text, dataSource.getSQLDialect().getStatementPrefixLength(text))) {
                 return true;
             }
@@ -1167,7 +1170,7 @@ public final class SQLReadOnlyCheck {
      * a user function (PostgreSQL schema, MariaDB database). Only where the dialect reads the names as built-ins: the dialects
      * that list them among their functions (PostgreSQL and the dialects built on it), and the MySQL family, whose dialect
      * also serves MariaDB but lists only MySQL's functions; it is known by its executable comments
-     * ({@link SQLDialect#getExecutableCommentPrefixes}), as {@link #getExecutedText} knows it. Oracle calls a user function
+     * ({@link SQLDialect#getExecutableCommentPrefixes}), as {@link SQLUtils#getExecutedText} knows it. Oracle calls a user function
      * {@code setval}, and MySQL, which has no sequences, a stored function of either name: there the dialect lists neither
      * (Oracle), or the name stays a built-in of MariaDB (MySQL, refused).
      */
@@ -1343,105 +1346,13 @@ public final class SQLReadOnlyCheck {
      * ({@link SQLDialect#getExecutableCommentPrefixes}: MySQL and MariaDB {@code /*!}, MariaDB {@code /*M!}), that content
      * is statement text, but both parsers read it as a comment: JSQLParser gives {@code /*! INSERT …} no statement and reads
      * an INSERT whose head is in such a comment as the SELECT after it. So a statement with such a comment is parsed again
-     * from its text without the comment marks ({@link #getExecutedText}); any other statement is the query itself.
+     * from its text without the comment marks ({@link SQLUtils#getExecutedText}); any other statement is the query itself.
      */
     @NotNull
     private static SQLQuery getExecutedQuery(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         String text = query.getText();
-        String executed = getExecutedText(dataSource.getSQLDialect(), text);
+        String executed = SQLUtils.getExecutedText(dataSource.getSQLDialect(), text);
         return executed.equals(text) ? query : new SQLQuery(dataSource, executed);
-    }
-
-    /**
-     * The text with the marks of the comments whose content the server runs ({@link SQLDialect#getExecutableCommentPrefixes}:
-     * the opening, the version number after it and the closing) replaced by spaces, so that the content reads as statement
-     * text at the same offsets. A version number counts whatever it is: whether the server runs the content depends on the
-     * server's version and kind (MySQL keeps {@code /*M!} a comment, MariaDB skips {@code /*!} numbers of MySQL 5.7 and
-     * later), which this check does not know without asking the server. Such a comment is then judged although the server
-     * skips it: a refusal of a statement that would not run, never a miss. Strings (with the dialect's escape character),
-     * quoted names, the dialect's line comments and other block comments are skipped; a block comment ends at its first
-     * closing, as the server and the script parser end it. Returns the text itself when nothing is replaced.
-     */
-    @NotNull
-    private static String getExecutedText(@NotNull SQLDialect dialect, @NotNull String text) {
-        String[] prefixes = dialect.getExecutableCommentPrefixes();
-        if (prefixes.length == 0 || !text.contains("/*")) { //$NON-NLS-1$
-            return text;
-        }
-        String[] lineComments = dialect.getSingleLineComments();
-        char escape = dialect.getStringEscapeCharacter();
-        StringBuilder executed = null;
-        // The closing of the executable comment whose content is being read; -1 outside one
-        int contentEnd = -1;
-        int i = 0;
-        int length = text.length();
-        while (i < length) {
-            if (contentEnd >= 0 && i > contentEnd) {
-                // A string or a comment inside the content ran past its closing
-                contentEnd = -1;
-            }
-            char c = text.charAt(i);
-            if (i == contentEnd) {
-                contentEnd = -1;
-                i += 2;
-            } else if (c == '\'' || c == '"' || c == '`') {
-                i = quotedEnd(text, i, c == '`' ? 0 : escape);
-            } else if (startsWithLineComment(text, i, lineComments)) {
-                int lineEnd = text.indexOf('\n', i);
-                i = lineEnd < 0 ? length : lineEnd + 1;
-            } else if (c == '/' && i + 1 < length && text.charAt(i + 1) == '*') {
-                int commentEnd = text.indexOf("*/", i + 2); //$NON-NLS-1$
-                if (commentEnd < 0) {
-                    break;
-                }
-                int content = contentEnd < 0 ? executableContentStart(text, i, commentEnd, prefixes) : -1;
-                if (content < 0) {
-                    i = commentEnd + 2;
-                } else {
-                    if (executed == null) {
-                        executed = new StringBuilder(text);
-                    }
-                    for (int k = i; k < content; k++) {
-                        executed.setCharAt(k, ' ');
-                    }
-                    executed.setCharAt(commentEnd, ' ');
-                    executed.setCharAt(commentEnd + 1, ' ');
-                    contentEnd = commentEnd;
-                    i = content;
-                }
-            } else {
-                i++;
-            }
-        }
-        return executed == null ? text : executed.toString();
-    }
-
-    /**
-     * Where the content of an executable comment opening at {@code from} starts (after the opening and its version number),
-     * or -1 when the block comment there is an ordinary one.
-     */
-    private static int executableContentStart(@NotNull String text, int from, int commentEnd, @NotNull String[] prefixes) {
-        for (String prefix : prefixes) {
-            if (text.startsWith(prefix, from)) {
-                int content = from + prefix.length();
-                while (content < commentEnd && text.charAt(content) >= '0' && text.charAt(content) <= '9') {
-                    content++;
-                }
-                return content;
-            }
-        }
-        return -1;
-    }
-
-    private static boolean startsWithLineComment(@NotNull String text, int from, @Nullable String[] lineComments) {
-        if (lineComments != null) {
-            for (String comment : lineComments) {
-                if (!comment.isEmpty() && text.startsWith(comment, from)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     /**
@@ -2588,21 +2499,9 @@ public final class SQLReadOnlyCheck {
      * inside. An unclosed one ends the text.
      */
     private static int quotedEnd(@NotNull String text, int from) {
-        return quotedEnd(text, from, (char) 0);
-    }
-
-    /**
-     * {@link #quotedEnd(String, int)} where {@code escape} (when not 0) also keeps the character after it inside, as the
-     * dialect's string escape character does (MySQL and MariaDB {@code \'}).
-     */
-    private static int quotedEnd(@NotNull String text, int from, char escape) {
         char close = text.charAt(from) == '[' ? ']' : text.charAt(from);
         int i = from + 1;
         while (i < text.length()) {
-            if (escape != 0 && text.charAt(i) == escape) {
-                i += 2;
-                continue;
-            }
             if (text.charAt(i) == close) {
                 if (i + 1 < text.length() && text.charAt(i + 1) == close && close != ']') {
                     i += 2;
