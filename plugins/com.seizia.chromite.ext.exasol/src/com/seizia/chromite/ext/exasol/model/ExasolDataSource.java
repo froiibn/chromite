@@ -73,6 +73,8 @@ import java.util.regex.Pattern;
  * - 2026-11-25 {@link #initializeContextState}: 다시 열거나 새로 여는 세션의 현재 스키마를 원본 세션이 가진 이름으로 정함
  *   ({@link ExasolExecutionContext#setCurrentSchemaFrom}). 목록을 읽지 않았으면 개체가 null이라 아무것도 하지 않아, Invalidate/Reconnect로 다시 연
  *   세션이 옛 이름을 가진 채 로그인 기본 스키마에 있었다(코드 읽기, docs/chromite/swing-sql-editor-session-ui.md "다시 연결 뒤의 DB")
+ * - 2026-12-27 {@link #discoverErrorType}: 글이 없는 오류에서 NPE를 내지 않음. 그 NPE가 원래 오류를 덮었다
+ *   (작업 781, docs/chromite/model-fixes.md "Exasol의 글 없는 오류")
  */
 public class ExasolDataSource extends JDBCDataSource implements IAdaptable {
 
@@ -916,7 +918,7 @@ public class ExasolDataSource extends JDBCDataSource implements IAdaptable {
     @Override
     public ErrorType discoverErrorType(@NotNull Throwable error) {
     	// exasol has no sqlstates 
-    	String errorMessage = error.getMessage();
+    	String errorMessage = CommonUtils.notEmpty(error.getMessage());
 		if (errorMessage.contains("Feature not supported")) {
 			return ErrorType.FEATURE_UNSUPPORTED;
 		} else if (errorMessage.contains("insufficient privileges")) {
