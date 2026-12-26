@@ -24,6 +24,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
+import com.seizia.chromite.ext.postgresql.model.PostgreExecutionContext;
 import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreParameterTypes;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -83,9 +84,14 @@ import java.util.concurrent.locks.ReentrantLock;
  *     문맥이 하나뿐이면 잠금에 걸린 쓰기(예: 블로킹된 CREATE INDEX) 하나가 그 연결의 모든 진단과 취소 확인을 막는다(2026-11-07 시험에서 확인).
  *     그래서 바쁜 문맥이 있으면 새 문맥을 연다. 쓰기는 열린 트랜잭션이 있는 문맥을 이어서 써야 하므로 그 문맥을 기다리고, 읽기는 그 문맥이 비어
  *     있으면 그것을(아직 커밋하지 않은 변경이 보이게), 아니면 다른 문맥을 쓴다.</li>
- *     <li>스키마를 정한 호출(setCurrentDatabase, 라이브러리 쿼리의 {@code @schema})은 스키마마다 자기 풀을 쓴다. 같은 문맥을 옮겨 쓰면 스키마를 정하지
- *     않은 다음 호출이 옮긴 스키마에서 돌고, 처음의 {@code search_path}로 되돌릴 방법이 없다. 문장을 보내기 전에 세션이 정말 그곳인지 서버에
- *     묻고 아니면 거절한다({@link #applyPlace}).</li>
+ *     <li>시작하는 곳: 모든 호출은 자기 자리({@code database} 인수, 없으면 setCurrentDatabase의 값, 그것도 없으면 연결의 기본 DB·스키마)에서 시작한다.
+ *     SQL이 세션을 옮긴 것({@code USE}, {@code SET search_path}, {@code ALTER SESSION SET CURRENT_SCHEMA})은 그 호출에만 남는다. 뒤 호출까지 남기면
+ *     풀의 어느 세션을 받느냐에 따라 호출이 다른 DB에서 돌고, DB를 정한 호출도 다른 DB에서 쓴다. 그래서 세션마다 처음 놓인 자리
+ *     ({@link AgentContext#home})를 기억하고 호출마다 서버에 물어 다르면 되돌린다({@link #applyPlace}). 되돌리지 못하면 트랜잭션이 없는 세션은
+ *     버리고 새로 열고, 있으면 거절한다(끝내지 않는다). 옮긴 SQL의 결과에는 그 사실을 알린다({@link #noteMoved}).</li>
+ *     <li>스키마를 정한 호출(setCurrentDatabase, 라이브러리 쿼리의 {@code @schema})은 스키마마다 자기 풀을 쓴다. 세션 하나에 자리가 하나라야
+ *     되돌릴 곳이 정해지고, 번갈아 부르는 호출이 세션을 옮기지 않는다. 문장을 보내기 전에 세션이 정말 그곳인지 서버에 묻고 아니면
+ *     거절한다({@link #applyPlace}).</li>
  *     <li>연결이 다시 이어지면 데이터 소스 객체가 바뀐다. 문맥의 데이터 소스가 지금 연결의 것과 다르거나 끊겼으면 새로 연다.</li>
  *     <li>실행은 JDBC를 직접 쓴다({@link JDBCSession#getOriginal()}). 여러 결과 집합, 서버 메시지(SQLWarning: SQL Server PRINT,
  *     SET STATISTICS IO/TIME), 실행 중 취소를 DBeaver 문장 래퍼보다 직접 다루기 쉽다.</li>
@@ -209,6 +215,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *   setCurrentDatabase의 스키마가 세션에 남았고, SQL Server에서 바꿀 수 없는 스키마를 조용히 무시했다. 공유 세션은 대소문자만 다른 스키마를 같다고
  *   보지 않음. 라이브러리 쿼리의 값은 PostgreSQL에서 앱처럼 묶음({@link PostgreParameterTypes}) (작업 743, docs/chromite/ai-agent.md
  *   "Query Library 매개변수")
+ * - 2026-12-26 모든 호출이 자기 자리에서 시작함({@link AgentContext#home}, {@link #applyPlace}): 앞 호출의 USE가 세션에 남아 {@code database} 인수를
+ *   준 호출도 옮긴 DB에서 읽고 썼다. 풀의 키는 소문자로 바꾼 이름이 아니라 모델이 찾은 DB의 이름({@link #findDatabase}): 대소문자를 가리는
+ *   서버에서 {@code Sales}와 {@code sales}가 한 세션을 썼다. DB를 바꿀 수 없는 드라이버에서는 다른 DB를 조용히 무시하지 않고 거절함
+ *   (작업 747, docs/chromite/ai-agent.md "호출이 시작하는 DB와 스키마")
  */
 public final class AgentSql {
 
@@ -252,10 +262,33 @@ public final class AgentSql {
     }
 
     /**
-     * @param schema the schema the call asked for, empty for the session's own. A session moved to a schema keeps it, so a
-     *               call that asks for none never gets such a session
+     * @param database the database the call asked for, as the model names it ({@link #findDatabase}); empty for the
+     *                 connection's default
+     * @param schema   the schema the call asked for, empty for the session's own. A session moved to a schema keeps it, so a
+     *                 call that asks for none never gets such a session
      */
     private record ContextKey(@NotNull String containerId, @NotNull String database, @NotNull String schema) {
+    }
+
+    /**
+     * Where a session is: its database and default schema as its context read them, and on PostgreSQL its search path as
+     * the server writes it (null elsewhere).
+     */
+    private record Place(@Nullable String database, @Nullable String schema, @Nullable String searchPath) {
+        @NotNull
+        static Place of(@NotNull DBCExecutionContextDefaults<?, ?> contextDefaults, @Nullable String searchPath) {
+            DBCCachedContextDefaults names = contextDefaults.getCachedDefault();
+            return new Place(CommonUtils.nullIfEmpty(names.catalogName()), CommonUtils.nullIfEmpty(names.schemaName()), searchPath);
+        }
+
+        @NotNull
+        String describe() {
+            if (searchPath != null) {
+                return "search path '" + searchPath + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            String text = database == null ? "no database" : "database '" + database + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return schema == null ? text : (database == null ? "" : text + ", ") + "schema '" + schema + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
     }
 
     private static final class AgentContext {
@@ -267,6 +300,11 @@ public final class AgentSql {
         // Not isolated ("single connection"): the shared session holds a transaction after the last call. Never pending:
         // that transaction is the user's session's too, so commitTransaction/rollbackTransaction leave it to the user
         volatile boolean sharedOpen;
+        // Where every call of this session starts; null until the first call is placed. Under the lock
+        @Nullable
+        Place home;
+        // Closed and taken out of the pool because it could not go home: a call that waited for it takes another. Under the lock
+        boolean replaced;
 
         AgentContext(@NotNull DBCExecutionContext context, boolean isolated) {
             this.context = context;
@@ -478,24 +516,25 @@ public final class AgentSql {
     }
 
     /**
-     * @param checkDatabase the session is moved back to the database and checked to be there: a statement of an earlier call
-     *                      may have left it ({@code USE}). The schema is always checked
+     * @param databaseNamed the caller names the database apart from the schema (a saved query's header): on a server without
+     *                      schemas the schema is then ignored, where it otherwise can only mean the database
      */
     private static <T> T run(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSourceContainer container,
         @Nullable String database,
         @Nullable String schema,
-        boolean checkDatabase,
+        boolean databaseNamed,
         @NotNull String source,
         @NotNull Mode mode,
         @NotNull Work<T> work
     ) throws DBException {
         DBPDataSource dataSource = connect(monitor, container);
-        AgentContext agentContext = acquire(monitor, container, dataSource, database, schema, checkDatabase, source, mode);
+        AgentContext agentContext = acquire(monitor, container, dataSource, database, schema, databaseNamed, source, mode);
         DbFamily family = DbFamily.of(container);
         // The connection's own commit mode, before a read-only or measuring call changes it
         boolean autoCommit = true;
+        T result;
         try {
             if (!agentContext.isolated && (mode == Mode.READ_ONLY || mode == Mode.ROLLBACK)) {
                 // The user's session: no read-only transaction to rely on, and no transaction of the call's own to roll back
@@ -516,7 +555,7 @@ public final class AgentSql {
                 autoCommit = connection.getAutoCommit();
                 if (!agentContext.isolated) {
                     // The user's own context: never touch its transaction mode, its database or its schema
-                    refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, checkDatabase, source);
+                    refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, databaseNamed, source);
                     long start = System.currentTimeMillis();
                     try {
                         return work.run(connection, runner);
@@ -533,7 +572,7 @@ public final class AgentSql {
                     clearStatisticsSnapshot(connection);
                 }
                 try {
-                    return switch (mode) {
+                    result = switch (mode) {
                         case READ_ONLY, METADATA -> agentContext.pending
                             ? work.run(connection, runner)
                             : runReadOnly(connection, family, runner, work);
@@ -554,11 +593,18 @@ public final class AgentSql {
                 if (e instanceof PartialResultException partial) {
                     describeTransaction(partial, family, mode, agentContext.isolated, autoCommit, agentContext.pending,
                         agentContext.sharedOpen);
+                    if (agentContext.isolated && mode == Mode.NATIVE) {
+                        noteMoved(monitor, agentContext, family, autoCommit, partial.getResult());
+                    }
                 }
                 throw new DBException(e.getMessage(), e);
             } catch (Exception e) {
                 throw new DBException(CommonUtils.notEmpty(e.getMessage()), e);
             }
+            if (mode == Mode.NATIVE && result instanceof JsonObject json) {
+                noteMoved(monitor, agentContext, family, autoCommit, json);
+            }
+            return result;
         } finally {
             lastUse.put(container.getId(), System.currentTimeMillis());
             agentContext.lock.unlock();
@@ -1036,12 +1082,68 @@ public final class AgentSql {
         @NotNull DBPDataSource dataSource,
         @Nullable String database,
         @Nullable String schema,
-        boolean checkDatabase,
+        boolean databaseNamed,
         @NotNull String source,
         @NotNull Mode mode
     ) throws DBException {
-        ContextKey key = new ContextKey(container.getId(), database == null ? "" : database.toLowerCase(), CommonUtils.notEmpty(schema));
+        DBSCatalog catalog = database == null ? null : findDatabase(monitor, container, dataSource, database);
+        ContextKey key = new ContextKey(container.getId(), catalog == null ? "" : catalog.getName(), CommonUtils.notEmpty(schema));
         List<AgentContext> pool = pools.computeIfAbsent(key, k -> new ArrayList<>());
+        while (true) {
+            AgentContext chosen = pick(monitor, container, dataSource, catalog, pool, mode);
+            if (chosen.replaced) {
+                // Closed by the call this one waited for
+                chosen.lock.unlock();
+                continue;
+            }
+            boolean placed = false;
+            try {
+                if (mode == Mode.ROLLBACK && chosen.pending) {
+                    throw new DBException("The agent has an uncommitted transaction on this connection; " +
+                        "commit or roll it back first (commitTransaction / rollbackTransaction)");
+                }
+                if (chosen.isolated) {
+                    if (!chosen.pending && mode != Mode.NATIVE && mode != Mode.ATOMIC && chosen.context instanceof PostgreExecutionContext) {
+                        endEmptyTransaction(monitor, chosen.context);
+                    }
+                    // The shared session's place is the user's: run refuses a different one (refuseSharedSessionSwitch)
+                    applyPlace(monitor, chosen, DbFamily.of(container), catalog == null ? null : catalog.getName(), schema,
+                        databaseNamed, source);
+                }
+                placed = true;
+                return chosen;
+            } catch (DBException e) {
+                if (chosen.home == null || chosen.pending) {
+                    throw e;
+                }
+                // The session can't be moved back to where its calls start (MySQL: a session once in a database can't be in
+                // none again) and holds nothing: a new one takes its place
+                log.debug("The agent session can't be moved back, opening another one", e);
+                synchronized (pool) {
+                    pool.remove(chosen);
+                }
+                chosen.replaced = true;
+                closeQuietly(chosen.context);
+            } finally {
+                if (!placed) {
+                    chosen.lock.unlock();
+                }
+            }
+        }
+    }
+
+    /**
+     * Takes a context of the pool, or a new one, and locks it.
+     */
+    @NotNull
+    private static AgentContext pick(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull DBPDataSource dataSource,
+        @Nullable DBSCatalog catalog,
+        @NotNull List<AgentContext> pool,
+        @NotNull Mode mode
+    ) throws DBException {
         AgentContext chosen = null;
         boolean locked = false;
         synchronized (pool) {
@@ -1070,7 +1172,7 @@ public final class AgentSql {
                     }
                 }
                 if (chosen == null && pool.size() < MAX_CONTEXTS) {
-                    chosen = open(monitor, container, dataSource, database);
+                    chosen = open(monitor, container, dataSource, catalog);
                     chosen.lock.lock();
                     locked = true;
                     pool.add(chosen);
@@ -1083,67 +1185,51 @@ public final class AgentSql {
         if (!locked) {
             chosen.lock.lock();
         }
-        try {
-            if (mode == Mode.ROLLBACK && chosen.pending) {
-                throw new DBException("The agent has an uncommitted transaction on this connection; " +
-                    "commit or roll it back first (commitTransaction / rollbackTransaction)");
-            }
-            if (chosen.isolated) {
-                // The shared session's schema is the user's: run refuses a different one (refuseSharedSessionSwitch)
-                applyPlace(monitor, chosen, checkDatabase ? database : null, schema, source);
-            }
-        } catch (DBException e) {
-            chosen.lock.unlock();
-            throw e;
-        }
         return chosen;
     }
 
+    /**
+     * The database a call named, by the lookup the query window uses: the one spelled exactly so, else the one the server
+     * takes for it ignoring case. Its own name identifies the agent's sessions there: {@code Sales} and {@code sales} are
+     * two databases on a server that tells them apart, and one on a server that does not.
+     */
+    @NotNull
+    private static DBSCatalog findDatabase(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull DBPDataSource dataSource,
+        @NotNull String database
+    ) throws DBException {
+        DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
+        AgentModelLookup.Lookup<DBSCatalog> lookup = () ->
+            root != null && DBExecUtils.findDefaultObject(monitor, root, database) instanceof DBSCatalog child ? child : null;
+        // A database created after the model read the list is found after the connection's list is read again; a
+        // connection whose model has no databases (Oracle: schemas) has nothing to read again for a database name
+        DBSCatalog found = root != null && DBSCatalog.class.isAssignableFrom(root.getPrimaryChildType(monitor))
+            ? AgentModelLookup.find(monitor, dataSource, database, null, lookup)
+            : lookup.find();
+        if (found == null) {
+            throw new AIToolArgumentException("Database '" + database + "' not found on connection '" +
+                container.getName() + "'. Call listDatabases.");
+        }
+        return found;
+    }
+
+    /**
+     * Opens a session on the database's own instance (PostgreSQL) or the connection's; {@link #applyPlace} moves it.
+     */
     @NotNull
     private static AgentContext open(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSourceContainer container,
         @NotNull DBPDataSource dataSource,
-        @Nullable String database
+        @Nullable DBSCatalog catalog
     ) throws DBException {
-        DBSInstance instance = dataSource.getDefaultInstance();
-        DBSCatalog catalog = null;
-        if (database != null) {
-            DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
-            AgentModelLookup.Lookup<DBSCatalog> lookup = () ->
-                root != null && root.getChild(monitor, database) instanceof DBSCatalog child ? child : null;
-            // A database created after the model read the list is found after the connection's list is read again; a
-            // connection whose model has no databases (Oracle: schemas) has nothing to read again for a database name
-            DBSCatalog found = root != null && DBSCatalog.class.isAssignableFrom(root.getPrimaryChildType(monitor))
-                ? AgentModelLookup.find(monitor, dataSource, database, null, lookup)
-                : lookup.find();
-            if (found == null) {
-                throw new AIToolArgumentException("Database '" + database + "' not found on connection '" +
-                    container.getName() + "'. Call listDatabases.");
-            }
-            catalog = found;
-            DBSInstance owner = DBUtils.getObjectOwnerInstance(found);
-            if (owner != null) {
-                instance = owner;
-            }
-        }
-        AgentContext agentContext;
-        if (container.isForceUseSingleConnection()) {
-            agentContext = new AgentContext(DBUtils.getDefaultContext(instance, false), false);
-        } else {
-            agentContext = new AgentContext(instance.openIsolatedContext(monitor, CONTEXT_NAME, null), true);
-        }
-        if (catalog != null && agentContext.isolated) {
-            DBCExecutionContextDefaults<?, ?> contextDefaults = agentContext.context.getContextDefaults();
-            if (contextDefaults != null && contextDefaults.supportsCatalogChange()
-                && !CommonUtils.equalObjects(contextDefaults.getDefaultCatalog(), catalog)) {
-                DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
-                if (root != null) {
-                    DBExecUtils.changeDefaultObject(monitor, root, contextDefaults, catalog.getName(), null, null);
-                }
-            }
-        }
-        return agentContext;
+        DBSInstance owner = catalog == null ? null : DBUtils.getObjectOwnerInstance(catalog);
+        DBSInstance instance = owner != null ? owner : dataSource.getDefaultInstance();
+        return container.isForceUseSingleConnection()
+            ? new AgentContext(DBUtils.getDefaultContext(instance, false), false)
+            : new AgentContext(instance.openIsolatedContext(monitor, CONTEXT_NAME, null), true);
     }
 
     @NotNull
@@ -1154,84 +1240,235 @@ public final class AgentSql {
     }
 
     /**
-     * Moves an agent session to the database and schema of the call and checks that it is there, by the rules of the query
-     * window (docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때"): some changes are ignored without an error (a
-     * schema on SQL Server, a system schema on PostgreSQL). Asked of the server each time: a statement of an earlier call may
-     * have moved the session, and a rollback undoes PostgreSQL's {@code SET search_path}.
+     * Puts an agent session where the call starts and checks that it is there, by the rules of the query window
+     * (docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때"): some changes are ignored without an error (a schema
+     * on SQL Server, a system schema on PostgreSQL). A new session is moved to the database and schema asked for, and where
+     * it then is becomes its home; before every later call it is moved back there. Asked of the server each time: a
+     * statement of an earlier call may have moved the session, and a rollback undoes PostgreSQL's {@code SET search_path}.
      *
-     * @param database the database to be in, or null when only the schema was asked for
+     * @param database the database to be in as the model names it, or null for the connection's default
      */
     private static void applyPlace(
         @NotNull DBRProgressMonitor monitor,
         @NotNull AgentContext agentContext,
+        @NotNull DbFamily family,
         @Nullable String database,
         @Nullable String schema,
+        boolean databaseNamed,
         @NotNull String source
     ) throws DBException {
         DBCExecutionContext context = agentContext.context;
         DBCExecutionContextDefaults<?, ?> contextDefaults = context.getContextDefaults();
-        if (database == null && schema == null || contextDefaults == null) {
-            return;
-        }
-        refreshDefaults(monitor, contextDefaults);
-        DBCCachedContextDefaults now = contextDefaults.getCachedDefault();
-        if ((database == null || database.equals(now.catalogName())) && (schema == null || schema.equals(now.schemaName()))) {
-            return;
-        }
         DBPDataSource dataSource = context.getDataSource();
         DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
-        String catalog = now.catalogName();
-        String target = database != null ? database : catalog;
-        // PostgreSQL: SET search_path in a manual-commit session would begin a transaction, which the call's rollback undoes
-        // with it. The session has none now (not pending), so nothing is committed by the switch to auto-commit
-        boolean manualCommit = dataSource instanceof PostgreDataSource && !agentContext.pending && setAutoCommit(monitor, context, true);
-        try {
-            if (schema != null && root != null && contextDefaults.supportsSchemaChange()) {
-                // The change looks the schema up in the model: one created after the model read the list is found after the
-                // list is read again
-                AgentModelLookup.find(monitor, dataSource, target, schema, () -> {
-                    DBSObject parent = target == null ? root : root.getChild(monitor, target);
-                    return parent instanceof DBSObjectContainer schemas && schemas.getChild(monitor, schema) instanceof DBSSchema found
-                        ? found : null;
-                });
+        if (contextDefaults == null) {
+            if (database != null) {
+                checkDatabase(monitor, context, root, database, null, schema, source);
             }
-            DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context, target, catalog, schema);
-            refreshDefaults(monitor, contextDefaults);
-        } catch (DBException e) {
-            throw placeRefusal(database, schema, source, e.getMessage());
-        } finally {
-            if (manualCommit) {
-                setAutoCommit(monitor, context, false);
-            }
-        }
-        now = contextDefaults.getCachedDefault();
-        if (database != null && !isSame(monitor, root, database, now.catalogName())) {
-            String reported = readName(monitor, context, true);
-            String actual = reported != null ? reported : now.catalogName();
-            if (actual != null && !isSame(monitor, root, database, reported)) {
-                throw placeRefusal(database, schema, source, "the session is in database '" + actual + "'"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-        }
-        if (schema == null) {
             return;
         }
-        if (now.schemaName() == null && !contextDefaults.supportsSchemaChange() && now.catalogName() != null && database == null) {
+        Place home = agentContext.home;
+        PostgreExecutionContext postgres = context instanceof PostgreExecutionContext postgreContext ? postgreContext : null;
+        String searchPath = null;
+        if (postgres != null) {
+            try {
+                searchPath = postgres.readSearchPath(monitor);
+            } catch (DBException e) {
+                if (agentContext.pending) {
+                    // An aborted transaction: nothing but its rollback can run, and the call's statement gets the server's error
+                    log.debug("Can't read the search path of the agent session", e);
+                    return;
+                }
+                throw e;
+            }
+            if (home != null && schema == null && searchPath.equals(home.searchPath())) {
+                return;
+            }
+        }
+        refreshDefaults(monitor, contextDefaults);
+        Place now = Place.of(contextDefaults, searchPath);
+        if (home != null ? isAtHome(home, now, family, schema != null)
+            : (database == null || database.equals(now.database())) && (schema == null || schema.equals(now.schema()))) {
+            if (home == null) {
+                agentContext.home = now;
+            }
+            return;
+        }
+        String target = database != null ? database : home != null ? home.database() : now.database();
+        String targetSchema = schema != null || home == null ? schema : home.schema();
+        String from = database == null && schema == null
+            ? "the connection's default, which the SQL of an earlier call left" : source; //$NON-NLS-1$
+        try {
+            if (home != null && postgres != null) {
+                // Not the change of the default schema: that one puts a schema in front of the path the session started with,
+                // and it may recover from an error by ending the transaction
+                postgres.restoreSearchPath(monitor, CommonUtils.notEmpty(home.searchPath()));
+            } else {
+                if (targetSchema != null && root != null && contextDefaults.supportsSchemaChange()) {
+                    // The change looks the schema up in the model: one created after the model read the list is found after
+                    // the list is read again
+                    AgentModelLookup.find(monitor, dataSource, target, targetSchema, () -> {
+                        DBSObject parent = target == null ? root : root.getChild(monitor, target);
+                        return parent instanceof DBSObjectContainer schemas
+                            && schemas.getChild(monitor, targetSchema) instanceof DBSSchema found ? found : null;
+                    });
+                }
+                DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context, target, now.database(), targetSchema);
+            }
+            refreshDefaults(monitor, contextDefaults);
+        } catch (DBException e) {
+            throw placeRefusal(target, targetSchema, from, e.getMessage());
+        }
+        now = Place.of(contextDefaults, postgres == null ? null : postgres.readSearchPath(monitor));
+        if (target != null) {
+            checkDatabase(monitor, context, root, target, now.database(), targetSchema, from);
+        } else if (home != null && now.database() != null && family != DbFamily.OTHER) {
+            // MySQL, MariaDB: a session that is in a database can't be in none again. Without an open transaction the caller
+            // opens another session instead
+            throw placeRefusal(null, null, from, "the session is in database '" + now.database() + "' and holds the agent's " + //$NON-NLS-1$ //$NON-NLS-2$
+                "open transaction. The next call after commitTransaction or rollbackTransaction starts in no database again"); //$NON-NLS-1$
+        }
+        if (schema != null) {
+            checkSchema(monitor, context, contextDefaults, root, now, database, schema, databaseNamed, from);
+        } else if (home != null && postgres == null && isMoved(home.schema(), now.schema(), family)) {
+            throw placeRefusal(target, targetSchema, from, "the session's default schema is '" + now.schema() + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (home == null) {
+            agentContext.home = now;
+        }
+    }
+
+    /**
+     * PostgreSQL in manual commit: a statement that holds nothing (SET, SHOW) leaves the transaction the driver began for it.
+     * It is not reported as open, and a reading call can't start its own read-only transaction inside it: the driver
+     * refused the call after a {@code SET search_path}. The call's own rollback would end it anyway. No round trip without one.
+     */
+    private static void endEmptyTransaction(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
+        try (JDBCSession session = (JDBCSession) context.openSession(monitor, DBCExecutionPurpose.UTIL, CONTEXT_NAME)) {
+            Connection connection = session.getOriginal();
+            if (!connection.getAutoCommit()) {
+                connection.rollback();
+            }
+        } catch (SQLException e) {
+            throw new DBException(e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Whether a session is still where its calls start. PostgreSQL compares the whole search path: a statement can add a
+     * schema to it and leave the current schema the same.
+     */
+    private static boolean isAtHome(@NotNull Place home, @NotNull Place now, @NotNull DbFamily family, boolean schemaAsked) {
+        if (home.searchPath() != null) {
+            // The current schema also changes when the schema is dropped: it matters only to a call that asked for it
+            return home.searchPath().equals(now.searchPath()) && (!schemaAsked || CommonUtils.equalObjects(home.schema(), now.schema()));
+        }
+        return !isMoved(home.database(), now.database(), family) && !isMoved(home.schema(), now.schema(), family);
+    }
+
+    /**
+     * Whether a name of the session changed. No name means "none" where the database's own context reads it (a MySQL
+     * session without a database), and "not known" for the drivers of the other databases, whose model names it.
+     */
+    private static boolean isMoved(@Nullable String home, @Nullable String now, @NotNull DbFamily family) {
+        return home == null || now == null ? home != now && family != DbFamily.OTHER : !home.equals(now);
+    }
+
+    /**
+     * Refuses the call when the session is not in the database. Where neither the context nor the driver names the
+     * session's database there is nothing to compare, and the call runs as in the query window.
+     *
+     * @param known the session's database as its context read it, or null
+     */
+    private static void checkDatabase(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext context,
+        @Nullable DBSObjectContainer root,
+        @NotNull String database,
+        @Nullable String known,
+        @Nullable String schema,
+        @NotNull String source
+    ) throws DBException {
+        if (isSame(monitor, root, database, known)) {
+            return;
+        }
+        String reported = readName(monitor, context, true);
+        String actual = reported != null ? reported : known;
+        if (actual != null && !isSame(monitor, root, database, reported)) {
+            throw placeRefusal(database, schema, source, "the session is in database '" + actual + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * Refuses the call when the schema it asked for is not the session's default schema.
+     */
+    private static void checkSchema(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext context,
+        @NotNull DBCExecutionContextDefaults<?, ?> contextDefaults,
+        @Nullable DBSObjectContainer root,
+        @NotNull Place now,
+        @Nullable String database,
+        @NotNull String schema,
+        boolean databaseNamed,
+        @NotNull String source
+    ) throws DBException {
+        if (now.schema() == null && !contextDefaults.supportsSchemaChange() && now.database() != null && !databaseNamed) {
             // A server without schemas (MySQL): the name can only mean a database
-            if (!isSame(monitor, root, schema, now.catalogName())) {
-                throw placeRefusal(null, schema, source, "this server has no schemas and the session is in database '" + //$NON-NLS-1$
-                    now.catalogName() + "'"); //$NON-NLS-1$
+            if (!isSame(monitor, root, schema, now.database())) {
+                throw placeRefusal(database, schema, source, "this server has no schemas and the session is in database '" + //$NON-NLS-1$
+                    now.database() + "'"); //$NON-NLS-1$
             }
             return;
         }
         DBSObjectContainer schemas = contextDefaults.getDefaultCatalog() instanceof DBSObjectContainer container ? container : root;
-        if (!isSame(monitor, schemas, schema, now.schemaName())) {
-            String reported = readName(monitor, context, false);
-            String actual = reported != null ? reported : now.schemaName();
+        if (!isSame(monitor, schemas, schema, now.schema())) {
+            // PostgreSQL names it above, and asking its driver would begin a transaction in a manual-commit session
+            String reported = context instanceof PostgreExecutionContext ? null : readName(monitor, context, false);
+            String actual = reported != null ? reported : now.schema();
             // Neither says a schema: the connection has none (SQLite), and the name is ignored as in the query window
             if (actual != null && !isSame(monitor, schemas, schema, reported)) {
                 throw placeRefusal(database, schema, source, "the session's default schema is '" + actual + "'" + //$NON-NLS-1$ //$NON-NLS-2$
                     (contextDefaults.supportsSchemaChange() ? "" : " and this server can't change it for a session")); //$NON-NLS-1$
             }
+        }
+    }
+
+    /**
+     * Tells the model that the SQL it ran left the session in another database or schema: that place lasts for the call,
+     * the next one starts at the session's home again ({@link #applyPlace}). Reads only; the move back waits for the next
+     * call, so that nothing is added to an open transaction here.
+     */
+    private static void noteMoved(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull AgentContext agentContext,
+        @NotNull DbFamily family,
+        boolean autoCommit,
+        @NotNull JsonObject result
+    ) {
+        DBCExecutionContextDefaults<?, ?> contextDefaults = agentContext.context.getContextDefaults();
+        Place home = agentContext.home;
+        if (home == null || contextDefaults == null || family == DbFamily.OTHER && !autoCommit && !agentContext.pending) {
+            // The last case: the read could begin a transaction that nothing would end
+            return;
+        }
+        String searchPath = null;
+        if (agentContext.context instanceof PostgreExecutionContext postgres) {
+            try {
+                searchPath = postgres.readSearchPath(monitor);
+            } catch (DBException e) {
+                // The SQL aborted its transaction
+                log.debug("Can't read the search path of the agent session", e);
+                return;
+            }
+        } else {
+            refreshDefaults(monitor, contextDefaults);
+        }
+        Place now = Place.of(contextDefaults, searchPath);
+        if (!isAtHome(home, now, family, false)) {
+            result.addProperty("sessionNote", "This SQL moved its session to " + now.describe() + //$NON-NLS-1$ //$NON-NLS-2$
+                " for this call only. The next call with the same database argument starts in " + home.describe() + //$NON-NLS-1$
+                " again. To work there in later calls, call setCurrentDatabase."); //$NON-NLS-1$
         }
     }
 
@@ -1244,14 +1481,15 @@ public final class AgentSql {
     ) {
         String place = (database == null ? "" : "database '" + database + "'") + (database == null || schema == null ? "" : ", ") + //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             (schema == null ? "" : "schema '" + schema + "'"); //$NON-NLS-1$ //$NON-NLS-2$
-        return new AIToolArgumentException("Refused, nothing ran: the call can't run in " + place + " (" + source + "): " + reason); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return new AIToolArgumentException("Refused, nothing ran: the call can't run " + //$NON-NLS-1$
+            (place.isEmpty() ? "without a database" : "in " + place) + " (" + source + "): " + reason); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     private static void refreshDefaults(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContextDefaults<?, ?> contextDefaults) {
         try {
             contextDefaults.refreshDefaults(monitor, false);
         } catch (DBException e) {
-            // An aborted transaction: the names known before are compared, and the call's statement gets the server's error
+            // The names known before are compared, and the call's statement gets the server's error
             log.debug("Can't read the agent session's database and schema", e);
         }
     }
@@ -1286,23 +1524,6 @@ public final class AgentSql {
         } catch (Exception | LinkageError e) {
             log.debug("Can't read the agent session's current database or schema", e);
             return null;
-        }
-    }
-
-    /**
-     * @return whether the commit mode was changed
-     */
-    private static boolean setAutoCommit(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context, boolean autoCommit)
-        throws DBException {
-        try (JDBCSession session = (JDBCSession) context.openSession(monitor, DBCExecutionPurpose.UTIL, CONTEXT_NAME)) {
-            Connection connection = session.getOriginal();
-            if (connection.getAutoCommit() == autoCommit) {
-                return false;
-            }
-            connection.setAutoCommit(autoCommit);
-            return true;
-        } catch (SQLException e) {
-            throw new DBException("Can't change the commit mode of the agent session", e);
         }
     }
 
@@ -1369,9 +1590,9 @@ public final class AgentSql {
 
     /**
      * Whether a database name the call gave is the shared session's current database. The same name passes. A name that
-     * differs only in case passes only when the lookup the isolated path uses ({@link #open}: the data source's child by
-     * name) resolves it to the session's database: on a server with case-sensitive names ({@code Sales} and {@code sales}
-     * are two databases) the call would otherwise run in the other one and answer as if it were the one asked for.
+     * differs only in case passes only when the lookup the isolated path uses ({@link #findDatabase}) resolves it to the
+     * session's database: on a server with case-sensitive names ({@code Sales} and {@code sales} are two databases) the call
+     * would otherwise run in the other one and answer as if it were the one asked for.
      */
     private static boolean isSessionDatabase(
         @NotNull DBRProgressMonitor monitor,
@@ -1390,7 +1611,7 @@ public final class AgentSql {
         }
         try {
             DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, context.getDataSource());
-            DBSObject child = root == null ? null : root.getChild(monitor, database);
+            DBSObject child = root == null ? null : DBExecUtils.findDefaultObject(monitor, root, database);
             return child instanceof DBSCatalog catalog && current.equals(catalog.getName());
         } catch (DBException e) {
             log.debug("Can't resolve database '" + database + "' of the shared session", e);
