@@ -95,6 +95,8 @@ import java.util.regex.Pattern;
  * - 2026-12-20 {@link #supportsViewTableUsage}: 뷰 관리자가 뷰를 읽는 뷰를 어디서 읽을지 정함(결함 533, docs/chromite/table-list-ddl.md)
  * - 2026-12-26 {@link #initialize}가 DB·엔진·문자 집합·플러그인 목록을 다 읽은 뒤에 바꿈. 새로 고침이 먼저 비워서 그동안 DB가 하나도 없는 것처럼
  *   보였고, 실패하거나 취소하면 빈 채로 남았다 (작업 750, docs/chromite/generic-refresh.md "MySQL·MariaDB")
+ * - 2026-12-26 {@link #initialize}가 MariaDB에서 공간 데이터 형식 8개를 새로 고칠 때마다 목록에 다시 더하지 않음
+ *   (작업 752, docs/chromite/generic-refresh.md "MariaDB의 공간 데이터 형식")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -327,8 +329,8 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                     0,
                     0));
         }
-        if ((isMariaDB() && isServerVersionAtLeast(5, 4))
-            || (!isMariaDB() && isServerVersionAtLeast(5, 7))
+        // A refresh keeps the data types, so only types that are not there yet are added
+        if ((isMariaDB() ? isServerVersionAtLeast(5, 4) : isServerVersionAtLeast(5, 7))
             && dataTypeCache.getCachedObject(MySQLConstants.TYPE_GEOMETRY) == null) {
             addGISDatatype(MySQLConstants.TYPE_GEOMETRY);
             addGISDatatype(MySQLConstants.TYPE_POINT);
