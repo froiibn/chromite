@@ -35,6 +35,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.LocalCacheProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSObjectFilter;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -52,8 +53,13 @@ import java.util.regex.Matcher;
  * 새로 여는 세션은 원본 세션의 스키마가 자기 스키마와 다를 때만 그 스키마로 옮기고(사용자가 고른 스키마만 따라감), 이미 그 스키마인
  * 세션에는 문장을 보내지 않는다. 그 문장(예: {@code SET search_path = "?"})은 스키마 하나로 세션의 나머지 경로까지 바꾸기 때문이다.
  * 원본의 이름은 원본이 말한 이름일 뿐이므로, 새 세션의 기록은 언제나 새 세션에서 읽은 값이다({@link #initDefaultsFrom}).
+ * 드라이버의 API가 카탈로그와 스키마를 둘 다 말하고 연결에 카탈로그 목록이 있으면 둘을 함께 기록한다({@link #isCatalogAndSchemaNamed}). 스키마의
+ * 이름만으로는 어느 카탈로그인지 알 수 없다. 하나만 말하는 드라이버의 동작은 그대로다. Generic을 쓰는 많은 DB를 시험할 수 없기 때문이다.
  *
  * 변경 이력:
+ * - 2026-12-27 카탈로그와 스키마를 둘 다 말하는 드라이버에서 실행 뒤 DB 대신 스키마({@code dbo})를 보이고 다시 연결하면 DB를 잃던 것을 고침. API로 고른
+ *   이름은 다시 읽고, 읽기가 실패한 세션(끊김)은 이름을 잃지 않고, 필터가 있으면 목록의 하나뿐인 이름을 기본값으로 여기지 않음 (작업 800, 같은 문서
+ *   "카탈로그와 스키마를 둘 다 말하는 드라이버")
  * - 2026-12-27 새로 여는 세션이 원본의 이름을 그대로 두지 않음. 목록에 없는 DB(쿼리로 옮긴 곳, 필터, 지운 DB)는 문장 없이 이름만 옮겨 표시와
  *   다른 DB에서 실행했고, 서버가 거절해도 옛 이름이 남았다 (작업 795, docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
  * - 2026-12-21 Chromite: 스키마를 받는 문장에 카탈로그 이름을 넣지 않음. 일반 PostgreSQL 연결은 DB 고르기, 개체에서 연 쿼리 창,
@@ -67,9 +73,24 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
     // Which of the two the driver's API gave the name for (GenericConstants.ENTITY_TYPE_*); null when the name is not from it
     @Nullable
     private String apiEntityType;
-    // The catalog the session is connected to, read where the driver's statement changes the schema (isSchemaStatement)
+    // The session's catalog where selectedEntityName is a schema: read where the driver's statement changes the schema
+    // (isSchemaStatement), or given by the driver's API together with the schema
     @Nullable
     private String sessionCatalogName;
+    // The session has told its default object at least once: a read that fails later says nothing about the driver
+    private boolean sessionAnswered;
+
+    /**
+     * What came of asking the session for its default object.
+     */
+    private enum Answer {
+        /** The driver's API named an object, or the driver's query ran (also when it found none) */
+        KNOWN,
+        /** The driver does not tell */
+        UNKNOWN,
+        /** The read failed: the session is lost, its transaction is aborted, or the driver throws where it does not tell */
+        FAILED
+    }
 
     public GenericExecutionContext(@NotNull JDBCRemoteInstance instance, @NotNull String purpose) {
         super(instance, purpose);
@@ -87,62 +108,24 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         return this;
     }
 
-    /**
-     * @return true if the session answered: the driver's API named an object, or the driver's query ran (also when it
-     * found none)
-     */
-    private boolean determineSelectedEntity(@NotNull DBRProgressMonitor monitor) {
+    @NotNull
+    private Answer determineSelectedEntity(@NotNull DBRProgressMonitor monitor) {
         GenericDataSource dataSource = this.getDataSource();
-        boolean answered = false;
+        Answer answer;
 
         // Get selected entity (catalog or schema)
         selectedEntityName = null;
         apiEntityType = null;
+        sessionCatalogName = null;
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Determine default catalog/schema")) {
-            // Note: both catalog and schema might exist. And the active object must be the most concrete one (schema if exists)
             if (CommonUtils.isEmpty(dataSource.getQueryGetActiveDB())) {
-                String catalogName;
-                String schemaName;
-                try {
-                    catalogName = session.getCatalog();
-                } catch (Throwable e) {
-                    catalogName = null; // Seems to be not supported
-                    if (!(e instanceof SQLFeatureNotSupportedException)) {
-                        log.debug(e);
-                    }
-                }
-                try {
-                    schemaName = session.getSchema();
-                } catch (Throwable e) {
-                    schemaName = null; // Seems to be not supported
-                    if (!(e instanceof SQLFeatureNotSupportedException)) {
-                        log.debug(e);
-                    }
-                }
-
-                String selectedObjectType = null;
-                if (CommonUtils.isNotEmpty(catalogName)) {
-                    selectedEntityName = catalogName;
-                    selectedObjectType = GenericConstants.ENTITY_TYPE_CATALOG;
-                }
-                if (CommonUtils.isNotEmpty(schemaName)) {
-                    selectedEntityName = schemaName;
-                    selectedObjectType = GenericConstants.ENTITY_TYPE_SCHEMA;
-                }
-
-                if (CommonUtils.isNotEmpty(selectedObjectType)) {
-                    dataSource.setSelectedEntityType(selectedObjectType);
-                    dataSource.setSelectedEntityFromAPI(true);
-                    apiEntityType = selectedObjectType;
-                    answered = true;
-                }
+                answer = readEntityFromAPI(session);
             } else {
                 if (isSchemaStatement() && !dataSource.isOmitCatalog()) {
                     // The database the connection opened: the catalog whose schemas the statement changes (no round trip on PgJDBC)
                     try {
                         sessionCatalogName = session.getCatalog();
                     } catch (Throwable e) {
-                        sessionCatalogName = null;
                         log.debug("Can't read the session's catalog", e);
                     }
                 }
@@ -158,28 +141,104 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
                                     selectedEntityName = selectedEntityName.substring(divPos + 1);
                                 }
                             }
-                            answered = true;
+                            answer = Answer.KNOWN;
                         }
                     }
                 } catch (SQLException e) {
                     log.debug(e);
                     selectedEntityName = null;
+                    answer = Answer.FAILED;
                 }
             }
         }
 
-        if (CommonUtils.isEmpty(selectedEntityName)) {
-            // If we have only one catalog then it is our selected entity. Not where the statement takes a schema: the session
-            // has no current schema (PostgreSQL: none of the search path exists), and a catalog would go into that statement
-            if (dataSource.hasCatalogs() && dataSource.getCatalogs().size() == 1 && !isSchemaStatement()) {
+        if (answer == Answer.KNOWN) {
+            sessionAnswered = true;
+        }
+        if (CommonUtils.isEmpty(selectedEntityName) && !(answer == Answer.FAILED && sessionAnswered)) {
+            // If we have only one catalog then it is our selected entity: right in practice when the list shows everything,
+            // and names are looked up in it for the drivers that tell nothing. Not when a filter may hide the session's own.
+            // Not where the statement takes a schema: the session has no current schema (PostgreSQL: none of the search path
+            // exists), and a catalog would go into that statement
+            if (dataSource.hasCatalogs() && dataSource.getCatalogs().size() == 1 && !isSchemaStatement()
+                && !isListFiltered(GenericCatalog.class)
+            ) {
                 dataSource.setSelectedEntityType(GenericConstants.ENTITY_TYPE_CATALOG);
                 selectedEntityName = dataSource.getCatalogs().getFirst().getName();
-            } else if (dataSource.hasSchemas() && dataSource.getSchemas().size() == 1) {
+            } else if (dataSource.hasSchemas() && dataSource.getSchemas().size() == 1 && !isListFiltered(GenericSchema.class)) {
                 dataSource.setSelectedEntityType(GenericConstants.ENTITY_TYPE_SCHEMA);
                 selectedEntityName = dataSource.getSchemas().getFirst().getName();
             }
         }
-        return answered;
+        return answer;
+    }
+
+    /**
+     * Records what the driver's API names. The most concrete one is the selected entity (the schema if it names both), and
+     * the catalog is then recorded beside it. The record is not touched when the driver names nothing.
+     */
+    @NotNull
+    private Answer readEntityFromAPI(@NotNull JDBCSession session) {
+        String catalogName;
+        String schemaName;
+        boolean failed = false;
+        try {
+            catalogName = session.getCatalog();
+        } catch (Throwable e) {
+            catalogName = null; // Seems to be not supported
+            if (!(e instanceof SQLFeatureNotSupportedException)) {
+                log.debug(e);
+                failed = e instanceof SQLException;
+            }
+        }
+        try {
+            schemaName = session.getSchema();
+        } catch (Throwable e) {
+            schemaName = null; // Seems to be not supported
+            if (!(e instanceof SQLFeatureNotSupportedException)) {
+                log.debug(e);
+                failed |= e instanceof SQLException;
+            }
+        }
+        boolean hasCatalog = CommonUtils.isNotEmpty(catalogName);
+        boolean hasSchema = CommonUtils.isNotEmpty(schemaName);
+        if (!hasCatalog && !hasSchema) {
+            return failed ? Answer.FAILED : Answer.UNKNOWN;
+        }
+        selectedEntityName = hasSchema ? schemaName : catalogName;
+        apiEntityType = hasSchema ? GenericConstants.ENTITY_TYPE_SCHEMA : GenericConstants.ENTITY_TYPE_CATALOG;
+        sessionCatalogName = hasSchema && hasCatalog ? catalogName : null;
+        GenericDataSource dataSource = getDataSource();
+        dataSource.setSelectedEntityType(apiEntityType);
+        dataSource.setSelectedEntityFromAPI(true);
+        return Answer.KNOWN;
+    }
+
+    /**
+     * The driver's API named both, and the connection lists catalogs: both are shown and both are given to a reopened session.
+     */
+    private boolean isCatalogAndSchemaNamed() {
+        return GenericConstants.ENTITY_TYPE_SCHEMA.equals(apiEntityType)
+            && !CommonUtils.isEmpty(sessionCatalogName)
+            && getDataSource().hasCatalogs();
+    }
+
+    /**
+     * The catalog the driver's API named last, null if it named none.
+     */
+    @Nullable
+    private String getAPICatalogName() {
+        return GenericConstants.ENTITY_TYPE_CATALOG.equals(apiEntityType) ? selectedEntityName : sessionCatalogName;
+    }
+
+    @Nullable
+    private String getAPISchemaName() {
+        return GenericConstants.ENTITY_TYPE_SCHEMA.equals(apiEntityType) ? selectedEntityName : null;
+    }
+
+    private boolean isListFiltered(@NotNull Class<? extends DBSObject> type) {
+        DBSObjectFilter filter = getDataSource().getContainer().getObjectFilter(type, null, false);
+        return filter != null && !filter.isNotApplicable();
     }
 
     /**
@@ -196,7 +255,12 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         // Taken first: a session is reopened from itself
         String entityName = context.selectedEntityName;
         String entityType = context.apiEntityType;
+        String catalogName = context.isCatalogAndSchemaNamed() ? context.sessionCatalogName : null;
         determineSelectedEntity(monitor);
+        if (catalogName != null) {
+            takeCatalogAndSchema(monitor, catalogName, entityName);
+            return;
+        }
         if (CommonUtils.isEmpty(entityName)
             || entityName.equals(selectedEntityName) && CommonUtils.equalObjects(entityType, apiEntityType)
         ) {
@@ -218,7 +282,6 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
             if (dataSource.isSelectedEntityFromAPI()) {
                 try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Determine default catalog/schema")) {
                     if (entityName.equals(isCatalog ? session.getCatalog() : session.getSchema())) {
-                        // As after a user's choice: the record keeps the kind that was set, also when the driver names both
                         return;
                     }
                 }
@@ -227,15 +290,43 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
             log.warn("Can't set default " + (isCatalog ? "catalog" : "schema") + " '" + entityName + "': " + e.getMessage());
         }
         String acceptedName = selectedEntityName;
-        if (!determineSelectedEntity(monitor) && !dataSource.isSelectedEntityFromAPI()) {
+        if (determineSelectedEntity(monitor) != Answer.KNOWN && !dataSource.isSelectedEntityFromAPI()) {
             // The driver's statement ran and the session can't be asked
             selectedEntityName = acceptedName;
         }
     }
 
     /**
-     * A name of this kind can be given to the session. A schema only where the connection has no catalogs: the record holds
-     * one name, and a schema's name does not say which catalog it is in.
+     * Gives this session the catalog and then the schema: a change of the catalog brings another schema with it.
+     */
+    private void takeCatalogAndSchema(@NotNull DBRProgressMonitor monitor, @NotNull String catalogName, @NotNull String schemaName) {
+        if (catalogName.equals(getAPICatalogName()) && schemaName.equals(getAPISchemaName())) {
+            return;
+        }
+        try {
+            if (!catalogName.equals(getAPICatalogName()) && canChangeSelectedEntity(true)) {
+                setDefaultCatalog(monitor, catalogName);
+            }
+            // Only in its own catalog: a schema of the same name in another one is another place
+            if (catalogName.equals(getAPICatalogName()) && !schemaName.equals(getAPISchemaName()) && canChangeSchemaOfCatalog()) {
+                setDefaultSchema(monitor, schemaName);
+            }
+        } catch (DBCException e) {
+            log.warn("Can't set default schema '" + schemaName + "' of catalog '" + catalogName + "': " + e.getMessage());
+        }
+        // Also when one was refused: the session may be in the catalog with the schema that came with it
+        determineSelectedEntity(monitor);
+    }
+
+    private boolean canChangeSchemaOfCatalog() {
+        GenericDataSource dataSource = getDataSource();
+        return !dataSource.getContainer().getDriver().isInternalDriver()
+            && (!(dataSource.getInfo() instanceof GenericDataSourceInfo info) || info.supportsSchemaSelection());
+    }
+
+    /**
+     * A name of this kind can be given to the session, when it is the only name recorded. A schema only where the connection
+     * has no catalogs: a schema's name does not say which catalog it is in.
      */
     private boolean canChangeSelectedEntity(boolean isCatalog) {
         GenericDataSource dataSource = getDataSource();
@@ -251,6 +342,9 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
     @Nullable
     @Override
     public GenericCatalog getDefaultCatalog() {
+        if (isCatalogAndSchemaNamed()) {
+            return getSessionCatalog();
+        }
         if (GenericConstants.ENTITY_TYPE_CATALOG.equals(getDataSource().getSelectedEntityType())
             && getDefaultObject() instanceof GenericCatalog catalog
         ) {
@@ -280,8 +374,8 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
 
     /**
      * The catalog the session is connected to, from the list in memory: the one the driver named
-     * ({@link #determineSelectedEntity}), else the only catalog. Null when the connection lists no catalogs, or not the one
-     * the driver named (hidden by a filter).
+     * ({@link #determineSelectedEntity}), else the only catalog if no filter is set. Null when the connection lists no
+     * catalogs, or not the one the driver named (hidden by a filter).
      */
     @Nullable
     private GenericCatalog getSessionCatalog() {
@@ -293,12 +387,31 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
             return dataSource.getCatalog(sessionCatalogName);
         }
         List<GenericCatalog> catalogs = dataSource.getCatalogs();
-        return catalogs.size() == 1 ? catalogs.getFirst() : null;
+        return catalogs.size() == 1 && !isListFiltered(GenericCatalog.class) ? catalogs.getFirst() : null;
+    }
+
+    /**
+     * The recorded schema in the session's catalog, if the schemas of that catalog are read already.
+     */
+    @Nullable
+    private GenericSchema getSessionCatalogSchema() {
+        GenericCatalog catalog = getSessionCatalog();
+        if (catalog != null) {
+            try {
+                return catalog.getSchema(new LocalCacheProgressMonitor(new VoidProgressMonitor()), selectedEntityName);
+            } catch (DBException e) {
+                log.debug("Error reading schema in the session's catalog: " + e.getMessage());
+            }
+        }
+        return null;
     }
 
     @Nullable
     @Override
     public GenericSchema getDefaultSchema() {
+        if (isCatalogAndSchemaNamed()) {
+            return getSessionCatalogSchema();
+        }
         if (GenericConstants.ENTITY_TYPE_SCHEMA.equals(getDataSource().getSelectedEntityType())
             && getDefaultObject() instanceof GenericSchema schema
         ) {
@@ -375,7 +488,9 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         }
         GenericCatalog oldSelectedCatalog = getDefaultCatalog();
 
-        setDefaultCatalog(monitor, catalog.getName());
+        if (!setDefaultCatalog(monitor, catalog.getName())) {
+            return;
+        }
 
         if (oldSelectedCatalog != null) {
             DBUtils.fireObjectSelect(oldSelectedCatalog, false, this);
@@ -383,17 +498,27 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         DBUtils.fireObjectSelect(catalog, true, this);
     }
 
-    private void setDefaultCatalog(@NotNull DBRProgressMonitor monitor, @NotNull String catalogName) throws DBCException {
+    /**
+     * Sent through the driver's API, the name is read back, because a driver may ignore the call: the record then is what the
+     * session says, and the caller compares it ({@link DBCExecutionContextDefaults#getCachedDefault}). A driver that names no
+     * catalog leaves the accepted name.
+     *
+     * @return false if the session is not in the catalog
+     */
+    private boolean setDefaultCatalog(@NotNull DBRProgressMonitor monitor, @NotNull String catalogName) throws DBCException {
         GenericDataSource dataSource = getDataSource();
         DBCTransactionManager txnManager = null;
         boolean autoCommit = true;
         boolean needToSetAutocommit = false;
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active catalog")) {
             if (dataSource.isSelectedEntityFromAPI()) {
-                if (!dataSource.getContainer().getDriver().isInternalDriver()) {
-                    session.setCatalog(catalogName);
-                } else {
+                if (dataSource.getContainer().getDriver().isInternalDriver()) {
                     log.debug("Catalog change is disabled for legacy drivers");
+                    return false;
+                }
+                session.setCatalog(catalogName);
+                if (readEntityFromAPI(session) == Answer.KNOWN && getAPICatalogName() != null) {
+                    return catalogName.equals(getAPICatalogName());
                 }
             } else {
                 if (CommonUtils.isEmpty(dataSource.getQuerySetActiveDB())) {
@@ -421,7 +546,9 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         }
         selectedEntityName = catalogName;
         apiEntityType = dataSource.isSelectedEntityFromAPI() ? GenericConstants.ENTITY_TYPE_CATALOG : null;
+        sessionCatalogName = null;
         dataSource.setSelectedEntityType(GenericConstants.ENTITY_TYPE_CATALOG);
+        return true;
     }
 
     @Override
@@ -445,7 +572,9 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         }
         GenericSchema oldSelectedSchema = getDefaultSchema();
 
-        setDefaultSchema(monitor, schema.getName());
+        if (!setDefaultSchema(monitor, schema.getName())) {
+            return;
+        }
 
         if (oldSelectedSchema != null) {
             DBUtils.fireObjectSelect(oldSelectedSchema, false, this);
@@ -453,11 +582,19 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         DBUtils.fireObjectSelect(schema, true, this);
     }
 
-    private void setDefaultSchema(@NotNull DBRProgressMonitor monitor, @NotNull String schemaName) throws DBCException {
+    /**
+     * Read back as in {@link #setDefaultCatalog(DBRProgressMonitor, String)}.
+     *
+     * @return false if the session is not in the schema
+     */
+    private boolean setDefaultSchema(@NotNull DBRProgressMonitor monitor, @NotNull String schemaName) throws DBCException {
         GenericDataSource dataSource = getDataSource();
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, TASK_TITLE_SET_SCHEMA)) {
             if (dataSource.isSelectedEntityFromAPI()) {
                 session.setSchema(schemaName);
+                if (readEntityFromAPI(session) == Answer.KNOWN && getAPISchemaName() != null) {
+                    return schemaName.equals(getAPISchemaName());
+                }
             } else {
                 if (CommonUtils.isEmpty(dataSource.getQuerySetActiveDB())) {
                     throw new DBCException("Active schema can't be changed for this kind of datasource!");
@@ -473,6 +610,7 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         selectedEntityName = schemaName;
         apiEntityType = dataSource.isSelectedEntityFromAPI() ? GenericConstants.ENTITY_TYPE_SCHEMA : null;
         dataSource.setSelectedEntityType(GenericConstants.ENTITY_TYPE_SCHEMA);
+        return true;
     }
 
     @Override
@@ -485,16 +623,29 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         }
 
         String oldEntityName = selectedEntityName;
+        String oldEntityType = apiEntityType;
+        String oldCatalogName = sessionCatalogName;
         DBSObject oldDefaultObject = getDefaultObject();
 
+        Answer answer;
         try {
-            determineSelectedEntity(monitor);
+            answer = determineSelectedEntity(monitor);
         } catch (Throwable e) {
             log.debug("Error detecting active object", e);
+            answer = Answer.FAILED;
+        }
+        if (answer == Answer.FAILED && sessionAnswered) {
+            // A lost session: the one opened in its place gets these names, and is asked itself (initDefaultsFrom). Not for a
+            // driver that never answered: a USE in a script may have changed the name it accepted
+            selectedEntityName = oldEntityName;
+            apiEntityType = oldEntityType;
+            sessionCatalogName = oldCatalogName;
             return false;
         }
 
-        if (!CommonUtils.equalObjects(oldEntityName, selectedEntityName)) {
+        if (!CommonUtils.equalObjects(oldEntityName, selectedEntityName)
+            || !CommonUtils.equalObjects(oldCatalogName, sessionCatalogName)
+        ) {
             final DBSObject newDefaultObject = getDefaultObject();
             if (newDefaultObject != null) {
                 DBUtils.fireObjectSelectionChange(oldDefaultObject, newDefaultObject, this);
@@ -508,20 +659,19 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
     public GenericObjectContainer getDefaultObject() {
         if (!CommonUtils.isEmpty(selectedEntityName)) {
             GenericDataSource dataSource = getDataSource();
+            if (isCatalogAndSchemaNamed()) {
+                GenericSchema schema = getSessionCatalogSchema();
+                return schema != null ? schema : getSessionCatalog();
+            }
             if (dataSource.hasCatalogs() && GenericConstants.ENTITY_TYPE_CATALOG.equals(dataSource.getSelectedEntityType())) {
                 return dataSource.getCatalog(selectedEntityName);
             } else if (GenericConstants.ENTITY_TYPE_SCHEMA.equals(dataSource.getSelectedEntityType())) {
                 if (dataSource.hasSchemas()) {
                     return dataSource.getSchema(selectedEntityName);
                 } else if (dataSource.hasCatalogs()) {
-                    GenericCatalog catalog = getSessionCatalog();
-                    if (catalog != null) {
-                        try {
-                            return catalog.getSchema(
-                                new LocalCacheProgressMonitor(new VoidProgressMonitor()), selectedEntityName);
-                        } catch (DBException e) {
-                            log.debug("Error reading schema in the session's catalog: " + e.getMessage());
-                        }
+                    GenericSchema schema = getSessionCatalogSchema();
+                    if (schema != null) {
+                        return schema;
                     }
                 }
             }
@@ -542,6 +692,9 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
 
     @Nullable
     public String getDefaultCatalogCached() {
+        if (isCatalogAndSchemaNamed()) {
+            return sessionCatalogName;
+        }
         if (isSchemaStatement()) {
             // The name is the schema's; the catalog is the session's
             GenericCatalog catalog = getSessionCatalog();
@@ -562,6 +715,9 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
 
     @Nullable
     public String getDefaultSchemaCached() {
+        if (isCatalogAndSchemaNamed()) {
+            return selectedEntityName;
+        }
         if (isSchemaStatement() && getDataSource().hasCatalogs() && !getDataSource().hasSchemas()) {
             return CommonUtils.isEmpty(selectedEntityName) ? null : selectedEntityName;
         }
