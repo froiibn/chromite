@@ -635,9 +635,8 @@ B를 고른 뒤 Invalidate/Reconnect, 끊긴 세션에서 실행, 주 세션이 
 Snowflake의 거절된 웨어하우스는 코드 읽기만 했다. Generic을 쓰는 나머지 DB도 각각 확인하지 않았다.
 
 **남은 것:**
-- 카탈로그와 스키마를 둘 다 말하는 드라이버를 Generic으로 쓰는 연결(파라미터 없이 등록한 SQL Server 드라이버, 코드로는 Trino도): 한 번 실행하면 기록이 스키마 이름(`dbo`)이 되고
-  창도 DB 대신 `dbo`를 보인다. 그 뒤 다시 연결하면 세션은 말없이 연결의 기본 DB로 돌아간다. 전과 같다(SQL Server로 확인). 고치려면 Generic이 카탈로그와 스키마를 따로 기록해야 한다.
-- 일반 공급자의 PostgreSQL에서 세션이 끊기면 다시 연 세션과 창이 함께 `public`으로 돌아간다. 실패한 실행 뒤의 기본값 읽기가 끊긴 세션에서 실패하면서 기록을 비우기 때문이다(원인은 코드 읽기).
+- 드라이버가 카탈로그와 스키마를 둘 다 말하는 Generic 연결이 실행 뒤 `dbo`를 보이고 DB를 잃던 것, 일반 공급자의 PostgreSQL이 끊긴 뒤 `public`으로 돌아가던 것은 작업 800에서
+  고쳤다(아래 "카탈로그와 스키마를 둘 다 말하는 드라이버").
 - Snowflake가 `PUBLIC`을, Doris가 `internal`을, StarRocks가 `default_catalog`를 스스로 적던 것은 작업 801에서 고쳤다(아래 "서버가 말하지 않은 이름").
 
 ## 서버가 말하지 않은 이름 (2026-12-27, 작업 801)
@@ -666,6 +665,66 @@ Snowflake의 거절된 웨어하우스는 코드 읽기만 했다. Generic을 �
 - **바뀌는 동작:** 현재 카탈로그를 말하지 못하는 Doris·StarRocks 서버에서는 기본 카탈로그만 쓰는 사용자도 실행 뒤 DB 선택이 "< N/A >"가 되고, 기본 카탈로그에 기대는 자동 완성이 좁혀지지 않는다.
   카탈로그를 고르는 것은 된다. 어느 버전부터 두 함수가 있는지는 문서에서 찾지 못했다.
 - **확인하지 못한 것:** 진짜 Snowflake, Doris, StarRocks.
+
+## 카탈로그와 스키마를 둘 다 말하는 드라이버 (2026-12-27, 작업 800)
+
+- 증상: SQL Server 드라이버를 파라미터 없이 Generic으로 등록하면, 한 번 실행한 뒤 창이 DB 대신 `dbo`를 보였다. 다시 연결하거나 세션이 끊기면 세션은 말없이 연결의 기본 DB로
+  돌아갔다. 일반 공급자의 PostgreSQL은 세션이 끊기면 `public`으로 돌아갔다. `setCatalog`를 무시하는 드라이버에서는 고른 DB가 보이는데 서버는 옛 DB에 있었다.
+- 원인: `GenericExecutionContext`는 이름 하나만 기록했다. 드라이버가 둘 다 말하면 스키마가 카탈로그를 덮었고, 카탈로그가 있는 연결은 그 이름을 DB로 보였다. 기본값 읽기가 실패하면
+  이유를 가리지 않고 기록을 비웠다. 사용자가 고른 이름은 확인하지 않고 적었다.
+- 고친 것(`GenericExecutionContext`):
+  1. **두 이름을 함께 기록한다**(`isCatalogAndSchemaNamed`). JDBC API가 카탈로그와 스키마를 둘 다 말하고 연결에 카탈로그 목록이 있을 때만이다. 하나만 말하는 드라이버, 자기 질의로 읽는
+     드라이버(`query-get-active-db`), 카탈로그를 숨기는 연결은 전의 길을 그대로 간다. 시험할 수 없는 DB가 많기 때문이다. DB 선택은 전처럼 데이터베이스를 나열한다.
+  2. **다시 여는 세션은 카탈로그, 스키마 차례로 받는다**(`takeCatalogAndSchema`). 카탈로그를 바꾸면 스키마도 바뀌기 때문이다. 카탈로그가 거절되면 같은 이름의 스키마를 다른 카탈로그에
+     보내지 않는다. 보낸 뒤에는 거절되었어도 다시 읽는다. 스키마만 거절되면 기록은 새 카탈로그에서 세션이 실제로 있는 스키마다.
+  3. **API로 고른 이름은 다시 읽는다.** 드라이버가 무시했으면 기록은 세션의 값이고, 모델은 예외를 던지지 않는다. `DBExecUtils.changeDefaultObject`가 카탈로그를 비교해 오류를 보인다. 스키마는 비교하지 않으므로 선택만 되돌아간다. 드라이버가 그 종류의
+     이름을 말하지 않으면 전처럼 받아들여진 이름을 적는다. 옛 ODBC 드라이버에는 아무것도 보내지 않으므로 적지도 않는다.
+  4. **읽기가 실패하면 이름을 지우지 않는다**(끊긴 세션, 중단된 트랜잭션). 한 번이라도 답한 세션에만 그렇게 한다. 답한 적이 없는 드라이버는 `USE`를 알아챌 길이 없어 전처럼 비운다.
+     다시 여는 세션은 기록을 비우고 시작해, 남겨 둔 이름을 보낸 뒤 자기 값을 읽는다.
+  5. **목록에 하나뿐인 이름을 기본값으로 여기는 규칙**은 필터가 없을 때만 쓴다. 목록이 전부를 보이면 실제로 맞고, 아무것도 말하지 않는 드라이버의 자동 완성과 이름 찾기가 여기에 기댄다.
+     필터가 있으면 숨은 DB에 있을 수 있다.
+- `DuckDBExecutionContext.initDefaultsFrom`: `USE`가 스키마를 되돌리므로 `USE`를 먼저 보내고 스키마를 그 뒤에 준다. 기록은 언제나 세션에서 읽는다.
+- `DatabricksExecutionContext.setDefaultCatalog`: 고른 이름 대신 다시 읽은 이름을 적는다.
+
+칸은 "보이는 것 / 서버". A는 연결의 DB(스키마), B와 C는 옮겨 간 곳:
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| SQL Server 드라이버, 파라미터 없음: A에서 실행 | dbo / A | A / A |
+| 같은 연결: B를 골라 실행 | dbo / B | B / B |
+| 같은 연결: B에서 끊긴 뒤 실행 | dbo / A | B / B |
+| 같은 연결: `USE C`(목록에 없음) 뒤 Invalidate/Reconnect | dbo / A | C / C |
+| 같은 연결: C를 지운 뒤 Invalidate/Reconnect | dbo / A | A / A |
+| 둘 다 말하는 시험 드라이버: db2의 스키마 B에서 Invalidate/Reconnect | A / db1.A | db2(스키마 B) / db2.B |
+| 같은 드라이버: db2의 스키마 C를 지운 뒤 Invalidate/Reconnect | A / db1.A (이미 db1로 돌아가 있어 db1의 C에서 잼) | db2(스키마 A) / db2.A |
+| PostgreSQL(일반 공급자): B에서 끊긴 뒤 실행 | public / public | B / B |
+| 같은 연결: C에서 끊기고 C를 지운 뒤 실행 | public / public | (없음) / (없음) |
+| 같은 연결: C에서 트랜잭션이 중단됨, 기록 | (없음) | C |
+| `setCatalog`를 무시하는 드라이버: B를 고름 | B / A, 오류 없음 | A / A, 오류 |
+| 이름을 말하지 않는 드라이버: 필터가 B만 남김 | B / A | (없음) / A |
+| 같은 드라이버: 필터 없이 A 하나뿐 | A / A | A / A |
+| DuckDB: db2의 스키마 B에서 Invalidate/Reconnect | db2 / db2.A | db2(스키마 B) / db2.B |
+| DuckDB: `USE db1`, 다시 db2를 고름 | db1 / db1, db2 / db2 | 같음 |
+
+전과 후가 같은 것: JDBC API나 드라이버의 문장으로 DB 하나만 다루는 MariaDB 연결(파라미터 없음, `query-get-active-db`, 바꾸는 문장만), 드라이버 설정이 있는 SQL Server, SQLite,
+DuckDB의 작업 796 확인, Snowflake·Doris·StarRocks의 작업 801 확인. Databricks 시험 드라이버도 창과 서버가 전처럼 같고, 기록에 스키마가 함께 남는다.
+거절된 선택은 창의 DB 선택으로도 확인했다: 오류 창이 뜨고, 닫으면 DB 선택이 서버의 DB로 돌아간다.
+
+**답이 달라지는 곳.** 드라이버가 둘 다 말하고 카탈로그 목록이 있는 연결에서 `getDefaultCatalog`는 DB를, `getDefaultSchema`는 이미 읽은 목록의 스키마를 답한다(전에는 실행 뒤 둘 다 없음).
+`getCachedDefault`는 (`dbo`, 없음) 대신 (DB, `dbo`)다. 그래서 다음이 달라진다:
+- **개체 검색(`GenericStructureAssistant`)이 좁아진다.** 전체 검색이 아니면 전에는 모든 DB를 찾았고, 이제는 기본 스키마 안에서만 찾는다. 하나만 말하는 드라이버와 같은 규칙이다.
+- 쿼리 창: DB 선택, 상태 표시줄, 창에 적어 두는 곳. 스크립트로 바꾼 스키마도 함께 적힌다. 그 스키마로 되돌릴 수 없으면 다시 시작 뒤의 실행은 거절된다. 예전에 `dbo`로 적힌 곳은 여전히
+  되돌리지 못한다.
+- Agent와 예약된 스크립트가 도는 곳(`SessionPlace`), 결과를 다시 읽을 때의 곳 비교(`SQLQueryDataContainer`), 쿼리 기록.
+- 자동 완성과 이름 찾기, DDL 뒤의 새로 고침 대상, 탐색기의 굵은 기본값.
+- 데이터 내보내기, 만든 SQL, 백업·복원, 작업의 문맥, AI가 보는 범위.
+- DB 선택을 읽을 때 현재 DB의 스키마 목록을 한 번 읽는다(작업 스레드).
+
+**확인하지 못한 것:**
+- 어느 드라이버가 둘 다 말하는지. 확인한 것은 SQL Server 드라이버뿐이다. API로 읽고 카탈로그를 숨기지 않는 Trino, Presto, Athena, BigQuery, Databricks, Denodo, Drill, Teiid, Avatica,
+  Arrow Flight, IRIS, Ignite, CrateDB, Netezza 등은 드라이버가 없어 후보로만 적는다.
+- 고른 이름과 대소문자만 다르게 답하는 드라이버. 세션은 옮겨 가지만 오류가 보일 수 있다.
+- 진짜 DuckDB와 Databricks(시험 드라이버로 쟀다). 옛 ODBC 드라이버는 현재 Java에 없어 코드로만 확인했다.
 
 ## 개체에서 연 창의 DB (2026-11-28)
 
@@ -2212,3 +2271,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   쿼리 실행 뒤 DB 선택, Invalidate/Reconnect, 끊긴 세션 다시 열기.
 - 2026-12-27 `chromite/task-801-snowflake-doris-defaults`(작업 801): "서버가 말하지 않은 이름". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Snowflake·Doris·StarRocks 연결의 DB 선택,
   상태 표시줄, 자동 완성, 새 쿼리 창, Invalidate/Reconnect.
+- 2026-12-27 `chromite/task-800-generic-catalog-and-schema`(작업 800): "카탈로그와 스키마를 둘 다 말하는 드라이버". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Generic 모델을
+  쓰는 모든 연결(DuckDB·Databricks 포함)의 DB 선택, 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, 개체 검색, 자동 완성.

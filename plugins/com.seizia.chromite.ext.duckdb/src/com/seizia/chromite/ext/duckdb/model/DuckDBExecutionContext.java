@@ -42,6 +42,8 @@ import java.sql.SQLException;
  * DuckDB session: its current catalog (an attached database).
  *
  * 변경 이력:
+ * - 2026-12-27 {@link #initDefaultsFrom}: 원본의 스키마도 받도록 USE를 먼저 보냄. 기록은 언제나 세션에서 읽음 (작업 800, 같은 문서
+ *   "카탈로그와 스키마를 둘 다 말하는 드라이버")
  * - 2026-12-27 현재 카탈로그를 기록이 비었을 때만이 아니라 늘 서버에 물음({@link #refreshDefaults}). 전에는 쿼리의 USE를 알아채지 못해 창이 옛
  *   카탈로그를 보였다 (작업 796, docs/chromite/swing-sql-editor-session-ui.md "쿼리의 USE를 알아채지 못하던 DuckDB")
  * - 2026-12-27 원본 세션의 카탈로그({@link #initDefaultsFrom})와 연결 설정의 카탈로그({@link #refreshDefaults})를 USE로 서버에서도 받음. 전에는 이름만
@@ -131,13 +133,21 @@ public class DuckDBExecutionContext extends GenericExecutionContext {
     }
 
     /**
-     * By the name the source holds, with its own statement: the generic code uses the driver's {@code setCatalog}. A catalog
-     * that cannot be set (detached since) is not kept: the session's own one is read.
+     * By the name the source holds, with its own statement: the generic code uses the driver's {@code setCatalog}. Before the
+     * generic code, which gives the schema: USE would replace it. A catalog that cannot be set (detached since) is not kept:
+     * the record is what the session says.
      */
     @Override
     public void initDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull GenericExecutionContext context) throws DBCException {
         // Taken first: Invalidate/Reconnect reopens a session from itself
         String catalogName = context instanceof DuckDBExecutionContext duckDBContext ? duckDBContext.activeCatalogName : null;
+        if (!CommonUtils.isEmpty(catalogName)) {
+            try {
+                useCatalog(monitor, catalogName);
+            } catch (DBCException e) {
+                log.warn("Error taking over the active catalog", e);
+            }
+        }
         try {
             super.initDefaultsFrom(monitor, context);
         } catch (DBCException e) {
@@ -145,14 +155,6 @@ public class DuckDBExecutionContext extends GenericExecutionContext {
         }
 
         activeCatalogName = null;
-        if (!CommonUtils.isEmpty(catalogName)) {
-            try {
-                useCatalog(monitor, catalogName);
-                return;
-            } catch (DBCException e) {
-                log.warn("Error taking over the active catalog", e);
-            }
-        }
         try {
             refreshDefaults(monitor, false);
         } catch (DBException e) {
