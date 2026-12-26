@@ -73,6 +73,7 @@ import java.util.stream.Collectors;
  *   (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 연결 유형 사본의 쓰기 허용 시간({@code write-hours})과 새 연결 읽기 전용({@code new-connections-read-only})을 읽고 씀
  *   (작업 722, docs/chromite/production-protection.md)
+ * - 2026-12-26 회사 정책의 연결도 가상 모델을 쓰고, 프로젝트의 인증 프로필은 건드리지 않음 (작업 740, docs/chromite/company-policy.md)
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
@@ -182,7 +183,7 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     jsonWriter.endObject();
                 }
 
-                if (configurationStorage.isDefault()) {
+                if (configurationStorage.isDefault() || CompanyPolicyConnections.isPolicyStorage(configurationStorage)) {
                     if (!virtualModels.isEmpty()) {
                         // Save virtual models
                         jsonWriter.name("virtual-models");
@@ -194,6 +195,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                         jsonWriter.endObject();
                         jsonWriter.setIndent(JSONUtils.DEFAULT_INDENT);
                     }
+                }
+                if (configurationStorage.isDefault()) {
                     // Network profiles
                     List<DBWNetworkProfile> profiles = registry.getNetworkProfiles().getProfiles();
                     if (!CommonUtils.isEmpty(profiles)) {
@@ -372,12 +375,12 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
         @NotNull DataSourceConfigurationManager configurationManager,
         @NotNull DBPDataSourceConfigurationStorage storage
     ) throws DBException {
-        String credFile = DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_PREFIX + storage.getStorageSubId() + DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_EXT;
-        if (configurationManager instanceof DataSourceConfigurationManagerNIO) {
+        if (configurationManager instanceof DataSourceConfigurationManagerNIO files) {
             // Desktop project files: credentials go to the OS secure storage, a failure reaches the registry's last error
-            ProjectCredentialsStorage.save(registry.getProject().getMetadataFolder(false), credFile, secureProperties);
+            files.saveCredentials(storage, secureProperties);
             return;
         }
+        String credFile = DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_PREFIX + storage.getStorageSubId() + DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_EXT;
         try {
             if (secureProperties.isEmpty()) {
                 saveConfigFile(configurationManager, credFile, null, true);
@@ -596,12 +599,18 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                 profile.setProperties(authCreds.getProperties());
                 profiles.add(profile);
             }
-            registry.setAuthProfiles(profiles);
+            if (!CompanyPolicyConnections.isPolicyStorage(configurationStorage)) {
+                registry.setAuthProfiles(profiles);
+            }
 
             // Connections
             for (Map.Entry<String, Map<String, Object>> conMap : JSONUtils.getNestedObjects(configurationMap, "connections")) {
                 String id = conMap.getKey();
                 Map<String, Object> conObject = conMap.getValue();
+                if (CompanyPolicyConnections.isReplaced(configurationManager, configurationStorage, id)) {
+                    log.warn("Connection " + id + " of " + configurationStorage.getStorageName() + " is left out: the company policy gives one with this ID");
+                    continue;
+                }
 
                 final String originalProviderId = CommonUtils.toString(conObject.get(ATTR_ORIGINAL_PROVIDER));
                 final String originalDriverId = CommonUtils.toString(conObject.get(ATTR_ORIGINAL_DRIVER));
@@ -1038,12 +1047,12 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
         if (configurationManager.isSecure()) {
             return null;
         }
+        if (configurationManager instanceof DataSourceConfigurationManagerNIO files) {
+            // Desktop project files: credentials are in the OS secure storage (an old file is moved there)
+            return files.loadCredentials(configurationStorage);
+        }
         final String name = DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_PREFIX
                 + configurationStorage.getStorageSubId() + DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_EXT;
-        if (configurationManager instanceof DataSourceConfigurationManagerNIO) {
-            // Desktop project files: credentials are in the OS secure storage (an old file is moved there)
-            return ProjectCredentialsStorage.load(registry.getProject().getMetadataFolder(false), name);
-        }
         try (InputStream is = configurationManager.readConfiguration(name, dataSourceIds)) {
             if (is == null) {
                 return null;

@@ -65,6 +65,7 @@ Object Explorer는 SSMS처럼 사용자가 연 서버만 평평한 목록으로 
 - 빈 곳을 누르면(왼쪽·오른쪽 단추 모두) 선택이 풀린다. 그 뒤 도구 막대의 두 New 명령은 최상위에 만든다(아래 "최상위 그룹 만들기").
 - 끌어 놓기: 서버와 그룹을 그룹 위, 그룹 안 서버 위(그 그룹), 빈 곳(최상위)으로 옮긴다. 그룹을 자기 자신이나 하위 그룹으로는 놓을 수 없다
   (`DBPDataSourceFolder.canMoveTo`). 같은 상위 그룹에 같은 이름의 그룹이 있으면 옮기지 않고 알린다(경로가 겹쳐 폴더가 합쳐지는 것을 막음).
+- 회사 정책이 주는 연결은 옮기거나 지우거나 이름을 바꿀 수 없고, 그 연결이 든 그룹도 같다([company-policy.md](company-policy.md) "회사가 주는 연결").
 - 그룹 이름: 비어 있으면 안 되고 모델의 자원 이름 규칙(`GeneralUtils.validateResourceNameUnconditionally`: `/` 등 금지, 점으로 시작·끝 금지)을 따른다.
 
 ### Object Explorer
@@ -215,3 +216,4 @@ QMS SQL Server(SQL Server, Development), QMS PostgreSQL(Test), QMS MariaDB(Produ
 - 2026-11-11 최상위 그룹 만들기(앱 변경 #47): 빈 곳을 누르면 선택 해제, 그룹 메뉴 New Subgroup… / New Top-Level Group…, 새 그룹 대화상자의 위치. 쿼리 라이브러리는 같은 문제가 아님을 확인
 - 2026-11-11 서버 정보만(앱 변경 #48): 이 창이 세션을 열지 않음을 확인, 연결·끊기 메뉴를 뺌(다른 연결 끊기·모두 끊기는 Object Explorer로)
 - 2026-11-11 펼치기 단추(앱 변경 #51): Registered Servers Expand All, Object Explorer 읽은 항목 펼치기, `expand-all` 아이콘
+- 2026-12-26 회사 정책이 주는 연결과 그 그룹의 메뉴를 잠금(작업 740, `chromite/task-740-company-policy-connections`, [company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다.

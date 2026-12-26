@@ -21,6 +21,7 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.seizia.chromite.model.DBPDataSourcePermission;
 import com.seizia.chromite.model.messages.ModelMessages;
+import org.eclipse.core.runtime.IConfigurationElement;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -28,6 +29,7 @@ import org.jkiss.code.Nullable;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +43,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -58,6 +61,8 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 Chromite Agent와 MCP 서버의 제한. 없는 도구와 제공자의 ID도 오류다 (작업 739, docs/chromite/company-policy.md)
+ * - 2026-12-26 회사가 주는 연결. 비밀번호가 될 수 있는 키와 주소는 오류이고, 오류의 글에 그 값을 넣지 않는다: 정책 파일은 누구나 읽는다
+ *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class DBPCompanyPolicyReader {
 
@@ -67,6 +72,7 @@ final class DBPCompanyPolicyReader {
     private static final String KEY_NAME = "name"; //$NON-NLS-1$
     private static final String KEY_TYPES = "connectionTypes"; //$NON-NLS-1$
     private static final String KEY_RULES = "connectionRules"; //$NON-NLS-1$
+    private static final String KEY_CONNECTIONS = "connections"; //$NON-NLS-1$
     private static final String KEY_ID = "id"; //$NON-NLS-1$
     private static final String KEY_COLOR = "color"; //$NON-NLS-1$
     private static final String KEY_COLOR_DARK = "colorDark"; //$NON-NLS-1$
@@ -84,6 +90,10 @@ final class DBPCompanyPolicyReader {
     private static final String KEY_DRIVER = "driver"; //$NON-NLS-1$
     private static final String KEY_TYPE = "type"; //$NON-NLS-1$
     private static final String KEY_READ_ONLY = "readOnly"; //$NON-NLS-1$
+    private static final String KEY_URL = "url"; //$NON-NLS-1$
+    private static final String KEY_USER = "user"; //$NON-NLS-1$
+    private static final String KEY_AUTH_MODEL = "authModel"; //$NON-NLS-1$
+    private static final String KEY_FOLDER = "folder"; //$NON-NLS-1$
     private static final String KEY_AGENT = "agent"; //$NON-NLS-1$
     private static final String KEY_ENABLED = "enabled"; //$NON-NLS-1$
     private static final String KEY_MCP_SERVER = "mcpServer"; //$NON-NLS-1$
@@ -98,6 +108,28 @@ final class DBPCompanyPolicyReader {
     private static final String TOOL_ELEMENT = "function"; //$NON-NLS-1$
     private static final String PROVIDER_POINT = "com.seizia.chromite.ai.engine"; //$NON-NLS-1$
     private static final String PROVIDER_ELEMENT = "completionEngine"; //$NON-NLS-1$
+
+    // The policy is read before the registry of the drivers is there: the drivers are taken from its extensions
+    private static final String DRIVER_POINT = "com.seizia.chromite.dataSourceProvider"; //$NON-NLS-1$
+    private static final String GENERIC_PROVIDER = "generic"; //$NON-NLS-1$
+    private static final String AUTH_POINT = "com.seizia.chromite.dataSourceAuth"; //$NON-NLS-1$
+    private static final String AUTH_ELEMENT = "authModel"; //$NON-NLS-1$
+
+    // The ID of a connection also names its settings elsewhere (tasks, script headers, the agent's rules)
+    private static final Pattern CONNECTION_ID = Pattern.compile("[A-Za-z0-9._-]+"); //$NON-NLS-1$
+    private static final String CONNECTION_ID_PREFIX = "company-policy-"; //$NON-NLS-1$
+    // Groups divided by '/', none of them blank. Possessive: a group matches in one way only, and a long path needs no deep stack
+    private static final Pattern FOLDER = Pattern.compile("\\s*+[^/\\\\\\s][^/\\\\]*+(?:/\\s*+[^/\\\\\\s][^/\\\\]*+)*+"); //$NON-NLS-1$
+
+    // password, trustStorePassword, accessToken, client_secret; not passwordCharacterEncoding, sslkey (a file)
+    private static final Pattern SECRET_NAME = Pattern.compile(
+        "pass|.*(password|passwd|pwd|passphrase|secret|token|credentials?|(secret|api|access|private|pvt|account|shared)key)\\d*"); //$NON-NLS-1$
+    private static final Pattern PARAMETER = Pattern.compile("([\\w.$-]+)\\s*="); //$NON-NLS-1$
+    // user:password@host; host:1433/db?user=a@b is a port. IPv6 addresses are taken out before
+    private static final Pattern URL_LOGIN = Pattern.compile("(//|,)[^/?#,;@:]*:(?!\\d+([/?#;,]|$))[^@]+@"); //$NON-NLS-1$
+    private static final Pattern IPV6 = Pattern.compile("\\[[^\\]]*]"); //$NON-NLS-1$
+    // jdbc:oracle:thin:user/password@host; /@alias has none
+    private static final Pattern ORACLE_LOGIN = Pattern.compile("(?i)jdbc:oracle:\\w+:[^/@]*/[^@/]+@.*"); //$NON-NLS-1$
 
     private static final Pattern HOURS = Pattern.compile("([01]\\d|2[0-3]):[0-5]\\d-([01]\\d|2[0-3]):[0-5]\\d"); //$NON-NLS-1$
     private static final String COLOR_PART = "(\\d{1,2}|1\\d\\d|2[0-4]\\d|25[0-5])"; //$NON-NLS-1$
@@ -154,7 +186,7 @@ final class DBPCompanyPolicyReader {
             error = Files.isDirectory(file) ? ModelMessages.company_policy_error_folder
                 : e instanceof AccessDeniedException ? ModelMessages.company_policy_error_access : e.toString();
         }
-        return new DBPCompanyPolicy(file, null, error, List.of(), List.of(), DBPCompanyPolicy.AgentOptions.NONE);
+        return new DBPCompanyPolicy(file, null, error, List.of(), List.of(), List.of(), DBPCompanyPolicy.AgentOptions.NONE);
     }
 
     /**
@@ -181,8 +213,9 @@ final class DBPCompanyPolicyReader {
         String[] name = {null};
         List<DBPCompanyPolicy.TypeOptions> types = new ArrayList<>();
         List<DBPCompanyPolicyRule> rules = new ArrayList<>();
-        // The types may come after the rules in the file: the position is kept until all are known
-        List<String[]> ruleTypes = new ArrayList<>();
+        List<DBPCompanyPolicy.ConnectionOptions> connections = new ArrayList<>();
+        // The types may come after the rules and the connections in the file: the position is kept until all are known
+        List<String[]> usedTypes = new ArrayList<>();
         DBPCompanyPolicy.AgentOptions[] agent = {DBPCompanyPolicy.AgentOptions.NONE};
         parse(() -> readObject(KEY_VERSION, key -> {
             switch (key) {
@@ -195,7 +228,18 @@ final class DBPCompanyPolicyReader {
                     }
                     types.add(type);
                 });
-                case KEY_RULES -> readArray(key, () -> rules.add(readRule(ruleTypes)));
+                case KEY_RULES -> readArray(key, () -> rules.add(readRule(usedTypes)));
+                case KEY_CONNECTIONS -> {
+                    Map<String, String> drivers = getDrivers();
+                    Set<String> authModels = getExtensionIds(AUTH_POINT, AUTH_ELEMENT);
+                    readArray(key, () -> {
+                        DBPCompanyPolicy.ConnectionOptions connection = readConnection(drivers, authModels, usedTypes);
+                        if (connections.stream().anyMatch(other -> other.id().equals(connection.id()))) {
+                            throw fail(ModelMessages.company_policy_error_duplicate, connection.id().substring(CONNECTION_ID_PREFIX.length()));
+                        }
+                        connections.add(connection);
+                    });
+                }
                 case KEY_AGENT -> agent[0] = readAgent();
                 default -> {
                     return false;
@@ -203,12 +247,12 @@ final class DBPCompanyPolicyReader {
             }
             return true;
         }));
-        for (String[] ruleType : ruleTypes) {
-            if (!isBuiltIn(ruleType[0]) && types.stream().noneMatch(type -> type.id().equals(ruleType[0]))) {
-                throw new PolicyException(ruleType[1]);
+        for (String[] usedType : usedTypes) {
+            if (!isBuiltIn(usedType[0]) && types.stream().noneMatch(type -> type.id().equals(usedType[0]))) {
+                throw new PolicyException(usedType[1]);
             }
         }
-        return new DBPCompanyPolicy(file, name[0], null, types, rules, agent[0]);
+        return new DBPCompanyPolicy(file, name[0], null, types, rules, connections, agent[0]);
     }
 
     @NotNull
@@ -325,7 +369,7 @@ final class DBPCompanyPolicyReader {
     }
 
     @NotNull
-    private DBPCompanyPolicyRule readRule(@NotNull List<String[]> ruleTypes) throws IOException, PolicyException {
+    private DBPCompanyPolicyRule readRule(@NotNull List<String[]> usedTypes) throws IOException, PolicyException {
         Pattern[] patterns = new Pattern[3];
         Integer[] port = {null};
         String[] type = {null};
@@ -352,10 +396,7 @@ final class DBPCompanyPolicyReader {
                         throw fail(ModelMessages.company_policy_error_missing, String.join("\" / \"", KEY_HOST, KEY_PORT, KEY_DATABASE, KEY_DRIVER)); //$NON-NLS-1$
                     }
                 }
-                case KEY_TYPE -> {
-                    type[0] = readText(key);
-                    ruleTypes.add(new String[]{type[0], fail(ModelMessages.company_policy_error_type, type[0]).getMessage()});
-                }
+                case KEY_TYPE -> type[0] = readUsedType(usedTypes);
                 case KEY_READ_ONLY -> flags[1] = readFlag(key, true);
                 case KEY_AGENT_TOOLS -> agentTools.putAll(readTools(key));
                 default -> {
@@ -368,6 +409,126 @@ final class DBPCompanyPolicyReader {
         require(flags[1] ? KEY_READ_ONLY : agentTools.isEmpty() ? type[0] : KEY_AGENT_TOOLS,
             String.join("\" / \"", KEY_TYPE, KEY_READ_ONLY, KEY_AGENT_TOOLS)); //$NON-NLS-1$
         return new DBPCompanyPolicyRule(patterns[0], port[0], patterns[1], patterns[2], type[0], flags[1], agentTools);
+    }
+
+    @NotNull
+    private String readUsedType(@NotNull List<String[]> usedTypes) throws IOException, PolicyException {
+        String type = readText(KEY_TYPE);
+        usedTypes.add(new String[]{type, fail(ModelMessages.company_policy_error_type, type).getMessage()});
+        return type;
+    }
+
+    @NotNull
+    private DBPCompanyPolicy.ConnectionOptions readConnection(
+        @NotNull Map<String, String> drivers,
+        @NotNull Set<String> authModels,
+        @NotNull List<String[]> usedTypes
+    ) throws IOException, PolicyException {
+        Map<String, String> texts = new HashMap<>();
+        Integer[] port = {null};
+        boolean[] readOnly = {false};
+        readObject(KEY_CONNECTIONS, key -> {
+            switch (key) {
+                case KEY_ID -> {
+                    String id = readText(key);
+                    if (!CONNECTION_ID.matcher(id).matches()) {
+                        throw fail(ModelMessages.company_policy_error_value, key, "A-Z a-z 0-9 . _ -"); //$NON-NLS-1$
+                    }
+                    texts.put(key, id);
+                }
+                case KEY_DRIVER -> {
+                    String driver = readText(key);
+                    if (!drivers.containsKey(driver)) {
+                        throw fail(ModelMessages.company_policy_error_driver, driver);
+                    }
+                    texts.put(key, driver);
+                }
+                case KEY_AUTH_MODEL -> {
+                    String authModel = readText(key);
+                    if (!authModels.contains(authModel)) {
+                        throw fail(ModelMessages.company_policy_error_value, key,
+                            authModels.stream().map(value -> "\"" + value + "\"").collect(Collectors.joining(", "))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    }
+                    texts.put(key, authModel);
+                }
+                case KEY_FOLDER -> {
+                    String folder = readText(key);
+                    if (!FOLDER.matcher(folder).matches()) {
+                        throw fail(ModelMessages.company_policy_error_value, key, "\"text/text\""); //$NON-NLS-1$
+                    }
+                    texts.put(key, folder);
+                }
+                case KEY_NAME, KEY_USER -> texts.put(key, readText(key).trim());
+                case KEY_HOST, KEY_DATABASE, KEY_URL -> {
+                    String address = readText(key).trim();
+                    // The server name becomes a part of the URL
+                    if (hasSecret(KEY_HOST.equals(key) ? "//" + address : address)) { //$NON-NLS-1$
+                        throw fail(ModelMessages.company_policy_error_secret, key);
+                    }
+                    texts.put(key, address);
+                }
+                case KEY_PORT -> port[0] = readInt(key, 65535);
+                case KEY_TYPE -> texts.put(key, readUsedType(usedTypes));
+                case KEY_READ_ONLY -> readOnly[0] = readFlag(key, true);
+                default -> {
+                    if (isSecretName(key)) {
+                        throw fail(ModelMessages.company_policy_error_secret, key);
+                    }
+                    return false;
+                }
+            }
+            return true;
+        });
+        require(texts.get(KEY_ID), KEY_ID);
+        require(texts.get(KEY_NAME), KEY_NAME);
+        require(texts.get(KEY_DRIVER), KEY_DRIVER);
+        String url = texts.get(KEY_URL);
+        String host = texts.get(KEY_HOST);
+        String database = texts.get(KEY_DATABASE);
+        if (url == null) {
+            require(host != null ? host : database, String.join("\" / \"", KEY_HOST, KEY_DATABASE, KEY_URL)); //$NON-NLS-1$
+        } else if (host != null || port[0] != null || database != null) {
+            // The URL is the whole address: another host beside it would be shown and not used
+            throw fail(ModelMessages.company_policy_error_key, host != null ? KEY_HOST : port[0] != null ? KEY_PORT : KEY_DATABASE);
+        }
+        return new DBPCompanyPolicy.ConnectionOptions(
+            CONNECTION_ID_PREFIX + texts.get(KEY_ID), texts.get(KEY_NAME), drivers.get(texts.get(KEY_DRIVER)), texts.get(KEY_DRIVER),
+            host, port[0], database, url, texts.get(KEY_USER), texts.get(KEY_AUTH_MODEL), texts.get(KEY_TYPE), readOnly[0], texts.get(KEY_FOLDER));
+    }
+
+    private static boolean isSecretName(@NotNull String name) {
+        return SECRET_NAME.matcher(name.toLowerCase(Locale.ENGLISH).replaceAll("[^a-z0-9]", "")).matches(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static boolean hasSecret(@NotNull String address) {
+        String decoded;
+        try {
+            // Drivers decode the names of the parameters too
+            decoded = URLDecoder.decode(address.replace("+", "%2B"), StandardCharsets.UTF_8); //$NON-NLS-1$ //$NON-NLS-2$
+        } catch (IllegalArgumentException e) {
+            decoded = address;
+        }
+        return PARAMETER.matcher(decoded).results().anyMatch(parameter -> isSecretName(parameter.group(1)))
+            || URL_LOGIN.matcher(IPV6.matcher(address).replaceAll("host")).find() //$NON-NLS-1$
+            || ORACLE_LOGIN.matcher(address).matches();
+    }
+
+    /**
+     * The drivers of this Chromite with their providers. A driver the generic provider has too is that of its own provider,
+     * which replaces the generic one.
+     */
+    @NotNull
+    private static Map<String, String> getDrivers() {
+        Map<String, String> drivers = new HashMap<>();
+        for (IConfigurationElement provider : Platform.getExtensionRegistry().getConfigurationElementsFor(DRIVER_POINT)) {
+            String providerId = provider.getAttribute("id"); //$NON-NLS-1$
+            for (IConfigurationElement list : provider.getChildren("drivers")) { //$NON-NLS-1$
+                for (IConfigurationElement driver : list.getChildren("driver")) { //$NON-NLS-1$
+                    drivers.merge(driver.getAttribute("id"), providerId, (one, other) -> GENERIC_PROVIDER.equals(one) ? other : one); //$NON-NLS-1$
+                }
+            }
+        }
+        return drivers;
     }
 
     private static boolean isBuiltIn(@NotNull String typeId) {

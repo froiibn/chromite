@@ -35,7 +35,8 @@
 | `model.security` | `ChromiteSecureStorage` (새) | 파일 위치, 제공자, 읽기·쓰기(쓴 뒤 flush하고 파일을 다시 읽어 비교), 노드 지우기, 범위와 상태 파일, 다른 프로세스 잠금 |
 | `model.security` | `WorkspaceSecretController` (새) | 데스크톱 작업 공간 세션의 비밀 컨트롤러("전역" 컨트롤러). 예전 평문 값 이전 |
 | `registry` | `ProjectCredentialsStorage` (새) | 프로젝트 자격 증명 읽기·저장, 예전 파일 이전, "읽지 못함" 표시 |
-| `registry` | `DataSourceSerializerModern` | 데스크톱 프로젝트 파일 관리자(`DataSourceConfigurationManagerNIO`)일 때 자격 증명을 파일 대신 `ProjectCredentialsStorage`로 읽고 씀. 저장 실패를 예외로 올림 |
+| `registry` | `DataSourceConfigurationManagerNIO` | 데스크톱 프로젝트의 자격 증명을 `ProjectCredentialsStorage`로 읽고 씀. 회사 정책이 주는 연결의 로그인은 부 ID `-company-policy`의 노드에 있다([company-policy.md](company-policy.md)) |
+| `registry` | `DataSourceSerializerModern` | 데스크톱 프로젝트 파일 관리자(`DataSourceConfigurationManagerNIO`)일 때 자격 증명을 파일 대신 그 관리자로 읽고 씀. 저장 실패를 예외로 올림 |
 | `model.rcp` | `DesktopWorkspaceImpl` | 작업 공간 세션이 `WorkspaceSecretController`를 돌려줌. 내용과 함께 지운 프로젝트의 범위를 저장소에서 지움 |
 | `model.rcp` | `CredentialStorageMigration` (새), `DesktopApplicationImpl` | 시작할 때(`beforeWorkspaceInitialization`, `LegacyNameMigration` 다음) 모든 프로젝트와 작업 공간 비밀 이전 |
 | `model` | `LocalSecretController` | 평문 비밀 ID 목록(`getSecretIds`). 이제 예전 값을 읽고 지우는 데만 쓴다 |
@@ -204,3 +205,4 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
   없다는 문장을 지움(Network Profiles, Options의 프록시·Maven 화면이 있음)(결함 455).
 - 2026-12-19 "옮기지 않은 것" 표의 DataDam 두 줄을 삭제 사실로 고침(작업 505, [datadam-removal.md](datadam-removal.md)).
 - 2026-12-19 "옮기지 않은 것" 표의 `DataSourceSyncUnit` 줄을 삭제 사실로 고침(작업 507, [datadam-removal.md](datadam-removal.md)).
+- 2026-12-26 자격 증명의 읽기와 쓰기를 직렬화기에서 파일 관리자로 옮김, 회사 정책이 주는 연결의 노드(작업 740, [company-policy.md](company-policy.md)).

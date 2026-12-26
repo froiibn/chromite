@@ -38,6 +38,7 @@ import com.seizia.chromite.model.access.DBAuthUtils;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.connection.DBPAuthInfo;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
@@ -109,6 +110,7 @@ import java.util.Set;
  *   서버가 요구하는 암호 변경은 이 길을 지나지 않아 막지 않음 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 읽기 전용 연결 항목은 회사 정책이 아니라 사용자의 값을 바꿈 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-26 회사가 주는 연결은 지우거나 이름, 읽기 전용을 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class ConnectionCommands {
 
@@ -192,6 +194,7 @@ final class ConnectionCommands {
      */
     static void toggleReadOnly(@Nullable Component parent, @NotNull DBPDataSourceContainer dataSource) {
         if (!(dataSource instanceof DataSourceDescriptor descriptor)
+            || DBPCompanyPolicy.isPolicyConnection(descriptor)
             || descriptor.isLocked() && !ConnectionDialog.checkLockPassword(getWindow(parent), descriptor)) {
             return;
         }
@@ -364,6 +367,10 @@ final class ConnectionCommands {
      * Asks for confirmation, disconnects the connection if needed and removes it from its project.
      */
     static void delete(@Nullable Component parent, @NotNull DBPDataSourceContainer dataSource) {
+        if (DBPCompanyPolicy.isPolicyConnection(dataSource)) {
+            // The Delete key reaches here although the menu item is off
+            return;
+        }
         if (!SwingPlatformUI.confirmChange(
             getWindow(parent),
             NLS.bind(ConnectionMessages.commands_delete_confirm, dataSource.getName()),
@@ -404,6 +411,10 @@ final class ConnectionCommands {
 
     static void rename(@Nullable Component parent, @NotNull DBNDataSource node) {
         DBPDataSourceContainer dataSource = node.getDataSourceContainer();
+        if (DBPCompanyPolicy.isPolicyConnection(dataSource)) {
+            // The F2 key reaches here although the menu item is off
+            return;
+        }
         Object input = JOptionPane.showInputDialog(
             getWindow(parent),
             ConnectionMessages.commands_rename_prompt,

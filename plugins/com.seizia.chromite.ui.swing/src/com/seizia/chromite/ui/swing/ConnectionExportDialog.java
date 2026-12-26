@@ -20,6 +20,7 @@ import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.registry.ConnectionTransferFile;
 import com.seizia.chromite.ui.swing.internal.ConnectionTransferMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
@@ -55,6 +56,7 @@ import java.util.List;
  *   docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-11-16 서버 열을 {@link QueryStatusLine#describeAddress}로: Oracle TNS 연결은 저장된 호스트(localhost) 대신 네트워크 별칭
  *   (앱 변경 #135, docs/chromite/swing-conn-advanced.md "URL 방식 연결의 주소")
+ * - 2026-12-26 회사가 주는 연결은 목록에 없음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class ConnectionExportDialog extends JDialog {
 
@@ -238,11 +240,18 @@ final class ConnectionExportDialog extends JDialog {
 
     private void addRows(@NotNull DBPDataSourceRegistry registry, @Nullable DBPDataSourceFolder parent, int depth) {
         for (DBPDataSourceFolder group : RegisteredServerCommands.getGroups(registry, parent)) {
-            rows.add(new Row(group, depth));
+            Row row = new Row(group, depth);
+            rows.add(row);
             addRows(registry, group, depth + 1);
+            // A group only connections of the company policy are in is not the user's
+            if (rows.getLast() == row && registry.getTemporaryFolders().contains(group)) {
+                rows.removeLast();
+            }
         }
         for (DBPDataSourceContainer server : RegisteredServerCommands.getServers(registry, parent)) {
-            rows.add(new Row(server, depth));
+            if (!DBPCompanyPolicy.isPolicyConnection(server)) {
+                rows.add(new Row(server, depth));
+            }
         }
     }
 

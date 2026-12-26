@@ -27,6 +27,7 @@ import com.seizia.chromite.model.DBPDataSourceConfigurationStorage;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.connection.DBPDriver;
@@ -74,6 +75,7 @@ import java.util.function.Predicate;
  *   "다른 도구에서 가져오기")
  * - 2026-11-08 설정 내보내기·가져오기가 쓰도록 파일 내용(바이트)으로 내보내기·읽기({@link #exportConnectionsData}, {@link #readData}),
  *   결과에 가져온·바꾼 연결 ID(가져오기를 되돌릴 때 씀) (docs/chromite/settings-transfer.md)
+ * - 2026-12-26 회사 정책의 연결은 내보내지 않고, 가져온 연결로 바꾸지 않음 (작업 740, docs/chromite/company-policy.md)
  */
 public final class ConnectionTransfer {
 
@@ -235,6 +237,13 @@ public final class ConnectionTransfer {
          */
         public boolean isExistingConnected() {
             return existing != null && (existing.isConnected() || existing.isConnecting());
+        }
+
+        /**
+         * The company policy gives the existing connection: replacing it is not possible.
+         */
+        public boolean isExistingOfPolicy() {
+            return existing != null && DBPCompanyPolicy.isPolicyConnection(existing);
         }
     }
 
@@ -411,7 +420,8 @@ public final class ConnectionTransfer {
         List<DataSourceDescriptor> descriptors = new ArrayList<>();
         for (DBPDataSourceContainer container : connections) {
             DataSourceDescriptor descriptor = sourceRegistry.getDataSource(container.getId());
-            if (descriptor != null && !descriptor.isDetached()) {
+            // The connections of the company policy stay on the computers that have it
+            if (descriptor != null && !descriptor.isDetached() && !DBPCompanyPolicy.isPolicyConnection(descriptor)) {
                 descriptors.add(descriptor);
             }
         }
@@ -740,7 +750,7 @@ public final class ConnectionTransfer {
                 continue;
             }
             ConflictAction action = actions.getOrDefault(entry.id, ConflictAction.SKIP);
-            if (action == ConflictAction.SKIP) {
+            if (action == ConflictAction.SKIP || action == ConflictAction.REPLACE && entry.isExistingOfPolicy()) {
                 result.skipped++;
             } else if (action == ConflictAction.REPLACE && entry.isExistingConnected()) {
                 // Replacing would change a connection in use; its sessions are not touched

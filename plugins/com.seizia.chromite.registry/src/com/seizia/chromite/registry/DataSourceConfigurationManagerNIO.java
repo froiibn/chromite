@@ -22,7 +22,9 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceConfigurationStorage;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.utils.ContentUtils;
+import org.jkiss.dbeaver.DBException;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,6 +33,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -39,6 +42,8 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-11-07 프로젝트 폴더의 옛 XML 연결 설정({@code .chromite-data-sources*.xml}) 읽기를 지움. 내부 이름 변경(#59)으로
  *   찾는 이름이 어떤 빌드도 쓰지 않는 이름이 됐다(docs/chromite/internal-rename.md "사용자 데이터 이전")
+ * - 2026-12-26 자격 증명의 읽기와 쓰기를 직렬화기에서 옮겨 옴: 회사 정책의 연결({@link CompanyPolicyConnections})이 달리 한다
+ *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 public class DataSourceConfigurationManagerNIO implements DataSourceConfigurationManager {
 
@@ -119,5 +124,27 @@ public class DataSourceConfigurationManagerNIO implements DataSourceConfiguratio
         } else {
             Files.write(configFile, data);
         }
+    }
+
+    /**
+     * Reads the credentials of a storage from the OS secure storage (an old file is moved there).
+     *
+     * @return data source ID, node, property; null when there are none
+     */
+    @Nullable
+    Map<String, Map<String, Map<String, String>>> loadCredentials(@NotNull DBPDataSourceConfigurationStorage storage) throws DBException {
+        return ProjectCredentialsStorage.load(project.getMetadataFolder(false), getCredentialsName(storage));
+    }
+
+    void saveCredentials(
+        @NotNull DBPDataSourceConfigurationStorage storage,
+        @NotNull Map<String, Map<String, Map<String, String>>> credentials
+    ) throws DBException {
+        ProjectCredentialsStorage.save(project.getMetadataFolder(false), getCredentialsName(storage), credentials);
+    }
+
+    @NotNull
+    private static String getCredentialsName(@NotNull DBPDataSourceConfigurationStorage storage) {
+        return DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_PREFIX + storage.getStorageSubId() + DBPDataSourceRegistry.CREDENTIALS_CONFIG_FILE_EXT;
     }
 }
