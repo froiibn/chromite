@@ -294,6 +294,7 @@ SWT는 끝낼 때 작업 관리자의 실행 중인 작업을 취소할지 물�
 - 문장의 첫 낱말이 바꾸는 말인지는 전과 같이 방언의 규칙(`isTransactionModifyingKeyword`)이 정한다. 새로 더한 것은 그 규칙을 글 안의 모든 문장에 쓰는 것이다.
 - `COMMIT`, `END`, `ROLLBACK`은 바꾸는 문장이 아니다(작업 733). 트랜잭션을 끝낼 뿐인데 방언의 규칙은 바꾸는 말로 세어, 자동 커밋에서 치면 세션이 수동 커밋으로 바뀌었다.
 - WITH는 목록 안과 뒤의 문장이, `EXPLAIN ANALYZE`는 설명하는 문장이, SELECT는 INTO 뒤의 대상이 정한다. 임시 테이블과 변수에 넣는 SELECT … INTO는 바꾸지 않는다.
+  WITH의 문장 자리는 `SQLWithListReader`가 찾는다([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "WITH 목록의 SEARCH·CYCLE 절").
 - T-SQL은 구분자 없이 문장이 이어지므로 바꾸는 문장의 머리 낱말을 배치 어디서나 찾는다(조인 힌트 `MERGE JOIN`, 커서의 `FOR UPDATE`, `EXECUTE AS`는 뺌). 첫 낱말이
   DECLARE, PRINT, IF, WHILE, BEGIN 등이면 그 뒤가 정한다.
 - 배치의 뒤쪽에 있는 CREATE·ALTER·DROP DATABASE와 FULLTEXT는 세지 않는다. 트랜잭션 안에서 실행할 수 없는 문장이라, 바꾸면 되던 배치가 오류 226으로 실패한다.
@@ -669,3 +670,4 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
   스크립트의 COMMIT·ROLLBACK
 - 2026-12-26 "SQLite의 BEGIN"(작업 748, `chromite/task-748-sqlite-begin`): 스마트 커밋을 켠 창에서 친 `BEGIN`이 SQLite에서 실패하던 것을 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: SQLite의 스마트 커밋, 트랜잭션 로그의 "변경 있음"
+- 2026-12-27 "바꾸는 글의 판단"(작업 784, `chromite/task-784-with-search-cycle-change`): 스마트 커밋이 PostgreSQL의 SEARCH·CYCLE 절 뒤의 UPDATE를 놓치지 않음. 회귀 테스트는 실행하지 않았다

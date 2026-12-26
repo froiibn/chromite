@@ -35,6 +35,7 @@ import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
 import com.seizia.chromite.model.sql.parser.SQLRuleManager;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
+import com.seizia.chromite.model.sql.parser.SQLWithListReader;
 import com.seizia.chromite.model.sql.semantics.SQLObjectOperationRecognizer;
 import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.rules.IToken;
@@ -221,6 +222,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-27 WITH 뒤의 문장이 무엇인지 알려 주는 {@code getWordAfterWith}: 실행 확인이 {@code WITH … UPDATE}의 바뀔 행을 보임. 판단은 같다
+ * - 2026-12-27 WITH의 목록을 {@link SQLWithListReader}로 읽음. PostgreSQL의 SEARCH·CYCLE 절을 목록 뒤의 문장으로 보아, 그 뒤의 문장과 목록의 나머지가
+ *   바꾸는 글도 보냈다: 읽기 전용 연결에서는 서버가 거절했지만 쓰기 허용 시간 밖에서는 실행되었다 (작업 784,
+ *   docs/chromite/swing-sql-exec-safety.md "WITH 목록의 SEARCH·CYCLE 절")
  */
 public final class SQLReadOnlyCheck {
 
@@ -1861,57 +1865,31 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * The CTE list of a WITH from {@code from} on: each body is the parenthesis after AS (or after MATERIALIZED), and the
-     * statement proper is the first word at the top level after a closed parenthesis that is not followed by a comma or AS
-     * (a column list is followed by AS). Strings, quoted names and comments are skipped. Returns where the statement proper
-     * starts, or -1 when the list is not closed by one; the start of each body read until then goes to {@code bodies}.
+     * The CTE list of a WITH from {@code from} on, read by {@link SQLWithListReader}. Strings, quoted names and comments are
+     * skipped. Returns where the statement after the list starts, or -1 when the list is not closed by one; the start of the
+     * statement of each item read until then goes to {@code bodies}.
      */
     private static int getCteStatementStart(@NotNull String text, int from, @Nullable List<Integer> bodies) {
+        SQLWithListReader list = new SQLWithListReader();
         int depth = 0;
-        boolean afterClose = false;
-        String lastTopWord = ""; //$NON-NLS-1$
-        int i = from;
-        int length = text.length();
-        while (i < length) {
-            i = skipSpaceAndComments(text, i);
-            if (i >= length) {
-                break;
-            }
+        int i = skipSpaceAndComments(text, from);
+        while (i < text.length()) {
             char c = text.charAt(i);
-            if (c == '(') {
-                if (bodies != null && depth == 0 && (lastTopWord.equals("AS") || lastTopWord.equals("MATERIALIZED"))) { //$NON-NLS-1$ //$NON-NLS-2$
-                    bodies.add(i + 1);
-                }
-                depth++;
-                afterClose = false;
-                i++;
-            } else if (c == ')') {
-                depth--;
-                if (depth < 0) {
-                    return -1;
-                }
-                afterClose = depth == 0;
-                i++;
-            } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
-                i = quotedEnd(text, i);
-            } else if (isWordStart(c)) {
-                int end = wordEnd(text, i);
+            int end = c == '\'' || c == '"' || c == '`' || c == '[' ? quotedEnd(text, i) : isWordStart(c) ? wordEnd(text, i) : i + 1;
+            if (list.startsStatement(text.substring(i, end))) {
                 if (depth == 0) {
-                    String word = text.substring(i, end).toUpperCase(Locale.ENGLISH);
-                    if (afterClose && !word.equals("AS")) { //$NON-NLS-1$
-                        return i;
-                    }
-                    lastTopWord = word;
-                    afterClose = false;
+                    return i;
                 }
-                i = end;
-            } else {
-                if (depth == 0 && c != ',') {
-                    lastTopWord = ""; //$NON-NLS-1$
+                if (depth == 1 && bodies != null) {
+                    bodies.add(i);
                 }
-                afterClose = false;
-                i++;
             }
+            if (c == '(') {
+                depth++;
+            } else if (c == ')' && --depth < 0) {
+                return -1;
+            }
+            i = skipSpaceAndComments(text, end);
         }
         return -1;
     }
