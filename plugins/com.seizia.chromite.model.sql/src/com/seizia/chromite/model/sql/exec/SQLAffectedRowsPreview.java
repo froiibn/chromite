@@ -85,6 +85,7 @@ import java.util.concurrent.TimeUnit;
  *     ({@link #endCancel}) 새 취소를 보내지 않고, 보내는 중인 취소가 돌아올 때까지 문장을 닫지도, 롤백하지도, 돌아오지도 않는다. 늦은 취소가
  *     사용자의 문장을 멈추지 못한다. 보낸 지 {@value #CANCEL_TIMEOUT_MS}ms가 지나도 돌아오지 않으면(끊긴 네트워크) 뒷정리만 해 보고
  *     {@link Status#SESSION_NOT_FREE}로 끝나며, 부른 쪽은 사용자의 문장을 보내지 않는다.</li>
+ *     <li>조인한 문장은 세기 전에 같은 세션에서 바뀔 테이블을 찾는다({@link SQLAffectedRowsQuery#bind}). 확실하지 않으면 세지 않는다.</li>
  *     <li>MySQL·MariaDB의 {@code SET TRANSACTION}은 다음 트랜잭션에만 듣고, 세는 SELECT가 그 트랜잭션이 된다. 그런 설정이 기다릴 수 있으면
  *     ({@link SQLNextTransactionSettings}) 세지 않는다. Oracle과 수동 커밋 PostgreSQL에서는 설정이 트랜잭션을 열므로 저장점으로 지켜진다.</li>
  * </ul>
@@ -95,6 +96,7 @@ import java.util.concurrent.TimeUnit;
  *   (docs/chromite/undo-script.md)
  * - 2026-12-26 함께 쓰는 세션의 트랜잭션과 서버에서 자동 커밋을 끈 세션에서는 세지 않음: 다른 창의 변경을 롤백하거나 빈 트랜잭션을 남겼다.
  *   행의 큰 값은 읽지 않고, 결과 문자 집합이 글자를 잃으면 행을 보이지 않음 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-27 조인한 UPDATE·DELETE의 대상 테이블을 세기 전에 찾음 (작업 765, docs/chromite/undo-script.md "조인")
  */
 public final class SQLAffectedRowsPreview {
 
@@ -118,7 +120,7 @@ public final class SQLAffectedRowsPreview {
     public enum Status {
         /** Counted; the rows were read when there are some. */
         DONE,
-        /** The rows can't be told with certainty from the statement or because of a session setting. */
+        /** The rows can't be told with certainty from the statement, from the table it changes, or because of a session setting. */
         NOT_COUNTABLE,
         /** Not counted in this open transaction. */
         OPEN_TRANSACTION,
@@ -209,7 +211,8 @@ public final class SQLAffectedRowsPreview {
      * Counts and reads the rows. Returns when the session is free again and its transaction is as it was before. One call of
      * this or {@link #save} for one object, never in the UI thread.
      *
-     * @param checkUndo also find out whether an undo script can be made ({@link Receiver#undoChecked})
+     * @param checkUndo also find out whether an undo script can be made ({@link Receiver#undoChecked}); the reason why not may
+     *                  also be why the rows of a join can't be counted
      */
     @NotNull
     public Result run(@NotNull DBRProgressMonitor monitor, @NotNull Receiver receiver, boolean checkUndo) {
@@ -237,6 +240,12 @@ public final class SQLAffectedRowsPreview {
             }
             return Status.DONE;
         });
+        if (result.status() == Status.NOT_COUNTABLE && result.error() instanceof SQLUndoRefusedException refusal) {
+            if (checkUndo) {
+                receiver.undoChecked(refusal.getMessage());
+            }
+            return new Result(Status.NOT_COUNTABLE, null);
+        }
         return undoFailed[0] && result.status() == Status.FAILED ? new Result(Status.DONE, null) : result;
     }
 
@@ -378,15 +387,22 @@ public final class SQLAffectedRowsPreview {
             }
             boolean failed = true;
             try {
+                Throwable refusal = null;
                 Status status = transactSql ? checkTransactSqlSession(session, manualCommit)
                     : mysql ? checkMySQLSession(session, manualCommit) : Status.DONE;
                 if (status == Status.DONE) {
-                    status = action.run(session, rowsQuery);
+                    SQLAffectedRowsQuery boundQuery = null;
+                    try {
+                        boundQuery = rowsQuery.bind(dialect, getReader(session));
+                    } catch (SQLUndoRefusedException e) {
+                        refusal = e;
+                    }
+                    status = boundQuery == null ? Status.NOT_COUNTABLE : action.run(session, boundQuery);
                 } else if (isCanceled(monitor)) {
                     status = Status.CANCELED;
                 }
                 failed = false;
-                return new Result(status, null);
+                return new Result(status, refusal);
             } finally {
                 if (savepoint != null) {
                     endSavepoint(session, txnManager, savepoint, failed);

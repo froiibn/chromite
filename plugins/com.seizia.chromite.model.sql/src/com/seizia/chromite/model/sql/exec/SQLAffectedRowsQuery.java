@@ -33,6 +33,7 @@ import net.sf.jsqlparser.statement.update.Update;
 import net.sf.jsqlparser.statement.update.UpdateSet;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
@@ -47,8 +48,9 @@ import java.util.Set;
  * 설계:
  * <ul>
  *     <li>틀린 행 수는 보이지 않는 것보다 나쁘다. 그래서 막을 형태를 나열하지 않고 셀 수 있는 형태 하나만 받는다: 대상 테이블 하나(별칭 가능, T-SQL은 문법에 없어 제외)와
- *     WHERE뿐인 문장({@code UPDATE 이름 [[AS] 별칭] SET … [WHERE …]}, {@code DELETE [FROM] 이름 [[AS] 별칭] [WHERE …]}). 그 밖의
- *     형태는 모두 {@link #create}가 null을 돌려준다(셀 수 없음).</li>
+ *     WHERE뿐인 문장({@code UPDATE 이름 [[AS] 별칭] SET … [WHERE …]}, {@code DELETE [FROM] 이름 [[AS] 별칭] [WHERE …]}). 이 형태가 아니면
+ *     조인과 앞에 붙은 WITH를 {@link SQLAffectedRowsJoin}이 읽는다. 그 밖의 형태는 모두 {@link #create}가 null을 돌려준다(셀 수 없음).</li>
+ *     <li>조인은 어느 테이블이 바뀌는지를 서버의 카탈로그가 정한다. 그래서 {@link #create}가 준 것은 세션에서 {@link #bind}한 뒤에만 쓴다.</li>
  *     <li>두 가지로 읽어 둘 다 같은 형태라고 할 때만 만든다. 방언의 토큰({@link SQLReadOnlyCheck#getCodeTokens})은 문장의 어느 글이 테이블이고
  *     조건인지 알려 주고, JSQLParser는 토큰 규칙이 모르는 절(조인, LIMIT, RETURNING, OUTPUT, 힌트 등)이 없다고 알려 준다. 파서만 쓰면 파서가
  *     버리거나 잘못 읽은 부분을 놓치고, 토큰만 쓰면 다음 문장이 붙어 있는 글을 놓친다.</li>
@@ -65,6 +67,7 @@ import java.util.Set;
  * - 2026-12-26 되돌리기 스크립트({@link SQLUndoScript})가 쓰는 테이블 이름의 부분, SET의 열, 열 목록을 정한 SELECT 추가
  *   (docs/chromite/undo-script.md)
  * - 2026-12-26 미리 보기의 행에서 큰 값을 빼는 SELECT({@link SQLRowsSelectList})와 열만 읽는 SELECT 추가
+ * - 2026-12-27 조인과 WITH가 있는 UPDATE·DELETE({@link SQLAffectedRowsJoin}): 읽는 규칙을 함께 쓰도록 {@link Reader}를 패키지 안에 엶
  */
 public final class SQLAffectedRowsQuery {
 
@@ -149,12 +152,59 @@ public final class SQLAffectedRowsQuery {
     private final String condition;
     private final boolean transactSql;
     private final boolean limitClause;
+    // WITH and its list, as written
+    @Nullable
+    private final String with;
+    // Set until bind() has found the table
+    @Nullable
+    private final SQLAffectedRowsJoin join;
+    // Read already to find the rows of a join
+    @Nullable
+    private final SQLUndoTable table;
 
-    private SQLAffectedRowsQuery(@NotNull Target target, @Nullable String condition, boolean transactSql, boolean limitClause) {
+    private SQLAffectedRowsQuery(
+        @NotNull Target target,
+        @Nullable String condition,
+        boolean transactSql,
+        boolean limitClause,
+        @Nullable String with,
+        @Nullable SQLAffectedRowsJoin join,
+        @Nullable SQLUndoTable table
+    ) {
         this.target = target;
         this.condition = condition;
         this.transactSql = transactSql;
         this.limitClause = limitClause;
+        this.with = with;
+        this.join = join;
+        this.table = table;
+    }
+
+    /**
+     * The same rows with a WITH list before the SELECT.
+     */
+    @NotNull
+    SQLAffectedRowsQuery with(@NotNull String with) {
+        return new SQLAffectedRowsQuery(target, condition, transactSql, limitClause, with, join, table);
+    }
+
+    /**
+     * The same rows once it is known which table they are of.
+     */
+    @NotNull
+    SQLAffectedRowsQuery bound(@NotNull Target target, @NotNull String condition, @NotNull SQLUndoTable table) {
+        return new SQLAffectedRowsQuery(target, condition, transactSql, limitClause, with, null, table);
+    }
+
+    /**
+     * The query to run in the session of the reader: a join finds its table there. A query that is not bound has no texts
+     * to run.
+     *
+     * @throws SQLUndoRefusedException when the rows can't be told with certainty
+     */
+    @NotNull
+    SQLAffectedRowsQuery bind(@NotNull SQLDialect dialect, @NotNull SQLUndoTable.Reader reader) throws DBException {
+        return join == null ? this : join.bind(this, dialect, reader);
     }
 
     /**
@@ -190,15 +240,32 @@ public final class SQLAffectedRowsQuery {
     }
 
     /**
+     * The table as {@link #bind} read it, null when nothing had to be read.
+     */
+    @Nullable
+    SQLUndoTable getTable() {
+        return table;
+    }
+
+    /**
      * Whether the query is an UPDATE or DELETE statement, whether or not its rows can be counted ({@link #create}).
      */
     public static boolean isUpdateOrDelete(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
-        if (query.getType() == SQLQueryType.UPDATE || query.getType() == SQLQueryType.DELETE) {
-            return true;
-        }
+        return isStatement(dataSource, query, SQLQueryType.UPDATE) || isStatement(dataSource, query, SQLQueryType.DELETE);
+    }
+
+    /**
+     * Whether the query is a DELETE statement.
+     */
+    public static boolean isDelete(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
+        return isStatement(dataSource, query, SQLQueryType.DELETE);
+    }
+
+    private static boolean isStatement(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query, @NotNull SQLQueryType type) {
         // The parser does not read every form
-        String word = SQLUtils.getFirstKeyword(dataSource.getSQLDialect(), query.getText());
-        return "UPDATE".equalsIgnoreCase(word) || "DELETE".equalsIgnoreCase(word); //$NON-NLS-1$ //$NON-NLS-2$
+        return query.getType() == type
+            || type.name().equalsIgnoreCase(SQLUtils.getFirstKeyword(dataSource.getSQLDialect(), query.getText()))
+            || type.name().equals(SQLReadOnlyCheck.getWordAfterWith(query.getText()));
     }
 
     /**
@@ -228,7 +295,8 @@ public final class SQLAffectedRowsQuery {
         while (!tokens.isEmpty() && isCharacter(tokens.getLast(), ";")) { //$NON-NLS-1$
             tokens.removeLast();
         }
-        return new Reader(text, tokens, dialect, transactSql, mysql).read();
+        SQLAffectedRowsQuery rowsQuery = new Reader(text, tokens, text, dialect, transactSql, mysql).read();
+        return rowsQuery != null ? rowsQuery : SQLAffectedRowsJoin.read(text, tokens, dialect, transactSql, mysql);
     }
 
     /**
@@ -236,7 +304,7 @@ public final class SQLAffectedRowsQuery {
      */
     @NotNull
     public String getCountText() {
-        return (transactSql ? "SELECT COUNT_BIG(*)" : "SELECT COUNT(*)") + getRowsClauses(); //$NON-NLS-1$ //$NON-NLS-2$
+        return getWithClause() + (transactSql ? "SELECT COUNT_BIG(*)" : "SELECT COUNT(*)") + getRowsClauses(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -252,7 +320,7 @@ public final class SQLAffectedRowsQuery {
      */
     @NotNull
     String getRowsText(int limit, @NotNull String selectList) {
-        return (transactSql ? "SELECT TOP " + limit + " " : "SELECT ") + selectList + getRowsClauses() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return getWithClause() + (transactSql ? "SELECT TOP " + limit + " " : "SELECT ") + selectList + getRowsClauses() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + (limitClause ? "\nLIMIT " + limit : ""); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -269,7 +337,12 @@ public final class SQLAffectedRowsQuery {
      */
     @NotNull
     String getRowsText(@NotNull String selectList) {
-        return "SELECT " + selectList + getRowsClauses(); //$NON-NLS-1$
+        return getWithClause() + "SELECT " + selectList + getRowsClauses(); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private String getWithClause() {
+        return with == null ? "" : with + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -283,6 +356,9 @@ public final class SQLAffectedRowsQuery {
     // Each part on its own line: the user's text may end with a line comment
     @NotNull
     private String getRowsClauses() {
+        if (join != null) {
+            throw new IllegalStateException("The table of the statement is not known yet");
+        }
         return "\nFROM " + target.reference() + (condition == null ? "" : "\nWHERE " + condition); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
@@ -363,30 +439,46 @@ public final class SQLAffectedRowsQuery {
     }
 
     @NotNull
-    private static String upper(@NotNull CodeToken token) {
+    static String upper(@NotNull CodeToken token) {
         return token.text().toUpperCase(Locale.ENGLISH);
     }
 
     /**
      * Reads the tokens of one statement as the form whose rows can be told.
      */
-    private static final class Reader {
-        private final String text;
-        private final List<CodeToken> tokens;
-        private final SQLDialect dialect;
-        private final boolean transactSql;
-        private final boolean mysql;
+    static class Reader {
+        final String text;
+        final List<CodeToken> tokens;
+        private final String statementText;
+        final SQLDialect dialect;
+        final boolean transactSql;
+        final boolean mysql;
         // The parts of the table name and the alias, upper case: what may qualify a column
-        private final Set<String> tableNames = new HashSet<>();
-        private final List<Name> nameParts = new ArrayList<>();
+        final Set<String> tableNames = new HashSet<>();
+        final List<Name> nameParts = new ArrayList<>();
         // The columns of SET, null once one of its assignments is not "column = value"
         @Nullable
-        private List<Name> setColumns;
-        private int pos;
+        List<Name> setColumns;
+        // What stands before the dot of each column of SET, null where there is no dot
+        final List<Name> setQualifiers = new ArrayList<>();
+        int pos;
 
-        Reader(@NotNull String text, @NotNull List<CodeToken> tokens, @NotNull SQLDialect dialect, boolean transactSql, boolean mysql) {
+        /**
+         * @param text          what the tokens are of
+         * @param tokens        those of the statement, without a WITH before it
+         * @param statementText the statement as the parser reads it
+         */
+        Reader(
+            @NotNull String text,
+            @NotNull List<CodeToken> tokens,
+            @NotNull String statementText,
+            @NotNull SQLDialect dialect,
+            boolean transactSql,
+            boolean mysql
+        ) {
             this.text = text;
             this.tokens = tokens;
+            this.statementText = statementText;
             this.dialect = dialect;
             this.transactSql = transactSql;
             this.mysql = mysql;
@@ -425,13 +517,14 @@ public final class SQLAffectedRowsQuery {
             }
             String table = getText(tableStart, pos);
             if (update) {
-                if (!isWordAt(pos, "SET") || !skipAssignments()) { //$NON-NLS-1$
+                if (!isWordAt(pos, "SET") || !skipAssignments(false)) { //$NON-NLS-1$
                     return null;
                 }
             }
             String condition = null;
             if (pos < tokens.size()) {
-                if (!isWordAt(pos, "WHERE") || pos + 1 >= tokens.size() || !isReadingCondition(pos + 1)) { //$NON-NLS-1$
+                if (!isWordAt(pos, "WHERE") || pos + 1 >= tokens.size() //$NON-NLS-1$
+                    || !isReadingCondition(pos + 1, tokens.size(), getUnqualifiedNames(pos + 1, tokens.size()))) {
                     return null;
                 }
                 condition = getText(pos + 1, tokens.size());
@@ -439,7 +532,12 @@ public final class SQLAffectedRowsQuery {
             if (!isSameStatement(update, alias, condition != null)) {
                 return null;
             }
-            return new SQLAffectedRowsQuery(new Target(table, name, nameParts, update, setColumns), condition, transactSql, mysql);
+            return create(new Target(table, name, nameParts, update, setColumns), condition, null);
+        }
+
+        @NotNull
+        final SQLAffectedRowsQuery create(@NotNull Target target, @Nullable String condition, @Nullable SQLAffectedRowsJoin join) {
+            return new SQLAffectedRowsQuery(target, condition, transactSql, mysql, null, join, null);
         }
 
         /**
@@ -447,7 +545,7 @@ public final class SQLAffectedRowsQuery {
          *
          * @return false when there is no such name
          */
-        private boolean readTableName() {
+        final boolean readTableName() {
             while (nameParts.isEmpty() ? isName(pos) : pos < tokens.size() && tokens.get(pos).name() && isPlainCode(pos)) {
                 tableNames.add(upper(tokens.get(pos)));
                 nameParts.add(getName(pos));
@@ -463,18 +561,20 @@ public final class SQLAffectedRowsQuery {
         }
 
         @NotNull
-        private Name getName(int index) {
+        final Name getName(int index) {
             return new Name(tokens.get(index).text(), tokens.get(index).quoted());
         }
 
         /**
          * Moves from SET to the WHERE of the statement or its end.
          *
+         * @param join a FROM may end the assignments as well
          * @return false when another clause or statement begins before, or a value reads the state of the statement before
          */
-        private boolean skipAssignments() {
+        final boolean skipAssignments(boolean join) {
             int depth = 0;
             setColumns = new ArrayList<>();
+            setQualifiers.clear();
             readSetColumn(pos + 1);
             for (pos++; pos < tokens.size(); pos++) {
                 CodeToken token = tokens.get(pos);
@@ -486,7 +586,7 @@ public final class SQLAffectedRowsQuery {
                     return false;
                 }
                 if (depth == 0 && isKeyword(pos)) {
-                    if (isWordAt(pos, "WHERE")) { //$NON-NLS-1$
+                    if (isWordAt(pos, "WHERE") || join && isWordAt(pos, "FROM") && !isWordAt(pos - 1, "DISTINCT")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                         return true;
                     }
                     if (OTHER_CLAUSES.contains(upper(token))) {
@@ -506,12 +606,14 @@ public final class SQLAffectedRowsQuery {
                 return;
             }
             int column = from;
+            Name qualifier = null;
             // In PostgreSQL the name before a dot is a column of a composite type
             if (isCharacterAt(from + 1, ".") && !"postgresql".equals(dialect.getDialectId())) { //$NON-NLS-1$ //$NON-NLS-2$
                 if (!tokens.get(from).name() || !tableNames.contains(upper(tokens.get(from)))) {
                     setColumns = null;
                     return;
                 }
+                qualifier = getName(from);
                 column += 2;
             }
             if (column >= tokens.size() || !tokens.get(column).name() || !isPlainCode(column) || !isCharacterAt(column + 1, "=")) { //$NON-NLS-1$
@@ -519,12 +621,13 @@ public final class SQLAffectedRowsQuery {
                 return;
             }
             setColumns.add(getName(column));
+            setQualifiers.add(qualifier);
         }
 
         /**
          * Whether JSQLParser reads the same columns of SET, each with one value.
          */
-        private boolean isSameSetColumns(@NotNull Update update) {
+        final boolean isSameSetColumns(@NotNull Update update) {
             List<UpdateSet> sets = update.getUpdateSets();
             if (setColumns == null || sets == null || sets.size() != setColumns.size()) {
                 return false;
@@ -545,12 +648,13 @@ public final class SQLAffectedRowsQuery {
         }
 
         /**
-         * Whether the rest of the statement is one condition that only reads and gives the same rows in a SELECT.
+         * Whether the tokens are one condition, or a query in parentheses, that only reads and gives the same rows in a SELECT.
+         *
+         * @param names what may qualify a column besides the {@link #tableNames}
          */
-        private boolean isReadingCondition(int from) {
-            Set<String> names = getUnqualifiedNames(from);
+        final boolean isReadingCondition(int from, int to, @NotNull Set<String> names) {
             int depth = 0;
-            for (int i = from; i < tokens.size(); i++) {
+            for (int i = from; i < to; i++) {
                 CodeToken token = tokens.get(i);
                 depth += getDepthChange(token);
                 if (depth < 0 || !isPlainCode(i) || isCharacter(token, ";") || isStatementState(token)) { //$NON-NLS-1$
@@ -591,9 +695,9 @@ public final class SQLAffectedRowsQuery {
 
         // The names that no dot follows: columns, and the tables and aliases of the subqueries
         @NotNull
-        private Set<String> getUnqualifiedNames(int from) {
+        final Set<String> getUnqualifiedNames(int from, int to) {
             Set<String> names = new HashSet<>();
-            for (int i = from; i < tokens.size(); i++) {
+            for (int i = from; i < to; i++) {
                 if (tokens.get(i).name() && !isCharacterAt(i + 1, ".")) { //$NON-NLS-1$
                     names.add(upper(tokens.get(i)));
                 }
@@ -624,7 +728,7 @@ public final class SQLAffectedRowsQuery {
         private boolean isSameStatement(boolean update, @Nullable String alias, boolean hasCondition) {
             Statement statement;
             try {
-                statement = SQLSemanticProcessor.parseQuery(dialect, text);
+                statement = SQLSemanticProcessor.parseQuery(dialect, statementText);
             } catch (Throwable e) {
                 log.debug("Affected rows are not counted, the statement can't be parsed: " + e.getMessage());
                 return false;
@@ -666,26 +770,26 @@ public final class SQLAffectedRowsQuery {
         }
 
         @NotNull
-        private String getText(int from, int to) {
+        final String getText(int from, int to) {
             return text.substring(tokens.get(from).start(), tokens.get(to - 1).end());
         }
 
-        private boolean isCharacterAt(int index, @NotNull String character) {
+        final boolean isCharacterAt(int index, @NotNull String character) {
             return index >= 0 && index < tokens.size() && isCharacter(tokens.get(index), character);
         }
 
         // A key word is never quoted and never follows a dot
-        private boolean isKeyword(int index) {
+        final boolean isKeyword(int index) {
             return index >= 0 && index < tokens.size() && tokens.get(index).name() && !tokens.get(index).quoted()
                 && !isCharacterAt(index - 1, "."); //$NON-NLS-1$
         }
 
-        private boolean isWordAt(int index, @NotNull String word) {
+        final boolean isWordAt(int index, @NotNull String word) {
             return isKeyword(index) && tokens.get(index).text().equalsIgnoreCase(word);
         }
 
         // A table name or an alias
-        private boolean isName(int index) {
+        final boolean isName(int index) {
             return index < tokens.size() && tokens.get(index).name() && isPlainCode(index)
                 && (tokens.get(index).quoted() || !NO_NAMES.contains(upper(tokens.get(index))));
         }
@@ -694,7 +798,7 @@ public final class SQLAffectedRowsQuery {
          * Whether the token is code the server reads as written, not a marker of a parameter, a variable or a driver escape:
          * those have no value here or another one in the SELECT. The assignments may hold them, no row depends on them.
          */
-        private boolean isPlainCode(int index) {
+        final boolean isPlainCode(int index) {
             CodeToken token = tokens.get(index);
             if (token.quoted() || isString(token)) {
                 return true;
@@ -720,7 +824,7 @@ public final class SQLAffectedRowsQuery {
             return token.name() && (STATEMENT_STATE.contains(upper(token)) || !token.quoted() && token.text().startsWith("@@")); //$NON-NLS-1$
         }
 
-        private static int getDepthChange(@NotNull CodeToken token) {
+        static int getDepthChange(@NotNull CodeToken token) {
             if (token.name()) {
                 return 0;
             }

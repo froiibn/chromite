@@ -68,6 +68,7 @@ import java.util.Set;
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 계산 열이 든 키로 다른 행을 되돌리던 것을 고침: 바뀔 수 있는 열이 든 키는 건너뛰고 다음 유니크 키를 찾음. 자기 참조의
  *   ON UPDATE SET NULL·SET DEFAULT를 거절하고, 키의 형식을 쓸 수 없을 때의 이유를 나눔
+ * - 2026-12-27 조인한 문장은 세면서 읽은 테이블을 그대로 씀
  */
 public final class SQLUndoScript {
 
@@ -151,7 +152,7 @@ public final class SQLUndoScript {
         if (target.update() && target.setColumns() == null) {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_set);
         }
-        SQLUndoTable table = SQLUndoTable.read(dataSource.getSQLDialect(), reader, target);
+        SQLUndoTable table = query.getTable() != null ? query.getTable() : SQLUndoTable.read(dataSource.getSQLDialect(), reader, target);
         List<Column> columns;
         List<Column> keys;
         if (target.update()) {

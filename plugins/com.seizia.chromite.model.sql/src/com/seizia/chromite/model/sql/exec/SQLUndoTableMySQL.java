@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -53,6 +54,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 결과 문자 집합, {@code sql_select_limit}, {@code sql_mode}, 숨긴 기본 키를 확인: 글자를 잃은 스크립트가 만들어지거나 틀린 이유가
  *   보였다. 자기 참조의 ON UPDATE 동작을 읽음
+ * - 2026-12-27 조인은 MySQL의 TIMESTAMP 키로 행을 잇지 않음({@link #isEqualOnlyToItself}) (작업 765)
  */
 final class SQLUndoTableMySQL extends SQLUndoTable {
 
@@ -75,7 +77,8 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ENGLISH);
 
     private boolean mariaDb;
-    private boolean timestamps;
+    // Quoted names
+    private final Set<String> timestamps = new HashSet<>();
 
     @Override
     void load(@NotNull Reader reader, @NotNull SQLAffectedRowsQuery.Target target) throws DBException {
@@ -237,7 +240,7 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
             case "datetime":
                 return Codec.of(text, (values, key) -> writeDate(values[0]));
             case "timestamp":
-                timestamps = true;
+                timestamps.add(column);
                 return Codec.of("CAST(UNIX_TIMESTAMP(" + column + ") AS CHAR)", (values, key) -> writeTimestamp(values[0]));
             case "time", "year":
                 return Codec.of(text, (values, key) -> SQLUndoText.quote(values[0]));
@@ -330,8 +333,14 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
         return withTimeZone(super.getUpdate(columns, values, keys, keyValues));
     }
 
+    // MySQL may compare them in the time zone of the session, where an hour comes twice when daylight saving time ends
+    @Override
+    boolean isEqualOnlyToItself(@NotNull Column column) {
+        return mariaDb || !timestamps.contains(column.quotedName());
+    }
+
     @NotNull
     private String withTimeZone(@NotNull String statement) {
-        return mariaDb && timestamps ? "SET STATEMENT time_zone = '+00:00' FOR " + statement : statement;
+        return mariaDb && !timestamps.isEmpty() ? "SET STATEMENT time_zone = '+00:00' FOR " + statement : statement;
     }
 }

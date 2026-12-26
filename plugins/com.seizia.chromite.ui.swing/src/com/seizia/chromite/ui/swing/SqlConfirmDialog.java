@@ -23,8 +23,8 @@ import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
-import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
+import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
 import com.seizia.chromite.model.sql.exec.SQLUndoRefusedException;
 import com.seizia.chromite.model.sql.exec.SQLUndoScript;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -72,6 +72,8 @@ import java.util.function.Consumer;
  * - 2026-12-26 단추 위에 연결 이름을 입력하는 줄({@link ConnectionNameRow}): 이름이 맞아야 실행 단추가 켜지고, 처음 포커스는 입력 칸
  *   (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 {@link #confirmWithRows}: 서버가 뺀 큰 값은 크기로 보이고, 행을 보이지 못하면 표 자리에 이유 한 줄을 둠
+ * - 2026-12-27 파서가 읽지 못하는 DELETE({@code DELETE FROM a FROM …})도 "지워질 행"으로 보임. 조인한 문장도 행을 센다 (docs/chromite/undo-script.md)
+ * - 2026-12-27 확인란 아래의 이유를 한 줄로 자르지 않고 줄을 바꿔 다 보임({@link WrappingNote}): 영어 문구가 기본 폭에서 잘렸다
  */
 final class SqlConfirmDialog extends JDialog {
 
@@ -302,6 +304,7 @@ final class SqlConfirmDialog extends JDialog {
     ) {
         boolean checkUndo = offerUndo && UndoScripts.isSaving();
         Question question = new Question();
+        boolean isDelete = SQLAffectedRowsQuery.isDelete(context.getDataSource(), query);
         SQLAffectedRowsPreview preview = new SQLAffectedRowsPreview(context, query);
         question.setReading(preview);
         // Set and read in the EDT
@@ -309,7 +312,7 @@ final class SqlConfirmDialog extends JDialog {
         SqlConfirmDialog[] shown = new SqlConfirmDialog[1];
         SwingUtilities.invokeLater(() -> {
             try {
-                panel[0] = new AffectedRowsPanel(query.getType() == SQLQueryType.DELETE, ResultSetDisplayOptions.read(context), offerUndo);
+                panel[0] = new AffectedRowsPanel(isDelete, ResultSetDisplayOptions.read(context), offerUndo);
                 shown[0] = new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, true, panel[0], executeAll,
                     typeNameOf, choice -> question.choose(choice, panel[0].isSaving()));
                 shown[0].setVisible(true);
@@ -534,13 +537,16 @@ final class SqlConfirmDialog extends JDialog {
      * The number of the rows and the first of them, under the SQL, and the choice of the undo script.
      */
     private static final class AffectedRowsPanel extends JPanel {
+        // The reason wraps, but a long error or many column names must leave room for the SQL: the rest is in the tooltip
+        private static final int MAX_UNDO_LINE_LENGTH = 600;
+
         private final boolean delete;
         private final ResultSetDisplayOptions displayOptions;
         private final JLabel spinner = SpinnerIcon.createLabel();
         private final JLabel line = new JLabel(EditorMessages.editor_sql_affected_counting);
         private final JCheckBox undoBox = new JCheckBox(EditorMessages.editor_sql_undo_save);
         // Why there is no script; hidden while there is nothing to say
-        private final JLabel undoLine = new JLabel(" "); //$NON-NLS-1$
+        private final JTextArea undoLine = new WrappingNote(" "); //$NON-NLS-1$
         private boolean counted;
         private boolean saving;
         // What the line said before the script was being saved
@@ -609,12 +615,13 @@ final class SqlConfirmDialog extends JDialog {
         }
 
         private void showUndoLine(@Nullable String text, boolean warning) {
-            String shown = text == null ? null : text.strip().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+            String whole = text == null ? null : text.strip().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+            boolean cut = whole != null && whole.length() > MAX_UNDO_LINE_LENGTH;
             undoLine.setForeground(UIManager.getColor(
                 warning ? "Chromite.status.warningForeground" : "Label.disabledForeground")); //$NON-NLS-1$ //$NON-NLS-2$
-            undoLine.setText(shown);
-            undoLine.setToolTipText(shown);
-            undoLine.setVisible(shown != null);
+            undoLine.setText(cut ? whole.substring(0, MAX_UNDO_LINE_LENGTH) + "…" : whole); //$NON-NLS-1$
+            undoLine.setToolTipText(cut ? whole : null);
+            undoLine.setVisible(whole != null);
             validateWindow();
         }
 

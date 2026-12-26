@@ -2010,7 +2010,7 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 
 | 한 줄 | 때 |
 |---|---|
-| 행 수를 미리 셀 수 없는 문장입니다. | 아래 "세는 문장"이 아니거나, SQL Server 세션에 `SET ROWCOUNT`가 켜져 있음 |
+| 행 수를 미리 셀 수 없는 문장입니다. | 아래 "세는 문장"이 아니거나, 조인한 문장이 바꾸는 테이블을 확실히 알 수 없거나(이유는 확인란 아래), SQL Server 세션에 `SET ROWCOUNT`가 켜져 있음 |
 | 열린 트랜잭션에서는 행 수를 미리 세지 않습니다. | 아래 "트랜잭션"의 이유 |
 | 쿼리 창들이 함께 쓰는 세션의 트랜잭션에서는 행 수를 미리 세지 않습니다. | 위와 같음. "단일 연결"과 내장 데이터베이스 |
 | 서버에서 자동 커밋이 꺼져 있으면 행 수를 미리 세지 않습니다. | 앱은 자동 커밋인데 세션에 `SET IMPLICIT_TRANSACTIONS ON`이나 `SET autocommit = 0`을 실행함 |
@@ -2032,6 +2032,7 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 | 파일 | 역할 |
 |---|---|
 | `model.sql/exec/SQLAffectedRowsQuery.java` (새 파일) | 문장에서 같은 테이블과 조건의 SELECT를 만든다. 확실하지 않으면 null |
+| `model.sql/exec/SQLAffectedRowsJoin.java` | 조인과 `WITH`가 있는 문장에서 바뀌는 테이블과 그 행을 찾는다([undo-script.md](undo-script.md) "조인") |
 | `model.sql/exec/SQLAffectedRowsPreview.java` (새 파일) | 실행할 세션에서 세고 읽는다. 트랜잭션 규칙, 취소. 되돌리기 스크립트의 저장도 같은 규칙으로 한다 |
 | `model.sql/exec/SQLRowsSelectList.java` (새 파일) | 보여 줄 행의 SELECT 목록: 큰 값을 빼고 그 크기를 뒤의 열로 읽는다 |
 | `model.sql/exec/SQLNextTransactionSettings.java` (새 파일) | 세션이 다음 트랜잭션에만 듣는 설정을 쥐고 있을 수 있는지 앱의 실행 기록으로 판단한다 |
@@ -2046,6 +2047,8 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 틀린 수는 없는 것보다 나쁘다. 그래서 막을 형태를 나열하지 않고 셀 수 있는 형태만 받는다.
 
 - 받는 형태: `UPDATE 이름 [[AS] 별칭] SET … [WHERE …]`, `DELETE [FROM] 이름 [[AS] 별칭] [WHERE …]`. T-SQL은 이 자리의 별칭이 문법에 없어 받지 않는다.
+- 다른 테이블과 조인한 UPDATE·DELETE와 읽기만 하는 `WITH`가 앞에 붙은 문장도 받는다. DB마다 받는 형태, 바뀌는 테이블을 정하는 규칙, 만드는 SELECT는
+  [undo-script.md](undo-script.md) "조인"에 있다. 짝이 여럿인 행도 한 번만 세고, 보이는 행은 바뀌는 테이블의 행이다. 아래의 규칙은 ON, 하위 쿼리, `WITH`의 부분에도 같다.
 - 만드는 SELECT: `SELECT COUNT(*) FROM (테이블과 별칭) WHERE (조건)`. 테이블과 조건은 파서가 다시 쓴 글이 아니라 사용자의 글을 그대로 자른 것이다.
   SQL Server는 `COUNT_BIG(*)`. 행은 열마다 큰 값을 뺀 목록으로 읽고(그 밖의 DB는 `SELECT *`) SQL Server는 `TOP 10`, MariaDB·MySQL은 `LIMIT 10`, 나머지는 드라이버의 최대 행 수로 막는다
   (MySQL 드라이버의 최대 행 수는 사용자가 정한 `sql_select_limit`를 지운다).
@@ -2054,7 +2057,7 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 
 받지 않는 것:
 
-- 다른 절: 조인, `FROM`·`USING`, `WITH`, `TOP`·`LIMIT`·`ORDER BY`, `RETURNING`·`OUTPUT`, `PARTITION`, `ONLY`, `IGNORE`, 힌트와 `OPTION`,
+- 다른 절: `TOP`·`LIMIT`·`ORDER BY`, `RETURNING`·`OUTPUT`, `PARTITION`, `ONLY`, `IGNORE`, 힌트와 `OPTION`,
   `CURRENT OF`, `LOG ERRORS`, `ROWNUM`, DB 링크, 인라인 뷰
 - 조건 안의 사용자 함수, 스키마가 붙은 함수, 난수·시퀀스·대기 함수, 변수(`@x`, `$1`), 채우지 않은 매개변수, `{fn …}`
 - 앞 문장의 상태를 읽는 문장(`@@ROWCOUNT`, `FOUND_ROWS()`, `ROW_COUNT()` 등). 세는 SELECT가 그 값을 바꾼다
@@ -2124,6 +2127,7 @@ InnoDB 테이블을 읽으면 그 읽기가 다음 트랜잭션이 되어 설정
 - SQLite는 별칭 앞의 `AS`가 꼭 있어야 한다. `UPDATE t a SET …`은 수가 보이지만 실행하면 문법 오류로 끝난다.
 - MariaDB·MySQL: "단일 연결" 연결의 세션을 함께 쓰는 Chromite Agent가 실행한 `SET TRANSACTION`은 기록에 없어 가리지 못한다. 테이블을 읽는 문장이
   부른 함수가 바꾼 설정도 보지 않는다(트랜잭션 없는 엔진의 테이블일 때만 남는다).
+- 조인에 쓴 뷰 안의 난수나 `LIMIT`은 보지 않는다. 그런 뷰는 읽을 때마다 행이 다를 수 있다.
 - 느린 조건은 세는 시간만큼 서버가 일한다. 답하면 멈춘다.
 
 ### 확인 (2026-12-25)
@@ -2530,3 +2534,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-26 작업 723(`chromite/task-723-undo-preview-defects`): "바뀔 행 미리 보기"의 결함 수정. 함께 쓰는 세션의 트랜잭션에서 다른 창의 변경을 롤백했고, 서버에서
   자동 커밋을 끈 세션에 트랜잭션을 남겼고, 큰 값의 행이 메모리를 채웠고, 결과 문자 집합이 잃은 글자를 그대로 보였다. 회귀 테스트는 실행하지 않았다
 - 2026-12-26 작업 738(`chromite/task-738-company-policy`): 회사 정책으로 읽기 전용인 연결의 거절 문구([company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다
+- 2026-12-27 작업 765(`chromite/task-765-undo-joins`): "바뀔 행 미리 보기"가 조인한 UPDATE·DELETE와 `WITH`가 앞에 붙은 문장도 셈([undo-script.md](undo-script.md) "조인").
+  회귀 테스트는 실행하지 않았다
