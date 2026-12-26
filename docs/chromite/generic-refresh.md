@@ -34,16 +34,32 @@
 
 | 데이터 소스 | 틈 |
 |---|---|
-| MySQL·MariaDB | 있음. `refreshObject`가 `catalogCache`를 비우고 `initialize` 끝에서 다시 읽는다. 그동안 `getCatalogs`는 빈 목록, `getCatalog(이름)`은 `null`이다. 오류는 나지 않고 데이터베이스가 없는 것처럼 보인다. 고치지 않았다 |
+| MySQL·MariaDB | 있었다. 작업 750에서 고쳤다(아래 "MySQL·MariaDB") |
 | SQL Server | 없음. 캐시가 비면 읽는 쪽이 서버에서 다시 읽는다(`getAllObjects`·`getObject`). 새로 고침 40번 동안 읽은 횟수가 49번뿐이라 주로 코드로 판단했다 |
 | Oracle | 없음. SQL Server와 같은 방법 |
 | PostgreSQL | 없음. 데이터베이스 목록을 다 읽은 뒤 한 번에 바꾼다(`reloadDatabases`). 다만 새로 고치기 전에 받은 테이블 객체의 References는 그 뒤로 빈 목록이다: `PostgreTable.getReferences`가 외래 키의 참조 테이블을 같은 객체인지(`==`)로 비교하는데 새로 읽은 테이블은 다른 객체다. 테이블을 다시 받으면 나온다. 고치지 않았다 |
+
+## MySQL·MariaDB (작업 750)
+
+`MySQLDataSource.refreshObject`는 데이터베이스 목록(`catalogCache`)과 `engines`, `users`를 비웠고, `initialize`는 엔진·문자 집합·정렬 규칙·플러그인을 새 빈 목록에
+하나씩 채웠다. 그동안 데이터베이스가 하나도 없고, 엔진과 문자 집합은 없거나 일부만 있었다(`getDefaultEngine`은 `NullPointerException`). 그때 읽은 테이블은
+엔진과 문자 집합이 빈 채로 남는다. 새로 고침이 실패하거나 취소되면 데이터베이스 목록이 빈 채로 남았다.
+
+- `initialize`가 모두 지역 변수에 읽고 끝에서 바꾼다. 데이터베이스 목록은 새 `CatalogCache`로 읽어 `clearCache`와 `setCache`를 한 잠금(`getCacheSync`) 안에서 부른다.
+- `catalogCache`를 비우지 않고 다시 읽는 방법은 쓰지 않았다. `mergeCache`가 이름이 같은 옛 객체를 남겨서, 새로 고쳐도 그 안의 테이블이 옛것이다.
+  PostgreSQL의 `reloadDatabases`는 데이터베이스마다 세션이 있어 객체를 남기지만 MySQL은 그럴 까닭이 없다.
+- 실패나 취소면 옛 목록이 모두 남는다. `users`는 새로 고침이 끝난 뒤 비워서 다음에 물을 때 다시 읽는다.
+- 서버가 데이터베이스 목록을 SQLState 42000으로 거절하면 전처럼 빈 목록으로 본다(`handleCacheReadError`). 이때는 옛 목록이 남지 않는다.
+- 바꾸지 않은 것: `defaultCharset`·`defaultCollation`·`lowerCaseTableNames`와 서버 버전은 값 하나를 바로 바꾼다. `privileges`와 데이터 형식은 전부터 새로 고치지 않는다.
+- OceanBase와 TiDB의 데이터 소스는 이 클래스를 이어받고 스스로 비우는 목록이 없어 함께 고쳐졌다(서버가 없어 코드로만 확인).
 
 ## 확인
 
 - 스크립트를 만드는 동안 대상을 새로 고치는 비교 60번(SQLite → SQLite): 고치기 전 `NullPointerException` 네 번, 고친 뒤 두 번 돌려 120번에 0번.
 - 새로 고침 60번 동안의 읽기: SQLite는 다른 답이 31,803번에서 0번, H2(스키마가 있는 DB)는 45,220번에서 0번이 되었다.
 - 취소한 새로 고침: SQLite와 H2에서 같은 객체들이 그대로 남고, 그다음 새로 고침이 새로 읽는다.
+- MariaDB(작업 750) 새로 고침 40번 동안의 읽기: 데이터베이스·엔진·문자 집합·플러그인 목록의 다른 답이 7,536,043번(4,566만 번 중)에서 0번(5,633만 번 중)이 되었다.
+- MariaDB에서 데이터베이스를 읽다가 실패한 새로 고침과 취소한 새로 고침: 데이터베이스 8개가 전에는 0개가 되었고, 이제 같은 객체 8개가 남는다.
 - 확인하지 못한 것: 카탈로그가 있는 Generic 드라이버(서버가 없음)는 같은 코드라 코드로만 판단했다. 새로 고침의 실패는 실제로 일으켜 보지 않았다.
 
 ## 남은 것
@@ -53,5 +69,7 @@
 
 ## 변경 이력
 
+- 2026-12-26 작업 750(`chromite/task-750-mysql-refresh`): "MySQL·MariaDB". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB·OceanBase·TiDB의
+  연결과 새로 고침, 탐색기, 테이블 속성의 엔진·문자 집합, 사용자 목록
 - 2026-12-26 작업 749(`chromite/task-749-generic-refresh-npe`): 처음 만듦. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Generic 모델을 쓰는 모든 드라이버의 연결과 새로 고침,
   탐색기, 스키마 비교, 자동 완성
