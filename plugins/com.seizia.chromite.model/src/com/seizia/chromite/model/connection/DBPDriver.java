@@ -88,6 +88,12 @@ public interface DBPDriver extends DBPNamedObject, DBPDriverLibraryProvider {
     @Nullable
     String getDriverClassName();
 
+    /**
+     * The class name before the user edited the driver; null for a driver the user registered.
+     */
+    @Nullable
+    String getOrigClassName();
+
     @Nullable
     String getDefaultHost();
 
@@ -129,6 +135,11 @@ public interface DBPDriver extends DBPNamedObject, DBPDriverLibraryProvider {
     boolean supportsDriverProperties();
 
     boolean isEmbedded();
+
+    /**
+     * {@link #isEmbedded()} before the user edited the driver; false for a driver the user registered.
+     */
+    boolean isOrigEmbedded();
     boolean isPropagateDriverProperties();
     boolean isAnonymousAccess();
     boolean isAllowsEmptyPassword();

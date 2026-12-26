@@ -19,6 +19,7 @@ package com.seizia.chromite.model.connection;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DatabaseURL;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWHandlerType;
 import com.seizia.chromite.model.net.DBWNetworkProfile;
@@ -26,11 +27,13 @@ import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -52,6 +55,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md "연결 규칙이 맞는 것")
  * - 2026-12-26 드라이버의 기본 포트를 고쳐도 JDBC 드라이버는 원래 포트로 가므로 둘 다 모으고, 사용자가 등록한 드라이버는 어느 포트에나 맞게 함 (작업 753)
+ * - 2026-12-26 드라이버 설정도 사용자의 것이므로 URL 틀로 만든 URL과 고친 기본 속성도 모으고, "임베디드"는 고치기 전의 값으로 봄. 클래스를 바꾼 드라이버는
+ *   사용자가 등록한 것처럼 어느 포트에나 맞게 함 (작업 754)
  *
  * @param host     pattern of {@link #pattern}, null for any
  * @param port     null for any
@@ -96,6 +101,10 @@ record DBPCompanyPolicyRule(
     private static final Pattern BRACKET_GROUP = Pattern.compile("(?:\\([^()]*\\)\\s*)+"); //$NON-NLS-1$
     // In the template of the URL: the driver gets the port field
     private static final String PORT_PLACEHOLDER = "{" + DBConstants.PROP_PORT + "}"; //$NON-NLS-1$
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{(\\w+)}"); //$NON-NLS-1$
+    // The placeholders DatabaseURL fills in; a few drivers have more, which only their own code knows
+    private static final Set<String> FIELD_PLACEHOLDERS = Set.of(DBConstants.PROP_HOST, DBConstants.PROP_PORT, DBConstants.PROP_SERVER,
+        DBConstants.PROP_DATABASE, DBConstants.PROP_FOLDER, DBConstants.PROP_FILE, DBConstants.PROP_USER);
     private static final String ORACLE_PREFIX = "jdbc:oracle:"; //$NON-NLS-1$
     private static final String MYSQL_PREFIX = "jdbc:mysql:"; //$NON-NLS-1$
     // Driver properties of Oracle that hold what follows the '@' of an URL
@@ -217,8 +226,8 @@ record DBPCompanyPolicyRule(
             Integer defaultPort = toPort(driver.getDefaultPort());
             Integer origDefaultPort = toPort(driver.getOrigDefaultPort());
             // An edited default port is only what the app offers: the JDBC driver keeps its own, which is not known for a driver
-            // the user registered
-            if (origDefaultPort == null) {
+            // the user registered or gave another class
+            if (origDefaultPort == null || !CommonUtils.equalObjects(driver.getDriverClassName(), driver.getOrigClassName())) {
                 defaultPorts.add(null);
             } else {
                 defaultPorts.add(origDefaultPort);
@@ -255,13 +264,15 @@ record DBPCompanyPolicyRule(
             if (url != null) {
                 addUrl(url);
             }
+            addTemplateUrl();
             List<String[]> properties = new ArrayList<>();
-            for (Map.Entry<String, String> property : configuration.getProperties().entrySet()) {
-                String value = resolve(property.getValue());
-                if (value != null) {
-                    properties.add(new String[]{property.getKey(), value});
+            configuration.getProperties().forEach((name, value) -> addProperty(properties, name, value));
+            driver.getConnectionProperties().forEach((name, value) -> {
+                // Only what the user edited: Teiid ships "{host}" as it is
+                if (!CommonUtils.equalObjects(value, driver.getDefaultConnectionProperties().get(name))) {
+                    addProperty(properties, name, CommonUtils.toString(value));
                 }
-            }
+            });
             addKeyValues(properties, false);
             if (oracle) {
                 for (String[] property : properties) {
@@ -280,6 +291,36 @@ record DBPCompanyPolicyRule(
             }
             combinePorts();
             return new Target(addresses, databases, Set.of(driver.getId(), driver.getFullId()));
+        }
+
+        private void addProperty(@NotNull List<String[]> properties, @NotNull String name, @Nullable String value) {
+            String resolved = resolve(value);
+            if (resolved != null) {
+                properties.add(new String[]{name, resolved});
+            }
+        }
+
+        /**
+         * Some drivers build the URL anew from the template, which may have been edited after the connection was saved.
+         * {@link DBPDriver#getConnectionURL} is not asked: for some drivers it loads the driver or sets system properties.
+         */
+        private void addTemplateUrl() {
+            if (configuration.getConfigurationType() == DBPDriverConfigurationType.URL) {
+                return;
+            }
+            String template = CommonUtils.notEmpty(driver.getSampleURL());
+            Map<String, String> others = new HashMap<>();
+            PLACEHOLDER.matcher(template).results().map(placeholder -> placeholder.group(1))
+                .filter(name -> !FIELD_PLACEHOLDERS.contains(name))
+                .forEach(name -> others.put(name, "")); //$NON-NLS-1$
+            try {
+                String url = resolve(DatabaseURL.generateUrlByTemplate(template, configuration, others));
+                if (url != null) {
+                    addUrl(url);
+                }
+            } catch (DBException e) {
+                // A field is missing or it is no template: no URL can be built from it when connecting either
+            }
         }
 
         @Nullable
@@ -307,7 +348,8 @@ record DBPCompanyPolicyRule(
             }
             // SQL Server URLs name them this way: a port in the host field is ignored
             addKeyValues(keyValues, portUsed);
-            if (!driver.isEmbedded()) {
+            // A file path is no address. The flag as shipped: the user can set it on a driver of servers
+            if (!driver.isOrigEmbedded()) {
                 addUrl("//" + CommonUtils.notEmpty(host) + (port == null ? "" : ":" + port) //$NON-NLS-1$
                     + (database == null ? "" : "/" + database)); //$NON-NLS-1$
             }
@@ -331,7 +373,7 @@ record DBPCompanyPolicyRule(
                     addDatabase(matcher.group(1));
                 }
                 matcher = PLAIN_ADDRESS.matcher(url);
-                if (!driver.isEmbedded() && matcher.find()) {
+                if (!driver.isOrigEmbedded() && matcher.find()) {
                     addHosts(matcher.group(1));
                 }
             }

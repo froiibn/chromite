@@ -1462,6 +1462,7 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
     }
 
     @Nullable
+    @Override
     public String getOrigClassName() {
         return origClassName;
     }
@@ -1492,6 +1493,7 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
         return origSampleURL;
     }
 
+    @Override
     public boolean isOrigEmbedded() {
         return origEmbedded;
     }
