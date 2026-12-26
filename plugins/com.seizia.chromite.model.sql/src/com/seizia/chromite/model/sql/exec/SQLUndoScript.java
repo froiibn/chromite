@@ -71,6 +71,7 @@ import java.util.Set;
  *   ON UPDATE SET NULL·SET DEFAULT를 거절하고, 키의 형식을 쓸 수 없을 때의 이유를 나눔
  * - 2026-12-27 조인한 문장은 세면서 읽은 테이블을 그대로 씀
  * - 2026-12-27 값 읽기, 머리글, 글 쓰기를 결과 표의 저장({@link SQLUndoRowChanges})과 함께 씀 (작업 766)
+ * - 2026-12-27 ON CONFLICT가 있는 SQLite 테이블을 거절: REPLACE가 말없이 지운 행이 스크립트에 없었다 (작업 767)
  */
 public final class SQLUndoScript {
 
@@ -154,6 +155,10 @@ public final class SQLUndoScript {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_set);
         }
         SQLUndoTable table = query.getTable() != null ? query.getTable() : SQLUndoTable.read(dataSource.getSQLDialect(), reader, target);
+        if (table.conflictActions) {
+            // REPLACE deletes other rows without counting them, also when the script inserts the deleted rows again
+            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_conflict);
+        }
         List<Column> columns;
         List<Column> keys;
         if (target.update()) {

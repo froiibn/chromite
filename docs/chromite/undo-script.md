@@ -29,7 +29,7 @@ Chromite Agent가 실행하는 UPDATE·DELETE에도 같다([roadmap-post-1.0.md]
 | 문장이 시작했는데 결과를 받지 못함(실행 엔진의 끝 알림이 없음) | 남기고 머리글에 적음 | 위와 같음 |
 | 데이터베이스가 문장을 거절한 그 밖의 오류, 0행, 보내기 전에 멈춤 | 지움 | 없음 |
 
-실패해도 일부 행이 바뀔 수 있는 테이블: MariaDB·MySQL의 InnoDB가 아닌 엔진, 켜진 트리거가 있는 SQL Server 테이블, 트리거나 `ON CONFLICT`가 있는 SQLite 테이블.
+실패해도 일부 행이 바뀔 수 있는 테이블: MariaDB·MySQL의 InnoDB가 아닌 엔진, 켜진 트리거가 있는 SQL Server 테이블, 트리거가 있는 SQLite 테이블.
 
 쿼리 > 되돌리기 스크립트 열기는 저장 폴더에서 파일 열기 대화상자를 연다. 목록 창은 없다.
 
@@ -76,6 +76,7 @@ Chromite Agent가 실행하는 UPDATE·DELETE에도 같다([roadmap-post-1.0.md]
 | 자기 참조가 `CASCADE`·`SET NULL`·`SET DEFAULT`인 테이블의 DELETE | 조건 밖의 행도 바뀐다 |
 | 자기 참조가 `ON UPDATE SET NULL`·`SET DEFAULT`이고 참조된 열이 바뀔 수 있는 UPDATE | 위와 같다. `ON UPDATE CASCADE`는 만든다(아래 "설계 결정과 이유") |
 | Oracle `GENERATED ALWAYS` 식별 열이 있는 테이블의 DELETE | 값을 넣을 수 없다 |
+| 정의에 `ON CONFLICT`가 있는 SQLite 테이블(글 `CONFLICT`가 있으면 그렇게 본다) | `REPLACE`는 겹치는 다른 행을 말없이 지우고, 바뀐 행 수에도 넣지 않는다. 지운 행을 다시 넣는 스크립트도 그렇다 |
 | 10,000행이나 50MB가 넘음 | 쿼리 창에서 실행할 수 있는 크기 |
 | 읽는 값을 바꾸는 세션 설정 | 아래 "세션 설정" |
 | SQL Server 2016, PostgreSQL 12, MariaDB 10.5, MySQL 8.0.19, SQLite 3.37보다 이전과 파생 제품, 그 밖의 데이터베이스 | 확인하지 않았다 |
@@ -381,6 +382,7 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
     `commitTransaction`의 답을 버려도 문장의 파일은 그대로 있다.
   - 가짜 AI 서버가 받은 요청 전부와 앱의 로그에 스크립트의 글이 없다. `undoScript`에는 파일 이름과 행 수뿐이다.
   - 쿼리 창: 문장 94개의 질문, 행, 메시지와 문장 538개의 SELECT, 수, 행, 거절 이유, 스크립트가 전과 글자까지 같다.
+- `ON CONFLICT`가 있는 SQLite 테이블(2026-12-27): 소문자로 쓴 절과 `case_sensitive_like`, UPDATE와 DELETE, 에이전트의 호출은 거절. 본문에만 `ON CONFLICT`가 있는 트리거의 테이블은 왕복.
 - 거절 이유 전부를 한국어와 영어로 대화상자의 기본 크기에서 보았다. 잘리는 것이 없다.
 - 확인하지 못한 것: Altibase와 그 밖의 DB(만들지 않음), Oracle 데이터 가리기, 유니코드가 아닌 Oracle, 표에 적은 가장 낮은 버전, macOS와 Linux. 결과 표의 저장에서 SQL Server의
   `xml`과 공간 형식, Oracle의 시간대가 있는 `TIMESTAMP`를 NULL로 고치기(표가 저장하지 못함).
@@ -401,3 +403,6 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   영향받을 수 있는 기능: 결과 표 저장, 저장하고 커밋, 자식 행과 함께 지우기, 쿼리 창의 두 실행 확인 질문
 - 2026-12-27 작업 767(`chromite/task-767-undo-agent`): Chromite Agent의 `runSql`과 문장이 하나인 `runScript`를 묻는 대화상자가 바뀔 행과 확인란을 보인다("Chromite Agent").
   쿼리 창의 질문은 그대로다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트 호출의 확인 대화상자(채팅, MCP), "항상 허용", 채팅의 도구 카드, 감사 기록, 쿼리 창의 두 실행 확인 질문
+- 2026-12-27 작업 767(`chromite/task-767-undo-agent`): `ON CONFLICT`가 있는 SQLite 테이블의 문장을 거절한다. 전에는 `REPLACE`가 지운 다른 행이 스크립트에 없었고 알리지도
+  않았다. `case_sensitive_like`를 켠 세션에서 소문자로 쓴 절을 찾지 못하던 것도 고침(결과 표의 저장 포함). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQLite의 되돌리기 스크립트 전부

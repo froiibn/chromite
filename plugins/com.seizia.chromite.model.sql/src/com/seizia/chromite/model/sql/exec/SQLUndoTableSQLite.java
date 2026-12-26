@@ -36,6 +36,7 @@ import java.util.List;
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 자기 참조의 ON UPDATE 동작을 읽음
  * - 2026-12-27 결과 표의 저장이 쓸 자동 번호 열과 ON CONFLICT가 있는지를 읽음 (작업 766)
+ * - 2026-12-27 ON CONFLICT를 {@code case_sensitive_like}와 상관없이 찾고, 문장의 스크립트도 거절하므로 {@link #failureMayChange}에서 뺌 (작업 767)
  */
 final class SQLUndoTableSQLite extends SQLUndoTable {
 
@@ -98,10 +99,11 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
         triggers = !reader.read("SELECT name FROM " + quoteName(database) + ".sqlite_master WHERE type = 'trigger' AND tbl_name = "
             + SQLUndoText.quote(name) + " COLLATE NOCASE UNION ALL SELECT name FROM temp.sqlite_master WHERE type = 'trigger' AND tbl_name = "
             + SQLUndoText.quote(name) + " COLLATE NOCASE").isEmpty();
-        // ON CONFLICT FAIL and RAISE(FAIL) keep the rows changed before the error
-        conflictActions = !reader.read("SELECT name FROM " + quoteName(database) + ".sqlite_master WHERE tbl_name = "
-            + SQLUndoText.quote(name) + " COLLATE NOCASE AND sql LIKE '%CONFLICT%'").isEmpty();
-        failureMayChange = triggers || conflictActions;
+        // Not LIKE: the session's case_sensitive_like changes it
+        conflictActions = !reader.read("SELECT name FROM " + quoteName(database) + ".sqlite_master WHERE type = 'table' AND tbl_name = "
+            + SQLUndoText.quote(name) + " COLLATE NOCASE AND instr(upper(sql), 'CONFLICT') > 0").isEmpty();
+        // RAISE(FAIL) keeps the rows changed before the error
+        failureMayChange = triggers;
         KeyNames references = new KeyNames();
         for (String[] row : reader.read("SELECT id, \"from\", \"to\", on_delete, on_update FROM pragma_foreign_key_list" + arguments
             + " WHERE \"table\" = " + SQLUndoText.quote(name) + " COLLATE NOCASE ORDER BY id, seq")) {
