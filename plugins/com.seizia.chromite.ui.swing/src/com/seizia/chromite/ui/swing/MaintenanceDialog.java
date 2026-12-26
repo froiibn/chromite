@@ -33,6 +33,7 @@ import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.MaintenanceViewMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -81,6 +82,8 @@ import java.util.Map;
  * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖의 거절도 읽기 전용 연결처럼 실행이 메시지로 보임. 읽기만 하는 명령은 시간과 상관없이 물음
  *   ({@link SwingPlatformUI#askChange}) (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 보내지 못한 취소를 메시지에 알리고 취소를 다시 누를 수 있게 함 (작업 787,
+ *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 final class MaintenanceDialog extends JDialog {
 
@@ -479,6 +482,7 @@ final class MaintenanceDialog extends JDialog {
                 return Status.OK_STATUS;
             }
         };
+        job.setCancelErrorHandler(e -> SwingUtilities.invokeLater(() -> cancelFailed(e)));
         runningJob = job;
         updateButtons();
         job.schedule();
@@ -516,8 +520,18 @@ final class MaintenanceDialog extends JDialog {
         if (job != null) {
             cancelButton.setEnabled(false);
             statusLabel.setText(MaintenanceViewMessages.maintview_canceling);
-            job.cancel();
+            messagesArea.setText(""); //$NON-NLS-1$
+            job.cancelByUser();
         }
+    }
+
+    private void cancelFailed(@NotNull Throwable error) {
+        if (runningJob == null) {
+            return;
+        }
+        cancelButton.setEnabled(true);
+        statusLabel.setText(MaintenanceViewMessages.maintview_running);
+        messagesArea.setText(NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describe(error)));
     }
 
     private void showResult(@NotNull MaintenanceResult result) {

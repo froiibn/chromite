@@ -73,6 +73,7 @@ public class CoreMessages extends NLS {
     public static String common_no_active_project;
     public static String common_select_connection_first;
     public static String progress_canceling;
+    public static String progress_cancel_failed;
 
     public static String main_results;
     public static String main_messages;

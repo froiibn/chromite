@@ -28,6 +28,7 @@ import com.seizia.chromite.ext.sqlite.SQLiteExtensionLoading;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.admin.oracle.OracleCompileErrors;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.PlanMessages;
@@ -36,7 +37,6 @@ import com.seizia.chromite.ui.swing.internal.RoutineMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
-import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
@@ -502,6 +502,8 @@ import java.util.regex.Pattern;
  *   다시 읽기를 컨테이너가 거절한다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  * - 2026-12-26 같은 연결의 다른 읽기 때문에 취소가 미뤄진 동안 상태 칸이 그 까닭을 말함({@link #getCancelingText})
  *   (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 보내지 못한 중지를 메시지에 알리고({@link #cancelFailed}) 중지를 다시 누를 수 있게 함. 그 뒤 스스로 끝난 문장은 완료로 적음.
+ *   전에는 문장이 끝까지 도는 동안 "취소하는 중"이고 중지가 꺼져 있었다 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1502,7 +1504,15 @@ final class SqlEditorPanel extends JPanel {
      * @param text what the state says
      */
     private void startResultRead(@NotNull AbstractJob job, @NotNull String text) {
-        resultReads.put(job, new ResultRead(text));
+        ResultRead read = new ResultRead(text);
+        resultReads.put(job, read);
+        job.setCancelErrorHandler(e -> SwingUtilities.invokeLater(() -> {
+            if (resultReads.get(job) == read) {
+                read.cancelRequested = false;
+                cancelFailed(e);
+                host.showResults(this, true);
+            }
+        }));
         if (execution != null) {
             return;
         }
@@ -2345,6 +2355,7 @@ final class SqlEditorPanel extends JPanel {
                 return Status.OK_STATUS;
             }
         };
+        prepareJob.setCancelErrorHandler(e -> post(run, () -> cancelFailed(run, e)));
         synchronized (jobLock) {
             run.job = prepareJob;
         }
@@ -2359,7 +2370,7 @@ final class SqlEditorPanel extends JPanel {
         for (Map.Entry<AbstractJob, ResultRead> read : resultReads.entrySet()) {
             if (!read.getValue().cancelRequested) {
                 read.getValue().cancelRequested = true;
-                read.getKey().cancel();
+                read.getKey().cancelByUser();
                 readsCanceled = true;
             }
         }
@@ -2373,13 +2384,34 @@ final class SqlEditorPanel extends JPanel {
         }
         synchronized (jobLock) {
             run.cancelRequested = true;
+            run.cancelFailed = false;
             if (run.job != null) {
-                run.job.cancel();
+                run.job.cancelByUser();
             }
         }
         run.stateText = EditorMessages.editor_sql_canceling;
         showRunState();
-        // Stop is disabled once it was pressed
+        // Stop is disabled once it was pressed, until the cancel fails
+        host.executionStateChanged(this);
+    }
+
+    /**
+     * The statement of the run goes on (EDT). The run itself still ends after it: the monitor is canceled.
+     */
+    private void cancelFailed(@NotNull Execution run, @NotNull Throwable error) {
+        run.cancelFailed = true;
+        run.stateText = null;
+        if (run.terminal) {
+            terminalView.appendError(NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describe(error)));
+            terminalView.append(""); //$NON-NLS-1$
+        }
+        cancelFailed(error);
+        showRunOutput(run, true);
+    }
+
+    private void cancelFailed(@NotNull Throwable error) {
+        resultsView.appendError(NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describe(error)));
+        showRunState();
         host.executionStateChanged(this);
     }
 
@@ -2394,7 +2426,7 @@ final class SqlEditorPanel extends JPanel {
      * Whether a run or a read of result rows is going on that was not asked to stop yet.
      */
     boolean canCancel() {
-        return execution != null && !execution.cancelRequested
+        return execution != null && (!execution.cancelRequested || execution.cancelFailed)
             || resultReads.values().stream().anyMatch(read -> !read.cancelRequested);
     }
 
@@ -2773,6 +2805,7 @@ final class SqlEditorPanel extends JPanel {
             run.continueOnError = errorHandling == SQLScriptErrorHandling.IGNORE;
             job.setErrorHandling(errorHandling);
             job.setStoppedByWriteHoursEnd(true);
+            job.setCancelErrorHandler(e -> post(run, () -> cancelFailed(run, e)));
             job.addJobChangeListener(new JobChangeAdapter() {
                 @Override
                 public void done(IJobChangeEvent event) {
@@ -3086,8 +3119,9 @@ final class SqlEditorPanel extends JPanel {
         }
         List<ErrorReport> errorReports = new ArrayList<>();
         if (errors.isEmpty()) {
-            if (!anyCount && !run.cancelRequested) {
-                // A canceled statement ends without an error and without counts; it did not complete
+            if (!anyCount && (!run.cancelRequested || run.cancelFailed)) {
+                // A canceled statement ends without an error and without counts; it did not complete. One whose cancel
+                // could not be sent did
                 messages.add(EditorMessages.editor_sql_commands_completed);
             }
             messages.add(NLS.bind(EditorMessages.editor_sql_execution_time, result.getQueryTime()));
@@ -3597,8 +3631,10 @@ final class SqlEditorPanel extends JPanel {
         // Options: failed statements are skipped and the run goes on (set in the preparation job)
         volatile boolean continueOnError;
         volatile boolean cancelRequested;
+        // The last Stop could not be sent
+        volatile boolean cancelFailed;
         @Nullable
-        Job job;
+        AbstractJob job;
         // Include Actual Execution Plan: set in the EDT before the run, the rest in the preparation job
         boolean includeActualPlan;
         volatile boolean planChecked;

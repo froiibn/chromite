@@ -79,6 +79,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * - 2026-12-26 다른 세션이 결과를 읽는 동안 {@link #cancelBlock}의 취소는 그 읽기가 끝날 때까지 미루고, 그 사이 이 세션이 다른 호출로
  *   넘어갔으면({@link #callStarted}) 버린다. 세션을 닫으면 이 세션의 열린 결과를 모두 뺀다 (작업 746, docs/chromite/transactions.md
  *   "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 {@link #cancelOpenStatements}: 아직 열린 문장의 취소를 보내지 못하면 부른 쪽에 알림. 전에는 디버그 로그뿐이었다 (작업 787,
+ *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -872,14 +874,23 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
      * statement is either reading its result (SQL Server reads values and rows from the stream, MariaDB/MySQL with a fetch
      * size stream the rows) or idle. An idle statement's cancel stopped nothing later in the measured drivers (SQL Server,
      * MariaDB {@code KILL QUERY} on MariaDB and MySQL, PostgreSQL, Oracle).
+     *
+     * @throws DBException the first cancel that failed, after all were tried, unless its statement was closed meanwhile
      */
-    private void cancelOpenStatements(@NotNull DBRProgressMonitor monitor) {
+    private void cancelOpenStatements(@NotNull DBRProgressMonitor monitor) throws DBException {
+        DBException error = null;
         for (JDBCStatementImpl<?> statement : openStatements) {
             try {
                 getDataSource().cancelStatementExecute(monitor, statement);
             } catch (DBException e) {
                 log.debug("Statement cancel failed: " + e.getMessage());
+                if (error == null && openStatements.contains(statement)) {
+                    error = e;
+                }
             }
+        }
+        if (error != null) {
+            throw error;
         }
     }
 

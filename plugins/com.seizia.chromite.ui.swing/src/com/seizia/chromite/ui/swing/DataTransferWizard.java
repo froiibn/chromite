@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.core.runtime.IStatus;
@@ -108,6 +109,8 @@ import java.util.Map;
  *   {@link ReportingSettings}, 앱 변경 411, docs/chromite/swing-data-transfer.md "동시에 읽는 테이블 수")
  * - 2026-12-15 실패한 행마다 그 행의 오류를 보임: 동시에 읽다 두 테이블이 실패하면 둘 다 첫 오류(다른 테이블 이름)를 보였다. 행 수는
  *   대상에 넣은 수를 먼저 씀: Skip으로 건너뛴 행이 있어도 읽은 수(200000)를 보였다(넣은 것은 199999) (앱 변경 411 검토)
+ * - 2026-12-27 보내지 못한 취소를 오류 칸에 알리고 취소를 다시 누를 수 있게 함 (작업 787,
+ *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -646,11 +649,34 @@ abstract class DataTransferWizard extends JDialog {
     private void cancelOrClose() {
         if (runningJob != null) {
             cancelButton.setEnabled(false);
+            errorPanel.setVisible(false);
+            String task = progressLabel.getText();
             progressLabel.setText(ToolsMessages.transfer_progress_canceling);
-            runningJob.cancel();
+            runningJob.setCancelErrorHandler(error -> SwingUtilities.invokeLater(() -> cancelFailed(task, error)));
+            runningJob.cancelByUser();
             return;
         }
         dispose();
+    }
+
+    /**
+     * The transfer runs on. Tables read at once can each report it: the first one is shown.
+     */
+    private void cancelFailed(@NotNull String task, @NotNull Throwable error) {
+        if (runningJob == null || cancelButton.isEnabled()) {
+            return;
+        }
+        cancelButton.setEnabled(true);
+        progressLabel.setText(task);
+        showError(NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describe(error)), error);
+    }
+
+    private void showError(@NotNull String text, @NotNull Throwable error) {
+        errorArea.setText(text);
+        errorArea.setCaretPosition(0);
+        errorDetailsButton.setError(text, error);
+        errorPanel.setVisible(true);
+        errorPanel.getParent().revalidate();
     }
 
     //////////////////////////////////////////////////////////
@@ -896,12 +922,7 @@ abstract class DataTransferWizard extends JDialog {
             progressLabel.setText(NLS.bind(ToolsMessages.transfer_progress_canceled, succeeded, pipeRows.size()));
         } else {
             progressLabel.setText(NLS.bind(ToolsMessages.transfer_progress_failed, succeeded, pipeRows.size()));
-            String errorText = ErrorText.describe(error);
-            errorArea.setText(errorText);
-            errorArea.setCaretPosition(0);
-            errorDetailsButton.setError(errorText, error);
-            errorPanel.setVisible(true);
-            errorPanel.getParent().revalidate();
+            showError(ErrorText.describe(error), error);
             log.debug("Data transfer failed", error);
         }
         updateButtons();

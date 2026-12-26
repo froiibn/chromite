@@ -49,6 +49,7 @@ import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.ui.swing.internal.AiMessages;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.utils.PrefUtils;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -144,6 +145,8 @@ import java.util.Set;
  * - 2026-12-26 회사 정책이 허용한 제공자만 콤보에 넣고, 허용하지 않은 제공자의 대화는 안내에 그것을 적음 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-27 모서리를 앱의 나머지와 맞춤: 입력 상자는 입력란의 둥글기, 모델·보내기·중지 단추는 보통 단추의 둥글기, 사용자 글 상자는 도구 카드와
  *   같은 8, 대화 기록에서 고른 줄은 테마의 목록 선택 모양 (작업 776, docs/chromite/ai-agent.md "채팅 도구 창")
+ * - 2026-12-27 보내지 못한 중지를 상태 줄에 알리고, 다시 누르면 다시 보냄 (작업 787,
+ *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -1320,6 +1323,13 @@ final class AiAssistantPanel extends JPanel {
             }
         };
         job.setUser(false);
+        job.setCancelErrorHandler(e -> SwingUtilities.invokeLater(() -> {
+            if (runningJob == job) {
+                String failure = NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describeLine(e));
+                statusLabel.setText(failure);
+                statusLabel.setToolTipText(failure);
+            }
+        }));
         runningJob = job;
         statusLabel.setText(AiMessages.ai_status_thinking);
         updateActions();
@@ -1334,6 +1344,7 @@ final class AiAssistantPanel extends JPanel {
         boolean canceled = job.isCanceled();
         runningJob = null;
         renderPending();
+        statusLabel.setToolTipText(null);
         statusLabel.setText(canceled ? AiMessages.ai_status_stopped : turnUsage != null ? describeUsage(turnUsage) : " "); //$NON-NLS-1$
         // Tool calls still shown as running were canceled with the turn
         for (JComponent view : entryViews.values()) {
@@ -1364,8 +1375,9 @@ final class AiAssistantPanel extends JPanel {
     private void stop() {
         AbstractJob job = runningJob;
         if (job != null) {
-            job.cancel();
+            job.cancelByUser();
             statusLabel.setText(AiMessages.ai_status_stopping);
+            statusLabel.setToolTipText(null);
         }
     }
 
