@@ -1562,6 +1562,23 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 판정 결과(`evaluation`): 기준값마다 `status`(`OK`/`WARN`/`CRITICAL`/`NO_DATA`), 관측값, 맞은 행 번호. 쿼리 전체 상태는 가장 나쁜 것.
 기준값이 없으면 `status: "NO_THRESHOLDS"`. 기준값 편집 화면은 Query Library 쿼리 창 머리말의 "Thresholds…"(2단계, 아래 "2단계 구현")다.
 
+### Query Library 매개변수 (작업 736, 2026-12-26)
+
+`runLibraryQuery`와 `runMonitoringChecks`가 쿼리의 매개변수에 값을 묶는 방법이다(`LibraryTools.bind`).
+
+- **찾기:** 쿼리 창과 같은 엔진의 파서(`SQLScriptBatches.extractQueries`)가 연결의 방언으로 찾는다. 연결되어 있지 않으면 드라이버의 방언을 쓴다. 전에는 도구가 자기 문자 검사로 찾아 `ARRAY[:a]`,
+  MySQL의 `\'`와 `#`, PostgreSQL의 `$$`, Oracle의 `q'[…]'` 뒤에서 앱과 다른 자리를 바꾸거나 매개변수를 놓쳤다. 파서가 매개변수로 보지 않는 것(DDL의 `:new`, `10/:n`)은 앱처럼 그대로 보낸다.
+- **`${name}`은 받지 않는다:** 값이 SQL 글자가 되어, 묻고 판단한 문장이 값에 따라 바뀐다. 이름과 이유를 적은 글로 거절한다(문자열·주석 안에 있어도). 전에는 `${name}`을 글자 그대로 보내,
+  문자열 안에 있으면 오류 없이 0행을 바꾸거나 읽었다. 사용자는 Query Library에서 실행할 수 있다.
+- **값:** 앱의 대화상자와 같은 값으로 묶는다. 정수는 INTEGER/BIGINT, `10.0`은 소수, `boolean`은 불리언, 날짜만 적은 `datetime`은 그날 0시, 빈 값은 형식이 있는 NULL이다. 이름은 대소문자를 가리지 않는다.
+  머리말 기본값의 `\s`(앞뒤 빈칸), `\n`, `\\`도 앱처럼 읽는다(`LibraryReader`).
+- **값이 없을 때:** 필수 매개변수의 빈 값과, 머리말에 정의가 없는데 값을 주지 않은 매개변수는 거절한다. 전에는 정의가 없으면 NULL로 묶어 오류 없이 0행을 돌려주었다. NULL을 넣으려면 `null`을 준다.
+  정의가 있고 필수가 아니면 NULL이다. 점검(`runMonitoringChecks`)에서는 그 쿼리를 이유와 함께 `SKIPPED`로 적는다.
+- **안전 판단:** 권한 분류(`classify`), 실행 직전의 읽기 판정, 서버로 보내는 글이 모두 `bind`가 만든 같은 글을 본다. 확인 미리 보기는 이름이 남은 SQL과 묶을 값을 줄마다 보인다. 전에는 호출이 준 값만 보여,
+  `DELETE … WHERE id = :n`이 기본값으로 돌 때 그 값을 볼 수 없었다. 대상을 찾지 못하는 호출은 확인을 묻기 전에 거절한다(방언을 알 수 없음).
+- **앱과 다른 것:** PostgreSQL에서 서버가 받지 않는 형식을 다시 묶는 일(`PostgreParameterTypes`)은 Swing 번들에 있어 도구에는 없다. `id = :id`에 형식이 `text`·`choice`·`lookup`인 매개변수를 쓰면
+  "integer = character varying"으로 실패한다(`:id::int`로 쓰거나 형식을 `number`로 정한다). 머리말의 `@schema`는 쓰지 않는다.
+
 ## 2단계(채팅 화면) 인터페이스
 
 | 할 일 | 쓸 API |
@@ -3499,6 +3516,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-26 Query Library 도구가 매개변수를 엔진의 파서로 찾고 앱과 같은 값으로 묶음, `${name}`과 값 없는 매개변수를 거절, 확인 미리 보기에 기본값
+  (작업 736, `chromite/task-736-agent-library-parameters`, 위 "Query Library 매개변수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runLibraryQuery`, `runMonitoringChecks`,
+  라이브러리 도구가 읽는 머리말 값(기본값, 이름, 대상, 기준값).
 - 2026-12-26 연결 종류의 쓰기 허용 시간 밖에서 쓰는 도구를 거절(작업 722, `chromite/task-722-write-hours`, 위 "운영 연결"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 종류를 운영으로 보고, 허용한 DB 쓰기의 승인에 이름을 입력하게 함(작업 721,
   `chromite/task-721-typed-connection-name`, 위 "운영 연결"). 회귀 테스트는 실행하지 않았다.
