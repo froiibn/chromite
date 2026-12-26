@@ -32,6 +32,8 @@ import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
+import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
+import com.seizia.chromite.model.ai.agent.AIToolPolicy;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryParameter;
@@ -89,8 +91,9 @@ import java.util.regex.Pattern;
  * - 2026-12-26 묻는 동안 바뀐 라이브러리 파일을 실행하지 않음, 머리말의 {@code @schema}를 따름, PostgreSQL의 매개변수 형식을 앱처럼 맞춤, 바꾼 행 수와
  *   둘째부터의 결과를 돌려줌, SQL Server의 끝 {@code GO}를 빼고 배치가 여럿이면 거절 (작업 743, docs/chromite/ai-agent.md
  *   "Query Library 매개변수", "물은 것과 실행하는 것")
+ * - 2026-12-26 연결을 대지 않은 라이브러리 쿼리의 대상 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
  */
-public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
+public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider {
 
     // yyyy-MM-dd
     private static final int DATE_LENGTH = 10;
@@ -245,10 +248,17 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         boolean monitoringOnly
     ) throws DBException {
         DBPDataSourceContainer container = target(context, item);
-        DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         JsonObject json = new JsonObject();
         json.addProperty("query", item.name());
         json.addProperty("connection", container.getName());
+        if (monitoringOnly && AIToolPolicy.getCompanyLimit(container, context.getTool().getId(), AIToolAccess.READ) != null
+            && context.getConnection() == null) {
+            // The policy judged this call without the query's connection, and the user was not asked about it
+            json.addProperty("status", "SKIPPED");
+            json.addProperty("reason", "the company policy limits this tool on the connection; pass 'connection' to run its checks");
+            return json;
+        }
+        DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         Bound bound;
         try {
             bound = bind(container, item, AgentArgs.getJson(args, "parameters"));
@@ -566,6 +576,15 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
             AgentSql.refuseSharedSessionRead(context, container);
         }
         return AIToolAccess.READ;
+    }
+
+    // runMonitoringChecks skips the queries of a limited connection one by one (run)
+    @NotNull
+    @Override
+    public List<DBPDataSourceContainer> getOtherConnections(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments)
+        throws DBException {
+        return context.getConnection() == null && context.getTool().getId().equals("runLibraryQuery")
+            ? List.of(target(context, judgedItem(context, arguments))) : List.of();
     }
 
     @Nullable

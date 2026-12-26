@@ -33,6 +33,7 @@ import com.seizia.chromite.model.ai.tools.chat.AIAgentChatRunner;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentChatStore;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentToolSets;
 import com.seizia.chromite.model.ai.tools.mcp.AIAgentPlaybooks;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -138,6 +139,7 @@ import java.util.Set;
  * - 2026-12-24 고른 제공자·모델은 콤보·모델 목록에서 고르거나 보낼 때만 기억함({@link AIAgentProviders#saveChoice}). {@code @ai}도 이 값을 쓰는데,
  *   전에는 옛 대화를 열거나 연결이 채워지기만 해도 그 대화의 제공자로 바뀌었다 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
  * - 2026-12-25 GitHub Copilot은 보내기 전에 실행 파일이 있는지 봄({@link CopilotSetup}) (작업 36, docs/chromite/copilot-provider.md)
+ * - 2026-12-26 회사 정책이 허용한 제공자만 콤보에 넣고, 허용하지 않은 제공자의 대화는 안내에 그것을 적음 (작업 739, docs/chromite/company-policy.md)
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -205,7 +207,7 @@ final class AiAssistantPanel extends JPanel {
         }
     };
     // Below the input box, as wide as the longest provider name, narrower (with "...") in a narrow tool window
-    private final JComboBox<String> providerCombo = new JComboBox<>(AIAgentProviders.PROVIDERS.toArray(String[]::new)) {
+    private final JComboBox<String> providerCombo = new JComboBox<>(AIAgentProviders.getAllowedProviders().toArray(String[]::new)) {
         @Override
         public Dimension getMinimumSize() {
             Dimension size = getPreferredSize();
@@ -220,6 +222,8 @@ final class AiAssistantPanel extends JPanel {
     };
     // Providers that were set up when the settings were last read: settingsChanged compares them to tell a new one
     private final Set<String> readyProviders = new HashSet<>();
+    // The providers the company policy refuses, with what to tell the user; read together with the ready ones
+    private final Map<String, String> refusedProviders = new HashMap<>();
     private final JComboBox<Object> connectionCombo = new JComboBox<>();
     private final JComboBox<String> databaseCombo = new JComboBox<>();
     private final JPanel transcript = new TranscriptPanel();
@@ -230,6 +234,7 @@ final class AiAssistantPanel extends JPanel {
     private final JButton stopButton = new RoundButton();
     private final JLabel statusLabel = new JLabel(" "); //$NON-NLS-1$
     private final JPanel setupNotice = new JPanel(new BorderLayout(UIScale.scale(4), 0));
+    private final JTextArea setupNoticeText = new WrappingNote(AiMessages.ai_setup_notice);
     // The provider's model can't call tools: the chat works without them (AIAgentToolSets.isToolsOff)
     private final JTextArea toolsOffNotice = new WrappingNote(AiMessages.ai_tools_off_notice);
     private final Action newChatAction;
@@ -452,15 +457,14 @@ final class AiAssistantPanel extends JPanel {
 
         // The text takes the panel's width but the gear's and wraps in a narrow tool window; the gear (the tool bar's settings
         // button, user decision app change 72) sits at its right, in the middle of the first line
-        JTextArea noticeText = new WrappingNote(AiMessages.ai_setup_notice);
-        noticeText.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.status.warningForeground"); //$NON-NLS-1$
+        setupNoticeText.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.status.warningForeground"); //$NON-NLS-1$
         JButton noticeButton = UiIcons.createActionButton(createAction(AiMessages.ai_settings, () -> host.openOptions(OptionsDialog.PAGE_AGENT)), "settings"); //$NON-NLS-1$
         noticeButton.getAccessibleContext().setAccessibleName(AiMessages.ai_settings);
         // Reachable with the Tab key like the text button it replaces (tool bar buttons are not)
         noticeButton.setFocusable(true);
         setupNotice.setOpaque(false);
-        setupNotice.add(alignFirstLine(noticeText, noticeButton, true), BorderLayout.CENTER);
-        setupNotice.add(alignFirstLine(noticeButton, noticeText, false), BorderLayout.EAST);
+        setupNotice.add(alignFirstLine(setupNoticeText, noticeButton, true), BorderLayout.CENTER);
+        setupNotice.add(alignFirstLine(noticeButton, setupNoticeText, false), BorderLayout.EAST);
         setupNotice.setVisible(false);
 
         JPanel panel = new JPanel(new BorderLayout(0, UIScale.scale(4)));
@@ -623,8 +627,9 @@ final class AiAssistantPanel extends JPanel {
             chats.addFirst(created);
         }
         String engineId = AIAgentProviders.getChosenEngine();
-        if (engineId == null || !AIAgentProviders.PROVIDERS.contains(engineId)) {
-            engineId = AIAgentProviders.ANTHROPIC;
+        List<String> allowed = AIAgentProviders.getAllowedProviders();
+        if (engineId == null || !allowed.contains(engineId)) {
+            engineId = allowed.isEmpty() ? AIAgentProviders.ANTHROPIC : allowed.getFirst();
         }
         // The last chosen provider while it is set up, else the first one that is (app change #110), else the last chosen one
         if (!readyProviders.contains(engineId)) {
@@ -724,8 +729,12 @@ final class AiAssistantPanel extends JPanel {
      */
     private void readReadyProviders() {
         readyProviders.clear();
+        refusedProviders.clear();
         for (String engineId : AIAgentProviders.PROVIDERS) {
-            if (AIAgentProviders.isConfigured(engineId)) {
+            String refusal = AIAgentProviders.getPolicyRefusal(engineId);
+            if (refusal != null) {
+                refusedProviders.put(engineId, refusal);
+            } else if (AIAgentProviders.isConfigured(engineId)) {
                 readyProviders.add(engineId);
             }
         }
@@ -757,7 +766,9 @@ final class AiAssistantPanel extends JPanel {
         String engineId = current == null ? null : getEngineId(current);
         updating = true;
         try {
-            providerCombo.setSelectedItem(engineId);
+            // Through the model: the combo itself ignores a provider that is not in its list, such as the one of a
+            // conversation from before the company policy
+            providerCombo.getModel().setSelectedItem(engineId);
         } finally {
             updating = false;
         }
@@ -1001,7 +1012,8 @@ final class AiAssistantPanel extends JPanel {
             super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
             if (value instanceof String engineId) {
                 String label = AIAgentProviders.getLabel(engineId);
-                boolean ready = readyProviders.contains(engineId);
+                // One the company policy does not allow can't be set up; the notice above the box says so
+                boolean ready = readyProviders.contains(engineId) || index < 0 && refusedProviders.containsKey(engineId);
                 setText(ready ? label : NLS.bind(AiMessages.ai_provider_setup, label));
                 if (!ready && !isSelected && index >= 0) {
                     setForeground(UIManager.getColor("Chromite.status.warningForeground")); //$NON-NLS-1$
@@ -1179,10 +1191,22 @@ final class AiAssistantPanel extends JPanel {
     private void updateSetupNotice() {
         AIAgentChat current = chat;
         String engineId = current == null ? null : getEngineId(current);
-        setupNotice.setVisible(engineId != null && !readyProviders.contains(engineId));
+        boolean ready = engineId != null && readyProviders.contains(engineId);
+        if (engineId != null && !ready) {
+            setupNoticeText.setText(getSetupNotice(engineId));
+        }
+        setupNotice.setVisible(engineId != null && !ready);
         String model = current == null ? null : getModel(current);
         toolsOffNotice.setVisible(engineId != null && AIAgentToolSets.isToolsOff(engineId,
             CommonUtils.isEmptyTrimmed(model) ? AIAgentProviders.getDefaultModel(engineId) : model));
+    }
+
+    /**
+     * Why nothing can be sent to a provider that is not ready: the company policy, or that it has to be set up.
+     */
+    @NotNull
+    private String getSetupNotice(@NotNull String engineId) {
+        return refusedProviders.getOrDefault(engineId, AiMessages.ai_setup_notice);
     }
 
     //////////////////////////////////////////////////////////
@@ -1213,7 +1237,8 @@ final class AiAssistantPanel extends JPanel {
         String engineId = current.getEngineId();
         if (engineId == null || !AIAgentProviders.isConfigured(engineId)) {
             updateSetupNotice();
-            JOptionPane.showMessageDialog(this, AiMessages.ai_setup_notice, AiMessages.ai_title, JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, engineId == null ? AiMessages.ai_setup_notice : getSetupNotice(engineId),
+                AiMessages.ai_title, JOptionPane.INFORMATION_MESSAGE);
             return false;
         }
         if (engineId.equals(AIAgentProviders.COPILOT) && !CopilotSetup.ensureRuntime(this)) {
@@ -1818,6 +1843,7 @@ final class AiAssistantPanel extends JPanel {
         }
         JMenuItem item = new JMenuItem(AiMessages.ai_ask_about_query, UiIcons.get("ai-assistant")); //$NON-NLS-1$
         item.addActionListener(e -> askAbout(editor));
+        CompanyPolicyUi.setLocked(item, DBPCompanyPolicy.getAgentRefusal() != null);
         menu.addSeparator();
         menu.add(item);
     }

@@ -57,6 +57,7 @@ import java.awt.event.ActionEvent;
  * - 2026-11-11 숨기기 단추: 도구 설명에 보이기·숨기기 단축키(앱 변경 #50: 사용자가 Ctrl+R이 있는 줄 몰랐다), 아이콘 "−"을 "×"(close)로,
  *   도구 설명 "닫기"(앱 변경 #57: Windows 사용자는 "−"를 최소화로 읽는다)
  *   (docs/chromite/swing-sql-editor-session-ui.md "단축키를 도구 설명에")
+ * - 2026-12-26 이번 실행에서 보일 수 없는 도구 창({@link #turnOff}): 회사 정책이 끈 Chromite Agent (작업 739, docs/chromite/company-policy.md)
  */
 final class ToolWindow {
 
@@ -138,6 +139,19 @@ final class ToolWindow {
         // A button does not bind its action's accelerator, so the key still goes through the View menu only
         hideAction.putValue(Action.ACCELERATOR_KEY, toggleAction.getValue(Action.ACCELERATOR_KEY));
         return UiIcons.createActionButton(hideAction, "close"); //$NON-NLS-1$
+    }
+
+    /**
+     * Makes the tool window one that can't be shown in this run; its commands stay, disabled, and tell the reason. Called
+     * before the layout is restored.
+     */
+    void turnOff(@NotNull String reason) {
+        toggleAction.setEnabled(false);
+        toggleAction.putValue(Action.SHORT_DESCRIPTION, reason);
+    }
+
+    boolean isOff() {
+        return !toggleAction.isEnabled();
     }
 
     boolean isShown() {

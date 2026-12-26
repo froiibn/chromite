@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.model.ai.agent;
 
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.ai.AIConfigurationProfile;
 import com.seizia.chromite.model.ai.AISettings;
 import com.seizia.chromite.model.ai.engine.AIEngine;
@@ -26,6 +27,7 @@ import com.seizia.chromite.model.ai.internal.AIMessages;
 import com.seizia.chromite.model.ai.registry.AIEngineDescriptor;
 import com.seizia.chromite.model.ai.registry.AIEngineRegistry;
 import com.seizia.chromite.model.ai.registry.AISettingsManager;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.impl.preferences.BundlePreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -67,8 +69,11 @@ import java.util.List;
  * - 2026-12-24 {@code model.ai.tools}에서 {@code model.ai}로 옮기고, 고른 제공자·모델의 저장({@link #saveChoice})을 대화 창에서 가져옴.
  *   {@code @ai}가 고른 제공자가 아니라 맨 먼저 설정한 제공자로 요청을 보내던 결함 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
  * - 2026-12-25 GitHub Copilot 제공자 (작업 36, docs/chromite/copilot-provider.md)
+ * - 2026-12-26 회사 정책이 허용한 제공자만 고르고 씀 (작업 739, docs/chromite/company-policy.md)
  */
 public final class AIAgentProviders {
+
+    private static final Log log = Log.getLog(AIAgentProviders.class);
 
     public static final String ANTHROPIC = "anthropic"; //$NON-NLS-1$
     public static final String OPENAI = "openai"; //$NON-NLS-1$
@@ -118,6 +123,39 @@ public final class AIAgentProviders {
     }
 
     /**
+     * The {@link #PROVIDERS} the company policy lets the user choose.
+     */
+    @NotNull
+    public static List<String> getAllowedProviders() {
+        return PROVIDERS.stream().filter(engineId -> {
+            try {
+                return getEngine(engineId).isAllowedByPolicy();
+            } catch (DBException e) {
+                log.debug("Can't judge the AI provider " + engineId, e);
+                return false;
+            }
+        }).toList();
+    }
+
+    /**
+     * What tells the user that the company policy refuses the provider or the address in its settings, or null.
+     */
+    @Nullable
+    public static String getPolicyRefusal(@NotNull String engineId) {
+        AIEngineDescriptor engine = AIEngineRegistry.getInstance().getEngineDescriptor(engineId);
+        if (engine == null) {
+            return null;
+        }
+        AIConfigurationProfile profile = getProfile(engineId);
+        try {
+            return engine.getPolicyRefusal(profile == null ? engine.createPropertiesInstance() : profile.getConfiguration());
+        } catch (DBException e) {
+            log.debug("Can't read the settings of the AI provider " + engineId, e);
+            return null;
+        }
+    }
+
+    /**
      * The provider's profile, or null if it was never set up.
      */
     @Nullable
@@ -159,11 +197,11 @@ public final class AIAgentProviders {
     }
 
     /**
-     * Whether the provider has what it needs to answer (key, host, model).
+     * Whether the provider has what it needs to answer (key, host, model) and the company policy does not refuse it.
      */
     public static boolean isConfigured(@NotNull String engineId) {
         AIConfigurationProfile profile = getProfile(engineId);
-        if (profile == null) {
+        if (profile == null || getPolicyRefusal(engineId) != null) {
             return false;
         }
         try {
@@ -264,12 +302,20 @@ public final class AIAgentProviders {
      */
     @NotNull
     public static AIConfigurationProfile getRequestProfile() throws DBException {
+        String agentRefusal = DBPCompanyPolicy.getAgentRefusal();
+        if (agentRefusal != null) {
+            throw new DBException(agentRefusal);
+        }
         String engineId = getChosenEngine();
         if (engineId == null) {
             engineId = PROVIDERS.stream().filter(AIAgentProviders::isConfigured).findFirst().orElse(null);
             if (engineId == null) {
                 throw new DBException(AIMessages.ai_command_no_provider);
             }
+        }
+        String refusal = getPolicyRefusal(engineId);
+        if (refusal != null) {
+            throw new DBException(refusal);
         }
         AIConfigurationProfile profile = createProfile(engineId, getChosenModel(engineId));
         if (profile == null) {

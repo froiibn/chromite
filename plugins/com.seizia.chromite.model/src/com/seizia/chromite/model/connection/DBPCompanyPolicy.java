@@ -26,10 +26,12 @@ import org.jkiss.code.Nullable;
 
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * The company policy of this computer: limits an administrator gives in a file, which the user can't change.
@@ -39,35 +41,66 @@ import java.util.Set;
  * {@link #judge}에 묻는다. 사용자의 값이 필요한 저장·내보내기만 {@link DBPConnectionType#withoutPolicy()}와
  * {@link DBPConnectionConfiguration#getOwnConnectionType()}을 쓴다. 새로 쓰는 코드가 평소의 getter를 부르면 정책이 걸리는 쪽이 되게 한 것이다.
  * 판정은 저장하지 않고 물을 때마다 한다: 연결 파일을 고치거나 가져와도 다음 물음부터 규칙이 맞는다.
- * 파일이 있는데 쓸 수 없으면 {@link #getError()}가 있고, 모든 연결이 쓰기를 거절한다.
+ * 파일이 있는데 쓸 수 없으면 {@link #getError()}가 있고, 모든 연결이 쓰기를 거절하고 Chromite Agent와 MCP 서버가 꺼진다.
+ * Agent 도구의 상한({@link ToolLimit})은 어디에 적었든 가장 엄한 것이 이긴다: 규칙을 더해서 다른 규칙을 푸는 일이 없어야 하기 때문이다.
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-26 Chromite Agent와 MCP 서버의 제한, 도구 권한의 상한 (작업 739, docs/chromite/company-policy.md "Chromite Agent와 MCP 서버")
  */
 public final class DBPCompanyPolicy {
 
     private static final Log log = Log.getLog(DBPCompanyPolicy.class);
 
-    private static final DBPCompanyPolicy NONE = new DBPCompanyPolicy(null, null, null, List.of(), List.of());
+    private static final DBPCompanyPolicy NONE = new DBPCompanyPolicy(null, null, null, List.of(), List.of(), AgentOptions.NONE);
 
     private static volatile DBPCompanyPolicy current = NONE;
 
     /**
+     * The most the user may allow for a tool of Chromite Agent, from the milder to the stricter one. The values are those of
+     * the user's own tool permissions.
+     */
+    public enum ToolLimit {
+        CONFIRM,
+        BLOCKED
+    }
+
+    /**
+     * What the policy sets for Chromite Agent and the MCP server.
+     *
+     * @param off          whether both are off
+     * @param mcpServerOff whether the MCP server is off
+     * @param providers    IDs of the AI providers the user may use, null when it is not limited
+     * @param hosts        hosts AI requests may go to, null when it is not limited
+     * @param tools        limits of the tools on every connection and without one, by tool ID or class ({@code @WRITE})
+     */
+    record AgentOptions(
+        boolean off,
+        boolean mcpServerOff,
+        @Nullable Set<String> providers,
+        @Nullable List<Pattern> hosts,
+        @NotNull Map<String, ToolLimit> tools
+    ) {
+        static final AgentOptions NONE = new AgentOptions(false, false, null, null, Map.of());
+    }
+
+    /**
      * What the policy forces on one connection.
      *
-     * @param typeId   the ID of the forced connection type, null when the user's type stays
-     * @param readOnly whether the connection is read-only whatever the user set
+     * @param typeId     the ID of the forced connection type, null when the user's type stays
+     * @param readOnly   whether the connection is read-only whatever the user set
+     * @param agentTools limits of the tools of Chromite Agent on this connection
      */
-    public record Verdict(@Nullable String typeId, boolean readOnly) {
+    public record Verdict(@Nullable String typeId, boolean readOnly, @NotNull Map<String, ToolLimit> agentTools) {
 
-        public static final Verdict NONE = new Verdict(null, false);
+        public static final Verdict NONE = new Verdict(null, false, Map.of());
 
         /**
          * Both verdicts together; this one's type wins.
          */
         @NotNull
         public Verdict and(@NotNull Verdict other) {
-            return new Verdict(typeId != null ? typeId : other.typeId, readOnly || other.readOnly);
+            return new Verdict(typeId != null ? typeId : other.typeId, readOnly || other.readOnly, stricter(agentTools, other.agentTools));
         }
     }
 
@@ -76,6 +109,7 @@ public final class DBPCompanyPolicy {
      *
      * @param name          the name of a type the company adds, null for a built-in one
      * @param autocommitOff whether the type's connections start in manual commit mode
+     * @param agentTools    limits of the tools of Chromite Agent on the type's connections
      */
     public record TypeOptions(
         @NotNull String id,
@@ -88,7 +122,8 @@ public final class DBPCompanyPolicy {
         boolean typeNameBeforeWrites,
         @Nullable DBPWriteHours writeHours,
         boolean newConnectionsReadOnly,
-        @NotNull Set<DBPDataSourcePermission> restrictions
+        @NotNull Set<DBPDataSourcePermission> restrictions,
+        @NotNull Map<String, ToolLimit> agentTools
     ) {
         /**
          * The type a company adds, with the options the user may change at their defaults.
@@ -113,13 +148,15 @@ public final class DBPCompanyPolicy {
     private final String error;
     private final Map<String, TypeOptions> types;
     private final List<DBPCompanyPolicyRule> rules;
+    private final AgentOptions agent;
 
     DBPCompanyPolicy(
         @Nullable Path file,
         @Nullable String name,
         @Nullable String error,
         @NotNull List<TypeOptions> types,
-        @NotNull List<DBPCompanyPolicyRule> rules
+        @NotNull List<DBPCompanyPolicyRule> rules,
+        @NotNull AgentOptions agent
     ) {
         this.file = file;
         this.name = name;
@@ -129,6 +166,7 @@ public final class DBPCompanyPolicy {
             this.types.put(type.id(), type);
         }
         this.rules = rules;
+        this.agent = agent;
     }
 
     /**
@@ -238,7 +276,7 @@ public final class DBPCompanyPolicy {
         @NotNull DBPConnectionConfiguration configuration
     ) {
         if (error != null) {
-            return new Verdict(null, true);
+            return new Verdict(null, true, Map.of());
         }
         if (rules.isEmpty()) {
             return Verdict.NONE;
@@ -246,14 +284,88 @@ public final class DBPCompanyPolicy {
         DBPCompanyPolicyRule.Target target = DBPCompanyPolicyRule.Target.of(container, driver, configuration);
         String typeId = null;
         boolean readOnly = false;
+        Map<String, ToolLimit> agentTools = Map.of();
         for (DBPCompanyPolicyRule rule : rules) {
             if (rule.matches(target)) {
                 // The later rule wins: a file reads from the general rule to the exception
                 typeId = rule.typeId() != null ? rule.typeId() : typeId;
                 readOnly |= rule.readOnly();
+                agentTools = stricter(agentTools, rule.agentTools());
             }
         }
-        return new Verdict(typeId, readOnly);
+        return new Verdict(typeId, readOnly, agentTools);
+    }
+
+    /**
+     * What tells the user that the company policy turns Chromite Agent (with {@code @ai} and the MCP server) off, or null.
+     */
+    @Nullable
+    public static String getAgentRefusal() {
+        return current.error != null ? NLS.bind(ModelMessages.company_policy_unusable_agent, current.file)
+            : current.agent.off() ? ModelMessages.company_policy_agent_off : null;
+    }
+
+    public static boolean isMcpServerOff() {
+        return getAgentRefusal() != null || current.agent.mcpServerOff();
+    }
+
+    /**
+     * Whether the user may use the AI provider.
+     *
+     * @param takesAddress whether the provider goes to an address of the user's settings, which {@link #isAgentHostAllowed}
+     *                     judges. One that does not goes to its own service: when the policy limits the hosts, it has to be
+     *                     among the providers by name
+     */
+    public static boolean isAgentProviderAllowed(@NotNull String providerId, boolean takesAddress) {
+        Set<String> providers = current.agent.providers();
+        return providers != null ? providers.contains(providerId) : takesAddress || current.agent.hosts() == null;
+    }
+
+    /**
+     * Whether AI requests may go to the host.
+     *
+     * @param host null when the address has none, which no pattern allows
+     */
+    public static boolean isAgentHostAllowed(@Nullable String host) {
+        List<Pattern> hosts = current.agent.hosts();
+        return hosts == null || host != null
+            && hosts.stream().anyMatch(pattern -> pattern.matcher(DBPCompanyPolicyRule.normalizeHost(host)).matches());
+    }
+
+    /**
+     * The most the user may allow for calls of a tool of Chromite Agent, or null when the policy does not limit them: the
+     * strictest of the limits of the tool and of its class, for all connections, the connection's type and the connection.
+     *
+     * @param container the connection of the calls, null for calls without one
+     * @param classKey  the class of the calls as the policy names it ({@code @WRITE})
+     */
+    @Nullable
+    public static ToolLimit getToolLimit(@Nullable DBPDataSourceContainer container, @NotNull String toolId, @NotNull String classKey) {
+        Map<String, ToolLimit> limits = current.agent.tools();
+        if (container != null) {
+            DBPConnectionConfiguration configuration = container.getConnectionConfiguration();
+            TypeOptions type = current.types.get(configuration.getConnectionType().getId());
+            if (type != null) {
+                limits = stricter(limits, type.agentTools());
+            }
+            limits = stricter(limits, configuration.getPolicyVerdict().agentTools());
+        }
+        return stricter(limits.get(toolId), limits.get(classKey));
+    }
+
+    @NotNull
+    private static Map<String, ToolLimit> stricter(@NotNull Map<String, ToolLimit> one, @NotNull Map<String, ToolLimit> other) {
+        if (one.isEmpty() || other.isEmpty()) {
+            return one.isEmpty() ? other : one;
+        }
+        Map<String, ToolLimit> result = new HashMap<>(one);
+        other.forEach((key, limit) -> result.merge(key, limit, DBPCompanyPolicy::stricter));
+        return result;
+    }
+
+    @Nullable
+    private static ToolLimit stricter(@Nullable ToolLimit one, @Nullable ToolLimit other) {
+        return one == null || other != null && other.compareTo(one) > 0 ? other : one;
     }
 
     /**

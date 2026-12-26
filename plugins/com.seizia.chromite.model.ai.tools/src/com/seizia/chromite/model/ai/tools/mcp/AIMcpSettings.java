@@ -20,6 +20,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.ai.agent.AIAgentServices;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.impl.preferences.BundlePreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.utils.PrefUtils;
@@ -46,6 +47,7 @@ import java.util.Base64;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
+ * - 2026-12-26 회사 정책이 끈 서버는 꺼진 것으로 읽음 (작업 739, docs/chromite/company-policy.md)
  */
 public final class AIMcpSettings {
 
@@ -72,8 +74,11 @@ public final class AIMcpSettings {
         return store;
     }
 
+    /**
+     * Whether the server runs: the user's setting, never while the company policy turns the server off.
+     */
     public static boolean isEnabled() {
-        return getStore().getBoolean(PREF_ENABLED);
+        return !DBPCompanyPolicy.isMcpServerOff() && getStore().getBoolean(PREF_ENABLED);
     }
 
     public static void setEnabled(boolean enabled) {

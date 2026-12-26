@@ -89,6 +89,7 @@ import java.util.List;
  * - 2026-11-08 최초 작성 (docs/chromite/settings-transfer.md)
  * - 2026-11-12 저장된 작업 일정의 "이 컴퓨터에서 사용"({@code databaseTasks.schedule.active.})을 이 PC의 상태 키에 더함(앱 변경 #104,
  *   docs/chromite/task-scheduling.md)
+ * - 2026-12-26 회사 정책이 끈 도구 창을 되돌릴지({@code .comesBack})도 이 PC의 상태 키 (작업 739, docs/chromite/company-policy.md)
  */
 final class SettingsTransferCommands {
 
@@ -128,10 +129,12 @@ final class SettingsTransferCommands {
     );
     /**
      * Size ({@code ToolWindow}) and place ({@code ToolWindowDocking}) of a tool window: "&lt;tool window id&gt;.size",
-     * "&lt;tool window id&gt;.restorePlace". Tool window ids have no dot, so "sqlEditor.font.size" is a setting.
+     * "&lt;tool window id&gt;.restorePlace", and whether it comes back ("&lt;tool window id&gt;.comesBack"). Tool window ids
+     * have no dot, so "sqlEditor.font.size" is a setting.
      */
     private static final String TOOL_WINDOW_SIZE_SUFFIX = ".size"; //$NON-NLS-1$
     private static final String TOOL_WINDOW_PLACE_SUFFIX = ".restorePlace"; //$NON-NLS-1$
+    private static final String TOOL_WINDOW_COMES_BACK_SUFFIX = ".comesBack"; //$NON-NLS-1$
 
     private SettingsTransferCommands() {
     }
@@ -140,7 +143,7 @@ final class SettingsTransferCommands {
      * True if a preference is a setting to move, not the state of this computer.
      */
     static boolean isExported(@NotNull String node, @NotNull String key) {
-        if (STATE_KEYS.contains(key) || key.endsWith(TOOL_WINDOW_PLACE_SUFFIX)) {
+        if (STATE_KEYS.contains(key) || key.endsWith(TOOL_WINDOW_PLACE_SUFFIX) || key.endsWith(TOOL_WINDOW_COMES_BACK_SUFFIX)) {
             return false;
         }
         if (key.endsWith(TOOL_WINDOW_SIZE_SUFFIX) && key.indexOf('.') == key.length() - TOOL_WINDOW_SIZE_SUFFIX.length()) {

@@ -30,6 +30,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPIdentifierCase;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.sql.SQLModelPreferences;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -153,6 +154,7 @@ import java.util.regex.Pattern;
  *   (생성 옵션 열두 개, {@link SqlGeneratorOptions}) 구역 (작업 412, SWT 대조 B-S45·S31·S41, docs/chromite/swing-options.md)
  * - 2026-12-16 {@link PageView}를 패키지에 열어 데이터 전송 마법사의 원본 읽기 설정·로드 설정·출력 페이지도 씀(결함 419, docs/chromite/swing-data-transfer.md
  *   "좁은 마법사의 체크 상자 글")
+ * - 2026-12-26 회사 정책이 Chromite Agent를 끄면 그 페이지를 넣지 않음 (작업 739, docs/chromite/company-policy.md)
  */
 final class OptionsDialog extends JDialog {
 
@@ -376,7 +378,9 @@ final class OptionsDialog extends JDialog {
             addSettingsPage(group, "database", page); //$NON-NLS-1$
         }
         group = CoreMessages.options_group_chromite;
-        addPage(PAGE_AGENT, group, "ai-assistant", AiMessages.ai_options_tab, aiPage).addAll(aiPage.getParts()); //$NON-NLS-1$
+        if (DBPCompanyPolicy.getAgentRefusal() == null) {
+            addPage(PAGE_AGENT, group, "ai-assistant", AiMessages.ai_options_tab, aiPage).addAll(aiPage.getParts()); //$NON-NLS-1$
+        }
         // Only a toggle and actions: no Save line
         addPage("updates", group, "refresh", UpdateMessages.update_options_tab, updatesPage); //$NON-NLS-1$ //$NON-NLS-2$
         for (Page page : pages) {

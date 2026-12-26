@@ -46,6 +46,7 @@ import org.jkiss.utils.CommonUtils;
  * - 2026-11-11 최초 작성: vLLM·Google Gemini 제공자 (app round 2 #34, #35, docs/chromite/ai-agent.md "Chat Completions 엔진")
  * - 2026-11-12 컨텍스트 크기(토큰) 설정: 채팅이 도구 묶음을 고르고 요청이 들어가는지 미리 재는 데 씀. vLLM 서버의 크기는 서버를 띄울 때 정해지고
  *   요청마다 알 수 없어서 사용자가 적는다(Test가 모델 목록의 {@code max_model_len}으로 채움) (앱 변경 #64, docs/chromite/ai-agent.md "도구 묶음")
+ * - 2026-12-26 회사 정책이 볼 요청 주소({@link #getRequestAddress}) (작업 739, docs/chromite/company-policy.md)
  */
 public abstract class ChatCompletionsProperties extends BaseAIEngineProperties {
 
@@ -134,6 +135,12 @@ public abstract class ChatCompletionsProperties extends BaseAIEngineProperties {
     @Nullable
     public String getEffectiveBaseUrl() {
         return baseUrl != null ? baseUrl : getDefaultBaseUrl();
+    }
+
+    @NotNull
+    @Override
+    public String getRequestAddress() {
+        return CommonUtils.notEmpty(getEffectiveBaseUrl());
     }
 
     @Nullable

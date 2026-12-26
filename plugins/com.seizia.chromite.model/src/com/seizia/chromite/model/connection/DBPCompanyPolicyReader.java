@@ -21,6 +21,7 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.seizia.chromite.model.DBPDataSourcePermission;
 import com.seizia.chromite.model.messages.ModelMessages;
+import org.eclipse.core.runtime.Platform;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -37,9 +38,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -53,6 +57,7 @@ import java.util.stream.Collectors;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-26 Chromite Agent와 MCP 서버의 제한. 없는 도구와 제공자의 ID도 오류다 (작업 739, docs/chromite/company-policy.md)
  */
 final class DBPCompanyPolicyReader {
 
@@ -79,6 +84,20 @@ final class DBPCompanyPolicyReader {
     private static final String KEY_DRIVER = "driver"; //$NON-NLS-1$
     private static final String KEY_TYPE = "type"; //$NON-NLS-1$
     private static final String KEY_READ_ONLY = "readOnly"; //$NON-NLS-1$
+    private static final String KEY_AGENT = "agent"; //$NON-NLS-1$
+    private static final String KEY_ENABLED = "enabled"; //$NON-NLS-1$
+    private static final String KEY_MCP_SERVER = "mcpServer"; //$NON-NLS-1$
+    private static final String KEY_PROVIDERS = "providers"; //$NON-NLS-1$
+    private static final String KEY_HOSTS = "hosts"; //$NON-NLS-1$
+    private static final String KEY_TOOLS = "tools"; //$NON-NLS-1$
+    private static final String KEY_AGENT_TOOLS = "agentTools"; //$NON-NLS-1$
+
+    // The classes of the agent's tools (AIToolAccess); the tools and the providers are extensions of the bundles above this one
+    private static final Set<String> TOOL_CLASSES = Set.of("@READ", "@WRITE", "@DANGEROUS"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final String TOOL_POINT = "com.seizia.chromite.ai.function"; //$NON-NLS-1$
+    private static final String TOOL_ELEMENT = "function"; //$NON-NLS-1$
+    private static final String PROVIDER_POINT = "com.seizia.chromite.ai.engine"; //$NON-NLS-1$
+    private static final String PROVIDER_ELEMENT = "completionEngine"; //$NON-NLS-1$
 
     private static final Pattern HOURS = Pattern.compile("([01]\\d|2[0-3]):[0-5]\\d-([01]\\d|2[0-3]):[0-5]\\d"); //$NON-NLS-1$
     private static final String COLOR_PART = "(\\d{1,2}|1\\d\\d|2[0-4]\\d|25[0-5])"; //$NON-NLS-1$
@@ -135,7 +154,7 @@ final class DBPCompanyPolicyReader {
             error = Files.isDirectory(file) ? ModelMessages.company_policy_error_folder
                 : e instanceof AccessDeniedException ? ModelMessages.company_policy_error_access : e.toString();
         }
-        return new DBPCompanyPolicy(file, null, error, List.of(), List.of());
+        return new DBPCompanyPolicy(file, null, error, List.of(), List.of(), DBPCompanyPolicy.AgentOptions.NONE);
     }
 
     /**
@@ -164,6 +183,7 @@ final class DBPCompanyPolicyReader {
         List<DBPCompanyPolicyRule> rules = new ArrayList<>();
         // The types may come after the rules in the file: the position is kept until all are known
         List<String[]> ruleTypes = new ArrayList<>();
+        DBPCompanyPolicy.AgentOptions[] agent = {DBPCompanyPolicy.AgentOptions.NONE};
         parse(() -> readObject(KEY_VERSION, key -> {
             switch (key) {
                 case KEY_VERSION -> json.skipValue();
@@ -176,6 +196,7 @@ final class DBPCompanyPolicyReader {
                     types.add(type);
                 });
                 case KEY_RULES -> readArray(key, () -> rules.add(readRule(ruleTypes)));
+                case KEY_AGENT -> agent[0] = readAgent();
                 default -> {
                     return false;
                 }
@@ -187,7 +208,76 @@ final class DBPCompanyPolicyReader {
                 throw new PolicyException(ruleType[1]);
             }
         }
-        return new DBPCompanyPolicy(file, name[0], null, types, rules);
+        return new DBPCompanyPolicy(file, name[0], null, types, rules, agent[0]);
+    }
+
+    @NotNull
+    private DBPCompanyPolicy.AgentOptions readAgent() throws IOException, PolicyException {
+        boolean[] flags = new boolean[2];
+        List<Set<String>> providers = new ArrayList<>();
+        List<List<Pattern>> hosts = new ArrayList<>();
+        Map<String, DBPCompanyPolicy.ToolLimit> tools = new HashMap<>();
+        readObject(KEY_AGENT, key -> {
+            switch (key) {
+                case KEY_ENABLED -> flags[0] = readFlag(key, false);
+                case KEY_MCP_SERVER -> flags[1] = readFlag(key, false);
+                case KEY_PROVIDERS -> {
+                    Set<String> known = getExtensionIds(PROVIDER_POINT, PROVIDER_ELEMENT);
+                    Set<String> ids = new HashSet<>();
+                    readArray(key, () -> {
+                        String id = readText(key);
+                        if (!known.contains(id)) {
+                            throw fail(ModelMessages.company_policy_error_value, key,
+                                known.stream().map(value -> "\"" + value + "\"").collect(Collectors.joining(", "))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        }
+                        ids.add(id);
+                    });
+                    providers.add(ids);
+                }
+                case KEY_HOSTS -> {
+                    List<Pattern> patterns = new ArrayList<>();
+                    readArray(key, () -> patterns.add(DBPCompanyPolicyRule.pattern(DBPCompanyPolicyRule.normalizeHost(readText(key)))));
+                    hosts.add(patterns);
+                }
+                case KEY_TOOLS -> tools.putAll(readTools(key));
+                default -> {
+                    return false;
+                }
+            }
+            return true;
+        });
+        return new DBPCompanyPolicy.AgentOptions(flags[0], flags[1],
+            providers.isEmpty() ? null : providers.getFirst(), hosts.isEmpty() ? null : hosts.getFirst(), tools);
+    }
+
+    // Also a tool this version does not have: its limit would look like one and limit nothing
+    @NotNull
+    private Map<String, DBPCompanyPolicy.ToolLimit> readTools(@NotNull String key) throws IOException, PolicyException {
+        Set<String> known = getExtensionIds(TOOL_POINT, TOOL_ELEMENT);
+        Map<String, DBPCompanyPolicy.ToolLimit> tools = new HashMap<>();
+        readObject(key, tool -> {
+            if (!TOOL_CLASSES.contains(tool) && !known.contains(tool)) {
+                return false;
+            }
+            String text = readText(tool);
+            DBPCompanyPolicy.ToolLimit limit = Arrays.stream(DBPCompanyPolicy.ToolLimit.values())
+                .filter(value -> value.name().equals(text)).findFirst().orElse(null);
+            if (limit == null) {
+                throw fail(ModelMessages.company_policy_error_value, tool, Arrays.stream(DBPCompanyPolicy.ToolLimit.values())
+                    .map(value -> "\"" + value.name() + "\"").collect(Collectors.joining(", "))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+            tools.put(tool, limit);
+            return true;
+        });
+        return tools;
+    }
+
+    @NotNull
+    private static Set<String> getExtensionIds(@NotNull String point, @NotNull String element) {
+        return Arrays.stream(Platform.getExtensionRegistry().getConfigurationElementsFor(point))
+            .filter(extension -> element.equals(extension.getName()))
+            .map(extension -> extension.getAttribute("id")) //$NON-NLS-1$
+            .collect(Collectors.toCollection(TreeSet::new));
     }
 
     @NotNull
@@ -196,6 +286,7 @@ final class DBPCompanyPolicyReader {
         boolean[] flags = new boolean[5];
         DBPWriteHours[] hours = {null};
         Set<DBPDataSourcePermission> restrictions = EnumSet.noneOf(DBPDataSourcePermission.class);
+        Map<String, DBPCompanyPolicy.ToolLimit> agentTools = new HashMap<>();
         readObject(KEY_TYPES, key -> {
             switch (key) {
                 case KEY_ID -> texts[0] = readText(key);
@@ -209,6 +300,7 @@ final class DBPCompanyPolicyReader {
                 case KEY_NEW_READ_ONLY -> flags[4] = readFlag(key, true);
                 case KEY_WRITE_HOURS -> hours[0] = readHours(key);
                 case KEY_RESTRICTIONS -> readArray(key, () -> restrictions.add(readPermission(key)));
+                case KEY_AGENT_TOOLS -> agentTools.putAll(readTools(key));
                 default -> {
                     return false;
                 }
@@ -229,7 +321,7 @@ final class DBPCompanyPolicyReader {
             require(texts[2], KEY_COLOR);
         }
         return new DBPCompanyPolicy.TypeOptions(
-            texts[0], texts[1], texts[2], texts[3], flags[0], flags[1], flags[2], flags[3], hours[0], flags[4], restrictions);
+            texts[0], texts[1], texts[2], texts[3], flags[0], flags[1], flags[2], flags[3], hours[0], flags[4], restrictions, agentTools);
     }
 
     @NotNull
@@ -238,6 +330,7 @@ final class DBPCompanyPolicyReader {
         Integer[] port = {null};
         String[] type = {null};
         boolean[] flags = new boolean[2];
+        Map<String, DBPCompanyPolicy.ToolLimit> agentTools = new HashMap<>();
         readObject(KEY_RULES, key -> {
             switch (key) {
                 case KEY_MATCH -> {
@@ -264,6 +357,7 @@ final class DBPCompanyPolicyReader {
                     ruleTypes.add(new String[]{type[0], fail(ModelMessages.company_policy_error_type, type[0]).getMessage()});
                 }
                 case KEY_READ_ONLY -> flags[1] = readFlag(key, true);
+                case KEY_AGENT_TOOLS -> agentTools.putAll(readTools(key));
                 default -> {
                     return false;
                 }
@@ -271,8 +365,9 @@ final class DBPCompanyPolicyReader {
             return true;
         });
         require(flags[0] ? KEY_MATCH : null, KEY_MATCH);
-        require(flags[1] ? KEY_READ_ONLY : type[0], KEY_TYPE + "\" / \"" + KEY_READ_ONLY); //$NON-NLS-1$
-        return new DBPCompanyPolicyRule(patterns[0], port[0], patterns[1], patterns[2], type[0], flags[1]);
+        require(flags[1] ? KEY_READ_ONLY : agentTools.isEmpty() ? type[0] : KEY_AGENT_TOOLS,
+            String.join("\" / \"", KEY_TYPE, KEY_READ_ONLY, KEY_AGENT_TOOLS)); //$NON-NLS-1$
+        return new DBPCompanyPolicyRule(patterns[0], port[0], patterns[1], patterns[2], type[0], flags[1], agentTools);
     }
 
     private static boolean isBuiltIn(@NotNull String typeId) {

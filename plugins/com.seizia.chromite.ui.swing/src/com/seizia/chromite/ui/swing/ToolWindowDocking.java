@@ -130,6 +130,7 @@ import java.util.StringJoiner;
  * - 2026-12-02 테마를 바꿀 때마다 Results 카드가 4px씩 낮아지고 오른쪽 칸 경계가 2px씩 옮겨지던 문제: 라이브러리가 다시 넣은 테두리를
  *   장식이 지우기 전에 그 테두리로 한 번 배치했다. 장식한 패널의 테두리를 넣는 순간 지움
  *   (앱 변경 #207, docs/chromite/swing-frontend.md "테마 전환과 분할 창 위치")
+ * - 2026-12-26 보일 수 없는 도구 창은 배치에서 빼고, 다시 보일 수 있게 되면 있던 자리에 되돌림 (작업 739, docs/chromite/company-policy.md "사용자에게 보이는 것")
  */
 final class ToolWindowDocking {
 
@@ -141,6 +142,11 @@ final class ToolWindowDocking {
      */
     private static final String LAYOUT_FILE = "chromite-window-layout-1.xml"; //$NON-NLS-1$
     private static final String PREF_RESTORE_PLACE_SUFFIX = ".restorePlace"; //$NON-NLS-1$
+    /**
+     * Set while a tool window that can't be shown ({@link ToolWindow#isOff}) is missing from the saved layout: it comes back
+     * once it can be shown again.
+     */
+    private static final String PREF_COMES_BACK_SUFFIX = ".comesBack"; //$NON-NLS-1$
     /**
      * Preferences of the split pane layout before docking: migrated once (visibility), then removed.
      */
@@ -317,6 +323,7 @@ final class ToolWindowDocking {
     void restoreLayout(@NotNull DBPPreferenceStore preferences) {
         for (Dock dock : docks.values()) {
             dock.restorePlace = Place.parse(preferences.getString(dock.getId() + PREF_RESTORE_PLACE_SUFFIX));
+            dock.comesBack = preferences.getBoolean(dock.getId() + PREF_COMES_BACK_SUFFIX);
         }
         ApplicationLayout layout = readLayoutFile();
         if (layout != null) {
@@ -325,6 +332,13 @@ final class ToolWindowDocking {
         } else {
             restoreMainWindow(createDefaultLayout());
             migrateSplitPanePreferences(preferences);
+        }
+        hideTurnedOff();
+        for (Dock dock : docks.values()) {
+            if (dock.comesBack && !dock.toolWindow.isOff()) {
+                dock.comesBack = false;
+                dock.toolWindow.setShown(true);
+            }
         }
         scheduleUpdate();
     }
@@ -338,7 +352,21 @@ final class ToolWindowDocking {
             docking.getDockingState().restoreWindowLayout(floatingFrame, layout);
         }
         pendingFloatingLayouts = List.of();
+        hideTurnedOff();
         scheduleUpdate();
+    }
+
+    /**
+     * Takes the tool windows that can't be shown out of a restored layout. They stay registered: a layout file that has an
+     * unknown tool window is not used at all.
+     */
+    private void hideTurnedOff() {
+        for (Dock dock : docks.values()) {
+            if (dock.toolWindow.isOff() && dock.isShown()) {
+                dock.toolWindow.setShown(false);
+                dock.comesBack = true;
+            }
+        }
     }
 
     void saveLayout(@NotNull DBPPreferenceStore preferences) {
@@ -349,6 +377,11 @@ final class ToolWindowDocking {
                 preferences.setValue(key, dock.restorePlace.format());
             } else {
                 preferences.setToDefault(key);
+            }
+            if (dock.comesBack) {
+                preferences.setValue(dock.getId() + PREF_COMES_BACK_SUFFIX, true);
+            } else {
+                preferences.setToDefault(dock.getId() + PREF_COMES_BACK_SUFFIX);
             }
         }
         try {
@@ -367,6 +400,7 @@ final class ToolWindowDocking {
         }
         pendingFloatingLayouts = List.of();
         restoreMainWindow(createDefaultLayout());
+        hideTurnedOff();
         scheduleUpdate();
     }
 
@@ -1148,6 +1182,7 @@ final class ToolWindowDocking {
         private ToolWindowDockable dockable;
         @Nullable
         private Place restorePlace;
+        private boolean comesBack;
 
         Dock(@NotNull ToolWindow toolWindow, boolean shownByDefault, @NotNull List<Place> defaultPlaces) {
             this.toolWindow = toolWindow;
@@ -1167,6 +1202,9 @@ final class ToolWindowDocking {
 
         @Override
         public void setShown(boolean shown) {
+            if (shown && toolWindow.isOff()) {
+                return;
+            }
             if (shown == isShown()) {
                 if (shown) {
                     docking.bringToFront(dockable);
