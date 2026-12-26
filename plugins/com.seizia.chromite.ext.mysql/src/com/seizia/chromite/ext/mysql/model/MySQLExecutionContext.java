@@ -18,8 +18,10 @@
 package com.seizia.chromite.ext.mysql.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionBootstrap;
@@ -29,6 +31,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import org.jkiss.utils.CommonUtils;
 
@@ -48,6 +51,8 @@ import java.sql.SQLException;
  *   (docs/chromite/swing-sql-editor-session-ui.md "다시 연결 뒤의 DB")
  * - 2026-11-25 대체 읽기는 이름만 읽고 DB 목록을 다시 읽지 않음({@code refreshDefaults(monitor, false, false)}, #186의 같은 길). 세션을 다시 여는
  *   길은 인스턴스의 배타 잠금 아래라 목록 읽기가 목록을 쥔 채 그 잠금을 기다리는 스레드와 서로 기다릴 수 있다(#165·#350과 같은 모양)
+ * - 2026-12-27 {@link #setDefaultCatalog}: 읽기 전용 세션에서 그대로 USE를 보내고, 거절하는 드라이버에서만 읽기 전용을 잠시 끔. 되돌리지 못하면
+ *   로그만 남기고 쓸 수 있는 세션을 두지 않고 닫음 (작업 789, docs/chromite/model-fixes.md "MySQL 읽기 전용 세션의 DB 바꾸기")
  */
 public class MySQLExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<MySQLCatalog, DBSSchema> {
     private static final Log log = Log.getLog(MySQLExecutionContext.class);
@@ -102,31 +107,58 @@ public class MySQLExecutionContext extends JDBCExecutionContext implements DBCEx
         }
         final MySQLCatalog oldActiveDatabase = getDefaultCatalog();
 
-        // MySQL driver bug - it doesn't ley to change active schema in read-only mode (#9167)
-        boolean connectionReadOnly = isConnectionReadOnly(monitor);
-        if (connectionReadOnly) {
-            setConnectionReadOnly(monitor, false);
-        }
+        String oldDatabaseName = activeDatabaseName;
         try {
-            if (!setCurrentDatabase(monitor, catalog)) {
-                return;
+            setCurrentDatabase(monitor, catalog);
+        } catch (DBCException e) {
+            if (!isRefusedAsReadOnly(monitor, e)) {
+                throw e;
             }
-        } finally {
-            if (connectionReadOnly) {
-                setConnectionReadOnly(monitor, true);
-            }
+            log.debug("The read-only session can't change its database: " + e.getMessage());
+            setCurrentDatabaseReadWrite(monitor, catalog, oldDatabaseName);
         }
-        activeDatabaseName = catalog.getName();
 
         // Send notifications
         DBUtils.fireObjectSelectionChange(oldActiveDatabase, catalog, this);
     }
 
-    private void setConnectionReadOnly(DBRProgressMonitor monitor, boolean readOnly) {
+    /**
+     * Connector/J 5.1 does not send USE in a read-only session (#9167); the later drivers and MariaDB's do. Its refusal has no
+     * server code. Any other error is the server's answer about the database, which a writable session would get too.
+     */
+    private boolean isRefusedAsReadOnly(@NotNull DBRProgressMonitor monitor, @NotNull DBCException error) {
+        int code = SQLState.getCodeFromException(error);
+        return (!SQLState.isVendorCode(code) || code == MySQLConstants.ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION)
+            && isConnectionReadOnly(monitor);
+    }
+
+    /**
+     * Changes the database with read-only switched off meanwhile. A session that can't be made read-only again is closed, as
+     * a read-only connection is not opened then either ({@code JDBCDataSource.openConnection}): its next use opens a new
+     * read-only one.
+     */
+    private void setCurrentDatabaseReadWrite(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull MySQLCatalog catalog,
+        @Nullable String oldDatabaseName
+    ) throws DBCException {
         try {
-            getConnection(monitor).setReadOnly(readOnly);
+            getConnection(monitor).setReadOnly(false);
+            setCurrentDatabase(monitor, catalog);
+        } catch (SQLException e) {
+            throw new DBCException(e, this);
+        } finally {
+            restoreReadOnly(monitor, oldDatabaseName);
+        }
+    }
+
+    private void restoreReadOnly(@NotNull DBRProgressMonitor monitor, @Nullable String oldDatabaseName) throws DBCException {
+        try {
+            getConnection(monitor).setReadOnly(true);
         } catch (Exception e) {
-            log.debug(e);
+            disconnect();
+            activeDatabaseName = oldDatabaseName;
+            throw new DBCConnectException(e.getMessage(), e, getDataSource());
         }
     }
 

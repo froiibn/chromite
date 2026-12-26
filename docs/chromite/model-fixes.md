@@ -3559,6 +3559,27 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   읽기 전용이며, 더 엄격한 1로 바꿀 방법이 없다.
 - 확인하지 못한 것: ClickHouse 서버와 드라이버가 없어 가짜 연결로 메서드만 불렀다.
 
+## MySQL 읽기 전용 세션의 DB 바꾸기 (2026-12-27, 작업 789)
+
+- 증상: 읽기 전용 연결의 세션이 현재 DB를 바꾼 뒤 알림 없이 쓸 수 있게 남을 수 있었다.
+- 원인: `MySQLExecutionContext.setDefaultCatalog`가 `USE`를 보내는 동안 읽기 전용을 끄고 다시 켰는데, 다시 켜기가 실패하면 디버그 로그만 남겼다. 끄는 것은
+  읽기 전용 세션에서 `USE`를 거절하는 옛 MySQL 드라이버(#9167, Connector/J 5.1) 때문인데 모든 드라이버에서 껐다.
+- 측정: MariaDB Connector/J 3.5.10(MariaDB 11.8)과 MySQL Connector/J 9.7.0·8.2.0(MySQL 8.4)은 읽기 전용 세션에서 `USE`를 보낸다. 자동 커밋이든 열린 트랜잭션
+  안이든 같고, 서버의 `transaction_read_only`는 1로 남는다.
+- 고친 것: 먼저 그대로 `USE`를 보낸다. 드라이버(서버 오류 번호 없음)나 서버(1792)가 읽기 전용이라서 거절할 때만 읽기 전용을 끄고 다시 보낸 뒤 켠다. DB가 없거나 권한이
+  없다는 오류에는 끄지 않는다. 다시 켜지 못하면 읽기 전용 연결을 열 때의 규칙처럼 세션을 닫고 서버의 글로 실패한다(`DBCConnectException`). 닫힌 세션은 다음에 쓸 때
+  새 읽기 전용 세션으로 열린다.
+- 열린 트랜잭션: 읽기 전용을 끄고 켜도 이미 시작한 트랜잭션의 읽기 전용은 바뀌지 않고, `USE`는 트랜잭션을 시작하지도 끝내지도 않는다. 세션을 닫게 되면 그 트랜잭션도
+  끝나는데, 읽기 전용이라 잃을 변경은 없다.
+
+| 경우(MariaDB와 MySQL 같음) | 전 | 후 |
+|---|---|---|
+| `USE`, 자동 커밋과 열린 트랜잭션 | 끄기, `USE`, 켜기 | `USE`만 |
+| `USE`를 거절하는 드라이버 | 끄기, `USE`, 켜기 | `USE`(거절), 끄기, `USE`, 켜기 |
+| 그 드라이버가 다시 켜기를 거절 | DB가 바뀌고 `INSERT`가 됨(MariaDB) | 오류, 세션 닫힘, 새 세션은 읽기 전용 |
+
+- 확인하지 못한 것: Connector/J 5.1.49("MySQL 5 (Legacy)")가 없어, 거절하는 두 경우는 실제 연결을 감싸 만들었다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4045,3 +4066,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   영향받을 수 있는 기능: ClickHouse 연결의 문장 취소.
 - 2026-12-27 "ClickHouse의 읽기 전용 연결"(작업 788, `chromite/task-788-clickhouse-readonly-failure`): 서버에서 읽기 전용이 되지 않은 세션으로 연결하지 않음.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: ClickHouse 읽기 전용 연결 열기, ClickHouse 연결의 JSON 열 표시(같은 `readonly` 읽기를 쓴다).
+- 2026-12-27 "MySQL 읽기 전용 세션의 DB 바꾸기"(작업 789, `chromite/task-789-mysql-readonly-restore`): 읽기 전용을 끄지 않고 `USE`를 보내고, 꺼야 했는데 되돌리지
+  못하면 세션을 닫음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB·OceanBase·TiDB 읽기 전용 연결에서 현재 DB 바꾸기(쿼리 창의 DB 선택, 기본값으로
+  설정, 에이전트).
