@@ -1357,6 +1357,7 @@ Altibase 계열의 일부 서버에만 있는 기능(ShardSphere의 GEMINI·샤�
   그리드 편집까지 열림). 모델이 그렇게 답하려면 읽어 둔 값이 있어야 한다: MySQL/MariaDB `MySQLView`의 `IS_UPDATABLE`, Oracle `OracleMaterializedView`의
   `UPDATABLE`은 둘 다 따로 읽는 추가 정보라 메뉴를 그리는 EDT에서 물을 수 없다. 각 모델이 `getSupportedFeatures`를 다시 정의하면 세 곳이 그대로 따른다(후속).
   Oracle 구체화된 뷰는 2026-12-26에 고쳤다([oracle-materialized-view-names.md](oracle-materialized-view-names.md) "데이터 변경").
+  Altibase와 PostgreSQL 구체화된 뷰도 같은 날 고쳤다([materialized-view-data-changes.md](materialized-view-data-changes.md)). 위 표의 두 행은 그 전의 화면이다.
 - 시스템 뷰·카탈로그는 내 객체가 아니어서 서버에 쓰기를 시험하지 않았다. SQLite는 시험 서버가 없어 확인하지 않았다.
 
 **확인.** 이 브랜치 빌드, 사설 작업 공간, 앱 안 테스트 에이전트(Swing 객체 직접). 연결 ALTI(Altibase 7.3), SS(벤더 일반 서버, 값은 환경 변수 참조, 암호 저장 끔),
@@ -1368,7 +1369,7 @@ MS·PG·MARIA·ORA(시험 VM). 위 표의 객체마다 데이터 기능, `canImp
 회귀 테스트는 작성·실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: 가져오기·테이블 복사의 대상 판단, 탐색기와 결과 그리드의 Generate SQL 항목,
 큐 결과의 그리드 편집.
 
-**후속(만들지 않음).** 큐 전용 Generate SQL ▸ ENQUEUE / DEQUEUE. 갱신할 수 없는 뷰·구체화된 뷰의 모델 답(위). PostgreSQL INSERT ON CONFLICT·UPDATE FROM·DELETE USING,
+**후속(만들지 않음).** 큐 전용 Generate SQL ▸ ENQUEUE / DEQUEUE. 갱신할 수 없는 뷰의 모델 답(위).
 Firebird UPDATE OR INSERT 생성기에도 같은 `if`(지금은 결과가 같음). 저장된 작업이 읽은 대상(`DatabaseMappingContainer.loadSettings`). 대상 이름 오류의 종류 이름이
 "Table"이다(모델의 `DBUtils.getObjectTypeName`).
 
@@ -1901,3 +1902,5 @@ ShardSphere 일반 서버(5.1.9)에서 재현했다(시험 개체 `CHR_VDW_*`만
   영향받을 수 있는 기능: Altibase 계열(Altibase, ShardSphere)의 패키지·테이블·인덱스 DDL 보기, Generate SQL ▸ DDL, 스키마 DDL.
 - 2026-12-20 여러 개체 DDL이 이 계열의 뷰 앞에 객체 이름 줄을 쓰지 않음(`AltibaseSQLDialect.isCommentBeforeCreateStored`, 작업 586), 위 "뷰 DDL의 경고 줄".
   시험 서버가 없어 코드로만 확인했다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 Altibase 계열 구체화된 뷰가 넣기·바꾸기·지우기를 받지 않는다고 답함(작업 761, `chromite/task-761-mview-read-only`,
+  [materialized-view-data-changes.md](materialized-view-data-changes.md)). 코드로만 확인했다. 회귀 테스트는 실행하지 않았다.

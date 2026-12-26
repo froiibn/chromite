@@ -24,6 +24,13 @@ import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.postgresql.model.PostgreDatabase;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerExtensionBase;
 
+/**
+ * Kingbase server type.
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #supportsMaterializedViewDataChanges} 켬: 구체화된 뷰의 답을 전과 같이 둔다
+ *   (작업 761, docs/chromite/materialized-view-data-changes.md)
+ */
 public class PostgreServerKingbase extends PostgreServerExtensionBase {
 
     private boolean supportJobs;
@@ -55,6 +62,14 @@ public class PostgreServerKingbase extends PostgreServerExtensionBase {
     @Override
     public boolean supportsExtensions() {
         return false;
+    }
+
+    /**
+     * Kingbase documents DML on a materialized view made with NEVER REFRESH. The model does not read that option.
+     */
+    @Override
+    public boolean supportsMaterializedViewDataChanges() {
+        return true;
     }
 
     @Override

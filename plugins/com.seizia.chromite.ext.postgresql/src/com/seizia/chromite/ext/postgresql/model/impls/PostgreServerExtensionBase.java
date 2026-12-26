@@ -45,6 +45,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 Chromite: {@link #supportsSerialSequenceCatalog}는 기본 거짓. 카탈로그가 같다고 알려진 서버 형식만 켠다(결함 567,
  *   docs/chromite/postgresql-schema-ddl.md)
+ * - 2026-12-26 Chromite: {@link #supportsMaterializedViewDataChanges}는 기본 거짓. PostgreSQL과 그 계열은 구체화된 뷰의 행 변경을 늘
+ *   거절한다(작업 761, docs/chromite/materialized-view-data-changes.md)
  */
 public abstract class PostgreServerExtensionBase implements PostgreServerExtension {
 
@@ -83,6 +85,11 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
     @Override
     public boolean supportsMaterializedViews() {
         return dataSource.isServerVersionAtLeast(9, 3);
+    }
+
+    @Override
+    public boolean supportsMaterializedViewDataChanges() {
+        return false;
     }
 
     @Override

@@ -41,6 +41,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 {@link #supportsSerialSequenceCatalog}: 열을 serial로 읽는 판단을 카탈로그로 하는 서버 형식(PostgreSQL)만 켬
  *   (결함 567, docs/chromite/postgresql-schema-ddl.md "serial로 읽는 열")
+ * - 2026-12-26 {@link #supportsMaterializedViewDataChanges}: 구체화된 뷰가 행 변경을 받는지를 서버 형식이 답함
+ *   (작업 761, docs/chromite/materialized-view-data-changes.md)
  */
 public interface PostgreServerExtension {
     @NotNull
@@ -56,6 +58,9 @@ public interface PostgreServerExtension {
     boolean supportsForeignKeys();
 
     boolean supportsMaterializedViews();
+
+    /** True if the server may accept changed rows (INSERT, UPDATE, DELETE, TRUNCATE) in a materialized view */
+    boolean supportsMaterializedViewDataChanges();
 
     boolean supportsPartitions();
 
