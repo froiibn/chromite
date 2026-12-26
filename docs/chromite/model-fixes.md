@@ -3524,6 +3524,14 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   쿼리 창에서 실행하면 대상에 같은 이름으로 만들어지고, 다시 비교하면 테이블·열·키·인덱스가 같다.
 - 확인하지 못한 것: Hive, Databricks(서버 없음). Spanner는 이름에 백틱을 쓸 수 없어 해당이 없다.
 
+## Exasol의 글 없는 오류 (2026-12-27, 작업 781)
+
+- 증상: Exasol 연결에서 글이 없는 오류(`getMessage()`가 null)가 나면 원래 오류 대신 `NullPointerException`이 보인다.
+- 원인: Exasol은 SQLState가 없어 `ExasolDataSource.discoverErrorType`이 오류의 글로 종류를 정하는데, null인지 보지 않고 `contains`를 불렀다.
+- 고친 것: 글이 없으면 빈 글로 본다. 어느 종류에도 맞지 않으므로 다른 DB처럼 공통 판정(`JDBCDataSource`)이 정한다.
+- 같은 원인의 다른 경우: `discoverErrorType`을 재정의한 나머지(Altibase, DB2, GBase 8s, HANA, Hive, SQL Server, MySQL, Oracle, PostgreSQL과 Redshift,
+  SQLite, Timeplus, Trino)를 모두 읽었다. 오류 번호나 SQLState를 쓰거나, 글을 쓰기 전에 비었는지 보거나, 상수의 `equals`로 견주므로 같은 결함이 없다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4004,3 +4012,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   하나로 되돌림(전에는 SQL Server와 매개변수로 고른 네 곳만). 따옴표가 든 이름의 새 테이블로 복사가 테이블을 만든 뒤 멈추던 것. 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 "따옴표가 든 이름 싸기와 나누기"(작업 744, `chromite/task-744-quoted-names`): 이름을 쌀 때 싸는 따옴표만 두 번 쓰고, 정적 `getUnQuotedIdentifier`와
   `splitFullIdentifier`가 두 번 쓴 닫는 따옴표를 되돌림. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이름에 따옴표가 든 객체의 모든 SQL 만들기, 자동 완성, 형식 이름 찾기.
+- 2026-12-27 "Exasol의 글 없는 오류"(작업 781, `chromite/task-781-exasol-error-type`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Exasol
+  연결의 오류 표시와 연결 끊김 판정.
