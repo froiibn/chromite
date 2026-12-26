@@ -3628,6 +3628,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-26 PostgreSQL `refcursor` 값을 커서의 이름으로 읽음(작업 763, `chromite/task-763-refcursor-close`, [swing-value-editors.md](swing-value-editors.md) "PostgreSQL 커서"): 드라이버가 커서를 읽고
+  닫아 `runScript`의 다음 `FETCH`가 실패했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 결과를 읽는 도구, `exportData`, `copyTable`.
 - 2026-12-26 보이는 권한(작업 762, `chromite/task-762-agent-options-text`): "실제 권한" 열과 `getAgentToolPolicy`가 호출마다 분류하는 도구의 쓰기·위험 호출도 판정해 보임(위 "보이는 권한").
   전에는 막히는 위험한 호출도 "확인"으로 보이거나 말하지 않았고, `getActualPlan`·`runLibraryQuery`의 쓰기 호출은 자동 실행으로 읽혔다. 권한 정책 탭의 분류 규칙이 영어 화면의 기본 폭에서 줄 아래로 잘리던 것,
   이 탭을 다른 이름으로 부르던 문구 둘. 판정과 묻는 것은 그대로다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 권한 정책 표, `getAgentToolPolicy`의 결과, 채팅의 도구 고르기와 MCP 도구 힌트(메서드만 옮김).

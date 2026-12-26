@@ -35,18 +35,19 @@
 | `internal/DictionaryMessages` (+ `.properties`, `_ko.properties`) | 새(2026-12-15) | 설명 열 대화상자와 메뉴·단추의 문구(영어·한국어) |
 | `ObjectExplorerPanel` | 변경(2026-12-15) | 테이블·뷰 메뉴의 Description Columns…(Object Details 목록 탭의 행 메뉴도 같은 항목) |
 | `ResultSetHexEditor` | 새 | 16진수 편집 대화상자(찾기·바꾸기 줄, 오프셋으로 이동, 삽입·덮어쓰기) |
-| `ResultSetCursorView` | 새(2026-12-15) | 커서의 행 읽기(`Snapshot`)와 읽기 전용 표 대화상자 |
+| `ResultSetCursorView` | 새(2026-12-15) | 커서의 행 읽기(`Snapshot`)와 읽기 전용 표 대화상자, PostgreSQL 커서의 행을 읽는 문장 |
 | `ResultSetExternalEditor` | 새 | 임시 파일로 기본 프로그램 열기, 저장 감지, 셀에 넣기 |
 | `internal/ValueEditMessages` (+ `.properties`, `_ko.properties`) | 새 | 이 기능의 화면 문구(영어·한국어) |
 | `ResultSetGrid` | 변경 | "값 편집"(Shift+Enter), "UUID 만들기", 글자 편집기 끝의 대화상자 단추, 비트 문자열 입력 거르기, `showStatus`, Oracle 객체 형식 칸의 편집은 대화상자로 |
 | `ResultSetViewerPanel` | 변경 | "16진수로 편집", "외부 편집기로 열기", "값 보기" 메뉴, 결과를 닫을 때 외부 편집 멈춤, 배열·구조체·커서 값은 "값으로 필터"에 넣지 않음 |
 | `ResultSetEditModel` | 변경 | `OBJECT`·`ARRAY`·`STRUCT`(PostgreSQL, Oracle) 열 편집, Oracle 객체 형식은 대화상자로만(`isDialogOnlyColumn`), SET 열 표시(`isMultiValueColumn`) |
-| `ResultSetGridReceiver` | 변경 | 배열·구조체 값(`isComplexValue`)을 놓아 주지 않고 원래 값으로 남김, 커서의 행을 읽어 칸 값으로 남김 |
+| `ResultSetGridReceiver` | 변경 | 배열·구조체 값(`isComplexValue`)을 놓아 주지 않고 원래 값으로 남김, 커서의 행을 읽어 칸 값으로 남김(PostgreSQL `refcursor`는 읽지 않고 문장만) |
 | `ResultSetEditPersister` | 변경 | 저장 뒤 다시 읽은 행의 배열·구조체 값도 남김 |
 | `ResultSetEnumValues` | 변경 | MySQL `SET` 허용 값도 읽음, `isMultiple` |
 | `ResultSetValuePanel` | 변경 | NULL 배열·구조체(값 없는 값 객체)를 NULL로 보임, 커서의 행을 탭으로 나눈 글자로 보임, 머리글 제목의 도구 설명이 전체 글 |
 | `JDBCStructValueHandler` (`model.jdbc`) | 변경(2026-12-16) | NULL 구조체를 형식 이름과 함께 바인딩(`setNull(i, STRUCT, 형식 이름)`), NULL 구조체는 읽어 온 구조체 없이 형식의 속성만 가진 값(`isNull` 참, 결함 423) |
-| `PostgreRefCursor` (`ext.postgresql`) | 변경(2026-12-16) | 처음 n행만 여는 `openResultSet(session, maxRows)`(`FETCH FORWARD n`). `openResultSet(session)`은 그대로 |
+| `PostgreRefCursor` (`ext.postgresql`) | 변경(2026-12-26) | 이름만 가진 값(`DBDCursor`가 아님)과 행을 읽는 문장 `getFetchStatement` |
+| `PostgreResultSetImpl` (`ext.postgresql`) | 새(2026-12-26) | `refcursor` 칸의 `getObject`를 이름으로(드라이버는 커서를 읽고 닫음). `PostgreJdbcFactory`가 만든다 |
 
 ## 설계 결정과 이유
 
@@ -286,31 +287,33 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
 
 ### 커서 보기
 
-- 커서 값(`DBDCursor`: Oracle `SYS_REFCURSOR`·`CURSOR(…)`, PostgreSQL `refcursor`)은 결과 집합·세션에 묶여 결과를 다 읽은 뒤에는 읽을 수 없다.
+- 커서 값(`DBDCursor`: Oracle `SYS_REFCURSOR`·`CURSOR(…)`)은 결과 집합·세션에 묶여 결과를 다 읽은 뒤에는 읽을 수 없다.
   그래서 수신기가 그 행을 읽을 때 커서를 연 같은 세션으로 행을 읽어(`ResultSetCursorView.read`, 처음 200행) 칸 값에 남기고 커서는 전처럼 놓아 준다.
-  열린 커서·결과 집합이 남지 않는다. PostgreSQL은 이때 `MOVE ABSOLUTE 0`, `FETCH FORWARD 201`, 놓아 줄 때 `CLOSE`를 보낸다(모델의 `PostgreRefCursor`).
-  행을 읽지 않은 커서(없는 커서의 이름, 중지한 뒤의 칸, 자동 커밋)는 닫지 않는다([transactions.md](transactions.md) "앱이 보낸 문장의 실패").
-- **PostgreSQL 커서는 보일 행보다 한 행 더만 연다.** `FETCH ALL`은 유틸리티 문장이라 서버가 커서의 쿼리를 끝까지 실행해 결과를 모은 뒤에야 첫 행을 돌려주고,
-  드라이버도 모든 행을 메모리에 받는다(200만 행 커서: 4.3–4.7초, 앱 힙 최고 326 MB). 그래서 `ResultSetCursorView`는 `PostgreRefCursor`의
-  `openResultSet(session, maxRows)`를 읽을 행 수 + 1로 부른다(`FETCH FORWARD n`). 한 행 더 읽혔으면 "처음 200행"으로 잘렸다고 쓴다.
-  모든 행을 읽는 `openResultSet(session)`(`DBDCursor`)은 그대로 `FETCH ALL`이다.
-- **실패한 읽기는 사용자의 트랜잭션을 그대로 둔다.** PostgreSQL에서는 실패한 문장이 트랜잭션을 중단시킨다("current transaction is aborted"). 커서 읽기는 앱이
-  정한 것이라 그 실패가 사용자의 저장하지 않은 변경을 잃게 하면 안 된다. 그래서 `refcursor` 읽기마다 앞에 저장점을 만들고, 실패하거나 취소되면 그 저장점까지만
-  롤백한 뒤 저장점을 놓는다. 커밋이나 전체 롤백은 하지 않는다([transactions.md](transactions.md), `DatabaseTransferProducer`와 같은 모양). 읽지 못한 칸은 그 오류를 보인다.
-  저장점을 결과 읽기마다 하나만 두지 않는 까닭: 그 뒤에 열린 커서(결과를 나눠 읽을 때 함수가 연 것)까지 롤백이 닫아, 놓아 줄 때의 `CLOSE`가 트랜잭션을 다시 중단시킨다.
-  Oracle 등 다른 커서는 저장점을 두지 않는다. 실패한 읽기가 트랜잭션을 중단시키지 않고, Oracle의 `SAVEPOINT`는 트랜잭션을 시작해 조회만 한 창의 상태 줄에
-  열린 트랜잭션이 보이게 된다.
-- **취소:** 쿼리 창의 중지는 읽고 있는 커서 문장을 취소한다(실패한 읽기처럼 저장점까지 롤백). 그 뒤의 커서는 읽지 않고 이름만 보인다(전처럼).
-- **비용:** 커서 칸마다 DB 왕복이 는다. PostgreSQL은 저장점·`MOVE`·`FETCH`·저장점 놓기·`CLOSE`로 칸마다 5번(전에는 `CLOSE` 1번), Oracle `CURSOR(…)`는 행을
-  읽는 왕복(시간으로 보아 칸마다 약 1번, 전에는 거의 없음). 그래서 커서 칸 n개의 결과는 PostgreSQL에서 왕복 시간 × 약 5n, Oracle에서 × 약 n만큼 더 걸린다
-  (왕복 60 ms 연결에서 커서 칸 200개: PostgreSQL 59–60초 = 칸마다 약 0.3초(전 13–16초), Oracle 11–12초(전 0.8–2초)). 결과를 읽는 동안 창은 실행 중이고 중지할 수 있다.
+  열린 커서·결과 집합이 남지 않는다. PostgreSQL `refcursor`는 읽지 않는다(아래 "PostgreSQL 커서").
+- **취소:** 쿼리 창의 중지는 읽고 있는 커서 문장을 취소한다. 그 뒤의 커서는 읽지 않고 이름만 보인다.
+- **비용:** Oracle `CURSOR(…)`는 커서 칸마다 행을 읽는 왕복이 약 1번 는다(왕복 60 ms 연결에서 커서 칸 200개: 11–12초, 읽지 않으면 0.8–2초). 결과를 읽는 동안 창은
+  실행 중이고 중지할 수 있다.
 - 값은 칸의 표시 문자열 그대로 그리드에 보이고, 값 패널은 탭으로 나눈 머리글·행(NULL은 `NULL`)과 "4행"·"처음 200행(나머지는 읽지 않음)"을, "값 보기"는 읽기 전용 표 대화상자를 연다.
   표는 결과 표처럼 Ctrl+C로 복사한다.
 - 값 보기 표의 칸은 결과 표의 칸과 같은 한 줄 글자다(`ResultSetDisplayOptions.toCellText`, 결과 연결의 "공백 문자 표시"를 따름, 결함 486): 칸을 그리는 레이블은
   줄바꿈을 그리지 않아 `a⏎b`가 `ab`인 값과 같아 보였다. 표의 값(복사되는 글자)과 값 패널의 글자는 그대로다.
-- 읽지 못한 커서(PostgreSQL 자동 커밋 연결: 모델이 거절함)는 그 오류를 보인다. 커서를 읽는 데 실패해도 결과는 그대로 보인다.
-- 트랜잭션: 커서를 읽은 문장은 결과를 낸 문장과 같은 트랜잭션에 든다. 수동 커밋 PostgreSQL에서 함수가 연 커서는 그 트랜잭션 안에서만 산다.
-  앱은 커밋·롤백하지 않는다. 트랜잭션은 다른 조회처럼 열린 채 남고, 상태 줄의 열린 트랜잭션 칸이 서버의 잠금으로 보인다(아래 "확인").
+- 읽지 못한 커서는 그 오류를 보인다. 커서를 읽는 데 실패해도 결과는 그대로 보인다.
+- 트랜잭션: 커서를 읽은 문장은 결과를 낸 문장과 같은 트랜잭션에 든다. 앱은 커밋·롤백하지 않는다.
+
+### PostgreSQL 커서
+
+- 앱은 `refcursor`를 읽지도, 옮기지도, 닫지도 않는다. 커밋 모드와 관계없다. 함수가 연 커서는 사용자의 트랜잭션에 있고 사용자가 `FETCH`로 읽는 것이라
+  (PostgreSQL 문서의 "Returning Cursors": `BEGIN; SELECT f(…); FETCH ALL IN …; COMMIT;`), 앱이 손대면 사용자의 다음 `FETCH`가 실패하거나 다른 행을 준다.
+- 되돌릴 방법이 없다. 앞으로만 가는 커서(`NO SCROLL`, 또는 뒤로 읽을 수 없는 쿼리)는 읽은 행을 되돌릴 수 없고, 저장점까지 롤백해도 커서의 위치는 돌아오지 않는다.
+  뒤로 옮기는 데 실패한 커서는 그 뒤로 쓸 수 없고, 다시 읽으면 쿼리의 함수가 다시 실행된다.
+- `PostgreRefCursor`는 행을 여는 `DBDCursor`가 아니라 이름만 가진 `DBDValue`다. 결과 표의 칸은 이름을, 값 패널과 "값 보기"는 읽지 않았다는 한 줄과 사용자가 실행할
+  문장 `FETCH ALL IN "이름";`을 보인다(`ResultSetCursorView.unread`, 이름 안의 큰따옴표는 두 번 쓴다). 문장은 골라서 복사할 수 있다. NULL은 NULL로 보인다.
+- 눌러서 읽는 단추는 두지 않았다. 누를 때는 이름이 같은 다른 커서일 수 있고, 앞으로만 가는 커서에서는 사용자의 행을 가져간다.
+- **드라이버의 `getObject`도 커서를 읽고 닫는다.** PostgreSQL과 Redshift의 드라이버는 `refcursor` 칸(`Types.REF_CURSOR`)의 `getObject`에서 `FETCH ALL`과 `CLOSE`를 보낸다.
+  `getString`은 이름만 준다. 그래서 `PostgreResultSetImpl`이 그 칸의 `getObject`·`getAttributeValue`에 이름을 준다. 값 처리기를 거치지 않는 기능(스크립트 작업의 로그
+  `SQLScriptDataReceiver`, 예약 실행의 결과 `QueryScheduler`, 기본 값 처리기를 쓰는 일반 PostgreSQL 연결)이 모두 이 길을 지난다. 드라이버의 결과 집합을 바로 읽는
+  Agent 도구는 `AgentJson.readObject`가 같은 일을 한다(쿼리 결과, CSV·JSON·XLSX 내보내기, 테이블 복사의 원본 읽기).
+- 내보내기와 데이터 전송은 커서의 이름을 쓴다. 커서의 행을 내보내려면 `FETCH ALL IN …`을 실행한 결과를 내보낸다.
 
 ### hstore, money, bit string, OBJECT 열
 
@@ -367,8 +370,9 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-15(앱 변경 414): 16진수 찾기·바꾸기는 대화상자 대신 창 안의 줄, 커서는 결과를 읽을 때 처음 200행만 읽어 둔다
   (SWT `CursorViewDialog`는 열 때 결과 집합 뷰어로 읽었다).
 - 2026-12-16(앱 변경 414 검토), 모델 두 곳: `JDBCStructValueHandler.bindParameter`의 NULL 바인딩이 형식 이름이 있으면 `setNull(i, Types.STRUCT, 형식 이름)`
-  (upstream은 늘 두 인수라 Oracle 객체 형식 칸을 NULL로 저장하지 못함, `ORA-17068`). `PostgreRefCursor`에 처음 n행만 여는 `openResultSet(session, maxRows)`
-  (`FETCH FORWARD n`, upstream은 `FETCH ALL`로 여는 `openResultSet(session)`뿐이고 그 메서드는 그대로). 그 밖의 모델은 그대로다.
+  (upstream은 늘 두 인수라 Oracle 객체 형식 칸을 NULL로 저장하지 못함, `ORA-17068`).
+- 2026-12-26(작업 763), 모델: `PostgreRefCursor`는 행을 열지 않는다(upstream은 `openResultSet`이 `FETCH ALL`로 열고 `release`가 `CLOSE`를 보냄). `refcursor` 칸의
+  `getObject`는 이름을 준다(`PostgreResultSetImpl`).
 - 설명 열 대화상자(2026-12-15): 모델은 바꾸지 않았다. SWT의 직접 입력 식 칸과 열 구분자 칸이 없고, 열 순서를 위로·아래로 정하며, 아무 열도 고르지 않은 저장은 받지 않는다.
 - 2026-12-19(결함 434), 모델: `PostgreValueParser`가 numeric을 `BigDecimal`로 읽고 `generateObjectString`을 지움, `PostgreStructValueHandler`가 저장할
   복합 형식을 NATIVE 글자로 바인딩하고 따옴표 친 속성의 백슬래시를 두 번 씀, `JDBCComposite.getStringRepresentation`이 안의 NULL 값을 `null`로 씀
@@ -821,7 +825,7 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - ClickHouse 배열·튜플·`Map`의 글자와 다시 읽기는 ClickHouse 시험 서버가 없어 서버에서 확인하지 못했다(위 "확인 (2026-12-19, 결함 474 …)").
   `Map` 열 칸에 친 글자는 값이 되지 않고 오류로 알린다(위 "배열·구조체 안 요소의 글자"). `Map` 값을 결과 표에서 고치려면 `Map`으로 바인딩하는 길을
   ClickHouse 서버와 드라이버로 확인해야 한다(읽어 온 `Map` 값도 저장할 때 항목 목록으로 바인딩된다).
-- 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
+- Oracle 커서 칸이 많은 결과는 느리다: 커서 칸마다 왕복 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 약 12초).
   커서 칸을 처음 몇 개만 미리 읽거나, 설정으로 끄는 일은 하지 않았다.
 - 값 패널이 약 240 px보다 좁으면 이미지 칸의 머리 줄에 제목이 보이지 않는다(열 이름은 결과 표의 열 머리글에 있다).
 - 다른 DB의 일반 JDBC 구조체 편집(이 길을 확인하지 않음, 값 보기만).
@@ -901,3 +905,7 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   글자", "확인 (2026-12-19, 결함 495 …)", `chromite/defect-495-clickhouse-tuple-json`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 PostgreSQL `refcursor`: 앱이 행을 읽은 커서만 닫음. 없는 커서의 이름이 든 열을 읽으면 실패한 `CLOSE`가 사용자의 트랜잭션을 중단시켰다("커서 보기", 작업 759).
   회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: PostgreSQL 커서 값 보기, `refcursor` 열이 있는 결과의 내보내기)
+- 2026-12-26 "PostgreSQL 커서"(작업 763, `chromite/task-763-refcursor-close`): 앱이 `refcursor`의 행을 읽지도 닫지도 않고, 행을 읽는 `FETCH ALL` 문장을 보임. 전에는 수동 커밋에서 결과 표가 커서를
+  읽고 닫아, 사용자가 이어서 실행한 `FETCH`가 실패하고 트랜잭션이 중단되었다. 스크립트 작업, 예약 실행, Agent 도구, 일반 PostgreSQL 연결은 드라이버가 커서를 읽고 닫았다.
+  앞의 두 항목(저장점, `FETCH FORWARD n`, 읽은 커서만 닫기)은 없앴다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: PostgreSQL `refcursor` 열이 있는 결과의 보기·내보내기·
+  스크립트 작업·예약 실행·Agent 도구, Oracle 커서 값 보기)

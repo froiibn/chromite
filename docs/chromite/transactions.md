@@ -35,7 +35,6 @@
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
 | 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
 | 실행 계획의 트랜잭션(298, 312) | `com.seizia.chromite.ext.postgresql`, `ext.hana`, `ext.exasol` | `PostgreExecutionPlan.explain`(EXPLAIN 앞 저장점, 계획기의 트랜잭션일 때만 통째 롤백), `HANAPlanAnalyser.explain`·`ExasolPlanAnalyser.explain`(수동 커밋에서 잃을 것이 있을 수 있으면 문장을 보내기 전에 거절) |
-| 결과 표의 커서 읽기(414) | `com.seizia.chromite.ui.swing` | `ResultSetCursorView.read`(PostgreSQL `refcursor` 읽기마다 앞에 저장점, 실패·취소 뒤 그 저장점까지만 롤백하고 놓음. 커밋·전체 롤백 없음) |
 | SQL Server 백업·복원의 트랜잭션(299) | `com.seizia.chromite.model.admin`, `ui.swing` | `SQLServerBackupRestore.execute`(잃을 것이 있으면 자동 커밋을 켜지 않고 거절), `SqlServerBackupDialog`·`SqlServerRestoreDialog.confirmRun`(`ExitTransactionCheck.confirmObjectChange`) |
 | 데이터 전송 대상 DDL의 트랜잭션(301) | `com.seizia.chromite.data.transfer` | `DatabaseTransferConsumer.createTargetDatabaseObjects`(DDL 문맥 고르기), `isLoadInNewConnection`, `hasOpenTransaction`, `endOpenTransaction`(기존 질문을 DDL 전에도) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
@@ -747,7 +746,7 @@ PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 �
 | 행 수 세기(`DBUtils.readRowCount`) | `BEGIN`, 수동 커밋 | 저장점 |
 | 저장한 행 다시 읽기(`ResultSetEditPersister.refreshRows`). 저장되었다고 보인 변경이 커밋에서 롤백되었다 | `BEGIN`, 수동 커밋 | 저장점 |
 | 내보내기의 열 고르기(`DTUtils.getAttributes`가 쿼리를 한 행만 실행) | `BEGIN`, 수동 커밋 | 저장점 |
-| 없는 커서의 이름을 가진 `refcursor` 값(`PostgreRefCursor.release`의 `CLOSE`) | `BEGIN`, 수동 커밋 | 앱이 행을 읽은 커서만 닫음 |
+| 없는 커서의 이름을 가진 `refcursor` 값(놓아 줄 때의 `CLOSE`) | `BEGIN`, 수동 커밋 | 앱이 커서를 읽지도 닫지도 않음([swing-value-editors.md](swing-value-editors.md) "PostgreSQL 커서") |
 | 열 필터의 값 목록(`SQLQueryColumnValues`) | `BEGIN` | 저장점. 수동 커밋은 전부터 자기 저장점이 있음 |
 | 이름 없는 레코드 열의 속성 이름(`PostgreStructValueHandler`). 레코드를 돌려주는 함수나 같은 이름의 열이 둘인 쿼리 | `BEGIN` | 저장점. 수동 커밋은 전부터 자기 저장점이 있음 |
 | 세션이 하나인 연결의 매개변수 값 목록(`QueryParameterLookup`), 데이터 찾기(`DataSearch`) | `BEGIN` | 읽지 않고 까닭을 보임 |
@@ -774,8 +773,6 @@ PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 �
 ### 남은 것
 
 - 별도 메타데이터 연결을 끈 연결은 메타데이터 읽기(외래 키 값 고르기, 탐색기의 행 수 등)를 사용자의 세션에서 한다. 저장점을 두지 않는다.
-- 수동 커밋에서 결과 표는 행을 읽은 `refcursor`를 닫는다. 그래서 사용자가 같은 트랜잭션에서 이어서 실행한 `FETCH`는 "cursor does not exist"로 실패한다. 자동 커밋에서 `BEGIN`으로 연 트랜잭션에서는
-  결과 표가 커서를 읽지 않으므로 닫지도 않는다.
 
 ## 끊긴 세션의 쿼리 창
 
@@ -2509,3 +2506,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   질문의 답이 그 트랜잭션을 끝내지 못하던 것을 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 표 저장, PostgreSQL 실행 계획, 데이터 내보내기와 넣기
 - 2026-12-26 "앱이 보낸 문장의 실패"(작업 759, `chromite/task-759-savepoint-queries`): 앱이 사용자의 세션에 보낸 문장이 실패하면 PostgreSQL에서 열린 트랜잭션이 중단되던 것을 고침. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: 결과 표의 필터·정렬·다음 행·행 수 세기·외래 키 이동·값 목록, 저장 뒤 다시 읽기, 내보내기의 열 고르기, PostgreSQL 레코드와 `refcursor` 값, 데이터 찾기, 매개변수 값 목록
+- 2026-12-26 앱이 PostgreSQL `refcursor`를 읽지도 닫지도 않음(작업 763, `chromite/task-763-refcursor-close`): 결과 표의 커서 읽기와 그 저장점을 없앰([swing-value-editors.md](swing-value-editors.md)
+  "PostgreSQL 커서"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL `refcursor` 열이 있는 결과

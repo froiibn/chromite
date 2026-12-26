@@ -81,6 +81,7 @@ public class ValueEditMessages extends NLS {
     public static String valueedit_cursor_title;
     public static String valueedit_cursor_rows;
     public static String valueedit_cursor_rows_more;
+    public static String valueedit_cursor_unread;
 
     // Referenced value picker (ResultSetReferencePicker)
     public static String valueedit_ref_title;

@@ -91,6 +91,8 @@ import java.util.Map;
  * - 2026-12-22 "단일 연결" 연결에서 읽는 {@code exportData}·{@code copyTable}을 확인 요청 전에 거절함({@link #classify}, 작업 692, 사용자 결정).
  *   내보내는 쿼리의 쓰는 함수가 사용자 세션에서 썼다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-26 copyTable의 원본 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
+ * - 2026-12-26 PostgreSQL {@code refcursor}를 커서의 이름으로 씀({@link AgentJson#readObject}). 전에는 드라이버가 커서를 읽고 닫았다
+ *   (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
  */
 public class TransferTools extends AgentTool implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -204,7 +206,7 @@ public class TransferTools extends AgentTool implements AIToolAccessClassifier, 
                     break;
                 }
                 for (int i = 1; i <= count; i++) {
-                    Object value = rs.getObject(i);
+                    Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
                     out.write((i > 1 ? delimiter : "") + (value == null ? "" : csv(text(value), delimiter)));
                 }
                 out.write("\r\n");
@@ -273,7 +275,7 @@ public class TransferTools extends AgentTool implements AIToolAccessClassifier, 
                 }
                 Row row = sheet.createRow((int) rows);
                 for (int i = 1; i <= count; i++) {
-                    Object value = rs.getObject(i);
+                    Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
                     if (value == null) {
                         continue;
                     }
@@ -481,7 +483,7 @@ public class TransferTools extends AgentTool implements AIToolAccessClassifier, 
                         }
                         List<Object> row = new ArrayList<>(columnNames.size());
                         for (int i = 1; i <= columnNames.size(); i++) {
-                            Object value = rs.getObject(i);
+                            Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
                             row.add(value == null ? null : value instanceof Number || value instanceof Boolean ? value.toString() : text(value));
                         }
                         rows.add(row);

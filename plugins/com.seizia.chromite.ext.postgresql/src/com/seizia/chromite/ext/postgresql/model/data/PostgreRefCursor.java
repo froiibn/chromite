@@ -17,44 +17,29 @@
  */
 package com.seizia.chromite.ext.postgresql.model.data;
 
+import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.data.DBDValue;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import com.seizia.chromite.Log;
-import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.data.DBDCursor;
-import com.seizia.chromite.model.exec.DBCException;
-import com.seizia.chromite.model.exec.DBCResultSet;
-import com.seizia.chromite.model.exec.DBCSession;
-import com.seizia.chromite.model.exec.DBCTransactionManager;
-import com.seizia.chromite.model.exec.jdbc.JDBCSession;
-import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
-import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
-
-import java.sql.SQLException;
 
 /**
  * Cursor references (named)
  *
+ * 설계: 커서의 이름만 가진 값이다. 커서는 사용자의 트랜잭션에 있고, 함수가 연 커서는 사용자가 {@code FETCH}로 읽는다. 앱이 읽거나 옮기거나 닫으면
+ * 사용자의 {@code FETCH}가 실패하거나 다른 행을 준다: 뒤로 갈 수 없는 커서는 위치를 되돌릴 수 없고, 저장점까지 롤백해도 커서의 위치는 돌아오지
+ * 않는다. 그래서 행을 여는 커서 값({@code DBDCursor})이 아니고, 행을 읽는 문장({@link #getFetchStatement})만 알려 준다
+ * (docs/chromite/swing-value-editors.md "PostgreSQL 커서").
+ *
  * 변경 이력:
- * - 2026-12-16 {@link #openResultSet(DBCSession, long)}: 처음 몇 행만 여는 길({@code FETCH FORWARD n}). {@code FETCH ALL}은 유틸리티 문장이라
- *   서버가 커서를 끝까지 실행해 모은 뒤 첫 행을 돌려준다. 처음 행만 쓰는 쪽(결과 표의 커서 칸, 앱 변경 414)이 쓰지 않을 행까지 서버에서 실행시키지 않게.
- *   {@link #openResultSet(DBCSession)}는 그대로 모든 행이다 (docs/chromite/swing-value-editors.md "커서 보기")
- * - 2026-12-26 {@link #release}가 이 클래스로 읽은 커서만 닫음. 없는 커서의 이름(테이블에 저장한 값)이면 실패한 {@code CLOSE}가 사용자의 트랜잭션을
- *   중단시켰고, 자동 커밋에서는 읽지도 않은 사용자의 커서를 닫아 이어지는 {@code FETCH}가 실패했다
- *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-26 행을 열지 않고 커서를 닫지 않음. 결과 표가 행을 읽고 닫아 사용자의 다음 {@code FETCH}가 실패하고
+ *   트랜잭션이 중단되었다. 이름이 NULL이면 NULL 값이다 (작업 763)
  */
-public class PostgreRefCursor implements DBDCursor {
+public class PostgreRefCursor implements DBDValue {
 
-    private static final Log log = Log.getLog(PostgreRefCursor.class);
+    @Nullable
+    private final String cursorName;
 
-    private final JDBCSession session;
-    private String cursorName;
-    // Its rows were read here: the cursor exists
-    private boolean isOpen;
-    private JDBCStatement cursorStatement;
-
-    public PostgreRefCursor(JDBCSession session, @NotNull String cursorName) throws SQLException {
-        this.session = session;
+    public PostgreRefCursor(@Nullable String cursorName) {
         this.cursorName = cursorName;
     }
 
@@ -66,7 +51,7 @@ public class PostgreRefCursor implements DBDCursor {
 
     @Override
     public boolean isNull() {
-        return false;
+        return cursorName == null;
     }
 
     @Override
@@ -76,71 +61,20 @@ public class PostgreRefCursor implements DBDCursor {
 
     @Override
     public void release() {
-        if (this.isOpen) {
-            try {
-                JDBCUtils.executeStatement(session, "CLOSE \"" + cursorName + "\"");
-            } catch (Exception e) {
-                log.error(e);
-            }
-        }
-        if (cursorStatement != null) {
-            cursorStatement.close();
-            cursorStatement = null;
-        }
-    }
-
-    @NotNull
-    @Override
-    public DBCResultSet openResultSet(@NotNull DBCSession session) throws DBCException {
-        try {
-            DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
-            if (txnManager != null && txnManager.isAutoCommit()) {
-                throw new DBCException("Ref cursors are not available in auto-commit mode");
-            }
-            if (cursorStatement != null) {
-                cursorStatement.close();
-            }
-            JDBCUtils.executeStatement(this.session, "MOVE ABSOLUTE 0 IN \"" + cursorName + "\"");
-            isOpen = true;
-            cursorStatement = this.session.createStatement();
-            return cursorStatement.executeQuery("FETCH ALL IN \"" + cursorName + "\"");
-        } catch (SQLException e) {
-            throw new DBCException(e, session.getExecutionContext());
-        }
+        // Holds a name only; the cursor is the user's
     }
 
     /**
-     * The first rows of the cursor, at most {@code maxRows}: the server runs the cursor's query only as far as those rows
-     * ({@code FETCH ALL} runs it to the end before the first row comes back).
+     * The statement that reads the cursor's rows, for the user to run (not for a NULL value).
      */
     @NotNull
-    public DBCResultSet openResultSet(@NotNull DBCSession session, long maxRows) throws DBCException {
-        try {
-            DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
-            if (txnManager != null && txnManager.isAutoCommit()) {
-                throw new DBCException("Ref cursors are not available in auto-commit mode");
-            }
-            if (cursorStatement != null) {
-                cursorStatement.close();
-            }
-            JDBCUtils.executeStatement(this.session, "MOVE ABSOLUTE 0 IN \"" + cursorName + "\"");
-            isOpen = true;
-            cursorStatement = this.session.createStatement();
-            return cursorStatement.executeQuery("FETCH FORWARD " + Math.max(maxRows, 1) + " IN \"" + cursorName + "\"");
-        } catch (SQLException e) {
-            throw new DBCException(e, session.getExecutionContext());
-        }
-    }
-
-    @NotNull
-    @Override
-    public String getCursorName() {
-        return cursorName;
+    public String getFetchStatement() {
+        return "FETCH ALL IN \"" + cursorName.replace("\"", "\"\"") + "\";"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     @Override
     public String toString() {
-        return cursorName;
+        return cursorName == null ? DBConstants.NULL_VALUE_LABEL : cursorName;
     }
 
 }
