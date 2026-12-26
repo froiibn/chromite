@@ -36,6 +36,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.LocalCacheProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
@@ -51,6 +52,8 @@ import java.sql.SQLException;
  * 하지 않도록 {@link #isDefaultSchemaLoaded}로 먼저 답한다.
  *
  * 변경 이력:
+ * - 2026-12-27 {@link #setDefaultCatalog}: 데이터베이스만 바꾼 뒤 옛 스키마 이름을 두지 않고 세션에서 읽음. 새 데이터베이스의 같은 이름 스키마를
+ *   고르면 아무것도 보내지 않던 것도 고쳐짐 (작업 804, docs/chromite/swing-sql-editor-session-ui.md "카탈로그만 바꾼 뒤의 이름")
  * - 2026-12-27 {@link #refreshDefaults}: 서버가 말한 것만 기록. 현재 스키마가 없을 때 PUBLIC으로 적거나 옛 데이터베이스 이름을 남기지 않음
  *   (작업 801, docs/chromite/swing-sql-editor-session-ui.md "서버가 말하지 않은 이름")
  * - 2026-12-27 원본 세션의 데이터베이스·스키마를 목록의 개체가 아니라 이름으로 받음({@link #setDefaultsFrom}). 스키마 목록을 읽지 않고,
@@ -163,6 +166,7 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
             return;
         }
         DBSObject oldActiveDatabase = getDefaultCatalog();
+        DBSObject oldActiveSchema = isDefaultSchemaLoaded() ? getDefaultSchema() : null;
         setActiveDatabase(monitor, catalogName);
 
         try {
@@ -171,8 +175,12 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
             log.debug("Error caching database schemas", e);
         }
         activeDatabaseName = catalogName;
+        // The schema the session is in there. The name from the database before would also make setDefaultSchema skip a schema
+        // of the same name
+        activeSchemaName = readActiveSchema(monitor);
 
         DBUtils.fireObjectSelectionChange(oldActiveDatabase, catalog, this);
+        DBUtils.fireObjectSelectionChange(oldActiveSchema, getDefaultSchema(), this);
 
         if (schema != null) {
             setDefaultSchema(monitor, schema);
@@ -247,6 +255,16 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         }
 
         return isRefreshed;
+    }
+
+    @Nullable
+    private String readActiveSchema(@NotNull DBRProgressMonitor monitor) {
+        try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query active schema")) {
+            return JDBCUtils.queryString(session, "SELECT CURRENT_SCHEMA()");
+        } catch (SQLException e) {
+            log.debug("Can't read the active schema", e);
+            return null;
+        }
     }
 
     void setActiveWarehouse(@NotNull DBRProgressMonitor monitor, @NotNull String warehouseName) throws DBCException {
