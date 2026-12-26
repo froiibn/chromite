@@ -31,7 +31,7 @@ DataDam AI 엔진(`DDAIEngine`, 제품 피처에 없던 `model.datadam` 번들)�
 |---|---|---|---|
 | OpenAI, API 키 | 설정한 base URL의 `GET models`(기본 `https://api.openai.com/v1/models`). `OpenAiClientBase.getModels()` 79~81행, `OpenAIEngine.getModels()` 76~86행 | `id`, `context_length`(OpenAI 호환 서버가 줄 때만). 기능은 공식 엔드포인트면 모델 ID로 추정(`OpenAIModels.detectModelFeatures`), 아니면 CHAT·STREAMING | 공식 OpenAI API는 `context_length`를 주지 않는다. 컨텍스트 크기는 사용자 설정, 없으면 16384 |
 | OpenAI, ChatGPT 계정 로그인 | `GET https://chatgpt.com/backend-api/codex/models?client_version=...`. `OpenAIAccountAuthenticator.listModelDetails()` 252행 이후 | `slug`, `visibility`(`list`만 표시), `priority`(정렬), `context_window` | 기능은 모델 ID로 추정 |
-| GitHub Copilot | GitHub 실행 파일의 `models.list`. `CopilotEngine.getModels()` | `id`, `capabilities.limits`(컨텍스트 크기), `capabilities.supports.toolCalls`, `policy`(꺼진 모델을 뺌) | 요청에 쓰는 컨텍스트 크기는 기본값([copilot-provider.md](copilot-provider.md) "알려진 차이") |
+| GitHub Copilot | GitHub 실행 파일의 `models.list`와 늘 있는 `auto`. `CopilotEngine.getModels()` | `id`, `capabilities.limits`(컨텍스트 크기), `capabilities.supports.toolCalls`, `policy`(꺼진 모델을 뺌) | 요청에 쓰는 컨텍스트 크기는 기본값([copilot-provider.md](copilot-provider.md) "알려진 차이") |
 | Ollama | `<base URL>/api/tags`. `OllamaClient` 67행 | `name` | 컨텍스트 크기는 사용자 설정 |
 
 ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록을 두지 않았다. 세 방식 모두 목록 API가 있어 정적 목록이 필요 없다.
@@ -97,6 +97,7 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ## 변경 이력
 
+- 2026-12-27 GitHub Copilot의 모델 목록에 `auto`(작업 772, [copilot-provider.md](copilot-provider.md) "설정").
 - 2026-12-25 옛 Copilot 엔진을 지우고 Copilot SDK 제공자로 바꿈(작업 36, [copilot-provider.md](copilot-provider.md)).
 - 2026-12-21 엔진의 오류 글(ChatGPT 계정 로그인의 오류 본문, Chat Completions의 JSON이 아닌 도구 호출 인수, JSON이 아닌 HTTP 오류 본문)을 자를 때
   두 반쪽 문자를 가르지 않음(결함 654, [ai-agent.md](ai-agent.md) "모델에 가지 않는 글의 자르기").

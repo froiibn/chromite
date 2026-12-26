@@ -22,6 +22,7 @@ import com.microsoft.copilot.generated.rpc.ModelCapabilitiesLimits;
 import com.microsoft.copilot.generated.rpc.ModelPolicyState;
 import com.microsoft.copilot.generated.rpc.ModelsListParams;
 import com.microsoft.copilot.generated.rpc.ModelsListResult;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.ai.AIFunctionCall;
 import com.seizia.chromite.model.ai.AIMessageType;
 import com.seizia.chromite.model.ai.AIUsage;
@@ -42,7 +43,9 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Completion engine over the official GitHub Copilot SDK.
@@ -55,13 +58,18 @@ import java.util.Set;
  *     연다.</li>
  *     <li>요청은 부른 스레드에서 답이 끝날 때까지 기다린다. 부르는 쪽(대화의 Job, {@code @ai})은 모두 배경 스레드다. 취소되면 조용히 돌아가고
  *     {@link #close}가 모델을 멈춘다.</li>
+ *     <li>모델 목록은 늘 {@link CopilotProperties#AUTO_MODEL}로 시작한다. 실행 파일의 목록에는 이것이 없고, 자동 선택만 되는 요금제(Copilot Free)에서는
+ *     목록이 비어 고를 것이 없었다. 요금제를 보고 정하지 않는다: 자동 선택은 다른 요금제에서도 되고, 목록이 빈 까닭은 응답에 없다.</li>
  *     <li>SDK에 temperature 옵션이 없어 보내지 않는다. 이미지도 보내지 않는다(Chromite Agent에 이미지 입력이 없다).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-25 최초 작성 (작업 36, docs/chromite/copilot-provider.md)
+ * - 2026-12-27 모델 목록에 {@code auto}를 넣고, 목록에서 뺀 모델의 수를 까닭별로 디버그 로그에 남김 (작업 772)
  */
 public class CopilotEngine extends BaseCompletionEngine<CopilotProperties> {
+
+    private static final Log log = Log.getLog(CopilotEngine.class);
 
     private static final int MODEL_LIST_TIMEOUT_SECONDS = 60;
 
@@ -73,7 +81,8 @@ public class CopilotEngine extends BaseCompletionEngine<CopilotProperties> {
     }
 
     /**
-     * The models the account may use in a chat with tools: those the user or the organization turned off are left out.
+     * Automatic selection, then the models the account may use in a chat with tools: those the user or the organization turned
+     * off are left out.
      */
     @NotNull
     @Override
@@ -84,23 +93,47 @@ public class CopilotEngine extends BaseCompletionEngine<CopilotProperties> {
             CopilotRuntime.getInstance().getClient(monitor).getRpc().models.list(new ModelsListParams(null, token, null, null)),
             MODEL_LIST_TIMEOUT_SECONDS,
             token);
+        List<Model> listed = CommonUtils.safeList(result.models());
         List<AIModel> models = new ArrayList<>();
-        for (Model model : CommonUtils.safeList(result.models())) {
-            boolean allowed = model.policy() == null || model.policy().state() == null
-                || ModelPolicyState.ENABLED.equals(model.policy().state());
-            ModelCapabilities capabilities = model.capabilities();
-            boolean callsTools = capabilities == null || capabilities.supports() == null
-                || !Boolean.FALSE.equals(capabilities.supports().toolCalls());
-            if (allowed && callsTools && !Boolean.TRUE.equals(model.utility())) {
-                models.add(new AIModel(
-                    model.id(),
-                    getContextSize(capabilities == null ? null : capabilities.limits()),
-                    Set.of(AIModelFeature.CHAT, AIModelFeature.STREAMING, AIModelFeature.TOOL_CALL),
-                    0.0,
-                    false));
+        models.add(createModel(CopilotProperties.AUTO_MODEL, null));
+        Map<String, Integer> leftOut = new TreeMap<>();
+        for (Model model : listed) {
+            String reason = getLeaveOutReason(model);
+            if (reason != null) {
+                leftOut.merge(reason, 1, Integer::sum);
+            } else if (!CopilotProperties.AUTO_MODEL.equals(model.id())) {
+                models.add(createModel(model.id(), model.capabilities() == null ? null : model.capabilities().limits()));
             }
         }
+        // Tells an account without models from one whose models were all left out here
+        log.debug("GitHub Copilot listed " + listed.size() + " models, left out: " + leftOut);
         return models;
+    }
+
+    /**
+     * Why the model can't be offered, for the log, or null if it can.
+     */
+    @Nullable
+    private static String getLeaveOutReason(@NotNull Model model) {
+        ModelPolicyState policy = model.policy() == null ? null : model.policy().state();
+        if (policy != null && !ModelPolicyState.ENABLED.equals(policy)) {
+            return "policy " + policy.getValue();
+        }
+        ModelCapabilities capabilities = model.capabilities();
+        if (capabilities != null && capabilities.supports() != null && Boolean.FALSE.equals(capabilities.supports().toolCalls())) {
+            return "no tool calls";
+        }
+        return Boolean.TRUE.equals(model.utility()) ? "utility" : null;
+    }
+
+    @NotNull
+    private static AIModel createModel(@NotNull String name, @Nullable ModelCapabilitiesLimits limits) {
+        return new AIModel(
+            name,
+            getContextSize(limits),
+            Set.of(AIModelFeature.CHAT, AIModelFeature.STREAMING, AIModelFeature.TOOL_CALL),
+            0.0,
+            false);
     }
 
     @Nullable
@@ -148,10 +181,6 @@ public class CopilotEngine extends BaseCompletionEngine<CopilotProperties> {
         @NotNull AIEngineRequest request,
         @NotNull AIEngineResponseConsumer consumer
     ) throws DBException {
-        String model = model();
-        if (CommonUtils.isEmptyTrimmed(model)) {
-            throw new DBException("GitHub Copilot model is not configured");
-        }
         try {
             if (conversation != null && conversation.isWaitingForTools()) {
                 conversation.answerTools(monitor, request);
@@ -159,7 +188,7 @@ public class CopilotEngine extends BaseCompletionEngine<CopilotProperties> {
                 close();
                 String token = getToken();
                 conversation = CopilotConversation.start(
-                    monitor, CopilotRuntime.getInstance().getClient(monitor), token, model, request);
+                    monitor, CopilotRuntime.getInstance().getClient(monitor), token, properties.getModel(), request);
             }
             conversation.readAnswer(monitor, consumer);
         } catch (DBException e) {
