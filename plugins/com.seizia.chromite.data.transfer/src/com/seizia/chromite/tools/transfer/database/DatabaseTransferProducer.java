@@ -106,6 +106,8 @@ import java.util.Map;
  *   docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  * - 2026-12-27 사용자의 트랜잭션 안에서 읽다가 실패하면, 그 사이 사용자가 실행한 문장을 저장점까지의 롤백으로 말없이 되돌리지 않음. 오류가
  *   트랜잭션을 중단시켰으면(PostgreSQL) 되돌리고 알림 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
+ * - 2026-12-27 읽다가 연결이 끊기면 다음 세션을 사용자의 커밋 방식으로 엶. 전에는 내보내기가 끈 자동 커밋이 꺼진 채 남았다
+ *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -415,15 +417,23 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                                 // during the read: it is theirs now, and the switch back to auto-commit mode commits it, as they
                                 // expect in that mode. After an error that aborted it (PostgreSQL) there is nothing left to
                                 // keep, only to tell
-                                if (!txnManager.rollbackOwn(session, otherWork) && isTransactionAborted(context)) {
-                                    userWorkUndone[0] = true;
-                                    if (Boolean.TRUE.equals(oldAutoCommit)) {
-                                        txnManager.rollback(session, null);
+                                try {
+                                    if (!txnManager.rollbackOwn(session, otherWork) && isTransactionAborted(context)) {
+                                        userWorkUndone[0] = true;
+                                        if (Boolean.TRUE.equals(oldAutoCommit)) {
+                                            txnManager.rollback(session, null);
+                                        }
                                     }
+                                } catch (DBCException e) {
+                                    if (oldAutoCommit != null) {
+                                        // The recovery reads again in a new session, which must begin in the user's mode
+                                        txnManager.restoreLostSessionMode(oldAutoCommit);
+                                    }
+                                    throw e;
                                 }
                             }
                             if (oldAutoCommit != null) {
-                                txnManager.setAutoCommit(monitor, oldAutoCommit);
+                                txnManager.restoreAutoCommit(monitor, oldAutoCommit);
                             }
                         }
                     }

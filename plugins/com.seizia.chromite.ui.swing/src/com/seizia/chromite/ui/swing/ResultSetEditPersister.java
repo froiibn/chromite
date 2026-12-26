@@ -186,6 +186,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 생성된 키를 그 값이 속한 테이블 열의 칸에만 넣음. 전에는 이름이 맞지 않는 값(결과에 없는 열의 값, 별칭을 쓴 열의 값)을 자동 생성
  *   열이나 비어 있는 키 열에 넣어, 새 행이 다른 행의 키를 갖고 다음 저장이 그 다른 행을 바꿨다. 다시 읽은 행이 여럿이면 쓰지 않음
  *   (작업 798, docs/chromite/swing-grid-editing.md "새 행의 생성된 키와 행 위치", "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-27 자동 커밋의 저장이 연결을 잃으면 다음 세션도 자동 커밋으로 열리고 수동 커밋으로 남았다는 글이 나오지 않음.
+ *   저장이 잠시 끈 자동 커밋이 꺼진 채 남았다 (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -778,12 +780,12 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 }
             }
             if (saveRollbackFailed) {
-                // Switching to auto-commit would commit what could not be rolled back
-                manualCommit = true;
+                // Switching to auto-commit would commit what could not be rolled back; a lost session has nothing to commit
+                manualCommit = !txnManager.restoreLostSessionMode(true);
                 return error;
             }
             try {
-                txnManager.setAutoCommit(monitor, true);
+                txnManager.restoreAutoCommit(monitor, true);
             } catch (DBCException e) {
                 // Not an error of the save: it is committed or rolled back already
                 log.warn("Can't restore auto-commit mode after saving results", e);

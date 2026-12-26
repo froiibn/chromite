@@ -47,6 +47,7 @@ import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.exec.SQLTransactionEnds;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.runtime.jobs.TransactionRecoveryGuard;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.StringUtils;
@@ -181,6 +182,9 @@ import java.util.function.Predicate;
  *   읽기의 롤백이 그 문장을 말없이 되돌렸고, 사용자가 그 사이 커밋했으면 없는 저장점의 해제가 새 트랜잭션을 중단시켰다(PostgreSQL).
  *   {@link #holdConnection}을 기다리는 스레드가 쥔 잠금을 연결을 쥔 스레드가 기다리면 둘 다 영원히 멈추던 것도 막는다
  *   (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
+ * - 2026-12-27 {@link #restoreLostSessionMode}: 앱이 자기 일을 위해 커밋 방식을 바꾼 동안 세션이 없어지면 다음 연결이 사용자의 방식으로 열림.
+ *   연결은 이 문맥이 기억하는 방식으로 다시 열리므로 기억하는 값을 되돌린다. {@link #setAutoCommit}도 없는 세션에는 다음 세션의 방식만 정함. 실패하면
+ *   방식을 바꾸고 시작하는 저장이 다시 연결하는 문장까지 가지 못한다 (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -776,6 +780,12 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         if (this.autoCommit != null && this.autoCommit == autoCommit) {
             return;
         }
+        if (isSessionGone() && !isTransactionRecorded()) {
+            // No session to switch. Failing here would keep the command from its first statement, which is what finds the session
+            // gone and opens the next one. A transaction still recorded as open was lost: that is told as an error, as below
+            restoreLostSessionMode(autoCommit);
+            return;
+        }
         monitor.subTask("Set JDBC connection auto-commit " + autoCommit);
         awaitReadBeforeTransactionCall(monitor);
         Connection dbCon = getConnection();
@@ -797,6 +807,56 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
             throw new JDBCException(e, this);
         }
+    }
+
+    private boolean isTransactionRecorded() {
+        return QMUtils.isTransactionActive(this) || QMUtils.getTransactionState(this).isOpen();
+    }
+
+    @Override
+    public void restoreAutoCommit(@NotNull DBRProgressMonitor monitor, boolean autoCommit) throws DBCException {
+        // Asked first: the record ends with the lost session
+        boolean commits = autoCommit && isTransactionRecorded();
+        try {
+            setAutoCommit(monitor, autoCommit);
+        } catch (DBCException e) {
+            if (!restoreLostSessionMode(autoCommit) || commits) {
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * Gone is what the driver has closed or a failed reconnect left without a connection, not what only failed: a session that
+     * still answers may hold the statements a command could not roll back.
+     */
+    private boolean isSessionGone() {
+        Connection dbCon = this.connection;
+        try {
+            return dbCon == null || dbCon.isClosed();
+        } catch (SQLException e) {
+            log.debug("Can't ask whether the session is closed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    @Override
+    public boolean restoreLostSessionMode(boolean autoCommit) {
+        if (!isSessionGone()) {
+            return false;
+        }
+        if (this.autoCommit != null && this.autoCommit == autoCommit) {
+            // Never changed: the next connect keeps the mode with its isolation level and tells a lost transaction of the user
+            return true;
+        }
+        // Before the mode: the query manager records a transaction still open at the switch as committed
+        TransactionRecoveryGuard.discardLostTransaction(this);
+        // Read by the next connect (getConnection, invalidateContext); without a level it takes the connection's default
+        this.autoCommit = autoCommit;
+        this.transactionIsolationLevel = null;
+        QMUtils.getDefaultHandler().handleTransactionAutocommit(this, autoCommit);
+        notifyTransactionListeners(listener -> listener.autoCommitChanged(autoCommit));
+        return true;
     }
 
     /**
