@@ -311,15 +311,6 @@ public abstract class PostgreTable extends PostgreTableReal
         return refs;
     }
 
-    /**
-     * The table may be another object of the same table on the server: a refresh reads the tables of a schema into new objects,
-     * while foreign keys of other schemas and callers keep the old ones. A table not saved yet has no OID.
-     */
-    private boolean isSameTable(@Nullable DBSEntity entity) {
-        return entity == this || (isPersisted() && entity instanceof PostgreTableBase table && table.isPersisted()
-            && table.getObjectId() == getObjectId() && table.getDatabase().getObjectId() == getDatabase().getObjectId());
-    }
-
     @Association
     public Collection<PostgreTableForeignKey> getForeignKeys(@NotNull DBRProgressMonitor monitor) throws DBException {
         return getSchema().getConstraintCache().getTypedObjects(monitor, getSchema(), this, PostgreTableForeignKey.class);

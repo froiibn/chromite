@@ -37,6 +37,10 @@ import java.util.Map;
 
 /**
  * PostgreTableColumn
+ *
+ * 변경 이력:
+ * - 2026-12-26 {@link #isInUniqueKey}가 기본 키의 열을 객체가 아니라 열 번호로, 테이블을 OID로 찾음. 새로 고침은 열을 새 객체로 읽어서, 전에 받은
+ *   열을 든 탐색기 노드(상위 테이블의 Child tables 아래)가 열쇠 아이콘을 잃었다 (작업 752, docs/chromite/postgresql-references-after-refresh.md)
  */
 public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
     implements PostgrePrivilegeOwner, PostgreScriptObject, GisAttribute, JDBCColumnKeyType {
@@ -110,14 +114,23 @@ public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
 
     @Override
     public boolean isInUniqueKey() {
-        final List<PostgreTableConstraintBase<?>> cCache = getTable().getSchema().getConstraintCache().getCachedObjects(getTable());
+        final PostgreTableBase table = getTable();
+        final PostgreSchema schema = table.getSchema();
+        List<PostgreTableConstraintBase<?>> cCache = schema.getConstraintCache().getCachedObjects(table);
+        if (cCache == null) {
+            // After a refresh of the schema the keys belong to the new object of this table
+            final PostgreTableBase current = schema.getTableCache().getCachedObject(table.getName());
+            if (current != null && table.isSameTable(current)) {
+                cCache = schema.getConstraintCache().getCachedObjects(current);
+            }
+        }
         if (!CommonUtils.isEmpty(cCache)) {
             for (PostgreTableConstraintBase<?> key : cCache) {
                 if (key instanceof PostgreTableConstraint && key.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY) {
                     List<PostgreTableConstraintColumn> cColumns = ((PostgreTableConstraint) key).getColumns();
                     if (!CommonUtils.isEmpty(cColumns)) {
                         for (PostgreTableConstraintColumn cCol : cColumns) {
-                            if (cCol.getAttribute() == this) {
+                            if (isSameColumn(cCol.getAttribute())) {
                                 return true;
                             }
                         }
@@ -126,6 +139,15 @@ public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
             }
         }
         return false;
+    }
+
+    /**
+     * Another column object of the same table may be the same column on the server: a refresh reads the columns into new objects.
+     * A column not saved yet has no number of the server.
+     */
+    private boolean isSameColumn(@Nullable PostgreAttribute<?> column) {
+        return column == this
+            || (column != null && isPersisted() && column.isPersisted() && column.getOrdinalPosition() == getOrdinalPosition());
     }
 
     @Override
