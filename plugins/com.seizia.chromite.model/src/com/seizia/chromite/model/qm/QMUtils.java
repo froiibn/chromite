@@ -100,6 +100,8 @@ import java.util.Set;
  *   DB에 물을 수 없을 때 {@link #getTransactionState}가 사용자 문장처럼 셈(이벤트·쿼리 관리자 행·트랜잭션 로그 줄 없이). 방언의 질의가 없는
  *   SQLite의 "단일 연결 사용" 연결에서 에이전트의 커밋하지 않은 변경이 "트랜잭션 없음"으로 보이고 끊기·종료가 묻지 않아 잃었다
  *   (앱 변경 314, docs/chromite/transactions.md "에이전트의 공유 세션 작업과 기록")
+ * - 2026-12-26 {@link #getTransactionControl}: 예약 실행이 글이 스스로 커밋하는지 같은 분류로 봄 (결함 725,
+ *   docs/chromite/swing-query-library.md "예약 실행")
  */
 public class QMUtils {
 
@@ -344,6 +346,15 @@ public class QMUtils {
             tracker.refresh(executionContext);
         }
         return getTransactionState(executionContext);
+    }
+
+    /**
+     * Whether the statement begins a transaction explicitly (true) or ends it, by a commit or a rollback (false); null for
+     * others.
+     */
+    @Nullable
+    public static Boolean getTransactionControl(@NotNull String text) {
+        return QMStatementClassifier.getTransactionControl(text);
     }
 
     /**

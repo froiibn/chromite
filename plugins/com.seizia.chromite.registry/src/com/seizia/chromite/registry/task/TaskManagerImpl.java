@@ -59,6 +59,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
  *
  * 변경 이력(Chromite):
  * - 2026-11-12 작업의 앱 안 예약을 tasks.json의 {@code schedule}에 읽고 씀(없으면 쓰지 않음) (앱 변경 #104, docs/chromite/task-scheduling.md "저장")
+ * - 2026-12-26 같은 작업의 실행이 있으면 새 실행을 거절함. 확인과 등록이 한 잠금 안이라 손 실행과 예약 실행이 동시에 시작해도 하나만 돎(결함 725)
  */
 public class TaskManagerImpl implements DBTTaskManager {
 
@@ -295,6 +296,26 @@ public class TaskManagerImpl implements DBTTaskManager {
     }
 
     @Override
+    public boolean isTaskRunning(@NotNull DBTTask task) {
+        // Temporary tasks share one ID and are never the same task
+        if (task.isTemporary()) {
+            return false;
+        }
+        synchronized (runningTasks) {
+            return runningTasks.stream().anyMatch(job -> job.getTask().getId().equals(task.getId()));
+        }
+    }
+
+    private void addRunningTask(@NotNull TaskRunJob job) throws DBTTaskRunningException {
+        synchronized (runningTasks) {
+            if (isTaskRunning(job.getTask())) {
+                throw new DBTTaskRunningException(job.getTask());
+            }
+            runningTasks.add(job);
+        }
+    }
+
+    @Override
     public void cancelRunningTasks() {
         final TaskRunJob[] tasks = runningTasks.toArray(TaskRunJob[]::new);
         for (TaskRunJob task : tasks) {
@@ -323,18 +344,21 @@ public class TaskManagerImpl implements DBTTaskManager {
             serviceJob = new ServiceJob();
             serviceJob.schedule();
         }
-        runningTasks.add(job);
-        final IStatus result = job.runDirectly(monitor);
+        addRunningTask(job);
+        final IStatus result;
+        try {
+            result = job.runDirectly(monitor);
+        } finally {
+            runningTasks.remove(job);
+        }
         final Throwable error = result.getException();
         if (error != null) {
-            runningTasks.remove(job);
             if (error instanceof DBException e) {
                 throw e;
             } else {
                 throw new DBException("Error executing task", error);
             }
         }
-        runningTasks.remove(job);
         return job.getTaskRunStatus();
     }
 
@@ -345,7 +369,7 @@ public class TaskManagerImpl implements DBTTaskManager {
         log.debug("Submitting " + runJob.getExecutionDescription() + " for background execution");
         // Include queued jobs in cancellation and completion checks, not just jobs that have started.
         synchronized (runningTasks) {
-            runningTasks.add(runJob);
+            addRunningTask(runJob);
             try {
                 runJob.schedule();
             } catch (RuntimeException e) {

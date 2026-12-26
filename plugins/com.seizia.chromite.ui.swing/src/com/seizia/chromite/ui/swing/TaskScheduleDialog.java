@@ -59,6 +59,7 @@ import java.util.List;
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-12-25 연결에 로컬 클라이언트가 없으면 명령줄을 읽지 않고 경고만 보임. 전에는 명령줄 자리에 처리기의 영어 예외 글이 보였다
  *   (작업 714, docs/chromite/task-scheduling.md "사용법")
+ * - 2026-12-26 대상이 없는 옛 동의 지문이면 확인을 다시 받음: 저장하면 새 지문이 되므로 대상을 보이지 않고 동의로 적지 않게 함(결함 725)
  */
 final class TaskScheduleDialog extends JDialog {
 
@@ -78,7 +79,7 @@ final class TaskScheduleDialog extends JDialog {
         this.task = task;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         ScheduleTiming timing = TaskScheduler.readTiming(task);
-        wasOn = timing != null && timing.isEnabled() && TaskScheduler.isConsentValid(task);
+        wasOn = timing != null && timing.isEnabled() && TaskScheduler.isConsentCurrent(task);
         when = new ScheduleWhenPanel(timing != null ? timing : new ScheduleTiming());
         enabledBox.setSelected(timing == null || timing.isEnabled());
         activeBox.setSelected(timing == null || TaskScheduler.isActiveHere(task));

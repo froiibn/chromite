@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteHandler;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteJob;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
+import com.seizia.chromite.model.sql.exec.SQLUncommittedChanges;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -57,6 +58,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Query Library 예약 실행기(Chromite가 실행 중일 때만).
@@ -72,7 +74,12 @@ import java.util.Map;
  *     <li>실행마다 격리된 실행 문맥(연결)을 열고 닫는다({@code DBSInstance.openIsolatedContext}). 오래 걸리는 예약 쿼리가 쿼리 창이 쓰는 기본 문맥을
  *     잡고 있지 않게, 그리고 쿼리의 기본 DB/스키마가 쿼리 창의 것을 바꾸지 않게 하기 위해서다(2026-11-06 확인: 기본 문맥을 같이 쓰면 80초 쿼리 뒤에 다른 예약이 줄을 섰다).</li>
  *     <li>대상 연결이 끊겨 있으면 저장된 자격 증명이 있을 때만 연결한다. 백그라운드에서 비밀번호를 묻는 대화상자를 띄우지 않기 위해서다.
- *     확인이 필요한 문장(운영 연결의 변경 문장)은 묻지 않고 건너뛴다.</li>
+ *     확인이 필요한 문장(운영 연결의 변경 문장)은 묻지 않고 건너뛴다. 연결하는 동안의 질문과 오류 창도 작업 예약처럼 무인 실행으로 막는다
+ *     ({@link UnattendedRuns}): Run Now도 예약 실행이 무엇을 할지 보는 것이라 같은 길로 돈다.</li>
+ *     <li>수동 커밋 연결에서도 커밋할지 묻거나 대신 커밋하지 않으므로, 쿼리가 스스로 커밋하지 않은 변경은 닫힐 때 사라진다. 틀림없이 사라질
+ *     쿼리만 보내기 전에 거절하고, 나머지는 끝난 뒤 서버의 답으로 정해 저장되지 않았거나 알 수 없으면 오류로 기록한다
+ *     ({@link SQLUncommittedChanges}).</li>
+ *     <li>같은 까닭으로 계속 실패하는 예약은 처음 한 번만 토스트로 알린다(기록에는 매번 남음). Run Now의 실패는 늘 알린다.</li>
  *     <li>조건이 맞으면 알림 토스트를 띄우고 쿼리에 경고 표시를 남긴다({@link QueryLibraryState#setAlert}, 트리 배지). 메일 등 외부 발송은 없다.</li>
  *     <li>앱을 끝낼 때 {@link RunScheduler#stop}이 타이머를 멈추고 돌고 있는 실행과 엔진 Job을 취소한다({@link Entry#cancel}).</li>
  * </ul>
@@ -86,6 +93,8 @@ import java.util.Map;
  * - 2026-12-02 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장이 있는 쿼리는 실행하지 않고 오류로 기록(쿼리 창과 같은
  *   {@code SqlExecutionSafety.checkReadOnly}, 앱 변경 213, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
  * - 2026-12-26 실행 처리기의 새 인수를 받음. 입력할 사람이 없으므로 연결 이름은 요구하지 않음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 결함 725(docs/chromite/swing-query-library.md "예약 실행"): 수동 커밋 연결의 변경 문장이 저장되지 않는데 OK로 기록되던 것, 연결 실패가
+ *   모달 오류 창으로 메인 창을 막던 것(무인 실행으로 바꾸고 까닭을 기록에 남김), 끝낼 때 "실행 중인 작업"에 나오지 않던 것, 읽을 수 없는 일정
  */
 final class QueryScheduler {
 
@@ -102,7 +111,9 @@ final class QueryScheduler {
         volatile QueryLibraryItem item;
         volatile QueryLibraryHistory.Status lastStatus;
         volatile String lastMessage = ""; //$NON-NLS-1$
-        // The engine job of the running query, canceled when the application closes
+        // Failures already shown, by server: a run that fails the same way again is only recorded
+        final Map<String, String> shownErrors = new ConcurrentHashMap<>();
+        // The engine job of the running query, canceled with the run
         volatile SQLQueryExecuteJob engineJob;
 
         Entry(@NotNull QueryLibraryItem item) {
@@ -123,7 +134,7 @@ final class QueryScheduler {
 
         @Override
         boolean isActive() {
-            return QueryLibraryState.isScheduleActive(item);
+            return QueryLibraryState.isScheduleActive(item) && getProblem(item) == null;
         }
 
         @Override
@@ -143,16 +154,25 @@ final class QueryScheduler {
         @Override
         AbstractJob createJob(boolean manual) {
             QueryLibraryItem runItem = item;
-            AbstractJob job = new AbstractJob("Scheduled query " + runItem.getName()) {
+            AbstractJob job = new AbstractJob(NLS.bind(ToolsMessages.scheduler_job, runItem.getName())) {
                 @NotNull
                 @Override
                 protected IStatus run(@NotNull DBRProgressMonitor monitor) {
-                    getInstance().runQuery(Entry.this, runItem, monitor);
+                    getInstance().runQuery(Entry.this, runItem, manual, monitor);
                     return Status.OK_STATUS;
+                }
+
+                @Override
+                protected void canceling() {
+                    super.canceling();
+                    // "Stop and Exit" cancels this job only
+                    Entry.this.cancel();
                 }
             };
             job.setUser(false);
-            job.setSystem(!manual);
+            // Not a system job: the exit question lists it ("running jobs")
+            job.setSystem(false);
+            UnattendedRuns.begin(job, new UnattendedRuns.Run(runItem.getName(), null));
             return job;
         }
 
@@ -243,25 +263,31 @@ final class QueryScheduler {
     void runNow(@NotNull Entry entry) {
         RunScheduler.getInstance().runNow(entry);
     }
+
+    @Nullable
+    private static String getProblem(@NotNull QueryLibraryItem item) {
+        return item.getSchedule() == null ? null : item.getSchedule().getProblem();
+    }
+
     //////////////////////////////////////////////////////////
     // A run (job thread)
 
-    private void runQuery(@NotNull Entry entry, @NotNull QueryLibraryItem item, @NotNull DBRProgressMonitor monitor) {
+    private void runQuery(@NotNull Entry entry, @NotNull QueryLibraryItem item, boolean manual, @NotNull DBRProgressMonitor monitor) {
         QueryLibrarySchedule schedule = item.getSchedule();
         if (schedule == null) {
             return;
         }
         List<QueryLibrarySchedule.Target> targets = schedule.getTargets();
-        if (targets.isEmpty()) {
-            record(entry, item, new QueryLibraryHistory.Run(LocalDateTime.now().withNano(0), "", 0, 0, QueryLibraryHistory.Status.ERROR,
-                ToolsMessages.scheduler_no_target, List.of()), schedule);
+        String problem = schedule.getProblem() != null ? schedule.getProblem() : targets.isEmpty() ? ToolsMessages.scheduler_no_target : null;
+        if (problem != null) {
+            record(entry, item, failed(LocalDateTime.now().withNano(0), "", 0, problem), manual); //$NON-NLS-1$
             return;
         }
         for (QueryLibrarySchedule.Target target : targets) {
             if (monitor.isCanceled()) {
                 return;
             }
-            record(entry, item, runOnTarget(entry, item, schedule, target, monitor), schedule);
+            record(entry, item, runOnTarget(entry, item, schedule, target, monitor), manual);
         }
     }
 
@@ -286,7 +312,11 @@ final class QueryScheduler {
                     return new QueryLibraryHistory.Run(start, server, 0, 0, QueryLibraryHistory.Status.SKIPPED,
                         ToolsMessages.scheduler_password_not_saved, List.of());
                 }
-                DBUtils.initDataSource(monitor, container, null);
+                IStatus[] result = new IStatus[1];
+                DBUtils.initDataSource(monitor, container, status -> result[0] = status);
+                if (result[0] != null && result[0].getSeverity() == IStatus.ERROR) {
+                    return failed(start, server, System.currentTimeMillis() - startMillis, ErrorText.describe(result[0]));
+                }
             }
             DBPDataSource dataSource = container.getDataSource();
             if (dataSource == null || !container.isConnected()) {
@@ -336,6 +366,12 @@ final class QueryScheduler {
             if (readOnlyRefusal != null) {
                 return failed(start, server, 0, readOnlyRefusal);
             }
+            // Nobody can be asked to commit, so a change that the query does not commit is lost when the own connection closes
+            boolean ddlCommits = ExplorerObjectCommands.isDdlCommitting(monitor, context);
+            if (TaskScheduler.isManualCommit(DBUtils.getTransactionManager(context))
+                && SQLUncommittedChanges.isLossCertain(dataSource, elements, ddlCommits)) {
+                return failed(start, server, 0, NLS.bind(ToolsMessages.scheduler_manual_commit, server));
+            }
             Collector collector = new Collector();
             SQLScriptContext scriptContext = new SQLScriptContext(null, () -> context, null, new StringWriter(), null);
             SQLQueryExecuteJob job = new SQLQueryExecuteJob("Scheduled query " + item.getName(), context, null, elements, scriptContext,
@@ -343,7 +379,9 @@ final class QueryScheduler {
             job.setUser(false);
             job.setSystem(true);
             entry.engineJob = job;
-            job.schedule();
+            if (!monitor.isCanceled()) {
+                job.schedule();
+            }
             try {
                 job.join();
             } finally {
@@ -353,9 +391,19 @@ final class QueryScheduler {
             if (collector.error != null) {
                 return failed(start, server, duration, collector.error);
             }
+            // An error outside of a statement (opening the session, a question that can't be asked) is only in the job's result
+            if (job.getResult() != null && job.getResult().getSeverity() == IStatus.ERROR) {
+                return failed(start, server, duration, ErrorText.describe(job.getResult()));
+            }
             if (monitor.isCanceled()) {
                 return new QueryLibraryHistory.Run(start, server, duration, collector.rows, QueryLibraryHistory.Status.SKIPPED,
                     ToolsMessages.scheduler_canceled, collector.snapshot);
+            }
+            // What a function or a procedure did, or a transaction the query began itself
+            SQLUncommittedChanges.Result left = SQLUncommittedChanges.check(monitor, context, elements, ddlCommits);
+            if (left != SQLUncommittedChanges.Result.NONE) {
+                return failed(start, server, duration, left == SQLUncommittedChanges.Result.LOST
+                    ? ToolsMessages.scheduler_not_stored : ToolsMessages.scheduler_stored_unknown);
             }
             QueryLibrarySchedule.Condition condition = schedule.getCondition();
             String firstValue = collector.snapshot.size() > 1 && !collector.snapshot.get(1).isEmpty() ? collector.snapshot.get(1).getFirst() : null;
@@ -381,8 +429,10 @@ final class QueryScheduler {
 
     /**
      * Writes the run to the history, remembers it, and alerts (toast and tree badge) if the condition matched.
+     *
+     * @param manual run now by the user, who waits for the result
      */
-    private void record(@NotNull Entry entry, @NotNull QueryLibraryItem item, @NotNull QueryLibraryHistory.Run run, @NotNull QueryLibrarySchedule schedule) {
+    private void record(@NotNull Entry entry, @NotNull QueryLibraryItem item, @NotNull QueryLibraryHistory.Run run, boolean manual) {
         QueryLibraryHistory.append(item.getStateKey(), run);
         entry.lastRun = run.time();
         entry.lastStatus = run.status();
@@ -391,7 +441,10 @@ final class QueryScheduler {
             QueryLibraryState.setAlert(item, true);
             DBWorkbench.getPlatformUI().showNotification(item.getName() + " - " + run.server(), run.message(), true,
                 () -> SwingUtilities.invokeLater(() -> QueryRunHistoryDialog.open(null, item)));
-        } else if (run.status() == QueryLibraryHistory.Status.ERROR) {
+        }
+        if (run.status() != QueryLibraryHistory.Status.ERROR) {
+            entry.shownErrors.remove(run.server());
+        } else if (!run.message().equals(entry.shownErrors.put(run.server(), run.message())) || manual) {
             DBWorkbench.getPlatformUI().showWarningNotification(item.getName() + " - " + run.server(), run.message());
         }
         RunScheduler.getInstance().fireChanged();

@@ -22,7 +22,6 @@ import org.jkiss.code.NotNull;
 
 import javax.swing.*;
 import java.awt.*;
-import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 
 /**
@@ -34,6 +33,7 @@ import java.time.format.DateTimeParseException;
  * 변경 이력:
  * - 2026-11-12 최초 작성: {@link QueryScheduleDialog}의 When 칸을 떼어 작업 예약 대화상자와 함께 씀(앱 변경 #104,
  *   docs/chromite/task-scheduling.md "화면")
+ * - 2026-12-26 한 자리 시(8:30)를 받음(결함 725, {@link ScheduleTiming#parseTime})
  */
 final class ScheduleWhenPanel extends JPanel {
 
@@ -85,10 +85,10 @@ final class ScheduleWhenPanel extends JPanel {
                 int amount = ((Number) intervalSpinner.getValue()).intValue();
                 timing.setIntervalMinutes(unitCombo.getSelectedIndex() == 1 ? amount * 60 : amount);
             } else if (dailyButton.isSelected()) {
-                timing.setTime(LocalTime.parse(dailyField.getText().trim()));
+                timing.setTime(ScheduleTiming.parseTime(dailyField.getText()));
                 timing.setKind(ScheduleTiming.Kind.DAILY);
             } else {
-                timing.setTime(LocalTime.parse(weekdaysField.getText().trim()));
+                timing.setTime(ScheduleTiming.parseTime(weekdaysField.getText()));
                 timing.setKind(ScheduleTiming.Kind.WEEKDAYS);
             }
             return true;

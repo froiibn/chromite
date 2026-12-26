@@ -112,6 +112,7 @@ import java.util.Set;
  * - 2026-12-05 저장소의 무시된·추적하지 않는 폴더인 루트는 Git 작업 사본이 아님: 바깥 저장소의 상태를 보이거나 그 저장소에 Pull·Commit &amp; Push하지 않음
  *   ({@link QueryLibraryGit#isTracked}, 앱 변경 245, docs/chromite/swing-query-library.md "Git 루트")
  * - 2026-12-26 Schedule… 대화상자에 루트가 읽기 전용인지 알림: 정의를 저장하지 않으므로 값 검사가 확인을 막지 않게 함(앱 변경 719)
+ * - 2026-12-26 일정을 읽을 수 없는 쿼리에 경고 점과 까닭(보조 글자, 도구 설명)을 보임(결함 725)
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -1685,13 +1686,17 @@ final class QueryLibraryPanel extends JPanel {
                 setText(item.getName());
                 Icon icon = UiIcons.get("library-query"); //$NON-NLS-1$
                 boolean conflict = isConflicted((DefaultMutableTreeNode) value, item);
-                // A scheduled run met its condition and nobody has looked at it yet; a merge conflict waits for the user
-                setIcon(conflict ? UiIcons.withStatusDot(icon, UiIcons.Status.WARNING)
+                QueryLibrarySchedule schedule = item.getSchedule();
+                String problem = schedule != null ? schedule.getProblem() : null;
+                // A scheduled run met its condition and nobody has looked at it yet; a merge conflict and a schedule that
+                // can't be read wait for the user
+                setIcon(conflict || problem != null ? UiIcons.withStatusDot(icon, UiIcons.Status.WARNING)
                     : item.getId() != null && QueryLibraryState.hasAlert(item) ? UiIcons.withStatusDot(icon, UiIcons.Status.ERROR) : icon);
                 String description = item.getDescription();
                 setToolTipText("<html>" + (description != null ? CommonUtils.escapeHtml(description) + "<br>" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + CommonUtils.escapeHtml(String.valueOf(item.getFile()))
-                    + (conflict ? "<br>" + CommonUtils.escapeHtml(ToolsMessages.library_tree_conflict_tip) : "") + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + (conflict ? "<br>" + CommonUtils.escapeHtml(ToolsMessages.library_tree_conflict_tip) : "") //$NON-NLS-1$ //$NON-NLS-2$
+                    + (problem != null ? "<br>" + CommonUtils.escapeHtml(problem) : "") + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 if (conflict) {
                     secondaryText = ToolsMessages.library_tree_conflict;
                 } else if (item.getTargetMode() == QueryLibraryItem.TargetMode.CONNECTION) {
@@ -1699,8 +1704,8 @@ final class QueryLibraryPanel extends JPanel {
                 } else if (item.getTargetMode() == QueryLibraryItem.TargetMode.ASK) {
                     secondaryText = ToolsMessages.library_tree_ask;
                 }
-                QueryLibrarySchedule schedule = item.getSchedule();
-                if (schedule != null && schedule.isEnabled() && item.getId() != null && QueryLibraryState.isScheduleActive(item)) {
+                if (schedule != null && schedule.isEnabled()
+                    && (problem != null || item.getId() != null && QueryLibraryState.isScheduleActive(item))) {
                     secondaryText = (secondaryText != null ? secondaryText + " · " : "") + schedule.describe(); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }

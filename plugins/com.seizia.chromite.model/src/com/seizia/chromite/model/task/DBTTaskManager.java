@@ -29,6 +29,10 @@ import java.util.Map;
 
 /**
  * Task manager
+ *
+ * 변경 이력(Chromite):
+ * - 2026-12-26 한 작업은 한 번에 하나만 돎({@link #isTaskRunning}): 손으로 시작한 실행과 예약 실행이 같은 작업을 함께 돌려 행이 두 번 들어갔다
+ *   (결함 725, docs/chromite/task-scheduling.md "실행 중일 때만, 놓친 실행, 겹침, 서머타임")
  */
 public interface DBTTaskManager {
 
@@ -88,6 +92,11 @@ public interface DBTTaskManager {
 
     boolean hasRunningTasks();
 
+    /**
+     * Whether a run of the saved task is queued or running, whoever started it.
+     */
+    boolean isTaskRunning(@NotNull DBTTask task);
+
     void cancelRunningTasks();
 
     @NotNull
@@ -103,6 +112,7 @@ public interface DBTTaskManager {
      * @param task     task to run
      * @param listener task execution listener
      * @return task run status
+     * @throws DBTTaskRunningException if the task runs already
      * @throws DBException on any error
      * @see #scheduleTask(DBTTask, DBTTaskExecutionListener)
      */
@@ -118,6 +128,7 @@ public interface DBTTaskManager {
      *
      * @param task     task to run
      * @param listener task execution listener
+     * @throws DBTTaskRunningException if the task runs already
      * @throws DBException on any error
      * @return job that will run the task
      * @see #runTask(DBRProgressMonitor, DBTTask, DBTTaskExecutionListener)

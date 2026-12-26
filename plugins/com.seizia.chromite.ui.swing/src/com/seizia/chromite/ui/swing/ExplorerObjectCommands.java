@@ -1478,7 +1478,7 @@ final class ExplorerObjectCommands {
      * {@code DBCTransactionManager#getDDLTransactionBehavior} answers when DDL becomes visible to other sessions, which
      * is not this question.
      */
-    private static boolean isDdlCommitting(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext) {
+    static boolean isDdlCommitting(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext) {
         try (DBCSession session = executionContext.openSession(monitor, DBCExecutionPurpose.META, "Read DDL transaction behavior")) { //$NON-NLS-1$
             return session instanceof JDBCSession jdbcSession && jdbcSession.getMetaData().dataDefinitionCausesTransactionCommit();
         } catch (SQLException | RuntimeException e) {

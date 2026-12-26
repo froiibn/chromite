@@ -73,11 +73,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Database Tasks 도구 창: 프로젝트에 저장한 작업(백업, 복원, 네이티브 클라이언트 스크립트 실행 등)의 목록과 실행·편집·삭제, 마지막 결과.
@@ -130,6 +128,8 @@ import java.util.Set;
  * - 2026-12-25 주석에서 내려받는 클라이언트를 뺌(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  * - 2026-12-26 손으로 실행한 작업이 쓰는 연결({@link #getWrittenConnections})의 유형이 쓰기 전에 연결 이름을 입력하게 하면 실행 질문이 이름을
  *   입력하게 함. 묻지 않던 네이티브 복원·스크립트도 그때는 물음. 예약 실행은 전과 같음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 실행 중인지는 이 창의 목록이 아니라 작업 관리자가 앎({@link DBTTaskManager#isTaskRunning}): 이 창에서 돌린 작업이 예약 실행과
+ *   겹쳤다. 비우기·다시 만들기 확인이 대상 연결과 테이블 이름을 보임(결함 725, docs/chromite/task-scheduling.md)
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -140,13 +140,13 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
     private static final DateTimeFormatter SHORT_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm"); //$NON-NLS-1$
     // As many as SWT's recent tasks menu showed
     private static final int MAX_RECENT_TASKS = 5;
+    // The question about emptied tables stays readable; the others are counted
+    private static final int MAX_CONFIRMED_TABLES = 10;
 
     private final TasksModel model = new TasksModel();
     private final JTable table = new JTable(model);
     private final CardLayout cards = new CardLayout();
     private final JPanel body = new JPanel(cards);
-    // Task IDs running from this window
-    private final Set<String> running = new HashSet<>();
     private final Action runAction;
     private final Action editAction;
     private final Action copyAction;
@@ -363,8 +363,11 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             : NLS.bind(DatabaseTasksMessages.tasks_schedule_status, new Object[]{count, next.task.getName(), formatShort(next.nextRun)}));
     }
 
-    private boolean isRunning(@NotNull DBTTask task) {
-        if (running.contains(task.getId())) {
+    /**
+     * The task manager knows every run; a scheduled one that is about to reach it counts too.
+     */
+    private static boolean isRunning(@NotNull DBTTask task) {
+        if (task.getProject().getTaskManager().isTaskRunning(task)) {
             return true;
         }
         TaskScheduler.TaskEntry entry = TaskScheduler.getInstance().getEntry(task);
@@ -491,7 +494,6 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             ErrorDialog.show(owner, task.getName(), ErrorText.describe(e), e);
             return;
         }
-        running.add(task.getId());
         job.addJobChangeListener(new JobChangeAdapter() {
             @Override
             public void done(IJobChangeEvent event) {
@@ -560,7 +562,6 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
     }
 
     private void taskDone(@NotNull DBTTask task, @NotNull Component owner) {
-        running.remove(task.getId());
         reload();
         Window window = owner instanceof Window ownerWindow ? ownerWindow : SwingUtilities.getWindowAncestor(owner);
         if (!(window instanceof JFrame frame)) {
@@ -602,20 +603,24 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
     /**
      * What the run of a saved transfer or script task does that can't be undone, from its saved settings (no connecting),
-     * or null: a transfer that empties or recreates destination tables, the scripts of a script task and where they run.
+     * or null: a transfer that empties or recreates destination tables (which ones and where), the scripts of a script task and where they run.
      */
     @Nullable
     static String describeRun(@NotNull DBTTask task) {
         if (DTSavedTasks.isTransferTask(task.getType())) {
             DTSavedTasks.TargetChanges changes = DTSavedTasks.getTargetChanges(task);
+            if (changes.isEmpty()) {
+                return null;
+            }
             List<String> lines = new ArrayList<>();
             if (changes.truncate()) {
-                lines.add(DatabaseTasksMessages.tasks_run_confirm_truncate);
+                lines.add(NLS.bind(DatabaseTasksMessages.tasks_run_confirm_truncate, joinTables(TaskScheduler.getTargetTables(task))));
             }
             if (!changes.recreated().isEmpty()) {
-                lines.add(NLS.bind(DatabaseTasksMessages.tasks_run_confirm_recreate, String.join(", ", changes.recreated()))); //$NON-NLS-1$
+                lines.add(NLS.bind(DatabaseTasksMessages.tasks_run_confirm_recreate, joinTables(changes.recreated())));
             }
-            return lines.isEmpty() ? null : String.join("\n", lines); //$NON-NLS-1$
+            lines.add(NLS.bind(DatabaseTasksMessages.tasks_run_confirm_target, TaskScheduler.describeTarget(task)));
+            return String.join("\n", lines); //$NON-NLS-1$
         }
         if (DTSavedTasks.isScriptTask(task.getType())) {
             try {
@@ -667,6 +672,13 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             log.debug("Can't read the task's connections", e);
             return List.of();
         }
+    }
+
+    @NotNull
+    private static String joinTables(@NotNull List<String> tables) {
+        String text = String.join(", ", tables.subList(0, Math.min(tables.size(), MAX_CONFIRMED_TABLES))); //$NON-NLS-1$
+        return tables.size() <= MAX_CONFIRMED_TABLES ? text
+            : NLS.bind(DatabaseTasksMessages.tasks_run_confirm_more, text, tables.size() - MAX_CONFIRMED_TABLES);
     }
 
     private void editSelected() {
@@ -842,6 +854,9 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             return ""; //$NON-NLS-1$
         }
         String text = timing.describe();
+        if (timing.getProblem() != null) {
+            return text;
+        }
         if (!timing.isEnabled()) {
             return NLS.bind(DatabaseTasksMessages.tasks_schedule_off, text);
         }
