@@ -24,6 +24,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import javax.swing.*;
+import javax.swing.text.html.HTMLDocument;
 import javax.swing.text.html.HTMLEditorKit;
 import java.awt.*;
 import java.util.ArrayList;
@@ -53,6 +54,7 @@ import java.util.regex.Pattern;
  * - 2026-12-15 코드 블록 아이콘 단추의 화면 낭독기용 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  * - 2026-12-27 코드 블록 아이콘 단추의 둥글기를 다른 아이콘 단추와 같은 6으로 (작업 776, docs/chromite/ai-agent.md "채팅 도구 창")
  * - 2026-12-27 코드 블록 아이콘 단추의 둥글기를 {@link UiSizes#ICON_BUTTON_STYLE}에서 읽음(값은 그대로) (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-27 표의 테두리를 테마 색의 가는 선 하나로, 머리글은 왼쪽 정렬로({@link #addTableRule}) (작업 779, docs/chromite/ai-agent.md "답변의 표")
  */
 final class AiMarkdownView extends JPanel {
 
@@ -126,8 +128,18 @@ final class AiMarkdownView extends JPanel {
             public Dimension getMaximumSize() {
                 return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
             }
+
+            @Override
+            public void updateUI() {
+                // Before the look and feel builds the views again: they read the rule
+                if (getDocument() instanceof HTMLDocument document) {
+                    addTableRule(document);
+                }
+                super.updateUI();
+            }
         };
         pane.setEditorKit(new HTMLEditorKit());
+        addTableRule((HTMLDocument) pane.getDocument());
         pane.setEditable(false);
         pane.setOpaque(false);
         // The component's font and color (from the look and feel, so a theme switch updates them) instead of the HTML defaults
@@ -135,6 +147,19 @@ final class AiMarkdownView extends JPanel {
         pane.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
         pane.setText(toHtml(markdown));
         return pane;
+    }
+
+    /**
+     * The lines of a table: one thin line in the color of the code blocks' border. A style rule of the document, not of the
+     * HTML: a theme switch replaces the rule and the shown text (selection, scroll position) stays as it is. Swing's HTML
+     * has no border-collapse, and a table's border attribute draws a 3D frame around the table and every cell. So each cell
+     * draws its right and bottom line, the header row the top one and a row's first cell the left one. The table draws none:
+     * Swing leaves a gap between a table's border and its cells.
+     */
+    private static void addTableRule(@NotNull HTMLDocument document) {
+        String line = String.format(": 1px solid #%06x; ", UIManager.getColor("Component.borderColor").getRGB() & 0xffffff); //$NON-NLS-1$ //$NON-NLS-2$
+        document.getStyleSheet().addRule("th, td { border-right" + line + "border-bottom" + line + "} " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "th { border-top" + line + "} th.first, td.first { border-left" + line + "}"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     //////////////////////////////////////////////////////////
@@ -190,7 +215,7 @@ final class AiMarkdownView extends JPanel {
         StringBuilder html = new StringBuilder("<html><head><style>" //$NON-NLS-1$
             + "p { margin-top: 2px; margin-bottom: 4px; } ul, ol { margin-top: 2px; margin-bottom: 4px; margin-left: 18px; } " //$NON-NLS-1$
             + "h3 { margin-top: 6px; margin-bottom: 2px; font-size: 115%; } h4 { margin-top: 4px; margin-bottom: 2px; font-size: 100%; } " //$NON-NLS-1$
-            + "blockquote { margin-left: 8px; } td, th { padding: 2px 4px; }" //$NON-NLS-1$
+            + "blockquote { margin-left: 8px; } td, th { padding: 2px 4px; } th { text-align: left; }" //$NON-NLS-1$
             + "</style></head><body>"); //$NON-NLS-1$
         String[] lines = markdown.split("\n", -1); //$NON-NLS-1$
         StringBuilder paragraph = new StringBuilder();
@@ -254,7 +279,7 @@ final class AiMarkdownView extends JPanel {
 
     // Returns the index of the table's last line
     private static int appendTable(@NotNull StringBuilder html, @NotNull String[] lines, int start) {
-        html.append("<table border=\"1\" cellspacing=\"0\" cellpadding=\"3\">"); //$NON-NLS-1$
+        html.append("<table cellspacing=\"0\" cellpadding=\"3\">"); //$NON-NLS-1$
         appendRow(html, lines[start], "th"); //$NON-NLS-1$
         int i = start + 2;
         while (i < lines.length && lines[i].trim().startsWith("|")) { //$NON-NLS-1$
@@ -274,8 +299,10 @@ final class AiMarkdownView extends JPanel {
             row = row.substring(0, row.length() - 1);
         }
         html.append("<tr>"); //$NON-NLS-1$
+        String cellClass = " class=\"first\""; //$NON-NLS-1$
         for (String cell : row.split("\\|", -1)) { //$NON-NLS-1$
-            html.append('<').append(cellTag).append('>').append(inline(cell.strip())).append("</").append(cellTag).append('>'); //$NON-NLS-1$
+            html.append('<').append(cellTag).append(cellClass).append('>').append(inline(cell.strip())).append("</").append(cellTag).append('>'); //$NON-NLS-1$
+            cellClass = ""; //$NON-NLS-1$
         }
         html.append("</tr>"); //$NON-NLS-1$
     }
