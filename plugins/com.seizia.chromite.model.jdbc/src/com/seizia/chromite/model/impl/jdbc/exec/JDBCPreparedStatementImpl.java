@@ -255,7 +255,7 @@ public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> exte
     {
         this.beforeExecute();
         try {
-            return getOriginal().execute();
+            return handleExecuteResult(getOriginal().execute());
         } catch (Throwable e) {
             throw super.handleExecuteError(e);
         } finally {

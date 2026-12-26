@@ -36,6 +36,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
+import com.seizia.chromite.model.impl.jdbc.JDBCResultReading;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLDialect;
@@ -46,6 +47,7 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -61,6 +63,8 @@ import java.util.Properties;
  * - 2026-11-15 {@link #getChild}: 같은 이름의 테이블이 없으면 {@code main}(대소문자 무시)은 데이터 원본 자신. 쿼리 글의
  *   {@code main.t}가 {@code t}로 풀려 결과 그리드가 묶이고, 풀리지 않는 {@code temp.t}·{@code other.t}는 읽기 전용이 된다
  *   (앱 변경 #125, docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
+ * - 2026-12-26 {@link #getResultReading}: 다른 세션이 결과를 읽는 동안에는 취소를 미룬다 (작업 746, docs/chromite/transactions.md
+ *   "다른 세션이 결과를 읽는 동안")
  */
 public class SQLiteDataSource extends GenericDataSource {
 
@@ -110,6 +114,16 @@ public class SQLiteDataSource extends GenericDataSource {
     @Override
     protected DBPDataSourceInfo createDataSourceInfo(@NotNull DBRProgressMonitor monitor, @NotNull JDBCDatabaseMetaData metaData) {
         return new SQLiteDataSourceInfo(container.getDriver(), metaData);
+    }
+
+    /**
+     * The driver's cancel is {@code sqlite3_interrupt}: it ends every open statement of the connection, also one whose rows
+     * nobody asks for at that moment.
+     */
+    @NotNull
+    @Override
+    public JDBCResultReading getResultReading(@Nullable Statement statement) {
+        return JDBCResultReading.ENDED_BY_CANCEL;
     }
 
     @Override

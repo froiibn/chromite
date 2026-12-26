@@ -45,6 +45,7 @@ import com.seizia.chromite.model.exec.plan.DBCQueryPlanner;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
+import com.seizia.chromite.model.impl.jdbc.JDBCResultReading;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectCache;
 import com.seizia.chromite.model.impl.net.SSLHandlerTrustStoreImpl;
@@ -105,6 +106,8 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Chromite: 서버에 알리는 앱 이름(64자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  * - 2026-12-25 Chromite: {@link #validateConnectionParameters}: Windows가 아닌 곳에서 Microsoft 드라이버의 Windows 인증을 연결 전에 알기 쉬운 오류로
  *   멈춤(결함 698, docs/chromite/swing-conn-advanced.md "운영체제에서 쓸 수 없는 인증 방식")
+ * - 2026-12-26 Chromite: {@link #getResultReading}, {@link #receiveOpenResults}: 다른 세션의 남은 결과를 빈 배치로 먼저 받아, 그동안 중지한 문장이
+ *   실행되지 않게 함 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -112,6 +115,9 @@ public class SQLServerDataSource
 
     private static final Log log = Log.getLog(SQLServerDataSource.class);
     private static final String PROP_ENCRYPT_SSL = "encrypt";
+    private static final String MICROSOFT_DRIVER_PACKAGE = "com.microsoft.sqlserver.jdbc."; //$NON-NLS-1$
+    // A comment alone: the server runs no statement
+    private static final String EMPTY_BATCH = "--"; //$NON-NLS-1$
     private static final Pattern URL_INTEGRATED_SECURITY = Pattern.compile(
         ";\\s*" + SQLServerConstants.PROP_CONNECTION_INTEGRATED_SECURITY + "\\s*=\\s*\\{?\\s*true", Pattern.CASE_INSENSITIVE);
     private static final Pattern URL_JAVA_SCHEME = Pattern.compile(
@@ -306,6 +312,31 @@ public class SQLServerDataSource
             agent = current;
         }
         return current.isAvailable() ? List.of(current) : List.of();
+    }
+
+    /**
+     * The Microsoft driver receives the rest of an open result into memory before it sends the connection's next batch, and
+     * ignores the next statement's cancel until then. Its cancel reaches only its own statement. Other drivers (jTDS) are
+     * not known to do so.
+     */
+    @NotNull
+    @Override
+    public JDBCResultReading getResultReading(@Nullable java.sql.Statement statement) throws SQLException {
+        return (statement == null ? SQLServerUtils.isDriverSqlServer(getContainer().getDriver())
+            : statement.getClass().getName().startsWith(MICROSOFT_DRIVER_PACKAGE))
+            ? JDBCResultReading.RECEIVED_BY_NEXT : super.getResultReading(statement);
+    }
+
+    /**
+     * Sends a batch without a statement: @@ROWCOUNT, @@ERROR and the transaction stay as they are.
+     */
+    @Override
+    protected void receiveOpenResults(@NotNull Connection connection) throws SQLException {
+        try (java.sql.Statement statement = connection.createStatement()) {
+            // The connection's own query timeout is for the user's statements
+            statement.setQueryTimeout(0);
+            statement.execute(EMPTY_BATCH);
+        }
     }
 
     @NotNull

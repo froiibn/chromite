@@ -44,6 +44,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-06 행을 읽다가 난 오류를 {@link #next()}에서 쿼리 관리자에 알린다. 전에는 {@link #nextRow()}만 알려 JDBC API로 행을 읽는 곳의 오류는
  *   빠졌다 (앱 변경 286, docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
+ * - 2026-12-26 닫거나 읽다가 실패하면 문장에 알려 열린 결과에서 뺀다. {@code DatabaseMetaData}의 결과는 문장이 없어 여기서 열린 결과로 알린다
+ *   (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  */
 public class JDBCResultSetImpl extends AbstractResultSet<JDBCSession, JDBCStatement> implements JDBCResultSet {
 
@@ -87,7 +89,12 @@ public class JDBCResultSetImpl extends AbstractResultSet<JDBCSession, JDBCStatem
         boolean disableLogging
     ) throws SQLException {
         if (statement == null) {
+            // A cursor or collection value: read within its own statement's result, or kept open in a cell for as long as
+            // the user looks at it. Not told to the context, which would keep other sessions waiting for it
             statement = new JDBCFakeStatementImpl(session, null, disableLogging);
+        } else if (statement instanceof JDBCFakeStatementImpl) {
+            // A result of DatabaseMetaData; it ends with the fake statement, which the result set closes
+            session.getExecutionContext().resultOpened(statement, session, session.getDataSource().getResultReading(null));
         }
         return session.getDataSource().getJdbcFactory().createResultSet(
             session, statement, original, disableLogging);
@@ -302,6 +309,9 @@ public class JDBCResultSetImpl extends AbstractResultSet<JDBCSession, JDBCStatem
             if (!disableLogging) {
                 QMUtils.getDefaultHandler().handleFetchError(this, e);
             }
+            if (statement instanceof JDBCStatementImpl<?> owner) {
+                owner.resultSetEnded(this);
+            }
             throw e;
         }
         finally {
@@ -328,6 +338,9 @@ public class JDBCResultSetImpl extends AbstractResultSet<JDBCSession, JDBCStatem
             }
 
             // Close result set
+            if (statement instanceof JDBCStatementImpl<?> owner) {
+                owner.resultSetClosing(this);
+            }
             try {
                 original.close();
             }
@@ -339,6 +352,8 @@ public class JDBCResultSetImpl extends AbstractResultSet<JDBCSession, JDBCStatem
         if (statement instanceof JDBCFakeStatementImpl) {
             // Fake statements are closed by result set close
             statement.close();
+        } else if (statement instanceof JDBCStatementImpl<?> owner) {
+            owner.resultSetEnded(this);
         }
 
         if (JDBCTrace.isApiTraceEnabled()) {

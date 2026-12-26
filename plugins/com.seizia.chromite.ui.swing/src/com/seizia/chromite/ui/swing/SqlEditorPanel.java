@@ -500,6 +500,8 @@ import java.util.regex.Pattern;
  *   거절이 보이지 않았다 (작업 737, docs/chromite/swing-query-commands.md "@include")
  * - 2026-12-26 결과의 컨테이너에 문장이 시작한 DB/스키마를 넘김({@link SQLQueryDataContainer#setResultPlace}): 창을 다른 곳으로 옮긴 뒤의
  *   다시 읽기를 컨테이너가 거절한다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
+ * - 2026-12-26 같은 연결의 다른 읽기 때문에 취소가 미뤄진 동안 상태 칸이 그 까닭을 말함({@link #getCancelingText})
+ *   (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1206,7 +1208,7 @@ final class SqlEditorPanel extends JPanel {
             if (!resultReads.isEmpty()) {
                 ResultRead read = resultReads.values().iterator().next();
                 statusLine.setState(QueryStatusLine.State.EXECUTING, NLS.bind(EditorMessages.editor_sql_state_elapsed,
-                    read.cancelRequested ? EditorMessages.editor_sql_canceling : read.text,
+                    read.cancelRequested ? getCancelingText() : read.text,
                     formatElapsed(System.currentTimeMillis() - read.startTime, false)));
             }
             return;
@@ -1215,13 +1217,20 @@ final class SqlEditorPanel extends JPanel {
         int count = run.elements.size();
         String text;
         if (run.stateText != null) {
-            text = NLS.bind(EditorMessages.editor_sql_state_elapsed, run.stateText, elapsed);
+            text = NLS.bind(EditorMessages.editor_sql_state_elapsed, run.cancelRequested ? getCancelingText() : run.stateText, elapsed);
         } else if (count > 1 && run.statementNumber > 0) {
             text = NLS.bind(EditorMessages.editor_sql_executing_statement, new Object[]{run.statementNumber, count, elapsed});
         } else {
             text = NLS.bind(EditorMessages.editor_sql_executing_elapsed, elapsed);
         }
         statusLine.setState(QueryStatusLine.State.EXECUTING, text);
+    }
+
+    // A held cancel may take as long as the other read, and "canceling" would not say why
+    @NotNull
+    private String getCancelingText() {
+        DBCExecutionContext context = getExecutionContext();
+        return context != null && context.isCancelHeld() ? EditorMessages.editor_sql_cancel_held : EditorMessages.editor_sql_canceling;
     }
 
     /**

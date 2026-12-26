@@ -219,6 +219,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   준 호출도 옮긴 DB에서 읽고 썼다. 풀의 키는 소문자로 바꾼 이름이 아니라 모델이 찾은 DB의 이름({@link #findDatabase}): 대소문자를 가리는
  *   서버에서 {@code Sales}와 {@code sales}가 한 세션을 썼다. DB를 바꿀 수 없는 드라이버에서는 다른 DB를 조용히 무시하지 않고 거절함
  *   (작업 747, docs/chromite/ai-agent.md "호출이 시작하는 DB와 스키마")
+ * - 2026-12-26 공유 세션에서 다른 세션이 결과를 읽는 동안의 취소({@link StatementBlock}): 버리지 않고 문맥이 미뤘다가 보낸다
+ *   (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  */
 public final class AgentSql {
 
@@ -2266,6 +2268,7 @@ public final class AgentSql {
         private final Statement statement;
         // In the span: only then a cancel for this statement goes to the driver
         private volatile boolean inSpan;
+        private volatile Thread thread;
 
         StatementBlock(@NotNull JDBCSession session, @Nullable Statement statement) {
             this.session = session;
@@ -2279,6 +2282,7 @@ public final class AgentSql {
         void started() throws SQLException {
             // The wait is outside the cancel gate: a cancel of the other session's statement must pass it meanwhile
             context.statementExecuteStarted(statement, session);
+            thread = Thread.currentThread();
             context.driverCallStarted(() -> inSpan = true);
         }
 
@@ -2306,7 +2310,8 @@ public final class AgentSql {
 
         /**
          * @return whether the statement or call was canceled: its wait for the connection ended, or the driver's cancel was
-         * sent (false: the statement left its span first, or it is about to wait behind another session's statement)
+         * sent, or it is held until another session's read ends (false: the statement left its span first, or it is about to
+         * wait behind another session's statement)
          */
         boolean cancel() throws DBException {
             if (context.cancelWaiting(session)) {
@@ -2316,7 +2321,7 @@ public final class AgentSql {
             if (statement == null) {
                 return false;
             }
-            return context.sendCancel(() -> inSpan && !context.isServingOtherSession(session), () -> {
+            return context.cancelCall(session, thread, () -> inSpan, () -> !context.isServingOtherSession(session), () -> {
                 try {
                     statement.cancel();
                 } catch (SQLException e) {

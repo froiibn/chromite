@@ -82,6 +82,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-12-12 {@link #cancelCurrentExecution}의 기본(스레드 인터럽트만)은 false를 돌려준다. 그러면 세션이 연 문장들의 취소를 보낸다.
  *   SQL Server와 MariaDB/MySQL에서 결과를 읽는 동안의 중지가 서버의 요청을 멈추지 못했다 (앱 변경 328, docs/chromite/transactions.md
  *   "결과를 읽는 중의 중지")
+ * - 2026-12-26 {@link #getResultReading}, {@link #receiveOpenResults}: 다 읽지 않은 결과가 연결을 어떻게 쓰는지 드라이버를 아는 데이터 원본이
+ *   답한다. 모르는 드라이버에서는 다른 세션의 취소를 미룬다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -995,6 +997,25 @@ public abstract class JDBCDataSource extends AbstractDataSource
             connectionThread.interrupt();
         }
         return false;
+    }
+
+    /**
+     * What the result of an executed statement does on the connection until it is closed. The default is for a driver
+     * that is not known: its cancel may reach whatever the connection runs.
+     *
+     * @param statement the driver's statement that has a result, or null for a result of {@code DatabaseMetaData}
+     */
+    @NotNull
+    public JDBCResultReading getResultReading(@Nullable Statement statement) throws SQLException {
+        return JDBCResultReading.SHARED;
+    }
+
+    /**
+     * Makes the driver receive the open results of the connection to their end, without changing anything in the server's
+     * session ({@link JDBCResultReading#RECEIVED_BY_NEXT}). Returns when they are received.
+     */
+    protected void receiveOpenResults(@NotNull Connection connection) throws SQLException {
+        // Only for data sources that answer RECEIVED_BY_NEXT
     }
 
     /////////////////////////////////////////////////

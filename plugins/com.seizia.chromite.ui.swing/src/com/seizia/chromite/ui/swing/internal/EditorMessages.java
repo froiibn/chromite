@@ -172,6 +172,7 @@ public class EditorMessages extends NLS {
     public static String editor_sql_waiting_actual_plan;
     public static String editor_sql_connecting;
     public static String editor_sql_canceling;
+    public static String editor_sql_cancel_held;
     public static String editor_sql_executing_statement;
     public static String editor_sql_executing_elapsed;
     public static String editor_sql_state_elapsed;

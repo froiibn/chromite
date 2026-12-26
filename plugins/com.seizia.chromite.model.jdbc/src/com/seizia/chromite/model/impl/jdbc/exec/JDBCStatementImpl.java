@@ -32,6 +32,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.AbstractStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
+import com.seizia.chromite.model.impl.jdbc.JDBCResultReading;
 import com.seizia.chromite.model.impl.jdbc.JDBCTrace;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -86,6 +87,8 @@ import java.util.List;
  *   추적하지 않아 읽기 속도는 그대로다 (앱 변경 328, docs/chromite/transactions.md "결과를 읽는 중의 중지")
  * - 2026-12-21 Chromite: 블록 시작의 주석 속 {@code JDBCUtils.limitQueryLength} 호출을 지움. 그 메서드를 지웠다 (작업 667,
  *   docs/chromite/model-fixes.md "작업 중 찾은 죽은 코드와 틀린 주석")
+ * - 2026-12-26 execute 앞부터 결과나 문장을 닫거나 다시 실행하거나 실패할 때까지 문맥에 열린 결과로 알린다. 다른 세션이 결과를
+ *   읽는 동안의 취소는 그 읽기를 멈출 수 있어 문맥이 미룬다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -111,6 +114,14 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     private boolean closed;
     // In a tracked driver call (execute or result open): only then a cancel for this statement goes to the driver
     private volatile boolean inDriverCall;
+    // The number and thread of the last such call: a cancel held for one call must not reach a later one
+    private volatile int driverCallNumber;
+    private volatile Thread driverCallThread;
+    // The last execute returned a result set
+    private boolean hasResult;
+    // The result of the statement itself, not its generated keys or a cursor value
+    @Nullable
+    private JDBCResultSet ownResult;
 
     public JDBCStatementImpl(
         @NotNull JDBCSession connection,
@@ -121,6 +132,9 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         super(connection);
         this.disableLogging = disableLogging;
         this.query = queryString;
+        if (connection instanceof JDBCConnectionImpl session) {
+            session.callStarted();
+        }
 
         if (isQMLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleStatementOpen(this);
@@ -189,8 +203,12 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
             return;
         }
         // Once the statement left its driver call, MariaDB's cancel (KILL QUERY) would stop the session's next statement
-        if (!connection.getExecutionContext().sendCancel(
-            () -> inDriverCall,
+        int callNumber = driverCallNumber;
+        if (!connection.getExecutionContext().cancelCall(
+            connection,
+            driverCallThread,
+            () -> inDriverCall && driverCallNumber == callNumber,
+            () -> true,
             () -> getConnection().getDataSource().cancelStatementExecute(monitor, this))
         ) {
             log.debug("Statement is no longer in its driver call; cancel not sent");
@@ -198,7 +216,14 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     }
 
     private void driverCallStarted() {
-        connection.getExecutionContext().driverCallStarted(() -> inDriverCall = true);
+        if (connection instanceof JDBCConnectionImpl session) {
+            session.callStarted();
+        }
+        connection.getExecutionContext().driverCallStarted(() -> {
+            driverCallNumber++;
+            driverCallThread = Thread.currentThread();
+            inDriverCall = true;
+        });
     }
 
     private void driverCallEnded() {
@@ -222,6 +247,61 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
             }
         } finally {
             this.endBlock();
+        }
+    }
+
+    // The statement is about to get a result: other sessions are kept from it as its driver needs
+    private void resultOpened() {
+        if (!waitsForConnection()) {
+            return;
+        }
+        JDBCResultReading reading;
+        try {
+            reading = connection.getDataSource().getResultReading(getOriginal());
+        } catch (Throwable e) {
+            log.debug("Can't tell how the driver reads the result: " + e.getMessage());
+            reading = JDBCResultReading.SHARED;
+        }
+        connection.getExecutionContext().resultOpened(this, connection, reading);
+    }
+
+    private void resultClosed() {
+        connection.getExecutionContext().resultClosed(this);
+    }
+
+    /**
+     * A result set made with this statement is about to be closed.
+     */
+    void resultSetClosing(@NotNull JDBCResultSet resultSet) {
+        if (resultSet == ownResult) {
+            connection.getExecutionContext().resultClosing(this);
+        }
+    }
+
+    /**
+     * A result set made with this statement was closed, or failed.
+     */
+    void resultSetEnded(@NotNull JDBCResultSet resultSet) {
+        if (resultSet == ownResult) {
+            ownResult = null;
+            resultClosed();
+        }
+    }
+
+    private boolean moveToNextResult(@NotNull DriverCall<Boolean> call) throws SQLException {
+        // Before the call: closing the result before it ended that result, and the driver goes on receiving the same response
+        resultOpened();
+        boolean hasResult = false;
+        try {
+            hasResult = callTracked(call);
+            return hasResult;
+        } catch (SQLException e) {
+            handleMoreResultsError(e);
+            throw e;
+        } finally {
+            if (!hasResult) {
+                resultClosed();
+            }
         }
     }
 
@@ -303,6 +383,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
                 this.driverCallEnded();
             }
         } catch (SQLException e) {
+            resultClosed();
             throw new DBCException(e, connection.getExecutionContext());
         } finally {
             this.endBlock();
@@ -313,7 +394,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     @Override
     public JDBCResultSet openGeneratedKeysResultSet() throws DBCException {
         try {
-            return makeResultSet(getOriginal().getGeneratedKeys());
+            return makeKeysResultSet();
         } catch (SQLException e) {
             throw new DBCException(e, connection.getExecutionContext());
         }
@@ -385,8 +466,20 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         return dbResult;
     }
 
+    @Nullable
+    private JDBCResultSet makeKeysResultSet() throws SQLException {
+        JDBCResultSet own = ownResult;
+        try {
+            return makeResultSet(getOriginal().getGeneratedKeys());
+        } finally {
+            ownResult = own;
+        }
+    }
+
     protected JDBCResultSet createResultSetImpl(ResultSet resultSet) throws SQLException {
-        return connection.getDataSource().getJdbcFactory().createResultSet(connection, this, resultSet, disableLogging);
+        hasResult = true;
+        ownResult = connection.getDataSource().getJdbcFactory().createResultSet(connection, this, resultSet, disableLogging);
+        return ownResult;
     }
 
     ////////////////////////////////////////////////////////////////////
@@ -395,6 +488,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     /// /////////////////////////////////////////////////////////////////
 
     protected boolean handleExecuteResult(boolean result) {
+        hasResult = result;
         return result;
     }
 
@@ -422,6 +516,10 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         this.executeError = null;
         this.startedAborted = false;
         this.abortedEndWarning = null;
+        // Running the statement again ends its result
+        this.ownResult = null;
+        this.hasResult = false;
+        resultClosed();
         // A commit that follows the session's earlier statement can no longer come
         this.connection.getExecutionContext().abortedEndMarkExpired(connection);
         this.connection.getExecutionContext().lockStatementExecution(this);
@@ -446,6 +544,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
                 throw e;
             }
         }
+        resultOpened();
         // Read after the wait: another session's statement on the connection may have aborted or ended the transaction
         this.startedAborted = isTransactionAborted();
         this.driverCallStarted();
@@ -454,6 +553,9 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     }
 
     protected void afterExecute() {
+        if (!hasResult) {
+            resultClosed();
+        }
         // Before the other session's statements may run: a transaction this statement ended is begun again (SQLite)
         JDBCTransactionRestore.End restoredEnd =
             this.connection.getExecutionContext().statementExecuteEnded(this, getQueryString(), executeError);
@@ -677,6 +779,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 */
 
         // Close statement
+        connection.getExecutionContext().resultClosing(this);
         Throwable closeError = null;
         try {
             if (waitsForConnection()) {
@@ -698,6 +801,9 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         } catch (Throwable e) {
             closeError = e;
         }
+        // After the driver's close, which may receive the rest of the result
+        this.ownResult = null;
+        resultClosed();
 
         this.closed = true;
         getConnection().getExecutionContext().unlockStatementExecution(this);
@@ -862,12 +968,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
     @Override
     public boolean getMoreResults() throws SQLException {
-        try {
-            return callTracked(() -> getOriginal().getMoreResults());
-        } catch (SQLException e) {
-            handleMoreResultsError(e);
-            throw e;
-        }
+        return moveToNextResult(() -> getOriginal().getMoreResults());
     }
 
     /**
@@ -922,18 +1023,13 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
     @Override
     public boolean getMoreResults(int current) throws SQLException {
-        try {
-            return callTracked(() -> getOriginal().getMoreResults(current));
-        } catch (SQLException e) {
-            handleMoreResultsError(e);
-            throw e;
-        }
+        return moveToNextResult(() -> getOriginal().getMoreResults(current));
     }
 
     @Nullable
     @Override
     public ResultSet getGeneratedKeys() throws SQLException {
-        return makeResultSet(getOriginal().getGeneratedKeys());
+        return makeKeysResultSet();
     }
 
     @Override
