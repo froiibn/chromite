@@ -61,6 +61,10 @@ import java.util.regex.Pattern;
  * persisted, the column's own {@code DEFAULT} clause already shows it.
  *
  * @author Mimer Information Technology
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #isInUniqueKey} reads nothing from the server. The column icon calls it on the EDT (task 758,
+ *   docs/chromite/column-key-icons.md).
  */
 public class MimerTableColumn extends GenericTableColumn {
 
@@ -135,7 +139,7 @@ public class MimerTableColumn extends GenericTableColumn {
      * CustomFormEditor}, used automatically since this plugin has no column-specific create
      * dialog of its own) never triggers - it always reads properties with a {@code null} monitor,
      * so a lazy property renders blank there. Resolving with a throwaway {@link
-     * VoidProgressMonitor} instead - same forced-blocking-load idiom {@link #isInUniqueKey}
+     * VoidProgressMonitor} instead - same forced-blocking-load idiom {@link #getTypeName}
      * already uses in this same class - works in the grid, the properties panel, and that create
      * dialog alike.
      * <p>
@@ -392,12 +396,9 @@ public class MimerTableColumn extends GenericTableColumn {
     }
 
     /**
-     * {@code GenericTableColumn.isInUniqueKey()} - what drives the "key" icon overlay in the
-     * Columns tree - only ever checks whatever's already cached, never forces a load; the cache
-     * only actually gets populated once something reads the table's Constraints with a real
-     * monitor, normally only triggered by expanding that folder. This override forces the load
-     * instead - a throwaway {@code VoidProgressMonitor} is safe since the cache is per-table and
-     * only the first column checked for a given table actually queries the server.
+     * Drives the "key" icon overlay in the Columns tree. Like {@code GenericTableColumn}'s it only
+     * checks what is already cached: the icon asks while it is painted. The navigator reads the
+     * table's constraints with its list of columns ({@code GenericTableBase.readAttributeKeys}).
      * <p>
      * Filters to {@code PRIMARY_KEY} constraints only, not the generic "any unique key" behavior
      * other DBeaver plugins use. {@code GenericUniqueKey} is also what {@code CHECK} constraints
@@ -409,17 +410,13 @@ public class MimerTableColumn extends GenericTableColumn {
      */
     @Override
     public boolean isInUniqueKey() {
-        try {
-            List<GenericUniqueKey> constraints = getTable().getConstraints(new VoidProgressMonitor());
-            if (constraints != null) {
-                for (GenericUniqueKey key : constraints) {
-                    if (key.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY && key.hasColumn(this)) {
-                        return true;
-                    }
+        List<GenericUniqueKey> constraints = getTable().getContainer().getConstraintKeysCache().getCachedObjects(getTable());
+        if (constraints != null) {
+            for (GenericUniqueKey key : constraints) {
+                if (key.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY && key.hasColumn(this)) {
+                    return true;
                 }
             }
-        } catch (DBException e) {
-            log.debug("Can't load constraints for '" + getTable().getName() + "' to resolve the key icon", e);
         }
         return false;
     }

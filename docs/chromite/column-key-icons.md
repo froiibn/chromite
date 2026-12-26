@@ -55,7 +55,7 @@ CUBRID는 늘 키가 아니라고 답했다.
 | Exasol | 보임(고침, 코드로만 확인) | 기본 키만. 그릴 때 서버를 부르지 않는다 |
 | CUBRID | 보임(고침, 코드로만 확인) | 기본 키만 |
 | Altibase, ShardSphere | 보임(755에서 고침, 코드로만 확인) | 자기 열 클래스가 키를 다시 정하지 않는 Generic 테이블이다. 고유 키의 열도. ShardSphere의 스트림 테이블에는 없다 |
-| Mimer | 보임(코드로만 확인) | 기본 키만. 그릴 때 `getConstraints`를 부르지만 Generic 테이블이라 미리 읽힌다. 키 조회가 거절되면 그릴 때 다시 묻는다. 고치지 않았다 |
+| Mimer | 보임(코드로만 확인) | 기본 키만. Generic 테이블이 읽어 둔 캐시만 본다 |
 | HANA, Vertica, ClickHouse 등 나머지 | 보임(755에서 고침, 코드로만 확인) | 키를 다시 정하는 열 클래스가 없다. Generic과 같다 |
 
 ## 남은 것
@@ -108,5 +108,6 @@ CUBRID는 늘 키가 아니라고 답했다.
 
 ## 변경 이력
 
+- 2026-12-26 작업 758(`chromite/task-758-mimer-key-icon`): Mimer의 아이콘이 그릴 때 서버에서 키를 읽지 않음. 전에는 키 조회가 거절되면 그릴 때마다 EDT에서 다시 물었다. 서버가 없어 코드로만 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Mimer의 열 목록
 - 2026-12-26 작업 757(`chromite/task-757-key-icons-drivers`): SQL Server(테이블 형식 포함), Oracle, Db2, Exasol, CUBRID. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 드라이버와 YashanDB의 열 목록(개체 탐색기, 개체 세부 정보)
 - 2026-12-26 작업 755(`chromite/task-755-key-icons`): 처음 만듦. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열과 Generic 드라이버의 열 목록(개체 탐색기, 개체 세부 정보)
