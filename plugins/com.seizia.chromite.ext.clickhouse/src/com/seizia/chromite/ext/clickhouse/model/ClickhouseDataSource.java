@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.clickhouse.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.ext.clickhouse.ClickhouseConstants;
@@ -58,6 +59,16 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.*;
 
+/**
+ * ClickHouse data source.
+ *
+ * 설계: 취소는 드라이버의 취소를 먼저 부르고, 세션이 바빠 거절되면 새 세션에서 {@code KILL QUERY}를 보낸다. 실패는 다른 DB처럼 호출자에게
+ * 던진다. 삼키면 문장이 서버에서 계속 도는데 취소된 것으로 보인다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@link #cancelStatementExecute}: "세션이 바쁨"이 아닌 취소 오류를 삼키지 않고, 글이 없는 오류에서 NPE를 내지 않음.
+ *   {@link #fallbackForServerID}: 드라이버가 쿼리 ID를 주지 않으면 오류 (작업 786, docs/chromite/model-fixes.md "ClickHouse의 취소 오류")
+ */
 public class ClickhouseDataSource extends GenericDataSource {
 
     private static final Log log = Log.getLog(ClickhouseDataSource.class);
@@ -195,8 +206,13 @@ public class ClickhouseDataSource extends GenericDataSource {
 
             super.cancelStatementExecute(monitor, statement);
         } catch (Throwable ex) {
-            if (ex.getMessage().contains(ClickhouseConstants.SESSION_BUSY_ERROR_CODE_MESSAGE)) {
+            if (CommonUtils.notEmpty(ex.getMessage()).contains(ClickhouseConstants.SESSION_BUSY_ERROR_CODE_MESSAGE)) {
                 fallbackForServerID(monitor, statement);
+            } else if (ex instanceof DBException dbe) {
+                throw dbe;
+            } else {
+                // The callers that cancel several statements go on to the next one only after a DBException
+                throw new DBDatabaseException("Error during cancelling query", ex, this);
             }
         }
     }
@@ -213,6 +229,10 @@ public class ClickhouseDataSource extends GenericDataSource {
                     new Class[0],
                     new Object[0]
                 );
+                if (CommonUtils.isEmpty(getLastQueryId)) {
+                    // KILL QUERY without an ID finds no query and succeeds
+                    throw new DBCException("The driver does not tell the ID of the query");
+                }
                 dbStat.execute("KILL QUERY WHERE query_id='%s'".formatted(getLastQueryId));
             }
         } catch (Throwable e) {

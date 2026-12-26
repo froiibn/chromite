@@ -3531,6 +3531,22 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 고친 것: 글이 없으면 빈 글로 본다. 어느 종류에도 맞지 않으므로 다른 DB처럼 공통 판정(`JDBCDataSource`)이 정한다.
 - 같은 원인의 다른 경우: `discoverErrorType`을 재정의한 나머지(Altibase, DB2, GBase 8s, HANA, Hive, SQL Server, MySQL, Oracle, PostgreSQL과 Redshift,
   SQLite, Timeplus, Trino)를 모두 읽었다. 오류 번호나 SQLState를 쓰거나, 글을 쓰기 전에 비었는지 보거나, 상수의 `equals`로 견주므로 같은 결함이 없다.
+## ClickHouse의 취소 오류 (2026-12-27, 작업 786)
+
+- 증상: ClickHouse에서 문장 취소가 실패해도 알 수 없다. 문장은 서버에서 계속 돈다.
+- 원인: `ClickhouseDataSource.cancelStatementExecute`가 드라이버의 취소 오류를 모두 잡아, 세션이 바쁘다는 오류(`Code: 373`)만 새 세션의
+  `KILL QUERY`(`fallbackForServerID`)로 다시 하고 나머지는 버렸다. 글이 없는 오류(`SQLException`이 아닌 드라이버 오류)에서는
+  `getMessage().contains`가 NPE를 내어 원래 오류를 덮었다.
+- 고친 것
+  - 바쁜 세션이 아닌 오류는 호출자에게 던진다. `SQLException`은 `JDBCDataSource`가 만든 `DBDatabaseException` 그대로, 드라이버의 런타임 오류는
+    Oracle처럼 `DBDatabaseException`에 담는다. 문장 여러 개를 취소하는 호출자는 `DBException`만 잡고 다음 문장으로 넘어가기 때문이다. 드라이버가 취소를 지원하지 않는 오류는 전처럼 `JDBCDataSource`가 무시한다. 던진 오류는 다른 DB처럼
+    `AbstractJob`의 취소 작업이 로그에 쓰고 작업의 오류로 돌려준다. 세션 취소(`JDBCConnectionImpl.cancelOpenStatements`)는 문장마다 로그에 쓴다.
+  - 새 세션의 취소가 실패하면 전에도 `DBCException`으로 던졌다. 다만 드라이버가 쿼리 ID를 주지 않으면 `query_id='null'`로 보내 아무것도 멈추지 않고
+    성공했다. 이제 오류다.
+- 같은 원인의 다른 경우: `cancelStatementExecute`를 재정의한 것은 Oracle뿐이고 모든 오류를 던진다. `cancelCurrentExecution`을 재정의한
+  PostgreSQL과 Oracle도 그렇다. ClickHouse 데이터 소스의 나머지 `catch`는 원인을 담아 던지거나 로그에 쓴다.
+- 확인하지 못한 것: ClickHouse 서버와 드라이버가 없어 가짜 문장으로 메서드만 불렀다. `KILL QUERY`가 맞는 쿼리를 찾지 못한 경우(이미 끝남, 권한 없음)는
+  결과를 읽지 않아 여전히 알 수 없다.
 
 ## 확인 (2026-11-07)
 
@@ -4014,3 +4030,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   `splitFullIdentifier`가 두 번 쓴 닫는 따옴표를 되돌림. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이름에 따옴표가 든 객체의 모든 SQL 만들기, 자동 완성, 형식 이름 찾기.
 - 2026-12-27 "Exasol의 글 없는 오류"(작업 781, `chromite/task-781-exasol-error-type`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Exasol
   연결의 오류 표시와 연결 끊김 판정.
+- 2026-12-27 "ClickHouse의 취소 오류"(작업 786, `chromite/task-786-clickhouse-cancel-error`): 실패한 취소를 삼키지 않음. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: ClickHouse 연결의 문장 취소.
