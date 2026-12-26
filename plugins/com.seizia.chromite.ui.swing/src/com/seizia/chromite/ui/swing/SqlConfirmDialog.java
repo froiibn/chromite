@@ -22,6 +22,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.ProxyProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
@@ -44,11 +45,13 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * 실행하기 전에 실행할 SQL을 읽기 전용으로 보여 주고 Execute/Cancel을 묻는 대화상자.
@@ -76,8 +79,10 @@ import java.util.function.Consumer;
  * - 2026-12-27 확인란 아래의 이유를 한 줄로 자르지 않고 줄을 바꿔 다 보임({@link WrappingNote}): 영어 문구가 기본 폭에서 잘렸다
  * - 2026-12-27 그 줄의 600자 자르기가 두 반쪽 문자를 가르지 않음({@code GeneralUtils.characterEnd}, 작업 774)
  * - 2026-12-27 되돌리기 스크립트의 확인란과 이유 줄을 {@link UndoScriptRow}로 옮김: 결과 표의 저장 확인도 씀 (작업 766)
+ * - 2026-12-27 행을 세고 스크립트를 저장하며 답을 기다리는 부분({@link #askWithRows})과 {@link AffectedRowsPanel}을 Agent의 확인
+ *   ({@link AiConfirmationDialog})도 씀. 세션은 읽을 때마다 받는다 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
-final class SqlConfirmDialog extends JDialog {
+final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
 
     private static final Log log = Log.getLog(SqlConfirmDialog.class);
 
@@ -92,10 +97,12 @@ final class SqlConfirmDialog extends JDialog {
 
     /**
      * @param undoScript what was saved before the statement, null when the user did not ask for it
+     * @param notSent    {@link Choice#CANCEL} although the user chose to execute: a cancel of the reading can still reach the
+     *                   session. The user was told
      */
-    record Answer(@NotNull Choice choice, @Nullable UndoScripts.File undoScript) {
-        static final Answer CANCEL = new Answer(Choice.CANCEL, null);
-        static final Answer EXECUTE = new Answer(Choice.EXECUTE, null);
+    record Answer(@NotNull Choice choice, @Nullable UndoScripts.File undoScript, boolean notSent) {
+        static final Answer CANCEL = new Answer(Choice.CANCEL, null, false);
+        static final Answer EXECUTE = new Answer(Choice.EXECUTE, null, false);
     }
 
     private final Consumer<Choice> listener;
@@ -218,8 +225,19 @@ final class SqlConfirmDialog extends JDialog {
         executeAllButton.setEnabled(enabled);
     }
 
-    // The statement was not sent: the user decides again
-    private void showNotSaved(@NotNull String reason) {
+    @NotNull
+    @Override
+    public AffectedRowsPanel getRowsPanel() {
+        return Objects.requireNonNull(rowsPanel);
+    }
+
+    @Override
+    public void open() {
+        setVisible(true);
+    }
+
+    @Override
+    public void showNotSaved(@NotNull String reason) {
         if (rowsPanel != null) {
             rowsPanel.showNotSaved(reason);
         }
@@ -304,20 +322,52 @@ final class SqlConfirmDialog extends JDialog {
         boolean offerUndo,
         @Nullable DBPDataSourceContainer typeNameOf
     ) {
-        boolean checkUndo = offerUndo && UndoScripts.isSaving();
-        Question question = new Question();
         boolean isDelete = SQLAffectedRowsQuery.isDelete(context.getDataSource(), query);
-        SQLAffectedRowsPreview preview = new SQLAffectedRowsPreview(context, query);
-        question.setReading(preview);
+        return askWithRows(title, monitor, readingMonitor -> new SQLAffectedRowsPreview(context, query), offerUndo,
+            listener -> new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, true,
+                new AffectedRowsPanel(isDelete, ResultSetDisplayOptions.read(context), offerUndo), executeAll, typeNameOf, listener));
+    }
+
+    /**
+     * Opens a dialog and reads the rows of its statement meanwhile in the calling thread, as {@link #confirmWithRows} says.
+     *
+     * @param source the session that will run the statement: it stays taken only when the answer has an undo script
+     * @param create makes the dialog in the EDT; the listener takes its choices
+     */
+    @NotNull
+    static Answer askWithRows(
+        @NotNull String title,
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLAffectedRowsPreview.Source source,
+        boolean offerUndo,
+        @NotNull Function<Consumer<Choice>, AffectedRowsDialog> create
+    ) {
+        Answer answer = Answer.CANCEL;
+        try {
+            answer = readAndAsk(title, monitor, source, offerUndo && UndoScripts.isSaving(), create);
+        } finally {
+            if (answer.undoScript() == null) {
+                source.release();
+            }
+        }
+        return answer;
+    }
+
+    @NotNull
+    private static Answer readAndAsk(
+        @NotNull String title,
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLAffectedRowsPreview.Source source,
+        boolean checkUndo,
+        @NotNull Function<Consumer<Choice>, AffectedRowsDialog> create
+    ) {
+        Question question = new Question();
         // Set and read in the EDT
-        AffectedRowsPanel[] panel = new AffectedRowsPanel[1];
-        SqlConfirmDialog[] shown = new SqlConfirmDialog[1];
+        AffectedRowsDialog[] shown = new AffectedRowsDialog[1];
         SwingUtilities.invokeLater(() -> {
             try {
-                panel[0] = new AffectedRowsPanel(isDelete, ResultSetDisplayOptions.read(context), offerUndo);
-                shown[0] = new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, true, panel[0], executeAll,
-                    typeNameOf, choice -> question.choose(choice, panel[0].isSaving()));
-                shown[0].setVisible(true);
+                shown[0] = create.apply(choice -> question.choose(choice, shown[0].getRowsPanel().isSaving()));
+                shown[0].open();
             } catch (Throwable e) {
                 log.error("Execution confirmation failed", e);
             } finally {
@@ -325,10 +375,17 @@ final class SqlConfirmDialog extends JDialog {
                 question.choose(Choice.CANCEL, false);
             }
         });
-        SQLAffectedRowsPreview.Result result = preview.run(monitor, new SQLAffectedRowsPreview.Receiver() {
+        // Canceled also by an answer: taking the session may have to wait
+        DBRProgressMonitor openMonitor = new ProxyProgressMonitor(monitor) {
+            @Override
+            public boolean isCanceled() {
+                return super.isCanceled() || question.isStopped();
+            }
+        };
+        SQLAffectedRowsPreview.Result result = read(source, openMonitor, question, preview -> preview.run(monitor, new SQLAffectedRowsPreview.Receiver() {
             @Override
             public void rowsCounted(long count) {
-                update(panel, rowsPanel -> rowsPanel.showCount(count));
+                update(shown, rowsPanel -> rowsPanel.showCount(count));
             }
 
             @Override
@@ -336,25 +393,26 @@ final class SqlConfirmDialog extends JDialog {
                 throws DBException {
                 ResultSetCursorView.Snapshot rows = showSizes(
                     ResultSetCursorView.readRows(session, resultSet, "", SQLAffectedRowsPreview.MAX_ROWS), sizedColumns); //$NON-NLS-1$
-                update(panel, rowsPanel -> rowsPanel.showRows(rows));
+                update(shown, rowsPanel -> rowsPanel.showRows(rows));
             }
 
             @Override
             public void rowsNotShown(@NotNull String reason) {
-                update(panel, rowsPanel -> rowsPanel.showNoRows(reason));
+                update(shown, rowsPanel -> rowsPanel.showNoRows(reason));
             }
 
             @Override
             public void undoChecked(@Nullable String refusal) {
-                update(panel, rowsPanel -> rowsPanel.showUndoRefusal(refusal));
+                update(shown, rowsPanel -> rowsPanel.showUndoRefusal(refusal));
             }
-        }, checkUndo);
+        }, checkUndo), error -> new SQLAffectedRowsPreview.Result(getOpenFailure(openMonitor), error));
+        // Not kept while the user thinks
+        source.release();
         if (result.status() == SQLAffectedRowsPreview.Status.SESSION_NOT_FREE) {
             // Only after an answer or a canceled monitor. A late cancel could stop the statement halfway
-            reportNotSent(title, question, shown);
-            return Answer.CANCEL;
+            return reportNotSent(title, question, shown);
         }
-        update(panel, rowsPanel -> rowsPanel.showResult(result));
+        update(shown, rowsPanel -> rowsPanel.showResult(result));
         try {
             while (true) {
                 Question.Reply reply = question.poll();
@@ -366,28 +424,27 @@ final class SqlConfirmDialog extends JDialog {
                     continue;
                 }
                 if (reply.choice() == Choice.CANCEL || !reply.save()) {
-                    return new Answer(reply.choice(), null);
+                    return new Answer(reply.choice(), null, false);
                 }
                 UndoScripts.File undoScript = new UndoScripts.File();
-                SQLAffectedRowsPreview saving = new SQLAffectedRowsPreview(context, query);
-                question.setReading(saving);
-                SQLAffectedRowsPreview.SaveResult saved = saving.save(monitor, undoScript);
+                SQLAffectedRowsPreview.SaveResult saved = read(source, openMonitor, question, saving -> saving.save(monitor, undoScript),
+                    error -> new SQLAffectedRowsPreview.SaveResult(getOpenFailure(openMonitor), error, 0, false));
                 Throwable error = saved.error();
                 if (saved.status() == SQLAffectedRowsPreview.Status.DONE) {
                     try {
                         undoScript.keep(saved.rows(), saved.failureMayChange());
                         if (question.finish() && !monitor.isCanceled()) {
                             close(shown);
-                            return new Answer(reply.choice(), undoScript);
+                            return new Answer(reply.choice(), undoScript, false);
                         }
                     } catch (IOException e) {
                         error = e;
                     }
                 }
                 undoScript.delete();
+                source.release();
                 if (saved.status() == SQLAffectedRowsPreview.Status.SESSION_NOT_FREE) {
-                    reportNotSent(title, question, shown);
-                    return Answer.CANCEL;
+                    return reportNotSent(title, question, shown);
                 }
                 if (question.isCanceled() || monitor.isCanceled()) {
                     close(shown);
@@ -405,6 +462,30 @@ final class SqlConfirmDialog extends JDialog {
             close(shown);
             return Answer.CANCEL;
         }
+    }
+
+    // Takes the session and reads in it; the user's answer reaches the reading
+    @NotNull
+    private static <T> T read(
+        @NotNull SQLAffectedRowsPreview.Source source,
+        @NotNull DBRProgressMonitor openMonitor,
+        @NotNull Question question,
+        @NotNull Function<SQLAffectedRowsPreview, T> reading,
+        @NotNull Function<DBException, T> failed
+    ) {
+        SQLAffectedRowsPreview preview;
+        try {
+            preview = source.open(openMonitor);
+        } catch (DBException e) {
+            return failed.apply(e);
+        }
+        question.setReading(preview);
+        return reading.apply(preview);
+    }
+
+    @NotNull
+    private static SQLAffectedRowsPreview.Status getOpenFailure(@NotNull DBRProgressMonitor openMonitor) {
+        return openMonitor.isCanceled() ? SQLAffectedRowsPreview.Status.CANCELED : SQLAffectedRowsPreview.Status.FAILED;
     }
 
     // The sizes come in columns after those of the table: they are shown in place of the values that were left out
@@ -426,12 +507,14 @@ final class SqlConfirmDialog extends JDialog {
     }
 
     // The message only for a user who chose to execute
-    private static void reportNotSent(@NotNull String title, @NotNull Question question, @NotNull SqlConfirmDialog[] shown) {
+    @NotNull
+    private static Answer reportNotSent(@NotNull String title, @NotNull Question question, @NotNull AffectedRowsDialog[] shown) {
         boolean execute = question.isExecuteChosen();
         close(shown);
         if (execute) {
             DBWorkbench.getPlatformUI().showError(title, EditorMessages.editor_sql_affected_not_sent);
         }
+        return new Answer(Choice.CANCEL, null, execute);
     }
 
     @NotNull
@@ -473,9 +556,14 @@ final class SqlConfirmDialog extends JDialog {
 
         synchronized void setReading(@NotNull SQLAffectedRowsPreview preview) {
             reading = preview;
-            if (canceled) {
+            if (isStopped()) {
                 preview.cancel();
             }
+        }
+
+        // An answer waits: what is being read is of no use
+        synchronized boolean isStopped() {
+            return canceled || !replies.isEmpty();
         }
 
         // Any choice stops what is being read
@@ -519,15 +607,15 @@ final class SqlConfirmDialog extends JDialog {
         }
     }
 
-    private static void update(@NotNull AffectedRowsPanel[] panel, @NotNull Consumer<AffectedRowsPanel> change) {
+    private static void update(@NotNull AffectedRowsDialog[] shown, @NotNull Consumer<AffectedRowsPanel> change) {
         SwingUtilities.invokeLater(() -> {
-            if (panel[0] != null) {
-                change.accept(panel[0]);
+            if (shown[0] != null) {
+                change.accept(shown[0].getRowsPanel());
             }
         });
     }
 
-    private static void close(@NotNull SqlConfirmDialog[] shown) {
+    private static void close(@NotNull AffectedRowsDialog[] shown) {
         SwingUtilities.invokeLater(() -> {
             if (shown[0] != null) {
                 shown[0].dispose();
@@ -538,7 +626,7 @@ final class SqlConfirmDialog extends JDialog {
     /**
      * The number of the rows and the first of them, under the SQL, and the choice of the undo script.
      */
-    private static final class AffectedRowsPanel extends JPanel {
+    static final class AffectedRowsPanel extends JPanel {
         private final boolean delete;
         private final ResultSetDisplayOptions displayOptions;
         private final JLabel spinner = SpinnerIcon.createLabel();

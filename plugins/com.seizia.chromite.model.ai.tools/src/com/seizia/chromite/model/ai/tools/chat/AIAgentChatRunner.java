@@ -95,6 +95,7 @@ import java.util.regex.Pattern;
  *   호출에서 예외를 삼키고 도구의 정적 분류를 카드에 넣었다 (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
  * - 2026-12-27 시스템 프롬프트가 읽기 전용 연결과 회사 정책은 권한 정책으로 풀리지 않는다고 말하고, 화면의 이름(권한 정책 탭, 읽기 전용 연결)을
  *   화면 언어로 부름 (작업 773, docs/chromite/ai-agent.md "요청 크기")
+ * - 2026-12-27 호출의 되돌리기 스크립트를 항목에 둠: 카드가 링크를 보인다 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 public final class AIAgentChatRunner {
 
@@ -363,6 +364,7 @@ public final class AIAgentChatRunner {
         // The card shows the class the executor decided, and none for a call refused before it was decided
         entry.finishTool(result.outcome().name(), result.access() == null ? null : result.access().name(), result.text(),
             System.currentTimeMillis() - start);
+        entry.setUndoScript(result.undoScript());
         if (tool != null && tool.getId().equals(AIAgentToolSets.FIND_TOOLS) && result.outcome() == AIToolOutcome.SUCCESS) {
             for (String found : FindTools.foundIds(result.text())) {
                 chat.addFoundTool(found);

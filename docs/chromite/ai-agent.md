@@ -1384,6 +1384,8 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 - 요청에는 클라이언트(CHAT/MCP), 도구 ID·이름, 실제 분류, 연결, 비밀을 지운 인수, **미리 보기**(실행할 SQL·DDL·명령줄 전체, 또는 쿼리 창에서 바뀌는 글)와
   그 종류(`AIToolPreviewProvider.Kind`: `RUN` / `TEXT_CHANGE`, 2026-11-08), 이유가 있다. 확인 대화상자는 종류로 미리 보기 제목("실행할 내용" / "바뀌는 글")과
   첫 줄을 고른다.
+- `runSql`과 문장이 하나인 `runScript`의 UPDATE·DELETE는 요청에 바뀔 행(`rowChange`, `AIToolRowChange`)이 있다(2026-12-27, 작업 767). 대화상자가 행 수, 처음 10행, 되돌리기 스크립트의
+  확인란을 보인다([undo-script.md](undo-script.md) "Chromite Agent"). 스크립트를 저장했으면 결과 JSON에 `undoScript`(`saved`, `file`, `rows`)가 붙는다. 값과 스크립트의 글은 모델에 보내지 않는다.
 - 처리기가 없으면(화면 없음, 헤드리스) **거부**한다(`DENIED`, "no confirmation UI"). MCP의 기본값도 같다: 실행 중인 앱의 대화상자, 없으면 거부.
 - 확인 대화상자의 "이 연결에서 항상 허용"은 2단계가 `AIToolPolicy.setPermission(연결 ID, 도구 ID, AUTO)`로 구현한다.
 
@@ -1447,6 +1449,7 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 | `outcome` | `SUCCESS`, `ERROR`, `DENIED`, `BLOCKED`, `READ_ONLY`, `CANCELED`, `INVALID` |
 | `durationMs`, `error` | 실행 시간, 오류 문구(부분 실패면 도구 결과의 `error`와 같은 요약, 아래 "배치의 부분 실패") |
 | `transactionsBeforeCall` | 트랜잭션 질문에 Commit / Roll back으로 답했을 때만: `{"action": "COMMITTED"\|"ROLLED_BACK", "count": n}`. 그런 호출의 정책 판정은 대개 AUTO라 이것이 사용자의 결정을 남긴다. Cancel은 `outcome` DENIED와 `error`로 남는다 |
+| `undoScript` | 되돌리기 스크립트를 저장한 호출만: `{"saved": true, "file": 파일 이름, "rows": n}`([undo-script.md](undo-script.md) "Chromite Agent") |
 
 파일이 10 MB를 넘으면 `audit.1.jsonl`로 바꾸고 새로 시작한다(하나만 보관).
 
@@ -1977,6 +1980,8 @@ OpenAI가 되었다.
   회사 정책의 상한이 있는 호출에는 확인란이 없다: 저장해도 효과가 없다.
   트랜잭션 질문(제목 "Open Transaction"/"열린 트랜잭션"): 열린 트랜잭션 목록과 Commit / Roll back / Cancel. 커밋할 수 없는 트랜잭션이 있으면 Commit을 끈다.
 - 기본 단추는 Deny / Cancel, Esc와 창 닫기도 거부다.
+- UPDATE·DELETE 하나의 호출에는 인수 표 아래에 바뀔 행 수, 처음 10행, 되돌리기 스크립트의 확인란이 있다(2026-12-27, 작업 767). 쿼리 창의 질문과 같은 패널이다. 스크립트를 저장하는 동안
+  대화상자는 열려 있고, 저장하지 못하면 이유를 보이고 다시 묻는다. "항상 허용"은 호출이 허용된 뒤에 저장한다.
 
 ### 편집기 연결
 
@@ -3726,6 +3731,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 `runSql`과 문장이 하나인 `runScript`의 질문에 바뀔 행과 되돌리기 스크립트(작업 767, `chromite/task-767-undo-agent`, [undo-script.md](undo-script.md) "Chromite Agent").
+  에이전트의 세션을 기다리는 동안에도 취소가 듣는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 확인 대화상자, "항상 허용", 도구 카드, 감사 기록, MCP 호출의 취소.
 - 2026-12-27 `listRoutines`가 PostgreSQL과 SQL Server의 프로시저를 `FUNCTION`으로 적던 것을 고치고, 이름이 같은 함수와 프로시저를 각각 적음(작업 780,
   `chromite/task-780-agent-routine-types`, 위 "루틴의 종류"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `listRoutines`의 종류와 순서,
   `searchObjects`의 루틴.

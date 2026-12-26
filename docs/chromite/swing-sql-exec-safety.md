@@ -2026,7 +2026,7 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 
 표 아래의 확인란은 바뀔 행의 원래 값을 저장한다([undo-script.md](undo-script.md)). 문장이 여럿이면 질문에 모두 실행 단추가 있다(같은 문서).
 
-결과 표 저장, Chromite Agent, `@ai`, 예약 실행, MERGE, INSERT에는 없다.
+Chromite Agent의 호출을 묻는 대화상자도 같은 패널을 보인다(같은 문서 "Chromite Agent"). 결과 표 저장, `@ai`, 예약 실행, MERGE, INSERT에는 없다.
 
 ### 구조
 
@@ -2040,7 +2040,7 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 | `model.sql/exec/SQLQueryExecuteHandler.java`, `SQLQueryExecuteJob.java` | `confirmQueryExecution`에 세션을 넘긴다. 매개변수를 질문보다 먼저 채운다 |
 | `model.sql/exec/SQLReadOnlyCheck.java` | 토큰 읽기(`getCodeTokens`)와 `isTransactSql`을 패키지 안에 연다. 판단은 같다 |
 | `ui.swing/SqlExecutionSafety.java`, `SqlEditorPanel.java` | 두 질문에서 미리 보기를 부른다 |
-| `ui.swing/SqlConfirmDialog.java` | `confirmWithRows`: 대화상자를 먼저 열고 부른 Job 스레드에서 센다 |
+| `ui.swing/SqlConfirmDialog.java` | `confirmWithRows`: 대화상자를 먼저 열고 부른 Job 스레드에서 센다. `askWithRows`는 에이전트의 질문도 쓴다 |
 | `ui.swing/ResultSetCursorView.java` | 행 읽기(`readRows`)와 표(`createTable`)를 메서드로 나눠 함께 쓴다. 커서 보기의 동작은 같다 |
 
 ### 세는 문장
@@ -2607,3 +2607,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위험한 문 확인, Chromite Agent의 위험 분류
 - 2026-12-27 작업 784(`chromite/task-784-with-search-cycle-change`): PostgreSQL의 SEARCH·CYCLE 절 뒤의 문장을 읽기 전용 거절, 쓰기 허용 시간, 스마트 커밋, 위험한 문 확인이 봄
   (위 "WITH 목록의 SEARCH·CYCLE 절"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `WITH`로 시작하는 글의 위 네 판단, 쿼리 관리자의 트랜잭션 기록
+- 2026-12-27 작업 767(`chromite/task-767-undo-agent`): "바뀔 행 미리 보기"를 Chromite Agent의 질문도 씀. 앱의 기록에 문장이 없는 세션은 부른 쪽이 열린 트랜잭션과 다음 트랜잭션의 설정을
+  알린다. 쿼리 창의 질문은 그대로다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 실행 확인 질문

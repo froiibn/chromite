@@ -63,6 +63,7 @@ import java.util.Map;
  *   (앱 변경 345, docs/chromite/ai-agent.md "감사 기록")
  * - 2026-12-21 2,000자를 넘는 인수를 두 반쪽 문자 사이에서 자르지 않음({@link AITextUtils#characterEnd}). 반쪽이 남으면 기록 줄을 UTF-8로
  *   쓰지 못해 그 호출의 기록이 통째로 빠졌다 (결함 654, docs/chromite/ai-agent.md "감사 기록")
+ * - 2026-12-27 호출의 되돌리기 스크립트({@code undoScript}: 파일 이름과 행 수)를 기록함 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 public final class AIToolAuditLog {
 
@@ -96,7 +97,8 @@ public final class AIToolAuditLog {
         long durationMs,
         @Nullable String error,
         @Nullable String transactionAction,
-        int transactionCount
+        int transactionCount,
+        @Nullable AIToolRowChange.Outcome undoScript
     ) {
         @NotNull
         JsonObject toJson() {
@@ -132,6 +134,7 @@ public final class AIToolAuditLog {
                 transactions.addProperty("count", transactionCount);
                 json.add(AIToolExecutor.RESULT_TRANSACTIONS_BEFORE_CALL, transactions);
             }
+            AIToolExecutor.addUndoScript(json, undoScript);
             return json;
         }
     }
@@ -158,6 +161,7 @@ public final class AIToolAuditLog {
      * @param transactionAction the user's answer to a transaction question, carried out before the call
      *                          ({@code COMMITTED} or {@code ROLLED_BACK}), or null when there was no such question
      * @param transactionCount  number of uncommitted transactions that answer ended
+     * @param undoScript        the undo script of the call, or null
      */
     @NotNull
     public static Entry newEntry(
@@ -172,7 +176,8 @@ public final class AIToolAuditLog {
         long durationMs,
         @Nullable String error,
         @Nullable String transactionAction,
-        int transactionCount
+        int transactionCount,
+        @Nullable AIToolRowChange.Outcome undoScript
     ) {
         return new Entry(
             OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
@@ -189,7 +194,8 @@ public final class AIToolAuditLog {
             durationMs,
             error,
             transactionAction,
-            transactionCount
+            transactionCount,
+            undoScript
         );
     }
 

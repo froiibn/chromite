@@ -49,6 +49,7 @@ import com.seizia.chromite.model.DBPEventListener;
 import com.seizia.chromite.model.DBPTransactionIsolation;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIAgentServices;
+import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.app.DBPWorkspace;
@@ -458,6 +459,8 @@ import java.util.stream.Collectors;
  * - 2026-12-26 쿼리 기록과 Query Manager의 문장을 연결의 기본 DB 대신 돌았던 DB/스키마에서 엶({@link #openRecordedText})
  *   (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
  * - 2026-12-26 회사 정책이 Chromite Agent를 끄면 도구 창을 보이지 않고 그 명령을 끔 (작업 739, docs/chromite/company-policy.md)
+ * - 2026-12-27 Chromite Agent의 호출이 저장한 되돌리기 스크립트를 카드의 링크와 MCP 호출의 알림({@link #reportUndoScript})에서 엶
+ *   (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -917,6 +920,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             public void openOptions(@NotNull String pageId) {
                 OptionsDialog.open(MainFrame.this, pageId);
             }
+
+            @Override
+            public void openUndoScript(@NotNull AIToolRowChange.Outcome undoScript) {
+                MainFrame.this.openUndoScript(undoScript);
+            }
         });
         // Below the Query Library in the right column, shown; the chat gets the larger part of the height. Without the Query
         // Library it goes below the upper tool window that is shown instead (Properties), else it makes the column
@@ -925,7 +933,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             ToolWindowDocking.Place.next(propertiesWindow.getId(), DockingRegion.SOUTH, 1 - UPPER_RIGHT_SHARE),
             ToolWindowDocking.Place.edge(DockingRegion.EAST, DEFAULT_RIGHT_SHARE));
         // Tool calls of the in-app chat and of the MCP server ask in this window; the editor tools open, read and edit its query windows
-        AIAgentServices.setConfirmationHandler(new AiConfirmationDialog.Handler(() -> this));
+        AIAgentServices.setConfirmationHandler(new AiConfirmationDialog.Handler(() -> this, this::reportUndoScript));
         AIAgentServices.setEditorBridge(new AiQueryWindowBridge(this::getEditors, this::getActiveEditor, this::showQueryWindow, aiAssistantPanel));
         // Saved tasks (backups, restores, native script runs): a tab next to the Query Library, hidden until opened
         ToolWindow tasksWindow = new ToolWindow("databaseTasks", DatabaseTasksMessages.tasks_title, null); //$NON-NLS-1$
@@ -2644,6 +2652,24 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             editor.setScriptPlace(names);
         }
         editor.setContent(content, file);
+    }
+
+    private void openUndoScript(@NotNull AIToolRowChange.Outcome undoScript) {
+        if (undoScript.file() != null) {
+            openUndoScript(UndoScripts.getFolder().resolve(undoScript.file()), DBUtils.findDataSource(undoScript.connectionId()),
+                undoScript.database() == null && undoScript.schema() == null ? null
+                    : new SqlEditorPanel.DefaultObjectNames(undoScript.database(), undoScript.schema()));
+        }
+    }
+
+    /**
+     * The undo script of an MCP call, which has no card in the chat: a notification that opens it. Any thread.
+     */
+    private void reportUndoScript(@NotNull AIToolRowChange.Outcome undoScript) {
+        String message = undoScript.file() == null ? undoScript.message() : undoScript.message() + '\n' + undoScript.file();
+        SwingUtilities.invokeLater(() -> showNotification(AiMessages.ai_title, message,
+            undoScript.warning() ? NotificationToast.Kind.WARNING : NotificationToast.Kind.INFO,
+            undoScript.file() == null ? null : () -> openUndoScript(undoScript)));
     }
 
     /**

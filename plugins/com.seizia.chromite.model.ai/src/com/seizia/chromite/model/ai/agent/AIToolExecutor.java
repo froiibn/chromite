@@ -132,6 +132,8 @@ import java.util.function.Consumer;
  *   docs/chromite/company-policy.md "도구 권한의 상한")
  * - 2026-12-27 글이 없는 오류를 말로 적음({@link #describe}, {@link #getMessage}): 드라이버가 글 없이 던진 오류가 모델에 클래스 이름("DBException")만
  *   갔다 (작업 773, docs/chromite/ai-agent.md "드라이버가 구현하지 않은 메타데이터")
+ * - 2026-12-27 UPDATE·DELETE 하나를 실행하는 호출({@link AIToolRowChange.Provider})의 질문에 바뀔 행과 되돌리기 스크립트를 넘기고, 저장한
+ *   파일의 이름과 행 수를 결과와 감사 기록에 담음. 실행하지 않은 호출의 스크립트는 지움 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 public final class AIToolExecutor {
 
@@ -147,8 +149,9 @@ public final class AIToolExecutor {
     public static final int MAX_RESULT_CHARS = 1024 * 1024;
     /**
      * Upper bound of a tool's own result text: {@link #MAX_RESULT_CHARS} less the room of what the executor adds to it, the
-     * Commit / Roll back answer ({@link #withResolution}, at most 234 characters). A result within it is never cut
-     * ({@link #fit}), so a tool that pages its rows by size keeps every row and value it counts.
+     * Commit / Roll back answer ({@link #withResolution}, at most 234 characters) and the undo script ({@link #addUndoScript},
+     * at most 160 characters). A result within it is never cut ({@link #fit}), so a tool that pages its rows by size keeps
+     * every row and value it counts.
      */
     public static final int MAX_TOOL_RESULT_CHARS = MAX_RESULT_CHARS - 512;
     // Smallest room in which the first item of a list that does not fit (a statement's entry, a result set, a row) is still
@@ -167,6 +170,9 @@ public final class AIToolExecutor {
      * {@code {"action": "COMMITTED"|"ROLLED_BACK", "count": n, "note": "..."}}.
      */
     public static final String RESULT_TRANSACTIONS_BEFORE_CALL = "transactionsBeforeCall"; //$NON-NLS-1$
+
+    // Member of a result and an audit record: {"saved": true, "file": "...", "rows": n}
+    private static final String UNDO_SCRIPT = "undoScript"; //$NON-NLS-1$
 
     private AIToolExecutor() {
     }
@@ -222,10 +228,11 @@ public final class AIToolExecutor {
         Resolution resolution = null;
         // The user typed the connection's name for this call: a second question of the call does not ask for it again
         boolean nameTyped = false;
+        AIToolCallContext context = null;
         try {
             connection = resolveConnection(tool, args, chatContext);
             checkRequired(tool, args);
-            AIToolCallContext context = new AIToolCallContext(monitor, chatContext, tool, client, connection, progressListener);
+            context = new AIToolCallContext(monitor, chatContext, tool, client, connection, progressListener);
             AIFunction instance = tool.getInstance();
             // The class the policy decided without the connection's data source; the call never runs above it
             AIToolAccess decidedWithout = null;
@@ -323,22 +330,55 @@ public final class AIToolExecutor {
             if (result.getException() != null) {
                 // A failure after the tool had done something: the exception is the error, the value what the tool did
                 return finish(audit, access, connection, args, decision, AIToolOutcome.ERROR,
-                    start, describe(result.getException()), text, resolution);
+                    start, describe(result.getException()), text, resolution, getUndoScript(context));
             }
             return finish(audit, access, connection, args, decision, AIToolOutcome.SUCCESS,
-                start, null, text, resolution);
+                start, null, text, resolution, getUndoScript(context));
         } catch (AIToolArgumentException e) {
             return finish(audit, access, connection, args, decision, AIToolOutcome.INVALID,
-                start, e.getMessage(), null, resolution);
+                start, e.getMessage(), null, resolution, getUndoScript(context));
         } catch (Throwable e) {
             if (monitor.isCanceled()) {
                 return finish(audit, access, connection, args, decision, AIToolOutcome.CANCELED,
-                    start, "Canceled", null, resolution);
+                    start, "Canceled", null, resolution, getUndoScript(context));
             }
             log.debug("AI tool " + tool.getId() + " failed", e);
             return finish(audit, access, connection, args, decision, AIToolOutcome.ERROR,
-                start, describe(e), null, resolution);
+                start, describe(e), null, resolution, getUndoScript(context));
+        } finally {
+            if (context != null && context.getRowChange() != null) {
+                context.getRowChange().end();
+            }
         }
+    }
+
+    @Nullable
+    private static AIToolRowChange.Outcome getUndoScript(@Nullable AIToolCallContext context) {
+        return context == null || context.getRowChange() == null ? null : context.getRowChange().getOutcome();
+    }
+
+    /**
+     * Adds that a script was saved, its file name and the number of its rows: all that the model and the audit log get of it.
+     */
+    static void addUndoScript(@NotNull JsonObject json, @Nullable AIToolRowChange.Outcome undoScript) {
+        if (undoScript == null || undoScript.file() == null) {
+            return;
+        }
+        JsonObject script = new JsonObject();
+        script.addProperty("saved", true);
+        script.addProperty("file", undoScript.file());
+        script.addProperty("rows", undoScript.rows());
+        json.add(UNDO_SCRIPT, script);
+    }
+
+    @NotNull
+    private static AIToolCallResult withUndoScript(@NotNull AIToolCallResult result) {
+        if (result.undoScript() == null || result.undoScript().file() == null) {
+            return result;
+        }
+        JsonObject json = asObject(result.text());
+        addUndoScript(json, result.undoScript());
+        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json), result.undoScript());
     }
 
     /**
@@ -395,7 +435,7 @@ public final class AIToolExecutor {
             ". The rest of this result is what the tool did afterwards.");
         JsonObject json = asObject(result.text());
         json.add(RESULT_TRANSACTIONS_BEFORE_CALL, note);
-        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json));
+        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json), result.undoScript());
     }
 
     // A result text as a JSON object to add members to: a text that is not a JSON object becomes its member "result"
@@ -610,6 +650,9 @@ public final class AIToolExecutor {
             preview = provider.getPreview(context, args);
             previewKind = provider.getPreviewKind(context);
         }
+        AIToolRowChange rowChange = pending.isEmpty() && instance instanceof AIToolRowChange.Provider provider
+            ? provider.getRowChange(context, args) : null;
+        context.setRowChange(rowChange);
         AIToolConfirmationRequest request = new AIToolConfirmationRequest(
             context.getClient(),
             tool.getId(),
@@ -621,11 +664,16 @@ public final class AIToolExecutor {
             previewKind,
             reason,
             List.copyOf(pending),
-            typeName
+            typeName,
+            rowChange
         );
         AIToolConfirmationAnswer answer = handler.confirm(monitor, request);
         if (pending.isEmpty()) {
-            return new Confirmation(answer == AIToolConfirmationAnswer.ALLOW ? null : "Denied by the user", null, preview);
+            String denial = answer == AIToolConfirmationAnswer.ALLOW ? null
+                : rowChange != null && rowChange.isNotSent() ? "Not run: the user allowed the call, but the database did not answer " +
+                    "the cancel of the row count for the question, so the statement was not sent"
+                : "Denied by the user";
+            return new Confirmation(denial, null, preview);
         }
         boolean canCommit = pending.stream().allMatch(AIPendingTransaction::canCommit);
         if (answer == AIToolConfirmationAnswer.ROLLBACK || answer == AIToolConfirmationAnswer.COMMIT && canCommit) {
@@ -671,9 +719,25 @@ public final class AIToolExecutor {
         return finish(audit, access, connection, args, decision, outcome, start, error, text, null);
     }
 
+    @NotNull
+    private static AIToolCallResult finish(
+        @NotNull Audit audit,
+        @Nullable AIToolAccess access,
+        @Nullable DBPDataSourceContainer connection,
+        @NotNull Map<String, Object> args,
+        @Nullable AIToolDecision decision,
+        @NotNull AIToolOutcome outcome,
+        long start,
+        @Nullable String error,
+        @Nullable String text,
+        @Nullable Resolution resolution
+    ) {
+        return finish(audit, access, connection, args, decision, outcome, start, error, text, resolution, null);
+    }
+
     /**
      * Audits the call and builds its result. A Commit / Roll back answer carried out before the call goes into both
-     * ({@link #withResolution}): the audit log records the user's decision, not only the policy's.
+     * ({@link #withResolution}): the audit log records the user's decision, not only the policy's. So does the undo script.
      *
      * @param access the decided class, or null when the call was refused before it was decided
      */
@@ -688,7 +752,8 @@ public final class AIToolExecutor {
         long start,
         @Nullable String error,
         @Nullable String text,
-        @Nullable Resolution resolution
+        @Nullable Resolution resolution,
+        @Nullable AIToolRowChange.Outcome undoScript
     ) {
         long duration = System.currentTimeMillis() - start;
         String toolId = audit.tool();
@@ -696,9 +761,9 @@ public final class AIToolExecutor {
         String message = AISecretMask.maskNullable(error);
         AIToolAuditLog.getInstance().append(AIToolAuditLog.newEntry(
             audit.client(), toolId, audit.operation(), access, connection, args, decision, outcome, duration, message,
-            resolution == null ? null : resolution.action(), resolution == null ? 0 : resolution.count()));
+            resolution == null ? null : resolution.action(), resolution == null ? 0 : resolution.count(), undoScript));
         if (outcome == AIToolOutcome.SUCCESS && text != null) {
-            return fit(withResolution(new AIToolCallResult(outcome, access, text), resolution));
+            return fit(withResolution(withUndoScript(new AIToolCallResult(outcome, access, text, undoScript)), resolution));
         }
         JsonObject json = new JsonObject();
         json.addProperty("error", message == null ? outcome.name() : message);
@@ -711,7 +776,7 @@ public final class AIToolExecutor {
         if (text != null) {
             addPartialResult(json, text);
         }
-        return fit(withResolution(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(json)), resolution));
+        return fit(withResolution(withUndoScript(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(json), undoScript)), resolution));
     }
 
     /**
@@ -763,7 +828,7 @@ public final class AIToolExecutor {
             cut.add(biggest + ": left out");
         }
         json.addProperty(RESULT_CUT, cutNote(cut));
-        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json));
+        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json), result.undoScript());
     }
 
     /**

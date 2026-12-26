@@ -35,6 +35,7 @@ import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
+import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.tools.internal.AIToolsMessages;
 import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -50,6 +51,9 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
+import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
 import com.seizia.chromite.model.sql.exec.SQLBatchErrors;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
@@ -71,6 +75,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -223,6 +228,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-26 공유 세션에서 다른 세션이 결과를 읽는 동안의 취소({@link StatementBlock}): 버리지 않고 문맥이 미뤘다가 보낸다
  *   (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
+ * - 2026-12-27 쓰는 호출의 확인 질문이 그 호출이 쓸 세션에서 행을 세고 되돌리기 스크립트를 저장함({@link RowChange}). 저장한 뒤에는 그 세션을 쥔 채
+ *   실행한다({@link #runChange}). 에이전트 문장은 쿼리 관리자에 없으므로 열린 트랜잭션과 다음 트랜잭션의 설정을 문맥마다 기억해 넘긴다. 세션을
+ *   기다리는 동안의 취소는 기다림을 끝낸다 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 public final class AgentSql {
 
@@ -304,6 +312,8 @@ public final class AgentSql {
         // Not isolated ("single connection"): the shared session holds a transaction after the last call. Never pending:
         // that transaction is the user's session's too, so commitTransaction/rollbackTransaction leave it to the user
         volatile boolean sharedOpen;
+        // A statement of the agent may have left settings for the session's next transaction. Under the lock
+        boolean settingsPending;
         // Where every call of this session starts; null until the first call is placed. Under the lock
         @Nullable
         Place home;
@@ -398,6 +408,8 @@ public final class AgentSql {
         "so none of its work was kept (rolled back)."; //$NON-NLS-1$
 
     private static final int MAX_CONTEXTS = 4;
+    // How often a call that waits for a session looks whether it was canceled
+    private static final int LOCK_WAIT_MS = 100;
     // Errors in a row while moving to the next result, after which the reading stops (a driver that keeps throwing)
     private static final int MAX_BATCH_ERRORS = 1000;
     // Commits of one commitTransaction at most (nested BEGIN TRANs of SQL Server)
@@ -451,6 +463,133 @@ public final class AgentSql {
     }
 
     /**
+     * Where a call starts, and where that comes from (for a refusal on the shared session).
+     */
+    private record CallPlace(@Nullable String database, @Nullable String schema, @NotNull String source) {
+        /**
+         * @param database the call's database argument, or null for the agent default or the connection default
+         */
+        @NotNull
+        static CallPlace of(@NotNull DBPDataSourceContainer container, @Nullable String database) {
+            String[] agentDefaults = getAgentDefaults(container);
+            return database == null && agentDefaults != null
+                ? new CallPlace(agentDefaults[0], agentDefaults[1],
+                    "the agent default from setCurrentDatabase; setCurrentDatabase without arguments clears it") //$NON-NLS-1$
+                : new CallPlace(database, null, "the call's database argument"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The one UPDATE or DELETE of a writing call ({@link Mode#NATIVE}), read before it runs in the session the call will use.
+     * The session is taken as for the call itself, so an open transaction of the agent is the one that is read.
+     */
+    static final class RowChange extends AIToolRowChange {
+        private final DBPDataSourceContainer container;
+        @Nullable
+        private final String database;
+        @Nullable
+        private final SQLQuery query;
+        private final boolean delete;
+        // Locked by this thread
+        @Nullable
+        private AgentContext taken;
+
+        /**
+         * @param query the statement as it will be sent; null while the connection is not connected, whose rows can't be read
+         */
+        RowChange(@NotNull DBPDataSourceContainer container, @Nullable String database, @Nullable SQLQuery query, boolean delete) {
+            this.container = container;
+            this.database = database;
+            this.query = query;
+            this.delete = delete;
+        }
+
+        @Override
+        public boolean isDelete() {
+            return delete;
+        }
+
+        @NotNull
+        @Override
+        public SQLAffectedRowsPreview open(@NotNull DBRProgressMonitor monitor) throws DBException {
+            DBPDataSource dataSource = container.getDataSource();
+            if (query == null || dataSource == null) {
+                throw new DBException("Connection '" + container.getName() + "' is not connected");
+            }
+            CallPlace place = CallPlace.of(container, database);
+            AgentContext agentContext = acquire(
+                monitor, container, dataSource, place.database(), place.schema(), false, place.source(), Mode.NATIVE);
+            boolean ready = false;
+            try {
+                if (!agentContext.isolated) {
+                    try (JDBCSession session = (JDBCSession) agentContext.context.openSession(monitor, DBCExecutionPurpose.UTIL, CONTEXT_NAME)) {
+                        new Runner(monitor, container, session, agentContext, false, null).awaitConnection();
+                        refuseSharedSessionSwitch(monitor, session.getOriginal(), agentContext.context, place.database(), place.schema(),
+                            false, place.source());
+                    } catch (SQLException e) {
+                        throw new DBException(AIToolExecutor.getMessage(e), e);
+                    }
+                }
+                ready = true;
+            } finally {
+                if (!ready) {
+                    agentContext.lock.unlock();
+                }
+            }
+            taken = agentContext;
+            return new SQLAffectedRowsPreview(agentContext.context, query, agentContext.pending, agentContext.settingsPending);
+        }
+
+        @Override
+        public void release() {
+            AgentContext agentContext = take();
+            if (agentContext != null) {
+                agentContext.lock.unlock();
+            }
+        }
+
+        // The caller unlocks it
+        @Nullable
+        private AgentContext take() {
+            AgentContext agentContext = taken;
+            taken = null;
+            return agentContext;
+        }
+    }
+
+    /**
+     * What a call will do to the rows of a table, for the question about it; null for any other statement.
+     *
+     * @param sql the statement as it will be sent
+     */
+    @Nullable
+    static AIToolRowChange createRowChange(
+        @NotNull DBPDataSourceContainer container,
+        @NotNull DBPDataSource dataSource,
+        @Nullable String database,
+        @NotNull String sql
+    ) {
+        SQLQuery query = new SQLQuery(dataSource, sql);
+        return SQLAffectedRowsQuery.isUpdateOrDelete(dataSource, query)
+            ? new RowChange(container, database, query, SQLAffectedRowsQuery.isDelete(dataSource, query)) : null;
+    }
+
+    /**
+     * Runs the statement that the user was asked about ({@link Mode#NATIVE}): in the session that the question kept for it,
+     * and with its undo script told what became of it ({@link AIToolCallContext#getRowChange}).
+     */
+    static <T> T runChange(
+        @NotNull AIToolCallContext context,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @NotNull Work<T> work
+    ) throws DBException {
+        CallPlace place = CallPlace.of(container, database);
+        return run(context.getMonitor(), container, place.database(), place.schema(), false, place.source(), Mode.NATIVE, work,
+            context.getRowChange() instanceof RowChange rowChange ? rowChange : null);
+    }
+
+    /**
      * Runs work on the agent context of the connection (and database).
      *
      * @param database database (catalog) to run in, or null for the agent default (setCurrentDatabase) or the connection default.
@@ -464,12 +603,8 @@ public final class AgentSql {
         @NotNull Mode mode,
         @NotNull Work<T> work
     ) throws DBException {
-        String[] agentDefaults = getAgentDefaults(container);
-        if (database == null && agentDefaults != null) {
-            return run(monitor, container, agentDefaults[0], agentDefaults[1],
-                "the agent default from setCurrentDatabase; setCurrentDatabase without arguments clears it", mode, work); //$NON-NLS-1$
-        }
-        return run(monitor, container, database, null, "the call's database argument", mode, work); //$NON-NLS-1$
+        CallPlace place = CallPlace.of(container, database);
+        return run(monitor, container, place.database(), place.schema(), place.source(), mode, work);
     }
 
     /**
@@ -498,7 +633,7 @@ public final class AgentSql {
         }
         String[] agentDefaults = getAgentDefaults(container);
         String target = named != null || agentDefaults == null ? named : agentDefaults[0];
-        return run(monitor, container, target, schema, named != null, source, mode, work);
+        return run(monitor, container, target, schema, named != null, source, mode, work, null);
     }
 
     /**
@@ -516,12 +651,13 @@ public final class AgentSql {
         @NotNull Mode mode,
         @NotNull Work<T> work
     ) throws DBException {
-        return run(monitor, container, database, schema, false, source, mode, work);
+        return run(monitor, container, database, schema, false, source, mode, work, null);
     }
 
     /**
      * @param databaseNamed the caller names the database apart from the schema (a saved query's header): on a server without
      *                      schemas the schema is then ignored, where it otherwise can only mean the database
+     * @param rowChange     what the user was asked about the statement; the session it keeps is used
      */
     private static <T> T run(
         @NotNull DBRProgressMonitor monitor,
@@ -531,10 +667,13 @@ public final class AgentSql {
         boolean databaseNamed,
         @NotNull String source,
         @NotNull Mode mode,
-        @NotNull Work<T> work
+        @NotNull Work<T> work,
+        @Nullable RowChange rowChange
     ) throws DBException {
         DBPDataSource dataSource = connect(monitor, container);
-        AgentContext agentContext = acquire(monitor, container, dataSource, database, schema, databaseNamed, source, mode);
+        AgentContext kept = rowChange == null ? null : rowChange.take();
+        AgentContext agentContext = kept != null ? kept
+            : acquire(monitor, container, dataSource, database, schema, databaseNamed, source, mode);
         DbFamily family = DbFamily.of(container);
         // The connection's own commit mode, before a read-only or measuring call changes it
         boolean autoCommit = true;
@@ -550,7 +689,7 @@ public final class AgentSql {
                 Connection connection = session.getOriginal();
                 // Whether what the call runs may stay (no rollback of its own): then even a lone error says what became of it
                 boolean keepsChanges = !agentContext.isolated || mode == Mode.NATIVE || mode == Mode.ATOMIC || agentContext.pending;
-                Runner runner = new Runner(monitor, container, session, keepsChanges);
+                Runner runner = new Runner(monitor, container, session, agentContext, keepsChanges, rowChange);
                 if (!agentContext.isolated) {
                     // The user's query windows share the connection: wait here, where a cancel ends the call, rather than in
                     // the driver behind a window's statement
@@ -1187,7 +1326,16 @@ public final class AgentSql {
             }
         }
         if (!locked) {
-            chosen.lock.lock();
+            try {
+                while (!chosen.lock.tryLock(LOCK_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                    if (monitor.isCanceled()) {
+                        throw new DBException("Canceled while waiting for the agent's session");
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new DBException("Interrupted while waiting for the agent's session", e);
+            }
         }
         return chosen;
     }
@@ -1682,6 +1830,10 @@ public final class AgentSql {
         // The call's session: on a "single connection" connection its context is the query windows' one too
         private final JDBCSession session;
         private final JDBCExecutionContext context;
+        private final AgentContext agentContext;
+        // The user was asked about the call's one statement
+        @Nullable
+        private final AIToolRowChange rowChange;
         // A lone error also goes out as a PartialResultException, so that the result says the transaction state
         private final boolean keepsChanges;
         // Statements of the call that reached the driver, and those of them known to have only read (for the record of
@@ -1699,11 +1851,15 @@ public final class AgentSql {
             @NotNull DBRProgressMonitor monitor,
             @NotNull DBPDataSourceContainer container,
             @NotNull JDBCSession session,
-            boolean keepsChanges
+            @NotNull AgentContext agentContext,
+            boolean keepsChanges,
+            @Nullable AIToolRowChange rowChange
         ) {
             this.monitor = monitor;
             this.container = container;
             this.session = session;
+            this.agentContext = agentContext;
+            this.rowChange = rowChange;
             this.context = session.getExecutionContext();
             this.keepsChanges = keepsChanges;
         }
@@ -1758,6 +1914,9 @@ public final class AgentSql {
             try (Statement statement = parameters == null ? connection.createStatement() : prepare(connection, sql, parameters)) {
                 startTracking(statement);
                 Throwable thrown = null;
+                if (rowChange != null) {
+                    rowChange.statementStarted();
+                }
                 try {
                     // null: the reading stopped at an error that can't be read past
                     Boolean isResultSet;
@@ -1796,6 +1955,15 @@ public final class AgentSql {
                 } finally {
                     Throwable error = thrown != null ? thrown : report.errors.isEmpty() ? null : report.errors.getFirst();
                     end = endTracking(statement, sql, error);
+                    if (rowChange != null) {
+                        List<Long> counts = new ArrayList<>();
+                        report.updateCounts.forEach(count -> counts.add(count.getAsLong()));
+                        List<Throwable> errors = new ArrayList<>(report.errors);
+                        if (thrown != null) {
+                            errors.add(thrown);
+                        }
+                        rowChange.statementEnded(session, counts, errors);
+                    }
                 }
             }
             if (!report.errors.isEmpty()) {
@@ -2155,6 +2323,10 @@ public final class AgentSql {
                 }
             }
             monitor.endBlock();
+            if (sql != null) {
+                agentContext.settingsPending = SQLAffectedRowsPreview.isSettingsPending(
+                    context.getDataSource(), sql, error != null, agentContext.settingsPending);
+            }
             if (end != null) {
                 endedStarted = started;
                 endedReads = reads;

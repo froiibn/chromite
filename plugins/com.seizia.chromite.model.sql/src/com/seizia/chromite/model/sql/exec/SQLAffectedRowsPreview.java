@@ -17,6 +17,7 @@
 package com.seizia.chromite.model.sql.exec;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -102,6 +103,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-27 결과 표의 저장도 같은 규칙으로 읽음({@link #read}) (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
  * - 2026-12-27 저장점을 둔 동안 연결을 쥠. 실패하거나 취소된 세기를 되돌리면 그 사이 같은 세션에서 실행된 사용자의 문장도 말없이
  *   되돌아갔다 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
+ * - 2026-12-27 앱의 기록에 문장이 없는 세션(Chromite Agent)에서도 셈: 기록 대신 부른 쪽이 아는 트랜잭션과 설정을 받는다. 세션을 묻는 동안 쥐지
+ *   않는 쪽도 쓰도록 읽을 때마다 세션을 받는 {@link Source} (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 public final class SQLAffectedRowsPreview {
 
@@ -177,6 +180,25 @@ public final class SQLAffectedRowsPreview {
         }
     }
 
+    /**
+     * Gives the session that will run the statement, each time it is read.
+     */
+    public interface Source {
+        /**
+         * Takes the session until {@link #release}; called again only after that. When it fails nothing is taken.
+         *
+         * @param monitor canceled when the user has answered
+         */
+        @NotNull
+        SQLAffectedRowsPreview open(@NotNull DBRProgressMonitor monitor) throws DBException;
+
+        /**
+         * The statement does not follow at once. Also called when nothing is taken.
+         */
+        default void release() {
+        }
+    }
+
     private interface Action {
         @NotNull
         Status run(@NotNull DBCSession session, @NotNull SQLAffectedRowsQuery rowsQuery) throws DBException;
@@ -203,6 +225,9 @@ public final class SQLAffectedRowsPreview {
     // Null for read()
     @Nullable
     private final SQLQuery query;
+    // What the app's record of the session's statements does not tell
+    private final boolean unrecordedTransaction;
+    private final boolean unrecordedSettings;
     // Guards the fields below
     private final Object lock = new Object();
     @Nullable
@@ -227,13 +252,45 @@ public final class SQLAffectedRowsPreview {
      * @param query   one statement as it will be sent, its parameters filled in
      */
     public SQLAffectedRowsPreview(@NotNull DBCExecutionContext context, @NotNull SQLQuery query) {
+        this(context, query, false, false);
+    }
+
+    /**
+     * For a session that also runs statements the app's record does not have.
+     *
+     * @param unrecordedTransaction such statements are in a transaction that is open
+     * @param unrecordedSettings    such statements may have left settings for the next transaction
+     *                              ({@link #isSettingsPending})
+     */
+    public SQLAffectedRowsPreview(
+        @NotNull DBCExecutionContext context,
+        @NotNull SQLQuery query,
+        boolean unrecordedTransaction,
+        boolean unrecordedSettings
+    ) {
         this.context = context;
         this.query = query;
+        this.unrecordedTransaction = unrecordedTransaction;
+        this.unrecordedSettings = unrecordedSettings;
     }
 
     private SQLAffectedRowsPreview(@NotNull DBCExecutionContext context) {
         this.context = context;
         this.query = null;
+        this.unrecordedTransaction = false;
+        this.unrecordedSettings = false;
+    }
+
+    /**
+     * Whether settings for the next transaction may wait in a session after a statement of the user, by the rule for the
+     * statements that the app records.
+     *
+     * @param pending whether they might before the statement
+     */
+    public static boolean isSettingsPending(@NotNull DBPDataSource dataSource, @NotNull String text, boolean failed, boolean pending) {
+        Boolean after = SQLNextTransactionSettings.afterStatement(
+            dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), text, failed, true);
+        return after == null ? pending : after;
     }
 
     /**
@@ -420,8 +477,9 @@ public final class SQLAffectedRowsPreview {
         // Null when the database can't be asked: the app's record of the statements run decides
         DBCServerTransaction transaction = context instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
         boolean noTransaction = transaction == null
-            ? QMUtils.getTransactionState(context).getStatus() == QMTransactionState.Status.NONE
-            : transaction.kind() == DBCServerTransaction.Kind.NONE || transactSql && manualCommit && QMUtils.isNothingToLose(context);
+            ? !unrecordedTransaction && QMUtils.getTransactionState(context).getStatus() == QMTransactionState.Status.NONE
+            : transaction.kind() == DBCServerTransaction.Kind.NONE
+                || transactSql && manualCommit && !unrecordedTransaction && QMUtils.isNothingToLose(context);
         if ((manualCommit || !noTransaction) && isSharedSession(monitor)) {
             return new Result(Status.SHARED_TRANSACTION, null);
         }
@@ -432,7 +490,7 @@ public final class SQLAffectedRowsPreview {
         // MySQL and MariaDB, and the databases that can't be asked whether a setting has begun a transaction. For the others
         // it is a session setting (T-SQL) or has begun the transaction that the savepoint below keeps (Oracle, PostgreSQL)
         if (!transactSql && (mysql || transaction == null)
-            && SQLNextTransactionSettings.mayBePending(context)) {
+            && (unrecordedSettings || SQLNextTransactionSettings.mayBePending(context))) {
             return new Result(Status.NEXT_TRANSACTION, null);
         }
         // In the user's transaction the savepoint's rollback would undo a statement that another session ran since: it waits

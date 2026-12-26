@@ -23,6 +23,7 @@ import com.seizia.chromite.model.ai.AIFunctionResult;
 import com.seizia.chromite.model.ai.AIFunctionType;
 import com.seizia.chromite.model.ai.AIMessage;
 import com.seizia.chromite.model.ai.AITextUtils;
+import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.tools.AgentJson;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -70,6 +71,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   300자째에서 잘라 {@code 1234567890}이 온전한 값처럼 보이는 {@code 1234}가 됐다 (결함 651, docs/chromite/ai-agent.md "기록 줄이기")
  * - 2026-12-21 미리 보기가 두 반쪽 문자를 가르지 않는 규칙을 모든 도구가 쓰는 {@link AITextUtils#characterEnd}로 옮김
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-27 호출의 되돌리기 스크립트({@link Entry#getUndoScript}, 저장됨, 모델에는 보내지 않음) (작업 767, docs/chromite/undo-script.md
+ *   "Chromite Agent")
  */
 public final class AIAgentChat {
 
@@ -129,6 +132,8 @@ public final class AIAgentChat {
         @Nullable
         private String outcome;
         private long durationMs;
+        @Nullable
+        private AIToolRowChange.Outcome undoScript;
         // TOOL while it runs: the tool's latest progress text; not saved (a saved conversation has no running tools)
         @Nullable
         private transient volatile String progress;
@@ -209,6 +214,18 @@ public final class AIAgentChat {
 
         public long getDurationMs() {
             return durationMs;
+        }
+
+        /**
+         * What to tell the user about the undo script of the call; not a part of what the model gets.
+         */
+        @Nullable
+        public AIToolRowChange.Outcome getUndoScript() {
+            return undoScript;
+        }
+
+        void setUndoScript(@Nullable AIToolRowChange.Outcome undoScript) {
+            this.undoScript = undoScript;
         }
 
         public boolean isRunning() {

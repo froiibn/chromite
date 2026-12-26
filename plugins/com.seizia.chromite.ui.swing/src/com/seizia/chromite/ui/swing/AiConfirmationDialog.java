@@ -32,13 +32,19 @@ import com.seizia.chromite.model.ai.agent.AIToolConfirmationRequest;
 import com.seizia.chromite.model.ai.agent.AIToolPermission;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolPolicy;
+import com.seizia.chromite.model.ai.agent.AIToolRowChange;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
+import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.AiMessages;
+import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -51,12 +57,14 @@ import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -78,6 +86,9 @@ import java.util.function.Supplier;
  *     물으므로 "항상 허용"은 두지 않는다. 트랜잭션 질문에서는 답한 뒤 도구가 쓰므로 Commit·Roll back 단추도 이름을 기다린다(커밋·롤백만 하는
  *     도구에는 이 줄이 없다).</li>
  *     <li>기본 단추는 Deny / Cancel이다. Enter를 잘못 눌러 쓰기가 실행되지 않게 하기 위해서다.</li>
+ *     <li>UPDATE·DELETE 하나를 실행하는 호출({@link AIToolConfirmationRequest#rowChange})에는 쿼리 창의 확인과 같은 행 수·행·되돌리기 스크립트
+ *     확인란({@link SqlConfirmDialog.AffectedRowsPanel})을 둔다. 행은 기다리는 스레드가 {@link SqlConfirmDialog#askWithRows}로 센다. 저장하는 동안
+ *     열려 있고, 저장하지 못하면 다시 정하게 한다. "항상 허용"은 호출을 정말 허용했을 때 저장한다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -92,23 +103,32 @@ import java.util.function.Supplier;
  *   (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
  * - 2026-12-26 연결 이름을 입력하는 줄 (작업 721, docs/chromite/ai-agent.md "운영 연결")
  * - 2026-12-26 회사 정책이 상한을 둔 도구에는 "이 연결에서 항상 허용"을 보이지 않음: 저장해도 효과가 없다 (작업 739, docs/chromite/company-policy.md)
+ * - 2026-12-27 바뀔 행과 되돌리기 스크립트 확인란 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
-final class AiConfirmationDialog extends JDialog {
+final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
 
     private static final Log log = Log.getLog(AiConfirmationDialog.class);
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final int MAX_VALUE_CHARS = 400;
     private static final long WAIT_STEP_MS = 100;
+    // For the rows that come after the dialog is laid out
+    private static final int ROWS_HEIGHT = 170;
 
     /**
      * The confirmation handler registered in {@link AIAgentServices}.
      */
     static final class Handler implements AIToolConfirmationHandler {
         private final Supplier<Window> owner;
+        private final Consumer<AIToolRowChange.Outcome> undoScriptReport;
         private final ReentrantLock oneAtATime = new ReentrantLock(true);
 
-        Handler(@NotNull Supplier<Window> owner) {
+        /**
+         * @param undoScriptReport tells the user about the undo script of an MCP call, which has no card in the chat; called
+         *                         in the thread of the call
+         */
+        Handler(@NotNull Supplier<Window> owner, @NotNull Consumer<AIToolRowChange.Outcome> undoScriptReport) {
             this.owner = owner;
+            this.undoScriptReport = undoScriptReport;
         }
 
         @NotNull
@@ -116,7 +136,7 @@ final class AiConfirmationDialog extends JDialog {
         public AIToolConfirmationAnswer confirm(@NotNull DBRProgressMonitor monitor, @NotNull AIToolConfirmationRequest request) {
             if (SwingUtilities.isEventDispatchThread()) {
                 // Not expected (tools run in jobs), but a modal dialog on the EDT is safe
-                return new AiConfirmationDialog(owner.get(), request).open();
+                return new AiConfirmationDialog(owner.get(), request).ask();
             }
             try {
                 while (!oneAtATime.tryLock(WAIT_STEP_MS, TimeUnit.MILLISECONDS)) {
@@ -129,7 +149,7 @@ final class AiConfirmationDialog extends JDialog {
                 return AIToolConfirmationAnswer.DENY;
             }
             try {
-                return ask(monitor, request);
+                return request.rowChange() == null ? ask(monitor, request) : askWithRows(monitor, request, request.rowChange());
             } finally {
                 oneAtATime.unlock();
             }
@@ -143,7 +163,7 @@ final class AiConfirmationDialog extends JDialog {
                 try {
                     AiConfirmationDialog dialog = new AiConfirmationDialog(owner.get(), request);
                     shown.set(dialog);
-                    answer.complete(dialog.open());
+                    answer.complete(dialog.ask());
                 } catch (Throwable e) {
                     log.error("Can't show the AI tool confirmation", e);
                     answer.complete(AIToolConfirmationAnswer.DENY);
@@ -170,17 +190,118 @@ final class AiConfirmationDialog extends JDialog {
                 }
             }
         }
+
+        // The calling thread reads the rows
+        @NotNull
+        private AIToolConfirmationAnswer askWithRows(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull AIToolConfirmationRequest request,
+            @NotNull AIToolRowChange rowChange
+        ) {
+            DBPDataSourceContainer connection = Objects.requireNonNull(request.connection());
+            // The call connects after the question: it does not connect to count
+            SQLAffectedRowsPreview.Source source = connection.isConnected() ? rowChange : openMonitor -> {
+                throw new DBException(NLS.bind(EditorMessages.editor_sql_not_connected_to_short, connection.getName()));
+            };
+            AtomicReference<AiConfirmationDialog> shown = new AtomicReference<>();
+            SqlConfirmDialog.Answer answer = SqlConfirmDialog.askWithRows(AiMessages.ai_confirm_title, monitor, source, true, listener -> {
+                AiConfirmationDialog dialog = new AiConfirmationDialog(owner.get(), request, new SqlConfirmDialog.AffectedRowsPanel(
+                    rowChange.isDelete(), ResultSetDisplayOptions.read(connection.getPreferenceStore()), true), listener);
+                shown.set(dialog);
+                return dialog;
+            });
+            if (answer.notSent()) {
+                rowChange.setNotSent();
+            }
+            if (answer.choice() != SqlConfirmDialog.Choice.EXECUTE) {
+                return AIToolConfirmationAnswer.DENY;
+            }
+            if (answer.undoScript() != null) {
+                rowChange.setUndoScript(new UndoScript(answer.undoScript(), request, undoScriptReport));
+            }
+            if (shown.get().alwaysAllow) {
+                saveAlwaysAllow(request);
+            }
+            return AIToolConfirmationAnswer.ALLOW;
+        }
+    }
+
+    /**
+     * The script that the user saved for a call.
+     */
+    private record UndoScript(
+        @NotNull UndoScripts.File file,
+        @NotNull AIToolConfirmationRequest request,
+        @NotNull Consumer<AIToolRowChange.Outcome> report
+    ) implements AIToolRowChange.UndoScript {
+        @Override
+        public void statementStarted() {
+            file.setStatementStarted();
+        }
+
+        @Nullable
+        @Override
+        public AIToolRowChange.Outcome statementEnded(
+            @NotNull DBCSession session,
+            @NotNull List<Long> updateCounts,
+            @NotNull List<Throwable> errors
+        ) {
+            SqlEditorPanel.UndoOutcome undo = SqlEditorPanel.finishUndoScript(session, updateCounts, errors, true, file);
+            if (undo == null) {
+                return null;
+            }
+            SqlEditorPanel.DefaultObjectNames names = undo.names();
+            AIToolRowChange.Outcome outcome = new AIToolRowChange.Outcome(
+                undo.file() == null ? null : undo.file().getFileName().toString(), file.getRows(), undo.message(), undo.warning(),
+                request.connection().getId(), names == null ? null : names.catalog(), names == null ? null : names.schema());
+            if (request.client() == AIToolClient.MCP) {
+                report.accept(outcome);
+            }
+            return outcome;
+        }
+
+        @Override
+        public void delete() {
+            file.delete();
+        }
     }
 
     private final AIToolConfirmationRequest request;
     private AIToolConfirmationAnswer answer = AIToolConfirmationAnswer.DENY;
     @Nullable
     private JCheckBox alwaysAllowBox;
+    // Read by the calling thread after the choice was given to the listener
+    private boolean alwaysAllow;
+    @Nullable
+    private final SqlConfirmDialog.AffectedRowsPanel rowsPanel;
+    @Nullable
+    private final Consumer<SqlConfirmDialog.Choice> listener;
+    @Nullable
+    private JButton allowButton;
+    @Nullable
+    private JButton denyButton;
+    @Nullable
+    private ConnectionNameRow nameRow;
 
     private AiConfirmationDialog(@Nullable Window owner, @NotNull AIToolConfirmationRequest request) {
+        this(owner, request, null, null);
+    }
+
+    /**
+     * @param listener takes the choices when there is a rows panel ({@link SqlConfirmDialog#askWithRows}); closing the dialog
+     *                 any other way is a cancel
+     */
+    private AiConfirmationDialog(
+        @Nullable Window owner,
+        @NotNull AIToolConfirmationRequest request,
+        @Nullable SqlConfirmDialog.AffectedRowsPanel rowsPanel,
+        @Nullable Consumer<SqlConfirmDialog.Choice> listener
+    ) {
         super(owner, request.pendingTransactions().isEmpty() ? AiMessages.ai_confirm_title : AiMessages.ai_confirm_tx_title,
             ModalityType.APPLICATION_MODAL);
         this.request = request;
+        this.rowsPanel = rowsPanel;
+        this.listener = listener;
         setIconImages(ChromiteIcons.getWindowIcons());
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         boolean transaction = !request.pendingTransactions().isEmpty();
@@ -231,7 +352,14 @@ final class AiConfirmationDialog extends JDialog {
             bottom.add(rule, BorderLayout.NORTH);
         }
         bottom.add(createButtons(transaction), BorderLayout.SOUTH);
-        content.add(bottom, BorderLayout.SOUTH);
+        if (rowsPanel == null) {
+            content.add(bottom, BorderLayout.SOUTH);
+        } else {
+            JPanel rowsAndBottom = new JPanel(new BorderLayout(0, 10));
+            rowsAndBottom.add(rowsPanel, BorderLayout.CENTER);
+            rowsAndBottom.add(bottom, BorderLayout.SOUTH);
+            content.add(rowsAndBottom, BorderLayout.SOUTH);
+        }
         setContentPane(content);
 
         getRootPane().registerKeyboardAction(e -> close(AIToolConfirmationAnswer.DENY),
@@ -244,7 +372,7 @@ final class AiConfirmationDialog extends JDialog {
         });
         pack();
         Dimension size = getSize();
-        setSize(Math.max(size.width, 640), Math.min(size.height, 640));
+        setSize(Math.max(size.width, 640), rowsPanel == null ? Math.min(size.height, 640) : Math.min(size.height, 550) + ROWS_HEIGHT);
         setLocationRelativeTo(owner);
     }
 
@@ -431,9 +559,9 @@ final class AiConfirmationDialog extends JDialog {
             writeButtons.add(rollbackButton);
             defaultButton = cancelButton;
         } else {
-            JButton allowButton = new JButton(AiMessages.ai_confirm_allow);
+            allowButton = new JButton(AiMessages.ai_confirm_allow);
             allowButton.addActionListener(e -> allow());
-            JButton denyButton = new JButton(AiMessages.ai_confirm_deny);
+            denyButton = new JButton(AiMessages.ai_confirm_deny);
             denyButton.addActionListener(e -> close(AIToolConfirmationAnswer.DENY));
             buttons.add(allowButton);
             buttons.add(denyButton);
@@ -444,7 +572,7 @@ final class AiConfirmationDialog extends JDialog {
         if (request.typeConnectionName() && request.connection() != null) {
             // Buttons that stay disabled whatever is typed (Commit of a transaction that can't be committed) are none of the row's
             AbstractButton[] others = writeButtons.stream().filter(AbstractButton::isEnabled).toArray(AbstractButton[]::new);
-            ConnectionNameRow nameRow = new ConnectionNameRow(List.of(request.connection()), enterButton, others);
+            nameRow = new ConnectionNameRow(List.of(request.connection()), enterButton, others);
             SwingUtilities.invokeLater(nameRow::requestFocusInField);
             JPanel panel = new JPanel(new BorderLayout(0, 10));
             panel.add(nameRow, BorderLayout.CENTER);
@@ -456,16 +584,67 @@ final class AiConfirmationDialog extends JDialog {
     }
 
     private void allow() {
-        DBPDataSourceContainer connection = request.connection();
-        if (alwaysAllowBox != null && alwaysAllowBox.isSelected() && connection != null) {
-            try {
-                AIToolPolicy.getInstance().setPermission(connection.getId(), request.toolId(), AIToolPermission.AUTO);
-            } catch (Exception e) {
-                // The call itself is still allowed; only the rule was not saved
-                ErrorDialog.show(this, AiMessages.ai_confirm_title, AiMessages.ai_confirm_rule_failed, e);
+        alwaysAllow = alwaysAllowBox != null && alwaysAllowBox.isSelected();
+        if (rowsPanel != null && listener != null) {
+            boolean saveUndo = rowsPanel.isUndoSelected();
+            if (saveUndo) {
+                setAllowEnabled(false);
+                rowsPanel.showSaving();
             }
+            listener.accept(SqlConfirmDialog.Choice.EXECUTE);
+            if (!saveUndo) {
+                dispose();
+            }
+            return;
+        }
+        if (alwaysAllow) {
+            saveAlwaysAllow(request);
         }
         close(AIToolConfirmationAnswer.ALLOW);
+    }
+
+    private static void saveAlwaysAllow(@NotNull AIToolConfirmationRequest request) {
+        DBPDataSourceContainer connection = request.connection();
+        if (connection == null) {
+            return;
+        }
+        try {
+            AIToolPolicy.getInstance().setPermission(connection.getId(), request.toolId(), AIToolPermission.AUTO);
+        } catch (Exception e) {
+            // The call itself is still allowed; only the rule was not saved
+            DBWorkbench.getPlatformUI().showError(AiMessages.ai_confirm_title, AiMessages.ai_confirm_rule_failed, e);
+        }
+    }
+
+    private void setAllowEnabled(boolean enabled) {
+        if (nameRow != null) {
+            nameRow.setWriteEnabled(enabled);
+        } else if (allowButton != null) {
+            allowButton.setEnabled(enabled);
+        }
+        if (alwaysAllowBox != null) {
+            alwaysAllowBox.setEnabled(enabled);
+        }
+        if (!enabled && denyButton != null) {
+            denyButton.requestFocusInWindow();
+        }
+    }
+
+    @NotNull
+    @Override
+    public SqlConfirmDialog.AffectedRowsPanel getRowsPanel() {
+        return Objects.requireNonNull(rowsPanel);
+    }
+
+    @Override
+    public void showNotSaved(@NotNull String reason) {
+        getRowsPanel().showNotSaved(reason);
+        setAllowEnabled(true);
+    }
+
+    @Override
+    public void open() {
+        setVisible(true);
     }
 
     private void close(@NotNull AIToolConfirmationAnswer answer) {
@@ -474,8 +653,8 @@ final class AiConfirmationDialog extends JDialog {
     }
 
     @NotNull
-    private AIToolConfirmationAnswer open() {
-        setVisible(true);
+    private AIToolConfirmationAnswer ask() {
+        open();
         return answer;
     }
 }
