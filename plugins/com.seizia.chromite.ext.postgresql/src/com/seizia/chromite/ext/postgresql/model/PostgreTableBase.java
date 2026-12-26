@@ -34,6 +34,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDescriptionEditable;
+import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectWithType;
@@ -48,6 +49,10 @@ import java.util.Map;
 
 /**
  * PostgreTableBase
+ *
+ * 변경 이력:
+ * - 2026-12-26 {@link #isSameTable}을 PostgreTable에서 옮김. 열({@link PostgreTableColumn#isInUniqueKey})도 새로 고친 테이블을 알아봐야 한다
+ *   (작업 752, docs/chromite/postgresql-references-after-refresh.md)
  */
 public abstract class PostgreTableBase extends JDBCTable<PostgreDataSource, PostgreTableContainer>
     implements
@@ -129,6 +134,15 @@ public abstract class PostgreTableBase extends JDBCTable<PostgreDataSource, Post
     @Override
     public PostgreDatabase getDatabase() {
         return getContainer().getDatabase();
+    }
+
+    /**
+     * The table may be another object of the same table on the server: a refresh reads the tables of a schema into new objects,
+     * while foreign keys of other schemas and callers keep the old ones. A table not saved yet has no OID.
+     */
+    boolean isSameTable(@Nullable DBSEntity entity) {
+        return entity == this || (isPersisted() && entity instanceof PostgreTableBase table && table.isPersisted()
+            && table.getObjectId() == getObjectId() && table.getDatabase().getObjectId() == getDatabase().getObjectId());
     }
 
     @Association
