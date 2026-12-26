@@ -61,6 +61,7 @@ import com.seizia.chromite.registry.ApplicationPolicyProvider;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
+import com.seizia.chromite.tools.sql.SessionPlace;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -75,25 +76,33 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * SQLScriptExecuteHandler
  *
- * 설계 (Chromite, 사용자 규칙 "트랜잭션 안전"): 스크립트는 SWT처럼 연결의 주 실행 문맥에서 돌지만 Chromite는 그 세션의 트랜잭션을
- * 묻지 않고 끝내지 않는다.
+ * 설계 (Chromite, 사용자 규칙 "트랜잭션 안전"): 스크립트는 연결마다 작업 자신의 세션에서 돌고, Chromite는 그 세션의 트랜잭션을 묻지 않고
+ * 끝내지 않는다.
  * <ul>
+ *     <li>세션({@link #openSession}): SWT는 연결의 주 세션에서 돌려, 주 세션이 옮겨져 있으면 같은 작업이 다른 DB의 같은 이름 테이블을 바꿨다. 이제
+ *     연결마다 새 세션을 열어 작업에 적은 DB(없으면 연결의 기본 DB)에 있는지 확인한다. 모든 연결의 세션을 첫 문장 전에 준비하므로, 한 연결에서 거절되면
+ *     다른 연결에도 아무것도 보내지 않는다. 한 작업의 스크립트들은 연결의 그 세션 하나를 이어 쓴다({@code USE}와 임시 테이블이 다음 스크립트에 남음).</li>
+ *     <li>끝나면 세션을 닫는다. 트랜잭션을 열어 두기로 했으면(예약 실행은 늘) 닫지 않는다: 닫으면 롤백된다. 그 세션은 {@link #KEPT_SESSIONS}가 기억하고,
+ *     같은 작업의 다음 실행이 먼저 그 트랜잭션을 묻는다({@link #endKeptSessions}). 새 세션이 그 잠금을 기다리며 멈추지 않게 하기 위해서다.</li>
+ *     <li>세션이 하나뿐인 연결({@link #isSingleSession})은 주 세션에서 돈다. 그 세션이 작업의 DB에 있을 때만 돌고, 아니면 옮기지 않고 거절한다.
+ *     스크립트의 {@code USE}가 옮긴 세션은 끝날 때 있던 곳으로 되돌린다.</li>
  *     <li>SWT는 "자동 커밋"을 끄면 커밋 방식 {@code AT_END}로 스크립트 끝에 커밋하고 오류면 롤백했으며, 자동 커밋 연결에서는
  *     세션을 수동 커밋으로 바꿨다가 되돌려(JDBC가 그때 커밋) 결국 묻지 않고 커밋했다. 이제 세션의 커밋 방식은 바꾸지 않는다:
  *     자동 커밋 세션은 {@code AUTOCOMMIT}, 수동 커밋 세션은 {@code NO_COMMIT}로 돌린다. 작업의 "자동 커밋"을 켜면 사용자가 고른
  *     대로 문장마다 커밋한다(세션을 자동 커밋으로 바꿨다 되돌림, 아래 확인 뒤라 끝낼 트랜잭션이 없음).</li>
  *     <li>오류에서 멈춤은 {@code STOP_COMMIT}이다. {@code NO_COMMIT}과 함께면 멈추기만 하고 커밋·롤백하지 않는다({@code STOP_ROLLBACK}은 롤백함).</li>
- *     <li>한 세션에서 처음 실행하기 전에 그 세션에 열린 트랜잭션이 있으면 커밋 / 롤백 / 취소를 묻는다(취소가 기본, 취소하면 실행하지 않음).
+ *     <li>주 세션에서 도는 작업은 실행하기 전에 그 세션에 열린 트랜잭션이 있으면 커밋 / 롤백 / 취소를 묻는다(취소가 기본, 취소하면 실행하지 않음).
  *     스크립트가 남의 트랜잭션에 섞이지 않게 하기 위해서다.</li>
  *     <li>끝나면(오류로 멈춰도) 실행한 세션에 열린 트랜잭션이 있으면 커밋 / 롤백 / 열어 두기를 묻는다(열어 두기가 기본).
  *     열어 둔 트랜잭션은 열린 트랜잭션 목록, 유휴 트랜잭션 알림, 연결을 끊을 때의 질문이 보인다.</li>
@@ -123,8 +132,24 @@ import java.util.Set;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 실패한 실행의 기록에 까닭(서버 글과 번호·상태)과 스크립트 파일을 남김({@link #describeFailure}). 전에는 쓰기 허용 시간의 거절만 까닭이
  *   남고, 나머지는 "Error executing script '파일'"뿐이었다 (작업 737, docs/chromite/swing-database-tasks.md "실패의 까닭")
+ * - 2026-12-26 연결의 주 세션 대신 작업 자신의 세션에서, 작업에 적은 DB·스키마(없으면 연결의 기본 DB)에서 시작 (작업 742, 같은 문서 "스크립트가 도는
+ *   세션과 DB")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
+
+    /**
+     * The sessions left open with a transaction the user chose to keep, or a scheduled run could not ask about, and the ID
+     * of their task.
+     */
+    private static final Map<DBCExecutionContext, String> KEPT_SESSIONS = Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * The session the scripts of a run use on one connection.
+     *
+     * @param before where the connection's only session was before the run; null for a session of the task's own
+     */
+    private record ScriptSession(@NotNull DBCExecutionContext context, @Nullable SessionPlace before) {
+    }
 
     private final DBCStatistics totalStatistics = new DBCStatistics();
     // Statements of all scripts that failed while errors were ignored
@@ -210,13 +235,197 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
                 writeHoursRefusals.put(dataSource, refusal);
             }
         }
-        // The sessions the scripts ran in: their open transactions are asked about at the end, also after an error
-        Set<DBCExecutionContext> usedContexts = new LinkedHashSet<>();
+        // Their open transactions are asked about at the end, also after an error
+        Map<DBPDataSourceContainer, ScriptSession> sessions = new LinkedHashMap<>();
         try {
-            runScripts(monitor, task, settings, log, logStream, dataSources, writeHoursRefusals, usedContexts);
+            for (DBPDataSourceContainer dataSource : dataSources) {
+                if (sessions.containsKey(dataSource)) {
+                    continue;
+                }
+                ScriptSession session;
+                try {
+                    session = openSession(monitor, task, settings, dataSource, logStream);
+                } catch (Throwable e) {
+                    throw new DBException(describeReason(e), e);
+                }
+                if (session == null) {
+                    // Not run: TaskRunJob records a canceled run
+                    monitor.getNestedMonitor().setCanceled(true);
+                    return;
+                }
+                sessions.put(dataSource, session);
+            }
+            runScripts(monitor, task, settings, log, logStream, dataSources, writeHoursRefusals, sessions);
         } finally {
-            for (DBCExecutionContext context : usedContexts) {
+            RuntimeException refused = null;
+            for (ScriptSession session : sessions.values()) {
+                try {
+                    endSession(monitor, task, session, logStream);
+                } catch (RuntimeException e) {
+                    // The question of a scheduled run (DBRQuestionRefusedException): the other sessions have to be ended too
+                    refused = refused == null ? e : refused;
+                }
+            }
+            if (refused != null) {
+                throw refused;
+            }
+        }
+    }
+
+    /**
+     * Whether the scripts of a task run in the connection's main session because it has no other: "single connection"
+     * connections and embedded databases, as for the query windows.
+     */
+    public static boolean isSingleSession(@NotNull DBPDataSourceContainer container) {
+        return container.isForceUseSingleConnection() || container.getDriver().isEmbedded();
+    }
+
+    /**
+     * Whether a transaction is open that a run of the task has to end first: in the connection's only session, or in a
+     * session an earlier run of the task left open.
+     */
+    public static boolean hasOpenTransaction(@NotNull DBTTask task, @NotNull DBPDataSourceContainer container) {
+        DBPDataSource dataSource = container.getDataSource();
+        if (dataSource == null || !container.isConnected()) {
+            return false;
+        }
+        if (isSingleSession(container)) {
+            DBCExecutionContext context = DBUtils.getDefaultContext(dataSource, false);
+            return context != null && hasOpenTransaction(context);
+        }
+        return getKeptSessions(task, dataSource).stream().anyMatch(SQLScriptExecuteHandler::hasOpenTransaction);
+    }
+
+    @NotNull
+    private static List<DBCExecutionContext> getKeptSessions(@NotNull DBTTask task, @NotNull DBPDataSource dataSource) {
+        synchronized (KEPT_SESSIONS) {
+            return KEPT_SESSIONS.entrySet().stream()
+                .filter(entry -> entry.getValue().equals(task.getId()) && entry.getKey().getDataSource() == dataSource)
+                .map(Map.Entry::getKey).toList();
+        }
+    }
+
+    /**
+     * The session the scripts run in on a connection, in the database and schema they start in. Nothing of the scripts is
+     * sent before this succeeded for every connection.
+     *
+     * @return null when the user canceled the question about an open transaction: the task must not run
+     * @throws DBException also when the session is not in that database and schema
+     */
+    @Nullable
+    private static ScriptSession openSession(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBTTask task,
+        @NotNull SQLScriptExecuteSettings settings,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull PrintStream logStream
+    ) throws DBException {
+        if (!container.isConnected() && !container.connect(monitor, true, true)) {
+            throw new DBException("Can't connect to '" + container.getName() + "'");
+        }
+        DBPDataSource dataSource = container.getDataSource();
+        if (dataSource == null) {
+            throw new DBException("Can't obtain data source connection");
+        }
+        SessionPlace start = settings.getStartPlace(container);
+        if (isSingleSession(container)) {
+            DBCExecutionContext context = dataSource.getDefaultInstance().getDefaultContext(monitor, false);
+            checkSingleSession(monitor, context, start);
+            if (!askOpenTransaction(monitor, task, context, DTMessages.sql_script_task_txn_before, logStream)) {
+                return null;
+            }
+            // A rollback takes back a change of the schema made in the transaction (PostgreSQL)
+            checkSingleSession(monitor, context, start);
+            return new ScriptSession(context, SessionPlace.read(monitor, context));
+        }
+        if (!endKeptSessions(monitor, task, dataSource, logStream)) {
+            return null;
+        }
+        DBCExecutionContext context = dataSource.getDefaultInstance().openIsolatedContext(
+            monitor, "SQL script task <" + task.getName() + ">", null); //$NON-NLS-1$ //$NON-NLS-2$
+        try {
+            start.apply(monitor, context);
+        } catch (Throwable e) {
+            context.close();
+            throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, describeReason(e)));
+        }
+        return new ScriptSession(context, null);
+    }
+
+    /**
+     * Refuses the run when the connection's only session is not where the scripts start: the session is the user's too, so
+     * the task does not move it.
+     */
+    private static void checkSingleSession(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext context,
+        @NotNull SessionPlace start
+    ) throws DBException {
+        try {
+            start.check(monitor, context);
+        } catch (DBException e) {
+            throw new DBException(NLS.bind(DTMessages.sql_script_task_not_run, NLS.bind(DTMessages.sql_script_task_single_session,
+                new Object[]{context.getDataSource().getContainer().getName(), SessionPlace.read(monitor, context).getDisplayName(),
+                    start.getDisplayName()})));
+        }
+    }
+
+    /**
+     * Asks about the transactions that earlier runs of the task left open and closes their sessions.
+     *
+     * @return false when the task must not run
+     */
+    private static boolean endKeptSessions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBTTask task,
+        @NotNull DBPDataSource dataSource,
+        @NotNull PrintStream logStream
+    ) throws DBException {
+        for (DBCExecutionContext context : getKeptSessions(task, dataSource)) {
+            if (!askOpenTransaction(monitor, task, context, DTMessages.sql_script_task_txn_kept, logStream)) {
+                return false;
+            }
+            if (hasOpenTransaction(context)) {
+                throw new DBException(NLS.bind(DTMessages.sql_script_task_txn_error, dataSource.getContainer().getName()));
+            }
+            KEPT_SESSIONS.remove(context);
+            context.close();
+        }
+        return true;
+    }
+
+    /**
+     * After the scripts: the question about their transaction, then closes the task's own session or puts the connection's
+     * only session back where it was.
+     */
+    private static void endSession(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBTTask task,
+        @NotNull ScriptSession session,
+        @NotNull PrintStream logStream
+    ) {
+        DBCExecutionContext context = session.context();
+        if (session.before() != null) {
+            try {
                 askEndTransaction(monitor, task, context, logStream);
+            } finally {
+                session.before().putBack(monitor, context);
+            }
+            return;
+        }
+        // Closing rolls back what is open: the database is asked, not only the record of the statements
+        QMUtils.refreshTransactionState(context);
+        try {
+            askEndTransaction(monitor, task, context, logStream);
+        } finally {
+            if (hasOpenTransaction(context)) {
+                KEPT_SESSIONS.put(context, task.getId());
+            } else {
+                try {
+                    context.close();
+                } catch (DBException e) {
+                    logStream.println("Can't close the session of the task: " + e.getMessage()); //$NON-NLS-1$
+                }
             }
         }
     }
@@ -229,28 +438,13 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         PrintStream logStream,
         List<DBPDataSourceContainer> dataSources,
         Map<DBPDataSourceContainer, String> writeHoursRefusals,
-        Set<DBCExecutionContext> usedContexts
+        Map<DBPDataSourceContainer, ScriptSession> sessions
     ) throws DBException {
         for (String filePath : settings.getScriptFiles()) {
             try {
                 for (DBPDataSourceContainer dataSourceContainer : dataSources) {
                     var sqlScriptContent = readScriptContents(monitor, task.getProject(), filePath);
-                    if (!dataSourceContainer.isConnected() && !dataSourceContainer.connect(monitor, true, true)) {
-                        throw new DBException("Can't connect to '" + dataSourceContainer.getName() + "'");
-                    }
-                    DBPDataSource dataSource = dataSourceContainer.getDataSource();
-                    if (dataSource == null) {
-                        throw new DBException("Can't obtain data source connection");
-                    }
-                    DBCExecutionContext executionContext = dataSource.getDefaultInstance().getDefaultContext(monitor, false);
-                    if (!usedContexts.contains(executionContext)) {
-                        if (!askOpenTransaction(monitor, task, executionContext, logStream)) {
-                            // Not run: TaskRunJob records a canceled run
-                            monitor.getNestedMonitor().setCanceled(true);
-                            return;
-                        }
-                        usedContexts.add(executionContext);
-                    }
+                    DBCExecutionContext executionContext = sessions.get(dataSourceContainer).context();
 
                     log.debug("> Execute script [" + filePath + "] in [" + dataSourceContainer.getName() + "]");
                     DBCExecutionContextDefaults contextDefaults = executionContext.getContextDefaults();
@@ -278,11 +472,26 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
     /**
      * Why a script failed and which script it was: {@code reason (file)}. The record of the run keeps only this message, and a
      * run nobody watched has to say why it failed. The reason goes first, because the Database Tasks table cuts the end of the
-     * line. It is the server's message with its number and state, else the message of the innermost cause (a refusal of the
-     * script processor, a file that can't be read), without the messages of the layers between.
+     * line.
      */
     @NotNull
     private static String describeFailure(@NotNull String filePath, @NotNull Throwable error) {
+        String reason = describeReason(error);
+        if (reason.contains(filePath)) {
+            return reason;
+        }
+        // The first line is the one the table shows
+        int lineEnd = reason.indexOf('\n');
+        return lineEnd < 0 ? reason + " (" + filePath + ")"
+            : reason.substring(0, lineEnd).stripTrailing() + " (" + filePath + ")" + reason.substring(lineEnd);
+    }
+
+    /**
+     * The server's message with its number and state, else the message of the innermost cause (a refusal of the script
+     * processor, a file that can't be read), without the messages of the layers between.
+     */
+    @NotNull
+    private static String describeReason(@NotNull Throwable error) {
         Throwable cause = CommonUtils.getRootCause(error);
         String reason = GeneralUtils.makeStandardErrorMessage(cause);
         if (cause instanceof FileSystemException || cause instanceof CharacterCodingException) {
@@ -296,14 +505,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
             reason = cause instanceof IOException && !sqlReason.contains(reason) ? sqlReason + "\n" + reason : sqlReason;
         }
         // Oracle's messages end with a line break
-        reason = reason.strip();
-        if (reason.contains(filePath)) {
-            return reason;
-        }
-        // The first line is the one the table shows
-        int lineEnd = reason.indexOf('\n');
-        return lineEnd < 0 ? reason + " (" + filePath + ")"
-            : reason.substring(0, lineEnd).stripTrailing() + " (" + filePath + ")" + reason.substring(lineEnd);
+        return reason.strip();
     }
 
     private void processScript(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, DBCExecutionContext executionContext, String filePath, String sqlScriptContent, @Nullable String writeHoursRefusal, Log log, PrintStream logStream) throws DBException {
@@ -335,15 +537,17 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
     }
 
     /**
-     * Before the first script runs in a session: a transaction of the session that is not committed would take the script's
-     * changes. Asks Commit / Roll back / Cancel (Cancel is the default).
+     * Before the first script runs: a transaction that is not committed in the session the scripts run in would take their
+     * changes, and one an earlier run left open holds its locks. Asks Commit / Roll back / Cancel (Cancel is the default).
      *
+     * @param question the text of the question: {0} is the connection, {1} the task
      * @return false when the task must not run
      */
     private static boolean askOpenTransaction(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBTTask task,
         @NotNull DBCExecutionContext context,
+        @NotNull String question,
         @NotNull PrintStream logStream
     ) throws DBException {
         if (!hasOpenTransaction(context)) {
@@ -353,7 +557,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         List<String> labels = List.of(DTMessages.sql_script_task_txn_commit, DTMessages.sql_script_task_txn_rollback,
             DTMessages.sql_script_task_txn_cancel);
         int choice = DBWorkbench.getPlatformUI().showUserChoice(DTMessages.sql_script_task_txn_title,
-            NLS.bind(DTMessages.sql_script_task_txn_before, connection, task.getName()), labels, List.of(), 2, 2).choiceIndex;
+            NLS.bind(question, connection, task.getName()), labels, List.of(), 2, 2).choiceIndex;
         if (choice != 0 && choice != 1) {
             logStream.println("Not run: the session of " + connection + " has a transaction that is not committed"); //$NON-NLS-1$ //$NON-NLS-2$
             return false;

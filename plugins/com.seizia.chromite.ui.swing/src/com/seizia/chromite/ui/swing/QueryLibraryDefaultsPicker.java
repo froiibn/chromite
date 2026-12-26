@@ -52,7 +52,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * Database와 Schema 칸({@link QueryLibraryEditor} 머리말): 직접 입력할 수 있는 콤보이고, 목록은 연결의 카탈로그(DB)와 그 DB의 스키마다.
+ * Database와 Schema 칸({@link QueryLibraryEditor} 머리말, {@link SqlScriptTaskDialog}의 연결): 직접 입력할 수 있는 콤보이고, 목록은 연결의 카탈로그(DB)와 그 DB의 스키마다.
  *
  * 설계:
  * <ul>
@@ -75,6 +75,8 @@ import java.util.function.Supplier;
  *   (앱 변경 727, 같은 문서 "머리말 DB를 쓸 수 없을 때")
  * - 2026-12-26 글 칸의 리스너를 테마를 바꿀 때 다시 붙이지 않음: 편집기가 없는 순간에 NullPointerException이 났고, 이제 글 칸이 그대로 남는다
  *   ({@link ChromiteComboBoxUI}, 작업 734)
+ * - 2026-12-26 SQL 스크립트 작업 대화상자도 씀: 빈 칸의 뜻이 달라 도구 설명을 부르는 쪽이 줌 (작업 742, docs/chromite/swing-database-tasks.md
+ *   "스크립트가 도는 세션과 DB")
  */
 final class QueryLibraryDefaultsPicker {
 
@@ -96,6 +98,8 @@ final class QueryLibraryDefaultsPicker {
 
     private final Supplier<Source> source;
     private final Runnable modified;
+    private final String databaseTip;
+    private final String schemaTip;
     private final JComboBox<String> databaseCombo = new JComboBox<>();
     private final JComboBox<String> schemaCombo = new JComboBox<>();
     private boolean updating;
@@ -109,12 +113,21 @@ final class QueryLibraryDefaultsPicker {
     private Lists structure;
 
     /**
-     * @param source   the connection to list, asked whenever a list is read
-     * @param modified called when the user changes a value
+     * @param source      the connection to list, asked whenever a list is read
+     * @param modified    called when the user changes a value
+     * @param databaseTip what the Database field is for and what an empty one means
+     * @param schemaTip   the same for the Schema field
      */
-    QueryLibraryDefaultsPicker(@NotNull Supplier<Source> source, @NotNull Runnable modified) {
+    QueryLibraryDefaultsPicker(
+        @NotNull Supplier<Source> source,
+        @NotNull Runnable modified,
+        @NotNull String databaseTip,
+        @NotNull String schemaTip
+    ) {
         this.source = source;
         this.modified = modified;
+        this.databaseTip = databaseTip;
+        this.schemaTip = schemaTip;
         configure(databaseCombo, DBIcon.TREE_DATABASE, ToolsMessages.library_editor_database, true);
         configure(schemaCombo, DBIcon.TREE_SCHEMA, ToolsMessages.library_editor_schema, false);
     }
@@ -367,9 +380,9 @@ final class QueryLibraryDefaultsPicker {
         boolean usesSchema = structure == null || structure.usesSchema();
         databaseCombo.setEnabled(usesDatabase || !getDatabase().isEmpty());
         schemaCombo.setEnabled(usesSchema || !getSchema().isEmpty());
-        databaseCombo.setToolTipText(getToolTip(ToolsMessages.library_editor_database_tip, current,
+        databaseCombo.setToolTipText(getToolTip(databaseTip, current,
             usesDatabase ? null : ToolsMessages.library_editor_database_unused));
-        schemaCombo.setToolTipText(getToolTip(ToolsMessages.library_editor_schema_tip, current,
+        schemaCombo.setToolTipText(getToolTip(schemaTip, current,
             usesSchema ? null : ToolsMessages.library_editor_schema_unused));
     }
 

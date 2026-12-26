@@ -109,6 +109,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-26 {@link #connect}: 이 연결을 여는 중이거나 끊는 중이면 포기하지 않고 끝나기를 기다려 그 결과를 받음. 같은 시각의 예약
  *   실행들이 하나만 돌고 나머지는 "연결 안 됨"으로 실패했다. 진행 중 표시도 플래그 대신 {@link ConnectionChange} 하나로 두어 두 스레드가
  *   함께 연결을 시작하지 못함(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
+ * - 2026-12-26 {@link #getStartDefaults}: 연결할 때 주 세션이 있던 DB·스키마를 기억. 그 뒤 주 세션이 옮겨져도 SQL 스크립트 작업이 연결의 기본 DB를
+ *   앎 (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 public class DataSourceDescriptor
     implements
@@ -205,6 +207,8 @@ public class DataSourceDescriptor
 
     private volatile boolean connectFailed = false;
     private volatile Date connectTime = null;
+    @Nullable
+    private volatile DBCCachedContextDefaults startDefaults;
     private volatile boolean disposed = false;
     private final Object connectionChangeLock = new Object();
     // Set under the lock above
@@ -891,6 +895,15 @@ public class DataSourceDescriptor
     @Nullable
     public Date getConnectTime() {
         return connectTime;
+    }
+
+    /**
+     * The database and schema the main session was in when the connection opened: the connection's default ones, also after
+     * the main session moved (a USE, "Set as default"). Null while not connected or when the session has none.
+     */
+    @Nullable
+    public DBCCachedContextDefaults getStartDefaults() {
+        return startDefaults;
     }
 
     @NotNull
@@ -1642,6 +1655,9 @@ public class DataSourceDescriptor
                     txnManager.setAutoCommit(monitor, false);
                 }
             }
+            DBCExecutionContext mainContext = DBUtils.getDefaultContext(dataSource, false);
+            DBCExecutionContextDefaults<?, ?> defaults = mainContext == null ? null : mainContext.getContextDefaults();
+            this.startDefaults = defaults == null ? null : defaults.getCachedDefault();
         }
     }
 
@@ -1790,6 +1806,7 @@ public class DataSourceDescriptor
             resetAllSecrets();
 
             this.connectTime = null;
+            this.startDefaults = null;
 
             if (reflect) {
                 // Reflect UI

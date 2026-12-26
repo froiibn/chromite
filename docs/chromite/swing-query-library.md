@@ -26,7 +26,7 @@ DBA가 자주 쓰는 상태 확인 쿼리(세션 수, 대기, 디스크 사용�
 | `QueryLibraryState` | 이 PC에만 두는 쿼리별 상태(매개변수 마지막 입력값) |
 | `QueryLibraryEditor` | 쿼리 창 확장: 이름·설명·대상·DB/스키마·매개변수 머리말과 저장 단추, 라이브러리로 저장, 실행 전 매개변수 묻기, 실행 대상 찾기 |
 | `QueryLibraryDefaultsPicker` | 머리말의 Database·Schema 칸: 직접 입력할 수 있는 콤보와 연결의 DB/스키마 목록(작업 스레드에서 읽음), 연결이 쓰지 않는 칸 끄기 |
-| `QueryDefaults` | 머리말의 DB·스키마로 세션을 옮기고 실제로 그곳인지 확인. 아니면 되돌리고 실행을 거절("머리말 DB를 쓸 수 없을 때") |
+| `QueryDefaults` | 머리말의 DB·스키마로 세션을 옮기고 실제로 그곳인지 확인(`data.transfer`의 `SessionPlace`, SQL 스크립트 작업과 함께 씀). 아니면 되돌리고 실행을 거절("머리말 DB를 쓸 수 없을 때") |
 | `QueryParameterBinder` | 쿼리 창의 매개변수 바인딩 하나: `:name` → `?` + JDBC 바인딩, `${name}` → SQL 글자, 결과 다시 읽기의 바인딩, 기록용 글자·값, 기록에서 연 실행(`Recorded`), 평범한 쿼리 창의 엔진 매개변수 제공자(`ScriptProvider`), 연결 없이 매개변수 찾기 |
 | `QueryParameterDialog` | 실행할 때 값을 묻는 대화상자 하나(라이브러리 쿼리, 기록에서 연 실행, 평범한 쿼리 창의 스크립트 모드) |
 | `QueryParameterForm` | 매개변수 입력 폼: 형식별 입력 칸, 날짜 고르기, 조회 목록과 이름, 틀린 칸 표시. `QueryParameterDialog`와 `QueryScheduleDialog`가 함께 씀 |
@@ -258,7 +258,7 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
 연결의 목록에 없는 DB를 적은 쿼리가 연결의 기본 DB에서 실행됐다. 예약 실행의 기록은 OK였다. UPDATE도 다른 DB의 같은 이름 표를 바꿨다.
 
 - 모델(`DBExecUtils.setExecutionContextDefaults`)은 DB와 스키마를 먼저 모두 찾고, 없으면 세션을 건드리기 전에 오류를 낸다. 부르는 곳 모두에 적용된다.
-- 옮긴 뒤 `QueryDefaults`가 세션의 실제 DB·스키마를 다시 읽어 적힌 이름과 비교한다. 다르면 세션을 처음 있던 곳으로 되돌리고 오류를 낸다. 모델이 조용히 넘기는 것
+- 옮긴 뒤 `SessionPlace`가 세션의 실제 DB·스키마를 다시 읽어 적힌 이름과 비교한다. 다르면 세션을 처음 있던 곳으로 되돌리고 오류를 낸다. 모델이 조용히 넘기는 것
   (SQL Server의 스키마, PostgreSQL의 `pg_catalog` 같은 시스템 스키마)이 여기서 걸린다.
 - 문장은 하나도 보내지 않는다. 오류는 쿼리 창에서는 Messages에, 예약 실행에서는 기록(ERROR)과 알림에 남는다: "쿼리를 실행하지 않았습니다: …" 뒤에 DB나 스키마의 이름.
 - 주 세션을 함께 쓰는 창은 떠나기 전에 이름을 확인한다(`SqlEditorPanel.checkDefaultObjects`): 거절된 실행 때문에 창이 자기 세션을 열거나 다른 DB에 묶이지 않는다.
@@ -897,3 +897,4 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
 - 2026-12-26 Chromite Agent의 Query Library 도구가 매개변수를 같은 파서로 찾음(작업 736, `chromite/task-736-agent-library-parameters`, [ai-agent.md](ai-agent.md) "Query Library 매개변수").
 - 2026-12-26 PostgreSQL의 형식 맞추기(`PostgreParameterTypes`)를 `ext.postgresql`로 옮겨 Chromite Agent의 라이브러리 도구와 함께 씀. 앱의 동작은 같다
   (작업 743, [ai-agent.md](ai-agent.md) "Query Library 매개변수"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 작업 742(`chromite/task-742-script-task-database`): 세션을 머리말 DB로 옮기고 확인하는 코드를 `SessionPlace`로 옮겨 SQL 스크립트 작업과 함께 씀. 동작은 같다. 회귀 테스트는 실행하지 않았다.

@@ -38,6 +38,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/task-scheduling.md)
  * - 2026-12-15 작업 변수 표 variables_*, 실행 로그의 작업 변수 줄 tasks_log_variables*, 최근 작업 메뉴 tasks_recent(앱 변경 385,
  *   docs/chromite/swing-database-tasks.md "작업 변수", "최근 작업")
+ * - 2026-12-26 SQL 스크립트 작업의 연결별 DB·스키마 script_database_tip, script_schema_tip, tasks_run_confirm_default_database 추가 (작업 742,
+ *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 public class DatabaseTasksMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages"; //$NON-NLS-1$
@@ -83,6 +85,7 @@ public class DatabaseTasksMessages extends NLS {
     public static String tasks_run_confirm_target;
     public static String tasks_run_confirm_more;
     public static String tasks_run_confirm_scripts;
+    public static String tasks_run_confirm_default_database;
     public static String tasks_loading;
     public static String tasks_edit_transfer_unsupported;
     public static String tasks_new_script;
@@ -101,6 +104,8 @@ public class DatabaseTasksMessages extends NLS {
     public static String script_name;
     public static String script_connections;
     public static String script_add_connection;
+    public static String script_database_tip;
+    public static String script_schema_tip;
     public static String script_scripts;
     public static String script_add_files;
     public static String script_choose_title;

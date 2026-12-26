@@ -82,7 +82,7 @@ import java.util.Map;
  *     일정을 켤 때 한 번 보이고 답을 받는다({@link #getConfirmations}, {@link TaskScheduleDialog}). 그 답은 동의 지문({@link #getConsentKey},
  *     {@code consent})으로 예약과 함께 저장하고, 작업을 고쳐 지문이 바뀌면 다시 켤 때까지 예약이 쉰다. 지문은 그 확인들이 근거로 삼는 설정만으로
  *     만든다: 네이티브 도구 작업은 설정 전체(명령줄이 거기서 나옴), 데이터 전송은 대상 비우기·다시 만들 테이블·끝나고 실행할 명령과 그 작업 폴더, 비우거나
- *     다시 만들면 대상의 연결·위치·테이블 이름도, SQL 스크립트 작업은 스크립트와 연결. 다른 설정(출력 폴더 등)을 고쳐도 예약은 계속된다.</li>
+ *     다시 만들면 대상의 연결·위치·테이블 이름도, SQL 스크립트 작업은 스크립트와 연결(정했으면 DB·스키마도). 다른 설정(출력 폴더 등)을 고쳐도 예약은 계속된다.</li>
  *     <li>실행: 예약 Job을 무인 실행으로 표시하고({@link UnattendedRuns}) 그 Job 안에서 작업 관리자의 {@code runTask}로 바로 실행한다.
  *     실행 기록의 "시작한 것"은 {@value #STARTED_BY}이다. 처리기 전에 {@link #checkBeforeRun}이 무인으로 할 수 없는 것(연결 없음, 바뀐 작업,
  *     저장되지 않은 비밀번호, 로컬 클라이언트 없음, 수동 커밋 세션의 SQL 스크립트)을 확인하고, 걸리면 처리기를 부르지 않고 실패한 실행으로 기록한다.
@@ -103,6 +103,8 @@ import java.util.Map;
  * - 2026-12-26 결함 725(docs/chromite/task-scheduling.md): 손으로 돌고 있는 작업을 예약 실행이 겹쳐 돌려 행이 두 번 들어가던 것, 비우기·다시
  *   만들기의 동의 지문에 대상이 없어 대상을 바꿔도 예약이 계속 돌던 것(고치지 않은 예약은 옛 지문도 받고 새 지문으로 바꿔 적음), 읽을 수 없는 일정이
  *   매시간 실행이 되던 것
+ * - 2026-12-26 SQL 스크립트 작업의 커밋 방식과 열린 트랜잭션을 연결의 주 세션이 아니라 작업의 세션으로 판단 (작업 742,
+ *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 final class TaskScheduler implements DBTTaskListener {
 
@@ -591,7 +593,8 @@ final class TaskScheduler implements DBTTaskListener {
             if (DTSavedTasks.isScriptTask(task.getType()) && !autoCommitScript && isManualCommit(container)) {
                 result.add(NLS.bind(DatabaseTasksMessages.tasks_schedule_manual_commit, container.getName()));
             }
-            if (hasOpenTransaction(container) && (DTSavedTasks.isScriptTask(task.getType()) || isDatabaseTarget(task))) {
+            if (DTSavedTasks.isScriptTask(task.getType()) ? DTSavedTasks.hasOpenScriptTransaction(task, container)
+                : hasOpenTransaction(container) && isDatabaseTarget(task)) {
                 result.add(NLS.bind(DatabaseTasksMessages.tasks_schedule_open_transaction, container.getName()));
             }
         }
@@ -770,24 +773,26 @@ final class TaskScheduler implements DBTTaskListener {
             if (script != null && !script.isAutoCommit() && isManualCommit(container)) {
                 throw new DBException(NLS.bind(DatabaseTasksMessages.tasks_schedule_manual_commit, container.getName()));
             }
-            // The script handler asks only about a transaction of manual-commit mode; an explicit BEGIN left open in an
-            // auto-commit session would take the scheduled script's changes
-            if (script != null && hasOpenTransaction(container)) {
+            // The script handler would ask about it: in the connection's only session it would take the changes of the scripts,
+            // and one that an earlier run left open could block them
+            if (script != null && DTSavedTasks.hasOpenScriptTransaction(task, container)) {
                 throw new DBException(NLS.bind(DatabaseTasksMessages.tasks_schedule_open_transaction, container.getName()));
             }
         }
     }
 
     /**
-     * Whether the scripts would run in a manual-commit session: the main session's mode when connected, else the
-     * connection's setting.
+     * Whether the scripts would run in a manual-commit session: the connection's setting, which the task's own session
+     * starts with, or the mode of the connection's only session.
      */
     private static boolean isManualCommit(@NotNull DBPDataSourceContainer container) {
         DBPDataSource dataSource = container.getDataSource();
         if (dataSource != null && container.isConnected()) {
             DBCExecutionContext context = DBUtils.getDefaultContext(dataSource, false);
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
-            return isManualCommit(txnManager);
+            if (DTSavedTasks.isScriptInMainSession(container) || txnManager == null || !txnManager.isSupportsTransactions()) {
+                return isManualCommit(txnManager);
+            }
         }
         return !container.isDefaultAutoCommit();
     }
@@ -819,7 +824,7 @@ final class TaskScheduler implements DBTTaskListener {
         }
         try {
             for (DBPDataSourceContainer container : DTSavedTasks.loadScriptTask(task).getDataSources()) {
-                if (hasOpenTransaction(container)) {
+                if (DTSavedTasks.hasOpenScriptTransaction(task, container)) {
                     result.add(NLS.bind(DatabaseTasksMessages.tasks_schedule_left_open, container.getName()));
                 }
             }

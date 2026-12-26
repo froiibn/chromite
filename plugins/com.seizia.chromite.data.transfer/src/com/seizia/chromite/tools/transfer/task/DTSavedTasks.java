@@ -33,6 +33,7 @@ import com.seizia.chromite.model.task.DBTTaskType;
 import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
 import com.seizia.chromite.tools.sql.SQLTaskConstants;
+import com.seizia.chromite.tools.sql.task.SQLScriptExecuteHandler;
 import com.seizia.chromite.tools.transfer.DTConstants;
 import com.seizia.chromite.tools.transfer.DataTransferPipe;
 import com.seizia.chromite.tools.transfer.DataTransferSettings;
@@ -71,6 +72,8 @@ import java.util.Map;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-database-tasks.md "데이터 전송 작업", "SQL 스크립트 작업")
  * - 2026-12-15 고친 작업을 저장할 때 작업 변수·묻기 설정·실행 문맥을 보존. 전에는 상태를 통째로 바꿔 SWT나 손으로 넣은 값이 사라졌다
  *   (앱 변경 355, docs/chromite/swing-database-tasks.md "작업 변수")
+ * - 2026-12-26 {@link #isScriptInMainSession}, {@link #hasOpenScriptTransaction}: 스크립트 작업이 자기 세션에서 돌아, 예약 실행이 보는 트랜잭션도 그
+ *   세션의 것 (작업 742, 같은 문서 "스크립트가 도는 세션과 DB")
  */
 public final class DTSavedTasks {
 
@@ -292,6 +295,21 @@ public final class DTSavedTasks {
         Map<String, Object> state = new LinkedHashMap<>();
         settings.saveConfiguration(state);
         return storeTask(taskManager, task, name, existing, state);
+    }
+
+    /**
+     * Whether a script task runs in the connection's main session: the connection has only one. Elsewhere a run opens a
+     * session of its own.
+     */
+    public static boolean isScriptInMainSession(@NotNull DBPDataSourceContainer container) {
+        return SQLScriptExecuteHandler.isSingleSession(container);
+    }
+
+    /**
+     * Whether a transaction is open in a session that the script task runs in or that an earlier run of it left open.
+     */
+    public static boolean hasOpenScriptTransaction(@NotNull DBTTask task, @NotNull DBPDataSourceContainer container) {
+        return SQLScriptExecuteHandler.hasOpenTransaction(task, container);
     }
 
     //////////////////////////////////////////////////////////

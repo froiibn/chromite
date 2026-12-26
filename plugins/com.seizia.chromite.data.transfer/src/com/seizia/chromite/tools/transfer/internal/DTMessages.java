@@ -36,6 +36,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
  * - 2026-12-21 알림의 자른 칸을 종류별로 적는 문구(data_exporter_xlsx_cells_cut_data, _header, _sql) 추가. 머리글 칸과 SQL 시트 칸도
  *   자르게 되었기 때문(결함 663, docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
+ * - 2026-12-26 SQL 스크립트 작업이 자기 세션에서 돌면서 지난 실행의 트랜잭션 질문(sql_script_task_txn_kept)과 거절 문구
+ *   (sql_script_task_not_run, _single_session) 추가 (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -121,6 +123,7 @@ public class DTMessages extends NLS {
     public static String data_transfer_shell_command_event_finished;
     public static String sql_script_task_txn_title;
     public static String sql_script_task_txn_before;
+    public static String sql_script_task_txn_kept;
     public static String sql_script_task_txn_after;
     public static String sql_script_task_txn_commit;
     public static String sql_script_task_txn_rollback;
@@ -128,6 +131,8 @@ public class DTMessages extends NLS {
     public static String sql_script_task_txn_keep;
     public static String sql_script_task_txn_error;
     public static String sql_script_task_errors_ignored;
+    public static String sql_script_task_not_run;
+    public static String sql_script_task_single_session;
 
     public static String database_transfer_consumer_txn_before;
     public static String database_transfer_consumer_rolled_back_title;
