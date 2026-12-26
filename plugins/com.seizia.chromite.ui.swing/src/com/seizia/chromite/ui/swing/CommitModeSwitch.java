@@ -77,6 +77,8 @@ import java.awt.*;
  *   커밋 방식 전환과 함께 씀 (docs/chromite/transactions.md "격리 수준 바꾸기")
  * - 2026-12-26 바꾸지 못했을 때 이유를 대화상자 본문에도 보임: 접힌 "자세히"에만 있어, SQLite가 열린 트랜잭션 때문에 거절한 것을 알 수
  *   없었음 (작업 748, docs/chromite/transactions.md "실패한 전환")
+ * - 2026-12-27 바꾸기 전의 커밋에 서버가 답하지 않았으면 저장되었는지 알 수 없다고 알림 (작업 797, docs/chromite/transactions.md
+ *   "답이 오지 않은 커밋")
  */
 final class CommitModeSwitch {
 
@@ -190,6 +192,8 @@ final class CommitModeSwitch {
         }
         Boolean endTransaction = commit;
         long transactionStart = transaction.getTransactionStartTime();
+        // Written by the task before it fails, read after it
+        String[] unknownCommit = {""}; //$NON-NLS-1$
         Outcome outcome;
         try {
             outcome = ProgressDialog.runTask(texts.progress(), monitor -> {
@@ -210,7 +214,12 @@ final class CommitModeSwitch {
                     try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL,
                         endTransaction ? "Commit before " + texts.logName() : "Roll back before " + texts.logName())) { //$NON-NLS-1$ //$NON-NLS-2$
                         if (endTransaction) {
-                            txnManager.commit(session);
+                            try {
+                                txnManager.commit(session);
+                            } catch (DBException e) {
+                                unknownCommit[0] = SwingIdleTransactionService.describeUnansweredCommit(monitor, context, e);
+                                throw e;
+                            }
                         } else {
                             txnManager.rollback(session, null);
                         }
@@ -223,7 +232,7 @@ final class CommitModeSwitch {
             log.warn("Cannot switch " + connection + " (" + context.getContextName() + ") to " + texts.logName(), e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             // The reason in sight, not only in the collapsed details: a refused switch says there what to do first
             ErrorDialog.show(parent, texts.title(),
-                NLS.bind(texts.error(), windowName, connection) + "\n\n" + ErrorText.describe(e), e); //$NON-NLS-1$
+                NLS.bind(texts.error(), windowName, connection) + "\n\n" + unknownCommit[0] + ErrorText.describe(e), e); //$NON-NLS-1$
             return false;
         }
         if (outcome == Outcome.RUNNING || outcome == Outcome.CHANGED) {

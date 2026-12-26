@@ -98,6 +98,8 @@ import org.eclipse.osgi.util.NLS;
  *   (docs/chromite/undo-script.md)
  * - 2026-12-26 바뀔 행을 세지 않거나 보이지 못하는 이유와 큰 값의 자리 표시 {@code editor_sql_affected_*}를 더함
  * - 2026-12-27 트랜잭션이 쥔 열린 커서 {@code editor_status_txn_hold_cursor} (작업 769, docs/chromite/idle-transactions.md)
+ * - 2026-12-27 결과를 알 수 없는 저장 {@code editor_grid_commit_unknown}, {@code _statement_unknown}, {@code _lost_before_commit},
+ *   {@code _manual_commit}, {@code _save_unknown} (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -460,6 +462,11 @@ public class EditorMessages extends NLS {
     public static String editor_grid_nothing_saved;
     public static String editor_grid_cant_save;
     public static String editor_grid_save_failed;
+    public static String editor_grid_commit_unknown;
+    public static String editor_grid_statement_unknown;
+    public static String editor_grid_lost_before_commit;
+    public static String editor_grid_manual_commit;
+    public static String editor_grid_save_unknown;
     public static String editor_grid_save_canceled;
     public static String editor_grid_preview_job;
     public static String editor_grid_preview_title;
