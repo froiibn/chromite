@@ -36,13 +36,20 @@ import org.jkiss.utils.CommonUtils;
  *     똑같이 받으므로 칸도 하나다. 다른 제공자의 키처럼 OS 보안 저장소에만 둔다.</li>
  *     <li>비밀 이름과 설정 키는 옛 Copilot 엔진의 것({@value #LEGACY_TOKEN_SECRET}, {@code gpt.model})을 쓰지 않는다. 옛 토큰은 DBeaver Corp의 OAuth
  *     앱에 준 것이라 다시 보내면 안 된다. 옛 설정은 읽어도 "설정하지 않음"이 되고, 저장하거나 지울 때 옛 토큰을 보안 저장소에서 지운다.</li>
+ *     <li>모델을 고르지 않았으면 {@link #AUTO_MODEL}이다. 모든 요금제에서 되는 값이라 토큰만 넣으면 쓸 수 있다.</li>
  *     <li>환경 변수({@code GH_TOKEN} 등)는 읽지 않는다. 다른 도구에 준 토큰이 모르게 쓰이지 않게 한다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-25 최초 작성 (작업 36, docs/chromite/copilot-provider.md "설정")
+ * - 2026-12-27 기본 모델 {@code auto} (작업 772)
  */
 public class CopilotProperties extends BaseAIEngineProperties {
+
+    /**
+     * GitHub picks the model of each session: the only choice of the Copilot Free plan. The runtime does not list it.
+     */
+    public static final String AUTO_MODEL = "auto"; //$NON-NLS-1$
 
     private static final String TOKEN_SECRET = "copilot.githubToken"; //$NON-NLS-1$
     private static final String LEGACY_TOKEN_SECRET = "copilot.access.token"; //$NON-NLS-1$
@@ -66,11 +73,11 @@ public class CopilotProperties extends BaseAIEngineProperties {
         this.gitHubToken = CommonUtils.isEmptyTrimmed(gitHubToken) ? null : gitHubToken.trim();
     }
 
-    @Nullable
+    @NotNull
     @Override
     @Property(order = 2, required = true)
     public String getModel() {
-        return model;
+        return CommonUtils.isEmpty(model) ? AUTO_MODEL : model;
     }
 
     @Override
@@ -94,7 +101,7 @@ public class CopilotProperties extends BaseAIEngineProperties {
 
     @Override
     public boolean isValidConfiguration() {
-        return !CommonUtils.isEmpty(gitHubToken) && !CommonUtils.isEmpty(model);
+        return !CommonUtils.isEmpty(gitHubToken);
     }
 
     @Override

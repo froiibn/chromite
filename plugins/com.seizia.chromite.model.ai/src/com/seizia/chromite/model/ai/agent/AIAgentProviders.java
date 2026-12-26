@@ -23,6 +23,7 @@ import com.seizia.chromite.model.ai.engine.AIEngine;
 import com.seizia.chromite.model.ai.engine.AIEngineProperties;
 import com.seizia.chromite.model.ai.engine.AIModel;
 import com.seizia.chromite.model.ai.engine.chatcompletions.ChatCompletionsEngine;
+import com.seizia.chromite.model.ai.engine.copilot.CopilotProperties;
 import com.seizia.chromite.model.ai.internal.AIMessages;
 import com.seizia.chromite.model.ai.registry.AIEngineDescriptor;
 import com.seizia.chromite.model.ai.registry.AIEngineRegistry;
@@ -70,6 +71,7 @@ import java.util.List;
  *   {@code @ai}가 고른 제공자가 아니라 맨 먼저 설정한 제공자로 요청을 보내던 결함 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
  * - 2026-12-25 GitHub Copilot 제공자 (작업 36, docs/chromite/copilot-provider.md)
  * - 2026-12-26 회사 정책이 허용한 제공자만 고르고 씀 (작업 739, docs/chromite/company-policy.md)
+ * - 2026-12-27 GitHub Copilot의 {@code auto}를 Test 전에도 권함 (작업 772, docs/chromite/copilot-provider.md "설정")
  */
 public final class AIAgentProviders {
 
@@ -92,10 +94,11 @@ public final class AIAgentProviders {
     private static final int ASSUMED_HOSTED_CONTEXT_TOKENS = 128_000;
 
     /**
-     * Models offered before the provider's model list was loaded (Anthropic names its models; the others depend on the account
-     * or on what is installed).
+     * Models offered before the provider's model list was loaded (Anthropic names its models, and GitHub Copilot has automatic
+     * selection on every plan; the others depend on the account or on what is installed).
      */
     private static final List<String> ANTHROPIC_MODELS = List.of("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final List<String> COPILOT_MODELS = List.of(CopilotProperties.AUTO_MODEL);
 
     // The choice stays in the preferences of the Swing bundle, where the chat has always kept it: a choice made before
     // this class read it counts, and an earlier version still finds it
@@ -238,11 +241,14 @@ public final class AIAgentProviders {
         if (!CommonUtils.isEmpty(configured)) {
             models.add(configured);
         }
-        if (engineId.equals(ANTHROPIC)) {
-            for (String model : ANTHROPIC_MODELS) {
-                if (!models.contains(model)) {
-                    models.add(model);
-                }
+        List<String> known = switch (engineId) {
+            case ANTHROPIC -> ANTHROPIC_MODELS;
+            case COPILOT -> COPILOT_MODELS;
+            default -> List.of();
+        };
+        for (String model : known) {
+            if (!models.contains(model)) {
+                models.add(model);
             }
         }
         return models;
