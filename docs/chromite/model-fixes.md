@@ -535,6 +535,7 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   수정 글은 `PROCEDURE "프로시저_chr_265" IS …`로 시작해 `CREATE`가 없었다(이 변경의 고치기 전·뒤 같음, 프로시저 관리자는 붙이지 않음).
   앱 변경 283에서 고쳤다(아래 "Oracle 원본 글의 이름").
 - 일반 공급자 예전 jTDS 드라이버의 `use [?]`(ext.generic `GenericExecutionContext`가 이름을 그대로 넣음): `]`가 든 DB 이름이면 같은 911이 날 것이다(코드로 판단, 확인하지 않음).
+  작업 804에서 고쳤다(swing-sql-editor-session-ui.md "고른 이름을 보내는 문장").
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server "SQL 생성 ▸ CALL"(전용·일반 공급자, Sybase 방언 포함), Oracle·YashanDB 테이블 트리거의
   수정·저장(관리자의 `CREATE OR REPLACE`), 일반 공급자 SQL Server·Sybase 개체의 소스 보기(동작 변화 없음).
 

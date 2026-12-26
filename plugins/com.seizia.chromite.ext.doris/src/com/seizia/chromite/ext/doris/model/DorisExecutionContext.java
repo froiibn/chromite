@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.generic.model.GenericUtils;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionBootstrap;
 import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
@@ -43,6 +44,9 @@ import java.sql.SQLException;
  * Supports 2-level context: Catalog and Database (schema).
  *
  * 변경 이력:
+ * - 2026-12-27 서버에서 온 DB·스키마 이름을 {@link GenericUtils#getObjectIdentifier}로 보냄: 따옴표로 시작하고 끝나는 이름은 싸지 않고 보냈다.
+ *   연결 설정에 적은 이름은 전과 같음 (작업 804,
+ *   docs/chromite/swing-sql-editor-session-ui.md "고른 이름을 보내는 문장")
  * - 2026-12-27 {@link #switchCatalog}: 카탈로그만 바꾼 뒤와 데이터베이스가 거절된 뒤에 옛 카탈로그의 데이터베이스 이름을 두지 않고 세션에서 읽음
  *   (작업 804, docs/chromite/swing-sql-editor-session-ui.md "카탈로그만 바꾼 뒤의 이름")
  * - 2026-12-27 {@link #refreshDefaults}: 서버가 현재 카탈로그를 말하지 않으면 internal로 적지 않고 비움. 세션이 아무 답도 못 하면(끊김)
@@ -105,11 +109,11 @@ public class DorisExecutionContext extends JDBCExecutionContext
         activeDatabaseName = null;
         try {
             if (!CommonUtils.isEmpty(catalogName)) {
-                setCurrentCatalog(monitor, catalogName);
+                setCurrentCatalog(monitor, catalogName, false);
                 activeCatalogName = catalogName;
             }
             if (!CommonUtils.isEmpty(databaseName)) {
-                setCurrentDatabase(monitor, databaseName);
+                setCurrentDatabase(monitor, databaseName, false);
             }
         } catch (DBCException e) {
             log.warn("Can't set current database '" + databaseName + "' of catalog '" + catalogName + "': " + e.getMessage());
@@ -161,7 +165,7 @@ public class DorisExecutionContext extends JDBCExecutionContext
         switchCatalog(monitor, catalog.getName());
 
         if (schema != null) {
-            setCurrentDatabase(monitor, schema.getName());
+            setCurrentDatabase(monitor, schema.getName(), false);
         }
 
         fireSelectionChangeEvents(oldCatalog, catalog, oldSchema, schema != null ? schema : getDefaultSchema());
@@ -198,7 +202,7 @@ public class DorisExecutionContext extends JDBCExecutionContext
 
         final DorisDatabase oldSchema = getDefaultSchema();
 
-        if (!setCurrentDatabase(monitor, schema.getName())) {
+        if (!setCurrentDatabase(monitor, schema.getName(), false)) {
             return;
         }
         activeDatabaseName = schema.getName();
@@ -214,12 +218,12 @@ public class DorisExecutionContext extends JDBCExecutionContext
             if (useBootstrapSettings) {
                 DBPConnectionBootstrap bootstrap = getBootstrapSettings();
                 if (!CommonUtils.isEmpty(bootstrap.getDefaultCatalogName())) {
-                    setCurrentCatalog(monitor, bootstrap.getDefaultCatalogName());
+                    setCurrentCatalog(monitor, bootstrap.getDefaultCatalogName(), true);
                     activeCatalogName = bootstrap.getDefaultCatalogName();
                     catalogKnown = true;
                 }
                 if (!CommonUtils.isEmpty(bootstrap.getDefaultSchemaName())) {
-                    setCurrentDatabase(monitor, bootstrap.getDefaultSchemaName());
+                    setCurrentDatabase(monitor, bootstrap.getDefaultSchemaName(), true);
                     activeDatabaseName = bootstrap.getDefaultSchemaName();
                 }
             }
@@ -261,7 +265,7 @@ public class DorisExecutionContext extends JDBCExecutionContext
      * that is refused, the name from the catalog before would be a place the session is not in.
      */
     private void switchCatalog(@NotNull DBRProgressMonitor monitor, @NotNull String catalogName) throws DBCException {
-        setCurrentCatalog(monitor, catalogName);
+        setCurrentCatalog(monitor, catalogName, false);
         activeCatalogName = catalogName;
         activeDatabaseName = null;
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query active database")) { //$NON-NLS-1$
@@ -271,10 +275,17 @@ public class DorisExecutionContext extends JDBCExecutionContext
         }
     }
 
-    private boolean setCurrentCatalog(@NotNull DBRProgressMonitor monitor, @NotNull String catalogName) throws DBCException {
+    /**
+     * @param isTyped see {@link GenericUtils#getObjectIdentifier}
+     */
+    private boolean setCurrentCatalog(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull String catalogName,
+        boolean isTyped
+    ) throws DBCException {
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active catalog")) { //$NON-NLS-1$
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                    "SWITCH " + DBUtils.getQuotedIdentifier(getDataSource(), catalogName))) { //$NON-NLS-1$
+                    "SWITCH " + GenericUtils.getObjectIdentifier(getDataSource(), catalogName, isTyped))) { //$NON-NLS-1$
                 dbStat.execute();
             } catch (SQLException e) {
                 throw new DBCException(e, session.getExecutionContext());
@@ -283,10 +294,17 @@ public class DorisExecutionContext extends JDBCExecutionContext
         }
     }
 
-    private boolean setCurrentDatabase(@NotNull DBRProgressMonitor monitor, @NotNull String databaseName) throws DBCException {
+    /**
+     * See {@link #setCurrentCatalog}.
+     */
+    private boolean setCurrentDatabase(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull String databaseName,
+        boolean isTyped
+    ) throws DBCException {
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active database")) { //$NON-NLS-1$
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                    "USE " + DBUtils.getQuotedIdentifier(getDataSource(), databaseName))) { //$NON-NLS-1$
+                    "USE " + GenericUtils.getObjectIdentifier(getDataSource(), databaseName, isTyped))) { //$NON-NLS-1$
                 dbStat.execute();
             } catch (SQLException e) {
                 throw new DBCException(e, session.getExecutionContext());

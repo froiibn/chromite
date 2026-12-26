@@ -20,6 +20,8 @@ package com.seizia.chromite.ext.generic.model;
 import org.jkiss.code.NotNull;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaColumn;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
+import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -30,8 +32,29 @@ import java.sql.ResultSet;
 
 /**
  * Generic utils
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@link #getObjectIdentifier}: 고른 DB·스키마를 세션에 보내는 문장의 이름 (작업 804,
+ *   docs/chromite/swing-sql-editor-session-ui.md "고른 이름을 보내는 문장")
  */
 public class GenericUtils {
+
+    /**
+     * A database's or schema's name as an identifier for the statement that makes it the session's current one.
+     * {@link DBUtils#getQuotedIdentifier} returns a name that begins and ends with quotes as it is. That is right for a name
+     * the user typed, but in a name from the server the quotes belong to the name.
+     *
+     * @param isTyped the name is from the connection settings, where the user may have quoted it, and not from the server
+     */
+    @NotNull
+    public static String getObjectIdentifier(@NotNull DBPDataSource dataSource, @NotNull String name, boolean isTyped) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        if (!isTyped && dialect.isQuotedIdentifier(name)) {
+            String[] quotes = dialect.getIdentifierQuoteStrings()[0];
+            return quotes[0] + name.replace(quotes[1], quotes[1] + quotes[1]) + quotes[1];
+        }
+        return DBUtils.getQuotedIdentifier(dataSource, name);
+    }
 
     public static Object getColumn(GenericDataSource dataSource, String objectType, String columnId) {
         GenericMetaObject object = dataSource.getMetaObject(objectType);

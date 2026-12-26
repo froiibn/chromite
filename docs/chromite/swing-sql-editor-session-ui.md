@@ -751,6 +751,65 @@ DuckDB의 작업 796 확인, Snowflake·Doris·StarRocks의 작업 801 확인. D
 
 **확인하지 못한 것:** 진짜 Doris·StarRocks·Snowflake·Databricks. 카탈로그를 바꾼 뒤 서버가 어느 DB에 있는지는 시험 드라이버가 정한 값이다. 어느 값이든 세션에서 읽는다.
 
+## 고른 이름을 보내는 문장 (2026-12-27, 작업 804)
+
+- 증상: 드라이버의 `query-set-active-db`(`USE ?`, `SET SCHEMA = ?`)를 쓰는 연결에서 `my-db`나 `a b` 같은 DB는 고를 수 없었다. 따옴표나 `;`가 든 이름은 문장을 바꿨다.
+  H2에서는 이름이 `"X"`인 스키마를 고르면 다른 스키마 `X`로 갔는데 창은 `"X"`를 보였다.
+- 원인: `GenericExecutionContext`가 `?`에 이름을 그대로 넣었다. Doris·StarRocks·Snowflake·DuckDB는 `DBUtils.getQuotedIdentifier`를 썼는데, 따옴표로 시작하고 끝나는 이름은 이미 싼 것으로 보고
+  그대로 돌려준다. 사용자가 적은 이름에는 맞지만 서버가 준 이름에는 틀리다.
+- 고친 것:
+  1. `GenericExecutionContext.getChangeQuery`: 문장이 `?`를 스스로 싸면(`"?"`, `[?]`, `` `?` ``, `'?'`) 이름 안의 닫는 따옴표만 겹쳐 쓴다. 싸지 않으면 연결의 방언으로 필요할 때만 싼다.
+  2. `GenericUtils.getObjectIdentifier`: 서버가 준 이름의 따옴표는 이름의 일부로 본다. 위 다섯 곳이 함께 쓴다. Databricks는 드라이버의 `setCatalog`·`setSchema`에 이름을 넘기므로 문장이 없다.
+  3. **연결 설정에 적은 이름은 전처럼 적은 대로 보낸다**(`isTyped`). 스크립트에 쓰는 식별자와 같아서 서버가 대소문자를 접고, 필요하면 사용자가 싼다. 또 이 이름은 방언이 드라이버에 따옴표를 묻기 전에
+     보내지므로, 여기서 싸면 MariaDB에 `"`를 보내게 된다. 문장이 `?`를 스스로 싸는 드라이버에서는 이 이름의 닫는 따옴표도 겹쳐 쓴다(전에는 문장이 깨졌다).
+  4. `SnowflakeExecutionContext.refreshDefaults`: 설정의 이름을 보낸 뒤에 세션을 읽는다. 전에는 적은 글자를 기록해 `"db2"`처럼 따옴표가 든 이름이 보였다.
+
+드라이버별로 보내는 문장(실제 `getChangeQuery`를 드라이버마다 불러 얻음. `X`는 보통 이름):
+
+| 드라이버 | 문장 | 보통 이름 | `my-db` | 따옴표가 든 이름 |
+|---|---|---|---|---|
+| Databend, TiDBLake | `USE "?"` | 같음 | 같음 | `USE "a"b"` → `USE "a""b"` |
+| Teradata | `DATABASE "?"` | 같음 | 같음 | 같은 방식 |
+| PostgreSQL(일반 공급자) | `SET search_path = "?"` | 같음 | 같음 | 같은 방식 |
+| SAP HANA | `SET SCHEMA "?"` | 같음 | 같음 | 같은 방식 |
+| SQL Server(옛 jTDS) | `use [?]` | 같음 | 같음 | `use [a]b]` → `use [a]]b]` |
+| Hive 2·4, Impala | `USE ?` | 같음 | `` USE `my-db` `` | `` USE `a``b` `` |
+| Sybase(jTDS, jConnect 둘) | `use ?` | 같음 | `use [my-db]` | `use [a]]b]` |
+| DB2 i, DB2 z/OS, DB2 LUW(옛), HSQLDB 둘, Mimer | `SET SCHEMA ?` | 같음 | `SET SCHEMA "my-db"` | `SET SCHEMA "a""b"` |
+| H2 넷, H2GIS 둘 | `SET SCHEMA = ?` | 같음 | `SET SCHEMA = "my-db"` | 같은 방식 |
+| Derby 둘 | `SET CURRENT SCHEMA = ?` | 같음 | `"my-db"` | 같은 방식 |
+| SAP MaxDB | `SET CURRENT_SCHEMA = ?` | 같음 | `"my-db"` | 같은 방식 |
+| Vertica | `SET search_path = ?,"$user",…` | 같음 | `"my-db",…` | 같은 방식 |
+| DolphinDB | `set catalog ?` | 같음 | `"my-db"` | 같은 방식 |
+| GBase 8s | `DATABASE ?` | 같음 | `"my-db"`(MySQL 모드면 `` ` ``) | 같은 방식 |
+| Informix | `DATABASE ?` | 같음 | 그대로 | 그대로 |
+
+Snowflake 드라이버의 `USE DATABASE "?"`는 쓰이지 않는다(자기 문장을 보낸다). Informix는 드라이버가 따옴표를 말하지 않는다고 보고 뽑은 것이라 방언이 쌀 수 없다.
+
+싸지 않는 문장에서 **보통 이름도 달라지는 두 경우**가 있다.
+- 서버가 저장하는 대소문자와 다른 이름: 대문자로 저장하는 서버의 소문자 스키마 `app`은 `"app"`으로 보낸다. 전에는 서버가 `APP`으로 접어 다른 스키마로 가거나 실패했다.
+- 예약어: `default`는 `"default"`로 보낸다(Hive는 그대로다).
+
+확인(기록과 서버가 모두 같은지, 고른 뒤와 Invalidate/Reconnect 뒤):
+
+| 연결 | 전 | 후 |
+|---|---|---|
+| MariaDB, `USE ?`: `my-db`, 공백, `` ` ``, `"`가 든 DB | 넷 다 1064, 옛 DB에 남음 | 넷 다 옮겨 감 |
+| MariaDB, `` USE `?` ``: `` ` ``가 든 DB | 1064 | 옮겨 감 |
+| SQL Server, `use [?]`: `]`가 든 DB | 911 | 옮겨 감 |
+| PostgreSQL(일반 공급자): `"`가 든 스키마 | 42601 | 옮겨 감 |
+| H2: 소문자, `-`, 공백, `"`가 든 스키마 | 넷 다 실패 | 넷 다 옮겨 감 |
+| H2: 이름이 `"X"`인 스키마 | 창 `"X"` / 서버 `X` | `"X"` / `"X"` |
+| 연결 설정에 적은 이름(보통, 싼 것, 싸지 않은 `my-db`) | H2·MariaDB에서 앞의 둘만 됨 | 같음 |
+
+**확인하지 못한 것:** MariaDB, SQL Server, PostgreSQL, H2 말고는 드라이버나 서버가 없어 문장만 뽑았다. 그 문장의 따옴표와 저장 대소문자는 드라이버가 답할 값을 가정한 것이다(Hive·Impala는 `` ` ``,
+나머지는 `"`). 실제로는 드라이버가 말한 따옴표를 쓴다.
+
+**남긴 것(고치지 않음):**
+- 연결 설정에 `` ` ``로 싸서 적은 이름은 Doris·StarRocks에서 받아들여지지 않는다(전부터). 방언이 아직 따옴표를 모를 때 보내기 때문이다. 창은 이름을 모른다고 보인다. 싸지 않고 적으면 된다.
+- `SQLServerDialect.quoteIdentifier`는 옛 Sybase에도 `[ ]`를 쓴다.
+- Mimer의 대체 경로는 다시 여는 세션에서 쓰이지 않는다. Doris의 쓰이지 않는 접근자도 그대로다.
+
 ## 개체에서 연 창의 DB (2026-11-28)
 
 **보고("다른 곳에서 바뀐 세션의 DB"의 범위 밖, 중간 확신):** "모든 데이터베이스 표시"를 켠 PostgreSQL에서 다른 데이터베이스의 표나 노드에서
@@ -2300,3 +2359,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   쓰는 모든 연결(DuckDB·Databricks 포함)의 DB 선택, 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, 개체 검색, 자동 완성.
 - 2026-12-27 `chromite/task-804-default-name-quoting`(작업 804): "카탈로그만 바꾼 뒤의 이름". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Doris·StarRocks·Snowflake·Databricks
   연결의 DB 선택, "기본값으로 설정", 새 쿼리 창, 자동 완성.
+- 2026-12-27 `chromite/task-804-default-name-quoting`(작업 804): "고른 이름을 보내는 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `query-set-active-db`가 있는 모든 드라이버와
+  Doris·StarRocks·Snowflake·DuckDB 연결의 DB 선택, "기본값으로 설정", 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, 연결 설정의 기본 DB·스키마.

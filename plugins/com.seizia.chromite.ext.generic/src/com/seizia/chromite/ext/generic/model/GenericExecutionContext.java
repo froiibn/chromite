@@ -41,7 +41,6 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.util.List;
-import java.util.regex.Matcher;
 
 /**
  * GenericExecutionContext
@@ -57,6 +56,8 @@ import java.util.regex.Matcher;
  * 이름만으로는 어느 카탈로그인지 알 수 없다. 하나만 말하는 드라이버의 동작은 그대로다. Generic을 쓰는 많은 DB를 시험할 수 없기 때문이다.
  *
  * 변경 이력:
+ * - 2026-12-27 바꾸는 문장의 {@code ?}에 이름을 그대로 넣지 않음({@link #getChangeQuery}). {@code my-db} 같은 DB는 고를 수 없었고, 따옴표나
+ *   {@code ;}가 든 이름은 문장을 바꿨다 (작업 804, docs/chromite/swing-sql-editor-session-ui.md "고른 이름을 보내는 문장")
  * - 2026-12-27 카탈로그와 스키마를 둘 다 말하는 드라이버에서 실행 뒤 DB 대신 스키마({@code dbo})를 보이고 다시 연결하면 DB를 잃던 것을 고침. API로 고른
  *   이름은 다시 읽고, 읽기가 실패한 세션(끊김)은 이름을 잃지 않고, 필터가 있으면 목록의 하나뿐인 이름을 기본값으로 여기지 않음 (작업 800, 같은 문서
  *   "카탈로그와 스키마를 둘 다 말하는 드라이버")
@@ -277,7 +278,7 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
             if (isCatalog) {
                 setDefaultCatalog(monitor, entityName);
             } else {
-                setDefaultSchema(monitor, entityName);
+                setDefaultSchema(monitor, entityName, false);
             }
             if (dataSource.isSelectedEntityFromAPI()) {
                 try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Determine default catalog/schema")) {
@@ -309,7 +310,7 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
             }
             // Only in its own catalog: a schema of the same name in another one is another place
             if (catalogName.equals(getAPICatalogName()) && !schemaName.equals(getAPISchemaName()) && canChangeSchemaOfCatalog()) {
-                setDefaultSchema(monitor, schemaName);
+                setDefaultSchema(monitor, schemaName, false);
             }
         } catch (DBCException e) {
             log.warn("Can't set default schema '" + schemaName + "' of catalog '" + catalogName + "': " + e.getMessage());
@@ -532,8 +533,7 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
                         txnManager.setAutoCommit(monitor, true);
                     }
                 }
-                String changeQuery = dataSource.getQuerySetActiveDB().replaceFirst("\\?", Matcher.quoteReplacement(catalogName));
-                try (JDBCPreparedStatement dbStat = session.prepareStatement(changeQuery)) {
+                try (JDBCPreparedStatement dbStat = session.prepareStatement(getChangeQuery(catalogName, false))) {
                     dbStat.execute();
                 }
             }
@@ -572,7 +572,7 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         }
         GenericSchema oldSelectedSchema = getDefaultSchema();
 
-        if (!setDefaultSchema(monitor, schema.getName())) {
+        if (!setDefaultSchema(monitor, schema.getName(), false)) {
             return;
         }
 
@@ -585,9 +585,14 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
     /**
      * Read back as in {@link #setDefaultCatalog(DBRProgressMonitor, String)}.
      *
+     * @param isTyped the name is from the connection settings and not from the server ({@link #getChangeQuery})
      * @return false if the session is not in the schema
      */
-    private boolean setDefaultSchema(@NotNull DBRProgressMonitor monitor, @NotNull String schemaName) throws DBCException {
+    private boolean setDefaultSchema(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull String schemaName,
+        boolean isTyped
+    ) throws DBCException {
         GenericDataSource dataSource = getDataSource();
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, TASK_TITLE_SET_SCHEMA)) {
             if (dataSource.isSelectedEntityFromAPI()) {
@@ -599,8 +604,7 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
                 if (CommonUtils.isEmpty(dataSource.getQuerySetActiveDB())) {
                     throw new DBCException("Active schema can't be changed for this kind of datasource!");
                 }
-                String changeQuery = dataSource.getQuerySetActiveDB().replaceFirst("\\?", Matcher.quoteReplacement(schemaName));
-                try (JDBCPreparedStatement dbStat = session.prepareStatement(changeQuery)) {
+                try (JDBCPreparedStatement dbStat = session.prepareStatement(getChangeQuery(schemaName, isTyped))) {
                     dbStat.execute();
                 }
             }
@@ -613,12 +617,56 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
         return true;
     }
 
+    /**
+     * The driver's statement ({@code query-set-active-db}) with the name in place of its {@code ?}. Where the statement has the
+     * quotes itself, the name only must not end them; elsewhere it is quoted as in every other statement of the connection.
+     * <p>
+     * A name typed in the connection settings is sent as typed: it is an identifier as in a script, so the server folds its
+     * case and the user quotes it where that is needed. It is sent before the dialect has asked the driver for the quotes.
+     */
+    @NotNull
+    private String getChangeQuery(@NotNull String name, boolean isTyped) {
+        String query = getDataSource().getQuerySetActiveDB();
+        int position = query.indexOf('?');
+        if (position < 0) {
+            return query;
+        }
+        char closingQuote = getClosingQuote(query, position);
+        String text;
+        if (closingQuote != 0) {
+            text = name.replace(String.valueOf(closingQuote), String.valueOf(closingQuote) + closingQuote);
+        } else {
+            text = isTyped ? name : GenericUtils.getObjectIdentifier(getDataSource(), name, false);
+        }
+        return query.substring(0, position) + text + query.substring(position + 1);
+    }
+
+    /**
+     * The character that ends the quotes the position is in, 0 if it is not in quotes.
+     */
+    private static char getClosingQuote(@NotNull String query, int position) {
+        char closingQuote = 0;
+        for (int i = 0; i < position; i++) {
+            char c = query.charAt(i);
+            if (closingQuote != 0) {
+                if (c == closingQuote) {
+                    closingQuote = 0;
+                }
+            } else if (c == '"' || c == '`' || c == '\'') {
+                closingQuote = c;
+            } else if (c == '[') {
+                closingQuote = ']';
+            }
+        }
+        return closingQuote;
+    }
+
     @Override
     public boolean refreshDefaults(@NotNull DBRProgressMonitor monitor, boolean useBootstrapSettings) throws DBException {
         if (useBootstrapSettings) {
             DBPConnectionBootstrap bootstrap = getBootstrapSettings();
             if (!CommonUtils.isEmpty(bootstrap.getDefaultSchemaName()) && this.supportsSchemaChange()) {
-                setDefaultSchema(monitor, bootstrap.getDefaultSchemaName());
+                setDefaultSchema(monitor, bootstrap.getDefaultSchemaName(), true);
             }
         }
 
