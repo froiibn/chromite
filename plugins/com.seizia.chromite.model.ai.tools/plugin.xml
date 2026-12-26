@@ -116,7 +116,7 @@
         </function>
         <function id="getAgentToolPolicy" name="%tool.getAgentToolPolicy.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.connections" class="com.seizia.chromite.model.ai.tools.ConnectionTools"
-            description="Chromite's permission for every agent tool on a connection: AUTO (runs), CONFIRM (asks the user), BLOCKED or READ_ONLY, with the reason, plus the production and read-only flags. Plan around blocked tools instead of calling them. Not the database's own permissions: use listGrants or checkDiagnosticAccess.">
+            description="Chromite's permission for every agent tool on a connection: AUTO (runs), CONFIRM (asks the user), BLOCKED or READ_ONLY, with the reason, plus the production and read-only flags. calls: the WRITE or DANGEROUS calls of a tool (runSql DROP) that get another permission. Plan around blocked tools instead of calling them. Not the database's own permissions: use listGrants or checkDiagnosticAccess.">
             <parameter name="connection" type="string" description="Connection id or name (empty: rules without a connection)"/>
         </function>
 

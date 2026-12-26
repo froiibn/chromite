@@ -37,6 +37,7 @@ import java.util.Map;
  *   보수적인 값을 쓰게 (도구 정리, docs/chromite/ai-agent.md "로컬 MCP 서버")
  * - 2026-12-14 데이터 소스는 {@link AIToolCallContext#getDataSource}로 받음: 연결하기 전에 정한 분류를 실행기가 연결한 뒤 다시 정한다
  *   (앱 변경 339, docs/chromite/ai-agent.md "권한 분류를 정하는 때")
+ * - 2026-12-26 {@link #highestAccess}: MCP 힌트가 쓰던 것을 권한 정책 표와 getAgentToolPolicy도 씀 (작업 762, docs/chromite/ai-agent.md "분류")
  */
 public interface AIToolAccessClassifier {
 
@@ -50,5 +51,19 @@ public interface AIToolAccessClassifier {
     @NotNull
     default AIToolAccess getHighestAccess(@NotNull AIFunctionDescriptor tool) {
         return AIToolAccess.DANGEROUS;
+    }
+
+    /**
+     * {@link #getHighestAccess} of any tool: the tool's own class when it has no classifier, DANGEROUS when the tool can't be created.
+     */
+    @NotNull
+    static AIToolAccess highestAccess(@NotNull AIFunctionDescriptor tool) {
+        try {
+            return tool.getInstance() instanceof AIToolAccessClassifier classifier
+                ? tool.getAccess().max(classifier.getHighestAccess(tool))
+                : tool.getAccess();
+        } catch (RuntimeException e) {
+            return AIToolAccess.DANGEROUS;
+        }
     }
 }

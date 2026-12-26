@@ -46,6 +46,7 @@ import com.seizia.chromite.model.ai.engine.copilot.CopilotAccountAuthenticator;
 import com.seizia.chromite.model.ai.engine.copilot.CopilotProperties;
 import com.seizia.chromite.model.ai.engine.ollama.OllamaProperties;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIProperties;
+import com.seizia.chromite.model.ai.tools.AgentTool;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentToolSets;
 import com.seizia.chromite.model.ai.tools.mcp.AIMcpServer;
 import com.seizia.chromite.model.ai.tools.mcp.AIMcpSettings;
@@ -136,7 +137,7 @@ import java.util.Set;
  * - 2026-11-13 권한 정책의 규칙 안내를 HTML 라벨 대신 아이콘과 {@link WrappingNote}로({@link WrappingNote#withIcon}): 옵션 창 최소 폭에서
  *   Swing 줄 바꿈이 한국어 낱말 가운데서 끊었다(앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-11-15 Tool Policy 표: 호출마다 분류하는 도구(changeSchema, runSql 등)가 자동 실행이어도 위험한 호출은 물으면 그렇게 보임
- *   ({@code ai_policy_auto_dangerous_asks}) (도구 정리, docs/chromite/ai-agent.md "정책 옮기기")
+ *   (도구 정리, docs/chromite/ai-agent.md "정책 옮기기")
  * - 2026-11-15 감사 기록: 도구 열에 합친 도구의 작업을 붙이고, 글자 거르기가 옛 ID의 기록을 지금 ID로도 찾음(옛 기록은 옛 ID 그대로)
  *   (도구 정리, docs/chromite/ai-agent.md "감사 기록")
  * - 2026-11-16 컨텍스트 크기 칸이 숫자만 받음({@link NumberInputFilter}, 앱 변경 #142). 쉼표를 지우던 읽기도 없앰(쉼표가 들어오지 않음)
@@ -147,6 +148,8 @@ import java.util.Set;
  * - 2026-12-25 GitHub Copilot 양식: 토큰 칸과 로그인 단추, 주소 칸 없음 (작업 36, docs/chromite/copilot-provider.md "화면")
  * - 2026-12-26 실제 권한이 쓰는 대상도 봄: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형의 자동 실행은 물음으로 보임 (작업 721)
  * - 2026-12-26 회사 정책이 허용하지 않은 제공자, 도구 권한의 상한, 끈 MCP 서버를 잠가 보임 (작업 739, docs/chromite/company-policy.md)
+ * - 2026-12-26 실제 권한이 호출마다 분류하는 도구의 쓰기·위험 호출도 판정해 보임: 막히는 호출도 "확인"으로 보였다. 규칙 줄은 폭에 맞춰 줄을 바꿈
+ *   (작업 762, docs/chromite/ai-agent.md "설정과 판정 순서")
  */
 final class AiOptionsPage extends JPanel {
 
@@ -729,9 +732,11 @@ final class AiOptionsPage extends JPanel {
                 }
             });
             scopeCombo.addActionListener(e -> scopeChanged());
-            JPanel scopeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-            scopeRow.add(new JLabel(AiMessages.ai_policy_scope));
-            scopeRow.add(scopeCombo);
+            // The four rules do not fit one line in English or in a narrow Options window
+            WrapFlowLayout scopeLayout = new WrapFlowLayout(UIScale.scale(10));
+            scopeLayout.setVgap(UIScale.scale(4));
+            JPanel scopeRow = new JPanel(scopeLayout);
+            scopeRow.add(createLabeledCombo(AiMessages.ai_policy_scope, scopeCombo));
             for (AIToolAccess access : AIToolAccess.values()) {
                 JComboBox<Choice> combo = new JComboBox<>(Choice.values());
                 combo.addActionListener(e -> {
@@ -742,12 +747,9 @@ final class AiOptionsPage extends JPanel {
                     }
                 });
                 classCombos.put(access, combo);
-                scopeRow.add(Box.createHorizontalStrut(6));
-                scopeRow.add(new JLabel(NLS.bind(AiMessages.ai_policy_class_rule, describeAccess(access))));
-                scopeRow.add(combo);
+                scopeRow.add(createLabeledCombo(NLS.bind(AiMessages.ai_policy_class_rule, describeAccess(access)), combo));
             }
             scopeRow.setAlignmentX(LEFT_ALIGNMENT);
-            top.add(Box.createVerticalStrut(4));
             top.add(scopeRow);
             scopeNote.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.status.warningForeground"); //$NON-NLS-1$
             scopeNote.setAlignmentX(LEFT_ALIGNMENT);
@@ -796,11 +798,20 @@ final class AiOptionsPage extends JPanel {
                     return this;
                 }
             });
-            table.getColumnModel().getColumn(0).setPreferredWidth(220);
-            table.getColumnModel().getColumn(1).setPreferredWidth(120);
-            table.getColumnModel().getColumn(2).setPreferredWidth(80);
-            table.getColumnModel().getColumn(3).setPreferredWidth(100);
-            table.getColumnModel().getColumn(4).setPreferredWidth(140);
+            table.getColumnModel().getColumn(0).setPreferredWidth(190);
+            table.getColumnModel().getColumn(1).setPreferredWidth(82);
+            table.getColumnModel().getColumn(2).setPreferredWidth(95);
+            table.getColumnModel().getColumn(3).setPreferredWidth(120);
+            table.getColumnModel().getColumn(4).setPreferredWidth(243);
+            table.setDefaultRenderer(String.class, new DefaultTableCellRenderer() {
+                @Override
+                public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+                    super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column);
+                    // The longest tool names and permissions (write and dangerous calls that differ) do not fit their columns
+                    setToolTipText(getPreferredSize().width > t.getColumnModel().getColumn(column).getWidth() ? getText() : null);
+                    return this;
+                }
+            });
             table.getColumnModel().getColumn(2).setCellRenderer(new DefaultTableCellRenderer() {
                 @Override
                 public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
@@ -819,6 +830,15 @@ final class AiOptionsPage extends JPanel {
             scrollPane.setPreferredSize(new Dimension(UIScale.scale(640), UIScale.scale(300)));
             add(scrollPane, BorderLayout.CENTER);
             scopeChanged();
+        }
+
+        // One component of the wrapping row, so that a label stays with its combo
+        @NotNull
+        private static JPanel createLabeledCombo(@NotNull String label, @NotNull JComboBox<?> combo) {
+            JPanel panel = new JPanel(new BorderLayout(UIScale.scale(6), 0));
+            panel.add(new JLabel(label), BorderLayout.WEST);
+            panel.add(combo, BorderLayout.CENTER);
+            return panel;
         }
 
         @Nullable
@@ -1002,33 +1022,36 @@ final class AiOptionsPage extends JPanel {
             }
         }
 
+        /**
+         * What the executor does with the calls of a tool: those of its own class, and the higher ones its classifier can raise a call
+         * to (runSql DROP, getActualPlan UPDATE) where they get something else.
+         */
         @NotNull
         private String describeEffective(@NotNull AIFunctionDescriptor tool) {
+            AIToolAccess highest = AIToolAccessClassifier.highestAccess(tool);
+            String own = describeCalls(tool, tool.getAccess());
+            String write = tool.getAccess() == AIToolAccess.READ && highest.isWrite() ? describeCalls(tool, AIToolAccess.WRITE) : own;
+            String dangerous = highest == AIToolAccess.DANGEROUS ? describeCalls(tool, AIToolAccess.DANGEROUS) : own;
+            if (!write.equals(own) && write.equals(dangerous)) {
+                return NLS.bind(AiMessages.ai_policy_effective_write_dangerous_calls, own, write);
+            }
+            String text = write.equals(own) ? own : NLS.bind(AiMessages.ai_policy_effective_write_calls, own, write);
+            return dangerous.equals(own) ? text : NLS.bind(AiMessages.ai_policy_effective_dangerous_calls, text, dangerous);
+        }
+
+        @NotNull
+        private String describeCalls(@NotNull AIFunctionDescriptor tool, @NotNull AIToolAccess access) {
             DBPDataSourceContainer scope = getScope();
-            AIToolAccess access = tool.getAccess();
-            if (scope != null && access.isWrite() && tool.getWrites() == AIToolWrites.DATABASE && scope.isConnectionReadOnly()) {
+            AIToolWrites writes = AgentTool.getWrites(tool, scope);
+            if (scope != null && access.isWrite() && writes == AIToolWrites.DATABASE && scope.isConnectionReadOnly()) {
                 return AiMessages.ai_policy_effective_read_only;
             }
-            AIToolDecision decision = AIToolPolicy.resolve(settings, scope, tool, access, tool.getWrites());
+            AIToolDecision decision = AIToolPolicy.resolve(settings, scope, tool, access, writes);
             if (tool.isAlwaysConfirmed() && decision.permission() != AIToolPermission.BLOCKED) {
                 // The transaction guard asks whatever the rule allows (rollbackTransaction is READ, AUTO by default)
                 return AiMessages.ai_policy_always_confirm;
             }
-            if (decision.permission() == AIToolPermission.AUTO && access != AIToolAccess.DANGEROUS && canBeDangerous(tool)
-                && AIToolPolicy.resolve(settings, scope, tool, AIToolAccess.DANGEROUS, tool.getWrites()).permission() != AIToolPermission.AUTO) {
-                // A tool classified per call (changeSchema dropTable, runSql DROP): its dangerous calls ask all the same
-                return AiMessages.ai_policy_auto_dangerous_asks;
-            }
             return describePermission(decision.permission());
-        }
-    }
-
-    private static boolean canBeDangerous(@NotNull AIFunctionDescriptor tool) {
-        try {
-            return tool.getInstance() instanceof AIToolAccessClassifier classifier
-                && classifier.getHighestAccess(tool) == AIToolAccess.DANGEROUS;
-        } catch (RuntimeException e) {
-            return true;
         }
     }
 
