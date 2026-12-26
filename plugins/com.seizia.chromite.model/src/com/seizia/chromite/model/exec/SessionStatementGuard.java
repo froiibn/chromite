@@ -30,9 +30,13 @@ import org.jkiss.code.Nullable;
  * 않는다(왕복이 늘지 않음). 자동 커밋에서는 사용자가 BEGIN으로 연 트랜잭션이 있을 때만 둔다. 저장점을 두지 못하면 지키지 않고 그대로 보낸다: 이미
  * 중단된 트랜잭션이면 문장도 같은 까닭으로 실패한다. 커밋이나 전체 롤백은 하지 않는다. 사용자의 중지는 지키는 문장에만 닿는다: 저장점을 두고 놓는
  * 문장이 취소되면 그 실패가 트랜잭션을 중단시키므로 작업의 모니터를 넘기지 않고, 그 사이에 온 중지는 지키는 문장을 보내지 않는 것으로 받는다.
+ * 저장점을 둔 동안 연결을 쥔다({@link DBCTransactionManager#holdConnection}): 저장점까지의 롤백은 그 사이 다른 세션이 실행한 문장도 되돌린다.
+ * 지키는 문장이 짧아 그 문장이 끝나기를 기다리던 것과 다르지 않다.
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-27 저장점을 둔 동안 연결을 쥠. 같은 세션에서 그 사이 실행한 사용자의 문장이 실패한 문장과 함께 말없이 되돌아갔다
+ *   (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  */
 public final class SessionStatementGuard implements AutoCloseable {
 
@@ -40,12 +44,13 @@ public final class SessionStatementGuard implements AutoCloseable {
 
     private final DBCSession session;
     @Nullable
-    private final DBCSavepoint savepoint;
+    private DBCTransactionManager.ConnectionHold hold;
+    @Nullable
+    private DBCSavepoint savepoint;
     private boolean succeeded;
 
-    private SessionStatementGuard(@NotNull DBCSession session, @Nullable DBCSavepoint savepoint) {
+    private SessionStatementGuard(@NotNull DBCSession session) {
         this.session = session;
-        this.savepoint = savepoint;
     }
 
     /**
@@ -69,7 +74,8 @@ public final class SessionStatementGuard implements AutoCloseable {
 
     @NotNull
     private static SessionStatementGuard begin(@NotNull DBCSession session, boolean inManualCommit) throws DBCException {
-        SessionStatementGuard guard = new SessionStatementGuard(session, setSavepoint(session, inManualCommit));
+        SessionStatementGuard guard = new SessionStatementGuard(session);
+        guard.setSavepoint(inManualCommit);
         if (guard.savepoint != null && session.getProgressMonitor().isCanceled()) {
             guard.succeeded();
             guard.close();
@@ -101,24 +107,27 @@ public final class SessionStatementGuard implements AutoCloseable {
             SessionSavepoints.release(new VoidProgressMonitor(), savepoint);
         } catch (Throwable e) {
             log.debug("Can't release the savepoint of the app's own statement: " + e.getMessage());
+        } finally {
+            hold.close();
         }
     }
 
-    @Nullable
-    private static DBCSavepoint setSavepoint(@NotNull DBCSession session, boolean inManualCommit) {
+    private void setSavepoint(boolean inManualCommit) throws DBCException {
         DBCExecutionContext context = session.getExecutionContext();
         if (!context.getDataSource().getSQLDialect().isTransactionAbortedByError(context)) {
-            return null;
+            return;
         }
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        if (txnManager == null || !txnManager.isSupportsTransactions() || !txnManager.isAutoCommit() && !inManualCommit) {
+            return;
+        }
+        // A stop during the wait for another session's statement ends the work here
+        hold = txnManager.holdConnection(session);
         try {
-            if (txnManager == null || !txnManager.isSupportsTransactions() || !txnManager.isAutoCommit() && !inManualCommit) {
-                return null;
-            }
-            return SessionSavepoints.set(new VoidProgressMonitor(), context);
+            savepoint = SessionSavepoints.set(new VoidProgressMonitor(), context);
         } catch (Throwable e) {
             log.debug("Can't set a savepoint before the app's own statement: " + e.getMessage());
-            return null;
+            hold.close();
         }
     }
 }

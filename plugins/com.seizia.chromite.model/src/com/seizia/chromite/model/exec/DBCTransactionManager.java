@@ -22,6 +22,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPTransactionIsolation;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import org.jkiss.dbeaver.DBException;
 
 /**
 * Transaction manager.
@@ -37,6 +39,8 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
  * - 2026-12-27 {@link #getOtherWork}, {@link #rollbackOwn}: 앱이 자기 트랜잭션을 롤백하기 전에 사용자가 그 안에서 일했는지 보는 것과 롤백을
  *   한 동작으로 함. {@link #holdConnection}: 변경을 만드는 앱의 트랜잭션에는 사용자의 문장이 들어오지 않게 함
  *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
+ * - 2026-12-27 {@link #setOwnSavepoint}: 사용자의 트랜잭션 안에서 오래 읽는 앱이 저장점까지 롤백할 때, 그 사이 사용자가 실행한 문장을 말없이
+ *   되돌리지 않게 함 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  */
 public interface DBCTransactionManager {
     DBPTransactionIsolation getTransactionIsolation() throws DBCException;
@@ -101,6 +105,51 @@ public interface DBCTransactionManager {
     interface ConnectionHold extends AutoCloseable {
         @Override
         void close();
+    }
+
+    /**
+     * Sets a savepoint in the open transaction for a command that reads long in the user's session: other sessions go on
+     * working meanwhile, where {@link #holdConnection} would keep them waiting. The savepoint remembers whether they did, as
+     * a rollback to it undoes their statements too, and as they may have ended the transaction. {@link OwnSavepoint#release}
+     * must follow. Not for the UI thread.
+     *
+     * @param session the command's session; what runs on its thread is the command's own work
+     * @throws DBException the server has no savepoints (nothing was sent), or the driver or the database set none
+     */
+    @NotNull
+    default OwnSavepoint setOwnSavepoint(@NotNull DBCSession session) throws DBException {
+        DBCSavepoint savepoint = SessionSavepoints.set(new VoidProgressMonitor(), session.getExecutionContext());
+        return new OwnSavepoint() {
+            @Override
+            public boolean rollback() throws DBException {
+                SessionSavepoints.rollback(session, savepoint);
+                return false;
+            }
+
+            @Override
+            public void release() throws DBException {
+                SessionSavepoints.release(new VoidProgressMonitor(), savepoint);
+            }
+        };
+    }
+
+    /**
+     * {@link #setOwnSavepoint}
+     */
+    interface OwnSavepoint {
+        /**
+         * Undoes the command's failed work. When another session has worked in the transaction since, it is rolled back to the
+         * savepoint only if an error has aborted it (PostgreSQL): its work can't be kept then. Otherwise nothing is rolled back.
+         *
+         * @return true when statements of other sessions were undone with it: the user must be told
+         */
+        boolean rollback() throws DBException;
+
+        /**
+         * Removes the savepoint after the work, failed or not. It stays until the transaction ends where the driver has no
+         * release, and when the user has set a savepoint since, which a release would remove too.
+         */
+        void release() throws DBException;
     }
 
     /**

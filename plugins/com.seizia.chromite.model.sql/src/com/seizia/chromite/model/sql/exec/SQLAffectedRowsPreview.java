@@ -100,6 +100,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-27 읽는 동안 사용자가 같은 세션에서 문장을 실행했으면 읽기 트랜잭션을 롤백하지 않음 (작업 782,
  *   docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  * - 2026-12-27 결과 표의 저장도 같은 규칙으로 읽음({@link #read}) (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
+ * - 2026-12-27 저장점을 둔 동안 연결을 쥠. 실패하거나 취소된 세기를 되돌리면 그 사이 같은 세션에서 실행된 사용자의 문장도 말없이
+ *   되돌아갔다 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  */
 public final class SQLAffectedRowsPreview {
 
@@ -433,7 +435,9 @@ public final class SQLAffectedRowsPreview {
             && SQLNextTransactionSettings.mayBePending(context)) {
             return new Result(Status.NEXT_TRANSACTION, null);
         }
-        try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read the rows a statement will change")) {
+        // In the user's transaction the savepoint's rollback would undo a statement that another session ran since: it waits
+        try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read the rows a statement will change");
+             DBCTransactionManager.ConnectionHold hold = noTransaction || txnManager == null ? null : txnManager.holdConnection(session)) {
             session.enableLogging(false);
             DBCSavepoint savepoint = null;
             if (!noTransaction) {

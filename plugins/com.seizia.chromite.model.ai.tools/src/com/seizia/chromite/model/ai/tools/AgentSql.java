@@ -2047,7 +2047,7 @@ public final class AgentSql {
                 bindValue(statement, i, values.get(i));
             }
             if (postgres) {
-                PostgreParameterTypes.adjust(monitor, context.getDataSource(), statement,
+                PostgreParameterTypes.adjust(session, statement,
                     values.stream().map(value -> value instanceof NullValue ? null : value).toList(),
                     values.stream().map(Runner::getKind).toList(),
                     (original, i) -> bindValue(original, i, values.get(i)));

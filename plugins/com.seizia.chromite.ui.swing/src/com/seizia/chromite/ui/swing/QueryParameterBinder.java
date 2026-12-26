@@ -226,7 +226,7 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
                 bindValue(prepared, i, bound.values().get(i), bound.types().get(i));
             }
             if (statement instanceof JDBCPreparedStatementImpl<?> wrapper) {
-                PostgreParameterTypes.adjust(statement.getSession().getProgressMonitor(), statement.getSession().getDataSource(),
+                PostgreParameterTypes.adjust(statement.getSession(),
                     wrapper.getOriginal(), bound.values(), bound.types().stream().map(QueryParameterBinder::getKind).toList(),
                     (original, i) -> bindValue(original, i, bound.values().get(i), bound.types().get(i)));
             }
