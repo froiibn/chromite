@@ -87,6 +87,8 @@ import java.util.*;
  * - 2026-12-21 Chromite: 루틴 종류 주석과 {@link #getProcedureDropKind} 설명을 고침. 카탈로그로 종류를 정하는 모델을 SQL Server·Netezza로만
  *   들었는데, Informix도 DROP의 종류를 카탈로그에서 정한다. 모델 이름 대신 두 길(자기 목록, DROP)로 씀 (결함 677,
  *   docs/chromite/model-fixes.md "일반 모델 루틴 지우기의 종류")
+ * - 2026-12-26 Chromite: {@link #isKeyIndex} 추가: DB가 키로 만든 인덱스를 Schema Compare가 그 키로 읽음 (결함 731,
+ *   docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
  */
 public class GenericMetaModel {
 
@@ -1044,6 +1046,14 @@ public class GenericMetaModel {
     }
 
     public boolean isUtilityTable(@NotNull GenericTableBase table) {
+        return false;
+    }
+
+    /**
+     * Whether the database made the index for a primary or unique key of its table, so that it is made and dropped with the
+     * key only. For databases whose key index can't be told by the key's name.
+     */
+    public boolean isKeyIndex(@NotNull GenericTableIndex index) {
         return false;
     }
 

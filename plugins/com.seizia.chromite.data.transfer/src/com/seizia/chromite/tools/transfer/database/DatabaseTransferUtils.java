@@ -28,7 +28,7 @@ import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
-import com.seizia.chromite.model.impl.struct.AbstractTableConstraint;
+import com.seizia.chromite.model.impl.sql.edit.struct.SQLCreateTableKeys;
 import com.seizia.chromite.model.navigator.DBNModel;
 import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -39,7 +39,6 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
-import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
 import com.seizia.chromite.runtime.properties.PropertySourceEditable;
@@ -63,6 +62,8 @@ import java.util.*;
 * - 2026-12-26 Chromite: 새 테이블의 기본 키를 대상이 할 수 있는 방법으로 만듦. ALTER TABLE이 없는 대상(SQLite 등)은 CREATE TABLE
 *   안에 넣고, 키가 없는 대상에는 만들지 않음. 키 문장이 실패해 빈 테이블만 남던 것(결함 729, docs/chromite/swing-data-transfer.md
 *   "남은 매핑과 기본 키")
+* - 2026-12-26 Chromite: CREATE TABLE 안에 넣는 키의 규칙을 Schema Compare와 함께 쓰는 {@link SQLCreateTableKeys}로 옮김. 문장은 그대로
+*   (결함 731, docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
 */
 public class DatabaseTransferUtils {
 
@@ -565,19 +566,13 @@ public class DatabaseTransferUtils {
                 keyClass == null || primaryKeyNames.isEmpty() || primaryKeyColumns.size() != primaryKeyNames.size() ?
                     null : editorsRegistry.getObjectManager(keyClass, SQLObjectEditor.class);
             boolean canCreateKey = keyManager != null && keyManager.canCreateObject(table);
-            SQLDialect dialect = SQLUtils.getDialectFromDataSource(executionContext.getDataSource());
-            boolean keyInTable = canCreateKey && !dialect.supportsAlterTableStatement();
+            boolean keyInTable = canCreateKey && SQLCreateTableKeys.isRequired(executionContext.getDataSource());
             if (keyInTable) {
                 // A key can't be added later here: the create command takes the new key into CREATE TABLE
-                DBSEntityConstraint key = keyManager.createNewObject(monitor, commandContext, table, null, options);
-                if (!(key instanceof AbstractTableConstraint<?, ?> tableKey)) {
-                    throw new DBException("Primary key columns cannot be set for " + keyClass.getName());
-                }
-                tableKey.setConstraintType(DBSEntityConstraintType.PRIMARY_KEY);
-                tableKey.setName(dialect.getUnquotedIdentifier(tableFinalName, true) + PRIMARY_KEY_SUFFIX);
-                for (String name : primaryKeyNames) {
-                    tableKey.addAttributeReference((DBSTableColumn) primaryKeyColumns.get(name));
-                }
+                SQLDialect dialect = SQLUtils.getDialectFromDataSource(executionContext.getDataSource());
+                SQLCreateTableKeys.createKey(monitor, commandContext, keyManager, table, DBSEntityConstraintType.PRIMARY_KEY,
+                    dialect.getUnquotedIdentifier(tableFinalName, true) + PRIMARY_KEY_SUFFIX,
+                    primaryKeyNames.stream().map(primaryKeyColumns::get).toList(), options);
             }
 
             containerMapping.setTargetName(tableFinalName);
