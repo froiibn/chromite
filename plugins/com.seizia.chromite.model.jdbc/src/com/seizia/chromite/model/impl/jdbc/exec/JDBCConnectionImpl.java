@@ -73,6 +73,8 @@ import java.util.concurrent.Executor;
  *   문장들의 취소를 보낸다({@link #cancelOpenStatements}). 결과를 읽는 동안의 중지는 가장 안쪽 블록이 세션이라 여기로 오는데, SQL Server와
  *   MariaDB/MySQL에서는 스레드 인터럽트뿐이라 서버의 요청이 끝까지 돌았다(값·행을 기다리는 {@code ResultSet.getObject}·{@code next})
  *   (앱 변경 328, docs/chromite/transactions.md "결과를 읽는 중의 중지")
+ * - 2026-12-26 {@link #setAutoCommit}: 문맥의 전환({@link JDBCExecutionContext#switchDriverCommitMode})을 거친다. SQLite에서 BEGIN으로 연
+ *   트랜잭션이 있으면 드라이버의 방식이 바뀌기 전에 실패한다 (작업 748, docs/chromite/transactions.md "실패한 전환")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -321,13 +323,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void setAutoCommit(boolean autoCommit)
         throws SQLException
     {
-        Connection original = getOriginal();
-        context.driverCallStarted(null);
-        try {
-            original.setAutoCommit(autoCommit);
-        } finally {
-            context.driverCallEnded();
-        }
+        context.switchDriverCommitMode(getOriginal(), autoCommit);
 
         if (isLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleTransactionAutocommit(context, autoCommit);

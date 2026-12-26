@@ -146,6 +146,9 @@ import java.util.function.Consumer;
  *   (앱 변경 352, docs/chromite/transactions.md "보낸 텍스트 안의 끝")
  * - 2026-12-26 {@link #filterBootstrapQueries}: 연결 유형의 쓰기 허용 시간 밖이면 쓰는 시작 쿼리도 읽기 전용 연결처럼 거절 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 {@link #setAutoCommit}: 쿼리 관리자에는 드라이버가 답한 방식을 기록한다. 전에는 실패한 전환도 바뀐 것으로 기록해, 상태 줄의
+ *   트랜잭션 표시와 도구 막대·세션의 커밋 방식이 서로 달랐다 (작업 748, docs/chromite/transactions.md "실패한 전환").
+ *   {@link #readEndedTransaction}: 자동 커밋에서 BEGIN으로 연 트랜잭션을 SQLite가 오류로 롤백하면 끝을 기록한다
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -683,31 +686,65 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             return;
         }
         monitor.subTask("Set JDBC connection auto-commit " + autoCommit);
+        Connection dbCon = getConnection();
         try {
-            Connection dbCon = getConnection();
-            driverCallStarted(null);
-            try {
-                dbCon.setAutoCommit(autoCommit);
-            } finally {
-                driverCallEnded();
-            }
-            this.autoCommit = dbCon.getAutoCommit();
-            if (!this.autoCommit) {
-                try {
-                    transactionIsolationLevel = getConnection().getTransactionIsolation();
-                } catch (Throwable e) {
-                    transactionIsolationLevel = Connection.TRANSACTION_NONE;
-                    log.debug("Error getting transaction isolation level: " + e.getMessage());
-                }
-            } else {
-                transactionIsolationLevel = null;
-            }
+            switchDriverCommitMode(dbCon, autoCommit);
+            commitModeSwitched(dbCon, dbCon.getAutoCommit());
         } catch (SQLException e) {
+            Boolean driverMode = null;
+            try {
+                driverMode = dbCon.getAutoCommit();
+            } catch (SQLException ex) {
+                log.debug("Can't read the commit mode after a failed switch: " + ex.getMessage());
+            }
+            if (driverMode != null && !driverMode.equals(this.autoCommit)) {
+                commitModeSwitched(dbCon, driverMode);
+            } else if (autoCommit) {
+                // The commit of the switch failed: the database may have rolled the transaction back
+                QMUtils.handleTransactionEndFailure(this, true);
+            }
             throw new JDBCException(e, this);
-        } finally {
-            QMUtils.getDefaultHandler().handleTransactionAutocommit(this, autoCommit);
         }
-        notifyTransactionListeners(listener -> listener.autoCommitChanged(this.autoCommit));
+    }
+
+    /**
+     * Switches the driver's commit mode. A driver that begins each transaction itself ({@link JDBCTransactionRestore},
+     * SQLite) takes the new mode before the statement that may fail. So manual commit is refused while a transaction the
+     * user began is open, and a failed switch to auto-commit is put back.
+     */
+    public void switchDriverCommitMode(@NotNull Connection dbCon, boolean autoCommit) throws SQLException {
+        JDBCTransactionRestore restore = dataSource.getSQLDialect() instanceof JDBCTransactionRestore r ? r : null;
+        driverCallStarted(null);
+        try {
+            if (restore != null && !autoCommit && dbCon.getAutoCommit() && restore.isTransactionOpen(dataSource, dbCon)) {
+                throw new SQLException(ModelMessages.model_jdbc_exception_manual_commit_transaction_open);
+            }
+            dbCon.setAutoCommit(autoCommit);
+        } catch (SQLException e) {
+            if (restore != null && autoCommit) {
+                restore.keepManualCommit(dataSource, dbCon);
+            }
+            throw e;
+        } finally {
+            driverCallEnded();
+        }
+    }
+
+    // The mode the driver says, for every reader: this context (tool bar), the query manager's record, the listeners
+    private void commitModeSwitched(@NotNull Connection dbCon, boolean autoCommit) {
+        this.autoCommit = autoCommit;
+        if (!autoCommit) {
+            try {
+                transactionIsolationLevel = dbCon.getTransactionIsolation();
+            } catch (Throwable e) {
+                transactionIsolationLevel = Connection.TRANSACTION_NONE;
+                log.debug("Error getting transaction isolation level: " + e.getMessage());
+            }
+        } else {
+            transactionIsolationLevel = null;
+        }
+        QMUtils.getDefaultHandler().handleTransactionAutocommit(this, autoCommit);
+        notifyTransactionListeners(listener -> listener.autoCommitChanged(autoCommit));
     }
 
     @Override
@@ -1300,6 +1337,12 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 SQLTransactionEnds.Reading reading = query == null ? null : SQLTransactionEnds.read(dataSource, query);
                 if (reading != null && error == null && !reading.mayEnd()) {
                     return null;
+                }
+                if (dbCon.getAutoCommit()) {
+                    // A transaction the user began (BEGIN): some errors make the database roll it back. A COMMIT or
+                    // ROLLBACK that succeeded is read from its text by the record
+                    return error != null && QMUtils.getTransactionState(this).isOpen() && !restore.isTransactionOpen(dataSource, dbCon)
+                        ? JDBCTransactionRestore.End.ROLLED_BACK : null;
                 }
                 return restore.restoreTransaction(dataSource, dbCon, reading != null && error == null && reading.onlyCommits());
             }

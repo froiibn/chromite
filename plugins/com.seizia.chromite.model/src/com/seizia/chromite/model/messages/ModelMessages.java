@@ -110,6 +110,7 @@ public class ModelMessages extends NLS {
     public static String model_jdbc_exception_could_not_bind_statement_parameter;
     public static String model_jdbc_exception_internal_jdbc_driver_error;
     public static String model_jdbc_exception_invalid_transaction_isolation_parameter;
+    public static String model_jdbc_exception_manual_commit_transaction_open;
     public static String model_jdbc_fetch_table_data;
     public static String model_jdbc_fetch_table_row_count;
     public static String model_jdbc_find_objects_by_name;

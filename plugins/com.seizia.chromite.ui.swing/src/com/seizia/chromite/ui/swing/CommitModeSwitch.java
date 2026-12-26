@@ -75,6 +75,8 @@ import java.awt.*;
  *   보여 활성이 아닌 창의 막대에서는 틀린 말이었음 (앱 변경 #186, docs/chromite/transactions.md "커밋 방식 전환")
  * - 2026-12-15 Query &gt; Isolation Level({@link #switchIsolation}, 결정 D1, 앱 변경 392 P29): 질문·확인·작업을 {@link #change}로 나눠
  *   커밋 방식 전환과 함께 씀 (docs/chromite/transactions.md "격리 수준 바꾸기")
+ * - 2026-12-26 바꾸지 못했을 때 이유를 대화상자 본문에도 보임: 접힌 "자세히"에만 있어, SQLite가 열린 트랜잭션 때문에 거절한 것을 알 수
+ *   없었음 (작업 748, docs/chromite/transactions.md "실패한 전환")
  */
 final class CommitModeSwitch {
 
@@ -219,7 +221,9 @@ final class CommitModeSwitch {
             });
         } catch (DBException e) {
             log.warn("Cannot switch " + connection + " (" + context.getContextName() + ") to " + texts.logName(), e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            ErrorDialog.show(parent, texts.title(), NLS.bind(texts.error(), windowName, connection), e);
+            // The reason in sight, not only in the collapsed details: a refused switch says there what to do first
+            ErrorDialog.show(parent, texts.title(),
+                NLS.bind(texts.error(), windowName, connection) + "\n\n" + ErrorText.describe(e), e); //$NON-NLS-1$
             return false;
         }
         if (outcome == Outcome.RUNNING || outcome == Outcome.CHANGED) {

@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.sqlite.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericSQLDialect;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPKeywordType;
@@ -27,6 +28,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 
@@ -50,14 +52,23 @@ import java.util.Set;
  * - 2026-12-10 {@link #restoreTransaction} (앱 변경 315, docs/chromite/transactions.md "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
  * - 2026-12-15 텍스트 첫 낱말로 끝을 찾던 코드를 지웠다. 주석 뒤의 COMMIT을 놓쳤다. 문맥이 텍스트를 문장으로 나눠 읽는다 (앱 변경 352,
  *   docs/chromite/transactions.md "보낸 텍스트 안의 끝")
+ * - 2026-12-26 {@link #isTransactionModifyingQuery}: 번들 드라이버에서 BEGIN은 바꾸는 문장이 아니다. 스마트 커밋이 수동 커밋으로 바꾸며
+ *   드라이버가 먼저 {@code begin;}을 보내 친 BEGIN이 실패했다. {@link #isTransactionOpen}, {@link #keepManualCommit}: 실패한 전환이
+ *   드라이버의 방식만 바꾸지 않게 함 (작업 748, docs/chromite/connection-lifecycle.md "SQLite의 BEGIN", docs/chromite/transactions.md
+ *   "실패한 전환")
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
+
+    private static final Log log = Log.getLog(SQLiteSQLDialect.class);
 
     // The bundled driver, which begins each transaction of manual commit itself; LibSQL and Cloudflare D1 drivers share this
     // dialect but not that behavior
     private static final String XERIAL_DRIVER_CLASS = "org.sqlite.JDBC";
     // What the driver sends to begin a transaction in its default transaction mode (DEFERRED)
     private static final String BEGIN_STATEMENT = "BEGIN";
+    private static final String COMMIT_STATEMENT = "COMMIT";
+    // SQLite's answer to a BEGIN inside a transaction; its error code is the general one
+    private static final String TRANSACTION_OPEN_ERROR = "within a transaction";
 
     private static final String[][] SQLITE_QUOTE_STRINGS = {
         {"\"", "\""},
@@ -65,6 +76,8 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
         {"'", "'"},
         {"`", "`"}
     };
+
+    private volatile boolean driverBegins;
 
     public SQLiteSQLDialect() {
         super("SQLite", "sqlite");
@@ -83,6 +96,21 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
 
     public void initDriverSettings(JDBCSession session, JDBCDataSource dataSource, JDBCDatabaseMetaData metaData) {
         super.initDriverSettings(session, dataSource, metaData);
+        driverBegins = isXerialDriver(dataSource);
+    }
+
+    private static boolean isXerialDriver(@NotNull DBPDataSource dataSource) {
+        return XERIAL_DRIVER_CLASS.equals(dataSource.getContainer().getDriver().getDriverClassName());
+    }
+
+    /**
+     * Not for a BEGIN with the bundled driver: smart commit would switch to manual commit, whose own transaction the BEGIN
+     * can't begin again. In auto-commit it begins the user's transaction, and it changes nothing by itself.
+     */
+    @Override
+    public boolean isTransactionModifyingQuery(String queryString) {
+        return super.isTransactionModifyingQuery(queryString)
+            && !(driverBegins && Boolean.TRUE.equals(QMUtils.getTransactionControl(queryString)));
     }
 
     @Override
@@ -170,7 +198,7 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
         @NotNull Connection connection,
         boolean committed
     ) {
-        if (!XERIAL_DRIVER_CLASS.equals(dataSource.getContainer().getDriver().getDriverClassName())) {
+        if (!isXerialDriver(dataSource)) {
             return null;
         }
         try {
@@ -185,5 +213,42 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
             return null;
         }
         return committed ? End.COMMITTED : End.ROLLED_BACK;
+    }
+
+    /**
+     * The driver does not tell whether a transaction is open, so a BEGIN asks. When none was, the transaction it began is
+     * empty and ends at once with a COMMIT, not a ROLLBACK: a statement another thread sent in between is saved, as
+     * auto-commit would have.
+     */
+    @Override
+    public boolean isTransactionOpen(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
+        if (!isXerialDriver(dataSource)) {
+            return false;
+        }
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(BEGIN_STATEMENT);
+            statement.execute(COMMIT_STATEMENT);
+            return false;
+        } catch (SQLException e) {
+            if (CommonUtils.notEmpty(e.getMessage()).contains(TRANSACTION_OPEN_ERROR)) {
+                return true;
+            }
+            throw e;
+        }
+    }
+
+    @Override
+    public void keepManualCommit(@NotNull DBPDataSource dataSource, @NotNull Connection connection) {
+        if (!isXerialDriver(dataSource)) {
+            return;
+        }
+        try {
+            if (connection.getAutoCommit()) {
+                connection.setAutoCommit(false);
+            }
+        } catch (SQLException e) {
+            // The driver is in manual commit now; its BEGIN failed because the transaction is still open
+            log.debug("Kept manual commit after a failed switch: " + e.getMessage());
+        }
     }
 }
