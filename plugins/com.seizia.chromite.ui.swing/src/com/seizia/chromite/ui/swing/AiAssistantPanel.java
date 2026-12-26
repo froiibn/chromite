@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.ui.FlatListUI;
 import com.formdev.flatlaf.ui.FlatUIUtils;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.Log;
@@ -94,8 +95,9 @@ import java.util.Set;
  *     빨리 끝나면 다음 응답의 글이 타이머 전에 오는데, 항목 하나만 기억하면 앞 글의 남은 조각이 그려지지 않아 첫 조각에서 멈춘다.</li>
  *     <li>제공자·모델·연결·데이터베이스는 대화마다 저장한다. 새 대화는 활성 쿼리 창의 연결과 현재 데이터베이스(쿼리 창이 쓰는 기본 실행 문맥의
  *     기본 카탈로그·스키마)로 시작한다. 모델은 이 연결을 도구의 기본 {@code connection} 인수로 쓴다.</li>
- *     <li>입력은 둥근 상자 하나({@link ComposerPanel})다. 위에 글, 상자 안 아래 줄 왼쪽에 모델 단추({@code modelButton}, 알약 모양), 오른쪽에
- *     보내기·중지 단추(강조색 원)가 있다. 제공자는 상자 아래의 콤보({@code providerCombo})로 고르고, 모델 단추는 고른 제공자의 모델만 보인다.
+ *     <li>입력은 상자 하나({@link ComposerPanel})다. 위에 글, 상자 안 아래 줄 왼쪽에 모델 단추({@code modelButton}), 오른쪽에
+ *     보내기·중지 단추(강조색 정사각형)가 있다. 상자는 입력란의, 단추는 보통 단추의 모서리 값을 테마에서 받는다: 창 안에서만 쓰는 모서리는
+ *     앱의 다른 입력란·단추와 달라 보인다. 제공자는 상자 아래의 콤보({@code providerCombo})로 고르고, 모델 단추는 고른 제공자의 모델만 보인다.
  *     제공자와 모델을 한 목록에 묶으면 다른 제공자를 설정한 뒤에도 대화가 설정되지 않은 제공자에 남아, 사용자가 긴 목록에서 맞는 줄을 찾아야
  *     안내가 사라졌다(앱 변경 #110). 같은 이유로, 빈 대화가 설정되지 않은 제공자에 있을 때 제공자가 하나만 설정되어 있거나 하나가 새로
  *     설정되면 그 제공자로 넘어간다({@link #settingsChanged}). 메시지가 있는 대화는 스스로 넘어가지 않는다.</li>
@@ -140,6 +142,8 @@ import java.util.Set;
  *   전에는 옛 대화를 열거나 연결이 채워지기만 해도 그 대화의 제공자로 바뀌었다 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
  * - 2026-12-25 GitHub Copilot은 보내기 전에 실행 파일이 있는지 봄({@link CopilotSetup}) (작업 36, docs/chromite/copilot-provider.md)
  * - 2026-12-26 회사 정책이 허용한 제공자만 콤보에 넣고, 허용하지 않은 제공자의 대화는 안내에 그것을 적음 (작업 739, docs/chromite/company-policy.md)
+ * - 2026-12-27 모서리를 앱의 나머지와 맞춤: 입력 상자는 입력란의 둥글기, 모델·보내기·중지 단추는 보통 단추의 둥글기, 사용자 글 상자는 도구 카드와
+ *   같은 8, 대화 기록에서 고른 줄은 테마의 목록 선택 모양 (작업 776, docs/chromite/ai-agent.md "채팅 도구 창")
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -230,8 +234,8 @@ final class AiAssistantPanel extends JPanel {
     private final JScrollPane transcriptScroll;
     private final JTextArea input = new JTextArea(3, 20);
     private final ComposerPanel composer = new ComposerPanel();
-    private final JButton sendButton = new RoundButton();
-    private final JButton stopButton = new RoundButton();
+    private final JButton sendButton = new SquareButton();
+    private final JButton stopButton = new SquareButton();
     private final JLabel statusLabel = new JLabel(" "); //$NON-NLS-1$
     private final JPanel setupNotice = new JPanel(new BorderLayout(UIScale.scale(4), 0));
     private final JTextArea setupNoticeText = new WrappingNote(AiMessages.ai_setup_notice);
@@ -413,13 +417,11 @@ final class AiAssistantPanel extends JPanel {
                 "Button.default.foreground", "Button.disabledText")); //$NON-NLS-1$ //$NON-NLS-2$
             button.setToolTipText(name);
             button.getAccessibleContext().setAccessibleName(name);
-            button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_ROUND_RECT);
             button.putClientProperty(FlatClientProperties.STYLE, ACCENT_BUTTON_STYLE);
         }
         stopButton.setVisible(false);
-        // The model button: a pill (a plain button with round ends, so it has the theme's hover, pressed, focus and
-        // disabled looks); Enter and Down open the list like a combo's, Space presses it like any button
-        modelButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_ROUND_RECT);
+        // The model button is a plain button, so it has the theme's corners and its hover, pressed, focus and disabled
+        // looks; Enter and Down open the list like a combo's, Space presses it like any button
         modelButton.addActionListener(e -> showModels());
         for (int key : new int[]{KeyEvent.VK_ENTER, KeyEvent.VK_DOWN}) {
             modelButton.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), "chromite.ai.models"); //$NON-NLS-1$
@@ -483,12 +485,11 @@ final class AiAssistantPanel extends JPanel {
     }
 
     /**
-     * The input box (app change #110, the shape of the user's reference picture in the theme's colors): a rounded box in
-     * the text field colors around the text and the row of the model and send buttons. The box shows the text's focus as a
-     * text field does (Component.focusedBorderColor, border + inner focus width); the text area has no border of its own.
-     * The padding is Button.toolbar.margin (smaller in compact mode) and the corner is concentric with the round send
-     * button (padding + half the button), so the button sits in the corner like in the picture. Read when laid out and
-     * painted, so the box follows theme, scale and density changes.
+     * The input box (app change #110): a box in the text field colors and with the text field corners (TextComponent.arc)
+     * around the text and the row of the model and send buttons. The box shows the text's focus as a text field does
+     * (Component.focusedBorderColor, border + inner focus width); the text area has no border of its own. The padding is
+     * Button.toolbar.margin (smaller in compact mode). Read when laid out and painted, so the box follows theme, scale and
+     * density changes.
      */
     private final class ComposerPanel extends JPanel {
         ComposerPanel() {
@@ -520,8 +521,7 @@ final class AiAssistantPanel extends JPanel {
             Graphics2D g2 = (Graphics2D) g.create();
             try {
                 FlatUIUtils.setRenderingHints(g2);
-                float arc = Math.min(2 * (getLineWidth(true) + getPadding()) + sendButton.getPreferredSize().height,
-                    Math.min(getWidth(), getHeight()));
+                float arc = UIScale.scale((float) UIManager.getInt("TextComponent.arc")); //$NON-NLS-1$
                 g2.setColor(UIManager.getColor("TextArea.background")); //$NON-NLS-1$
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), arc, arc));
                 boolean focused = FlatUIUtils.isPermanentFocusOwner(input);
@@ -534,9 +534,9 @@ final class AiAssistantPanel extends JPanel {
     }
 
     /**
-     * The send and stop buttons: circles as high as the model button next to them.
+     * The send and stop buttons: squares as high as the model button next to them.
      */
-    private final class RoundButton extends JButton {
+    private final class SquareButton extends JButton {
         @Override
         public Dimension getPreferredSize() {
             int height = modelButton.getPreferredSize().height;
@@ -1552,9 +1552,14 @@ final class AiAssistantPanel extends JPanel {
         private final JLabel details = new JLabel();
         private final JLabel deleteLabel = new JLabel(UiIcons.get("close")); //$NON-NLS-1$
         private final DateFormat timeFormat = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
+        // The list and the row this renderer paints the selection for, -1 for a row that is not selected
+        @Nullable
+        private JList<?> selectionList;
+        private int selectionRow = -1;
 
         HistoryRenderer(@NotNull Map<String, String> connectionNames) {
             super(new BorderLayout(UIScale.scale(6), 0));
+            setOpaque(false);
             this.connectionNames = connectionNames;
             JPanel text = new JPanel(new GridLayout(2, 1));
             text.setOpaque(false);
@@ -1565,6 +1570,17 @@ final class AiAssistantPanel extends JPanel {
             add(text, BorderLayout.CENTER);
             add(deleteLabel, BorderLayout.EAST);
             setBorder(BorderFactory.createEmptyBorder(UIScale.scale(3), UIScale.scale(6), UIScale.scale(3), UIScale.scale(6)));
+        }
+
+        // The theme's list selection (List.selectionArc, List.selectionInsets), as the model list has it: the list paints it
+        // itself only for its default renderers
+        @Override
+        protected void paintComponent(Graphics g) {
+            if (selectionList != null && selectionRow >= 0) {
+                g.setColor(selectionList.getSelectionBackground());
+                FlatListUI.paintCellSelection(selectionList, g, selectionRow, 0, 0, getWidth(), getHeight());
+            }
+            super.paintComponent(g);
         }
 
         // The × area at the right end of a row
@@ -1582,9 +1598,9 @@ final class AiAssistantPanel extends JPanel {
             String connection = value.getConnectionId() == null ? null : connectionNames.get(value.getConnectionId());
             String time = timeFormat.format(new Date(value.getUpdated()));
             details.setText(connection == null ? time : time + "  ·  " + connection); //$NON-NLS-1$
-            Color background = isSelected ? list.getSelectionBackground() : list.getBackground();
             Color foreground = isSelected ? list.getSelectionForeground() : list.getForeground();
-            setBackground(background);
+            selectionList = list;
+            selectionRow = isSelected ? index : -1;
             title.setForeground(foreground);
             details.setForeground(isSelected ? foreground : UIManager.getColor("Chromite.secondaryForeground")); //$NON-NLS-1$
             deleteLabel.setVisible(isSelected);
@@ -1651,7 +1667,7 @@ final class AiAssistantPanel extends JPanel {
             }
         };
         bubble.putClientProperty(FlatClientProperties.STYLE,
-            "background: $Chromite.island.tabSelectedBackground; border: 6,8,6,8,$Chromite.island.tabSelectedBackground,1,10"); //$NON-NLS-1$
+            "background: $Chromite.island.tabSelectedBackground; border: 6,8,6,8,$Chromite.island.tabSelectedBackground,1,8"); //$NON-NLS-1$
         bubble.add(text, BorderLayout.CENTER);
         return bubble;
     }
