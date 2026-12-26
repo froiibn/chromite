@@ -23,7 +23,6 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPContextProvider;
-import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDDataReceiver;
@@ -31,7 +30,6 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCStatement;
-import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLParametersProviderBase;
 import com.seizia.chromite.model.sql.SQLQuery;
@@ -41,7 +39,6 @@ import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
 import com.seizia.chromite.model.sql.registry.SQLQueryParameterRegistry;
 import com.seizia.chromite.model.struct.DBSInstance;
-import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.SwingUtilities;
@@ -77,7 +74,7 @@ import java.util.regex.Matcher;
  *     (엔진의 {@code SQLQueryExecuteHandler.bindParameters}). 같은 이름이 여러 번 나오면 자리마다 같은 값을 바인딩한다.</li>
  *     <li>{@code ${name}}·{@code {{name}}}은 SWT에서도 텍스트 치환 변수다(식별자·SQL 조각 자리). 바인딩할 수 없으므로 값을 그대로 끼우고,
  *     대화상자에 "SQL text"로 표시한다(문서 "매개변수 바인딩"). 익명 {@code ?}는 이름이 없어 정의를 붙일 수 없으므로 받지 않는다.</li>
- *     <li>쿼리의 기본 DB/스키마가 있으면 실행 전에 실행할 문맥에 설정한다(쿼리 창의 DB/스키마 콤보와 같은 API). 창의 자기 세션을 다른
+ *     <li>쿼리의 기본 DB/스키마가 있으면 실행 전에 실행할 문맥에 설정하고, 쓸 수 없으면 실행하지 않는다({@link QueryDefaults}). 창의 자기 세션을 다른
  *     DB 인스턴스로 옮기면(PostgreSQL) 세션을 다시 열어 트랜잭션이 끝나므로, 창이 실행 전에 묻는다({@link #changesInstance}).
  *     주 세션을 함께 쓰는 PostgreSQL 창은 그 세션을 옮기지 않도록 실행 전에 그 DB의 주 세션을 고르고({@link #getDefaultObjectNames},
  *     {@code SqlEditorPanel.getRunContext}), 여기서는 이미 맞는 기본값을 바꾸지 않는다. 서버 세션 하나가 모든 DB/스키마를 다루는 연결(SQL Server·
@@ -109,14 +106,17 @@ import java.util.regex.Matcher;
  *   (docs/chromite/swing-query-library.md "매개변수 대화상자와 바인딩 하나로")
  * - 2026-11-28 {@link #changesInstance}: 쿼리의 기본 DB가 창 세션과 다른 DB 인스턴스(PostgreSQL DB)인지. 창의 자기 세션이 그 DB로 다시
  *   연결되며 열린 트랜잭션이 묻지 않고 롤백되던 것을 창이 실행 전에 묻게 함 (docs/chromite/swing-query-library.md "기본 DB와 열린 트랜잭션")
- * - 2026-11-29 {@link #getDefaultObjectNames}: 머리말 DB/스키마를 창에 알림. 주 세션을 함께 쓰는 PostgreSQL 창에서 {@link #applyDefaults}가
+ * - 2026-11-29 {@link #getDefaultObjectNames}: 머리말 DB/스키마를 창에 알림. 주 세션을 함께 쓰는 PostgreSQL 창에서 {@code applyDefaults}가
  *   그 세션(연결의 기본 DB)을 옮기던 것을 창이 그 DB의 주 세션에서 실행하게 함
  *   (docs/chromite/swing-sql-editor-session-ui.md "Query Library 머리말 DB: 주 세션을 함께 쓰는 창")
- * - 2026-11-29 주석만: SQL Server·MySQL/MariaDB·Oracle에서 주 세션을 함께 쓰는 창은 머리말 DB/스키마로 연 자기 세션에서 돎({@link #applyDefaults}
+ * - 2026-11-29 주석만: SQL Server·MySQL/MariaDB·Oracle에서 주 세션을 함께 쓰는 창은 머리말 DB/스키마로 연 자기 세션에서 돎({@code applyDefaults}
  *   설명, docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
  * - 2026-12-26 대화상자의 줄을 {@link QueryParameterForm.Field}로 받음(입력 폼을 떼어 냄, 앱 변경 719)
  * - 2026-12-26 {@link #detect}가 문자열·따옴표 이름·주석·{@code $$} 블록 안의 {@code ${name}}도 찾음(실행이 "값이 없습니다"로 실패하고 저장하면
  *   정의가 없어졌다). 그 자리와 DDL의 {@code ${name}}을 {@code ?}로 바꾸지 않고 값을 끼움(앱 변경 720, docs/chromite/swing-query-library.md "찾기")
+ * - 2026-12-26 기본 DB/스키마 설정({@code applyDefaults})을 {@link QueryDefaults}로 옮김: 그 DB/스키마를 쓸 수 없으면 실행하지 않는다.
+ *   {@link #changesInstance}는 이름을 글자 그대로 비교(대소문자만 다른 PostgreSQL DB로 묻지 않고 옮길 수 있었다)
+ *   (앱 변경 727, 같은 문서 "머리말 DB를 쓸 수 없을 때")
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -185,7 +185,7 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
         @NotNull DBCExecutionContext context,
         @NotNull List<SQLScriptElement> elements
     ) throws DBException {
-        applyDefaults(monitor, context);
+        QueryDefaults.apply(monitor, context, database, schema);
         List<SQLScriptElement> result = new ArrayList<>(elements.size());
         for (SQLScriptElement element : elements) {
             result.add(element instanceof SQLQuery query && !CommonUtils.isEmpty(query.getParameters()) ? rewrite(query) : element);
@@ -342,44 +342,13 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     }
 
     /**
-     * Makes the query's default database/schema the default of the execution context, as the database combo of a
-     * query window does ({@code DBExecUtils.setExecutionContextDefaults}). A window that shares a main context is in that
-     * database's main context and schema already on PostgreSQL, and elsewhere in a session of its own with them
-     * ({@code SqlEditorPanel.getRunContext}): nothing changes.
-     */
-    private void applyDefaults(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
-        if (database == null && schema == null) {
-            return;
-        }
-        DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
-        if (defaults == null) {
-            return;
-        }
-        DBSObject currentCatalog = defaults.getDefaultCatalog();
-        DBSObject currentSchema = defaults.getDefaultSchema();
-        String currentCatalogName = currentCatalog != null ? currentCatalog.getName() : null;
-        boolean catalogMatches = database == null || database.equalsIgnoreCase(CommonUtils.notEmpty(currentCatalogName));
-        boolean schemaMatches = schema == null || (currentSchema != null && schema.equalsIgnoreCase(currentSchema.getName()));
-        if (catalogMatches && schemaMatches) {
-            return;
-        }
-        DBPDataSource dataSource = context.getDataSource();
-        DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context,
-            database != null ? database : currentCatalogName, currentCatalogName, schema);
-    }
-
-    /**
-     * Whether {@link #applyDefaults} moves the context's session to another database instance (a PostgreSQL database): the
+     * Whether {@link QueryDefaults#apply} moves the context's session to another database instance (a PostgreSQL database): the
      * context's session is then reopened there, which ends its transaction. In-memory model data only (the window asks
      * about that transaction in the EDT before the run, {@link QueryLibraryEditor#prepareExecution}).
      */
     boolean changesInstance(@NotNull DBCExecutionContext context) {
         DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
         if (database == null || defaults == null || !defaults.supportsCatalogChange()) {
-            return false;
-        }
-        DBSObject currentCatalog = defaults.getDefaultCatalog();
-        if (currentCatalog != null && database.equalsIgnoreCase(currentCatalog.getName())) {
             return false;
         }
         DBSInstance instance = DBUtils.findObject(context.getDataSource().getAvailableInstances(), database);

@@ -26,6 +26,7 @@ DBA가 자주 쓰는 상태 확인 쿼리(세션 수, 대기, 디스크 사용�
 | `QueryLibraryState` | 이 PC에만 두는 쿼리별 상태(매개변수 마지막 입력값) |
 | `QueryLibraryEditor` | 쿼리 창 확장: 이름·설명·대상·DB/스키마·매개변수 머리말과 저장 단추, 라이브러리로 저장, 실행 전 매개변수 묻기, 실행 대상 찾기 |
 | `QueryLibraryDefaultsPicker` | 머리말의 Database·Schema 칸: 직접 입력할 수 있는 콤보와 연결의 DB/스키마 목록(작업 스레드에서 읽음), 연결이 쓰지 않는 칸 끄기 |
+| `QueryDefaults` | 머리말의 DB·스키마로 세션을 옮기고 실제로 그곳인지 확인. 아니면 되돌리고 실행을 거절("머리말 DB를 쓸 수 없을 때") |
 | `QueryParameterBinder` | 쿼리 창의 매개변수 바인딩 하나: `:name` → `?` + JDBC 바인딩, `${name}` → SQL 글자, 결과 다시 읽기의 바인딩, 기록용 글자·값, 기록에서 연 실행(`Recorded`), 평범한 쿼리 창의 엔진 매개변수 제공자(`ScriptProvider`), 연결 없이 매개변수 찾기 |
 | `QueryParameterDialog` | 실행할 때 값을 묻는 대화상자 하나(라이브러리 쿼리, 기록에서 연 실행, 평범한 쿼리 창의 스크립트 모드) |
 | `QueryParameterForm` | 매개변수 입력 폼: 형식별 입력 칸, 날짜 고르기, 조회 목록과 이름, 틀린 칸 표시. `QueryParameterDialog`와 `QueryScheduleDialog`가 함께 씀 |
@@ -146,7 +147,7 @@ WHERE state = :state
 | `@name`, `@description` | 트리에 보이는 이름과 설명 |
 | `@target` | `ask`(실행할 때마다 묻기) / `current`(Object Explorer에서 고른 연결, 없으면 활성 쿼리 창의 연결, 없으면 묻기, 기본값) / `connection`(정해진 연결) |
 | `@target-id`, `@target-name` | 정해진 연결의 데이터 소스 ID와 이름. 실행할 때 ID로 찾고, 없으면 이름으로 찾는다(동료 PC는 ID가 다름). 둘 다 없으면 연결을 고르게 한다 |
-| `@database`, `@schema` | 실행 전에 연결의 기본 DB(카탈로그)/스키마를 바꾼다(쿼리 창의 DB/스키마 콤보와 같은 `DBExecUtils.setExecutionContextDefaults`). 비우면 연결의 것을 그대로 쓴다 |
+| `@database`, `@schema` | 실행 전에 연결의 기본 DB(카탈로그)/스키마를 바꾼다(쿼리 창의 DB/스키마 콤보와 같은 `DBExecUtils.setExecutionContextDefaults`). 그곳에서 실행할 수 없으면 실행하지 않는다("머리말 DB를 쓸 수 없을 때"). 비우면 연결의 것을 그대로 쓴다 |
 | `@created` | 만든 시각, ISO-8601(초 단위, 지역 오프셋). 저장할 때 바뀌지 않는다 |
 | ~~`@updated`~~ | 2026-11-08부터 쓰지 않는다. 읽으면 버리고 다음 저장 때 파일에서 빠진다(아래 "고친 시각을 파일에 두지 않음") |
 | `@param <이름>` + 하위 줄 | 매개변수 정의(`label`, `type`, `default`, `required`, `choice`(여러 줄), `lookup`). 아무 정의가 없는 매개변수는 쓰지 않는다 |
@@ -201,7 +202,7 @@ WHERE state = :state
    `SQLScriptBatches.extractQueries`로 문장/`GO` 배치를 나누고, `SQLQueryExecuteJob`을 예약한다. 결과 표는 Results에 쌓이고 행 수·PRINT·오류는 Messages에 간다. EDT는 기다리지 않는다.
 4. 실행 직전(EDT) 확장의 `prepareExecution`이 매개변수를 묻는다(아래). 취소하면 실행하지 않는다. 그다음 쿼리의 Database 때문에 창의 자기 세션이
    다른 DB로 다시 연결되면 그 세션의 열린 트랜잭션을 묻는다(아래 "기본 DB와 열린 트랜잭션").
-5. 준비 Job에서 `SqlParameterBinding.prepare`가 나눈 문장을 바꾸고(기본 DB/스키마 적용, `:name` → `?`), 엔진이 문장을 만들 때 `bindParameters`로 값을 바인딩한다.
+5. 준비 Job에서 `SqlParameterBinding.prepare`가 나눈 문장을 바꾸고(기본 DB/스키마 적용과 확인, `:name` → `?`), 엔진이 문장을 만들 때 `bindParameters`로 값을 바인딩한다.
    주 세션을 함께 쓰는 PostgreSQL 창은 그 전에 쿼리의 Database의 주 세션을, 다른 드라이버의 공유 창은 그 DB/스키마로 연 자기 세션을 실행 문맥으로 고른다
    (아래 "기본 DB와 열린 트랜잭션").
 
@@ -230,7 +231,7 @@ SELECT ...
 ### 기본 DB와 열린 트랜잭션 (2026-11-28)
 
 PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 자기 세션("쿼리 창마다 별도 연결")과 다른 DB면 실행할 때 그 세션을 끊고 그 DB에 다시 연다
-(`QueryParameterBinder.applyDefaults` → `PostgreExecutionContext.setDefaultCatalog`). 끊으면 열린 트랜잭션이 롤백되는데 묻지 않았다.
+(`QueryDefaults.apply` → `PostgreExecutionContext.setDefaultCatalog`). 끊으면 열린 트랜잭션이 롤백되는데 묻지 않았다.
 
 - `prepareExecution`(EDT)이 매개변수를 물은 뒤 `QueryParameterBinder.changesInstance`(메모리만 읽음: 지금 DB와 이름이 다르고, 연결의 DB 인스턴스 목록에서
   찾은 그 DB가 세션의 인스턴스가 아님)로 판단하고, 그러면 창 닫기와 같은 질문(`SqlEditorPanel.confirmEndSession`: 커밋/롤백/취소, 트랜잭션이 열려 있을 때만)을 한다.
@@ -246,6 +247,33 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
   질문은 위와 같다(옮겨 갈 곳은 Database, 없으면 Schema). 자세한 것은 [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
   "Query Library 머리말 DB: 주 세션을 함께 쓰는 창", "주 세션을 함께 쓰는 창의 자기 세션".
 - 예약 실행은 실행마다 새 자기 세션을 열어(`QueryScheduler`) 열린 트랜잭션이 없다. 기록에서 다시 연 바인딩 실행(`QueryParameterBinder.Recorded`)은 기본 DB를 갖지 않는다.
+
+### 머리말 DB를 쓸 수 없을 때 (2026-12-26, 앱 변경 727)
+
+**원칙: 적힌 DB·스키마가 아닌 곳에서는 실행하지 않는다.** 쿼리 창과 예약 실행이 같다(`QueryDefaults.apply`).
+
+**전에는:** `DBExecUtils.changeDefaultObject`가 이름을 찾지 못하면 아무것도 하지 않고 돌아왔고, 부르는 쪽은 성공으로 알았다. 그래서 이름이 틀렸거나, 지웠거나,
+연결의 목록에 없는 DB를 적은 쿼리가 연결의 기본 DB에서 실행됐다. 예약 실행의 기록은 OK였다. UPDATE도 다른 DB의 같은 이름 표를 바꿨다.
+
+- 모델(`DBExecUtils.setExecutionContextDefaults`)은 DB와 스키마를 먼저 모두 찾고, 없으면 세션을 건드리기 전에 오류를 낸다. 부르는 곳 모두에 적용된다.
+- 옮긴 뒤 `QueryDefaults`가 세션의 실제 DB·스키마를 다시 읽어 적힌 이름과 비교한다. 다르면 세션을 처음 있던 곳으로 되돌리고 오류를 낸다. 모델이 조용히 넘기는 것
+  (SQL Server의 스키마, PostgreSQL의 `pg_catalog` 같은 시스템 스키마)이 여기서 걸린다.
+- 문장은 하나도 보내지 않는다. 오류는 쿼리 창에서는 Messages에, 예약 실행에서는 기록(ERROR)과 알림에 남는다: "쿼리를 실행하지 않았습니다: …" 뒤에 DB나 스키마의 이름.
+- 주 세션을 함께 쓰는 창은 떠나기 전에 이름을 확인한다(`SqlEditorPanel.checkDefaultObjects`): 거절된 실행 때문에 창이 자기 세션을 열거나 다른 DB에 묶이지 않는다.
+
+이름 비교:
+
+| 경우 | 동작 |
+|---|---|
+| 글자가 같음 | 같은 개체 |
+| 대소문자만 다름 | 연결이 대소문자를 가리지 않고 찾는 서버(SQL Server, Windows의 MySQL)에서만 같은 개체. PostgreSQL·Oracle·Linux의 MySQL/MariaDB에서는 다른 이름이라 거절한다. `Sales`와 `sales`가 둘 다 있을 수 있고, 하나만 보인다고 그것을 고르면 다른 DB에서 돌 수 있기 때문이다 |
+| SQL Server의 Schema | 세션의 기본 스키마(사용자에 딸림)와 같을 때만 실행 |
+| MySQL·MariaDB의 Schema | Database도 적혔으면 보지 않는다. Schema만 적혔으면 지금 DB와 같을 때만 실행(이 서버에서 스키마는 DB다) |
+| Oracle의 Database, SQLite의 두 칸 | 세션이 고를 수 있는 것이 아니라 보지 않는다. 머리말의 칸도 꺼진다 |
+
+- **PostgreSQL에서 목록에 없는 DB:** 연결 설정 "모든 데이터베이스 표시"가 꺼져 있으면 연결은 자기 DB 하나만 안다. 그 DB로 세션을 옮기는 길은 목록에 있는 DB에만 있어
+  (`PostgreExecutionContext.setDefaultCatalog`는 `PostgreDatabase`를 받음) 실행할 수 없다. 오류 둘째 줄이 그 설정을 알려 준다.
+- 연결을 읽은 뒤 만든 DB도 목록에 없으면 거절된다. 연결을 새로 고치면 실행된다.
 
 ### 머리말 저장 단추 (2026-11-08)
 
@@ -269,7 +297,7 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
 - 도구 설명 첫째 줄은 칸의 뜻이다: Database는 쿼리를 실행할 데이터베이스(카탈로그), Schema는 쿼리를 실행할 때의 기본 스키마이고, 비워 두면 쿼리 창의 것을 쓴다
   (위 "실행 흐름" 5, "기본 DB와 열린 트랜잭션"). 2026-12-02 전에는 "실행 전에 전환할 기본 데이터베이스… 비워 두면 연결의 설정을 유지합니다"였다. 2026-11-29부터
   주 세션을 함께 쓰는 창은 공유 세션을 옮기지 않고 그 DB의 주 세션이나 그곳으로 연 자기 세션에서 돌므로 "전환"이 맞지 않았고, 빈 칸은 연결의 기본값이 아니라
-  창이 지금 보이는 DB/스키마에서 돈다(`QueryParameterBinder.applyDefaults`는 빈 칸이면 아무것도 바꾸지 않음). 칸을 끄는 이유 문구의 "전환할"도 뺐다.
+  창이 지금 보이는 DB/스키마에서 돈다(`QueryDefaults.apply`는 두 칸이 비었으면 아무것도 바꾸지 않음). 칸을 끄는 이유 문구의 "전환할"도 뺐다.
 - 목록은 펼칠 때 작업 스레드(`AbstractJob`)에서 읽는다. 연결되어 있지 않으면 그때 평소 연결 경로(`DBUtils.initDataSource` → `SwingConnectionService`:
   비밀번호 묻기, 오류 대화상자)로 연결한다. 머리말을 여는 것만으로는 연결하지 않는다. 읽은 뒤 열려 있는 목록은 새 항목 수에 맞게 다시 펼친다.
 - 읽는 모델은 SQL Editor 도구 막대의 DB/스키마 콤보와 같다(데이터 소스의 `DBSObjectContainer`와 첫째 자식 형식, 같은 순서: 카탈로그 먼저).
@@ -277,7 +305,8 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
   - 첫째 자식이 `DBSCatalog`: Database 목록은 카탈로그들. Schema 목록은 Database 칸의 카탈로그(대소문자 무시, 비었으면 연결의 기본 카탈로그)의 `DBSSchema` 자식.
     Database 칸에 이 연결에 없는 이름이 있으면 Schema 목록은 비어 있다.
   - 첫째 자식이 `DBSSchema`: Schema 목록만.
-- 연결이 쓰지 않는 칸은 끈다(도구 막대 콤보와 같은 규칙): 카탈로그가 없으면 Database(Oracle 등), 카탈로그 아래 스키마가 없으면 Schema(MySQL·MariaDB 등).
+- 연결이 쓰지 않는 칸은 끈다(도구 막대 콤보와 같은 규칙): 카탈로그가 없으면 Database(Oracle 등), 카탈로그 아래 스키마가 없으면 Schema(MySQL·MariaDB 등),
+  세션의 기본 스키마를 바꿀 수 없으면 Schema(SQL Server: 사용자에 딸린 값이다. 2026-12-26 전에는 켜져 있었고 고른 스키마는 조용히 무시됐다).
   도구 설명 둘째 줄이 이유를 말한다. 다음 경우는 끄지 않는다.
   - 칸에 값이 있으면 지울 수 있게 켜 둔다.
   - "Ask when run"·"Current connection"은 실행할 때마다 다른 종류의 DB일 수 있어 끄지 않는다.
@@ -778,3 +807,6 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
   (2) 문자열·따옴표 이름·주석·`$$` 블록 안의 `${name}`을 묻고 값을 끼움. 전에는 묻지 않아 실행이 "No value for parameter"로 실패하고, 저장하면 그 정의가 없어졌다.
   DDL의 `${name}`도 `?`로 나가던 것을 값을 끼움. "찾기", "정의 (Parameters…)". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 라이브러리 쿼리와 기록에서 연 쿼리의
   실행, 예약 실행, Parameters…, 쿼리 저장.
+- 2026-12-26 `chromite/task-727-default-database-not-applied`(앱 변경 727): 머리말의 Database·Schema를 쓸 수 없으면 실행하지 않음(`QueryDefaults`,
+  `DBExecUtils.findDefaultObjects`). 전에는 조용히 연결의 기본 DB에서 실행됐다. SQL Server의 Schema 칸을 끔. "머리말 DB를 쓸 수 없을 때". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 라이브러리 쿼리의 실행과 예약 실행, 쿼리 창의 DB 선택, 기본값으로 설정, 데이터 전송 작업, Agent의 `database`·`schema` 인수.

@@ -63,7 +63,7 @@ import java.util.function.Supplier;
  *     <li>SQL Editor 도구 막대의 DB/스키마 콤보는 창 세션이 바꿀 수 있는 한 단계만 보여 주므로({@code ContextDefaultObjectsReader}) 두 칸에
  *     쓰지 않고, 같은 모델(데이터 소스의 {@link DBSObjectContainer}, 첫째 자식 형식)을 직접 읽는다: 첫째 자식이 {@link DBSCatalog}면 DB 목록,
  *     카탈로그의 첫째 자식이 {@link DBSSchema}면 스키마 목록, 데이터 소스의 첫째 자식이 {@link DBSSchema}면 스키마만.</li>
- *     <li>정해진 대상 연결이 쓰지 않는 칸(MySQL의 스키마, Oracle의 DB)은 끈다. 다만 값이 있으면 지울 수 있게 켜 둔다. 언제든 다른 연결에서
+ *     <li>정해진 대상 연결이 쓰지 않는 칸(MySQL의 스키마, 세션의 기본 스키마를 바꿀 수 없는 SQL Server의 스키마, Oracle의 DB)은 끈다. 다만 값이 있으면 지울 수 있게 켜 둔다. 언제든 다른 연결에서
  *     실행될 수 있는 "실행 때 묻기"·"현재 연결"에서는 끄지 않는다. 연결되어 있을 때만 알 수 있으므로, 대상이 연결되어 있으면 머리말을 열 때
  *     (연결하지 않고) 읽고, 아니면 목록을 처음 펼칠 때 안다.</li>
  * </ul>
@@ -71,6 +71,8 @@ import java.util.function.Supplier;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 머리말의 Database·Schema 글 칸을 목록이 있는 콤보로 바꿈 (docs/chromite/swing-query-library.md "머리말 DB/스키마 목록")
+ * - 2026-12-26 SQL Server에서 Schema 칸을 끔: 세션이 스키마를 바꿀 수 없어 고른 스키마가 조용히 무시됐고, 이제는 실행을 거절한다
+ *   (앱 변경 727, 같은 문서 "머리말 DB를 쓸 수 없을 때")
  */
 final class QueryLibraryDefaultsPicker {
 
@@ -302,7 +304,8 @@ final class QueryLibraryDefaultsPicker {
             // A name that is not a database here has no schema list
             DBSCatalog catalog = database.isEmpty() ? defaultCatalog : DBUtils.findObject(catalogs, database, true);
             DBSCatalog sample = catalog != null ? catalog : defaultCatalog != null ? defaultCatalog : catalogs.isEmpty() ? null : catalogs.getFirst();
-            boolean usesSchema = sample != null && DBSSchema.class.isAssignableFrom(sample.getPrimaryChildType(monitor));
+            boolean usesSchema = sample != null && DBSSchema.class.isAssignableFrom(sample.getPrimaryChildType(monitor))
+                && changesSchema(monitor, dataSource);
             List<String> schemas = withSchemas && usesSchema && catalog != null ? names(filter(catalog.getChildren(monitor), DBSSchema.class)) : List.of();
             return new Lists(true, usesSchema, names(catalogs), schemas);
         }
@@ -314,9 +317,23 @@ final class QueryLibraryDefaultsPicker {
 
     @Nullable
     private static DBSCatalog getDefaultCatalog(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSource dataSource) {
-        DBCExecutionContext context = dataSource.getDefaultInstance().getDefaultContext(monitor, false);
-        DBCExecutionContextDefaults<?, ?> defaults = context != null ? context.getContextDefaults() : null;
+        DBCExecutionContextDefaults<?, ?> defaults = getDefaults(monitor, dataSource);
         return defaults != null ? defaults.getDefaultCatalog() : null;
+    }
+
+    /**
+     * Whether a session can change its default schema (SQL Server: no, it is the user's): a query with another one is refused
+     * ({@link QueryDefaults}).
+     */
+    private static boolean changesSchema(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSource dataSource) {
+        DBCExecutionContextDefaults<?, ?> defaults = getDefaults(monitor, dataSource);
+        return defaults != null && defaults.supportsSchemaChange();
+    }
+
+    @Nullable
+    private static DBCExecutionContextDefaults<?, ?> getDefaults(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSource dataSource) {
+        DBCExecutionContext context = dataSource.getDefaultInstance().getDefaultContext(monitor, false);
+        return context != null ? context.getContextDefaults() : null;
     }
 
     @NotNull
