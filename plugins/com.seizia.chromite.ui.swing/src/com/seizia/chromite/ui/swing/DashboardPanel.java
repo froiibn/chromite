@@ -74,6 +74,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-dashboard.md)
  * - 2026-12-15 카드 메뉴에 큰 창으로 보기, 이미지 복사, PNG로 저장을 더함 (앱 변경 364, docs/chromite/swing-dashboard.md)
+ * - 2026-12-27 카드의 둥글기를 12에서 컨트롤의 둥글기(8)로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class DashboardPanel extends JPanel {
 
@@ -711,7 +712,7 @@ final class DashboardPanel extends JPanel {
             Graphics2D g2 = (Graphics2D) g.create();
             try {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                float arc = UIScale.scale(12f);
+                float arc = UIScale.scale((float) UIManager.getInt("Component.arc")); //$NON-NLS-1$
                 Color border = UIManager.getColor("Component.borderColor"); //$NON-NLS-1$
                 g2.setColor(getParent() != null ? getParent().getBackground() : getBackground());
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, arc, arc));

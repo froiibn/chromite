@@ -373,10 +373,13 @@ UI가 바뀔 때 다시 정한다. 그래서 테마 전환처럼 실행 중에 �
 | 토큰 | arc | 쓰는 곳 | 근거 | FlatLaf 키 |
 |---|---|---|---|---|
 | `radius.small` | 4 | 탭 밑줄 끝, 탭 닫기 단추, 확인란 | [T `EditorTabs.underlineArc`] | `TabbedPane.tabSelectionArc`, `TabbedPane.closeArc`, `CheckBox.arc` |
-| `radius.action` | 6 | 아이콘 단추 hover | ≈[S] | 도구 막대 단추 스타일 `arc: 6`(`FlatClientProperties.STYLE`), `ToolBar.hoverButtonGroupArc = 6` |
-| `radius.control` | 8 | 입력, 단추, 콤보, 트리·목록·메뉴 선택 | [T `Component.arc`, `Button.arc`][J `Tree.Selection.arc`, `Popup.Selection.arc`] | `Component.arc`, `Button.arc`, `TextComponent.arc`, `Tree.selectionArc`, `List.selectionArc`, `MenuItem.selectionArc`, `ComboBox.selectionArc` |
-| `radius.popup` | 반지름 8 | 팝업, 메뉴 (Windows 11 둥근 창) | Windows 11 | `Popup.borderCornerRadius = 8`, `PopupMenu.borderCornerRadius = 8` |
+| `radius.action` | 6 | 글자 없이 아이콘이나 기호(×, ◀, ‹, ←)만 보이는 단추 hover, 도구 막대의 단추 묶음 hover, 탭 줄의 숨은 탭 단추 | ≈[S] | 단추 스타일 `UiSizes.ICON_BUTTON_STYLE`(`arc: 6`), 보기 전환의 글자 단추 `UiSizes.TEXT_TOOL_BUTTON_STYLE`, `ToolBar.hoverButtonGroupArc = 6`, `TabbedPane.buttonArc = 6` |
+| `radius.control` | 8 | 입력, 단추(글자만 있는 도구 막대 단추 포함. 보기 전환은 `radius.action`), 콤보, 트리·목록·메뉴 선택, 화면 안의 카드(옵션 절, 대시보드 차트), 단추 묶음의 테두리·바탕, 실행 계획의 연산자 상자 | [T `Component.arc`, `Button.arc`][J `Tree.Selection.arc`, `Popup.Selection.arc`] | `Component.arc`, `Button.arc`, `TextComponent.arc`, `Tree.selectionArc`, `List.selectionArc`, `MenuItem.selectionArc`, `ComboBox.selectionArc` |
+| `radius.popup` | 반지름 8 | 팝업, 메뉴 (Windows 11 둥근 창), 알림(직접 그리는 곳은 arc = 반지름 × 2 = 16) | Windows 11 | `Popup.borderCornerRadius = 8`, `PopupMenu.borderCornerRadius = 8` |
 | `radius.island` | 20 | Islands 카드 | [T `Island.arc`] | `Chromite.island.arc` |
+
+토큰과 다른 값을 일부러 쓰는 곳: 연결 색 알약 10(사용자가 고른 B안, [swing-registered-servers.md](swing-registered-servers.md) "연결 색 알약"), 문서 탭 알약 12(`Chromite.island.tabArc`),
+ERD 상자 20(Islands 카드 모양, [swing-erd.md](swing-erd.md)), 스위치·스크롤 막대·진행 막대(양 끝이 반원), 차트의 색 표시와 막대 끝(그림의 일부).
 
 ### 간격 토큰
 
@@ -1022,7 +1025,7 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 | 보기 전환 | 계획 탭 도구 막대(`toolWindowToolBar.padding`) 맨 앞, 글자 토글 단추 셋(그래픽 / 트리 / 원본, `arc: 6` 도구 막대 단추)을 1px `Component.borderColor` 둥근 테두리(arc 8)로 묶음 |
 | 캔버스 | `Chromite.editorBackground`, 바깥 여백 16, 문장 사이 28, 머리말 아래 12 |
 | 문장 머리말 | 1줄 굵게 `쿼리 N: 쿼리 비용(일괄 처리 기준): X%`, 2줄 문장 첫 줄 `text.secondary`, 누락 인덱스 줄 `status.success`, 오류 줄 `status.error`(글자색과 35% 섞음). 최대 폭 1200 |
-| 연산자 상자 | 폭 168, 높이 = 여백 6 × 3 + 아이콘 32 + 글자 줄 4개, arc 10, 바탕 = 캔버스에 글자색 3.5%, 테두리 1px `Component.borderColor`. 열 간격 60, 줄 간격 22 |
+| 연산자 상자 | 폭 168, 높이 = 여백 6 × 3 + 아이콘 32 + 글자 줄 4개, arc 8(`radius.control`), 바탕 = 캔버스에 글자색 3.5%, 테두리 1px `Component.borderColor`. 열 간격 60, 줄 간격 22 |
 | 상자 글자 | 연산 이름 UI 글꼴 굵게, 둘째 줄(개체·논리 연산) UI 글꼴 −1 `text.secondary`, `비용: N%` UI 글꼴, 행 줄 UI 글꼴 −1 `text.secondary`. 넘치면 … |
 | 아이콘 | 연산자 아이콘 16px를 두 배(32)로 그림, 아이콘 팩·테마를 따름. 경고 배지는 `warning` 16을 아이콘 오른쪽 아래에 겹침 |
 | 비싼 연산자 | 최대 비용: 2px `status.error` 테두리 + 바탕 `status.error` 8%, 비용 글자 굵게 오류 색. 25% 이상: 1.5px `status.warning` 테두리, 비용 글자 경고 색 |
@@ -1564,3 +1567,5 @@ mac은 San Francisco를 쓰고 있는걸로 알고 있다. 폰트 사이즈도 �
   같은 날 검토로 백틱 이름을 이름 하나로 읽게 함: 그러지 않으면 `` `a#b` ``·`` `x -- y` `` 안의 기호부터 줄 끝까지가 새로 주석 색이 되었다.
 - 2026-12-19 테마 키 표에 `Chromite.Table.oddRowBackground`·`selectedRowBackground`·`frozenLineColor`(앱 변경 452, `chromite/port-grid-display-settings`,
   [swing-options.md](swing-options.md) "결과 표 표시", [swing-grid-navigation.md](swing-grid-navigation.md) "열 고정").
+- 2026-12-27 대화 창 밖의 모서리를 토큰에 맞춤(작업 778, `chromite/task-778-corner-tokens`, 위 "모서리 토큰"): 글자 없는 단추(알림의 ×, 옵션의 테마 단추, 날짜 선택기의 ‹·›, 레코드 보기의 ◀·▶,
+  결과 상태 줄의 ←·→, 탭 줄의 숨은 탭 단추)와 도구 막대의 단추 묶음 바탕 8 → 6, 알림 arc 10 → 16, 옵션 카드와 테마 단추 묶음·연산자 상자 10 → 8, 대시보드 카드 12 → 8. 크기와 간격은 그대로다.

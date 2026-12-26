@@ -86,6 +86,7 @@ import java.util.Map;
  *   (docs/chromite/altibase.md "테이블 저장 방식 표시")
  * - 2026-12-15 화면 낭독기용 이름: 아이콘 단추와 {@link #createActionToggleButton}의 접근성 이름이 동작의 이름(도구 설명에서 단축키를 뺀 것)
  *   (앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
+ * - 2026-12-27 아이콘 단추의 둥글기를 {@link UiSizes#ICON_BUTTON_STYLE}로 옮김(값은 그대로) (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class UiIcons {
 
@@ -272,7 +273,7 @@ final class UiIcons {
         JButton button = new ShortcutTipButton(action, nameTip);
         button.setIcon(get(iconId));
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
-        button.putClientProperty(FlatClientProperties.STYLE, "arc: 6"); //$NON-NLS-1$
+        button.putClientProperty(FlatClientProperties.STYLE, UiSizes.ICON_BUTTON_STYLE);
         button.setFocusable(false);
         return button;
     }

@@ -821,7 +821,7 @@ Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS �
   (`tools/branding/gen_ui_icons.py`)에 `palette`(Editor Colors)와 테마 단추 셋(`theme-system`, `theme-light`, `theme-dark`)을 더했다(두 팩, 밝게·어둡게).
 - **오른쪽 페이지(`OptionsForm`):** 공통 행 도우미 `OptionsDialog.addSection`·`addRow`가 `OptionsForm`으로 그려 모든 페이지(약 40개, 연결 대화상자
   Settings의 같은 페이지 포함)가 한 번에 바뀐다. 페이지 코드는 그대로다.
-  - 절: 굵은 제목(`font: +1 $semibold.font`) 아래 둥근 카드(테두리 `Component.borderColor`, 모서리 10). 저장 표준의 "칸마다 테두리와 제목"과
+  - 절: 굵은 제목(`font: +1 $semibold.font`) 아래 둥근 카드(테두리 `Component.borderColor`, 모서리 `radius.control`). 저장 표준의 "칸마다 테두리와 제목"과
     참고 화면의 굵은 절 제목·가는 줄을 함께 따랐다.
   - 행: 왼쪽 이름과 그 아래 회색 설명(`Chromite.secondaryForeground`, 전에는 컨트롤 오른쪽에 있던 도움말), 오른쪽 끝에 컨트롤, 행 사이 가는 선
     (`Chromite.dividerColor`), 위아래 9. 이름과 컨트롤이 한 줄에 들어가지 않으면 컨트롤을 이름 아래로 내린다(폭에 따라 높이가 바뀜).
@@ -1478,6 +1478,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   회귀 테스트는 실행하지 않았다.
 - 2026-12-26 Connection Types의 카드 오른쪽이 잘리던 것을 고침(작업 737, `chromite/task-737-script-task-reason`, 위 "연결 유형 양식의 폭"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 Options > Connection Types: 회사 정책이 정한 옵션을 잠금(작업 738, `chromite/task-738-company-policy`, [company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 카드와 테마 단추의 모서리를 토큰에 맞춤(작업 778, `chromite/task-778-corner-tokens`, [design-spec.md](design-spec.md) "모서리 토큰").
 
 ## 부록: 키별 상태
 

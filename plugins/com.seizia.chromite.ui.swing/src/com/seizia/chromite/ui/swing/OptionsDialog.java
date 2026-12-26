@@ -155,6 +155,7 @@ import java.util.regex.Pattern;
  * - 2026-12-16 {@link PageView}를 패키지에 열어 데이터 전송 마법사의 원본 읽기 설정·로드 설정·출력 페이지도 씀(결함 419, docs/chromite/swing-data-transfer.md
  *   "좁은 마법사의 체크 상자 글")
  * - 2026-12-26 회사 정책이 Chromite Agent를 끄면 그 페이지를 넣지 않음 (작업 739, docs/chromite/company-policy.md)
+ * - 2026-12-27 테마 단추 셋은 아이콘 단추의 둥글기로, 그 묶음의 바탕은 컨트롤의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class OptionsDialog extends JDialog {
 
@@ -933,7 +934,7 @@ final class OptionsDialog extends JDialog {
                 try {
                     g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                     g2.setColor(UIManager.getColor("Chromite.island.canvas")); //$NON-NLS-1$
-                    int arc = UIScale.scale(10);
+                    int arc = UIScale.scale(UIManager.getInt("Component.arc")); //$NON-NLS-1$
                     g2.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
                 } finally {
                     g2.dispose();
@@ -948,6 +949,7 @@ final class OptionsDialog extends JDialog {
                 case DARK -> "theme-dark"; //$NON-NLS-1$
             }));
             button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+            button.putClientProperty(FlatClientProperties.STYLE, UiSizes.ICON_BUTTON_STYLE);
             button.setToolTipText(choice.getLabel());
             button.getAccessibleContext().setAccessibleName(choice.getLabel());
             group.add(button);

@@ -263,6 +263,7 @@ import java.util.function.Consumer;
  * - 2026-12-21 필터 메뉴의 값(60자)과 읽기 오류 상태 글(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-26 결과를 다시 읽다(필터, 정렬, 다음 행, 외래 키 이동) 실패해도 열린 트랜잭션이 중단되지 않게 저장점을 둠({@link #readData})
  *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-27 상태 줄의 ←·→ 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -277,6 +278,7 @@ final class ResultSetViewerPanel extends JPanel {
     private static final String CARD_CHART = "chart"; //$NON-NLS-1$
     private static final String CARD_SPATIAL = "spatial"; //$NON-NLS-1$
     private static final String CARD_TEXT = "text"; //$NON-NLS-1$
+    private static final String LINK_BUTTON_STYLE = "foreground: $Component.linkColor; margin: 0,2,0,2"; //$NON-NLS-1$
     private static final int HEADER_CLICK_BORDER = 4;
     /**
      * Widest first column width made for the header icons (the grid's own first widths stop at the same width).
@@ -572,6 +574,9 @@ final class ResultSetViewerPanel extends JPanel {
         forwardAction.putValue(Action.SHORT_DESCRIPTION, UiIcons.withShortcut(GridNavMessages.gridnav_forward, (KeyStroke) forwardAction.getValue(Action.ACCELERATOR_KEY)));
         backButton = createLinkButton(backAction);
         forwardButton = createLinkButton(forwardAction);
+        for (JButton button : new JButton[]{backButton, forwardButton}) {
+            button.putClientProperty(FlatClientProperties.STYLE, LINK_BUTTON_STYLE + "; " + UiSizes.ICON_BUTTON_STYLE); //$NON-NLS-1$
+        }
         // A screen reader reads the menu's name, not the arrow
         backButton.getAccessibleContext().setAccessibleName(GridNavMessages.gridnav_back);
         forwardButton.getAccessibleContext().setAccessibleName(GridNavMessages.gridnav_forward);
@@ -729,7 +734,7 @@ final class ResultSetViewerPanel extends JPanel {
     private static JButton createLinkButton(@NotNull Action action) {
         JButton button = new JButton(action);
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_BORDERLESS);
-        button.putClientProperty(FlatClientProperties.STYLE, "foreground: $Component.linkColor; margin: 0,2,0,2"); //$NON-NLS-1$
+        button.putClientProperty(FlatClientProperties.STYLE, LINK_BUTTON_STYLE);
         button.setFocusable(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         return button;

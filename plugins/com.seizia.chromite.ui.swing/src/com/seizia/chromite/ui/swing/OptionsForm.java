@@ -55,6 +55,7 @@ import java.beans.PropertyChangeListener;
  *
  * 변경 이력:
  * - 2026-11-12 최초 작성: 옵션 화면 다시 디자인(앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
+ * - 2026-12-27 카드의 둥글기를 10에서 컨트롤의 둥글기(8)로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class OptionsForm {
 
@@ -73,7 +74,6 @@ final class OptionsForm {
     private static final int CARD_PADDING = 14;
     private static final int ROW_PADDING = 9;
     private static final int CONTROL_GAP = 16;
-    private static final int CARD_ARC = 10;
     private static final String SECONDARY = "foreground: $Chromite.secondaryForeground"; //$NON-NLS-1$
 
     private OptionsForm() {
@@ -433,7 +433,7 @@ final class OptionsForm {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
                 g2.setColor(UIManager.getColor("Component.borderColor")); //$NON-NLS-1$
-                float arc = UIScale.scale((float) CARD_ARC);
+                float arc = UIScale.scale((float) UIManager.getInt("Component.arc")); //$NON-NLS-1$
                 g2.draw(new RoundRectangle2D.Float(x + 0.5f, y + 0.5f, width - 1, height - 1, arc, arc));
             } finally {
                 g2.dispose();

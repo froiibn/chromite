@@ -63,6 +63,7 @@ import java.util.Locale;
  * 변경 이력:
  * - 2026-11-08 최초 작성: 날짜·시각 선택기 (docs/chromite/swing-grid-editing.md "형식별 편집기")
  * - 2026-12-15 ‹·› 단추의 화면 낭독기용 이름은 도구 설명의 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
+ * - 2026-12-27 ‹·› 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class ResultSetDateTimePicker extends JDialog {
 
@@ -186,6 +187,7 @@ final class ResultSetDateTimePicker extends JDialog {
         JButton next = new JButton("›"); //$NON-NLS-1$
         for (JButton button : new JButton[]{previous, next}) {
             button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+            button.putClientProperty(FlatClientProperties.STYLE, UiSizes.ICON_BUTTON_STYLE);
             button.setFocusable(false);
         }
         previous.setToolTipText(GridEditMessages.gridedit_pick_previous_month);
