@@ -38,6 +38,7 @@ import com.seizia.chromite.model.exec.DBCSavepoint;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -86,7 +87,8 @@ import java.util.TreeSet;
  *     같은 행에 여러 길로 닿아도 한 번만 지운다.</li>
  *     <li>ON DELETE SET NULL / SET DEFAULT 외래 키는 따르지 않는다: DB가 그 행을 남기고 열만 바꾸므로 지우면 스키마가 남기는 행까지 지운다.
  *     ON DELETE CASCADE 외래 키는 따른다: DB도 지울 행이라 미리 보기에 보이고, 그 아래의 제한 외래 키도 순서대로 풀린다.</li>
- *     <li>읽기는 저장과 같은 실행 문맥(사용자의 세션)에서 한다. 수동 커밋 트랜잭션이 잃을 것을 쥐었을 수 있으면 읽기 앞에 저장점을 잡고 실패하면
+ *     <li>읽기는 저장과 같은 실행 문맥(사용자의 세션)에서 한다. 수동 커밋 트랜잭션이 잃을 것을 쥐었을 수 있거나 자동 커밋에서 사용자가 BEGIN으로
+ *     연 트랜잭션이 있으면({@link QMUtils#isAutoCommitTransactionOpen}) 읽기 앞에 저장점({@link SessionSavepoints})을 잡고 실패하면
  *     거기까지만 되돌리며, 쥐지 않았으면 실패할 때 트랜잭션 전체를 롤백한다({@code SQLQueryColumnValues}와 같은 규칙: PostgreSQL은 실패한
  *     읽기 뒤 트랜잭션 전체를 중단시킨다). 성공한 읽기는 아무것도 커밋하거나 롤백하지 않는다.</li>
  *     <li>읽기 전용 연결이면 읽기 전에 거절한다.</li>
@@ -94,6 +96,8 @@ import java.util.TreeSet;
  *
  * 변경 이력:
  * - 2026-12-19 최초 작성: 결과 표의 행을 자식 행과 함께 지우기 (P41, 결정 D26, docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기")
+ * - 2026-12-26 자동 커밋에서 BEGIN으로 연 트랜잭션 안에서도 읽기 앞에 저장점을 잡음 (작업 751, docs/chromite/swing-grid-editing.md
+ *   "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
  */
 final class DeleteCascadePlanner {
 
@@ -227,8 +231,10 @@ final class DeleteCascadePlanner {
                 // A savepoint itself opens a transaction on Oracle and SQL Server: taken only when the transaction may hold the user's work
                 ownTransaction = QMUtils.isNothingToLose(context);
                 if (!ownTransaction) {
-                    savepoint = setReadSavepoint(monitor, txnManager);
+                    savepoint = setReadSavepoint(monitor);
                 }
+            } else if (QMUtils.isAutoCommitTransactionOpen(context)) {
+                savepoint = setReadSavepoint(monitor);
             }
             boolean readFailed = true;
             try {
@@ -239,14 +245,18 @@ final class DeleteCascadePlanner {
                     // Only the read is undone (PostgreSQL leaves the whole transaction aborted after it fails): the whole
                     // transaction when it held nothing to lose before the read, else back to the savepoint
                     try {
-                        txnManager.rollback(session, ownTransaction ? null : savepoint);
+                        if (ownTransaction) {
+                            txnManager.rollback(session, null);
+                        } else {
+                            SessionSavepoints.rollback(session, savepoint);
+                        }
                     } catch (Throwable rollbackError) {
                         log.debug("Can't roll back the read of child rows", rollbackError);
                     }
                 }
                 if (savepoint != null) {
                     try {
-                        txnManager.releaseSavepoint(monitor, savepoint);
+                        SessionSavepoints.release(monitor, savepoint);
                     } catch (Throwable releaseError) {
                         // Oracle and SQL Server have no release: their savepoint stays until the transaction ends
                         log.debug("Can't release the savepoint of the read of child rows: " + releaseError.getMessage());
@@ -621,9 +631,9 @@ final class DeleteCascadePlanner {
     }
 
     @Nullable
-    private static DBCSavepoint setReadSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
+    private DBCSavepoint setReadSavepoint(@NotNull DBRProgressMonitor monitor) {
         try {
-            return txnManager.setSavepoint(monitor, null);
+            return SessionSavepoints.set(monitor, context);
         } catch (Throwable e) {
             log.debug("Can't set a savepoint before the read of child rows: " + e.getMessage());
             return null;

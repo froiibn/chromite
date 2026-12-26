@@ -43,7 +43,8 @@ import java.util.Map;
 /**
  * Saves the edited rows of a result set: generates and runs their INSERT, UPDATE and DELETE statements.
  *
- * 설계: 트랜잭션 안의 저장(수동 커밋 세션, 또는 저장이 자동 커밋을 잠시 끈 세션)은 문장 앞에 저장점을 잡고, 문장이 실패하면 그 저장점까지만
+ * 설계: 트랜잭션 안의 저장(수동 커밋 세션, 저장이 자동 커밋을 잠시 끈 세션, 또는 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션
+ * {@link QMUtils#isAutoCommitTransactionOpen})은 문장 앞에 저장점({@link SessionSavepoints})을 잡고, 문장이 실패하면 그 저장점까지만
  * 롤백한다. 실패한 저장이 되돌리는 것은 그 저장이 보낸 문장뿐이고, 사용자가 그 전에 같은 트랜잭션에서 한 일은 남는다(트랜잭션 안전 규칙,
  * 사용자 결정 2026-12-05 "명령이 자기 문장을 롤백"). 저장 전 트랜잭션이 잃을 것을 쥐지 않았으면(DB가 없다거나 쥔 것이 없다고, 또는 DB와
  * 쿼리 관리자가 조회만 했다고 답함) 그 트랜잭션은 저장의 것이므로 저장점 없이 실패할 때 통째로 롤백해 트랜잭션을 남기지 않는다.
@@ -84,6 +85,8 @@ import java.util.Map;
  *   지울 행), 스크립트에는 자식 행 문장 앞에 주석 줄을 넣는다 (docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기")
  * - 2026-12-19 새 행의 INSERT에 데이터베이스가 늘 값을 만드는 열({@code DBExecUtils.isGeneratedAlways})을 넣지 않음. 복제한 행은
  *   원본 행의 생성 열 값을 가져 서버가 거절했다 (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
+ * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션 안의 저장도 저장점까지만 롤백하고, 이때는 트랜잭션 전체를 롤백하지 않음(사용자가
+ *   연 것이다). 저장점은 {@link SessionSavepoints}로 만듦 (작업 751, docs/chromite/swing-grid-editing.md "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -120,6 +123,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     private final DBCExecutionContext executionContext;
     private final List<DBEPersistAction> actions;
     protected boolean autocommit = true;
+    // The save runs in a transaction: manual commit mode, or one the user began with a statement in auto-commit mode
+    private boolean inTransaction;
     protected DBCSavepoint savepoint;
     // The session's transaction held nothing to lose before the save: a failure rolls back the whole transaction
     private boolean ownTransaction;
@@ -492,14 +497,23 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         }
         monitor.worked(1);
         this.savepoint = null;
+        this.inTransaction = false;
         this.ownTransaction = false;
         this.failedSaveRollback = FailedSaveRollback.NONE;
-        if (!generateScript && txnManager != null && !this.autocommit) {
+        if (!generateScript && txnManager != null) {
+            try {
+                this.inTransaction = !this.autocommit || QMUtils.isAutoCommitTransactionOpen(getExecutionContext());
+            } catch (DBCException e) {
+                log.warn("Can't determine whether a transaction is open", e);
+            }
+        }
+        if (this.inTransaction) {
             // A savepoint would leave an open transaction that holds nothing but is shown and asked about (and on SQL
-            // Server is opened by the savepoint itself): a failure rolls back the whole transaction, the save's own
-            this.ownTransaction = QMUtils.isNothingToLose(getExecutionContext());
+            // Server is opened by the savepoint itself): a failure rolls back the whole transaction, the save's own.
+            // Not one the user began with a statement
+            this.ownTransaction = !this.autocommit && QMUtils.isNothingToLose(getExecutionContext());
             if (!this.ownTransaction) {
-                this.savepoint = setSaveSavepoint(monitor, txnManager);
+                this.savepoint = setSaveSavepoint(monitor);
             }
         }
         try {
@@ -596,9 +610,9 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 // Canceled after the last statement, while the savepoint is still there: undone as a cancel between statements
                 return cancelStatements(session, generateScript);
             }
-            if (!generateScript && txnManager != null && this.savepoint != null) {
+            if (this.savepoint != null) {
                 try {
-                    txnManager.releaseSavepoint(monitor, this.savepoint);
+                    SessionSavepoints.release(monitor, this.savepoint);
                 } catch (Throwable e) {
                     if (monitor.isCanceled()) {
                         // The cancel stopped the release (PostgreSQL then aborts the transaction); the savepoint is still there
@@ -611,10 +625,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             }
             return null;
         } finally {
-            if (!generateScript && txnManager != null && this.savepoint != null) {
+            if (this.savepoint != null) {
                 // After a failed or canceled save, once it was rolled back to the savepoint
                 try {
-                    txnManager.releaseSavepoint(monitor, this.savepoint);
+                    SessionSavepoints.release(monitor, this.savepoint);
                 } catch (Throwable e) {
                     log.debug("Can't release the savepoint of the save: " + e.getMessage());
                 }
@@ -630,9 +644,9 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
      * transaction back if the read fails.
      */
     @Nullable
-    private DBCSavepoint setSaveSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
+    private DBCSavepoint setSaveSavepoint(@NotNull DBRProgressMonitor monitor) {
         try {
-            return txnManager.setSavepoint(monitor, null);
+            return SessionSavepoints.set(monitor, getExecutionContext());
         } catch (Throwable e) {
             log.debug("Can't set a savepoint before the save: " + e.getMessage());
             return null;
@@ -704,7 +718,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     /**
      * After a failed statement of a save in a transaction, or a canceled save ({@link #cancelStatements}): undoes the
      * statements of this save, and nothing the transaction held before it (the user's earlier work in a manual-commit
-     * session).
+     * session, or in a transaction begun with a statement).
      * <ul>
      *     <li>The transaction held nothing to lose before the save ({@link QMUtils#isNothingToLose}): the whole
      *     transaction is rolled back, and the session is left without one (it had none, or one that only read).</li>
@@ -720,7 +734,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
      * </ul>
      */
     private void rollbackChanges(@NotNull DBCSession session, boolean generateScript) {
-        if (generateScript) {
+        if (generateScript || !inTransaction) {
             return;
         }
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(getExecutionContext());
@@ -728,7 +742,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             return;
         }
         try {
-            if (txnManager.isAutoCommit()) {
+            if (txnManager.isAutoCommit() != autocommit) {
+                // The session is not in the mode the save ran in any more: its transaction is over
                 return;
             }
         } catch (Throwable e) {
@@ -742,7 +757,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 return;
             }
             try {
-                txnManager.rollback(session, savepoint);
+                SessionSavepoints.rollback(session, savepoint);
                 failedSaveRollback = FailedSaveRollback.OWN;
             } catch (Throwable e) {
                 log.debug("Can't roll back to the savepoint of the save: " + e.getMessage());

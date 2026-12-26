@@ -53,6 +53,7 @@ import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.RowDataReceiver;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -63,6 +64,7 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
 import com.seizia.chromite.runtime.jobs.DataSourceJob;
+import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -85,7 +87,9 @@ import java.util.function.Consumer;
  *     <li>저장 전 검사({@link #checkEntityIdentifiers})는 SWT와 같은 규칙이다. 다만 키가 없을 때 가상 키를 정하는 대화상자는 없고 오류로 끝낸다.</li>
  *     <li>트랜잭션: 연결이 자동 커밋이면 저장하는 동안 자동 커밋을 끄고 모든 문장을 한 트랜잭션으로 실행한 뒤 커밋한다. 하나라도 실패하면 모두 롤백하고
  *     자동 커밋을 되돌린다(전부 저장되거나 하나도 저장되지 않음, 바뀐 내용은 화면에 남는다). 연결이 수동 커밋이면 SWT처럼 열린 트랜잭션 안에서 실행하고
- *     커밋은 사용자에게 맡긴다. 문장이 실패하면 엔진이 저장 앞에 잡은 저장점까지만 롤백해, 그 전에 같은 트랜잭션에 있던 사용자의 작업은 남는다.
+ *     커밋은 사용자에게 맡긴다. 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션이 있어도({@link QMUtils#isAutoCommitTransactionOpen}) 수동 커밋과
+ *     같이 그 트랜잭션 안에서 실행하고 자동 커밋을 끄지 않는다: 끄면 드라이버가 그 트랜잭션을 이어받아 저장의 커밋·롤백이 사용자의 트랜잭션을 끝낸다.
+ *     문장이 실패하면 엔진이 저장 앞에 잡은 저장점까지만 롤백해, 그 전에 같은 트랜잭션에 있던 사용자의 작업은 남는다.
  *     저장 전 트랜잭션이 잃을 것을 쥐지 않았으면 엔진은 저장점 없이 트랜잭션 전체를 롤백해 트랜잭션을 남기지 않는다.
  *     엔진이 무엇을 되돌렸는지({@link FailedSaveRollback}: 저장의 문만, 서버가 이미 트랜잭션 전체를, 저장점이 없어 아무것도, 롤백 실패)는
  *     {@link Outcome#rollback}으로 넘겨 그리드의 알림이 고른다. 저장점이 없어 아무것도 되돌리지 않았으면 오류 전에 실행된 문의 행을
@@ -154,6 +158,9 @@ import java.util.function.Consumer;
  * - 2026-12-19 자식 행과 함께 지우기: 미리 보기와 저장이 같은 저장 설정을 쓰고, 미리 보기 Job이 테이블을 참조하는 외래 키가 있는지 알림
  *   ({@link #hasChildReferences}). 자식 행 문장은 결과 행을 저장된 것으로 만들지 않음 (P41 결정 D26, docs/chromite/swing-grid-editing.md
  *   "자식 행과 함께 지우기")
+ * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션이 있으면 그 안에서 저장하고 끝내지 않음. 전에는 자동 커밋을 껐다 켜, 저장이 성공하면
+ *   사용자의 트랜잭션이 커밋되고 실패하면 통째로 롤백되었으며 SQLite는 저장을 거절했다 (작업 751, docs/chromite/swing-grid-editing.md
+ *   "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -194,7 +201,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     enum TransactionMode {
         /** Auto-commit was switched off for the save and the transaction committed or rolled back. */
         SAVE_TRANSACTION,
-        /** Manual commit mode: the changes are in the open transaction. */
+        /** The changes are in the open transaction: manual commit mode, or one the user began with a statement in auto-commit mode. */
         OPEN_TRANSACTION,
         /** No transactions: each statement applied on its own. */
         NONE
@@ -498,7 +505,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             boolean switchedAutoCommit = false;
             try {
                 if (txnManager != null && txnManager.isSupportsTransactions()) {
-                    if (txnManager.isAutoCommit()) {
+                    if (txnManager.isAutoCommit() && !QMUtils.isAutoCommitTransactionOpen(context)) {
                         monitor.subTask("Disable auto-commit mode");
                         txnManager.setAutoCommit(monitor, false);
                         switchedAutoCommit = true;
@@ -525,7 +532,11 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             } else if (error == null && commit && transaction == TransactionMode.OPEN_TRANSACTION) {
                 // Save and Commit: the user's command commits the open transaction, the saved statements with it
                 try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Commit results save")) {
-                    txnManager.commit(session);
+                    if (txnManager.isAutoCommit()) {
+                        IdleTransactionMonitor.commitOrRollback(session, true);
+                    } else {
+                        txnManager.commit(session);
+                    }
                     committed = true;
                 } catch (Throwable e) {
                     commitError = e;

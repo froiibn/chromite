@@ -47,6 +47,7 @@ import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import com.seizia.chromite.runtime.ui.DBPPlatformUI;
 import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
@@ -97,6 +98,8 @@ import java.util.Map;
  *   함께 쓰는 주 세션이다. 그 세션에 열린 트랜잭션이 있으면 새 연결로 넣을 때는 DDL도 자기 연결에서 실행하고, 아니면 넣기의 질문을 DDL 전에
  *   묻는다({@link #createTargetDatabaseObjects}). 전에는 넣기의 질문({@link #endOpenTransaction})보다 DDL의 커밋이 먼저라 질문이 나오지 않았다.
  *   DDL 전에는 대상 테이블이 모델에 없으므로 질문에 대상 컨테이너와 새 이름을 보임({@link #getTargetName}) (docs/chromite/swing-data-transfer.md "취소·실패 때 넣기 트랜잭션")
+ * - 2026-12-26 {@link #endOpenTransaction}의 답을 자동 커밋에서 BEGIN으로 연 트랜잭션에도 실행. 전에는 물은 뒤 드라이버의 커밋·롤백을 불러 드라이버가
+ *   거절했고 넣기가 시작되지 않았다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -936,14 +939,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw new DBCException("Data load into " + target + " not started: the session of connection " + connection
                 + " has a transaction that is not committed");
         }
-        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
-        if (txnManager != null) {
-            if (choice == 0) {
-                txnManager.commit(session);
-            } else {
-                txnManager.rollback(session, null);
-            }
-        }
+        // Also a transaction begun with a statement in auto-commit mode, where the drivers refuse commit() and rollback()
+        IdleTransactionMonitor.commitOrRollback(session, choice == 0);
     }
 
     @NotNull

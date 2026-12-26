@@ -123,7 +123,7 @@ import java.util.function.Consumer;
  *     (저장 전까지 취소선으로 남는다). 바뀐 셀·새 행·지울 행은 배경색으로 구분한다.</li>
  *     <li>저장은 Ctrl+S(포커스가 이 표나 셀 편집기에 있을 때. 편집할 수 있는 표에서는 바뀐 것이 없어도 SQL 파일 저장으로 넘기지 않는다), Save 단추, 메뉴 "Save Changes"다.
  *     {@link ResultSetEditPersister}가 백그라운드 Job에서 한 트랜잭션으로 저장하고, 실패하면 오류를 Messages에 쓰고 바뀐 내용은 그대로 둔다.
- *     수동 커밋 연결에서 드라이버에 저장점이 없어 엔진이 아무것도 되돌리지 않았으면 롤백 / 유지를 먼저 묻는다({@link #askAfterFailedSave}).
+ *     열린 트랜잭션 안의 저장에서 드라이버에 저장점이 없어 엔진이 아무것도 되돌리지 않았으면 롤백 / 유지를 먼저 묻는다({@link #askAfterFailedSave}).
  *     성공하면 저장한 행을 키로 다시 읽는다. Cancel은 바뀐 내용을 모두 되돌린다. 저장 중에는 편집을 막는다.</li>
  *     <li>저장 전 스크립트 미리 보기({@link #confirmSave}): SWT {@code ResultSetViewer.applyChanges}처럼 설정 {@value #PREF_CONFIRM_BEFORE_SAVE}가
  *     켜졌거나 연결 유형의 "데이터 변경 확인"(기본: Test, Production)이 켜졌으면 저장할 문장을 먼저 보여 주고 Save를 눌러야 저장한다.
@@ -132,7 +132,8 @@ import java.util.function.Consumer;
  *     켜면 자식 행을 모든 단계에서 읽어 그 삭제 문장을 먼저 보여 주고 저장도 그 문장을 실행한다. 저장마다 정하며 기억하지 않는다
  *     (docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기").</li>
  *     <li>복사와 내보내기는 지금 표에 보이는 내용({@link #getCurrentData})을 쓴다.</li>
- *     <li>저장하고 커밋(SWT {@code applyAndCommitChanges}): 수동 커밋 연결에서만 보인다. 그 연결에서 Save는 변경을 열린 트랜잭션에 두고(사용자 규칙:
+ *     <li>저장하고 커밋(SWT {@code applyAndCommitChanges}): 저장이 열린 트랜잭션에 드는 세션({@link #isSavedInOpenTransaction}: 수동 커밋, 또는
+ *     자동 커밋에서 BEGIN으로 연 트랜잭션)에서만 보인다. 그 세션에서 Save는 변경을 열린 트랜잭션에 두고(사용자 규칙:
  *     묻지 않고 커밋하지 않음) 이 명령만 저장 뒤 커밋한다. 트랜잭션에 그 전 변경이 있으면 함께 커밋된다고 먼저 묻는다(기본 단추 Cancel).
  *     커밋이 실패하면 알림은 저장 Job이 DB에 물은 답을 따른다: 트랜잭션이 남았으면 행은 저장된 것이고 사용자가 끝내며, DB가 롤백했으면
  *     저장 실패처럼 변경을 보류로 남긴다. 아무것도 커밋하거나 롤백하지 않는다.
@@ -255,6 +256,8 @@ import java.util.function.Consumer;
  *   (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 {@link #save(boolean, boolean, boolean)}: 연결 유형의 쓰기 허용 시간 밖이면 묻지 않고 거절. 편집한 값은 그대로 남음 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 자동 커밋에서 BEGIN으로 연 트랜잭션이 있으면 수동 커밋처럼 저장하고 커밋을 보이고, 저장이 열린 트랜잭션에 있다고 알림
+ *   (작업 751, docs/chromite/swing-grid-editing.md "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1018,7 +1021,7 @@ final class ResultSetGrid extends JPanel {
         }
         if (editModel != null) {
             buttons.add(createStripButton(saveAction));
-            // Only in manual commit mode, where Save leaves the changes in the open transaction
+            // Only where Save leaves the changes in the open transaction (isSavedInOpenTransaction)
             saveCommitButton = createStripButton(saveCommitAction);
             buttons.add(saveCommitButton);
             buttons.add(createStripButton(cancelChangesAction));
@@ -1082,10 +1085,10 @@ final class ResultSetGrid extends JPanel {
         }
         boolean saving = editModel.isSaving();
         boolean dirty = editModel.isDirty();
-        boolean manualCommit = isManualCommit();
+        boolean inOpenTransaction = isSavedInOpenTransaction();
         saveAction.setEnabled(dirty && !saving);
-        saveCommitAction.setEnabled(dirty && !saving && manualCommit);
-        saveCommitButton.setVisible(manualCommit);
+        saveCommitAction.setEnabled(dirty && !saving && inOpenTransaction);
+        saveCommitButton.setVisible(inOpenTransaction);
         cancelChangesAction.setEnabled(dirty && !saving);
         previewChangesAction.setEnabled(dirty && !saving);
         editCellAction.setEnabled(!saving);
@@ -1673,9 +1676,9 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
-     * @param commit  Save and Commit: in manual commit mode, commit the open transaction after the statements (SWT
-     *                {@code applyAndCommitChanges}); if the transaction already holds earlier changes, ask first
-     *                (Cancel is the default). In auto-commit mode the save commits anyway.
+     * @param commit  Save and Commit: where the save goes into the open transaction ({@link #isSavedInOpenTransaction}),
+     *                commit it after the statements (SWT {@code applyAndCommitChanges}); if the transaction already
+     *                holds earlier changes, ask first (Cancel is the default). Elsewhere the save commits anyway.
      * @param preview show the statements first even when the option and the connection type don't ask for it
      *                (SWT "Generate Script")
      */
@@ -1691,7 +1694,7 @@ final class ResultSetGrid extends JPanel {
         ) {
             return false;
         }
-        boolean commitAfter = commit && isManualCommit();
+        boolean commitAfter = commit && isSavedInOpenTransaction();
         if (commitAfter && !confirmCommitEarlierChanges()) {
             return false;
         }
@@ -1722,12 +1725,17 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
-     * The result's session is in manual commit mode (the query manager's record, no driver call).
+     * A save leaves the changes in the open transaction: the result's session is in manual commit mode, or the user began
+     * a transaction with a statement in auto-commit mode (the query manager's record, no driver call; the save asks the database).
      */
-    private boolean isManualCommit() {
+    private boolean isSavedInOpenTransaction() {
         // Without an edit model (a result read while the connection did not allow edits) the context it was read in
         DBCExecutionContext session = editModel != null ? editModel.getExecutionContext() : context;
-        return session != null && QMUtils.getTransactionState(session).isTransactionMode();
+        if (session == null) {
+            return false;
+        }
+        QMTransactionState state = QMUtils.getTransactionState(session);
+        return state.isTransactionMode() || state.isOpen();
     }
 
     /**
@@ -1836,7 +1844,7 @@ final class ResultSetGrid extends JPanel {
                 host.appendMessage(GridEditMessages.gridedit_committed);
             } else if (outcome.transaction() == ResultSetEditPersister.TransactionMode.OPEN_TRANSACTION
                 && failedCommit == SwingIdleTransactionService.FailedCommit.OPEN) {
-                host.appendMessage(EditorMessages.editor_grid_manual_commit);
+                host.appendMessage(EditorMessages.editor_grid_open_transaction);
             }
             if (commitError != null) {
                 // Only what the database said after the failed commit (SwingIdleTransactionService.checkFailedCommit)
@@ -2110,9 +2118,9 @@ final class ResultSetGrid extends JPanel {
             @Override
             public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
                 if (commitItem != null) {
-                    // Save and Commit only means something in manual commit mode: hidden in auto-commit mode although
-                    // the mode can change (the exception of docs/chromite/context-menus.md "결과 그리드")
-                    commitItem.putClientProperty(ContextMenus.APPLIES, isManualCommit());
+                    // Save and Commit only means something where a save stays in the open transaction: hidden elsewhere although
+                    // that can change (the exception of docs/chromite/context-menus.md "결과 그리드")
+                    commitItem.putClientProperty(ContextMenus.APPLIES, isSavedInOpenTransaction());
                 }
                 // The result viewer adds its items with its own listener; either listener may run last
                 ContextMenus.tidy(popupMenu);
