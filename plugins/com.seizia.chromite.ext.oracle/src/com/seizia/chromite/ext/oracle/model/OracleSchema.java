@@ -99,6 +99,8 @@ import java.util.stream.Collectors;
  *   읽혔다 (작업 749, docs/chromite/oracle-unique-foreign-keys.md)
  * - 2026-12-26 테이블 캐시가 구체화된 뷰와 이름이 같은 그 테이블을 구별함({@link TableCache}). 이름으로 먼저 찾은 뒤에 목록을 읽으면 구체화된
  *   뷰가 목록에서 빠지고 테이블이 두 번 보였다 (작업 758, docs/chromite/oracle-materialized-view-names.md)
+ * - 2026-12-26 테이블 캐시가 구체화된 뷰의 {@code UPDATABLE}도 읽음({@link TableCache#isMaterializedViewsAvailable}): 서버가 데이터 변경을
+ *   거절하는 구체화된 뷰의 결과가 편집할 수 있다고 보였다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1160,15 +1162,21 @@ public class OracleSchema extends OracleGlobalObject implements
             boolean useAlternativeQuery = CommonUtils.toBoolean(getDataSource().getContainer().getConnectionConfiguration().getProviderProperty(OracleConstants.PROP_METADATA_USE_ALTERNATIVE_TABLE_QUERY));
             String tablesSource = hasAllAllTables ? "ALL_TABLES" : "TABLES";
             String tableTypeColumns = hasAllAllTables ? "t.TABLE_TYPE_OWNER,t.TABLE_TYPE" : "NULL as TABLE_TYPE_OWNER, NULL as TABLE_TYPE";
+            boolean readMaterializedViews = isMaterializedViewsAvailable(session.getProgressMonitor());
 
             JDBCPreparedStatement dbStat;
             if (!useAlternativeQuery) {
                 dbStat = session.prepareStatement("SELECT " + OracleUtils.getSysCatalogHint(owner.getDataSource()) +
                         " O.*,\n" +
-                        tableTypeColumns + ",t.TABLESPACE_NAME,t.PARTITIONED,t.IOT_TYPE,t.IOT_NAME,t.TEMPORARY,t.SECONDARY,t.NESTED,t.NUM_ROWS\n" +
+                        tableTypeColumns + ",t.TABLESPACE_NAME,t.PARTITIONED,t.IOT_TYPE,t.IOT_NAME,t.TEMPORARY,t.SECONDARY,t.NESTED,t.NUM_ROWS" +
+                        (readMaterializedViews ? ",mv.UPDATABLE AS " + OracleConstants.COLUMN_MVIEW_UPDATABLE : "") + "\n" +
                         "FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "OBJECTS") + " O\n" +
                         ", " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), tablesSource) +
-                        " t WHERE t.OWNER(+) = O.OWNER AND t.TABLE_NAME(+) = o.OBJECT_NAME\n" +
+                        " t" +
+                        (readMaterializedViews ? ", " +
+                            OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), OracleConstants.VIEW_MVIEWS) + " mv" : "") +
+                        " WHERE t.OWNER(+) = O.OWNER AND t.TABLE_NAME(+) = o.OBJECT_NAME\n" +
+                        (readMaterializedViews ? "AND mv.OWNER(+) = O.OWNER AND mv.CONTAINER_NAME(+) = O.OBJECT_NAME\n" : "") +
                         "AND O.OWNER=? AND O.OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')" +
                         (object == null && objectName == null ? "" : " AND O.OBJECT_NAME" + tableOper + "?") +
                         (object instanceof OracleTable ? " AND O.OBJECT_TYPE='TABLE'" : "") +
@@ -1179,8 +1187,16 @@ public class OracleSchema extends OracleGlobalObject implements
                     dbStat.setString(2, object != null ? object.getName() : objectName);
                 return dbStat;
             } else {
-                return getAlternativeTableStatement(session, owner, object, objectName, tablesSource, tableTypeColumns);
+                return getAlternativeTableStatement(session, owner, object, objectName, tablesSource, tableTypeColumns, readMaterializedViews);
             }
+        }
+
+        /**
+         * Whether the server lists its materialized views (ALL_MVIEWS): a server that only speaks Oracle's protocol may not,
+         * and the table list must not fail there.
+         */
+        private boolean isMaterializedViewsAvailable(@NotNull DBRProgressMonitor monitor) {
+            return getDataSource().isViewAvailable(monitor, OracleConstants.SCHEMA_SYS, "ALL_" + OracleConstants.VIEW_MVIEWS);
         }
 
         @Override
@@ -1265,21 +1281,28 @@ public class OracleSchema extends OracleGlobalObject implements
         }
 
         @NotNull
-        private JDBCStatement getAlternativeTableStatement(@NotNull JDBCSession session, @NotNull OracleSchema owner, @Nullable OracleTableBase object, @Nullable String objectName, String tablesSource, String tableTypeColumns) throws SQLException {
+        private JDBCStatement getAlternativeTableStatement(@NotNull JDBCSession session, @NotNull OracleSchema owner, @Nullable OracleTableBase object, @Nullable String objectName, String tablesSource, String tableTypeColumns, boolean readMaterializedViews) throws SQLException {
             boolean hasName = object == null && objectName != null;
             JDBCPreparedStatement dbStat;
             StringBuilder sql = new StringBuilder();
+            String updatableColumn = readMaterializedViews ? ", mv.UPDATABLE AS " + OracleConstants.COLUMN_MVIEW_UPDATABLE : "";
+            String updatableJoin = readMaterializedViews ? "LEFT OUTER JOIN " +
+                OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), OracleConstants.VIEW_MVIEWS) + " mv ON " : "";
             String tableQuery = "SELECT t.OWNER, t.TABLE_NAME AS OBJECT_NAME, 'TABLE' AS OBJECT_TYPE, 'VALID' AS STATUS," + tableTypeColumns + ", t.TABLESPACE_NAME,\n" +
-                    "t.PARTITIONED, t.IOT_TYPE, t.IOT_NAME, t.TEMPORARY, t.SECONDARY, t.NESTED, t.NUM_ROWS\n" +
+                    "t.PARTITIONED, t.IOT_TYPE, t.IOT_NAME, t.TEMPORARY, t.SECONDARY, t.NESTED, t.NUM_ROWS" + updatableColumn + "\n" +
                     "FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), tablesSource) + " t\n" +
+                    (readMaterializedViews ? updatableJoin + "mv.OWNER = t.OWNER AND mv.CONTAINER_NAME = t.TABLE_NAME\n" : "") +
                     "WHERE t.OWNER =?\n" +
                     "AND NESTED = 'NO'\n";
-            String viewQuery = "SELECT o.OWNER, o.OBJECT_NAME, 'VIEW' AS OBJECT_TYPE, o.STATUS, NULL, NULL, NULL, 'NO', NULL, NULL, o.TEMPORARY, o.SECONDARY, 'NO', 0\n" +
+            String viewQuery = "SELECT o.OWNER, o.OBJECT_NAME, 'VIEW' AS OBJECT_TYPE, o.STATUS, NULL, NULL, NULL, 'NO', NULL, NULL, o.TEMPORARY, o.SECONDARY, 'NO', 0" +
+                    (readMaterializedViews ? ", NULL" : "") + "\n" +
                     "FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "OBJECTS") + " o\n" +
                     "WHERE o.OWNER =?\n" +
                     "AND o.OBJECT_TYPE = 'VIEW'\n";
-            String mviewQuery = "SELECT o.OWNER, o.OBJECT_NAME, 'MATERIALIZED VIEW' AS OBJECT_TYPE, o.STATUS, NULL, NULL, NULL, 'NO', NULL, NULL, o.TEMPORARY, o.SECONDARY, 'NO', 0\n" +
+            String mviewQuery = "SELECT o.OWNER, o.OBJECT_NAME, 'MATERIALIZED VIEW' AS OBJECT_TYPE, o.STATUS, NULL, NULL, NULL, 'NO', NULL, NULL, o.TEMPORARY, o.SECONDARY, 'NO', 0" +
+                    updatableColumn + "\n" +
                     "FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "OBJECTS") + " o\n" +
+                    (readMaterializedViews ? updatableJoin + "mv.OWNER = o.OWNER AND mv.CONTAINER_NAME = o.OBJECT_NAME\n" : "") +
                     "WHERE o.OWNER =?\n" +
                     "AND o.OBJECT_TYPE = 'MATERIALIZED VIEW'";
             String unionAll = "UNION ALL ";

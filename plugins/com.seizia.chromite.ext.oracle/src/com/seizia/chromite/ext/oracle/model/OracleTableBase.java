@@ -53,6 +53,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-26 Chromite: {@link #readAttributeKeys}: the navigator reads the names of the primary key's columns with a list of
  *   columns, for their icons (task 757, docs/chromite/column-key-icons.md).
+ * - 2026-12-26 Chromite: {@link #getSupportedFeatures}: a materialized view that is not FOR UPDATE, and the table that holds its
+ *   rows, take no data changes (task 760, docs/chromite/oracle-materialized-view-names.md).
  */
 public abstract class OracleTableBase extends JDBCTable<OracleDataSource, OracleSchema>
     implements DBPNamedObject2, DBPRefreshableObject, OracleStatefulObject, DBPObjectWithLazyDescription, DBSEntityConstrainable, DBSDescriptionEditable,
@@ -93,6 +95,7 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
     protected abstract String getTableTypeName();
 
     protected boolean valid;
+    private boolean readOnlyMaterializedView;
     private Date created;
     private Date lastDDLTime;
     private String comment;
@@ -109,6 +112,9 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
         this.valid = OracleConstants.RESULT_STATUS_VALID.equals(JDBCUtils.safeGetString(dbResult, OracleConstants.COLUMN_STATUS));
         this.created = JDBCUtils.safeGetTimestamp(dbResult, OracleConstants.COLUMN_CREATED);
         this.lastDDLTime = JDBCUtils.safeGetTimestamp(dbResult, OracleConstants.COLUMN_LAST_DDL_TIME);
+        // Null for other tables and views
+        this.readOnlyMaterializedView =
+            OracleConstants.RESULT_NO_VALUE.equals(JDBCUtils.safeGetString(dbResult, OracleConstants.COLUMN_MVIEW_UPDATABLE));
         //this.comment = JDBCUtils.safeGetString(dbResult, "COMMENTS");
     }
 
@@ -117,6 +123,16 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
         super(oracleSchema, true);
         setName(name);
         this.valid = true;
+    }
+
+    @NotNull
+    @Override
+    public String[] getSupportedFeatures() {
+        if (readOnlyMaterializedView) {
+            // The server refuses INSERT, UPDATE and DELETE (ORA-01732), but not TRUNCATE
+            return new String[] {FEATURE_DATA_COUNT, FEATURE_DATA_FILTER, FEATURE_DATA_SEARCH, FEATURE_DATA_TRUNCATE};
+        }
+        return super.getSupportedFeatures();
     }
 
     @Override

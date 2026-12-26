@@ -1328,7 +1328,7 @@ Altibase 계열의 일부 서버에만 있는 기능(ShardSphere의 GEMINI·샤�
 | 큐 결과 그리드 | 편집 가능(셀 편집기 열림, 행 넣기·지우기·붙여넣기 등 18항목) | 읽기 전용 "the table doesn't support data changes", 편집 항목 없음 |
 | 큐 결과 그리드 ▸ SQL 생성 | SELECT 둘, INSERT, UPDATE, 고유 키로 DELETE, CREATE TABLE | SELECT 둘, 고유 키로 DELETE, CREATE TABLE |
 
-- 그리드 편집은 UPDATE를 받지 않으면 결과 전체를 읽기 전용으로 두는 기존 규칙(6번, [swing-frontend.md](swing-frontend.md) "편집 가능 판단")을 따른다. 그래서 큐는
+- 그리드 편집은 UPDATE를 받지 않으면 결과 전체를 읽기 전용으로 두는 기존 규칙(4번, [swing-frontend.md](swing-frontend.md) "편집 가능 판단")을 따른다. 그래서 큐는
   서버가 받는 DELETE도 그리드에서는 하지 않는다(Generate SQL의 고유 키로 DELETE, 쿼리 창은 그대로).
 
 **같은 자리에 있는 다른 객체(전 = 후, 이 고침으로 바뀌지 않음).** 데이터 기능에서 넣기·바꾸기를 빼는 모델은 큐뿐이다(`getSupportedFeatures`를 다시 정의한 곳은
@@ -1356,6 +1356,7 @@ Altibase 계열의 일부 서버에만 있는 기능(ShardSphere의 GEMINI·샤�
 - 서버가 거절하지만 이 고침이 다루지 않은 것(같은 원인, 모델이 아직 "받는다"고 답함): 갱신할 수 없는 뷰, 구체화된 뷰(특히 Oracle은 가져오기 대상 목록과
   그리드 편집까지 열림). 모델이 그렇게 답하려면 읽어 둔 값이 있어야 한다: MySQL/MariaDB `MySQLView`의 `IS_UPDATABLE`, Oracle `OracleMaterializedView`의
   `UPDATABLE`은 둘 다 따로 읽는 추가 정보라 메뉴를 그리는 EDT에서 물을 수 없다. 각 모델이 `getSupportedFeatures`를 다시 정의하면 세 곳이 그대로 따른다(후속).
+  Oracle 구체화된 뷰는 2026-12-26에 고쳤다([oracle-materialized-view-names.md](oracle-materialized-view-names.md) "데이터 변경").
 - 시스템 뷰·카탈로그는 내 객체가 아니어서 서버에 쓰기를 시험하지 않았다. SQLite는 시험 서버가 없어 확인하지 않았다.
 
 **확인.** 이 브랜치 빌드, 사설 작업 공간, 앱 안 테스트 에이전트(Swing 객체 직접). 연결 ALTI(Altibase 7.3), SS(벤더 일반 서버, 값은 환경 변수 참조, 암호 저장 끔),
