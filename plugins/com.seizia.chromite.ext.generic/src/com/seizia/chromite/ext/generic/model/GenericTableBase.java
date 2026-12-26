@@ -40,6 +40,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.model.struct.DBSAttributeKeyReader;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDescriptionEditable;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
@@ -56,8 +57,12 @@ import java.util.*;
 
 /**
  * Generic table
+ *
+ * 변경 이력:
+ * - 2026-12-26 {@link #readAttributeKeys}: the navigator reads the keys with a list of columns, so that their icons show the
+ *   key at once (task 755, docs/chromite/column-key-icons.md).
  */
-public abstract class GenericTableBase extends JDBCTable<GenericDataSource, GenericStructContainer> implements DBPRefreshableObject, DBPSystemObject, DBPScriptObject, DBSDescriptionEditable {
+public abstract class GenericTableBase extends JDBCTable<GenericDataSource, GenericStructContainer> implements DBPRefreshableObject, DBPSystemObject, DBPScriptObject, DBSDescriptionEditable, DBSAttributeKeyReader {
     private static final Log log = Log.getLog(GenericTableBase.class);
 
     private String tableType;
@@ -254,6 +259,13 @@ public abstract class GenericTableBase extends JDBCTable<GenericDataSource, Gene
             return getContainer().getConstraintKeysCache().getObjects(monitor, getContainer(), this);
         }
         return null;
+    }
+
+    @Override
+    public void readAttributeKeys(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!isView()) {
+            getConstraints(monitor);
+        }
     }
 
     public GenericUniqueKey getConstraint(@NotNull DBRProgressMonitor monitor, String name) throws DBException {

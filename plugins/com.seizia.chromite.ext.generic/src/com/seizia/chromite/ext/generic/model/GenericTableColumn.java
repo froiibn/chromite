@@ -35,6 +35,10 @@ import java.util.Collection;
 
 /**
  * Generic table column
+ *
+ * 변경 이력:
+ * - 2026-12-26 {@link #isInUniqueKey} counts only primary and unique keys. The cache also holds the check constraints of the
+ *   models that read them (H2), and their columns got the key icon (task 755, docs/chromite/column-key-icons.md).
  */
 public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implements DBSTableColumn, DBPNamedObject2, JDBCColumnKeyType, DBPOrderedObject, DBSDescriptionEditable {
     private int radix;
@@ -151,7 +155,7 @@ public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implem
         final Collection<GenericUniqueKey> uniqueKeysCache = getTable().getContainer().getConstraintKeysCache().getCachedObjects(getTable());
         if (!CommonUtils.isEmpty(uniqueKeysCache)) {
             for (GenericUniqueKey key : uniqueKeysCache) {
-                if (key.hasColumn(this)) {
+                if (key.getConstraintType().isUnique() && key.hasColumn(this)) {
                     return true;
                 }
             }

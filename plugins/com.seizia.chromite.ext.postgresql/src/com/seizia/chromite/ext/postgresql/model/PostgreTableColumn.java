@@ -34,6 +34,7 @@ import org.jkiss.utils.CommonUtils;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * PostgreTableColumn
@@ -41,6 +42,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-26 {@link #isInUniqueKey}가 기본 키의 열을 객체가 아니라 열 번호로, 테이블을 OID로 찾음. 새로 고침은 열을 새 객체로 읽어서, 전에 받은
  *   열을 든 탐색기 노드(상위 테이블의 Child tables 아래)가 열쇠 아이콘을 잃었다 (작업 752, docs/chromite/postgresql-references-after-refresh.md)
+ * - 2026-12-26 {@link #isInUniqueKey}가 테이블의 제약 조건을 아직 읽지 않았으면 열 목록과 함께 읽은 기본 키의 열 번호를 봄
+ *   ({@link PostgreTable#readAttributeKeys}, 작업 755, docs/chromite/column-key-icons.md)
  */
 public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
     implements PostgrePrivilegeOwner, PostgreScriptObject, GisAttribute, JDBCColumnKeyType {
@@ -117,12 +120,17 @@ public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
         final PostgreTableBase table = getTable();
         final PostgreSchema schema = table.getSchema();
         List<PostgreTableConstraintBase<?>> cCache = schema.getConstraintCache().getCachedObjects(table);
-        if (cCache == null) {
+        Set<Integer> keyColumns = getPrimaryKeyColumns(table);
+        if (cCache == null && keyColumns == null) {
             // After a refresh of the schema the keys belong to the new object of this table
             final PostgreTableBase current = schema.getTableCache().getCachedObject(table.getName());
             if (current != null && table.isSameTable(current)) {
                 cCache = schema.getConstraintCache().getCachedObjects(current);
+                keyColumns = getPrimaryKeyColumns(current);
             }
+        }
+        if (cCache == null) {
+            return keyColumns != null && isPersisted() && keyColumns.contains(getOrdinalPosition());
         }
         if (!CommonUtils.isEmpty(cCache)) {
             for (PostgreTableConstraintBase<?> key : cCache) {
@@ -139,6 +147,11 @@ public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
             }
         }
         return false;
+    }
+
+    @Nullable
+    private static Set<Integer> getPrimaryKeyColumns(@NotNull PostgreTableBase table) {
+        return table instanceof PostgreTable realTable ? realTable.getPrimaryKeyColumns() : null;
     }
 
     /**

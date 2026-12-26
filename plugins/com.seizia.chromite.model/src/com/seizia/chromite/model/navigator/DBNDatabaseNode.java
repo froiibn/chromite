@@ -70,6 +70,8 @@ import java.util.function.Function;
  * - 2026-12-20 같은 노드의 자식을 동시에 처음 읽으면 먼저 끝난 읽기의 목록 하나만 두고 모든 호출자가 그 목록을 받음. 전에는 읽기마다 만든
  *   노드 중 마지막 목록이 남아, 다른 호출자는 모델 트리에 없는 노드(사건을 받지 못하고 모델에 등록된 채 남음)를 받았다. 취소되거나 실패하거나
  *   그 사이 자식이 지워진(연결 닫힘) 읽기와 새로 고침도 목록을 두지 않고 만든 노드를 버림 (결함 591, docs/chromite/navigator-children-read.md)
+ * - 2026-12-26 열 목록을 읽은 뒤 열 아이콘이 쓰는 키도 읽음(readAttributeKeys, {@link DBSAttributeKeyReader}). 아이콘은 그릴 때 캐시만 보아서,
+ *   키를 읽는 다른 일이 있기 전에는 기본 키 열에 열쇠가 없었다 (작업 755, docs/chromite/column-key-icons.md)
  */
 public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DBSWrapper, DBPContextProvider, DBPDataSourceContainerProvider {
 
@@ -699,6 +701,21 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
     }
 
     /**
+     * Reads the keys the icons of the listed columns show, while the list is still read in the background: painting an icon
+     * must not read from the server. The columns are the answer here, so a server that refuses the keys costs only the marks.
+     */
+    private static void readAttributeKeys(@NotNull DBRProgressMonitor monitor, @NotNull Object owner, @NotNull Collection<?> items) {
+        if (owner instanceof DBSAttributeKeyReader keyReader && items.iterator().next() instanceof DBSEntityAttribute
+            && !monitor.isForceCacheUsage() && !monitor.isCanceled()) {
+            try {
+                keyReader.readAttributeKeys(monitor);
+            } catch (Exception e) {
+                log.debug("Can't read the keys of the listed columns", e);
+            }
+        }
+    }
+
+    /**
      * Extract items using reflect api
      *
      * @param monitor progress monitor
@@ -761,6 +778,7 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
         if (itemList.isEmpty()) {
             return false;
         }
+        readAttributeKeys(monitor, valueObject, itemList);
         if (this.isDisposed()) {
             // Property reading can take really long time so this node can be disposed at this moment -
             // check it
