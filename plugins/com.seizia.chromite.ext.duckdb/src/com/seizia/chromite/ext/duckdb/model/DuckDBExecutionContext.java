@@ -42,6 +42,8 @@ import java.sql.SQLException;
  * DuckDB session: its current catalog (an attached database).
  *
  * 변경 이력:
+ * - 2026-12-27 현재 카탈로그를 기록이 비었을 때만이 아니라 늘 서버에 물음({@link #refreshDefaults}). 전에는 쿼리의 USE를 알아채지 못해 창이 옛
+ *   카탈로그를 보였다 (작업 796, docs/chromite/swing-sql-editor-session-ui.md "쿼리의 USE를 알아채지 못하던 DuckDB")
  * - 2026-12-27 원본 세션의 카탈로그({@link #initDefaultsFrom})와 연결 설정의 카탈로그({@link #refreshDefaults})를 USE로 서버에서도 받음. 전에는 이름만
  *   옮겨 표시와 다른 카탈로그에서 실행했다 (작업 794, docs/chromite/swing-sql-editor-session-ui.md "이름만 옮기던 데이터 소스")
  */
@@ -83,7 +85,8 @@ public class DuckDBExecutionContext extends GenericExecutionContext {
             }
         }
 
-        if (supportsCatalogChange() && CommonUtils.isEmpty(activeCatalogName)) {
+        if (supportsCatalogChange()) {
+            // Every time, also when a name is recorded: a USE in a script moves the session
             try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query active catalog")) {
                 String currentCatalog = JDBCUtils.queryString(session, "SELECT current_catalog()");
                 if (!CommonUtils.isEmpty(currentCatalog) && !currentCatalog.equals(activeCatalogName)) {

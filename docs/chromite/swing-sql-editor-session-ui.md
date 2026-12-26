@@ -533,6 +533,28 @@ PostgreSQL에서는 DB마다 인스턴스(세션)가 따로다. 쿼리 창의 DB
 
 **확인:** 아래 "확인 기록 (2026-11-25, 다른 곳에서 바뀐 세션의 DB)".
 
+## 쿼리의 USE를 알아채지 못하던 DuckDB (2026-12-27, 작업 796)
+
+- 증상: 쿼리에서 `USE B`를 실행하면 세션은 B로 옮겨 가는데 창은 옛 카탈로그 A를 보였다. 그때 창에서 A를 고르면 아무것도 보내지 않아 세션은 B에 남았다.
+- 원인: 실행이 끝나면 창은 세션의 기본값을 다시 읽는다(`DBUtils.refreshContextDefaultsAndReflect` → `refreshDefaults`). `DuckDBExecutionContext.refreshDefaults`는 기록이 비었을
+  때만 `current_catalog()`를 물었다. A를 고르는 쪽은 기록이 이미 A라서 멈췄다.
+- 고친 것: 기록이 있어도 늘 묻는다. 실행이 끝날 때마다 질의 하나가 늘어난다.
+- 다른 데이터 소스: `refreshDefaults`를 직접 가진 것(MySQL, SQL Server, PostgreSQL, Oracle, DB2, Exasol, Dameng, StarRocks, Doris, Snowflake, Databricks, IoTDB, Cloudflare D1)과
+  Generic을 모두 읽었다. 기록이 있다고 묻지 않는 곳은 DuckDB뿐이었다.
+
+| 차례로 한 일 | 전(보이는 것 / 서버) | 후 |
+|---|---|---|
+| 창에서 A를 고름 | A / A | A / A |
+| `USE B` | A / B | B / B |
+| 창에서 A를 다시 고름 | A / B | A / A |
+| `USE C`(C는 목록에 없음) | A / C | C / C |
+| Invalidate/Reconnect | A / A | C / C |
+| 끊긴 세션에서 실행 | A의 행 | C의 행 |
+| 실패하는 `USE` | A / A | C / C |
+
+**확인하지 못한 것:** DuckDB 드라이버가 없어, MariaDB 앞에 문장을 바꾸는 시험 드라이버를 두고 쟀다(작업 794와 같음). 진짜 DuckDB가 `current_catalog()`에 그렇게 답하는지는
+확인하지 못했다.
+
 ## 이름만 옮기던 데이터 소스 (2026-12-27, 작업 794)
 
 - 증상: StarRocks에서 창이 B에 있을 때 다시 연결하면 창은 B를 보이는데 새 세션은 로그인 기본 DB에 있었다. 다음 문장이 보이는 것과 다른 DB에서 실행된다.
@@ -2159,3 +2181,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   MySQL·MariaDB(OceanBase·TiDB의 MySQL 모델 포함) 연결의 열기, 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DB 선택.
 - 2026-12-27 `chromite/task-795-session-database-refused`(작업 795): "세션을 다시 열 때 옛 이름을 남기던 곳". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Generic 모델을 쓰는
   모든 연결과 Doris·IoTDB·Cloudflare D1·Databricks·Snowflake 연결의 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DB 선택.
+- 2026-12-27 `chromite/task-796-duckdb-typed-use`(작업 796): "쿼리의 USE를 알아채지 못하던 DuckDB". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: DuckDB(MotherDuck 포함) 연결의
+  쿼리 실행 뒤 DB 선택, Invalidate/Reconnect, 끊긴 세션 다시 열기.
