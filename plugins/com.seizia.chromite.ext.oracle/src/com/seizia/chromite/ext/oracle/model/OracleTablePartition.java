@@ -59,6 +59,8 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-12-20 새로 고침이 테이블 캐시 대신 파티션 캐시·하위 파티션 목록을 읽음. 테이블 캐시가 null(지워짐)을 주어 있는 파티션의
  *   노드도 빠졌다 (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-26 데이터 변경을 받는지({@link #getSupportedFeatures})를 테이블을 따름: 구체화된 뷰의 테이블은 받지 않는다
+ *   (작업 760, docs/chromite/oracle-materialized-view-names.md)
  */
 public class OracleTablePartition extends OracleTablePhysical implements DBSTablePartition, DBPImageProvider {
 
@@ -338,6 +340,12 @@ public class OracleTablePartition extends OracleTablePhysical implements DBSTabl
     @Override
     public DBSTable getParentTable() {
         return parent;
+    }
+
+    @NotNull
+    @Override
+    public String[] getSupportedFeatures() {
+        return parent.getSupportedFeatures();
     }
 
     @Property(viewable = true, order = 10)

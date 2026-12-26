@@ -1285,9 +1285,9 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 | 1 | `DBExecUtils.getResultSetReadOnlyStatus`(연결 안 됨, 읽기 전용 연결, 읽기 전용 데이터, 편집 권한 없음), `isResultSetReadOnly` | 모델 번들의 문구(`ModelMessages.result_set_read_only_*`: `No connection to database`, `Connection is in read-only state`, `Read-only data container`, `Data edit restricted`, 한국어 화면은 "데이터베이스 연결 없음", "읽기 전용 연결", "읽기 전용 데이터 원본", "데이터 편집 제한"). `isResultSetReadOnly`만 참이면 `no connection to database` |
 | 2 | `bindAttributes` 실패 | `can't read table metadata (…)` |
 | 3 | 단일 원본 테이블 없음(`detectSingleSourceTable`) | 열에 식별자가 있으면 `columns of several tables`(조인), 없으면 `no table columns`(식, 상수, 테이블을 모르는 결과) |
-| 4 | 기본 행 식별자(첫 열 순서의 식별자, SWT `getDefaultRowIdentifier`)가 없거나 불완전하거나 유효하지 않음 | `no unique key` |
-| 5 | 키 열 값을 읽지 못함(값 객체·읽기 오류) | `key values can't be read` |
-| 6 | 원본 테이블이 `FEATURE_DATA_UPDATE`를 지원하지 않음(2026-11-22부터 Altibase 계열 큐, 앱 변경 #157, [altibase.md](altibase.md) "큐에 맞지 않는 데이터 명령") | `the table doesn't support data changes` |
+| 4 | 원본 테이블이 `FEATURE_DATA_UPDATE`를 지원하지 않음(2026-11-22부터 Altibase 계열 큐, 앱 변경 #157, [altibase.md](altibase.md) "큐에 맞지 않는 데이터 명령". 2026-12-26부터 `FOR UPDATE`가 아닌 Oracle 구체화된 뷰, [oracle-materialized-view-names.md](oracle-materialized-view-names.md)). 가상 키로도 편집할 수 없으므로 키보다 먼저 본다 | `the table doesn't support data changes` |
+| 5 | 기본 행 식별자(첫 열 순서의 식별자, SWT `getDefaultRowIdentifier`)가 없거나 불완전하거나 유효하지 않음 | `no unique key` |
+| 6 | 키 열 값을 읽지 못함(값 객체·읽기 오류) | `key values can't be read` |
 | 7 | 편집할 수 있는 열이 하나도 없음 | `no editable columns` |
 
 - **이유 문구의 번들:** 순서 1의 문구는 그 판단을 하는 모델 번들(`ModelMessages`, 영어·한국어)에, 2–7은 Swing 번들(`EditorMessages`)에 있다.
@@ -4805,3 +4805,4 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   [swing-notifications.md](swing-notifications.md) "알림의 자리"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 "테마를 바꿀 때의 콤보 글 칸": 콤보 UI `ChromiteComboBoxUI`(작업 734, `chromite/task-734-theme-change`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 직접 입력하는
   모든 콤보의 입력·목록 고르기·테마와 촘촘한 모드 전환, 표 안의 콤보 편집기, 16진수 편집기의 찾기.
+- 2026-12-26 "편집 가능 판단": 데이터 변경을 받지 않는 테이블을 고유 키보다 먼저 봄(작업 760, `chromite/task-760-oracle-mview-edit`)

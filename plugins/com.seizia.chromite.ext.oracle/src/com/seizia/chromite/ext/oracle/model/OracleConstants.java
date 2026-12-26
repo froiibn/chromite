@@ -41,6 +41,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  *   docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  * - 2026-12-20 설정 키 {@code oracle.read.all.synonyms}의 상수를 지움. 설정을 없앴다 (task 594, docs/chromite/oracle-schema-ddl.md
  *   "동의어 목록 질의")
+ * - 2026-12-26 구체화된 뷰가 데이터 변경을 받는지 읽는 뷰·열 이름({@link #VIEW_MVIEWS}, {@link #COLUMN_MVIEW_UPDATABLE}, 작업 760,
+ *   docs/chromite/oracle-materialized-view-names.md)
  */
 public class OracleConstants {
 
@@ -199,6 +201,7 @@ public class OracleConstants {
     public static final String COLUMN_STATUS = "STATUS";
     static final String RESULT_STATUS_VALID = "VALID";
     static final String RESULT_YES_VALUE = "Y";
+    static final String RESULT_NO_VALUE = "N";
     static final String COLUMN_TEMPORARY = "TEMPORARY";
     // Identity columns (12c and later): the ALL_TAB_COLS flag, and the columns the table and sequence caches join
     // from ALL_TAB_IDENTITY_COLS under these aliases
@@ -206,6 +209,9 @@ public class OracleConstants {
     static final String COLUMN_IDENTITY_COLUMN = "IDENTITY_COLUMN";
     static final String COLUMN_IDENTITY_GENERATION = "IDENTITY_GENERATION";
     static final String COLUMN_IDENTITY_OF = "IDENTITY_OF";
+    // ALL_MVIEWS.UPDATABLE, which the table cache joins under this alias
+    static final String VIEW_MVIEWS = "MVIEWS";
+    static final String COLUMN_MVIEW_UPDATABLE = "MVIEW_UPDATABLE";
 
     public static final String XML_COLUMN_NAME = "XML";
     public static final String OBJECT_VALUE_COLUMN_NAME = "OBJECT_VALUE";

@@ -119,6 +119,8 @@ import java.util.Objects;
  *   잘못된 값이 저장될 수 있었다 (결함 432, docs/chromite/swing-value-editors.md)
  * - 2026-12-19 {@link #hasLineBreak}: 줄바꿈이 있는 칸은 값 패널에서 고친다. 칸 편집기가 LF를 공백으로 바꿔 저장했다
  *   (결함 462, docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
+ * - 2026-12-26 테이블이 데이터 변경을 받는지를 고유 키보다 먼저 봄. 키가 없고 변경도 받지 않는 테이블(집계한 Oracle 구체화된 뷰)에
+ *   가상 키를 정하라고 했다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -375,6 +377,10 @@ final class ResultSetEditModel implements DBDResultSetModel {
             }
             return EditorMessages.editor_grid_reason_no_table_columns;
         }
+        // Before the key: a virtual key would not make this table editable
+        if (!isFeatureSupported(source, DBSDataManipulator.FEATURE_DATA_UPDATE)) {
+            return EditorMessages.editor_grid_reason_no_data_changes;
+        }
         DBDRowIdentifier identifier = findDefaultRowIdentifier(bindings);
         if (identifier == null || identifier.isIncomplete() || !identifier.isValidIdentifier()) {
             return EditorMessages.editor_grid_reason_no_unique_key;
@@ -384,9 +390,6 @@ final class ResultSetEditModel implements DBDResultSetModel {
             if (position < 0 || position >= unreadableColumns.length || unreadableColumns[position]) {
                 return EditorMessages.editor_grid_reason_key_unreadable;
             }
-        }
-        if (!isFeatureSupported(source, DBSDataManipulator.FEATURE_DATA_UPDATE)) {
-            return EditorMessages.editor_grid_reason_no_data_changes;
         }
         for (int i = 0; i < bindings.length; i++) {
             if (isEditableColumn(bindings[i], source, unreadableColumns[i], lobColumns[i])) {
