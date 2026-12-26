@@ -38,6 +38,7 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCStructImpl;
@@ -98,6 +99,9 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  *   {@link PostgreValueParser#parseRecordFields}; it was read as a CSV line, which turned CR LF and a lone CR in a
  *   member into LF, so saving after changing another member changed that member too (defect 465,
  *   docs/chromite/swing-value-editors.md).
+ * - 2026-12-26 Chromite: the attribute names of an anonymous record are read inside a savepoint also in auto-commit when the
+ *   user began a transaction there: a query that can't be wrapped (a function that returns a record, two columns of the same
+ *   name) aborted it. Once for each record column of a read, not for each value (task 759, docs/chromite/transactions.md).
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -280,10 +284,12 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         String alias = DBUtils.getQuotedIdentifier(session.getDataSource(), RECORD_QUERY_ALIAS);
         String columnName = DBUtils.getQuotedIdentifier(session.getDataSource(), column.getLabel());
         String metadataQuery = "SELECT (" + alias + "." + columnName + ").* FROM (" + sql + ") " + alias;
-        try (JDBCTransactionSavepoint savepoint = new JDBCTransactionSavepoint(session)) {
+        try (SessionStatementGuard guard = SessionStatementGuard.beginInAutoCommit(session);
+             JDBCTransactionSavepoint savepoint = new JDBCTransactionSavepoint(session)) {
             try (JDBCPreparedStatement statement = session.prepareStatement(metadataQuery)) {
                 // pgjdbc describes this SELECT without executing it or fetching any rows.
                 ResultSetMetaData metaData = statement.getMetaData();
+                guard.succeeded();
                 if (metaData == null) {
                     return snapshot;
                 }
@@ -308,8 +314,8 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
                 // Some SELECTs cannot be wrapped; retain the synthetic names for their records.
                 return new RowSetMetaDataImpl();
             }
-        } catch (SQLException e) {
-            // Skip the lookup if a savepoint cannot be created in a manual transaction.
+        } catch (SQLException | DBCException e) {
+            // Skip the lookup if a savepoint cannot be created in a manual transaction, or the user stopped the read.
             return new RowSetMetaDataImpl();
         }
     }

@@ -58,6 +58,7 @@ import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
@@ -260,6 +261,8 @@ import java.util.function.Consumer;
  * - 2026-12-19 "이진 표시 형식" 메뉴의 표시가 값이 보이는 형식(연결 저장소의 값)을 따르고, 드라이버 기본값이 있는 연결(SQL Server)에서 고른 형식은
  *   그 연결에 씀: 전역 저장소는 텍스트를 담지 못해 "텍스트"를 골라도 바뀌지 않았다 (결함 500, docs/chromite/swing-options.md "이진 값 표시 형식의 기본값")
  * - 2026-12-21 필터 메뉴의 값(60자)과 읽기 오류 상태 글(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-26 결과를 다시 읽다(필터, 정렬, 다음 행, 외래 키 이동) 실패해도 열린 트랜잭션이 중단되지 않게 저장점을 둠({@link #readData})
+ *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -2811,7 +2814,8 @@ final class ResultSetViewerPanel extends JPanel {
         long maxRows,
         @NotNull Object controller
     ) throws Exception {
-        try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.USER, "Read result rows")) {
+        try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.USER, "Read result rows");
+             SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
             // The query is the source descriptor, as in the engine's first run: binding the columns to the table
             // (editing, keys) reads the table from it, because drivers like SQL Server don't name the column tables
             Object descriptor = dataContainer instanceof SQLQueryContainer container ? container.getQuery() : null;
@@ -2819,6 +2823,7 @@ final class ResultSetViewerPanel extends JPanel {
             // FLAG_REFRESH: query parameters keep their values instead of being asked again
             dataContainer.readData(source, session, receiver, filter.hasFilters() ? filter : null, offset, maxRows,
                 DBSDataContainer.FLAG_REFRESH, 0);
+            guard.succeeded();
         } finally {
             // Delivers what was read if fetchEnd was not reached
             receiver.close();

@@ -35,6 +35,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -71,7 +72,7 @@ import java.util.regex.Pattern;
  *     읽기 반복 둘 다 제한).</li>
  *     <li>사용자의 트랜잭션에 닿지 않는다. 검색은 자기 격리된 실행 컨텍스트({@link DBSInstance#openIsolatedContext})를 열고 늘 자동 커밋으로
  *     둔 뒤 끝나면 닫는다(Activity Monitor의 {@code AdminConnection}과 같은 이유: 수동 커밋이면 첫 읽기가 연 트랜잭션이 남는다).
- *     연결 설정이 "단일 연결"이면 사용자의 기본 컨텍스트밖에 없으므로 그 컨텍스트가 자동 커밋일 때만 쓰고, 수동 커밋이면
+ *     연결 설정이 "단일 연결"이면 사용자의 기본 컨텍스트밖에 없으므로 그 컨텍스트가 자동 커밋이고 열린 트랜잭션이 없을 때만 쓰고, 아니면
  *     {@link SharedTransactionException}으로 거절한다(트랜잭션 안전 규칙: 사용자의 트랜잭션 안에서 읽지 않고 커밋 방식도 바꾸지 않는다).
  *     PostgreSQL처럼 데이터베이스마다 인스턴스가 있는 DB는 범위 객체의 인스턴스({@link DBUtils#getObjectOwnerInstance})에서 연다.</li>
  *     <li>취소: 실행 중인 문장은 JDBC 문장이 작업 모니터에 걸어 두는 블록으로 취소된다(작업 취소가 {@code Statement#cancel}을 부름).
@@ -86,6 +87,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-data-search.md)
  * - 2026-12-21 Chromite: 표본(200자)과 CLOB 값(65536자, 한 자 더 읽어 정함)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-26 "단일 연결"에서 사용자가 자동 커밋에서 BEGIN으로 연 트랜잭션이 있어도 수동 커밋처럼 거절: 실패하거나 취소된 검색이 그것을 중단시켰다
+ *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 public final class DataSearch implements AutoCloseable {
 
@@ -134,12 +137,12 @@ public final class DataSearch implements AutoCloseable {
     }
 
     /**
-     * The connection allows one connection only and it is in manual-commit mode: a search would read inside the user's
-     * transaction.
+     * The connection allows one connection only and it is in manual-commit mode or in a transaction that the user began: a
+     * search would read inside the user's transaction.
      */
     public static final class SharedTransactionException extends DBException {
         SharedTransactionException() {
-            super("The connection uses a single connection in manual-commit mode");
+            super("The connection uses a single connection in manual-commit mode or in a transaction");
         }
     }
 
@@ -165,7 +168,7 @@ public final class DataSearch implements AutoCloseable {
     /**
      * Opens the search's own auto-commit context for the database of the scope object (see the class comment).
      *
-     * @throws SharedTransactionException the connection has a single connection in manual-commit mode
+     * @throws SharedTransactionException the connection has a single connection in manual-commit mode or in a transaction
      */
     @NotNull
     public static DataSearch open(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject scope, @NotNull Options options) throws DBException {
@@ -179,7 +182,7 @@ public final class DataSearch implements AutoCloseable {
                 throw new DBException("Not connected");
             }
             DBCTransactionManager transactions = DBUtils.getTransactionManager(context);
-            if (transactions != null && !transactions.isAutoCommit()) {
+            if (transactions != null && !transactions.isAutoCommit() || QMUtils.isAutoCommitTransactionOpen(context)) {
                 throw new SharedTransactionException();
             }
             return new DataSearch(options, context, false);

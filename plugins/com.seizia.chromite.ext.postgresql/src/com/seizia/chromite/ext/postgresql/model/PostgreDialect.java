@@ -27,6 +27,7 @@ import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
 import com.seizia.chromite.ext.postgresql.sql.PostgreEscapeStringRule;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
@@ -34,6 +35,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
+import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCSQLDialect;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -102,6 +104,8 @@ import java.util.*;
  *   no longer changes which names are quoted (a column was name first and "name" later in the same session), and the
  *   reserved words listed as functions (current_date, localtime, …) are quoted (defect 709,
  *   docs/chromite/postgresql-type-names-in-sql.md "이름의 따옴표").
+ * - 2026-12-26 Chromite: {@link #isTransactionAbortedByError}: the app's own statements in the user's session run in a
+ *   savepoint (task 759, docs/chromite/transactions.md).
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -154,6 +158,25 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
         } catch (ReflectiveOperationException | RuntimeException e) {
             // Not pgjdbc
             return null;
+        }
+    }
+
+    /**
+     * PostgreSQL servers only, as {@link #probeTransaction}: some other servers behind this dialect have no savepoints, and the
+     * failed SAVEPOINT would itself abort the transaction. The driver's protocol state tells whether one is open: the queries of
+     * {@link #probeTransaction} would be three more round trips, in which a stop by the user could hit the probe itself.
+     */
+    @Override
+    public boolean isTransactionAbortedByError(@NotNull DBCExecutionContext context) {
+        if (!(serverExtension instanceof PostgreServerPostgreSQL) || !(context instanceof JDBCExecutionContext jdbcContext)) {
+            return false;
+        }
+        Connection connection = jdbcContext.getConnectionOrNull();
+        try {
+            return connection != null && (!connection.getAutoCommit() || "OPEN".equals(readProtocolState(connection))); //$NON-NLS-1$
+        } catch (SQLException | ReflectiveOperationException | RuntimeException e) {
+            // Not pgjdbc, or closed
+            return false;
         }
     }
 

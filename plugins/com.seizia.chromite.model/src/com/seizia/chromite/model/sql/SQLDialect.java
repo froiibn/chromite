@@ -26,6 +26,7 @@ import com.seizia.chromite.model.DBPIdentifierCase;
 import com.seizia.chromite.model.DBPKeywordType;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.data.DBDDataFilter;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.parser.SQLTokenPredicateSet;
@@ -75,6 +76,8 @@ import java.util.List;
  * - 2026-12-26 Chromite: 저장점 문장({@link #getSavepointQuery}, {@link #getRollbackToSavepointQuery}, {@link #getReleaseSavepointQuery})을 추가.
  *   자동 커밋 세션에서 드라이버는 저장점을 만들지 않으므로, 사용자가 BEGIN으로 연 트랜잭션 안에서는 문장으로 만든다. 기본은 SQL 표준이고
  *   T-SQL만 다르다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
+ * - 2026-12-26 Chromite: {@link #isTransactionAbortedByError}를 추가. 앱이 사용자의 세션에서 보내는 문장 앞에 저장점이 필요한 서버를 방언이
+ *   알린다. 기본은 끔이라 다른 데이터베이스는 저장점의 왕복이 없다 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 public interface SQLDialect {
 
@@ -645,6 +648,15 @@ public interface SQLDialect {
     @Nullable
     default String getReleaseSavepointQuery(@NotNull String name) {
         return "RELEASE SAVEPOINT " + name; //$NON-NLS-1$
+    }
+
+    /**
+     * Whether a statement that fails now in the session makes the user's whole transaction unusable until a rollback, and the
+     * server has savepoints that undo only that statement: in manual commit, and in auto-commit while a transaction begun with
+     * a statement is open. Elsewhere a failed statement leaves the transaction as it was. Asks without a round trip.
+     */
+    default boolean isTransactionAbortedByError(@NotNull DBCExecutionContext context) {
+        return false;
     }
 
     /**

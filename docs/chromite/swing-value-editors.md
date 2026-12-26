@@ -289,6 +289,7 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
 - 커서 값(`DBDCursor`: Oracle `SYS_REFCURSOR`·`CURSOR(…)`, PostgreSQL `refcursor`)은 결과 집합·세션에 묶여 결과를 다 읽은 뒤에는 읽을 수 없다.
   그래서 수신기가 그 행을 읽을 때 커서를 연 같은 세션으로 행을 읽어(`ResultSetCursorView.read`, 처음 200행) 칸 값에 남기고 커서는 전처럼 놓아 준다.
   열린 커서·결과 집합이 남지 않는다. PostgreSQL은 이때 `MOVE ABSOLUTE 0`, `FETCH FORWARD 201`, 놓아 줄 때 `CLOSE`를 보낸다(모델의 `PostgreRefCursor`).
+  행을 읽지 않은 커서(없는 커서의 이름, 중지한 뒤의 칸, 자동 커밋)는 닫지 않는다([transactions.md](transactions.md) "앱이 보낸 문장의 실패").
 - **PostgreSQL 커서는 보일 행보다 한 행 더만 연다.** `FETCH ALL`은 유틸리티 문장이라 서버가 커서의 쿼리를 끝까지 실행해 결과를 모은 뒤에야 첫 행을 돌려주고,
   드라이버도 모든 행을 메모리에 받는다(200만 행 커서: 4.3–4.7초, 앱 힙 최고 326 MB). 그래서 `ResultSetCursorView`는 `PostgreRefCursor`의
   `openResultSet(session, maxRows)`를 읽을 행 수 + 1로 부른다(`FETCH FORWARD n`). 한 행 더 읽혔으면 "처음 200행"으로 잘렸다고 쓴다.
@@ -898,3 +899,5 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-19 ClickHouse 튜플 값은 드라이버가 주는 요소 값으로만 만들고 튜플 글자는 오류로 알림: 형식 파서가 JSON 글자와 `java.util.Map`의 열쇠와
   값을 늘어놓아 `ArrayIndexOutOfBoundsException`·`JsonSyntaxException`이 나던 두 분기(`Map` 형식이 튜플이던 때의 것)를 지움("배열·구조체 안 요소의
   글자", "확인 (2026-12-19, 결함 495 …)", `chromite/defect-495-clickhouse-tuple-json`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 PostgreSQL `refcursor`: 앱이 행을 읽은 커서만 닫음. 없는 커서의 이름이 든 열을 읽으면 실패한 `CLOSE`가 사용자의 트랜잭션을 중단시켰다("커서 보기", 작업 759).
+  회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: PostgreSQL 커서 값 보기, `refcursor` 열이 있는 결과의 내보내기)

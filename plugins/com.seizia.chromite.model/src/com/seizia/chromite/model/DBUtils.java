@@ -84,6 +84,7 @@ import java.util.*;
  * - 2026-12-26 getUnQuotedIdentifier(이름, 따옴표들): 이름을 싼 따옴표 한 겹만 벗기고 이름 안의 두 번 쓴 닫는 따옴표를 하나로 되돌림. 전에는
  *   모든 따옴표를 차례로 벗기고 되돌리지 않아 {@code "a""b"}가 카탈로그의 {@code a"b}와 달랐다(작업 744, docs/chromite/model-fixes.md
  *   "따옴표가 든 이름 싸기와 나누기")
+ * - 2026-12-26 readRowCount: 행 수 세기가 실패해도 사용자의 열린 트랜잭션이 중단되지 않게 저장점을 둠 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 public final class DBUtils {
 
@@ -2884,12 +2885,14 @@ public final class DBUtils {
             try (DBCSession session = executionContext.openSession(
                 monitor,
                 DBCExecutionPurpose.USER,
-                "Read total row count")) {
+                "Read total row count");
+                 SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
                 long rowCount = dataContainer.countData(
                     new AbstractExecutionSource(dataContainer, executionContext, controller),
                     session,
                     dataFilter,
                     DBSDataContainer.FLAG_NONE);
+                guard.succeeded();
                 result[0] = rowCount;
             }
         });
