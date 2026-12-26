@@ -55,8 +55,10 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -104,6 +106,8 @@ import java.util.Set;
  * - 2026-12-27 {@code contains}를 네 도구가 같게 판정함({@link NameFilter}): PostgreSQL, Oracle 등에서 대소문자를 가렸고 listSchemas는
  *   {@code _}, {@code %}를 와일드카드로 썼다. {@code schema} 인수도 글자 그대로 씀. searchObjects가 PostgreSQL의 함수도 찾고({@link #readRoutines}),
  *   맞는 것이 더 있을 때만 hasMore다. listRoutines는 {@code getFunctions}의 오류를 삼키지 않음 (작업 777, docs/chromite/ai-agent.md "이름 거르기")
+ * - 2026-12-27 listRoutines가 PostgreSQL과 SQL Server의 프로시저를 FUNCTION으로 적던 것을 고침({@link #readRoutines}). 이름이 같은 함수와
+ *   프로시저를 각각 적음 (작업 780, docs/chromite/ai-agent.md "루틴의 종류")
  */
 public class MetadataTools extends AgentTool {
 
@@ -544,7 +548,7 @@ public class MetadataTools extends AgentTool {
         NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.ROUTINE, AgentArgs.getString(args, PARAM_CONTAINS));
         List<String> notReported = new ArrayList<>();
         JsonArray list = new JsonArray();
-        for (Routine routine : readRoutines(dataSource, meta, catalog, schemaName, names, notReported)) {
+        for (Routine routine : readRoutines(dataSource, meta, family, catalog, schemaName, names, notReported)) {
             JsonObject json = new JsonObject();
             json.addProperty("schema", catalogNames ? routine.catalog() : routine.schema());
             json.addProperty("name", routine.name());
@@ -579,13 +583,19 @@ public class MetadataTools extends AgentTool {
     private static Collection<Routine> readRoutines(
         @NotNull DBPDataSource dataSource,
         @NotNull DatabaseMetaData meta,
+        @NotNull DbFamily family,
         @Nullable String catalog,
         @Nullable String schema,
         @NotNull NameFilter names,
         @NotNull List<String> notReported
     ) throws SQLException {
         String schemaPattern = AgentNames.pattern(meta, schema);
-        Map<String, Routine> routines = new LinkedHashMap<>();
+        Map<String, Routine> procedures = new LinkedHashMap<>();
+        Map<String, Routine> functions = new LinkedHashMap<>();
+        // Two drivers call every routine of their list of procedures a function (PROCEDURE_TYPE 2). PostgreSQL's lists only
+        // procedures there, on a server that has them; for SQL Server's the catalog tells
+        boolean postgreProcedures = family == DbFamily.POSTGRESQL && meta.getDatabaseMajorVersion() >= 11;
+        Set<String> sqlServerFunctions = null;
         for (String pattern : names.patterns()) {
             try (ResultSet rs = openIfSupported(dataSource, () -> meta.getProcedures(catalog, schemaPattern, pattern))) {
                 if (rs == null) {
@@ -594,14 +604,25 @@ public class MetadataTools extends AgentTool {
                 while (rs != null && rs.next()) {
                     String name = routineName(rs.getString("PROCEDURE_NAME"));
                     if (names.matches(name)) {
-                        Routine routine = new Routine(rs.getString("PROCEDURE_CAT"), rs.getString("PROCEDURE_SCHEM"), name,
-                            rs.getShort("PROCEDURE_TYPE") == DatabaseMetaData.procedureReturnsResult, rs.getString("REMARKS"));
-                        routines.putIfAbsent(join(routine.schema(), routine.catalog(), name), routine);
+                        String routineCatalog = rs.getString("PROCEDURE_CAT");
+                        String routineSchema = rs.getString("PROCEDURE_SCHEM");
+                        String comment = rs.getString("REMARKS");
+                        String id = join(routineSchema, routineCatalog, name);
+                        boolean function = !postgreProcedures && rs.getShort("PROCEDURE_TYPE") == DatabaseMetaData.procedureReturnsResult;
+                        if (function && family == DbFamily.SQLSERVER) {
+                            if (sqlServerFunctions == null) {
+                                sqlServerFunctions = readSqlServerFunctions(meta.getConnection());
+                            }
+                            function = sqlServerFunctions.contains(id);
+                        }
+                        (function ? functions : procedures).putIfAbsent(id,
+                            new Routine(routineCatalog, routineSchema, name, function, comment));
                     }
                 }
             }
         }
-        for (String pattern : names.patterns()) {
+        // SQL Server's driver gives the list above once more
+        for (String pattern : family == DbFamily.SQLSERVER ? Set.<String>of() : names.patterns()) {
             try (ResultSet rs = openIfSupported(dataSource, () -> meta.getFunctions(catalog, schemaPattern, pattern))) {
                 if (rs == null) {
                     notReported.add("functions");
@@ -609,18 +630,41 @@ public class MetadataTools extends AgentTool {
                 while (rs != null && rs.next()) {
                     String name = routineName(rs.getString("FUNCTION_NAME"));
                     if (names.matches(name)) {
-                        Routine function = new Routine(rs.getString("FUNCTION_CAT"), rs.getString("FUNCTION_SCHEM"), name, true, null);
-                        routines.merge(join(function.schema(), function.catalog(), name), function,
-                            (known, f) -> new Routine(known.catalog(), known.schema(), name, true, known.comment()));
+                        String routineCatalog = rs.getString("FUNCTION_CAT");
+                        String routineSchema = rs.getString("FUNCTION_SCHEM");
+                        String id = join(routineSchema, routineCatalog, name);
+                        // A driver Chromite does not know may list a function among the procedures without saying so
+                        Routine listed = family == DbFamily.OTHER ? procedures.remove(id) : null;
+                        functions.putIfAbsent(id,
+                            new Routine(routineCatalog, routineSchema, name, true, listed == null ? null : listed.comment()));
                     }
                 }
             }
         }
-        return routines.values();
+        List<Routine> routines = new ArrayList<>(procedures.values());
+        routines.addAll(functions.values());
+        return routines;
     }
 
     /**
-     * SQL Server appends ";1" (procedure number).
+     * The functions of SQL Server's current database, as schema.name. The number the driver appends does not tell them: it is 0
+     * for a CLR procedure too.
+     */
+    @NotNull
+    private static Set<String> readSqlServerFunctions(@NotNull Connection connection) throws SQLException {
+        Set<String> names = new HashSet<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT SCHEMA_NAME(schema_id), name FROM sys.all_objects " +
+                 "WHERE type IN ('FN', 'IF', 'TF', 'FS', 'FT', 'AF')")) {
+            while (rs.next()) {
+                names.add(rs.getString(1) + "." + rs.getString(2));
+            }
+        }
+        return names;
+    }
+
+    /**
+     * SQL Server appends the number of the procedure (";1").
      */
     @NotNull
     private static String routineName(@NotNull String name) {
@@ -664,7 +708,7 @@ public class MetadataTools extends AgentTool {
         }
         if (wantRoutines && !results.more) {
             NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.ROUTINE, text);
-            for (Routine routine : readRoutines(dataSource, meta, catalog, null, names, notReported)) {
+            for (Routine routine : readRoutines(dataSource, meta, family, catalog, null, names, notReported)) {
                 // The PostgreSQL driver marks system tables, which are not found above, but not the 3000 built-in functions
                 if (family != DbFamily.POSTGRESQL || !PostgreConstants.CATALOG_SCHEMA_NAME.equals(routine.schema())
                     && !PostgreConstants.INFO_SCHEMA_NAME.equals(routine.schema())
