@@ -54,6 +54,7 @@ import java.util.function.Supplier;
  * 변경 이력:
  * - 2026-11-08 {@link #getParametersProvider}: {@code @include}가 포함한 파일의 문맥에도 같은 매개변수 제공자를 넘기도록
  *   (docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-27 {@link #getContextProvider}: {@code @ai}가 만든 문장을 묻는 일을 실행한 쿼리 창이 맡도록 (작업 767, docs/chromite/undo-script.md "@ai")
  */
 public class SQLScriptContext implements DBCScriptContext {
 
@@ -118,6 +119,14 @@ public class SQLScriptContext implements DBCScriptContext {
         DBCExecutionContext executionContext = contextProvider.getExecutionContext();
         return executionContext == null ?
             (parentContext == null ? null : parentContext.getExecutionContext()) : executionContext;
+    }
+
+    /**
+     * What the run that made this context gave as its session.
+     */
+    @NotNull
+    public DBPContextProvider getContextProvider() {
+        return contextProvider;
     }
 
     @Nullable
