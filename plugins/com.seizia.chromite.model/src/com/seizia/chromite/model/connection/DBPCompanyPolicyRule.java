@@ -51,6 +51,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md "연결 규칙이 맞는 것")
+ * - 2026-12-26 드라이버의 기본 포트를 고쳐도 JDBC 드라이버는 원래 포트로 가므로 둘 다 모으고, 사용자가 등록한 드라이버는 어느 포트에나 맞게 함 (작업 753)
  *
  * @param host     pattern of {@link #pattern}, null for any
  * @param port     null for any
@@ -110,7 +111,7 @@ record DBPCompanyPolicyRule(
     private static final String TUNNEL_REMOTE_PORT = "remotePort"; //$NON-NLS-1$
 
     /**
-     * @param port null when it is not known (the driver has no default, or asks the server for it): any port matches
+     * @param port null when it is not known (the default is not known, or the driver asks the server for it): any port matches
      */
     private record Address(@NotNull String host, @Nullable Integer port) {
     }
@@ -200,6 +201,9 @@ record DBPCompanyPolicyRule(
         private boolean unusablePort;
         private boolean namedInstance;
         private final boolean oracle;
+        // Where the driver goes when no port is named; null in it when that is not known
+        private final Set<Integer> defaultPorts = new LinkedHashSet<>();
+        private final boolean hasDefaultPort;
 
         Collector(
             @NotNull DBPDataSourceContainer container,
@@ -210,6 +214,19 @@ record DBPCompanyPolicyRule(
             this.driver = driver;
             this.configuration = configuration;
             this.oracle = startsWith(driver.getSampleURL(), ORACLE_PREFIX) || startsWith(configuration.getUrl(), ORACLE_PREFIX);
+            Integer defaultPort = toPort(driver.getDefaultPort());
+            Integer origDefaultPort = toPort(driver.getOrigDefaultPort());
+            // An edited default port is only what the app offers: the JDBC driver keeps its own, which is not known for a driver
+            // the user registered
+            if (origDefaultPort == null) {
+                defaultPorts.add(null);
+            } else {
+                defaultPorts.add(origDefaultPort);
+                if (defaultPort != null) {
+                    defaultPorts.add(defaultPort);
+                }
+            }
+            this.hasDefaultPort = defaultPort != null || origDefaultPort != null;
             DBPPreferenceStore store = container.getPreferenceStore();
             // As when connecting (DataSourceDescriptor.resolvePropertiesFromProfile)
             this.variables = store == null || !store.getBoolean(ModelPreferences.CONNECT_USE_ENV_VARS) ? null
@@ -468,7 +485,11 @@ record DBPCompanyPolicyRule(
             }
             if (portUse == PortUse.UNSURE || port == null && portUse == PortUse.WITH_HOST) {
                 // The port of a named instance is known to the server only
-                withoutPort.add(new Address(host, instance >= 0 ? null : toPort(driver.getDefaultPort())));
+                if (instance >= 0) {
+                    withoutPort.add(new Address(host, null));
+                } else {
+                    addDefaultPorts(withoutPort, host);
+                }
             }
         }
 
@@ -478,7 +499,7 @@ record DBPCompanyPolicyRule(
          * A driver may also not read the port=, so a host without a port of its own keeps the default as well.
          */
         private void combinePorts() {
-            if (hosts.isEmpty() && toPort(driver.getDefaultPort()) != null) {
+            if (hosts.isEmpty() && hasDefaultPort) {
                 // Where the drivers of servers go when no host is named
                 addHost(DBConstants.HOST_LOCALHOST, PortUse.WITH_HOST);
             }
@@ -494,9 +515,13 @@ record DBPCompanyPolicyRule(
                     addresses.add(new Address(host, null));
                 }
                 if (unusablePort) {
-                    addresses.add(new Address(host, toPort(driver.getDefaultPort())));
+                    addDefaultPorts(addresses, host);
                 }
             }
+        }
+
+        private void addDefaultPorts(@NotNull Set<Address> target, @NotNull String host) {
+            defaultPorts.forEach(port -> target.add(new Address(host, port)));
         }
 
         private void addDatabase(@Nullable String text) {

@@ -94,6 +94,12 @@ public interface DBPDriver extends DBPNamedObject, DBPDriverLibraryProvider {
     @Nullable
     String getDefaultPort();
 
+    /**
+     * The default port before the user edited the driver; null for a driver the user registered.
+     */
+    @Nullable
+    String getOrigDefaultPort();
+
     @Nullable
     String getDefaultDatabase();
 
