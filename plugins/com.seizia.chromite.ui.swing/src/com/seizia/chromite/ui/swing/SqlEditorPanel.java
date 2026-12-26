@@ -4557,6 +4557,8 @@ final class SqlEditorPanel extends JPanel {
      *   세션을 끝냄(이름·완성 목록이 떠 있으면 첫 Esc는 목록이 받음, 세션이 없거나 캐럿이 템플릿을 떠났으면 그대로)(작업 422, docs/chromite/swing-sql-editor-plus.md "템플릿")
      * - 2026-12-18 결과 표 머리글에서 끈 열 이름도 {@link ExplorerDropHandler}가 같은 길로 넣음(주석만, 앱 변경 330,
      *   docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
+     * - 2026-12-27 초점을 받은 적이 없는 편집 영역은 캐럿을 보이지 않음: 대화의 코드 블록 첫 글자 앞에서 캐럿이 깜박였다
+     *   (작업 791, docs/chromite/ai-agent.md "초점 없는 편집 영역의 캐럿")
      */
     static final class SqlTextArea extends RSyntaxTextArea {
         static {
@@ -4682,6 +4684,9 @@ final class SqlEditorPanel extends JPanel {
             setTransferHandler(TRANSFER_HANDLER);
             // Token widths measured again when the window moves to a screen of another scale
             TextAreaScale.follow(this);
+            // RTextArea's constructor turns its caret on. Only the loss of the focus turns it off again, so an area that never
+            // had the focus would show a blinking caret, and the blink timer would keep the area in memory
+            getCaret().setVisible(false);
         }
 
         /**
