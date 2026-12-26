@@ -1430,6 +1430,8 @@ ERROR 행이 되었다. 또 모델의 개체 캐시는 취소된 모니터에서
 - 세션의 스키마를 바꿀 수 없는 서버(SQL Server)에서 창에 준 스키마와, PostgreSQL의 시스템 스키마는 보지 않는다. 앱이 만드는 글은 개체 이름에 스키마를 쓰고,
   창이 있는 스키마는 DB 선택이 보인다. 쿼리 머리말의 Schema는 사용자가 적은 조건이라 거절한다.
 
+- 쿼리 기록과 Query Manager에서 연 창은 한 번이 아니라 DB를 고를 때까지 거절한다([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "기록의 DB에서 다시 실행").
+
 이름 비교와 오류 글은 [swing-query-library.md](swing-query-library.md) "머리말 DB를 쓸 수 없을 때"와 같다.
 
 ## upstream 대비 변경점

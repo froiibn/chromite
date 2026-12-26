@@ -145,6 +145,7 @@ import java.util.function.ToLongFunction;
  * - 2026-12-21 문장 열의 글과 문장·결과 도구 설명을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-22 결과 열의 오류 코드를 {@link SQLState#isVendorCode}로: 0이 아니면 붙여 MariaDB 드라이버 오류에 {@code [-1]}이 붙었다
  *   (결함 688, docs/chromite/model-fixes.md "감싸지 않은 SQLException의 오류 코드")
+ * - 2026-12-26 쿼리 창에서 연 문장이 연결의 기본 DB 대신 돌았던 DB/스키마에서 돎 (작업 735, docs/chromite/swing-query-manager.md "열 때의 DB")
  */
 final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPreferenceListener {
 
@@ -155,9 +156,14 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
      */
     interface Host {
         /**
-         * Opens a new query window with the text, on the connection (or without one). Never runs it.
+         * Opens a new query window with the text, on the connection (or without one), to run in the database/schema it ran
+         * in (null: not known). Never runs it.
          */
-        void openInQueryWindow(@Nullable DBPDataSourceContainer connection, @NotNull String sql);
+        void openInQueryWindow(
+            @Nullable DBPDataSourceContainer connection,
+            @Nullable SqlEditorPanel.RecordedPlace place,
+            @NotNull String sql
+        );
     }
 
     /**
@@ -748,9 +754,14 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         if (statements.isEmpty() || script == null) {
             return;
         }
-        // The connection of the first statement; null when it was deleted (the window opens without a connection)
-        DBPDataSourceContainer connection = QueryHistoryDialog.findConnection(statements.getFirst().getConnection().getContainerId());
-        host.openInQueryWindow(connection, script);
+        // The connection and the database/schema of the first statement; null when it was deleted (the window opens without
+        // a connection)
+        QMMStatementExecuteInfo first = statements.getFirst();
+        DBPDataSourceContainer connection = QueryHistoryDialog.findConnection(first.getConnection().getContainerId());
+        String catalog = CommonUtils.nullIfEmpty(first.getCatalog());
+        String schema = CommonUtils.nullIfEmpty(first.getSchema());
+        host.openInQueryWindow(connection, catalog == null && schema == null ? null
+            : new SqlEditorPanel.RecordedPlace(new SqlEditorPanel.DefaultObjectNames(catalog, schema), null), script);
     }
 
     private void copySelected() {

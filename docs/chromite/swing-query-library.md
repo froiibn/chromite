@@ -247,7 +247,8 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
   열어 거기서 돌며 그 세션을 계속 쓴다(사용자 결정 "그 창만 자기 세션으로 고친다", `SqlEditorPanel.getRunContext` → `QueryWindowContext.openOwn`). 떠나는 세션의
   질문은 위와 같다(옮겨 갈 곳은 Database, 없으면 Schema). 자세한 것은 [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
   "Query Library 머리말 DB: 주 세션을 함께 쓰는 창", "주 세션을 함께 쓰는 창의 자기 세션".
-- 예약 실행은 실행마다 새 자기 세션을 열어(`QueryScheduler`) 열린 트랜잭션이 없다. 기록에서 다시 연 바인딩 실행(`QueryParameterBinder.Recorded`)은 기본 DB를 갖지 않는다.
+- 예약 실행은 실행마다 새 자기 세션을 열어(`QueryScheduler`) 열린 트랜잭션이 없다. 기록에서 다시 연 바인딩 실행(`QueryParameterBinder.Recorded`)은
+  기록의 DB/스키마에서 돈다([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "기록의 DB에서 다시 실행").
 
 ### 머리말 DB를 쓸 수 없을 때 (2026-12-26, 앱 변경 727)
 

@@ -146,6 +146,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 /**
  * SQL 편집기 탭(SSMS의 쿼리 창 하나): 편집기, 실행/취소, 결과({@link QueryResultsView}), 상태 줄.
@@ -491,6 +492,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *   ({@code QueryHandler.isConnectionNameRequired}) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 연결 유형의 쓰기 허용 시간이 실행 도중에 끝나면 다음 쓰는 문장부터 거절({@code setStoppedByWriteHoursEnd}) (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 쿼리 기록과 Query Manager에서 연 창은 첫 실행·계획을 기록의 DB/스키마에서 하고, 쓸 수 없으면 거절({@link #setRecordedPlace},
+ *   {@link #openRecordedPlace}). 기록에는 문장이 시작한 DB/스키마를 남기고, 조회·DML로 시작해도 USE나 set_config가 있는 문장 뒤와 실패한 문장 뒤에
+ *   세션의 DB를 다시 읽음({@link #isPlainDataStatement}). 전에는 연결의 기본 DB에서 돌았다
+ *   (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -593,6 +598,10 @@ final class SqlEditorPanel extends JPanel {
     }
 
     private static final String NOT_AVAILABLE = "< N/A >"; //$NON-NLS-1$
+    /**
+     * Words of a text that starts as a query or data change and may still move the session ({@link #isPlainDataStatement}).
+     */
+    private static final Pattern SESSION_MOVING_WORD = Pattern.compile("\\b(?:use|set_config)\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     /**
      * Bound property of the modified state ({@link #isDirty()}), for components of the window that follow it (the Save
      * button of a Query Library header).
@@ -805,6 +814,13 @@ final class SqlEditorPanel extends JPanel {
      * ({@link #setScriptLeavesPlace}), checked by every run ({@link #getRunContext}); false for other windows.
      */
     private volatile boolean scriptLeavesPlace;
+    /**
+     * Where the window's text ran before ({@link #setRecordedPlace}: Query History, Query Manager) until its first run or
+     * plan is there ({@link #openRecordedPlace}); null for other windows, and after the user picked a database or changed
+     * the connection.
+     */
+    @Nullable
+    private volatile RecordedPlace recordedPlace;
 
     /**
      * @param dataSourceContainer server (connection) of the query window, or null to choose it once later ({@link #chooseServer})
@@ -1706,10 +1722,64 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * Where the window's runs are meant to go apart from its default database/schema: the fields set by
-     * {@link #setRunDefaults}, {@link #setScriptPlace} and {@link #setScriptLeavesPlace}, null / false when not set.
+     * The database/schema a statement ran in, as its record keeps it.
+     *
+     * @param names the names, or null when the record has only the label
+     * @param label {@link DefaultObjectNames#label} of a query history entry of a version that kept no names, else null
      */
-    record RunPlace(@Nullable DefaultObjectNames runDefaults, @Nullable DefaultObjectNames scriptPlace, boolean scriptLeavesPlace) {
+    record RecordedPlace(@Nullable DefaultObjectNames names, @Nullable String label) {
+        /**
+         * The names a session of the connection must have. A label is split as the session's own default is: a wrong guess
+         * (a dot in a name) is a name the connection does not have, which is refused. The schema of a session that can't
+         * change it (SQL Server) is its user's in that database, whatever the record says.
+         */
+        @NotNull
+        DefaultObjectNames resolve(@NotNull DBCExecutionContext context) {
+            DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
+            DefaultObjectNames place = names;
+            if (place == null) {
+                String text = CommonUtils.notEmpty(label);
+                DBCCachedContextDefaults current = defaults != null ? defaults.getCachedDefault() : new DBCCachedContextDefaults(null, null);
+                int dot = text.lastIndexOf('.');
+                if (current.catalogName() == null) {
+                    place = new DefaultObjectNames(null, text);
+                } else if (current.schemaName() == null || dot < 0) {
+                    place = new DefaultObjectNames(text, null);
+                } else {
+                    place = new DefaultObjectNames(text.substring(0, dot), text.substring(dot + 1));
+                }
+            }
+            return place.catalog() != null && place.schema() != null && defaults != null && !defaults.supportsSchemaChange()
+                ? new DefaultObjectNames(place.catalog(), null) : place;
+        }
+    }
+
+    /**
+     * The window's text ran in this database/schema before (Query History, Query Manager): its first run or plan is there
+     * ({@link #openRecordedPlace}), as a run of a Query Library query with that header is. Until then a database/schema that
+     * can't be used refuses every run, since the default one may have the same tables; picking a database in the window
+     * is the user's answer to that. Afterwards the window is an ordinary one: its picker and a {@code USE} in its text move
+     * it. Kept across a restart ({@link #getRunPlace}). EDT.
+     */
+    void setRecordedPlace(@NotNull RecordedPlace place) {
+        recordedPlace = place;
+        if (place.names() != null) {
+            // The picker shows it before the first run
+            setRestoredDefaults(place.names());
+        }
+    }
+
+    /**
+     * Where the window's runs are meant to go apart from its default database/schema: the fields set by
+     * {@link #setRunDefaults}, {@link #setScriptPlace}, {@link #setScriptLeavesPlace} and {@link #setRecordedPlace} (while it
+     * waits for the first run), null / false when not set.
+     */
+    record RunPlace(
+        @Nullable DefaultObjectNames runDefaults,
+        @Nullable DefaultObjectNames scriptPlace,
+        boolean scriptLeavesPlace,
+        @Nullable RecordedPlace recordedPlace
+    ) {
     }
 
     /**
@@ -1722,7 +1792,8 @@ final class SqlEditorPanel extends JPanel {
         DefaultObjectNames run = runDefaults;
         DefaultObjectNames place = scriptPlace;
         boolean leaves = scriptLeavesPlace;
-        return run == null && place == null && !leaves ? null : new RunPlace(run, place, leaves);
+        RecordedPlace recorded = recordedPlace;
+        return run == null && place == null && !leaves && recorded == null ? null : new RunPlace(run, place, leaves, recorded);
     }
 
     /**
@@ -1737,6 +1808,9 @@ final class SqlEditorPanel extends JPanel {
         }
         if (place.scriptLeavesPlace()) {
             setScriptLeavesPlace();
+        }
+        if (place.recordedPlace() != null) {
+            setRecordedPlace(place.recordedPlace());
         }
     }
 
@@ -1822,6 +1896,34 @@ final class SqlEditorPanel extends JPanel {
             }
         }
         return context;
+    }
+
+    /**
+     * The session of the window's first run or plan when its text ran before ({@link #setRecordedPlace}): in the recorded
+     * database/schema, reached and checked as those of a Query Library query's header ({@link #getRunContext},
+     * {@link QueryDefaults}). No other window's session moves. Job thread.
+     *
+     * @param context the window's context ({@link #openWindowContext}), returned for a window without a recorded place
+     * @throws DBException the recorded database/schema can't be used: nothing may be sent
+     */
+    @NotNull
+    private DBCExecutionContext openRecordedPlace(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBCExecutionContext context
+    ) throws DBException {
+        RecordedPlace place = recordedPlace;
+        if (place == null) {
+            return context;
+        }
+        DefaultObjectNames names = place.resolve(context);
+        DBCExecutionContext runContext = getRunContext(monitor, dataSource, names, context);
+        QueryDefaults.apply(monitor, runContext, names.catalog(), names.schema());
+        if (runContext.isConnected()) {
+            // A PostgreSQL session that could not be opened in the database has its name already: it is not there yet
+            recordedPlace = null;
+        }
+        return runContext;
     }
 
     /**
@@ -2025,6 +2127,7 @@ final class SqlEditorPanel extends JPanel {
             restoredDefaults = null;
             defaultsRefusal = null;
         }
+        recordedPlace = null;
         schemaState = null;
         sourceObject = null;
         executionFinishedListener = null;
@@ -2450,7 +2553,8 @@ final class SqlEditorPanel extends JPanel {
                     DBPDataSource dataSource = container.getDataSource();
                     DBCQueryPlanner planner = SqlPlanExplainer.getPlanner(container.isConnected() ? dataSource : null);
                     // The window's session: its default schema, and its open transaction for planners that execute
-                    DBCExecutionContext context = dataSource == null || !container.isConnected() ? null : openWindowContext(monitor, dataSource);
+                    DBCExecutionContext context = dataSource == null || !container.isConnected() ? null
+                        : openRecordedPlace(monitor, dataSource, openWindowContext(monitor, dataSource));
                     refuseWrongDefaults();
                     if (dataSource == null || context == null) {
                         problem = NLS.bind(EditorMessages.editor_sql_not_connected_to, container.getName());
@@ -2609,7 +2713,8 @@ final class SqlEditorPanel extends JPanel {
                 return;
             }
             // Opens the window's own session on the first run (QueryWindowContext); fails with editor_sql_no_context
-            DBCExecutionContext context = getRunContext(monitor, dataSource, run.binding, openWindowContext(monitor, dataSource));
+            DBCExecutionContext context = getRunContext(monitor, dataSource, run.binding.getDefaultObjectNames(),
+                openRecordedPlace(monitor, dataSource, openWindowContext(monitor, dataSource)));
             List<SQLScriptElement> extracted = SqlQueryCommands.extractElements(run.mode, dataSource, run.text, run.offset, run.length);
             if (extracted == null || extracted.isEmpty() && run.mode != SqlQueryCommands.ExecuteMode.SCRIPT) {
                 stopPreparation(run, errorStatus(extracted == null ? QueryCommandMessages.query_no_statement : QueryCommandMessages.query_not_a_query));
@@ -2707,7 +2812,9 @@ final class SqlEditorPanel extends JPanel {
      * session of its own wherever the shared session is. Own sessions get the defaults from the binding ({@link QueryDefaults}).
      * A database or schema the connection does not have is refused before the window leaves its session. Job thread.
      *
-     * @param context the window's context ({@link #openWindowContext})
+     * @param bindingNames the database/schema the run or the window's recorded text ({@link #openRecordedPlace}) names, or null;
+     *                     the caller checks that the session is there ({@link QueryDefaults})
+     * @param context      the window's context ({@link #openWindowContext})
      * @throws DBException the query's database/schema is not there, its schema is not the shared session's, the window's
      *                     own session does not open or does not take the database/schema, or the window's session is not
      *                     where the window was meant to run ({@link #refuseWrongDefaults})
@@ -2716,14 +2823,13 @@ final class SqlEditorPanel extends JPanel {
     private DBCExecutionContext getRunContext(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSource dataSource,
-        @NotNull SqlParameterBinding binding,
+        @Nullable DefaultObjectNames bindingNames,
         @NotNull DBCExecutionContext context
     ) throws DBException {
-        DefaultObjectNames bindingNames = binding.getDefaultObjectNames();
         if (bindingNames == null) {
             refuseWrongDefaults();
         } else {
-            // The binding checks where the session is
+            // The caller checks where the session is
             defaultsRefusal = null;
         }
         DefaultObjectNames names = bindingNames;
@@ -3516,6 +3622,11 @@ final class SqlEditorPanel extends JPanel {
         final Map<SQLQuery, Integer> gridResultSets = new IdentityHashMap<>();
         // The session's default database/schema was read after the last statement (job thread only)
         boolean sessionDefaultsRead;
+        // The last statement failed: it may have moved the session unread (job thread only)
+        boolean sessionDefaultsUnknown;
+        // The session's default database/schema when the statement started, for the query history (job thread only)
+        @Nullable
+        DBCCachedContextDefaults statementPlace;
         // The statements of the run (set in the preparation job), and the one that runs now (1-based, 0 before the first)
         volatile List<SQLScriptElement> elements = List.of();
         volatile int statementNumber;
@@ -3719,6 +3830,12 @@ final class SqlEditorPanel extends JPanel {
             if (undoScript != null) {
                 undoScript.setStatementStarted();
             }
+            if (run.sessionDefaultsUnknown) {
+                run.sessionDefaultsUnknown = false;
+                readSessionDefaults(session.getProgressMonitor(), context);
+            }
+            DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
+            run.statementPlace = defaults != null ? defaults.getCachedDefault() : null;
             run.gridResultSets.remove(query);
             wasAutoCommit = SmartCommit.isAutoCommit(session.getExecutionContext());
             syncServerOutput(session);
@@ -3759,6 +3876,8 @@ final class SqlEditorPanel extends JPanel {
                 if (run.sessionDefaultsRead) {
                     readSessionDefaults(session.getProgressMonitor(), context);
                 }
+                // A failed batch can have run its USE: read before the next statement of a run that goes on after errors
+                run.sessionDefaultsUnknown = result.getError() != null;
                 reportQueryResult(run, session, result);
             } finally {
                 reportUndoScript(run, undoOutcome);
@@ -3806,11 +3925,13 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * Whether a statement is a query or data change, which cannot change the session's default database or schema.
+     * Whether a statement is a query or data change, which cannot change the session's default database or schema. The type
+     * is that of the first statement of a SQL Server batch, which can hold a USE further on, and a PostgreSQL query can
+     * call set_config: a text with one of these words is not plain (at worst the session is read once more).
      */
     private static boolean isPlainDataStatement(@NotNull SQLQuery query) {
         return switch (query.getType()) {
-            case SELECT, INSERT, UPDATE, DELETE, MERGE -> true;
+            case SELECT, INSERT, UPDATE, DELETE, MERGE -> !SESSION_MOVING_WORD.matcher(query.getText()).find();
             default -> false;
         };
     }
@@ -3857,6 +3978,7 @@ final class SqlEditorPanel extends JPanel {
             QueryHistory.Status status = result.getError() != null ? QueryHistory.Status.ERROR
                 : run.cancelRequested ? QueryHistory.Status.CANCELED : QueryHistory.Status.SUCCESS;
             DBPDataSourceContainer container = run.dataSourceContainer;
+            DBCCachedContextDefaults place = run.statementPlace;
             QueryHistory.add(new QueryHistory.Entry(
                 System.currentTimeMillis() - result.getQueryTime(),
                 container.getId(),
@@ -3868,7 +3990,9 @@ final class SqlEditorPanel extends JPanel {
                 rows,
                 status,
                 result.getError() == null ? null : ErrorText.describe(result.getError()),
-                run.binding.getHistoryParameters(result.getStatement())));
+                run.binding.getHistoryParameters(result.getStatement()),
+                place == null ? null : CommonUtils.nullIfEmpty(place.catalogName()),
+                place == null ? null : CommonUtils.nullIfEmpty(place.schemaName())));
         } catch (Throwable e) {
             log.debug("Can't record the query history", e);
         }
@@ -4321,6 +4445,8 @@ final class SqlEditorPanel extends JPanel {
      * selector ({@code SelectActiveSchemaHandler}).
      */
     private void changeDefaultObject(@NotNull DBSObject object) {
+        // Also when the session is there already: the user has chosen it
+        recordedPlace = null;
         SchemaState state = schemaState;
         if (state == null || object == state.reader().getDefaultObject()) {
             return;

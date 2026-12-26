@@ -453,6 +453,8 @@ import java.util.stream.Collectors;
  *   노드의 갱신 사건마다 알림 (결함 584, docs/chromite/swing-table-designer.md "다른 곳에서 바꾼 이름")
  * - 2026-12-26 되돌리기 스크립트 열기({@link #openUndoScript}, 쿼리 메뉴의 {@code main_undo_script})와 시작할 때 오래된 스크립트 정리
  *   (docs/chromite/undo-script.md)
+ * - 2026-12-26 쿼리 기록과 Query Manager의 문장을 연결의 기본 DB 대신 돌았던 DB/스키마에서 엶({@link #openRecordedText})
+ *   (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -928,10 +930,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         TaskScheduler.getInstance().start();
         // Every statement the query manager recorded: a wide table along the bottom edge, like SWT's bottom views; hidden until
         // opened. Statements open in a new query window and never run
-        queryManagerPanel = new QueryManagerPanel((connection, sql) -> {
-            SqlEditorPanel editor = openQueryEditor(connection, null);
-            editor.setContent(SqlFileContent.newFile(sql), null);
-        });
+        queryManagerPanel = new QueryManagerPanel(this::openRecordedText);
         ToolWindow queryManagerWindow = new ToolWindow("queryManager", QueryManagerMessages.qm_title, null); //$NON-NLS-1$
         toolWindowDocking.addToolWindow(queryManagerWindow, queryManagerPanel, false,
             ToolWindowDocking.Place.edge(DockingRegion.SOUTH, DEFAULT_QUERY_MANAGER_SHARE));
@@ -3361,12 +3360,12 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
-     * Query History: opens a recorded statement in a new query window of its connection. A bound statement (Query
-     * Library) binds its recorded values again: Execute runs with them, a later run asks with them filled in.
+     * Query History: opens a recorded statement in a new query window of its connection, to run in the database/schema it
+     * ran in ({@link #openRecordedText}). A bound statement (Query Library) binds its recorded values again: Execute runs
+     * with them, a later run asks with them filled in.
      */
     private void openHistoryQuery(@Nullable DBPDataSourceContainer container, @NotNull QueryHistory.Entry entry, boolean execute) {
-        SqlEditorPanel editor = openQueryEditor(container, null);
-        editor.setContent(SqlFileContent.newFile(entry.query()), null);
+        SqlEditorPanel editor = openRecordedText(container, entry.getPlace(), entry.query());
         if (entry.parameters() != null) {
             editor.setRecordedParameters(new QueryParameterBinder.Recorded(entry.parameters()), execute);
         }
@@ -3374,6 +3373,27 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             editor.execute();
         }
         toFront();
+    }
+
+    /**
+     * A new query window with a text that ran before, to run where it ran ({@link SqlEditorPanel#setRecordedPlace}): the
+     * connection's default database may have the same tables.
+     *
+     * @param container the connection it ran on, or null when it no longer exists: the names mean nothing on another one
+     */
+    @NotNull
+    private SqlEditorPanel openRecordedText(
+        @Nullable DBPDataSourceContainer container,
+        @Nullable SqlEditorPanel.RecordedPlace place,
+        @NotNull String sql
+    ) {
+        SqlEditorPanel editor = openQueryEditor(container, null);
+        if (container != null && place != null) {
+            // Before a run opens the window's session
+            editor.setRecordedPlace(place);
+        }
+        editor.setContent(SqlFileContent.newFile(sql), null);
+        return editor;
     }
 
     @Override
