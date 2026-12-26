@@ -58,6 +58,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.DBCEntityMetaData;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
+import com.seizia.chromite.model.sql.parser.SQLMissingWhereFinder;
 import com.seizia.chromite.model.sql.parser.SQLSemanticProcessor;
 import org.jkiss.utils.CommonUtils;
 
@@ -85,6 +86,8 @@ import java.util.stream.Collectors;
  * - 2026-12-26 {@link #isDeleteUpdateDangerous}가 WITH 안의 WHERE 없는 DELETE·UPDATE도 봄. 본문의 종류만 보아 PostgreSQL
  *   {@code WITH x AS (DELETE FROM t RETURNING id) SELECT …}가 확인 없이 모든 행을 지웠다 (작업 730, docs/chromite/swing-sql-exec-safety.md)
  * - 2026-12-26 {@link #getDeleteUpdateWithoutWhere}: 확인 질문이 주 문장(SELECT)이 아니라 WHERE 없는 문장의 종류를 적도록 (작업 733)
+ * - 2026-12-27 {@link #getDeleteUpdateWithoutWhere}: 파서가 읽지 못하는 글은 토큰으로 봄({@link SQLMissingWhereFinder}). 조인한 T-SQL
+ *   {@code DELETE FROM a FROM …} 등이 확인 없이 모든 짝의 행을 지웠다 (작업 775, docs/chromite/swing-sql-exec-safety.md)
  */
 public class SQLQuery implements SQLScriptElement {
 
@@ -891,6 +894,9 @@ public class SQLQuery implements SQLScriptElement {
     @Nullable
     public SQLQueryType getDeleteUpdateWithoutWhere() {
         parseQuery();
+        if (parseError != null && !CommonUtils.isEmpty(text)) {
+            return SQLMissingWhereFinder.find(dataSource == null ? null : dataSource.getSQLDialect(), text.substring(statementPrefixLength));
+        }
         return findDeleteUpdateWithoutWhere(classifiedStatement);
     }
 

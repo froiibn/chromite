@@ -71,7 +71,8 @@ UPDATE·DELETE 질문의 바뀔 행 수와 처음 몇 행(작업 717, 아래 "�
   안전하고 덜 번거롭다. 목록에는 줄 번호(편집기 기준, 문장 앞 주석이 있으면 그 주석의 줄), 종류, 문장 원문을 SQL 주석과 함께 보여 준다.
 - **판단은 모델의 파서만 쓴다.** 새 파서를 만들지 않았다. `isDropDangerous`는 JSQLParser의 `Drop`과 객체 작업(DROP)을,
   `isDeleteUpdateDangerous`는 WHERE 없는 `Delete`/`Update`를, `isTruncate`는 `Truncate`를 본다. JSQLParser가 읽지 못한 문장은
-  LSM 파서가 DROP 문으로 읽는지 본다(`SQLObjectOperationRecognizer.isDropStatement`, 아래 "DROP 판단의 근본 원인"). SWT 편집기도 두 파서를 함께 썼다.
+  LSM 파서가 DROP 문으로 읽는지 보고(`SQLObjectOperationRecognizer.isDropStatement`, 아래 "DROP 판단의 근본 원인"), WHERE 없는 DELETE·UPDATE인지는
+  JSQLParser의 토큰으로 본다(아래 "파서가 읽지 못하는 DELETE·UPDATE"). SWT 편집기도 두 파서를 함께 썼다.
 - **TRUNCATE도 묻는다(2026-11-07, SWT와 다름).** SWT는 TRUNCATE를 묻지 않았다(`getDropQueries`, `isDeleteUpdateDangerous` 모두 `Truncate`를 보지 않음).
   그러나 TRUNCATE는 WHERE 없는 DELETE처럼 표의 모든 행을 지우고, MySQL·MariaDB·Oracle에서는 암시적으로 커밋되어 롤백할 수도 없다.
   Chromite Agent의 분류(`AgentSqlClassifier`)도 이미 위험으로 본다. 그래서 같은 설정("위험한 SQL", `confirm.dangerous_sql`)으로 묻는다.
@@ -2283,6 +2284,29 @@ Chromite Agent의 위험 분류(`AgentSqlClassifier`)도 같은 함수를 쓴다
 질문의 목록 줄은 WHERE 없는 문장의 종류를 쓴다(`SQLQuery.getDeleteUpdateWithoutWhere`): 위의 첫 글은 "줄 1: WHERE 절이 없는 DELETE"다. 주 문장도 WHERE 없는
 DELETE·UPDATE면 주 문장의 종류를, 목록에 여럿이면 첫 번째 것을 쓴다. 그 아래에 글 전체가 보인다.
 
+## 파서가 읽지 못하는 DELETE·UPDATE (2026-12-27, 작업 775)
+
+`getDeleteUpdateWithoutWhere`는 JSQLParser가 만든 문장만 보았다. 파서가 읽지 못한 글에는 문장이 없으므로 서버가 실행하는 아래 글이 묻지 않고 모든 짝의 행을 바꿨다.
+조인만의 문제가 아니라 파서가 읽지 못하는 DELETE·UPDATE 모두의 문제다. 이제 파서가 실패한 글은 토큰으로 본다(`SQLMissingWhereFinder`). 파서가 읽은 글의 판단은 그대로다.
+
+| DB | WHERE가 없어도 묻지 않던 글(이제 물음) |
+|---|---|
+| SQL Server | `DELETE FROM a FROM t a JOIN u b ON …`(`WITH` 뒤, `CROSS APPLY`, `OUTPUT`, `OPTION`도), `DELETE TOP (n)`, `UPDATE TOP (n)`, `UPDATE a WITH (ROWLOCK) SET …`, `SET x += 1` |
+| PostgreSQL | `DELETE FROM ONLY t`, `UPDATE ONLY t`, `DELETE FROM t USING u JOIN v ON …`, `USING LATERAL (…)`, `WITH x AS NOT MATERIALIZED (…)`, 목록 안의 문장이 자기 WITH 목록을 가진 글, SEARCH·CYCLE 절이 있는 글 |
+| MariaDB, MySQL | `DELETE FROM a USING t a JOIN u b ON …`, `DELETE a.* FROM …`, `DELETE a FROM (t a JOIN u b ON …)`, `UPDATE … SET x = IF(a = 1, …)` |
+| Oracle | `DELETE FROM t a FROM u b`, `DELETE (SELECT …)`, `UPDATE (SELECT …) SET …`, `… LOG ERRORS`, `q'[…]'`가 든 문장 |
+| SQLite | `UPDATE OR IGNORE t SET …`, `t NOT INDEXED` |
+
+- 문장의 머리와 같은 괄호 깊이에 WHERE가 없으면 묻는다. 하위 쿼리, 문자열, 주석의 WHERE는 세지 않는다.
+- **조인의 `ON`과 `USING`은 WHERE로 치지 않는다.** 파서가 읽는 조인(`DELETE a FROM t a JOIN u b ON …`)도 전부터 묻는다. 외래 키로 이은 조인은 대개 모든 행이 짝을 가진다.
+- Oracle의 `DELETE (SELECT … WHERE …)`처럼 대상이 괄호로 싼 쿼리면 그 쿼리의 WHERE도 센다. 바뀌는 것이 그 쿼리의 행이기 때문이다.
+- 서버와 다르게 읽을 수 있는 글(실행 주석, 겹친 주석, 역슬래시로 이은 따옴표)은 WHERE라는 낱말이 글에 아예 없을 때만 묻는다.
+- 문구, 기본 단추, 행 미리 보기는 전과 같다. 셀 수 있는 글(`DELETE FROM a FROM …`, `DELETE FROM a USING …`)은 행과 되돌리기 스크립트도 나온다.
+- Chromite Agent의 위험 분류(`AgentSqlClassifier`)도 같은 함수를 써서 이 글들이 WRITE에서 DANGEROUS로 바뀐다.
+
+확인: 여섯 DB의 글 281개에서 WHERE가 있는 글은 묻지 않고 없는 글은 묻는다(MariaDB의 `DELETE HISTORY FROM t BEFORE …`도 묻는다). 파서가 읽는 문장 3,975개에서 토큰의 판단이 파서와 다른 것은 하나다(SQL Server 연결에 준 Oracle의 `q'[…]'`. 파서가 읽으므로 토큰의 판단은 쓰이지 않는다).
+여섯 DB의 쿼리 창에서 묻는지, 취소하면 행이 그대로인지, 실행하면 바뀌는지 보았다. 회귀 테스트는 실행하지 않았다.
+
 ## 고른 글의 문장 (2026-12-26, 작업 730)
 
 문장 실행(Ctrl+Enter)은 고른 글을 나누지 않고 한 글로 보낸다. PostgreSQL 드라이버는 `;`로 이어진 문장을 모두 실행하는데, `SQLReadOnlyCheck.getStatements`는
@@ -2349,7 +2373,7 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - **두 파서가 모두 DROP으로 읽지 못하는 문장.** 파서 확인에서 DROP으로 시작하는 문장은 모두 찾았지만(위 표), 앞에 다른 키워드가 붙는 방언 문법
   (예: 문장 앞 레이블, `EXEC('DROP …')` 같은 동적 SQL)은 찾지 못한다. 동적 SQL은 SWT도 찾지 못했다. Oracle·Altibase는 앱 안에서 실행해 보지 않았다(파서 확인만).
 - **`ALTER TABLE … DROP COLUMN`은 묻지 않는다.** 열의 데이터를 잃지만 SWT도 묻지 않았고 이 작업 범위(문장 단위 DROP) 밖이다.
-- **구분자 없는 T-SQL 여러 문장.** `SELECT 1` 다음 줄에 `DELETE FROM t`처럼 `;` 없이 이어 쓴 문장은 파서가 한 문장으로 보아 위험한 문을 찾지 못한다
+- **구분자 없는 T-SQL 여러 문장.** `SELECT 1` 다음 줄에 `DELETE FROM t`처럼 `;` 없이 이어 쓴 문장은 위험한 문을 찾지 못한다. 첫 문장만 본다
   (SWT도 같은 파서를 썼다). 문장 하나만 있거나 `;`로 나눈 경우는 찾는다. 새 파서를 만들지 않는다는 결정에 따라 남겼다. 읽기 전용 연결의 거절 판단은
   앱 변경 320부터 이런 글의 다음 문장 머리도 본다(위 "구분자 없이 이어 쓴 T-SQL 문장"). 위험한 문 확인은 그대로다.
 - **`@ai` 확인을 취소하면** 엔진이 명령 실패(`SQLControlResult.failure()`, `SQLQueryExecuteJob.java:467`)를 오류 없이 멈춤으로 처리해 상태 줄이
@@ -2374,8 +2398,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
   `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는 것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
-- **WITH 안의 WHERE 없는 DELETE·UPDATE 중 파서가 읽지 못하는 것.** 목록 안의 문장이 자기 WITH 목록을 가진 글(`WITH x AS (WITH y AS (…) DELETE FROM t …) …`),
-  SEARCH·CYCLE 절이 있는 글, PostgreSQL `EXPLAIN ANALYZE DELETE FROM t`는 위험한 문 확인이 묻지 않는다. 실행 확인이 켜진 연결은 읽기의 증명이 없어 묻는다.
+- **다른 문장 안의 WHERE 없는 DELETE·UPDATE.** PostgreSQL `EXPLAIN ANALYZE DELETE FROM t`, T-SQL `IF … DELETE FROM t`, SEARCH·CYCLE 절 바로 뒤의
+  `UPDATE t SET …`은 위험한 문 확인이 묻지 않는다. 실행 확인이 켜진 연결은 읽기의 증명이 없어 묻는다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -2555,3 +2579,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-27 작업 774(`chromite/task-774-undetermined-preview`): "바뀔 행 미리 보기"가 묶음의 행을 서버가 고르는 하위 쿼리를 조인이 없는 문장에서도 받지 않음(위 "묶음의 행을 고르는
   하위 쿼리"). 조인에서 거절하던 정해지는 형태(MariaDB·MySQL의 HAVING 별칭, 묶은 함수 호출, SET의 값)는 받음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 실행 확인 질문의
   행 수와 되돌리기 스크립트
+- 2026-12-27 작업 775(`chromite/task-775-delete-join-no-where`): 파서가 읽지 못하는 WHERE 없는 DELETE·UPDATE도 위험한 문으로 물음(위 "파서가 읽지 못하는 DELETE·UPDATE").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위험한 문 확인, Chromite Agent의 위험 분류

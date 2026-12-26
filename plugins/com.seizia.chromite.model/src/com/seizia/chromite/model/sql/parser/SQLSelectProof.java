@@ -62,7 +62,7 @@ final class SQLSelectProof {
      * statements, so such a word anywhere in a text can start one. As reserved words they are no names or aliases there
      * unless quoted. BULK INSERT is covered by INSERT; FETCH is left out (it also belongs to OFFSET … FETCH).
      */
-    private static final Set<String> TRANSACT_SQL_STATEMENT_WORDS = Set.of(
+    static final Set<String> TRANSACT_SQL_STATEMENT_WORDS = Set.of(
         "ALTER", "BACKUP", "BEGIN", "BREAK", "CHECKPOINT", "CLOSE", "COMMIT", "CONTINUE", "CREATE", "DBCC", "DEALLOCATE",
         "DECLARE", "DELETE", "DENY", "DROP", "DUMP", "EXEC", "EXECUTE", "GOTO", "GRANT", "IF", "INSERT", "KILL", "LOAD", "MERGE",
         "OPEN", "PRINT", "RAISERROR", "RECONFIGURE", "RESTORE", "RETURN", "REVERT", "REVOKE", "ROLLBACK", "SAVE", "SET", "SETUSER",

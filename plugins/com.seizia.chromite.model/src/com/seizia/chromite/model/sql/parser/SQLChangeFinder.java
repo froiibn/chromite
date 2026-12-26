@@ -55,6 +55,7 @@ import java.util.function.Predicate;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 730, docs/chromite/connection-lifecycle.md "바꾸는 글의 판단")
  * - 2026-12-26 COMMIT, END, ROLLBACK을 바꾸는 문장에서 뺌. 자동 커밋에서 친 ROLLBACK이 세션을 수동 커밋으로 바꿨다 (작업 733)
+ * - 2026-12-27 토큰과 문장의 머리를 읽는 메서드를 패키지 안에 엶: {@link SQLMissingWhereFinder}가 함께 씀. 판단은 바뀌지 않음 (작업 775)
  */
 public final class SQLChangeFinder {
 
@@ -261,7 +262,7 @@ public final class SQLChangeFinder {
      * it ({@code AS (DELETE FROM t …)}, with a WITH list of its own too). After PostgreSQL's SEARCH and CYCLE clauses, which
      * end with a name, its second word tells it.
      */
-    private static boolean isWithChange(Token beforePrevious, @NotNull Token previous, @NotNull String word, @NotNull String nextWord) {
+    static boolean isWithChange(Token beforePrevious, @NotNull Token previous, @NotNull String word, @NotNull String nextWord) {
         if (!WITH_CHANGES.contains(word) || "REPLACE".equals(word) && "(".equals(nextWord)) {
             return false;
         }
@@ -287,7 +288,7 @@ public final class SQLChangeFinder {
     }
 
     @NotNull
-    private static Token nextToken(@NotNull CCJSqlParserTokenManager tokens) {
+    static Token nextToken(@NotNull CCJSqlParserTokenManager tokens) {
         Token token;
         do {
             token = tokens.getNextToken();
@@ -296,13 +297,13 @@ public final class SQLChangeFinder {
         return token;
     }
 
-    private static boolean isWord(Token previous, @NotNull Token token) {
+    static boolean isWord(Token previous, @NotNull Token token) {
         return !token.image.isEmpty() && Character.isLetter(token.image.charAt(0))
             && (previous == null || !".".equals(previous.image) && !"@".equals(previous.image));
     }
 
     @NotNull
-    private static String upper(@NotNull Token token) {
+    static String upper(@NotNull Token token) {
         return token.image.toUpperCase(Locale.ENGLISH);
     }
 
@@ -316,7 +317,7 @@ public final class SQLChangeFinder {
      * Whether an accepted word (given in upper case) stands anywhere in the text, in strings and comments too. A digit does
      * not join the letters after it: SQL Server reads {@code 1DELETE} as two tokens.
      */
-    private static boolean containsWord(@NotNull String text, @NotNull Predicate<String> accepted) {
+    static boolean containsWord(@NotNull String text, @NotNull Predicate<String> accepted) {
         int length = text.length();
         int i = 0;
         while (i < length) {
