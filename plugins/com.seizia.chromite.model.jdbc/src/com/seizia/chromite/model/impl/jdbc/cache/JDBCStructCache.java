@@ -47,6 +47,8 @@ import java.util.*;
  * - 2026-12-12 Chromite: 모든 객체의 자식을 한 번에 읽은 결과가 비어도 "읽었다"를 기억함({@link #loadChildren}, forObject 없음).
  *   빈 스키마에서 없는 이름을 찾을 때마다 열 목록 조회가 다시 나갔다. 결과가 빈데 객체가 있으면(한 번에 읽지 못하는 드라이버) 객체마다
  *   빈 자식 목록을 두지 않아 객체별 읽기는 그대로다(앱 변경 323, docs/chromite/model-fixes.md "성공한 빈 읽기")
+ * - 2026-12-26 Chromite: 아직 읽지 않은 저장된 객체의 자식 캐시를 달라고만 해도({@link #getChildrenCache}) "읽었고 비었다"로 남던 것을 고침.
+ *   새로 고침 뒤 열 지우기를 되돌리면 테이블에 그 열 하나만 보였다(작업 744, docs/chromite/schema-compare.md)
  */
 public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCObjectCache<OWNER, OBJECT>
@@ -203,10 +205,11 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
             SimpleObjectCache<OBJECT, CHILD> nestedCache = childrenCache.get(forObject);
             if (nestedCache == null) {
                 // Create new empty children cache
-                // This may happen only when invoked for newly created object (e.g. when we create new column
-                // in a new created table)
+                // For a newly created object (e.g. when we create new column in a new created table) there is nothing to read
                 nestedCache = this.createNestedCache();
-                nestedCache.setCache(new ArrayList<>());
+                if (!forObject.isPersisted()) {
+                    nestedCache.setCache(new ArrayList<>());
+                }
                 childrenCache.put(forObject, nestedCache);
             }
             return nestedCache;
@@ -248,9 +251,9 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
 
     protected boolean isChildrenCached(OBJECT parent) {
         synchronized (childrenCache) {
-            return childrenCache.containsKey(parent);
-//            SimpleObjectCache<OBJECT, CHILD> chCache = childrenCache.get(parent);
-//            return chCache != null && !CommonUtils.isEmpty(chCache.getCachedObjects());
+            // An empty cache that getChildrenCache made for a saved object is not a read list
+            SimpleObjectCache<OBJECT, CHILD> nestedCache = childrenCache.get(parent);
+            return nestedCache != null && (nestedCache.isFullyCached() || !nestedCache.isEmpty());
         }
     }
 

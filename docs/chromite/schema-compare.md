@@ -118,7 +118,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 ## 스크립트 (`SchemaScriptGenerator`)
 
 - 문장은 될 수 있는 대로 **대상 드라이버의 객체 관리자**가 만든다. 버려지는 명령 묶음(`AbstractCommandContext`)에 명령을 넣고 실행 동작을 글로 읽은 뒤
-  `resetChanges(true)`로 모델을 되돌린다. Object Explorer의 Delete·Rename(`ExplorerObjectCommands.prepare`/`discard`)과 테이블 디자이너가 쓰는 길이다.
+  `resetChanges(true)`로 바꾼 속성을 되돌린다. Object Explorer의 Delete·Rename(`ExplorerObjectCommands.prepare`/`discard`)과 테이블 디자이너가 쓰는 길이다.
+  지우고 만드는 객체는 모델 캐시와 탐색기에 반영하지 않는다(아래 "모델을 바꾸지 않는 스크립트 만들기").
   그래서 DB마다 다른 문법을 드라이버가 정한다(SQL Server 기본값 제약 조건 다시 만들기, PostgreSQL `ALTER COLUMN … TYPE`, 인자가 붙는 `DROP FUNCTION`,
   SQL Server `DROP INDEX … ON`).
   - 지우기(모든 종류): 관리자의 `deleteObject`.
@@ -200,6 +201,26 @@ USE chr_204_a / GO / … / CREATE TRIGGER dbo.chr_204_tr ON dbo.chr_204_t … / 
 - 관리자가 만드는 지우기 글(옵션 없음 / 옵션 있음): 프로시저·동의어·표 트리거 모두 고치기 전에는 둘 다 `USE chr_204_b; DROP …; USE chr_204_a;`, 고친 뒤 옵션 있음은
   `USE chr_204_b; DROP …;`, 옵션 없음(Object Explorer Delete와 같은 길)은 그대로 `USE chr_204_a`로 끝난다. 뷰는 전후 같다(이미 옵션을 따름).
 - 일반 드라이버의 SQL Server 트리거(`SQLServerGenericTriggerManager`)는 화면에서 확인하지 않았다(코드와 빌드만).
+
+### 모델을 바꾸지 않는 스크립트 만들기 (2026-12-26, 작업 744)
+
+- 증상: 비교 결과에 같은 테이블이 두 번 나오고 스크립트에 `DROP TABLE`이 두 번 있었다(한 번 관찰).
+- 원인: 스크립트를 만드는 동안 지울 객체를 탐색기와 함께 쓰는 모델 캐시에서 빼고, 만든 객체를 넣었다가 끝에 되돌렸다. 그 사이에 탐색기나 다른 창이 연결을
+  새로 고치면 캐시는 서버의 객체를 새 인스턴스로 다시 읽는데, 되돌리기가 옛 인스턴스를 한 번 더 넣었다(`AbstractObjectCache.cacheObject`는 같은 객체가 있는지
+  보지 않는다). 새 테이블은 캐시에서는 빠져도 탐색기 노드로 남아, 다음 비교가 대상에 없는 테이블을 있다고 읽고 `CREATE TABLE` 대신 `ALTER TABLE`을 썼다.
+  새로 고침이 없으면 일어나지 않는다: 한 비교로 스크립트를 두 번, 비교를 잇달아 세 번 해도 중복이 없었다.
+- 고친 것 두 곳:
+  - `SchemaScriptGenerator.newContext`: 객체를 지우고 만드는 명령의 모델 반영(`AbstractObjectManager.AbstractObjectReflector`)을 실행하지 않는다. 속성 변경은 전처럼
+    넣고 되돌린다. 관리자가 바뀐 값으로 문장을 쓰고, 그것은 객체 목록을 바꾸지 않는다.
+  - `AbstractObjectManager.DeleteObjectReflector`: 지우기를 되돌릴 때 캐시가 그 사이 비워졌거나 같은 이름의 새 인스턴스가 있으면 옛 객체를 넣지 않는다. 탐색기의
+    Delete·Rename 미리 보기와 테이블 디자이너의 취소도 같은 자리다. 이름이 같은 오버로드 루틴은 지울 때 이미 있던 인스턴스와 비교해 구별한다.
+- 같은 원인의 다른 결과: 열을 지우는 명령을 되돌리기 전에 테이블을 새로 고치면 테이블에 그 열 하나만 보였다. `JDBCStructCache.getChildrenCache`가 아직 읽지 않은 저장된
+  객체에도 "읽었고 비었다"는 캐시를 만들었기 때문이다. 이제 저장된 객체의 빈 캐시는 읽은 것으로 치지 않아 다음에 부르는 곳이 서버에서 읽는다.
+- 확인: 스크립트를 만드는 동안 다른 스레드가 대상을 계속 새로 고치게 하고 60번 비교했다(SQLite → 일부만 채운 SQLite). 중복이 나온 회차가 53에서 0이 되었다. 열 지우기 →
+  새로 고침 → 되돌리기는 SQLite·PostgreSQL·SQL Server·MariaDB·Oracle에서 테이블의 모든 열이 한 번씩 보인다. 다섯 종류 DB를 서로 비교한 스크립트 50개는 이 변경으로 달라진 줄이
+  없다(고치기 전의 중복이 탐색기에 남긴 `uxref` 테이블만 사라졌다).
+- 남은 것: 연결 새로 고침 중에는 Generic 드라이버의 데이터 소스가 잠깐 비어 있어(`GenericDataSource.structureContainer`), 그 순간에 만든 스크립트는
+  `NullPointerException`으로 끝난다(60번에 1~4번). 스크립트를 다시 만들면 된다.
 
 ### MariaDB 시퀀스 (2026-12-05, 앱 변경 #224·#225)
 
@@ -1124,7 +1145,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 | 스크립트가 지우거나 바꾸는 키·인덱스·테이블·열에 기대는 대상의 외래 키는 고르지 않았어도 지우고 다시 만듦(원본에 짝이 있으면 원본 정의, 아니면 대상 정의). 비교하는 스키마 밖의 외래 키도 같다. `CASCADE`는 쓰지 않음 | 그대로 두면 키·테이블 지우기가 서버 오류로 멈춘다. 외래 키는 데이터 무결성이라 말없이 잃으면 안 되고, 다시 만들 수 없을 때만 주석과 함께 지운다 |
 | 외래 키의 참조 열은 열마다의 참조 열(`DBSTableForeignKeyColumn.getReferencedColumn`)로 읽고, 참조 키(`getReferencedConstraint`)는 그것을 알려 주지 않는 드라이버에서만 씀 | MySQL·MariaDB는 키의 앞 열이나 UNIQUE가 아닌 인덱스를 가리키는 외래 키를 받고, PostgreSQL은 키의 열을 다른 순서로 가리킬 수 있다. 그때 참조 키의 열은 외래 키의 정의가 아니다. 열마다의 참조 열은 카탈로그 그대로다 |
 | 다른 인덱스 위의 인덱스는 모델 훅(`DBSTableIndex.getBaseIndex`)으로 알고 뒤에 만들고 앞에 지움 | 비교 번들은 드라이버를 모른다. 기본 XML 인덱스가 먼저 있어야 하고, 그것을 지우면 보조 인덱스도 지워진다 |
-| 모델 객체를 잠깐 바꾸고 되돌림(`resetChanges`) | Delete·Rename 미리 보기, 테이블 디자이너와 같은 기존 길. 관리자는 바뀐 객체에서 문장을 만든다 |
+| 바꾸는 속성만 모델 객체에 잠깐 넣고 되돌림(`resetChanges`), 객체 목록은 바꾸지 않음 | 관리자는 바뀐 객체에서 문장을 만든다. 목록까지 바꾸면 그 사이의 새로 고침과 겹쳐 객체가 두 번 남는다 |
 | 시퀀스 옵션은 드라이버의 바꿀 수 있는 속성으로 비교하고 관리자의 ALTER로 맞춤 | 정의 글에는 현재 값이 들어가고, 바뀐 절만 써야 한다(Oracle ORA-04007). 현재 값·시작값은 데이터라 비교하지 않는다 |
 | 시퀀스 형식은 비교하되 그 자리에서 바꿀 수 있는 PostgreSQL에서만 바꾸고, 다른 DB는 주석(DROP + CREATE 안 함) | 다시 만들면 시퀀스가 처음부터 다시 시작해 이미 나간 값이 다시 나온다 |
 | 정의는 같은 종류 DB에서만 비교·복사 | 다른 종류 DB의 정의 변환(T-SQL ↔ PL/pgSQL)은 이 기능 범위 밖이다 |
@@ -1353,3 +1374,6 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-26 결함 731(`chromite/task-731-compare-without-alter-table`): `ALTER TABLE`이 없는 대상(SQLite 등)의 새 테이블은 키와 외래 키를 `CREATE TABLE` 안에
   넣고, 있는 테이블에서 할 수 없는 변경은 주석으로 씀(위 "ALTER TABLE이 없는 대상의 키"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·Hive·
   Databricks·CUBRID 샤드가 대상인 Schema Compare, 그 대상으로의 테이블 복사(키 규칙을 공통 클래스로 옮김)
+- 2026-12-26 작업 744(`chromite/task-744-compare-doubles`): 스크립트를 만들 때 지우고 만드는 객체를 모델 캐시와 탐색기에 반영하지 않고, 지우기 명령의 되돌리기는
+  그 사이 다시 읽은 캐시에 옛 객체를 넣지 않음(위 "모델을 바꾸지 않는 스크립트 만들기"). `cmp.simple`·`model`·`model.jdbc`. 회귀 테스트는 실행하지 않았다. 영향받을
+  수 있는 기능: Schema Compare 스크립트, 탐색기의 Delete·Rename 미리 보기, 테이블 디자이너의 열·키·인덱스 지우기와 취소, 모든 JDBC 드라이버의 열 목록 캐시
