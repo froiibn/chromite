@@ -50,6 +50,7 @@ import com.seizia.chromite.model.rm.RMProjectType;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProcessDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.DBRQuestionRefusedException;
 import com.seizia.chromite.model.runtime.DBRShellCommand;
 import com.seizia.chromite.model.secret.*;
 import com.seizia.chromite.model.sql.SQLDialectMetadata;
@@ -70,13 +71,17 @@ import com.seizia.chromite.utils.DataSourceUtils;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.awt.EventQueue;
 import java.io.StringReader;
+import java.lang.ref.WeakReference;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.text.DateFormat;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * DataSourceDescriptor
@@ -101,6 +106,9 @@ import java.util.*;
  *   질문에 묻는 서버(사용자@호스트:포트)를 보인다(결함 440, docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
  * - 2026-12-19 점프 서버도 자기 "비밀번호 저장" 표시를 따른다: 늘 저장된 것으로 보던 것을 점프 서버 설정의 표시로 묻고(없으면 저장됨),
  *   질문의 저장 선택도 그 표시에 쓴다(결함 450, docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
+ * - 2026-12-26 {@link #connect}: 이 연결을 여는 중이거나 끊는 중이면 포기하지 않고 끝나기를 기다려 그 결과를 받음. 같은 시각의 예약
+ *   실행들이 하나만 돌고 나머지는 "연결 안 됨"으로 실패했다. 진행 중 표시도 플래그 대신 {@link ConnectionChange} 하나로 두어 두 스레드가
+ *   함께 연결을 시작하지 못함(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  */
 public class DataSourceDescriptor
     implements
@@ -120,6 +128,10 @@ public class DataSourceDescriptor
 
     // Secret key prefix
     public static final String DATASOURCE_KEY_PREFIX = "/datasources/";
+
+    private static final String CONNECT_CANCELED = "Connection has been canceled";
+    // How often a waiting connect looks at its own cancel
+    private static final long CONNECT_WAIT_CHECK_MS = 50;
 
     @NotNull
     private final DBPDataSourceRegistry registry;
@@ -194,7 +206,13 @@ public class DataSourceDescriptor
     private volatile boolean connectFailed = false;
     private volatile Date connectTime = null;
     private volatile boolean disposed = false;
-    private volatile boolean connecting = false;
+    private final Object connectionChangeLock = new Object();
+    // Set under the lock above
+    @Nullable
+    private volatile ConnectionChange connectionChange;
+    // Monitor of the connect that opened the connection (isOpenedByAnother)
+    @Nullable
+    private volatile WeakReference<DBRProgressMonitor> connectMonitor;
 
     private transient DBWNetworkHandler proxyHandler;
     private transient DBWTunnel tunnelHandler;
@@ -1085,12 +1103,12 @@ public class DataSourceDescriptor
 
     @Override
     public boolean isConnected() {
-        return dataSource != null && !connecting;
+        return dataSource != null && connectionChange == null;
     }
 
     @Override
     public boolean isConnecting() {
-        return connecting;
+        return connectionChange != null;
     }
 
     @Nullable
@@ -1099,21 +1117,109 @@ public class DataSourceDescriptor
         return lastConnectionError;
     }
 
-    public boolean connect(@NotNull DBRProgressMonitor monitor, boolean initialize, boolean reflect) throws DBException {
-        if (connecting) {
-            log.debug("Can't connect - connect/disconnect is in progress");
-            connectCredentials = null;
-            return false;
-        }
-        if (this.isConnected()) {
-            log.debug("Can't connect - already connected");
-            connectCredentials = null;
-            return false;
+    /**
+     * One connect or disconnect of this connection while it runs, and its outcome for the connects that wait for it.
+     */
+    private static final class ConnectionChange {
+        private final Thread thread = Thread.currentThread();
+        private final boolean connect;
+        private final DBRProgressMonitor monitor;
+        private final CountDownLatch finished = new CountDownLatch(1);
+        // Written before the latch opens
+        private boolean succeeded;
+        @Nullable
+        private Throwable error;
+
+        private ConnectionChange(boolean connect, @NotNull DBRProgressMonitor monitor) {
+            this.connect = connect;
+            this.monitor = monitor;
         }
 
+        /**
+         * Whether it ended for a reason of its own caller (canceled, or not allowed to ask the user), which says nothing
+         * about a connect of another caller.
+         */
+        private boolean isEndedByCaller() {
+            return monitor.isCanceled() || CommonUtils.hasCause(error, DBRQuestionRefusedException.class);
+        }
+
+        private void await(@NotNull DBRProgressMonitor waiting) throws DBException {
+            try {
+                while (!finished.await(CONNECT_WAIT_CHECK_MS, TimeUnit.MILLISECONDS)) {
+                    if (waiting.isCanceled()) {
+                        throw new DBException(CONNECT_CANCELED);
+                    }
+                }
+            } catch (InterruptedException e) {
+                if (!waiting.isCanceled()) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new DBException(CONNECT_CANCELED, e);
+            }
+        }
+    }
+
+    /**
+     * @return null when a connect or disconnect is in progress
+     */
+    @Nullable
+    private ConnectionChange beginConnectionChange(boolean connect, @NotNull DBRProgressMonitor monitor) {
+        synchronized (connectionChangeLock) {
+            if (connectionChange != null) {
+                return null;
+            }
+            ConnectionChange change = new ConnectionChange(connect, monitor);
+            connectionChange = change;
+            return change;
+        }
+    }
+
+    private void endConnectionChange(@NotNull ConnectionChange change) {
+        connectionChange = null;
+        change.finished.countDown();
+    }
+
+    /**
+     * Waits while another thread connects or disconnects this connection. There is only one connect at a time: a caller
+     * that comes during it gets its result, and connects itself when that connect ended for a reason of its own caller
+     * or a disconnect ended. Never waits in the thread of the change itself (a nested call) nor in the event dispatch
+     * thread (the connect may need it for a question): the result is false there.
+     */
+    @Override
+    public boolean connect(@NotNull DBRProgressMonitor monitor, boolean initialize, boolean reflect) throws DBException {
         boolean detachedProcess = DBWorkbench.getPlatform().getApplication().isDetachedProcess();
         boolean succeeded = false;
-        connecting = true;
+        ConnectionChange change;
+        while (true) {
+            ConnectionChange running;
+            synchronized (connectionChangeLock) {
+                running = connectionChange;
+                if (running == null) {
+                    if (isConnected()) {
+                        log.debug("Already connected");
+                        connectCredentials = null;
+                        return true;
+                    }
+                    change = beginConnectionChange(true, monitor);
+                    break;
+                }
+            }
+            if (running.thread == Thread.currentThread() || EventQueue.isDispatchThread()) {
+                log.debug("Can't connect - connect/disconnect is in progress");
+                return false;
+            }
+            running.await(monitor);
+            if (running.connect && !running.succeeded && !running.isEndedByCaller()) {
+                if (running.error == null) {
+                    // The user canceled the question for the login
+                    return false;
+                }
+                if (running.error instanceof DBException e) {
+                    throw e;
+                }
+                throw new DBException("Internal error connecting to " + getName(), running.error);
+            }
+        }
         try {
             getDriver().validateFilesPresence(monitor, this);
 
@@ -1134,17 +1240,29 @@ public class DataSourceDescriptor
                 }
             }
 
+            if (succeeded) {
+                connectMonitor = new WeakReference<>(monitor);
+            }
             return succeeded;
-        }
-        finally {
+        } catch (Throwable e) {
+            change.error = e;
+            throw e;
+        } finally {
             // The typed login was for this connect only: a later connect without it asks again
             connectCredentials = null;
-            connecting = false;
+            change.succeeded = succeeded;
+            endConnectionChange(change);
 
             if (!detachedProcess) {
                 updateDataSourceObject(succeeded, DBPEvent.Action.OBJECT_UPDATE);
             }
         }
+    }
+
+    @Override
+    public boolean isOpenedByAnother(@NotNull DBRProgressMonitor monitor) {
+        WeakReference<DBRProgressMonitor> opener = connectMonitor;
+        return opener == null || opener.get() != monitor;
     }
 
     @Nullable
@@ -1288,7 +1406,7 @@ public class DataSourceDescriptor
                 if (monitor.isCanceled()) {
                     // A driver may return successfully after ignoring interruption during initialization.
                     // Throw so the connection failure path releases the partially initialized data source.
-                    throw new DBException("Connection has been canceled");
+                    throw new DBException(CONNECT_CANCELED);
                 }
 
                 if (dataSource != null) {
@@ -1594,13 +1712,18 @@ public class DataSourceDescriptor
             log.error("Datasource is not connected");
             return true;
         }
-        if (connecting) {
+        ConnectionChange change = beginConnectionChange(false, monitor);
+        if (change == null) {
             log.error("Connect/disconnect is in progress");
             return false;
         }
 
-        connecting = true;
-        releaseDataSourceUsers(monitor);
+        try {
+            releaseDataSourceUsers(monitor);
+        } catch (Throwable e) {
+            endConnectionChange(change);
+            throw e;
+        }
         try {
             monitor.beginTask("Disconnect from '" + getName() + "'", 5 + dataSource.getAvailableInstances().size());
 
@@ -1673,7 +1796,7 @@ public class DataSourceDescriptor
                 updateDataSourceObject(false, DBPEvent.Action.OBJECT_UPDATE);
             }
 
-            connecting = false;
+            endConnectionChange(change);
             log.debug("Disconnected (" + getId() + ")");
         }
     }
@@ -1733,7 +1856,7 @@ public class DataSourceDescriptor
 
     public boolean reconnect(final DBRProgressMonitor monitor, boolean reflect)
         throws DBException {
-        if (connecting) {
+        if (isConnecting()) {
             log.debug("Can't reconnect - connect/disconnect is in progress");
             return false;
         }

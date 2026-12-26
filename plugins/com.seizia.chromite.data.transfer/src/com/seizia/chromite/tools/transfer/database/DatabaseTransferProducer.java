@@ -92,6 +92,8 @@ import java.util.Map;
  * - 2026-12-07 가져온 행만 내보내는 설정에서도 같은 규칙으로 저장점을 잡음(앱 변경 291 검토 반영): 그 플래그는 질의를 막지 않는다
  * - 2026-12-15 주석만: 가져온 행 컨테이너가 {@code FLAG_USE_FETCHED_ROWS}를 읽어 문장을 보내지 않음(앱 변경 411,
  *   docs/chromite/swing-data-transfer.md "가져온 행 내보내기"). 트랜잭션 처리는 그대로다
+ * - 2026-12-26 저장된 쿼리 원본: 연결하지 못했으면 아직 여는 중인 데이터 원본으로 넘어가지 않고 오류로 끝냄(결함 726,
+ *   docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -631,8 +633,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                                 if (ds == null) {
                                     throw new DBCException("Can't find datasource "+ dsId);
                                 }
-                                if (!ds.isConnected()) {
-                                    ds.connect(monitor, true, true);
+                                if (!ds.isConnected() && !ds.connect(monitor, true, true)) {
+                                    throw new DBCException("Can't connect to '" + ds.getName() + "'");
                                 }
                                 DBPDataSource dataSource = ds.getDataSource();
                                 SQLQuery query = new SQLQuery(dataSource, queryText);

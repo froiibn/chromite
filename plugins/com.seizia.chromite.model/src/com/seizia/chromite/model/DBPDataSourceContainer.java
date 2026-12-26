@@ -46,6 +46,10 @@ import java.util.Map;
 
 /**
  * DBPDataSourceContainer
+ *
+ * 변경 이력:
+ * - 2026-12-26 {@link #connect}는 진행 중인 다른 연결의 결과를 함께 받고, {@link #isOpenedByAnother}로 누가 연 연결인지 가림(결함 726,
+ *   docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  */
 public interface DBPDataSourceContainer extends
     DBSObject, DBDFormatSettings, DBPNamedObject2, DBPDataSourcePermissionOwner, DBPSecretHolder
@@ -204,12 +208,23 @@ public interface DBPDataSourceContainer extends
     /**
      * Connects to datasource.
      * This is sync method and returns after actual connection establishment.
+     * If another thread connects (or disconnects) this data source right now, waits for it and shares its result.
      * @param monitor progress monitor
      * @param initialize initialize datasource after connect (call DBPDataSource.initialize)
      * @param reflect notify UI about connection state change
-     * @throws DBException on error
+     * @return true if it is connected, by this call or by another one. False if the user canceled the login question, or if
+     * this call could not wait for a connect in progress (nested in it, or in the UI thread)
+     * @throws DBException on error, also when the monitor was canceled
      */
     boolean connect(@NotNull DBRProgressMonitor monitor, boolean initialize, boolean reflect) throws DBException;
+
+    /**
+     * Whether the current connection was opened by a {@link #connect} with another monitor: a caller that gives up its own
+     * connect must not close it then.
+     */
+    default boolean isOpenedByAnother(@NotNull DBRProgressMonitor monitor) {
+        return false;
+    }
 
     /**
      * Disconnects from datasource.

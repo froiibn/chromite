@@ -25,13 +25,16 @@ import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.runtime.DBRProgressListener;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBServiceConnections;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.ConnectJob;
+
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * 모델 계층의 연결 요청({@link DBServiceConnections})을 처리한다.
@@ -41,9 +44,10 @@ import com.seizia.chromite.runtime.jobs.ConnectJob;
  * 서비스가 없으면 연결하지 않고 탐색기가 "Connection was canceled"로 끝난다. 그래서 같은 서비스를 {@code plugin.xml}의
  * {@code com.seizia.chromite.service} 확장으로 등록한다.
  * 동작은 SWT의 {@code DataSourceHandler.connectToDataSource}에서 UI 없는 부분만 옮겼다:
- * 이미 연결 중인 Job이 있으면 그것을 기다리고, 아니면 모델 계층의 {@link ConnectJob}으로 연결한다.
- * 모니터가 있으면(호출자가 이미 백그라운드 Job) 그 스레드에서 바로 연결하고, 없으면 Job을 예약한다.
- * 결과는 {@code onFinish}로 알리고, 받을 곳이 없으면 오류만 {@code DBPPlatformUI.showError}로 보여 준다.
+ * 모델 계층의 {@link ConnectJob}으로 연결한다. 모니터가 있으면(호출자가 이미 백그라운드 Job) 그 스레드에서 바로 연결하고, 없으면 Job을
+ * 예약한다. 이미 연결 중이면 모니터가 있는 호출은 {@code DataSourceDescriptor.connect}가 그 연결의 결과를 기다리고, 없는 호출은 그 Job에 맡긴다.
+ * 결과는 {@code onFinish}로 알리고, 받을 곳이 없으면 오류만 {@code DBPPlatformUI.showError}로 보여 준다. 한 연결의 실패를 함께 받은
+ * 호출들은 그 오류를 한 번만 보인다.
  * 빠진 것: 공유 자격 증명 확인({@code DataSourceHandlerUtils.resolveSharedCredentials}, 팀/클라우드 기능),
  * 기능 사용 통계({@code ConnectionFeatures}), 전역 프록시 설정({@link #getGlobalProxyConfiguration}은 기본값 null).
  *
@@ -54,10 +58,12 @@ import com.seizia.chromite.runtime.jobs.ConnectJob;
  *   (docs/chromite/connection-lifecycle.md "연결 끊김·드라이버 오류 대화상자")
  * - 2026-12-15 오류 표시를 {@link #showConnectError}로 뺌: 결과를 받는 호출(입력한 로그인을 넘긴 연결)도 같은 오류 창을 보임
  *   (앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
+ * - 2026-12-26 연결 중인 Job을 직접 기다리던 것을 {@code connect}에 맡김: 예약된 Job만 기다려, 다른 호출자의 스레드에서 도는 연결이면 바로
+ *   포기했다. 함께 받은 실패는 한 번만 보임(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  */
 public class SwingConnectionService implements DBServiceConnections {
 
-    private static final Log log = Log.getLog(SwingConnectionService.class);
+    private static final Set<Throwable> shownErrors = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     @Override
     public void initConnection(
@@ -66,38 +72,24 @@ public class SwingConnectionService implements DBServiceConnections {
         @Nullable DBRProgressListener onFinish
     ) {
         if (dataSourceContainer.isConnected()) {
-            notifyFinished(onFinish, Status.OK_STATUS, null);
+            notifyFinished(onFinish, Status.OK_STATUS, null, null);
             return;
         }
-        Job[] connectJobs = Job.getJobManager().find(dataSourceContainer);
-        if (connectJobs.length > 0) {
-            // Already connecting: wait for that job instead of opening a second connection
-            IStatus lastResult = null;
-            if (monitor != null && connectJobs.length == 1) {
-                try {
-                    connectJobs[0].join(0, monitor.getNestedMonitor());
-                    lastResult = connectJobs[0] instanceof ConnectJob connectJob ? connectJob.getConnectStatus() : connectJobs[0].getResult();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    log.debug(e);
-                }
-            }
-            if (lastResult == null) {
-                lastResult = dataSourceContainer.isConnected() ? Status.OK_STATUS : Status.CANCEL_STATUS;
-            }
-            notifyFinished(onFinish, lastResult, null);
+        if (monitor == null && Job.getJobManager().find(dataSourceContainer).length > 0) {
+            // Already connecting: that job reports its result
+            notifyFinished(onFinish, dataSourceContainer.isConnected() ? Status.OK_STATUS : Status.CANCEL_STATUS, null, null);
             return;
         }
 
         ConnectJob connectJob = new ConnectJob(dataSourceContainer);
         if (monitor != null) {
             connectJob.runSync(monitor);
-            notifyFinished(onFinish, connectJob.getConnectStatus(), dataSourceContainer);
+            notifyFinished(onFinish, connectJob.getConnectStatus(), connectJob.getConnectError(), dataSourceContainer);
         } else {
             connectJob.addJobChangeListener(new JobChangeAdapter() {
                 @Override
                 public void done(IJobChangeEvent event) {
-                    notifyFinished(onFinish, connectJob.getConnectStatus(), dataSourceContainer);
+                    notifyFinished(onFinish, connectJob.getConnectStatus(), connectJob.getConnectError(), dataSourceContainer);
                 }
             });
             connectJob.schedule();
@@ -110,14 +102,23 @@ public class SwingConnectionService implements DBServiceConnections {
     private static void notifyFinished(
         @Nullable DBRProgressListener onFinish,
         @Nullable IStatus status,
+        @Nullable Throwable error,
         @Nullable DBPDataSourceContainer container
     ) {
         IStatus result = status != null ? status : Status.CANCEL_STATUS;
         if (onFinish != null) {
             onFinish.onTaskFinished(result);
-        } else if (container != null) {
+        } else if (container != null && isFirstToShow(error)) {
             showConnectError(container, result);
         }
+    }
+
+    /**
+     * Callers that waited for one connect get its very exception (DataSourceDescriptor.connect): the first one shows it.
+     * An unattended run shows nothing, so it leaves the error to the others.
+     */
+    private static boolean isFirstToShow(@Nullable Throwable error) {
+        return error == null || UnattendedRuns.current() != null || shownErrors.add(error);
     }
 
     /**

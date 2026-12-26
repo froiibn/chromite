@@ -43,6 +43,28 @@ SWT 대조([swt-parity-audit.md](swt-parity-audit.md))의 4순위 B2 묶음이�
 | 절전 | `model`, `ui.swing` | `DataSourceMonitorJob`(`isInUse`), `ChromiteSwingApplication.installDesktopHandlers` |
 | 문구 | `ui.swing` | `LifecycleMessages`(영어·한국어) |
 
+## 함께 온 연결 요청
+
+끊긴 연결을 여러 곳이 같은 때 필요로 할 수 있다(같은 시각의 예약 실행들, 쿼리 창과 탐색기). 연결은 한 번에 하나만 하고, 나중에 온 호출은 그 연결을
+기다려 결과를 함께 받는다. 기다리는 곳은 `DataSourceDescriptor.connect` 하나다. 연결을 요청하는 경로(아래 표)가 모두 이 함수를 지나고 대부분 결과를
+보지 않아, 호출자마다 기다리게 하면 빠지는 곳이 생긴다.
+
+- 진행 중인 연결이나 끊기는 `ConnectionChange` 하나로 나타낸다. 확인과 시작을 한 잠금 안에서 하므로 두 스레드가 함께 시작하지 못한다.
+- 기다린 호출의 결과: 연결되면 참, 실패하면 **같은 예외**, 사용자가 로그인 질문을 취소했으면 거짓.
+- 스스로 연결하는 때: 진행 중이던 것이 끊기였거나, 그 연결이 **그 호출자의 사정**으로 끝났을 때(취소, 물을 수 없는 예약 실행
+  `DBRQuestionRefusedException`). 그때도 한 호출만 연결하고 나머지는 다시 기다린다.
+- 기다리던 호출을 취소하면 그 기다림만 끝난다. `ConnectJob`은 취소되면 연 연결을 끊는데, `isOpenedByAnother`로 남이 연 연결은 두고 간다.
+- 기다리지 않고 바로 거짓을 돌려주는 때(교착 방지): 연결이나 끊기를 하는 바로 그 스레드의 겹친 호출, EDT(진행 중인 연결이 비밀번호 질문에 EDT를 쓴다).
+  질문 창이 열려 있는 동안 다른 호출은 백그라운드에서 답을 기다린다. 끊기는 자기를 쓰는 Job을 먼저 취소하므로 기다리던 Job이 끊기를 막지 않는다.
+- 연결 대화상자의 테스트와 데이터베이스 목록은 임시 연결이라 서로 기다리지 않는다.
+- 함께 받은 실패의 오류 창은 한 번만 뜬다(`SwingConnectionService.isFirstToShow`, 같은 예외인지로 가림).
+
+| 호출하는 곳 | 경로 |
+|---|---|
+| 쿼리 창, 탐색기 펼치기, Activity Monitor, 검색, 비교, 복사 마법사, Query Library 예약과 매개변수 목록, 데이터 전송의 대상 | `DBUtils.initDataSource` → `SwingConnectionService` → `ConnectJob.runSync` |
+| 연결 메뉴, 연결 대화상자의 연결 | `SwingConnectionService`(모니터 없음) → 예약한 `ConnectJob`. 이미 연결 Job이 있으면 그 Job에 맡김 |
+| 저장된 작업(스크립트 작업, 쿼리 원본, 개체 찾기 `DBUtils.findObjectById`), Agent 도구, 다이어그램, 디버거, 가상 모델 | `connect`를 직접 |
+
 ## 초기화 SQL과 SQLite 확장 승인
 
 SWT 제품은 두 서비스를 `core`(`UIServiceConnectionInitImpl`)와 `ext.sqlite.ui`(`SQLiteExtensionConfirmationImpl`)에 두었다. Swing 제품에는 두 번들이 없어
@@ -495,3 +517,5 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
   모든 JDBC 연결의 Invalidate/Reconnect, 끊긴 세션 다시 열기, 실패한 다시 열기 뒤의 첫 읽기, 쿼리 창 세션의 커밋 방식·DB 선택
 - 2026-12-15 SQLite 확장 오류의 "확장 설정 열기" 링크(앱 변경 376, P50, 결정 D57, `chromite/port-sqlite-extension-settings`). 남은 일에서 뺌
 - 2026-12-15 "끝내기 질문과 다시 묻지 않음"(앱 변경 384, P33, 결정 D8·D9, `chromite/port-dont-ask-again`). 남은 일에서 뺌
+- 2026-12-26 "함께 온 연결 요청": 연결 중에 온 다른 연결 요청이 바로 실패하던 것을 고침(결함 726, `chromite/task-726-wait-for-connect`). 스크립트 작업과
+  저장된 쿼리 원본은 연결의 결과를 본다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 연결 요청, 연결 취소, 다시 연결
