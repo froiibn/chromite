@@ -1,0 +1,319 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.ui.swing;
+
+import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
+import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.impl.jdbc.exec.JDBCPreparedStatementImpl;
+import com.seizia.chromite.model.runtime.DBRBlockingObject;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import org.jkiss.utils.CommonUtils;
+
+import java.sql.Connection;
+import java.sql.ParameterMetaData;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Types;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Types of the bound parameters of a PostgreSQL statement, where the server can't work with the driver's.
+ *
+ * 설계:
+ * <ul>
+ *     <li>PostgreSQL은 {@code ?}마다 형식을 알아야 한다. 드라이버는 글자를 varchar로, 날짜를 형식 없이 보낸다. 그래서 {@code id = :id}에 글자(선택
+ *     목록·조회 목록·정의 없는 매개변수)를 주면 "integer = character varying"으로, {@code :d IS NULL}이나 {@code :ts + interval '1 day'}처럼
+ *     옆에서 형식을 알 수 없는 날짜는 "could not determine data type"이나 다른 형식으로 읽혀 실패했다.</li>
+ *     <li>모든 글자를 형식 없이, 모든 날짜를 형식과 함께 보내는 고정 규칙은 쓰지 않는다. 지금 되는 것이 깨진다: 형식 없는 글자는
+ *     {@code concat(:x)}와 {@code :x IS NULL}을, 형식 있는 날짜는 {@code to_date(:d, '…')}와 time 열 비교를 못 하게 하고, date 열과 비교한 날짜와
+ *     시각의 결과를 바꾼다.</li>
+ *     <li>그래서 드라이버의 바인딩 그대로 서버에 문장을 해석시켜 보고(Describe, 실행하지 않음), 거절할 때만 바꿔 다시 물어본다: 글자는 형식 없이
+ *     (따옴표 친 리터럴과 같음), 날짜는 date·timestamp로. 서버가 받는 첫 조합으로 실행하고, 없으면 드라이버의 바인딩으로 두어 서버의 오류가 그대로
+ *     보인다. 받아들인 문장도 날짜 자리를 날짜가 아닌 형식(interval, integer)으로 읽었으면 날짜에 형식을 준다.</li>
+ *     <li>열린 트랜잭션에서는 거절된 해석이 트랜잭션을 못 쓰게 만들므로 세이브포인트 안에서 묻고 되돌린다. 이미 못 쓰게 된 트랜잭션에서는 묻지 않는다.
+ *     트랜잭션이 없으면 묻는 것이 트랜잭션을 시작하지 않는다. 상태는 pgjdbc만 말해 주므로 다른 드라이버(Redshift 등)는 전처럼 둔다.</li>
+ *     <li>해석은 테이블 잠금을 기다릴 수 있어 실행처럼 취소된다.</li>
+ * </ul>
+ *
+ * 변경 이력:
+ * - 2026-12-26 최초 작성(앱 변경 728, docs/chromite/swing-query-library.md "PostgreSQL의 매개변수 형식")
+ */
+final class PostgreParameterTypes {
+
+    private static final Log log = Log.getLog(PostgreParameterTypes.class);
+
+    private static final String STATE_INDETERMINATE_TYPE = "42P18"; //$NON-NLS-1$
+    private static final String STATE_CANCELED = "57014"; //$NON-NLS-1$
+    // No such operator or function, ambiguous function, different types, no cast
+    private static final Set<String> STATES_WRONG_TYPE = Set.of("42883", "42725", "42804", "42846"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    // What a date sent without a type can be read as
+    private static final Set<String> DATE_TYPES = Set.of(
+        "date", "timestamp", "timestamptz", "time", "timetz", "text", "varchar", "bpchar", "name"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+    private static final Pattern PARAMETER_NUMBER = Pattern.compile("\\$(\\d+)"); //$NON-NLS-1$
+    private static final String SAVEPOINT = "chromite_parameter_types"; //$NON-NLS-1$
+
+    private enum Binding {
+        /** As the driver binds the value: text as varchar, a date without a type. */
+        DRIVER,
+        /** Text without a type: the server finds it, as for a quoted literal. */
+        UNTYPED,
+        /** A date as date or timestamp. */
+        TYPED,
+        /** Text whose type the server can't find: varchar again. */
+        VARCHAR
+    }
+
+    private final PreparedStatement statement;
+    private final List<Object> values;
+    private final List<QueryLibraryParameter.Type> types;
+    private final Binding[] bindings;
+    private final boolean inTransaction;
+
+    private PostgreParameterTypes(
+        @NotNull PreparedStatement statement,
+        @NotNull List<Object> values,
+        @NotNull List<QueryLibraryParameter.Type> types,
+        boolean inTransaction
+    ) {
+        this.statement = statement;
+        this.values = values;
+        this.types = types;
+        this.inTransaction = inTransaction;
+        this.bindings = new Binding[values.size()];
+        Arrays.fill(bindings, Binding.DRIVER);
+    }
+
+    /**
+     * Binds the values of a PostgreSQL statement again where the server does not accept the driver's types. Other
+     * statements stay as they are. Job thread.
+     *
+     * @param statement the statement with the values bound
+     * @throws SQLException the user canceled
+     */
+    static void adjust(
+        @NotNull DBCStatement statement,
+        @NotNull List<Object> values,
+        @NotNull List<QueryLibraryParameter.Type> types
+    ) throws SQLException {
+        if (types.stream().noneMatch(type -> isText(type) || isDate(type))
+            || !(statement.getSession().getDataSource() instanceof PostgreDataSource)
+            || !(statement instanceof JDBCPreparedStatementImpl<?> wrapper)) {
+            return;
+        }
+        PreparedStatement original = wrapper.getOriginal();
+        Connection connection = original.getConnection();
+        String state;
+        try {
+            state = CommonUtils.toString(connection.getClass().getMethod("getTransactionState").invoke(connection)); //$NON-NLS-1$
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            log.debug("Not pgjdbc: parameters stay as the driver binds them"); //$NON-NLS-1$
+            return;
+        }
+        if ("FAILED".equals(state)) { //$NON-NLS-1$
+            return;
+        }
+        DBRProgressMonitor monitor = statement.getSession().getProgressMonitor();
+        monitor.startBlock(new CancelQuery(connection), null);
+        try {
+            new PostgreParameterTypes(original, values, types, "OPEN".equals(state)).choose(); //$NON-NLS-1$
+        } finally {
+            monitor.endBlock();
+        }
+    }
+
+    private void choose() throws SQLException {
+        boolean textOpened = false;
+        boolean datesTyped = false;
+        // Every round changes a parameter that no later round changes back to what it was: it ends
+        while (true) {
+            SQLException error = describe();
+            if (error == null) {
+                return;
+            }
+            String state = CommonUtils.notEmpty(error.getSQLState());
+            if (state.equals(STATE_CANCELED)) {
+                throw error;
+            }
+            if (state.equals(STATE_INDETERMINATE_TYPE) && typeParameter(error)) {
+                continue;
+            }
+            if (STATES_WRONG_TYPE.contains(state)) {
+                if (!textOpened) {
+                    textOpened = true;
+                    if (changeAll(true)) {
+                        continue;
+                    }
+                }
+                if (!datesTyped) {
+                    datesTyped = true;
+                    if (changeAll(false)) {
+                        continue;
+                    }
+                }
+            }
+            // The statement itself is wrong: it runs as the driver binds it and fails with the server's error
+            for (int i = 0; i < bindings.length; i++) {
+                change(i, Binding.DRIVER);
+            }
+            return;
+        }
+    }
+
+    /**
+     * Asks the server for the parameter types.
+     *
+     * @return the server's error, or null if the statement can run
+     */
+    @Nullable
+    private SQLException describe() throws SQLException {
+        while (true) {
+            boolean changed = false;
+            if (inTransaction) {
+                execute("SAVEPOINT " + SAVEPOINT); //$NON-NLS-1$
+            }
+            try {
+                ParameterMetaData metaData = statement.getParameterMetaData();
+                for (int i = 0; i < bindings.length; i++) {
+                    if (bindings[i] == Binding.DRIVER && isDate(types.get(i)) && !DATE_TYPES.contains(metaData.getParameterTypeName(i + 1))) {
+                        // "? + interval", "? + 1": read as another interval or number, and the date's text is not one
+                        change(i, Binding.TYPED);
+                        changed = true;
+                    }
+                }
+            } catch (SQLException e) {
+                if (inTransaction) {
+                    execute("ROLLBACK TO SAVEPOINT " + SAVEPOINT); //$NON-NLS-1$
+                    execute("RELEASE SAVEPOINT " + SAVEPOINT); //$NON-NLS-1$
+                }
+                return e;
+            }
+            if (inTransaction) {
+                execute("RELEASE SAVEPOINT " + SAVEPOINT); //$NON-NLS-1$
+            }
+            if (!changed) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Gives the parameter that the server found no type for its own one.
+     *
+     * @return false if it has it already
+     */
+    private boolean typeParameter(@NotNull SQLException error) throws SQLException {
+        Matcher matcher = PARAMETER_NUMBER.matcher(CommonUtils.notEmpty(error.getMessage()));
+        int index = matcher.find() ? CommonUtils.toInt(matcher.group(1)) - 1 : -1;
+        if (index < 0 || index >= bindings.length) {
+            return false;
+        }
+        if (isDate(types.get(index)) && bindings[index] == Binding.DRIVER) {
+            change(index, Binding.TYPED);
+            return true;
+        }
+        if (bindings[index] == Binding.UNTYPED) {
+            change(index, Binding.VARCHAR);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Sends all text without a type, or all dates with theirs.
+     *
+     * @return false if there was nothing to change
+     */
+    private boolean changeAll(boolean text) throws SQLException {
+        boolean changed = false;
+        for (int i = 0; i < bindings.length; i++) {
+            if (bindings[i] == Binding.DRIVER && (text ? isText(types.get(i)) : isDate(types.get(i)))) {
+                change(i, text ? Binding.UNTYPED : Binding.TYPED);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private void change(int index, @NotNull Binding binding) throws SQLException {
+        if (bindings[index] == binding) {
+            return;
+        }
+        bindings[index] = binding;
+        Object value = values.get(index);
+        QueryLibraryParameter.Type type = types.get(index);
+        switch (binding) {
+            case DRIVER, VARCHAR -> QueryParameterBinder.bindValue(statement, index, value, type);
+            case UNTYPED -> {
+                // For a null too: pgjdbc keeps the type a parameter has when it gets a null without a type
+                statement.setObject(index + 1, CommonUtils.notNull(value, ""), Types.OTHER); //$NON-NLS-1$
+                if (value == null) {
+                    statement.setNull(index + 1, Types.OTHER);
+                }
+            }
+            case TYPED -> {
+                // The java.time values are the ones that pgjdbc sends with a type
+                if (value == null) {
+                    boolean date = type == QueryLibraryParameter.Type.DATE;
+                    statement.setNull(index + 1, date ? Types.DATE : Types.TIMESTAMP, date ? "date" : "timestamp"); //$NON-NLS-1$ //$NON-NLS-2$
+                } else {
+                    statement.setObject(index + 1, value instanceof java.sql.Timestamp timestamp ? timestamp.toLocalDateTime()
+                        : ((java.sql.Date) value).toLocalDate());
+                }
+            }
+        }
+    }
+
+    private void execute(@NotNull String sql) throws SQLException {
+        try (Statement control = statement.getConnection().createStatement()) {
+            control.execute(sql);
+        }
+    }
+
+    private static boolean isText(@NotNull QueryLibraryParameter.Type type) {
+        return switch (type) {
+            case TEXT, CHOICE, LOOKUP -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isDate(@NotNull QueryLibraryParameter.Type type) {
+        return type == QueryLibraryParameter.Type.DATE || type == QueryLibraryParameter.Type.DATETIME;
+    }
+
+    /**
+     * Cancels the question to the server: the statement's own cancel works only while it executes.
+     */
+    private record CancelQuery(@NotNull Connection connection) implements DBRBlockingObject {
+        @Override
+        public void cancelBlock(@NotNull DBRProgressMonitor monitor, @Nullable Thread blockThread) throws DBException {
+            try {
+                connection.getClass().getMethod("cancelQuery").invoke(connection); //$NON-NLS-1$
+            } catch (ReflectiveOperationException e) {
+                throw new DBException("Can't cancel the query", e); //$NON-NLS-1$
+            }
+        }
+    }
+}

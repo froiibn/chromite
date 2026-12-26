@@ -105,6 +105,8 @@ import java.util.Objects;
  * - 2026-11-29 {@link #prepareExecution}: 주 세션을 함께 쓰는 창이 머리말 DB/스키마로 자기 세션을 열 때도({@link SqlEditorPanel#takesOwnSession},
  *   SQL Server·MySQL/MariaDB·Oracle) 같은 질문. 질문의 옮겨 갈 곳은 Database가 없으면 Schema
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
+ * - 2026-12-26 저장은 SQL에 표식이 남은 매개변수의 정의를 지우지 않음. 조회 목록을 실행할 DB/스키마에서 읽음(머리말이 비면 창의 것)
+ *   (앱 변경 728, docs/chromite/swing-query-library.md "찾기", "조회 목록 읽기")
  */
 final class QueryLibraryEditor implements SqlEditorExtension {
 
@@ -631,7 +633,7 @@ final class QueryLibraryEditor implements SqlEditorExtension {
     public SqlParameterBinding prepareExecution(@NotNull SqlEditorPanel editor, @NotNull DBPDataSourceContainer container, @NotNull String sql) {
         QueryLibraryItem current = item.copy();
         applyFields(current, editor.getContent().text());
-        SqlParameterBinding binding = askParameters(editor, current, container, sql);
+        SqlParameterBinding binding = askParameters(editor, current, container, sql, getRunDefaults(editor, current));
         // The query's database in another database instance (PostgreSQL) moves the window off its session when it runs:
         // its own session is reopened there, a shared one is left (SqlEditorPanel.getRunContext). A shared session is also
         // left for a session of the window's own where one session holds every database/schema. Asked first
@@ -670,8 +672,24 @@ final class QueryLibraryEditor implements SqlEditorExtension {
     }
 
     /**
+     * The database/schema a run uses: the header's, else the window's.
+     */
+    @Nullable
+    private static SqlEditorPanel.DefaultObjectNames getRunDefaults(@NotNull SqlEditorPanel editor, @NotNull QueryLibraryItem query) {
+        if (query.getDatabase() != null) {
+            return new SqlEditorPanel.DefaultObjectNames(query.getDatabase(), query.getSchema());
+        }
+        SqlEditorPanel.DefaultObjectNames window = editor.getDefaultObjectNames();
+        if (query.getSchema() == null) {
+            return window;
+        }
+        return new SqlEditorPanel.DefaultObjectNames(window != null ? window.catalog() : null, query.getSchema());
+    }
+
+    /**
      * Asks for the values of the parameters of the SQL that runs (none: no dialog) and makes its binding.
      *
+     * @param defaults the database/schema of the run, for the lookup lists
      * @return the binding, or null if canceled
      */
     @Nullable
@@ -679,19 +697,20 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         @NotNull Component parent,
         @NotNull QueryLibraryItem item,
         @Nullable DBPDataSourceContainer container,
-        @NotNull String sql
+        @NotNull String sql,
+        @Nullable SqlEditorPanel.DefaultObjectNames defaults
     ) {
-        Map<String, Boolean> kinds = QueryParameterBinder.detect(sql);
+        Map<String, Boolean> kinds = QueryParameterBinder.detect(container, sql);
         Map<String, String> values = new LinkedHashMap<>();
         if (!kinds.isEmpty()) {
             List<QueryLibraryParameter> definitions = QueryParameterDefinitionsDialog.merge(item.getParameters(), kinds);
             Map<String, String> lastValues = QueryLibraryState.getLastValues(item);
-            Map<String, String> answer = QueryParameterDialog.open(parent, item.getName(), definitions, kinds, lastValues, container);
+            Map<String, String> answer = QueryParameterDialog.open(parent, item.getName(), definitions, kinds, lastValues, container, defaults);
             if (answer == null) {
                 return null;
             }
             Map<String, String> remembered = new LinkedHashMap<>(lastValues);
-            remembered.putAll(answer);
+            answer.forEach((name, value) -> QueryLibraryParameter.putValue(remembered, name, value));
             QueryLibraryState.setLastValues(item, remembered);
             values.putAll(answer);
         }
@@ -883,7 +902,7 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         if (editor == null) {
             return;
         }
-        Map<String, Boolean> kinds = QueryParameterBinder.detect(editor.getContent().text());
+        Map<String, Boolean> kinds = QueryParameterBinder.detect(getTargetConnection(), editor.getContent().text());
         List<QueryLibraryParameter> edited = QueryParameterDefinitionsDialog.open(editor, parameters, kinds);
         if (edited != null) {
             parameters = edited;
@@ -915,6 +934,15 @@ final class QueryLibraryEditor implements SqlEditorExtension {
     }
 
     /**
+     * The connection the query runs on as far as it is known: the target, else the window's connection.
+     */
+    @Nullable
+    private DBPDataSourceContainer getTargetConnection() {
+        return targetCombo.getSelectedItem() instanceof DBPDataSourceContainer container ? container
+            : editor != null ? editor.getDataSourceContainer() : null;
+    }
+
+    /**
      * Puts the header fields and the SQL into a copy of the query. Definitions of parameters that are no longer in the
      * SQL are dropped.
      */
@@ -939,7 +967,7 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         }
         target.setSql(sql);
         target.getParameters().clear();
-        target.getParameters().addAll(QueryParameterDefinitionsDialog.merge(parameters, QueryParameterBinder.detect(sql)));
+        target.getParameters().addAll(QueryParameterDefinitionsDialog.mergeForSave(parameters, QueryParameterBinder.detect(getTargetConnection(), sql), sql));
     }
 
     /**

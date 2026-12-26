@@ -46,6 +46,8 @@ import java.util.regex.Pattern;
  * - 2026-11-07 ④ 공유: 이름·표시 이름이 비밀번호·토큰처럼 보이는 매개변수의 기본값은 경고 뒤에만 저장(기본값은 공유되는 쿼리 파일에 쓰임)
  *   (docs/chromite/swing-query-library.md "공유")
  * - 2026-11-08 비밀 기본값 경고는 저장 / 취소 단추(취소가 기본) (docs/chromite/swing-frontend.md "실행 확인의 기본 단추")
+ * - 2026-12-26 저장할 정의({@link #mergeForSave}): SQL에 그 표식이 남아 있으면 매개변수로 찾지 못해도 정의를 지우지 않음. 이 대화상자에 보이지
+ *   않는 정의도 그대로 둠 (앱 변경 728, docs/chromite/swing-query-library.md "찾기")
  */
 final class QueryParameterDefinitionsDialog extends JDialog {
 
@@ -56,6 +58,10 @@ final class QueryParameterDefinitionsDialog extends JDialog {
     // Parameter names and labels that suggest a secret value (English and Korean)
     private static final Pattern SECRET_NAME = Pattern.compile(
         "pass(word)?|pwd|secret|token|api[_-]?key|credential|private[_-]?key|비밀번호|암호|토큰", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+
+    // Before a parameter's name: ":" (not "::", a cast) or another prefix that can be set, or the brace of a variable
+    private static final String MARKER_START = "(?:(?<!:):|[@#&%$?{])"; //$NON-NLS-1$
+    private static final String NAME_END = "(?![\\p{L}\\p{N}_$])"; //$NON-NLS-1$
 
     private final List<QueryLibraryParameter> parameters = new ArrayList<>();
     private final Map<String, Boolean> kinds;
@@ -142,7 +148,8 @@ final class QueryParameterDefinitionsDialog extends JDialog {
      *
      * @param current the query's definitions (not changed)
      * @param kinds   parameters found in the SQL ({@link QueryParameterBinder#detect})
-     * @return the new definitions (one per parameter of the SQL), or null if canceled
+     * @return the new definitions (one per parameter of the SQL, and the current ones the dialog did not show), or null if
+     * canceled
      */
     @Nullable
     static List<QueryLibraryParameter> open(@NotNull Component parent, @NotNull List<QueryLibraryParameter> current, @NotNull Map<String, Boolean> kinds) {
@@ -150,7 +157,36 @@ final class QueryParameterDefinitionsDialog extends JDialog {
         Window owner = SwingUtilities.getWindowAncestor(parent);
         QueryParameterDefinitionsDialog dialog = new QueryParameterDefinitionsDialog(owner != null ? owner : JOptionPane.getRootFrame(), parameters, kinds);
         dialog.setVisible(true);
-        return dialog.accepted ? dialog.parameters : null;
+        if (!dialog.accepted) {
+            return null;
+        }
+        List<QueryLibraryParameter> result = new ArrayList<>(dialog.parameters);
+        current.stream().filter(parameter -> !contains(parameters, parameter)).forEach(result::add);
+        return result;
+    }
+
+    /**
+     * The definitions that a save writes: those of the parameters found, and those whose marker the SQL still has where
+     * none was found (a comment, a statement that is not complete yet, another connection's quoting).
+     */
+    @NotNull
+    static List<QueryLibraryParameter> mergeForSave(
+        @NotNull List<QueryLibraryParameter> current,
+        @NotNull Map<String, Boolean> kinds,
+        @NotNull String sql
+    ) {
+        List<QueryLibraryParameter> result = merge(current, kinds);
+        for (QueryLibraryParameter parameter : current) {
+            if (!contains(result, parameter) && Pattern.compile(MARKER_START + Pattern.quote(parameter.getName()) + NAME_END,
+                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(sql).find()) {
+                result.add(parameter.copy());
+            }
+        }
+        return result;
+    }
+
+    private static boolean contains(@NotNull List<QueryLibraryParameter> parameters, @NotNull QueryLibraryParameter parameter) {
+        return parameters.stream().anyMatch(other -> other.getName().equalsIgnoreCase(parameter.getName()));
     }
 
     /**

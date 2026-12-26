@@ -33,6 +33,7 @@ import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Query Library 쿼리의 매개변수 정의 하나(이름, 표시 이름, 형식, 기본값, 필수, 선택 목록, 조회 쿼리).
@@ -49,6 +50,8 @@ import java.util.Locale;
  * - 2026-12-26 달력에서 고른 날짜의 글자({@link #formatDate})(앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
  * - 2026-12-26 날짜와 시각도 없는 날짜를 거절함. 전에는 {@code 2026-02-30 10:00}이 2026-02-28로 바인딩됐다
  *   (앱 변경 720, docs/chromite/swing-query-library.md "정의 (Parameters…)")
+ * - 2026-12-26 숫자 {@code 10.0}을 정수로 바꾸지 않음(소수점이 있으면 소수: {@code :n / 4}가 2가 되던 문제). 이름은 대소문자를 가리지 않고 값을
+ *   찾고 바꿈({@link #findValue}, {@link #putValue}) (앱 변경 728, 같은 문서 "찾기", "매개변수 바인딩")
  */
 final class QueryLibraryParameter {
 
@@ -197,6 +200,31 @@ final class QueryLibraryParameter {
     }
 
     /**
+     * The value of a parameter in values by name. Names that differ only in case are one parameter; the same spelling wins.
+     */
+    @Nullable
+    static String findValue(@NotNull Map<String, String> values, @NotNull String name) {
+        String value = values.get(name);
+        if (value != null) {
+            return value;
+        }
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(name)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Sets the value of a parameter in values by name, in place of one under another spelling.
+     */
+    static void putValue(@NotNull Map<String, String> values, @NotNull String name, @NotNull String value) {
+        values.keySet().removeIf(key -> !key.equals(name) && key.equalsIgnoreCase(name));
+        values.put(name, value);
+    }
+
+    /**
      * Whether the definition says nothing besides the name (it is then not written to the file).
      */
     boolean isPlain() {
@@ -241,8 +269,9 @@ final class QueryLibraryParameter {
                 } catch (NumberFormatException e) {
                     throw new IllegalArgumentException(NLS.bind(ToolsMessages.param_error_number, value));
                 }
-                // Integers bind as INTEGER/BIGINT so that integer-only server functions accept them
-                if (number.scale() <= 0 || number.stripTrailingZeros().scale() <= 0) {
+                // Integers bind as INTEGER/BIGINT so that integer-only server functions accept them. 10.0 is a decimal, as
+                // in SQL: it divides as one
+                if (number.scale() <= 0) {
                     try {
                         long longValue = number.longValueExact();
                         yield longValue >= Integer.MIN_VALUE && longValue <= Integer.MAX_VALUE ? (Object) (int) longValue : (Object) longValue;

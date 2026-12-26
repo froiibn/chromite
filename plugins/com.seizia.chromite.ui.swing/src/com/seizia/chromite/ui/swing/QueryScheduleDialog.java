@@ -29,6 +29,7 @@ import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 쿼리의 "Schedule…": 예약 실행 정의(언제, 어느 서버, 매개변수 값, 알림 조건, 사용 여부)와 이 PC에서 돌릴지를 정한다.
@@ -52,6 +53,8 @@ import java.util.Map;
  * - 2026-12-26 Parameters 표를 {@link QueryParameterForm}으로 바꿈(표시 이름, 형식별 입력, 확인할 때 검사), 바꾸지 않은 값과 칸이 없는 값을 그대로 둠
  *   (앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
  * - 2026-12-26 읽을 수 없는 일정이면 열 때 그 값을 오류 줄에 보임(결함 725)
+ * - 2026-12-26 값의 이름은 대소문자를 가리지 않음(SQL이 {@code :Min}이면 {@code param.min}). 조회 목록을 쿼리의 DB/스키마에서 읽음
+ *   (앱 변경 728, 같은 문서 "예약 실행", "조회 목록 읽기")
  */
 final class QueryScheduleDialog extends JDialog {
 
@@ -98,6 +101,8 @@ final class QueryScheduleDialog extends JDialog {
     private final List<JCheckBox> targetBoxes = new ArrayList<>();
     private final List<TargetChoice> targetChoices = new ArrayList<>();
     private final QueryParameterForm parametersForm;
+    // The query's database/schema, for the lookup lists
+    private final SqlEditorPanel.DefaultObjectNames defaults;
     // The values as the fields showed them first: what was not changed is not written
     private final Map<String, String> openedValues;
     // Null for a query without a schedule
@@ -152,7 +157,10 @@ final class QueryScheduleDialog extends JDialog {
         // and a scroll pane's minimum is one line: keep a few rows
         targetsScroll.setMinimumSize(new Dimension(160, 80));
 
-        Map<String, Boolean> kinds = QueryParameterBinder.detect(item.getSql());
+        defaults = new SqlEditorPanel.DefaultObjectNames(item.getDatabase(), item.getSchema());
+        Map<String, Boolean> kinds = QueryParameterBinder.detect(targets.stream()
+            .map(target -> QueryLibraryEditor.findConnection(target.id(), target.name()))
+            .filter(Objects::nonNull).findFirst().orElse(null), item.getSql());
         parametersForm = new QueryParameterForm(
             QueryParameterForm.createFields(QueryParameterDefinitionsDialog.merge(item.getParameters(), kinds), kinds),
             schedule.getParameterValues(), this::getLookupTarget, true, this::showParametersMessage);
@@ -280,10 +288,10 @@ final class QueryScheduleDialog extends JDialog {
         for (int i = 0; i < targetBoxes.size(); i++) {
             if (targetBoxes.get(i).isSelected()) {
                 TargetChoice choice = targetChoices.get(i);
-                return new QueryParameterForm.LookupTarget(choice.container(), choice.container() != null ? null : choice.toString());
+                return new QueryParameterForm.LookupTarget(choice.container(), choice.container() != null ? null : choice.toString(), defaults);
             }
         }
-        return new QueryParameterForm.LookupTarget(null, ToolsMessages.schedule_error_connections);
+        return new QueryParameterForm.LookupTarget(null, ToolsMessages.schedule_error_connections, null);
     }
 
     private void showParametersMessage() {
@@ -375,10 +383,9 @@ final class QueryScheduleDialog extends JDialog {
             if (savedSchedule != null && value.equals(openedValues.get(name))) {
                 return;
             }
+            QueryLibraryParameter.putValue(values, name, value);
             if (value.isEmpty()) {
                 values.remove(name);
-            } else {
-                values.put(name, value);
             }
         });
     }
