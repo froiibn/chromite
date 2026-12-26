@@ -1108,8 +1108,8 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   채운 파일에 비교해 10개 스크립트를 만들고 쿼리 창에서 실행했다. 고치기 전에는 SQLite가 문장의 44~70 %를 거절했고(예: PostgreSQL → 빈 파일 32개 중 20개) 이제 거절이 없다.
   키는 다른 연결에서 `PRAGMA table_info`·`index_list`·`foreign_key_list`·`foreign_key_check`로 읽어 원본과 맞춰 보았고, 있던 행은 그대로다. 다른 대상(PostgreSQL·
   SQL Server·MariaDB·Oracle, 원본 다섯 가지, 빈 대상과 일부 대상, 40쌍)의 스크립트는 고치기 전과 바이트까지 같다.
-- 다시 비교하면 남는 것: 위의 주석 항목, 그리고 SQLite 모델이 다르게 읽는 것. 문자열 형식의 길이(`varchar(10)`), 인덱스 열의 `DESC`(같은 인덱스를 지우고 다시 만드는 문장이 나온다), 기본 키가
-  아닌 열(UNIQUE, 고유 인덱스)을 가리키는 외래 키(드라이버가 참조 키로 언제나 기본 키 이름을 알려 주어 `ForeignKeysCache`가 열을 잃는다). 스크립트의 결함이 아니라 읽기의 결함이다.
+- 다시 비교하면 남는 것: 위의 주석 항목, 그리고 SQLite가 형식의 일부로 다루지 않는 문자열 형식의 길이(`varchar(10)`). 인덱스 열의 `DESC`와 UNIQUE 열·고유 인덱스를 가리키는 외래 키도
+  남았는데 읽기를 고쳤다(작업 744, [sqlite-metadata.md](sqlite-metadata.md)).
 - 확인하지 못한 것: Hive, Databricks, CUBRID 샤드는 서버가 없어 관리자 코드로만 판단했다.
 
 ## 설계 결정

@@ -38,8 +38,10 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-16 최초 작성: SQLite 테이블 다시 만들기가 저장된 정의를 잃지 않게(결함 430, docs/chromite/swing-table-designer.md
  *   "SQLite 테이블 다시 만들기")
+ * - 2026-12-26 외래 키를 선언한 순서대로 읽음({@link #getForeignKeys}): SQLite의 pragma는 외래 키의 이름을 알려 주지 않는다. 메타 모델이
+ *   쓰므로 공개 클래스로 바꿈 (작업 744, docs/chromite/sqlite-metadata.md)
  */
-final class SQLiteTableDefinition {
+public final class SQLiteTableDefinition {
 
     private enum Kind { SPACE, COMMENT, WORD, QUOTED, STRING, PUNCT }
 
@@ -50,6 +52,14 @@ final class SQLiteTableDefinition {
      * One comma-separated part of the column list: a column definition or a table constraint (indexes into {@link #tokens}).
      */
     private record Item(int first, int last) {
+    }
+
+    /**
+     * A foreign key as declared.
+     *
+     * @param name the constraint name, null if it has none
+     */
+    public record ForeignKey(@Nullable String name, @NotNull List<String> columns, @NotNull String refTable) {
     }
 
     private final String text;
@@ -66,7 +76,7 @@ final class SQLiteTableDefinition {
      * @return null if the text is not a {@code CREATE TABLE … (…)} statement
      */
     @Nullable
-    static SQLiteTableDefinition parse(@NotNull String text) {
+    public static SQLiteTableDefinition parse(@NotNull String text) {
         SQLiteTableDefinition definition = new SQLiteTableDefinition(text);
         for (Token token : tokenize(text)) {
             if (token.kind() != Kind.SPACE && token.kind() != Kind.COMMENT) {
@@ -74,6 +84,38 @@ final class SQLiteTableDefinition {
             }
         }
         return definition.splitItems() ? definition : null;
+    }
+
+    /**
+     * The foreign keys in the order they are declared.
+     */
+    @NotNull
+    public List<ForeignKey> getForeignKeys() {
+        List<ForeignKey> keys = new ArrayList<>();
+        for (Item item : items) {
+            int start = item.first();
+            String constraintName = null;
+            if (isWord(start, "CONSTRAINT")) {
+                constraintName = identifier(start + 1);
+                start += 2;
+            }
+            if (isWord(start, "FOREIGN") && isWord(start + 1, "KEY") && isPunct(start + 2, '(')) {
+                int close = matchingClose(start + 2);
+                if (close > 0 && isWord(close + 1, "REFERENCES")) {
+                    keys.add(new ForeignKey(constraintName, identifierList(start + 2, close), identifier(close + 2)));
+                }
+            } else if (!isTableConstraintStart(item.first())) {
+                for (int k = item.first() + 1; k <= item.last(); k++) {
+                    if (isPunct(k, '(')) {
+                        k = matchingClose(k);
+                    } else if (isWord(k, "REFERENCES")) {
+                        String name = k - 2 > item.first() && isWord(k - 2, "CONSTRAINT") ? identifier(k - 1) : null;
+                        keys.add(new ForeignKey(name, List.of(identifier(item.first())), identifier(k + 1)));
+                    }
+                }
+            }
+        }
+        return keys;
     }
 
     /**
