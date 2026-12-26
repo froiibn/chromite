@@ -49,6 +49,8 @@ import java.util.Set;
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 자기 참조의 ON UPDATE 동작을 읽음({@link SelfReference#onUpdate}): 참조된 열을 바꾸면 다른 행이 말없이 비워졌다
  * - 2026-12-27 조인이 키로 행을 이을 수 있는지({@link #isEqualOnlyToItself}) (작업 765)
+ * - 2026-12-27 결과 표의 저장이 쓸 DELETE({@link #getDelete}), 생성된 키의 열({@link #generatedColumn}), 롤백되는 테이블인지
+ *   ({@link #transactional}), 중복을 말없이 처리하는지({@link #conflictActions}) (작업 766)
  */
 abstract class SQLUndoTable {
 
@@ -126,6 +128,9 @@ abstract class SQLUndoTable {
      * @param onUpdate what the server does to the rows that refer to a changed key: CASCADE, SET NULL and so on, empty for nothing
      */
     record SelfReference(@NotNull List<String> columns, @NotNull List<String> parentColumns, @NotNull String onUpdate) {
+        boolean isUpdateCascade() {
+            return onUpdate.startsWith("CASCADE");
+        }
     }
 
     // Set by the subclasses
@@ -135,6 +140,13 @@ abstract class SQLUndoTable {
     boolean triggers;
     // A statement that ends with an error may have changed rows all the same
     boolean failureMayChange;
+    // A rollback undoes what a statement did to the table
+    boolean transactional = true;
+    // The server may skip a row or replace another one instead of refusing a duplicate
+    boolean conflictActions;
+    // The column that takes the one value a driver gives back for a new row without a name, null when there is none
+    @Nullable
+    String generatedColumn;
     final List<Column> columns = new ArrayList<>();
     // The primary key first
     final List<Key> keys = new ArrayList<>();
@@ -233,7 +245,17 @@ abstract class SQLUndoTable {
         for (int i = 0; i < columns.size(); i++) {
             text.append(i == 0 ? "" : ", ").append(columns.get(i).quotedName()).append(" = ").append(values.get(i));
         }
-        text.append(" WHERE ");
+        return text.append(getCondition(keys, keyValues)).toString();
+    }
+
+    @NotNull
+    String getDelete(@NotNull List<Column> keys, @NotNull List<String> keyValues) {
+        return "DELETE FROM " + fullName + getCondition(keys, keyValues);
+    }
+
+    @NotNull
+    private static String getCondition(@NotNull List<Column> keys, @NotNull List<String> keyValues) {
+        StringBuilder text = new StringBuilder(" WHERE ");
         for (int i = 0; i < keys.size(); i++) {
             text.append(i == 0 ? "" : " AND ").append(keys.get(i).quotedName()).append(" = ").append(keyValues.get(i));
         }

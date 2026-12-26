@@ -100,6 +100,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-27 트랜잭션이 쥔 열린 커서 {@code editor_status_txn_hold_cursor} (작업 769, docs/chromite/idle-transactions.md)
  * - 2026-12-27 결과를 알 수 없는 저장 {@code editor_grid_commit_unknown}, {@code _statement_unknown}, {@code _lost_before_commit},
  *   {@code _manual_commit}, {@code _save_unknown} (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
+ * - 2026-12-27 결과 표 저장의 되돌리기 스크립트 {@code editor_grid_undo_*} (작업 766)
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -498,6 +499,11 @@ public class EditorMessages extends NLS {
     public static String editor_grid_reason_no_data_changes;
     public static String editor_grid_reason_no_editable_columns;
     public static String editor_grid_update_in_progress;
+    public static String editor_grid_undo_different;
+    public static String editor_grid_undo_missing;
+    public static String editor_grid_undo_no_count;
+    public static String editor_grid_undo_note_unknown;
+    public static String editor_grid_undo_unknown;
 
     // Result source (ResultSetSource)
     public static String editor_source_no_filters;

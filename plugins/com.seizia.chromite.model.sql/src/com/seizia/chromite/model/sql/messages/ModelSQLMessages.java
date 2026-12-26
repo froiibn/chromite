@@ -78,7 +78,7 @@ public class ModelSQLMessages extends NLS {
     // The rows an UPDATE or DELETE will hit (com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview)
     public static String model_sql_affected_rows_session;
 
-    // An undo script for an UPDATE or DELETE (com.seizia.chromite.model.sql.exec.SQLUndoScript)
+    // An undo script for an UPDATE, a DELETE or a save of the result grid (com.seizia.chromite.model.sql.exec.SQLUndoScript, SQLUndoRowChanges)
     public static String model_sql_undo_refused_database;
     public static String model_sql_undo_refused_table;
     public static String model_sql_undo_refused_session;
@@ -96,6 +96,19 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_undo_refused_cascade_update;
     public static String model_sql_undo_refused_changed;
     public static String model_sql_undo_refused_unreadable;
+    public static String model_sql_undo_refused_open_transaction;
+    public static String model_sql_undo_refused_next_transaction;
+    public static String model_sql_undo_refused_shared_transaction;
+    public static String model_sql_undo_refused_server_auto_commit;
+    public static String model_sql_undo_refused_session_settings;
+    public static String model_sql_undo_refused_engine;
+    public static String model_sql_undo_refused_no_transactions;
+    public static String model_sql_undo_refused_conflict;
+    public static String model_sql_undo_refused_tables;
+    public static String model_sql_undo_refused_child_rows;
+    public static String model_sql_undo_refused_grid_key;
+    public static String model_sql_undo_refused_same_row;
+    public static String model_sql_undo_refused_trigger_key;
     public static String model_sql_undo_header_title;
     public static String model_sql_undo_header_connection;
     public static String model_sql_undo_header_rows;
@@ -105,6 +118,13 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_undo_header_trigger_key;
     public static String model_sql_undo_header_order;
     public static String model_sql_undo_header_unique;
+    public static String model_sql_undo_header_grid;
+    public static String model_sql_undo_header_added;
+    public static String model_sql_undo_header_gone;
+    public static String model_sql_undo_header_stale;
+    public static String model_sql_undo_header_missing;
+    public static String model_sql_undo_header_count;
+    public static String model_sql_undo_header_no_count;
 
     static {
         // initialize resource bundle

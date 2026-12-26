@@ -55,6 +55,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 결과 문자 집합, {@code sql_select_limit}, {@code sql_mode}, 숨긴 기본 키를 확인: 글자를 잃은 스크립트가 만들어지거나 틀린 이유가
  *   보였다. 자기 참조의 ON UPDATE 동작을 읽음
  * - 2026-12-27 조인은 MySQL의 TIMESTAMP 키로 행을 잇지 않음({@link #isEqualOnlyToItself}) (작업 765)
+ * - 2026-12-27 결과 표의 저장이 쓸 자동 증가 열, 롤백되지 않는 엔진, 시간대를 정한 DELETE (작업 766)
  */
 final class SQLUndoTableMySQL extends SQLUndoTable {
 
@@ -111,6 +112,7 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
         }
         // The others keep the rows changed before the error
         failureMayChange = !"INNODB".equalsIgnoreCase(table[3]);
+        transactional = !failureMayChange;
         database = table[0];
         name = table[1];
         checkWrittenName(database);
@@ -125,6 +127,9 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
             String quoted = quoteName(row[0]);
             String extra = row[3] == null ? "" : row[3];
             boolean generated = extra.contains("virtual generated") || extra.contains("stored generated") || extra.contains("persistent");
+            if (extra.contains("auto_increment")) {
+                generatedColumn = row[0];
+            }
             columns.add(new Column(row[0], quoted, !generated, extra.contains("on update"),
                 getCodec(quoted, row[1], row[2], row[4], extra.contains("auto_increment"))));
         }
@@ -331,6 +336,12 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
         @NotNull List<String> keyValues
     ) {
         return withTimeZone(super.getUpdate(columns, values, keys, keyValues));
+    }
+
+    @NotNull
+    @Override
+    String getDelete(@NotNull List<Column> keys, @NotNull List<String> keyValues) {
+        return withTimeZone(super.getDelete(keys, keyValues));
     }
 
     // MySQL may compare them in the time zone of the session, where an hour comes twice when daylight saving time ends

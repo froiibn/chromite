@@ -87,6 +87,8 @@ import java.util.Map;
  *   원본 행의 생성 열 값을 가져 서버가 거절했다 (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
  * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션 안의 저장도 저장점까지만 롤백하고, 이때는 트랜잭션 전체를 롤백하지 않음(사용자가
  *   연 것이다). 저장점은 {@link SessionSavepoints}로 만듦 (작업 751, docs/chromite/swing-grid-editing.md "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
+ * - 2026-12-27 저장의 문장 앞뒤에서 같은 트랜잭션으로 일할 자리({@link #beforeStatements}, {@link #afterStatements}): 되돌리기 스크립트가 바뀔
+ *   행의 값과 새 키를 읽는다. 오류는 실패한 문장처럼 저장을 되돌린다 (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -124,10 +126,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     private final List<DBEPersistAction> actions;
     protected boolean autocommit = true;
     // The save runs in a transaction: manual commit mode, or one the user began with a statement in auto-commit mode
-    private boolean inTransaction;
+    protected boolean inTransaction;
     protected DBCSavepoint savepoint;
     // The session's transaction held nothing to lose before the save: a failure rolls back the whole transaction
-    private boolean ownTransaction;
+    protected boolean ownTransaction;
     @NotNull
     private FailedSaveRollback failedSaveRollback = FailedSaveRollback.NONE;
     protected final M model;
@@ -517,6 +519,14 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             }
         }
         try {
+            if (!generateScript) {
+                try {
+                    beforeStatements(session);
+                } catch (DBException | RuntimeException e) {
+                    rollbackChanges(session, false);
+                    return e;
+                }
+            }
             for (DBDDataStatementInfo statement : deleteStatements) {
                 if (monitor.isCanceled()) {
                     return cancelStatements(session, generateScript);
@@ -606,6 +616,14 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 }
                 monitor.worked(1);
             }
+            if (!generateScript) {
+                try {
+                    afterStatements(session);
+                } catch (DBException | RuntimeException e) {
+                    rollbackChanges(session, false);
+                    return e;
+                }
+            }
             if (monitor.isCanceled()) {
                 // Canceled after the last statement, while the savepoint is still there: undone as a cancel between statements
                 return cancelStatements(session, generateScript);
@@ -634,6 +652,20 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 }
             }
         }
+    }
+
+    /**
+     * Called in the save's transaction before its first statement, after the savepoint. An error ends the save as a failed
+     * statement does.
+     */
+    protected void beforeStatements(@NotNull DBCSession session) throws DBException {
+    }
+
+    /**
+     * Called in the save's transaction after its last statement ran, before anything is committed. An error ends the save as
+     * a failed statement does.
+     */
+    protected void afterStatements(@NotNull DBCSession session) throws DBException {
     }
 
     /**

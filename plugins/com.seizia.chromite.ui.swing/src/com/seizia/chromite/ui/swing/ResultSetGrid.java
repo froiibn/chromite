@@ -261,6 +261,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 커밋의 답이 오지 않은 저장은 저장 여부를 알 수 없다고 알리고 변경을 보류로 남김. 커밋 전에 연결이 끊긴 저장, 롤백하지 못한 저장,
  *   자동 커밋을 되돌리지 못한 저장도 따로 알림. 전에는 모두 "아무것도 저장하지 않음"이라고 했다
  *   (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
+ * - 2026-12-27 저장 확인에 되돌리기 스크립트의 확인란({@link UndoScriptRow})과 만들 수 없는 이유, 저장한 뒤의 알림 (작업 766,
+ *   docs/chromite/undo-script.md "결과 표의 저장")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -353,6 +355,13 @@ final class ResultSetGrid extends JPanel {
         void appendMessage(@NotNull String text);
 
         void appendError(@NotNull String text);
+
+        /**
+         * Tells about the undo script of a save; a query window adds a link that opens it.
+         */
+        default void appendUndoScript(@NotNull SqlEditorPanel.UndoOutcome outcome, @NotNull DBPDataSourceContainer container) {
+            appendMessage(outcome.message());
+        }
 
         /**
          * Brings the Messages tab to the front (a save failed).
@@ -1773,6 +1782,7 @@ final class ResultSetGrid extends JPanel {
      * @return true to save; false if the user canceled or the statements could not be made (the changes stay pending)
      */
     private boolean confirmSave(@NotNull ResultSetEditPersister persister, @NotNull String tableName) {
+        persister.setUndoScript(UndoScripts.isSaving());
         DataUpdaterJob job = persister.createScriptJob();
         ProgressDialog.waitForJob(EditorMessages.editor_grid_preview_job, job);
         if (job.getError() != null) {
@@ -1783,9 +1793,19 @@ final class ResultSetGrid extends JPanel {
         String header = NLS.bind(EditorMessages.editor_grid_preview_header, new Object[]{
             container.getName(),
             persister.getInsertCount(), persister.getUpdateCount(), persister.getDeleteCount()});
+        UndoScriptRow[] undoRow = new UndoScriptRow[1];
+        undoRow[0] = new UndoScriptRow(() -> {
+            persister.setUndoScript(undoRow[0].isUndoSelected());
+            if (undoRow[0].isUndoSelected()) {
+                ProgressDialog.waitForJob(EditorMessages.editor_grid_preview_job, persister.createScriptJob());
+                showUndoRefusal(persister, undoRow[0]);
+            }
+        });
+        showUndoRefusal(persister, undoRow[0]);
         if (ScriptPreviewDialog.confirmSave(this, container, EditorMessages.editor_grid_preview_title, header,
             persister.getScript(EditorMessages.editor_grid_preview_comment), EditorMessages.editor_common_save,
-            persister.hasChildReferences() ? showScript -> createDeleteChildRowsOption(persister, showScript) : null)) {
+            persister.hasChildReferences() ? showScript -> createDeleteChildRowsOption(persister, showScript, undoRow[0]) : null, undoRow[0])) {
+            persister.setUndoScript(undoRow[0].isUndoSelected());
             return true;
         }
         transientStatus = NLS.bind(EditorMessages.editor_grid_save_canceled, getChangeCount());
@@ -1794,12 +1814,25 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
+     * Shows why the last script job found that no undo script can be made, or that one can.
+     */
+    private static void showUndoRefusal(@NotNull ResultSetEditPersister persister, @NotNull UndoScriptRow undoRow) {
+        String refusal = persister.getUndoRefusal();
+        undoRow.setBox(refusal == null, refusal == null && UndoScripts.isSaving());
+        undoRow.showLine(refusal, false);
+    }
+
+    /**
      * The preview's "Delete child rows" (SWT {@code SavePreviewDialog} "Delete cascade"): off when the preview opens and
      * not remembered. A change makes the statements again (the child rows are read in a job with a progress dialog) and
      * shows them; if that fails or is canceled, the box goes back to the setting of the script shown.
      */
     @NotNull
-    private JComponent createDeleteChildRowsOption(@NotNull ResultSetEditPersister persister, @NotNull Consumer<String> showScript) {
+    private JComponent createDeleteChildRowsOption(
+        @NotNull ResultSetEditPersister persister,
+        @NotNull Consumer<String> showScript,
+        @NotNull UndoScriptRow undoRow
+    ) {
         JCheckBox box = new JCheckBox(GridEditMessages.gridedit_delete_child_rows);
         box.setToolTipText(GridEditMessages.gridedit_delete_child_rows_tip);
         box.addActionListener(e -> {
@@ -1810,6 +1843,7 @@ final class ResultSetGrid extends JPanel {
             Throwable error = job.getError();
             if (error == null) {
                 showScript.accept(persister.getScript(EditorMessages.editor_grid_preview_comment));
+                showUndoRefusal(persister, undoRow);
                 return;
             }
             if (!(error instanceof DBInterruptedException)) {
@@ -1836,6 +1870,7 @@ final class ResultSetGrid extends JPanel {
         SwingIdleTransactionService.FailedCommit failedCommit = outcome.failedCommit();
         if (failedCommit == SwingIdleTransactionService.FailedCommit.LOST) {
             reportSaveUnknown(tableName, error != null ? error : commitError, EditorMessages.editor_grid_commit_unknown);
+            reportUndoScript(outcome);
         } else if (error != null && outcome.connectionLost()) {
             reportSaveInterrupted(tableName, error, outcome.transaction());
         } else if (error == null && commitError != null && failedCommit == SwingIdleTransactionService.FailedCommit.ROLLED_BACK) {
@@ -1861,6 +1896,7 @@ final class ResultSetGrid extends JPanel {
                 host.appendError(failed + "\n" + ErrorText.describe(commitError)); //$NON-NLS-1$
                 host.showMessages();
             }
+            reportUndoScript(outcome);
             host.appendMessage(NLS.bind(EditorMessages.editor_grid_save_time, System.currentTimeMillis() - startTime));
             if (isDisplayable()) {
                 ResultSetEditPersister.refreshRows(editModel, refreshRows, refreshed -> {
@@ -1870,10 +1906,17 @@ final class ResultSetGrid extends JPanel {
             }
         } else {
             reportSaveError(tableName, error, outcome.transaction(), outcome.rollback(), !outcome.executedRows().isEmpty());
+            reportUndoScript(outcome);
         }
         if (outcome.manualCommit()) {
             host.appendError(EditorMessages.editor_grid_manual_commit);
             host.showMessages();
+        }
+    }
+
+    private void reportUndoScript(@NotNull ResultSetEditPersister.Outcome outcome) {
+        if (outcome.undoScript() != null) {
+            host.appendUndoScript(outcome.undoScript(), editModel.getExecutionContext().getDataSource().getContainer());
         }
     }
 

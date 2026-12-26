@@ -29,7 +29,6 @@ import com.seizia.chromite.model.sql.exec.SQLUndoRefusedException;
 import com.seizia.chromite.model.sql.exec.SQLUndoScript;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
-import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.jkiss.code.NotNull;
@@ -75,7 +74,8 @@ import java.util.function.Consumer;
  * - 2026-12-26 {@link #confirmWithRows}: 서버가 뺀 큰 값은 크기로 보이고, 행을 보이지 못하면 표 자리에 이유 한 줄을 둠
  * - 2026-12-27 파서가 읽지 못하는 DELETE({@code DELETE FROM a FROM …})도 "지워질 행"으로 보임. 조인한 문장도 행을 센다 (docs/chromite/undo-script.md)
  * - 2026-12-27 확인란 아래의 이유를 한 줄로 자르지 않고 줄을 바꿔 다 보임({@link WrappingNote}): 영어 문구가 기본 폭에서 잘렸다
- * - 2026-12-27 그 줄의 600자 자르기가 두 반쪽 문자를 가르지 않음({@link GeneralUtils#characterEnd}, 작업 774)
+ * - 2026-12-27 그 줄의 600자 자르기가 두 반쪽 문자를 가르지 않음({@code GeneralUtils.characterEnd}, 작업 774)
+ * - 2026-12-27 되돌리기 스크립트의 확인란과 이유 줄을 {@link UndoScriptRow}로 옮김: 결과 표의 저장 확인도 씀 (작업 766)
  */
 final class SqlConfirmDialog extends JDialog {
 
@@ -539,16 +539,11 @@ final class SqlConfirmDialog extends JDialog {
      * The number of the rows and the first of them, under the SQL, and the choice of the undo script.
      */
     private static final class AffectedRowsPanel extends JPanel {
-        // The reason wraps, but a long error or many column names must leave room for the SQL: the rest is in the tooltip
-        private static final int MAX_UNDO_LINE_LENGTH = 600;
-
         private final boolean delete;
         private final ResultSetDisplayOptions displayOptions;
         private final JLabel spinner = SpinnerIcon.createLabel();
         private final JLabel line = new JLabel(EditorMessages.editor_sql_affected_counting);
-        private final JCheckBox undoBox = new JCheckBox(EditorMessages.editor_sql_undo_save);
-        // Why there is no script; hidden while there is nothing to say
-        private final JTextArea undoLine = new WrappingNote(" "); //$NON-NLS-1$
+        private final UndoScriptRow undoRow = new UndoScriptRow(() -> {});
         private boolean counted;
         private boolean saving;
         // What the line said before the script was being saved
@@ -565,22 +560,12 @@ final class SqlConfirmDialog extends JDialog {
             status.add(line, BorderLayout.CENTER);
             add(status, BorderLayout.NORTH);
             if (offerUndo) {
-                undoBox.setSelected(UndoScripts.isSaving());
-                // Only the user's own choice is remembered, not a box cleared because no script can be made
-                undoBox.addActionListener(e -> {
-                    UndoScripts.setSaving(undoBox.isSelected());
-                    showUndoLine(null, false);
-                });
-                undoLine.setVisible(false);
-                JPanel undo = new JPanel(new BorderLayout(0, 2));
-                undo.add(undoBox, BorderLayout.NORTH);
-                undo.add(undoLine, BorderLayout.CENTER);
-                add(undo, BorderLayout.SOUTH);
+                add(undoRow, BorderLayout.SOUTH);
             }
         }
 
         boolean isUndoSelected() {
-            return undoBox.isEnabled() && undoBox.isSelected();
+            return undoRow.isUndoSelected();
         }
 
         boolean isSaving() {
@@ -589,8 +574,8 @@ final class SqlConfirmDialog extends JDialog {
 
         void showSaving() {
             saving = true;
-            undoBox.setEnabled(false);
-            showUndoLine(null, false);
+            undoRow.setBox(false, true);
+            undoRow.showLine(null, false);
             if (counted) {
                 countLine = line.getText();
             }
@@ -603,28 +588,15 @@ final class SqlConfirmDialog extends JDialog {
             saving = false;
             spinner.setVisible(false);
             line.setText(counted ? countLine : " "); //$NON-NLS-1$
-            undoBox.setEnabled(true);
-            undoBox.setSelected(false);
-            showUndoLine(NLS.bind(EditorMessages.editor_sql_undo_not_sent, reason), true);
+            undoRow.setBox(true, false);
+            undoRow.showLine(NLS.bind(EditorMessages.editor_sql_undo_not_sent, reason), true);
         }
 
         void showUndoRefusal(@Nullable String refusal) {
             if (refusal != null && !saving) {
-                undoBox.setSelected(false);
-                undoBox.setEnabled(false);
-                showUndoLine(refusal, false);
+                undoRow.setBox(false, false);
+                undoRow.showLine(refusal, false);
             }
-        }
-
-        private void showUndoLine(@Nullable String text, boolean warning) {
-            String whole = text == null ? null : text.strip().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
-            boolean cut = whole != null && whole.length() > MAX_UNDO_LINE_LENGTH;
-            undoLine.setForeground(UIManager.getColor(
-                warning ? "Chromite.status.warningForeground" : "Label.disabledForeground")); //$NON-NLS-1$ //$NON-NLS-2$
-            undoLine.setText(cut ? whole.substring(0, GeneralUtils.characterEnd(whole, MAX_UNDO_LINE_LENGTH)) + "…" : whole); //$NON-NLS-1$
-            undoLine.setToolTipText(cut ? whole : null);
-            undoLine.setVisible(whole != null);
-            validateWindow();
         }
 
         private void validateWindow() {
@@ -681,8 +653,7 @@ final class SqlConfirmDialog extends JDialog {
             line.setText(text);
             line.setToolTipText(result.error() == null ? null : text);
             // The line above is the reason
-            undoBox.setSelected(false);
-            undoBox.setEnabled(false);
+            undoRow.setBox(false, false);
         }
     }
 

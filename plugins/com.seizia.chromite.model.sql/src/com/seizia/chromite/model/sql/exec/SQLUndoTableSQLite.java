@@ -35,6 +35,7 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 자기 참조의 ON UPDATE 동작을 읽음
+ * - 2026-12-27 결과 표의 저장이 쓸 자동 번호 열과 ON CONFLICT가 있는지를 읽음 (작업 766)
  */
 final class SQLUndoTableSQLite extends SQLUndoTable {
 
@@ -79,6 +80,9 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
             for (String[] row : primaryKey) {
                 addKeyColumn("", row[0], primaryKey.size() == 1 && "INTEGER".equalsIgnoreCase(row[1]), names);
             }
+            if (keys.getFirst().identifying()) {
+                generatedColumn = primaryKey.getFirst()[0];
+            }
         }
         for (String[] index : indexes) {
             KeyNames names = new KeyNames();
@@ -95,8 +99,9 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
             + SQLUndoText.quote(name) + " COLLATE NOCASE UNION ALL SELECT name FROM temp.sqlite_master WHERE type = 'trigger' AND tbl_name = "
             + SQLUndoText.quote(name) + " COLLATE NOCASE").isEmpty();
         // ON CONFLICT FAIL and RAISE(FAIL) keep the rows changed before the error
-        failureMayChange = triggers || !reader.read("SELECT name FROM " + quoteName(database) + ".sqlite_master WHERE tbl_name = "
+        conflictActions = !reader.read("SELECT name FROM " + quoteName(database) + ".sqlite_master WHERE tbl_name = "
             + SQLUndoText.quote(name) + " COLLATE NOCASE AND sql LIKE '%CONFLICT%'").isEmpty();
+        failureMayChange = triggers || conflictActions;
         KeyNames references = new KeyNames();
         for (String[] row : reader.read("SELECT id, \"from\", \"to\", on_delete, on_update FROM pragma_foreign_key_list" + arguments
             + " WHERE \"table\" = " + SQLUndoText.quote(name) + " COLLATE NOCASE ORDER BY id, seq")) {
