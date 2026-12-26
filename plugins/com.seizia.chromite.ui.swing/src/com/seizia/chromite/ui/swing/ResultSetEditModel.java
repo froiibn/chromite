@@ -153,7 +153,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
         /**
          * Changed LOB cells whose value before the change was not read.
          */
-        private final BitSet unknownOriginal = new BitSet();
+        final BitSet unknownOriginal = new BitSet();
 
         Row(int rowNumber, @NotNull Object[] values, @NotNull Object[] display, @NotNull RowState state) {
             this.rowNumber = rowNumber;

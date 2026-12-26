@@ -99,6 +99,7 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-27 조인한 UPDATE·DELETE의 대상 테이블을 세기 전에 찾음 (작업 765, docs/chromite/undo-script.md "조인")
  * - 2026-12-27 읽는 동안 사용자가 같은 세션에서 문장을 실행했으면 읽기 트랜잭션을 롤백하지 않음 (작업 782,
  *   docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
+ * - 2026-12-27 결과 표의 저장도 같은 규칙으로 읽음({@link #read}) (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
  */
 public final class SQLAffectedRowsPreview {
 
@@ -179,7 +180,26 @@ public final class SQLAffectedRowsPreview {
         Status run(@NotNull DBCSession session, @NotNull SQLAffectedRowsQuery rowsQuery) throws DBException;
     }
 
+    private interface StartAction {
+        @NotNull
+        Result run() throws DBException;
+    }
+
+    private interface SessionAction {
+        @NotNull
+        Result run(@NotNull DBCSession session) throws DBException;
+    }
+
+    /**
+     * Reads for changes that are no statement of the user ({@link #read}).
+     */
+    interface ReadAction {
+        void run(@NotNull SQLUndoTable.Reader reader) throws DBException;
+    }
+
     private final DBCExecutionContext context;
+    // Null for read()
+    @Nullable
     private final SQLQuery query;
     // Guards the fields below
     private final Object lock = new Object();
@@ -207,6 +227,25 @@ public final class SQLAffectedRowsPreview {
     public SQLAffectedRowsPreview(@NotNull DBCExecutionContext context, @NotNull SQLQuery query) {
         this.context = context;
         this.query = query;
+    }
+
+    private SQLAffectedRowsPreview(@NotNull DBCExecutionContext context) {
+        this.context = context;
+        this.query = null;
+    }
+
+    /**
+     * Reads in the session by the rules of {@link #run}, for changes that the app sends itself (a save of the result grid).
+     *
+     * @return {@link Status#FAILED} with the error of the action when it threw one
+     */
+    @NotNull
+    static Result read(@NotNull DBCExecutionContext context, @NotNull DBRProgressMonitor monitor, @NotNull ReadAction action) {
+        SQLAffectedRowsPreview preview = new SQLAffectedRowsPreview(context);
+        return preview.start(monitor, () -> preview.runInSession(monitor, session -> {
+            action.run(preview.getReader(session));
+            return new Result(Status.DONE, null);
+        }));
     }
 
     /**
@@ -323,15 +362,30 @@ public final class SQLAffectedRowsPreview {
 
     @NotNull
     private Result run(@NotNull DBRProgressMonitor monitor, @NotNull Action action) {
-        synchronized (lock) {
-            this.monitor = monitor;
-        }
-        try {
+        return start(monitor, () -> {
             SQLAffectedRowsQuery rowsQuery = SQLAffectedRowsQuery.create(context.getDataSource(), query);
             if (rowsQuery == null) {
                 return new Result(Status.NOT_COUNTABLE, null);
             }
-            Result result = run(monitor, rowsQuery, action);
+            return runInSession(monitor, session -> {
+                SQLAffectedRowsQuery boundQuery;
+                try {
+                    boundQuery = rowsQuery.bind(context.getDataSource().getSQLDialect(), getReader(session));
+                } catch (SQLUndoRefusedException e) {
+                    return new Result(Status.NOT_COUNTABLE, e);
+                }
+                return new Result(boundQuery == null ? Status.NOT_COUNTABLE : action.run(session, boundQuery), null);
+            });
+        });
+    }
+
+    @NotNull
+    private Result start(@NotNull DBRProgressMonitor monitor, @NotNull StartAction action) {
+        synchronized (lock) {
+            this.monitor = monitor;
+        }
+        try {
+            Result result = action.run();
             return isCancelLost() ? new Result(Status.SESSION_NOT_FREE, null) : result;
         } catch (Throwable e) {
             if (isCancelLost()) {
@@ -353,8 +407,7 @@ public final class SQLAffectedRowsPreview {
     }
 
     @NotNull
-    private Result run(@NotNull DBRProgressMonitor monitor, @NotNull SQLAffectedRowsQuery rowsQuery, @NotNull Action action)
-        throws DBException {
+    private Result runInSession(@NotNull DBRProgressMonitor monitor, @NotNull SessionAction action) throws DBException {
         SQLDialect dialect = context.getDataSource().getSQLDialect();
         boolean transactSql = SQLReadOnlyCheck.isTransactSql(dialect);
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
@@ -391,22 +444,12 @@ public final class SQLAffectedRowsPreview {
             }
             boolean failed = true;
             try {
-                Throwable refusal = null;
                 Status status = transactSql ? checkTransactSqlSession(session, manualCommit)
                     : mysql ? checkMySQLSession(session, manualCommit) : Status.DONE;
-                if (status == Status.DONE) {
-                    SQLAffectedRowsQuery boundQuery = null;
-                    try {
-                        boundQuery = rowsQuery.bind(dialect, getReader(session));
-                    } catch (SQLUndoRefusedException e) {
-                        refusal = e;
-                    }
-                    status = boundQuery == null ? Status.NOT_COUNTABLE : action.run(session, boundQuery);
-                } else if (isCanceled(monitor)) {
-                    status = Status.CANCELED;
-                }
+                Result result = status == Status.DONE ? action.run(session)
+                    : new Result(isCanceled(monitor) ? Status.CANCELED : status, null);
                 failed = false;
-                return new Result(status, refusal);
+                return result;
             } finally {
                 if (savepoint != null) {
                     endSavepoint(session, txnManager, savepoint, failed);

@@ -40,6 +40,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 TEXTSIZE가 잘라 낸 값을 원래 값으로 저장하던 것을 고침
+ * - 2026-12-27 결과 표의 저장이 쓸 IDENTITY 열을 읽음 (작업 766)
  */
 final class SQLUndoTableSQLServer extends SQLUndoTable {
 
@@ -133,7 +134,10 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
             String quoted = quoteName(row[0]);
             String type = isTrue(row[3]) ? row[2] : row[1];
             boolean unreadable = isTrue(row[8]) || type == null || !"0".equals(row[9]);
-            identity |= isTrue(row[6]);
+            if (isTrue(row[6])) {
+                identity = true;
+                generatedColumn = row[0];
+            }
             columns.add(new Column(row[0], quoted, !isTrue(row[7]), false,
                 unreadable ? null : getCodec(quoted, type, toInt(row[4]), row[5])));
         }

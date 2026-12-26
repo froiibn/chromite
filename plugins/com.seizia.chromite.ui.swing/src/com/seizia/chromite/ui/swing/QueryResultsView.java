@@ -133,6 +133,7 @@ import java.util.function.IntConsumer;
  * - 2026-12-21 도구 설명의 SQL 첫 줄을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-26 {@link #appendMessage(String, boolean, ErrorAction)}: 되돌리기 스크립트의 알림과 여는 링크. 오류 수에 넣지 않음
  *   (docs/chromite/undo-script.md)
+ * - 2026-12-27 결과 표를 저장한 뒤의 되돌리기 스크립트도 같은 링크로 알림 (작업 766)
  */
 final class QueryResultsView {
 
@@ -184,6 +185,15 @@ final class QueryResultsView {
          * @param location where the new window runs (the default schema or database of the result's session), or null
          */
         void openScript(@NotNull DBPDataSourceContainer container, @Nullable DBSObject location, @NotNull String script);
+
+        /**
+         * Opens the undo script of a grid's save in a query window ({@link SqlEditorPanel.Host#openUndoScript}).
+         */
+        void openUndoScript(
+            @NotNull Path file,
+            @NotNull DBPDataSourceContainer container,
+            @Nullable SqlEditorPanel.DefaultObjectNames names
+        );
 
         /**
          * The query window's title (file, connection, session, modified mark), which the title of a result's own window
@@ -283,6 +293,13 @@ final class QueryResultsView {
         @Override
         public void appendError(@NotNull String text) {
             QueryResultsView.this.appendError(text);
+        }
+
+        @Override
+        public void appendUndoScript(@NotNull SqlEditorPanel.UndoOutcome outcome, @NotNull DBPDataSourceContainer container) {
+            Path file = outcome.file();
+            QueryResultsView.this.appendMessage(outcome.message(), outcome.warning(), file == null ? null
+                : new ErrorAction(file.getFileName().toString(), link -> listener.openUndoScript(file, container, outcome.names())));
         }
 
         @Override

@@ -39,6 +39,7 @@ import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
@@ -445,6 +446,11 @@ final class ResultSetViewerPanel extends JPanel {
             @Override
             public void appendError(@NotNull String text) {
                 host.appendError(text);
+            }
+
+            @Override
+            public void appendUndoScript(@NotNull SqlEditorPanel.UndoOutcome outcome, @NotNull DBPDataSourceContainer container) {
+                host.appendUndoScript(outcome, container);
             }
 
             @Override

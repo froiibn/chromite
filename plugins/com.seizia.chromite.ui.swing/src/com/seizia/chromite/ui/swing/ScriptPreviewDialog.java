@@ -68,6 +68,8 @@ import java.util.function.Supplier;
  * - 2026-12-26 실행할 연결이 연결 유형의 쓰기 허용 시간 밖이면 열지 않고 거절하고, 열려 있는 동안 시간이 끝났으면 실행 단추가 거절하고 창은 그대로 둠
  *   ({@link SwingPlatformUI#checkWriteHours}) (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 결과 표 저장 확인의 스크립트와 단추 사이에 되돌리기 스크립트의 확인란({@link UndoScriptRow})을 둘 자리 (작업 766,
+ *   docs/chromite/undo-script.md "결과 표의 저장")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -88,7 +90,7 @@ final class ScriptPreviewDialog extends JDialog {
     private ScriptPreviewDialog(@NotNull Component owner, @NotNull String title, @NotNull String script, @Nullable DBPDataSourceContainer container) {
         this(owner, title, script, container != null
             ? ToolsMessages.script_preview_execute_question
-            : ToolsMessages.script_preview_header, container != null ? ToolsMessages.script_preview_execute : null, true, null, container);
+            : ToolsMessages.script_preview_header, container != null ? ToolsMessages.script_preview_execute : null, true, null, null, container);
     }
 
     /**
@@ -102,6 +104,7 @@ final class ScriptPreviewDialog extends JDialog {
      * @param allowOpen    show "Open in Query Window" (not for a save confirmation: the changes stay in the grid)
      * @param options      makes the options shown between the header and the script, given what replaces the script
      *                     when they change; null for none
+     * @param footer       shown between the script and the buttons; null for none
      * @param container    the connection the execute button runs the script on; null without the button
      */
     private ScriptPreviewDialog(
@@ -112,6 +115,7 @@ final class ScriptPreviewDialog extends JDialog {
         @Nullable String executeLabel,
         boolean allowOpen,
         @Nullable Function<Consumer<String>, JComponent> options,
+        @Nullable JComponent footer,
         @Nullable DBPDataSourceContainer container
     ) {
         super(owner instanceof Window window ? window : SwingUtilities.getWindowAncestor(owner), title, ModalityType.APPLICATION_MODAL);
@@ -170,15 +174,17 @@ final class ScriptPreviewDialog extends JDialog {
         }
         content.add(scrollPane, BorderLayout.CENTER);
         ConnectionNameRow nameRow = ConnectionNameRow.isRequired(container) ? new ConnectionNameRow(List.of(container), executeButton) : null;
-        if (nameRow == null) {
-            content.add(buttons, BorderLayout.SOUTH);
-        } else {
-            nameRow.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
-            JPanel bottom = new JPanel(new BorderLayout());
-            bottom.add(nameRow, BorderLayout.CENTER);
-            bottom.add(buttons, BorderLayout.SOUTH);
-            content.add(bottom, BorderLayout.SOUTH);
+        JPanel bottom = new JPanel(new BorderLayout());
+        if (footer != null) {
+            footer.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
+            bottom.add(footer, BorderLayout.NORTH);
         }
+        if (nameRow != null) {
+            nameRow.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
+            bottom.add(nameRow, BorderLayout.CENTER);
+        }
+        bottom.add(buttons, BorderLayout.SOUTH);
+        content.add(bottom, BorderLayout.SOUTH);
         setContentPane(content);
         getRootPane().setDefaultButton(cancelButton);
         getRootPane().registerKeyboardAction(e -> close(Result.CLOSE),
@@ -254,7 +260,7 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         @NotNull String saveLabel
     ) {
-        return confirmSave(owner, container, title, header, script, saveLabel, null);
+        return confirmSave(owner, container, title, header, script, saveLabel, null, null);
     }
 
     /**
@@ -264,6 +270,7 @@ final class ScriptPreviewDialog extends JDialog {
      *
      * @param options makes the options' component, given what shows a new script (called on the event dispatch thread);
      *                null for none
+     * @param footer  shown between the script and the buttons (the undo script of the save); null for none
      */
     static boolean confirmSave(
         @NotNull Component owner,
@@ -272,10 +279,11 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String header,
         @NotNull String script,
         @NotNull String saveLabel,
-        @Nullable Function<Consumer<String>, JComponent> options
+        @Nullable Function<Consumer<String>, JComponent> options,
+        @Nullable JComponent footer
     ) {
         return open(owner, title, container,
-            () -> new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, options, container)) == Result.EXECUTE;
+            () -> new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, options, footer, container)) == Result.EXECUTE;
     }
 
     /**
@@ -294,7 +302,7 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         boolean allowOpen
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, null, allowOpen, null, null);
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, null, allowOpen, null, null, null);
         dialog.setVisible(true);
         return dialog.result;
     }
@@ -316,7 +324,7 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script
     ) {
         return open(owner, title, container,
-            () -> new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, null, container));
+            () -> new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, null, null, container));
     }
 
     /**
@@ -336,6 +344,6 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull Function<Consumer<String>, JComponent> options
     ) {
         return open(owner, title, container,
-            () -> new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, options, container));
+            () -> new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, options, null, container));
     }
 }

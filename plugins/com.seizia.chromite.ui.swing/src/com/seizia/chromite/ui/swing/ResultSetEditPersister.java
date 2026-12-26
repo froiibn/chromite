@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
+import com.seizia.chromite.model.data.DBDAttributeValue;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -58,6 +59,8 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.RowDataReceiver;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.exec.SQLUndoRefusedException;
+import com.seizia.chromite.model.sql.exec.SQLUndoRowChanges;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSDocumentContainer;
@@ -66,9 +69,12 @@ import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
 import com.seizia.chromite.runtime.jobs.DataSourceJob;
 import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
+import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -128,6 +134,9 @@ import java.util.function.Consumer;
  *     기본은 끄며 미리 보기에서만 켠다. 자식 행의 계획과 문장은 모델 엔진이 만들고({@code DeleteCascadePlanner}), 엔진은 미리 보기에서 읽은
  *     자식 행을 이 객체의 저장에서 다시 쓴다. 자식 행 문장은 결과 행의 것이 아니므로({@code isCascade}) 그 문장만 실행되고 결과 행의 문장이
  *     실패했으면 결과 행은 저장된 것으로 받지 않는다. 지운 행 수에는 자식 행도 든다.</li>
+ *     <li>되돌리기 스크립트({@link #setUndoScript}): 저장 확인에서 켰을 때만 {@link SQLUndoRowChanges}로 만든다. 만들 수 있는지는 미리 보기 Job과
+ *     저장 Job이 문장을 준비한 뒤에 각각 확인한다: 그사이에 트랜잭션이 열렸을 수 있다. 스크립트를 쓰지 못하면 저장도 실패한다. 스크립트 없이 저장하는 것은
+ *     사용자가 확인란을 끄고 고른다. 파일은 저장이 모두 롤백된 것이 확실할 때만 지운다({@link SaveJob#finishUndoScript}).</li>
  * </ul>
  *
  * 변경 이력:
@@ -169,6 +178,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 저장 트랜잭션의 끝을 아는 만큼만 넘김: 커밋의 답이 오지 않음, 롤백 실패, 커밋 전에 연결이 끊김, 커밋했지만 자동 커밋을 되돌리지
  *   못함. 전에는 모두 "롤백하여 아무것도 저장하지 않음"이었고, 롤백하지 못한 트랜잭션은 자동 커밋을 되돌리면서 커밋되었다
  *   (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
+ * - 2026-12-27 저장의 되돌리기 스크립트. 문장마다 바뀐 행 수와 드라이버가 돌려준 새 행의 값을 남긴다 (작업 766,
+ *   docs/chromite/undo-script.md "결과 표의 저장")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -193,6 +204,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
      * @param manualCommit   auto-commit was switched off for the save and could not be switched on again
      * @param generatedKeys  puts the generated keys of the executed INSERTs into their rows; run in the EDT before the
      *                       executed rows are accepted as saved, and not when they are not (a failed save rolled back)
+     * @param undoScript     what to tell about the undo script of the save, null when there is nothing to tell
      */
     record Outcome(
         @Nullable Throwable error,
@@ -208,7 +220,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @NotNull SwingIdleTransactionService.FailedCommit failedCommit,
         boolean connectionLost,
         boolean manualCommit,
-        @NotNull Runnable generatedKeys
+        @NotNull Runnable generatedKeys,
+        @Nullable SqlEditorPanel.UndoOutcome undoScript
     ) {
     }
 
@@ -231,6 +244,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @NotNull
         final ResultSetEditModel.Row row;
         final Map<Integer, Object> updatedCells = new HashMap<>();
+        // As the driver gave them, by its own column names
+        final List<DBDAttributeValue> generatedValues = new ArrayList<>();
 
         StatementInfo(@NotNull DBSManipulationType type, @NotNull ResultSetEditModel.Row row, @NotNull DBSEntity entity) {
             super(entity);
@@ -248,6 +263,19 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     // Set by the first script job: the deleted rows' table is referenced by foreign keys
     private volatile boolean childReferences;
     private boolean childReferencesChecked;
+    private volatile boolean undoScript;
+    // Why no undo script can be made, as the last script job found
+    @Nullable
+    private volatile String undoRefusal;
+    // Set while a save that makes an undo script runs
+    @Nullable
+    private SQLUndoRowChanges undoChanges;
+    @Nullable
+    private UndoScripts.File undoFile;
+    @Nullable
+    private SQLUndoRowChanges.Saved undoRows;
+    // The rows the database reported for each statement that ran, in the order they ran
+    private final List<Long> changedCounts = new ArrayList<>();
 
     ResultSetEditPersister(@NotNull ResultSetEditModel model) {
         super(model, model.getExecutionContext());
@@ -315,6 +343,21 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     }
 
     /**
+     * Makes the undo script with the save; the script job then finds out whether that is possible ({@link #getUndoRefusal}).
+     */
+    void setUndoScript(boolean undoScript) {
+        this.undoScript = undoScript;
+    }
+
+    /**
+     * After a {@link #createScriptJob script job}: why no undo script can be made, null when one can (or was not asked for).
+     */
+    @Nullable
+    String getUndoRefusal() {
+        return undoRefusal;
+    }
+
+    /**
      * Creates the job that makes the statements of the save without running them; {@link #getScript} gives them when
      * it is over. Same settings as {@link #createSaveJob}, so the preview shows what the save runs.
      */
@@ -330,9 +373,30 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 } catch (DBException e) {
                     return e;
                 }
-                return super.executeUpdate(monitor, options);
+                Throwable error = super.executeUpdate(monitor, options);
+                undoRefusal = error == null && undoScript ? checkUndoScript(monitor) : null;
+                return error;
             }
         };
+    }
+
+    @Nullable
+    private String checkUndoScript(@NotNull DBRProgressMonitor monitor) {
+        try {
+            createUndoChanges(monitor);
+            return null;
+        } catch (SQLUndoRefusedException e) {
+            return e.getMessage();
+        } catch (DBException e) {
+            // A canceled check: the save checks again
+            return monitor.isCanceled() ? null : NLS.bind(EditorMessages.editor_sql_undo_not_saved, ErrorText.describeLine(e));
+        }
+    }
+
+    @NotNull
+    private SQLUndoRowChanges createUndoChanges(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return SQLUndoRowChanges.create(monitor, model.getExecutionContext(), deleteStatements, insertStatements, updateStatements,
+            new UndoSource());
     }
 
     /**
@@ -480,6 +544,87 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         if (statistics.getRowsUpdated() == 0) {
             zeroRowChanges++;
         }
+        changedCounts.add(statistics.getRowsUpdated());
+    }
+
+    @Override
+    protected void beforeStatements(@NotNull DBCSession session) throws DBException {
+        if (undoChanges == null) {
+            return;
+        }
+        if (inTransaction && savepoint == null && !ownTransaction) {
+            // Without a savepoint a failed save would stay in the user's transaction, and so would a failed read
+            throw SQLUndoRowChanges.refuseOpenTransaction();
+        }
+        session.getProgressMonitor().subTask(EditorMessages.editor_sql_undo_saving);
+        try {
+            undoChanges.readRows(session);
+        } catch (DBException e) {
+            throw wrapUndoError(session, e);
+        }
+    }
+
+    @Override
+    protected void afterStatements(@NotNull DBCSession session) throws DBException {
+        if (undoChanges == null) {
+            return;
+        }
+        session.getProgressMonitor().subTask(EditorMessages.editor_sql_undo_saving);
+        UndoScripts.File file = new UndoScripts.File();
+        try {
+            SQLUndoRowChanges.Saved saved = undoChanges.write(session, file);
+            file.keep(saved.rows(), false);
+            undoRows = saved;
+            undoFile = file;
+        } catch (IOException e) {
+            throw wrapUndoError(session, e);
+        } catch (DBException e) {
+            throw wrapUndoError(session, e);
+        } finally {
+            if (undoFile == null) {
+                file.delete();
+            }
+        }
+    }
+
+    // The save fails with it: the user must see that the undo script stopped it, not a statement of the save
+    @NotNull
+    private static DBException wrapUndoError(@NotNull DBCSession session, @NotNull Exception error) {
+        return error instanceof DBException e && (e instanceof SQLUndoRefusedException || session.getProgressMonitor().isCanceled()) ? e
+            : new DBException(NLS.bind(EditorMessages.editor_sql_undo_not_saved, ErrorText.describeLine(error)), error);
+    }
+
+    /**
+     * What the undo script needs to know of the grid.
+     */
+    private final class UndoSource implements SQLUndoRowChanges.Source {
+        @NotNull
+        @Override
+        public Map<DBDAttributeBinding, Object> getLoadedValues(@NotNull DBDDataStatementInfo update) {
+            Map<DBDAttributeBinding, Object> values = new LinkedHashMap<>();
+            ResultSetEditModel.Row row = ((StatementInfo) update).row;
+            row.originalValues.forEach((column, value) -> {
+                if (!row.unknownOriginal.get(column)) {
+                    values.put(model.getAttributes()[column], value);
+                }
+            });
+            return values;
+        }
+
+        @NotNull
+        @Override
+        public List<DBDAttributeValue> getGeneratedValues(@NotNull DBDDataStatementInfo insert) {
+            return ((StatementInfo) insert).generatedValues;
+        }
+
+        @Override
+        public long getChangedRows(@NotNull DBDDataStatementInfo statement) {
+            // The order of the engine
+            List<StatementInfo> statements = new ArrayList<>(deleteStatements);
+            statements.addAll(insertStatements);
+            statements.addAll(updateStatements);
+            return changedCounts.size() == statements.size() ? changedCounts.get(statements.indexOf(statement)) : -1;
+        }
     }
 
     //////////////////////////////////////////////////////////
@@ -512,6 +657,10 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @Override
         protected Throwable executeUpdate(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) {
             zeroRowChanges = 0;
+            changedCounts.clear();
+            undoChanges = null;
+            undoFile = null;
+            undoRows = null;
             try {
                 prepareStatements(monitor, settings);
             } catch (DBException e) {
@@ -541,6 +690,15 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             @NotNull DBCExecutionContext context,
             @Nullable DBCTransactionManager txnManager
         ) {
+            if (undoScript) {
+                // Before the save's transaction: the question whether one is open must not find the save's own. With the
+                // connection held: a transaction the user begins after the answer would give the script old values (MySQL)
+                try {
+                    undoChanges = createUndoChanges(monitor);
+                } catch (DBException e) {
+                    return e;
+                }
+            }
             boolean switchedAutoCommit = false;
             try {
                 if (txnManager != null && txnManager.isSupportsTransactions()) {
@@ -631,6 +789,45 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             return error;
         }
 
+        /**
+         * Keeps or deletes the file of the undo script: it goes only when it is known that nothing of the save is applied.
+         *
+         * @param rollback what the failed save undid, as the user is told ({@link Outcome#rollback})
+         * @return what to tell
+         */
+        @Nullable
+        private SqlEditorPanel.UndoOutcome finishUndoScript(@Nullable Throwable error, @NotNull FailedSaveRollback rollback) {
+            UndoScripts.File file = undoFile;
+            SQLUndoRowChanges.Saved saved = undoRows;
+            if (file == null || saved == null) {
+                return null;
+            }
+            // A connection lost before the commit took the transaction with it: nothing was saved, whatever the rollback says
+            boolean unknown = failedCommit == SwingIdleTransactionService.FailedCommit.LOST
+                || failedCommit == SwingIdleTransactionService.FailedCommit.UNKNOWN
+                || error != null && !connectionLost && rollback == FailedSaveRollback.FAILED;
+            if (!unknown && (error != null || failedCommit == SwingIdleTransactionService.FailedCommit.ROLLED_BACK)) {
+                file.delete();
+                return null;
+            }
+            String message;
+            if (unknown) {
+                file.addNote(EditorMessages.editor_grid_undo_note_unknown);
+                message = EditorMessages.editor_grid_undo_unknown;
+            } else if (saved.missingRows() > 0) {
+                message = NLS.bind(EditorMessages.editor_grid_undo_missing, saved.missingRows());
+            } else if (saved.changedRows() < 0) {
+                message = NLS.bind(EditorMessages.editor_grid_undo_no_count, saved.rows());
+            } else if (saved.changedRows() != saved.rows()) {
+                message = NLS.bind(EditorMessages.editor_grid_undo_different, saved.rows(), saved.changedRows());
+            } else {
+                return file.getPath() == null ? null : new SqlEditorPanel.UndoOutcome(file.getPath(),
+                    NLS.bind(EditorMessages.editor_sql_undo_saved, saved.rows()), false, SqlEditorPanel.getDefaultNames(model.getExecutionContext()));
+            }
+            return file.getPath() == null && unknown ? null
+                : new SqlEditorPanel.UndoOutcome(file.getPath(), message, true, SqlEditorPanel.getDefaultNames(model.getExecutionContext()));
+        }
+
         @Override
         protected void handleCompletion(@Nullable Throwable error) {
             // Statements of a rolled back save transaction are not applied, whatever ran before the error. Without a
@@ -673,7 +870,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                             }
                         }
                     }
-                });
+                }, finishUndoScript(error, rollback));
             SwingUtilities.invokeLater(() -> done.accept(outcome));
             super.handleCompletion(error);
         }
@@ -707,6 +904,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                     // Some drivers return empty generated keys; nothing to update
                     continue;
                 }
+                statement.generatedValues.add(new DBDAttributeValue(keyAttribute, keyValue));
                 int column = -1;
                 if (!CommonUtils.isEmpty(keyAttribute.getName())) {
                     for (DBDAttributeBinding binding : bindings) {

@@ -67,6 +67,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-27 결과 표 저장의 스크립트({@code _SAVE.sql}) (작업 766)
  */
 final class UndoScripts {
 
@@ -82,8 +83,8 @@ final class UndoScripts {
     private static final Duration KEEP_TEMP = Duration.ofDays(1);
     private static final String TEMP_SUFFIX = ".tmp"; //$NON-NLS-1$
     private static final DateTimeFormatter NAME_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ENGLISH); //$NON-NLS-1$
-    // Time, table, kind of the statement (File)
-    private static final Pattern NAME = Pattern.compile("\\d{8}-\\d{6}-\\d{3}_.+_(UPDATE|DELETE)\\.sql(\\.tmp)?"); //$NON-NLS-1$
+    // Time, table, what the script undoes (File)
+    private static final Pattern NAME = Pattern.compile("\\d{8}-\\d{6}-\\d{3}_.+_(UPDATE|DELETE|SAVE)\\.sql(\\.tmp)?"); //$NON-NLS-1$
     private static final int MAX_TABLE_NAME = 60;
     private static final int MAX_NAME_TRIES = 100;
 
@@ -199,12 +200,12 @@ final class UndoScripts {
 
         @NotNull
         @Override
-        public Writer open(@NotNull String table, boolean update) throws IOException {
+        public Writer open(@NotNull String table, @NotNull String kind) throws IOException {
             Path folder = getFolder();
             Files.createDirectories(folder);
             String name = table.replaceAll("[^\\p{L}\\p{N}_-]", "_"); //$NON-NLS-1$ //$NON-NLS-2$
             name = "_" + (name.length() > MAX_TABLE_NAME ? name.substring(0, MAX_TABLE_NAME) : name) //$NON-NLS-1$
-                + (update ? "_UPDATE.sql" : "_DELETE.sql"); //$NON-NLS-1$ //$NON-NLS-2$
+                + '_' + kind + ".sql"; //$NON-NLS-1$
             LocalDateTime time = LocalDateTime.now();
             for (int i = 0; ; i++) {
                 Path target = folder.resolve(NAME_TIME.format(time.plus(i, ChronoUnit.MILLIS)) + name);

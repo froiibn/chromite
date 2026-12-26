@@ -703,6 +703,11 @@ final class SqlEditorPanel extends JPanel {
             host.openScript(container, location, script, 0, false);
         }
 
+        @Override
+        public void openUndoScript(@NotNull Path file, @NotNull DBPDataSourceContainer container, @Nullable DefaultObjectNames names) {
+            host.openUndoScript(file, container, names);
+        }
+
         @NotNull
         @Override
         public String getQueryWindowTitle() {
@@ -3187,12 +3192,12 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * What to tell about an undo script after its statement.
+     * What to tell about an undo script after its statement, or after the save of a result grid.
      *
      * @param file  null when no rows were saved
      * @param names the database and schema the script opens in
      */
-    private record UndoOutcome(@Nullable Path file, @NotNull String message, boolean warning, @Nullable DefaultObjectNames names) {
+    record UndoOutcome(@Nullable Path file, @NotNull String message, boolean warning, @Nullable DefaultObjectNames names) {
     }
 
     /**
@@ -3279,7 +3284,7 @@ final class SqlEditorPanel extends JPanel {
      * is still there to open.
      */
     @Nullable
-    private static DefaultObjectNames getDefaultNames(@NotNull DBCExecutionContext context) {
+    static DefaultObjectNames getDefaultNames(@NotNull DBCExecutionContext context) {
         try {
             DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
             DBSCatalog catalog = defaults == null ? null : defaults.getDefaultCatalog();
