@@ -56,6 +56,7 @@ import java.util.Set;
  * - 2026-12-21 열 형식에 맞지 않는 값을 오류 글에 넣을 때 앞 100자를 두 반쪽 문자를 가르지 않고 자름({@link AITextUtils#characterEnd})
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-21 날짜 값을 앞 10자로 읽을 때도 두 반쪽 문자를 가르지 않음. 그 부분이 해석 오류 글에 들어가 모델에 간다 (결함 654, 같은 절)
+ * - 2026-12-27 까닭이 없는 숫자 해석 오류({@code ""}, {@code 1e})에 "null"을 붙이지 않음 (작업 777)
  */
 final class AgentValues {
 
@@ -128,7 +129,7 @@ final class AgentValues {
             }
         } catch (NumberFormatException | ArithmeticException | java.time.format.DateTimeParseException e) {
             throw new SQLException("Value '" + (text.length() > 100 ? text.substring(0, AITextUtils.characterEnd(text, 100)) : text) + "' does not fit column type " +
-                sqlType + ": " + e.getMessage(), e);
+                sqlType + (e.getMessage() == null ? "" : ": " + e.getMessage()), e);
         }
     }
 

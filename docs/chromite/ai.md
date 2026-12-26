@@ -15,7 +15,7 @@ DBeaver가 운영하는 카탈로그(`https://dbeaver.com/info/ai_models_api.jso
 
 | 구성 요소 | 위치 | 역할 |
 |---|---|---|
-| AI 엔진 등록 | `plugins/com.seizia.chromite.model.ai/plugin.xml` | OpenAI(`OpenAIEngine`), GitHub Copilot(`CopilotEngine`, [copilot-provider.md](copilot-provider.md)), Ollama(`OllamaCompletionEngine`), Anthropic(`AnthropicCompletionEngine`, 2026-11-07, [ai-agent.md](ai-agent.md) "엔진") |
+| AI 엔진 등록 | `plugins/com.seizia.chromite.model.ai/plugin.xml` | OpenAI(`OpenAIEngine`), GitHub Copilot(`CopilotEngine`, [copilot-provider.md](copilot-provider.md)), Ollama(`OllamaCompletionEngine`), Anthropic(`AnthropicCompletionEngine`, 2026-11-07, [ai-agent.md](ai-agent.md) "엔진"), vLLM과 Google Gemini(`ChatCompletionsEngine`, 설정은 `VllmProperties`·`GeminiProperties`, [ai-agent.md](ai-agent.md) "Chat Completions 엔진") |
 | 설정 화면 | `plugins/com.seizia.chromite.ui.swing/.../AiOptionsPage.java` | Options > Chromite Agent의 제공자 탭. 제공자마다 양식 하나(`ProviderForm`): 모델 콤보(직접 입력 가능), Ollama와 vLLM의 컨텍스트 크기([ai-agent.md](ai-agent.md) "설정 (Tools > Options > Chromite Agent)") |
 | 엔진 공통 | `model.ai/.../engine/BaseCompletionEngine.java` | 컨텍스트 크기(설정값), 요청 temperature |
 | 모델 정보 | `model.ai/.../engine/AIModel.java`, `AIModelFeature.java` | 이름, 컨텍스트 크기, 입출력 한도, 기능(CHAT, STREAMING, TOOL_CALL, REASONING, VISION 등) |
@@ -37,11 +37,14 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ### 컨텍스트 크기
 
-- 실행 중에는 설정에 저장된 값만 쓴다(`BaseCompletionEngine.getContextWindowSize()`). 값이 없으면 `AIEngineRequestFactory`가 16384를 쓴다.
-- 설정 화면에서 모델을 고르면 제공자 목록이 준 크기를 보여 주고, 크기가 없으면 16384를 보여 준다
-  (`AbstractAIEngineConfigurator.updateModelParameters()`). 보이는 값이 그대로 저장된다(`ContextWindowSizeField.getValue()`).
-- 채팅 화면의 모델 메뉴로 바꿀 때도 같다(`OpenAIProperties.selectModel()`은 크기가 없으면 16384).
-- 사용자는 언제든 컨텍스트 크기를 직접 입력할 수 있다.
+- 실행 중에는 제공자 설정의 값만 쓴다. 모델을 고르거나 바꿔도 이 값은 바뀌지 않는다.
+- 설정 화면에는 Ollama와 vLLM에만 컨텍스트 크기 칸이 있다(`AiOptionsPage.ProviderForm.hasContextSize()`). 사용자가 띄운 서버의 크기는 Chromite가 알 수
+  없기 때문이다. 1 이상의 정수만 저장된다.
+  - Ollama: 기본 30000이고 요청의 `num_ctx`로도 간다. 칸을 비우고 저장하면 전의 값을 둔다.
+  - vLLM: 비워 둘 수 있다. 비어 있으면 Test가 서버의 모델 목록이 준 크기(`max_model_len`)를 채운다.
+- Anthropic은 설정에 값이 없으면 200000이다(`AnthropicProperties.DEFAULT_CONTEXT_WINDOW_SIZE`).
+- 값이 없을 때: Chromite Agent 채팅은 vLLM 8192, 그 밖의 제공자 128000으로 본다(`AIAgentProviders.getContextTokens()`). `AIAssistantImpl`로 보내는
+  요청은 16384로 본다(`AIEngineRequestFactory`).
 
 ### temperature
 
@@ -57,8 +60,10 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ### 모델 이름 직접 입력
 
-- 모델 콤보는 편집 가능한 콤보(`SWT.DROP_DOWN`, `ModelSelectorField`)라서 목록을 받지 못해도 모델 이름을 직접 입력할 수 있다.
-- 목록에 없는 이름을 입력하면 컨텍스트 크기 칸이 비고, 사용자가 크기를 입력한다(OpenAI 설정 화면은 크기를 입력해야 완료된다).
+- 설정 화면의 모델 콤보는 편집할 수 있어(`AiOptionsPage.ProviderForm`의 `modelCombo`) 목록을 받지 못해도 모델 이름을 입력할 수 있다. 처음 목록은 설정한
+  모델과 알려진 이름(`AIAgentProviders.getSuggestedModels()`)이고, Test가 성공하면 제공자가 준 이름이 더해진다.
+- 채팅의 모델 목록 끝에도 "모델 이름 직접 입력"이 있다([ai-agent.md](ai-agent.md) "입력 상자").
+- 목록에 없는 이름을 입력해도 컨텍스트 크기는 그대로다. Ollama와 vLLM은 필요하면 사용자가 크기를 고친다.
 
 ## 설계 결정과 이유
 
@@ -66,8 +71,8 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
   Chromite는 DBeaver Corp 서버에 의존하지 않는다([telemetry.md](telemetry.md)).
 - **새 원격 메타데이터 출처를 만들지 않는다.** 모델 정보는 제공자 목록 API가 주는 것만 쓰고, 없는 값은 보수적 기본값과 사용자 설정으로 채운다.
 - **내장 정적 모델 목록을 두지 않는다.** 모든 연결 방식에 목록 API가 있고, 정적 목록은 금방 낡는다.
-- **보이는 컨텍스트 크기를 저장한다.** upstream은 카탈로그가 실행 중에 같은 값을 다시 채운다는 전제로 기본값을 저장하지 않았다.
-  카탈로그가 없으면 저장하지 않은 값은 실행 중에 다시 찾을 수 없어 화면과 실제 값이 달라지므로 저장하도록 바꿨다.
+- **컨텍스트 크기를 모르는 채로 두지 않는다.** 카탈로그가 없어 실행 중에 크기를 다시 찾을 수 없다. 사용자의 서버(Ollama, vLLM)는 설정 화면의 칸으로
+  받고, 나머지는 위 "컨텍스트 크기"의 정해 둔 값을 쓴다.
 
 ## upstream 대비 변경점
 
@@ -79,12 +84,12 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
   `OpenAIProperties`·`CopilotProperties`의 `getConfiguredContextWindowSize`, `getEffectiveContextWindowSize` 재정의,
   `CopilotProperties.getEffectiveTemperature`, `CopilotCompletionEngine.temperature()` 재정의.
 - 삭제한 기능 값: `AIModelFeature.PDF_INPUT`, `STRUCTURED_OUTPUT`, `TEMPERATURE_UNSUPPORTED`(카탈로그만 채웠다).
-- 바뀐 동작: 설정 화면의 컨텍스트 크기 기본값을 저장한다. 목록에 크기가 없는 모델은 16384를 기본값으로 보여 준다.
+- 바뀐 동작: 컨텍스트 크기를 카탈로그에서 채우지 않는다(위 "컨텍스트 크기").
 - 테스트: 카탈로그 전용 테스트 `OpenAIModelCatalogTest`를 삭제하고, 다른 AI 테스트에서 카탈로그 픽스처와 카탈로그 검증을 뺐다.
 
 ## 사용자가 알아챌 수 있는 변화
 
-- 공식 OpenAI API(API 키)에서 모델을 고르면 컨텍스트 크기가 모델별 실제 값 대신 16384로 채워진다. 더 큰 값이 필요하면 직접 입력한다.
+- 공식 OpenAI API(API 키)의 컨텍스트 크기는 모델별 실제 값이 아니라 정해 둔 값이다(위 "컨텍스트 크기").
 - temperature를 지원하지 않는 모델에서도 설정 화면의 temperature 칸이 비활성화되지 않는다. 요청은 위 재시도로 처리된다.
 - 공식 OpenAI의 텍스트 전용 모델에 이미지를 붙이면, 요청 전에 막히지 않고 제공자 오류로 실패한다.
 
@@ -96,6 +101,7 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ## 변경 이력
 
+- 2026-12-27 컨텍스트 크기와 모델 이름 직접 입력을 지금의 Swing 화면과 코드대로 고치고 엔진에 vLLM과 Gemini를 넣음(작업 777).
 - 2026-12-27 구조의 설정 화면을 지금의 Swing 화면(`AiOptionsPage`)으로 고침: 지운 번들과 클래스를 가리켰다(작업 773).
 - 2026-12-27 GitHub Copilot의 모델 목록에 `auto`(작업 772, [copilot-provider.md](copilot-provider.md) "설정").
 - 2026-12-25 옛 Copilot 엔진을 지우고 Copilot SDK 제공자로 바꿈(작업 36, [copilot-provider.md](copilot-provider.md)).

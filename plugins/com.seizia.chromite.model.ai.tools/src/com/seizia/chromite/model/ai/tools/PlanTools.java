@@ -31,6 +31,7 @@ import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
@@ -135,6 +136,7 @@ import java.util.regex.Pattern;
  * - 2026-12-22 "단일 연결" 연결에서 계획 도구를 모두 확인 요청 전에 거절함({@link #classify}, 작업 692, 사용자 결정). 읽기라고 판정한
  *   {@code SELECT f()}의 실제 계획이 사용자 세션에서 쓰는 함수를 실행했다. 실제 계획·MariaDB/MySQL·드라이버 계획기별 거절은 이 거절에
  *   들어가 지움 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -460,7 +462,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                     try {
                         statement.execute(s);
                     } catch (SQLException e) {
-                        messages.add("Can't reset " + s + ": " + e.getMessage());
+                        messages.add("Can't reset " + s + ": " + AIToolExecutor.getMessage(e));
                     }
                 }
             }
@@ -583,7 +585,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                 child = rs.getLong(2);
             }
         } catch (SQLException e) {
-            throw new DBException("The statement ran, but its run-time statistics can't be read: " + e.getMessage() +
+            throw new DBException("The statement ran, but its run-time statistics can't be read: " + AIToolExecutor.getMessage(e) +
                 ". Reading them needs SELECT on V$SQL, V$SQL_PLAN_STATISTICS_ALL and V$SESSION: GRANT SELECT_CATALOG_ROLE (or SELECT ANY DICTIONARY) TO <user>", e);
         }
         JsonObject rows = runner.query(connection,

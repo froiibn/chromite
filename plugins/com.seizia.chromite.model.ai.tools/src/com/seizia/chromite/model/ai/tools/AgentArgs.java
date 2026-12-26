@@ -21,6 +21,7 @@ import com.google.gson.JsonParser;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
@@ -32,6 +33,7 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
+ * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  */
 public final class AgentArgs {
 
@@ -128,7 +130,7 @@ public final class AgentArgs {
         try {
             return JsonParser.parseString(text);
         } catch (RuntimeException e) {
-            throw new AIToolArgumentException("Argument '" + name + "' must be JSON: " + e.getMessage());
+            throw new AIToolArgumentException("Argument '" + name + "' must be JSON: " + AIToolExecutor.getMessage(e));
         }
     }
 }

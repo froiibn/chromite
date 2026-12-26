@@ -78,6 +78,7 @@ import java.util.concurrent.Executors;
  * - 2026-11-07 최초 작성
  * - 2026-11-15 {@code tools/list}의 readOnlyHint·destructiveHint는 호출마다 분류하는 도구에 가장 높은 분류로 정함(합친 changeSchema 등).
  *   전에는 정적 분류만 보아 runSql·getActualPlan이 위험하지 않다고 알렸다 (도구 정리, docs/chromite/ai-agent.md "로컬 MCP 서버")
+ * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  */
 public final class AIMcpServer {
 
@@ -159,7 +160,7 @@ public final class AIMcpServer {
             lastError = null;
             log.info("Chromite MCP server listening on " + AIMcpSettings.getUrl());
         } catch (IOException | DBException e) {
-            lastError = e.getMessage();
+            lastError = AIToolExecutor.getMessage(e);
             log.error("Can't start the Chromite MCP server on port " + newPort, e);
             if (executor != null) {
                 executor.shutdownNow();

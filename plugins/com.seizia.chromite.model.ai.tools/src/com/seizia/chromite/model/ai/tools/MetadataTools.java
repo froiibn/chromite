@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPOverloadedObject;
@@ -32,6 +33,7 @@ import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -53,8 +55,8 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.SQLFeatureNotSupportedException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -66,8 +68,9 @@ import java.util.Set;
  * Metadata tools on JDBC {@link DatabaseMetaData}: databases, schemas, tables, columns, keys, indexes, routines, search; DDL from the model.
  *
  * 설계: 목록·구조는 DBeaver 탐색기 캐시가 아니라 드라이버 메타데이터를 매번 읽는다. 에이전트가 방금 만든 테이블도 바로 보여야 하고
- * (탐색기 캐시는 새로 고침 전까지 모른다), JDBC 메타데이터는 모든 드라이버에 있다. 이름 패턴의 {@code _}, {@code %}는 이스케이프하고
- * 결과를 정확한 이름으로 다시 거른다. DDL은 DDL 탭이 있는 객체({@link DBPScriptObject}, 표 포함)면 DDL 탭과 같은 생성기
+ * (탐색기 캐시는 새로 고침 전까지 모른다), JDBC 메타데이터는 모든 드라이버에 있다. 이름과 스키마의 {@code _}, {@code %}는 이스케이프하고
+ * 결과를 정확한 이름으로 다시 거른다. {@code contains}는 네 도구가 모두 {@link NameFilter}로 판정한다.
+ * DDL은 DDL 탭이 있는 객체({@link DBPScriptObject}, 표 포함)면 DDL 탭과 같은 생성기
  * ({@link SQLGeneratorDDL}, 기본 옵션)로 만들어 DDL 탭과 같은 글을 준다. 에이전트가 사용자가 보는 글, 붙여 실행하는 글을 보게 하기 위해서다.
  * 표만 표 DDL 생성기({@link DBStructUtils#generateTableDDL})로 따로 만들면 머리 주석, PostgreSQL의 붙은 트리거, MySQL/MariaDB의
  * {@code SHOW CREATE TABLE}(엔진, 문자 집합)이 빠진 다른 글이 되었다. DDL 탭이 없는 객체만 객체 관리자의 CREATE다.
@@ -98,6 +101,9 @@ import java.util.Set;
  *   실패했다. 거르는 인수가 있는 {@code getSchemas}가 없으면 인수 없는 것을 읽고, 드라이버가 알려 주지 않는 것은 {@code note}로 알린다.
  *   SQL Server의 listSchemas에 dbo 같은 기본 스키마가 빠지던 것도 고침
  *   (작업 773, docs/chromite/ai-agent.md "드라이버가 구현하지 않은 메타데이터")
+ * - 2026-12-27 {@code contains}를 네 도구가 같게 판정함({@link NameFilter}): PostgreSQL, Oracle 등에서 대소문자를 가렸고 listSchemas는
+ *   {@code _}, {@code %}를 와일드카드로 썼다. {@code schema} 인수도 글자 그대로 씀. searchObjects가 PostgreSQL의 함수도 찾고({@link #readRoutines}),
+ *   맞는 것이 더 있을 때만 hasMore다. listRoutines는 {@code getFunctions}의 오류를 삼키지 않음 (작업 777, docs/chromite/ai-agent.md "이름 거르기")
  */
 public class MetadataTools extends AgentTool {
 
@@ -118,16 +124,16 @@ public class MetadataTools extends AgentTool {
             return objectDdl(context, container, args);
         }
         DbFamily family;
-        AgentSql.connect(context.getMonitor(), container);
+        DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         family = DbFamily.of(container);
         String database = AgentArgs.getString(args, "database");
         return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.METADATA, (connection, runner) -> switch (toolId) {
-            case "listDatabases" -> listDatabases(connection);
-            case "listSchemas" -> listSchemas(connection, args);
-            case "listTables" -> listTables(connection, family, args);
-            case "describeTable" -> describeTable(connection, family, AgentArgs.require(args, "table"));
-            case "listRoutines" -> listRoutines(connection, family, args);
-            case "searchObjects" -> searchObjects(connection, args);
+            case "listDatabases" -> listDatabases(dataSource, connection);
+            case "listSchemas" -> listSchemas(dataSource, connection, args);
+            case "listTables" -> listTables(dataSource, connection, family, args);
+            case "describeTable" -> describeTable(dataSource, connection, family, AgentArgs.require(args, "table"));
+            case "listRoutines" -> listRoutines(dataSource, connection, family, args);
+            case "searchObjects" -> searchObjects(dataSource, connection, family, args);
             default -> throw unknownTool(toolId);
         });
     }
@@ -144,14 +150,51 @@ public class MetadataTools extends AgentTool {
     /**
      * The rows of a metadata call that a driver may leave out because its database has no such objects (SQLite: schemas), or
      * null when the driver does not implement it. An error of the call is thrown as always: only "not implemented" is no error.
+     * Some drivers say that with a plain {@code SQLException} and an error code of their own (GBase 8s: -79700, Oracle: 17023).
+     * The data source knows those codes ({@link JDBCUtils#isFeatureNotSupportedError}).
      */
     @Nullable
-    private static ResultSet openIfSupported(@NotNull MetadataCall call) throws SQLException {
+    private static ResultSet openIfSupported(@Nullable DBPDataSource dataSource, @NotNull MetadataCall call) throws SQLException {
         try {
             return call.open();
-        } catch (SQLFeatureNotSupportedException | UnsupportedOperationException | AbstractMethodError e) {
+        } catch (UnsupportedOperationException | AbstractMethodError e) {
             log.debug("The driver does not implement a metadata call: " + e);
             return null;
+        } catch (SQLException e) {
+            if (!JDBCUtils.isFeatureNotSupportedError(dataSource, e)) {
+                throw e;
+            }
+            log.debug("The driver does not implement a metadata call: " + e);
+            return null;
+        }
+    }
+
+    /**
+     * The objects a tool found, each once, up to its limit.
+     */
+    private static final class Results {
+        private final Set<JsonObject> objects = new LinkedHashSet<>();
+        private final int limit;
+        // There is an object more than the limit takes
+        private boolean more;
+
+        Results(int limit) {
+            this.limit = limit;
+        }
+
+        void add(@NotNull JsonObject object) {
+            if (objects.size() < limit) {
+                objects.add(object);
+            } else if (!objects.contains(object)) {
+                more = true;
+            }
+        }
+
+        @NotNull
+        JsonArray toJson() {
+            JsonArray list = new JsonArray();
+            objects.forEach(list::add);
+            return list;
         }
     }
 
@@ -160,15 +203,19 @@ public class MetadataTools extends AgentTool {
      */
     private static void addNotReported(@NotNull JsonObject json, @NotNull List<String> notReported) {
         if (!notReported.isEmpty()) {
-            json.addProperty("note", "The database driver does not report: " + String.join(", ", notReported));
+            addNote(json, "The database driver does not report: " + String.join(", ", notReported));
         }
     }
 
+    private static void addNote(@NotNull JsonObject json, @NotNull String note) {
+        json.addProperty("note", json.has("note") ? json.get("note").getAsString() + ". " + note : note);
+    }
+
     @NotNull
-    private static JsonObject listDatabases(@NotNull Connection connection) throws SQLException {
+    private static JsonObject listDatabases(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
         JsonArray list = new JsonArray();
         List<String> notReported = new ArrayList<>();
-        try (ResultSet rs = openIfSupported(connection.getMetaData()::getCatalogs)) {
+        try (ResultSet rs = openIfSupported(dataSource, connection.getMetaData()::getCatalogs)) {
             if (rs == null) {
                 notReported.add("databases");
             }
@@ -184,24 +231,31 @@ public class MetadataTools extends AgentTool {
     }
 
     @NotNull
-    private static JsonObject listSchemas(@NotNull Connection connection, @NotNull Map<String, Object> args) throws SQLException {
+    private static JsonObject listSchemas(
+        @NotNull DBPDataSource dataSource,
+        @NotNull Connection connection,
+        @NotNull Map<String, Object> args
+    ) throws SQLException {
         JsonArray list = new JsonArray();
         List<String> notReported = new ArrayList<>();
         DatabaseMetaData meta = connection.getMetaData();
         String catalog = connection.getCatalog();
-        String pattern = AgentArgs.getString(args, PARAM_CONTAINS);
+        NameFilter names = NameFilter.ofAll(AgentArgs.getString(args, PARAM_CONTAINS));
         boolean filtered;
         // "%" and not null for all: with a catalog and null, the SQL Server driver leaves out the built-in schemas (dbo)
-        try (ResultSet rs = openIfSupported(() -> meta.getSchemas(catalog, pattern == null ? "%" : "%" + pattern + "%"))) {
+        try (ResultSet rs = openIfSupported(dataSource, () -> meta.getSchemas(catalog, "%"))) {
             filtered = rs != null;
             while (rs != null && rs.next()) {
-                list.add(rs.getString("TABLE_SCHEM"));
+                String schema = rs.getString("TABLE_SCHEM");
+                if (names.matches(schema)) {
+                    list.add(schema);
+                }
             }
         }
         if (!filtered) {
             // The call with a filter came with JDBC 4. Without it the driver may still have schemas (jTDS) or tell with the
             // older call that there are none (SQLite: no rows), so the older one answers and is filtered here
-            try (ResultSet rs = openIfSupported(meta::getSchemas)) {
+            try (ResultSet rs = openIfSupported(dataSource, meta::getSchemas)) {
                 if (rs == null) {
                     notReported.add("schemas");
                 }
@@ -209,7 +263,7 @@ public class MetadataTools extends AgentTool {
                     String schema = rs.getString("TABLE_SCHEM");
                     String schemaCatalog = safeString(rs, "TABLE_CATALOG");
                     if (schema != null && (CommonUtils.isEmpty(catalog) || CommonUtils.isEmpty(schemaCatalog) || catalog.equals(schemaCatalog))
-                        && (pattern == null || schema.toLowerCase(Locale.ROOT).contains(pattern.toLowerCase(Locale.ROOT)))
+                        && names.matches(schema)
                     ) {
                         list.add(schema);
                     }
@@ -226,6 +280,7 @@ public class MetadataTools extends AgentTool {
 
     @NotNull
     private static JsonObject listTables(
+        @NotNull DBPDataSource dataSource,
         @NotNull Connection connection,
         @NotNull DbFamily family,
         @NotNull Map<String, Object> args
@@ -234,45 +289,51 @@ public class MetadataTools extends AgentTool {
         boolean catalogNames = family == DbFamily.MYSQL || family == DbFamily.MARIADB;
         String schema = AgentArgs.getString(args, "schema");
         String catalog = catalogNames ? (schema != null ? schema : connection.getCatalog()) : connection.getCatalog();
-        String schemaPattern = catalogNames ? null : schema == null ? AgentNames.currentSchema(connection) :
+        String schemaName = catalogNames ? null : schema == null ? AgentNames.currentSchema(connection) :
             AgentNames.normalize(meta, schema);
-        String pattern = AgentArgs.getString(args, PARAM_CONTAINS);
+        NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.TABLE, AgentArgs.getString(args, PARAM_CONTAINS));
         List<String> types = AgentArgs.getList(args, "types");
         String[] typeArray = types.isEmpty() ? new String[] {"TABLE", "VIEW"} :
             types.stream().map(t -> t.toUpperCase(Locale.ROOT)).toArray(String[]::new);
-        AgentLimits limits = AgentLimits.of(args, 1000);
-        JsonArray list = new JsonArray();
-        boolean more = false;
-        try (ResultSet rs = meta.getTables(catalog, schemaPattern,
-            pattern == null ? "%" : "%" + AgentNames.pattern(meta, pattern) + "%", typeArray)) {
-            while (rs.next()) {
-                if (list.size() >= limits.maxRows()) {
-                    more = true;
-                    break;
+        Results tables = new Results(AgentLimits.of(args, 1000).maxRows());
+        for (String pattern : names.patterns()) {
+            if (tables.more) {
+                break;
+            }
+            try (ResultSet rs = meta.getTables(catalog, AgentNames.pattern(meta, schemaName), pattern, typeArray)) {
+                while (!tables.more && rs.next()) {
+                    String name = rs.getString("TABLE_NAME");
+                    if (!names.matches(name)) {
+                        continue;
+                    }
+                    JsonObject table = new JsonObject();
+                    table.addProperty("schema", catalogNames ? rs.getString("TABLE_CAT") : rs.getString("TABLE_SCHEM"));
+                    table.addProperty("name", name);
+                    table.addProperty("type", rs.getString("TABLE_TYPE"));
+                    String remarks = rs.getString("REMARKS");
+                    if (remarks != null && !remarks.isBlank()) {
+                        table.addProperty("comment", AISecretMask.maskComment(remarks));
+                    }
+                    tables.add(table);
                 }
-                JsonObject table = new JsonObject();
-                table.addProperty("schema", catalogNames ? rs.getString("TABLE_CAT") : rs.getString("TABLE_SCHEM"));
-                table.addProperty("name", rs.getString("TABLE_NAME"));
-                table.addProperty("type", rs.getString("TABLE_TYPE"));
-                String remarks = rs.getString("REMARKS");
-                if (remarks != null && !remarks.isBlank()) {
-                    table.addProperty("comment", AISecretMask.maskComment(remarks));
-                }
-                list.add(table);
             }
         }
         JsonObject json = new JsonObject();
         json.addProperty("database", connection.getCatalog());
-        json.addProperty("schema", catalogNames ? catalog : schemaPattern);
-        json.add("tables", list);
-        json.addProperty("count", list.size());
-        json.addProperty("hasMore", more);
+        json.addProperty("schema", catalogNames ? catalog : schemaName);
+        json.add("tables", tables.toJson());
+        json.addProperty("count", tables.objects.size());
+        json.addProperty("hasMore", tables.more);
         return json;
     }
 
     @NotNull
-    private static JsonObject describeTable(@NotNull Connection connection, @NotNull DbFamily family, @NotNull String table)
-        throws SQLException, AIToolArgumentException {
+    private static JsonObject describeTable(
+        @NotNull DBPDataSource dataSource,
+        @NotNull Connection connection,
+        @NotNull DbFamily family,
+        @NotNull String table
+    ) throws SQLException, AIToolArgumentException {
         AgentNames.QName name = AgentNames.resolve(connection, family, table);
         DatabaseMetaData meta = connection.getMetaData();
         JsonArray columns = new JsonArray();
@@ -325,23 +386,26 @@ public class MetadataTools extends AgentTool {
         json.addProperty("type", tableType);
         json.add("columns", columns);
         List<String> notReported = new ArrayList<>();
-        json.add("primaryKey", primaryKey(meta, name, notReported));
-        json.add("indexes", indexes(meta, name, notReported));
-        json.add("foreignKeys", foreignKeys(() -> meta.getImportedKeys(name.catalog(), name.schema(), name.name()), "foreignKeys", notReported));
-        json.add("referencedBy", foreignKeys(() -> meta.getExportedKeys(name.catalog(), name.schema(), name.name()), "referencedBy", notReported));
+        json.add("primaryKey", primaryKey(dataSource, meta, name, notReported));
+        json.add("indexes", indexes(dataSource, meta, name, notReported));
+        json.add("foreignKeys", foreignKeys(dataSource, () -> meta.getImportedKeys(name.catalog(), name.schema(), name.name()),
+            "foreignKeys", notReported));
+        json.add("referencedBy", foreignKeys(dataSource, () -> meta.getExportedKeys(name.catalog(), name.schema(), name.name()),
+            "referencedBy", notReported));
         addNotReported(json, notReported);
         return json;
     }
 
     @NotNull
     private static JsonElement primaryKey(
+        @NotNull DBPDataSource dataSource,
         @NotNull DatabaseMetaData meta,
         @NotNull AgentNames.QName name,
         @NotNull List<String> notReported
     ) throws SQLException {
         Map<Integer, String> columns = new java.util.TreeMap<>();
         String keyName = null;
-        try (ResultSet rs = openIfSupported(() -> meta.getPrimaryKeys(name.catalog(), name.schema(), name.name()))) {
+        try (ResultSet rs = openIfSupported(dataSource, () -> meta.getPrimaryKeys(name.catalog(), name.schema(), name.name()))) {
             if (rs == null) {
                 notReported.add("primaryKey");
             }
@@ -364,13 +428,14 @@ public class MetadataTools extends AgentTool {
      */
     @NotNull
     private static JsonArray indexes(
+        @NotNull DBPDataSource dataSource,
         @NotNull DatabaseMetaData meta,
         @NotNull AgentNames.QName name,
         @NotNull List<String> notReported
     ) throws SQLException {
         Map<String, JsonObject> indexes = new LinkedHashMap<>();
         Map<String, Map<Integer, String>> columns = new LinkedHashMap<>();
-        try (ResultSet rs = openIfSupported(() -> meta.getIndexInfo(name.catalog(), name.schema(), name.name(), false, true))) {
+        try (ResultSet rs = openIfSupported(dataSource, () -> meta.getIndexInfo(name.catalog(), name.schema(), name.name(), false, true))) {
             if (rs == null) {
                 notReported.add("indexes");
             }
@@ -404,9 +469,13 @@ public class MetadataTools extends AgentTool {
      * Foreign keys of a table, or the foreign keys of other tables that point to it: the call decides which.
      */
     @NotNull
-    private static JsonArray foreignKeys(@NotNull MetadataCall call, @NotNull String member, @NotNull List<String> notReported)
-        throws SQLException {
-        try (ResultSet rs = openIfSupported(call)) {
+    private static JsonArray foreignKeys(
+        @NotNull DBPDataSource dataSource,
+        @NotNull MetadataCall call,
+        @NotNull String member,
+        @NotNull List<String> notReported
+    ) throws SQLException {
+        try (ResultSet rs = openIfSupported(dataSource, call)) {
             if (rs == null) {
                 notReported.add(member);
                 return new JsonArray();
@@ -462,6 +531,7 @@ public class MetadataTools extends AgentTool {
 
     @NotNull
     private static JsonObject listRoutines(
+        @NotNull DBPDataSource dataSource,
         @NotNull Connection connection,
         @NotNull DbFamily family,
         @NotNull Map<String, Object> args
@@ -470,52 +540,20 @@ public class MetadataTools extends AgentTool {
         boolean catalogNames = family == DbFamily.MYSQL || family == DbFamily.MARIADB;
         String schema = AgentArgs.getString(args, "schema");
         String catalog = catalogNames ? (schema != null ? schema : connection.getCatalog()) : connection.getCatalog();
-        String schemaPattern = catalogNames ? null : schema == null ? AgentNames.currentSchema(connection) : AgentNames.normalize(meta, schema);
-        String pattern = AgentArgs.getString(args, PARAM_CONTAINS);
-        String namePattern = pattern == null ? "%" : "%" + AgentNames.pattern(meta, pattern) + "%";
-        Map<String, JsonObject> routines = new LinkedHashMap<>();
+        String schemaName = catalogNames ? null : schema == null ? AgentNames.currentSchema(connection) : AgentNames.normalize(meta, schema);
+        NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.ROUTINE, AgentArgs.getString(args, PARAM_CONTAINS));
         List<String> notReported = new ArrayList<>();
-        try (ResultSet rs = openIfSupported(() -> meta.getProcedures(catalog, schemaPattern, namePattern))) {
-            if (rs == null) {
-                notReported.add("procedures");
-            }
-            while (rs != null && rs.next()) {
-                String name = rs.getString("PROCEDURE_NAME");
-                // SQL Server appends ";1" (procedure number)
-                int semicolon = name.indexOf(';');
-                name = semicolon > 0 ? name.substring(0, semicolon) : name;
-                String owner = catalogNames ? rs.getString("PROCEDURE_CAT") : rs.getString("PROCEDURE_SCHEM");
-                JsonObject routine = new JsonObject();
-                routine.addProperty("schema", owner);
-                routine.addProperty("name", name);
-                routine.addProperty("type", rs.getShort("PROCEDURE_TYPE") == DatabaseMetaData.procedureReturnsResult ? "FUNCTION" : "PROCEDURE");
-                String remarks = rs.getString("REMARKS");
-                if (remarks != null && !remarks.isBlank()) {
-                    routine.addProperty("comment", AISecretMask.maskComment(remarks));
-                }
-                routines.putIfAbsent(owner + "." + name, routine);
-            }
-        }
-        try (ResultSet rs = meta.getFunctions(catalog, schemaPattern, namePattern)) {
-            while (rs.next()) {
-                String name = rs.getString("FUNCTION_NAME");
-                int semicolon = name.indexOf(';');
-                name = semicolon > 0 ? name.substring(0, semicolon) : name;
-                String owner = catalogNames ? rs.getString("FUNCTION_CAT") : rs.getString("FUNCTION_SCHEM");
-                JsonObject routine = routines.get(owner + "." + name);
-                if (routine == null) {
-                    routine = new JsonObject();
-                    routine.addProperty("schema", owner);
-                    routine.addProperty("name", name);
-                    routines.put(owner + "." + name, routine);
-                }
-                routine.addProperty("type", "FUNCTION");
-            }
-        } catch (SQLException | AbstractMethodError e) {
-            // old drivers without getFunctions: procedures only
-        }
         JsonArray list = new JsonArray();
-        routines.values().forEach(list::add);
+        for (Routine routine : readRoutines(dataSource, meta, catalog, schemaName, names, notReported)) {
+            JsonObject json = new JsonObject();
+            json.addProperty("schema", catalogNames ? routine.catalog() : routine.schema());
+            json.addProperty("name", routine.name());
+            json.addProperty("type", routine.function() ? "FUNCTION" : "PROCEDURE");
+            if (routine.comment() != null && !routine.comment().isBlank()) {
+                json.addProperty("comment", AISecretMask.maskComment(routine.comment()));
+            }
+            list.add(json);
+        }
         JsonObject json = new JsonObject();
         json.add("routines", list);
         json.addProperty("count", list.size());
@@ -524,56 +562,146 @@ public class MetadataTools extends AgentTool {
         return json;
     }
 
+    private record Routine(
+        @Nullable String catalog,
+        @Nullable String schema,
+        @NotNull String name,
+        boolean function,
+        @Nullable String comment
+    ) {
+    }
+
+    /**
+     * The procedures and functions of a schema (null: all) whose name matches, an overloaded one once. Drivers list functions
+     * among the procedures, in a list of their own (PostgreSQL) or in both.
+     */
     @NotNull
-    private static JsonObject searchObjects(@NotNull Connection connection, @NotNull Map<String, Object> args)
-        throws SQLException, AIToolArgumentException {
+    private static Collection<Routine> readRoutines(
+        @NotNull DBPDataSource dataSource,
+        @NotNull DatabaseMetaData meta,
+        @Nullable String catalog,
+        @Nullable String schema,
+        @NotNull NameFilter names,
+        @NotNull List<String> notReported
+    ) throws SQLException {
+        String schemaPattern = AgentNames.pattern(meta, schema);
+        Map<String, Routine> routines = new LinkedHashMap<>();
+        for (String pattern : names.patterns()) {
+            try (ResultSet rs = openIfSupported(dataSource, () -> meta.getProcedures(catalog, schemaPattern, pattern))) {
+                if (rs == null) {
+                    notReported.add("procedures");
+                }
+                while (rs != null && rs.next()) {
+                    String name = routineName(rs.getString("PROCEDURE_NAME"));
+                    if (names.matches(name)) {
+                        Routine routine = new Routine(rs.getString("PROCEDURE_CAT"), rs.getString("PROCEDURE_SCHEM"), name,
+                            rs.getShort("PROCEDURE_TYPE") == DatabaseMetaData.procedureReturnsResult, rs.getString("REMARKS"));
+                        routines.putIfAbsent(join(routine.schema(), routine.catalog(), name), routine);
+                    }
+                }
+            }
+        }
+        for (String pattern : names.patterns()) {
+            try (ResultSet rs = openIfSupported(dataSource, () -> meta.getFunctions(catalog, schemaPattern, pattern))) {
+                if (rs == null) {
+                    notReported.add("functions");
+                }
+                while (rs != null && rs.next()) {
+                    String name = routineName(rs.getString("FUNCTION_NAME"));
+                    if (names.matches(name)) {
+                        Routine function = new Routine(rs.getString("FUNCTION_CAT"), rs.getString("FUNCTION_SCHEM"), name, true, null);
+                        routines.merge(join(function.schema(), function.catalog(), name), function,
+                            (known, f) -> new Routine(known.catalog(), known.schema(), name, true, known.comment()));
+                    }
+                }
+            }
+        }
+        return routines.values();
+    }
+
+    /**
+     * SQL Server appends ";1" (procedure number).
+     */
+    @NotNull
+    private static String routineName(@NotNull String name) {
+        int semicolon = name.indexOf(';');
+        return semicolon > 0 ? name.substring(0, semicolon) : name;
+    }
+
+    @NotNull
+    private static JsonObject searchObjects(
+        @NotNull DBPDataSource dataSource,
+        @NotNull Connection connection,
+        @NotNull DbFamily family,
+        @NotNull Map<String, Object> args
+    ) throws SQLException, AIToolArgumentException {
         DatabaseMetaData meta = connection.getMetaData();
         String text = AgentArgs.require(args, PARAM_CONTAINS);
-        String pattern = "%" + AgentNames.pattern(meta, text) + "%";
         List<String> types = AgentArgs.getList(args, "types");
         boolean wantTables = types.isEmpty() || types.stream().anyMatch(t -> t.equalsIgnoreCase("table") || t.equalsIgnoreCase("view"));
         boolean wantRoutines = types.isEmpty() || types.stream().anyMatch(t -> t.equalsIgnoreCase("routine") ||
             t.equalsIgnoreCase("procedure") || t.equalsIgnoreCase("function"));
         boolean wantColumns = types.stream().anyMatch(t -> t.equalsIgnoreCase("column"));
-        AgentLimits limits = AgentLimits.of(args, 200);
-        JsonArray list = new JsonArray();
+        Results results = new Results(AgentLimits.of(args, 200).maxRows());
         List<String> notReported = new ArrayList<>();
+        boolean allSpellings = true;
         String catalog = connection.getCatalog();
         if (wantTables) {
-            try (ResultSet rs = meta.getTables(catalog, null, pattern, new String[] {"TABLE", "VIEW"})) {
-                while (rs.next() && list.size() < limits.maxRows()) {
-                    list.add(found(rs.getString("TABLE_SCHEM"), rs.getString("TABLE_CAT"), rs.getString("TABLE_NAME"), rs.getString("TABLE_TYPE")));
+            NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.TABLE, text);
+            for (String pattern : names.patterns()) {
+                if (results.more) {
+                    break;
+                }
+                try (ResultSet rs = meta.getTables(catalog, null, pattern, new String[] {"TABLE", "VIEW"})) {
+                    while (!results.more && rs.next()) {
+                        String name = rs.getString("TABLE_NAME");
+                        if (names.matches(name)) {
+                            results.add(found(rs.getString("TABLE_SCHEM"), rs.getString("TABLE_CAT"), name, rs.getString("TABLE_TYPE")));
+                        }
+                    }
                 }
             }
         }
-        if (wantRoutines) {
-            try (ResultSet rs = openIfSupported(() -> meta.getProcedures(catalog, null, pattern))) {
-                if (rs == null) {
-                    notReported.add("procedures");
-                }
-                while (rs != null && rs.next() && list.size() < limits.maxRows()) {
-                    String name = rs.getString("PROCEDURE_NAME");
-                    int semicolon = name.indexOf(';');
-                    list.add(found(rs.getString("PROCEDURE_SCHEM"), rs.getString("PROCEDURE_CAT"),
-                        semicolon > 0 ? name.substring(0, semicolon) : name, "ROUTINE"));
+        if (wantRoutines && !results.more) {
+            NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.ROUTINE, text);
+            for (Routine routine : readRoutines(dataSource, meta, catalog, null, names, notReported)) {
+                // The PostgreSQL driver marks system tables, which are not found above, but not the 3000 built-in functions
+                if (family != DbFamily.POSTGRESQL || !PostgreConstants.CATALOG_SCHEMA_NAME.equals(routine.schema())
+                    && !PostgreConstants.INFO_SCHEMA_NAME.equals(routine.schema())
+                ) {
+                    results.add(found(routine.schema(), routine.catalog(), routine.name(), "ROUTINE"));
                 }
             }
         }
-        if (wantColumns) {
-            try (ResultSet rs = meta.getColumns(catalog, null, "%", pattern)) {
-                while (rs.next() && list.size() < limits.maxRows()) {
-                    JsonObject column = found(rs.getString("TABLE_SCHEM"), rs.getString("TABLE_CAT"), rs.getString("TABLE_NAME"), "COLUMN");
-                    column.addProperty("column", rs.getString("COLUMN_NAME"));
-                    list.add(column);
+        if (wantColumns && !results.more) {
+            NameFilter names = NameFilter.of(dataSource, connection, family, NameFilter.Kind.COLUMN, text);
+            allSpellings = names.isComplete();
+            for (String pattern : names.patterns()) {
+                if (results.more) {
+                    break;
+                }
+                try (ResultSet rs = meta.getColumns(catalog, null, "%", pattern)) {
+                    while (!results.more && rs.next()) {
+                        String name = rs.getString("COLUMN_NAME");
+                        if (names.matches(name)) {
+                            JsonObject column = found(rs.getString("TABLE_SCHEM"), rs.getString("TABLE_CAT"), rs.getString("TABLE_NAME"), "COLUMN");
+                            column.addProperty("column", name);
+                            results.add(column);
+                        }
+                    }
                 }
             }
         }
         JsonObject json = new JsonObject();
         json.addProperty("database", catalog);
-        json.add("objects", list);
-        json.addProperty("count", list.size());
-        json.addProperty("hasMore", list.size() >= limits.maxRows());
+        json.add("objects", results.toJson());
+        json.addProperty("count", results.objects.size());
+        json.addProperty("hasMore", results.more);
         addNotReported(json, notReported);
+        if (!allSpellings) {
+            addNote(json, "Columns were searched for the text as given, in upper and in lower case. " +
+                "A name that mixes the case in another way may be missing: search for that spelling too");
+        }
         return json;
     }
 
