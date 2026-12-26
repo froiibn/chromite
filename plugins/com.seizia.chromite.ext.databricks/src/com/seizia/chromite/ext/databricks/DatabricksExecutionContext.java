@@ -42,6 +42,8 @@ import java.sql.SQLException;
  * 설계: 상위 클래스의 기록은 드라이버의 API가 말한 이름이다. 카탈로그는 서버에 물은 값을 여기에 따로 적는다.
  *
  * 변경 이력:
+ * - 2026-12-27 {@link #setDefaultCatalog}: 거절된 카탈로그를 디버그 로그에만 남기지 않고 부른 쪽에 알림. 오류 창이 서버의
+ *   이유를 말하지 못했다 (작업 804, 같은 문서 "카탈로그만 바꾼 뒤의 이름")
  * - 2026-12-27 {@link #setDefaultCatalog}: 고른 이름이 아니라 드라이버에서 다시 읽은 이름을 적음 (작업 800, 같은 문서
  *   "카탈로그와 스키마를 둘 다 말하는 드라이버")
  * - 2026-12-27 원본 세션의 카탈로그를 목록의 개체가 아니라 이름으로 받고 스키마도 받음({@link #initDefaultsFrom}). 거절되면 세션의 값을 읽음.
@@ -111,16 +113,12 @@ public class DatabricksExecutionContext extends GenericExecutionContext {
         @NotNull DBRProgressMonitor monitor,
         @NotNull GenericCatalog catalog,
         @Nullable GenericSchema schema
-    ) {
-        try {
-            super.setDefaultCatalog(monitor, catalog, schema);
-            // Read back there: a driver may ignore the change
-            activeCatalogName = super.getDefaultCatalogCached();
-            // The catalog brings its own schema: not known until the session is asked
-            activeSchemaName = null;
-        } catch (DBCException e) {
-            log.debug("Error setting default catalog for Databricks", e);
-        }
+    ) throws DBCException {
+        super.setDefaultCatalog(monitor, catalog, schema);
+        // Read back there: a driver may ignore the change
+        activeCatalogName = super.getDefaultCatalogCached();
+        // The catalog brings its own schema: not known until the session is asked
+        activeSchemaName = null;
     }
 
     @Override

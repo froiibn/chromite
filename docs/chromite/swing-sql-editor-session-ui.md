@@ -726,6 +726,31 @@ DuckDB의 작업 796 확인, Snowflake·Doris·StarRocks의 작업 801 확인. D
 - 고른 이름과 대소문자만 다르게 답하는 드라이버. 세션은 옮겨 가지만 오류가 보일 수 있다.
 - 진짜 DuckDB와 Databricks(시험 드라이버로 쟀다). 옛 ODBC 드라이버는 현재 Java에 없어 코드로만 확인했다.
 
+## 카탈로그만 바꾼 뒤의 이름 (2026-12-27, 작업 804)
+
+- 증상: Doris·StarRocks·Snowflake에서 카탈로그(데이터베이스)만 고르면, 다음 새로 고침까지 창이 옛 카탈로그의 DB(스키마) 이름을 보였다. 서버는 그 DB에 있지 않다.
+  Snowflake는 그 기록 때문에 새 데이터베이스에서 같은 이름의 스키마를 고르면 아무것도 보내지 않았다. Databricks에서 거절된 카탈로그는 디버그 로그에만 남았다.
+- 원인: 카탈로그를 바꾸는 문장 뒤에 카탈로그 이름만 고쳐 적었다. 새 카탈로그에서 세션이 어디에 있는지는 서버만 안다(비어 있거나, 그 카탈로그의 기본값이거나, 마지막에 쓰던 곳이다).
+- 고친 것:
+  1. `DorisExecutionContext`·`StarRocksExecutionContext`의 `switchCatalog`: 카탈로그를 바꾼 바로 뒤 `SELECT DATABASE()`로 읽어 적는다. DB를 함께 골랐으면 그 뒤에 보내므로, DB가 거절되어도
+     옛 이름이 남지 않는다.
+  2. `SnowflakeExecutionContext.setDefaultCatalog`: `USE DATABASE` 뒤 `SELECT CURRENT_SCHEMA()`로 읽어 적고, 스키마가 바뀌었다고 알린다.
+  3. 읽기가 실패하면 이름을 비운다. 옛 이름을 보이는 것보다 모른다고 보이는 쪽이 안전하다.
+  4. `DatabricksExecutionContext.setDefaultCatalog`: 예외를 삼키지 않는다. 부른 쪽(`SqlEditorPanel`의 DB 선택, `DefaultObjectCommands`)이 이미 오류 창을 띄운다.
+
+확인(시험 드라이버를 MariaDB 앞에 세움, 기록 / 서버):
+
+| 상황 | 전 | 후 |
+|---|---|---|
+| Doris: internal의 B에서 `ext`만 고름 | ext.B / ext.(없음) | ext.(없음) / ext.(없음) |
+| StarRocks: default_catalog의 B에서 `ext`만 고름 | ext.B / ext.(없음) | ext.(없음) / ext.(없음) |
+| Snowflake: db2의 B에서 db1만 고름 | db1.B / db1.A | db1.A / db1.A |
+| Databricks: 지워진 db2를 고름 | 오류 "The session cannot use database 'db2'. It is in 'db1'." | 오류 "Database 'db2' does not exist" (서버의 이유) |
+
+세 DB에서 거절된 카탈로그는 전후 모두 오류를 보이고, 기록과 서버가 같다. DuckDB는 전후가 같다.
+
+**확인하지 못한 것:** 진짜 Doris·StarRocks·Snowflake·Databricks. 카탈로그를 바꾼 뒤 서버가 어느 DB에 있는지는 시험 드라이버가 정한 값이다. 어느 값이든 세션에서 읽는다.
+
 ## 개체에서 연 창의 DB (2026-11-28)
 
 **보고("다른 곳에서 바뀐 세션의 DB"의 범위 밖, 중간 확신):** "모든 데이터베이스 표시"를 켠 PostgreSQL에서 다른 데이터베이스의 표나 노드에서
@@ -2273,3 +2298,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   상태 표시줄, 자동 완성, 새 쿼리 창, Invalidate/Reconnect.
 - 2026-12-27 `chromite/task-800-generic-catalog-and-schema`(작업 800): "카탈로그와 스키마를 둘 다 말하는 드라이버". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Generic 모델을
   쓰는 모든 연결(DuckDB·Databricks 포함)의 DB 선택, 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, 개체 검색, 자동 완성.
+- 2026-12-27 `chromite/task-804-default-name-quoting`(작업 804): "카탈로그만 바꾼 뒤의 이름". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Doris·StarRocks·Snowflake·Databricks
+  연결의 DB 선택, "기본값으로 설정", 새 쿼리 창, 자동 완성.

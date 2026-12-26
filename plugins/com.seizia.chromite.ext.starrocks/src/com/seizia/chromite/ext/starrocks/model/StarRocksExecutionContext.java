@@ -45,6 +45,8 @@ import java.sql.SQLException;
  * 설계: 이름은 서버가 받아들였거나 서버에서 읽은 것만 가진다. 쿼리 창이 이 이름을 보이고 사용자는 그것을 믿고 문장을 실행한다.
  *
  * 변경 이력:
+ * - 2026-12-27 {@link #switchCatalog}: 카탈로그만 바꾼 뒤와 데이터베이스가 거절된 뒤에 옛 카탈로그의 데이터베이스 이름을 두지 않고 세션에서 읽음
+ *   (작업 804, docs/chromite/swing-sql-editor-session-ui.md "카탈로그만 바꾼 뒤의 이름")
  * - 2026-12-27 {@link #refreshDefaults}: 서버가 현재 카탈로그를 말하지 않으면 default_catalog로 적지 않고 비움. 세션이 아무 답도 못 하면(끊김)
  *   다시 열 세션이 받을 이름을 그대로 둠 (작업 801, 같은 문서 "서버가 말하지 않은 이름")
  * - 2026-12-27 {@link #setDefaultsFrom} 추가, 문장 없이 이름만 바꾸던 메서드 삭제 (작업 794, docs/chromite/swing-sql-editor-session-ui.md
@@ -141,15 +143,13 @@ public class StarRocksExecutionContext extends JDBCExecutionContext
         final StarRocksCatalog oldCatalog = getDefaultCatalog();
         final StarRocksDatabase oldSchema = getDefaultSchema();
 
-        setCurrentCatalog(monitor, catalog.getName());
-        activeCatalogName = catalog.getName();
+        switchCatalog(monitor, catalog.getName());
 
         if (schema != null) {
             setCurrentDatabase(monitor, schema.getName());
-            activeDatabaseName = schema.getName();
         }
 
-        fireSelectionChangeEvents(oldCatalog, catalog, oldSchema, schema);
+        fireSelectionChangeEvents(oldCatalog, catalog, oldSchema, schema != null ? schema : getDefaultSchema());
     }
 
     private boolean isAlreadyActive(@NotNull StarRocksCatalog catalog, @Nullable StarRocksDatabase schema) {
@@ -182,8 +182,7 @@ public class StarRocksExecutionContext extends JDBCExecutionContext
         // Ensure we're in the correct catalog first
         StarRocksCatalog catalog = schema.getCatalog();
         if (catalog != null && !catalog.getName().equals(activeCatalogName)) {
-            setCurrentCatalog(monitor, catalog.getName());
-            activeCatalogName = catalog.getName();
+            switchCatalog(monitor, catalog.getName());
         }
 
         final StarRocksDatabase oldSchema = getDefaultSchema();
@@ -246,6 +245,21 @@ public class StarRocksExecutionContext extends JDBCExecutionContext
         }
 
         return true;
+    }
+
+    /**
+     * Moves the session to the catalog and records the database it is in there. Read before another one is asked for: when
+     * that is refused, the name from the catalog before would be a place the session is not in.
+     */
+    private void switchCatalog(@NotNull DBRProgressMonitor monitor, @NotNull String catalogName) throws DBCException {
+        setCurrentCatalog(monitor, catalogName);
+        activeCatalogName = catalogName;
+        activeDatabaseName = null;
+        try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query active database")) { //$NON-NLS-1$
+            activeDatabaseName = JDBCUtils.queryString(session, "SELECT DATABASE()"); //$NON-NLS-1$
+        } catch (SQLException e) {
+            log.debug("Error getting current database", e); //$NON-NLS-1$
+        }
     }
 
     private boolean setCurrentCatalog(@NotNull DBRProgressMonitor monitor, @NotNull String catalogName) throws DBCException {
