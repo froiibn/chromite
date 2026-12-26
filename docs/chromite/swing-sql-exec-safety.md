@@ -2060,10 +2060,26 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 - 다른 절: `TOP`·`LIMIT`·`ORDER BY`, `RETURNING`·`OUTPUT`, `PARTITION`, `ONLY`, `IGNORE`, 힌트와 `OPTION`,
   `CURRENT OF`, `LOG ERRORS`, `ROWNUM`, DB 링크, 인라인 뷰
 - 조건 안의 사용자 함수, 스키마가 붙은 함수, 난수·시퀀스·대기 함수, 변수(`@x`, `$1`), 채우지 않은 매개변수, `{fn …}`
+- 조건 안에서 묶음의 행을 서버가 고르는 하위 쿼리(아래)
 - 앞 문장의 상태를 읽는 문장(`@@ROWCOUNT`, `FOUND_ROWS()`, `ROW_COUNT()` 등). 세는 SELECT가 그 값을 바꾼다
 - 한 배치에 문장이 둘 이상(SQL Server는 `GO`까지가 질문 하나다), 앞에 다른 절이 붙은 문장, 실행 주석과 겹친 주석, 역슬래시로 이은 따옴표
 
 JSQLParser가 읽지 못하는 문장(MySQL `IF(a = 1, …)` 등)도 셀 수 없음이 된다.
+
+#### 묶음의 행을 고르는 하위 쿼리
+
+`id IN (SELECT id FROM u GROUP BY tid)`의 `id`는 묶음의 어느 행에서 올지 서버가 정한다. SQLite는 인덱스를 만들거나 문장이 인덱스의 열을 바꾸면 다른 행을 고른다(시험: `1, 3, 5`가
+UPDATE 뒤에 `2, 3, 4`). 그러면 센 행, 바뀌는 행, 저장한 행이 다를 수 있다. 조인이 있든 없든 받지 않는다(`SQLAffectedRowsQuery.Reader.isDetermined`).
+
+- `DISTINCT ON`. `ORDER BY`가 든 조건은 원래 받지 않으므로 순서를 정한 것은 없다.
+- 묶은 쿼리의 SELECT 목록이나 HAVING에 묶지 않은 열이나 `*`가 집계 없이 있는 것. 그런 열을 거절하는 SQL Server, PostgreSQL, Oracle은 보지 않고, 나머지 DB는 모두 본다.
+  SQLite의 인수가 둘 이상인 `MAX`·`MIN`은 집계가 아니라 한 행의 값을 견주는 함수다.
+
+결과가 정해지는 것은 받는다: 묶은 열(테이블이 하나면 한정자가 한쪽에만 있어도), 묶은 함수 호출과 글이 같은 호출, 집계, 상수, `CURRENT_DATE`·`NOW()` 같은 시각 함수, 한정자를 붙인 바깥
+쿼리의 열, `INTERVAL 30 DAY`. MariaDB·MySQL의 HAVING은 보지 않는다. 서버가 그 자리의 이름을 SELECT 목록, 묶은 열, 바깥 쿼리에서만 찾아(그 밖은 오류 1054) 목록이 정해지면 HAVING도 정해진다.
+
+글로 알 수 없어 받지 않는 것: 기본 키로 묶고 고른 다른 열, `GROUP BY 1`, 함수 호출이 아닌 묶은 식(`GROUP BY n + 1`)을 다시 쓴 것, SQLite의 HAVING에 쓴 별칭(같은 이름의 열이 있으면 열이
+먼저다)과 하위 쿼리.
 
 ### 트랜잭션
 
@@ -2536,3 +2552,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-26 작업 738(`chromite/task-738-company-policy`): 회사 정책으로 읽기 전용인 연결의 거절 문구([company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다
 - 2026-12-27 작업 765(`chromite/task-765-undo-joins`): "바뀔 행 미리 보기"가 조인한 UPDATE·DELETE와 `WITH`가 앞에 붙은 문장도 셈([undo-script.md](undo-script.md) "조인").
   회귀 테스트는 실행하지 않았다
+- 2026-12-27 작업 774(`chromite/task-774-undetermined-preview`): "바뀔 행 미리 보기"가 묶음의 행을 서버가 고르는 하위 쿼리를 조인이 없는 문장에서도 받지 않음(위 "묶음의 행을 고르는
+  하위 쿼리"). 조인에서 거절하던 정해지는 형태(MariaDB·MySQL의 HAVING 별칭, 묶은 함수 호출, SET의 값)는 받음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 실행 확인 질문의
+  행 수와 되돌리기 스크립트

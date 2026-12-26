@@ -29,6 +29,7 @@ import com.seizia.chromite.model.sql.exec.SQLUndoRefusedException;
 import com.seizia.chromite.model.sql.exec.SQLUndoScript;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.jkiss.code.NotNull;
@@ -74,6 +75,7 @@ import java.util.function.Consumer;
  * - 2026-12-26 {@link #confirmWithRows}: 서버가 뺀 큰 값은 크기로 보이고, 행을 보이지 못하면 표 자리에 이유 한 줄을 둠
  * - 2026-12-27 파서가 읽지 못하는 DELETE({@code DELETE FROM a FROM …})도 "지워질 행"으로 보임. 조인한 문장도 행을 센다 (docs/chromite/undo-script.md)
  * - 2026-12-27 확인란 아래의 이유를 한 줄로 자르지 않고 줄을 바꿔 다 보임({@link WrappingNote}): 영어 문구가 기본 폭에서 잘렸다
+ * - 2026-12-27 그 줄의 600자 자르기가 두 반쪽 문자를 가르지 않음({@link GeneralUtils#characterEnd}, 작업 774)
  */
 final class SqlConfirmDialog extends JDialog {
 
@@ -619,7 +621,7 @@ final class SqlConfirmDialog extends JDialog {
             boolean cut = whole != null && whole.length() > MAX_UNDO_LINE_LENGTH;
             undoLine.setForeground(UIManager.getColor(
                 warning ? "Chromite.status.warningForeground" : "Label.disabledForeground")); //$NON-NLS-1$ //$NON-NLS-2$
-            undoLine.setText(cut ? whole.substring(0, MAX_UNDO_LINE_LENGTH) + "…" : whole); //$NON-NLS-1$
+            undoLine.setText(cut ? whole.substring(0, GeneralUtils.characterEnd(whole, MAX_UNDO_LINE_LENGTH)) + "…" : whole); //$NON-NLS-1$
             undoLine.setToolTipText(cut ? whole : null);
             undoLine.setVisible(whole != null);
             validateWindow();

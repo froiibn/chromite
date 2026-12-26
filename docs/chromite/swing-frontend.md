@@ -4500,7 +4500,7 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   (`QueryManagerPanel`), 결과 탭의 도구 설명(`QueryResultsView`), 차트 글의 너비 맞춤(`ResultSetChart.fit`), 열 필터의 값 읽기 오류 80자
   (`ResultSetColumnFilterPopup`), 저장한 필터의 메뉴 글(`ResultSetSavedFilters.shorten`), 필터 메뉴의 값 60자와 읽기 오류 상태 200자
   (`ResultSetViewerPanel`), 가상 열 미리 보기 200자(`ResultSetVirtualColumns`), 스키마 비교의 값 글(`SchemaComparePanel`), Outline의 미리 보기와
-  요약(`SqlOutlineBuilder`, `SqlOutlinePanel`), 트랜잭션 기록의 SQL 열(`TransactionLogDialog`), 작업 실행 기록의 뒤쪽(`DatabaseTasksPanel`:
+  요약(`SqlOutlineBuilder`, `SqlOutlinePanel`), 트랜잭션 기록의 SQL 열(`TransactionLogDialog`), 되돌리기 스크립트를 만들지 못한 이유 600자(`SqlConfirmDialog`), 작업 실행 기록의 뒤쪽(`DatabaseTasksPanel`:
   앞을 잘라 뒤를 남기므로 쌍을 가를 때는 한 자 더 남는다).
 - **LOB 글:** 값 패널이 읽는 앞 1,000,000자(`ResultSetCellContent.readText`)와 칸의 앞부분(`readPreview`)은 자른 곳 뒤 한 자를 더 읽어 같은
   규칙으로 정한다(앞 글자만으로는 쌍이 갈렸는지 알 수 없다). 값 패널의 글자 수 표시는 읽은 수 그대로다.
@@ -4809,3 +4809,4 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
 - 2026-12-26 "편집 가능 판단": 데이터 변경을 받지 않는 테이블을 고유 키보다 먼저 봄(작업 760, `chromite/task-760-oracle-mview-edit`)
 - 2026-12-26 "편집 가능 판단": PostgreSQL 계열과 Altibase 계열의 구체화된 뷰도 데이터 변경을 받지 않음(작업 761, `chromite/task-761-mview-read-only`)
 - 2026-12-26 회사 정책이 끈 도구 창을 배치에서 빼고 나중에 되돌림(작업 739, `chromite/task-739-company-policy-agent`, 위 "저장"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 "화면 글을 자르는 곳의 두 반쪽 문자": 되돌리기 스크립트를 만들지 못한 이유의 600자 자르기도 같은 규칙(작업 774, `chromite/task-774-undetermined-preview`). 회귀 테스트는 실행하지 않았다.

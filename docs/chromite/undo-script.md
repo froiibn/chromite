@@ -158,8 +158,8 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 
 ### 받지 않는 것
 
-- 다시 읽으면 다른 행이 나올 수 있는 것: `TOP`, `LIMIT`, `FETCH`, 창 함수, `TABLESAMPLE`, `DISTINCT ON`, 난수 함수와 사용자 함수, 테이블 함수, `FOR UPDATE`,
-  MariaDB·MySQL·SQLite에서 `GROUP BY`에 없는 열을 집계 없이 고르는 하위 쿼리
+- 다시 읽으면 다른 행이 나올 수 있는 것: `TOP`, `LIMIT`, `FETCH`, 창 함수, `TABLESAMPLE`, 난수 함수와 사용자 함수, 테이블 함수, `FOR UPDATE`,
+  서버가 묶음의 행을 고르는 하위 쿼리([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "묶음의 행을 고르는 하위 쿼리"). SET의 값에는 있어도 된다. 바뀌는 행과 원래 값은 그대로다
 - `OUTPUT`, `RETURNING`, 힌트, 데이터를 바꾸는 `WITH`, 재귀 `WITH`
 - `APPLY`, `LATERAL`, `NATURAL`, `STRAIGHT_JOIN`, 괄호로 묶은 조인(`T a JOIN (U u JOIN V v ON …) ON …`), 뒤에 모은 `ON`, `ONLY`, `PIVOT`, 옛 시점 읽기, DB 링크
 - MariaDB·MySQL의 `DELETE t.*`, 별칭 없이 짧게 쓴 `DELETE t FROM db.t …`, `USING`으로 합친 열을 한정자 없이 SET에 쓴 문장, `SET db.t.x = …`
@@ -256,3 +256,5 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   함께 쓰는 세션의 트랜잭션에서는 저장하지 않음([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "트랜잭션"). 회귀 테스트는 실행하지 않았다
 - 2026-12-27 작업 765(`chromite/task-765-undo-joins`): 조인한 UPDATE·DELETE와 `WITH`가 앞에 붙은 문장도 세고 저장한다("조인"). 전에는 세지 못했다.
   조인이 없는 문장은 그대로다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 두 실행 확인 질문
+- 2026-12-27 작업 774(`chromite/task-774-undetermined-preview`): 다시 읽으면 다른 행이 나올 수 있는 조건을 조인이 없는 문장에서도 받지 않음. 전에는 저장한 행과 바뀐 행이 다를
+  수 있었다. 확인란 아래의 이유를 600자에서 자를 때 두 반쪽 문자를 가르지 않음. 회귀 테스트는 실행하지 않았다
