@@ -39,7 +39,8 @@ import java.util.Set;
  *     {@link #isUnknown()}으로 둘을 구별한다.</li>
  *     <li>문장 수와 시작·마지막 시각은 사용자 문장만 센다. 메타데이터 읽기(META)와 내부 작업(UTIL, 커밋·롤백 세션 등)은
  *     사용자가 연 트랜잭션이 아니고, 같은 문맥에서 탐색기가 메타데이터를 읽을 때마다 유휴 시간이 0으로 돌아가면 안 되기 때문이다.
- *     세는 범위는 트랜잭션이 없다고 확인된 뒤의 문장이다(자동 커밋 모드의 명시적 트랜잭션 포함).</li>
+ *     세는 범위는 트랜잭션이 없다고 확인된 뒤의 문장이다(자동 커밋 모드의 명시적 트랜잭션 포함). 수동 커밋에서는 그 가운데 지금 트랜잭션에
+ *     기록된 문장과, 자동 커밋에서 시작해 아직 끝나지 않은 명시적 BEGIN부터의 문장이다. 그 밖의 자동 커밋 문장은 스스로 끝났다.</li>
  *     <li>{@link #isExecuting()}은 목적과 관계없이 그 문맥에서 아직 끝나지 않은 문장이 있는지다. 실행 중에는 유휴가 아니다.</li>
  *     <li>{@link #getTransactionStartTime()}은 트랜잭션을 구별하는 값으로도 쓴다. 커밋·롤백 뒤의 새 트랜잭션은 첫 문장 시각이 다르다.</li>
  *     <li>{@link #isReadOnly()}(2026-11-09, 앱 변경 #31): 끝내도 잃는 것이 없는 트랜잭션. DB가 읽기 잠금·스냅숏만 쥐었다고 확인했고
@@ -53,6 +54,7 @@ import java.util.Set;
  * - 2026-11-08 열림을 DB의 답으로 정함(상태 {@link #getStatus()}, 쥔 것 {@link #getHolds()}): 수동 커밋에서 SELECT만 해도 열림이던
  *   것을 고치고 자동 커밋의 명시적 트랜잭션도 열림으로 (docs/chromite/idle-transactions.md "트랜잭션 상태")
  * - 2026-11-09 {@link #isReadOnly()}: 조회만 한 트랜잭션 끝내기 (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-26 수동 커밋의 문장 수와 시각에서 그 전 자동 커밋 문장을 뺌 (작업 745, docs/chromite/idle-transactions.md "자동 커밋에서 실행한 문장")
  */
 public class QMTransactionState {
 
