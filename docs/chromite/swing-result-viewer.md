@@ -71,6 +71,7 @@ SWT: `ValueViewerPanel`(panel/valueviewer/ValueViewerPanel.java:60), `ContentPan
   좁은 패널에서는 단추가 머리 줄의 제목(열 이름과 형식)을 "…"로 줄인다. 제목의 도구 설명이 전체 글이다(다른 잘린 글처럼).
   약 240 px(논리 폭)보다 좁으면 제목 칸이 남지 않는다.
 - **커서:** 커서 칸은 그 행들을 탭으로 나눈 글자(머리글 포함, NULL은 `NULL`)로, 아래 줄에 행 수를 보인다([swing-value-editors.md](swing-value-editors.md) "커서 보기").
+  PostgreSQL `refcursor` 칸은 행 대신 행을 읽는 `FETCH ALL` 문장을 보인다([swing-value-editors.md](swing-value-editors.md) "PostgreSQL 커서").
 - **Hex:** 오프셋, 16바이트, ASCII 덤프. 256 KiB까지 보인다.
 - **스레드:** LOB 읽기, JSON·XML 정리, 이미지 디코딩, 16진수 덤프는 모두 백그라운드 Job(`AbstractJob`)에서 한다. 칸을 빨리 옮기면 마지막 요청의 결과만 보인다.
 - **LOB 값 남기기(`ResultSetCellContent`):** 지금까지 수신기는 LOB 값 객체를 표시 문자열로 바꾼 뒤 바로 놓아 주었다. 값 패널은 내용 전체가 필요하므로

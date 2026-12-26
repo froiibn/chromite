@@ -30,12 +30,18 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import java.sql.SQLException;
 
 /**
- * PostgreArrayValueHandler
+ * Reads a refcursor as the cursor's name.
+ *
+ * 설계: 글자로 읽는다. 드라이버의 {@code getObject}는 커서의 행을 모두 읽고 닫아, 사용자가 그 커서를 다시 쓸 수 없다.
+ *
+ * 변경 이력:
+ * - 2026-12-26 값이 세션을 갖지 않음: 커서의 이름만 든다 (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
  */
 public class PostgreRefCursorValueHandler extends JDBCStructValueHandler {
 
     public static final PostgreRefCursorValueHandler INSTANCE = new PostgreRefCursorValueHandler();
 
+    @NotNull
     @Override
     protected Object fetchColumnValue(
         @NotNull DBCSession session,
@@ -44,24 +50,7 @@ public class PostgreRefCursorValueHandler extends JDBCStructValueHandler {
         int index
     ) throws DBCException, SQLException {
         String cursorName = resultSet.getString(index);
-        return new PostgreRefCursor((JDBCSession) session, cursorName);
-/*
-        // Fetch as string (#1735)
-        // Fetching cursor as object will close it so it won;'t be possible to use cursor in consequent queries
-        Object object = resultSet.getObject(index);
-        if (object instanceof ResultSet) {
-            JDBCCursor cursor = new JDBCCursor(
-                (JDBCSession) session,
-                (ResultSet) object,
-                type.getTypeName());
-            // Set cursor name
-            cursor.setCursorName(cursorName);
-            // Disable resulset close on cursor release. Otherwise, cursor can't be referred by other queries (#6074)
-            cursor.setCloseResultsOnRelease(false);
-            return cursor;
-        }
-        return object;
-*/
+        return new PostgreRefCursor(cursorName);
     }
 
     @Override

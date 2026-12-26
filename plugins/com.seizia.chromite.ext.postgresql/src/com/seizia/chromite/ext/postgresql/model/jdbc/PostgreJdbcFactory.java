@@ -20,16 +20,34 @@ package com.seizia.chromite.ext.postgresql.model.jdbc;
 import org.jkiss.code.NotNull;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSetMetaData;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCFactoryDefault;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCResultSetMetaDataImpl;
 
+import java.sql.ResultSet;
 import java.sql.SQLException;
 
 /**
  * PostgreJdbcFactory
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #createResultSet}: a refcursor is read as its name; the driver would read and close the user's
+ *   cursor (task 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
  */
 public class PostgreJdbcFactory extends JDBCFactoryDefault
 {
+    @NotNull
+    @Override
+    public JDBCResultSet createResultSet(
+        @NotNull JDBCSession session,
+        @NotNull JDBCStatement statement,
+        @NotNull ResultSet original,
+        boolean disableLogging
+    ) throws SQLException {
+        return new PostgreResultSetImpl(session, statement, original, disableLogging);
+    }
+
     @Override
     public JDBCResultSetMetaData createResultSetMetaData(@NotNull JDBCResultSet resultSet) throws SQLException {
         if (resultSet.getSession().getDataSource().isDriverVersionAtLeast(9, 0)) {

@@ -98,7 +98,8 @@ import java.util.Locale;
  *     <li>이미지 확대(SWT {@code ImageViewer}의 확대·축소): 이미지는 패널에 맞춰(줄이기만) 연다. 머리글의 축소, 배율(누르면 100%), 확대,
  *     맞추기 단추와 Ctrl+휠, Ctrl+=·Ctrl+-·Ctrl+0은 실행 계획·ER 다이어그램과 같은 모양과 키다. 확대하면 스크롤하고, 패널보다 작으면
  *     가운데 둔다. 2배 이상 키운 픽셀은 흐리지 않게 그린다. 이미지일 때는 줄 바꿈 상자를 숨긴다(글자에만 쓰임).</li>
- *     <li>커서(결과 집합) 값은 표가 읽어 둔 행을 글자로 보인다({@link ResultSetCursorView}): 행 표는 "값 보기" 대화상자가 연다.</li>
+ *     <li>커서(결과 집합) 값은 표가 읽어 둔 행을 글자로 보인다({@link ResultSetCursorView}): 행 표는 "값 보기" 대화상자가 연다. PostgreSQL
+ *     {@code refcursor}는 행을 읽는 문장을 보이고, 읽지 않았다고 아래 줄에 쓴다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -514,7 +515,8 @@ final class ResultSetValuePanel extends JPanel {
         } else if (value instanceof String string) {
             text = string;
         } else if (value instanceof ResultSetCursorView.Snapshot snapshot) {
-            // The rows the grid read from the cursor, as tab-separated lines (View Value shows them as a table)
+            // The rows the grid read from the cursor, as tab-separated lines (View Value shows them as a table), or the
+            // statement that reads them
             return new Rendered(Kind.TEXT, snapshot.toText(), SyntaxConstants.SYNTAX_STYLE_NONE, null,
                 snapshot.error() == null ? snapshot.describeRows() : "", false, null, false); //$NON-NLS-1$
         } else if (value != null) {

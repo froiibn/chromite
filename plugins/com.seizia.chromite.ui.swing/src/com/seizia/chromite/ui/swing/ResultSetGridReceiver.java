@@ -23,6 +23,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.model.data.PostgreRefCursor;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
@@ -84,7 +85,8 @@ import java.util.function.UnaryOperator;
  * 모델이 로컬 임시 파일에 읽어 둔 LOB는 표시 문자열("[CLOB]") 대신 그 앞부분을 칸 글자로 쓴다({@link ResultSetCellContent#readPreview}).
  * 공간 값({@link DBGeometry}, {@code data.gis})은 결과 공간 보기가 그리도록 칸 값에 그대로 남긴다(DB 자원을 잡지 않는 값). 열은 지금처럼 편집하지 않는다.
  * 커서 값({@code DBDCursor})은 결과 집합·세션에 묶여 나중에 읽을 수 없으므로 그 행을 읽을 때 같은 세션으로 커서의 행을 읽어 칸 값에 남기고
- * ({@link ResultSetCursorView#read}) 커서는 전처럼 놓아 준다(PostgreSQL은 이때 {@code CLOSE}). 열린 커서·결과 집합이 남지 않는다.
+ * ({@link ResultSetCursorView#read}) 커서는 전처럼 놓아 준다. 열린 커서·결과 집합이 남지 않는다. PostgreSQL {@code refcursor}는 사용자의 커서라
+ * 읽지도 닫지도 않고 이름과 행을 읽는 문장만 남긴다({@link ResultSetCursorView#unread}).
  * 다음 페이지를 읽을 때는 첫 결과의 열 바인딩을 그대로 쓰는 수신기({@link #forNextSegment})를 만든다(SWT {@code ResultSetDataReceiver}의
  * {@code nextSegmentRead}처럼 열 정보를 다시 만들지 않는다). 이 수신기는 테이블 메타데이터에 다시 묶지 않고 편집 모델도 만들지 않는다
  * (첫 결과의 편집 모델에 행을 붙이는 일은 {@link ResultSetViewerPanel}이 한다).
@@ -128,6 +130,8 @@ import java.util.function.UnaryOperator;
  * - 2026-12-17 배열 값({@code DBDCollection})도 구조체처럼 칸 값에 남김: 읽기 전용 결과(키 없는 테이블)에서 SQL 만들기가 배열·VARRAY·
  *   중첩 테이블 칸을 NULL로 쓰고 Copy As SQL이 표시 글자를 썼다. 정렬은 전처럼 표시 문자열로 한다 (결함 431,
  *   docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
+ * - 2026-12-26 PostgreSQL {@code refcursor}의 행을 읽지 않음: 읽고 닫은 커서에 사용자가 보낸 {@code FETCH}가 실패해 트랜잭션이 중단되었다
+ *   (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
  */
 final class ResultSetGridReceiver implements DBDDataReceiver {
 
@@ -274,10 +278,14 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
                     raw[i] = value;
                     cells[i] = value;
                     keepValue = true;
+                } else if (value instanceof PostgreRefCursor refCursor && !isNull) {
+                    // The user's cursor: reading, moving or closing it would break the user's own FETCH
+                    unreadableColumns[i] = true;
+                    cells[i] = ResultSetCursorView.unread(String.valueOf(row[i]), refCursor.getFetchStatement());
                 } else if (value instanceof DBDCursor cursor && !isNull && !session.getProgressMonitor().isCanceled()) {
-                    // A cursor lives in this result set and session (a PostgreSQL refcursor in its transaction): its rows
-                    // are read now through the session that returned it, then it is released as before. After a cancel
-                    // the rest are not read: they keep their name only, as other values (below)
+                    // A cursor lives in this result set and session: its rows are read now through the session that
+                    // returned it, then it is released as before. After a cancel the rest are not read: they keep their
+                    // name only, as other values (below)
                     unreadableColumns[i] = true;
                     cells[i] = ResultSetCursorView.read(session, cursor, String.valueOf(row[i]), maxRows);
                 } else if (value instanceof DBDValue) {

@@ -79,6 +79,8 @@ import java.util.Map;
  *   전에는 한도가 쌍 사이면 반쪽이 남았다. 스트림과 {@link Clob}은 한도 뒤 한 자까지 읽어 글과 같은 규칙으로 자른다
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-24 {@link #error}가 연결 URL의 비밀번호를 가림({@link AISecretMask}) (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
+ * - 2026-12-26 PostgreSQL {@code refcursor}를 커서의 이름으로 읽음({@link #readObject}). 전에는 드라이버가 커서를 읽고 닫아 이어지는 {@code FETCH}가
+ *   실패했고, 값은 드라이버 객체 이름이었다 (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
  */
 public final class AgentJson {
 
@@ -525,9 +527,18 @@ public final class AgentJson {
                 // The Oracle driver's getObject gives oracle.sql.TIMESTAMPTZ, whose toString is not the value; its text is
                 value = rs.getString(index);
             }
-            default -> value = rs.getObject(index);
+            default -> value = readObject(rs, index, sqlType);
         }
         return toJson(value, maxChars);
+    }
+
+    /**
+     * The driver's object of a value, but a PostgreSQL refcursor as the cursor's name: the driver would read all rows of the
+     * cursor and close it, and a later FETCH of the same call would fail.
+     */
+    @Nullable
+    static Object readObject(@NotNull ResultSet rs, int index, int sqlType) throws SQLException {
+        return sqlType == Types.REF_CURSOR ? rs.getString(index) : rs.getObject(index);
     }
 
     @NotNull
