@@ -1467,6 +1467,7 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
     }
 
     @Nullable
+    @Override
     public String getOrigDefaultPort() {
         return origDefaultPort;
     }
