@@ -35,6 +35,10 @@ import java.util.*;
 
 /**
  * Various objects cache
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #isSameObject}: a cache that holds two objects of one name tells which of them a row read again is
+ *   (task 758, docs/chromite/oracle-materialized-view-names.md).
  */
 public abstract class AbstractObjectCache<OWNER extends DBSObject, OBJECT extends DBSObject>
     implements DBSObjectCache<OWNER, OBJECT> {
@@ -200,7 +204,7 @@ public abstract class AbstractObjectCache<OWNER extends DBSObject, OBJECT extend
 
     /**
      * Merges new cache with existing.
-     * If objects with the same name were already cached - leave them in cache
+     * If the same objects ({@link #isSameObject}) were already cached - leave them in cache
      * (because they might be referenced somewhere).
      */
     protected void mergeCache(List<OBJECT> objects) {
@@ -210,10 +214,8 @@ public abstract class AbstractObjectCache<OWNER extends DBSObject, OBJECT extend
                 objects = new ArrayList<>(objects);
                 for (int i = 0; i < objects.size(); i++) {
                     OBJECT newObject = objects.get(i);
-                    String newObjectName = newObject.getName();
                     for (OBJECT oldObject : objectList) {
-                        String oldObjectName = oldObject.getName();
-                        if (newObjectName.equals(oldObjectName)) {
+                        if (isSameObject(oldObject, newObject)) {
                             objects.set(i, oldObject);
                             break;
                         }
@@ -222,6 +224,13 @@ public abstract class AbstractObjectCache<OWNER extends DBSObject, OBJECT extend
             }
         }
         setCache(objects);
+    }
+
+    /**
+     * Whether an object read again is the one already cached. The name tells it, unless the names in the cache are not unique.
+     */
+    protected boolean isSameObject(@NotNull OBJECT cachedObject, @NotNull OBJECT newObject) {
+        return newObject.getName().equals(cachedObject.getName());
     }
 
     private Map<String, OBJECT> getObjectMap() {

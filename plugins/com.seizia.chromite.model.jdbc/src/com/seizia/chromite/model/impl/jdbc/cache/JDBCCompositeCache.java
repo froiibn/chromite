@@ -53,6 +53,8 @@ import java.util.*;
  * - 2026-12-12 Chromite: 소유자 전체를 읽은 결과가 비어도 전체 목록으로 기억함({@link #loadObjects}, forParent 없음). 빈 스키마나 인덱스·
  *   제약 조건이 없는 스키마에서 없는 이름을 찾을 때마다 목록 조회가 다시 나갔다. 드라이버가 지원하지 않는다고 거절한 읽기는 기억하지 않음
  *   (앱 변경 323, docs/chromite/model-fixes.md "성공한 빈 읽기")
+ * - 2026-12-26 Chromite: 소유자 전체를 읽을 때 이름이 같은 다른 부모에 행을 준 부모는 빈 목록으로 두지 않고 스스로 읽게 함. Oracle의
+ *   구체화된 뷰에 제약 조건과 인덱스가 없었다(작업 758, docs/chromite/oracle-materialized-view-names.md)
  */
 public abstract class JDBCCompositeCache<
     OWNER extends DBSObject,
@@ -443,6 +445,11 @@ public abstract class JDBCCompositeCache<
                 // Now set empty object list for other parents
                 if (forParent == null) {
                     for (PARENT tmpParent : parentCache.getTypedObjects(monitor, owner, parentType)) {
+                        DBSObject namedParent = parentCache.getCachedObject(tmpParent.getName());
+                        if (namedParent != null && namedParent != tmpParent) {
+                            // Its rows went to another parent of the same name: it reads its own
+                            continue;
+                        }
                         if (!parentObjectMap.containsKey(tmpParent) && !objectCache.containsKey(tmpParent)) {
                             objectCache.put(tmpParent, new ArrayList<>());
                         }

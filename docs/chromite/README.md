@@ -114,6 +114,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [altibase.md](altibase.md) | Altibase: Object Explorer의 테이블 저장 방식 표시(메모리 빨강, 휘발성 주황빨강 테이블 아이콘, 디스크는 보통 테이블, 툴팁·속성), 목록 질의에서 함께 읽는 카탈로그 근거, 테이블스페이스 관리(만들기·삭제·온라인/오프라인·자동 확장·데이터 파일, 확인한 문법), 서버 확장 지점(연결마다 카탈로그로 감지) |
 | [oracle-unique-foreign-keys.md](oracle-unique-foreign-keys.md) | UNIQUE 키를 가리키는 Oracle 외래 키: 참조 테이블을 찾는 방법과 조회 시간 |
 | [oracle-index-columns.md](oracle-index-columns.md) | Oracle 인덱스의 내림차순 열: 숨은 열 `SYS_NC…$` 대신 진짜 열로 읽기 |
+| [oracle-materialized-view-names.md](oracle-materialized-view-names.md) | Oracle 구체화된 뷰와 이름이 같은 테이블: 캐시가 둘을 구별하는 방법 |
 | [oracle-storage.md](oracle-storage.md) | Oracle 테이블스페이스·데이터 파일 관리(앱 변경 #127): 만들기(영구·임시·언두, 빅파일)·삭제·이름 바꾸기·온라인/오프라인·읽기 전용/읽기 쓰기·데이터 파일 추가·설정·삭제, 명령을 보이지 않는 저장소(SYSTEM·SYSAUX·기본·활성 언두), PDB와 루트, 확인한 문법 |
 | [mssql-storage.md](mssql-storage.md) | SQL Server 파일·파일 그룹 관리: 데이터베이스 아래 Storage(Filegroups·Files·Log Files) 노드, 파일 그룹 추가·이름·삭제·기본값·읽기 전용, 파일 추가·설정(크기·자동 증가·최대)·이름·삭제, 확인한 문법 |
 | [swing-auth-prompts.md](swing-auth-prompts.md) | 연결할 때의 질문: 기본 방식이 아닌 인증 방식(SQL Server Authentication, Oracle Username/password 등)의 자격 증명 질문, JSch SSH의 호스트 키·비밀번호·개인 키 암호·키보드 대화형(OTP) 질문(안전 쪽 실패) |

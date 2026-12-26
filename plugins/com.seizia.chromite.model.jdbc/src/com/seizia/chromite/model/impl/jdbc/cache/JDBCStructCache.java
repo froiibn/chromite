@@ -49,6 +49,8 @@ import java.util.*;
  *   빈 자식 목록을 두지 않아 객체별 읽기는 그대로다(앱 변경 323, docs/chromite/model-fixes.md "성공한 빈 읽기")
  * - 2026-12-26 Chromite: 아직 읽지 않은 저장된 객체의 자식 캐시를 달라고만 해도({@link #getChildrenCache}) "읽었고 비었다"로 남던 것을 고침.
  *   새로 고침 뒤 열 지우기를 되돌리면 테이블에 그 열 하나만 보였다(작업 744, docs/chromite/schema-compare.md)
+ * - 2026-12-26 Chromite: 모든 객체의 자식을 한 번에 읽을 때 이름이 같은 다른 객체에 행을 준 객체는 빈 목록으로 두지 않고 스스로 읽게 함.
+ *   Oracle의 구체화된 뷰에 열이 없었다(작업 758, docs/chromite/oracle-materialized-view-names.md)
  */
 public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCObjectCache<OWNER, OBJECT>
@@ -163,6 +165,11 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
                             if (!objectMap.isEmpty()) {
                                 // Now set empty column list for other tables
                                 for (OBJECT tmpObject : getAllObjects(monitor, owner)) {
+                                    OBJECT namedObject = getCachedObject(tmpObject.getName());
+                                    if (namedObject != null && namedObject != tmpObject) {
+                                        // Its rows went to another object of the same name: it reads its own
+                                        continue;
+                                    }
                                     if (!isChildrenCached(tmpObject) && !objectMap.containsKey(tmpObject)) {
                                         cacheChildren(tmpObject, new ArrayList<>());
                                     }
