@@ -25,6 +25,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.*;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.sqlite.SQLiteUtils;
+import com.seizia.chromite.ext.sqlite.edit.SQLiteTableDefinition;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCQueryTransformProvider;
@@ -42,20 +43,32 @@ import com.seizia.chromite.model.struct.rdb.DBSForeignKeyDeferability;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * SQLiteMetaModel
  *
+ * 설계: 한 테이블의 외래 키와 인덱스는 드라이버의 메타데이터 대신 SQLite의 pragma 테이블 함수로 읽는다(행의 열은 JDBC 메타데이터와 같아 Generic
+ * 캐시가 그대로 읽는다). 드라이버는 인덱스 열의 DESC를 알려 주지 않고, 외래 키의 PK_NAME에는 가리키는 키가 무엇이든 기본 키의 이름을 주며,
+ * 외래 키의 이름을 다른 외래 키에 붙이고, 이름 없는 여러 열 외래 키를 열마다 나눈다. 모든 테이블을 한 번에 읽는 길은 드라이버가 답하지 않아
+ * 테이블마다 읽는다. 카탈로그가 있는 Cloudflare D1은 그 드라이버로 읽는다.
+ *
  * 변경 이력:
  * - 2026-12-26 Chromite: {@link #isKeyIndex}: PRIMARY KEY·UNIQUE로 SQLite가 만든 인덱스를 이름으로 알아봄. 드라이버가 UNIQUE 제약을 이 인덱스로만
  *   알려 준다 (결함 731, docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
+ * - 2026-12-26 Chromite: 외래 키({@link #prepareForeignKeysLoadStatement})와 인덱스({@link #prepareIndexesLoadStatement})를 pragma로 읽음.
+ *   UNIQUE 열을 가리키는 외래 키의 열이 빠지고 인덱스의 DESC를 몰라 비교 때마다 다르다고 나왔다 (작업 744, docs/chromite/sqlite-metadata.md)
  */
 public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(SQLiteMetaModel.class);
@@ -257,6 +270,158 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
         // Autoindex tables - are some kind of index tables? No information about them. But they broke our ERD diagrams.
         // Let's hide these "tables" deeper.
         return table.getName().startsWith(KEY_INDEX_PREFIX);
+    }
+
+    @NotNull
+    @Override
+    public JDBCStatement prepareIndexesLoadStatement(
+        @NotNull JDBCSession session,
+        @NotNull GenericStructContainer owner,
+        @Nullable GenericTableBase forParent
+    ) throws SQLException {
+        if (forParent == null || owner.getCatalog() != null) {
+            return super.prepareIndexesLoadStatement(session, owner, forParent);
+        }
+        JDBCPreparedStatement dbStat = session.prepareStatement("""
+            SELECT
+                NULL AS TABLE_CAT,
+                NULL AS TABLE_SCHEM,
+                ? AS TABLE_NAME,
+                NOT i."unique" AS NON_UNIQUE,
+                NULL AS INDEX_QUALIFIER,
+                i.name AS INDEX_NAME,
+                3 AS TYPE,
+                c.seqno + 1 AS ORDINAL_POSITION,
+                c.name AS COLUMN_NAME,
+                CASE c."desc" WHEN 1 THEN 'D' ELSE 'A' END AS ASC_OR_DESC,
+                0 AS CARDINALITY,
+                0 AS PAGES,
+                NULL AS FILTER_CONDITION
+            FROM
+                pragma_index_list(?) AS i,
+                pragma_index_xinfo(i.name) AS c
+            WHERE
+                c.key = 1
+            ORDER BY
+                i.name, c.seqno
+            """);
+        dbStat.setString(1, forParent.getName());
+        dbStat.setString(2, forParent.getName());
+        return dbStat;
+    }
+
+    @NotNull
+    @Override
+    public JDBCStatement prepareForeignKeysLoadStatement(
+        @NotNull JDBCSession session,
+        @NotNull GenericStructContainer owner,
+        @Nullable GenericTableBase forParent
+    ) throws SQLException {
+        if (forParent == null || owner.getCatalog() != null) {
+            return super.prepareForeignKeysLoadStatement(session, owner, forParent);
+        }
+        Map<Integer, String> names = readForeignKeyNames(session, forParent.getName());
+        StringBuilder nameCase = new StringBuilder();
+        for (Integer id : names.keySet()) {
+            nameCase.append(" WHEN ").append(id).append(" THEN ?");
+        }
+        // REFERENCES without columns means the primary key. Its names may be written in another letter case than the table's
+        // and the columns', and one table is found only by its exact name while the list of tables is not read yet
+        JDBCPreparedStatement dbStat = session.prepareStatement("""
+            SELECT
+                NULL AS PKTABLE_CAT,
+                NULL AS PKTABLE_SCHEM,
+                COALESCE((
+                    SELECT m.name FROM sqlite_master AS m WHERE m.type = 'table' AND m.name = f."table" COLLATE NOCASE
+                ), f."table") AS PKTABLE_NAME,
+                COALESCE((
+                    SELECT c.name FROM pragma_table_xinfo(f."table") AS c
+                    WHERE c.name = f."to" COLLATE NOCASE OR (f."to" IS NULL AND c.pk = f.seq + 1)
+                ), f."to") AS PKCOLUMN_NAME,
+                NULL AS FKTABLE_CAT,
+                NULL AS FKTABLE_SCHEM,
+                ? AS FKTABLE_NAME,
+                f."from" AS FKCOLUMN_NAME,
+                f.seq + 1 AS KEY_SEQ,
+            """
+            + getRuleNumber("f.on_update") + " AS UPDATE_RULE,\n"
+            + getRuleNumber("f.on_delete") + " AS DELETE_RULE,\n"
+            + (names.isEmpty() ? "NULL" : "CASE f.id" + nameCase + " END") + " AS FK_NAME,\n"
+            + "NULL AS PK_NAME,\n"
+            // What the driver says for every foreign key
+            + DatabaseMetaData.importedKeyInitiallyDeferred + " AS DEFERRABILITY\n"
+            + "FROM pragma_foreign_key_list(?) AS f\nORDER BY f.\"table\", f.id, f.seq");
+        int index = 1;
+        dbStat.setString(index++, forParent.getName());
+        for (String name : names.values()) {
+            dbStat.setString(index++, name);
+        }
+        dbStat.setString(index, forParent.getName());
+        return dbStat;
+    }
+
+    @NotNull
+    private static String getRuleNumber(@NotNull String column) {
+        return "CASE " + column
+            + " WHEN 'CASCADE' THEN " + DatabaseMetaData.importedKeyCascade
+            + " WHEN 'RESTRICT' THEN " + DatabaseMetaData.importedKeyRestrict
+            + " WHEN 'SET NULL' THEN " + DatabaseMetaData.importedKeySetNull
+            + " WHEN 'SET DEFAULT' THEN " + DatabaseMetaData.importedKeySetDefault
+            + " ELSE " + DatabaseMetaData.importedKeyNoAction + " END";
+    }
+
+    /**
+     * The names of a table's foreign keys by their id in {@code pragma_foreign_key_list}, which has no names: from the table's
+     * stored definition, where the ids count from the last declared key. A key without a name, or one that the definition
+     * does not confirm, is named {@code FK_table_referenced} with a number from the second on, as the generic cache does.
+     */
+    @NotNull
+    private static Map<Integer, String> readForeignKeyNames(@NotNull JDBCSession session, @NotNull String tableName) throws SQLException {
+        Map<Integer, List<String>> columns = new LinkedHashMap<>();
+        Map<Integer, String> refTables = new HashMap<>();
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(
+            "SELECT id, \"table\", \"from\" FROM pragma_foreign_key_list(?) ORDER BY \"table\", id, seq")) {
+            dbStat.setString(1, tableName);
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    int id = dbResult.getInt(1);
+                    refTables.put(id, dbResult.getString(2));
+                    columns.computeIfAbsent(id, k -> new ArrayList<>()).add(dbResult.getString(3));
+                }
+            }
+        }
+        if (columns.isEmpty()) {
+            return Map.of();
+        }
+        // A temporary table hides the one of the same name
+        String text = JDBCUtils.queryString(session,
+            "SELECT sql FROM (SELECT sql, 1 AS place FROM sqlite_temp_master WHERE type = 'table' AND name = ?1"
+                + " UNION ALL SELECT sql, 2 FROM sqlite_master WHERE type = 'table' AND name = ?1) ORDER BY place", tableName);
+        SQLiteTableDefinition definition = text == null ? null : SQLiteTableDefinition.parse(text);
+        List<SQLiteTableDefinition.ForeignKey> declared = definition == null ? List.of() : definition.getForeignKeys();
+        Map<Integer, String> names = new LinkedHashMap<>();
+        Set<String> used = new HashSet<>();
+        if (declared.size() == columns.size()) {
+            for (Integer id : columns.keySet()) {
+                SQLiteTableDefinition.ForeignKey key = declared.get(declared.size() - 1 - id);
+                if (!CommonUtils.isEmpty(key.name()) && key.refTable().equalsIgnoreCase(refTables.get(id))
+                    && String.join("\n", key.columns()).equalsIgnoreCase(String.join("\n", columns.get(id))) && used.add(key.name())) {
+                    names.put(id, key.name());
+                }
+            }
+        }
+        int number = 1;
+        for (Integer id : columns.keySet()) {
+            String baseName = "FK_" + tableName + "_" + refTables.get(id);
+            while (!names.containsKey(id)) {
+                String name = number == 1 ? baseName : baseName + "_" + number;
+                if (used.add(name)) {
+                    names.put(id, name);
+                }
+                number++;
+            }
+        }
+        return names;
     }
 
     @Override

@@ -33,6 +33,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCConstants;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCCompositeCache;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
@@ -47,6 +48,13 @@ import java.util.*;
 
 /**
  * Foreign key cache
+ *
+ * 설계: 외래 키가 가리키는 열은 드라이버가 준 PKCOLUMN_NAME이고, 가리키는 키는 PK_NAME으로 찾거나 그 열이 든 유일 키에서 찾는다. 그렇게 찾은
+ * 키의 열이 외래 키의 열과 다를 수 있어(드라이버가 언제나 기본 키의 이름을 줌, 같은 열이 든 키가 여럿) 행을 다 읽은 뒤 열이 똑같은 키로 바꾼다.
+ *
+ * 변경 이력:
+ * - 2026-12-26 UNIQUE 키나 유일 인덱스를 가리키는 외래 키의 열을 잃지 않음. 이름으로 찾은 키에 없는 열은 버려져 열이 없는 외래 키가 되었다
+ *   (작업 744, docs/chromite/sqlite-metadata.md)
  */
 public class ForeignKeysCache
     extends JDBCCompositeCache<GenericStructContainer, GenericTableBase, GenericTableForeignKey, GenericTableForeignKeyColumnTable> {
@@ -237,11 +245,18 @@ public class ForeignKeysCache
             log.warn("Null reference constraint in FK '" + foreignKey.getFullyQualifiedName(DBPEvaluationContext.DDL) + "'");
             return null;
         }
-        DBSEntityAttributeRef pkColumn = DBUtils.getConstraintAttribute(
+        DBSEntityAttributeRef pkColumnRef = DBUtils.getConstraintAttribute(
             session.getProgressMonitor(),
             referencedConstraint,
             pkColumnName
         );
+        GenericTableColumn pkColumn = null;
+        if (pkColumnRef != null) {
+            pkColumn = (GenericTableColumn) pkColumnRef.getAttribute();
+        } else if (pkColumnName != null && referencedConstraint.getParentObject() instanceof GenericTableBase pkTable) {
+            // Another key than the foreign key's: cacheChildren looks for the right one
+            pkColumn = pkTable.getAttribute(session.getProgressMonitor(), pkColumnName);
+        }
         if (pkColumn == null) {
             log.warn("Can't find PK table " + DBUtils.getObjectFullName(referencedConstraint.getParentObject(), DBPEvaluationContext.DML)
                 + " column " + pkColumnName);
@@ -265,7 +280,7 @@ public class ForeignKeysCache
         }
 
         return new GenericTableForeignKeyColumnTable[] {
-            new GenericTableForeignKeyColumnTable(foreignKey, fkColumn, keySeq, (GenericTableColumn) pkColumn.getAttribute())
+            new GenericTableForeignKeyColumnTable(foreignKey, fkColumn, keySeq, pkColumn)
         };
     }
 
@@ -275,8 +290,53 @@ public class ForeignKeysCache
         @NotNull GenericTableForeignKey foreignKey,
         @NotNull List<GenericTableForeignKeyColumnTable> rows
     ) {
+        try {
+            setReferencedKey(monitor, foreignKey, rows);
+        } catch (DBException e) {
+            log.warn("Can't find the referenced key of foreign key '" + foreignKey.getName() + "'", e);
+        }
         foreignKey.setColumns(monitor, rows);
         fkIndex = 1;
+    }
+
+    /**
+     * Takes the referenced table's unique key or unique index of exactly the referenced columns when the key found first has
+     * others. The key found first stays if there is none.
+     */
+    private static void setReferencedKey(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericTableForeignKey foreignKey,
+        @NotNull List<GenericTableForeignKeyColumnTable> rows
+    ) throws DBException {
+        Set<DBSEntityAttribute> columns = new HashSet<>();
+        for (GenericTableForeignKeyColumnTable row : rows) {
+            columns.add(row.getReferencedColumn());
+        }
+        DBSEntityReferrer current = foreignKey.getReferencedConstraint();
+        if (columns.isEmpty() || current == null || hasColumns(monitor, current, columns)
+            || !(current.getParentObject() instanceof GenericTableBase pkTable)) {
+            return;
+        }
+        for (GenericUniqueKey key : CommonUtils.safeCollection(pkTable.getConstraints(monitor))) {
+            if (key.getConstraintType().isUnique() && hasColumns(monitor, key, columns)) {
+                foreignKey.setReferencedConstraint(key);
+                return;
+            }
+        }
+        for (GenericTableIndex index : CommonUtils.safeCollection(pkTable.getIndexes(monitor))) {
+            if (index.isUnique() && hasColumns(monitor, index, columns)) {
+                foreignKey.setReferencedConstraint(index);
+                return;
+            }
+        }
+    }
+
+    private static boolean hasColumns(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntityReferrer key,
+        @NotNull Set<DBSEntityAttribute> columns
+    ) throws DBException {
+        return new HashSet<>(DBUtils.getEntityAttributes(monitor, key)).equals(columns);
     }
 
     @Override
