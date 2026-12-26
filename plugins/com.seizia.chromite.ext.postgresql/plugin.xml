@@ -945,13 +945,13 @@ SELECT
     <!-- SQL Generators -->
     <extension point="com.seizia.chromite.sqlGenerator">
         <generator id="tableInsertOnConflict" class="com.seizia.chromite.ext.postgresql.model.sql.generator.SQLGeneratorInsertOnConflict" label="INSERT ON CONFLICT" description="INSERT into table ON CONFLICT" order="7">
-            <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase"/>
+            <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase" if="object.isFeatureSupported('data.insert') and object.isFeatureSupported('data.update')"/>
         </generator>
         <generator id="tableUpdateFrom" class="com.seizia.chromite.ext.postgresql.model.sql.generator.SQLGeneratorUpdateFrom" label="UPDATE FROM" description="UPDATE FROM (UPDATE with JOIN)" order="8">
-            <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase"/>
+            <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase" if="object.isFeatureSupported('data.update')"/>
         </generator>
         <generator id="tableDeleteUsing" class="com.seizia.chromite.ext.postgresql.model.sql.generator.SQLGeneratorDeleteUsing" label="DELETE USING" description="DELETE USING (DELETE with JOIN)" order="9">
-            <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase"/>
+            <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase" if="object.isFeatureSupported('data.delete')"/>
         </generator>
         <generator id="alterTypeAddValue" class="com.seizia.chromite.ext.postgresql.model.sql.generator.SQLGeneratorTypeAddValue" label="ADD VALUE" description="ALTER TYPE ADD VALUE" order="1002">
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreDataType"/>

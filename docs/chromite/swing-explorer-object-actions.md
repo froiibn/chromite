@@ -584,8 +584,9 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
   ([altibase.md](altibase.md) "큐에 맞지 않는 데이터 명령").
 - **다른 객체:** 데이터 기능을 줄이는 모델은 지금 큐뿐이다(`JDBCTable.getSupportedFeatures`를 다시 정의한 곳은 `AltibaseQueue` 하나). 그래서 다른 모든
   테이블·뷰·구체화된 뷰의 메뉴는 전과 같다(아래 확인).
-- **남긴 것:** PostgreSQL INSERT ON CONFLICT·UPDATE FROM·DELETE USING, Firebird UPDATE OR INSERT는 그 DB의 테이블 형식만 본다. 데이터 기능을 줄이는 그 DB의
-  모델이 없어 지금은 결과가 같으므로 그 번들은 고치지 않았다(같은 `if`를 붙이면 된다).
+- **남긴 것:** Firebird UPDATE OR INSERT는 그 DB의 테이블 형식만 본다. 데이터 기능을 줄이는 그 DB의 모델이 없어 지금은 결과가 같으므로 그 번들은 고치지 않았다
+  (같은 `if`를 붙이면 된다). PostgreSQL INSERT ON CONFLICT·UPDATE FROM·DELETE USING에는 2026-12-26에 붙였다
+  ([materialized-view-data-changes.md](materialized-view-data-changes.md)).
 - **확인:** 이 브랜치 빌드, 객체마다 `ObjectScripts.getGenerators`의 결과. 큐(Altibase 7.3, ShardSphere 5.1.9): 전 SELECT INSERT UPDATE DELETE MERGE DDL →
   후 SELECT DELETE DDL. 테이블(Altibase·ShardSphere·SQL Server·PostgreSQL·MariaDB·Oracle), 뷰(갱신 가능·집계), 구체화된 뷰(Altibase·PostgreSQL·Oracle)는
   전과 같음(PostgreSQL은 INSERT ON CONFLICT·UPDATE FROM·DELETE USING까지). 연결 새로 고침·다시 연결 뒤에도 같음.
@@ -1513,3 +1514,5 @@ PostgreSQL 15 이상·SQL Server·Oracle·DB2·H2·HSQLDB·Firebird·Altibase·S
   `chromite/task-586-no-view-name-comment`), 위 "이름 줄을 쓰지 않는 서버". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Altibase·
   ShardSphere 뷰의 DDL 탭·View DDL·Script as ▸ CREATE·Generate SQL ▸ DDL, SQL Server 스키마 DDL, Agent DDL 도구.
 - 2026-12-20 "이름 줄을 쓰지 않는 서버"의 여러 개체 글 `GO` 한계가 고쳐졌음을 적음(작업 590, [table-list-ddl.md](table-list-ddl.md) "배치 구분자")
+- 2026-12-26 PostgreSQL INSERT ON CONFLICT·UPDATE FROM·DELETE USING도 데이터 기능을 물음(작업 761, `chromite/task-761-mview-read-only`), 위 "행을 쓰는 생성기". 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: PostgreSQL 계열 탐색기의 SQL 생성 메뉴.

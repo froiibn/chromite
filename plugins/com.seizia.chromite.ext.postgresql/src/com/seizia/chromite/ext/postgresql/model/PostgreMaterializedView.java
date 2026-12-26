@@ -34,6 +34,13 @@ import java.util.Map;
 
 /**
  * PostgreMaterializedView
+ *
+ * 설계: 서버가 행 변경을 거절하는지는 서버 형식에 묻는다({@link PostgreServerExtension#supportsMaterializedViewDataChanges}). 이 클래스를 함께
+ * 쓰는 서버 가운데 받는 것이 있기 때문이다(Kingbase의 NEVER REFRESH).
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #getSupportedFeatures}가 행 변경을 뺌. 서버가 늘 거절하는데 그리드·Generate SQL·가져오기가 받는다고 보았다
+ *   (작업 761, docs/chromite/materialized-view-data-changes.md)
  */
 public class PostgreMaterializedView extends PostgreViewBase
 {
@@ -51,6 +58,16 @@ public class PostgreMaterializedView extends PostgreViewBase
         super(catalog, dbResult);
         this.withData = JDBCUtils.safeGetBoolean(dbResult, "relispopulated");
         this.tablespaceId = JDBCUtils.safeGetLong(dbResult, "reltablespace");
+    }
+
+    @NotNull
+    @Override
+    public String[] getSupportedFeatures() {
+        if (getDataSource().getServerType().supportsMaterializedViewDataChanges()) {
+            return super.getSupportedFeatures();
+        }
+        // The server refuses INSERT, UPDATE, DELETE and TRUNCATE (42809) and MERGE (0A000): only REFRESH changes the rows
+        return new String[] {FEATURE_DATA_COUNT, FEATURE_DATA_FILTER, FEATURE_DATA_SEARCH};
     }
 
     public boolean isWithData() {
