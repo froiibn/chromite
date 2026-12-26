@@ -18,7 +18,9 @@ package com.seizia.chromite.model.sql.exec;
 
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPIdentifierCase;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.impl.preferences.SimplePreferenceStore;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLDialect;
@@ -212,6 +214,10 @@ import java.util.regex.Pattern;
  * - 2026-12-26 {@link #getStatements}가 배치 구분자가 없는 방언의 글도 안에 {@code ;}가 있으면 문장으로 나눔. 고른 글을 한 문장으로 실행하면
  *   첫 문장만 판단해, 읽기 전용 PostgreSQL 연결에서 {@code SELECT 1; SET SESSION CHARACTERISTICS … READ WRITE; COMMIT; DELETE …}가
  *   실행되었다 (작업 730, docs/chromite/swing-sql-exec-safety.md "고른 글의 문장")
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖도 이 판단이 거절({@link #isRefusing}, {@link #getRefusal}): 같은 길을 같은 판단으로 막고, 읽는 문장과
+ *   트랜잭션을 끝내는 문장({@link SQLSessionStatementCheck})은 보낸다. 읽기·쓰기 전환은 시간과 상관없다. 거절할 때만 텍스트를 나누려고
+ *   부르는 곳마다 먼저 묻는 "거절하는 연결인가"는 그대로 두고, 그 답을 이제 여기서 준다 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public final class SQLReadOnlyCheck {
 
@@ -495,12 +501,42 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * The refusal of the elements on a read-only connection, the one judgement of every path that sends SQL the user wrote:
-     * the text of {@link #getRefusedMessage} when one of their statements changes data or database objects
-     * ({@link #hasWritingStatement}), else the text of {@link #getReadWriteSwitchRefusedMessage} when one switches the
-     * session or its transactions to read-write ({@link #hasReadWriteSwitch}), else null. The switch is not part of
-     * {@link #isWriting}: it changes nothing by itself, and its refusal says what it is. The caller asks only when the
-     * connection is read-only.
+     * Whether the connection refuses statements that write now: it is read-only, or it is outside the write hours of its type.
+     * Only then the callers ask for the refusal, which parses the text.
+     */
+    public static boolean isRefusing(@NotNull DBPDataSourceContainer connection) {
+        return connection.isConnectionReadOnly() || DBPWriteHours.getClosed(connection) != null;
+    }
+
+    /**
+     * Whether one of the statements of the elements is refused outside the write hours: it writes ({@link #isWriting}) and
+     * does more than end or steer the transaction or the session ({@link SQLSessionStatementCheck}), so that no transaction
+     * stays open because the hours ended.
+     */
+    public static boolean isRefusedOutsideWriteHours(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull List<? extends SQLScriptElement> elements
+    ) {
+        for (Statement statement : getStatements(dataSource, syntaxManager, elements)) {
+            if (isWriting(dataSource, syntaxManager, statement.query())
+                && !SQLSessionStatementCheck.isSessionOnly(dataSource, syntaxManager, statement.query())
+            ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The refusal of the elements on a connection that refuses writes ({@link #isRefusing}), the one judgement of every path
+     * that sends SQL the user wrote. On a read-only connection the text of {@link #getRefusedMessage} when one of their
+     * statements changes data or database objects ({@link #hasWritingStatement}), else the text of
+     * {@link #getReadWriteSwitchRefusedMessage} when one switches the session or its transactions to read-write
+     * ({@link #hasReadWriteSwitch}), else null. The switch is not part of {@link #isWriting}: it changes nothing by itself,
+     * and its refusal says what it is. On another connection outside its write hours, the text of
+     * {@link DBPWriteHours#getRefusal} when one of the statements is refused then ({@link #isRefusedOutsideWriteHours}),
+     * else null.
      */
     @Nullable
     public static String getRefusal(
@@ -508,6 +544,10 @@ public final class SQLReadOnlyCheck {
         @NotNull SQLSyntaxManager syntaxManager,
         @NotNull List<? extends SQLScriptElement> elements
     ) {
+        if (!dataSource.getContainer().isConnectionReadOnly()) {
+            String hoursRefusal = DBPWriteHours.getRefusal(dataSource.getContainer());
+            return hoursRefusal != null && isRefusedOutsideWriteHours(dataSource, syntaxManager, elements) ? hoursRefusal : null;
+        }
         if (hasWritingStatement(dataSource, syntaxManager, elements)) {
             return getRefusedMessage();
         }

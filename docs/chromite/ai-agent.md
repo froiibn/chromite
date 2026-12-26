@@ -912,7 +912,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
   (위 "결과 자르기").
 - 이진 값은 16진수 앞부분만, LOB는 4,000자까지 읽는다. 글을 자르는 곳은 두 반쪽 문자를 가르지 않는다(위 "두 반쪽 문자를 가르지 않는 자르기"). 비밀번호·토큰·키는 결과에 넣지 않는다(연결 정보는 `getConnectionInfo` 참고).
 - 모든 도구는 `DBRProgressMonitor`로 실행되고 취소된다. MCP의 `notifications/cancelled`, 채팅의 중지 단추가 모니터를 취소한다.
-- 쓰기 도구는 연결의 "읽기 전용" 설정(`DBPDataSourceContainer.isConnectionReadOnly()`)이면 실행하지 않는다(`writes="database"`인 도구만. 파일로 내보내기는 허용).
+- 쓰기 도구는 연결의 "읽기 전용" 설정(`DBPDataSourceContainer.isConnectionReadOnly()`)이거나 연결 종류의 쓰기 허용 시간 밖이면 실행하지 않는다(`writes="database"`인 도구만. 파일로 내보내기는 허용).
 - DB 종류 표기: MS = SQL Server, PG = PostgreSQL(같은 드라이버 계열 포함), MY = MySQL/MariaDB, OR = Oracle, G = 모델 계층으로 모든 연결.
   표에 없는 DB에서 부르면 `unsupported` 오류와 함께 대신 쓸 도구(대개 `runReadOnlySql`)를 알려 준다. 2026-11-15 도구 정리로 합치거나 이름을 바꾼 도구는
   아래 표에 지금 ID로 적었다. 옛 ID와 그 행은 아래 "도구 정리"의 별칭 표(26.1.x까지 받았고 26.2.0에서 지움).
@@ -1185,6 +1185,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 `AIToolPolicy.resolve(연결, 도구, 실제 분류)`는 처음 맞는 규칙을 쓴다.
 
 1. 연결이 읽기 전용이고 `writes="database"`인 WRITE/DANGEROUS 도구 → 실행 안 함(`READ_ONLY`). 설정으로 바꿀 수 없다.
+   연결 종류의 쓰기 허용 시간 밖도 같다(아래 "운영 연결").
 2. 연결별 도구 설정 `connections[c][도구]`. 단, 그 자체는 DANGEROUS가 아닌 도구(`runSql`, `changeSchema` 등)의 규칙은 그 도구의 DANGEROUS 호출을 AUTO로
    만들지 않는다(CONFIRM으로 본다, 2026-11-15). 확인 대화상자의 "이 연결에서 항상 허용"은 WRITE 호출에서만 보이므로, 이것이 없으면 합친 `changeSchema`에서
    인덱스 만들기를 허용한 것이 테이블 지우기까지 자동으로 만들었다.
@@ -1214,6 +1215,10 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 **쓰기 전에 연결 이름 입력**(`typeNameBeforeWrites`, [production-protection.md](production-protection.md))이 켜진 종류의 연결에서는 규칙으로 허용한 DB 쓰기
 (`writes="database"`)도 물음이 되고, 승인 대화상자가 연결 이름을 입력하게 한다(`AIToolPolicy.isConnectionNameRequired`). 매번 입력해야 하므로 "이 연결에서 항상
 허용"은 보이지 않는다. 트랜잭션 질문이 도구의 쓰기를 이어 가는 것이면 Commit·Roll back도 이름을 기다린다. 커밋·롤백만 하는 도구(`alwaysConfirmed`)에는 이름을 묻지 않는다.
+
+**쓰기 허용 시간**(`writeHours`, 같은 문서)이 있는 종류의 연결에서는 시간 밖의 쓰는 도구를 읽기 전용 연결처럼 거절한다(`AIToolExecutor.getWriteHoursRefusal`). 결과와 감사 기록의
+`outcome`은 `READ_ONLY`이고, 문구가 허용 시간과 지금 시각을 모델에 알린다. 정책을 보기 전과, 승인을 기다리는 사이에 끝났을 수 있어 도구를 부르기 직전에 본다. 시간 안에서는 정책
+그대로다. 이 설정만으로는 운영으로 보지 않는다. 커밋·롤백 도구는 거절하지 않는다. `getAgentToolPolicy`가 보이는 권한은 시간에 따라 바뀌지 않는다.
 
 ### 확인
 
@@ -3494,6 +3499,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-26 연결 종류의 쓰기 허용 시간 밖에서 쓰는 도구를 거절(작업 722, `chromite/task-722-write-hours`, 위 "운영 연결"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 종류를 운영으로 보고, 허용한 DB 쓰기의 승인에 이름을 입력하게 함(작업 721,
   `chromite/task-721-typed-connection-name`, 위 "운영 연결"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-25 GitHub Copilot 제공자 추가(작업 36, [copilot-provider.md](copilot-provider.md)).

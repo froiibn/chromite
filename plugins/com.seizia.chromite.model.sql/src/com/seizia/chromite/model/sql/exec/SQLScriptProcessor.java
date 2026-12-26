@@ -71,6 +71,9 @@ import java.util.Set;
  * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 문장도 읽기 전용 연결에서 보내지 않고 그 거절 글로 거절({@link SQLReadOnlyCheck#getRefusal}).
  *   작업이 그 문장을 보내 작업의 세션이 읽기·쓰기가 되고 같은 스크립트의 프로시저 호출이 썼다. 끝의 실패 글은 거절한 종류의 글을 모두 적는다
  *   (앱 변경 326, docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
+ * - 2026-12-26 {@link #setWriteHoursRefusal}: 연결 유형의 쓰기 허용 시간 밖에 시작한 작업의 쓰는 문장을 거절. 시간 안에 시작한 작업은 도중에
+ *   자르지 않으므로, 문장마다 시간을 보지 않고 작업이 시작할 때의 답을 받는다 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -87,9 +90,12 @@ public class SQLScriptProcessor {
     private Throwable reportedError;
     // Statements whose error was ignored (IGNORE), refused ones included
     private int failedStatements;
-    // The refusals of the statements not sent because the connection is read-only (SQLReadOnlyCheck.getRefusal), each text once
+    // What refuses the writing statements: the script's task began outside the write hours of the connection's type
+    @Nullable
+    private String writeHoursRefusal;
+    // The refusals of the statements not sent (getRefusal), each text once
     private final Set<String> refusals = new LinkedHashSet<>();
-    // Created when the first statement is checked on a read-only connection
+    // Created when the first statement is checked
     private SQLSyntaxManager readOnlySyntaxManager;
     // Statement errors of the running query's batch that the driver reported while the results were read (SQLBatchErrors)
     private final List<Throwable> statementErrors = new ArrayList<>();
@@ -147,6 +153,14 @@ public class SQLScriptProcessor {
 
     public void setErrorHandling(SQLScriptErrorHandling errorHandling) {
         this.errorHandling = errorHandling;
+    }
+
+    /**
+     * @param refusal {@link com.seizia.chromite.model.connection.DBPWriteHours#getRefusal} of the connection when the task
+     *                began; statements that write are refused with it. Null (the default) refuses none for the hours
+     */
+    public void setWriteHoursRefusal(@Nullable String refusal) {
+        this.writeHoursRefusal = refusal;
     }
 
     public void runScript(DBRProgressMonitor monitor) throws DBCException {
@@ -275,7 +289,7 @@ public class SQLScriptProcessor {
                 return false;
             }
         }
-        // The read-only refusal of the statement (getReadOnlyRefusal), set when the element is a statement
+        // The refusal of the statement (getRefusal), set when the element is a statement
         String refusal;
         if (element instanceof SQLIncludedScript includedScript) {
             SQLScriptContext outerContext = scriptContext;
@@ -290,9 +304,9 @@ public class SQLScriptProcessor {
         } else if (!(element instanceof SQLQuery sqlQuery)) {
             log.error("Unsupported SQL element type: " + element);
             return false;
-        } else if ((refusal = getReadOnlyRefusal(sqlQuery)) != null) {
-            // Not sent: the same rule and text as the query window's refusal on a read-only connection
-            log.debug(STAT_LOG_PREFIX + "Not executed (read-only connection)\n" + sqlQuery.getText());
+        } else if ((refusal = getRefusal(sqlQuery)) != null) {
+            // Not sent: the same rule and text as the query window's refusal
+            log.debug(STAT_LOG_PREFIX + "Not executed (" + refusal + ")\n" + sqlQuery.getText());
             refusals.add(refusal);
             lastError = new DBCException(refusal);
         } else {
@@ -332,18 +346,23 @@ public class SQLScriptProcessor {
 
     /**
      * On a connection set to read-only, the refusal of a statement that changes data or database objects or switches the
-     * session to read-write ({@link SQLReadOnlyCheck#getRefusal}); otherwise null. The read-only setting reaches the server
+     * session to read-write ({@link SQLReadOnlyCheck#getRefusal}); for a task that began outside the write hours, the refusal
+     * of a statement that writes ({@link #setWriteHoursRefusal}); otherwise null. The read-only setting reaches the server
      * only as the driver's {@code setReadOnly}, which SQL Server ignores and Oracle does not enforce for writes and DDL, and
      * which a switch lifts for the rest of the session on PostgreSQL, MySQL and MariaDB.
      */
     @Nullable
-    private String getReadOnlyRefusal(@NotNull SQLQuery query) {
+    private String getRefusal(@NotNull SQLQuery query) {
         DBPDataSource dataSource = executionContext.getDataSource();
-        if (!dataSource.getContainer().isConnectionReadOnly()) {
+        boolean readOnly = dataSource.getContainer().isConnectionReadOnly();
+        if (!readOnly && writeHoursRefusal == null) {
             return null;
         }
         if (readOnlySyntaxManager == null) {
             readOnlySyntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
+        }
+        if (!readOnly) {
+            return SQLReadOnlyCheck.isRefusedOutsideWriteHours(dataSource, readOnlySyntaxManager, List.of(query)) ? writeHoursRefusal : null;
         }
         return SQLReadOnlyCheck.getRefusal(dataSource, readOnlySyntaxManager, List.of(query));
     }

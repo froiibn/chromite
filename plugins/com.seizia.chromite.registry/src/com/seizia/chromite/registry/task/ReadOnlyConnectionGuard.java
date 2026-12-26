@@ -17,6 +17,7 @@
 package com.seizia.chromite.registry.task;
 
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskHandler;
 import com.seizia.chromite.model.task.DBTTaskInfoCollector;
@@ -26,7 +27,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 
 /**
- * Refuses work that changes the database on a read-only connection before anything of it starts (no tool process, no
+ * Refuses work that changes the database on a read-only connection, or outside the write hours of its type, before anything of it starts (no tool process, no
  * statement).
  *
  * 설계: 연결 설정의 "읽기 전용 연결"은 JDBC {@code setReadOnly}로만 걸려, 따로 접속하는 네이티브 도구(psql, mysql, sqlplus, pg_restore)는
@@ -44,6 +45,8 @@ import org.jkiss.dbeaver.DBException;
  * - 2026-12-02 최초 작성: 읽기 전용 연결에서 네이티브 도구 작업·복원·유지 관리가 데이터베이스를 바꾸던 것을 막음(앱 변경 226,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-05 주석만: 쿼리 창 거절 글의 키 이름을 고침(글이 model.sql로 옮겨짐, 앱 변경 234)
+ * - 2026-12-26 {@link #checkWritable}이 연결 유형의 쓰기 허용 시간 밖도 거절. 읽기 전용과 같은 일을 같은 곳에서 막는다
+ *   (작업 722, docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public final class ReadOnlyConnectionGuard {
 
@@ -51,20 +54,25 @@ public final class ReadOnlyConnectionGuard {
     }
 
     /**
-     * Refuses work that changes the database when the connection is read-only.
+     * Refuses work that changes the database when the connection is read-only or it is outside the write hours of its type
+     * ({@link DBPWriteHours}). Called before the work starts, so that work begun inside the hours is not cut off.
      *
-     * @throws DBException the connection is read-only
+     * @throws DBException the connection takes no writes now
      */
     public static void checkWritable(@NotNull DBPDataSourceContainer container) throws DBException {
         if (container.isConnectionReadOnly()) {
             throw new DBException(RegistryMessages.task_read_only_refused);
         }
+        String hoursRefusal = DBPWriteHours.getRefusal(container);
+        if (hoursRefusal != null) {
+            throw new DBException(hoursRefusal);
+        }
     }
 
     /**
-     * Refuses a run of a task whose type changes the database when a connection its handler names is read-only.
+     * Refuses a run of a task whose type changes the database when a connection its handler names takes no writes now.
      *
-     * @throws DBException a connection of the task is read-only
+     * @throws DBException a connection of the task is read-only or outside its write hours
      */
     public static void checkTask(@NotNull DBTTask task, @NotNull DBTTaskHandler handler) throws DBException {
         if (!requiresMutableDatabase(task.getType()) || !(handler instanceof DBTTaskInfoCollector collector)) {

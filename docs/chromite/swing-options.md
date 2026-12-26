@@ -145,6 +145,8 @@ SWT `PrefPageConnectionTypes`의 Swing판이다. 지금까지 연결 유형은 �
 | 제한(데이터 편집, 구조 편집, 스크립트 실행, 데이터 가져오기) | `modifyPermission` | `hasModifyPermission`(DBExecUtils, 데이터 전송, `SqlExecutionSafety`) |
 | 편집 제한 해제(2026-11-28, VOC 191) | 저장 값 없음: `confirmDataChange`와 `modifyPermission`의 데이터 편집·구조 편집·데이터 가져오기를 바꾸고 그 값에서 상태를 읽음 | 위 두 줄과 같음. 아래 "운영 연결의 편집 제한" |
 | 쓰기 전에 연결 이름 입력(2026-12-26, 기본 꺼짐) | `typeNameBeforeWrites`(Chromite가 더함) | `ConnectionNameRow`, `SQLQueryExecuteJob`, Chromite Agent 도구 정책([production-protection.md](production-protection.md)). 편집 제한 해제는 이 값을 바꾸지 않음 |
+| 쓰기 허용 시간(2026-12-26, 기본 꺼짐) | `writeHours`(Chromite가 더함) | `DBPWriteHours`를 부르는 곳: `SQLReadOnlyCheck`, `SwingPlatformUI`, 작업, Chromite Agent([production-protection.md](production-protection.md) "쓰기 허용 시간"). 편집 제한 해제는 이 값을 바꾸지 않음 |
+| 새 연결을 읽기 전용으로(2026-12-26, 기본 꺼짐) | `newConnectionsReadOnly`(Chromite가 더함) | 새 연결의 연결 대화상자(`ConnectionSettingsPanel`). 편집 제한 해제는 이 값을 바꾸지 않음 |
 
 - 새로 만들기·삭제: 미리 정의된 세 유형은 지울 수 없다. 지운 유형을 쓰던 연결은 새 연결의 기본 유형(없으면 개발)으로 바뀌고 저장된다.
   지우기 전에 그 유형을 쓰는 연결 수와 바뀔 유형을 보여 주고 묻는다.
@@ -1462,6 +1464,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-25 Options > Drivers의 파일 원본(`ui.drivers.sources`)을 지움(사용자 결정). 요약 수(추가함 110, 효과 없음 186), 페이지별 정리와 부록 갱신(작업 716, `chromite/task-716-remove-file-sources`).
   회귀 테스트는 실행하지 않았다.
 - 2026-12-26 Connection Types에 쓰기 전에 연결 이름 입력(작업 721, `chromite/task-721-typed-connection-name`, [production-protection.md](production-protection.md)).
+  회귀 테스트는 실행하지 않았다.
+- 2026-12-26 Connection Types에 쓰기 허용 시간, 새 연결을 읽기 전용으로(작업 722, `chromite/task-722-write-hours`, [production-protection.md](production-protection.md)).
   회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태

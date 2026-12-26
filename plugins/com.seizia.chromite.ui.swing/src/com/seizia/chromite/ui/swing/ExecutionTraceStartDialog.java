@@ -43,6 +43,8 @@ import java.util.List;
  * - 2026-11-08 최초 작성 (docs/chromite/sqlserver-execution-trace.md)
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 단추 위에 그 줄({@link ConnectionNameRow})을 두고 취소가 기본 단추
  *   (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 열지 않고 거절, 열려 있는 동안 끝났으면 실행 단추가 거절 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class ExecutionTraceStartDialog extends JDialog {
 
@@ -119,7 +121,12 @@ final class ExecutionTraceStartDialog extends JDialog {
         }
 
         JButton runButton = new JButton(TraceMessages.trace_start_button);
-        runButton.addActionListener(e -> accept());
+        runButton.addActionListener(e -> {
+            // The hours may have ended while the dialog was open
+            if (SwingPlatformUI.checkWriteHours(List.of(connection), this, getTitle())) {
+                accept();
+            }
+        });
         JButton cancelButton = new JButton(CoreMessages.common_cancel);
         cancelButton.addActionListener(e -> dispose());
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, UIScale.scale(6), 0));
@@ -148,7 +155,7 @@ final class ExecutionTraceStartDialog extends JDialog {
     }
 
     /**
-     * Shows the dialog.
+     * Shows the dialog, or the refusal in its place outside the write hours of the connection's type.
      *
      * @param connection the connection the procedure runs on
      * @param previous the values of the last run (offered again), or null
@@ -162,6 +169,9 @@ final class ExecutionTraceStartDialog extends JDialog {
         @NotNull List<SQLServerExecutionTrace.Parameter> parameters,
         @Nullable List<String> previous
     ) {
+        if (!SwingPlatformUI.checkWriteHours(List.of(connection), parent, NLS.bind(TraceMessages.trace_start_title, routineName))) {
+            return null;
+        }
         ExecutionTraceStartDialog dialog = new ExecutionTraceStartDialog(SwingUtilities.getWindowAncestor(parent), connection, routineName, parameters,
             previous);
         dialog.setVisible(true);

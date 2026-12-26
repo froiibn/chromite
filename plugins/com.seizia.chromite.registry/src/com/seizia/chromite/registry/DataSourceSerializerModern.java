@@ -71,6 +71,8 @@ import java.util.stream.Collectors;
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-12-26 연결 유형 사본의 쓰기 전 연결 이름 입력({@code type-name-before-writes})을 읽고 씀
  *   (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 연결 유형 사본의 쓰기 허용 시간({@code write-hours})과 새 연결 읽기 전용({@code new-connections-read-only})을 읽고 씀
+ *   (작업 722, docs/chromite/production-protection.md)
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
@@ -234,6 +236,10 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                             JSONUtils.field(jsonWriter, "close-transactions-period", ct.getCloseIdleTransactionPeriod());
                             JSONUtils.field(jsonWriter, "auto-end-read-only-transactions", ct.isAutoEndReadOnlyTransactions());
                             JSONUtils.field(jsonWriter, "type-name-before-writes", ct.isTypeNameBeforeWrites());
+                            if (ct.getWriteHours() != null) {
+                                JSONUtils.field(jsonWriter, "write-hours", ct.getWriteHours().toString());
+                            }
+                            JSONUtils.field(jsonWriter, "new-connections-read-only", ct.isNewConnectionsReadOnly());
                             JSONUtils.field(jsonWriter, "auto-close-connections", ct.isAutoCloseConnections());
                             JSONUtils.field(jsonWriter, "close-connections-period", ct.getCloseIdleConnectionPeriod());
                             serializeModifyPermissions(jsonWriter, ct, true);
@@ -500,6 +506,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     Object closeTransactionsPeriod = JSONUtils.getObjectProperty(ctConfig, "close-transactions-period");
                     Boolean autoEndReadOnlyTransactions = JSONUtils.getObjectProperty(ctConfig, "auto-end-read-only-transactions");
                     Boolean typeNameBeforeWrites = JSONUtils.getObjectProperty(ctConfig, "type-name-before-writes");
+                    String writeHours = JSONUtils.getObjectProperty(ctConfig, "write-hours");
+                    Boolean newConnectionsReadOnly = JSONUtils.getObjectProperty(ctConfig, "new-connections-read-only");
                     Boolean autoCloseConnections = JSONUtils.getObjectProperty(ctConfig, "auto-close-connections");
                     Object closeConnectionsPeriod = JSONUtils.getObjectProperty(ctConfig, "close-connections-period");
                     DBPConnectionType ct = new DBPConnectionType(
@@ -520,6 +528,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     );
                     ct.setAutoEndReadOnlyTransactions(CommonUtils.toBoolean(autoEndReadOnlyTransactions));
                     ct.setTypeNameBeforeWrites(CommonUtils.toBoolean(typeNameBeforeWrites));
+                    ct.setWriteHours(DBPWriteHours.parse(writeHours));
+                    ct.setNewConnectionsReadOnly(CommonUtils.toBoolean(newConnectionsReadOnly));
                     providerRegistry.addConnectionType(ct);
                     deserializeModifyPermissions(ctConfig, ct);
                 }

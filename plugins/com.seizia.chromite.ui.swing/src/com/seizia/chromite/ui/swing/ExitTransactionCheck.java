@@ -122,6 +122,9 @@ import java.util.function.Function;
  *   (앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  * - 2026-12-19 주석만: {@link #confirmWindowLeave}를 연결의 기본 DB의 주 세션에서 도는 마지막 창도 씀(결함 449,
  *   docs/chromite/swing-sql-editor-session-ui.md "함께 쓰는 주 세션의 마지막 창이 떠날 때")
+ * - 2026-12-26 {@link #confirmObjectChange}: 질문이 열려 있는 동안 연결 유형의 쓰기 허용 시간이 끝났으면 거절. 쓰지 않는 백업은 질문만 하는
+ *   {@link #confirmOpenTransactions}를 부름 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class ExitTransactionCheck {
 
@@ -251,9 +254,18 @@ final class ExitTransactionCheck {
      * ({@code AbstractCommandContext.saveChanges}) and some databases commit DDL implicitly, so an open transaction of the
      * same session would be committed with it; one of another session may hold locks the DDL waits for. Call in the EDT.
      *
-     * @return true when the change may run: no open transaction, or each one was committed or rolled back as asked
+     * @return true when the change may run: no open transaction, or each one was committed or rolled back as asked, and the
+     *         connection may be written to now
      */
     static boolean confirmObjectChange(@Nullable Component parent, @NotNull DBPDataSourceContainer container) {
+        return confirmOpenTransactions(parent, container)
+            && SwingPlatformUI.checkWriteHours(List.of(container), parent, container.getName());
+    }
+
+    /**
+     * The question of {@link #confirmObjectChange} for an action that ends the open transactions but does not write.
+     */
+    static boolean confirmOpenTransactions(@Nullable Component parent, @NotNull DBPDataSourceContainer container) {
         return confirm(parent, List.of(container), list -> NLS.bind(NavigatorMessages.navigator_change_txn_message, container.getName(), list),
             NavigatorMessages.navigator_change_txn_error);
     }

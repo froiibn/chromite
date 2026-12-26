@@ -12,6 +12,7 @@ MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaD
 UPDATE·DELETE 질문의 바뀔 행 수와 처음 몇 행(작업 717, 아래 "바뀔 행 미리 보기"),
 운영 연결의 실행 확인을 건너뛰는 조건(작업 724, 아래 "읽기만 하는 글의 증명")이다.
 연결 유형이 쓰기 전에 연결 이름을 입력하게 하면 문장마다 묻는 질문이 이름을 받는다([production-protection.md](production-protection.md)).
+연결 유형의 쓰기 허용 시간 밖에서는 읽기 전용 연결의 판단이 읽기 전용이 아닌 연결의 문장도 거절한다(같은 문서 "쓰기 허용 시간"). 아래의 "읽기 전용 연결"을 거절하는 길이 모두 여기에 든다.
 
 ## 목적
 
@@ -2506,3 +2507,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-26 작업 730(`chromite/task-730-smart-commit-batches`): WITH 안의 WHERE 없는 DELETE·UPDATE도 물음, 고른 글의 모든 문장을 읽기 전용 판단이 봄(위 "WITH 안의
   WHERE 없는 문장", "고른 글의 문장"). 스마트 커밋이 배치 뒤쪽의 변경을 놓치던 것은 [connection-lifecycle.md](connection-lifecycle.md) "바꾸는 글의 판단". 회귀 테스트는
   실행하지 않았다
+- 2026-12-26 작업 722(`chromite/task-722-write-hours`): 읽기 전용 연결의 판단(`SQLReadOnlyCheck`)을 연결 유형의 쓰기 허용 시간 밖에도 씀. 부르는 곳은 `isRefusing(연결)`로 거절하는 연결인지
+  보고, 읽기 전용이 아닌 연결의 읽기·쓰기 전환은 거절하지 않음([production-protection.md](production-protection.md)). 회귀 테스트는 실행하지 않았다

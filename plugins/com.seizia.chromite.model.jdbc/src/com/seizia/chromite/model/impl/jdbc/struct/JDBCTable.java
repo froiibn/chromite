@@ -72,6 +72,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-sql-exec-safety.md "사용자가 쓴 SQL을 보내는 다른 길")
  * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 문장이 있는 필터 문장도 그 거절 글로 거절({@link SQLReadOnlyCheck#getRefusal}, 앱 변경 326,
  *   docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖도 같은 자리에서 거절({@link SQLReadOnlyCheck#isRefusing}) (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -305,13 +307,13 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
     }
 
     /**
-     * On a read-only connection, refuses a query with a data filter when one of its statements changes data or objects or
-     * switches the session to read-write ({@link SQLReadOnlyCheck#getRefusal}), before it is sent. The filter's conditions
-     * are SQL text appended as it is (see the class comment); a query without a filter is the table's own SELECT and is not
-     * judged.
+     * On a connection that refuses writes now (read-only, outside its write hours), refuses a query with a data filter when
+     * one of its statements changes data or objects or switches the session to read-write
+     * ({@link SQLReadOnlyCheck#getRefusal}), before it is sent. The filter's conditions are SQL text appended as it is (see
+     * the class comment); a query without a filter is the table's own SELECT and is not judged.
      */
     private static void checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull String query, @Nullable DBDDataFilter dataFilter) throws DBCException {
-        if (dataFilter == null || !dataFilter.hasFilters() || !dataSource.getContainer().isConnectionReadOnly()) {
+        if (dataFilter == null || !dataFilter.hasFilters() || !SQLReadOnlyCheck.isRefusing(dataSource.getContainer())) {
             return;
         }
         // The text is split as a script: a statement after the condition is a statement of its own

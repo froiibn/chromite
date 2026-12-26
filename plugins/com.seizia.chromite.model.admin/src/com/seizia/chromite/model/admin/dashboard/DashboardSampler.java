@@ -50,6 +50,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * 서버 대시보드 차트의 값을 읽는다(연결 하나, 차트 여러 개).
@@ -84,6 +85,8 @@ import java.util.Optional;
  * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 차트 질의도 그 거절 글로 거절({@link SQLReadOnlyCheck#getRefusal}). 차트가 그 질의를 새로 고칠
  *   때마다 보내 차트 세션이 읽기·쓰기가 되고 다음 질의의 프로시저 호출이 썼다(앱 변경 326, docs/chromite/swing-sql-exec-safety.md
  *   "읽기·쓰기 전환을 모든 경로에서 거절")
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 쓰는 차트 질의도 그 차트의 오류로 거절. 시간은 바뀌므로 기억하지 않고 새로 고칠 때마다 판단 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public final class DashboardSampler {
 
@@ -299,17 +302,20 @@ public final class DashboardSampler {
     }
 
     /**
-     * On a read-only connection, refuses a chart query that changes data or objects or switches the session to read-write
-     * ({@link SQLReadOnlyCheck#getRefusal}) before it is sent: the refusal becomes the chart's error. The verdict of a text
-     * is kept, as the same queries are read again at every refresh.
+     * On a connection that refuses writes now ({@link SQLReadOnlyCheck#isRefusing}), refuses a chart query that changes data
+     * or objects or switches the session to read-write ({@link SQLReadOnlyCheck#getRefusal}) before it is sent: the refusal
+     * becomes the chart's error. The read-only verdict of a text is kept, as the same queries are read again at every
+     * refresh; the one of the write hours ends with them.
      */
     private void checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull String queryText) throws DBCException {
-        if (!dataSource.getContainer().isConnectionReadOnly()) {
+        if (!SQLReadOnlyCheck.isRefusing(dataSource.getContainer())) {
             return;
         }
         // The text is split as a script: one chart query may hold several statements
-        Optional<String> refusal = refusals.computeIfAbsent(queryText, text -> Optional.ofNullable(SQLReadOnlyCheck.getRefusal(
-            dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), SQLScriptParser.parseScript(dataSource, text))));
+        Function<String, Optional<String>> judge = text -> Optional.ofNullable(SQLReadOnlyCheck.getRefusal(
+            dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), SQLScriptParser.parseScript(dataSource, text)));
+        Optional<String> refusal = dataSource.getContainer().isConnectionReadOnly()
+            ? refusals.computeIfAbsent(queryText, judge) : judge.apply(queryText);
         if (refusal.isPresent()) {
             throw new DBCException(refusal.get());
         }
