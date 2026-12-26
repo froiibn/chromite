@@ -85,6 +85,7 @@ import java.util.Map;
  *   docs/chromite/task-scheduling.md "하나의 스케줄러"). 시작과 정지는 Query Library 창이 아니라 메인 창이 부름
  * - 2026-12-02 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장이 있는 쿼리는 실행하지 않고 오류로 기록(쿼리 창과 같은
  *   {@code SqlExecutionSafety.checkReadOnly}, 앱 변경 213, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
+ * - 2026-12-26 실행 처리기의 새 인수를 받음. 입력할 사람이 없으므로 연결 이름은 요구하지 않음 (작업 721, docs/chromite/production-protection.md)
  */
 final class QueryScheduler {
 
@@ -483,7 +484,12 @@ final class QueryScheduler {
 
         @NotNull
         @Override
-        public QueryConfirmation confirmQueryExecution(@NotNull DBCSession session, @NotNull SQLQuery query, boolean scriptMode) {
+        public QueryConfirmation confirmQueryExecution(
+            @NotNull DBCSession session,
+            @NotNull SQLQuery query,
+            boolean scriptMode,
+            boolean typeName
+        ) {
             if (collector.error == null) {
                 collector.error = ToolsMessages.scheduler_confirmation_needed;
             }

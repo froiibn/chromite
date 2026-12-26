@@ -11,6 +11,7 @@ SQL 스크립트 작업의 문장 거절(앱 변경 234, 아래 "SQL 스크립�
 MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT"), `@ai` 확인 규칙 설정(앱 변경 393, 아래 "@ai 명령의 확인 규칙")과 그 트랜잭션 문장 확인(앱 변경 397, 아래 "트랜잭션 문장"),
 UPDATE·DELETE 질문의 바뀔 행 수와 처음 몇 행(작업 717, 아래 "바뀔 행 미리 보기"),
 운영 연결의 실행 확인을 건너뛰는 조건(작업 724, 아래 "읽기만 하는 글의 증명")이다.
+연결 유형이 쓰기 전에 연결 이름을 입력하게 하면 문장마다 묻는 질문이 이름을 받는다([production-protection.md](production-protection.md)).
 
 ## 목적
 
@@ -2468,3 +2469,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-26 작업 724(`chromite/task-724-confirm-every-write`): 운영 연결의 실행 확인을 글 전체가 읽기뿐임이 증명될 때만 건너뜀(위 "읽기만 하는 글의 증명").
   SQL Server `SELECT …; DELETE …` 배치와 PostgreSQL WITH 안의 INSERT를 쿼리 창과 예약 쿼리가 묻지 않고 실행하던 것을 고침. 끊긴 뒤 다시 실행과 `@ai` 규칙도
   같은 판단을 씀. 회귀 테스트는 실행하지 않았다
+- 2026-12-26 작업 721(`chromite/task-721-typed-connection-name`): 문장마다 묻는 질문에 연결 이름을 입력하는 줄(그런 연결 유형에서만, "SQL 실행 확인"이
+  꺼져 있어도 물음, [production-protection.md](production-protection.md)). 회귀 테스트는 실행하지 않았다

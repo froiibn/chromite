@@ -103,6 +103,7 @@ import java.util.Set;
  *   (docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  * - 2026-12-15 {@link #connect(DBPDataSourceContainer, DBPAuthInfo)}, {@link #reconnect(DBPDataSourceContainer, DBPAuthInfo)}: 연결
  *   대화상자에서 입력했지만 저장하지 않은 로그인을 그 연결 한 번에 넘김(앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 암호 변경도 먼저 물음 (작업 721, docs/chromite/production-protection.md)
  */
 final class ConnectionCommands {
 
@@ -151,7 +152,9 @@ final class ConnectionCommands {
      */
     static void changePassword(@NotNull DBPDataSourceContainer dataSource) {
         DBAUserPasswordManager manager = getPasswordManager(dataSource);
-        if (manager == null) {
+        if (manager == null || !SwingPlatformUI.confirmWrite(dataSource, SwingPlatformUI.getDialogParent(),
+            CommonUtils.notEmpty(dataSource.getActualConnectionConfiguration().getUserName()), ConnectionMessages.commands_change_password,
+            ConnectionMessages.commands_change_password)) {
             return;
         }
         try {

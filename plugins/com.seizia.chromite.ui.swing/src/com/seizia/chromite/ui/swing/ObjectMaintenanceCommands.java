@@ -130,6 +130,7 @@ import java.util.stream.Collectors;
  *   TRUNCATE·VACUUM 등이 기본 DB의 같은 이름 표에 닿을 수 있었다 (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-12-15 TRUNCATE·구체화된 뷰 새로 고침의 옵션을 미리 보기 창 안에(앱 변경 383, 결정 D54,
  *   docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class ObjectMaintenanceCommands {
 
@@ -345,8 +346,8 @@ final class ObjectMaintenanceCommands {
         AtomicReference<List<ObjectMaintenanceActions.Statement>> shown = new AtomicReference<>(statements);
         List<ObjectMaintenanceActions.Option> options = ObjectMaintenanceActions.getOptions(action, objects);
         ScriptPreviewDialog.Result result = options.isEmpty()
-            ? ScriptPreviewDialog.confirmChange(window, title, header, toScript(statements))
-            : ScriptPreviewDialog.confirmChange(window, title, header, toScript(statements),
+            ? ScriptPreviewDialog.confirmChange(window, container, title, header, toScript(statements))
+            : ScriptPreviewDialog.confirmChange(window, container, title, header, toScript(statements),
                 showScript -> createOptionsPanel(action, objects, options, shown, showScript, title));
         List<ObjectMaintenanceActions.Statement> toRun = shown.get();
         if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {

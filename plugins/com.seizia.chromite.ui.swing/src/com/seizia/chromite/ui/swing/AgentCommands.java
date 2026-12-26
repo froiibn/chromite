@@ -74,6 +74,8 @@ import java.util.function.Supplier;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
  * - 2026-11-08 삭제 확인은 삭제 / 취소 단추(취소가 기본), 스크립트 미리 보기도 취소가 기본 (docs/chromite/swing-frontend.md "실행 확인의 기본 단추")
  * - 2026-11-16 에이전트가 없는 에디션에서 바꾸는 명령을 끄는 대신 숨김(앱 변경 #137, docs/chromite/context-menus.md)
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 묻지 않던 시작·중지·사용 전환도 물음({@link SwingPlatformUI#confirmWrite})
+ *   (작업 721, docs/chromite/production-protection.md)
  */
 final class AgentCommands {
 
@@ -239,7 +241,8 @@ final class AgentCommands {
         if (agent == null || !checkEditAllowed(owner, agent, title)) {
             return;
         }
-        ScriptPreviewDialog.Result choice = ScriptPreviewDialog.show(owner, NLS.bind(AgentMessages.agent_script_title, title), script, true);
+        ScriptPreviewDialog.Result choice = ScriptPreviewDialog.show(owner, NLS.bind(AgentMessages.agent_script_title, title), script,
+            agent.getDataSource().getContainer());
         if (choice == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
             queryWindows.openScript(agent.getDataSource().getContainer(), script, 0, false);
         } else if (choice == ScriptPreviewDialog.Result.EXECUTE
@@ -360,7 +363,8 @@ final class AgentCommands {
             setJobEnabled(owner, job, enable, findAgentNode(node));
         } else if (object instanceof SQLServerAgentAlert alert) {
             String title = enable ? AgentMessages.agent_enable : AgentMessages.agent_disable;
-            if (run(owner, title, monitor -> SQLServerAgentManager.execute(monitor, alert.getDataSource(),
+            if (SwingPlatformUI.confirmWrite(alert.getDataSource().getContainer(), owner, alert.getName(), title, title)
+                && run(owner, title, monitor -> SQLServerAgentManager.execute(monitor, alert.getDataSource(),
                 List.of(SQLServerAgentManager.enableAlertStatement(alert, enable)), null))) {
                 refreshAgent(findAgentNode(node));
             }
@@ -440,7 +444,9 @@ final class AgentCommands {
             stepName = steps.get(index).getName();
         }
         String statement = SQLServerAgentManager.startJobStatement(job, stepName);
-        if (!run(owner, AgentMessages.agent_start_job_title, monitor -> SQLServerAgentManager.execute(monitor, job.getDataSource(), List.of(statement), null))) {
+        if (!SwingPlatformUI.confirmWrite(job.getDataSource().getContainer(), owner, job.getName(), AgentMessages.agent_start_job_title,
+            AgentMessages.agent_start_job_title)
+            || !run(owner, AgentMessages.agent_start_job_title, monitor -> SQLServerAgentManager.execute(monitor, job.getDataSource(), List.of(statement), null))) {
             return false;
         }
         DBWorkbench.getPlatformUI().showNotification(AgentMessages.agent_start_job_title,
@@ -450,7 +456,9 @@ final class AgentCommands {
     }
 
     static boolean stopJob(@NotNull Component owner, @NotNull SQLServerAgentJob job, @Nullable DBNDatabaseNode agentNode) {
-        if (!run(owner, AgentMessages.agent_stop_job, monitor -> SQLServerAgentManager.execute(monitor, job.getDataSource(),
+        if (!SwingPlatformUI.confirmWrite(job.getDataSource().getContainer(), owner, job.getName(), AgentMessages.agent_stop_job,
+            AgentMessages.agent_stop_job)
+            || !run(owner, AgentMessages.agent_stop_job, monitor -> SQLServerAgentManager.execute(monitor, job.getDataSource(),
             List.of(SQLServerAgentManager.stopJobStatement(job)), null))) {
             return false;
         }
@@ -462,7 +470,8 @@ final class AgentCommands {
 
     static boolean setJobEnabled(@NotNull Component owner, @NotNull SQLServerAgentJob job, boolean enable, @Nullable DBNDatabaseNode agentNode) {
         String title = enable ? AgentMessages.agent_enable : AgentMessages.agent_disable;
-        if (!run(owner, title, monitor -> SQLServerAgentManager.execute(monitor, job.getDataSource(),
+        if (!SwingPlatformUI.confirmWrite(job.getDataSource().getContainer(), owner, job.getName(), title, title)
+            || !run(owner, title, monitor -> SQLServerAgentManager.execute(monitor, job.getDataSource(),
             List.of(SQLServerAgentManager.enableJobStatement(job, enable)), null))) {
             return false;
         }

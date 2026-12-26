@@ -63,6 +63,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
@@ -113,6 +114,8 @@ import java.util.function.Supplier;
  *   띄우지 않고 로그에만 남김({@link #skipWhileExiting}, SWT는 종료 때 headless 모드로 콘솔 UI를 썼다; docs/chromite/exit-process.md
  *   "종료 중에는 대화상자를 띄우지 않음"). {@code readAndDispatchEvents}·{@code createLoadingService}는 EDT에서 부르는 곳이 없어 그대로
  *   (docs/chromite/swing-frontend.md "EDT에서 모델을 기다리는 곳")
+ * - 2026-12-26 {@link #confirmChange}에 연결을 받는 형식: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 질문에 그 줄을 넣음. 질문 없이 쓰던
+ *   명령은 {@link #confirmWrite}로 그런 연결에서만 물음 (작업 721, docs/chromite/production-protection.md)
  */
 public class SwingPlatformUI implements DBPPlatformUI {
 
@@ -1031,6 +1034,60 @@ public class SwingPlatformUI implements DBPPlatformUI {
     ) {
         Object[] options = {actionLabel, CoreMessages.common_cancel};
         return JOptionPane.showOptionDialog(parent, message, title, JOptionPane.DEFAULT_OPTION, messageType, null, options, options[1]) == 0;
+    }
+
+    /**
+     * {@link #confirmChange(Component, Object, String, String, int)} for a write to connections: where a connection type wants
+     * the connection's name typed before writes, the question has the row for it ({@link ConnectionNameRow}).
+     *
+     * @param connections the connections the action writes to
+     */
+    static boolean confirmChange(
+        @NotNull Collection<DBPDataSourceContainer> connections,
+        @Nullable Component parent,
+        @NotNull Object message,
+        @NotNull String title,
+        @NotNull String actionLabel,
+        int messageType
+    ) {
+        List<DBPDataSourceContainer> named = connections.stream().filter(ConnectionNameRow::isRequired).distinct().toList();
+        if (named.isEmpty()) {
+            return confirmChange(parent, message, title, actionLabel, messageType);
+        }
+        JButton actionButton = new JButton(actionLabel);
+        ConnectionNameRow nameRow = new ConnectionNameRow(named, actionButton);
+        JOptionPane pane = new JOptionPane(new Object[] {message, nameRow}, messageType, JOptionPane.DEFAULT_OPTION, null,
+            new Object[] {actionButton, CoreMessages.common_cancel}, CoreMessages.common_cancel) {
+            @Override
+            public void selectInitialValue() {
+                // Makes Cancel the default button and focuses it; the dialog calls this when it is first activated
+                super.selectInitialValue();
+                nameRow.requestFocusInField();
+            }
+        };
+        actionButton.addActionListener(e -> pane.setValue(actionButton));
+        JDialog dialog = pane.createDialog(parent, title);
+        dialog.setVisible(true);
+        dialog.dispose();
+        return pane.getValue() == actionButton;
+    }
+
+    /**
+     * The question of an action that writes without one: asked only for a connection type that wants the connection's name
+     * typed before writes. Call on the EDT.
+     *
+     * @param subject what the action changes (a name)
+     * @return true at once for other connections
+     */
+    static boolean confirmWrite(
+        @Nullable DBPDataSourceContainer connection,
+        @Nullable Component parent,
+        @NotNull String subject,
+        @NotNull String title,
+        @NotNull String actionLabel
+    ) {
+        return !ConnectionNameRow.isRequired(connection)
+            || confirmChange(List.of(connection), parent, createMessageComponent(subject), title, actionLabel, JOptionPane.WARNING_MESSAGE);
     }
 
     /**

@@ -143,6 +143,7 @@ import java.util.Set;
  * - 2026-12-15 @ai 명령 탭: 조회·데이터 변경·구조 변경·기타 문장의 실행 확인 규칙, 기본값은 그대로(앱 변경 393, P48·D50,
  *   docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
  * - 2026-12-25 GitHub Copilot 양식: 토큰 칸과 로그인 단추, 주소 칸 없음 (작업 36, docs/chromite/copilot-provider.md "화면")
+ * - 2026-12-26 실제 권한이 쓰는 대상도 봄: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형의 자동 실행은 물음으로 보임 (작업 721)
  */
 final class AiOptionsPage extends JPanel {
 
@@ -944,13 +945,13 @@ final class AiOptionsPage extends JPanel {
             if (scope != null && access.isWrite() && tool.getWrites() == AIToolWrites.DATABASE && scope.isConnectionReadOnly()) {
                 return AiMessages.ai_policy_effective_read_only;
             }
-            AIToolDecision decision = AIToolPolicy.resolve(settings, scope, tool, access);
+            AIToolDecision decision = AIToolPolicy.resolve(settings, scope, tool, access, tool.getWrites());
             if (tool.isAlwaysConfirmed() && decision.permission() != AIToolPermission.BLOCKED) {
                 // The transaction guard asks whatever the rule allows (rollbackTransaction is READ, AUTO by default)
                 return AiMessages.ai_policy_always_confirm;
             }
             if (decision.permission() == AIToolPermission.AUTO && access != AIToolAccess.DANGEROUS && canBeDangerous(tool)
-                && AIToolPolicy.resolve(settings, scope, tool, AIToolAccess.DANGEROUS).permission() != AIToolPermission.AUTO) {
+                && AIToolPolicy.resolve(settings, scope, tool, AIToolAccess.DANGEROUS, tool.getWrites()).permission() != AIToolPermission.AUTO) {
                 // A tool classified per call (changeSchema dropTable, runSql DROP): its dangerous calls ask all the same
                 return AiMessages.ai_policy_auto_dangerous_asks;
             }

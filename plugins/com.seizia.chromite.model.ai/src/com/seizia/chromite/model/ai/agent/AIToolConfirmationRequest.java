@@ -36,10 +36,12 @@ import java.util.Map;
  * @param previewKind what the preview shows
  * @param reason     policy rule that asked for confirmation
  * @param pendingTransactions uncommitted transactions the call would end (ask Commit / Roll back / Cancel), usually empty
+ * @param typeConnectionName the user types the connection's name to let the call run
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "확인")
  * - 2026-11-08 미리 보기 종류(previewKind): 쿼리 창 글 고치기는 실행할 내용이 아니라 바뀌는 글을 보인다 (docs/chromite/ai-agent.md "편집기 도구")
+ * - 2026-12-26 쓰기 전 연결 이름 입력(typeConnectionName) (작업 721, docs/chromite/ai-agent.md "운영 연결")
  */
 public record AIToolConfirmationRequest(
     @NotNull AIToolClient client,
@@ -51,6 +53,7 @@ public record AIToolConfirmationRequest(
     @Nullable String preview,
     @NotNull AIToolPreviewProvider.Kind previewKind,
     @NotNull String reason,
-    @NotNull List<AIPendingTransaction> pendingTransactions
+    @NotNull List<AIPendingTransaction> pendingTransactions,
+    boolean typeConnectionName
 ) {
 }

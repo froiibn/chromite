@@ -1208,8 +1208,12 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 "SQL 실행 확인"(`confirmExecute`)이 켜져 있고 자동 커밋이 꺼져 있다. 연결 색(`getConnectionColor`)은 연결 종류 색을 덮어쓰는 표시일 뿐이라 기준으로 쓰지 않는다
 (Swing `ConnectionColors.getColor`도 색이 없으면 종류 색을 쓴다).
 
-`AIToolPolicy.isProduction(연결)` = 연결 종류 ID가 `prod`이거나, 사용자 정의 종류의 `confirmExecute`가 켜져 있다.
+`AIToolPolicy.isProduction(연결)` = 연결 종류 ID가 `prod`이거나, 사용자 정의 종류의 `confirmExecute`나 `typeNameBeforeWrites`가 켜져 있다.
 사용자가 만든 운영용 종류도 대개 "SQL 실행 확인"을 켜므로 함께 잡는다.
+
+**쓰기 전에 연결 이름 입력**(`typeNameBeforeWrites`, [production-protection.md](production-protection.md))이 켜진 종류의 연결에서는 규칙으로 허용한 DB 쓰기
+(`writes="database"`)도 물음이 되고, 승인 대화상자가 연결 이름을 입력하게 한다(`AIToolPolicy.isConnectionNameRequired`). 매번 입력해야 하므로 "이 연결에서 항상
+허용"은 보이지 않는다. 트랜잭션 질문이 도구의 쓰기를 이어 가는 것이면 Commit·Roll back도 이름을 기다린다. 커밋·롤백만 하는 도구(`alwaysConfirmed`)에는 이름을 묻지 않는다.
 
 ### 확인
 
@@ -3490,6 +3494,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 종류를 운영으로 보고, 허용한 DB 쓰기의 승인에 이름을 입력하게 함(작업 721,
+  `chromite/task-721-typed-connection-name`, 위 "운영 연결"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-25 GitHub Copilot 제공자 추가(작업 36, [copilot-provider.md](copilot-provider.md)).
 - 2026-12-25 외부 개체의 새 DDL(결함 713, `chromite/defect-713-postgres-foreign-ddl`, [postgresql-foreign-options.md](postgresql-foreign-options.md))로 비밀번호
   가리기를 확인하고, 앞의 이름이나 값이 비밀 이름처럼 끝날 때 뒤의 비밀번호가 남던 것을 가림(위 "저장된 비밀번호 가리기"). 무작위 이름·`TYPE`·`VERSION`·옵션의 글

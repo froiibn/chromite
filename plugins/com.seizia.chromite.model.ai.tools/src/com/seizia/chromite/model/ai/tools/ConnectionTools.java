@@ -93,6 +93,7 @@ import java.util.Map;
  *   "단일 연결" 연결의 공유 세션에서 거절되는 읽기({@link AgentSql.Mode#READ_ONLY})가 아니라 연결 값만 읽기 때문이다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-24 getConnectionInfo의 database·server에 적힌 URL 속성의 비밀번호를 가림({@link AISecretMask})
  *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
+ * - 2026-12-26 도구 정책이 쓰는 대상도 봄: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형의 자동 실행은 물음으로 보고 (작업 721, docs/chromite/ai-agent.md "운영 연결")
  */
 public class ConnectionTools extends AgentTool implements AIToolTransactionGuard {
 
@@ -355,7 +356,7 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
                 t.addProperty("permission", "READ_ONLY");
                 t.addProperty("reason", "connection is read-only");
             } else {
-                AIToolDecision decision = AIToolPolicy.getInstance().resolve(container, tool, tool.getAccess());
+                AIToolDecision decision = AIToolPolicy.getInstance().resolve(container, tool, tool.getAccess(), tool.getWrites());
                 t.addProperty("permission", decision.permission().name());
                 t.addProperty("reason", decision.reason());
             }

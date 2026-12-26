@@ -57,6 +57,7 @@ import java.util.function.Supplier;
  * - 2026-11-08 디버그 컴파일 확인은 컴파일 / 취소 단추(취소가 기본) (docs/chromite/swing-frontend.md "실행 확인의 기본 단추")
  * - 2026-12-19 오류 창의 루틴 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#getObjectFullName}). 탭 열쇠에도 같은 이름이
  *   들어가지만 열쇠는 전에도 입력 형식으로 오버로드를 갈랐다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class DebugCommands {
 
@@ -123,7 +124,7 @@ final class DebugCommands {
                 }
             });
             if (!info.unitsToCompile().isEmpty()) {
-                if (!SwingPlatformUI.confirmChange(parent,
+                if (!SwingPlatformUI.confirmChange(List.of(routine.getDataSource().getContainer()), parent,
                     NLS.bind(DebugMessages.debug_compile_question, String.join("\n", info.unitsToCompile())), //$NON-NLS-1$
                     DebugMessages.debug_compile_title, DebugMessages.debug_compile_button, JOptionPane.QUESTION_MESSAGE)) {
                     return;

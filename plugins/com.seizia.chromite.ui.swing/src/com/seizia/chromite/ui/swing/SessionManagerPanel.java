@@ -91,6 +91,7 @@ import java.util.Map;
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-12-02 세션의 쿼리(서버가 받은 글 그대로)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class SessionManagerPanel extends JPanel {
 
@@ -431,7 +432,8 @@ final class SessionManagerPanel extends JPanel {
         String question = NLS.bind(single ? ConnectionMessages.sessions_action_confirm_one : ConnectionMessages.sessions_action_confirm_many,
             new Object[] {action.label(), idList, action.toolTip()});
         Object message = immediateCheck == null ? question : new Object[] {question, immediateCheck};
-        if (!SwingPlatformUI.confirmChange(this, message, action.label(), action.label(), JOptionPane.WARNING_MESSAGE)) {
+        if (!SwingPlatformUI.confirmChange(List.of(connection.getContainer()), this, message, action.label(), action.label(),
+            JOptionPane.WARNING_MESSAGE)) {
             return;
         }
         Map<String, Object> options = new LinkedHashMap<>(action.options());

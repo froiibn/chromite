@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.util.UIScale;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.admin.mssql.SQLServerExecutionTrace;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.TraceMessages;
@@ -40,6 +41,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/sqlserver-execution-trace.md)
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 단추 위에 그 줄({@link ConnectionNameRow})을 두고 취소가 기본 단추
+ *   (작업 721, docs/chromite/production-protection.md)
  */
 final class ExecutionTraceStartDialog extends JDialog {
 
@@ -50,6 +53,7 @@ final class ExecutionTraceStartDialog extends JDialog {
 
     private ExecutionTraceStartDialog(
         @Nullable Window owner,
+        @NotNull DBPDataSourceContainer connection,
         @NotNull String routineName,
         @NotNull List<SQLServerExecutionTrace.Parameter> parameters,
         @Nullable List<String> previous
@@ -122,31 +126,43 @@ final class ExecutionTraceStartDialog extends JDialog {
         buttons.add(runButton);
         buttons.add(cancelButton);
 
+        ConnectionNameRow nameRow = ConnectionNameRow.isRequired(connection) ? new ConnectionNameRow(List.of(connection), runButton) : null;
+        JPanel bottom = new JPanel(new BorderLayout(0, UIScale.scale(10)));
+        if (nameRow != null) {
+            bottom.add(nameRow, BorderLayout.CENTER);
+        }
+        bottom.add(buttons, BorderLayout.SOUTH);
+
         JPanel content = new JPanel(new BorderLayout(0, UIScale.scale(10)));
         content.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(12), UIScale.scale(12), UIScale.scale(12), UIScale.scale(12)));
         content.add(parametersPanel, BorderLayout.CENTER);
-        content.add(buttons, BorderLayout.SOUTH);
+        content.add(bottom, BorderLayout.SOUTH);
         setContentPane(content);
-        getRootPane().setDefaultButton(runButton);
+        getRootPane().setDefaultButton(nameRow == null ? runButton : cancelButton);
         getRootPane().registerKeyboardAction(e -> dispose(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW); //$NON-NLS-1$
         pack();
         setLocationRelativeTo(owner);
+        if (nameRow != null) {
+            SwingUtilities.invokeLater(nameRow::requestFocusInField);
+        }
     }
 
     /**
      * Shows the dialog.
      *
+     * @param connection the connection the procedure runs on
      * @param previous the values of the last run (offered again), or null
      * @return one value per parameter (empty: not given), or null if canceled
      */
     @Nullable
     static List<String> show(
         @NotNull Component parent,
+        @NotNull DBPDataSourceContainer connection,
         @NotNull String routineName,
         @NotNull List<SQLServerExecutionTrace.Parameter> parameters,
         @Nullable List<String> previous
     ) {
-        ExecutionTraceStartDialog dialog = new ExecutionTraceStartDialog(SwingUtilities.getWindowAncestor(parent), routineName, parameters,
+        ExecutionTraceStartDialog dialog = new ExecutionTraceStartDialog(SwingUtilities.getWindowAncestor(parent), connection, routineName, parameters,
             previous);
         dialog.setVisible(true);
         return dialog.result;

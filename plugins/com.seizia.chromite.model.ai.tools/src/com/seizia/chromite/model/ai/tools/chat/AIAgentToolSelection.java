@@ -55,6 +55,7 @@ import java.util.List;
  * - 2026-11-12 "도구를 모두 보냄" 설정을 지움: 제공자별 도구 묶음 설정의 "전체"가 대신한다({@link AIAgentToolSets}, 앱 변경 #64)
  * - 2026-11-15 읽기 전용 연결에서 DB 종류마다 쓰는 대상을 봄(합친 backupDatabase의 PostgreSQL·MySQL 덤프는 이 컴퓨터의 파일만 씀)
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-26 {@link AIToolPolicy#resolve}에 쓰는 대상을 넘김 (작업 721)
  */
 public final class AIAgentToolSelection {
 
@@ -102,7 +103,7 @@ public final class AIAgentToolSelection {
             }
             AIToolAccess access = tool.getAccess();
             boolean readOnlyWrite = access.isWrite() && writes(tool, family) == AIToolWrites.DATABASE && connection.isConnectionReadOnly();
-            if (readOnlyWrite || policy.resolve(connection, tool, access).permission() == AIToolPermission.BLOCKED) {
+            if (readOnlyWrite || policy.resolve(connection, tool, access, writes(tool, family)).permission() == AIToolPermission.BLOCKED) {
                 blocked.add(tool.getId());
                 continue;
             }

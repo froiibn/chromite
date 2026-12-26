@@ -30,7 +30,10 @@ import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
+import com.seizia.chromite.model.sql.parser.SQLSemanticProcessor;
+import com.seizia.chromite.ui.swing.internal.ErrorMessages;
 import com.seizia.chromite.ui.swing.internal.GridEditMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.core.runtime.IStatus;
@@ -89,6 +92,7 @@ import java.util.function.Supplier;
  * 변경 이력:
  * - 2026-12-26 최초 작성: {@link QueryParameterDialog}의 입력 칸을 떼어 예약 대화상자와 함께 씀. 달력 단추, 조회 목록의 이름, 칸마다 오류 표시,
  *   읽지 못한 조회 목록을 오류 줄에 보임(앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 쓰는 조회 쿼리도 보내기 전에 물음 (작업 721, docs/chromite/production-protection.md)
  */
 final class QueryParameterForm extends JPanel {
 
@@ -517,6 +521,8 @@ final class QueryParameterForm extends JPanel {
                         error = ToolsMessages.library_not_connected;
                     } else if (readOnlyRefusal != null) {
                         error = readOnlyRefusal;
+                    } else if (!confirmLookupWrite(dataSource, lookupSql)) {
+                        error = ErrorMessages.error_canceled;
                     } else {
                         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read parameter values");
                              DBCStatement statement = session.prepareStatement(DBCStatementType.QUERY, lookupSql, false, false, false)) {
@@ -542,6 +548,18 @@ final class QueryParameterForm extends JPanel {
                 return Status.OK_STATUS;
             }
         }.schedule();
+    }
+
+    /**
+     * Job thread. A lookup query not proven to only read is asked about as in the query window when the connection type wants
+     * the connection's name typed before writes.
+     */
+    private boolean confirmLookupWrite(@NotNull DBPDataSource dataSource, @NotNull String lookupSql) {
+        DBPDataSourceContainer container = dataSource.getContainer();
+        SQLQuery query = new SQLQuery(dataSource, lookupSql);
+        return !ConnectionNameRow.isRequired(container)
+            || SQLSemanticProcessor.isSelectQuery(dataSource.getSQLDialect(), lookupSql)
+            || SqlExecutionSafety.confirmStatement(this, query, false, container) == SqlConfirmDialog.Choice.EXECUTE;
     }
 
     private void lookupRead(

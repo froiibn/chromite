@@ -487,6 +487,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *   New Query, 개체에서 연 창)를 자기 세션에 줄 수 없었으면 다음 실행을 한 번 거절({@link #refuseWrongDefaults}). 전에는 조용히 세션이 있던 DB에서
  *   돌았다. 공유 세션을 떠날지는 이름을 글자 그대로 비교({@link #changesDefaults}) (앱 변경 727, docs/chromite/swing-query-library.md
  *   "머리말 DB를 쓸 수 없을 때", docs/chromite/swing-sql-editor-session-ui.md "준 DB를 쓸 수 없는 창")
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형: 실행의 첫 쓰기를 묻는 질문이 이름을 입력하게 함
+ *   ({@code QueryHandler.isConnectionNameRequired}) (작업 721, docs/chromite/production-protection.md)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3629,17 +3631,29 @@ final class SqlEditorPanel extends JPanel {
                 script.getScriptElements(), String.valueOf(script.getFile().getFileName()), null, null).choice() != SqlConfirmDialog.Choice.CANCEL;
         }
 
+        @Override
+        public boolean isConnectionNameRequired() {
+            return ConnectionNameRow.isRequired(run.dataSourceContainer);
+        }
+
         @NotNull
         @Override
-        public QueryConfirmation confirmQueryExecution(@NotNull DBCSession session, @NotNull SQLQuery query, boolean scriptMode) {
+        public QueryConfirmation confirmQueryExecution(
+            @NotNull DBCSession session,
+            @NotNull SQLQuery query,
+            boolean scriptMode,
+            boolean typeName
+        ) {
+            DBPDataSourceContainer typeNameOf = typeName ? run.dataSourceContainer : null;
             SqlConfirmDialog.Choice choice;
             if (SQLAffectedRowsQuery.isUpdateOrDelete(context.getDataSource(), query)) {
-                SqlConfirmDialog.Answer answer = SqlExecutionSafety.confirmUpdateOrDelete(SqlEditorPanel.this, session, query, scriptMode);
+                SqlConfirmDialog.Answer answer = SqlExecutionSafety.confirmUpdateOrDelete(
+                    SqlEditorPanel.this, session, query, scriptMode, typeNameOf);
                 choice = answer.choice();
                 settleUndoScript(run);
                 run.undoScript = answer.undoScript();
             } else {
-                choice = SqlExecutionSafety.confirmStatement(SqlEditorPanel.this, query, scriptMode);
+                choice = SqlExecutionSafety.confirmStatement(SqlEditorPanel.this, query, scriptMode, typeNameOf);
             }
             return switch (choice) {
                 case EXECUTE -> QueryConfirmation.YES;

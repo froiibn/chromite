@@ -61,6 +61,8 @@ import java.util.stream.Collectors;
  *   (docs/chromite/model-fixes.md "작은 모델·안전·라이선스 수정")
  * - 2026-11-09 Chromite: 연결 유형의 조회만 한 트랜잭션 자동으로 끝내기({@link DBPConnectionType#isAutoEndReadOnlyTransactions})를
  *   저장하고 읽음. 없는 파일은 꺼짐 (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-26 Chromite: 연결 유형의 쓰기 전 연결 이름 입력({@link DBPConnectionType#isTypeNameBeforeWrites})을 저장하고 읽음.
+ *   없는 파일은 꺼짐 (작업 721, docs/chromite/production-protection.md)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -803,6 +805,7 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                         xml.addAttribute(RegistryConstants.ATTR_AUTO_CLOSE_TRANSACTIONS, connectionType.isAutoCloseTransactions());
                         xml.addAttribute(RegistryConstants.ATTR_CLOSE_TRANSACTIONS_PERIOD, connectionType.getCloseIdleTransactionPeriod());
                         xml.addAttribute(RegistryConstants.ATTR_AUTO_END_READ_ONLY_TRANSACTIONS, connectionType.isAutoEndReadOnlyTransactions());
+                        xml.addAttribute(RegistryConstants.ATTR_TYPE_NAME_BEFORE_WRITES, connectionType.isTypeNameBeforeWrites());
                         xml.addAttribute(RegistryConstants.ATTR_AUTO_CLOSE_CONNECTIONS, connectionType.isAutoCloseConnections());
                         xml.addAttribute(RegistryConstants.ATTR_CLOSE_CONNECTIONS_PERIOD, connectionType.getCloseIdleConnectionPeriod());
                         List<DBPDataSourcePermission> modifyPermission = connectionType.getModifyPermission();
@@ -995,6 +998,8 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                 connectionType.setPredefined(origType != null);
                 connectionType.setAutoEndReadOnlyTransactions(
                     CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_AUTO_END_READ_ONLY_TRANSACTIONS), false));
+                connectionType.setTypeNameBeforeWrites(
+                    CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_TYPE_NAME_BEFORE_WRITES), false));
                 String modifyPermissionList = attributes.getValue("modifyPermission");
                 if (!CommonUtils.isEmpty(modifyPermissionList)) {
                     List<DBPDataSourcePermission> permList = new ArrayList<>();

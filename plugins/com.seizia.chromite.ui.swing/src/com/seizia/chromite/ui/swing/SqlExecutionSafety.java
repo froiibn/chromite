@@ -92,6 +92,8 @@ import java.util.List;
  *   없는 UPDATE·DELETE 하나일 때의 질문 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 두 질문이 되돌리기 스크립트의 확인란을 보이고 저장한 스크립트를 돌려줌. 문장마다 묻는 연결 종류의 질문에는 여러 문장의 실행일 때
  *   모두 실행 단추를 더함({@link #confirmStatement}은 UPDATE·DELETE가 아닌 문장의 질문) (docs/chromite/undo-script.md)
+ * - 2026-12-26 엔진의 질문 둘이 연결 이름을 입력하게 함. 위험한 문 질문은 그 앞의 보통 질문으로 두고, 되돌리기 스크립트는 문장 바로 앞의
+ *   질문이 묻는다 (작업 721, docs/chromite/production-protection.md)
  */
 final class SqlExecutionSafety {
 
@@ -203,10 +205,13 @@ final class SqlExecutionSafety {
             : NLS.bind(EditorMessages.editor_sql_danger_message_many, findings.size());
         // Other elements of the run (GO 5 repeats the batch) would run before it or run it again
         if (updateOrDelete != null && statements.size() == 1 && elements.size() == 1 && context != null && monitor != null) {
-            // On a connection type that confirms every statement the engine asks again right before the statement, and saves then
-            boolean confirmedAgain = context.getDataSource().getContainer().getConnectionConfiguration().getConnectionType().isConfirmExecute();
+            // On a connection type that confirms every statement or has the connection's name typed the engine asks again right
+            // before the statement, and saves then
+            DBPDataSourceContainer container = context.getDataSource().getContainer();
+            boolean confirmedAgain = container.getConnectionConfiguration().getConnectionType().isConfirmExecute()
+                || ConnectionNameRow.isRequired(container);
             return SqlConfirmDialog.confirmWithRows(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(),
-                context, monitor, updateOrDelete, false, !confirmedAgain);
+                context, monitor, updateOrDelete, false, !confirmedAgain, null);
         }
         return SqlConfirmDialog.confirm(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(), true)
             ? SqlConfirmDialog.Answer.EXECUTE : SqlConfirmDialog.Answer.CANCEL;
@@ -220,13 +225,15 @@ final class SqlExecutionSafety {
      * @param session the session that will run the query
      * @param query   the query as it will be sent
      * @param script  the run has more statements: offers to execute them all
+     * @param typeNameOf the connection whose name the user types to execute, or null
      */
     @NotNull
     static SqlConfirmDialog.Answer confirmUpdateOrDelete(
         @NotNull Component parent,
         @NotNull DBCSession session,
         @NotNull SQLQuery query,
-        boolean script
+        boolean script,
+        @Nullable DBPDataSourceContainer typeNameOf
     ) {
         String title = EditorMessages.editor_sql_confirm_title;
         String message = EditorMessages.editor_sql_confirm_message;
@@ -236,7 +243,7 @@ final class SqlExecutionSafety {
             return SqlConfirmDialog.Answer.CANCEL;
         }
         return SqlConfirmDialog.confirmWithRows(parent, title, message, text, session.getExecutionContext(),
-            session.getProgressMonitor(), query, script, true);
+            session.getProgressMonitor(), query, script, true, typeNameOf);
     }
 
     /**
@@ -244,9 +251,15 @@ final class SqlExecutionSafety {
      * or DELETE.
      *
      * @param script the run has more statements: offers to execute them all
+     * @param typeNameOf the connection whose name the user types to execute, or null
      */
     @NotNull
-    static SqlConfirmDialog.Choice confirmStatement(@NotNull Component parent, @NotNull SQLQuery query, boolean script) {
+    static SqlConfirmDialog.Choice confirmStatement(
+        @NotNull Component parent,
+        @NotNull SQLQuery query,
+        boolean script,
+        @Nullable DBPDataSourceContainer typeNameOf
+    ) {
         String title = EditorMessages.editor_sql_confirm_title;
         String message = EditorMessages.editor_sql_confirm_message;
         String text = query.getText();
@@ -254,7 +267,7 @@ final class SqlExecutionSafety {
         if (SwingPlatformUI.skipWhileExiting(title, message + '\n' + text, null)) {
             return SqlConfirmDialog.Choice.CANCEL;
         }
-        return SqlConfirmDialog.confirm(parent, title, message, text, true, script);
+        return SqlConfirmDialog.confirm(parent, title, message, text, true, script, typeNameOf);
     }
 
     private static int lineOf(@NotNull String text, int offset) {

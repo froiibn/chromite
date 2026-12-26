@@ -69,6 +69,8 @@ import java.util.function.Predicate;
  *   자동 실행하지 않음 (도구 정리, docs/chromite/ai-agent.md "정책 옮기기")
  * - 2026-12-04 옮기기의 옛 ID 목록을 {@code plugin.xml}의 {@code <alias>}에서 이 클래스의 표({@link #MERGES_26_1})로 옮김: 26.2.0에서
  *   별칭을 지웠다. 옮긴 결과는 같다 (docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형도 운영 연결로 보고({@link #isProduction}), 그런 연결에서 자동 실행으로 허용한 DB 쓰기는
+ *   물음({@link #isConnectionNameRequired}) (작업 721, docs/chromite/ai-agent.md "운영 연결")
  */
 public final class AIToolPolicy {
 
@@ -201,11 +203,25 @@ public final class AIToolPolicy {
 
     /**
      * Whether the user marked the connection as production: connection type "Production" or a custom type that confirms SQL
-     * execution. The connection color is not used: it only overrides the type color in the UI.
+     * execution or has the connection's name typed before writes. The connection color is not used: it only overrides the type color in the UI.
      */
     public static boolean isProduction(@NotNull DBPDataSourceContainer container) {
         DBPConnectionType type = container.getConnectionConfiguration().getConnectionType();
-        return DBPConnectionType.PROD.getId().equals(type.getId()) || type.isConfirmExecute();
+        return DBPConnectionType.PROD.getId().equals(type.getId()) || type.isConfirmExecute() || type.isTypeNameBeforeWrites();
+    }
+
+    /**
+     * Whether the user types the connection's name to approve a call: a call that writes to the database of a connection whose
+     * type wants the name typed before writes. Never for the tools that only commit or roll back.
+     */
+    public static boolean isConnectionNameRequired(
+        @Nullable DBPDataSourceContainer container,
+        @NotNull AIFunctionDescriptor tool,
+        @NotNull AIToolAccess access,
+        @NotNull AIToolWrites writes
+    ) {
+        return container != null && container.getConnectionConfiguration().getConnectionType().isTypeNameBeforeWrites()
+            && access.isWrite() && writes == AIToolWrites.DATABASE && !tool.isAlwaysConfirmed();
     }
 
     /**
@@ -213,14 +229,16 @@ public final class AIToolPolicy {
      *
      * @param container connection of the call, or null for connection-less tools
      * @param access    effective class of this call (static class raised by the tool's classifier)
+     * @param writes    what this call writes to
      */
     @NotNull
     public synchronized AIToolDecision resolve(
         @Nullable DBPDataSourceContainer container,
         @NotNull AIFunctionDescriptor tool,
-        @NotNull AIToolAccess access
+        @NotNull AIToolAccess access,
+        @NotNull AIToolWrites writes
     ) {
-        return resolve(load(), container, tool, access);
+        return resolve(load(), container, tool, access, writes);
     }
 
     /**
@@ -232,14 +250,19 @@ public final class AIToolPolicy {
         @NotNull Settings current,
         @Nullable DBPDataSourceContainer container,
         @NotNull AIFunctionDescriptor tool,
-        @NotNull AIToolAccess access
+        @NotNull AIToolAccess access,
+        @NotNull AIToolWrites writes
     ) {
-        return resolve(current, container == null ? null : container.getId(), container != null && isProduction(container),
-            tool.getId(), tool.getAccess(), access);
+        AIToolDecision decision = resolve(current, container == null ? null : container.getId(),
+            container != null && isProduction(container), tool.getId(), tool.getAccess(), access);
+        // Allowed without asking, but the name has to be typed
+        return decision.permission() == AIToolPermission.AUTO && isConnectionNameRequired(container, tool, access, writes)
+            ? new AIToolDecision(AIToolPermission.CONFIRM, decision.reason() + "; the connection's name is typed before writes")
+            : decision;
     }
 
     /**
-     * {@link #resolve(Settings, DBPDataSourceContainer, AIFunctionDescriptor, AIToolAccess)} by ids, for the rule migration
+     * {@link #resolve(Settings, DBPDataSourceContainer, AIFunctionDescriptor, AIToolAccess, AIToolWrites)} by ids, for the rule migration
      * (a former tool id has no descriptor).
      *
      * @param connectionId the call's connection, or null for connection-less tools

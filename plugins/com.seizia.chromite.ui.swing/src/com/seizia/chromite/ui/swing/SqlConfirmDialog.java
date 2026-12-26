@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -39,6 +40,7 @@ import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -64,6 +66,8 @@ import java.util.function.Consumer;
  *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 {@link #confirmWithRows}에 되돌리기 스크립트의 확인란과 모두 실행 단추를 더함. 저장하는 동안 대화상자를 열어 두고, 저장하지 못하면
  *   문장을 보내지 않고 이유를 보인 뒤 다시 묻는다. 저장도 부른 Job 스레드에서 한다 (docs/chromite/undo-script.md)
+ * - 2026-12-26 단추 위에 연결 이름을 입력하는 줄({@link ConnectionNameRow}): 이름이 맞아야 실행 단추가 켜지고, 처음 포커스는 입력 칸
+ *   (작업 721, docs/chromite/production-protection.md)
  */
 final class SqlConfirmDialog extends JDialog {
 
@@ -92,8 +96,11 @@ final class SqlConfirmDialog extends JDialog {
     private final JButton executeButton;
     private final JButton executeAllButton;
     private final JButton cancelButton;
+    @Nullable
+    private final ConnectionNameRow nameRow;
 
     /**
+     * @param typeNameOf the connection whose name the user types to execute, or null
      * @param listener takes the user's choices in the EDT. When the panel saves an undo script first the dialog stays open and
      *                 another choice may follow; closing it any other way is {@link Choice#CANCEL}
      */
@@ -105,6 +112,7 @@ final class SqlConfirmDialog extends JDialog {
         boolean warning,
         @Nullable AffectedRowsPanel rowsPanel,
         boolean executeAll,
+        @Nullable DBPDataSourceContainer typeNameOf,
         @NotNull Consumer<Choice> listener
     ) {
         super(owner, title, ModalityType.APPLICATION_MODAL);
@@ -144,16 +152,25 @@ final class SqlConfirmDialog extends JDialog {
             buttons.add(executeAllButton);
         }
         buttons.add(cancelButton);
+        nameRow = typeNameOf == null ? null : new ConnectionNameRow(List.of(typeNameOf), executeButton, executeAllButton);
+        if (nameRow != null) {
+            nameRow.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
+        }
 
         JPanel content = new JPanel(new BorderLayout());
         content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
         content.add(header, BorderLayout.NORTH);
         content.add(scrollPane, BorderLayout.CENTER);
-        if (rowsPanel == null) {
+        if (rowsPanel == null && nameRow == null) {
             content.add(buttons, BorderLayout.SOUTH);
         } else {
             JPanel bottom = new JPanel(new BorderLayout());
-            bottom.add(rowsPanel, BorderLayout.CENTER);
+            if (rowsPanel != null) {
+                bottom.add(rowsPanel, nameRow == null ? BorderLayout.CENTER : BorderLayout.NORTH);
+            }
+            if (nameRow != null) {
+                bottom.add(nameRow, BorderLayout.CENTER);
+            }
             bottom.add(buttons, BorderLayout.SOUTH);
             content.add(bottom, BorderLayout.SOUTH);
         }
@@ -164,7 +181,7 @@ final class SqlConfirmDialog extends JDialog {
         // Room for the rows under the SQL
         setSize(760, rowsPanel == null ? 480 : 640);
         setLocationRelativeTo(owner);
-        SwingUtilities.invokeLater(cancelButton::requestFocusInWindow);
+        SwingUtilities.invokeLater(nameRow == null ? cancelButton::requestFocusInWindow : nameRow::requestFocusInField);
     }
 
     private void execute(@NotNull Choice choice) {
@@ -185,6 +202,10 @@ final class SqlConfirmDialog extends JDialog {
     }
 
     private void setExecuteEnabled(boolean enabled) {
+        if (nameRow != null) {
+            nameRow.setWriteEnabled(enabled);
+            return;
+        }
         executeButton.setEnabled(enabled);
         executeAllButton.setEnabled(enabled);
     }
@@ -211,11 +232,12 @@ final class SqlConfirmDialog extends JDialog {
         @NotNull String sql,
         boolean warning
     ) {
-        return confirm(parent, title, message, sql, warning, false) == Choice.EXECUTE;
+        return confirm(parent, title, message, sql, warning, false, null) == Choice.EXECUTE;
     }
 
     /**
      * @param executeAll offer to execute the rest of the run without asking
+     * @param typeNameOf the connection whose name the user types to execute, or null
      */
     @NotNull
     static Choice confirm(
@@ -224,11 +246,12 @@ final class SqlConfirmDialog extends JDialog {
         @NotNull String message,
         @NotNull String sql,
         boolean warning,
-        boolean executeAll
+        boolean executeAll,
+        @Nullable DBPDataSourceContainer typeNameOf
     ) {
         AtomicReference<Choice> result = new AtomicReference<>(Choice.CANCEL);
         Runnable show = () -> new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, warning, null, executeAll,
-            result::set).setVisible(true);
+            typeNameOf, result::set).setVisible(true);
         if (SwingUtilities.isEventDispatchThread()) {
             show.run();
             return result.get();
@@ -257,6 +280,7 @@ final class SqlConfirmDialog extends JDialog {
      * @param executeAll offer to execute the rest of the run without asking
      * @param offerUndo  offer to save an undo script ({@link SQLUndoScript}). The user's choice to execute is then returned
      *                   only when the script is written
+     * @param typeNameOf the connection whose name the user types to execute, or null
      * @return {@link Choice#CANCEL} also when a cancel of the reading can still reach the session
      */
     @NotNull
@@ -269,7 +293,8 @@ final class SqlConfirmDialog extends JDialog {
         @NotNull DBRProgressMonitor monitor,
         @NotNull SQLQuery query,
         boolean executeAll,
-        boolean offerUndo
+        boolean offerUndo,
+        @Nullable DBPDataSourceContainer typeNameOf
     ) {
         boolean checkUndo = offerUndo && UndoScripts.isSaving();
         Question question = new Question();
@@ -282,7 +307,7 @@ final class SqlConfirmDialog extends JDialog {
             try {
                 panel[0] = new AffectedRowsPanel(query.getType() == SQLQueryType.DELETE, ResultSetDisplayOptions.read(context), offerUndo);
                 shown[0] = new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, true, panel[0], executeAll,
-                    choice -> question.choose(choice, panel[0].isSaving()));
+                    typeNameOf, choice -> question.choose(choice, panel[0].isSaving()));
                 shown[0].setVisible(true);
             } catch (Throwable e) {
                 log.error("Execution confirmation failed", e);

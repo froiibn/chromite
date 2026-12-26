@@ -112,6 +112,8 @@ import java.util.function.Consumer;
  *   docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-24 오류 글의 비밀번호를 가림({@link AISecretMask}): 연결 실패의 글이 연결 URL을 그대로 담아, URL에 적은 비밀번호가 AI 제공자와 감사
  *   기록으로 갔다 (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형의 DB 쓰기는 확인 요청이 이름을 입력하게 함. 한 호출에 한 번
+ *   (작업 721, docs/chromite/ai-agent.md "운영 연결")
  */
 public final class AIToolExecutor {
 
@@ -199,6 +201,8 @@ public final class AIToolExecutor {
         AIToolDecision decision = null;
         // What the user's answer to a transaction question did before the call (null when there was no such question)
         Resolution resolution = null;
+        // The user typed the connection's name for this call: a second question of the call does not ask for it again
+        boolean nameTyped = false;
         try {
             connection = resolveConnection(tool, args, chatContext);
             checkRequired(tool, args);
@@ -234,7 +238,7 @@ public final class AIToolExecutor {
                     return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start,
                         "Connection '" + connection.getName() + "' is read-only; this tool changes the database", null);
                 }
-                decision = AIToolPolicy.getInstance().resolve(connection, tool, access);
+                decision = AIToolPolicy.getInstance().resolve(connection, tool, access, writes);
                 if (decision.permission() == AIToolPermission.BLOCKED) {
                     return finish(audit, access, connection, args, decision, AIToolOutcome.BLOCKED, start,
                         "Blocked by the tool policy: " + decision.reason(), null);
@@ -244,11 +248,13 @@ public final class AIToolExecutor {
                     ? guard.findPendingTransactions(context, args)
                     : List.of();
                 if (!pending.isEmpty() || decision.permission() == AIToolPermission.CONFIRM) {
-                    Confirmation confirmation = confirm(monitor, context, tool, access, connection, args, decision, instance, pending);
+                    boolean typeName = !nameTyped && AIToolPolicy.isConnectionNameRequired(connection, tool, access, writes);
+                    Confirmation confirmation = confirm(monitor, context, tool, access, connection, args, decision, instance, pending, typeName);
                     if (confirmation.denial() != null) {
                         return finish(audit, access, connection, args, decision, AIToolOutcome.DENIED, start,
                             confirmation.denial(), null, resolution);
                     }
+                    nameTyped |= typeName;
                     if (confirmation.resolved() != null) {
                         resolution = new Resolution(confirmation.resolved(), pending.size());
                     }
@@ -495,7 +501,8 @@ public final class AIToolExecutor {
         @NotNull Map<String, Object> args,
         @NotNull AIToolDecision decision,
         @NotNull AIFunction instance,
-        @NotNull List<AIPendingTransaction> pending
+        @NotNull List<AIPendingTransaction> pending,
+        boolean typeName
     ) throws DBException {
         String reason = pending.isEmpty()
             ? decision.reason()
@@ -521,7 +528,8 @@ public final class AIToolExecutor {
             preview,
             previewKind,
             reason,
-            List.copyOf(pending)
+            List.copyOf(pending),
+            typeName
         );
         AIToolConfirmationAnswer answer = handler.confirm(monitor, request);
         if (pending.isEmpty()) {
