@@ -31,6 +31,7 @@ import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.prop.DBECommandComposite;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
@@ -48,6 +49,10 @@ import java.util.Map;
 
 /**
  * OracleMaterializedViewManager
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: after the drop, the table that held the rows is read again, as the server drops it too in most cases
+ *   (task 760, docs/chromite/oracle-materialized-view-names.md).
  */
 public class OracleMaterializedViewManager extends SQLObjectEditor<OracleMaterializedView, OracleSchema> {
 
@@ -115,8 +120,22 @@ public class OracleMaterializedViewManager extends SQLObjectEditor<OracleMateria
     @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options)
     {
+        OracleMaterializedView view = command.getObject();
         actions.add(
-            new SQLDatabasePersistAction("Drop view", "DROP MATERIALIZED VIEW " + command.getObject().getFullyQualifiedName(DBPEvaluationContext.DDL)) //$NON-NLS-2$
+            new SQLDatabasePersistAction("Drop view", "DROP MATERIALIZED VIEW " + view.getFullyQualifiedName(DBPEvaluationContext.DDL)) { //$NON-NLS-2$
+                @Override
+                public void afterExecute(@NotNull DBCSession session, @Nullable Throwable error) {
+                    if (error != null) {
+                        return;
+                    }
+                    try {
+                        view.getSchema().getTableCache().reloadTableOfDropped(session.getProgressMonitor(), view);
+                    } catch (DBException e) {
+                        // The materialized view is dropped all the same
+                        log.warn("Can't read the table of the dropped materialized view '" + view.getName() + "'", e);
+                    }
+                }
+            }
         );
     }
 
