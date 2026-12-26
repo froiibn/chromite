@@ -269,8 +269,9 @@ SWT는 끝낼 때 작업 관리자의 실행 중인 작업을 취소할지 물�
 
 - 켜기: 연결의 설정 저장소에 `transaction.smart.commit`이 있으면 그 값, 없으면 연결 유형의 값(SWT `SQLEditor.isSmartAutoCommit`과 같음).
   화면은 Options > Connection Types의 트랜잭션 묶음 **스마트 커밋**, **커밋하거나 롤백한 뒤 자동 커밋으로 돌아가기**(앞 칸이 켜졌을 때만 켬). 모든 기본 유형은 꺼짐이다(업스트림 기본값).
-- 바꾸는 판단은 엔진 그대로다: 자동 커밋이고 방언이 트랜잭션을 바꾸는 문장으로 보면(`SQLDialect.isTransactionModifyingQuery`) 실행 전에 수동 커밋으로 바꾼다.
-  문장이 실패하면 엔진이 자동 커밋으로 되돌린다. 수동 커밋으로 바꾸는 것은 잃을 것이 없다(자동 커밋 세션에는 열린 트랜잭션이 없다).
+- 바꾸는 판단: 자동 커밋이고 보낼 글의 어느 부분이든 데이터나 개체를 바꾸면(`SQLDialect.isTransactionModifyingQuery`, 아래 "바꾸는 글의 판단") 실행 전에
+  수동 커밋으로 바꾼다. 수동 커밋으로 바꾸는 것은 잃을 것이 없다(자동 커밋 세션에는 열린 트랜잭션이 없다).
+- 글이 실패하거나 취소되면: 남은 변경이 없을 때만 자동 커밋으로 되돌린다(아래 "실패하거나 취소된 글").
 - 바뀐 뒤: 상태 줄은 수동 커밋과 열린 트랜잭션을 보이고(되돌아가면 자동 커밋. 상태 줄은 1초마다 쿼리 관리자가 본 커밋 방식을 보고 바뀌면 다시 읽는다.
   전에는 실행·창 바꾸기 때만 읽어, 실행 밖에서 바뀐 커밋 방식이 계속 옛 값으로 보였다), 유휴 알림·열린 트랜잭션 목록·끝내기 질문이 다른 수동 커밋 세션과 똑같이 그 트랜잭션을 본다.
 - 되돌리기(`SmartCommit`): 쿼리 창 문장 전에 자동 커밋이었고 끝난 뒤 수동 커밋이면 그 세션을 기억한다. 쿼리 관리자 처리기가 그 세션의 커밋·롤백(Query 메뉴,
@@ -279,6 +280,81 @@ SWT는 끝낼 때 작업 관리자의 실행 중인 작업을 취소할지 물�
 - 업스트림과 다른 점: 업스트림 `recoverSmartCommit`은 켜져 있으면 **모든** 커밋·롤백 뒤 자동 커밋으로 바꿔서, 처음부터 수동 커밋인 연결도 커밋 한 번에 자동 커밋이
   되었다. Chromite는 스마트 커밋이 바꾼 세션만 되돌린다. 결과 표 저장이 잠시 자동 커밋을 끄는 것도 스마트 커밋으로 보지 않는다.
 - 연결별 값(연결 대화상자 Options > Settings)은 이 작업에서 더하지 않았다(그 화면은 [swing-options.md](swing-options.md)의 다른 작업이 맡는다). 저장된 연결별 값은 읽는다.
+
+### 바꾸는 글의 판단 (2026-12-26, 작업 730)
+
+원인: 방언의 판단이 글의 첫 낱말만 보았다. SQL Server `SELECT 1; DELETE …` 배치, PostgreSQL `SELECT … INTO t`와 고른 글 `SELECT 1; DELETE …`,
+`EXPLAIN ANALYZE DELETE …`, MariaDB 실행 주석 안의 DELETE는 자동 커밋으로 남아 변경이 바로 커밋되었다. 거꾸로 `WITH … SELECT`와 `DECLARE …; SELECT`는
+바꾸는 것이 없는데 수동 커밋으로 바뀌었다.
+
+`AbstractSQLDialect.isTransactionModifyingQuery`가 서버가 실행할 글(`SQLUtils.getExecutedText`: 실행 주석을 연 글)을 `SQLChangeFinder`(model,
+`model.sql.parser`)에 넘긴다.
+
+- 문장의 첫 낱말이 바꾸는 말인지는 전과 같이 방언의 규칙(`isTransactionModifyingKeyword`)이 정한다. 새로 더한 것은 그 규칙을 글 안의 모든 문장에 쓰는 것이다.
+- WITH는 목록 안과 뒤의 문장이, `EXPLAIN ANALYZE`는 설명하는 문장이, SELECT는 INTO 뒤의 대상이 정한다. 임시 테이블과 변수에 넣는 SELECT … INTO는 바꾸지 않는다.
+- T-SQL은 구분자 없이 문장이 이어지므로 바꾸는 문장의 머리 낱말을 배치 어디서나 찾는다(조인 힌트 `MERGE JOIN`, 커서의 `FOR UPDATE`, `EXECUTE AS`는 뺌). 첫 낱말이
+  DECLARE, PRINT, IF, WHILE, BEGIN 등이면 그 뒤가 정한다.
+- 배치의 뒤쪽에 있는 CREATE·ALTER·DROP DATABASE와 FULLTEXT는 세지 않는다. 트랜잭션 안에서 실행할 수 없는 문장이라, 바꾸면 되던 배치가 오류 226으로 실패한다.
+- 서버와 다르게 읽을 수 있는 토큰(백슬래시가 든 문자열 등)이 있으면 글에 바꾸는 낱말이 있는지로 정한다. 필요 없는 전환은 커밋 한 번으로 끝나지만 놓친 전환은 되돌릴 수 없다.
+
+읽기의 증명(`SQLSelectProof`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기만 하는 글의 증명")을 거꾸로 쓰지 않는다. SET, SHOW, USE, PRINT에도 바뀌기
+때문이다. 읽기 전용 판단(`SQLReadOnlyCheck`)은 model.sql에 있어 방언이 부를 수 없고, EXEC를 쓰기로 보지 않는 등 뜻이 다르다. 토큰을 읽는 법과 의심스러운
+토큰의 판단만 `SQLSelectProof`와 함께 쓴다.
+
+실제 서버에서 스마트 커밋을 켜고 실행한 뒤 롤백하고, 다른 연결로 다시 읽었다.
+
+| DB | 글 | 전 | 후 |
+|---|---|---|---|
+| SQL Server | `SELECT 1; DELETE …`, `SELECT 1 DELETE …`, `SET NOCOUNT ON; DELETE …` | 자동 커밋, 커밋됨 | 수동 커밋, 롤백됨 |
+| SQL Server | `SELECT 1; EXEC p`, `…; TRUNCATE`·`CREATE`·`DROP`, `SELECT 1; WITH … UPDATE`, `SELECT … INTO t` | 자동 커밋, 커밋됨 | 수동 커밋, 롤백됨 |
+| SQL Server | `DECLARE …; SELECT`, `IF 1=1 SELECT`, `WITH … SELECT` | 수동 커밋 | 자동 커밋 그대로 |
+| SQL Server | `SELECT 1; SELECT …`, `SET`, `USE`, `SELECT 'DELETE …'`, `SELECT … INTO #t` | 자동 커밋 그대로 | 같음 |
+| PostgreSQL | `SELECT … INTO t`, 고른 글 `SELECT 1; DELETE …`, `EXPLAIN ANALYZE DELETE …` | 자동 커밋, 커밋됨 | 수동 커밋, 롤백됨 |
+| PostgreSQL | `WITH x AS (DELETE … RETURNING id) SELECT …` | 수동 커밋, 롤백됨 | 같음 |
+| PostgreSQL, Oracle, SQLite | `WITH … SELECT` | 수동 커밋 | 자동 커밋 그대로 |
+| MariaDB | `/*!50000 DELETE … */`, `/*M! INSERT INTO t */ SELECT …` | 자동 커밋, 커밋됨 | 수동 커밋, 롤백됨 |
+
+속도: 첫 낱말로 끝나거나 찾는 낱말이 글에 없으면 토큰을 만들지 않는다. 짧은 문장은 0.001~0.06 ms(처음 한 번 0.2 ms 아래)다. 1MB 글은 INSERT로 시작하면 0.5 ms, 문장
+하나인 큰 조회는 3 ms, 토큰을 끝까지 읽어야 하는 글(여러 조회, WITH, 바꾸는 낱말이 든 긴 문자열)은 200~320 ms다(전 0.4~1.1 ms).
+
+이 판단을 쓰는 곳:
+
+- `DBExecUtils.checkSmartAutoCommit`: 부르는 곳은 `SQLQueryExecuteJob` 하나이고, 처리기가 스마트 커밋을 켤 때만이다(쿼리 창). 예약 쿼리와 스크립트 작업은 켜지 않아
+  바뀌는 것이 없다.
+- 쿼리 관리자가 문장을 기록할 때(`QMMStatementExecuteInfo`): 상태 줄의 "변경 있음"과 닫기 질문이 배치 뒤쪽의 변경도 세고, 읽기뿐인 WITH와 DECLARE 배치는 세지 않는다.
+- Chromite Agent의 읽기 횟수(`AgentSql`)와 예약 실행 뒤 남은 변경의 판단(`SQLUncommittedChanges`)도 같은 답을 받는다.
+- `@ai`의 "자동 커밋 끄기"(`AIUtils.disableAutoCommitIfNeeded`)는 파서의 문장 분류를 쓰며 이 판단과 관계없다. 결과 표 저장은 `DBCSmartTransactionManager`만 본다.
+
+한계:
+
+- SELECT가 부르는 함수가 바꾸는 것은 보지 않는다. Oracle 자율 트랜잭션처럼 스스로 커밋한 것은 롤백할 수 없다.
+- 필요 없이 바뀌는 글: 테이블 변수에 넣는 T-SQL, 바꾸는 낱말이 든 PostgreSQL 태그 달린 달러 문자열·`E'…\'…'`와 MariaDB의 백슬래시 문자열, 서버가 버전 때문에 건너뛰는
+  실행 주석, SQLite의 `SELECT …; DELETE …`(SQLite는 첫 문장만 실행한다).
+
+### 실패하거나 취소된 글 (2026-12-26, 작업 730)
+
+원인: 글이 실패하거나 취소되면 엔진이 늘 자동 커밋으로 되돌렸고, JDBC는 그때 열린 트랜잭션을 커밋한다. 그래서 `DECLARE …; DELETE …; WAITFOR …` 배치를 멈추면
+이미 실행된 DELETE가 커밋되었고, 중간에 실패한 MariaDB 프로시저의 앞 변경도 커밋되었다.
+
+이제 `DBExecUtils.returnToAutoCommit`이 서버에 묻고 정한다.
+
+- 열린 트랜잭션이 있으면 수동 커밋으로 두고, 상태 줄이 열린 트랜잭션을 보인다. 사용자가 커밋하거나 롤백한다. 메뉴의 롤백 뒤에는 자동 커밋으로 돌아간다.
+- 트랜잭션이 없거나 중단되었으면(PostgreSQL) 자동 커밋으로 돌아간다.
+- 물을 수 없는 DB(SQLite 등)에서는 쿼리 관리자의 기록을 따르므로, 바꾸는 문장이 실패하면 수동 커밋으로 남는다.
+
+INSERT·UPDATE·DELETE 하나뿐인 글도 묻는다. 실패한 문장 하나는 통째로 되돌려진다고 볼 수 없기 때문이다. 실제 서버에서 확인한 것:
+
+| DB | 실패하거나 취소된 문장 하나 | 남는 것 |
+|---|---|---|
+| SQL Server | `INSERT INTO t EXEC p`(문자열 실행도 같음): 프로시저 안의 중복 키, 취소 | 프로시저가 다른 테이블에 넣은 행. 중복 키이면 t에 넣은 행도 |
+| SQL Server | `INSERT INTO t VALUES …`: 트리거의 RAISERROR, `XACT_ABORT OFF`인 트리거 안의 중복 키나 취소 | 넣은 행과 트리거가 넣은 행. `SET NOCOUNT ON`이면 행 수도 오지 않아 오류만 보인다 |
+| SQL Server | 중복 키, 트리거의 THROW | 없음. 중복 키 뒤에는 트랜잭션이 열려 있고 서버가 변경이 있다고 답한다 |
+| SQLite | `ON CONFLICT FAIL` 제약, 트리거의 `RAISE(FAIL)` | 실패한 행 앞의 행 |
+| MariaDB | 변경하는 함수를 부르는 INSERT의 중복 키 | 없음(InnoDB). MyISAM 테이블의 행은 남지만 이미 저장된 것이라 롤백할 수 없다 |
+| PostgreSQL | 모든 오류 | 없음(트랜잭션 중단) |
+| Oracle | 변경하는 함수를 부르는 INSERT의 중복 키 | 없음. 자율 트랜잭션이 저장한 것은 롤백할 수 없다 |
+
+그래서 SQL Server·MariaDB·SQLite에서는 중복 키처럼 남은 것이 없는 실패 뒤에도 수동 커밋으로 남을 수 있다. 필요 없는 롤백 한 번이 말없이 저장된 행보다 낫다.
 
 ## 트랜잭션 로그의 지난 트랜잭션
 
@@ -519,3 +595,6 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 - 2026-12-15 "끝내기 질문과 다시 묻지 않음"(앱 변경 384, P33, 결정 D8·D9, `chromite/port-dont-ask-again`). 남은 일에서 뺌
 - 2026-12-26 "함께 온 연결 요청": 연결 중에 온 다른 연결 요청이 바로 실패하던 것을 고침(결함 726, `chromite/task-726-wait-for-connect`). 스크립트 작업과
   저장된 쿼리 원본은 연결의 결과를 본다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 연결 요청, 연결 취소, 다시 연결
+- 2026-12-26 "바꾸는 글의 판단", "실패하거나 취소된 글"(작업 730, `chromite/task-730-smart-commit-batches`): 스마트 커밋이 첫 낱말만 보아 배치 뒤쪽의 변경을
+  자동 커밋으로 실행하고, 실패·취소 뒤 자동 커밋으로 되돌리며 앞 변경을 커밋하던 것을 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스마트 커밋,
+  상태 줄과 닫기 질문의 "변경 있음", 트랜잭션 로그, 조회만 한 트랜잭션 끝내기

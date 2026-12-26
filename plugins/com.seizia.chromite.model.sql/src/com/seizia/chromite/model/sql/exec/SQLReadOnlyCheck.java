@@ -16,8 +16,11 @@
  */
 package com.seizia.chromite.model.sql.exec;
 
+import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPIdentifierCase;
+import com.seizia.chromite.model.impl.preferences.SimplePreferenceStore;
+import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLPartitionScanner;
 import com.seizia.chromite.model.sql.SQLQuery;
@@ -44,6 +47,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 읽기 전용 연결에서 사용자가 쓴 SQL을 거절할지의 판단({@link #getRefusal}: 데이터나 개체를 바꾸는 문장, 세션을 읽기·쓰기로 바꾸는 문장).
@@ -205,8 +209,15 @@ import java.util.Set;
  *   같은 토큰으로 문장을 읽음. 판단은 같다 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 서버가 실행하는 주석의 표시를 지우는 함수를 {@link SQLUtils#getExecutedText}로 옮김: 실행 확인의 판단
  *   ({@code SQLSemanticProcessor.isSelectQuery})도 같은 글을 봄. 판단은 바뀌지 않음 (작업 724)
+ * - 2026-12-26 {@link #getStatements}가 배치 구분자가 없는 방언의 글도 안에 {@code ;}가 있으면 문장으로 나눔. 고른 글을 한 문장으로 실행하면
+ *   첫 문장만 판단해, 읽기 전용 PostgreSQL 연결에서 {@code SELECT 1; SET SESSION CHARACTERISTICS … READ WRITE; COMMIT; DELETE …}가
+ *   실행되었다 (작업 730, docs/chromite/swing-sql-exec-safety.md "고른 글의 문장")
  */
 public final class SQLReadOnlyCheck {
+
+    // SQLite's trigger body is not quoted and the script parser splits it: a definition is one statement
+    private static final Pattern TRIGGER_DEFINITION = Pattern.compile(
+        "\\s*CREATE\\s+(TEMP\\s+|TEMPORARY\\s+)?TRIGGER\\s", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
     // The first words of a statement that grants or takes away permissions: no parser of the product reads REVOKE or DENY
     private static final String[] PERMISSION_WORDS = {"GRANT", "REVOKE", "DENY"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -2612,8 +2623,10 @@ public final class SQLReadOnlyCheck {
 
     /**
      * The single statements of the elements. Batches of dialects with batch delimiters ({@link SQLScriptBatches}) are
-     * split again, because the SQL parser recognizes one statement only. A repeated batch ({@code GO 2}) is the same
-     * element several times and is checked once.
+     * split again, because the SQL parser recognizes one statement only. So is any other element with a separator inside:
+     * it may be several statements the server runs from one text (PostgreSQL), when the text was selected and run as one
+     * statement or the delimiter of the settings is another one. A repeated batch ({@code GO 2}) is the same element
+     * several times and is checked once.
      */
     @NotNull
     public static List<Statement> getStatements(
@@ -2629,7 +2642,7 @@ public final class SQLReadOnlyCheck {
                 continue;
             }
             if (!batches) {
-                statements.add(new Statement(query, query.getOffset()));
+                addStatements(dataSource, query, statements);
                 continue;
             }
             String batchText = query.getText();
@@ -2641,5 +2654,40 @@ public final class SQLReadOnlyCheck {
             }
         }
         return statements;
+    }
+
+    private static void addStatements(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query, @NotNull List<Statement> statements) {
+        String text = query.getText();
+        int separator = text.indexOf(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
+        if (separator >= 0 && !text.substring(separator + 1).isBlank() && !TRIGGER_DEFINITION.matcher(text).lookingAt()) {
+            List<SQLScriptElement> parts = SQLScriptParser.extractScriptQueries(
+                SQLScriptParser.prepareSqlParserContext(dataSource, dataSource.getSQLDialect(), new ServerSeparatorStore(), text),
+                0, text.length(), true, false, false);
+            if (parts.size() > 1) {
+                for (SQLScriptElement part : parts) {
+                    // What the parser takes for a command of the app is text for the server here
+                    SQLQuery statement = part instanceof SQLQuery partQuery ? partQuery
+                        : new SQLQuery(dataSource, part.getText(), part.getOffset(), part.getLength());
+                    statements.add(new Statement(statement, query.getOffset() + statement.getOffset()));
+                }
+                return;
+            }
+        }
+        statements.add(new Statement(query, query.getOffset()));
+    }
+
+    /**
+     * The parser's settings without the user's: statements end at the separator of the servers only.
+     */
+    private static final class ServerSeparatorStore extends SimplePreferenceStore {
+        private ServerSeparatorStore() {
+            setValue(ModelPreferences.SCRIPT_STATEMENT_DELIMITER, SQLConstants.DEFAULT_STATEMENT_DELIMITER);
+            setValue(ModelPreferences.SCRIPT_STATEMENT_DELIMITER_BLANK, ModelPreferences.SQLScriptStatementDelimiterMode.ONLY_SEPARATOR.getName());
+        }
+
+        @Override
+        public void save() {
+            // Never stored
+        }
     }
 }

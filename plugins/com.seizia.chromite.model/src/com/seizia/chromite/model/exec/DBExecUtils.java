@@ -43,6 +43,8 @@ import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWHandlerType;
 import com.seizia.chromite.model.net.DBWNetworkHandler;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
+import com.seizia.chromite.model.qm.QMTransactionState;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.*;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQuery;
@@ -109,6 +111,8 @@ import java.util.function.UnaryOperator;
  * - 2026-12-26 {@link #changeDefaultObject}: 찾지 못한 DB·스키마와 서버가 받지 않은 전환을 오류로 알린다. 전에는 조용히 아무것도 하지 않아
  *   호출자(쿼리 창, 예약 실행, 내보내기, 작업)가 세션이 있던 다른 DB에서 문장을 실행했다. 이름은 {@link #findDefaultObject}로 찾는다
  *   (앱 변경 727, docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
+ * - 2026-12-26 {@link #returnToAutoCommit}: 스마트 커밋이 수동 커밋으로 바꾼 뒤 실패하거나 취소된 글이 남긴 변경이 있으면 자동 커밋으로
+ *   되돌리지 않는다. 되돌리면 JDBC가 그 변경을 커밋한다 (작업 730, docs/chromite/connection-lifecycle.md "스마트 커밋")
  */
 public class DBExecUtils {
 
@@ -598,6 +602,29 @@ public class DBExecUtils {
             }
         }
         return false;
+    }
+
+    /**
+     * Returns the session to auto-commit after the text that {@link #checkSmartAutoCommit} switched it for failed or was
+     * canceled. Not when the transaction may hold something, since switching the mode would commit it: the session then
+     * stays in manual commit, and the user ends the transaction. An aborted transaction has nothing left to commit.
+     * <p>
+     * The text does not tell whether anything is left, not even a single INSERT. An earlier statement of a batch or a
+     * procedure keeps its changes, SQL Server keeps the rows when only a trigger's RAISERROR failed, and SQLite the rows
+     * before a conflict resolved by FAIL. So the database is asked, with a server round trip. One that can't be asked is
+     * judged by the query manager's record.
+     */
+    public static void returnToAutoCommit(@NotNull DBCSession session) throws DBCException {
+        DBCExecutionContext context = session.getExecutionContext();
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        if (txnManager == null) {
+            return;
+        }
+        QMTransactionState state = QMUtils.refreshTransactionState(context);
+        if (state.isOpen() && !state.getHolds().contains(DBCServerTransaction.Hold.ABORTED)) {
+            return;
+        }
+        txnManager.setAutoCommit(session.getProgressMonitor(), true);
     }
 
     /**

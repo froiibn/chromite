@@ -554,7 +554,8 @@ public interface SQLDialect {
     boolean isEscapeBackslash();
 
     /**
-     * Returns true if query is definitely transactional. Otherwise returns false, however it still may be transactional.
+     * Returns true if a part of the text (any statement of a batch, a data-changing part of WITH) changes data or objects.
+     * Otherwise returns false, however it still may be transactional: a query may call a function that changes data.
      * You need to check query results to ensure that it is not transactional.
      */
     boolean isTransactionModifyingQuery(String queryString);

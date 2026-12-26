@@ -107,6 +107,8 @@ import java.util.Map;
  *   세션을 넘김 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 Chromite: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 실행 하나에서 처음 묻는 문장의 질문이 이름을 받게 함
  *   ({@link SQLSessionStatementCheck}인 문장은 빼고). "SQL 실행 확인"이 꺼져 있거나 모두 실행을 누른 뒤에도 물음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 Chromite: 스마트 커밋이 수동 커밋으로 바꾼 글이 실패하거나 취소되면, 남긴 변경이 없을 때만 자동 커밋으로 되돌림
+ *   ({@code DBExecUtils.returnToAutoCommit}). 전에는 늘 되돌려 취소한 배치의 앞 문장이 커밋되었다 (작업 730, docs/chromite/connection-lifecycle.md)
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -752,14 +754,10 @@ public class SQLQueryExecuteJob extends DataSourceJob {
                     long execStartTime = System.currentTimeMillis();
                     executeStatement(session, execStatement, execStartTime, curResult, elementContext);
                 } catch (Throwable e) {
-                    // We just switched to manual mode, there is no other statements in transaction
-                    // let's return back to auto commit
+                    // We just switched to manual mode: back to auto commit, unless the text changed something before it failed
                     if (changedToManualCommit) {
                         try {
-                            DBCTransactionManager transactionManager = DBUtils.getTransactionManager(session.getExecutionContext());
-                            if (transactionManager != null) {
-                                transactionManager.setAutoCommit(monitor, true);
-                            }
+                            DBExecUtils.returnToAutoCommit(session);
                         } catch (DBCException ex) {
                             log.warn("Error returning to auto commit");
                         }
