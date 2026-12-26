@@ -60,9 +60,11 @@ import java.util.stream.Collectors;
  *   (docs/chromite/model-fixes.md "PostgreSQL Partition by")
  * - 2026-12-26 {@link #getReferences}가 외래 키의 참조 테이블을 객체가 아니라 OID로 비교함. 새로 고침은 테이블 객체를 새로 만들어서, 새로 고치기
  *   전에 받은 테이블과 다른 스키마에서 참조되는 테이블의 참조가 빠졌다 (작업 750, docs/chromite/postgresql-references-after-refresh.md)
+ * - 2026-12-26 {@link #readAttributeKeys}: 열 목록을 보일 때 기본 키의 열 번호만 읽음. 제약 조건 캐시를 채우면 외래 키마다 참조 테이블의 열까지
+ *   읽는다 (작업 755, docs/chromite/column-key-icons.md)
  */
 public abstract class PostgreTable extends PostgreTableReal
-    implements PostgreTableContainer, DBDPseudoAttributeContainer, DBSEntityConstrainable
+    implements PostgreTableContainer, DBDPseudoAttributeContainer, DBSEntityConstrainable, DBSAttributeKeyReader
 {
     private static final Log log = Log.getLog(PostgreTable.class);
 
@@ -83,6 +85,9 @@ public abstract class PostgreTable extends PostgreTableReal
     private String partitionRange;
     private long depObjectId;
     private long depObjectAttrNumber;
+    // Numbers of the primary key's columns, null until read
+    @Nullable
+    private volatile Set<Integer> primaryKeyColumns;
 
     public PostgreTable(PostgreTableContainer container)
     {
@@ -527,8 +532,45 @@ public abstract class PostgreTable extends PostgreTableReal
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         superTables = null;
         subTables = null;
+        primaryKeyColumns = null;
         policyCache.clearCache();
         return super.refreshObject(monitor);
+    }
+
+    @Override
+    public void readAttributeKeys(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!isPersisted() || primaryKeyColumns != null || getSchema().getConstraintCache().getCachedObjects(this) != null) {
+            return;
+        }
+        Set<Integer> columns = new HashSet<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read primary key columns")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT conkey FROM pg_catalog.pg_constraint WHERE conrelid=? AND contype='p'")
+            ) {
+                dbStat.setLong(1, getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        Number[] numbers = PostgreUtils.safeGetNumberArray(dbResult, "conkey");
+                        if (numbers != null) {
+                            for (Number number : numbers) {
+                                columns.add(number.intValue());
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+        primaryKeyColumns = columns;
+    }
+
+    /**
+     * Numbers of the primary key's columns, or null if {@link #readAttributeKeys} has not read them.
+     */
+    @Nullable
+    Set<Integer> getPrimaryKeyColumns() {
+        return primaryKeyColumns;
     }
 
     @NotNull
