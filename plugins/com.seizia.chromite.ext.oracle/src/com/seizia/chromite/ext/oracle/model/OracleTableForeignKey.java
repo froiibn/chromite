@@ -38,6 +38,12 @@ import java.sql.ResultSet;
 
 /**
  * OracleTableForeignKey
+ *
+ * 설계: 참조하는 키가 참조 테이블의 읽어 둔 키 목록에 없으면(다른 세션이 키를 새로 만들거나 이름을 바꾼 뒤 이 테이블만 새로 고친 때) 이름만 있고 열이
+ * 없는 키를 둔다. 참조 테이블은 알기 때문이다.
+ *
+ * 변경 이력:
+ * - 2026-12-26 그 키의 이름이 글자 그대로 "refName"이던 것을 서버의 키 이름으로 고침 (작업 750, docs/chromite/oracle-unique-foreign-keys.md)
  */
 public class OracleTableForeignKey extends OracleTableConstraintBase implements DBSTableForeignKeyEditable
 {
@@ -87,7 +93,7 @@ public class OracleTableForeignKey extends OracleTableConstraintBase implements 
             referencedKey = refTable.getConstraint(monitor, refName);
             if (referencedKey == null) {
                 log.warn("Referenced constraint '" + refName + "' not found in table '" + refTable.getFullyQualifiedName(DBPEvaluationContext.DDL) + "'");
-                referencedKey = new OracleTableConstraint(refTable, "refName", DBSEntityConstraintType.UNIQUE_KEY, null, OracleObjectStatus.ERROR);
+                referencedKey = new OracleTableConstraint(refTable, refName, DBSEntityConstraintType.UNIQUE_KEY, null, OracleObjectStatus.ERROR);
             }
         }
 
