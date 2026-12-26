@@ -740,9 +740,10 @@ SQL 스크립트 작업(`SQLScriptProcessor`)은 모든 문장을 다시 실행�
 ### 규칙과 지키는 곳
 
 - **허용 목록**(`SQLQueryRecovery.canRunAgain`, 쿼리 창·Query Library 실행·SQL 터미널·예약 쿼리(`SQLQueryExecuteJob`)와 SQL 스크립트 작업(`SQLScriptProcessor`)이
-  같이 씀): 연결이 끊긴 뒤 자동으로 다시 실행하는 것은 파서(JSQLParser)가 **한 문장으로 읽은 SELECT**이고, `INTO`가 없고, `FOR UPDATE`·`FOR SHARE`가 없으며,
+  같이 씀): 연결이 끊긴 뒤 자동으로 다시 실행하는 것은 파서(JSQLParser)가 읽은 SELECT이고, **글 전체가 읽기뿐임이 증명되며**
+  ([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기만 하는 글의 증명"), `INTO`가 없고, `FOR UPDATE`·`FOR SHARE`가 없으며,
   `WITH` 안의 모든 항목이 SELECT(데이터를 바꾸는 `INSERT/UPDATE/DELETE … RETURNING`이 아님)이고, `UNION` 등의 모든 부분이 같은 조건일 때뿐이다.
-  INSERT·UPDATE·DELETE·MERGE, DDL, `EXEC`·`CALL`, 여러 문장 배치, 블록, `VALUES`, 파싱하지 못한 글은 다시 실행하지 않는다.
+  INSERT·UPDATE·DELETE·MERGE, DDL, `EXEC`·`CALL`, 바꾸는 문장이 든 배치, 블록, `VALUES`, 파싱하지 못한 글은 다시 실행하지 않는다.
   읽기라도 세션에 열린 트랜잭션이 있었으면(`TransactionRecoveryGuard.Attempt`, 상태 줄과 같은 기준) 다시 실행하지 않는다.
   이 조건들은 **연결이 끊긴 뒤에만** 쓴다. 모든 실행은 전처럼 `DBExecUtils.tryExecuteRecover`를 지나고(판단은 한 곳, 실행 함수 안), 서버가 트랜잭션을
   중단한 경우(PostgreSQL 25P02)는 서버가 문장을 거부해 결과를 모르는 것이 없으므로 devel과 같다: 사용자 문장을 쥔 세션이 없으면 롤백하고 다시 실행, 있으면
@@ -2348,3 +2349,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   (`chromite/defect-449-close-shared-session-tx`, 결함 449, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "함께 쓰는 주 세션의 마지막 창이 떠날 때")
 - 2026-12-19 "데이터 전송 원본의 트랜잭션"의 진입 표: 연결의 기본 세션을 함께 쓰는 것에서 테이블 데이터 탭을 뺌. Swing 제품에는 테이블 데이터 탭이 없고
   테이블 데이터는 Select Top 1000 Rows가 여는 쿼리 창으로 본다(앱 변경 461, 문서만)
+- 2026-12-26 "연결이 끊긴 쿼리"의 허용 목록: 첫 문장만 보아 SQL Server `SELECT …; INSERT …` 배치가 다시 실행되던 것을 고침. SELECT만 든 배치는 전처럼 다시 실행
+  (작업 724, `chromite/task-724-confirm-every-write`). 회귀 테스트는 실행하지 않았다

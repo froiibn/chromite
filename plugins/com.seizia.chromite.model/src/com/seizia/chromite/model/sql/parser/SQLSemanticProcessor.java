@@ -74,6 +74,9 @@ import java.util.concurrent.*;
  *   SQL Server에서 오류 1033이었다(evening #23, docs/chromite/swing-grid-column-filters.md "정렬과 쿼리의 ORDER BY")
  * - 2026-11-17 {@link #isSelectQuery}가 문장 접두어를 뺀 본문을 봄(운영 연결의 실행 확인이 접두어가 있는 SELECT를 변경 문처럼 물었다,
  *   앱 변경 #139, docs/chromite/swing-sql-exec-safety.md "문장 접두어")
+ * - 2026-12-26 {@link #isSelectQuery}가 글 전체를 봄({@link SQLSelectProof}). 첫 문장의 종류만 보고 WITH 안을 보지 않아, 운영 연결의 실행
+ *   확인이 {@code SELECT …; DELETE …} 배치와 {@code WITH x AS (INSERT … RETURNING …) SELECT …}를 묻지 않고 보냈다
+ *   (작업 724, docs/chromite/swing-sql-exec-safety.md "읽기만 하는 글의 증명")
  */
 public class SQLSemanticProcessor {
 
@@ -101,8 +104,16 @@ public class SQLSemanticProcessor {
         final String sqlWithoutComments = dialect == null
             ? sql
             : SQLUtils.stripComments(dialect, SQLUtils.maskDialectLineComments(dialect, sql));
+        return createParser(dialect, sqlWithoutComments);
+    }
+
+    /**
+     * A parser of the text as it is, with the dialect's quoting and escaping.
+     */
+    @NotNull
+    static CCJSqlParser createParser(@Nullable SQLDialect dialect, @NotNull String sql) throws DBCException {
         try {
-            CCJSqlParser parser = new CCJSqlParser(sqlWithoutComments)
+            CCJSqlParser parser = new CCJSqlParser(sql)
                 .withAllowComplexParsing(ALLOW_COMPLEX_PARSING);
 
             if (dialect != null) {
@@ -125,7 +136,7 @@ public class SQLSemanticProcessor {
     }
 
     @NotNull
-    private static <T> T callWithTimeout(@NotNull CCJSqlParser parser, @NotNull Callable<T> task) throws DBCException {
+    static <T> T callWithTimeout(@NotNull CCJSqlParser parser, @NotNull Callable<T> task) throws DBCException {
         Future<T> future = ParserExecutor.executor.submit(task);
         try {
             return future.get(PARSE_FUTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
@@ -186,11 +197,15 @@ public class SQLSemanticProcessor {
         }
     }
 
+    /**
+     * Whether the text is proven to hold only queries that change no data: every statement of it (a SQL Server batch is one
+     * text) is a SELECT, VALUES or TABLE query of any form (WITH, set operations, parentheses) without INTO and without a
+     * data-changing part at any depth. False when that is not proven, also for a text that can't be parsed: the caller then
+     * asks or refuses. What the called functions do and the row locks of FOR UPDATE are not looked at.
+     */
     public static boolean isSelectQuery(@Nullable SQLDialect dialect, @NotNull String query) {
         try {
-            // A statement prefix (SQLDialect.getStatementPrefixLength) does not make a SELECT another statement
-            Statement statement = parseQuery(dialect, dialect == null ? query : query.substring(dialect.getStatementPrefixLength(query)));
-            return statement instanceof PlainSelect plainSelect && CommonUtils.isEmpty(plainSelect.getIntoTables());
+            return SQLSelectProof.isProven(dialect, query);
         } catch (Throwable e) {
             //log.debug(e);
             return false;

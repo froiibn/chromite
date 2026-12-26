@@ -9,7 +9,8 @@ SQL 스크립트 작업의 문장 거절(앱 변경 234, 아래 "SQL 스크립�
 읽기 전용 연결의 시작 쿼리 거절(앱 변경 284·317, 아래 "시작 쿼리의 읽기 전용 거절", "읽기·쓰기로 바꾸는 시작 쿼리"),
 모든 경로의 읽기·쓰기 전환 거절(앱 변경 326, 아래 "읽기·쓰기 전환을 모든 경로에서 거절"),
 MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT"), `@ai` 확인 규칙 설정(앱 변경 393, 아래 "@ai 명령의 확인 규칙")과 그 트랜잭션 문장 확인(앱 변경 397, 아래 "트랜잭션 문장"),
-UPDATE·DELETE 질문의 바뀔 행 수와 처음 몇 행(작업 717, 아래 "바뀔 행 미리 보기")이다.
+UPDATE·DELETE 질문의 바뀔 행 수와 처음 몇 행(작업 717, 아래 "바뀔 행 미리 보기"),
+운영 연결의 실행 확인을 건너뛰는 조건(작업 724, 아래 "읽기만 하는 글의 증명")이다.
 
 ## 목적
 
@@ -1860,10 +1861,10 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 
 | 키 | 문장 | SWT 기본값 (`AIPreferencesInitializer`) | 지금 기본값 | 읽는 곳 |
 |---|---|---|---|---|
-| `ai.confirmation.sql` | SELECT | `EXECUTE`(묻지 않음) | 값 없음 → 물음 | `confirmExecutionIfNeeded` |
+| `ai.confirmation.sql` | 읽기뿐임이 증명된 SELECT(아래 "읽기만 하는 글의 증명") | `EXECUTE`(묻지 않음) | 값 없음 → 물음 | `confirmExecutionIfNeeded` |
 | `ai.confirmation.dml` | INSERT, UPDATE, DELETE, MERGE | `CONFIRM` | 값 없음 → 물음 | `confirmExecutionIfNeeded`, `disableAutoCommitIfNeeded`(`DISABLE_AUTOCOMMIT`일 때 세션을 수동 커밋으로) |
 | `ai.confirmation.ddl` | DDL, USE | `CONFIRM` | 값 없음 → 물음 | `confirmExecutionIfNeeded` |
-| `ai.confirmation.other` | 종류를 모르는 문장 | `CONFIRM` | 값 없음 → 물음 | `confirmExecutionIfNeeded` |
+| `ai.confirmation.other` | 종류를 모르는 문장, 읽기뿐임이 증명되지 않은 SELECT | `CONFIRM` | 값 없음 → 물음 | `confirmExecutionIfNeeded` |
 
 - SWT 기본값은 `ui.ai` 번들의 설정 초기화가 넣었고 그 번들은 SWT와 함께 지워졌다. 그래서 지금은 조회도 묻는다(SWT보다 엄격). 결정 D50에 따라
   이 엄격한 기본값을 그대로 두고 초기화를 다시 만들지 않았다.
@@ -2144,6 +2145,92 @@ Oracle과 SQL Server의 취소 호출은 바로 돌아오지만, 끝난 문장�
 
 확인하지 못한 것: Altibase(시험 서버 없음). 그 밖의 DB는 열린 트랜잭션이 없을 때만 세거나 저장점을 쓰는 같은 규칙을 따르지만 실행해 보지 않았다.
 
+## 읽기만 하는 글의 증명 (2026-12-26, 작업 724)
+
+운영 연결 유형처럼 "SQL 실행 확인"(`confirmExecute`)이 켜진 연결은 문장을 보내기 전에 묻고, 읽기만 하는 글은 묻지 않는다. 그 판단
+(`SQLSemanticProcessor.isSelectQuery`)이 글의 첫 문장이 SELECT인지만 보아, 뒤나 안에서 데이터를 바꾸는 글이 질문 없이 서버로 갔다. 쿼리 창(F5)과
+예약 쿼리가 같은 판단을 쓴다(`SQLQueryExecuteJob`).
+
+### 원인
+
+- **첫 문장만 봤다.** JSQLParser의 `Statement()`는 첫 `;`에서 멈춘다. SQL Server에서는 `GO` 사이의 글 전체가 한 번에 가므로 `SELECT 1 AS a; DELETE …`가 SELECT였다.
+- **SELECT 안을 보지 않았다.** PostgreSQL `WITH x AS (INSERT … RETURNING id) SELECT * FROM x`도 파서에게는 SELECT다.
+- **파서가 읽은 것과 서버가 실행하는 것이 다른 자리가 있었다.** `SELECT 1 DELETE FROM t`는 SQL Server에서 두 문장이지만 파서는 `DELETE`를 별칭으로 읽는다.
+  `1DELETE`, 겹친 블록 주석, 문자열 안의 `/*`, MariaDB 실행 주석도 같다.
+
+### 판단의 구조
+
+- `SQLSemanticProcessor.isSelectQuery(dialect, text)`: 부르는 곳과 모양은 그대로다. 파싱 오류와 시간 초과는 거짓(묻는다)이다.
+- `SQLSelectProof`(model, 패키지 안): 글 전체를 두 겹으로 본다.
+  1. **토큰.** `INTO`, 괄호 안의 `DELETE FROM`·`UPDATE … SET`이 있으면 증명하지 않는다. T-SQL 계열은 문장 사이에 구분자가 필요 없으므로 문장을 시작하는 예약어
+     (`DELETE`, `EXEC`, `DECLARE`, `SET` 등)가 따옴표 밖 어디에 있어도 증명하지 않는다(`MERGE JOIN`·`MERGE UNION` 힌트와 `FOR UPDATE`는 뺌).
+     문자열, 주석, 따옴표 이름 안의 낱말은 세지 않는다. 서버와 파서가 끝을 다르게 볼 수 있는 토큰(겹친 블록 주석, `E'\''`, T-SQL의 `q'[…]'`와
+     숫자에 붙은 글자, MySQL의 `"\""`와 `5--1`)도 증명하지 않는다.
+  2. **파서.** `;`로 나뉜 모든 문장이 끝까지 질의(SELECT, VALUES, TABLE, 집합 연산, WITH)로 읽혀야 한다.
+- `SQLUtils.getExecutedText`: MariaDB·MySQL 실행 주석의 표시를 지운 글. 읽기 전용 판단(`SQLReadOnlyCheck`)에 있던 것을 옮겨 두 판단이 같은 글을 본다.
+
+### 증명으로 정한 이유
+
+- **바꾸는 문장을 찾지 않고 읽기뿐임을 증명한다.** 찾는 판단은 빠뜨린 문장이 질문 없이 나간다. 증명은 모르는 글을 모두 묻는 쪽으로 틀린다.
+- **예약 쿼리는 증명되지 않은 글을 실행하지 않는다.** 물을 사람이 없어서다. 이유는 "이 연결에서는 쿼리를 실행하기 전에 확인이 필요하므로 예약 실행기가
+  실행하지 않았습니다"로 남는다.
+- **토큰은 한 번만 만든다.** 검사하며 이은 토큰을 파서가 그대로 쓴다. 1MB 배치에서 두 번 읽으면 그만큼 늦어진다.
+- **정규식을 쓰지 않는다.** 문자열과 주석의 끝을 정규식으로는 정할 수 없다.
+
+### 글마다 전·후
+
+"서버가 한 일"은 각 서버에서 글을 실행하고 테이블을 다시 읽어 확인했다. 모두 171개 글이며 아래는 갈래별 대표다.
+
+| 글 | 엔진 | 서버가 한 일 | 전 | 후 |
+|---|---|---|---|---|
+| `SELECT 1 AS a; DELETE FROM t …` (`UPDATE`·`INSERT`·`TRUNCATE`·`MERGE`·`CREATE TABLE`도 같음) | SQL Server | 바꿈 | 묻지 않음 | 물음 |
+| `SELECT 1 AS a; EXEC p`, `…; EXEC sp_executesql N'DELETE …'` | SQL Server | 바꿈 | 묻지 않음 | 물음 |
+| `SELECT 1 AS a; IF 1=1 DELETE …`, `…; BEGIN DELETE … END` | SQL Server | 바꿈 | 묻지 않음 | 물음 |
+| `SELECT 1 AS a; SELECT * INTO n FROM t`, `…; WITH x AS (…) DELETE FROM x` | SQL Server | 바꿈 | 묻지 않음 | 물음 |
+| `SELECT 1 DELETE FROM t`, `SELECT 1DELETE FROM t`, `SELECT 0x1F DELETE FROM t` | SQL Server | 바꿈 | 묻지 않음 | 물음 |
+| `SELECT '/*' AS a; DELETE FROM t; PRINT '*/'`, `[/*]` 이름, 겹친 블록 주석 뒤의 `DELETE` | SQL Server | 바꿈 | 묻지 않음 | 물음 |
+| `WITH x AS (INSERT … RETURNING id) SELECT * FROM x` (`UPDATE`·`DELETE`, `MATERIALIZED`, 둘째 항목도 같음) | PostgreSQL | 바꿈 | 묻지 않음 | 물음 |
+| `SELECT 1 AS a; DELETE FROM t`를 한 글로 보냄, 겹친 블록 주석 뒤의 `DELETE`, `$$'$$`가 든 글 | PostgreSQL | 바꿈 | 묻지 않음 | 물음 |
+| `/*M! INSERT INTO t */ SELECT 7,70` | MariaDB | 바꿈 | 묻지 않음 | 물음 |
+| `SELECT 1 AS a; DELETE FROM t`를 한 글로 보냄 | MariaDB, Oracle | 오류 | 묻지 않음 | 물음 |
+| `SELECT 1 AS a; DELETE FROM t`를 한 글로 보냄 | SQLite | 첫 문장만 실행 | 묻지 않음 | 물음 |
+| `SELECT * INTO n FROM t`, `WITH x AS (…) DELETE …`, `EXPLAIN ANALYZE DELETE …`, `WITH FUNCTION …`, PL/SQL 블록 | 해당 엔진 | 바꿈 | 물음 | 물음 |
+| `SELECT 1 a; DECLARE …; SELECT @x`, `…; SET NOCOUNT ON`, `…; USE db`, `…; PRINT 'x'`, `…; WAITFOR …`, `…; BEGIN TRAN; COMMIT` | SQL Server | 바꾸지 않음 | 묻지 않음 | **물음** |
+| `SELECT 5--1`, `SELECT 1 /*! INTO @x */` | MariaDB | 바꾸지 않음 | 묻지 않음 | **물음** |
+| `UNION`·`UNION ALL`·`MINUS`, `VALUES`, `TABLE t`, 괄호로 싼 SELECT, 안에 빈 줄 두 개가 든 SELECT | 해당 엔진 | 바꾸지 않음 | 물음 | **묻지 않음** |
+| SELECT 하나, SELECT 여러 개의 배치, 읽는 WITH, 힌트, `FOR XML`, `PIVOT`, `APPLY`, `FETCH` | 해당 엔진 | 바꾸지 않음 | 묻지 않음 | 묻지 않음 |
+| `WITH (UPDLOCK)`, `DECLARE`로 시작하는 배치, `SHOW`, `EXPLAIN SELECT`, `PRAGMA`, `LOCK IN SHARE MODE` | 해당 엔진 | 바꾸지 않음 | 물음 | 물음 |
+| `SELECT nextval('s')`, 데이터를 바꾸는 함수를 부르는 `SELECT f()` | PostgreSQL | 바꿈 | 묻지 않음 | 묻지 않음(한계) |
+
+- **새로 묻는 글**은 다른 종류의 문장(`DECLARE`, `SET`, `USE`, `PRINT` 등)이 섞인 SQL Server 배치와, 주석이나 따옴표를 서버와 파서가 다르게 읽을 수 있는 드문 글이다.
+- **묻지 않게 된 글**은 읽기뿐임이 이제 증명되는 글이다. 전에는 파서가 `PlainSelect` 하나로 읽은 글만 읽기로 보았다.
+
+### 같은 판단을 쓰는 다른 곳
+
+- **연결이 끊긴 뒤의 자동 다시 실행**(`SQLQueryRecovery.canRunAgain`, [transactions.md](transactions.md) "연결이 끊긴 쿼리"): 같은 원인으로 `SELECT 1; INSERT …` 배치를
+  읽기로 보아 통째로 다시 보냈다. SQL Server에서 INSERT가 두 번 커밋된 것을 확인했다. 이제 글 전체의 증명도 있어야 한다.
+- **`@ai` 확인 규칙**(`SQLQueryCategory.categorizeScript`): 이런 글이 조회 규칙을 따라, 그 규칙을 자동 실행으로 두면 묻지 않았다. 이제 그 밖의 문장 규칙을 따른다.
+- **MariaDB·MySQL의 새 보기 저장**(`MySQLViewManager`): 본문이 `UNION`·`VALUES`·괄호로 싼 질의여도 `CREATE VIEW … AS`를 앞에 붙인다(코드로만 확인).
+
+### 증명의 한계
+
+- SELECT가 부르는 함수의 부작용(시퀀스, 데이터를 바꾸는 사용자 함수, 다른 서버로 보내는 글)과 `FOR UPDATE`의 잠금은 보지 않는다.
+- 파서가 읽지 못하는 읽기는 전처럼 묻는다.
+- 판단은 보내기 전에 글을 끝까지 읽는다. 1MB 글에서 잰 시간(전 → 후): 짧은 SELECT 6,861개 약 2ms → 1.0~1.7초, 값이 많은 `IN` 목록 하나 약 1.0초 → 1.4초
+  (둘 다 시간 초과로 물음), 긴 문자열 하나 약 0.26초 → 0.2초, `SELECT` 뒤 INSERT 스크립트 1ms 안팎. 짧은 문장은 0.3ms 안팎이다. 확인을 켠 연결만 이 시간을 쓴다.
+
+### 확인 (2026-12-26, 작업 724)
+
+SQL Server 2022, PostgreSQL 17, Oracle 26ai, MariaDB 11.8, SQLite에서 고치기 전과 후의 앱으로 확인했다.
+
+- 운영 유형 연결의 쿼리 창 F5: 전에는 SQL Server 배치(자동·수동 커밋)와 PostgreSQL WITH INSERT·DELETE, MariaDB 실행 주석이 묻지 않고 실행됐다. 후에는 모두 묻고, 취소하면
+  데이터가 그대로다. 다섯 엔진의 읽기 일곱은 묻지 않고 실행된다.
+- 예약 쿼리: 전에는 SQL Server 배치 둘과 PostgreSQL WITH INSERT가 성공으로 끝나고 데이터가 바뀌었다. 후에는 위 이유로 실패하고 데이터가 그대로다. SELECT 둘의 배치와
+  `UNION`은 실행된다.
+- 실행 중 세션 끊기(SQL Server): 전에는 `SELECT; INSERT; WAITFOR` 배치가 다시 실행돼 행이 둘 생겼고, 후에는 다시 실행하지 않고 행이 하나다. SELECT 둘의 배치는 다시 실행된다.
+- `@ai` 규칙은 AI 제공자에 묻지 않고 확인 함수(`AIUtils.confirmExecutionIfNeeded`)를 불러 확인했다.
+- 회귀 테스트는 실행하지 않았다.
+
 ## upstream(SWT) 대비 변경점
 
 | 항목 | SWT | Swing |
@@ -2216,6 +2303,11 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
   `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는 것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
+- **스마트 커밋과 바꾸는 배치(작업 724에서 찾음, 고치지 않음).** 자동 커밋을 수동으로 바꿀지는 첫 낱말만 본다(`AbstractSQLDialect.isTransactionModifyingQuery`).
+  SQL Server `SELECT 1; DELETE …` 배치에서는 바꾸지 않아 변경이 바로 커밋된다. 읽기의 증명을 그대로 쓰면 `SET`·`SHOW`·`USE`에서도 수동으로 바뀐다.
+  `@ai`의 "자동 커밋 끄기"도 이런 글에는 걸리지 않는다.
+- **WITH 안의 WHERE 없는 DELETE·UPDATE(작업 724에서 찾음, 고치지 않음).** PostgreSQL `WITH x AS (DELETE FROM t RETURNING id) SELECT …`는 위험한 문 확인이 묻지 않는다.
+  실행 확인이 켜진 연결은 읽기의 증명이 없어 묻는다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -2373,3 +2465,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   MariaDB·MySQL에서 다음 트랜잭션의 설정이 기다릴 수 있으면 세지 않음. 회귀 테스트는 실행하지 않았다
 - 2026-12-26 작업 718(`chromite/task-718-undo-script`): 두 질문에 되돌리기 스크립트의 확인란, 문장마다 묻는 질문에 모두 실행. 다른 문장의 질문도 SQL을 보이는
   같은 대화상자로([undo-script.md](undo-script.md)). 회귀 테스트는 실행하지 않았다
+- 2026-12-26 작업 724(`chromite/task-724-confirm-every-write`): 운영 연결의 실행 확인을 글 전체가 읽기뿐임이 증명될 때만 건너뜀(위 "읽기만 하는 글의 증명").
+  SQL Server `SELECT …; DELETE …` 배치와 PostgreSQL WITH 안의 INSERT를 쿼리 창과 예약 쿼리가 묻지 않고 실행하던 것을 고침. 끊긴 뒤 다시 실행과 `@ai` 규칙도
+  같은 판단을 씀. 회귀 테스트는 실행하지 않았다
