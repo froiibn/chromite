@@ -571,7 +571,7 @@ public class DatabaseTransferUtils {
                 // A key can't be added later here: the create command takes the new key into CREATE TABLE
                 SQLDialect dialect = SQLUtils.getDialectFromDataSource(executionContext.getDataSource());
                 SQLCreateTableKeys.createKey(monitor, commandContext, keyManager, table, DBSEntityConstraintType.PRIMARY_KEY,
-                    dialect.getUnquotedIdentifier(tableFinalName, true) + PRIMARY_KEY_SUFFIX,
+                    dialect.getUnquotedIdentifier(tableFinalName) + PRIMARY_KEY_SUFFIX,
                     primaryKeyNames.stream().map(primaryKeyColumns::get).toList(), options);
             }
 

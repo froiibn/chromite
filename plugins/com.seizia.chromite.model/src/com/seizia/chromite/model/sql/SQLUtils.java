@@ -1774,7 +1774,7 @@ public final class SQLUtils {
         } else {
             boolean isQuoted = dialect.isQuotedIdentifier(rawIdentifierString);
             DBPIdentifierCase identifierCase = isQuoted ? dialect.storesQuotedCase() : dialect.storesUnquotedCase();
-            unquottedIdentifier = identifierCase.transform(dialect.getUnquotedIdentifier(rawIdentifierString, true));
+            unquottedIdentifier = identifierCase.transform(dialect.getUnquotedIdentifier(rawIdentifierString));
         }
         actualIdentifierString = forceUnquotted ? unquottedIdentifier : dialect.getQuotedIdentifier(unquottedIdentifier, true, false);
         return actualIdentifierString;

@@ -57,6 +57,9 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * - 2026-12-26 Chromite: {@link #isTransactionModifyingQuery}가 글 전체를 봄({@link SQLChangeFinder}). 첫 낱말만 보아 SQL Server 배치
  *   {@code SELECT …; DELETE …}, MariaDB 실행 주석, {@code SELECT … INTO}의 변경이 스마트 커밋에서 바로 커밋되었고, 읽기만 하는 WITH와
  *   DECLARE·PRINT 배치는 수동 커밋으로 바뀌었다 (작업 730, docs/chromite/connection-lifecycle.md "바꾸는 글의 판단")
+ * - 2026-12-26 Chromite: {@link #getUnquotedIdentifier}가 따옴표를 벗길 때 이름 안의 두 번 쓴 닫는 따옴표도 하나로 되돌림. 전에는 선택
+ *   매개변수를 준 곳과 SQL Server만 되돌려, {@code "a""b"}로 만든 테이블을 {@code a""b}로 찾았다 (결함 732, docs/chromite/model-fixes.md
+ *   "따옴표가 든 이름 벗기기")
  */
 public abstract class AbstractSQLDialect implements SQLDialect {
 
@@ -537,22 +540,14 @@ public abstract class AbstractSQLDialect implements SQLDialect {
 
     @Override
     public String getUnquotedIdentifier(String identifier) {
-        return getUnquotedIdentifier(identifier, false);
-    }
-    
-    @Override
-    public String getUnquotedIdentifier(String identifier, boolean unescapeQuotesInsideIdentifier) {
         String[][] quoteStrings = this.getIdentifierQuoteStrings();
         if (ArrayUtils.isEmpty(quoteStrings)) {
             quoteStrings = BasicSQLDialect.DEFAULT_IDENTIFIER_QUOTES;
         }
         for (String[] quoteString : quoteStrings) {
             if (identifier.startsWith(quoteString[0]) && identifier.endsWith(quoteString[1])) {
-                identifier = DBUtils.getUnQuotedIdentifier(identifier, quoteString[0], quoteString[1]);
-                if (unescapeQuotesInsideIdentifier) {
-                    identifier = identifier.replace(quoteString[1] + quoteString[1], quoteString[1]);
-                }
-                return identifier;
+                return DBUtils.getUnQuotedIdentifier(identifier, quoteString[0], quoteString[1])
+                    .replace(quoteString[1] + quoteString[1], quoteString[1]);
             }
         }
         return identifier;
