@@ -16,8 +16,12 @@
  */
 package com.seizia.chromite.tools.compare.schema;
 
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.generic.model.GenericTableColumn;
+import com.seizia.chromite.ext.generic.model.GenericTableForeignKey;
+import com.seizia.chromite.ext.generic.model.GenericTableForeignKeyColumnTable;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -36,6 +40,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
+import com.seizia.chromite.model.impl.sql.edit.struct.SQLCreateTableKeys;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -237,6 +242,9 @@ import java.util.regex.Pattern;
  *   ({@link #isPartialReference}). 전에는 MySQL·MariaDB의 {@code c1(a) → p1(a)}를 참조 키의 열로 {@code REFERENCES p1 (a, b)}라고 써
  *   실패했고(1239·6125), 그 외래 키가 기대는 UNIQUE가 아닌 인덱스를 지우는 스크립트가 1553으로 멈췄다
  *   (결함 618, docs/chromite/schema-compare.md "외래 키의 참조 열")
+ * - 2026-12-26 ALTER TABLE로 키를 더할 수 없는 대상(SQLite 등)에서 새 테이블의 키와 외래 키를 CREATE TABLE 안에 넣고({@link #finishNewTables}),
+ *   있는 테이블에서 할 수 없는 변경은 주석으로 씀. 전에는 언제나 {@code ALTER TABLE … ADD}를 써서 SQLite가 구문 오류로 거절했다
+ *   (결함 731, docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
  */
 public final class SchemaScriptGenerator {
 
@@ -257,6 +265,17 @@ public final class SchemaScriptGenerator {
      * {@code AS <type>}, an extension of the SQL standard). Its manager doesn't write it (the type isn't updatable there).
      */
     private static final String DIALECT_ALTER_SEQUENCE_TYPE = "postgresql"; //$NON-NLS-1$
+    /**
+     * SQLite takes a foreign key to a table that is not there yet (it looks the table up when rows change), so tables that
+     * reference each other can be made with their foreign keys. It never adds a NOT NULL column without a default, not even
+     * to an empty table.
+     */
+    private static final String DIALECT_SQLITE = "sqlite"; //$NON-NLS-1$
+    private static final String SUFFIX_PRIMARY_KEY = "_pk"; //$NON-NLS-1$
+    private static final String SUFFIX_UNIQUE_KEY = "_uk"; //$NON-NLS-1$
+    private static final String SUFFIX_FOREIGN_KEY = "_fk"; //$NON-NLS-1$
+    private static final String CLAUSE_NOT_NULL = "NOT NULL"; //$NON-NLS-1$
+    private static final String CLAUSE_DEFAULT = "DEFAULT"; //$NON-NLS-1$
 
     private static final Pattern REPLACING_CREATE = Pattern.compile("^(\\s*--[^\\n]*\\n)*\\s*CREATE\\s+OR\\s+(REPLACE|ALTER)\\b", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE);
@@ -279,9 +298,78 @@ public final class SchemaScriptGenerator {
     private record Replacement(@NotNull String text, boolean dropped) {
     }
 
+    /**
+     * A new table of a target that takes keys in CREATE TABLE only, rendered when all of them are known
+     * ({@link #finishNewTables}): its foreign keys may reference another one.
+     *
+     * @param columns the new columns by the source columns' names
+     */
+    private record NewTable(
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSEntity table,
+        @NotNull DBECommandContext context,
+        @NotNull Map<String, Object> options,
+        @NotNull Map<String, DBSEntityAttribute> columns,
+        @NotNull List<DBEPersistAction> notes,
+        @NotNull List<PendingGeneration> pending
+    ) {
+    }
+
+    /**
+     * What a new foreign key references: a table and its columns, whether or not the model has a key for them (a unique
+     * index, a key that another new table gets).
+     */
+    private record ReferencedColumns(@NotNull DBSEntity table, @NotNull List<DBSEntityAttribute> columns) implements DBSEntityReferrer {
+        @NotNull
+        @Override
+        public DBSEntity getParentObject() {
+            return table;
+        }
+
+        @NotNull
+        @Override
+        public DBSEntityConstraintType getConstraintType() {
+            return DBSEntityConstraintType.UNIQUE_KEY;
+        }
+
+        @NotNull
+        @Override
+        public List<? extends DBSEntityAttributeRef> getAttributeReferences(@Nullable DBRProgressMonitor monitor) {
+            return columns.stream().map(column -> (DBSEntityAttributeRef) () -> column).toList();
+        }
+
+        @Nullable
+        @Override
+        public DBPDataSource getDataSource() {
+            return table.getDataSource();
+        }
+
+        @NotNull
+        @Override
+        public String getName() {
+            return table.getName();
+        }
+
+        @Nullable
+        @Override
+        public String getDescription() {
+            return null;
+        }
+
+        @Override
+        public boolean isPersisted() {
+            return false;
+        }
+    }
+
     private final DBRProgressMonitor monitor;
     private final SchemaCompareResult result;
     private final DBPDataSource targetDataSource;
+    /**
+     * The target takes keys in CREATE TABLE only ({@link SQLCreateTableKeys}). Every other target's script is made the
+     * standard way, with ALTER TABLE.
+     */
+    private final boolean keysInCreateTable;
     private final DBCExecutionContext executionContext;
     private final SchemaNameMapper names;
     private final DBERegistry registry;
@@ -289,6 +377,15 @@ public final class SchemaScriptGenerator {
      * Command contexts whose model changes are undone at the end.
      */
     private final List<DBECommandContext> contexts = new ArrayList<>();
+    /**
+     * The new tables not rendered yet, by source table ({@link #keysInCreateTable} only).
+     */
+    private final Map<DBSEntity, NewTable> newTables = new LinkedHashMap<>();
+    /**
+     * The foreign keys to drop by table ({@link #keysInCreateTable} only): SQLite's manager rebuilds the table without
+     * them, from its stored definition, so a rebuild for each would bring the ones dropped before back.
+     */
+    private final Map<DBSObject, List<DBSObject>> droppedForeignKeys = new LinkedHashMap<>();
 
     private final List<DBEPersistAction> dropForeignKeys = new ArrayList<>();
     private final List<DBEPersistAction> dropCode = new ArrayList<>();
@@ -358,6 +455,7 @@ public final class SchemaScriptGenerator {
         if (targetDataSource == null || executionContext == null) {
             throw new DBException("Target '" + target.getName() + "' is not connected");
         }
+        this.keysInCreateTable = SQLCreateTableKeys.isRequired(targetDataSource);
         this.names = result.getNameMapper();
         this.registry = DBWorkbench.getPlatform().getEditorsRegistry();
         this.tablesChanged = getTablesChanged(result);
@@ -442,6 +540,8 @@ public final class SchemaScriptGenerator {
                     generator.addItem(item);
                 }
             }
+            generator.finishForeignKeyDrops();
+            generator.finishNewTables();
             return generator.collect();
         } finally {
             generator.discard();
@@ -499,8 +599,23 @@ public final class SchemaScriptGenerator {
         return source;
     }
 
+    /**
+     * Whether an item is a key or foreign key of an existing table that the target can't add or change
+     * ({@link #keysInCreateTable}).
+     */
+    private boolean isKeyOfFixedTable(@NotNull SchemaCompareItem item) {
+        return keysInCreateTable && switch (item.getKind()) {
+            case PRIMARY_KEY, UNIQUE_KEY, FOREIGN_KEY -> true;
+            default -> false;
+        };
+    }
+
     private void create(@NotNull SchemaCompareItem item) throws DBException {
         DBSObject source = requireSource(item);
+        if (isKeyOfFixedTable(item)) {
+            addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(source))));
+            return;
+        }
         switch (item.getKind()) {
             case TABLE -> createTable((DBSEntity) source);
             case VIEW, ROUTINE -> createFromDefinition(source, createCode);
@@ -538,6 +653,11 @@ public final class SchemaScriptGenerator {
         boolean descriptionOnly = item.getDifferences().stream().allMatch(d -> d.property() == SchemaCompareItem.Property.DESCRIPTION);
         if (descriptionOnly && item.getKind() != SchemaCompareItem.Kind.COLUMN) {
             changeDescription(item, null);
+            return;
+        }
+        if (isKeyOfFixedTable(item)) {
+            // The target's key stays: without it the table would be left with neither
+            addKeys.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_key, getNoteName(target))));
             return;
         }
         switch (item.getKind()) {
@@ -710,8 +830,12 @@ public final class SchemaScriptGenerator {
             case INDEX -> dependentIndexes.contains(object) ? dropDependentIndexes : dropIndexes;
         };
         DBEObjectMaker maker = getManager(object.getClass(), DBEObjectMaker.class);
-        if (maker == null || !maker.canDeleteObject(object)) {
-            phase.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_drop, getFullName(object))));
+        if (maker == null || !maker.canDeleteObject(object) || keysInCreateTable && isHeldByKey(kind, object)) {
+            phase.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_drop, getNoteName(object))));
+            return;
+        }
+        if (keysInCreateTable && kind == SchemaCompareItem.Kind.FOREIGN_KEY) {
+            droppedForeignKeys.computeIfAbsent(object.getParentObject(), table -> new ArrayList<>()).add(object);
             return;
         }
         DBECommandContext context = newContext();
@@ -720,9 +844,79 @@ public final class SchemaScriptGenerator {
         render(context, options, phase);
     }
 
+    /**
+     * Whether an object of a target that takes keys in CREATE TABLE only is a primary or unique key, or a column of one:
+     * the key can't be dropped, and SQLite refuses to drop its column ("cannot drop UNIQUE column").
+     */
+    private boolean isHeldByKey(@NotNull SchemaCompareItem.Kind kind, @NotNull DBSObject object) throws DBException {
+        return switch (kind) {
+            case PRIMARY_KEY, UNIQUE_KEY -> true;
+            case COLUMN -> isKeyColumn((DBSEntityAttribute) object);
+            default -> false;
+        };
+    }
+
+    private boolean isKeyColumn(@NotNull DBSEntityAttribute column) throws DBException {
+        DBSEntity table = column.getParentObject();
+        List<DBSEntityConstraint> keys = new ArrayList<>(SchemaComparer.getUniqueKeys(monitor, table, true));
+        DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, table);
+        if (primaryKey != null) {
+            keys.add(primaryKey);
+        }
+        String name = column.getName().toLowerCase(Locale.ROOT);
+        for (DBSEntityConstraint key : keys) {
+            if (toLowerCase(SchemaComparer.getColumnNames(monitor, key)).contains(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Drops the foreign keys of each table together ({@link #droppedForeignKeys}). A comment with the driver's reason where
+     * it can't (SQLite: the table can't be rebuilt while foreign keys are enforced and a table references it).
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void finishForeignKeyDrops() throws DBException {
+        for (List<DBSObject> foreignKeys : droppedForeignKeys.values()) {
+            DBECommandContext context = newContext();
+            Map<String, Object> options = new HashMap<>();
+            try {
+                for (DBSObject foreignKey : foreignKeys) {
+                    DBEObjectMaker maker = getManager(foreignKey.getClass(), DBEObjectMaker.class);
+                    maker.deleteObject(context, foreignKey, options);
+                }
+                render(context, options, dropForeignKeys);
+            } catch (DBDatabaseException e) {
+                throw e;
+            } catch (DBException e) {
+                for (DBSObject foreignKey : foreignKeys) {
+                    dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_drop, getNoteName(foreignKey))));
+                }
+                dropForeignKeys.add(comment(e.getMessage()));
+            }
+        }
+    }
+
     @NotNull
     private static String getFullName(@NotNull DBSObject object) {
         return DBUtils.getObjectFullName(object, DBPEvaluationContext.UI);
+    }
+
+    /**
+     * An object's name for a comment. In the script of a target that takes keys in CREATE TABLE only, a table's column or
+     * key is named with its table, which the full name of its driver may leave out, and a key known by the index the
+     * database made for it by its columns: many comments there say what is left to do by hand.
+     */
+    @NotNull
+    private String getNoteName(@NotNull DBSObject object) throws DBException {
+        if (!keysInCreateTable || !(object.getParentObject() instanceof DBSEntity table)) {
+            return getFullName(object);
+        }
+        if (object instanceof DBSTableIndex index && SchemaComparer.isKeyIndex(index)) {
+            return table.getName() + " " + CLAUSE_UNIQUE + " (" + String.join(", ", SchemaComparer.getColumnNames(monitor, index)) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        return table.getName() + "." + object.getName(); //$NON-NLS-1$
     }
 
     /**
@@ -767,6 +961,7 @@ public final class SchemaScriptGenerator {
         List<DBEPersistAction> notes = new ArrayList<>();
         List<DBEPersistAction> missingTypes = new ArrayList<>();
         List<PendingGeneration> pending = new ArrayList<>();
+        Map<String, DBSEntityAttribute> newColumns = new LinkedHashMap<>();
         for (DBSEntityAttribute sourceColumn : SchemaComparer.getColumns(monitor, sourceTable)) {
             DBSEntityAttribute column = columnManager.createNewObject(monitor, context, table, null, options);
             if (column == null) {
@@ -781,41 +976,260 @@ public final class SchemaScriptGenerator {
             if (cache != null) {
                 cache.cacheObject(column);
             }
+            newColumns.put(sourceColumn.getName(), column);
         }
         if (!missingTypes.isEmpty()) {
             // Without the column, or with another type in it, the table would not be the source's
             createTables.addAll(missingTypes);
             return;
         }
+        String qualifiedName = names.qualify(tableName);
+        if (keysInCreateTable) {
+            NewTable newTable = new NewTable(sourceTable, table, context, options, newColumns, notes, pending);
+            defineKeys(newTable);
+            newTables.put(sourceTable, newTable);
+            createTableObjects(sourceTable, qualifiedName);
+            return;
+        }
         render(context, options, createTables);
         createTables.addAll(notes);
 
-        String qualifiedName = names.qualify(tableName);
         DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, sourceTable);
         if (primaryKey != null) {
             getKeyPhase(primaryKey).add(addKey(qualifiedName, sourceTable, primaryKey, CLAUSE_PRIMARY_KEY));
         }
-        for (DBSEntityConstraint uniqueKey : SchemaComparer.getUniqueKeys(monitor, sourceTable)) {
+        for (DBSEntityConstraint uniqueKey : SchemaComparer.getUniqueKeys(monitor, sourceTable, false)) {
             getKeyPhase(uniqueKey).add(addKey(qualifiedName, sourceTable, uniqueKey, CLAUSE_UNIQUE));
         }
         setAutoGenerationLater(table, pending);
+        createTableObjects(sourceTable, qualifiedName);
+        for (DBSEntityAssociation foreignKey : SchemaComparer.getForeignKeys(monitor, sourceTable)) {
+            addForeignKeys.add(addForeignKey(qualifiedName, sourceTable, foreignKey));
+        }
+    }
+
+    /**
+     * Makes a new table's indexes and triggers.
+     */
+    private void createTableObjects(@NotNull DBSEntity sourceTable, @NotNull String qualifiedName) throws DBException {
         if (sourceTable instanceof DBSTable sourceRdb) {
-            for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb)) {
+            for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb, keysInCreateTable)) {
                 addTableIndex(qualifiedName, sourceTable, index);
             }
             for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, sourceRdb)) {
                 createFromDefinition(trigger, createCode);
             }
         }
-        for (DBSEntityAssociation foreignKey : SchemaComparer.getForeignKeys(monitor, sourceTable)) {
-            addForeignKeys.add(addForeignKey(qualifiedName, sourceTable, foreignKey));
+    }
+
+    //////////////////////////////////////////////////////////
+    // Keys in CREATE TABLE (a target without ALTER TABLE for them)
+
+    /**
+     * Makes the source table's primary and unique keys on a new table, in its command context: the table's manager writes
+     * them into CREATE TABLE. A comment for a key the target has no manager for.
+     */
+    private void defineKeys(@NotNull NewTable newTable) throws DBException {
+        List<DBSEntityConstraint> keys = new ArrayList<>();
+        DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, newTable.sourceTable());
+        if (primaryKey != null) {
+            keys.add(primaryKey);
         }
+        keys.addAll(SchemaComparer.getUniqueKeys(monitor, newTable.sourceTable(), true));
+        SQLObjectEditor<DBSEntityConstraint, ?> keyManager = getChildManager(newTable.table(), DBSEntityConstraint.class);
+        boolean canCreate = keyManager != null && keyManager.canCreateObject(newTable.table());
+        Set<String> usedNames = new HashSet<>();
+        for (DBSEntityConstraint key : keys) {
+            List<DBSEntityAttribute> columns = findColumns(newTable.columns(), SchemaComparer.getColumnNames(monitor, key));
+            if (!canCreate || columns.isEmpty()) {
+                newTable.notes().add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(key))));
+                continue;
+            }
+            boolean primary = key == primaryKey;
+            SQLCreateTableKeys.createKey(monitor, newTable.context(), keyManager, newTable.table(),
+                primary ? DBSEntityConstraintType.PRIMARY_KEY : DBSEntityConstraintType.UNIQUE_KEY,
+                getNewKeyName(newTable, key, primary ? SUFFIX_PRIMARY_KEY : SUFFIX_UNIQUE_KEY, usedNames), columns, newTable.options());
+        }
+    }
+
+    /**
+     * Makes the foreign keys of the new tables and renders the tables, a referenced table before the ones that reference
+     * it. A foreign key to a table made later (tables that reference each other) only where the database takes it
+     * ({@link #DIALECT_SQLITE}); a comment for one that can't be made.
+     */
+    private void finishNewTables() throws DBException {
+        List<NewTable> ordered = new ArrayList<>();
+        Set<DBSEntity> visited = new HashSet<>();
+        for (NewTable newTable : newTables.values()) {
+            orderNewTable(newTable, visited, ordered);
+        }
+        Set<DBSEntity> made = new HashSet<>();
+        for (NewTable newTable : ordered) {
+            made.add(newTable.sourceTable());
+            Set<String> usedNames = new HashSet<>();
+            for (DBSEntityAssociation key : SchemaComparer.getForeignKeys(monitor, newTable.sourceTable())) {
+                boolean later = newTables.containsKey(key.getAssociatedEntity()) && !made.contains(key.getAssociatedEntity());
+                if (later && !isSQLite() || !defineForeignKey(newTable, key, usedNames)) {
+                    newTable.notes().add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(key))));
+                }
+            }
+            render(newTable.context(), newTable.options(), createTables);
+            createTables.addAll(newTable.notes());
+            setAutoGenerationLater(newTable.table(), newTable.pending());
+        }
+    }
+
+    private void orderNewTable(@NotNull NewTable newTable, @NotNull Set<DBSEntity> visited, @NotNull List<NewTable> ordered) throws DBException {
+        if (!visited.add(newTable.sourceTable())) {
+            return;
+        }
+        for (DBSEntityAssociation key : SchemaComparer.getForeignKeys(monitor, newTable.sourceTable())) {
+            NewTable referenced = newTables.get(key.getAssociatedEntity());
+            if (referenced != null) {
+                orderNewTable(referenced, visited, ordered);
+            }
+        }
+        ordered.add(newTable);
+    }
+
+    /**
+     * Makes a source foreign key on a new table, in its command context. False when the target has no manager for it, or
+     * when the referenced table, a column or the referenced key is not in the target and not made by this script: SQLite
+     * takes a foreign key to columns without a unique key and then refuses the changes of both tables ("foreign key
+     * mismatch") while foreign keys are enforced.
+     */
+    private boolean defineForeignKey(
+        @NotNull NewTable newTable,
+        @NotNull DBSEntityAssociation key,
+        @NotNull Set<String> usedNames
+    ) throws DBException {
+        DBSEntity referenced = key.getAssociatedEntity();
+        NewTable newReferenced = newTables.get(referenced);
+        DBSEntity targetReferenced = newReferenced != null ? newReferenced.table() : referenced == null ? null : result.getTargetTable(referenced);
+        if (targetReferenced == null) {
+            return false;
+        }
+        Map<String, DBSEntityAttribute> referencedColumns;
+        if (newReferenced != null) {
+            referencedColumns = newReferenced.columns();
+        } else {
+            referencedColumns = new LinkedHashMap<>();
+            for (DBSEntityAttribute column : SchemaComparer.getColumns(monitor, targetReferenced)) {
+                referencedColumns.put(column.getName(), column);
+            }
+            Set<String> referencedNames = toLowerCase(SchemaComparer.getReferencedColumnNames(monitor, key));
+            if (!hasUniqueKey(targetReferenced, referencedNames) && !isUniqueIndexMade(referenced, referencedNames)) {
+                return false;
+            }
+        }
+        List<DBSEntityAttribute> ownColumns = findColumns(newTable.columns(), SchemaComparer.getColumnNames(monitor, key));
+        List<DBSEntityAttribute> refColumns = findColumns(referencedColumns, SchemaComparer.getReferencedColumnNames(monitor, key));
+        SQLObjectEditor<DBSTableForeignKey, ?> keyManager = getChildManager(newTable.table(), DBSTableForeignKey.class);
+        if (ownColumns.isEmpty() || ownColumns.size() != refColumns.size()
+            || keyManager == null || !keyManager.canCreateObject(newTable.table())) {
+            return false;
+        }
+        // The databases without ALTER TABLE for keys are all of the generic model
+        if (!(keyManager.createNewObject(monitor, newTable.context(), newTable.table(), null, newTable.options())
+            instanceof GenericTableForeignKey foreignKey)) {
+            throw new DBException("Foreign key columns can't be set for " + newTable.table().getClass().getName());
+        }
+        foreignKey.setName(getNewKeyName(newTable, key, SUFFIX_FOREIGN_KEY, usedNames));
+        foreignKey.setReferencedConstraint(new ReferencedColumns(targetReferenced, refColumns));
+        if (key instanceof DBSTableForeignKey sourceKey) {
+            foreignKey.setDeleteRule(sourceKey.getDeleteRule());
+            foreignKey.setUpdateRule(sourceKey.getUpdateRule());
+        }
+        for (int i = 0; i < ownColumns.size(); i++) {
+            foreignKey.addColumn(new GenericTableForeignKeyColumnTable(
+                foreignKey, (GenericTableColumn) ownColumns.get(i), i, (GenericTableColumn) refColumns.get(i)));
+        }
+        return true;
+    }
+
+    /**
+     * Whether the selected items make a unique index with these columns (in lower case) on the source table's target.
+     */
+    private boolean isUniqueIndexMade(@NotNull DBSEntity sourceTable, @NotNull Set<String> columns) throws DBException {
+        for (SchemaCompareItem item : result.getItems()) {
+            if (item.getSource() != sourceTable) {
+                continue;
+            }
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (child.isSelected() && child.getKind() == SchemaCompareItem.Kind.INDEX && child.getSource() instanceof DBSTableIndex index
+                    && index.isUnique() && toLowerCase(SchemaComparer.getColumnNames(monitor, index)).equals(columns)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isSQLite() {
+        return DIALECT_SQLITE.equals(targetDataSource.getSQLDialect().getDialectId());
+    }
+
+    /**
+     * The columns by their source names (else ignoring case) in this order; empty when one is not there.
+     */
+    @NotNull
+    private static List<DBSEntityAttribute> findColumns(@NotNull Map<String, DBSEntityAttribute> columns, @NotNull List<String> sourceNames) {
+        List<DBSEntityAttribute> found = new ArrayList<>();
+        for (String name : sourceNames) {
+            DBSEntityAttribute column = columns.get(name);
+            if (column == null) {
+                column = columns.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(name)).map(Map.Entry::getValue).findFirst().orElse(null);
+            }
+            if (column == null) {
+                return List.of();
+            }
+            found.add(column);
+        }
+        return found;
+    }
+
+    /**
+     * The name of a key made in CREATE TABLE: the source's where {@link #appendConstraintName} keeps it, else one made from
+     * the table's name, as the managers always write a name.
+     */
+    @NotNull
+    private String getNewKeyName(
+        @NotNull NewTable newTable,
+        @NotNull DBSEntityConstraint key,
+        @NotNull String suffix,
+        @NotNull Set<String> usedNames
+    ) {
+        if (result.isSameDialect() && !CommonUtils.isEmpty(key.getName()) && isDeclaredName(newTable.sourceTable(), key.getName())) {
+            usedNames.add(key.getName().toLowerCase(Locale.ROOT));
+            return key.getName();
+        }
+        String baseName = newTable.table().getName() + suffix;
+        String name = baseName;
+        for (int i = 2; !usedNames.add(name.toLowerCase(Locale.ROOT)); i++) {
+            name = baseName + i;
+        }
+        return name;
+    }
+
+    /**
+     * The manager of a new table's children of this type (among its manager's child types), or null.
+     */
+    @Nullable
+    @SuppressWarnings("unchecked")
+    private <T extends DBSObject> SQLObjectEditor<T, ?> getChildManager(@NotNull DBSEntity table, @NotNull Class<T> childType) {
+        DBEStructEditor<?> tableManager = getManager(table.getClass(), DBEStructEditor.class);
+        Class<? extends T> childClass = tableManager == null ? null : BeanUtils.findAssignableType(tableManager.getChildTypes(), childType);
+        return childClass == null ? null : getManager(childClass, SQLObjectEditor.class);
     }
 
     private void addColumn(@NotNull DBSEntity targetTable, @NotNull DBSEntityAttribute sourceColumn) throws DBException {
         SQLObjectEditor<DBSEntityAttribute, DBSEntity> columnManager = getColumnManager(targetTable.getClass());
         if (columnManager == null || !columnManager.canCreateObject(targetTable)) {
-            columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(sourceColumn))));
+            columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(sourceColumn))));
+            return;
+        }
+        if (isSQLite() && sourceColumn.isRequired() && getTargetDefault(targetTable, sourceColumn, new ArrayList<>()) == null) {
+            columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(sourceColumn))));
             return;
         }
         DBECommandContext context = newContext();
@@ -1077,6 +1491,8 @@ public final class SchemaScriptGenerator {
         PropertySourceEditable properties = new PropertySourceEditable(context, targetColumn, targetColumn);
         properties.collectProperties();
         List<DBEPersistAction> notes = new ArrayList<>();
+        // The changes the driver may write no statement for: its managers then leave them out without a word
+        List<String> changedClauses = new ArrayList<>();
         boolean autoGenerated = false;
         for (SchemaCompareItem.Difference difference : item.getDifferences()) {
             switch (difference.property()) {
@@ -1089,15 +1505,19 @@ public final class SchemaScriptGenerator {
                             targetColumn.getParentObject().getName() + "." + targetColumn.getName(), schemaType))); //$NON-NLS-1$
                     } else if ((schemaType != null && lookup == null) || !setColumnType(properties, sourceColumn, targetColumn,
                         lookup == null ? null : ((DBSTypedObjectEx) lookup).getDataType())) {
-                        notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_type, getFullName(targetColumn))));
+                        notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_type, getNoteName(targetColumn))));
                     }
                 }
-                case NULLABLE -> setProperty(properties, targetColumn, PROP_REQUIRED, sourceColumn.isRequired());
+                case NULLABLE -> {
+                    setProperty(properties, targetColumn, PROP_REQUIRED, sourceColumn.isRequired());
+                    changedClauses.add(CLAUSE_NOT_NULL);
+                }
                 case DEFAULT -> {
                     String defaultValue = getTargetDefault(targetColumn.getParentObject(), sourceColumn, notes);
                     // An expression that can't be copied (a note says so) leaves the target's default alone
                     if (defaultValue != null || CommonUtils.isEmptyTrimmed(sourceColumn.getDefaultValue())) {
                         setProperty(properties, targetColumn, PROP_DEFAULT_VALUE, defaultValue);
+                        changedClauses.add(CLAUSE_DEFAULT);
                     }
                 }
                 case AUTO_GENERATED -> autoGenerated = true;
@@ -1111,7 +1531,13 @@ public final class SchemaScriptGenerator {
                 }
             }
         }
+        int rendered = columns.size();
         render(context, new HashMap<>(), columns);
+        if (keysInCreateTable && columns.size() == rendered) {
+            for (String clause : changedClauses) {
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_column, getNoteName(targetColumn), clause)));
+            }
+        }
         if (autoGenerated) {
             // A statement of its own after the keys (a type change above is in the model already)
             changeAutoGeneration(sourceColumn, targetColumn, notes);
@@ -1508,6 +1934,8 @@ public final class SchemaScriptGenerator {
      *     depends on something dropped for good and is not in the source) a comment says it is not made again.</li>
      *     <li>A foreign key of a table outside the compared schema (found through the referenced table) is handled alike:
      *     left in place, it would stop the script at the change it blocks.</li>
+     *     <li>A target that takes keys in CREATE TABLE only ({@link #keysInCreateTable}) can't make one again, and its script
+     *     changes no key or column type: only what it drops for good takes the foreign key with it.</li>
      * </ul>
      */
     private void addDependentForeignKeys() throws DBException {
@@ -1545,6 +1973,9 @@ public final class SchemaScriptGenerator {
                     continue;
                 }
                 boolean kept = child.getStatus() == SchemaCompareItem.Status.DIFFERENT;
+                if (keysInCreateTable && (kept || isHeldByKey(child.getKind(), child.getTarget()))) {
+                    continue;
+                }
                 switch (child.getKind()) {
                     case PRIMARY_KEY, UNIQUE_KEY, INDEX -> {
                         // A key or index whose description alone differs stays (changeDescription)
@@ -1598,7 +2029,9 @@ public final class SchemaScriptGenerator {
                 continue;
             }
             DBEPersistAction action = null;
-            if (keyItem != null && keyItem.getSource() instanceof DBSEntityAssociation sourceKey) {
+            if (keysInCreateTable) {
+                dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_not_remade, getNoteName(key))));
+            } else if (keyItem != null && keyItem.getSource() instanceof DBSEntityAssociation sourceKey) {
                 action = addForeignKey(getTargetTableName(keyItem), getSourceTable(keyItem), sourceKey);
             } else if (remade.get(entry.getKey()) || keyItem == null && !onlyInTarget && isInTarget(key.getParentObject())) {
                 action = addOwnForeignKey(key);
@@ -1678,20 +2111,26 @@ public final class SchemaScriptGenerator {
         if (referenced == null) {
             return false;
         }
-        Set<String> columns = toLowerCase(referencedColumns);
-        for (DBSEntityConstraint constraint : CommonUtils.safeCollection(referenced.getConstraints(monitor))) {
+        return !hasUniqueKey(referenced, toLowerCase(referencedColumns));
+    }
+
+    /**
+     * Whether a primary key, unique key or unique index of the table has these columns (in lower case).
+     */
+    private boolean hasUniqueKey(@NotNull DBSEntity entity, @NotNull Set<String> columns) throws DBException {
+        for (DBSEntityConstraint constraint : CommonUtils.safeCollection(entity.getConstraints(monitor))) {
             if (constraint.getConstraintType().isUnique() && toLowerCase(SchemaComparer.getColumnNames(monitor, constraint)).equals(columns)) {
-                return false;
+                return true;
             }
         }
-        if (referenced instanceof DBSTable table) {
+        if (entity instanceof DBSTable table) {
             for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
                 if (index.isUnique() && toLowerCase(SchemaComparer.getColumnNames(monitor, index)).equals(columns)) {
-                    return false;
+                    return true;
                 }
             }
         }
-        return true;
+        return false;
     }
 
     private static void appendRule(@NotNull StringBuilder sql, @NotNull String prefix, @Nullable DBSForeignKeyModifyRule rule) {

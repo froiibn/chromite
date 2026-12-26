@@ -52,10 +52,18 @@ import java.util.regex.Pattern;
 
 /**
  * SQLiteMetaModel
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #isKeyIndex}: PRIMARY KEY·UNIQUE로 SQLite가 만든 인덱스를 이름으로 알아봄. 드라이버가 UNIQUE 제약을 이 인덱스로만
+ *   알려 준다 (결함 731, docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
  */
 public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(SQLiteMetaModel.class);
 
+    /**
+     * The names SQLite gives the indexes it makes for PRIMARY KEY and UNIQUE; it refuses to make or drop an index so named.
+     */
+    private static final String KEY_INDEX_PREFIX = "sqlite_autoindex_";
     private static final Pattern TYPE_WITH_LENGTH_PATTERN = Pattern.compile("(.+)\\s*\\(([0-9]+)\\)");
 
     public SQLiteMetaModel() {
@@ -248,7 +256,12 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
     public boolean isUtilityTable(@NotNull GenericTableBase table) {
         // Autoindex tables - are some kind of index tables? No information about them. But they broke our ERD diagrams.
         // Let's hide these "tables" deeper.
-        return table.getName().startsWith("sqlite_autoindex_");
+        return table.getName().startsWith(KEY_INDEX_PREFIX);
+    }
+
+    @Override
+    public boolean isKeyIndex(@NotNull GenericTableIndex index) {
+        return index.getName().startsWith(KEY_INDEX_PREFIX);
     }
 
     @Override

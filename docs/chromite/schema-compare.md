@@ -1081,6 +1081,37 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - **한계.** 키의 앞 열만 가리키는 외래 키는 그 열로 시작하는 키·인덱스가 바뀌면 다른 인덱스가 남아 서버가 받아 줄 때도 지우고 다시 만든다. 그 키·인덱스를
   아주 지우는 스크립트에서 원본에 없는 그 외래 키는 위 "참조되는 키의 외래 키"처럼 주석과 함께 지우기만 한다.
 
+### ALTER TABLE이 없는 대상의 키 (2026-12-26, 결함 731)
+
+- 증상: 대상이 SQLite면 스크립트가 기본 키·UNIQUE·외래 키를 `ALTER TABLE … ADD …`로 써서 SQLite가 구문 오류로 거절했다. SQLite가 키로 만든 인덱스
+  (`sqlite_autoindex_…`)도 일반 인덱스로 읽어, SQLite가 거절하는 `CREATE/DROP INDEX sqlite_autoindex_…`를 썼다.
+- 원인: `SchemaScriptGenerator.addKey`·`addForeignKey`·`addOwnForeignKey`가 대상을 보지 않고 표준 문장을 썼다. 방언은 이미 답을 갖고 있다
+  (`SQLDialect.supportsAlterTableStatement`).
+- 고친 것: 방언이 `ALTER TABLE`을 지원하지 않는 대상(SQLite·LibSQL·D1, Hive, Databricks, CUBRID 샤드)만 다른 길로 간다. 판단과 키 만들기는 테이블 복사(결함 729)와 함께
+  쓰는 `SQLCreateTableKeys`에 있다. 다른 대상의 스크립트는 한 글자도 바뀌지 않는다.
+
+| 대상의 객체 | 스크립트 |
+|---|---|
+| 새 테이블의 기본 키·UNIQUE | 대상의 키 관리자로 같은 명령 컨텍스트에 만들어 `CREATE TABLE` 안에 |
+| 새 테이블의 외래 키 | 새 테이블을 모두 만든 뒤 외래 키 관리자로 넣고, 참조되는 테이블부터 씀. 서로 참조하면 SQLite는 뒤에 만드는 테이블도 참조하고, 다른 대상은 주석 |
+| 참조 테이블·열이 대상에 없거나, 있는 참조 테이블의 그 열에 고유 키가 없거나, 관리자가 만들 수 없는 키(Hive의 외래 키) | 주석 `script_cannot_create`. 고유 키가 없는 열을 가리키면 SQLite는 만들기는 받지만 외래 키를 검사하는 연결에서 두 테이블의 변경을 거절한다 |
+| 있는 테이블에 원본에만 있는 키 / 대상에만 있는 기본 키·UNIQUE / 다른 키 | 주석(`script_cannot_create` / `script_cannot_drop` / `script_cannot_change_key`). 대상의 키는 그대로 |
+| 대상에만 있는 외래 키 | 전처럼 SQLite 관리자의 테이블 다시 만들기. 한 테이블의 외래 키는 한 번에 지움(따로 지우면 뒤의 문장이 앞에서 지운 키를 되살렸다). 관리자가 거절하면 주석과 그 까닭 |
+| 기본 키·UNIQUE의 열 지우기, 기본값 없는 NOT NULL 열 더하기(SQLite) | 주석 |
+| 드라이버가 문장을 쓰지 않는 NOT NULL·DEFAULT 변경 | 주석 `script_cannot_change_column`(전에는 말없이 빠짐) |
+
+- 키 이름: 관리자는 언제나 이름을 쓴다. 같은 종류 DB에서 정의가 선언한 이름은 그대로, 나머지는 `<테이블>_pk`, `_uk`, `_fk`(둘째부터 번호)다.
+- SQLite의 UNIQUE 읽기: 드라이버는 UNIQUE 제약을 `sqlite_autoindex_…` 인덱스로만 알려 준다. 대상이 이런 DB일 때만 비교기가 그 인덱스를 UNIQUE로 읽는다
+  (`GenericMetaModel.isKeyIndex`). 원본이 SQLite이고 대상이 다른 DB인 비교는 전과 같다.
+- 하지 않은 것: 있는 테이블을 새로 만들어 키를 더하기(만들기·복사·이름 바꾸기)는 새 기능이다.
+- 확인: PostgreSQL·SQL Server·MariaDB·Oracle·SQLite 원본(기본 키, 복합 키, UNIQUE, 고유 인덱스, 외래 키와 그 규칙, 자기 참조, 서로 참조, identity)을 빈 SQLite 파일과 일부만
+  채운 파일에 비교해 10개 스크립트를 만들고 쿼리 창에서 실행했다. 고치기 전에는 SQLite가 문장의 44~70 %를 거절했고(예: PostgreSQL → 빈 파일 32개 중 20개) 이제 거절이 없다.
+  키는 다른 연결에서 `PRAGMA table_info`·`index_list`·`foreign_key_list`·`foreign_key_check`로 읽어 원본과 맞춰 보았고, 있던 행은 그대로다. 다른 대상(PostgreSQL·
+  SQL Server·MariaDB·Oracle, 원본 다섯 가지, 빈 대상과 일부 대상, 40쌍)의 스크립트는 고치기 전과 바이트까지 같다.
+- 다시 비교하면 남는 것: 위의 주석 항목, 그리고 SQLite 모델이 다르게 읽는 것. 문자열 형식의 길이(`varchar(10)`), 인덱스 열의 `DESC`(같은 인덱스를 지우고 다시 만드는 문장이 나온다), 기본 키가
+  아닌 열(UNIQUE, 고유 인덱스)을 가리키는 외래 키(드라이버가 참조 키로 언제나 기본 키 이름을 알려 주어 `ForeignKeysCache`가 열을 잃는다). 스크립트의 결함이 아니라 읽기의 결함이다.
+- 확인하지 못한 것: Hive, Databricks, CUBRID 샤드는 서버가 없어 관리자 코드로만 판단했다.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -1319,3 +1350,6 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   만든 프로시저, 한 번 읽은 뒤 지운 프로시저·트리거, 권한 없는 `guest` 세션, 데이터 정렬이 다른 DB의 `]`·따옴표·한글 이름). 보통 모듈의 DDL은 고치기 전과
   같다. CLR 모듈은 시험하지 않았다. 일반 SQL Server 모델(`SQLServerMetaModel`)은 전처럼 빈 글이다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   SQL Server 뷰·루틴·트리거의 DDL 탭·DDL 보기·SQL 생성·Modify, 스키마 DDL, Schema Compare
+- 2026-12-26 결함 731(`chromite/task-731-compare-without-alter-table`): `ALTER TABLE`이 없는 대상(SQLite 등)의 새 테이블은 키와 외래 키를 `CREATE TABLE` 안에
+  넣고, 있는 테이블에서 할 수 없는 변경은 주석으로 씀(위 "ALTER TABLE이 없는 대상의 키"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·Hive·
+  Databricks·CUBRID 샤드가 대상인 Schema Compare, 그 대상으로의 테이블 복사(키 규칙을 공통 클래스로 옮김)

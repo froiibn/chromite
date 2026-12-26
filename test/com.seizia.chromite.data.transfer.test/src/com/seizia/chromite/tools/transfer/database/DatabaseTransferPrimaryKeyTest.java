@@ -37,11 +37,13 @@ import java.util.List;
  * Regression tests of the primary key that Copy Tables creates on a new target table ({@code DatabaseTransferUtils},
  * docs/chromite/swing-data-transfer.md): the source table's declared primary key, in key order.
  *
- * 설계: 새 테이블 DDL은 이 키 이름으로 {@code ALTER TABLE ... ADD PRIMARY KEY}를 만들고 키 열을 NOT NULL로 한다. 고유 키는 NULL을 허용할 수
- * 있어 기본 키로 쓰면 안 되므로, 선언된 기본 키만 키 순서대로 읽는지 확인한다. 읽기 메서드는 private이라 리플렉션으로 부른다.
+ * 설계: 새 테이블 DDL은 이 키 열로 기본 키를 만들고(보통 {@code ALTER TABLE ... ADD PRIMARY KEY}, 그 문장이 없는 SQLite 등에서는
+ * {@code CREATE TABLE} 안) 키 열을 NOT NULL로 한다. 고유 키는 NULL을 허용할 수 있어 기본 키로 쓰면 안 되므로, 선언된 기본 키만 키 순서대로 읽는지
+ * 확인한다. 읽기 메서드는 private이라 리플렉션으로 부른다.
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/regression-tests.md "데이터")
+ * - 2026-12-26 키를 CREATE TABLE 안에 넣는 대상이 있다는 것을 설계 설명에 넣음(시험은 그대로)
  */
 public class DatabaseTransferPrimaryKeyTest {
 

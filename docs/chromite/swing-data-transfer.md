@@ -1552,3 +1552,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-26 결함 729(`chromite/task-729-copy-to-sqlite`): `ALTER TABLE`이 없는 대상(SQLite 등)의 새 테이블은 기본 키를 `CREATE TABLE` 안에 넣고, 키가 없는
   대상에는 키 문장을 만들지 않음(전에는 키 문장이 실패해 빈 테이블만 남고 행이 복사되지 않음). 다른 대상의 문장은 그대로. 위 "남은 매핑과 기본 키". 회귀 테스트는
   실행하지 않았다(영향받을 수 있는 기능: 새 테이블을 만드는 테이블·데이터베이스 복사와 그 저장된 작업, 대상 DDL 탭).
+- 2026-12-26 결함 731: 키를 `CREATE TABLE` 안에 넣는 규칙을 Schema Compare와 함께 쓰는 `SQLCreateTableKeys`로 옮김(문장은 그대로).
+  [schema-compare.md](schema-compare.md) "ALTER TABLE이 없는 대상의 키"
