@@ -49,6 +49,7 @@ UPDATE·DELETE를 실행하기 직전에 바뀔 행의 원래 값을 읽어, 그
 
 - **키.** 기본 키, 없으면 모든 열이 NOT NULL인 유니크 키. 조건이 있는 인덱스, 꺼진 키, 식의 인덱스는 쓰지 않는다. 모든 열로 만든 조건은 값이 같은 다른 행까지
   바꿀 수 있어 쓰지 않는다. DELETE에는 키가 필요 없다.
+  조인한 문장의 DELETE에는 필요할 때가 있다(아래 "조인").
   UPDATE가 바꿀 수 있는 열이 든 키도 쓰지 않고 다음 유니크 키를 찾는다. SET의 열, 계산 열과 생성 열, 서버가 스스로 바꾸는 열,
   자기 참조의 `ON UPDATE CASCADE`를 따라 바뀌는 열이다. SET에 없는 식별 열은 쓸 수 있다.
 - **열과 테이블.** 문장을 실행할 세션에서 카탈로그를 읽는다. 서버가 그 문장의 이름을 풀 때와 같게 풀리고, 이 트랜잭션이 바꾼 정의도 보인다.
@@ -64,7 +65,7 @@ UPDATE·DELETE를 실행하기 직전에 바뀔 행의 원래 값을 읽어, 그
 
 | 거절 | 이유 |
 |---|---|
-| 셀 수 없는 문장(조인, `TOP`·`LIMIT` 등), 셀 수 없는 트랜잭션 | 어느 행이 바뀔지 확실하지 않다. "바뀔 행 미리 보기"의 규칙 그대로. SQL Server·MariaDB·MySQL의 열린 트랜잭션이 여기에 든다 |
+| 셀 수 없는 문장(`TOP`·`LIMIT` 등, 아래 "조인"이 받지 않는 조인), 셀 수 없는 트랜잭션 | 어느 행이 바뀔지 확실하지 않다. "바뀔 행 미리 보기"의 규칙 그대로. SQL Server·MariaDB·MySQL의 열린 트랜잭션이 여기에 든다 |
 | 키가 없는 테이블의 UPDATE | 행을 다시 찾을 수 없다 |
 | 키가 모두 바뀔 수 있는 UPDATE(계산 열이 든 키 포함) | 저장한 키가 행을 찾지 못하거나 다른 행을 찾는다 |
 | 키의 형식이 실수, `money`처럼 정확히 비교할 수 없는 것인 UPDATE | 키가 없는 것과 다른 문구로 알린다 |
@@ -103,6 +104,68 @@ SELECT가 주는 값을 바꾸는 설정이다. "같음"은 그 설정으로 왕
 
 `max_allowed_packet`은 세션에서 바꿀 수 없고, 넘는 값은 서버가 오류로 알린다.
 
+## 조인
+
+다른 테이블과 이어 행을 고르는 UPDATE·DELETE, 그리고 읽기만 하는 `WITH`가 앞에 붙은 문장이다. 행 수 세기, 처음 10행, 스크립트가 모두 같은 SELECT를 쓴다.
+
+| DB | 받는 형태 |
+|---|---|
+| SQL Server | `UPDATE a SET … FROM T a JOIN U u ON … [WHERE …]`, `UPDATE T SET … FROM T JOIN U …`, `UPDATE T SET … FROM U u WHERE …`, `DELETE [FROM] a FROM T a JOIN U u ON …` |
+| PostgreSQL | `UPDATE T [[AS] a] SET … FROM U u [JOIN …] [WHERE …]`, `DELETE FROM T [[AS] a] USING U u [JOIN …] [WHERE …]` |
+| Oracle(23ai부터 있는 문법) | `UPDATE T [a] SET … FROM U u …`, `DELETE [FROM] T [a] FROM U u …`, `DELETE [FROM] T [a] USING U u …` |
+| MariaDB·MySQL | `UPDATE T a JOIN U u ON … SET a.x = … [WHERE …]`, `UPDATE T a, U u SET …`, `DELETE a FROM T a JOIN U u ON …`, `DELETE FROM a USING T a JOIN U u ON …` |
+| SQLite | `UPDATE T [AS a] SET … FROM U u [JOIN …] [WHERE …]` |
+
+- 다른 테이블 자리에는 테이블, 뷰, `(SELECT …) 별칭`, `(VALUES …) 별칭`, `WITH`의 이름이 온다. 조인은 쉼표, `[INNER]`, `LEFT`, `RIGHT`, `FULL [OUTER]`, `CROSS`이고
+  조건은 `ON`이나 `USING (…)`이다.
+- `WITH`는 위 형태와 조인 없는 형태 앞에 온다. Oracle은 이 문법이 없다. MariaDB 11.8도 없어서, 수는 보이지만 실행하면 서버가 문법 오류로 거절한다.
+  T-SQL의 `;WITH`도 받는다.
+
+### 바뀌는 테이블
+
+서버가 정하는 대로 정하고, 확실하지 않으면 세지 않는다. 세지 못한 이유는 확인란 아래에 있고, 길면 줄을 바꾼다.
+
+- **SQL Server.** 한 부분으로 된 이름은 FROM의 별칭이 먼저다. 별칭이 아니면 FROM에서 같은 테이블인 자리 하나를 찾는다. 스키마를 붙였는지, 별칭이 있는지는 상관없다.
+  둘 이상이면 별칭 없는 하나이고, 그것도 없으면 서버가 모호하다고 거절하므로 세지 않는다. FROM에 없으면 조건에 맞는 모든 행이 바뀐다.
+  이름과 테이블은 서버에 물어 견준다. 테이블은 `OBJECT_ID`와 `DB_ID`가 모두 같아야 같다. 개체 번호는 데이터베이스 안에서만 하나뿐이라, 복원한 사본이나 같은
+  스크립트로 만든 데이터베이스의 테이블은 번호가 같다. 별칭은 현재 데이터베이스의 데이터 정렬로 견준다.
+  FROM에 있는 것이 대상의 동의어나 뷰면 서버는 다른 것으로 본다. 대상이 FROM에 없는 문장이 되어 조건에 맞는 모든 행이 바뀌고, 그렇게 센다.
+  이름의 마지막 부분이 대상과 같은 다른 테이블이 별칭 없이 FROM에 있으면 세지 않는다. 서버가 그것을 대상으로 삼는 때가 있다
+  (`UPDATE T … FROM 다른DB.dbo.T`는 다른 데이터베이스의 테이블을 바꾼다).
+- **PostgreSQL, Oracle, SQLite.** 맨 앞의 테이블이다. 같은 이름의 `WITH`나 FROM의 이름이 있으면 세지 않는다. `WITH t … UPDATE t`가 바꾸는 것은 진짜 테이블이지만 조건 안의 `t`는 그렇지 않다.
+- **MariaDB·MySQL.** UPDATE는 SET의 열에 붙은 이름이 정한다. 붙은 것이 없으면 서버에 열을 물어(`SHOW COLUMNS`) 한 테이블에만 있을 때만 받는다. 별칭의 대소문자는
+  `lower_case_table_names`를 따른다. 두 테이블을 바꾸는 문장은 세지 않는다. 별칭 없는 두 테이블의 마지막 이름이 같으면(`a.t JOIN b.t`) 세지 않는다.
+- 바뀌는 것은 테이블 자체여야 한다. `WITH`의 이름, 파생 테이블, 뷰, 동의어면 세지 않는다.
+
+### 행을 읽는 SELECT
+
+```sql
+-- 대상이 FROM 밖에 있을 때(PostgreSQL, Oracle, SQLite, FROM에 대상이 없는 SQL Server)
+SELECT … FROM T a WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE (사용자의 조건))
+-- 대상이 FROM 안에 있을 때(SQL Server, MariaDB, MySQL)
+SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE (사용자의 조건) AND a.키 = chr_rows.키)
+```
+
+- 짝이 여럿인 행도 한 번만 바뀌고 한 번만 센다. 서버가 알리는 수도 여섯 DB 모두 바뀐 대상 행의 수라 실행 뒤의 비교가 맞는다(MySQL은 드라이버가 조건에 맞은 행의 수를
+  받는다).
+- **UPDATE에서 한 행에 짝이 여럿이면 어느 값이 들어갈지는 서버가 정한다.** 되돌리기에는 상관없다. 어느 값이 들어가든 원래 값은 하나이고, 스크립트는 원래 값만 쓴다.
+  Oracle은 그런 문장을 오류(ORA-30926)로 거절한다.
+- 외부 조인에서 대상 쪽이 비어 NULL로 채워진 행은 바뀌는 행이 아니다. 키를 견주면 빠진다.
+- 안쪽과 바깥을 잇는 키는 NULL이 없는 유니크 키여야 한다. 그래서 대상이 FROM 안에 있으면 DELETE에도 키가 필요하다. UPDATE가 바꾸는 키여도 여기에는 쓸 수 있다. 실행 전에 읽기 때문이다.
+  두 쪽이 같은 열이라 데이터 정렬, 끝의 공백, 이진 값의 비교가 유니크 인덱스가 같다고 보는 것과 같다.
+  MySQL의 `TIMESTAMP`만 다르다. 세션의 시간대로 견주는 일이 있어 서머타임이 끝나는 한 시간의 두 값을 같다고 본다. 그 열이 든 키는 쓰지 않고 다음 유니크 키를 찾는다.
+- 처음 10행과 스크립트에는 대상 테이블의 열만 있다. 바깥에 대상 하나만 있어서다.
+
+### 받지 않는 것
+
+- 다시 읽으면 다른 행이 나올 수 있는 것: `TOP`, `LIMIT`, `FETCH`, 창 함수, `TABLESAMPLE`, `DISTINCT ON`, 난수 함수와 사용자 함수, 테이블 함수, `FOR UPDATE`,
+  MariaDB·MySQL·SQLite에서 `GROUP BY`에 없는 열을 집계 없이 고르는 하위 쿼리
+- `OUTPUT`, `RETURNING`, 힌트, 데이터를 바꾸는 `WITH`, 재귀 `WITH`
+- `APPLY`, `LATERAL`, `NATURAL`, `STRAIGHT_JOIN`, 괄호로 묶은 조인(`T a JOIN (U u JOIN V v ON …) ON …`), 뒤에 모은 `ON`, `ONLY`, `PIVOT`, 옛 시점 읽기, DB 링크
+- MariaDB·MySQL의 `DELETE t.*`, 별칭 없이 짧게 쓴 `DELETE t FROM db.t …`, `USING`으로 합친 열을 한정자 없이 SET에 쓴 문장, `SET db.t.x = …`
+- 임시 테이블을 바꾸는 문장(조인의 다른 쪽에는 쓸 수 있다)
+- JSQLParser가 읽지 못하는 문장(PostgreSQL `AS NOT MATERIALIZED` 등)
+
 ## 저장과 개인 정보
 
 - 폴더: 작업 공간의 `.metadata/chromite-undo`. 이름은 `<저장한 때>_<테이블>_<UPDATE 또는 DELETE>.sql`, UTF-8. 임시 파일에 쓴 뒤 이름을 바꾸므로 `.sql`은 늘 완전하다.
@@ -118,6 +181,7 @@ SELECT가 주는 값을 바꾸는 설정이다. "같음"은 그 설정으로 왕
 | `model.sql/exec/SQLUndoScript.java` | 열과 키 고르기, 한도, 행 읽기와 순서, 머리글, 다시 나눠 보기 |
 | `model.sql/exec/SQLUndoTable.java`와 `SQLUndoTableSQLServer`·`PostgreSQL`·`Oracle`·`MySQL`·`SQLite` | DB마다 카탈로그 읽기, 형식마다 읽는 식과 쓰는 리터럴 |
 | `model.sql/exec/SQLUndoText.java`, `SQLUndoRefusedException.java` | 문자열 리터럴, 이유가 있는 거절 |
+| `model.sql/exec/SQLAffectedRowsJoin.java` | 조인과 `WITH`가 있는 문장을 읽고, 실행할 세션에서 바뀌는 테이블을 찾아 SELECT를 만든다("조인") |
 | `model.sql/exec/SQLAffectedRowsPreview.java`, `SQLAffectedRowsQuery.java` | 같은 세션과 트랜잭션 규칙으로 확인(`checkUndo`)하고 저장(`save`) |
 | `ui.swing/UndoScripts.java` | 폴더, 파일, 기억한 선택, 30일 정리 |
 | `ui.swing/SqlConfirmDialog.java`, `SqlExecutionSafety.java` | 확인란, 저장하는 중, 모두 실행 |
@@ -133,10 +197,17 @@ SELECT가 주는 값을 바꾸는 설정이다. "같음"은 그 설정으로 왕
 - **자기 참조의 `ON UPDATE CASCADE`는 거절하지 않는다.** 참조되는 값은 유니크라 새 값에서 옛 값으로 하나씩만 이어진다. 스크립트가 참조된 열을 되돌리면
   서버가 따라온 행을 같은 규칙으로 다시 바꾼다. `SET NULL`과 `SET DEFAULT`는 원래 값을 잃어 되돌아오지 않는다.
 - **트리거가 키를 바꾸는지는 막지 않고 적는다.** 트리거의 일을 카탈로그로 알 수 없고, 트리거가 있는 테이블을 모두 거절하면 수정 시각만 적는 흔한 테이블까지 막힌다.
+- **조인한 행이 아니라 대상 테이블을 읽는다.** 조인한 결과에서 DISTINCT를 쓰면 LOB처럼 견줄 수 없는 열에서 실패하고, 열 이름이 다른 테이블과 겹친다. 대상 테이블을 읽고
+  조인을 `EXISTS`에 넣으면 열을 읽는 식, 형식 확인, 행의 순서가 조인 없는 문장과 같은 코드다.
+- **조인도 규칙은 하나다.** ON, 하위 쿼리, `WITH`의 부분에 WHERE의 규칙을 그대로 쓴다. 방언의 토큰으로 읽은 것과 JSQLParser가 읽은 것이 같을 때만 받는다. 파서는
+  `DELETE FROM a FROM …`을 읽지 못해, 사용자의 글 조각을 `SELECT 1 FROM … WHERE …`로 묶어 읽힌다.
+- **조인의 대상은 센 뒤가 아니라 세기 전에 카탈로그에서 확인한다.** 뷰나 동의어를 대상으로 알면 다른 행을 세게 된다. 그래서 조인한 문장은 테이블이 거절되면 수도 없다.
+  조인 없는 문장은 전처럼 수를 보이고 확인란만 막는다.
 - **UI가 아니라 `model.sql`에 둔다.** 결과 표 저장과 Chromite Agent가 나중에 함께 쓸 수 있다.
 
 ## 한계
 
+- 조인에 쓴 뷰 안의 난수나 `LIMIT`은 보지 않는다. 대소문자를 가리지 않는 정렬에서 `GROUP BY`·`DISTINCT`가 묶은 값의 대표를 다시 견주는 조건도 가리지 못한다.
 - 결과 표 저장, Chromite Agent, `@ai`, 예약 실행, MERGE, INSERT, TRUNCATE, DROP에는 없다.
 - 연쇄 동작이나 트리거가 바꾼 다른 행은 되돌리지 않는다. 다른 테이블의 행도, 다른 테이블을 거쳐 돌아온 같은 테이블의 행도 그렇다. 스크립트를 실행하면
   트리거가 다시 실행된다. 머리글에 적는다.
@@ -161,6 +232,18 @@ SELECT가 주는 값을 바꾸는 설정이다. "같음"은 그 설정으로 왕
 - 저장하고 실행하는 사이에 다른 세션이 행을 지움, `NOCOUNT`, 실행 중 연결 끊김과 멈춤, 일부만 바뀐 MyISAM 오류: 경고와 머리글. 실패한 문장은 파일 없음.
 - 끝 알림을 처리하는 중에 `RuntimeException`을 넣음(결과 메시지, 판단, 끝 알림 전체): 파일과 메시지가 남음.
 - 선택 기억(다시 시작한 뒤에도), 모두 실행, 30일 정리(이름이 다른 파일, 하위 폴더, 링크는 그대로), 진단 정보에 파일 없음.
+- 조인(2026-12-27):
+  - 만들어 낸 문장 1,500개(DB마다 250개. 조인 0~3개, 자기 조인, 외부 조인, 짝이 여럿인 행과 NULL 키, 파생 테이블, `WITH`)를 트랜잭션에서 실행해 센 수, 서버가
+    알린 수, 바뀐 행을 견주고, 스크립트로 되돌려 원래와 견준 뒤 롤백했다. 틀린 수나 되돌아오지 않은 행은 없다. 서버가 실행한 것은 1,409개, 나머지는 서버가
+    거절했고(Oracle의 한 행에 짝이 여럿인 UPDATE 등), 행이 맞은 것은 절반이 넘는다.
+  - 받는 문장과 받지 않는 문장 300가지 남짓: 이름과 별칭이 겹침, 인용한 이름, 스키마를 붙인 이름, 사이의 주석, 복합 키, 뷰, 동의어, 위 "받지 않는 것".
+  - 데이터베이스 둘에 걸친 문장(SQL Server): 같은 스크립트로 만들어 테이블의 개체 번호가 같은 두 데이터베이스에서, 만들어 낸 500개와 적어 둔 37개. 대상이 어느
+    쪽에 있든, 이름을 어떻게 쓰든(데이터베이스 이름의 대소문자, `DB..T`), 동의어와 뷰가 있어도 수, 바뀐 행, 되돌린 결과가 맞다. MariaDB·MySQL은 16개.
+  - 이진 값, 데이터 정렬, 끝의 공백, 실수, 시각이 든 키 28가지(SQL Server, MariaDB, MySQL).
+  - 화면에서 왕복: DB마다 2~5문장, 자동 커밋과 수동 커밋(SQLite는 자동 커밋만), 차이 0, 경고 없음. SQL Server는 임시 테이블과의 조인도.
+  - 조인이 없는 문장: 시험 문장 320개와 실행한 190개의 SELECT, 수, 행, 스크립트가 전과 글자까지 같다.
+  - 10만 행 테이블 둘의 조인을 세는 시간: 0.1~3.4초.
+- 거절 이유 전부를 한국어와 영어로 대화상자의 기본 크기에서 보았다. 잘리는 것이 없다.
 - 확인하지 못한 것: Altibase와 그 밖의 DB(만들지 않음), Oracle 데이터 가리기, 유니코드가 아닌 Oracle, 표에 적은 가장 낮은 버전, macOS와 Linux.
 
 ## 변경 이력
@@ -171,3 +254,5 @@ SELECT가 주는 값을 바꾸는 설정이다. "같음"은 그 설정으로 왕
 - 2026-12-26 작업 723(`chromite/task-723-undo-preview-defects`): 틀린 값을 되돌리는 경우를 막음. 계산 열이 든 키, `TEXTSIZE`, `character_set_results`,
   자기 참조의 `ON UPDATE SET NULL`, 행 보관 테이블. 거절 이유를 나누고(키의 형식, 숨긴 기본 키, `sql_select_limit`) 세션 설정의 표를 더함.
   함께 쓰는 세션의 트랜잭션에서는 저장하지 않음([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "트랜잭션"). 회귀 테스트는 실행하지 않았다
+- 2026-12-27 작업 765(`chromite/task-765-undo-joins`): 조인한 UPDATE·DELETE와 `WITH`가 앞에 붙은 문장도 세고 저장한다("조인"). 전에는 세지 못했다.
+  조인이 없는 문장은 그대로다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 두 실행 확인 질문

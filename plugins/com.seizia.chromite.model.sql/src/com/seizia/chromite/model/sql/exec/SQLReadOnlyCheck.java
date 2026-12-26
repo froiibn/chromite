@@ -220,6 +220,7 @@ import java.util.regex.Pattern;
  *   부르는 곳마다 먼저 묻는 "거절하는 연결인가"는 그대로 두고, 그 답을 이제 여기서 준다 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-27 WITH 뒤의 문장이 무엇인지 알려 주는 {@code getWordAfterWith}: 실행 확인이 {@code WITH … UPDATE}의 바뀔 행을 보임. 판단은 같다
  */
 public final class SQLReadOnlyCheck {
 
@@ -1840,6 +1841,23 @@ public final class SQLReadOnlyCheck {
             }
         }
         return statement >= 0 && isWritingHead(text, statement, nesting + 1, transactSql);
+    }
+
+    /**
+     * The first word of the statement after a leading WITH and its list, upper case; empty when the text has no such WITH.
+     * T-SQL is often written with a semicolon before the WITH.
+     */
+    @NotNull
+    static String getWordAfterWith(@NotNull String text) {
+        int start = skipSpaceAndComments(text, 0);
+        while (text.startsWith(";", start)) { //$NON-NLS-1$
+            start = skipSpaceAndComments(text, start + 1);
+        }
+        if (!nextWord(text, start).equals("WITH")) { //$NON-NLS-1$
+            return ""; //$NON-NLS-1$
+        }
+        int statement = getCteStatementStart(text, wordEnd(text, start), null);
+        return statement < 0 ? "" : nextWord(text, statement); //$NON-NLS-1$
     }
 
     /**

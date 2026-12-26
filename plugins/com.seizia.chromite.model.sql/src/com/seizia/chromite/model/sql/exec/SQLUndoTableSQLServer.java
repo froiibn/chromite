@@ -52,6 +52,23 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
 
     private boolean identity;
 
+    /**
+     * An object id is unique only in its database, and a copy of a database has the same ids. The databases are compared
+     * by their ids too: names go by the collation of the server, a comparison in SQL by that of the current database.
+     *
+     * @return an expression that is 1 when both literals name the same object
+     */
+    @NotNull
+    static String getSameObject(@NotNull String nameLiteral, @NotNull String otherLiteral) {
+        return "CASE WHEN OBJECT_ID(" + nameLiteral + ") = OBJECT_ID(" + otherLiteral + ")"
+            + " AND DB_ID(" + getDatabase(nameLiteral) + ") = DB_ID(" + getDatabase(otherLiteral) + ") THEN 1 ELSE 0 END";
+    }
+
+    @NotNull
+    private static String getDatabase(@NotNull String nameLiteral) {
+        return "COALESCE(PARSENAME(" + nameLiteral + ", 3), DB_NAME())";
+    }
+
     @Override
     void load(@NotNull Reader reader, @NotNull SQLAffectedRowsQuery.Target target) throws DBException {
         checkNames(target.parts(), 3);
@@ -62,7 +79,7 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
         String[] server = readRow(reader, "SELECT CONVERT(varchar(20), SERVERPROPERTY('EngineEdition')),"
             + " CONVERT(varchar(20), SERVERPROPERTY('ProductMajorVersion')), CASE WHEN @@VERSION LIKE '%Babelfish%' THEN 1 ELSE 0 END,"
             + " CONVERT(varchar(20), OBJECT_ID(" + nameLiteral + ")), PARSENAME(" + nameLiteral + ", 4),"
-            + " COALESCE(PARSENAME(" + nameLiteral + ", 3), DB_NAME()),"
+            + " " + getDatabase(nameLiteral) + ","
             + " (SELECT CONVERT(varchar(20), transaction_isolation_level) FROM sys.dm_exec_sessions WHERE session_id = @@SPID),"
             + " CONVERT(varchar(20), @@TEXTSIZE)");
         if (server[0] == null || !ENGINE_EDITIONS.contains(server[0]) || toInt(server[1]) < MIN_VERSION || isTrue(server[2])) {

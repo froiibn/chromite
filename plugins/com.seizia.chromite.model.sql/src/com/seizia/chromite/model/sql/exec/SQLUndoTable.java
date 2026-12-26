@@ -48,6 +48,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 자기 참조의 ON UPDATE 동작을 읽음({@link SelfReference#onUpdate}): 참조된 열을 바꾸면 다른 행이 말없이 비워졌다
+ * - 2026-12-27 조인이 키로 행을 이을 수 있는지({@link #isEqualOnlyToItself}) (작업 765)
  */
 abstract class SQLUndoTable {
 
@@ -166,6 +167,14 @@ abstract class SQLUndoTable {
      */
     @Nullable
     abstract Column findColumn(@NotNull SQLAffectedRowsQuery.Name name);
+
+    /**
+     * Whether {@code a.column = b.column} over two readings of this table tells the values of a unique key apart as its
+     * index does.
+     */
+    boolean isEqualOnlyToItself(@NotNull Column column) {
+        return true;
+    }
 
     @Nullable
     final Column findColumn(@NotNull String name) {
