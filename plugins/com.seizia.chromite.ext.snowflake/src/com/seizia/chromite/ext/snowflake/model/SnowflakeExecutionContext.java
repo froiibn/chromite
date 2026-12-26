@@ -51,6 +51,8 @@ import java.sql.SQLException;
  * 하지 않도록 {@link #isDefaultSchemaLoaded}로 먼저 답한다.
  *
  * 변경 이력:
+ * - 2026-12-27 원본 세션의 데이터베이스·스키마를 목록의 개체가 아니라 이름으로 받음({@link #setDefaultsFrom}). 스키마 목록을 읽지 않고,
+ *   거절되면 세션의 값을 읽음 (작업 795, docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
  * - 2026-11-22 {@link #isDefaultSchemaLoaded} 추가(앱 변경 #164, docs/chromite/swing-explorer-productivity.md "기본값 굵게 표시")
  */
 class SnowflakeExecutionContext extends GenericExecutionContext {
@@ -63,6 +65,35 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
 
     SnowflakeExecutionContext(JDBCRemoteInstance instance, String purpose) {
         super(instance, purpose);
+    }
+
+    /**
+     * Gives this session the current database and schema of another session of the connection (a session opened again by
+     * Invalidate/Reconnect or after it was lost, or a new query window session) by the names that session holds. What
+     * cannot be set (dropped, no access since) is read from the session. The schema list is not read: Invalidate/Reconnect
+     * runs this under the instance's exclusive lock.
+     */
+    void setDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull SnowflakeExecutionContext source) throws DBException {
+        // Taken first: a session is reopened from itself
+        String databaseName = source.activeDatabaseName;
+        String schemaName = source.activeSchemaName;
+        activeDatabaseName = null;
+        activeSchemaName = null;
+        try {
+            if (!CommonUtils.isEmpty(databaseName)) {
+                setActiveDatabase(monitor, databaseName);
+                activeDatabaseName = databaseName;
+            }
+            if (!CommonUtils.isEmpty(schemaName)) {
+                setActiveSchema(monitor, schemaName);
+                activeSchemaName = schemaName;
+            }
+        } catch (DBCException e) {
+            log.warn("Can't set active schema '" + schemaName + "' of database '" + databaseName + "': " + e.getMessage());
+        }
+        if (CommonUtils.isEmpty(activeDatabaseName) || CommonUtils.isEmpty(activeSchemaName)) {
+            refreshDefaults(monitor, false);
+        }
     }
 
     @Nullable
@@ -125,17 +156,8 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         @NotNull GenericCatalog catalog,
         @Nullable GenericSchema schema
     ) throws DBCException {
-        setDefaultCatalog(monitor, catalog, schema, false);
-    }
-
-    void setDefaultCatalog(
-        @NotNull DBRProgressMonitor monitor,
-        @NotNull GenericCatalog catalog,
-        @Nullable DBSObject schema,
-        boolean force
-    ) throws DBCException {
         String catalogName = catalog.getName();
-        if (!force && catalogName.equals(activeDatabaseName) && (schema == null || schema.getName().equals(activeSchemaName))) {
+        if (catalogName.equals(activeDatabaseName) && (schema == null || schema.getName().equals(activeSchemaName))) {
             return;
         }
         DBSObject oldActiveDatabase = getDefaultCatalog();
@@ -151,7 +173,7 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         DBUtils.fireObjectSelectionChange(oldActiveDatabase, catalog, this);
 
         if (schema != null) {
-            setDefaultSchema(monitor, schema, force);
+            setDefaultSchema(monitor, schema);
         }
     }
 
@@ -160,20 +182,12 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         @NotNull DBRProgressMonitor monitor,
         @Nullable GenericSchema newActiveSchema
     ) throws DBCException {
-        setDefaultSchema(monitor, newActiveSchema, false);
-    }
-
-    void setDefaultSchema(
-        @NotNull DBRProgressMonitor monitor,
-        @Nullable DBSObject newActiveSchema,
-        boolean force
-    ) throws DBCException {
         GenericSchema oldActiveSchema = getDefaultSchema();
         if (newActiveSchema == null) {
             activeSchemaName = null;
         } else {
             String newSchemaName = newActiveSchema.getName();
-            if (!force && newSchemaName.equals(activeSchemaName)) {
+            if (newSchemaName.equals(activeSchemaName)) {
                 return;
             }
             setActiveSchema(monitor, newSchemaName);

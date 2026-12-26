@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.cloudflare.d1.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericCatalog;
 import com.seizia.chromite.ext.generic.model.GenericExecutionContext;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
@@ -31,12 +32,22 @@ import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Objects;
 
+/**
+ * Cloudflare D1 session: the database it is in.
+ *
+ * 변경 이력:
+ * - 2026-12-27 원본 세션의 데이터베이스를 목록의 개체가 아니라 이름으로 받고, 기록은 언제나 세션에서 읽음 (작업 795,
+ *   docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
+ */
 final class CloudflareD1ExecutionContext extends GenericExecutionContext {
+    private static final Log log = Log.getLog(CloudflareD1ExecutionContext.class);
+
     private static final String URL_PREFIX = "jdbc:d1://";
     private final String databaseId;
     private String catalogName;
@@ -136,15 +147,20 @@ final class CloudflareD1ExecutionContext extends GenericExecutionContext {
 
     @Override
     public void initDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull GenericExecutionContext context) throws DBCException {
-        GenericCatalog catalog = context.getDefaultCatalog();
-        if (this.databaseId == null && catalog != null) {
-            this.setDefaultCatalog(monitor, catalog, null);
-        } else {
-            try {
-                this.refreshDefaults(monitor, false);
-            } catch (DBException e) {
-                throw new DBCException(e, this);
+        // Taken first: a session is reopened from itself
+        String name = context.getDefaultCatalogCached();
+        this.catalogName = null;
+        if (this.databaseId == null && !CommonUtils.isEmpty(name)) {
+            try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Select D1 database")) {
+                session.setCatalog(name);
+            } catch (SQLException e) {
+                log.warn("Can't select D1 database '" + name + "': " + e.getMessage());
             }
+        }
+        try {
+            this.refreshDefaults(monitor, false);
+        } catch (DBException e) {
+            throw new DBCException(e, this);
         }
     }
 

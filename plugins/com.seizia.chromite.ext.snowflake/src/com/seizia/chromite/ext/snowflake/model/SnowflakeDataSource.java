@@ -20,9 +20,7 @@ package com.seizia.chromite.ext.snowflake.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.ext.generic.model.GenericCatalog;
 import com.seizia.chromite.ext.generic.model.GenericDataSource;
-import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.ext.snowflake.SnowflakeConstants;
 import com.seizia.chromite.ext.snowflake.SnowflakeUtils;
 import com.seizia.chromite.ext.snowflake.model.auth.SnowflakeAuthModelSnowflake;
@@ -40,6 +38,13 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 
+/**
+ * Snowflake data source.
+ *
+ * 변경 이력:
+ * - 2026-12-27 새 세션이 원본 세션의 데이터베이스·스키마를 이름으로 받음, 웨어하우스보다 먼저 (작업 795,
+ *   docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
+ */
 public class SnowflakeDataSource extends GenericDataSource {
 
     private static final String APPLICATION_PROPERTY = "application";
@@ -146,21 +151,16 @@ public class SnowflakeDataSource extends GenericDataSource {
         @Nullable JDBCExecutionContext initFrom
     ) throws DBException {
         SnowflakeExecutionContext executionContext = (SnowflakeExecutionContext) context;
+        if (initFrom != null) {
+            // Before the warehouse: when that is refused, the names must be this session's own already
+            executionContext.setDefaultsFrom(monitor, (SnowflakeExecutionContext) initFrom);
+        }
         String warehouse = SnowflakeUtils.getWarehouse(container.getActualConnectionConfiguration());
         if (!CommonUtils.isEmpty(warehouse)) {
             executionContext.setActiveWarehouse(monitor, warehouse);
         }
         if (initFrom == null) {
             executionContext.refreshDefaults(monitor, true);
-            return;
-        }
-        SnowflakeExecutionContext executionMetaContext = (SnowflakeExecutionContext) initFrom;
-        GenericCatalog defaultCatalog = executionMetaContext.getDefaultCatalog();
-        GenericSchema defaultSchema = executionMetaContext.getDefaultSchema();
-        if (defaultCatalog != null) {
-            executionContext.setDefaultCatalog(monitor, defaultCatalog, defaultSchema, true);
-        } else if (defaultSchema != null) {
-            executionContext.setDefaultSchema(monitor, defaultSchema, true);
         }
     }
 }

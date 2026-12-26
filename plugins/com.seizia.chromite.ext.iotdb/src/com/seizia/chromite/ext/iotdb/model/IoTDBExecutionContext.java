@@ -46,6 +46,10 @@ import java.sql.SQLException;
  * string literal, while IoTDB requires an identifier. Execute {@code USE}
  * directly for table-dialect connections and keep the generic behavior for the
  * tree dialect.
+ *
+ * 변경 이력:
+ * - 2026-12-27 원본 세션의 데이터베이스를 서버가 거절하면 옛 이름을 두지 않고 세션의 값을 읽음 (작업 795,
+ *   docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
  */
 class IoTDBExecutionContext extends GenericExecutionContext {
     private static final Log log = Log.getLog(IoTDBExecutionContext.class);
@@ -113,12 +117,24 @@ class IoTDBExecutionContext extends GenericExecutionContext {
             return;
         }
 
+        // Taken first: a session is reopened from itself
         String databaseName = context instanceof IoTDBExecutionContext iotdbContext
             ? iotdbContext.activeDatabaseName
             : context.getDefaultSchemaCached();
+        activeDatabaseName = null;
         if (CommonUtils.isNotEmpty(databaseName)) {
-            setActiveDatabase(monitor, databaseName);
-            activeDatabaseName = databaseName;
+            try {
+                setActiveDatabase(monitor, databaseName);
+                activeDatabaseName = databaseName;
+                return;
+            } catch (DBCException e) {
+                log.warn("Can't set active database '" + databaseName + "': " + e.getMessage());
+            }
+        }
+        try {
+            refreshDefaults(monitor, false);
+        } catch (DBException e) {
+            throw new DBCException(e.getMessage(), e, this);
         }
     }
 

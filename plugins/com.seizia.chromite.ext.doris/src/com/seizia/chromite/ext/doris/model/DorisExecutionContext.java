@@ -41,6 +41,10 @@ import java.sql.SQLException;
 /**
  * Doris Execution Context - manages active catalog and database context.
  * Supports 2-level context: Catalog and Database (schema).
+ *
+ * 변경 이력:
+ * - 2026-12-27 원본 세션의 카탈로그·데이터베이스를 서버가 거절하면 옛 이름을 두지 않고 세션의 값을 읽음 (작업 795,
+ *   docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
  */
 public class DorisExecutionContext extends JDBCExecutionContext
         implements DBCExecutionContextDefaults<DorisCatalog, DorisDatabase> {
@@ -84,13 +88,30 @@ public class DorisExecutionContext extends JDBCExecutionContext
         this.activeDatabaseName = activeDatabaseName;
     }
 
-    void initDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull DorisExecutionContext context) throws DBCException {
-        if (!CommonUtils.isEmpty(context.activeCatalogName)) {
-            setCurrentCatalog(monitor, context.activeCatalogName);
-            activeCatalogName = context.activeCatalogName;
+    /**
+     * Gives this session the current catalog and database of another session of the connection (a session opened again by
+     * Invalidate/Reconnect or after it was lost, or a new query window session). What cannot be set (dropped, no access
+     * since) is read from the session.
+     */
+    void initDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull DorisExecutionContext context) throws DBException {
+        // Taken first: a session is reopened from itself
+        String catalogName = context.activeCatalogName;
+        String databaseName = context.activeDatabaseName;
+        activeCatalogName = null;
+        activeDatabaseName = null;
+        try {
+            if (!CommonUtils.isEmpty(catalogName)) {
+                setCurrentCatalog(monitor, catalogName);
+                activeCatalogName = catalogName;
+            }
+            if (!CommonUtils.isEmpty(databaseName)) {
+                setCurrentDatabase(monitor, databaseName);
+            }
+        } catch (DBCException e) {
+            log.warn("Can't set current database '" + databaseName + "' of catalog '" + catalogName + "': " + e.getMessage());
         }
-        if (!CommonUtils.isEmpty(context.activeDatabaseName)) {
-            setCurrentDatabase(monitor, context.activeDatabaseName);
+        if (CommonUtils.isEmpty(activeCatalogName) || CommonUtils.isEmpty(activeDatabaseName)) {
+            refreshDefaults(monitor, false);
         }
     }
 

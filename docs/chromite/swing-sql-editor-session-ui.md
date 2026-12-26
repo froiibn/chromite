@@ -462,8 +462,8 @@ Oracle(#165)은 이미 이름으로 받고, 받지 못하면 세션의 실제 �
 - 앱 변경 #186 뒤에는 닫힌 세션을 읽기가 다시 열 때(`JDBCExecutionContext.getConnection`)도 `initFrom`이 그 문맥 자신이라 같은 길(이름으로 받기, 못 받으면
   이름만 읽기)을 지난다. 그 길은 목록 캐시를 쥔 스레드에서도 올 수 있어, 이 길에서 목록을 읽지 않는 것이 더 중요하다.
 
-**같은 원인을 본 다른 곳(코드 읽기):** Generic(Altibase 포함)의 `GenericExecutionContext.initDefaultsFrom`은 원본 기본값을 개체로 찾지 못하면 데이터 소스의
-기본 카탈로그/스키마로 `USE`/`setSchema` 하고 그 이름을 가지므로 표시와 세션은 같다(필터로 숨긴 스키마는 선택을 잃음). 바꾸지 않았다.
+**같은 원인을 본 다른 곳(코드 읽기):** Generic(Altibase 포함)의 `GenericExecutionContext.initDefaultsFrom`도 원본 기본값을 개체로 찾았다. 찾지 못하면
+표시와 세션이 달랐고, 작업 795에서 고쳤다(아래 "세션을 다시 열 때 옛 이름을 남기던 곳").
 DB2(`DB2DataSource`)와 Exasol(`ExasolDataSource`)은 원본의 스키마를 개체(`getDefaultSchema()`, 목록 캐시에서만 찾음)로 받아, 목록을 읽지 않았거나
 목록에 없으면 null이라 아무것도 하지 않았다(`setCurrentSchema(null)`은 기록만). SQL Server·MySQL과 같은 원인이라 같은 방식으로 고쳤다
 (`setCurrentSchemaFrom`: 이름으로 `SET CURRENT SCHEMA`/`OPEN SCHEMA`, 실패하면 세션의 스키마를 읽음, 그 읽기는 목록을 읽지 않음). 시험 서버가 없어
@@ -559,15 +559,64 @@ PostgreSQL에서는 DB마다 인스턴스(세션)가 따로다. 쿼리 창의 DB
 것도 시험 드라이버의 가정이다(기본 카탈로그 줄은 이 가정과 관계없다). DuckDB 파일
 연결은 창이 주 세션을 함께 쓰므로 새 창 줄은 새 세션이 아니다.
 
-**고치지 않은 비슷한 곳(코드 읽기):** 아래는 문장을 보내지만, 문장이 실패하거나 원본의 DB가 목록에 없으면 다시 연 세션이 옛 이름을 가진 채 남을 수 있다.
+문장은 보내지만 실패하거나 원본의 DB가 목록에 없으면 옛 이름이 남던 곳은 바로 아래 절.
 
-| 데이터 소스 | 남는 경우 |
+## 세션을 다시 열 때 옛 이름을 남기던 곳 (2026-12-27, 작업 795)
+
+- 증상: 쿼리에서 `USE`로 목록에 없는 DB(필터로 숨김, 목록을 읽은 뒤에 만듦)로 옮긴 창을 다시 연결하면, 창은 그 DB를 보이는데 새 세션은 연결의 기본 DB에 있었다.
+  창의 DB가 지워진 뒤 다시 연결해도 지워진 이름이 남았다.
+- 원인: 새 세션이 원본의 이름을 받는 코드가 이름을 목록의 개체로 찾아, 없으면 문장 없이 이름만 옮겼다. 다시 여는 세션은 자기 자신이 원본이라, 문장이 거절되어도 자기가 가진
+  옛 이름이 그대로 남았다.
+- 고친 것: 원본의 이름을 먼저 꺼내고, 그 이름으로 사용자가 고를 때와 같은 것을 보내고, 거절되면 세션에서 읽은 값을 기록한다. 이 길은 인스턴스의 배타 잠금 아래에서 돌므로
+  목록은 읽지 않는다.
+
+| 데이터 소스 | 바뀐 것 |
 |---|---|
-| Generic과 이를 쓰는 DB(`GenericExecutionContext.initDefaultsFrom`) | 문장 실패. 원본의 이름이 목록에 없고 기본 개체도 없으면 이름만 옮김 |
-| Doris, IoTDB(테이블 모델) | 문장 실패 |
-| Databricks | 문장 실패, 카탈로그가 목록에 없음. 스키마는 옮기지 않음 |
-| Snowflake | 문장 실패, DB가 목록에 없음. 이 길에서 스키마 목록도 읽음(배타 잠금 아래) |
-| Cloudflare D1 | 문장 실패 |
+| Generic과 이를 쓰는 DB(`GenericExecutionContext.initDefaultsFrom`) | 새 세션의 값을 먼저 읽고, 원본의 이름과 다를 때만 `setCatalog`/`setSchema` 또는 드라이버의 문장(`query-set-active-db`)을 보낸 뒤 다시 읽어 확인한다. JDBC는 드라이버가 `setCatalog`를 무시해도 된다고 정했고, PostgreSQL의 `SET search_path`는 없는 스키마도 받기 때문이다 |
+| Doris, IoTDB(테이블 모델) | 기록을 비우고 `SWITCH`·`USE`를 보낸다. 거절되면 세션의 값을 읽는다 |
+| Cloudflare D1 | 목록의 개체 대신 이름으로 `setCatalog`. 기록은 언제나 세션에서 읽는다 |
+| Databricks | 목록의 개체 대신 이름으로 `setCatalog`, 스키마도 `setSchema`로 옮긴다. 기록은 `CURRENT_CATALOG()`, `CURRENT_DATABASE()`로 읽는다. 창에 넘기는 카탈로그 이름이 스키마 이름이던 것도 고쳤다 |
+| Snowflake | 목록의 개체 대신 이름으로 `USE DATABASE`, `USE SCHEMA`. 스키마 목록을 읽지 않는다. 웨어하우스가 거절되어도 이름이 틀리지 않도록 웨어하우스보다 먼저 한다 |
+
+**Generic에서 정한 것:**
+- 세션이 말하지 못하는 이름은 적지 않는다. 하나의 예외: 드라이버의 문장을 서버가 받았는데 현재 값을 읽는 질의가 없거나 실패하면 보낸 이름을 적는다.
+- 이름이 카탈로그의 것인지 스키마의 것인지를 세션마다 적는다(`apiEntityType`). 데이터 소스의 값(`selectedEntityType`)은 실행 중에 바뀌어, 스키마 이름을 `setCatalog`에 넣을 수 있었다.
+- 카탈로그가 있는 연결에서 드라이버가 스키마 이름만 남겼으면 아무것도 보내지 않는다. 어느 카탈로그의 스키마인지 기록에 없기 때문이다(아래 "남은 것").
+- 문장도 API도 없는 드라이버와 옛 ODBC 드라이버는 원본의 이름을 옮기지 않고 자기 세션의 값만 적는다.
+
+연결은 A, 창은 B(목록에 있음) 또는 C(목록에 없음). 칸은 "보이는 것 / 서버":
+
+| Generic, 진짜 서버 | C에서 Invalidate/Reconnect 전 | 후 | C를 지운 뒤 전 | 후 |
+|---|---|---|---|---|
+| MariaDB, `setCatalog` | C / A | C / C | - | A / A |
+| MariaDB, `USE` 문장(`active-entity-type` 없음, 있음) | C / A | C / C | - | A / A |
+| SQL Server, `use [?]` | C / A | C / C | C / A | A / A |
+| PostgreSQL(일반 공급자), `SET search_path` | C / C | C / C | C / 없음 | 없음 / 없음 |
+
+| 시험 드라이버 | C에서 Invalidate/Reconnect 전 | 후 | C를 지운 뒤 전 | 후 |
+|---|---|---|---|---|
+| Doris | C / C | C / C | C / A | A / A |
+| IoTDB(테이블 모델) | C / C | C / C | C / A | A / A |
+| Cloudflare D1 | A / A | C / C | - | A / A |
+| Databricks(스키마 C) | 스키마 A | 스키마 C | 스키마 A | 스키마 A |
+| Databricks, 카탈로그를 지움 | - | - | db2 / db1 | db1 / db1 |
+| Snowflake(스키마 C) | C / C | C / C | C / A | A / A |
+| Snowflake, DB를 지움 | - | - | db2 / db1 | db1 / db1 |
+| Generic, `setCatalog`를 무시하는 드라이버 | C / A | A / A | - | A / A |
+
+B를 고른 뒤 Invalidate/Reconnect, 끊긴 세션에서 실행, 주 세션이 B일 때 새 창은 전과 후 모두 B / B이다(다른 것은 둘: setCatalog를 무시하는
+드라이버는 전 B / A, 후 A / A. 일반 공급자의 PostgreSQL은 끊긴 세션에서 전과 후 모두 `public` / `public`, 아래 "남은 것").
+읽기 전용 연결의 결과는 읽고 쓰는 연결과 같다. SQLite는 바뀐 것이 없다. "-"는 재지 않은 칸이다.
+
+**확인하지 못한 것:** Doris, IoTDB, D1, Databricks, Snowflake는 서버와 드라이버가 없다. 작업 794처럼 MariaDB 앞에 문장을 바꾸고 기록하는 시험 드라이버를 두고 쟀다. 앱이 무엇을
+언제 보내는지는 확인했지만, 진짜 드라이버와 서버가 그렇게 답하는지는 확인하지 못했다. 특히 Databricks 드라이버의 `setCatalog`·`setSchema`, IoTDB 드라이버의 `getSchema`는 가정이다.
+Snowflake의 거절된 웨어하우스는 코드 읽기만 했다. Generic을 쓰는 나머지 DB도 각각 확인하지 않았다.
+
+**남은 것:**
+- 카탈로그와 스키마를 둘 다 말하는 드라이버를 Generic으로 쓰는 연결(파라미터 없이 등록한 SQL Server 드라이버, 코드로는 Trino도): 한 번 실행하면 기록이 스키마 이름(`dbo`)이 되고
+  창도 DB 대신 `dbo`를 보인다. 그 뒤 다시 연결하면 세션은 말없이 연결의 기본 DB로 돌아간다. 전과 같다(SQL Server로 확인). 고치려면 Generic이 카탈로그와 스키마를 따로 기록해야 한다.
+- 일반 공급자의 PostgreSQL에서 세션이 끊기면 다시 연 세션과 창이 함께 `public`으로 돌아간다. 실패한 실행 뒤의 기본값 읽기가 끊긴 세션에서 실패하면서 기록을 비우기 때문이다(원인은 코드 읽기).
+- Snowflake `refreshDefaults`는 서버에 현재 스키마가 없으면 `PUBLIC`이라고 적고, Doris는 `CURRENT_CATALOG()`가 실패하면 `internal`이라고 적는다(코드 읽기).
 
 ## 개체에서 연 창의 DB (2026-11-28)
 
@@ -2108,3 +2157,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   (MotherDuck 포함) 연결의 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DuckDB의 기본 카탈로그와 DB 선택.
 - 2026-12-27 `chromite/task-792-mysql-readonly-current-db`(작업 792): "읽기 전용 연결의 다시 연결 뒤의 DB". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   MySQL·MariaDB(OceanBase·TiDB의 MySQL 모델 포함) 연결의 열기, 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DB 선택.
+- 2026-12-27 `chromite/task-795-session-database-refused`(작업 795): "세션을 다시 열 때 옛 이름을 남기던 곳". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Generic 모델을 쓰는
+  모든 연결과 Doris·IoTDB·Cloudflare D1·Databricks·Snowflake 연결의 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DB 선택.
