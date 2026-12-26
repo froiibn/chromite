@@ -101,6 +101,8 @@ import java.util.stream.Collectors;
  *   뷰가 목록에서 빠지고 테이블이 두 번 보였다 (작업 758, docs/chromite/oracle-materialized-view-names.md)
  * - 2026-12-26 테이블 캐시가 구체화된 뷰의 {@code UPDATABLE}도 읽음({@link TableCache#isMaterializedViewsAvailable}): 서버가 데이터 변경을
  *   거절하는 구체화된 뷰의 결과가 편집할 수 있다고 보였다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
+ * - 2026-12-26 구체화된 뷰를 지운 뒤 그 테이블을 다시 읽음({@link TableCache#reloadTableOfDropped}): 펼친 Tables 폴더가 없어진 테이블을
+ *   보였다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1151,6 +1153,24 @@ public class OracleSchema extends OracleGlobalObject implements
             super.removeObject(object, resetFullCache ||
                 object instanceof OracleMaterializedView && object.isPersisted() &&
                     getCachedObjects().stream().allMatch(OracleTableBase::isPersisted));
+        }
+
+        /**
+         * Reads the table of a materialized view that the server has just dropped. A table that is gone too leaves the list and
+         * the navigator, where the Tables folder shows it; one that stays (ON PREBUILT TABLE) is an ordinary table from now on.
+         */
+        public void reloadTableOfDropped(@NotNull DBRProgressMonitor monitor, @NotNull OracleMaterializedView view) throws DBException {
+            for (OracleTableBase table : List.copyOf(getCachedObjects())) {
+                if (table instanceof OracleTable && table.isPersisted() && table.getName().equals(view.getName())) {
+                    OracleTableBase reloaded = reloadObject(monitor, OracleSchema.this, table, null);
+                    if (reloaded == null) {
+                        removeObject(table, false);
+                        DBUtils.fireObjectRemove(table);
+                    } else {
+                        deepCopyCachedObject(reloaded, table);
+                    }
+                }
+            }
         }
 
         @NotNull
