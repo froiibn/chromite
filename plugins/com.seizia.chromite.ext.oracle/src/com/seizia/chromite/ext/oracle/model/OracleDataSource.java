@@ -111,6 +111,8 @@ import java.util.regex.Pattern;
  * - 2026-11-24 Chromite: {@link #createQueryTransformer} answers the generated script's row limit
  *   ({@link DBCQueryTransformType#SCRIPT_ROW_LIMIT}, {@code FETCH FIRST n ROWS ONLY} on 12c and later); "Select Top 1000 Rows"
  *   opened a SELECT without a limit (app change #183, docs/chromite/swing-explorer-object-actions.md "행 수 제한").
+ * - 2026-12-27 Chromite: {@link #createPlanTable} runs its DDL over a connection of its own. In the session of the plan it
+ *   committed the user's open transaction (task 805, docs/chromite/transactions.md "Oracle 계획 테이블 만들기").
  */
 public class OracleDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector, DBPAdaptable, DBDPseudoAttributeContainer {
     private static final Log log = Log.getLog(OracleDataSource.class);
@@ -866,11 +868,30 @@ public class OracleDataSource extends JDBCDataSource implements DBPObjectStatist
         return planTableName;
     }
 
-    private String createPlanTable(JDBCSession session, String tableName) throws DBException {
+    /**
+     * Creates the plan table over a connection of its own, closed afterwards: Oracle commits the transaction of the session
+     * that runs a DDL statement, and the session of the plan may hold the user's open transaction.
+     */
+    @NotNull
+    private String createPlanTable(@NotNull JDBCSession session, @NotNull String tableName) throws DBException {
+        DBRProgressMonitor monitor = session.getProgressMonitor();
+        DBCExecutionContext context = null;
         try {
-            JDBCUtils.executeSQL(session, OracleConstants.PLAN_TABLE_DEFINITION.replace("${TABLE_NAME}", tableName));
+            // The table goes where the plan's session looks for its name
+            String fullName = tableName.indexOf('.') >= 0 ? tableName :
+                DBUtils.getQuotedIdentifier(this, OracleUtils.getCurrentSchema(session)) + '.' + tableName;
+            context = session.getExecutionContext().getOwnerInstance().openIsolatedContext(
+                monitor, "Create PLAN_TABLE", session.getExecutionContext()); //$NON-NLS-1$
+            try (JDBCSession ddlSession = (JDBCSession) context.openSession(
+                monitor, DBCExecutionPurpose.UTIL, "Create PLAN_TABLE")) { //$NON-NLS-1$
+                JDBCUtils.executeSQL(ddlSession, OracleConstants.PLAN_TABLE_DEFINITION.replace("${TABLE_NAME}", fullName));
+            }
         } catch (SQLException e) {
             throw new DBDatabaseException("Error creating PLAN table", e, this);
+        } finally {
+            if (context != null) {
+                context.close();
+            }
         }
         return tableName;
     }
