@@ -32,6 +32,7 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-19 Chromite: 자식 행 삭제 표시({@link #isCascade})와 스크립트의 주석 줄({@link #getScriptComment}) (P41, docs/chromite/swing-grid-editing.md
  *   "자식 행과 함께 지우기")
+ * - 2026-12-27 키가 한 행을 가리키는지 확인할 문 표시({@link #isKeyChecked}) (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 public class DBDDataStatementInfo {
     protected final List<DBDAttributeValue> updateAttributes = new ArrayList<>();
@@ -40,6 +41,7 @@ public class DBDDataStatementInfo {
     protected boolean executed = false;
     private boolean keysRequired;
     private boolean cascade;
+    private boolean keyChecked;
     @Nullable
     private String scriptComment;
 
@@ -95,6 +97,18 @@ public class DBDDataStatementInfo {
 
     public void setCascade(boolean cascade) {
         this.cascade = cascade;
+    }
+
+    /**
+     * The key attributes are a unique key other than the primary key. It may be unique only for a part of the rows, so the
+     * rows it matches are counted before the statement runs.
+     */
+    public boolean isKeyChecked() {
+        return keyChecked;
+    }
+
+    public void setKeyChecked(boolean keyChecked) {
+        this.keyChecked = keyChecked;
     }
 
     /**
