@@ -67,16 +67,20 @@ import java.util.Properties;
  * 변경 이력:
  * - 2026-12-21 Chromite: 서버에 알리는 앱 이름(드라이버가 알린 길이, 없으면 48자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서
  *   자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-26 Chromite: 카탈로그·스키마·테이블 목록을 한 묶음({@link Structure})으로 두고 새로 고침이 다 읽은 뒤 한 번에 바꿈. 전에는 먼저 비워서
+ *   그동안 모델을 읽는 다른 스레드가 NullPointerException을 만나거나 빈 목록을 받았다 (작업 749, docs/chromite/generic-refresh.md)
  */
 public class GenericDataSource extends JDBCDataSource implements DBPTermProvider, GenericStructContainer {
     private static final Log log = Log.getLog(GenericDataSource.class);
 
     private final TableTypeCache tableTypeCache;
     private final JDBCBasicDataTypeCache<GenericStructContainer, ? extends JDBCDataType> dataTypeCache;
-    private List<GenericCatalog> catalogs;
-    private SimpleObjectCache<GenericStructContainer, GenericSchema> schemas;
+    /**
+     * Replaced as a whole, never cleared: other threads read the model while {@link #refreshObject} reads the server.
+     * A method that reads it more than once takes it into a variable first.
+     */
+    private volatile Structure structure = Structure.NOT_READ;
     private final GenericMetaModel metaModel;
-    private GenericObjectContainer structureContainer;
     protected boolean catalogsFiltered;
 
     private String queryGetActiveDB;
@@ -315,7 +319,7 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
     }
 
     public List<GenericCatalog> getCatalogs() {
-        return catalogs;
+        return structure.catalogs();
     }
 
     @Nullable
@@ -339,15 +343,17 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
 
     @Association
     public List<GenericSchema> getSchemas() {
+        SimpleObjectCache<GenericStructContainer, GenericSchema> schemas = structure.schemas();
         return schemas == null ? null : schemas.getCachedObjects();
     }
 
     public GenericSchema getSchema(String name) {
+        SimpleObjectCache<GenericStructContainer, GenericSchema> schemas = structure.schemas();
         return schemas == null ? null : schemas.getCachedObject(name);
     }
 
     public SimpleObjectCache getSchemaCache() {
-        return schemas;
+        return structure.schemas();
     }
 
     @NotNull
@@ -369,130 +375,148 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
     @NotNull
     @Override
     public TableCache getTableCache() {
-        return structureContainer.getTableCache();
+        return structure.container().getTableCache();
     }
 
     @NotNull
     @Override
     public IndexCache getIndexCache() {
-        return structureContainer.getIndexCache();
+        return structure.container().getIndexCache();
     }
 
     @NotNull
     @Override
     public ConstraintKeysCache getConstraintKeysCache() {
-        return structureContainer.getConstraintKeysCache();
+        return structure.container().getConstraintKeysCache();
     }
 
     @NotNull
     @Override
     public ForeignKeysCache getForeignKeysCache() {
-        return structureContainer.getForeignKeysCache();
+        return structure.container().getForeignKeysCache();
     }
 
     @NotNull
     @Override
     public TableTriggerCache getTableTriggerCache() {
-        return structureContainer.getTableTriggerCache();
+        return structure.container().getTableTriggerCache();
     }
 
     @NotNull
     @Override
     public GenericObjectContainer.GenericSequenceCache getSequenceCache() {
-        return structureContainer.getSequenceCache();
+        return structure.container().getSequenceCache();
     }
 
     @NotNull
     @Override
     public GenericObjectContainer.GenericSynonymCache getSynonymCache() {
-        return structureContainer.getSynonymCache();
+        return structure.container().getSynonymCache();
     }
 
     @Override
     public List<? extends GenericView> getViews(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return structureContainer == null ? null : structureContainer.getViews(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getViews(monitor);
     }
 
     @Override
     public List<? extends GenericTable> getPhysicalTables(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return structureContainer == null ? null : structureContainer.getPhysicalTables(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getPhysicalTables(monitor);
     }
 
     @Override
     public List<? extends GenericTableBase> getTables(@NotNull DBRProgressMonitor monitor)
         throws DBException {
-        return structureContainer == null ? null : structureContainer.getTables(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getTables(monitor);
     }
 
     @Override
     public GenericTableBase getTable(@NotNull DBRProgressMonitor monitor, @NotNull String name)
         throws DBException {
-        return structureContainer == null ? null : structureContainer.getTable(monitor, name);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getTable(monitor, name);
     }
 
     @Override
     public Collection<GenericPackage> getPackages(@NotNull DBRProgressMonitor monitor)
         throws DBException {
-        return structureContainer == null ? null : structureContainer.getPackages(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getPackages(monitor);
     }
 
     @Override
     public Collection<GenericTableIndex> getIndexes(@NotNull DBRProgressMonitor monitor)
         throws DBException {
-        return structureContainer == null ? null : structureContainer.getIndexes(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getIndexes(monitor);
     }
 
     @Override
     public Collection<? extends GenericProcedure> getProcedures(@NotNull DBRProgressMonitor monitor)
         throws DBException {
-        return structureContainer == null ? null : structureContainer.getProcedures(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getProcedures(monitor);
     }
 
     @Override
     public Collection<? extends GenericProcedure> getProceduresOnly(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return structureContainer == null ? null : structureContainer.getProceduresOnly(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getProceduresOnly(monitor);
     }
 
     @Override
     public GenericProcedure getProcedure(@NotNull DBRProgressMonitor monitor, @NotNull String uniqueName) throws DBException {
-        return structureContainer == null ? null : structureContainer.getProcedure(monitor, uniqueName);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getProcedure(monitor, uniqueName);
     }
 
     @Override
     public Collection<GenericProcedure> getProcedures(@NotNull DBRProgressMonitor monitor, @NotNull String name)
         throws DBException {
-        return structureContainer == null ? null : structureContainer.getProcedures(monitor, name);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getProcedures(monitor, name);
     }
 
     @Override
     public Collection<? extends GenericProcedure> getFunctionsOnly(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return structureContainer == null ? null : structureContainer.getFunctionsOnly(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getFunctionsOnly(monitor);
     }
 
     @Override
     public Collection<? extends GenericSequence> getSequences(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return structureContainer == null ? null : structureContainer.getSequences(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getSequences(monitor);
     }
 
     @Override
     public Collection<? extends GenericSynonym> getSynonyms(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return structureContainer == null ? null : structureContainer.getSynonyms(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getSynonyms(monitor);
     }
 
     @Override
     public Collection<? extends GenericTrigger<?>> getTriggers(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return structureContainer == null ? null : structureContainer.getTriggers(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getTriggers(monitor);
     }
 
     @Override
     public Collection<? extends GenericTrigger<?>> getTableTriggers(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return structureContainer == null ? null : structureContainer.getTableTriggers(monitor);
+        GenericObjectContainer container = structure.container();
+        return container == null ? null : container.getTableTriggers(monitor);
     }
 
     @Override
     public void initialize(@NotNull DBRProgressMonitor monitor) throws DBException {
         super.initialize(monitor);
         boolean omitCatalog = isOmitCatalog();
+        List<GenericCatalog> catalogs = null;
+        SimpleObjectCache<GenericStructContainer, GenericSchema> schemas = null;
+        GenericObjectContainer structureContainer = null;
         boolean omitTypeCache = CommonUtils.toBoolean(getContainer().getDriver().getDriverParameter(GenericConstants.PARAM_OMIT_TYPE_CACHE));
         if (!omitTypeCache) {
             // Cache data types
@@ -517,10 +541,10 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
                 final DBSObjectFilter catalogFilters = getContainer().getObjectFilter(GenericCatalog.class, null, false);
                 final List<String> catalogNames = getCatalogsNames(monitor, metaData, catalogObject, catalogFilters);
                 if (!catalogNames.isEmpty() || catalogsFiltered) {
-                    this.catalogs = new ArrayList<>();
+                    catalogs = new ArrayList<>();
                     for (String catalogName : catalogNames) {
                         GenericCatalog catalog = metaModel.createCatalogImpl(this, catalogName);
-                        this.catalogs.add(catalog);
+                        catalogs.add(catalog);
                     }
                 }
             }
@@ -532,9 +556,9 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
                 try {
                     List<GenericSchema> tmpSchemas = metaModel.loadSchemas(session, this, null);
                     if (tmpSchemas != null) {
-                        this.schemas = new SimpleObjectCache<>();
-                        this.schemas.setCaseSensitive(getSQLDialect().storesUnquotedCase() != DBPIdentifierCase.MIXED);
-                        this.schemas.setCache(tmpSchemas);
+                        schemas = new SimpleObjectCache<>();
+                        schemas.setCaseSensitive(getSQLDialect().storesUnquotedCase() != DBPIdentifierCase.MIXED);
+                        schemas.setCache(tmpSchemas);
                     }
                 } catch (Throwable e) {
                     if (metaModel.isSchemasOptional()) {
@@ -548,7 +572,7 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
                 }
 
                 if (isMergeEntities() || (schemas == null || schemas.isEmpty())) {
-                    this.structureContainer = new GenericDataSourceObjectContainer(this);
+                    structureContainer = new GenericDataSourceObjectContainer(this);
                 }
             }
         } catch (Throwable ex) {
@@ -556,6 +580,10 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
                 throw (DBException) ex;
             }
             throw new DBDatabaseException("Error reading metadata", ex, this);
+        }
+        if (!monitor.isCanceled() || this.structure == Structure.NOT_READ) {
+            // A cancelled read stops in the middle of a list
+            this.structure = new Structure(catalogs, schemas, structureContainer);
         }
     }
 
@@ -631,11 +659,9 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
         throws DBException {
         super.refreshObject(monitor);
 
-        this.structureContainer = null;
         this.tableTypeCache.clearCache();
-        this.catalogs = null;
-        this.schemas = null;
 
+        // Replaces the structure when the new one is read; if that fails, the old one stays
         this.initialize(monitor);
 
         return this;
@@ -670,8 +696,9 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
         @Nullable String schemaName,
         @NotNull String tableName
     ) throws DBException {
+        Structure structure = this.structure;
         GenericObjectContainer container = null;
-        if (!CommonUtils.isEmpty(catalogName) && !CommonUtils.isEmpty(catalogs)) {
+        if (!CommonUtils.isEmpty(catalogName) && !CommonUtils.isEmpty(structure.catalogs())) {
             container = getCatalog(catalogName);
             if (container == null) {
                 log.error("Catalog " + catalogName + " not found");
@@ -681,10 +708,10 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
         if (!CommonUtils.isEmpty(schemaName)) {
             if (container != null) {
                 container = ((GenericCatalog) container).getSchema(monitor, schemaName);
-            } else if (schemas != null && !schemas.isEmpty()) {
+            } else if (structure.hasSchemas()) {
                 container = this.getSchema(schemaName);
             } else {
-                container = structureContainer;
+                container = structure.container();
             }
             if (container == null) {
                 log.debug("Schema '" + schemaName + "' not found");
@@ -692,7 +719,7 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
             }
         }
         if (container == null) {
-            container = structureContainer;
+            container = structure.container();
         }
         if (container == null) {
             return null;
@@ -705,12 +732,13 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
     public Collection<? extends DBSObject> getChildren(@NotNull DBRProgressMonitor monitor)
         throws DBException
     {
-        if (!CommonUtils.isEmpty(getCatalogs())) {
-            return getCatalogs();
-        } else if (!CommonUtils.isEmpty(getSchemas())) {
-            return getSchemas();
-        } else if (structureContainer != null) {
-            return structureContainer.getTables(monitor);
+        Structure structure = this.structure;
+        if (!CommonUtils.isEmpty(structure.catalogs())) {
+            return structure.catalogs();
+        } else if (structure.hasSchemas()) {
+            return structure.schemas().getCachedObjects();
+        } else if (structure.container() != null) {
+            return structure.container().getTables(monitor);
         } else {
             return null;
         }
@@ -718,12 +746,13 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
 
     @Override
     public DBSObject getChild(@NotNull DBRProgressMonitor monitor, @NotNull String childName) throws DBException {
-        if (!CommonUtils.isEmpty(getCatalogs())) {
+        Structure structure = this.structure;
+        if (!CommonUtils.isEmpty(structure.catalogs())) {
             return getCatalog(childName);
-        } else if (!CommonUtils.isEmpty(getSchemas())) {
+        } else if (structure.hasSchemas()) {
             return getSchema(childName);
-        } else if (structureContainer != null) {
-            return structureContainer.getChild(monitor, childName);
+        } else if (structure.container() != null) {
+            return structure.container().getChild(monitor, childName);
         } else {
             return null;
         }
@@ -732,9 +761,10 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
     @NotNull
     @Override
     public Class<? extends DBSObject> getPrimaryChildType(@Nullable DBRProgressMonitor monitor) throws DBException {
-        if (!CommonUtils.isEmpty(catalogs)) {
+        Structure structure = this.structure;
+        if (!CommonUtils.isEmpty(structure.catalogs())) {
             return GenericCatalog.class;
-        } else if (schemas != null && !schemas.isEmpty()) {
+        } else if (structure.hasSchemas()) {
             return GenericSchema.class;
         } else {
             return GenericTable.class;
@@ -749,26 +779,27 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
         } else if (schemas != null && !schemas.isEmpty()) {
             for (GenericSchema schema : schemas.getCachedObjects()) schema.cacheStructure(monitor, scope);
         } else */
-        if (structureContainer != null) {
-            structureContainer.cacheStructure(monitor, scope);
+        GenericObjectContainer container = structure.container();
+        if (container != null) {
+            container.cacheStructure(monitor, scope);
         }
     }
 
     private boolean isChild(DBSObject object) throws DBException {
         if (object instanceof GenericCatalog) {
-            return !CommonUtils.isEmpty(catalogs) && catalogs.contains(object);
+            return CommonUtils.safeCollection(getCatalogs()).contains(object);
         } else if (object instanceof GenericSchema) {
-            return schemas != null && !schemas.isEmpty() && schemas.getCachedObjects().contains(object);
+            return CommonUtils.safeCollection(getSchemas()).contains(object);
         }
         return false;
     }
 
     boolean hasCatalogs() {
-        return !CommonUtils.isEmpty(catalogs);
+        return !CommonUtils.isEmpty(getCatalogs());
     }
 
     boolean hasSchemas() {
-        return schemas != null && !schemas.isEmpty();
+        return structure.hasSchemas();
     }
 
     String getQueryGetActiveDB() {
@@ -920,11 +951,9 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
     }
 
     GenericSchema getDefaultSchema() {
-        if (schemas != null) {
-            for (GenericSchema schema : schemas.getCachedObjects()) {
-                if (schema.isVirtual()) {
-                    return schema;
-                }
+        for (GenericSchema schema : CommonUtils.safeCollection(getSchemas())) {
+            if (schema.isVirtual()) {
+                return schema;
             }
         }
         return null;
@@ -932,6 +961,22 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
 
     public boolean supportsCatalogChangeInTransaction() {
         return true;
+    }
+
+    /**
+     * What one read of the server found: catalogs, or else the root schemas, or else (or with merged entities) the container
+     * of the objects without a schema.
+     */
+    private record Structure(
+        @Nullable List<GenericCatalog> catalogs,
+        @Nullable SimpleObjectCache<GenericStructContainer, GenericSchema> schemas,
+        @Nullable GenericObjectContainer container
+    ) {
+        private static final Structure NOT_READ = new Structure(null, null, null);
+
+        boolean hasSchemas() {
+            return schemas != null && !schemas.isEmpty();
+        }
     }
 
     private class TableTypeCache extends JDBCObjectCache<GenericDataSource, GenericTableType> {

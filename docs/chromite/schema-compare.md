@@ -219,8 +219,8 @@ USE chr_204_a / GO / … / CREATE TRIGGER dbo.chr_204_tr ON dbo.chr_204_t … / 
 - 확인: 스크립트를 만드는 동안 다른 스레드가 대상을 계속 새로 고치게 하고 60번 비교했다(SQLite → 일부만 채운 SQLite). 중복이 나온 회차가 53에서 0이 되었다. 열 지우기 →
   새로 고침 → 되돌리기는 SQLite·PostgreSQL·SQL Server·MariaDB·Oracle에서 테이블의 모든 열이 한 번씩 보인다. 다섯 종류 DB를 서로 비교한 스크립트 50개는 이 변경으로 달라진 줄이
   없다(고치기 전의 중복이 탐색기에 남긴 `uxref` 테이블만 사라졌다).
-- 남은 것: 연결 새로 고침 중에는 Generic 드라이버의 데이터 소스가 잠깐 비어 있어(`GenericDataSource.structureContainer`), 그 순간에 만든 스크립트는
-  `NullPointerException`으로 끝난다(60번에 1~4번). 스크립트를 다시 만들면 된다.
+- 연결 새로 고침 중에 Generic 드라이버의 데이터 소스가 잠깐 비어 있어 그 순간의 스크립트가 `NullPointerException`으로 끝나던 것은 작업 749에서 고쳤다
+  ([generic-refresh.md](generic-refresh.md)).
 
 ### MariaDB 시퀀스 (2026-12-05, 앱 변경 #224·#225)
 
