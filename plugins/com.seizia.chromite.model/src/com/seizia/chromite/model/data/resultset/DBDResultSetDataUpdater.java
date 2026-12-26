@@ -17,6 +17,7 @@
  */
 package com.seizia.chromite.model.data.resultset;
 
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -27,18 +28,26 @@ import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.data.messages.DataMessages;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
+import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityConstraint;
+import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
+import com.seizia.chromite.model.virtual.DBVEntityConstraint;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * Saves the edited rows of a result set: generates and runs their INSERT, UPDATE and DELETE statements.
@@ -89,6 +98,9 @@ import java.util.Map;
  *   연 것이다). 저장점은 {@link SessionSavepoints}로 만듦 (작업 751, docs/chromite/swing-grid-editing.md "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
  * - 2026-12-27 저장의 문장 앞뒤에서 같은 트랜잭션으로 일할 자리({@link #beforeStatements}, {@link #afterStatements}): 되돌리기 스크립트가 바뀔
  *   행의 값과 새 키를 읽는다. 오류는 실패한 문장처럼 저장을 되돌린다 (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
+ * - 2026-12-27 기본 키가 아닌 고유 키로 고치거나 지우기 전에 그 키의 행 수를 세고 여럿이면 저장을 실패로 끝냄({@link #checkKey}). 테이블
+ *   일부에만 고유한 인덱스(부분 인덱스, 열과 콜레이션이 다른 인덱스)도 키로 쓰여, 한 행을 고치면 다른 행까지 바뀌었다. 문장이 바꾼 행 수로
+ *   보지 않는 것은 SQL Server가 트리거가 바꾼 행 수를 먼저 돌려주기 때문이다 (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -215,6 +227,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
 
                 DBSEntity table = rowIdentifier.getEntity();
                 T statement = getDataStatementInfo(DBSManipulationType.UPDATE, row, table);
+                statement.setKeyChecked(isKeyChecked(rowIdentifier));
 
                 for (DBDAttributeBinding changedAttr : changedAttrsForTable) {
                     if (!isVirtualColumn(changedAttr)) {
@@ -322,6 +335,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         for (R row : deletedRows) {
             loadFinalRowValues(row);
             T statement = getDataStatementInfo(DBSManipulationType.DELETE, row, rowIdentifier.getEntity());
+            statement.setKeyChecked(isKeyChecked(rowIdentifier));
             List<DBDAttributeBinding> keyColumns = rowIdentifier.getAttributes();
             for (DBDAttributeBinding binding : keyColumns) {
                 statement.getKeyAttributes().add(getDeleteKeyAttributeValue(binding, row));
@@ -335,6 +349,16 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             deleteStatements.clear();
             deleteStatements.addAll(cascadeStats);
         }
+    }
+
+    /**
+     * A unique index or constraint of the database other than the primary key. The columns of a virtual key are the
+     * user's choice, and several rows may share them.
+     */
+    private static boolean isKeyChecked(@NotNull DBDRowIdentifier rowIdentifier) {
+        DBSEntityConstraint key = rowIdentifier.getUniqueKey();
+        return key instanceof DBSEntityReferrer && !(key instanceof DBVEntityConstraint) && !(key instanceof DBDPseudoReferrer)
+            && key.getConstraintType() != DBSEntityConstraintType.PRIMARY_KEY && !(key instanceof DBSTableIndex index && index.isPrimary());
     }
 
     /**
@@ -373,6 +397,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 statement = getDataStatementInfo(DBSManipulationType.DELETE, deletedRows.get(delete.rootRow()), delete.entity());
                 statement.getKeyAttributes().addAll(delete.keys());
                 statement.setCascade(true);
+                statement.setKeyChecked(delete.keyChecked());
             }
             statement.setScriptComment(delete.comment());
             result.add(statement);
@@ -706,6 +731,9 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         @NotNull DBCStatistics stats,
         boolean generateScript
     ) throws DBException {
+        if (!generateScript && statement.isKeyChecked()) {
+            checkKey(session, statement);
+        }
         for (int i = 0; i < statement.getKeyAttributes().size(); i++) {
             if (DBUtils.isNullValue(statement.getKeyAttributes().get(i).getValue())) {
                 attributes[statement.getUpdateAttributes().size() + i] = DBDNull.INSTANCE;
@@ -722,6 +750,43 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             this.notifyContainer(bs);
 
             stats.accumulate(bs);
+        }
+    }
+
+    /**
+     * Fails when the key of the row to change matches several rows. The index may be unique only for a part of the rows
+     * (a partial index), or by other rules than the comparison in WHERE (another collation, NULL values).
+     */
+    private void checkKey(@NotNull DBCSession session, @NotNull DBDDataStatementInfo statement) throws DBException {
+        if (!(statement.getEntity() instanceof DBSDataContainer container)
+            || !container.isFeatureSupported(DBSDataContainer.FEATURE_DATA_COUNT)) {
+            return;
+        }
+        List<DBDAttributeConstraint> constraints = new ArrayList<>();
+        StringJoiner keyColumns = new StringJoiner(", ");
+        for (DBDAttributeValue key : statement.getKeyAttributes()) {
+            DBDAttributeConstraint constraint = new DBDAttributeConstraint(key.getAttribute(), constraints.size());
+            if (DBUtils.isNullValue(key.getValue())) {
+                constraint.setOperator(DBCLogicalOperator.IS_NULL);
+            } else {
+                constraint.setOperator(DBCLogicalOperator.EQUALS);
+                constraint.setValue(key.getValue());
+            }
+            constraints.add(constraint);
+            keyColumns.add(key.getAttribute().getName());
+        }
+        long count;
+        try (
+            DBCSession countSession = session.getExecutionContext().openSession(
+                session.getProgressMonitor(), DBCExecutionPurpose.UTIL, "Check the key of the row to change")
+        ) {
+            count = container.countData(
+                new AbstractExecutionSource(container, session.getExecutionContext(), this),
+                countSession, new DBDDataFilter(constraints), DBSDataContainer.FLAG_NONE);
+        }
+        if (count > 1) {
+            throw new DBCException(NLS.bind(DataMessages.controls_resultset_key_not_unique,
+                new Object[]{count, statement.getEntity().getName(), keyColumns}));
         }
     }
 

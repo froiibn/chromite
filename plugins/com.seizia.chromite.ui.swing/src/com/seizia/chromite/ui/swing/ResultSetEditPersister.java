@@ -32,6 +32,9 @@ import com.seizia.chromite.model.data.DBDAttributeValue;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDPseudoAttribute;
+import com.seizia.chromite.model.data.DBDPseudoAttributeContainer;
+import com.seizia.chromite.model.data.DBDPseudoAttributeType;
 import com.seizia.chromite.model.data.DBDRowIdentifier;
 import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.data.DBDValueHandler;
@@ -47,7 +50,6 @@ import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
 import com.seizia.chromite.model.exec.DBCResultSet;
-import com.seizia.chromite.model.exec.DBCResultSetMetaData;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
@@ -65,6 +67,7 @@ import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSDocumentContainer;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
 import com.seizia.chromite.runtime.jobs.DataSourceJob;
@@ -111,9 +114,9 @@ import java.util.function.Consumer;
  *     ({@link Outcome#commitError}): 바뀐 내용으로 남기면 다시 저장할 때 같은 INSERT가 두 번 실행된다. DB가 실패한 커밋에서 트랜잭션을
  *     롤백했으면(PostgreSQL·Oracle의 지연 제약) 저장된 것이 없으므로 실행된 행을 넘기지 않아 변경이 보류로 남는다. DB가 답하지 못하면
  *     전처럼 저장된 것으로 반영하고 그리드가 알 수 없다고 알린다({@link Outcome#failedCommit}).</li>
- *     <li>INSERT: 원본 테이블 열만 넣고({@link #shouldInsertAttribute}), 생성된 키는 SWT와 같은 규칙으로 받는다. 새 행에 키 값이 없으면 열이 자동 생성으로
+ *     <li>INSERT: 원본 테이블 열만 넣고({@link #shouldInsertAttribute}), 생성된 키는 테이블 열 이름으로 그 열의 칸에만 넣는다. 새 행에 키 값이 없으면 열이 자동 생성으로
  *     표시되지 않았어도 생성된 키를 요청한다(SQLite {@code INTEGER} 기본 키 = rowid 별칭). 그래야 새 행을 키로 다시 읽고 이어서 고칠 수 있다.
- *     드라이버가 생성된 키 대신 새 행의 위치(ROWID 형식 값, Oracle은 키 열 이름 없이 요청하면 이것을 준다)를 돌려주면 그 값을 키 열에 넣지 않고,
+ *     드라이버가 생성된 키 대신 새 행의 위치(Oracle ROWID, 자동 증가 열이 없는 SQLite 테이블의 rowid)를 돌려주면 그 값을 키 열에 넣지 않고,
  *     그 위치로 새 행의 빈 키 열과 자동 생성 열을 같은 연결에서 읽어 넣는다({@link KeyDataReceiver}). 키 열 이름으로 요청하지 않은 것은 모델의
  *     문장 준비 API({@code DBCSession.prepareStatement})가 생성된 키를 켜고 끄는 것만 받고, 이름으로 바꾸면 다른 DB가 돌려주는 키도 바뀌기 때문이다.</li>
  *     <li>저장 Job은 엔진의 {@link DataUpdaterJob}({@code DataSourceJob})이다. 문장 준비({@code prepareStatements})도 그 Job 안에서 해서 EDT는 기다리지 않는다.
@@ -180,6 +183,9 @@ import java.util.function.Consumer;
  *   (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
  * - 2026-12-27 저장의 되돌리기 스크립트. 문장마다 바뀐 행 수와 드라이버가 돌려준 새 행의 값을 남긴다 (작업 766,
  *   docs/chromite/undo-script.md "결과 표의 저장")
+ * - 2026-12-27 생성된 키를 그 값이 속한 테이블 열의 칸에만 넣음. 전에는 이름이 맞지 않는 값(결과에 없는 열의 값, 별칭을 쓴 열의 값)을 자동 생성
+ *   열이나 비어 있는 키 열에 넣어, 새 행이 다른 행의 키를 갖고 다음 저장이 그 다른 행을 바꿨다. 다시 읽은 행이 여럿이면 쓰지 않음
+ *   (작업 798, docs/chromite/swing-grid-editing.md "새 행의 생성된 키와 행 위치", "키가 한 행을 가리키지 않을 때")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -254,10 +260,10 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         }
     }
 
-    private static final int NO_COLUMN = -1;
-    private static final int SEVERAL_COLUMNS = -2;
-
     private int zeroRowChanges;
+    // The INSERT that asked for its generated keys, until it has run
+    @Nullable
+    private StatementInfo keyStatement;
     // One setting for the preview and the save that follows it: what the preview shows is what the save runs
     private final ResultSetSaveSettings settings = new ResultSetSaveSettings();
     // Set by the first script job: the deleted rows' table is referenced by foreign keys
@@ -487,7 +493,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @NotNull DBSEntity entity
     ) {
         StatementInfo statement = new StatementInfo(type, row, entity);
-        if (type == DBSManipulationType.INSERT && findMissingKeyColumn(row) != NO_COLUMN) {
+        if (type == DBSManipulationType.INSERT && lacksKeyValue(row)) {
             // The database assigns the key: read it back even when the model does not mark the column auto-generated
             // (a SQLite INTEGER PRIMARY KEY is a rowid alias); otherwise the new row could not be found again
             statement.setKeysRequired(true);
@@ -496,24 +502,12 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     }
 
     /**
-     * The key column of the default row identifier whose value the row lacks.
-     *
-     * @return its index, {@link #NO_COLUMN} if the row has all key values, {@link #SEVERAL_COLUMNS} if it lacks several
+     * The row has no value for a column of the default row identifier.
      */
-    private int findMissingKeyColumn(@NotNull ResultSetEditModel.Row row) {
+    private boolean lacksKeyValue(@NotNull ResultSetEditModel.Row row) {
         DBDRowIdentifier identifier = model.getDefaultRowIdentifier();
-        int missing = NO_COLUMN;
-        if (identifier != null) {
-            for (DBDAttributeBinding keyAttribute : identifier.getAttributes()) {
-                if (DBUtils.isNullValue(model.getCellValue(keyAttribute, row))) {
-                    if (missing != NO_COLUMN) {
-                        return SEVERAL_COLUMNS;
-                    }
-                    missing = keyAttribute.getOrdinalPosition();
-                }
-            }
-        }
-        return missing;
+        return identifier != null && identifier.getAttributes().stream()
+            .anyMatch(keyAttribute -> DBUtils.isNullValue(model.getCellValue(keyAttribute, row)));
     }
 
     /**
@@ -536,13 +530,22 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     @Nullable
     @Override
     protected DBDDataReceiver getKeyReceiver(@NotNull DBDDataStatementInfo statement) {
-        return statement instanceof StatementInfo info ? new KeyDataReceiver(info) : null;
+        keyStatement = statement instanceof StatementInfo info ? info : null;
+        return keyStatement == null ? null : new KeyDataReceiver(keyStatement);
     }
 
     @Override
     protected void notifyContainer(@NotNull DBCStatistics statistics) {
+        // Called after each statement: only the one that just ran may lose its key
+        StatementInfo inserted = keyStatement;
+        keyStatement = null;
         if (statistics.getRowsUpdated() == 0) {
             zeroRowChanges++;
+            if (inserted != null && inserted.getEntity() instanceof DBDPseudoAttributeContainer) {
+                // SQLite gives the key of the row it inserted last, also when this INSERT added none (ON CONFLICT IGNORE).
+                // Not for every database: SQL Server reports the count of a trigger first, which may be zero
+                inserted.updatedCells.clear();
+            }
         }
         changedCounts.add(statistics.getRowsUpdated());
     }
@@ -877,8 +880,10 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     }
 
     /**
-     * Receives generated keys of an INSERT (SWT {@code ResultSetPersister.KeyDataReceiver}). A generated ROWID is the row's
-     * locator: the key values are read by it ({@link #readByRowLocator}) instead of taking the locator for one of them.
+     * Receives generated keys of an INSERT. A value goes only into the cells of the table column it belongs to: a value in
+     * a wrong key cell makes the row's next save change another row. A cell whose value is not known stays empty. A
+     * generated row locator (Oracle ROWID, SQLite rowid) is not a value of a column: the key values are read by it
+     * ({@link #readByRowLocator}).
      */
     private final class KeyDataReceiver implements DBDDataReceiver {
         private final StatementInfo statement;
@@ -893,9 +898,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
 
         @Override
         public void fetchRow(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBCException {
-            DBCResultSetMetaData metaData = resultSet.getMeta();
-            List<? extends DBCAttributeMetaData> keyAttributes = metaData.getAttributes();
-            DBDAttributeBinding[] bindings = model.getAttributes();
+            List<? extends DBCAttributeMetaData> keyAttributes = resultSet.getMeta().getAttributes();
             for (int i = 0; i < keyAttributes.size(); i++) {
                 DBCAttributeMetaData keyAttribute = keyAttributes.get(i);
                 DBDValueHandler valueHandler = DBUtils.findValueHandler(session, keyAttribute);
@@ -905,46 +908,87 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                     continue;
                 }
                 statement.generatedValues.add(new DBDAttributeValue(keyAttribute, keyValue));
-                int column = -1;
-                if (!CommonUtils.isEmpty(keyAttribute.getName())) {
-                    for (DBDAttributeBinding binding : bindings) {
-                        DBDRowIdentifier identifier = binding.getRowIdentifier();
-                        if (identifier != null && identifier.getEntity() == statement.getEntity()
-                            && binding.getName().equals(keyAttribute.getName())) {
-                            column = binding.getOrdinalPosition();
-                            break;
+                if (keyAttribute.getDataKind() == DBPDataKind.ROWID) {
+                    // Oracle returns it when the statement names no key columns
+                    for (DBDAttributeBinding binding : model.getAttributes()) {
+                        if (isTableColumn(binding) && binding.getName().equals(keyAttribute.getName())) {
+                            statement.updatedCells.put(binding.getOrdinalPosition(), keyValue);
                         }
                     }
+                    readByRowLocator(session, keyAttribute.getName(), keyAttribute, keyValue);
+                    continue;
                 }
-                // A ROWID is the new row's locator, not a value of one of its columns (Oracle returns it when the statement
-                // names no key columns): it only goes to a result column of the same name
-                boolean rowLocator = keyAttribute.getDataKind() == DBPDataKind.ROWID;
-                if (column < 0 && !rowLocator) {
-                    // The driver's key column name does not match: the auto-generated column
-                    for (int k = 0; k < bindings.length; k++) {
-                        if (bindings[k].isAutoGenerated()) {
-                            column = k;
-                            break;
-                        }
-                    }
-                }
-                if (column < 0 && !rowLocator && keyAttributes.size() == 1) {
-                    // A single generated value under a driver-made name (SQLite: last_insert_rowid()) belongs to the one key
-                    // column the new row lacks
-                    int missing = findMissingKeyColumn(statement.row);
-                    if (missing >= 0) {
-                        column = missing;
-                    }
-                }
-                if (column >= 0) {
-                    statement.updatedCells.put(column, keyValue);
-                } else if (!rowLocator) {
-                    log.debug("Can't find target column for auto-generated key '" + keyAttribute.getName() + "'");
-                }
-                if (rowLocator) {
-                    readByRowLocator(session, keyAttribute, keyValue);
+                try {
+                    storeValue(session, keyAttribute, keyValue, keyAttributes.size() == 1);
+                } catch (DBException e) {
+                    throw new DBCException("Can't read the columns of the new row's table", e);
                 }
             }
+        }
+
+        /**
+         * @param single the driver returned this value only: under a name of its own (MariaDB {@code insert_id}, SQL Server
+         *               {@code GENERATED_KEYS}, SQLite {@code last_insert_rowid()}) it is the value of the table's identity
+         *               column, which need not be in the result, or without one the row locator. Among several values
+         *               (PostgreSQL returns the whole row) a name that is no column says nothing
+         */
+        private void storeValue(
+            @NotNull DBCSession session,
+            @NotNull DBCAttributeMetaData keyAttribute,
+            @NotNull Object keyValue,
+            boolean single
+        ) throws DBException {
+            DBRProgressMonitor monitor = session.getProgressMonitor();
+            List<? extends DBSEntityAttribute> columns = CommonUtils.safeList(statement.getEntity().getAttributes(monitor));
+            DBSEntityAttribute column = DBUtils.findObject(columns, keyAttribute.getName());
+            if (column == null && single && keyValue instanceof Number) {
+                List<? extends DBSEntityAttribute> generated = columns.stream()
+                    .filter(c -> c.isAutoGenerated() && c.getDataKind() == DBPDataKind.NUMERIC).toList();
+                if (generated.isEmpty()) {
+                    String locatorName = getRowLocatorName(monitor);
+                    if (locatorName != null) {
+                        readByRowLocator(session, locatorName, keyAttribute, keyValue);
+                        return;
+                    }
+                } else if (generated.size() == 1) {
+                    column = generated.getFirst();
+                } else {
+                    // Computed columns are auto-generated for the model too: the driver marks the identity column in the result
+                    for (DBDAttributeBinding binding : model.getAttributes()) {
+                        if (isTableColumn(binding) && binding.getMetaAttribute() != null && binding.getMetaAttribute().isAutoGenerated()) {
+                            column = binding.getEntityAttribute();
+                        }
+                    }
+                }
+            }
+            if (column == null) {
+                log.debug("Can't find target column for auto-generated key '" + keyAttribute.getName() + "'");
+                return;
+            }
+            for (DBDAttributeBinding binding : model.getAttributes()) {
+                // By the table column: the result may show it under another name
+                if (isTableColumn(binding) && binding.getEntityAttribute().getName().equals(column.getName())) {
+                    statement.updatedCells.put(binding.getOrdinalPosition(), keyValue);
+                }
+            }
+        }
+
+        private boolean isTableColumn(@NotNull DBDAttributeBinding binding) {
+            DBDRowIdentifier identifier = binding.getRowIdentifier();
+            return identifier != null && identifier.getEntity() == statement.getEntity() && binding.getEntityAttribute() != null;
+        }
+
+        /**
+         * The name of the row locator pseudo column of the table, or null (a SQLite table WITHOUT ROWID has none).
+         */
+        @Nullable
+        private String getRowLocatorName(@NotNull DBRProgressMonitor monitor) throws DBException {
+            if (statement.getEntity() instanceof DBDPseudoAttributeContainer container) {
+                DBDPseudoAttribute locator = DBDPseudoAttribute.getAttribute(
+                    container.getAllPseudoAttributes(monitor), DBDPseudoAttributeType.ROWID);
+                return locator == null ? null : locator.getName();
+            }
+            return null;
         }
 
         /**
@@ -952,10 +996,14 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
          * the driver returned. A utility session of the save's execution context runs it: the same connection and transaction
          * as the INSERT, so the row is found before it is committed, and nothing is committed or rolled back. If it fails, the
          * save stands and the cells stay empty (the row is then not read again, as a row without key values).
+         *
+         * @param locatorName the pseudo column; quoted, the name would mean an ordinary column
+         * @param locatorType the type of the locator value
          */
         private void readByRowLocator(
             @NotNull DBCSession session,
-            @NotNull DBCAttributeMetaData locatorAttribute,
+            @NotNull String locatorName,
+            @NotNull DBCAttributeMetaData locatorType,
             @NotNull Object locator
         ) {
             DBDRowIdentifier identifier = model.getDefaultRowIdentifier();
@@ -975,15 +1023,14 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             for (int i = 0; i < targets.size(); i++) {
                 query.append(i == 0 ? "" : ", ").append(DBStructUtils.getAttributeName(targets.get(i)));
             }
-            // The locator is the pseudo column the driver named (ROWID); quoted, the name would mean an ordinary column
             query.append(" FROM ").append(DBUtils.getObjectFullName(statement.getEntity(), DBPEvaluationContext.DML))
-                .append(" WHERE ").append(locatorAttribute.getName()).append(" = ?");
+                .append(" WHERE ").append(locatorName).append(" = ?");
             try (
                 DBCSession readSession = session.getExecutionContext().openSession(
                     session.getProgressMonitor(), DBCExecutionPurpose.UTIL, "Read generated values of the new row");
                 DBCStatement dbStat = readSession.prepareStatement(DBCStatementType.QUERY, query.toString(), false, false, false)
             ) {
-                DBUtils.findValueHandler(readSession, locatorAttribute).bindValueObject(readSession, dbStat, locatorAttribute, 0, locator);
+                DBUtils.findValueHandler(readSession, locatorType).bindValueObject(readSession, dbStat, locatorType, 0, locator);
                 if (dbStat.executeStatement()) {
                     try (DBCResultSet resultSet = dbStat.openResultSet()) {
                         if (resultSet != null && resultSet.nextRow()) {
@@ -1076,7 +1123,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                     for (int i = 0; i < keyedRows.size(); i++) {
                         DisplayRowReceiver receiver = new DisplayRowReceiver(bindings);
                         dataContainer.readData(source, session, receiver, filters.get(i), 0, 0, DBSDataContainer.FLAG_REFRESH, 0);
-                        if (receiver.getRowValues() != null) {
+                        // Several rows: the key does not identify the row (or a join repeats it), so none is known to be it
+                        if (receiver.rowCount == 1) {
                             refreshed.put(keyedRows.get(i), new Object[][]{receiver.getRowValues(), receiver.display});
                         }
                     }
@@ -1100,6 +1148,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     private static final class DisplayRowReceiver extends RowDataReceiver {
         private final DBDAttributeBinding[] allBindings;
         Object[] display;
+        int rowCount;
 
         DisplayRowReceiver(@NotNull DBDAttributeBinding[] bindings) {
             // The virtual columns come after the result set's columns
@@ -1110,6 +1159,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @Override
         protected void fetchRowValues(DBCSession session, DBCResultSet resultSet) throws DBCException {
             super.fetchRowValues(session, resultSet);
+            rowCount++;
             display = new Object[curAttributes.length];
             for (int i = 0; i < curAttributes.length; i++) {
                 Object value = rowValues[i];

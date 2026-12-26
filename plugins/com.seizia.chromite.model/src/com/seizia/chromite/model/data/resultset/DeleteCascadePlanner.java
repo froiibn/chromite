@@ -49,6 +49,7 @@ import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
+import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
@@ -100,6 +101,8 @@ import java.util.TreeSet;
  *   "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
  * - 2026-12-27 읽는 동안 다른 세션의 문장을 기다리게 함. 읽기가 실패하면 그 사이 사용자가 같은 세션에서 실행한 문장까지 롤백했다
  *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
+ * - 2026-12-27 기본 키가 아닌 고유 키로 지우는 자식 행의 문을 표시함({@link PlannedDelete#keyChecked}): 키가 여러 행에 맞으면
+ *   지우지 않는다 (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 final class DeleteCascadePlanner {
 
@@ -112,6 +115,7 @@ final class DeleteCascadePlanner {
      * @param rootRow   for a child row: the index of the deleted result row it was found under
      * @param entity    the table of a child row
      * @param keys      the WHERE columns and values of a child row's statement
+     * @param keyChecked the keys are a unique key of the child table other than its primary key
      * @param comment   comment line before the statement in a script, or null
      */
     record PlannedDelete(
@@ -119,6 +123,7 @@ final class DeleteCascadePlanner {
         int rootRow,
         @Nullable DBSEntity entity,
         @NotNull List<DBDAttributeValue> keys,
+        boolean keyChecked,
         @Nullable String comment
     ) {
     }
@@ -269,7 +274,7 @@ final class DeleteCascadePlanner {
                 }
             }
         }
-        return order();
+        return order(monitor);
     }
 
     private void readRows(@NotNull DBCSession session, @NotNull List<List<DBDAttributeValue>> rootKeys) throws DBException {
@@ -423,7 +428,7 @@ final class DeleteCascadePlanner {
      * grouped by table and reference, so that one comment line describes a run of statements.
      */
     @NotNull
-    private List<PlannedDelete> order() throws DBException {
+    private List<PlannedDelete> order(@NotNull DBRProgressMonitor monitor) throws DBException {
         Map<Node, Integer> waiting = new HashMap<>();
         List<Node> ready = new ArrayList<>();
         for (Node node : nodes) {
@@ -453,7 +458,10 @@ final class DeleteCascadePlanner {
                     comment = null;
                 }
                 lastGroup = group;
-                result.add(new PlannedDelete(node.rootIndex, node.rootRow, node.rootIndex >= 0 ? null : node.entity, node.keys, comment));
+                // Only a child row found by its unique key has the values that were read
+                boolean keyChecked = node.rootIndex < 0 && !node.values.isEmpty() && !hasPrimaryKey(monitor, node.entity);
+                result.add(new PlannedDelete(
+                    node.rootIndex, node.rootRow, node.rootIndex >= 0 ? null : node.entity, node.keys, keyChecked, comment));
                 for (Node parent : node.parents) {
                     int left = waiting.merge(parent, -1, Integer::sum);
                     if (left == 0) {
@@ -538,6 +546,15 @@ final class DeleteCascadePlanner {
             identities.put(table, identity);
         }
         return identity;
+    }
+
+    /**
+     * The table's identity ({@link #getIdentity}) is its primary key.
+     */
+    private static boolean hasPrimaryKey(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) throws DBException {
+        Collection<? extends DBSEntityConstraint> constraints = entity.getConstraints(monitor);
+        return constraints != null
+            && constraints.stream().anyMatch(constraint -> constraint.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY);
     }
 
     /**
