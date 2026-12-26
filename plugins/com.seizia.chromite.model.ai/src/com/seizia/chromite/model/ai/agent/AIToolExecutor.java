@@ -126,6 +126,8 @@ import java.util.function.Consumer;
  * - 2026-12-26 묻는 동안 미리 보기가 달라졌으면 실행하지 않음, 판단에 쓴 바깥 자료({@link AIToolCallContext#getJudgedSource})를 연결한 뒤의 문맥에
  *   넘김. {@code DROP TABLE public.t}를 묻고 {@code s1.t}를 지울 수 있었다 (작업 743, docs/chromite/ai-agent.md "물은 것과 실행하는 것")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-26 호출이 연결 인수 밖에서 정하는 연결({@link AIToolOtherConnections})에도 회사 정책의 상한을 적용 (작업 739,
+ *   docs/chromite/company-policy.md "도구 권한의 상한")
  */
 public final class AIToolExecutor {
 
@@ -259,6 +261,11 @@ public final class AIToolExecutor {
                     return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start, hoursRefusal, null, resolution);
                 }
                 decision = AIToolPolicy.getInstance().resolve(connection, tool, access, writes);
+                if (DBPCompanyPolicy.getCurrent().getFile() != null && instance instanceof AIToolOtherConnections others) {
+                    for (DBPDataSourceContainer other : others.getOtherConnections(context, args)) {
+                        decision = AIToolPolicy.limitByCompany(decision, other, tool.getId(), access);
+                    }
+                }
                 if (decision.permission() == AIToolPermission.BLOCKED) {
                     return finish(audit, access, connection, args, decision, AIToolOutcome.BLOCKED, start,
                         "Blocked by the tool policy: " + decision.reason(), null);

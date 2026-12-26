@@ -74,6 +74,9 @@ public class ModelMessages extends NLS {
     public static String model_connection_write_hours_refused;
 
     public static String company_policy_about;
+    public static String company_policy_agent_address_refused;
+    public static String company_policy_agent_off;
+    public static String company_policy_agent_provider_refused;
     public static String company_policy_error_access;
     public static String company_policy_error_duplicate;
     public static String company_policy_error_encoding;

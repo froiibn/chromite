@@ -1232,8 +1232,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 `AIToolPolicy.resolve(연결, 도구, 실제 분류)`는 처음 맞는 규칙을 쓴다.
 
 1. 연결이 읽기 전용이고 `writes="database"`인 WRITE/DANGEROUS 도구 → 실행 안 함(`READ_ONLY`). 설정으로 바꿀 수 없다.
-   연결 종류의 쓰기 허용 시간 밖도 같다(아래 "운영 연결"). 회사 정책이 읽기 전용으로 만든 연결도 여기서 막히고, 정책 파일을 읽을 수 없으면 채팅과 MCP 서버가
-   시작하지 않는다([company-policy.md](company-policy.md)).
+   연결 종류의 쓰기 허용 시간 밖도 같다(아래 "운영 연결"). 회사 정책이 읽기 전용으로 만든 연결도 여기서 막힌다([company-policy.md](company-policy.md)).
 2. 연결별 도구 설정 `connections[c][도구]`. 단, 그 자체는 DANGEROUS가 아닌 도구(`runSql`, `changeSchema` 등)의 규칙은 그 도구의 DANGEROUS 호출을 AUTO로
    만들지 않는다(CONFIRM으로 본다, 2026-11-15). 확인 대화상자의 "이 연결에서 항상 허용"은 WRITE 호출에서만 보이므로, 이것이 없으면 합친 `changeSchema`에서
    인덱스 만들기를 허용한 것이 테이블 지우기까지 자동으로 만들었다.
@@ -1244,6 +1243,10 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 7. 기본값: READ → AUTO, WRITE → CONFIRM, DANGEROUS → CONFIRM.
 
 연결이 없는 도구(예: `listConnections`, `findTools`)는 5~7번만 쓴다.
+
+**회사 정책의 상한(2026-12-26, 작업 739).** 위에서 정한 것이 회사 정책의 상한([company-policy.md](company-policy.md) "도구 권한의 상한")보다 느슨하면 상한이 이긴다. 마지막에 겹치므로 어느 규칙도 상한을 풀지 못한다. 이유는
+"company policy"로 시작한다. 연결 인수 밖에서 다른 연결을 쓰는 도구(`AIToolOtherConnections`: `copyTable`, `compareQueryResults`, `runLibraryQuery`)는 그 연결의 상한도 본다.
+정책 파일이 없으면 이 단계는 아무것도 하지 않는다.
 
 **늘 확인하는 도구(2026-11-12, 앱 변경 #71 g):** `commitTransaction`과 `rollbackTransaction`은 끝낼 에이전트 트랜잭션이 있으면 정책과 상관없이 트랜잭션 안전 규칙이
 Commit / Roll back / Cancel을 묻는다(`AIToolTransactionGuard`). 그래서 `plugin.xml`에 `alwaysConfirmed="true"`를 적고(`AIFunctionDescriptor.isAlwaysConfirmed`),
@@ -1381,7 +1384,7 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 | 세션 | `initialize` 응답에 `Mcp-Session-Id`(무작위). 이후 요청에 이 머리글이 있으면 확인하고, 모르는 ID면 404 |
 | 주소 | `127.0.0.1`에만 묶는다. 원격 주소가 루프백이 아니면 403 |
 | 포트 | 설정 `chromite.ai.mcp.port`, 기본 47821 |
-| 켜기 | 설정 `chromite.ai.mcp.enabled`, 기본 꺼짐. 앱 시작 때(`com.seizia.chromite.pluginService` 확장 `AIMcpPluginService`) 켜져 있으면 시작하고, `AIMcpSettings.setEnabled/setPort`가 시작·중지·재시작한다 |
+| 켜기 | 설정 `chromite.ai.mcp.enabled`, 기본 꺼짐. 회사 정책이 끄면 설정과 상관없이 꺼짐([company-policy.md](company-policy.md)). 앱 시작 때(`com.seizia.chromite.pluginService` 확장 `AIMcpPluginService`) 켜져 있으면 시작하고, `AIMcpSettings.setEnabled/setPort`가 시작·중지·재시작한다 |
 | 설정 저장 | 번들 `com.seizia.chromite.model.ai.tools`의 설정 저장소: `<작업 공간>/.metadata/.plugins/org.eclipse.core.runtime/.settings/com.seizia.chromite.model.ai.tools.prefs` |
 | 인증 | `Authorization: Bearer <토큰>`. 토큰은 32바이트 무작위(base64url), 작업 공간 `.metadata/chromite-ai/mcp-token`. 설정 화면에 보이고 다시 만들 수 있다(2단계). 비교는 상수 시간 |
 | DNS rebinding 방어 | `Origin` 머리글이 있으면 `http://127.0.0.1:<포트>`·`http://localhost:<포트>`만 허용, `Host`도 이 둘만 허용 |
@@ -1736,6 +1739,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
     꺼지고 "모델 없음"이다(고를 것이 없음, 위의 설정 안내가 할 일을 말함), 설정되었지만 모델이 없으면 "모델 선택".
   - 제공자 콤보(상자 아래 왼쪽, 상태 줄은 그 아래 그대로): 다섯 제공자의 이름. 설정되지 않은 제공자는 "vLLM(설정 필요)"처럼 보이고(목록에서는 경고 글자색) 고를 수
     있다. 고르면 설정 안내와 톱니 단추가 보이고 모델 단추가 꺼진다. 제공자를 고르면 대화의 제공자가 바뀌고 모델은 그 제공자의 마지막 사용 모델, 없으면 기본 모델이다.
+  - 회사 정책이 허용하지 않은 제공자는 콤보에 없다. 그 제공자로 하던 대화를 열면 콤보가 그 이름을 보이고, 설정 안내의 자리에 정책의 거절이 보인다([company-policy.md](company-policy.md)).
   - 실행 중에는 제공자 콤보와 모델 단추가 꺼진다. 키보드 순서: 글 → 모델 단추 → 보내기 → 제공자(꺼진 단추는 건너뜀). 글 영역에서 Tab은 전처럼 탭 문자를 넣고
     Ctrl+Tab이 다음 컨트롤로 간다.
   - **흐름 고침**: 새 설치의 대화는 첫 제공자(Anthropic Claude)에 있었고, 회사의 vLLM을 설정해도 대화가 그대로 남아 사용자가 긴 합친 목록에서 맞는 줄을 찾을 때까지
@@ -1799,6 +1803,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 | 고른 제공자가 더는 설정되어 있지 않음(키나 주소를 지움, 이 버전이 모르는 제공자) | 보내지 않는다. 메시지 탭의 오류 `ai_command_provider_not_set_up` |
 | 고른 적이 없음 | `PROVIDERS` 순서로 설정된 첫 제공자(새 대화와 같은 규칙) |
 | 설정된 제공자가 없음 | 보내지 않는다. 오류 `ai_command_no_provider` |
+| 회사 정책이 Agent를 껐거나 고른 제공자나 그 주소를 허용하지 않음 | 보내지 않는다. 정책의 거절 문구([company-policy.md](company-policy.md)). 고른 적이 없으면 허용된 제공자 가운데서 찾는다 |
 
 - **원인.** 전에는 `AISettings.getDefaultConfiguration`(기본 프로필)을 썼다. 기본 프로필을 정하는 화면이 없어 그 값은 늘 설정 파일의 첫 프로필, 곧 맨 먼저
   설정한 제공자였다. 대화 창에서 고른 제공자는 대화 창만 읽는 값이었다. 그래서 사내 Ollama를 고른 사용자의 `@ai` 요청이 먼저 설정한 외부 제공자로 갔다.
@@ -1858,6 +1863,7 @@ OpenAI가 되었다.
 - 보이는 것: 제목 줄(쓰기/위험, 채팅/MCP에 따라), 도구 이름·ID·분류 배지, 연결(운영이면 "Production" 배지), 요청한 곳, 묻는 이유(정책 이유를 화면 언어로), 실행할 SQL(읽기 전용
   SQL 편집기, 쿼리 창과 같은 색), 인수 표(실행기가 비밀을 지운 값, 긴 값은 400자에서 자름).
 - WRITE: "\"도구\" 항상 허용(이 연결)" 확인란 → `AIToolPolicy.setPermission(연결 ID, 도구 ID, AUTO)`. DANGEROUS: 확인란 대신 "설정의 연결별·도구별 규칙으로만" 안내.
+  회사 정책의 상한이 있는 호출에는 확인란이 없다: 저장해도 효과가 없다.
   트랜잭션 질문(제목 "Open Transaction"/"열린 트랜잭션"): 열린 트랜잭션 목록과 Commit / Roll back / Cancel. 커밋할 수 없는 트랜잭션이 있으면 Commit을 끈다.
 - 기본 단추는 Deny / Cancel, Esc와 창 닫기도 거부다.
 
@@ -1920,6 +1926,8 @@ OpenAI가 되었다.
 | Tool Policy | 맨 위에 늘 보이는 규칙 3개(운영 연결은 쓰기·위험 막힘, 읽기 전용 연결은 어떤 규칙으로도 바꿀 수 없음, 위험 도구 자동 실행은 연결 하나·도구 하나 규칙으로만). 규칙 대상(모든 연결 = 기본값, 또는 연결 하나, 운영 연결은 "(운영)" 표시), 분류별 규칙 3개, 도구 필터, 도구 표(도구, 그룹, 분류, 규칙: 상속/자동 실행/실행 전 확인/막음, 실제 권한). 실제 권한은 저장 전 규칙으로 `AIToolPolicy.resolve(Settings, …)` 판정(읽기 전용 연결이면 "실행 안 함"). OK에서 `setSettings` |
 | MCP Server | 사용 여부, 포트(OK에서 저장하면 서버가 바로 시작·중지·재시작), 상태(실행 중/중지/오류), 주소, 토큰(가림·보기·복사·다시 만들기는 묻고 즉시), Claude Code 명령(`<CHROMITE_MCP_TOKEN>` 자리 표시, 복사) |
 | Audit Log | `readRecent(2000)`을 작업에서 읽어 표(시각, 클라이언트, 도구, 분류, 연결, 정책, 결과, ms), 글자·클라이언트·결과로 거르기, 고른 기록의 JSON 전체, 파일 경로 |
+
+회사 정책이 정한 것은 잠겨 보인다: 허용하지 않은 제공자의 양식, 상한이 있는 도구의 규칙, 끈 MCP 서버. Agent를 끄면 페이지가 없다([company-policy.md](company-policy.md) "사용자에게 보이는 것").
 
 #### 설정 열기 (2026-11-08)
 
@@ -3603,6 +3611,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-26 회사 정책의 제한(작업 739, `chromite/task-739-company-policy-agent`, [company-policy.md](company-policy.md)): Agent와 MCP 서버 끄기, 허용한 제공자와 주소, 도구 권한의 상한(위 "설정과 판정 순서").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 도구 권한의 판정과 확인 창, 권한 정책 표, 제공자 콤보와 설정 안내, `@ai`, MCP 서버 시작, 도구 창 배치의 저장과 복원.
 - 2026-12-26 에이전트 호출이 시작하는 DB·스키마(작업 747, `chromite/task-747-agent-call-database`): 모든 호출이 `database` 인수, `setCurrentDatabase`의 값, 연결의 기본 순서로 정한 자리에서
   시작하고 SQL의 `USE`는 그 호출에만 남음(`sessionNote`로 알림), DB 이름의 대소문자로 세션을 나눔, 거절된 `setCurrentDatabase`가 앞의 값을 남김(위 "호출이 시작하는 DB와 스키마").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트의 모든 SQL·메타데이터 도구, 수동 커밋 연결의 에이전트 트랜잭션, `USE`로 DB를 바꿔 두고 이어 일하던 대화.

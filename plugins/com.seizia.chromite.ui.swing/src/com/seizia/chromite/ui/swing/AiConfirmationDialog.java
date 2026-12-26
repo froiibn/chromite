@@ -32,6 +32,7 @@ import com.seizia.chromite.model.ai.agent.AIToolConfirmationRequest;
 import com.seizia.chromite.model.ai.agent.AIToolPermission;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolPolicy;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.ui.swing.internal.AiMessages;
 import org.eclipse.osgi.util.NLS;
@@ -90,6 +91,7 @@ import java.util.function.Supplier;
  * - 2026-12-21 인수 값을 400자에서 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}): 반쪽이 깨진 글자로 보였다
  *   (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
  * - 2026-12-26 연결 이름을 입력하는 줄 (작업 721, docs/chromite/ai-agent.md "운영 연결")
+ * - 2026-12-26 회사 정책이 상한을 둔 도구에는 "이 연결에서 항상 허용"을 보이지 않음: 저장해도 효과가 없다 (작업 739, docs/chromite/company-policy.md)
  */
 final class AiConfirmationDialog extends JDialog {
 
@@ -214,7 +216,8 @@ final class AiConfirmationDialog extends JDialog {
         JPanel bottom = new JPanel(new BorderLayout(0, 8));
         // The rules live in the settings (Chromite Agent > Policy): a link opens that page
         JPanel rule = new JPanel(new BorderLayout(6, 0));
-        if (!transaction && request.access() == AIToolAccess.WRITE && request.connection() != null && !request.typeConnectionName()) {
+        if (!transaction && request.access() == AIToolAccess.WRITE && request.connection() != null && !request.typeConnectionName()
+            && AIToolPolicy.getCompanyLimit(request.connection(), request.toolId(), request.access()) == null) {
             alwaysAllowBox = new JCheckBox(NLS.bind(AiMessages.ai_confirm_always_allow, request.toolName(), request.connection().getName()));
             alwaysAllowBox.setToolTipText(AiMessages.ai_confirm_always_allow_tip);
             rule.add(alwaysAllowBox, BorderLayout.CENTER);
@@ -316,6 +319,8 @@ final class AiConfirmationDialog extends JDialog {
             return previewKind == AIToolPreviewProvider.Kind.TEXT_CHANGE ? AiMessages.ai_reason_default_edit : AiMessages.ai_reason_default;
         } else if (reason.contains("uncommitted transaction")) { //$NON-NLS-1$
             return AiMessages.ai_reason_transaction;
+        } else if (reason.startsWith("company policy")) { //$NON-NLS-1$
+            return ModelMessages.company_policy_locked;
         }
         return reason;
     }

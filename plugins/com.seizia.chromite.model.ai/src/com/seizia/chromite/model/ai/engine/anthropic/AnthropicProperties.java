@@ -46,6 +46,7 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "엔진")
  * - 2026-11-08 temperature를 명시적으로 정했을 때만 보냄: 실제 API가 claude-sonnet-5-5 요청을 모두 거부함 (docs/chromite/ai-agent.md "실제 API 확인")
+ * - 2026-12-26 회사 정책이 볼 요청 주소({@link #getRequestAddress}) (작업 739, docs/chromite/company-policy.md)
  */
 public class AnthropicProperties extends BaseAIEngineProperties {
 
@@ -159,6 +160,12 @@ public class AnthropicProperties extends BaseAIEngineProperties {
     public String getEffectiveBaseUrl() {
         String url = resolveEnvironmentValue(baseUrl, ENV_BASE_URL);
         return CommonUtils.isEmptyTrimmed(url) ? DEFAULT_BASE_URL : url;
+    }
+
+    @NotNull
+    @Override
+    public String getRequestAddress() {
+        return getEffectiveBaseUrl();
     }
 
     @Nullable

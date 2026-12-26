@@ -49,6 +49,8 @@ import com.seizia.chromite.model.ai.engine.openai.OpenAIProperties;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentToolSets;
 import com.seizia.chromite.model.ai.tools.mcp.AIMcpServer;
 import com.seizia.chromite.model.ai.tools.mcp.AIMcpSettings;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -144,6 +146,7 @@ import java.util.Set;
  *   docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
  * - 2026-12-25 GitHub Copilot 양식: 토큰 칸과 로그인 단추, 주소 칸 없음 (작업 36, docs/chromite/copilot-provider.md "화면")
  * - 2026-12-26 실제 권한이 쓰는 대상도 봄: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형의 자동 실행은 물음으로 보임 (작업 721)
+ * - 2026-12-26 회사 정책이 허용하지 않은 제공자, 도구 권한의 상한, 끈 MCP 서버를 잠가 보임 (작업 739, docs/chromite/company-policy.md)
  */
 final class AiOptionsPage extends JPanel {
 
@@ -226,6 +229,8 @@ final class AiOptionsPage extends JPanel {
      */
     private static final class ProviderForm extends JPanel implements OptionsSaving.Part {
         private final String engineId;
+        // Whether the company policy lets the user use the provider
+        private final boolean allowed;
         // The saved address and model, to count and revert the changes
         private String savedUrl = ""; //$NON-NLS-1$
         private String savedModel = ""; //$NON-NLS-1$
@@ -258,6 +263,7 @@ final class AiOptionsPage extends JPanel {
         ProviderForm(@NotNull String engineId) {
             super(new GridBagLayout());
             this.engineId = engineId;
+            this.allowed = AIAgentProviders.getAllowedProviders().contains(engineId);
             setBorder(BorderFactory.createTitledBorder(AIAgentProviders.getLabel(engineId)));
             modelCombo.setEditable(true);
             NumberInputFilter.install(contextField, false);
@@ -333,6 +339,9 @@ final class AiOptionsPage extends JPanel {
                 updateKeyPlaceholder();
             });
             testButton.addActionListener(e -> test());
+            if (!allowed) {
+                CompanyPolicyUi.setAllLocked(this);
+            }
         }
 
         @NotNull
@@ -444,7 +453,7 @@ final class AiOptionsPage extends JPanel {
             keyField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT,
                 hasKey ? AiMessages.ai_options_key_saved
                     : engineId.equals(AIAgentProviders.COPILOT) ? AiMessages.ai_copilot_token_kind : AiMessages.ai_options_key_none);
-            removeKeyButton.setEnabled(hasKey);
+            removeKeyButton.setEnabled(hasKey && allowed);
             keyField.repaint();
         }
 
@@ -627,6 +636,23 @@ final class AiOptionsPage extends JPanel {
             this.permission = permission;
         }
 
+        /**
+         * What a rule amounts to under the company policy's limit.
+         */
+        @NotNull
+        static Choice of(@Nullable String value, @Nullable AIToolPermission limit) {
+            Choice choice = of(value);
+            return limit == AIToolPermission.BLOCKED ? BLOCKED : limit == AIToolPermission.CONFIRM && choice == AUTO ? CONFIRM : choice;
+        }
+
+        /**
+         * The choices that have an effect under the company policy's limit.
+         */
+        @NotNull
+        static Choice[] values(@Nullable AIToolPermission limit) {
+            return limit == null ? values() : new Choice[]{INHERIT, CONFIRM, BLOCKED};
+        }
+
         @NotNull
         static Choice of(@Nullable String value) {
             for (Choice choice : values()) {
@@ -709,8 +735,9 @@ final class AiOptionsPage extends JPanel {
             for (AIToolAccess access : AIToolAccess.values()) {
                 JComboBox<Choice> combo = new JComboBox<>(Choice.values());
                 combo.addActionListener(e -> {
-                    if (!updating && combo.getSelectedItem() instanceof Choice choice) {
-                        setRule(AIToolPolicy.CLASS_KEY_PREFIX + access.name(), choice);
+                    String key = AIToolPolicy.CLASS_KEY_PREFIX + access.name();
+                    if (!updating && combo.getSelectedItem() instanceof Choice choice && choice != getShownRule(key, access)) {
+                        setRule(key, choice);
                         tableModel.fireTableDataChanged();
                     }
                 });
@@ -750,7 +777,25 @@ final class AiOptionsPage extends JPanel {
             add(top, BorderLayout.NORTH);
 
             table.setRowSorter(sorter);
-            table.setDefaultEditor(Choice.class, new DefaultCellEditor(new JComboBox<>(Choice.values())));
+            table.setDefaultEditor(Choice.class, new DefaultCellEditor(new JComboBox<>()) {
+                @Override
+                @SuppressWarnings("unchecked")
+                public Component getTableCellEditorComponent(JTable t, Object value, boolean isSelected, int row, int column) {
+                    ((JComboBox<Choice>) editorComponent).setModel(
+                        new DefaultComboBoxModel<>(Choice.values(getLimit(tools.get(t.convertRowIndexToModel(row))))));
+                    return super.getTableCellEditorComponent(t, value, isSelected, row, column);
+                }
+            });
+            table.setDefaultRenderer(Choice.class, new DefaultTableCellRenderer() {
+                @Override
+                public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+                    super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column);
+                    AIToolPermission limit = getLimit(tools.get(t.convertRowIndexToModel(row)));
+                    setEnabled(limit != AIToolPermission.BLOCKED);
+                    setToolTipText(limit == null ? null : ModelMessages.company_policy_locked);
+                    return this;
+                }
+            });
             table.getColumnModel().getColumn(0).setPreferredWidth(220);
             table.getColumnModel().getColumn(1).setPreferredWidth(120);
             table.getColumnModel().getColumn(2).setPreferredWidth(80);
@@ -787,6 +832,19 @@ final class AiOptionsPage extends JPanel {
             return scope == null ? settings.getDefaults() : settings.getConnections().computeIfAbsent(scope.getId(), id -> new java.util.LinkedHashMap<>());
         }
 
+        @Nullable
+        private AIToolPermission getLimit(@NotNull AIFunctionDescriptor tool) {
+            return AIToolPolicy.getCompanyLimit(getScope(), tool.getId(), tool.getAccess());
+        }
+
+        /**
+         * The rule of a class as its combo shows it.
+         */
+        @NotNull
+        private Choice getShownRule(@NotNull String classKey, @NotNull AIToolAccess access) {
+            return Choice.of(getRules().get(classKey), AIToolPolicy.getCompanyLimit(getScope(), classKey, access));
+        }
+
         private void setRule(@NotNull String key, @NotNull Choice choice) {
             Map<String, String> rules = getRules();
             if (choice.permission == null) {
@@ -799,9 +857,14 @@ final class AiOptionsPage extends JPanel {
         private void scopeChanged() {
             updating = true;
             try {
-                Map<String, String> rules = getRules();
                 for (Map.Entry<AIToolAccess, JComboBox<Choice>> e : classCombos.entrySet()) {
-                    e.getValue().setSelectedItem(Choice.of(rules.get(AIToolPolicy.CLASS_KEY_PREFIX + e.getKey().name())));
+                    String key = AIToolPolicy.CLASS_KEY_PREFIX + e.getKey().name();
+                    AIToolPermission limit = AIToolPolicy.getCompanyLimit(getScope(), key, e.getKey());
+                    JComboBox<Choice> combo = e.getValue();
+                    combo.setModel(new DefaultComboBoxModel<>(Choice.values(limit)));
+                    combo.setSelectedItem(getShownRule(key, e.getKey()));
+                    combo.setEnabled(limit != AIToolPermission.BLOCKED);
+                    combo.setToolTipText(limit == null ? null : ModelMessages.company_policy_locked);
                 }
             } finally {
                 updating = false;
@@ -914,7 +977,7 @@ final class AiOptionsPage extends JPanel {
 
             @Override
             public boolean isCellEditable(int row, int column) {
-                return column == 3;
+                return column == 3 && getLimit(tools.get(row)) != AIToolPermission.BLOCKED;
             }
 
             @Override
@@ -924,14 +987,15 @@ final class AiOptionsPage extends JPanel {
                     case 0 -> tool.getName() + " (" + tool.getId() + ")"; //$NON-NLS-1$ //$NON-NLS-2$
                     case 1 -> describeCategory(tool.getCategoryId());
                     case 2 -> tool.getAccess();
-                    case 3 -> Choice.of(getRules().get(tool.getId()));
+                    case 3 -> Choice.of(getRules().get(tool.getId()), getLimit(tool));
                     default -> describeEffective(tool);
                 };
             }
 
             @Override
             public void setValueAt(Object value, int row, int column) {
-                if (column == 3 && value instanceof Choice choice) {
+                // An editor that is closed without a choice gives the shown value back: the user's own rule stays
+                if (column == 3 && value instanceof Choice choice && choice != getValueAt(row, column)) {
                     setRule(tools.get(row).getId(), choice);
                     fireTableRowsUpdated(row, row);
                 }
@@ -1148,6 +1212,7 @@ final class AiOptionsPage extends JPanel {
             super(new BorderLayout());
             setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
             enabledBox.setSelected(AIMcpSettings.isEnabled());
+            CompanyPolicyUi.setLocked(enabledBox, DBPCompanyPolicy.isMcpServerOff());
             // A toggle: saved when it is clicked, the server starts or stops at once (Options save standard)
             enabledBox.addActionListener(e -> {
                 AIMcpSettings.setEnabled(enabledBox.isSelected());

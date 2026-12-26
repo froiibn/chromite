@@ -26,6 +26,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 
+import java.awt.*;
 import javax.swing.*;
 
 /**
@@ -36,6 +37,7 @@ import javax.swing.*;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md "사용자에게 보이는 것")
+ * - 2026-12-26 폼 하나를 통째로 잠그기({@link #setAllLocked}): 회사 정책이 허용하지 않은 AI 제공자 (작업 739)
  */
 final class CompanyPolicyUi {
 
@@ -59,6 +61,19 @@ final class CompanyPolicyUi {
         }
         if (locked) {
             component.setEnabled(false);
+        }
+    }
+
+    /**
+     * Turns every setting of a form off: the fields and buttons in the form and in the panels of its rows.
+     */
+    static void setAllLocked(@NotNull Container form) {
+        for (Component child : form.getComponents()) {
+            if (child instanceof JPanel panel) {
+                setAllLocked(panel);
+            } else if (child instanceof JComponent component && !(child instanceof JLabel)) {
+                setLocked(component, true);
+            }
         }
     }
 

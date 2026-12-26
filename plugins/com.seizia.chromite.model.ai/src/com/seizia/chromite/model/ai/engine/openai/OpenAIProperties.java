@@ -50,6 +50,7 @@ import java.util.Map;
  *   getConfiguredContextWindowSize()도 삭제했다.
  * - 2026-11-08 temperature를 명시적으로 정했을 때만 요청에 넣음(getRequestTemperature). 설정 파일의 기본값 0.0이 요청마다 가서 새 모델이
  *   거부할 수 있었다. Anthropic 엔진과 같은 원인·같은 방법 (docs/chromite/ai-agent.md "엔진")
+ * - 2026-12-26 회사 정책이 볼 요청 주소({@link #getRequestAddress}) (작업 739, docs/chromite/company-policy.md)
  */
 public class OpenAIProperties extends BaseAIEngineProperties implements OpenAIBaseProperties, AIAccountProperties {
     public static final String ENV_API_KEY = "OPENAI_API_KEY";
@@ -608,6 +609,13 @@ public class OpenAIProperties extends BaseAIEngineProperties implements OpenAIBa
     @Override
     public String getEffectiveBaseUrl() {
         return isAccountAuthentication() ? getBaseUrl() : resolveEnvironmentValue(getBaseUrl(), ENV_BASE_URL);
+    }
+
+    // The account client goes to its own address whatever the base URL is
+    @NotNull
+    @Override
+    public String getRequestAddress() {
+        return isChatGptAccountAuthentication() ? OpenAIAccountAuthenticator.CODEX_ENDPOINT : getEffectiveBaseUrl();
     }
 
     private void saveAccountTokensInternal(

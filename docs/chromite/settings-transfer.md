@@ -84,7 +84,7 @@
 
 | 키 | 주인 | 이유 |
 |---|---|---|
-| `mainWindow.bounds`, `mainWindow.maximized`, `<도구 창>.size`, `<도구 창>.restorePlace` | `MainFrame`, `ToolWindow`, `ToolWindowDocking` | 창 배치(화면 크기에 따라 다름) |
+| `mainWindow.bounds`, `mainWindow.maximized`, `<도구 창>.size`, `<도구 창>.restorePlace`, `<도구 창>.comesBack` | `MainFrame`, `ToolWindow`, `ToolWindowDocking` | 창 배치(화면 크기에 따라 다름) |
 | `registeredServers.expanded`, `objectExplorer.servers` | `RegisteredServersPanel`, `ObjectExplorerServers` | 펼친 그룹, 보이는 서버(연결 ID) |
 | `connectDialog.recentDrivers`, `connectDialog.serverHistory.*`, `sqlEditor.recentFiles` | `ConnectionHistory`, `RecentFiles` | 최근 기록 |
 | `resultset.lob.lastFolder`, `dataTransfer.export.folder`, `queryLibrary.roots`, `ui.drivers.home`, `qm.logDirectory`, `fallbackOutputDirectory` | 각 화면, 모델 | 이 PC의 폴더 경로 |
@@ -220,3 +220,4 @@
 
 - 2026-11-08 최초 작성: File > Export Settings / Import Settings / Undo Settings Import, 파일 형식 버전 1, 미리 보기와 충돌, 백업과 되돌리기(감사 A-C14)
 - 2026-11-12 `databaseTasks.schedule.active.*`(저장된 작업 일정을 이 PC에서 돌릴지)를 이 PC의 상태 키에 더함(앱 변경 #104, [task-scheduling.md](task-scheduling.md)).
+- 2026-12-26 `<도구 창>.comesBack`(회사 정책이 끈 도구 창을 되돌릴지, [company-policy.md](company-policy.md))을 이 PC의 상태 키에 더함(작업 739). 회귀 테스트는 실행하지 않았다.

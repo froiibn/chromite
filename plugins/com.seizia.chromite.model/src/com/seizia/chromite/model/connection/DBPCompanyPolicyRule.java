@@ -57,12 +57,14 @@ import java.util.regex.Pattern;
  * - 2026-12-26 드라이버의 기본 포트를 고쳐도 JDBC 드라이버는 원래 포트로 가므로 둘 다 모으고, 사용자가 등록한 드라이버는 어느 포트에나 맞게 함 (작업 753)
  * - 2026-12-26 드라이버 설정도 사용자의 것이므로 URL 틀로 만든 URL과 고친 기본 속성도 모으고, "임베디드"는 고치기 전의 값으로 봄. 클래스를 바꾼 드라이버는
  *   사용자가 등록한 것처럼 어느 포트에나 맞게 함 (작업 754)
+ * - 2026-12-26 Chromite Agent 도구의 상한 (작업 739)
  *
  * @param host     pattern of {@link #pattern}, null for any
  * @param port     null for any
  * @param database pattern of {@link #pattern}, null for any
  * @param driver   pattern of {@link #pattern}, null for any
  * @param typeId   the forced connection type, null for none
+ * @param agentTools limits of the tools of Chromite Agent
  */
 record DBPCompanyPolicyRule(
     @Nullable Pattern host,
@@ -70,7 +72,8 @@ record DBPCompanyPolicyRule(
     @Nullable Pattern database,
     @Nullable Pattern driver,
     @Nullable String typeId,
-    boolean readOnly
+    boolean readOnly,
+    @NotNull Map<String, DBPCompanyPolicy.ToolLimit> agentTools
 ) {
     // host=, serverName=, PGHOST=, (HOST=...) in URLs and driver properties; names without case, blanks, '_', '-' and '.'
     private static final Set<String> HOST_KEYS = Set.of("host", "hostname", "hostaddr", "address", "server", "servername", //$NON-NLS-1$

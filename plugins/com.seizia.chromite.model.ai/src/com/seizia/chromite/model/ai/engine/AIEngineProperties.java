@@ -47,6 +47,15 @@ public interface AIEngineProperties {
     default void setUseEnvVariables(boolean useEnvVariables) {
     }
 
+    /**
+     * The address the engine sends its requests to with these settings, for the company policy to judge: empty when the user
+     * has not entered one yet, null when the provider has its own service and no address to enter.
+     */
+    @Nullable
+    default String getRequestAddress() {
+        return null;
+    }
+
     @NotNull
     default List<String> getEnvironmentVariables() {
         return List.of();

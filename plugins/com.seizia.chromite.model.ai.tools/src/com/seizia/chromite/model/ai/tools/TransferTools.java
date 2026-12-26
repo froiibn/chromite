@@ -36,6 +36,7 @@ import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
+import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 
 import java.io.BufferedReader;
@@ -89,8 +90,9 @@ import java.util.Map;
  *   "모델에 가지 않는 글의 자르기")
  * - 2026-12-22 "단일 연결" 연결에서 읽는 {@code exportData}·{@code copyTable}을 확인 요청 전에 거절함({@link #classify}, 작업 692, 사용자 결정).
  *   내보내는 쿼리의 쓰는 함수가 사용자 세션에서 썼다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-26 copyTable의 원본 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
  */
-public class TransferTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
+public class TransferTools extends AgentTool implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider {
 
     private static final int DEFAULT_MAX_ROWS = 100_000;
     private static final int MAX_ROWS = 1_000_000;
@@ -600,6 +602,14 @@ public class TransferTools extends AgentTool implements AIToolAccessClassifier, 
             AgentSql.refuseSharedSessionRead(context, source);
         }
         return context.getTool().getAccess();
+    }
+
+    @NotNull
+    @Override
+    public List<DBPDataSourceContainer> getOtherConnections(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments)
+        throws DBException {
+        String sourceName = context.getTool().getId().equals("copyTable") ? AgentArgs.getString(arguments, "sourceConnection") : null;
+        return sourceName == null ? List.of() : List.of(AIToolConnections.find(sourceName));
     }
 
     @Nullable

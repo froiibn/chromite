@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
+import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 
 import java.sql.Connection;
@@ -60,8 +61,9 @@ import java.util.Set;
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): sampleRows의 format → rowFormat, compareQueryResults의 maxRows → limit
  * - 2026-12-21 sampleRows의 {@code table} 멤버를 쪽과 함께 재도록 {@link AgentSql.Runner#queryPage}에 넘김. 전에는 잰 뒤에 붙였다
  *   (결함 651, docs/chromite/ai-agent.md "결과 자르기")
+ * - 2026-12-26 compareQueryResults의 상대 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
  */
-public class DataTools extends AgentTool implements AIToolPreviewProvider {
+public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
     private static final int MAX_PROFILE_COLUMNS = 30;
     private static final int COMPARE_SAMPLES = 20;
@@ -207,6 +209,14 @@ public class DataTools extends AgentTool implements AIToolPreviewProvider {
             }
             return AgentJson.error(e.getMessage(), null);
         }
+    }
+
+    @NotNull
+    @Override
+    public List<DBPDataSourceContainer> getOtherConnections(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments)
+        throws DBException {
+        String otherName = context.getTool().getId().equals("compareQueryResults") ? AgentArgs.getString(arguments, "connectionB") : null;
+        return otherName == null ? List.of() : List.of(AIToolConnections.find(otherName));
     }
 
     @NotNull

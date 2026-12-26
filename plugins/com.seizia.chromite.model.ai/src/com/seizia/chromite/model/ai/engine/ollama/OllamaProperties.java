@@ -143,6 +143,12 @@ public class OllamaProperties extends BaseAIEngineProperties {
         return baseUrl;
     }
 
+    @NotNull
+    @Override
+    public String getRequestAddress() {
+        return CommonUtils.notEmpty(getEffectiveHostname());
+    }
+
     @Nullable
     public String getEffectiveToken() {
         return getEnvironmentValue(ENV_API_KEY);

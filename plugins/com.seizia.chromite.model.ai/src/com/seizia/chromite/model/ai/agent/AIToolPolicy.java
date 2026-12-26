@@ -26,6 +26,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionPurpose;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 
 import java.io.IOException;
@@ -71,6 +72,8 @@ import java.util.function.Predicate;
  *   별칭을 지웠다. 옮긴 결과는 같다 (docs/chromite/ai-agent.md "별칭")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형도 운영 연결로 보고({@link #isProduction}), 그런 연결에서 자동 실행으로 허용한 DB 쓰기는
  *   물음({@link #isConnectionNameRequired}) (작업 721, docs/chromite/ai-agent.md "운영 연결")
+ * - 2026-12-26 회사 정책의 상한을 판정의 마지막에 겹침({@link #getCompanyLimit}). 사용자의 규칙 파일은 그대로다
+ *   (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
  */
 public final class AIToolPolicy {
 
@@ -256,9 +259,40 @@ public final class AIToolPolicy {
         AIToolDecision decision = resolve(current, container == null ? null : container.getId(),
             container != null && isProduction(container), tool.getId(), tool.getAccess(), access);
         // Allowed without asking, but the name has to be typed
-        return decision.permission() == AIToolPermission.AUTO && isConnectionNameRequired(container, tool, access, writes)
-            ? new AIToolDecision(AIToolPermission.CONFIRM, decision.reason() + "; the connection's name is typed before writes")
-            : decision;
+        if (decision.permission() == AIToolPermission.AUTO && isConnectionNameRequired(container, tool, access, writes)) {
+            decision = new AIToolDecision(AIToolPermission.CONFIRM, decision.reason() + "; the connection's name is typed before writes");
+        }
+        return limitByCompany(decision, container, tool.getId(), access);
+    }
+
+    /**
+     * The decision, or the company policy's on the connection when that is as strict or stricter: a call the policy refuses says
+     * so, not that a rule of the user would allow it. Also for the other connections a call works on: the rules of a connection
+     * hold whichever argument names it.
+     */
+    @NotNull
+    static AIToolDecision limitByCompany(
+        @NotNull AIToolDecision decision,
+        @Nullable DBPDataSourceContainer container,
+        @NotNull String toolId,
+        @NotNull AIToolAccess access
+    ) {
+        AIToolPermission limit = getCompanyLimit(container, toolId, access);
+        return limit == null || limit.ordinal() < decision.permission().ordinal() ? decision
+            : new AIToolDecision(limit, "company policy" + (container == null ? "" : " on connection '" + container.getName() + "'"));
+    }
+
+    /**
+     * The most the company policy lets the user allow for calls of the tool, or null when it does not limit them.
+     */
+    @Nullable
+    public static AIToolPermission getCompanyLimit(
+        @Nullable DBPDataSourceContainer container,
+        @NotNull String toolId,
+        @NotNull AIToolAccess access
+    ) {
+        DBPCompanyPolicy.ToolLimit limit = DBPCompanyPolicy.getToolLimit(container, toolId, CLASS_KEY_PREFIX + access.name());
+        return limit == null ? null : AIToolPermission.valueOf(limit.name());
     }
 
     /**

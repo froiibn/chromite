@@ -52,8 +52,10 @@ import com.seizia.chromite.model.ai.agent.AIAgentServices;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.app.DBPWorkspace;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.file.FileTypeAction;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNNode;
@@ -455,6 +457,7 @@ import java.util.stream.Collectors;
  *   (docs/chromite/undo-script.md)
  * - 2026-12-26 쿼리 기록과 Query Manager의 문장을 연결의 기본 DB 대신 돌았던 DB/스키마에서 엶({@link #openRecordedText})
  *   (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
+ * - 2026-12-26 회사 정책이 Chromite Agent를 끄면 도구 창을 보이지 않고 그 명령을 끔 (작업 739, docs/chromite/company-policy.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -889,6 +892,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         toolWindowDocking.addToolWindow(outlineWindow, outlinePanel, false, upperRightPlaces);
         aiWindow =new ToolWindow("aiAssistant", AiMessages.ai_title, //$NON-NLS-1$
             UiKeys.command(KeyEvent.VK_I, InputEvent.ALT_DOWN_MASK));
+        if (DBPCompanyPolicy.getAgentRefusal() != null) {
+            aiWindow.turnOff(ModelMessages.company_policy_locked);
+        }
         aiAssistantPanel = new AiAssistantPanel(new AiAssistantPanel.Host() {
             @Nullable
             @Override
@@ -1417,7 +1423,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         JToggleButton button = UiIcons.createActionToggleButton(toolWindow.getToggleAction());
         button.setHideActionText(true);
         button.setIcon(UiIcons.get(iconId));
-        button.setToolTipText(UiIcons.withShortcut(toolWindow.getTitle(), (KeyStroke) toolWindow.getToggleAction().getValue(Action.ACCELERATOR_KEY)));
+        if (!toolWindow.isOff()) {
+            button.setToolTipText(UiIcons.withShortcut(toolWindow.getTitle(), (KeyStroke) toolWindow.getToggleAction().getValue(Action.ACCELERATOR_KEY)));
+        }
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         button.putClientProperty(FlatClientProperties.STYLE, "arc: 6"); //$NON-NLS-1$
         button.setFocusable(false);
