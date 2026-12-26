@@ -33,6 +33,13 @@ import java.sql.Driver;
 import java.sql.DriverManager;
 import java.util.Properties;
 
+/**
+ * Opens a JDBC connection, on the caller's thread or in a job the caller waits for with a timeout.
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@link #discard}: 쓰이지 않을 연결을 닫음, 시간 초과 뒤에 늦게 열린 것도 (작업 790,
+ *   docs/chromite/connection-lifecycle.md "열다가 실패한 연결")
+ */
 class JDBCConnectionOpener implements DBRRunnableWithProgress, PrivilegedExceptionAction<Connection> {
     //private static final Log log = Log.getLog(JDBCConnectionOpener.class);
 
@@ -44,6 +51,8 @@ class JDBCConnectionOpener implements DBRRunnableWithProgress, PrivilegedExcepti
     private final Object authResult;
     private Connection connection;
     private Throwable error;
+    @Nullable
+    private String discardedPurpose;
 
     public JDBCConnectionOpener(
         @NotNull JDBCDataSource dataSource,
@@ -69,6 +78,20 @@ class JDBCConnectionOpener implements DBRRunnableWithProgress, PrivilegedExcepti
         return error;
     }
 
+    /**
+     * Closes the connection because nobody will use it, also one that the driver opens only later (open timeout: the task
+     * goes on after its caller gave up).
+     */
+    void discard(@NotNull String purpose) {
+        synchronized (this) {
+            discardedPurpose = purpose;
+            if (connection == null) {
+                return;
+            }
+        }
+        dataSource.closeConnection(connection, purpose, false);
+    }
+
     @Override
     public void run(DBRProgressMonitor monitor1) throws InvocationTargetException, InterruptedException {
         try {
@@ -86,7 +109,14 @@ class JDBCConnectionOpener implements DBRRunnableWithProgress, PrivilegedExcepti
             if (!connected) {
                 jdbcConnection = this.run();
             }
-            connection = jdbcConnection;
+            String unusedPurpose;
+            synchronized (this) {
+                connection = jdbcConnection;
+                unusedPurpose = discardedPurpose;
+            }
+            if (unusedPurpose != null && jdbcConnection != null) {
+                dataSource.closeConnection(jdbcConnection, unusedPurpose, false);
+            }
         } catch (Throwable e) {
             error = e;
         }
