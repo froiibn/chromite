@@ -22,6 +22,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import javax.swing.*;
+import javax.swing.text.DefaultCaret;
 import java.awt.*;
 
 /**
@@ -33,6 +34,7 @@ import java.awt.*;
  *
  * 변경 이력:
  * - 2026-12-27 {@link SqlConfirmDialog}에 있던 것을 옮겨 결과 표의 저장도 씀 (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
+ * - 2026-12-27 이유를 보일 때 대화상자가 그 줄로 스크롤되지 않음: 작은 화면에서 SQL이 위로 밀려났다 (작업 808)
  */
 final class UndoScriptRow extends JPanel {
     // The reason wraps, but a long error or many column names must leave room for the SQL: the rest is in the tooltip
@@ -54,6 +56,8 @@ final class UndoScriptRow extends JPanel {
             changed.run();
         });
         line.setVisible(false);
+        // Setting the text would scroll the dialog down to it, away from the SQL
+        ((DefaultCaret) line.getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
         add(box, BorderLayout.NORTH);
         add(line, BorderLayout.CENTER);
     }

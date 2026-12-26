@@ -104,6 +104,8 @@ import java.util.function.Supplier;
  * - 2026-12-26 연결 이름을 입력하는 줄 (작업 721, docs/chromite/ai-agent.md "운영 연결")
  * - 2026-12-26 회사 정책이 상한을 둔 도구에는 "이 연결에서 항상 허용"을 보이지 않음: 저장해도 효과가 없다 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-27 바뀔 행과 되돌리기 스크립트 확인란 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 높이가 모자라면 행 표, 인수 표, SQL의 차례로 줄고({@link QuestionBody}) 화면보다 커지지 않음: 행 10개가 보이면 SQL이 반 줄만
+ *   남았고, 긴 한 줄 SQL이 대화상자를 화면보다 넓혔다 (작업 808, docs/chromite/swing-sql-exec-safety.md "확인 대화상자의 크기")
  */
 final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
 
@@ -111,8 +113,9 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final int MAX_VALUE_CHARS = 400;
     private static final long WAIT_STEP_MS = 100;
-    // For the rows that come after the dialog is laid out
-    private static final int ROWS_HEIGHT = 170;
+    private static final int MIN_WIDTH = 640;
+    // A wider statement scrolls
+    private static final int MAX_WIDTH = 960;
 
     /**
      * The confirmation handler registered in {@link AIAgentServices}.
@@ -315,24 +318,32 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
         headline.putClientProperty(FlatClientProperties.STYLE_CLASS, "h4"); //$NON-NLS-1$
         content.add(headline, BorderLayout.NORTH);
 
-        JPanel body = new JPanel();
-        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        QuestionBody body = new QuestionBody(10);
+        // The statement that the user approves gives way last
+        List<JComponent> yielding = new ArrayList<>();
         body.add(createFacts());
         if (transaction) {
-            body.add(Box.createVerticalStrut(10));
             body.add(createTransactions());
         }
         if (!CommonUtils.isEmptyTrimmed(request.preview())) {
             boolean textChange = request.previewKind() == AIToolPreviewProvider.Kind.TEXT_CHANGE;
-            body.add(Box.createVerticalStrut(10));
-            body.add(createSection(textChange ? AiMessages.ai_confirm_preview_change : AiMessages.ai_confirm_preview,
-                createPreview(request.preview(), textChange)));
+            JComponent preview = createSection(textChange ? AiMessages.ai_confirm_preview_change : AiMessages.ai_confirm_preview,
+                createPreview(request.preview(), textChange));
+            body.add(preview);
+            yielding.addFirst(preview);
         }
         if (!request.arguments().isEmpty()) {
-            body.add(Box.createVerticalStrut(10));
-            body.add(createSection(AiMessages.ai_confirm_arguments, createArguments(request.arguments())));
+            JComponent arguments = createSection(AiMessages.ai_confirm_arguments, createArguments(request.arguments()));
+            body.add(arguments);
+            yielding.addFirst(arguments);
         }
-        content.add(body, BorderLayout.CENTER);
+        JComponent growing = yielding.isEmpty() ? null : yielding.getLast();
+        if (rowsPanel != null) {
+            body.add(rowsPanel);
+            yielding.addFirst(rowsPanel);
+        }
+        body.setPriorities(growing, yielding);
+        content.add(body.createScrollPane(), BorderLayout.CENTER);
 
         JPanel bottom = new JPanel(new BorderLayout(0, 8));
         // The rules live in the settings (Chromite Agent > Tool Policy): a link opens that page
@@ -352,14 +363,7 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
             bottom.add(rule, BorderLayout.NORTH);
         }
         bottom.add(createButtons(transaction), BorderLayout.SOUTH);
-        if (rowsPanel == null) {
-            content.add(bottom, BorderLayout.SOUTH);
-        } else {
-            JPanel rowsAndBottom = new JPanel(new BorderLayout(0, 10));
-            rowsAndBottom.add(rowsPanel, BorderLayout.CENTER);
-            rowsAndBottom.add(bottom, BorderLayout.SOUTH);
-            content.add(rowsAndBottom, BorderLayout.SOUTH);
-        }
+        content.add(bottom, BorderLayout.SOUTH);
         setContentPane(content);
 
         getRootPane().registerKeyboardAction(e -> close(AIToolConfirmationAnswer.DENY),
@@ -372,8 +376,9 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
         });
         pack();
         Dimension size = getSize();
-        setSize(Math.max(size.width, 640), rowsPanel == null ? Math.min(size.height, 640) : Math.min(size.height, 550) + ROWS_HEIGHT);
-        setLocationRelativeTo(owner);
+        // The rows come after the dialog is laid out
+        QuestionBody.setBounds(this, new Dimension(Math.clamp(size.width, MIN_WIDTH, MAX_WIDTH),
+            size.height + (rowsPanel == null ? 0 : SqlConfirmDialog.AffectedRowsPanel.getRowsHeight())));
     }
 
     @NotNull
@@ -493,9 +498,9 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
         textArea.setEditable(false);
         textArea.discardAllEdits();
         String[] lines = sql.split("\n", -1); //$NON-NLS-1$
-        textArea.setRows(Math.min(12, Math.max(3, lines.length)));
         RTextScrollPane scrollPane = new RTextScrollPane(textArea, true);
         textArea.applyTheme();
+        QuestionBody.setSqlSize(scrollPane, MAX_WIDTH);
         if (textChange) {
             Color removed = UIManager.getColor("Chromite.Table.removedBackground"); //$NON-NLS-1$
             Color added = UIManager.getColor("Chromite.Table.addedBackground"); //$NON-NLS-1$
@@ -534,7 +539,12 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
         table.getColumnModel().getColumn(0).setPreferredWidth(120);
         table.getColumnModel().getColumn(1).setPreferredWidth(480);
         table.setPreferredScrollableViewportSize(new Dimension(600, table.getRowHeight() * Math.min(6, model.getRowCount())));
-        return new JScrollPane(table);
+        JScrollPane scrollPane = new JScrollPane(table);
+        // The header and one argument
+        Insets insets = scrollPane.getInsets();
+        scrollPane.setMinimumSize(new Dimension(0,
+            table.getTableHeader().getPreferredSize().height + table.getRowHeight() + insets.top + insets.bottom));
+        return scrollPane;
     }
 
     @NotNull

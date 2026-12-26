@@ -239,8 +239,8 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 
 에이전트의 호출을 묻는 대화상자(채팅과 MCP)도 쿼리 창의 질문과 같은 줄, 처음 10행, 확인란을 보인다. 새 질문은 없다. 기억하는 선택도 같은 하나다.
 
-- **어느 호출.** `runSql`과 문장이 하나인 `runScript`가 UPDATE나 DELETE를 실행할 때다. 문장이 여럿인 `runScript`는 앞 문장이 행을 바꿀 수 있어 "행 수를 미리 셀 수 없는 문장입니다."다.
-  다른 문장의 질문은 전과 같다.
+- **어느 호출.** `runSql`과 문장이 하나인 `runScript`가 UPDATE나 DELETE를 실행할 때다. 문장이 여럿인 `runScript`는 앞 문장이 행을 바꿀 수 있어 행도 확인란도 없이 다른 문장처럼
+  묻는다. SQL Server는 `GO` 사이가 한 문장으로 가므로, UPDATE나 DELETE로 시작하는 묶음은 줄이 있고 "행 수를 미리 셀 수 없는 문장입니다."다.
 - **규칙으로 허용해 묻지 않는 호출에는 행도 스크립트도 없다.** 사용자가 묻지 않기로 한 호출에 새 질문이나 몰래 남기는 파일을 두지 않는다.
 - **세션.** 호출이 쓸 세션에서 세고 저장한다. 에이전트의 문장은 쿼리 관리자의 기록에 없으므로, 열린 트랜잭션과 다음 트랜잭션의 설정은 에이전트 문맥이 아는 것을 세기에 넘긴다.
   규칙은 쿼리 창과 같다. 앞의 호출이 트랜잭션을 열어 두었으면 PostgreSQL과 Oracle은 저장점 안에서 세고, SQL Server, MariaDB, MySQL, SQLite는 세지 않는다.
@@ -428,3 +428,5 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   영향받을 수 있는 기능: 쿼리 창의 `@ai`와 그 확인 규칙, `@include`, 쿼리 창의 스크립트 실행
 - 2026-12-27 작업 767(`chromite/task-767b-undo-ai-command`): 열과 다른 데이터 정렬로 비교하는 유니크 인덱스를 키로 쓰지 않음(SQLite, PostgreSQL). 전에는 스크립트가 다른 행도 고쳤다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 기본 키가 없는 SQLite·PostgreSQL 테이블의 되돌리기 스크립트
+- 2026-12-27 작업 808(`chromite/task-808-agent-question-size`): 행이 보여도 SQL이 읽히게 두 질문의 배치를 바꿈([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "확인 대화상자의 크기").
+  문장이 여럿인 `runScript`의 질문에 줄이 있다고 적었던 것을 실제 동작으로 고침("Chromite Agent")
