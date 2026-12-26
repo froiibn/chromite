@@ -25,6 +25,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.OwnStatementTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.plan.*;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlanSerializer;
@@ -44,6 +45,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-08 Chromite: 저장한 계획을 읽을 때 노드의 부모를 저장한 트리에서 넘김(parent_id로 다시 잇지 않음, evening #24,
  *   docs/chromite/model-fixes.md "후속 수정 3")
+ * - 2026-12-27 Chromite: EXPLAIN PLAN이 연 트랜잭션(PLAN_TABLE의 행)을 끝냄. 수동 커밋의 손대지 않은 창에 열린 트랜잭션이 남았다
+ *   (작업 783, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  */
 public class OracleQueryPlanner  extends AbstractExecutionPlanSerializer implements DBCQueryPlanner/*, DBCSavedQueryPlanner*/ {
 
@@ -65,7 +68,9 @@ public class OracleQueryPlanner  extends AbstractExecutionPlanSerializer impleme
     @Override
     public DBCPlan planQueryExecution(@NotNull DBCSession session, @NotNull String query, @NotNull DBCQueryPlannerConfiguration configuration) throws DBException {
         OracleExecutionPlan plan = new OracleExecutionPlan(dataSource, (JDBCSession) session, query);
-        plan.explain();
+        try (OwnStatementTransaction transaction = OwnStatementTransaction.begin(session)) {
+            plan.explain();
+        }
         return plan;
     }
 

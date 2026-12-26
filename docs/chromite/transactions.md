@@ -833,13 +833,14 @@ PostgreSQL의 커서는 상태 질의에 `pg_cursors` 조건을 더해 같은 �
 | 열 필터의 값 목록(`SQLQueryColumnValues`) | 끝에서 통째 롤백(전에는 실패했을 때만) | 저장점, 실패하면 그 저장점까지 |
 | 새 연결 없는 내보내기(`DatabaseTransferProducer`) | 끝에서 통째 롤백(전에는 PostgreSQL처럼 읽기에 트랜잭션이 필요한 DB만) | 저장점, 실패하면 그 저장점까지 |
 | PostgreSQL 실행 계획(`PostgreExecutionPlan`) | 끝에서 통째 롤백 | 저장점까지 |
+| MariaDB·MySQL(TiDB 포함)과 Oracle의 실행 계획(`OwnStatementTransaction`) | 끝에서 통째 롤백 | 그대로 둠. 실패한 문장이 트랜잭션을 중단시키지 않는 DB라 저장점이 필요 없다 |
 | 결과 표 저장(`DBDResultSetDataUpdater`) | 실패하면 통째 롤백 | 실패하면 저장점까지 |
-| 함께 지우기의 자식 행 읽기(`DeleteCascadePlanner`) | 실패하면 통째 롤백 | 실패하면 저장점까지 |
+| 함께 지우기의 자식 행 읽기(`DeleteCascadePlanner`) | 끝에서 통째 롤백(저장은 자기 트랜잭션을 새로 연다) | 실패하면 저장점까지 |
 | SQL Server 백업·복원의 단일 연결(`SQLServerBackupRestore`) | 자동 커밋을 켬 | 거절 |
 | SQL Server 영향받는 행 미리 보기(`SQLAffectedRowsPreview`) | 읽고 통째 롤백 | 읽지 않음(열린 트랜잭션) |
 | Exasol·HANA 실행 계획 | 서버에 물을 수 없어 앱의 기록만 본다(커밋이나 롤백 뒤 사용자의 문장이 없을 때 참). 위 "Exasol·HANA: 실행 전 거절" | |
 
-값 목록과 내보내기는 자기가 연 트랜잭션을 성공한 뒤에도 끝낸다. 두면 손대지 않은 창에 조회 트랜잭션이 보이고, 그 표의 잠금이 다른 세션의 `ALTER TABLE`을 막는다. 읽는 동안 사용자가 같은 세션에서 문장을 실행했으면
+값 목록, 내보내기, 실행 계획, 함께 지우기의 읽기는 자기가 연 트랜잭션을 성공한 뒤에도 끝낸다. 두면 손대지 않은 창에 조회 트랜잭션이 보이고, 그 표의 잠금이 다른 세션의 `ALTER TABLE`을 막는다. 읽는 동안 사용자가 같은 세션에서 문장을 실행했으면
 (내보내는 동안의 그 쿼리 창, 연결을 함께 쓰는 창) 그 트랜잭션은 사용자의 것이 되어 롤백하지 않는다. 보는 것과 롤백은 한 동작이다(아래 "묻고 롤백하기를 한 동작으로").
 
 PostgreSQL에서 자동 커밋 창의 쿼리를 새 연결 없이 내보내면 앱이 읽는 동안 자동 커밋을 끈다. 그 사이 사용자가 실행한 문장은 읽기 트랜잭션에 들어간다. 이때도 롤백하지 않고, 자동 커밋으로 되돌릴 때 드라이버가
@@ -863,6 +864,12 @@ PostgreSQL에서 자동 커밋 창의 쿼리를 새 연결 없이 내보내면 �
 | MariaDB | 없음 | 내보내기 | 조회 트랜잭션이 남음 | 없음 |
 | PostgreSQL | 없음 | 실패한 값 목록, 내보내기, 실행 계획 | 없음 | 같음 |
 | SQL Server, Oracle | 없음 | 값 목록, 내보내기 | 없음 | 같음 |
+| MariaDB | 없음 | 실행 계획(성공, 실패) | 열린 트랜잭션이 남고 다른 세션의 `ALTER TABLE`이 1205 | 없음, 통과 |
+| Oracle | 없음, 또는 SELECT만 | 실행 계획(성공, 실패) | 열린 트랜잭션이 남음 | 없음 |
+| MariaDB, Oracle | `UPDATE` | 실행 계획(성공, 실패) | 남음 | 같음 |
+| PostgreSQL, MariaDB | 없음 | 함께 지우기의 저장 창에서 취소 | 조회 트랜잭션이 남고 다른 세션의 잠금(MariaDB는 `ALTER TABLE`)이 시간 초과 | 없음, 통과 |
+| SQL Server, Oracle | 없음 | 함께 지우기의 저장 창에서 취소 | 없음 | 같음 |
+| 네 DB | `UPDATE` | 함께 지우기의 저장 창에서 취소 | 남음 | 같음 |
 
 내보내는 동안 그 창에서 `UPDATE`를 실행하면 내보내기가 끝난 뒤에도 변경이 남는다. 수동 커밋에서는 열린 트랜잭션으로 남고(PostgreSQL, MariaDB, SQL Server, Oracle), 자동 커밋에서는 저장된다. DB와 커밋 방식마다
 15번씩 행을 읽는 동안 실행했다. 고치기 전 PostgreSQL의 자동 커밋 창은 6번 모두 잃었다. 이 시험은 커밋 방식을 바꾸는 순간과 내보내기가 끝나는 순간을 지나지 않았고, PostgreSQL의 자동 커밋은 창마다 한 번씩만 내보냈다.
@@ -875,8 +882,7 @@ SQL Server에서 내보내는 동안 `COMMIT` 뒤 `UPDATE`를 실행했을 때�
 - SQL Server에서 `CURSOR_CLOSE_ON_COMMIT ON`으로 연 커서가 있을 때 앱의 읽기나 저장이 저장점을 잡으면, 바뀐 것이 없어도 상태가 "변경 있음"으로 보일 수 있다. 저장점이 로그를 남기기 때문이다.
 - 함수가 SELECT 안에서 부른 `set_config`·`pg_notify`는 알 방법이 없어, 연결 유형에서 자동으로 끝내기를 켜면 그 문장 뒤에 되돌아간다. 설정은 `SET`으로 바꾸거나 `BEGIN`으로 시작한다.
 - `SET LOCAL`이나 `LISTEN`만 든 PostgreSQL 트랜잭션은 전처럼 열린 트랜잭션으로 보이지 않는다(실제로 쥔 것만 보이는 규칙).
-- MariaDB와 Oracle의 실행 계획은 손대지 않은 창에 트랜잭션을 남긴다(두 계획기는 트랜잭션을 다루지 않음, [idle-transactions.md](idle-transactions.md) "앱의 내부 읽기가 연 트랜잭션").
-- 함께 지우기의 자식 행 읽기가 성공한 뒤 저장을 취소하면 손대지 않은 창에 조회 트랜잭션이 남는다.
+- OceanBase, DB2, Altibase, CUBRID의 실행 계획은 트랜잭션을 다루지 않는다. 손대지 않은 창에 트랜잭션을 남기는지는 확인하지 못했다(서버가 없음).
 - MariaDB·MySQL의 `SET TRANSACTION`(다음 트랜잭션에만 적용)은 앱의 읽기가 먼저 쓴다.
 
 ## 묻고 롤백하기를 한 동작으로 (2026-12-27, 작업 782, `chromite/task-782-rollback-own-atomic`)
@@ -906,6 +912,7 @@ SQL Server에서 내보내는 동안 `COMMIT` 뒤 `UPDATE`를 실행했을 때�
 | 부르는 곳 | 방법 |
 |---|---|
 | 새 연결 없는 내보내기(두 커밋 방식), SQL Server 영향받는 행 미리 보기 | `getOtherWork` + `rollbackOwn` |
+| MariaDB·MySQL과 Oracle의 실행 계획(수동 커밋) | `getOtherWork` + `rollbackOwn` |
 | PostgreSQL 실행 계획, 결과 표 저장, 함께 지우기의 자식 행 읽기(모두 두 커밋 방식), 열 필터의 값 목록(수동 커밋) | `holdConnection` |
 
 사용자의 트랜잭션 안에서 앱의 저장점까지만 롤백하는 일은 아래 "앱의 저장점과 그 사이의 문장"에 있다.
@@ -2961,3 +2968,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   문장이 말없이 되돌아가던 것, 내보내는 동안 커밋하면 PostgreSQL에서 다음 트랜잭션이 중단되던 것, 쥔 연결과 개체 캐시의 잠금을 서로 기다려 멈출 수 있던 것을 고침. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: 새 연결 없는 내보내기와 넣기, 값 목록, 영향받는 행 미리 보기와 되돌리기 스크립트, PostgreSQL의 행 수 세기·결과 표 다시 읽기·저장 뒤 다시 읽기·레코드 값·쿼리 매개변수, 한 연결을
   함께 쓰는 창과 탐색기의 메타데이터 읽기
+- 2026-12-27 MariaDB·MySQL과 Oracle의 실행 계획, 함께 지우기의 자식 행 읽기가 자기가 연 트랜잭션을 끝냄(작업 783, `chromite/task-783-plan-leftover-transaction`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: 두 계획기의 실행 계획(TiDB 포함, Chromite Agent의 다른 DB 계획), 결과 표에서 함께 지우기

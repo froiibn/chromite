@@ -90,8 +90,8 @@ import java.util.TreeSet;
  *     ON DELETE CASCADE 외래 키는 따른다: DB도 지울 행이라 미리 보기에 보이고, 그 아래의 제한 외래 키도 순서대로 풀린다.</li>
  *     <li>읽기는 저장과 같은 실행 문맥(사용자의 세션)에서 한다. 수동 커밋 트랜잭션이 잃을 것을 쥐었을 수 있거나 자동 커밋에서 사용자가 BEGIN으로
  *     연 트랜잭션이 있으면({@link QMUtils#isAutoCommitTransactionOpen}) 읽기 앞에 저장점({@link SessionSavepoints})을 잡고 실패하면
- *     거기까지만 되돌리며, 쥐지 않았으면 실패할 때 트랜잭션 전체를 롤백한다({@code SQLQueryColumnValues}와 같은 규칙: PostgreSQL은 실패한
- *     읽기 뒤 트랜잭션 전체를 중단시킨다). 성공한 읽기는 아무것도 커밋하거나 롤백하지 않는다.</li>
+ *     거기까지만 되돌린다(PostgreSQL은 실패한 읽기 뒤 트랜잭션 전체를 중단시킨다). 쥐지 않았으면 읽기가 연 트랜잭션이므로 끝에서 전체를
+ *     롤백한다({@code SQLQueryColumnValues}와 같은 규칙). 저장은 미리 보기에서 취소할 수 있고, 하면 자기 트랜잭션을 새로 연다.</li>
  *     <li>읽기 전용 연결이면 읽기 전에 거절한다.</li>
  * </ul>
  *
@@ -103,6 +103,8 @@ import java.util.TreeSet;
  *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  * - 2026-12-27 기본 키가 아닌 고유 키로 지우는 자식 행의 문을 표시함({@link PlannedDelete#keyChecked}): 키가 여러 행에 맞으면
  *   지우지 않는다 (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-27 읽기가 연 트랜잭션을 성공한 뒤에도 끝냄. 저장을 취소하면 손대지 않은 창에 조회 트랜잭션이 남았다
+ *   (작업 783, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  */
 final class DeleteCascadePlanner {
 
@@ -231,7 +233,7 @@ final class DeleteCascadePlanner {
             throw new DBCException("The connection is read-only: rows can't be deleted");
         }
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
-        // A failed read is rolled back: a statement of the user must not get in between
+        // The read is rolled back: a statement of the user must not get in between
         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read child rows of deleted rows");
              DBCTransactionManager.ConnectionHold hold = txnManager == null ? null : txnManager.holdConnection(session)
         ) {
@@ -251,9 +253,10 @@ final class DeleteCascadePlanner {
                 readRows(session, rootKeys);
                 readFailed = false;
             } finally {
-                if (readFailed && (ownTransaction || savepoint != null)) {
-                    // Only the read is undone (PostgreSQL leaves the whole transaction aborted after it fails): the whole
-                    // transaction when it held nothing to lose before the read, else back to the savepoint
+                if (ownTransaction || readFailed && savepoint != null) {
+                    // Only the read is undone: the whole transaction when it held nothing to lose before, since it would stay
+                    // open when the user cancels the save and keep locks on the tables. Else only a failed read, back to the
+                    // savepoint (PostgreSQL leaves the whole transaction aborted after it)
                     try {
                         if (ownTransaction) {
                             txnManager.rollback(session, null);
