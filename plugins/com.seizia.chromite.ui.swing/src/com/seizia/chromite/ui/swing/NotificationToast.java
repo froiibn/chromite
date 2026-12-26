@@ -72,6 +72,7 @@ import java.util.Map;
  * - 2026-12-21 대화상자가 열려 있을 때 띄운 알림이 대화상자에 가려지던 문제: 그 대화상자가 소유한 포커스를 받지 않는 창에 담아
  *   대화상자의 오른쪽 위(제목 표시줄 아래, 아래쪽 동작 단추를 가리지 않게)에 띄우고, 대화상자가 닫히면 남은 알림을 옮김
  *   (작업 662, docs/chromite/swing-notifications.md "알림의 자리")
+ * - 2026-12-27 모서리를 팝업 토큰(반지름 8)으로, × 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class NotificationToast extends JPanel {
 
@@ -128,11 +129,13 @@ final class NotificationToast extends JPanel {
         super(new BorderLayout(10, 4));
         this.rootPane = rootPane;
         this.persistent = persistent;
+        // radius.popup is a radius, FlatLaf's arc a diameter
+        int arc = UIManager.getInt("Popup.borderCornerRadius") * 2; //$NON-NLS-1$
         setBorder(BorderFactory.createCompoundBorder(
-            new FlatLineBorder(new Insets(0, 0, 0, 0), UIManager.getColor("Component.borderColor"), 1, 10), //$NON-NLS-1$
+            new FlatLineBorder(new Insets(0, 0, 0, 0), UIManager.getColor("Component.borderColor"), 1, arc), //$NON-NLS-1$
             BorderFactory.createEmptyBorder(10, 12, 10, 8)));
         // Rounded background matching the rounded border (FlatLaf panel style)
-        putClientProperty(FlatClientProperties.STYLE, "arc: 10"); //$NON-NLS-1$
+        putClientProperty(FlatClientProperties.STYLE, "arc: " + arc); //$NON-NLS-1$
 
         JLabel titleLabel = new JLabel(title);
         titleLabel.putClientProperty(FlatClientProperties.STYLE_CLASS, "semibold"); //$NON-NLS-1$
@@ -140,6 +143,7 @@ final class NotificationToast extends JPanel {
         // A screen reader reads "Close" (the tool window × button's name), not the sign
         closeButton.getAccessibleContext().setAccessibleName(CoreMessages.toolwindow_close);
         closeButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+        closeButton.putClientProperty(FlatClientProperties.STYLE, UiSizes.ICON_BUTTON_STYLE);
         closeButton.setFocusable(false);
         closeButton.addActionListener(e -> {
             close();

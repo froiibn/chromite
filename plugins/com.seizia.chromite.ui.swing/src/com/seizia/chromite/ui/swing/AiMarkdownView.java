@@ -52,6 +52,7 @@ import java.util.regex.Pattern;
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "2단계")
  * - 2026-12-15 코드 블록 아이콘 단추의 화면 낭독기용 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  * - 2026-12-27 코드 블록 아이콘 단추의 둥글기를 다른 아이콘 단추와 같은 6으로 (작업 776, docs/chromite/ai-agent.md "채팅 도구 창")
+ * - 2026-12-27 코드 블록 아이콘 단추의 둥글기를 {@link UiSizes#ICON_BUTTON_STYLE}에서 읽음(값은 그대로) (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class AiMarkdownView extends JPanel {
 
@@ -381,8 +382,7 @@ final class AiMarkdownView extends JPanel {
             // The tool tip is the command's name: a screen reader reads it as the name of the icon-only button
             button.getAccessibleContext().setAccessibleName(toolTip);
             button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
-            // radius.action, as UiIcons gives the tool bar's icon buttons
-            button.putClientProperty(FlatClientProperties.STYLE, "arc: 6"); //$NON-NLS-1$
+            button.putClientProperty(FlatClientProperties.STYLE, UiSizes.ICON_BUTTON_STYLE);
             button.setFocusable(false);
             button.addActionListener(e -> task.run());
             return button;

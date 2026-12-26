@@ -50,6 +50,7 @@ import java.awt.*;
  * - 2026-11-11 size.titleBar(메인 창 제목 줄 40) 키: 대화상자 제목 줄은 30으로 낮추고 메인 창만 40 (앱 변경 #56, docs/chromite/design-spec.md "대화상자 제목 줄")
  * - 2026-11-12 size.textToolButton.margin 키와 {@link #TEXT_TOOL_BUTTON_STYLE}: 글자만 있는 보기 전환 단추의 좌우 여백(앱 변경 #71 e,
  *   docs/chromite/design-spec.md "치수 토큰")
+ * - 2026-12-27 {@link #ICON_BUTTON_STYLE}: 글자 없는 단추의 둥글기를 한곳에 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class UiSizes {
 
@@ -98,6 +99,11 @@ final class UiSizes {
      * FlatLaf style of the document tabs: size.tab.editor, no underline (the selected tab is a pill).
      */
     static final String DOCUMENT_TABS_STYLE = "tabHeight: $" + DOCUMENT_TAB_HEIGHT + "; tabSelectionHeight: 0"; //$NON-NLS-1$ //$NON-NLS-2$
+    /**
+     * FlatLaf style of a button that shows no words, only an icon or a symbol ("×", "◀"): radius.action 6. Without it such a
+     * button takes Button.arc, radius.control 8, which is for buttons with text.
+     */
+    static final String ICON_BUTTON_STYLE = "arc: 6"; //$NON-NLS-1$
     /**
      * FlatLaf style of a tool bar button with text and no icon in a view switch (the plan's Graphical / Tree / Raw, the
      * result view toggles, the chart types): radius.action 6 and {@link #TEXT_TOOL_BUTTON_MARGIN}. FlatLaf gives every

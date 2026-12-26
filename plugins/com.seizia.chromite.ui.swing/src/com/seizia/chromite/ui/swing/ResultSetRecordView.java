@@ -67,6 +67,7 @@ import java.util.Locale;
  *   (결함 486, docs/chromite/swing-result-viewer.md "레코드 보기")
  * - 2026-12-19 값의 정렬이 표의 숫자·날짜 오른쪽 정렬 설정을 따름({@link Source#isRightAligned}): 숫자는 늘 오른쪽, 날짜는 늘 왼쪽이었다
  *   (결함 489, docs/chromite/swing-result-viewer.md "레코드 보기")
+ * - 2026-12-27 ◀·▶ 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  */
 final class ResultSetRecordView extends JPanel {
 
@@ -221,6 +222,7 @@ final class ResultSetRecordView extends JPanel {
         // A screen reader reads the command's name, not the arrow
         button.getAccessibleContext().setAccessibleName(UiIcons.getTipName(action));
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+        button.putClientProperty(FlatClientProperties.STYLE, UiSizes.ICON_BUTTON_STYLE);
         button.setFocusable(false);
         return button;
     }
