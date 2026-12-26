@@ -95,6 +95,8 @@ import java.util.stream.Collectors;
  *   트리거만 (결함 603, docs/chromite/schema-compare.md "뷰 바꾸기")
  * - 2026-12-26 내림차순 인덱스 열을 숨은 열({@code SYS_NC…$}) 대신 그 열로 읽음({@link IndexCache#getDescendingColumn}). 비교 스크립트가
  *   숨은 열로 인덱스를 만들었다 (작업 744, docs/chromite/oracle-index-columns.md)
+ * - 2026-12-26 테이블 하나의 외래 키를 읽을 때 UNIQUE 키를 가리키는 외래 키의 참조 테이블도 읽음. 기본 키만 찾아서 외래 키가 참조 테이블 없이
+ *   읽혔다 (작업 749, docs/chromite/oracle-unique-foreign-keys.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1529,6 +1531,8 @@ public class OracleSchema extends OracleGlobalObject implements
             JDBCPreparedStatement dbStat;
             String constraintsView = OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "CONSTRAINTS");
             if (owner.getDataSource().isAtLeastV11() && forTable != null && !useSimpleConnection) {
+                 // The referenced key is a primary or a UNIQUE key. CONS_COLUMNS finds its table by owner and name; CONSTRAINTS
+                 // without a constraint type takes several times longer, once for each table
                  sql.append("SELECT \r\n"
                          + "    c.TABLE_NAME,\r\n"
                          + "    c.CONSTRAINT_NAME,\r\n"
@@ -1536,15 +1540,17 @@ public class OracleSchema extends OracleGlobalObject implements
                          + "    c.STATUS,\r\n"
                          + "    c.R_OWNER,\r\n"
                          + "    c.R_CONSTRAINT_NAME,\r\n"
-                         + "    rc.TABLE_NAME AS R_TABLE_NAME,\r\n"
+                         + "    (\r\n"
+                         + "      SELECT rc.TABLE_NAME FROM "
+                         + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "CONS_COLUMNS") + " rc\r\n"
+                         + "      WHERE rc.OWNER = c.R_OWNER AND rc.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME AND rc.POSITION = 1\r\n"
+                         + "    ) AS R_TABLE_NAME,\r\n"
                          + "    c.DELETE_RULE,\r\n"
                          + "    (\r\n"
                          + "      SELECT LISTAGG(COLUMN_NAME || ':' || POSITION,',') WITHIN GROUP (ORDER BY \"POSITION\") \r\n"
                          + "      FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "CONS_COLUMNS") + " col\r\n"
                          + "      WHERE col.OWNER =? AND col.TABLE_NAME = ? AND col.CONSTRAINT_NAME = c.CONSTRAINT_NAME GROUP BY CONSTRAINT_NAME \r\n"
                          + "    ) COLUMN_NAMES_NUMS\r\nFROM " + constraintsView + " c\r\n"
-                         + "LEFT JOIN " + constraintsView + " rc\r\n"
-                         + "ON rc.OWNER = c.r_OWNER AND rc.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME AND rc.CONSTRAINT_TYPE='P'\r\n"
                          + "WHERE c.OWNER = ? AND c.TABLE_NAME = ? AND c.CONSTRAINT_TYPE = 'R'");
                  // 1- owner
                  // 2-table name
