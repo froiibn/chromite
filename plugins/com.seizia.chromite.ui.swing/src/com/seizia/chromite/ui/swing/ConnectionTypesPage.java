@@ -22,6 +22,7 @@ import com.seizia.chromite.model.DBPDataSourcePermission;
 import com.seizia.chromite.model.DBPEvent;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.connection.DBPWriteHours;
@@ -100,6 +101,8 @@ import java.util.Set;
  *   시간을 지킴. "편집 제한 해제"는 두 칸을 바꾸지 않음 (작업 722, docs/chromite/production-protection.md)
  * - 2026-12-26 양식을 따로 스크롤하던 칸을 없앰: 그 칸이 양식을 선호 폭으로 두어 긴 이름이 있으면 카드 오른쪽 테두리와 확인란이 잘렸다. 좁으면
  *   유형 목록이 먼저 좁아짐 (작업 737, docs/chromite/swing-options.md "연결 유형 양식의 폭")
+ * - 2026-12-26 회사 정책이 정한 옵션은 정책의 값을 보이고 잠근다. 꺼진 칸은 저장하지 않으므로 사용자의 값이 남고, 정책에 있는 유형은 지우지 못함
+ *   (작업 738, docs/chromite/company-policy.md)
  */
 final class ConnectionTypesPage extends JPanel {
 
@@ -353,6 +356,7 @@ final class ConnectionTypesPage extends JPanel {
                 component.setEnabled(editable);
             }
             deleteButton.setEnabled(type != null && !type.isPredefined());
+            lockPolicyOptions(type == null ? null : DBPCompanyPolicy.getCurrent().getTypeOptions(type.getId()));
             updateLiftEditingBox();
             updateDependentFields();
             updateColorButtons();
@@ -362,37 +366,76 @@ final class ConnectionTypesPage extends JPanel {
     }
 
     /**
-     * Copies the fields into the selected copy.
+     * Turns off what the company policy sets on the type.
+     */
+    private void lockPolicyOptions(@Nullable DBPCompanyPolicy.TypeOptions policy) {
+        boolean companyType = policy != null && policy.name() != null;
+        for (JComponent component : List.of(nameField, colorButton, colorNoneButton, darkColorButton, darkColorNoneButton)) {
+            CompanyPolicyUi.setLocked(component, companyType);
+        }
+        CompanyPolicyUi.setLocked(deleteButton, policy != null);
+        CompanyPolicyUi.setLocked(autoCommitBox, policy != null && policy.autocommitOff());
+        CompanyPolicyUi.setLocked(confirmExecuteBox, policy != null && policy.confirmExecute());
+        CompanyPolicyUi.setLocked(confirmDataChangeBox, policy != null && policy.confirmDataChange());
+        CompanyPolicyUi.setLocked(typeNameBox, policy != null && policy.typeNameBeforeWrites());
+        for (JComponent component : List.of(writeHoursBox, writeHoursStart, writeHoursEnd)) {
+            CompanyPolicyUi.setLocked(component, policy != null && policy.writeHours() != null);
+        }
+        CompanyPolicyUi.setLocked(newReadOnlyBox, policy != null && policy.newConnectionsReadOnly());
+        for (Map.Entry<DBPDataSourcePermission, JCheckBox> entry : restrictionBoxes.entrySet()) {
+            CompanyPolicyUi.setLocked(entry.getValue(), policy != null && policy.restrictions().contains(entry.getKey()));
+        }
+        // It would turn off a box that is locked
+        CompanyPolicyUi.setLocked(liftEditingBox,
+            policy != null && (policy.confirmDataChange() || policy.restrictions().stream().anyMatch(EDITING_RESTRICTIONS::contains)));
+    }
+
+    /**
+     * Copies the fields into the selected copy. A field the company policy locked shows the policy's value and is left out:
+     * the type keeps the user's.
      */
     private void storeSelected() {
         DBPConnectionType type = getSelected();
         if (updating || type == null) {
             return;
         }
-        type.setName(nameField.getText().trim());
+        if (nameField.isEnabled()) {
+            type.setName(nameField.getText().trim());
+        }
         type.setDescription(CommonUtils.nullIfEmpty(descriptionField.getText().trim()));
-        type.setAutocommit(autoCommitBox.isSelected());
+        if (autoCommitBox.isEnabled()) {
+            type.setAutocommit(autoCommitBox.isSelected());
+        }
         type.setSmartCommit(smartCommitBox.isSelected());
         type.setSmartCommitRecover(smartCommitRecoverBox.isSelected());
-        type.setConfirmExecute(confirmExecuteBox.isSelected());
-        type.setConfirmDataChange(confirmDataChangeBox.isSelected());
+        if (confirmExecuteBox.isEnabled()) {
+            type.setConfirmExecute(confirmExecuteBox.isSelected());
+        }
+        if (confirmDataChangeBox.isEnabled()) {
+            type.setConfirmDataChange(confirmDataChangeBox.isSelected());
+        }
         type.setAutoCloseTransactions(idleTxnBox.isSelected());
         type.setCloseIdleTransactionPeriod((Integer) idleTxnSpinner.getValue() * 60);
         type.setAutoEndReadOnlyTransactions(endReadOnlyBox.isSelected());
         type.setAutoCloseConnections(closeIdleBox.isSelected());
         type.setCloseIdleConnectionPeriod((Integer) closeIdleSpinner.getValue());
-        type.setTypeNameBeforeWrites(typeNameBox.isSelected());
+        if (typeNameBox.isEnabled()) {
+            type.setTypeNameBeforeWrites(typeNameBox.isSelected());
+        }
         LocalTime start = getTime(writeHoursStart);
         LocalTime end = getTime(writeHoursEnd);
-        if (!writeHoursBox.isSelected()) {
+        if (writeHoursBox.isEnabled() && !writeHoursBox.isSelected()) {
             type.setWriteHours(null);
-        } else if (!start.equals(end)) {
+        } else if (writeHoursBox.isEnabled() && !start.equals(end)) {
             type.setWriteHours(new DBPWriteHours(start, end));
         }
-        type.setNewConnectionsReadOnly(newReadOnlyBox.isSelected());
+        if (newReadOnlyBox.isEnabled()) {
+            type.setNewConnectionsReadOnly(newReadOnlyBox.isSelected());
+        }
+        List<DBPDataSourcePermission> ownRestrictions = type.withoutPolicy().getModifyPermission();
         List<DBPDataSourcePermission> restrictions = new ArrayList<>();
         for (Map.Entry<DBPDataSourcePermission, JCheckBox> entry : restrictionBoxes.entrySet()) {
-            if (entry.getValue().isSelected()) {
+            if (entry.getValue().isEnabled() ? entry.getValue().isSelected() : ownRestrictions.contains(entry.getKey())) {
                 restrictions.add(entry.getKey());
             }
         }
@@ -657,7 +700,7 @@ final class ConnectionTypesPage extends JPanel {
         Map<DBPDataSourceRegistry, List<DBPDataSourceContainer>> byRegistry = new LinkedHashMap<>();
         for (Map.Entry<DBPDataSourceContainer, DBPDataSourceRegistry> entry : affected.entrySet()) {
             DBPConnectionConfiguration configuration = entry.getKey().getConnectionConfiguration();
-            if (removed.contains(configuration.getConnectionType())) {
+            if (removed.contains(configuration.getOwnConnectionType())) {
                 configuration.setConnectionType(replacement);
             }
             byRegistry.computeIfAbsent(entry.getValue(), r -> new ArrayList<>()).add(entry.getKey());
@@ -696,7 +739,8 @@ final class ConnectionTypesPage extends JPanel {
     /**
      * SWT {@code PrefPageConnectionTypes.performOk}: every setting of the edited copy except the id.
      */
-    private static void copyType(@NotNull DBPConnectionType from, @NotNull DBPConnectionType to) {
+    private static void copyType(@NotNull DBPConnectionType edited, @NotNull DBPConnectionType to) {
+        DBPConnectionType from = edited.withoutPolicy();
         to.setName(from.getName());
         to.setDescription(from.getDescription());
         to.setAutocommit(from.isAutocommit());
@@ -718,14 +762,16 @@ final class ConnectionTypesPage extends JPanel {
     }
 
     /**
-     * The connections of all projects that use one of the types.
+     * The connections of all projects that use one of the types, or were given it by the user and use the one the company
+     * policy forces.
      */
     @NotNull
     private static List<DBPDataSourceContainer> findConnections(@NotNull Set<DBPConnectionType> types) {
         List<DBPDataSourceContainer> result = new ArrayList<>();
         for (DBPProject project : DBWorkbench.getPlatform().getWorkspace().getProjects()) {
             for (DBPDataSourceContainer container : project.getDataSourceRegistry().getDataSources()) {
-                if (types.contains(container.getConnectionConfiguration().getConnectionType())) {
+                DBPConnectionConfiguration configuration = container.getConnectionConfiguration();
+                if (types.contains(configuration.getConnectionType()) || types.contains(configuration.getOwnConnectionType())) {
                     result.add(container);
                 }
             }

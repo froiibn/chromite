@@ -131,6 +131,7 @@ import java.util.stream.Collectors;
  * - 2026-12-15 TRUNCATE·구체화된 뷰 새로 고침의 옵션을 미리 보기 창 안에(앱 변경 383, 결정 D54,
  *   docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  */
 final class ObjectMaintenanceCommands {
 
@@ -300,7 +301,7 @@ final class ObjectMaintenanceCommands {
         }
         if (container.isConnectionReadOnly() || objects.stream().anyMatch(DBUtils::isReadOnly)) {
             JOptionPane.showMessageDialog(window, SwingPlatformUI.createMessageComponent(
-                NLS.bind(NavigatorMessages.navigator_change_restricted, container.getName())), title, JOptionPane.WARNING_MESSAGE);
+                CompanyPolicyUi.getChangeRefusal(container)), title, JOptionPane.WARNING_MESSAGE);
             return;
         }
         Object settings = null;

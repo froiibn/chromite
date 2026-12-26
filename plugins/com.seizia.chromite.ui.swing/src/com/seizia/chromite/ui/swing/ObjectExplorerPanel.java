@@ -51,6 +51,8 @@ import com.seizia.chromite.model.DBPHiddenObject;
 import com.seizia.chromite.model.DBPOverloadedObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -364,6 +366,7 @@ import java.util.regex.Pattern;
  *   그 아래를 모두 접었다. 없어진 개체의 선택은 부모로 옮김 (결함 621, docs/chromite/swing-frontend.md "Object Explorer 새로 고침과 펼친 상태")
  * - 2026-12-25 CREATE 대상 창을 여는 곳을 {@link #openCreateScript}로 나눔: Object Details의 DDL 탭도 같은 길로 연다 (작업 705,
  *   docs/chromite/swing-explorer-productivity.md "DDL 탭의 쿼리 창에서 열기")
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 읽기 전용 항목을 끔 (작업 738, docs/chromite/company-policy.md)
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -1682,7 +1685,9 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.setApplies(compareSchemasAction, projectPlace || scopeNode);
         compareSchemasAction.setEnabled(project);
         ContextMenus.set(editConnectionAction, connectionNode, true);
-        ContextMenus.set(readOnlyAction, connectionNode, true);
+        boolean policyReadOnly = connectionNode && dataSource != null && DBPCompanyPolicy.isReadOnly(dataSource);
+        ContextMenus.set(readOnlyAction, connectionNode, !policyReadOnly);
+        readOnlyAction.putValue(Action.SHORT_DESCRIPTION, policyReadOnly ? ModelMessages.company_policy_locked : null);
         readOnlyAction.putValue(Action.SELECTED_KEY, connectionNode && dataSource != null && dataSource.isConnectionReadOnly());
         // Only databases that can change the connected user's password (ChangeUserPasswordPropertyTester); the data source
         // tells it, so a closed connection shows the item disabled

@@ -33,6 +33,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalTime;
 import java.util.*;
 
 /**
@@ -58,6 +59,8 @@ import java.util.*;
  *   아니라 속성이다 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 {@link #getWriteHours()}: 쓰기를 허용하는 시간, {@link #isNewConnectionsReadOnly()}: 새 연결을 읽기 전용으로. 모든 기본 유형에서
  *   꺼짐, 같은 까닭으로 속성 (작업 722, docs/chromite/production-protection.md)
+ * - 2026-12-26 회사 정책이 정한 옵션을 getter가 겹쳐서 돌려준다. 필드와 setter, {@link #equals}는 사용자의 값이고, 사용자의 값을 쓰는 곳은
+ *   {@link #withoutPolicy()}를 거친다 (작업 738, docs/chromite/company-policy.md)
  */
 public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
@@ -191,6 +194,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     private DBPWriteHours writeHours;
     private boolean newConnectionsReadOnly;
     private final String colorConstant;
+    // The getters give the user's own values, see withoutPolicy
+    private boolean withoutPolicy;
 
     private boolean predefined;
     private List<DBPDataSourcePermission> connectionModifyRestrictions;
@@ -298,6 +303,21 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
         }
     }
 
+    /**
+     * A copy whose getters give the user's own values, without the options of the company policy: for files and exports.
+     */
+    @NotNull
+    public DBPConnectionType withoutPolicy() {
+        DBPConnectionType copy = new DBPConnectionType(this);
+        copy.withoutPolicy = true;
+        return copy;
+    }
+
+    @Nullable
+    private DBPCompanyPolicy.TypeOptions getPolicyOptions() {
+        return withoutPolicy ? null : DBPCompanyPolicy.getCurrent().getTypeOptions(id);
+    }
+
     public boolean isPredefined() {
         return predefined;
     }
@@ -318,7 +338,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
     @NotNull
     public String getName() {
-        return name;
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        return policy != null && policy.name() != null ? policy.name() : name;
     }
 
     public void setName(@NotNull String name) {
@@ -327,7 +348,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
     @NotNull
     public String getColorLight() {
-        return colorLight;
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        return policy != null && policy.color() != null ? policy.color() : colorLight;
     }
 
     public void setColorLight(@NotNull String colorLight) {
@@ -336,6 +358,10 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
     @Nullable
     public String getColorDark() {
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        if (policy != null && policy.color() != null) {
+            return policy.colorDark() == null ? policy.color() : policy.colorDark();
+        }
         return colorDark == null ? colorLight : colorDark;
     }
 
@@ -353,7 +379,16 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     }
 
     public boolean isAutocommit() {
-        return autocommit;
+        return autocommit && !isAutocommitOffByPolicy();
+    }
+
+    /**
+     * Whether the company policy lets the type's connections start in manual commit mode only, whatever the type or the
+     * connection says.
+     */
+    public boolean isAutocommitOffByPolicy() {
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        return policy != null && policy.autocommitOff();
     }
 
     public void setAutocommit(boolean autocommit) {
@@ -361,7 +396,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     }
 
     public boolean isConfirmExecute() {
-        return confirmExecute;
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        return confirmExecute || policy != null && policy.confirmExecute();
     }
 
     public void setConfirmExecute(boolean confirmExecute) {
@@ -369,7 +405,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     }
 
     public boolean isConfirmDataChange() {
-        return confirmDataChange;
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        return confirmDataChange || policy != null && policy.confirmDataChange();
     }
 
     public void setConfirmDataChange(boolean confirmDataChange) {
@@ -448,7 +485,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
      * {@link #isConfirmDataChange()} say. Off by default.
      */
     public boolean isTypeNameBeforeWrites() {
-        return typeNameBeforeWrites;
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        return typeNameBeforeWrites || policy != null && policy.typeNameBeforeWrites();
     }
 
     public void setTypeNameBeforeWrites(boolean typeNameBeforeWrites) {
@@ -459,10 +497,28 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
      * The hours in which the type's connections may write; null (the default) allows writes at any time. Judged when a write
      * is sent ({@link DBPWriteHours#getRefusal}), never part of {@link #hasModifyPermission} or of a connection's read-only
      * state, which open windows keep.
+     * <p>
+     * With hours of the company policy: the type's own hours while they lie inside them, else the policy's. Own hours that
+     * reach outside still count, see {@link #getClosedWriteHours}.
      */
     @Nullable
     public DBPWriteHours getWriteHours() {
-        return writeHours;
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        DBPWriteHours policyHours = policy == null ? null : policy.writeHours();
+        return policyHours == null || writeHours != null && writeHours.isInside(policyHours) ? writeHours : policyHours;
+    }
+
+    /**
+     * The hours that do not allow a write at the time, null when it is allowed. A write needs both the type's own hours and
+     * those of the company policy.
+     */
+    @Nullable
+    DBPWriteHours getClosedWriteHours(@NotNull LocalTime time) {
+        DBPWriteHours hours = getWriteHours();
+        if (hours != null && !hours.contains(time)) {
+            return hours;
+        }
+        return writeHours == null || writeHours.contains(time) ? null : writeHours;
     }
 
     public void setWriteHours(@Nullable DBPWriteHours writeHours) {
@@ -474,26 +530,43 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
      * exists. Off by default.
      */
     public boolean isNewConnectionsReadOnly() {
-        return newConnectionsReadOnly;
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        return newConnectionsReadOnly || policy != null && policy.newConnectionsReadOnly();
     }
 
     public void setNewConnectionsReadOnly(boolean newConnectionsReadOnly) {
         this.newConnectionsReadOnly = newConnectionsReadOnly;
     }
 
+    /**
+     * Whether the company policy restricts it on the type's connections, whatever the type or the connection says.
+     */
+    public boolean isRestrictedByPolicy(@NotNull DBPDataSourcePermission permission) {
+        DBPCompanyPolicy.TypeOptions policy = getPolicyOptions();
+        return policy != null && policy.restrictions().contains(permission);
+    }
+
     @Override
     public boolean hasModifyPermission(@NotNull DBPDataSourcePermission permission) {
+        if (isRestrictedByPolicy(permission)) {
+            return false;
+        }
         return connectionModifyRestrictions == null || !connectionModifyRestrictions.contains(permission);
     }
 
     @NotNull
     @Override
     public List<DBPDataSourcePermission> getModifyPermission() {
-        if (CommonUtils.isEmpty(this.connectionModifyRestrictions)) {
-            return Collections.emptyList();
-        } else {
-            return new ArrayList<>(this.connectionModifyRestrictions);
+        List<DBPDataSourcePermission> restrictions = new ArrayList<>();
+        if (connectionModifyRestrictions != null) {
+            restrictions.addAll(connectionModifyRestrictions);
         }
+        for (DBPDataSourcePermission permission : DBPDataSourcePermission.values()) {
+            if (isRestrictedByPolicy(permission) && !restrictions.contains(permission)) {
+                restrictions.add(permission);
+            }
+        }
+        return restrictions;
     }
 
     @Override
@@ -527,7 +600,7 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
     @Override
     public String toString() {
-        return name;
+        return getName();
     }
 
     @Override

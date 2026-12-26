@@ -59,6 +59,7 @@ import java.util.List;
  *   (docs/chromite/swing-conn-advanced.md "네트워크 프로필")
  * - 2026-11-28 막대에 주던 휠 단위 16을 지움: 모든 양식 스크롤 창에 같은 기본값을 {@link ChromiteScrollPaneUI}가 줌
  *   (VOC 192, docs/chromite/swing-options.md "스크롤 단위 기본값 (VOC 192)")
+ * - 2026-12-26 설정 복사본에도 저장할 수 있게 함: 연결 대화상자가 입력 중인 터널의 주소도 회사 정책의 규칙과 견줌 (작업 738, docs/chromite/company-policy.md)
  */
 final class ConnectionNetworkPage extends JPanel {
 
@@ -170,10 +171,16 @@ final class ConnectionNetworkPage extends JPanel {
     }
 
     void saveSettings(@NotNull DataSourceDescriptor target) {
+        saveSettings(target, target.getConnectionConfiguration());
+    }
+
+    /**
+     * @param configuration the target's configuration, or a copy that shows what the dialog would save
+     */
+    void saveSettings(@NotNull DataSourceDescriptor target, @NotNull DBPConnectionConfiguration configuration) {
         if (profileProvided) {
             return;
         }
-        DBPConnectionConfiguration configuration = target.getConnectionConfiguration();
         if (!enableCheck.isSelected()) {
             configuration.removeHandler(descriptor.getId());
             return;

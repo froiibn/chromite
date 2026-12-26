@@ -24,6 +24,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.eclipse.osgi.util.NLS;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -39,6 +40,8 @@ import com.seizia.chromite.model.ai.agent.AIToolCatalog;
 import com.seizia.chromite.model.ai.agent.AIToolClient;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.tools.AgentJson;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.BlockCanceler;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DefaultProgressMonitor;
@@ -78,6 +81,7 @@ import java.util.concurrent.Executors;
  * - 2026-11-07 최초 작성
  * - 2026-11-15 {@code tools/list}의 readOnlyHint·destructiveHint는 호출마다 분류하는 도구에 가장 높은 분류로 정함(합친 changeSchema 등).
  *   전에는 정적 분류만 보아 runSql·getActualPlan이 위험하지 않다고 알렸다 (도구 정리, docs/chromite/ai-agent.md "로컬 MCP 서버")
+ * - 2026-12-26 회사 정책 파일을 읽을 수 없으면 시작하지 않음 (작업 738, docs/chromite/company-policy.md)
  */
 public final class AIMcpServer {
 
@@ -143,6 +147,11 @@ public final class AIMcpServer {
     }
 
     private void start(int newPort) {
+        DBPCompanyPolicy policy = DBPCompanyPolicy.getCurrent();
+        if (policy.getError() != null) {
+            lastError = NLS.bind(ModelMessages.company_policy_unusable_agent, policy.getFile());
+            return;
+        }
         try {
             token = AIMcpSettings.getToken();
             HttpServer httpServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), newPort), 16);

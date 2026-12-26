@@ -219,6 +219,7 @@ import java.util.function.Supplier;
  * - 2026-12-20 {@link #runChange}가 변경이 오류 없이 실행됐는지 돌려줌: 속성 변경이 성공하면 개체의 변경 알림을 낸다
  *   ({@link ObjectPropertyEdits#apply}, 결함 550, docs/chromite/swing-object-properties.md "저장 뒤 다른 보기")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  */
 final class ExplorerObjectCommands {
 
@@ -1507,7 +1508,7 @@ final class ExplorerObjectCommands {
             DBPDataSourceContainer container = dataSource.getContainer();
             if (container.isConnectionReadOnly() || DBUtils.isReadOnly(object)) {
                 JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(owner),
-                    SwingPlatformUI.createMessageComponent(NLS.bind(NavigatorMessages.navigator_change_restricted, container.getName())),
+                    SwingPlatformUI.createMessageComponent(CompanyPolicyUi.getChangeRefusal(container)),
                     title, JOptionPane.WARNING_MESSAGE);
                 return false;
             }

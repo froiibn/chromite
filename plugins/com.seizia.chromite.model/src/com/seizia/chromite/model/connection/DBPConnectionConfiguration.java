@@ -35,6 +35,7 @@ import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * Connection configuration.
@@ -42,6 +43,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-11-07 유휴 트랜잭션 설정(알림 켜기·기간, 자동 롤백)을 연결마다 둠. 알림과 기간은 비어 있으면 연결 종류를 따르고,
  *   자동 롤백은 사용자가 이 연결에 켰을 때만 켜진다(기본 꺼짐) (docs/chromite/idle-transactions.md)
+ * - 2026-12-26 {@link #getConnectionType()}은 회사 정책이 강제한 유형을 먼저 돌려준다. 저장하는 곳은 {@link #getOwnConnectionType()}
+ *   (작업 738, docs/chromite/company-policy.md)
  */
 public class DBPConnectionConfiguration implements DBPObject {
     public static final String ATTRIBUTE_TEST_CONNECTION_SOURCE = "test-connection-source";
@@ -129,6 +132,9 @@ public class DBPConnectionConfiguration implements DBPObject {
     @NotNull
     private DBPConnectionType connectionType;
     private DBPDriverConfigurationType configurationType;
+    // Asks the connection this configuration (or the one it is a copy of) belongs to; null outside a connection
+    @Nullable
+    private transient Supplier<DBPCompanyPolicy.Verdict> policyVerdict;
     private transient String connectionColor;
     private int keepAliveInterval;
     private boolean closeIdleConnection;
@@ -171,6 +177,7 @@ public class DBPConnectionConfiguration implements DBPObject {
         this.authModelId = info.authModelId;
         this.authProperties = info.authProperties == null ? null : new LinkedHashMap<>(info.authProperties);
         this.connectionType = info.connectionType;
+        this.policyVerdict = info.policyVerdict;
         this.configurationType = info.configurationType;
         this.properties = new LinkedHashMap<>(info.properties);
         this.providerProperties = new LinkedHashMap<>(info.providerProperties);
@@ -446,9 +453,37 @@ public class DBPConnectionConfiguration implements DBPObject {
     ////////////////////////////////////////////////////
     // Misc
 
+    /**
+     * The type the connection has: the one the company policy forces on it, else the user's ({@link #getOwnConnectionType()}).
+     */
     @NotNull
     public DBPConnectionType getConnectionType() {
+        String forcedType = getPolicyVerdict().typeId();
+        return forcedType == null ? connectionType
+            : DBWorkbench.getPlatform().getDataSourceProviderRegistry().getConnectionType(forcedType, connectionType);
+    }
+
+    /**
+     * The type the user gave the connection: what files and exports keep.
+     */
+    @NotNull
+    public DBPConnectionType getOwnConnectionType() {
         return connectionType;
+    }
+
+    /**
+     * What the company policy forces on the connection of this configuration.
+     */
+    @NotNull
+    public DBPCompanyPolicy.Verdict getPolicyVerdict() {
+        return policyVerdict == null ? DBPCompanyPolicy.Verdict.NONE : policyVerdict.get();
+    }
+
+    /**
+     * Set by the connection for its configuration; copies ask the same connection.
+     */
+    public void setPolicyVerdict(@NotNull Supplier<DBPCompanyPolicy.Verdict> policyVerdict) {
+        this.policyVerdict = policyVerdict;
     }
 
     public void setConnectionType(@NotNull DBPConnectionType connectionType) {

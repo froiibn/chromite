@@ -41,6 +41,7 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 연결별 제한 (docs/chromite/swing-conn-advanced.md "연결별 제한과 연결 잠금")
+ * - 2026-12-26 회사 정책이 건 제한은 켜고 잠금 (작업 738, docs/chromite/company-policy.md)
  */
 final class ConnectionRestrictionsDialog {
 
@@ -70,12 +71,15 @@ final class ConnectionRestrictionsDialog {
 
         Map<DBPDataSourcePermission, JCheckBox> boxes = new EnumMap<>(DBPDataSourcePermission.class);
         // The checks of "own" survive switching to the type's restrictions and back
-        List<DBPDataSourcePermission> own = new ArrayList<>(restrictions.isEmpty() ? typeRestrictions(type) : restrictions);
+        List<DBPDataSourcePermission> own = new ArrayList<>(restrictions.isEmpty() ? type.withoutPolicy().getModifyPermission() : restrictions);
         Runnable update = () -> {
             boolean useType = useTypeRadio.isSelected();
             for (Map.Entry<DBPDataSourcePermission, JCheckBox> entry : boxes.entrySet()) {
-                entry.getValue().setSelected(useType ? !type.hasModifyPermission(entry.getKey()) : own.contains(entry.getKey()));
+                // The company policy's stay with the connection's own ones too, and are not written into them
+                boolean locked = type.isRestrictedByPolicy(entry.getKey());
+                entry.getValue().setSelected(locked || (useType ? !type.hasModifyPermission(entry.getKey()) : own.contains(entry.getKey())));
                 entry.getValue().setEnabled(!useType);
+                CompanyPolicyUi.setLocked(entry.getValue(), locked);
             }
             noneNote.setVisible(!useType && own.isEmpty());
         };
@@ -132,16 +136,18 @@ final class ConnectionRestrictionsDialog {
     }
 
     /**
-     * The restrictions of a connection type, in declaration order.
+     * The restrictions that apply: the connection's own, or the type's without own ones, and those of the company policy. In
+     * declaration order.
      */
     @NotNull
-    static List<DBPDataSourcePermission> typeRestrictions(@NotNull DBPConnectionType type) {
-        List<DBPDataSourcePermission> restrictions = new ArrayList<>();
+    static List<DBPDataSourcePermission> getApplied(@NotNull List<DBPDataSourcePermission> restrictions, @NotNull DBPConnectionType type) {
+        List<DBPDataSourcePermission> applied = new ArrayList<>();
         for (DBPDataSourcePermission permission : DBPDataSourcePermission.values()) {
-            if (!type.hasModifyPermission(permission)) {
-                restrictions.add(permission);
+            if (restrictions.isEmpty() ? !type.hasModifyPermission(permission)
+                : restrictions.contains(permission) || type.isRestrictedByPolicy(permission)) {
+                applied.add(permission);
             }
         }
-        return restrictions;
+        return applied;
     }
 }

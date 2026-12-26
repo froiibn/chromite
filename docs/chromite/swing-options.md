@@ -148,6 +148,7 @@ SWT `PrefPageConnectionTypes`의 Swing판이다. 지금까지 연결 유형은 �
 | 쓰기 허용 시간(2026-12-26, 기본 꺼짐) | `writeHours`(Chromite가 더함) | `DBPWriteHours`를 부르는 곳: `SQLReadOnlyCheck`, `SwingPlatformUI`, 작업, Chromite Agent([production-protection.md](production-protection.md) "쓰기 허용 시간"). 편집 제한 해제는 이 값을 바꾸지 않음 |
 | 새 연결을 읽기 전용으로(2026-12-26, 기본 꺼짐) | `newConnectionsReadOnly`(Chromite가 더함) | 새 연결의 연결 대화상자(`ConnectionSettingsPanel`). 편집 제한 해제는 이 값을 바꾸지 않음 |
 
+- 회사 정책 파일이 정한 옵션은 정책의 값을 보이고 잠긴다. 정책에 있는 유형은 지울 수 없고, 저장은 사용자의 값만 쓴다([company-policy.md](company-policy.md)).
 - 새로 만들기·삭제: 미리 정의된 세 유형은 지울 수 없다. 지운 유형을 쓰던 연결은 새 연결의 기본 유형(없으면 개발)으로 바뀌고 저장된다.
   지우기 전에 그 유형을 쓰는 연결 수와 바뀔 유형을 보여 주고 묻는다.
 - 저장: OK에서 SWT `performOk`와 같은 순서로 원본에 옮기고 `DataSourceProviderRegistry.saveConnectionTypes`로 저장한다. 바뀐 유형을 쓰는 연결은
@@ -1476,6 +1477,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-26 Connection Types에 쓰기 허용 시간, 새 연결을 읽기 전용으로(작업 722, `chromite/task-722-write-hours`, [production-protection.md](production-protection.md)).
   회귀 테스트는 실행하지 않았다.
 - 2026-12-26 Connection Types의 카드 오른쪽이 잘리던 것을 고침(작업 737, `chromite/task-737-script-task-reason`, 위 "연결 유형 양식의 폭"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 Options > Connection Types: 회사 정책이 정한 옵션을 잠금(작업 738, `chromite/task-738-company-policy`, [company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 

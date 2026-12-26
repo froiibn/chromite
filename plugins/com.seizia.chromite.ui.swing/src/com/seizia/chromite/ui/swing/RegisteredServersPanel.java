@@ -29,6 +29,7 @@ import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.DBPEventListener;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.navigator.DBNEvent;
@@ -121,6 +122,7 @@ import java.util.Set;
  *   서버는 전처럼 꺼짐(앱 변경 #137, docs/chromite/context-menus.md)
  * - 2026-12-15 서버 메뉴의 읽기 전용 연결 체크 항목(Properties… 뒤, {@link ConnectionCommands#toggleReadOnly}, 앱 변경 372,
  *   docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 읽기 전용 항목을 끔 (작업 738, docs/chromite/company-policy.md)
  */
 final class RegisteredServersPanel extends JPanel {
 
@@ -386,6 +388,7 @@ final class RegisteredServersPanel extends JPanel {
             // The menu is filled each time it opens, so the check mark is the saved setting
             JCheckBoxMenuItem readOnlyItem = new JCheckBoxMenuItem(ConnectionMessages.settings_read_only, container.isConnectionReadOnly());
             readOnlyItem.addActionListener(e -> ConnectionCommands.toggleReadOnly(this, container));
+            CompanyPolicyUi.setLocked(readOnlyItem, DBPCompanyPolicy.isReadOnly(container));
             popupMenu.add(readOnlyItem);
             // Only databases that can change the connected user's password; the data source tells it, so a server that is
             // not connected shows the item disabled (as Object Explorer, ContextMenus)

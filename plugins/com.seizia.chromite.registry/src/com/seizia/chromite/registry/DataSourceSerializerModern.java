@@ -168,7 +168,7 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                             if (dataSource.getVirtualModel().hasValuableData()) {
                                 virtualModels.put(dataSource.getVirtualModel().getId(), dataSource.getVirtualModel());
                             }
-                            DBPConnectionType connectionType = dataSource.getConnectionConfiguration().getConnectionType();
+                            DBPConnectionType connectionType = dataSource.getConnectionConfiguration().getOwnConnectionType().withoutPolicy();
                             /*if (!connectionType.isPredefined()) */{
                                 connectionTypes.put(connectionType.getId(), connectionType);
                             }
@@ -1212,7 +1212,7 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
 
         DataSourceNavigatorSettings.saveSettingsToMap(json, dataSource.getOriginalNavigatorSettings());
 
-        if (dataSource.isConnectionReadOnly()) JSONUtils.field(json, RegistryConstants.ATTR_READ_ONLY, true);
+        if (dataSource.isOwnConnectionReadOnly()) JSONUtils.field(json, RegistryConstants.ATTR_READ_ONLY, true);
 
         if (dataSource.getFolder() != null) {
             JSONUtils.field(json, RegistryConstants.ATTR_FOLDER, dataSource.getFolder().getFolderPath());
@@ -1257,8 +1257,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
             }
 
             JSONUtils.fieldNE(json, RegistryConstants.ATTR_HOME, connectionInfo.getClientHomeId());
-            if (connectionInfo.getConnectionType() != null) {
-                JSONUtils.field(json, RegistryConstants.ATTR_TYPE, connectionInfo.getConnectionType().getId());
+            if (connectionInfo.getOwnConnectionType() != null) {
+                JSONUtils.field(json, RegistryConstants.ATTR_TYPE, connectionInfo.getOwnConnectionType().getId());
             }
             JSONUtils.fieldNE(json, RegistryConstants.ATTR_COLOR, connectionInfo.getConnectionColor());
             // Save other

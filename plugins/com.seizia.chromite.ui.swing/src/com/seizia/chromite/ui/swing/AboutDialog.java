@@ -17,6 +17,8 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.update.UpdateService;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import org.eclipse.core.runtime.IProduct;
@@ -48,6 +50,7 @@ import java.awt.event.MouseEvent;
  * - 2026-11-06 B단계: 최초 작성 (docs/chromite/swing-frontend.md "구현 현황 — B단계")
  * - 2026-11-06 화면 문구를 CoreMessages로 옮김(OS 언어를 따름)
  * - 2026-11-15 제품 사이트 링크(https://chromite.seizia.com)를 저장소 링크 위에 더함. 두 링크를 한 도우미로 만듦 (앱 변경 #120)
+ * - 2026-12-26 회사 정책이 있으면 그 이름을 보임 (작업 738, docs/chromite/company-policy.md)
  */
 final class AboutDialog extends JDialog {
 
@@ -75,6 +78,12 @@ final class AboutDialog extends JDialog {
         textPanel.add(subTitleLabel);
         textPanel.add(Box.createVerticalStrut(12));
         textPanel.add(versionLabel);
+        DBPCompanyPolicy policy = DBPCompanyPolicy.getCurrent();
+        if (policy.getFile() != null) {
+            JLabel policyLabel = new JLabel(NLS.bind(ModelMessages.company_policy_about, policy.getName()));
+            policyLabel.setToolTipText(policy.getFile().toString());
+            textPanel.add(policyLabel);
+        }
         textPanel.add(Box.createVerticalStrut(12));
         textPanel.add(copyrightLabel);
         textPanel.add(Box.createVerticalStrut(4));

@@ -20,6 +20,7 @@ import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPIdentifierCase;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.impl.preferences.SimplePreferenceStore;
 import com.seizia.chromite.model.sql.SQLConstants;
@@ -218,6 +219,7 @@ import java.util.regex.Pattern;
  *   트랜잭션을 끝내는 문장({@link SQLSessionStatementCheck})은 보낸다. 읽기·쓰기 전환은 시간과 상관없다. 거절할 때만 텍스트를 나누려고
  *   부르는 곳마다 먼저 묻는 "거절하는 연결인가"는 그대로 두고, 그 답을 이제 여기서 준다 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  */
 public final class SQLReadOnlyCheck {
 
@@ -432,11 +434,13 @@ public final class SQLReadOnlyCheck {
 
     /**
      * The text that refuses statements changing data or objects on a read-only connection, the same on every path
-     * ({@link #getRefusal}, bootstrap queries; the messages package of this bundle is not exported).
+     * ({@link #getRefusal}, bootstrap queries; the messages package of this bundle is not exported). Says so when the
+     * connection is read-only because the company policy can't be read.
      */
     @NotNull
     public static String getRefusedMessage() {
-        return ModelSQLMessages.model_sql_exec_read_only_refused;
+        String unusablePolicy = DBPCompanyPolicy.getCurrent().getUnusableText();
+        return unusablePolicy != null ? unusablePolicy : ModelSQLMessages.model_sql_exec_read_only_refused;
     }
 
     /**
@@ -536,7 +540,8 @@ public final class SQLReadOnlyCheck {
      * ({@link #hasReadWriteSwitch}), else null. The switch is not part of {@link #isWriting}: it changes nothing by itself,
      * and its refusal says what it is. On another connection outside its write hours, the text of
      * {@link DBPWriteHours#getRefusal} when one of the statements is refused then ({@link #isRefusedOutsideWriteHours}),
-     * else null.
+     * else null. Where the company policy makes the connection read-only, its text
+     * ({@link DBPCompanyPolicy#getReadOnlyRefusal}) stands for both read-only texts.
      */
     @Nullable
     public static String getRefusal(
@@ -548,10 +553,12 @@ public final class SQLReadOnlyCheck {
             String hoursRefusal = DBPWriteHours.getRefusal(dataSource.getContainer());
             return hoursRefusal != null && isRefusedOutsideWriteHours(dataSource, syntaxManager, elements) ? hoursRefusal : null;
         }
-        if (hasWritingStatement(dataSource, syntaxManager, elements)) {
-            return getRefusedMessage();
+        boolean writing = hasWritingStatement(dataSource, syntaxManager, elements);
+        if (!writing && !hasReadWriteSwitch(dataSource, syntaxManager, elements)) {
+            return null;
         }
-        return hasReadWriteSwitch(dataSource, syntaxManager, elements) ? getReadWriteSwitchRefusedMessage() : null;
+        String policyRefusal = DBPCompanyPolicy.getReadOnlyRefusal(dataSource.getContainer());
+        return policyRefusal != null ? policyRefusal : writing ? getRefusedMessage() : getReadWriteSwitchRefusedMessage();
     }
 
     /**

@@ -486,7 +486,7 @@ public final class ConnectionTransfer {
             if (CommonUtils.isEmpty(connectionInfo.getConfigProfileSource()) && !CommonUtils.isEmpty(connectionInfo.getConfigProfileName())) {
                 profileNames.add(connectionInfo.getConfigProfileName());
             }
-            DBPConnectionType connectionType = connectionInfo.getConnectionType();
+            DBPConnectionType connectionType = connectionInfo.getOwnConnectionType();
             if (connectionType != null && !connectionType.isPredefined()) {
                 customTypes.add(connectionType.getId());
             }

@@ -65,6 +65,8 @@ import java.util.stream.Collectors;
  *   없는 파일은 꺼짐 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 Chromite: 연결 유형의 쓰기 허용 시간({@link DBPConnectionType#getWriteHours})과 새 연결 읽기 전용
  *   ({@link DBPConnectionType#isNewConnectionsReadOnly})을 저장하고 읽음. 없는 파일은 꺼짐 (작업 722, docs/chromite/production-protection.md)
+ * - 2026-12-26 Chromite: 회사 정책이 더하는 연결 유형을 사용자의 유형 뒤에 더하고, 파일에는 사용자의 값만 저장함
+ *   (작업 738, docs/chromite/company-policy.md)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -700,12 +702,14 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
         synchronized (connectionTypesReloadLock) {
             Map<String, DBPConnectionType> reloadedConnectionTypes = getSystemConnectionTypes();
             boolean loaded = loadConnectionTypes(reloadedConnectionTypes);
+            DBPCompanyPolicy.getCurrent().addTypes(reloadedConnectionTypes);
             synchronized (connectionTypes) {
                 if (loaded) {
                     connectionTypes.clear();
                     connectionTypes.putAll(reloadedConnectionTypes);
                 } else if (connectionTypes.isEmpty()) {
                     connectionTypes.putAll(getSystemConnectionTypes());
+                    DBPCompanyPolicy.getCurrent().addTypes(connectionTypes);
                 }
             }
         }
@@ -784,7 +788,7 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
         try {
             List<DBPConnectionType> connectionTypesSnapshot;
             synchronized (connectionTypes) {
-                connectionTypesSnapshot = List.copyOf(connectionTypes.values());
+                connectionTypesSnapshot = DBPCompanyPolicy.getCurrent().getUserTypes(connectionTypes.values());
             }
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             XMLBuilder xml = new XMLBuilder(baos, GeneralUtils.UTF8_ENCODING);

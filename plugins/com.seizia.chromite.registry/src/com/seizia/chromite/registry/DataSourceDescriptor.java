@@ -111,6 +111,9 @@ import java.util.concurrent.TimeUnit;
  *   함께 연결을 시작하지 못함(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  * - 2026-12-26 {@link #getStartDefaults}: 연결할 때 주 세션이 있던 DB·스키마를 기억. 그 뒤 주 세션이 옮겨져도 SQL 스크립트 작업이 연결의 기본 DB를
  *   앎 (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
+ * - 2026-12-26 회사 정책: {@link #isConnectionReadOnly}, {@link #hasModifyPermission}, {@link #isDefaultAutoCommit}이 정책을 겹친 값을
+ *   돌려준다. 저장·복사·비교는 사용자의 값({@link #isOwnConnectionReadOnly})으로 한다. 열린 연결은 연결할 때의 판정도 지킨다: 연결된 채로 호스트만
+ *   고쳐 규칙에서 빠져나가지 못하게 (작업 738, docs/chromite/company-policy.md)
  */
 public class DataSourceDescriptor
     implements
@@ -152,6 +155,9 @@ public class DataSourceDescriptor
     private DBPConnectionConfiguration connectionInfo;
     // Copy of connection info with resolved params (cache)
     private DBPConnectionConfiguration resolvedConnectionInfo;
+    // What the company policy forced when this connection was opened; counts while it is open
+    @NotNull
+    private volatile DBPCompanyPolicy.Verdict connectedPolicyVerdict = DBPCompanyPolicy.Verdict.NONE;
 
     @NotNull
     private String id;
@@ -275,6 +281,7 @@ public class DataSourceDescriptor
         this.originalDriver = originalDriver;
         this.driver = substitutedDriver;
         this.connectionInfo = connectionInfo;
+        connectionInfo.setPolicyVerdict(this::getPolicyVerdict);
         this.tags = new LinkedHashMap<>();
         this.extensions = new LinkedHashMap<>();
         this.preferenceStore = new DataSourcePreferenceStore(registry.getPreferenceStore(), this);
@@ -320,6 +327,7 @@ public class DataSourceDescriptor
         this.connectionModifyRestrictions = source.connectionModifyRestrictions == null ? null : new ArrayList<>(source.connectionModifyRestrictions);
 
         this.connectionInfo = new DBPConnectionConfiguration(source.connectionInfo);
+        this.connectionInfo.setPolicyVerdict(this::getPolicyVerdict);
         if (sharedCredentialsRevoked) {
             clearRevokedSharedCredentials();
         }
@@ -446,6 +454,13 @@ public class DataSourceDescriptor
 
     public void setConnectionInfo(@NotNull DBPConnectionConfiguration connectionInfo) {
         this.connectionInfo = connectionInfo;
+        connectionInfo.setPolicyVerdict(this::getPolicyVerdict);
+    }
+
+    @NotNull
+    private DBPCompanyPolicy.Verdict getPolicyVerdict() {
+        DBPCompanyPolicy.Verdict verdict = DBPCompanyPolicy.getCurrent().judge(this, driver, connectionInfo);
+        return dataSource == null ? verdict : connectedPolicyVerdict.and(verdict);
     }
 
     @NotNull
@@ -556,6 +571,13 @@ public class DataSourceDescriptor
 
     @Override
     public boolean isConnectionReadOnly() {
+        return connectionReadOnly || getPolicyVerdict().readOnly();
+    }
+
+    /**
+     * Whether the user made the connection read-only: what files, exports and the connection dialog keep.
+     */
+    public boolean isOwnConnectionReadOnly() {
         return connectionReadOnly;
     }
 
@@ -569,7 +591,11 @@ public class DataSourceDescriptor
         // Importing writes rows like editing data does; the drivers' read-only flag alone does not stop it (SQL Server)
         if ((permission == DBPDataSourcePermission.PERMISSION_EDIT_DATA ||
             permission == DBPDataSourcePermission.PERMISSION_EDIT_METADATA ||
-            permission == DBPDataSourcePermission.PERMISSION_IMPORT_DATA) && connectionReadOnly) {
+            permission == DBPDataSourcePermission.PERMISSION_IMPORT_DATA) && isConnectionReadOnly()) {
+            return false;
+        }
+        // The connection's own restrictions replace the type's, but not those of the company policy
+        if (getConnectionConfiguration().getConnectionType().isRestrictedByPolicy(permission)) {
             return false;
         }
         if (CommonUtils.isEmpty(connectionModifyRestrictions)) {
@@ -600,6 +626,9 @@ public class DataSourceDescriptor
 
     @Override
     public boolean isDefaultAutoCommit() {
+        if (getConnectionConfiguration().getConnectionType().isAutocommitOffByPolicy()) {
+            return false;
+        }
         Boolean bootstrapAutoCommit = connectionInfo.getBootstrap().getDefaultAutoCommit();
         if (bootstrapAutoCommit != null) {
             return bootstrapAutoCommit;
@@ -1314,6 +1343,7 @@ public class DataSourceDescriptor
         }
 
         resolvedConnectionInfo = new DBPConnectionConfiguration(connectionInfo);
+        connectedPolicyVerdict = DBPCompanyPolicy.getCurrent().judge(this, driver, connectionInfo);
         // Update auth properties if possible
         lastConnectionError = null;
         try {
