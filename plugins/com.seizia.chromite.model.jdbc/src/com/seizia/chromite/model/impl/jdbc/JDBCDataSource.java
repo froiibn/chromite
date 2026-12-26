@@ -84,6 +84,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   "결과를 읽는 중의 중지")
  * - 2026-12-26 {@link #getResultReading}, {@link #receiveOpenResults}: 다 읽지 않은 결과가 연결을 어떻게 쓰는지 드라이버를 아는 데이터 원본이
  *   답한다. 모르는 드라이버에서는 다른 세션의 취소를 미룬다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 {@link #openConnection}: 드라이버가 연결을 연 뒤 실패하면(읽기 전용 거절, 시간 초과) 그 연결을 닫음. 전에는 서버에 세션이 남았다
+ *   (작업 790, docs/chromite/connection-lifecycle.md "열다가 실패한 연결")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -229,6 +231,8 @@ public abstract class JDBCDataSource extends AbstractDataSource
 
         DBAAuthModel<DBAAuthCredentials> authModel = authModelDescriptor.getInstance();
 
+        JDBCConnectionOpener connectTask = null;
+        boolean opened = false;
         // Obtain connection
         try {
             if (connectionConfigurer != null) {
@@ -262,7 +266,6 @@ public abstract class JDBCDataSource extends AbstractDataSource
                 throw new DBCException("Authentication error: " + e.getMessage(), e);
             }
 
-            JDBCConnectionOpener connectTask = null;
             boolean openTaskFinished;
             try {
                 try {
@@ -337,6 +340,7 @@ public abstract class JDBCDataSource extends AbstractDataSource
                 connectTask.getConnection().setReadOnly(true);
             }
 
+            opened = true;
             return connectTask.getConnection();
         }
         catch (SQLException ex) {
@@ -347,6 +351,11 @@ public abstract class JDBCDataSource extends AbstractDataSource
         }
         catch (Throwable e) {
             throw new DBCConnectException("Unexpected driver error occurred while connecting to the database", e);
+        }
+        finally {
+            if (!opened && connectTask != null) {
+                connectTask.discard(purpose);
+            }
         }
     }
 
