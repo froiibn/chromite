@@ -33,12 +33,14 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPHiddenObject;
 import com.seizia.chromite.model.impl.DBPositiveNumberTransformer;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSDescriptionEditable;
+import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import com.seizia.chromite.model.struct.DBSTypedObjectExt4;
 import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
@@ -46,14 +48,19 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.Types;
+import java.util.List;
 
 /**
  * DB2 Table Column
  * 
  * @author Denis Forveille
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: the columns of the primary key get the key icon ({@link #isInUniqueKey}, task 757,
+ *   docs/chromite/column-key-icons.md).
  */
 public class DB2TableColumn extends JDBCTableColumn<DB2TableBase>
-    implements DBSTableColumn, DBSTypedObjectEx, DBPHiddenObject, DBSTypedObjectExt4<DB2DataType>, DBSDescriptionEditable {
+    implements DBSTableColumn, DBSTypedObjectEx, DBPHiddenObject, DBSTypedObjectExt4<DB2DataType>, DBSDescriptionEditable, JDBCColumnKeyType {
 
     private static final Log log = Log.getLog(DB2TableColumn.class);
 
@@ -365,6 +372,39 @@ public class DB2TableColumn extends JDBCTableColumn<DB2TableBase>
     public Integer getKeySeq()
     {
         return keySeq;
+    }
+
+    @Nullable
+    @Override
+    protected JDBCColumnKeyType getKeyType() {
+        return this;
+    }
+
+    /**
+     * In the primary key. SYSCAT.COLUMNS tells it with the column (KEYSEQ, the position in the primary key), so nothing more is
+     * read. The key cache comes first when it is read, as it follows a key dropped or created here before the table is refreshed.
+     */
+    @Override
+    public boolean isInUniqueKey() {
+        if (getTable() instanceof DB2Table table) {
+            List<DB2TableUniqueKey> keys = table.getContainer().getConstraintCache().getCachedObjects(table);
+            if (keys != null) {
+                for (DB2TableUniqueKey key : keys) {
+                    if (key.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY) {
+                        List<DB2TableKeyColumn> columns = key.getAttributeReferences(null);
+                        return columns != null && columns.stream().anyMatch(column ->
+                            column.getAttribute() != null && column.getAttribute().getName().equals(getName()));
+                    }
+                }
+                return false;
+            }
+        }
+        return keySeq != null && keySeq > 0;
+    }
+
+    @Override
+    public boolean isInReferenceKey() {
+        return false;
     }
 
     @Property(viewable = false, order = 121)

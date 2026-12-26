@@ -23,14 +23,24 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.cubrid.CubridConstants;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
 import com.seizia.chromite.ext.generic.model.GenericTableColumn;
+import com.seizia.chromite.ext.generic.model.GenericUniqueKey;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
+import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 
 import java.util.Arrays;
+import java.util.Collection;
 
+/**
+ * CubridTableColumn
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: the columns of the primary key get the key icon ({@link #isInUniqueKey} was always false, task 757,
+ *   docs/chromite/column-key-icons.md).
+ */
 public class CubridTableColumn extends GenericTableColumn
 {
     final static String [] customTypes = {"ENUM", "JSON"};
@@ -114,6 +124,14 @@ public class CubridTableColumn extends GenericTableColumn
     @Nullable
     @Override
     public boolean isInUniqueKey() {
+        final Collection<GenericUniqueKey> keys = getTable().getContainer().getConstraintKeysCache().getCachedObjects(getTable());
+        if (keys != null) {
+            for (GenericUniqueKey key : keys) {
+                if (key.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY && key.hasColumn(this)) {
+                    return true;
+                }
+            }
+        }
         return false;
     }
 

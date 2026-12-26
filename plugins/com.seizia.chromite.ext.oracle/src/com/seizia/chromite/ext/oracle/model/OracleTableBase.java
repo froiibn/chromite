@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.oracle.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.source.OracleStatefulObject;
 import com.seizia.chromite.model.*;
@@ -48,11 +49,19 @@ import java.util.*;
 
 /**
  * OracleTable base
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #readAttributeKeys}: the navigator reads the names of the primary key's columns with a list of
+ *   columns, for their icons (task 757, docs/chromite/column-key-icons.md).
  */
 public abstract class OracleTableBase extends JDBCTable<OracleDataSource, OracleSchema>
-    implements DBPNamedObject2, DBPRefreshableObject, OracleStatefulObject, DBPObjectWithLazyDescription, DBSEntityConstrainable, DBSDescriptionEditable
+    implements DBPNamedObject2, DBPRefreshableObject, OracleStatefulObject, DBPObjectWithLazyDescription, DBSEntityConstrainable, DBSDescriptionEditable,
+    DBSAttributeKeyReader
 {
     private static final Log log = Log.getLog(OracleTableBase.class);
+
+    @Nullable
+    private volatile Set<String> primaryKeyColumns;
 
     public static class TableAdditionalInfo {
         public volatile boolean loaded = false;
@@ -269,8 +278,50 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
     }
 
     @Override
+    public void readAttributeKeys(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!isPersisted() || primaryKeyColumns != null || getContainer().getConstraintCache().getCachedObjects(this) != null) {
+            return;
+        }
+        // Not through the constraint cache: it reads every constraint of the table, also the text of each check
+        Set<String> columns = new HashSet<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read primary key columns")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT " + OracleUtils.getSysCatalogHint(getDataSource()) + " col.COLUMN_NAME\n" +
+                    "FROM " + OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "CONSTRAINTS") + " c, " +
+                    OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "CONS_COLUMNS") + " col\n" +
+                    "WHERE c.OWNER=? AND c.TABLE_NAME=? AND c.CONSTRAINT_TYPE='P'\n" +
+                    "AND col.OWNER=c.OWNER AND col.TABLE_NAME=c.TABLE_NAME AND col.CONSTRAINT_NAME=c.CONSTRAINT_NAME")
+            ) {
+                dbStat.setString(1, getContainer().getName());
+                dbStat.setString(2, getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        columns.add(dbResult.getString(1));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+        primaryKeyColumns = columns;
+    }
+
+    /**
+     * Names of the primary key's columns, or null if {@link #readAttributeKeys} has not read them.
+     */
+    @Nullable
+    Set<String> getPrimaryKeyColumns() {
+        return primaryKeyColumns;
+    }
+
+    void clearPrimaryKeyColumns() {
+        primaryKeyColumns = null;
+    }
+
+    @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException
     {
+        clearPrimaryKeyColumns();
         getContainer().getConstraintCache().clearObjectCache(this);
         getContainer().getTableTriggerCache().clearObjectCache(this);
 

@@ -59,6 +59,7 @@ import java.util.Map;
  *   (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
  * - 2026-12-20 새로 읽기 옵션이면 서버에서 읽은 글을 다시 읽음. 다른 세션이 다시 만든 구체화된 뷰의 DDL 탭·Generate SQL이 새로 고칠 때까지
  *   옛 글이었다 (결함 549, docs/chromite/table-ddl-read-errors.md "새로 읽기")
+ * - 2026-12-26 {@link #refreshObject}가 읽어 둔 기본 키의 열도 버림 (작업 757, docs/chromite/column-key-icons.md)
  */
 public class OracleMaterializedView extends OracleTableBase implements OracleSourceObject, DBSObjectLazy<OracleDataSource>
 {
@@ -336,6 +337,7 @@ public class OracleMaterializedView extends OracleTableBase implements OracleSou
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException
     {
+        clearPrimaryKeyColumns();
         getContainer().getConstraintCache().clearObjectCache(this);
         getContainer().getIndexCache().clearObjectCache(this);
 

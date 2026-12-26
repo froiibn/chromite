@@ -49,7 +49,15 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
-public class ExasolTable extends ExasolTableBase implements DBPScriptObject, DBPReferentialIntegrityController, DBSEntityConstrainable {
+/**
+ * ExasolTable
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #readAttributeKeys}: the navigator reads the primary key with a list of columns. The column icon
+ *   read it while it was painted (task 757, docs/chromite/column-key-icons.md).
+ */
+public class ExasolTable extends ExasolTableBase implements DBPScriptObject, DBPReferentialIntegrityController, DBSEntityConstrainable,
+    DBSAttributeKeyReader {
     private static final CharSequence TABLE_NAME_PLACEHOLDER = "%table_name%";
     private static final CharSequence FOREIGN_KEY_NAME_PLACEHOLDER = "%foreign_key_name%";
     private static final String DISABLE_REFERENTIAL_INTEGRITY_STATEMENT = "ALTER TABLE " + TABLE_NAME_PLACEHOLDER + " MODIFY CONSTRAINT "
@@ -329,6 +337,11 @@ public class ExasolTable extends ExasolTableBase implements DBPScriptObject, DBP
     @Association
     public Collection<ExasolTableUniqueKey> getConstraints(@NotNull DBRProgressMonitor monitor) throws DBException {
         return getContainer().getConstraintCache().getObjects(monitor, getContainer(), this);
+    }
+
+    @Override
+    public void readAttributeKeys(@NotNull DBRProgressMonitor monitor) throws DBException {
+        getConstraints(monitor);
     }
 
     public ExasolTableUniqueKey getConstraint(DBRProgressMonitor monitor, String ukName) throws DBException {

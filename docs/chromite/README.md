@@ -109,7 +109,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [oracle-schema-ddl.md](oracle-schema-ddl.md) | Oracle 스키마 DDL의 개체와 실행 순서: 동의어, 형식 명세(서로 쓰는 순서), 시퀀스(IDENTITY 시스템 시퀀스 제외), 테이블(외래 키 순서, 구체화된 뷰의 테이블 제외), 패키지 명세·독립 루틴·뷰·구체화된 뷰(`ALL_DEPENDENCIES` 의존 순서), 형식 본문, 패키지 본문, 스키마 트리거. 읽지 못한 개체는 주석 한 줄. 동의어의 DDL과 동의어 목록 질의 |
 | [postgresql-type-names-in-sql.md](postgresql-type-names-in-sql.md) | PostgreSQL 계열의 SQL에 쓰는 형식 이름: format_type처럼 씀(카탈로그 `"char"`·`"any"`와 길이 없는 `"bit"`에 따옴표, 다른 형식은 스키마·따옴표). 테이블 DDL·ALTER COLUMN TYPE·복합 형식 DDL(멤버의 형식 수식자 포함, 수식자 있는 배열은 `varchar(5)[]`)·Generate SQL ▸ CALL의 캐스트, KingbaseES 머리글의 매개 변수 이름 |
 | [postgresql-references-after-refresh.md](postgresql-references-after-refresh.md) | 새로 고친 뒤 PostgreSQL 테이블의 References: 참조 테이블을 OID로 비교하는 까닭 |
-| [column-key-icons.md](column-key-icons.md) | 열 목록의 열쇠 아이콘: 열을 보일 때 그 테이블의 키를 백그라운드에서 함께 읽음(PostgreSQL 계열, Generic), 드라이버별 상태 |
+| [column-key-icons.md](column-key-icons.md) | 열 목록의 열쇠 아이콘: 열을 보일 때 그 테이블의 키를 백그라운드에서 함께 읽음(PostgreSQL 계열, Generic, SQL Server, Oracle 등), 드라이버별 상태 |
 | [postgresql-foreign-options.md](postgresql-foreign-options.md) | PostgreSQL 계열 외부 개체(래퍼, 서버, 사용자 매핑, 외부 테이블과 열)의 DDL: 이름과 `OPTIONS`의 따옴표, `TYPE`·`VERSION`, 처리기와 검증 함수, `PUBLIC` 매핑 |
 | [altibase.md](altibase.md) | Altibase: Object Explorer의 테이블 저장 방식 표시(메모리 빨강, 휘발성 주황빨강 테이블 아이콘, 디스크는 보통 테이블, 툴팁·속성), 목록 질의에서 함께 읽는 카탈로그 근거, 테이블스페이스 관리(만들기·삭제·온라인/오프라인·자동 확장·데이터 파일, 확인한 문법), 서버 확장 지점(연결마다 카탈로그로 감지) |
 | [oracle-unique-foreign-keys.md](oracle-unique-foreign-keys.md) | UNIQUE 키를 가리키는 Oracle 외래 키: 참조 테이블을 찾는 방법과 조회 시간 |

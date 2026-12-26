@@ -75,9 +75,11 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 사용자 정의 형식의 설명(형식의 확장 속성 {@code MS_Description})을 형식 목록과 함께 읽어 보이고({@link #getDescription}이
  *   늘 null이었다), 주석을 쓰라는 DDL에서 {@code CREATE TYPE} 뒤에 씀. 테이블 형식은 열의 설명(형식 열의 확장 속성)도 쓴다 (결함 580,
  *   docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-26 Chromite: 테이블 형식의 열 목록을 보일 때 그 기본 키도 읽음({@link #readAttributeKeys}, 작업 757,
+ *   docs/chromite/column-key-icons.md)
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
-    SQLGeneratorKindLiteral {
+    SQLGeneratorKindLiteral, DBSAttributeKeyReader {
 
     private static final Log log = Log.getLog(SQLServerDataType.class);
 
@@ -645,6 +647,14 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
             return type.getConstraints(monitor);
         }
         return null;
+    }
+
+    @Override
+    public void readAttributeKeys(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLServerTableType type = getTableType(monitor);
+        if (type != null) {
+            type.readAttributeKeys(monitor);
+        }
     }
 
     private SQLServerTableType getTableType(@NotNull DBRProgressMonitor monitor) throws DBException {
