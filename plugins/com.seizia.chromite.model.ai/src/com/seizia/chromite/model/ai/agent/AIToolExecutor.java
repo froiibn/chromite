@@ -71,6 +71,8 @@ import java.util.function.Consumer;
  *     Commit / Roll back / Cancel을 묻고 답대로 처리한 뒤에만 실행한다. 처리한 내용은 결과 JSON의
  *     {@value #RESULT_TRANSACTIONS_BEFORE_CALL}로 덧붙인다. 도구는 답과 상관없이 실행되므로(1단계 계약) 이것이 없으면 모델과 채팅 카드가
  *     커밋인지 롤백인지 알 수 없다.</li>
+ *     <li>물어서 허락받은 호출은 실행 직전에 미리 보기를 다시 만들어 보인 것과 비교하고, 다르면 실행하지 않는다. DDL, 복원 명령, 쿼리 창 고치기처럼
+ *     도구가 실행할 때 다시 만드는 것이 묻는 동안 바뀔 수 있기 때문이다(docs/chromite/ai-agent.md "물은 것과 실행하는 것").</li>
  *     <li>실행, 결과를 엄격한 JSON으로({@link #toStrictJson}), 결과 크기 한도, 감사 기록. 거부·막힘도 기록한다.</li>
  * </ol>
  * 실패는 예외가 아니라 {@link AIToolCallResult}의 오류 JSON으로 돌려준다. 모델이 오류를 읽고 다른 방법을 고를 수 있어야 하기 때문이다.
@@ -120,6 +122,8 @@ import java.util.function.Consumer;
  * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 DB를 바꾸는 도구를 읽기 전용 연결처럼 정책보다 먼저 거절({@link #getWriteHoursRefusal}), 질문이 열려 있는
  *   동안 시간이 끝났으면 답을 받은 뒤에도 거절. 커밋·롤백만 하는 도구는 막지 않음 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 묻는 동안 미리 보기가 달라졌으면 실행하지 않음, 판단에 쓴 바깥 자료({@link AIToolCallContext#getJudgedSource})를 연결한 뒤의 문맥에
+ *   넘김. {@code DROP TABLE public.t}를 묻고 {@code s1.t}를 지울 수 있었다 (작업 743, docs/chromite/ai-agent.md "물은 것과 실행하는 것")
  */
 public final class AIToolExecutor {
 
@@ -217,6 +221,8 @@ public final class AIToolExecutor {
             AIFunction instance = tool.getInstance();
             // The class the policy decided without the connection's data source; the call never runs above it
             AIToolAccess decidedWithout = null;
+            // What the user allowed in the last question; null when the call was not asked about or has no preview
+            String allowedPreview = null;
             while (true) {
                 AIToolAccess callAccess = tool.getAccess();
                 if (instance instanceof AIToolAccessClassifier classifier) {
@@ -266,6 +272,7 @@ public final class AIToolExecutor {
                             confirmation.denial(), null, resolution);
                     }
                     nameTyped |= typeName;
+                    allowedPreview = confirmation.preview();
                     if (confirmation.resolved() != null) {
                         resolution = new Resolution(confirmation.resolved(), pending.size());
                     }
@@ -277,7 +284,9 @@ public final class AIToolExecutor {
                 // the read-only check could not be asked: connect, as the tool would first, and decide again before it runs
                 decidedWithout = access;
                 connect(monitor, connection);
+                Object judgedSource = context.getJudgedSource();
                 context = new AIToolCallContext(monitor, chatContext, tool, client, connection, progressListener);
+                context.setJudgedSource(judgedSource);
             }
             if (monitor.isCanceled()) {
                 return finish(audit, access, connection, args, decision, AIToolOutcome.CANCELED,
@@ -287,6 +296,13 @@ public final class AIToolExecutor {
             String hoursRefusal = getWriteHoursRefusal(connection, tool, access, writes);
             if (hoursRefusal != null) {
                 return finish(audit, access, connection, args, decision, AIToolOutcome.READ_ONLY, start, hoursRefusal, null, resolution);
+            }
+            // Tools that generate what they run from the database or a query window do it again when they run. Not for a call
+            // shown before its connection was connected: those previews are the arguments, and gain comments with the dialect
+            if (allowedPreview != null && decidedWithout == null && instance instanceof AIToolPreviewProvider provider
+                && !allowedPreview.equals(provider.getPreview(context, args))) {
+                throw new AIToolArgumentException("What this call would do changed while the user was asked: it is no longer what " +
+                    "the user allowed, so nothing was run. Call the tool again to show the user the current one");
             }
             AIFunctionResult result = instance.callFunction(context, args);
             String text = toStrictJson(String.valueOf(result.getValue()));
@@ -523,8 +539,9 @@ public final class AIToolExecutor {
      *
      * @param denial   why the call does not run, or null when it runs
      * @param resolved COMMIT or ROLLBACK when the pending transactions were ended as the user answered, otherwise null
+     * @param preview  what the user was shown, or null
      */
-    private record Confirmation(@Nullable String denial, @Nullable AIToolConfirmationAnswer resolved) {
+    private record Confirmation(@Nullable String denial, @Nullable AIToolConfirmationAnswer resolved, @Nullable String preview) {
     }
 
     @NotNull
@@ -546,7 +563,7 @@ public final class AIToolExecutor {
         AIToolConfirmationHandler handler = AIAgentServices.getConfirmationHandler();
         if (handler == null) {
             return new Confirmation("Denied: this call needs the user's confirmation (" + reason +
-                ") and no confirmation UI is available", null);
+                ") and no confirmation UI is available", null, null);
         }
         String preview = null;
         AIToolPreviewProvider.Kind previewKind = AIToolPreviewProvider.Kind.RUN;
@@ -569,15 +586,15 @@ public final class AIToolExecutor {
         );
         AIToolConfirmationAnswer answer = handler.confirm(monitor, request);
         if (pending.isEmpty()) {
-            return new Confirmation(answer == AIToolConfirmationAnswer.ALLOW ? null : "Denied by the user", null);
+            return new Confirmation(answer == AIToolConfirmationAnswer.ALLOW ? null : "Denied by the user", null, preview);
         }
         boolean canCommit = pending.stream().allMatch(AIPendingTransaction::canCommit);
         if (answer == AIToolConfirmationAnswer.ROLLBACK || answer == AIToolConfirmationAnswer.COMMIT && canCommit) {
             ((AIToolTransactionGuard) instance).resolvePendingTransactions(context, args, answer);
-            return new Confirmation(null, answer);
+            return new Confirmation(null, answer, preview);
         }
         // ALLOW is not an answer to a transaction question: never commit or roll back silently
-        return new Confirmation("Canceled by the user (uncommitted transaction left as it is)", null);
+        return new Confirmation("Canceled by the user (uncommitted transaction left as it is)", null, null);
     }
 
     /**

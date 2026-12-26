@@ -49,6 +49,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * Query Library tools: list, read, run with parameters, and run a folder of monitoring queries against their thresholds.
@@ -61,7 +62,9 @@ import java.util.TreeMap;
  *     문자열)이고, 빈 값은 NULL이다.</li>
  *     <li>권한 분류, 읽기 판정, 보내는 글은 모두 {@link #bind}가 만든 같은 글을 본다. 확인 미리 보기는 이름이 남은 SQL과 묶을 값(기본값 포함)을
  *     보인다.</li>
- *     <li>실행 대상: {@code connection} 인수, 없으면 머리말의 {@code @target-id}, 그다음 {@code @target-name}. DB는 머리말 {@code @database}.</li>
+ *     <li>실행 대상: {@code connection} 인수, 없으면 머리말의 {@code @target-id}, 그다음 {@code @target-name}. DB와 스키마는 머리말의
+ *     {@code @database}·{@code @schema}이고, 앱처럼 그곳에서 실행할 수 없으면 거절한다({@link AgentSql#runInPlace}).</li>
+ *     <li>한 호출은 처음 읽은 파일 하나로 분류하고 보이고 실행한다({@link #judgedItem}). 그 사이 파일이 바뀌었으면 실행하지 않는다.</li>
  *     <li>읽기라고 증명된 쿼리는 READ로 읽기 전용 보호 안에서, 아니면 WRITE로 올려 연결의 커밋 방식 그대로 실행한다.
  *     {@code runMonitoringChecks}는 읽기 쿼리만 실행하고 나머지는 건너뛴 이유를 적는다. "단일 연결" 연결에는 읽기 보호가 없어 읽기 쿼리를
  *     실행하지 않는다: {@code runLibraryQuery}는 거절하고({@link AgentSql#sharedSessionReadRefusal}), 점검은 그 쿼리를 건너뛴 이유로 적는다.
@@ -83,11 +86,15 @@ import java.util.TreeMap;
  * - 2026-12-26 매개변수를 자기 문자 검사 대신 엔진의 파서로 찾음, {@code ${name}}을 분명한 글로 거절, 정의도 값도 없는 매개변수를 NULL로 묶지 않고 거절,
  *   정수·불리언·빈 값·날짜만 적은 datetime을 앱과 같은 값으로 묶음, 미리 보기에 기본값 (작업 736, docs/chromite/ai-agent.md
  *   "Query Library 매개변수")
+ * - 2026-12-26 묻는 동안 바뀐 라이브러리 파일을 실행하지 않음, 머리말의 {@code @schema}를 따름, PostgreSQL의 매개변수 형식을 앱처럼 맞춤, 바꾼 행 수와
+ *   둘째부터의 결과를 돌려줌, SQL Server의 끝 {@code GO}를 빼고 배치가 여럿이면 거절 (작업 743, docs/chromite/ai-agent.md
+ *   "Query Library 매개변수", "물은 것과 실행하는 것")
  */
 public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
     // yyyy-MM-dd
     private static final int DATE_LENGTH = 10;
+    private static final Pattern BATCH_END = Pattern.compile("[\\s;]*GO(\\s+\\d+)?[\\s;]*", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
     @NotNull
     @Override
@@ -99,7 +106,7 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         return switch (toolId) {
             case "listLibraryQueries" -> list(args);
             case "getLibraryQuery" -> describe(LibraryReader.find(AgentArgs.require(args, "id")), true);
-            case "runLibraryQuery" -> run(context, LibraryReader.find(AgentArgs.require(args, "id")), args, false);
+            case "runLibraryQuery" -> run(context, judgedItem(context, args), args, false);
             case "runMonitoringChecks" -> monitoring(context, args);
             default -> throw unknownTool(toolId);
         };
@@ -156,6 +163,9 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         if (item.database() != null) {
             json.addProperty("database", item.database());
         }
+        if (item.schema() != null) {
+            json.addProperty("schema", item.schema());
+        }
         JsonArray parameters = new JsonArray();
         for (LibraryReader.Parameter p : item.parameters()) {
             JsonObject param = new JsonObject();
@@ -197,6 +207,31 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
             json.addProperty("sql", item.sql());
         }
         return json;
+    }
+
+    /**
+     * The query of the call: the file as it was first read for this call. Every reading compares the file with that one: a
+     * query that changed since it was classified and shown to the user is refused, not run.
+     */
+    @NotNull
+    private static LibraryReader.Item judgedItem(@NotNull AIToolCallContext context, @NotNull Map<String, Object> args) throws DBException {
+        String id = AgentArgs.require(args, "id");
+        if (!(context.getJudgedSource() instanceof LibraryReader.Item judged)) {
+            LibraryReader.Item item = LibraryReader.find(id);
+            context.setJudgedSource(item);
+            return item;
+        }
+        LibraryReader.Item now = null;
+        try {
+            now = LibraryReader.find(id);
+        } catch (AIToolArgumentException e) {
+            // Deleted or renamed meanwhile, or another file has the same name now
+        }
+        if (!judged.equals(now)) {
+            throw new AIToolArgumentException("The library file of '" + judged.name() + "' was " + (now == null ? "deleted or renamed" : "changed") +
+                " after this call was decided on, so nothing was run. Call the tool again to run the query as it is now");
+        }
+        return judged;
     }
 
     /**
@@ -244,8 +279,24 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         }
         AgentLimits limits = AgentLimits.of(args, 200);
         String sql = AgentSqlClassifier.trimTrailingDelimiter(dataSource, bound.sql());
-        JsonObject result = AgentSql.run(context.getMonitor(), container, item.database(), readOnly ? AgentSql.Mode.READ_ONLY : AgentSql.Mode.NATIVE,
-            (connection, runner) -> runner.query(connection, sql, bound.values(), limits, true));
+        JsonObject answer = AgentSql.runInPlace(context.getMonitor(), container, item.database(), item.schema(),
+            "the @database and @schema of the library query", readOnly ? AgentSql.Mode.READ_ONLY : AgentSql.Mode.NATIVE, (connection, runner) -> {
+                runner.matchParameterTypes();
+                return runner.execute(connection, sql, bound.values(), limits, true);
+            });
+        // The thresholds judge the first result set; what else the query returned is not left out
+        JsonObject result = AgentSql.Runner.firstTable(answer);
+        if (answer.has("updateCounts")) {
+            result.add("updateCounts", answer.get("updateCounts"));
+        }
+        JsonArray tables = answer.getAsJsonArray("results");
+        if (tables.size() > 1) {
+            JsonArray more = new JsonArray();
+            for (int i = 1; i < tables.size(); i++) {
+                more.add(tables.get(i));
+            }
+            result.add("moreResults", more);
+        }
         json.add("result", result);
         json.add("evaluation", ThresholdEvaluator.evaluate(item.thresholds(), result.getAsJsonArray("rows")));
         json.addProperty("status", json.getAsJsonObject("evaluation").get("status").getAsString());
@@ -357,10 +408,11 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
     static Bound bind(@NotNull DBPDataSourceContainer container, @NotNull LibraryReader.Item item, @Nullable JsonElement given)
         throws AIToolArgumentException {
         JsonObject values = given != null && given.isJsonObject() ? given.getAsJsonObject() : new JsonObject();
-        String sql = item.sql();
-        // By the place in the text: a batch that GO repeats comes once for each run
+        List<SQLScriptElement> elements = SQLScriptBatches.extractQueries(container, item.sql());
+        String sql = withoutBatchDelimiter(container, item.sql(), elements);
+        // By the place in the text
         Map<Integer, SQLQueryParameter> markers = new TreeMap<>();
-        for (SQLScriptElement element : SQLScriptBatches.extractQueries(container, sql)) {
+        for (SQLScriptElement element : elements) {
             if (element instanceof SQLQuery query) {
                 for (SQLQueryParameter parameter : CommonUtils.safeList(query.getParameters())) {
                     markers.put(query.getOffset() + parameter.getTokenOffset(), parameter);
@@ -395,6 +447,28 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         }
         out.append(sql, position, sql.length());
         return new Bound(out.toString(), bound, parameters);
+    }
+
+    /**
+     * SQL Server: the text without the {@code GO} at its end, which is not SQL (the query window does not send it either).
+     * Several batches are refused before the user is asked: the call sends one text, where the server would refuse GO.
+     */
+    @NotNull
+    private static String withoutBatchDelimiter(
+        @NotNull DBPDataSourceContainer container,
+        @NotNull String sql,
+        @NotNull List<SQLScriptElement> elements
+    ) throws AIToolArgumentException {
+        if (DbFamily.of(container) != DbFamily.SQLSERVER || elements.isEmpty()) {
+            return sql;
+        }
+        if (elements.size() > 1) {
+            throw new AIToolArgumentException("The query has " + elements.size() + " batches (GO), and this tool runs one. The user can run it " +
+                "from the Query Library, or run its SQL (getLibraryQuery) with runScript");
+        }
+        SQLScriptElement batch = elements.getFirst();
+        int end = batch.getOffset() + batch.getLength();
+        return end <= sql.length() && BATCH_END.matcher(sql.substring(end)).matches() ? sql.substring(0, end) : sql;
     }
 
     /**
@@ -479,7 +553,7 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         if (!context.getTool().getId().equals("runLibraryQuery")) {
             return AIToolAccess.READ;
         }
-        LibraryReader.Item item = LibraryReader.find(AgentArgs.require(arguments, "id"));
+        LibraryReader.Item item = judgedItem(context, arguments);
         DBPDataSource dataSource = context.getDataSource();
         Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
         String sql = AgentSqlClassifier.stripTrailingDelimiter(bound.sql());
@@ -500,8 +574,15 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         if (!context.getTool().getId().equals("runLibraryQuery")) {
             return null;
         }
-        LibraryReader.Item item = LibraryReader.find(AgentArgs.require(arguments, "id"));
-        StringBuilder preview = new StringBuilder("-- ").append(item.name()).append('\n').append(item.sql());
+        LibraryReader.Item item = judgedItem(context, arguments);
+        StringBuilder preview = new StringBuilder("-- ").append(item.name()).append('\n');
+        if (item.database() != null) {
+            preview.append("-- database: ").append(item.database()).append('\n');
+        }
+        if (item.schema() != null) {
+            preview.append("-- schema: ").append(item.schema()).append('\n');
+        }
+        preview.append(item.sql());
         Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
         // The values that are bound, also the defaults the call does not name; text in quotes on one line
         bound.parameters().forEach((name, value) -> preview.append("\n-- ").append(name).append(" = ").append(

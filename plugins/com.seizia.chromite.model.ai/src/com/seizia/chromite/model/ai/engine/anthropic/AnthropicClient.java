@@ -36,6 +36,7 @@ import com.seizia.chromite.model.ai.engine.AIEngineResponse;
 import com.seizia.chromite.model.ai.engine.AIEngineResponseChunk;
 import com.seizia.chromite.model.ai.engine.AIEngineResponseConsumer;
 import com.seizia.chromite.model.ai.engine.AbstractHttpAIClient;
+import com.seizia.chromite.model.ai.utils.AIFunctionArguments;
 import com.seizia.chromite.model.ai.utils.AIHttpUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
@@ -43,7 +44,6 @@ import org.jkiss.utils.HttpConstants;
 
 import java.net.http.HttpRequest;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -65,6 +65,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "엔진")
+ * - 2026-12-26 도구 인수의 변환을 {@link AIFunctionArguments}로 옮김: 객체 안의 null이 없어져 updateRows가 열을 NULL로 바꾸지 못했다
+ *   (작업 743, docs/chromite/ai-agent.md "도구 호출의 인수")
  */
 public class AnthropicClient extends AbstractHttpAIClient {
 
@@ -286,33 +288,7 @@ public class AnthropicClient extends AbstractHttpAIClient {
 
     @NotNull
     static AIFunctionCall toFunctionCall(@NotNull String id, @NotNull String name, @Nullable JsonObject input) {
-        Map<String, Object> arguments = new LinkedHashMap<>();
-        if (input != null) {
-            for (Map.Entry<String, JsonElement> e : input.entrySet()) {
-                arguments.put(e.getKey(), toJava(e.getValue()));
-            }
-        }
-        return new AIFunctionCall(name, arguments, Map.of(TOOL_USE_ID, id));
-    }
-
-    @Nullable
-    private static Object toJava(@NotNull JsonElement value) {
-        if (value.isJsonNull()) {
-            return null;
-        }
-        if (value.isJsonPrimitive()) {
-            if (value.getAsJsonPrimitive().isBoolean()) {
-                return value.getAsBoolean();
-            }
-            if (value.getAsJsonPrimitive().isNumber()) {
-                Number number = value.getAsNumber();
-                double d = number.doubleValue();
-                return d == Math.rint(d) && Math.abs(d) < Long.MAX_VALUE ? (Object) number.longValue() : (Object) d;
-            }
-            return value.getAsString();
-        }
-        // Nested objects and arrays stay JSON text; tools parse them (e.g. rows of insertRows)
-        return GSON.toJson(value);
+        return new AIFunctionCall(name, AIFunctionArguments.fromJson(input), Map.of(TOOL_USE_ID, id));
     }
 
     @Nullable

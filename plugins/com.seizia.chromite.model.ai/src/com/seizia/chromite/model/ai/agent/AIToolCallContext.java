@@ -38,12 +38,15 @@ import java.util.function.Consumer;
  * 아래 계층도 {@code subTask}를 불러, 도구가 고른 글이 아닌 것까지 채팅 카드에 나오기 때문이다.
  * 호출별 분류는 연결의 데이터 소스를 {@link #getDataSource}로 받는다. 연결이 열리지 않아 없던 것을 이 문맥이 기억하므로, 실행기가 도구마다
  * 묻지 않고도 데이터 소스가 생긴 뒤 분류를 다시 정할 호출을 안다(docs/chromite/ai-agent.md "권한 분류를 정하는 때").
+ * 호출이 인수 밖에서 읽어 판단한 것(라이브러리 파일)은 {@link #getJudgedSource}로 이 호출에 남긴다. 분류·미리 보기·실행이 저마다 다시 읽으면 묻는
+ * 동안 바뀐 것이 묻지 않고 실행되기 때문이다(docs/chromite/ai-agent.md "물은 것과 실행하는 것").
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md)
  * - 2026-11-08 진행 상황 알림({@link #reportProgress}): PostgreSQL·MySQL 백업·복원 도구 (docs/chromite/ai-agent.md "PostgreSQL·MySQL 백업·복원 도구")
  * - 2026-12-14 분류가 읽는 데이터 소스({@link #getDataSource})와 그것 없이 정했는지({@link #isDecidedWithoutDataSource}) (앱 변경 339,
  *   docs/chromite/ai-agent.md "권한 분류를 정하는 때")
+ * - 2026-12-26 판단에 쓴 바깥 자료({@link #getJudgedSource}) (작업 743, docs/chromite/ai-agent.md "물은 것과 실행하는 것")
  *
  * @see com.seizia.chromite.model.ai.AIFunction
  */
@@ -73,6 +76,8 @@ public class AIToolCallContext extends AIFunctionContext {
     private final Consumer<String> progressListener;
     // A classifier asked for the data source while the connection was not connected
     private boolean decidedWithoutDataSource;
+    @Nullable
+    private Object judgedSource;
 
     public AIToolCallContext(
         @NotNull DBRProgressMonitor monitor,
@@ -145,6 +150,19 @@ public class AIToolCallContext extends AIFunctionContext {
      */
     public boolean isDecidedWithoutDataSource() {
         return decidedWithoutDataSource;
+    }
+
+    /**
+     * What the call was classified and shown from besides its arguments (the library file as first read), or null. The
+     * executor hands it to the context the call goes on with after connecting. The tool compares what it reads later with it.
+     */
+    @Nullable
+    public Object getJudgedSource() {
+        return judgedSource;
+    }
+
+    public void setJudgedSource(@Nullable Object judgedSource) {
+        this.judgedSource = judgedSource;
     }
 
     /**
