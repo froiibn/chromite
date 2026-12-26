@@ -513,6 +513,19 @@ B단계는 `JSplitPane`만 쓴다. (2026-11-06 사용자가 끌어서 옮기기�
 - View > Compact Mode(2026-11-08): 테마와 따로 저장하는 밀도 전환이다. 테마를 다시 설치하는 같은 길로 바로 바뀐다(다시 시작하지 않음).
   값과 구현은 [design-spec.md](design-spec.md) "적용 현황 — 촘촘한 모드".
 
+#### 테마를 바꿀 때의 콤보 글 칸 (2026-12-26, 작업 734)
+
+라이브러리 쿼리를 연 뒤 테마를 바꾸면 `NullPointerException`이 났고, 창이 반만 새 테마가 된 채 다시 시작할 때까지 테마를 바꿀 수 없었다.
+
+- **원인:** Swing의 콤보 UI는 자기가 만든 편집기(`UIResource`)를 테마를 바꿀 때 버린다. 먼저 `setEditor(null)`을 부르므로 `editor` 속성을 듣던 코드(`QueryLibraryDefaultsPicker`,
+  `QueryParameterForm`)는 편집기가 없는 순간에 불린다. 예외로 UI 떼기가 중간에 멈춘 콤보는 편집기를 잃어 그 뒤의 테마 변경도 모두 거기서 멈춘다.
+- **같은 원인:** 글 칸을 필드에 잡아 둔 화면은 버려진 칸을 읽었다. 연결 대화상자를 연 채 테마가 바뀌면(시스템 테마 따르기) 서버 이름 칸이 비고 새로 적은 값은 저장되지 않으며,
+  DB 칸도 비었다. Oracle의 TNS 별칭과 NLS 칸도 같다. 모든 콤보에서 입력을 끝내지 않은 글이 사라졌다(Agent 창의 DB 칸 등).
+- **고침:** Look and Feel의 콤보 UI를 `ChromiteComboBoxUI`로 등록한다. 만드는 편집기가 `UIResource`가 아니라서 테마를 바꿔도 같은 글 칸, 리스너, 글, 캐럿이 남는다. 다시 설치하면서 고른 항목을
+  칸에 다시 쓰는 것도 막는다. 새 화면은 `combo.getEditor().getEditorComponent()`에 리스너를 한 번만 붙이면 되고 `editor` 속성을 듣지 않는다.
+- 자기 편집기를 넣는 `ConnectionDatabaseList`는 편집기가 붙는 동안 칸의 글을 지키도록 따로 고쳤다.
+- Swing이 테마를 바꿀 때 버리는 다른 부분: 글 칸의 기본 하이라이터(캐럿도 같다). 16진수 편집기의 찾은 바이트 표시가 사라져 자기 하이라이터를 쓰게 했다.
+
 ### 설정 저장 위치
 
 테마, 창 위치·크기·최대화 여부, 도구 창 크기·표시 여부는 이 번들의 설정 저장소(`BundlePreferenceStore`, 작업 공간
@@ -4790,3 +4803,5 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   `chromite/defect-659-excel-cell-cut-notice`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-21 "DBPPlatformUI B단계 구현": 대화상자가 열려 있을 때 띄운 알림은 그 대화상자의 오른쪽 위에 뜸(동작 단추가 아래쪽에 있어서)(작업 662, `chromite/defect-662-notification-over-dialog`,
   [swing-notifications.md](swing-notifications.md) "알림의 자리"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 "테마를 바꿀 때의 콤보 글 칸": 콤보 UI `ChromiteComboBoxUI`(작업 734, `chromite/task-734-theme-change`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 직접 입력하는
+  모든 콤보의 입력·목록 고르기·테마와 촘촘한 모드 전환, 표 안의 콤보 편집기, 16진수 편집기의 찾기.

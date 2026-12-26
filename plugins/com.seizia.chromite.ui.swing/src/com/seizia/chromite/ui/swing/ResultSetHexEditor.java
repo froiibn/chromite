@@ -63,6 +63,7 @@ import java.util.Locale;
  * - 2026-11-08 최초 작성: 이진 값 16진수 편집 (docs/chromite/swing-value-editors.md)
  * - 2026-11-09 단축키를 플랫폼 명령 키로({@link UiKeys}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md)
  * - 2026-12-15 찾기·바꾸기(16진수 바이트·글자), 오프셋으로 이동, 삽입·덮어쓰기 (앱 변경 414 P11, docs/chromite/swing-value-editors.md "16진수 편집")
+ * - 2026-12-26 테마를 바꾼 뒤에도 찾은 바이트 표시가 보임(작업 734, docs/chromite/swing-frontend.md "테마를 바꿀 때의 콤보 글 칸")
  */
 final class ResultSetHexEditor extends JDialog {
 
@@ -143,11 +144,12 @@ final class ResultSetHexEditor extends JDialog {
             hexArea.getActionMap().put("chromite.toggleOverwrite", //$NON-NLS-1$
                 ResultSetViewerPanel.createAction("toggleOverwrite", null, this::toggleOverwrite)); //$NON-NLS-1$
         }
-        // The bytes found stay marked while the focus is in the find row (a selection shows only with the focus)
+        // The bytes found stay marked while the focus is in the find row (a selection shows only with the focus). The area's
+        // own highlighter and the mark on it would be replaced by a theme change; the painter follows the selection color
+        hexArea.setHighlighter(new DefaultHighlighter());
         Object highlight;
         try {
-            highlight = hexArea.getHighlighter().addHighlight(0, 0,
-                new DefaultHighlighter.DefaultHighlightPainter(UIManager.getColor("TextArea.selectionBackground"))); //$NON-NLS-1$
+            highlight = hexArea.getHighlighter().addHighlight(0, 0, new DefaultHighlighter.DefaultHighlightPainter(null));
         } catch (BadLocationException e) {
             highlight = null;
         }

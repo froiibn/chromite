@@ -72,6 +72,7 @@ import java.util.List;
  * - 2026-11-12 스피너를 칸 아래 줄에서 칸 안으로: 읽는 동안 대화상자가 커졌다 줄던 것(앱 변경 #71 c)
  * - 2026-11-12 저장하지 않은 SSH·프록시·SSL 설정(새 연결 포함)에서 목록을 끝없이 다시 읽던 것: 비교에서 핸들러 설정의 주인을 빼고,
  *   읽은 뒤 목록을 펼칠 때는 읽기를 요청하지 않음(앱 변경 #77)
+ * - 2026-12-26 테마를 바꾸면 DB 칸이 비던 것({@link FieldEditor#setItem}, 작업 734, docs/chromite/swing-frontend.md "테마를 바꿀 때의 콤보 글 칸")
  */
 final class ConnectionDatabaseList {
 
@@ -344,6 +345,10 @@ final class ConnectionDatabaseList {
 
         @Override
         public void setItem(Object item) {
+            if (databaseField.getParent() == null) {
+                // The combo takes the editor (first, or again after a theme change): the field's text stays
+                return;
+            }
             String text = item == null ? "" : item.toString(); //$NON-NLS-1$
             // Setting the same text would still fire document events (the dialog would see a change)
             if (!text.equals(databaseField.getText())) {
