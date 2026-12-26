@@ -19,8 +19,10 @@ package com.seizia.chromite.model.sql.exec;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Undo scripts of SQLite 3.37 and later.
@@ -37,6 +39,8 @@ import java.util.List;
  * - 2026-12-26 자기 참조의 ON UPDATE 동작을 읽음
  * - 2026-12-27 결과 표의 저장이 쓸 자동 번호 열과 ON CONFLICT가 있는지를 읽음 (작업 766)
  * - 2026-12-27 ON CONFLICT를 {@code case_sensitive_like}와 상관없이 찾고, 문장의 스크립트도 거절하므로 {@link #failureMayChange}에서 뺌 (작업 767)
+ * - 2026-12-27 열과 다른 데이터 정렬로 비교하는 인덱스를 키로 쓰지 않음. {@code NOCASE} 열의 {@code BINARY} 유니크 인덱스에서 스크립트가 다른
+ *   행도 고쳤다 (작업 767)
  */
 final class SQLUndoTableSQLite extends SQLUndoTable {
 
@@ -89,11 +93,12 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
             KeyNames names = new KeyNames();
             // A table WITHOUT ROWID takes no NULL in its primary key
             boolean strictKey = "pk".equals(index[1]) && "1".equals(table[3]);
-            for (String[] row : reader.read("SELECT x.name, c.\"notnull\" FROM pragma_index_xinfo(" + SQLUndoText.quote(index[0]) + ", "
+            for (String[] row : reader.read("SELECT x.name, c.\"notnull\", x.coll FROM pragma_index_xinfo(" + SQLUndoText.quote(index[0]) + ", "
                 + SQLUndoText.quote(database) + ") x LEFT JOIN pragma_table_xinfo" + arguments + " c ON c.cid = x.cid"
                 + " WHERE x.key = 1 ORDER BY x.seqno")) {
                 addKeyColumn(index[0], row[0] == null ? "" : row[0],
-                    row[0] != null && "0".equals(index[2]) && (strictKey || "1".equals(row[1])), names);
+                    row[0] != null && "0".equals(index[2]) && (strictKey || "1".equals(row[1])) && isUniqueInWhere(reader, row[0], row[2]),
+                    names);
             }
         }
         triggers = !reader.read("SELECT name FROM " + quoteName(database) + ".sqlite_master WHERE type = 'trigger' AND tbl_name = "
@@ -116,6 +121,23 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
             }
             addSelfReferenceColumn(row[0], column.name(), parent.name(), row[4], references);
         }
+    }
+
+    /**
+     * An index may compare by another collation than its column: values that differ for it can then be equal in WHERE. No
+     * PRAGMA gives the collation of a column, but the first SELECT of a UNION ALL passes it on to the values of the others.
+     */
+    private boolean isUniqueInWhere(@NotNull Reader reader, @NotNull String column, @Nullable String indexCollation) throws DBException {
+        String[] equal = readRow(reader, "SELECT MAX(n = 1 AND x = 'A'), MAX(n = 2 AND x = 'b') FROM (SELECT " + quoteName(column)
+            + " AS x, 1 AS n FROM " + fullName + " WHERE 0 UNION ALL SELECT 'a', 1 UNION ALL SELECT 'b ', 2)");
+        boolean ignoresCase = isTrue(equal[0]);
+        boolean ignoresSpaces = isTrue(equal[1]);
+        return switch (CommonUtils.notEmpty(indexCollation).toUpperCase(Locale.ENGLISH)) {
+            case "BINARY" -> !ignoresCase && !ignoresSpaces;
+            case "NOCASE" -> !ignoresSpaces;
+            case "RTRIM" -> !ignoresCase;
+            default -> false;
+        };
     }
 
     @NotNull

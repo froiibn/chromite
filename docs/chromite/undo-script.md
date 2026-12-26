@@ -48,7 +48,9 @@ Chromite Agent와 `@ai`가 실행하는 UPDATE·DELETE에도 같다([roadmap-pos
 | UPDATE | `UPDATE 테이블 SET 사용자가 SET에 쓴 열 = 원래 값 WHERE 키 = 값` |
 | DELETE | `INSERT INTO 테이블 (쓸 수 있는 모든 열) VALUES (…)` |
 
-- **키.** 기본 키, 없으면 모든 열이 NOT NULL인 유니크 키. 조건이 있는 인덱스, 꺼진 키, 식의 인덱스는 쓰지 않는다. 모든 열로 만든 조건은 값이 같은 다른 행까지
+- **키.** 기본 키, 없으면 모든 열이 NOT NULL인 유니크 키. 조건이 있는 인덱스, 꺼진 키, 식의 인덱스는 쓰지 않는다.
+  열이 같다고 보는 값을 다르다고 보는 인덱스(SQLite의 `COLLATE NOCASE` 열에 만든 `BINARY` 인덱스, PostgreSQL의 비결정적 데이터 정렬)도 쓰지 않는다.
+  WHERE가 여러 행을 찾는다. 모든 열로 만든 조건은 값이 같은 다른 행까지
   바꿀 수 있어 쓰지 않는다. DELETE에는 키가 필요 없다.
   조인한 문장의 DELETE에는 필요할 때가 있다(아래 "조인").
   UPDATE가 바꿀 수 있는 열이 든 키도 쓰지 않고 다음 유니크 키를 찾는다. SET의 열, 계산 열과 생성 열, 서버가 스스로 바꾸는 열,
@@ -353,6 +355,7 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   서버에서 원래 사본과 비교했다. 모두 차이 0. 따옴표, `GO`, `@x`, `:y`, `${z}`, 주석 기호, 줄바꿈, 이모지가 든 문자열 포함.
 - 10,000행 DELETE의 왕복(SQL Server, SQLite), 자기 참조 테이블, Oracle `CLOB` 500,000자, `BLOB` 2,000바이트 읽기.
 - 거절: 위 표 가운데 키 없음, 키 변경, 형식, 뷰, 동의어, 트리거, 규칙, 자기 참조, 10,001행, 50MB.
+- `COLLATE NOCASE` 열의 `BINARY` 유니크 인덱스(SQLite), 비결정적 데이터 정렬의 열에 `C`로 만든 유니크 인덱스(PostgreSQL)는 거절. 데이터 정렬이 같은 인덱스와 `BINARY` 열의 `NOCASE` 인덱스는 왕복해 차이 0.
 - 계산 열이 든 키(다섯 DB)는 거절, 다음 유니크 키나 식별 열이 있으면 그것으로 왕복해 차이 0. `ON UPDATE CASCADE`의 자기 참조(PostgreSQL, SQLite)는 모든 행의
   값을 한꺼번에 옮긴 UPDATE까지 차이 0.
 - "세션 설정" 표의 모든 설정.
@@ -423,3 +426,5 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   영향받을 수 있는 기능: SQLite의 되돌리기 스크립트 전부
 - 2026-12-27 작업 767(`chromite/task-767b-undo-ai-command`): `@ai`가 만든 UPDATE·DELETE의 질문도 바뀔 행과 확인란을 보인다("@ai"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 쿼리 창의 `@ai`와 그 확인 규칙, `@include`, 쿼리 창의 스크립트 실행
+- 2026-12-27 작업 767(`chromite/task-767b-undo-ai-command`): 열과 다른 데이터 정렬로 비교하는 유니크 인덱스를 키로 쓰지 않음(SQLite, PostgreSQL). 전에는 스크립트가 다른 행도 고쳤다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 기본 키가 없는 SQLite·PostgreSQL 테이블의 되돌리기 스크립트

@@ -44,6 +44,7 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 파티션에 있는 트리거와 파티션을 거치는 자기 참조를 봄. 자기 참조의 ON UPDATE 동작을 읽음
+ * - 2026-12-27 열과 다른 데이터 정렬로 비교하는 인덱스를 키로 쓰지 않음. 비결정적 데이터 정렬의 열에서 스크립트가 다른 행도 고쳤다 (작업 767)
  */
 final class SQLUndoTablePostgreSQL extends SQLUndoTable {
 
@@ -132,7 +133,10 @@ final class SQLUndoTablePostgreSQL extends SQLUndoTable {
         }
         KeyNames names = new KeyNames();
         for (String[] row : reader.read("SELECT i.indexrelid::text, a.attname::text, (i.indisvalid AND i.indimmediate AND i.indpred IS NULL"
-            + " AND i.indexprs IS NULL AND a.attnotnull)::text"
+            + " AND i.indexprs IS NULL AND a.attnotnull"
+            // Values that differ for an index of another collation can be equal in WHERE
+            + " AND (i.indcollation[k.n] = a.attcollation OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_collation l"
+            + " WHERE l.oid = a.attcollation AND NOT l.collisdeterministic)))::text"
             + " FROM pg_catalog.pg_index i CROSS JOIN LATERAL generate_series(0, i.indnkeyatts - 1) k(n)"
             + " JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[k.n]"
             + " WHERE i.indrelid = " + id + " AND i.indisunique ORDER BY i.indisprimary DESC, i.indexrelid, k.n")) {
