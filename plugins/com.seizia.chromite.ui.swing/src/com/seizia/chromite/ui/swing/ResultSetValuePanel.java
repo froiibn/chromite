@@ -118,6 +118,7 @@ import java.util.Locale;
  * - 2026-11-28 글 칸은 창이 배율이 다른 화면으로 옮겨지면 토큰 너비를 다시 잼({@link TextAreaScale}, 앱 변경 #187, docs/chromite/design-spec.md "편집기 글꼴과 SQL 색")
  * - 2026-12-15 이미지 확대·축소·실제 크기·맞추기, 커서 값 보기. 머리글 제목의 도구 설명이 전체 글(좁은 패널에서 확대 단추가 제목을 줄임)
  *   (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
+ * - 2026-12-27 글 칸은 초점을 받기 전에는 캐럿을 보이지 않음(작업 791, docs/chromite/ai-agent.md "초점 없는 편집 영역의 캐럿")
  */
 final class ResultSetValuePanel extends JPanel {
 
@@ -883,6 +884,8 @@ final class ResultSetValuePanel extends JPanel {
             putClientProperty(ContextMenus.VARYING_TEXT, Boolean.TRUE);
             // Token widths measured again when the window moves to a screen of another scale
             TextAreaScale.follow(this);
+            // The constructor of RTextArea turns the caret on, also without the focus (see SqlEditorPanel.SqlTextArea)
+            getCaret().setVisible(false);
         }
 
         @Override

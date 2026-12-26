@@ -90,6 +90,7 @@ import java.util.Locale;
  * - 2026-12-21 문장 수의 뿌리 노드 목록은 모델의 {@link DBCPlanUtils}로: 계획 보기의 같은 사본을 지움(결함 647,
  *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  * - 2026-12-21 결과 집합 글의 칸(열 너비)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-27 원문 보기는 초점을 받기 전에는 캐럿을 보이지 않음(작업 791, docs/chromite/ai-agent.md "초점 없는 편집 영역의 캐럿")
  */
 final class PlanRawView {
 
@@ -384,6 +385,8 @@ final class PlanRawView {
         PlanTextArea() {
             // Token widths measured again when the window moves to a screen of another scale
             TextAreaScale.follow(this);
+            // The constructor of RTextArea turns the caret on, also without the focus (see SqlEditorPanel.SqlTextArea)
+            getCaret().setVisible(false);
         }
 
         @Override
