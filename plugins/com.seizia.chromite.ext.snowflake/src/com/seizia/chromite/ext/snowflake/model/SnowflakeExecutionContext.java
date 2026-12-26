@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericCatalog;
 import com.seizia.chromite.ext.generic.model.GenericExecutionContext;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
+import com.seizia.chromite.ext.generic.model.GenericUtils;
 import com.seizia.chromite.ext.snowflake.SnowflakeConstants;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionBootstrap;
@@ -52,6 +53,9 @@ import java.sql.SQLException;
  * 하지 않도록 {@link #isDefaultSchemaLoaded}로 먼저 답한다.
  *
  * 변경 이력:
+ * - 2026-12-27 서버에서 온 DB·스키마 이름을 {@link GenericUtils#getObjectIdentifier}로 보냄: 따옴표로 시작하고 끝나는 이름은 싸지 않고 보냈다.
+ *   연결 설정에 적은 이름은 전처럼 보내고 기록은 세션에서 읽음 (작업 804,
+ *   docs/chromite/swing-sql-editor-session-ui.md "고른 이름을 보내는 문장")
  * - 2026-12-27 {@link #setDefaultCatalog}: 데이터베이스만 바꾼 뒤 옛 스키마 이름을 두지 않고 세션에서 읽음. 새 데이터베이스의 같은 이름 스키마를
  *   고르면 아무것도 보내지 않던 것도 고쳐짐 (작업 804, docs/chromite/swing-sql-editor-session-ui.md "카탈로그만 바꾼 뒤의 이름")
  * - 2026-12-27 {@link #refreshDefaults}: 서버가 말한 것만 기록. 현재 스키마가 없을 때 PUBLIC으로 적거나 옛 데이터베이스 이름을 남기지 않음
@@ -86,11 +90,11 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         activeSchemaName = null;
         try {
             if (!CommonUtils.isEmpty(databaseName)) {
-                setActiveDatabase(monitor, databaseName);
+                setActiveDatabase(monitor, databaseName, false);
                 activeDatabaseName = databaseName;
             }
             if (!CommonUtils.isEmpty(schemaName)) {
-                setActiveSchema(monitor, schemaName);
+                setActiveSchema(monitor, schemaName, false);
                 activeSchemaName = schemaName;
             }
         } catch (DBCException e) {
@@ -167,7 +171,7 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         }
         DBSObject oldActiveDatabase = getDefaultCatalog();
         DBSObject oldActiveSchema = isDefaultSchemaLoaded() ? getDefaultSchema() : null;
-        setActiveDatabase(monitor, catalogName);
+        setActiveDatabase(monitor, catalogName, false);
 
         try {
             catalog.getSchemas(monitor);
@@ -200,7 +204,7 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
             if (newSchemaName.equals(activeSchemaName)) {
                 return;
             }
-            setActiveSchema(monitor, newSchemaName);
+            setActiveSchema(monitor, newSchemaName, false);
             activeSchemaName = newSchemaName;
         }
         DBUtils.fireObjectSelectionChange(oldActiveSchema, newActiveSchema, this);
@@ -213,6 +217,22 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         String currentSchema = null;
 
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query active database and schema")) {
+            // First: the names are recorded as the session gives them, and not as they were typed
+            if (useBootstrapSettings) {
+                DBPConnectionBootstrap bootstrap = getBootstrapSettings();
+                DBPConnectionConfiguration connectionConfiguration = getDataSource().getContainer().getConnectionConfiguration();
+                if (!CommonUtils.isEmpty(bootstrap.getDefaultCatalogName()) &&
+                    CommonUtils.isEmpty(connectionConfiguration.getProviderProperty(SnowflakeConstants.PROP_SCHEMA))
+                ) {
+                    setActiveDatabase(monitor, bootstrap.getDefaultCatalogName(), true);
+                }
+                if (!CommonUtils.isEmpty(bootstrap.getDefaultSchemaName()) &&
+                    CommonUtils.isEmpty(connectionConfiguration.getDatabaseName())
+                ) {
+                    setActiveSchema(monitor, bootstrap.getDefaultSchemaName(), true);
+                }
+            }
+
             try (JDBCStatement dbStat = session.createStatement()) {
                 try (JDBCResultSet dbResult = dbStat.executeQuery("SELECT CURRENT_DATABASE(), CURRENT_SCHEMA()")) {
                     if (dbResult != null) {
@@ -224,23 +244,6 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
             } catch (SQLException e) {
                 log.debug("Exception caught when refreshing defaults for Snowflake execution context", e);
                 throw new DBException("Unable to refresh defaults for Snowflake execution context", e);
-            }
-
-            if (useBootstrapSettings) {
-                DBPConnectionBootstrap bootstrap = getBootstrapSettings();
-                DBPConnectionConfiguration connectionConfiguration = getDataSource().getContainer().getConnectionConfiguration();
-                if (!CommonUtils.isEmpty(bootstrap.getDefaultCatalogName()) &&
-                    CommonUtils.isEmpty(connectionConfiguration.getProviderProperty(SnowflakeConstants.PROP_SCHEMA))
-                ) {
-                    setActiveDatabase(monitor, bootstrap.getDefaultCatalogName());
-                    currentDatabase = bootstrap.getDefaultCatalogName();
-                }
-                if (!CommonUtils.isEmpty(bootstrap.getDefaultSchemaName()) &&
-                    CommonUtils.isEmpty(connectionConfiguration.getDatabaseName())
-                ) {
-                    setActiveSchema(monitor, bootstrap.getDefaultSchemaName());
-                    currentSchema = bootstrap.getDefaultSchemaName();
-                }
             }
         }
 
@@ -279,10 +282,10 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         }
     }
 
-    private void setActiveDatabase(DBRProgressMonitor monitor, @NotNull String databaseName) throws DBCException {
+    private void setActiveDatabase(DBRProgressMonitor monitor, @NotNull String databaseName, boolean isTyped) throws DBCException {
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active database")) {
             try (JDBCStatement dbStat = session.createStatement()) {
-                dbStat.executeUpdate("USE DATABASE " + DBUtils.getQuotedIdentifier(getDataSource(), databaseName));
+                dbStat.executeUpdate("USE DATABASE " + GenericUtils.getObjectIdentifier(getDataSource(), databaseName, isTyped));
             }
         } catch (SQLException e) {
             log.error("Unable to set active database due to unexpected SQLException. databaseName=" + databaseName);
@@ -290,10 +293,10 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
         }
     }
 
-    private void setActiveSchema(DBRProgressMonitor monitor, @NotNull String schemaName) throws DBCException {
+    private void setActiveSchema(DBRProgressMonitor monitor, @NotNull String schemaName, boolean isTyped) throws DBCException {
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, TASK_TITLE_SET_SCHEMA)) {
             try (JDBCStatement dbStat = session.createStatement()) {
-                dbStat.executeUpdate("USE SCHEMA " + DBUtils.getQuotedIdentifier(getDataSource(), schemaName));
+                dbStat.executeUpdate("USE SCHEMA " + GenericUtils.getObjectIdentifier(getDataSource(), schemaName, isTyped));
             }
         } catch (SQLException e) {
             log.error("Unable to set active schema due to unexpected SQLException. schemaName=" + schemaName);
