@@ -33,6 +33,9 @@ import org.jkiss.utils.CommonUtils;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Abstract job
@@ -44,6 +47,9 @@ import java.util.List;
  * - 2026-11-25 {@link #cancelUnneeded}: 결과가 더는 필요 없어 앱이 직접 취소한 작업을 표시한다. 문장 취소는 {@link #cancel()}과 같고, 모델은
  *   취소된 모니터만 보므로 Query Manager({@code QMMConnectionInfo})가 지금 스레드의 작업({@link #isCurrentJobCanceledAsUnneeded})에서 누가 취소를
  *   요청했는지 읽어, 그 실행을 사용자의 취소 오류가 아니라 취소로 기록한다 (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
+ * - 2026-12-27 보내지 못한 취소를 작업을 맡긴 화면에 알리고({@link #setCancelErrorHandler}) 다시 취소할 수 있게 함({@link #cancelByUser}).
+ *   전에는 디버그 로그뿐이고 두 번째 {@link #cancel()}은 아무 일도 하지 않아, 문장이 계속 도는데 화면은 취소하는 중이었다. 앱이 스스로
+ *   보내는 취소는 처리기를 달지 않으므로 전처럼 조용하다 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 public abstract class AbstractJob extends Job {
     private static final Log log = Log.getLog(AbstractJob.class);
@@ -56,6 +62,12 @@ public abstract class AbstractJob extends Job {
     private AbstractJob attachedJob = null;
     private boolean skipErrorOnCanceling;
     private volatile boolean runDirectly = false;
+    @Nullable
+    private volatile Consumer<Throwable> cancelErrorHandler;
+    // The last cancel could not be sent, and what it was to stop goes on
+    private volatile boolean cancelFailed;
+    // Jobs that do a part of this one's work (joinCurrentJob)
+    private final Set<AbstractJob> parts = ConcurrentHashMap.newKeySet();
 
     // Attached job may be used to "overwrite" current job.
     // It happens if some other AbstractJob runs in sync mode
@@ -176,6 +188,52 @@ public abstract class AbstractJob extends Job {
         return job != null && job.canceledAsUnneeded;
     }
 
+    /**
+     * Cancels the job because the user asked. Unlike {@link #cancel()}, which does nothing for a job that is already
+     * canceled, it sends the cancel again after one that failed ({@link #setCancelErrorHandler}).
+     */
+    public final void cancelByUser() {
+        if (!isCanceled()) {
+            cancel();
+            return;
+        }
+        if (cancelFailed) {
+            canceling();
+        }
+        parts.forEach(part -> {
+            if (part.cancelFailed) {
+                part.canceling();
+            }
+        });
+    }
+
+    /**
+     * Sets who tells the user that a cancel of this job could not be sent, so that its statement runs on. Called in a job
+     * thread with the driver's error, once per cancel; not when the statement ended by itself meanwhile.
+     */
+    public final void setCancelErrorHandler(@Nullable Consumer<Throwable> cancelErrorHandler) {
+        this.cancelErrorHandler = cancelErrorHandler;
+    }
+
+    /**
+     * Makes this job a part of the job that runs on the current thread and waits for it: a failed cancel of this one is
+     * told to that job's {@link #setCancelErrorHandler}, and its {@link #cancelByUser} sends it again. Before scheduling.
+     */
+    public final void joinCurrentJob() {
+        AbstractJob owner = CURRENT_JOB.get();
+        if (owner != null) {
+            owner.parts.add(this);
+            cancelErrorHandler = owner::tellCancelError;
+        }
+    }
+
+    /**
+     * Whether the last cancel could not be sent: an error of the running statement is then its own, not the cancel's.
+     */
+    protected final boolean isCancelFailed() {
+        return cancelFailed;
+    }
+
     public long getCancelTimestamp() {
         return cancelTimestamp;
     }
@@ -225,11 +283,31 @@ public abstract class AbstractJob extends Job {
         // Only the innermost block (the statement) is canceled. Upstream could escalate to the outer blocks (the session)
         // after execute.cancel.checkTimeout; Chromite removed that because a session-level cancel can drop the connection
         // and its open transaction without asking.
+        cancelFailed = false;
+        blockCanceled = true;
         try {
             new JobCanceler(lastBlock, cancellationMonitor).schedule();
         } catch (Exception e) {
             // If this happens during shutdown and job manager is not active
             log.debug(e);
+        }
+    }
+
+    private void cancelFailed(@NotNull DBRProgressMonitor cancellationMonitor, @NotNull DBRBlockingObject block, @NotNull Throwable error) {
+        log.debug("Block cancel error", error); //$NON-NLS-1$
+        blockCanceled = false;
+        if (finished || !CommonUtils.safeList(cancellationMonitor.getActiveBlocks()).contains(block)) {
+            // It ended by itself meanwhile
+            return;
+        }
+        cancelFailed = true;
+        tellCancelError(error);
+    }
+
+    private void tellCancelError(@NotNull Throwable error) {
+        Consumer<Throwable> handler = cancelErrorHandler;
+        if (handler != null) {
+            handler.accept(error);
         }
     }
 
@@ -250,17 +328,16 @@ public abstract class AbstractJob extends Job {
         protected IStatus run(@NotNull IProgressMonitor monitor) {
             if (!finished) {
                 try {
-                    BlockCanceler.cancelBlock(cancellationMonitor, block);
+                    BlockCanceler.cancelBlock(cancellationMonitor, block, e -> cancelFailed(cancellationMonitor, block, e));
                 } catch (DBException e) {
-                    log.debug("Block cancel error", e); //$NON-N LS-1$
+                    cancelFailed(cancellationMonitor, block, e);
                     if (!isSkipErrorOnCanceling()) {
                         return GeneralUtils.makeExceptionStatus(e);
                     }
                 } catch (Throwable e) {
-                    log.debug("Block cancel internal error: " + e.getMessage()); //$NON-N LS-1$
+                    cancelFailed(cancellationMonitor, block, e);
                     return Status.CANCEL_STATUS;
                 }
-                blockCanceled = true;
             }
             return Status.OK_STATUS;
         }

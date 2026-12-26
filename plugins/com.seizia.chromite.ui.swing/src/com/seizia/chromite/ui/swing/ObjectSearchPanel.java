@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
@@ -98,6 +99,8 @@ import java.util.function.Consumer;
  *   인자 목록을 붙임 (결함 493)
  * - 2026-12-19 전체 이름은 {@link ObjectExplorerPanel#getObjectFullName}으로 만듦(삭제 확인·탭 설명과 같은 도우미). 폼 줄이 좁은 폭에서
  *   넘긴 줄만큼 높아짐: FlowLayout은 넘겨도 한 줄 높이를 알려 찾기 단추가 잘렸다 (결함 494)
+ * - 2026-12-27 보내지 못한 중지를 상태 줄에 알리고, 다시 누르면 다시 보냄 (작업 787,
+ *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 final class ObjectSearchPanel extends JPanel implements ToolDocument {
 
@@ -403,6 +406,13 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
                 return Status.OK_STATUS;
             }
         };
+        searchJob.setCancelErrorHandler(e -> SwingUtilities.invokeLater(() -> {
+            if (serial == searchSerial && searchJob != null) {
+                String failure = NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describeLine(e));
+                statusLabel.setText(failure);
+                statusLabel.setToolTipText(failure);
+            }
+        }));
         searchJob.schedule();
     }
 
@@ -490,7 +500,7 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
 
     private void stopSearch() {
         if (searchJob != null) {
-            searchJob.cancel();
+            searchJob.cancelByUser();
         }
     }
 

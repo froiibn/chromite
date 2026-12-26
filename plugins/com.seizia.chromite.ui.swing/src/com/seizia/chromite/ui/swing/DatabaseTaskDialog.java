@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.ui.swing.internal.BackupRestoreMessages;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -73,6 +74,8 @@ import java.util.List;
  * - 2026-12-01 스크립트가 세션을 다른 DB로 옮기는 대화상자(SQL Server 복원의 {@code USE [master]})의 새 쿼리 창은 주 세션을 함께 쓸 때 자기 세션에서 돈다
  *   ({@link #createSqlScriptActions(ObjectExplorerPanel.QueryWindows, DBSObject, boolean, ScriptBuilder)}, 앱 변경 #202,
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
+ * - 2026-12-27 보내지 못한 취소를 메시지에 알리고 취소를 다시 누를 수 있게 함 (작업 787,
+ *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 abstract class DatabaseTaskDialog extends JDialog {
 
@@ -486,6 +489,7 @@ abstract class DatabaseTaskDialog extends JDialog {
                 SwingUtilities.invokeLater(() -> finished(error[0], canceled[0]));
             }
         });
+        job.setCancelErrorHandler(e -> SwingUtilities.invokeLater(() -> cancelFailed(e)));
         runningJob = job;
         job.schedule();
     }
@@ -524,10 +528,19 @@ abstract class DatabaseTaskDialog extends JDialog {
         if (runningJob != null) {
             cancelButton.setEnabled(false);
             statusLabel.setText(BackupRestoreMessages.task_status_canceling);
-            runningJob.cancel();
+            runningJob.cancelByUser();
             return;
         }
         dispose();
+    }
+
+    private void cancelFailed(@NotNull Throwable error) {
+        if (runningJob == null) {
+            return;
+        }
+        cancelButton.setEnabled(true);
+        statusLabel.setText(BackupRestoreMessages.task_status_executing);
+        appendMessage(NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describe(error)));
     }
 
     //////////////////////////////////////////////////////////

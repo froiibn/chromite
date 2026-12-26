@@ -16,13 +16,14 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
-import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -79,6 +80,8 @@ import java.util.List;
  *   docs/chromite/cancel-busy-connection.md)
  * - 2026-11-22 취소를 누른 뒤의 드라이버 취소 오류를 취소로 돌려줌: 오류 창이 취소를 실패로 보이지 않게(앱 변경 #167,
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
+ * - 2026-12-27 보내지 못한 취소를 작업 문구 자리에 알리고 취소를 다시 누를 수 있게 함. 곧 닫힐 창({@link #isInMetadataCall})에는 알리지 않음
+ *   (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 final class ProgressDialog {
 
@@ -88,6 +91,8 @@ final class ProgressDialog {
     // About two seconds from Cancel to a usable window, as the cancel of a running statement takes
     private static final int RELEASE_AFTER_CANCEL_MS = 1500;
     private static final int RELEASE_CHECK_MS = 250;
+    // The window grows up to this for the text of a failed cancel; the rest is in the tool tip
+    private static final int MAX_WIDTH = 720;
 
     private final JDialog dialog;
     private final JLabel taskLabel = new JLabel(" ");
@@ -184,11 +189,12 @@ final class ProgressDialog {
      * Schedules the job and waits until it is done, showing the progress dialog if it takes a while.
      * Must be called on the EDT.
      */
-    static void waitForJob(@NotNull String title, @NotNull Job job) {
+    static void waitForJob(@NotNull String title, @NotNull AbstractJob job) {
         new ProgressDialog(getActiveWindow(), title).waitFor(job);
     }
 
-    private void waitFor(@NotNull Job job) {
+    private void waitFor(@NotNull AbstractJob job) {
+        job.setCancelErrorHandler(error -> SwingUtilities.invokeLater(() -> cancelFailed(error)));
         job.addJobChangeListener(new JobChangeAdapter() {
             @Override
             public void done(IJobChangeEvent event) {
@@ -217,16 +223,18 @@ final class ProgressDialog {
         dialog.setVisible(true);
     }
 
-    private void cancel(@NotNull Job job) {
+    private void cancel(@NotNull AbstractJob job) {
         if (!cancelButton.isEnabled()) {
             // Closing the window after Cancel: one release check is enough
             return;
         }
         cancelButton.setEnabled(false);
+        boolean again = cancelRequested;
         cancelRequested = true;
         taskLabel.setText(CoreMessages.progress_canceling);
-        job.cancel();
-        if (taskMonitor != null) {
+        taskLabel.setToolTipText(null);
+        job.cancelByUser();
+        if (taskMonitor != null && !again) {
             // The task may enter a metadata call after the first check, so look again until it ends or the window closes
             Timer releaseCheck = new Timer(RELEASE_CHECK_MS, null);
             releaseCheck.setInitialDelay(RELEASE_AFTER_CANCEL_MS);
@@ -241,6 +249,21 @@ final class ProgressDialog {
             });
             releaseCheck.start();
         }
+    }
+
+    /**
+     * The task runs on: says why in its place, and Cancel can be pressed again.
+     */
+    private void cancelFailed(@NotNull Throwable error) {
+        if (jobDone || !dialog.isDisplayable() || isInMetadataCall(taskMonitor)) {
+            return;
+        }
+        String text = NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describeLine(error));
+        taskLabel.setText(text);
+        taskLabel.setToolTipText(text);
+        cancelButton.setEnabled(true);
+        int width = Math.min(dialog.getPreferredSize().width, UIScale.scale(MAX_WIDTH));
+        dialog.setSize(Math.max(dialog.getWidth(), width), dialog.getHeight());
     }
 
     /**
@@ -285,7 +308,7 @@ final class ProgressDialog {
     private void showTask(@Nullable String name) {
         if (!CommonUtils.isEmpty(name)) {
             SwingUtilities.invokeLater(() -> {
-                if (cancelButton.isEnabled()) {
+                if (!cancelRequested) {
                     taskLabel.setText(name);
                 }
             });

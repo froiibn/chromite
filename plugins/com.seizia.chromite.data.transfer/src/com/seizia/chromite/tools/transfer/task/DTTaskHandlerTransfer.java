@@ -59,6 +59,8 @@ import java.util.Map;
  * - 2026-12-26 대상 DB 연결이 연결 유형의 쓰기 허용 시간 밖이면 시작하기 전에 거절({@link #checkWriteHours}). 테이블마다 준비하는 소비자가 아니라
  *   여기서 한 번 보아, 시간 안에 시작한 전송은 테이블 사이에서 잘리지 않음 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 동시에 읽는 작업들의 보내지 못한 취소를 전송을 시작한 작업이 알리고 다시 보냄. 작업이 하나면 전송을 시작한 작업의 취소가
+ *   같은 모니터로 그 문장에 닿으므로 잇지 않음 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -339,6 +341,9 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
             for (int i = 0; i < totalJobs; i++) {
                 DataTransferJob job = new DataTransferJob(settings, task, log, logStream, totalJobs == 1 ? monitor : null, i);
                 job.setJobGroup(group);
+                if (group != null) {
+                    job.joinCurrentJob();
+                }
                 job.schedule();
                 jobs[i] = job;
             }

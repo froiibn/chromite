@@ -37,6 +37,7 @@ import com.seizia.chromite.model.impl.jdbc.exec.JDBCSavepointImpl;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
+import com.seizia.chromite.model.runtime.BlockCanceler;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLScriptElement;
@@ -172,6 +173,8 @@ import java.util.function.Predicate;
  *   자동 커밋 세션에 트랜잭션을 열린 채 남겼다 (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  * - 2026-12-27 {@link #connect}: 데이터 원본이 상태를 넣다가 세션을 닫으면(MySQL 읽기 전용) 여는 것도 실패함. 로그만 남기고 이어 가면 시작
  *   트랜잭션을 끝내려고 그 안에서 세션을 또 열었다 (작업 792, docs/chromite/swing-sql-editor-session-ui.md "읽기 전용 연결의 다시 연결 뒤의 DB")
+ * - 2026-12-27 미룬 취소를 보내다 실패하면 취소를 부른 쪽에 알림({@link BlockCanceler#getLateErrorHandler}). 전에는 디버그 로그뿐이었다
+ *   (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -1341,7 +1344,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         @Nullable Thread thread,
         @NotNull BooleanSupplier pending,
         @NotNull BooleanSupplier target,
-        @NotNull CancelSender sender
+        @NotNull CancelSender sender,
+        @Nullable Consumer<Throwable> errorHandler
     ) {
     }
 
@@ -1936,6 +1940,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                     }
                 } catch (DBException e) {
                     log.debug("Held cancel failed: " + e.getMessage());
+                    if (held.errorHandler() != null && held.pending().getAsBoolean()) {
+                        held.errorHandler().accept(e);
+                    }
                 }
                 return Status.OK_STATUS;
             }
@@ -2055,7 +2062,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         @NotNull BooleanSupplier target,
         @NotNull CancelSender sender
     ) throws DBException {
-        return sendOrHold(new HeldCancel(session, thread, pending, target, sender));
+        return sendOrHold(new HeldCancel(session, thread, pending, target, sender, BlockCanceler.getLateErrorHandler()));
     }
 
     private boolean sendOrHold(@NotNull HeldCancel cancel) throws DBException {

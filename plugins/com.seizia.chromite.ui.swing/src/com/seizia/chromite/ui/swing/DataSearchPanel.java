@@ -36,6 +36,7 @@ import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSView;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.DataSearchMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -81,6 +82,8 @@ import java.util.Set;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-data-search.md)
  * - 2026-11-28 행 열기의 창이 표의 DB/스키마에서 돈다(전에는 연결의 기본 DB, docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-12-19 찾기·옵션 줄이 좁은 폭에서 넘긴 줄만큼 높아짐: FlowLayout은 넘겨도 한 줄 높이를 알려 넘긴 옵션이 잘렸다 (결함 494)
+ * - 2026-12-27 보내지 못한 중지를 상태 줄에 알리고, 다시 누르면 다시 보냄 (작업 787,
+ *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 final class DataSearchPanel extends JPanel implements ToolDocument {
 
@@ -463,6 +466,13 @@ final class DataSearchPanel extends JPanel implements ToolDocument {
                 return Status.OK_STATUS;
             }
         };
+        job.setCancelErrorHandler(e -> SwingUtilities.invokeLater(() -> {
+            if (current == serial && job != null) {
+                String failure = NLS.bind(CoreMessages.progress_cancel_failed, ErrorText.describeLine(e));
+                statusLabel.setText(failure);
+                statusLabel.setToolTipText(failure);
+            }
+        }));
         job.schedule();
     }
 
@@ -489,7 +499,7 @@ final class DataSearchPanel extends JPanel implements ToolDocument {
 
     private void stopJob() {
         if (job != null) {
-            job.cancel();
+            job.cancelByUser();
         }
     }
 

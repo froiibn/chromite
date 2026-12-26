@@ -118,6 +118,8 @@ import java.util.Map;
  *   docs/chromite/transactions.md "여러 문장인 글의 COMMIT과 ROLLBACK")
  * - 2026-12-26 Chromite: 프런트엔드가 거절한 {@code @include} 파일은 실행의 오류({@link SQLQueryExecuteHandler#confirmIncludedScript}의 예외). 전에는
  *   사용자의 취소로 끝났다 (작업 737, docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-27 Chromite: 보내지 못한 취소 뒤의 오류는 문장의 오류로 보고함({@link #isUserCancel}). 취소로 보면 서버의 오류가 사라졌다 (작업 787,
+ *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -833,7 +835,7 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         catch (Throwable ex) {
             // The user's Stop cancels the monitor before the statement. A driver's cancel report without it is a statement
             // timeout or another session's cancel: an error of the query (DBExecUtils.isExecutionCanceled)
-            if (monitor.isCanceled() || DBExecUtils.isInterruption(ex)) {
+            if (isUserCancel(monitor, ex)) {
                 executionCanceled = true;
             } else if (!(ex instanceof DBException)) {
                 log.error("Unexpected error while processing SQL", ex);
@@ -871,6 +873,11 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         }
         // Success
         return true;
+    }
+
+    // A cancel that could not be sent stopped nothing: an error after it is the statement's own
+    private boolean isUserCancel(@NotNull DBRProgressMonitor monitor, @NotNull Throwable error) {
+        return monitor.isCanceled() && !isCancelFailed() || DBExecUtils.isInterruption(error);
     }
 
     public void notifyQueryExecutionEnd(DBCSession session, SQLQueryResult curResult) {
@@ -978,7 +985,7 @@ public class SQLQueryExecuteJob extends DataSourceJob {
                                     // Checked first: it does not read the driver's error chain, which would drop the
                                     // later results of a SQL Server batch (SQLBatchErrors.canReadPast)
                                     boolean readPast = SQLBatchErrors.canReadPast(session, e);
-                                    if (!readPast && (monitor.isCanceled() || DBExecUtils.isInterruption(e))) {
+                                    if (!readPast && isUserCancel(monitor, e)) {
                                         throw e;
                                     }
                                     if (rowsFetched == 0 && !readPast) {
