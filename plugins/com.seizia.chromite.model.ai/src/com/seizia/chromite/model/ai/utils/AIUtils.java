@@ -30,7 +30,6 @@ import com.seizia.chromite.model.ai.registry.AISettingsManager;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
-import com.seizia.chromite.model.impl.DataSourceContextProvider;
 import com.seizia.chromite.model.impl.app.SecurePreferencesSecretController;
 import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.rm.RMConstants;
@@ -38,9 +37,12 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.secret.DBSSecretController;
 import com.seizia.chromite.model.security.DBSecurityUtils;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryCategory;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
+import com.seizia.chromite.model.sql.exec.SQLCommandStatementConfirmation;
 import com.seizia.chromite.model.sql.exec.SQLTransactionEnds;
 import com.seizia.chromite.model.sql.parser.SQLIdentifierDetector;
 import com.seizia.chromite.model.struct.*;
@@ -80,6 +82,8 @@ import java.util.stream.Stream;
  * - 2026-12-15 {@code @ai}가 만든 COMMIT·ROLLBACK을 묻지 않고 실행해 열린 트랜잭션을 끝내던 결함: 트랜잭션 문장이 있으면 늘 묻는다
  *   (앱 변경 397)
  * - 2026-12-19 설계 주석에서 DataDam을 뺌(DataDam 삭제, 작업 505, docs/chromite/datadam-removal.md)
+ * - 2026-12-27 {@code @ai}가 만든 UPDATE·DELETE 하나는 실행한 쿼리 창이 묻는다: 바뀔 행과 되돌리기 스크립트의 확인란을 보인다
+ *   (작업 767, docs/chromite/undo-script.md "@ai")
  */
 public final class AIUtils {
     private static final Log log = Log.getLog(AIUtils.class);
@@ -366,9 +370,14 @@ public final class AIUtils {
         return null;
     }
 
+    /**
+     * @param contextProvider the session that will run the statements
+     */
     public static boolean confirmExecutionIfNeeded(
+        @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSource dataSource,
         @NotNull List<SQLScriptElement> scriptElements,
+        @NotNull DBPContextProvider contextProvider,
         boolean isCommand
     ) {
         if (DBWorkbench.getPlatform().getApplication().isMultiuser()) {
@@ -379,29 +388,29 @@ public final class AIUtils {
         if (controlsTransaction(dataSource, queryCategories, scriptElements)) {
             // Never commit or roll back the user's transaction without asking: no rule turns this question off, and it is
             // the only question of the run
-            return confirmExecute(AIMessages.ai_execute_query_title, AIMessages.ai_execute_confirm_transaction_message,
-                dataSource, scriptElements);
+            return confirmExecute(monitor, AIMessages.ai_execute_query_title, AIMessages.ai_execute_confirm_transaction_message,
+                dataSource, scriptElements, contextProvider);
         }
         if (queryCategories.contains(SQLQueryCategory.UNKNOWN) && isConfirmationNeeded(AIConstants.AI_CONFIRM_OTHER)) {
             String message = isCommand ? AIMessages.ai_execute_command_confirm_other_message :
                 AIMessages.ai_execute_query_confirm_other_message;
-            return confirmExecute(AIMessages.ai_execute_query_title, message, dataSource, scriptElements);
+            return confirmExecute(monitor, AIMessages.ai_execute_query_title, message, dataSource, scriptElements, contextProvider);
         }
 
         if (queryCategories.contains(SQLQueryCategory.DDL) && isConfirmationNeeded(AIConstants.AI_CONFIRM_DDL)) {
             String message = isCommand ? AIMessages.ai_execute_command_confirm_ddl_message :
                 AIMessages.ai_execute_query_confirm_ddl_message;
-            return confirmExecute(AIMessages.ai_execute_query_title, message, dataSource, scriptElements);
+            return confirmExecute(monitor, AIMessages.ai_execute_query_title, message, dataSource, scriptElements, contextProvider);
         }
         if (queryCategories.contains(SQLQueryCategory.DML) && isConfirmationNeeded(AIConstants.AI_CONFIRM_DML)) {
             String message = isCommand ? AIMessages.ai_execute_command_confirm_dml_message :
                 AIMessages.ai_execute_query_confirm_dml_message;
-            return confirmExecute(AIMessages.ai_execute_query_title, message, dataSource, scriptElements);
+            return confirmExecute(monitor, AIMessages.ai_execute_query_title, message, dataSource, scriptElements, contextProvider);
         }
         if (queryCategories.contains(SQLQueryCategory.SQL) && isConfirmationNeeded(AIConstants.AI_CONFIRM_SQL)) {
             String message = isCommand ? AIMessages.ai_execute_command_confirm_sql_message :
                 AIMessages.ai_execute_query_confirm_sql_message;
-            return confirmExecute(AIMessages.ai_execute_query_title, message, dataSource, scriptElements);
+            return confirmExecute(monitor, AIMessages.ai_execute_query_title, message, dataSource, scriptElements, contextProvider);
         }
         return true;
     }
@@ -466,27 +475,28 @@ public final class AIUtils {
     }
 
     private static boolean confirmExecute(
+        @NotNull DBRProgressMonitor monitor,
         @NotNull String title,
         @NotNull String message,
         @NotNull DBPDataSource dataSource,
-        @NotNull List<SQLScriptElement> scriptElements
+        @NotNull List<SQLScriptElement> scriptElements,
+        @NotNull DBPContextProvider contextProvider
     ) {
+        // Parameters and variables get their values after this question: what is sent is not known yet
+        if (contextProvider instanceof SQLCommandStatementConfirmation confirmation
+            && scriptElements.size() == 1 && scriptElements.getFirst() instanceof SQLQuery query
+            && CommonUtils.isEmpty(query.getParameters()) && SQLAffectedRowsQuery.isUpdateOrDelete(dataSource, query)
+        ) {
+            return confirmation.confirmUpdateOrDelete(monitor, title, message, query);
+        }
         String delimiter = SQLUtils.getDefaultScriptDelimiter(dataSource.getSQLDialect());
         String scriptText = scriptElements.stream()
             .map(Object::toString)
             .collect(Collectors.joining(delimiter + "\n"));
         UIServiceSQL serviceSQL = DBWorkbench.getService(UIServiceSQL.class);
         return serviceSQL != null ?
-            serviceSQL.confirmQueryExecution(title, message, scriptText, getContextProvider(scriptElements), true) :
+            serviceSQL.confirmQueryExecution(title, message, scriptText, contextProvider, true) :
             DBWorkbench.getPlatformUI().confirmAction(title, message, true);
-    }
-
-    @NotNull
-    private static DBPContextProvider getContextProvider(@NotNull List<SQLScriptElement> script) {
-        DBPDataSource dataSource = script.stream().findFirst()
-            .map(SQLScriptElement::getDataSource)
-            .orElse(null);
-        return new DataSourceContextProvider(dataSource);
     }
 
     public static void updateScopeSettingsIfNeeded(

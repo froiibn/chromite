@@ -98,6 +98,7 @@ import java.util.List;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 목록 줄이 주 문장이 아니라 WHERE 없는 문장의 종류를 적음: WITH 안의 DELETE를 "WHERE 절이 없는 SELECT"로 적었다 (작업 733,
  *   docs/chromite/swing-sql-exec-safety.md "WITH 안의 WHERE 없는 문장")
+ * - 2026-12-27 {@code @ai}가 만든 UPDATE·DELETE의 질문({@link #confirmCommandStatement}) (작업 767, docs/chromite/undo-script.md "@ai")
  */
 final class SqlExecutionSafety {
 
@@ -213,14 +214,49 @@ final class SqlExecutionSafety {
         if (updateOrDelete != null && statements.size() == 1 && elements.size() == 1 && context != null && monitor != null) {
             // On a connection type that confirms every statement or has the connection's name typed the engine asks again right
             // before the statement, and saves then
-            DBPDataSourceContainer container = context.getDataSource().getContainer();
-            boolean confirmedAgain = container.getConnectionConfiguration().getConnectionType().isConfirmExecute()
-                || ConnectionNameRow.isRequired(container);
             return SqlConfirmDialog.confirmWithRows(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(),
-                context, monitor, updateOrDelete, false, !confirmedAgain, null);
+                context, monitor, updateOrDelete, false,
+                !isConfirmedAgain(context.getDataSource().getContainer(), false, false), null);
         }
         return SqlConfirmDialog.confirm(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(), true)
             ? SqlConfirmDialog.Answer.EXECUTE : SqlConfirmDialog.Answer.CANCEL;
+    }
+
+    /**
+     * The engine asks about the UPDATE or DELETE itself, right before it sends it.
+     *
+     * @param allConfirmed  the user answered "execute all" earlier in the run
+     * @param nameTyped     the user typed the connection's name earlier in the run
+     */
+    static boolean isConfirmedAgain(@NotNull DBPDataSourceContainer container, boolean allConfirmed, boolean nameTyped) {
+        return !allConfirmed && container.getConnectionConfiguration().getConnectionType().isConfirmExecute()
+            || !nameTyped && ConnectionNameRow.isRequired(container);
+    }
+
+    /**
+     * Engine job thread. The question about the UPDATE or DELETE that a script command made ({@code @ai}), with the command's
+     * title and message: shows the rows it hits.
+     *
+     * @param query          the query as it will be sent
+     * @param confirmedAgain the engine's own question follows ({@link #isConfirmedAgain}): the box for the undo script is there
+     */
+    @NotNull
+    static SqlConfirmDialog.Answer confirmCommandStatement(
+        @NotNull Component parent,
+        @NotNull DBCExecutionContext context,
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull String title,
+        @NotNull String message,
+        @NotNull SQLQuery query,
+        boolean confirmedAgain
+    ) {
+        String text = query.getText();
+        UnattendedRuns.refuseQuestion(title, message + '\n' + text);
+        if (SwingPlatformUI.skipWhileExiting(title, message + '\n' + text, null)) {
+            return SqlConfirmDialog.Answer.CANCEL;
+        }
+        return SqlConfirmDialog.confirmWithRows(parent, title, message, text, context, monitor, query, false,
+            !confirmedAgain, null);
     }
 
     /**

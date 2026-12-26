@@ -1,7 +1,7 @@
 # 되돌리기 스크립트
 
 UPDATE·DELETE를 실행하기 직전에, 그리고 결과 표의 변경을 저장할 때 바뀔 행의 원래 값을 읽어, 그 행을 되돌리는 스크립트를 파일로 남긴다.
-Chromite Agent가 실행하는 UPDATE·DELETE에도 같다([roadmap-post-1.0.md](roadmap-post-1.0.md) 2번).
+Chromite Agent와 `@ai`가 실행하는 UPDATE·DELETE에도 같다([roadmap-post-1.0.md](roadmap-post-1.0.md) 2번).
 
 ## 목적
 
@@ -264,6 +264,18 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 
 없는 것: `runLibraryQuery`(매개변수를 묶는 문장), 행을 넣고 고치는 도구(`insertRows`, `updateRows` 등), 가져오기와 복사, DDL과 관리 도구.
 
+## @ai
+
+쿼리 창의 `@ai`가 만든 문장을 실행하기 전에 묻는 질문도, 만든 것이 UPDATE나 DELETE 하나면 같은 줄, 처음 10행, 확인란을 보인다. 제목과 글은 전과 같다.
+실행한 뒤의 비교, 메시지, 링크는 쿼리 창의 다른 문장과 같은 코드다.
+
+- 문장이 여럿이거나, 매개변수나 변수가 있는 문장(값을 질문 뒤에 넣는다)의 질문은 전과 같이 SQL만 보인다.
+- 문장마다 묻거나 연결 이름을 입력하게 하는 연결에서는 바로 뒤에 엔진이 한 번 더 묻는다. 확인란은 그 질문에만 있고, 앞의 질문은 행만 보인다. 실행이 WHERE 없는 문장을 묻는 것과 같다.
+  "모두 실행"을 골랐거나 이름을 이미 입력한 실행에서는 엔진이 더 묻지 않으므로 앞의 질문에 확인란이 있다.
+- 규칙이 묻지 않게 한 문장에는 없다([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "@ai 명령의 확인 규칙").
+- 물은 뒤에 엔진이 문장을 거절하면(읽기 전용 연결, 쓰기 허용 시간) 파일을 지운다. 문장을 보내기 전의 거절은 스크립트를 멈추므로 다음 문장이 그 파일을 쓸 일이 없다.
+- 모델에는 아무것도 보내지 않는다. `@ai`의 요청은 질문 앞에 끝났다.
+
 ## 저장과 개인 정보
 
 - 폴더: 작업 공간의 `.metadata/chromite-undo`. 이름은 `<저장한 때>_<테이블>_<UPDATE, DELETE, SAVE>.sql`, UTF-8. 임시 파일에 쓴 뒤 이름을 바꾸므로 `.sql`은 늘 완전하다.
@@ -293,6 +305,7 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 | `model.ai.tools/AgentSql.java`, `QueryTools.java` | 어느 호출이 해당하는지, 세션을 쥐고 놓기, 문장의 시작과 끝을 알리기 |
 | `ui.swing/AffectedRowsDialog.java`, `AiConfirmationDialog.java` | 행을 보이는 두 질문의 공통 자리와 에이전트의 질문. 세기, 저장, 다시 묻기는 `SqlConfirmDialog.askWithRows` 하나다 |
 | `ui.swing/AiToolCard.java`, `AiAssistantPanel.java` | 채팅의 한 줄과 링크 |
+| `model.sql/exec/SQLCommandStatementConfirmation.java`, `model.ai/utils/AIUtils.java` | `@ai`가 만든 문장을 묻는 일을 실행한 쿼리 창에 맡긴다("@ai") |
 
 ## 설계 결정과 이유
 
@@ -322,7 +335,7 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 ## 한계
 
 - 조인에 쓴 뷰 안의 난수나 `LIMIT`은 보지 않는다. 대소문자를 가리지 않는 정렬에서 `GROUP BY`·`DISTINCT`가 묶은 값의 대표를 다시 견주는 조건도 가리지 못한다.
-- 묻지 않고 하는 결과 표의 저장과 Chromite Agent의 호출, `@ai`, 예약 실행, MERGE, INSERT, TRUNCATE, DROP에는 없다.
+- 묻지 않고 하는 결과 표의 저장과 Chromite Agent의 호출, 예약 실행, MERGE, INSERT, TRUNCATE, DROP에는 없다.
 - 연쇄 동작이나 트리거가 바꾼 다른 행은 되돌리지 않는다. 다른 테이블의 행도, 다른 테이블을 거쳐 돌아온 같은 테이블의 행도 그렇다. 스크립트를 실행하면
   트리거가 다시 실행된다. 머리글에 적는다.
 - 결과 표에 추가한 행을 되돌리는 DELETE는 그 뒤에 바뀐 행도 지우고, 그 행을 참조하는 행을 연쇄 동작으로 지울 수 있다. 머리글에 적는다.
@@ -383,6 +396,8 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   - 가짜 AI 서버가 받은 요청 전부와 앱의 로그에 스크립트의 글이 없다. `undoScript`에는 파일 이름과 행 수뿐이다.
   - 쿼리 창: 문장 94개의 질문, 행, 메시지와 문장 538개의 SELECT, 수, 행, 거절 이유, 스크립트가 전과 글자까지 같다.
 - `ON CONFLICT`가 있는 SQLite 테이블(2026-12-27): 소문자로 쓴 절과 `case_sensitive_like`, UPDATE와 DELETE, 에이전트의 호출은 거절. 본문에만 `ON CONFLICT`가 있는 트리거의 테이블은 왕복.
+- `@ai`(2026-12-27, 여섯 DB, 가짜 AI 서버): 요청 → 질문의 확인란 → 실행 → 메시지의 링크 → 스크립트 실행 → 서버에서 비교, 차이 0. 문장이 여럿, 매개변수와 변수, 문장마다 묻는 연결과
+  "모두 실행", 연결 이름, 읽기 전용 연결, 쓰기 허용 시간, `@include`한 파일의 `@ai`, 취소.
 - 거절 이유 전부를 한국어와 영어로 대화상자의 기본 크기에서 보았다. 잘리는 것이 없다.
 - 확인하지 못한 것: Altibase와 그 밖의 DB(만들지 않음), Oracle 데이터 가리기, 유니코드가 아닌 Oracle, 표에 적은 가장 낮은 버전, macOS와 Linux. 결과 표의 저장에서 SQL Server의
   `xml`과 공간 형식, Oracle의 시간대가 있는 `TIMESTAMP`를 NULL로 고치기(표가 저장하지 못함).
@@ -406,3 +421,5 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 - 2026-12-27 작업 767(`chromite/task-767-undo-agent`): `ON CONFLICT`가 있는 SQLite 테이블의 문장을 거절한다. 전에는 `REPLACE`가 지운 다른 행이 스크립트에 없었고 알리지도
   않았다. `case_sensitive_like`를 켠 세션에서 소문자로 쓴 절을 찾지 못하던 것도 고침(결과 표의 저장 포함). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQLite의 되돌리기 스크립트 전부
+- 2026-12-27 작업 767(`chromite/task-767b-undo-ai-command`): `@ai`가 만든 UPDATE·DELETE의 질문도 바뀔 행과 확인란을 보인다("@ai"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 쿼리 창의 `@ai`와 그 확인 규칙, `@include`, 쿼리 창의 스크립트 실행

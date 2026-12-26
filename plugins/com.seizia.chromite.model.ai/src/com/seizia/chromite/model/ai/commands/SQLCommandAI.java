@@ -49,6 +49,8 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-24 요청을 맨 먼저 설정한 제공자 대신 Chromite Agent에서 고른 제공자로 보내고, 처음 쓸 때의 질문에 그 제공자를 적음
  *   (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
+ * - 2026-12-27 만든 문장의 질문에 실행의 세션을 넘김: 쿼리 창이 바뀔 행과 되돌리기 스크립트의 확인란을 보인다
+ *   (작업 767, docs/chromite/undo-script.md "@ai")
  */
 public class SQLCommandAI implements SQLControlCommandHandler {
     private static final DBCOutputSeverity AI_OUTPUT_SEVERITY = new DBCOutputSeverity() {
@@ -172,7 +174,7 @@ public class SQLCommandAI implements SQLControlCommandHandler {
         }
 
         List<SQLScriptElement> scriptElements = SQLScriptParser.parseScript(dataSource, script);
-        if (!AIUtils.confirmExecutionIfNeeded(dataSource, scriptElements, true)) {
+        if (!AIUtils.confirmExecutionIfNeeded(monitor, dataSource, scriptElements, scriptContext.getContextProvider(), true)) {
             return SQLControlResult.failure();
         }
         AIUtils.disableAutoCommitIfNeeded(

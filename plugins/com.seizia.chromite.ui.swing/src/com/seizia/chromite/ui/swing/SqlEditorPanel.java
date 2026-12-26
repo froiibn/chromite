@@ -20,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.model.sql.exec.SQLActualPlanProvider;
 import com.seizia.chromite.model.sql.exec.SQLActualPlanSupport;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
+import com.seizia.chromite.model.sql.exec.SQLCommandStatementConfirmation;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteHandler;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteJob;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
@@ -505,6 +506,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 보내지 못한 중지를 메시지에 알리고({@link #cancelFailed}) 중지를 다시 누를 수 있게 함. 그 뒤 스스로 끝난 문장은 완료로 적음.
  *   전에는 문장이 끝까지 도는 동안 "취소하는 중"이고 중지가 꺼져 있었다 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 문장의 결과로 되돌리기 스크립트의 끝을 정하는 {@link #finishUndoScript}를 Agent의 호출도 씀 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 {@code @ai}가 만든 UPDATE·DELETE의 질문을 실행의 세션({@link RunContext})이 맡음 (작업 767, docs/chromite/undo-script.md "@ai")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -2797,7 +2799,7 @@ final class SqlEditorPanel extends JPanel {
             }
             // Parameters without a value are asked for in a dialog (SWT: SQLEditorParametersProvider). The window's variables
             // are the parent: @set values stay for the next runs; the window's file is where @include starts relative paths
-            SQLScriptContext scriptContext = new SQLScriptContext(windowVariables, () -> context, run.file, new MessagesWriter(run),
+            SQLScriptContext scriptContext = new SQLScriptContext(windowVariables, new RunContext(run, context), run.file, new MessagesWriter(run),
                 new QueryParameterBinder.ScriptProvider(this));
             SQLQueryExecuteJob job = new SQLQueryExecuteJob(
                 "Execute query", context, null, elements, scriptContext,
@@ -3685,6 +3687,9 @@ final class SqlEditorPanel extends JPanel {
         // Saved before the statement that runs next, until its outcome is known
         @Nullable
         volatile UndoScripts.File undoScript;
+        // The engine doesn't ask about the next statements: "execute all", the connection's name typed (job thread only)
+        boolean allConfirmed;
+        boolean connectionNameTyped;
         // SQL terminal (job thread only): the text tables of each query's result sets, written when the query ends
         final Map<SQLQuery, List<String>> terminalTables = new IdentityHashMap<>();
         // Grid result sets of each query so far (job thread only), counted again when the query starts again (GO 2)
@@ -3835,6 +3840,8 @@ final class SqlEditorPanel extends JPanel {
             } else {
                 choice = SqlExecutionSafety.confirmStatement(SqlEditorPanel.this, query, scriptMode, typeNameOf);
             }
+            run.allConfirmed |= choice == SqlConfirmDialog.Choice.EXECUTE_ALL;
+            run.connectionNameTyped |= typeName && choice != SqlConfirmDialog.Choice.CANCEL;
             return switch (choice) {
                 case EXECUTE -> QueryConfirmation.YES;
                 case EXECUTE_ALL -> QueryConfirmation.YES_TO_ALL;
@@ -3872,6 +3879,40 @@ final class SqlEditorPanel extends JPanel {
         @Override
         public void bindParameters(@NotNull DBCStatement statement, @NotNull SQLQuery query) throws DBCException {
             run.binding.bind(statement, query);
+        }
+    }
+
+    /**
+     * The session of a run, as its script commands see it.
+     */
+    private final class RunContext implements SQLCommandStatementConfirmation {
+        private final Execution run;
+        private final DBCExecutionContext context;
+
+        RunContext(@NotNull Execution run, @NotNull DBCExecutionContext context) {
+            this.run = run;
+            this.context = context;
+        }
+
+        @NotNull
+        @Override
+        public DBCExecutionContext getExecutionContext() {
+            return context;
+        }
+
+        @Override
+        public boolean confirmUpdateOrDelete(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull String title,
+            @NotNull String message,
+            @NotNull SQLQuery query
+        ) {
+            SqlConfirmDialog.Answer answer = SqlExecutionSafety.confirmCommandStatement(
+                SqlEditorPanel.this, context, monitor, title, message, query,
+                SqlExecutionSafety.isConfirmedAgain(run.dataSourceContainer, run.allConfirmed, run.connectionNameTyped));
+            settleUndoScript(run);
+            run.undoScript = answer.undoScript();
+            return answer.choice() != SqlConfirmDialog.Choice.CANCEL;
         }
     }
 

@@ -96,7 +96,7 @@ public class SQLCommandInclude implements SQLControlCommandHandler {
         List<SQLScriptElement> elements = SQLScriptBatches.extractQueries(dataSource, text, 0, text.length());
         SQLScriptContext includedContext = new SQLScriptContext(
             scriptContext,
-            scriptContext::getExecutionContext,
+            scriptContext.getContextProvider(),
             file,
             scriptContext.getOutputWriter(),
             scriptContext.getParametersProvider());
