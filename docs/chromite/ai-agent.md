@@ -3628,6 +3628,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 저장점이 없는 서버(Redshift, Materialize, RisingWave)에서 `profileColumns`와 진단 도구가 모두 실패하던 것을 고침(작업 764, `chromite/task-764-no-savepoint-servers`, [transactions.md](transactions.md)
+  "저장점이 없는 서버"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `profileColumns`, PostgreSQL의 진단 도구.
 - 2026-12-26 PostgreSQL `refcursor` 값을 커서의 이름으로 읽음(작업 763, `chromite/task-763-refcursor-close`, [swing-value-editors.md](swing-value-editors.md) "PostgreSQL 커서"): 드라이버가 커서를 읽고
   닫아 `runScript`의 다음 `FETCH`가 실패했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 결과를 읽는 도구, `exportData`, `copyTable`.
 - 2026-12-26 보이는 권한(작업 762, `chromite/task-762-agent-options-text`): "실제 권한" 열과 `getAgentToolPolicy`가 호출마다 분류하는 도구의 쓰기·위험 호출도 판정해 보임(위 "보이는 권한").

@@ -24,6 +24,9 @@ import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages;
 import com.seizia.chromite.ext.postgresql.model.data.PostgreBinaryFormatter;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
+import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerRisingWave;
+import com.seizia.chromite.ext.postgresql.model.impls.materialize.PostgreServerMaterialize;
+import com.seizia.chromite.ext.postgresql.model.impls.redshift.PostgreServerRedshift;
 import com.seizia.chromite.ext.postgresql.sql.PostgreEscapeStringRule;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
@@ -106,6 +109,8 @@ import java.util.*;
  *   docs/chromite/postgresql-type-names-in-sql.md "이름의 따옴표").
  * - 2026-12-26 Chromite: {@link #isTransactionAbortedByError}: the app's own statements in the user's session run in a
  *   savepoint (task 759, docs/chromite/transactions.md).
+ * - 2026-12-27 Chromite: {@link #getSavepointQuery}: none on Redshift, Materialize and RisingWave, where the app's SAVEPOINT
+ *   itself aborted the user's transaction (task 764, docs/chromite/transactions.md).
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -159,6 +164,17 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
             // Not pgjdbc
             return null;
         }
+    }
+
+    /**
+     * Redshift, Materialize and RisingWave have no SAVEPOINT (their lists of SQL commands). The other server types with
+     * transactions behind this dialect document it.
+     */
+    @Nullable
+    @Override
+    public String getSavepointQuery(@NotNull String name) {
+        return serverExtension instanceof PostgreServerRedshift || serverExtension instanceof PostgreServerMaterialize
+            || serverExtension instanceof PostgreServerRisingWave ? null : super.getSavepointQuery(name);
     }
 
     /**

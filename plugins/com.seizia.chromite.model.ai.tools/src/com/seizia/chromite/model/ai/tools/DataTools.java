@@ -30,6 +30,7 @@ import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
+import com.seizia.chromite.model.exec.SessionSavepoints;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -53,7 +54,7 @@ import java.util.Set;
  *     <li>{@code updateRows}·{@code deleteRows}는 키가 기본 키나 고유 인덱스의 열을 모두 덮어야 한다. 키가 고유하지 않으면 한 번에 여러 행이 바뀌는 사고가
  *     나므로 실행 전에 거부한다. 쓰기는 {@link AgentSql.Mode#ATOMIC}(자동 커밋 연결: 한 호출 = 한 트랜잭션, 수동 커밋 연결: 열어 둠).</li>
  *     <li>{@code profileColumns}는 열마다 집계 쿼리를 따로 돌린다. 형식 때문에 MIN/MAX가 안 되는 열(긴 텍스트, XML)은 그 값만 빠지고
- *     PostgreSQL은 저장점으로 나머지 열을 계속한다.</li>
+ *     PostgreSQL은 저장점으로 나머지 열을 계속한다. 저장점이 없는 서버(Redshift 등)에서는 저장점 없이 읽어, 처음 실패한 뒤의 값은 오류로 나온다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -62,6 +63,8 @@ import java.util.Set;
  * - 2026-12-21 sampleRows의 {@code table} 멤버를 쪽과 함께 재도록 {@link AgentSql.Runner#queryPage}에 넘김. 전에는 잰 뒤에 붙였다
  *   (결함 651, docs/chromite/ai-agent.md "결과 자르기")
  * - 2026-12-26 compareQueryResults의 상대 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
+ * - 2026-12-27 profileColumns가 저장점이 없는 서버에 저장점을 보내지 않음. 그 실패로 도구 전체가 실패했다
+ *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -198,7 +201,8 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         @NotNull String sql,
         @NotNull AgentLimits limits
     ) throws SQLException {
-        Savepoint savepoint = family == DbFamily.POSTGRESQL && !connection.getAutoCommit() ? connection.setSavepoint() : null;
+        Savepoint savepoint = family == DbFamily.POSTGRESQL && !connection.getAutoCommit()
+            && SessionSavepoints.isSupported(runner.getSession().getDataSource()) ? connection.setSavepoint() : null;
         try {
             JsonObject table = runner.queryPage(connection, sql, 0, limits, true);
             JsonArray rows = table.getAsJsonArray("rows");

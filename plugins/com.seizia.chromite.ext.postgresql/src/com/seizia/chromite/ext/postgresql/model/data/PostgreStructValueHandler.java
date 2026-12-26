@@ -38,6 +38,7 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -48,6 +49,7 @@ import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeStatic;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStructValueHandler;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCTransactionSavepoint;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
@@ -102,6 +104,8 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  * - 2026-12-26 Chromite: the attribute names of an anonymous record are read inside a savepoint also in auto-commit when the
  *   user began a transaction there: a query that can't be wrapped (a function that returns a record, two columns of the same
  *   name) aborted it. Once for each record column of a read, not for each value (task 759, docs/chromite/transactions.md).
+ * - 2026-12-27 Chromite: the attribute names of an anonymous record are not read in an open transaction on a server without
+ *   savepoints: the savepoint itself aborted it (task 764, docs/chromite/transactions.md).
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -269,12 +273,24 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         }
     }
 
+    /**
+     * Whether a failed lookup would abort a transaction: in manual commit there always is one, that of the read.
+     */
+    private static boolean isTransactionOpen(@NotNull JDBCSession session) {
+        try {
+            return !session.getAutoCommit() || QMUtils.isAutoCommitTransactionOpen(session.getExecutionContext());
+        } catch (SQLException | DBCException e) {
+            return true;
+        }
+    }
+
     @NotNull
     private static RowSetMetaDataImpl describeAnonymousRecordAttributes(@NotNull JDBCSession session, @NotNull JDBCColumnMetaData column) {
         RowSetMetaDataImpl snapshot = new RowSetMetaDataImpl();
         DBCExecutionSource source = column.getSource();
         if (source == null || !(source.getSourceDescriptor() instanceof SQLQuery query)
-            || query.getType() != SQLQueryType.SELECT || !CommonUtils.isEmpty(query.getParameters())) {
+            || query.getType() != SQLQueryType.SELECT || !CommonUtils.isEmpty(query.getParameters())
+            || !SessionSavepoints.isSupported(session.getDataSource()) && isTransactionOpen(session)) {
             return snapshot;
         }
         String sql = query.getText().stripTrailing();
