@@ -47,7 +47,8 @@ import java.util.stream.Collectors;
  * 설계: {@link #refreshDefaults}는 세션의 실제 search_path·현재 스키마를 읽기만 한다. 쿼리 창이 실행 뒤마다 부르므로
  * (docs/chromite/swing-sql-editor-session-ui.md "현재 DB 따라가기") 읽기가 실패해도 알던 값을 지우지 않고, 연결 설정의 역할(SET ROLE)은
  * 세션을 시작할 때만 정한다. 수동 커밋 세션에 트랜잭션이 없을 때는 BEGIN 없이 읽는다: 그냥 읽으면 pgjdbc가 BEGIN을 먼저 보내, 사용자가 커밋한
- * 뒤에도 앱이 연 트랜잭션이 세션에 남아 스냅숏(xmin)과 카탈로그 잠금을 쥔다(앱이 사용자 세션에 묻지 않은 트랜잭션을 여는 것).
+ * 뒤에도 앱이 연 트랜잭션이 세션에 남아 스냅숏(xmin)과 카탈로그 잠금을 쥔다(앱이 사용자 세션에 묻지 않은 트랜잭션을 여는 것). 기본 스키마를 바꾸는 SET search_path도 같은 까닭으로 BEGIN 없이 보낸다: BEGIN이 앞서면 그 뒤의
+ * ROLLBACK이 바뀐 스키마도 되돌려 다음 문장이 다른 스키마의 같은 이름 테이블을 바꾼다. 이미 열린 트랜잭션 안에서는 그 트랜잭션의 일부로 보낸다.
  * <p>
  * 기본 스키마는 OID가 아니라 이름({@code activeSchemaName})으로 기억하고 개체는 메모리에 있는 스키마 목록에서만 찾는다. 세션을 여는 길
  * ({@code PostgreDataSource.initializeContextState}: 연결, Invalidate/Reconnect, 쿼리 창의 새 세션)은 스키마 목록을 읽지 않는다
@@ -69,6 +70,8 @@ import java.util.stream.Collectors;
  * - 2026-11-28 격리 문맥(쿼리 창의 자기 세션 등)의 DB 바꾸기는 {@code JDBCExecutionContext.reconnectTo}로 다시 연결. 전에는 끊고 다시 연
  *   세션을 쿼리 관리자가 추적하지 않아 그 뒤 트랜잭션이 앱에 보이지 않았고, 문맥은 처음 DB의 문맥 목록에 남았다
  *   (docs/chromite/swing-sql-editor-session-ui.md "자기 세션을 다른 DB로 다시 연결할 때")
+ * - 2026-12-26 setSearchPath: 트랜잭션이 없는 수동 커밋 세션에서는 BEGIN 없이 보냄({@link #updateWithoutBegin}). 전에는 첫 ROLLBACK이 고른 스키마를
+ *   되돌려 그 뒤의 문장이 기본 스키마에서 돌았다 (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  */
 public class PostgreExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<PostgreDatabase, PostgreSchema> {
     private final List<String> searchPath = new ArrayList<>();
@@ -316,17 +319,7 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
      */
     @NotNull
     private static List<String> queryWithoutBegin(@NotNull Connection connection, @NotNull String query) throws SQLException {
-        ResultSet resultSet;
-        try {
-            resultSet = (ResultSet) connection.getClass().getMethod("execSQLQuery", String.class).invoke(connection, query); //$NON-NLS-1$
-        } catch (InvocationTargetException e) {
-            if (e.getTargetException() instanceof SQLException sqlException) {
-                throw sqlException;
-            }
-            throw new SQLException("Can't read the session defaults", e.getTargetException());
-        } catch (ReflectiveOperationException e) {
-            throw new SQLException("Can't read the session defaults", e);
-        }
+        ResultSet resultSet = (ResultSet) invokeWithoutBegin(connection, "execSQLQuery", query); //$NON-NLS-1$
         try (Statement statement = resultSet.getStatement(); resultSet) {
             List<String> values = new ArrayList<>();
             if (resultSet.next()) {
@@ -335,6 +328,32 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
                 }
             }
             return values;
+        }
+    }
+
+    /**
+     * Runs a statement without a result as {@link #queryWithoutBegin} runs a query. Outside a transaction the server
+     * keeps what a SET changed at once: a later ROLLBACK of the user's transaction does not take it back.
+     */
+    private static void updateWithoutBegin(@NotNull Connection connection, @NotNull String query) throws SQLException {
+        invokeWithoutBegin(connection, "execSQLUpdate", query); //$NON-NLS-1$
+    }
+
+    @Nullable
+    private static Object invokeWithoutBegin(
+        @NotNull Connection connection,
+        @NotNull String method,
+        @NotNull String query
+    ) throws SQLException {
+        try {
+            return connection.getClass().getMethod(method, String.class).invoke(connection, query);
+        } catch (InvocationTargetException e) {
+            if (e.getTargetException() instanceof SQLException sqlException) {
+                throw sqlException;
+            }
+            throw new SQLException("Can't read or set the session defaults", e.getTargetException());
+        } catch (ReflectiveOperationException e) {
+            throw new SQLException("Can't read or set the session defaults", e);
         }
     }
 
@@ -425,7 +444,13 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Change search path")) {
             DBExecUtils.tryExecuteRecover(session, session.getDataSource(), param -> {
                 try {
-                    JDBCUtils.executeSQL(session, "SET search_path = " + searchPath);
+                    String query = "SET search_path = " + searchPath;
+                    Connection idleConnection = getIdleManualCommitConnection();
+                    if (idleConnection != null) {
+                        updateWithoutBegin(idleConnection, query);
+                    } else {
+                        JDBCUtils.executeSQL(session, query);
+                    }
                 } catch (SQLException e) {
                     throw new InvocationTargetException(e);
                 }

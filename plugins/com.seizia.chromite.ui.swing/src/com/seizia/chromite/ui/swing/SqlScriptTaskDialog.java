@@ -29,7 +29,9 @@ import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
+import com.seizia.chromite.tools.sql.SessionPlace;
 import com.seizia.chromite.tools.transfer.task.DTSavedTasks;
+import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -41,6 +43,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -53,6 +56,8 @@ import java.util.Map;
  * {@code SQLScriptExecuteHandler}가 한다(Database Tasks의 실행). 이 대화상자는 실행하지 않는다: 실행 확인과 트랜잭션 질문은 실행하는 쪽이 한다.
  * <ul>
  *     <li>연결은 목록이다. 브리프는 한 연결이지만 SWT 작업은 여러 연결을 저장할 수 있어, 그런 작업을 고쳐 저장해도 연결이 빠지지 않게 했다.</li>
+ *     <li>스크립트가 시작할 DB·스키마는 연결마다 다르므로 목록에서 고른 연결의 값을 목록 아래 두 칸에서 고친다. 칸은 Query Library 머리말의
+ *     것({@link QueryLibraryDefaultsPicker})이고, 정한 값은 목록의 연결 이름 옆에 보인다. 비우면 연결의 기본 DB다.</li>
  *     <li>스크립트는 파일 경로를 저장한다(SWT는 프로젝트 안 상대 경로도 씀. 모델이 둘 다 읽음). 순서를 위·아래로 바꾼다.</li>
  *     <li>옵션은 SWT와 같은 세 가지다. "첫 오류에서 멈춤"은 모델의 {@code ignoreErrors}의 반대이고 기본으로 켠다(브리프). "문장마다 커밋"은
  *     SWT의 자동 커밋이며 기본으로 끈다. 커밋하지 않은 트랜잭션은 실행 끝에 묻는다는 안내를 둔다.</li>
@@ -63,6 +68,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-database-tasks.md "SQL 스크립트 작업")
  * - 2026-12-15 작업 변수 표(앱 변경 385, P46, docs/chromite/swing-database-tasks.md "작업 변수")
+ * - 2026-12-26 연결마다 DB·스키마 (작업 742, 같은 문서 "스크립트가 도는 세션과 DB")
  */
 final class SqlScriptTaskDialog extends JDialog {
 
@@ -75,6 +81,10 @@ final class SqlScriptTaskDialog extends JDialog {
     private final JComboBox<DBPDataSourceContainer> connectionCombo = new JComboBox<>();
     private final DefaultListModel<DBPDataSourceContainer> connections = new DefaultListModel<>();
     private final JList<DBPDataSourceContainer> connectionList = new JList<>(connections);
+    private final Map<DBPDataSourceContainer, SessionPlace> places = new HashMap<>();
+    private final QueryLibraryDefaultsPicker placePicker = new QueryLibraryDefaultsPicker(
+        () -> new QueryLibraryDefaultsPicker.Source(getPlaceConnection(), true), this::placeChanged,
+        DatabaseTasksMessages.script_database_tip, DatabaseTasksMessages.script_schema_tip);
     private final DefaultListModel<String> scripts = new DefaultListModel<>();
     private final JList<String> scriptList = new JList<>(scripts);
     private final JCheckBox stopOnErrorCheck = new JCheckBox(DatabaseTasksMessages.script_stop_on_error, true);
@@ -98,7 +108,8 @@ final class SqlScriptTaskDialog extends JDialog {
             public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
                 super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
                 if (value instanceof DBPDataSourceContainer connection) {
-                    setText(connection.getName());
+                    String place = list == connectionList ? places.getOrDefault(connection, SessionPlace.NOT_SET).getDisplayName() : ""; //$NON-NLS-1$
+                    setText(place.isEmpty() ? connection.getName() : connection.getName() + " (" + place + ")"); //$NON-NLS-1$ //$NON-NLS-2$
                     setIcon(NodeIcons.getIcon(connection.getDriver().getIcon()));
                 }
                 return this;
@@ -114,22 +125,34 @@ final class SqlScriptTaskDialog extends JDialog {
         connectionList.setFixedCellHeight(rowHeight);
         connectionList.setVisibleRowCount(3);
         scriptList.setFixedCellHeight(rowHeight);
-        scriptList.setVisibleRowCount(6);
+        scriptList.setVisibleRowCount(5);
 
         JButton addConnection = new JButton(DatabaseTasksMessages.script_add_connection);
         addConnection.addActionListener(e -> {
             if (connectionCombo.getSelectedItem() instanceof DBPDataSourceContainer connection && !connections.contains(connection)) {
                 connections.addElement(connection);
+                connectionList.setSelectedValue(connection, true);
             }
         });
         JButton removeConnection = new JButton(DatabaseTasksMessages.script_remove);
         removeConnection.addActionListener(e -> removeSelected(connectionList, connections));
+        connectionList.addListSelectionListener(e -> showPlace());
+        JPanel placePanel = new JPanel(new GridLayout(1, 0, 6, 0));
+        for (JComboBox<String> combo : List.of(placePicker.getDatabaseCombo(), placePicker.getSchemaCombo())) {
+            // The names of the list, once read, must not widen the dialog
+            combo.setPreferredSize(new Dimension(70, combo.getPreferredSize().height));
+            placePanel.add(combo);
+        }
+        showPlace();
         JPanel connectionChooser = new JPanel(new BorderLayout(6, 0));
         connectionChooser.add(connectionCombo, BorderLayout.CENTER);
         connectionChooser.add(addConnection, BorderLayout.EAST);
         JPanel connectionPanel = new JPanel(new BorderLayout(0, 6));
         connectionPanel.add(connectionChooser, BorderLayout.NORTH);
-        connectionPanel.add(createListScroll(connectionList), BorderLayout.CENTER);
+        JPanel connectionPlaces = new JPanel(new BorderLayout(0, 6));
+        connectionPlaces.add(createListScroll(connectionList), BorderLayout.CENTER);
+        connectionPlaces.add(placePanel, BorderLayout.SOUTH);
+        connectionPanel.add(connectionPlaces, BorderLayout.CENTER);
         connectionPanel.add(createButtonColumn(removeConnection), BorderLayout.EAST);
 
         JButton addFiles = new JButton(DatabaseTasksMessages.script_add_files);
@@ -206,7 +229,11 @@ final class SqlScriptTaskDialog extends JDialog {
         }
         SqlScriptTaskDialog dialog = new SqlScriptTaskDialog(SwingUtilities.getWindowAncestor(owner), task.getProject(), task);
         dialog.nameField.setText(task.getName());
-        settings.getDataSources().forEach(dialog.connections::addElement);
+        for (DBPDataSourceContainer connection : settings.getDataSources()) {
+            dialog.connections.addElement(connection);
+            dialog.places.put(connection, settings.getPlace(connection));
+        }
+        dialog.connectionList.setSelectedIndex(0);
         settings.getScriptFiles().forEach(dialog.scripts::addElement);
         dialog.stopOnErrorCheck.setSelected(!settings.isIgnoreErrors());
         dialog.autoCommitCheck.setSelected(settings.isAutoCommit());
@@ -234,6 +261,34 @@ final class SqlScriptTaskDialog extends JDialog {
         JPanel top = new JPanel(new BorderLayout());
         top.add(column, BorderLayout.NORTH);
         return top;
+    }
+
+    /**
+     * The connection whose database and schema the fields show: the one selected in the list.
+     */
+    @Nullable
+    private DBPDataSourceContainer getPlaceConnection() {
+        return connectionList.getSelectedIndices().length == 1 ? connectionList.getSelectedValue() : null;
+    }
+
+    private void showPlace() {
+        DBPDataSourceContainer connection = getPlaceConnection();
+        SessionPlace place = connection == null ? SessionPlace.NOT_SET : places.getOrDefault(connection, SessionPlace.NOT_SET);
+        placePicker.setValues(place.database(), place.schema());
+        placePicker.sourceChanged();
+        if (connection == null) {
+            placePicker.getDatabaseCombo().setEnabled(false);
+            placePicker.getSchemaCombo().setEnabled(false);
+        }
+    }
+
+    private void placeChanged() {
+        DBPDataSourceContainer connection = getPlaceConnection();
+        if (connection != null) {
+            places.put(connection, new SessionPlace(
+                CommonUtils.nullIfEmpty(placePicker.getDatabase()), CommonUtils.nullIfEmpty(placePicker.getSchema())));
+            connectionList.repaint();
+        }
     }
 
     private void chooseScripts() {
@@ -314,6 +369,7 @@ final class SqlScriptTaskDialog extends JDialog {
         }
         SQLScriptExecuteSettings settings = new SQLScriptExecuteSettings();
         settings.setDataSources(new ArrayList<>(Collections.list(connections.elements())));
+        settings.getDataSources().forEach(connection -> settings.setPlace(connection, places.getOrDefault(connection, SessionPlace.NOT_SET)));
         settings.setScriptFiles(new ArrayList<>(Collections.list(scripts.elements())));
         settings.setIgnoreErrors(!stopOnErrorCheck.isSelected());
         settings.setAutoCommit(autoCommitCheck.isSelected());

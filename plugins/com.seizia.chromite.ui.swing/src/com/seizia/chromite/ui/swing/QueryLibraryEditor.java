@@ -119,7 +119,8 @@ final class QueryLibraryEditor implements SqlEditorExtension {
     private final JTextField nameField = new JTextField(18);
     private final JTextField descriptionField = new JTextField(30);
     private final JComboBox<Object> targetCombo = new JComboBox<>();
-    private final QueryLibraryDefaultsPicker defaultsPicker = new QueryLibraryDefaultsPicker(this::getListSource, this::fieldChanged);
+    private final QueryLibraryDefaultsPicker defaultsPicker = new QueryLibraryDefaultsPicker(this::getListSource, this::fieldChanged,
+        ToolsMessages.library_editor_database_tip, ToolsMessages.library_editor_schema_tip);
     private final JButton parametersButton = new JButton();
     private final JButton thresholdsButton = new JButton();
     private final JButton saveButton = createSaveButton();

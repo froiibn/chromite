@@ -135,6 +135,8 @@ import java.util.Map;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 실패 글({@link #describeError}): 기록의 글이 원인의 글을 이미 담고 있으면 그 글을 그대로 보임. 가장 안쪽 원인만 보여 SQL 스크립트
  *   작업의 오류 번호·상태·파일이 빠졌다 (작업 737, docs/chromite/swing-database-tasks.md "실패의 까닭")
+ * - 2026-12-26 SQL 스크립트 작업의 실행 확인이 연결마다 시작하는 DB를 보임({@link #describeStartPlace}) (작업 742, docs/chromite/swing-database-tasks.md
+ *   "스크립트가 도는 세션과 DB")
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -640,7 +642,7 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             try {
                 SQLScriptExecuteSettings settings = DTSavedTasks.loadScriptTask(task);
                 List<String> connections = new ArrayList<>();
-                settings.getDataSources().forEach(connection -> connections.add(connection.getName()));
+                settings.getDataSources().forEach(connection -> connections.add(describeStartPlace(settings, connection)));
                 return NLS.bind(DatabaseTasksMessages.tasks_run_confirm_scripts,
                     String.join("\n", settings.getScriptFiles()), String.join(", ", connections)); //$NON-NLS-1$ //$NON-NLS-2$
             } catch (DBException e) {
@@ -648,6 +650,22 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             }
         }
         return null;
+    }
+
+    /**
+     * A connection of a script task and the database (and schema) the scripts start in there: {@code name (database.schema)}.
+     */
+    @NotNull
+    private static String describeStartPlace(@NotNull SQLScriptExecuteSettings settings, @NotNull DBPDataSourceContainer connection) {
+        String place = settings.getStartPlace(connection).getDisplayName();
+        if (place.isEmpty()) {
+            if (connection.isConnected()) {
+                // No databases or schemas (SQLite)
+                return connection.getName();
+            }
+            place = DatabaseTasksMessages.tasks_run_confirm_default_database;
+        }
+        return connection.getName() + " (" + place + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
