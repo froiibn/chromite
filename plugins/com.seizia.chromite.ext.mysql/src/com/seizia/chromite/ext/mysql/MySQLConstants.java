@@ -256,6 +256,7 @@ public class MySQLConstants {
     public static final int ER_MUST_CHANGE_PASSWORD_LOGIN = 1862;
     /** "Query execution was interrupted": the statement's KILL QUERY, sent by the driver's Statement.cancel or by another session. */
     public static final int ER_QUERY_INTERRUPTED = 1317;
+    public static final int ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION = 1792;
     /**
      * MySQL Connector/J's report of its own Statement.cancel, with no vendor code and no SQL state. Its query timeout is another
      * class (a SQLTimeoutException).
