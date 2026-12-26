@@ -72,6 +72,9 @@ import java.util.List;
  *   한다. 기본은 끔이라 다른 데이터베이스는 그대로다 (결함 604, docs/chromite/schema-compare.md "뷰 바꾸기")
  * - 2026-12-26 Chromite: {@link #getUnquotedIdentifier}가 언제나 두 번 쓴 따옴표를 되돌리고, 이것을 고르던 두 번째 형태를 지움. 고르지 않은
  *   곳이 모두 틀린 이름을 얻었다 (결함 732, docs/chromite/model-fixes.md "따옴표가 든 이름 벗기기")
+ * - 2026-12-26 Chromite: 저장점 문장({@link #getSavepointQuery}, {@link #getRollbackToSavepointQuery}, {@link #getReleaseSavepointQuery})을 추가.
+ *   자동 커밋 세션에서 드라이버는 저장점을 만들지 않으므로, 사용자가 BEGIN으로 연 트랜잭션 안에서는 문장으로 만든다. 기본은 SQL 표준이고
+ *   T-SQL만 다르다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  */
 public interface SQLDialect {
 
@@ -615,6 +618,34 @@ public interface SQLDialect {
 
     @Nullable
     String[] getTransactionRollbackKeywords();
+
+    /**
+     * The statement that sets a savepoint in the open transaction, for where the driver sets none (an auto-commit session
+     * whose transaction the user began with a statement).
+     *
+     * @param name a plain identifier
+     */
+    @NotNull
+    default String getSavepointQuery(@NotNull String name) {
+        return "SAVEPOINT " + name; //$NON-NLS-1$
+    }
+
+    /**
+     * The statement that rolls back to a savepoint of {@link #getSavepointQuery} and keeps the transaction open.
+     */
+    @NotNull
+    default String getRollbackToSavepointQuery(@NotNull String name) {
+        return "ROLLBACK TO SAVEPOINT " + name; //$NON-NLS-1$
+    }
+
+    /**
+     * The statement that releases a savepoint of {@link #getSavepointQuery}, or null when the database has none (the
+     * savepoint then stays until the transaction ends).
+     */
+    @Nullable
+    default String getReleaseSavepointQuery(@NotNull String name) {
+        return "RELEASE SAVEPOINT " + name; //$NON-NLS-1$
+    }
 
     /**
      * Generates full type name for drivers which don't implement {@link DBSTypedObject#getFullTypeName()}

@@ -54,7 +54,8 @@ SWT: `ResultSetHandlerMain` `CMD_APPLY_AND_COMMIT_CHANGES`(저장 뒤 `Connectio
 
 - **수동 커밋 연결의 Save는 커밋하지 않는다(바뀌지 않음).** 저장 문장은 열린 트랜잭션에 들어가고 Messages가 커밋 방법(저장하고 커밋, 쿼리 > 커밋)을 알린다.
   자동 커밋 연결의 Save는 G단계처럼 한 트랜잭션으로 저장하고 커밋한다(사용자가 고른 연결 방식이 자동 커밋이므로).
-- **저장하고 커밋**은 수동 커밋 연결에서만 보인다(표 위 단추, 오른쪽 클릭 메뉴). 연결 방식은 쿼리 관리자 기록(`QMUtils.getTransactionState(...).isTransactionMode()`, 드라이버 호출 없음)으로 판단한다.
+- **저장하고 커밋**은 저장이 열린 트랜잭션에 드는 세션에서만 보인다(표 위 단추, 오른쪽 클릭 메뉴): 수동 커밋이거나, 자동 커밋에서 `BEGIN`으로 연 트랜잭션이 있을 때다(아래 "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장").
+  쿼리 관리자 기록(`QMUtils.getTransactionState`, 드라이버 호출 없음)으로 판단한다(`ResultSetGrid.isSavedInOpenTransaction`).
 - 커밋은 트랜잭션 전체에 적용된다. 그래서 트랜잭션에 그 전 데이터 변경(같은 쿼리 창의 다른 문장, 이전 저장)이 있으면
   "열린 트랜잭션에 이 세션에서 먼저 한 변경 N개가 있습니다… 함께 커밋됩니다"를 먼저 묻는다. 기본 단추는 취소다. 그 전 변경이 없으면 묻지 않는다(명령 자체가 답).
 - **같은 Job에서 커밋한다.** 저장 Job(`DataUpdaterJob`, 문맥의 `DataSourceJob`)이 끝나기 전에 Query > Commit 경로(`IdleTransactionMonitor.endTransaction`)를 부르면
@@ -528,6 +529,38 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 유지 뒤 알림은 293의 글 "오류 전의 문은 그 트랜잭션에 저장되었고 …"를 그대로 쓴다(새 글을 넣지 않음).
 회귀 테스트는 실행하지 않았다.
 
+### 자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장 (2026-12-26, 작업 751)
+
+자동 커밋 세션에서 사용자가 `BEGIN`(SQL Server `BEGIN TRANSACTION`)으로 연 트랜잭션이 있으면, 저장은 수동 커밋의 열린 트랜잭션에서처럼 그 안에서 한다.
+
+- 저장 Job은 자동 커밋을 끄기 전에 묻는다(`QMUtils.isAutoCommitTransactionOpen`, [transactions.md](transactions.md) "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능"). 열려 있으면 끄지 않고 문장을
+  실행한다. 커밋하지 않으며, Messages가 변경이 열린 트랜잭션에 있다고 알린다. 없으면 전처럼 저장만의 트랜잭션으로 저장하고 커밋한다.
+- 실패하거나 취소하면 저장 앞에 잡은 저장점까지만 롤백한다. 저장점은 문장으로 만든다(`SessionSavepoints`). 사용자가 연 트랜잭션이므로 쥔 것이 없어도 통째로 롤백하지 않는다.
+  저장점을 만들지 못하면 `KEPT`이고 롤백 / 유지를 묻는다(위 "저장점을 만들 수 없는 드라이버"). 자식 행 읽기(`DeleteCascadePlanner`)도 같다.
+- 저장하고 커밋은 `COMMIT` 문장을 보낸다(`IdleTransactionMonitor.commitOrRollback`). 그 전 변경이 있으면 함께 커밋된다고 먼저 묻는 것은 같다.
+
+자동 커밋을 껐다 켜면 안 되는 이유: 드라이버는 열린 트랜잭션을 이어받는다. 저장의 커밋은 사용자의 변경까지 커밋하고, 저장이 실패하면 사용자의 변경까지 롤백한다. SQLite는 바꾸기를 거절해 저장할 수
+없었다. PostgreSQL에서는 바꾼 것을 안 쿼리 관리자의 확인 질의가 저장과 함께 같은 연결에서 돌아 저장점을 지웠고, 성공할 저장도 트랜잭션을 중단시켰다.
+
+확인(실제 앱, 고치기 전 → 뒤, 스마트 커밋 끔. `BEGIN`; `UPDATE` 행 1; 표에서 행 2를 고치고 행 5를 넣어 저장. 다른 연결에서 읽은 값):
+
+| 상황 | DB | 고치기 전 | 고친 뒤 |
+| --- | --- | --- | --- |
+| 저장 성공 뒤 `ROLLBACK` | SQL Server, MariaDB | 저장 때 행 1, 2, 5가 모두 커밋됨. `ROLLBACK`은 되돌리지 못함 | 저장 뒤 다른 연결은 전의 값, `ROLLBACK` 뒤에도 전의 값 |
+| 같음 | PostgreSQL | 저장이 "an earlier error aborted the transaction"으로 실패하고 행 1의 변경도 사라짐 | 위와 같음 |
+| 같음 | SQLite | 저장을 거절("A transaction is open in this session") | 위와 같음 |
+| 저장 실패(CHECK 위반) 뒤 `COMMIT` | SQL Server, PostgreSQL, MariaDB | 행 1의 변경까지 롤백됨. "nothing was saved"로만 알림 | 저장의 문만 롤백되고 `COMMIT`이 행 1을 저장 |
+| 같음 | SQLite | 저장을 거절 | 위와 같음 |
+| 저장하고 커밋 | 네 DB | 단추가 없음 | 먼저 한 변경을 묻고 함께 커밋 |
+| `XACT_ABORT ON`에서 저장 실패 | SQL Server | 보지 않음 | 서버가 트랜잭션 전체를 롤백했다고 알림 |
+| `BEGIN`을 두 번 한 뒤 저장하고 커밋 | SQL Server | 보지 않음 | 바깥 트랜잭션까지 커밋 |
+| 자식 행과 함께 지우기 뒤 `ROLLBACK` | 네 DB | 보지 않음 | 부모와 자식이 모두 되돌아옴. 열린 트랜잭션이 없으면 바로 저장 |
+| `BEGIN`; `UPDATE`; `COMMIT` 뒤 저장 | 네 DB | 보지 않음 | 저장만의 트랜잭션으로 커밋 |
+| 열린 트랜잭션 없음: 저장 성공, 실패 | 네 DB, Oracle | 저장하고 커밋, 저장의 트랜잭션만 롤백 | 같음 |
+| 수동 커밋: 저장 성공, 실패 | 네 DB | 보지 않음 | 열린 트랜잭션에 남음, 저장의 문만 롤백. `BEGIN`으로 연 트랜잭션과 같은 안내 |
+
+SQLite에서 스마트 커밋을 켜고도 열린 트랜잭션이 없을 때와 `BEGIN` 뒤의 저장 성공·실패가 위와 같았다.
+
 ### 저장 뒤 다시 읽기와 트랜잭션 상태 (2026-12-07, 앱 변경 292)
 
 **문제.** PostgreSQL·MariaDB 수동 커밋 쿼리 창에서 표를 고쳐 "저장하고 커밋"하면, 앱은 트랜잭션이 없다고 보이는데 DB는 그 세션에 조회 트랜잭션을 쥐고
@@ -876,3 +909,5 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   `SET` 고르기).
 - 2026-12-19 "남긴 것"의 다른 곳에서 만든 데이터베이스·테이블 줄을 [swing-frontend.md](swing-frontend.md) "편집 가능 판단"으로 옮기고 여기에는 가리키는 줄만 둠
   (문서 작업 501, `chromite/docs-501-readonly-results`). 코드는 바꾸지 않았다.
+- 2026-12-26 "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장"(작업 751, `chromite/task-751-typed-begin-features`): 저장이 사용자가 `BEGIN`으로 연 트랜잭션을 커밋하거나 롤백하던 것을 고침. 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: 결과 표 저장, 저장하고 커밋, 자식 행과 함께 지우기, 레코드 보기 저장, 창 닫기·끝내기의 저장

@@ -442,7 +442,7 @@ public class EditorMessages extends NLS {
     public static String editor_grid_save_job;
     public static String editor_grid_saved;
     public static String editor_grid_zero_rows;
-    public static String editor_grid_manual_commit;
+    public static String editor_grid_open_transaction;
     public static String editor_grid_save_time;
     public static String editor_grid_rollback_save;
     public static String editor_grid_rollback_open;

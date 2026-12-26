@@ -259,7 +259,7 @@ Oracle, PostgreSQL, MariaDB, MySQL, Altibase, SQLite 파일), 이 작업이 만�
 | Delete Row | G:539 `isDeleteSupported` | 편집할 수 있는 결과 + 테이블이 DELETE를 받음 | 저장 중 아님, 행 있음 |
 | Undo / Redo | G:540·541 `canUndo`/`canRedo` | 편집할 수 있는 결과 | 되돌릴 것 있음 |
 | Save Changes, Preview Changes…, Cancel Changes | G:524·527·528 `dirty && !saving` | 편집할 수 있는 결과 | 바뀐 것 있음 |
-| Save and Commit | G:525 켜짐 `dirty && !saving && manual`, G:1307 보임 `manual` | 편집할 수 있는 결과 + **수동 커밋 모드(예외)** | 바뀐 것 있음 |
+| Save and Commit | G:525 켜짐 `dirty && !saving && manual`, G:1307 보임 `manual` | 편집할 수 있는 결과 + **저장이 열린 트랜잭션에 드는 세션(예외)**: 수동 커밋 모드, 자동 커밋에서 `BEGIN`으로 연 트랜잭션 | 바뀐 것 있음 |
 | Copy, Copy with Headers | G:516·517 `hasRows` | 늘 | 행 있음 |
 | Copy As ▸ | V:1090 | 늘 | – |
 | Generate SQL ▸ | S:178 연결 | 열이 있음(CREATE TABLE) | 연결됨(도구 설명 그대로) |

@@ -71,6 +71,7 @@ import java.util.*;
  *   "일반 SQL Server 모델의 루틴 종류와 매개변수")
  * - 2026-12-26 Chromite: {@code ]]}를 되돌리던 {@code getUnquotedIdentifier}를 지움. 공통 방언이 모든 따옴표에서 되돌리고, 이 메서드는 대괄호가
  *   없는 이름의 {@code ]]}까지 줄였다 (결함 732, docs/chromite/model-fixes.md "따옴표가 든 이름 벗기기")
+ * - 2026-12-26 Chromite: T-SQL의 저장점 문장(작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -152,6 +153,24 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
     @Override
     public String[] getBatchDelimiters() {
         return new String[] {"GO"};
+    }
+
+    @NotNull
+    @Override
+    public String getSavepointQuery(@NotNull String name) {
+        return "SAVE TRANSACTION " + name; //$NON-NLS-1$
+    }
+
+    @NotNull
+    @Override
+    public String getRollbackToSavepointQuery(@NotNull String name) {
+        return "ROLLBACK TRANSACTION " + name; //$NON-NLS-1$
+    }
+
+    @Nullable
+    @Override
+    public String getReleaseSavepointQuery(@NotNull String name) {
+        return null;
     }
 
     @NotNull

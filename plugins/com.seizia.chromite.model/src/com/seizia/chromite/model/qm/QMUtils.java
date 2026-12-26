@@ -30,11 +30,13 @@ import com.seizia.chromite.model.auth.SMAuthSpace;
 import com.seizia.chromite.model.auth.SMSession;
 import com.seizia.chromite.model.auth.SMSessionContext;
 import com.seizia.chromite.model.auth.SMSessionPersistent;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCSavepoint;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.qm.filters.QMEventCriteria;
 import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
@@ -106,6 +108,9 @@ import java.util.Set;
  *   전에는 "없음"을 확인한 뒤의 자동 커밋 문장까지 세어, DB에 물을 수 없는 SQLite에서 이미 커밋된 UPDATE가 열린 트랜잭션으로 보이고 시작
  *   시각이 앞섰다. 실패한 COMMIT은 명시적 트랜잭션을 끝낸 것으로 보지 않음 (작업 745, docs/chromite/idle-transactions.md
  *   "자동 커밋에서 실행한 문장")
+ * - 2026-12-26 {@link #isAutoCommitTransactionOpen}: 자동 커밋을 잠시 끄는 기능이 그 전에 묻는 공통 질문. 사용자가 BEGIN으로 연 트랜잭션이
+ *   있는데 끄면 드라이버가 그 트랜잭션을 이어받아, 기능의 커밋·롤백·되돌리기가 사용자의 트랜잭션을 끝냈다 (작업 751,
+ *   docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  */
 public class QMUtils {
 
@@ -501,6 +506,20 @@ public class QMUtils {
         }
         QMTransactionState asked = refreshTransactionState(executionContext);
         return asked.getStatus() == QMTransactionState.Status.NONE && asked.isServerChecked() || asked.isReadOnly();
+    }
+
+    /**
+     * Whether a transaction the user began with a statement (BEGIN, BEGIN TRAN, START TRANSACTION) is open in a session in
+     * auto-commit mode. To ask before a command turns auto-commit off for its own work: the drivers take the open
+     * transaction over (SQLite's refuses), and the command's commit, rollback or return to auto-commit would end it. Such a
+     * command works inside the transaction instead, with a {@link com.seizia.chromite.model.exec.SessionSavepoints savepoint}.
+     * The answer is the one the query window shows as its open transaction, after asking the database
+     * ({@link #refreshTransactionState}). Runs a server round trip; never call in the UI thread.
+     */
+    public static boolean isAutoCommitTransactionOpen(@Nullable DBCExecutionContext executionContext) throws DBCException {
+        DBCTransactionManager txnManager = executionContext == null ? null : DBUtils.getTransactionManager(executionContext);
+        return txnManager != null && txnManager.isSupportsTransactions() && txnManager.isAutoCommit()
+            && refreshTransactionState(executionContext).isOpen();
     }
 
     /**
