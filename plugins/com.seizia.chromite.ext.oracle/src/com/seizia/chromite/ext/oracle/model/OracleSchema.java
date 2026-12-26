@@ -93,6 +93,8 @@ import java.util.stream.Collectors;
  * - 2026-12-20 테이블 트리거 캐시가 스키마 전체를 읽을 때 뷰의 트리거도 읽음. 테이블 트리거만 읽고 모든 테이블·뷰에 목록을 주어, 그 뒤 뷰의
  *   INSTEAD OF 트리거가 뷰의 트리거 목록과 DDL에서 빠졌다. 스키마의 Table triggers 폴더({@link #getTableTriggers})는 전처럼 테이블의
  *   트리거만 (결함 603, docs/chromite/schema-compare.md "뷰 바꾸기")
+ * - 2026-12-26 내림차순 인덱스 열을 숨은 열({@code SYS_NC…$}) 대신 그 열로 읽음({@link IndexCache#getDescendingColumn}). 비교 스크립트가
+ *   숨은 열로 인덱스를 만들었다 (작업 744, docs/chromite/oracle-index-columns.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1757,7 +1759,12 @@ public class OracleSchema extends OracleGlobalObject implements
             boolean isAscending = "ASC".equals(JDBCUtils.safeGetStringTrimmed(dbResult, "DESCEND"));
             String columnExpression = JDBCUtils.safeGetStringTrimmed(dbResult, "COLUMN_EXPRESSION");
 
-            OracleTableColumn tableColumn = columnName == null ? null : parent.getAttribute(session.getProgressMonitor(), columnName);
+            OracleTableColumn tableColumn = getDescendingColumn(session, parent, columnExpression);
+            if (tableColumn != null) {
+                columnExpression = null;
+            } else if (columnName != null) {
+                tableColumn = parent.getAttribute(session.getProgressMonitor(), columnName);
+            }
             if (tableColumn == null) {
                 log.debug("Column '" + columnName + "' not found in table '" + parent.getName() + "' for index '" + object.getName() + "'");
                 return null;
@@ -1769,6 +1776,24 @@ public class OracleSchema extends OracleGlobalObject implements
                 ordinalPosition,
                 isAscending,
                 columnExpression) };
+        }
+
+        /**
+         * Oracle keeps a DESC column of an index as an expression, the quoted name of the column, over a hidden column
+         * SYS_NC…$ that no statement can name. Null for an ordinary column and for another expression.
+         */
+        @Nullable
+        private OracleTableColumn getDescendingColumn(
+            @NotNull JDBCSession session,
+            @NotNull OracleTableBase parent,
+            @Nullable String expression
+        ) throws DBException {
+            // An Oracle name has no quotes in it
+            if (expression == null || expression.length() < 3 || expression.indexOf('"', 1) != expression.length() - 1
+                || expression.charAt(0) != '"') {
+                return null;
+            }
+            return parent.getAttribute(session.getProgressMonitor(), expression.substring(1, expression.length() - 1));
         }
 
         @Override
