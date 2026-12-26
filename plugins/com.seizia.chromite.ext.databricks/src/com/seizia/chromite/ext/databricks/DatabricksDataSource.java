@@ -22,7 +22,6 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.databricks.model.types.*;
-import com.seizia.chromite.ext.generic.model.GenericCatalog;
 import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.model.DBPDataSource;
@@ -32,7 +31,6 @@ import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandlerProvider;
 import com.seizia.chromite.model.exec.DBCException;
-import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -43,6 +41,13 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.Types;
 import java.util.*;
 
+/**
+ * Databricks data source.
+ *
+ * 변경 이력:
+ * - 2026-12-27 세션의 처음 상태를 상위 클래스가 정함: 카탈로그만 넘기던 자체 구현 삭제 (작업 795,
+ *   docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
+ */
 public class DatabricksDataSource extends GenericDataSource implements DBDValueHandlerProvider {
 
     private static final Log log = Log.getLog(DatabricksDataSource.class);
@@ -85,31 +90,6 @@ public class DatabricksDataSource extends GenericDataSource implements DBDValueH
         String userAgent = GeneralUtils.getProductName().replace(" ", "+") + "/" + GeneralUtils.getProductVersion();
         connectionInfo.setProperty(DatabricksConstants.USER_AGENT_ENTRY, userAgent);
         return super.getAllConnectionProperties(monitor, context, purpose, connectionInfo);
-    }
-
-    @Override
-    protected void initializeContextState(
-        @NotNull DBRProgressMonitor monitor,
-        @NotNull JDBCExecutionContext context,
-        @Nullable JDBCExecutionContext initFrom
-    ) throws DBException {
-        DBCExecutionContextDefaults contextDefaults = context.getContextDefaults();
-        if (contextDefaults == null) {
-            return;
-        }
-
-        if (initFrom == null) {
-            contextDefaults.refreshDefaults(monitor, true);
-            return;
-        }
-
-        DBCExecutionContextDefaults initFromDefaults = initFrom.getContextDefaults();
-        if (initFromDefaults != null) {
-            GenericCatalog defaultCatalog = (GenericCatalog) initFromDefaults.getDefaultCatalog();
-            if (defaultCatalog != null && contextDefaults.supportsCatalogChange()) {
-                contextDefaults.setDefaultCatalog(monitor, defaultCatalog, null);
-            }
-        }
     }
 
     @NotNull

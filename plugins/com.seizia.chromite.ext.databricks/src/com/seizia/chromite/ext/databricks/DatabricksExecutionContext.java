@@ -36,12 +36,24 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 
+/**
+ * Databricks session: its current catalog and schema.
+ *
+ * 설계: 상위 클래스의 기록은 드라이버가 스키마를 말하면 스키마의 이름이다. 카탈로그는 여기에 따로 적는다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 원본 세션의 카탈로그를 목록의 개체가 아니라 이름으로 받고 스키마도 받음({@link #initDefaultsFrom}). 거절되면 세션의 값을 읽음.
+ *   {@link #getDefaultCatalogCached}가 스키마 이름을 카탈로그 이름으로 답하지 않음 (작업 795,
+ *   docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
+ */
 public class DatabricksExecutionContext extends GenericExecutionContext {
 
     private static final Log log = Log.getLog(DatabricksExecutionContext.class);
 
     @Nullable
     private String activeCatalogName;
+    @Nullable
+    private String activeSchemaName;
 
     DatabricksExecutionContext(JDBCRemoteInstance instance, String purpose) {
         super(instance, purpose);
@@ -56,6 +68,42 @@ public class DatabricksExecutionContext extends GenericExecutionContext {
         return getDataSource().getCatalog(activeCatalogName);
     }
 
+    @Nullable
+    @Override
+    public String getDefaultCatalogCached() {
+        return CommonUtils.isEmpty(activeCatalogName) ? super.getDefaultCatalogCached() : activeCatalogName;
+    }
+
+    /**
+     * Gives this session the current catalog and schema of another session of the connection (a session opened again by
+     * Invalidate/Reconnect or after it was lost, or a new query window session), by the names that session holds. The
+     * record is read from this session.
+     */
+    @Override
+    public void initDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull GenericExecutionContext context) throws DBCException {
+        // Taken first: a session is reopened from itself
+        DatabricksExecutionContext source = (DatabricksExecutionContext) context;
+        String catalogName = source.activeCatalogName;
+        String schemaName = source.activeSchemaName;
+        activeCatalogName = null;
+        activeSchemaName = null;
+        try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active catalog and schema")) {
+            if (!CommonUtils.isEmpty(catalogName)) {
+                session.setCatalog(catalogName);
+            }
+            if (!CommonUtils.isEmpty(schemaName)) {
+                session.setSchema(schemaName);
+            }
+        } catch (SQLException e) {
+            log.warn("Can't set current schema '" + schemaName + "' of catalog '" + catalogName + "': " + e.getMessage());
+        }
+        try {
+            refreshDefaults(monitor, false);
+        } catch (DBException e) {
+            throw new DBCException(e.getMessage(), e, this);
+        }
+    }
+
     @Override
     public void setDefaultCatalog(
         @NotNull DBRProgressMonitor monitor,
@@ -65,6 +113,8 @@ public class DatabricksExecutionContext extends GenericExecutionContext {
         try {
             super.setDefaultCatalog(monitor, catalog, schema);
             activeCatalogName = catalog.getName();
+            // The catalog brings its own schema: not known until the session is asked
+            activeSchemaName = null;
         } catch (DBCException e) {
             log.debug("Error setting default catalog for Databricks", e);
         }
@@ -74,9 +124,9 @@ public class DatabricksExecutionContext extends GenericExecutionContext {
     public boolean refreshDefaults(@NotNull DBRProgressMonitor monitor, boolean useBootstrapSettings) throws DBException {
         boolean isRefreshed = super.refreshDefaults(monitor, useBootstrapSettings);
 
-        try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query current catalog")) {
+        try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query current catalog and schema")) {
             try (JDBCStatement dbStat = session.createStatement()) {
-                try (JDBCResultSet dbResult = dbStat.executeQuery("SELECT CURRENT_CATALOG()")) {
+                try (JDBCResultSet dbResult = dbStat.executeQuery("SELECT CURRENT_CATALOG(), CURRENT_DATABASE()")) {
                     if (dbResult != null && dbResult.next()) {
                         String currentCatalog = dbResult.getString(1);
                         if (CommonUtils.isNotEmpty(currentCatalog)) {
@@ -85,10 +135,11 @@ public class DatabricksExecutionContext extends GenericExecutionContext {
                                 isRefreshed = true;
                             }
                         }
+                        activeSchemaName = dbResult.getString(2);
                     }
                 }
             } catch (SQLException e) {
-                log.debug("Failed to get current catalog", e);
+                log.debug("Failed to get current catalog and schema", e);
             }
         }
 
