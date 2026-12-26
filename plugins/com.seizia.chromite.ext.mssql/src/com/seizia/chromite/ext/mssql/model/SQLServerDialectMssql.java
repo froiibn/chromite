@@ -64,6 +64,8 @@ import java.util.Set;
  * - 2026-12-20 Chromite: {@link #isCommentBeforeCreateStored}: the server stores the comments before CREATE with a view, so
  *   generated scripts put no object name line there (task 586, docs/chromite/swing-explorer-object-actions.md
  *   "DDL 글의 객체 이름 줄").
+ * - 2026-12-27 Chromite: {@link #probeTransaction} tells of open cursors that the end of the transaction closes (task 769,
+ *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -76,18 +78,21 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
     // without it the batch does not touch them, because an error would roll back a transaction under XACT_ABORT ON.
     // Not counted: schema stability locks on metadata (a query compiled in the transaction keeps Sch-S on the database
     // principal that owns the schema until it ends); they only block changing that principal or schema itself.
+    // T-SQL cursors survive a commit and a rollback unless CURSOR_CLOSE_ON_COMMIT (@@OPTIONS & 4) is on.
     private static final String TRANSACTION_PROBE =
         "IF @@TRANCOUNT = 0 OR XACT_STATE() = -1" //$NON-NLS-1$
             + " OR (ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE'), 0) = 0" //$NON-NLS-1$
             + " AND ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE'), 0) = 0)\n" //$NON-NLS-1$
-            + " SELECT @@TRANCOUNT, XACT_STATE(), @@OPTIONS & 2, CAST(NULL AS BIGINT), CAST(NULL AS INT), CAST(NULL AS BIT)\n" //$NON-NLS-1$
+            + " SELECT @@TRANCOUNT, XACT_STATE(), @@OPTIONS & 2, CAST(NULL AS BIGINT), CAST(NULL AS INT), CAST(NULL AS BIT), CAST(NULL AS INT)\n" //$NON-NLS-1$
             + "ELSE SELECT @@TRANCOUNT, XACT_STATE(), @@OPTIONS & 2," //$NON-NLS-1$
             + " (SELECT SUM(d.database_transaction_log_record_count) FROM sys.dm_tran_database_transactions d" //$NON-NLS-1$
             + " JOIN sys.dm_tran_current_transaction c ON d.transaction_id = c.transaction_id)," //$NON-NLS-1$
             + " (SELECT COUNT(*) FROM sys.dm_tran_locks WHERE request_session_id = @@SPID" //$NON-NLS-1$
             + " AND request_owner_type = 'TRANSACTION' AND resource_type <> 'DATABASE'" //$NON-NLS-1$
             + " AND NOT (resource_type = 'METADATA' AND request_mode = 'Sch-S'))," //$NON-NLS-1$
-            + " (SELECT transaction_is_snapshot FROM sys.dm_tran_current_transaction)"; //$NON-NLS-1$
+            + " (SELECT transaction_is_snapshot FROM sys.dm_tran_current_transaction)," //$NON-NLS-1$
+            + " CASE WHEN @@OPTIONS & 4 = 4 THEN (SELECT COUNT(*) FROM sys.dm_exec_cursors(@@SPID)" //$NON-NLS-1$
+            + " WHERE is_open = 1 AND properties LIKE 'TSQL%') ELSE 0 END"; //$NON-NLS-1$
 
     public SQLServerDialectMssql() {
         super("SQLServer", "sqlserver");
@@ -114,9 +119,10 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
 
     /**
      * The transaction count, the implicit transactions option and, with the permission, the transaction's log records,
-     * its locks (every session holds a shared DATABASE lock, which is not the transaction's) and whether it is a SNAPSHOT
-     * transaction. Under IMPLICIT_TRANSACTIONS (manual commit) a plain READ COMMITTED SELECT leaves a transaction that
-     * holds nothing; an explicit BEGIN TRAN makes the count 2 there, and any count in auto-commit mode is explicit.
+     * its locks (every session holds a shared DATABASE lock, which is not the transaction's), whether it is a SNAPSHOT
+     * transaction and the open cursors its end closes. Under IMPLICIT_TRANSACTIONS (manual commit) a plain READ COMMITTED
+     * SELECT leaves a transaction that holds nothing; an explicit BEGIN TRAN makes the count 2 there, and any count in
+     * auto-commit mode is explicit.
      */
     @Nullable
     @Override
@@ -158,7 +164,11 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
                 if (rs.getBoolean(6)) {
                     holds.add(DBCServerTransaction.Hold.SNAPSHOT);
                 }
-                return DBCServerTransaction.holding(holds);
+                if (rs.getInt(7) > 0) {
+                    holds.add(DBCServerTransaction.Hold.CURSOR);
+                }
+                // With a cursor alone it changed nothing, as without one
+                return DBCServerTransaction.holding(holds, holds.equals(Set.of(DBCServerTransaction.Hold.CURSOR)));
             }
         }
     }

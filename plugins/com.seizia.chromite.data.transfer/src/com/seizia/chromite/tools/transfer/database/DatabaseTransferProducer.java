@@ -98,6 +98,9 @@ import java.util.Map;
  * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션을 롤백하지 않음. PostgreSQL에서 새 연결 없이 내보내면 자동 커밋을 끄고 끝에서
  *   트랜잭션 전체를 롤백해, 내보내기가 성공해도 사용자의 변경이 사라졌다 (작업 751, docs/chromite/transactions.md
  *   "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
+ * - 2026-12-27 새 연결 없는 내보내기가 연 트랜잭션을 모든 DB에서 끝냄. MariaDB에서 손대지 않은 창에 조회 트랜잭션이 남았다.
+ *   읽는 동안 사용자가 그 세션에서 문장을 실행했으면 끝내지 않음. PostgreSQL의 자동 커밋 창에서는 그 문장이 읽기 트랜잭션에 들어가
+ *   내보내기가 끝날 때 롤백됐다. 읽기가 실패해 그 문장도 되돌아갔으면 오류가 알림 (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -234,6 +237,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
         // Rows handed to the consumer over all tries of the read: once there are any, the read is not repeated
         DeliveryCounter delivered = new DeliveryCounter(consumer);
         boolean mayRepeat = SQLQueryRecovery.canReadAgain(databaseObject);
+        // The failed read took statements that the user had run in the session meanwhile with it
+        boolean[] userWorkUndone = {false};
         DBRRunnableParametrized<DBRProgressMonitor> read = monitor -> {
             checkCanceled(monitor);
 
@@ -280,6 +285,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                 Boolean oldAutoCommit = null;
                 // Whether the read's transaction is the producer's own: then a rollback ends nothing the user had
                 boolean ownTransaction = !selectiveExportFromUI && newConnection;
+                // When the user last worked in a session the producer shares with them, as the read began; -1 for one it does not share
+                long userWork = -1;
                 DBCSavepoint savepoint = null;
                 boolean readFailed = true;
                 // A transaction the user began with a statement in an auto-commit session: turning auto-commit off would take it over
@@ -301,7 +308,11 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                                 oldAutoCommit = txnManager.isAutoCommit();
                                 txnManager.setAutoCommit(monitor, false);
                                 if (oldAutoCommit) {
-                                    // The transaction starts with the read
+                                    // The transaction starts with the read. In a session shared with the user a statement of
+                                    // theirs joins it, though they work in auto-commit mode
+                                    if (!ownTransaction) {
+                                        userWork = 0;
+                                    }
                                     ownTransaction = true;
                                 }
                             }
@@ -320,6 +331,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                             if (userTransaction) {
                                 savepoint = setReadSavepoint(monitor, context);
                             } else if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
+                                // Before the question: a statement the user starts while it is asked must count as run meanwhile
+                                userWork = QMUtils.getLastUserWorkTime(context);
                                 ownTransaction = QMUtils.isNothingToLose(context);
                                 if (!ownTransaction) {
                                     savepoint = setReadSavepoint(monitor, context);
@@ -339,7 +352,12 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                         } catch (Throwable e) {
                             log.warn("Can't retrieve row count from '" + dataContainer.getName() + "'", e);
                             // The read goes on: a failed count may have aborted the transaction (PostgreSQL)
-                            rollbackOwnStatements(session, ownTransaction, savepoint);
+                            if (!ownTransaction || !isJoinedByUser(context, userWork)) {
+                                rollbackOwnStatements(session, ownTransaction, savepoint);
+                            } else if (isTransactionAborted(context)) {
+                                // The user's statement is undone with it: told below, not read on as if nothing had happened
+                                throw e;
+                            }
                         } finally {
                             monitor.done();
                         }
@@ -388,11 +406,18 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                     }
                     readFailed = false;
                 } finally {
-                    if (!selectiveExportFromUI && (newConnection || forceDataReadTransactions)) {
+                    if (ownTransaction && isJoinedByUser(context, userWork)) {
+                        // The switch back to auto-commit mode commits it, as the user expects of a statement in that mode. After an
+                        // error that aborted the transaction (PostgreSQL) there is nothing left to keep, only to tell
+                        userWorkUndone[0] = isTransactionAborted(context);
+                        ownTransaction = userWorkUndone[0] && Boolean.TRUE.equals(oldAutoCommit);
+                    }
+                    if (ownTransaction || !selectiveExportFromUI && (newConnection || forceDataReadTransactions)) {
                         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
                         if (txnManager != null && txnManager.isSupportsTransactions()) {
                             if (ownTransaction && !txnManager.isAutoCommit()) {
-                                // Ends the read transaction, the producer's own (a new connection, auto-commit it turned off, or nothing to lose before)
+                                // Ends the read transaction, the producer's own (a new connection, auto-commit it turned off, or nothing to lose
+                                // before): it would keep locks on the tables
                                 txnManager.rollback(session, null);
                             }
                             if (oldAutoCommit != null) {
@@ -417,6 +442,12 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
             try {
                 read.run(monitor);
             } catch (Exception e) {
+                if (userWorkUndone[0]) {
+                    // Also after a cancel, which shows no error of its own
+                    DBExecUtils.preventRecovery();
+                    throw DatabaseTransferConsumer.stopException(
+                        NLS.bind(DTMessages.database_transfer_producer_user_work_undone, getObjectName(), e.getMessage()), e);
+                }
                 if (!mayRepeat) {
                     // A query that may write (a batch, a procedure call): not run again by the recovery
                     DBExecUtils.preventRecovery();
@@ -536,6 +567,19 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
         } catch (Throwable e) {
             log.warn("Error rolling back the statements of the read", e);
         }
+    }
+
+    /**
+     * Whether the user ran a statement in the session during the read: the transaction is theirs now.
+     *
+     * @param userWork when they last worked there as the read began; -1 for a session the producer does not share
+     */
+    private static boolean isJoinedByUser(@NotNull DBCExecutionContext context, long userWork) {
+        return userWork >= 0 && QMUtils.getLastUserWorkTime(context) != userWork;
+    }
+
+    private static boolean isTransactionAborted(@NotNull DBCExecutionContext context) {
+        return context instanceof DBCTransactionProbe probe && probe.isTransactionAborted();
     }
 
     private static void checkCanceled(@NotNull DBRProgressMonitor monitor) throws DBInterruptedException {

@@ -124,6 +124,7 @@ import java.util.regex.Pattern;
  * - 2026-12-01 주석만: 우측 표시 동안 줄이 왼쪽 아래 상태 표시줄에 있음(앱 변경 #203, docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
  * - 2026-12-05 {@link #isShowingState}: 알림을 지우기 전에 그 사이 다른 글이 대신했는지 봄(Ctrl+클릭의 "찾지 못했습니다", 앱 변경 257,
  *   docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-27 열린 트랜잭션 칸의 도구 설명이 열린 커서도 보임 (작업 769, docs/chromite/idle-transactions.md)
  */
 final class QueryStatusLine extends JPanel {
 
@@ -424,6 +425,7 @@ final class QueryStatusLine extends JPanel {
                     case CHANGES -> EditorMessages.editor_status_txn_hold_changes;
                     case LOCKS -> EditorMessages.editor_status_txn_hold_locks;
                     case SNAPSHOT -> EditorMessages.editor_status_txn_hold_snapshot;
+                    case CURSOR -> EditorMessages.editor_status_txn_hold_cursor;
                     case EXPLICIT -> EditorMessages.editor_status_txn_hold_explicit;
                     case ABORTED -> EditorMessages.editor_status_txn_hold_aborted;
                 });

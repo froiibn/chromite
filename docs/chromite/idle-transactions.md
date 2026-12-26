@@ -85,7 +85,7 @@
 | DB의 답 | 상태 |
 |---|---|
 | 트랜잭션 없음 | 닫힘 |
-| 쥔 것 있음(변경·잠금·스냅숏·명시적·중단) | 열림. 도구 설명에 "DB가 쥐고 있는 것" |
+| 쥔 것 있음(변경·잠금·스냅숏·커서·명시적·중단) | 열림. 도구 설명에 "DB가 쥐고 있는 것" |
 | 트랜잭션은 있으나 쥔 것 없음 | 문장에 명시적 BEGIN이 보이면 열림(수동 커밋 PostgreSQL의 빈 `BEGIN`), 아니면 닫힘 |
 | 트랜잭션은 있으나 무엇을 쥐었는지 읽을 권한 없음 | 문장 분류가 데이터 변경·잠그는 읽기·명시적 BEGIN을 찾으면 열림, 아니면 **확인할 수 없음** |
 | 질의 실패, 또는 질의가 없는 DB | 수동 커밋: 사용자 문장이 있으면 문장 분류(위와 같음), 못 찾으면 확인할 수 없음. 자동 커밋: 명시적 BEGIN 뒤 성공한 COMMIT·ROLLBACK이 없으면 열림, 아니면 닫힘 |
@@ -130,7 +130,8 @@ DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 
 - 명시적: 자동 커밋(`@@OPTIONS & 2` = 0)에서 트랜잭션 수 > 0, 또는 수동 커밋에서 트랜잭션 수 ≥ 2(암시적 트랜잭션은 1이고 `BEGIN TRAN`이 하나를 더한다, 확인함).
 - 권한이 있으면(`VIEW SERVER STATE`, 2022는 `VIEW SERVER PERFORMANCE STATE`, `HAS_PERMS_BY_NAME`으로 먼저 확인하고 없으면 DMV를 건드리지 않는다):
   변경 = `sys.dm_tran_database_transactions.database_transaction_log_record_count` > 0, 잠금 = `sys.dm_tran_locks`에서 그 세션의 TRANSACTION 소유 잠금(모든 세션이
-  쥐는 DATABASE 공유 잠금과 메타데이터 `Sch-S` 제외), 스냅숏 = `sys.dm_tran_current_transaction.transaction_is_snapshot`.
+  쥐는 DATABASE 공유 잠금과 메타데이터 `Sch-S` 제외), 스냅숏 = `sys.dm_tran_current_transaction.transaction_is_snapshot`,
+  커서 = `CURSOR_CLOSE_ON_COMMIT`이 켜진 세션(`@@OPTIONS & 4`)의 열린 T-SQL 커서(`sys.dm_exec_cursors`). 기본 설정의 커서는 커밋과 롤백에 닫히지 않는다.
 - 메타데이터 `Sch-S`를 빼는 이유(2026-11-09 확인): 계획 캐시에 없는 쿼리를 암시적 트랜잭션 안에서 컴파일하면 스키마 소유 주체에 `METADATA`
   `DATABASE_PRINCIPAL` `Sch-S`가 트랜잭션 끝까지 남는다(`DBCC FREEPROCCACHE` 뒤 같은 SELECT를 두 번: 처음만 남음). 같은 SELECT가 계획 캐시에 따라 열림·닫힘이
   바뀌면 안 되고, 이 잠금은 그 주체·스키마 자체를 바꾸는 것만 막는다. 테이블의 `Sch-S`(OBJECT)는 그대로 센다.
@@ -146,7 +147,7 @@ DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 
   수동 커밋에서 드라이버는 트랜잭션 밖의 아무 문장 앞에 BEGIN을 보내므로 질의만으로는 트랜잭션을 만들어 버린다. 드라이버가 pgjdbc가 아니면 묻지 않는다.
 - 질의는 저장점 안에서 한다(시간 제한 등으로 실패해도 사용자 트랜잭션이 중단되지 않게): 그 세션의 `pg_locks`에서
   변경 = 트랜잭션 ID 잠금 + 쓰기 모드 관계 잠금(RowExclusiveLock 이상), 잠금 = 가상 트랜잭션 ID·트랜잭션 ID 외의 잡힌 잠금(시스템 카탈로그·뷰, 곧 OID 16384
-  미만 관계 제외: 질의 자신이 `pg_locks`에 AccessShareLock을 잡는다), 스냅숏 = 격리 수준 REPEATABLE READ·SERIALIZABLE. 자동 커밋에서 트랜잭션이 있으면 명시적이다.
+  미만 관계 제외: 질의 자신이 `pg_locks`에 AccessShareLock을 잡는다), 스냅숏 = 격리 수준 REPEATABLE READ·SERIALIZABLE, 커서 = 이 트랜잭션이 연 커서(`pg_cursors`). 자동 커밋에서 트랜잭션이 있으면 명시적이다.
 - **일반 SELECT는 열림이다.** PostgreSQL은 SELECT가 읽은 테이블과 인덱스에 AccessShareLock을 트랜잭션 끝까지 쥐고, 이 잠금은 다른 세션의 `ALTER TABLE`·`DROP`·
   `TRUNCATE`·`VACUUM FULL`을 막는다(2026-11-08 확인: 수동 커밋에서 SELECT 뒤 다른 세션의 `ALTER TABLE t ADD COLUMN`이 `lock_timeout` 500ms로 "canceling statement due to
   lock timeout"). 막힌 DDL 뒤로 모든 쿼리가 줄을 서는 사고가 이 기능이 막으려는 것이다. `SELECT 1`(테이블 없음)은 잠금이 없어 닫힘이다.
@@ -367,7 +368,7 @@ Oracle은 쥔 것을 알려 주지 않으므로 도구 설명의 쥔 것은 문�
 
 **조회만 한 트랜잭션** (`QMTransactionState.isReadOnly()`): 끝내도 버리는 것이 없는 열린 트랜잭션. 아래 둘이 모두 참일 때만이다.
 
-- DB가 확인함(`DBCServerTransaction.readsOnly()`): 읽기 잠금과 스냅숏만 쥐고 데이터 변경·행 잠금·다른 잠금이 없다. 방언이 권한 없이 확실히 읽을 수 있을 때만 참이다.
+- DB가 확인함(`DBCServerTransaction.readsOnly()`, 열린 커서 없음): 읽기 잠금과 스냅숏만 쥐고 데이터 변경·행 잠금·다른 잠금이 없다. 방언이 권한 없이 확실히 읽을 수 있을 때만 참이다.
   - PostgreSQL: 수동 커밋, 트랜잭션 ID 없음(모든 데이터 변경과 행 잠금은 먼저 트랜잭션 ID를 받는다. SELECT가 부른 함수의 변경도), 그 세션의 잡힌 잠금이
     관계의 `AccessShareLock`과 SERIALIZABLE의 `SIReadLock`뿐(시스템 카탈로그 제외). `LOCK TABLE`, 시퀀스의 `nextval`(RowExclusiveLock), 권고 잠금이 있으면 아니다.
   - MySQL·MariaDB: 수동 커밋, 로그인이 `INNODB_TRX`를 읽을 수 있고 그 트랜잭션 행이 있으며 `trx_rows_modified` 0, `trx_lock_structs` 0(행 잠금 없음: 읽기 뷰와
@@ -379,6 +380,7 @@ Oracle은 쥔 것을 알려 주지 않으므로 도구 설명의 쥔 것은 문�
 - 쿼리 관리자가 본 문장도 그렇다: 사용자 문장이 1개 이상, 데이터 변경 문장 0개, 잠그는 읽기(`FOR UPDATE`/`FOR SHARE`, `LOCK IN SHARE MODE`, `LOCK TABLE`, SQL Server 잠금 힌트) 없음,
   명시적 BEGIN 없음(자동 커밋 모드의 트랜잭션은 모두 명시적이라 늘 아니다). 사용자 문장이 하나도 없는 트랜잭션(앱의 내부 읽기가 연 것, 2026-12-07)은 그 내부
   문장이 1개 이상이고 같은 조건(변경·실패 0, 잠그는 읽기 없음)일 때다. 세는 문장 수는 그대로 사용자 문장만이다.
+- PostgreSQL은 `SET`이 없어야 한다(`SET TRANSACTION`은 괜찮음). 롤백하면 `SET LOCAL`만이 아니라 그 트랜잭션의 모든 `SET`이 되돌아가는데 서버의 답에는 나오지 않는다. 앱이 보낸 것(스키마 선택)도 센다.
 
 어느 하나라도 모르면(DB에 확인할 수 없음, 권한 없음, 답이 그 뒤의 작업보다 오래됨) 조회만 한 트랜잭션이 아니고, 아래 두 동작은 하지 않는다.
 
@@ -578,11 +580,11 @@ Oracle은 `LOCK TABLE … EXCLUSIVE MODE WAIT 2`)을 적었다. 고친 뒤는 or
 
 | DB | 동작 | 고치기 전 앱 | 고친 뒤 앱(닫기 질문) | 서버 / ALTER(고친 뒤) |
 |---|---|---|---|---|
-| PostgreSQL | 값 목록 | 없음 | 조회 트랜잭션 · 잠금 유지(묻는다) | `idle in transaction` / 대기 |
+| PostgreSQL | 값 목록 | 없음 | 조회 트랜잭션 · 잠금 유지(묻는다). 2026-12-27부터 없음(값 목록이 끝냄) | `idle in transaction` / 대기 |
 | PostgreSQL | 값 목록, 자동으로 끝내기 켬 | (없음) | "조회 트랜잭션을 끝냈습니다(잠금 해제)" | `idle` / 통과 |
 | PostgreSQL | 단일 연결 매개변수 값 목록 | 없음 | 조회 트랜잭션 · 잠금 유지(묻는다) | `idle in transaction` / 대기 |
 | PostgreSQL | 실행 계획, 내보내기, 매개변수 값 목록 | 없음 | 없음 | `idle` / 통과 |
-| MariaDB | 값 목록, 새 연결 없이 내보내기, 단일 연결 매개변수 값 목록 | 없음 | 조회 트랜잭션 · 잠금 유지(묻는다) | `innodb_trx` RUNNING / 대기 |
+| MariaDB | 값 목록, 새 연결 없이 내보내기, 단일 연결 매개변수 값 목록 | 없음 | 조회 트랜잭션 · 잠금 유지(묻는다). 2026-12-27부터 앞의 둘은 없음(스스로 끝냄) | `innodb_trx` RUNNING / 대기 |
 | MariaDB | 값 목록·내보내기, 자동으로 끝내기 켬 | (없음) | "조회 트랜잭션을 끝냈습니다(잠금 해제)" | 없음 / 통과 |
 | MariaDB | 실행 계획(자동으로 끝내기 켬·끔) | 없음 | 열린 트랜잭션 (문장 0개)(묻는다), 끝내지 않음 | 메타데이터 잠금만 / 대기 |
 | Oracle | 실행 계획(단일 연결 포함) | 없음 | 열린 트랜잭션 (문장 0개)(묻는다), 끝내지 않음 | `v$transaction` ACTIVE / 통과 |
@@ -863,3 +865,5 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
 - 2026-12-26 "자동 커밋에서 실행한 문장"(작업 745, `chromite/task-745-transaction-start`): 수동 커밋의 문장 수·변경 수·시작과 마지막 시각에서 그 전에 자동 커밋으로 실행한
   문장을 뺌. 실패한 COMMIT이 명시적 트랜잭션을 닫힌 것으로 보이게 하던 것도 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 상태 줄, 열린 트랜잭션 목록,
   유휴 알림과 자동 롤백, 창 닫기·끊기·종료·커밋 방식 전환 질문, 스마트 커밋의 되돌리기, 결과 표 저장의 커밋 질문
+- 2026-12-27 쥔 것에 열린 커서를 더하고, "조회만 한 트랜잭션"에서 커서와 PostgreSQL의 `SET`이 든 것을 뺌(작업 769, `chromite/task-769-open-cursor-not-lost`,
+  [transactions.md](transactions.md) "앱이 통째로 롤백해도 되는 트랜잭션"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 상태 줄의 열린 트랜잭션 칸, 조회만 한 트랜잭션 끝내기와 자동으로 끝내기, 유휴 알림

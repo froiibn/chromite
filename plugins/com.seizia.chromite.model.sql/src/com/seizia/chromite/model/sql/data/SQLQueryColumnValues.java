@@ -80,7 +80,7 @@ import java.util.List;
  *     <li>행이 많이 나온 값부터 {@code limit}개를 읽고(ORDER BY 개수 DESC), 한 행을 더 읽어 더 있는지 알린다. 화면 순서는 호출하는 쪽이 정한다.</li>
  *     <li>결과의 실행 문맥에서 읽는다(임시 테이블, 세션 설정, 현재 DB가 같아야 한다). 수동 커밋 문맥에서 읽기가 실패하면 그 읽기만 되돌린다:
  *     PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 쓰게 만들기 때문이다. 읽기 전 트랜잭션이 잃을 것을 쥐지 않았으면
- *     ({@link QMUtils#isNothingToLose}) 저장점 없이 읽고 실패하면 트랜잭션 전체를 롤백한다(그 트랜잭션은 읽기의 것). 저장점은 그 자체로 Oracle·SQL Server에서
+ *     ({@link QMUtils#isNothingToLose}) 저장점 없이 읽고 끝에서 트랜잭션 전체를 롤백한다(그 트랜잭션은 읽기의 것. 두면 손대지 않은 창에 열린 트랜잭션이 보이고 표의 잠금이 남는다). 저장점은 그 자체로 Oracle·SQL Server에서
  *     트랜잭션을 열어, 아무것도 없던 창에 값 목록을 열 때마다 열린 트랜잭션이 보였기 때문이다. 쥐었으면 저장점을 드라이버에 직접 잡아 보고
  *     ({@code supportsSavepoints()}는 JDBC에서 늘 거짓) 실패하면 저장점까지만 되돌린다. 잡지 못하면(서버나 드라이버에 없음) 아무것도 되돌리지 않는다.
  *     사용자의 변경은 커밋하거나 되돌리지 않는다. 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션은 {@link SessionStatementGuard}가 지킨다.</li>
@@ -103,6 +103,8 @@ import java.util.List;
  * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션도 실패한 읽기가 중단시키지 않음 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  * - 2026-12-27 저장점이 없는 서버에는 저장점을 보내지 않음. 그 실패가 사용자의 트랜잭션을 중단시켰다
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
+ * - 2026-12-27 읽기가 연 트랜잭션을 성공한 뒤에도 끝냄. PostgreSQL·MariaDB에서 값 목록을 연 손대지 않은 창에 조회 트랜잭션이 남았다.
+ *   읽는 동안 사용자가 그 세션에서 문장을 실행했으면 끝내지 않음 (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  */
 public final class SQLQueryColumnValues {
 
@@ -193,9 +195,12 @@ public final class SQLQueryColumnValues {
             }
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
             boolean ownTransaction = false;
+            long userWork = 0;
             DBCSavepoint savepoint = null;
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
                 // A savepoint itself opens a transaction on Oracle and SQL Server: taken only when the transaction may hold the user's work
+                // Before the question: a statement the user starts while it is asked must count as run meanwhile
+                userWork = QMUtils.getLastUserWorkTime(context);
                 ownTransaction = QMUtils.isNothingToLose(context);
                 if (!ownTransaction) {
                     savepoint = setReadSavepoint(monitor, context);
@@ -208,9 +213,14 @@ public final class SQLQueryColumnValues {
                 readFailed = false;
                 guard.succeeded();
             } finally {
-                if (readFailed && (ownTransaction || savepoint != null)) {
-                    // Only the value read is undone (PostgreSQL leaves the whole transaction aborted after it fails): the
-                    // whole transaction when it held nothing to lose before the read, else back to the savepoint
+                if (ownTransaction && QMUtils.getLastUserWorkTime(context) != userWork) {
+                    // The user ran a statement in the session meanwhile (a window that shares it): the transaction is theirs now
+                    ownTransaction = false;
+                }
+                if (ownTransaction || readFailed && savepoint != null) {
+                    // The whole transaction when it held nothing to lose before the read: it is the read's own, and it would
+                    // keep locks on the tables. Else only a failed read is undone, back to the savepoint (PostgreSQL leaves
+                    // the whole transaction aborted after it)
                     try {
                         txnManager.rollback(session, ownTransaction ? null : savepoint);
                     } catch (Throwable rollbackError) {
