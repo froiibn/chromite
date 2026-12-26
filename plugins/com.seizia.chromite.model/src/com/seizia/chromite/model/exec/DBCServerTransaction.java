@@ -31,18 +31,25 @@ import java.util.Set;
  * PostgreSQL {@code SELECT 1}), 무엇을 쥐었는지 읽을 권한이 없을 수도 있어서(SQL Server DMV) 종류를 나눈다. 명시적 BEGIN을 문장으로
  * 보았는지, 데이터를 바꾼 문장이 있었는지는 서버가 모르는 경우가 있어 쿼리 관리자({@code QMUtils.getTransactionState})가 합친다.
  * {@link #readsOnly()}(2026-11-09): 끝내도 잃는 것이 없다는 것은 DB가 직접 확인한 때만 참이다. 잠금의 종류(읽기 잠금인지)와 변경 유무를
- * 권한 없이 확실히 읽을 수 있는 DB만 방언이 켜고, 그 밖의 답(SQL Server, Oracle, 권한 없는 MySQL)은 늘 거짓이다.
+ * 권한 없이 확실히 읽을 수 있는 DB만 방언이 켜고, 그 밖의 답(Oracle, 권한 없는 MySQL, 커서만 쥔 것이 아닌 SQL Server)은 늘 거짓이다.
+ * {@link #mayHoldMore()}(2026-12-27): 쥔 것 목록에 나오지 않지만 롤백하면 없어지는 것이 있을 수 있는 DB(PostgreSQL의 SET, LISTEN)는
+ * 스스로 그렇다고 답한다. 그때 "잃을 것이 없다"는 판단은 이 답만으로 하지 않는다({@code QMUtils.isNothingToLose}).
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/idle-transactions.md "트랜잭션 상태")
  * - 2026-11-09 {@link #readsOnly()}: 읽기 잠금·스냅숏만 쥔 트랜잭션을 한 번에 끝내기와 자동으로 끝내기(앱 변경 #31)
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-27 {@link Hold#CURSOR}, {@link #mayHoldMore()}: 앱이 자기 읽기 뒤에 트랜잭션을 통째로 롤백해 사용자가 연 커서와 설정이
+ *   없어지던 것 (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  *
- * @param readsOnly the database confirmed that the transaction holds nothing but read locks and a snapshot (no data
- *                  change, no row lock, no lock of another kind): a rollback discards nothing. Only for {@link Kind#HOLDING}
- *                  with {@link Hold#LOCKS} and {@link Hold#SNAPSHOT} at most; false otherwise.
+ * @param readsOnly   the database confirmed that the transaction holds nothing but read locks, a snapshot and open cursors
+ *                    (no data change, no row lock, no lock of another kind): a rollback discards no change. Only for
+ *                    {@link Kind#HOLDING} with {@link Hold#LOCKS}, {@link Hold#SNAPSHOT} and {@link Hold#CURSOR} at most;
+ *                    false otherwise.
+ * @param mayHoldMore a rollback may also end things of the transaction that the database does not list in {@link #holds()},
+ *                    also when it holds nothing ({@link Kind#EMPTY})
  */
-public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds, boolean readsOnly) {
+public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds, boolean readsOnly, boolean mayHoldMore) {
 
     public enum Kind {
         /** No transaction on the server. */
@@ -64,6 +71,8 @@ public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds,
         LOCKS,
         /** A snapshot held to the end of the transaction (SNAPSHOT, REPEATABLE READ, SERIALIZABLE). */
         SNAPSHOT,
+        /** An open cursor that the end of the transaction closes. */
+        CURSOR,
         /** Begun explicitly (BEGIN TRAN, BEGIN, START TRANSACTION, SET TRANSACTION). */
         EXPLICIT,
         /** Aborted by an error: only a rollback ends it. */
@@ -71,7 +80,7 @@ public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds,
     }
 
     // What a transaction that only reads may hold (before the constants below, which the constructor checks against it)
-    private static final Set<Hold> READ_HOLDS = EnumSet.of(Hold.LOCKS, Hold.SNAPSHOT);
+    private static final Set<Hold> READ_HOLDS = EnumSet.of(Hold.LOCKS, Hold.SNAPSHOT, Hold.CURSOR);
 
     public static final DBCServerTransaction NONE = new DBCServerTransaction(Kind.NONE, Set.of());
     public static final DBCServerTransaction EMPTY = new DBCServerTransaction(Kind.EMPTY, Set.of());
@@ -91,6 +100,13 @@ public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds,
     }
 
     /**
+     * An answer that lists everything a rollback ends.
+     */
+    public DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds, boolean readsOnly) {
+        this(kind, holds, readsOnly, false);
+    }
+
+    /**
      * A transaction that holds the given things; {@link #EMPTY} when there are none.
      */
     @NotNull
@@ -101,10 +117,21 @@ public record DBCServerTransaction(@NotNull Kind kind, @NotNull Set<Hold> holds,
     /**
      * A transaction that holds the given things; {@link #EMPTY} when there are none.
      *
-     * @param readsOnly the database confirmed that the holds are read locks and a snapshot only ({@link #readsOnly()})
+     * @param readsOnly the database confirmed that the holds are those of reads only ({@link #readsOnly()})
      */
     @NotNull
     public static DBCServerTransaction holding(@NotNull Set<Hold> holds, boolean readsOnly) {
-        return holds.isEmpty() ? EMPTY : new DBCServerTransaction(Kind.HOLDING, holds, readsOnly);
+        return holding(holds, readsOnly, false);
+    }
+
+    /**
+     * A transaction that holds the given things, or nothing ({@link Kind#EMPTY}) when there are none.
+     *
+     * @param readsOnly   the database confirmed that the holds are those of reads only ({@link #readsOnly()})
+     * @param mayHoldMore a rollback may end more than the holds ({@link #mayHoldMore()})
+     */
+    @NotNull
+    public static DBCServerTransaction holding(@NotNull Set<Hold> holds, boolean readsOnly, boolean mayHoldMore) {
+        return new DBCServerTransaction(holds.isEmpty() ? Kind.EMPTY : Kind.HOLDING, holds, readsOnly, mayHoldMore);
     }
 }

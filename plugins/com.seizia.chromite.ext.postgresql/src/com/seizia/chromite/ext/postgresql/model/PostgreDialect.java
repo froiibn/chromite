@@ -111,6 +111,8 @@ import java.util.*;
  *   savepoint (task 759, docs/chromite/transactions.md).
  * - 2026-12-27 Chromite: {@link #getSavepointQuery}: none on Redshift, Materialize and RisingWave, where the app's SAVEPOINT
  *   itself aborted the user's transaction (task 764, docs/chromite/transactions.md).
+ * - 2026-12-27 Chromite: {@link #probeTransaction} tells of open cursors, and that settings and LISTEN are not in its answer:
+ *   the app rolled back the user's transaction with them (task 769, docs/chromite/transactions.md).
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -127,7 +129,9 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
     // takes the one on pg_locks. A transaction id is assigned by the first write or row lock (FOR UPDATE/SHARE); with a
     // write-mode relation lock it means changes. The fourth column: no granted lock but relation AccessShareLock and the
     // predicate SIReadLock of SERIALIZABLE (a plain read); a transaction id (any write or row lock), an advisory lock or a
-    // stronger relation lock (LOCK TABLE, nextval's RowExclusiveLock on a sequence) means more than reads.
+    // stronger relation lock (LOCK TABLE, nextval's RowExclusiveLock on a sequence) means more than reads. The fifth: a
+    // cursor this transaction opened (DECLARE, a refcursor of a function); one WITH HOLD from an earlier transaction
+    // survives. The unnamed portal is this query's own, C_n are pgjdbc's portals of results read in parts.
     private static final String TRANSACTION_PROBE =
         "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.pid = pg_catalog.pg_backend_pid() AND l.locktype = 'transactionid')" //$NON-NLS-1$
             + " AND EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.pid = pg_catalog.pg_backend_pid() AND l.locktype = 'relation'" //$NON-NLS-1$
@@ -137,7 +141,9 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
             + " pg_catalog.current_setting('transaction_isolation')," //$NON-NLS-1$
             + " NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.pid = pg_catalog.pg_backend_pid() AND l.granted" //$NON-NLS-1$
             + " AND l.locktype <> 'virtualxid' AND (l.relation IS NULL OR l.relation >= 16384)" //$NON-NLS-1$
-            + " AND NOT (l.mode IN ('AccessShareLock', 'SIReadLock') AND l.locktype IN ('relation', 'page', 'tuple')))"; //$NON-NLS-1$
+            + " AND NOT (l.mode IN ('AccessShareLock', 'SIReadLock') AND l.locktype IN ('relation', 'page', 'tuple')))," //$NON-NLS-1$
+            + " EXISTS (SELECT 1 FROM pg_catalog.pg_cursors c WHERE c.name !~ '^(C_[0-9]+)?$'" //$NON-NLS-1$
+            + " AND c.creation_time >= pg_catalog.transaction_timestamp())"; //$NON-NLS-1$
     private static final String PROBE_SAVEPOINT = "chromite_txn_probe"; //$NON-NLS-1$
 
     @NotNull
@@ -206,6 +212,8 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
      * The transaction only reads ({@link DBCServerTransaction#readsOnly()}) in manual commit when it has no transaction
      * id and no lock but the AccessShareLock of its reads and the SIReadLock of SERIALIZABLE: every data change and row
      * lock assigns a transaction id first, also one made by a function called from a SELECT.
+     * The answer may miss things ({@link DBCServerTransaction#mayHoldMore()}): a rollback also reverts every SET of the
+     * transaction, not only SET LOCAL, and drops its LISTEN, its NOTIFY and an exported snapshot, and no view shows those.
      */
     @Nullable
     @Override
@@ -249,6 +257,9 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
                         holds.add(DBCServerTransaction.Hold.SNAPSHOT);
                     }
                     readLocksOnly = rs.getBoolean(4);
+                    if (rs.getBoolean(5)) {
+                        holds.add(DBCServerTransaction.Hold.CURSOR);
+                    }
                 }
             } catch (SQLException e) {
                 statement.execute("ROLLBACK TO SAVEPOINT " + PROBE_SAVEPOINT); //$NON-NLS-1$
@@ -259,7 +270,7 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
         }
         // Reads only: no changes, not begun explicitly (auto-commit), and the locks are those of plain reads
         return DBCServerTransaction.holding(holds, readLocksOnly && !holds.contains(DBCServerTransaction.Hold.CHANGES)
-            && !holds.contains(DBCServerTransaction.Hold.EXPLICIT));
+            && !holds.contains(DBCServerTransaction.Hold.EXPLICIT), true);
     }
 
     /**

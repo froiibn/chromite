@@ -32,6 +32,8 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/idle-transactions.md "문장 분류")
+ * - 2026-12-27 {@link #isSetting}: 롤백하면 되돌아가는 SET을 서버가 알려 주지 않는 DB(PostgreSQL) (작업 769,
+ *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  */
 final class QMStatementClassifier {
 
@@ -56,6 +58,9 @@ final class QMStatementClassifier {
     // Statements that change the session's settings, not data (the query manager counts every non-query as "may have changed")
     private static final Pattern SESSION_SETTING = Pattern.compile("^(SET|USE|SAVEPOINT|RELEASE|ALTER\\s+SESSION)\\b", Pattern.CASE_INSENSITIVE);
 
+    // Not SET TRANSACTION: it describes the transaction itself, and nothing of it outlives the transaction
+    private static final Pattern SETTING = Pattern.compile("^SET\\s+(?!TRANSACTION\\b)", Pattern.CASE_INSENSITIVE);
+
     private QMStatementClassifier() {
     }
 
@@ -66,6 +71,13 @@ final class QMStatementClassifier {
     static boolean isSessionStatement(@Nullable String text) {
         String statement = strip(text);
         return SESSION_SETTING.matcher(statement).find() || getTransactionControl(statement) != null;
+    }
+
+    /**
+     * A statement that changes a setting of the session or of the rest of the transaction (SET, SET LOCAL).
+     */
+    static boolean isSetting(@Nullable String text) {
+        return SETTING.matcher(strip(text)).find();
     }
 
     /**

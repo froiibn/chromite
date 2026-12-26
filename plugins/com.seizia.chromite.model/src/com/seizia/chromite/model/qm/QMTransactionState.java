@@ -45,7 +45,10 @@ import java.util.Set;
  *     <li>{@link #getTransactionStartTime()}은 트랜잭션을 구별하는 값으로도 쓴다. 커밋·롤백 뒤의 새 트랜잭션은 첫 문장 시각이 다르다.</li>
  *     <li>{@link #isReadOnly()}(2026-11-09, 앱 변경 #31): 끝내도 잃는 것이 없는 트랜잭션. DB가 읽기 잠금·스냅숏만 쥐었다고 확인했고
  *     ({@link DBCServerTransaction#readsOnly()}), 쿼리 관리자가 본 문장에도 데이터 변경, 잠그는 읽기(FOR UPDATE 등), 명시적 BEGIN이 없을 때만
- *     참이다. 한 번에 끝내기와 자동으로 끝내기가 이것만 본다. 둘 중 하나라도 모르면 거짓이다.</li>
+ *     참이다. 한 번에 끝내기와 자동으로 끝내기가 이것만 본다. 둘 중 하나라도 모르면 거짓이다. 열린 커서와, 롤백하면 되돌아가는
+ *     {@code SET}(PostgreSQL)도 잃는 것이다.</li>
+ *     <li>{@link #isNothingToLose()}(2026-12-27, 작업 769): 앱이 자기 문장을 실행한 뒤 통째로 롤백해도 되는지. 사용자가 끝내는
+ *     {@link #isReadOnly()}보다 좁다. 사용자가 시키지 않은 롤백이므로 사용자의 읽기 잠금과 스냅숏도 잃는 것으로 본다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -55,6 +58,8 @@ import java.util.Set;
  *   것을 고치고 자동 커밋의 명시적 트랜잭션도 열림으로 (docs/chromite/idle-transactions.md "트랜잭션 상태")
  * - 2026-11-09 {@link #isReadOnly()}: 조회만 한 트랜잭션 끝내기 (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-12-26 수동 커밋의 문장 수와 시각에서 그 전 자동 커밋 문장을 뺌 (작업 745, docs/chromite/idle-transactions.md "자동 커밋에서 실행한 문장")
+ * - 2026-12-27 {@link #isNothingToLose()}: 앱이 사용자의 커서·설정·스냅숏이 든 트랜잭션을 통째로 롤백하던 것 (작업 769,
+ *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  */
 public class QMTransactionState {
 
@@ -77,6 +82,7 @@ public class QMTransactionState {
     private final Set<DBCServerTransaction.Hold> holds;
     private final boolean serverChecked;
     private final boolean readOnly;
+    private final boolean nothingToLose;
 
     QMTransactionState(
         int executeCount,
@@ -88,7 +94,8 @@ public class QMTransactionState {
         @NotNull Status status,
         @NotNull Set<DBCServerTransaction.Hold> holds,
         boolean serverChecked,
-        boolean readOnly
+        boolean readOnly,
+        boolean nothingToLose
     ) {
         this.executeCount = executeCount;
         this.updateCount = updateCount;
@@ -100,6 +107,7 @@ public class QMTransactionState {
         this.holds = holds;
         this.serverChecked = serverChecked;
         this.readOnly = readOnly;
+        this.nothingToLose = nothingToLose;
     }
 
     /**
@@ -162,11 +170,19 @@ public class QMTransactionState {
 
     /**
      * The open transaction only read: the database confirmed that it holds nothing but read locks and a snapshot, and
-     * none of its statements changed data, locked rows (FOR UPDATE, LOCK TABLE, locking hints) or began it explicitly.
-     * Ending it with a rollback discards nothing and releases the locks.
+     * none of its statements changed data, locked rows (FOR UPDATE, LOCK TABLE, locking hints), changed a setting that the
+     * rollback would revert, or began it explicitly. Ending it with a rollback discards nothing and releases the locks.
      */
     public boolean isReadOnly() {
         return readOnly;
+    }
+
+    /**
+     * There is no transaction, or the database's answer and the statements show that a rollback the user did not ask for
+     * takes nothing from them (see {@link QMUtils#isNothingToLose}).
+     */
+    public boolean isNothingToLose() {
+        return nothingToLose;
     }
 
     /**

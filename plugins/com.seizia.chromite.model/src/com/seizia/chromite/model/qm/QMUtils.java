@@ -111,6 +111,11 @@ import java.util.Set;
  * - 2026-12-26 {@link #isAutoCommitTransactionOpen}: 자동 커밋을 잠시 끄는 기능이 그 전에 묻는 공통 질문. 사용자가 BEGIN으로 연 트랜잭션이
  *   있는데 끄면 드라이버가 그 트랜잭션을 이어받아, 기능의 커밋·롤백·되돌리기가 사용자의 트랜잭션을 끝냈다 (작업 751,
  *   docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
+ * - 2026-12-27 {@link #isNothingToLose}: "조회만 한 트랜잭션"과 "쥔 것이 없는 트랜잭션"을 모두 앱의 것으로 보아, 앱이 자기 읽기 뒤에
+ *   사용자의 커서·SET·스냅숏·LISTEN을 롤백했다. 사용자 문장이 든 트랜잭션은 DB의 답이 빠짐없을 때만 앱의 것이다.
+ *   {@link QMTransactionState#isReadOnly()}는 열린 커서와 롤백하면 되돌아가는 SET이 있으면 거짓 (작업 769,
+ *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-27 {@link #getLastUserWorkTime}: 앱의 읽기가 도는 동안 사용자가 같은 트랜잭션에서 일했는지 (작업 769)
  */
 public class QMUtils {
 
@@ -240,7 +245,7 @@ public class QMUtils {
     public static QMTransactionState getTransactionState(@Nullable DBCExecutionContext executionContext) {
         QMMConnectionInfo sessionInfo = executionContext == null || qmRegistry == null ? null : getCurrentConnection(executionContext);
         if (sessionInfo == null || sessionInfo.isClosed()) {
-            return new QMTransactionState(0, 0, false, 0, 0, false, QMTransactionState.Status.NONE, Set.of(), false, false);
+            return new QMTransactionState(0, 0, false, 0, 0, false, QMTransactionState.Status.NONE, Set.of(), false, false, false);
         }
         // The last statement of the context, of any purpose and transaction mode
         QMMStatementExecuteInfo lastExec = sessionInfo.getExecutionStack();
@@ -352,8 +357,18 @@ public class QMUtils {
         // Ending it discards nothing only when both the database and the statements say so (and some were seen). The
         // app's own statements speak only for a transaction that no user statement is in (an internal read opened it).
         StatementCounts judged = counts.count > 0 ? counts : internal;
+        // A setting is not in the database's answer (mayHoldMore), and a rollback reverts it, the app's own (the schema
+        // the user picked) as well.
+        boolean unlistedSetting = server != null && server.mayHoldMore() && counts.settings + internal.settings > 0;
         boolean readOnly = status == QMTransactionState.Status.OPEN && kind == DBCServerTransaction.Kind.HOLDING && server.readsOnly()
+            && !server.holds().contains(DBCServerTransaction.Hold.CURSOR) && !unlistedSetting
             && !explicit && judged.count > 0 && judged.updates == 0 && !judged.lockingRead;
+        // A rollback the user did not ask for: their statements may have left what no answer lists (a function that set
+        // something), and their read locks and snapshot are theirs too. Only a complete answer "holds nothing" covers them.
+        boolean usersWork = counts.count > 0 || unlogged != null;
+        boolean nothingToLose = kind == DBCServerTransaction.Kind.NONE
+            || kind == DBCServerTransaction.Kind.EMPTY && !explicit && (!server.mayHoldMore() || !usersWork && !unlistedSetting)
+            || readOnly && !usersWork;
         int execCount = counts.count;
         int updateCount = counts.updates;
         long txnStartTime = counts.start;
@@ -366,7 +381,7 @@ public class QMUtils {
             lastExecTime = lastExecTime > 0 ? lastExecTime : since;
         }
         return new QMTransactionState(execCount, updateCount, txnMode, txnStartTime, lastExecTime, executing,
-            status, holds.isEmpty() ? Set.of() : Collections.unmodifiableSet(holds), serverChecked, readOnly);
+            status, holds.isEmpty() ? Set.of() : Collections.unmodifiableSet(holds), serverChecked, readOnly, nothingToLose);
     }
 
     /**
@@ -487,12 +502,19 @@ public class QMUtils {
 
     /**
      * Whether the context's transaction holds nothing the user could lose, before a command runs its own statements in
-     * it: the database says there is none or one that holds nothing ({@link QMTransactionState.Status#NONE} from a server
-     * answer), or the database and the query manager both say it only read ({@link QMTransactionState#isReadOnly()}, the
-     * rule by which Chromite may already end such a transaction by itself). Then the transaction the command leaves is its
-     * own, and the command may roll it back as a whole.
+     * it. Then the transaction the command leaves is its own, and the command may roll it back as a whole:
+     * <ul>
+     *     <li>the database says there is none;</li>
+     *     <li>it holds nothing, and the database's answer lists everything a rollback ends (SQL Server), whoever ran
+     *     statements in it;</li>
+     *     <li>only the app's own statements ran in it and they only read (a list the explorer loaded), without changing a
+     *     setting.</li>
+     * </ul>
+     * Narrower than {@link QMTransactionState#isReadOnly()}, which is about a transaction the user or their setting ends:
+     * with a statement of the user in it, a cursor, a setting, a snapshot or a LISTEN may be lost that the database does
+     * not tell about, so the command has to work in a savepoint.
      * The database is asked ({@link #refreshTransactionState}, one probe) only when the state the query manager keeps does
-     * not already show a transaction that holds something: a transaction with earlier changes costs no round trip.
+     * not already show an open transaction that is the user's: a transaction with earlier changes costs no round trip.
      * Everything else (no answer, no permission, a failed question, the answer overridden by statements run since) counts
      * as "may hold something". Runs a server round trip; never call in the UI thread.
      */
@@ -501,11 +523,26 @@ public class QMUtils {
             return false;
         }
         QMTransactionState known = getTransactionState(executionContext);
-        if (known.getStatus() == QMTransactionState.Status.OPEN && !known.isReadOnly()) {
+        if (known.getStatus() == QMTransactionState.Status.OPEN && !known.isNothingToLose()) {
             return false;
         }
-        QMTransactionState asked = refreshTransactionState(executionContext);
-        return asked.getStatus() == QMTransactionState.Status.NONE && asked.isServerChecked() || asked.isReadOnly();
+        return refreshTransactionState(executionContext).isNothingToLose();
+    }
+
+    /**
+     * When the user last worked in the context's current transaction (their statements and the Chromite Agent's); 0 when
+     * they did not. A command whose own transaction {@link #isNothingToLose} allowed reads it before its statements and
+     * again before the rollback: a different time means that the user joined the transaction meanwhile (the query window
+     * during an export, a window that shares the connection), and it is not the command's any more. The number of
+     * statements does not tell: a commit and a new statement can leave the same number. Reads only in-memory records.
+     */
+    public static long getLastUserWorkTime(@NotNull DBCExecutionContext executionContext) {
+        QMTransactionState state = getTransactionState(executionContext);
+        long last = state.getExecuteCount() > 0 ? state.getLastExecuteTime() : 0;
+        QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
+        QMTransactionTracker.Snapshot tracked = tracker == null ? null : tracker.get(executionContext);
+        // The state counts the Agent's statements only when the database could not answer
+        return tracked == null || tracked.unlogged() == null ? last : Math.max(last, tracked.unlogged().last());
     }
 
     /**
@@ -594,6 +631,7 @@ public class QMUtils {
         int count;
         int updates;
         boolean lockingRead;
+        int settings;
         // First (oldest) statement's start, last (newest) statement's end (its start while it runs)
         long start;
         long last;
@@ -604,6 +642,7 @@ public class QMUtils {
             copy.count = count;
             copy.updates = updates;
             copy.lockingRead = lockingRead;
+            copy.settings = settings;
             copy.start = start;
             copy.last = last;
             return copy;
@@ -615,6 +654,9 @@ public class QMUtils {
                 updates++;
             }
             lockingRead |= QMStatementClassifier.isLockingRead(exec.getQueryString());
+            if (QMStatementClassifier.isSetting(exec.getQueryString())) {
+                settings++;
+            }
             if (last == 0) {
                 last = exec.isClosed() ? exec.getCloseTime() : exec.getOpenTime();
             }

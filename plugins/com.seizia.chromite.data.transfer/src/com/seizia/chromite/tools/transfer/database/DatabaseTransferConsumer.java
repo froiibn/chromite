@@ -736,7 +736,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      * asked by trying, as result set saves and the transfer producer do: {@code supportsSavepoints()} of JDBC data sources
      * is always false (upstream). The column value read ({@code SQLQueryColumnValues}) does not ask it either: it tries a
      * savepoint only when the transaction holds something to lose, and otherwise reads without one and rolls the whole
-     * transaction back if the read fails.
+     * transaction back at its end.
      */
     @Nullable
     private DBCSavepoint setInsertSavepoint(@NotNull DBCTransactionManager txnManager) {
