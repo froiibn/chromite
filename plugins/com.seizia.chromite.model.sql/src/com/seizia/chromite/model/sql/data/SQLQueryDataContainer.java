@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.sql.data;
 
 import org.eclipse.jface.text.Document;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -29,6 +30,7 @@ import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.*;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
+import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import com.seizia.chromite.model.sql.parser.SQLParserContext;
 import com.seizia.chromite.model.sql.parser.SQLRuleManager;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
@@ -64,6 +66,11 @@ import java.util.Map;
  * 이 컨테이너로 읽어서 그 검사를 거치지 않는다. 그래서 화면이 아니라 문장을 보내는 이 자리에서 판단한다. 프로시저 호출처럼 판단이 쓰는
  * 문장으로 보지 않는 것은 전처럼 보낸다(쿼리 창과 같음).
  *
+ * 쿼리 창의 결과는 그 문장이 실행된 DB·스키마를 {@link #setResultPlace}로 갖는다. 세션이 그 뒤 다른 곳으로 옮겨 갔으면 쿼리 글자는 그곳의 같은 이름
+ * 테이블을 읽는다. 그래서 다시 읽기 전에 세션이 지금 있는 곳을 서버에 묻고, 다르면 거절한다. 글자의 테이블 이름에 DB를 붙이지 않는 것은 뷰·함수·동의어·
+ * 임시 테이블을 확실히 가려낼 수 없어서이고, 세션을 옮겼다 되돌리지 않는 것은 열린 트랜잭션과 세션을 함께 쓰는 창 때문이다. 화면의 버튼이
+ * 아니라 여기서 보는 것은 새로 고침, 다음 페이지, 행 수, 내보내기, 저장 뒤 새로 고침이 모두 이 컨테이너로 읽기 때문이다.
+ *
  * 변경 이력:
  * - 2026-11-08 {@link ParameterBinder}: 값을 바인딩한 쿼리의 결과도 다시 읽음 (docs/chromite/swing-query-library.md "매개변수 바인딩")
  * - 2026-11-08 {@link #countData}: 쿼리 결과의 전체 행 수(결과 뷰어 "행 수 세기", 데이터 전송의 "행 수 읽기"). 전에는 -1이라 상태 줄에
@@ -81,6 +88,8 @@ import java.util.Map;
  *   docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
  * - 2026-12-26 {@link #readData}: 연결 유형의 쓰기 허용 시간 밖도 같은 자리에서 거절({@link SQLReadOnlyCheck#isRefusing}) (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 {@link #setResultPlace}: 결과가 나온 DB·스키마에 세션이 없으면 다시 읽지 않고 거절. 창을 옮긴 뒤 필터·다음 페이지·행 수·내보내기가
+ *   옮긴 곳의 같은 이름 테이블을 읽었다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  */
 public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContainer, DBPContextProvider, DBPImageProvider {
 
@@ -108,6 +117,9 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
     private ParameterBinder parameterBinder;
     // The query has several statements and the one that produced the result is not known (restrictToResultSet)
     private boolean wholeBatchOnly;
+    // Where the statement of the result ran; null when not known (a saved task, a query that has not run)
+    @Nullable
+    private DBCCachedContextDefaults resultPlace;
 
     public SQLQueryDataContainer(DBPContextProvider contextProvider, SQLQuery query, SQLScriptContext scriptContext, Log log) {
         this.contextProvider = contextProvider;
@@ -147,6 +159,7 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
     ) throws DBException
     {
         checkCanReadAgain(session);
+        checkResultPlace(session);
         DBCStatistics statistics = new DBCStatistics();
         // Modify query (filters + parameters)
         DBPDataSource dataSource = session.getDataSource();
@@ -285,6 +298,7 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
         throws DBCException
     {
         checkCanReadAgain(session);
+        checkResultPlace(session);
         // A prefixed SELECT (SQLDialect.getStatementPrefixLength) is counted only through the dialect's subquery form
         if (query.getType() != SQLQueryType.SELECT || query.isModifying() || !query.hasSubqueryForm()) {
             throw new DBCException("Can't count the rows of a statement that is not a single SELECT");
@@ -445,6 +459,47 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
         if (wholeBatchOnly) {
             throw new DBCException("This result can't be read again without running the whole batch again", null,
                 session.getExecutionContext());
+        }
+    }
+
+    /**
+     * The database and schema where the statement of the result ran, or null when they are not known.
+     */
+    @Nullable
+    public DBCCachedContextDefaults getResultPlace() {
+        return resultPlace;
+    }
+
+    /**
+     * Makes the container refuse to read its query in a session that is in another database or schema than this one.
+     */
+    public void setResultPlace(@Nullable DBCCachedContextDefaults resultPlace) {
+        this.resultPlace = resultPlace;
+    }
+
+    /**
+     * Refuses a session that is not where the result came from: its query would read the tables of the same name there.
+     * The session is asked, since a procedure or another window that shares it may have moved it. Names that are not known
+     * are not compared, nor is a schema the session can't change (SQL Server).
+     */
+    public void checkResultPlace(@NotNull DBCSession session) throws DBCException {
+        DBCExecutionContext context = session.getExecutionContext();
+        DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
+        if (resultPlace == null || defaults == null) {
+            return;
+        }
+        DBUtils.refreshContextDefaultsAndReflect(session.getProgressMonitor(), defaults, context);
+        DBCCachedContextDefaults current = defaults.getCachedDefault();
+        checkSamePlace(resultPlace.catalogName(), current.catalogName(), context);
+        if (defaults.supportsSchemaChange()) {
+            checkSamePlace(resultPlace.schemaName(), current.schemaName(), context);
+        }
+    }
+
+    private static void checkSamePlace(@Nullable String resultName, @Nullable String currentName, @NotNull DBCExecutionContext context)
+        throws DBCException {
+        if (!CommonUtils.isEmpty(resultName) && !CommonUtils.isEmpty(currentName) && !resultName.equals(currentName)) {
+            throw new DBCException(NLS.bind(ModelSQLMessages.model_sql_exec_result_place_refused, resultName, currentName), null, context);
         }
     }
 

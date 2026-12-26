@@ -122,6 +122,8 @@ Export Data는 메뉴 상태와 도구 설명, 컨테이너의 쿼리로 확인�
 
 ## 한계
 
+- 배치 안의 `USE`: `SELECT …; USE B`의 결과는 SELECT를 갖지만 세션이 B에 있으므로 A로 돌아가야 다시 읽는다. `USE B; SELECT …`는 문장을 정하지 못해 다시 읽을 수 없다
+  ([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "결과가 나온 DB에서만 다시 읽기").
 - 연결이 끊겨 엔진이 다시 연결한 뒤 같은 쿼리를 다시 실행하면(복구) 쿼리 창의 결과 수 세기가 이어져, 배치의 결과가 다른 SELECT에 맞춰지거나
   막힐 수 있다. 실행되는 것은 SELECT뿐이다.
 - 결과 집합 수를 모르는 문장(SET, DECLARE, EXEC 등) 뒤의 결과는 다시 읽을 수 없다. SELECT를 따로 실행하면 된다.
@@ -141,3 +143,4 @@ Export Data는 메뉴 상태와 도구 설명, 컨테이너의 쿼리로 확인�
 - 2026-11-16 결과 그리드 메뉴에서 이런 결과의 다시 읽기 항목과 Export Data를 숨김(앱 변경 #137, `chromite/result-grid-menu`)
 - 2026-12-15 찾은 문장으로 여러 문장 배치 결과의 열을 테이블에 묶음, 문장 하나인 쿼리는 전처럼, 세미콜론 없는 T-SQL 문장들은 읽기 전용임을 확인(앱 변경 408, `chromite/batch-result-wrong-table-binding`): "설계 결정과 이유"에 한 줄, "한계"의
   처음에는 편집할 수 없다는 줄을 문장이 어긋날 때의 줄로 바꿈
+- 2026-12-26 "한계"에 배치 안의 `USE`를 적음(작업 741, `chromite/task-741-result-place`)

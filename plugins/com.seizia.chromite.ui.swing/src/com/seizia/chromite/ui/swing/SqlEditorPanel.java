@@ -498,6 +498,8 @@ import java.util.regex.Pattern;
  *   (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
  * - 2026-12-26 거절한 {@code @include} 파일은 실행의 오류로 끝남: 메시지 탭이 거절 뒤에 "사용자가 쿼리를 취소했습니다."라고도 했고 SQL 터미널에는
  *   거절이 보이지 않았다 (작업 737, docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-26 결과의 컨테이너에 문장이 시작한 DB/스키마를 넘김({@link SQLQueryDataContainer#setResultPlace}): 창을 다른 곳으로 옮긴 뒤의
+ *   다시 읽기를 컨테이너가 거절한다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3693,6 +3695,7 @@ final class SqlEditorPanel extends JPanel {
             // produced it only. Grid receivers are made in the order of the result sets; plan result sets have none.
             int resultSetNumber = run.gridResultSets.merge(query, 1, Integer::sum) - 1;
             dataContainer.restrictToResultSet(resultSetNumber);
+            dataContainer.setResultPlace(run.statementPlace);
             // The columns are bound by the statement of this result set, not by the batch's text (#408)
             return ResultSetGridReceiver.forQueryResult(dataContainer, query, fetched -> {
                 run.rowsFetched.addAndGet(fetched.data().rows().size());
