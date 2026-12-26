@@ -102,6 +102,10 @@ import java.util.Set;
  *   (앱 변경 314, docs/chromite/transactions.md "에이전트의 공유 세션 작업과 기록")
  * - 2026-12-26 {@link #getTransactionControl}: 예약 실행이 글이 스스로 커밋하는지 같은 분류로 봄 (결함 725,
  *   docs/chromite/swing-query-library.md "예약 실행")
+ * - 2026-12-26 {@link #getTransactionState}: 수동 커밋에서는 지금 트랜잭션에 기록된 문장만 셈(자동 커밋에서 시작한 명시적 BEGIN은 그 BEGIN부터).
+ *   전에는 "없음"을 확인한 뒤의 자동 커밋 문장까지 세어, DB에 물을 수 없는 SQLite에서 이미 커밋된 UPDATE가 열린 트랜잭션으로 보이고 시작
+ *   시각이 앞섰다. 실패한 COMMIT은 명시적 트랜잭션을 끝낸 것으로 보지 않음 (작업 745, docs/chromite/idle-transactions.md
+ *   "자동 커밋에서 실행한 문장")
  */
 public class QMUtils {
 
@@ -219,7 +223,9 @@ public class QMUtils {
 
     /**
      * The transaction of the context (see {@link QMTransactionState} for the rule): the database's last answer
-     * ({@link QMTransactionTracker}) with the user statements run since the transaction was last seen ended. An answer
+     * ({@link QMTransactionTracker}) with the user statements run since the transaction was last seen ended. In
+     * manual-commit mode statements that ran in auto-commit mode before it are not among them, unless an explicit begin
+     * there is still open: the others ended with themselves. An answer
      * that nothing is held does not count while user statements that ran after it show a change, a failed statement, a
      * locking read or an explicit begin (a script still running). When the database could not answer, the statements that
      * sessions with logging off ran in manual-commit mode ({@link #handleUnloggedWork}) count with the user's. Reads only
@@ -239,27 +245,51 @@ public class QMUtils {
         QMTransactionTracker.Snapshot tracked = tracker == null ? null : tracker.get(executionContext);
         long since = tracked == null ? 0 : tracked.since();
 
-        // Newest first. "Recent" stops at the newest transaction control statement (BEGIN, COMMIT, ROLLBACK), which tells
-        // whether an explicit begin is still open; in auto-commit mode only the statements after it are in a transaction.
-        StatementCounts all = new StatementCounts();
-        StatementCounts recent = new StatementCounts();
+        // Newest first. The statements of the current commit mode: in manual-commit mode those recorded in the current
+        // transaction, in auto-commit mode (no transaction is recorded) those since the last manual-commit one. "Since" does
+        // not tell them apart: a mode change does not reset it, and only the database's answer does in auto-commit mode.
+        QMMTransactionSavepointInfo current = txnMode && sessionInfo.getTransaction() != null
+            ? sessionInfo.getTransaction().getCurrentSavepoint() : null;
+        StatementCounts ofMode = new StatementCounts();
+        // Every statement back to the oldest explicit begin that no COMMIT or ROLLBACK ended. A begin in auto-commit mode
+        // also covers the manual-commit statements after it: that mode change does not end the transaction
+        StatementCounts walked = new StatementCounts();
+        StatementCounts begun = null;
+        boolean begunInAutoCommit = false;
+        boolean ended = false;
         // The app's own statements (metadata reads, internal work): not counted, only looked at for "reads only"
         StatementCounts internal = new StatementCounts();
-        Boolean explicitOpen = null;
         int looked = 0;
         for (QMMStatementExecuteInfo exec = lastExec; since > 0 && exec != null && exec.getOpenTime() >= since
             && looked < MAX_TRANSACTION_STATEMENTS; exec = exec.getPrevious(), looked++) {
+            boolean inMode = exec.getSavepoint() == current;
+            if (!inMode && (exec.getSavepoint() != null || ended)) {
+                // Another manual-commit transaction, which the commit or the mode change after it ended, or auto-commit
+                // statements before a COMMIT or ROLLBACK: nothing older is in this transaction
+                break;
+            }
             if (!isUserStatement(exec)) {
-                internal.add(exec);
+                if (inMode) {
+                    internal.add(exec);
+                }
                 continue;
             }
-            all.add(exec);
-            if (explicitOpen == null) {
-                recent.add(exec);
-                explicitOpen = QMStatementClassifier.getTransactionControl(exec.getQueryString());
+            if (inMode) {
+                ofMode.add(exec);
+            }
+            if (!ended) {
+                walked.add(exec);
+                Boolean control = QMStatementClassifier.getTransactionControl(exec.getQueryString());
+                if (Boolean.TRUE.equals(control)) {
+                    begun = walked.copy();
+                    begunInAutoCommit = exec.getSavepoint() == null;
+                }
+                // A COMMIT that failed may have left the transaction open (SQLite at a deferred constraint)
+                ended = Boolean.FALSE.equals(control) && !exec.hasError();
             }
         }
-        boolean explicit = Boolean.TRUE.equals(explicitOpen);
+        boolean explicit = begun != null;
+        StatementCounts counts = begunInAutoCommit ? begun : ofMode;
         DBCServerTransaction server = tracked == null ? null : tracked.server();
         DBCServerTransaction.Kind kind = server == null ? null : server.kind();
         // Statements of sessions with logging off (handleUnloggedWork) count with the user's in manual-commit mode when the
@@ -267,10 +297,10 @@ public class QMUtils {
         // does not have them. An answer of the database (NONE, HOLDING, EMPTY) decides alone, as before.
         QMTransactionTracker.UnloggedWork unlogged = tracked == null ? null : tracked.unlogged();
         if (unlogged != null && txnMode && (kind == null || kind == DBCServerTransaction.Kind.UNVERIFIED)) {
-            all.add(unlogged);
+            counts.add(unlogged);
         }
         if (tracked != null && tracked.pending() && (kind == DBCServerTransaction.Kind.NONE || kind == DBCServerTransaction.Kind.EMPTY)
-            && (txnMode ? !all.holds(explicit).isEmpty() : explicit)) {
+            && (txnMode ? !counts.holds(explicit).isEmpty() : explicit)) {
             // The database is asked when the user's work ends (QMTransactionTracker), so while a job runs several
             // statements in one session (a script) its last answer is from before them. "Nothing held" does not cover
             // a change, a failed statement, a locking read or an explicit begin seen since: they decide, as when the
@@ -281,7 +311,6 @@ public class QMUtils {
         // Auto-commit mode that the database could not be asked about: only an explicit begin keeps a transaction
         boolean classifyAutoCommit = !txnMode && kind != DBCServerTransaction.Kind.NONE && kind != DBCServerTransaction.Kind.HOLDING
             && kind != DBCServerTransaction.Kind.EMPTY && kind != DBCServerTransaction.Kind.UNVERIFIED;
-        StatementCounts counts = classifyAutoCommit ? recent : all;
         // What the statements show, for when the database cannot tell
         Set<DBCServerTransaction.Hold> seen = counts.holds(explicit);
 
@@ -549,6 +578,17 @@ public class QMUtils {
         // First (oldest) statement's start, last (newest) statement's end (its start while it runs)
         long start;
         long last;
+
+        @NotNull
+        StatementCounts copy() {
+            StatementCounts copy = new StatementCounts();
+            copy.count = count;
+            copy.updates = updates;
+            copy.lockingRead = lockingRead;
+            copy.start = start;
+            copy.last = last;
+            return copy;
+        }
 
         void add(@NotNull QMMStatementExecuteInfo exec) {
             count++;
