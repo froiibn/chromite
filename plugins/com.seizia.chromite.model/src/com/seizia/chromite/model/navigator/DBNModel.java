@@ -75,6 +75,8 @@ import java.util.stream.Collectors;
  *   있는 노드만 다루고 아무것도 읽지 않는다 (앱 변경 386, docs/chromite/swing-explorer-object-actions.md)
  * - 2026-12-19 {@link #removeObjectNodes}를 노드의 새로 고침이 객체가 서버에 없다고 볼 때도 부른다(DBNDatabaseNode#refreshNode, 결함 512,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-26 {@link #getObjectNodes}: 한 객체의 노드 전부를 줌. 노드의 새로 고침이 같은 객체의 다른 노드도 다시 읽는다
+ *   (DBNDatabaseNode#refreshNode, 작업 756, docs/chromite/navigator-refresh-second-node.md)
  */
 public class DBNModel {
 
@@ -675,6 +677,25 @@ public class DBNModel {
                 folder.addChildItem(object);
             }
         }
+    }
+
+    /**
+     * The nodes that show the object now: several folders may list the same one.
+     */
+    @NotNull
+    List<DBNDatabaseNode> getObjectNodes(@NotNull DBSObject object) {
+        List<DBNDatabaseNode> nodes = new ArrayList<>();
+        synchronized (nodeMap) {
+            Object value = nodeMap.get(object);
+            if (value != null) {
+                for (DBNNode node : getNodeList(value)) {
+                    if (node instanceof DBNDatabaseNode databaseNode) {
+                        nodes.add(databaseNode);
+                    }
+                }
+            }
+        }
+        return nodes;
     }
 
     @NotNull

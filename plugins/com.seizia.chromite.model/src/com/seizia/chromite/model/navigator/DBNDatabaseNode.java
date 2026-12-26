@@ -58,6 +58,8 @@ import java.util.function.Function;
  * 설계: 자식 읽기(getChildren, reloadChildren)는 노드 잠금 밖에서 DB를 읽고, 다 읽은 뒤 잠금 안에서 목록이 그 사이 바뀌지 않았을 때만
  * 자기 목록을 둔다(keepChildren). 잠금을 읽는 동안 쥐면 다른 읽기(UI 포함)가 모두 기다리고, 읽기 자신이 기다리는 것(연결, 대화상자)과
  * 교착할 수 있다(upstream이 2021년에 메서드 잠금을 뺀 이유). 두지 못한 읽기는 만든 노드를 버리고(discardNodes) 둔 목록을 준다.
+ * 노드의 새로 고침(refreshNode)은 같은 객체의 다른 노드도 다시 읽는다(refreshOtherNodes, 2026-12-26 작업 756에서 더함). 상위 테이블의
+ * Child tables 폴더와 Tables 폴더에 함께 보이는 테이블은 새로 고친 곳만 새 목록을 보였다(docs/chromite/navigator-refresh-second-node.md).
  *
  * 변경 이력:
  * - 2026-11-07 isCachedChildObject: 같은 객체 클래스를 받는 형제 폴더 중 객체를 담는 폴더를 캐시만 읽어 가린다
@@ -438,6 +440,8 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
             DBPDataSource dataSource = object.getDataSource();
             if (object.isPersisted() && dataSource != null) {
                 DBSObject[] newObject = new DBSObject[1];
+                // Taken before the refresh, which may give a new object: the nodes are registered with the old one
+                List<DBNDatabaseNode> objectNodes = getModel().getObjectNodes(object);
                 DBExecUtils.tryExecuteRecover(monitor, dataSource, param ->
                     newObject[0] = refreshableObject.refreshObject(monitor));
                 if (newObject[0] == null) {
@@ -449,6 +453,7 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
                     return null;
                 } else {
                     refreshNodeContent(monitor, newObject[0], source, true);
+                    refreshOtherNodes(monitor, newObject[0], objectNodes);
                     return this;
                 }
             } else {
@@ -458,6 +463,33 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
             }
         } else {
             return super.refreshNode(monitor, source);
+        }
+    }
+
+    /**
+     * Shows the refreshed object in its other nodes too. Their children are read again only where they were read, mostly from
+     * what this refresh put in the caches. The source of their events is the model, not the caller: a view leaves out the
+     * events of its own refresh, as it shows the node it refreshed itself, but it does not know about these nodes.
+     */
+    private void refreshOtherNodes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObject newObject,
+        @NotNull List<DBNDatabaseNode> objectNodes
+    ) {
+        for (DBNDatabaseNode node : objectNodes) {
+            // A node below this one was read again with it; a locked node is being refreshed by someone else
+            if (node == this || node.isDisposed() || node.isLocked() || node.isChildOf(this)) {
+                continue;
+            }
+            if (monitor.isCanceled()) {
+                return;
+            }
+            try {
+                node.refreshNodeContent(monitor, newObject, getModel(), true);
+            } catch (DBException e) {
+                // The node the user refreshed is up to date
+                log.warn("Can't refresh the other node of '" + node.getNodeDisplayName() + "'", e);
+            }
         }
     }
 

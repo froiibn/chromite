@@ -68,6 +68,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [swing-table-designer.md](swing-table-designer.md) | Swing 테이블 디자이너(Design, New Table…): 열·키·외래 키·인덱스 편집, 변경 스크립트 미리 보기와 저장, 드라이버별 부분(어댑터) |
 | [swing-explorer-object-actions.md](swing-explorer-object-actions.md) | Swing 개체 탐색기 개체 작업: DB 객체 삭제(여러 개, 연쇄 옵션)·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 열린 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴, 쿼리 창으로 끌어서 이름 넣기 |
 | [navigator-refresh-dropped-object.md](navigator-refresh-dropped-object.md) | 노드 새로 고침과 서버에서 지워진 개체: 다른 연결이 지운 개체의 노드만 새로 고치면 일반 캐시가 null을 주고 그 개체와 딸린 개체의 노드가 모두 빠짐(모든 드라이버), 다시 만든 개체는 같은 노드에 새 정의, 목록 필드를 복사하지 않는 이유, Oracle 패키지·Java 클래스·스케줄러 작업·파티션의 새로 고침, 모든 번들의 `refreshObject` 감사 표 |
+| [navigator-refresh-second-node.md](navigator-refresh-second-node.md) | 두 곳에 보이는 개체의 새로 고침: 같은 객체의 다른 노드도 자식을 다시 읽음(상속한 PostgreSQL 테이블), 맞지 않는 채 남는 목록 |
 | [navigator-children-read.md](navigator-children-read.md) | 내비게이터 노드의 자식 읽기: 같은 노드를 동시에 처음 읽으면 먼저 끝난 읽기의 목록 하나를 모두에게 줌(잠금 밖에서 읽고 목록 번호로 둘지 판단, 교착 없음), 두지 못한·취소된·연결이 닫힌 뒤 끝난 읽기와 새로 고침은 만든 노드를 버림 |
 | [context-menus.md](context-menus.md) | 오른쪽 클릭 메뉴의 규칙(노드·대상의 종류에 해당하는 명령만 보임, 지금 할 수 없으면 꺼짐, 구분선 정리, 메뉴 막대는 숨기지 않음), `ContextMenus` 도우미, 개체 탐색기 명령별 분류와 실행 덤프로 만든 전·후 행렬, 다른 오른쪽 클릭 메뉴 점검 |
 | [swing-explorer-productivity.md](swing-explorer-productivity.md) | Swing 개체 탐색기 생산성: 필터 대화상자(포함·제외 마스크, 범위), 빠른 거르기, 편집기와 연결, 두 번 클릭 설정, 긴 폴더 "더 읽기", 선택하여 복사, 연결 복제, 개체 세부 정보(F7, 종속성·참조 탭, DDL 탭, 목록의 오른쪽 클릭 메뉴), 기본 데이터베이스·스키마 지정, Ctrl+9 / Ctrl+0 |
