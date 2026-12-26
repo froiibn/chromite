@@ -51,6 +51,8 @@ import java.sql.SQLException;
  * 하지 않도록 {@link #isDefaultSchemaLoaded}로 먼저 답한다.
  *
  * 변경 이력:
+ * - 2026-12-27 {@link #refreshDefaults}: 서버가 말한 것만 기록. 현재 스키마가 없을 때 PUBLIC으로 적거나 옛 데이터베이스 이름을 남기지 않음
+ *   (작업 801, docs/chromite/swing-sql-editor-session-ui.md "서버가 말하지 않은 이름")
  * - 2026-12-27 원본 세션의 데이터베이스·스키마를 목록의 개체가 아니라 이름으로 받음({@link #setDefaultsFrom}). 스키마 목록을 읽지 않고,
  *   거절되면 세션의 값을 읽음 (작업 795, docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
  * - 2026-11-22 {@link #isDefaultSchemaLoaded} 추가(앱 변경 #164, docs/chromite/swing-explorer-productivity.md "기본값 굵게 표시")
@@ -234,16 +236,13 @@ class SnowflakeExecutionContext extends GenericExecutionContext {
             }
         }
 
-        if (!CommonUtils.isEmpty(currentDatabase) && !CommonUtils.equalObjects(currentDatabase, activeDatabaseName)) {
+        // Also when the session names none: a name assumed or left here would show a place the next statement does not run in
+        if (!CommonUtils.equalObjects(currentDatabase, activeDatabaseName)) {
             activeDatabaseName = currentDatabase;
             isRefreshed = true;
         }
-        if (!CommonUtils.isEmpty(currentSchema) && !CommonUtils.equalObjects(currentSchema, activeSchemaName)) {
+        if (!CommonUtils.equalObjects(currentSchema, activeSchemaName)) {
             activeSchemaName = currentSchema;
-            isRefreshed = true;
-        }
-        if (CommonUtils.isEmpty(currentSchema)) {
-            activeSchemaName = "PUBLIC";
             isRefreshed = true;
         }
 

@@ -50,7 +50,6 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class StarRocksDataSource extends GenericDataSource {
 
-    public static final String DEFAULT_CATALOG_NAME = "default_catalog"; //$NON-NLS-1$
     private static final String COL_CATALOG = "Catalog"; //$NON-NLS-1$
     private static final String COL_TYPE = "Type"; //$NON-NLS-1$
     private static final String COL_COMMENT = "Comment"; //$NON-NLS-1$

@@ -638,7 +638,34 @@ Snowflake의 거절된 웨어하우스는 코드 읽기만 했다. Generic을 �
 - 카탈로그와 스키마를 둘 다 말하는 드라이버를 Generic으로 쓰는 연결(파라미터 없이 등록한 SQL Server 드라이버, 코드로는 Trino도): 한 번 실행하면 기록이 스키마 이름(`dbo`)이 되고
   창도 DB 대신 `dbo`를 보인다. 그 뒤 다시 연결하면 세션은 말없이 연결의 기본 DB로 돌아간다. 전과 같다(SQL Server로 확인). 고치려면 Generic이 카탈로그와 스키마를 따로 기록해야 한다.
 - 일반 공급자의 PostgreSQL에서 세션이 끊기면 다시 연 세션과 창이 함께 `public`으로 돌아간다. 실패한 실행 뒤의 기본값 읽기가 끊긴 세션에서 실패하면서 기록을 비우기 때문이다(원인은 코드 읽기).
-- Snowflake `refreshDefaults`는 서버에 현재 스키마가 없으면 `PUBLIC`이라고 적고, Doris는 `CURRENT_CATALOG()`가 실패하면 `internal`이라고 적는다(코드 읽기).
+- Snowflake가 `PUBLIC`을, Doris가 `internal`을, StarRocks가 `default_catalog`를 스스로 적던 것은 작업 801에서 고쳤다(아래 "서버가 말하지 않은 이름").
+
+## 서버가 말하지 않은 이름 (2026-12-27, 작업 801)
+
+- 증상: Snowflake 세션에 현재 스키마가 없으면 창은 `PUBLIC`을 보이고, 다시 연결할 때 `USE SCHEMA PUBLIC`까지 보냈다. 현재 데이터베이스가 없어져도 옛 이름이 남았다.
+  Doris 서버가 `CURRENT_CATALOG()`를 모르면 `SWITCH`로 어디에 있든 창은 `internal`을 보였다. StarRocks도 `CATALOG()`가 실패하면 `default_catalog`를 보였다.
+- 원인: `refreshDefaults`가 서버의 빈 답이나 실패한 답을 그럴듯한 이름으로 채웠다.
+- 고친 것:
+  - `SnowflakeExecutionContext.refreshDefaults`: 데이터베이스와 스키마를 서버의 답 그대로 적는다. 답이 비었으면 이름도 비운다.
+  - `DorisExecutionContext.refreshDefaults`, `StarRocksExecutionContext.refreshDefaults`: 카탈로그를 읽지 못했는데 `SELECT DATABASE()`는 답했으면 카탈로그를 비운다. 스크립트의 `SWITCH`(`SET CATALOG`)가 세션을 옮겼을 수 있어 전의 이름도
+    믿을 수 없다. 둘 다 답하지 못하면 끊긴 세션이므로 두 이름을 그대로 둔다. 다시 여는 세션이 그 이름을 받는다. 쓰는 곳이 없어진 두 데이터 소스의 `DEFAULT_CATALOG_NAME`은 지웠다.
+
+칸은 "보이는 것 / 서버". 작업 795처럼 MariaDB 앞의 시험 드라이버로 쟀다:
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| Snowflake, 현재 스키마 없음: 실행, Invalidate/Reconnect | db2.PUBLIC / db2.(없음) | db2.(없음) / db2.(없음) |
+| Snowflake, 데이터베이스도 없음: 실행, Invalidate/Reconnect | db2.PUBLIC / (없음) | (없음) / (없음) |
+| Doris, `CURRENT_CATALOG()` 없음: `ext`에서 실행, 끊긴 세션에서 실행 | internal.B / ext.B | (없음).B / ext.B |
+| Doris, 같은 서버: `SWITCH internal` 뒤 Invalidate/Reconnect | internal.B / internal.B | (없음).B / internal.B |
+| StarRocks, `CATALOG()` 없음: `ext`에서 실행, 끊긴 세션에서 실행 | default_catalog.B / ext.B | (없음).B / ext.B |
+| StarRocks, 같은 서버: `SET CATALOG default_catalog` 뒤 Invalidate/Reconnect | default_catalog.B / default_catalog.B | (없음).B / default_catalog.B |
+
+작업 795의 Snowflake·Doris 확인을 다시 했고 창과 서버가 모두 같다.
+
+- **바뀌는 동작:** 현재 카탈로그를 말하지 못하는 Doris·StarRocks 서버에서는 기본 카탈로그만 쓰는 사용자도 실행 뒤 DB 선택이 "< N/A >"가 되고, 기본 카탈로그에 기대는 자동 완성이 좁혀지지 않는다.
+  카탈로그를 고르는 것은 된다. 어느 버전부터 두 함수가 있는지는 문서에서 찾지 못했다.
+- **확인하지 못한 것:** 진짜 Snowflake, Doris, StarRocks.
 
 ## 개체에서 연 창의 DB (2026-11-28)
 
@@ -2183,3 +2210,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   모든 연결과 Doris·IoTDB·Cloudflare D1·Databricks·Snowflake 연결의 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DB 선택.
 - 2026-12-27 `chromite/task-796-duckdb-typed-use`(작업 796): "쿼리의 USE를 알아채지 못하던 DuckDB". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: DuckDB(MotherDuck 포함) 연결의
   쿼리 실행 뒤 DB 선택, Invalidate/Reconnect, 끊긴 세션 다시 열기.
+- 2026-12-27 `chromite/task-801-snowflake-doris-defaults`(작업 801): "서버가 말하지 않은 이름". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Snowflake·Doris·StarRocks 연결의 DB 선택,
+  상태 표시줄, 자동 완성, 새 쿼리 창, Invalidate/Reconnect.

@@ -45,6 +45,8 @@ import java.sql.SQLException;
  * 설계: 이름은 서버가 받아들였거나 서버에서 읽은 것만 가진다. 쿼리 창이 이 이름을 보이고 사용자는 그것을 믿고 문장을 실행한다.
  *
  * 변경 이력:
+ * - 2026-12-27 {@link #refreshDefaults}: 서버가 현재 카탈로그를 말하지 않으면 default_catalog로 적지 않고 비움. 세션이 아무 답도 못 하면(끊김)
+ *   다시 열 세션이 받을 이름을 그대로 둠 (작업 801, 같은 문서 "서버가 말하지 않은 이름")
  * - 2026-12-27 {@link #setDefaultsFrom} 추가, 문장 없이 이름만 바꾸던 메서드 삭제 (작업 794, docs/chromite/swing-sql-editor-session-ui.md
  *   "이름만 옮기던 데이터 소스")
  */
@@ -199,12 +201,14 @@ public class StarRocksExecutionContext extends JDBCExecutionContext
 
     @Override
     public boolean refreshDefaults(@NotNull DBRProgressMonitor monitor, boolean useBootstrapSettings) throws DBException {
+        boolean catalogKnown = false;
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query active catalog and database")) { //$NON-NLS-1$
             if (useBootstrapSettings) {
                 DBPConnectionBootstrap bootstrap = getBootstrapSettings();
                 if (!CommonUtils.isEmpty(bootstrap.getDefaultCatalogName())) {
                     setCurrentCatalog(monitor, bootstrap.getDefaultCatalogName());
                     activeCatalogName = bootstrap.getDefaultCatalogName();
+                    catalogKnown = true;
                 }
                 if (!CommonUtils.isEmpty(bootstrap.getDefaultSchemaName())) {
                     setCurrentDatabase(monitor, bootstrap.getDefaultSchemaName());
@@ -217,12 +221,11 @@ public class StarRocksExecutionContext extends JDBCExecutionContext
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
                         activeCatalogName = JDBCUtils.safeGetString(dbResult, 1);
+                        catalogKnown = true;
                     }
                 }
             } catch (SQLException e) {
                 log.debug("Error getting current catalog", e); //$NON-NLS-1$
-                // Default to default_catalog if we can't determine
-                activeCatalogName = StarRocksDataSource.DEFAULT_CATALOG_NAME;
             }
 
             // Get current database
@@ -230,6 +233,11 @@ public class StarRocksExecutionContext extends JDBCExecutionContext
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
                         activeDatabaseName = JDBCUtils.safeGetString(dbResult, 1);
+                        if (!catalogKnown) {
+                            // The session works but does not name its catalog, and a SET CATALOG in a script may have changed
+                            // the recorded one. A session that answers neither query is lost: the one opened next gets the names
+                            activeCatalogName = null;
+                        }
                     }
                 }
             } catch (SQLException e) {

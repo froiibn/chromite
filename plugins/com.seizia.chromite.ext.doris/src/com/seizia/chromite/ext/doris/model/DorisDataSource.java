@@ -49,7 +49,6 @@ public class DorisDataSource extends GenericDataSource {
 
     private static final Log log = Log.getLog(DorisDataSource.class);
 
-    public static final String DEFAULT_CATALOG_NAME = "internal"; //$NON-NLS-1$
     private static final String COL_CATALOG_NAME = "CatalogName"; //$NON-NLS-1$
     private static final String COL_TYPE = "Type"; //$NON-NLS-1$
     private static final String COL_COMMENT = "Comment"; //$NON-NLS-1$
