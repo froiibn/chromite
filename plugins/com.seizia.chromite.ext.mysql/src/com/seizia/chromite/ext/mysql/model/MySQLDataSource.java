@@ -101,6 +101,9 @@ import java.util.regex.Pattern;
  *   "다른 세션이 결과를 읽는 동안")
  * - 2026-12-27 {@link #openConnection}: MariaDB의 만료된 암호 확인이 실패하면 연 연결을 닫음. 실패하거나 암호를 바꾸고 다시 열 때마다 서버에 세션이
  *   남았다 (작업 793, docs/chromite/connection-lifecycle.md "열다가 실패한 연결")
+ * - 2026-12-27 {@link #initializeContextState}: 읽기 전용 연결의 세션도 원본 세션의 DB를 받음. 읽기 전용 세션에서 USE를 거절하던 드라이버 때문에
+ *   건너뛰었고, 다시 연 쿼리 창이 알림 없이 연결 설정의 DB에서 실행했다 (작업 792, docs/chromite/swing-sql-editor-session-ui.md
+ *   "읽기 전용 연결의 다시 연결 뒤의 DB")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -282,15 +285,13 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         @NotNull JDBCExecutionContext context,
         @Nullable JDBCExecutionContext initFrom
     ) throws DBException {
-        if (initFrom != null && !context.getDataSource().getContainer().isConnectionReadOnly()) {
+        if (initFrom != null) {
             // By name: the catalog list may not hold the source's database (an Object Explorer filter), and
             // Invalidate/Reconnect reopens a session from itself, so a database not set here would still be shown while
             // the new session runs without it
             ((MySQLExecutionContext) context).setCurrentDatabaseFrom(monitor, (MySQLExecutionContext) initFrom);
         } else {
-            // A session opened from a source session (Invalidate/Reconnect, under the instance's exclusive lock) does not
-            // read the database list again: a thread that holds the list may wait for that lock
-            ((MySQLExecutionContext) context).refreshDefaults(monitor, true, initFrom == null);
+            ((MySQLExecutionContext) context).refreshDefaults(monitor, true);
         }
     }
 

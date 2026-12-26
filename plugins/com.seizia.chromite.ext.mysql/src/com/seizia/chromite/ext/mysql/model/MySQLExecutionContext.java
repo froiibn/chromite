@@ -53,6 +53,8 @@ import java.sql.SQLException;
  *   길은 인스턴스의 배타 잠금 아래라 목록 읽기가 목록을 쥔 채 그 잠금을 기다리는 스레드와 서로 기다릴 수 있다(#165·#350과 같은 모양)
  * - 2026-12-27 {@link #setDefaultCatalog}: 읽기 전용 세션에서 그대로 USE를 보내고, 거절하는 드라이버에서만 읽기 전용을 잠시 끔. 되돌리지 못하면
  *   로그만 남기고 쓸 수 있는 세션을 두지 않고 닫음 (작업 789, docs/chromite/model-fixes.md "MySQL 읽기 전용 세션의 DB 바꾸기")
+ * - 2026-12-27 789의 규칙을 {@link #setCurrentDatabaseName}으로 옮겨, 다시 열거나 새로 여는 세션이 받는 DB와 연결 설정의 DB에도 씀 (작업 792,
+ *   docs/chromite/swing-sql-editor-session-ui.md "읽기 전용 연결의 다시 연결 뒤의 DB")
  */
 public class MySQLExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<MySQLCatalog, DBSSchema> {
     private static final Log log = Log.getLog(MySQLExecutionContext.class);
@@ -107,16 +109,7 @@ public class MySQLExecutionContext extends JDBCExecutionContext implements DBCEx
         }
         final MySQLCatalog oldActiveDatabase = getDefaultCatalog();
 
-        String oldDatabaseName = activeDatabaseName;
-        try {
-            setCurrentDatabase(monitor, catalog);
-        } catch (DBCException e) {
-            if (!isRefusedAsReadOnly(monitor, e)) {
-                throw e;
-            }
-            log.debug("The read-only session can't change its database: " + e.getMessage());
-            setCurrentDatabaseReadWrite(monitor, catalog, oldDatabaseName);
-        }
+        setCurrentDatabase(monitor, catalog);
 
         // Send notifications
         DBUtils.fireObjectSelectionChange(oldActiveDatabase, catalog, this);
@@ -137,14 +130,11 @@ public class MySQLExecutionContext extends JDBCExecutionContext implements DBCEx
      * a read-only connection is not opened then either ({@code JDBCDataSource.openConnection}): its next use opens a new
      * read-only one.
      */
-    private void setCurrentDatabaseReadWrite(
-        @NotNull DBRProgressMonitor monitor,
-        @NotNull MySQLCatalog catalog,
-        @Nullable String oldDatabaseName
-    ) throws DBCException {
+    private void useDatabaseReadWrite(@NotNull DBRProgressMonitor monitor, @NotNull String databaseName) throws DBCException {
+        String oldDatabaseName = activeDatabaseName;
         try {
             getConnection(monitor).setReadOnly(false);
-            setCurrentDatabase(monitor, catalog);
+            useDatabase(monitor, databaseName);
         } catch (SQLException e) {
             throw new DBCException(e, this);
         } finally {
@@ -232,6 +222,9 @@ public class MySQLExecutionContext extends JDBCExecutionContext implements DBCEx
         }
         try {
             setCurrentDatabaseName(monitor, databaseName);
+        } catch (DBCConnectException e) {
+            // The session was closed: reading its database would open another one
+            throw e;
         } catch (DBCException e) {
             log.warn("Can't set current database '" + databaseName + "': " + e.getMessage());
             // The name only, not the catalog list (the reopen path, see readCatalogList)
@@ -248,7 +241,24 @@ public class MySQLExecutionContext extends JDBCExecutionContext implements DBCEx
         return setCurrentDatabaseName(monitor, databaseName);
     }
 
+    /**
+     * The one place that changes the session's database: chosen by the user, taken over from another session or from the
+     * connection's settings, each also on a read-only connection.
+     */
     private boolean setCurrentDatabaseName(DBRProgressMonitor monitor, String databaseName) throws DBCException {
+        try {
+            useDatabase(monitor, databaseName);
+        } catch (DBCException e) {
+            if (!isRefusedAsReadOnly(monitor, e)) {
+                throw e;
+            }
+            log.debug("The read-only session can't change its database: " + e.getMessage());
+            useDatabaseReadWrite(monitor, databaseName);
+        }
+        return true;
+    }
+
+    private void useDatabase(@NotNull DBRProgressMonitor monitor, @NotNull String databaseName) throws DBCException {
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active catalog")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement("use " + DBUtils.getQuotedIdentifier(getDataSource(), databaseName))) {
                 dbStat.execute();
@@ -256,7 +266,6 @@ public class MySQLExecutionContext extends JDBCExecutionContext implements DBCEx
                 throw new DBCException(e, session.getExecutionContext());
             }
             this.activeDatabaseName = databaseName;
-            return true;
         }
     }
 

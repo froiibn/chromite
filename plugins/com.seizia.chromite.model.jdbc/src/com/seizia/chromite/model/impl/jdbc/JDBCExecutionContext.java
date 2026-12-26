@@ -170,6 +170,8 @@ import java.util.function.Predicate;
  *   문장이 앱의 롤백에 들어갔다. {@link #holdConnection}: 변경을 만들고 되돌리는 실행 계획·표 저장과 함께 지우기의 읽기는 끝날 때까지 다른 세션의
  *   문장을 기다리게 한다. 트랜잭션 제어 호출은 연결에서 혼자 돈다({@link #startTransactionCall}): 상태 확인이나 다른 세션의 문장과 겹치면 PostgreSQL 드라이버가
  *   자동 커밋 세션에 트랜잭션을 열린 채 남겼다 (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
+ * - 2026-12-27 {@link #connect}: 데이터 원본이 상태를 넣다가 세션을 닫으면(MySQL 읽기 전용) 여는 것도 실패함. 로그만 남기고 이어 가면 시작
+ *   트랜잭션을 끝내려고 그 안에서 세션을 또 열었다 (작업 792, docs/chromite/swing-sql-editor-session-ui.md "읽기 전용 연결의 다시 연결 뒤의 DB")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -401,6 +403,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 // Init (or copy) context state
                 this.dataSource.initializeContextState(monitor, this, initFrom);
             } catch (DBException e) {
+                if (this.connection == null) {
+                    // It closed the session it could not leave in a safe state (MySQL: writable on a read-only connection).
+                    // Going on would open the next one in here, which can end the same way
+                    throw e instanceof DBCException dbcError ? dbcError : new DBCException(e.getMessage(), e);
+                }
                 log.warn("Error while initializing context state", e);
             }
 
