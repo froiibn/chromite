@@ -97,6 +97,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-26 함께 쓰는 세션의 트랜잭션과 서버에서 자동 커밋을 끈 세션에서는 세지 않음: 다른 창의 변경을 롤백하거나 빈 트랜잭션을 남겼다.
  *   행의 큰 값은 읽지 않고, 결과 문자 집합이 글자를 잃으면 행을 보이지 않음 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-27 조인한 UPDATE·DELETE의 대상 테이블을 세기 전에 찾음 (작업 765, docs/chromite/undo-script.md "조인")
+ * - 2026-12-27 읽는 동안 사용자가 같은 세션에서 문장을 실행했으면 읽기 트랜잭션을 롤백하지 않음 (작업 782,
+ *   docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  */
 public final class SQLAffectedRowsPreview {
 
@@ -358,6 +360,8 @@ public final class SQLAffectedRowsPreview {
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
         boolean manualCommit = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
         boolean mysql = dialect.getExecutableCommentPrefixes().length > 0;
+        // Before the questions: a statement the user starts while they are asked must count as run meanwhile
+        long otherWork = manualCommit ? txnManager.getOtherWork(null) : 0;
         // Null when the database can't be asked: the app's record of the statements run decides
         DBCServerTransaction transaction = context instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
         boolean noTransaction = transaction == null
@@ -407,9 +411,9 @@ public final class SQLAffectedRowsPreview {
                 if (savepoint != null) {
                     endSavepoint(session, txnManager, savepoint, failed);
                 } else if (manualCommit) {
-                    // The transaction that the reads began holds nothing of the user's
+                    // The transaction that the reads began holds nothing of the user's, unless they ran a statement meanwhile
                     try {
-                        txnManager.rollback(session, null);
+                        txnManager.rollbackOwn(session, otherWork);
                     } catch (Throwable e) {
                         log.debug("Can't end the transaction of the preview", e);
                     }

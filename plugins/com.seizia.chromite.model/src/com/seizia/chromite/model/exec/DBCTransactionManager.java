@@ -34,6 +34,9 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
  * - 2026-12-10 {@link #transactionEndedByStatement} 추가. 쿼리 창이 입력한 COMMIT·ROLLBACK 뒤에 부르던 {@link #commit}·{@link #rollback}을
  *   SQLite 드라이버가 "no transaction is active"로 거절해, 성공한 문장이 오류로 보이고 기록이 열린 채 남았다 (앱 변경 313,
  *   docs/chromite/transactions.md "COMMIT/ROLLBACK 문장")
+ * - 2026-12-27 {@link #getOtherWork}, {@link #rollbackOwn}: 앱이 자기 트랜잭션을 롤백하기 전에 사용자가 그 안에서 일했는지 보는 것과 롤백을
+ *   한 동작으로 함. {@link #holdConnection}: 변경을 만드는 앱의 트랜잭션에는 사용자의 문장이 들어오지 않게 함
+ *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  */
 public interface DBCTransactionManager {
     DBPTransactionIsolation getTransactionIsolation() throws DBCException;
@@ -54,6 +57,51 @@ public interface DBCTransactionManager {
     void commit(@NotNull DBCSession session) throws DBCException;
 
     void rollback(@NotNull DBCSession session, @Nullable DBCSavepoint savepoint) throws DBCException;
+
+    /**
+     * A mark of what the other sessions of this context have run in the current transaction, for {@link #rollbackOwn}. To read
+     * before the command asks whether the transaction holds anything to lose and before its own statements: a statement that
+     * another session starts meanwhile then counts as run after the mark. Does not ask the database.
+     *
+     * @param session the command's session, or null when it is not open yet
+     */
+    default long getOtherWork(@Nullable DBCSession session) {
+        return 0;
+    }
+
+    /**
+     * Rolls back a transaction that a command began for its own statements in a session it may share with the user, unless
+     * another session has worked in it since: the transaction is not the command's any more then, and the user's
+     * statement would be lost with it. The question and the rollback are one step. Not for the UI thread.
+     *
+     * @param otherWork {@link #getOtherWork} from before the command's work
+     * @return false when another session joined the transaction; nothing was rolled back
+     */
+    default boolean rollbackOwn(@NotNull DBCSession session, long otherWork) throws DBCException {
+        rollback(session, null);
+        return true;
+    }
+
+    /**
+     * Keeps the statements of other sessions waiting until the hold is closed, also between the statements of this
+     * session: for a command whose own changes have to be undone or committed together. If the user's statement could join
+     * its transaction ({@link #rollbackOwn}), either that statement or a part of the command would end the wrong way. They wait
+     * as for a running statement and can be canceled. Only for work that ends by itself, on the calling thread; not for the
+     * UI thread.
+     */
+    @NotNull
+    default ConnectionHold holdConnection(@NotNull DBCSession session) throws DBCException {
+        return () -> {
+        };
+    }
+
+    /**
+     * {@link #holdConnection}
+     */
+    interface ConnectionHold extends AutoCloseable {
+        @Override
+        void close();
+    }
 
     /**
      * A COMMIT or ROLLBACK statement of the session ran without an error in manual commit mode and ended the transaction in

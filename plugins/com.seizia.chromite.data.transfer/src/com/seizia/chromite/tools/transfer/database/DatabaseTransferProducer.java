@@ -101,6 +101,8 @@ import java.util.Map;
  * - 2026-12-27 새 연결 없는 내보내기가 연 트랜잭션을 모든 DB에서 끝냄. MariaDB에서 손대지 않은 창에 조회 트랜잭션이 남았다.
  *   읽는 동안 사용자가 그 세션에서 문장을 실행했으면 끝내지 않음. PostgreSQL의 자동 커밋 창에서는 그 문장이 읽기 트랜잭션에 들어가
  *   내보내기가 끝날 때 롤백됐다. 읽기가 실패해 그 문장도 되돌아갔으면 오류가 알림 (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-27 읽는 동안 사용자가 문장을 실행했는지 보는 것과 롤백을 한 동작으로 함 (작업 782,
+ *   docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -285,8 +287,9 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                 Boolean oldAutoCommit = null;
                 // Whether the read's transaction is the producer's own: then a rollback ends nothing the user had
                 boolean ownTransaction = !selectiveExportFromUI && newConnection;
-                // When the user last worked in a session the producer shares with them, as the read began; -1 for one it does not share
-                long userWork = -1;
+                // Before every question below: a statement the user starts while it is asked must count as run meanwhile
+                DBCTransactionManager contextTransactions = DBUtils.getTransactionManager(context);
+                long otherWork = contextTransactions == null ? 0 : contextTransactions.getOtherWork(session);
                 DBCSavepoint savepoint = null;
                 boolean readFailed = true;
                 // A transaction the user began with a statement in an auto-commit session: turning auto-commit off would take it over
@@ -310,9 +313,6 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                                 if (oldAutoCommit) {
                                     // The transaction starts with the read. In a session shared with the user a statement of
                                     // theirs joins it, though they work in auto-commit mode
-                                    if (!ownTransaction) {
-                                        userWork = 0;
-                                    }
                                     ownTransaction = true;
                                 }
                             }
@@ -331,8 +331,6 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                             if (userTransaction) {
                                 savepoint = setReadSavepoint(monitor, context);
                             } else if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
-                                // Before the question: a statement the user starts while it is asked must count as run meanwhile
-                                userWork = QMUtils.getLastUserWorkTime(context);
                                 ownTransaction = QMUtils.isNothingToLose(context);
                                 if (!ownTransaction) {
                                     savepoint = setReadSavepoint(monitor, context);
@@ -352,9 +350,7 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                         } catch (Throwable e) {
                             log.warn("Can't retrieve row count from '" + dataContainer.getName() + "'", e);
                             // The read goes on: a failed count may have aborted the transaction (PostgreSQL)
-                            if (!ownTransaction || !isJoinedByUser(context, userWork)) {
-                                rollbackOwnStatements(session, ownTransaction, savepoint);
-                            } else if (isTransactionAborted(context)) {
+                            if (!rollbackOwnStatements(session, ownTransaction, otherWork, savepoint) && isTransactionAborted(context)) {
                                 // The user's statement is undone with it: told below, not read on as if nothing had happened
                                 throw e;
                             }
@@ -406,19 +402,21 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                     }
                     readFailed = false;
                 } finally {
-                    if (ownTransaction && isJoinedByUser(context, userWork)) {
-                        // The switch back to auto-commit mode commits it, as the user expects of a statement in that mode. After an
-                        // error that aborted the transaction (PostgreSQL) there is nothing left to keep, only to tell
-                        userWorkUndone[0] = isTransactionAborted(context);
-                        ownTransaction = userWorkUndone[0] && Boolean.TRUE.equals(oldAutoCommit);
-                    }
                     if (ownTransaction || !selectiveExportFromUI && (newConnection || forceDataReadTransactions)) {
                         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
                         if (txnManager != null && txnManager.isSupportsTransactions()) {
                             if (ownTransaction && !txnManager.isAutoCommit()) {
                                 // Ends the read transaction, the producer's own (a new connection, auto-commit it turned off, or nothing to lose
-                                // before): it would keep locks on the tables
-                                txnManager.rollback(session, null);
+                                // before): it would keep locks on the tables. Not when the user ran a statement in the session
+                                // during the read: it is theirs now, and the switch back to auto-commit mode commits it, as they
+                                // expect in that mode. After an error that aborted it (PostgreSQL) there is nothing left to
+                                // keep, only to tell
+                                if (!txnManager.rollbackOwn(session, otherWork) && isTransactionAborted(context)) {
+                                    userWorkUndone[0] = true;
+                                    if (Boolean.TRUE.equals(oldAutoCommit)) {
+                                        txnManager.rollback(session, null);
+                                    }
+                                }
                             }
                             if (oldAutoCommit != null) {
                                 txnManager.setAutoCommit(monitor, oldAutoCommit);
@@ -428,7 +426,7 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                     if (savepoint != null) {
                         if (readFailed) {
                             // A failed or canceled read may have aborted the user's transaction (PostgreSQL)
-                            rollbackOwnStatements(session, false, savepoint);
+                            rollbackOwnStatements(session, false, otherWork, savepoint);
                         }
                         releaseReadSavepoint(monitor, savepoint);
                     }
@@ -552,30 +550,25 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
      * them: the whole transaction when it is the producer's own, else back to the savepoint taken before the read. A
      * failed statement leaves PostgreSQL's transaction aborted until then. Without a savepoint (the driver has none) the
      * user's transaction is left as the failed statement left it: ending it would end the user's work with it.
+     *
+     * @param otherWork what the user had run in the session before the count or read
+     * @return false when nothing was rolled back because the user ran a statement in the producer's own transaction meanwhile
      */
-    private static void rollbackOwnStatements(@NotNull DBCSession session, boolean ownTransaction, @Nullable DBCSavepoint savepoint) {
+    private static boolean rollbackOwnStatements(@NotNull DBCSession session, boolean ownTransaction, long otherWork, @Nullable DBCSavepoint savepoint) {
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
         if (txnManager == null || !ownTransaction && savepoint == null) {
-            return;
+            return true;
         }
         try {
             if (!ownTransaction) {
                 SessionSavepoints.rollback(session, savepoint);
             } else if (!txnManager.isAutoCommit()) {
-                txnManager.rollback(session, null);
+                return txnManager.rollbackOwn(session, otherWork);
             }
         } catch (Throwable e) {
             log.warn("Error rolling back the statements of the read", e);
         }
-    }
-
-    /**
-     * Whether the user ran a statement in the session during the read: the transaction is theirs now.
-     *
-     * @param userWork when they last worked there as the read began; -1 for a session the producer does not share
-     */
-    private static boolean isJoinedByUser(@NotNull DBCExecutionContext context, long userWork) {
-        return userWork >= 0 && QMUtils.getLastUserWorkTime(context) != userWork;
+        return true;
     }
 
     private static boolean isTransactionAborted(@NotNull DBCExecutionContext context) {
