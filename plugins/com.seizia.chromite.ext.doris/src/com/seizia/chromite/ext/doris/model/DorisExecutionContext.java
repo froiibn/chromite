@@ -43,6 +43,8 @@ import java.sql.SQLException;
  * Supports 2-level context: Catalog and Database (schema).
  *
  * 변경 이력:
+ * - 2026-12-27 {@link #refreshDefaults}: 서버가 현재 카탈로그를 말하지 않으면 internal로 적지 않고 비움. 세션이 아무 답도 못 하면(끊김)
+ *   다시 열 세션이 받을 이름을 그대로 둠 (작업 801, 같은 문서 "서버가 말하지 않은 이름")
  * - 2026-12-27 원본 세션의 카탈로그·데이터베이스를 서버가 거절하면 옛 이름을 두지 않고 세션의 값을 읽음 (작업 795,
  *   docs/chromite/swing-sql-editor-session-ui.md "세션을 다시 열 때 옛 이름을 남기던 곳")
  */
@@ -208,12 +210,14 @@ public class DorisExecutionContext extends JDBCExecutionContext
 
     @Override
     public boolean refreshDefaults(@NotNull DBRProgressMonitor monitor, boolean useBootstrapSettings) throws DBException {
+        boolean catalogKnown = false;
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query active catalog and database")) { //$NON-NLS-1$
             if (useBootstrapSettings) {
                 DBPConnectionBootstrap bootstrap = getBootstrapSettings();
                 if (!CommonUtils.isEmpty(bootstrap.getDefaultCatalogName())) {
                     setCurrentCatalog(monitor, bootstrap.getDefaultCatalogName());
                     activeCatalogName = bootstrap.getDefaultCatalogName();
+                    catalogKnown = true;
                 }
                 if (!CommonUtils.isEmpty(bootstrap.getDefaultSchemaName())) {
                     setCurrentDatabase(monitor, bootstrap.getDefaultSchemaName());
@@ -226,12 +230,11 @@ public class DorisExecutionContext extends JDBCExecutionContext
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
                         activeCatalogName = JDBCUtils.safeGetString(dbResult, 1);
+                        catalogKnown = true;
                     }
                 }
             } catch (SQLException e) {
                 log.debug("Error getting current catalog", e); //$NON-NLS-1$
-                // Default to internal if we can't determine
-                activeCatalogName = DorisDataSource.DEFAULT_CATALOG_NAME;
             }
 
             // Get current database
@@ -239,6 +242,11 @@ public class DorisExecutionContext extends JDBCExecutionContext
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
                         activeDatabaseName = JDBCUtils.safeGetString(dbResult, 1);
+                        if (!catalogKnown) {
+                            // The session works but does not name its catalog, and a SWITCH in a script may have changed the
+                            // recorded one. A session that answers neither query is lost: the one opened next gets the names
+                            activeCatalogName = null;
+                        }
                     }
                 }
             } catch (SQLException e) {
