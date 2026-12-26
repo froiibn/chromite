@@ -58,6 +58,8 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-11-08 Partition by를 저장된 테이블에서 읽기 전용으로 함(전에는 고칠 수 있어 잘못된 ALTER TABLE … PARTITION BY를 만듦)
  *   (docs/chromite/model-fixes.md "PostgreSQL Partition by")
+ * - 2026-12-26 {@link #getReferences}가 외래 키의 참조 테이블을 객체가 아니라 OID로 비교함. 새로 고침은 테이블 객체를 새로 만들어서, 새로 고치기
+ *   전에 받은 테이블과 다른 스키마에서 참조되는 테이블의 참조가 빠졌다 (작업 750, docs/chromite/postgresql-references-after-refresh.md)
  */
 public abstract class PostgreTable extends PostgreTableReal
     implements PostgreTableContainer, DBDPseudoAttributeContainer, DBSEntityConstrainable
@@ -296,7 +298,7 @@ public abstract class PostgreTable extends PostgreTableReal
                         final Collection<PostgreTableForeignKey> allForeignKeys =
                             schema.getConstraintCache().getTypedObjects(monitor, schema, PostgreTableForeignKey.class);
                         for (PostgreTableForeignKey constraint : allForeignKeys) {
-                            if (constraint.getAssociatedEntity() == this) {
+                            if (isSameTable(constraint.getAssociatedEntity())) {
                                 refs.add(constraint);
                             }
                         }
@@ -307,6 +309,15 @@ public abstract class PostgreTable extends PostgreTableReal
             }
         }
         return refs;
+    }
+
+    /**
+     * The table may be another object of the same table on the server: a refresh reads the tables of a schema into new objects,
+     * while foreign keys of other schemas and callers keep the old ones. A table not saved yet has no OID.
+     */
+    private boolean isSameTable(@Nullable DBSEntity entity) {
+        return entity == this || (isPersisted() && entity instanceof PostgreTableBase table && table.isPersisted()
+            && table.getObjectId() == getObjectId() && table.getDatabase().getObjectId() == getDatabase().getObjectId());
     }
 
     @Association
