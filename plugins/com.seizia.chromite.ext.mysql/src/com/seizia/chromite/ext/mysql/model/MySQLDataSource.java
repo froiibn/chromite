@@ -99,6 +99,8 @@ import java.util.regex.Pattern;
  *   (작업 752, docs/chromite/generic-refresh.md "MariaDB의 공간 데이터 형식")
  * - 2026-12-26 {@link #getResultReading}: 행을 조금씩 받는 읽기 중에는 다른 세션의 문장이 기다린다 (작업 746, docs/chromite/transactions.md
  *   "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 {@link #openConnection}: MariaDB의 만료된 암호 확인이 실패하면 연 연결을 닫음. 실패하거나 암호를 바꾸고 다시 열 때마다 서버에 세션이
+ *   남았다 (작업 793, docs/chromite/connection-lifecycle.md "열다가 실패한 연결")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -555,10 +557,17 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
 
             if (isMariaDB()) {
                 // Execute a dummy statement that will cause an exception to be thrown if the password is expired
+                boolean usable = false;
                 try (Statement stmt = mysqlConnection.createStatement()) {
                     stmt.execute("SELECT 1");
+                    usable = true;
                 } catch (SQLException e) {
                     throw new DBCException(e, context);
+                } finally {
+                    if (!usable) {
+                        // Nobody gets this connection: the retries below open another one
+                        closeConnection(mysqlConnection, purpose, false);
+                    }
                 }
             }
         } catch (DBCException e) {
