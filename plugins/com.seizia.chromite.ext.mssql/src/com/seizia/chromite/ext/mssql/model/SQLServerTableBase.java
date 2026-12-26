@@ -20,12 +20,15 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -53,9 +56,12 @@ import java.util.*;
  * - 2026-12-15 Chromite: {@link #getDependencies}: "종속성" 폴더의 두 묶음 (앱 변경 400 P16, {@link SQLServerDependency})
  * - 2026-12-22 Chromite: 확장 속성 문장의 수준 1 종류를 개체가 알림({@link #getExtendedPropertyLevelType}). 전에는 뷰와 뷰의 열도
  *   {@code 'Table'}이라 뷰의 확장 속성 추가·변경·삭제가 15135 오류였다 (결함 685, docs/chromite/model-fixes.md "SQL Server 뷰의 확장 속성")
+ * - 2026-12-26 Chromite: {@link #readAttributeKeys}: 열 목록을 보일 때 기본 키의 열 번호를 읽음. 열 아이콘이 쓴다
+ *   (작업 757, docs/chromite/column-key-icons.md)
  */
 public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, SQLServerSchema>
-    implements SQLServerObject, SQLServerExtendedPropertyOwner, DBPNamedObject2, DBPRefreshableObject, DBSObjectWithScript, DBPScriptObjectExt2, DBPSystemObject, DBSDataManipulatorExt, DBSDescriptionEditable
+    implements SQLServerObject, SQLServerExtendedPropertyOwner, DBPNamedObject2, DBPRefreshableObject, DBSObjectWithScript, DBPScriptObjectExt2, DBPSystemObject, DBSDataManipulatorExt, DBSDescriptionEditable,
+    DBSAttributeKeyReader
 {
     private static final Log log = Log.getLog(SQLServerTableBase.class);
 
@@ -66,6 +72,9 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
     private Date lastUpdate;
     private String description;
     protected Long rowCount;
+    // Column ids of the primary key, null until read
+    @Nullable
+    private volatile Set<Long> primaryKeyColumns;
 
     private final SQLServerExtendedPropertyCache extendedPropertyCache = new SQLServerExtendedPropertyCache();
 
@@ -303,11 +312,47 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         rowCount = null;
+        primaryKeyColumns = null;
         if (supportsTriggers()) {
             getContainer().getTriggerCache().clearChildrenOf(this);
         }
         extendedPropertyCache.clearCache();
         return getContainer().getTableCache().refreshObject(monitor, getContainer(), this);
+    }
+
+    @Override
+    public void readAttributeKeys(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (isView() || !isPersisted() || primaryKeyColumns != null) {
+            return;
+        }
+        // Not through the key cache: it reads the table's indexes with the keys
+        Set<Long> columns = new HashSet<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read primary key columns")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT ic.column_id FROM " + SQLServerUtils.getSystemTableName(getDatabase(), "indexes") + " i" +
+                    "\nJOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "index_columns") + " ic" +
+                    " ON ic.object_id=i.object_id AND ic.index_id=i.index_id" +
+                    "\nWHERE i.object_id=? AND i.is_primary_key=1")
+            ) {
+                dbStat.setLong(1, getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        columns.add(dbResult.getLong(1));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+        primaryKeyColumns = columns;
+    }
+
+    /**
+     * Column ids of the primary key, or null if {@link #readAttributeKeys} has not read them.
+     */
+    @Nullable
+    Set<Long> getPrimaryKeyColumns() {
+        return primaryKeyColumns;
     }
 
     abstract boolean supportsTriggers();

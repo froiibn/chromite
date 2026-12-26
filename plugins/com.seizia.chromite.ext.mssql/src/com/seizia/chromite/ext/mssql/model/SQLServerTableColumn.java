@@ -39,6 +39,7 @@ import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
+import com.seizia.chromite.model.struct.rdb.DBSTableConstraintColumn;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.Pair;
 
@@ -48,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 /**
  * SQLServerTableColumn
@@ -67,6 +69,8 @@ import java.util.List;
  *   제약 조건 이름과 그 설명을 쓴다 (결함 589, docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-22 Chromite: 확장 속성 문장의 수준 1 종류가 열의 테이블·뷰의 것. 전에는 늘 {@code 'Table'}이라 뷰 열의 확장 속성이 15135
  *   오류였다 (결함 685, docs/chromite/model-fixes.md "SQL Server 뷰의 확장 속성")
+ * - 2026-12-26 Chromite: 열쇠 아이콘이 기본 키의 열을 뜻함({@link #isInUniqueKey}). 전에는 IDENTITY 열에 보이고, IDENTITY가 아닌 기본 키 열에는
+ *   없었다 (작업 757, docs/chromite/column-key-icons.md)
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -442,10 +446,37 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         return this;
     }
 
+    /**
+     * In the primary key, from what is read already: the icon asks while it is painted. The key cache comes first, as it follows
+     * a key dropped or created here before the table is refreshed; it can hold a key without its columns (its index was not read).
+     */
     @Override
     public boolean isInUniqueKey() {
-        // Mark all identity columns as unique keys
-        return isIdentity();
+        List<SQLServerTableUniqueKey> keys = getTable().getContainer().getUniqueConstraintCache().getCachedObjects(getTable());
+        if (keys != null) {
+            SQLServerTableUniqueKey primaryKey = null;
+            for (SQLServerTableUniqueKey key : keys) {
+                if (key.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY) {
+                    primaryKey = key;
+                    break;
+                }
+            }
+            if (primaryKey == null) {
+                return false;
+            }
+            List<DBSTableConstraintColumn> columns = primaryKey.getAttributeReferences(null);
+            if (columns != null) {
+                for (DBSTableConstraintColumn column : columns) {
+                    if (column.getAttribute() == this || isPersisted() && column.getAttribute() instanceof SQLServerTableColumn keyColumn
+                        && keyColumn.isPersisted() && keyColumn.getObjectId() == getObjectId()) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+        Set<Long> keyColumns = getTable().getPrimaryKeyColumns();
+        return keyColumns != null && isPersisted() && keyColumns.contains(getObjectId());
     }
 
     @Override

@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
 import com.seizia.chromite.model.meta.*;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -35,6 +36,7 @@ import java.sql.ResultSet;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,10 +64,12 @@ import java.util.regex.Pattern;
  * - 2026-12-19 Chromite: read VIRTUAL_COLUMN; virtual columns and identities GENERATED ALWAYS are always made by the database
  *   ({@link #isGeneratedAlways()}): read-only in the result grid (defect 460, docs/chromite/swing-grid-editing.md
  *   "데이터베이스가 만드는 열").
+ * - 2026-12-26 Chromite: the columns of the primary key get the key icon ({@link #isInUniqueKey}, task 757,
+ *   docs/chromite/column-key-icons.md).
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
-    DBSAttributeGenerated
+    DBSAttributeGenerated, JDBCColumnKeyType
 {
 
     // Length qualifier of VARCHAR2(n CHAR) and CHAR(n CHAR)
@@ -332,6 +336,40 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     public boolean isHidden()
     {
         return hidden;
+    }
+
+    @Nullable
+    @Override
+    protected JDBCColumnKeyType getKeyType() {
+        return this;
+    }
+
+    /**
+     * In the primary key, from what is read already: the icon asks while it is painted. The constraint cache comes first, as it
+     * follows a key dropped or created here before the table is refreshed.
+     */
+    @Override
+    public boolean isInUniqueKey() {
+        List<OracleTableConstraint> constraints = getTable().getContainer().getConstraintCache().getCachedObjects(getTable());
+        if (constraints == null) {
+            Set<String> keyColumns = getTable().getPrimaryKeyColumns();
+            return keyColumns != null && isPersisted() && keyColumns.contains(getName());
+        }
+        for (OracleTableConstraint constraint : constraints) {
+            if (constraint.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY) {
+                for (OracleTableConstraintColumn column : constraint.getAttributeReferences(null)) {
+                    if (column.getAttribute() != null && column.getAttribute().getName().equals(getName())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean isInReferenceKey() {
+        return false;
     }
 
     public static class ColumnDataTypeListProvider implements IPropertyValueListProvider<OracleTableColumn> {

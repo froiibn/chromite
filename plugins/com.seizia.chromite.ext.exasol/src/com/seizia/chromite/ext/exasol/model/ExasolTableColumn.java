@@ -33,7 +33,6 @@ import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
-import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSDescriptionEditable;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
@@ -45,6 +44,13 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.util.Collection;
 
+/**
+ * ExasolTableColumn
+ *
+ * 변경 이력:
+ * - 2026-12-26 Chromite: {@link #isInUniqueKey} reads nothing from the server. The column icon calls it on the EDT (task 757,
+ *   docs/chromite/column-key-icons.md).
+ */
 public class ExasolTableColumn extends JDBCTableColumn<ExasolTableBase>
     implements DBSTableColumn, DBSTypedObjectEx, DBPHiddenObject, DBPNamedObject2, JDBCColumnKeyType, DBSTypedObjectExt4<ExasolDataType>, DBSDescriptionEditable {
 
@@ -308,20 +314,16 @@ public class ExasolTableColumn extends JDBCTableColumn<ExasolTableBase>
             return false;
         }
 
-		ExasolTableBase table = (ExasolTable) getTable();
-		try {
-			final Collection<ExasolTableUniqueKey> uniqueKeysCache = table.getConstraints(new VoidProgressMonitor());
-			if (!CommonUtils.isEmpty(uniqueKeysCache))
-			{
-				for (ExasolTableUniqueKey key : uniqueKeysCache)
-				{
-					if (key.hasColumn(this))
-						return true;
-				}
-			}
-		} catch ( DBException e)
+		// Only keys read already: the icon asks while it is painted. A list of columns reads them (ExasolTable.readAttributeKeys)
+		ExasolTable table = (ExasolTable) getTable();
+		final Collection<ExasolTableUniqueKey> uniqueKeysCache = table.getContainer().getConstraintCache().getCachedObjects(table);
+		if (!CommonUtils.isEmpty(uniqueKeysCache))
 		{
-			return false;
+			for (ExasolTableUniqueKey key : uniqueKeysCache)
+			{
+				if (key.hasColumn(this))
+					return true;
+			}
 		}
 		return false;
 	}
