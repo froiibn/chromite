@@ -108,6 +108,7 @@ import java.util.Set;
  * - 2026-12-26 {@link #changePassword}: 연결 유형의 쓰기 허용 시간 밖이면 거절, 새 암호를 묻는 동안 끝났으면 보내기 직전에 거절. 연결하는 중에
  *   서버가 요구하는 암호 변경은 이 길을 지나지 않아 막지 않음 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 읽기 전용 연결 항목은 회사 정책이 아니라 사용자의 값을 바꿈 (작업 738, docs/chromite/company-policy.md)
  */
 final class ConnectionCommands {
 
@@ -194,7 +195,7 @@ final class ConnectionCommands {
             || descriptor.isLocked() && !ConnectionDialog.checkLockPassword(getWindow(parent), descriptor)) {
             return;
         }
-        boolean readOnly = !descriptor.isConnectionReadOnly();
+        boolean readOnly = !descriptor.isOwnConnectionReadOnly();
         descriptor.setConnectionReadOnly(readOnly);
         if (!descriptor.persistConfiguration()) {
             // persistConfiguration has shown the error; the menu shows the saved state again

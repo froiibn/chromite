@@ -38,6 +38,7 @@ import com.seizia.chromite.model.ai.AIFunctionParameter;
 import com.seizia.chromite.model.ai.AIFunctionResult;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.engine.AIDatabaseContext;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
@@ -124,6 +125,7 @@ import java.util.function.Consumer;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 묻는 동안 미리 보기가 달라졌으면 실행하지 않음, 판단에 쓴 바깥 자료({@link AIToolCallContext#getJudgedSource})를 연결한 뒤의 문맥에
  *   넘김. {@code DROP TABLE public.t}를 묻고 {@code s1.t}를 지울 수 있었다 (작업 743, docs/chromite/ai-agent.md "물은 것과 실행하는 것")
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  */
 public final class AIToolExecutor {
 
@@ -248,8 +250,9 @@ public final class AIToolExecutor {
                 if (access.isWrite() && writes == AIToolWrites.DATABASE &&
                     connection != null && connection.isConnectionReadOnly()
                 ) {
-                    return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start,
-                        "Connection '" + connection.getName() + "' is read-only; this tool changes the database", null);
+                    String policyRefusal = DBPCompanyPolicy.getReadOnlyRefusal(connection);
+                    return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start, policyRefusal != null ? policyRefusal
+                        : "Connection '" + connection.getName() + "' is read-only; this tool changes the database", null);
                 }
                 String hoursRefusal = getWriteHoursRefusal(connection, tool, access, writes);
                 if (hoursRefusal != null) {

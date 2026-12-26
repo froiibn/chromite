@@ -27,6 +27,7 @@ import org.jkiss.utils.CommonUtils;
 import java.time.DateTimeException;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 
 /**
  * The hours of a day in which connections of a connection type may write ({@link DBPConnectionType#getWriteHours()}), in the
@@ -38,6 +39,7 @@ import java.time.format.DateTimeFormatter;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 722, docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 회사 정책의 시간과 유형의 시간을 함께 봄 (작업 738, docs/chromite/company-policy.md)
  *
  * @param start the first minute that allows writes
  * @param end   the first minute that does not, before {@code start} for hours that cross midnight; never equal to it
@@ -87,6 +89,16 @@ public record DBPWriteHours(@NotNull LocalTime start, @NotNull LocalTime end) {
     }
 
     /**
+     * Whether every minute of these hours is also one of the other.
+     */
+    boolean isInside(@NotNull DBPWriteHours other) {
+        int day = 24 * 60;
+        int fromOtherStart = Math.floorMod((int) ChronoUnit.MINUTES.between(other.start, start), day);
+        int length = Math.floorMod((int) ChronoUnit.MINUTES.between(start, end), day);
+        return fromOtherStart + length <= Math.floorMod((int) ChronoUnit.MINUTES.between(other.start, other.end), day);
+    }
+
+    /**
      * What tells the user that the connection does not take a write now, or null when it does: its type has no write hours
      * or they are now. Asked right before the write is sent.
      */
@@ -102,8 +114,7 @@ public record DBPWriteHours(@NotNull LocalTime start, @NotNull LocalTime end) {
      */
     @Nullable
     public static DBPWriteHours getClosed(@NotNull DBPDataSourceContainer connection) {
-        DBPWriteHours hours = connection.getConnectionConfiguration().getConnectionType().getWriteHours();
-        return hours == null || hours.contains(LocalTime.now()) ? null : hours;
+        return connection.getConnectionConfiguration().getConnectionType().getClosedWriteHours(LocalTime.now());
     }
 
     /**

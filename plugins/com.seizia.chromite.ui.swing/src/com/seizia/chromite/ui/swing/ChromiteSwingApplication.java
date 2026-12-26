@@ -32,6 +32,7 @@ import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.app.DBPPlatform;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.rcp.DesktopApplicationImpl;
+import com.seizia.chromite.registry.CompanyPolicyFile;
 import com.seizia.chromite.registry.timezone.TimezoneRegistry;
 import com.seizia.chromite.runtime.ChromiteNotifications;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -143,7 +144,9 @@ import java.util.function.Predicate;
  *   ({@link InstanceChannel})를 열고, 잠긴 작업 공간을 만난 시작은 먼저 그 통로로 파일을 넘김(받으면 창 없이 끝남, 답이 없으면 전처럼
  *   잠긴 작업 공간 질문). 메인 창이 닫히면 통로를 닫음 (앱 변경 402, SWT 이식 P36, docs/chromite/single-instance.md)
  * - 2026-12-15 메인 창이 닫히면(종료 질문 뒤, 플랫폼 {@link #stop}) {@link SwingPlatformUI#setExiting}: 종료 중에 끝나는 Job의 오류·질문은
- *   창 없이 로그에만 (앱 변경 406, SWT 이식 P18, docs/chromite/exit-process.md "종료 중에는 대화상자를 띄우지 않음") */
+ *   창 없이 로그에만 (앱 변경 406, SWT 이식 P18, docs/chromite/exit-process.md "종료 중에는 대화상자를 띄우지 않음")
+ * - 2026-12-26 회사 정책을 플랫폼보다 먼저 읽고, 쓸 수 없는 파일이면 메인 창을 연 뒤 알림 (작업 738, docs/chromite/company-policy.md)
+ */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
     private static final Log log = Log.getLog(ChromiteSwingApplication.class);
@@ -289,6 +292,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             useWindowsTrustStore();
             configureNetwork();
 
+            // Before the platform reads the connection types and its services start the MCP server
+            CompanyPolicyFile.load();
             ChromiteSwingPlatform platform;
             try {
                 platform = DBWorkbench.getPlatform(ChromiteSwingPlatform.class);
@@ -318,6 +323,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             if (resetResult != null) {
                 SwingUtilities.invokeLater(() -> SupportCommands.showResetResult(resetResult));
             }
+            SwingUtilities.invokeLater(() -> CompanyPolicyUi.showUnusable(mainFrame));
             log.debug("Startup times (ms after the process started): " + times);
             platform.setWorkbenchStarted(true);
             mainWindowClosed.await();

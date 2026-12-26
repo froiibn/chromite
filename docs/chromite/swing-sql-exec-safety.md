@@ -140,6 +140,8 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
 
 ## 읽기 전용 연결의 변경 문 거절 (2026-12-02, 앱 변경 213)
 
+연결의 설정이 아니라 회사 정책이 읽기 전용으로 만든 연결도 같은 판단으로 거절하고, 거절하는 글이 정책을 말한다([company-policy.md](company-policy.md)).
+
 교차 확인(앱 변경 206)에서 SQL Server의 "읽기 전용 연결"에 묶인 쿼리 창이 `ALTER PROCEDURE`를 실행한 것이 발견됐다.
 
 - **연결 옵션이 뜻하는 것.** 연결 설정의 "읽기 전용 연결"(`ConnectionMessages.settings_read_only`, `DataSourceDescriptor.connectionReadOnly`)은
@@ -2527,3 +2529,4 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   ([swing-query-commands.md](swing-query-commands.md) "거절은 예외, 취소는 false"). 회귀 테스트는 실행하지 않았다
 - 2026-12-26 작업 723(`chromite/task-723-undo-preview-defects`): "바뀔 행 미리 보기"의 결함 수정. 함께 쓰는 세션의 트랜잭션에서 다른 창의 변경을 롤백했고, 서버에서
   자동 커밋을 끈 세션에 트랜잭션을 남겼고, 큰 값의 행이 메모리를 채웠고, 결과 문자 집합이 잃은 글자를 그대로 보였다. 회귀 테스트는 실행하지 않았다
+- 2026-12-26 작업 738(`chromite/task-738-company-policy`): 회사 정책으로 읽기 전용인 연결의 거절 문구([company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다

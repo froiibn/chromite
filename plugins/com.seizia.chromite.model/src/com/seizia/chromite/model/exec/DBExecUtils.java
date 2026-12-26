@@ -27,6 +27,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.*;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.data.*;
@@ -1444,7 +1445,8 @@ public class DBExecUtils {
             return ModelMessages.result_set_read_only_no_connection;
         }
         if (container.isConnectionReadOnly()) {
-            return ModelMessages.result_set_read_only_connection;
+            String policyRefusal = DBPCompanyPolicy.getReadOnlyRefusal(container);
+            return policyRefusal != null ? policyRefusal : ModelMessages.result_set_read_only_connection;
         }
         if (dataSource.getInfo().isReadOnlyData()) {
             return ModelMessages.result_set_read_only_data;

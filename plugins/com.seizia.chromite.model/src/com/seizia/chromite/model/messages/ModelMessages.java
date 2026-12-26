@@ -45,6 +45,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
  * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이라는 거절 문구(model_connection_write_hours_refused) 추가 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 회사 정책의 문구(company_policy_*) 추가: 파일의 오류, 거절, 잠긴 설정의 도움말, About과 시작할 때의 알림. 정책은 모델의
+ *   개념이고 여러 번들이 같은 글을 쓴다 (작업 738, docs/chromite/company-policy.md)
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
@@ -70,6 +72,24 @@ public class ModelMessages extends NLS {
     public static String model_connection_idle_closed;
     public static String model_connection_bootstrap_refused;
     public static String model_connection_write_hours_refused;
+
+    public static String company_policy_about;
+    public static String company_policy_error_access;
+    public static String company_policy_error_duplicate;
+    public static String company_policy_error_encoding;
+    public static String company_policy_error_folder;
+    public static String company_policy_error_json;
+    public static String company_policy_error_key;
+    public static String company_policy_error_missing;
+    public static String company_policy_error_position;
+    public static String company_policy_error_type;
+    public static String company_policy_error_value;
+    public static String company_policy_error_version;
+    public static String company_policy_locked;
+    public static String company_policy_read_only_refused;
+    public static String company_policy_unusable_agent;
+    public static String company_policy_unusable_refused;
+    public static String company_policy_unusable_start;
 
     public static String model_shell_command_context_project;
     public static String model_shell_command_context_connection;

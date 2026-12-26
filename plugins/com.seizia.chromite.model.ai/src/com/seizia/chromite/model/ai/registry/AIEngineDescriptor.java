@@ -25,8 +25,11 @@ import com.seizia.chromite.model.DBPImage;
 import com.seizia.chromite.model.ai.AIConfigurationProfile;
 import com.seizia.chromite.model.ai.engine.AIEngine;
 import com.seizia.chromite.model.ai.engine.AIEngineProperties;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.impl.AbstractDescriptor;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.registry.RegistryConstants;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
 
 public class AIEngineDescriptor extends AbstractDescriptor {
@@ -121,8 +124,15 @@ public class AIEngineDescriptor extends AbstractDescriptor {
         return createEngineInstance(profile.getConfiguration());
     }
 
+    /**
+     * Every request to a provider starts here, so this is where the Agent is off while the company policy can't be read.
+     */
     @NotNull
     public AIEngine<?> createEngineInstance(@NotNull AIEngineProperties properties) throws DBException {
+        DBPCompanyPolicy policy = DBPCompanyPolicy.getCurrent();
+        if (policy.getError() != null) {
+            throw new DBException(NLS.bind(ModelMessages.company_policy_unusable_agent, policy.getFile()));
+        }
         return objectType.createInstance(AIEngine.class, properties);
     }
 }

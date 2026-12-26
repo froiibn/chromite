@@ -45,7 +45,6 @@ import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.CreateObjectMessages;
-import com.seizia.chromite.ui.swing.internal.NavigatorMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -106,6 +105,7 @@ import java.util.function.Supplier;
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
  * - 2026-12-21 이름을 받지 못하는 모델 클래스를 이름만 길에서 뺌: 그 종류의 New는 늘 "cannot be set"으로 실패했다(결함 679,
  *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  */
 final class NewObjectCommands {
 
@@ -348,7 +348,7 @@ final class NewObjectCommands {
         String title = NLS.bind(CreateObjectMessages.create_title, target.typeLabel());
         if (dataSourceContainer.isConnectionReadOnly() || DBUtils.isReadOnly(container)) {
             JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(owner),
-                SwingPlatformUI.createMessageComponent(NLS.bind(NavigatorMessages.navigator_change_restricted, dataSourceContainer.getName())),
+                SwingPlatformUI.createMessageComponent(CompanyPolicyUi.getChangeRefusal(dataSourceContainer)),
                 title, JOptionPane.WARNING_MESSAGE);
             return;
         }

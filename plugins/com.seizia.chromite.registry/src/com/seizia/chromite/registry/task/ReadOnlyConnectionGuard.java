@@ -17,6 +17,7 @@
 package com.seizia.chromite.registry.task;
 
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskHandler;
@@ -47,6 +48,7 @@ import org.jkiss.dbeaver.DBException;
  * - 2026-12-05 주석만: 쿼리 창 거절 글의 키 이름을 고침(글이 model.sql로 옮겨짐, 앱 변경 234)
  * - 2026-12-26 {@link #checkWritable}이 연결 유형의 쓰기 허용 시간 밖도 거절. 읽기 전용과 같은 일을 같은 곳에서 막는다
  *   (작업 722, docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  */
 public final class ReadOnlyConnectionGuard {
 
@@ -61,7 +63,8 @@ public final class ReadOnlyConnectionGuard {
      */
     public static void checkWritable(@NotNull DBPDataSourceContainer container) throws DBException {
         if (container.isConnectionReadOnly()) {
-            throw new DBException(RegistryMessages.task_read_only_refused);
+            String policyRefusal = DBPCompanyPolicy.getReadOnlyRefusal(container);
+            throw new DBException(policyRefusal != null ? policyRefusal : RegistryMessages.task_read_only_refused);
         }
         String hoursRefusal = DBPWriteHours.getRefusal(container);
         if (hoursRefusal != null) {

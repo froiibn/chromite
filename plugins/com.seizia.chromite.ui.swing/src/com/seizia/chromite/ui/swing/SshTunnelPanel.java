@@ -67,6 +67,7 @@ import java.util.List;
  * - 2026-11-06 최초 작성: 고급 연결 설정 (docs/chromite/swing-conn-advanced.md)
  * - 2026-11-06 화면 문구를 ConnectionMessages로 옮김(OS 언어를 따름)
  * - 2026-11-08 점프 서버 목록 편집({@link SshJumpServersDialog}) (docs/chromite/swing-conn-advanced.md "SSH 점프 서버")
+ * - 2026-12-26 원격 호스트와 포트가 바뀌면 알림: 회사 정책의 연결 규칙이 본다 (작업 738, docs/chromite/company-policy.md)
  */
 final class SshTunnelPanel extends NetworkHandlerPanel {
 
@@ -130,6 +131,9 @@ final class SshTunnelPanel extends NetworkHandlerPanel {
         });
         hostField.getDocument().addDocumentListener(createDocumentListener());
         privateKeyField.getDocument().addDocumentListener(createDocumentListener());
+        // The company policy's connection rules look at the address behind the tunnel
+        remoteHostField.getDocument().addDocumentListener(createDocumentListener());
+        remotePortSpinner.addChangeListener(e -> changeListener.run());
         authTypeCombo.addActionListener(e -> {
             updateAuthTypeFields();
             changeListener.run();

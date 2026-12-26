@@ -685,6 +685,7 @@ SWT 감사 B-C13. SWT `ConnectionPageGeneral`의 Security 묶음(읽기 전용, 
   "This connection only (N)" / "이 연결만(N)". 도구 설명에 적용되는 제한 목록. 누르면 `ConnectionRestrictionsDialog`:
   - "Use the restrictions of the connection type '…'"(연결 유형의 제한을 흐린 확인란으로 보임) 또는 "Set the restrictions of this connection"
     (데이터 편집, 구조 편집, 스크립트 실행, 데이터 가져오기 제한 확인란. 처음 고르면 연결 유형의 제한에서 시작).
+    회사 정책이 유형에 건 제한은 두 쪽 모두에서 켜진 채 잠긴다([company-policy.md](company-policy.md)).
   - 모델에서 빈 목록은 "연결 유형을 따름"이라 "이 연결만"에서 아무것도 고르지 않으면 같은 뜻이다. 그때 "With no restriction checked, the connection type's
     restrictions apply." 줄을 보인다. SWT 대화상자는 확인란만 있어 이 차이가 보이지 않았다.
   - 값은 Save에서 저장한다(`ConnectionSettingsPanel.saveConnectionProperties` → `setModifyPermissions`). 명령마다 그때 제한을 읽으므로(쿼리 창 실행

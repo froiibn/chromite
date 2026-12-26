@@ -34,6 +34,7 @@ import com.seizia.chromite.model.admin.ServerDatabaseNames;
 import com.seizia.chromite.model.admin.nativetool.NativeBackupRestore;
 import com.seizia.chromite.model.connection.DBPAuthInfo;
 import com.seizia.chromite.model.connection.DBPAuthModelDescriptor;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionBootstrap;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
@@ -168,6 +169,8 @@ import java.util.function.Supplier;
  * - 2026-12-25 로컬 클라이언트 칸의 주석에서 내려받는 클라이언트를 뺌(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  * - 2026-12-26 새 연결에 "새 연결을 읽기 전용으로"가 켜진 연결 유형을 고르면 읽기 전용 칸을 켬({@link #followTypeReadOnly}). 유형이 켠 것을
  *   사용자가 건드리지 않았을 때만 다른 유형이 끔 (작업 722, docs/chromite/production-protection.md "새 연결을 읽기 전용으로")
+ * - 2026-12-26 회사 정책의 연결 규칙: 입력한 주소가 맞으면 강제된 유형·읽기 전용·수동 커밋을 보이고 잠근다({@link #updateCompanyPolicy}).
+ *   사용자의 값은 따로 두었다가 저장한다 (작업 738, docs/chromite/company-policy.md)
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -235,6 +238,14 @@ final class ConnectionSettingsPanel extends JPanel {
     private boolean readOnlyFollowsType;
     // The type turned the box on, and the user has not touched it since
     private boolean readOnlySetByType;
+    // What the company policy forces on the entered address. While it does, the locked fields show the policy's values and
+    // the user's own are kept here, to be saved and to come back with another address
+    private DBPCompanyPolicy.Verdict policyVerdict = DBPCompanyPolicy.Verdict.NONE;
+    @Nullable
+    private DBPConnectionType ownType;
+    private boolean ownReadOnly;
+    // The chosen item of the auto-commit list while it is locked, else -1
+    private int ownAutoCommit = -1;
     private final JButton restrictionsButton = new JButton();
     // The connection's own restrictions; empty: the connection type's restrictions apply
     private List<DBPDataSourcePermission> restrictions = new ArrayList<>();
@@ -304,6 +315,7 @@ final class ConnectionSettingsPanel extends JPanel {
         this.changeListener = () -> {
             updateNetworkTabs();
             updateAddressRows();
+            updateCompanyPolicy();
             changeListener.run();
         };
 
@@ -351,6 +363,8 @@ final class ConnectionSettingsPanel extends JPanel {
         boolean tableProperties = providerDescriptors != null
             && Arrays.stream(providerDescriptors).anyMatch(descriptor -> !handledProviderProperties.contains(descriptor.getId()));
         providerPropertiesTable = tableProperties ? new ConnectionPropertiesTable(false) : null;
+
+        driverPropertiesTable.addValueListener(this::updateCompanyPolicy);
 
         add(createMainForm(databaseTypeCombo), BorderLayout.NORTH);
         optionsTabs.addTab(ConnectionMessages.settings_tab_connection_properties, createConnectionPropertiesPage());
@@ -577,18 +591,7 @@ final class ConnectionSettingsPanel extends JPanel {
             }
         }
 
-        PropertySourceCustom driverProperties = driverPropertiesTable.getSource();
-        if (driverProperties != null) {
-            // Same as DriverPropertiesDialogPage.savePropertyValues
-            Map<String, String> properties = configuration.getProperties();
-            properties.clear();
-            for (Map.Entry<String, Object> entry : driverProperties.getPropertyValues().entrySet()) {
-                String name = CommonUtils.toString(entry.getKey());
-                if (!name.isEmpty() && entry.getValue() != null) {
-                    properties.put(name, CommonUtils.toString(entry.getValue()));
-                }
-            }
-        }
+        writeDriverProperties(configuration);
         PropertySourceCustom providerProperties = providerPropertiesTable == null ? null : providerPropertiesTable.getSource();
         if (providerProperties != null) {
             // Only the listed provider properties: other ones belong to other settings (e.g. authentication)
@@ -614,6 +617,32 @@ final class ConnectionSettingsPanel extends JPanel {
             }
         }
         // The URL is built after the driver's fields: some providers build it from provider properties (Oracle)
+        writeUrl(configuration, urlMode);
+        saveConnectionProperties(target);
+        saveNetworkProfile(configuration);
+        for (ConnectionNetworkPage page : networkPages) {
+            page.saveSettings(target);
+        }
+        shellCommandsPage.saveSettings(target);
+        settingsOverrides.saveSettings(target);
+    }
+
+    private void writeDriverProperties(@NotNull DBPConnectionConfiguration configuration) {
+        PropertySourceCustom driverProperties = driverPropertiesTable.getSource();
+        if (driverProperties != null) {
+            // Same as DriverPropertiesDialogPage.savePropertyValues
+            Map<String, String> properties = configuration.getProperties();
+            properties.clear();
+            for (Map.Entry<String, Object> entry : driverProperties.getPropertyValues().entrySet()) {
+                String name = CommonUtils.toString(entry.getKey());
+                if (!name.isEmpty() && entry.getValue() != null) {
+                    properties.put(name, CommonUtils.toString(entry.getValue()));
+                }
+            }
+        }
+    }
+
+    private void writeUrl(@NotNull DBPConnectionConfiguration configuration, boolean urlMode) {
         if (urlMode) {
             configuration.setUrl(urlField.getText().trim());
         } else {
@@ -624,13 +653,6 @@ final class ConnectionSettingsPanel extends JPanel {
                 configuration.setUrl(null);
             }
         }
-        saveConnectionProperties(target);
-        saveNetworkProfile(target);
-        for (ConnectionNetworkPage page : networkPages) {
-            page.saveSettings(target);
-        }
-        shellCommandsPage.saveSettings(target);
-        settingsOverrides.saveSettings(target);
     }
 
     /**
@@ -768,12 +790,11 @@ final class ConnectionSettingsPanel extends JPanel {
      * The chosen network profile (ConnectionPageSettings.saveSettings); an unchanged choice is not written again, so that
      * an unchanged connection stays equal.
      */
-    private void saveNetworkProfile(@NotNull DataSourceDescriptor target) {
+    private void saveNetworkProfile(@NotNull DBPConnectionConfiguration configuration) {
         if (networkPages.isEmpty()) {
             return;
         }
         DBWNetworkProfile selected = getSelectedProfile();
-        DBPConnectionConfiguration configuration = target.getConnectionConfiguration();
         boolean same = selected == null
             ? CommonUtils.isEmpty(configuration.getConfigProfileName())
             : CommonUtils.equalObjects(configuration.getConfigProfileName(), selected.getProfileId())
@@ -894,7 +915,7 @@ final class ConnectionSettingsPanel extends JPanel {
                 fieldChanged(e);
             }
         };
-        for (JTextField field : List.of(urlField, serverNameField, serverField, databaseField, pathField, userField)) {
+        for (JTextField field : List.of(urlField, serverNameField, serverField, databaseField, pathField, userField, defaultCatalogField)) {
             field.getDocument().addDocumentListener(listener);
         }
         return form.getPanel();
@@ -975,6 +996,7 @@ final class ConnectionSettingsPanel extends JPanel {
             }
             updateColorButton();
             updateRestrictionsButton();
+            updateAutoCommitLock();
         });
         readOnlyCheck.addActionListener(e -> readOnlySetByType = false);
         closeIdleCheck.addActionListener(e -> closeIdleSpinner.setEnabled(closeIdleCheck.isSelected()));
@@ -1199,13 +1221,86 @@ final class ConnectionSettingsPanel extends JPanel {
         return readOnlySetByType;
     }
 
+    /**
+     * Shows and locks what the company policy forces on the address entered so far.
+     */
+    private void updateCompanyPolicy() {
+        if (loading || !DBPCompanyPolicy.getCurrent().isJudging()) {
+            return;
+        }
+        DBPConnectionConfiguration entered = new DBPConnectionConfiguration(dataSource.getConnectionConfiguration());
+        boolean urlMode = isUrlMode();
+        if (urlMode) {
+            writeAddressFromUrl(entered);
+        } else {
+            writeAddress(entered);
+        }
+        writeDriverProperties(entered);
+        if (driverFields != null) {
+            driverFields.saveSettings(entered, urlMode);
+        }
+        writeUrl(entered, urlMode);
+        saveNetworkProfile(entered);
+        for (ConnectionNetworkPage page : networkPages) {
+            page.saveSettings(dataSource, entered);
+        }
+        entered.getBootstrap().setDefaultCatalogName(CommonUtils.nullIfEmpty(defaultCatalogField.getText().trim()));
+        DBPCompanyPolicy.Verdict verdict = DBPCompanyPolicy.getCurrent().judge(dataSource, driver, entered);
+        if (verdict.equals(policyVerdict)) {
+            return;
+        }
+        // The type's defaults are for a type the user chooses
+        loading = true;
+        try {
+            if (policyVerdict.typeId() != null) {
+                connectionTypeCombo.setSelectedItem(ownType);
+            }
+            if (policyVerdict.readOnly()) {
+                readOnlyCheck.setSelected(ownReadOnly);
+            }
+            policyVerdict = verdict;
+            if (verdict.typeId() != null) {
+                ownType = (DBPConnectionType) connectionTypeCombo.getSelectedItem();
+                connectionTypeCombo.setSelectedItem(DataSourceProviderRegistry.getInstance().getConnectionType(verdict.typeId(), ownType));
+            }
+            ownReadOnly = readOnlyCheck.isSelected();
+            updateReadOnlyByType();
+            if (verdict.readOnly()) {
+                readOnlyCheck.setSelected(true);
+            }
+        } finally {
+            loading = false;
+        }
+        connectionTypeCombo.setEnabled(true);
+        CompanyPolicyUi.setLocked(connectionTypeCombo, verdict.typeId() != null);
+        readOnlyCheck.setEnabled(true);
+        CompanyPolicyUi.setLocked(readOnlyCheck, verdict.readOnly());
+    }
+
+    /**
+     * Shows manual commit, locked, while the company policy turns auto-commit off for the type.
+     */
+    private void updateAutoCommitLock() {
+        boolean locked = connectionTypeCombo.getSelectedItem() instanceof DBPConnectionType type && type.isAutocommitOffByPolicy();
+        if (locked == (ownAutoCommit >= 0)) {
+            return;
+        }
+        int own = ownAutoCommit;
+        ownAutoCommit = locked ? autoCommitCombo.getSelectedIndex() : -1;
+        autoCommitCombo.setSelectedIndex(locked ? 2 : own);
+        autoCommitCombo.setEnabled(true);
+        CompanyPolicyUi.setLocked(autoCommitCombo, locked);
+    }
+
     private void updateReadOnlyByType() {
         if (!readOnlyFollowsType || !(connectionTypeCombo.getSelectedItem() instanceof DBPConnectionType type)) {
             return;
         }
-        if (type.isNewConnectionsReadOnly() != readOnlyCheck.isSelected() && (type.isNewConnectionsReadOnly() || readOnlySetByType)) {
+        boolean readOnly = policyVerdict.readOnly() ? ownReadOnly : readOnlyCheck.isSelected();
+        if (type.isNewConnectionsReadOnly() != readOnly && (type.isNewConnectionsReadOnly() || readOnlySetByType)) {
             readOnlySetByType = type.isNewConnectionsReadOnly();
-            readOnlyCheck.setSelected(readOnlySetByType);
+            ownReadOnly = readOnlySetByType;
+            readOnlyCheck.setSelected(readOnlySetByType || policyVerdict.readOnly());
         }
     }
 
@@ -1215,13 +1310,16 @@ final class ConnectionSettingsPanel extends JPanel {
      */
     private void loadConnectionProperties(@NotNull DBPConnectionConfiguration configuration) {
         descriptionField.setText(CommonUtils.notEmpty(dataSource.getDescription()));
-        DBPConnectionType type = configuration.getConnectionType();
+        DBPConnectionType type = configuration.getOwnConnectionType();
         if (((DefaultComboBoxModel<DBPConnectionType>) connectionTypeCombo.getModel()).getIndexOf(type) < 0) {
             connectionTypeCombo.addItem(type);
         }
         connectionTypeCombo.setSelectedItem(type);
         Boolean autoCommit = configuration.getBootstrap().getDefaultAutoCommit();
+        // The chosen type may have locked the list before it had the connection's value
+        ownAutoCommit = -1;
         autoCommitCombo.setSelectedIndex(autoCommit == null ? 0 : autoCommit ? 1 : 2);
+        updateAutoCommitLock();
         loadIsolationLevels(configuration.getBootstrap().getDefaultTransactionIsolation());
         // The connection's own value only; without one the Options setting applies
         DBPPreferenceStore preferences = dataSource.getPreferenceStore();
@@ -1231,7 +1329,7 @@ final class ConnectionSettingsPanel extends JPanel {
             : separate == ModelPreferences.SeparateConnectionBehavior.NEVER ? 2 : 0);
         defaultCatalogField.setText(CommonUtils.notEmpty(configuration.getBootstrap().getDefaultCatalogName()));
         defaultSchemaField.setText(CommonUtils.notEmpty(configuration.getBootstrap().getDefaultSchemaName()));
-        readOnlyCheck.setSelected(dataSource.isConnectionReadOnly());
+        readOnlyCheck.setSelected(dataSource.isOwnConnectionReadOnly());
         restrictions = new ArrayList<>(dataSource.getModifyPermission());
         updateRestrictionsButton();
         // ConnectionPageGeneral: the connection's saved settings, not the ones a user profile may lay over them
@@ -1402,9 +1500,8 @@ final class ConnectionSettingsPanel extends JPanel {
      * The button shows whose restrictions apply and how many; the tooltip lists them.
      */
     private void updateRestrictionsButton() {
-        List<DBPDataSourcePermission> applied = !restrictions.isEmpty() ? restrictions
-            : connectionTypeCombo.getSelectedItem() instanceof DBPConnectionType type ? ConnectionRestrictionsDialog.typeRestrictions(type)
-            : List.of();
+        List<DBPDataSourcePermission> applied = connectionTypeCombo.getSelectedItem() instanceof DBPConnectionType type
+            ? ConnectionRestrictionsDialog.getApplied(restrictions, type) : restrictions;
         restrictionsButton.setText(NLS.bind(restrictions.isEmpty() ? ConnectionMessages.settings_restrictions_type
             : ConnectionMessages.settings_restrictions_own, applied.size()));
         StringBuilder tip = new StringBuilder("<html>").append(ConnectionMessages.settings_restrictions_tip); //$NON-NLS-1$
@@ -1537,11 +1634,12 @@ final class ConnectionSettingsPanel extends JPanel {
         String description = descriptionField.getText().trim();
         target.setDescription(description.isEmpty() ? null : description);
         DBPConnectionConfiguration configuration = target.getConnectionConfiguration();
-        if (connectionTypeCombo.getSelectedItem() instanceof DBPConnectionType type && !Objects.equals(type, configuration.getConnectionType())) {
-            configuration.setConnectionType(type);
+        if ((policyVerdict.typeId() != null ? ownType : connectionTypeCombo.getSelectedItem()) instanceof DBPConnectionType chosen
+            && !Objects.equals(chosen, configuration.getOwnConnectionType())) {
+            configuration.setConnectionType(chosen);
         }
         DBPConnectionBootstrap bootstrap = configuration.getBootstrap();
-        int autoCommit = autoCommitCombo.getSelectedIndex();
+        int autoCommit = ownAutoCommit >= 0 ? ownAutoCommit : autoCommitCombo.getSelectedIndex();
         bootstrap.setDefaultAutoCommit(autoCommit == 1 ? Boolean.TRUE : autoCommit == 2 ? Boolean.FALSE : null);
         // Applied when a session opens: a connected connection asks to reconnect (ConnectionDialog), and the reconnect
         // asks about open transactions first
@@ -1565,13 +1663,14 @@ final class ConnectionSettingsPanel extends JPanel {
         }
         // ConnectionPageGeneral.saveSettings: the custom color, or none (the connection type's color)
         configuration.setConnectionColor(customColorCheck.isSelected() && customColor != null ? ConnectionColors.format(customColor) : null);
-        target.setConnectionReadOnly(readOnlyCheck.isSelected());
+        target.setConnectionReadOnly(policyVerdict.readOnly() ? ownReadOnly : readOnlyCheck.isSelected());
         // ConnectionPageGeneral.saveSettings: empty restrictions are "the connection type's"
         target.setModifyPermissions(restrictions);
         target.setNavigatorSettings(navigatorSettings);
         configuration.setKeepAliveInterval((Integer) keepAliveSpinner.getValue());
         int closeIdlePeriod = (Integer) closeIdleSpinner.getValue();
-        DBPConnectionType idleType = configuration.getConnectionType();
+        // The user's own type: the idle fields were filled with its defaults
+        DBPConnectionType idleType = configuration.getOwnConnectionType();
         // Off under a type that doesn't close idle connections keeps "follow the type" (true without a period), so the
         // connection follows if the type is turned on later; off under a type that closes them opts this one out
         configuration.setCloseIdleConnection(closeIdleCheck.isSelected() || !idleType.isAutoCloseConnections());
@@ -1581,7 +1680,7 @@ final class ConnectionSettingsPanel extends JPanel {
             && (!idleType.isAutoCloseConnections() || closeIdlePeriod != idleType.getCloseIdleConnectionPeriod()) ? closeIdlePeriod : 0);
         // Idle transactions: the reminder and its period are saved only when they differ from the connection type's
         // defaults (the connection keeps following its type); the automatic rollback is saved as chosen
-        DBPConnectionType type = configuration.getConnectionType();
+        DBPConnectionType type = configuration.getOwnConnectionType();
         boolean remind = idleTxnRemindCheck.isSelected();
         configuration.setIdleTransactionReminder(remind == type.isAutoCloseTransactions() ? null : remind);
         int idleTxnPeriod = (Integer) idleTxnPeriodSpinner.getValue() * 60;

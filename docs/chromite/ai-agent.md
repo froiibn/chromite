@@ -1232,7 +1232,8 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 `AIToolPolicy.resolve(연결, 도구, 실제 분류)`는 처음 맞는 규칙을 쓴다.
 
 1. 연결이 읽기 전용이고 `writes="database"`인 WRITE/DANGEROUS 도구 → 실행 안 함(`READ_ONLY`). 설정으로 바꿀 수 없다.
-   연결 종류의 쓰기 허용 시간 밖도 같다(아래 "운영 연결").
+   연결 종류의 쓰기 허용 시간 밖도 같다(아래 "운영 연결"). 회사 정책이 읽기 전용으로 만든 연결도 여기서 막히고, 정책 파일을 읽을 수 없으면 채팅과 MCP 서버가
+   시작하지 않는다([company-policy.md](company-policy.md)).
 2. 연결별 도구 설정 `connections[c][도구]`. 단, 그 자체는 DANGEROUS가 아닌 도구(`runSql`, `changeSchema` 등)의 규칙은 그 도구의 DANGEROUS 호출을 AUTO로
    만들지 않는다(CONFIRM으로 본다, 2026-11-15). 확인 대화상자의 "이 연결에서 항상 허용"은 WRITE 호출에서만 보이므로, 이것이 없으면 합친 `changeSchema`에서
    인덱스 만들기를 허용한 것이 테이블 지우기까지 자동으로 만들었다.
@@ -3605,6 +3606,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 2026-12-26 에이전트 호출이 시작하는 DB·스키마(작업 747, `chromite/task-747-agent-call-database`): 모든 호출이 `database` 인수, `setCurrentDatabase`의 값, 연결의 기본 순서로 정한 자리에서
   시작하고 SQL의 `USE`는 그 호출에만 남음(`sessionNote`로 알림), DB 이름의 대소문자로 세션을 나눔, 거절된 `setCurrentDatabase`가 앞의 값을 남김(위 "호출이 시작하는 DB와 스키마").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트의 모든 SQL·메타데이터 도구, 수동 커밋 연결의 에이전트 트랜잭션, `USE`로 DB를 바꿔 두고 이어 일하던 대화.
+- 2026-12-26 회사 정책의 읽기 전용 연결과 읽을 수 없는 정책 파일(작업 738, `chromite/task-738-company-policy`, [company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 라이브러리 도구 후속(작업 743, `chromite/task-743-agent-library-calls`): 묻는 동안 바뀐 것을 실행하지 않음(위 "물은 것과 실행하는 것"), 모든 제공자의 객체·목록 인수를
   같은 JSON 글자로(위 "도구 호출의 인수"), PostgreSQL의 형식 맞추기와 `@schema`, 바뀐 행 수와 둘째부터의 결과(위 "Query Library 매개변수"), 스키마마다 에이전트 세션을 나눔(위 "실행 문맥").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 제공자의 도구 호출, 미리 보기가 있는 도구의 확인, 스키마를 정한 에이전트 호출, 앱의 PostgreSQL 매개변수 쿼리.

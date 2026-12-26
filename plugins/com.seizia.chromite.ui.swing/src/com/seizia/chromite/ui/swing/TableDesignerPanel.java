@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNEvent;
@@ -118,6 +119,7 @@ import java.util.Set;
  *   연결한 뒤·찾지 못한 테이블은 안내 줄({@link #getNotice})로 보이고 편집과 DB를 읽는 단추를 끔. 전에는 닫힌 연결의 옛 객체를 계속 보이고 편집하게
  *   두어, 변경 없이 다시 연결한 디자이너도 저장이 늘 거절되었다 (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 상태와 추가 단추의 도움말이 정책을 말함 (작업 738, docs/chromite/company-policy.md)
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -528,6 +530,7 @@ final class TableDesignerPanel extends JPanel {
         stateLabel.setText(session.isReadOnly() ? ToolsMessages.designer_state_read_only
             : session.isNewTable() ? ToolsMessages.designer_state_new
             : dirty ? ToolsMessages.designer_state_dirty : " ");
+        stateLabel.setToolTipText(DBPCompanyPolicy.getReadOnlyRefusal(session.getTable().getDataSource().getContainer()));
         noticeBar.setNotice(getNotice());
         host.designerChanged(this);
     }
@@ -1088,7 +1091,9 @@ final class TableDesignerPanel extends JPanel {
         private void updateAddAction() {
             boolean enabled = session.canCreate(section);
             addAction.setEnabled(enabled);
+            String policyRefusal = DBPCompanyPolicy.getReadOnlyRefusal(session.getTable().getDataSource().getContainer());
             addAction.putValue(Action.SHORT_DESCRIPTION, enabled ? ToolsMessages.designer_action_add_tip
+                : policyRefusal != null ? policyRefusal
                 : session.isReadOnly() ? ToolsMessages.designer_action_read_only
                 : !session.isCurrent() ? getNotice()
                 : session.isNewTableOnly(section) ? ToolsMessages.designer_action_new_table_only
