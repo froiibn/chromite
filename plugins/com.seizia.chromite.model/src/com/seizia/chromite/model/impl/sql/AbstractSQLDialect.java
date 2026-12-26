@@ -60,6 +60,9 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * - 2026-12-26 Chromite: {@link #getUnquotedIdentifier}가 따옴표를 벗길 때 이름 안의 두 번 쓴 닫는 따옴표도 하나로 되돌림. 전에는 선택
  *   매개변수를 준 곳과 SQL Server만 되돌려, {@code "a""b"}로 만든 테이블을 {@code a""b}로 찾았다 (결함 732, docs/chromite/model-fixes.md
  *   "따옴표가 든 이름 벗기기")
+ * - 2026-12-26 Chromite: {@link #quoteIdentifier}가 이름을 싸는 따옴표만 두 번 씀. 방언이 아는 다른 따옴표까지 두 번 써서 SQLite의
+ *   {@code a'b}가 {@code "a''b"}가 되었고, 역따옴표로만 싸는 방언(Hive 등)은 이름 안의 역따옴표를 그대로 썼다 (작업 744,
+ *   docs/chromite/model-fixes.md "따옴표가 든 이름 싸기와 나누기")
  */
 public abstract class AbstractSQLDialect implements SQLDialect {
 
@@ -526,31 +529,18 @@ public abstract class AbstractSQLDialect implements SQLDialect {
 
     @NotNull
     protected String quoteIdentifier(@NotNull String str, @NotNull String[][] quoteStrings) {
-        // Escape quote chars
-        for (String[] pair : quoteStrings) {
-            final String q1 = pair[0];
-            final String q2 = pair[1];
-            if (q1.equals(q2) && (q1.equals("\"") || q1.equals("'")) && str.contains(q1)) {
-                str = str.replace(q1, q1 + q1);
-            }
+        // Escape with first (default) quote string. The other quotes are plain characters inside it.
+        final String q1 = quoteStrings[0][0];
+        final String q2 = quoteStrings[0][1];
+        if (q1.equals(q2)) {
+            str = str.replace(q1, q1 + q1);
         }
-        // Escape with first (default) quote string
-        return quoteStrings[0][0] + str + quoteStrings[0][1];
+        return q1 + str + q2;
     }
 
     @Override
     public String getUnquotedIdentifier(String identifier) {
-        String[][] quoteStrings = this.getIdentifierQuoteStrings();
-        if (ArrayUtils.isEmpty(quoteStrings)) {
-            quoteStrings = BasicSQLDialect.DEFAULT_IDENTIFIER_QUOTES;
-        }
-        for (String[] quoteString : quoteStrings) {
-            if (identifier.startsWith(quoteString[0]) && identifier.endsWith(quoteString[1])) {
-                return DBUtils.getUnQuotedIdentifier(identifier, quoteString[0], quoteString[1])
-                    .replace(quoteString[1] + quoteString[1], quoteString[1]);
-            }
-        }
-        return identifier;
+        return DBUtils.getUnQuotedIdentifier(identifier, this.getIdentifierQuoteStrings());
     }
 
     @Override
