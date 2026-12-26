@@ -23,7 +23,10 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCSavepoint;
+import com.seizia.chromite.model.exec.DBCServerTransaction;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.DBCTransactionProbe;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
@@ -40,6 +43,7 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 /**
  * Smart commit of the query windows: on an auto-commit connection, a statement that changes data switches its session to
@@ -56,12 +60,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     되었다. 결과 표 저장이 잠시 자동 커밋을 끄는 것도 스마트 커밋으로 오인하지 않는다.</li>
  *     <li>되돌리기(트랜잭션 안전 규칙): 커밋·롤백 기록을 받으면 Job에서, 그 세션에 열린 트랜잭션이 없고 실행 중이 아닐 때만 자동 커밋으로 바꾼다.
  *     그 사이 새 문장이 트랜잭션을 열었으면 바꾸지 않고 다음 커밋·롤백을 기다린다(자동 커밋으로 바꾸면 JDBC가 그 트랜잭션을 묻지 않고 커밋한다).</li>
+ *     <li>쿼리 창에 친 COMMIT·ROLLBACK은 그 문장을 실행한 작업 스레드에서 바로 되돌린다({@link #afterStatement}). 위의 Job은 실행 작업이 끝나기
+ *     전에 돌아 "실행 중"으로 보고 그만두고, 다음 문장이 수동 커밋에서 트랜잭션을 열기 전에 돌아가야 메뉴로 끝낸 것과 같다. 글자는 언제
+ *     물을지만 정한다: 배치 안의 COMMIT, {@code COMMIT AND CHAIN}, 저장점 롤백, 실패한 COMMIT이 끝냈는지는 서버만 안다. 그래서 서버가 트랜잭션이
+ *     없다고 답할 때만 바꾸고, 빈 트랜잭션이라는 답({@code COMMIT AND CHAIN}이 연 것)에는 바꾸지 않는다.</li>
  *     <li>수동 커밋으로 바꾸는 것은 잃을 것이 없다(자동 커밋 세션에는 열린 트랜잭션이 없다). 바뀐 뒤에는 상태 줄·유휴 알림·끝내기 질문이
  *     다른 수동 커밋 세션과 똑같이 그 트랜잭션을 본다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/connection-lifecycle.md "스마트 커밋")
+ * - 2026-12-26 쿼리 창에 친 COMMIT·ROLLBACK 뒤에도 자동 커밋으로 돌아감. 전에는 되돌리는 Job이 실행 작업 때문에 그만두어 수동 커밋으로 남았다
+ *   (작업 733, docs/chromite/connection-lifecycle.md "친 COMMIT과 ROLLBACK")
  */
 final class SmartCommit {
 
@@ -70,6 +80,8 @@ final class SmartCommit {
     // Sessions the smart commit switched to manual commit; weak, so that closed sessions drop out
     private static final Set<DBCExecutionContext> switched = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final AtomicBoolean handlerRegistered = new AtomicBoolean();
+    // Anywhere in the text: a T-SQL batch needs no separator before COMMIT. A match only makes the server be asked
+    private static final Pattern TRANSACTION_END = Pattern.compile("\\b(COMMIT|ROLLBACK)\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
     private SmartCommit() {
     }
@@ -102,21 +114,59 @@ final class SmartCommit {
     }
 
     /**
-     * After a query window statement with smart commit on: remembers the session when the statement switched it from
-     * auto-commit to manual commit.
+     * After a query window statement with smart commit on, failed ones too (job thread, the statement is closed):
+     * remembers the session when the statement switched it from auto-commit to manual commit, and returns a remembered
+     * session to auto-commit when the text ended the transaction itself.
      *
+     * @param text          the text that ran
      * @param wasAutoCommit the session's mode before the statement ({@link #isAutoCommit})
      */
-    static void afterStatement(@NotNull DBCExecutionContext context, boolean wasAutoCommit) {
-        if (!wasAutoCommit || isAutoCommit(context)) {
-            return;
+    static void afterStatement(@NotNull DBCSession session, @NotNull String text, boolean wasAutoCommit) {
+        DBCExecutionContext context = session.getExecutionContext();
+        if (wasAutoCommit && !isAutoCommit(context)) {
+            if (handlerRegistered.compareAndSet(false, true)) {
+                QMUtils.registerHandler(new RecoverHandler());
+            }
+            if (switched.add(context)) {
+                log.debug("Smart commit switched " + context.getDataSource().getContainer().getName() + "::" + context.getContextName()
+                    + " to manual commit"); //$NON-NLS-1$
+            }
         }
-        if (handlerRegistered.compareAndSet(false, true)) {
-            QMUtils.registerHandler(new RecoverHandler());
+        if (switched.contains(context) && isRecoverEnabled(context.getDataSource().getContainer()) && mayEndTransaction(text)
+            && hasNoTransaction(context)) {
+            returnToAutoCommit(session.getProgressMonitor(), context);
         }
-        if (switched.add(context)) {
-            log.debug("Smart commit switched " + context.getDataSource().getContainer().getName() + "::" + context.getContextName()
-                + " to manual commit"); //$NON-NLS-1$
+    }
+
+    // END alone is COMMIT in PostgreSQL and SQLite; elsewhere in a text it closes a block or a CASE
+    private static boolean mayEndTransaction(@NotNull String text) {
+        return TRANSACTION_END.matcher(text).find() || Boolean.FALSE.equals(QMUtils.getTransactionControl(text));
+    }
+
+    /**
+     * Whether the database says that the session has no transaction, not even one that holds nothing. A database that
+     * can't be asked is judged by the query manager's record; no answer counts as a transaction.
+     */
+    private static boolean hasNoTransaction(@NotNull DBCExecutionContext context) {
+        if (!context.isConnected()) {
+            return false;
+        }
+        DBCServerTransaction answer = context instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
+        return answer == null
+            ? QMUtils.getTransactionState(context).getStatus() == QMTransactionState.Status.NONE
+            : answer.kind() == DBCServerTransaction.Kind.NONE;
+    }
+
+    // Only for a session without an open transaction: the switch would commit it
+    private static void returnToAutoCommit(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        try {
+            if (txnManager != null && !txnManager.isAutoCommit()) {
+                txnManager.setAutoCommit(monitor, true);
+            }
+            switched.remove(context);
+        } catch (DBCException e) {
+            log.debug("Cannot return to auto-commit after smart commit: " + e.getMessage()); //$NON-NLS-1$
         }
     }
 
@@ -145,23 +195,15 @@ final class SmartCommit {
                     // A new transaction started meanwhile: auto-commit would commit it without asking; wait for its end
                     return Status.OK_STATUS;
                 }
-                DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
-                try {
-                    if (txnManager != null && !txnManager.isAutoCommit()) {
-                        txnManager.setAutoCommit(monitor, true);
-                    }
-                    switched.remove(context);
-                } catch (DBCException e) {
-                    log.debug("Cannot return to auto-commit after smart commit: " + e.getMessage()); //$NON-NLS-1$
-                }
+                returnToAutoCommit(monitor, context);
                 return Status.OK_STATUS;
             }
         }.schedule();
     }
 
     /**
-     * Commits and rollbacks of the remembered sessions, from any path (Query menu, status line, COMMIT typed in the
-     * editor, the idle reminder, the exit question).
+     * Commits and rollbacks of the remembered sessions, from any path (Query menu, status line, the idle reminder, the
+     * exit question). Those typed in the query window are reported too, but {@link #afterStatement} returns their session.
      */
     private static final class RecoverHandler extends DefaultExecutionHandler {
         @NotNull

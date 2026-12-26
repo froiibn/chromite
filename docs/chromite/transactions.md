@@ -1145,6 +1145,17 @@ SQL Server에서 `INSERT`, `BEGIN TRAN`(`@@TRANCOUNT` 2), `INSERT` 뒤 입력한
 아래 "드라이버가 뒤따르는 커밋·롤백을 거절할 때"부터 문장이 끝냈다는 알림(`transactionEndedByStatement`)으로 하지만, 받아들이는 드라이버에는 전과 같은
 JDBC `commit()`을 보내므로 이것도 같다.
 
+### 여러 문장인 글의 COMMIT과 ROLLBACK (2026-12-26, 작업 733, `chromite/task-733-typed-rollback`)
+
+`SQLQuery.getType()`은 여러 문장인 글을 첫 문장으로 분류한다. 그래서 SQL Server의 `COMMIT; UPDATE …` 배치 뒤에도 `handleTransactionStatements`가 JDBC `commit()`을 보내 뒤의 UPDATE를
+묻지 않고 커밋했고, `ROLLBACK; UPDATE …` 뒤에는 `rollback()`이 UPDATE를 버렸다(메시지는 "1개 행 적용됨"). 이제 글이 COMMIT이나 ROLLBACK 문장 하나뿐일 때만 끝을 알린다
+(`SQLTransactionEnds.certainCommit`: 스크립트 작업과 Chromite Agent의 기록이 쓰는 판단). 여러 문장인 글 뒤의 상태는 서버의 답으로 정해지고, 뒤의 변경은 열린 트랜잭션에 남는다.
+
+| SQL Server, 수동 커밋, `UPDATE` 뒤 한 글로 보냄 | 전 | 후 |
+|---|---|---|
+| `ROLLBACK; UPDATE …` | 둘째 UPDATE가 사라짐 | 열린 트랜잭션에 남음, 메뉴의 롤백으로 되돌림 |
+| `COMMIT; UPDATE …` | 둘째 UPDATE가 커밋됨 | 열린 트랜잭션에 남음, 메뉴의 롤백으로 되돌림 |
+
 ### 드라이버가 뒤따르는 커밋·롤백을 거절할 때 (2026-12-10, 앱 변경 313, `chromite/typed-transaction-end-driver-refuses`)
 
 #### 문제
@@ -2353,3 +2364,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   (작업 724, `chromite/task-724-confirm-every-write`). 회귀 테스트는 실행하지 않았다
 - 2026-12-26 쿼리 관리자의 "변경" 표시(`isTransactionModifyingQuery`)가 글 전체를 봄: SQL Server 배치 뒤쪽의 변경을 세고, 읽기뿐인 WITH와 DECLARE 배치는 세지
   않는다. 스마트 커밋과 같은 판단이다([connection-lifecycle.md](connection-lifecycle.md) "바꾸는 글의 판단", 작업 730). 회귀 테스트는 실행하지 않았다
+- 2026-12-26 "여러 문장인 글의 COMMIT과 ROLLBACK"(작업 733, `chromite/task-733-typed-rollback`): SQL Server 배치의 첫 문장이 COMMIT·ROLLBACK이면 뒤 문장의 변경을 묻지 않고
+  커밋하거나 버리던 것을 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 COMMIT·ROLLBACK 문장, 쿼리 관리자의 트랜잭션 끝 행

@@ -64,6 +64,7 @@ import org.jkiss.utils.CommonUtils;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -83,6 +84,7 @@ import java.util.stream.Collectors;
  *   다시 실행해 내보내기)가 이것으로 허용·차단을 정한다(앱 변경 #139 작업 6b, docs/chromite/shardsphere.md "접두어 문장 다시 읽기")
  * - 2026-12-26 {@link #isDeleteUpdateDangerous}가 WITH 안의 WHERE 없는 DELETE·UPDATE도 봄. 본문의 종류만 보아 PostgreSQL
  *   {@code WITH x AS (DELETE FROM t RETURNING id) SELECT …}가 확인 없이 모든 행을 지웠다 (작업 730, docs/chromite/swing-sql-exec-safety.md)
+ * - 2026-12-26 {@link #getDeleteUpdateWithoutWhere}: 확인 질문이 주 문장(SELECT)이 아니라 WHERE 없는 문장의 종류를 적도록 (작업 733)
  */
 public class SQLQuery implements SQLScriptElement {
 
@@ -879,11 +881,21 @@ public class SQLQuery implements SQLScriptElement {
      * the main statement is).
      */
     public boolean isDeleteUpdateDangerous() {
-        parseQuery();
-        return isDeleteUpdateWithoutWhere(classifiedStatement);
+        return getDeleteUpdateWithoutWhere() != null;
     }
 
-    private static boolean isDeleteUpdateWithoutWhere(@Nullable Statement statement) {
+    /**
+     * The kind of the statement that makes {@link #isDeleteUpdateDangerous} true: DELETE or UPDATE, the main statement's
+     * before one of its WITH list; null when there is none.
+     */
+    @Nullable
+    public SQLQueryType getDeleteUpdateWithoutWhere() {
+        parseQuery();
+        return findDeleteUpdateWithoutWhere(classifiedStatement);
+    }
+
+    @Nullable
+    private static SQLQueryType findDeleteUpdateWithoutWhere(@Nullable Statement statement) {
         // The statement in the parentheses of a WITH item is in a wrapper, which has no WHERE of its own
         Statement body = switch (statement) {
             case ParenthesedDelete parenthesed -> parenthesed.getDelete();
@@ -899,9 +911,17 @@ public class SQLQuery implements SQLScriptElement {
             case Select select -> select.getWithItemsList();
             case null, default -> null;
         };
-        return body instanceof Delete delete && delete.getWhere() == null
-            || body instanceof Update update && update.getWhere() == null
-            || withItems != null && withItems.stream().anyMatch(item -> isDeleteUpdateWithoutWhere(item.getParenthesedStatement()));
+        if (body instanceof Delete delete && delete.getWhere() == null) {
+            return SQLQueryType.DELETE;
+        }
+        if (body instanceof Update update && update.getWhere() == null) {
+            return SQLQueryType.UPDATE;
+        }
+        return withItems == null ? null : withItems.stream()
+            .map(item -> findDeleteUpdateWithoutWhere(item.getParenthesedStatement()))
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
     }
 
     /**

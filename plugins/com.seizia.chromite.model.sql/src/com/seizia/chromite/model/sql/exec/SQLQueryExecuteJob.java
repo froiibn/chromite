@@ -113,6 +113,9 @@ import java.util.Map;
  * - 2026-12-26 Chromite: 연결 유형의 쓰기 허용 시간 밖이면 쓰는 문장을 보내기 직전에 거절({@link #isRefusedByWriteHours}). 스크립트가 도는 동안이나
  *   질문이 열려 있는 동안 시간이 끝나는 것은 실행 전의 판단이 모른다. 실행은 거기서 멈추고 열린 트랜잭션은 그대로 둔다 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 Chromite: {@link #handleTransactionStatements}는 COMMIT·ROLLBACK 하나뿐인 글 뒤에만 끝을 알림. 첫 문장의 종류만 보아 SQL Server에서
+ *   {@code COMMIT; UPDATE …} 배치의 UPDATE를 묻지 않고 커밋하고 {@code ROLLBACK; UPDATE …}의 UPDATE를 버렸다 (작업 733,
+ *   docs/chromite/transactions.md "여러 문장인 글의 COMMIT과 ROLLBACK")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -478,16 +481,19 @@ public class SQLQueryExecuteJob extends DataSourceJob {
      * confirmation or did not run must not commit or roll back. The statement ended the transaction, so the manager is told
      * so ({@link DBCTransactionManager#transactionEndedByStatement}) instead of being asked to commit or roll back: a driver
      * that refuses its own commit or rollback after it (SQLite's) must not turn the statement into an error.
+     * <p>
+     * Only for a text that is this one statement. A text of several ({@code COMMIT; DELETE …}, a T-SQL batch or a selection)
+     * is classified by its first statement, but the manager's commit or rollback would also end the transaction that its
+     * later statements began: it would commit or discard their changes without asking.
      */
     protected void handleTransactionStatements(
         @NotNull DBCTransactionManager txnManager,
         @NotNull DBCSession session,
         @NotNull SQLQuery query
     ) throws DBCException {
-        if (query.getType().equals(SQLQueryType.COMMIT)) {
-            txnManager.transactionEndedByStatement(session, true);
-        } else if (query.getType().equals(SQLQueryType.ROLLBACK)) {
-            txnManager.transactionEndedByStatement(session, false);
+        Boolean commit = SQLTransactionEnds.read(session.getDataSource(), query.getText()).certainCommit();
+        if (commit != null) {
+            txnManager.transactionEndedByStatement(session, commit);
         }
     }
 

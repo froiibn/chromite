@@ -96,6 +96,8 @@ import java.util.List;
  *   질문이 묻는다 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 {@link #checkReadOnly}: 연결 유형의 쓰기 허용 시간 밖도 거절({@link SQLReadOnlyCheck#isRefusing}) (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 목록 줄이 주 문장이 아니라 WHERE 없는 문장의 종류를 적음: WITH 안의 DELETE를 "WHERE 절이 없는 SELECT"로 적었다 (작업 733,
+ *   docs/chromite/swing-sql-exec-safety.md "WITH 안의 WHERE 없는 문장")
  */
 final class SqlExecutionSafety {
 
@@ -185,7 +187,8 @@ final class SqlExecutionSafety {
             if (drop && SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, query)) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_drop, lineOf(text, statement.offset()));
             } else if (deleteUpdate && query.isDeleteUpdateDangerous()) {
-                kind = NLS.bind(EditorMessages.editor_sql_danger_no_where, lineOf(text, statement.offset()), query.getType().name());
+                kind = NLS.bind(EditorMessages.editor_sql_danger_no_where, lineOf(text, statement.offset()),
+                    query.getDeleteUpdateWithoutWhere().name());
                 updateOrDelete = query;
             } else if (deleteUpdate && query.isTruncate()) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_truncate, lineOf(text, statement.offset()));
