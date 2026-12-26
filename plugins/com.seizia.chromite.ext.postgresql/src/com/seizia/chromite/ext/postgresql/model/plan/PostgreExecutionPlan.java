@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSavepoint;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -84,6 +85,8 @@ import java.util.Set;
  *   보아도 그 트랜잭션의 변경이 사라졌다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  * - 2026-12-27 사용자의 트랜잭션에서 저장점을 잡을 수 없으면 데이터를 바꾸는 문장의 EXPLAIN ANALYZE를 거절하고, 저장점이 없는 서버에는 저장점을
  *   보내지 않음 (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
+ * - 2026-12-27 계획이 끝날 때까지 다른 세션의 문장을 기다리게 함. EXPLAIN과 롤백 사이에 사용자가 같은 세션에서 실행한 문장이 함께 롤백됐다
+ *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  */
 public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
@@ -215,6 +218,8 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
      *     <li>No savepoint (the server or the driver has none): nothing is rolled back, since only the whole transaction could
      *     be, the user's work with it. EXPLAIN ANALYZE of a statement that changes data is refused before it is sent.</li>
      * </ul>
+     * Statements of other sessions wait meanwhile ({@link DBCTransactionManager#holdConnection}): one that joined the
+     * transaction could not be kept without keeping what EXPLAIN ANALYZE did too.
      */
     public void explain(DBCSession session)
         throws DBCException
@@ -224,7 +229,9 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
         // Whether the transaction the EXPLAIN runs in is the explainer's own: then it is rolled back as a whole
         boolean ownTransaction = false;
         DBCSavepoint savepoint = null;
+        DBCTransactionManager.ConnectionHold hold = null;
         try {
+            hold = connection.getExecutionContext().holdConnection(session);
             boolean autoCommit = connection.getAutoCommit();
             if (autoCommit && !QMUtils.isAutoCommitTransactionOpen(session.getExecutionContext())) {
                 connection.setAutoCommit(false);
@@ -279,6 +286,10 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
                 }
             } catch (SQLException | DBException e) {
                 log.error("Error closing plan analyser", e);
+            } finally {
+                if (hold != null) {
+                    hold.close();
+                }
             }
         }
     }

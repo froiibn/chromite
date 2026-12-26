@@ -166,6 +166,10 @@ import java.util.function.Predicate;
  *   상태 확인이 도는 동안의 취소는 확인이 끝날 때까지 미룬다: 확인이 취소되면 PostgreSQL이 사용자의 트랜잭션을 중단시켰다(작업 759에서 재현).
  *   문장 앞의 메타데이터 조회에서 버려진 중지는 이어지는 사용자의 문장을 막는다({@link #checkUndeliveredCancel}).
  *   연결을 끊으면 기다리던 문장은 실행되지 않고 끝난다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 {@link #rollbackOwn}: "다른 세션이 그 사이 일했으면 롤백하지 않는다"를 한 동작으로 한다. 묻고 롤백하는 사이에 시작한 사용자의
+ *   문장이 앱의 롤백에 들어갔다. {@link #holdConnection}: 변경을 만들고 되돌리는 실행 계획·표 저장과 함께 지우기의 읽기는 끝날 때까지 다른 세션의
+ *   문장을 기다리게 한다. 트랜잭션 제어 호출은 연결에서 혼자 돈다({@link #startTransactionCall}): 상태 확인이나 다른 세션의 문장과 겹치면 PostgreSQL 드라이버가
+ *   자동 커밋 세션에 트랜잭션을 열린 채 남겼다 (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -239,6 +243,18 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // during a read. Guarded by connectionLock
     private final List<Thread> directCalls = new ArrayList<>();
     private boolean probeSkipped;
+    // Threads in a transaction control call (driverCallStarted). Each thread adds and removes only itself
+    private final List<Thread> transactionCalls = new CopyOnWriteArrayList<>();
+    // The thread in rollbackOwn, from its question to the end of its rollback. Guarded by connectionLock
+    @Nullable
+    private Thread ownRollback;
+    // The last statement in the transaction that is not a metadata read, and the last one of a session other than that one's
+    // (getOtherWork). Guarded by connectionLock
+    @Nullable
+    private SessionWork lastWork;
+    @Nullable
+    private SessionWork lastOtherWork;
+    private long workCount;
     // Direct calls that wait for a tracked one. Changed holding connectionLock, read without it (driverCallEnded)
     private volatile int waitingDirectCalls;
     // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute, result open, next
@@ -775,6 +791,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 throw new SQLException(ModelMessages.model_jdbc_exception_manual_commit_transaction_open);
             }
             dbCon.setAutoCommit(autoCommit);
+            forgetWork();
         } catch (SQLException e) {
             if (restore != null && autoCommit) {
                 restore.keepManualCommit(dataSource, dbCon);
@@ -910,6 +927,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             driverCallStarted(null);
             try {
                 dbCon.commit();
+                forgetWork();
             } catch (SQLException e) {
                 if (!endedByStatement || !restoreManualCommit(dbCon, e)) {
                     throw e;
@@ -1005,6 +1023,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                     }
                 } else {
                     dbCon.rollback();
+                    forgetWork();
                 }
             } catch (SQLException e) {
                 // A rollback warning is a rollback already (below)
@@ -1029,6 +1048,99 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             QMUtils.handleUnloggedTransactionEnd(this, false, savepoint);
         }
         notifyTransactionListeners(listener -> listener.transactionRolledBack(savepoint));
+    }
+
+    /**
+     * The number of the last statement that another session sent in the current transaction. Metadata reads do not count: a
+     * rollback takes nothing from them.
+     */
+    @Override
+    public long getOtherWork(@Nullable DBCSession session) {
+        connectionLock.lock();
+        try {
+            SessionWork other = lastWork != null && lastWork.session() == session ? lastOtherWork : lastWork;
+            return other == null ? 0 : other.number();
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    /**
+     * No statement of another session starts between the question and the end of the rollback: it waits in
+     * {@link #statementExecuteStarted}. A statement that waits already, or that runs, counts as work of the other session.
+     */
+    @Override
+    public boolean rollbackOwn(@NotNull DBCSession session, long otherWork) throws DBCException {
+        connectionLock.lock();
+        try {
+            if (isJoinedByOther(session, otherWork)) {
+                return false;
+            }
+            // A metadata read, a question to the server
+            awaitOtherSessions(session);
+            if (isJoinedByOther(session, otherWork)) {
+                return false;
+            }
+            ownRollback = Thread.currentThread();
+        } catch (SQLException e) {
+            throw new JDBCException(e, this);
+        } finally {
+            connectionLock.unlock();
+        }
+        try {
+            rollback(session, null);
+        } finally {
+            connectionLock.lock();
+            try {
+                ownRollback = null;
+                connectionFree.signalAll();
+            } finally {
+                connectionLock.unlock();
+            }
+        }
+        return true;
+    }
+
+    // Called holding connectionLock
+    private boolean isJoinedByOther(@NotNull DBCSession session, long otherWork) {
+        return getOtherWork(session) > otherWork
+            || waiters.stream().anyMatch(waiter -> waiter.session != session && isWork(waiter.session));
+    }
+
+    private static boolean isWork(@NotNull DBCSession session) {
+        return session.getPurpose() != DBCExecutionPurpose.META && session.getPurpose() != DBCExecutionPurpose.META_DDL;
+    }
+
+    // The transaction ended. Called inside the driver call that ended it, before another session's statement may start
+    private void forgetWork() {
+        connectionLock.lock();
+        try {
+            lastWork = null;
+            lastOtherWork = null;
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    @NotNull
+    @Override
+    public ConnectionHold holdConnection(@NotNull DBCSession session) throws DBCException {
+        ConnectionHold hold = new ConnectionHold() {
+            @Override
+            public void close() {
+                removeExecutingStatement(this);
+            }
+        };
+        connectionLock.lock();
+        try {
+            awaitOtherSessions(session);
+            executingStatements.add(new ExecutingStatement(hold, session, Thread.currentThread()));
+        } catch (SQLException e) {
+            throw new JDBCException(e, this);
+        } finally {
+            connectionLock.unlock();
+        }
+        return hold;
     }
 
     /**
@@ -1170,6 +1282,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private record PendingEnd(@NotNull DBCSession session, boolean commit) {
     }
 
+    private record SessionWork(@NotNull DBCSession session, long number) {
+    }
+
     // A session that waits in the app for the connection ({@link #awaitConnection}); canceled by cancelWaiting
     private static final class Waiter {
         final DBCSession session;
@@ -1258,6 +1373,12 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 pendingEnd = null;
             }
             executingStatements.add(new ExecutingStatement(stmt, session, Thread.currentThread()));
+            if (isWork(session)) {
+                if (lastWork != null && lastWork.session() != session) {
+                    lastOtherWork = lastWork;
+                }
+                lastWork = new SessionWork(session, ++workCount);
+            }
         } finally {
             connectionLock.unlock();
         }
@@ -1411,7 +1532,46 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
         }
         // A question to the server goes on in several requests; a statement between them would meet its timeout
-        return !directCalls.isEmpty() || findExclusiveReader(session) != null;
+        return !directCalls.isEmpty() || isInTransactionCallElsewhere() || findExclusiveReader(session) != null;
+    }
+
+    // Called holding connectionLock
+    private boolean isInTransactionCallElsewhere() {
+        Thread current = Thread.currentThread();
+        return ownRollback != null && ownRollback != current || transactionCalls.stream().anyMatch(thread -> thread != current);
+    }
+
+    /**
+     * A transaction control call starts when no statement of another thread is in its execute call and no question to the
+     * server runs; those that come now wait until it ends. The drivers send them one after the other anyway, but pgjdbc
+     * decides before it waits whether a statement has to begin a transaction: one that waited for the switch back to
+     * auto-commit left a transaction open in the auto-commit session.
+     */
+    private void startTransactionCall() {
+        Thread current = Thread.currentThread();
+        connectionLock.lock();
+        try {
+            // Not after a disconnect, whose old connection may never answer such a statement
+            while (connection != null && (isInTransactionCallElsewhere()
+                || directCalls.stream().anyMatch(thread -> thread != current)
+                || executingStatements.stream().anyMatch(executing -> executing.thread() != current))
+            ) {
+                connectionFree.awaitUninterruptibly();
+            }
+            transactionCalls.add(current);
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    private void endTransactionCall() {
+        connectionLock.lock();
+        try {
+            transactionCalls.remove(Thread.currentThread());
+            connectionFree.signalAll();
+        } finally {
+            connectionLock.unlock();
+        }
     }
 
     // The thread that reads the result the session has to wait for, or null. A thread that reads such a result itself does
@@ -1591,7 +1751,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 return true;
             }
         }
-        return hasDriverCallsInProgress();
+        return isInTransactionCallElsewhere() || hasDriverCallsInProgress();
     }
 
     // Called holding connectionLock
@@ -2136,8 +2296,20 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * false, so such a cancel works as before.
      */
     public boolean isServingOtherSession(@NotNull DBCSession session) {
-        ExecutingStatement oldest = executingStatements.peek();
-        return oldest != null && oldest.session() != session;
+        for (ExecutingStatement e : executingStatements) {
+            // A session that works under a hold of its own thread (a save) does not wait for it: its cancel must reach the driver
+            if (e.session() != session && !(e.statement() instanceof ConnectionHold && isExecuting(session, e.thread()))) {
+                return true;
+            }
+            if (e.session() == session) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private boolean isExecuting(@NotNull DBCSession session, @NotNull Thread thread) {
+        return executingStatements.stream().anyMatch(e -> e.session() == session && e.thread() == thread);
     }
 
     /**
@@ -2146,9 +2318,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * Waits while a cancel is being sent ({@link #sendCancel}), at most {@link #CANCEL_GATE_TIMEOUT_MS}, then starts anyway.
      * Every call must be followed by {@link #driverCallEnded}.
      *
-     * @param atStart runs while the gate is held (the statement marks itself as in its call there)
+     * @param atStart runs while the gate is held (the statement marks itself as in its call there); null for a transaction
+     *                control call, which waits until it is alone ({@link #startTransactionCall})
      */
     public void driverCallStarted(@Nullable Runnable atStart) {
+        if (atStart == null) {
+            startTransactionCall();
+        }
         passCancelGate(() -> {
             driverCallsInProgress.incrementAndGet();
             if (atStart != null) {
@@ -2188,6 +2364,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      */
     public void driverCallEnded() {
         driverCallsInProgress.decrementAndGet();
+        if (transactionCalls.contains(Thread.currentThread())) {
+            endTransactionCall();
+        }
         if (waitingDirectCalls > 0) {
             connectionLock.lock();
             try {

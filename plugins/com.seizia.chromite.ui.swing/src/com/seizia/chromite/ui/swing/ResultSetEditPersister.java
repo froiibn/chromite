@@ -164,6 +164,8 @@ import java.util.function.Consumer;
  *   "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
  * - 2026-12-26 저장한 행을 다시 읽다 실패해도 열린 트랜잭션이 중단되지 않게 저장점을 둠: 저장되었다고 보인 변경이 커밋에서 롤백되었다
  *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-27 저장이 끝날 때까지 다른 세션의 문장을 기다리게 함. 저장이 실패하면 그 사이 사용자가 같은 세션에서 실행한
+ *   문장까지 롤백했다 (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -505,6 +507,28 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             }
             DBCExecutionContext context = model.getExecutionContext();
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+            try {
+                if (txnManager != null && txnManager.isSupportsTransactions()) {
+                    // A failed save is rolled back: a statement of the user must not get in between
+                    try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Hold the connection for results save");
+                         DBCTransactionManager.ConnectionHold hold = txnManager.holdConnection(session)
+                    ) {
+                        return executeUpdate(monitor, options, context, txnManager);
+                    }
+                }
+            } catch (DBCException e) {
+                return e;
+            }
+            return executeUpdate(monitor, options, context, txnManager);
+        }
+
+        @Nullable
+        private Throwable executeUpdate(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull Map<String, Object> options,
+            @NotNull DBCExecutionContext context,
+            @Nullable DBCTransactionManager txnManager
+        ) {
             boolean switchedAutoCommit = false;
             try {
                 if (txnManager != null && txnManager.isSupportsTransactions()) {

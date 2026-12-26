@@ -105,6 +105,8 @@ import java.util.List;
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  * - 2026-12-27 읽기가 연 트랜잭션을 성공한 뒤에도 끝냄. PostgreSQL·MariaDB에서 값 목록을 연 손대지 않은 창에 조회 트랜잭션이 남았다.
  *   읽는 동안 사용자가 그 세션에서 문장을 실행했으면 끝내지 않음 (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-27 읽는 동안 사용자가 문장을 실행했는지 보는 것과 롤백을 한 동작으로 함 (작업 782,
+ *   docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  */
 public final class SQLQueryColumnValues {
 
@@ -195,12 +197,12 @@ public final class SQLQueryColumnValues {
             }
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
             boolean ownTransaction = false;
-            long userWork = 0;
+            long otherWork = 0;
             DBCSavepoint savepoint = null;
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
                 // A savepoint itself opens a transaction on Oracle and SQL Server: taken only when the transaction may hold the user's work
                 // Before the question: a statement the user starts while it is asked must count as run meanwhile
-                userWork = QMUtils.getLastUserWorkTime(context);
+                otherWork = txnManager.getOtherWork(session);
                 ownTransaction = QMUtils.isNothingToLose(context);
                 if (!ownTransaction) {
                     savepoint = setReadSavepoint(monitor, context);
@@ -213,16 +215,17 @@ public final class SQLQueryColumnValues {
                 readFailed = false;
                 guard.succeeded();
             } finally {
-                if (ownTransaction && QMUtils.getLastUserWorkTime(context) != userWork) {
-                    // The user ran a statement in the session meanwhile (a window that shares it): the transaction is theirs now
-                    ownTransaction = false;
-                }
                 if (ownTransaction || readFailed && savepoint != null) {
                     // The whole transaction when it held nothing to lose before the read: it is the read's own, and it would
-                    // keep locks on the tables. Else only a failed read is undone, back to the savepoint (PostgreSQL leaves
-                    // the whole transaction aborted after it)
+                    // keep locks on the tables. Not when the user ran a statement in the session meanwhile (a window that
+                    // shares it): it is theirs then. Else only a failed read is undone, back to the savepoint (PostgreSQL
+                    // leaves the whole transaction aborted after it)
                     try {
-                        txnManager.rollback(session, ownTransaction ? null : savepoint);
+                        if (ownTransaction) {
+                            txnManager.rollbackOwn(session, otherWork);
+                        } else {
+                            txnManager.rollback(session, savepoint);
+                        }
                     } catch (Throwable rollbackError) {
                         log.debug("Can't roll back the value read", rollbackError);
                     }

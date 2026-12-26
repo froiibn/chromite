@@ -115,7 +115,6 @@ import java.util.Set;
  *   사용자의 커서·SET·스냅숏·LISTEN을 롤백했다. 사용자 문장이 든 트랜잭션은 DB의 답이 빠짐없을 때만 앱의 것이다.
  *   {@link QMTransactionState#isReadOnly()}는 열린 커서와 롤백하면 되돌아가는 SET이 있으면 거짓 (작업 769,
  *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
- * - 2026-12-27 {@link #getLastUserWorkTime}: 앱의 읽기가 도는 동안 사용자가 같은 트랜잭션에서 일했는지 (작업 769)
  */
 public class QMUtils {
 
@@ -527,22 +526,6 @@ public class QMUtils {
             return false;
         }
         return refreshTransactionState(executionContext).isNothingToLose();
-    }
-
-    /**
-     * When the user last worked in the context's current transaction (their statements and the Chromite Agent's); 0 when
-     * they did not. A command whose own transaction {@link #isNothingToLose} allowed reads it before its statements and
-     * again before the rollback: a different time means that the user joined the transaction meanwhile (the query window
-     * during an export, a window that shares the connection), and it is not the command's any more. The number of
-     * statements does not tell: a commit and a new statement can leave the same number. Reads only in-memory records.
-     */
-    public static long getLastUserWorkTime(@NotNull DBCExecutionContext executionContext) {
-        QMTransactionState state = getTransactionState(executionContext);
-        long last = state.getExecuteCount() > 0 ? state.getLastExecuteTime() : 0;
-        QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
-        QMTransactionTracker.Snapshot tracked = tracker == null ? null : tracker.get(executionContext);
-        // The state counts the Agent's statements only when the database could not answer
-        return tracked == null || tracked.unlogged() == null ? last : Math.max(last, tracked.unlogged().last());
     }
 
     /**

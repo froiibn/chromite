@@ -98,6 +98,8 @@ import java.util.TreeSet;
  * - 2026-12-19 최초 작성: 결과 표의 행을 자식 행과 함께 지우기 (P41, 결정 D26, docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기")
  * - 2026-12-26 자동 커밋에서 BEGIN으로 연 트랜잭션 안에서도 읽기 앞에 저장점을 잡음 (작업 751, docs/chromite/swing-grid-editing.md
  *   "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
+ * - 2026-12-27 읽는 동안 다른 세션의 문장을 기다리게 함. 읽기가 실패하면 그 사이 사용자가 같은 세션에서 실행한 문장까지 롤백했다
+ *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  */
 final class DeleteCascadePlanner {
 
@@ -223,8 +225,11 @@ final class DeleteCascadePlanner {
         if (DBExecUtils.isResultSetReadOnly(context)) {
             throw new DBCException("The connection is read-only: rows can't be deleted");
         }
-        try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read child rows of deleted rows")) {
-            DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        // A failed read is rolled back: a statement of the user must not get in between
+        try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read child rows of deleted rows");
+             DBCTransactionManager.ConnectionHold hold = txnManager == null ? null : txnManager.holdConnection(session)
+        ) {
             boolean ownTransaction = false;
             DBCSavepoint savepoint = null;
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
