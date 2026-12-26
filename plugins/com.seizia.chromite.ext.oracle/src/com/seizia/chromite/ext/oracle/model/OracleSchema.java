@@ -97,6 +97,8 @@ import java.util.stream.Collectors;
  *   숨은 열로 인덱스를 만들었다 (작업 744, docs/chromite/oracle-index-columns.md)
  * - 2026-12-26 테이블 하나의 외래 키를 읽을 때 UNIQUE 키를 가리키는 외래 키의 참조 테이블도 읽음. 기본 키만 찾아서 외래 키가 참조 테이블 없이
  *   읽혔다 (작업 749, docs/chromite/oracle-unique-foreign-keys.md)
+ * - 2026-12-26 테이블 캐시가 구체화된 뷰와 이름이 같은 그 테이블을 구별함({@link TableCache}). 이름으로 먼저 찾은 뒤에 목록을 읽으면 구체화된
+ *   뷰가 목록에서 빠지고 테이블이 두 번 보였다 (작업 758, docs/chromite/oracle-materialized-view-names.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1105,12 +1107,48 @@ public class OracleSchema extends OracleGlobalObject implements
 
 
 
+    /**
+     * Tables, views and materialized views. A materialized view and the table that holds its rows have the same name, and both are
+     * in the list: the name alone does not tell which of them an object is. A lookup by name gives one of the two.
+     */
     public class TableCache extends JDBCStructLookupCache<OracleSchema, OracleTableBase, OracleTableColumn> {
 
         protected TableCache()
         {
             super(OracleConstants.COLUMN_OBJECT_NAME);
             setListOrderComparator(DBUtils.nameComparator());
+        }
+
+        @Override
+        protected boolean isSameObject(@NotNull OracleTableBase cachedObject, @NotNull OracleTableBase newObject) {
+            return cachedObject.getClass() == newObject.getClass() && super.isSameObject(cachedObject, newObject);
+        }
+
+        @Nullable
+        @Override
+        public OracleTableBase refreshObject(@NotNull DBRProgressMonitor monitor, @NotNull OracleSchema owner, @NotNull OracleTableBase oldObject)
+            throws DBException
+        {
+            OracleTableBase object = super.refreshObject(monitor, owner, oldObject);
+            if (object == null || object.getClass() == oldObject.getClass()) {
+                return object;
+            }
+            // The list was read again and the name led to the other object
+            for (OracleTableBase cachedObject : getCachedObjects()) {
+                if (isSameObject(cachedObject, oldObject)) {
+                    return cachedObject;
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public void removeObject(@NotNull OracleTableBase object, boolean resetFullCache) {
+            // Only the server knows whether the table of a dropped materialized view is gone too (not one it was created on:
+            // ON PREBUILT TABLE), so the list is read again. That would lose objects not saved yet
+            super.removeObject(object, resetFullCache ||
+                object instanceof OracleMaterializedView && object.isPersisted() &&
+                    getCachedObjects().stream().allMatch(OracleTableBase::isPersisted));
         }
 
         @NotNull
