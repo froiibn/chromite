@@ -34,6 +34,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 내보내기 출력 페이지의 끝나면 명령 실행 문구(앱 변경 #371, docs/chromite/swing-data-transfer.md "끝나면 명령 실행")
  * - 2026-12-20 연결이 닫힌 뒤의 테이블 디자이너 변경 안내·저장 거절 {@code designer_changes_connection_closed}
  *   (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
+ * - 2026-12-26 쿼리의 DB·스키마를 쓸 수 없어 실행하지 않은 이유 {@code library_run_refused*}
+ *   (앱 변경 727, docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
  */
 public class ToolsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ToolsMessages"; //$NON-NLS-1$
@@ -521,6 +523,8 @@ public class ToolsMessages extends NLS {
     public static String param_error_unnamed;
     public static String param_error_no_value;
     public static String param_error_value;
+    public static String library_run_refused;
+    public static String library_run_refused_hidden;
 
     public static String library_action_save_sql;
     public static String library_action_save_sql_tip;

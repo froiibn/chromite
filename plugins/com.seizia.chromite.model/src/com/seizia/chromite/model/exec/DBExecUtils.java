@@ -106,6 +106,9 @@ import java.util.function.UnaryOperator;
  * - 2026-12-19 {@link #isGeneratedAlways(DBSAttributeBase)}: 결과 열과 테이블 열 모두에 쓰는 같은 판단. SQL 생성·SQL 내보내기가
  *   그런 열을 INSERT 열 목록과 UPDATE SET에 써서 그 글을 실행하면 서버가 거절했다 (결함 463, docs/chromite/swing-result-generate-sql.md
  *   "데이터베이스가 만드는 열")
+ * - 2026-12-26 {@link #changeDefaultObject}: 찾지 못한 DB·스키마와 서버가 받지 않은 전환을 오류로 알린다. 전에는 조용히 아무것도 하지 않아
+ *   호출자(쿼리 창, 예약 실행, 내보내기, 작업)가 세션이 있던 다른 DB에서 문장을 실행했다. 이름은 {@link #findDefaultObject}로 찾는다
+ *   (앱 변경 727, docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
  */
 public class DBExecUtils {
 
@@ -597,6 +600,12 @@ public class DBExecUtils {
         return false;
     }
 
+    /**
+     * Makes a database and/or a schema the default of the context ({@link #changeDefaultObject}). Does nothing on a
+     * connection whose sessions have no default database or schema to change.
+     *
+     * @throws DBException also when the database or schema is not found, or the session stays in another database
+     */
     public static void setExecutionContextDefaults(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSource dataSource,
@@ -619,6 +628,14 @@ public class DBExecUtils {
         }
     }
 
+    /**
+     * Finds both names before anything changes, so that a name that is not found leaves the session where it is. Names of
+     * a level the context does not change (a schema on SQL Server, a database on Oracle) are ignored: the caller compares
+     * {@link DBCExecutionContextDefaults#getCachedDefault} when such a name matters.
+     *
+     * @param curCatalogName the context's database now, if the caller knows it: not looked up again (a list may hide it)
+     * @throws DBException when the database or schema is not found, or the server did not take the database
+     */
     @SuppressWarnings("unchecked")
     public static void changeDefaultObject(
         @NotNull DBRProgressMonitor monitor,
@@ -628,30 +645,11 @@ public class DBExecUtils {
         @Nullable String curCatalogName,
         @Nullable String newObjectName) throws DBException
     {
-        DBSCatalog newCatalog = null;
-        DBSSchema newSchema = null;
+        DefaultObjects found = findDefaultObjects(monitor, rootContainer, contextDefaults, newCatalogName, curCatalogName, newObjectName);
+        DBSCatalog newCatalog = found.catalog();
+        DBSSchema newSchema = found.schema();
 
-        if (newCatalogName != null) {
-            DBSObject newInstance = rootContainer.getChild(monitor, newCatalogName);
-            if (newInstance instanceof DBSCatalog catalog) {
-                newCatalog = catalog;
-            }
-        }
-        DBSObject newObject;
-        if (newObjectName != null) {
-            if (newCatalog == null) {
-                newObject = rootContainer.getChild(monitor, newObjectName);
-            } else {
-                newObject = newCatalog.getChild(monitor, newObjectName);
-            }
-            if (newObject instanceof DBSSchema schema) {
-                newSchema = schema;
-            } else if (newObject instanceof DBSCatalog catalog) {
-                newCatalog = catalog;
-            }
-        }
-
-        boolean changeCatalog = (curCatalogName != null ? !CommonUtils.equalObjects(curCatalogName, newCatalogName) : newCatalog != null);
+        boolean changeCatalog = newCatalog != null && !newCatalog.getName().equals(curCatalogName);
 
         if (newCatalog != null && newSchema != null && changeCatalog) {
             contextDefaults.setDefaultCatalog(monitor, newCatalog, contextDefaults.supportsSchemaChange() ? newSchema : null);
@@ -660,6 +658,101 @@ public class DBExecUtils {
         } else if (newCatalog != null && changeCatalog) {
             contextDefaults.setDefaultCatalog(monitor, newCatalog, null);
         }
+        if (changeCatalog && !(newCatalog instanceof DBSInstance)) {
+            // Some contexts only log the server's refusal (SQL Server: database offline, no access). A database that is an
+            // instance of its own (PostgreSQL) reconnects, or moves the data source's default instance and not this context
+            String catalogName = contextDefaults.getCachedDefault().catalogName();
+            if (catalogName != null && !catalogName.equals(newCatalog.getName())) {
+                throw new DBException(NLS.bind(ModelMessages.error_default_database_not_changed, newCatalog.getName(), catalogName));
+            }
+        }
+    }
+
+    /**
+     * Refuses the names {@link #setExecutionContextDefaults} would refuse as not found, without changing the context: for
+     * a caller that opens or leaves a session for them first.
+     *
+     * @throws DBException when the database or schema is not found
+     */
+    public static void checkExecutionContextDefaults(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBCExecutionContext executionContext,
+        @Nullable String newInstanceName,
+        @Nullable String curInstanceName,
+        @Nullable String newObjectName
+    ) throws DBException {
+        DBSObjectContainer rootContainer = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
+        DBCExecutionContextDefaults<?, ?> contextDefaults = executionContext.getContextDefaults();
+        if (rootContainer != null && contextDefaults != null) {
+            findDefaultObjects(monitor, rootContainer, contextDefaults, newInstanceName, curInstanceName, newObjectName);
+        }
+    }
+
+    private record DefaultObjects(@Nullable DBSCatalog catalog, @Nullable DBSSchema schema) {
+    }
+
+    @NotNull
+    private static DefaultObjects findDefaultObjects(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObjectContainer rootContainer,
+        @NotNull DBCExecutionContextDefaults<?, ?> contextDefaults,
+        @Nullable String newCatalogName,
+        @Nullable String curCatalogName,
+        @Nullable String newObjectName
+    ) throws DBException {
+        DBSCatalog newCatalog = null;
+        DBSSchema newSchema = null;
+
+        DBCCachedContextDefaults current = contextDefaults.getCachedDefault();
+        if (newCatalogName != null) {
+            DBSObject newInstance = findDefaultObject(monitor, rootContainer, newCatalogName);
+            if (newInstance instanceof DBSCatalog catalog) {
+                newCatalog = catalog;
+            } else if (contextDefaults.supportsCatalogChange()
+                && !newCatalogName.equals(curCatalogName != null ? curCatalogName : current.catalogName())) {
+                throw new DBException(NLS.bind(ModelMessages.error_default_database_not_found,
+                    newCatalogName, rootContainer.getDataSource().getContainer().getName()));
+            }
+        }
+        // With a database, the name can only be a schema: not looked up where the session has no schema to change
+        if (newObjectName != null && (newCatalog == null || contextDefaults.supportsSchemaChange())) {
+            DBSObject newObject = findDefaultObject(monitor, newCatalog == null ? rootContainer : newCatalog, newObjectName);
+            if (newObject instanceof DBSSchema schema) {
+                newSchema = schema;
+            } else if (newObject instanceof DBSCatalog catalog && newCatalogName == null) {
+                newCatalog = catalog;
+            } else if (contextDefaults.supportsSchemaChange() && !newObjectName.equals(current.schemaName())) {
+                throw new DBException(NLS.bind(ModelMessages.error_default_schema_not_found,
+                    newObjectName, newCatalog == null ? rootContainer.getDataSource().getContainer().getName() : newCatalog.getName()));
+            }
+        }
+        return new DefaultObjects(newCatalog, newSchema);
+    }
+
+    /**
+     * The database or schema of a name: the one spelled exactly so, else the one the model finds ignoring case where the
+     * server does. A list that ignores case keeps one object per name; where several differ only in case (SQL Server with
+     * a case-sensitive collation) a third spelling names none of them.
+     */
+    @Nullable
+    public static DBSObject findDefaultObject(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObjectContainer container,
+        @NotNull String name
+    ) throws DBException {
+        DBSObject found = container.getChild(monitor, name);
+        if (found == null || name.equals(found.getName())) {
+            return found;
+        }
+        boolean ambiguous = false;
+        for (DBSObject child : CommonUtils.safeCollection(container.getChildren(monitor))) {
+            if (name.equals(child.getName())) {
+                return child;
+            }
+            ambiguous |= child != found && name.equalsIgnoreCase(child.getName());
+        }
+        return ambiguous ? null : found;
     }
 
     public static void recoverSmartCommit(@NotNull DBCExecutionContext executionContext) {

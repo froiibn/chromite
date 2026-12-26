@@ -791,7 +791,7 @@ PR 398의 질문(`QueryLibraryEditor.prepareExecution` → `SqlEditorPanel.confi
 - 실행이 문맥을 잡을 때(`SqlEditorPanel.getRunContext`, 작업 스레드, `openWindowContext` 바로 뒤) 바인딩의 DB/스키마(`SqlParameterBinding.getDefaultObjectNames`,
   `QueryParameterBinder`가 머리말 값을 돌려줌)를 본다. 창이 주 세션을 함께 쓰고 그 세션의 인스턴스가 데이터베이스(`DBSCatalog`, PostgreSQL)이면 PR 400의
   `QueryWindowContext.shareInstance`로 창을 그 DB의 주 세션에 묶고 그 문맥으로 실행한다. 어느 세션도 옮기지 않는다(기본 인스턴스·`search_path` 그대로).
-  그 DB의 주 세션이 없으면 Object Explorer가 그 DB를 펼칠 때와 같이 연다. 바인딩의 `applyDefaults`는 이미 맞는 기본값을 보고 아무것도 하지 않는다.
+  그 DB의 주 세션이 없으면 Object Explorer가 그 DB를 펼칠 때와 같이 연다. 바인딩의 `QueryDefaults.apply`(그때 이름 `applyDefaults`)는 이미 맞는 기본값을 보고 아무것도 하지 않는다.
 - 창은 실행 뒤에도 그 DB에 묶여 있다(DB 선택·상태 줄·탭 번호가 그 DB의 주 세션, 연결 새로 고침·끊고 다시 연결해도 그대로: 위 절의 묶음과 같음).
   머리말 Database를 비우면 묶인 DB에서 돈다.
 - `shareInstance`: 다른 DB에 묶인 창은 연결의 기본 인스턴스에도 묶는다. 전에는 기본 인스턴스이면 아무것도 하지 않아, B에 묶인 창에서 머리말 A인 실행이 B에서
@@ -821,7 +821,7 @@ PR 398의 질문(`QueryLibraryEditor.prepareExecution` → `SqlEditorPanel.confi
   바꾸지 않고 실행하면 이름에 스키마를 쓰지 않은 표가 다른 스키마의 표로 풀린다(고치기 전 세 번째 줄처럼 다른 데이터를 읽거나 쓴다). 그래서 실행하지 않고 사용자가 고르게 했다.
   PR 400도 공유 창에 개체의 스키마를 적용하지 않는다(위 절).
 - 검사는 바인딩이 실제로 바꿀 경우와 같게 했다: DB 이름으로 찾은 그 DB의 스키마(`DBExecUtils.changeDefaultObject`와 같은 조회)가 있고 지금 스키마가 아니며
-  시스템 스키마가 아닐 때만(`PostgreExecutionContext.changeDefaultSchema`는 시스템 스키마를 정하지 않음). 연결 목록에 없는 DB 이름이면 바인딩도 스키마를 찾지 못하므로 그대로 실행한다.
+  시스템 스키마가 아닐 때만(`PostgreExecutionContext.changeDefaultSchema`는 시스템 스키마를 정하지 않음). 연결 목록에 없는 DB·스키마 이름이면 창을 묶기 전에 거절한다(2026-12-26, "준 DB를 쓸 수 없는 창").
 - 고르지 않은 것: 새 질문(새 대화상자), 실행만을 위한 세션(설정 "쿼리 창마다 별도 연결"과 어긋나는 새 동작). 사용자가 SQL Server·MySQL/MariaDB의 `USE`처럼
   "공유 세션 대신 자기 세션"을 정하면 스키마도 그 결정을 따라 다시 볼 수 있다.
 
@@ -1415,6 +1415,22 @@ ERROR 행이 되었다. 또 모델의 개체 캐시는 취소된 모니터에서
 | 자리 | 바뀐 것 |
 |---|---|
 | `SqlEditorPanel.readSessionDefaults` | 받은 모니터가 취소되었으면 `VoidProgressMonitor`로 `DBUtils.refreshContextDefaultsAndReflect` |
+
+## 준 DB를 쓸 수 없는 창 (2026-12-26, 앱 변경 727)
+
+창에 DB·스키마를 주는 곳(다시 시작 복원, New Query, 개체에서 연 창, 되돌리기 스크립트 창)은 창의 자기 세션이 열릴 때 그 이름을 정한다(`openWindowContext`).
+그 DB가 없어졌거나 접근할 수 없으면 전에는 로그만 남기고 세션이 있던 DB에서 실행됐다.
+
+- 이름을 정하지 못하면 그 이유를 기억하고(`SqlEditorPanel.defaultsRefusal`) 다음 실행이나 실행 계획을 **한 번** 거절한다(`refuseWrongDefaults`). Messages에 이유가 나온다.
+  그 뒤에는 DB 선택이 보이는 DB에서 실행된다. 사용자가 오류를 읽고 다시 실행하는 것이 그 DB를 고른 것이다. 계속 막으면 창을 버려야 한다.
+- 사용자가 DB 선택에서 DB를 고르거나 연결을 바꾸면 기억한 이유를 지운다.
+- 스키마만 정하지 못했으면 DB는 정한다(`applyRestoredDatabase`). 거절은 똑같이 한 번 한다.
+- DB 선택에서 고른 DB로 옮기지 못하면(오프라인 DB 등) 오류 대화상자가 나온다. 전에는 콤보가 아무 말 없이 되돌아갔다(모델이 이제 오류를 냄).
+- 주 세션을 함께 쓰는 창은 준 이름을 정하지 않는다(위 절들). 그대로다.
+- 세션의 스키마를 바꿀 수 없는 서버(SQL Server)에서 창에 준 스키마와, PostgreSQL의 시스템 스키마는 보지 않는다. 앱이 만드는 글은 개체 이름에 스키마를 쓰고,
+  창이 있는 스키마는 DB 선택이 보인다. 쿼리 머리말의 Schema는 사용자가 적은 조건이라 거절한다.
+
+이름 비교와 오류 글은 [swing-query-library.md](swing-query-library.md) "머리말 DB를 쓸 수 없을 때"와 같다.
 
 ## upstream 대비 변경점
 
@@ -2022,3 +2038,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 트리거의 Modify·ALTER 대상 글.
 - 2026-12-25 `chromite/task-705-ddl-open-in-query-window`(작업 705): 개체 세부 정보 DDL 탭의 "쿼리 창에서 열기"가 CREATE 대상 창과 같은 길(`ObjectExplorerPanel.openCreateScript`)을 씀
   ([swing-explorer-productivity.md](swing-explorer-productivity.md) "DDL 탭의 쿼리 창에서 열기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 `chromite/task-727-default-database-not-applied`(앱 변경 727): "준 DB를 쓸 수 없는 창". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다시 시작 복원,
+  New Query, 개체에서 연 창, 실행 계획, DB 선택의 오류.

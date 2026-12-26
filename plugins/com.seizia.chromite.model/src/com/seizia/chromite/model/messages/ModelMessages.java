@@ -41,12 +41,18 @@ import org.eclipse.osgi.util.NLS;
  *   {@code DBExecUtils.getResultSetReadOnlyStatus}의 문구 (앱 변경 336, docs/chromite/swing-frontend.md "편집 가능 판단")
  * - 2026-12-20 여러 테이블 DDL 끝의 딸린 개체 단락 이름(struct_utils_object_ddl_attached_objects) 추가 (결함 529,
  *   docs/chromite/table-list-ddl.md)
+ * - 2026-12-26 기본 DB·스키마로 정할 이름을 찾지 못했거나 세션이 옮겨지지 않았다는 문구(error_default_*) 추가 (앱 변경 727,
+ *   docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
 
     public static String error_not_connected_to_database;
     public static String error_save_connection_lost;
+    public static String error_default_database_not_found;
+    public static String error_default_schema_not_found;
+    public static String error_default_database_not_changed;
+    public static String error_default_schema_not_changed;
     public static String dialog_web_download_text_known;
     public static String dialog_web_download_text_unknown;
 

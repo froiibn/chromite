@@ -483,6 +483,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-26 확인 질문이 저장한 되돌리기 스크립트를 문장의 결과와 견줌({@link #finishUndoScript}): 행 수가 같으면 여는 링크, 다르면 경고, 실패한
  *   문장의 파일은 지우고 결과를 모르면 남김. 문장이 시작한 뒤에는 끝 알림을 처리하다 실패해도 파일을 지우지 않음
  *   ({@link #settleUndoScript}). 여러 문장의 실행에서는 질문에 모두 실행 단추 (docs/chromite/undo-script.md)
+ * - 2026-12-26 실행할 DB·스키마가 연결에 없으면 창의 세션을 옮기거나 열기 전에 거절({@link #checkDefaultObjects}), 창에 준 기본 DB·스키마(복원,
+ *   New Query, 개체에서 연 창)를 자기 세션에 줄 수 없었으면 다음 실행을 한 번 거절({@link #refuseWrongDefaults}). 전에는 조용히 세션이 있던 DB에서
+ *   돌았다. 공유 세션을 떠날지는 이름을 글자 그대로 비교({@link #changesDefaults}) (앱 변경 727, docs/chromite/swing-query-library.md
+ *   "머리말 DB를 쓸 수 없을 때", docs/chromite/swing-sql-editor-session-ui.md "준 DB를 쓸 수 없는 창")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -772,6 +776,13 @@ final class SqlEditorPanel extends JPanel {
     @Nullable
     private DefaultObjectNames restoredDefaults;
     private final Object restoredDefaultsLock = new Object();
+    /**
+     * Why the restored default database/schema could not be applied to the window's own session ({@link #openWindowContext}):
+     * the next run or plan is refused with it once ({@link #refuseWrongDefaults}), as the window was meant to run
+     * elsewhere. Null when there is nothing to refuse, or after the user picked a database or changed the connection.
+     */
+    @Nullable
+    private volatile DBException defaultsRefusal;
     /**
      * The database/schema every run of the window is meant for when no binding names one ({@link #setRunDefaults}: an
      * Execute Procedure window), checked as a Query Library header is ({@link #getRunContext}); null for other windows.
@@ -1797,11 +1808,45 @@ final class SqlEditorPanel extends JPanel {
                 DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context, names.catalog(),
                     currentCatalog != null ? currentCatalog.getName() : null, names.schema());
             } catch (DBException e) {
-                // Dropped or renamed since: the window runs in the session's own default, which its picker shows
+                // Dropped or renamed since, or no access: the next run is refused once and says so; the picker shows where
+                // the session is
                 log.warn("Can't restore the default '" + names.label() + "' of query window " + fileName, e);
+                defaultsRefusal = QueryDefaults.refusal(dataSource, names.catalog(), e);
+                if (names.catalog() != null && names.schema() != null) {
+                    applyRestoredDatabase(monitor, dataSource, context, names.catalog());
+                }
             }
         }
         return context;
+    }
+
+    /**
+     * The database alone, after its schema could not be applied: the window is then at least in the right database.
+     */
+    private void applyRestoredDatabase(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBCExecutionContext context,
+        @NotNull String catalogName
+    ) {
+        String currentName = context.getContextDefaults().getCachedDefault().catalogName();
+        try {
+            DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context, catalogName, currentName, null);
+        } catch (DBException e) {
+            log.debug("Can't restore the database '" + catalogName + "' of query window " + fileName, e);
+        }
+    }
+
+    /**
+     * Refuses a run in a session that is not in the database/schema the window was given ({@link #defaultsRefusal}),
+     * once: the picker shows the session's database after that. Job thread.
+     */
+    private void refuseWrongDefaults() throws DBException {
+        DBException refusal = defaultsRefusal;
+        defaultsRefusal = null;
+        if (refusal != null) {
+            throw refusal;
+        }
     }
 
     /**
@@ -1974,6 +2019,7 @@ final class SqlEditorPanel extends JPanel {
         // They name objects of the old server
         synchronized (restoredDefaultsLock) {
             restoredDefaults = null;
+            defaultsRefusal = null;
         }
         schemaState = null;
         sourceObject = null;
@@ -2401,6 +2447,7 @@ final class SqlEditorPanel extends JPanel {
                     DBCQueryPlanner planner = SqlPlanExplainer.getPlanner(container.isConnected() ? dataSource : null);
                     // The window's session: its default schema, and its open transaction for planners that execute
                     DBCExecutionContext context = dataSource == null || !container.isConnected() ? null : openWindowContext(monitor, dataSource);
+                    refuseWrongDefaults();
                     if (dataSource == null || context == null) {
                         problem = NLS.bind(EditorMessages.editor_sql_not_connected_to, container.getName());
                     } else if (planner == null) {
@@ -2652,11 +2699,13 @@ final class SqlEditorPanel extends JPanel {
      * shared session, and every window that shares it with it (user decision 2026-11-29). The same holds for the place a
      * window's script moves its session to ({@link #setScriptPlace}), used when neither of the others is set; on
      * PostgreSQL it changes nothing. A window whose script also goes elsewhere ({@link #setScriptLeavesPlace}) takes the
-     * session of its own wherever the shared session is. Own sessions get the defaults from the binding as before. Job thread.
+     * session of its own wherever the shared session is. Own sessions get the defaults from the binding ({@link QueryDefaults}).
+     * A database or schema the connection does not have is refused before the window leaves its session. Job thread.
      *
      * @param context the window's context ({@link #openWindowContext})
-     * @throws DBException the query's schema is not the shared session's, or the window's own session does not open or
-     *                     does not take the database/schema
+     * @throws DBException the query's database/schema is not there, its schema is not the shared session's, the window's
+     *                     own session does not open or does not take the database/schema, or the window's session is not
+     *                     where the window was meant to run ({@link #refuseWrongDefaults})
      */
     @NotNull
     private DBCExecutionContext getRunContext(
@@ -2665,7 +2714,14 @@ final class SqlEditorPanel extends JPanel {
         @NotNull SqlParameterBinding binding,
         @NotNull DBCExecutionContext context
     ) throws DBException {
-        DefaultObjectNames names = binding.getDefaultObjectNames();
+        DefaultObjectNames bindingNames = binding.getDefaultObjectNames();
+        if (bindingNames == null) {
+            refuseWrongDefaults();
+        } else {
+            // The binding checks where the session is
+            defaultsRefusal = null;
+        }
+        DefaultObjectNames names = bindingNames;
         if (names == null) {
             names = runDefaults;
         }
@@ -2683,13 +2739,20 @@ final class SqlEditorPanel extends JPanel {
             if (!leavesPlace && !changesDefaults(context, names)) {
                 return context;
             }
-            DBCExecutionContext own = windowContext.openOwn(monitor, dataSource);
             if (names != null) {
+                checkDefaultObjects(monitor, dataSource, context, names);
+            }
+            DBCExecutionContext own = windowContext.openOwn(monitor, dataSource);
+            if (names != null && names != bindingNames) {
                 DBCExecutionContextDefaults<?, ?> ownDefaults = own.getContextDefaults();
                 DBSCatalog ownCatalog = ownDefaults != null ? ownDefaults.getDefaultCatalog() : null;
                 String ownCatalogName = ownCatalog != null ? ownCatalog.getName() : null;
-                DBExecUtils.setExecutionContextDefaults(monitor, dataSource, own,
-                    names.catalog() != null ? names.catalog() : ownCatalogName, ownCatalogName, names.schema());
+                try {
+                    DBExecUtils.setExecutionContextDefaults(monitor, dataSource, own,
+                        names.catalog() != null ? names.catalog() : ownCatalogName, ownCatalogName, names.schema());
+                } catch (DBException e) {
+                    throw QueryDefaults.refusal(dataSource, names.catalog(), e);
+                }
             }
             return own;
         }
@@ -2697,6 +2760,7 @@ final class SqlEditorPanel extends JPanel {
             // A PostgreSQL script does not switch databases and names its schema: the window runs where it is
             return context;
         }
+        checkDefaultObjects(monitor, dataSource, context, names);
         DBCExecutionContext runContext = context;
         if (names.catalog() != null) {
             DBCExecutionContext shared = windowContext.shareInstance(monitor, dataSource, names.catalog());
@@ -2707,15 +2771,36 @@ final class SqlEditorPanel extends JPanel {
         DBCExecutionContextDefaults<?, ?> defaults = runContext.getContextDefaults();
         DBSCatalog catalog = defaults != null ? defaults.getDefaultCatalog() : null;
         if (names.schema() == null || catalog == null || names.catalog() != null && !names.catalog().equals(catalog.getName())) {
-            // A database the connection does not list by that name: the binding finds no schema to set either
             return runContext;
         }
-        // The schema the binding would set (DBExecUtils.changeDefaultObject looks it up the same way); a system schema is never set
+        // The schema the binding would set (DBExecUtils.changeDefaultObject looks it up the same way); a system schema is
+        // never set, and the binding refuses it
         DBSObject schema = catalog.getChild(monitor, names.schema());
         if (schema instanceof DBSSchema && schema != defaults.getDefaultSchema() && !DBUtils.isSystemObject(schema)) {
             throw new DBException(NLS.bind(EditorMessages.editor_sql_query_schema_shared, names.schema()));
         }
         return runContext;
+    }
+
+    /**
+     * Refuses a run whose database or schema the connection does not have, before the window leaves the session it shares:
+     * nothing is opened or moved for it.
+     */
+    private static void checkDefaultObjects(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBCExecutionContext context,
+        @NotNull DefaultObjectNames names
+    ) throws DBException {
+        DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
+        DBSCatalog current = defaults != null ? defaults.getDefaultCatalog() : null;
+        String currentName = current != null ? current.getName() : null;
+        try {
+            DBExecUtils.checkExecutionContextDefaults(monitor, dataSource, context,
+                names.catalog() != null ? names.catalog() : currentName, currentName, names.schema());
+        } catch (DBException e) {
+            throw QueryDefaults.refusal(dataSource, names.catalog(), e);
+        }
     }
 
     /**
@@ -2732,8 +2817,9 @@ final class SqlEditorPanel extends JPanel {
 
     /**
      * Whether making the names the context's defaults would change them, as {@code DBExecUtils.changeDefaultObject} does: a
-     * database where the context changes databases, a schema where it changes schemas (names compared ignoring case, as
-     * the Query Library binding does). In-memory model data only.
+     * database where the context changes databases, a schema where it changes schemas. Names are compared exactly: on
+     * a server that tells them apart (MySQL on Linux) names that differ in case are two databases, and the shared session
+     * would be moved. In-memory model data only.
      */
     private static boolean changesDefaults(@NotNull DBCExecutionContext context, @NotNull DefaultObjectNames names) {
         DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
@@ -2742,8 +2828,8 @@ final class SqlEditorPanel extends JPanel {
         }
         DBSCatalog catalog = defaults.getDefaultCatalog();
         DBSSchema schema = defaults.getDefaultSchema();
-        return names.catalog() != null && defaults.supportsCatalogChange() && (catalog == null || !names.catalog().equalsIgnoreCase(catalog.getName()))
-            || names.schema() != null && defaults.supportsSchemaChange() && (schema == null || !names.schema().equalsIgnoreCase(schema.getName()));
+        return names.catalog() != null && defaults.supportsCatalogChange() && (catalog == null || !names.catalog().equals(catalog.getName()))
+            || names.schema() != null && defaults.supportsSchemaChange() && (schema == null || !names.schema().equals(schema.getName()));
     }
 
     /**
@@ -4233,6 +4319,7 @@ final class SqlEditorPanel extends JPanel {
         String currentCatalogName = state.reader().getDefaultCatalogName();
         String newCatalogName = object instanceof DBSCatalog ? object.getName() : currentCatalogName;
         String newSchemaName = object instanceof DBSSchema ? object.getName() : null;
+        defaultsRefusal = null;
         // Reads that are still running show the old default; drop them
         schemaSerial++;
         schemaCombo.setEnabled(false);
