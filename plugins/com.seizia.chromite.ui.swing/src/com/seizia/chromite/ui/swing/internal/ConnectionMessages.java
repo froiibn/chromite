@@ -66,6 +66,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 개체 탐색기 보기({@code settings_explorer_*})와 JDBC URL로 새 연결({@code dialog_from_url*}, {@code url_dialog_*})
  *   (앱 변경 399, docs/chromite/swing-conn-advanced.md "개체 탐색기 보기", docs/chromite/swing-frontend.md "JDBC URL로 새 연결")
  * - 2026-12-16 열린 SSH 터널 목록({@code tunnels_*}) (앱 변경 428, docs/chromite/swing-conn-advanced.md "SSH 터널 목록")
+ * - 2026-12-27 답이 오지 않은 커밋 {@code idle_txn_commit_lost}, {@code lost_txn_commit_message}. {@code lost_txn_message}와
+ *   {@code lost_txn_note}는 변경이 이미 사라졌다고 단정하지 않음 (작업 797, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class ConnectionMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ConnectionMessages"; //$NON-NLS-1$
@@ -539,6 +541,7 @@ public class ConnectionMessages extends NLS {
     public static String idle_txn_error;
     public static String idle_txn_commit_rolled_back;
     public static String idle_txn_commit_unknown;
+    public static String idle_txn_commit_lost;
     public static String recovery_aborted_title;
     public static String recovery_aborted_message;
     public static String recovery_reconnect_title;
@@ -563,6 +566,7 @@ public class ConnectionMessages extends NLS {
     // ... when sessions with open transactions lost their connection (ExitTransactionCheck)
     public static String lost_txn_checking;
     public static String lost_txn_message;
+    public static String lost_txn_commit_message;
     public static String lost_txn_note;
     public static String lost_txn_discard;
 

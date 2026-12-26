@@ -258,6 +258,9 @@ import java.util.function.Consumer;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 자동 커밋에서 BEGIN으로 연 트랜잭션이 있으면 수동 커밋처럼 저장하고 커밋을 보이고, 저장이 열린 트랜잭션에 있다고 알림
  *   (작업 751, docs/chromite/swing-grid-editing.md "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
+ * - 2026-12-27 커밋의 답이 오지 않은 저장은 저장 여부를 알 수 없다고 알리고 변경을 보류로 남김. 커밋 전에 연결이 끊긴 저장, 롤백하지 못한 저장,
+ *   자동 커밋을 되돌리지 못한 저장도 따로 알림. 전에는 모두 "아무것도 저장하지 않음"이라고 했다
+ *   (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1822,7 +1825,7 @@ final class ResultSetGrid extends JPanel {
     private void finishSave(@NotNull String tableName, @NotNull ResultSetEditPersister.Outcome outcome, long startTime) {
         Throwable error = outcome.error();
         if (error != null && outcome.transaction() == ResultSetEditPersister.TransactionMode.OPEN_TRANSACTION
-            && outcome.rollback() == DBDResultSetDataUpdater.FailedSaveRollback.KEPT) {
+            && outcome.rollback() == DBDResultSetDataUpdater.FailedSaveRollback.KEPT && !outcome.connectionLost()) {
             // The grid stays in saving state until the answer is carried out: it decides which rows count as saved
             askAfterFailedSave(tableName, outcome, error);
             return;
@@ -1831,7 +1834,11 @@ final class ResultSetGrid extends JPanel {
         List<ResultSetEditModel.Row> refreshRows = acceptExecuted(outcome);
         Throwable commitError = outcome.commitError();
         SwingIdleTransactionService.FailedCommit failedCommit = outcome.failedCommit();
-        if (error == null && commitError != null && failedCommit == SwingIdleTransactionService.FailedCommit.ROLLED_BACK) {
+        if (failedCommit == SwingIdleTransactionService.FailedCommit.LOST) {
+            reportSaveUnknown(tableName, error != null ? error : commitError, EditorMessages.editor_grid_commit_unknown);
+        } else if (error != null && outcome.connectionLost()) {
+            reportSaveInterrupted(tableName, error, outcome.transaction());
+        } else if (error == null && commitError != null && failedCommit == SwingIdleTransactionService.FailedCommit.ROLLED_BACK) {
             // The database ended the transaction at the failed commit: nothing was saved, the changes stay pending
             reportSaveError(tableName, commitError, GridEditMessages.gridedit_commit_rolled_back);
         } else if (error == null) {
@@ -1863,6 +1870,10 @@ final class ResultSetGrid extends JPanel {
             }
         } else {
             reportSaveError(tableName, error, outcome.transaction(), outcome.rollback(), !outcome.executedRows().isEmpty());
+        }
+        if (outcome.manualCommit()) {
+            host.appendError(EditorMessages.editor_grid_manual_commit);
+            host.showMessages();
         }
     }
 
@@ -1953,7 +1964,9 @@ final class ResultSetGrid extends JPanel {
         boolean partlyApplied
     ) {
         String applied = switch (transaction) {
-            case SAVE_TRANSACTION -> EditorMessages.editor_grid_rollback_save;
+            case SAVE_TRANSACTION -> rollback == DBDResultSetDataUpdater.FailedSaveRollback.FAILED
+                ? EditorMessages.editor_grid_rollback_failed
+                : EditorMessages.editor_grid_rollback_save;
             case OPEN_TRANSACTION -> switch (rollback) {
                 case SERVER_ENDED -> EditorMessages.editor_grid_rollback_server;
                 // The user chose Keep (askAfterFailedSave)
@@ -1975,6 +1988,34 @@ final class ResultSetGrid extends JPanel {
         host.appendError(NLS.bind(EditorMessages.editor_grid_cant_save, tableName, applied) + "\n" + ErrorText.describe(error)); //$NON-NLS-1$
         host.showMessages();
         transientStatus = NLS.bind(EditorMessages.editor_grid_save_failed, getChangeCount());
+        updateState();
+    }
+
+    /**
+     * The connection was lost while the statements of a save ran: in a transaction nothing was committed yet, without
+     * transactions the statement that was running may have been done.
+     */
+    private void reportSaveInterrupted(
+        @NotNull String tableName,
+        @NotNull Throwable error,
+        @NotNull ResultSetEditPersister.TransactionMode transaction
+    ) {
+        if (transaction == ResultSetEditPersister.TransactionMode.NONE) {
+            reportSaveUnknown(tableName, error, EditorMessages.editor_grid_statement_unknown);
+        } else {
+            reportSaveError(tableName, error, EditorMessages.editor_grid_lost_before_commit);
+        }
+    }
+
+    /**
+     * It is not known whether the changes were saved. They stay pending, and only the user's next save sends them again.
+     *
+     * @param message {@code {0}} = the table
+     */
+    private void reportSaveUnknown(@NotNull String tableName, @NotNull Throwable error, @NotNull String message) {
+        host.appendError(NLS.bind(message, tableName) + "\n" + ErrorText.describe(error)); //$NON-NLS-1$
+        host.showMessages();
+        transientStatus = NLS.bind(EditorMessages.editor_grid_save_unknown, getChangeCount());
         updateState();
     }
 

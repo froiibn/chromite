@@ -166,6 +166,9 @@ import java.util.function.Consumer;
  *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  * - 2026-12-27 저장이 끝날 때까지 다른 세션의 문장을 기다리게 함. 저장이 실패하면 그 사이 사용자가 같은 세션에서 실행한
  *   문장까지 롤백했다 (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
+ * - 2026-12-27 저장 트랜잭션의 끝을 아는 만큼만 넘김: 커밋의 답이 오지 않음, 롤백 실패, 커밋 전에 연결이 끊김, 커밋했지만 자동 커밋을 되돌리지
+ *   못함. 전에는 모두 "롤백하여 아무것도 저장하지 않음"이었고, 롤백하지 못한 트랜잭션은 자동 커밋을 되돌리면서 커밋되었다
+ *   (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -178,12 +181,16 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
      * @param executedRows   rows whose statements ran and stay applied
      * @param zeroRowChanges statements that changed no rows
      * @param transaction    how the changes were committed
-     * @param rollback       what a failed save in a transaction undid
+     * @param rollback       what a failed save in a transaction undid; for a save transaction only {@code FAILED} (its
+     *                       statements are still in the session's transaction) or {@code NONE}
      * @param committed      Save and Commit committed the open transaction
      * @param commitError    Save and Commit ran the save's statements but the commit failed or was canceled
      * @param failedCommit   what the database said about the transaction after a failed commit: still open (the save's
      *                       statements stay in it, also after a canceled commit), rolled back (nothing was saved; no
-     *                       executed rows) or unknown; {@code OPEN} when no commit failed
+     *                       executed rows) or unknown; {@code LOST} (also of a save transaction) when the server did not
+     *                       answer: no executed rows, the changes may or may not be saved; {@code OPEN} when no commit failed
+     * @param connectionLost the connection was lost before the commit was sent
+     * @param manualCommit   auto-commit was switched off for the save and could not be switched on again
      * @param generatedKeys  puts the generated keys of the executed INSERTs into their rows; run in the EDT before the
      *                       executed rows are accepted as saved, and not when they are not (a failed save rolled back)
      */
@@ -199,6 +206,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         boolean committed,
         @Nullable Throwable commitError,
         @NotNull SwingIdleTransactionService.FailedCommit failedCommit,
+        boolean connectionLost,
+        boolean manualCommit,
         @NotNull Runnable generatedKeys
     ) {
     }
@@ -488,6 +497,9 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @Nullable
         private Throwable commitError;
         private SwingIdleTransactionService.FailedCommit failedCommit = SwingIdleTransactionService.FailedCommit.OPEN;
+        private boolean connectionLost;
+        private boolean saveRollbackFailed;
+        private boolean manualCommit;
 
         SaveJob(@NotNull ResultSetSaveSettings settings, boolean commit, @NotNull Consumer<Outcome> done) {
             super(ResultSetEditPersister.this, false, settings, null, model.getExecutionContext());
@@ -546,6 +558,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             }
             // A cancel during the statements ends them as a failed save: the engine undid what they did and says what
             Throwable error = super.executeUpdate(monitor, options);
+            connectionLost = error != null && SwingIdleTransactionService.isConnectionLost(context, error);
             if (switchedAutoCommit) {
                 if (error == null && monitor.isCanceled()) {
                     // Canceled after every statement ran, before the commit: the save transaction is rolled back whole
@@ -570,7 +583,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 }
                 if (commitError != null) {
                     // The database may have ended the transaction at the failed commit (a deferred constraint): ask it
-                    failedCommit = SwingIdleTransactionService.checkFailedCommit(context);
+                    failedCommit = SwingIdleTransactionService.checkFailedCommit(monitor, context, commitError);
                 }
             }
             return error;
@@ -589,6 +602,9 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                         txnManager.commit(session);
                     } catch (DBCException e) {
                         error = e;
+                        if (SwingIdleTransactionService.checkFailedCommit(monitor, context, e) == SwingIdleTransactionService.FailedCommit.LOST) {
+                            failedCommit = SwingIdleTransactionService.FailedCommit.LOST;
+                        }
                     }
                 }
                 if (error != null) {
@@ -596,16 +612,21 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                         txnManager.rollback(session, null);
                     } catch (DBCException e) {
                         log.debug("Error rolling back results save", e);
+                        saveRollbackFailed = true;
                     }
                 }
+            }
+            if (saveRollbackFailed) {
+                // Switching to auto-commit would commit what could not be rolled back
+                manualCommit = true;
+                return error;
             }
             try {
                 txnManager.setAutoCommit(monitor, true);
             } catch (DBCException e) {
+                // Not an error of the save: it is committed or rolled back already
                 log.warn("Can't restore auto-commit mode after saving results", e);
-                if (error == null) {
-                    error = e;
-                }
+                manualCommit = true;
             }
             return error;
         }
@@ -614,10 +635,12 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         protected void handleCompletion(@Nullable Throwable error) {
             // Statements of a rolled back save transaction are not applied, whatever ran before the error. Without a
             // savepoint the statements before the error stay in the open transaction until the user's answer (KEPT).
-            // A failed commit that the database answered with a rollback took every statement of the save with it.
+            // A failed commit that the database answered with a rollback took every statement of the save with it; one that
+            // was not answered may have.
             boolean keepExecuted = error == null && failedCommit != SwingIdleTransactionService.FailedCommit.ROLLED_BACK
+                    && failedCommit != SwingIdleTransactionService.FailedCommit.LOST
                 || transaction == TransactionMode.NONE
-                || transaction == TransactionMode.OPEN_TRANSACTION && getFailedSaveRollback() == FailedSaveRollback.KEPT;
+                || transaction == TransactionMode.OPEN_TRANSACTION && getFailedSaveRollback() == FailedSaveRollback.KEPT && !connectionLost;
             List<ResultSetEditModel.Row> executedRows = new ArrayList<>();
             int inserted = 0;
             int updated = 0;
@@ -637,8 +660,10 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 deleted = (int) Math.max(0, getDeleteStats().getRowsUpdated());
             }
             List<StatementInfo> keyStatements = keepExecuted ? new ArrayList<>(insertStatements) : List.of();
+            FailedSaveRollback rollback = transaction != TransactionMode.SAVE_TRANSACTION ? getFailedSaveRollback()
+                : saveRollbackFailed ? FailedSaveRollback.FAILED : FailedSaveRollback.NONE;
             Outcome outcome = new Outcome(error, executedRows, inserted, updated, deleted, zeroRowChanges, transaction,
-                getFailedSaveRollback(), committed, commitError, failedCommit, () -> {
+                rollback, committed, commitError, failedCommit, connectionLost, manualCommit, () -> {
                     // Generated keys of the inserted rows, as SWT reflectKeysUpdate
                     for (StatementInfo statement : keyStatements) {
                         if (statement.isExecuted()) {

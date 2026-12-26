@@ -132,7 +132,7 @@ mvn -B -fae verify -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing *>
 |---|---|
 | 같은 연결의 두 창에서 각각 `UPDATE` 뒤 한 창에서 Commit | 다른 창의 트랜잭션은 그대로 |
 | 한 창의 세션을 서버에서 끊고(`pg_terminate_backend`) 그 창에서 실행 | 그 창 세션만 다시 열고 잃은 문장 수를 알림, 다른 창의 트랜잭션은 그대로 |
-| 끊긴 세션의 창 닫기 | Discard / Cancel 질문(서버가 이미 롤백함) |
+| 끊긴 세션의 창 닫기 | Discard / Cancel 질문(커밋하지 않은 것은 서버가 롤백함) |
 
 ### 오류 복구와 열린 트랜잭션 (#120)
 

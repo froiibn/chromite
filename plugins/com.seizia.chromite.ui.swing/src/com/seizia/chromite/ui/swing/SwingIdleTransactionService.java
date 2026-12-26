@@ -20,7 +20,9 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
@@ -36,10 +38,13 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.ActionEvent;
+import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -97,10 +102,14 @@ import java.util.function.Consumer;
  *   알 수 없으면 둘 다 주장하지 않는 글로 알린다(앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  * - 2026-12-15 사용자가 고른 커밋·롤백이 트랜잭션을 끝내면 정보 알림({@link #showTransactionEnded}, SWT 커밋·롤백 알림, 설정은
  *   Options &gt; Notifications). 끝내지 못했거나 실패하면 알리지 않음 (앱 변경 392 P29, 결정 D4, docs/chromite/transactions.md "커밋·롤백 뒤 알림")
+ * - 2026-12-27 커밋의 답이 오지 않은 때({@link FailedCommit#LOST})를 가려, 저장되었는지 알 수 없다고 알림. DB에 묻기 전에 오류와 연결로
+ *   판단한다: 연결이 없으면 묻기가 "트랜잭션 없음"으로 답할 수 있다 (작업 797, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class SwingIdleTransactionService implements UIServiceIdleTransactions {
 
     private static final Log log = Log.getLog(SwingIdleTransactionService.class);
+
+    private static final String SQL_STATE_CONNECTION = "08"; //$NON-NLS-1$
 
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss"); //$NON-NLS-1$
 
@@ -366,7 +375,7 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
                 } catch (Exception e) {
                     error = e;
                     if (commit) {
-                        failedCommit = checkFailedCommit(context);
+                        failedCommit = checkFailedCommit(monitor, context, e);
                     }
                 }
                 boolean finalDone = done;
@@ -425,17 +434,35 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
         /** The database ended the transaction at the failed commit: nothing of it was saved. */
         ROLLED_BACK,
         /** The database could not tell (no transaction probe for it, or the question failed). */
-        UNKNOWN
+        UNKNOWN,
+        /** The answer to the commit never came (the connection was lost, a timeout): it may or may not have been done. */
+        LOST
     }
 
     /**
-     * After a commit failed, asks the database whether the transaction is still there ({@link QMUtils#refreshTransactionState},
+     * What a failed commit left. Without an answer from the server the outcome is not known, and there is no session to
+     * ask in. Otherwise asks the database whether the transaction is still there ({@link QMUtils#refreshTransactionState},
      * the query manager's transaction probe) instead of assuming it is: a database may end it at the failed commit
      * (PostgreSQL and Oracle when a deferred constraint fails, SQL Server when it already rolled the transaction back).
      * Nothing is committed or rolled back here. Runs a server round trip; never call in the EDT.
+     *
+     * @param error the error of the commit
      */
     @NotNull
-    static FailedCommit checkFailedCommit(@NotNull DBCExecutionContext context) {
+    static FailedCommit checkFailedCommit(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext context,
+        @NotNull Throwable error
+    ) {
+        boolean sessionGone = isSessionGone(monitor, context);
+        if (sessionGone || isConnectionLost(context, error) || isTimeout(error)) {
+            if (sessionGone) {
+                // The caller says that the outcome is not known. A transaction still recorded as open would later be called
+                // rolled back with the session
+                TransactionRecoveryGuard.discardLostTransaction(context);
+            }
+            return FailedCommit.LOST;
+        }
         QMTransactionState state = QMUtils.refreshTransactionState(context);
         if (!state.isServerChecked()) {
             return FailedCommit.UNKNOWN;
@@ -445,6 +472,62 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
             case NONE -> FailedCommit.ROLLED_BACK;
             default -> FailedCommit.UNKNOWN;
         };
+    }
+
+    /**
+     * For a commit that an operation sends before its own work: the sentence that its outcome is not known, in front of
+     * the operation's error, or an empty text when the server answered.
+     *
+     * @param error the error of the commit
+     */
+    @NotNull
+    static String describeUnansweredCommit(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext context,
+        @NotNull Throwable error
+    ) {
+        return checkFailedCommit(monitor, context, error) != FailedCommit.LOST ? "" //$NON-NLS-1$
+            : NLS.bind(ConnectionMessages.idle_txn_commit_lost, context.getDataSource().getContainer().getName()) + "\n\n"; //$NON-NLS-1$
+    }
+
+    private static boolean isSessionGone(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
+        try {
+            context.checkContextAlive(monitor);
+            return false;
+        } catch (DBException e) {
+            log.debug("The session is gone after the failed commit: " + e.getMessage()); //$NON-NLS-1$
+            return true;
+        }
+    }
+
+    private static boolean isTimeout(@NotNull Throwable error) {
+        for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+            if (cause instanceof SQLTimeoutException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The error says that the connection was lost: the driver's error assistant or an SQLState of class 08 (connection
+     * exception). Suppressed errors count too: the model's save reports a loss after which it reconnected that way
+     * ({@code DBExecUtils.tryExecuteReconnectOnly}).
+     */
+    static boolean isConnectionLost(@NotNull DBCExecutionContext context, @NotNull Throwable error) {
+        for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+            if (DBExecUtils.discoverErrorType(context.getDataSource(), cause) == DBPErrorAssistant.ErrorType.CONNECTION_LOST
+                || cause instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith(SQL_STATE_CONNECTION)
+            ) {
+                return true;
+            }
+            for (Throwable suppressed : cause.getSuppressed()) {
+                if (isConnectionLost(context, suppressed)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -459,6 +542,7 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
             case OPEN -> notEnded;
             case ROLLED_BACK -> ConnectionMessages.idle_txn_commit_rolled_back;
             case UNKNOWN -> ConnectionMessages.idle_txn_commit_unknown;
+            case LOST -> ConnectionMessages.idle_txn_commit_lost;
         }, connection);
     }
 

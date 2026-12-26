@@ -19,13 +19,11 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
-import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.ai.tools.AgentSql;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.DBCSession;
-import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.struct.DBSInstance;
@@ -77,7 +75,7 @@ import java.util.function.Function;
  *     같은 찾기·질문·끝내기를 그 연결 하나에 한다. 취소하면 끊지 않고 트랜잭션도 그대로 둔다. 끊기, 다시 연결, 삭제,
  *     연결 편집 뒤 다시 연결이 모두 {@code ConnectionCommands}의 한 끊기 경로를 지나므로 그곳에서 부른다.</li>
  *     <li>연결이 끊긴 세션({@link TransactionRecoveryGuard#isSessionLost}): 커밋·롤백이 끊긴 연결에서 실패해 창을 닫거나 연결을 끊을 수 없었다.
- *     끊긴 세션의 트랜잭션은 서버가 이미 롤백했으므로 커밋·롤백 대신 버리기·취소를 묻는다. 살아 있는 세션과 섞이면 한 질문에서 살아 있는 세션은
+ *     끊긴 세션에서는 끝낼 수 없으므로 커밋·롤백 대신 버리기·취소를 묻는다. 서버는 커밋하지 않은 것을 롤백하지만, 답이 오지 않은 커밋은 되었을 수 있다. 살아 있는 세션과 섞이면 한 질문에서 살아 있는 세션은
  *     커밋·롤백을 묻고 끊긴 세션은 버린다고 적는다. 확인이 답하지 않아 살아 있다고 본 세션이 커밋·롤백에서 연결 끊김 오류를 내면 그때 버리기를 묻는다.</li>
  * </ul>
  *
@@ -125,6 +123,8 @@ import java.util.function.Function;
  * - 2026-12-26 {@link #confirmObjectChange}: 질문이 열려 있는 동안 연결 유형의 쓰기 허용 시간이 끝났으면 거절. 쓰지 않는 백업은 질문만 하는
  *   {@link #confirmOpenTransactions}를 부름 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 고른 커밋의 답이 오지 않고 연결이 끊겼으면 변경이 저장되었는지 알 수 없다고 물음. 전에는 "커밋하지 않은 변경은 이미
+ *   사라졌습니다"라고 했는데 서버가 커밋했을 수 있다 (작업 797, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class ExitTransactionCheck {
 
@@ -298,7 +298,7 @@ final class ExitTransactionCheck {
         List<DBCExecutionContext> live = new ArrayList<>(active);
         live.removeAll(lost);
         if (live.isEmpty() && agentActive.isEmpty()) {
-            return confirmDiscard(parent, lost);
+            return confirmDiscard(parent, lost, ConnectionMessages.lost_txn_message);
         }
         Set<String> names = new LinkedHashSet<>(describe(live));
         for (DBPDataSourceContainer container : agentActive) {
@@ -324,17 +324,17 @@ final class ExitTransactionCheck {
                     return null;
                 });
             } catch (DBException e) {
-                if (isConnectionLost(context, e)) {
+                if (SwingIdleTransactionService.isConnectionLost(context, e)) {
                     // The session was lost although the check did not tell (no answer in time, or lost since)
                     log.debug("The session of " + context.getDataSource().getContainer().getName() + " was lost: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
-                    if (!confirmDiscard(parent, List.of(context))) {
+                    if (!confirmDiscard(parent, List.of(context), commit ? ConnectionMessages.lost_txn_commit_message : ConnectionMessages.lost_txn_message)) {
                         return false;
                     }
                     continue;
                 }
                 log.warn("Cannot end the transaction of " + context.getDataSource().getContainer().getName(), e); //$NON-NLS-1$
                 ErrorDialog.show(parent, UpdateMessages.exit_txn_title, SwingIdleTransactionService.describeFailedEnd(
-                    commit ? checkFailedCommit(context) : SwingIdleTransactionService.FailedCommit.OPEN,
+                    commit ? checkFailedCommit(context, e) : SwingIdleTransactionService.FailedCommit.OPEN,
                     context.getDataSource().getContainer().getName(), error), e);
                 return false;
             }
@@ -357,9 +357,10 @@ final class ExitTransactionCheck {
      * ({@link SwingIdleTransactionService#checkFailedCommit}); unknown when the question itself cannot run.
      */
     @NotNull
-    private static SwingIdleTransactionService.FailedCommit checkFailedCommit(@NotNull DBCExecutionContext context) {
+    private static SwingIdleTransactionService.FailedCommit checkFailedCommit(@NotNull DBCExecutionContext context, @NotNull DBException error) {
         try {
-            return ProgressDialog.runTask(UpdateMessages.exit_txn_progress, monitor -> SwingIdleTransactionService.checkFailedCommit(context));
+            return ProgressDialog.runTask(UpdateMessages.exit_txn_progress,
+                monitor -> SwingIdleTransactionService.checkFailedCommit(monitor, context, error));
         } catch (DBException e) {
             log.debug("Cannot ask the transaction of " + context.getDataSource().getContainer().getName() + ": " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
             return SwingIdleTransactionService.FailedCommit.UNKNOWN;
@@ -369,12 +370,13 @@ final class ExitTransactionCheck {
     /**
      * Asks Discard / Cancel for sessions whose connection was lost, and on Discard records that their transactions ended.
      *
+     * @param message {@code {0}} = the list of the sessions
      * @return true when they were discarded
      */
-    private static boolean confirmDiscard(@Nullable Component parent, @NotNull List<DBCExecutionContext> lost) {
+    private static boolean confirmDiscard(@Nullable Component parent, @NotNull List<DBCExecutionContext> lost, @NotNull String message) {
         String[] options = {ConnectionMessages.lost_txn_discard, CoreMessages.common_cancel};
         int answer = JOptionPane.showOptionDialog(parent,
-            NLS.bind(ConnectionMessages.lost_txn_message, String.join("\n", describe(lost))), //$NON-NLS-1$
+            NLS.bind(message, String.join("\n", describe(lost))), //$NON-NLS-1$
             UpdateMessages.exit_txn_title, JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]);
         if (answer != 0) {
             return false;
@@ -414,15 +416,6 @@ final class ExitTransactionCheck {
             log.debug("Cannot check the sessions: " + e.getMessage()); //$NON-NLS-1$
             return List.of();
         }
-    }
-
-    private static boolean isConnectionLost(@NotNull DBCExecutionContext context, @NotNull Throwable error) {
-        for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
-            if (DBExecUtils.discoverErrorType(context.getDataSource(), cause) == DBPErrorAssistant.ErrorType.CONNECTION_LOST) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
