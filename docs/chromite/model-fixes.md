@@ -3548,6 +3548,17 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 확인하지 못한 것: ClickHouse 서버와 드라이버가 없어 가짜 문장으로 메서드만 불렀다. `KILL QUERY`가 맞는 쿼리를 찾지 못한 경우(이미 끝남, 권한 없음)는
   결과를 읽지 않아 여전히 알 수 없다.
 
+## ClickHouse의 읽기 전용 연결 (2026-12-27, 작업 788)
+
+- 증상: 읽기 전용 연결에서 `SET readonly=1`이 실패해도 연결이 열린다. 서버의 세션은 쓸 수 있는데 사용자는 알 수 없다.
+- 원인: 드라이버 0.8 이상은 `setReadOnly`가 듣지 않아 `ClickhouseDataSource.openConnection`이 직접 설정하는데, 오류를 로그에만 남겼다.
+- 다른 DB의 규칙: 드라이버가 `setReadOnly(true)`를 거절하면 `JDBCDataSource.openConnection`이 서버의 글로 연결을 실패시킨다. 앱의 판단
+  (`SQLReadOnlyCheck`)은 쓰는 문장과 편집만 막고, 프로시저 호출처럼 분류하지 못하는 문장은 서버로 보내므로 서버의 읽기 전용을 대신하지 못한다.
+- 고친 것: 설정이 실패하면 세션의 `readonly`를 읽는다. 1이나 2면 사용자 프로필이 이미 읽기 전용으로 만든 세션이라(그래서 바꿀 수 없다) 그대로 연다.
+  0이거나 읽지 못하면 연 연결을 닫고 다른 DB처럼 `DBCConnectException`으로 실패시킨다. 2는 `SET`과 임시 테이블 만들기, `RESTORE`를 허용하는 서버의
+  읽기 전용이며, 더 엄격한 1로 바꿀 방법이 없다.
+- 확인하지 못한 것: ClickHouse 서버와 드라이버가 없어 가짜 연결로 메서드만 불렀다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4032,3 +4043,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   연결의 오류 표시와 연결 끊김 판정.
 - 2026-12-27 "ClickHouse의 취소 오류"(작업 786, `chromite/task-786-clickhouse-cancel-error`): 실패한 취소를 삼키지 않음. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: ClickHouse 연결의 문장 취소.
+- 2026-12-27 "ClickHouse의 읽기 전용 연결"(작업 788, `chromite/task-788-clickhouse-readonly-failure`): 서버에서 읽기 전용이 되지 않은 세션으로 연결하지 않음.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: ClickHouse 읽기 전용 연결 열기, ClickHouse 연결의 JSON 열 표시(같은 `readonly` 읽기를 쓴다).

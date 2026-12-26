@@ -32,6 +32,7 @@ import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.model.exec.DBCConnectException;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.*;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
@@ -63,11 +64,14 @@ import java.util.*;
  * ClickHouse data source.
  *
  * 설계: 취소는 드라이버의 취소를 먼저 부르고, 세션이 바빠 거절되면 새 세션에서 {@code KILL QUERY}를 보낸다. 실패는 다른 DB처럼 호출자에게
- * 던진다. 삼키면 문장이 서버에서 계속 도는데 취소된 것으로 보인다.
+ * 던진다. 삼키면 문장이 서버에서 계속 도는데 취소된 것으로 보인다. 읽기 전용 연결의 세션을 서버에서 읽기 전용으로 만들지 못하면, 드라이버가
+ * {@code setReadOnly}를 거절한 다른 DB처럼 연결이 실패한다. 이미 읽기 전용인 세션은 설정을 바꿀 수 없을 뿐이므로 연다.
  *
  * 변경 이력:
  * - 2026-12-27 {@link #cancelStatementExecute}: "세션이 바쁨"이 아닌 취소 오류를 삼키지 않고, 글이 없는 오류에서 NPE를 내지 않음.
  *   {@link #fallbackForServerID}: 드라이버가 쿼리 ID를 주지 않으면 오류 (작업 786, docs/chromite/model-fixes.md "ClickHouse의 취소 오류")
+ * - 2026-12-27 {@link #openConnection}: 읽기 전용으로 만들지 못한 세션을 로그만 남기고 열지 않음 (작업 788, docs/chromite/model-fixes.md
+ *   "ClickHouse의 읽기 전용 연결")
  */
 public class ClickhouseDataSource extends GenericDataSource {
 
@@ -410,8 +414,17 @@ public class ClickhouseDataSource extends GenericDataSource {
         if (getContainer().isConnectionReadOnly() && isConnectionReadOnlyBroken()) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("SET readonly=1");
-            } catch (SQLException e) {
-                log.error("Failed to set readonly mode", e);
+            } catch (Exception e) {
+                // The server refuses the change in a session that is read-only already, by the user's profile (1 or 2)
+                if (getReadOnlyMode(connection) == 0) {
+                    try {
+                        connection.close();
+                    } catch (Exception closeError) {
+                        log.debug("Can't close the connection", closeError);
+                    }
+                    throw new DBCConnectException(e.getMessage(), e, this);
+                }
+                log.debug("The session is read-only already: " + e.getMessage());
             }
         }
 
@@ -431,7 +444,7 @@ public class ClickhouseDataSource extends GenericDataSource {
      * applied when the server actually exposes it, so connecting to servers that predate it is unaffected.
      */
     private void enableJsonStringSerialization(@NotNull Connection connection) {
-        if (!isJsonStringSerializationSupported(connection) || isReadOnlySession(connection)) {
+        if (!isJsonStringSerializationSupported(connection) || getReadOnlyMode(connection) == 1) {
             return;
         }
         try {
@@ -471,17 +484,17 @@ public class ClickhouseDataSource extends GenericDataSource {
     }
 
     /**
-     * With {@code readonly=1} the server rejects any setting change, so forcing
-     * {@code output_format_binary_write_json_as_string} would fail every query.
+     * The session's {@code readonly} setting, 0 if it can't be read. With 1 the server rejects any setting change, so forcing
+     * {@code output_format_binary_write_json_as_string} would fail every query; with 2 only {@code readonly} can't change.
      */
-    private boolean isReadOnlySession(@NotNull Connection connection) {
+    private int getReadOnlyMode(@NotNull Connection connection) {
         try (Statement stmt = connection.createStatement()) {
-            try (ResultSet rs = stmt.executeQuery("SELECT getSetting('readonly') = 1")) { //$NON-NLS-1$
-                return rs.next() && rs.getBoolean(1);
+            try (ResultSet rs = stmt.executeQuery("SELECT getSetting('readonly')")) { //$NON-NLS-1$
+                return rs.next() ? rs.getInt(1) : 0;
             }
         } catch (Throwable e) {
             log.debug("Can't determine ClickHouse readonly mode", e);
-            return false;
+            return 0;
         }
     }
 }
