@@ -42,6 +42,7 @@ import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLGroupingAttribute;
 import com.seizia.chromite.model.sql.SQLGroupingQueryGenerator;
@@ -107,6 +108,8 @@ import java.util.List;
  *   읽는 동안 사용자가 그 세션에서 문장을 실행했으면 끝내지 않음 (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  * - 2026-12-27 읽는 동안 사용자가 문장을 실행했는지 보는 것과 롤백을 한 동작으로 함 (작업 782,
  *   docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
+ * - 2026-12-27 수동 커밋의 읽기는 묻기부터 저장점 해제까지 연결을 쥠. 실패한 읽기를 저장점까지 되돌리면 그 사이 같은 세션에서 실행한
+ *   사용자의 문장이 말없이 함께 되돌아갔다 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  */
 public final class SQLQueryColumnValues {
 
@@ -195,48 +198,18 @@ public final class SQLQueryColumnValues {
             if (queryContainer instanceof SQLQueryDataContainer resultContainer) {
                 resultContainer.checkResultPlace(session);
             }
+            AbstractExecutionSource source = new AbstractExecutionSource(valuesContainer, context, SQLQueryColumnValues.class, valuesQuery);
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
-            boolean ownTransaction = false;
-            long otherWork = 0;
-            DBCSavepoint savepoint = null;
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
-                // A savepoint itself opens a transaction on Oracle and SQL Server: taken only when the transaction may hold the user's work
-                // Before the question: a statement the user starts while it is asked must count as run meanwhile
-                otherWork = txnManager.getOtherWork(session);
-                ownTransaction = QMUtils.isNothingToLose(context);
-                if (!ownTransaction) {
-                    savepoint = setReadSavepoint(monitor, context);
+                // Before the question whose transaction it is: a statement of the user's in the session (a window that
+                // shares it) waits until the read has undone its own work, as it waits for the read's statement
+                try (DBCTransactionManager.ConnectionHold hold = txnManager.holdConnection(session)) {
+                    readInManualCommit(session, txnManager, valuesContainer, source, receiver, limit);
                 }
-            }
-            boolean readFailed = true;
-            try (SessionStatementGuard guard = SessionStatementGuard.beginInAutoCommit(session)) {
-                valuesContainer.readData(new AbstractExecutionSource(valuesContainer, context, SQLQueryColumnValues.class, valuesQuery),
-                    session, receiver, null, 0, limit + 1L, DBSDataContainer.FLAG_REFRESH, 0);
-                readFailed = false;
-                guard.succeeded();
-            } finally {
-                if (ownTransaction || readFailed && savepoint != null) {
-                    // The whole transaction when it held nothing to lose before the read: it is the read's own, and it would
-                    // keep locks on the tables. Not when the user ran a statement in the session meanwhile (a window that
-                    // shares it): it is theirs then. Else only a failed read is undone, back to the savepoint (PostgreSQL
-                    // leaves the whole transaction aborted after it)
-                    try {
-                        if (ownTransaction) {
-                            txnManager.rollbackOwn(session, otherWork);
-                        } else {
-                            txnManager.rollback(session, savepoint);
-                        }
-                    } catch (Throwable rollbackError) {
-                        log.debug("Can't roll back the value read", rollbackError);
-                    }
-                }
-                if (savepoint != null) {
-                    try {
-                        txnManager.releaseSavepoint(monitor, savepoint);
-                    } catch (Throwable releaseError) {
-                        // Oracle and SQL Server have no release: their savepoint stays until the transaction ends
-                        log.debug("Can't release the savepoint of the value read: " + releaseError.getMessage());
-                    }
+            } else {
+                try (SessionStatementGuard guard = SessionStatementGuard.beginInAutoCommit(session)) {
+                    readValues(session, valuesContainer, source, receiver, limit);
+                    guard.succeeded();
                 }
             }
         }
@@ -245,15 +218,64 @@ public final class SQLQueryColumnValues {
         return new Result(truncated ? List.copyOf(values.subList(0, limit)) : List.copyOf(values), truncated);
     }
 
+    private static void readValues(
+        @NotNull DBCSession session,
+        @NotNull SQLQueryDataContainer valuesContainer,
+        @NotNull AbstractExecutionSource source,
+        @NotNull ValueReceiver receiver,
+        int limit
+    ) throws DBException {
+        valuesContainer.readData(source, session, receiver, null, 0, limit + 1L, DBSDataContainer.FLAG_REFRESH, 0);
+    }
+
+    // Called holding the connection
+    private static void readInManualCommit(
+        @NotNull DBCSession session,
+        @NotNull DBCTransactionManager txnManager,
+        @NotNull SQLQueryDataContainer valuesContainer,
+        @NotNull AbstractExecutionSource source,
+        @NotNull ValueReceiver receiver,
+        int limit
+    ) throws DBException {
+        DBCExecutionContext context = session.getExecutionContext();
+        // A savepoint itself opens a transaction on Oracle and SQL Server: taken only when the transaction may hold the user's work
+        boolean ownTransaction = QMUtils.isNothingToLose(context);
+        DBCSavepoint savepoint = ownTransaction ? null : setReadSavepoint(context);
+        boolean readFailed = true;
+        try {
+            readValues(session, valuesContainer, source, receiver, limit);
+            readFailed = false;
+        } finally {
+            if (ownTransaction || readFailed && savepoint != null) {
+                // The whole transaction when it held nothing to lose before the read: it is the read's own, and it would
+                // keep locks on the tables. Else only a failed read is undone, back to the savepoint (PostgreSQL leaves the
+                // whole transaction aborted after it)
+                try {
+                    txnManager.rollback(session, savepoint);
+                } catch (Throwable rollbackError) {
+                    log.debug("Can't roll back the value read", rollbackError);
+                }
+            }
+            if (savepoint != null) {
+                try {
+                    txnManager.releaseSavepoint(new VoidProgressMonitor(), savepoint);
+                } catch (Throwable releaseError) {
+                    // Oracle and SQL Server have no release: their savepoint stays until the transaction ends
+                    log.debug("Can't release the savepoint of the value read: " + releaseError.getMessage());
+                }
+            }
+        }
+    }
+
     /**
      * A savepoint before the value read, or null when the server or the driver has none. The driver is asked by trying, as
      * {@code DBDResultSetDataUpdater} and {@code DatabaseTransferProducer} do: {@code supportsSavepoints()} of JDBC data
      * sources is always false (upstream).
      */
     @Nullable
-    private static DBCSavepoint setReadSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
+    private static DBCSavepoint setReadSavepoint(@NotNull DBCExecutionContext context) {
         try {
-            return SessionSavepoints.set(monitor, context);
+            return SessionSavepoints.set(new VoidProgressMonitor(), context);
         } catch (Throwable e) {
             log.debug("Can't set a savepoint before the value read: " + e.getMessage());
             return null;

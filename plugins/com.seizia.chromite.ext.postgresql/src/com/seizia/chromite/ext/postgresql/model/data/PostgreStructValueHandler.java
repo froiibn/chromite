@@ -38,6 +38,7 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -106,6 +107,8 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  *   name) aborted it. Once for each record column of a read, not for each value (task 759, docs/chromite/transactions.md).
  * - 2026-12-27 Chromite: the attribute names of an anonymous record are not read in an open transaction on a server without
  *   savepoints: the savepoint itself aborted it (task 764, docs/chromite/transactions.md).
+ * - 2026-12-27 Chromite: the lookup keeps the connection while its savepoint is set: a statement that the user ran in the
+ *   same session meanwhile was undone with a failed lookup (task 799, docs/chromite/transactions.md).
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -300,7 +303,9 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         String alias = DBUtils.getQuotedIdentifier(session.getDataSource(), RECORD_QUERY_ALIAS);
         String columnName = DBUtils.getQuotedIdentifier(session.getDataSource(), column.getLabel());
         String metadataQuery = "SELECT (" + alias + "." + columnName + ").* FROM (" + sql + ") " + alias;
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
         try (SessionStatementGuard guard = SessionStatementGuard.beginInAutoCommit(session);
+             DBCTransactionManager.ConnectionHold hold = txnManager == null || session.getAutoCommit() ? null : txnManager.holdConnection(session);
              JDBCTransactionSavepoint savepoint = new JDBCTransactionSavepoint(session)) {
             try (JDBCPreparedStatement statement = session.prepareStatement(metadataQuery)) {
                 // pgjdbc describes this SELECT without executing it or fetching any rows.

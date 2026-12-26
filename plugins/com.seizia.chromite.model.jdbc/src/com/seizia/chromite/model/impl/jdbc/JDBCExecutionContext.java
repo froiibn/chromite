@@ -39,6 +39,7 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.BlockCanceler;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
@@ -48,6 +49,7 @@ import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
+import org.jkiss.utils.StringUtils;
 
 import java.awt.EventQueue;
 import java.lang.management.ManagementFactory;
@@ -175,6 +177,10 @@ import java.util.function.Predicate;
  *   트랜잭션을 끝내려고 그 안에서 세션을 또 열었다 (작업 792, docs/chromite/swing-sql-editor-session-ui.md "읽기 전용 연결의 다시 연결 뒤의 DB")
  * - 2026-12-27 미룬 취소를 보내다 실패하면 취소를 부른 쪽에 알림({@link BlockCanceler#getLateErrorHandler}). 전에는 디버그 로그뿐이었다
  *   (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-27 {@link #setOwnSavepoint}: 사용자의 트랜잭션 안에서 도는 내보내기의 저장점이 그 사이 다른 세션이 실행한 문장을 기억한다. 실패한
+ *   읽기의 롤백이 그 문장을 말없이 되돌렸고, 사용자가 그 사이 커밋했으면 없는 저장점의 해제가 새 트랜잭션을 중단시켰다(PostgreSQL).
+ *   {@link #holdConnection}을 기다리는 스레드가 쥔 잠금을 연결을 쥔 스레드가 기다리면 둘 다 영원히 멈추던 것도 막는다
+ *   (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -197,6 +203,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private static final int PROBE_RETRIES = 2;
     // Longest wait of a transaction probe for a statement of another thread
     private static final int PROBE_WAIT_SECONDS = 5;
+    // Longest wait of the UI thread for the connection another session holds, whose work may need this thread
+    private static final int UI_HOLD_WAIT_SECONDS = 5;
+    private static final String SAVEPOINT_WORD = "SAVEPOINT"; //$NON-NLS-1$
 
     private volatile Connection connection;
     // The server's number of the session of this connection (JDBCServerSessionIdReader), read once when it opens
@@ -260,6 +269,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     @Nullable
     private SessionWork lastOtherWork;
     private long workCount;
+    // Savepoints of commands that let other sessions work (setOwnSavepoint), until they are released. Guarded by connectionLock
+    private final List<TrackedSavepoint> ownSavepoints = new ArrayList<>();
     // Direct calls that wait for a tracked one. Changed holding connectionLock, read without it (driverCallEnded)
     private volatile int waitingDirectCalls;
     // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute, result open, next
@@ -1127,6 +1138,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         try {
             lastWork = null;
             lastOtherWork = null;
+            ownSavepoints.forEach(TrackedSavepoint::transactionEnded);
         } finally {
             connectionLock.unlock();
         }
@@ -1151,6 +1163,157 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             connectionLock.unlock();
         }
         return hold;
+    }
+
+    @NotNull
+    @Override
+    public OwnSavepoint setOwnSavepoint(@NotNull DBCSession session) throws DBException {
+        // No other session's statement between the savepoint and the start of its record
+        try (ConnectionHold hold = holdConnection(session)) {
+            TrackedSavepoint own = new TrackedSavepoint(session, SessionSavepoints.set(new VoidProgressMonitor(), this));
+            connectionLock.lock();
+            try {
+                // One release removes the later savepoints too
+                ownSavepoints.stream().filter(earlier -> earlier.thread != own.thread).forEach(earlier -> earlier.covered = true);
+                ownSavepoints.add(own);
+            } finally {
+                connectionLock.unlock();
+            }
+            return own;
+        }
+    }
+
+    /**
+     * {@link #setOwnSavepoint}. Rolls back and releases while it holds the connection, so that what it knows of the other
+     * sessions stays true until the end of the call. A statement that waits meanwhile runs after it and is not undone.
+     */
+    private final class TrackedSavepoint implements OwnSavepoint {
+        private final DBCSession session;
+        private final Thread thread = Thread.currentThread();
+        private final DBCSavepoint savepoint;
+        // Changed holding connectionLock, or in a call here, which holds the connection.
+        // Another session has worked in the transaction since the savepoint, or in the next one after transactionEnded
+        private boolean joined;
+        // A savepoint of the user's may lie after this one
+        private boolean covered;
+        // The transaction of the savepoint ended (forgetWork)
+        private boolean ended;
+
+        TrackedSavepoint(@NotNull DBCSession session, @NotNull DBCSavepoint savepoint) {
+            this.session = session;
+            this.savepoint = savepoint;
+        }
+
+        // Called holding connectionLock, as the statement starts
+        void statementStarted(@NotNull Object stmt, @NotNull DBCSession stmtSession) {
+            if (stmtSession == session || Thread.currentThread() == thread) {
+                return;
+            }
+            joined = true;
+            // The text of the Chromite Agent's raw statement is not known here
+            String text = stmt instanceof DBCStatement statement ? statement.getQueryString() : null;
+            if (text == null || stmtSession.getPurpose().isUser() && StringUtils.containsIgnoreCase(text, SAVEPOINT_WORD)) {
+                covered = true;
+            }
+        }
+
+        // Called holding connectionLock
+        void transactionEnded() {
+            ended = true;
+            joined = false;
+            covered = false;
+        }
+
+        @Override
+        public boolean rollback() throws DBException {
+            try (
+                DBCSession undo = openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Undo the work since a savepoint");
+                ConnectionHold hold = holdConnection(undo)
+            ) {
+                if (ended) {
+                    if (joined) {
+                        return isAborted();
+                    }
+                    if (!isAutoCommit()) {
+                        // The command went on in the next transaction, which nobody else has used
+                        JDBCExecutionContext.this.rollback(undo, null);
+                    }
+                    return false;
+                }
+                if (joined && !isAborted()) {
+                    return false;
+                }
+                boolean undone = joined;
+                try {
+                    SessionSavepoints.rollback(undo, savepoint);
+                    joined = false;
+                    covered = false;
+                } catch (DBException e) {
+                    if (!undone) {
+                        throw e;
+                    }
+                    // The user removed the savepoint (ROLLBACK TO an earlier one): the transaction stays aborted
+                    log.debug("Can't roll back to the command's savepoint: " + e.getMessage());
+                }
+                return undone;
+            }
+        }
+
+        @Override
+        public void release() throws DBException {
+            try (
+                DBCSession end = openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Release a savepoint");
+                ConnectionHold hold = holdConnection(end)
+            ) {
+                if (ended || covered || !SessionSavepoints.isReleaseSupported(dataSource)) {
+                    return;
+                }
+                if (!joined) {
+                    SessionSavepoints.release(new VoidProgressMonitor(), savepoint);
+                    return;
+                }
+                // A statement of the user's may have removed it, and a failed release aborts the transaction (PostgreSQL)
+                DBCSavepoint guard = SessionSavepoints.set(new VoidProgressMonitor(), JDBCExecutionContext.this);
+                try {
+                    SessionSavepoints.release(new VoidProgressMonitor(), savepoint);
+                } catch (DBException e) {
+                    SessionSavepoints.rollback(end, guard);
+                    SessionSavepoints.release(new VoidProgressMonitor(), guard);
+                }
+            } finally {
+                connectionLock.lock();
+                try {
+                    ownSavepoints.remove(this);
+                } finally {
+                    connectionLock.unlock();
+                }
+            }
+        }
+
+        // Whether nothing can run in the transaction any more. Only the PostgreSQL driver tells; behind its dialect are
+        // other servers with the same rule, where a new savepoint shows it
+        private boolean isAborted() {
+            if (isTransactionAborted()) {
+                return true;
+            }
+            if (dataSource.getSQLDialect().isTransactionAbortedByError(JDBCExecutionContext.this)
+                || !SessionSavepoints.isReleaseSupported(dataSource)
+            ) {
+                return false;
+            }
+            DBCSavepoint test;
+            try {
+                test = SessionSavepoints.set(new VoidProgressMonitor(), JDBCExecutionContext.this);
+            } catch (DBException e) {
+                return true;
+            }
+            try {
+                SessionSavepoints.release(new VoidProgressMonitor(), test);
+            } catch (DBException e) {
+                log.debug("Can't release the savepoint: " + e.getMessage());
+            }
+            return false;
+        }
     }
 
     /**
@@ -1389,6 +1552,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                     lastOtherWork = lastWork;
                 }
                 lastWork = new SessionWork(session, ++workCount);
+                ownSavepoints.forEach(savepoint -> savepoint.statementStarted(stmt, session));
             }
         } finally {
             connectionLock.unlock();
@@ -1497,31 +1661,42 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
 
     // Called holding connectionLock
     private void awaitOtherSessions(@NotNull DBCSession session) throws SQLException {
-        if (!isUsedByOtherSession(session)) {
+        if (!isUsedByOtherSession(session, Set.of())) {
             return;
         }
         Waiter waiter = new Waiter(session);
         waiters.add(waiter);
         // A thread interrupt does not end the wait (a stale one would drop the statement); a cancel does
         boolean interrupted = false;
+        // Holds this statement does not wait for
+        Set<Object> passed = new HashSet<>();
+        long uiWaitEnd = System.nanoTime() + TimeUnit.SECONDS.toNanos(UI_HOLD_WAIT_SECONDS);
         try {
-            while (!waiter.canceled && !waiter.disconnected && isUsedByOtherSession(session)) {
+            while (!waiter.canceled && !waiter.disconnected && isUsedByOtherSession(session, passed)) {
                 Thread reader = findExclusiveReader(session);
-                if (reader == null) {
+                ExecutingStatement holder = reader == null ? findHold(session, passed) : null;
+                if (reader == null && holder == null) {
                     connectionFree.awaitUninterruptibly();
-                } else if (EventQueue.isDispatchThread()) {
-                    // A read lasts as long as its reader takes, and the reader may need this thread to go on
-                    throw new SQLException("Another session reads its result on the connection; the call was not made");
-                } else {
-                    try {
-                        connectionFree.await(READER_CHECK_MS, TimeUnit.MILLISECONDS);
-                    } catch (InterruptedException e) {
-                        interrupted = true;
+                    continue;
+                }
+                if (EventQueue.isDispatchThread() && (reader != null || System.nanoTime() > uiWaitEnd)) {
+                    // A read lasts as long as its reader takes, and the reader or the holder may need this thread to go on
+                    throw new SQLException("Another session " + (reader != null ? "reads its result on" : "keeps") +
+                        " the connection; the call was not made");
+                }
+                try {
+                    connectionFree.await(READER_CHECK_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+                if (isBlockedHere(reader != null ? reader : holder.thread())) {
+                    if (holder != null && !isWork(session)) {
+                        // The holder is between its statements, and its rollback takes nothing from a metadata read
+                        passed.add(holder.statement());
+                        continue;
                     }
-                    if (isReaderBlockedHere(reader)) {
-                        throw new SQLException("Another session reads its result on the connection and needs an object that this " +
-                            "statement's work has locked; the statement did not run");
-                    }
+                    throw new SQLException("Another session " + (reader != null ? "reads its result on" : "keeps") +
+                        " the connection and needs an object that this statement's work has locked; the statement did not run");
                 }
             }
         } finally {
@@ -1535,15 +1710,28 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
 
     // A statement of another session executes, or its result is still coming, other than one of this thread (a session that
     // runs another session's call inside its own would wait for itself)
-    private boolean isUsedByOtherSession(@NotNull DBCSession session) {
+    private boolean isUsedByOtherSession(@NotNull DBCSession session, @NotNull Set<Object> passedHolds) {
         Thread current = Thread.currentThread();
         for (ExecutingStatement e : executingStatements) {
-            if (e.session() != session && e.thread() != current) {
+            if (e.session() != session && e.thread() != current && !passedHolds.contains(e.statement())) {
                 return true;
             }
         }
         // A question to the server goes on in several requests; a statement between them would meet its timeout
         return !directCalls.isEmpty() || isInTransactionCallElsewhere() || findExclusiveReader(session) != null;
+    }
+
+    // The hold the session has to wait for (holdConnection), or null. Called holding connectionLock
+    @Nullable
+    private ExecutingStatement findHold(@NotNull DBCSession session, @NotNull Set<Object> passedHolds) {
+        Thread current = Thread.currentThread();
+        for (ExecutingStatement e : executingStatements) {
+            if (e.statement() instanceof ConnectionHold && e.session() != session && e.thread() != current
+                && !passedHolds.contains(e.statement())) {
+                return e;
+            }
+        }
+        return null;
     }
 
     // Called holding connectionLock
@@ -1605,15 +1793,15 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
-     * Whether the reader that this thread waits for waits for a lock of this thread. A metadata read holds its object cache's
-     * monitor while it waits for the connection, and the reader may need the same cache: they would wait for each other for
-     * good.
+     * Whether the reader or holder that this thread waits for waits for a lock of this thread. A metadata read holds its
+     * object cache's monitor while it waits for the connection, and the other may need the same cache: they would wait for each
+     * other for good.
      */
-    private boolean isReaderBlockedHere(@NotNull Thread reader) {
-        // Without the lock: the reader may just be waiting for it, to say that its result is closed
+    private boolean isBlockedHere(@NotNull Thread user) {
+        // Without the lock: the other thread may just be waiting for it, to say that its result is closed or its hold ended
         connectionLock.unlock();
         try {
-            return isWaitingFor(reader, Thread.currentThread());
+            return isWaitingFor(user, Thread.currentThread());
         } finally {
             connectionLock.lock();
         }

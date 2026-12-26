@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  * - 2026-12-27 저장점이 없는 서버에 보내지 않음 (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
+ * - 2026-12-27 {@link #isReleaseSupported} (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  */
 public final class SessionSavepoints {
 
@@ -56,6 +57,13 @@ public final class SessionSavepoints {
      */
     public static boolean isSupported(@NotNull DBPDataSource dataSource) {
         return dataSource.getSQLDialect().getSavepointQuery(NAME_PREFIX) != null;
+    }
+
+    /**
+     * Whether the server can release a savepoint, by its dialect. A driver may still have no release (Oracle).
+     */
+    public static boolean isReleaseSupported(@NotNull DBPDataSource dataSource) {
+        return dataSource.getSQLDialect().getReleaseSavepointQuery(NAME_PREFIX) != null;
     }
 
     /**

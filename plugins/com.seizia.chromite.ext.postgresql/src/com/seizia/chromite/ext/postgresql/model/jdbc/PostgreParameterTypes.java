@@ -18,7 +18,10 @@ package com.seizia.chromite.ext.postgresql.model.jdbc;
 
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
-import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -67,6 +70,8 @@ import java.util.regex.Pattern;
  *   (작업 743, docs/chromite/ai-agent.md "Query Library 매개변수")
  * - 2026-12-27 저장점이 없는 서버의 열린 트랜잭션에서는 묻지 않음. 저장점 문장의 실패가 트랜잭션을 중단시켰다
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
+ * - 2026-12-27 묻는 동안 연결을 쥠. 거절된 해석을 되돌리면 그 사이 같은 세션에서 실행된 사용자의 문장도 말없이 되돌아갔다
+ *   (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  */
 public final class PostgreParameterTypes {
 
@@ -142,22 +147,38 @@ public final class PostgreParameterTypes {
      * Binds the values of a PostgreSQL statement again where the server does not accept the driver's types. Other
      * statements stay as they are. Job thread.
      *
+     * @param session       the session the statement runs in
      * @param statement     the driver's statement with the values bound
      * @param values        the bound values; dates as {@link java.sql.Date} or {@link java.sql.Timestamp}
      * @param driverBinding binds a value again as it is bound now
      * @throws SQLException the user canceled
      */
     public static void adjust(
-        @NotNull DBRProgressMonitor monitor,
-        @NotNull DBPDataSource dataSource,
+        @NotNull DBCSession session,
         @NotNull PreparedStatement statement,
         @NotNull List<Object> values,
         @NotNull List<Kind> kinds,
         @NotNull DriverBinding driverBinding
     ) throws SQLException {
-        if (kinds.stream().allMatch(kind -> kind == Kind.OTHER) || !(dataSource instanceof PostgreDataSource)) {
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
+        if (kinds.stream().allMatch(kind -> kind == Kind.OTHER) || !(session.getDataSource() instanceof PostgreDataSource)
+            || txnManager == null) {
             return;
         }
+        try (DBCTransactionManager.ConnectionHold hold = txnManager.holdConnection(session)) {
+            adjustHeld(session, statement, values, kinds, driverBinding);
+        } catch (DBCException e) {
+            throw new SQLException(e.getMessage(), e);
+        }
+    }
+
+    private static void adjustHeld(
+        @NotNull DBCSession session,
+        @NotNull PreparedStatement statement,
+        @NotNull List<Object> values,
+        @NotNull List<Kind> kinds,
+        @NotNull DriverBinding driverBinding
+    ) throws SQLException {
         Connection connection = statement.getConnection();
         String state;
         try {
@@ -167,9 +188,10 @@ public final class PostgreParameterTypes {
             return;
         }
         boolean inTransaction = "OPEN".equals(state); //$NON-NLS-1$
-        if ("FAILED".equals(state) || inTransaction && !SessionSavepoints.isSupported(dataSource)) { //$NON-NLS-1$
+        if ("FAILED".equals(state) || inTransaction && !SessionSavepoints.isSupported(session.getDataSource())) { //$NON-NLS-1$
             return;
         }
+        DBRProgressMonitor monitor = session.getProgressMonitor();
         monitor.startBlock(new CancelQuery(connection), null);
         try {
             new PostgreParameterTypes(statement, values, kinds, driverBinding, inTransaction).choose();

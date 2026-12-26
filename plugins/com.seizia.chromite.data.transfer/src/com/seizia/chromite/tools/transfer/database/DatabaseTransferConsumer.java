@@ -102,6 +102,8 @@ import java.util.Map;
  *   거절했고 넣기가 시작되지 않았다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  * - 2026-12-27 저장점이 없는 서버에는 삽입 저장점을 보내지 않음. 그 실패가 넣기의 트랜잭션을 중단시켰다
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
+ * - 2026-12-27 새 연결 없는 넣기는 삽입 저장점을 둔 동안 연결을 쥠({@link #holdInsert}). 실패한 삽입을 되돌리면 그 사이 같은 세션에서
+ *   실행된 사용자의 문장도 말없이 되돌아갔다 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -135,6 +137,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     // they stay until the commit)
     private boolean savepointUnsupported;
     private boolean savepointReleaseUnsupported;
+    // From the insert savepoint until it is released or rolled back to, in a session that the user works in too
+    private DBCTransactionManager.ConnectionHold insertHold;
     // An insert error stopped the load (Stop, or rows lost with the transaction): the end of the fetch inserts nothing more
     private boolean insertStopped;
     // Rows the user skipped after insert errors (not in the table), in all and up to the last commit: left out of the
@@ -553,10 +557,15 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                             // The user canceled the transfer and with it the running statement: not an error to ask about.
                             // The load transaction is rolled back and told when the consumer closes
                             log.debug("Insert canceled: " + e.getMessage());
+                            endInsertHold();
                             break;
                         }
                         if (manualCommit) {
-                            keepLoadTransaction(loadTxnManager, savepoint[0], e);
+                            try {
+                                keepLoadTransaction(loadTxnManager, savepoint[0], e);
+                            } finally {
+                                endInsertHold();
+                            }
                         } else {
                             stopWhenOutcomeUnknown(e);
                         }
@@ -637,12 +646,42 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         @NotNull DBCSavepoint[] savepoint,
         @NotNull Map<String, Object> options
     ) throws DBException {
+        if (txnManager != null) {
+            holdInsert(txnManager);
+        }
         savepoint[0] = txnManager != null ? setInsertSavepoint(txnManager) : null;
-        statistics.accumulate(executeBatch.execute(targetSession, options));
+        try {
+            statistics.accumulate(executeBatch.execute(targetSession, options));
+        } catch (Throwable e) {
+            if (DBExecUtils.discoverErrorType(targetSession.getDataSource(), e) == DBPErrorAssistant.ErrorType.CONNECTION_LOST) {
+                // Nothing is left to roll back, and the recovery connects again
+                endInsertHold();
+            }
+            throw e;
+        }
         if (txnManager != null) {
             releaseInsertSavepoint(txnManager, savepoint[0]);
         }
         savepoint[0] = null;
+        endInsertHold();
+    }
+
+    /**
+     * Keeps the statements of other sessions waiting while an insert savepoint is set, as they wait for the insert itself: the
+     * rollback to it would undo them too. A load in its own connection shares it with nobody.
+     */
+    private void holdInsert(@NotNull DBCTransactionManager txnManager) throws DBCException {
+        endInsertHold();
+        if (!useIsolatedConnection) {
+            insertHold = txnManager.holdConnection(targetSession);
+        }
+    }
+
+    private void endInsertHold() {
+        if (insertHold != null) {
+            insertHold.close();
+            insertHold = null;
+        }
     }
 
     private void skipFailedRows() {
