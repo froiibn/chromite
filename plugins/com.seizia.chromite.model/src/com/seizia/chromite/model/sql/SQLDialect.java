@@ -78,6 +78,8 @@ import java.util.List;
  *   T-SQL만 다르다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  * - 2026-12-26 Chromite: {@link #isTransactionAbortedByError}를 추가. 앱이 사용자의 세션에서 보내는 문장 앞에 저장점이 필요한 서버를 방언이
  *   알린다. 기본은 끔이라 다른 데이터베이스는 저장점의 왕복이 없다 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-27 Chromite: {@link #getSavepointQuery}가 저장점이 없는 서버에서 null로 답함. 앱의 저장점 문장이 그런 서버(Redshift 등)에서 사용자의
+ *   트랜잭션을 중단시켰다 (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  */
 public interface SQLDialect {
 
@@ -624,11 +626,13 @@ public interface SQLDialect {
 
     /**
      * The statement that sets a savepoint in the open transaction, for where the driver sets none (an auto-commit session
-     * whose transaction the user began with a statement).
+     * whose transaction the user began with a statement), or null when the server has no savepoints. Null also keeps the driver
+     * from being asked for one: some drivers send the statement to a server that does not know it, and where a failed statement
+     * aborts the transaction, that alone loses the user's work.
      *
      * @param name a plain identifier
      */
-    @NotNull
+    @Nullable
     default String getSavepointQuery(@NotNull String name) {
         return "SAVEPOINT " + name; //$NON-NLS-1$
     }

@@ -36,6 +36,8 @@ import com.seizia.chromite.model.exec.plan.DBCQueryPlannerConfiguration;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlan;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.xml.XMLException;
 import org.jkiss.utils.xml.XMLUtils;
@@ -58,6 +60,7 @@ import java.util.Set;
  * {@link QMUtils#isNothingToLose})일 때만 트랜잭션 전체를 롤백하고, 그 밖에는 EXPLAIN 앞에 잡은 저장점까지만 롤백한다(앱 변경 290/291과
  * 같은 꼴, docs/chromite/transactions.md "실행 계획의 트랜잭션"). 자동 커밋이어도 사용자가 BEGIN으로 연 트랜잭션이 있으면
  * ({@link QMUtils#isAutoCommitTransactionOpen}) 자동 커밋을 끄지 않고 같은 저장점 길로 간다. 저장점을 잡을 수 없으면 아무것도 롤백하지 않는다.
+ * 그래서 데이터를 바꾸는 문장의 EXPLAIN ANALYZE는 그때 보내지 않고 거절한다: 바꾼 것이 사용자의 트랜잭션에 남아 함께 커밋되기 때문이다.
  *
  * 설계: TEXT 형식 계획({@link #parsePlanText})은 노드 나무만 노드로 읽는다. explain.c는 나무 다음에 계획 전체의 줄(Settings, Planning Time,
  * JIT 들)을 왼쪽 끝에서 쓰는데, XML 계획을 읽을 때도 첫 Query의 Plan 요소만 노드가 되고 그 줄들은 원문({@link #getPlanSourceData})에만 남기
@@ -79,6 +82,8 @@ import java.util.Set;
  *   docs/chromite/model-fixes.md "PostgreSQL 계획이 없는 EXPLAIN 결과")
  * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션을 롤백하지 않음. 전에는 자동 커밋을 끄고 끝에서 트랜잭션 전체를 롤백해, 실행 계획만
  *   보아도 그 트랜잭션의 변경이 사라졌다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
+ * - 2026-12-27 사용자의 트랜잭션에서 저장점을 잡을 수 없으면 데이터를 바꾸는 문장의 EXPLAIN ANALYZE를 거절하고, 저장점이 없는 서버에는 저장점을
+ *   보내지 않음 (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  */
 public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
@@ -88,6 +93,8 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
     private static final String PROP_PREFIX = "  ";
 
     private static final String NO_PLAN_MESSAGE = "The server returned no execution plan";
+    private static final String CHANGE_REFUSED_MESSAGE =
+        "Commit or roll back first: the changes of this statement could not be undone.";
 
     /**
      * What explain.c writes in the TEXT format in place of a plan, at the left margin: a statement that rules rewrite into
@@ -205,8 +212,8 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
      *     <li>Manual commit and the transaction may hold the user's work, or auto-commit and the user began a transaction
      *     with a statement ({@link QMUtils#isAutoCommitTransactionOpen}): rolled back to a savepoint taken before the
      *     EXPLAIN, which is released then.</li>
-     *     <li>No savepoint (the driver has none): nothing is rolled back, since only the whole transaction could be, the
-     *     user's work with it.</li>
+     *     <li>No savepoint (the server or the driver has none): nothing is rolled back, since only the whole transaction could
+     *     be, the user's work with it. EXPLAIN ANALYZE of a statement that changes data is refused before it is sent.</li>
      * </ul>
      */
     public void explain(DBCSession session)
@@ -278,17 +285,31 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
     /**
      * A savepoint before the EXPLAIN in a transaction that may hold the user's work, or null when the
-     * driver has none. The driver is asked by trying, as {@code DBDResultSetDataUpdater} does: {@code supportsSavepoints()}
+     * server or the driver has none. The driver is asked by trying, as {@code DBDResultSetDataUpdater} does: {@code supportsSavepoints()}
      * of JDBC data sources is always false (upstream).
+     *
+     * @throws DBCException there is none, and the EXPLAIN would leave changes in the transaction
      */
     @Nullable
-    private static DBCSavepoint setExplainSavepoint(@NotNull DBCSession session) {
+    private DBCSavepoint setExplainSavepoint(@NotNull DBCSession session) throws DBCException {
         try {
             return SessionSavepoints.set(session.getProgressMonitor(), session.getExecutionContext());
         } catch (Throwable e) {
+            if (changesData(session.getDataSource())) {
+                throw new DBCException(CHANGE_REFUSED_MESSAGE, e);
+            }
             log.debug("Can't set a savepoint before the EXPLAIN: " + e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Whether the EXPLAIN runs a statement that changes data. What a function called in a SELECT does can't be seen here.
+     */
+    private boolean changesData(@NotNull DBPDataSource dataSource) {
+        return !oldQuery && CommonUtils.toBoolean(configuration.getParameters().get(PostgreQueryPlaner.PARAM_ANALYSE))
+            && SQLReadOnlyCheck.hasWritingStatement(
+                dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), List.of(new SQLQuery(dataSource, query)));
     }
 
     private static void releaseExplainSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCSavepoint savepoint) {

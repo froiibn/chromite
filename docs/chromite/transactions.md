@@ -468,7 +468,7 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 | 자동 커밋, 열린 트랜잭션 없음 | 전처럼 자동 커밋을 끄고 EXPLAIN을 실행한 뒤 그 트랜잭션(계획기의 것)을 통째로 롤백하고 자동 커밋을 되돌린다 |
 | 수동 커밋, EXPLAIN 전 잃을 것이 없음(`QMUtils.isNothingToLose`) | 트랜잭션을 통째로 롤백한다(계획기의 것). 세션은 트랜잭션 없이 남는다 |
 | 수동 커밋, 사용자의 일이 있을 수 있음. 자동 커밋에서 `BEGIN`으로 연 트랜잭션(작업 751) | EXPLAIN 앞에 저장점을 만들어 보고(`SessionSavepoints.set`, `supportsSavepoints()`는 늘 거짓이라 묻지 않음), 성공·실패 모두 그 저장점까지 롤백하고 놓는다 |
-| 저장점을 만들 수 없음 | 아무것도 롤백하지 않는다. 계획이 한 일(ANALYZE)이 사용자의 트랜잭션에 남거나, 실패한 EXPLAIN이 중단시킨 트랜잭션이 그대로 남는다 |
+| 저장점을 만들 수 없음 | 아무것도 롤백하지 않는다. 데이터를 바꾸는 문장의 `ANALYZE`는 보내지 않고 거절한다(아래 "저장점이 없는 서버"). 그 밖의 EXPLAIN이 실패하면 중단된 트랜잭션이 그대로 남는다 |
 
 저장점 롤백은 실행 문맥의 트랜잭션 관리자로 해서 쿼리 관리자에 저장점 롤백으로 기록된다(트랜잭션은 열린 채). 통째 롤백은 전처럼 `JDBCSession.rollback()`이다.
 
@@ -773,6 +773,57 @@ PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 �
 ### 남은 것
 
 - 별도 메타데이터 연결을 끈 연결은 메타데이터 읽기(외래 키 값 고르기, 탐색기의 행 수 등)를 사용자의 세션에서 한다. 저장점을 두지 않는다.
+
+## 저장점이 없는 서버 (2026-12-27, 작업 764)
+
+PostgreSQL 방언을 쓰는 Redshift, Materialize, RisingWave에는 `SAVEPOINT`가 없다. 드라이버는 그것을 모르고 문장을 보낸다. 그 실패가 열린 트랜잭션을 중단시키므로, 사용자의 트랜잭션을 지키려던 저장점이 오히려
+그것을 잃게 했다.
+
+### 규칙
+
+- **방언이 답한다**: `SQLDialect.getSavepointQuery`가 null이면 서버에 저장점이 없다. `PostgreDialect`가 위의 세 서버 형식에서 null로 답한다.
+- **보내기 전에 거절한다**: `SessionSavepoints.set`은 수동 커밋과 자동 커밋 모두에서 아무것도 보내지 않고 실패한다. 드라이버나 문장으로 저장점을 직접 만드는 곳은 먼저 `SessionSavepoints.isSupported`를 묻는다.
+- 저장점이 없을 때 하는 일은 저장점을 만들 수 없는 드라이버와 같다: 기능의 문장은 저장점 없이 보내고, 실패해도 트랜잭션 전체를 롤백하지 않는다. 그 실패는 서버가 트랜잭션을 중단시킨다. 결과 표 저장은 롤백 / 유지를
+  묻는다([swing-grid-editing.md](swing-grid-editing.md) "저장점을 만들 수 없는 드라이버").
+- **데이터를 바꾸는 문장의 EXPLAIN ANALYZE는 거절한다**: 사용자의 트랜잭션에서 저장점을 잡지 못하면, 까닭이 무엇이든 보내지 않는다. 바꾼 것이 남아 사용자의 변경과 함께 커밋되기 때문이다. 무엇이 바꾸는 문장인지는
+  `SQLReadOnlyCheck`가 정한다. SELECT가 부르는 함수가 하는 일은 알 수 없다.
+
+### 저장점을 직접 만드는 곳
+
+| 기능 | 저장점이 없는 서버에서 |
+| --- | --- |
+| 열 필터의 값 목록(`SQLQueryColumnValues`), 내보내기의 원본 읽기, 함께 지울 자식 행 읽기, 결과 표 저장, 실행 계획 | `SessionSavepoints.set`이 거절. 저장점 없이 실행 |
+| 넣기(`DatabaseTransferConsumer`) | 저장점 없이 넣는다 |
+| 이름 없는 레코드 열의 속성 이름(`PostgreStructValueHandler`) | 열린 트랜잭션에서는 묻지 않고 순서대로 붙인 이름을 쓴다 |
+| 매개변수의 형식 맞추기(`PostgreParameterTypes`) | 열린 트랜잭션에서는 묻지 않고 드라이버의 형식으로 보낸다 |
+| Chromite Agent의 `profileColumns`와 진단 도구(`DiagnosticSqlTool`) | 저장점 없이 읽는다. 처음 실패한 뒤의 값은 오류로 나온다 |
+
+`SessionStatementGuard`, 트랜잭션 상태 묻기, 영향받는 행 미리 보기는 PostgreSQL 서버에서만 저장점을 쓰므로 바꾸지 않았다.
+
+### 다른 서버 형식
+
+Greenplum 계열(Cloudberry 포함), EDB, YugabyteDB, GaussDB, Kingbase, CockroachDB는 공식 문서에 `SAVEPOINT`가 있어 그대로 둔다. CrateDB와 Yellowbrick은 앱이 트랜잭션을 쓰지 않는다.
+
+### 확인 (실제 앱, 고치기 전 → 뒤. `UPDATE` 행 1 뒤 기능, 끝에 `COMMIT`. 자동 커밋의 `BEGIN`과 수동 커밋)
+
+세 서버는 없어서 가짜로 확인했다. PostgreSQL 앞의 프록시가 `SAVEPOINT`, `ROLLBACK TO`, `RELEASE`의 첫 낱말을 망가뜨려, 서버가 모르는 문장으로 거절하고 트랜잭션을 중단시킨다. 앱은 RisingWave 드라이버와,
+서버 형식이 Redshift인 사용자 드라이버로 연결했다.
+
+| 기능 | 고치기 전 | 고친 뒤 |
+| --- | --- | --- |
+| 값 목록(수동 커밋), 내보내기, 실행 계획, 매개변수, 결과 표 저장, 레코드 열(RisingWave 형식) | 다음 `SELECT`가 25P02로 실패하고 `COMMIT`이 롤백으로 끝나 행 1의 변경 잃음 | 기능이 되고 `COMMIT`이 행 1을 저장 |
+| `EXPLAIN ANALYZE UPDATE`, `… WITH … DELETE`(Redshift 형식) | 같음 | 거절하고 `COMMIT`이 행 1만 저장 |
+| `EXPLAIN ANALYZE SELECT`(Redshift 형식) | 같음 | 계획이 나오고 `COMMIT`이 행 1을 저장 |
+| 테이블을 비우고 넣기 | 실패하고 롤백 | 성공 |
+| `profileColumns`, `listSessions`, `getServerInfo` | 도구 전체가 실패 | 결과가 나옴 |
+
+고친 뒤 프록시가 받은 문장에 저장점 문장은 하나도 없었다(고치기 전 38번).
+
+### 확인하지 못한 것
+
+- 실제 Redshift, Materialize, RisingWave 서버와 Redshift JDBC 드라이버. 문장이 없다는 것은 세 서버의 공식 명령 목록으로만 확인했다.
+- 지금은 화면의 실행 계획도 Chromite Agent도 이 계획기에 `ANALYZE`를 넘기지 않는다. 위의 `ANALYZE` 줄은 계획기를 직접 불러 확인했다. 거절은 계획기가 받는 그 옵션을 누가 켜든 지키려는 것이다.
+- Redshift나 RisingWave에 PostgreSQL 드라이버로 연결하면 앱은 PostgreSQL 서버로 본다. 그때는 전과 같다.
 
 ## 끊긴 세션의 쿼리 창
 
@@ -2508,3 +2559,6 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   않았다. 영향받을 수 있는 기능: 결과 표의 필터·정렬·다음 행·행 수 세기·외래 키 이동·값 목록, 저장 뒤 다시 읽기, 내보내기의 열 고르기, PostgreSQL 레코드와 `refcursor` 값, 데이터 찾기, 매개변수 값 목록
 - 2026-12-26 앱이 PostgreSQL `refcursor`를 읽지도 닫지도 않음(작업 763, `chromite/task-763-refcursor-close`): 결과 표의 커서 읽기와 그 저장점을 없앰([swing-value-editors.md](swing-value-editors.md)
   "PostgreSQL 커서"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL `refcursor` 열이 있는 결과
+- 2026-12-27 "저장점이 없는 서버"(작업 764, `chromite/task-764-no-savepoint-servers`): Redshift, Materialize, RisingWave에 저장점 문장을 보내 사용자의 트랜잭션을 중단시키던 것을 고침. 저장점을 잡지 못하면 데이터를
+  바꾸는 문장의 EXPLAIN ANALYZE를 거절. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 열 필터의 값 목록, 데이터 내보내기와 넣기, 함께 지우기, 결과 표 저장, PostgreSQL 실행 계획, 레코드 값, 쿼리 매개변수,
+  Chromite Agent의 `profileColumns`와 진단 도구

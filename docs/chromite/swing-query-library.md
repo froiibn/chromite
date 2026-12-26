@@ -452,6 +452,7 @@ PostgreSQL은 `?`마다 형식을 정해야 한다. 드라이버는 글자를 va
 - 모든 글자를 형식 없이, 모든 날짜를 형식과 함께 보내는 고정 규칙은 쓰지 않았다. 지금 되는 것이 깨진다: 형식 있는 날짜는 `to_date(:d, …)`와 `t = :ts`를 거절당하고
   `d = :ts`의 결과를 바꾸며, 형식 없는 글자는 `concat(:x)`, `:x IS NULL`을 거절당한다.
 - 열린 트랜잭션에서는 거절된 해석이 트랜잭션을 못 쓰게 만들므로 세이브포인트(`chromite_parameter_types`) 안에서 묻고 되돌린다. 트랜잭션이 없으면 묻는 것이 트랜잭션을 시작하지 않는다.
+  세이브포인트가 없는 서버(Materialize, RisingWave)의 열린 트랜잭션에서는 묻지 않고 드라이버의 형식으로 보낸다([transactions.md](transactions.md) "저장점이 없는 서버").
 - 묻는 것은 한 번 더 서버에 다녀온다. 글자나 날짜 매개변수가 있는 문장만이고, 실행처럼 취소된다. PostgreSQL 드라이버(pgjdbc)가 아닌 호환 드라이버는 전처럼 둔다.
 
 ### 매개변수 대화상자와 바인딩 하나로 (2026-11-08)
@@ -898,3 +899,4 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
 - 2026-12-26 PostgreSQL의 형식 맞추기(`PostgreParameterTypes`)를 `ext.postgresql`로 옮겨 Chromite Agent의 라이브러리 도구와 함께 씀. 앱의 동작은 같다
   (작업 743, [ai-agent.md](ai-agent.md) "Query Library 매개변수"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 작업 742(`chromite/task-742-script-task-database`): 세션을 머리말 DB로 옮기고 확인하는 코드를 `SessionPlace`로 옮겨 SQL 스크립트 작업과 함께 씀. 동작은 같다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 세이브포인트가 없는 서버의 열린 트랜잭션에서는 매개변수의 형식을 묻지 않음(작업 764, `chromite/task-764-no-savepoint-servers`). 회귀 테스트는 실행하지 않았다.

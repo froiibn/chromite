@@ -100,6 +100,8 @@ import java.util.Map;
  *   DDL 전에는 대상 테이블이 모델에 없으므로 질문에 대상 컨테이너와 새 이름을 보임({@link #getTargetName}) (docs/chromite/swing-data-transfer.md "취소·실패 때 넣기 트랜잭션")
  * - 2026-12-26 {@link #endOpenTransaction}의 답을 자동 커밋에서 BEGIN으로 연 트랜잭션에도 실행. 전에는 물은 뒤 드라이버의 커밋·롤백을 불러 드라이버가
  *   거절했고 넣기가 시작되지 않았다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
+ * - 2026-12-27 저장점이 없는 서버에는 삽입 저장점을 보내지 않음. 그 실패가 넣기의 트랜잭션을 중단시켰다
+ *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -730,7 +732,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
-     * A savepoint before an insert execution of a manual-commit load, or null when the driver has none. The driver is
+     * A savepoint before an insert execution of a manual-commit load, or null when the server or the driver has none. The driver is
      * asked by trying, as result set saves and the transfer producer do: {@code supportsSavepoints()} of JDBC data sources
      * is always false (upstream). The column value read ({@code SQLQueryColumnValues}) does not ask it either: it tries a
      * savepoint only when the transaction holds something to lose, and otherwise reads without one and rolls the whole
@@ -738,7 +740,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      */
     @Nullable
     private DBCSavepoint setInsertSavepoint(@NotNull DBCTransactionManager txnManager) {
-        if (savepointUnsupported) {
+        if (savepointUnsupported || !SessionSavepoints.isSupported(targetSession.getDataSource())) {
             return null;
         }
         try {

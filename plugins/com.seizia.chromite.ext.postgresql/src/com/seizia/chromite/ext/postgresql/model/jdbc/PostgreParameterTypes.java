@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.postgresql.model.jdbc;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.code.NotNull;
@@ -52,7 +53,8 @@ import java.util.regex.Pattern;
  *     <li>그래서 드라이버의 바인딩 그대로 서버에 문장을 해석시켜 보고(Describe, 실행하지 않음), 거절할 때만 바꿔 다시 물어본다: 글자는 형식 없이
  *     (따옴표 친 리터럴과 같음), 날짜는 date·timestamp로. 서버가 받는 첫 조합으로 실행하고, 없으면 드라이버의 바인딩으로 두어 서버의 오류가 그대로
  *     보인다. 받아들인 문장도 날짜 자리를 날짜가 아닌 형식(interval, integer)으로 읽었으면 날짜에 형식을 준다.</li>
- *     <li>열린 트랜잭션에서는 거절된 해석이 트랜잭션을 못 쓰게 만들므로 세이브포인트 안에서 묻고 되돌린다. 이미 못 쓰게 된 트랜잭션에서는 묻지 않는다.
+ *     <li>열린 트랜잭션에서는 거절된 해석이 트랜잭션을 못 쓰게 만들므로 세이브포인트 안에서 묻고 되돌린다. 이미 못 쓰게 된 트랜잭션과,
+ *     저장점이 없는 서버(Materialize, RisingWave)의 열린 트랜잭션에서는 묻지 않는다.
  *     트랜잭션이 없으면 묻는 것이 트랜잭션을 시작하지 않는다. 상태는 pgjdbc만 말해 주므로 다른 드라이버(Redshift 등)는 전처럼 둔다.</li>
  *     <li>해석은 테이블 잠금을 기다릴 수 있어 실행처럼 취소된다.</li>
  *     <li>쿼리 창과 에이전트의 Query Library 도구가 같은 규칙을 쓰도록 PostgreSQL 모델 번들에 둔다. 매개변수 형식은 화면의 형식이 아니라 규칙에
@@ -63,6 +65,8 @@ import java.util.regex.Pattern;
  * - 2026-12-26 최초 작성(앱 변경 728, docs/chromite/swing-query-library.md "PostgreSQL의 매개변수 형식")
  * - 2026-12-26 Swing 번들에서 옮김: 에이전트의 runLibraryQuery가 앱에서 도는 쿼리를 "integer = character varying"으로 거절당했다
  *   (작업 743, docs/chromite/ai-agent.md "Query Library 매개변수")
+ * - 2026-12-27 저장점이 없는 서버의 열린 트랜잭션에서는 묻지 않음. 저장점 문장의 실패가 트랜잭션을 중단시켰다
+ *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  */
 public final class PostgreParameterTypes {
 
@@ -162,12 +166,13 @@ public final class PostgreParameterTypes {
             log.debug("Not pgjdbc: parameters stay as the driver binds them"); //$NON-NLS-1$
             return;
         }
-        if ("FAILED".equals(state)) { //$NON-NLS-1$
+        boolean inTransaction = "OPEN".equals(state); //$NON-NLS-1$
+        if ("FAILED".equals(state) || inTransaction && !SessionSavepoints.isSupported(dataSource)) { //$NON-NLS-1$
             return;
         }
         monitor.startBlock(new CancelQuery(connection), null);
         try {
-            new PostgreParameterTypes(statement, values, kinds, driverBinding, "OPEN".equals(state)).choose(); //$NON-NLS-1$
+            new PostgreParameterTypes(statement, values, kinds, driverBinding, inTransaction).choose();
         } finally {
             monitor.endBlock();
         }

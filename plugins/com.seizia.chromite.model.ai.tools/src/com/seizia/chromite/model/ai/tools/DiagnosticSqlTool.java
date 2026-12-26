@@ -27,6 +27,7 @@ import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionParameter;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.exec.SessionSavepoints;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -44,7 +45,8 @@ import java.util.stream.Collectors;
  *     <li>문장은 모두 읽기 전용 보호 안에서 실행한다({@link AgentSql.Mode#READ_ONLY}).</li>
  *     <li>한 도구의 문장이 여럿이면 하나가 실패해도(권한 없음, 확장 없음, 버전 차이) 나머지는 실행하고, 실패한 문장 자리에 오류와 필요 권한을 넣는다.
  *     "권한이 되는 검사만 하고 안 되는 것은 이유를 말한다"는 시나리오 요구(docs/chromite/ai-agent.md "플레이북")를 도구 수준에서 지키기 위해서다.
- *     PostgreSQL은 트랜잭션 안의 오류가 트랜잭션 전체를 멈추므로 문장마다 저장점을 두고 실패하면 저장점으로 되돌린다.</li>
+ *     PostgreSQL은 트랜잭션 안의 오류가 트랜잭션 전체를 멈추므로 문장마다 저장점을 두고 실패하면 저장점으로 되돌린다. 저장점이
+ *     없는 서버(Redshift 등)에서는 저장점 없이 읽어, 처음 실패한 뒤의 문장도 오류로 나온다.</li>
  *     <li>모든 문장이 실패하면 오류로 끝낸다(감사 기록에 ERROR로 남게).</li>
  *     <li>해석이 필요한 결과(블로킹 트리, 교착 상태 XML, 계획 XML, 줄 번호)는 {@link DiagnosticPostProcessor}가 다듬는다.</li>
  *     <li>SQL 자원은 도구 ID의 파일이다. 합친 도구는 인수로 자원을 고른다: {@code getTopQueries}의 {@code source=queryStore}는
@@ -60,6 +62,8 @@ import java.util.stream.Collectors;
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
  * - 2026-12-04 {@code getJobHistory}의 SQL Server 블록과 그것을 채팅에서 빼던 {@link #supports} 예외를 지움(26.2.0): SQL Server에서
  *   부르면 다른 지원하지 않는 DB와 같은 오류다 (docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-27 저장점이 없는 서버에 저장점을 보내지 않음. 그 실패로 도구의 문장이 모두 실패했다
+ *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  */
 public class DiagnosticSqlTool extends AgentTool {
 
@@ -180,7 +184,7 @@ public class DiagnosticSqlTool extends AgentTool {
     ) throws DBException {
         JsonObject result = new JsonObject();
         List<String> errors = new ArrayList<>();
-        boolean savepoints = block.family() == DbFamily.POSTGRESQL;
+        boolean savepoints = block.family() == DbFamily.POSTGRESQL && SessionSavepoints.isSupported(runner.getSession().getDataSource());
         for (DiagnosticScript.Statement statement : block.statements()) {
             if (runner.getMonitor().isCanceled()) {
                 throw new DBException("Canceled");

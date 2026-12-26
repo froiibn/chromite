@@ -37,6 +37,7 @@ import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSavepoint;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.qm.QMUtils;
@@ -81,7 +82,7 @@ import java.util.List;
  *     PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 쓰게 만들기 때문이다. 읽기 전 트랜잭션이 잃을 것을 쥐지 않았으면
  *     ({@link QMUtils#isNothingToLose}) 저장점 없이 읽고 실패하면 트랜잭션 전체를 롤백한다(그 트랜잭션은 읽기의 것). 저장점은 그 자체로 Oracle·SQL Server에서
  *     트랜잭션을 열어, 아무것도 없던 창에 값 목록을 열 때마다 열린 트랜잭션이 보였기 때문이다. 쥐었으면 저장점을 드라이버에 직접 잡아 보고
- *     ({@code supportsSavepoints()}는 JDBC에서 늘 거짓) 실패하면 저장점까지만 되돌린다. 잡지 못하면(드라이버에 없음) 아무것도 되돌리지 않는다.
+ *     ({@code supportsSavepoints()}는 JDBC에서 늘 거짓) 실패하면 저장점까지만 되돌린다. 잡지 못하면(서버나 드라이버에 없음) 아무것도 되돌리지 않는다.
  *     사용자의 변경은 커밋하거나 되돌리지 않는다. 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션은 {@link SessionStatementGuard}가 지킨다.</li>
  * </ul>
  *
@@ -100,6 +101,8 @@ import java.util.List;
  * - 2026-12-26 세션이 결과가 나온 DB·스키마에 없으면 읽지 않고 거절({@link SQLQueryDataContainer#checkResultPlace}). 저장점을 잡기 전에 본다
  *   (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션도 실패한 읽기가 중단시키지 않음 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-27 저장점이 없는 서버에는 저장점을 보내지 않음. 그 실패가 사용자의 트랜잭션을 중단시켰다
+ *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  */
 public final class SQLQueryColumnValues {
 
@@ -195,7 +198,7 @@ public final class SQLQueryColumnValues {
                 // A savepoint itself opens a transaction on Oracle and SQL Server: taken only when the transaction may hold the user's work
                 ownTransaction = QMUtils.isNothingToLose(context);
                 if (!ownTransaction) {
-                    savepoint = setReadSavepoint(monitor, txnManager);
+                    savepoint = setReadSavepoint(monitor, context);
                 }
             }
             boolean readFailed = true;
@@ -230,14 +233,14 @@ public final class SQLQueryColumnValues {
     }
 
     /**
-     * A savepoint before the value read, or null when the driver has none. The driver is asked by trying, as
+     * A savepoint before the value read, or null when the server or the driver has none. The driver is asked by trying, as
      * {@code DBDResultSetDataUpdater} and {@code DatabaseTransferProducer} do: {@code supportsSavepoints()} of JDBC data
      * sources is always false (upstream).
      */
     @Nullable
-    private static DBCSavepoint setReadSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
+    private static DBCSavepoint setReadSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
         try {
-            return txnManager.setSavepoint(monitor, null);
+            return SessionSavepoints.set(monitor, context);
         } catch (Throwable e) {
             log.debug("Can't set a savepoint before the value read: " + e.getMessage());
             return null;
