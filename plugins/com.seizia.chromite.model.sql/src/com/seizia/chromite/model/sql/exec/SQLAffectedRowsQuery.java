@@ -64,6 +64,7 @@ import java.util.Set;
  * - 2026-12-25 최초 작성: UPDATE·DELETE를 실행하기 전에 바뀔 행 보기 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 되돌리기 스크립트({@link SQLUndoScript})가 쓰는 테이블 이름의 부분, SET의 열, 열 목록을 정한 SELECT 추가
  *   (docs/chromite/undo-script.md)
+ * - 2026-12-26 미리 보기의 행에서 큰 값을 빼는 SELECT({@link SQLRowsSelectList})와 열만 읽는 SELECT 추가
  */
 public final class SQLAffectedRowsQuery {
 
@@ -243,8 +244,24 @@ public final class SQLAffectedRowsQuery {
      */
     @NotNull
     public String getRowsText(int limit) {
-        return (transactSql ? "SELECT TOP " + limit + " *" : "SELECT *") + getRowsClauses() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return getRowsText(limit, "*"); //$NON-NLS-1$
+    }
+
+    /**
+     * {@link #getRowsText(int)} with the select list given.
+     */
+    @NotNull
+    String getRowsText(int limit, @NotNull String selectList) {
+        return (transactSql ? "SELECT TOP " + limit + " " : "SELECT ") + selectList + getRowsClauses() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + (limitClause ? "\nLIMIT " + limit : ""); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The columns of the table without a row.
+     */
+    @NotNull
+    String getColumnsText() {
+        return "SELECT *\nFROM " + target.reference() + "\nWHERE 1 = 0"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

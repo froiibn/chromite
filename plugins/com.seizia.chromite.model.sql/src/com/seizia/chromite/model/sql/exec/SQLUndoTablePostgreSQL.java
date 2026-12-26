@@ -43,6 +43,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-26 파티션에 있는 트리거와 파티션을 거치는 자기 참조를 봄. 자기 참조의 ON UPDATE 동작을 읽음
  */
 final class SQLUndoTablePostgreSQL extends SQLUndoTable {
 
@@ -99,7 +100,10 @@ final class SQLUndoTablePostgreSQL extends SQLUndoTable {
             + " CASE WHEN c.relkind = 'r' THEN (SELECT count(*) FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid) ELSE 0 END::text,"
             + " CASE WHEN c.relkind = 'p' THEN (SELECT count(*) FROM pg_catalog.pg_partition_tree(c.oid) p"
             + " JOIN pg_catalog.pg_class f ON f.oid = p.relid WHERE f.relkind = 'f') ELSE 0 END::text,"
-            + " (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal AND t.tgenabled <> 'D')::text"
+            // A trigger of the parent is internal on its partitions in some versions; the server's own ones belong to a constraint
+            + " (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE (t.tgrelid = c.oid"
+            + " OR t.tgrelid IN (SELECT p.relid FROM pg_catalog.pg_partition_tree(c.oid) p))"
+            + " AND (NOT t.tgisinternal OR t.tgconstraint = 0) AND t.tgenabled <> 'D')::text"
             + " FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = " + id);
         if (!table[2].equals("r") && !table[2].equals("p") || !table[3].equals("p") && !table[3].equals("u") || isTrue(table[4])
             || !"0".equals(table[6]) || !"0".equals(table[7]) || table[0].equals("pg_catalog")) {
@@ -135,14 +139,19 @@ final class SQLUndoTablePostgreSQL extends SQLUndoTable {
             addKeyColumn(row[0], row[1], isTrue(row[2]), names);
         }
         KeyNames references = new KeyNames();
+        // A partition refers to its own rows also through a key of the table it belongs to
+        String family = "(SELECT " + id + "::oid UNION SELECT t.relid::oid FROM pg_catalog.pg_partition_tree(pg_catalog.pg_partition_root("
+            + id + "::oid::regclass)) t)";
         for (String[] row : reader.read("SELECT f.oid::text, a.attname::text, p.attname::text,"
-            + " CASE f.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE '' END"
+            + " CASE f.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE '' END,"
+            + " CASE f.confupdtype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE '' END"
             + " FROM pg_catalog.pg_constraint f CROSS JOIN LATERAL unnest(f.conkey, f.confkey) WITH ORDINALITY k(child, parent, n)"
             + " JOIN pg_catalog.pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = k.child"
             + " JOIN pg_catalog.pg_attribute p ON p.attrelid = f.confrelid AND p.attnum = k.parent"
-            + " WHERE f.contype = 'f' AND f.conrelid = " + id + " AND f.confrelid = " + id + " ORDER BY f.oid, k.n")) {
+            + " WHERE f.contype = 'f' AND f.conparentid = 0 AND f.conrelid IN " + family + " AND f.confrelid IN " + family
+            + " ORDER BY f.oid, k.n")) {
             checkSelfReferenceAction(target, row[3]);
-            addSelfReferenceColumn(row[0], row[1], row[2], references);
+            addSelfReferenceColumn(row[0], row[1], row[2], row[4], references);
         }
         if (target.update() && target.setColumns() != null) {
             for (SQLAffectedRowsQuery.Name set : target.setColumns()) {

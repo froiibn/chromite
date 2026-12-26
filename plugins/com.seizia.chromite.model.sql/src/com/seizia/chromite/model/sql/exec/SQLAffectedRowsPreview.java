@@ -36,13 +36,19 @@ import com.seizia.chromite.model.runtime.BlockCanceler;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -53,6 +59,10 @@ import java.util.concurrent.TimeUnit;
  *     <li>같은 세션에서만 센다. 다른 연결은 커밋하지 않은 변경, 임시 테이블, 세션 설정을 보지 못해 다른 수를 준다.</li>
  *     <li>사용자의 트랜잭션은 끝내지 않는다. 세기 전에 서버에 물어({@link DBCTransactionProbe}) 열린 트랜잭션이 없으면 세고, 수동 커밋이면
  *     세느라 열린 트랜잭션을 바로 롤백한다. 사용자가 답을 고르는 동안 잠금이나 스냅숏을 쥐지 않기 위해서다.</li>
+ *     <li>여러 창이 함께 쓰는 세션(인스턴스의 기본 세션: "단일 연결", 내장 데이터베이스)이 수동 커밋이거나 트랜잭션이 열려 있으면 세지 않는다. 묻고 나서
+ *     롤백할 때까지 다른 창의 문장이 그 트랜잭션에 들어올 수 있고, 그 사이 세션을 혼자 쥐게 하는 잠금이 없다. 롤백이 그 문장까지 되돌린다.</li>
+ *     <li>드라이버는 자동 커밋인데 서버에서 꺼져 있으면({@code SET IMPLICIT_TRANSACTIONS ON}, {@code SET autocommit = 0}) 세지 않는다. 읽기만 해도
+ *     트랜잭션이 열리고, 앱은 그것을 모른다. Oracle의 SERIALIZABLE 세션은 자동 커밋에서도 읽기가 트랜잭션을 여므로 읽은 뒤 바로 끝낸다.</li>
  *     <li>열린 트랜잭션에서는 저장점을 두고 세며, 실패하거나 취소되면 그 저장점까지만 롤백한다(PostgreSQL은 실패한 문장이 트랜잭션을 중단시킨다).
  *     저장점을 둘 수 없으면 세지 않는다. 다음 데이터베이스는 저장점이 있어도 열린 트랜잭션에서 세지 않는다.
  *     <ul>
@@ -62,6 +72,8 @@ import java.util.concurrent.TimeUnit;
  *         지금 트랜잭션의 격리 수준은 권한 없이 확실히 읽을 수 없다.</li>
  *         <li>서버에 물을 수 없는 데이터베이스: 실패한 문장이 트랜잭션에 무엇을 하는지 모른다. 앱의 기록에 열린 것이 없을 때만 센다.</li>
  *     </ul></li>
+ *     <li>보여 줄 행에서 큰 값은 서버가 뺀다({@link SQLRowsSelectList}). MySQL의 {@code character_set_results}가 모든 문자를 담지 못하면 틀린
+ *     글자 대신 이유를 보인다({@link Receiver#rowsNotShown}). 수는 그대로다.</li>
  *     <li>T-SQL의 {@code SET ROWCOUNT n}은 UPDATE를 n행에서 멈추지만 {@code COUNT_BIG}은 그대로다. 세기 전에 읽어({@code DBCC USEROPTIONS})
  *     켜져 있거나 읽지 못하면 세지 않는다.</li>
  *     <li>사용자가 실행한 문장이 아니므로 세션의 기록을 끈다({@link DBCSession#enableLogging}): 실행 기록과 트랜잭션 로그에 남지 않고, 스마트
@@ -81,6 +93,8 @@ import java.util.concurrent.TimeUnit;
  * - 2026-12-25 최초 작성: UPDATE·DELETE를 실행하기 전에 바뀔 행 보기 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 되돌리기 스크립트의 판단과 저장({@link #save})을 추가: 세기와 똑같은 트랜잭션, 저장점, 취소 규칙 안에서 읽는다
  *   (docs/chromite/undo-script.md)
+ * - 2026-12-26 함께 쓰는 세션의 트랜잭션과 서버에서 자동 커밋을 끈 세션에서는 세지 않음: 다른 창의 변경을 롤백하거나 빈 트랜잭션을 남겼다.
+ *   행의 큰 값은 읽지 않고, 결과 문자 집합이 글자를 잃으면 행을 보이지 않음 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  */
 public final class SQLAffectedRowsPreview {
 
@@ -110,6 +124,10 @@ public final class SQLAffectedRowsPreview {
         OPEN_TRANSACTION,
         /** Not counted: the count could use up settings that the user made for the next transaction. */
         NEXT_TRANSACTION,
+        /** Not counted: other windows use the session, and their statements could be in the transaction that the count ends. */
+        SHARED_TRANSACTION,
+        /** Not counted: auto-commit is off on the server only, so the count would leave a transaction open. */
+        SERVER_AUTO_COMMIT_OFF,
         /** The server or the driver failed ({@link Result#error}). */
         FAILED,
         /** {@link #cancel} or the monitor ended it. */
@@ -132,8 +150,16 @@ public final class SQLAffectedRowsPreview {
 
         /**
          * Reads the open result set ({@link #MAX_ROWS} rows at most) and leaves closing it to the caller.
+         *
+         * @param sizedColumns the columns whose large values the server left out, see {@link SQLRowsSelectList#sizedColumns}
          */
-        void readRows(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBException;
+        void readRows(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, @NotNull List<Integer> sizedColumns) throws DBException;
+
+        /**
+         * Called instead of {@link #readRows} when the values would not be shown as they are.
+         */
+        default void rowsNotShown(@NotNull String reason) {
+        }
 
         /**
          * Whether an undo script can be made for the rows; called after the rows, and only when it was asked for.
@@ -165,6 +191,10 @@ public final class SQLAffectedRowsPreview {
     // When it was started, System.nanoTime()
     private long cancelStart;
     private boolean cancelLost;
+    // Session settings that change what a SELECT gives, read before the rows by the thread that reads them
+    private long maxTextSize = Long.MAX_VALUE;
+    @Nullable
+    private String resultCharset;
 
     /**
      * @param context the session that will run the statement
@@ -191,8 +221,7 @@ public final class SQLAffectedRowsPreview {
             }
             receiver.rowsCounted(count);
             if (count > 0) {
-                execute(session, rowsQuery.getRowsText(MAX_ROWS), rowsQuery.isLimitInText() ? 0 : MAX_ROWS, MAX_ROWS,
-                    resultSet -> receiver.readRows(session, resultSet));
+                readRows(session, rowsQuery, receiver);
             }
             if (checkUndo) {
                 try {
@@ -319,18 +348,22 @@ public final class SQLAffectedRowsPreview {
         boolean transactSql = SQLReadOnlyCheck.isTransactSql(dialect);
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
         boolean manualCommit = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
+        boolean mysql = dialect.getExecutableCommentPrefixes().length > 0;
         // Null when the database can't be asked: the app's record of the statements run decides
         DBCServerTransaction transaction = context instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
         boolean noTransaction = transaction == null
             ? QMUtils.getTransactionState(context).getStatus() == QMTransactionState.Status.NONE
             : transaction.kind() == DBCServerTransaction.Kind.NONE || transactSql && manualCommit && QMUtils.isNothingToLose(context);
-        if (!noTransaction && (transactSql || dialect.getExecutableCommentPrefixes().length > 0 || transaction == null
+        if ((manualCommit || !noTransaction) && isSharedSession(monitor)) {
+            return new Result(Status.SHARED_TRANSACTION, null);
+        }
+        if (!noTransaction && (transactSql || mysql || transaction == null
             || transaction.kind() == DBCServerTransaction.Kind.FAILED || transaction.holds().contains(DBCServerTransaction.Hold.ABORTED))) {
             return new Result(Status.OPEN_TRANSACTION, null);
         }
         // MySQL and MariaDB, and the databases that can't be asked whether a setting has begun a transaction. For the others
         // it is a session setting (T-SQL) or has begun the transaction that the savepoint below keeps (Oracle, PostgreSQL)
-        if (!transactSql && (dialect.getExecutableCommentPrefixes().length > 0 || transaction == null)
+        if (!transactSql && (mysql || transaction == null)
             && SQLNextTransactionSettings.mayBePending(context)) {
             return new Result(Status.NEXT_TRANSACTION, null);
         }
@@ -345,11 +378,13 @@ public final class SQLAffectedRowsPreview {
             }
             boolean failed = true;
             try {
-                if (transactSql && !isRowCountUnlimited(session)) {
-                    failed = false;
-                    return new Result(isCanceled(monitor) ? Status.CANCELED : Status.NOT_COUNTABLE, null);
+                Status status = transactSql ? checkTransactSqlSession(session, manualCommit)
+                    : mysql ? checkMySQLSession(session, manualCommit) : Status.DONE;
+                if (status == Status.DONE) {
+                    status = action.run(session, rowsQuery);
+                } else if (isCanceled(monitor)) {
+                    status = Status.CANCELED;
                 }
-                Status status = action.run(session, rowsQuery);
                 failed = false;
                 return new Result(status, null);
             } finally {
@@ -362,9 +397,37 @@ public final class SQLAffectedRowsPreview {
                     } catch (Throwable e) {
                         log.debug("Can't end the transaction of the preview", e);
                     }
+                } else if (!transactSql && !mysql && context instanceof DBCTransactionProbe probe) {
+                    // Oracle: in a SERIALIZABLE session the reads began a transaction also in auto-commit, and later reads
+                    // would see the rows of now. The driver commits after the call that asks, which ends it
+                    probe.probeTransaction();
                 }
             }
         }
+    }
+
+    /**
+     * Whether other windows may run statements in the session: a window's own session is never the default one of the instance.
+     */
+    private boolean isSharedSession(@NotNull DBRProgressMonitor monitor) {
+        return context.getOwnerInstance().getDefaultContext(monitor, false) == context;
+    }
+
+    private void readRows(@NotNull DBCSession session, @NotNull SQLAffectedRowsQuery rowsQuery, @NotNull Receiver receiver)
+        throws DBException {
+        if (resultCharset != null && !resultCharset.equalsIgnoreCase(SQLUndoTableMySQL.RESULT_CHARSET)) {
+            receiver.rowsNotShown(NLS.bind(ModelSQLMessages.model_sql_affected_rows_session,
+                SQLUndoTableMySQL.RESULT_CHARSET_VARIABLE + " = " + resultCharset)); //$NON-NLS-1$
+            return;
+        }
+        SQLDialect dialect = context.getDataSource().getSQLDialect();
+        SQLRowsSelectList[] list = {SQLRowsSelectList.ALL};
+        if (SQLRowsSelectList.isSupported(dialect)) {
+            execute(session, rowsQuery.getColumnsText(), 0, MAX_ROWS,
+                resultSet -> list[0] = SQLRowsSelectList.create(dialect, resultSet.getMeta().getAttributes(), maxTextSize));
+        }
+        execute(session, rowsQuery.getRowsText(MAX_ROWS, list[0].text()), rowsQuery.isLimitInText() ? 0 : MAX_ROWS, MAX_ROWS,
+            resultSet -> receiver.readRows(session, resultSet, list[0].sizedColumns()));
     }
 
     // -1 when the server gives no number
@@ -379,24 +442,58 @@ public final class SQLAffectedRowsPreview {
     }
 
     /**
-     * T-SQL: whether {@code SET ROWCOUNT} is off. It stops an UPDATE or DELETE after that many rows and does not change a count.
+     * T-SQL: {@code SET ROWCOUNT} stops an UPDATE or DELETE after that many rows and does not change a count. In manual commit
+     * the driver itself turns {@code IMPLICIT_TRANSACTIONS} on. DBCC begins no transaction.
+     *
+     * @return {@link Status#DONE} when the rows can be counted
      */
-    private boolean isRowCountUnlimited(@NotNull DBCSession session) {
-        boolean[] state = {false, false};
+    @NotNull
+    private Status checkTransactSqlSession(@NotNull DBCSession session, boolean manualCommit) {
+        Map<String, String> options = new HashMap<>();
         try {
             execute(session, "DBCC USEROPTIONS WITH NO_INFOMSGS", 0, MAX_ROWS, resultSet -> { //$NON-NLS-1$
                 while (resultSet.nextRow()) {
-                    state[0] = true;
-                    if ("rowcount".equalsIgnoreCase(String.valueOf(resultSet.getAttributeValue(0)))) { //$NON-NLS-1$
-                        state[1] = !"0".equals(String.valueOf(resultSet.getAttributeValue(1)).trim()); //$NON-NLS-1$
-                    }
+                    options.put(String.valueOf(resultSet.getAttributeValue(0)).toLowerCase(Locale.ENGLISH),
+                        String.valueOf(resultSet.getAttributeValue(1)).trim());
                 }
             });
         } catch (DBException e) {
             log.debug("Can't read the session's SET options: " + e.getMessage());
-            return false;
+            return Status.NOT_COUNTABLE;
         }
-        return state[0] && !state[1];
+        if (options.isEmpty() || !"0".equals(options.getOrDefault("rowcount", "0"))) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return Status.NOT_COUNTABLE;
+        }
+        if (!manualCommit && options.containsKey("implicit_transactions")) { //$NON-NLS-1$
+            return Status.SERVER_AUTO_COMMIT_OFF;
+        }
+        long textSize = CommonUtils.toLong(options.get("textsize")); //$NON-NLS-1$
+        maxTextSize = textSize > 0 ? textSize : Long.MAX_VALUE;
+        return Status.DONE;
+    }
+
+    /**
+     * MySQL and MariaDB: a SELECT of variables begins no transaction.
+     *
+     * @return {@link Status#DONE} when the rows can be counted
+     */
+    @NotNull
+    private Status checkMySQLSession(@NotNull DBCSession session, boolean manualCommit) {
+        boolean[] autoCommit = {false};
+        try {
+            execute(session, "SELECT IF(@@autocommit, 'ON', 'OFF'), @@" + SQLUndoTableMySQL.RESULT_CHARSET_VARIABLE, 0, MAX_ROWS, resultSet -> { //$NON-NLS-1$
+                if (resultSet.nextRow()) {
+                    autoCommit[0] = "ON".equals(String.valueOf(resultSet.getAttributeValue(0))); //$NON-NLS-1$
+                    Object charset = resultSet.getAttributeValue(1);
+                    // NULL: every value in the character set of its column
+                    resultCharset = charset == null || charset.toString().isEmpty() ? null : charset.toString();
+                }
+            });
+        } catch (DBException e) {
+            log.debug("Can't read the session's variables: " + e.getMessage());
+            return Status.NOT_COUNTABLE;
+        }
+        return manualCommit || autoCommit[0] ? Status.DONE : Status.SERVER_AUTO_COMMIT_OFF;
     }
 
     private interface ResultReader {

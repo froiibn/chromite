@@ -46,6 +46,8 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-26 {@code ROW ARCHIVAL} 테이블은 만들지 않음: 숨긴 상태 열이 스크립트에 없어 보관한 행이 보통 행으로 돌아왔고, 스크립트를 실행하는
+ *   세션에는 보관한 행이 보이지 않아 UPDATE가 찾지 못한다
  */
 final class SQLUndoTableOracle extends SQLUndoTable {
 
@@ -97,9 +99,13 @@ final class SQLUndoTableOracle extends SQLUndoTable {
             + " (SELECT COUNT(*) FROM ALL_POLICIES p WHERE p.OBJECT_OWNER = t.OWNER AND p.OBJECT_NAME = t.TABLE_NAME AND p.ENABLE = 'YES'),"
             + " (SELECT COUNT(*) FROM ALL_TRIGGERS g WHERE g.TABLE_OWNER = t.OWNER AND g.TABLE_NAME = t.TABLE_NAME AND g.STATUS = 'ENABLED'),"
             + " (SELECT COUNT(*) FROM ALL_TAB_IDENTITY_COLS i WHERE i.OWNER = t.OWNER AND i.TABLE_NAME = t.TABLE_NAME"
-            + " AND i.GENERATION_TYPE = 'ALWAYS')"
+            + " AND i.GENERATION_TYPE = 'ALWAYS'),"
+            // The hidden column of ROW ARCHIVAL
+            + " (SELECT COUNT(*) FROM ALL_TAB_COLS a WHERE a.OWNER = t.OWNER AND a.TABLE_NAME = t.TABLE_NAME"
+            + " AND a.COLUMN_NAME = 'ORA_ARCHIVE_STATE' AND a.USER_GENERATED = 'NO')"
             + " FROM ALL_TABLES t WHERE t.OWNER = " + owner + " AND t.TABLE_NAME = " + tableName);
-        if (!"N".equals(table[0]) || !"NO".equals(table[1]) || !"0".equals(table[2]) || !"0".equals(table[3])) {
+        if (!"N".equals(table[0]) || !"NO".equals(table[1]) || !"0".equals(table[2]) || !"0".equals(table[3])
+            || !"0".equals(table[7])) {
             throw refuseTable();
         }
         if (!"0".equals(table[4])) {
@@ -137,7 +143,8 @@ final class SQLUndoTableOracle extends SQLUndoTable {
                 keyColumns.computeIfAbsent(row[1], key -> new ArrayList<>()).add(row[2]);
             } else if ("ENABLED".equals(row[4]) && schema.equals(row[5]) && keyColumns.containsKey(row[6])) {
                 checkSelfReferenceAction(target, row[7]);
-                addSelfReferenceColumn(row[1], row[2], keyColumns.get(row[6]).get(toInt(row[8]) - 1), references);
+                // Oracle has no ON UPDATE action
+                addSelfReferenceColumn(row[1], row[2], keyColumns.get(row[6]).get(toInt(row[8]) - 1), null, references);
             }
         }
     }

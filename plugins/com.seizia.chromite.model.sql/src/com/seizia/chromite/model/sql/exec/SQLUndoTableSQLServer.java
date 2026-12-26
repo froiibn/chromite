@@ -33,11 +33,13 @@ import java.util.Set;
  *     {@code N'…'}이고 varchar 열에 넣을 때 그 열의 코드 페이지로 바뀐다. 코드 페이지를 오가며 달라지는 값은 읽을 때 확인해 거절한다.</li>
  *     <li>IDENTITY 열은 {@code SET IDENTITY_INSERT}로 감싼다. INSERT가 실패해도 꺼지도록 {@code TRY … CATCH}에 넣고 오류를 다시 던진다. 스크립트는
  *     {@code GO}가 없는 배치 하나이므로 ON과 OFF가 함께 실행된다.</li>
+ *     <li>{@code SET TEXTSIZE}는 긴 값을 말없이 자르므로 제한이 있으면 만들지 않는다.</li>
  *     <li>READ UNCOMMITTED 세션에서는 다른 세션이 커밋하지 않은 값을 원래 값으로 저장할 수 있어 만들지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-26 TEXTSIZE가 잘라 낸 값을 원래 값으로 저장하던 것을 고침
  */
 final class SQLUndoTableSQLServer extends SQLUndoTable {
 
@@ -45,6 +47,8 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
     private static final Set<String> ENGINE_EDITIONS = Set.of("1", "2", "3", "4", "5", "8", "9");
     // SQL Server 2016: masked and encrypted columns in the catalog
     private static final int MIN_VERSION = 13;
+    // What @@TEXTSIZE says without a limit: the driver's setting, and the largest value that can be set
+    private static final Set<String> UNLIMITED_TEXT_SIZES = Set.of("-1", "2147483647");
 
     private boolean identity;
 
@@ -59,7 +63,8 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
             + " CONVERT(varchar(20), SERVERPROPERTY('ProductMajorVersion')), CASE WHEN @@VERSION LIKE '%Babelfish%' THEN 1 ELSE 0 END,"
             + " CONVERT(varchar(20), OBJECT_ID(" + nameLiteral + ")), PARSENAME(" + nameLiteral + ", 4),"
             + " COALESCE(PARSENAME(" + nameLiteral + ", 3), DB_NAME()),"
-            + " (SELECT CONVERT(varchar(20), transaction_isolation_level) FROM sys.dm_exec_sessions WHERE session_id = @@SPID)");
+            + " (SELECT CONVERT(varchar(20), transaction_isolation_level) FROM sys.dm_exec_sessions WHERE session_id = @@SPID),"
+            + " CONVERT(varchar(20), @@TEXTSIZE)");
         if (server[0] == null || !ENGINE_EDITIONS.contains(server[0]) || toInt(server[1]) < MIN_VERSION || isTrue(server[2])) {
             throw refuseDatabase();
         }
@@ -68,6 +73,9 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
         }
         if ("1".equals(server[6])) {
             throw refuseSession("READ UNCOMMITTED");
+        }
+        if (!UNLIMITED_TEXT_SIZES.contains(server[7])) {
+            throw refuseSession("TEXTSIZE");
         }
         int version = toInt(server[1]);
         String id = server[3];
@@ -122,7 +130,8 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
             addKeyColumn(row[0], row[1], isTrue(row[2]), names);
         }
         KeyNames references = new KeyNames();
-        for (String[] row : reader.read("SELECT f.object_id, c.name, p.name, f.delete_referential_action_desc"
+        for (String[] row : reader.read("SELECT f.object_id, c.name, p.name, f.delete_referential_action_desc,"
+            + " f.update_referential_action_desc"
             + " FROM " + catalog + "foreign_keys f"
             + " JOIN " + catalog + "foreign_key_columns k ON k.constraint_object_id = f.object_id"
             + " JOIN " + catalog + "columns c ON c.object_id = f.parent_object_id AND c.column_id = k.parent_column_id"
@@ -130,7 +139,7 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
             + " WHERE f.parent_object_id = " + id + " AND f.referenced_object_id = " + id
             + " ORDER BY f.object_id, k.constraint_column_id")) {
             checkSelfReferenceAction(target, row[3]);
-            addSelfReferenceColumn(row[0], row[1], row[2], references);
+            addSelfReferenceColumn(row[0], row[1], row[2], row[4], references);
         }
     }
 
