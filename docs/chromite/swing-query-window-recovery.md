@@ -192,3 +192,5 @@ MY W1과 B 트리거의 수정(고침), ORA W1과 B 프로시저의 수정(고�
 - 2026-12-02 앱 변경 #211(`chromite/restore-run-place`, 교차 확인 #206 "결함 1"): 창의 실행 기준(`runPlace`: `runDefaults`, `scriptPlace`, #202의 `scriptLeavesPlace`)을 저장하고 복원할 때 다시 정함
   ("동작"의 "실행 기준", 복원 파일 모양, "구조", 확인 기록). 전에는 복원한 프로시저 실행·수정·CREATE 대상·SQL 생성 ▸ DDL 창이 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle
   연결에서 글의 `USE`·`ALTER SESSION`으로 그 세션을 옮겼다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-26 작업 735(`chromite/task-735-history-database`): 쿼리 기록·Query Manager에서 열고 아직 돌리지 않은 창의 DB/스키마를 `runPlace.recordedPlace`로 저장·복원
+  ([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "기록의 DB에서 다시 실행"). 칸이 없는 옛 파일은 없음으로 읽는다. 회귀 테스트는 실행하지 않았다.

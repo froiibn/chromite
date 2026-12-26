@@ -50,6 +50,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *     다시 쓰지 않고, 앱이 비정상 종료되어도 그때까지의 기록이 남는다. 처음 읽을 때 보관 기간({@link #getRetentionDays}, Tools &gt; Options)이 지난 기록과
  *     깨진 줄을 빼고 파일을 다시 쓴다. 기록 수는 {@value #MAX_ENTRIES}개까지다(오래된 것부터 버림).</li>
  *     <li>연결은 ID와 이름을 함께 남긴다. 다시 열 때는 ID로 찾고, 지웠거나 다른 작업 공간이면 이름만 보인다.</li>
+ *     <li>DB/스키마는 둘을 남긴다. {@link Entry#database}는 목록에 보이는 글자로, 문장이 세션을 옮겼으면 옮긴 뒤의 것이다. {@link Entry#catalog}와
+ *     {@link Entry#schema}는 문장이 시작한 곳이고, 기록에서 연 창은 거기서 돈다({@link Entry#getPlace}): 옮긴 뒤의 곳에서 다시 돌면 배치의 앞
+ *     문장이 다른 DB에서 돈다. 이름을 따로 두는 것은 이름에 점이 있으면 글자 하나에서 나눌 수 없기 때문이다. 두 칸이 없는 예전 기록은 글자로 찾는다.</li>
  *     <li>값을 바인딩한 실행(Query Library)은 {@code :name}이 남은 문장과 바인딩한 값·형식({@link Entry#parameters})을 남긴다.
  *     기록에서 다시 실행할 때 같은 값을 다시 바인딩하기 위해서다. 이 항목이 없는 예전 기록과 다른 실행은 그대로 읽힌다.</li>
  * </ul>
@@ -59,6 +62,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * - 2026-11-06 최초 작성 (docs/chromite/swing-sql-editor-plus.md)
  * - 2026-11-08 바인딩한 실행의 값({@link Parameter}) (docs/chromite/swing-query-library.md "매개변수 대화상자와 바인딩 하나로")
  * - 2026-11-08 값의 주석 줄({@link Parameter#toCommentLines})을 기록 미리 보기와 SQL 터미널이 함께 씀 (docs/chromite/swing-sql-terminal.md)
+ * - 2026-12-26 문장이 시작한 DB/스키마({@link Entry#catalog}, {@link Entry#schema}, {@link Entry#getPlace}): 기록에서 연 창이 연결의 기본 DB에서 돌아
+ *   다른 DB의 같은 이름 표를 바꿨다 (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
  */
 final class QueryHistory {
 
@@ -79,12 +84,14 @@ final class QueryHistory {
      *
      * @param time         start time (epoch milliseconds)
      * @param connectionId data source container id
-     * @param database     default catalog/schema when it ran, or null
+     * @param database     default catalog/schema after it ran, as one text for the list, or null
      * @param query        the statement; a bound one with its {@code :name} markers
      * @param durationMs   execution time
      * @param rows         rows fetched or affected, -1 when unknown
      * @param error        error message of a failed statement
      * @param parameters   the values bound to the statement's {@code :name} markers, or null if it was not bound
+     * @param catalog      default catalog when it started, or null (also in entries of versions that did not record it)
+     * @param schema       default schema when it started, or null (as {@code catalog})
      */
     record Entry(
         long time,
@@ -96,8 +103,20 @@ final class QueryHistory {
         long rows,
         @NotNull Status status,
         @Nullable String error,
-        @Nullable List<Parameter> parameters
+        @Nullable List<Parameter> parameters,
+        @Nullable String catalog,
+        @Nullable String schema
     ) {
+        /**
+         * Where a window opened from the entry runs, or null when nothing was recorded.
+         */
+        @Nullable
+        SqlEditorPanel.RecordedPlace getPlace() {
+            if (catalog != null || schema != null) {
+                return new SqlEditorPanel.RecordedPlace(new SqlEditorPanel.DefaultObjectNames(catalog, schema), null);
+            }
+            return CommonUtils.isEmpty(database) ? null : new SqlEditorPanel.RecordedPlace(null, database);
+        }
     }
 
     /**

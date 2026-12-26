@@ -560,7 +560,7 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 - DBeaver 쿼리 관리자(QM)를 다시 쓰지 않은 이유: CE의 `QMUtils.getEventBrowser`는 `QMRegistryImpl`의 기본 이벤트 브라우저(이번 실행의 메모리 기록)이고,
   파일 기록(`QMLogFileWriter`)은 메타데이터 읽기 같은 내부 쿼리까지 섞인 글자 로그라 검색·재실행용으로 다시 읽을 수 없다.
 - 그래서 편집기가 실행한 문장만 엔진의 문장 끝 이벤트(`SQLQueryListener.onEndQuery`)에서 `QueryHistory`에 남긴다:
-  시각, 연결 ID·이름, 기본 DB/스키마(실행 문맥의 기본값, 서버 호출 없음), 문장, 실행 시간, 행 수(가져온 행 또는 바뀐 행), 결과(성공·실패·취소), 오류 메시지.
+  시각, 연결 ID·이름, 기본 DB/스키마(실행 문맥의 기본값, 서버 호출 없음), 문장이 시작한 DB/스키마, 문장, 실행 시간, 행 수(가져온 행 또는 바뀐 행), 결과(성공·실패·취소), 오류 메시지.
   문장은 엔진이 서버에 보낸 글자다: 매개변수는 넣은 값으로 바뀌어 있고(다시 실행하면 같은 값), SQL Server `GO` 배치는 배치 하나가 한 기록이다.
   Query Library가 값을 바인딩한 문장은 서버에 `?`로 가므로 대신 `:name`이 남은 글자와 바인딩한 값을 남기고, 기록에서 Execute하면 같은 값을 다시 바인딩한다
   ([swing-query-library.md](swing-query-library.md) "매개변수 대화상자와 바인딩 하나로", 2026-11-08 전에는 값을 SQL 리터럴로 넣은 글자).
@@ -570,6 +570,35 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 - 보관 기간: Tools > Options > General > Query History "Keep history" (일, 기본 30, 0이면 기록하지 않음). 이 번들의 설정 저장소 키 `sqlEditor.history.retentionDays`.
 - Query History 창: 모달이 아닌 창 하나. 찾기(문장·연결·DB, 대소문자 무시), 연결, 기간(Today, Last 7 days, Last 30 days, All)으로 거르고,
   두 번 누르기·Enter·Open in Editor는 기록의 연결로 새 쿼리 창에 문장을 넣고, Execute는 넣고 실행한다. 연결을 지웠으면 연결 없이 연다.
+
+#### 기록의 DB에서 다시 실행 (2026-12-26, 작업 735)
+
+기록에서 연 창의 첫 실행(Execute, F5)이나 실행 계획은 그 문장이 돌았던 DB/스키마에서 한다. 전에는 연결의 기본 DB에서 돌아, 두 DB에 같은 이름의 테이블이 있으면
+A에서 돌린 `UPDATE`가 B를 바꿨다.
+
+- **기록하는 값.** `QueryHistory.Entry`의 `catalog`, `schema`에 문장이 **시작한** 곳을 남긴다. 목록에 보이는 `database`는 문장이 끝난 뒤의 곳을 `DB.스키마`로 이은 글자라,
+  `UPDATE …; USE B`를 다시 돌릴 곳으로 쓸 수 없고 이름에 점이 있으면 나눌 수도 없다. 옛 버전은 모르는 칸을 읽지 않고 넘긴다.
+- **두 칸이 없는 옛 기록**은 `database` 글자로 찾는다(`SqlEditorPanel.RecordedPlace.resolve`). 이름에 점이 있어 잘못 나누면 없는 이름이 되어 거절된다. 그 글자도 없으면 전처럼 연다.
+- **여는 길.** `MainFrame.openRecordedText` → `SqlEditorPanel.setRecordedPlace`. 첫 실행이 `openRecordedPlace`에서 Query Library 머리말 DB와 같은 길(`getRunContext`,
+  `QueryDefaults`)로 옮기고 확인한다. 주 세션을 함께 쓰는 창은 자기 세션을 열므로 다른 창의 세션은 움직이지 않는다.
+- **쓸 수 없으면** 아무것도 보내지 않고 이유를 Messages에 보인다("The query was not run: Database 'A' was not found on connection …"). 다시 실행해도 거절한다. 기본 DB에 같은
+  이름의 테이블이 있을 수 있어서다. DB 선택에서 DB를 고르면(보이는 것을 다시 골라도) 거기서 돈다.
+- 첫 실행이 그곳에 닿은 뒤에는 보통 쿼리 창이다. DB 선택과 글의 `USE`가 창을 옮긴다. 한 번도 돌리지 않은 창은 다시 시작하거나 탭을 다시 열어도 그곳을 기억한다(`RunPlace.recordedPlace`).
+- SQL Server는 세션의 스키마를 바꿀 수 없으므로 DB만 본다.
+- 문장이 시작한 곳이 맞도록 세션의 DB를 다시 읽는 때를 늘렸다: 실패한 문장 뒤(실패한 배치도 `USE`를 돌렸을 수 있다), 조회·DML로 시작하지만 `USE`나 `set_config`가 들어 있는 글
+  뒤. 함수 안에서 `search_path`를 바꾸는 조회는 전처럼 실행 끝에 읽는다.
+
+기억한 글을 여는 다른 곳:
+
+| 곳 | 도는 DB |
+|---|---|
+| Query Manager "쿼리 창에서 열기" | 기록의 DB/스키마, 같은 길([swing-query-manager.md](swing-query-manager.md) "열 때의 DB") |
+| 다시 시작 복원, 닫은 탭 다시 열기 | 창의 DB/스키마([swing-query-window-recovery.md](swing-query-window-recovery.md)) |
+| 되돌리기 스크립트 열기 | 문장이 돈 DB/스키마([undo-script.md](undo-script.md)) |
+| 최근 파일, 파일 열기 | 파일에 DB가 없다. 연결의 기본 DB |
+| 활동 모니터 "쿼리 창에서 열기" | 서버 전체를 보는 조회. 연결의 기본 DB |
+| 결과의 필터·정렬·다음 페이지·새로 고침 | 창의 세션이 지금 있는 DB. 실행 뒤 창을 다른 DB로 옮겼으면 그 DB의 같은 이름 테이블을 읽는다(남은 일) |
+| SQL 스크립트 작업 | 주 세션의 현재 DB. 작업은 DB를 저장하지 않는다(남은 일) |
 
 ### SQL 서식과 편집 명령
 
@@ -845,3 +874,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
 - 2026-12-21 "보이지 못하는 계획": 세 보기의 노드 목록을 모델의 `DBCPlanUtils`로 읽고 `ExecutionPlanView`의 같은 사본을 지움(결함 647,
   `chromite/defect-647-plan-view-shared-helper`). 보이는 것은 같다(null 자식·null 뿌리·세 문장 가짜 계획, PostgreSQL 17 카탈로그 질의 예상 계획).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창 계획 탭의 세 보기(예상·실제·불러온 계획)
+- 2026-12-26 `chromite/task-735-history-database`(작업 735): "기록의 DB에서 다시 실행". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 기록과 Query Manager에서 연 창의
+  첫 실행·예상 계획, DB 선택, 다시 시작 복원, `USE`가 든 배치와 실패한 문장 뒤의 DB 선택 표시.
