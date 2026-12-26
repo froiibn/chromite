@@ -29,6 +29,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
 
@@ -72,6 +73,9 @@ import java.util.stream.Collectors;
  *   (docs/chromite/swing-sql-editor-session-ui.md "자기 세션을 다른 DB로 다시 연결할 때")
  * - 2026-12-26 setSearchPath: 트랜잭션이 없는 수동 커밋 세션에서는 BEGIN 없이 보냄({@link #updateWithoutBegin}). 전에는 첫 ROLLBACK이 고른 스키마를
  *   되돌려 그 뒤의 문장이 기본 스키마에서 돌았다 (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
+ * - 2026-12-26 {@link #readSearchPath}, {@link #restoreSearchPath}: 에이전트 세션이 앞 호출의 SET search_path 뒤에 제자리로 돌아가려면
+ *   세션의 지금 경로가 서버가 쓴 그대로 필요함({@link #computeSearchPath}는 세션이 시작할 때의 경로 앞에 기본 스키마를 놓는다)
+ *   (작업 747, docs/chromite/ai-agent.md "호출이 시작하는 DB와 스키마")
  */
 public class PostgreExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<PostgreDatabase, PostgreSchema> {
     private final List<String> searchPath = new ArrayList<>();
@@ -381,6 +385,39 @@ public class PostgreExecutionContext extends JDBCExecutionContext implements DBC
     @Nullable
     public String getActiveUser() {
         return activeUser;
+    }
+
+    /**
+     * The session's search path now, as the server writes it. {@link #refreshDefaults} keeps the path the session started
+     * with instead (the one a RESET returns to).
+     */
+    @NotNull
+    public String readSearchPath(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return CommonUtils.notEmpty(querySearchPath(monitor, "SHOW search_path"));
+    }
+
+    /**
+     * Sets the session's whole search path to one {@link #readSearchPath} returned. The new default schema is known after
+     * the next {@link #refreshDefaults}.
+     */
+    public void restoreSearchPath(@NotNull DBRProgressMonitor monitor, @NotNull String path) throws DBException {
+        querySearchPath(monitor, "SELECT pg_catalog.set_config('search_path', " + SQLUtils.quoteString(getDataSource(), path) + ", false)");
+    }
+
+    @Nullable
+    private String querySearchPath(@NotNull DBRProgressMonitor monitor, @NotNull String query) throws DBException {
+        Connection idleConnection = getIdleManualCommitConnection();
+        try {
+            if (idleConnection != null) {
+                List<String> row = queryWithoutBegin(idleConnection, query);
+                return row.isEmpty() ? null : row.getFirst();
+            }
+            try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Session search path")) {
+                return JDBCUtils.queryString(session, query);
+            }
+        } catch (SQLException e) {
+            throw new DBCException(e, this);
+        }
     }
 
     /**

@@ -94,6 +94,8 @@ import java.util.Map;
  * - 2026-12-24 getConnectionInfo의 database·server에 적힌 URL 속성의 비밀번호를 가림({@link AISecretMask})
  *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  * - 2026-12-26 도구 정책이 쓰는 대상도 봄: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형의 자동 실행은 물음으로 보고 (작업 721, docs/chromite/ai-agent.md "운영 연결")
+ * - 2026-12-26 거절된 setCurrentDatabase가 앞의 값을 지우지 않고 되살림: 뒤 호출이 말없이 연결의 기본 DB로 옮겨 갔다
+ *   (작업 747, docs/chromite/ai-agent.md "호출이 시작하는 DB와 스키마")
  */
 public class ConnectionTools extends AgentTool implements AIToolTransactionGuard {
 
@@ -260,11 +262,13 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
                 AgentSql.Mode.METADATA, (connection, runner) -> null);
             return currentDatabase(context);
         }
+        String[] previous = AgentSql.getAgentDefaults(container);
         AgentSql.setAgentDefaults(container, database, schema);
         try {
             return currentDatabase(context);
         } catch (DBException e) {
-            AgentSql.setAgentDefaults(container, null, null);
+            // Refused: the later calls go on where they ran before, not in the connection's default
+            AgentSql.setAgentDefaults(container, previous == null ? null : previous[0], previous == null ? null : previous[1]);
             throw e;
         }
     }

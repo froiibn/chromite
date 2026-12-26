@@ -108,12 +108,55 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
   [swing-admin-tools.md](swing-admin-tools.md) "모니터링 연결의 커밋 방식"). 스냅숏을 비워도 트랜잭션의 다른 상태는 그대로다. 열린 트랜잭션이 없는 읽기는
   호출마다 새 읽기 전용 트랜잭션이라 해당하지 않는다. SQL Server DMV, MySQL·MariaDB의 `information_schema`·`performance_schema`, Oracle `V$` 뷰는
   트랜잭션 스냅숏을 따르지 않는다.
-- `setCurrentDatabase`는 에이전트 문맥의 기본 DB/스키마만 바꾼다. 사용자의 화면은 바뀌지 않는다.
+- `setCurrentDatabase`는 에이전트 문맥의 기본 DB/스키마만 바꾼다. 사용자의 화면은 바뀌지 않는다. 거절되면 앞에서 정한 값이 그대로 남는다.
+- 호출이 어느 DB·스키마에서 시작하는지는 아래 "호출이 시작하는 DB와 스키마"에 있다.
 - 스키마를 정한 호출(`setCurrentDatabase`의 `schema`, 라이브러리 쿼리의 `@schema`)은 스키마마다 자기 풀을 쓴다(`AgentSql.ContextKey`, 2026-12-26). 같은 세션을 옮겨 쓰면
   스키마를 정하지 않은 다음 호출이 옮긴 스키마에서 돌았다. 문장을 보내기 전에 세션이 그 스키마인지 서버에 묻고, 아니면 거절한다(`AgentSql.applyPlace`). 전에는 SQL Server와
   MySQL·MariaDB에서 바꿀 수 없는 스키마를 조용히 무시했다. 치르는 값: 쓴 스키마마다 에이전트 세션이 연결을 끊을 때까지 남고, 수동 커밋 연결에서는 스키마마다 트랜잭션이 따로라
   한 세션이 커밋하지 않은 변경을 다른 세션이 보지 못하고 같은 행을 바꾸면 기다린다(`database` 인수를 준 호출과 같음). `commitTransaction`·`rollbackTransaction`은 모두 끝낸다.
 - PostgreSQL처럼 DB마다 인스턴스가 다른 드라이버는 `database` 인수로 그 DB의 인스턴스 문맥을 쓴다.
+
+### 호출이 시작하는 DB와 스키마
+
+모든 호출은 자기 자리에서 시작한다: `database` 인수, 없으면 `setCurrentDatabase`의 값, 그것도 없으면 연결의 기본 DB·스키마. 그 자리에 있을 수 없으면 아무것도 실행하지 않고
+이유와 함께 거절한다. `getCurrentDatabase`는 인수 없는 다음 호출이 시작할 자리를 말한다.
+
+- **SQL이 세션을 옮긴 것은 그 호출에만 남는다.** `USE`(SQL Server, MySQL·MariaDB), `SET search_path`(PostgreSQL), `ALTER SESSION SET CURRENT_SCHEMA`(Oracle)는 같은
+  `runSql`·`runScript` 안의 뒤 문장에는 그대로 통하고, 다음 호출은 자기 자리에서 다시 시작한다. 뒤 호출의 DB를 바꾸는 도구는 `setCurrentDatabase` 하나다(도구 설명의 약속 그대로).
+  - 뒤 호출까지 남기지 않는 이유: 에이전트 문맥은 풀이라 `USE`를 실행한 세션이 바쁘면 다음 호출이 다른 세션을 받는다. 남기면 같은 두 호출이 어느 세션을 받느냐에 따라
+    다른 DB에서 돌고, `database` 인수를 준 호출도 옮긴 DB에서 읽고 썼다(2026-12-26에 네 DB에서 확인, 작업 747).
+- **방법**(`AgentSql.applyPlace`): 세션마다 처음 놓인 자리(`AgentContext.home`: DB, 스키마, PostgreSQL은 search_path 전체)를 기억하고, 호출마다 문장을 보내기 전에 세션의 지금 자리를
+  서버에 물어 다르면 되돌린다. 앞 호출이 무엇이었는지로 생략하지 않는다: 롤백은 PostgreSQL의 `SET search_path`를 되돌리고, 읽기 도구의 문장이나 프로시저도 자리를 바꿀 수 있다.
+  치르는 값은 호출마다 왕복 한 번(스키마를 정한 PostgreSQL 호출은 세 번)이고, `runSql`·`runScript` 뒤에도 아래 안내를 위해 한 번 더 묻는다.
+- PostgreSQL은 `SHOW search_path`로 경로를 읽고 `set_config('search_path', …, false)`로 처음 경로를 그대로 되살린다(`PostgreExecutionContext.readSearchPath`, `restoreSearchPath`). 현재
+  스키마가 같아도 경로에 스키마를 더했으면 옮긴 것이다. 앱의 기본 스키마 바꾸기를 쓰지 않는 이유는 그것이 세션이 시작할 때의 경로 앞에 스키마를 더하고, 오류에서 트랜잭션을 끝내
+  되살릴 수 있기 때문이다. 트랜잭션이 없는 수동 커밋 세션에서는 읽기와 바꾸기를 모두 BEGIN 없이 보낸다: BEGIN이 앞서면 호출의 롤백이 바꾼 스키마까지 되돌리고, 읽기 도구는
+  자기 읽기 전용 트랜잭션을 시작하지 못한다. 그래서 스키마를 바꾸는 동안 자동 커밋으로 바꾸던 것(작업 743)을 없앴다(작업 742의 BEGIN 없는 `SET search_path`).
+- **열린 트랜잭션**: 되돌리기는 커밋도 롤백도 하지 않는다. 열린 트랜잭션이 있으면 그 안에서 되돌리고(PostgreSQL에서 롤백되면 다음 호출이 다시 확인한다), 오류로 중단된 PostgreSQL
+  트랜잭션에서는 묻지도 옮기지도 못하므로 그대로 보내 서버의 오류를 돌려준다. 수동 커밋 PostgreSQL에서 `SET`·`SHOW`만 실행한 뒤 남은 빈 트랜잭션(열림으로 알리지 않는 것)은 다음 읽기
+  호출이 시작하기 전에 끝낸다. 전에는 그 읽기 호출이 "Cannot change transaction read-only property in the middle of a transaction"으로 실패했다.
+- **되돌릴 수 없는 세션**: 기본 DB 없이 연결한 MySQL·MariaDB 세션은 `USE` 뒤에 "DB 없음"으로 돌아갈 수 없다. 열린 트랜잭션이 없으면 그 에이전트 세션을 닫고 새로 열며, 있으면
+  거절한다(커밋·롤백 뒤의 호출은 새 세션에서 시작한다).
+- **안내**: `runSql`·`runScript`(실패한 스크립트 포함)의 SQL이 세션을 옮겼으면 결과에 `sessionNote`가 붙는다(`AgentSql.noteMoved`): 옮긴 곳, 다음 호출이 시작할 곳, 계속 거기서
+  일하려면 `setCurrentDatabase`를 부르라는 말.
+- **DB 이름의 대소문자**: 이름은 쿼리 창과 같은 찾기(`DBExecUtils.findDefaultObject`)로 모델의 DB가 되고, 에이전트 세션은 그 DB의 이름으로 나눈다(`AgentSql.findDatabase`, `ContextKey`).
+  대소문자를 가리는 서버에서 `Sales`와 `sales`는 다른 세션이고, 둘 다 있을 때 `SALES`는 "not found"다. 가리지 않는 서버에서는 셋이 한 세션이다. 전에는 소문자로 바꾼 이름으로 세션을
+  나눠, `Sales`를 쓴 뒤 `sales`를 부르면 `Sales`에서 실행됐다.
+- 세션의 DB를 바꿀 수 없는 드라이버(그 밖의 DB)에 다른 DB를 `database`로 주면 거절한다. 전에는 조용히 지금 DB에서 실행했다. 문맥도 드라이버도 지금 DB를 말하지 못하면 비교할 수 없어
+  쿼리 창처럼 실행한다. 그 밖의 DB에서 지금 DB·스키마 이름이 없던 세션이 옮겨졌는지도 알 수 없다(이름이 없는 것과 모르는 것을 가릴 수 없다).
+- "단일 연결" 연결의 공유 세션은 옮기지 않는다(아래 "공유 세션의 DB·스키마"). 그 세션에서는 `runSql`의 `USE`가 사용자 세션에 남는다: 사용자가 확인하고 실행한 문장이고, 되돌리면
+  에이전트가 사용자 세션을 옮기는 것이 된다. 인수 없는 호출은 세션의 지금 자리에서 실행되고, `getCurrentDatabase`가 그 자리를 말한다.
+
+확인(작업 747, 2026-12-26): 두 DB(PostgreSQL은 두 스키마)에 같은 이름의 표를 두고 SQL Server 2022, PostgreSQL 17, MariaDB 11, MySQL 8.4, Oracle에서 자동·수동 커밋으로 실행했다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `USE A`(Oracle `ALTER SESSION`, PostgreSQL `SET search_path`) 뒤 인수 없는 조회·메타데이터·쓰기 | A에서 실행 | 기본 DB·스키마에서 실행 |
+| 같은 것을 `database: B`로, 또는 `setCurrentDatabase {database: B}` 뒤에 | A에서 실행, `setCurrentDatabase`도 A라고 답함 | B에서 실행 |
+| 수동 커밋: `DELETE`, `USE A`, `DELETE` 뒤 커밋 | B와 A에서 한 행씩 삭제 | B에서 두 행 삭제. 되돌리기 전후로 트랜잭션은 열린 채였고, 롤백하면 둘 다 되돌아감 |
+| 기본 DB가 없는 MariaDB 연결에서 `USE A` 뒤 `DELETE` | A에서 삭제 | "No database selected". 열린 트랜잭션이 있으면 거절 |
+| MySQL·MariaDB에서 `CHR_747_Case` 뒤 `chr_747_case` | `CHR_747_Case`에서 실행 | 각각 자기 DB에서 실행 |
+| 오프라인으로 바꾼 SQL Server DB를 `database`로 줌(앞 호출이 그 세션을 master로 옮김) | master에서 실행 | 거절 |
 
 ### 읽기 전용 보호
 
@@ -996,7 +1039,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | 이름 | 쓰는 곳 |
 |---|---|
 | `getObjectDdl`의 `object` | `MetadataTools.objectDdl` |
-| 모든 도구의 `database` 인수(`setCurrentDatabase` 포함) | 에이전트 문맥을 그 DB에 여는 `AgentSql.open` |
+| 모든 도구의 `database` 인수(`setCurrentDatabase` 포함) | 에이전트 문맥이 쓸 DB를 찾는 `AgentSql.findDatabase` |
 | `setCurrentDatabase`의 `schema`, 라이브러리 쿼리의 `@schema` | 에이전트 문맥의 스키마를 바꾸는 `AgentSql.applyPlace`(바꾸기는 모델에서 이름으로 찾고, 없으면 거절한다) |
 | PostgreSQL·MySQL/MariaDB 백업·복원의 `database`, `schemas`, `tables` | `NativeBackupTools` |
 
@@ -1022,8 +1065,8 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
 | `runReadOnlySql` | 모델이 쓴 읽기 전용 문장 하나(SELECT, 시스템 뷰, `SHOW`, 읽기 전용 `DBCC`·시스템 프로시저). 결과 집합 여러 개와 서버 메시지, `offset`을 주면 한 페이지(`hasMore`, `nextOffset`). `rowFormat`은 둘 다에 적용(위 "runReadOnlySql의 행 모양"). 26.1.0에서 `runSelect`를 합침(옛 ID는 26.1.x까지 별칭) | R | `connection`, `sql`, `database`, `limit`, `offset`, `rowFormat`, `maxCellChars` | `results[]`, `messages[]` 또는 한 페이지 | G | 1 |
-| `runSql` | 아무 문장 하나 실행(갱신 수 또는 결과). 연결의 커밋 방식 그대로: 수동 커밋 연결이면 트랜잭션을 열어 둔 채 `transactionOpen: true`를 알린다 | W (R→W/D) | `connection`, `sql` | `updateCount` 또는 표, `transactionOpen`. 실패는 아래 "배치의 부분 실패" | G | 1 |
-| `runScript` | 스크립트(여러 문장, 드라이버의 구분자 규칙. 쿼리 창과 같은 단위: SQL Server `GO` 배치는 한 번에, 2026-11-12). 커밋 방식은 `runSql`과 같다 | W (W/D) | `connection`, `script`, `stopOnError` | 문장별 결과, `transactionOpen`. 실패한 문장이 있으면 오류(아래 "배치의 부분 실패") | G | 1 |
+| `runSql` | 아무 문장 하나 실행(갱신 수 또는 결과). 연결의 커밋 방식 그대로: 수동 커밋 연결이면 트랜잭션을 열어 둔 채 `transactionOpen: true`를 알린다 | W (R→W/D) | `connection`, `sql` | `updateCount` 또는 표, `transactionOpen`, 세션을 옮겼으면 `sessionNote`. 실패는 아래 "배치의 부분 실패" | G | 1 |
+| `runScript` | 스크립트(여러 문장, 드라이버의 구분자 규칙. 쿼리 창과 같은 단위: SQL Server `GO` 배치는 한 번에, 2026-11-12). 커밋 방식은 `runSql`과 같다 | W (W/D) | `connection`, `script`, `stopOnError` | 문장별 결과, `transactionOpen`, 세션을 옮겼으면 `sessionNote`. 실패한 문장이 있으면 오류(아래 "배치의 부분 실패") | G | 1 |
 | `getTransactionStatus` | 에이전트 문맥의 열린 트랜잭션(DB에 직접 확인: 쿼리 창과 같은 방언 질의 `JDBCTransactionProbe`, [idle-transactions.md](idle-transactions.md) "트랜잭션 상태")과 이 연결의 쿼리 창 트랜잭션(`otherOpenTransactions`, DB에 확인할 수 없는 것은 `otherUnverifiedTransactions`) | R | `connection` | 객체 | MS PG MY OR, G | 1 |
 | `commitTransaction` | 에이전트의 열린 트랜잭션 커밋. **자동 실행 설정과 상관없이 늘 확인** | W | `connection` | 결과 | G | 1 |
 | `rollbackTransaction` | 에이전트의 열린 트랜잭션 롤백. 늘 확인. 운영 연결에서도 에이전트가 자기 일을 되돌릴 수 있어야 하므로 분류는 READ(막히지 않음)이고, 되돌릴 것이 있으면 트랜잭션 안전 규칙이 늘 묻는다 | R | `connection` | 결과 | G | 1 |
@@ -3270,7 +3313,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 
 규칙은 모든 도구가 지나는 `AgentSql.run` 한 곳에 있다. 공유 세션이면 작업 전에 `refuseSharedSessionSwitch`가 그 호출이 쓸 DB(호출의 `database`, 없으면
 저장된 에이전트 기본값)와 스키마(에이전트 기본값)를 세션의 지금 값과 비교한다. 지금 값은 드라이버에 묻는다(`Connection.getCatalog()`·`getSchema()`, 못 하면 문맥이 마지막에
-읽은 값). DB 이름은 똑같으면 통과하고, 대소문자만 다르면 격리 경로와 같은 찾기(`AgentSql.open`의 `root.getChild(monitor, database)`)로 찾은 DB의 이름이
+읽은 값). DB 이름은 똑같으면 통과하고, 대소문자만 다르면 격리 경로와 같은 찾기(`DBExecUtils.findDefaultObject`)로 찾은 DB의 이름이
 세션의 지금 DB와 똑같을 때만 통과한다(`isSessionDatabase`, 검토 후속). 이름이 대소문자를 가리는 서버(MySQL `lower_case_table_names=0`, 대소문자를 가리는 SQL Server
 데이터 정렬, 따옴표 친 PostgreSQL 이름)에서 `Sales`와 `sales`는 다른 DB라, 전처럼 대소문자를 무시하면 다른 DB에서 실행하고 그 DB인 것처럼 답했다. 스키마도 같은 규칙으로
 비교한다(`isSame`, 2026-12-26). 스키마가 없는 서버(MySQL·MariaDB)에서는 스키마 이름을 지금 DB와 비교하고, 호출이 DB도 정했으면 보지 않는다. 다르면 아무것도 실행하지 않고 `AgentSql.sharedSessionRefusal`(이유를 받는 3인수 판)로 거절한다(`AIToolArgumentException`, 실행기 결과 `INVALID`):
@@ -3316,8 +3359,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 
 ### 남은 것
 
-- 격리 문맥에서 스키마를 바꿀 수 없는 DB(SQL Server, MySQL)의 `setCurrentDatabase {schema}`는 저장되고 조용히 무시된다(바꾸지 않음, 브리프 범위 밖).
-- 격리 PostgreSQL에서 `setCurrentDatabase {}`로 지운 뒤에도 그 에이전트 문맥의 search_path는 앞서 바꾼 스키마로 남는다(`agentSchema: s_b`, 바꾸지 않음).
+- 격리 문맥의 남은 일 두 가지(바꿀 수 없는 스키마를 조용히 무시함, 지운 스키마가 세션에 남음)는 2026-12-26에 고쳤다(작업 743·747, 위 "호출이 시작하는 DB와 스키마").
 - PostgreSQL에서 "모든 데이터베이스 보기"를 켠 공유 세션 연결의 다른 DB는 그 DB 인스턴스의 기본 세션에서 실행된다(바꾸는 것이 없어 통과). 시험은 하지 않았다(코드 읽기).
 
 ## 공유 세션의 작업과 기록 (앱 변경 314, 2026-12-10)
@@ -3560,6 +3602,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-26 에이전트 호출이 시작하는 DB·스키마(작업 747, `chromite/task-747-agent-call-database`): 모든 호출이 `database` 인수, `setCurrentDatabase`의 값, 연결의 기본 순서로 정한 자리에서
+  시작하고 SQL의 `USE`는 그 호출에만 남음(`sessionNote`로 알림), DB 이름의 대소문자로 세션을 나눔, 거절된 `setCurrentDatabase`가 앞의 값을 남김(위 "호출이 시작하는 DB와 스키마").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트의 모든 SQL·메타데이터 도구, 수동 커밋 연결의 에이전트 트랜잭션, `USE`로 DB를 바꿔 두고 이어 일하던 대화.
 - 2026-12-26 라이브러리 도구 후속(작업 743, `chromite/task-743-agent-library-calls`): 묻는 동안 바뀐 것을 실행하지 않음(위 "물은 것과 실행하는 것"), 모든 제공자의 객체·목록 인수를
   같은 JSON 글자로(위 "도구 호출의 인수"), PostgreSQL의 형식 맞추기와 `@schema`, 바뀐 행 수와 둘째부터의 결과(위 "Query Library 매개변수"), 스키마마다 에이전트 세션을 나눔(위 "실행 문맥").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 제공자의 도구 호출, 미리 보기가 있는 도구의 확인, 스키마를 정한 에이전트 호출, 앱의 PostgreSQL 매개변수 쿼리.
