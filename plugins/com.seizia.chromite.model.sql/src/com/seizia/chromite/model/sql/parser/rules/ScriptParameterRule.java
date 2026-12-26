@@ -28,9 +28,18 @@ import com.seizia.chromite.model.text.parser.TPToken;
 import com.seizia.chromite.model.text.parser.TPTokenAbstract;
 
 /**
-* SQL parameter rule
-*/
+ * SQL parameter rule
+ *
+ * 설계: {@code [} 바로 뒤의 {@code :name}은 매개변수가 아니다. 배열 자르기({@code arr[:n]})와 Cypher의 관계 형식({@code -[:KNOWS]->})이 같은
+ * 글자이기 때문이다. 배열을 만드는 괄호({@code ARRAY[:a, :b]}, 그 안의 {@code [:a, :b]})의 첫 원소는 둘 다일 수 없어 매개변수다.
+ *
+ * 변경 이력:
+ * - 2026-12-26 {@code ARRAY[:a, :b]}의 첫 원소를 매개변수로 찾음. 전에는 {@code :b}만 찾아 {@code :a}가 글자 그대로 서버로 갔다
+ *   (앱 변경 728, docs/chromite/swing-query-library.md "찾기")
+ */
 public class ScriptParameterRule implements TPRule {
+
+    private static final String ARRAY_CONSTRUCTOR = "ARRAY"; //$NON-NLS-1$
 
     private final SQLSyntaxManager syntaxManager;
     private final SQLParameterToken parameterToken;
@@ -56,7 +65,8 @@ public class ScriptParameterRule implements TPRule {
         int prevChar = scanner.read();
         char namedPrefix = namedParameterPrefix.charAt(0);
         if (isValidParameterChar((char) prevChar) ||
-            prevChar == namedPrefix || prevChar == anonymousParameterMark || prevChar == '\\' || prevChar == '/' || (prevChar == '[' && namedPrefix == ':'))
+            prevChar == namedPrefix || prevChar == anonymousParameterMark || prevChar == '\\' || prevChar == '/' ||
+            (prevChar == '[' && namedPrefix == ':' && !isArrayConstructor(scanner)))
         {
             return TPTokenAbstract.UNDEFINED;
         }
@@ -118,6 +128,42 @@ public class ScriptParameterRule implements TPRule {
             scanner.unread();
         }
         return TPTokenAbstract.UNDEFINED;
+    }
+
+    /**
+     * Whether the bracket before the scanner's position begins the elements of an array: behind {@code ARRAY}, or in a
+     * list of arrays. The position is kept.
+     */
+    private static boolean isArrayConstructor(@NotNull TPCharacterScanner scanner) {
+        int distance = 2;
+        int c = readBefore(scanner, distance);
+        while (Character.isWhitespace(c)) {
+            c = readBefore(scanner, ++distance);
+        }
+        if (c == '[' || c == ',') {
+            return true;
+        }
+        for (int i = ARRAY_CONSTRUCTOR.length() - 1; i >= 0; i--) {
+            if (Character.toUpperCase(c) != ARRAY_CONSTRUCTOR.charAt(i)) {
+                return false;
+            }
+            c = readBefore(scanner, ++distance);
+        }
+        return c != '.' && !isValidParameterChar((char) c);
+    }
+
+    /**
+     * The character {@code distance} characters before the scanner's position, or EOF. The position is kept.
+     */
+    private static int readBefore(@NotNull TPCharacterScanner scanner, int distance) {
+        for (int i = 0; i < distance; i++) {
+            scanner.unread();
+        }
+        int c = scanner.read();
+        for (int i = 1; i < distance; i++) {
+            scanner.read();
+        }
+        return c;
     }
 
     private static boolean isValidParameterChar(char c) {

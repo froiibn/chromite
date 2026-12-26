@@ -18,26 +18,9 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
-import com.seizia.chromite.Log;
-import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
-import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.exec.DBCExecutionContext;
-import com.seizia.chromite.model.exec.DBCExecutionPurpose;
-import com.seizia.chromite.model.exec.DBCResultSet;
-import com.seizia.chromite.model.exec.DBCSession;
-import com.seizia.chromite.model.exec.DBCStatement;
-import com.seizia.chromite.model.exec.DBCStatementType;
-import com.seizia.chromite.model.runtime.AbstractJob;
-import com.seizia.chromite.model.runtime.DBRProgressMonitor;
-import com.seizia.chromite.model.sql.SQLQuery;
-import com.seizia.chromite.model.sql.parser.SQLScriptParser;
-import com.seizia.chromite.model.sql.parser.SQLSemanticProcessor;
-import com.seizia.chromite.ui.swing.internal.ErrorMessages;
 import com.seizia.chromite.ui.swing.internal.GridEditMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
-import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -78,10 +61,11 @@ import java.util.function.Supplier;
  *     빈 값으로 바뀌지 않게 하기 위해서다.</li>
  *     <li>조회 쿼리의 첫 열은 값, 둘째 열은 있으면 그 값의 이름이다. 이름은 목록과 칸 옆에 보이기만 하고 입력, 바인딩, 저장은 언제나 첫 열의
  *     글자다. 목록이 온 뒤 이름 때문에 폼의 배치가 바뀌지 않게 콤보의 폭을 내용과 상관없이 정하고, 이름은 그 칸의 절반까지만 쓴다.</li>
- *     <li>조회 목록은 대상 연결에서 작업 스레드로 읽는다(필요하면 연결한다). 실행할 때는 폼을 열면서, 예약은 목록을 펼칠 때 읽는다(예약
- *     대화상자를 여는 것만으로 연결하지 않는다). 읽는 동안에도 값을 입력할 수 있고, 온 목록은 입력한 글자를 바꾸지 않는다. 조회 쿼리는 사용자가
- *     쓴 글이라 읽기 전용 연결이면 쿼리 창과 같은 판단({@link SqlExecutionSafety#checkReadOnly})을 먼저 거치고, 데이터나 개체를 바꾸거나
- *     세션을 읽기·쓰기로 바꾸는 쿼리는 보내지 않는다. SQL Server·Oracle은 연결의 읽기 전용 설정이 막지 않는다.</li>
+ *     <li>목록의 값은 앞뒤 빈칸까지 그대로 쓴다. 입력한 글자는 앞뒤 빈칸을 빼되, 빈칸만 다른 항목이 있으면 그 항목이다(옆에 그 이름이 보인다).
+ *     CHAR 열은 값을 빈칸으로 채우고 Oracle은 채운 값만 맞는다.</li>
+ *     <li>조회 목록은 대상 연결에서 작업 스레드로 읽는다({@link QueryParameterLookup}, 필요하면 연결한다). 실행할 때는 폼을 열면서, 예약은 목록을
+ *     펼칠 때 읽는다(예약 대화상자를 여는 것만으로 연결하지 않는다). 읽는 동안에도 값을 입력할 수 있고, 온 목록은 입력한 글자를 바꾸지 않는다.
+ *     대화상자가 닫히면 읽기를 취소한다({@link #removeNotify}).</li>
  *     <li>틀린 칸은 모두 오류 테두리로 표시하고 첫 칸으로 간다. 표시는 그 칸을 고치면 없어진다. 대화상자의 오류 줄에 보일 글은
  *     {@link #getMessage}다: 첫 틀린 칸의 오류, 없으면 읽지 못한 조회 목록(경고 테두리). 읽지 못해도 값은 입력할 수 있다.</li>
  *     <li>예약({@code scheduled})에서 빈 값은 정의의 기본값을 뜻한다({@link QueryScheduler}). 그래서 검사는 기본값으로 하고, 값이 없는 필수
@@ -93,11 +77,11 @@ import java.util.function.Supplier;
  * - 2026-12-26 최초 작성: {@link QueryParameterDialog}의 입력 칸을 떼어 예약 대화상자와 함께 씀. 달력 단추, 조회 목록의 이름, 칸마다 오류 표시,
  *   읽지 못한 조회 목록을 오류 줄에 보임(앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 쓰는 조회 쿼리도 보내기 전에 물음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 조회 목록 읽기를 {@link QueryParameterLookup}으로 옮김(자기 세션, 행 수 제한, 닫으면 취소). 목록 항목의 값은 빈칸까지 그대로 쓰고,
+ *   처음 값은 이름의 대소문자를 가리지 않고 찾음(앱 변경 728, 같은 문서 "조회 목록 읽기", "입력 폼")
  */
 final class QueryParameterForm extends JPanel {
 
-    private static final Log log = Log.getLog(QueryParameterForm.class);
-    private static final int MAX_LOOKUP_VALUES = 1000;
     private static final int LOOKUP_WIDTH = 200;
     private static final int LOOKUP_MIN_WIDTH = 80;
     private static final String PICK_DATE = "chromite.pickDate"; //$NON-NLS-1$
@@ -116,35 +100,19 @@ final class QueryParameterForm extends JPanel {
      *
      * @param container the connection, or null if there is none
      * @param problem   why there is no connection, else null
+     * @param defaults  the database/schema the query runs in, or null for the connection's
      */
-    record LookupTarget(@Nullable DBPDataSourceContainer container, @Nullable String problem) {
-    }
-
-    /**
-     * A row of a lookup list. Not a record: two equal rows are two list items, else the arrow keys would stop at the first.
-     */
-    private static final class LookupValue {
-        private final String value;
-        @Nullable
-        private final String name;
-
-        LookupValue(@NotNull String value, @Nullable String name) {
-            this.value = value;
-            this.name = name;
-        }
-
-        /**
-         * The text that the combo box writes into its field.
-         */
-        @Override
-        public String toString() {
-            return value;
-        }
+    record LookupTarget(
+        @Nullable DBPDataSourceContainer container,
+        @Nullable String problem,
+        @Nullable SqlEditorPanel.DefaultObjectNames defaults
+    ) {
     }
 
     private static final class Row {
         private final QueryLibraryParameter parameter;
         private final JComponent input;
+        private final String initial;
         // What is wrong with the value that was checked, until the value changes
         @Nullable
         private String error;
@@ -155,18 +123,27 @@ final class QueryParameterForm extends JPanel {
         @Nullable
         private DBPDataSourceContainer lookupSource;
         private int lookupSerial;
+        @Nullable
+        private QueryParameterLookup lookup;
 
-        Row(@NotNull QueryLibraryParameter parameter, @NotNull JComponent input) {
+        Row(@NotNull QueryLibraryParameter parameter, @NotNull JComponent input, @NotNull String initial) {
             this.parameter = parameter;
             this.input = input;
+            this.initial = initial;
         }
 
+        /**
+         * The value: an item of a lookup list and a value that was not changed as they are, typed text without the blanks
+         * around it. A CHAR column pads its values, and Oracle finds only the padded one.
+         */
         @NotNull
         String getValue() {
             if (input instanceof JComboBox<?> combo && !combo.isEditable()) {
                 return CommonUtils.toString(combo.getSelectedItem()).trim();
             }
-            return getText().trim();
+            String text = getText();
+            QueryParameterLookup.Value item = input instanceof LookupCombo combo ? combo.findItem(text) : null;
+            return item != null ? item.getValue() : text.equals(initial) ? text : text.trim();
         }
 
         /**
@@ -208,7 +185,8 @@ final class QueryParameterForm extends JPanel {
         this.messageListener = messageListener;
         for (Field field : fields) {
             QueryLibraryParameter parameter = field.parameter();
-            addRow(field, initialValues.getOrDefault(parameter.getName(), CommonUtils.notEmpty(parameter.getDefaultValue())));
+            String value = QueryLibraryParameter.findValue(initialValues, parameter.getName());
+            addRow(field, value != null ? value : CommonUtils.notEmpty(parameter.getDefaultValue()));
         }
     }
 
@@ -228,7 +206,7 @@ final class QueryParameterForm extends JPanel {
     }
 
     /**
-     * The values as they are in the fields, by parameter name.
+     * The values of the fields, by parameter name.
      */
     @NotNull
     Map<String, String> getValues() {
@@ -292,7 +270,7 @@ final class QueryParameterForm extends JPanel {
     private void addRow(@NotNull Field field, @NotNull String initial) {
         QueryLibraryParameter parameter = field.parameter();
         boolean lookup = parameter.getType() == QueryLibraryParameter.Type.LOOKUP;
-        Row row = new Row(parameter, lookup ? new LookupCombo(initial) : createInput(parameter, initial));
+        Row row = new Row(parameter, lookup ? new LookupCombo(initial) : createInput(parameter, initial), initial);
 
         GridBagConstraints c = new GridBagConstraints();
         c.gridy = rows.size();
@@ -466,7 +444,7 @@ final class QueryParameterForm extends JPanel {
 
     private void valueChanged(@NotNull Row row) {
         if (row.input instanceof LookupCombo combo) {
-            combo.showName(row.getValue());
+            combo.showName(row.getText());
         }
         // The combo also reports the item that a new lookup list has for the same value
         if (row.error != null && !row.getValue().equals(row.checkedValue)) {
@@ -494,6 +472,7 @@ final class QueryParameterForm extends JPanel {
             return;
         }
         int serial = ++row.lookupSerial;
+        cancelLookup(row);
         row.lookupSource = container;
         if (container == null) {
             // Later: the list that is about to open is closed again
@@ -501,72 +480,32 @@ final class QueryParameterForm extends JPanel {
             return;
         }
         combo.setToolTipText(ToolsMessages.param_dialog_loading);
-        String lookupSql = CommonUtils.notEmpty(row.parameter.getLookupSql());
-        new AbstractJob("Read parameter values") {
-            @NotNull
-            @Override
-            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
-                List<LookupValue> values = new ArrayList<>();
-                String error = null;
-                try {
-                    if (!container.isConnected()) {
-                        DBUtils.initDataSource(monitor, container, null);
-                    }
-                    DBPDataSource dataSource = container.getDataSource();
-                    DBCExecutionContext context = dataSource == null ? null : DBUtils.getDefaultContext(dataSource.getDefaultInstance(), true);
-                    // The lookup query is text the user wrote: the query window's refusal on a read-only connection, before it is sent
-                    String readOnlyRefusal = context == null ? null
-                        : SqlExecutionSafety.checkReadOnly(dataSource, SQLScriptParser.parseScript(dataSource, lookupSql));
-                    if (context == null) {
-                        error = ToolsMessages.library_not_connected;
-                    } else if (readOnlyRefusal != null) {
-                        error = readOnlyRefusal;
-                    } else if (!confirmLookupWrite(dataSource, lookupSql)) {
-                        error = ErrorMessages.error_canceled;
-                    } else {
-                        try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read parameter values");
-                             DBCStatement statement = session.prepareStatement(DBCStatementType.QUERY, lookupSql, false, false, false)) {
-                            if (statement.executeStatement()) {
-                                try (DBCResultSet resultSet = statement.openResultSet()) {
-                                    boolean named = resultSet != null && resultSet.getMeta().getAttributes().size() > 1;
-                                    while (resultSet != null && resultSet.nextRow() && values.size() < MAX_LOOKUP_VALUES) {
-                                        String value = CommonUtils.toString(resultSet.getAttributeValue(0));
-                                        // One line in the list and beside the field
-                                        String name = named ? CommonUtils.toString(resultSet.getAttributeValue(1)).replaceAll("\\s+", " ").trim() : null; //$NON-NLS-1$ //$NON-NLS-2$
-                                        values.add(new LookupValue(value, CommonUtils.nullIfEmpty(name)));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } catch (Throwable e) {
-                    log.debug("Lookup query failed", e);
-                    error = ErrorText.describeLine(e);
-                }
-                String finalError = error;
-                SwingUtilities.invokeLater(() -> lookupRead(row, combo, serial, values, finalError));
-                return Status.OK_STATUS;
-            }
-        }.schedule();
+        row.lookup = new QueryParameterLookup(this, container, target.defaults(), CommonUtils.notEmpty(row.parameter.getLookupSql()),
+            (values, error) -> lookupRead(row, combo, serial, values, error));
+        row.lookup.schedule();
+    }
+
+    private static void cancelLookup(@NotNull Row row) {
+        if (row.lookup != null) {
+            row.lookup.cancel();
+            row.lookup = null;
+        }
     }
 
     /**
-     * Job thread. A lookup query not proven to only read is asked about as in the query window when the connection type wants
-     * the connection's name typed before writes.
+     * The dialog was closed: nobody waits for the lists any more.
      */
-    private boolean confirmLookupWrite(@NotNull DBPDataSource dataSource, @NotNull String lookupSql) {
-        DBPDataSourceContainer container = dataSource.getContainer();
-        SQLQuery query = new SQLQuery(dataSource, lookupSql);
-        return !ConnectionNameRow.isRequired(container)
-            || SQLSemanticProcessor.isSelectQuery(dataSource.getSQLDialect(), lookupSql)
-            || SqlExecutionSafety.confirmStatement(this, query, false, container) == SqlConfirmDialog.Choice.EXECUTE;
+    @Override
+    public void removeNotify() {
+        rows.forEach(QueryParameterForm::cancelLookup);
+        super.removeNotify();
     }
 
     private void lookupRead(
         @NotNull Row row,
         @NotNull LookupCombo combo,
         int serial,
-        @NotNull List<LookupValue> values,
+        @NotNull List<QueryParameterLookup.Value> values,
         @Nullable String error
     ) {
         if (serial != row.lookupSerial || !isDisplayable()) {
@@ -582,7 +521,7 @@ final class QueryParameterForm extends JPanel {
         // A new list closes the popup, which was sized for the old one
         boolean open = combo.isPopupVisible();
         combo.setValues(error != null ? List.of() : values, row.getText());
-        combo.showName(row.getValue());
+        combo.showName(row.getText());
         updateOutline(row);
         messageListener.run();
         if (open && error == null) {
@@ -638,7 +577,7 @@ final class QueryParameterForm extends JPanel {
                 return LookupCombo.this.getMinimumSize();
             }
         };
-        private List<LookupValue> values = List.of();
+        private List<QueryParameterLookup.Value> values = List.of();
 
         LookupCombo(@NotNull String initial) {
             setEditable(true);
@@ -662,11 +601,11 @@ final class QueryParameterForm extends JPanel {
         /**
          * Replaces the list, keeping the text of the field.
          */
-        void setValues(@NotNull List<LookupValue> newValues, @NotNull String text) {
+        void setValues(@NotNull List<QueryParameterLookup.Value> newValues, @NotNull String text) {
             values = newValues;
             nameRenderer.setValues(this, values);
             nameLabel.setNames(values);
-            LookupValue selected = find(text);
+            QueryParameterLookup.Value selected = find(text);
             DefaultComboBoxModel<Object> model = new DefaultComboBoxModel<>(values.toArray());
             // The same text as in the field, so the combo leaves the field (and its caret) alone
             model.setSelectedItem(selected != null ? selected : text);
@@ -677,16 +616,16 @@ final class QueryParameterForm extends JPanel {
          * Selects the item of a typed text, so that the list opens at it.
          */
         void selectText(@NotNull String text) {
-            LookupValue item = getSelectedItem() instanceof LookupValue selected && selected.value.equals(text) ? null : find(text);
+            QueryParameterLookup.Value item = getSelectedItem() instanceof QueryParameterLookup.Value selected && selected.getValue().equals(text) ? null : find(text);
             if (item != null) {
                 getModel().setSelectedItem(item);
             }
         }
 
         @Nullable
-        private LookupValue find(@NotNull String text) {
-            for (LookupValue value : values) {
-                if (value.value.equals(text)) {
+        private QueryParameterLookup.Value find(@NotNull String text) {
+            for (QueryParameterLookup.Value value : values) {
+                if (value.getValue().equals(text)) {
                     return value;
                 }
             }
@@ -694,21 +633,34 @@ final class QueryParameterForm extends JPanel {
         }
 
         /**
-         * Shows the name of a value: the chosen item's, else that of the first item with the value (values are read trimmed,
-         * and a CHAR column pads them).
+         * The item that a text means: the chosen item's, else the first item with that value, else the first one with it
+         * but for the blanks around it (a CHAR column pads its values). Null for a value that is not in the list.
          */
-        void showName(@NotNull String text) {
-            String name = null;
-            if (getSelectedItem() instanceof LookupValue selected && selected.value.trim().equals(text)) {
-                name = selected.name;
-            } else {
-                for (LookupValue value : values) {
-                    if (value.value.trim().equals(text)) {
-                        name = value.name;
-                        break;
-                    }
+        @Nullable
+        QueryParameterLookup.Value findItem(@NotNull String text) {
+            String shown = text.trim();
+            // The field shows a line break of the value as a blank
+            if (getSelectedItem() instanceof QueryParameterLookup.Value selected && selected.getValue().replace('\n', ' ').trim().equals(shown)) {
+                return selected;
+            }
+            QueryParameterLookup.Value exact = find(text);
+            if (exact != null) {
+                return exact;
+            }
+            for (QueryParameterLookup.Value value : values) {
+                if (value.getValue().trim().equals(shown)) {
+                    return value;
                 }
             }
+            return null;
+        }
+
+        /**
+         * Shows the name of the item that the text of the field means.
+         */
+        void showName(@NotNull String text) {
+            QueryParameterLookup.Value item = findItem(text);
+            String name = item != null ? item.getName() : null;
             nameLabel.setText(name);
             nameLabel.setToolTipText(name);
         }
@@ -725,8 +677,8 @@ final class QueryParameterForm extends JPanel {
             disableHtml(this);
         }
 
-        void setNames(@NotNull List<LookupValue> values) {
-            widestName = getWidestText(this, values.stream().map(value -> CommonUtils.notEmpty(value.name)).toList());
+        void setNames(@NotNull List<QueryParameterLookup.Value> values) {
+            widestName = getWidestText(this, values.stream().map(value -> CommonUtils.notEmpty(value.getName())).toList());
             setVisible(widestName > 0);
         }
 
@@ -753,14 +705,14 @@ final class QueryParameterForm extends JPanel {
             disableHtml(this);
         }
 
-        void setValues(@NotNull JComponent combo, @NotNull List<LookupValue> values) {
-            valueWidth = Math.min(getWidestText(combo, values.stream().map(LookupValue::toString).toList()), UIScale.scale(MAX_ALIGNED_VALUE_WIDTH));
+        void setValues(@NotNull JComponent combo, @NotNull List<QueryParameterLookup.Value> values) {
+            valueWidth = Math.min(getWidestText(combo, values.stream().map(QueryParameterLookup.Value::toString).toList()), UIScale.scale(MAX_ALIGNED_VALUE_WIDTH));
         }
 
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
             super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-            name = value instanceof LookupValue lookupValue ? lookupValue.name : null;
+            name = value instanceof QueryParameterLookup.Value lookupValue ? lookupValue.getName() : null;
             selected = isSelected;
             return this;
         }

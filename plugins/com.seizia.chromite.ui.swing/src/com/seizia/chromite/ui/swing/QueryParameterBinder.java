@@ -37,6 +37,7 @@ import com.seizia.chromite.model.sql.SQLQueryParameter;
 import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
+import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.registry.SQLQueryParameterRegistry;
 import com.seizia.chromite.model.struct.DBSInstance;
 import org.jkiss.utils.CommonUtils;
@@ -49,14 +50,13 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.Set;
 import java.util.function.Supplier;
-import java.util.regex.Matcher;
 
 /**
  * 쿼리 창의 매개변수 바인딩. Query Library 쿼리(실행 창, 예약 실행)와 기록에서 다시 연 바인딩 실행({@link Recorded})은 {@code :name}을
@@ -81,8 +81,10 @@ import java.util.regex.Matcher;
  *     MySQL/MariaDB·Oracle)에서 주 세션을 함께 쓰는 창은 그 세션 대신 그 DB/스키마로 연 자기 세션에서 돈다(같은 메서드). 여기서는 역시 바꿀 것이 없다.</li>
  *     <li>{@code ${name}} 변수는 파서가 문자열·따옴표 이름·주석·{@code $$} 블록·DDL에서도 찾고({@code LIKE '%${x}%'}), 거기서 찾은 것은
  *     {@link SQLQueryParameter#getOriginalName}에 {@code ${}}가 없다. 그래서 바인딩할지 끼울지는 SQL에 쓰인 표식으로 정한다.</li>
- *     <li>실행 전(EDT)의 매개변수 목록은 연결 없이 만들어야 하므로 {@link #detect}가 같은 규칙을 간단히 따르는 문자 단위 검사로 찾는다.
- *     실행할 때 파서가 찾은 이름에 값이 없으면 실행하지 않고 오류를 낸다.</li>
+ *     <li>실행 전(EDT)의 매개변수 목록({@link #detect})도 같은 파서로 찾는다. 연결되어 있지 않으면 그 드라이버의 방언을 쓴다(연결하지 않음).
+ *     그래도 실행할 때 파서가 찾은 이름에 값이 없으면 실행하지 않고 오류를 낸다.</li>
+ *     <li>이름은 대소문자를 가리지 않는다: {@code :Dept}와 {@code :dept}, {@code ${X}}와 {@code :x}는 값 하나를 쓰는 매개변수 하나다.</li>
+ *     <li>PostgreSQL에서 드라이버의 형식을 서버가 받지 않는 자리는 {@link PostgreParameterTypes}가 다시 바인딩한다.</li>
  *     <li>결과를 다시 읽을 때(필터, 서버 정렬, 다음 페이지, Export Data)도 같은 값을 바인딩한다({@link #createDataContainer}). 데이터 컨테이너는
  *     {@code ?} 글자가 아니라 {@code :name}이 남은 글자를 갖고, 필터를 넣은 최종 글자에서 매개변수를 다시 찾아 이름으로 바인딩한다
  *     ({@code SQLQueryDataContainer.ParameterBinder}). 필터·정렬이 쿼리를 감싸거나 ORDER BY를 바꿔도 {@code ?}의 순서에 기대지 않는다.</li>
@@ -117,6 +119,9 @@ import java.util.regex.Matcher;
  * - 2026-12-26 기본 DB/스키마 설정({@code applyDefaults})을 {@link QueryDefaults}로 옮김: 그 DB/스키마를 쓸 수 없으면 실행하지 않는다.
  *   {@link #changesInstance}는 이름을 글자 그대로 비교(대소문자만 다른 PostgreSQL DB로 묻지 않고 옮길 수 있었다)
  *   (앱 변경 727, 같은 문서 "머리말 DB를 쓸 수 없을 때")
+ * - 2026-12-26 {@link #detect}를 엔진의 파서로 바꿈(문자 단위 검사를 지움): {@code ARRAY[:a, :b]}, MySQL의 {@code \'}와 {@code #}, Oracle의
+ *   {@code q'[…]'} 뒤에서 놓치던 매개변수를 찾고, 실행이 바꾸지 않는 것(DDL의 {@code :new}, {@code 10/:n})은 묻지 않음. 대소문자만 다른 이름은
+ *   하나로 물음. PostgreSQL의 형식({@link PostgreParameterTypes}) (앱 변경 728, 같은 문서 "찾기", "PostgreSQL의 매개변수 형식")
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -214,15 +219,24 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
         }
         try {
             for (int i = 0; i < bound.values().size(); i++) {
-                Object value = bound.values().get(i);
-                if (value == null) {
-                    prepared.setNull(i + 1, toSqlType(bound.types().get(i)));
-                } else {
-                    prepared.setObject(i + 1, value);
-                }
+                bindValue(prepared, i, bound.values().get(i), bound.types().get(i));
             }
+            PostgreParameterTypes.adjust(statement, bound.values(), bound.types());
         } catch (SQLException e) {
             throw new DBCException("Can't bind query parameters", e);
+        }
+    }
+
+    static void bindValue(
+        @NotNull PreparedStatement statement,
+        int index,
+        @Nullable Object value,
+        @NotNull QueryLibraryParameter.Type type
+    ) throws SQLException {
+        if (value == null) {
+            statement.setNull(index + 1, toSqlType(type));
+        } else {
+            statement.setObject(index + 1, value);
         }
     }
 
@@ -273,8 +287,6 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
      */
     @NotNull
     private SQLQuery rewrite(@NotNull SQLQuery query) throws DBException {
-        List<SQLQueryParameter> parameters = new ArrayList<>(query.getParameters());
-        parameters.sort(Comparator.comparingInt(SQLQueryParameter::getTokenOffset));
         String text = query.getText();
         StringBuilder newText = new StringBuilder(text.length());
         // The same text with the ":name" markers kept: re-reads and the query history bind the values to it again
@@ -283,25 +295,19 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
         List<QueryLibraryParameter.Type> boundTypes = new ArrayList<>();
         Map<String, QueryHistory.Parameter> boundParameters = new LinkedHashMap<>();
         int position = 0;
-        for (SQLQueryParameter parameter : parameters) {
-            int start = parameter.getTokenOffset();
-            int end = start + parameter.getTokenLength();
-            if (start < position || end > text.length()) {
-                continue;
-            }
-            // Not getOriginalName: it has no ${ } for a variable found in a string, a quoted name, a comment or DDL
-            String marker = text.substring(start, end);
-            if (!parameter.isNamed() && !isTextSubstitution(marker)) {
-                throw new DBException(NLS.bind(ToolsMessages.param_error_unnamed, marker));
+        for (Marker marker : findMarkers(query)) {
+            SQLQueryParameter parameter = marker.parameter();
+            if (!parameter.isNamed() && !marker.isSqlText()) {
+                throw new DBException(NLS.bind(ToolsMessages.param_error_unnamed, marker.text()));
             }
             String key = parameter.getName().toLowerCase(Locale.ROOT);
             if (!values.containsKey(key)) {
-                throw new DBException(NLS.bind(ToolsMessages.param_error_no_value, marker));
+                throw new DBException(NLS.bind(ToolsMessages.param_error_no_value, marker.text()));
             }
             String value = values.get(key);
-            newText.append(text, position, start);
-            namedText.append(text, position, start);
-            if (isTextSubstitution(marker)) {
+            newText.append(text, position, marker.start());
+            namedText.append(text, position, marker.start());
+            if (marker.isSqlText()) {
                 newText.append(CommonUtils.notEmpty(value));
                 namedText.append(CommonUtils.notEmpty(value));
             } else {
@@ -311,15 +317,15 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
                 try {
                     boundValue = definition != null ? definition.toJdbcValue(value) : CommonUtils.nullIfEmpty(value);
                 } catch (IllegalArgumentException e) {
-                    throw new DBException(NLS.bind(ToolsMessages.param_error_value, marker, ErrorText.describeLine(e)));
+                    throw new DBException(NLS.bind(ToolsMessages.param_error_value, marker.text(), ErrorText.describeLine(e)));
                 }
                 boundValues.add(boundValue);
                 boundTypes.add(type);
                 newText.append('?');
-                namedText.append(text, start, end);
+                namedText.append(marker.text());
                 boundParameters.putIfAbsent(key, new QueryHistory.Parameter(parameter.getName(), value, getHistoryType(type).getId()));
             }
-            position = end;
+            position = marker.end();
         }
         newText.append(text, position, text.length());
         namedText.append(text, position, text.length());
@@ -355,10 +361,6 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
         return instance != null && instance != context.getOwnerInstance();
     }
 
-    private static boolean isTextSubstitution(@NotNull String marker) {
-        return marker.startsWith("$") || marker.startsWith("{{"); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
     private static int toSqlType(@NotNull QueryLibraryParameter.Type type) {
         return switch (type) {
             case NUMBER -> Types.NUMERIC;
@@ -370,93 +372,63 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     }
 
     /**
-     * Parameters in SQL text without a connection (the parameter list of the editor and of the run dialog), in order
-     * of first use: {@code :name} outside strings, quoted names, comments and dollar-quoted blocks (true = bound), and
-     * {@code ${name}} / {@code {{name}}} anywhere, as the model parser finds variables (false = SQL text).
+     * The parameters of the text of a run, a schedule or the definitions, in order of first use: true for {@code :name}
+     * (bound), false for {@code ${name}} (SQL text). Found as the run finds them, with the connection's dialect; nothing
+     * connects. Names that differ only in case are one parameter, spelled as it is used first.
+     *
+     * @param container the connection the text runs on; null (not chosen yet): found with a plain SQL dialect
      */
     @NotNull
-    static Map<String, Boolean> detect(@NotNull String sql) {
-        // Offset -> name and kind: the variables are found first, the ":name" parameters by the scan below
-        Map<Integer, Map.Entry<String, Boolean>> found = new TreeMap<>();
-        Map<Integer, Integer> variableEnds = new HashMap<>();
-        Matcher matcher = SQLQueryParameter.getVariablePattern().matcher(sql);
-        while (matcher.find()) {
-            found.put(matcher.start(), Map.entry(SQLQueryParameter.getVariableName(matcher), false));
-            variableEnds.put(matcher.start(), matcher.end());
-        }
-        int length = sql.length();
-        int i = 0;
-        while (i < length) {
-            char c = sql.charAt(i);
-            if (variableEnds.containsKey(i)) {
-                i = variableEnds.get(i);
-            } else if (c == '\'' || c == '"' || c == '`') {
-                i = skipQuoted(sql, i, c);
-            } else if (c == '[') {
-                int close = sql.indexOf(']', i + 1);
-                i = close < 0 ? length : close + 1;
-            } else if (c == '-' && i + 1 < length && sql.charAt(i + 1) == '-') {
-                int lineEnd = sql.indexOf('\n', i);
-                i = lineEnd < 0 ? length : lineEnd + 1;
-            } else if (c == '/' && i + 1 < length && sql.charAt(i + 1) == '*') {
-                int close = sql.indexOf("*/", i + 2); //$NON-NLS-1$
-                i = close < 0 ? length : close + 2;
-            } else if (c == '$' && dollarTagEnd(sql, i) > 0) {
-                // PostgreSQL dollar quoting ($$ ... $$, $tag$ ... $tag$): a code block, no parameters in it
-                int tagEnd = dollarTagEnd(sql, i);
-                String tag = sql.substring(i, tagEnd);
-                int close = sql.indexOf(tag, tagEnd);
-                i = close < 0 ? length : close + tag.length();
-            } else if (c == ':' && i + 1 < length && isNameStart(sql.charAt(i + 1))
-                && (i == 0 || (sql.charAt(i - 1) != ':' && !Character.isLetterOrDigit(sql.charAt(i - 1)) && sql.charAt(i - 1) != '_'))) {
-                int end = i + 1;
-                while (end < length && (Character.isLetterOrDigit(sql.charAt(end)) || sql.charAt(end) == '_')) {
-                    end++;
+    static Map<String, Boolean> detect(@Nullable DBPDataSourceContainer container, @NotNull String sql) {
+        Map<String, Boolean> result = new LinkedHashMap<>();
+        Set<String> found = new HashSet<>();
+        for (SQLScriptElement element : SQLScriptBatches.extractQueries(container, sql)) {
+            if (!(element instanceof SQLQuery query)) {
+                continue;
+            }
+            for (Marker marker : findMarkers(query)) {
+                String name = marker.parameter().getName();
+                // A "?" has no name to ask for: the run refuses it
+                if ((marker.parameter().isNamed() || marker.isSqlText()) && found.add(name.toLowerCase(Locale.ROOT))) {
+                    result.put(name, !marker.isSqlText());
                 }
-                found.put(i, Map.entry(sql.substring(i + 1, end), true));
-                i = end;
-            } else {
-                i++;
             }
         }
-        Map<String, Boolean> result = new LinkedHashMap<>();
-        found.values().forEach(parameter -> result.putIfAbsent(parameter.getKey(), parameter.getValue()));
         return result;
     }
 
-    private static int skipQuoted(@NotNull String sql, int start, char quote) {
-        int i = start + 1;
-        while (i < sql.length()) {
-            if (sql.charAt(i) == quote) {
-                // A doubled quote is an escaped quote
-                if (i + 1 < sql.length() && sql.charAt(i + 1) == quote) {
-                    i += 2;
-                    continue;
-                }
-                return i + 1;
-            }
-            i++;
+    /**
+     * A parameter as it is written in a query's text.
+     */
+    private record Marker(@NotNull SQLQueryParameter parameter, @NotNull String text, int start, int end) {
+        /**
+         * Whether the value goes into the SQL as text. Not told by getOriginalName: it has no ${ } for a variable found in
+         * a string, a quoted name, a comment or DDL.
+         */
+        boolean isSqlText() {
+            return text.startsWith("$") || text.startsWith("{{"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return sql.length();
     }
 
     /**
-     * End of a dollar-quote tag ({@code $$} or {@code $tag$}) starting at {@code start}, or -1.
+     * The parameters the parser found in a query, in the order of the text.
      */
-    private static int dollarTagEnd(@NotNull String sql, int start) {
-        int i = start + 1;
-        while (i < sql.length() && (Character.isLetterOrDigit(sql.charAt(i)) || sql.charAt(i) == '_')) {
-            if (i == start + 1 && Character.isDigit(sql.charAt(i))) {
-                // $1 is a positional parameter, not a tag
-                return -1;
+    @NotNull
+    private static List<Marker> findMarkers(@NotNull SQLQuery query) {
+        List<SQLQueryParameter> parameters = new ArrayList<>(CommonUtils.safeList(query.getParameters()));
+        parameters.sort(Comparator.comparingInt(SQLQueryParameter::getTokenOffset));
+        String text = query.getText();
+        List<Marker> markers = new ArrayList<>(parameters.size());
+        int position = 0;
+        for (SQLQueryParameter parameter : parameters) {
+            int start = parameter.getTokenOffset();
+            int end = start + parameter.getTokenLength();
+            if (start >= position && end <= text.length()) {
+                markers.add(new Marker(parameter, text.substring(start, end), start, end));
+                position = end;
             }
-            i++;
         }
-        return i < sql.length() && sql.charAt(i) == '$' ? i + 1 : -1;
-    }
-
-    private static boolean isNameStart(char c) {
-        return Character.isLetter(c) || c == '_';
+        return markers;
     }
 
     //////////////////////////////////////////////////////////
@@ -497,24 +469,24 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
             @NotNull String sql,
             boolean ask
         ) {
-            Map<String, Boolean> kinds = detect(sql);
+            Map<String, Boolean> kinds = detect(container, sql);
             if (kinds.isEmpty()) {
                 return SqlParameterBinding.NONE;
             }
             List<QueryLibraryParameter> fields = QueryParameterDefinitionsDialog.merge(definitions, kinds);
             if (ask || !hasValues(fields)) {
-                Map<String, String> answer = QueryParameterDialog.open(parent, title, fields, kinds, values, container);
+                Map<String, String> answer = QueryParameterDialog.open(parent, title, fields, kinds, values, container, null);
                 if (answer == null) {
                     return null;
                 }
-                values.putAll(answer);
+                answer.forEach((name, value) -> QueryLibraryParameter.putValue(values, name, value));
             }
             return new QueryParameterBinder(fields, values, null, null);
         }
 
         private boolean hasValues(@NotNull List<QueryLibraryParameter> fields) {
             for (QueryLibraryParameter field : fields) {
-                if (!values.containsKey(field.getName())) {
+                if (QueryLibraryParameter.findValue(values, field.getName()) == null) {
                     return false;
                 }
             }
@@ -585,7 +557,7 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
 
     /**
      * Asks for the values of a statement's parameters (EDT) and, on Execute, assigns them and remembers them by name.
-     * Parameters with the same name are one field, in the order the names first appear; unnamed ones ({@code ?}) are
+     * Parameters with the same name (ignoring case) are one field, in the order the names first appear; unnamed ones ({@code ?}) are
      * numbered.
      */
     @NotNull
@@ -596,7 +568,9 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     ) {
         Map<String, List<SQLQueryParameter>> parametersByName = new LinkedHashMap<>();
         for (SQLQueryParameter parameter : parameters) {
-            String key = parameter.isNamed() ? parameter.getName() : "?" + (parameter.getOrdinalPosition() + 1); //$NON-NLS-1$
+            String name = parameter.isNamed() ? parameter.getName() : "?" + (parameter.getOrdinalPosition() + 1); //$NON-NLS-1$
+            // The script's variables ignore case too (SQLScriptContext)
+            String key = parametersByName.keySet().stream().filter(name::equalsIgnoreCase).findFirst().orElse(name);
             parametersByName.computeIfAbsent(key, k -> new ArrayList<>()).add(parameter);
         }
         SQLQueryParameterRegistry registry = SQLQueryParameterRegistry.getInstance();

@@ -20,7 +20,13 @@ import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.rules.FastPartitioner;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
+import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.sql.SQLBatchDelimiterElement;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLPartitionScanner;
@@ -31,6 +37,7 @@ import com.seizia.chromite.model.sql.parser.SQLParserContext;
 import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
 import com.seizia.chromite.model.sql.parser.SQLRuleManager;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
+import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -53,6 +60,8 @@ import java.util.regex.Pattern;
  * - 2026-11-06 C단계: 최초 작성 (docs/chromite/swing-frontend.md "구현 현황 — C단계")
  * - 2026-11-06 F단계: {@link #createParserContext}를 공개해 Swing 편집기의 자동완성이 실행과 같은 파서 문맥을 쓰게 함
  *   (docs/chromite/swing-frontend.md "구현 현황 — F단계")
+ * - 2026-12-26 연결되지 않은 연결의 글도 그 드라이버의 방언으로 나눔({@link #extractQueries(DBPDataSourceContainer, String)}): Query Library의
+ *   매개변수 찾기가 실행과 같은 파서를 씀 (앱 변경 728, docs/chromite/swing-query-library.md "찾기")
  */
 public final class SQLScriptBatches {
 
@@ -60,6 +69,7 @@ public final class SQLScriptBatches {
      * {@code GO 3}: the batch is executed three times, as in SSMS / sqlcmd.
      */
     private static final Pattern REPEAT_COUNT_PATTERN = Pattern.compile("^\\S+\\s+(\\d+)\\s*$");
+    private static final Log log = Log.getLog(SQLScriptBatches.class);
 
     private SQLScriptBatches() {
     }
@@ -73,6 +83,27 @@ public final class SQLScriptBatches {
     @NotNull
     public static List<SQLScriptElement> extractQueries(@NotNull DBPDataSource dataSource, @NotNull String text, int offset, int length) {
         return extractQueries(createParserContext(dataSource, text), offset, length);
+    }
+
+    /**
+     * Same as {@link #extractQueries(DBPDataSource, String, int, int)} for a whole text and a connection that may not be
+     * connected (its driver's dialect is used), or null (a plain SQL dialect). Nothing connects.
+     */
+    @NotNull
+    public static List<SQLScriptElement> extractQueries(@Nullable DBPDataSourceContainer container, @NotNull String text) {
+        DBPDataSource dataSource = container == null ? null : container.getDataSource();
+        if (dataSource != null) {
+            return extractQueries(dataSource, text, 0, text.length());
+        }
+        SQLDialect dialect = BasicSQLDialect.INSTANCE;
+        if (container != null) {
+            try {
+                dialect = container.getScriptDialect().createInstance();
+            } catch (DBException e) {
+                log.debug("Can't create the SQL dialect of '" + container.getName() + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        return extractQueries(createParserContext(container, null, dialect, text), 0, text.length());
     }
 
     /**
@@ -167,11 +198,21 @@ public final class SQLScriptBatches {
      */
     @NotNull
     public static SQLParserContext createParserContext(@NotNull DBPDataSource dataSource, @NotNull String text) {
-        SQLDialect dialect = dataSource.getSQLDialect();
+        return createParserContext(dataSource.getContainer(), dataSource, dataSource.getSQLDialect(), text);
+    }
+
+    @NotNull
+    private static SQLParserContext createParserContext(
+        @Nullable DBPDataSourceContainer container,
+        @Nullable DBPDataSource dataSource,
+        @NotNull SQLDialect dialect,
+        @NotNull String text
+    ) {
+        DBPPreferenceStore preferences = container != null ? container.getPreferenceStore() : DBWorkbench.getPlatform().getPreferenceStore();
         SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
-        syntaxManager.init(dialect, dataSource.getContainer().getPreferenceStore());
+        syntaxManager.init(dialect, preferences);
         SQLRuleManager ruleManager = new SQLRuleManager(syntaxManager);
-        ruleManager.loadRules(dataSource.getContainer(), false);
+        ruleManager.loadRules(container, false);
 
         Document document = new Document(text);
         FastPartitioner partitioner = new FastPartitioner(
@@ -181,8 +222,10 @@ public final class SQLScriptBatches {
         partitioner.connect(document);
         document.setDocumentPartitioner(SQLParserPartitions.SQL_PARTITIONING, partitioner);
 
-        SQLParserContext context = new SQLParserContext(dataSource, syntaxManager, ruleManager, document);
-        context.setPreferenceStore(dataSource.getContainer().getPreferenceStore());
+        // The one with the connection finds the dialect without a data source
+        SQLParserContext context = dataSource != null ? new SQLParserContext(dataSource, syntaxManager, ruleManager, document)
+            : new SQLParserContext(container, syntaxManager, ruleManager, document);
+        context.setPreferenceStore(preferences);
         return context;
     }
 }

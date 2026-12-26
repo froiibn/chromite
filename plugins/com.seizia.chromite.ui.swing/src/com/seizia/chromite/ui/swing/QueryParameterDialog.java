@@ -60,6 +60,7 @@ import java.util.Map;
  *   docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
  * - 2026-12-26 입력 칸을 {@link QueryParameterForm}으로 옮겨 예약 대화상자와 함께 씀. 읽지 못한 조회 목록을 오류 줄에 보임
  *   (앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
+ * - 2026-12-26 조회 목록을 실행할 DB/스키마에서 읽음(앱 변경 728, 같은 문서 "조회 목록 읽기")
  */
 final class QueryParameterDialog extends JDialog {
 
@@ -94,6 +95,7 @@ final class QueryParameterDialog extends JDialog {
         @NotNull List<QueryParameterForm.Field> fields,
         @NotNull Map<String, String> initialValues,
         @Nullable DBPDataSourceContainer container,
+        @Nullable SqlEditorPanel.DefaultObjectNames defaults,
         @Nullable String statement,
         @Nullable String footer,
         boolean ignorable
@@ -102,7 +104,7 @@ final class QueryParameterDialog extends JDialog {
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
         QueryParameterForm.LookupTarget lookupTarget = new QueryParameterForm.LookupTarget(container,
-            container != null ? null : ToolsMessages.library_not_connected);
+            container != null ? null : ToolsMessages.library_not_connected, defaults);
         form = new QueryParameterForm(fields, initialValues, () -> lookupTarget, false, this::showMessage);
         errorLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.status.error"); //$NON-NLS-1$
 
@@ -175,6 +177,7 @@ final class QueryParameterDialog extends JDialog {
      *
      * @param kinds     parameter name -> true if bound, false if inserted as SQL text ({@link QueryParameterBinder#detect})
      * @param container connection for lookup queries, or null
+     * @param defaults  the database/schema of the run, for lookup queries too, or null
      * @return values by parameter name, or null if canceled
      */
     @Nullable
@@ -184,12 +187,13 @@ final class QueryParameterDialog extends JDialog {
         @NotNull List<QueryLibraryParameter> parameters,
         @NotNull Map<String, Boolean> kinds,
         @NotNull Map<String, String> initialValues,
-        @Nullable DBPDataSourceContainer container
+        @Nullable DBPDataSourceContainer container,
+        @Nullable SqlEditorPanel.DefaultObjectNames defaults
     ) {
         Window owner = SwingUtilities.getWindowAncestor(parent);
         QueryParameterDialog dialog = new QueryParameterDialog(owner != null ? owner : JOptionPane.getRootFrame(),
             NLS.bind(ToolsMessages.param_dialog_title, queryName), ToolsMessages.library_action_run,
-            QueryParameterForm.createFields(parameters, kinds), initialValues, container, null, null, false);
+            QueryParameterForm.createFields(parameters, kinds), initialValues, container, defaults, null, null, false);
         dialog.setVisible(true);
         return dialog.result;
     }
@@ -212,7 +216,7 @@ final class QueryParameterDialog extends JDialog {
     ) {
         Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
         QueryParameterDialog dialog = new QueryParameterDialog(owner != null ? owner : JOptionPane.getRootFrame(),
-            EditorMessages.editor_param_title, EditorMessages.editor_common_execute, fields, initialValues, null,
+            EditorMessages.editor_param_title, EditorMessages.editor_common_execute, fields, initialValues, null, null,
             statement, EditorMessages.editor_param_hint, true);
         dialog.setVisible(true);
         return new Answer(dialog.action, dialog.result != null ? dialog.result : Map.of());

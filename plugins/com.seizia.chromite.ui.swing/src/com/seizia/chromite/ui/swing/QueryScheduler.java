@@ -95,6 +95,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-26 실행 처리기의 새 인수를 받음. 입력할 사람이 없으므로 연결 이름은 요구하지 않음 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 결함 725(docs/chromite/swing-query-library.md "예약 실행"): 수동 커밋 연결의 변경 문장이 저장되지 않는데 OK로 기록되던 것, 연결 실패가
  *   모달 오류 창으로 메인 창을 막던 것(무인 실행으로 바꾸고 까닭을 기록에 남김), 끝낼 때 "실행 중인 작업"에 나오지 않던 것, 읽을 수 없는 일정
+ * - 2026-12-26 매개변수 값의 이름은 대소문자를 가리지 않음. 빈 값은 값이 없는 것(기본값), 기본값도 없는 필수 매개변수는 실행하지 않고 오류로 기록
+ *   (앱 변경 728, docs/chromite/swing-query-library.md "예약 실행")
  */
 final class QueryScheduler {
 
@@ -350,10 +352,18 @@ final class QueryScheduler {
     ) throws DBException {
         try {
             Map<String, String> values = new LinkedHashMap<>();
-            for (String name : QueryParameterBinder.detect(item.getSql()).keySet()) {
-                String value = schedule.getParameterValues().get(name);
+            for (String name : QueryParameterBinder.detect(dataSource.getContainer(), item.getSql()).keySet()) {
+                String value = QueryLibraryParameter.findValue(schedule.getParameterValues(), name);
                 QueryLibraryParameter definition = item.findParameter(name);
-                values.put(name, value != null ? value : definition != null ? CommonUtils.notEmpty(definition.getDefaultValue()) : ""); //$NON-NLS-1$
+                if (definition != null) {
+                    // An empty value is one that is not given
+                    value = CommonUtils.isEmpty(value) ? definition.getDefaultValue() : value;
+                    String error = definition.validate(value);
+                    if (error != null) {
+                        return failed(start, server, 0, error);
+                    }
+                }
+                values.put(name, CommonUtils.notEmpty(value));
             }
             QueryParameterBinder binder = new QueryParameterBinder(item, values);
             List<SQLScriptElement> elements = binder.prepare(monitor, context,

@@ -1363,7 +1363,7 @@ final class QueryLibraryPanel extends JPanel {
             item.setTargetMode(QueryLibraryItem.TargetMode.CONNECTION);
             item.setTarget(connection.getId(), connection.getName());
         }
-        item.getParameters().addAll(QueryParameterDefinitionsDialog.merge(List.of(), QueryParameterBinder.detect(sql)));
+        item.getParameters().addAll(QueryParameterDefinitionsDialog.merge(List.of(), QueryParameterBinder.detect(connection, sql)));
         QueryLibrary.Folder folder = (QueryLibrary.Folder) folderCombo.getSelectedItem();
         try {
             library.createQuery(folder != null ? folder.path : writableFolders.getFirst().path, item);

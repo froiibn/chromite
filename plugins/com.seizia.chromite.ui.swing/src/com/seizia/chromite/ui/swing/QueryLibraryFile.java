@@ -57,7 +57,8 @@ import java.util.Locale;
  *     Git에서 그 줄이 늘 충돌했다. 이제 읽고 버리며 다음 저장 때 파일에서 빠진다(두 사람이 함께 지워도 Git은 같은 변경으로 합친다).
  *     고친 시각이 필요한 곳(저장 충돌 질문)은 파일의 수정 시각을 쓴다.</li>
  *     <li>머리말은 파일 맨 앞에서 {@code -- @}로 시작하는 줄과 그 아래 {@code --   }(세 칸 들여쓰기)로 시작하는 하위 항목 줄이다.
- *     다른 줄이 나오면 끝나고, 바로 뒤의 빈 줄 하나는 구분 줄이라 SQL에 넣지 않는다. 값의 줄바꿈과 역슬래시는 {@code \n}, {@code \\}로 쓴다.</li>
+ *     다른 줄이 나오면 끝나고, 바로 뒤의 빈 줄 하나는 구분 줄이라 SQL에 넣지 않는다. 값의 줄바꿈, 역슬래시, 앞뒤 빈칸은
+ *     {@code \n}, {@code \\}, {@code \s}로 쓴다.</li>
  *     <li>모르는 항목은 원래 줄 그대로 보관했다가 머리말 끝에 다시 쓴다(새 버전의 항목, 예: 예약 실행·공유 정보를 지우지 않음).</li>
  *     <li>문자 집합·BOM·줄바꿈은 {@link SqlFileContent}로 읽고 저장할 때 되살린다(다른 도구가 만든 파일 보존). 새 파일은 UTF-8(BOM 없음), LF다:
  *     여러 사람이 Git이나 공유 폴더로 나눠 쓸 때 운영체제에 따라 바뀌지 않게 하기 위해서다.</li>
@@ -72,6 +73,8 @@ import java.util.Locale;
  * - 2026-11-12 예약 시각 키 이름을 {@link ScheduleTiming#getWhenKey}에서 얻음(작업 예약과 같은 키, docs/chromite/task-scheduling.md)
  * - 2026-12-21 쿼리·폴더 파일 이름(120자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음. 전에는 반쪽이 파일 이름에 남았다(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-26 읽을 수 없는 일정 값을 그대로 다시 씀({@link ScheduleTiming#getUnreadable}, 결함 725)
+ * - 2026-12-26 값의 앞뒤 빈칸을 {@code \s}로 적음: 예약에 고른 CHAR 열의 값이 빈칸을 잃어 Oracle에서 맞는 행이 없었다
+ *   (앱 변경 728, docs/chromite/swing-query-library.md "저장 형식")
  */
 final class QueryLibraryFile {
 
@@ -322,7 +325,17 @@ final class QueryLibraryFile {
 
     @NotNull
     static String escape(@NotNull String value) {
-        return value.replace("\\", "\\\\").replace("\r\n", "\n").replace("\n", "\\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        String text = value.replace("\\", "\\\\").replace("\r\n", "\n").replace("\n", "\\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        // The blanks around a value are trimmed when it is read; a CHAR column's value has them
+        int start = 0;
+        while (start < text.length() && text.charAt(start) == ' ') {
+            start++;
+        }
+        int end = text.length();
+        while (end > start && text.charAt(end - 1) == ' ') {
+            end--;
+        }
+        return "\\s".repeat(start) + text.substring(start, end) + "\\s".repeat(text.length() - end); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @NotNull
@@ -332,7 +345,7 @@ final class QueryLibraryFile {
             char c = value.charAt(i);
             if (c == '\\' && i + 1 < value.length()) {
                 char next = value.charAt(++i);
-                result.append(next == 'n' ? '\n' : next);
+                result.append(next == 'n' ? '\n' : next == 's' ? ' ' : next);
             } else {
                 result.append(c);
             }

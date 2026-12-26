@@ -515,6 +515,8 @@ public class ToolsMessages extends NLS {
     public static String param_dialog_hint_datetime;
     public static String param_dialog_loading;
     public static String param_dialog_error_values;
+    public static String param_dialog_error_shared_transaction;
+    public static String param_dialog_error_shared_database;
     public static String param_dialog_values;
     public static String param_definitions_column_parameter;
     public static String param_definitions_column_label;
