@@ -36,11 +36,14 @@ import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
+import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
+import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.sql.SQLControlCommand;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.SQLScriptElement;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -114,8 +117,11 @@ import java.util.Map;
  *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}). {@code validateSql}은 그런 오류를 오류 없음으로
  *   읽었다 (작업 773)
+ * - 2026-12-27 UPDATE나 DELETE 하나를 실행하는 {@code runSql}·{@code runScript}의 확인 질문에 바뀔 행과 되돌리기 스크립트({@link #getRowChange})
+ *   (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
-public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
+public class QueryTools extends AgentTool
+    implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
 
     private static final String HISTORY_FILE = "chromite-query-history.jsonl"; //$NON-NLS-1$
     private static final int SCRIPT_RESULT_ROWS = 20;
@@ -180,7 +186,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         String sql = AgentSqlClassifier.trimTrailingDelimiter(dataSource, AgentArgs.require(args, "sql"));
         AgentLimits limits = AgentLimits.of(args);
-        JsonObject result = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.NATIVE,
+        JsonObject result = AgentSql.runChange(context, container, AgentArgs.getString(args, "database"),
             (connection, runner) -> runner.execute(connection, sql, null, limits, true));
         addTransactionState(container, result);
         return result;
@@ -194,7 +200,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
         List<String> statements = units.stream().map(element -> element.getText().strip()).toList();
         boolean stopOnError = AgentArgs.getBoolean(args, "stopOnError", true);
         AgentLimits limits = AgentLimits.of(args, SCRIPT_RESULT_ROWS);
-        JsonObject result = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.NATIVE,
+        JsonObject result = AgentSql.runChange(context, container, AgentArgs.getString(args, "database"),
             (connection, runner) -> {
                 JsonArray list = new JsonArray();
                 int failed = 0;
@@ -518,6 +524,37 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
     public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
         Object sql = arguments.containsKey("script") ? arguments.get("script") : arguments.get("sql");
         return sql == null ? null : sql.toString();
+    }
+
+    /**
+     * Of runSql and of a runScript that sends one statement.
+     */
+    @Nullable
+    @Override
+    public AIToolRowChange getRowChange(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+        DBPDataSourceContainer container = context.getConnection();
+        boolean script = context.getTool().getId().equals("runScript");
+        String sql = AgentArgs.getString(arguments, script ? "script" : "sql");
+        if (container == null || sql == null || !script && !context.getTool().getId().equals("runSql")) {
+            return null;
+        }
+        String database = AgentArgs.getString(arguments, "database");
+        DBPDataSource dataSource = container.getDataSource();
+        if (dataSource == null) {
+            // The question says why there are no rows. Whether a script is one statement can't be told without its dialect
+            String word = script ? null : SQLUtils.getFirstKeyword(BasicSQLDialect.INSTANCE, sql);
+            boolean delete = SQLQueryType.DELETE.name().equalsIgnoreCase(word);
+            return delete || SQLQueryType.UPDATE.name().equalsIgnoreCase(word)
+                ? new AgentSql.RowChange(container, database, null, delete) : null;
+        }
+        if (script) {
+            List<SQLScriptElement> units = scriptUnits(dataSource, sql);
+            if (units.size() != 1 || units.getFirst() instanceof SQLControlCommand) {
+                return null;
+            }
+            return AgentSql.createRowChange(container, dataSource, database, units.getFirst().getText().strip());
+        }
+        return AgentSql.createRowChange(container, dataSource, database, AgentSqlClassifier.trimTrailingDelimiter(dataSource, sql));
     }
 
     @NotNull

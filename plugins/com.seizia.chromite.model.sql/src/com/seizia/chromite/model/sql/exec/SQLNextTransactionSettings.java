@@ -25,6 +25,7 @@ import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck.CodeToken;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 import java.util.List;
 import java.util.Locale;
@@ -50,6 +51,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-25 최초 작성 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-27 기록에 없는 세션(Chromite Agent)도 문장마다 같은 규칙으로 판단하도록 문장 하나의 판단({@link #afterStatement})을 나눔 (작업 767)
  */
 final class SQLNextTransactionSettings {
 
@@ -84,15 +86,31 @@ final class SQLNextTransactionSettings {
             if (text == null) {
                 continue;
             }
-            if (!exec.hasError() && isTransactionEnd(dataSource, syntaxManager, text)) {
-                return false;
-            }
-            // Also after an error: a procedure or a block may have failed after the setting
-            if (maySet(dataSource, syntaxManager, text, exec.getStatement().getPurpose().isUser())) {
-                return true;
+            Boolean pending = afterStatement(dataSource, syntaxManager, text, exec.hasError(), exec.getStatement().getPurpose().isUser());
+            if (pending != null) {
+                return pending;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a setting may wait after a statement; null when the statement tells nothing about it, so that what was before
+     * it counts.
+     */
+    @Nullable
+    static Boolean afterStatement(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull String text,
+        boolean failed,
+        boolean user
+    ) {
+        if (!failed && isTransactionEnd(dataSource, syntaxManager, text)) {
+            return false;
+        }
+        // Also after an error: a procedure or a block may have failed after the setting
+        return maySet(dataSource, syntaxManager, text, user) ? true : null;
     }
 
     // COMMIT or ROLLBACK [WORK] alone: not to a savepoint, not AND CHAIN

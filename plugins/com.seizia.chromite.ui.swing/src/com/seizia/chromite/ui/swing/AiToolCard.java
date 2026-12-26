@@ -27,6 +27,7 @@ import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolCatalog;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
+import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentChat;
 import com.seizia.chromite.ui.swing.internal.AiMessages;
 import org.eclipse.osgi.util.NLS;
@@ -40,6 +41,7 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * A tool call in the assistant's conversation: a one-line header (name, badge of the decided class, state, duration, result
@@ -60,6 +62,7 @@ import java.util.Map;
  *   전에는 도구의 정적 분류("읽기")를 대신 보였다 (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
  * - 2026-12-21 인수·결과 글(6,000자)과 머리말의 오류 글(160자)을 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}):
  *   반쪽이 깨진 글자로 보였다 (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
+ * - 2026-12-27 접힌 카드에도 보이는 줄: 호출의 되돌리기 스크립트에 대한 글과 여는 링크 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 final class AiToolCard extends JPanel {
 
@@ -73,11 +76,14 @@ final class AiToolCard extends JPanel {
     private final JPanel badgeHolder = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
     private final JLabel stateLabel = new JLabel();
     private final JPanel details = new JPanel(new BorderLayout(0, 4));
+    private final JPanel undoScriptLine = new JPanel(new BorderLayout(6, 0));
+    private final Consumer<AIToolRowChange.Outcome> undoScriptOpener;
     private boolean expanded;
 
-    AiToolCard(@NotNull AIAgentChat.Entry entry) {
+    AiToolCard(@NotNull AIAgentChat.Entry entry, @NotNull Consumer<AIToolRowChange.Outcome> undoScriptOpener) {
         super(new BorderLayout());
         this.entry = entry;
+        this.undoScriptOpener = undoScriptOpener;
         setOpaque(false);
         putClientProperty(FlatClientProperties.STYLE, "border: 4,8,4,8,$Component.borderColor,1,8"); //$NON-NLS-1$
 
@@ -104,6 +110,9 @@ final class AiToolCard extends JPanel {
         details.setOpaque(false);
         details.setVisible(false);
         add(details, BorderLayout.CENTER);
+        undoScriptLine.setOpaque(false);
+        undoScriptLine.setBorder(BorderFactory.createEmptyBorder(4, 4, 0, 4));
+        add(undoScriptLine, BorderLayout.SOUTH);
         update();
     }
 
@@ -144,6 +153,7 @@ final class AiToolCard extends JPanel {
                 ? "$Chromite.secondaryForeground" : outcome.equals("ERROR") ? "$Chromite.status.error" : "$Chromite.status.warningForeground")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         }
         stateLabel.setToolTipText(stateLabel.getText());
+        fillUndoScriptLine();
         if (expanded) {
             fillDetails();
         }
@@ -158,6 +168,31 @@ final class AiToolCard extends JPanel {
         }
         details.setVisible(expanded);
         update();
+    }
+
+    private void fillUndoScriptLine() {
+        undoScriptLine.removeAll();
+        AIToolRowChange.Outcome undoScript = entry.getUndoScript();
+        undoScriptLine.setVisible(undoScript != null);
+        if (undoScript == null) {
+            return;
+        }
+        WrappingNote note = new WrappingNote(undoScript.message());
+        note.putClientProperty(FlatClientProperties.STYLE_CLASS, "small"); //$NON-NLS-1$
+        note.putClientProperty(FlatClientProperties.STYLE, "foreground: " //$NON-NLS-1$
+            + (undoScript.warning() ? "$Chromite.status.warningForeground" : "$Chromite.secondaryForeground")); //$NON-NLS-1$ //$NON-NLS-2$
+        undoScriptLine.add(note, BorderLayout.CENTER);
+        if (undoScript.file() != null) {
+            JButton link = new JButton(undoScript.file());
+            link.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_BORDERLESS);
+            link.putClientProperty(FlatClientProperties.STYLE_CLASS, "small"); //$NON-NLS-1$
+            link.putClientProperty(FlatClientProperties.STYLE, "foreground: $Component.linkColor; margin: 0,0,0,0"); //$NON-NLS-1$
+            link.setHorizontalAlignment(SwingConstants.LEADING);
+            link.setToolTipText(undoScript.file());
+            link.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            link.addActionListener(e -> undoScriptOpener.accept(undoScript));
+            undoScriptLine.add(link, BorderLayout.SOUTH);
+        }
     }
 
     private void fillDetails() {

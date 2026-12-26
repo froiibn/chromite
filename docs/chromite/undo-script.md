@@ -1,6 +1,7 @@
 # 되돌리기 스크립트
 
-UPDATE·DELETE를 실행하기 직전에, 그리고 결과 표의 변경을 저장할 때 바뀔 행의 원래 값을 읽어, 그 행을 되돌리는 스크립트를 파일로 남긴다([roadmap-post-1.0.md](roadmap-post-1.0.md) 2번).
+UPDATE·DELETE를 실행하기 직전에, 그리고 결과 표의 변경을 저장할 때 바뀔 행의 원래 값을 읽어, 그 행을 되돌리는 스크립트를 파일로 남긴다.
+Chromite Agent가 실행하는 UPDATE·DELETE에도 같다([roadmap-post-1.0.md](roadmap-post-1.0.md) 2번).
 
 ## 목적
 
@@ -231,6 +232,37 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 수동 커밋에서는 PostgreSQL과 Oracle, 그리고 열린 트랜잭션이 없을 때의 SQL Server에서 만든다. MariaDB·MySQL은 결과를 읽은 SELECT가 이미 트랜잭션을 열었으므로 그것을 끝낸 뒤에만
 만든다. SQLite의 수동 커밋은 쿼리 창들이 한 세션을 함께 써서 거절한다.
 
+## Chromite Agent
+
+에이전트의 호출을 묻는 대화상자(채팅과 MCP)도 쿼리 창의 질문과 같은 줄, 처음 10행, 확인란을 보인다. 새 질문은 없다. 기억하는 선택도 같은 하나다.
+
+- **어느 호출.** `runSql`과 문장이 하나인 `runScript`가 UPDATE나 DELETE를 실행할 때다. 문장이 여럿인 `runScript`는 앞 문장이 행을 바꿀 수 있어 "행 수를 미리 셀 수 없는 문장입니다."다.
+  다른 문장의 질문은 전과 같다.
+- **규칙으로 허용해 묻지 않는 호출에는 행도 스크립트도 없다.** 사용자가 묻지 않기로 한 호출에 새 질문이나 몰래 남기는 파일을 두지 않는다.
+- **세션.** 호출이 쓸 세션에서 세고 저장한다. 에이전트의 문장은 쿼리 관리자의 기록에 없으므로, 열린 트랜잭션과 다음 트랜잭션의 설정은 에이전트 문맥이 아는 것을 세기에 넘긴다.
+  규칙은 쿼리 창과 같다. 앞의 호출이 트랜잭션을 열어 두었으면 PostgreSQL과 Oracle은 저장점 안에서 세고, SQL Server, MariaDB, MySQL, SQLite는 세지 않는다.
+  "단일 연결"의 수동 커밋에서도 세지 않는다.
+- **묻는 동안.** 세션은 세는 동안과, 저장을 시작해 문장을 보낼 때까지만 쥔다. 사용자가 답하지 않은 질문이 다른 호출을 막지 않는다.
+- **연결되지 않은 연결.** 호출은 허락받은 뒤에 연결한다. 세려고 먼저 연결하지 않고 "연결되어 있지 않습니다"라고 알린다.
+- **저장하지 못하면** 호출을 실행하지 않고 대화상자에 이유를 보인다. 다시 허용하면 스크립트 없이 실행한다. "항상 허용"은 호출이 정말 허용된 때에만 저장한다.
+- **허용한 뒤에 거절된 호출.** 묻는 동안 미리 보기가 바뀌었거나 쓰기 허용 시간이 끝났으면 실행하지 않고 파일을 지운다.
+- **세기의 취소가 돌아오지 않으면** 문장을 보내지 않는다. 모델에는 사용자는 허용했지만 문장을 보내지 않았다고 알린다.
+
+| 받는 쪽 | 받는 것 |
+|---|---|
+| 사용자(채팅) | 도구 카드의 한 줄과 파일 링크. 카드를 펴지 않아도 보이고, 대화를 다시 열어도 있다. 행 수가 다르거나 모르면 쿼리 창과 같은 경고 |
+| 사용자(MCP) | 앱의 알림. 누르면 스크립트가 열린다 |
+| 모델과 MCP 클라이언트 | 결과의 `undoScript`: `saved`, 파일 이름, 행 수. 값, 스크립트의 글, 폴더는 보내지 않는다 |
+| 감사 기록 | 위와 같은 `undoScript` |
+
+실행한 뒤의 판단(남김, 지움, 경고)은 "흐름"의 표와 같은 코드다. 자동 커밋에서는 문장의 답이 커밋의 답이므로, 답이 오지 않으면 파일을 남기고 알 수 없다고 알린다.
+수동 커밋에서는 나중의 `commitTransaction`이나 `rollbackTransaction`이 어떻게 끝나든 파일을 지우지 않는다.
+
+**MCP 클라이언트가 기다리다 그만둘 때.** 클라이언트가 `notifications/cancelled`를 보내면 대화상자가 닫히고 호출은 거부되며, 저장하던 파일도 지운다. HTTP 연결만 끊으면 서버가 알 수 없다.
+대화상자는 남고, 사용자가 허용하면 문장이 실행되고 파일과 알림도 남는다. 서버를 끄면 실행 중인 호출이 취소된다.
+
+없는 것: `runLibraryQuery`(매개변수를 묶는 문장), 행을 넣고 고치는 도구(`insertRows`, `updateRows` 등), 가져오기와 복사, DDL과 관리 도구.
+
 ## 저장과 개인 정보
 
 - 폴더: 작업 공간의 `.metadata/chromite-undo`. 이름은 `<저장한 때>_<테이블>_<UPDATE, DELETE, SAVE>.sql`, UTF-8. 임시 파일에 쓴 뒤 이름을 바꾸므로 `.sql`은 늘 완전하다.
@@ -255,6 +287,11 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 | `ui.swing/UndoScripts.java` | 폴더, 파일, 기억한 선택, 30일 정리 |
 | `ui.swing/SqlConfirmDialog.java`, `SqlExecutionSafety.java` | 확인란, 저장하는 중, 모두 실행 |
 | `ui.swing/SqlEditorPanel.java`, `QueryResultsView.java`, `MainFrame.java` | 실행 뒤의 비교와 메시지, 링크, 열기 명령 |
+| `model.ai/agent/AIToolRowChange.java` | 물은 호출이 바꿀 행과 스크립트의 자리. 도구, 실행기, 화면이 이것으로만 만난다. 모델에 가는 것은 실행기가 여기서 고른다 |
+| `model.ai/agent/AIToolExecutor.java`, `AIToolAuditLog.java` | 질문에 넘기고, 결과와 감사 기록에 `undoScript`를 붙인다. 실행하지 않은 호출의 파일을 지운다 |
+| `model.ai.tools/AgentSql.java`, `QueryTools.java` | 어느 호출이 해당하는지, 세션을 쥐고 놓기, 문장의 시작과 끝을 알리기 |
+| `ui.swing/AffectedRowsDialog.java`, `AiConfirmationDialog.java` | 행을 보이는 두 질문의 공통 자리와 에이전트의 질문. 세기, 저장, 다시 묻기는 `SqlConfirmDialog.askWithRows` 하나다 |
+| `ui.swing/AiToolCard.java`, `AiAssistantPanel.java` | 채팅의 한 줄과 링크 |
 
 ## 설계 결정과 이유
 
@@ -272,7 +309,10 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   `DELETE FROM a FROM …`을 읽지 못해, 사용자의 글 조각을 `SELECT 1 FROM … WHERE …`로 묶어 읽힌다.
 - **조인의 대상은 센 뒤가 아니라 세기 전에 카탈로그에서 확인한다.** 뷰나 동의어를 대상으로 알면 다른 행을 세게 된다. 그래서 조인한 문장은 테이블이 거절되면 수도 없다.
   조인 없는 문장은 전처럼 수를 보이고 확인란만 막는다.
-- **UI가 아니라 `model.sql`에 둔다.** 결과 표 저장이 함께 쓰고, Chromite Agent가 나중에 쓸 수 있다.
+- **UI가 아니라 `model.sql`에 둔다.** 결과 표 저장과 Chromite Agent가 함께 쓴다.
+- **모델에는 파일 이름과 행 수만 보낸다.** 스크립트에는 원래 값이 들어 있다. 사용자는 모델에 보내기로 한 적이 없는 값이다.
+- **에이전트의 세션은 답을 기다리는 동안 놓는다.** 문맥의 잠금을 쥔 채 기다리면 같은 연결의 다른 호출(MCP 클라이언트 여럿)이 사용자의 답까지 멈춘다. 저장한 뒤에는 놓지 않는다.
+  그사이 다른 호출이 행을 바꾸거나 트랜잭션을 열면 저장한 값이 낡는다.
 - **결과 표의 저장은 저장한 뒤에 파일을 쓴다.** 새 행의 키와 고친 키는 그때 알 수 있다. 커밋 전이라 쓰지 못하면 저장을 모두 롤백할 수 있다.
 - **스크립트를 쓰지 못하면 저장도 실패한다.** 되돌릴 길을 남기겠다고 고른 저장이 말없이 그 길을 잃으면 안 된다. 새 질문은 두지 않는다.
 - **드라이버가 돌려준 키를 표의 칸에서 읽지 않는다.** 표는 결과에 없는 열의 값을 버려 키 칸이 비어 있을 수 있다. 드라이버의 값을 카탈로그의 열과
@@ -281,7 +321,7 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 ## 한계
 
 - 조인에 쓴 뷰 안의 난수나 `LIMIT`은 보지 않는다. 대소문자를 가리지 않는 정렬에서 `GROUP BY`·`DISTINCT`가 묶은 값의 대표를 다시 견주는 조건도 가리지 못한다.
-- 묻지 않고 하는 결과 표의 저장, Chromite Agent, `@ai`, 예약 실행, MERGE, INSERT, TRUNCATE, DROP에는 없다.
+- 묻지 않고 하는 결과 표의 저장과 Chromite Agent의 호출, `@ai`, 예약 실행, MERGE, INSERT, TRUNCATE, DROP에는 없다.
 - 연쇄 동작이나 트리거가 바꾼 다른 행은 되돌리지 않는다. 다른 테이블의 행도, 다른 테이블을 거쳐 돌아온 같은 테이블의 행도 그렇다. 스크립트를 실행하면
   트리거가 다시 실행된다. 머리글에 적는다.
 - 결과 표에 추가한 행을 되돌리는 DELETE는 그 뒤에 바뀐 행도 지우고, 그 행을 참조하는 행을 연쇄 동작으로 지울 수 있다. 머리글에 적는다.
@@ -332,6 +372,15 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
     그 변경은 남으며, 멈추지 않는다. 잠금을 기다리는 저장의 취소도 바로 된다.
   - 수동 커밋과 열린 트랜잭션, `BEGIN`, `READ UNCOMMITTED`, MyISAM, `ON CONFLICT`, 가상 키, 자식 행도 삭제: "저장에서 만들지 않는 것"대로.
   - 쿼리 창의 문장 538개의 SELECT, 수, 행, 거절 이유, 스크립트가 전과 글자까지 같다.
+- Chromite Agent(2026-12-27, 여섯 DB, 가짜 AI 서버와 실제 대화상자, 앱의 MCP 서버):
+  - 왕복: DB마다 UPDATE, DELETE, WHERE 없는 DELETE를 호출 → 허용 → 카드의 링크 → 스크립트 실행 → 서버에서 비교. 18개 모두 차이 0.
+  - 앞의 호출이 연 트랜잭션, `SET TRANSACTION`(MariaDB, MySQL), "단일 연결", SQLite: 위 "세션"대로. 거부한 뒤에도 앞의 변경은 그대로다.
+  - 세는 중, 저장하는 중의 거부, 채팅의 중지, MCP의 취소: 문장을 보내지 않고 파일이 없으며, 다음 호출이 바로 된다. 클라이언트가 연결만 끊음: 위대로.
+  - 저장 실패, 실패한 문장, 쓰기 허용 시간이 끝난 호출, `NOCOUNT`, 규칙으로 허용한 호출, 문장이 여럿인 `runScript`.
+  - 연결을 끊음(PostgreSQL, SQL Server, MariaDB): 자동 커밋에서 문장의 답을 버리거나 문장을 넘기지 않으면 파일이 남고 카드에 알 수 없다고 적힌다. 수동 커밋에서
+    `commitTransaction`의 답을 버려도 문장의 파일은 그대로 있다.
+  - 가짜 AI 서버가 받은 요청 전부와 앱의 로그에 스크립트의 글이 없다. `undoScript`에는 파일 이름과 행 수뿐이다.
+  - 쿼리 창: 문장 94개의 질문, 행, 메시지와 문장 538개의 SELECT, 수, 행, 거절 이유, 스크립트가 전과 글자까지 같다.
 - 거절 이유 전부를 한국어와 영어로 대화상자의 기본 크기에서 보았다. 잘리는 것이 없다.
 - 확인하지 못한 것: Altibase와 그 밖의 DB(만들지 않음), Oracle 데이터 가리기, 유니코드가 아닌 Oracle, 표에 적은 가장 낮은 버전, macOS와 Linux. 결과 표의 저장에서 SQL Server의
   `xml`과 공간 형식, Oracle의 시간대가 있는 `TIMESTAMP`를 NULL로 고치기(표가 저장하지 못함).
@@ -350,3 +399,5 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   수 있었다. 확인란 아래의 이유를 600자에서 자를 때 두 반쪽 문자를 가르지 않음. 회귀 테스트는 실행하지 않았다
 - 2026-12-27 작업 766(`chromite/task-766-undo-grid-save`): 결과 표의 저장도 스크립트를 남긴다("결과 표의 저장"). 쿼리 창의 문장은 그대로다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 결과 표 저장, 저장하고 커밋, 자식 행과 함께 지우기, 쿼리 창의 두 실행 확인 질문
+- 2026-12-27 작업 767(`chromite/task-767-undo-agent`): Chromite Agent의 `runSql`과 문장이 하나인 `runScript`를 묻는 대화상자가 바뀔 행과 확인란을 보인다("Chromite Agent").
+  쿼리 창의 질문은 그대로다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트 호출의 확인 대화상자(채팅, MCP), "항상 허용", 채팅의 도구 카드, 감사 기록, 쿼리 창의 두 실행 확인 질문

@@ -27,6 +27,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.AIUsage;
 import com.seizia.chromite.model.ai.agent.AIAgentProviders;
+import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.registry.AISettingsEventListener;
 import com.seizia.chromite.model.ai.registry.AISettingsManager;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentChat;
@@ -147,6 +148,7 @@ import java.util.Set;
  *   같은 8, 대화 기록에서 고른 줄은 테마의 목록 선택 모양 (작업 776, docs/chromite/ai-agent.md "채팅 도구 창")
  * - 2026-12-27 보내지 못한 중지를 상태 줄에 알리고, 다시 누르면 다시 보냄 (작업 787,
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-27 도구 카드의 되돌리기 스크립트 링크({@link Host#openUndoScript}) (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -182,6 +184,9 @@ final class AiAssistantPanel extends JPanel {
 
         /** Tools &gt; Options at a page ({@link OptionsDialog#PAGE_AGENT}). */
         void openOptions(@NotNull String pageId);
+
+        /** The undo script of a tool call, in a query window (not executed). */
+        void openUndoScript(@NotNull AIToolRowChange.Outcome undoScript);
     }
 
     private record Playbook(@NotNull String name, @NotNull String label, boolean needsSql) {
@@ -1631,7 +1636,7 @@ final class AiAssistantPanel extends JPanel {
                 markdown.setMarkdown(entry.getText());
                 yield markdown;
             }
-            case TOOL -> new AiToolCard(entry);
+            case TOOL -> new AiToolCard(entry, host::openUndoScript);
             case ERROR -> createErrorView(entry);
         };
         view.setAlignmentX(LEFT_ALIGNMENT);

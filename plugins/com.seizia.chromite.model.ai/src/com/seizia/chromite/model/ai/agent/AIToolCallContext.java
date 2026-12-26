@@ -47,6 +47,7 @@ import java.util.function.Consumer;
  * - 2026-12-14 분류가 읽는 데이터 소스({@link #getDataSource})와 그것 없이 정했는지({@link #isDecidedWithoutDataSource}) (앱 변경 339,
  *   docs/chromite/ai-agent.md "권한 분류를 정하는 때")
  * - 2026-12-26 판단에 쓴 바깥 자료({@link #getJudgedSource}) (작업 743, docs/chromite/ai-agent.md "물은 것과 실행하는 것")
+ * - 2026-12-27 질문에서 행을 보인 문장({@link #getRowChange}) (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  *
  * @see com.seizia.chromite.model.ai.AIFunction
  */
@@ -78,6 +79,8 @@ public class AIToolCallContext extends AIFunctionContext {
     private boolean decidedWithoutDataSource;
     @Nullable
     private Object judgedSource;
+    @Nullable
+    private AIToolRowChange rowChange;
 
     public AIToolCallContext(
         @NotNull DBRProgressMonitor monitor,
@@ -163,6 +166,19 @@ public class AIToolCallContext extends AIFunctionContext {
 
     public void setJudgedSource(@Nullable Object judgedSource) {
         this.judgedSource = judgedSource;
+    }
+
+    /**
+     * The statement whose rows the user was shown when the call was asked about, or null. The tool tells it when it sends the
+     * statement.
+     */
+    @Nullable
+    public AIToolRowChange getRowChange() {
+        return rowChange;
+    }
+
+    void setRowChange(@Nullable AIToolRowChange rowChange) {
+        this.rowChange = rowChange;
     }
 
     /**

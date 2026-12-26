@@ -504,6 +504,7 @@ import java.util.regex.Pattern;
  *   (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  * - 2026-12-27 보내지 못한 중지를 메시지에 알리고({@link #cancelFailed}) 중지를 다시 누를 수 있게 함. 그 뒤 스스로 끝난 문장은 완료로 적음.
  *   전에는 문장이 끝까지 도는 동안 "취소하는 중"이고 중지가 꺼져 있었다 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-27 문장의 결과로 되돌리기 스크립트의 끝을 정하는 {@link #finishUndoScript}를 Agent의 호출도 씀 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3213,17 +3214,31 @@ final class SqlEditorPanel extends JPanel {
         @NotNull SQLQueryResult result,
         @NotNull UndoScripts.File undoScript
     ) {
-        try {
-            boolean changed = false;
-            long rows = -1;
-            for (SQLQueryResult.ExecuteResult executeResult : result.getExecuteResults()) {
-                // The last one: a trigger's statements report before
-                if (!executeResult.isResultSet() && executeResult.getUpdateCount() != null && executeResult.getUpdateCount() >= 0) {
-                    rows = executeResult.getUpdateCount();
-                    changed |= rows > 0;
-                }
+        List<Long> updateCounts = new ArrayList<>();
+        for (SQLQueryResult.ExecuteResult executeResult : result.getExecuteResults()) {
+            if (!executeResult.isResultSet() && executeResult.getUpdateCount() != null && executeResult.getUpdateCount() >= 0) {
+                updateCounts.add(executeResult.getUpdateCount());
             }
-            List<Throwable> errors = result.getErrors();
+        }
+        return finishUndoScript(session, updateCounts, result.getErrors(), !result.getExecuteResults().isEmpty(), undoScript);
+    }
+
+    /**
+     * @param updateCounts the numbers of rows that the database reported, in order
+     * @param ended        false when the statement gave no result at all, not even one without a number
+     */
+    @Nullable
+    static UndoOutcome finishUndoScript(
+        @NotNull DBCSession session,
+        @NotNull List<Long> updateCounts,
+        @NotNull List<Throwable> errors,
+        boolean ended,
+        @NotNull UndoScripts.File undoScript
+    ) {
+        try {
+            boolean changed = updateCounts.stream().anyMatch(count -> count > 0);
+            // The last one: a trigger's statements report before
+            long rows = updateCounts.isEmpty() ? -1 : updateCounts.getLast();
             if (!errors.isEmpty()) {
                 // Rows reported before the error: it came after the statement (reading its results)
                 if (!changed && !undoScript.isFailureMayChange() && errors.stream().allMatch(error -> isRefusedByDatabase(session, error))) {
@@ -3232,7 +3247,7 @@ final class SqlEditorPanel extends JPanel {
                 }
                 return keepUnknownUndoScript(undoScript, session.getExecutionContext());
             }
-            if (rows < 0 && (result.getExecuteResults().isEmpty() || session.getProgressMonitor().isCanceled())) {
+            if (rows < 0 && (!ended || session.getProgressMonitor().isCanceled())) {
                 // Stopped: the engine reports no error
                 return keepUnknownUndoScript(undoScript, session.getExecutionContext());
             }
