@@ -1110,7 +1110,18 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 - `listTables`와 `listRoutines`의 `schema`도 글자 그대로다. 드라이버에 패턴으로 가서 `a_b`를 주면 `axb`의 표도 나왔다.
 - `searchObjects`의 루틴은 `listRoutines`와 같은 곳(`MetadataTools.readRoutines`)에서 읽는다. PostgreSQL 드라이버는 함수를 `getFunctions`로만 주는데
   `getProcedures`만 읽어 함수를 찾지 못했다. PostgreSQL의 기본 함수 약 3,000개(`pg_catalog`, `information_schema`)는 시스템 표처럼 찾지 않는다.
-  이름이 같은 루틴(오버로드)은 한 번 나온다.
+  매개변수만 다른 루틴(오버로드)은 한 번 나온다.
+
+#### 루틴의 종류 (2026-12-27, 작업 780)
+
+- `listRoutines`의 `type`(`PROCEDURE`, `FUNCTION`)은 드라이버의 `PROCEDURE_TYPE`을 따르되, 모든 행에 "함수"(2)를 주는 두 드라이버는 따로 판정한다.
+  전에는 두 DB의 프로시저가 모두 `FUNCTION`이었다.
+  - PostgreSQL: 서버 11부터 드라이버의 `getProcedures`는 프로시저만, `getFunctions`는 함수만 준다. 그래서 목록이 종류를 정한다. 11 전에는 프로시저가 없다.
+  - SQL Server: 두 호출이 같은 목록을 주므로 `getFunctions`는 부르지 않고, 함수의 이름을 `sys.all_objects`에서 읽는다. 드라이버가 이름 뒤에 붙이는
+    번호(`;0`, `;1`)는 쓰지 않는다. CLR 프로시저도 함수처럼 `;0`이다.
+- 이름이 같은 함수와 프로시저(PostgreSQL, MySQL, MariaDB)는 각각 나온다. 전에는 함수 하나만 나왔다.
+- 모르는 드라이버가 같은 루틴을 두 목록에 주면 함수다.
+- `searchObjects`의 루틴은 종류를 가르지 않고 `ROUTINE`이다.
 
 ### 쿼리 (`agent.query`)
 
@@ -3704,6 +3715,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 `listRoutines`가 PostgreSQL과 SQL Server의 프로시저를 `FUNCTION`으로 적던 것을 고치고, 이름이 같은 함수와 프로시저를 각각 적음(작업 780,
+  `chromite/task-780-agent-routine-types`, 위 "루틴의 종류"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `listRoutines`의 종류와 순서,
+  `searchObjects`의 루틴.
 - 2026-12-27 `contains`가 모든 DB에서 같은 이름을 찾음(작업 777, `chromite/task-777-agent-metadata-gaps`, 위 "이름 거르기"): 대소문자를 가리는 DB와
   `listSchemas`의 `_`, `%`가 달랐다. `searchObjects`가 PostgreSQL의 함수를 찾고, `schema` 인수의 `_`도 글자 그대로다. `listRoutines`가
   `getFunctions`의 오류를 삼키지 않음. 글이 없는 오류를 "null"로 적던 나머지 자리(계획, 백업, 가져오기, 라이브러리 점검, 교착 상태 그래프, MCP 서버)를
