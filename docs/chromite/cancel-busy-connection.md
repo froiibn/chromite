@@ -209,8 +209,8 @@ PostgreSQL `PostgreExecutionContext.setActiveSchema`(`getSchemas`).
 - **교착할 수 있는 엇갈림은 MySQL 계열의 읽기 전용 연결에만 있었다.** Invalidate/Reconnect(배타 잠금 아래)가 `initializeContextState` → `refreshDefaults`
   → `getObjectReadingNew`를 지나며 "다 읽힘"을 본 바로 뒤, 다른 스레드(쿼리 창이 실행 뒤 부르는 같은 메서드)가 다시 읽기를 시작해 모니터를 쥐고 닫힌 메타데이터
   세션을 다시 열려고 그 잠금을 기다리면, 무효화는 `getObject`의 `loadObjects` 또는 `synchronized (this)`에서 그 모니터를 기다린다. 창은 몇 명령어라 재현하지
-  못했다. #170처럼 원본 세션이 있는 다시 열기(`MySQLDataSource.initializeContextState`의 읽기 전용 갈래, `initFrom != null`)는 목록을 다시 읽지 않는다
-  (`MySQLExecutionContext.refreshDefaults(monitor, bootstrap, readCatalogList)`). 바뀌는 것: 읽기 전용 연결에서 다른 세션이 만든 DB에 있던 세션을 다시 열면, 쿼리 창이
+  못했다. #170처럼 원본 세션이 있는 다시 열기(`initFrom != null`)는 목록을 다시 읽지 않는다
+  (`MySQLExecutionContext.refreshDefaults(monitor, bootstrap, readCatalogList)`). 2026-12-27부터 읽기 전용 연결도 원본의 DB를 이름으로 받고(작업 792), 그 길도 목록을 읽지 않는다. 바뀌는 것: 읽기 전용 연결에서 다른 세션이 만든 DB에 있던 세션을 다시 열면, 쿼리 창이
   다음 실행 뒤 목록을 다시 읽을 때까지 그 DB 개체를 찾지 못한다(이름은 지킴). 새 세션(`initFrom == null`)은 전처럼 읽는다.
 
 ### 확인 (2026-11-22, 고친 빌드, 같은 방법)
@@ -479,3 +479,4 @@ ShardSphere 서버(코드로만: 같은 공급자와 HY008).
   "확인"의 로그 문구에 309 뒤의 동작을 덧붙임. 규칙과 측정은 transactions.md "기다리는 문장의 취소".
 - 2026-12-08 309 검토 뒤: "설계" 2번에 기다림의 범위(두 세션이 함께 쓰는 모든 문맥, transactions.md "적용 범위")를 한 줄 덧붙임.
 - 2026-12-26 "설계" 2번에 다른 세션이 결과를 읽는 동안의 규칙(작업 746)을 한 줄로 가리킴.
+- 2026-12-27 MySQL 읽기 전용 연결의 다시 열기가 원본의 DB를 받게 되어 "세션을 다시 열 때의 교착"의 그 갈래 설명을 고침(작업 792).

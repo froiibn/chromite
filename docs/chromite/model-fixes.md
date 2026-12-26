@@ -3578,6 +3578,8 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 | `USE`를 거절하는 드라이버 | 끄기, `USE`, 켜기 | `USE`(거절), 끄기, `USE`, 켜기 |
 | 그 드라이버가 다시 켜기를 거절 | DB가 바뀌고 `INSERT`가 됨(MariaDB) | 오류, 세션 닫힘, 새 세션은 읽기 전용 |
 
+- 같은 규칙을 다시 열거나 새로 여는 세션이 받는 DB와 연결 설정의 DB에도 쓴다(작업 792, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
+  "읽기 전용 연결의 다시 연결 뒤의 DB").
 - 확인하지 못한 것: Connector/J 5.1.49("MySQL 5 (Legacy)")가 없어, 거절하는 두 경우는 실제 연결을 감싸 만들었다.
 
 ## 확인 (2026-11-07)

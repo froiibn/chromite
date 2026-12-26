@@ -442,7 +442,7 @@ Oracle(#165)은 이미 이름으로 받고, 받지 못하면 세션의 실제 �
 | 자리 | 바꾼 것 |
 |---|---|
 | `SQLServerExecutionContext.setCurrentDatabaseFrom`(새), `SQLServerDataSource.initializeContextState` | 원본이 가진 이름(`activeDatabaseName`)으로 `USE`. 이름이 없거나 실패하면 세션의 실제 DB·스키마를 읽는다(`refreshDefaults(…, false)`). 기본 스키마 이름(`setDefaultSchemaFrom`)은 DB를 받았을 때만 받는다 |
-| `MySQLExecutionContext.setCurrentDatabaseFrom`(새), `MySQLDataSource.initializeContextState` | 같은 방식. 원본에 DB가 없으면 서버가 연 그대로 둔다(전과 같음). 읽기 전용 연결은 전처럼 `refreshDefaults(…, true)`(세션의 값을 읽으므로 표시는 맞고, 선택은 연결 설정의 DB로 돌아감) |
+| `MySQLExecutionContext.setCurrentDatabaseFrom`(새), `MySQLDataSource.initializeContextState` | 같은 방식. 원본에 DB가 없으면 서버가 연 그대로 둔다(전과 같음). 읽기 전용 연결도 같다(2026-12-27부터, 아래 "읽기 전용 연결의 다시 연결 뒤의 DB") |
 | `ConnectionCommands.invalidate` | 작업이 끝나면 다시 연 연결들의 쿼리 창이 DB 선택·상태 줄을 다시 읽음(`QueryWindows.connectionDefaultsChanged`, "기본값으로 설정" 뒤와 같은 길). 전에는 Invalidate/Reconnect 뒤 아무도 다시 읽지 않아, 다시 연 세션이 원래 DB를 받지 못한 경우(아래 확인의 오프라인·삭제한 DB) 창이 옛 DB를 보인 채 다음 문장을 로그인 기본 DB에서 실행했다 |
 | `DB2ExecutionContext.setCurrentSchemaFrom`·`ExasolExecutionContext.setCurrentSchemaFrom`(새), 각 `initializeContextState` | 같은 방식으로 스키마를 이름으로(아래 "같은 원인을 본 다른 곳", 코드 읽기만) |
 | `SqlEditorPanel.keepDefaultsOfEndedSession`(새, `refreshTransactionMode`의 처음에서 부름), `QueryWindowContext.isOwn`(새) | 창의 자기 세션이 데이터 소스와 함께 끝나면(창이 본 데이터 소스와 지금 데이터 소스가 다름) 창이 보이던 DB/스키마를 다시 시작 복원과 같은 자리(`restoredDefaults`)에 둔다. 끊긴 동안 선택은 그 이름(비활성), 다음 세션이 열릴 때 `openWindowContext`가 정한다. 주 세션을 함께 쓰는 창은 두지 않는다 |
@@ -455,7 +455,7 @@ Oracle(#165)은 이미 이름으로 받고, 받지 못하면 세션의 실제 �
 - 다시 연결한 세션에는 트랜잭션이 없다. 새 세션에서 `USE`/`SET search_path`/다른 DB로 다시 열기를 할 뿐 커밋·롤백하지 않고, 끊기 전 문장을 다시 보내지 않는다.
   끊기·Reconnect의 열린 트랜잭션 질문(`ExitTransactionCheck`)은 바뀌지 않았다.
 - 원본 DB를 받지 못했을 때는 세션의 **이름만** 읽고 목록은 읽지 않는다: SQL Server `refreshDefaults(…, false, false)`(목록 다시 읽기 `getObjectReadingNew`를
-  건너뛰는 private 겹침), MySQL `refreshDefaults(…, false, false)`(`DATABASE()`만, #186이 읽기 전용 연결의 다시 열기에 쓰는 것과 같은 길), DB2·Exasol `refreshDefaults(…, false)`(현재 스키마 질의만, 목록을 읽지 않음).
+  건너뛰는 private 겹침), MySQL `refreshDefaults(…, false, false)`(`DATABASE()`만), DB2·Exasol `refreshDefaults(…, false)`(현재 스키마 질의만, 목록을 읽지 않음).
   Invalidate/Reconnect(`InvalidateJob.invalidateInstances`, `InvalidateJob.java:388`)와 끊긴 세션 다시 열기(`TransactionRecoveryGuard.java:235`)는 인스턴스의
   배타 잠금을 쥔 채 `invalidateContext` → `initializeContextState`를 부르므로, 거기서 목록을 읽으면 #165·#350의 교착 모양이 된다. 목록은 쿼리 창이 다음 실행 뒤에 읽는다.
   (2026-11-25 검토 후속: 처음에는 `refreshDefaults(…, false)`를 불러 목록을 다시 읽을 수 있었다.)
@@ -470,6 +470,32 @@ DB2(`DB2DataSource`)와 Exasol(`ExasolDataSource`)은 원본의 스키마를 개
 코드 읽기와 빌드로만 확인했다.
 
 **확인:** 아래 "확인 기록 (2026-11-25)".
+
+## 읽기 전용 연결의 다시 연결 뒤의 DB (2026-12-27, 작업 792)
+
+- 증상: MySQL·MariaDB의 읽기 전용 연결에서 창이 B에 있을 때 다시 연결하면 창이 연결 설정의 DB(A, 없으면 DB 없음)로 돌아가고, 같은 문장이 A의 표를 읽었다.
+  선택 상자와 상태 줄은 A로 바뀌지만 다른 알림은 없었다. 끊긴 세션을 다시 열어 문장을 다시 실행할 때는 그 실행이 이미 A에서 돌았다.
+- 원인: `MySQLDataSource.initializeContextState`가 읽기 전용 연결에서는 원본 세션의 DB를 받지 않았다. upstream #8392(2020-04)가 읽기 전용 세션의 DB 바꾸기를 모두
+  막으면서 넣은 조건이다. 사용자가 고르는 길(`setDefaultCatalog`)은 #9167(2020-07)이 다시 열었지만 이 조건은 남았다. #186의 교착은 이 갈래가 목록을 읽던 문제이고,
+  건너뛴 이유가 아니다.
+- 고친 것: 읽기 전용 연결도 `setCurrentDatabaseFrom`을 쓴다. `USE`와 읽기 전용의 규칙([model-fixes.md](model-fixes.md) "MySQL 읽기 전용 세션의 DB 바꾸기")은
+  `MySQLExecutionContext.setCurrentDatabaseName`에 있어, 고른 DB·원본 세션의 DB·연결 설정의 DB에 모두 쓰인다. 이 길은 이름만 쓰고 DB 목록을 읽지 않으므로 배타 잠금
+  아래에서도 #186의 교착 모양이 없다.
+- 읽기 전용으로 되돌리지 못해 세션을 닫으면 여는 것도 실패한다(`JDBCExecutionContext.connect`). 로그만 남기고 이어 가면 시작 트랜잭션을 끝내려고 그 안에서 세션을 또 연다.
+
+연결 설정의 DB는 A, 두 DB에 같은 이름의 표. 창의 선택 상자·상태 줄과 창 세션의 `DATABASE()`, 표에서 읽은 행(MariaDB 11.8과 MySQL 8.4 같음):
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| B의 창, Invalidate/Reconnect | A, A의 행 | B, B의 행 |
+| B의 창, 세션이 서버에서 끊긴 뒤 실행 | A의 행(다시 실행됨) | B의 행 |
+| 주 세션이 B일 때 새 쿼리 창 | A, A의 행 | B, B의 행 |
+| `USE`를 거절하는 드라이버, Invalidate/Reconnect | 확인 안 함 | B, 읽기 전용 |
+| 그 드라이버가 다시 켜기를 거절 | 확인 안 함 | 세션 닫힘, "연결 끊김" 대화상자 |
+| B를 지운 뒤 Invalidate/Reconnect(MariaDB만) | 확인 안 함 | A, 표시도 A |
+
+- 거절하는 드라이버는 실제 연결을 감싸 만들었다(Connector/J 5.1 없음). 그 드라이버의 새 쿼리 창은 MariaDB에서만 확인했다.
+- 다른 데이터 소스에는 같은 건너뛰기가 없다. DB2·HANA·PostgreSQL·SQLite의 `isConnectionReadOnly`는 드라이버 속성에만, ClickHouse는 연결 확인에만 쓴다(코드 읽기).
 
 ## 다른 곳에서 바뀐 세션의 DB (2026-11-25)
 
@@ -2080,3 +2106,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   New Query, 개체에서 연 창, 실행 계획, DB 선택의 오류.
 - 2026-12-27 `chromite/task-794-starrocks-session-database`(작업 794): "이름만 옮기던 데이터 소스". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: StarRocks·Dameng·DuckDB
   (MotherDuck 포함) 연결의 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DuckDB의 기본 카탈로그와 DB 선택.
+- 2026-12-27 `chromite/task-792-mysql-readonly-current-db`(작업 792): "읽기 전용 연결의 다시 연결 뒤의 DB". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  MySQL·MariaDB(OceanBase·TiDB의 MySQL 모델 포함) 연결의 열기, 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DB 선택.
