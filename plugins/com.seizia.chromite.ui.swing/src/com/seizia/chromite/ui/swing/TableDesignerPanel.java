@@ -117,6 +117,7 @@ import java.util.Set;
  * - 2026-12-20 연결을 끊었다 다시 연결하면 테이블 노드의 자리로 새 테이블을 찾아 따름({@link #bindingListener}), 끊긴 동안·변경이 있는 채 다시
  *   연결한 뒤·찾지 못한 테이블은 안내 줄({@link #getNotice})로 보이고 편집과 DB를 읽는 단추를 끔. 전에는 닫힌 연결의 옛 객체를 계속 보이고 편집하게
  *   두어, 변경 없이 다시 연결한 디자이너도 저장이 늘 거절되었다 (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -842,7 +843,7 @@ final class TableDesignerPanel extends JPanel {
             JOptionPane.showMessageDialog(this, ToolsMessages.designer_script_none, ToolsMessages.designer_generate_script, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        if (ScriptPreviewDialog.show(this, NLS.bind(ToolsMessages.designer_change_script_title, session.getTable().getName()), script, false)
+        if (ScriptPreviewDialog.show(this, NLS.bind(ToolsMessages.designer_change_script_title, session.getTable().getName()), script, null)
             == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
             host.openScript(session.getTable().getDataSource().getContainer(), session.getTable(), script, 0, false);
         }
@@ -869,7 +870,8 @@ final class TableDesignerPanel extends JPanel {
         }
         if (!script.isBlank()) {
             ScriptPreviewDialog.Result result = ScriptPreviewDialog.show(this,
-                NLS.bind(ToolsMessages.designer_save_changes_title, session.getTable().getName()), script, true);
+                NLS.bind(ToolsMessages.designer_save_changes_title, session.getTable().getName()), script,
+                session.getTable().getDataSource().getContainer());
             if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
                 host.openScript(session.getTable().getDataSource().getContainer(), session.getTable(), script, 0, false);
                 return false;

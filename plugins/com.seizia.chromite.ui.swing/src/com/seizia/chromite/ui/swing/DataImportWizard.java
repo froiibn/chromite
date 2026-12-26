@@ -26,6 +26,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -116,6 +117,7 @@ import java.util.Set;
  *   대상에서는 비울 수 없으므로 고를 수 없게 한다 (앱 변경 #163, docs/chromite/swing-data-transfer.md "구조를 바꿀 수 없는 대상")
  * - 2026-11-22 DDL 미리 보기에서 사용자의 취소({@link ErrorText#isUserCancel})는 "DDL 오류" 대신 중립 문구: 취소를 실패로 보였다
  *   (앱 변경 #168, docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 비우지 않는 가져오기도 실행 전에 물음 (작업 721, docs/chromite/production-protection.md)
  */
 final class DataImportWizard extends DataTransferWizard {
 
@@ -498,9 +500,11 @@ final class DataImportWizard extends DataTransferWizard {
         if (mapping == null) {
             return null;
         }
-        if (run && truncateCheck.isSelected() && !SwingPlatformUI.confirmChange(this,
-            NLS.bind(ToolsMessages.import_confirm_truncate, getTableName()),
-            getTitle(), ObjectMaintenanceMessages.objmaint_truncate_button, JOptionPane.WARNING_MESSAGE)) {
+        DBPDataSourceContainer connection = (table != null ? table : targetContainer).getDataSource().getContainer();
+        if (run && !(truncateCheck.isSelected()
+            ? SwingPlatformUI.confirmChange(List.of(connection), this, NLS.bind(ToolsMessages.import_confirm_truncate, getTableName()),
+                getTitle(), ObjectMaintenanceMessages.objmaint_truncate_button, JOptionPane.WARNING_MESSAGE)
+            : SwingPlatformUI.confirmWrite(connection, this, getTableName(), getTitle(), ToolsMessages.wizard_button_finish))) {
             return null;
         }
         consumerSettings.setTruncateBeforeLoad(truncateCheck.isSelected());

@@ -25,6 +25,7 @@ package com.seizia.chromite.registry;
  *   (docs/chromite/internal-rename.md "사용자 데이터 이전")
  * - 2026-11-07 연결의 유휴 트랜잭션 설정 속성 이름 (docs/chromite/idle-transactions.md)
  * - 2026-11-09 연결 유형의 조회만 한 트랜잭션 자동으로 끝내기 속성 이름 (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-26 연결 유형의 쓰기 전에 연결 이름 입력 속성 이름 (작업 721, docs/chromite/production-protection.md)
  */
 public class RegistryConstants {
 
@@ -132,6 +133,7 @@ public class RegistryConstants {
     public static final String ATTR_AUTO_CLOSE_TRANSACTIONS = "autoCloseTransactions"; //$NON-NLS-1$
     public static final String ATTR_CLOSE_TRANSACTIONS_PERIOD = "closeTransactionsPeriod"; //$NON-NLS-1$
     public static final String ATTR_AUTO_END_READ_ONLY_TRANSACTIONS = "autoEndReadOnlyTransactions"; //$NON-NLS-1$
+    public static final String ATTR_TYPE_NAME_BEFORE_WRITES = "typeNameBeforeWrites"; //$NON-NLS-1$
     public static final String ATTR_AUTO_CLOSE_CONNECTIONS = "autoCloseConnections"; //$NON-NLS-1$
     public static final String ATTR_CLOSE_CONNECTIONS_PERIOD = "closeConnectionsPeriod"; //$NON-NLS-1$
     public static final String ATTR_PARENT = "parent"; //$NON-NLS-1$

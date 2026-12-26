@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.debug.DBGConstants;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureParameter;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.DebugMessages;
@@ -49,6 +50,8 @@ import java.util.Map;
  * - 2026-11-08 설계 설명의 쿼리 창 매개 변수 대화상자를 합친 대화상자({@link QueryParameterDialog})로 고침
  * - 2026-11-16 프로세스 ID 칸이 숫자만 받음({@link NumberInputFilter}, 앱 변경 #142)
  * - 2026-11-17 단추를 그룹에 먼저 넣고 이전 방식을 복원함: 복원한 attach 선택이 그룹에 들어갈 때 풀려 로컬로 열렸음(앱 변경 #144)
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 단추 위에 그 줄({@link ConnectionNameRow})을 두고 취소가 기본 단추
+ *   (작업 721, docs/chromite/production-protection.md)
  */
 final class DebugStartDialog extends JDialog {
 
@@ -63,6 +66,7 @@ final class DebugStartDialog extends JDialog {
 
     private DebugStartDialog(
         @Nullable Window owner,
+        @NotNull DBPDataSourceContainer connection,
         @NotNull String routineName,
         @NotNull List<DBSProcedureParameter> parameters,
         @Nullable Map<String, Object> previous,
@@ -130,21 +134,32 @@ final class DebugStartDialog extends JDialog {
         attachButton.addActionListener(e -> updateEnablement());
         updateEnablement();
 
+        ConnectionNameRow nameRow = ConnectionNameRow.isRequired(connection) ? new ConnectionNameRow(List.of(connection), startButton) : null;
+        JPanel bottom = new JPanel(new BorderLayout(0, UIScale.scale(10)));
+        if (nameRow != null) {
+            bottom.add(nameRow, BorderLayout.CENTER);
+        }
+        bottom.add(buttons, BorderLayout.SOUTH);
+
         JPanel content = new JPanel(new BorderLayout(0, UIScale.scale(10)));
         content.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(12), UIScale.scale(12), UIScale.scale(12), UIScale.scale(12)));
         content.add(modePanel, BorderLayout.NORTH);
         content.add(parametersPanel, BorderLayout.CENTER);
-        content.add(buttons, BorderLayout.SOUTH);
+        content.add(bottom, BorderLayout.SOUTH);
         setContentPane(content);
-        getRootPane().setDefaultButton(startButton);
+        getRootPane().setDefaultButton(nameRow == null ? startButton : cancelButton);
         getRootPane().registerKeyboardAction(e -> dispose(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW); //$NON-NLS-1$
         pack();
         setLocationRelativeTo(owner);
+        if (nameRow != null) {
+            SwingUtilities.invokeLater(nameRow::requestFocusInField);
+        }
     }
 
     /**
      * Shows the dialog.
      *
+     * @param connection the connection the routine runs on
      * @param parameters the routine's input parameters, in order
      * @param previous   the configuration of the last start (its answers are offered again), or null
      * @param attachSupported the debugger can wait for another session's call
@@ -153,12 +168,13 @@ final class DebugStartDialog extends JDialog {
     @Nullable
     static Map<String, Object> show(
         @NotNull Component parent,
+        @NotNull DBPDataSourceContainer connection,
         @NotNull String routineName,
         @NotNull List<DBSProcedureParameter> parameters,
         @Nullable Map<String, Object> previous,
         boolean attachSupported
     ) {
-        DebugStartDialog dialog = new DebugStartDialog(SwingUtilities.getWindowAncestor(parent), routineName, parameters, previous,
+        DebugStartDialog dialog = new DebugStartDialog(SwingUtilities.getWindowAncestor(parent), connection, routineName, parameters, previous,
             attachSupported);
         dialog.setVisible(true);
         return dialog.result;

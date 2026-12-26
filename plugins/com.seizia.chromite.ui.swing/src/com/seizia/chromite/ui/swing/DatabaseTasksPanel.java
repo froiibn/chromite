@@ -27,21 +27,27 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.admin.nativetool.NativeBackupRestore;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.connection.DBPNativeClientLocation;
+import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskEvent;
 import com.seizia.chromite.model.task.DBTTaskExecutionListener;
 import com.seizia.chromite.model.task.DBTTaskFolderEvent;
+import com.seizia.chromite.model.task.DBTTaskInfoCollector;
 import com.seizia.chromite.model.task.DBTTaskListener;
 import com.seizia.chromite.model.task.DBTTaskManager;
 import com.seizia.chromite.model.task.DBTTaskRun;
+import com.seizia.chromite.model.task.DBTTaskType;
 import com.seizia.chromite.model.task.DBTaskUtils;
+import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
 import com.seizia.chromite.tools.transfer.DataTransferSettings;
+import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.stream.StreamTransferProducer;
 import com.seizia.chromite.tools.transfer.task.DTSavedTasks;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -65,6 +71,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -121,6 +128,8 @@ import java.util.Set;
  *   docs/chromite/swing-database-tasks.md "작업 변수", "최근 작업"
  * - 2026-12-21 실행 기록 글의 뒤쪽만 남길 때 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-25 주석에서 내려받는 클라이언트를 뺌(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
+ * - 2026-12-26 손으로 실행한 작업이 쓰는 연결({@link #getWrittenConnections})의 유형이 쓰기 전에 연결 이름을 입력하게 하면 실행 질문이 이름을
+ *   입력하게 함. 묻지 않던 네이티브 복원·스크립트도 그때는 물음. 예약 실행은 전과 같음 (작업 721, docs/chromite/production-protection.md)
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -443,10 +452,15 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
                     task.getName(), JOptionPane.WARNING_MESSAGE);
                 return;
             }
+            if (container != null && getWrittenConnections(task).contains(container)
+                && !SwingPlatformUI.confirmWrite(container, owner, task.getName(), DatabaseTasksMessages.tasks_run_confirm_title, DatabaseTasksMessages.tasks_run)) {
+                return;
+            }
         } else {
             String details = describeRun(task);
             String question = NLS.bind(DatabaseTasksMessages.tasks_run_confirm, task.getName(), task.getType().getName());
-            if (!SwingPlatformUI.confirmChange(owner, details == null ? question : question + "\n\n" + details, //$NON-NLS-1$
+            if (!SwingPlatformUI.confirmChange(getWrittenConnections(task), owner,
+                details == null ? question : question + "\n\n" + details, //$NON-NLS-1$
                 DatabaseTasksMessages.tasks_run_confirm_title, DatabaseTasksMessages.tasks_run,
                 details == null ? JOptionPane.QUESTION_MESSAGE : JOptionPane.WARNING_MESSAGE)) {
                 return;
@@ -615,6 +629,44 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             }
         }
         return null;
+    }
+
+    /**
+     * The connections a run of the task writes to, from its saved settings (no connecting). Settings that can't be read give
+     * none: the run reads the same settings first and fails.
+     */
+    @NotNull
+    private static Collection<DBPDataSourceContainer> getWrittenConnections(@NotNull DBTTask task) {
+        DBTTaskType type = task.getType();
+        try {
+            if (DTSavedTasks.isScriptTask(type)) {
+                return DTSavedTasks.loadScriptTask(task).getDataSources();
+            }
+            if (DTSavedTasks.isTransferTask(type)) {
+                Map<String, Object> properties = task.getProperties();
+                if (JSONUtils.getObjectList(properties, "consumers").stream() //$NON-NLS-1$
+                    .noneMatch(consumer -> "databaseTransferConsumer".equals(consumer.get("type")))) { //$NON-NLS-1$ //$NON-NLS-2$
+                    return List.of();
+                }
+                String target = JSONUtils.getString(JSONUtils.getObject(JSONUtils.getObject(properties, "configuration"), //$NON-NLS-1$
+                    DatabaseTransferConsumer.class.getSimpleName()), "entityId"); //$NON-NLS-1$
+                if (target != null) {
+                    DBPDataSourceContainer container = DBUtils.findDataSourceByObjectId(task.getProject(), target);
+                    return container == null ? List.of() : List.of(container);
+                }
+                // An old task without a target of its own copies into the source's connection, which the handler names
+            } else if (!ReadOnlyConnectionGuard.requiresMutableDatabase(type)) {
+                return List.of();
+            }
+            DBTTaskInfoCollector.TaskInformation information = new DBTTaskInfoCollector.TaskInformation();
+            if (type.createHandler() instanceof DBTTaskInfoCollector collector) {
+                collector.collectTaskInfo(task, information);
+            }
+            return information.getDataSources();
+        } catch (DBException e) {
+            log.debug("Can't read the task's connections", e);
+            return List.of();
+        }
     }
 
     private void editSelected() {

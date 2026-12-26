@@ -72,6 +72,7 @@ import java.util.Set;
  *   (docs/chromite/swing-followup-fixes.md "작은 화면 수정")
  * - 2026-11-08 Kill Session 확인은 Kill Session / 취소 단추(취소가 기본) (docs/chromite/swing-frontend.md "실행 확인의 기본 단추")
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class LockManagerPanel extends JPanel {
 
@@ -430,7 +431,7 @@ final class LockManagerPanel extends JPanel {
         if (lock == null) {
             return;
         }
-        if (!SwingPlatformUI.confirmChange(this,
+        if (!SwingPlatformUI.confirmChange(List.of(connection.getContainer()), this,
             NLS.bind(ConnectionMessages.locks_kill_confirm, lock.getTitle()),
             ConnectionMessages.locks_kill, ConnectionMessages.locks_kill, JOptionPane.WARNING_MESSAGE)) {
             return;

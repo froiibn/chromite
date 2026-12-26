@@ -54,6 +54,8 @@ import java.util.*;
  * - 2026-11-11 기본 유형(dev/test/prod)의 유휴 연결 닫기({@link #isAutoCloseConnections()}) 기본값을 끔: 연결한 세션은 사용자가 끊을 때까지
  *   유지한다(사용자 요청). 기간 값은 사용자가 켤 때의 기본값으로 남기고, DEV 기간 주석을 실제 값(4시간)으로 고침. 이미 저장된 연결 종류 설정은
  *   그대로 읽는다 (앱 변경 #48, docs/chromite/idle-transactions.md "유휴 연결 닫기")
+ * - 2026-12-26 {@link #isTypeNameBeforeWrites()}: 쓰기 전에 연결 이름을 입력하게 함. 모든 기본 유형에서 꺼짐. 같은 까닭으로 생성자 인자가
+ *   아니라 속성이다 (작업 721, docs/chromite/production-protection.md)
  */
 public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
@@ -182,6 +184,7 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     private boolean autoCloseConnections;
     private int closeIdleConnectionPeriod;
     private boolean autoEndReadOnlyTransactions;
+    private boolean typeNameBeforeWrites;
     private final String colorConstant;
 
     private boolean predefined;
@@ -208,6 +211,7 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
             source.colorConstant
         );
         this.autoEndReadOnlyTransactions = source.autoEndReadOnlyTransactions;
+        this.typeNameBeforeWrites = source.typeNameBeforeWrites;
     }
 
     public DBPConnectionType(
@@ -432,6 +436,18 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
         this.autoEndReadOnlyTransactions = autoEndReadOnlyTransactions;
     }
 
+    /**
+     * The user types the connection's name before a write of theirs is sent, whatever {@link #isConfirmExecute()} and
+     * {@link #isConfirmDataChange()} say. Off by default.
+     */
+    public boolean isTypeNameBeforeWrites() {
+        return typeNameBeforeWrites;
+    }
+
+    public void setTypeNameBeforeWrites(boolean typeNameBeforeWrites) {
+        this.typeNameBeforeWrites = typeNameBeforeWrites;
+    }
+
     @Override
     public boolean hasModifyPermission(@NotNull DBPDataSourcePermission permission) {
         return connectionModifyRestrictions == null || !connectionModifyRestrictions.contains(permission);
@@ -499,6 +515,7 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
                 autoCloseConnections == ct.autoCloseConnections &&
                 CommonUtils.equalObjects(closeIdleConnectionPeriod, ct.closeIdleConnectionPeriod) &&
                 autoEndReadOnlyTransactions == ct.autoEndReadOnlyTransactions &&
+                typeNameBeforeWrites == ct.typeNameBeforeWrites &&
                 predefined == ct.predefined &&
                 CommonUtils.equalObjects(connectionModifyRestrictions, ct.connectionModifyRestrictions);
         }

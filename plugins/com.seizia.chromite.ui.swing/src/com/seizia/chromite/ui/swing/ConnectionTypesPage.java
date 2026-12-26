@@ -87,6 +87,8 @@ import java.util.Set;
  * - 2026-11-09 조회만 한 트랜잭션은 문장이 끝나면 자동으로 끝내기 칸 (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-11-12 Options 저장 표준: 바뀐 수, [저장] 뒤 새 사본, [되돌리기](앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
  * - 2026-11-28 제한 절의 "편집 제한 해제" 스위치(VOC 191, docs/chromite/swing-options.md "운영 연결의 편집 제한")
+ * - 2026-12-26 제한 절의 첫 칸: 쓰기 전에 연결 이름 입력. "편집 제한 해제"는 이 칸을 바꾸지 않음
+ *   (작업 721, docs/chromite/production-protection.md)
  */
 final class ConnectionTypesPage extends JPanel {
 
@@ -123,6 +125,7 @@ final class ConnectionTypesPage extends JPanel {
     private final JCheckBox endReadOnlyBox = new JCheckBox(SettingsMessages.types_end_read_only);
     private final JCheckBox closeIdleBox = new JCheckBox(SettingsMessages.types_close_idle);
     private final JSpinner closeIdleSpinner = new JSpinner(new SpinnerNumberModel(1, 1, MAX_SECONDS, 60));
+    private final JCheckBox typeNameBox = new JCheckBox(SettingsMessages.types_type_name);
     private final JCheckBox liftEditingBox = new JCheckBox(SettingsMessages.types_lift_editing);
     private final Map<DBPDataSourcePermission, JCheckBox> restrictionBoxes = new EnumMap<>(DBPDataSourcePermission.class);
     private boolean updating;
@@ -193,8 +196,9 @@ final class ConnectionTypesPage extends JPanel {
         idleTxnBox.setToolTipText(SettingsMessages.types_idle_transactions_tip);
         endReadOnlyBox.setToolTipText(SettingsMessages.types_end_read_only_tip);
         closeIdleBox.setToolTipText(SettingsMessages.types_close_idle_tip);
+        typeNameBox.setToolTipText(SettingsMessages.types_type_name_tip);
         for (JCheckBox box : List.of(autoCommitBox, smartCommitBox, smartCommitRecoverBox, confirmExecuteBox, confirmDataChangeBox, idleTxnBox,
-            endReadOnlyBox, closeIdleBox)) {
+            endReadOnlyBox, closeIdleBox, typeNameBox)) {
             box.addActionListener(e -> storeSelected());
             // Fields of the selected type: saved with the page's Save, as the rest of the table
             box.putClientProperty(OptionsForm.VALUE_CHECK_BOX, true);
@@ -225,6 +229,7 @@ final class ConnectionTypesPage extends JPanel {
         row = OptionsDialog.addRow(form, row, null, closeIdleBox, null);
         row = OptionsDialog.addRow(form, row, SettingsMessages.types_close_idle_period, closeIdleSpinner, SettingsMessages.types_seconds);
         row = OptionsDialog.addSection(form, row, SettingsMessages.types_section_restrictions);
+        row = OptionsDialog.addRow(form, row, null, typeNameBox, null);
         liftEditingBox.setToolTipText(SettingsMessages.types_lift_editing_tip);
         liftEditingBox.addActionListener(e -> liftEditingRestrictions(liftEditingBox.isSelected()));
         liftEditingBox.putClientProperty(OptionsForm.VALUE_CHECK_BOX, true);
@@ -282,13 +287,14 @@ final class ConnectionTypesPage extends JPanel {
             endReadOnlyBox.setSelected(type != null && type.isAutoEndReadOnlyTransactions());
             closeIdleBox.setSelected(type != null && type.isAutoCloseConnections());
             closeIdleSpinner.setValue(type == null ? 1 : Math.clamp(type.getCloseIdleConnectionPeriod(), 1, MAX_SECONDS));
+            typeNameBox.setSelected(type != null && type.isTypeNameBeforeWrites());
             for (Map.Entry<DBPDataSourcePermission, JCheckBox> entry : restrictionBoxes.entrySet()) {
                 entry.getValue().setSelected(type != null && !type.hasModifyPermission(entry.getKey()));
                 entry.getValue().setEnabled(editable);
             }
             for (JComponent component : List.of(nameField, descriptionField, colorButton, colorNoneButton, darkColorButton,
                 darkColorNoneButton, autoCommitBox, smartCommitBox, confirmExecuteBox, confirmDataChangeBox, idleTxnBox, endReadOnlyBox, closeIdleBox,
-                liftEditingBox)) {
+                typeNameBox, liftEditingBox)) {
                 component.setEnabled(editable);
             }
             deleteButton.setEnabled(type != null && !type.isPredefined());
@@ -320,6 +326,7 @@ final class ConnectionTypesPage extends JPanel {
         type.setAutoEndReadOnlyTransactions(endReadOnlyBox.isSelected());
         type.setAutoCloseConnections(closeIdleBox.isSelected());
         type.setCloseIdleConnectionPeriod((Integer) closeIdleSpinner.getValue());
+        type.setTypeNameBeforeWrites(typeNameBox.isSelected());
         List<DBPDataSourcePermission> restrictions = new ArrayList<>();
         for (Map.Entry<DBPDataSourcePermission, JCheckBox> entry : restrictionBoxes.entrySet()) {
             if (entry.getValue().isSelected()) {
@@ -618,6 +625,7 @@ final class ConnectionTypesPage extends JPanel {
         to.setAutoEndReadOnlyTransactions(from.isAutoEndReadOnlyTransactions());
         to.setAutoCloseConnections(from.isAutoCloseConnections());
         to.setCloseIdleConnectionPeriod(from.getCloseIdleConnectionPeriod());
+        to.setTypeNameBeforeWrites(from.isTypeNameBeforeWrites());
     }
 
     /**

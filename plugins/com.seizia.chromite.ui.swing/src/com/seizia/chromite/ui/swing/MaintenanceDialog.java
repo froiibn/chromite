@@ -77,6 +77,7 @@ import java.util.Map;
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-12-02 읽기 전용 연결에서 거절될 명령(데이터베이스를 바꾸는 동작)은 실행 확인을 묻지 않고 실행해 거절을 메시지에 보임
  *   ({@link MaintenanceRunner#checkReadOnly}, 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class MaintenanceDialog extends JDialog {
 
@@ -502,7 +503,8 @@ final class MaintenanceDialog extends JDialog {
         message.setFont(UIManager.getFont("Label.font")); //$NON-NLS-1$
         message.setColumns(60);
         message.setSize(new Dimension(UIScale.scale(520), Short.MAX_VALUE));
-        return SwingPlatformUI.confirmChange(this, message, MaintenanceViewMessages.maintview_confirm_title, MaintenanceViewMessages.maintview_run,
+        return SwingPlatformUI.confirmChange(List.of(instance.getDataSource().getContainer()), this, message,
+            MaintenanceViewMessages.maintview_confirm_title, MaintenanceViewMessages.maintview_run,
             runCommand.warnings().isEmpty() ? JOptionPane.QUESTION_MESSAGE : JOptionPane.WARNING_MESSAGE);
     }
 

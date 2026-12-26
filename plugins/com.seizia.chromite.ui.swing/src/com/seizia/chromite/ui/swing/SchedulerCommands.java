@@ -106,6 +106,8 @@ import java.util.function.Supplier;
  *   낱말 가운데서 끊었다(앱 변경 #82, docs/chromite/swing-options.md "잘리던 한 줄 안내")
  * - 2026-11-28 스크립트를 연 쿼리 창이 실행과 같은 DB에서 돈다({@link Backend#location}: pg_cron은 설치된 DB, MySQL 이벤트는 그 DB).
  *   전에는 연결의 기본 DB에서 열려 pg_cron이 다른 DB에 있으면 {@code cron} 함수를 찾지 못한다(코드 읽기) (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 묻지 않던 사용 전환·중지도 물음({@link SwingPlatformUI#confirmWrite})
+ *   (작업 721, docs/chromite/production-protection.md)
  */
 final class SchedulerCommands {
 
@@ -424,7 +426,8 @@ final class SchedulerCommands {
             return;
         }
         String script = backend.formatScript(List.of(statement));
-        ScriptPreviewDialog.Result choice = ScriptPreviewDialog.show(owner, NLS.bind(SchedulerMessages.scheduler_script_title, title), script, true);
+        ScriptPreviewDialog.Result choice = ScriptPreviewDialog.show(owner, NLS.bind(SchedulerMessages.scheduler_script_title, title), script,
+            backend.container());
         if (choice == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
             queryWindows.openScript(backend.container(), backend.location(), script, 0, false);
         } else if (choice == ScriptPreviewDialog.Result.EXECUTE
@@ -604,7 +607,8 @@ final class SchedulerCommands {
         } else {
             return;
         }
-        if (run(title, monitor -> backend.execute(monitor, List.of(statement), null))) {
+        if (SwingPlatformUI.confirmWrite(backend.container(), owner, object.getName(), title, title)
+            && run(title, monitor -> backend.execute(monitor, List.of(statement), null))) {
             DBWorkbench.getPlatformUI().showNotification(title,
                 NLS.bind(enable ? SchedulerMessages.scheduler_enabled : SchedulerMessages.scheduler_disabled, object.getName()), false, null);
             backend.changed();
@@ -629,7 +633,7 @@ final class SchedulerCommands {
             panel.add(new JLabel(SchedulerMessages.scheduler_run_scheduler_stopped, UiIcons.get("warning"), SwingConstants.LEADING), //$NON-NLS-1$
                 BorderLayout.SOUTH);
         }
-        if (!SwingPlatformUI.confirmChange(owner, panel, SchedulerMessages.scheduler_run_now_title, SchedulerMessages.scheduler_run_now_title,
+        if (!SwingPlatformUI.confirmChange(List.of(job.getDataSource().getContainer()), owner, panel, SchedulerMessages.scheduler_run_now_title, SchedulerMessages.scheduler_run_now_title,
             JOptionPane.PLAIN_MESSAGE)) {
             return;
         }
@@ -660,7 +664,9 @@ final class SchedulerCommands {
             return false;
         }
         String statement = OracleSchedulerManager.stopJobStatement(dataSource, jobOwner, name, force);
-        if (!run(SchedulerMessages.scheduler_stop_job, monitor -> OracleSchedulerManager.execute(monitor, dataSource, List.of(statement), null))) {
+        if (!SwingPlatformUI.confirmWrite(dataSource.getContainer(), owner, name, SchedulerMessages.scheduler_stop_job,
+            SchedulerMessages.scheduler_stop_job)
+            || !run(SchedulerMessages.scheduler_stop_job, monitor -> OracleSchedulerManager.execute(monitor, dataSource, List.of(statement), null))) {
             return false;
         }
         DBWorkbench.getPlatformUI().showNotification(SchedulerMessages.scheduler_stop_job,

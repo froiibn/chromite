@@ -40,6 +40,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 abstract class AgentObjectDialog extends DatabaseTaskDialog {
 
@@ -80,7 +81,8 @@ abstract class AgentObjectDialog extends DatabaseTaskDialog {
             return false;
         }
         String script = SQLServerAgentManager.formatScript(built);
-        ScriptPreviewDialog.Result choice = ScriptPreviewDialog.show(this, NLS.bind(AgentMessages.agent_script_title, getTitle()), script, true);
+        ScriptPreviewDialog.Result choice = ScriptPreviewDialog.show(this, NLS.bind(AgentMessages.agent_script_title, getTitle()), script,
+            agent.getDataSource().getContainer());
         if (choice == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
             queryWindows.openScript(agent.getDataSource().getContainer(), script, 0, false);
             dispose();

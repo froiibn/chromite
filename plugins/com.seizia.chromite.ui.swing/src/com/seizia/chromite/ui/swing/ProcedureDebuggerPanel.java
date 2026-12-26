@@ -105,6 +105,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   서버(SQL Server, PostgreSQL)가 줄로 세지 않아 바꾸면 디버거의 줄 번호가 문서의 줄과 어긋난다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-19 탭 제목·시작 창·상태 줄의 루틴 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#getObjectFullName}):
  *   PostgreSQL 오버로드의 디버거 탭이 같은 제목이었다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
+ * - 2026-12-26 시작 대화상자에 연결을 넘김: 연결 이름을 입력하는 줄(그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class ProcedureDebuggerPanel extends JPanel implements ToolDocument, DBGEventHandler {
 
@@ -348,7 +349,8 @@ final class ProcedureDebuggerPanel extends JPanel implements ToolDocument, DBGEv
         if (state == State.TRANSACTION_PENDING && !finishSession()) {
             return;
         }
-        Map<String, Object> configuration = DebugStartDialog.show(this, routineName, inputParameters, lastConfiguration, factory.supportsAttach());
+        Map<String, Object> configuration = DebugStartDialog.show(this, routine.getDataSource().getContainer(), routineName, inputParameters,
+            lastConfiguration, factory.supportsAttach());
         if (configuration == null) {
             return;
         }

@@ -128,6 +128,7 @@ import java.util.function.Predicate;
  * - 2026-12-15 MySQL/MariaDB 백업에서 여러 데이터베이스를 한 번에 고름(개체 페이지의 데이터베이스 목록, 데이터베이스마다 mysqldump 한 번,
  *   겹치는 파일 이름 거절. 앱 변경 363, docs/chromite/swing-backup-restore.md "고급 백업·복원")
  * - 2026-12-25 주석에서 내려받는 클라이언트를 뺌: 그런 클라이언트의 정의가 없어졌다(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 복원도 실행 전에 물음 (작업 721, docs/chromite/production-protection.md)
  */
 final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
 
@@ -1448,11 +1449,12 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
 
     /**
      * A script run shows the command line and says that it is a session of its own before it starts (the command line is
-     * on the Local Client page, which the user may not have opened). Cancel is the default button.
+     * on the Local Client page, which the user may not have opened). Cancel is the default button. A restore is asked about
+     * only when the connection type wants the connection's name typed before writes.
      */
     @Override
     protected boolean confirmRun() {
-        if (!script) {
+        if (!script && !(restore && ConnectionNameRow.isRequired(container))) {
             return true;
         }
         AbstractNativeToolSettings<?> settings = createSettings();
@@ -1461,6 +1463,9 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
         } catch (DBException e) {
             // A run refused on a read-only connection is not asked about: the run shows the refusal, as a restore's does
             return true;
+        }
+        if (!script) {
+            return SwingPlatformUI.confirmWrite(container, this, database.getName(), getTitle(), BackupRestoreMessages.task_button_ok);
         }
         String command;
         try {
@@ -1477,7 +1482,7 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
         JPanel message = new JPanel(new BorderLayout(0, 8));
         message.add(new JLabel(NLS.bind(BackupRestoreMessages.native_script_confirm, getToolNames())), BorderLayout.NORTH);
         message.add(new JScrollPane(commandText), BorderLayout.CENTER);
-        return SwingPlatformUI.confirmChange(this, message, BackupRestoreMessages.native_script_confirm_title,
+        return SwingPlatformUI.confirmChange(List.of(container), this, message, BackupRestoreMessages.native_script_confirm_title,
             BackupRestoreMessages.native_script_confirm_run, JOptionPane.QUESTION_MESSAGE);
     }
 

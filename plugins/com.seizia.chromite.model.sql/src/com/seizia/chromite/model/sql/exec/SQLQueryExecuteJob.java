@@ -105,6 +105,8 @@ import java.util.Map;
  * - 2026-12-21 Chromite: 진행 글의 쿼리(512자)를 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  * - 2026-12-25 Chromite: 매개변수를 실행 확인 질문보다 먼저 채움. 질문이 보낼 문장 그대로를 보여 주고 그 문장이 바꿀 행을 셀 수 있게. 질문에
  *   세션을 넘김 (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 Chromite: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 실행 하나에서 처음 묻는 문장의 질문이 이름을 받게 함
+ *   ({@link SQLSessionStatementCheck}인 문장은 빼고). "SQL 실행 확인"이 꺼져 있거나 모두 실행을 누른 뒤에도 물음 (작업 721, docs/chromite/production-protection.md)
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -148,6 +150,8 @@ public class SQLQueryExecuteJob extends DataSourceJob {
     private int queryNum = 0;
 
     private boolean skipConfirmation;
+    // The user typed the connection's name in this run (SQLQueryExecuteHandler.isConnectionNameRequired)
+    private boolean connectionNameTyped;
     /**
      * The user stopped the script in a dialog of the run (parameter values, execution confirmation). The job still
      * ends with an OK status, as it always did for the SWT editor, so front ends that report the outcome read this.
@@ -277,6 +281,7 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         RuntimeUtils.setThreadName("SQL script execution");
         statistics = new DBCStatistics();
         skipConfirmation = false;
+        connectionNameTyped = false;
         canceledByUser = false;
         if (queryNum == queries.size()) {
             queryNum = 0;
@@ -603,10 +608,19 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         if (!dataSource.getContainer().isConnectionReadOnly()) {
             return null;
         }
+        return SQLReadOnlyCheck.getRefusal(dataSource, getReadOnlySyntaxManager(), elements);
+    }
+
+    private boolean isSessionOnly(@NotNull SQLQuery query) {
+        return SQLSessionStatementCheck.isSessionOnly(getExecutionContext().getDataSource(), getReadOnlySyntaxManager(), query);
+    }
+
+    @NotNull
+    private SQLSyntaxManager getReadOnlySyntaxManager() {
         if (readOnlySyntaxManager == null) {
-            readOnlySyntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
+            readOnlySyntaxManager = SQLReadOnlyCheck.createSyntaxManager(getExecutionContext().getDataSource());
         }
-        return SQLReadOnlyCheck.getRefusal(dataSource, readOnlySyntaxManager, elements);
+        return readOnlySyntaxManager;
     }
 
     private boolean executeSingleElement(
@@ -634,25 +648,30 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         monitor.done();
 
         // Asked after the parameters are filled in: the question shows the statement that will be sent and the rows it hits
-        if (!skipConfirmation && getDataSourceContainer().getConnectionConfiguration().getConnectionType().isConfirmExecute()) {
-            // Validate all transactional queries
-            if (!SQLSemanticProcessor.isSelectQuery(session.getDataSource().getSQLDialect(), sqlQuery.getText())) {
+        boolean confirmExecute = !skipConfirmation && getDataSourceContainer().getConnectionConfiguration().getConnectionType().isConfirmExecute();
+        // Not skipped by "execute all": that answer may have been given for a COMMIT, without the name
+        boolean typeName = !connectionNameTyped && handler.isConnectionNameRequired();
+        // Validate all transactional queries
+        boolean asked = (confirmExecute || typeName)
+            && !SQLSemanticProcessor.isSelectQuery(session.getDataSource().getSQLDialect(), sqlQuery.getText());
+        typeName = asked && typeName && !isSessionOnly(sqlQuery);
+        if (asked && (confirmExecute || typeName)) {
 
-                SQLQueryExecuteHandler.QueryConfirmation confirmResult = handler.confirmQueryExecution(
-                    session, sqlQuery, queries.size() > 1);
-                switch (confirmResult) {
-                    case NO:
-                        return true;
-                    case YES:
-                        break;
-                    case YES_TO_ALL:
-                        skipConfirmation = true;
-                        break;
-                    default:
-                        canceledByUser = true;
-                        return false;
-                }
+            SQLQueryExecuteHandler.QueryConfirmation confirmResult = handler.confirmQueryExecution(
+                session, sqlQuery, confirmExecute && queries.size() > 1, typeName);
+            switch (confirmResult) {
+                case NO:
+                    return true;
+                case YES:
+                    break;
+                case YES_TO_ALL:
+                    skipConfirmation = true;
+                    break;
+                default:
+                    canceledByUser = true;
+                    return false;
             }
+            connectionNameTyped |= typeName;
         }
 
         final DBCExecutionContext executionContext = getExecutionContext();

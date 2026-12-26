@@ -69,6 +69,7 @@ import java.util.List;
  *   그 DB로만 가면 {@code openPlacedScript}로 엶({@link #openInQueryWindow}): 주 세션을 함께 쓰는 창이 그 {@code USE}로 공유 세션을 옮기지 않고
  *   자기 세션에서 돈다. 전에는 성공해도 공유 세션이 마지막 {@code USE}의 DB에 남았다(앱 변경 #202,
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class SecurityCommands {
 
@@ -229,8 +230,8 @@ final class SecurityCommands {
         }
         String script = dialect.formatScript(statements);
         // Cancel is the default button: the script may DROP, GRANT or REVOKE
-        ScriptPreviewDialog.Result choice = ScriptPreviewDialog.confirmChange(owner, NLS.bind(SecurityMessages.security_script_title, title),
-            ToolsMessages.script_preview_execute_question, script);
+        ScriptPreviewDialog.Result choice = ScriptPreviewDialog.confirmChange(owner, dialect.getDataSource().getContainer(),
+            NLS.bind(SecurityMessages.security_script_title, title), ToolsMessages.script_preview_execute_question, script);
         if (choice == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
             openInQueryWindow(dialect, statements, script, queryWindows);
             return ApplyResult.NOT_EXECUTED;
@@ -280,7 +281,7 @@ final class SecurityCommands {
             return;
         }
         String script = dialect.formatScript(statements);
-        if (ScriptPreviewDialog.show(owner, NLS.bind(SecurityMessages.security_script_title, title), script, false) == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
+        if (ScriptPreviewDialog.show(owner, NLS.bind(SecurityMessages.security_script_title, title), script, null) == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
             openInQueryWindow(dialect, statements, script, queryWindows);
         }
     }

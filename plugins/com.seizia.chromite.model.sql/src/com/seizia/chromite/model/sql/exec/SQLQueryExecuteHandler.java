@@ -55,6 +55,8 @@ import com.seizia.chromite.runtime.ui.DBPPlatformUI;
  *   결과를 읽은 뒤 바로 문장을 닫는다 (docs/chromite/swing-sql-editor-plus.md "실제 계획 토글을 Altibase·Oracle로")
  * - 2026-12-25 {@link #confirmQueryExecution}에 세션을 넘김: 쿼리 창이 같은 세션에서 바뀔 행을 센다
  *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
+ * - 2026-12-26 {@link #isConnectionNameRequired}: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형. 무엇이 쓰기이고 이 실행에서 이미
+ *   입력했는지는 엔진이 정하고, 물을 수 있는 프런트엔드만 켠다 (작업 721, docs/chromite/production-protection.md)
  */
 public interface SQLQueryExecuteHandler {
 
@@ -120,14 +122,29 @@ public interface SQLQueryExecuteHandler {
     // User interaction (called from the job thread)
 
     /**
+     * Whether the user must type the connection's name before the first statement of a run that a type with "confirm SQL
+     * execution" asks about, unless it only ends or steers the transaction or the session ({@link SQLSessionStatementCheck}).
+     * False where nobody can type: an unattended run goes on as without the option.
+     */
+    default boolean isConnectionNameRequired() {
+        return false;
+    }
+
+    /**
      * Asks whether a modifying query may run on a connection type that requires confirmation.
      *
      * @param session    the session that will run the query; it runs nothing while the question is open
      * @param query      the query as it will be sent, its parameters filled in
      * @param scriptMode true if more queries follow (YES_TO_ALL and CANCEL make sense)
+     * @param typeName   the user types the connection's name to execute; only when {@link #isConnectionNameRequired}
      */
     @NotNull
-    default QueryConfirmation confirmQueryExecution(@NotNull DBCSession session, @NotNull SQLQuery query, boolean scriptMode) {
+    default QueryConfirmation confirmQueryExecution(
+        @NotNull DBCSession session,
+        @NotNull SQLQuery query,
+        boolean scriptMode,
+        boolean typeName
+    ) {
         boolean confirmed = DBWorkbench.getPlatformUI().confirmAction(
             ModelSQLMessages.model_sql_exec_confirm_title,
             NLS.bind(ModelSQLMessages.model_sql_exec_confirm_message, query.getText()),

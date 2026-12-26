@@ -218,6 +218,7 @@ import java.util.function.Supplier;
  *   {@code s.f}의 오버로드가 모두 같은 이름이었다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  * - 2026-12-20 {@link #runChange}가 변경이 오류 없이 실행됐는지 돌려줌: 속성 변경이 성공하면 개체의 변경 알림을 낸다
  *   ({@link ObjectPropertyEdits#apply}, 결함 550, docs/chromite/swing-object-properties.md "저장 뒤 다른 보기")
+ * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  */
 final class ExplorerObjectCommands {
 
@@ -1286,7 +1287,7 @@ final class ExplorerObjectCommands {
             ? NavigatorMessages.navigator_change_preview_header_ddl_commit
             : NavigatorMessages.navigator_change_preview_header, container.getName());
         Window window = SwingUtilities.getWindowAncestor(owner);
-        ScriptPreviewDialog.Result result = ScriptPreviewDialog.confirmChange(window, title, header, prepared.script());
+        ScriptPreviewDialog.Result result = ScriptPreviewDialog.confirmChange(window, container, title, header, prepared.script());
         if (result != ScriptPreviewDialog.Result.EXECUTE || !ExitTransactionCheck.confirmObjectChange(window, container)) {
             discard(prepared.changes());
             if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {

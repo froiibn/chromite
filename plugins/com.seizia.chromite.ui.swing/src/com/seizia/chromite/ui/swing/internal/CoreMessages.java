@@ -54,6 +54,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 끝내기 질문, "다시 묻지 않음", Options General의 Confirmations 절 문구 (앱 변경 384, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
  * - 2026-12-15 Options &gt; Editor &gt; Formatting의 서식기 세부 설정 문구 (앱 변경 389, docs/chromite/swing-options.md "서식기 세부 설정")
  * - 2026-12-26 되돌리기 스크립트 열기 {@code main_undo_script} (docs/chromite/undo-script.md)
+ * - 2026-12-26 쓰기 전 연결 이름 입력 {@code common_connection_name_prompt} (작업 721, docs/chromite/production-protection.md)
  */
 public class CoreMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CoreMessages"; //$NON-NLS-1$
@@ -63,6 +64,7 @@ public class CoreMessages extends NLS {
     public static String common_save;
     public static String common_dont_save;
     public static String common_dont_ask_again;
+    public static String common_connection_name_prompt;
     public static String common_replace;
     public static String common_error;
     public static String common_input;

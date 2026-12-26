@@ -47,6 +47,8 @@ import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -71,6 +73,9 @@ import java.util.function.Supplier;
  *     이미 지움), 정책 이유.</li>
  *     <li>"이 연결에서 이 도구 항상 허용"은 WRITE에만 둔다. DANGEROUS는 설정 화면의 연결별·도구별 규칙으로만 자동 실행할 수 있다(사용자 결정).
  *     트랜잭션 질문에도 두지 않는다: 열린 트랜잭션을 어떻게 끝낼지는 매번 묻는다(사용자 규칙 "트랜잭션 안전").</li>
+ *     <li>쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 단추 위에 그 줄({@link ConnectionNameRow})을 둔다. 그런 연결의 쓰기는 규칙이 있어도 매번
+ *     물으므로 "항상 허용"은 두지 않는다. 트랜잭션 질문에서는 답한 뒤 도구가 쓰므로 Commit·Roll back 단추도 이름을 기다린다(커밋·롤백만 하는
+ *     도구에는 이 줄이 없다).</li>
  *     <li>기본 단추는 Deny / Cancel이다. Enter를 잘못 눌러 쓰기가 실행되지 않게 하기 위해서다.</li>
  * </ul>
  *
@@ -84,6 +89,7 @@ import java.util.function.Supplier;
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-21 인수 값을 400자에서 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}): 반쪽이 깨진 글자로 보였다
  *   (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
+ * - 2026-12-26 연결 이름을 입력하는 줄 (작업 721, docs/chromite/ai-agent.md "운영 연결")
  */
 final class AiConfirmationDialog extends JDialog {
 
@@ -208,7 +214,7 @@ final class AiConfirmationDialog extends JDialog {
         JPanel bottom = new JPanel(new BorderLayout(0, 8));
         // The rules live in the settings (Chromite Agent > Policy): a link opens that page
         JPanel rule = new JPanel(new BorderLayout(6, 0));
-        if (!transaction && request.access() == AIToolAccess.WRITE && request.connection() != null) {
+        if (!transaction && request.access() == AIToolAccess.WRITE && request.connection() != null && !request.typeConnectionName()) {
             alwaysAllowBox = new JCheckBox(NLS.bind(AiMessages.ai_confirm_always_allow, request.toolName(), request.connection().getName()));
             alwaysAllowBox.setToolTipText(AiMessages.ai_confirm_always_allow_tip);
             rule.add(alwaysAllowBox, BorderLayout.CENTER);
@@ -402,6 +408,9 @@ final class AiConfirmationDialog extends JDialog {
     private JComponent createButtons(boolean transaction) {
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         JButton defaultButton;
+        // The buttons that let the call run: Allow, or either answer to the transaction question (Enter chooses none of the two)
+        JButton enterButton = null;
+        List<JButton> writeButtons = new ArrayList<>();
         if (transaction) {
             JButton commitButton = new JButton(AiMessages.ai_confirm_commit);
             commitButton.setEnabled(request.pendingTransactions().stream().allMatch(AIPendingTransaction::canCommit));
@@ -413,6 +422,8 @@ final class AiConfirmationDialog extends JDialog {
             buttons.add(commitButton);
             buttons.add(rollbackButton);
             buttons.add(cancelButton);
+            writeButtons.add(commitButton);
+            writeButtons.add(rollbackButton);
             defaultButton = cancelButton;
         } else {
             JButton allowButton = new JButton(AiMessages.ai_confirm_allow);
@@ -421,9 +432,20 @@ final class AiConfirmationDialog extends JDialog {
             denyButton.addActionListener(e -> close(AIToolConfirmationAnswer.DENY));
             buttons.add(allowButton);
             buttons.add(denyButton);
+            enterButton = allowButton;
             defaultButton = denyButton;
         }
         getRootPane().setDefaultButton(defaultButton);
+        if (request.typeConnectionName() && request.connection() != null) {
+            // Buttons that stay disabled whatever is typed (Commit of a transaction that can't be committed) are none of the row's
+            AbstractButton[] others = writeButtons.stream().filter(AbstractButton::isEnabled).toArray(AbstractButton[]::new);
+            ConnectionNameRow nameRow = new ConnectionNameRow(List.of(request.connection()), enterButton, others);
+            SwingUtilities.invokeLater(nameRow::requestFocusInField);
+            JPanel panel = new JPanel(new BorderLayout(0, 10));
+            panel.add(nameRow, BorderLayout.CENTER);
+            panel.add(buttons, BorderLayout.SOUTH);
+            return panel;
+        }
         SwingUtilities.invokeLater(defaultButton::requestFocusInWindow);
         return buttons;
     }

@@ -20,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.DbCopyMessages;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
+import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import com.seizia.chromite.ui.swing.internal.TransferOptionsMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -139,6 +140,8 @@ import java.util.function.Supplier;
  *   체크 상자와 안내가 잘렸다 (결함 419, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
  * - 2026-12-16 테이블 매핑의 비우기 체크 상자를 단추 위 자기 줄에 둠({@link DataTransferObjects#createCheckBoxRow}, 더 좁으면 줄을 바꿈):
  *   단추 옆 한 줄 글이라 기본 크기에서도 말줄임표로 잘렸다 (결함 419 검토)
+ * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 행을 지우지 않는 복사도 실행 전에 물음(대상 연결의 이름)
+ *   (작업 721, docs/chromite/production-protection.md)
  */
 final class DatabaseCopyPages {
 
@@ -415,15 +418,19 @@ final class DatabaseCopyPages {
 
     /**
      * Asks once before the copy deletes rows: the existing tables that are emptied (truncate) and the ones that are
-     * dropped and created again. Cancel is the default. Both are also in the destination DDL tab and the summary.
+     * dropped and created again; other copies only when the connection type wants the connection's name typed before writes.
+     * Cancel is the default. Both are also in the destination DDL tab and the summary.
      *
      * @return whether the copy may run
      */
     private boolean confirmDeletions() {
         List<String> truncated = getTruncatedTables();
         List<String> recreated = getRecreatedTables();
+        DBSObjectContainer target = Objects.requireNonNull(consumerSettings).getContainer();
+        DBPDataSourceContainer connection = target == null ? null : target.getDataSource().getContainer();
         if (truncated.isEmpty() && recreated.isEmpty()) {
-            return true;
+            return target == null || SwingPlatformUI.confirmWrite(connection, wizard, DBUtils.getObjectFullName(target, DBPEvaluationContext.UI),
+                wizard.getTitle(), ToolsMessages.wizard_button_finish);
         }
         StringBuilder message = new StringBuilder();
         if (!truncated.isEmpty()) {
@@ -433,7 +440,8 @@ final class DatabaseCopyPages {
             message.append(NLS.bind(TransferOptionsMessages.confirm_recreate, String.join("\n", recreated))).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         message.append(TransferOptionsMessages.confirm_question);
-        return SwingPlatformUI.confirmChange(wizard, message.toString(), TransferOptionsMessages.confirm_title,
+        return SwingPlatformUI.confirmChange(connection == null ? List.of() : List.of(connection), wizard, message.toString(),
+            TransferOptionsMessages.confirm_title,
             TransferOptionsMessages.confirm_button, JOptionPane.WARNING_MESSAGE);
     }
 

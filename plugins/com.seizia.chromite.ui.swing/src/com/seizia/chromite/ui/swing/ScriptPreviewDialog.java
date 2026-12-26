@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.jkiss.code.NotNull;
@@ -26,6 +27,7 @@ import org.jkiss.utils.CommonUtils;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.KeyEvent;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -60,6 +62,8 @@ import java.util.function.Function;
  *   TRUNCATE·구체화된 뷰 새로 고침 옵션이 씀(앱 변경 383, docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
  * - 2026-12-19 결과 표 저장 확인({@link #confirmSave})에도 같은 옵션 자리: "자식 행도 삭제" (P41, docs/chromite/swing-grid-editing.md
  *   "자식 행과 함께 지우기")
+ * - 2026-12-26 실행하는 미리 보기는 스크립트가 실행될 연결을 받음({@link #show}의 실행 여부 플래그를 대신함): 쓰기 전에 연결 이름을 입력하게
+ *   하는 연결 유형이면 단추 위에 그 줄({@link ConnectionNameRow})을 두고 처음 포커스를 줌 (작업 721, docs/chromite/production-protection.md)
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -77,10 +81,10 @@ final class ScriptPreviewDialog extends JDialog {
     @NotNull
     private String script;
 
-    private ScriptPreviewDialog(@NotNull Component owner, @NotNull String title, @NotNull String script, boolean allowExecute) {
-        this(owner, title, script, allowExecute
+    private ScriptPreviewDialog(@NotNull Component owner, @NotNull String title, @NotNull String script, @Nullable DBPDataSourceContainer container) {
+        this(owner, title, script, container != null
             ? ToolsMessages.script_preview_execute_question
-            : ToolsMessages.script_preview_header, allowExecute ? ToolsMessages.script_preview_execute : null, true, null);
+            : ToolsMessages.script_preview_header, container != null ? ToolsMessages.script_preview_execute : null, true, null, container);
     }
 
     /**
@@ -94,6 +98,7 @@ final class ScriptPreviewDialog extends JDialog {
      * @param allowOpen    show "Open in Query Window" (not for a save confirmation: the changes stay in the grid)
      * @param options      makes the options shown between the header and the script, given what replaces the script
      *                     when they change; null for none
+     * @param container    the connection the execute button runs the script on; null without the button
      */
     private ScriptPreviewDialog(
         @NotNull Component owner,
@@ -102,7 +107,8 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String header,
         @Nullable String executeLabel,
         boolean allowOpen,
-        @Nullable Function<Consumer<String>, JComponent> options
+        @Nullable Function<Consumer<String>, JComponent> options,
+        @Nullable DBPDataSourceContainer container
     ) {
         super(owner instanceof Window window ? window : SwingUtilities.getWindowAncestor(owner), title, ModalityType.APPLICATION_MODAL);
         setIconImages(ChromiteIcons.getWindowIcons());
@@ -154,14 +160,23 @@ final class ScriptPreviewDialog extends JDialog {
             content.add(top, BorderLayout.NORTH);
         }
         content.add(scrollPane, BorderLayout.CENTER);
-        content.add(buttons, BorderLayout.SOUTH);
+        ConnectionNameRow nameRow = ConnectionNameRow.isRequired(container) ? new ConnectionNameRow(List.of(container), executeButton) : null;
+        if (nameRow == null) {
+            content.add(buttons, BorderLayout.SOUTH);
+        } else {
+            nameRow.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
+            JPanel bottom = new JPanel(new BorderLayout());
+            bottom.add(nameRow, BorderLayout.CENTER);
+            bottom.add(buttons, BorderLayout.SOUTH);
+            content.add(bottom, BorderLayout.SOUTH);
+        }
         setContentPane(content);
         getRootPane().setDefaultButton(cancelButton);
         getRootPane().registerKeyboardAction(e -> close(Result.CLOSE),
             KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         setSize(760, 480);
         setLocationRelativeTo(owner);
-        SwingUtilities.invokeLater(cancelButton::requestFocusInWindow);
+        SwingUtilities.invokeLater(nameRow == null ? cancelButton::requestFocusInWindow : nameRow::requestFocusInField);
     }
 
     /**
@@ -183,11 +198,17 @@ final class ScriptPreviewDialog extends JDialog {
     /**
      * Shows the script and waits for the user's choice. Cancel (or Close) is the default button.
      *
-     * @param allowExecute show the Execute button (Save), or only show the script (Generate Script)
+     * @param container the connection the Execute button (Save) runs the script on, or null to only show the script
+     *                  (Generate Script)
      */
     @NotNull
-    static Result show(@NotNull Component owner, @NotNull String title, @NotNull String script, boolean allowExecute) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, allowExecute);
+    static Result show(
+        @NotNull Component owner,
+        @NotNull String title,
+        @NotNull String script,
+        @Nullable DBPDataSourceContainer container
+    ) {
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, container);
         dialog.setVisible(true);
         return dialog.result;
     }
@@ -195,22 +216,24 @@ final class ScriptPreviewDialog extends JDialog {
     /**
      * Shows the script of a save that runs right after it and asks whether to save.
      *
+     * @param container the connection the save writes to
      * @param header    what is saved where, above the script
      * @param saveLabel label of the button that saves
      * @return true if the user chose to save
      */
     static boolean confirmSave(
         @NotNull Component owner,
+        @NotNull DBPDataSourceContainer container,
         @NotNull String title,
         @NotNull String header,
         @NotNull String script,
         @NotNull String saveLabel
     ) {
-        return confirmSave(owner, title, header, script, saveLabel, null);
+        return confirmSave(owner, container, title, header, script, saveLabel, null);
     }
 
     /**
-     * {@link #confirmSave(Component, String, String, String, String)} with options of the save between the header and
+     * {@link #confirmSave(Component, DBPDataSourceContainer, String, String, String, String)} with options of the save between the header and
      * the script (Delete child rows). The options replace the shown script when they change; the caller's save runs
      * with the options of the script shown.
      *
@@ -219,13 +242,14 @@ final class ScriptPreviewDialog extends JDialog {
      */
     static boolean confirmSave(
         @NotNull Component owner,
+        @NotNull DBPDataSourceContainer container,
         @NotNull String title,
         @NotNull String header,
         @NotNull String script,
         @NotNull String saveLabel,
         @Nullable Function<Consumer<String>, JComponent> options
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, options);
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, options, container);
         dialog.setVisible(true);
         return dialog.result == Result.EXECUTE;
     }
@@ -246,7 +270,7 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         boolean allowOpen
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, null, allowOpen, null);
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, null, allowOpen, null, null);
         dialog.setVisible(true);
         return dialog.result;
     }
@@ -256,17 +280,24 @@ final class ScriptPreviewDialog extends JDialog {
      * security editors) and waits for the user's choice: execute it, open it in a query window, or close. Cancel is the
      * default button.
      *
-     * @param header what runs where, above the script (may have several lines)
+     * @param container the connection the script runs on
+     * @param header    what runs where, above the script (may have several lines)
      */
     @NotNull
-    static Result confirmChange(@NotNull Component owner, @NotNull String title, @NotNull String header, @NotNull String script) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, null);
+    static Result confirmChange(
+        @NotNull Component owner,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull String title,
+        @NotNull String header,
+        @NotNull String script
+    ) {
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, null, container);
         dialog.setVisible(true);
         return dialog.result;
     }
 
     /**
-     * {@link #confirmChange(Component, String, String, String)} with options of the change between the header and the
+     * {@link #confirmChange(Component, DBPDataSourceContainer, String, String, String)} with options of the change between the header and the
      * script. The options replace the shown script when they change, so that what is shown is what runs; the caller keeps
      * the script of the last change and runs or opens that one.
      *
@@ -275,12 +306,13 @@ final class ScriptPreviewDialog extends JDialog {
     @NotNull
     static Result confirmChange(
         @NotNull Component owner,
+        @NotNull DBPDataSourceContainer container,
         @NotNull String title,
         @NotNull String header,
         @NotNull String script,
         @NotNull Function<Consumer<String>, JComponent> options
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, options);
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, options, container);
         dialog.setVisible(true);
         return dialog.result;
     }
