@@ -19,6 +19,7 @@ package com.seizia.chromite.model.ai.tools;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -32,22 +33,34 @@ import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
+import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.SQLQueryParameter;
+import com.seizia.chromite.model.sql.SQLScriptElement;
+import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
+import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
+import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Query Library tools: list, read, run with parameters, and run a folder of monitoring queries against their thresholds.
  *
  * 설계:
  * <ul>
- *     <li>매개변수 {@code :name}은 문자열·주석·{@code ::} 형 변환을 건너뛰고 {@code ?}로 바꿔 JDBC로 묶는다(값을 SQL에 붙이지 않음, Swing
- *     {@code QueryParameterBinder}와 같은 원칙). 형식은 머리말 {@code @param}의 {@code type}(number, date, datetime, 그 밖은 문자열).</li>
+ *     <li>매개변수 {@code :name}은 {@code ?}로 바꿔 JDBC로 묶는다(값을 SQL에 붙이지 않음). 자리는 쿼리 창과 같은 엔진의 파서
+ *     ({@link SQLScriptBatches#extractQueries})가 연결의 방언으로 찾는다: 앱에서 도는 쿼리와 도구가 다르게 읽으면 같은 쿼리가 한쪽에서만 실패한다.
+ *     값이 SQL 글자가 되는 {@code ${name}}은 받지 않는다. 형식은 머리말 {@code @param}의 {@code type}(number, date, datetime, boolean, 그 밖은
+ *     문자열)이고, 빈 값은 NULL이다.</li>
+ *     <li>권한 분류, 읽기 판정, 보내는 글은 모두 {@link #bind}가 만든 같은 글을 본다. 확인 미리 보기는 이름이 남은 SQL과 묶을 값(기본값 포함)을
+ *     보인다.</li>
  *     <li>실행 대상: {@code connection} 인수, 없으면 머리말의 {@code @target-id}, 그다음 {@code @target-name}. DB는 머리말 {@code @database}.</li>
  *     <li>읽기라고 증명된 쿼리는 READ로 읽기 전용 보호 안에서, 아니면 WRITE로 올려 연결의 커밋 방식 그대로 실행한다.
  *     {@code runMonitoringChecks}는 읽기 쿼리만 실행하고 나머지는 건너뛴 이유를 적는다. "단일 연결" 연결에는 읽기 보호가 없어 읽기 쿼리를
@@ -67,8 +80,14 @@ import java.util.Map;
  *   (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-24 점검마다 남기는 오류 글의 비밀번호를 가림({@link AISecretMask}): 연결하지 못하면 항목마다 연결 URL이 들어간다
  *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
+ * - 2026-12-26 매개변수를 자기 문자 검사 대신 엔진의 파서로 찾음, {@code ${name}}을 분명한 글로 거절, 정의도 값도 없는 매개변수를 NULL로 묶지 않고 거절,
+ *   정수·불리언·빈 값·날짜만 적은 datetime을 앱과 같은 값으로 묶음, 미리 보기에 기본값 (작업 736, docs/chromite/ai-agent.md
+ *   "Query Library 매개변수")
  */
 public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
+
+    // yyyy-MM-dd
+    private static final int DATE_LENGTH = 10;
 
     @NotNull
     @Override
@@ -192,11 +211,22 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
     ) throws DBException {
         DBPDataSourceContainer container = target(context, item);
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
-        Bound bound = bind(item, AgentArgs.getJson(args, "parameters"));
-        boolean readOnly = AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(bound.sql())).readOnly();
         JsonObject json = new JsonObject();
         json.addProperty("query", item.name());
         json.addProperty("connection", container.getName());
+        Bound bound;
+        try {
+            bound = bind(container, item, AgentArgs.getJson(args, "parameters"));
+        } catch (AIToolArgumentException e) {
+            if (!monitoringOnly) {
+                throw e;
+            }
+            // As a check with a required parameter: it needs a value from the caller, the server was not asked
+            json.addProperty("status", "SKIPPED");
+            json.addProperty("reason", e.getMessage());
+            return json;
+        }
+        boolean readOnly = AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(bound.sql())).readOnly();
         if (monitoringOnly && !readOnly) {
             json.addProperty("status", "SKIPPED");
             json.addProperty("reason", "the query is not provably read-only; run it with runLibraryQuery (asks the user)");
@@ -309,86 +339,128 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         throw new AIToolArgumentException("Library query '" + item.name() + "' has no fixed target; pass 'connection'");
     }
 
-    record Bound(@NotNull String sql, @NotNull List<Object> values) {
+    /**
+     * A library query ready to send.
+     *
+     * @param sql        the text to classify and send, with {@code ?} for each bound value
+     * @param values     the bound values in the order of the {@code ?}
+     * @param parameters the bound values by parameter name, for the preview
+     */
+    record Bound(@NotNull String sql, @NotNull List<Object> values, @NotNull Map<String, Object> parameters) {
     }
 
     /**
-     * Replaces {@code :name} outside strings, quoted identifiers, comments and {@code ::} casts with {@code ?}.
+     * Replaces the {@code :name} parameters with {@code ?}. The engine's parser finds them, as in the query window: with the
+     * dialect of the connection, or of its driver while it is not connected. The rest of the text stays as it is saved.
      */
     @NotNull
-    static Bound bind(@NotNull LibraryReader.Item item, @Nullable JsonElement given) throws AIToolArgumentException {
+    static Bound bind(@NotNull DBPDataSourceContainer container, @NotNull LibraryReader.Item item, @Nullable JsonElement given)
+        throws AIToolArgumentException {
         JsonObject values = given != null && given.isJsonObject() ? given.getAsJsonObject() : new JsonObject();
         String sql = item.sql();
-        StringBuilder out = new StringBuilder();
-        List<Object> bound = new ArrayList<>();
-        int i = 0;
-        while (i < sql.length()) {
-            char c = sql.charAt(i);
-            if (c == '\'' || c == '"' || c == '`' || c == '[') {
-                char close = c == '[' ? ']' : c;
-                int end = sql.indexOf(close, i + 1);
-                end = end < 0 ? sql.length() - 1 : end;
-                out.append(sql, i, end + 1);
-                i = end + 1;
-            } else if (c == '-' && i + 1 < sql.length() && sql.charAt(i + 1) == '-') {
-                int end = sql.indexOf('\n', i);
-                end = end < 0 ? sql.length() : end;
-                out.append(sql, i, end);
-                i = end;
-            } else if (c == '/' && i + 1 < sql.length() && sql.charAt(i + 1) == '*') {
-                int end = sql.indexOf("*/", i + 2);
-                end = end < 0 ? sql.length() : end + 2;
-                out.append(sql, i, end);
-                i = end;
-            } else if (c == ':' && i + 1 < sql.length() && sql.charAt(i + 1) == ':') {
-                out.append("::");
-                i += 2;
-            } else if (c == ':' && i + 1 < sql.length() && Character.isJavaIdentifierStart(sql.charAt(i + 1))) {
-                int end = i + 1;
-                while (end < sql.length() && Character.isJavaIdentifierPart(sql.charAt(end))) {
-                    end++;
+        // By the place in the text: a batch that GO repeats comes once for each run
+        Map<Integer, SQLQueryParameter> markers = new TreeMap<>();
+        for (SQLScriptElement element : SQLScriptBatches.extractQueries(container, sql)) {
+            if (element instanceof SQLQuery query) {
+                for (SQLQueryParameter parameter : CommonUtils.safeList(query.getParameters())) {
+                    markers.put(query.getOffset() + parameter.getTokenOffset(), parameter);
                 }
-                String name = sql.substring(i + 1, end);
-                bound.add(value(item, name, values));
-                out.append('?');
-                i = end;
-            } else {
-                out.append(c);
-                i++;
             }
         }
-        return new Bound(out.toString(), bound);
+        StringBuilder out = new StringBuilder();
+        List<Object> bound = new ArrayList<>();
+        Map<String, Object> parameters = new LinkedHashMap<>();
+        int position = 0;
+        for (Map.Entry<Integer, SQLQueryParameter> entry : markers.entrySet()) {
+            int start = entry.getKey();
+            int end = start + entry.getValue().getTokenLength();
+            if (start < position || end > sql.length()) {
+                continue;
+            }
+            String marker = sql.substring(start, end);
+            // By the text, not by the parameter's name: the parser gives a variable in a string or comment without its ${ }
+            if (marker.startsWith("$") || marker.startsWith("{{")) {
+                throw new AIToolArgumentException("The query has the variable " + marker + ": its value would become part of the SQL text, " +
+                    "which this tool does not do. The user can run the query from the Query Library");
+            }
+            if (!entry.getValue().isNamed()) {
+                throw new AIToolArgumentException("The query has the unnamed parameter '" + marker + "'; library parameters need a name (:name)");
+            }
+            String name = entry.getValue().getName();
+            Object value = value(item, name, values);
+            bound.add(value);
+            parameters.putIfAbsent(name, value);
+            out.append(sql, position, start).append('?');
+            position = end;
+        }
+        out.append(sql, position, sql.length());
+        return new Bound(out.toString(), bound, parameters);
     }
 
+    /**
+     * The value to bind: the given one, else the default. An empty value is NULL, as an empty field of the app's parameter
+     * dialog. A parameter that is neither given nor defined is refused: bound as NULL, the query would run and find nothing.
+     */
     @Nullable
     private static Object value(@NotNull LibraryReader.Item item, @NotNull String name, @NotNull JsonObject values)
         throws AIToolArgumentException {
         LibraryReader.Parameter parameter = item.parameters().stream().filter(p -> p.name().equalsIgnoreCase(name)).findFirst().orElse(null);
-        String text = null;
+        JsonElement given = null;
         for (Map.Entry<String, JsonElement> e : values.entrySet()) {
-            if (e.getKey().equalsIgnoreCase(name) && !e.getValue().isJsonNull()) {
-                text = e.getValue().getAsString();
+            if (e.getKey().equalsIgnoreCase(name)) {
+                given = e.getValue();
             }
         }
-        if (text == null && parameter != null) {
-            text = parameter.defaultValue();
+        if (given == null && parameter == null) {
+            throw new AIToolArgumentException("Parameter '" + name + "' has no value; pass it in 'parameters' (null for SQL NULL)");
         }
-        if (text == null) {
-            if (parameter != null && parameter.required()) {
-                throw new AIToolArgumentException("Parameter '" + name + "' is required");
-            }
-            return null;
+        String text = given != null && !given.isJsonNull() ? given.getAsString() : parameter == null ? null : parameter.defaultValue();
+        if (CommonUtils.isEmpty(text) && parameter != null && parameter.required()) {
+            throw new AIToolArgumentException("Parameter '" + name + "' is required");
         }
         String type = parameter == null || parameter.type() == null ? "text" : parameter.type().toLowerCase(Locale.ROOT);
+        if (CommonUtils.isEmpty(text)) {
+            return switch (type) {
+                case "number" -> new AgentSql.NullValue(Types.NUMERIC);
+                case "date" -> new AgentSql.NullValue(Types.DATE);
+                case "datetime" -> new AgentSql.NullValue(Types.TIMESTAMP);
+                case "boolean" -> new AgentSql.NullValue(Types.BOOLEAN);
+                default -> null;
+            };
+        }
+        String trimmed = text.trim();
         try {
             return switch (type) {
-                case "number" -> new BigDecimal(text.trim());
-                case "date" -> LocalDate.parse(text.trim());
-                case "datetime" -> LocalDateTime.parse(text.trim().replace(' ', 'T'));
+                case "number" -> toNumber(new BigDecimal(trimmed));
+                case "date" -> LocalDate.parse(trimmed);
+                case "datetime" -> trimmed.length() == DATE_LENGTH
+                    ? LocalDate.parse(trimmed).atStartOfDay()
+                    : LocalDateTime.parse(trimmed.replace(' ', 'T'));
+                case "boolean" -> switch (trimmed.toLowerCase(Locale.ROOT)) {
+                    case "true", "1", "yes", "y" -> Boolean.TRUE;
+                    case "false", "0", "no", "n" -> Boolean.FALSE;
+                    default -> throw new IllegalArgumentException("Not a boolean");
+                };
                 default -> text;
             };
         } catch (RuntimeException e) {
             throw new AIToolArgumentException("Parameter '" + name + "' must be a " + type + ": " + text);
+        }
+    }
+
+    /**
+     * An integer as INTEGER or BIGINT: functions that take only an integer refuse a decimal. 10.0 stays a decimal, as in SQL.
+     */
+    @NotNull
+    private static Object toNumber(@NotNull BigDecimal number) {
+        if (number.scale() > 0) {
+            return number;
+        }
+        try {
+            long value = number.longValueExact();
+            return value == (int) value ? (Object) (int) value : (Object) value;
+        } catch (ArithmeticException e) {
+            return number;
         }
     }
 
@@ -409,7 +481,8 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         }
         LibraryReader.Item item = LibraryReader.find(AgentArgs.require(arguments, "id"));
         DBPDataSource dataSource = context.getDataSource();
-        String sql = AgentSqlClassifier.stripTrailingDelimiter(bind(item, AgentArgs.getJson(arguments, "parameters")).sql());
+        Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
+        String sql = AgentSqlClassifier.stripTrailingDelimiter(bound.sql());
         if (!AgentSqlClassifier.classify(dataSource, sql).readOnly()) {
             return AgentSqlClassifier.access(dataSource, sql);
         }
@@ -428,6 +501,12 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
             return null;
         }
         LibraryReader.Item item = LibraryReader.find(AgentArgs.require(arguments, "id"));
-        return "-- " + item.name() + "\n" + item.sql() + "\n-- parameters: " + arguments.get("parameters");
+        StringBuilder preview = new StringBuilder("-- ").append(item.name()).append('\n').append(item.sql());
+        Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
+        // The values that are bound, also the defaults the call does not name; text in quotes on one line
+        bound.parameters().forEach((name, value) -> preview.append("\n-- ").append(name).append(" = ").append(
+            value == null || value instanceof AgentSql.NullValue ? "NULL"
+                : value instanceof Number || value instanceof Boolean ? value : new JsonPrimitive(value.toString())));
+        return preview.toString();
     }
 }

@@ -45,6 +45,8 @@ import java.util.stream.Stream;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
+ * - 2026-12-26 머리말 값의 {@code \\}, {@code \n}, {@code \s}를 되돌림: 역슬래시나 앞뒤 빈칸이 있는 기본값, 이름, 대상이 앱과 달랐다
+ *   (작업 736, docs/chromite/ai-agent.md "Query Library 매개변수")
  */
 final class LibraryReader {
 
@@ -185,7 +187,7 @@ final class LibraryReader {
                 int colon = entry.indexOf(':');
                 int space = entry.indexOf(' ');
                 if (colon > 0 && (space < 0 || colon < space)) {
-                    values.put(entry.substring(0, colon).trim(), entry.substring(colon + 1).trim());
+                    values.put(entry.substring(0, colon).trim(), unescape(entry.substring(colon + 1).trim()));
                     section = null;
                     sectionName = null;
                 } else {
@@ -196,7 +198,8 @@ final class LibraryReader {
                 String entry = line.substring(SUB_PREFIX.length());
                 int colon = entry.indexOf(':');
                 if (colon > 0) {
-                    sub.computeIfAbsent(entry.substring(0, colon).trim(), k -> new ArrayList<>()).add(entry.substring(colon + 1).trim());
+                    sub.computeIfAbsent(entry.substring(0, colon).trim(), k -> new ArrayList<>())
+                        .add(unescape(entry.substring(colon + 1).trim()));
                 }
             } else {
                 break;
@@ -231,6 +234,24 @@ final class LibraryReader {
             thresholds,
             sql.toString().strip()
         );
+    }
+
+    /**
+     * Reads a header value as {@code QueryLibraryFile.unescape} of the Swing bundle, which writes it.
+     */
+    @NotNull
+    private static String unescape(@NotNull String value) {
+        StringBuilder result = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length()) {
+                char next = value.charAt(++i);
+                result.append(next == 'n' ? '\n' : next == 's' ? ' ' : next);
+            } else {
+                result.append(c);
+            }
+        }
+        return result.toString();
     }
 
     private static void flush(
