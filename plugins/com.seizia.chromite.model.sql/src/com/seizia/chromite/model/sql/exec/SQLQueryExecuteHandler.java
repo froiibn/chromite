@@ -19,6 +19,7 @@ package com.seizia.chromite.model.sql.exec;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -57,6 +58,8 @@ import com.seizia.chromite.runtime.ui.DBPPlatformUI;
  *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 {@link #isConnectionNameRequired}: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형. 무엇이 쓰기이고 이 실행에서 이미
  *   입력했는지는 엔진이 정하고, 물을 수 있는 프런트엔드만 켠다 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 {@link #confirmIncludedScript}의 거절은 예외로 알림: false는 사용자의 취소뿐이라, 거절한 실행이 "사용자가 쿼리를 취소했습니다."로
+ *   끝났다 (작업 737, docs/chromite/swing-query-commands.md "@include")
  */
 public interface SQLQueryExecuteHandler {
 
@@ -168,8 +171,9 @@ public interface SQLQueryExecuteHandler {
      * checks the statements as it checked the script's own ones before the run.
      *
      * @return false to stop the script (the user canceled)
+     * @throws DBException the front end refuses the file's statements: the script's error, nothing of the file is sent
      */
-    default boolean confirmIncludedScript(@NotNull SQLIncludedScript script) {
+    default boolean confirmIncludedScript(@NotNull SQLIncludedScript script) throws DBException {
         return true;
     }
 

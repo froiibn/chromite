@@ -110,6 +110,7 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
   - 읽기 전용 연결(2026-12-05, 앱 변경 234): 데이터나 개체를 바꾸는 문장은 보내지 않고 그 문장만 거절한다(쿼리 창과 같은 판단과 글). 읽는 문장은 실행된다.
     거절은 그 문장의 오류라 "첫 오류에서 멈춤"이면 거기서 멈추고, 거절이 있으면 작업은 실패로 끝난다. 작업 로그에 거절한 문장이 남는다
     ([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "SQL 스크립트 작업의 읽기 전용 연결").
+  - 실패하면 마지막 결과, 알림, 실행 기록에 까닭과 스크립트 파일이 남는다: "실패: SQL 오류 [208] [S0002]: Invalid object name 'x'. (…/b.sql)"(아래 "실패의 까닭").
 
 ### 작업 복사
 
@@ -283,6 +284,18 @@ SWT 제품이나 손으로 고친 작업 파일에서 온다.
     보여 수가 잘린다. 결과 글을 쓰는 곳은 처리기 하나이고 칸, 도구 설명, 실행 기록이 모두 그 글을 그대로 쓰므로 처리기만 고쳤다. 고치기 전에 저장된
     실행 기록은 옛 순서 그대로다(다시 쓰지 않음).
   - 커밋·롤백은 바꾸지 않았다. 처리기는 `AUTOCOMMIT`·`NO_COMMIT`만 쓰므로 프로세서의 끝 커밋 분기는 작업에서 돌지 않는다.
+- **실패의 까닭(2026-12-26, 작업 737).** 실행 기록(`DBTTaskRun.getErrorMessage`)은 처리기가 던진 오류의 글 하나다. 스크립트 작업은 모든 오류를
+  "Error executing script '파일'"로 감싸서 기록에 까닭이 없었고, Database Tasks 창은 저장된 호출 기록의 가장 안쪽 원인을 대신 보여 파일과 오류 번호·상태가 없었다
+  (Oracle은 드라이버 안쪽 오류의 긴 영어 글이 보였다).
+  - **기록의 글(`SQLScriptExecuteHandler.describeFailure`)은 "까닭 (파일)"이다.** 까닭은 서버 오류면 앱의 다른 곳과 같은 글(`SQL 오류 [번호] [상태]: 서버 글`,
+    `DBDatabaseException`), 아니면 가장 안쪽 원인의 글(읽기 전용·쓰기 허용 시간의 거절, 파일을 찾지 못함)이다. 연결하지 못한 오류는 그 아래에 네트워크 오류를 한 줄 더 쓴다.
+    글만으로 뜻이 없는 파일 오류는 종류를 앞에 붙인다("MalformedInputException: Input length = 1").
+  - **까닭이 먼저, 파일이 뒤다.** 표는 첫 줄만 보이고 끝을 자른다(위 "수가 맨 앞인 까닭"과 같음). 파일은 첫 줄 끝에 두고, 까닭에 파일이 이미 있으면 다시 쓰지 않는다.
+    거절의 문장은 그대로이고 뒤에 파일만 붙는다. "첫 오류에서 멈춤"을 끈 실행의 결과 글("무시한 오류: N, …")은 바뀌지 않는다.
+  - **길이.** 이 창의 실행 기록은 길이 제한이 없다. Query Manager에 남는 작업 기록은 줄 바꿈을 공백으로 바꾸고 1024자에서 자른다
+    (`DBTTaskRunRecord.normalizeResultSummary`). 까닭이 앞이라 잘려도 남는다.
+  - **창이 보이는 글(`DatabaseTasksPanel.describeError`).** 기록의 글이 원인 하나의 글을 담고 그보다 많이 말하면 기록의 글을 보인다. 아니면 전처럼 가장 안쪽 원인을 보인다:
+    네이티브 도구의 기록은 "Error executing process"뿐이다. 데이터 전송과 SQL 도구 작업은 받은 오류를 그대로 던지므로, 서버 오류면 이 창에도 번호와 상태가 보인다.
 - **"Node … not found in parent node" 줄(2026-12-06, 앱 변경 267).** `SQLScriptExecuteHandler.readScriptContents`가 스크립트 파일을 먼저 탐색기
   노드로 찾는데(`DBNProject.findNodeByRelativePath`, SWT 작업의 프로젝트 자원 경로), Swing 대화상자는 절대 파일 경로를 저장하므로 찾기가 늘 실패하고
   `DBNModel.findNodeByPath`의 디버그 줄이 남았다. 작업 실행 중에는 `TaskRunJob`이 그 스레드의 로그를 모두 작업 로그로 보내므로(`Log.setLogWriter`,
@@ -619,3 +632,6 @@ Database Tasks의 오른쪽 클릭 메뉴.
   "확인: 작업 변수 편집, 작업 로그의 변수 줄, 최근 작업".
 - 2026-12-25 내려받는 네이티브 클라이언트가 없어져 "로컬 클라이언트를 정하지 않으면" 항목의 이유를 고침(작업 714, [swing-backup-restore.md](swing-backup-restore.md) "로컬 클라이언트").
 - 2026-12-26 결함 725: 실행 확인이 비울 테이블의 이름과 대상을 보임. 실행 중인지는 작업 관리자가 알아 예약 실행과 겹치지 않음([task-scheduling.md](task-scheduling.md)).
+- 2026-12-26 작업 737(`chromite/task-737-script-task-reason`): 실패한 SQL 스크립트 작업의 기록에 까닭(서버 글, 번호, 상태)과 파일을 남김("실패의 까닭"). 전에는
+  "Error executing script '파일'"뿐이고 창에는 파일과 번호가 없었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 작업 형식의 마지막 결과 칸, 작업 실패 알림,
+  예약 실행의 실패 알림.

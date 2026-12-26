@@ -496,6 +496,8 @@ import java.util.regex.Pattern;
  *   {@link #openRecordedPlace}). 기록에는 문장이 시작한 DB/스키마를 남기고, 조회·DML로 시작해도 USE나 set_config가 있는 문장 뒤와 실패한 문장 뒤에
  *   세션의 DB를 다시 읽음({@link #isPlainDataStatement}). 전에는 연결의 기본 DB에서 돌았다
  *   (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
+ * - 2026-12-26 거절한 {@code @include} 파일은 실행의 오류로 끝남: 메시지 탭이 거절 뒤에 "사용자가 쿼리를 취소했습니다."라고도 했고 SQL 터미널에는
+ *   거절이 보이지 않았다 (작업 737, docs/chromite/swing-query-commands.md "@include")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3730,16 +3732,12 @@ final class SqlEditorPanel extends JPanel {
         }
 
         @Override
-        public boolean confirmIncludedScript(@NotNull SQLIncludedScript script) {
+        public boolean confirmIncludedScript(@NotNull SQLIncludedScript script) throws DBException {
             // Its statements report errors at lines of the file (describeError), and are checked like the run's own ones
             run.includedScripts.put(script.getScriptContext(), script);
             String readOnlyRefusal = SqlExecutionSafety.checkReadOnly(context.getDataSource(), script.getScriptElements());
             if (readOnlyRefusal != null) {
-                // The script stops as if canceled (the engine's only stop here), so the refusal is reported as an error
-                run.hasErrors = true;
-                String message = NLS.bind(QueryCommandMessages.query_include_location, script.getFile().getFileName(), readOnlyRefusal);
-                post(run, () -> resultsView.appendError(message));
-                return false;
+                throw new DBException(NLS.bind(QueryCommandMessages.query_include_location, script.getFile().getFileName(), readOnlyRefusal));
             }
             return SqlExecutionSafety.confirmDangerousStatements(SqlEditorPanel.this, context.getDataSource(), script.getText(),
                 script.getScriptElements(), String.valueOf(script.getFile().getFileName()), null, null).choice() != SqlConfirmDialog.Choice.CANCEL;

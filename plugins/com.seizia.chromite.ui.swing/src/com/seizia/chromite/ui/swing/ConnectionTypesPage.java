@@ -98,12 +98,16 @@ import java.util.Set;
  *   (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 제한 절의 쓰기 허용 시간(시작·끝 두 시각)과 새 연결을 읽기 전용으로. 같은 두 시각은 받지 않음: 칸에 오류 테두리를 두고 유형은 앞의
  *   시간을 지킴. "편집 제한 해제"는 두 칸을 바꾸지 않음 (작업 722, docs/chromite/production-protection.md)
+ * - 2026-12-26 양식을 따로 스크롤하던 칸을 없앰: 그 칸이 양식을 선호 폭으로 두어 긴 이름이 있으면 카드 오른쪽 테두리와 확인란이 잘렸다. 좁으면
+ *   유형 목록이 먼저 좁아짐 (작업 737, docs/chromite/swing-options.md "연결 유형 양식의 폭")
  */
 final class ConnectionTypesPage extends JPanel {
 
     private static final Log log = Log.getLog(ConnectionTypesPage.class);
     private static final String NO_COLOR = "255,255,255"; //$NON-NLS-1$
     private static final int MAX_SECONDS = 7 * 24 * 3600;
+    // Between the list of types and the form
+    private static final int LIST_GAP = 12;
     // The restrictions "Lift editing restrictions" turns off with "Confirm data changes": editing data and objects in the app's
     // own editors. Script execution stays: it guards the statements typed into a query window, as "Confirm SQL execution" does
     private static final Set<DBPDataSourcePermission> EDITING_RESTRICTIONS = EnumSet.of(
@@ -147,7 +151,7 @@ final class ConnectionTypesPage extends JPanel {
     private boolean updating;
 
     ConnectionTypesPage() {
-        super(new BorderLayout(12, 0));
+        super(new BorderLayout(LIST_GAP, 0));
         setBorder(BorderFactory.createEmptyBorder(12, 0, 0, 0));
         loadTypes();
 
@@ -156,6 +160,8 @@ final class ConnectionTypesPage extends JPanel {
         table.setShowVerticalLines(false);
         table.getTableHeader().setReorderingAllowed(false);
         table.getColumnModel().getColumn(0).setPreferredWidth(110);
+        // On a narrow page the list shrinks: the descriptions give way, not the names
+        table.getColumnModel().getColumn(0).setMinWidth(110);
         table.getColumnModel().getColumn(1).setPreferredWidth(150);
         table.getColumnModel().getColumn(0).setCellRenderer(new DefaultTableCellRenderer() {
             @Override
@@ -179,10 +185,6 @@ final class ConnectionTypesPage extends JPanel {
         JPanel listButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         listButtons.add(newButton);
         listButtons.add(deleteButton);
-        JPanel left = new JPanel(new BorderLayout(0, 6));
-        left.add(tableScroll, BorderLayout.CENTER);
-        left.add(listButtons, BorderLayout.SOUTH);
-
         DocumentListener textListener = new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
@@ -275,12 +277,27 @@ final class ConnectionTypesPage extends JPanel {
             restrictionBoxes.put(permission, box);
             row = OptionsDialog.addRow(form, row, null, box, null);
         }
-        JScrollPane formScroll = new JScrollPane(OptionsDialog.wrapPage(form),
-            ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        formScroll.setBorder(BorderFactory.createEmptyBorder());
+        // Not in a scroll pane of its own: that would give the form its preferred width and cut what the page has no room for.
+        // The Options page around it scrolls, and the form's rows adapt to the width they get
+        JComponent formPage = OptionsDialog.wrapPage(form);
+        JPanel left = new JPanel(new BorderLayout(0, 6)) {
+            // On a page too narrow for both, the list gives way first, down to its buttons
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                int pageWidth = ConnectionTypesPage.this.getWidth();
+                if (pageWidth > 0) {
+                    int room = pageWidth - LIST_GAP - formPage.getPreferredSize().width;
+                    size.width = Math.clamp(room, Math.min(listButtons.getPreferredSize().width, size.width), size.width);
+                }
+                return size;
+            }
+        };
+        left.add(tableScroll, BorderLayout.CENTER);
+        left.add(listButtons, BorderLayout.SOUTH);
 
         add(left, BorderLayout.WEST);
-        add(formScroll, BorderLayout.CENTER);
+        add(formPage, BorderLayout.CENTER);
         if (!types.isEmpty()) {
             table.getSelectionModel().setSelectionInterval(0, 0);
         }
