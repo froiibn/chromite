@@ -507,6 +507,42 @@ PostgreSQL에서는 DB마다 인스턴스(세션)가 따로다. 쿼리 창의 DB
 
 **확인:** 아래 "확인 기록 (2026-11-25, 다른 곳에서 바뀐 세션의 DB)".
 
+## 이름만 옮기던 데이터 소스 (2026-12-27, 작업 794)
+
+- 증상: StarRocks에서 창이 B에 있을 때 다시 연결하면 창은 B를 보이는데 새 세션은 로그인 기본 DB에 있었다. 다음 문장이 보이는 것과 다른 DB에서 실행된다.
+- 원인: 새 세션이 원본의 이름을 기록에만 넣고 서버에 문장을 보내지 않았다. 같은 모양이 세 곳에 있었다.
+  - StarRocks(`StarRocksDataSource.initializeContextState`): 카탈로그와 DB를 늘 이름만 옮겼다.
+  - Dameng(`DamengDataSource.initializeContextState`): Invalidate/Reconnect와 끊긴 세션 다시 열기는 세션을 자기 자신에서 연다. `setDefaultSchema`는 기록이 이미 그
+    스키마라서 아무것도 보내지 않았다. 새 창은 맞았다.
+  - DuckDB(`DuckDBExecutionContext`): 드라이버의 `setCatalog`를 부른 뒤 결과와 관계없이 이름을 옮겼다. 연결 설정의 기본 카탈로그도 문장 없이 이름만 넣었다.
+- 고친 것: 사용자가 고를 때 보내는 문장(`SET CATALOG`와 `USE`, `SET SCHEMA`, `USE`)을 이름으로 보낸다. 보내기 전에 기록을 비우고, 받지 못하면 서버의 값을 읽는다. 목록은
+  읽지 않으므로 배타 잠금 아래에서도 된다. 읽기 전용 연결도 같다. DuckDB의 `USE`는 이제 이름에 필요한 따옴표를 붙인다.
+
+연결은 A, 창은 B(StarRocks는 다른 카탈로그의 B)에서 시작. 칸은 "보이는 것 / 서버":
+
+| 경우 | StarRocks 전 | Dameng 전 | DuckDB 전 | 후(셋 모두) |
+|---|---|---|---|---|
+| Invalidate/Reconnect, 실행 전 | B / A | B / A | B / A | B / B |
+| 끊긴 세션에서 실행(다시 열림) | A의 행 | A의 행 | A의 행, B로 보임 | B의 행 |
+| 주 세션이 B일 때 새 창 | A의 행 | B의 행 | B의 행 | B의 행 |
+| 연결 설정의 기본 카탈로그 B | - | - | B / A | B / B |
+| B를 지운 뒤 Invalidate/Reconnect, 주 세션 | B / A | B / A | B / A | A / A |
+
+**확인하지 못한 것:** StarRocks, Dameng, DuckDB의 서버와 드라이버가 없다. 위 표는 세 데이터 소스 뒤에 MariaDB를 두고, 문장을 MariaDB의 것으로 바꾸고 기록하는 시험 드라이버로
+잰 것이다. 그래서 앱이 어떤 문장을 언제 보내는지는 확인했지만, 진짜 서버가 그 문장에 그렇게 답하는지는 확인하지 못했다. DuckDB 드라이버의 `setCatalog`가 아무것도 하지 않는다는
+것도 시험 드라이버의 가정이다(기본 카탈로그 줄은 이 가정과 관계없다). DuckDB 파일
+연결은 창이 주 세션을 함께 쓰므로 새 창 줄은 새 세션이 아니다.
+
+**고치지 않은 비슷한 곳(코드 읽기):** 아래는 문장을 보내지만, 문장이 실패하거나 원본의 DB가 목록에 없으면 다시 연 세션이 옛 이름을 가진 채 남을 수 있다.
+
+| 데이터 소스 | 남는 경우 |
+|---|---|
+| Generic과 이를 쓰는 DB(`GenericExecutionContext.initDefaultsFrom`) | 문장 실패. 원본의 이름이 목록에 없고 기본 개체도 없으면 이름만 옮김 |
+| Doris, IoTDB(테이블 모델) | 문장 실패 |
+| Databricks | 문장 실패, 카탈로그가 목록에 없음. 스키마는 옮기지 않음 |
+| Snowflake | 문장 실패, DB가 목록에 없음. 이 길에서 스키마 목록도 읽음(배타 잠금 아래) |
+| Cloudflare D1 | 문장 실패 |
+
 ## 개체에서 연 창의 DB (2026-11-28)
 
 **보고("다른 곳에서 바뀐 세션의 DB"의 범위 밖, 중간 확신):** "모든 데이터베이스 표시"를 켠 PostgreSQL에서 다른 데이터베이스의 표나 노드에서
@@ -2042,3 +2078,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   ([swing-explorer-productivity.md](swing-explorer-productivity.md) "DDL 탭의 쿼리 창에서 열기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 `chromite/task-727-default-database-not-applied`(앱 변경 727): "준 DB를 쓸 수 없는 창". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다시 시작 복원,
   New Query, 개체에서 연 창, 실행 계획, DB 선택의 오류.
+- 2026-12-27 `chromite/task-794-starrocks-session-database`(작업 794): "이름만 옮기던 데이터 소스". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: StarRocks·Dameng·DuckDB
+  (MotherDuck 포함) 연결의 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, DuckDB의 기본 카탈로그와 DB 선택.

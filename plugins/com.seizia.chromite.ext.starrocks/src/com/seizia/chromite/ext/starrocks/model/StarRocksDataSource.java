@@ -34,7 +34,6 @@ import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
-import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -44,6 +43,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * StarRocks DataSource - extends GenericDataSource with StarRocks-specific catalog loading
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@link #initializeContextState}: 새 세션이 원본의 카탈로그와 DB를 서버에서도 받음. 전에는 이름만 옮겨 표시와 다른 DB에서 실행했다
+ *   (작업 794, docs/chromite/swing-sql-editor-session-ui.md "이름만 옮기던 데이터 소스")
  */
 public class StarRocksDataSource extends GenericDataSource {
 
@@ -88,15 +91,7 @@ public class StarRocksDataSource extends GenericDataSource {
     ) throws DBException {
         StarRocksExecutionContext starRocksContext = (StarRocksExecutionContext) context;
         if (initFrom != null) {
-            StarRocksExecutionContext starRocksInitFrom = (StarRocksExecutionContext) initFrom;
-            String activeCatalog = starRocksInitFrom.getActiveCatalogName();
-            String activeDatabase = starRocksInitFrom.getActiveDatabaseName();
-            if (!CommonUtils.isEmpty(activeCatalog)) {
-                starRocksContext.setActiveCatalogName(activeCatalog);
-            }
-            if (!CommonUtils.isEmpty(activeDatabase)) {
-                starRocksContext.setActiveDatabaseName(activeDatabase);
-            }
+            starRocksContext.setDefaultsFrom(monitor, (StarRocksExecutionContext) initFrom);
         } else {
             starRocksContext.refreshDefaults(monitor, true);
         }
