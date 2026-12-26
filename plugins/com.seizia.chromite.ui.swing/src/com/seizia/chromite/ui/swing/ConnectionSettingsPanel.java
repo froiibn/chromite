@@ -171,6 +171,8 @@ import java.util.function.Supplier;
  *   사용자가 건드리지 않았을 때만 다른 유형이 끔 (작업 722, docs/chromite/production-protection.md "새 연결을 읽기 전용으로")
  * - 2026-12-26 회사 정책의 연결 규칙: 입력한 주소가 맞으면 강제된 유형·읽기 전용·수동 커밋을 보이고 잠근다({@link #updateCompanyPolicy}).
  *   사용자의 값은 따로 두었다가 저장한다 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-26 회사가 주는 연결은 로그인, 개체 탐색기 보기, 로컬 클라이언트만 바꾸고 그것만 저장한다. 나머지는 보이되 잠근다
+ *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -241,6 +243,8 @@ final class ConnectionSettingsPanel extends JPanel {
     // What the company policy forces on the entered address. While it does, the locked fields show the policy's values and
     // the user's own are kept here, to be saved and to come back with another address
     private DBPCompanyPolicy.Verdict policyVerdict = DBPCompanyPolicy.Verdict.NONE;
+    // A connection of the company policy: only the login, the Object Explorer view and the local client are the user's
+    private final boolean policyConnection;
     @Nullable
     private DBPConnectionType ownType;
     private boolean ownReadOnly;
@@ -310,6 +314,7 @@ final class ConnectionSettingsPanel extends JPanel {
         super(new BorderLayout(0, 12));
         this.dataSource = dataSource;
         this.driver = dataSource.getDriver();
+        this.policyConnection = DBPCompanyPolicy.isPolicyConnection(dataSource);
         this.testConnectionFactory = testConnectionFactory;
         // Every change also updates the network tabs (used or not) and the address rows (Oracle TNS hides some)
         this.changeListener = () -> {
@@ -393,6 +398,16 @@ final class ConnectionSettingsPanel extends JPanel {
         add(optionsTabs, BorderLayout.CENTER);
 
         loadSettings(isNew, currentAuthModel, providerDescriptors);
+        if (policyConnection) {
+            Set<Component> free = new HashSet<>(Arrays.asList(databaseTypeCombo, userField, passwordField, savePasswordCheck,
+                explorerViewCombo.getParent(), localClientCombo.getParent()));
+            for (ConnectionAuthExtras.Extra extra : authExtras) {
+                if (extra.isLogin()) {
+                    free.addAll(extra.components);
+                }
+            }
+            CompanyPolicyUi.setAllLocked(this, free);
+        }
     }
 
     @NotNull
@@ -408,11 +423,12 @@ final class ConnectionSettingsPanel extends JPanel {
     /**
      * The typed server name for the server history; {@code null} when this driver has no server name field,
      * the connection is made with a JDBC URL or the driver's own fields replace the hidden server name (Oracle TNS:
-     * the field holds only a placeholder, app change #135).
+     * the field holds only a placeholder, app change #135). Neither for a connection of the company policy: its address is
+     * not kept in the user's files.
      */
     @Nullable
     String getServerHistoryEntry() {
-        if (isUrlMode() || !urlProperties.contains(DBConstants.PROP_HOST) || (driverFields != null && !driverFields.isGenericAddressUsed())) {
+        if (policyConnection || isUrlMode() || !urlProperties.contains(DBConstants.PROP_HOST) || (driverFields != null && !driverFields.isGenericAddressUsed())) {
             return null;
         }
         String server = serverNameField.getText().trim();
@@ -457,7 +473,8 @@ final class ConnectionSettingsPanel extends JPanel {
     }
 
     void focusFirstField() {
-        JComponent first = urlOnly ? urlField
+        JComponent first = policyConnection ? userField
+            : urlOnly ? urlField
             : urlProperties.contains(DBConstants.PROP_HOST) ? serverNameField
             : urlProperties.contains(DBConstants.PROP_FILE) || urlProperties.contains(DBConstants.PROP_FOLDER) ? pathField
             : urlProperties.contains(DBConstants.PROP_SERVER) ? serverField
@@ -479,6 +496,10 @@ final class ConnectionSettingsPanel extends JPanel {
      */
     @Nullable
     private String validateSettings(boolean databaseRequired) {
+        if (policyConnection) {
+            // Nothing the user could correct here; connecting tells what is wrong with the address
+            return null;
+        }
         String problem = validateAddress(databaseRequired);
         if (problem == null) {
             for (ConnectionNetworkPage page : networkPages) {
@@ -557,6 +578,20 @@ final class ConnectionSettingsPanel extends JPanel {
      *                as SWT's native authentication does for temporary connections
      */
     void saveSettings(@NotNull DataSourceDescriptor target, boolean forTest) {
+        if (policyConnection) {
+            DBPAuthModelDescriptor loginModel = getSelectedAuthModel();
+            if (loginModel != null) {
+                saveLogin(target, loginModel, forTest);
+                for (ConnectionAuthExtras.Extra extra : authExtras) {
+                    if (extra.model == loginModel && extra.isLogin()) {
+                        extra.saveSettings(target);
+                    }
+                }
+            }
+            saveLocalClient(target.getConnectionConfiguration());
+            target.setNavigatorSettings(navigatorSettings);
+            return;
+        }
         driverPropertiesTable.stopEditing();
         if (providerPropertiesTable != null) {
             providerPropertiesTable.stopEditing();
@@ -573,22 +608,7 @@ final class ConnectionSettingsPanel extends JPanel {
         DBPAuthModelDescriptor authModel = getSelectedAuthModel();
         if (authModel != null) {
             configuration.setAuthModelId(authModel.getId());
-            ConnectionAuthModels.Fields fields = ConnectionAuthModels.getFields(authModel);
-            // Same as DatabaseNativeAuthModelConfigurator.saveSettings: fields the model has no use for are not written
-            if (fields.userLabel() != null) {
-                configuration.setUserName(GeneralUtils.trimAllWhitespaces(userField.getText()));
-            }
-            if (fields.passwordLabel() != null) {
-                boolean savePassword = forTest || savePasswordCheck.isSelected();
-                configuration.setUserPassword(savePassword ? GeneralUtils.trimAllWhitespaces(new String(passwordField.getPassword())) : null);
-                target.setSavePassword(savePassword);
-                if (!savePassword) {
-                    // Also the password properties of the auth model, as EditConnectionWizard.saveSettings does
-                    target.resetPassword();
-                }
-            } else if (fields.managed()) {
-                configuration.setUserPassword(null);
-            }
+            saveLogin(target, authModel, forTest);
         }
 
         writeDriverProperties(configuration);
@@ -625,6 +645,33 @@ final class ConnectionSettingsPanel extends JPanel {
         }
         shellCommandsPage.saveSettings(target);
         settingsOverrides.saveSettings(target);
+    }
+
+    private void saveLogin(@NotNull DataSourceDescriptor target, @NotNull DBPAuthModelDescriptor authModel, boolean forTest) {
+        DBPConnectionConfiguration configuration = target.getConnectionConfiguration();
+        ConnectionAuthModels.Fields fields = ConnectionAuthModels.getFields(authModel);
+        // Same as DatabaseNativeAuthModelConfigurator.saveSettings: fields the model has no use for are not written
+        if (fields.userLabel() != null) {
+            configuration.setUserName(GeneralUtils.trimAllWhitespaces(userField.getText()));
+        }
+        if (fields.passwordLabel() != null) {
+            boolean savePassword = forTest || savePasswordCheck.isSelected();
+            configuration.setUserPassword(savePassword ? GeneralUtils.trimAllWhitespaces(new String(passwordField.getPassword())) : null);
+            target.setSavePassword(savePassword);
+            if (!savePassword) {
+                // Also the password properties of the auth model, as EditConnectionWizard.saveSettings does
+                target.resetPassword();
+            }
+        } else if (fields.managed()) {
+            configuration.setUserPassword(null);
+        }
+    }
+
+    private void saveLocalClient(@NotNull DBPConnectionConfiguration configuration) {
+        if (NativeBackupRestore.hasNativeClients(driver)) {
+            // The client home the native tool handlers read (SWT NativeClientConfigDialog stores the same value)
+            configuration.setClientHomeId(CommonUtils.nullIfEmpty((String) localClientCombo.getSelectedItem()));
+        }
     }
 
     private void writeDriverProperties(@NotNull DBPConnectionConfiguration configuration) {
@@ -1657,10 +1704,7 @@ final class ConnectionSettingsPanel extends JPanel {
         // ConnectionPageInitialization.saveSettings
         bootstrap.setInitQueries(bootstrapQueries);
         bootstrap.setIgnoreErrors(ignoreBootstrapErrors);
-        if (NativeBackupRestore.hasNativeClients(driver)) {
-            // The client home the native tool handlers read (SWT NativeClientConfigDialog stores the same value)
-            configuration.setClientHomeId(CommonUtils.nullIfEmpty((String) localClientCombo.getSelectedItem()));
-        }
+        saveLocalClient(configuration);
         // ConnectionPageGeneral.saveSettings: the custom color, or none (the connection type's color)
         configuration.setConnectionColor(customColorCheck.isSelected() && customColor != null ? ConnectionColors.format(customColor) : null);
         target.setConnectionReadOnly(policyVerdict.readOnly() ? ownReadOnly : readOnlyCheck.isSelected());

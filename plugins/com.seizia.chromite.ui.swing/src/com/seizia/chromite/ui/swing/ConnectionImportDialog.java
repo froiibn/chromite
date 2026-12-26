@@ -56,6 +56,7 @@ import java.util.Map;
  * - 2026-11-13 표 아래 안내를 HTML 라벨 대신 경고 아이콘과 {@link WrappingNote}로: Swing 줄 바꿈이 한국어 낱말 가운데서 끊었다
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-11-13 아이콘과 안내를 {@link WrappingNote#withIcon}으로 세로 가운데에 맞춤: 한 줄 안내가 아이콘 가운데보다 위에 있었다(#90 검토)
+ * - 2026-12-26 회사가 주는 연결은 가져온 연결로 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class ConnectionImportDialog extends JDialog {
 
@@ -68,7 +69,7 @@ final class ConnectionImportDialog extends JDialog {
     private static final int COLUMN_ACTION = 6;
 
     private static final ConflictAction[] ALL_ACTIONS = {ConflictAction.SKIP, ConflictAction.REPLACE, ConflictAction.COPY};
-    private static final ConflictAction[] CONNECTED_ACTIONS = {ConflictAction.SKIP, ConflictAction.COPY};
+    private static final ConflictAction[] KEPT_ACTIONS = {ConflictAction.SKIP, ConflictAction.COPY};
 
     private final List<ImportEntry> entries;
     private final Map<String, ConflictAction> actions = new HashMap<>();
@@ -201,8 +202,8 @@ final class ConnectionImportDialog extends JDialog {
         }
         for (ImportEntry entry : entries) {
             if (actions.containsKey(entry.getId())) {
-                // Connected connections cannot be replaced: they stay skipped
-                actions.put(entry.getId(), action == ConflictAction.REPLACE && entry.isExistingConnected() ? ConflictAction.SKIP : action);
+                // Connections that cannot be replaced stay skipped
+                actions.put(entry.getId(), action == ConflictAction.REPLACE && !canReplace(entry) ? ConflictAction.SKIP : action);
             }
         }
         entriesModel.fireTableDataChanged();
@@ -232,8 +233,15 @@ final class ConnectionImportDialog extends JDialog {
         };
     }
 
+    private static boolean canReplace(@NotNull ImportEntry entry) {
+        return !entry.isExistingConnected() && !entry.isExistingOfPolicy();
+    }
+
     @NotNull
     private static String getConflictText(@NotNull ImportEntry entry) {
+        if (entry.isExistingOfPolicy()) {
+            return ConnectionTransferMessages.transfer_import_conflict_policy;
+        }
         return switch (entry.getConflict()) {
             case NONE -> ConnectionTransferMessages.transfer_import_conflict_none;
             case SAME_ID -> entry.isExistingConnected()
@@ -302,7 +310,7 @@ final class ConnectionImportDialog extends JDialog {
     }
 
     /**
-     * Combo editor of the action column; a connected existing connection offers no "Replace".
+     * Combo editor of the action column; a connected existing connection or one of the company policy offers no "Replace".
      */
     private final class ActionEditor extends DefaultCellEditor {
         ActionEditor() {
@@ -314,7 +322,7 @@ final class ConnectionImportDialog extends JDialog {
         public Component getTableCellEditorComponent(JTable table, Object value, boolean isSelected, int row, int column) {
             JComboBox<ConflictAction> combo = (JComboBox<ConflictAction>) getComponent();
             ImportEntry entry = entries.get(row);
-            combo.setModel(new DefaultComboBoxModel<>(entry.isExistingConnected() ? CONNECTED_ACTIONS : ALL_ACTIONS));
+            combo.setModel(new DefaultComboBoxModel<>(canReplace(entry) ? ALL_ACTIONS : KEPT_ACTIONS));
             combo.setSelectedItem(CommonUtils.notNull((ConflictAction) value, ConflictAction.SKIP));
             return combo;
         }

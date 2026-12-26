@@ -65,6 +65,7 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-11-07 옛 XML 연결 설정({@code .chromite-data-sources*.xml}) 읽기를 지움. 내부 이름 변경(#59)으로 찾는 이름이
  *   어떤 빌드도 쓰지 않는 이름이 됐다(docs/chromite/internal-rename.md "사용자 데이터 이전")
+ * - 2026-12-26 회사 정책의 연결({@link CompanyPolicyConnections})과 그 연결만 있는 그룹 (작업 740, docs/chromite/company-policy.md)
  */
 public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDataSourceRegistry,
     DataSourcePersistentRegistry, DBPDataSourceRegistryCache {
@@ -80,6 +81,8 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     private final List<DBPDataSourceConfigurationStorage> storages = new ArrayList<>();
     private final Map<String, T> dataSources = new LinkedHashMap<>();
     private final List<DataSourceFolder> dataSourceFolders = new ArrayList<>();
+    // Folders only the connections of the company policy are in: not the user's, so their file does not get them
+    private Set<DBPDataSourceFolder> policyFolders = Set.of();
     private final List<DBSObjectFilter> savedFilters = new ArrayList<>();
     private final DBWNetworkProfileManager networkProfileManager;
     private final Map<String, DBAAuthProfile> authProfiles = new LinkedHashMap<>();
@@ -95,7 +98,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     protected Throwable lastError;
 
     public DataSourceRegistry(@NotNull DBPProject project) {
-        this(project, new DataSourceConfigurationManagerNIO(project), DBWorkbench.getPlatform().getPreferenceStore());
+        this(project, CompanyPolicyConnections.createManager(project), DBWorkbench.getPlatform().getPreferenceStore());
     }
 
     public DataSourceRegistry(
@@ -777,7 +780,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     @NotNull
     @Override
     public Set<DBPDataSourceFolder> getTemporaryFolders() {
-        Set<DBPDataSourceFolder> result = new LinkedHashSet<>();
+        Set<DBPDataSourceFolder> result = new LinkedHashSet<>(policyFolders);
         Set<DBPDataSourceFolder> folders = getDataSources().stream()
             .filter(DBPDataSourceContainer::isTemporary)
             .map(DBPDataSourceContainer::getFolder)
@@ -828,11 +831,17 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
         DataSourceParseResults parseResults = new DataSourceParseResults();
         // Modern way - search json configs in metadata folder
         for (DBPDataSourceConfigurationStorage cfgStorage : storages) {
+            Set<DBPDataSourceFolder> userFolders = new HashSet<>(parseResults.updatedFolders);
+            userFolders.addAll(parseResults.addedFolders);
             if (loadDataSources(cfgStorage, manager, dataSourceIds, parseResults)) {
             } else {
                 if (lastError != null) {
                     return null;
                 }
+            }
+            if (CompanyPolicyConnections.isPolicyStorage(cfgStorage)) {
+                policyFolders = new HashSet<>(parseResults.updatedFolders);
+                policyFolders.removeAll(userFolders);
             }
         }
 
@@ -935,6 +944,8 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
 
         updateProjectNature();
         saveInProgress = true;
+        // The error of one storage must not be lost when the next one is saved
+        Throwable firstError = null;
         try {
             for (DBPDataSourceConfigurationStorage storage : storages) {
                 List<T> localDataSources = getDataSources(storage);
@@ -961,7 +972,9 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
                     log.error("Error saving datasources configuration", ex);
                     lastError = ex;
                 }
+                firstError = firstError == null ? lastError : firstError;
             }
+            lastError = firstError;
         } finally {
             saveInProgress = false;
         }

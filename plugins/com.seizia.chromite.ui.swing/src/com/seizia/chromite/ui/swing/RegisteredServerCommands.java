@@ -25,6 +25,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.navigator.DBNLocalFolder;
 import com.seizia.chromite.model.navigator.DBNModel;
@@ -73,6 +74,7 @@ import java.util.Objects;
  * - 2026-11-08 그룹 삭제 확인은 삭제 / 취소 단추(취소가 기본) (docs/chromite/swing-frontend.md "실행 확인의 기본 단추")
  * - 2026-11-11 새 그룹 대화상자에서 위치(최상위 / 고른 그룹 안)를 고름: 트리는 늘 무언가가 골라져 있어 최상위 그룹을 만들 길이 없었다
  *   (앱 변경 #47, docs/chromite/swing-registered-servers.md "최상위 그룹 만들기")
+ * - 2026-12-26 회사가 주는 연결이 있는 그룹은 옮기거나 지우거나 이름을 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class RegisteredServerCommands {
 
@@ -115,6 +117,16 @@ final class RegisteredServerCommands {
     }
 
     /**
+     * Whether the group or one of its subgroups has a connection of the company policy, which stays in the group the policy
+     * gives: the group is not renamed, moved or deleted.
+     */
+    static boolean hasPolicyServer(@NotNull DBPDataSourceFolder folder) {
+        List<DBPDataSourceContainer> servers = new ArrayList<>();
+        collectServers(folder.getDataSourceRegistry(), folder, servers);
+        return servers.stream().anyMatch(DBPCompanyPolicy::isPolicyConnection);
+    }
+
+    /**
      * New Server Group: asks for a name and adds the group.
      *
      * @param parentGroup    the group to create it in (null: the top level)
@@ -146,6 +158,9 @@ final class RegisteredServerCommands {
     }
 
     static void renameGroup(@NotNull Component parent, @NotNull DBPDataSourceFolder folder) {
+        if (hasPolicyServer(folder)) {
+            return;
+        }
         DBPDataSourceRegistry registry = folder.getDataSourceRegistry();
         String name = askGroupName(parent, CoreMessages.servers_rename_group_title, CoreMessages.servers_new_name, folder.getName(), registry, folder.getParent());
         if (name == null || name.equals(folder.getName())) {
@@ -166,6 +181,9 @@ final class RegisteredServerCommands {
      * Asks for confirmation (saying where the servers go) and deletes a group with its subgroups; the servers are kept.
      */
     static void deleteGroup(@NotNull Component parent, @NotNull DBPDataSourceFolder folder) {
+        if (hasPolicyServer(folder)) {
+            return;
+        }
         int servers = countServers(folder);
         int subgroups = countSubgroups(folder);
         String target = folder.getParent() == null ? CoreMessages.servers_target_top_level
@@ -209,10 +227,11 @@ final class RegisteredServerCommands {
     }
 
     /**
-     * True if a group may be moved into another group (null: the top level): not into itself or one of its subgroups.
+     * True if a group may be moved into another group (null: the top level): not into itself or one of its subgroups, and
+     * not a group with a connection of the company policy.
      */
     static boolean canMoveGroup(@NotNull DBPDataSourceFolder folder, @Nullable DBPDataSourceFolder target) {
-        return folder.getParent() != target && (target == null || folder.canMoveTo(target));
+        return folder.getParent() != target && (target == null || folder.canMoveTo(target)) && !hasPolicyServer(folder);
     }
 
     /**

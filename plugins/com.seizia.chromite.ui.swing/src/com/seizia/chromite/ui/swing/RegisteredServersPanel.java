@@ -123,6 +123,7 @@ import java.util.Set;
  * - 2026-12-15 서버 메뉴의 읽기 전용 연결 체크 항목(Properties… 뒤, {@link ConnectionCommands#toggleReadOnly}, 앱 변경 372,
  *   docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 읽기 전용 항목을 끔 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-26 회사가 주는 연결과 그 그룹은 옮기기, 이름 바꾸기, 삭제, 내보내기를 끔 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class RegisteredServersPanel extends JPanel {
 
@@ -382,13 +383,14 @@ final class RegisteredServersPanel extends JPanel {
             }));
             popupMenu.add(menuItem(CoreMessages.main_object_explorer, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), () -> host.showInObjectExplorer(container)));
             popupMenu.addSeparator();
-            popupMenu.add(createMoveToMenu(container));
+            boolean policyConnection = DBPCompanyPolicy.isPolicyConnection(container);
+            addPolicyLocked(createMoveToMenu(container), policyConnection);
             popupMenu.addSeparator();
             popupMenu.add(menuItem(CoreMessages.servers_properties, null, () -> ConnectionCommands.edit(this, container)));
             // The menu is filled each time it opens, so the check mark is the saved setting
             JCheckBoxMenuItem readOnlyItem = new JCheckBoxMenuItem(ConnectionMessages.settings_read_only, container.isConnectionReadOnly());
             readOnlyItem.addActionListener(e -> ConnectionCommands.toggleReadOnly(this, container));
-            CompanyPolicyUi.setLocked(readOnlyItem, DBPCompanyPolicy.isReadOnly(container));
+            CompanyPolicyUi.setLocked(readOnlyItem, policyConnection || DBPCompanyPolicy.isReadOnly(container));
             popupMenu.add(readOnlyItem);
             // Only databases that can change the connected user's password; the data source tells it, so a server that is
             // not connected shows the item disabled (as Object Explorer, ContextMenus)
@@ -397,10 +399,11 @@ final class RegisteredServersPanel extends JPanel {
                 popupMenu.add(menuItem(ConnectionMessages.commands_change_password_menu, null, () -> ConnectionCommands.changePassword(container)))
                     .setEnabled(canChangePassword);
             }
-            popupMenu.add(menuItem(CoreMessages.explorer_rename, KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), this::renameSelected));
-            popupMenu.add(menuItem(CoreMessages.explorer_delete, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelected));
+            addPolicyLocked(menuItem(CoreMessages.explorer_rename, KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), this::renameSelected), policyConnection);
+            addPolicyLocked(menuItem(CoreMessages.explorer_delete, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelected), policyConnection);
             popupMenu.addSeparator();
-            popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_export, null, () -> ConnectionTransferCommands.exportConnections(this, container)));
+            addPolicyLocked(menuItem(ConnectionTransferMessages.transfer_menu_export, null,
+                () -> ConnectionTransferCommands.exportConnections(this, container)), policyConnection);
         } else if (selected instanceof DBPDataSourceFolder folder) {
             popupMenu.add(menuItem(CoreMessages.servers_new_registration, null, () -> newServer(folder)));
             popupMenu.add(menuItem(CoreMessages.servers_new_subgroup, null, () -> newGroup(folder, false)));
@@ -409,10 +412,11 @@ final class RegisteredServersPanel extends JPanel {
             popupMenu.add(menuItem(CoreMessages.servers_expand_all, null, () -> setSubtreeExpanded(folder, true)));
             popupMenu.add(menuItem(CoreMessages.explorer_collapse_all, null, () -> setSubtreeExpanded(folder, false)));
             popupMenu.addSeparator();
-            popupMenu.add(createMoveToMenu(folder));
+            boolean policyGroup = RegisteredServerCommands.hasPolicyServer(folder);
+            addPolicyLocked(createMoveToMenu(folder), policyGroup);
             popupMenu.addSeparator();
-            popupMenu.add(menuItem(CoreMessages.explorer_rename, KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), this::renameSelected));
-            popupMenu.add(menuItem(CoreMessages.explorer_delete, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelected));
+            addPolicyLocked(menuItem(CoreMessages.explorer_rename, KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), this::renameSelected), policyGroup);
+            addPolicyLocked(menuItem(CoreMessages.explorer_delete, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelected), policyGroup);
             popupMenu.addSeparator();
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_export, null, () -> ConnectionTransferCommands.exportConnections(this, folder)));
         } else {
@@ -425,6 +429,10 @@ final class RegisteredServersPanel extends JPanel {
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_import, null, () -> ConnectionTransferCommands.importConnections(this)));
             popupMenu.add(menuItem(ConnectionTransferMessages.transfer_menu_export, null, () -> ConnectionTransferCommands.exportConnections(this, null)));
         }
+    }
+
+    private void addPolicyLocked(@NotNull JMenuItem item, boolean locked) {
+        CompanyPolicyUi.setLocked(popupMenu.add(item), locked);
     }
 
     @NotNull
@@ -514,7 +522,7 @@ final class RegisteredServersPanel extends JPanel {
 
     private static boolean canMove(@NotNull Object item, @Nullable DBPDataSourceFolder target) {
         if (item instanceof DBPDataSourceContainer container) {
-            return container.getFolder() != target;
+            return container.getFolder() != target && !DBPCompanyPolicy.isPolicyConnection(container);
         }
         return item instanceof DBPDataSourceFolder folder && RegisteredServerCommands.canMoveGroup(folder, target);
     }

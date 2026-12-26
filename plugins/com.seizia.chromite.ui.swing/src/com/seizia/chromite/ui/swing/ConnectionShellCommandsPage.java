@@ -94,7 +94,7 @@ final class ConnectionShellCommandsPage extends JPanel {
             @Override
             public void mouseClicked(java.awt.event.MouseEvent e) {
                 int index = eventList.locationToIndex(e.getPoint());
-                if (index >= 0 && eventList.getCellBounds(index, index).contains(e.getPoint())
+                if (eventList.isEnabled() && index >= 0 && eventList.getCellBounds(index, index).contains(e.getPoint())
                     && e.getX() - eventList.getCellBounds(index, index).x < new JCheckBox().getPreferredSize().width) {
                     toggle(eventModel.get(index));
                 }

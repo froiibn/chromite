@@ -74,6 +74,7 @@ import java.util.Set;
  * - 2026-11-06 최초 작성: 고급 연결 설정 (docs/chromite/swing-conn-advanced.md)
  * - 2026-11-06 화면 문구를 ConnectionMessages로 옮김(OS 언어를 따름)
  * - 2026-11-08 BigQuery OAuth 종류·키 파일, Snowflake Role·Authenticator, Spanner 키 파일 (docs/chromite/swing-conn-advanced.md "1. 인증 방식")
+ * - 2026-12-26 로그인에 드는 항목({@link Extra#isLogin}) (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class ConnectionAuthExtras {
 
@@ -98,6 +99,14 @@ final class ConnectionAuthExtras {
          * The model is selected: writes the fields.
          */
         abstract void saveSettings(@NotNull DataSourceDescriptor target);
+
+        /**
+         * The fields belong to the user's login and are saved with it, not with the connection: the user of a connection of
+         * the company policy may change them.
+         */
+        boolean isLogin() {
+            return false;
+        }
 
         /**
          * Another model is selected: removes what this model's fields wrote.
@@ -227,6 +236,11 @@ final class ConnectionAuthExtras {
                     }
                 }
             }
+        }
+
+        @Override
+        boolean isLogin() {
+            return true;
         }
 
         @Override
@@ -413,6 +427,11 @@ final class ConnectionAuthExtras {
                 authenticator = configuration.getProviderProperty(SnowflakeConstants.PROP_AUTHENTICATOR);
             }
             authenticatorCombo.setSelectedItem(toLabel(CommonUtils.notEmpty(authenticator)));
+        }
+
+        @Override
+        boolean isLogin() {
+            return true;
         }
 
         @Override

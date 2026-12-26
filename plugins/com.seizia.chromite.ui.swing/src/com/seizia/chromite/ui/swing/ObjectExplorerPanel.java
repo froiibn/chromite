@@ -367,6 +367,7 @@ import java.util.regex.Pattern;
  * - 2026-12-25 CREATE 대상 창을 여는 곳을 {@link #openCreateScript}로 나눔: Object Details의 DDL 탭도 같은 길로 연다 (작업 705,
  *   docs/chromite/swing-explorer-productivity.md "DDL 탭의 쿼리 창에서 열기")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 읽기 전용 항목을 끔 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-26 회사가 주는 연결은 이름 바꾸기, 삭제, 읽기 전용 항목을 끔 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -1685,7 +1686,8 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.setApplies(compareSchemasAction, projectPlace || scopeNode);
         compareSchemasAction.setEnabled(project);
         ContextMenus.set(editConnectionAction, connectionNode, true);
-        boolean policyReadOnly = connectionNode && dataSource != null && DBPCompanyPolicy.isReadOnly(dataSource);
+        boolean policyConnection = connectionNode && dataSource != null && DBPCompanyPolicy.isPolicyConnection(dataSource);
+        boolean policyReadOnly = policyConnection || connectionNode && dataSource != null && DBPCompanyPolicy.isReadOnly(dataSource);
         ContextMenus.set(readOnlyAction, connectionNode, !policyReadOnly);
         readOnlyAction.putValue(Action.SHORT_DESCRIPTION, policyReadOnly ? ModelMessages.company_policy_locked : null);
         readOnlyAction.putValue(Action.SELECTED_KEY, connectionNode && dataSource != null && dataSource.isConnectionReadOnly());
@@ -1694,13 +1696,15 @@ final class ObjectExplorerPanel extends JPanel {
         boolean canChangePassword = connectionNode && ConnectionCommands.getPasswordManager(dataSource) != null;
         ContextMenus.set(changePasswordAction, canChangePassword || connectionNode && !connected, canChangePassword);
         ContextMenus.set(renameAction, connectionNode || ExplorerObjectCommands.appliesRename(getSelectedNavigatorNode()),
-            connectionNode || ExplorerObjectCommands.canRename(getSelectedNavigatorNode()));
+            connectionNode ? !policyConnection : ExplorerObjectCommands.canRename(getSelectedNavigatorNode()));
+        renameAction.putValue(Action.SHORT_DESCRIPTION, policyConnection ? ModelMessages.company_policy_locked : null);
         boolean principal = SecurityCommands.canOpenProperties(object);
         boolean agentObject = AgentCommands.canDelete(getSelectedNavigatorNode());
         boolean schedulerObject = SchedulerCommands.canDelete(getSelectedNavigatorNode());
         boolean ownDelete = connectionNode || principal || agentObject || schedulerObject;
         ContextMenus.set(deleteAction, ownDelete || ExplorerObjectCommands.appliesDelete(getSelectedNavigatorNodes()),
-            ownDelete || ExplorerObjectCommands.canDelete(getSelectedNavigatorNodes()));
+            ownDelete ? !policyConnection : ExplorerObjectCommands.canDelete(getSelectedNavigatorNodes()));
+        deleteAction.putValue(Action.SHORT_DESCRIPTION, policyConnection ? ModelMessages.company_policy_locked : null);
         objectCommands.update(getSelectedNavigatorNodes());
         maintenanceCommands.update(getSelectedNavigatorNodes());
         ContextMenus.set(principalPropertiesAction, principal || agentObject || schedulerObject, true);

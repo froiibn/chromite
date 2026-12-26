@@ -20,11 +20,13 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourcePermission;
 import com.seizia.chromite.model.messages.ModelMessages;
+import com.seizia.chromite.runtime.DBWorkbench;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -47,12 +49,13 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 Chromite Agent와 MCP 서버의 제한, 도구 권한의 상한 (작업 739, docs/chromite/company-policy.md "Chromite Agent와 MCP 서버")
+ * - 2026-12-26 회사가 주는 연결. 연결 규칙은 그 연결을 더 엄하게만 바꾼다 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 public final class DBPCompanyPolicy {
 
     private static final Log log = Log.getLog(DBPCompanyPolicy.class);
 
-    private static final DBPCompanyPolicy NONE = new DBPCompanyPolicy(null, null, null, List.of(), List.of(), AgentOptions.NONE);
+    private static final DBPCompanyPolicy NONE = new DBPCompanyPolicy(null, null, null, List.of(), List.of(), List.of(), AgentOptions.NONE);
 
     private static volatile DBPCompanyPolicy current = NONE;
 
@@ -140,6 +143,33 @@ public final class DBPCompanyPolicy {
         }
     }
 
+    /**
+     * A connection the company gives to every user.
+     *
+     * @param id         the ID of the connection: that of the file with a prefix, so that no connection of the user has it
+     * @param host       null with {@code url}, or when the database needs none (a file)
+     * @param user       the user name before the user enters their own, null when the policy gives none
+     * @param authModel  the ID of the authentication kind, null for the driver's own
+     * @param typeId     the ID of the connection type, null for the default one
+     * @param folder     the path of the server group, null for the top level
+     */
+    public record ConnectionOptions(
+        @NotNull String id,
+        @NotNull String name,
+        @NotNull String providerId,
+        @NotNull String driverId,
+        @Nullable String host,
+        @Nullable Integer port,
+        @Nullable String database,
+        @Nullable String url,
+        @Nullable String user,
+        @Nullable String authModel,
+        @Nullable String typeId,
+        boolean readOnly,
+        @Nullable String folder
+    ) {
+    }
+
     @Nullable
     private final Path file;
     @Nullable
@@ -148,6 +178,7 @@ public final class DBPCompanyPolicy {
     private final String error;
     private final Map<String, TypeOptions> types;
     private final List<DBPCompanyPolicyRule> rules;
+    private final Map<String, ConnectionOptions> connections;
     private final AgentOptions agent;
 
     DBPCompanyPolicy(
@@ -156,6 +187,7 @@ public final class DBPCompanyPolicy {
         @Nullable String error,
         @NotNull List<TypeOptions> types,
         @NotNull List<DBPCompanyPolicyRule> rules,
+        @NotNull List<ConnectionOptions> connections,
         @NotNull AgentOptions agent
     ) {
         this.file = file;
@@ -166,6 +198,10 @@ public final class DBPCompanyPolicy {
             this.types.put(type.id(), type);
         }
         this.rules = rules;
+        this.connections = new LinkedHashMap<>();
+        for (ConnectionOptions connection : connections) {
+            this.connections.put(connection.id(), connection);
+        }
         this.agent = agent;
     }
 
@@ -181,7 +217,8 @@ public final class DBPCompanyPolicy {
         if (policy.error != null) {
             log.error("Company policy " + file + " can't be used: " + policy.error);
         } else {
-            log.info("Company policy " + file + ": " + policy.types.size() + " connection types, " + policy.rules.size() + " connection rules");
+            log.info("Company policy " + file + ": " + policy.types.size() + " connection types, " + policy.rules.size() + " connection rules, "
+                + policy.connections.size() + " connections");
         }
         current = policy;
     }
@@ -258,10 +295,25 @@ public final class DBPCompanyPolicy {
     }
 
     /**
+     * The connections the company gives, by their ID.
+     */
+    @NotNull
+    public Map<String, ConnectionOptions> getConnections() {
+        return connections;
+    }
+
+    /**
+     * Whether the company gives the connection: the user changes only their login and how it is shown.
+     */
+    public static boolean isPolicyConnection(@NotNull DBPDataSourceContainer container) {
+        return current.connections.containsKey(container.getId());
+    }
+
+    /**
      * Whether {@link #judge} can force anything on a connection.
      */
     public boolean isJudging() {
-        return error != null || !rules.isEmpty();
+        return error != null || !rules.isEmpty() || !connections.isEmpty();
     }
 
     /**
@@ -278,7 +330,8 @@ public final class DBPCompanyPolicy {
         if (error != null) {
             return new Verdict(null, true, Map.of());
         }
-        if (rules.isEmpty()) {
+        ConnectionOptions given = connections.get(container.getId());
+        if (rules.isEmpty() && given == null) {
             return Verdict.NONE;
         }
         DBPCompanyPolicyRule.Target target = DBPCompanyPolicyRule.Target.of(container, driver, configuration);
@@ -293,7 +346,38 @@ public final class DBPCompanyPolicy {
                 agentTools = stricter(agentTools, rule.agentTools());
             }
         }
+        if (given != null) {
+            readOnly |= given.readOnly();
+            if (given.typeId() != null && (typeId == null || !isAsStrict(typeId, given.typeId()))) {
+                typeId = given.typeId();
+            }
+        }
         return new Verdict(typeId, readOnly, agentTools);
+    }
+
+    /**
+     * Whether a connection type protects at least as much as another one in everything it protects: only then a rule changes
+     * the type of a connection the company gives.
+     */
+    private boolean isAsStrict(@NotNull String typeId, @NotNull String otherId) {
+        DBPDataSourceProviderRegistry registry = DBWorkbench.getPlatform().getDataSourceProviderRegistry();
+        DBPConnectionType type = registry.getConnectionType(typeId, DBPConnectionType.DEFAULT_TYPE);
+        DBPConnectionType other = registry.getConnectionType(otherId, DBPConnectionType.DEFAULT_TYPE);
+        Map<String, ToolLimit> tools = getAgentTools(typeId);
+        return (!type.isAutocommit() || other.isAutocommit())
+            && (type.isConfirmExecute() || !other.isConfirmExecute())
+            && (type.isConfirmDataChange() || !other.isConfirmDataChange())
+            && (type.isTypeNameBeforeWrites() || !other.isTypeNameBeforeWrites())
+            && (other.getWriteHours() == null || other.getWriteHours().equals(type.getWriteHours()))
+            && Arrays.stream(DBPDataSourcePermission.values())
+                .allMatch(permission -> !type.hasModifyPermission(permission) || other.hasModifyPermission(permission))
+            && stricter(tools, getAgentTools(otherId)).equals(tools);
+    }
+
+    @NotNull
+    private Map<String, ToolLimit> getAgentTools(@NotNull String typeId) {
+        TypeOptions type = types.get(typeId);
+        return type == null ? Map.of() : type.agentTools();
     }
 
     /**
@@ -344,10 +428,7 @@ public final class DBPCompanyPolicy {
         Map<String, ToolLimit> limits = current.agent.tools();
         if (container != null) {
             DBPConnectionConfiguration configuration = container.getConnectionConfiguration();
-            TypeOptions type = current.types.get(configuration.getConnectionType().getId());
-            if (type != null) {
-                limits = stricter(limits, type.agentTools());
-            }
+            limits = stricter(limits, current.getAgentTools(configuration.getConnectionType().getId()));
             limits = stricter(limits, configuration.getPolicyVerdict().agentTools());
         }
         return stricter(limits.get(toolId), limits.get(classKey));

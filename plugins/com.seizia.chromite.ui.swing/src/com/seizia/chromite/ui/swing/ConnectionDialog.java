@@ -32,6 +32,7 @@ import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.connection.DBPAuthInfo;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.connection.DBPDriver;
@@ -144,6 +145,7 @@ import java.util.StringTokenizer;
  * - 2026-12-21 기본 연결 이름(50자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음. 전에는 반쪽이 남아 저장된 이름이 깨졌다(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-26 새 연결의 읽기 전용 칸은 고른 연결 유형을 따름({@link ConnectionSettingsPanel#followTypeReadOnly}) (작업 722,
  *   docs/chromite/production-protection.md "새 연결을 읽기 전용으로")
+ * - 2026-12-26 회사가 주는 연결은 드라이버를 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -201,7 +203,9 @@ final class ConnectionDialog extends JDialog {
             List<DBPDriver> drivers = DatabaseTypeCombo.getReplacementDrivers(driver);
             databaseTypeCombo = new DatabaseTypeCombo(driver, drivers, this::driverSelected);
             // An open connection keeps its driver: its sessions are not closed under the user
-            if (isConnectedOrConnecting(original)) {
+            if (DBPCompanyPolicy.isPolicyConnection(original)) {
+                CompanyPolicyUi.setLocked(databaseTypeCombo, true);
+            } else if (isConnectedOrConnecting(original)) {
                 databaseTypeCombo.setEnabled(false);
                 databaseTypeCombo.setToolTipText(NLS.bind(ConnectionMessages.dialog_driver_connected, original.getName()));
             } else {

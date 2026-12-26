@@ -58,6 +58,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 드라이버 설정도 사용자의 것이므로 URL 틀로 만든 URL과 고친 기본 속성도 모으고, "임베디드"는 고치기 전의 값으로 봄. 클래스를 바꾼 드라이버는
  *   사용자가 등록한 것처럼 어느 포트에나 맞게 함 (작업 754)
  * - 2026-12-26 Chromite Agent 도구의 상한 (작업 739)
+ * - 2026-12-27 {@code *}가 여럿인 글과 콜론이 많은 IPv6 주소가 긴 이름에서 몇 초씩 걸리지 않게 함. 맞는 것은 같다 (작업 740)
  *
  * @param host     pattern of {@link #pattern}, null for any
  * @param port     null for any
@@ -92,7 +93,7 @@ record DBPCompanyPolicyRule(
     // what follows each '@' is read, not only the last. Oracle: @host:port:sid, @//host, @tcps://host, @tcps:host
     private static final Pattern HOST_LIST = Pattern.compile("(?://|@\\s*(?:\\w+:(?=//)|(?i:tcps?):)?(?://)?)([^/?#]*)"); //$NON-NLS-1$
     // The third part of host:port:sid is a database
-    private static final Pattern IPV6_HOST = Pattern.compile("\\[([^\\[\\]]*:[^\\[\\]]*:[^\\[\\]]*)](?:\\s*:(.*))?"); //$NON-NLS-1$
+    private static final Pattern IPV6_HOST = Pattern.compile("\\[([^\\[\\]:]*:[^\\[\\]:]*:[^\\[\\]]*)](?:\\s*:(.*))?"); //$NON-NLS-1$
     private static final Pattern HOST_PORT_SID = Pattern.compile("([^:]+:\\s*\\d+\\s*):([^:]+)"); //$NON-NLS-1$
     private static final Pattern PORT = Pattern.compile("[0-9]{1,5}"); //$NON-NLS-1$
     // ;user=name@company.com of SQL Server URLs: no host
@@ -144,13 +145,22 @@ record DBPCompanyPolicyRule(
     }
 
     /**
-     * The pattern of a text in the policy: without case, {@code *} stands for any characters.
+     * The pattern of a text in the policy: without case, {@code *} stands for any characters. What stands between two {@code *}
+     * is taken where it comes first and stays there: a later place matches nothing more, and trying them all takes seconds for a
+     * few {@code *} and a long host name.
      */
     @NotNull
     static Pattern pattern(@NotNull String text) {
-        StringBuilder regex = new StringBuilder();
-        for (String part : text.split("\\*", -1)) { //$NON-NLS-1$
-            regex.append(regex.isEmpty() ? "" : ".*").append(part.isEmpty() ? "(?:)" : Pattern.quote(part)); //$NON-NLS-1$
+        String[] parts = text.split("\\*", -1); //$NON-NLS-1$
+        int last = parts.length - 1;
+        StringBuilder regex = new StringBuilder(Pattern.quote(parts[0]));
+        for (int i = 1; i < last; i++) {
+            if (!parts[i].isEmpty()) {
+                regex.append("(?>.*?").append(Pattern.quote(parts[i])).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        if (last > 0) {
+            regex.append(".*").append(Pattern.quote(parts[last])); //$NON-NLS-1$
         }
         return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.DOTALL);
     }

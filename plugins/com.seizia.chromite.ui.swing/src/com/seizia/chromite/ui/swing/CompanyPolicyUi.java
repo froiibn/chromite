@@ -27,6 +27,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 
 import java.awt.*;
+import java.util.Set;
 import javax.swing.*;
 
 /**
@@ -38,6 +39,7 @@ import javax.swing.*;
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 738, docs/chromite/company-policy.md "사용자에게 보이는 것")
  * - 2026-12-26 폼 하나를 통째로 잠그기({@link #setAllLocked}): 회사 정책이 허용하지 않은 AI 제공자 (작업 739)
+ * - 2026-12-26 폼을 잠그되 일부는 남기기: 회사가 주는 연결은 로그인과 보기만 바꾼다 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  */
 final class CompanyPolicyUi {
 
@@ -65,12 +67,25 @@ final class CompanyPolicyUi {
     }
 
     /**
-     * Turns every setting of a form off: the fields and buttons in the form and in the panels of its rows.
+     * Turns every setting of a form off: the fields and buttons in the form, in the panels of its rows and in its tabs.
      */
     static void setAllLocked(@NotNull Container form) {
+        setAllLocked(form, Set.of());
+    }
+
+    /**
+     * @param free what stays on, with all that is in it
+     */
+    static void setAllLocked(@NotNull Container form, @NotNull Set<Component> free) {
         for (Component child : form.getComponents()) {
-            if (child instanceof JPanel panel) {
-                setAllLocked(panel);
+            if (free.contains(child)) {
+                continue;
+            }
+            if (child instanceof JPanel || child instanceof JTabbedPane) {
+                setAllLocked((Container) child, free);
+            } else if (child instanceof JScrollPane scrollPane) {
+                // Not the scroll bars
+                setAllLocked(scrollPane.getViewport(), free);
             } else if (child instanceof JComponent component && !(child instanceof JLabel)) {
                 setLocked(component, true);
             }

@@ -78,6 +78,7 @@ public class ModelMessages extends NLS {
     public static String company_policy_agent_off;
     public static String company_policy_agent_provider_refused;
     public static String company_policy_error_access;
+    public static String company_policy_error_driver;
     public static String company_policy_error_duplicate;
     public static String company_policy_error_encoding;
     public static String company_policy_error_folder;
@@ -85,6 +86,7 @@ public class ModelMessages extends NLS {
     public static String company_policy_error_key;
     public static String company_policy_error_missing;
     public static String company_policy_error_position;
+    public static String company_policy_error_secret;
     public static String company_policy_error_type;
     public static String company_policy_error_value;
     public static String company_policy_error_version;
