@@ -58,6 +58,7 @@ import java.util.*;
  * 변경 이력:
  * - 2026-11-12 Chromite: 쿼리의 메타데이터를 읽으려고 쿼리를 실행할 때({@link #getAttributes}), 연결이 끊기면 읽기만 하는 쿼리만 다시
  *   실행한다({@code SQLQueryRecovery.canReadAgain}, 앱 변경 #86, docs/chromite/transactions.md "연결이 끊긴 쿼리")
+ * - 2026-12-26 Chromite: 그 실행이 실패해도 결과 창의 열린 트랜잭션이 중단되지 않게 저장점을 둠 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 public class DTUtils {
 
@@ -264,13 +265,15 @@ public class DTUtils {
             boolean mayRepeat = SQLQueryRecovery.canReadAgain(container);
             DBExecUtils.tryExecuteRecover(monitor, context.getDataSource(), monitor1 -> {
                 final MetadataReceiver receiver = new MetadataReceiver(container);
-                try (DBCSession session = context.openSession(monitor1, DBCExecutionPurpose.META, "Read query meta data")) {
+                try (DBCSession session = context.openSession(monitor1, DBCExecutionPurpose.META, "Read query meta data");
+                     SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
                     AbstractExecutionSource executionSource = new AbstractExecutionSource(
                         container,
                         session.getExecutionContext(),
                         controller
                     );
                     container.readData(executionSource, session, receiver, null, 0, 1, DBSDataContainer.FLAG_NONE, 1);
+                    guard.succeeded();
                 } catch (DBException e) {
                     if (!mayRepeat) {
                         DBExecUtils.preventRecovery();

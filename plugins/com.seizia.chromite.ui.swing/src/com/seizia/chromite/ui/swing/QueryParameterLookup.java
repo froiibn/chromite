@@ -73,6 +73,8 @@ import java.util.function.BiConsumer;
  *   (앱 변경 728, docs/chromite/swing-query-library.md "조회 목록 읽기")
  * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 쓰는 조회 쿼리를 보내지 않음. 질문이 열려 있는 동안 시간이 끝날 수 있어 답을 받은 뒤에 다시 봄
  *   (작업 722, docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 세션이 하나인 연결에서 사용자가 자동 커밋에서 BEGIN으로 연 트랜잭션도 열린 트랜잭션으로 봄: 실패한 조회 쿼리가 그것을 중단시켰다
+ *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 final class QueryParameterLookup extends AbstractJob {
 
@@ -220,7 +222,8 @@ final class QueryParameterLookup extends AbstractJob {
             throw new DBException(ToolsMessages.library_not_connected);
         }
         DBCTransactionManager transactions = DBUtils.getTransactionManager(context);
-        if (transactions != null && !transactions.isAutoCommit() || QMUtils.isTransactionActive(context)) {
+        if (transactions != null && !transactions.isAutoCommit() || QMUtils.isTransactionActive(context)
+            || QMUtils.isAutoCommitTransactionOpen(context)) {
             throw new DBException(ToolsMessages.param_dialog_error_shared_transaction);
         }
         DBCExecutionContextDefaults<?, ?> current = context.getContextDefaults();

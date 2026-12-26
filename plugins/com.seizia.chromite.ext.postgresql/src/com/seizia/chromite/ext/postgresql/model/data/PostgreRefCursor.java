@@ -39,6 +39,9 @@ import java.sql.SQLException;
  * - 2026-12-16 {@link #openResultSet(DBCSession, long)}: 처음 몇 행만 여는 길({@code FETCH FORWARD n}). {@code FETCH ALL}은 유틸리티 문장이라
  *   서버가 커서를 끝까지 실행해 모은 뒤 첫 행을 돌려준다. 처음 행만 쓰는 쪽(결과 표의 커서 칸, 앱 변경 414)이 쓰지 않을 행까지 서버에서 실행시키지 않게.
  *   {@link #openResultSet(DBCSession)}는 그대로 모든 행이다 (docs/chromite/swing-value-editors.md "커서 보기")
+ * - 2026-12-26 {@link #release}가 이 클래스로 읽은 커서만 닫음. 없는 커서의 이름(테이블에 저장한 값)이면 실패한 {@code CLOSE}가 사용자의 트랜잭션을
+ *   중단시켰고, 자동 커밋에서는 읽지도 않은 사용자의 커서를 닫아 이어지는 {@code FETCH}가 실패했다
+ *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 public class PostgreRefCursor implements DBDCursor {
 
@@ -46,13 +49,13 @@ public class PostgreRefCursor implements DBDCursor {
 
     private final JDBCSession session;
     private String cursorName;
+    // Its rows were read here: the cursor exists
     private boolean isOpen;
     private JDBCStatement cursorStatement;
 
     public PostgreRefCursor(JDBCSession session, @NotNull String cursorName) throws SQLException {
         this.session = session;
         this.cursorName = cursorName;
-        this.isOpen = true;
     }
 
     @Nullable
@@ -98,6 +101,7 @@ public class PostgreRefCursor implements DBDCursor {
                 cursorStatement.close();
             }
             JDBCUtils.executeStatement(this.session, "MOVE ABSOLUTE 0 IN \"" + cursorName + "\"");
+            isOpen = true;
             cursorStatement = this.session.createStatement();
             return cursorStatement.executeQuery("FETCH ALL IN \"" + cursorName + "\"");
         } catch (SQLException e) {
@@ -120,6 +124,7 @@ public class PostgreRefCursor implements DBDCursor {
                 cursorStatement.close();
             }
             JDBCUtils.executeStatement(this.session, "MOVE ABSOLUTE 0 IN \"" + cursorName + "\"");
+            isOpen = true;
             cursorStatement = this.session.createStatement();
             return cursorStatement.executeQuery("FETCH FORWARD " + Math.max(maxRows, 1) + " IN \"" + cursorName + "\"");
         } catch (SQLException e) {

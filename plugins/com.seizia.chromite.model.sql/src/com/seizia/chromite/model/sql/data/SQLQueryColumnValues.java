@@ -37,6 +37,7 @@ import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSavepoint;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -81,7 +82,7 @@ import java.util.List;
  *     ({@link QMUtils#isNothingToLose}) 저장점 없이 읽고 실패하면 트랜잭션 전체를 롤백한다(그 트랜잭션은 읽기의 것). 저장점은 그 자체로 Oracle·SQL Server에서
  *     트랜잭션을 열어, 아무것도 없던 창에 값 목록을 열 때마다 열린 트랜잭션이 보였기 때문이다. 쥐었으면 저장점을 드라이버에 직접 잡아 보고
  *     ({@code supportsSavepoints()}는 JDBC에서 늘 거짓) 실패하면 저장점까지만 되돌린다. 잡지 못하면(드라이버에 없음) 아무것도 되돌리지 않는다.
- *     사용자의 변경은 커밋하거나 되돌리지 않는다.</li>
+ *     사용자의 변경은 커밋하거나 되돌리지 않는다. 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션은 {@link SessionStatementGuard}가 지킨다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -98,6 +99,7 @@ import java.util.List;
  *   (docs/chromite/swing-grid-column-filters.md "같은 실행 문맥인 이유")
  * - 2026-12-26 세션이 결과가 나온 DB·스키마에 없으면 읽지 않고 거절({@link SQLQueryDataContainer#checkResultPlace}). 저장점을 잡기 전에 본다
  *   (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
+ * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션도 실패한 읽기가 중단시키지 않음 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 public final class SQLQueryColumnValues {
 
@@ -197,10 +199,11 @@ public final class SQLQueryColumnValues {
                 }
             }
             boolean readFailed = true;
-            try {
+            try (SessionStatementGuard guard = SessionStatementGuard.beginInAutoCommit(session)) {
                 valuesContainer.readData(new AbstractExecutionSource(valuesContainer, context, SQLQueryColumnValues.class, valuesQuery),
                     session, receiver, null, 0, limit + 1L, DBSDataContainer.FLAG_REFRESH, 0);
                 readFailed = false;
+                guard.succeeded();
             } finally {
                 if (readFailed && (ownTransaction || savepoint != null)) {
                     // Only the value read is undone (PostgreSQL leaves the whole transaction aborted after it fails): the

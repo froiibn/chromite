@@ -52,6 +52,7 @@ import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -161,6 +162,8 @@ import java.util.function.Consumer;
  * - 2026-12-26 자동 커밋에서 사용자가 BEGIN으로 연 트랜잭션이 있으면 그 안에서 저장하고 끝내지 않음. 전에는 자동 커밋을 껐다 켜, 저장이 성공하면
  *   사용자의 트랜잭션이 커밋되고 실패하면 통째로 롤백되었으며 SQLite는 저장을 거절했다 (작업 751, docs/chromite/swing-grid-editing.md
  *   "자동 커밋에서 BEGIN으로 연 트랜잭션 안의 저장")
+ * - 2026-12-26 저장한 행을 다시 읽다 실패해도 열린 트랜잭션이 중단되지 않게 저장점을 둠: 저장되었다고 보인 변경이 커밋에서 롤백되었다
+ *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -820,7 +823,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 Map<ResultSetEditModel.Row, Object[][]> refreshed = new LinkedHashMap<>();
-                try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.USER_FILTERED, "Refresh row(s) after insert/update")) {
+                try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.USER_FILTERED, "Refresh row(s) after insert/update");
+                     SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
                     AbstractExecutionSource source = new AbstractExecutionSource(dataContainer, context, model);
                     for (int i = 0; i < keyedRows.size(); i++) {
                         DisplayRowReceiver receiver = new DisplayRowReceiver(bindings);
@@ -829,8 +833,9 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                             refreshed.put(keyedRows.get(i), new Object[][]{receiver.getRowValues(), receiver.display});
                         }
                     }
+                    guard.succeeded();
                 } catch (Throwable e) {
-                    // The save itself succeeded; the grid keeps the values as entered
+                    // The save itself succeeded; the grid keeps the values as entered, and the guard the open transaction with them
                     log.warn("Error refreshing rows after save", e);
                 }
                 SwingUtilities.invokeLater(() -> done.accept(refreshed));
