@@ -97,6 +97,8 @@ import java.util.regex.Pattern;
  *   보였고, 실패하거나 취소하면 빈 채로 남았다 (작업 750, docs/chromite/generic-refresh.md "MySQL·MariaDB")
  * - 2026-12-26 {@link #initialize}가 MariaDB에서 공간 데이터 형식 8개를 새로 고칠 때마다 목록에 다시 더하지 않음
  *   (작업 752, docs/chromite/generic-refresh.md "MariaDB의 공간 데이터 형식")
+ * - 2026-12-26 {@link #getResultReading}: 행을 조금씩 받는 읽기 중에는 다른 세션의 문장이 기다린다 (작업 746, docs/chromite/transactions.md
+ *   "다른 세션이 결과를 읽는 동안")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -971,6 +973,22 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     @NotNull
     public MySQLCatalog createCatalogInstance(@NotNull MySQLDataSource owner, @NotNull JDBCResultSet resultSet) {
         return new MySQLCatalog(owner, resultSet);
+    }
+
+    /**
+     * Without a fetch size both drivers receive the whole result in execute. The MariaDB driver streams with any fetch
+     * size, Connector/J with {@link Integer#MIN_VALUE}: when another thread runs a statement meanwhile, the MariaDB driver
+     * returned rows twice, and Connector/J refuses the statement. Connector/J ignores another fetch size unless the
+     * connection uses cursors ({@code useCursorFetch}), which it does not tell here.
+     */
+    @NotNull
+    @Override
+    public JDBCResultReading getResultReading(@Nullable Statement statement) throws SQLException {
+        int fetchSize = statement == null ? 0 : statement.getFetchSize();
+        if (fetchSize == 0) {
+            return JDBCResultReading.RECEIVED;
+        }
+        return isMariaDB() || fetchSize == Integer.MIN_VALUE ? JDBCResultReading.EXCLUSIVE : JDBCResultReading.SHARED;
     }
 
     public boolean isMariaDB() {

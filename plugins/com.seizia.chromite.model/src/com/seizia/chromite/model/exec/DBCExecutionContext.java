@@ -37,6 +37,7 @@ import com.seizia.chromite.model.struct.DBSInstance;
  *
  * 변경 이력:
  * - 2026-11-28 {@link #getServerSessionId()} (앱 변경 #193, docs/chromite/swing-sql-editor-session-ui.md "탭의 세션 번호")
+ * - 2026-12-26 {@link #isCancelHeld()}: 쿼리 창이 중지가 늦는 까닭을 보인다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  */
 public interface DBCExecutionContext extends DBPObject, DBPCloseableObject, DBPContextWithAttributes {
 
@@ -139,5 +140,13 @@ public interface DBCExecutionContext extends DBPObject, DBPCloseableObject, DBPC
     @Nullable
     default String getServerSessionId() {
         return null;
+    }
+
+    /**
+     * Whether a cancel asked for on this context is held because another session reads a result on the same connection, which
+     * the cancel would stop too. Never waits nor calls the server, any thread.
+     */
+    default boolean isCancelHeld() {
+        return false;
     }
 }

@@ -65,6 +65,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -90,11 +91,14 @@ import java.util.regex.Pattern;
  * - 2026-12-06 {@link #discoverErrorType}: 트랜잭션 블록 안에서 실행할 수 없는 문장의 거절(25001, 서버 루틴 PreventInTransactionBlock)을
  *   {@link DBPErrorAssistant.ErrorType#TRANSACTION_NOT_ALLOWED}로. 같은 25001인 SET TRANSACTION("must be called before any query")은
  *   자동 커밋으로 풀리지 않으므로 넣지 않는다(앱 변경 #268, docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
+ * - 2026-12-26 {@link #getResultReading}: 커서로 읽는 결과만 취소를 미룬다 (작업 746, docs/chromite/transactions.md
+ *   "다른 세션이 결과를 읽는 동안")
  */
 public class PostgreDataSource extends JDBCDataSource implements DBSInstanceContainer, DBPAdaptable,
     DBPObjectStatisticsCollector {
 
     private static final Log log = Log.getLog(PostgreDataSource.class);
+    private static final String PGJDBC_PACKAGE = "org.postgresql."; //$NON-NLS-1$
 
     private DatabaseCache databaseCache;
     private SettingCache settingCache;
@@ -791,6 +795,24 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
             }
         }
         return super.getAdapter(adapter);
+    }
+
+    /**
+     * pgjdbc reads with a cursor only with a fetch size in manual commit, and receives the whole result in execute
+     * otherwise. A canceled statement aborts the transaction, and the cursor with it. Another driver (Redshift) is not known
+     * to do so.
+     */
+    @NotNull
+    @Override
+    public JDBCResultReading getResultReading(@Nullable Statement statement) throws SQLException {
+        if (statement == null) {
+            return JDBCResultReading.RECEIVED;
+        }
+        if (!statement.getClass().getName().startsWith(PGJDBC_PACKAGE)) {
+            return super.getResultReading(statement);
+        }
+        return statement.getFetchSize() > 0 && !statement.getConnection().getAutoCommit()
+            ? JDBCResultReading.ENDED_BY_CANCEL : JDBCResultReading.RECEIVED;
     }
 
     @Override

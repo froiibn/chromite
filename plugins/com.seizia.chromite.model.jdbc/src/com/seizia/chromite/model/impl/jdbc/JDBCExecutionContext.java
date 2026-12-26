@@ -48,15 +48,23 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.awt.EventQueue;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.ThreadMXBean;
 import java.lang.reflect.InvocationTargetException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Savepoint;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -66,6 +74,7 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * JDBCExecutionContext.
@@ -149,6 +158,14 @@ import java.util.function.Consumer;
  * - 2026-12-26 {@link #setAutoCommit}: 쿼리 관리자에는 드라이버가 답한 방식을 기록한다. 전에는 실패한 전환도 바뀐 것으로 기록해, 상태 줄의
  *   트랜잭션 표시와 도구 막대·세션의 커밋 방식이 서로 달랐다 (작업 748, docs/chromite/transactions.md "실패한 전환").
  *   {@link #readEndedTransaction}: 자동 커밋에서 BEGIN으로 연 트랜잭션을 SQLite가 오류로 롤백하면 끝을 기록한다
+ * - 2026-12-26 다 읽지 않은 결과를 세션·스레드와 함께 기억한다({@link #resultOpened}). 전에는 execute 호출만 알아, 다른 세션이 행을 읽는 동안
+ *   보낸 취소가 그 읽기를 멈췄다(SQLite, PostgreSQL 커서). MariaDB는 행을 두 번 주거나 오류 없이 중간에서 끝냈다. 드라이버마다
+ *   ({@link JDBCResultReading}) 취소를 읽기가 끝날 때까지 미루거나({@link #cancelCall}), 문장이 앱에서 기다리거나, 남은 결과를 문장 앞에서
+ *   받는다. 커밋·롤백·저장점과 {@code DatabaseMetaData}도 MariaDB의 읽기를 기다리고, 서버 상태 확인은 건너뛰었다가 읽기가 끝난 뒤 묻는다.
+ *   상태 확인은 실행 중인 문장도 앱에서 기다린다: 드라이버 안에서 기다리면 제한 시간(5초)의 취소가 그 문장을 멈췄다(PostgreSQL).
+ *   상태 확인이 도는 동안의 취소는 확인이 끝날 때까지 미룬다: 확인이 취소되면 PostgreSQL이 사용자의 트랜잭션을 중단시켰다(작업 759에서 재현).
+ *   문장 앞의 메타데이터 조회에서 버려진 중지는 이어지는 사용자의 문장을 막는다({@link #checkUndeliveredCancel}).
+ *   연결을 끊으면 기다리던 문장은 실행되지 않고 끝난다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -164,6 +181,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // Longest wait at the cancel gate, for a driver call and for a cancel. The PostgreSQL driver gives up sending a cancel
     // after 10 s (cancelSignalTimeout); a cancel that hangs longer must not hold the session.
     static final long CANCEL_GATE_TIMEOUT_MS = 10_000;
+    // How often a statement that waits for another session's read checks that the read does not wait for it
+    private static final long READER_CHECK_MS = 500;
+    private static final long HELD_CANCEL_RETRY_MS = 200;
+    // How often a transaction probe that a commit or rollback overtook is asked again
+    private static final int PROBE_RETRIES = 2;
+    // Longest wait of a transaction probe for a statement of another thread
+    private static final int PROBE_WAIT_SECONDS = 5;
 
     private volatile Connection connection;
     // The server's number of the session of this connection (JDBCServerSessionIdReader), read once when it opens
@@ -202,12 +226,30 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private final ReentrantLock connectionLock = new ReentrantLock();
     private final Condition connectionFree = connectionLock.newCondition();
     private final List<Waiter> waiters = new ArrayList<>();
+    // Results that are not read to their end, by the statement that has them. Guarded by connectionLock
+    private final List<OpenResult> openResults = new ArrayList<>();
+    // Cancels that would reach another session's read, sent when it ends (cancelCall). Guarded by connectionLock, which the
+    // cancel's check takes while it holds the gate; the other order never happens
+    private final List<HeldCancel> heldCancels = new ArrayList<>();
+    // Whether heldCancels has any: the query window asks in the UI thread, which must not wait for the lock
+    private volatile boolean cancelHeld;
+    // Threads whose cancel may not have stopped the call it came for (cancelUndelivered). Guarded by connectionLock
+    private final Set<Thread> undeliveredCancels = Collections.newSetFromMap(new WeakHashMap<>());
+    // Threads whose call past the statement layer runs now (startDirectCall), and whether a transaction probe was left out
+    // during a read. Guarded by connectionLock
+    private final List<Thread> directCalls = new ArrayList<>();
+    private boolean probeSkipped;
+    // Direct calls that wait for a tracked one. Changed holding connectionLock, read without it (driverCallEnded)
+    private volatile int waitingDirectCalls;
     // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute, result open, next
-    // result or close, transaction control) starts only after passing it: a cancel being sent cannot reach a call that started after the
-    // cancel checked its target. Fair, so a call queued behind one cancel starts before a later cancel checks it.
+    // result or close, transaction control) or a direct call starts only after passing it: a cancel being sent cannot reach a
+    // call that started after the cancel checked its target. Fair, so a call queued behind one cancel starts before a later
+    // cancel checks it.
     private final ReentrantLock cancelGate = new ReentrantLock(true);
     // Tracked driver calls in progress on this connection, of any session
     private final AtomicInteger driverCallsInProgress = new AtomicInteger();
+    // Commits, rollbacks and other transaction control calls so far (probeTransaction)
+    private final AtomicInteger transactionCallCount = new AtomicInteger();
 
     public JDBCExecutionContext(@NotNull JDBCRemoteInstance instance, String purpose) {
         super(instance, purpose);
@@ -456,6 +498,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     protected void disconnect(boolean removeContext) {
         notifyTransactionListeners(DBCTransactionListener::transactionContextClosed);
         transactionListeners.clear();
+        // Before the connection closes: a statement that waits must not start on it, nor open it again
+        endWaits();
         // [JDBC] Need sync here because real connection close could take some time
         // while UI may invoke callbacks to operate with connection
         synchronized (this) {
@@ -466,6 +510,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             this.serverSessionId = null;
             this.connection = null;
         }
+        forgetOpenResults();
         if (removeContext) {
             // Notify QM
             super.closeContext();
@@ -522,8 +567,16 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
 
     @Override
     public void checkContextAlive(DBRProgressMonitor monitor) throws DBException {
-        if (!JDBCUtils.isConnectionAlive(getDataSource(), getConnection())) {
-            throw new DBCException("Connection is dead");
+        if (!startDirectCall(false)) {
+            // It is at work: that work keeps it alive and reports when it is dead
+            return;
+        }
+        try {
+            if (!JDBCUtils.isConnectionAlive(getDataSource(), getConnection())) {
+                throw new DBCException("Connection is dead");
+            }
+        } finally {
+            endDirectCall();
         }
     }
 
@@ -622,6 +675,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         if (!(transactionIsolation instanceof JDBCTransactionIsolation jdbcTIL)) {
             throw new DBCException(ModelMessages.model_jdbc_exception_invalid_transaction_isolation_parameter);
         }
+        awaitReadBeforeTransactionCall(monitor);
         try {
             getConnection().setTransactionIsolation(jdbcTIL.getCode());
             transactionIsolationLevel = jdbcTIL.getCode();
@@ -686,6 +740,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             return;
         }
         monitor.subTask("Set JDBC connection auto-commit " + autoCommit);
+        awaitReadBeforeTransactionCall(monitor);
         Connection dbCon = getConnection();
         try {
             switchDriverCommitMode(dbCon, autoCommit);
@@ -750,6 +805,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     @Override
     public DBCSavepoint setSavepoint(@NotNull DBRProgressMonitor monitor, String name)
         throws DBCException {
+        awaitReadBeforeTransactionCall(monitor);
         Savepoint savepoint;
         try {
             Connection dbCon = getConnection();
@@ -777,6 +833,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     @Override
     public void releaseSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCSavepoint savepoint)
         throws DBCException {
+        awaitReadBeforeTransactionCall(monitor);
         try {
             Connection dbCon = getConnection();
             driverCallStarted(null);
@@ -837,6 +894,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
 
     private void commit(@NotNull DBCSession session, boolean endedByStatement)
         throws DBCException {
+        awaitReadBeforeTransactionCall(session);
         // The commit's own record ends the transaction that a statement ended, as before (transactionEndedByStatement)
         pendingEnd = null;
         if (takeAbortedEndByStatement(session)) {
@@ -928,6 +986,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
 
     private void rollback(@NotNull DBCSession session, @Nullable DBCSavepoint savepoint, boolean endedByStatement)
         throws DBCException {
+        awaitReadBeforeTransactionCall(session);
         if (savepoint == null) {
             // As in commit
             pendingEnd = null;
@@ -1019,7 +1078,24 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             // Disconnected: the server ended the session and its transaction
             return DBCServerTransaction.NONE;
         }
-        return JDBCTransactionProbe.probe(dataSource, dbCon);
+        if (!startDirectCall(true)) {
+            // Not known until the read or the other statement ends; asked again then (endOpenResults, the query manager)
+            return DBCServerTransaction.FAILED;
+        }
+        try {
+            // A probe may be several queries. A commit between them (one that waited for a read starts as the read's session
+            // asks) would leave the answer from before it as the last one known
+            int calls;
+            DBCServerTransaction answer;
+            int retries = PROBE_RETRIES;
+            do {
+                calls = transactionCallCount.get();
+                answer = JDBCTransactionProbe.probe(dataSource, dbCon);
+            } while (transactionCallCount.get() != calls && retries-- > 0);
+            return answer;
+        } finally {
+            endDirectCall();
+        }
     }
 
     @Override
@@ -1097,11 +1173,54 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // A session that waits in the app for the connection ({@link #awaitConnection}); canceled by cancelWaiting
     private static final class Waiter {
         final DBCSession session;
+        final Thread thread = Thread.currentThread();
         boolean canceled;
+        // The connection was closed meanwhile (endWaits)
+        boolean disconnected;
 
         Waiter(@NotNull DBCSession session) {
             this.session = session;
         }
+
+        void check() throws SQLException {
+            if (disconnected) {
+                throw new SQLException("The connection was closed while the statement waited for it; the statement did not run");
+            }
+            if (canceled) {
+                throw new SQLException("Canceled while waiting for the connection, which another session's statement was using; " +
+                    "the statement did not run");
+            }
+        }
+    }
+
+    // A result that is not read to its end. The thread is the one that executed the statement and reads the result
+    private static final class OpenResult {
+        final Object statement;
+        final DBCSession session;
+        final Thread thread;
+        final JDBCResultReading reading;
+        // RECEIVED_BY_NEXT: the driver has it since receiveOpenResults
+        boolean received;
+        // Its session was canceled, or the result or the connection is closing: the read ends, and no longer holds the cancels
+        // of other sessions
+        boolean stopped;
+
+        OpenResult(@NotNull Object statement, @NotNull DBCSession session, @NotNull JDBCResultReading reading) {
+            this.statement = statement;
+            this.session = session;
+            this.thread = Thread.currentThread();
+            this.reading = reading;
+        }
+    }
+
+    // A cancel asked for with cancelCall
+    private record HeldCancel(
+        @NotNull DBCSession session,
+        @Nullable Thread thread,
+        @NotNull BooleanSupplier pending,
+        @NotNull BooleanSupplier target,
+        @NotNull CancelSender sender
+    ) {
     }
 
     /**
@@ -1119,13 +1238,18 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * context (navigator loads run as parallel jobs) and a main context that query windows share. For a driver that runs one
      * statement per connection at a time this is the order its connection lock gave; a driver that ran two statements of one
      * connection at once now runs them one after the other (docs/chromite/transactions.md "기다리는 문장의 취소").
+     * <p>
+     * It also waits while another session reads a result that the driver can't keep apart from another statement
+     * ({@link JDBCResultReading#EXCLUSIVE}), and a statement the user runs first receives the results that the driver would
+     * otherwise receive inside its execute call ({@link JDBCResultReading#RECEIVED_BY_NEXT}).
      *
-     * @throws SQLException the wait was canceled; the statement did not run
+     * @throws SQLException the wait was canceled, or the connection was closed; the statement did not run
      */
     public void statementExecuteStarted(@NotNull Object stmt, @NotNull DBCSession session) throws SQLException {
         connectionLock.lock();
         try {
             awaitOtherSessions(session);
+            checkUndeliveredCancel(stmt, session);
             PendingEnd pending = pendingEnd;
             if (pending != null && pending.session() != session) {
                 // Another session's statement runs before the end was recorded, and the record may count it already (a
@@ -1137,14 +1261,98 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         } finally {
             connectionLock.unlock();
         }
+        if (session.getPurpose().isUser()) {
+            try {
+                receiveOpenResults(session);
+            } catch (SQLException e) {
+                removeExecutingStatement(stmt);
+                throw e;
+            }
+        }
     }
 
     /**
-     * Waits, like {@link #statementExecuteStarted}, until no statement of another session runs on the connection, for a
+     * Remembers that a cancel on a shared connection may not stop the call of the thread: it is held behind another
+     * session's read, the driver drops it while it receives another session's result, or it ended the wait of a metadata read
+     * whose error the caller only logs. Such a read often comes just before the user's statement, in the same thread
+     * (SQL Server looks up the table of a SELECT), and the statement would run after its Stop.
+     */
+    private void cancelUndelivered(@Nullable Thread thread) {
+        if (thread != null) {
+            undeliveredCancels.add(thread);
+        }
+    }
+
+    // Only a statement of the user's own: one that restores a session option after a cancel has no source and must run
+    private void checkUndeliveredCancel(@NotNull Object stmt, @NotNull DBCSession session) throws SQLException {
+        if (undeliveredCancels.isEmpty() || !session.getPurpose().isUser()
+            || !(stmt instanceof DBCStatement statement) || statement.getStatementSource() == null
+        ) {
+            return;
+        }
+        if (undeliveredCancels.remove(Thread.currentThread()) && session.getProgressMonitor().isCanceled()) {
+            throw new SQLException("Canceled before the statement was sent; the statement did not run");
+        }
+    }
+
+    /**
+     * Receives the open results of other sessions that the driver receives before the connection's next statement
+     * ({@link JDBCResultReading#RECEIVED_BY_NEXT}). It takes as long as the driver would take inside that statement, but here a
+     * cancel is not lost: the statement does not run after it.
+     */
+    private void receiveOpenResults(@NotNull DBCSession session) throws SQLException {
+        Waiter waiter;
+        List<OpenResult> receiving = new ArrayList<>();
+        connectionLock.lock();
+        try {
+            for (OpenResult result : openResults) {
+                if (result.reading == JDBCResultReading.RECEIVED_BY_NEXT && !result.received && isOfOther(result, session)) {
+                    receiving.add(result);
+                }
+            }
+            if (receiving.isEmpty()) {
+                return;
+            }
+            waiter = new Waiter(session);
+            waiters.add(waiter);
+        } finally {
+            connectionLock.unlock();
+        }
+        SQLException error = null;
+        Connection dbCon = this.connection;
+        try {
+            if (dbCon != null) {
+                dataSource.receiveOpenResults(dbCon);
+            }
+        } catch (SQLException e) {
+            error = e;
+        } finally {
+            connectionLock.lock();
+            try {
+                waiters.remove(waiter);
+                if (error == null) {
+                    receiving.forEach(result -> result.received = true);
+                }
+            } finally {
+                connectionLock.unlock();
+            }
+        }
+        waiter.check();
+        if (error != null) {
+            if (dbCon.isClosed()) {
+                // The error that the statement itself would have got; now it would only say that the connection is closed
+                throw error;
+            }
+            log.debug("Can't receive the open results of other sessions: " + error.getMessage());
+        }
+    }
+
+    /**
+     * Waits, like {@link #statementExecuteStarted}, until no other session's statement or read keeps the connection, for a
      * driver call that blocks on the driver's connection lock before any statement executes (Oracle {@code createStatement}
      * and {@code prepareStatement}). Nothing is registered: the statement that follows waits again at its execute.
      *
-     * @throws SQLException the wait was canceled
+     * @throws SQLException the wait was canceled, or the connection was closed
      */
     public void awaitConnection(@NotNull DBCSession session) throws SQLException {
         connectionLock.lock();
@@ -1157,31 +1365,506 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
 
     // Called holding connectionLock
     private void awaitOtherSessions(@NotNull DBCSession session) throws SQLException {
-        if (!isRunningOtherSession(session)) {
+        if (!isUsedByOtherSession(session)) {
             return;
         }
         Waiter waiter = new Waiter(session);
         waiters.add(waiter);
+        // A thread interrupt does not end the wait (a stale one would drop the statement); a cancel does
+        boolean interrupted = false;
         try {
-            // A thread interrupt does not end the wait (a stale one would drop the statement); a cancel does
-            while (!waiter.canceled && isRunningOtherSession(session)) {
-                connectionFree.awaitUninterruptibly();
+            while (!waiter.canceled && !waiter.disconnected && isUsedByOtherSession(session)) {
+                Thread reader = findExclusiveReader(session);
+                if (reader == null) {
+                    connectionFree.awaitUninterruptibly();
+                } else if (EventQueue.isDispatchThread()) {
+                    // A read lasts as long as its reader takes, and the reader may need this thread to go on
+                    throw new SQLException("Another session reads its result on the connection; the call was not made");
+                } else {
+                    try {
+                        connectionFree.await(READER_CHECK_MS, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    }
+                    if (isReaderBlockedHere(reader)) {
+                        throw new SQLException("Another session reads its result on the connection and needs an object that this " +
+                            "statement's work has locked; the statement did not run");
+                    }
+                }
             }
         } finally {
             waiters.remove(waiter);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
-        if (waiter.canceled) {
-            throw new SQLException("Canceled while waiting for the connection, which another session's statement was using; " +
-                "the statement did not run");
-        }
+        waiter.check();
     }
 
-    // A statement of another session executes, other than one of this thread (a session that runs another session's call
-    // inside its own would wait for itself)
-    private boolean isRunningOtherSession(@NotNull DBCSession session) {
+    // A statement of another session executes, or its result is still coming, other than one of this thread (a session that
+    // runs another session's call inside its own would wait for itself)
+    private boolean isUsedByOtherSession(@NotNull DBCSession session) {
         Thread current = Thread.currentThread();
         for (ExecutingStatement e : executingStatements) {
             if (e.session() != session && e.thread() != current) {
+                return true;
+            }
+        }
+        // A question to the server goes on in several requests; a statement between them would meet its timeout
+        return !directCalls.isEmpty() || findExclusiveReader(session) != null;
+    }
+
+    // The thread that reads the result the session has to wait for, or null. A thread that reads such a result itself does
+    // not wait: its statements are work done for that read. Called holding connectionLock
+    @Nullable
+    private Thread findExclusiveReader(@Nullable DBCSession session) {
+        Thread current = Thread.currentThread();
+        Thread reader = null;
+        for (OpenResult result : openResults) {
+            if (result.reading == JDBCResultReading.EXCLUSIVE) {
+                if (result.thread == current) {
+                    return null;
+                }
+                if (result.session != session) {
+                    reader = result.thread;
+                }
+            }
+        }
+        return reader;
+    }
+
+    /**
+     * Whether the reader that this thread waits for waits for a lock of this thread. A metadata read holds its object cache's
+     * monitor while it waits for the connection, and the reader may need the same cache: they would wait for each other for
+     * good.
+     */
+    private boolean isReaderBlockedHere(@NotNull Thread reader) {
+        // Without the lock: the reader may just be waiting for it, to say that its result is closed
+        connectionLock.unlock();
+        try {
+            return isWaitingFor(reader, Thread.currentThread());
+        } finally {
+            connectionLock.lock();
+        }
+    }
+
+    // Whether the thread waits for a lock that the owner has, directly or through other threads
+    private static boolean isWaitingFor(@NotNull Thread thread, @NotNull Thread owner) {
+        ThreadMXBean threads = ManagementFactory.getThreadMXBean();
+        long ownerId = owner.threadId();
+        Set<Long> seen = new HashSet<>();
+        for (long id = thread.threadId(); id > 0 && seen.add(id); ) {
+            ThreadInfo info = threads.getThreadInfo(id);
+            id = info == null ? -1 : info.getLockOwnerId();
+            if (id == ownerId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Called holding connectionLock
+    private static boolean isOfOther(@NotNull OpenResult result, @NotNull DBCSession session) {
+        return result.session != session && result.thread != Thread.currentThread();
+    }
+
+    // A commit damages another session's streaming read as a statement does, and takes until its end in the driver
+    private void awaitReadBeforeTransactionCall(@NotNull DBCSession session) throws DBCException {
+        try {
+            awaitExclusiveRead(session);
+        } catch (SQLException e) {
+            throw new JDBCException(e, this);
+        }
+    }
+
+    private void awaitReadBeforeTransactionCall(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        if (isReadExclusively()) {
+            // The session makes the wait known to the monitor, whose cancel ends it
+            try (DBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Wait for another session's read")) {
+                awaitReadBeforeTransactionCall(session);
+            }
+        }
+    }
+
+    /**
+     * Waits only for another session's exclusive read, before a call that makes requests of its own outside a statement
+     * ({@code DatabaseMetaData}, transaction control).
+     *
+     * @throws SQLException the wait was canceled, or the connection was closed
+     */
+    public void awaitExclusiveRead(@NotNull DBCSession session) throws SQLException {
+        connectionLock.lock();
+        try {
+            if (findExclusiveReader(session) != null) {
+                awaitOtherSessions(session);
+            }
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    /**
+     * Whether another thread reads a result that a request on the connection would damage
+     * ({@link JDBCResultReading#EXCLUSIVE}).
+     */
+    public boolean isReadExclusively() {
+        connectionLock.lock();
+        try {
+            return findExclusiveReader(null) != null;
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    /**
+     * A question to the server that belongs to no session (transaction probe, keep-alive) starts. It is left out during a
+     * read of another thread that it would damage, which may last long. Statements that start meanwhile wait for its end.
+     * <p>
+     * The probe waits here, not in the driver, for a call of another thread: its query timeout already runs while the
+     * driver waits (pgjdbc), and then cancels that call. No session is known to cancel here, so the wait has the length
+     * of that timeout ({@link #PROBE_WAIT_SECONDS}). A thread that has an exclusive read open does not wait: the other call may
+     * wait in the driver for that read.
+     * <p>
+     * It passes the cancel gate, and a cancel asked for while it runs is held until its end ({@link #isReachingDirectCall}):
+     * a canceled probe would abort the user's transaction (PostgreSQL).
+     *
+     * @return false if the question must not be asked now; if true, {@link #endDirectCall} must follow
+     */
+    private boolean startDirectCall(boolean probe) {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROBE_WAIT_SECONDS);
+        boolean[] started = new boolean[1];
+        while (!started[0]) {
+            if (!awaitDirectCall(probe, end)) {
+                return false;
+            }
+            passCancelGate(() -> {
+                connectionLock.lock();
+                try {
+                    // Another call may have come first meanwhile
+                    if (!isCalledByOtherThread() && !isReadEndedByProbe()) {
+                        directCalls.add(Thread.currentThread());
+                        started[0] = true;
+                    }
+                } finally {
+                    connectionLock.unlock();
+                }
+            });
+        }
+        return true;
+    }
+
+    private boolean awaitDirectCall(boolean probe, long end) {
+        connectionLock.lock();
+        waitingDirectCalls++;
+        try {
+            while (true) {
+                if (isReadEndedByProbe()) {
+                    probeSkipped |= probe;
+                    return false;
+                }
+                if (!isCalledByOtherThread()) {
+                    return true;
+                }
+                long left = end - System.nanoTime();
+                if (!probe || left <= 0) {
+                    return false;
+                }
+                connectionFree.awaitNanos(left);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } finally {
+            waitingDirectCalls--;
+            connectionLock.unlock();
+        }
+    }
+
+    // Whether a call of another thread has to end before a direct call. A thread that asks is in no tracked call itself
+    private boolean isCalledByOtherThread() {
+        if (isReadExclusivelyHere()) {
+            return false;
+        }
+        Thread current = Thread.currentThread();
+        for (ExecutingStatement e : executingStatements) {
+            if (e.thread() != current) {
+                return true;
+            }
+        }
+        return hasDriverCallsInProgress();
+    }
+
+    // Called holding connectionLock
+    private boolean isReadExclusivelyHere() {
+        Thread current = Thread.currentThread();
+        return openResults.stream().anyMatch(
+            result -> result.reading == JDBCResultReading.EXCLUSIVE && result.thread == current);
+    }
+
+    // A cancel sent now may stop a direct call. Not if that waits in the driver for the very call to cancel (a row read, which
+    // is not tracked): the call has the connection then. Called holding connectionLock
+    private boolean isReachingDirectCall(@Nullable Thread thread) {
+        for (Thread direct : directCalls) {
+            if (thread == null || !isWaitingFor(direct, thread)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isToBeHeld(@NotNull HeldCancel cancel) {
+        return isReachingDirectCall(cancel.thread()) || isReadByOther(cancel.session(), cancel.thread());
+    }
+
+    // Called holding connectionLock
+    private boolean isReadEndedByProbe() {
+        Thread current = Thread.currentThread();
+        return !isReadExclusivelyHere()
+            && openResults.stream().anyMatch(result -> result.thread != current && isEndedByProbe(result));
+    }
+
+    private static boolean isEndedByProbe(@NotNull OpenResult result) {
+        return result.reading == JDBCResultReading.EXCLUSIVE || result.reading == JDBCResultReading.ENDED_BY_CANCEL;
+    }
+
+    private void endDirectCall() {
+        List<HeldCancel> resend;
+        connectionLock.lock();
+        try {
+            directCalls.remove(Thread.currentThread());
+            connectionFree.signalAll();
+            resend = takeSendableCancels();
+        } finally {
+            connectionLock.unlock();
+        }
+        resend.forEach(this::sendHeldCancel);
+    }
+
+    /**
+     * A statement of the session may have a result to read from now on. Called on the thread that executes it, before its
+     * driver call: a call past the statement layer that waits in the driver for the end of the execute would otherwise come
+     * between the execute and the first row. {@link #resultClosed} follows if the statement has no result. Ends with
+     * {@link #resultClosed} of the same statement, when the session closes ({@link #sessionResultsClosed}) or when the
+     * connection does.
+     */
+    public void resultOpened(@NotNull Object stmt, @NotNull DBCSession session, @NotNull JDBCResultReading reading) {
+        connectionLock.lock();
+        try {
+            openResults.removeIf(result -> result.statement == stmt);
+            if (reading != JDBCResultReading.RECEIVED && connection != null) {
+                openResults.add(new OpenResult(stmt, session, reading));
+                while (reading == JDBCResultReading.EXCLUSIVE && !directCalls.isEmpty()) {
+                    // The driver would make the statement wait for that call too
+                    connectionFree.awaitUninterruptibly();
+                }
+            }
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    /**
+     * The statement's result or the statement is about to be closed. No more rows are read, so it no longer holds the cancels
+     * of other sessions: the driver's close may wait for the very call that such a cancel is to stop (SQLite). An exclusive
+     * read keeps holding them, its close still receives the rest of the rows.
+     */
+    public void resultClosing(@NotNull Object stmt) {
+        List<HeldCancel> resend;
+        connectionLock.lock();
+        try {
+            boolean ending = false;
+            for (OpenResult result : openResults) {
+                if (result.statement == stmt && !result.stopped && result.reading != JDBCResultReading.EXCLUSIVE) {
+                    result.stopped = true;
+                    ending = true;
+                }
+            }
+            resend = ending ? takeSendableCancels() : List.of();
+        } finally {
+            connectionLock.unlock();
+        }
+        resend.forEach(this::sendHeldCancel);
+    }
+
+    /**
+     * The statement's result is closed or failed, or the statement is closed or has no more results.
+     */
+    public void resultClosed(@NotNull Object stmt) {
+        endOpenResults(result -> result.statement == stmt);
+    }
+
+    /**
+     * The session closes: a statement that it leaves open has nothing to read any more.
+     */
+    public void sessionResultsClosed(@NotNull DBCSession session) {
+        endOpenResults(result -> result.session == session);
+    }
+
+    private void endOpenResults(@NotNull Predicate<OpenResult> ended) {
+        List<HeldCancel> resend;
+        boolean probe = false;
+        connectionLock.lock();
+        try {
+            if (!openResults.removeIf(ended)) {
+                return;
+            }
+            connectionFree.signalAll();
+            resend = takeSendableCancels();
+            if (probeSkipped && openResults.stream().noneMatch(JDBCExecutionContext::isEndedByProbe)) {
+                probeSkipped = false;
+                probe = true;
+            }
+        } finally {
+            connectionLock.unlock();
+        }
+        if (probe) {
+            AbstractJob job = new AbstractJob("Check the transaction of " + getContextName()) {
+                @NotNull
+                @Override
+                protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                    QMUtils.refreshTransactionState(JDBCExecutionContext.this);
+                    return Status.OK_STATUS;
+                }
+            };
+            job.setSystem(true);
+            job.setUser(false);
+            job.schedule();
+        }
+        resend.forEach(this::sendHeldCancel);
+    }
+
+    // Called holding connectionLock
+    @NotNull
+    private List<HeldCancel> takeSendableCancels() {
+        List<HeldCancel> sendable = new ArrayList<>();
+        heldCancels.removeIf(held -> {
+            if (!held.pending().getAsBoolean()) {
+                return true;
+            }
+            if (isToBeHeld(held)) {
+                return false;
+            }
+            sendable.add(held);
+            return true;
+        });
+        cancelHeld = !heldCancels.isEmpty();
+        return sendable;
+    }
+
+    @Override
+    public boolean isCancelHeld() {
+        return cancelHeld;
+    }
+
+    // In a job: the driver's cancel may take seconds, and this thread belongs to another session
+    private void sendHeldCancel(@NotNull HeldCancel held) {
+        AbstractJob job = new AbstractJob("Send held cancel") {
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                try {
+                    if (!sendOrHold(held) && held.pending().getAsBoolean() && connection != null) {
+                        // The session that read is in its next driver call, which the cancel must not reach
+                        schedule(HELD_CANCEL_RETRY_MS);
+                    }
+                } catch (DBException e) {
+                    log.debug("Held cancel failed: " + e.getMessage());
+                }
+                return Status.OK_STATUS;
+            }
+        };
+        job.setSystem(true);
+        job.setUser(false);
+        job.schedule();
+    }
+
+    /**
+     * Asks again until the held cancel can go. For a read that only keeps the cancel while the canceled call waits for it:
+     * nothing tells when that call gets the connection.
+     */
+    private void watchHeldCancel(@NotNull HeldCancel held) {
+        AbstractJob job = new AbstractJob("Watch held cancel") {
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                connectionLock.lock();
+                try {
+                    if (!heldCancels.contains(held)) {
+                        return Status.OK_STATUS;
+                    }
+                    if (held.pending().getAsBoolean() && isToBeHeld(held)) {
+                        schedule(HELD_CANCEL_RETRY_MS);
+                        return Status.OK_STATUS;
+                    }
+                    heldCancels.remove(held);
+                    cancelHeld = !heldCancels.isEmpty();
+                } finally {
+                    connectionLock.unlock();
+                }
+                sendHeldCancel(held);
+                return Status.OK_STATUS;
+            }
+        };
+        job.setSystem(true);
+        job.setUser(false);
+        job.schedule(HELD_CANCEL_RETRY_MS);
+    }
+
+    // The connection closes: ends the waits, whose statements then do not run. The reads end too, so the cancels they hold are
+    // sent: a statement that never ends by itself would go on after the driver's close (SQLite)
+    private void endWaits() {
+        List<HeldCancel> resend;
+        connectionLock.lock();
+        try {
+            openResults.forEach(result -> result.stopped = true);
+            resend = takeSendableCancels();
+            for (Waiter waiter : waiters) {
+                waiter.disconnected = true;
+            }
+            connectionFree.signalAll();
+        } finally {
+            connectionLock.unlock();
+        }
+        resend.forEach(this::sendHeldCancel);
+    }
+
+    // The connection is closed: its results are gone, whether their readers close them or not
+    private void forgetOpenResults() {
+        connectionLock.lock();
+        try {
+            openResults.clear();
+            heldCancels.clear();
+            cancelHeld = false;
+            probeSkipped = false;
+            connectionFree.signalAll();
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    // Another session has a result that a cancel sent to the connection now may stop. A read that is to stop too does not
+    // count: two canceled sessions would wait for each other. Called holding connectionLock
+    private boolean isReadByOther(@NotNull DBCSession session, @Nullable Thread thread) {
+        for (OpenResult result : openResults) {
+            if (result.session == session || result.thread == thread || result.stopped) {
+                continue;
+            }
+            boolean reached = switch (result.reading) {
+                case ENDED_BY_CANCEL, EXCLUSIVE -> true;
+                case SHARED -> thread != null && isWaitingFor(thread, result.thread);
+                case RECEIVED, RECEIVED_BY_NEXT -> false;
+            };
+            if (reached) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Another session's result that the driver may be receiving inside this session's call
+    private boolean isReceivedByCallOf(@NotNull DBCSession session) {
+        for (OpenResult result : openResults) {
+            if (result.reading == JDBCResultReading.RECEIVED_BY_NEXT && !result.received && result.session != session) {
                 return true;
             }
         }
@@ -1189,19 +1872,92 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
+     * Sends a cancel ({@link #sendCancel}), or holds it while another session has a result that the driver's cancel may stop
+     * ({@link JDBCResultReading}): it is sent when no such read is left, and dropped if its call has ended by then.
+     * {@link #cancelWaiting} comes first.
+     *
+     * @param thread  the thread of the call to cancel: a read of that thread is part of the same work and does not count
+     * @param pending whether the call that the cancel was asked for still runs
+     * @param target  whether the cancel would reach that call now
+     * @return whether the cancel was sent or is held
+     */
+    public boolean cancelCall(
+        @NotNull DBCSession session,
+        @Nullable Thread thread,
+        @NotNull BooleanSupplier pending,
+        @NotNull BooleanSupplier target,
+        @NotNull CancelSender sender
+    ) throws DBException {
+        return sendOrHold(new HeldCancel(session, thread, pending, target, sender));
+    }
+
+    private boolean sendOrHold(@NotNull HeldCancel cancel) throws DBException {
+        // Decided under the gate, so nothing starts between the answer and the cancel
+        boolean[] held = new boolean[1];
+        boolean sent = sendCancel(
+            () -> {
+                if (!cancel.pending().getAsBoolean()) {
+                    return false;
+                }
+                held[0] = holdCancel(cancel);
+                return !held[0] && cancel.target().getAsBoolean();
+            },
+            cancel.sender());
+        if (held[0]) {
+            watchHeldCancel(cancel);
+        }
+        return sent || held[0];
+    }
+
+    private boolean holdCancel(@NotNull HeldCancel cancel) {
+        connectionLock.lock();
+        try {
+            heldCancels.removeIf(held -> held.session() == cancel.session() || !held.pending().getAsBoolean());
+            if (isReceivedByCallOf(cancel.session())) {
+                cancelUndelivered(cancel.thread());
+            }
+            if (!isToBeHeld(cancel)) {
+                return false;
+            }
+            heldCancels.add(cancel);
+            cancelUndelivered(cancel.thread());
+        } finally {
+            cancelHeld = !heldCancels.isEmpty();
+            connectionLock.unlock();
+        }
+        log.debug("Another session reads a result or the transaction is being checked on the connection; cancel held until it ends");
+        return true;
+    }
+
+    /**
      * Cancels the waits of a session in {@link #statementExecuteStarted} and {@link #awaitConnection}: the waiting calls throw
      * and their statements never reach the driver. Nothing is sent to the driver, so the other session's running statement
      * is not touched.
+     * <p>
+     * The first step of every cancel of a session. Its reads are to end now, so they no longer hold the cancels of other
+     * sessions, which are sent: else two canceled sessions would wait for each other.
      *
      * @return whether the session was waiting
      */
     public boolean cancelWaiting(@NotNull DBCSession session) {
+        List<HeldCancel> resend = List.of();
         connectionLock.lock();
         try {
+            boolean stopped = false;
+            for (OpenResult result : openResults) {
+                if (result.session == session && !result.stopped) {
+                    result.stopped = true;
+                    stopped = true;
+                }
+            }
+            if (stopped) {
+                resend = takeSendableCancels();
+            }
             boolean found = false;
             for (Waiter waiter : waiters) {
                 if (waiter.session == session) {
                     waiter.canceled = true;
+                    cancelUndelivered(waiter.thread);
                     found = true;
                 }
             }
@@ -1211,6 +1967,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             return found;
         } finally {
             connectionLock.unlock();
+            resend.forEach(this::sendHeldCancel);
         }
     }
 
@@ -1392,6 +2149,17 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * @param atStart runs while the gate is held (the statement marks itself as in its call there)
      */
     public void driverCallStarted(@Nullable Runnable atStart) {
+        passCancelGate(() -> {
+            driverCallsInProgress.incrementAndGet();
+            if (atStart != null) {
+                atStart.run();
+            } else {
+                transactionCallCount.incrementAndGet();
+            }
+        });
+    }
+
+    private void passCancelGate(@NotNull Runnable atStart) {
         // An interrupt left on the thread must not skip the wait; it is kept for the caller
         boolean interrupted = Thread.interrupted();
         boolean locked = false;
@@ -1404,10 +2172,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             if (!locked) {
                 log.debug("A cancel is still being sent; the driver call starts without waiting longer");
             }
-            driverCallsInProgress.incrementAndGet();
-            if (atStart != null) {
-                atStart.run();
-            }
+            atStart.run();
         } finally {
             if (locked) {
                 cancelGate.unlock();
@@ -1423,6 +2188,14 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      */
     public void driverCallEnded() {
         driverCallsInProgress.decrementAndGet();
+        if (waitingDirectCalls > 0) {
+            connectionLock.lock();
+            try {
+                connectionFree.signalAll();
+            } finally {
+                connectionLock.unlock();
+            }
+        }
     }
 
     /**

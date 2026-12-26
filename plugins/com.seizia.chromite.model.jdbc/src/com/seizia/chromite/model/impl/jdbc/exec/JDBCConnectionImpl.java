@@ -42,6 +42,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Manageable connection
@@ -75,6 +76,9 @@ import java.util.concurrent.Executor;
  *   (앱 변경 328, docs/chromite/transactions.md "결과를 읽는 중의 중지")
  * - 2026-12-26 {@link #setAutoCommit}: 문맥의 전환({@link JDBCExecutionContext#switchDriverCommitMode})을 거친다. SQLite에서 BEGIN으로 연
  *   트랜잭션이 있으면 드라이버의 방식이 바뀌기 전에 실패한다 (작업 748, docs/chromite/transactions.md "실패한 전환")
+ * - 2026-12-26 다른 세션이 결과를 읽는 동안 {@link #cancelBlock}의 취소는 그 읽기가 끝날 때까지 미루고, 그 사이 이 세션이 다른 호출로
+ *   넘어갔으면({@link #callStarted}) 버린다. 세션을 닫으면 이 세션의 열린 결과를 모두 뺀다 (작업 746, docs/chromite/transactions.md
+ *   "다른 세션이 결과를 읽는 동안")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -86,6 +90,9 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     private volatile JDBCDatabaseMetaDataImpl metaData;
     // Statements of this session with a driver statement, from open to close: the session cancel reaches their result reading
     private final Set<JDBCStatementImpl<?>> openStatements = ConcurrentHashMap.newKeySet();
+    // Counts the calls of this session's statements, so that a held cancel knows whether its work still runs
+    private final AtomicInteger callCount = new AtomicInteger();
+    private volatile Thread callThread;
 
     public JDBCConnectionImpl(
         @NotNull JDBCExecutionContext context,
@@ -323,6 +330,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void setAutoCommit(boolean autoCommit)
         throws SQLException
     {
+        context.awaitExclusiveRead(this);
         context.switchDriverCommitMode(getOriginal(), autoCommit);
 
         if (isLoggingEnabled()) {
@@ -341,6 +349,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void commit()
         throws SQLException
     {
+        context.awaitExclusiveRead(this);
         Connection original = getOriginal();
         try {
             if (JDBCTransactionProbe.isAborted(context.getDataSource(), original)) {
@@ -369,6 +378,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void rollback()
         throws SQLException
     {
+        context.awaitExclusiveRead(this);
         Connection original = getOriginal();
         try {
             context.driverCallStarted(null);
@@ -393,8 +403,8 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void close()
     {
         DBCExecutionPurpose purpose = getPurpose();
-        if (purpose.isUser()) {
-            // Check for warnings
+        if (purpose.isUser() && !context.isReadExclusively()) {
+            // Check for warnings. MariaDB and MySQL ask the server for them, which would break another session's streaming read
             try {
                 final Connection connection = getOriginalOrNull();
                 if (connection != null) {
@@ -407,6 +417,9 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
         }
         // No commit of this session can follow its last statement any more
         context.abortedEndMarkExpired(this);
+        // A held cancel of this session has nothing left to stop, and a statement left open nothing to read
+        callStarted();
+        context.sessionResultsClosed(this);
 
         super.close();
     }
@@ -421,6 +434,8 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     @NotNull
     @Override
     public synchronized JDBCDatabaseMetaData getMetaData() throws SQLException {
+        // The calls on it are requests of the driver, not statements of this session
+        context.awaitExclusiveRead(this);
         if (metaData == null) {
             metaData = new JDBCDatabaseMetaDataImpl(this, getOriginal().getMetaData());
         }
@@ -543,6 +558,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public Savepoint setSavepoint()
         throws SQLException
     {
+        context.awaitExclusiveRead(this);
         Connection original = getOriginal();
         Savepoint savepoint;
         context.driverCallStarted(null);
@@ -565,6 +581,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public Savepoint setSavepoint(String name)
         throws SQLException
     {
+        context.awaitExclusiveRead(this);
         Connection original = getOriginal();
         Savepoint savepoint;
         context.driverCallStarted(null);
@@ -587,6 +604,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void rollback(Savepoint savepoint)
         throws SQLException
     {
+        context.awaitExclusiveRead(this);
         // The query manager is told the savepoint itself: a null one would record the end of the whole transaction
         DBCSavepoint qmSavepoint = savepoint instanceof JDBCSavepointImpl wrapped ? wrapped : new JDBCSavepointImpl(context, savepoint);
         Savepoint driverSavepoint = savepoint instanceof JDBCSavepointImpl wrapped ? wrapped.getOriginal() : savepoint;
@@ -614,6 +632,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void releaseSavepoint(Savepoint savepoint)
         throws SQLException
     {
+        context.awaitExclusiveRead(this);
         if (savepoint instanceof JDBCSavepointImpl) {
             savepoint = ((JDBCSavepointImpl)savepoint).getOriginal();
         }
@@ -831,7 +850,11 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
         // the connection cancel would stop it. Untracked calls (DatabaseMetaData, result reading) are still canceled: by the
         // driver's connection cancel, or else by the cancel of this session's open statements (result reading only).
         // The block thread is read under the gate: it is set only inside a tracked call.
-        if (!context.sendCancel(
+        int calls = callCount.get();
+        if (!context.cancelCall(
+            this,
+            callThread,
+            () -> callCount.get() == calls,
             () -> !context.hasDriverCallsInProgress(),
             () -> {
                 if (!getDataSource().cancelCurrentExecution(connection, this.blockThread)) {
@@ -858,6 +881,14 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
                 log.debug("Statement cancel failed: " + e.getMessage());
             }
         }
+    }
+
+    /**
+     * A statement of this session is opened or starts a driver call, on the current thread.
+     */
+    void callStarted() {
+        callThread = Thread.currentThread();
+        callCount.incrementAndGet();
     }
 
     /**
