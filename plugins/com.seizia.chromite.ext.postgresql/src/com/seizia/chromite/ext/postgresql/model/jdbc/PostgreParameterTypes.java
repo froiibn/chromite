@@ -14,12 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.seizia.chromite.ui.swing;
+package com.seizia.chromite.ext.postgresql.model.jdbc;
 
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
-import com.seizia.chromite.model.exec.DBCStatement;
-import com.seizia.chromite.model.impl.jdbc.exec.JDBCPreparedStatementImpl;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.code.NotNull;
@@ -56,12 +55,38 @@ import java.util.regex.Pattern;
  *     <li>열린 트랜잭션에서는 거절된 해석이 트랜잭션을 못 쓰게 만들므로 세이브포인트 안에서 묻고 되돌린다. 이미 못 쓰게 된 트랜잭션에서는 묻지 않는다.
  *     트랜잭션이 없으면 묻는 것이 트랜잭션을 시작하지 않는다. 상태는 pgjdbc만 말해 주므로 다른 드라이버(Redshift 등)는 전처럼 둔다.</li>
  *     <li>해석은 테이블 잠금을 기다릴 수 있어 실행처럼 취소된다.</li>
+ *     <li>쿼리 창과 에이전트의 Query Library 도구가 같은 규칙을 쓰도록 PostgreSQL 모델 번들에 둔다. 매개변수 형식은 화면의 형식이 아니라 규칙에
+ *     필요한 {@link Kind}로 받고, 드라이버의 바인딩은 부르는 쪽의 것({@link DriverBinding})을 그대로 쓴다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성(앱 변경 728, docs/chromite/swing-query-library.md "PostgreSQL의 매개변수 형식")
+ * - 2026-12-26 Swing 번들에서 옮김: 에이전트의 runLibraryQuery가 앱에서 도는 쿼리를 "integer = character varying"으로 거절당했다
+ *   (작업 743, docs/chromite/ai-agent.md "Query Library 매개변수")
  */
-final class PostgreParameterTypes {
+public final class PostgreParameterTypes {
+
+    /**
+     * What the rule needs to know of a parameter's type.
+     */
+    public enum Kind {
+        TEXT,
+        DATE,
+        DATETIME,
+        /** Bound with a type the server can work with: never changed. */
+        OTHER
+    }
+
+    /**
+     * Binds a value as the caller did before {@link #adjust}.
+     */
+    @FunctionalInterface
+    public interface DriverBinding {
+        /**
+         * @param index index of the parameter, from 0
+         */
+        void bind(@NotNull PreparedStatement statement, int index) throws SQLException;
+    }
 
     private static final Log log = Log.getLog(PostgreParameterTypes.class);
 
@@ -88,19 +113,22 @@ final class PostgreParameterTypes {
 
     private final PreparedStatement statement;
     private final List<Object> values;
-    private final List<QueryLibraryParameter.Type> types;
+    private final List<Kind> kinds;
+    private final DriverBinding driverBinding;
     private final Binding[] bindings;
     private final boolean inTransaction;
 
     private PostgreParameterTypes(
         @NotNull PreparedStatement statement,
         @NotNull List<Object> values,
-        @NotNull List<QueryLibraryParameter.Type> types,
+        @NotNull List<Kind> kinds,
+        @NotNull DriverBinding driverBinding,
         boolean inTransaction
     ) {
         this.statement = statement;
         this.values = values;
-        this.types = types;
+        this.kinds = kinds;
+        this.driverBinding = driverBinding;
         this.inTransaction = inTransaction;
         this.bindings = new Binding[values.size()];
         Arrays.fill(bindings, Binding.DRIVER);
@@ -110,21 +138,23 @@ final class PostgreParameterTypes {
      * Binds the values of a PostgreSQL statement again where the server does not accept the driver's types. Other
      * statements stay as they are. Job thread.
      *
-     * @param statement the statement with the values bound
+     * @param statement     the driver's statement with the values bound
+     * @param values        the bound values; dates as {@link java.sql.Date} or {@link java.sql.Timestamp}
+     * @param driverBinding binds a value again as it is bound now
      * @throws SQLException the user canceled
      */
-    static void adjust(
-        @NotNull DBCStatement statement,
+    public static void adjust(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSource dataSource,
+        @NotNull PreparedStatement statement,
         @NotNull List<Object> values,
-        @NotNull List<QueryLibraryParameter.Type> types
+        @NotNull List<Kind> kinds,
+        @NotNull DriverBinding driverBinding
     ) throws SQLException {
-        if (types.stream().noneMatch(type -> isText(type) || isDate(type))
-            || !(statement.getSession().getDataSource() instanceof PostgreDataSource)
-            || !(statement instanceof JDBCPreparedStatementImpl<?> wrapper)) {
+        if (kinds.stream().allMatch(kind -> kind == Kind.OTHER) || !(dataSource instanceof PostgreDataSource)) {
             return;
         }
-        PreparedStatement original = wrapper.getOriginal();
-        Connection connection = original.getConnection();
+        Connection connection = statement.getConnection();
         String state;
         try {
             state = CommonUtils.toString(connection.getClass().getMethod("getTransactionState").invoke(connection)); //$NON-NLS-1$
@@ -135,10 +165,9 @@ final class PostgreParameterTypes {
         if ("FAILED".equals(state)) { //$NON-NLS-1$
             return;
         }
-        DBRProgressMonitor monitor = statement.getSession().getProgressMonitor();
         monitor.startBlock(new CancelQuery(connection), null);
         try {
-            new PostgreParameterTypes(original, values, types, "OPEN".equals(state)).choose(); //$NON-NLS-1$
+            new PostgreParameterTypes(statement, values, kinds, driverBinding, "OPEN".equals(state)).choose(); //$NON-NLS-1$
         } finally {
             monitor.endBlock();
         }
@@ -197,7 +226,7 @@ final class PostgreParameterTypes {
             try {
                 ParameterMetaData metaData = statement.getParameterMetaData();
                 for (int i = 0; i < bindings.length; i++) {
-                    if (bindings[i] == Binding.DRIVER && isDate(types.get(i)) && !DATE_TYPES.contains(metaData.getParameterTypeName(i + 1))) {
+                    if (bindings[i] == Binding.DRIVER && isDate(kinds.get(i)) && !DATE_TYPES.contains(metaData.getParameterTypeName(i + 1))) {
                         // "? + interval", "? + 1": read as another interval or number, and the date's text is not one
                         change(i, Binding.TYPED);
                         changed = true;
@@ -230,7 +259,7 @@ final class PostgreParameterTypes {
         if (index < 0 || index >= bindings.length) {
             return false;
         }
-        if (isDate(types.get(index)) && bindings[index] == Binding.DRIVER) {
+        if (isDate(kinds.get(index)) && bindings[index] == Binding.DRIVER) {
             change(index, Binding.TYPED);
             return true;
         }
@@ -249,7 +278,7 @@ final class PostgreParameterTypes {
     private boolean changeAll(boolean text) throws SQLException {
         boolean changed = false;
         for (int i = 0; i < bindings.length; i++) {
-            if (bindings[i] == Binding.DRIVER && (text ? isText(types.get(i)) : isDate(types.get(i)))) {
+            if (bindings[i] == Binding.DRIVER && (text ? kinds.get(i) == Kind.TEXT : isDate(kinds.get(i)))) {
                 change(i, text ? Binding.UNTYPED : Binding.TYPED);
                 changed = true;
             }
@@ -263,9 +292,8 @@ final class PostgreParameterTypes {
         }
         bindings[index] = binding;
         Object value = values.get(index);
-        QueryLibraryParameter.Type type = types.get(index);
         switch (binding) {
-            case DRIVER, VARCHAR -> QueryParameterBinder.bindValue(statement, index, value, type);
+            case DRIVER, VARCHAR -> driverBinding.bind(statement, index);
             case UNTYPED -> {
                 // For a null too: pgjdbc keeps the type a parameter has when it gets a null without a type
                 statement.setObject(index + 1, CommonUtils.notNull(value, ""), Types.OTHER); //$NON-NLS-1$
@@ -276,7 +304,7 @@ final class PostgreParameterTypes {
             case TYPED -> {
                 // The java.time values are the ones that pgjdbc sends with a type
                 if (value == null) {
-                    boolean date = type == QueryLibraryParameter.Type.DATE;
+                    boolean date = kinds.get(index) == Kind.DATE;
                     statement.setNull(index + 1, date ? Types.DATE : Types.TIMESTAMP, date ? "date" : "timestamp"); //$NON-NLS-1$ //$NON-NLS-2$
                 } else {
                     statement.setObject(index + 1, value instanceof java.sql.Timestamp timestamp ? timestamp.toLocalDateTime()
@@ -292,15 +320,8 @@ final class PostgreParameterTypes {
         }
     }
 
-    private static boolean isText(@NotNull QueryLibraryParameter.Type type) {
-        return switch (type) {
-            case TEXT, CHOICE, LOOKUP -> true;
-            default -> false;
-        };
-    }
-
-    private static boolean isDate(@NotNull QueryLibraryParameter.Type type) {
-        return type == QueryLibraryParameter.Type.DATE || type == QueryLibraryParameter.Type.DATETIME;
+    private static boolean isDate(@NotNull Kind kind) {
+        return kind == Kind.DATE || kind == Kind.DATETIME;
     }
 
     /**

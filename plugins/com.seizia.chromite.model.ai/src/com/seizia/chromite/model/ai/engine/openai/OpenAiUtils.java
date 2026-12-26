@@ -17,7 +17,6 @@
  */
 package com.seizia.chromite.model.ai.engine.openai;
 
-import com.google.gson.JsonSyntaxException;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -30,8 +29,8 @@ import com.seizia.chromite.model.ai.AIImageDimensions;
 import com.seizia.chromite.model.ai.AIMessage;
 import com.seizia.chromite.model.ai.engine.AIEngineRequest;
 import com.seizia.chromite.model.ai.engine.openai.dto.*;
+import com.seizia.chromite.model.ai.utils.AIFunctionArguments;
 import com.seizia.chromite.model.ai.utils.MonitoredHttpClient;
-import com.seizia.chromite.model.data.json.JSONUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
@@ -44,6 +43,12 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+/**
+ * 변경 이력:
+ * - 2026-12-26 {@link #createFunctionCall}이 인수를 다른 제공자와 같은 값으로 바꿈({@link AIFunctionArguments}). 전에는 객체를 Java Map으로 넘겨
+ *   도구가 {@code {id=7.0, v=x, id=9}} 글자로 읽었다: 거절되거나 모델이 준 것과 다른 값을 넣었다
+ *   (작업 743, docs/chromite/ai-agent.md "도구 호출의 인수")
+ */
 public class OpenAiUtils {
     private static final Log log = Log.getLog(OpenAiUtils.class);
     private static final int MINI_IMAGE_BASE_TOKENS = 2833;
@@ -79,13 +84,7 @@ public class OpenAiUtils {
 
     @NotNull
     public static AIFunctionCall createFunctionCall(@NotNull OAIMessage message) throws DBException {
-        String argumentsStr = message.arguments;
-        Map<String, Object> arguments;
-        try {
-            arguments = JSONUtils.GSON.fromJson(argumentsStr, JSONUtils.MAP_TYPE_TOKEN);
-        } catch (JsonSyntaxException e) {
-            throw new DBException("Error parsing function call arguments", e);
-        }
+        Map<String, Object> arguments = AIFunctionArguments.parse(message.name, message.arguments);
         Map<String, String> metadata = CommonUtils.isEmpty(message.callId) ? null :
             Map.of(OpenAIConstants.TOOL_RESULT_CALL_ID, message.callId);
         return new AIFunctionCall(message.name, arguments, metadata);

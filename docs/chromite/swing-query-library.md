@@ -689,8 +689,8 @@ Next run(남은 시간), Last run, Last status. Run Now(바로 한 번), History
 
 ## 남긴 것
 
-- Chromite Agent의 Query Library 도구는 자기 바인딩(`LibraryTools.bind`)을 쓴다(모델 번들이라 `QueryParameterBinder`를 쓸 수 없음). 찾기는 같은 파서지만 값의 형식 변환이 두 벌이고, PostgreSQL의
-  형식 맞추기(`PostgreParameterTypes`)는 도구에 없다. 합치려면 그 코드를 모델 번들로 옮겨야 한다.
+- Chromite Agent의 Query Library 도구는 자기 바인딩(`LibraryTools.bind`)을 쓴다(모델 번들이라 `QueryParameterBinder`를 쓸 수 없음). 찾기는 같은 파서지만 값의 형식 변환이 두 벌이다. PostgreSQL의
+  형식 맞추기(`PostgreParameterTypes`, `ext.postgresql`의 `model.jdbc`)는 함께 쓴다.
 - 데이터 전송 작업으로 저장(Save as task)한 바인딩 결과의 내보내기는 값을 저장하지 않는다(작업은 쿼리 글자만 저장함, `DatabaseTransferProducer`의 "query" 선택자). Swing에는 아직 작업 저장이 없어 드러나지 않는다.
 - ④ Git: 자동 fetch(뒤처짐을 Pull 전에 보이기), 브랜치 바꾸기, 충돌을 나란히 보여 주는 해결 화면은 없다. 머리말 항목의 충돌은 텍스트 편집기·Git 도구로 고친다.
 - ④ 주기 확인만으로 바뀐 것을 알아채는 경우(감시 이벤트가 오지 않는 네트워크 폴더)는 따로 확인하지 못했다. 로컬 폴더에서는 감시 이벤트가 먼저 와서 같은 비교 경로로 반영되었다.
@@ -895,3 +895,5 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
   내보내기), 쿼리 창의 `ARRAY[:a]` 매개변수.
 - 2026-12-26 작업 722(`chromite/task-722-write-hours`): 쓰기 허용 시간 밖의 예약 실행과 Run Now에서 바꾸는 문장이 있는 쿼리를 보내지 않고 오류로 기록. 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 Chromite Agent의 Query Library 도구가 매개변수를 같은 파서로 찾음(작업 736, `chromite/task-736-agent-library-parameters`, [ai-agent.md](ai-agent.md) "Query Library 매개변수").
+- 2026-12-26 PostgreSQL의 형식 맞추기(`PostgreParameterTypes`)를 `ext.postgresql`로 옮겨 Chromite Agent의 라이브러리 도구와 함께 씀. 앱의 동작은 같다
+  (작업 743, [ai-agent.md](ai-agent.md) "Query Library 매개변수"). 회귀 테스트는 실행하지 않았다.

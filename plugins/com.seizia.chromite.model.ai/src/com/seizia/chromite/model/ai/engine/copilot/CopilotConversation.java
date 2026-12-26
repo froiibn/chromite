@@ -62,6 +62,7 @@ import com.seizia.chromite.model.ai.engine.AIEngineResponseChunk;
 import com.seizia.chromite.model.ai.engine.AIEngineResponseConsumer;
 import com.seizia.chromite.model.ai.engine.chatcompletions.ChatCompletionsClient;
 import com.seizia.chromite.model.ai.internal.AIMessages;
+import com.seizia.chromite.model.ai.utils.AIFunctionArguments;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBInterruptedException;
@@ -105,6 +106,7 @@ import java.util.concurrent.TimeUnit;
  *
  * 변경 이력:
  * - 2026-12-25 최초 작성 (작업 36, docs/chromite/copilot-provider.md "한 차례의 흐름")
+ * - 2026-12-26 도구 인수의 객체 안에 있는 null을 버리지 않음({@link AIFunctionArguments}) (작업 743, docs/chromite/ai-agent.md "도구 호출의 인수")
  */
 final class CopilotConversation {
 
@@ -346,7 +348,7 @@ final class CopilotConversation {
             calls.add(ChatCompletionsClient.toFunctionCall(
                 request.toolCallId(),
                 request.name(),
-                arguments instanceof String text ? text : JSONUtils.GSON.toJson(arguments),
+                arguments instanceof String text ? text : AIFunctionArguments.toJson(arguments).toString(),
                 null));
             pendingCalls.put(request.toolCallId(), "");
             offeredCalls.add(request.toolCallId());

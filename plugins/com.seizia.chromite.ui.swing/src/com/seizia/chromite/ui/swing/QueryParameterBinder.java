@@ -22,6 +22,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreParameterTypes;
 import com.seizia.chromite.model.DBPContextProvider;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
@@ -30,6 +31,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.impl.jdbc.exec.JDBCPreparedStatementImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLParametersProviderBase;
 import com.seizia.chromite.model.sql.SQLQuery;
@@ -122,6 +124,8 @@ import java.util.function.Supplier;
  * - 2026-12-26 {@link #detect}를 엔진의 파서로 바꿈(문자 단위 검사를 지움): {@code ARRAY[:a, :b]}, MySQL의 {@code \'}와 {@code #}, Oracle의
  *   {@code q'[…]'} 뒤에서 놓치던 매개변수를 찾고, 실행이 바꾸지 않는 것(DDL의 {@code :new}, {@code 10/:n})은 묻지 않음. 대소문자만 다른 이름은
  *   하나로 물음. PostgreSQL의 형식({@link PostgreParameterTypes}) (앱 변경 728, 같은 문서 "찾기", "PostgreSQL의 매개변수 형식")
+ * - 2026-12-26 {@link PostgreParameterTypes}가 PostgreSQL 모델 번들로 옮겨져 드라이버의 문장과 형식의 종류({@link #getKind})를 넘김
+ *   (작업 743, docs/chromite/ai-agent.md "Query Library 매개변수")
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -221,13 +225,27 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
             for (int i = 0; i < bound.values().size(); i++) {
                 bindValue(prepared, i, bound.values().get(i), bound.types().get(i));
             }
-            PostgreParameterTypes.adjust(statement, bound.values(), bound.types());
+            if (statement instanceof JDBCPreparedStatementImpl<?> wrapper) {
+                PostgreParameterTypes.adjust(statement.getSession().getProgressMonitor(), statement.getSession().getDataSource(),
+                    wrapper.getOriginal(), bound.values(), bound.types().stream().map(QueryParameterBinder::getKind).toList(),
+                    (original, i) -> bindValue(original, i, bound.values().get(i), bound.types().get(i)));
+            }
         } catch (SQLException e) {
             throw new DBCException("Can't bind query parameters", e);
         }
     }
 
-    static void bindValue(
+    @NotNull
+    private static PostgreParameterTypes.Kind getKind(@NotNull QueryLibraryParameter.Type type) {
+        return switch (type) {
+            case TEXT, CHOICE, LOOKUP -> PostgreParameterTypes.Kind.TEXT;
+            case DATE -> PostgreParameterTypes.Kind.DATE;
+            case DATETIME -> PostgreParameterTypes.Kind.DATETIME;
+            default -> PostgreParameterTypes.Kind.OTHER;
+        };
+    }
+
+    private static void bindValue(
         @NotNull PreparedStatement statement,
         int index,
         @Nullable Object value,

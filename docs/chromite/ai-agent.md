@@ -109,6 +109,10 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
   호출마다 새 읽기 전용 트랜잭션이라 해당하지 않는다. SQL Server DMV, MySQL·MariaDB의 `information_schema`·`performance_schema`, Oracle `V$` 뷰는
   트랜잭션 스냅숏을 따르지 않는다.
 - `setCurrentDatabase`는 에이전트 문맥의 기본 DB/스키마만 바꾼다. 사용자의 화면은 바뀌지 않는다.
+- 스키마를 정한 호출(`setCurrentDatabase`의 `schema`, 라이브러리 쿼리의 `@schema`)은 스키마마다 자기 풀을 쓴다(`AgentSql.ContextKey`, 2026-12-26). 같은 세션을 옮겨 쓰면
+  스키마를 정하지 않은 다음 호출이 옮긴 스키마에서 돌았다. 문장을 보내기 전에 세션이 그 스키마인지 서버에 묻고, 아니면 거절한다(`AgentSql.applyPlace`). 전에는 SQL Server와
+  MySQL·MariaDB에서 바꿀 수 없는 스키마를 조용히 무시했다. 치르는 값: 쓴 스키마마다 에이전트 세션이 연결을 끊을 때까지 남고, 수동 커밋 연결에서는 스키마마다 트랜잭션이 따로라
+  한 세션이 커밋하지 않은 변경을 다른 세션이 보지 못하고 같은 행을 바꾸면 기다린다(`database` 인수를 준 호출과 같음). `commitTransaction`·`rollbackTransaction`은 모두 끝낸다.
 - PostgreSQL처럼 DB마다 인스턴스가 다른 드라이버는 `database` 인수로 그 DB의 인스턴스 문맥을 쓴다.
 
 ### 읽기 전용 보호
@@ -993,7 +997,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 |---|---|
 | `getObjectDdl`의 `object` | `MetadataTools.objectDdl` |
 | 모든 도구의 `database` 인수(`setCurrentDatabase` 포함) | 에이전트 문맥을 그 DB에 여는 `AgentSql.open` |
-| `setCurrentDatabase`의 `schema` | 에이전트 문맥의 스키마를 바꾸는 `AgentSql.applySchema`(바꾸기는 모델에서 이름으로 찾고, 없으면 아무것도 하지 않는다) |
+| `setCurrentDatabase`의 `schema`, 라이브러리 쿼리의 `@schema` | 에이전트 문맥의 스키마를 바꾸는 `AgentSql.applyPlace`(바꾸기는 모델에서 이름으로 찾고, 없으면 거절한다) |
 | PostgreSQL·MySQL/MariaDB 백업·복원의 `database`, `schemas`, `tables` | `NativeBackupTools` |
 
 - 찾지 못하면 이름의 경로(DB, 스키마)에서 모델에 있는 가장 가까운 컨테이너를 한 번 새로 고친 뒤 다시 찾는다(`AgentModelLookup`): 그 스키마, 없으면 그
@@ -1219,6 +1223,32 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 **쓰기 허용 시간**(`writeHours`, 같은 문서)이 있는 종류의 연결에서는 시간 밖의 쓰는 도구를 읽기 전용 연결처럼 거절한다(`AIToolExecutor.getWriteHoursRefusal`). 결과와 감사 기록의
 `outcome`은 `READ_ONLY`이고, 문구가 허용 시간과 지금 시각을 모델에 알린다. 정책을 보기 전과, 승인을 기다리는 사이에 끝났을 수 있어 도구를 부르기 직전에 본다. 시간 안에서는 정책
 그대로다. 이 설정만으로는 운영으로 보지 않는다. 커밋·롤백 도구는 거절하지 않는다. `getAgentToolPolicy`가 보이는 권한은 시간에 따라 바뀌지 않는다.
+
+### 물은 것과 실행하는 것 (2026-12-26, 작업 743)
+
+**불변식: 사용자가 허락한 것과 다른 것을 실행하지 않는다. 묻는 동안 바뀌었으면 실행하지 않고 거절한다(`INVALID`). 모델이 다시 부르면 지금 것으로 다시 묻는다.**
+
+| 도구가 다시 읽는 것 | 전에 생긴 일 | 막는 곳 |
+|---|---|---|
+| 라이브러리 파일(`runLibraryQuery`) | `DELETE … id = 1`을 묻는 동안 파일이 바뀌면 바뀐 문장이 실행됐다. 기본값만 바뀌어도 같았다 | `LibraryTools.judgedItem`: 호출마다 처음 읽은 파일을 `AIToolCallContext`에 두고, 분류·미리 보기·실행에서 읽을 때마다 비교. 바뀌었거나 없으면 거절. 이 호출 중에 연결했어도 같음 |
+| 실행할 때 다시 만드는 DDL·명령(`changeSchema`, `restoreDatabase`, 백업, Agent 작업), 쿼리 창의 글(`editQueryWindow`) | 묻는 동안 에이전트의 기본 스키마가 바뀌면 `DROP TABLE public.t`를 묻고 `s1.t`를 지웠다. 사용자가 그동안 창에 쓴 글을 덮어썼다 | `AIToolExecutor`: 허락받은 호출은 실행 직전에 미리 보기를 다시 만들어 보인 것과 비교. 그래서 미리 보기는 같은 상태에서 늘 같은 글이어야 한다 |
+
+- 묻는 동안 처음 연결한 호출은 미리 보기를 비교하지 않는다. 데이터 소스가 생기면 같은 인수로도 미리 보기에 설명이 붙을 수 있다. 라이브러리 파일의 비교는 이 경우에도 한다.
+- 인수의 SQL을 그대로 실행하는 도구(`runSql`, `runScript` 등)는 다시 읽는 것이 없다.
+- **남는 것:** 비교한 뒤 실행하기까지의 짧은 틈은 막지 않는다. 미리 보기가 파일 이름만 보이는 도구(가져오기·복원할 파일)는 파일 내용이 바뀐 것을 모른다.
+
+### 도구 호출의 인수 (2026-12-26, 작업 743)
+
+모델의 도구 호출은 제공자마다 다른 모양으로 온다. `AIFunctionArguments`(`model.ai.utils`) 하나가 모두 같은 값으로 바꾼다: 글자, 불리언, 정수는 `Long`, 소수는 `Double`, null은 null,
+**객체와 목록은 JSON 글자**다. 도구(`AgentArgs`)와 MCP가 받는 모양과 같다.
+
+| 제공자 | 전에 도구가 받은 것 | 전에 생긴 일 |
+|---|---|---|
+| OpenAI(계정 포함), Ollama | Java의 Map·List를 글자로 바꾼 `{id=7.0, v=x, id=9}` | 대부분 거절. 값에 쉼표와 `=`가 있으면 **다른 값으로 실행**(`{"id": 7, "v": "x, id=9"}`가 id 9로 들어감) |
+| Anthropic, Gemini·vLLM, Copilot | JSON 글자, 단 객체 안의 null이 빠지고 `=`·`<`가 `\u003d`처럼 바뀜 | `updateRows`로 열을 NULL로 바꿀 수 없고, `insertRows`의 null이 기본값이 되고, 미리 보기를 읽기 어려움 |
+| MCP | 맞음 | |
+
+대화 기록을 다시 보낼 때 객체 인수는 JSON 글자로 나간다(전부터 Anthropic과 같음).
 
 ### 확인
 
@@ -1562,7 +1592,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 판정 결과(`evaluation`): 기준값마다 `status`(`OK`/`WARN`/`CRITICAL`/`NO_DATA`), 관측값, 맞은 행 번호. 쿼리 전체 상태는 가장 나쁜 것.
 기준값이 없으면 `status: "NO_THRESHOLDS"`. 기준값 편집 화면은 Query Library 쿼리 창 머리말의 "Thresholds…"(2단계, 아래 "2단계 구현")다.
 
-### Query Library 매개변수 (작업 736, 2026-12-26)
+### Query Library 매개변수 (작업 736·743, 2026-12-26)
 
 `runLibraryQuery`와 `runMonitoringChecks`가 쿼리의 매개변수에 값을 묶는 방법이다(`LibraryTools.bind`).
 
@@ -1576,8 +1606,22 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
   정의가 있고 필수가 아니면 NULL이다. 점검(`runMonitoringChecks`)에서는 그 쿼리를 이유와 함께 `SKIPPED`로 적는다.
 - **안전 판단:** 권한 분류(`classify`), 실행 직전의 읽기 판정, 서버로 보내는 글이 모두 `bind`가 만든 같은 글을 본다. 확인 미리 보기는 이름이 남은 SQL과 묶을 값을 줄마다 보인다. 전에는 호출이 준 값만 보여,
   `DELETE … WHERE id = :n`이 기본값으로 돌 때 그 값을 볼 수 없었다. 대상을 찾지 못하는 호출은 확인을 묻기 전에 거절한다(방언을 알 수 없음).
-- **앱과 다른 것:** PostgreSQL에서 서버가 받지 않는 형식을 다시 묶는 일(`PostgreParameterTypes`)은 Swing 번들에 있어 도구에는 없다. `id = :id`에 형식이 `text`·`choice`·`lookup`인 매개변수를 쓰면
-  "integer = character varying"으로 실패한다(`:id::int`로 쓰거나 형식을 `number`로 정한다). 머리말의 `@schema`는 쓰지 않는다.
+- **PostgreSQL의 형식:** 앱처럼 서버가 받지 않는 형식을 다시 묶는다(`PostgreParameterTypes`, [swing-query-library.md](swing-query-library.md) "PostgreSQL의 매개변수 형식"). 이 코드는 화면과
+  상관이 없어 `ext.postgresql`의 `model.jdbc`로 옮겼고 앱과 도구가 함께 쓴다. 전에는 `id = :id`에 `text`·`choice`·`lookup` 매개변수를 쓰면 도구에서만 "integer = character varying"으로
+  실패했다. 라이브러리 쿼리에만 쓴다(`Runner.matchParameterTypes`).
+- **머리말의 `@database`·`@schema`:** 앱과 같은 규칙으로 그곳에서 실행하고, 갈 수 없으면 이유를 적어 거절한다(`AgentSql.runInPlace`, swing-query-library.md "머리말 DB를 쓸 수 없을 때"). 전에는
+  `@schema`를 무시해 다른 스키마의 같은 이름 테이블을 읽거나 지웠다. SQL Server는 세션의 스키마를 바꿀 수 없어 로그인의 기본 스키마가 아니면 거절한다. MySQL·MariaDB는 `@database`가 있으면
+  `@schema`를 보지 않고, 없으면 지금 DB와 같아야 한다. Oracle은 `@database`를 보지 않는다. `@schema`만 있으면 DB는 에이전트의 기본 DB다. 미리 보기와 `getLibraryQuery`가 둘을 보인다.
+- **결과:** 문장이 여럿이면 첫 결과 집합으로 기준값을 판정하고, 나머지는 `moreResults`, 바뀐 행 수는 `updateCounts`로 돌려준다. 전에는 둘 다 버려 몇 행을 지웠는지 알 수 없었다.
+- **앱과 다른 것 — 여러 문장:** 앱은 문장을 하나씩 보내고, 도구는 글 전체를 한 번에 보낸다. 분류도 글 전체로 하므로 `SELECT` 두 개도 WRITE로 묻는다.
+
+  | 서버 | 문장 여럿 |
+  |---|---|
+  | PostgreSQL | 모두 실행. 자동 커밋에서 오류가 나면 앞 문장까지 모두 되돌림(앱에서는 앞 문장이 남음). 결과의 설명이 이것을 말함 |
+  | SQL Server | 모두 실행. 오류 앞 문장은 남음(앱과 같음). 끝의 `GO`는 빼고 보냄. `GO`로 나눈 배치가 여럿이면 묻기 전에 거절하고 다른 방법(Query Library, `runScript`)을 알림 |
+  | MariaDB·MySQL, Oracle | 서버가 문법 오류로 거절. 실행되는 것은 없음 |
+
+  하나씩 보내려면 결과·매개변수·트랜잭션 설명을 문장마다 나눠야 해서 이 작업에서 바꾸지 않았다.
 
 ## 2단계(채팅 화면) 인터페이스
 
@@ -3228,15 +3272,15 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 저장된 에이전트 기본값)와 스키마(에이전트 기본값)를 세션의 지금 값과 비교한다. 지금 값은 드라이버에 묻는다(`Connection.getCatalog()`·`getSchema()`, 못 하면 문맥이 마지막에
 읽은 값). DB 이름은 똑같으면 통과하고, 대소문자만 다르면 격리 경로와 같은 찾기(`AgentSql.open`의 `root.getChild(monitor, database)`)로 찾은 DB의 이름이
 세션의 지금 DB와 똑같을 때만 통과한다(`isSessionDatabase`, 검토 후속). 이름이 대소문자를 가리는 서버(MySQL `lower_case_table_names=0`, 대소문자를 가리는 SQL Server
-데이터 정렬, 따옴표 친 PostgreSQL 이름)에서 `Sales`와 `sales`는 다른 DB라, 전처럼 대소문자를 무시하면 다른 DB에서 실행하고 그 DB인 것처럼 답했다. 스키마는 대소문자를
-무시하고 비교한다: 새 메타데이터 읽기 없이 쓸 수 있는 찾기가 없고, 격리 경로의 `applySchema`도 대소문자를 무시한다. 다르면 아무것도 실행하지 않고 `AgentSql.sharedSessionRefusal`(이유를 받는 3인수 판)로 거절한다(`AIToolArgumentException`, 실행기 결과 `INVALID`):
+데이터 정렬, 따옴표 친 PostgreSQL 이름)에서 `Sales`와 `sales`는 다른 DB라, 전처럼 대소문자를 무시하면 다른 DB에서 실행하고 그 DB인 것처럼 답했다. 스키마도 같은 규칙으로
+비교한다(`isSame`, 2026-12-26). 스키마가 없는 서버(MySQL·MariaDB)에서는 스키마 이름을 지금 DB와 비교하고, 호출이 DB도 정했으면 보지 않는다. 다르면 아무것도 실행하지 않고 `AgentSql.sharedSessionRefusal`(이유를 받는 3인수 판)로 거절한다(`AIToolArgumentException`, 실행기 결과 `INVALID`):
 
 > Refused, nothing ran: this call would run in database 'master' (the call's database argument), but the session is in database 'chr_picker_agent'. This connection
 > uses one shared session (its "single connection" setting) that the user's query windows also use, so Chromite does not switch that session's database or schema
 > for the agent: the user's query windows would switch with it. Qualify the names in the SQL with their database and schema instead, or ask the user to switch the
 > database in a query window; getCurrentDatabase shows the session's database and schema.
 
-- `acquire`는 격리 문맥에만 `applySchema`를 부른다. 공유 세션의 스키마를 바꾸는 길은 없다.
+- `acquire`는 격리 문맥에만 `applyPlace`를 부른다. 공유 세션의 스키마를 바꾸는 길은 없다.
 - `setCurrentDatabase`는 공유 세션에서 아무것도 저장하지 않는다(남은 값도 지움). 같은 규칙으로 값을 검사하고(`"setCurrentDatabase's arguments"`), 통과하면 `getCurrentDatabase`를
   돌려준다. 저장해 두고 뒤 호출에서 거절하는 방식은 쓰지 않았다: 사용자가 쿼리 창에서 DB를 바꾸면 이후 모든 호출이 거절되고, 설정한 것으로 보인 값이 실제로는 쓰이지 않는 것과 같다.
 - `getCurrentDatabase`는 공유 세션이면 `sharedSession: true`와 `note`를 붙인다.
@@ -3516,6 +3560,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-26 라이브러리 도구 후속(작업 743, `chromite/task-743-agent-library-calls`): 묻는 동안 바뀐 것을 실행하지 않음(위 "물은 것과 실행하는 것"), 모든 제공자의 객체·목록 인수를
+  같은 JSON 글자로(위 "도구 호출의 인수"), PostgreSQL의 형식 맞추기와 `@schema`, 바뀐 행 수와 둘째부터의 결과(위 "Query Library 매개변수"), 스키마마다 에이전트 세션을 나눔(위 "실행 문맥").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 제공자의 도구 호출, 미리 보기가 있는 도구의 확인, 스키마를 정한 에이전트 호출, 앱의 PostgreSQL 매개변수 쿼리.
 - 2026-12-26 Query Library 도구가 매개변수를 엔진의 파서로 찾고 앱과 같은 값으로 묶음, `${name}`과 값 없는 매개변수를 거절, 확인 미리 보기에 기본값
   (작업 736, `chromite/task-736-agent-library-parameters`, 위 "Query Library 매개변수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runLibraryQuery`, `runMonitoringChecks`,
   라이브러리 도구가 읽는 머리말 값(기본값, 이름, 대상, 기준값).

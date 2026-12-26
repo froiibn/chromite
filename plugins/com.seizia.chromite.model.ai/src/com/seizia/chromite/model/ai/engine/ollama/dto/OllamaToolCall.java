@@ -17,22 +17,30 @@
  */
 package com.seizia.chromite.model.ai.engine.ollama.dto;
 
+import com.google.gson.JsonObject;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.ai.AIFunctionCall;
+import com.seizia.chromite.model.ai.utils.AIFunctionArguments;
 
-import java.util.Map;
-
+/**
+ * 설계: 인수는 받은 JSON 그대로 두고 도구 호출로 바꿀 때 {@link AIFunctionArguments}가 다른 제공자와 같은 값으로 바꾼다.
+ *
+ * 변경 이력:
+ * - 2026-12-26 인수를 Java Map 대신 JSON 객체로 받음: 객체 인수를 도구가 {@code {a=1.0}} 글자로 읽었다
+ *   (작업 743, docs/chromite/ai-agent.md "도구 호출의 인수")
+ */
 public record OllamaToolCall(@NotNull Function function) {
 
     public OllamaToolCall(@NotNull AIFunctionCall functionCall) {
-        this(new Function(functionCall.getFunctionName(), functionCall.getArguments()));
+        this(new Function(functionCall.getFunctionName(), AIFunctionArguments.toJson(functionCall.getArguments()).getAsJsonObject()));
     }
 
     @NotNull
     public AIFunctionCall toFunctionCall() {
-        return new AIFunctionCall(function.name(), function.arguments());
+        return new AIFunctionCall(function.name(), AIFunctionArguments.fromJson(function.arguments()));
     }
 
-    public record Function(@NotNull String name, @NotNull Map<String, Object> arguments) {
+    public record Function(@NotNull String name, @Nullable JsonObject arguments) {
     }
 }
