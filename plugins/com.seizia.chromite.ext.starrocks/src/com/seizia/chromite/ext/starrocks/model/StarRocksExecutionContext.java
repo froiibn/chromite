@@ -41,6 +41,12 @@ import java.sql.SQLException;
 /**
  * StarRocks Execution Context - manages active catalog and database context.
  * Supports 2-level context: Catalog and Database (schema).
+ *
+ * 설계: 이름은 서버가 받아들였거나 서버에서 읽은 것만 가진다. 쿼리 창이 이 이름을 보이고 사용자는 그것을 믿고 문장을 실행한다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@link #setDefaultsFrom} 추가, 문장 없이 이름만 바꾸던 메서드 삭제 (작업 794, docs/chromite/swing-sql-editor-session-ui.md
+ *   "이름만 옮기던 데이터 소스")
  */
 public class StarRocksExecutionContext extends JDBCExecutionContext
         implements DBCExecutionContextDefaults<StarRocksCatalog, StarRocksDatabase> {
@@ -66,22 +72,32 @@ public class StarRocksExecutionContext extends JDBCExecutionContext
         return this;
     }
 
-    @Nullable
-    public String getActiveCatalogName() {
-        return activeCatalogName;
-    }
-
-    public void setActiveCatalogName(@Nullable String activeCatalogName) {
-        this.activeCatalogName = activeCatalogName;
-    }
-
-    @Nullable
-    public String getActiveDatabaseName() {
-        return activeDatabaseName;
-    }
-
-    public void setActiveDatabaseName(@Nullable String activeDatabaseName) {
-        this.activeDatabaseName = activeDatabaseName;
+    /**
+     * Gives this session the current catalog and database of another session of the connection (a session opened again by
+     * Invalidate/Reconnect or after it was lost, or a new query window session) by the names that session holds. What
+     * cannot be set (dropped, no access since) is read from the session. The catalog list is not read: Invalidate/Reconnect
+     * runs this under the instance's exclusive lock.
+     */
+    void setDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull StarRocksExecutionContext source) throws DBException {
+        // Taken first: a session is reopened from itself
+        String catalogName = source.activeCatalogName;
+        String databaseName = source.activeDatabaseName;
+        activeCatalogName = null;
+        activeDatabaseName = null;
+        try {
+            if (!CommonUtils.isEmpty(catalogName)) {
+                setCurrentCatalog(monitor, catalogName);
+                activeCatalogName = catalogName;
+            }
+            if (!CommonUtils.isEmpty(databaseName)) {
+                setCurrentDatabase(monitor, databaseName);
+            }
+        } catch (DBCException e) {
+            log.warn("Can't set current database '" + databaseName + "' of catalog '" + catalogName + "': " + e.getMessage());
+        }
+        if (CommonUtils.isEmpty(activeCatalogName) || CommonUtils.isEmpty(activeDatabaseName)) {
+            refreshDefaults(monitor, false);
+        }
     }
 
     @Nullable

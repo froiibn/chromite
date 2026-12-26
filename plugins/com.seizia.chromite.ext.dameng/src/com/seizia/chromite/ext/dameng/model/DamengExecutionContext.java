@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.dameng.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionBootstrap;
 import com.seizia.chromite.model.exec.*;
@@ -36,8 +37,14 @@ import java.sql.SQLException;
 
 /**
  * @author Shengkai Bai
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@link #setCurrentSchemaFrom} 추가. Invalidate/Reconnect는 세션을 자기 자신에서 다시 여는데, {@link #setDefaultSchema}는 이미 그
+ *   스키마라고 보고 문장을 보내지 않아 표시와 다른 스키마에서 실행했다 (작업 794, docs/chromite/swing-sql-editor-session-ui.md
+ *   "이름만 옮기던 데이터 소스")
  */
 public class DamengExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<DBSCatalog, DamengSchema> {
+    private static final Log log = Log.getLog(DamengExecutionContext.class);
 
     private String activeSchemaName;
 
@@ -107,6 +114,25 @@ public class DamengExecutionContext extends JDBCExecutionContext implements DBCE
     @Override
     public DamengExecutionContext getContextDefaults() {
         return this;
+    }
+
+    /**
+     * Gives this session the current schema of another session of the connection by the name that session holds: the schema
+     * list may not hold it, and Invalidate/Reconnect reopens a session from itself. A schema that cannot be set is not
+     * kept: the session's own one is read.
+     */
+    void setCurrentSchemaFrom(@NotNull DBRProgressMonitor monitor, @NotNull DamengExecutionContext source) throws DBException {
+        String schemaName = source.activeSchemaName;
+        activeSchemaName = null;
+        if (!CommonUtils.isEmpty(schemaName)) {
+            try {
+                setCurrentSchema(monitor, schemaName);
+                return;
+            } catch (DBCException e) {
+                log.warn("Can't set current schema '" + schemaName + "': " + e.getMessage());
+            }
+        }
+        refreshDefaults(monitor, false);
     }
 
     private void setCurrentSchema(DBRProgressMonitor monitor, String activeSchemaName) throws DBCException {

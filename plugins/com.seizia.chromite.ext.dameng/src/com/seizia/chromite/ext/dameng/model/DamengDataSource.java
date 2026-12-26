@@ -45,6 +45,10 @@ import java.util.Collection;
 
 /**
  * @author Shengkai Bai
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@link #initializeContextState}: 다시 연 세션도 스키마를 서버에서 받음 (작업 794, docs/chromite/swing-sql-editor-session-ui.md
+ *   "이름만 옮기던 데이터 소스")
  */
 public class DamengDataSource extends GenericDataSource {
 
@@ -75,11 +79,7 @@ public class DamengDataSource extends GenericDataSource {
             executionContext.refreshDefaults(monitor, true);
             return;
         }
-        DamengExecutionContext executionMetaContext = (DamengExecutionContext) initFrom;
-        DamengSchema defaultSchema = executionMetaContext.getDefaultSchema();
-        if (defaultSchema != null) {
-            executionContext.setDefaultSchema(monitor, defaultSchema);
-        }
+        executionContext.setCurrentSchemaFrom(monitor, (DamengExecutionContext) initFrom);
     }
 
     @NotNull

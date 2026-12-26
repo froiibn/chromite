@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.model.GenericCatalog;
 import com.seizia.chromite.ext.generic.model.GenericExecutionContext;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionBootstrap;
 import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
 import com.seizia.chromite.model.exec.DBCException;
@@ -35,6 +36,15 @@ import org.jkiss.utils.CommonUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.sql.SQLException;
+
+/**
+ * DuckDB session: its current catalog (an attached database).
+ *
+ * 변경 이력:
+ * - 2026-12-27 원본 세션의 카탈로그({@link #initDefaultsFrom})와 연결 설정의 카탈로그({@link #refreshDefaults})를 USE로 서버에서도 받음. 전에는 이름만
+ *   옮겨 표시와 다른 카탈로그에서 실행했다 (작업 794, docs/chromite/swing-sql-editor-session-ui.md "이름만 옮기던 데이터 소스")
+ */
 public class DuckDBExecutionContext extends GenericExecutionContext {
 
     private static final Logger log = LoggerFactory.getLogger(DuckDBExecutionContext.class);
@@ -64,8 +74,12 @@ public class DuckDBExecutionContext extends GenericExecutionContext {
             String bootstrapCatalogName = bootstrap.getDefaultCatalogName();
 
             if (!CommonUtils.isEmpty(bootstrapCatalogName) && !bootstrapCatalogName.equals(activeCatalogName)) {
-                activeCatalogName = bootstrapCatalogName;
-                changed = true;
+                try {
+                    useCatalog(monitor, bootstrapCatalogName);
+                    changed = true;
+                } catch (DBCException e) {
+                    log.warn("Error setting active catalog", e);
+                }
             }
         }
 
@@ -95,30 +109,51 @@ public class DuckDBExecutionContext extends GenericExecutionContext {
             return;
         }
 
-        try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active catalog")) {
-            JDBCUtils.executeSQL(session, "USE " + newCatalogName);
-            activeCatalogName = newCatalogName;
-        } catch (Exception e) {
-            try {
-                throw new DBException("Failed to set active catalog to " + newCatalogName, e);
-            } catch (DBException ex) {
-                log.warn("Error setting active catalog", ex);
-            }
+        try {
+            useCatalog(monitor, newCatalogName);
+        } catch (DBCException e) {
+            log.warn("Error setting active catalog", e);
         }
 
         super.setDefaultCatalog(monitor, catalog, schema);
     }
 
+    private void useCatalog(@NotNull DBRProgressMonitor monitor, @NotNull String catalogName) throws DBCException {
+        try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.UTIL, "Set active catalog")) {
+            JDBCUtils.executeSQL(session, "USE " + DBUtils.getQuotedIdentifier(getDataSource(), catalogName));
+            activeCatalogName = catalogName;
+        } catch (SQLException e) {
+            throw new DBCException("Failed to set active catalog to " + catalogName, e, this);
+        }
+    }
+
+    /**
+     * By the name the source holds, with its own statement: the generic code uses the driver's {@code setCatalog}. A catalog
+     * that cannot be set (detached since) is not kept: the session's own one is read.
+     */
     @Override
-    public void initDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull GenericExecutionContext context) {
+    public void initDefaultsFrom(@NotNull DBRProgressMonitor monitor, @NotNull GenericExecutionContext context) throws DBCException {
+        // Taken first: Invalidate/Reconnect reopens a session from itself
+        String catalogName = context instanceof DuckDBExecutionContext duckDBContext ? duckDBContext.activeCatalogName : null;
         try {
             super.initDefaultsFrom(monitor, context);
         } catch (DBCException e) {
             log.warn("Error initializing defaults from context", e);
         }
 
-        if (context instanceof DuckDBExecutionContext duckDBContext) {
-            this.activeCatalogName = duckDBContext.activeCatalogName;
+        activeCatalogName = null;
+        if (!CommonUtils.isEmpty(catalogName)) {
+            try {
+                useCatalog(monitor, catalogName);
+                return;
+            } catch (DBCException e) {
+                log.warn("Error taking over the active catalog", e);
+            }
+        }
+        try {
+            refreshDefaults(monitor, false);
+        } catch (DBException e) {
+            throw new DBCException(e.getMessage(), e, this);
         }
     }
 
