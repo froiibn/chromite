@@ -32,12 +32,14 @@ import com.seizia.chromite.model.DBPScriptObjectExt2;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
+import com.seizia.chromite.model.edit.DBECommandReflector;
 import com.seizia.chromite.model.edit.DBEObjectMaker;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.DBERegistry;
 import com.seizia.chromite.model.edit.DBEStructEditor;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
+import com.seizia.chromite.model.impl.edit.AbstractObjectManager;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLCreateTableKeys;
@@ -98,7 +100,8 @@ import java.util.regex.Pattern;
  * <ul>
  *     <li>문장은 가능한 한 대상 드라이버의 객체 관리자({@link SQLObjectEditor})가 만든다. 객체 탐색기의 Delete·테이블 디자이너와 같은 경로로,
  *     버려지는 명령 묶음({@link AbstractCommandContext})에 명령을 넣고 실행 동작을 글로 읽은 뒤 {@link DBECommandContext#resetChanges}로
- *     모델을 되돌린다. 그래서 DB마다 다른 문법(SQL Server 기본값 제약 조건 다시 만들기, PostgreSQL {@code ALTER COLUMN … TYPE},
+ *     바꾼 속성을 되돌린다. 지우고 만드는 객체는 탐색기와 함께 쓰는 모델에 넣거나 빼지 않는다({@link #newContext}): 스크립트를 만드는
+ *     동안 탐색기가 다시 읽으면 되돌린 객체가 두 번 남았다. 그래서 DB마다 다른 문법(SQL Server 기본값 제약 조건 다시 만들기, PostgreSQL {@code ALTER COLUMN … TYPE},
  *     MySQL {@code MODIFY}, 인자가 붙는 PostgreSQL {@code DROP FUNCTION})을 드라이버가 정한다.
  *     <ul>
  *         <li>지우기(모든 종류): 관리자의 {@code deleteObject}.</li>
@@ -245,6 +248,8 @@ import java.util.regex.Pattern;
  * - 2026-12-26 ALTER TABLE로 키를 더할 수 없는 대상(SQLite 등)에서 새 테이블의 키와 외래 키를 CREATE TABLE 안에 넣고({@link #finishNewTables}),
  *   있는 테이블에서 할 수 없는 변경은 주석으로 씀. 전에는 언제나 {@code ALTER TABLE … ADD}를 써서 SQLite가 구문 오류로 거절했다
  *   (결함 731, docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
+ * - 2026-12-26 스크립트를 만들 때 지우고 만드는 객체를 모델 캐시와 탐색기에 반영하지 않음. 그 사이 새로 고침이 있으면 다음 비교에 같은
+ *   테이블이 두 번 나와 {@code DROP TABLE}이 두 번 쓰였다(작업 744, docs/chromite/schema-compare.md "모델을 바꾸지 않는 스크립트 만들기")
  */
 public final class SchemaScriptGenerator {
 
@@ -464,9 +469,7 @@ public final class SchemaScriptGenerator {
 
     /**
      * The target indexes of the selected table items that the script drops (only in the target, or changed) and that are made
-     * on another index of their table ({@code DBSTableIndex.getBaseIndex}). Found before the script drops anything: a
-     * dropped index leaves its table's index list in the model until the end, so the base of an index dropped after it is
-     * not found there any more.
+     * on another index of their table ({@code DBSTableIndex.getBaseIndex}).
      */
     @NotNull
     private static Set<DBSObject> getDependentIndexes(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
@@ -530,7 +533,6 @@ public final class SchemaScriptGenerator {
     public static List<DBEPersistAction> generate(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         SchemaScriptGenerator generator = new SchemaScriptGenerator(monitor, result);
         try {
-            // First, while the model is the target as read: the items' drops change it
             generator.addDependentForeignKeys();
             for (SchemaCompareItem item : result.getItems()) {
                 if (monitor.isCanceled()) {
@@ -781,9 +783,24 @@ public final class SchemaScriptGenerator {
     //////////////////////////////////////////////////////////
     // Object managers
 
+    /**
+     * A command context that is only read for its statements. Property changes are applied and undone with it (the managers
+     * write the new values), but the objects its commands drop and make are not taken out of or put into the shared model:
+     * an explorer refresh during the script would read them again, and the undo would then add the old ones once more.
+     */
     @NotNull
     private DBECommandContext newContext() {
         DBECommandContext context = new AbstractCommandContext(executionContext, false) {
+            @Override
+            public void addCommand(
+                @NotNull DBECommand<?> command,
+                @Nullable DBECommandReflector reflector,
+                boolean execute,
+                @Nullable DBECommand<?> linkedCommand
+            ) {
+                boolean objectList = reflector instanceof AbstractObjectManager.AbstractObjectReflector;
+                super.addCommand(command, objectList ? null : reflector, execute, linkedCommand);
+            }
         };
         contexts.add(context);
         return context;
@@ -971,7 +988,7 @@ public final class SchemaScriptGenerator {
                 missingTypes.add(comment(NLS.bind(SchemaCompareMessages.script_type_not_found_table,
                     new Object[] {tableName, getTargetSchemaType(sourceColumn), sourceColumn.getName()})));
             }
-            // The name changed after the manager cached the column under its default name
+            // Not cached by its command (see newContext); the table's managers read its columns from the cache
             DBSObjectCache<? extends DBSObject, DBSEntityAttribute> cache = columnManager.getObjectsCache(column);
             if (cache != null) {
                 cache.cacheObject(column);
