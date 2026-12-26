@@ -73,6 +73,8 @@ import java.util.function.Supplier;
  * - 2026-11-08 최초 작성: 머리말의 Database·Schema 글 칸을 목록이 있는 콤보로 바꿈 (docs/chromite/swing-query-library.md "머리말 DB/스키마 목록")
  * - 2026-12-26 SQL Server에서 Schema 칸을 끔: 세션이 스키마를 바꿀 수 없어 고른 스키마가 조용히 무시됐고, 이제는 실행을 거절한다
  *   (앱 변경 727, 같은 문서 "머리말 DB를 쓸 수 없을 때")
+ * - 2026-12-26 글 칸의 리스너를 테마를 바꿀 때 다시 붙이지 않음: 편집기가 없는 순간에 NullPointerException이 났고, 이제 글 칸이 그대로 남는다
+ *   ({@link ChromiteComboBoxUI}, 작업 734)
  */
 final class QueryLibraryDefaultsPicker {
 
@@ -172,8 +174,6 @@ final class QueryLibraryDefaultsPicker {
         combo.setRenderer(new NameRenderer(icon));
         combo.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, placeholder);
         listenToEditor(combo);
-        // A theme or density change gives the combo a new editor
-        combo.addPropertyChangeListener("editor", e -> listenToEditor(combo)); //$NON-NLS-1$
         combo.addPopupMenuListener(new PopupMenuListener() {
             @Override
             public void popupMenuWillBecomeVisible(PopupMenuEvent e) {

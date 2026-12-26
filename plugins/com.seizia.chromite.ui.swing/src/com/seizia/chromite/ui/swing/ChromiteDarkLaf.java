@@ -37,6 +37,7 @@ import javax.swing.*;
  * - 2026-11-12 스크롤 창 UI({@link ChromiteScrollPaneUI}) 등록: 안쪽 스크롤 창이 휠을 바깥으로 넘김 (앱 변경 #97, docs/chromite/swing-options.md "휠 스크롤 (#97)")
  * - 2026-11-12 메뉴 구분선 UI({@link ChromitePopupMenuSeparatorUI}) 등록 (앱 변경 #98, docs/chromite/swing-frontend.md "메뉴 간격과 구분선")
  * - 2026-12-02 메뉴 항목 UI({@link ChromiteMenuItemUI}) 등록: 단축키 글자를 {@link UiKeys#getText}로(앱 변경 #222, docs/chromite/shortcuts.md "단축키 글자")
+ * - 2026-12-26 콤보 UI({@link ChromiteComboBoxUI}) 등록 (작업 734, docs/chromite/swing-frontend.md "테마를 바꿀 때의 콤보 글 칸")
  */
 public class ChromiteDarkLaf extends FlatDarkLaf {
 
@@ -55,6 +56,7 @@ public class ChromiteDarkLaf extends FlatDarkLaf {
         ChromiteScrollPaneUI.install(defaults);
         ChromitePopupMenuSeparatorUI.install(defaults);
         ChromiteMenuItemUI.install(defaults);
+        ChromiteComboBoxUI.install(defaults);
         return defaults;
     }
 }

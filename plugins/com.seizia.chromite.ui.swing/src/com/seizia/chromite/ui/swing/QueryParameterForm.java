@@ -79,6 +79,7 @@ import java.util.function.Supplier;
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 쓰는 조회 쿼리도 보내기 전에 물음 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 조회 목록 읽기를 {@link QueryParameterLookup}으로 옮김(자기 세션, 행 수 제한, 닫으면 취소). 목록 항목의 값은 빈칸까지 그대로 쓰고,
  *   처음 값은 이름의 대소문자를 가리지 않고 찾음(앱 변경 728, 같은 문서 "조회 목록 읽기", "입력 폼")
+ * - 2026-12-26 콤보 글 칸의 리스너를 테마를 바꿀 때 다시 붙이지 않음: 칸이 그대로 남는다({@link ChromiteComboBoxUI}, 작업 734)
  */
 final class QueryParameterForm extends JPanel {
 
@@ -408,8 +409,6 @@ final class QueryParameterForm extends JPanel {
         if (row.input instanceof JComboBox<?> combo) {
             // Also two lookup rows with the same value: the text stays, the name changes
             combo.addItemListener(e -> valueChanged(row));
-            // A theme change gives the combo a new editor
-            combo.addPropertyChangeListener("editor", e -> listenToFocusComponent(row)); //$NON-NLS-1$
         }
         listenToFocusComponent(row);
     }
