@@ -69,6 +69,8 @@ import java.util.*;
  * - 2026-12-20 Chromite: {@link #generateStoredProcedureCall}이 일반 모델의 스칼라 함수를 {@code SELECT f(…)}로 부름(카탈로그의 종류). 일반 모델이
  *   모든 루틴을 테이블 반환 함수로 읽어 {@code SELECT * FROM f(…)}(208 오류)였다 (결함 558, docs/chromite/model-fixes.md
  *   "일반 SQL Server 모델의 루틴 종류와 매개변수")
+ * - 2026-12-26 Chromite: {@code ]]}를 되돌리던 {@code getUnquotedIdentifier}를 지움. 공통 방언이 모든 따옴표에서 되돌리고, 이 메서드는 대괄호가
+ *   없는 이름의 {@code ]]}까지 줄였다 (결함 732, docs/chromite/model-fixes.md "따옴표가 든 이름 벗기기")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -477,11 +479,6 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
     @Override
     protected String quoteIdentifier(@NotNull String str, @NotNull String[][] quoteStrings) {
         return '[' + str.replace("]", "]]") + ']';
-    }
-
-    @Override
-    public String getUnquotedIdentifier(String identifier) {
-        return super.getUnquotedIdentifier(identifier).replace("]]", "]");
     }
 
     @Override

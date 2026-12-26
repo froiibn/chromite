@@ -3466,6 +3466,37 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 확인하지 못한 것: CUBRID 시험 서버와 드라이버가 없어 실제 드라이버의 문장 수(서버 쪽 핸들)와 앱의 계획 화면을 보지 못했다. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: CUBRID 실행 계획(쿼리 창의 Explain, Agent의 계획 도구).
 
+## 따옴표가 든 이름 벗기기 (2026-12-26, 결함 732)
+
+테이블 복사에서 찾은 것(`chromite/task-732-quoted-names-in-copy`). 고치기 전 기준 `origin/command` cdb2509a59.
+
+- 증상: 이름에 대상의 따옴표가 든 새 테이블(`a"b`)로 복사하면 `CREATE TABLE "a""b"`는 되고 바로 뒤에 "New table … not found in container"로 멈춰, 빈
+  테이블만 남고 행이 복사되지 않는다.
+- 근본 원인: 방언의 `getQuotedIdentifier`는 이름 안의 닫는 따옴표를 두 번 쓰는데 `getUnquotedIdentifier(이름)`은 바깥 따옴표만 벗기고 안쪽은 되돌리지 않았다.
+  되돌리는 형태는 두 번째 매개변수로 골라야 했고 네 곳만 골랐다. 그래서 `DBUtils.getUnQuotedIdentifier`를 쓰는 `DatabaseTransferUtils.refreshDatabaseMappings`가
+  `a""b`를 찾았다. 열 이름을 벗기는 `DatabaseMappingAttribute`도 같다. SQL Server 방언만 `]]`를 `]`로 줄이는 메서드를 따로 두어 맞았지만, 이 메서드는 따옴표가
+  없는 이름의 `]]`까지 줄였고 SQL Server가 함께 받는 `"a""b"`는 되돌리지 못했다.
+- 고친 것: `AbstractSQLDialect.getUnquotedIdentifier`가 벗긴 따옴표의 두 번 쓴 닫는 따옴표를 언제나 하나로 되돌린다. 고르는 매개변수가 있던 형태와 SQL Server의
+  메서드는 쓸모가 없어져 지웠다. 따옴표로 싸이지 않은 이름과 안에 따옴표가 없는 이름은 결과가 전과 같다.
+- 부르는 곳(모두 검색해 읽음): 받은 값은 SQL 글이나 매핑의 따옴표가 있을 수 있는 이름이고, 쓰는 곳은 메타데이터의 이름과 비교하거나 다시 따옴표를 붙인다. 둘 다 되돌린
+  이름이 맞는 값이라 공통 자리를 고쳤다.
+
+| 부르는 곳 | 벗긴 이름을 쓰는 곳 | 전 → 후(`"a""b"`) |
+|---|---|---|
+| 데이터 전송: `DatabaseTransferUtils`, `DatabaseMappingAttribute`, `DatabaseCopyMappings`, `DataImportWizard`, `DataImporterCSV` | 대상 테이블·열 찾기 | 못 찾음 → 찾음 |
+| 쿼리 분석·자동 완성: `SQLSemanticProcessor`, `SQLCompletionAnalyzer`, `SQLSearchUtils`, `SQLScriptContext`, `SQLQueryExprType`, `SQLQueryRowsDataContext`, `SQLQueryConnectionDummyContext`, `SqlObjectNavigation` | 객체·열·별명 찾기 | 못 찾음 → 찾음 |
+| 객체 읽기: `JDBCStructLookupCache`, `DBExecUtils`, `DBVEntity`, `PostgreExecutionContext`, `PostgreUtils`, `SQLServerSynonym`, `SQLServerGenericSynonym`, `SQLServerDataType`, `OceanbaseMySQLCatalog`, `OracleDataSource`, `CubridPrivilage`, `H2MetaModel` | 카탈로그의 이름과 비교 | 못 찾음 → 찾음(카탈로그 이름을 그대로 받는 곳은 같음) |
+| Agent: `GetTableDetailsFunction`, `AIUtils` | 테이블·스키마 찾기 | 못 찾음 → 찾음 |
+| 이름을 다시 쓰는 곳: `DBObjectNameCaseTransformer`, `SqlTemplateValues`, `YashanDBChangeUserPasswordManager`, `SQLCommandInclude` | 다시 따옴표를 붙이거나 글로 씀 | 두 번 겹친 이름 → 맞는 이름 |
+| 전부터 되돌리던 곳: `SQLQuery`, `SQLUtils`, `SQLCommandSet`, `DatabaseTransferUtils`(키 이름) | 위와 같음 | 같음 |
+
+- 확인(이 브랜치 빌드, 앱의 테이블 복사 마법사): 이름에 `"`, `]`, `` ` ``, 빈칸이 든 테이블·`chr_732_"in"`·보통 이름 여섯을 PostgreSQL → SQLite, SQL Server → PostgreSQL,
+  MariaDB → SQL Server, PostgreSQL → MariaDB로(열 이름에도 `"`, `]`, `` ` ``). 24건이 모두 2행씩 들어갔고 대상에서 따로 읽어 맞춰 보았다. 고치기 전에는 14건이 실패했다: 테이블을
+  못 찾은 5건, 열을 못 찾아 원본의 따옴표로 쓴 `INSERT`가 구문 오류로 멈춘 9건. 마법사가 만드는 DDL 24개는 고치기 전과 글자까지 같다.
+- 확인하지 못한 것: 표의 다른 부르는 곳은 코드를 읽어 판단했고 화면에서 돌려 보지 않았다. Oracle과 다른 서버로의 복사도 돌려 보지 않았다.
+- 남긴 것: 따옴표 문자열을 받는 정적 `DBUtils.getUnQuotedIdentifier(이름, 따옴표)`와 `SQLUtils.splitFullIdentifier`(첫 닫는 따옴표에서 끝냄)는 되돌리지 않는다. 이름을
+  나누는 규칙이라 원인이 다르다. 이름 자체가 따옴표로 시작하고 끝나는 객체(`"a"`가 이름)는 따옴표를 붙인 `a`와 구별할 수 없다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3942,3 +3973,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 2026-12-22 "CUBRID 실행 계획의 닫지 않은 문장"(결함 691, `chromite/defect-691-cubrid-plan-statement`): `CubridPlanAnalyser`가 계획마다 만든
   드라이버 문장을 읽은 뒤 성공해도 실패해도 닫음(닫지 않아 사용자의 연결에 쌓였음). 계획 글과 오류는 같음. "남긴 것"의 그 항목을 지움. 회귀 테스트는
   실행하지 않았다.
+- 2026-12-26 "따옴표가 든 이름 벗기기"(결함 732, `chromite/task-732-quoted-names-in-copy`): 방언의 `getUnquotedIdentifier`가 두 번 쓴 닫는 따옴표를 언제나
+  하나로 되돌림(전에는 SQL Server와 매개변수로 고른 네 곳만). 따옴표가 든 이름의 새 테이블로 복사가 테이블을 만든 뒤 멈추던 것. 회귀 테스트는 실행하지 않았다.

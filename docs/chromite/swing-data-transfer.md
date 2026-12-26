@@ -1554,3 +1554,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   실행하지 않았다(영향받을 수 있는 기능: 새 테이블을 만드는 테이블·데이터베이스 복사와 그 저장된 작업, 대상 DDL 탭).
 - 2026-12-26 결함 731: 키를 `CREATE TABLE` 안에 넣는 규칙을 Schema Compare와 함께 쓰는 `SQLCreateTableKeys`로 옮김(문장은 그대로).
   [schema-compare.md](schema-compare.md) "ALTER TABLE이 없는 대상의 키"
+- 2026-12-26 결함 732(`chromite/task-732-quoted-names-in-copy`): 이름에 대상의 따옴표가 든 새 테이블·열을 만든 뒤 찾음(전에는 "New table … not found in container"로
+  멈춰 행이 복사되지 않음). 이름을 벗기는 방언의 공통 메서드를 고쳤다. [model-fixes.md](model-fixes.md) "따옴표가 든 이름 벗기기". 회귀 테스트는 실행하지 않았다.

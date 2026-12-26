@@ -65,7 +65,7 @@ public class SQLCommandSet implements SQLControlCommandHandler {
     @NotNull
     public static String prepareVarName(@NotNull SQLDialect sqlDialect, @NotNull String rawName) {
         if (sqlDialect.isQuotedIdentifier(rawName)) {
-            return sqlDialect.getUnquotedIdentifier(rawName, true);
+            return sqlDialect.getUnquotedIdentifier(rawName);
         } else {
             return rawName;
         }

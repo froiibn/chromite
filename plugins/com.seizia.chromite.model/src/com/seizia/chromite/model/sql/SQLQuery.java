@@ -560,7 +560,7 @@ public class SQLQuery implements SQLScriptElement {
             return null;
         }
         SQLDialect dialect = dataSource == null ? BasicSQLDialect.INSTANCE : dataSource.getSQLDialect();
-        return dialect.getUnquotedIdentifier(name, true);
+        return dialect.getUnquotedIdentifier(name);
     }
 
     /**

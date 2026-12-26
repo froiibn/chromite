@@ -70,6 +70,8 @@ import java.util.List;
  * - 2026-12-20 Chromite: {@link #isTableChangeUnderViewAllowed}를 추가. 뷰가 읽는 테이블을 바꿔도 뷰가 남고 그 뒤 그 자리에서 바꿀 수 있는
  *   서버(Oracle: 뷰는 INVALID가 되고 {@code CREATE OR REPLACE VIEW}가 다시 VALID로 만든다)를 방언이 알려, 스키마 비교가 그런 뷰를 지우지 않게
  *   한다. 기본은 끔이라 다른 데이터베이스는 그대로다 (결함 604, docs/chromite/schema-compare.md "뷰 바꾸기")
+ * - 2026-12-26 Chromite: {@link #getUnquotedIdentifier}가 언제나 두 번 쓴 따옴표를 되돌리고, 이것을 고르던 두 번째 형태를 지움. 고르지 않은
+ *   곳이 모두 틀린 이름을 얻었다 (결함 732, docs/chromite/model-fixes.md "따옴표가 든 이름 벗기기")
  */
 public interface SQLDialect {
 
@@ -430,9 +432,11 @@ public interface SQLDialect {
      */
     boolean mustBeQuoted(@NotNull String str, boolean forceCaseSensitive);
 
+    /**
+     * The name an identifier stands for: without its quotes, and with each doubled closing quote inside as one, so it undoes
+     * {@link #getQuotedIdentifier}. An identifier that isn't quoted is returned as it is.
+     */
     String getUnquotedIdentifier(String identifier);
-
-    String getUnquotedIdentifier(String identifier, boolean unescapeQuotesInsideIdentifier);
 
     boolean isQuotedString(@NotNull String string);
 
