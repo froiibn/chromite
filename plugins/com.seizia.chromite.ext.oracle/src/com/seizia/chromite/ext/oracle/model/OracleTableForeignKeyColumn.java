@@ -25,6 +25,10 @@ import java.util.List;
 
 /**
  * GenericConstraintColumn
+ *
+ * 변경 이력:
+ * - 2026-12-26 {@link #getReferencedColumn}: 참조하는 키에 열이 없으면(읽어 둔 목록에 없는 키, {@link OracleTableForeignKey}) 오류 대신 null
+ *   (작업 750, docs/chromite/oracle-unique-foreign-keys.md)
  */
 public class OracleTableForeignKeyColumn extends OracleTableConstraintColumn implements DBSTableForeignKeyColumn
 {
@@ -44,7 +48,7 @@ public class OracleTableForeignKeyColumn extends OracleTableConstraintColumn imp
         OracleTableConstraint referencedConstraint = ((OracleTableForeignKey) getParentObject()).getReferencedConstraint();
         if (referencedConstraint != null) {
             List<OracleTableConstraintColumn> ar = referencedConstraint.getAttributeReferences(new VoidProgressMonitor());
-            if (ar != null) {
+            if (ar != null && ar.size() >= getOrdinalPosition()) {
                 return ar.get(getOrdinalPosition() - 1).getAttribute();
             }
         }
