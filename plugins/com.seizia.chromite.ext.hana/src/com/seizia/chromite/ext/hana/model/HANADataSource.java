@@ -69,6 +69,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-08 만료된 암호 바꾸기의 새 암호를 식별자가 아니라 암호로 따옴표 처리 (docs/chromite/password-handling.md)
+ * - 2026-12-27 {@link #openConnection}: 돌려주지 않는 연결은 언제나 닫음. 라이선스를 바꾼 뒤 다시 열 때와 확인 중의 예외에서 서버에 세션이 남았다
+ *   (작업 793, docs/chromite/connection-lifecycle.md "열다가 실패한 연결")
  */
 public class HANADataSource extends GenericDataSource implements DBCQueryPlanner {
 
@@ -180,18 +182,36 @@ public class HANADataSource extends GenericDataSource implements DBCQueryPlanner
     protected Connection openConnection(@NotNull DBRProgressMonitor monitor, @Nullable JDBCExecutionContext context,
                                         @NotNull String purpose) throws DBCException {
         Connection connection = super.openConnection(monitor, context, purpose);
+        Connection usedConnection = null;
+        try {
+            usedConnection = checkPasswordAndLicense(monitor, context, purpose, connection);
+            return usedConnection;
+        } finally {
+            if (usedConnection != connection) {
+                // Failed, or another one was opened after the password or the license was changed
+                closeConnection(connection, purpose, false);
+            }
+        }
+    }
+
+    /**
+     * @return the given connection, or a new one opened after the user changed the expired password or the license
+     */
+    @NotNull
+    private Connection checkPasswordAndLicense(
+        @NotNull DBRProgressMonitor monitor,
+        @Nullable JDBCExecutionContext context,
+        @NotNull String purpose,
+        @NotNull Connection connection
+    ) throws DBCException {
         try (Statement statement = connection.createStatement()) {
             statement.execute("SELECT * FROM SYS.M_MONITOR_COLUMNS");
         } catch (SQLException e) {
             if (e.getErrorCode() == HANAConstants.ERR_SQL_ALTER_PASSWORD_NEEDED) {
-                try {
-                    if (changeExpiredPassword(monitor, context, purpose)) {
-                        return openConnection(monitor, context, purpose);
-                    }
-                    throw new DBCConnectException("Password has expired", e, this);
-                } finally {
-                    closeConnection(connection);
+                if (changeExpiredPassword(monitor, context, purpose)) {
+                    return openConnection(monitor, context, purpose);
                 }
+                throw new DBCConnectException("Password has expired", e, this);
             } else if (e.getErrorCode() == HANAConstants.ERR_SQL_ALTER_LICENSE_NEEDED) {
                 if (changeLicense(monitor, context, purpose)) {
                     return openConnection(monitor, context, purpose);
@@ -256,14 +276,6 @@ public class HANADataSource extends GenericDataSource implements DBCQueryPlanner
             return false;
         }
         return true;
-    }
-
-    private static void closeConnection(@NotNull Connection connection) {
-        try {
-            connection.close();
-        } catch (SQLException e) {
-            log.debug("Error closing connection", e);
-        }
     }
 
     private boolean changeLicense(DBRProgressMonitor monitor, JDBCExecutionContext context, String purpose) {
