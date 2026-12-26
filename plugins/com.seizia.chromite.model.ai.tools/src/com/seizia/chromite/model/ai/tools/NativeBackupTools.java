@@ -103,6 +103,7 @@ import java.util.stream.Stream;
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-25 내려받는 클라이언트를 거절하던 분기를 지움: 그런 클라이언트의 정의가 없어져, 그것을 가리키던 연결은 "이 컴퓨터에 없음"으로
  *   거절한다(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
+ * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  */
 final class NativeBackupTools {
 
@@ -306,7 +307,7 @@ final class NativeBackupTools {
             commandLine = NativeBackupRestore.getCommandLine(settings);
         } catch (IOException e) {
             throw new DBException(NativeBackupRestore.getToolNames(postgres, restore) + " was not found in the local client folder " +
-                client.getPath().getAbsolutePath() + " of connection '" + container.getName() + "' (" + e.getMessage() + ")");
+                client.getPath().getAbsolutePath() + " of connection '" + container.getName() + "' (" + AIToolExecutor.getMessage(e) + ")");
         }
         return new Job(settings, restore, toolName, database.getName(), file, format, client, commandLine, note);
     }
@@ -392,7 +393,7 @@ final class NativeBackupTools {
                 read += n;
             }
         } catch (IOException e) {
-            throw new DBException("Can't read " + file + ": " + e.getMessage(), e);
+            throw new DBException("Can't read " + file + ": " + AIToolExecutor.getMessage(e), e);
         }
         if (read >= 5 && new String(head, 0, 5, StandardCharsets.US_ASCII).equals("PGDMP")) { //$NON-NLS-1$
             return ExportFormat.CUSTOM;

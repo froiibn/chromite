@@ -25,6 +25,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
@@ -60,6 +61,7 @@ import java.util.Set;
  * - 2026-12-21 모델에 가는 글(막는 세션의 마지막 문장, 기다리는 세션의 문장, 교착 상태 XML·프레임·입력 버퍼·Oracle 그래프, InnoDB 교착
  *   상태 절)을 자를 때 두 반쪽 문자를 가르지 않음: 모두 {@link #truncate}나 {@link AITextUtils#characterEnd}로 자름
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  */
 final class DiagnosticPostProcessor {
 
@@ -443,7 +445,7 @@ final class DiagnosticPostProcessor {
                 }
             } catch (SQLException ex) {
                 for (JsonObject entry : e.getValue()) {
-                    entry.addProperty("graphError", ex.getMessage() +
+                    entry.addProperty("graphError", AIToolExecutor.getMessage(ex) +
                         " (the graph needs SELECT_CATALOG_ROLE or SELECT ANY DICTIONARY for V$DIAG_TRACE_FILE_CONTENTS)");
                 }
             }
@@ -574,7 +576,7 @@ final class DiagnosticPostProcessor {
             try {
                 row.add("plan", PlanParser.parseSqlServer(text));
             } catch (DBException e) {
-                row.addProperty("planError", e.getMessage());
+                row.addProperty("planError", AIToolExecutor.getMessage(e));
             }
         }
     }

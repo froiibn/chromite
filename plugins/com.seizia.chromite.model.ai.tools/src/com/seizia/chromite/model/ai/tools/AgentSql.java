@@ -1321,7 +1321,7 @@ public final class AgentSql {
             }
             refreshDefaults(monitor, contextDefaults);
         } catch (DBException e) {
-            throw placeRefusal(target, targetSchema, from, e.getMessage());
+            throw placeRefusal(target, targetSchema, from, AIToolExecutor.getMessage(e));
         }
         now = Place.of(contextDefaults, postgres == null ? null : postgres.readSearchPath(monitor));
         if (target != null) {

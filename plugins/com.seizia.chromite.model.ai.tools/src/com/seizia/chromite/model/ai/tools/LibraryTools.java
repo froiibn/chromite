@@ -32,6 +32,7 @@ import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPolicy;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
@@ -92,6 +93,7 @@ import java.util.regex.Pattern;
  *   둘째부터의 결과를 돌려줌, SQL Server의 끝 {@code GO}를 빼고 배치가 여럿이면 거절 (작업 743, docs/chromite/ai-agent.md
  *   "Query Library 매개변수", "물은 것과 실행하는 것")
  * - 2026-12-26 연결을 대지 않은 라이브러리 쿼리의 대상 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
+ * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  */
 public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -351,7 +353,7 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
                     check = new JsonObject();
                     check.addProperty("query", item.name());
                     check.addProperty("status", "ERROR");
-                    check.addProperty("error", AISecretMask.maskNullable(e.getMessage()));
+                    check.addProperty("error", AISecretMask.maskConnectionText(AIToolExecutor.getMessage(e)));
                 }
             }
             switch (check.get("status").getAsString()) {

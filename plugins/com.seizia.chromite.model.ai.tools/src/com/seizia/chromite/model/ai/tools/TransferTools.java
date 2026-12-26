@@ -36,6 +36,7 @@ import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 
@@ -93,6 +94,7 @@ import java.util.Map;
  * - 2026-12-26 copyTable의 원본 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
  * - 2026-12-26 PostgreSQL {@code refcursor}를 커서의 이름으로 씀({@link AgentJson#readObject}). 전에는 드라이버가 커서를 읽고 닫았다
  *   (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
+ * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  */
 public class TransferTools extends AgentTool implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -359,7 +361,7 @@ public class TransferTools extends AgentTool implements AIToolAccessClassifier, 
         try (BufferedReader reader = Files.newBufferedReader(file, charset)) {
             records = CsvReader.read(reader, delimiter.charAt(0), maxRows + 1);
         } catch (IOException e) {
-            throw new DBException("Can't read " + file + ": " + e.getMessage(), e);
+            throw new DBException("Can't read " + file + ": " + AIToolExecutor.getMessage(e), e);
         }
         if (records.isEmpty()) {
             throw new AIToolArgumentException("The CSV file is empty");

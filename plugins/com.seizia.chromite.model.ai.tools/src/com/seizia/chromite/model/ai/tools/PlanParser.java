@@ -20,6 +20,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -59,6 +60,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-11-08 Oracle 계획 행 해석({@link #parseOracle}): 예상 계획(PlanTools에서 옮김)과 실제 계획(last_* 실행 통계), 전체 테이블 스캔 소견
+ * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  */
 public final class PlanParser {
 
@@ -700,7 +702,7 @@ public final class PlanParser {
             DocumentBuilder builder = factory.newDocumentBuilder();
             return builder.parse(new InputSource(new StringReader(xml)));
         } catch (Exception e) {
-            throw new DBException("Can't parse the XML: " + e.getMessage(), e);
+            throw new DBException("Can't parse the XML: " + AIToolExecutor.getMessage(e), e);
         }
     }
 

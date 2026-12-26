@@ -992,7 +992,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
 | `listDatabases` | 카탈로그(DB) 목록 | R | `connection` | `databases[]` | G | 1 |
-| `listSchemas` | 스키마 목록 | R | `connection`, `database` | `schemas[]` | G | 1 |
+| `listSchemas` | 스키마 목록 | R | `connection`, `database`, `contains` | `schemas[]` | G | 1 |
 | `listTables` | 테이블·뷰(종류, 이름 거르기) | R | `connection`, `database`, `schema`, `contains`, `types` | `tables[]` | G | 1 |
 | `describeTable` | 열(형식, NULL, 기본값, 설명), 기본 키, 고유 키, 외래 키(나가는 `foreignKeys`·들어오는 `referencedBy`), 인덱스. 26.1.0에서 `listIndexes`·`listForeignKeys`를 합침(옛 ID는 26.1.x까지 별칭) | R | `connection`, `table` | 객체 | G | 1 |
 | `listRoutines` | 프로시저·함수와 매개변수 | R | `connection`, `database`, `schema`, `contains` | `routines[]` | G | 1 |
@@ -1070,14 +1070,47 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
   `getSchemas(catalog, pattern)`는 글 없는 `SQLFeatureNotSupportedException`을 던져, 스키마가 없는 DB에서 `listSchemas`가 `DBException`이라는 글만
   돌려주고 실패했다.
 - 규칙(`MetadataTools.openIfSupported`): `SQLFeatureNotSupportedException`, `UnsupportedOperationException`, `AbstractMethodError`(그 메서드보다 오래된
-  드라이버)만 "구현하지 않음"이다. 그 밖의 오류는 전처럼 도구의 오류다.
+  드라이버), 그리고 데이터 소스가 "지원하지 않음"으로 아는 오류(`JDBCUtils.isFeatureNotSupportedError`)만 "구현하지 않음"이다. 마지막 것은 일반
+  `SQLException`에 자기 번호를 붙여 던지는 드라이버를 위해서다: GBase 8s는 -79700, Oracle은 17023이다. 그 밖의 오류는 도구의 오류다.
+- `listRoutines`는 `getFunctions`의 오류를 모두 삼켜, 권한이나 연결의 오류도 "함수가 없음"으로 답했다(2026-12-27, 작업 777에서 고침). 삼키던 까닭은
+  `getFunctions`가 없는 옛 드라이버뿐이었고, 그것은 위 규칙이 `note`의 `functions`로 알린다.
 - `listSchemas`: 거르는 인수가 있는 `getSchemas`(JDBC 4)가 없으면 인수 없는 것을 읽어 여기서 거른다. 구현하지 않은 것이 곧 스키마가 없다는 뜻은 아니기
   때문이다: jTDS는 앞의 것이 없지만 스키마가 있고, SQLite는 뒤의 것이 빈 목록을 준다. 스키마가 없는 DB의 답은 빈 목록이다.
   이름을 거르지 않을 때의 패턴은 null이 아니라 `%`다: SQL Server 드라이버는 DB와 null을 함께 받으면 기본 스키마(`dbo` 등)를 빼서, 새 DB는 스키마가 없는
   것처럼 보였다. PostgreSQL, Oracle, MariaDB, MySQL은 둘의 결과가 같다.
 - 드라이버가 끝내 알려 주지 않는 것은 빈 값으로 두고 결과의 `note`에 적는다(`The database driver does not report: indexes`). 모델이 "인덱스가 없다"고
-  읽지 않게 하기 위해서다. `listDatabases`, `listSchemas`, `describeTable`의 기본 키·인덱스·외래 키, `listRoutines`·`searchObjects`의 프로시저가 그렇다.
+  읽지 않게 하기 위해서다. `listDatabases`, `listSchemas`, `describeTable`의 기본 키·인덱스·외래 키, `listRoutines`·`searchObjects`의 프로시저와 함수가 그렇다.
   표와 열(`getTables`, `getColumns`)이 없으면 도구가 할 일이 없으므로 오류다.
+
+#### 이름 거르기 (2026-12-27, 작업 777)
+
+- `listSchemas`, `listTables`, `listRoutines`, `searchObjects`의 `contains`는 모든 DB에서 같은 뜻이다: 글자 그대로(`_`, `%`, `[`, `\` 포함), 대소문자는
+  가리지 않고, 이름의 어디에 있든 맞는다. 판정은 한 곳(`NameFilter.matches`)이 한다.
+- 전에는 드라이버의 이름 패턴(서버의 LIKE)에 맡겨 DB마다 달랐다. PostgreSQL, Oracle, MySQL의 표와 대소문자를 가리는 정렬 규칙의 SQL Server는
+  대소문자를 가려, Oracle에서 `orders`로는 `ORDERS`를 찾지 못했다. `listSchemas`는 `_`, `%`를 이스케이프하지 않아 `a_b`가 `axb`에도 맞았다.
+- 드라이버에 주는 패턴(`NameFilter.patterns`)은 읽는 양을 줄이기만 하고 결과는 앱이 거른다. 전부(`%`) 읽지 않는 까닭은 열이 수십만 개인 DB다.
+  표 5,000개 × 열 40개에서 열을 전부 읽으면 PostgreSQL은 1.4초에 메모리 170MB를 쥐고(드라이버가 결과를 모두 올린다), MariaDB는 1.4초, MySQL은
+  표 1,000개에 0.8초였다. 아래처럼 줄이면 각각 0.8초, 0.7초, 0.3초를 넘지 않고, 메모리는 맞는 열만큼만 쓴다. 패턴은 서버가 이름을 견주는 방식을 따른다.
+
+  | 서버 | 드라이버에 주는 패턴 |
+  |---|---|
+  | MariaDB, 대소문자를 가리지 않는 정렬 규칙의 SQL Server, SQLite, MySQL의 열과 루틴 | 글자 그대로 하나 |
+  | PostgreSQL JDBC 드라이버, Oracle, 대소문자를 가리는 정렬 규칙의 SQL Server | 카탈로그(`pg_attribute`, `ALL_TAB_COLUMNS`, `sys.all_columns` 등)에서 이름에 실제로 있는 표기(`ORDER`, `Order`)를 먼저 찾아 표기마다 하나. 없으면 드라이버를 부르지 않음 |
+  | MySQL의 표 | `%`: 표 이름은 서버의 파일 시스템처럼 견주고, 드라이버가 이름만 읽어 싸다 |
+  | 그 밖의 DB(MySQL 호환 서버와 다른 드라이버로 연결한 PostgreSQL 계열 포함)의 표와 루틴 | `%` |
+  | 그 밖의 DB의 열 | 준 대로, 대문자, 소문자 셋 |
+
+  - 패턴의 기호는 모두 `_`다. 드라이버마다 이스케이프와 SQL Server의 `[`를 다루는 방식이 달라서다.
+  - **한계**: 그 밖의 DB에서 열을 찾을 때 대소문자를 다르게 섞은 이름(`customer`로 찾는데 `Customer`)은 빠질 수 있다. 그때는 결과의 `note`가 그
+    표기로도 찾으라고 알린다. 모르는 DB(Snowflake, Db2, Hive 등)에서 모든 열을 읽으면 몇 분이 걸리거나 메모리가 모자랄 수 있어서다.
+  - 표기를 찾는 PostgreSQL 쿼리는 드라이버가 읽는 카탈로그와 연산자만 쓴다. "단일 연결" 연결에서는 사용자의 트랜잭션 안에서 실행되므로, 실패하면 그
+    트랜잭션이 중단되기 때문이다.
+  - 표기가 여럿이면 결과는 표기 순서로 나온다. `limit`에 걸리면 앞선 표기의 이름이 남는다.
+- `limit`는 맞는 이름만 센다. `hasMore`는 한도 밖에 맞는 이름이 실제로 더 있을 때만 참이다(`searchObjects`는 딱 한도만큼 있어도 참이었다).
+- `listTables`와 `listRoutines`의 `schema`도 글자 그대로다. 드라이버에 패턴으로 가서 `a_b`를 주면 `axb`의 표도 나왔다.
+- `searchObjects`의 루틴은 `listRoutines`와 같은 곳(`MetadataTools.readRoutines`)에서 읽는다. PostgreSQL 드라이버는 함수를 `getFunctions`로만 주는데
+  `getProcedures`만 읽어 함수를 찾지 못했다. PostgreSQL의 기본 함수 약 3,000개(`pg_catalog`, `information_schema`)는 시스템 표처럼 찾지 않는다.
+  이름이 같은 루틴(오버로드)은 한 번 나온다.
 
 ### 쿼리 (`agent.query`)
 
@@ -3671,6 +3704,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 `contains`가 모든 DB에서 같은 이름을 찾음(작업 777, `chromite/task-777-agent-metadata-gaps`, 위 "이름 거르기"): 대소문자를 가리는 DB와
+  `listSchemas`의 `_`, `%`가 달랐다. `searchObjects`가 PostgreSQL의 함수를 찾고, `schema` 인수의 `_`도 글자 그대로다. `listRoutines`가
+  `getFunctions`의 오류를 삼키지 않음. 글이 없는 오류를 "null"로 적던 나머지 자리(계획, 백업, 가져오기, 라이브러리 점검, 교착 상태 그래프, MCP 서버)를
+  말로 적음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 메타데이터 도구 네 개, 계획·백업·가져오기·라이브러리·진단 도구의 오류 글,
+  설정의 MCP 서버 상태.
 - 2026-12-27 드라이버가 구현하지 않은 메타데이터를 오류와 가름(작업 773, `chromite/task-773-sqlite-list-schemas`, 위 "드라이버가 구현하지 않은 메타데이터"): SQLite의
   `listSchemas`가 실패했고, SQL Server에서는 `dbo` 같은 기본 스키마가 빠졌다. 글 없는 드라이버 오류를 말로 적고(위 "도구 결과의 JSON과 오류 글"), 읽기 전용 연결과 회사 정책이 막은 도구를 권한 정책에서 허용하라고 알리지 않음(위 "요청 크기").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 메타데이터 도구, 도구의 오류 글, 채팅의 시스템 프롬프트.

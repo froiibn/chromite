@@ -333,7 +333,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
         Throwable parseError = query.getParseError();
         json.addProperty("parsed", parseError == null && type != SQLQueryType.UNKNOWN);
         if (parseError != null) {
-            json.addProperty("parseError", parseError.getMessage());
+            json.addProperty("parseError", AIToolExecutor.getMessage(parseError));
         }
         AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, sql);
         json.addProperty("readOnly", verdict.readOnly());
