@@ -54,7 +54,7 @@
   <div class="page-head">
     <h1>Using a database with AI and MCP</h1>
     <p>There are two ways to work with a database through AI. You can ask the AI inside a database client, or connect the AI tool you already use to the database through MCP. Chromite does both. The app is free, and you pay providers such as Anthropic or OpenAI directly for their AI.</p>
-    <p>This page is written by the people who make Chromite. Statements about other products come from their vendors' official pages, and statements about Chromite from the code of version 26.3.0, both checked on December 24, 2026.</p>
+    <p>This page is written by the people who make Chromite. Statements about other products come from their vendors' official pages, checked on December 24, 2026, and statements about Chromite from the code of version 26.4.0, checked on December 27, 2026.</p>
   </div>
 
   <section class="sect" id="ways">
@@ -74,14 +74,14 @@
       <div class="matrix" tabindex="0">
         <table>
           <caption>AI features and MCP in Chromite, DBeaver and DataGrip</caption>
-          <thead><tr><th scope="col" class="db">Feature</th><th scope="col">Chromite 26.3.0</th><th scope="col">DBeaver 26.3</th><th scope="col">DataGrip</th></tr></thead>
+          <thead><tr><th scope="col" class="db">Feature</th><th scope="col">Chromite 26.4.0</th><th scope="col">DBeaver 26.3</th><th scope="col">DataGrip</th></tr></thead>
           <tbody>
             <tr><th scope="row">AI chat in the app</th><td class="y">Yes</td><td class="y">Yes<small>Including the free Community edition</small></td><td class="y">Yes<small>Install the AI Assistant plugin</small></td></tr>
             <tr><th scope="row">Local MCP server</th><td class="y">Yes</td><td class="p">Partly<small>Paid Lite, Enterprise and Ultimate only</small></td><td class="y">Yes<small>Since 2025.2</small></td></tr>
             <tr><th scope="row">Choose which connections MCP exposes</th><td class="n">No<small>All saved connections are visible</small></td><td class="y">Yes<small>Turned on per connection</small></td><td class="p">By project<small>The project's connections are visible</small></td></tr>
             <tr><th scope="row">Changing data through MCP</th><td class="y">Asks first<small>Blocked on production connections</small></td><td class="p">Follows the connection's settings<small>Changes allowed by default, read-only mode prevents them</small></td><td class="p">Tools can be turned off<small>A read-only database user is advised for strictly read-only access</small></td></tr>
             <tr><th scope="row">Connect other MCP servers to the built-in AI</th><td class="n">No</td><td class="p">Partly<small>Paid Lite, Enterprise and Ultimate only</small></td><td class="y">Yes</td></tr>
-            <tr><th scope="row">AI providers</th><td class="y">Claude, OpenAI, Gemini, Ollama, vLLM</td><td class="p">Depends on the edition<small>OpenAI in Community too, Claude and Gemini in paid editions</small></td><td class="y">JetBrains AI or your own<small>Claude, OpenAI or Gemini API key, Ollama, LM Studio</small></td></tr>
+            <tr><th scope="row">AI providers</th><td class="y">Claude, OpenAI, Gemini, GitHub Copilot, Ollama, vLLM</td><td class="p">Depends on the edition<small>OpenAI in Community too, Claude and Gemini in paid editions</small></td><td class="y">JetBrains AI or your own<small>Claude, OpenAI or Gemini API key, Ollama, LM Studio</small></td></tr>
             <tr><th scope="row">Price of the app at work</th><td class="y">Free</td><td class="p">Community is free<small>Other editions are paid</small></td><td class="n">Paid subscription<small>Free for non-commercial use</small></td></tr>
           </tbody>
         </table>
@@ -95,7 +95,7 @@
       <p>The AI feature is called Chromite Agent. Until you set it up, nothing is sent to an AI provider.</p>
       <ol>
         <li>Open Tools &gt; Options &gt; Chromite Agent &gt; Providers. On a Mac, Options is in the app menu.</li>
-        <li>Enter the API key of the provider you want. For Ollama and vLLM, enter the server address.</li>
+        <li>Enter the API key of the provider you want. For GitHub Copilot, enter a GitHub token. For Ollama and vLLM, enter the server address.</li>
         <li>Check the connection with “Test” and save.</li>
         <li>Ask in View &gt; Chromite Agent.</li>
       </ol>
@@ -152,7 +152,7 @@
     <h2>Limits of Chromite</h2>
     <div class="body">
       <ul>
-        <li>No AI model or subscription is included. You bring an API key and pay the provider. For Ollama and vLLM, you provide the server.</li>
+        <li>No AI model or subscription is included. You bring an API key and pay the provider. GitHub Copilot uses the plan of your GitHub account. For Ollama and vLLM, you provide the server.</li>
         <li>You cannot pick which connections MCP shows. If one must stay private, block reads for it in the tool policy. Its name still appears in the list.</li>
         <li>You cannot connect other MCP servers to Chromite Agent.</li>
         <li>Where Chromite opens only one session, the AI cannot read data with SQL. This includes Snowflake, BigQuery, ClickHouse and SQL Server with an MFA sign-in. It can still read table structures and run SQL you confirm.</li>
@@ -196,7 +196,7 @@
         <li><a href="https://github.com/googleapis/mcp-toolbox">MCP Toolbox for Databases</a>: features, license</li>
         <li><a href="https://code.claude.com/docs/en/mcp">MCP in Claude Code</a>: the connection command</li>
       </ul>
-      <p>DBeaver is a trademark of DBeaver Corp. DataGrip and JetBrains are trademarks of JetBrains s.r.o. Claude is a trademark of Anthropic, OpenAI and Codex are trademarks of OpenAI, and Google, Gemini and BigQuery are trademarks of Google LLC. Microsoft, Windows and SQL Server are trademarks of the Microsoft group of companies. Mac is a trademark of Apple Inc. Other product names are trademarks of their owners. Chromite is not affiliated with, endorsed by or sponsored by these companies.</p>
+      <p>DBeaver is a trademark of DBeaver Corp. DataGrip and JetBrains are trademarks of JetBrains s.r.o. Claude is a trademark of Anthropic, OpenAI and Codex are trademarks of OpenAI, and Google, Gemini and BigQuery are trademarks of Google LLC. GitHub and GitHub Copilot are trademarks of GitHub, Inc. Microsoft, Windows and SQL Server are trademarks of the Microsoft group of companies. Mac is a trademark of Apple Inc. Other product names are trademarks of their owners. Chromite is not affiliated with, endorsed by or sponsored by these companies.</p>
     </div>
   </section>
 </main>

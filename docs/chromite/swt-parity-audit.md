@@ -289,7 +289,7 @@ P01~P28은 결정 없이 만들 수 있는 것을 매일 쓰는 사용자에게 
 | X54 | A-S11 | 오늘의 팁 | Chromite용 팁 내용이 없다(상용 팁은 지움) |
 | X55 | A-S12 | 도움말 | SWT 도움말은 DBeaver 위키였다. Chromite 도움말 사이트가 생기면 다시 본다 |
 | X56 | B-R9, C-64 | 공간 데이터 아래 지도 타일 | 온라인 타일 서비스가 필요하다. 폐쇄망 제품이라 쓰지 않기로 함 |
-| X57 | C-59 | Copilot, ChatGPT 계정 로그인 | 공급자는 Claude·OpenAI·Ollama로 정함([ai-agent.md](ai-agent.md)) |
+| X57 | C-59 | ChatGPT 계정 로그인 | API 키로 쓴다([ai-agent.md](ai-agent.md)). GitHub Copilot은 제공자로 넣었다([copilot-provider.md](copilot-provider.md)) |
 
 #### 안전 질문을 약하게 함
 

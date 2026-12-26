@@ -1514,3 +1514,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-25 26.3.2 준비(`chromite/release-26-3-2`): 따옴표가 든 비밀번호 가림, DDL 탭의 쿼리 창에서 열기, SQL Server·Oracle·PostgreSQL의 DDL 결함, Mac의 Windows 인증, 지원 범위 페이지(#897-#908)
 - 2026-12-25 26.3.2 릴리스 기록(하네스 `record`): 26.3.1 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
 - 2026-12-25 지원 범위 페이지(ko·en)의 Caché, SAP ASE, DBF 행에서 드라이버와 오프라인 묶음 칸을 고침(작업 714, `chromite/task-714-driver-file-source`): DBeaver 서버에서 받던 파일을 더 받지 않는다. 다음 배포 때 나간다.
+- 2026-12-27 26.4.0 준비(`chromite/release-26-4-0`): 바뀔 행 미리 보기와 되돌리기 스크립트, 연결 유형 보호 설정과 회사 정책 파일, GitHub Copilot, 안전·트랜잭션 결함 수정
