@@ -41,6 +41,8 @@ import com.seizia.chromite.utils.GeneralUtils;
  *   (docs/chromite/swing-l10n.md "남은 한국어 문구 정리")
  * - 2026-11-08 사용자가 취소해 생긴 연결 실패는 오류가 아니라 취소 상태로 둠: 쿼리 창의 중지가 "연결하지 못했습니다" 오류 창을 띄웠다
  *   (docs/chromite/swing-followup-fixes.md "작은 화면 수정")
+ * - 2026-12-26 취소된 뒤의 끊기는 이 작업이 연 연결에만: 연결이 진행 중인 다른 연결의 결과를 받을 수 있게 되어, 기다리던 작업의 취소가 남의
+ *   연결을 끊지 않게 함(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  */
 public class ConnectJob extends AbstractJob {
 
@@ -89,7 +91,7 @@ public class ConnectJob extends AbstractJob {
                 connectThread = null;
 
                 if (monitor.isCanceled()) {
-                    if (connected) {
+                    if (connected && !container.isOpenedByAnother(monitor)) {
                         // Some drivers ignore interruption and complete initialization after cancellation.
                         // Use a fresh monitor so the cleanup itself cannot be canceled.
                         boolean interrupted = Thread.interrupted();

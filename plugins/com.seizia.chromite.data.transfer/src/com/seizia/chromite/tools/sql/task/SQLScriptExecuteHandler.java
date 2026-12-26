@@ -107,6 +107,8 @@ import java.util.Set;
  *   (docs/chromite/transactions.md "실행 중인 작업의 트랜잭션 상태")
  * - 2026-12-11 무시한 오류 수를 실행 결과 글의 맨 앞에 둠: Database Tasks의 마지막 결과 칸이 결과 글을 한 줄로 보이고 기본 너비에서
  *   끝을 잘라, 오류를 건너뛴 실행이 깨끗한 성공처럼 보였다. 앱 변경 318 (docs/chromite/swing-database-tasks.md "건너뛴 오류")
+ * - 2026-12-26 연결의 결과를 봄: 연결하지 못했으면 아직 여는 중인 데이터 원본으로 넘어가지 않고 그 오류로 끝냄(결함 726,
+ *   docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -210,8 +212,8 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
             try {
                 for (DBPDataSourceContainer dataSourceContainer : dataSources) {
                     var sqlScriptContent = readScriptContents(monitor, task.getProject(), filePath);
-                    if (!dataSourceContainer.isConnected()) {
-                        dataSourceContainer.connect(monitor, true, true);
+                    if (!dataSourceContainer.isConnected() && !dataSourceContainer.connect(monitor, true, true)) {
+                        throw new DBException("Can't connect to '" + dataSourceContainer.getName() + "'");
                     }
                     DBPDataSource dataSource = dataSourceContainer.getDataSource();
                     if (dataSource == null) {

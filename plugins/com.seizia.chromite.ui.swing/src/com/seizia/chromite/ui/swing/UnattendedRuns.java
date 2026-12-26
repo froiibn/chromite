@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.runtime.DBRQuestionRefusedException;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
@@ -37,7 +38,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *     <li>예약 실행의 Job을 {@link #begin}으로 표시한다. 표시된 Job이 일정에 올리는 Job도 표시된다(전역 Job 알림의 {@code scheduled}는 일정에 올리는
  *     스레드에서 불린다). 데이터 전송은 파이프를 다른 Job({@code DataTransferJob})에서 돌리므로 스레드만 보아서는 모자란다.</li>
  *     <li>모델이 화면에 묻는 입구(플랫폼 UI의 확인·선택·입력, 셸 명령 승인, 드라이버 내려받기, 초기화 SQL 승인, 확인이 필요한 쿼리)는 표시된 Job에서
- *     불리면 묻지 않고 {@link #refuseQuestion}이 {@link QuestionRefused}를 던진다: 실행은 "손으로 실행해 정해야 함"과 그 질문으로 실패한다.
+ *     불리면 묻지 않고 {@link #refuseQuestion}이 {@link DBRQuestionRefusedException}을 던진다: 실행은 "손으로 실행해 정해야 함"과 그 질문으로 실패한다.
  *     취소 같은 답을 대신 돌려주지 않는 것은, 취소를 받은 코드가 그 뒤에 무엇을 할지(건너뛰고 계속, 열어 두기) 질문마다 달라 "대신 답함"이
  *     되기 때문이다.</li>
  *     <li>모달 메시지 상자(오류, 알림)와 화면을 바꾸는 요청(개체 탐색기에서 보이기, 파일 탐색기 열기)은 {@link #skip}이 로그에만 남긴다.</li>
@@ -49,6 +50,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * 변경 이력:
  * - 2026-11-12 최초 작성(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
+ * - 2026-12-26 거절 예외를 모델의 {@link DBRQuestionRefusedException}으로 옮김: 예약 실행의 연결이 물을 수 없어 끝나면, 그 연결을 기다리던
+ *   사용자의 연결은 스스로 연결하며 묻는다(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
  */
 final class UnattendedRuns {
 
@@ -72,15 +75,6 @@ final class UnattendedRuns {
         @NotNull
         List<String> getNotes() {
             return notes;
-        }
-    }
-
-    /**
-     * A question an unattended run can't ask: the run fails with this message.
-     */
-    static final class QuestionRefused extends RuntimeException {
-        QuestionRefused(@NotNull String message) {
-            super(message);
         }
     }
 
@@ -135,7 +129,7 @@ final class UnattendedRuns {
     /**
      * Called first by every question to the user: in an unattended run it is not asked and the run fails.
      *
-     * @throws QuestionRefused in an unattended run
+     * @throws DBRQuestionRefusedException in an unattended run
      */
     static void refuseQuestion(@Nullable String title, @Nullable String question) {
         Run run = current();
@@ -146,7 +140,7 @@ final class UnattendedRuns {
         String message = "A scheduled run can't ask, decide it in a run by hand: " + text; //$NON-NLS-1$
         run.notes.add(message);
         log.warn("Scheduled run '" + run.name + "': " + message); //$NON-NLS-1$ //$NON-NLS-2$
-        throw new QuestionRefused(message);
+        throw new DBRQuestionRefusedException(message);
     }
 
     /**
