@@ -427,7 +427,7 @@ public final class AIMcpServer {
         JsonObject annotations = new JsonObject();
         annotations.addProperty("title", tool.getName());
         // A tool classified per call (runSql, changeSchema, getActualPlan, ...) gets the conservative hints of its highest class
-        AIToolAccess highest = highestAccess(tool);
+        AIToolAccess highest = AIToolAccessClassifier.highestAccess(tool);
         annotations.addProperty("readOnlyHint", highest == AIToolAccess.READ);
         annotations.addProperty("destructiveHint", highest == AIToolAccess.DANGEROUS);
         annotations.addProperty("openWorldHint", false);
@@ -438,17 +438,6 @@ public final class AIMcpServer {
         json.add("inputSchema", schema);
         json.add("annotations", annotations);
         return json;
-    }
-
-    @NotNull
-    private static AIToolAccess highestAccess(@NotNull AIFunctionDescriptor tool) {
-        try {
-            return tool.getInstance() instanceof AIToolAccessClassifier classifier
-                ? tool.getAccess().max(classifier.getHighestAccess(tool))
-                : tool.getAccess();
-        } catch (RuntimeException e) {
-            return AIToolAccess.DANGEROUS;
-        }
     }
 
     @NotNull

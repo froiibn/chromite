@@ -214,7 +214,7 @@ final class AiConfirmationDialog extends JDialog {
         content.add(body, BorderLayout.CENTER);
 
         JPanel bottom = new JPanel(new BorderLayout(0, 8));
-        // The rules live in the settings (Chromite Agent > Policy): a link opens that page
+        // The rules live in the settings (Chromite Agent > Tool Policy): a link opens that page
         JPanel rule = new JPanel(new BorderLayout(6, 0));
         if (!transaction && request.access() == AIToolAccess.WRITE && request.connection() != null && !request.typeConnectionName()
             && AIToolPolicy.getCompanyLimit(request.connection(), request.toolId(), request.access()) == null) {

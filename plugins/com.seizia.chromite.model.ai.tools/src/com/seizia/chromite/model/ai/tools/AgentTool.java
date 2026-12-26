@@ -19,6 +19,7 @@ package com.seizia.chromite.model.ai.tools;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -51,6 +52,7 @@ import java.util.Map;
  * - 2026-11-15 {@link #writes}: DB 종류에 따라 쓰는 대상이 다른 합친 도구(backupDatabase) (도구 정리, docs/chromite/ai-agent.md "별칭")
  * - 2026-12-20 호출의 시작과 끝을 {@link AgentModelLookup}에 알림: 모델에 없는 이름을 찾을 때의 새로 고침은 호출 하나에 연결마다 한 번
  *   (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
+ * - 2026-12-26 {@link #getWrites}: 채팅의 도구 고르기에 있던 것을 권한 정책 표와 getAgentToolPolicy도 씀 (작업 762, docs/chromite/ai-agent.md "설정과 판정 순서")
  */
 public abstract class AgentTool implements AIFunction {
 
@@ -101,12 +103,25 @@ public abstract class AgentTool implements AIFunction {
     }
 
     /**
-     * What the tool changes on connections of this database family, for choosing the chat's tools on a read-only connection
+     * What the tool changes on connections of this database family, for telling the permission of a tool before any call
      * (the executor asks {@code AIToolWritesClassifier} per call); the static value unless a merged tool differs by family.
      */
     @NotNull
     public AIToolWrites writes(@NotNull AIFunctionDescriptor tool, @NotNull DbFamily family) {
         return tool.getWrites();
+    }
+
+    /**
+     * {@link #writes} of any tool on a connection; the static value without a connection.
+     */
+    @NotNull
+    public static AIToolWrites getWrites(@NotNull AIFunctionDescriptor tool, @Nullable DBPDataSourceContainer connection) {
+        try {
+            return connection != null && tool.getInstance() instanceof AgentTool agentTool
+                ? agentTool.writes(tool, DbFamily.of(connection)) : tool.getWrites();
+        } catch (Exception e) {
+            return tool.getWrites();
+        }
     }
 
     @NotNull

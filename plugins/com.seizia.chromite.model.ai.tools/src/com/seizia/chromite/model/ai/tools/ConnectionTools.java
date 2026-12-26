@@ -33,6 +33,8 @@ import com.seizia.chromite.model.ai.agent.AIAgentServices;
 import com.seizia.chromite.model.ai.agent.AIEditorBridge;
 import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
 import com.seizia.chromite.model.ai.agent.AISecretMask;
+import com.seizia.chromite.model.ai.agent.AIToolAccess;
+import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolCatalog;
 import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
@@ -96,6 +98,8 @@ import java.util.Map;
  * - 2026-12-26 도구 정책이 쓰는 대상도 봄: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형의 자동 실행은 물음으로 보고 (작업 721, docs/chromite/ai-agent.md "운영 연결")
  * - 2026-12-26 거절된 setCurrentDatabase가 앞의 값을 지우지 않고 되살림: 뒤 호출이 말없이 연결의 기본 DB로 옮겨 갔다
  *   (작업 747, docs/chromite/ai-agent.md "호출이 시작하는 DB와 스키마")
+ * - 2026-12-26 getAgentToolPolicy가 도구의 정적 분류의 권한만 말하던 것에, 권한이 다른 쓰기·위험 호출을 {@code calls}로 더하고 쓰는 대상을 DB 종류로 봄
+ *   (작업 762, docs/chromite/ai-agent.md "설정과 판정 순서")
  */
 public class ConnectionTools extends AgentTool implements AIToolTransactionGuard {
 
@@ -355,18 +359,24 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
             JsonObject t = new JsonObject();
             t.addProperty("tool", tool.getId());
             t.addProperty("access", tool.getAccess().name());
-            if (container != null && tool.getAccess().isWrite() && container.isConnectionReadOnly()
-                && tool.getWrites() == AIToolWrites.DATABASE) {
-                t.addProperty("permission", "READ_ONLY");
-                t.addProperty("reason", "connection is read-only");
-            } else {
-                AIToolDecision decision = AIToolPolicy.getInstance().resolve(container, tool, tool.getAccess(), tool.getWrites());
-                t.addProperty("permission", decision.permission().name());
-                t.addProperty("reason", decision.reason());
-            }
+            addPermission(t, container, tool, tool.getAccess());
             if (tool.isAlwaysConfirmed()) {
                 // The permission says AUTO for rollbackTransaction, but the user is asked whenever it has something to do
                 t.addProperty("alwaysConfirmed", true);
+            }
+            // The executor judges a call by its own class: runSql may run while its DROP is asked about or blocked
+            JsonObject calls = new JsonObject();
+            for (AIToolAccess access : AIToolAccess.values()) {
+                if (access.compareTo(tool.getAccess()) > 0 && access.compareTo(AIToolAccessClassifier.highestAccess(tool)) <= 0) {
+                    JsonObject call = new JsonObject();
+                    addPermission(call, container, tool, access);
+                    if (!call.get("permission").equals(t.get("permission"))) {
+                        calls.add(access.name(), call);
+                    }
+                }
+            }
+            if (!calls.isEmpty()) {
+                t.add("calls", calls);
             }
             tools.add(t);
         }
@@ -379,6 +389,23 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
         json.addProperty("confirmationUiAvailable", AIAgentServices.getConfirmationHandler() != null);
         json.add("tools", tools);
         return json;
+    }
+
+    private static void addPermission(
+        @NotNull JsonObject json,
+        @Nullable DBPDataSourceContainer container,
+        @NotNull AIFunctionDescriptor tool,
+        @NotNull AIToolAccess access
+    ) {
+        AIToolWrites writes = getWrites(tool, container);
+        if (container != null && access.isWrite() && container.isConnectionReadOnly() && writes == AIToolWrites.DATABASE) {
+            json.addProperty("permission", "READ_ONLY");
+            json.addProperty("reason", "connection is read-only");
+        } else {
+            AIToolDecision decision = AIToolPolicy.getInstance().resolve(container, tool, access, writes);
+            json.addProperty("permission", decision.permission().name());
+            json.addProperty("reason", decision.reason());
+        }
     }
 
     @NotNull

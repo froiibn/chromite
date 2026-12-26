@@ -1179,7 +1179,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
-| `getAgentToolPolicy` | 이 연결에서 각 도구의 실제 권한(AUTO/CONFIRM/BLOCKED)과 이유. 모델이 막힌 도구를 미리 알고 계획을 세우게 한다(26.1.0 전 `getToolPolicy`) | R | `connection` | `tools[]` | — | 1 |
+| `getAgentToolPolicy` | 이 연결에서 각 도구의 실제 권한(AUTO/CONFIRM/BLOCKED/READ_ONLY)과 이유. 권한이 다른 쓰기·위험 호출은 도구마다 `calls`에 따로(아래 "보이는 권한"). 모델이 막힌 도구를 미리 알고 계획을 세우게 한다(26.1.0 전 `getToolPolicy`) | R | `connection` | `tools[]`(`calls`) | — | 1 |
 
 기존 3개 함수(`listSchemaNames`, `listTableNames`, `getTableDetails`)는 그대로 두고 READ로 분류된다. 이들은 채팅의 데이터베이스 문맥을 읽으므로 채팅에서만 쓰고 MCP 목록에서는 뺀다(`AIToolCatalog.getTools`).
 
@@ -1247,6 +1247,23 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 **회사 정책의 상한(2026-12-26, 작업 739).** 위에서 정한 것이 회사 정책의 상한([company-policy.md](company-policy.md) "도구 권한의 상한")보다 느슨하면 상한이 이긴다. 마지막에 겹치므로 어느 규칙도 상한을 풀지 못한다. 이유는
 "company policy"로 시작한다. 연결 인수 밖에서 다른 연결을 쓰는 도구(`AIToolOtherConnections`: `copyTable`, `compareQueryResults`, `runLibraryQuery`)는 그 연결의 상한도 본다.
 정책 파일이 없으면 이 단계는 아무것도 하지 않는다.
+
+**보이는 권한(2026-12-26, 작업 762).** 호출마다 분류하는 도구는 호출의 분류에 따라 권한이 다르다. Options의 "실제 권한" 열과 `getAgentToolPolicy`는 도구가 가질 수 있는 분류
+(정적 분류부터 `AIToolAccessClassifier.highestAccess`까지)를 하나씩 `AIToolPolicy.resolve`와 읽기 전용 검사로 판정하고, 정적 분류와 다른 것을 함께 보인다. 위험한 호출이 무엇이 될지 가정하지 않는다.
+
+| 규칙 | `runSql`(WRITE) | `getActualPlan`(READ) |
+|---|---|---|
+| 없음 | 실행 전 확인 | 자동 실행, 쓰기·위험한 호출: 실행 전 확인 |
+| `@WRITE` AUTO | 자동 실행, 위험한 호출: 실행 전 확인 | 자동 실행, 위험한 호출: 실행 전 확인 |
+| `@DANGEROUS` BLOCKED(사용자 또는 회사 정책) | 실행 전 확인, 위험한 호출: 막음 | 자동 실행, 쓰기 호출: 실행 전 확인, 위험한 호출: 막음 |
+| `@WRITE` BLOCKED | 막음, 위험한 호출: 실행 전 확인 | 자동 실행, 쓰기 호출: 막음, 위험한 호출: 실행 전 확인 |
+| 운영 연결, 그 연결에 규칙 없음 | 막음 | 자동 실행, 쓰기·위험한 호출: 막음 |
+| 읽기 전용 연결 | 실행 안 함(읽기 전용) | 자동 실행, 쓰기·위험한 호출: 실행 안 함(읽기 전용) |
+
+- `getAgentToolPolicy`는 같은 것을 `"calls": {"DANGEROUS": {"permission": "BLOCKED", "reason": "…"}}`로 알린다. 도구의 `permission`과 같은 분류는 적지 않는다.
+- 쓰는 대상은 연결의 DB 종류로 본다(`AgentTool.getWrites`, 채팅의 도구 고르기와 같음): PostgreSQL·MySQL의 `backupDatabase`는 이 컴퓨터의 파일만 써서 읽기 전용 연결에서도 된다.
+- 호출의 인수나 때를 알아야 하는 것은 보이지 않는다: 쓰기 허용 시간, 다른 연결 인수의 상한, 열린 트랜잭션의 질문.
+- 표의 칸에 들어가지 않는 글은 도움말로 모두 보인다.
 
 **늘 확인하는 도구(2026-11-12, 앱 변경 #71 g):** `commitTransaction`과 `rollbackTransaction`은 끝낼 에이전트 트랜잭션이 있으면 정책과 상관없이 트랜잭션 안전 규칙이
 Commit / Roll back / Cancel을 묻는다(`AIToolTransactionGuard`). 그래서 `plugin.xml`에 `alwaysConfirmed="true"`를 적고(`AIFunctionDescriptor.isAlwaysConfirmed`),
@@ -1884,7 +1901,7 @@ OpenAI가 되었다.
 | `model.ai` `AIToolPreviewProvider.Kind`, `AIToolConfirmationRequest.previewKind` | 미리 보기 종류 `RUN`(실행할 SQL·DDL·명령줄) / `TEXT_CHANGE`(바뀌는 글). 모델 번들은 종류만 알리고 문구는 화면이 정한다 |
 | `model.ai.tools` `EditorTools` | 세 도구. 인수 읽기, 결과 JSON, 확인 미리 보기(줄 차이). `plugin.xml` 분류 `agent.editor` |
 | Swing `AiQueryWindowBridge` | 브리지 구현. 모든 읽기·고치기를 EDT에서(`invokeAndWait`) 하고 결과를 돌려준다. `MainFrame`이 시작할 때 등록하고 닫을 때 지운다 |
-| Swing `AiConfirmationDialog` | `TEXT_CHANGE`면 제목 "바뀌는 글(- 지움, + 넣음)", 첫 줄 "…쿼리 창의 글을 바꾸려고 합니다. 실행하거나 저장하지 않습니다.", 기본 정책의 묻는 이유 "쿼리 창의 글을 바꾸는 도구는 실행 전에 묻습니다(기본값, Tool Policy에서 묻지 않게 할 수 있음)", 지운 줄·넣은 줄을 결과 표의 지운 행·넣은 행 색(`Chromite.Table.removedBackground`/`addedBackground`)으로 칠함 |
+| Swing `AiConfirmationDialog` | `TEXT_CHANGE`면 제목 "바뀌는 글(- 지움, + 넣음)", 첫 줄 "…쿼리 창의 글을 바꾸려고 합니다. 실행하거나 저장하지 않습니다.", 기본 정책의 묻는 이유 "쿼리 창의 글을 바꾸는 도구는 실행 전에 묻습니다(기본값, 권한 정책에서 묻지 않게 할 수 있음)", 지운 줄·넣은 줄을 결과 표의 지운 행·넣은 행 색(`Chromite.Table.removedBackground`/`addedBackground`)으로 칠함 |
 
 - **창 ID**: 창 객체마다 처음 볼 때 `w1`, `w2`…를 정한다(약한 참조, 닫힌 창은 잊음). 탭 위치는 닫거나 옮기면 바뀌고 제목은 겹칠 수 있어서다. `window`를 빼면 활성 창
   (활성 창이 없고 창이 하나면 그 창), ID가 맞지 않으면 제목이 하나로 정해질 때만 받는다. 못 찾으면 열린 창의 ID와 제목을 오류에 적는다.
@@ -1923,7 +1940,7 @@ OpenAI가 되었다.
 | 탭 | 내용 |
 |---|---|
 | Providers | 제공자(Anthropic Claude, OpenAI, Google Gemini, GitHub Copilot, Ollama, vLLM)마다 API 키(Ollama 제외, vLLM은 "선택", Copilot은 GitHub 토큰), 기본 URL(Copilot은 없음, OpenAI는 호환 엔드포인트, Ollama는 호스트, vLLM은 자리 표시 `http://localhost:8000/v1`, Gemini는 기본값이 보임), 기본 모델, Test. vLLM의 Test는 모델 목록 뒤에 그 모델로 도구 호출이 되는지도 확인한다(아래 "Chat Completions 엔진"). 키 입력란은 늘 비어 있고 "저장됨" 안내만 보인다(키를 화면에 다시 보이지 않음). 새 키를 넣을 때만 바꾸고, "제거"로 지운다. Test는 저장하지 않은 값으로 모델 목록을 받아 보고 받은 목록을 채팅 모델 선택에 남긴다. 저장은 OK에서 바뀐 제공자만 `AIAgentProviders.saveProperties`(설정 파일 `ai-configuration.json`에는 키가 없고 OS 보안 저장소에만, 위 "API 키 저장". 보안 저장소가 키를 저장하지 못하면 그 이유를 알리고 아무것도 저장하지 않음) |
-| Tool Policy | 맨 위에 늘 보이는 규칙 3개(운영 연결은 쓰기·위험 막힘, 읽기 전용 연결은 어떤 규칙으로도 바꿀 수 없음, 위험 도구 자동 실행은 연결 하나·도구 하나 규칙으로만). 규칙 대상(모든 연결 = 기본값, 또는 연결 하나, 운영 연결은 "(운영)" 표시), 분류별 규칙 3개, 도구 필터, 도구 표(도구, 그룹, 분류, 규칙: 상속/자동 실행/실행 전 확인/막음, 실제 권한). 실제 권한은 저장 전 규칙으로 `AIToolPolicy.resolve(Settings, …)` 판정(읽기 전용 연결이면 "실행 안 함"). OK에서 `setSettings` |
+| Tool Policy | 맨 위에 늘 보이는 규칙 3개(운영 연결은 쓰기·위험 막힘, 읽기 전용 연결은 어떤 규칙으로도 바꿀 수 없음, 위험 도구 자동 실행은 연결 하나·도구 하나 규칙으로만). 규칙 대상(모든 연결 = 기본값, 또는 연결 하나, 운영 연결은 "(운영)" 표시), 분류별 규칙 3개(폭이 모자라면 이름과 콤보가 함께 다음 줄로), 도구 필터, 도구 표(도구, 그룹, 분류, 규칙: 상속/자동 실행/실행 전 확인/막음, 실제 권한). 실제 권한은 저장 전 규칙으로 `AIToolPolicy.resolve(Settings, …)` 판정(읽기 전용 연결이면 "실행 안 함", 권한이 다른 쓰기·위험 호출도 함께, 위 "보이는 권한"). OK에서 `setSettings` |
 | MCP Server | 사용 여부, 포트(OK에서 저장하면 서버가 바로 시작·중지·재시작), 상태(실행 중/중지/오류), 주소, 토큰(가림·보기·복사·다시 만들기는 묻고 즉시), Claude Code 명령(`<CHROMITE_MCP_TOKEN>` 자리 표시, 복사) |
 | Audit Log | `readRecent(2000)`을 작업에서 읽어 표(시각, 클라이언트, 도구, 분류, 연결, 정책, 결과, ms), 글자·클라이언트·결과로 거르기, 고른 기록의 JSON 전체, 파일 경로 |
 
@@ -2593,7 +2610,7 @@ PostgreSQL 17(`postgres`)이고 읽기만 했다(쓰기 별칭은 확인을 거�
 
 정책이 작업별이 아니므로 합친 도구의 규칙은 도구 하나에 하나다. 그래서 위 판정 2번의 규칙도 함께 바꿨다: 그 자체는 DANGEROUS가 아닌 도구의 연결별 규칙은
 DANGEROUS 호출을 AUTO로 만들지 않는다. 옛 `dropTable`·`dropView`에 연결별 AUTO를 둔 사용자는 이제 그 호출마다 확인을 받는다(더 엄격). Options의 Tool Policy
-표는 이런 도구가 자동 실행이어도 "자동 실행, 위험한 호출은 확인"으로 보인다.
+표는 이런 도구의 위험한 호출을 따로 보인다(위 "보이는 권한").
 
 확인(옛 ID 규칙 픽스처 `policy-old.json`을 빌드한 앱에 넣고 읽음):
 
@@ -3611,6 +3628,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-26 보이는 권한(작업 762, `chromite/task-762-agent-options-text`): "실제 권한" 열과 `getAgentToolPolicy`가 호출마다 분류하는 도구의 쓰기·위험 호출도 판정해 보임(위 "보이는 권한").
+  전에는 막히는 위험한 호출도 "확인"으로 보이거나 말하지 않았고, `getActualPlan`·`runLibraryQuery`의 쓰기 호출은 자동 실행으로 읽혔다. 권한 정책 탭의 분류 규칙이 영어 화면의 기본 폭에서 줄 아래로 잘리던 것,
+  이 탭을 다른 이름으로 부르던 문구 둘. 판정과 묻는 것은 그대로다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 권한 정책 표, `getAgentToolPolicy`의 결과, 채팅의 도구 고르기와 MCP 도구 힌트(메서드만 옮김).
 - 2026-12-26 회사 정책의 제한(작업 739, `chromite/task-739-company-policy-agent`, [company-policy.md](company-policy.md)): Agent와 MCP 서버 끄기, 허용한 제공자와 주소, 도구 권한의 상한(위 "설정과 판정 순서").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 도구 권한의 판정과 확인 창, 권한 정책 표, 제공자 콤보와 설정 안내, `@ai`, MCP 서버 시작, 도구 창 배치의 저장과 복원.
 - 2026-12-26 에이전트 호출이 시작하는 DB·스키마(작업 747, `chromite/task-747-agent-call-database`): 모든 호출이 `database` 인수, `setCurrentDatabase`의 값, 연결의 기본 순서로 정한 자리에서
