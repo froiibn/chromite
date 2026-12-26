@@ -2247,7 +2247,8 @@ Chromite Agent의 위험 분류(`AgentSqlClassifier`)도 같은 함수를 쓴다
 | `WITH x AS (DELETE FROM t WHERE id = 1 RETURNING id) SELECT …`, UPDATE도 같음 | 묻지 않음 | 같음 |
 | `WITH x AS (SELECT …) DELETE FROM t` | 물음 | 같음 |
 
-질문의 목록 줄은 주 문장의 종류를 쓴다("WHERE 절이 없는 SELECT"). 그 아래에 글 전체가 보인다.
+질문의 목록 줄은 WHERE 없는 문장의 종류를 쓴다(`SQLQuery.getDeleteUpdateWithoutWhere`): 위의 첫 글은 "줄 1: WHERE 절이 없는 DELETE"다. 주 문장도 WHERE 없는
+DELETE·UPDATE면 주 문장의 종류를, 목록에 여럿이면 첫 번째 것을 쓴다. 그 아래에 글 전체가 보인다.
 
 ## 고른 글의 문장 (2026-12-26, 작업 730)
 
@@ -2509,3 +2510,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   실행하지 않았다
 - 2026-12-26 작업 722(`chromite/task-722-write-hours`): 읽기 전용 연결의 판단(`SQLReadOnlyCheck`)을 연결 유형의 쓰기 허용 시간 밖에도 씀. 부르는 곳은 `isRefusing(연결)`로 거절하는 연결인지
   보고, 읽기 전용이 아닌 연결의 읽기·쓰기 전환은 거절하지 않음([production-protection.md](production-protection.md)). 회귀 테스트는 실행하지 않았다
+- 2026-12-26 작업 733(`chromite/task-733-typed-rollback`): 위험한 문 질문의 목록 줄이 WITH 안의 WHERE 없는 문장의 종류를 적음(전에는 "WHERE 절이 없는 SELECT").
+  회귀 테스트는 실행하지 않았다

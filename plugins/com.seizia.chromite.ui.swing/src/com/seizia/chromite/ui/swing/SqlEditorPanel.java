@@ -3867,7 +3867,7 @@ final class SqlEditorPanel extends JPanel {
                     addActualPlan(run, text, () -> actualPlan.readStatementPlan(session, text));
                 }
                 if (SmartCommit.isEnabled(run.dataSourceContainer)) {
-                    SmartCommit.afterStatement(session.getExecutionContext(), wasAutoCommit);
+                    SmartCommit.afterStatement(session, result.getStatement().getText(), wasAutoCommit);
                 }
                 // A statement that may change the session's database or schema (USE, SET search_path, ALTER SESSION, a batch, a
                 // procedure call, COMMIT/ROLLBACK of a SET): read the session's real value now, so that the history entry and

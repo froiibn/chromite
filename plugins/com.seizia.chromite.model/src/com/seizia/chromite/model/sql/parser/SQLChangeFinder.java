@@ -40,6 +40,8 @@ import java.util.function.Predicate;
  * <ul>
  *     <li>문장의 첫 낱말의 뜻은 방언의 규칙({@code changingHead}) 그대로다. 이 클래스는 그 규칙을 글의 첫 낱말뿐 아니라 {@code ;} 뒤의
  *     문장마다 쓰고, 첫 낱말이 말해 주지 않는 것(WITH, EXPLAIN ANALYZE, SELECT … INTO)은 내용으로 정한다.</li>
+ *     <li>COMMIT, END, ROLLBACK은 방언의 규칙과 상관없이 바꾸는 문장이 아니다: 트랜잭션을 끝낼 뿐이라, 자동 커밋 세션을 수동 커밋으로
+ *     바꾸면 되돌릴 것 없이 커밋 방식만 달라진다. 같은 글의 뒤 문장({@code ROLLBACK; DELETE …})은 따로 판단한다.</li>
  *     <li>T-SQL은 구분자 없이 문장이 이어지고 예약어는 따옴표 없이 이름이 될 수 없으므로 바꾸는 문장의 머리 낱말을 어디서나 찾는다. 첫
  *     낱말이 DECLARE, PRINT, IF 등이면 그 뒤가 정한다.</li>
  *     <li>트랜잭션 안에서 실행할 수 없는 CREATE·ALTER·DROP DATABASE와 FULLTEXT는 T-SQL 배치의 뒤쪽에서는 세지 않는다: 수동 커밋으로 바꾸면
@@ -52,6 +54,7 @@ import java.util.function.Predicate;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 730, docs/chromite/connection-lifecycle.md "바꾸는 글의 판단")
+ * - 2026-12-26 COMMIT, END, ROLLBACK을 바꾸는 문장에서 뺌. 자동 커밋에서 친 ROLLBACK이 세션을 수동 커밋으로 바꿨다 (작업 733)
  */
 public final class SQLChangeFinder {
 
@@ -63,6 +66,9 @@ public final class SQLChangeFinder {
     private static final Set<String> TRANSACT_SQL_NEUTRAL_HEADS = Set.of("DECLARE", "GOTO", "IF", "PRINT", "RAISERROR", "RETURN",
         "WAITFOR", "WHILE", KEYWORD_WITH);
     private static final Set<String> TRANSACTION_WORDS = Set.of("DISTRIBUTED", "TRAN", "TRANSACTION");
+    /** Words that start a statement ending the transaction (END is COMMIT in PostgreSQL and SQLite). */
+    private static final Set<String> TRANSACTION_ENDS = Set.of(SQLConstants.KEYWORD_COMMIT, SQLConstants.BLOCK_END,
+        SQLConstants.KEYWORD_ROLLBACK);
     private static final Set<String> NOT_IN_TRANSACTION = Set.of("DATABASE", "FULLTEXT");
     /** The statements a WITH list can hold or precede, other than queries. */
     private static final Set<String> WITH_CHANGES = Set.of("DELETE", "INSERT", "MERGE", "REPLACE", "UPDATE");
@@ -87,7 +93,7 @@ public final class SQLChangeFinder {
 
     private SQLChangeFinder(@NotNull SQLDialect dialect, @NotNull Predicate<String> changingHead) {
         this.dialect = dialect;
-        this.changingHead = changingHead;
+        this.changingHead = word -> !TRANSACTION_ENDS.contains(word) && changingHead.test(word);
         this.transactSql = dialect.getBatchDelimiters().length > 0;
         this.executableComments = dialect.getExecutableCommentPrefixes().length > 0;
     }
@@ -106,7 +112,7 @@ public final class SQLChangeFinder {
         @NotNull Predicate<String> changingHead
     ) {
         SQLChangeFinder finder = new SQLChangeFinder(dialect, changingHead);
-        if (changingHead.test(firstWord) && !finder.isNeutralHead(firstWord)) {
+        if (finder.changingHead.test(firstWord) && !finder.isNeutralHead(firstWord)) {
             return true;
         }
         if (!finder.needsTokens(text, firstWord)) {
