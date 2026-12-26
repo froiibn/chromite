@@ -93,24 +93,22 @@ import java.util.regex.Pattern;
  *   ({@link MySQLExecutionContext#setCurrentDatabaseFrom}). DB 개체를 목록에서 찾지 못하면 아무것도 하지 않아, Invalidate/Reconnect로
  *   다시 연 세션이 옛 이름을 가진 채 DB 없이 실행했다(docs/chromite/swing-sql-editor-session-ui.md "다시 연결 뒤의 DB")
  * - 2026-12-20 {@link #supportsViewTableUsage}: 뷰 관리자가 뷰를 읽는 뷰를 어디서 읽을지 정함(결함 533, docs/chromite/table-list-ddl.md)
+ * - 2026-12-26 {@link #initialize}가 DB·엔진·문자 집합·플러그인 목록을 다 읽은 뒤에 바꿈. 새로 고침이 먼저 비워서 그동안 DB가 하나도 없는 것처럼
+ *   보였고, 실패하거나 취소하면 빈 채로 남았다 (작업 750, docs/chromite/generic-refresh.md "MySQL·MariaDB")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
     private static final Pattern VERSION_PATTERN = Pattern.compile("([0-9]+\\.[0-9]+\\.[0-9]+).+");
 
     private final JDBCBasicDataTypeCache<MySQLDataSource, JDBCDataType> dataTypeCache;
-    private List<MySQLEngine> engines;
-    private final CatalogCache catalogCache = new CatalogCache() {
-        @Override
-        protected void detectCaseSensitivity(DBSObject object) {
-            setCaseSensitive(!getDataSource().getSQLDialect().useCaseInsensitiveNameLookup());
-        }
-    };
+    // The lists read by initialize are replaced when they are complete: other threads read them during a refresh
+    private volatile List<MySQLEngine> engines;
+    private final CatalogCache catalogCache = new CatalogCache();
     private List<MySQLPrivilege> privileges;
-    private List<MySQLUser> users;
-    private List<MySQLCharset> charsets;
-    private List<MySQLPlugin> plugins;
-    private Map<String, MySQLCollation> collations;
+    private volatile List<MySQLUser> users;
+    private volatile List<MySQLCharset> charsets;
+    private volatile List<MySQLPlugin> plugins;
+    private volatile Map<String, MySQLCollation> collations;
     private String defaultCharset, defaultCollation;
     private int lowerCaseTableNames = 1;
     private SQLHelpProvider helpProvider;
@@ -356,10 +354,13 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                     0,
                     0));
         }
+        List<MySQLEngine> engines = new ArrayList<>();
+        List<MySQLCharset> charsets = new ArrayList<>();
+        Map<String, MySQLCollation> collations = new LinkedHashMap<>();
+        List<MySQLPlugin> plugins = new ArrayList<>();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load basic datasource metadata")) {
             // Read engines
             {
-                engines = new ArrayList<>();
                 try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW ENGINES")) {
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                         while (dbResult.next()) {
@@ -374,7 +375,6 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
 
             // Read charsets and collations
             {
-                charsets = new ArrayList<>();
                 try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW CHARSET")) {
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                         while (dbResult.next()) {
@@ -387,7 +387,6 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                 }
                 charsets.sort(DBUtils.<MySQLCharset>nameComparator());
 
-                collations = new LinkedHashMap<>();
                 try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW COLLATION")) {
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                         while (dbResult.next()) {
@@ -395,7 +394,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                             if (charsetName == null) {
                                 continue;
                             }
-                            MySQLCharset charset = getCharset(charsetName);
+                            MySQLCharset charset = DBUtils.findObject(charsets, charsetName);
                             if (charset == null) {
                                 log.warn("Charset '" + charsetName + "' not found.");
                                 continue;
@@ -424,7 +423,6 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
 
             // Read plugins
             {
-                plugins = new ArrayList<>();
                 if (supportsPlugins()) {
                     try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW PLUGINS")) {
                         try (JDBCResultSet dbResult = dbStat.executeQuery()) {
@@ -448,8 +446,25 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                 log.debug("Error reading default server charset/collation", ex);
             }
 
-            // Read catalogs
-            catalogCache.getAllObjects(monitor, this);
+            // Read catalogs. Into a cache of its own: loading catalogCache again would keep the old catalogs and what they have
+            // cached (mergeCache)
+            CatalogCache newCatalogs = new CatalogCache();
+            List<MySQLCatalog> catalogs = newCatalogs.getAllObjects(monitor, this);
+            if (newCatalogs.isFullyCached() || this.engines == null) {
+                // Not after a cancelled refresh: the old lists stay
+                this.engines = engines;
+                this.charsets = charsets;
+                this.collations = collations;
+                this.plugins = plugins;
+                this.users = null;
+            }
+            if (newCatalogs.isFullyCached()) {
+                synchronized (catalogCache.getCacheSync()) {
+                    // Clearing also lets getObjectReadingNew read again for a name it did not find
+                    catalogCache.clearCache();
+                    catalogCache.setCache(catalogs);
+                }
+            }
             //activeCatalogName = MySQLUtils.determineCurrentDatabase(session);
 
             if (supportsInformationSchema()) {
@@ -484,10 +499,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         throws DBException {
         super.refreshObject(monitor);
 
-        this.engines = null;
-        this.catalogCache.clearCache();
-        this.users = null;
-
+        // Replaces what it has read at the end; if that fails, the old lists stay
         this.initialize(monitor);
 
         return this;
@@ -581,8 +593,10 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
 
     public List<MySQLUser> getUsers(DBRProgressMonitor monitor)
         throws DBException {
+        List<MySQLUser> users = this.users;
         if (users == null) {
             users = loadUsers(monitor);
+            this.users = users;
         }
         return users;
     }
@@ -885,6 +899,11 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     }
 
     public class CatalogCache extends JDBCObjectCache<MySQLDataSource, MySQLCatalog> {
+        @Override
+        protected void detectCaseSensitivity(DBSObject object) {
+            setCaseSensitive(!getDataSource().getSQLDialect().useCaseInsensitiveNameLookup());
+        }
+
         @NotNull
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull MySQLDataSource owner) throws SQLException {
