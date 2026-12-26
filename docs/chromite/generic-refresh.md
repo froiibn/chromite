@@ -37,7 +37,7 @@
 | MySQL·MariaDB | 있음. `refreshObject`가 `catalogCache`를 비우고 `initialize` 끝에서 다시 읽는다. 그동안 `getCatalogs`는 빈 목록, `getCatalog(이름)`은 `null`이다. 오류는 나지 않고 데이터베이스가 없는 것처럼 보인다. 고치지 않았다 |
 | SQL Server | 없음. 캐시가 비면 읽는 쪽이 서버에서 다시 읽는다(`getAllObjects`·`getObject`). 새로 고침 40번 동안 읽은 횟수가 49번뿐이라 주로 코드로 판단했다 |
 | Oracle | 없음. SQL Server와 같은 방법 |
-| PostgreSQL | 없음. 데이터베이스 목록을 다 읽은 뒤 한 번에 바꾼다(`reloadDatabases`). 다만 새로 고치기 전에 받은 테이블 객체의 References는 그 뒤로 빈 목록이다: `PostgreTable.getReferences`가 외래 키의 참조 테이블을 같은 객체인지(`==`)로 비교하는데 새로 읽은 테이블은 다른 객체다. 테이블을 다시 받으면 나온다. 고치지 않았다 |
+| PostgreSQL | 없음. 데이터베이스 목록을 다 읽은 뒤 한 번에 바꾼다(`reloadDatabases`). 다만 새로 고치기 전에 받은 테이블 객체의 References는 그 뒤로 빈 목록이다: `PostgreTable.getReferences`가 외래 키의 참조 테이블을 같은 객체인지(`==`)로 비교했다. 작업 750에서 고쳤다([postgresql-references-after-refresh.md](postgresql-references-after-refresh.md)) |
 
 ## 확인
 
