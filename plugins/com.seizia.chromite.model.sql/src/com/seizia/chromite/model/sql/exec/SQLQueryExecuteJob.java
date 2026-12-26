@@ -116,6 +116,8 @@ import java.util.Map;
  * - 2026-12-26 Chromite: {@link #handleTransactionStatements}는 COMMIT·ROLLBACK 하나뿐인 글 뒤에만 끝을 알림. 첫 문장의 종류만 보아 SQL Server에서
  *   {@code COMMIT; UPDATE …} 배치의 UPDATE를 묻지 않고 커밋하고 {@code ROLLBACK; UPDATE …}의 UPDATE를 버렸다 (작업 733,
  *   docs/chromite/transactions.md "여러 문장인 글의 COMMIT과 ROLLBACK")
+ * - 2026-12-26 Chromite: 프런트엔드가 거절한 {@code @include} 파일은 실행의 오류({@link SQLQueryExecuteHandler#confirmIncludedScript}의 예외). 전에는
+ *   사용자의 취소로 끝났다 (작업 737, docs/chromite/swing-query-commands.md "@include")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -600,9 +602,10 @@ public class SQLQueryExecuteJob extends DataSourceJob {
      * On a read-only connection the file's statements are judged first ({@link #getReadOnlyRefusal}), whatever the front
      * end checked: a refusal is the script's error and nothing of the file is sent.
      *
-     * @return false if the front end stopped the script or the file's statements were refused
+     * @return false if the user stopped the script or the file's statements were refused
+     * @throws DBException the front end refused the file's statements
      */
-    private boolean includeScript(@NotNull SQLIncludedScript script) {
+    private boolean includeScript(@NotNull SQLIncludedScript script) throws DBException {
         if (!handler.confirmIncludedScript(script)) {
             canceledByUser = true;
             return false;

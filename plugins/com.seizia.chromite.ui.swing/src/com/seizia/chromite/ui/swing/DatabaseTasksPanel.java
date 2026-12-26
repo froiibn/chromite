@@ -133,6 +133,8 @@ import java.util.Map;
  * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 쓰는 작업을 묻지 않고 거절. SQL 스크립트 작업은 읽기만 할 수 있어 묻고, 쓰는 문장은 실행이 거절
  *   ({@link SwingPlatformUI#askChange}) (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 실패 글({@link #describeError}): 기록의 글이 원인의 글을 이미 담고 있으면 그 글을 그대로 보임. 가장 안쪽 원인만 보여 SQL 스크립트
+ *   작업의 오류 번호·상태·파일이 빠졌다 (작업 737, docs/chromite/swing-database-tasks.md "실패의 까닭")
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -586,7 +588,8 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
     /**
      * Why a run failed. The run keeps the message of the outermost error, which for a native tool is the handler's generic
      * "Error executing process"; the innermost cause in the saved stack trace says what happened (the tool's exit code,
-     * a missing file, a declined approval).
+     * a missing file, a declined approval). A message that holds the text of one of its causes and more says it better:
+     * a SQL script task's message has the error number, the state and the script file.
      */
     @NotNull
     static String describeError(@NotNull DBTTaskRun run) {
@@ -596,13 +599,17 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             String cause = null;
             for (String line : stackTrace.split("\\R")) { //$NON-NLS-1$
                 if (line.startsWith("Caused by: ")) { //$NON-NLS-1$
-                    cause = line.substring("Caused by: ".length()); //$NON-NLS-1$
+                    // "class.Name: message"
+                    int separator = line.indexOf(": ", "Caused by: ".length()); //$NON-NLS-1$ //$NON-NLS-2$
+                    cause = separator > 0 ? line.substring(separator + 2) : ""; //$NON-NLS-1$
+                    // A layer that only repeats its cause's text may repeat a generic one: the innermost cause decides then
+                    if (!cause.isBlank() && message.contains(cause) && !message.lines().findFirst().orElse("").equals(cause)) { //$NON-NLS-1$
+                        return ErrorText.clean(message);
+                    }
                 }
             }
-            // "class.Name: message"
-            int separator = cause == null ? -1 : cause.indexOf(": "); //$NON-NLS-1$
-            if (separator > 0 && separator + 2 < cause.length()) {
-                message = cause.substring(separator + 2);
+            if (!CommonUtils.isEmpty(cause)) {
+                message = cause;
             }
         }
         return ErrorText.clean(message);

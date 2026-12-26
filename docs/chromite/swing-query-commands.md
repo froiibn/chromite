@@ -49,11 +49,14 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
 - 상대 경로는 그 명령이 있는 스크립트 파일의 폴더 기준이다. 쿼리 창의 문장은 창의 파일 폴더, 포함한 파일 안의 `@include`는 그 파일의 폴더.
   저장하지 않은 쿼리 창에서 상대 경로를 쓰면 "needs a saved script" 오류다(절대 경로는 된다).
 - 파일 이름의 `${var}`는 변수로 바꾸고, `'…'`, `"…"`, 방언의 식별자 따옴표로 감싼 이름은 벗긴다.
-- 파일이 없으면 `File '…' not found` 오류로 그 자리에서 멈춘다(오류 처리 설정이 "건너뛰고 계속"이면 다음 문장으로).
+- 파일이 없으면 `File '…' not found` 오류로 그 자리에서 멈춘다. 오류 처리 설정이 "건너뛰고 계속"이어도 다음 문장으로 가지 않는다: 그 설정은 서버가 오류를 낸 문장만
+  건너뛴다(포함한 파일 안의 문장도).
 - 포함 고리(스크립트가 자기 자신이나 자기를 포함한 파일을 다시 포함)는 `Include loop: a.sql > b.sql > a.sql`로 거절한다.
   같은 파일인지는 실제 파일로 비교한다(`./a.sql`, 대소문자, 기호 링크가 달라도 같은 파일).
 - 포함한 파일의 위험한 문은 끼우기 전에 묻는다(목록 줄 앞에 파일 이름: `danger.sql, Line 2: DELETE without a WHERE clause`). Cancel이 기본이다.
 - 포함한 파일 문장의 오류는 그 파일의 줄로 보인다: `Msg 0, State 42P01, File err.sql, Line 3, Column 15`.
+- 읽기 전용 연결이나 쓰기 허용 시간 밖에서 포함한 파일에 쓰는 문장이 있으면 파일의 문장을 하나도 보내지 않고 실행이 오류로 멈춘다:
+  "w.sql, 읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다." "사용자가 쿼리를 취소했습니다."는 위험한 문 질문에서 취소했을 때만 나온다.
 
 ### DDL 뒤 탐색기 갱신
 
@@ -80,7 +83,7 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
 | `model.sql` `commands.SQLCommandInclude` (다시 만듦) | `@include`·`SOURCE` 처리기: 파일 찾기(상대 경로, 변수, 따옴표), 포함 고리 거절, 읽기(BOM·UTF-8·OS 기본 문자 집합), 연결 방언으로 나누기(`SQLScriptBatches`), 포함 파일의 스크립트 문맥 만들기 |
 | `model.sql` `SQLIncludedScript` (새로 만듦) | 포함한 파일의 문장, 글, 실제 경로, 스크립트 문맥. `SQLScript`를 상속해 `SQLControlResult.transform`으로 돌려준다 |
 | `model.sql` `exec.SQLQueryExecuteJob` | 포함한 문장을 남은 문장 앞에 끼워 같은 루프로 실행, 문장마다 그 파일의 스크립트 문맥, `getCurrentScriptContext`, 다시 실행하면 처음 문장부터 |
-| `model.sql` `exec.SQLQueryExecuteHandler` | `confirmIncludedScript`: 끼우기 전에 프런트엔드가 검사(기본 true) |
+| `model.sql` `exec.SQLQueryExecuteHandler` | `confirmIncludedScript`: 끼우기 전에 프런트엔드가 검사(기본 true). false는 사용자의 취소, 거절은 예외 |
 | `model.sql` `exec.SQLScriptProcessor` | 작업(Task)의 스크립트 실행도 포함한 문장을 그 파일의 문맥으로 실행 |
 | `model.sql` `SQLScriptContext` | `getParametersProvider`: 포함 파일 문맥에도 같은 매개변수 제공자 |
 | `model.sql` `plugin.xml`, `ext.mysql` `plugin.xml` | `sqlCommand` 확장 `include`, `mysql.source` |
@@ -118,6 +121,9 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
   `Files.isSameFile`(Windows는 볼륨·파일 번호)로 비교한다. 같은 파일을 여러 번 포함하는 것(고리가 아닌 다이아몬드)은 허용한다.
 - **포함 파일도 위험한 문을 묻는다.** 쿼리 창의 확인은 실행 전에 창의 문장만 본다. 포함한 파일의 문장은 실행 중에 읽으므로 엔진이 끼우기 전에
   프런트엔드에 넘긴다(`confirmIncludedScript`). 확인을 끈 사용자에게는 묻지 않는다(같은 설정).
+- **거절은 예외, 취소는 false.** `confirmIncludedScript`의 답이 참·거짓뿐일 때는 거절도 false였고, 엔진은 false를 사용자의 취소로 끝냈다. 그래서 메시지 탭이 거절 글 뒤에
+  "사용자가 쿼리를 취소했습니다."라고도 했다. 거절은 예외로 던져 엔진의 다른 오류(없는 파일, 엔진의 읽기 전용 거절)와 같은 길(`handleExecutionError`)로 간다.
+  SQL 터미널에도 그 길로 거절이 보인다.
 - **DDL 갱신은 트랜잭션이 끝난 뒤.** 위 "DDL 뒤 탐색기 갱신". 갱신 시점은 상태 줄의 열린 트랜잭션 표시(1초마다, 실행이 끝날 때)가
   "없음"일 때다. 그래서 커밋을 어디서 하든(Query 메뉴, 상태 줄, 유휴 트랜잭션 알림, 스크립트의 COMMIT) 따라간다.
 - **실행 단축키는 초점이 쿼리 창에 있을 때만(`MainFrame.isShortcutFromOutside`).** 메뉴 단축키는 메인 창 어디서나 동작하므로(Swing 메뉴 막대의
@@ -793,3 +799,5 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
   영향받을 수 있는 기능: 쿼리 창 DDL 뒤 Object Explorer 갱신(모든 DB), LSM 문법을 쓰는 SQL 편집기 분석·자동 완성의 `ALTER TABLE` 문장, 읽기 전용 검사의 인식기 판단
 - 2026-12-20 이름 바꾸기 글 읽기의 패턴이 사용자 글에서 되짚기로 오래 걸릴 수 있던 것을 고침(CodeQL java/redos): 문장 앞 공백·주석은 한 번 훑어 건너뛰고,
   나머지는 독점 수량자와 이름 길이 상한을 씀(결함 598 후속). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 `sp_rename`·종류 없는 `RENAME` 뒤 갱신
+- 2026-12-26 거절한 `@include` 파일을 사용자의 취소로 알리던 것을 고침(작업 737, `chromite/task-737-script-task-reason`, 위 "거절은 예외, 취소는 false"). 없는 파일은 "건너뛰고 계속"에서도 멈춘다고 바로잡음. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창과 SQL 터미널의 `@include`·`SOURCE`(읽기 전용 연결, 쓰기 허용 시간, 위험한 문 질문)

@@ -21,6 +21,7 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -62,14 +63,18 @@ import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
 
 import java.io.*;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -116,6 +121,8 @@ import java.util.Set;
  * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖에 시작한 작업은 쓰는 문장을 거절({@link SQLScriptProcessor#setWriteHoursRefusal}). 시간은 작업이
  *   시작할 때 연결마다 한 번 봐서, 시간 안에 시작한 작업은 스크립트나 연결 사이에서 잘리지 않음 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-26 실패한 실행의 기록에 까닭(서버 글과 번호·상태)과 스크립트 파일을 남김({@link #describeFailure}). 전에는 쓰기 허용 시간의 거절만 까닭이
+ *   남고, 나머지는 "Error executing script '파일'"뿐이었다 (작업 737, docs/chromite/swing-database-tasks.md "실패의 까닭")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -263,14 +270,40 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
                 }
             } catch (Throwable e) {
                 Throwable error = e instanceof InvocationTargetException ? ((InvocationTargetException) e).getTargetException() : e;
-                // The record of the run keeps only the message thrown here: a run nobody watched has to say why it was refused
-                String reason = CommonUtils.getRootCause(error).getMessage();
-                if (reason != null && writeHoursRefusals.containsValue(reason)) {
-                    throw new DBException(reason, error);
-                }
-                throw new DBException("Error executing script '" + filePath + "'", error);
+                throw new DBException(describeFailure(filePath, error), error);
             }
         }
+    }
+
+    /**
+     * Why a script failed and which script it was: {@code reason (file)}. The record of the run keeps only this message, and a
+     * run nobody watched has to say why it failed. The reason goes first, because the Database Tasks table cuts the end of the
+     * line. It is the server's message with its number and state, else the message of the innermost cause (a refusal of the
+     * script processor, a file that can't be read), without the messages of the layers between.
+     */
+    @NotNull
+    private static String describeFailure(@NotNull String filePath, @NotNull Throwable error) {
+        Throwable cause = CommonUtils.getRootCause(error);
+        String reason = GeneralUtils.makeStandardErrorMessage(cause);
+        if (cause instanceof FileSystemException || cause instanceof CharacterCodingException) {
+            // These carry only the file name or the length of the bad input
+            reason = cause.getClass().getSimpleName() + ": " + reason;
+        }
+        SQLException sqlError = CommonUtils.getCauseOfType(error, SQLException.class);
+        if (sqlError != null) {
+            String sqlReason = new DBDatabaseException(sqlError, null).getMessage();
+            // Below a driver's "can't connect" the network error says why
+            reason = cause instanceof IOException && !sqlReason.contains(reason) ? sqlReason + "\n" + reason : sqlReason;
+        }
+        // Oracle's messages end with a line break
+        reason = reason.strip();
+        if (reason.contains(filePath)) {
+            return reason;
+        }
+        // The first line is the one the table shows
+        int lineEnd = reason.indexOf('\n');
+        return lineEnd < 0 ? reason + " (" + filePath + ")"
+            : reason.substring(0, lineEnd).stripTrailing() + " (" + filePath + ")" + reason.substring(lineEnd);
     }
 
     private void processScript(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, DBCExecutionContext executionContext, String filePath, String sqlScriptContent, @Nullable String writeHoursRefusal, Log log, PrintStream logStream) throws DBException {

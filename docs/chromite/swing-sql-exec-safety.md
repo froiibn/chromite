@@ -167,7 +167,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   2026-12-05부터 모델의 `model_sql_exec_read_only_refused`, 사용자 결정 2026-12-02): `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.` / `Read-only connection: statements that change data or
   objects are not run.` 처음에는 실행 제한 글에 설정 이름을 넣어 빌려 썼는데, 읽기는 실행되므로 "쿼리 실행이 제한"이 맞지 않았다.
   위험한 문 질문보다 먼저 보므로 거절될 실행은 묻지 않는다.
-  `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류, 엔진은 취소로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
+  `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
   같은 검사로 실행하지 않고 오류로 기록한다.
 - **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음, 사용자 결정 2026-12-02).** 위 판단에 걸리지 않는 문장(프로시저 호출 `EXEC`·`CALL`,
   PostgreSQL `DO`·MariaDB `BEGIN NOT ATOMIC` 블록, `DECLARE`·`SET`·`USE`·`SHOW`·읽는 `DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
@@ -1670,8 +1670,7 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
 - **거절.** 거절 글은 쿼리 창의 글과 같고 그 문장은 보내지 않는다(Query Manager에 사용자 문장이 없음). 명령이 실패할 때와 같은 길로 실행을 멈춘다
   (엔진의 오류, 프런트엔드의 `handleExecutionError`). 쿼리 창은 Messages에 거절 글을 오류로 쓰고 "쿼리가 완료되었지만 오류가 있습니다."로 끝나며,
   예약 실행은 그 글로 오류 기록을 남긴다. 쿼리 창의 엔진 설정(오류에서 멈춤 또는 건너뛰기, 커밋 안 함)에서는 커밋도 롤백도 하지 않아 수동 커밋 세션의
-  트랜잭션은 열린 채 남는다. 포함한 파일을 쿼리 창이 거절할 때처럼 취소로 멈추지 않는 것은, 엔진 안에서는 오류가 거절 글을 프런트엔드에 넘기는 길이기
-  때문이다.
+  트랜잭션은 열린 채 남는다. 포함한 파일을 쿼리 창이 거절할 때도 같은 길이다(`confirmIncludedScript`의 예외).
 - **거절하는 때.** 명령의 글은 실행 중에만 생긴다(`EXEC`는 명령 처리의 결과, `@ai`는 모델의 답). 그래서 실행 전체를 미리 거절하는 쿼리 창의 방식은
   이 문장에 쓸 수 없고, 같은 실행에서 명령보다 앞의 문장은 거절 전에 보낸다(`SELECT …; EXEC INSERT …`는 SELECT의 결과 뒤 거절,
   `EXEC 프로시저; EXEC INSERT …`는 호출 뒤 거절).
@@ -2512,3 +2511,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   보고, 읽기 전용이 아닌 연결의 읽기·쓰기 전환은 거절하지 않음([production-protection.md](production-protection.md)). 회귀 테스트는 실행하지 않았다
 - 2026-12-26 작업 733(`chromite/task-733-typed-rollback`): 위험한 문 질문의 목록 줄이 WITH 안의 WHERE 없는 문장의 종류를 적음(전에는 "WHERE 절이 없는 SELECT").
   회귀 테스트는 실행하지 않았다
+- 2026-12-26 작업 737(`chromite/task-737-script-task-reason`): 쿼리 창이 거절한 `@include` 파일도 취소가 아니라 오류로 멈춤
+  ([swing-query-commands.md](swing-query-commands.md) "거절은 예외, 취소는 false"). 회귀 테스트는 실행하지 않았다
