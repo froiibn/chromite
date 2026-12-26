@@ -2351,3 +2351,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   테이블 데이터는 Select Top 1000 Rows가 여는 쿼리 창으로 본다(앱 변경 461, 문서만)
 - 2026-12-26 "연결이 끊긴 쿼리"의 허용 목록: 첫 문장만 보아 SQL Server `SELECT …; INSERT …` 배치가 다시 실행되던 것을 고침. SELECT만 든 배치는 전처럼 다시 실행
   (작업 724, `chromite/task-724-confirm-every-write`). 회귀 테스트는 실행하지 않았다
+- 2026-12-26 쿼리 관리자의 "변경" 표시(`isTransactionModifyingQuery`)가 글 전체를 봄: SQL Server 배치 뒤쪽의 변경을 세고, 읽기뿐인 WITH와 DECLARE 배치는 세지
+  않는다. 스마트 커밋과 같은 판단이다([connection-lifecycle.md](connection-lifecycle.md) "바꾸는 글의 판단", 작업 730). 회귀 테스트는 실행하지 않았다

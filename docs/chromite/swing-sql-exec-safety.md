@@ -2232,6 +2232,41 @@ SQL Server 2022, PostgreSQL 17, Oracle 26ai, MariaDB 11.8, SQLite에서 고치�
 - `@ai` 규칙은 AI 제공자에 묻지 않고 확인 함수(`AIUtils.confirmExecutionIfNeeded`)를 불러 확인했다.
 - 회귀 테스트는 실행하지 않았다.
 
+## WITH 안의 WHERE 없는 문장 (2026-12-26, 작업 730)
+
+`SQLQuery.isDeleteUpdateDangerous`는 글의 주 문장이 WHERE 없는 DELETE·UPDATE인지만 보았다. PostgreSQL은 WITH 목록의 문장을 주 문장과 상관없이 실행하므로
+`WITH x AS (DELETE FROM t RETURNING id) SELECT * FROM x`가 묻지 않고 모든 행을 지웠다. 이제 WITH 목록 안의 문장도 같은 규칙으로 본다(목록 안의 목록까지).
+Chromite Agent의 위험 분류(`AgentSqlClassifier`)도 같은 함수를 쓴다.
+
+| 글(PostgreSQL) | 전 | 후 |
+|---|---|---|
+| `WITH x AS (DELETE FROM t RETURNING id) SELECT …` | 묻지 않음 | 물음 |
+| `WITH x AS (UPDATE t SET v = 0 RETURNING id) SELECT …` | 묻지 않음 | 물음 |
+| `WITH x AS (DELETE FROM t RETURNING id, v) INSERT INTO t SELECT …` | 묻지 않음 | 물음 |
+| `WITH x AS (DELETE FROM t WHERE id = 1 RETURNING id) SELECT …`, UPDATE도 같음 | 묻지 않음 | 같음 |
+| `WITH x AS (SELECT …) DELETE FROM t` | 물음 | 같음 |
+
+질문의 목록 줄은 주 문장의 종류를 쓴다("WHERE 절이 없는 SELECT"). 그 아래에 글 전체가 보인다.
+
+## 고른 글의 문장 (2026-12-26, 작업 730)
+
+문장 실행(Ctrl+Enter)은 고른 글을 나누지 않고 한 글로 보낸다. PostgreSQL 드라이버는 `;`로 이어진 문장을 모두 실행하는데, `SQLReadOnlyCheck.getStatements`는
+T-SQL 배치만 나누고 다른 방언의 글은 한 문장으로 보아 파서가 읽은 첫 문장만 판단했다. 드라이버가 세션을 읽기 전용으로 열어 `SELECT 1; DELETE …`는 서버가 거절했지만(25006),
+읽기 전용 PostgreSQL 연결에서 아래 글은 행을 지웠다.
+
+```sql
+SELECT 1; SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE; COMMIT; DELETE FROM t WHERE id = 1
+```
+
+- 이제 `getStatements`가 안에 `;`가 있는 글을 스크립트 파서로 나눠 문장마다 판단한다. 읽기 전용 거절, 위험한 문 확인, 바뀔 행 미리 보기가 함께 이 목록을 쓴다.
+- 사용자의 구분자 설정은 보지 않고 서버의 구분자 `;`만 쓴다. 구분자를 다른 것으로 바꾼 창에서는 스크립트 실행도 글을 나누지 않고 보내기 때문이다.
+- SQLite의 `CREATE TRIGGER … BEGIN …; END`는 따옴표 없는 본문에 `;`가 있어 나누지 않는다.
+- MariaDB·Oracle 드라이버는 여러 문장이 든 글을 문법 오류로 거절하고 SQLite는 첫 문장만 실행한다. 읽기 전용 연결에서는 이제 보내기 전에 거절한다.
+- 다른 길(예약 쿼리, 스크립트 작업, 대시보드, 연결 초기화 SQL, 테이블 필터, 참조 값 조회, Chromite Agent)은 문장을 먼저 나누거나 문장 하나만 받는다.
+
+확인: 읽기 전용 PostgreSQL·MariaDB·Oracle·SQLite·SQL Server 연결에서 고른 글을 실행하고 다른 연결로 다시 읽음. 다섯 DB 모두 앱이 거절하고 행은 그대로다.
+`SELECT 1; SELECT 2`는 전처럼 실행된다.
+
 ## upstream(SWT) 대비 변경점
 
 | 항목 | SWT | Swing |
@@ -2304,11 +2339,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
   `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는 것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
-- **스마트 커밋과 바꾸는 배치(작업 724에서 찾음, 고치지 않음).** 자동 커밋을 수동으로 바꿀지는 첫 낱말만 본다(`AbstractSQLDialect.isTransactionModifyingQuery`).
-  SQL Server `SELECT 1; DELETE …` 배치에서는 바꾸지 않아 변경이 바로 커밋된다. 읽기의 증명을 그대로 쓰면 `SET`·`SHOW`·`USE`에서도 수동으로 바뀐다.
-  `@ai`의 "자동 커밋 끄기"도 이런 글에는 걸리지 않는다.
-- **WITH 안의 WHERE 없는 DELETE·UPDATE(작업 724에서 찾음, 고치지 않음).** PostgreSQL `WITH x AS (DELETE FROM t RETURNING id) SELECT …`는 위험한 문 확인이 묻지 않는다.
-  실행 확인이 켜진 연결은 읽기의 증명이 없어 묻는다.
+- **WITH 안의 WHERE 없는 DELETE·UPDATE 중 파서가 읽지 못하는 것.** 목록 안의 문장이 자기 WITH 목록을 가진 글(`WITH x AS (WITH y AS (…) DELETE FROM t …) …`),
+  SEARCH·CYCLE 절이 있는 글, PostgreSQL `EXPLAIN ANALYZE DELETE FROM t`는 위험한 문 확인이 묻지 않는다. 실행 확인이 켜진 연결은 읽기의 증명이 없어 묻는다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -2471,3 +2503,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   같은 판단을 씀. 회귀 테스트는 실행하지 않았다
 - 2026-12-26 작업 721(`chromite/task-721-typed-connection-name`): 문장마다 묻는 질문에 연결 이름을 입력하는 줄(그런 연결 유형에서만, "SQL 실행 확인"이
   꺼져 있어도 물음, [production-protection.md](production-protection.md)). 회귀 테스트는 실행하지 않았다
+- 2026-12-26 작업 730(`chromite/task-730-smart-commit-batches`): WITH 안의 WHERE 없는 DELETE·UPDATE도 물음, 고른 글의 모든 문장을 읽기 전용 판단이 봄(위 "WITH 안의
+  WHERE 없는 문장", "고른 글의 문장"). 스마트 커밋이 배치 뒤쪽의 변경을 놓치던 것은 [connection-lifecycle.md](connection-lifecycle.md) "바꾸는 글의 판단". 회귀 테스트는
+  실행하지 않았다

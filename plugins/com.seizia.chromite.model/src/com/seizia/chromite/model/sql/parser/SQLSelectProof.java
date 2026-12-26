@@ -52,6 +52,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 724, docs/chromite/swing-sql-exec-safety.md "읽기만 하는 글의 증명")
+ * - 2026-12-26 토큰을 서버와 같이 읽는지의 판단({@link #hasServerComments}, {@link #readsAsServer})을 패키지 안에 엶: 스마트 커밋의 판단
+ *   ({@link SQLChangeFinder})이 함께 씀. 증명은 바뀌지 않음 (작업 730)
  */
 final class SQLSelectProof {
 
@@ -75,7 +77,7 @@ final class SQLSelectProof {
     // Inside "(UPDATE name …" whose SET has not come yet
     private boolean updateOpened;
 
-    private SQLSelectProof(@Nullable SQLDialect dialect) {
+    SQLSelectProof(@Nullable SQLDialect dialect) {
         this.dialect = dialect;
         this.transactSql = dialect != null && dialect.getBatchDelimiters().length > 0;
         this.executableComments = dialect != null && dialect.getExecutableCommentPrefixes().length > 0;
@@ -143,7 +145,7 @@ final class SQLSelectProof {
     /**
      * Whether the comments before the token are comments of the server too, with the same end.
      */
-    private boolean hasServerComments(@NotNull Token token) {
+    boolean hasServerComments(@NotNull Token token) {
         for (Token comment = token.specialToken; comment != null; comment = comment.specialToken) {
             if (comment.image.startsWith(SQLConstants.ML_COMMENT_START)) {
                 if (comment.image.indexOf(SQLConstants.ML_COMMENT_START, 2) >= 0) {
@@ -177,7 +179,7 @@ final class SQLSelectProof {
      * Whether the server reads the characters of the token as the parser does. A literal that ends elsewhere to the server
      * would hide statement text from the proof.
      */
-    private boolean readsAsServer(@NotNull Token token) {
+    boolean readsAsServer(@NotNull Token token) {
         String image = token.image;
         char first = image.charAt(0);
         if (token.kind == CCJSqlParserConstants.S_CHAR_LITERAL) {

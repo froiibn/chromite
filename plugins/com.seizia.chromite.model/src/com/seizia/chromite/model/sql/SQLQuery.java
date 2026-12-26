@@ -39,11 +39,14 @@ import net.sf.jsqlparser.statement.create.table.CreateTable;
 import net.sf.jsqlparser.statement.create.view.AlterView;
 import net.sf.jsqlparser.statement.create.view.CreateView;
 import net.sf.jsqlparser.statement.delete.Delete;
+import net.sf.jsqlparser.statement.delete.ParenthesedDelete;
 import net.sf.jsqlparser.statement.drop.Drop;
 import net.sf.jsqlparser.statement.insert.Insert;
+import net.sf.jsqlparser.statement.insert.ParenthesedInsert;
 import net.sf.jsqlparser.statement.merge.Merge;
 import net.sf.jsqlparser.statement.select.*;
 import net.sf.jsqlparser.statement.truncate.Truncate;
+import net.sf.jsqlparser.statement.update.ParenthesedUpdate;
 import net.sf.jsqlparser.statement.update.Update;
 import net.sf.jsqlparser.util.TablesNamesFinder;
 import org.jkiss.code.NotNull;
@@ -78,6 +81,8 @@ import java.util.stream.Collectors;
  *   결과 편집)가 접두어를 잃은 문장을 만들지 않게(앱 변경 #139, docs/chromite/swing-sql-exec-safety.md "문장 접두어")
  * - 2026-11-17 {@link #hasSubqueryForm()}: 접두어가 있는 SELECT를 방언의 하위 질의 형태로 감쌀 수 있는지. 다시 읽기(행 수, 필터, 정렬,
  *   다시 실행해 내보내기)가 이것으로 허용·차단을 정한다(앱 변경 #139 작업 6b, docs/chromite/shardsphere.md "접두어 문장 다시 읽기")
+ * - 2026-12-26 {@link #isDeleteUpdateDangerous}가 WITH 안의 WHERE 없는 DELETE·UPDATE도 봄. 본문의 종류만 보아 PostgreSQL
+ *   {@code WITH x AS (DELETE FROM t RETURNING id) SELECT …}가 확인 없이 모든 행을 지웠다 (작업 730, docs/chromite/swing-sql-exec-safety.md)
  */
 public class SQLQuery implements SQLScriptElement {
 
@@ -869,17 +874,34 @@ public class SQLQuery implements SQLScriptElement {
         return dataSource != null && dataSource.getSQLDialect().getPrefixedStatementSubquery(text) != null;
     }
 
+    /**
+     * Whether the statement is a DELETE or UPDATE without WHERE, or has one in its WITH list (PostgreSQL runs it whatever
+     * the main statement is).
+     */
     public boolean isDeleteUpdateDangerous() {
         parseQuery();
-        if (classifiedStatement == null) {
-            return false;
-        }
-        if (classifiedStatement instanceof Delete delete) {
-            return delete.getWhere() == null;
-        } else if (classifiedStatement instanceof Update update) {
-            return update.getWhere() == null;
-        }
-        return false;
+        return isDeleteUpdateWithoutWhere(classifiedStatement);
+    }
+
+    private static boolean isDeleteUpdateWithoutWhere(@Nullable Statement statement) {
+        // The statement in the parentheses of a WITH item is in a wrapper, which has no WHERE of its own
+        Statement body = switch (statement) {
+            case ParenthesedDelete parenthesed -> parenthesed.getDelete();
+            case ParenthesedUpdate parenthesed -> parenthesed.getUpdate();
+            case ParenthesedInsert parenthesed -> parenthesed.getInsert();
+            case null, default -> statement;
+        };
+        List<WithItem<?>> withItems = switch (body) {
+            case Delete delete -> delete.getWithItemsList();
+            case Update update -> update.getWithItemsList();
+            case Insert insert -> insert.getWithItemsList();
+            case Merge merge -> merge.getWithItemsList();
+            case Select select -> select.getWithItemsList();
+            case null, default -> null;
+        };
+        return body instanceof Delete delete && delete.getWhere() == null
+            || body instanceof Update update && update.getWhere() == null
+            || withItems != null && withItems.stream().anyMatch(item -> isDeleteUpdateWithoutWhere(item.getParenthesedStatement()));
     }
 
     /**

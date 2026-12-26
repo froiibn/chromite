@@ -31,6 +31,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import com.seizia.chromite.model.sql.*;
 import com.seizia.chromite.model.sql.parser.EmptyTokenPredicateSet;
+import com.seizia.chromite.model.sql.parser.SQLChangeFinder;
 import com.seizia.chromite.model.sql.parser.SQLTokenPredicateSet;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
@@ -53,6 +54,9 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * - 2026-11-17 Chromite: {@link #isTransactionModifyingQuery}가 문장 접두어({@link #getStatementPrefixLength})를 뺀 본문의 첫 키워드를 봄.
  *   접두어 낱말을 첫 키워드로 읽어, 접두어가 있는 DML이 트랜잭션을 바꾸는 문장으로 세어지지 않았다(수동 커밋의 열린 트랜잭션 표시, 스마트 커밋)
  *   (앱 변경 #139, docs/chromite/swing-sql-exec-safety.md "문장 접두어")
+ * - 2026-12-26 Chromite: {@link #isTransactionModifyingQuery}가 글 전체를 봄({@link SQLChangeFinder}). 첫 낱말만 보아 SQL Server 배치
+ *   {@code SELECT …; DELETE …}, MariaDB 실행 주석, {@code SELECT … INTO}의 변경이 스마트 커밋에서 바로 커밋되었고, 읽기만 하는 WITH와
+ *   DECLARE·PRINT 배치는 수동 커밋으로 바뀌었다 (작업 730, docs/chromite/connection-lifecycle.md "바꾸는 글의 판단")
  */
 public abstract class AbstractSQLDialect implements SQLDialect {
 
@@ -743,7 +747,9 @@ public abstract class AbstractSQLDialect implements SQLDialect {
     public boolean isTransactionModifyingQuery(String queryString) {
         // The first keyword of the statement proper: a prefix word (getStatementPrefixLength) is not the statement's kind
         int prefixLength = queryString == null ? 0 : getStatementPrefixLength(queryString);
-        queryString = SQLUtils.stripComments(this, prefixLength > 0 ? queryString.substring(prefixLength) : queryString);
+        // The content of a comment the server runs is part of the statement
+        String text = queryString == null ? null : SQLUtils.getExecutedText(this, queryString.substring(prefixLength));
+        queryString = SQLUtils.stripComments(this, text);
         if (prefixLength > 0) {
             // getFirstKeyword reads a one-word statement after the whitespace that follows a prefix as that whitespace and the word
             queryString = queryString.strip();
@@ -758,7 +764,7 @@ public abstract class AbstractSQLDialect implements SQLDialect {
             return false;
         }
         firstKeyword = firstKeyword.toUpperCase(DEF_LOCALE);
-        return isTransactionModifyingKeyword(firstKeyword);
+        return SQLChangeFinder.isChanging(this, text, firstKeyword, this::isTransactionModifyingKeyword);
     }
 
     @Nullable
