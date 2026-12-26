@@ -47,6 +47,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-26 자기 참조의 ON UPDATE 동작을 읽음({@link SelfReference#onUpdate}): 참조된 열을 바꾸면 다른 행이 말없이 비워졌다
  */
 abstract class SQLUndoTable {
 
@@ -120,8 +121,10 @@ abstract class SQLUndoTable {
 
     /**
      * A foreign key of the table to itself.
+     *
+     * @param onUpdate what the server does to the rows that refer to a changed key: CASCADE, SET NULL and so on, empty for nothing
      */
-    record SelfReference(@NotNull List<String> columns, @NotNull List<String> parentColumns) {
+    record SelfReference(@NotNull List<String> columns, @NotNull List<String> parentColumns, @NotNull String onUpdate) {
     }
 
     // Set by the subclasses
@@ -269,10 +272,16 @@ abstract class SQLUndoTable {
         private String last;
     }
 
-    final void addSelfReferenceColumn(@NotNull String key, @NotNull String column, @NotNull String parentColumn, @NotNull KeyNames names) {
+    final void addSelfReferenceColumn(
+        @NotNull String key,
+        @NotNull String column,
+        @NotNull String parentColumn,
+        @Nullable String onUpdate,
+        @NotNull KeyNames names
+    ) {
         if (!key.equals(names.last)) {
             names.last = key;
-            selfReferences.add(new SelfReference(new ArrayList<>(), new ArrayList<>()));
+            selfReferences.add(new SelfReference(new ArrayList<>(), new ArrayList<>(), getActionWord(onUpdate)));
         }
         selfReferences.getLast().columns().add(column);
         selfReferences.getLast().parentColumns().add(parentColumn);
@@ -283,13 +292,15 @@ abstract class SQLUndoTable {
      * statement does not find.
      */
     static void checkSelfReferenceAction(@NotNull SQLAffectedRowsQuery.Target target, @Nullable String action) throws DBException {
-        if (target.update()) {
-            return;
-        }
-        String word = action == null ? "" : action.toUpperCase(Locale.ENGLISH).replace('_', ' ');
-        if (word.startsWith("CASCADE") || word.startsWith("SET")) {
+        String word = getActionWord(action);
+        if (!target.update() && (word.startsWith("CASCADE") || word.startsWith("SET"))) {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_cascade);
         }
+    }
+
+    @NotNull
+    private static String getActionWord(@Nullable String action) {
+        return action == null ? "" : action.toUpperCase(Locale.ENGLISH).replace('_', ' ');
     }
 
     /**

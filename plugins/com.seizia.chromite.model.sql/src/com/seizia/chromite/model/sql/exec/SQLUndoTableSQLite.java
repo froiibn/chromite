@@ -34,6 +34,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-26 자기 참조의 ON UPDATE 동작을 읽음
  */
 final class SQLUndoTableSQLite extends SQLUndoTable {
 
@@ -97,7 +98,7 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
         failureMayChange = triggers || !reader.read("SELECT name FROM " + quoteName(database) + ".sqlite_master WHERE tbl_name = "
             + SQLUndoText.quote(name) + " COLLATE NOCASE AND sql LIKE '%CONFLICT%'").isEmpty();
         KeyNames references = new KeyNames();
-        for (String[] row : reader.read("SELECT id, \"from\", \"to\", on_delete FROM pragma_foreign_key_list" + arguments
+        for (String[] row : reader.read("SELECT id, \"from\", \"to\", on_delete, on_update FROM pragma_foreign_key_list" + arguments
             + " WHERE \"table\" = " + SQLUndoText.quote(name) + " COLLATE NOCASE ORDER BY id, seq")) {
             checkSelfReferenceAction(target, row[3]);
             // Without a column it refers to the primary key
@@ -106,7 +107,7 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
             if (column == null || parent == null) {
                 throw refuseTable();
             }
-            addSelfReferenceColumn(row[0], column.name(), parent.name(), references);
+            addSelfReferenceColumn(row[0], column.name(), parent.name(), row[4], references);
         }
     }
 

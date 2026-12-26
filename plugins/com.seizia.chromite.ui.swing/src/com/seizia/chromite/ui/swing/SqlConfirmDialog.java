@@ -34,12 +34,15 @@ import org.fife.ui.rtextarea.RTextScrollPane;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import org.jkiss.utils.ByteNumberFormat;
+import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -68,6 +71,7 @@ import java.util.function.Consumer;
  *   문장을 보내지 않고 이유를 보인 뒤 다시 묻는다. 저장도 부른 Job 스레드에서 한다 (docs/chromite/undo-script.md)
  * - 2026-12-26 단추 위에 연결 이름을 입력하는 줄({@link ConnectionNameRow}): 이름이 맞아야 실행 단추가 켜지고, 처음 포커스는 입력 칸
  *   (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 {@link #confirmWithRows}: 서버가 뺀 큰 값은 크기로 보이고, 행을 보이지 못하면 표 자리에 이유 한 줄을 둠
  */
 final class SqlConfirmDialog extends JDialog {
 
@@ -323,9 +327,16 @@ final class SqlConfirmDialog extends JDialog {
             }
 
             @Override
-            public void readRows(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBException {
-                ResultSetCursorView.Snapshot rows = ResultSetCursorView.readRows(session, resultSet, "", SQLAffectedRowsPreview.MAX_ROWS); //$NON-NLS-1$
+            public void readRows(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, @NotNull List<Integer> sizedColumns)
+                throws DBException {
+                ResultSetCursorView.Snapshot rows = showSizes(
+                    ResultSetCursorView.readRows(session, resultSet, "", SQLAffectedRowsPreview.MAX_ROWS), sizedColumns); //$NON-NLS-1$
                 update(panel, rowsPanel -> rowsPanel.showRows(rows));
+            }
+
+            @Override
+            public void rowsNotShown(@NotNull String reason) {
+                update(panel, rowsPanel -> rowsPanel.showNoRows(reason));
             }
 
             @Override
@@ -391,6 +402,24 @@ final class SqlConfirmDialog extends JDialog {
         }
     }
 
+    // The sizes come in columns after those of the table: they are shown in place of the values that were left out
+    @NotNull
+    private static ResultSetCursorView.Snapshot showSizes(@NotNull ResultSetCursorView.Snapshot rows, @NotNull List<Integer> sizedColumns) {
+        int count = rows.columns().length - sizedColumns.size();
+        ByteNumberFormat format = new ByteNumberFormat(ByteNumberFormat.BinaryPrefix.ISO);
+        for (String[] row : rows.rows()) {
+            for (int i = 0; i < sizedColumns.size(); i++) {
+                if (row[count + i] != null) {
+                    long size = CommonUtils.toLong(row[count + i].replaceAll("\\D", "")); //$NON-NLS-1$ //$NON-NLS-2$
+                    row[sizedColumns.get(i)] = size == 0 ? EditorMessages.editor_sql_affected_value_not_read
+                        : NLS.bind(EditorMessages.editor_sql_affected_value_large, format.format(size));
+                }
+            }
+        }
+        return new ResultSetCursorView.Snapshot(rows.display(), Arrays.copyOf(rows.columns(), count),
+            rows.rows().stream().map(row -> Arrays.copyOf(row, count)).toList(), rows.truncated(), rows.error());
+    }
+
     // The message only for a user who chose to execute
     private static void reportNotSent(@NotNull String title, @NotNull Question question, @NotNull SqlConfirmDialog[] shown) {
         boolean execute = question.isExecuteChosen();
@@ -414,6 +443,8 @@ final class SqlConfirmDialog extends JDialog {
         return switch (status) {
             case OPEN_TRANSACTION -> EditorMessages.editor_sql_affected_open_transaction;
             case NEXT_TRANSACTION -> EditorMessages.editor_sql_affected_next_transaction;
+            case SHARED_TRANSACTION -> EditorMessages.editor_sql_affected_shared_transaction;
+            case SERVER_AUTO_COMMIT_OFF -> EditorMessages.editor_sql_affected_server_auto_commit_off;
             case FAILED -> error == null ? EditorMessages.editor_sql_affected_not_countable
                 : NLS.bind(EditorMessages.editor_sql_affected_failed, ErrorText.describeLine(error));
             default -> EditorMessages.editor_sql_affected_not_countable;
@@ -616,6 +647,15 @@ final class SqlConfirmDialog extends JDialog {
             validateWindow();
         }
 
+        // The count stays; the line stands where the table would
+        void showNoRows(@NotNull String reason) {
+            JLabel label = new JLabel(reason.strip().replaceAll("\\s+", " ")); //$NON-NLS-1$ //$NON-NLS-2$
+            label.setForeground(UIManager.getColor("Label.disabledForeground")); //$NON-NLS-1$
+            label.setToolTipText(label.getText());
+            add(label, BorderLayout.CENTER);
+            validateWindow();
+        }
+
         void showResult(@NotNull SQLAffectedRowsPreview.Result result) {
             if (saving) {
                 // Execute stopped the count; the line tells about the script now
@@ -623,6 +663,9 @@ final class SqlConfirmDialog extends JDialog {
             }
             spinner.setVisible(false);
             if (counted) {
+                if (result.status() == SQLAffectedRowsPreview.Status.FAILED && result.error() != null) {
+                    showNoRows(NLS.bind(EditorMessages.editor_sql_affected_rows_failed, ErrorText.describeLine(result.error())));
+                }
                 return;
             }
             String text = describeNotCounted(result.status(), result.error());

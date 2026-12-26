@@ -57,6 +57,8 @@ import java.util.Set;
  *     <li>UPDATE는 사용자가 SET에 쓴 열만 되돌린다. 다른 세션이 그사이 바꾼 다른 열을 건드리지 않는다. 서버가 UPDATE마다 스스로 바꾸는 열
  *     ({@link Column#refreshed})만 더한다.</li>
  *     <li>행은 기본 키나 NULL이 없는 유니크 키로만 찾는다. 모든 열로 만든 조건은 같은 값의 다른 행까지 바꿀 수 있다.</li>
+ *     <li>UPDATE가 바꿀 수 있는 열({@link #getChangedColumns})이 든 키는 쓰지 않는다. SET의 열만이 아니라 서버가 계산하는 열과 자기 참조의 CASCADE가
+ *     바꾸는 열도 그렇다. 실행한 뒤에는 저장한 키가 행을 찾지 못하거나 다른 행을 찾는다. 트리거가 키를 바꾸는지는 알 수 없어 머리글에 적는다.</li>
  *     <li>쓴 글을 쿼리 창과 같은 파서({@link SQLScriptBatches})로 다시 나눠 본다. 문장이 그대로 나오고 매개변수나 변수가 없을 때만 내준다.</li>
  *     <li>자기 테이블을 참조하는 행은 부모부터 넣는다. 순서를 정할 수 없으면(순환) 머리글에 알린다.</li>
  *     <li>스크립트에는 COMMIT도 BEGIN도 없다. 확정하는 것은 쿼리 창의 커밋 방식과 사용자다.</li>
@@ -64,6 +66,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-26 계산 열이 든 키로 다른 행을 되돌리던 것을 고침: 바뀔 수 있는 열이 든 키는 건너뛰고 다음 유니크 키를 찾음. 자기 참조의
+ *   ON UPDATE SET NULL·SET DEFAULT를 거절하고, 키의 형식을 쓸 수 없을 때의 이유를 나눔
  */
 public final class SQLUndoScript {
 
@@ -160,10 +164,7 @@ public final class SQLUndoScript {
                 set.add(column);
             }
             table.columns.stream().filter(Column::refreshed).forEach(set::add);
-            keys = getKeyColumns(table);
-            if (keys.stream().anyMatch(set::contains)) {
-                throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_key_changed);
-            }
+            keys = getKeyColumns(table, getChangedColumns(table, set));
             columns = List.copyOf(set);
         } else {
             columns = table.columns.stream().filter(Column::written).toList();
@@ -176,18 +177,53 @@ public final class SQLUndoScript {
         return new SQLUndoScript(dataSource, query, statementText, table, columns, keys);
     }
 
-    // The primary key, else the first unique key that finds one row
+    /**
+     * The columns that an UPDATE can change: those it sets, those the server computes (from any other column), and those that
+     * follow a changed key by ON UPDATE CASCADE of a foreign key to the same table. The script undoes a cascade by itself: it
+     * sets the old key again, and the server changes the rows that refer to it once more.
+     *
+     * @throws SQLUndoRefusedException when the server clears or replaces values of other rows of the table
+     */
     @NotNull
-    private static List<Column> getKeyColumns(@NotNull SQLUndoTable table) throws DBException {
-        for (Key key : table.keys) {
-            if (key.identifying()) {
-                List<Column> columns = key.columns().stream().map(table::findColumn).toList();
-                if (columns.stream().allMatch(column -> column != null && column.codec() != null && column.codec().comparable())) {
-                    return columns;
+    private static Set<Column> getChangedColumns(@NotNull SQLUndoTable table, @NotNull Set<Column> set) throws DBException {
+        Set<Column> changed = new LinkedHashSet<>(set);
+        table.columns.stream().filter(column -> !column.written()).forEach(changed::add);
+        boolean added = true;
+        while (added) {
+            added = false;
+            for (SelfReference reference : table.selfReferences) {
+                if (reference.parentColumns().stream().map(table::findColumn).noneMatch(changed::contains)) {
+                    continue;
+                }
+                if (reference.onUpdate().startsWith("SET")) {
+                    throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_cascade_update);
+                }
+                if (reference.onUpdate().startsWith("CASCADE")) {
+                    added |= changed.addAll(reference.columns().stream().map(table::findColumn).toList());
                 }
             }
         }
-        throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_no_key);
+        return changed;
+    }
+
+    // The primary key, else the first unique key, that finds one row before and after the statement
+    @NotNull
+    private static List<Column> getKeyColumns(@NotNull SQLUndoTable table, @NotNull Set<Column> changed) throws DBException {
+        String refusal = ModelSQLMessages.model_sql_undo_refused_no_key;
+        for (Key key : table.keys) {
+            if (!key.identifying()) {
+                continue;
+            }
+            List<Column> columns = key.columns().stream().map(table::findColumn).toList();
+            if (columns.stream().anyMatch(changed::contains)) {
+                refusal = ModelSQLMessages.model_sql_undo_refused_key_changed;
+            } else if (columns.stream().allMatch(column -> column != null && column.codec() != null && column.codec().comparable())) {
+                return columns;
+            } else if (refusal.equals(ModelSQLMessages.model_sql_undo_refused_no_key)) {
+                refusal = ModelSQLMessages.model_sql_undo_refused_key_type;
+            }
+        }
+        throw new SQLUndoRefusedException(refusal);
     }
 
     boolean isFailureMayChange() {
@@ -467,6 +503,9 @@ public final class SQLUndoScript {
         lines.addAll(ModelSQLMessages.model_sql_undo_header_limits.lines().toList());
         if (table.triggers) {
             lines.add(ModelSQLMessages.model_sql_undo_header_triggers);
+            if (update) {
+                lines.add(ModelSQLMessages.model_sql_undo_header_trigger_key);
+            }
         }
         if (!parentsFirst) {
             lines.add(ModelSQLMessages.model_sql_undo_header_order);

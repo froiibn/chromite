@@ -96,6 +96,7 @@ import org.eclipse.osgi.util.NLS;
  *   (docs/chromite/swing-sql-exec-safety.md "바뀔 행 미리 보기")
  * - 2026-12-26 되돌리기 스크립트 {@code editor_sql_undo_*}와 모두 실행 단추 {@code editor_sql_confirm_execute_all}
  *   (docs/chromite/undo-script.md)
+ * - 2026-12-26 바뀔 행을 세지 않거나 보이지 못하는 이유와 큰 값의 자리 표시 {@code editor_sql_affected_*}를 더함
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -148,7 +149,12 @@ public class EditorMessages extends NLS {
     public static String editor_sql_affected_not_countable;
     public static String editor_sql_affected_open_transaction;
     public static String editor_sql_affected_next_transaction;
+    public static String editor_sql_affected_shared_transaction;
+    public static String editor_sql_affected_server_auto_commit_off;
     public static String editor_sql_affected_not_sent;
+    public static String editor_sql_affected_rows_failed;
+    public static String editor_sql_affected_value_large;
+    public static String editor_sql_affected_value_not_read;
     public static String editor_sql_affected_failed;
     public static String editor_sql_undo_save;
     public static String editor_sql_undo_saving;

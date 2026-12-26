@@ -43,12 +43,16 @@ import java.util.regex.Pattern;
  *     <li>TIMESTAMP는 UTC로 쓴다. 세션의 시간대로 쓰면 서머타임이 끝나는 한 시간이 두 가지로 읽힌다. MySQL은 시간대가 붙은 리터럴
  *     ({@code '… +00:00'})을 읽고, MariaDB는 읽지 못하므로 문장 하나에만 듣는 {@code SET STATEMENT time_zone = '+00:00' FOR}를 앞에 붙인다.</li>
  *     <li>{@code ON UPDATE CURRENT_TIMESTAMP} 열은 사용자의 SET에 없어도 문장이 바꾸고, 되돌리는 UPDATE도 다시 바꾼다. 그래서 원래 값을 함께 넣는다.</li>
+ *     <li>세션 설정 가운데 읽는 값이나 스크립트의 뜻을 바꾸는 것({@link #checkSession})이 있으면 만들지 않는다. 서버가 말없이 글자를 {@code ?}로
+ *     바꾸거나, 행을 덜 보내거나, 키를 숨긴다.</li>
  *     <li>임시 테이블은 같은 이름의 테이블을 가리지만 {@code information_schema}에 없다. {@code SHOW CREATE TABLE}이 문장과 같은 테이블을 보여 준다.</li>
  *     <li>{@code version()}으로 다른 제품(TiDB, OceanBase, Doris 등)을 거른다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-26 결과 문자 집합, {@code sql_select_limit}, {@code sql_mode}, 숨긴 기본 키를 확인: 글자를 잃은 스크립트가 만들어지거나 틀린 이유가
+ *   보였다. 자기 참조의 ON UPDATE 동작을 읽음
  */
 final class SQLUndoTableMySQL extends SQLUndoTable {
 
@@ -56,6 +60,17 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
     private static final Pattern OTHER_PRODUCT = Pattern.compile(
         "tidb|oceanbase|doris|starrocks|vitess|singlestore|memsql|polardb|columnstore|xpand|clickhouse|manticore|dolt|databend",
         Pattern.CASE_INSENSITIVE);
+    /**
+     * The character set of what the server sends. NULL sends every value in the character set of its column.
+     */
+    static final String RESULT_CHARSET_VARIABLE = "character_set_results";
+    /**
+     * The one that holds every character.
+     */
+    static final String RESULT_CHARSET = "utf8mb4";
+    private static final String HIDDEN_KEY_VARIABLE = "show_gipk_in_create_table_and_information_schema";
+    private static final BigDecimal NO_SELECT_LIMIT = new BigDecimal("18446744073709551615");
+
     private static final Set<String> ENGINES = Set.of("INNODB", "MYISAM", "ARIA", "MEMORY");
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ENGLISH);
 
@@ -76,11 +91,7 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
         if (mariaDb ? number < 10_005_000 : number < 8_000_019 || !comment.matches("(?s).*(MySQL|Percona|Source distribution).*")) {
             throw refuseDatabase();
         }
-        for (String[] variable : reader.read("SHOW SESSION VARIABLES WHERE Variable_name IN ('transaction_isolation', 'tx_isolation')")) {
-            if (variable[1] == null || variable[1].equalsIgnoreCase("READ-UNCOMMITTED")) {
-                throw refuseSession("READ UNCOMMITTED");
-            }
-        }
+        boolean keysHidden = checkSession(reader);
         String[] definition = readRow(reader, "SHOW CREATE TABLE " + target.name());
         if (definition.length != 2 || definition[1] == null || !definition[1].startsWith("CREATE TABLE ")) {
             throw refuseTable();
@@ -115,23 +126,70 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
                 getCodec(quoted, row[1], row[2], row[4], extra.contains("auto_increment"))));
         }
         KeyNames names = new KeyNames();
+        boolean primaryKey = false;
         for (String[] row : reader.read("SELECT INDEX_NAME, COLUMN_NAME, CASE WHEN SUB_PART IS NULL AND COLUMN_NAME IS NOT NULL"
             + " AND COALESCE(NULLABLE, '') <> 'YES' THEN 1 ELSE 0 END FROM information_schema.STATISTICS WHERE " + filter + exact
             + " AND NON_UNIQUE = 0 ORDER BY CASE WHEN INDEX_NAME = 'PRIMARY' THEN 0 ELSE 1 END, INDEX_NAME, SEQ_IN_INDEX")) {
             addKeyColumn(row[0], row[1] == null ? "" : row[1], isTrue(row[2]), names);
+            primaryKey |= "PRIMARY".equals(row[0]);
+        }
+        if (keysHidden && !primaryKey) {
+            // The table may have a generated key that neither the catalog nor SHOW CREATE TABLE tells about: an UPDATE could
+            // not use it, and the rows of a DELETE would come back with other values in it
+            throw refuseSession(HIDDEN_KEY_VARIABLE + " = OFF");
         }
         triggers = !reader.read("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = " + writeText(database)
             + " AND EVENT_OBJECT_TABLE = " + writeText(name)).isEmpty();
         KeyNames references = new KeyNames();
-        for (String[] row : reader.read("SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE"
+        for (String[] row : reader.read("SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE"
             + " FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r"
             + " ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME"
             + " WHERE k.TABLE_SCHEMA = " + writeText(database) + " AND k.TABLE_NAME = " + writeText(name)
             + " AND k.REFERENCED_TABLE_SCHEMA = " + writeText(database) + " AND k.REFERENCED_TABLE_NAME = " + writeText(name)
             + " ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION")) {
             checkSelfReferenceAction(target, row[3]);
-            addSelfReferenceColumn(row[0], row[1], row[2], references);
+            addSelfReferenceColumn(row[0], row[1], row[2], row[4], references);
         }
+    }
+
+    /**
+     * Refuses the session settings that change what is read here or what the script would mean.
+     *
+     * @return whether the server hides generated primary keys
+     */
+    private static boolean checkSession(@NotNull Reader reader) throws DBException {
+        // First and in one row: a limit cuts what SHOW and the catalog give
+        String limit = readRow(reader, "SELECT CAST(@@sql_select_limit AS CHAR)")[0];
+        if (limit == null || new BigDecimal(limit).compareTo(NO_SELECT_LIMIT) < 0) {
+            throw refuseSession("sql_select_limit");
+        }
+        boolean keysHidden = false;
+        for (String[] variable : reader.read("SHOW SESSION VARIABLES WHERE Variable_name IN ('transaction_isolation', 'tx_isolation',"
+            + " 'sql_mode', '" + RESULT_CHARSET_VARIABLE + "', '" + HIDDEN_KEY_VARIABLE + "')")) {
+            String value = variable[1] == null ? "" : variable[1];
+            switch (variable[0].toLowerCase(Locale.ENGLISH)) {
+                case RESULT_CHARSET_VARIABLE -> {
+                    if (!value.isEmpty() && !value.equalsIgnoreCase("NULL") && !value.equalsIgnoreCase(RESULT_CHARSET)) {
+                        throw refuseSession(RESULT_CHARSET_VARIABLE + " = " + value);
+                    }
+                }
+                case HIDDEN_KEY_VARIABLE -> keysHidden = value.equalsIgnoreCase("OFF");
+                case "sql_mode" -> {
+                    for (String mode : value.toUpperCase(Locale.ENGLISH).split(",")) {
+                        // CHAR keys with their padding; '' in the script as NULL
+                        if (mode.equals("PAD_CHAR_TO_FULL_LENGTH") || mode.equals("EMPTY_STRING_IS_NULL")) {
+                            throw refuseSession(mode);
+                        }
+                    }
+                }
+                default -> {
+                    if (value.isEmpty() || value.equalsIgnoreCase("READ-UNCOMMITTED")) {
+                        throw refuseSession("READ UNCOMMITTED");
+                    }
+                }
+            }
+        }
+        return keysHidden;
     }
 
     // The names are compared as the server does, which may ignore case
