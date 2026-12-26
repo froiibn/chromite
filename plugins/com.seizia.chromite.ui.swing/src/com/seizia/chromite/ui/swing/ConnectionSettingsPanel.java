@@ -166,6 +166,8 @@ import java.util.function.Supplier;
  * - 2026-12-15 {@link #getUnsavedCredentials}: Remember password를 끄고 입력한 로그인을 대화상자의 연결 한 번에 넘기기 위해 돌려줌
  *   (앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  * - 2026-12-25 로컬 클라이언트 칸의 주석에서 내려받는 클라이언트를 뺌(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
+ * - 2026-12-26 새 연결에 "새 연결을 읽기 전용으로"가 켜진 연결 유형을 고르면 읽기 전용 칸을 켬({@link #followTypeReadOnly}). 유형이 켠 것을
+ *   사용자가 건드리지 않았을 때만 다른 유형이 끔 (작업 722, docs/chromite/production-protection.md "새 연결을 읽기 전용으로")
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -229,6 +231,10 @@ final class ConnectionSettingsPanel extends JPanel {
     private final JTextField defaultCatalogField = new JTextField();
     private final JTextField defaultSchemaField = new JTextField();
     private final JCheckBox readOnlyCheck = new JCheckBox(ConnectionMessages.settings_read_only);
+    // A new connection: the read-only box follows the type's option (followTypeReadOnly)
+    private boolean readOnlyFollowsType;
+    // The type turned the box on, and the user has not touched it since
+    private boolean readOnlySetByType;
     private final JButton restrictionsButton = new JButton();
     // The connection's own restrictions; empty: the connection type's restrictions apply
     private List<DBPDataSourcePermission> restrictions = new ArrayList<>();
@@ -965,10 +971,12 @@ final class ConnectionSettingsPanel extends JPanel {
                 idleTxnRemindCheck.setSelected(type.isAutoCloseTransactions());
                 idleTxnPeriodSpinner.setValue(toMinutes(type.getCloseIdleTransactionPeriod()));
                 updateIdleTransactionFields();
+                updateReadOnlyByType();
             }
             updateColorButton();
             updateRestrictionsButton();
         });
+        readOnlyCheck.addActionListener(e -> readOnlySetByType = false);
         closeIdleCheck.addActionListener(e -> closeIdleSpinner.setEnabled(closeIdleCheck.isSelected()));
         closeIdleCheck.setToolTipText(ConnectionMessages.settings_close_idle_tip);
         closeIdleSpinner.setToolTipText(ConnectionMessages.settings_close_idle_tip);
@@ -1169,6 +1177,36 @@ final class ConnectionSettingsPanel extends JPanel {
         modeChanged();
         updateNetworkTabs();
         updateAddressRows();
+    }
+
+    /**
+     * For a connection that is not saved yet: from now on the read-only box follows the option of the chosen type
+     * ({@link DBPConnectionType#isNewConnectionsReadOnly()}). A saved connection never does.
+     *
+     * @param rebuilt   the form was built again from what was entered: the box stays as it is
+     * @param setByType {@link #isReadOnlySetByType()} of the form this one replaces, when rebuilt
+     */
+    void followTypeReadOnly(boolean rebuilt, boolean setByType) {
+        readOnlyFollowsType = true;
+        if (rebuilt) {
+            readOnlySetByType = setByType;
+        } else {
+            updateReadOnlyByType();
+        }
+    }
+
+    boolean isReadOnlySetByType() {
+        return readOnlySetByType;
+    }
+
+    private void updateReadOnlyByType() {
+        if (!readOnlyFollowsType || !(connectionTypeCombo.getSelectedItem() instanceof DBPConnectionType type)) {
+            return;
+        }
+        if (type.isNewConnectionsReadOnly() != readOnlyCheck.isSelected() && (type.isNewConnectionsReadOnly() || readOnlySetByType)) {
+            readOnlySetByType = type.isNewConnectionsReadOnly();
+            readOnlyCheck.setSelected(readOnlySetByType);
+        }
     }
 
     /**

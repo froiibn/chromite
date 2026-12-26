@@ -24,10 +24,12 @@ import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.registry.DataSourceProviderRegistry;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.SettingsMessages;
+import com.formdev.flatlaf.FlatClientProperties;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -41,7 +43,12 @@ import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -89,6 +96,8 @@ import java.util.Set;
  * - 2026-11-28 제한 절의 "편집 제한 해제" 스위치(VOC 191, docs/chromite/swing-options.md "운영 연결의 편집 제한")
  * - 2026-12-26 제한 절의 첫 칸: 쓰기 전에 연결 이름 입력. "편집 제한 해제"는 이 칸을 바꾸지 않음
  *   (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 제한 절의 쓰기 허용 시간(시작·끝 두 시각)과 새 연결을 읽기 전용으로. 같은 두 시각은 받지 않음: 칸에 오류 테두리를 두고 유형은 앞의
+ *   시간을 지킴. "편집 제한 해제"는 두 칸을 바꾸지 않음 (작업 722, docs/chromite/production-protection.md)
  */
 final class ConnectionTypesPage extends JPanel {
 
@@ -101,6 +110,9 @@ final class ConnectionTypesPage extends JPanel {
         DBPDataSourcePermission.PERMISSION_EDIT_DATA,
         DBPDataSourcePermission.PERMISSION_EDIT_METADATA,
         DBPDataSourcePermission.PERMISSION_IMPORT_DATA);
+
+    // What the times show for a type without write hours
+    private static final DBPWriteHours DEFAULT_WRITE_HOURS = new DBPWriteHours(LocalTime.of(22, 0), LocalTime.of(6, 0));
 
     private final DataSourceProviderRegistry registry = DataSourceProviderRegistry.getInstance();
     // The edited copies in list order, and the registry's original of each (none for a new type)
@@ -126,6 +138,10 @@ final class ConnectionTypesPage extends JPanel {
     private final JCheckBox closeIdleBox = new JCheckBox(SettingsMessages.types_close_idle);
     private final JSpinner closeIdleSpinner = new JSpinner(new SpinnerNumberModel(1, 1, MAX_SECONDS, 60));
     private final JCheckBox typeNameBox = new JCheckBox(SettingsMessages.types_type_name);
+    private final JCheckBox writeHoursBox = new JCheckBox();
+    private final JSpinner writeHoursStart = createTimeSpinner();
+    private final JSpinner writeHoursEnd = createTimeSpinner();
+    private final JCheckBox newReadOnlyBox = new JCheckBox(SettingsMessages.types_new_read_only);
     private final JCheckBox liftEditingBox = new JCheckBox(SettingsMessages.types_lift_editing);
     private final Map<DBPDataSourcePermission, JCheckBox> restrictionBoxes = new EnumMap<>(DBPDataSourcePermission.class);
     private boolean updating;
@@ -197,8 +213,10 @@ final class ConnectionTypesPage extends JPanel {
         endReadOnlyBox.setToolTipText(SettingsMessages.types_end_read_only_tip);
         closeIdleBox.setToolTipText(SettingsMessages.types_close_idle_tip);
         typeNameBox.setToolTipText(SettingsMessages.types_type_name_tip);
+        writeHoursBox.setToolTipText(SettingsMessages.types_write_hours_tip);
+        newReadOnlyBox.setToolTipText(SettingsMessages.types_new_read_only_tip);
         for (JCheckBox box : List.of(autoCommitBox, smartCommitBox, smartCommitRecoverBox, confirmExecuteBox, confirmDataChangeBox, idleTxnBox,
-            endReadOnlyBox, closeIdleBox, typeNameBox)) {
+            endReadOnlyBox, closeIdleBox, typeNameBox, writeHoursBox, newReadOnlyBox)) {
             box.addActionListener(e -> storeSelected());
             // Fields of the selected type: saved with the page's Save, as the rest of the table
             box.putClientProperty(OptionsForm.VALUE_CHECK_BOX, true);
@@ -207,6 +225,10 @@ final class ConnectionTypesPage extends JPanel {
             // Without digit grouping, as in the connection dialog
             JSpinner.NumberEditor editor = new JSpinner.NumberEditor(spinner, "#"); //$NON-NLS-1$
             spinner.setEditor(editor);
+            spinner.addChangeListener(e -> storeSelected());
+        }
+        for (JSpinner spinner : List.of(writeHoursStart, writeHoursEnd)) {
+            spinner.setToolTipText(SettingsMessages.types_write_hours_tip);
             spinner.addChangeListener(e -> storeSelected());
         }
 
@@ -230,6 +252,17 @@ final class ConnectionTypesPage extends JPanel {
         row = OptionsDialog.addRow(form, row, SettingsMessages.types_close_idle_period, closeIdleSpinner, SettingsMessages.types_seconds);
         row = OptionsDialog.addSection(form, row, SettingsMessages.types_section_restrictions);
         row = OptionsDialog.addRow(form, row, null, typeNameBox, null);
+        // One row: the times say nothing without the check box, which stands where the other rows have theirs
+        JPanel writeHoursRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        writeHoursRow.setToolTipText(SettingsMessages.types_write_hours_tip);
+        writeHoursRow.add(writeHoursStart);
+        writeHoursRow.add(new JLabel(" ~ ")); //$NON-NLS-1$
+        writeHoursRow.add(writeHoursEnd);
+        writeHoursRow.add(Box.createHorizontalStrut(6));
+        writeHoursRow.add(writeHoursBox);
+        writeHoursBox.getAccessibleContext().setAccessibleName(SettingsMessages.types_write_hours);
+        row = OptionsDialog.addRow(form, row, SettingsMessages.types_write_hours, writeHoursRow, null);
+        row = OptionsDialog.addRow(form, row, null, newReadOnlyBox, null);
         liftEditingBox.setToolTipText(SettingsMessages.types_lift_editing_tip);
         liftEditingBox.addActionListener(e -> liftEditingRestrictions(liftEditingBox.isSelected()));
         liftEditingBox.putClientProperty(OptionsForm.VALUE_CHECK_BOX, true);
@@ -288,13 +321,18 @@ final class ConnectionTypesPage extends JPanel {
             closeIdleBox.setSelected(type != null && type.isAutoCloseConnections());
             closeIdleSpinner.setValue(type == null ? 1 : Math.clamp(type.getCloseIdleConnectionPeriod(), 1, MAX_SECONDS));
             typeNameBox.setSelected(type != null && type.isTypeNameBeforeWrites());
+            DBPWriteHours writeHours = type == null ? null : type.getWriteHours();
+            writeHoursBox.setSelected(writeHours != null);
+            setTime(writeHoursStart, writeHours == null ? DEFAULT_WRITE_HOURS.start() : writeHours.start());
+            setTime(writeHoursEnd, writeHours == null ? DEFAULT_WRITE_HOURS.end() : writeHours.end());
+            newReadOnlyBox.setSelected(type != null && type.isNewConnectionsReadOnly());
             for (Map.Entry<DBPDataSourcePermission, JCheckBox> entry : restrictionBoxes.entrySet()) {
                 entry.getValue().setSelected(type != null && !type.hasModifyPermission(entry.getKey()));
                 entry.getValue().setEnabled(editable);
             }
             for (JComponent component : List.of(nameField, descriptionField, colorButton, colorNoneButton, darkColorButton,
                 darkColorNoneButton, autoCommitBox, smartCommitBox, confirmExecuteBox, confirmDataChangeBox, idleTxnBox, endReadOnlyBox, closeIdleBox,
-                typeNameBox, liftEditingBox)) {
+                typeNameBox, writeHoursBox, newReadOnlyBox, liftEditingBox)) {
                 component.setEnabled(editable);
             }
             deleteButton.setEnabled(type != null && !type.isPredefined());
@@ -327,6 +365,14 @@ final class ConnectionTypesPage extends JPanel {
         type.setAutoCloseConnections(closeIdleBox.isSelected());
         type.setCloseIdleConnectionPeriod((Integer) closeIdleSpinner.getValue());
         type.setTypeNameBeforeWrites(typeNameBox.isSelected());
+        LocalTime start = getTime(writeHoursStart);
+        LocalTime end = getTime(writeHoursEnd);
+        if (!writeHoursBox.isSelected()) {
+            type.setWriteHours(null);
+        } else if (!start.equals(end)) {
+            type.setWriteHours(new DBPWriteHours(start, end));
+        }
+        type.setNewConnectionsReadOnly(newReadOnlyBox.isSelected());
         List<DBPDataSourcePermission> restrictions = new ArrayList<>();
         for (Map.Entry<DBPDataSourcePermission, JCheckBox> entry : restrictionBoxes.entrySet()) {
             if (entry.getValue().isSelected()) {
@@ -377,6 +423,30 @@ final class ConnectionTypesPage extends JPanel {
         smartCommitRecoverBox.setEnabled(smartCommitBox.isEnabled() && smartCommitBox.isSelected());
         idleTxnSpinner.setEnabled(idleTxnBox.isEnabled() && idleTxnBox.isSelected());
         closeIdleSpinner.setEnabled(closeIdleBox.isEnabled() && closeIdleBox.isSelected());
+        boolean writeHours = writeHoursBox.isEnabled() && writeHoursBox.isSelected();
+        // Not stored (storeSelected): the type keeps the hours it had
+        String outline = writeHours && getTime(writeHoursStart).equals(getTime(writeHoursEnd)) ? FlatClientProperties.OUTLINE_ERROR : null;
+        for (JSpinner spinner : List.of(writeHoursStart, writeHoursEnd)) {
+            spinner.setEnabled(writeHours);
+            spinner.putClientProperty(FlatClientProperties.OUTLINE, outline);
+        }
+    }
+
+    @NotNull
+    private static JSpinner createTimeSpinner() {
+        JSpinner spinner = new JSpinner(new SpinnerDateModel());
+        spinner.setEditor(new JSpinner.DateEditor(spinner, "HH:mm")); //$NON-NLS-1$
+        return spinner;
+    }
+
+    private static void setTime(@NotNull JSpinner spinner, @NotNull LocalTime time) {
+        // Only the time is shown and read. A fixed day: today may lack an hour (daylight saving time)
+        spinner.setValue(Date.from(LocalDate.EPOCH.atTime(time).atZone(ZoneId.systemDefault()).toInstant()));
+    }
+
+    @NotNull
+    private static LocalTime getTime(@NotNull JSpinner spinner) {
+        return LocalTime.ofInstant(((Date) spinner.getValue()).toInstant(), ZoneId.systemDefault()).truncatedTo(ChronoUnit.MINUTES);
     }
 
     private void updateColorButtons() {
@@ -626,6 +696,8 @@ final class ConnectionTypesPage extends JPanel {
         to.setAutoCloseConnections(from.isAutoCloseConnections());
         to.setCloseIdleConnectionPeriod(from.getCloseIdleConnectionPeriod());
         to.setTypeNameBeforeWrites(from.isTypeNameBeforeWrites());
+        to.setWriteHours(from.getWriteHours());
+        to.setNewConnectionsReadOnly(from.isNewConnectionsReadOnly());
     }
 
     /**

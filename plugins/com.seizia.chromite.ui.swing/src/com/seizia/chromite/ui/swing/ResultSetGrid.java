@@ -253,6 +253,8 @@ import java.util.function.Consumer;
  *   숫자·날짜 오른쪽 정렬 설정을 보지 않았다 (결함 489, docs/chromite/swing-result-viewer.md "레코드 보기")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 저장할 때 늘 스크립트를 먼저 보이고 이름을 입력하게 함
  *   (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 {@link #save(boolean, boolean, boolean)}: 연결 유형의 쓰기 허용 시간 밖이면 묻지 않고 거절. 편집한 값은 그대로 남음 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1683,6 +1685,11 @@ final class ResultSetGrid extends JPanel {
         }
         if (!editModel.isDirty()) {
             return true;
+        }
+        if (!SwingPlatformUI.checkWriteHours(List.of(editModel.getExecutionContext().getDataSource().getContainer()), this,
+            EditorMessages.editor_grid_save_job)
+        ) {
+            return false;
         }
         boolean commitAfter = commit && isManualCommit();
         if (commitAfter && !confirmCommitEarlierChanges()) {

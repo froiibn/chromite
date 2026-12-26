@@ -58,6 +58,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   docs/chromite/task-scheduling.md "무인 실행")
  * - 2026-12-02 데이터베이스를 바꾸는 형식({@code requiresMutability})의 작업은 처리기가 알려 주는 연결이 읽기 전용이면 확인을 묻기 전에
  *   거절({@link ReadOnlyConnectionGuard#checkTask}, 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-26 그 검사를 확인 질문 뒤에도 함: 질문이 열려 있는 동안 쓰기 허용 시간이 끝났으면 실행하지 않음 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
 
@@ -197,6 +199,8 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
             taskLog.info("The task's confirmation was given when its schedule was turned on");
         } else {
             DBTaskUtils.confirmTaskOrThrow(task, taskLog, logWriter);
+            // The write hours may have ended while the question was open
+            ReadOnlyConnectionGuard.checkTask(task, taskHandler);
         }
         DBTTaskRunStatus taskStatus = taskHandler.executeTask(this, task, locale, taskLog, logWriter, executionListener);
         if (monitor.isCanceled()) {

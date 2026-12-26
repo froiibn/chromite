@@ -26,6 +26,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPAdaptable;
 import com.seizia.chromite.model.DBPTransactionIsolation;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -143,6 +144,8 @@ import java.util.function.Consumer;
  *   COMMIT·ROLLBACK과 스크립트 작업의 COMMIT 뒤에도 기록이 열려 있어 Commit·Roll Back과 닫기 질문이 아무것도 없는 트랜잭션에 작용했고,
  *   SQLite는 주석 뒤의 COMMIT·END를 놓쳐 뒤 문장이 하나씩 커밋됐다. 물어볼 수 있는 DB({@link JDBCTransactionProbe})는 읽지 않는다
  *   (앱 변경 352, docs/chromite/transactions.md "보낸 텍스트 안의 끝")
+ * - 2026-12-26 {@link #filterBootstrapQueries}: 연결 유형의 쓰기 허용 시간 밖이면 쓰는 시작 쿼리도 읽기 전용 연결처럼 거절 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -363,6 +366,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
+     * Outside the write hours of the connection's type the bootstrap queries that write are refused in the same way as below
+     * ({@link SQLReadOnlyCheck#isRefusedOutsideWriteHours}); a switch to read-write is not.
+     * <p>
      * On a read-only connection the bootstrap queries that change data or objects ({@link SQLReadOnlyCheck#hasWritingStatement})
      * are not sent, as the query window does not send them, and neither are those that switch the session or its
      * transactions to read-write ({@link SQLReadOnlyCheck#hasReadWriteSwitch}): the drivers of PostgreSQL, MySQL and MariaDB
@@ -374,7 +380,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     @NotNull
     @Override
     protected List<String> filterBootstrapQueries(@NotNull List<String> queries, boolean ignoreErrors) throws DBException {
-        if (queries.isEmpty() || !dataSource.getContainer().isConnectionReadOnly()) {
+        boolean readOnly = dataSource.getContainer().isConnectionReadOnly();
+        String writingRefusal = readOnly ? SQLReadOnlyCheck.getRefusedMessage() : DBPWriteHours.getRefusal(dataSource.getContainer());
+        if (queries.isEmpty() || writingRefusal == null) {
             return queries;
         }
         SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
@@ -385,10 +393,12 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         for (String query : queries) {
             // One bootstrap query is sent as one text: it may hold several statements
             List<SQLScriptElement> statements = SQLScriptParser.parseScript(dataSource, query);
-            if (SQLReadOnlyCheck.hasWritingStatement(dataSource, syntaxManager, statements)) {
+            if (readOnly ? SQLReadOnlyCheck.hasWritingStatement(dataSource, syntaxManager, statements)
+                : SQLReadOnlyCheck.isRefusedOutsideWriteHours(dataSource, syntaxManager, statements)
+            ) {
                 writing = true;
                 refused.add(query);
-            } else if (SQLReadOnlyCheck.hasReadWriteSwitch(dataSource, syntaxManager, statements)) {
+            } else if (readOnly && SQLReadOnlyCheck.hasReadWriteSwitch(dataSource, syntaxManager, statements)) {
                 switching = true;
                 refused.add(query);
             } else {
@@ -399,9 +409,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             return queries;
         }
         for (String query : refused) {
-            log.warn("Read-only connection: bootstrap query not run: " + query);
+            log.warn((readOnly ? "Read-only connection" : "Outside write hours") + ": bootstrap query not run: " + query);
         }
-        String message = getBootstrapRefusedMessage(refused, writing, switching);
+        String message = getBootstrapRefusedMessage(refused, writing ? writingRefusal : null, switching);
         if (!ignoreErrors) {
             throw new BootstrapRefusedException(message);
         }
@@ -415,10 +425,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // The refusal of each kind found and the refused queries: the queries were written into the connection's settings,
     // maybe long ago, and the refusal alone does not say that they are what failed
     @NotNull
-    private static String getBootstrapRefusedMessage(@NotNull List<String> refused, boolean writing, boolean switching) {
+    private static String getBootstrapRefusedMessage(@NotNull List<String> refused, @Nullable String writingRefusal, boolean switching) {
         StringBuilder message = new StringBuilder();
-        if (writing) {
-            message.append(SQLReadOnlyCheck.getRefusedMessage()).append('\n');
+        if (writingRefusal != null) {
+            message.append(writingRefusal).append('\n');
         }
         if (switching) {
             message.append(SQLReadOnlyCheck.getReadWriteSwitchRefusedMessage()).append('\n');
@@ -427,8 +437,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
-     * The read-only refusal of bootstrap queries, naming them. It carries no database error, so execution recovery does
-     * not take it for a lost connection and open the session again.
+     * The refusal of bootstrap queries (read-only connection, outside the write hours), naming them. It carries no database
+     * error, so execution recovery does not take it for a lost connection and open the session again.
      */
     private static class BootstrapRefusedException extends DBCException {
         BootstrapRefusedException(@NotNull String message) {

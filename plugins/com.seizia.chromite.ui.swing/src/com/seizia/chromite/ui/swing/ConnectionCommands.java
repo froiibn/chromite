@@ -38,6 +38,7 @@ import com.seizia.chromite.model.access.DBAuthUtils;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.connection.DBPAuthInfo;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.registry.DataSourceDescriptor;
@@ -104,6 +105,9 @@ import java.util.Set;
  * - 2026-12-15 {@link #connect(DBPDataSourceContainer, DBPAuthInfo)}, {@link #reconnect(DBPDataSourceContainer, DBPAuthInfo)}: 연결
  *   대화상자에서 입력했지만 저장하지 않은 로그인을 그 연결 한 번에 넘김(앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 암호 변경도 먼저 물음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 {@link #changePassword}: 연결 유형의 쓰기 허용 시간 밖이면 거절, 새 암호를 묻는 동안 끝났으면 보내기 직전에 거절. 연결하는 중에
+ *   서버가 요구하는 암호 변경은 이 길을 지나지 않아 막지 않음 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class ConnectionCommands {
 
@@ -157,9 +161,16 @@ final class ConnectionCommands {
             ConnectionMessages.commands_change_password)) {
             return;
         }
+        DBAUserPasswordManager checkedManager = (monitor, userName, newPassword, oldPassword) -> {
+            String refusal = DBPWriteHours.getRefusal(dataSource);
+            if (refusal != null) {
+                throw new DBException(refusal);
+            }
+            manager.changeUserPassword(monitor, userName, newPassword, oldPassword);
+        };
         try {
             ProgressDialog.runTask(ConnectionMessages.commands_change_password,
-                monitor -> DBAuthUtils.promptAndChangePasswordForCurrentUser(monitor, dataSource, manager));
+                monitor -> DBAuthUtils.promptAndChangePasswordForCurrentUser(monitor, dataSource, checkedManager));
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(ConnectionMessages.commands_change_password, ConnectionMessages.commands_change_password_error, e);
         }

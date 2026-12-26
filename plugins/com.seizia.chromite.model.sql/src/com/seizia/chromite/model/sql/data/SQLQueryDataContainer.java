@@ -79,6 +79,8 @@ import java.util.Map;
  *   "쿼리 원본 내보내기의 읽기 전용 연결")
  * - 2026-12-12 {@link #readData}: 세션을 읽기·쓰기로 바꾸는 문장도 그 거절 글로 거절({@link SQLReadOnlyCheck#getRefusal}, 앱 변경 326,
  *   docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
+ * - 2026-12-26 {@link #readData}: 연결 유형의 쓰기 허용 시간 밖도 같은 자리에서 거절({@link SQLReadOnlyCheck#isRefusing}) (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContainer, DBPContextProvider, DBPImageProvider {
 
@@ -191,7 +193,7 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
 
         // The final text (filters, variables, bound parameters) is checked right before it is sent: a saved export task
         // whose source is a query reaches here without the query window's check (see the class comment)
-        if (dataSource.getContainer().isConnectionReadOnly()) {
+        if (SQLReadOnlyCheck.isRefusing(dataSource.getContainer())) {
             String refusal = SQLReadOnlyCheck.getRefusal(dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), List.of(sqlQuery));
             if (refusal != null) {
                 throw new DBCException(refusal);

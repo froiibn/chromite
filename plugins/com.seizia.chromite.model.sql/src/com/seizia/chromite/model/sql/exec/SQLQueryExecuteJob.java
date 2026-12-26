@@ -25,6 +25,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.*;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.exec.*;
@@ -109,6 +110,9 @@ import java.util.Map;
  *   ({@link SQLSessionStatementCheck}인 문장은 빼고). "SQL 실행 확인"이 꺼져 있거나 모두 실행을 누른 뒤에도 물음 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 Chromite: 스마트 커밋이 수동 커밋으로 바꾼 글이 실패하거나 취소되면, 남긴 변경이 없을 때만 자동 커밋으로 되돌림
  *   ({@code DBExecUtils.returnToAutoCommit}). 전에는 늘 되돌려 취소한 배치의 앞 문장이 커밋되었다 (작업 730, docs/chromite/connection-lifecycle.md)
+ * - 2026-12-26 Chromite: 연결 유형의 쓰기 허용 시간 밖이면 쓰는 문장을 보내기 직전에 거절({@link #isRefusedByWriteHours}). 스크립트가 도는 동안이나
+ *   질문이 열려 있는 동안 시간이 끝나는 것은 실행 전의 판단이 모른다. 실행은 거기서 멈추고 열린 트랜잭션은 그대로 둔다 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -154,6 +158,9 @@ public class SQLQueryExecuteJob extends DataSourceJob {
     private boolean skipConfirmation;
     // The user typed the connection's name in this run (SQLQueryExecuteHandler.isConnectionNameRequired)
     private boolean connectionNameTyped;
+    private boolean stoppedByWriteHoursEnd;
+    // DBPWriteHours.getRefusal when the run began, for a run that the end of the hours does not stop
+    private String writeHoursRefusalAtStart;
     /**
      * The user stopped the script in a dialog of the run (parameter values, execution confirmation). The job still
      * ends with an OK status, as it always did for the SWT editor, so front ends that report the outcome read this.
@@ -207,6 +214,14 @@ public class SQLQueryExecuteJob extends DataSourceJob {
 
     public void setErrorHandling(@NotNull SQLScriptErrorHandling errorHandling) {
         this.errorHandling = errorHandling;
+    }
+
+    /**
+     * @param stopped the writing statements of a run that began inside the write hours are refused once these end (a run the
+     *                user watches). False (the default) lets such a run finish: an unattended one is refused only as a whole
+     */
+    public void setStoppedByWriteHoursEnd(boolean stopped) {
+        this.stoppedByWriteHoursEnd = stopped;
     }
 
     public void setFetchResultSets(boolean fetchResultSets)
@@ -284,6 +299,7 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         statistics = new DBCStatistics();
         skipConfirmation = false;
         connectionNameTyped = false;
+        writeHoursRefusalAtStart = DBPWriteHours.getRefusal(getDataSourceContainer());
         canceledByUser = false;
         if (queryNum == queries.size()) {
             queryNum = 0;
@@ -613,6 +629,23 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         return SQLReadOnlyCheck.getRefusal(dataSource, getReadOnlySyntaxManager(), elements);
     }
 
+    /**
+     * Whether the statement writes outside the write hours of the connection's type; the refusal is then the script's error.
+     * Every statement passes here right before it is sent, also those of commands and included files. The script stops
+     * whatever the error handling is, and the statement is not reported as run.
+     */
+    private boolean isRefusedByWriteHours(@NotNull SQLQuery query) {
+        DBPDataSource dataSource = getExecutionContext().getDataSource();
+        String refusal = stoppedByWriteHoursEnd ? DBPWriteHours.getRefusal(dataSource.getContainer()) : writeHoursRefusalAtStart;
+        if (refusal == null
+            || !SQLReadOnlyCheck.isRefusedOutsideWriteHours(dataSource, getReadOnlySyntaxManager(), List.of(query))
+        ) {
+            return false;
+        }
+        lastError = new DBCException(refusal);
+        return true;
+    }
+
     private boolean isSessionOnly(@NotNull SQLQuery query) {
         return SQLSessionStatementCheck.isSessionOnly(getExecutionContext().getDataSource(), getReadOnlySyntaxManager(), query);
     }
@@ -649,6 +682,11 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         }
         monitor.done();
 
+        // Refused, not asked about
+        if (isRefusedByWriteHours(originalQuery)) {
+            return false;
+        }
+
         // Asked after the parameters are filled in: the question shows the statement that will be sent and the rows it hits
         boolean confirmExecute = !skipConfirmation && getDataSourceContainer().getConnectionConfiguration().getConnectionType().isConfirmExecute();
         // Not skipped by "execute all": that answer may have been given for a COMMIT, without the name
@@ -674,6 +712,10 @@ public class SQLQueryExecuteJob extends DataSourceJob {
                     return false;
             }
             connectionNameTyped |= typeName;
+            // The hours may have ended while the question was open
+            if (isRefusedByWriteHours(originalQuery)) {
+                return false;
+            }
         }
 
         final DBCExecutionContext executionContext = getExecutionContext();

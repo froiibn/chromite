@@ -63,6 +63,8 @@ import java.util.stream.Collectors;
  *   저장하고 읽음. 없는 파일은 꺼짐 (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-12-26 Chromite: 연결 유형의 쓰기 전 연결 이름 입력({@link DBPConnectionType#isTypeNameBeforeWrites})을 저장하고 읽음.
  *   없는 파일은 꺼짐 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 Chromite: 연결 유형의 쓰기 허용 시간({@link DBPConnectionType#getWriteHours})과 새 연결 읽기 전용
+ *   ({@link DBPConnectionType#isNewConnectionsReadOnly})을 저장하고 읽음. 없는 파일은 꺼짐 (작업 722, docs/chromite/production-protection.md)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -806,6 +808,10 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                         xml.addAttribute(RegistryConstants.ATTR_CLOSE_TRANSACTIONS_PERIOD, connectionType.getCloseIdleTransactionPeriod());
                         xml.addAttribute(RegistryConstants.ATTR_AUTO_END_READ_ONLY_TRANSACTIONS, connectionType.isAutoEndReadOnlyTransactions());
                         xml.addAttribute(RegistryConstants.ATTR_TYPE_NAME_BEFORE_WRITES, connectionType.isTypeNameBeforeWrites());
+                        if (connectionType.getWriteHours() != null) {
+                            xml.addAttribute(RegistryConstants.ATTR_WRITE_HOURS, connectionType.getWriteHours().toString());
+                        }
+                        xml.addAttribute(RegistryConstants.ATTR_NEW_CONNECTIONS_READ_ONLY, connectionType.isNewConnectionsReadOnly());
                         xml.addAttribute(RegistryConstants.ATTR_AUTO_CLOSE_CONNECTIONS, connectionType.isAutoCloseConnections());
                         xml.addAttribute(RegistryConstants.ATTR_CLOSE_CONNECTIONS_PERIOD, connectionType.getCloseIdleConnectionPeriod());
                         List<DBPDataSourcePermission> modifyPermission = connectionType.getModifyPermission();
@@ -1000,6 +1006,9 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                     CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_AUTO_END_READ_ONLY_TRANSACTIONS), false));
                 connectionType.setTypeNameBeforeWrites(
                     CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_TYPE_NAME_BEFORE_WRITES), false));
+                connectionType.setWriteHours(DBPWriteHours.parse(attributes.getValue(RegistryConstants.ATTR_WRITE_HOURS)));
+                connectionType.setNewConnectionsReadOnly(
+                    CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_NEW_CONNECTIONS_READ_ONLY), false));
                 String modifyPermissionList = attributes.getValue("modifyPermission");
                 if (!CommonUtils.isEmpty(modifyPermissionList)) {
                     List<DBPDataSourcePermission> permList = new ArrayList<>();

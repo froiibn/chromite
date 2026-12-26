@@ -142,6 +142,8 @@ import java.util.StringTokenizer;
  * - 2026-12-15 Remember password를 끄고 입력한 비밀번호를 새 연결의 Connect와 편집 뒤 받아들인 다시 연결이 묻지 않고 씀(저장은 하지 않음).
  *   전에는 폼이 그 비밀번호를 버려 연결이 다시 물었다(앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  * - 2026-12-21 기본 연결 이름(50자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음. 전에는 반쪽이 남아 저장된 이름이 깨졌다(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-26 새 연결의 읽기 전용 칸은 고른 연결 유형을 따름({@link ConnectionSettingsPanel#followTypeReadOnly}) (작업 722,
+ *   docs/chromite/production-protection.md "새 연결을 읽기 전용으로")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -426,8 +428,12 @@ final class ConnectionDialog extends JDialog {
 
     private void createSettingsPanel(boolean isNew) {
         boolean optionsVisible = settingsPanel != null && settingsPanel.isOptionsVisible();
+        boolean readOnlySetByType = settingsPanel != null && settingsPanel.isReadOnlySetByType();
         settingsHolder.removeAll();
         settingsPanel = new ConnectionSettingsPanel(working, isNew, driverRow, this::updateButtons, this::createTestDataSource);
+        if (original == null) {
+            settingsPanel.followTypeReadOnly(!isNew, readOnlySetByType);
+        }
         settingsPanel.setOptionsVisible(optionsVisible);
         settingsHolder.add(settingsPanel, BorderLayout.CENTER);
         settingsHolder.revalidate();

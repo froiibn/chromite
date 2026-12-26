@@ -52,9 +52,12 @@ import java.util.Map;
  * - 2026-11-17 단추를 그룹에 먼저 넣고 이전 방식을 복원함: 복원한 attach 선택이 그룹에 들어갈 때 풀려 로컬로 열렸음(앱 변경 #144)
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 단추 위에 그 줄({@link ConnectionNameRow})을 두고 취소가 기본 단추
  *   (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 로컬 시작은 연결 유형의 쓰기 허용 시간 밖이면 거절(attach는 다른 세션을 지켜볼 뿐이라 시작함) (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class DebugStartDialog extends JDialog {
 
+    private final DBPDataSourceContainer connection;
     private final List<DBSProcedureParameter> parameters;
     private final List<String> values = new ArrayList<>();
     private final JRadioButton localButton = new JRadioButton(DebugMessages.debug_start_mode_local, true);
@@ -74,6 +77,7 @@ final class DebugStartDialog extends JDialog {
     ) {
         super(owner, NLS.bind(DebugMessages.debug_start_title, routineName), ModalityType.APPLICATION_MODAL);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        this.connection = connection;
         this.parameters = parameters;
         Object previousValues = previous == null ? null : previous.get(DBGConstants.ATTR_PARAMETERS);
         for (int i = 0; i < parameters.size(); i++) {
@@ -209,6 +213,9 @@ final class DebugStartDialog extends JDialog {
                     table.changeSelection(i, 3, false, false);
                     return;
                 }
+            }
+            if (!SwingPlatformUI.checkWriteHours(List.of(connection), this, getTitle())) {
+                return;
             }
             configuration.put(DBGConstants.ATTR_ATTACH_KIND, DBGConstants.ATTACH_KIND_LOCAL);
         }

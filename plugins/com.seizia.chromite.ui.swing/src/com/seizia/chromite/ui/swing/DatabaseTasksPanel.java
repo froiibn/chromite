@@ -130,6 +130,9 @@ import java.util.Map;
  *   입력하게 함. 묻지 않던 네이티브 복원·스크립트도 그때는 물음. 예약 실행은 전과 같음 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 실행 중인지는 이 창의 목록이 아니라 작업 관리자가 앎({@link DBTTaskManager#isTaskRunning}): 이 창에서 돌린 작업이 예약 실행과
  *   겹쳤다. 비우기·다시 만들기 확인이 대상 연결과 테이블 이름을 보임(결함 725, docs/chromite/task-scheduling.md)
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 쓰는 작업을 묻지 않고 거절. SQL 스크립트 작업은 읽기만 할 수 있어 묻고, 쓰는 문장은 실행이 거절
+ *   ({@link SwingPlatformUI#askChange}) (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -462,10 +465,14 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
         } else {
             String details = describeRun(task);
             String question = NLS.bind(DatabaseTasksMessages.tasks_run_confirm, task.getName(), task.getType().getName());
-            if (!SwingPlatformUI.confirmChange(getWrittenConnections(task), owner,
+            Collection<DBPDataSourceContainer> connections = getWrittenConnections(task);
+            // A script may only read: its run refuses the statements that write
+            Collection<DBPDataSourceContainer> written = DTSavedTasks.isScriptTask(task.getType()) ? List.of() : connections;
+            if (!SwingPlatformUI.checkWriteHours(written, owner, task.getName()) || !SwingPlatformUI.askChange(connections, owner,
                 details == null ? question : question + "\n\n" + details, //$NON-NLS-1$
                 DatabaseTasksMessages.tasks_run_confirm_title, DatabaseTasksMessages.tasks_run,
-                details == null ? JOptionPane.QUESTION_MESSAGE : JOptionPane.WARNING_MESSAGE)) {
+                details == null ? JOptionPane.QUESTION_MESSAGE : JOptionPane.WARNING_MESSAGE)
+                || !SwingPlatformUI.checkWriteHours(written, owner, task.getName())) {
                 return;
             }
         }

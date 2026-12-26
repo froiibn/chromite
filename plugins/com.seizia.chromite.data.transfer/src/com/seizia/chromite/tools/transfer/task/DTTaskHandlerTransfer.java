@@ -24,12 +24,15 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.runtime.DBRRunnableWithProgress;
 import com.seizia.chromite.model.runtime.ProxyProgressMonitor;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.task.*;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -51,6 +54,11 @@ import java.util.Map;
 
 /**
  * DTTaskHandlerTransfer
+ *
+ * 변경 이력(Chromite):
+ * - 2026-12-26 대상 DB 연결이 연결 유형의 쓰기 허용 시간 밖이면 시작하기 전에 거절({@link #checkWriteHours}). 테이블마다 준비하는 소비자가 아니라
+ *   여기서 한 번 보아, 시간 안에 시작한 전송은 테이블 사이에서 잘리지 않음 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -109,6 +117,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         @NotNull DBTTaskExecutionListener listener,
         DataTransferSettings settings
     ) throws DBException {
+        checkWriteHours(settings);
         listener.taskStarted(task);
         int indexOfLastPipeWithDisabledReferentialIntegrity = -1;
         try {
@@ -129,6 +138,28 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                 runnableContext,
                 settings.getDataPipes().subList(0, indexOfLastPipeWithDisabledReferentialIntegrity + 1)
             );
+        }
+    }
+
+    /**
+     * @throws DBException the transfer writes to a connection outside the write hours of its type
+     */
+    private static void checkWriteHours(@NotNull DataTransferSettings settings) throws DBException {
+        for (DataTransferPipe pipe : settings.getDataPipes()) {
+            DBSObject target = null;
+            if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
+                target = consumer.getTargetObject();
+                // The container of a table that is not chosen or not created yet; it may be the connection itself, not connected
+                if (target == null && settings.getNodeSettings(settings.getConsumer()) instanceof DatabaseConsumerSettings consumerSettings) {
+                    target = consumerSettings.getContainer();
+                }
+            }
+            DBPDataSourceContainer connection = target instanceof DBPDataSourceContainer container ? container
+                : target == null || target.getDataSource() == null ? null : target.getDataSource().getContainer();
+            String refusal = connection == null ? null : DBPWriteHours.getRefusal(connection);
+            if (refusal != null) {
+                throw new DBException(refusal);
+            }
         }
     }
 

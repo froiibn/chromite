@@ -71,6 +71,8 @@ import java.util.function.BiConsumer;
  * 변경 이력:
  * - 2026-12-26 최초 작성: {@link QueryParameterForm}에서 떼어 내고 주 세션 대신 자기 세션에서 읽음, 행 수 제한, 취소, 실행할 DB/스키마
  *   (앱 변경 728, docs/chromite/swing-query-library.md "조회 목록 읽기")
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 쓰는 조회 쿼리를 보내지 않음. 질문이 열려 있는 동안 시간이 끝날 수 있어 답을 받은 뒤에 다시 봄
+ *   (작업 722, docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class QueryParameterLookup extends AbstractJob {
 
@@ -143,13 +145,12 @@ final class QueryParameterLookup extends AbstractJob {
         String error = null;
         try {
             DBPDataSource dataSource = connect(monitor);
-            String refusal = SqlExecutionSafety.checkReadOnly(dataSource, SQLScriptParser.parseScript(dataSource, sql));
-            if (refusal != null) {
-                throw new DBException(refusal);
-            }
+            checkReadOnly(dataSource);
             if (!monitor.isCanceled() && !confirmWrite(dataSource)) {
                 throw new DBException(ErrorMessages.error_canceled);
             }
+            // The write hours may have ended while the question was open
+            checkReadOnly(dataSource);
             if (container.isForceUseSingleConnection() || container.getDriver().isEmbedded()) {
                 read(monitor, getSharedContext(dataSource), values);
             } else if (!monitor.isCanceled()) {
@@ -188,6 +189,13 @@ final class QueryParameterLookup extends AbstractJob {
                 ? ErrorText.describe(status[0]) : ToolsMessages.library_not_connected);
         }
         return dataSource;
+    }
+
+    private void checkReadOnly(@NotNull DBPDataSource dataSource) throws DBException {
+        String refusal = SqlExecutionSafety.checkReadOnly(dataSource, SQLScriptParser.parseScript(dataSource, sql));
+        if (refusal != null) {
+            throw new DBException(refusal);
+        }
     }
 
     /**

@@ -52,6 +52,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-20 Oracle 탭의 동의어 대상 Java 클래스 설정과 함께 {@code oracle_read_all_synonyms*}를 지움 (task 594,
  *   docs/chromite/swing-options.md "Options &gt; Oracle")
  * - 2026-12-26 Connection Types의 쓰기 전 연결 이름 입력({@code types_type_name*}) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간과 새 연결 읽기 전용 칸(types_write_hours*, types_new_read_only*) (작업 722)
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -145,6 +146,10 @@ public class SettingsMessages extends NLS {
     public static String types_section_restrictions;
     public static String types_type_name;
     public static String types_type_name_tip;
+    public static String types_write_hours;
+    public static String types_write_hours_tip;
+    public static String types_new_read_only;
+    public static String types_new_read_only_tip;
     public static String types_lift_editing;
     public static String types_lift_editing_tip;
 

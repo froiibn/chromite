@@ -94,6 +94,8 @@ import java.util.List;
  *   모두 실행 단추를 더함({@link #confirmStatement}은 UPDATE·DELETE가 아닌 문장의 질문) (docs/chromite/undo-script.md)
  * - 2026-12-26 엔진의 질문 둘이 연결 이름을 입력하게 함. 위험한 문 질문은 그 앞의 보통 질문으로 두고, 되돌리기 스크립트는 문장 바로 앞의
  *   질문이 묻는다 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 {@link #checkReadOnly}: 연결 유형의 쓰기 허용 시간 밖도 거절({@link SQLReadOnlyCheck#isRefusing}) (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class SqlExecutionSafety {
 
@@ -132,13 +134,14 @@ final class SqlExecutionSafety {
     }
 
     /**
-     * Job thread, after the text was split into the elements to execute. On a read-only connection, the message that
+     * Job thread, after the text was split into the elements to execute. On a connection that refuses writes now
+     * ({@link SQLReadOnlyCheck#isRefusing}: read-only, or outside the write hours of its type), the message that
      * refuses the whole run when one of its statements changes data or database objects or switches the session to
      * read-write ({@link SQLReadOnlyCheck#getRefusal}), before any statement is sent; otherwise null.
      */
     @Nullable
     static String checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull List<SQLScriptElement> elements) {
-        if (!dataSource.getContainer().isConnectionReadOnly()) {
+        if (!SQLReadOnlyCheck.isRefusing(dataSource.getContainer())) {
             return null;
         }
         SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);

@@ -56,6 +56,8 @@ import java.util.*;
  *   그대로 읽는다 (앱 변경 #48, docs/chromite/idle-transactions.md "유휴 연결 닫기")
  * - 2026-12-26 {@link #isTypeNameBeforeWrites()}: 쓰기 전에 연결 이름을 입력하게 함. 모든 기본 유형에서 꺼짐. 같은 까닭으로 생성자 인자가
  *   아니라 속성이다 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 {@link #getWriteHours()}: 쓰기를 허용하는 시간, {@link #isNewConnectionsReadOnly()}: 새 연결을 읽기 전용으로. 모든 기본 유형에서
+ *   꺼짐, 같은 까닭으로 속성 (작업 722, docs/chromite/production-protection.md)
  */
 public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
@@ -185,6 +187,9 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     private int closeIdleConnectionPeriod;
     private boolean autoEndReadOnlyTransactions;
     private boolean typeNameBeforeWrites;
+    @Nullable
+    private DBPWriteHours writeHours;
+    private boolean newConnectionsReadOnly;
     private final String colorConstant;
 
     private boolean predefined;
@@ -212,6 +217,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
         );
         this.autoEndReadOnlyTransactions = source.autoEndReadOnlyTransactions;
         this.typeNameBeforeWrites = source.typeNameBeforeWrites;
+        this.writeHours = source.writeHours;
+        this.newConnectionsReadOnly = source.newConnectionsReadOnly;
     }
 
     public DBPConnectionType(
@@ -448,6 +455,32 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
         this.typeNameBeforeWrites = typeNameBeforeWrites;
     }
 
+    /**
+     * The hours in which the type's connections may write; null (the default) allows writes at any time. Judged when a write
+     * is sent ({@link DBPWriteHours#getRefusal}), never part of {@link #hasModifyPermission} or of a connection's read-only
+     * state, which open windows keep.
+     */
+    @Nullable
+    public DBPWriteHours getWriteHours() {
+        return writeHours;
+    }
+
+    public void setWriteHours(@Nullable DBPWriteHours writeHours) {
+        this.writeHours = writeHours;
+    }
+
+    /**
+     * The connection dialog turns "read-only" on for a new connection that gets this type. Never changes a connection that
+     * exists. Off by default.
+     */
+    public boolean isNewConnectionsReadOnly() {
+        return newConnectionsReadOnly;
+    }
+
+    public void setNewConnectionsReadOnly(boolean newConnectionsReadOnly) {
+        this.newConnectionsReadOnly = newConnectionsReadOnly;
+    }
+
     @Override
     public boolean hasModifyPermission(@NotNull DBPDataSourcePermission permission) {
         return connectionModifyRestrictions == null || !connectionModifyRestrictions.contains(permission);
@@ -516,6 +549,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
                 CommonUtils.equalObjects(closeIdleConnectionPeriod, ct.closeIdleConnectionPeriod) &&
                 autoEndReadOnlyTransactions == ct.autoEndReadOnlyTransactions &&
                 typeNameBeforeWrites == ct.typeNameBeforeWrites &&
+                CommonUtils.equalObjects(writeHours, ct.writeHours) &&
+                newConnectionsReadOnly == ct.newConnectionsReadOnly &&
                 predefined == ct.predefined &&
                 CommonUtils.equalObjects(connectionModifyRestrictions, ct.connectionModifyRestrictions);
         }

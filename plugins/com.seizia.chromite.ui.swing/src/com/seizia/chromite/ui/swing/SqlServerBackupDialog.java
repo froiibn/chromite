@@ -51,6 +51,8 @@ import java.util.List;
  * - 2026-11-07 오류 문구를 {@link ErrorText}로 만듦(클래스 이름이 화면에 나오지 않게, docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-12-07 단일 연결이면 실행 전에 열린 트랜잭션의 커밋/롤백/취소를 물음({@link #confirmRun}): 백업은 주 세션에서 자동 커밋으로
  *   실행되어 쿼리 창의 커밋하지 않은 변경을 커밋했다(앱 변경 299, docs/chromite/swing-backup-restore.md "실행과 진행 메시지")
+ * - 2026-12-26 열린 트랜잭션은 {@link ExitTransactionCheck#confirmOpenTransactions}로 물음: 백업은 연결 유형의 쓰기 허용 시간과 상관없음 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class SqlServerBackupDialog extends DatabaseTaskDialog {
 
@@ -278,7 +280,7 @@ final class SqlServerBackupDialog extends DatabaseTaskDialog {
     @Override
     protected boolean confirmRun() {
         // With a single connection BACKUP runs in the main session in auto-commit; turning it on would commit an open transaction
-        return !getContainer().isForceUseSingleConnection() || ExitTransactionCheck.confirmObjectChange(this, getContainer());
+        return !getContainer().isForceUseSingleConnection() || ExitTransactionCheck.confirmOpenTransactions(this, getContainer());
     }
 
     @NotNull

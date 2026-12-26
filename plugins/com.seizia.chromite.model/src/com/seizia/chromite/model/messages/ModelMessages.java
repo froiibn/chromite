@@ -43,6 +43,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/table-list-ddl.md)
  * - 2026-12-26 기본 DB·스키마로 정할 이름을 찾지 못했거나 세션이 옮겨지지 않았다는 문구(error_default_*) 추가 (앱 변경 727,
  *   docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이라는 거절 문구(model_connection_write_hours_refused) 추가 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
@@ -67,6 +69,7 @@ public class ModelMessages extends NLS {
     public static String model_connection_events_event_before_disconnect;
     public static String model_connection_idle_closed;
     public static String model_connection_bootstrap_refused;
+    public static String model_connection_write_hours_refused;
 
     public static String model_shell_command_context_project;
     public static String model_shell_command_context_connection;

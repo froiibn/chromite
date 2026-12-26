@@ -19,12 +19,14 @@ package com.seizia.chromite.tools.sql.task;
 
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -60,6 +62,7 @@ import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
+import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
 
 import java.io.*;
@@ -67,6 +70,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -109,6 +113,9 @@ import java.util.Set;
  *   끝을 잘라, 오류를 건너뛴 실행이 깨끗한 성공처럼 보였다. 앱 변경 318 (docs/chromite/swing-database-tasks.md "건너뛴 오류")
  * - 2026-12-26 연결의 결과를 봄: 연결하지 못했으면 아직 여는 중인 데이터 원본으로 넘어가지 않고 그 오류로 끝냄(결함 726,
  *   docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖에 시작한 작업은 쓰는 문장을 거절({@link SQLScriptProcessor#setWriteHoursRefusal}). 시간은 작업이
+ *   시작할 때 연결마다 한 번 봐서, 시간 안에 시작한 작업은 스크립트나 연결 사이에서 잘리지 않음 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -188,10 +195,18 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
 
     private void runScripts(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, Log log, PrintStream logStream) throws DBException {
         List<DBPDataSourceContainer> dataSources = settings.getDataSources();
+        // Judged once for the whole task (see the class comment); no entry for a connection that may write
+        Map<DBPDataSourceContainer, String> writeHoursRefusals = new HashMap<>();
+        for (DBPDataSourceContainer dataSource : dataSources) {
+            String refusal = DBPWriteHours.getRefusal(dataSource);
+            if (refusal != null) {
+                writeHoursRefusals.put(dataSource, refusal);
+            }
+        }
         // The sessions the scripts ran in: their open transactions are asked about at the end, also after an error
         Set<DBCExecutionContext> usedContexts = new LinkedHashSet<>();
         try {
-            runScripts(monitor, task, settings, log, logStream, dataSources, usedContexts);
+            runScripts(monitor, task, settings, log, logStream, dataSources, writeHoursRefusals, usedContexts);
         } finally {
             for (DBCExecutionContext context : usedContexts) {
                 askEndTransaction(monitor, task, context, logStream);
@@ -206,6 +221,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         Log log,
         PrintStream logStream,
         List<DBPDataSourceContainer> dataSources,
+        Map<DBPDataSourceContainer, String> writeHoursRefusals,
         Set<DBCExecutionContext> usedContexts
     ) throws DBException {
         for (String filePath : settings.getScriptFiles()) {
@@ -242,16 +258,22 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
                         }
                     }
 
-                    processScript(monitor, task, settings, executionContext, filePath, sqlScriptContent, log, logStream);
+                    processScript(monitor, task, settings, executionContext, filePath, sqlScriptContent,
+                        writeHoursRefusals.get(dataSourceContainer), log, logStream);
                 }
             } catch (Throwable e) {
                 Throwable error = e instanceof InvocationTargetException ? ((InvocationTargetException) e).getTargetException() : e;
+                // The record of the run keeps only the message thrown here: a run nobody watched has to say why it was refused
+                String reason = CommonUtils.getRootCause(error).getMessage();
+                if (reason != null && writeHoursRefusals.containsValue(reason)) {
+                    throw new DBException(reason, error);
+                }
                 throw new DBException("Error executing script '" + filePath + "'", error);
             }
         }
     }
 
-    private void processScript(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, DBCExecutionContext executionContext, String filePath, String sqlScriptContent, Log log, PrintStream logStream) throws DBException {
+    private void processScript(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, DBCExecutionContext executionContext, String filePath, String sqlScriptContent, @Nullable String writeHoursRefusal, Log log, PrintStream logStream) throws DBException {
         PrintWriter logWriter = new PrintWriter(logStream, true);
         List<SQLScriptElement> scriptElements = SQLScriptParser.parseScript(executionContext.getDataSource(), sqlScriptContent);
         SQLScriptContext scriptContext = new SQLScriptContext(null, () -> executionContext, null, logWriter, null);
@@ -262,6 +284,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         // The session keeps its commit mode and its transaction (see the class comment)
         scriptProcessor.setCommitType(settings.isAutoCommit() || !isManualCommit(executionContext)
             ? SQLScriptCommitType.AUTOCOMMIT : SQLScriptCommitType.NO_COMMIT);
+        scriptProcessor.setWriteHoursRefusal(writeHoursRefusal);
         scriptProcessor.setErrorHandling(settings.isIgnoreErrors() ? SQLScriptErrorHandling.IGNORE : SQLScriptErrorHandling.STOP_COMMIT);
         if (settings.isDumpQueryResultsToLog()) {
             dataReceiver.setDumpWriter(logWriter);

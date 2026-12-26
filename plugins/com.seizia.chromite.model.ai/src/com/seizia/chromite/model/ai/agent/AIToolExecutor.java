@@ -38,11 +38,14 @@ import com.seizia.chromite.model.ai.AIFunctionParameter;
 import com.seizia.chromite.model.ai.AIFunctionResult;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.engine.AIDatabaseContext;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -58,7 +61,7 @@ import java.util.function.Consumer;
  *     <li>도구와 연결 찾기(없거나 모호하면 INVALID). {@code connection}이 비어 있으면 채팅의 현재 연결.</li>
  *     <li>필수 인수 검사.</li>
  *     <li>실제 분류 = 정적 분류와 {@link AIToolAccessClassifier} 결과 중 높은 것.</li>
- *     <li>읽기 전용 연결 + DB를 바꾸는 도구 → READ_ONLY. 정책으로 바꿀 수 없게 정책보다 먼저 본다.</li>
+ *     <li>읽기 전용 연결이거나 연결 유형의 쓰기 허용 시간 밖 + DB를 바꾸는 도구 → READ_ONLY. 정책으로 바꿀 수 없게 정책보다 먼저 본다.</li>
  *     <li>{@link AIToolPolicy#resolve}: BLOCKED면 끝, CONFIRM이면 미리 보기를 만들어 확인 처리기에 묻는다. 처리기가 없으면 거부.</li>
  *     <li>분류가 연결의 데이터 소스 없이 정해졌으면({@link AIToolCallContext#isDecidedWithoutDataSource}: 연결이 열리지 않아 방언과 읽기 전용
  *     판단을 묻지 못함) 정책이 실행을 허락한 뒤 연결하고 다시 분류한다. 올라갔으면 실행하지 않고 위의 읽기 전용 연결 검사·정책·확인을 새 분류로
@@ -114,6 +117,9 @@ import java.util.function.Consumer;
  *   기록으로 갔다 (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형의 DB 쓰기는 확인 요청이 이름을 입력하게 함. 한 호출에 한 번
  *   (작업 721, docs/chromite/ai-agent.md "운영 연결")
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 DB를 바꾸는 도구를 읽기 전용 연결처럼 정책보다 먼저 거절({@link #getWriteHoursRefusal}), 질문이 열려 있는
+ *   동안 시간이 끝났으면 답을 받은 뒤에도 거절. 커밋·롤백만 하는 도구는 막지 않음 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public final class AIToolExecutor {
 
@@ -199,6 +205,7 @@ public final class AIToolExecutor {
         // classifier's own refusal, also when it decides again after connecting), so that no class is reported for it
         AIToolAccess access = null;
         AIToolDecision decision = null;
+        AIToolWrites writes = AIToolWrites.NONE;
         // What the user's answer to a transaction question did before the call (null when there was no such question)
         Resolution resolution = null;
         // The user typed the connection's name for this call: a second question of the call does not ask for it again
@@ -229,7 +236,7 @@ public final class AIToolExecutor {
                     break;
                 }
                 access = callAccess;
-                AIToolWrites writes = instance instanceof AIToolWritesClassifier writesClassifier
+                writes = instance instanceof AIToolWritesClassifier writesClassifier
                     ? writesClassifier.classifyWrites(context, args)
                     : tool.getWrites();
                 if (access.isWrite() && writes == AIToolWrites.DATABASE &&
@@ -237,6 +244,10 @@ public final class AIToolExecutor {
                 ) {
                     return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start,
                         "Connection '" + connection.getName() + "' is read-only; this tool changes the database", null);
+                }
+                String hoursRefusal = getWriteHoursRefusal(connection, tool, access, writes);
+                if (hoursRefusal != null) {
+                    return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start, hoursRefusal, null, resolution);
                 }
                 decision = AIToolPolicy.getInstance().resolve(connection, tool, access, writes);
                 if (decision.permission() == AIToolPermission.BLOCKED) {
@@ -272,6 +283,11 @@ public final class AIToolExecutor {
                 return finish(audit, access, connection, args, decision, AIToolOutcome.CANCELED,
                     start, "Canceled", null, resolution);
             }
+            // The hours may have ended while the user was asked
+            String hoursRefusal = getWriteHoursRefusal(connection, tool, access, writes);
+            if (hoursRefusal != null) {
+                return finish(audit, access, connection, args, decision, AIToolOutcome.READ_ONLY, start, hoursRefusal, null, resolution);
+            }
             AIFunctionResult result = instance.callFunction(context, args);
             String text = toStrictJson(String.valueOf(result.getValue()));
             if (result.getException() != null) {
@@ -293,6 +309,26 @@ public final class AIToolExecutor {
             return finish(audit, access, connection, args, decision, AIToolOutcome.ERROR,
                 start, describe(e), null, resolution);
         }
+    }
+
+    /**
+     * What tells the model that a call would write to the database outside the write hours of the connection's type, or null.
+     * Never for the tools that only commit or roll back.
+     */
+    @Nullable
+    private static String getWriteHoursRefusal(
+        @Nullable DBPDataSourceContainer connection,
+        @NotNull AIFunctionDescriptor tool,
+        @NotNull AIToolAccess access,
+        @NotNull AIToolWrites writes
+    ) {
+        if (connection == null || !access.isWrite() || writes != AIToolWrites.DATABASE || tool.isAlwaysConfirmed()) {
+            return null;
+        }
+        DBPWriteHours hours = DBPWriteHours.getClosed(connection);
+        return hours == null ? null : "Connection '" + connection.getName() + "' allows writes only between " + hours.start() + " and " +
+            hours.end() + " (local time of the user's computer, now " + LocalTime.now().truncatedTo(ChronoUnit.MINUTES) +
+            "); this tool changes the database";
     }
 
     /**

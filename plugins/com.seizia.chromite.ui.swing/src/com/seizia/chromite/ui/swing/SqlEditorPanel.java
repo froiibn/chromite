@@ -489,6 +489,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *   "머리말 DB를 쓸 수 없을 때", docs/chromite/swing-sql-editor-session-ui.md "준 DB를 쓸 수 없는 창")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형: 실행의 첫 쓰기를 묻는 질문이 이름을 입력하게 함
  *   ({@code QueryHandler.isConnectionNameRequired}) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 연결 유형의 쓰기 허용 시간이 실행 도중에 끝나면 다음 쓰는 문장부터 거절({@code setStoppedByWriteHoursEnd}) (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -2652,6 +2654,7 @@ final class SqlEditorPanel extends JPanel {
             SQLScriptErrorHandling errorHandling = SqlExecutionOptionsPage.getEngineErrorHandling(container.getPreferenceStore());
             run.continueOnError = errorHandling == SQLScriptErrorHandling.IGNORE;
             job.setErrorHandling(errorHandling);
+            job.setStoppedByWriteHoursEnd(true);
             job.addJobChangeListener(new JobChangeAdapter() {
                 @Override
                 public void done(IJobChangeEvent event) {

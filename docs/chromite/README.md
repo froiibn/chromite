@@ -44,7 +44,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [swing-result-charts-spatial.md](swing-result-charts-spatial.md) | Swing 결과 차트·공간 보기: 선·막대·원형 차트(축·값 열·행 고르기, PNG 저장, Java2D), 기하 값 그리기(DBGeometry, SQL Server geometry/geography 바이트 해석, 밑그림 없음) |
 | [swing-sql-exec-safety.md](swing-sql-exec-safety.md) | Swing 쿼리 실행 안전 확인: WHERE 없는 UPDATE/DELETE·DROP 확인(한 번에 목록, `GO` 배치 재분할), 연결의 스크립트 실행 제한, `@ai`가 만든 SQL을 보여 주는 실행 확인(`UIServiceSQL`), 읽기 전용 연결의 변경 문 거절, 읽기 전용 연결의 작업 거절(네이티브 도구·복원·유지 관리), 시작 쿼리의 읽기 전용 거절, UPDATE·DELETE 실행 전 바뀔 행 미리 보기, 읽기만 하는 글의 증명(운영 연결의 실행 확인) |
 | [undo-script.md](undo-script.md) | 되돌리기 스크립트: UPDATE·DELETE 직전에 바뀔 행의 원래 값을 저장, 만들지 않는 경우, 저장 폴더와 개인 정보, 모두 실행 |
-| [production-protection.md](production-protection.md) | 운영 DB 보호: 연결 유형의 쓰기 전에 연결 이름 입력, 무엇이 쓰기인가, 쓰는 길의 표, 묻지 못하는 쓰기 |
+| [production-protection.md](production-protection.md) | 운영 DB 보호: 연결 유형의 쓰기 전에 연결 이름 입력, 쓰기 허용 시간, 새 연결을 읽기 전용으로. 무엇이 쓰기인가, 쓰는 길의 표, 막지 못하는 것 |
 | [callable-out-parameters.md](callable-out-parameters.md) | 호출문의 OUT 매개 변수 자리: 드라이버 매개 변수 메타데이터가 선언된 매개 변수를 설명할 때(MariaDB, SQL Server) `{ CALL p(5, ?) }`의 OUT을 인수 위치의 `?` 자리로 등록하고 읽기 |
 | [sql-batch-errors.md](sql-batch-errors.md) | 배치의 문장 오류: SQL Server `GO` 배치·프로시저·SQL 스크립트 작업에서 뒤 문장 오류를 경고가 아니라 쿼리 오류로(줄 번호와 함께 모두, 실행은 실패), 오류 뒤에 실행된 문장의 결과 읽기, 드라이버 오류 사슬의 미리 읽기 피하기, 연결 새로 고침 뒤에도 엔진의 데이터 원본 정보 유지 |
 | [sql-batch-reread.md](sql-batch-reread.md) | 배치 결과 다시 읽기: `GO` 배치·선택한 여러 문장의 결과를 필터·정렬·다음 행·행 수·값 목록·저장 뒤 새로 고침·Export Data로 다시 읽으면 그 결과를 만든 SELECT만 실행, 문장을 정할 수 없으면 다시 읽기를 끄고 이유를 보임 |

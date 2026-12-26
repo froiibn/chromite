@@ -32,6 +32,7 @@ import com.seizia.chromite.model.access.DBAPasswordChangeInfo;
 import com.seizia.chromite.model.connection.DBPAuthInfo;
 import com.seizia.chromite.model.connection.DBPAuthModelDescriptor;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.navigator.DBNUtils;
@@ -65,10 +66,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * 모델 계층의 UI 요청({@link DBPPlatformUI})을 Swing으로 처리한다.
@@ -116,6 +119,9 @@ import java.util.function.Supplier;
  *   (docs/chromite/swing-frontend.md "EDT에서 모델을 기다리는 곳")
  * - 2026-12-26 {@link #confirmChange}에 연결을 받는 형식: 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 질문에 그 줄을 넣음. 질문 없이 쓰던
  *   명령은 {@link #confirmWrite}로 그런 연결에서만 물음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 {@link #checkWriteHours}: 연결 유형의 쓰기 허용 시간 밖이면 거절을 보임. 쓰기를 묻는 {@link #confirmChange}와
+ *   {@link #confirmWrite}가 묻기 전과 답을 받은 뒤에 불러, 질문이 열려 있는 동안 시간이 끝나도 쓰지 않음 (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 public class SwingPlatformUI implements DBPPlatformUI {
 
@@ -1038,11 +1044,48 @@ public class SwingPlatformUI implements DBPPlatformUI {
 
     /**
      * {@link #confirmChange(Component, Object, String, String, int)} for a write to connections: where a connection type wants
-     * the connection's name typed before writes, the question has the row for it ({@link ConnectionNameRow}).
+     * the connection's name typed before writes, the question has the row for it ({@link ConnectionNameRow}). Outside the write
+     * hours of a type the action is refused instead of asked about, also when they end while the question is open.
      *
      * @param connections the connections the action writes to
      */
     static boolean confirmChange(
+        @NotNull Collection<DBPDataSourceContainer> connections,
+        @Nullable Component parent,
+        @NotNull Object message,
+        @NotNull String title,
+        @NotNull String actionLabel,
+        int messageType
+    ) {
+        return checkWriteHours(connections, parent, title)
+            && askChange(connections, parent, message, title, actionLabel, messageType)
+            && checkWriteHours(connections, parent, title);
+    }
+
+    /**
+     * Whether the connections may be written to now ({@link DBPWriteHours}); otherwise shows the refusal. Call on the EDT.
+     *
+     * @param title title of the refusal: the action
+     */
+    static boolean checkWriteHours(
+        @NotNull Collection<DBPDataSourceContainer> connections,
+        @Nullable Component parent,
+        @NotNull String title
+    ) {
+        String refusal = connections.stream().distinct().map(DBPWriteHours::getRefusal).filter(Objects::nonNull)
+            .collect(Collectors.joining("\n")); //$NON-NLS-1$
+        if (refusal.isEmpty()) {
+            return true;
+        }
+        JOptionPane.showMessageDialog(parent, createMessageComponent(refusal), title, JOptionPane.WARNING_MESSAGE);
+        return false;
+    }
+
+    /**
+     * {@link #confirmChange(Collection, Component, Object, String, String, int)} without the write hours, for an action that may
+     * only read and whose run refuses its writes itself.
+     */
+    static boolean askChange(
         @NotNull Collection<DBPDataSourceContainer> connections,
         @Nullable Component parent,
         @NotNull Object message,
@@ -1074,10 +1117,10 @@ public class SwingPlatformUI implements DBPPlatformUI {
 
     /**
      * The question of an action that writes without one: asked only for a connection type that wants the connection's name
-     * typed before writes. Call on the EDT.
+     * typed before writes. Refused outside the write hours of the type, as {@link #confirmChange}. Call on the EDT.
      *
      * @param subject what the action changes (a name)
-     * @return true at once for other connections
+     * @return true without a question for other connections
      */
     static boolean confirmWrite(
         @Nullable DBPDataSourceContainer connection,
@@ -1086,8 +1129,12 @@ public class SwingPlatformUI implements DBPPlatformUI {
         @NotNull String title,
         @NotNull String actionLabel
     ) {
+        if (connection == null) {
+            return true;
+        }
         return !ConnectionNameRow.isRequired(connection)
-            || confirmChange(List.of(connection), parent, createMessageComponent(subject), title, actionLabel, JOptionPane.WARNING_MESSAGE);
+            ? checkWriteHours(List.of(connection), parent, title)
+            : confirmChange(List.of(connection), parent, createMessageComponent(subject), title, actionLabel, JOptionPane.WARNING_MESSAGE);
     }
 
     /**

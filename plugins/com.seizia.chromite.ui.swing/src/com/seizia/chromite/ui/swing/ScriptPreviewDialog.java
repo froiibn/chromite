@@ -30,6 +30,7 @@ import java.awt.event.KeyEvent;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * 테이블 디자이너의 변경 스크립트 미리 보기(SSMS "Generate Change Script"에 해당).
@@ -64,6 +65,9 @@ import java.util.function.Function;
  *   "자식 행과 함께 지우기")
  * - 2026-12-26 실행하는 미리 보기는 스크립트가 실행될 연결을 받음({@link #show}의 실행 여부 플래그를 대신함): 쓰기 전에 연결 이름을 입력하게
  *   하는 연결 유형이면 단추 위에 그 줄({@link ConnectionNameRow})을 두고 처음 포커스를 줌 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-26 실행할 연결이 연결 유형의 쓰기 허용 시간 밖이면 열지 않고 거절하고, 열려 있는 동안 시간이 끝났으면 실행 단추가 거절하고 창은 그대로 둠
+ *   ({@link SwingPlatformUI#checkWriteHours}) (작업 722,
+ *   docs/chromite/production-protection.md "쓰기 허용 시간")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -126,7 +130,12 @@ final class ScriptPreviewDialog extends JDialog {
         headerLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
 
         JButton executeButton = new JButton(CommonUtils.notEmpty(executeLabel));
-        executeButton.addActionListener(e -> close(Result.EXECUTE));
+        executeButton.addActionListener(e -> {
+            // The hours may have ended while the dialog was open
+            if (container == null || SwingPlatformUI.checkWriteHours(List.of(container), this, title)) {
+                close(Result.EXECUTE);
+            }
+        });
         JButton openButton = new JButton(ToolsMessages.script_preview_open);
         openButton.setToolTipText(ToolsMessages.script_preview_open_tip);
         openButton.addActionListener(e -> close(Result.OPEN_IN_EDITOR));
@@ -196,6 +205,24 @@ final class ScriptPreviewDialog extends JDialog {
     }
 
     /**
+     * Shows the dialog, or the refusal in its place when the connection it would run on takes no writes now.
+     */
+    @NotNull
+    private static Result open(
+        @NotNull Component owner,
+        @NotNull String title,
+        @Nullable DBPDataSourceContainer container,
+        @NotNull Supplier<ScriptPreviewDialog> factory
+    ) {
+        if (container != null && !SwingPlatformUI.checkWriteHours(List.of(container), owner, title)) {
+            return Result.CLOSE;
+        }
+        ScriptPreviewDialog dialog = factory.get();
+        dialog.setVisible(true);
+        return dialog.result;
+    }
+
+    /**
      * Shows the script and waits for the user's choice. Cancel (or Close) is the default button.
      *
      * @param container the connection the Execute button (Save) runs the script on, or null to only show the script
@@ -208,9 +235,7 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         @Nullable DBPDataSourceContainer container
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, container);
-        dialog.setVisible(true);
-        return dialog.result;
+        return open(owner, title, container, () -> new ScriptPreviewDialog(owner, title, script, container));
     }
 
     /**
@@ -249,9 +274,8 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String saveLabel,
         @Nullable Function<Consumer<String>, JComponent> options
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, options, container);
-        dialog.setVisible(true);
-        return dialog.result == Result.EXECUTE;
+        return open(owner, title, container,
+            () -> new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, options, container)) == Result.EXECUTE;
     }
 
     /**
@@ -291,9 +315,8 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String header,
         @NotNull String script
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, null, container);
-        dialog.setVisible(true);
-        return dialog.result;
+        return open(owner, title, container,
+            () -> new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, null, container));
     }
 
     /**
@@ -312,8 +335,7 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         @NotNull Function<Consumer<String>, JComponent> options
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, options, container);
-        dialog.setVisible(true);
-        return dialog.result;
+        return open(owner, title, container,
+            () -> new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, options, container));
     }
 }
