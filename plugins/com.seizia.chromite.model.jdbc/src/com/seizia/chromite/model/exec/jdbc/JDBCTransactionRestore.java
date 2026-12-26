@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.sql.Connection;
+import java.sql.SQLException;
 
 /**
  * A SQL dialect whose driver keeps manual commit by beginning each transaction itself, so that a transaction a statement
@@ -39,6 +40,8 @@ import java.sql.Connection;
  * - 2026-12-15 {@link #restoreTransaction}은 문장의 텍스트 대신 커밋으로 끝났는지만 받는다. 끝냈을 수 있는 문장인지는 문맥이 텍스트 전체를
  *   문장으로 나눠 판단한다: 방언이 텍스트의 첫 낱말만 보아 주석 뒤의 COMMIT을 놓쳤다 (앱 변경 352, docs/chromite/transactions.md
  *   "보낸 텍스트 안의 끝")
+ * - 2026-12-26 {@link #isTransactionOpen}, {@link #keepManualCommit}: 드라이버는 자기 방식 표시를 먼저 바꾸고 {@code begin;}이나
+ *   {@code commit;}을 보내므로, 그 문장이 실패하면 표시만 바뀐 채 남았다 (작업 748, docs/chromite/transactions.md "실패한 전환")
  */
 public interface JDBCTransactionRestore {
 
@@ -71,4 +74,21 @@ public interface JDBCTransactionRestore {
         @NotNull Connection connection,
         boolean committed
     );
+
+    /**
+     * Whether the connection, in auto-commit, has a transaction that a statement (BEGIN) began. Asked before the driver is
+     * switched to manual commit: it takes manual commit first and sends its BEGIN then, which fails inside the
+     * transaction, and going back to auto-commit would commit it. Asked too after a failed statement, which may have
+     * ended the transaction. Must leave the transaction as it is.
+     *
+     * @return false also for a driver that does not begin transactions itself
+     */
+    boolean isTransactionOpen(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException;
+
+    /**
+     * Called after a switch to auto-commit failed: the driver may already say auto-commit while the transaction its commit
+     * could not end is still open. Puts the driver back to manual commit. Must commit and roll back nothing, and must not
+     * throw.
+     */
+    void keepManualCommit(@NotNull DBPDataSource dataSource, @NotNull Connection connection);
 }

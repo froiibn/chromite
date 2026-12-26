@@ -113,6 +113,8 @@ import java.util.function.UnaryOperator;
  *   (앱 변경 727, docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
  * - 2026-12-26 {@link #returnToAutoCommit}: 스마트 커밋이 수동 커밋으로 바꾼 뒤 실패하거나 취소된 글이 남긴 변경이 있으면 자동 커밋으로
  *   되돌리지 않는다. 되돌리면 JDBC가 그 변경을 커밋한다 (작업 730, docs/chromite/connection-lifecycle.md "스마트 커밋")
+ * - 2026-12-26 {@link #checkSmartAutoCommit}: 사용자가 연 트랜잭션 때문에 수동 커밋으로 바꿀 수 없으면(SQLite) 경고로 남기지 않는다
+ *   (작업 748, docs/chromite/connection-lifecycle.md "SQLite의 BEGIN")
  */
 public class DBExecUtils {
 
@@ -598,7 +600,13 @@ public class DBExecUtils {
                     return true;
                 }
             } catch (DBCException e) {
-                log.warn(e);
+                if (QMUtils.getTransactionState(session.getExecutionContext()).isOpen()) {
+                    // The user began a transaction that the driver can't take over (SQLite): the text runs in it, and the
+                    // user ends it
+                    log.debug("Smart commit stays in auto-commit: " + e.getMessage());
+                } else {
+                    log.warn(e);
+                }
             }
         }
         return false;

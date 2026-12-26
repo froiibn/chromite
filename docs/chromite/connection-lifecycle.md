@@ -270,7 +270,7 @@ SWT는 끝낼 때 작업 관리자의 실행 중인 작업을 취소할지 물�
 - 켜기: 연결의 설정 저장소에 `transaction.smart.commit`이 있으면 그 값, 없으면 연결 유형의 값(SWT `SQLEditor.isSmartAutoCommit`과 같음).
   화면은 Options > Connection Types의 트랜잭션 묶음 **스마트 커밋**, **커밋하거나 롤백한 뒤 자동 커밋으로 돌아가기**(앞 칸이 켜졌을 때만 켬). 모든 기본 유형은 꺼짐이다(업스트림 기본값).
 - 바꾸는 판단: 자동 커밋이고 보낼 글의 어느 부분이든 데이터나 개체를 바꾸면(`SQLDialect.isTransactionModifyingQuery`, 아래 "바꾸는 글의 판단") 실행 전에
-  수동 커밋으로 바꾼다. 수동 커밋으로 바꾸는 것은 잃을 것이 없다(자동 커밋 세션에는 열린 트랜잭션이 없다).
+  수동 커밋으로 바꾼다. 수동 커밋으로 바꾸는 것은 잃을 것이 없다(`BEGIN`으로 연 트랜잭션은 그대로 이어지고, SQLite는 바꾸지 않는다. 아래 "SQLite의 BEGIN").
 - 글이 실패하거나 취소되면: 남은 변경이 없을 때만 자동 커밋으로 되돌린다(아래 "실패하거나 취소된 글").
 - 바뀐 뒤: 상태 줄은 수동 커밋과 열린 트랜잭션을 보이고(되돌아가면 자동 커밋. 상태 줄은 1초마다 쿼리 관리자가 본 커밋 방식을 보고 바뀌면 다시 읽는다.
   전에는 실행·창 바꾸기 때만 읽어, 실행 밖에서 바뀐 커밋 방식이 계속 옛 값으로 보였다), 유휴 알림·열린 트랜잭션 목록·끝내기 질문이 다른 수동 커밋 세션과 똑같이 그 트랜잭션을 본다.
@@ -357,6 +357,34 @@ INSERT·UPDATE·DELETE 하나뿐인 글도 묻는다. 실패한 문장 하나는
 | Oracle | 변경하는 함수를 부르는 INSERT의 중복 키 | 없음. 자율 트랜잭션이 저장한 것은 롤백할 수 없다 |
 
 그래서 SQL Server·MariaDB·SQLite에서는 중복 키처럼 남은 것이 없는 실패 뒤에도 수동 커밋으로 남을 수 있다. 필요 없는 롤백 한 번이 말없이 저장된 행보다 낫다.
+
+### SQLite의 BEGIN (2026-12-26, 작업 748)
+
+원인: 방언의 판단이 `BEGIN`을 바꾸는 말로 세어 스마트 커밋이 먼저 수동 커밋으로 바꾸었다. SQLite 드라이버는 그때 스스로 `begin;`을 보내므로 사용자의 `BEGIN`이 "cannot start a transaction
+within a transaction"으로 실패했고, 스크립트(F5)는 거기서 멈추었다. PostgreSQL, SQL Server, MariaDB는 겹친 시작을 받아들인다.
+
+이제 번들 SQLite 드라이버에서는 `BEGIN`이 커밋 방식을 바꾸지 않는다(`SQLiteSQLDialect.isTransactionModifyingQuery`). `BEGIN`은 자동 커밋에서 사용자의 트랜잭션을 열고, 뒤의 변경은 그 안에서
+실행된다. 스마트 커밋은 열린 트랜잭션이 있는 동안 수동 커밋으로 바꾸지 못하고(transactions.md "실패한 전환") 자동 커밋으로 남는데, 변경은 이미 롤백할 수 있으므로 잃는 것이 없다. 트랜잭션은 스마트 커밋이
+꺼진 창과 똑같이 상태 줄·열린 트랜잭션 목록·유휴 알림·닫기 질문에 보이고, 친 `COMMIT`·`ROLLBACK`이나 메뉴로 끝난다. 끝난 뒤의 변경에는 스마트 커밋이 다시 수동 커밋으로 바꾼다.
+
+SQLite는 어떤 오류(`INSERT OR ROLLBACK`의 제약 위반 등)에서 트랜잭션을 스스로 롤백한다. 자동 커밋에서 `BEGIN`으로 연 트랜잭션도 문장이 실패한 뒤 아직 있는지 물어(`isTransactionOpen`), 없으면
+롤백으로 끝났다고 기록한다(`JDBCExecutionContext.readEndedTransaction`). 문장만 실패하는 보통의 오류에서는 트랜잭션이 그대로 열려 있다.
+
+수동 커밋에서 친 `BEGIN`은 전과 같이 실패한다. 드라이버가 이미 트랜잭션을 열어 두었고, 앞뒤 문장은 그 트랜잭션에서 실행된다.
+
+SQL Server, PostgreSQL, MariaDB의 `BEGIN`은 전과 같이 수동 커밋으로 바꾼다.
+
+확인(실제 앱, 스마트 커밋을 켠 창, SQLite 고치기 전 → 뒤):
+
+| 실행 | 고치기 전 | 고친 뒤 |
+| --- | --- | --- |
+| `BEGIN` | "cannot start a transaction within a transaction", 세션은 수동 커밋 | 성공, 자동 커밋, "열린 트랜잭션 (문장 1개)" |
+| `BEGIN`; `UPDATE`; `COMMIT` / `ROLLBACK` 하나씩 | 첫 문장만 오류, 드라이버의 트랜잭션에서 저장 / 취소 | 저장 / 취소, 표시 없어짐 |
+| `BEGIN; UPDATE; COMMIT; UPDATE` 스크립트(F5) | `BEGIN`에서 멈춤, 아무것도 실행하지 않음 | 끝까지 실행. 첫 `UPDATE`는 저장, 끝의 `UPDATE`는 스마트 커밋의 열린 트랜잭션 |
+| `BEGIN`; `UPDATE` 뒤 창 닫기, 메뉴의 커밋·롤백 | 묻고 답대로 끝냄 | 같음 |
+| `BEGIN`; `UPDATE`; `INSERT OR ROLLBACK` 실패 | (스마트 커밋을 끈 창) 트랜잭션이 없는데 열린 것으로 계속 보임 | 표시와 목록에서 없어짐 |
+
+SQL Server, PostgreSQL, MariaDB에서 같은 순서의 결과는 고치기 전과 같다.
 
 ### 친 COMMIT과 ROLLBACK (2026-12-26, 작업 733)
 
@@ -639,3 +667,5 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 - 2026-12-26 "친 COMMIT과 ROLLBACK"(작업 733, `chromite/task-733-typed-rollback`): 편집기에 친 COMMIT·ROLLBACK 뒤에도 스마트 커밋이 바꾼 세션이 자동 커밋으로
   돌아가고, 자동 커밋에서 친 두 낱말이 커밋 방식을 바꾸지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스마트 커밋, 쿼리 창의 COMMIT·ROLLBACK 문장, F5
   스크립트의 COMMIT·ROLLBACK
+- 2026-12-26 "SQLite의 BEGIN"(작업 748, `chromite/task-748-sqlite-begin`): 스마트 커밋을 켠 창에서 친 `BEGIN`이 SQLite에서 실패하던 것을 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: SQLite의 스마트 커밋, 트랜잭션 로그의 "변경 있음"
