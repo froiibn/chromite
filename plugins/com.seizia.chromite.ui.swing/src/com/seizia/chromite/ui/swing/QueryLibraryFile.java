@@ -71,6 +71,7 @@ import java.util.Locale;
  *   (docs/chromite/swing-query-library.md "저장 형식")
  * - 2026-11-12 예약 시각 키 이름을 {@link ScheduleTiming#getWhenKey}에서 얻음(작업 예약과 같은 키, docs/chromite/task-scheduling.md)
  * - 2026-12-21 쿼리·폴더 파일 이름(120자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음. 전에는 반쪽이 파일 이름에 남았다(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-26 읽을 수 없는 일정 값을 그대로 다시 씀({@link ScheduleTiming#getUnreadable}, 결함 725)
  */
 final class QueryLibraryFile {
 
@@ -142,6 +143,7 @@ final class QueryLibraryFile {
                     item.getParameters().add(parameter);
                 } else if (key.equals(SCHEDULE) && colon < 0) {
                     schedule = new QueryLibrarySchedule();
+                    schedule.startReading();
                     item.setSchedule(schedule);
                 } else if (!readKey(item, key, value)) {
                     item.getExtraHeader().add(line);
@@ -270,13 +272,17 @@ final class QueryLibraryFile {
         QueryLibrarySchedule schedule = item.getSchedule();
         if (schedule != null) {
             text.append(KEY_PREFIX).append(SCHEDULE).append('\n');
-            appendSubKey(text, schedule.getWhenKey(), schedule.formatWhen());
+            if (schedule.hasTime()) {
+                appendSubKey(text, schedule.getWhenKey(), schedule.formatWhen());
+            }
+            // The user repairs them in Schedule… or in the file; saving the query for another reason must not
+            schedule.getUnreadable().forEach((key, value) -> appendSubKey(text, key, value));
             for (QueryLibrarySchedule.Target target : schedule.getTargets()) {
                 appendSubKey(text, "target", CommonUtils.notEmpty(target.id()) + "|" + target.name()); //$NON-NLS-1$ //$NON-NLS-2$
             }
             schedule.getParameterValues().forEach((name, value) -> appendSubKey(text, "param." + name, value)); //$NON-NLS-1$
             if (schedule.getCondition() != null) {
-                appendSubKey(text, "condition", schedule.getCondition().toString()); //$NON-NLS-1$
+                appendSubKey(text, QueryLibrarySchedule.KEY_CONDITION, schedule.getCondition().toString());
             }
             appendSubKey(text, "enabled", String.valueOf(schedule.isEnabled())); //$NON-NLS-1$
         }

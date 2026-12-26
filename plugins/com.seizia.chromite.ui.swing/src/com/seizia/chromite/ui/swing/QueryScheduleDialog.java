@@ -51,6 +51,7 @@ import java.util.Map;
  * - 2026-11-12 When 칸을 {@link ScheduleWhenPanel}로 떼어 저장된 작업의 예약 대화상자와 함께 씀(앱 변경 #104, docs/chromite/task-scheduling.md)
  * - 2026-12-26 Parameters 표를 {@link QueryParameterForm}으로 바꿈(표시 이름, 형식별 입력, 확인할 때 검사), 바꾸지 않은 값과 칸이 없는 값을 그대로 둠
  *   (앱 변경 719, docs/chromite/swing-query-library.md "입력 폼")
+ * - 2026-12-26 읽을 수 없는 일정이면 열 때 그 값을 오류 줄에 보임(결함 725)
  */
 final class QueryScheduleDialog extends JDialog {
 
@@ -220,6 +221,10 @@ final class QueryScheduleDialog extends JDialog {
         getRootPane().registerKeyboardAction(e -> dispose(),
             KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         updateEnabled();
+        if (savedSchedule != null && savedSchedule.getProblem() != null) {
+            // The fields show defaults for what can't be read: OK replaces it
+            showError(savedSchedule.getProblem());
+        }
         pack();
         setLocationRelativeTo(owner);
     }

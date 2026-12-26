@@ -438,6 +438,8 @@ public class ToolsMessages extends NLS {
     public static String schedule_every_minutes;
     public static String schedule_daily_at;
     public static String schedule_weekdays_at;
+    public static String schedule_unreadable;
+    public static String schedule_no_time;
 
     public static String scheduler_skipped_running;
     public static String scheduler_no_target;
@@ -453,6 +455,10 @@ public class ToolsMessages extends NLS {
     public static String scheduler_result_condition_met;
     public static String scheduler_result_condition_not_met;
     public static String scheduler_confirmation_needed;
+    public static String scheduler_manual_commit;
+    public static String scheduler_not_stored;
+    public static String scheduler_stored_unknown;
+    public static String scheduler_job;
 
     public static String schedule_condition_always;
     public static String schedule_choice_rows;

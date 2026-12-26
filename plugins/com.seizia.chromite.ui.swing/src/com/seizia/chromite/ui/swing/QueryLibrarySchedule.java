@@ -49,6 +49,7 @@ import java.util.regex.Pattern;
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
  * - 2026-11-12 시각 부분(종류, 간격, 시각, 사용 여부, 다음 시각, 문구, 파일 키)을 {@link ScheduleTiming}으로 옮겨 작업 예약과 함께 씀
  *   (앱 변경 #104, docs/chromite/task-scheduling.md "하나의 스케줄러")
+ * - 2026-12-26 읽을 수 없는 {@code condition}도 일정의 문제로 둠. 전에는 조건이 없는 것이 되어 알림이 말없이 꺼졌다(결함 725)
  */
 final class QueryLibrarySchedule extends ScheduleTiming {
 
@@ -57,6 +58,8 @@ final class QueryLibrarySchedule extends ScheduleTiming {
      */
     record Target(@Nullable String id, @NotNull String name) {
     }
+
+    static final String KEY_CONDITION = "condition"; //$NON-NLS-1$
 
     private static final Pattern CONDITION_PATTERN = Pattern.compile("^(rows|first)\\s*(>=|<=|!=|>|<|=)\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 
@@ -180,7 +183,12 @@ final class QueryLibrarySchedule extends ScheduleTiming {
                 String name = separator >= 0 ? value.substring(separator + 1).trim() : value.trim();
                 targets.add(new Target(CommonUtils.nullIfEmpty(id), name));
             }
-            case "condition" -> condition = Condition.parse(value); //$NON-NLS-1$
+            case KEY_CONDITION -> {
+                condition = Condition.parse(value);
+                if (condition == null) {
+                    getUnreadable().put(key, value);
+                }
+            }
             default -> {
                 if (key.startsWith("param.")) { //$NON-NLS-1$
                     parameterValues.put(key.substring("param.".length()), value); //$NON-NLS-1$

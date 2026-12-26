@@ -36,12 +36,14 @@ import com.seizia.chromite.model.task.DBTTaskFolderEvent;
 import com.seizia.chromite.model.task.DBTTaskListener;
 import com.seizia.chromite.model.task.DBTTaskManager;
 import com.seizia.chromite.model.task.DBTTaskRun;
+import com.seizia.chromite.model.task.DBTTaskRunningException;
 import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ui.UIServiceShellCommands;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
 import com.seizia.chromite.tools.transfer.task.DTSavedTasks;
 import com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages;
+import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import com.seizia.chromite.utils.PrefUtils;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -79,8 +81,8 @@ import java.util.Map;
  *     돌린다. 손으로 실행할 때마다 묻는 확인(복원 확인, 대상 비우기·다시 만들기 경고, 스크립트 목록, 끝나고 실행할 프로그램)과 작업의 명령줄은
  *     일정을 켤 때 한 번 보이고 답을 받는다({@link #getConfirmations}, {@link TaskScheduleDialog}). 그 답은 동의 지문({@link #getConsentKey},
  *     {@code consent})으로 예약과 함께 저장하고, 작업을 고쳐 지문이 바뀌면 다시 켤 때까지 예약이 쉰다. 지문은 그 확인들이 근거로 삼는 설정만으로
- *     만든다: 네이티브 도구 작업은 설정 전체(명령줄이 거기서 나옴), 데이터 전송은 대상 비우기·다시 만들 테이블·끝나고 실행할 명령과 그 작업 폴더, SQL 스크립트
- *     작업은 스크립트와 연결. 다른 설정(출력 폴더 등)을 고쳐도 예약은 계속된다.</li>
+ *     만든다: 네이티브 도구 작업은 설정 전체(명령줄이 거기서 나옴), 데이터 전송은 대상 비우기·다시 만들 테이블·끝나고 실행할 명령과 그 작업 폴더, 비우거나
+ *     다시 만들면 대상의 연결·위치·테이블 이름도, SQL 스크립트 작업은 스크립트와 연결. 다른 설정(출력 폴더 등)을 고쳐도 예약은 계속된다.</li>
  *     <li>실행: 예약 Job을 무인 실행으로 표시하고({@link UnattendedRuns}) 그 Job 안에서 작업 관리자의 {@code runTask}로 바로 실행한다.
  *     실행 기록의 "시작한 것"은 {@value #STARTED_BY}이다. 처리기 전에 {@link #checkBeforeRun}이 무인으로 할 수 없는 것(연결 없음, 바뀐 작업,
  *     저장되지 않은 비밀번호, 로컬 클라이언트 없음, 수동 커밋 세션의 SQL 스크립트)을 확인하고, 걸리면 처리기를 부르지 않고 실패한 실행으로 기록한다.
@@ -98,6 +100,9 @@ import java.util.Map;
  *   폴더가 바뀌면 다른 프로그램을 실행한다(앱 변경 #371, docs/chromite/task-scheduling.md "동의 지문과 한 번만 묻는 확인")
  * - 2026-12-15 예약 실행도 손 실행처럼 저장된 값으로 쓴 작업 변수의 이름을 실행 로그에 적음({@link DatabaseTasksPanel#logStoredVariables},
  *   앱 변경 385, docs/chromite/swing-database-tasks.md "작업 변수")
+ * - 2026-12-26 결함 725(docs/chromite/task-scheduling.md): 손으로 돌고 있는 작업을 예약 실행이 겹쳐 돌려 행이 두 번 들어가던 것, 비우기·다시
+ *   만들기의 동의 지문에 대상이 없어 대상을 바꿔도 예약이 계속 돌던 것(고치지 않은 예약은 옛 지문도 받고 새 지문으로 바꿔 적음), 읽을 수 없는 일정이
+ *   매시간 실행이 되던 것
  */
 final class TaskScheduler implements DBTTaskListener {
 
@@ -116,6 +121,8 @@ final class TaskScheduler implements DBTTaskListener {
     private static final String PROP_CONFIGURATION = "configuration"; //$NON-NLS-1$
     private static final String STREAM_CONSUMER = "StreamTransferConsumer"; //$NON-NLS-1$
     private static final String DATABASE_CONSUMER = "DatabaseTransferConsumer"; //$NON-NLS-1$
+    private static final String PROP_ENTITY_ID = "entityId"; //$NON-NLS-1$
+    private static final String PROP_NODE_PATH = "container"; //$NON-NLS-1$
 
     /**
      * One scheduled task on this computer.
@@ -150,6 +157,11 @@ final class TaskScheduler implements DBTTaskListener {
         @Override
         boolean isActive() {
             return isActiveHere(task) && getNotRunnableReason(task) == null;
+        }
+
+        @Override
+        boolean isRunningElsewhere() {
+            return task.getProject().getTaskManager().isTaskRunning(task);
         }
 
         @Override
@@ -283,6 +295,26 @@ final class TaskScheduler implements DBTTaskListener {
             }
         }
         RunScheduler.getInstance().update(KEY_PREFIX, entries);
+        entries.forEach(entry -> renewConsent(entry.task));
+    }
+
+    /**
+     * Replaces a consent saved before the target belonged to it, when the task was not changed since: from then on another
+     * target pauses the schedule. Only for the schedules of this computer, a shared file is otherwise left alone.
+     */
+    private static void renewConsent(@NotNull DBTTask task) {
+        if (!isActiveHere(task) || isConsentCurrent(task) || !isConsentValid(task)) {
+            return;
+        }
+        Map<String, String> schedule = new LinkedHashMap<>(task.getSchedule());
+        schedule.put(KEY_CONSENT, getConsentKey(task));
+        task.setSchedule(schedule);
+        try {
+            // Reloads through the task event; the consent is current then
+            task.getProject().getTaskManager().updateTaskConfiguration(task);
+        } catch (DBException e) {
+            log.debug("Can't save the consent of the scheduled task", e);
+        }
     }
 
     @Nullable
@@ -322,6 +354,7 @@ final class TaskScheduler implements DBTTaskListener {
             return null;
         }
         ScheduleTiming timing = new ScheduleTiming();
+        timing.startReading();
         schedule.forEach(timing::readKey);
         return timing;
     }
@@ -383,6 +416,19 @@ final class TaskScheduler implements DBTTaskListener {
      */
     @NotNull
     static String getConsentKey(@NotNull DBTTask task) {
+        String material = getConsentMaterial(task);
+        if (DTSavedTasks.isTransferTask(task.getType()) && !DTSavedTasks.getTargetChanges(task).isEmpty()) {
+            Map<String, Object> consumer = getDatabaseConsumer(task);
+            material += "\ntarget\n" + consumer.get(PROP_ENTITY_ID) + '\n' + consumer.get(PROP_NODE_PATH) + '\n' + getTargetTables(task); //$NON-NLS-1$
+        }
+        return digest(material);
+    }
+
+    /**
+     * What the consent was before 2026-12-26: without the target of a transfer that empties or recreates tables.
+     */
+    @NotNull
+    private static String getConsentMaterial(@NotNull DBTTask task) {
         StringBuilder material = new StringBuilder(task.getType().getId());
         if (NativeBackupRestore.isNativeToolTask(task.getType())) {
             // The command line (and the restore's input) comes from these settings
@@ -402,8 +448,13 @@ final class TaskScheduler implements DBTTaskListener {
         } else {
             material.append('\n').append(task.getProperties());
         }
+        return material.toString();
+    }
+
+    @NotNull
+    private static String digest(@NotNull String material) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(material.toString().getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(material.getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
             return HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
@@ -414,7 +465,51 @@ final class TaskScheduler implements DBTTaskListener {
      * Whether the user answered the task's confirmations for its present settings when turning the schedule on.
      */
     static boolean isConsentValid(@NotNull DBTTask task) {
+        // A schedule turned on by an earlier version keeps running as long as its task is the same as then
+        return isConsentCurrent(task) || digest(getConsentMaterial(task)).equals(task.getSchedule().get(KEY_CONSENT));
+    }
+
+    /**
+     * Whether the consent is valid and names everything the confirmations do now.
+     */
+    static boolean isConsentCurrent(@NotNull DBTTask task) {
         return getConsentKey(task).equals(task.getSchedule().get(KEY_CONSENT));
+    }
+
+    /**
+     * The names of the tables a transfer task loads into.
+     */
+    @NotNull
+    static List<String> getTargetTables(@NotNull DBTTask task) {
+        List<String> tables = new ArrayList<>();
+        for (Object mapping : JSONUtils.getObject(getDatabaseConsumer(task), "mappings").values()) { //$NON-NLS-1$
+            if (mapping instanceof Map<?, ?> map && !"skip".equals(map.get("mappingType"))) { //$NON-NLS-1$ //$NON-NLS-2$
+                tables.add(CommonUtils.toString(map.get("targetName"))); //$NON-NLS-1$
+            }
+        }
+        return tables;
+    }
+
+    /**
+     * Where a transfer task loads to, for people: the connection's name and the database and schema.
+     */
+    @NotNull
+    static String describeTarget(@NotNull DBTTask task) {
+        Map<String, Object> consumer = getDatabaseConsumer(task);
+        String entityId = CommonUtils.toString(consumer.get(PROP_ENTITY_ID));
+        // Not the task's connection of the list: that one is the source
+        DBPDataSourceContainer container = entityId.isEmpty() ? null : DBUtils.findDataSourceByObjectId(task.getProject(), entityId);
+        if (container == null) {
+            // Tasks saved by DBeaver may have the navigator path only
+            return entityId.isEmpty() ? CommonUtils.toString(consumer.get(PROP_NODE_PATH)) : entityId;
+        }
+        int separator = entityId.indexOf('/');
+        return container.getName() + (separator < 0 ? "" : " / " + entityId.substring(separator + 1).replace("/", " / ")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @NotNull
+    private static Map<String, Object> getDatabaseConsumer(@NotNull DBTTask task) {
+        return JSONUtils.getObject(JSONUtils.getObject(task.getProperties(), PROP_CONFIGURATION), DATABASE_CONSUMER);
     }
 
     /**
@@ -513,7 +608,7 @@ final class TaskScheduler implements DBTTaskListener {
      */
     private static boolean isDatabaseTarget(@NotNull DBTTask task) {
         return DTSavedTasks.isTransferTask(task.getType())
-            && !JSONUtils.getObject(JSONUtils.getObject(task.getProperties(), PROP_CONFIGURATION), DATABASE_CONSUMER).isEmpty();
+            && !getDatabaseConsumer(task).isEmpty();
     }
 
     private static boolean isPasswordMissing(@NotNull DBPDataSourceContainer container) {
@@ -540,11 +635,15 @@ final class TaskScheduler implements DBTTaskListener {
     }
 
     /**
-     * Why the scheduled task does not run on this computer now, or null: its connection is not here, the native tool has
+     * Why the scheduled task does not run on this computer now, or null: its schedule can't be read, its connection is not here, the native tool has
      * no local client (Chromite does not download one), or the task was changed after the schedule was turned on.
      */
     @Nullable
     static String getNotRunnableReason(@NotNull DBTTask task) {
+        ScheduleTiming timing = readTiming(task);
+        if (timing != null && timing.getProblem() != null) {
+            return timing.getProblem();
+        }
         DBPDataSourceContainer container = getConnection(task);
         if (container == null) {
             return DatabaseTasksMessages.tasks_schedule_no_connection;
@@ -621,6 +720,10 @@ final class TaskScheduler implements DBTTaskListener {
                     return isConsentValid(t);
                 }
             });
+        } catch (DBTTaskRunningException e) {
+            // Started by hand between the scheduler's check and here
+            entry.skipped(ToolsMessages.scheduler_skipped_running);
+            return;
         } catch (Throwable e) {
             failure = e;
             log.debug("Scheduled task failed", e);
@@ -684,9 +787,13 @@ final class TaskScheduler implements DBTTaskListener {
         if (dataSource != null && container.isConnected()) {
             DBCExecutionContext context = DBUtils.getDefaultContext(dataSource, false);
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
-            return txnManager != null && txnManager.isSupportsTransactions() && !isAutoCommit(txnManager);
+            return isManualCommit(txnManager);
         }
         return !container.isDefaultAutoCommit();
+    }
+
+    static boolean isManualCommit(@Nullable DBCTransactionManager txnManager) {
+        return txnManager != null && txnManager.isSupportsTransactions() && !isAutoCommit(txnManager);
     }
 
     private static boolean isAutoCommit(@NotNull DBCTransactionManager txnManager) {

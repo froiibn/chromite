@@ -473,7 +473,7 @@ Parameters는 실행할 때와 같은 입력 폼("입력 폼")이고, 매개변�
 
 ```sql
 -- @schedule
---   every: 1m                      (또는 every: 2h / daily: 08:30 / weekdays: 08:30)
+--   every: 1m                      (또는 every: 2h / daily: 08:30 / weekdays: 8:30)
 --   target: postgres-jdbc-chr-ql|QL PostgreSQL
 --   target: microsoft-chr-ql|QL SQL Server
 --   param.min_minutes: 10
@@ -481,6 +481,9 @@ Parameters는 실행할 때와 같은 입력 폼("입력 폼")이고, 매개변�
 --   enabled: true
 ```
 
+- 읽을 수 없는 값(시각, 간격, `condition`)이나 시각이 없는 블록은 그 쿼리의 예약만 멈춘다([task-scheduling.md](task-scheduling.md) "저장"의 "읽을 수 없는
+  일정"). 트리의 쿼리에 경고 점과 까닭("every: 99999999999m (읽을 수 없음)")이 붙고, Scheduled Queries의 Schedule 열과 Schedule… 대화상자에도 보인다.
+  쿼리를 고쳐 저장해도 그 값은 파일에 그대로 남고, Schedule…에서 확인을 누르면 새 일정으로 바뀐다. Run Now는 그 까닭으로 오류를 기록한다.
 - 대상은 `데이터 소스 ID|이름`이다. 실행할 때 ID → 이름 순으로 찾는다(공유한 쿼리가 동료 PC에서도 맞는 연결을 찾음).
 - 쿼리 창의 저장(Ctrl+S)은 파일의 예약 블록을 그대로 둔다(예약은 Schedule…에서만 바뀜). 열린 편집 창이 오래된 예약을 덮어쓰지 않게 하기 위해서다.
 
@@ -496,21 +499,36 @@ Parameters는 실행할 때와 같은 입력 폼("입력 폼")이고, 매개변�
   `ScheduleTiming`(`QueryLibrarySchedule`이 상속), 타이머·겹침 건너뛰기·일시 정지·시작과 정지는 `RunScheduler`이고, `QueryScheduler`는 쿼리 항목이
   무엇을 실행하고 어떻게 기록하는지만 정한다. 시작과 정지는 Query Library 창이 아니라 메인 창이 한다. 아래 동작은 그대로다.
 - 데몬 스레드 하나의 타이머(`ScheduledExecutorService`, 15초 간격)가 다음 실행 시각이 지난 예약을 고르고, 실행은 쿼리마다 `AbstractJob` 하나로 한다(EDT 아님).
-- 같은 쿼리의 앞 실행이 아직 돌면 이번 실행은 건너뛰고 로그와 기록(`SKIPPED`)에 남긴다(겹쳐 돌지 않음).
+- 같은 쿼리의 앞 실행이 아직 돌면(Run Now 포함) 이번 실행은 건너뛰고 로그와 기록(`SKIPPED`)에 남긴다(겹쳐 돌지 않음). 쿼리 창에서 따로 실행한 것은 세지 않는다.
+- 도는 동안 지우거나 옮긴 쿼리의 예약은 그 실행이 끝나면 없어진다.
 - 예약 목록은 라이브러리를 읽을 때마다(시작, Refresh, 저장) 바뀐다. 다음 실행 시각은 지금 이후의 첫 시각이고, 간격 예약은 기록의 마지막 실행 시각에 맞춰 이어 간다.
   **꺼져 있던 동안 놓친 실행은 몰아서 하지 않는다.** 일시 정지한 예약은 다음 시각을 계속 미래로 옮겨, 다시 시작해도 바로 실행되지 않는다.
-- 메인 창을 닫으면(`MainFrame.dispose` → `RunScheduler.stop`) 타이머를 멈추고 돌고 있는 실행을 취소한다. 다음 시작 때 라이브러리를 읽으면 다시 돈다.
+- 메인 창을 닫으면(`MainFrame.dispose` → `RunScheduler.stop`) 타이머를 멈추고 돌고 있는 실행을 취소한다. 끝내기 전의 "실행 중인 작업" 질문에 "예약 쿼리 이름"으로 나온다. 다음 시작 때 라이브러리를 읽으면 다시 돈다.
 - 실행: 쿼리 창 없이 같은 엔진(`SQLQueryExecuteJob`, `SQLScriptBatches`로 GO 배치)과 같은 바인딩(`QueryParameterBinder`)을 쓴다. 대상마다 차례로 실행한다.
   - 실행마다 **격리된 실행 문맥**(`DBSInstance.openIsolatedContext`, 연결 하나)을 열고 끝나면 닫는다. 처음에는 쿼리 창과 같은 기본 문맥을 썼는데,
     80초 걸리는 예약 쿼리 뒤에 다른 예약 쿼리가 줄을 서서 다음 분에 건너뛰어졌다(2026-11-06 확인). 기본 문맥을 같이 쓰면 쿼리 창도 막히고,
     쿼리의 기본 DB/스키마 설정이 쿼리 창의 것을 바꾸므로 분리했다.
   - 대상 연결이 끊겨 있으면 **저장된 자격 증명이 있을 때만** 연결한다(`isCredentialsSaved`). 백그라운드에서 비밀번호 대화상자를 띄우지 않기 위해서다. 없으면 `SKIPPED`("password is not saved").
+  - 실행 Job은 작업 예약처럼 무인 실행이다([task-scheduling.md](task-scheduling.md) "무인 실행"): 연결 오류는 창 없이 그 까닭이 기록에 남고, 드라이버 내려받기·
+    연결 초기화 SQL·SQLite 확장처럼 물어야 하는 것은 거절되어 오류로 기록된다. Run Now도 같다(예약 실행이 어떻게 될지를 보는 것이다).
+  - **커밋하지 않은 변경**(`SQLUncommittedChanges`): 예약 실행은 커밋할지 물을 수 없고 대신 커밋하지도 않으므로, 쿼리가 스스로 커밋하지 않은 변경은 연결을 닫을 때
+    사라진다. 틀림없이 사라질 쿼리만 미리 거절하고 나머지는 보낸 뒤 서버의 답으로 정한다. 읽기로 증명된 쿼리만 보내면 `INSERT …; COMMIT`처럼 저장되는 것과
+    `DECLARE`·`EXEC`·`SHOW`처럼 바꾸는 것이 없는 것까지 거절하기 때문이다.
+    - 보내기 전(수동 커밋 연결만): 데이터나 개체를 바꾸는 문장(`SQLReadOnlyCheck.isWriting`이고 파서도 변경으로 읽은 것) 뒤에 커밋이 없으면 아무 문장도 보내지 않고
+      "실행하지 않았습니다. '연결' 연결은 수동 커밋인데…"로 기록한다. T-SQL은 한 배치 안의 COMMIT도 센다. DDL이 스스로 커밋하는 서버(MySQL, MariaDB, Oracle:
+      드라이버의 `dataDefinitionCausesTransactionCommit`)에서 DDL은 자기와 앞의 변경을 저장하는 것으로 본다.
+    - 끝난 뒤(자동 커밋 연결도): 서버가 트랜잭션에 변경이 있거나 중단됐다고 답하면(함수를 부르는 SELECT, 프로시저, 스스로 연 `BEGIN`) "변경한 내용이 저장되지 않았습니다…"라는
+      오류로 기록한다. SQL Server는 임시 테이블의 기록도 변경으로 세므로(`sp_who2`) 그 밖의 변경이 있는지 한 번 더 묻는다.
+    - 서버가 답하지 못하면(물을 방법이 없는 SQLite·H2 등, 권한 없는 계정, 있다고만 답하는 Oracle) 글을 본다. 마지막 커밋 뒤가 읽기뿐이고 내장이 아닌 함수를 부르지
+      않으면 OK, 그 밖은 "변경이 저장되지 않았을 수 있습니다…"라는 오류다. 모르는 것을 OK로 남기지 않는다.
+    - 쿼리 끝의 COMMIT이 두 오류의 해결책이다. PostgreSQL의 `nextval`과 T-SQL 밖의 임시 테이블은 잃는 것이 없어도 변경으로 보인다.
   - 확인이 필요한 문장(운영 연결 유형의 변경 문장, `confirmQueryExecution`)은 묻지 않고 실행하지 않는다(오류로 기록). 결과 집합이 너무 많을 때도 묻지 않고 멈춘다.
   - 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장이 있는 쿼리는 아무 문장도 보내지 않고 오류로 기록한다(쿼리 창과 같은 `SqlExecutionSafety.checkReadOnly`,
     2026-12-02, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 변경 문 거절").
   - 첫 결과 집합의 행 수와 열 이름 + 앞 20행(글자)만 받는다. 행 수는 연결의 최대 행 수 설정까지다.
 - 조건이 맞으면(`ALERT`) 알림 토스트(`DBPPlatformUI.showNotification`, 오류 모양, 누르면 History…)를 띄우고, 트리 노드에 빨간 점 배지를 단다
-  (`queryLibrary.alert.<id>`, History…를 열면 지움). 실행 오류는 경고 토스트로 알린다. 메일 등 외부 발송은 없다.
+  (`queryLibrary.alert.<id>`, History…를 열면 지움). 실행 오류는 경고 토스트로 알린다: 같은 서버에서
+  같은 오류가 되풀이되면 처음 한 번만 알리고 기록에만 남긴다(성공하면 다시 알림, Run Now는 늘 알림). 메일 등 외부 발송은 없다.
 
 ### 기록 (`QueryLibraryHistory`)
 
@@ -524,7 +542,7 @@ Parameters는 실행할 때와 같은 입력 폼("입력 폼")이고, 매개변�
 
 도구 막대의 시계 아이콘 또는 오른쪽 클릭 메뉴. 예약된 쿼리마다 Query, Schedule, Connections, Active here(체크 = 다시 시작, 해제 = 일시 정지, 로컬 설정),
 Next run(남은 시간), Last run, Last status. Run Now(바로 한 번), History…. 비모달, 5초마다 남은 시간을 다시 그린다.
-트리에서는 이 PC에서 켠 예약 쿼리의 보조 글자에 일정(`every minute` 등)이 붙는다.
+트리에서는 이 PC에서 켠 예약 쿼리의 보조 글자에 일정(`every minute` 등)이 붙는다(읽을 수 없는 일정은 켜지 않았어도).
 
 ## 공유 (④)
 
@@ -810,3 +828,7 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
 - 2026-12-26 `chromite/task-727-default-database-not-applied`(앱 변경 727): 머리말의 Database·Schema를 쓸 수 없으면 실행하지 않음(`QueryDefaults`,
   `DBExecUtils.findDefaultObjects`). 전에는 조용히 연결의 기본 DB에서 실행됐다. SQL Server의 Schema 칸을 끔. "머리말 DB를 쓸 수 없을 때". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 라이브러리 쿼리의 실행과 예약 실행, 쿼리 창의 DB 선택, 기본값으로 설정, 데이터 전송 작업, Agent의 `database`·`schema` 인수.
+- 2026-12-26 `chromite/task-725-scheduled-runs`(결함 725): 예약 실행의 결함. 수동 커밋 연결의 변경이 사라졌는데 OK로 기록되던 것, 연결 실패가 모달 오류 창으로
+  창을 막던 것(이제 기록에 까닭, 되풀이되는 오류의 토스트는 한 번), 도는 동안 지운 쿼리가 계속 돌던 것, 읽을 수 없는 간격 하나가 라이브러리 전체를 비우던 것,
+  `daily: 8:00`이 매시간이 되던 것, 끝낼 때 "실행 중인 작업"에 나오지 않던 것. "예약 실행", [task-scheduling.md](task-scheduling.md). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: 예약 쿼리와 Run Now, 라이브러리 읽기와 쿼리 저장(머리말), 끝낼 때의 질문.

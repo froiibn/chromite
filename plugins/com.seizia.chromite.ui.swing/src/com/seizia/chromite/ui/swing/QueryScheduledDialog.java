@@ -40,6 +40,7 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-11-06 Query Library ③: 최초 작성 (docs/chromite/swing-query-library.md "예약 실행")
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
+ * - 2026-12-26 일정을 읽을 수 없는 쿼리는 일정 칸에 그 까닭을 보이고 다음 실행 시각을 보이지 않음(결함 725)
  */
 final class QueryScheduledDialog extends JDialog {
 
@@ -178,7 +179,8 @@ final class QueryScheduledDialog extends JDialog {
                 case 2 -> schedule == null ? "" : schedule.getTargets().stream() //$NON-NLS-1$
                     .map(QueryLibrarySchedule.Target::name).collect(Collectors.joining(", ")); //$NON-NLS-1$
                 case 3 -> active;
-                case 4 -> entry.isRunning() ? ToolsMessages.scheduled_running : !active || schedule == null || !schedule.isEnabled() || entry.nextRun == null
+                case 4 -> entry.isRunning() ? ToolsMessages.scheduled_running
+                    : !entry.isActive() || schedule == null || !schedule.isEnabled() || entry.nextRun == null
                     ? "—" : formatNext(entry.nextRun); //$NON-NLS-1$
                 case 5 -> entry.lastRun != null ? entry.lastRun.format(TIME_FORMAT) : "—"; //$NON-NLS-1$
                 default -> entry.lastStatus == null ? "" : entry.lastStatus.getLabel() + ": " + entry.lastMessage; //$NON-NLS-1$ //$NON-NLS-2$

@@ -80,6 +80,8 @@ public class DatabaseTasksMessages extends NLS {
     public static String tasks_failed;
     public static String tasks_run_confirm_truncate;
     public static String tasks_run_confirm_recreate;
+    public static String tasks_run_confirm_target;
+    public static String tasks_run_confirm_more;
     public static String tasks_run_confirm_scripts;
     public static String tasks_loading;
     public static String tasks_edit_transfer_unsupported;
