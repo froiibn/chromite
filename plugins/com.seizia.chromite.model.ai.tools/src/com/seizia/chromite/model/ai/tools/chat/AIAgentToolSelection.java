@@ -56,6 +56,8 @@ import java.util.List;
  * - 2026-11-15 읽기 전용 연결에서 DB 종류마다 쓰는 대상을 봄(합친 backupDatabase의 PostgreSQL·MySQL 덤프는 이 컴퓨터의 파일만 씀)
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
  * - 2026-12-26 {@link AIToolPolicy#resolve}에 쓰는 대상을 넘김 (작업 721), 그 대상을 정하는 메서드를 {@link AgentTool#getWrites}로 옮김 (작업 762)
+ * - 2026-12-27 막힌 도구 가운데 사용자가 권한 정책에서 허용할 수 있는 것({@link Selection#allowable})을 구별함: 읽기 전용 연결과 회사 정책이
+ *   막은 도구도 권한 정책에서 허용하라고 알렸다 (작업 773, docs/chromite/ai-agent.md "요청 크기")
  */
 public final class AIAgentToolSelection {
 
@@ -66,11 +68,14 @@ public final class AIAgentToolSelection {
      *
      * @param otherDatabases tools that do not support the connection's database type
      * @param blocked        tools the policy blocks on the connection (or that write to a read-only connection)
+     * @param allowable      those of {@code blocked} the user can allow in the tool policy: no rule of the user lifts a
+     *                       read-only connection or the company policy
      */
     public record Selection(
         @NotNull List<AIFunctionDescriptor> tools,
         @NotNull List<String> otherDatabases,
-        @NotNull List<String> blocked
+        @NotNull List<String> blocked,
+        @NotNull List<String> allowable
     ) {
     }
 
@@ -85,13 +90,14 @@ public final class AIAgentToolSelection {
     @NotNull
     public static Selection select(@Nullable DBPDataSourceContainer connection, @NotNull List<AIFunctionDescriptor> all) {
         if (connection == null) {
-            return new Selection(all, List.of(), List.of());
+            return new Selection(all, List.of(), List.of(), List.of());
         }
         DbFamily family = DbFamily.of(connection);
         AIToolPolicy policy = AIToolPolicy.getInstance();
         List<AIFunctionDescriptor> tools = new ArrayList<>(all.size());
         List<String> otherDatabases = new ArrayList<>();
         List<String> blocked = new ArrayList<>();
+        List<String> allowable = new ArrayList<>();
         for (AIFunctionDescriptor tool : all) {
             if (tool.getParameter(AIToolConnections.PARAM_CONNECTION) == null) {
                 tools.add(tool);
@@ -107,11 +113,14 @@ public final class AIAgentToolSelection {
             boolean readOnlyWrite = access.isWrite() && writes == AIToolWrites.DATABASE && connection.isConnectionReadOnly();
             if (readOnlyWrite || policy.resolve(connection, tool, access, writes).permission() == AIToolPermission.BLOCKED) {
                 blocked.add(tool.getId());
+                if (!readOnlyWrite && AIToolPolicy.getCompanyLimit(connection, tool.getId(), access) != AIToolPermission.BLOCKED) {
+                    allowable.add(tool.getId());
+                }
                 continue;
             }
             tools.add(tool);
         }
-        return new Selection(tools, otherDatabases, blocked);
+        return new Selection(tools, otherDatabases, blocked, allowable);
     }
 
     private static boolean supports(@NotNull AIFunctionDescriptor tool, @NotNull DbFamily family) {

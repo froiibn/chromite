@@ -34,6 +34,7 @@ import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
 import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.tools.internal.AIToolsMessages;
 import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -221,6 +222,7 @@ import java.util.concurrent.locks.ReentrantLock;
  *   (작업 747, docs/chromite/ai-agent.md "호출이 시작하는 DB와 스키마")
  * - 2026-12-26 공유 세션에서 다른 세션이 결과를 읽는 동안의 취소({@link StatementBlock}): 버리지 않고 문맥이 미뤘다가 보낸다
  *   (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
  */
 public final class AgentSql {
 
@@ -599,9 +601,9 @@ public final class AgentSql {
                         noteMoved(monitor, agentContext, family, autoCommit, partial.getResult());
                     }
                 }
-                throw new DBException(e.getMessage(), e);
+                throw new DBException(AIToolExecutor.getMessage(e), e);
             } catch (Exception e) {
-                throw new DBException(CommonUtils.notEmpty(e.getMessage()), e);
+                throw new DBException(AIToolExecutor.getMessage(e), e);
             }
             if (mode == Mode.NATIVE && result instanceof JsonObject json) {
                 noteMoved(monitor, agentContext, family, autoCommit, json);
@@ -1002,7 +1004,7 @@ public final class AgentSql {
                     agentContext.pending = isStillOpen(dataSource, connection);
                     count++;
                 } catch (SQLException ex) {
-                    throw new DBException((commit ? "Commit" : "Rollback") + " failed: " + ex.getMessage(), ex);
+                    throw new DBException((commit ? "Commit" : "Rollback") + " failed: " + AIToolExecutor.getMessage(ex), ex);
                 } finally {
                     agentContext.lock.unlock();
                 }
@@ -1352,7 +1354,7 @@ public final class AgentSql {
                 connection.rollback();
             }
         } catch (SQLException e) {
-            throw new DBException(e.getMessage(), e);
+            throw new DBException(AIToolExecutor.getMessage(e), e);
         }
     }
 
@@ -1804,7 +1806,7 @@ public final class AgentSql {
                     }
                     // A procedure or batch may have done work before its error that the driver did not return (MySQL and
                     // MariaDB read a CALL's response at execute and drop its earlier results): run() adds the transaction state
-                    throw new PartialResultException(CommonUtils.notEmpty(error.getMessage()), error, new JsonObject(), true);
+                    throw new PartialResultException(AIToolExecutor.getMessage(error), error, new JsonObject(), true);
                 }
                 throw failure(report, messages, sql);
             }
@@ -1887,7 +1889,7 @@ public final class AgentSql {
                 result.add("messages", toJson(messages));
             }
             JsonObject firstStep = report.errorSteps.getFirst();
-            String first = report.errors.getFirst().getMessage() + (firstStep.has("line") ? " (line " + firstStep.get("line") + ")" : "");
+            String first = AIToolExecutor.getMessage(report.errors.getFirst()) + (firstStep.has("line") ? " (line " + firstStep.get("line") + ")" : "");
             String after = describeCounts(report.updateCountsAfterError, report.resultSetsAfterError, report.errors.size() - 1);
             String message;
             if (after != null) {
@@ -2205,7 +2207,7 @@ public final class AgentSql {
         void error(@NotNull SQLException error) {
             errors.add(error);
             JsonObject step = new JsonObject();
-            step.addProperty("error", AISecretMask.maskConnectionText(CommonUtils.notEmpty(error.getMessage())));
+            step.addProperty("error", AISecretMask.maskConnectionText(AIToolExecutor.getMessage(error)));
             steps.add(step);
             errorSteps.add(step);
         }

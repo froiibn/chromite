@@ -112,6 +112,8 @@ import java.util.Map;
  *   부분을 지움 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-24 {@code runScript} 항목의 오류 글에서도 연결 문자열의 비밀번호를 가림({@link AISecretMask})
  *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
+ * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}). {@code validateSql}은 그런 오류를 오류 없음으로
+ *   읽었다 (작업 773)
  */
 public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -228,7 +230,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
                             firstError = e;
                             firstFailed = i + 1;
                         }
-                        item.addProperty("error", AISecretMask.maskNullable(e.getMessage()));
+                        item.addProperty("error", AISecretMask.maskNullable(AIToolExecutor.getMessage(e)));
                         // A statement (a GO batch) that failed after it had returned something, or went on after its error
                         if (e instanceof AgentSql.PartialResultException partial) {
                             partial.getResult().entrySet().forEach(x -> item.add(x.getKey(), x.getValue()));
@@ -251,7 +253,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
                 json.add("results", list);
                 if (firstError != null) {
                     // A script with a failed statement is a failed call, whose result still lists what every statement did
-                    String message = failed + " of " + statements.size() + " statements failed; statement " + firstFailed + ": " + firstError.getMessage();
+                    String message = failed + " of " + statements.size() + " statements failed; statement " + firstFailed + ": " + AIToolExecutor.getMessage(firstError);
                     if (ranAfter > 0) {
                         json.addProperty("ranAfterError", ranAfter + " statement(s) after the first failed one ran. " +
                             "The error did not undo them; transactionNote says whether they are committed.");
@@ -401,7 +403,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
                 statement.execute("EXPLAIN " + sql); //$NON-NLS-1$
                 return null;
             } catch (SQLException e) {
-                return e.getMessage();
+                return AIToolExecutor.getMessage(e);
             } finally {
                 runner.track(statement, false);
             }

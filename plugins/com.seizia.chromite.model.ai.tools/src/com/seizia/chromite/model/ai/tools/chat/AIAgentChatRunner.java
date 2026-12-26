@@ -41,6 +41,7 @@ import com.seizia.chromite.model.ai.registry.AISettingsManager;
 import com.seizia.chromite.model.ai.tools.FindTools;
 import com.seizia.chromite.model.ai.tools.internal.AIToolsMessages;
 import com.seizia.chromite.model.ai.tools.mcp.AIAgentPlaybooks;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -92,6 +93,8 @@ import java.util.regex.Pattern;
  *   (docs/chromite/ai-agent.md "별칭")
  * - 2026-12-15 카드의 분류는 실행기가 정한 분류({@code AIToolCallResult.access})다. 호출 뒤에 분류기를 다시 부르던 것을 지움: 분류 중에 거절된
  *   호출에서 예외를 삼키고 도구의 정적 분류를 카드에 넣었다 (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
+ * - 2026-12-27 시스템 프롬프트가 읽기 전용 연결과 회사 정책은 권한 정책으로 풀리지 않는다고 말하고, 화면의 이름(권한 정책 탭, 읽기 전용 연결)을
+ *   화면 언어로 부름 (작업 773, docs/chromite/ai-agent.md "요청 크기")
  */
 public final class AIAgentChatRunner {
 
@@ -414,7 +417,10 @@ public final class AIAgentChatRunner {
                 prompt.append(", marked as PRODUCTION: write tools are blocked unless the user allowed them for this connection");
             }
             if (connection.isConnectionReadOnly()) {
-                prompt.append(", read-only");
+                prompt.append(DBPCompanyPolicy.isReadOnly(connection)
+                    ? ", read-only by the company policy: only the policy's administrator can allow writes, no setting of the user"
+                    : ", read-only: no rule of the tool policy allows writes here, only turning off \"" +
+                        AIToolsMessages.chat_read_only_setting + "\" in the connection's settings");
             }
             prompt.append(". Tools use it when you omit the connection argument.\n");
             if (!CommonUtils.isEmpty(chat.getDatabase())) {
@@ -436,9 +442,15 @@ public final class AIAgentChatRunner {
     static String describeOmissions(@NotNull AIAgentToolSets.Plan selection, @NotNull AIAgentChat.ModelHistory history) {
         StringBuilder text = new StringBuilder();
         if (!selection.blocked().isEmpty()) {
-            text.append("Tools the user's policy blocks on this connection are not offered: ")
-                .append(String.join(", ", selection.blocked()))
-                .append(". If the task needs one, say so; the user can allow it in Options > Chromite Agent > Tool Policy.\n");
+            text.append("Tools blocked on this connection are not offered: ").append(String.join(", ", selection.blocked()))
+                .append(". If the task needs one, say so. ");
+            if (selection.allowable().isEmpty()) {
+                text.append("The user can't allow them in the tool policy.\n");
+            } else {
+                text.append("The user can allow ")
+                    .append(selection.allowable().size() == selection.blocked().size() ? "them" : "only " + String.join(", ", selection.allowable()))
+                    .append(" in ").append(AIToolsMessages.chat_tool_policy_path).append(".\n");
+            }
         }
         if (!selection.otherDatabases().isEmpty()) {
             text.append("Tools for other database types are not offered: ").append(String.join(", ", selection.otherDatabases()))

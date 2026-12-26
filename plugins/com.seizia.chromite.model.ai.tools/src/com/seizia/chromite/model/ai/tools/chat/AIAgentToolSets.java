@@ -70,6 +70,7 @@ import java.util.Set;
  * - 2026-11-12 최초 작성 (앱 변경 #64: 세 단계 도구 묶음, findTools, 제공자별 설정, 도구 없음 방식)
  * - 2026-11-15 짧은 설명 판이 별칭·작업 인수·추가된 판을 그대로 넘김 (docs/chromite/ai-agent.md "별칭")
  * - 2026-12-04 별칭·추가된 판 넘기기를 지움(26.2.0에서 그 메서드가 없어짐). 작업 인수는 그대로 넘긴다
+ * - 2026-12-27 {@link Plan#allowable}: 막힌 도구 가운데 사용자가 권한 정책에서 허용할 수 있는 것 (작업 773)
  */
 public final class AIAgentToolSets {
 
@@ -117,6 +118,7 @@ public final class AIAgentToolSets {
      * @param tools            the definitions to send (minimal tools with short descriptions in the minimal set)
      * @param otherDatabases   tools of the set that do not support the connection's database type
      * @param blocked          tools of the set the policy blocks on the connection
+     * @param allowable        those of {@code blocked} the user can allow in the tool policy
      * @param definitionTokens estimated tokens of the definitions
      * @param toolsOff         the provider's model can't call tools: nothing is sent
      */
@@ -125,6 +127,7 @@ public final class AIAgentToolSets {
         @NotNull List<AIFunctionDescriptor> tools,
         @NotNull List<String> otherDatabases,
         @NotNull List<String> blocked,
+        @NotNull List<String> allowable,
         int definitionTokens,
         boolean toolsOff
     ) {
@@ -248,7 +251,7 @@ public final class AIAgentToolSets {
         int contextTokens
     ) {
         if (toolsOff) {
-            return new Plan(null, List.of(), List.of(), List.of(), 0, true);
+            return new Plan(null, List.of(), List.of(), List.of(), List.of(), 0, true);
         }
         if (setting != ToolSet.AUTOMATIC) {
             return build(setting, connection, catalog, found);
@@ -277,13 +280,14 @@ public final class AIAgentToolSets {
             }
         }
         AIAgentToolSelection.Selection selection = set == ToolSet.ALL
-            ? new AIAgentToolSelection.Selection(members, List.of(), List.of())
+            ? new AIAgentToolSelection.Selection(members, List.of(), List.of(), List.of())
             : AIAgentToolSelection.select(connection, members);
         List<AIFunctionDescriptor> tools = selection.tools();
         if (set == ToolSet.MINIMAL) {
             tools = tools.stream().map(AIAgentToolSets::shortView).toList();
         }
-        return new Plan(set, tools, selection.otherDatabases(), selection.blocked(), estimateDefinitionTokens(tools), false);
+        return new Plan(set, tools, selection.otherDatabases(), selection.blocked(), selection.allowable(),
+            estimateDefinitionTokens(tools), false);
     }
 
     //////////////////////////////////////////////////////////
