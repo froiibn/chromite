@@ -40,6 +40,7 @@
 | | `ConnectionTransferException` | 읽을 수 없는 이유(파일 아님, 지원하지 않는 형식, 암호 틀림·파일 바뀜, 내용 오류) |
 | | `ForeignConnection`, `ForeignConnectionReader` | 다른 도구의 연결 하나(드라이버 단서, 주소, 사용자, 평문 비밀번호, 공급자 속성, 네트워크 처리기)와 형식별 읽기 인터페이스 |
 | | `CsvConnectionReader` | CSV 읽기 |
+| | `SsmsConnectionReader`, `HeidiSqlConnectionReader` | SQL Server Management Studio(등록된 서버 내보내기 `.regsrvr`), HeidiSQL(설정 내보내기) 읽기 |
 | | `DataGripConnectionReader`, `DbVisualizerConnectionReader`, `PgAdminConnectionReader` | DataGrip(`dataSources.xml`·`dataSources.local.xml`), DbVisualizer(`dbvis.xml`), pgAdmin 4(서버 내보내기 JSON) 읽기 |
 | | `ForeignConnectionImport` | 드라이버 고르기, 연결 설정 만들기, `ConnectionTransfer`의 가져오기 파일로 바꾸기 |
 | `plugins/com.seizia.chromite.ext.oracle` | `importer/SqlDeveloperConnectionReader`, `importer/ToadConnectionReader`, `importer/OracleImportUtils` | Oracle SQL Developer(`connections.json`/`connections.xml`)와 Toad(연결 내보내기 XML) 읽기 |
@@ -168,6 +169,8 @@
 | Navicat | 연결 내보내기 파일(`.ncx`, File > Export Connections) | 연결 이름, DB 종류(`ConnType`), 호스트, 포트, DB, 사용자 | 읽지 않음(Navicat이 암호화한 값) |
 | MySQL Workbench | `connections.xml`(Windows `%APPDATA%\MySQL\Workbench`, macOS `~/Library/Application Support/MySQL/Workbench`, Linux `~/.mysql/workbench`) | 연결 이름, 호스트, 포트, 기본 스키마, 사용자, SSH 터널, SSL. 드라이버는 늘 MySQL | 읽지 않음(`password`·`sshPassword` 키를 건너뜀. 도구는 비밀번호를 자기 보관소에 둔다) |
 | SQuirreL SQL | 별칭 파일 `SQLAliases23.xml`(`~/.squirrel-sql`, 같은 폴더 `SQLDrivers.xml`을 함께 읽음) | 별칭 이름, JDBC URL(호스트·포트·DB를 뽑음), 사용자, 드라이버 이름·클래스 | 별칭의 평문 `password` |
+| SQL Server Management Studio | 등록된 서버 내보내기 파일(`.regsrvr`, Registered Servers > Tasks > Export) | 이름, 그룹, 서버 주소(인스턴스, 포트), DB, 사용자, 인증 방식(Windows, Microsoft Entra), 암호화 설정. 드라이버는 늘 SQL Server | 읽지 않음(Windows 사용자의 키로 암호화한 값) |
+| HeidiSQL | 설정 내보내기 파일(`.txt`, Export settings file). 휴대용 판의 설정 파일도 같은 형식 | 세션 이름, 폴더, 서버 종류, 호스트, 포트, DB, 사용자, Windows 인증, SSH 터널, SSL | 읽지 않음(HeidiSQL이 바꿔 적은 값) |
 | CSV | 첫 줄이 열 이름: `name`(필수), `driver`(또는 `type`), `host`, `port`, `database`, `user`, 그리고 있으면 `password`, `url`, `folder`(또는 `group`), `driver_class` | 쉼표, 없으면 세미콜론·탭 구분. UTF-8(BOM 무시), UTF-8이 아니면 이 PC의 기본 인코딩. 따옴표 안의 따옴표는 두 번(RFC 4180), 역슬래시는 글자 그대로 | `password` 열(사용자가 만든 평문 파일) |
 
 감사 표(A-X4)에 SQL Workbench/J로 적혀 있던 것은 SWT `ui.config.migration`의 `sqlworkbench` 패키지이고, 이 패키지는 MySQL Workbench(`connections.xml`,
@@ -186,6 +189,7 @@
 | Navicat | `NavicatEncrypt`로 Navicat의 고정 키 암호화를 풀었다 | 풀지 않는다(원본 도구의 암호화를 풀지 않음). `Password`, SSH·HTTP 터널, SQLite 암호화 비밀번호를 읽지 않는다. 연결할 때 묻는다 |
 | SQuirreL SQL | 별칭의 `password`를 그대로 넣었다(평문) | 같음. 있는 별칭만 "비밀번호 저장"을 켠다. 별칭의 드라이버 속성은 읽지 않는다 |
 | MySQL Workbench | 읽지 않았다(`password`·`sshPassword` 키를 건너뜀). SSH는 "비밀번호 저장"을 켰다 | 같음. MySQL Workbench는 비밀번호를 이 파일이 아니라 자기 보관소("Store in Vault": Windows는 사용자 설정 폴더의 암호화한 `workbench_user_data.dat`, macOS 키체인, Linux 키링)에 둔다. SSH "비밀번호 저장"은 켜지 않는다 |
+| SQL Server Management Studio, HeidiSQL | (SWT에 없었다) | 읽지 않는다. 비밀번호 값은 담지 않고 건너뛰어 오류와 로그에도 나오지 않는다. HeidiSQL의 비밀번호는 키 없이 풀 수 있지만 원본 도구의 암호화는 풀지 않는다 |
 
 가져온 비밀번호는 Chromite 파일과 같은 길(`DataSourceRegistry.addDataSource` → 지금 쓰는 저장소, 2026-11-07부터 OS 보안 저장소)로 저장된다.
 
@@ -360,9 +364,60 @@ SSL은 SWT처럼 드라이버 속성이 아니라 MySQL 공급자의 SSL 처리�
 "서버 인증서 확인"이 켜진 연결에 CA 인증서가 없으면 연결할 때 CA 인증서를 넣으라는 오류가 난다(`MySQLDataSource.initSSL`).
 SWT와 다른 점: `parameterValues`가 없는 연결은 SWT처럼 파일 오류지만 이름이 없는 연결은 건너뛴다. SSH 터널은 "비밀번호 저장"을 끈다(SWT는 켰다).
 빠지는 것: 비밀번호(위), 서버 인증서의 호스트 이름 확인(MySQL SSL 처리기에는 인증서 확인 하나뿐이라 `useSSL` 4는 3으로 들어온다), SWT가 드라이버 속성으로 넘기던 나머지 `parameterValues`(`SQL_MODE`, `OPT_ENABLE_CLEARTEXT_PLUGIN` 같은 MySQL Workbench 설정 이름이라
-MySQL JDBC 드라이버의 속성이 아니다), Kerberos 인증(SWT는 드라이버가 `…ldap_kerberos`면 인증 방식 `mysql_krb5`와 `krb5` 경로를 넣었다. 다른 도구의 연결에는 인증 방식을
-둘 곳이 없어 보통 연결로 가져온다), 소켓·명명된 파이프 연결 방식, 서버 관리 설정(`server_instances.xml`).
+MySQL JDBC 드라이버의 속성이 아니다), Kerberos 인증(SWT는 드라이버가 `…ldap_kerberos`면 인증 방식 `mysql_krb5`와 `krb5` 경로를 넣었다.
+보통 연결로 가져온다), 소켓·명명된 파이프 연결 방식, 서버 관리 설정(`server_instances.xml`).
 연결 목록 아래에 연결이 없는 파일(예: Navicat 내보내기)은 오류가 아니라 "연결을 찾지 못했습니다"로 끝난다(SWT처럼 루트 이름을 보지 않는다).
+
+### SQL Server Management Studio
+
+등록된 서버를 내보낸 파일(`.regsrvr`)을 읽는다. 형식은 Microsoft가 공개한 SMO 소스(`microsoft/sqlmanagementobjects`의 `RegisteredServers`와 그 시험 파일)에서 가져왔다.
+그룹과 서버가 저마다 문서 하나이고, `Parent`의 주소가 부모 문서의 별칭(`alias`)을 가리킨다. 내보내기 파일은 정해진 위치가 없어 파일 고르기의 시작 폴더를 정하지 않는다.
+
+| SSMS | Chromite |
+|---|---|
+| `Name` (없으면 서버 주소) | 연결 이름 |
+| `Parent`를 따라 올라간 `ServerGroup`의 `Name` | 그룹. SSMS가 정한 맨 위 그룹(`DatabaseEngineServerGroup` 등)은 뺀다. 이름 안의 `/`는 `-`로(Chromite에서는 그룹을 나누는 글자) |
+| 연결 문자열의 `data source`, 없으면 `ServerName` | 호스트와 포트. `tcp:` 같은 앞부분은 떼고 `.`과 `(local)`은 `localhost`. 포트가 있으면 인스턴스 이름은 뺀다(SqlClient도 쓰지 않는다) |
+| `initial catalog`, `user id` | DB, 사용자 |
+| `integrated security`, 연결 문자열이 없는 서버(중앙 관리 서버의 구성원) | 인증 방식 Windows(`sqlserver_windows`) |
+| `authentication` | Microsoft Entra 암호, 통합, MFA, 관리 ID에 맞는 인증 방식 |
+| `encrypt`, `host name in certificate`, `application intent`, `multi subnet failover` | 같은 뜻의 드라이버 속성. `encrypt`가 없거나 모르는 값이면 넣지 않는다(드라이버 기본값: 암호화하고 인증서를 확인) |
+| `trust server certificate=True` | "서버 인증서 신뢰" |
+| (늘) | 드라이버 `sqlserver:microsoft` |
+
+연결 문자열은 ADO.NET 규칙으로 읽는다(따옴표, 키의 공백과 대소문자 무시). 데이터베이스 엔진이 아닌 서버(Analysis Services 등)와 최근 연결 목록(`MruSqlConnectionsGroup`)은 건너뛴다.
+XML이 깨진 파일은 줄 번호만 알린다: XML 해석기의 문구에는 파일 내용의 일부가 들어가, 손으로 만든 파일의 평문 비밀번호가 나올 수 있다.
+
+빠지는 것: 비밀번호, 설명, 색, 나머지 연결 문자열 값(시간 제한, 패킷 크기, Always Encrypted 등), `OtherParams`, Entra의 서비스 주체·기본·장치 코드 인증(보통 로그인으로 들어온다).
+JDBC 드라이버는 명명된 파이프와 LocalDB로 연결하지 못한다. 파이프는 그 서버의 이름으로 들어오고, `(localdb)\이름`은 그대로 들어와 연결되지 않는다.
+
+### HeidiSQL
+
+HeidiSQL의 "설정 내보내기"가 만든 파일을 읽는다. 형식과 값의 뜻은 HeidiSQL의 공개 소스(`apphelpers.pas`, `dbconnection.pas`, `dbstructures.pas`, `const.inc`)에서 가져왔다.
+한 줄이 `Servers\폴더\이름\값이름`, 값의 형식, 값이고 `<|||>`로 나눈다. `Folder` 값이 있는 경로는 폴더다. 이 파일에는 프로그램 설정, 쿼리 기록, 비밀번호가 함께 있어 아래 값만 읽는다.
+파일 고르기의 시작 폴더를 정하지 않는다.
+
+| HeidiSQL | Chromite |
+|---|---|
+| 경로의 이름과 폴더 | 연결 이름, 그룹(이름 안의 `/`는 `-`로) |
+| `NetType`: MySQL·MariaDB 계열 | 드라이버 `mysql:mysql8`. 마지막에 연결한 서버의 버전(`ServerVersionFull`)에 MariaDB가 있으면 `mysql:mariaDB` |
+| `NetType`: SQL Server, PostgreSQL, SQLite, Firebird, InterBase, ClickHouse | 그 드라이버. InterBase는 드라이버가 없어 알 수 없는 종류 |
+| `Host`, `Port`, `User` | 호스트, 포트, 사용자. SQL Server의 주소는 SSMS와 같게 읽는다. MySQL의 명명된 파이프는 `localhost` |
+| `Databases` | 하나일 때 DB. 여럿(`;`)은 보일 DB의 목록이라 넣지 않는다 |
+| `Host`(SQLite) | DB 파일. 여럿(`|`)이면 첫 파일 |
+| `WindowsAuth`(SQL Server) | 인증 방식 Windows |
+| `SSHtunnelActive`(없으면 SSH 종류의 연결), `SSHtunnelHost`(없으면 `Host`), `SSHtunnelHostPort`, `SSHtunnelUser`, `SSHtunnelPrivateKey` | SSH 터널("비밀번호 저장" 꺼짐) |
+| `SSL_Active`, `SSL_CA`, `SSL_Cert`, `SSL_Key`, `SSL_Cipher`, `SSL_Verification` | 아래 표 |
+
+| `SSL_Verification` | MySQL·MariaDB | PostgreSQL | SQL Server |
+|---|---|---|---|
+| 0 확인 안 함 | 처리기 켬, "SSL 필요"와 "서버 인증서 확인" 끔 | `sslmode=require` | "서버 인증서 신뢰" |
+| 1 인증 기관 | 둘 다 켬 | `verify-ca` | 드라이버 기본값(암호화하고 인증서를 확인) |
+| 2 인증 기관과 호스트 이름, 없거나 모르는 값 | 둘 다 켬(호스트 이름 확인은 따로 없다) | `verify-full` | 드라이버 기본값 |
+
+SSL을 켜지 않은 연결에는 아무것도 넣지 않아 Chromite 드라이버의 기본값으로 연결한다. SQL Server는 암호화하고 인증서를 확인하므로, 스스로 서명한 인증서의 서버는 연결 설정에서 "서버 인증서 신뢰"를 켜야 한다.
+
+빠지는 것: 비밀번호와 SSH 비밀번호, SQLite 암호화 설정(`Databases`에 들어 있다), `AdditionalParams`, 설명, 색, 시작 스크립트, 시간 제한, 압축, MySQL의 Windows 인증, ClickHouse의 포트(MySQL 프로토콜의 포트라 JDBC 드라이버가 쓰지 못한다).
 
 ## upstream·SWT 대비
 
@@ -483,8 +538,26 @@ OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에�
 빌드: 전체 제품 빌드(`-Pproduct-chromite-swing`) BUILD SUCCESS. 회귀 테스트는 요청이 없어 만들지 않았다.
 확인하지 못한 것: 실제 Navicat·SQuirreL·MySQL Workbench가 만든 파일, 가져온 연결로 실제 서버에 연결.
 
+## 확인 결과 (2026-12-28, SQL Server Management Studio·HeidiSQL)
+
+빌드 결과물을 빈 작업 공간으로 한국어로 띄우고, 우리 프로세스에 붙인 테스트 에이전트가 메뉴 흐름(원본 고르기, 파일 고르기, 미리 보기, 결과)을 Swing API로 조작했다. 견본은 공개 소스의 형식으로 지어낸 이름과
+가짜 비밀번호 표지로 만들었다.
+
+| # | 확인 | 결과 |
+|---|---|---|
+| 1 | `.regsrvr` 9개 서버(그룹 두 겹, 이름에 `/`, 중앙 관리 서버 구성원, Analysis Services, 최근 연결) | 7개 미리 보기. 주소의 `tcp:`·`np:`·인스턴스·포트, 따옴표가 있는 연결 문자열, 인증 방식, 암호화 설정이 표대로 저장됨 |
+| 2 | HeidiSQL 설정 13개 세션(폴더 두 겹, 서버 종류 12가지, 쿼리 기록과 깨진 줄) | 13개 미리 보기, InterBase만 알 수 없는 종류. SSH 터널과 SSL이 표대로 저장됨 |
+| 3 | 같은 파일 다시 | 13개 모두 "그룹에 같은 이름", 건너뜀 |
+| 4 | 깨진 XML, 다른 XML, 설정이 아닌 글 | "이 파일에서 연결을 읽을 수 없습니다"와 이유. 깨진 XML은 줄 번호만 |
+| 5 | 비밀번호 표지를 작업 공간·설정·데이터·로그에서 검색(UTF-8, UTF-16) | 0건 |
+| 6 | 가져온 연결로 시험 서버에 연결(SQL Server 암호화 켬·끔, MariaDB SSL, PostgreSQL) | 연결됨 |
+
+확인하지 못한 것: 실제 SSMS와 HeidiSQL이 만든 파일, Windows 인증과 Entra 인증, SSH 터널, MySQL 8 드라이버로 연결.
+
 ## 변경 이력
 
+- 2026-12-28 다른 도구에서 가져오기에 SQL Server Management Studio와 HeidiSQL(작업 944, `chromite/task-944-import-ssms-heidisql`): 읽기 클래스 두 개, 다른 도구의 연결에 인증 방식, MySQL SSL 처리기를 만드는 공용 코드.
+  비밀번호를 가져오지 않는 파일의 안내를 "가져올 비밀번호가 없습니다"로(파일에는 있을 수 있다). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 회사 정책이 주는 연결은 내보내지 않고, 가져온 연결로 바꾸지 않음(작업 740, `chromite/task-740-company-policy-connections`, [company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 다른 도구에서 가져오기에 Navicat, SQuirreL SQL, MySQL Workbench(앱 변경 409, 감사 P26·A-X4): 모델 읽기 클래스 두 개, 원본 고르기 목록과 SQuirreL 파일 고르기 시작 폴더,
   비밀번호 안내에 SQuirreL. MySQL Workbench(감사 표의 "SQL Workbench/J"는 MySQL Workbench를 읽던 SWT `sqlworkbench` 패키지): 모델 읽기 클래스, SSH 터널과 SSL 처리기(`useSSL` 단계를 "SSL 필요"·"서버 인증서 확인"으로),

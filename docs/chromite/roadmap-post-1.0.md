@@ -44,7 +44,7 @@
 |---|---|---|
 | 11 | 알림 | 오래 열린 트랜잭션, 차단 체인, 디스크·세션 임계치. **2026-12-27 차단 체인, 오래 열린 트랜잭션, 세션 임계치 구현**([server-alerts.md](server-alerts.md), 연결 유형 옵션, 기본 꺼짐). 남은 것: 디스크(SQL Server 볼륨, Oracle 테이블스페이스) |
 | 12 | 범용 작업 예약 | 백업·스크립트·내보내기를 정해진 시간에 실행. **2026-11-12 앞당겨 구현**([task-scheduling.md](task-scheduling.md), 앱 변경 #104): 모든 저장된 작업 형식, Chromite가 실행 중일 때만. 남은 것: OS 스케줄러(Chromite가 꺼져 있어도 실행, 2026-11-06 기각), 활성 프로젝트 밖의 작업, 실행 기록 여러 개 보기 |
-| 13 | 감사 표 남은 항목 | 실행 중 세션의 격리 수준 바꾸기, PostgreSQL·MySQL 실제 실행 계획(두 번 실행하지 않는 설계), 다른 도구에서 연결 가져오기 나머지 |
+| 13 | 감사 표 남은 항목 | 열린 세션의 격리 수준 바꾸기는 **2026-12-15 구현**([transactions.md](transactions.md)). 다른 도구에서 연결 가져오기에 SQL Server Management Studio와 HeidiSQL은 **2026-12-28 구현**([connection-transfer.md](connection-transfer.md)). MySQL·MariaDB의 실제 실행 계획은 하지 않는다: 문장을 한 번 더 실행해야만 얻을 수 있다. 남은 것: `data-sources.json`에서 가져오기, PostgreSQL의 실제 실행 계획(두 번 실행하지 않는 설계) |
 
 ### 조직 배포
 
@@ -81,3 +81,4 @@
 - 2026-12-27 6번 데이터 비교의 첫 부분(`chromite/task-833-data-compare`). 표에 한 것과 남은 것.
 - 2026-12-27 6번 차이를 반영하는 스크립트(`chromite/task-833b-data-compare-script`).
 - 2026-12-27 6번 여러 테이블을 한 번에 비교(`chromite/task-833c-data-compare-tables`). 6번에 남은 것은 없다.
+- 2026-12-28 13번의 한 것과 남은 것을 고침(`chromite/task-944-import-ssms-heidisql`): 격리 수준은 이미 구현됨, MySQL·MariaDB의 실제 실행 계획은 하지 않음, SQL Server Management Studio와 HeidiSQL에서 가져오기.
