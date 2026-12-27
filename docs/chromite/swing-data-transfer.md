@@ -1650,6 +1650,7 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
 
 - 증상
   - SQLite끼리 테이블을 복사하면 GeoPackage 값이 `POINT (1 2)` 글자가 되고 SRID가 없어졌다. NULL은 `com.seizia…DBGeometry@1b2c3d` 같은 Java 객체 이름이 되었다.
+  - MySQL·MariaDB의 NULL 기하를 다른 DB의 글자 열로 옮겨도 객체 이름이 저장되었다. PostgreSQL의 NULL 배열은 `[NULL]`이라는 글자가 되고, 숫자·참거짓·날짜·UUID 열에서는 거절되었다.
   - 머리말보다 짧은 이진 값이 있으면 내보내기가 멈췄다.
 - 고침
   - **읽은 그대로 쓴다.** GeoPackage 값은 읽은 바이트를 함께 갖는다(`SQLiteGeometryValueHandler.GeoPackageGeometry`). 고치지 않은 값은 그 바이트로 저장하므로 바이트 순서와 범위(envelope), SRID가 그대로다.
@@ -1657,9 +1658,12 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
     - GeoPackage 열: 다른 DB의 기하와 WKT 글자를 GeoPackage 값으로 바꾼다. SRID가 없는 값은 열의 SRID를 받는다. 빈 글자는 숫자 열처럼 NULL이 되고, WKT가 아닌 글자는 값과 열을 말하며 거절한다.
     - 글자 열: WKT로 쓴다.
     - 값이 없는 열: 기하는 GeoPackage 값, 글자는 글자다.
+  - **감싼 NULL은 NULL이다.** 기하나 배열처럼 객체 안에 든 NULL을 글자, 긴 글자, 숫자, 참거짓, UUID, 날짜와 시각 처리기가 모두 NULL로 본다.
+  - **객체 이름을 저장하지 않는다.** 글자로 나타낼 수 없는 값은 글자 열에서 거절한다(`JDBCAbstractValueHandler.getTextForm`).
 - 확인
   - SQLite끼리 복사: 두 바이트 순서, 범위가 있는 값, Z가 있는 값, 짧은 이진 값, NULL이 같은 바이트다. WKT 열은 글자 그대로다.
   - MySQL과 MariaDB의 점(SRID 4326), 선(SRID 없음), NULL: SQLite의 빈 열, 글자 열, GeoPackage 열과 SQL Server, PostgreSQL, Oracle의 글자 열.
+  - PostgreSQL의 배열, `point`, `jsonb`와 그 NULL: SQL Server, MySQL, Oracle, SQLite의 글자 열. NULL 배열: MariaDB, SQL Server, Oracle의 숫자, 참거짓, UUID, 날짜, 시각, 이진 열.
   - CSV 가져오기: GeoPackage 열과 글자 열.
 - 남은 것
   - MySQL·MariaDB의 기하 열을 SQLite의 새 테이블로 옮기면 열이 `BLOB`이 되고 값은 WKT 글자다. SRID가 없어진다.
@@ -2040,5 +2044,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-28 SQLite의 형식 없는 열을 형식 없이 만들고 그 열의 이진 값을 바이트로 넣음(작업 960, [sqlite-untyped-columns.md](sqlite-untyped-columns.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 SQLite로 보내는 날짜와 시각을 밀리초 대신 글로 씀(작업 969, [sqlite-date-text.md](sqlite-date-text.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 다른 DB의 글 열을 SQLite에서 글 열로 만들고, CLOB과 XML을 글로 저장함(작업 971, [sqlite-type-mapping.md](sqlite-type-mapping.md)). 회귀 테스트는 실행하지 않았다.
-- 2026-12-28 "기하 값"(작업 980, `chromite/task-980-geometry-values`): SQLite의 기하를 열이 담은 형식과 바이트 그대로 씀.
-  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1의 기하 열
+- 2026-12-28 "기하 값"(작업 980, `chromite/task-980-geometry-values`): SQLite의 기하를 열이 담은 형식과 바이트 그대로 쓰고, 감싼 NULL을 NULL로 넣고, 객체 이름 대신 거절함.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1의 기하 열, 모든 DB의 글자·숫자·날짜 열로 가는 전송, SQL 생성과 SQL 내보내기

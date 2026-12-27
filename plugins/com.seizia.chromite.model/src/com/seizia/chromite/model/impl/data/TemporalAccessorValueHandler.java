@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -56,6 +57,7 @@ import java.util.Date;
  *   docs/chromite/swing-data-transfer.md "값이 될 수 없는 것").
  * - 2026-12-28 Chromite: a typed text without an offset is one of the zone that the options show timestamps in (task 941,
  *   docs/chromite/date-input.md).
+ * - 2026-12-28 Chromite: a wrapped NULL is NULL, it was refused (task 980, docs/chromite/swing-data-transfer.md "기하 값").
  */
 public abstract class TemporalAccessorValueHandler extends BaseValueHandler implements DBDValueHandlerConfigurable {
 
@@ -83,7 +85,7 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException
     {
-        if (object == null) {
+        if (DBUtils.isNullValue(object)) {
             return null;
         } else if (object instanceof TemporalAccessor) {
             return object;

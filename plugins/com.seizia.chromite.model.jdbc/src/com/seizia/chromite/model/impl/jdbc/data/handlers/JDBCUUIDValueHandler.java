@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.jdbc.data.handlers;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -32,6 +33,9 @@ import java.util.UUID;
 
 /**
  * UUID type support
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 감싼 NULL도 NULL로 둠: 거절했다 (작업 980, docs/chromite/swing-data-transfer.md "기하 값")
  */
 public class JDBCUUIDValueHandler extends JDBCObjectValueHandler {
 
@@ -46,7 +50,7 @@ public class JDBCUUIDValueHandler extends JDBCObjectValueHandler {
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException
     {
-        if (object == null) {
+        if (DBUtils.isNullValue(object)) {
             return null;
         } else if (object instanceof UUID) {
             return object;

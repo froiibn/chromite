@@ -19,6 +19,8 @@ package com.seizia.chromite.model.impl.jdbc.data.handlers;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBValueFormatting;
+import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -27,6 +29,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.BaseValueHandler;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
@@ -34,6 +37,10 @@ import java.sql.SQLException;
 
 /**
  * Base JDBC value handler
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 글자로 저장할 값의 글자를 정하는 {@link #getTextForm}. 글자로 나타낼 수 없는 값은 Java 객체 이름이 저장되었다
+ *   (작업 980, docs/chromite/swing-data-transfer.md "기하 값")
  */
 public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
 
@@ -72,6 +79,26 @@ public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
         catch (SQLException e) {
             throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
         }
+    }
+
+    /**
+     * The text of a value for a text column. A value of a type that has no text form is refused: {@code toString()} would
+     * give the name of its Java class.
+     */
+    @NotNull
+    protected static String getTextForm(@NotNull Object value, @NotNull DBSTypedObject type) throws DBCException {
+        String text = DateTimeDataFormatter.toText(value);
+        Object rawValue = value instanceof DBDValue wrapped ? wrapped.getRawValue() : null;
+        if (text.equals(getObjectName(value)) || rawValue != null && text.equals(getObjectName(rawValue))) {
+            throw DBValueFormatting.getNotBoundError(value, type);
+        }
+        return text;
+    }
+
+    @NotNull
+    private static String getObjectName(@NotNull Object value) {
+        // As Object.toString() writes it
+        return value.getClass().getName() + "@" + Integer.toHexString(value.hashCode());
     }
 
     @Nullable
