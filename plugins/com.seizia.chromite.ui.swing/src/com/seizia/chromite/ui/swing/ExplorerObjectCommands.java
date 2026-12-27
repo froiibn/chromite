@@ -224,6 +224,8 @@ import java.util.function.Supplier;
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-27 {@link #runChange}가 여러 문장 사이에서 취소되면 적용한 문장과 하지 않은 문장을 알림. 전에는 다 된 것처럼 끝났다 (작업 837,
  *   docs/chromite/swing-explorer-object-actions.md "실행 중 취소")
+ * - 2026-12-27 {@link #runChange}가 여러 문장 가운데서 실패해도 적용한 문장과 하지 않은 문장을 알림. 전에는 실패한 개체의 이름만 보였다 (작업 844,
+ *   docs/chromite/swing-explorer-object-actions.md "실행 중 실패")
  */
 final class ExplorerObjectCommands {
 
@@ -324,9 +326,9 @@ final class ExplorerObjectCommands {
     }
 
     /**
-     * What a canceled change left: the script of the statements that stay in the database and of those that do not.
+     * What a canceled or failed change left: the script of the statements that stay in the database and of those that do not.
      */
-    private record CanceledChange(@NotNull String appliedScript, @NotNull String notAppliedScript) {
+    private record PartialChange(@NotNull String appliedScript, @NotNull String notAppliedScript) {
     }
 
     @FunctionalInterface
@@ -1334,27 +1336,36 @@ final class ExplorerObjectCommands {
             });
         } catch (DBException e) {
             // Objects changed before the failing one or the cancel stay changed (each command commits); the rest are discarded
-            CanceledChange canceled = ErrorText.isUserCancel(e) ? getCanceledChange(prepared, saved[0]) : null;
+            PartialChange partial = getPartialChange(prepared, saved[0]);
             discard(prepared.changes());
-            if (canceled != null) {
-                ScriptPreviewDialog.showCanceled(window, title, canceled.appliedScript(), canceled.notAppliedScript());
+            if (partial != null && ErrorText.isUserCancel(e)) {
+                ScriptPreviewDialog.showCanceled(window, title, partial.appliedScript(), partial.notAppliedScript());
                 return false;
             }
             String objectName = current[0] == null ? "" : ObjectExplorerPanel.getObjectFullName(current[0]); //$NON-NLS-1$
-            DBWorkbench.getPlatformUI().showError(title, NLS.bind(errorMessage, objectName), e);
+            String message = NLS.bind(errorMessage, objectName);
+            if (partial == null) {
+                DBWorkbench.getPlatformUI().showError(title, message, e);
+            } else {
+                DBPDataSource dataSource = current[0] == null ? null : current[0].getDataSource();
+                SwingPlatformUI.showPartialError(title, message, NLS.bind(
+                    DBExecUtils.isAnswerLost(dataSource, e) ? ToolsMessages.script_error_partial_lost : ToolsMessages.script_error_partial,
+                    partial.appliedScript().strip(), partial.notAppliedScript().strip()), e);
+            }
             return false;
         }
         return true;
     }
 
     /**
-     * What a canceled change left, before its commands are discarded.
+     * What a canceled or failed change left, before its commands are discarded. Statements that take the session elsewhere
+     * and back (SQL Server's USE) are listed too: the list may be run again, and the others are right only in their place.
      *
      * @param saved how many of the changes were saved completely; the next one may have run in part
      * @return null when nothing was applied
      */
     @Nullable
-    private static CanceledChange getCanceledChange(@NotNull PreparedChange prepared, int saved) {
+    private static PartialChange getPartialChange(@NotNull PreparedChange prepared, int saved) {
         List<DBEPersistAction> applied = new ArrayList<>();
         List<DBEPersistAction> notApplied = new ArrayList<>();
         for (int i = 0; i < prepared.changes().size(); i++) {
@@ -1381,7 +1392,7 @@ final class ExplorerObjectCommands {
             return null;
         }
         DBPDataSource dataSource = prepared.changes().getFirst().context().getExecutionContext().getDataSource();
-        return new CanceledChange(
+        return new PartialChange(
             SQLUtils.generateScript(dataSource, applied.toArray(new DBEPersistAction[0]), false),
             SQLUtils.generateScript(dataSource, notApplied.toArray(new DBEPersistAction[0]), false));
     }

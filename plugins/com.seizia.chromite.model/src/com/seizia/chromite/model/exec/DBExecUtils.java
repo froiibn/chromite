@@ -124,6 +124,8 @@ import java.util.function.UnaryOperator;
  *   사용자의 세션을 다시 연결하면 안 된다 (작업 816, docs/chromite/server-alerts.md "알림 세션")
  * - 2026-12-27 {@link #executePersistActions}가 실행한 수를 돌려줌. 전에는 취소되어도 다 실행한 것처럼 돌아갔다
  *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 {@link #isCanceledByUser}: 여러 문장을 실행하는 곳이 드라이버의 취소 오류를 실패로 알리지 않게 (작업 844,
+ *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 public class DBExecUtils {
 
@@ -272,6 +274,15 @@ public class DBExecUtils {
             }
         }
         return isConnectionLost(dataSource, error);
+    }
+
+    /**
+     * Whether a statement's error is the driver's report of the user's own cancel ({@link #isExecutionCanceled}, and the
+     * task's monitor is canceled). A lost connection is not, nor is a commit whose answer never came: the changes may be
+     * saved.
+     */
+    public static boolean isCanceledByUser(@NotNull DBRProgressMonitor monitor, @Nullable DBPDataSource dataSource, @NotNull Throwable error) {
+        return monitor.isCanceled() && !DBCUnansweredCommitException.isCauseOf(error) && isExecutionCanceled(dataSource, error);
     }
 
     /**

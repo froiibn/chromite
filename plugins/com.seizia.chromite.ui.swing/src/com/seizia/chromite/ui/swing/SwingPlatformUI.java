@@ -129,6 +129,8 @@ import java.util.stream.Collectors;
  *   (작업 818, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@link #getDialogParent}: 오류와 질문의 주인이 진행 창이 되지 않게 함. 진행 창이 끝나면 읽지 않은 오류와 답하지 않은 질문이 함께
  *   닫혔다 (작업 843, docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
+ * - 2026-12-27 {@link #showPartialError}: 일부만 적용한 저장의 목록은 답이 오지 않은 커밋에서도 보임. 첫 문장과 함께 빠지면 앞에 적용한 것을 알 수
+ *   없다 (작업 844, docs/chromite/swing-table-designer.md "저장이 중간에 실패할 때")
  */
 public class SwingPlatformUI implements DBPPlatformUI {
 
@@ -185,16 +187,29 @@ public class SwingPlatformUI implements DBPPlatformUI {
             // The caller's sentence says that the work failed, which is not known. The error says what is known
             message = null;
         }
+        showErrorWindow(title, message, e);
+        return UserResponse.OK;
+    }
+
+    /**
+     * An error of a change that was applied in part.
+     *
+     * @param message what failed, left out as in {@link #showError} when the commit was not answered
+     * @param partial what was applied and what was not, always shown
+     */
+    static void showPartialError(@NotNull String title, @Nullable String message, @NotNull String partial, @NotNull Throwable e) {
+        log.debug(e);
+        showErrorWindow(title, joinText(DBCUnansweredCommitException.isCauseOf(e) ? null : message, partial), e);
+    }
+
+    private static void showErrorWindow(@Nullable String title, @Nullable String message, @NotNull Throwable e) {
         if (UnattendedRuns.skip(title, joinText(ErrorText.clean(message), ErrorText.describe(e)))
-            || skipWhileExiting(title, ErrorText.clean(message), e)) {
-            return UserResponse.OK;
-        }
-        if (showDatabaseError(title, message, e)) {
-            return UserResponse.OK;
+            || skipWhileExiting(title, ErrorText.clean(message), e)
+            || showDatabaseError(title, message, e)) {
+            return;
         }
         showErrorBox(CommonUtils.isEmpty(title) ? CoreMessages.common_error : title,
             joinText(ErrorText.clean(message), ErrorText.describe(e)), e);
-        return UserResponse.OK;
     }
 
     /**

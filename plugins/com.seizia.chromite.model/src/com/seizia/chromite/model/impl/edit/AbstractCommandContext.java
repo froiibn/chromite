@@ -57,6 +57,8 @@ import java.util.*;
  *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 세션을 되돌리는 문장이 실패해도 먼저 난 오류를 알리고, 세션이 실제로 있는 곳을 다시 읽음. 전에는 모델이 떠난 곳을 기본으로 알아
  *   다음 명령이 다른 DB에서 돌 수 있었다 (작업 842, docs/chromite/swing-table-designer.md "세션을 되돌리는 문장")
+ * - 2026-12-27 실행 중인 문장을 취소해 드라이버가 낸 오류도 저장의 취소로 끝남({@link DBExecUtils#isCanceledByUser}). 전에는 저장의 실패로 보였다 (작업 844,
+ *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -239,7 +241,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                     if (error == null && actionType != DBEPersistAction.ActionType.FINALIZER && monitor.isCanceled()) {
                                         // The command ran in part: as after a failed statement, only the finalizers still run.
                                         // They put the session the whole connection shares back (SQL Server's current database)
-                                        error = createCancelError();
+                                        error = createCancelError(null);
                                     }
                                     try {
                                         if (error == null || sent && actionType == DBEPersistAction.ActionType.FINALIZER) {
@@ -267,7 +269,8 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                             }
                                         }
                                         if (error == null && actionType != DBEPersistAction.ActionType.OPTIONAL) {
-                                            error = e;
+                                            error = DBExecUtils.isCanceledByUser(monitor, executionContext.getDataSource(), e)
+                                                ? createCancelError(e) : e;
                                         }
                                     }
                                 }
@@ -391,7 +394,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
         if (persistActions != null) {
             for (DBEPersistAction action : persistActions) {
                 if (action.getType() != DBEPersistAction.ActionType.COMMENT) {
-                    throw createCancelError();
+                    throw createCancelError(null);
                 }
             }
         }
@@ -399,8 +402,8 @@ public abstract class AbstractCommandContext implements DBECommandContext {
     }
 
     @NotNull
-    private static DBInterruptedException createCancelError() {
-        return new DBInterruptedException("The save was canceled");
+    private static DBInterruptedException createCancelError(@Nullable DBException cause) {
+        return new DBInterruptedException("The save was canceled", cause);
     }
 
     @Override

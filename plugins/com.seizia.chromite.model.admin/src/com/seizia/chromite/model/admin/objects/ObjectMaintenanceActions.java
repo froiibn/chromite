@@ -89,6 +89,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
@@ -190,6 +191,8 @@ import java.util.function.Consumer;
  *   docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
  * - 2026-12-27 {@link #execute}: 문장 사이에서 취소하면 롤백하고 취소로 알림. 되돌릴 수 없는 문장은 몇 개가 적용됐는지 알림
  *   ({@link CanceledChangesException}). 전에는 취소 전의 문장을 커밋하고 다 실행한 것처럼 끝났다 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
+ * - 2026-12-27 {@link #execute}: 실행 중인 문장을 취소해 드라이버가 낸 오류도 취소로 알리고, 실패는 앞에 남은 문장의 수를 알림
+ *   ({@link ExecutionException#getAppliedCount}) (작업 844, docs/chromite/swing-explorer-object-actions.md "실행 중 실패")
  */
 public final class ObjectMaintenanceActions {
 
@@ -628,7 +631,7 @@ public final class ObjectMaintenanceActions {
                     end++;
                 }
                 // After a cancel no connection to the next instance is opened: its failure would hide what was applied
-                index += monitor.isCanceled() ? 0 : executeInInstance(monitor, instance, statements.subList(index, end));
+                index += monitor.isCanceled() ? 0 : executeInInstance(monitor, instance, statements.subList(index, end), index);
                 if (index < end) {
                     throw index == 0 ? new DBInterruptedException("Canceled by the user") : new CanceledChangesException(index); //$NON-NLS-1$
                 }
@@ -644,30 +647,43 @@ public final class ObjectMaintenanceActions {
     public static final class ExecutionException extends DBDatabaseException {
         @NotNull
         private final Statement statement;
+        private final int appliedCount;
 
-        ExecutionException(@NotNull Statement statement, @NotNull Throwable cause, @NotNull DBPDataSource dataSource) {
+        ExecutionException(@NotNull Statement statement, int appliedCount, @NotNull Throwable cause, @NotNull DBPDataSource dataSource) {
             super(cause.getMessage(), cause, dataSource);
             this.statement = statement;
+            this.appliedCount = appliedCount;
         }
 
         @NotNull
         public Statement getStatement() {
             return statement;
         }
+
+        /**
+         * How many of the statements before the failed one stay applied.
+         */
+        public int getAppliedCount() {
+            return appliedCount;
+        }
     }
 
     /**
+     * @param appliedBefore how many statements of the instances before stay applied
      * @return how many statements stay applied: less than all of them when the user canceled
      */
     private static int executeInInstance(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSInstance instance,
-        @NotNull List<Statement> statements
+        @NotNull List<Statement> statements,
+        int appliedBefore
     ) throws DBException {
         DBCExecutionContext executionContext = instance.openIsolatedContext(monitor, "Object maintenance", null); //$NON-NLS-1$
         try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Execute maintenance script")) { //$NON-NLS-1$
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(executionContext);
             boolean commit = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
+            // Read before the statements: a connection lost during one of them no longer answers
+            boolean undone = commit && !isDdlCommitting(session);
             Statement current = null;
             int executed = 0;
             try {
@@ -690,13 +706,18 @@ public final class ObjectMaintenanceActions {
                         txnManager.commit(session);
                     }
                 }
-                return canceled && commit && !isDdlCommitting(session) ? 0 : executed;
+                return canceled && undone ? 0 : executed;
             } catch (SQLException e) {
                 if (commit) {
                     rollback(txnManager, session);
                 }
+                int applied = undone ? 0 : executed;
+                if (DBExecUtils.isCanceledByUser(monitor, instance.getDataSource(), e)) {
+                    // The cancel stopped this statement: only the ones before it stay
+                    return applied;
+                }
                 throw current == null ? new DBDatabaseException(e, instance.getDataSource())
-                    : new ExecutionException(current, e, instance.getDataSource());
+                    : new ExecutionException(current, appliedBefore + applied, e, instance.getDataSource());
             }
         } finally {
             executionContext.close();

@@ -31,6 +31,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.admin.objects.ObjectMaintenanceActions;
 import com.seizia.chromite.model.admin.oracle.OracleCompileErrors;
 import com.seizia.chromite.model.exec.CanceledChangesException;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.navigator.DBNDatabaseItem;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNEvent;
@@ -42,6 +43,7 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.NavigatorMessages;
 import com.seizia.chromite.ui.swing.internal.ObjectMaintenanceMessages;
+import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -134,6 +136,7 @@ import java.util.stream.Collectors;
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-27 일부만 실행하고 취소되면 적용한 문장과 적용하지 않은 문장을 알림 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
+ * - 2026-12-27 일부만 실행하고 실패해도 적용한 문장과 적용하지 않은 문장을 알림 (작업 844, docs/chromite/swing-explorer-object-actions.md "실행 중 실패")
  */
 final class ObjectMaintenanceCommands {
 
@@ -409,8 +412,17 @@ final class ObjectMaintenanceCommands {
             ScriptPreviewDialog.showCanceled(window, title, toScript(toRun.subList(0, e.getAppliedCount())),
                 toScript(toRun.subList(e.getAppliedCount(), toRun.size())));
         } catch (ObjectMaintenanceActions.ExecutionException e) {
-            DBWorkbench.getPlatformUI().showError(title, NLS.bind(ObjectMaintenanceMessages.objmaint_error_statement,
-                DBUtils.getObjectFullName(e.getStatement().object(), DBPEvaluationContext.UI), e.getStatement().sql()), e);
+            String message = NLS.bind(ObjectMaintenanceMessages.objmaint_error_statement,
+                DBUtils.getObjectFullName(e.getStatement().object(), DBPEvaluationContext.UI), e.getStatement().sql());
+            int applied = e.getAppliedCount();
+            if (applied == 0) {
+                DBWorkbench.getPlatformUI().showError(title, message, e);
+            } else {
+                SwingPlatformUI.showPartialError(title, message, NLS.bind(
+                    DBExecUtils.isAnswerLost(e.getStatement().object().getDataSource(), e)
+                        ? ToolsMessages.script_error_partial_lost : ToolsMessages.script_error_partial,
+                    toScript(toRun.subList(0, applied)).strip(), toScript(toRun.subList(applied, toRun.size())).strip()), e);
+            }
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(title, null, e);
         }
