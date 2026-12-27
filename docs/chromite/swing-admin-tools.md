@@ -13,6 +13,7 @@ DBeaver(SWT)의 서버 관리 도구를 Swing 프런트엔드로 옮긴다. 배�
 - **Maintenance**(유지 관리, DB 관리 축 4): VACUUM·ANALYZE·REINDEX, ANALYZE/OPTIMIZE/CHECK/REPAIR TABLE, DBMS_STATS·다시 컴파일, 인덱스 다시 작성·통계·CHECKDB를
   미리 보기와 확인을 거쳐 실행하는 대화상자와, 후보·상태 목록을 보이는 Activity Monitor의 탭(아래 "유지 관리").
 - **Replication**(복제 상태, DB 관리 축 6): 대기 서버·슬롯·복제본·Data Guard·가용성 그룹 상태, 읽기 전용. Activity Monitor의 탭이다(아래 "복제 상태").
+- **Performance**(성능): 막힌 세션과 느린 쿼리, 읽기 전용. Activity Monitor의 탭이다([performance-report.md](performance-report.md)).
 
 ## 여는 곳
 
@@ -24,6 +25,7 @@ DBeaver(SWT)의 서버 관리 도구를 Swing 프런트엔드로 옮긴다. 배�
 | Server Logs | 위와 같음 | 같은 Activity Monitor를 Server Logs 탭으로 연다(`AdminViewCommands`). |
 | Maintenance | 위와 같음 | 같은 Activity Monitor를 Maintenance 탭으로 연다(`AdminViewCommands`). |
 | Replication | 위와 같음 | 같은 Activity Monitor를 Replication 탭으로 연다(`AdminViewCommands`). |
+| Performance | 위와 같음 | 같은 Activity Monitor를 Performance 탭으로 연다(`AdminViewCommands`). |
 | Maintenance… | Object Explorer 오른쪽 클릭 메뉴(테이블·인덱스·스키마·데이터베이스) | 그 노드의 유지 관리 대화상자를 연다(`MaintenanceCommands`). |
 | Find Objects… | 위와 같음 | Find Objects 탭을 연다. 선택한 노드의 연결에 체크하고, 노드가 스키마·데이터베이스 아래면 그 컨테이너를 범위로 제안한다. |
 
@@ -42,8 +44,9 @@ com.seizia.chromite.ui.swing (Swing, SWT 없음)
     ├ ServerLogPanel ─────── Server Logs 탭 (표: AdminGridTable)
     ├ MaintenancePanel ───── Maintenance 탭 (하위 탭: AdminGridTabs) ── MaintenanceDialog 열기
     ├ ReplicationPanel ───── Replication 탭 (하위 탭: AdminGridTabs, 자동 새로 고침)
+    ├ PerformancePanel ───── Performance 탭 (하위 탭: AdminGridTabs)
     └ AdminConnection ────── 탭들이 함께 쓰는 서버 연결(격리된 실행 컨텍스트 하나)
-  AdminViewCommands ── Disk Usage·Server Logs·Maintenance·Replication 메뉴 항목(Tools, Object Explorer)
+  AdminViewCommands ── Disk Usage·Server Logs·Maintenance·Replication·Performance 메뉴 항목(Tools, Object Explorer)
   MaintenanceDialog ── 유지 관리 대화상자(작업·옵션, 상태, 권한 안내, 경고, 미리 보기, 확인, 진행·취소, 결과)
   MaintenanceCommands ─ Object Explorer의 Maintenance… 명령
   AdminGridTabs ────── AdminGrid마다 하위 탭(설명, 표 또는 빈 표·읽을 수 없음 문구, 행 상세)
@@ -51,7 +54,7 @@ com.seizia.chromite.ui.swing (Swing, SWT 없음)
   ObjectSearchPanel (ToolDocument) ── Find Objects 탭
   ObjectListTable ── @Property 열로 모델 객체 목록을 보이는 표
   AutoRefreshBox ─── 자동 새로 고침 간격 콤보
-  AccessNoticeBar ── Processes·Locks·Disk Usage·Server Logs·Maintenance·Replication 탭 위의 권한 안내 줄(유지 관리 대화상자의 거부·경고 줄)
+  AccessNoticeBar ── Processes·Locks·Disk Usage·Server Logs·Maintenance·Replication·Performance 탭 위의 권한 안내 줄(유지 관리 대화상자의 거부·경고 줄)
         │
         ▼
 com.seizia.chromite.model.admin (새 모델 번들, UI 없음)
@@ -168,7 +171,8 @@ PostgreSQL은 트랜잭션 안에서 처음 읽은 `pg_stat_activity`(와 `stats
   자동 커밋으로 되돌릴 때 끝나는 트랜잭션이 없다.
 - 에이전트: 열린 에이전트 트랜잭션 안에서 실행하는 호출은 PostgreSQL 통계 스냅숏을 먼저 비운다(`AgentSql.clearStatisticsSnapshot`).
 - 연결이 "단일 연결"(드라이버가 연결 하나만 허용하거나 SQL Server MFA 인증)이면 사용자의 기본 컨텍스트를 함께 쓰므로 커밋 방식을 바꾸지 않는다(트랜잭션 안전 규칙).
-  그 연결이 수동 커밋이면 읽기는 사용자의 트랜잭션 안에서 실행된다. 이 경우만 남는다(아래 "미룬 것").
+  그 연결이 수동 커밋이면 읽기는 사용자의 트랜잭션 안에서 실행된다. 이 경우만 남는다(아래 "미룬 것"). Performance 탭만
+  그 연결에서 읽지 않고 이유를 알린다(`AdminConnection.sharesUserTransaction`).
 
 ## Activity Monitor — Locks (잠금)
 
@@ -875,3 +879,5 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
 - 2026-12-27 MySQL·MariaDB의 잠금 대기 시간이 세션의 `time_zone`과 서버 운영 체제의 시간대가 다르면 그만큼 틀리던 문제(위 "MySQL·MariaDB의 대기 시간"). MariaDB 11.8과 MySQL 8.4에서
   `time_zone`을 `SYSTEM`, `+05:00`, `-08:00`으로 두고 확인함(작업 834, `chromite/task-834-mysql-wait-time`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 Activity Monitor의 읽기가 다른 세션의 DDL 잠금 뒤에서 멈추지 않음(작업 900, `chromite/task-900-locks-behind-ddl`, "DDL 잠금 뒤의 읽기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 Performance 탭(작업 898, `chromite/task-898-performance-tab`, [performance-report.md](performance-report.md)). 권한 안내 줄이 처음 읽은 뒤에
+  생기면 화면을 다 덮던 문제도 고침(`AccessNoticeBar`, 모든 탭). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 관리 탭들과 테이블 디자이너의 안내 줄).

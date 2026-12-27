@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * 관리 화면(유지 관리, 복제)의 하위 탭들: 표({@link AdminGrid})마다 탭 하나에 설명, 표(또는 빈 표·읽을 수 없음 문구), 고른 행의 상세를 보인다.
+ * 관리 화면(유지 관리, 복제, 성능)의 하위 탭들: 표({@link AdminGrid})마다 탭 하나에 설명, 표(또는 빈 표·읽을 수 없음 문구), 고른 행의 상세를 보인다.
  *
  * 설계: 공간 사용량 탭({@link DiskUsagePanel})의 하위 탭과 같은 동작(다시 읽어도 같은 표면 정렬·열 너비·고른 탭 유지, 읽을 수 없는 표는 이유를 탭 안에)을
  * 두 화면이 함께 쓰도록 한 곳에 둔다. 공간 사용량은 표 종류가 열거형({@code SpaceGrid.Kind})이라 그대로 두었다(고치지 않음).
@@ -49,6 +49,7 @@ import java.util.function.Consumer;
  * - 2026-11-07 최초 작성: DB 관리 축 4·6 유지 관리·복제 상태 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-13 빈 표·읽을 수 없음 안내를 {@link WrappingNote.MessageArea}로: Swing 단어 줄 바꿈이 한국어 낱말 가운데서 끊었다
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
+ * - 2026-12-27 {@link #selectGrid}: 성능 보고의 요약 행이 그 목록을 엶 (작업 898, docs/chromite/performance-report.md)
  */
 final class AdminGridTabs extends JTabbedPane {
 
@@ -87,6 +88,18 @@ final class AdminGridTabs extends JTabbedPane {
         AdminGridTable table = grid == null ? null : tables.get(grid.getId());
         int row = table == null ? -1 : table.getSelectedModelRow();
         return grid == null || row < 0 || row >= grid.getRows().size() ? null : grid.getRowTag(row);
+    }
+
+    /**
+     * Shows the tab of a grid.
+     */
+    void selectGrid(@NotNull String id) {
+        for (int i = 0; i < getTabCount(); i++) {
+            if (getComponentAt(i) instanceof JComponent page && id.equals(page.getClientProperty(AdminGrid.class))) {
+                setSelectedIndex(i);
+                return;
+            }
+        }
     }
 
     @Nullable
