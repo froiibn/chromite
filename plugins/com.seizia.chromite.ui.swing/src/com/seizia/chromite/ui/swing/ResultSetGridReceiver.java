@@ -42,6 +42,7 @@ import com.seizia.chromite.model.exec.DBCResultSetMetaData;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.gis.DBGeometry;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.data.SQLBatchResultStatement;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
@@ -50,6 +51,7 @@ import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSEntity;
 
 import java.sql.Time;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -132,6 +134,8 @@ import java.util.function.UnaryOperator;
  *   docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  * - 2026-12-26 PostgreSQL {@code refcursor}의 행을 읽지 않음: 읽고 닫은 커서에 사용자가 보낸 {@code FETCH}가 실패해 트랜잭션이 중단되었다
  *   (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
+ * - 2026-12-28 앱의 시간대에 없는 시각(서머타임이 건너뛴 02:30)도 원래 값을 남김({@link #isKeptValue}): XLSX에서 그 칸만 날짜가 아니라 글이었다
+ *   (작업 983, docs/chromite/missing-times.md)
  */
 final class ResultSetGridReceiver implements DBDDataReceiver {
 
@@ -342,13 +346,15 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
     /**
      * Values kept next to the display strings: plain value objects (fetched anew for each row), independent of the
      * result set and the session, and typed cells in a spreadsheet. Times of day ({@link java.sql.Time}) are not kept: as a date they would show 1970-01-01.
+     * A {@link LocalDateTime} is kept only where it stands for a time that java.util.Date does not have among the dates of its column.
      */
     static boolean isKeptValue(@Nullable Object value) {
         if (value instanceof DBDValue) {
             // Released after reading; its content is in the display string
             return false;
         }
-        return value instanceof Number || value instanceof Boolean || (value instanceof Date && !(value instanceof Time));
+        return value instanceof Number || value instanceof Boolean || (value instanceof Date && !(value instanceof Time))
+            || value instanceof LocalDateTime dateTime && !DateTimeDataFormatter.isInJavaCalendar(dateTime);
     }
 
     @Override

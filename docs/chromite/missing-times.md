@@ -28,6 +28,7 @@
 
 - **파일 읽기:** `StreamTransferResultSet`가 날짜 형식으로 읽은 CSV의 시각도 Java에 없으면 `LocalDateTime`으로 넘긴다. 그 뒤는 복사와 같다.
 - **파일 쓰기:** 내보내기들은 날짜를 `instanceof Date`로 알아본다. 그 밖의 시각은 `StreamExporterAbstract.isMissingTime`이 알아본다.
+  결과 표에 받아 둔 행으로 만드는 XLSX도 같다. 그 행에 이 시각을 남기는 곳은 `ResultSetGridReceiver.isKeptValue`다.
 - **Agent 도구:** `AgentJson.readObject`가 칸을 그리드와 같은 `JDBCDateTimeValueHandler.readMovedTime`으로 읽고, 같은 열의 다른 시각과 같은 모양의 글로 준다. 조회, 내보내기, `copyTable`이 모두 이것을 거친다.
   SQL Server로 보낼 때도 그리드와 같은 `SQLServerDateTimeValueHandler.bindWallTime`을 쓴다. MySQL의 드라이버는 `date`가 이런 날이면 실패하므로 `LocalDate`로 읽는다.
 
@@ -133,7 +134,6 @@ Agent의 키 확인도 같은 방법으로 `checkKeyTimes`를 직접 불러 확�
 - 그런 드라이버에서 "데이터베이스 고유 날짜 형식"을 켜면 이 시각들은 드라이버의 글이 아니라 앱의 형식으로 보인다.
 - 차트는 이 시각의 점을 그리지 않고, 그 칸에는 달력 단추가 없다.
 - CSV를 가져올 때 파일의 시간대를 고르면 글을 먼저 앱의 시간대의 시각으로 읽으므로, 앱의 시간대에 없는 02:30은 03:30에서 바뀐다.
-- 질의를 다시 실행하지 않고 결과 표에 받아 둔 행으로 만드는 XLSX에서는 이 시각이 날짜 칸이 아니라 글이다(`ResultSetGridReceiver.isKeptValue`).
 - Agent 도구가 읽는 PostgreSQL 배열의 요소는 드라이버의 `Timestamp`라서 02:30이 03:30으로 보인다.
 - Query Library의 날짜 매개변수는 아직 옮겨진다. 앱의 창은 `java.sql`의 값을 만들고(`QueryLibraryParameter`), Agent의 `runLibraryQuery`는 PostgreSQL에 그런 값을 보내 02:30이 03:30이 된다.
   `runLibraryQuery`가 SQL Server에 보내는 `1582-10-10`은 `10-20`이 된다.
@@ -141,6 +141,7 @@ Agent의 키 확인도 같은 방법으로 `checkKeyTimes`를 직접 불러 확�
 
 ## 변경 이력
 
+- 2026-12-28: 결과 표에 받아 둔 행으로 만드는 XLSX에서도 이 시각이 날짜 칸이 됨(작업 983). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 표의 "Excel(XLSX)로 내보내기"와 "Excel에서 열기", 읽기 전용 결과의 열 정렬.
 - 2026-12-28: Agent 도구가 이 시각을 옮기지 않고 읽고 넣고, 모르는 키와 오프셋 없는 순간을 거절함(작업 983). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜와 시각 열을 읽고 쓰는 Agent 도구(`runSql`, `sampleRows`, `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `exportData`, `copyTable`, `runLibraryQuery`의 결과).
 - 2026-12-28: CSV에서 읽은 시각도 그대로 두고, 내보내기가 이 시각을 날짜로 다룸(작업 983). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜 형식을 정한 CSV 가져오기, CSV·XLSX·JSON·소스 코드·DbUnit 내보내기의 날짜 열.
 - 2026-12-28: 처음 작성(작업 983). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 시각 열이 있는 결과의 표, 편집과 저장, 필터, 정렬, SQL 생성, 내보내기, 데이터베이스 사이의 복사, 실행 기록에 적히는 값.
