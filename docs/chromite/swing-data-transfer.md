@@ -1315,7 +1315,11 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 | SQL Server | 2627(기본 키·UNIQUE 제약), 2601(고유 인덱스) |
 | MySQL, MariaDB | 1062, 1586 |
 | Oracle | ORA-00001. 이 클래스를 물려받는 다른 DB의 드라이버가 1을 다른 뜻으로 쓸 수 있어 SQLSTATE 23000도 함께 봄 |
+| Altibase 계열 | 69720(0x11058). 서버가 없어 확인하지 못함 |
 
+- Altibase 계열의 번호는 제조사의 7.3 Error Message Reference(manual.altibase.com, "SM Error Code")에서, 드라이버가 그 번호를 `getErrorCode`로 그대로 주고 SQLSTATE는 23000인
+  것은 드라이버의 클래스에서 확인했다.
+- SAP HANA는 넣지 않았다: 고유 키 위반의 번호(301로 알려짐)를 SAP의 문서에서 직접 읽어 확인하지 못했다. HANA에서는 중복 행마다 묻는다.
 - SQLSTATE 23000만 주고 번호를 모르는 드라이버에서는 중복 행마다 묻는다. 말없이 버리는 것보다 낫고, Skip All로 이어 갈 수 있다. 확장 코드를 주지 않는 SQLite 계열
   드라이버(LibSQL, Cloudflare D1)도 같다.
 - 이 오류 종류를 읽는 곳은 `DatabaseTransferConsumer.insertBatch` 하나다.
@@ -1736,3 +1740,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   않았다. 영향받을 수 있는 기능: 그 옵션을 켠 테이블 복사·가져오기와 저장된 작업, 저장된 전송 작업의 결과 글.
 - 2026-12-27 복사·가져오기 마법사가 끝난 행의 메시지 칸에 건너뛴 중복 행의 수를 보임(작업 915, `chromite/task-915-wizard-duplicates`), 위 "고유 키를 어기는 행만 건너뛰기". 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 전송 마법사의 진행 표.
+- 2026-12-27 Altibase 계열의 고유 키 위반(69720)도 앎(작업 915, `chromite/task-915-altibase-duplicates`), 위 "고유 키를 어기는 행만 건너뛰기". 서버가 없어 확인하지 못함. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 대상의 넣기에서 고유 키를 어기는 행 건너뛰기.

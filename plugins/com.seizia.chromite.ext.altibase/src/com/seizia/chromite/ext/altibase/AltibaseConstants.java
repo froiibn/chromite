@@ -44,6 +44,7 @@ import org.jkiss.utils.StandardConstants;
  * - 2026-11-25 Chromite: {@link #EC_DBMS_METADATA_REFUSED}(990001, GET_DDL이 객체 유형을 거절). 이 경우만 조용히 넘기고 다른 오류는
  *   디버그 로그에 남긴다. {@link #NO_DDL_WITHOUT_DBMS_METADATA}의 글을 사실대로: 인덱스는 이제 카탈로그에서 문장을 만들고, 이 줄은
  *   카탈로그에서도 못 얻었을 때만 보인다 (docs/chromite/altibase.md "인덱스 DDL")
+ * - 2026-12-27 Chromite: 고유 키 위반 {@link #EC_UNIQUE_VIOLATION} (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class AltibaseConstants {
     
@@ -169,6 +170,8 @@ public class AltibaseConstants {
     public static final int EC_SESSION_CLOSED = 4163;
     // "Table or view was not found" (SQLState 42S02), e.g. SYSTEM_.SYS_REPLICATIONS_ on a server without the replication catalog
     public static final int EC_TABLE_NOT_FOUND = 0x31031;
+    // 69720 (SQLState 23000, as for the other constraints): the key is already in a unique index
+    public static final int EC_UNIQUE_VIOLATION = 0x11058;
 
     /*
      * DBMS output
