@@ -21,6 +21,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPInheritedObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
@@ -54,6 +55,7 @@ import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKeyColumn;
+import com.seizia.chromite.model.struct.rdb.DBSTablePartition;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
@@ -64,6 +66,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -88,6 +91,10 @@ import java.util.TreeSet;
  *     같은 행에 여러 길로 닿아도 한 번만 지운다.</li>
  *     <li>ON DELETE SET NULL / SET DEFAULT 외래 키는 따르지 않는다: DB가 그 행을 남기고 열만 바꾸므로 지우면 스키마가 남기는 행까지 지운다.
  *     ON DELETE CASCADE 외래 키는 따른다: DB도 지울 행이라 미리 보기에 보이고, 그 아래의 제한 외래 키도 순서대로 풀린다.</li>
+ *     <li>테이블의 상속({@link DBSEntityConstraintType#INHERITANCE}: 파티션, PostgreSQL INHERITS)은 참조 목록에 함께 오지만 외래 키가 아니므로
+ *     따르지 않는다. 파티션은 위 테이블의 키를 저마다 다시 가지므로 위 테이블의 키 하나만 따르고, 여러 파티션 테이블에서 찾은 같은 행은 한 번만 지운다.
+ *     INHERITS로 상속하는 테이블이 있는 테이블은 거절한다: 그 테이블로 읽고 지우면 상속하는 테이블의 행까지 닿는데, 기본 키도 외래 키도 그 행에는
+ *     미치지 않아 다른 행을 지운다.</li>
  *     <li>읽기는 저장과 같은 실행 문맥(사용자의 세션)에서 한다. 수동 커밋 트랜잭션이 잃을 것을 쥐었을 수 있거나 자동 커밋에서 사용자가 BEGIN으로
  *     연 트랜잭션이 있으면({@link QMUtils#isAutoCommitTransactionOpen}) 읽기 앞에 저장점({@link SessionSavepoints})을 잡고 실패하면
  *     거기까지만 되돌린다(PostgreSQL은 실패한 읽기 뒤 트랜잭션 전체를 중단시킨다). 쥐지 않았으면 읽기가 연 트랜잭션이므로 끝에서 전체를
@@ -105,6 +112,8 @@ import java.util.TreeSet;
  *   지우지 않는다 (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-27 읽기가 연 트랜잭션을 성공한 뒤에도 끝냄. 저장을 취소하면 손대지 않은 창에 조회 트랜잭션이 남았다
  *   (작업 783, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-27 파티션과 INHERITS의 상속 연결을 열이 없는 외래 키로 보아 실패하던 것을 고침. 파티션마다 있는 같은 키는 한 번만 따르고,
+ *   상속하는 테이블이 있으면 거절함 (작업 819, docs/chromite/swing-grid-editing.md "파티션과 상속하는 테이블")
  */
 final class DeleteCascadePlanner {
 
@@ -188,6 +197,8 @@ final class DeleteCascadePlanner {
     private final boolean deep;
     private final Map<String, List<Reference>> references = new HashMap<>();
     private final Map<String, List<DBSEntityAttribute>> identities = new HashMap<>();
+    // Tables with tables that inherit from them and are no partitions, filled with the references
+    private final Set<String> inheritedTables = new HashSet<>();
     // Every row to delete, in the order found; a row may be found by several keys (a deleted result row by the values
     // of the result and by those read from the database)
     private final List<Node> nodes = new ArrayList<>();
@@ -282,7 +293,8 @@ final class DeleteCascadePlanner {
 
     private void readRows(@NotNull DBCSession session, @NotNull List<List<DBDAttributeValue>> rootKeys) throws DBException {
         DBRProgressMonitor monitor = session.getProgressMonitor();
-        String rootTable = getTableName(rootEntity);
+        checkInheritingTables(monitor, rootEntity);
+        String rootTable = getRowTable(monitor, rootEntity);
         // The deleted result rows first: a child row that is one of them is the same row
         List<Node> roots = new ArrayList<>();
         for (int i = 0; i < rootKeys.size(); i++) {
@@ -345,12 +357,18 @@ final class DeleteCascadePlanner {
             }
             String comment = NLS.bind(DataMessages.controls_resultset_delete_cascade_child_rows,
                 new Object[]{childTable, getTableName(parent.entity), fkName});
-            for (Map<String, Object> row : readRows(session, child, reference.childAttributes, parentValues, getReadColumns(monitor, child))) {
+            List<Map<String, Object>> rows = readRows(session, child, reference.childAttributes, parentValues, getReadColumns(monitor, child));
+            if (rows.isEmpty()) {
+                continue;
+            }
+            checkInheritingTables(monitor, child);
+            String rowTable = getRowTable(monitor, child);
+            for (Map<String, Object> row : rows) {
                 List<Object> identityValues = new ArrayList<>();
                 for (DBSEntityAttribute attribute : identity) {
                     identityValues.add(row.get(attribute.getName()));
                 }
-                RowKey key = new RowKey(childTable, normalize(identityValues));
+                RowKey key = new RowKey(rowTable, normalize(identityValues));
                 Node node = nodesByKey.get(key);
                 if (node == parent) {
                     // The row references itself: its own statement deletes it
@@ -398,6 +416,7 @@ final class DeleteCascadePlanner {
         if (count <= 0) {
             return;
         }
+        checkInheritingTables(monitor, child);
         List<DBDAttributeValue> keys = new ArrayList<>();
         for (int i = 0; i < parentValues.size(); i++) {
             keys.add(new DBDAttributeValue(reference.childAttributes.get(i), parentValues.get(i)));
@@ -562,7 +581,7 @@ final class DeleteCascadePlanner {
 
     /**
      * The foreign keys that reference the table and that the database does not resolve by changing the child row (SET NULL,
-     * SET DEFAULT).
+     * SET DEFAULT). Of a key that a partitioned table and its partitions have, only the one of the partitioned table.
      */
     @NotNull
     private List<Reference> getReferences(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) throws DBException {
@@ -575,6 +594,12 @@ final class DeleteCascadePlanner {
         Collection<? extends DBSEntityAssociation> associations = entity.getReferences(monitor);
         if (associations != null) {
             for (DBSEntityAssociation association : associations) {
+                if (association.getConstraintType() == DBSEntityConstraintType.INHERITANCE) {
+                    if (association.getParentObject() instanceof DBSEntity inheriting && !isPartition(monitor, inheriting)) {
+                        inheritedTables.add(table);
+                    }
+                    continue;
+                }
                 if (association instanceof DBSTableForeignKey foreignKey && isResolvedByDatabase(foreignKey.getDeleteRule())) {
                     continue;
                 }
@@ -610,9 +635,100 @@ final class DeleteCascadePlanner {
                 }
                 result.add(new Reference(association, child, childAttributes, parentAttributes));
             }
+            List<Reference> all = List.copyOf(result);
+            for (Reference reference : all) {
+                if (!isInherited(reference.association)) {
+                    continue;
+                }
+                DBSEntity partitioned = getPartitionedTable(monitor, reference.child);
+                while (partitioned != null) {
+                    if (hasSameKey(all, partitioned, reference)) {
+                        // The rows of the partition are read through the table it belongs to
+                        result.remove(reference);
+                        break;
+                    }
+                    partitioned = getPartitionedTable(monitor, partitioned);
+                }
+            }
         }
         references.put(table, result);
         return result;
+    }
+
+    private static boolean hasSameKey(@NotNull List<Reference> references, @NotNull DBSEntity child, @NotNull Reference key) {
+        return references.stream().anyMatch(reference -> getTableName(reference.child).equals(getTableName(child))
+            && getNames(reference.childAttributes).equals(getNames(key.childAttributes))
+            && getNames(reference.parentAttributes).equals(getNames(key.parentAttributes)));
+    }
+
+    @NotNull
+    private static List<String> getNames(@NotNull List<DBSEntityAttribute> attributes) {
+        return attributes.stream().map(DBSEntityAttribute::getName).toList();
+    }
+
+    /**
+     * Refuses a table that other tables inherit from without being its partitions: a statement on it also reaches their rows,
+     * which neither its unique key nor the foreign keys cover.
+     */
+    private void checkInheritingTables(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) throws DBException {
+        getReferences(monitor, entity);
+        if (inheritedTables.contains(getTableName(entity))) {
+            throw new DBCException(NLS.bind(DataMessages.controls_resultset_delete_cascade_inherited_table, getTableName(entity)));
+        }
+    }
+
+    /**
+     * The table that names a row found through the given table: the topmost partitioned table with the same unique key, since
+     * the same row can be found through it and through its partitions.
+     */
+    @NotNull
+    private String getRowTable(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) throws DBException {
+        if (!(entity instanceof DBSTablePartition) && !hasInheritedKey(entity.getConstraints(monitor))) {
+            return getTableName(entity);
+        }
+        List<String> key = getNames(getIdentity(monitor, entity));
+        DBSEntity result = entity;
+        DBSEntity partitioned = getPartitionedTable(monitor, entity);
+        while (partitioned != null && getNames(getIdentity(monitor, partitioned)).equals(key)) {
+            result = partitioned;
+            partitioned = getPartitionedTable(monitor, partitioned);
+        }
+        return getTableName(result);
+    }
+
+    /**
+     * The table that the given table is a partition of, or null.
+     */
+    @Nullable
+    private static DBSEntity getPartitionedTable(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) throws DBException {
+        for (DBSEntityAssociation association : CommonUtils.safeCollection(entity.getAssociations(monitor))) {
+            if (association.getConstraintType() == DBSEntityConstraintType.INHERITANCE) {
+                return isPartition(monitor, entity) ? association.getAssociatedEntity() : null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a table that inherits from another one is its partition. A partition that has partitions itself is no
+     * {@link DBSTablePartition} on PostgreSQL; its keys tell: a partition takes over the unique and foreign keys of the
+     * partitioned table, a table made with INHERITS none of them.
+     */
+    private static boolean isPartition(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) throws DBException {
+        return entity instanceof DBSTablePartition
+            || hasInheritedKey(entity.getConstraints(monitor))
+            || hasInheritedKey(entity.getAssociations(monitor));
+    }
+
+    private static boolean hasInheritedKey(@Nullable Collection<? extends DBSEntityConstraint> constraints) {
+        return CommonUtils.safeCollection(constraints).stream().anyMatch(constraint -> isInherited(constraint)
+            && (constraint.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY
+            || constraint.getConstraintType() == DBSEntityConstraintType.UNIQUE_KEY
+            || constraint.getConstraintType() == DBSEntityConstraintType.FOREIGN_KEY));
+    }
+
+    private static boolean isInherited(@NotNull DBSEntityConstraint constraint) {
+        return constraint instanceof DBPInheritedObject inherited && inherited.isInherited();
     }
 
     private static boolean isResolvedByDatabase(@NotNull DBSForeignKeyModifyRule rule) {
