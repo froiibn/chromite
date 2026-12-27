@@ -57,12 +57,18 @@ import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Stream transfer consumer
@@ -122,6 +128,8 @@ import java.util.Map;
  * - 2026-12-27 INSERT 변형(INSERT IGNORE 등)이 넣지 않은 행의 수도 같은 곳에 알림. 마법사와 저장된 작업이 같은 글을 쓰도록
  *   글을 여기서 만듦({@link #describeRowsLeftOut}) (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  * - 2026-12-27 실패한 실행에서 들어가 남은 행도 수에 더함. 그 실행의 통계가 오류와 함께 사라졌다 (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
+ * - 2026-12-27 비트 열(BIT(n), varbit)의 값을 숫자 열에 그 비트의 수로 넣음({@link #getNumberOfBits}). 전에는 비트 글자를 십진수로 읽어
+ *   b'101'이 101이 되었다 (작업 933, docs/chromite/swing-data-transfer.md "비트 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -129,6 +137,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private static final Log log = Log.getLog(DatabaseTransferConsumer.class);
 
     public static final String NODE_ID = "databaseTransferConsumer";
+    private static final Set<String> BIT_STRING_TYPES = Set.of("bit", "varbit", "bit varying");
+    private static final Pattern BIT_STRING = Pattern.compile("[01]+");
 
     private final DBCStatistics statistics = new DBCStatistics();
     private DatabaseConsumerSettings settings;
@@ -452,9 +462,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 rowValues[column.targetIndex] = attrValue;
             } else {
                 DatabaseMappingAttribute targetAttr = column.targetAttr;
+                DBSTypedObject targetType = targetAttr.getTarget() == null ? targetAttr.getSource() : targetAttr.getTarget();
+                if (attrValue instanceof String bits && isBitString(column.sourceAttr) && !isBitString(targetType)) {
+                    attrValue = getNumberOfBits(bits, targetType, targetAttr.getTargetName());
+                }
                 rowValues[column.targetIndex] = column.targetValueHandler.getValueFromObject(
                     targetSession,
-                    targetAttr.getTarget() == null ? targetAttr.getSource() : targetAttr.getTarget(),
+                    targetType,
                     attrValue,
                     false, false);
             }
@@ -494,6 +508,49 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         //session.getProgressMonitor().worked(1);
 
         insertBatch(false);
+    }
+
+    /**
+     * PostgreSQL reports its bit strings as NUMERIC, only their names tell. A single bit is a number, except PostgreSQL's.
+     */
+    private static boolean isBitString(@NotNull DBSTypedObject type) {
+        if (type.getTypeID() == Types.BIT) {
+            return CommonUtils.toInt(type.getPrecision()) != 1;
+        }
+        String typeName = SQLUtils.stripColumnTypeModifiers(CommonUtils.notEmpty(type.getTypeName())).toLowerCase(Locale.ENGLISH);
+        return BIT_STRING_TYPES.contains(typeName);
+    }
+
+    /**
+     * Bits travel as text of 0 and 1, and the value handler of a numeric column would take that for a decimal number. Only the
+     * source column tells that they are bits, so they are made a number here.
+     *
+     * @return the unsigned number, or the text itself for a column that is no number
+     */
+    @NotNull
+    private static Object getNumberOfBits(
+        @NotNull String bits,
+        @NotNull DBSTypedObject targetType,
+        @NotNull String targetName
+    ) throws DBCException {
+        boolean truthValue = targetType.getDataKind() == DBPDataKind.BOOLEAN || targetType.getTypeID() == Types.BIT;
+        if (!truthValue && targetType.getDataKind() != DBPDataKind.NUMERIC || !BIT_STRING.matcher(bits).matches()) {
+            return bits;
+        }
+        BigInteger number = new BigInteger(bits, 2);
+        if (truthValue && number.bitLength() > 1) {
+            throw new DBCException("Can't store bits '" + bits + "' in column '" + targetName + "': only 0 and 1 are possible");
+        }
+        if (number.bitLength() < Long.SIZE) {
+            return number.longValue();
+        }
+        // The value handlers cut the number for the smaller types
+        return switch (targetType.getTypeID()) {
+            case Types.BIGINT, Types.NUMERIC, Types.DECIMAL -> number;
+            case Types.FLOAT, Types.REAL, Types.DOUBLE -> new BigDecimal(number);
+            default -> throw new DBCException(
+                "Can't store bits '" + bits + "' in column '" + targetName + "': out of the range of " + targetType.getFullTypeName());
+        };
     }
 
     private void insertBatch(boolean force) throws DBCException {
