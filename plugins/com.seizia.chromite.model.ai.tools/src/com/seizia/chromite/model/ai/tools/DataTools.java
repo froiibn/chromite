@@ -42,6 +42,7 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -55,6 +56,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Data tools: sample, count, column profile, result comparison (READ); insert, update, delete rows by key (WRITE).
@@ -93,11 +95,15 @@ import java.util.Set;
  * - 2026-12-28 어느 FLOAT 열이 반올림되는지 그리드와 같은 곳({@link StoredRowKey})에서 묻게 함 (작업 966, 같은 문서 같은 절)
  * - 2026-12-28 SQLite의 이진 열에 글로 저장된 {@code 0x00ff}도 키로 찾음({@link AgentValues#toGivenKey}) (작업 989,
  *   docs/chromite/ai-agent.md "이진 열에 주는 글")
+ * - 2026-12-28 compareQueryResults가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음({@link #compare}). 키마다 마지막 행만
+ *   비교해서, 없어진 행이 있어도 {@code equal: true}였다 (작업 962, docs/chromite/ai-agent.md "결과 비교")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
     private static final int MAX_PROFILE_COLUMNS = 30;
     private static final int COMPARE_SAMPLES = 20;
+    // Whole values would need gigabytes at the most rows of both results
+    private static final int COMPARE_CELL_CHARS = 2000;
 
     @NotNull
     @Override
@@ -268,7 +274,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         QueryTools.requireReadOnly(dataSource, sqlA, "compareQueryResults");
         QueryTools.requireReadOnly(otherSource, sqlB, "compareQueryResults");
         int maxRows = Math.max(1, Math.min(100_000, AgentArgs.getInt(args, AgentLimits.PARAM_LIMIT, 10_000)));
-        AgentLimits limits = new AgentLimits(maxRows, 2000, Integer.MAX_VALUE);
+        AgentLimits limits = new AgentLimits(maxRows, COMPARE_CELL_CHARS, Integer.MAX_VALUE);
         JsonObject a = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.READ_ONLY,
             (connection, runner) -> runner.queryPage(connection, sqlA, 0, limits, true));
         JsonObject b = AgentSql.run(context.getMonitor(), other, AgentArgs.getString(args, "databaseB"), AgentSql.Mode.READ_ONLY,
@@ -284,6 +290,8 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         int countOnlyA = 0;
         int countOnlyB = 0;
         int countDifferent = 0;
+        int countDifferentUnique = 0;
+        int repeatedKeys = 0;
         if (keyColumns.isEmpty()) {
             // Multiset comparison of whole rows
             Map<String, Integer> remaining = new HashMap<>();
@@ -314,38 +322,66 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                 }
             }
         } else {
-            Map<String, JsonObject> mapA = byKey(a.getAsJsonArray("rows"), keyColumns);
-            Map<String, JsonObject> mapB = byKey(b.getAsJsonArray("rows"), keyColumns);
-            for (Map.Entry<String, JsonObject> e : mapA.entrySet()) {
-                JsonObject rowB = mapB.get(e.getKey());
-                if (rowB == null) {
-                    countOnlyA++;
-                    if (onlyA.size() < COMPARE_SAMPLES) {
-                        onlyA.add(e.getValue());
-                    }
-                } else if (!normalize(e.getValue()).equals(normalize(rowB))) {
-                    countDifferent++;
-                    if (different.size() < COMPARE_SAMPLES) {
-                        JsonObject diff = new JsonObject();
-                        diff.add("a", e.getValue());
-                        diff.add("b", rowB);
-                        different.add(diff);
-                    }
+            Map<String, List<JsonObject>> mapA = byKey(a.getAsJsonArray("rows"), keyColumns);
+            Map<String, List<JsonObject>> mapB = byKey(b.getAsJsonArray("rows"), keyColumns);
+            for (Map.Entry<String, List<JsonObject>> e : mapA.entrySet()) {
+                List<JsonObject> rowsB = mapB.getOrDefault(e.getKey(), List.of());
+                boolean repeated = e.getValue().size() > 1 || rowsB.size() > 1;
+                if (repeated) {
+                    repeatedKeys++;
                 }
+                List<JsonObject> restA = without(e.getValue(), rowsB);
+                List<JsonObject> restB = without(rowsB, e.getValue());
+                int pairs = Math.min(restA.size(), restB.size());
+                for (int i = 0; i < pairs && different.size() < COMPARE_SAMPLES; i++) {
+                    JsonObject diff = new JsonObject();
+                    diff.add("a", restA.get(i));
+                    diff.add("b", restB.get(i));
+                    different.add(diff);
+                }
+                countDifferent += pairs;
+                if (!repeated) {
+                    countDifferentUnique += pairs;
+                }
+                countOnlyA += addSamples(onlyA, restA.subList(pairs, restA.size()));
+                countOnlyB += addSamples(onlyB, restB.subList(pairs, restB.size()));
             }
-            for (Map.Entry<String, JsonObject> e : mapB.entrySet()) {
+            for (Map.Entry<String, List<JsonObject>> e : mapB.entrySet()) {
                 if (!mapA.containsKey(e.getKey())) {
-                    countOnlyB++;
-                    if (onlyB.size() < COMPARE_SAMPLES) {
-                        onlyB.add(e.getValue());
+                    if (e.getValue().size() > 1) {
+                        repeatedKeys++;
                     }
+                    countOnlyB += addSamples(onlyB, e.getValue());
                 }
             }
         }
-        json.addProperty("equal", countOnlyA == 0 && countOnlyB == 0 && countDifferent == 0);
+        boolean moreA = a.get("hasMore").getAsBoolean();
+        boolean moreB = b.get("hasMore").getAsBoolean();
+        JsonArray notCompared = new JsonArray();
+        if (moreA && moreB) {
+            notCompared.add("Rows of both queries after the first " + maxRows + ": a row only in A or only in B may have its partner there");
+        } else if (moreA || moreB) {
+            notCompared.add("Rows of " + (moreA ? "A after the first " + maxRows + "; B" : "B after the first " + maxRows + "; A") + " has no more rows");
+        }
+        int cutValues = cutValues(a) + cutValues(b);
+        if (cutValues > 0) {
+            notCompared.add(cutValues + " value(s) longer than " + COMPARE_CELL_CHARS + " characters, compared only up to there");
+        }
+        // Behind the limit of both there may be the partner of a row, or another row of a repeated key; not of a key that is unique
+        boolean differenceSeen = moreA != moreB
+            || (moreA ? countDifferentUnique : countOnlyA + countOnlyB + countDifferent) > 0;
+        if (differenceSeen || notCompared.isEmpty()) {
+            json.addProperty("equal", !differenceSeen);
+        }
+        if (!notCompared.isEmpty()) {
+            json.add("notCompared", notCompared);
+        }
         json.addProperty("onlyInACount", countOnlyA);
         json.addProperty("onlyInBCount", countOnlyB);
         json.addProperty("differentCount", countDifferent);
+        if (repeatedKeys > 0) {
+            json.addProperty("repeatedKeys", repeatedKeys);
+        }
         json.add("onlyInA", onlyA);
         json.add("onlyInB", onlyB);
         if (!keyColumns.isEmpty()) {
@@ -360,34 +396,73 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         if (!row.isJsonObject()) {
             return row.toString();
         }
-        Map<String, String> sorted = new java.util.TreeMap<>();
-        for (Map.Entry<String, JsonElement> e : row.getAsJsonObject().entrySet()) {
-            JsonElement v = e.getValue();
-            sorted.put(e.getKey().toLowerCase(Locale.ROOT), v.isJsonPrimitive() && v.getAsJsonPrimitive().isNumber()
-                ? new java.math.BigDecimal(v.getAsString()).stripTrailingZeros().toPlainString() : v.toString());
+        Map<String, String> sorted = new TreeMap<>();
+        for (Map.Entry<String, JsonElement> e : new TreeMap<>(row.getAsJsonObject().asMap()).entrySet()) {
+            String name = e.getKey().toLowerCase(Locale.ROOT);
+            // Two columns whose names differ only in case stay two values
+            sorted.put(sorted.containsKey(name) ? name + '\u0001' + e.getKey() : name, normalizeValue(e.getValue()));
         }
         return sorted.toString();
     }
 
+    // A number without the zeros at its end; a text stays quoted, so it never equals a number
     @NotNull
-    private static Map<String, JsonObject> byKey(@NotNull JsonArray rows, @NotNull List<String> keyColumns) throws AIToolArgumentException {
-        Map<String, JsonObject> result = new LinkedHashMap<>();
+    private static String normalizeValue(@NotNull JsonElement value) {
+        return value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()
+            ? new BigDecimal(value.getAsString()).stripTrailingZeros().toPlainString() : value.toString();
+    }
+
+    /**
+     * The rows that remain when each row of {@code others} takes away one row equal to it.
+     */
+    @NotNull
+    private static List<JsonObject> without(@NotNull List<JsonObject> rows, @NotNull List<JsonObject> others) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (JsonObject other : others) {
+            counts.merge(normalize(other), 1, Integer::sum);
+        }
+        List<JsonObject> rest = new ArrayList<>();
+        for (JsonObject row : rows) {
+            Integer left = counts.computeIfPresent(normalize(row), (text, count) -> count - 1);
+            if (left == null || left < 0) {
+                rest.add(row);
+            }
+        }
+        return rest;
+    }
+
+    // Returns the number of rows, of which only the first become samples
+    private static int addSamples(@NotNull JsonArray samples, @NotNull List<JsonObject> rows) {
+        for (int i = 0; i < rows.size() && samples.size() < COMPARE_SAMPLES; i++) {
+            samples.add(rows.get(i));
+        }
+        return rows.size();
+    }
+
+    private static int cutValues(@NotNull JsonObject page) {
+        return page.has("truncated") ? page.getAsJsonObject("truncated").get("cells").getAsInt() : 0;
+    }
+
+    @NotNull
+    private static Map<String, List<JsonObject>> byKey(@NotNull JsonArray rows, @NotNull List<String> keyColumns)
+        throws AIToolArgumentException {
+        Map<String, List<JsonObject>> result = new LinkedHashMap<>();
         for (JsonElement r : rows) {
             JsonObject row = r.getAsJsonObject();
             StringBuilder key = new StringBuilder();
             for (String column : keyColumns) {
-                JsonElement value = null;
+                JsonElement value = row.get(column);
                 for (Map.Entry<String, JsonElement> e : row.entrySet()) {
-                    if (e.getKey().equalsIgnoreCase(column)) {
+                    if (value == null && e.getKey().equalsIgnoreCase(column)) {
                         value = e.getValue();
                     }
                 }
                 if (value == null) {
                     throw new AIToolArgumentException("Key column '" + column + "' is not in the result");
                 }
-                key.append(value).append('\u0001');
+                key.append(normalizeValue(value)).append('\u0001');
             }
-            result.put(key.toString(), row);
+            result.computeIfAbsent(key.toString(), k -> new ArrayList<>()).add(row);
         }
         return result;
     }
