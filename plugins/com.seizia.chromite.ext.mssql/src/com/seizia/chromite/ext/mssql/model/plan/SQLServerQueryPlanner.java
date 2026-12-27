@@ -44,7 +44,8 @@ import java.util.List;
  * 같은 방식으로 {@link SQLServerDataSource#getAdapter}가 이 객체를 돌려주므로 SWT 편집기의 계획 보기에서도 쓰인다.
  * <ul>
  *     <li>예상 계획: {@code SHOWPLAN_XML}이 켜진 동안 서버는 문장을 실행하지 않고 일괄 처리마다 계획 XML 한 행을 돌려준다.
- *     SET 문은 일괄 처리에 혼자 있어야 하므로 따로 실행하고, 오류가 나도 끄는 문장은 반드시 실행한다(연결이 계획 모드로 남지 않게).</li>
+ *     SET 문은 일괄 처리에 혼자 있어야 하므로 따로 실행하고, 오류가 나도 끄는 문장은 반드시 실행한다(연결이 계획 모드로 남지 않게).
+ *     켜는 문장의 오류도 같다: 취소된 문장은 서버에서는 실행됐을 수 있다.</li>
  *     <li>실제 계획: {@code STATISTICS XML}이 켜진 동안 서버는 문장을 실행하고 문장마다 계획 XML 결과 집합 하나를 더 돌려준다.
  *     그 결과 집합의 열 이름이 {@value #SHOWPLAN_COLUMN}이다.</li>
  *     <li>실제 계획을 켜기 전에 세션의 현재 DB에서 SHOWPLAN 권한을 확인한다. 권한이 없어도 {@code SET STATISTICS XML ON}은
@@ -59,6 +60,8 @@ import java.util.List;
  *   실패했다(앱 변경 #58, docs/chromite/swing-sql-editor-plus.md "실제 계획 토글 점검")
  * - 2026-11-12 이 계획기를 주는 드라이버인지를 {@link #isSupported}에 모음: 데이터 소스의 어댑터와 연결 전 판단
  *   ({@code SQLServerDataSourceProvider})이 같은 조건을 쓴다(앱 변경 #70)
+ * - 2026-12-27 켜는 문장이 취소돼도 끔: 서버는 이미 켜서, 예상 계획 뒤에는 그 세션의 모든 문장이 실행되지 않고 계획만 돌려줬다
+ *   (작업 855, docs/chromite/swing-sql-editor-plus.md)
  */
 public class SQLServerQueryPlanner implements DBCQueryPlanner, SQLActualPlanProvider {
 
@@ -105,8 +108,8 @@ public class SQLServerQueryPlanner implements DBCQueryPlanner, SQLActualPlanProv
         JDBCSession jdbcSession = (JDBCSession) session;
         StringBuilder planXml = new StringBuilder();
         try (JDBCStatement statement = jdbcSession.createStatement()) {
-            statement.execute(SHOWPLAN_ON);
             try {
+                statement.execute(SHOWPLAN_ON);
                 boolean hasResultSet = statement.execute(query);
                 // One plan row per batch; read every result in case the server splits it
                 while (true) {
@@ -150,7 +153,17 @@ public class SQLServerQueryPlanner implements DBCQueryPlanner, SQLActualPlanProv
     @Override
     public Run startRun(@NotNull DBCSession session) throws DBException {
         checkShowplanPermission(session);
-        executeSetting(session, STATISTICS_ON);
+        try {
+            executeSetting(session, STATISTICS_ON);
+        } catch (DBException e) {
+            // No run to finish: the server may have turned it on before the cancel reached it
+            try {
+                executeSetting(session, STATISTICS_OFF);
+            } catch (DBException offError) {
+                log.warn("Can't turn the actual plans off", offError);
+            }
+            throw e;
+        }
         return new Run() {
             @Override
             public boolean isPlanResultSet(@NotNull List<String> columnLabels) {
