@@ -588,6 +588,13 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
     }
 
     /**
+     * TaskRunJob records a canceled run with this fixed text.
+     */
+    static boolean isCanceled(@NotNull DBTTaskRun run) {
+        return "Canceled".equals(run.getErrorMessage()); //$NON-NLS-1$
+    }
+
+    /**
      * Why a run failed. The run keeps the message of the outermost error, which for a native tool is the handler's generic
      * "Error executing process"; the innermost cause in the saved stack trace says what happened (the tool's exit code,
      * a missing file, a declined approval). A message that holds the text of one of its causes and more says it better:
@@ -1000,8 +1007,8 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
                 return text.isEmpty() ? DatabaseTasksMessages.tasks_result_success
                     : NLS.bind(DatabaseTasksMessages.tasks_result_success_text, firstLine(text));
             }
-            if ("Canceled".equals(run.getErrorMessage())) { //$NON-NLS-1$
-                // TaskRunJob records a canceled run with this fixed text; its result text is TaskRunJob's English reason ("by user")
+            if (isCanceled(run)) {
+                // Its result text is TaskRunJob's English reason ("by user")
                 return DatabaseTasksMessages.tasks_result_canceled;
             }
             // One line in the table (psql reports each error over several lines); the whole text is in the toast and the log

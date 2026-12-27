@@ -27,6 +27,7 @@ import java.sql.SQLException;
  * 변경 이력:
  * - 2026-12-22 Chromite: {@link #isVendorCode}, the one rule for whether an error code is the server's code, shared by the
  *   model's error message and the UI's error texts (defect 688, docs/chromite/model-fixes.md "감싸지 않은 SQLException의 오류 코드")
+ * - 2026-12-27 Chromite: 취소된 문장의 57014 (작업 852, docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  */
 public enum SQLState {
 
@@ -88,6 +89,7 @@ public enum SQLState {
     SQL_42S22("42S22", "Column not found"),
     SQL_42S23("42S23", "No default for column"),
     SQL_44000("44000", "WITH CHECK OPTION violation"),
+    SQL_57014("57014", "Processing was canceled as requested"),
 
     SQL_S1009("S1009", "WITH CHECK OPTION violation"),
 

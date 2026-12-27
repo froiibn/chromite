@@ -31,6 +31,7 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.*;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.utils.DurationFormat;
 import com.seizia.chromite.utils.DurationFormatter;
 import com.seizia.chromite.utils.RuntimeUtils;
@@ -76,6 +77,8 @@ import java.util.Set;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-27 스크립트를 위해 바꾼 커밋 방식을 세션이 없어진 뒤에도 되돌림({@link DBCTransactionManager#restoreAutoCommit})
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-27 취소로 멈춘 스크립트는 {@link DBInterruptedException}으로 끝남. 전에는 오류 없이 돌아가 다 실행한 것과 구별되지 않았다. 취소된
+ *   문장은 무시한 오류로 세지 않음 (작업 852, docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -92,6 +95,8 @@ public class SQLScriptProcessor {
     private Throwable reportedError;
     // Statements whose error was ignored (IGNORE), refused ones included
     private int failedStatements;
+    // The user's cancel left a part of the script undone
+    private boolean stopped;
     // What refuses the writing statements: the script's task began outside the write hours of the connection's type
     @Nullable
     private String writeHoursRefusal;
@@ -165,7 +170,7 @@ public class SQLScriptProcessor {
         this.writeHoursRefusal = refusal;
     }
 
-    public void runScript(DBRProgressMonitor monitor) throws DBCException {
+    public void runScript(DBRProgressMonitor monitor) throws DBException {
         RuntimeUtils.setThreadName("SQL script execution");
         statistics = new DBCStatistics();
         try {
@@ -222,6 +227,9 @@ public class SQLScriptProcessor {
         if (lastError != null && errorHandling != SQLScriptErrorHandling.IGNORE) {
             throw new DBCException("Script execute failed", lastError);
         }
+        if (stopped) {
+            throw new DBInterruptedException("Script execution was canceled");
+        }
         if (!refusals.isEmpty()) {
             // The errors were ignored and the rest of the script ran, but what it asked for was not done
             throw new DBCException(String.join("\n", refusals));
@@ -235,10 +243,17 @@ public class SQLScriptProcessor {
     ) {
         for (SQLScriptElement query : script) {
             if (session.getProgressMonitor().isCanceled()) {
+                stopped = true;
                 break;
             }
             // Execute query
             boolean runNext = executeSingleQuery(session, query);
+            if (errorHandling == SQLScriptErrorHandling.IGNORE && lastError != null && lastError != reportedError
+                && DBExecUtils.isCanceledByUser(session.getProgressMonitor(), session.getDataSource(), lastError)) {
+                // Not an error to ignore
+                stopped = true;
+                break;
+            }
             if (errorHandling == SQLScriptErrorHandling.IGNORE && lastError != null && lastError != reportedError) {
                 reportIgnoredError(query, lastError);
             }
@@ -487,7 +502,11 @@ public class SQLScriptProcessor {
             long fetchStartTime = System.currentTimeMillis();
 
             // Fetch all rows
-            while (!fetchProgress.isCanceled() && resultSet.nextRow()) {
+            while (resultSet.nextRow()) {
+                if (fetchProgress.isCanceled()) {
+                    stopped = true;
+                    break;
+                }
                 dataReceiver.fetchRow(session, resultSet);
                 fetchProgress.monitorRowFetch();
             }

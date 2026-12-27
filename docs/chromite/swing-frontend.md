@@ -3227,7 +3227,8 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
 - **DB별 취소 오류의 분류(`DBPErrorAssistant.discoverErrorType`, 2026-11-22 앱 변경 #169):** 드라이버가 "문장이 취소됨"을 알리는 오류는 `EXECUTION_CANCELED`다.
   PostgreSQL 57014(`PostgreDataSource`), SQLSTATE HY008(`JDBCDataSource`: SQL Server의 "쿼리가 취소되었습니다"·"쿼리 시간이 초과되었습니다", Altibase·ShardSphere의 4202
   "Query canceled by client"), Oracle ORA-01013(`OracleDataSource`), MariaDB·MySQL 1317 "Query execution was interrupted"와 MySQL Connector/J의
-  `MySQLStatementCancelledException`(`MySQLDataSource`). 시간 초과 전용 코드(MariaDB 1969, MySQL 3024, Connector/J `MySQLTimeoutException`, Altibase 4164)는 분류하지 않는다.
+  `MySQLStatementCancelledException`(`MySQLDataSource`), SQLite 9 `SQLITE_INTERRUPT`(`SQLiteDataSource`, SQLSTATE가 없음). SQLSTATE 57014는 어느 드라이버에서나 취소다
+  (`JDBCDataSource`, 작업 852. DB2와 H2의 문서에 있는 값이고, 서버가 없어 실행해 보지는 못했다). 시간 초과 전용 코드(MariaDB 1969, MySQL 3024, Connector/J `MySQLTimeoutException`, Altibase 4164)는 분류하지 않는다.
 - **분류는 누구의 취소인지 말하지 않는다.** Oracle은 사용자의 `Statement.cancel`, `setQueryTimeout`, 다른 세션의 `ALTER SYSTEM CANCEL SQL`이 모두 같은
   `SQLTimeoutException` ORA-01013(72000)이고, PostgreSQL은 세 경우 모두 57014(서버의 `statement_timeout`만 글이 다름), MariaDB·MySQL은 사용자의 취소와 다른 세션의
   `KILL QUERY`가 같은 1317이다. 그래서 분류를 "사용자의 취소"로 받는 곳은 사용자가 취소를 요청했는지도 묻는다: `ProgressDialog.runTask`(취소 단추를 눌렀을 때만),
@@ -4810,3 +4811,5 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
 - 2026-12-26 "편집 가능 판단": PostgreSQL 계열과 Altibase 계열의 구체화된 뷰도 데이터 변경을 받지 않음(작업 761, `chromite/task-761-mview-read-only`)
 - 2026-12-26 회사 정책이 끈 도구 창을 배치에서 빼고 나중에 되돌림(작업 739, `chromite/task-739-company-policy-agent`, 위 "저장"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 "화면 글을 자르는 곳의 두 반쪽 문자": 되돌리기 스크립트를 만들지 못한 이유의 600자 자르기도 같은 규칙(작업 774, `chromite/task-774-undetermined-preview`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 "DB별 취소 오류의 분류": SQLite 9와 SQLSTATE 57014도 취소(작업 852, `chromite/task-852-saved-task-cancel`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite 문장의 취소,
+  쿼리 기록의 취소 표시.
