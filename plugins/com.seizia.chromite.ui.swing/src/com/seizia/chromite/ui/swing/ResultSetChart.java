@@ -36,6 +36,7 @@ import java.awt.image.BufferedImage;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -59,7 +60,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-result-charts-spatial.md)
- * - 2026-12-28 시계의 시각으로 놓은 가로축({@link Data#wallTimes})의 눈금 (작업 1015, docs/chromite/missing-times.md)
+ * - 2026-12-28 시계의 시각으로 놓은 가로축({@link TimeAxis#WALL_TIME})의 눈금 (작업 1015, docs/chromite/missing-times.md)
+ * - 2026-12-28 시차가 있는 날짜와 하루의 시각의 눈금({@link TimeAxis}) (작업 1022, docs/chromite/swing-result-charts-spatial.md)
  * - 2026-12-21 너비에 맞춘 글({@link #fit})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ResultSetChart extends JComponent {
@@ -75,26 +77,49 @@ final class ResultSetChart extends JComponent {
     }
 
     /**
+     * What the milliseconds of a time axis count: dates and times of one column can't share a scale with those of another kind.
+     */
+    enum TimeAxis {
+        /**
+         * Epoch milliseconds of java.util.Date, which has the Julian calendar before 1582.
+         */
+        DATE,
+        /**
+         * Epoch milliseconds of java.time, for values with an offset; the labels are in the app's time zone.
+         */
+        INSTANT,
+        /**
+         * Times of the clock counted as UTC, which skips no hour and no day.
+         */
+        WALL_TIME,
+        /**
+         * Milliseconds since midnight, up to 24:00.
+         */
+        TIME_OF_DAY
+    }
+
+    /**
      * What to draw.
      *
      * @param xTitle    the name of the X axis (column name or "Row")
      * @param labels    the category label of each point
      * @param xValues   positions of the points on a proportional X axis (numbers or epoch milliseconds, ascending), or
      *                  null for evenly spaced categories
-     * @param timeAxis  whether {@code xValues} are epoch milliseconds
-     * @param wallTimes whether these milliseconds are times of the clock counted as UTC, not instants
+     * @param timeAxis  what {@code xValues} count, null for numbers and categories
      */
     record Data(
         @NotNull Type type,
         @NotNull String xTitle,
         @NotNull String[] labels,
         @Nullable double[] xValues,
-        boolean timeAxis,
-        boolean wallTimes,
+        @Nullable TimeAxis timeAxis,
         @NotNull List<Series> series
     ) {
     }
 
+    static final double DAY_MILLIS = 86_400_000d;
+    // Shorter spans of a day show seconds: ticks of whole minutes would repeat
+    private static final double SECONDS_SPAN_MILLIS = 600_000d;
     private static final int MAX_PIE_SLICES = 8;
     private static final int VALUE_TICKS = 4;
     private static final int MARKER_LIMIT = 50;
@@ -362,8 +387,9 @@ final class ResultSetChart extends JComponent {
             double last = xValues[xValues.length - 1];
             List<Double> ticks = new ArrayList<>();
             String pattern = null;
-            if (data.timeAxis()) {
-                pattern = datePattern(last - first);
+            if (data.timeAxis() != null) {
+                pattern = data.timeAxis() != TimeAxis.TIME_OF_DAY ? datePattern(last - first)
+                    : last - first < SECONDS_SPAN_MILLIS ? "HH:mm:ss" : "HH:mm"; //$NON-NLS-1$ //$NON-NLS-2$
                 int labelCount = Math.max(2, Math.min(6, plot.width / UIScale.scale(110)));
                 // Few distinct times (months, days of a report): label those, not points in between
                 List<Double> distinct = new ArrayList<>();
@@ -390,8 +416,7 @@ final class ResultSetChart extends JComponent {
             int nextLeft = Integer.MIN_VALUE;
             for (double value : ticks) {
                 String label = pattern == null ? formatAxis(value, (last - first) / 10)
-                    : data.wallTimes() ? DateTimeFormatter.ofPattern(pattern).format(Instant.ofEpochMilli((long) value).atOffset(ZoneOffset.UTC))
-                    : new SimpleDateFormat(pattern).format(new Date((long) value));
+                    : formatTime(data.timeAxis(), pattern, value);
                 int labelWidth = fm.stringWidth(label);
                 int x = plot.x + (int) Math.round((value - first) / (last - first) * plot.width) - labelWidth / 2;
                 x = Math.max(plot.x - UIScale.scale(4), Math.min(plot.x + plot.width - labelWidth + UIScale.scale(4), x));
@@ -739,16 +764,28 @@ final class ResultSetChart extends JComponent {
         return new double[]{low, high, step};
     }
 
+    @NotNull
+    private static String formatTime(@NotNull TimeAxis axis, @NotNull String pattern, double value) {
+        if (axis == TimeAxis.DATE) {
+            return new SimpleDateFormat(pattern).format(new Date((long) value));
+        }
+        if (axis == TimeAxis.TIME_OF_DAY && value >= DAY_MILLIS) {
+            // java.time calls the end of the day 00:00
+            return "24:00:00".substring(0, pattern.length()); //$NON-NLS-1$
+        }
+        return DateTimeFormatter.ofPattern(pattern)
+            .format(Instant.ofEpochMilli((long) value).atZone(axis == TimeAxis.INSTANT ? ZoneId.systemDefault() : ZoneOffset.UTC));
+    }
+
     /**
      * The date pattern of the time axis labels by the time span shown.
      */
     @NotNull
     private static String datePattern(double spanMillis) {
-        double day = 86_400_000d;
-        if (spanMillis < 2 * day) {
+        if (spanMillis < 2 * DAY_MILLIS) {
             return "MM-dd HH:mm"; //$NON-NLS-1$
         }
-        if (spanMillis < 3 * 365 * day) {
+        if (spanMillis < 3 * 365 * DAY_MILLIS) {
             return "yyyy-MM-dd"; //$NON-NLS-1$
         }
         return "yyyy-MM"; //$NON-NLS-1$

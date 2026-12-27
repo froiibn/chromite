@@ -20,6 +20,8 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDEndOfDayValue;
+import com.seizia.chromite.model.data.DBDExactTime;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
@@ -28,13 +30,19 @@ import org.jkiss.code.Nullable;
 
 import javax.swing.*;
 import java.awt.*;
+import java.sql.Time;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -64,6 +72,8 @@ import java.util.Set;
  * - 2026-12-15 PNG 저장 대화상자·쓰기를 대시보드 차트와 같이 쓰는 {@link ChartImages}로 옮김 (앱 변경 364, docs/chromite/swing-dashboard.md)
  * - 2026-12-28 가로축에 앱의 시간대에 없는 시각이 있어도 비례한 위치로 그림: 그런 시각 하나 때문에 행 순서의 범주가 되었다
  *   (작업 1015, docs/chromite/missing-times.md)
+ * - 2026-12-28 시차가 있는 날짜(SQL Server {@code datetimeoffset}, Oracle {@code TIMESTAMP WITH TIME ZONE})와 하루의 시각({@code time})도
+ *   비례한 위치로 그림 (작업 1022, docs/chromite/swing-result-charts-spatial.md)
  */
 final class ResultSetChartView extends JPanel {
 
@@ -354,16 +364,19 @@ final class ResultSetChartView extends JPanel {
 
         // A proportional X axis for a line over numbers or dates that every row has
         double[] xValues = null;
-        boolean timeAxis = false;
-        boolean wallTimes = false;
+        ResultSetChart.TimeAxis timeAxis = null;
         if (type == ResultSetChart.Type.LINE && x != ROW_NUMBER) {
-            timeAxis = bindings[x].getDataKind() == DBPDataKind.DATETIME;
-            wallTimes = timeAxis && Arrays.stream(rows).anyMatch(row -> isMissingTime(source.getValue(row, x)));
-            if (timeAxis || source.getNumericColumns()[x]) {
+            boolean dateColumn = bindings[x].getDataKind() == DBPDataKind.DATETIME;
+            if (dateColumn) {
+                timeAxis = findTimeAxis(rows, x);
+            }
+            if (dateColumn || source.getNumericColumns()[x]) {
                 xValues = new double[rows.length];
                 for (int i = 0; i < rows.length && xValues != null; i++) {
                     Object cell = source.getValue(rows[i], x);
-                    double value = wallTimes ? toWallTime(cell) : toNumber(cell);
+                    double value = timeAxis != null ? toPosition(timeAxis, cell)
+                        // A MySQL YEAR is a date column of numbers
+                        : cell instanceof Number number ? number.doubleValue() : Double.NaN;
                     if (Double.isNaN(value)) {
                         xValues = null;
                     } else {
@@ -424,7 +437,58 @@ final class ResultSetChartView extends JPanel {
             }
         }
         String xTitle = x == ROW_NUMBER ? EditorMessages.editor_chart_row_number : names[x];
-        return new ResultSetChart.Data(type, xTitle, labels, xValues, timeAxis && xValues != null, wallTimes, series);
+        return new ResultSetChart.Data(type, xTitle, labels, xValues, xValues == null ? null : timeAxis, series);
+    }
+
+    /**
+     * How the values of a date column stand on the X axis, null if not every row has a date or time that can stand there.
+     */
+    @Nullable
+    private ResultSetChart.TimeAxis findTimeAxis(@NotNull int[] rows, int column) {
+        EnumSet<ResultSetChart.TimeAxis> found = EnumSet.noneOf(ResultSetChart.TimeAxis.class);
+        for (int row : rows) {
+            ResultSetChart.TimeAxis axis = switch (source.getValue(row, column)) {
+                case Time ignored -> ResultSetChart.TimeAxis.TIME_OF_DAY;
+                case LocalTime ignored -> ResultSetChart.TimeAxis.TIME_OF_DAY;
+                case OffsetTime ignored -> ResultSetChart.TimeAxis.TIME_OF_DAY;
+                case DBDEndOfDayValue ignored -> ResultSetChart.TimeAxis.TIME_OF_DAY;
+                case OffsetDateTime ignored -> ResultSetChart.TimeAxis.INSTANT;
+                case ZonedDateTime ignored -> ResultSetChart.TimeAxis.INSTANT;
+                case Date ignored -> ResultSetChart.TimeAxis.DATE;
+                case null, default -> isMissingTime(source.getValue(row, column)) ? ResultSetChart.TimeAxis.WALL_TIME : null;
+            };
+            if (axis == null) {
+                return null;
+            }
+            found.add(axis);
+        }
+        if (found.remove(ResultSetChart.TimeAxis.WALL_TIME)) {
+            found.remove(ResultSetChart.TimeAxis.DATE);
+            return found.isEmpty() ? ResultSetChart.TimeAxis.WALL_TIME : null;
+        }
+        return found.size() == 1 ? found.iterator().next() : null;
+    }
+
+    private static double toPosition(@NotNull ResultSetChart.TimeAxis axis, @Nullable Object value) {
+        return switch (axis) {
+            case DATE -> toNumber(value);
+            case INSTANT -> (value instanceof ZonedDateTime zoned ? zoned.toInstant() : ((OffsetDateTime) value).toInstant()).toEpochMilli();
+            case WALL_TIME -> toWallTime(value);
+            case TIME_OF_DAY -> toTimeOfDay(value);
+        };
+    }
+
+    /**
+     * Milliseconds since midnight. A time with an offset stands where its text says.
+     */
+    private static double toTimeOfDay(@Nullable Object value) {
+        LocalTime time = switch (value) {
+            case Time sqlTime -> DBDExactTime.toLocalTime(sqlTime);
+            case OffsetTime offsetTime -> offsetTime.toLocalTime();
+            case LocalTime localTime -> localTime;
+            case null, default -> null;
+        };
+        return time == null ? ResultSetChart.DAY_MILLIS : time.toNanoOfDay() / 1e6;
     }
 
     private static boolean isMissingTime(@Nullable Object value) {
