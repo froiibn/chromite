@@ -159,3 +159,4 @@ Chromite에서 넣었다. upstream의 SQL Server 스키마 DDL은 dbo 같은 모
 - 2026-12-20 배치 구분자가 있는 방언(SQL Server)에서 여러 개체 글의 개체 사이에 `GO`, 개체 글 뒤에 `;` 없음: `DBStructUtils.addBatchDelimiter`,
   `generateTableListDDL`, `addDDLLine`, `SQLGeneratorDDL.generateSQL`(작업 590, 위 "배치 구분자"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   SQL Server·Sybase의 Generate SQL ▸ DDL(여러 개체, 스키마 여럿), SQL Server 스키마 DDL과 모듈·뷰의 DDL 탭·View DDL·Script as ▸ CREATE·Agent DDL 도구 글
+- 2026-12-27 버전 뒤에 글이 없는 MySQL 8.0(`8.0.36`)을 `8.0.3`으로 읽어 `VIEW_TABLE_USAGE`를 쓰지 않던 것을 고침(작업 938, `chromite/task-938-mariadb-lock-wait`). 회귀 테스트는 실행하지 않았다.

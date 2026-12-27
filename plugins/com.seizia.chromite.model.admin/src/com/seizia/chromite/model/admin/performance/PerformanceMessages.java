@@ -83,8 +83,9 @@ public class PerformanceMessages extends NLS {
     public static String perf_pg_not_loaded;
     public static String perf_pg_track_none;
     public static String perf_pg_dealloc;
-    public static String perf_pg_time_note;
+    public static String perf_time_note;
     public static String perf_pg_hidden;
+    public static String perf_my_lock_note;
     public static String perf_my_schema_off;
     public static String perf_my_digest_off;
     public static String perf_my_digests_full;

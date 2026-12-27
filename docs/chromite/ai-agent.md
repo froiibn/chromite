@@ -2468,7 +2468,8 @@ DANGEROUS 4)다. 표시 이름은 `model.ai.tools`의 `OSGI-INF/l10n/bundle*.pro
 
 | DB | `getTopQueries`·`getRoutineStats` |
 |---|---|
-| MySQL·MariaDB | `total_lock_wait_ms`(`SUM_LOCK_TIME`)와 `total_run_ms`(그것을 뺀 시간). CPU 시간이 없으므로 `sortBy=cpu`는 `total_run_ms` 순이다 |
+| MySQL 8.0.28+ | `total_lock_wait_ms`(`SUM_LOCK_TIME`: 행 잠금)와 `total_run_ms`(그것을 뺀 시간). CPU 시간이 없으므로 `sortBy=cpu`는 `total_run_ms` 순이다. 메타데이터 잠금을 기다린 시간은 걸린 시간에만 든다고 `notes`에 적는다 |
+| MariaDB, 8.0.28 전 MySQL | 행 잠금을 기다린 시간을 따로 세지 않아 두 열이 없고, `notes`에 걸린 시간에 들어 있다고 적는다([performance-report.md](performance-report.md) "MariaDB의 행 잠금 대기"). `sortBy=cpu`는 걸린 시간 순이다 |
 | Oracle | `total_lock_wait_ms`(`APPLICATION_WAIT_TIME`: 대부분 행·테이블 잠금) |
 | SQL Server 계획 캐시 | `total_wait_ms`(걸린 시간 − CPU). 무엇을 기다렸는지는 캐시가 구분하지 않는다 |
 | SQL Server Query Store | `lockWaits`: 잠금을 기다린 쿼리(`sys.query_store_wait_stats`, 2017+) |
@@ -4085,6 +4086,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 MariaDB와 8.0.28 전 MySQL의 `getTopQueries`·`getRoutineStats`가 행 잠금 대기를 0으로 보이지 않음(작업 938, `chromite/task-938-mariadb-lock-wait`, "잠금 대기와 실행 시간").
+  전에는 기다린 문장이 느린 문장으로 보였고, `notes`는 기다린 시간을 뺐다고 했다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 작업 932(`chromite/task-932-mysql-bit-string`): 여러 비트의 열에 값을 비트로 넣음("비트 열의 값"). 전에는 무엇을 주어도 0이 저장되었다
 - 2026-12-27 실패하거나 취소된 `exportData`가 있던 파일을 그대로 두고, 파일을 쓰지 않았다고 말함(작업 905, `chromite/task-905-agent-export-file`, "전송 (`agent.transfer`)"). 전에는 취소가 성공으로
   답해졌다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `exportData`의 CSV·JSON·XLSX 파일과 결과.

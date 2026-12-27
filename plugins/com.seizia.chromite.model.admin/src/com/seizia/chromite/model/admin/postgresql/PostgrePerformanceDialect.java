@@ -234,7 +234,7 @@ public class PostgrePerformanceDialect extends PerformanceDialect {
             }
             throw e;
         }
-        findings.addNote(PerformanceMessages.perf_pg_time_note);
+        findings.addNote(PerformanceMessages.perf_time_note);
         if (hidden[0] > 0) {
             findings.addNote(NLS.bind(PerformanceMessages.perf_pg_hidden, hidden[0]));
         }

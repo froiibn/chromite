@@ -110,10 +110,12 @@ import java.util.regex.Pattern;
  *   (작업 876, docs/chromite/model-fixes.md "MariaDB의 uca1400 정렬 규칙")
  * - 2026-12-27 {@link #discoverErrorType}: 고유 키 위반은 오류 번호로 앎. SQLSTATE 23000은 다른 제약 위반에도 온다 (작업 915,
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-27 {@link #countsRowLockWaits}: 성능 보고가 잠금 대기를 따로 보일 수 있는 서버. 버전 뒤에 글이 없는 서버(8.0.28)의 끝 숫자를 잘라
+ *   읽던 것(8.0.2)도 고침 (작업 938, docs/chromite/performance-report.md)
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
-    private static final Pattern VERSION_PATTERN = Pattern.compile("([0-9]+\\.[0-9]+\\.[0-9]+).+");
+    private static final Pattern VERSION_PATTERN = Pattern.compile("([0-9]+\\.[0-9]+\\.[0-9]+).*");
 
     private final JDBCBasicDataTypeCache<MySQLDataSource, JDBCDataType> dataTypeCache;
     // The lists read by initialize are replaced when they are complete: other threads read them during a refresh
@@ -1188,6 +1190,18 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         }
         Version serverVersion = getVersion();
         return serverVersion != null ? serverVersion.compareTo(new Version(8, 0, 13)) >= 0 : isServerVersionAtLeast(8, 1);
+    }
+
+    /**
+     * Whether {@code LOCK_TIME} of the performance schema has the waits for InnoDB row locks: MySQL 8.0.28 and later. MariaDB
+     * and older MySQL set it when the tables are locked, before the statement meets a locked row.
+     */
+    public boolean countsRowLockWaits() {
+        if (isMariaDBServer()) {
+            return false;
+        }
+        Version serverVersion = getVersion();
+        return serverVersion != null ? serverVersion.compareTo(new Version(8, 0, 28)) >= 0 : isServerVersionAtLeast(8, 1);
     }
 
     /**
