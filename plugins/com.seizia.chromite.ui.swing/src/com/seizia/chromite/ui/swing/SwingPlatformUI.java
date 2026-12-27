@@ -122,6 +122,8 @@ import java.util.stream.Collectors;
  * - 2026-12-26 {@link #checkWriteHours}: 연결 유형의 쓰기 허용 시간 밖이면 거절을 보임. 쓰기를 묻는 {@link #confirmChange}와
  *   {@link #confirmWrite}가 묻기 전과 답을 받은 뒤에 불러, 질문이 열려 있는 동안 시간이 끝나도 쓰지 않음 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 {@link #createMessageComponent}: 대화상자가 열려 있을 때 테마가 바뀌면(시스템을 따름) 글의 마지막 줄이 잘리던 문제. 테두리가
+ *   null이면 그때 여백이 있는 기본 테두리가 들어오므로 빈 테두리를 둠 (작업 831, docs/chromite/swing-options.md)
  */
 public class SwingPlatformUI implements DBPPlatformUI {
 
@@ -1166,7 +1168,8 @@ public class SwingPlatformUI implements DBPPlatformUI {
         textArea.setLineWrap(true);
         textArea.setWrapStyleWord(true);
         textArea.setOpaque(false);
-        textArea.setBorder(null);
+        // Not null: a theme change would install the padded default border, and the text would no longer fit the fixed size
+        textArea.setBorder(BorderFactory.createEmptyBorder());
         textArea.setFont(UIManager.getFont("Label.font"));
         // Fixing the width first lets the text area compute its wrapped height
         textArea.setSize(new Dimension(MESSAGE_WIDTH, Short.MAX_VALUE));
