@@ -114,6 +114,9 @@ import java.util.Map;
  * - 2026-12-27 취소를 누른 뒤의 삽입 오류도 그 취소가 아니면(끊긴 연결) 오류로 끝남. 질문은 하지 않음 (작업 883,
  *   docs/chromite/swing-data-transfer.md "취소한 전송의 오류")
  * - 2026-12-27 Chromite: 끝난 뒤의 처리기를 성공한 전송에만 부름(processError를 지움) (작업 892)
+ * - 2026-12-27 자동 커밋 넣기를 취소했을 때 결과를 모르는 행을 알림({@link #describeInDoubt}). 드라이버가 스스로 만든 취소·시간 초과 오류(SQL Server)는
+ *   한 행짜리 문장도 결과를 모름: 전에는 그 행을 쓰이지 않은 것으로 보고 다시 시도를 물었다 (작업 908,
+ *   docs/chromite/swing-data-transfer.md "자동 커밋 넣기의 취소")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -569,6 +572,11 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                                 // The user canceled the transfer and with it the running statement: not an error to ask about.
                                 // The load transaction is rolled back and told when the consumer closes
                                 log.debug("Insert canceled: " + e.getMessage());
+                                String inDoubt = manualCommit ? null : describeInDoubt(e);
+                                if (inDoubt != null) {
+                                    DBWorkbench.getPlatformUI().showWarningNotification(
+                                        DTMessages.database_transfer_consumer_in_doubt_canceled_title, inDoubt);
+                                }
                                 break;
                             }
                             // The transfer ends with this error; nobody is asked whether to go on with a canceled one
@@ -718,24 +726,45 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     /**
      * After a failed insert execution without a transaction to undo it (auto-commit, or a database without
      * transactions). When the outcome of rows is unknown the load stops here: Retry, Skip and the automatic recovery
-     * would send them again or leave them out without a word. Unknown are the rows of the failing statement when the
-     * connection was lost (the server may have run it), or when it carried several rows (a JDBC batch, a multi-row
-     * INSERT: drivers and servers go on after a failed row, or commit a batch in parts). An error the database reported
-     * for a statement with one row means that row is not written; the user is asked as before.
+     * would send them again or leave them out without a word.
      *
      * @throws DBCException with the rows written for certain and the rows in doubt: the load stops
      */
     private void stopWhenOutcomeUnknown(@NotNull Throwable error) throws DBCException {
+        String inDoubt = describeInDoubt(error);
+        if (inDoubt != null) {
+            throw stopInDoubt(inDoubt, error);
+        }
+    }
+
+    /**
+     * The rows whose outcome is unknown after a failed insert execution without a transaction to undo it, as told to the
+     * user. Unknown are the rows of the failing statement when its answer never came (a lost connection; a cancel or a
+     * timeout that the driver itself reports: the server may have run it), or when it carried several rows (a JDBC batch, a
+     * multi-row INSERT: drivers and servers go on after a failed row, or commit a batch in parts). An error the database
+     * reported for a statement with one row means that row is not written.
+     *
+     * @return null when no row is in doubt
+     */
+    @Nullable
+    private String describeInDoubt(@NotNull Throwable error) {
         int failed = executeBatch.getFailedRowCount();
-        boolean connectionLost = DBExecUtils.discoverErrorType(targetSession.getDataSource(), error) == DBPErrorAssistant.ErrorType.CONNECTION_LOST;
-        if (failed == 0 || (!connectionLost && failed == 1)) {
-            return;
+        if (failed == 0) {
+            return null;
+        }
+        String reason;
+        if (DBExecUtils.discoverErrorType(targetSession.getDataSource(), error) == DBPErrorAssistant.ErrorType.CONNECTION_LOST) {
+            reason = DTMessages.database_transfer_consumer_in_doubt_lost;
+        } else if (DBExecUtils.isStatementAnswerLost(targetSession.getDataSource(), error)) {
+            reason = DTMessages.database_transfer_consumer_in_doubt_no_answer;
+        } else if (failed > 1) {
+            reason = DTMessages.database_transfer_consumer_in_doubt_batch;
+        } else {
+            return null;
         }
         // The held rows are the last ones read; the failed ones follow those the execution already wrote
         long firstInDoubt = rowsExported - executeBatch.getRowCount() + executeBatch.getAppliedRowCount() + 1;
-        throw stopInDoubt(
-            connectionLost ? DTMessages.database_transfer_consumer_in_doubt_lost : DTMessages.database_transfer_consumer_in_doubt_batch,
-            firstInDoubt, firstInDoubt + failed - 1, failed, rowsSkipped, false, error);
+        return describeInDoubt(reason, firstInDoubt, firstInDoubt + failed - 1, failed, rowsSkipped, false, error);
     }
 
     /**
@@ -759,13 +788,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             // No rows to name: the caller's error tells
             return;
         }
-        throw stopInDoubt(DTMessages.database_transfer_consumer_in_doubt_lost, firstRow, rowsExported,
-            rowsExported - firstRow + 1 - (rowsSkipped - skippedBefore), skippedBefore, truncateInDoubt,
-            commitUnanswered && error.getCause() != null ? error.getCause() : error);
+        Throwable reported = commitUnanswered && error.getCause() != null ? error.getCause() : error;
+        throw stopInDoubt(describeInDoubt(DTMessages.database_transfer_consumer_in_doubt_lost, firstRow, rowsExported,
+            rowsExported - firstRow + 1 - (rowsSkipped - skippedBefore), skippedBefore, truncateInDoubt, reported), reported);
     }
 
     @NotNull
-    private DBCException stopInDoubt(
+    private String describeInDoubt(
         @NotNull String reason,
         long firstRow,
         long lastRow,
@@ -774,10 +803,14 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         boolean truncateInDoubt,
         @NotNull Throwable error
     ) {
-        insertStopped = true;
-        String message = NLS.bind(DTMessages.database_transfer_consumer_in_doubt, new Object[]{
+        return NLS.bind(DTMessages.database_transfer_consumer_in_doubt, new Object[]{
             reason, getTargetName(), firstRow - 1 - skippedBefore, firstRow, lastRow, rowsInDoubt,
             truncateInDoubt ? " " + DTMessages.database_transfer_consumer_in_doubt_truncate : "", error.getMessage()}); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @NotNull
+    private DBCException stopInDoubt(@NotNull String message, @NotNull Throwable error) {
+        insertStopped = true;
         log.error(message);
         return stopException(message, error);
     }
