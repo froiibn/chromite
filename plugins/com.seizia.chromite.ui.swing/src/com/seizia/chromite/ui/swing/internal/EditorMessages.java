@@ -101,6 +101,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-27 결과를 알 수 없는 저장 {@code editor_grid_commit_unknown}, {@code _statement_unknown}, {@code _lost_before_commit},
  *   {@code _manual_commit}, {@code _save_unknown} (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
  * - 2026-12-27 결과 표 저장의 되돌리기 스크립트 {@code editor_grid_undo_*} (작업 766)
+ * - 2026-12-27 멈춘 문장이 적용되었을 수 있을 때 {@code editor_sql_canceled_unknown}
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -186,6 +188,7 @@ public class EditorMessages extends NLS {
     public static String editor_sql_executing_elapsed;
     public static String editor_sql_state_elapsed;
     public static String editor_sql_canceled_by_user;
+    public static String editor_sql_canceled_unknown;
     public static String editor_sql_completion_time;
     public static String editor_sql_completed_with_errors;
     public static String editor_sql_query_canceled;

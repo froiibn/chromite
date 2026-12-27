@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.DBCTransactionProbe;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -52,7 +53,8 @@ import java.util.Set;
 
 /**
  * Whether a run that nobody can be asked to commit loses its changes when its own session closes: before it is sent
- * ({@link #isLossCertain}) and after it ran ({@link #check}).
+ * ({@link #isLossCertain}) and after it ran ({@link #check}). And whether a stopped statement may have changed something that
+ * is committed already ({@link #mayHaveBeenDone}).
  *
  * 설계(docs/chromite/swing-query-library.md "예약 실행"):
  * <ul>
@@ -74,6 +76,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성(결함 725)
+ * - 2026-12-27 {@link #mayHaveBeenDone}: 멈춘 문장에도 "해롭지 않음이 글에서 보이는지"의 같은 판단을 씀 (작업 894,
+ *   docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public final class SQLUncommittedChanges {
 
@@ -143,6 +147,25 @@ public final class SQLUncommittedChanges {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a statement that ended with this error may have been done and its changes committed: its answer never came, the
+     * session is in auto-commit mode with no transaction that is known to be open, and the text does not show that it changes
+     * nothing. The database is not asked.
+     */
+    public static boolean mayHaveBeenDone(@NotNull DBCExecutionContext context, @NotNull SQLQuery query, @NotNull Throwable error) {
+        DBPDataSource dataSource = context.getDataSource();
+        if (!DBExecUtils.isStatementAnswerLost(dataSource, error)) {
+            return false;
+        }
+        QMTransactionState state = QMUtils.getTransactionState(context);
+        if (state.isTransactionMode() || state.isOpen() && !state.isUnknown()) {
+            return false;
+        }
+        SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
+        return SQLReadOnlyCheck.getStatements(dataSource, syntaxManager, List.of(query)).stream()
+            .anyMatch(statement -> !isHarmless(dataSource, syntaxManager, statement.query()));
     }
 
     /**

@@ -141,7 +141,7 @@ abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
     protected void canceledInPart(int appliedCount) {
         List<String> run = Objects.requireNonNull(statements);
         ScriptPreviewDialog.showCanceled(this, getTitle(), backend.formatScript(run.subList(0, appliedCount)),
-            backend.formatScript(run.subList(appliedCount, run.size())));
+            backend.formatScript(run.subList(appliedCount, run.size())), false);
         stayed(appliedCount);
     }
 

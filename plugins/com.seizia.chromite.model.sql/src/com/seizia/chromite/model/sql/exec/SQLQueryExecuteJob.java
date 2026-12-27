@@ -122,6 +122,8 @@ import java.util.Map;
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 Chromite: 스크립트를 위해 바꾼 커밋 방식을 세션이 없어진 뒤에도 되돌림({@link DBCTransactionManager#restoreAutoCommit})
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-27 Chromite: 사용자가 멈춘 문장의 드라이버 오류를 {@link SQLQueryResult#getCancelError}로 알림
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -839,6 +841,7 @@ public class SQLQueryExecuteJob extends DataSourceJob {
             // timeout or another session's cancel: an error of the query (DBExecUtils.isExecutionCanceled)
             if (isUserCancel(monitor, ex)) {
                 executionCanceled = true;
+                curResult.setCancelError(ex);
             } else if (!(ex instanceof DBException)) {
                 log.error("Unexpected error while processing SQL", ex);
                 // After the errors of earlier statements of the batch, if any

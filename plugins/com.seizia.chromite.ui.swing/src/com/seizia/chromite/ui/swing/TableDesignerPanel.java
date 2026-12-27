@@ -126,6 +126,8 @@ import java.util.Set;
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 일부만 적용하고 실패한 저장의 알림이 답이 오지 않은 커밋에서도 적용한 문장을 보임({@link SwingPlatformUI#showPartialError})
  *   (작업 844, docs/chromite/swing-table-designer.md "저장이 중간에 실패할 때")
+ * - 2026-12-27 취소된 문장이 적용되었는지 모르면 하나뿐이어도 그렇다고 알림
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -908,7 +910,10 @@ final class TableDesignerPanel extends JPanel {
             return true;
         } catch (DBInterruptedException e) {
             if (session.isDirty()) {
-                // Canceled before a statement was applied: the changes stay pending
+                // Canceled before a statement was applied, as far as is known: the changes stay pending
+                if (session.isStoppedStatementUnknown()) {
+                    ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, "", script, true); //$NON-NLS-1$
+                }
                 reload();
                 return false;
             }
@@ -918,7 +923,8 @@ final class TableDesignerPanel extends JPanel {
         } catch (TableDesignSession.PartialSaveException e) {
             // Part of the script is in the database: say which part, then show the table as the database has it
             if (ErrorText.isUserCancel(e.getCause())) {
-                ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, e.getAppliedScript(), e.getNotAppliedScript());
+                ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, e.getAppliedScript(), e.getNotAppliedScript(),
+                    e.isAnswerLost());
             } else {
                 SwingPlatformUI.showPartialError(ToolsMessages.designer_save, null, NLS.bind(
                     e.isAnswerLost() ? ToolsMessages.designer_error_save_partial_lost : ToolsMessages.designer_error_save_partial,

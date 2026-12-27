@@ -24,6 +24,7 @@ import com.seizia.chromite.model.sql.exec.SQLCommandStatementConfirmation;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteHandler;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteJob;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
+import com.seizia.chromite.model.sql.exec.SQLUncommittedChanges;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.sqlite.SQLiteExtensionLoading;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
@@ -508,6 +509,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 문장의 결과로 되돌리기 스크립트의 끝을 정하는 {@link #finishUndoScript}를 Agent의 호출도 씀 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 {@code @ai}가 만든 UPDATE·DELETE의 질문을 실행의 세션({@link RunContext})이 맡음 (작업 767, docs/chromite/undo-script.md "@ai")
  * - 2026-12-27 되돌리기 스크립트에 행이 없는 테이블을 실행 뒤의 메시지에도 적음 (작업 768)
+ * - 2026-12-27 자동 커밋에서 멈춘 문장이 이미 적용되었을 수 있으면 취소 메시지 아래에 씀
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -2480,9 +2483,12 @@ final class SqlEditorPanel extends JPanel {
         }
         boolean canceled = run.cancelRequested || status.getSeverity() == IStatus.CANCEL;
         if (canceled) {
-            resultsView.appendMessage(EditorMessages.editor_sql_canceled_by_user);
+            String message = run.mayHaveBeenDone
+                ? EditorMessages.editor_sql_canceled_by_user + "\n" + EditorMessages.editor_sql_canceled_unknown //$NON-NLS-1$
+                : EditorMessages.editor_sql_canceled_by_user;
+            resultsView.appendMessage(message);
             if (run.terminal) {
-                terminalView.append(EditorMessages.editor_sql_canceled_by_user);
+                terminalView.append(message);
                 terminalView.append("");
             }
         }
@@ -3703,6 +3709,8 @@ final class SqlEditorPanel extends JPanel {
         boolean sessionDefaultsRead;
         // The last statement failed: it may have moved the session unread (job thread only)
         boolean sessionDefaultsUnknown;
+        // The stopped statement may be done and committed all the same
+        volatile boolean mayHaveBeenDone;
         // The session's default database/schema when the statement started, for the query history (job thread only)
         @Nullable
         DBCCachedContextDefaults statementPlace;
@@ -3992,6 +4000,11 @@ final class SqlEditorPanel extends JPanel {
                 }
                 // A failed batch can have run its USE: read before the next statement of a run that goes on after errors
                 run.sessionDefaultsUnknown = result.getError() != null;
+                // With smart commit a statement that changes something ran in a transaction, which the cancel rolled back or left open
+                String sql = result.getStatement().getText();
+                run.mayHaveBeenDone = result.getCancelError() != null
+                    && !(SmartCommit.isEnabled(run.dataSourceContainer) && context.getDataSource().getSQLDialect().isTransactionModifyingQuery(sql))
+                    && SQLUncommittedChanges.mayHaveBeenDone(context, result.getStatement(), result.getCancelError());
                 reportQueryResult(run, session, result);
             } finally {
                 reportUndoScript(run, undoOutcome);

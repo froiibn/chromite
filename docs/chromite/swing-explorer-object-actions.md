@@ -399,6 +399,7 @@ SQL Server만이 아니다. 같은 꼴의 가상 폴더가 있는 PostgreSQL(Ind
 - 글은 미리 보기의 문장(`PreparedChange.statements`)으로 만든다. 저장에 쓴 문장에는 새 개체의 암호가 들어 있기 때문이다.
 - 두 목록에는 세션을 옮기고 되돌리는 문장(`USE …`)도 미리 보기처럼 넣는다. 적용하지 않은 문장을 복사해 다시 실행할 때 `USE`가 없으면 다른 DB의 같은 이름 개체를 바꿀 수 있다.
 - 실행 중인 문장을 취소해 드라이버가 낸 오류도 취소다(작업 844, [swing-table-designer.md](swing-table-designer.md) "저장을 취소할 때").
+- 취소된 문장이 적용되었는지 알 수 없으면(SQL Server의 `DROP DATABASE` 등) 그렇게 알리고, 적용한 문장이 없어도 알린다(작업 894, [transactions.md](transactions.md) "드라이버가 만든 취소").
 - 마지막 문장 뒤에 온 취소는 성공으로 끝난다.
 - 한 개체의 문장 가운데에서 취소했을 때 무엇이 남는지는 [swing-table-designer.md](swing-table-designer.md) "저장을 취소할 때"와 같다.
 
@@ -407,7 +408,7 @@ SQL Server만이 아니다. 같은 꼴의 가상 폴더가 있는 PostgreSQL(Ind
 여러 개체를 지우거나 유지 관리 명령을 실행하다 하나가 실패하면 앞의 것은 이미 적용되어 있다. 전에는 실패한 개체와 오류만 보여, 앞의 것이 지워졌는지 알 수 없었다.
 
 - 오류 창의 첫 문장(실패한 개체) 뒤에 "적용함"과 "적용하지 못함"의 문장을 보인다(`SwingPlatformUI.showPartialError`, `script_error_partial`). 적용한 문장이 없으면 전과 같다.
-- 연결이 끊겼거나 드라이버가 시간 초과로 멈췄으면(SQL Server) 둘째 목록의 제목이 "적용하지 못했거나 적용되었는지 알 수 없음"이다(`script_error_partial_lost`).
+- 연결이 끊겼거나 드라이버가 시간 초과로 멈췄으면(SQL Server, 롤백한 저장은 빼고) 둘째 목록의 제목이 "적용하지 못했거나 적용되었는지 알 수 없음"이다(`script_error_partial_lost`).
 - 커밋의 답이 오지 않았으면 "삭제하지 못했습니다" 같은 첫 문장은 빠지지만 두 목록은 남는다([transactions.md](transactions.md) "답이 오지 않은 커밋").
 - 유지 관리 명령은 남은 문장의 수를 `ObjectMaintenanceActions.ExecutionException.getAppliedCount`로 받는다. 수동 커밋이고 DDL이 되돌려지는 DB는 롤백하므로 0이고, 앞에 끝난 데이터베이스의 문장은
   센다(PostgreSQL에서 여러 데이터베이스의 개체를 골랐을 때).

@@ -150,6 +150,8 @@ import java.util.Set;
  *   실행되지 않았다 (작업 841, docs/chromite/swing-table-designer.md "미리 보기와 저장의 옵션")
  * - 2026-12-27 서버가 멈춘 문장(시간 한도, KILL QUERY)은 적용되었는지 알 수 없다고 하지 않음 (작업 879,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@link #isStoppedStatementUnknown}: 롤백한 저장의 문장은 적용되었는지 알 수 없다고 하지 않음
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 final class TableDesignSession {
 
@@ -1116,10 +1118,17 @@ final class TableDesignSession {
             String notAppliedScript = generateScript(monitor.isCanceled() ? new VoidProgressMonitor() : monitor, applied);
             commandContext.resetChanges(true);
             throw new PartialSaveException(appliedScript, notAppliedScript,
-                DBExecUtils.isStatementAnswerLost(table.getDataSource(), e), e);
+                isStoppedStatementUnknown(), e);
         }
         checkReadCanceled(monitor);
         readFromDatabase(monitor, isNewObject);
+    }
+
+    /**
+     * Whether the statement at which the last save ended may be applied although it is not among the applied ones.
+     */
+    boolean isStoppedStatementUnknown() {
+        return ((AbstractCommandContext) commandContext).isStoppedStatementUnknown();
     }
 
     /**
@@ -1163,7 +1172,7 @@ final class TableDesignSession {
         }
 
         /**
-         * The connection was lost: the first statement of {@link #getNotAppliedScript} may have been applied.
+         * The first statement of {@link #getNotAppliedScript} may have been applied.
          */
         boolean isAnswerLost() {
             return answerLost;

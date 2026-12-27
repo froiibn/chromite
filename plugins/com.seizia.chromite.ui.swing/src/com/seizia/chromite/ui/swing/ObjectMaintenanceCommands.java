@@ -139,6 +139,8 @@ import java.util.stream.Collectors;
  * - 2026-12-27 일부만 실행하고 실패해도 적용한 문장과 적용하지 않은 문장을 알림 (작업 844, docs/chromite/swing-explorer-object-actions.md "실행 중 실패")
  * - 2026-12-27 서버가 멈춘 문장(시간 한도, KILL QUERY)은 적용되었는지 알 수 없다고 하지 않음 (작업 879,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 취소된 문장이 적용되었는지 모르면 하나뿐이어도 그렇다고 알림
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 final class ObjectMaintenanceCommands {
 
@@ -412,7 +414,7 @@ final class ObjectMaintenanceCommands {
             // Canceled, nothing was applied
         } catch (CanceledChangesException e) {
             ScriptPreviewDialog.showCanceled(window, title, toScript(toRun.subList(0, e.getAppliedCount())),
-                toScript(toRun.subList(e.getAppliedCount(), toRun.size())));
+                toScript(toRun.subList(e.getAppliedCount(), toRun.size())), e.isNextUnknown());
         } catch (ObjectMaintenanceActions.ExecutionException e) {
             String message = NLS.bind(ObjectMaintenanceMessages.objmaint_error_statement,
                 DBUtils.getObjectFullName(e.getStatement().object(), DBPEvaluationContext.UI), e.getStatement().sql());

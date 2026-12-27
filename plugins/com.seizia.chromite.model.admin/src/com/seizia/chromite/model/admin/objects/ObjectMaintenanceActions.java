@@ -193,6 +193,8 @@ import java.util.function.Consumer;
  *   ({@link CanceledChangesException}). 전에는 취소 전의 문장을 커밋하고 다 실행한 것처럼 끝났다 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  * - 2026-12-27 {@link #execute}: 실행 중인 문장을 취소해 드라이버가 낸 오류도 취소로 알리고, 실패는 앞에 남은 문장의 수를 알림
  *   ({@link ExecutionException#getAppliedCount}) (작업 844, docs/chromite/swing-explorer-object-actions.md "실행 중 실패")
+ * - 2026-12-27 {@link #execute}: 취소된 문장이 적용되었는지 모르면 그렇다고 알림. 전에는 비운 테이블도 적용하지 않은 것으로 알렸다
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public final class ObjectMaintenanceActions {
 
@@ -616,7 +618,8 @@ public final class ObjectMaintenanceActions {
      *
      * @throws ExecutionException       with the failed statement
      * @throws CanceledChangesException canceled, and the statements before stay: auto-commit, a database that commits DDL
-     *                                  by itself, or an instance before
+     *                                  by itself, or an instance before. Also without one, when the canceled statement
+     *                                  itself may be applied
      * @throws DBInterruptedException   canceled, and nothing was applied
      */
     public static void execute(@NotNull DBRProgressMonitor monitor, @NotNull List<Statement> statements) throws DBException {
@@ -671,6 +674,7 @@ public final class ObjectMaintenanceActions {
     /**
      * @param appliedBefore how many statements of the instances before stay applied
      * @return how many statements stay applied: less than all of them when the user canceled
+     * @throws CanceledChangesException canceled, and the canceled statement itself may be applied
      */
     private static int executeInInstance(
         @NotNull DBRProgressMonitor monitor,
@@ -713,6 +717,9 @@ public final class ObjectMaintenanceActions {
                 }
                 int applied = undone ? 0 : executed;
                 if (DBExecUtils.isCanceledByUser(monitor, instance.getDataSource(), e)) {
+                    if (!undone && DBExecUtils.isStatementAnswerLost(instance.getDataSource(), e)) {
+                        throw new CanceledChangesException(appliedBefore + applied, true);
+                    }
                     // The cancel stopped this statement: only the ones before it stay
                     return applied;
                 }
