@@ -20,7 +20,10 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * The stored text of an SQLite {@code CREATE TABLE} statement ({@code sqlite_master.sql}), with the two edits a table
@@ -40,6 +43,8 @@ import java.util.List;
  *   "SQLite 테이블 다시 만들기")
  * - 2026-12-26 외래 키를 선언한 순서대로 읽음({@link #getForeignKeys}): SQLite의 pragma는 외래 키의 이름을 알려 주지 않는다. 메타 모델이
  *   쓰므로 공개 클래스로 바꿈 (작업 744, docs/chromite/sqlite-metadata.md)
+ * - 2026-12-28 열의 COLLATE를 읽음({@link #getCollations}): 이것도 pragma에 없다 (작업 884, docs/chromite/schema-compare.md
+ *   "PostgreSQL과 SQLite의 열 정렬 규칙")
  */
 public final class SQLiteTableDefinition {
 
@@ -116,6 +121,28 @@ public final class SQLiteTableDefinition {
             }
         }
         return keys;
+    }
+
+    /**
+     * The collations of the columns that declare one, by the column's name in lower case. SQLite takes the last of several.
+     */
+    @NotNull
+    public Map<String, String> getCollations() {
+        Map<String, String> collations = new HashMap<>();
+        for (Item item : items) {
+            if (isTableConstraintStart(item.first())) {
+                continue;
+            }
+            for (int k = item.first() + 1; k <= item.last(); k++) {
+                if (isPunct(k, '(')) {
+                    // An expression with its own collation
+                    k = matchingClose(k);
+                } else if (isWord(k, "COLLATE")) {
+                    collations.put(identifier(item.first()).toLowerCase(Locale.ENGLISH), identifier(k + 1));
+                }
+            }
+        }
+        return collations;
     }
 
     /**

@@ -482,7 +482,7 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
         return serialSequenceId;
     }
 
-    @Property(viewable = true, editableExpr = "!object.table.view", order = 30, listProvider = CollationListProvider.class)
+    @Property(viewable = true, editableExpr = "!object.table.view", updatableExpr = "!object.table.view", order = 30, listProvider = CollationListProvider.class)
     public PostgreCollation getCollation(DBRProgressMonitor monitor) throws DBException {
         if (collationId <= 0 || !getDataSource().getServerType().supportsCollations()) {
             return null;

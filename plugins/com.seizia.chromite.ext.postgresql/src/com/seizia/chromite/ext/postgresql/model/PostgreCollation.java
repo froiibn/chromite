@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.postgresql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -68,6 +69,13 @@ public class PostgreCollation extends PostgreInformation {
     @Property(viewable = true, order = 1)
     public PostgreSchema getSchema() {
         return schema;
+    }
+
+    /**
+     * Whether its name alone names it in a statement.
+     */
+    public boolean isInCatalogSchema() {
+        return schema == null || PostgreConstants.CATALOG_SCHEMA_NAME.equals(schema.getName());
     }
 
     @NotNull

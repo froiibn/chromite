@@ -21,12 +21,15 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.model.data.type.PostgreGeometryTypeHandler;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.gis.GisAttribute;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.model.struct.DBSAttributeCollation;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
@@ -44,9 +47,11 @@ import java.util.Set;
  *   열을 든 탐색기 노드(상위 테이블의 Child tables 아래)가 열쇠 아이콘을 잃었다 (작업 752, docs/chromite/postgresql-references-after-refresh.md)
  * - 2026-12-26 {@link #isInUniqueKey}가 테이블의 제약 조건을 아직 읽지 않았으면 열 목록과 함께 읽은 기본 키의 열 번호를 봄
  *   ({@link PostgreTable#readAttributeKeys}, 작업 755, docs/chromite/column-key-icons.md)
+ * - 2026-12-28 정렬 규칙을 이름으로 주고받음({@link DBSAttributeCollation}): 스키마 비교와 데이터 전송이 새 열에서 말없이 빼서 정렬과 비교가
+ *   달라졌다 (작업 884, docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
  */
 public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
-    implements PostgrePrivilegeOwner, PostgreScriptObject, GisAttribute, JDBCColumnKeyType {
+    implements PostgrePrivilegeOwner, PostgreScriptObject, GisAttribute, JDBCColumnKeyType, DBSAttributeCollation {
     private static final Log log = Log.getLog(PostgreTableColumn.class);
 
     public PostgreTableColumn(DBRProgressMonitor monitor, PostgreTableBase table, PostgreTableColumn source) throws DBException {
@@ -96,6 +101,38 @@ public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
     @Override
     public String getAttributeGeometryType(DBRProgressMonitor monitor) {
         return PostgreGeometryTypeHandler.getGeometryType(getTypeMod());
+    }
+
+    @Nullable
+    @Override
+    public String getCollationName() {
+        try {
+            PostgreCollation collation = getCollation(new VoidProgressMonitor());
+            return collation == null ? null : collation.getName();
+        } catch (DBException e) {
+            log.debug("Can't read the collation of column " + getName(), e);
+            return null;
+        }
+    }
+
+    /**
+     * Takes the default collation of the database when it lacks the given one.
+     */
+    @Override
+    public void setCollationName(@Nullable String collationName) {
+        PostgreCollation collation = null;
+        if (!CommonUtils.isEmpty(collationName)) {
+            try {
+                VoidProgressMonitor monitor = new VoidProgressMonitor();
+                collation = getDatabase().getCollation(monitor, collationName, getSchema());
+                if (collation == null) {
+                    collation = getDatabase().getCollation(monitor, PostgreConstants.COLLATION_DEFAULT, null);
+                }
+            } catch (DBException e) {
+                log.debug("Can't find collation " + collationName, e);
+            }
+        }
+        setCollation(collation);
     }
 
     @NotNull
