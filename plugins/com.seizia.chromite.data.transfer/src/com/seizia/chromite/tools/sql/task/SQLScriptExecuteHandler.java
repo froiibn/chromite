@@ -141,6 +141,8 @@ import java.util.WeakHashMap;
  *   (작업 852, 같은 문서 "실행을 취소했을 때의 결과")
  * - 2026-12-27 끝내기 질문에서 고른 커밋이나 롤백이 실패하면 실행도 실패({@link #askEndTransaction}). 전에는 오류 창만 뜨고 변경이 저장되지 않은
  *   실행이 성공으로 기록됐다. 창은 트랜잭션이 끝났어도 열려 있다고 했다 (작업 883, 같은 문서 "끝내기 질문의 커밋이 실패했을 때")
+ * - 2026-12-27 스크립트 문맥에 스크립트 파일을 넣어({@link ScriptFile}) {@code @include}의 상대 경로가 쿼리 창처럼 그 파일의 폴더에서 시작. 전에는
+ *   저장한 스크립트인데도 "needs a saved script"로 실패했다 (작업 923, docs/chromite/swing-query-commands.md "@include")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -474,7 +476,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         for (String filePath : settings.getScriptFiles()) {
             try {
                 for (DBPDataSourceContainer dataSourceContainer : dataSources) {
-                    var sqlScriptContent = readScriptContents(monitor, task.getProject(), filePath);
+                    ScriptFile script = readScript(monitor, task.getProject(), filePath);
                     DBCExecutionContext executionContext = sessions.get(dataSourceContainer).context();
 
                     log.debug("> Execute script [" + filePath + "] in [" + dataSourceContainer.getName() + "]");
@@ -490,7 +492,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
                         }
                     }
 
-                    processScript(monitor, task, settings, executionContext, filePath, sqlScriptContent,
+                    processScript(monitor, task, settings, executionContext, script,
                         writeHoursRefusals.get(dataSourceContainer), log, logStream);
                 }
             } catch (Throwable e) {
@@ -539,10 +541,10 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         return reason.strip();
     }
 
-    private void processScript(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, DBCExecutionContext executionContext, String filePath, String sqlScriptContent, @Nullable String writeHoursRefusal, Log log, PrintStream logStream) throws DBException {
+    private void processScript(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, DBCExecutionContext executionContext, ScriptFile script, @Nullable String writeHoursRefusal, Log log, PrintStream logStream) throws DBException {
         PrintWriter logWriter = new PrintWriter(logStream, true);
-        List<SQLScriptElement> scriptElements = SQLScriptParser.parseScript(executionContext.getDataSource(), sqlScriptContent);
-        SQLScriptContext scriptContext = new SQLScriptContext(null, () -> executionContext, null, logWriter, null);
+        List<SQLScriptElement> scriptElements = SQLScriptParser.parseScript(executionContext.getDataSource(), script.text());
+        SQLScriptContext scriptContext = new SQLScriptContext(null, () -> executionContext, script.path(), logWriter, null);
         scriptContext.setVariables(DBTaskUtils.getVariables(task));
         SQLScriptDataReceiver dataReceiver = new SQLScriptDataReceiver();
         SQLScriptProcessor scriptProcessor = new SQLScriptProcessor(executionContext, scriptElements, scriptContext, dataReceiver, log);
@@ -677,7 +679,8 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         }
     }
 
-    public static String readScriptContents(
+    @NotNull
+    private static ScriptFile readScript(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPProject project,
         @NotNull String filePath
@@ -691,7 +694,9 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
                 DBNNode fileNode = projectNode.findNodeByRelativePath(monitor, filePath);
                 if (fileNode instanceof DBNStreamData sd) {
                     try (Reader reader = new InputStreamReader(sd.openInputStream())) {
-                        return IOUtils.readToString(reader);
+                        Path nodePath = fileNode.getAdapter(Path.class);
+                        return new ScriptFile(IOUtils.readToString(reader),
+                            nodePath != null && IOUtils.isLocalPath(nodePath) ? nodePath : null);
                     }
                 }
             }
@@ -700,21 +705,27 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         Path nioPath = DBFUtils.resolvePathFromString(monitor, project, filePath);
         if (!IOUtils.isLocalPath(nioPath)) {
             // Remote file
-            return Files.readString(nioPath);
+            return new ScriptFile(Files.readString(nioPath), null);
         }
 
         RMControllerProvider rmControllerProvider = DBUtils.getAdapter(RMControllerProvider.class, project);
         if (rmControllerProvider != null) {
             var rmController = rmControllerProvider.getResourceController();
-            return new String(rmController.getResourceContents(project.getId(), filePath), StandardCharsets.UTF_8);
+            return new ScriptFile(new String(rmController.getResourceContents(project.getId(), filePath), StandardCharsets.UTF_8), null);
         }
         var sqlFile = DTUtils.findProjectFile(project, filePath);
         if (sqlFile == null) {
             throw new DBException("File " + filePath + " is not found in project " + project.getId());
         }
         try (Reader fileReader = Files.newBufferedReader(sqlFile)) {
-            return IOUtils.readToString(fileReader);
+            return new ScriptFile(IOUtils.readToString(fileReader), sqlFile);
         }
     }
 
+    /**
+     * @param path where the relative file names of the script's {@code @include} commands start, or null when the script is not a
+     *     file of this computer
+     */
+    private record ScriptFile(@NotNull String text, @Nullable Path path) {
+    }
 }
