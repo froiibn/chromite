@@ -1852,7 +1852,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   정밀도 없는 `numeric`을, 밤에 `bit` → `boolean`, Oracle 열 복사의 길이 단위, `MAX_STRING_SIZE`를 고쳤고 `NUMBER(p,0)` → `numeric(p,0)`을 확인 —
   위 "Oracle 대상과 남은 매핑", "남은 매핑과 기본 키")
 - 새 테이블을 만든 뒤의 문장이 실패하면 오류에 실행한 스크립트를 보이고, 이미 만든 빈 테이블은 지우지 않고 남긴다.
-- 새 테이블에는 기본 키만 옮긴다. 고유 키·인덱스·외래 키·CHECK, 키가 아닌 열의 NOT NULL(괄호가 있는 형식일 때, 모델 그대로)은 옮기지 않는다.
+- 새 테이블에는 기본 키만 옮긴다. 고유 키·인덱스·외래 키·CHECK, 기본값, 자동 증가(IDENTITY·AUTO_INCREMENT·AUTOINCREMENT)와 생성 열, 키가 아닌 열의 NOT NULL(괄호가 있는 형식일 때, 모델 그대로)은
+  옮기지 않는다. 모든 DB가 같다. 화면은 이것을 따로 알리지 않고, 대상 DDL 탭의 문장에 없는 것으로만 보인다.
 - `MAX_STRING_SIZE = EXTENDED` 경로는 시험 DB에서 확인하지 못했다.
 - 여러 스키마를 복사할 때 원본 스키마마다 같은 이름의 대상 스키마로 나눠 보내기(모델의 대상 컨테이너가 하나라 다루지 않음).
 - 데이터베이스가 여럿인 연결 노드에서 데이터베이스를 고르게 하기(지금은 꺼짐), 펼치지 않은 연결 노드에서 켜기(메타데이터를 EDT에서 읽지 않기 위해 꺼짐).
@@ -2011,3 +2012,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   기능: 숫자 열이 있는 모든 DB의 데이터 전송, CSV 가져오기, 결과 그리드 편집과 필터, 숫자 형식 설정
 - 2026-12-28 PostgreSQL과 SQLite의 새 열도 원본의 정렬 규칙을 가짐(작업 884, `chromite/task-884-compare-column-collation`), 위 "새 열의 문자 집합과 정렬 규칙". 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL끼리, SQLite끼리의 테이블 복사
+- 2026-12-28 SQLite의 형식 없는 열을 형식 없이 만들고 그 열의 이진 값을 바이트로 넣음(작업 960, [sqlite-untyped-columns.md](sqlite-untyped-columns.md)). 회귀 테스트는 실행하지 않았다.

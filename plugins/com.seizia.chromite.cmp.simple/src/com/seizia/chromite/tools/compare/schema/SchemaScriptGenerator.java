@@ -45,6 +45,7 @@ import com.seizia.chromite.model.impl.edit.AbstractObjectManager;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLCreateTableKeys;
+import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -262,6 +263,8 @@ import java.util.regex.Pattern;
  *   (작업 845, docs/chromite/mysql-generated-columns.md)
  * - 2026-12-27 열의 문자 집합과 정렬 규칙을 옮김({@link #defineCollation}, {@link #changeCollation}). 전에는 알리지 않고 대상의 기본값으로 만들어,
  *   SQL Server에서는 한글이 오류 없이 {@code ?}로 저장되었다 (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
+ * - 2026-12-28 새 열을 만들 때 원본의 열을 관리자에게 줌({@code SQLTableColumnManager.OPTION_SOURCE_COLUMN}): SQLite의 형식 없는 열
+ *   (작업 960, docs/chromite/sqlite-untyped-columns.md)
  */
 public final class SchemaScriptGenerator {
 
@@ -1022,6 +1025,7 @@ public final class SchemaScriptGenerator {
         List<PendingGeneration> pending = new ArrayList<>();
         Map<String, DBSEntityAttribute> newColumns = new LinkedHashMap<>();
         for (DBSEntityAttribute sourceColumn : SchemaComparer.getColumns(monitor, sourceTable)) {
+            options.put(SQLTableColumnManager.OPTION_SOURCE_COLUMN, sourceColumn);
             DBSEntityAttribute column = columnManager.createNewObject(monitor, context, table, null, options);
             if (column == null) {
                 continue;
@@ -1293,6 +1297,7 @@ public final class SchemaScriptGenerator {
         }
         DBECommandContext context = newContext();
         Map<String, Object> options = createOptions();
+        options.put(SQLTableColumnManager.OPTION_SOURCE_COLUMN, sourceColumn);
         DBSEntityAttribute column = columnManager.createNewObject(monitor, context, targetTable, null, options);
         if (column == null) {
             return;

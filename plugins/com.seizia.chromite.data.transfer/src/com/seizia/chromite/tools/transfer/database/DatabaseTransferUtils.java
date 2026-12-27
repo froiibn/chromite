@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.*;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.edit.*;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
@@ -29,6 +30,7 @@ import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLCreateTableKeys;
+import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.navigator.DBNModel;
 import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -68,6 +70,8 @@ import java.util.*;
 *   커밋하고 다 만든 것처럼 돌아갔다 (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
 * - 2026-12-27 Chromite: MySQL·MariaDB의 새 열이 원본의 문자 집합과 정렬 규칙을 가짐. 대상의 기본값이 되어 ENUM 값이 알리지 않고 ?로
 *   바뀌던 것 (작업 885, docs/chromite/swing-data-transfer.md "새 열의 문자 집합과 정렬 규칙")
+* - 2026-12-28 Chromite: 새 열을 만들 때 원본의 열을 관리자에게 줌({@code SQLTableColumnManager.OPTION_SOURCE_COLUMN}). SQLite의 형식 없는 열과
+*   ANY로 선언한 열은 형식 이름이 같다 (작업 960, docs/chromite/sqlite-untyped-columns.md)
 */
 public class DatabaseTransferUtils {
 
@@ -513,6 +517,9 @@ public class DatabaseTransferUtils {
                     if (attributeMapping.getMappingType() != DatabaseMappingType.create) {
                         continue;
                     }
+                    options.put(
+                        SQLTableColumnManager.OPTION_SOURCE_COLUMN,
+                        attributeMapping.getSource() instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attributeMapping.getSource());
                     DBSEntityAttribute newAttribute = attributeManager.createNewObject(monitor, commandContext, table, null, options);
                     if (!(newAttribute instanceof DBPNamedObject2 namedObject2)) {
                         throw new DBException("Table column name cannot be set for " + attrClass.getName());

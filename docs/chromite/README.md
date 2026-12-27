@@ -82,6 +82,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [text-compare.md](text-compare.md) | 텍스트 비교(앱 변경 #105): SQL Editor 도구 막대·Query 메뉴의 비교 단추, 열린 두 창(쿼리 창, Modify 창, DDL 탭) 고르기, 나란히 비교하는 문서 탭(줄·낱말 칠하기, 이전/다음 차이, 좌우 바꾸기, 새로 고침, 공백·대소문자·빈 줄 무시), 스키마 비교와 함께 쓰는 보기, Myers 줄 비교와 크기 제한 |
 | [generic-refresh.md](generic-refresh.md) | Generic·MySQL 연결의 새로 고침: 다 읽은 뒤 구조를 한 번에 바꾸는 까닭, 다른 데이터 소스의 같은 틈 |
 | [sqlite-metadata.md](sqlite-metadata.md) | SQLite 외래 키와 인덱스 읽기: 드라이버 대신 pragma로 읽는 까닭, UNIQUE 열을 가리키는 외래 키, 외래 키 이름, 인덱스 열의 DESC |
+| [sqlite-untyped-columns.md](sqlite-untyped-columns.md) | SQLite의 형식 없는 열과 `ANY`: 데이터 전송과 스키마 비교가 만드는 열, `'007'`이 7이 되던 것, 이진 값, 수 기본값 |
 | [schema-compare.md](schema-compare.md) | 스키마 비교(Tools > Compare Schemas…): 같은·다른 연결의 두 스키마 비교(테이블·열·키·인덱스·뷰·루틴·트리거·시퀀스), 결과 트리와 DDL 나란히 보기, 대상 드라이버의 객체 관리자로 만드는 마이그레이션 스크립트(실행하지 않음, DROP은 처음에 꺼짐) |
 | [data-compare.md](data-compare.md) | 데이터 비교(Tools > Compare Data…): 같은·다른 연결의 두 테이블이나 두 스키마의 테이블들을 키로 맞추어 행의 차이를 보이고 대상을 맞추는 스크립트를 만듦. 여러 테이블의 짝과 외래 키 순서, 키의 순서, 같은 값의 기준, 가려진 값과 숨은 행, 잠금, 중지, 거절하는 경우 |
 | [procedure-debugger.md](procedure-debugger.md) | 프로시저 디버거: PostgreSQL pldbgapi(중단점, 단계 실행, 변수·호출 스택, attach 모드), Oracle DBMS_DEBUG(디버그 컴파일 질문, 프로시저 나가기, 권한 안내), 복원한 디버그 모델, 끝낼 때 트랜잭션 질문, SQL Server·MySQL·Altibase 가능성과 추정 |
