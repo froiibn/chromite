@@ -106,6 +106,8 @@ import java.util.regex.Pattern;
  *   "읽기 전용 연결의 다시 연결 뒤의 DB")
  * - 2026-12-27 {@link #isMariaDBServer}: 서버에 대한 물음을 드라이버가 아니라 서버로 정함. MariaDB 드라이버로 연결한 MySQL 8에서 잠금 탭, 복제, 오류
  *   로그가 실패하고 CHECK 제약과 생성 열의 식이 보이지 않았다 (작업 824, docs/chromite/mysql-server-kind.md)
+ * - 2026-12-27 {@link #loadSharedCollations}: MariaDB의 uca1400 정렬 규칙도 읽음. 그런 열의 다른 것을 고치면 문자 집합이 테이블의 것으로 바뀌었다
+ *   (작업 876, docs/chromite/model-fixes.md "MariaDB의 uca1400 정렬 규칙")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -399,11 +401,13 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                 }
                 charsets.sort(DBUtils.<MySQLCharset>nameComparator());
 
+                boolean hasShared = false;
                 try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW COLLATION")) {
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                         while (dbResult.next()) {
                             String charsetName = JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_CHARSET);
                             if (charsetName == null) {
+                                hasShared = true;
                                 continue;
                             }
                             MySQLCharset charset = DBUtils.findObject(charsets, charsetName);
@@ -418,6 +422,9 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                     }
                 } catch (SQLException ex) {
                     // Engines are not supported. Shame on it. Leave this list empty
+                }
+                if (hasShared) {
+                    loadSharedCollations(session, charsets, collations);
                 }
 
                 try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT @@GLOBAL.character_set_server,@@GLOBAL.collation_server")) {
@@ -675,6 +682,34 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
 
     public MySQLCollation getCollation(String name) {
         return collations.get(name);
+    }
+
+    /**
+     * Adds the collations SHOW COLLATION lists without a character set, because several share them (MariaDB's uca1400 ones).
+     * Columns, tables and databases have them under a name of their own for each character set.
+     */
+    private void loadSharedCollations(
+        @NotNull JDBCSession session,
+        @NotNull List<MySQLCharset> charsets,
+        @NotNull Map<String, MySQLCollation> collations
+    ) {
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(
+            "SELECT a.*, c.IS_COMPILED, c.SORTLEN FROM information_schema.COLLATION_CHARACTER_SET_APPLICABILITY a " +
+            "JOIN information_schema.COLLATIONS c ON c.COLLATION_NAME = a.COLLATION_NAME WHERE c.CHARACTER_SET_NAME IS NULL");
+             JDBCResultSet dbResult = dbStat.executeQuery()) {
+            while (dbResult.next()) {
+                String name = JDBCUtils.safeGetString(dbResult, "FULL_COLLATION_NAME"); //$NON-NLS-1$
+                MySQLCharset charset = DBUtils.findObject(
+                    charsets, JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_CHARACTER_SET_NAME));
+                if (name != null && charset != null) {
+                    MySQLCollation collation = new MySQLCollation(charset, name, dbResult);
+                    collations.put(name, collation);
+                    charset.addCollation(collation);
+                }
+            }
+        } catch (SQLException e) {
+            log.debug("Error reading the collations shared by character sets", e);
+        }
     }
 
     public MySQLCharset getDefaultCharset() {

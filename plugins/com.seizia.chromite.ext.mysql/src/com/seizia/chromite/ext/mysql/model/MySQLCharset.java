@@ -33,6 +33,10 @@ import java.util.List;
 
 /**
  * MySQLCharset
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 앱의 목록에 없는 문자 집합을 이름으로 만드는 생성자
+ *   (작업 876, docs/chromite/model-fixes.md "MariaDB의 uca1400 정렬 규칙")
  */
 public class MySQLCharset extends MySQLInformation {
 
@@ -46,6 +50,14 @@ public class MySQLCharset extends MySQLInformation {
     {
         super(dataSource);
         this.loadInfo(dbResult);
+    }
+
+    /**
+     * A character set the server uses but does not list.
+     */
+    MySQLCharset(@NotNull MySQLDataSource dataSource, @NotNull String name) {
+        super(dataSource);
+        this.name = name;
     }
 
     private void loadInfo(ResultSet dbResult)
