@@ -67,6 +67,8 @@ import java.util.Map;
  *   (작업 845, docs/chromite/mysql-generated-columns.md)
  * - 2026-12-27 문자 집합을 서버에서 읽은 것으로 되돌리면 읽은 정렬 규칙도 돌아옴({@link #setCharset}). 취소한 뒤 다른 것을 고치면 열의
  *   정렬 규칙이 바뀌었다 (작업 873, docs/chromite/model-fixes.md "MySQL·MariaDB 열의 문자 집합 바꾸기를 취소하기")
+ * - 2026-12-27 앱의 목록에 없는 정렬 규칙도 서버가 알려 준 이름으로 가짐({@link #readCollation}): 열을 고치는 문장에서 빠지면 서버가 열을 테이블의
+ *   문자 집합으로 바꾼다 (작업 876, docs/chromite/model-fixes.md "MariaDB의 uca1400 정렬 규칙")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
@@ -148,6 +150,23 @@ public class MySQLTableColumn
         }
     }
 
+    /**
+     * Every change of the column sends its collation. Left out because the app doesn't know it, the server would convert the
+     * column to the character set of the table, so one that is not in the list is made from its name.
+     */
+    @Nullable
+    private MySQLCollation readCollation(@NotNull ResultSet dbResult) {
+        MySQLDataSource dataSource = getDataSource();
+        String name = JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_COLLATION_NAME);
+        MySQLCollation known = dataSource.getCollation(name);
+        String charsetName = JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_CHARACTER_SET_NAME);
+        if (known != null || CommonUtils.isEmpty(name) || CommonUtils.isEmpty(charsetName) || !dataSource.supportsCollations()) {
+            return known;
+        }
+        MySQLCharset charset = dataSource.getCharset(charsetName);
+        return new MySQLCollation(charset == null ? new MySQLCharset(dataSource, charsetName) : charset, name);
+    }
+
     private void loadInfo(ResultSet dbResult)
         throws DBException
     {
@@ -197,7 +216,7 @@ public class MySQLTableColumn
             }
             setDefaultValue(defaultValue);
         }
-        this.collation = getDataSource().getCollation(JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_COLLATION_NAME));
+        this.collation = readCollation(dbResult);
         this.storedCollation = this.collation;
 
         this.extraInfo = JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_COLUMN_EXTRA);
