@@ -148,6 +148,8 @@ import java.util.WeakHashMap;
  * - 2026-12-28 SQL Server·Sybase에서 프로시저·함수·트리거의 정의부터 {@code GO} 배치 끝까지 통째로 보내고 {@code GO n}은 n번 되풀이함
  *   ({@link SQLScriptBatches#extractTaskQueries}). 전에는 {@code ;}마다 보내서, {@code BEGIN} 없는 프로시저가 첫 {@code ;}까지만 저장되고 본문의
  *   나머지가 스크립트의 문장으로 실행됐는데도 작업은 성공이었다 (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
+ * - 2026-12-28 글이 있는데 문장을 찾지 못한 스크립트는 실패({@link SQLScriptBatches#checkStatementsFound}). 전에는 아무것도 실행하지 않고 성공이었다
+ *   (작업 978, 같은 문서 "문장을 찾지 못한 스크립트")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -548,6 +550,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
     private void processScript(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, DBCExecutionContext executionContext, ScriptFile script, @Nullable String writeHoursRefusal, Log log, PrintStream logStream) throws DBException {
         PrintWriter logWriter = new PrintWriter(logStream, true);
         List<SQLScriptElement> scriptElements = SQLScriptBatches.extractTaskQueries(executionContext.getDataSource(), script.text());
+        SQLScriptBatches.checkStatementsFound(executionContext.getDataSource(), script.text(), scriptElements);
         SQLScriptContext scriptContext = new SQLScriptContext(null, () -> executionContext, script.path(), logWriter, null);
         scriptContext.setVariables(DBTaskUtils.getVariables(task));
         SQLScriptDataReceiver dataReceiver = new SQLScriptDataReceiver();

@@ -33,10 +33,15 @@ import com.seizia.chromite.model.sql.SQLPartitionScanner;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
+import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import com.seizia.chromite.model.sql.parser.SQLParserContext;
 import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
 import com.seizia.chromite.model.sql.parser.SQLRuleManager;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
+import com.seizia.chromite.model.sql.parser.tokens.SQLTokenType;
+import com.seizia.chromite.model.text.parser.TPRuleBasedScanner;
+import com.seizia.chromite.model.text.parser.TPToken;
+import com.seizia.chromite.model.text.parser.TPTokenDefault;
 import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.util.ArrayList;
@@ -65,6 +70,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 SQL 스크립트 작업의 나누기({@link #extractTaskQueries}): 파서의 문장마다 보내고 {@code GO n}을 되풀이함. 작업은 보는 사람 없이 돌아
  *   "첫 오류에서 멈춤"과 거절이 문장마다여야 하므로 쿼리 창처럼 모든 배치를 묶지 않는다
  *   (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
+ * - 2026-12-28 {@link #checkStatementsFound}: 글이 있는데 문장이 없는 스크립트는 오류. 보는 사람이 없는 작업이 아무것도 실행하지 않고 성공으로 끝날 수
+ *   있었다 (작업 978, docs/chromite/swing-database-tasks.md "문장을 찾지 못한 스크립트")
  */
 public final class SQLScriptBatches {
 
@@ -149,6 +156,29 @@ public final class SQLScriptBatches {
             }
         }
         return result;
+    }
+
+    /**
+     * Refuses a script that gave no element to run although it has more than spaces, comments and delimiters.
+     */
+    public static void checkStatementsFound(
+        @NotNull DBPDataSource dataSource,
+        @NotNull String text,
+        @NotNull List<SQLScriptElement> elements
+    ) throws DBException {
+        if (!elements.isEmpty()) {
+            return;
+        }
+        SQLParserContext context = createParserContext(dataSource, text);
+        TPRuleBasedScanner scanner = context.getScanner();
+        scanner.setRange(context.getDocument(), 0, text.length());
+        for (TPToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
+            Object type = token instanceof TPTokenDefault defaultToken ? defaultToken.getData() : null;
+            if (!token.isWhitespace() && type != SQLTokenType.T_COMMENT && type != SQLTokenType.T_DELIMITER
+                && type != SQLTokenType.T_SET_DELIMITER) {
+                throw new DBException(ModelSQLMessages.model_sql_exec_no_statement);
+            }
+        }
     }
 
     /**

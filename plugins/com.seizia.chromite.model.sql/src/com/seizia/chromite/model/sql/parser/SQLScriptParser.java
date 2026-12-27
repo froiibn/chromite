@@ -122,6 +122,10 @@ import java.util.regex.Pattern;
  *   그 문장을 돌려준다({@link #findModuleAround}). 서버에게 본문의 끝은 배치의 끝뿐인데 {@code BEGIN}이 없는 본문을 {@code ;}마다 나누어 잘린
  *   프로시저가 저장되고 나머지가 바로 실행됐다. 다른 방언은 이 길에 닿지 않는다
  *   (작업 963, docs/chromite/swing-query-commands.md "SQL Server 프로시저·함수·트리거의 본문")
+ * - 2026-12-28 Chromite: 스크립트 끝까지 닫히지 않은 블록도 문장으로 돌려줌. 전에는 {@code BEGIN}·{@code DECLARE}로 시작해 닫히지 않은 글을 뒤의 문장까지
+ *   말없이 버렸다. 트랜잭션을 시작하는 {@code BEGIN}({@link #isTransactionStart})은 블록이 아니라 한 문장이다. {@code BEGIN;}만 쓰면 {@code BEGIN}이
+ *   빠져 뒤의 {@code ROLLBACK}이 아무것도 되돌리지 못했다. T-SQL과 PL/SQL의 {@code BEGIN;}은 블록이다
+ *   (작업 978, docs/chromite/swing-query-commands.md "닫히지 않은 블록과 트랜잭션의 BEGIN")
  */
 public class SQLScriptParser {
 
@@ -137,6 +141,9 @@ public class SQLScriptParser {
     // Where a definition may start, before its words are read
     private static final Pattern MODULE_START = Pattern.compile(
         "(?<![\\w@#$])(?:" + KEYWORD_CREATE + "|" + KEYWORD_ALTER + ")(?![\\w@#$])", Pattern.CASE_INSENSITIVE);
+
+    // What the look ahead after BEGIN reads at a delimiter and at the end of the text
+    private static final String END_OF_STATEMENT = "";
 
     private static final String KEYWORD_WHEN = "WHEN";
     // The words a CASE statement may follow. After them a CASE may also be an expression
@@ -234,7 +241,7 @@ public class SQLScriptParser {
         // The dialect the block words come from: without a connection the context has another one
         boolean caseEndsLikeBlock = isCaseEndedLikeBlock(context.getSyntaxManager().getDialect());
         boolean isTransactSql = context.getSyntaxManager().getDialect().getBatchDelimiters().length > 0;
-        boolean hasCountedCase = false;
+        boolean beginStartsTransaction = isTransactionStartedByBegin(context.getSyntaxManager().getDialect());
         // Not in a script whose settings turn the batch delimiters off: nothing would end the body
         ModuleDefinitionReader moduleReader = context.getSyntaxManager().getBatchDelimiters().length > 0
             ? new ModuleDefinitionReader() : null;
@@ -274,6 +281,14 @@ public class SQLScriptParser {
             boolean isControl = false;
             String delimiterText = null;
             try {
+                if (tokenType == SQLTokenType.T_BLOCK_BEGIN && beginStartsTransaction
+                    && isWord(document, tokenOffset, tokenLength, SQLConstants.BLOCK_BEGIN)) {
+                    if (isTransactionStart(ruleScanner, document, tokenEnd, endPos)) {
+                        // A statement of its own (#7821): no END closes it
+                        tokenType = SQLTokenType.T_KEYWORD;
+                    }
+                    ruleScanner.setRange(document, tokenEnd, endPos - tokenEnd);
+                }
                 if (isBatchSeparator && moduleReader != null) {
                     moduleReader.reset();
                     inModule = false;
@@ -329,7 +344,7 @@ public class SQLScriptParser {
                     }
                 }
                 lastTokenLineFeeds = 0;
-                if (curBlock != null && (isBatchSeparator || (hasCountedCase && token.isEOF()))) {
+                if (curBlock != null && (isBatchSeparator || token.isEOF())) {
                     // The statement is not finished: the server must get it and say so
                     hasValuableTokens = true;
                     if (isBatchSeparator) {
@@ -359,7 +374,6 @@ public class SQLScriptParser {
                         curBlock.beginToken = SQLConstants.KEYWORD_CASE;
                         curBlock.isCaseWithoutWhen = true;
                         curBlock.isCaseExpression = isExpression;
-                        hasCountedCase = true;
                     }
                 }
                 if (tokenLength == 1) {
@@ -384,8 +398,9 @@ public class SQLScriptParser {
                     tokenType = SQLTokenType.T_UNKNOWN;
                 }
                 if (tokenType == SQLTokenType.T_DELIMITER && prevNotEmptyTokenType == SQLTokenType.T_BLOCK_BEGIN) {
-                    // Another trick. If BEGIN follows with delimiter then it is not a block (#7821)
-                    if (curBlock != null) {
+                    // A word that opens a block opens none right before a delimiter. A BEGIN that is still a block here does:
+                    // T-SQL allows BEGIN; ... END (BEGIN; THROW ...; END), and PL/SQL refuses it
+                    if (curBlock != null && !SQLConstants.BLOCK_BEGIN.equalsIgnoreCase(curBlock.beginToken)) {
                         curBlock = curBlock.parent;
                     }
                 }
@@ -882,6 +897,59 @@ public class SQLScriptParser {
             blockEnd |= bounds.length == 2 && SQLConstants.BLOCK_END.equalsIgnoreCase(bounds[1]);
         }
         return blockEnd;
+    }
+
+    /**
+     * Whether BEGIN alone, or with a word such as WORK, may start a transaction in the dialect. Not in T-SQL (only BEGIN TRAN,
+     * for which its dialects have a rule) and PL/SQL, where BEGIN is always a block and BEGIN work; calls a procedure. Asked
+     * only where BEGIN is a block word: GaussDB and Kingbase keep the delimiter after a block too, but BEGIN opens none there,
+     * as in PostgreSQL
+     */
+    private static boolean isTransactionStartedByBegin(@NotNull SQLDialect dialect) {
+        return dialect.getBatchDelimiters().length == 0 && !dialect.isDelimiterAfterBlock();
+    }
+
+    /**
+     * Whether the BEGIN before the offset starts a transaction and not a block. The scanner is left after the words read
+     */
+    private static boolean isTransactionStart(
+        @NotNull TPRuleBasedScanner scanner,
+        @NotNull IDocument document,
+        int offset,
+        int endPos
+    ) throws BadLocationException {
+        scanner.setRange(document, offset, endPos - offset);
+        String word = nextWord(scanner, document);
+        return switch (word) {
+            case END_OF_STATEMENT -> true;
+            case "TRANSACTION", "TRAN", "WORK" -> {
+                // The rest is the server's to judge, but not a variable, a label or a call of that name in a block
+                String next = nextWord(scanner, document);
+                yield next.equals(END_OF_STATEMENT) || ":=.(%".indexOf(next.charAt(0)) < 0;
+            }
+            case "READ" -> Set.of("ONLY", "WRITE").contains(nextWord(scanner, document));
+            case "ISOLATION" -> "LEVEL".equals(nextWord(scanner, document));
+            case "DEFERRED", "IMMEDIATE", "EXCLUSIVE" -> Set.of("TRANSACTION", END_OF_STATEMENT).contains(nextWord(scanner, document));
+            // Also ATOMIC and NOT ATOMIC
+            default -> false;
+        };
+    }
+
+    /**
+     * The next token in upper case, without spaces and comments; empty at a delimiter and at the end of the text
+     */
+    @NotNull
+    private static String nextWord(@NotNull TPRuleBasedScanner scanner, @NotNull IDocument document) throws BadLocationException {
+        while (true) {
+            TPToken token = scanner.nextToken();
+            Object type = token instanceof TPTokenDefault defaultToken ? defaultToken.getData() : null;
+            if (token.isEOF() || type == SQLTokenType.T_DELIMITER) {
+                return END_OF_STATEMENT;
+            }
+            if (!token.isWhitespace() && type != SQLTokenType.T_COMMENT && scanner.getTokenLength() > 0) {
+                return document.get(scanner.getTokenOffset(), scanner.getTokenLength()).toUpperCase(Locale.ENGLISH);
+            }
+        }
     }
 
     /**

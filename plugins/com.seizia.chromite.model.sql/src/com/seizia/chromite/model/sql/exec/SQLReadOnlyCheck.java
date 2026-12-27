@@ -225,6 +225,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 WITH의 목록을 {@link SQLWithListReader}로 읽음. PostgreSQL의 SEARCH·CYCLE 절을 목록 뒤의 문장으로 보아, 그 뒤의 문장과 목록의 나머지가
  *   바꾸는 글도 보냈다: 읽기 전용 연결에서는 서버가 거절했지만 쓰기 허용 시간 밖에서는 실행되었다 (작업 784,
  *   docs/chromite/swing-sql-exec-safety.md "WITH 목록의 SEARCH·CYCLE 절")
+ * - 2026-12-28 블록이나 괄호가 닫히지 않은 문장은 그 안의 문장도 판단({@link #getStatements}). 그런 글이 한 문장으로 서버에 가는데 첫 낱말만 보아
+ *   그 안의 쓰기와 WHERE 없는 DELETE를 몰랐다 (작업 978, docs/chromite/swing-query-commands.md "닫히지 않은 블록과 트랜잭션의 BEGIN")
  */
 public final class SQLReadOnlyCheck {
 
@@ -417,6 +419,13 @@ public final class SQLReadOnlyCheck {
     // The words that start a query: a parenthesis level that starts with one of them (or with another parenthesis of such a
     // level) holds a query, where FROM opens a table list
     private static final Set<String> QUERY_START_WORDS = Set.of("SELECT", "WITH"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    // In a text whose block has no end (addOpenBlockStatements): the words a statement may follow without a separator, and the
+    // heads that go on to the next such word. In any other statement such a word belongs to it (CASE … THEN, MERGE … THEN)
+    private static final Set<String> BEFORE_BLOCK_STATEMENT = Set.of(
+        "BEGIN", "DECLARE", "ATOMIC", "TRY", "CATCH", "EXCEPTION", "THEN", "ELSE", "LOOP", "DO", "REPEAT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
+    private static final Set<String> BLOCK_CONDITION_HEADS = Set.of(
+        "IF", "ELSIF", "ELSEIF", "WHILE", "FOR", "WHEN", "CASE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
 
     /**
      * A statement and its offset in the text the elements were split from.
@@ -2669,7 +2678,8 @@ public final class SQLReadOnlyCheck {
      * split again, because the SQL parser recognizes one statement only. So is any other element with a separator inside:
      * it may be several statements the server runs from one text (PostgreSQL), when the text was selected and run as one
      * statement or the delimiter of the settings is another one. A repeated batch ({@code GO 2}) is the same element
-     * several times and is checked once.
+     * several times and is checked once. A statement whose block or bracket has no end comes whole and also in its parts
+     * ({@link #addOpenBlockStatements}).
      */
     @NotNull
     public static List<Statement> getStatements(
@@ -2685,7 +2695,7 @@ public final class SQLReadOnlyCheck {
                 continue;
             }
             if (!batches) {
-                addStatements(dataSource, query, statements);
+                addStatements(dataSource, syntaxManager, query, statements);
                 continue;
             }
             String batchText = query.getText();
@@ -2693,14 +2703,23 @@ public final class SQLReadOnlyCheck {
                 SQLScriptBatches.createParserContext(dataSource, batchText), 0, batchText.length(), true, false, false)) {
                 if (part instanceof SQLQuery statement) {
                     statements.add(new Statement(statement, query.getOffset() + statement.getOffset()));
+                    if (statement.hasOpenBlock()) {
+                        addOpenBlockStatements(dataSource, syntaxManager, statement, query.getOffset() + statement.getOffset(), statements);
+                    }
                 }
             }
         }
         return statements;
     }
 
-    private static void addStatements(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query, @NotNull List<Statement> statements) {
+    private static void addStatements(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull SQLQuery query,
+        @NotNull List<Statement> statements
+    ) {
         String text = query.getText();
+        boolean openBlock = query.hasOpenBlock();
         int separator = text.indexOf(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
         if (separator >= 0 && !text.substring(separator + 1).isBlank() && !TRIGGER_DEFINITION.matcher(text).lookingAt()) {
             List<SQLScriptElement> parts = SQLScriptParser.extractScriptQueries(
@@ -2712,11 +2731,52 @@ public final class SQLReadOnlyCheck {
                     SQLQuery statement = part instanceof SQLQuery partQuery ? partQuery
                         : new SQLQuery(dataSource, part.getText(), part.getOffset(), part.getLength());
                     statements.add(new Statement(statement, query.getOffset() + statement.getOffset()));
+                    if (statement.hasOpenBlock()) {
+                        addOpenBlockStatements(dataSource, syntaxManager, statement, query.getOffset() + statement.getOffset(), statements);
+                    }
                 }
                 return;
             }
+            openBlock |= parts.size() == 1 && parts.getFirst() instanceof SQLQuery part && part.hasOpenBlock();
         }
         statements.add(new Statement(query, query.getOffset()));
+        if (openBlock) {
+            addOpenBlockStatements(dataSource, syntaxManager, query, query.getOffset(), statements);
+        }
+    }
+
+    /**
+     * Adds the parts of a statement whose block or bracket has no end: the text goes to the server as one, and no parser reads
+     * it, so a change behind its first word would not be seen. A part starts at the start of the text, after a separator or
+     * after the words that open a block or end a condition, and goes on to the next separator.
+     */
+    private static void addOpenBlockStatements(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull SQLQuery query,
+        int offset,
+        @NotNull List<Statement> statements
+    ) {
+        String text = query.getText();
+        int start = -1;
+        boolean condition = false;
+        for (CodeToken token : getCodeTokens(dataSource, syntaxManager, text)) {
+            String word = token.name() && !token.quoted() ? token.text().toUpperCase(Locale.ENGLISH) : ""; //$NON-NLS-1$
+            boolean separator = !token.name() && token.text().equals(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
+            if (separator || (start < 0 || condition) && BEFORE_BLOCK_STATEMENT.contains(word)) {
+                if (start >= 0) {
+                    statements.add(new Statement(new SQLQuery(dataSource, text.substring(start, token.start())), offset + start));
+                }
+                start = -1;
+                condition = word.equals("DECLARE"); //$NON-NLS-1$
+            } else if (start < 0) {
+                start = token.start();
+                condition |= BLOCK_CONDITION_HEADS.contains(word);
+            }
+        }
+        if (start >= 0) {
+            statements.add(new Statement(new SQLQuery(dataSource, text.substring(start)), offset + start));
+        }
     }
 
     /**
