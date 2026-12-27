@@ -17,6 +17,7 @@
 package com.seizia.chromite.model.data.resultset;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
@@ -31,19 +32,29 @@ import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
+import com.seizia.chromite.model.struct.DBSAttributeRounded;
 import com.seizia.chromite.model.struct.DBSDataContainer;
+import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.StringJoiner;
 
 /**
  * Finds out whether a statement of a result set save changed its row, when the count of changed rows does not tell.
@@ -56,6 +67,8 @@ import java.util.Objects;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
+ * - 2026-12-28 반올림되어 보이는 열은 저장된 값을 보낸 값과 비교함({@link #readStoredAsSent}). MySQL·MariaDB의 FLOAT을 똑같이 보이는 값으로
+ *   고치면 저장되었는데 저장되지 않았다고 했다 (작업 961, 같은 문서 같은 절)
  */
 final class SavedRowCheck {
 
@@ -194,12 +207,13 @@ final class SavedRowCheck {
             return null;
         }
         DBRProgressMonitor monitor = session.getProgressMonitor();
-        RowReceiver receiver = new RowReceiver(sent, loaded);
+        RowReceiver receiver;
         try (
             DBCSession readSession = session.getExecutionContext().openSession(
                 monitor, DBCExecutionPurpose.UTIL, "Check the saved row");
             SessionStatementGuard guard = SessionStatementGuard.begin(readSession)
         ) {
+            receiver = new RowReceiver(sent, loaded, readStoredAsSent(readSession, key, sent));
             container.readData(
                 new AbstractExecutionSource(container, session.getExecutionContext(), this),
                 readSession, receiver, new DBDDataFilter(createConstraints(key)), 0, 2, DBSDataContainer.FLAG_NONE, 0);
@@ -210,6 +224,53 @@ final class SavedRowCheck {
         }
         // A canceled read ends without an error and without the row
         return monitor.isCanceled() ? null : new Found(receiver.rows, receiver.asSent, receiver.asLoaded);
+    }
+
+    /**
+     * Compares the sent values of columns that a result set shows rounded with the stored ones: what is shown may be the same
+     * before and after the change.
+     *
+     * @return for each such column whether the row stores the sent value
+     */
+    @NotNull
+    private Map<DBSAttributeBase, Boolean> readStoredAsSent(
+        @NotNull DBCSession readSession,
+        @NotNull List<DBDAttributeValue> key,
+        @NotNull List<DBDAttributeValue> sent
+    ) throws DBException {
+        List<DBDAttributeValue> rounded = new ArrayList<>();
+        StringJoiner expressions = new StringJoiner(", ");
+        for (DBDAttributeValue value : sent) {
+            if (StoredRowKey.getColumn(value.getAttribute()) instanceof DBSAttributeRounded column && column.isRoundedInResults()
+                && value.getValue() instanceof Number
+            ) {
+                rounded.add(value);
+                expressions.add(column.getStoredValueExpression(DBUtils.getQuotedIdentifier(
+                    session.getDataSource(), StoredRowKey.getColumn(value.getAttribute()).getName())));
+            }
+        }
+        Map<DBSAttributeBase, Boolean> result = new HashMap<>();
+        if (rounded.isEmpty()) {
+            return result;
+        }
+        DBSEntity entity = statement.getEntity();
+        StringBuilder query = new StringBuilder("SELECT ").append(expressions).append(" FROM ")
+            .append(DBUtils.getObjectFullName(entity, DBPEvaluationContext.DML));
+        SQLUtils.appendQueryConditions(entity.getDataSource(), query, null, new DBDDataFilter(createConstraints(key)));
+        try (DBCStatement read = DBUtils.makeStatement(null, readSession, DBCStatementType.SCRIPT, query.toString(), 0, 0)) {
+            if (read.executeStatement()) {
+                try (DBCResultSet resultSet = read.openResultSet()) {
+                    if (resultSet != null && resultSet.nextRow()) {
+                        for (int i = 0; i < rounded.size(); i++) {
+                            // As the column stores it: a typed value may have more digits
+                            result.put(rounded.get(i).getAttribute(), resultSet.getAttributeValue(i) instanceof Number stored
+                                && stored.floatValue() == ((Number) rounded.get(i).getValue()).floatValue());
+                        }
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -235,13 +296,19 @@ final class SavedRowCheck {
     private static final class RowReceiver implements DBDDataReceiver {
         private final List<DBDAttributeValue> sent;
         private final List<DBDAttributeValue> loaded;
+        private final Map<DBSAttributeBase, Boolean> storedAsSent;
         private int rows;
         private boolean asSent;
         private boolean asLoaded;
 
-        RowReceiver(@NotNull List<DBDAttributeValue> sent, @NotNull List<DBDAttributeValue> loaded) {
+        RowReceiver(
+            @NotNull List<DBDAttributeValue> sent,
+            @NotNull List<DBDAttributeValue> loaded,
+            @NotNull Map<DBSAttributeBase, Boolean> storedAsSent
+        ) {
             this.sent = sent;
             this.loaded = loaded;
+            this.storedAsSent = storedAsSent;
         }
 
         @Override
@@ -252,8 +319,9 @@ final class SavedRowCheck {
         @Override
         public void fetchRow(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBCException {
             if (++rows == 1) {
-                asSent = hasValues(session, resultSet, sent);
-                asLoaded = !asSent && !loaded.isEmpty() && hasValues(session, resultSet, loaded);
+                asSent = !storedAsSent.containsValue(false) && hasValues(
+                    session, resultSet, sent.stream().filter(value -> !storedAsSent.containsKey(value.getAttribute())).toList());
+                asLoaded = !asSent && !loaded.isEmpty() && !storedAsSent.containsValue(true) && hasValues(session, resultSet, loaded);
             }
         }
 

@@ -420,6 +420,8 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 | | 행이 없음 | 행 수 0이면 저장되지 않음, 아니면 알 수 없음(트리거가 키를 바꿈) |
 | 모두 | 읽지 못함, 키를 모름 | 행 수가 1 이상이면 저장됨, 아니면 알 수 없음. 새 행은 `INSTEAD OF` 트리거가 있을 수 있으면 알 수 없음 |
 
+- 반올림되어 보이는 열(MySQL·MariaDB의 `FLOAT`, "FLOAT 키로 찾는 행")은 저장된 값을 따로 읽어 보낸 값과 4바이트 수로 비교한다. 보이는 값으로 비교하면, 트리거가 있는 테이블에서 `1234567`을 `1234569`로 고친 것은 둘 다
+  `1234570`으로 보여 저장되고도 "저장되지 않음"이었고 다시 저장해도 같았다(작업 961). 트리거가 옛 값을 되돌린 것은 여전히 저장되지 않은 것으로 안다. 읽기는 그런 열을 고쳤고 행 수로 정할 수 없을 때만 는다.
 - 새 행의 키는 친 값과 데이터베이스가 만든 값에서 얻는다.
 - 트리거가 있거나, 한 DELETE가 다른 행까지 지울 수 있으면(자기 참조 `ON DELETE CASCADE`) 첫 DELETE 앞에서 행이 있는지 읽어 둔다. 있던 행이 없어졌으면 이 저장이 지운 것이다.
 - 트랜잭션이 없는 데이터베이스는 문장을 나중에 적용할 수 있어(ClickHouse) "저장되지 않음" 대신 "알 수 없음"이라고 한다.
@@ -1366,3 +1368,5 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-28 작업 931(`chromite/task-931-mysql-float-key`): MySQL·MariaDB의 `FLOAT` 키로 고치거나 지울 때 똑같이 보이는 다른 행이 바뀌던 것을 고침("FLOAT 키로 찾는 행"). `model`의 `StoredRowKey`·`DBSAttributeRounded`(새 파일),
   `DBDResultSetDataUpdater`, `DeleteCascadePlanner`, `ExecuteBatchImpl`, `DataMessages*`, `ext.mysql`의 `MySQLTableColumn`, `MySQLDialect`, `MySQLNumberValueHandler`, `ui.swing`의 `ResultSetEditPersister`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 모든 DB의 저장 미리 보기에 쓰는 키 값, 저장한 행 다시 읽기, 자식 행과 함께 지우기, MySQL·MariaDB의 `FLOAT` 칸 편집과 데이터 전송, SQL 생성(결과 행), Copy As SQL IN
+- 2026-12-28 작업 961(`chromite/task-961-saved-float-check`): 트리거가 있는 MySQL·MariaDB 테이블에서 `FLOAT`을 똑같이 보이는 값으로 고친 저장을 저장되지 않았다고 하던 것을 고침("행을 바꾸지 못한 저장"). `model`의 `SavedRowCheck`,
+  `StoredRowKey`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 `FLOAT` 칸 편집과 새 행(뷰와 트리거가 있는 테이블, 행 수가 0이거나 없을 때)
