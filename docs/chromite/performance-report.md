@@ -144,3 +144,4 @@ MariaDB에서 살펴본 다른 원천:
   `chromite/task-938-mariadb-lock-wait`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Agent의 `getTopQueries`·`getRoutineStats`, MySQL 8.0의 뷰 관리자).
 - 2026-12-27 MySQL·MariaDB에서 꺼진 문장 계측을 적고, `setup_objects`가 뺀 데이터베이스는 확인하지 못했다고 함(작업 940, `chromite/task-940-mariadb-routine-zeros`,
   [ai-agent.md](ai-agent.md) "꺼진 소비자·계측과 0"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: MySQL·MariaDB의 느린 쿼리·안 쓰는 인덱스·전체 읽기).
+- 2026-12-27 `setup_objects`가 뺀 데이터베이스를 "꺼져 있다"가 아니라 빠져 있다고 적음(작업 943, `chromite/task-943-session-zeros`). 회귀 테스트는 실행하지 않았다.

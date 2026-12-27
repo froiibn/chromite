@@ -161,6 +161,7 @@ public class PerformanceMessages extends NLS {
     public static String perf_my_no_database;
     public static String perf_my_index_schema_off;
     public static String perf_my_index_off;
+    public static String perf_my_index_left_out;
     public static String perf_my_scan_rows_tip;
     public static String perf_my_col_index_rows;
     public static String perf_my_col_index_rows_tip;

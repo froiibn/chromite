@@ -67,6 +67,7 @@ import java.util.function.UnaryOperator;
  * - 2026-12-27 인덱스와 전체 읽기 (작업 898)
  * - 2026-12-27 행 잠금 대기를 세지 않는 서버에서 "잠금 대기" 열을 뺌, 보고가 보낸 작은 질의도 목록에서 뺌 (작업 938)
  * - 2026-12-27 꺼진 문장 계측을 적고, {@code setup_objects}가 뺀 데이터베이스의 읽기를 0으로 보이지 않음 (작업 940)
+ * - 2026-12-27 {@code setup_objects}가 뺀 데이터베이스를 "꺼짐"이 아니라 빠졌다고 적음 (작업 943)
  */
 public class MySQLPerformanceDialect extends PerformanceDialect {
 
@@ -199,12 +200,15 @@ public class MySQLPerformanceDialect extends PerformanceDialect {
         String[] off = queryRow(session, "SELECT NAME AS " + OWN_ALIAS //$NON-NLS-1$
             + " FROM performance_schema.setup_consumers WHERE NAME = 'global_instrumentation' " //$NON-NLS-1$
             + "AND ENABLED = 'NO' UNION ALL SELECT NAME FROM performance_schema.setup_instruments " //$NON-NLS-1$
-            + "WHERE NAME = 'wait/io/table/sql/handler' AND ENABLED = 'NO' " //$NON-NLS-1$
-            + "UNION ALL SELECT 'setup_objects' FROM DUAL WHERE COALESCE((SELECT ENABLED FROM performance_schema.setup_objects " //$NON-NLS-1$
-            + "WHERE OBJECT_TYPE = 'TABLE' AND OBJECT_NAME = '%' AND OBJECT_SCHEMA IN (?, '%') " //$NON-NLS-1$
-            + "ORDER BY OBJECT_SCHEMA = '%' LIMIT 1), 'NO') = 'NO'", database); //$NON-NLS-1$
+            + "WHERE NAME = 'wait/io/table/sql/handler' AND ENABLED = 'NO'"); //$NON-NLS-1$
         if (off != null) {
             findings.setNotChecked(NLS.bind(PerformanceMessages.perf_my_index_off, off[0]));
+            return false;
+        }
+        String[] counted = queryRow(session, "SELECT ENABLED AS " + OWN_ALIAS + " FROM performance_schema.setup_objects " //$NON-NLS-1$ //$NON-NLS-2$
+            + "WHERE OBJECT_TYPE = 'TABLE' AND OBJECT_NAME = '%' AND OBJECT_SCHEMA IN (?, '%') ORDER BY OBJECT_SCHEMA = '%' LIMIT 1", database); //$NON-NLS-1$
+        if (counted == null || !"YES".equals(counted[0])) { //$NON-NLS-1$
+            findings.setNotChecked(NLS.bind(PerformanceMessages.perf_my_index_left_out, database));
             return false;
         }
         findings.setSource("table_io_waits_summary_by_index_usage (" + database + ")"); //$NON-NLS-1$ //$NON-NLS-2$
