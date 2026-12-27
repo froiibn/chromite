@@ -837,6 +837,29 @@ Snowflake 드라이버의 `USE DATABASE "?"`는 쓰이지 않는다(자기 문�
 
 - 서버가 없어 진짜 StarRocks에서는 확인하지 못했다.
 
+### 읽기가 옮기던 카탈로그: Doris (2026-12-27, 작업 926)
+
+- 증상과 원인은 StarRocks와 같다. `DorisUtils.setCatalogContext`가 읽기 전에 `SWITCH`로 세션을 옮기고 되돌리지 않았다. Doris의 `SWITCH`는 그 카탈로그에서 마지막에 쓰던 DB로
+  옮기고, 쓰던 DB가 없으면 현재 DB 이름을 그대로 둔다(서버 소스 `Env.changeCatalog`).
+- 고친 것: 세션을 옮기지 않고 문장에 카탈로그를 적는다.
+
+| 읽는 것 | 전 | 후 | 근거 |
+|---|---|---|---|
+| 데이터베이스 | `SWITCH c`, `SHOW DATABASES` | `SHOW DATABASES FROM c` | 매뉴얼 |
+| 테이블·뷰 | `SWITCH c`, `… FROM information_schema.tables` | `… FROM c.information_schema.tables` | 매뉴얼(쿼리의 `catalog.db.table`) |
+| 열 | `SWITCH c`, `… FROM information_schema.columns` | `… FROM c.information_schema.columns` | 매뉴얼(쿼리의 `catalog.db.table`) |
+| 테이블·뷰의 DDL | `SWITCH c`, `SHOW CREATE … c.db.t` | `SHOW CREATE … c.db.t` | 문법만. 매뉴얼은 `[<db_name>.]<table_name>`까지 적는다. 앱은 전부터 세 부분을 보냈다 |
+
+- 서버 소스(1.2, 2.1)에서 현재 카탈로그는 이름에 카탈로그가 없을 때만 쓰인다(`TableName.analyze`, `RelationUtil.getQualifierName`). 그래서 두 글은 같은 테이블을 가리킨다.
+- 확인: 위와 같은 시험 드라이버(서버와 달리 `SWITCH`가 현재 DB를 비움)로 앱에서 모두 펼치고 DDL을 읽었다. 읽은 이름과 DDL은 전후가 같다.
+
+| 상황(창은 internal.b) | 전: 서버 | 후: 서버 |
+|---|---|---|
+| 메타데이터 연결 "Never", 카탈로그 셋을 모두 펼침 | 마지막 카탈로그.(없음) | internal.b |
+| 메타데이터 연결 "Default" | internal.b | internal.b |
+
+- 서버가 없어 진짜 Doris에서는 확인하지 못했다.
+
 ## 개체에서 연 창의 DB (2026-11-28)
 
 **보고("다른 곳에서 바뀐 세션의 DB"의 범위 밖, 중간 확신):** "모든 데이터베이스 표시"를 켠 PostgreSQL에서 다른 데이터베이스의 표나 노드에서
@@ -2390,3 +2413,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   Doris·StarRocks·Snowflake·DuckDB 연결의 DB 선택, "기본값으로 설정", 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, 연결 설정의 기본 DB·스키마.
 - 2026-12-27 `chromite/task-868-starrocks-catalog-back`(작업 868): "읽기가 옮기던 카탈로그". 서버가 없어 확인하지 못함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: StarRocks 연결의
   탐색기(카탈로그·DB·테이블·뷰·구체화된 뷰·열), DDL 보기, 자동 완성, 단일 연결의 쿼리 창이 도는 곳.
+- 2026-12-27 `chromite/task-926-doris-catalog-left`(작업 926): "읽기가 옮기던 카탈로그: Doris". 서버가 없어 확인하지 못함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Doris 연결의
+  탐색기(카탈로그·DB·테이블·뷰·열), DDL 보기, 자동 완성, 단일 연결의 쿼리 창이 도는 곳.
