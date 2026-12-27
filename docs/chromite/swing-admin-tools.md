@@ -171,8 +171,46 @@ PostgreSQL은 트랜잭션 안에서 처음 읽은 `pg_stat_activity`(와 `stats
   자동 커밋으로 되돌릴 때 끝나는 트랜잭션이 없다.
 - 에이전트: 열린 에이전트 트랜잭션 안에서 실행하는 호출은 PostgreSQL 통계 스냅숏을 먼저 비운다(`AgentSql.clearStatisticsSnapshot`).
 - 연결이 "단일 연결"(드라이버가 연결 하나만 허용하거나 SQL Server MFA 인증)이면 사용자의 기본 컨텍스트를 함께 쓰므로 커밋 방식을 바꾸지 않는다(트랜잭션 안전 규칙).
-  그 연결이 수동 커밋이면 읽기는 사용자의 트랜잭션 안에서 실행된다. 이 경우만 남는다(아래 "미룬 것"). Performance 탭만
-  그 연결에서 읽지 않고 이유를 알린다(`AdminConnection.sharesUserTransaction`).
+  그 세션에서 읽는 방법은 아래 "단일 연결의 읽기".
+
+### 단일 연결의 읽기 (2026-12-27, 작업 924)
+
+문제: "단일 연결"인 연결에서 Activity Monitor는 사용자의 세션으로 읽는다. 수동 커밋이면 탭을 열기만 해도 그 세션에 트랜잭션이 열린 채 남았고(PostgreSQL Processes·Locks·
+Disk Usage·Maintenance·Replication, SQL Server Processes·Maintenance·Replication에서 확인), PostgreSQL에서는 사용자의 트랜잭션 안에서 실패한 읽기 하나가 그 트랜잭션 전체를
+못 쓰게 만들 수 있었다. 자동 커밋에서 사용자가 `BEGIN`으로 연 트랜잭션도 같다.
+
+규칙: 앱이 연 트랜잭션은 앱이 끝내고, 사용자가 연 것은 끝내지도 중단시키지도 않는다. 모든 탭과 SQL Server Agent의 세 창이 함께 쓰는 `AdminConnection.execute` 한 곳에서 지킨다.
+
+| 읽기 전의 세션 | 하는 일 |
+|---|---|
+| 수동 커밋, 잃을 것이 없음(`QMUtils.isNothingToLose`: 서버에 묻는다) | 읽은 뒤 롤백한다(`OwnStatementTransaction`). 그 사이 사용자가 문장을 실행했으면 두고 간다 |
+| 트랜잭션이 열려 있거나 알 수 없음 | 아무것도 끝내지 않는다 |
+| PostgreSQL의 트랜잭션 안(수동 커밋, 또는 자동 커밋에서 `BEGIN`) | 저장점을 두고 읽은 뒤, 성공해도 그 저장점까지 되돌린다(`SessionStatementGuard`). 읽기는 남길 것이 없고, 되돌리면 카탈로그의 잠금도 풀린다 |
+| SQL Server, 열린 트랜잭션이 있고 `XACT_ABORT`가 켜짐 | 읽지 않고 이유를 보인다(`ServerAdminProfile.prepareUserSession`). 실패한 읽기 하나가 트랜잭션 전체를 롤백하고, 저장점으로 막을 수 없다 |
+| PostgreSQL이 아니지만 그 프로토콜을 쓰는 서버(Redshift, CockroachDB, EDB 등), 트랜잭션이 열려 있거나 알 수 없음 | 읽지 않고 이유를 보인다. 실패한 읽기가 트랜잭션을 중단시키는데 저장점이 없는 서버가 있다. 트랜잭션을 물을 수도 없어 쿼리 창의 상태 줄과 같은 앱의 기록으로 판단한다. 실제 서버로는 확인하지 못했고, PostgreSQL 세션의 서버 종류를 Redshift로 바꿔 확인했다 |
+
+- PostgreSQL은 한 작업 안에서도 질의마다 저장점을 하나 더 둔다. 권한 확인, 대시보드의 차트, 성능 보고의 확인은 하나가 실패해도 나머지를 읽는데, 저장점이 없으면 뒤의 것이 모두
+  "현재 트랜잭션은 중단되었습니다"로 실패한다. 탭이 자기 연결로 읽을 때는 저장점을 두지 않고 왕복도 늘지 않는다.
+- PostgreSQL의 통계 스냅숏은 읽기 전에 비운다(`pg_stat_clear_snapshot`). 비우지 않으면 사용자의 트랜잭션이 끝날 때까지 새로 고쳐도 첫 값이 그대로다.
+- PostgreSQL에서는 읽는 동안 연결을 쥐어, 그 사이 사용자가 실행한 문장은 되돌려지지 않고 기다린다. 개요 탭이 새로 고치는 동안 갱신 60번을 실행해 모두 남았고, 가장 오래 기다린 것이
+  1.5초였다(원격 서버).
+- SQL Server의 세션 끝내기는 사용자의 트랜잭션이 열려 있으면 서버가 거절한다(오류 6115). 트랜잭션은 그대로다.
+- 트랜잭션을 물을 수 없는 서버(위의 프로토콜만 같은 서버, Altibase 등)의 수동 커밋에서는 읽기가 연 트랜잭션이 남는다. 앱의 기록에 사용자의 문장이 없어도 롤백하지 않는다: 기록하지 않는
+  작업(새 연결 없는 데이터 넣기)의 행을 잃을 수 있다. 프로토콜만 같은 서버에서 그 읽기가 실패하면 사용자가 롤백할 때까지 다음 문장도 거절된다.
+- 서버 알림은 단일 연결에서 돌지 않고(`ServerAlertWatch`), Chromite Agent의 읽기 도구는 SQL을 보내지 않고 거절한다([ai-agent.md](ai-agent.md)).
+- 수동 커밋 PostgreSQL에서 Overview 탭이 보이는 동안은 새로 고칠 때마다 그 세션에 트랜잭션이 1초쯤 열렸다 닫힌다.
+
+확인(2026-12-27, 단일 연결): 읽기 전후의 트랜잭션을 다른 연결에서 서버에 물었다. "그대로"는 시작 시각·ID가 같고 사용자의 고친 행이 남아 있다는 뜻이다.
+
+| 서버 | 열린 것 없음(수동 커밋) | 고친 행이 있음(수동 커밋) | `BEGIN`과 고친 행(자동 커밋) |
+|---|---|---|---|
+| PostgreSQL, 탭 8개 | 남지 않음 | 그대로, 잠금 수도 같음 | 그대로, 잠금 수도 같음 |
+| SQL Server, 탭 8개 | 남지 않음 | 그대로 | 그대로. SERIALIZABLE·SNAPSHOT도 같음, `XACT_ABORT ON`은 읽지 않음 |
+| Oracle, 탭 8개(Overview는 차트 정의가 없음) | 남지 않음 | 그대로 | 해당 없음 |
+| MySQL, 탭 8개 | 남지 않음 | 그대로 | 확인하지 않음 |
+| MariaDB, 탭 8개 | 남지 않음 | 조회만 한 트랜잭션으로 확인: 그대로 | 그대로 |
+
+실패하는 읽기도 확인했다: 서버가 올리지 않은 `pg_stat_statements`(PostgreSQL), `xp_readerrorlog`(SQL Server Agent 오류 로그).
 
 ## Activity Monitor — Locks (잠금)
 
@@ -704,8 +742,6 @@ RAC가 없어 RAC 질의는 단일 인스턴스에서 문장과 결과만 확인
 - Oracle 쿼리 취소(`ALTER SYSTEM CANCEL SQL`, 18c+): 요청 범위(Kill Session)에 없어 넣지 않았다. → 2026-11-08 넣음("Oracle RAC와 쿼리 취소").
 - 실제 RAC 확인: 시험할 RAC가 없어 단일 인스턴스에서 RAC 질의의 문장과 결과만 확인했다.
 - 권한이 없을 때 메뉴 자체를 끄는 것: 권한은 연결한 뒤에야 알 수 있어, 메뉴는 그대로 두고 탭 안의 명령 단추를 끈다.
-- "단일 연결"(드라이버가 연결 하나만 허용, SQL Server MFA 인증)인 수동 커밋 연결: 관리 도구가 사용자의 기본 컨텍스트와 트랜잭션을 함께 쓴다(위 "모니터링 연결의 커밋 방식").
-  커밋 방식을 바꾸면 사용자의 트랜잭션이 끝나므로 바꾸지 않았다. 그런 드라이버는 PostgreSQL·MySQL·Oracle이 아니라 지금 시험할 연결이 없다.
 
 ## 확인 (2026-11-06)
 
@@ -881,3 +917,6 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
 - 2026-12-27 Activity Monitor의 읽기가 다른 세션의 DDL 잠금 뒤에서 멈추지 않음(작업 900, `chromite/task-900-locks-behind-ddl`, "DDL 잠금 뒤의 읽기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 Performance 탭(작업 898, `chromite/task-898-performance-tab`, [performance-report.md](performance-report.md)). 권한 안내 줄이 처음 읽은 뒤에
   생기면 화면을 다 덮던 문제도 고침(`AccessNoticeBar`, 모든 탭). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 관리 탭들과 테이블 디자이너의 안내 줄).
+- 2026-12-27 "단일 연결의 읽기": 수동 커밋에서 탭을 열기만 해도 사용자의 세션에 트랜잭션이 남고, PostgreSQL에서 실패한 읽기가 사용자의 트랜잭션을 중단시키던 것을 고침
+  (작업 924, `chromite/task-924-monitor-leaves-transaction`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 단일 연결의 Activity Monitor 모든 탭과 SQL Server Agent 창,
+  PostgreSQL 대시보드와 성능 보고).

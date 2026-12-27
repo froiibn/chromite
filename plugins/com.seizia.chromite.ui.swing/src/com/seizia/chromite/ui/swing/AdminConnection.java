@@ -32,6 +32,8 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.OwnStatementTransaction;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
@@ -58,7 +60,10 @@ import java.util.function.Consumer;
  *     쓰지 않으므로 트랜잭션이 필요 없다. 작업마다 확인하는 것은 연결 설정의 자동 커밋을 열린 세션에 적용하는 {@code AutoCommitApplier}가
  *     이 컨텍스트도 바꾸기 때문이다. 작업 사이에는 실행한 문장이 없어 바꿀 때 끝나는 트랜잭션이 없다.</li>
  *     <li>"단일 연결"(드라이버가 연결 하나만 허용, SQL Server MFA 인증)이면 사용자의 기본 컨텍스트를 함께 쓰므로 커밋 방식을 바꾸지 않는다
- *     (트랜잭션 안전 규칙). 그 연결이 수동 커밋이면 읽기가 사용자의 트랜잭션 안에서 실행된다.</li>
+ *     (트랜잭션 안전 규칙). 작업이 연 트랜잭션은 작업이 끝낸다: 앞의 트랜잭션에 잃을 것이 없었으면 롤백하고({@link OwnStatementTransaction}),
+ *     있거나 알 수 없으면 아무것도 끝내지 않는다. 그 안의 실패가 트랜잭션을 중단시키는 PostgreSQL에서는 자동 커밋에서 BEGIN으로 연 것까지
+ *     저장점을 두고 되돌린다({@link SessionStatementGuard}). 읽기는 남길 것이 없어 성공해도 되돌리고, 그러면 카탈로그의 잠금도 남지 않는다.
+ *     저장점으로 지킬 수 없는 세션이면 읽지 않는다({@link ServerAdminProfile#prepareUserSession}).</li>
  * </ul>
  *
  * 변경 이력:
@@ -68,8 +73,9 @@ import java.util.function.Consumer;
  * - 2026-11-07 공간 사용량·서버 로그 탭도 이 연결을 씀(주석만 고침, docs/chromite/swing-admin-tools.md)
  * - 2026-11-08 격리된 컨텍스트를 자동 커밋으로 둠: 수동 커밋 연결에서 잠금 탭이 새 대기를 보이지 않던 문제
  *   (docs/chromite/swing-admin-tools.md "모니터링 연결의 커밋 방식")
- * - 2026-12-27 {@link #run}이 취소할 수 있게 작업을 돌려주고, {@link #sharesUserTransaction}으로 성능 탭이 사용자의 트랜잭션에서 읽지 않음
- *   (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 {@link #run}이 취소할 수 있게 작업을 돌려줌 (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 "단일 연결"의 수동 커밋에서 탭을 열기만 해도 사용자의 세션에 트랜잭션이 열린 채 남고, PostgreSQL에서 실패한 읽기가 사용자의
+ *   트랜잭션을 중단시키던 것을 고침 (작업 924, docs/chromite/swing-admin-tools.md "단일 연결의 읽기")
  */
 final class AdminConnection {
 
@@ -145,26 +151,6 @@ final class AdminConnection {
         return job;
     }
 
-    /**
-     * Whether a read would run in a transaction of the user: the connection has one session for everything, and it is in manual commit mode.
-     */
-    boolean sharesUserTransaction() {
-        if (!container.isForceUseSingleConnection()) {
-            return false;
-        }
-        DBPDataSource dataSource = container.getDataSource();
-        if (dataSource == null) {
-            return !container.isDefaultAutoCommit();
-        }
-        DBCTransactionManager transactions = DBUtils.getTransactionManager(DBUtils.getDefaultContext(dataSource, false));
-        try {
-            return transactions != null && !transactions.isAutoCommit();
-        } catch (DBException e) {
-            log.debug("Error reading the commit mode", e); //$NON-NLS-1$
-            return true;
-        }
-    }
-
     private <T> T execute(@NotNull DBRProgressMonitor monitor, @NotNull String title, @NotNull Task<T> task) throws DBException {
         synchronized (lock) {
             if (closed) {
@@ -186,15 +172,32 @@ final class AdminConnection {
             }
             DBCExecutionContext context = getContext(monitor, dataSource);
             try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, title)) {
-                // Once per profile, before its first read: the tabs show what the login may do
-                profile.checkAccess(session);
-                return task.run(monitor, session, profile);
+                if (context == isolatedContext) {
+                    return runTask(monitor, session, profile, task);
+                }
+                // The user's session. The savepoint is undone before the transaction is asked about again
+                try (OwnStatementTransaction own = OwnStatementTransaction.begin(session);
+                     SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
+                    profile.prepareUserSession(session);
+                    return runTask(monitor, session, profile, task);
+                }
             } catch (DBException e) {
                 // The connection may be broken (e.g. its own session was killed): open a new one next time
                 closeIsolatedContext();
                 throw e;
             }
         }
+    }
+
+    private static <T> T runTask(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCSession session,
+        @NotNull ServerAdminProfile profile,
+        @NotNull Task<T> task
+    ) throws DBException {
+        // Once per profile, before its first read: the tabs show what the login may do
+        profile.checkAccess(session);
+        return task.run(monitor, session, profile);
     }
 
     @NotNull

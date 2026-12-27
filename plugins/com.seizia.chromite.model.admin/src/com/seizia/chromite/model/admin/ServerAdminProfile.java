@@ -25,6 +25,7 @@ import com.seizia.chromite.model.admin.postgresql.PostgreActivitySessionManager;
 import com.seizia.chromite.model.admin.postgresql.PostgreBlockingLockManager;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.altibase.model.AltibaseDataSource;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
@@ -52,8 +53,11 @@ import com.seizia.chromite.model.admin.locks.DBAServerLockManager;
 import com.seizia.chromite.model.admin.sessions.DBAServerSession;
 import com.seizia.chromite.model.admin.sessions.DBAServerSessionManager;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.admin.locks.LockGraphManager;
+import com.seizia.chromite.model.qm.QMUtils;
+import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -95,10 +99,15 @@ import java.util.function.Function;
  * - 2026-11-08 Oracle 18c+ 쿼리 취소(ALTER SYSTEM CANCEL SQL) 명령 (docs/chromite/swing-admin-tools.md "Oracle RAC와 쿼리 취소")
  * - 2026-12-27 SQL Server(Azure 등 제외)와 MySQL/MariaDB의 권한 확인 (작업 823, docs/chromite/swing-admin-tools.md "권한 확인")
  * - 2026-12-27 {@link FilterOption#idleValue}: 쉬는 세션이 보이는 값 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 {@link #prepareUserSession}: 사용자의 세션에서 읽어도 되는지 (작업 924, docs/chromite/swing-admin-tools.md "단일 연결의 읽기")
  */
 public final class ServerAdminProfile {
 
     private static final Log log = Log.getLog(ServerAdminProfile.class);
+
+    // 16384 = XACT_ABORT
+    private static final String ABORTING_TRANSACTION_QUERY =
+        "SELECT 1 WHERE @@TRANCOUNT > 0 AND @@OPTIONS & 16384 = 16384"; //$NON-NLS-1$
 
     /**
      * A read option of the session manager shown as a check box.
@@ -342,11 +351,43 @@ public final class ServerAdminProfile {
         }
         accessChecked = true;
         if (accessChecker != null && session instanceof JDBCSession jdbcSession) {
-            try {
+            try (SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
                 access = accessChecker.check(jdbcSession);
-            } catch (SQLException e) {
+            } catch (DBException | SQLException e) {
                 log.debug("Error checking the permissions of the login", e);
             }
+        }
+    }
+
+    /**
+     * Before the tools read in the session of the user (a connection with a single session). Changes nothing the user has
+     * open there.
+     *
+     * @throws DBException a read that fails would roll back or abort the user's open transaction
+     */
+    public void prepareUserSession(@NotNull DBCSession session) throws DBException {
+        if (!(session instanceof JDBCSession jdbcSession)) {
+            return;
+        }
+        String unsafe = null;
+        try {
+            if (session.getDataSource() instanceof SQLServerDataSource) {
+                unsafe = AdminSql.queryString(jdbcSession, ABORTING_TRANSACTION_QUERY);
+            } else if (session.getDataSource().getSQLDialect().isTransactionAbortedByError(session.getExecutionContext())) {
+                // PostgreSQL answers pg_stat_activity and the statistics views from their first read in the transaction
+                AdminSql.queryString(jdbcSession, "SELECT pg_catalog.pg_stat_clear_snapshot()"); //$NON-NLS-1$
+            } else if (session.getDataSource() instanceof PostgreDataSource postgre
+                && !(postgre.getServerType() instanceof PostgreServerPostgreSQL)
+                && QMUtils.getTransactionState(session.getExecutionContext()).isOpen()) {
+                // An error aborts the transaction there too, but not all of these servers have savepoints (Redshift). They
+                // can't be asked about it, so the state the query windows show decides; it is open when it is not known
+                throw new DBException(ServerAdminMessages.user_session_no_savepoint);
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, session.getDataSource());
+        }
+        if (unsafe != null) {
+            throw new DBException(ServerAdminMessages.user_session_xact_abort);
         }
     }
 

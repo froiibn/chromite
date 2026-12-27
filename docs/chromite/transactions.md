@@ -941,6 +941,7 @@ PostgreSQL의 커서는 상태 질의에 `pg_cursors` 조건을 더해 같은 �
 | 새 연결 없는 내보내기(`DatabaseTransferProducer`) | 끝에서 통째 롤백(전에는 PostgreSQL처럼 읽기에 트랜잭션이 필요한 DB만) | 저장점, 실패하면 그 저장점까지 |
 | PostgreSQL 실행 계획(`PostgreExecutionPlan`) | 끝에서 통째 롤백 | 저장점까지 |
 | MariaDB·MySQL(TiDB 포함)과 Oracle의 실행 계획(`OwnStatementTransaction`) | 끝에서 통째 롤백 | 그대로 둠. 실패한 문장이 트랜잭션을 중단시키지 않는 DB라 저장점이 필요 없다 |
+| 단일 연결의 Activity Monitor와 SQL Server Agent 창(`AdminConnection`, `OwnStatementTransaction`) | 끝에서 통째 롤백 | PostgreSQL은 끝에서 저장점까지, 그 밖은 그대로 둠([swing-admin-tools.md](swing-admin-tools.md) "단일 연결의 읽기") |
 | 결과 표 저장(`DBDResultSetDataUpdater`) | 실패하면 통째 롤백 | 실패하면 저장점까지 |
 | 함께 지우기의 자식 행 읽기(`DeleteCascadePlanner`) | 끝에서 통째 롤백(저장은 자기 트랜잭션을 새로 연다) | 실패하면 저장점까지 |
 | SQL Server 백업·복원의 단일 연결(`SQLServerBackupRestore`) | 자동 커밋을 켬 | 거절 |
@@ -1089,7 +1090,7 @@ MariaDB 수동 커밋의 실패한 저장은 3 × 40번 더 돌려 멈추지 않
 | 새 연결 없는 내보내기(`DatabaseTransferProducer`): 행 수 세기와 읽기 | `setOwnSavepoint` |
 | 열 필터의 값 목록(`SQLQueryColumnValues`, 수동 커밋) | 쥔다. 자기 트랜잭션일 때도 |
 | 영향받는 행 미리 보기와 되돌리기 스크립트(`SQLAffectedRowsPreview`) | 저장점을 둘 때 쥔다 |
-| `SessionStatementGuard`(PostgreSQL): 행 수 세기, 결과 표의 다시 읽기, 저장 뒤 다시 읽기, 내보내기의 열 고르기, 자동 커밋의 값 목록 | 저장점을 둘 때 쥔다 |
+| `SessionStatementGuard`(PostgreSQL): 행 수 세기, 결과 표의 다시 읽기, 저장 뒤 다시 읽기, 내보내기의 열 고르기, 자동 커밋의 값 목록, 단일 연결의 Activity Monitor | 저장점을 둘 때 쥔다 |
 | 이름 없는 레코드 열의 속성 이름(`PostgreStructValueHandler`), 매개변수의 형식 맞추기(`PostgreParameterTypes`) | 쥔다 |
 | 넣기(`DatabaseTransferConsumer`)의 삽입 저장점 | 새 연결 없이 넣을 때 삽입 한 번마다 쥔다. 오류를 묻는 창을 띄우기 전에 놓는다 |
 | 결과 표 저장, 실행 계획, 함께 지우기 | 이미 쥔다(위 "묻고 롤백하기를 한 동작으로") |
@@ -3148,3 +3149,4 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   영향받을 수 있는 기능: 디자이너 저장, 탐색기의 개체 변경, 유지 관리 명령, 보안 창, 쿼리 창의 중지, 쿼리 기록, 스크립트 작업의 로그
 - 2026-12-27 커밋하다 끊긴 세션의 버리기 질문이 트랜잭션에 무엇이 있었는지 맞게 보임(작업 902, `chromite/task-902-lost-commit-question`, "답이 오지 않은 커밋"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 창 닫기·연결 끊기·앱 끝내기·개체 변경 앞의 트랜잭션 질문
+- 2026-12-27 "부르는 곳"에 단일 연결의 Activity Monitor를 더함(작업 924, `chromite/task-924-monitor-leaves-transaction`). 회귀 테스트는 실행하지 않았다.

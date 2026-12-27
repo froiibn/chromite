@@ -94,7 +94,7 @@ public class MySQLPerformanceDialect extends PerformanceDialect {
         @NotNull PerformanceReport.Request request
     ) {
         PerformanceFindings blocked = checkBlockedSessions(monitor, session, profile);
-        PerformanceFindings statements = check(monitor, PerformanceCheck.STATEMENTS, PerformanceMessages.perf_statements_none,
+        PerformanceFindings statements = check(monitor, session, PerformanceCheck.STATEMENTS, PerformanceMessages.perf_statements_none,
             findings -> readStatements(session, request, findings));
         return new PerformanceReport(createGrids(List.of(blocked, statements)), List.of(), null, null);
     }

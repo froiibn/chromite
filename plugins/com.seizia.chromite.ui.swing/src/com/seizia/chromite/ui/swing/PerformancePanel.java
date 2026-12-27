@@ -52,7 +52,6 @@ import java.util.List;
  *     <li>요약 행을 두 번 누르면 그 확인의 목록을 연다. 막힌 세션의 목록은 Locks 탭이다(같은 것을 두 곳에 그리지 않는다).</li>
  *     <li>문장을 두 번 누르면 그 데이터베이스의 쿼리 창에 연다. 실행하지 않는다.</li>
  *     <li>자동 새로 고침이 없다. 통계를 더하는 질의가 느린 서버에 짐이 되고, 누적 값이라 자주 바뀌지 않는다.</li>
- *     <li>연결이 "단일 연결"이고 수동 커밋이면 읽지 않는다. 읽기가 사용자의 세션에 트랜잭션을 열어 둔다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -200,10 +199,6 @@ final class PerformancePanel extends JPanel {
         if (job != null) {
             return;
         }
-        if (connection.sharesUserTransaction()) {
-            noticeBar.setNotice(PerformanceViewMessages.perfview_shared_transaction);
-            return;
-        }
         noticeBar.setNotice(null);
         statusLabel.setText(connection.getContainer().isConnected() ? PerformanceViewMessages.perfview_reading : ConnectionMessages.common_connecting);
         statusLabel.setToolTipText(null);
@@ -274,7 +269,7 @@ final class PerformancePanel extends JPanel {
      * Opens a statement, not run, in a window whose session is in the database of the statement.
      */
     private void openStatement(@NotNull PerformanceReport.Statement statement) {
-        if (statement.database() == null || connection.sharesUserTransaction()) {
+        if (statement.database() == null) {
             queryWindows.openScript(connection.getContainer(), statement.text(), 0, false);
             return;
         }

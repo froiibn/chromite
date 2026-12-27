@@ -32,6 +32,7 @@ import com.seizia.chromite.model.admin.mysql.MySQLPerformanceDialect;
 import com.seizia.chromite.model.admin.oracle.OraclePerformanceDialect;
 import com.seizia.chromite.model.admin.postgresql.PostgrePerformanceDialect;
 import com.seizia.chromite.model.admin.space.SpaceColumn;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -52,6 +53,8 @@ import java.util.List;
  * 설계:
  * <ul>
  *     <li>읽기 전용이고 확인마다 따로 실패한다. 하나를 읽지 못해도 나머지는 보이고, 읽지 못한 것은 "확인하지 못함"과 이유로 남는다.</li>
+ *     <li>확인마다 {@link SessionStatementGuard}로 지킨다. 사용자의 세션에서 읽는 연결("단일 연결")의 PostgreSQL에서는 실패한 확인 하나가 트랜잭션 전체와
+ *     나머지 확인을 못 쓰게 만든다.</li>
  *     <li>질의마다 {@link #QUERY_SECONDS}초에 끊는다. 느린 서버를 보려고 연 화면이 그 서버에 오래 걸리는 질의를 더하지 않게 한다.</li>
  *     <li>Oracle은 Diagnostics·Tuning Pack이 필요한 뷰(AWR, ASH, SQL Monitor)를 읽지 않는다.</li>
  *     <li>값만 다른 문장은 하나로 묶는다. PostgreSQL과 MySQL은 서버가 그렇게 세고, SQL Server는 {@code query_hash}, Oracle은
@@ -135,6 +138,7 @@ public abstract class PerformanceDialect {
     @NotNull
     protected final PerformanceFindings check(
         @NotNull DBRProgressMonitor monitor,
+        @NotNull JDBCSession session,
         @NotNull PerformanceCheck check,
         @NotNull String emptyText,
         @NotNull Reading reading
@@ -144,7 +148,10 @@ public abstract class PerformanceDialect {
         monitor.subTask(check.getTitle());
         try {
             if (!monitor.isCanceled()) {
-                reading.read(findings);
+                // Never "succeeded": a check has nothing to keep, and it may itself have caught an error that aborted the transaction
+                try (SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
+                    reading.read(findings);
+                }
             }
         } catch (DBException | SQLException e) {
             log.debug("Error checking " + check, e); //$NON-NLS-1$
@@ -171,7 +178,7 @@ public abstract class PerformanceDialect {
         @NotNull JDBCSession session,
         @NotNull ServerAdminProfile profile
     ) {
-        return check(monitor, PerformanceCheck.BLOCKED_SESSIONS, "", findings -> { //$NON-NLS-1$
+        return check(monitor, session, PerformanceCheck.BLOCKED_SESSIONS, "", findings -> { //$NON-NLS-1$
             findings.setSince(PerformanceMessages.perf_since_now);
             String notice = profile.getAccess().notice();
             if (profile.getLockManager() == null || !profile.getAccess().canReadLocks()) {

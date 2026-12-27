@@ -43,7 +43,6 @@ public class PerformanceViewMessages extends NLS {
     public static String perfview_stop;
     public static String perfview_reading;
     public static String perfview_not_supported;
-    public static String perfview_shared_transaction;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, PerformanceViewMessages.class);
