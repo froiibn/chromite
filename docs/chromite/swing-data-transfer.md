@@ -44,7 +44,7 @@ DBeaver의 데이터 전송(`com.seizia.chromite.data.transfer` 모델 + `.ui` S
 | `DataTransferWizard.openWizard` | `DataTransferWizard.createSettings` | `new DataTransferSettings(producers, consumers, …, selectDefaultNodes=true, isExport, false, false)` |
 | `DataTransferPagePipes` (형식 고르기) | `DataExportWizard.FormatPage` | `StreamTransferConsumer` 노드의 `getAvailableProcessors(원본)` → `selectConsumer(노드, 처리기, true)` |
 | `StreamConsumerPageSettings.activatePage/deactivatePage` | `FormatSettingsPage` | `new PropertySourceCustom(processor.getProperties(), 기억한 값)` → `getPropertiesWithDefaults()` → `setProcessorProperties` |
-| `StreamConsumerPageOutput` | `OutputPage` | `StreamConsumerSettings`의 폴더·패턴·문자 집합·BOM·하나의 파일·ZIP·클립보드, 이벤트 처리기 `showInExplorer`, `failedExportFileCleaner`, `executeCommand`(아래 "끝나면 명령 실행") |
+| `StreamConsumerPageOutput` | `OutputPage` | `StreamConsumerSettings`의 폴더·패턴·문자 집합·BOM·하나의 파일·ZIP·클립보드, 이벤트 처리기 `showInExplorer`, `executeCommand`(아래 "끝나면 명령 실행") |
 | `StreamProducerPageSettings.updateSingleConsumer` | `DataImportWizard.loadMapping` | `new StreamTransferProducer(new StreamEntityMapping(file), 처리기)`, `updateProducerSettingsFromStream`, `new DatabaseMappingContainer(settings, entityMapping)` + `setTarget(테이블)` |
 | `DatabaseConsumerPageMapping.setMappingTargetContainer` | 같은 곳 | `refreshMappingType(monitor, existing, …)`(이름·순서 자동 매핑) |
 | `DataTransferWizard.DataTransferWizardExecutor.runTask` | `DataTransferWizard.startTransfer` | 임시 작업(`createTemporaryTask`) + `DTTaskHandlerTransfer.executeWithSettings` |
@@ -453,7 +453,7 @@ SQL Server·MariaDB 원본 22열). PostgreSQL → SQL Server·MariaDB의 `c_nume
   - `type`: 처리기 `stream.<type>`(csv, json, xml, html, markdown.table, sql, txt, xlsx 등). `"searchSimilar": true`이면 AI 형식 이름·짧은 이름·파일 확장자도 찾는다.
   - `processor`: 형식 속성(예: CSV `delimiter`). 형식의 기본값 위에 덮어 형식 설정 단계에 보인다.
   - `consumer`: 형식 설정·출력 단계의 칸에 들어가는 것 — `outputFolder`, `outputFilePattern`, `outputEncoding`, `outputEncodingBOM`, `outputClipboard`, `compressResults`,
-    `useSingleFile`, `openFolderOnFinish`, `deleteFileInCaseOfFail`, `dataFileConflictBehavior`, `valueFormat`, `lobExtractType`, `lobEncoding`,
+    `useSingleFile`, `openFolderOnFinish`, `deleteFileInCaseOfFail`(2026-12-27부터 효과 없음), `dataFileConflictBehavior`, `valueFormat`, `lobExtractType`, `lobEncoding`,
     `outputTimestampPattern`, `splitOutFiles`, `maxOutFileSize`(2026-11-08까지 마지막 셋은 칸 없이 설정에 넣었다).
   - `producer`: 원본 읽기 설정 단계의 칸에 들어가는 것 — `fetchSize`, `openNewConnections`, `queryRowCount`, `extractType`, `segmentSize`
     (기본: 새 연결, 행 수 세기, 모델 필드 기본값).
@@ -882,7 +882,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 - **기억하지 않음:** 다른 출력 설정과 달리 명령은 설정 저장소에 남기지 않는다. 다음 내보내기가 사용자가 그때 정하지 않은 명령을 실행하지 않게 하기 위해서다.
   저장된 작업을 편집하면 그 작업의 명령이 칸에 들어간다(`DataExportWizard.applyTaskCommand`). 끄고 저장하면 작업에서 빠진다.
 - **거절하면:** 처리기의 오류(`Shell command was not approved`)를 모델(`StreamTransferConsumer.finishTransfer`)이 "Transfer event processor" 오류로 보이고
-  전송을 "Failed to finish transfer"로 끝낸다. 파일은 이미 다 쓰였고 "실패하면 파일 삭제"를 켜 두어도 남는다(아래 확인). 거절을 실패가 아닌 것으로 바꾸려면 모델
+  전송을 그 오류로 끝낸다(2026-12-27 전에는 "Failed to finish transfer"). 파일은 이미 다 쓰였으므로 남는다(아래 확인). 거절을 실패가 아닌 것으로 바꾸려면 모델
   수정이 필요해 이 변경에서는 하지 않았다.
 - **확인 (이 브랜치 빌드, 앱 안 테스트 에이전트, SQLite 테이블 3행, 명령은 표시 파일에 한 줄을 더하는 것):**
   - Finish, 확인에서 Cancel: 명령 실행 안 됨(표시 파일 없음), CSV 4줄 남음, 진행 페이지 "The transfer failed", 오류 "Failed to finish transfer".
@@ -1027,6 +1027,7 @@ SWT 대조 C-36·C-37·C-40의 남은 것(감사 P10). 브랜치 `chromite/port-
 
 - **화면:** 옵션 > 데이터 전송의 "출력 파일" 절 "대체 출력 폴더"(찾아보기, 안내 글자는 기본값인 임시 폴더). SWT `PrefPageDataTransfer`의 같은 칸이다.
   모델(`StreamTransferConsumer.makeOutputFile`)은 출력 폴더에 파일을 만들지 못하면(폴더는 있지만 쓸 수 없음) 이 폴더에 쓴다. 비우면 기본값으로 돌아간다.
+  2026-12-27부터 직접 내보낼 때만 쓴다. 저장된 작업은 실패한다("실패한 내보내기는 다 된 것처럼 보이지 않음").
 - 모델이 데이터 전송 번들 저장소(`DTActivator`)에서만 읽으므로 전역 페이지에만 둔다. 연결별 설정의 같은 페이지에는 없다(두면 효과가 없다).
 
 ## 좁은 마법사의 체크 상자 글 (2026-12-16, 결함 419)
@@ -1288,6 +1289,69 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - 확인: MySQL 8.4와 MariaDB 11.8의 네 방향에서 `VARCHAR`·`TEXT`·값이 둘인 ENUM·SET·`utf8mb4_bin` 기본 키를, 각 서버 안에서 값이 하나인 ENUM, 기존 테이블에 더한 열,
   `latin1` `VARCHAR(1000)` 키를 복사했다. 모두 복사되고 바이트가 같다. 테이블 속성(문자 집합만, 정렬 규칙만)은 마법사의 코드와 저장한 작업에서 확인했다.
   SQL Server와 주고받는 다섯 방향은 전과 같다.
+
+## 실패한 내보내기는 다 된 것처럼 보이지 않음 (2026-12-27, 작업 892)
+
+- **문제:** 예약한 보고서를 받는 사람은 파일만 본다. 그런데 다 되지 않은 내보내기가 성공으로 끝나거나, 다 된 것 같은 파일을 남기거나, 어제 파일을 없앴다(아래 표).
+- **원인:** ① 파일을 열자마자 있던 파일을 비우고 그 이름으로 바로 썼다. ② `PrintWriter`가 삼킨 쓰기 오류를 묻지 않았고, 통합 문서를 쓰는 `dispose`와 스트림 닫기의
+  오류는 로그만 남겼다. ③ 읽지 못한 값은 NULL로, 만들 수 없는 폴더는 대체 폴더로, 결과 집합이 없는 문장은 "쓸 것이 없음"으로 바꿔 계속했다.
+- **구조:** 파일은 모두 `ExportFile`(`com.seizia.chromite.tools.transfer.stream`)로 쓴다. `StreamTransferConsumer`(마법사, `@export`, 저장된 작업)와 `ResultSetExport`(표의 CSV·Excel
+  내보내기, Excel에서 열기)가 함께 쓴다.
+  - 같은 폴더의 `~chromite-export-<16진수>.tmp`에 쓰고, 성공했을 때만 이름을 바꿔 한 번에 바꿔치기한다. 나눈 파일·ZIP·여러 원본의 하나의 파일도 같다. 하나의 파일은
+    마지막 원본까지 끝나야 생기고, 그래서 그 원본들은 동시에 읽지 않는다. 취소도 실패와 같다.
+  - 덧붙이기(텍스트)는 있던 파일 끝에 바로 쓰고 실패하면 전 길이로 자른다. XLSX 덧붙이기는 전 내용을 읽어 새로 쓰므로 바꿔치기다. ZIP에는 덧붙일 수 없어 새 이름으로 쓴다.
+  - 쿼리를 실행하기 전에 폴더와 파일에 쓸 수 있는지 본다(`startTransfer`).
+  - 쓰기·머리글·바닥글·닫기 오류는 까닭과 함께 실패다("… 파일을 쓸 수 없습니다: 액세스가 거부됨"). 전에는 "Failed to finish transfer"였다. 디스크까지 내려쓰고(`fsync`) 닫는다.
+  - 읽을 수 없는 값은 행 번호와 열 이름을 알리고 실패한다. 드라이버의 글에는 값이 들어 있을 수 있어 오류의 종류(SQLState)만 보인다.
+  - 같은 이름이 되는 두 원본(예: `a.t`와 `b.t`를 `${table}`로): 한 번의 내보내기에서 먼저 이름을 잡은 원본만 그 이름을 쓴다(`ConsumerRuntimeParameters.takeFile`). 다 쓰기 전에는 파일이
+    디스크에 없어서, 동시에 읽는 다른 원본은 파일이 있는지만 봐서는 알 수 없다. 뒤의 원본은 새 이름으로 쓰고, 덮어쓰기여도 같다. 덮어쓰기는 전 내보내기의 파일을 두고 고른 것이지
+    이번에 쓴 다른 원본의 파일을 두고 고른 것이 아니다. 덧붙이기는 앞의 원본이 끝났으면 그 파일에, 아직 쓰고 있으면 새 이름으로 쓴다. 물어보기는 파일이 있을 때와 같이 묻는다(저장된 작업은
+    실패). 나눈 파일의 다음 조각은 첫 조각의 새 이름을 이어 쓴다.
+  - 읽다가 실패하면 원본의 오류를 그대로 알린다. "대상은 쓴 행을 그대로 둔다"는 넣기의 문구라 파일에는 맞지 않는다.
+- **대체 출력 폴더:** 직접 내보낼 때만 쓰고 결과 표에 실제 경로를 보인다. 저장된 작업은 쓰지 않고 실패한다. 받는 사람이 보는 폴더에 파일이 없는데 성공이면 안 되기 때문이다.
+- **"실패하면 파일 삭제"를 지웠다:** 다 되지 않은 파일이 남지 않으므로 할 일이 없다. 처리기 `failedExportFileCleaner`와 확인란이 없어졌다. 저장된 작업에 남은 그 처리기와
+  `@export`의 `deleteFileInCaseOfFail`은 받아들이고 무시한다.
+- **바꿔치기와 있던 파일의 권한(Windows 11 NTFS에서 시험):**
+
+| 있던 파일 | 결과 |
+|---|---|
+| 그 파일에만 준 ACL 항목, 상속을 끈 ACL | 그대로 남음(임시 파일에 먼저 옮긴다). 이름만 바꾸면 사라진다 |
+| 하드 링크 | 다른 이름은 전 내용으로 남는다. Windows의 Java는 링크 수를 알려 주지 않아 가리지 못한다. POSIX에서는 링크가 여럿이면 제자리에 쓴다 |
+| 심볼릭 링크 | 링크는 두고 가리키는 파일을 바꾼다(코드로만 확인: 시험 계정에 링크를 만들 권한이 없음) |
+| 읽기 전용 | 쿼리 전에 실패, 그대로 |
+| 다른 프로그램이 쓰기를 막고 엶(Excel) | 쿼리 전에 실패, 그대로 |
+| 다른 프로그램이 삭제만 막고 엶 | 다 쓴 내용을 제자리에 옮겨 쓴다 |
+| 폴더에 새 파일은 못 만들고 그 파일은 쓸 수 있음 | 시스템 임시 폴더에 다 쓴 뒤 제자리에 옮겨 쓴다 |
+| 공유 폴더(UNC, 이 컴퓨터의 `\\localhost`) | 로컬과 같음 |
+| 로컬이 아닌 파일 시스템(ZIP 파일 시스템으로 시험) | 시스템 임시 폴더에 다 쓴 뒤 옮겨 쓴다 |
+
+  제자리에 옮겨 쓰는 길은 옮기는 동안의 실패나 정전에는 전 파일을 지키지 못한다. 먼저 남은 공간을 보고, 실패하면 반만 쓴 파일을 지운다. 파일의 주인은 내보낸 사용자가 된다.
+- **앱이 죽거나 전원이 나가면:** 보고서 이름의 파일은 전 그대로이고 임시 파일만 남는다(내보내는 중에 앱을 강제로 꺼서 확인). 하루 지난 임시 파일은 같은 폴더의 다음 내보내기가 지운다. 덧붙이던 텍스트 파일은 반만 쓴 행이
+  남을 수 있다.
+
+| 경우(PostgreSQL·SQL Server·SQLite) | 전 | 뒤 |
+|---|---|---|
+| 디스크가 참, XLSX | **성공**, 200,000행, 열리지 않는 파일 | 실패, 까닭, 어제 파일 그대로 |
+| 디스크가 참, CSV·JSON | "Failed to finish transfer", 어제 파일 없어짐 | 실패, 까닭, 어제 파일 그대로 |
+| 디스크가 참, 나눈 CSV·ZIP | (시험하지 않음) | 실패, 까닭, 어제 파일 모두 그대로 |
+| 쓰기 한 번 실패, CSV | **성공** 300,000행, 다섯 행 빠지고 한 행 잘림 | 실패, 까닭, 어제 파일 그대로 |
+| 폴더에 쓸 수 없음, 저장된 작업 | **성공**, 파일은 사용자의 임시 폴더에 | 쿼리 전에 실패: "… 폴더에 쓸 수 없습니다: 액세스가 거부됨" |
+| 결과 집합이 없는 문장 | **성공**, 파일 없음 | 실패: "쿼리가 결과 집합을 돌려주지 않아 파일을 쓰지 않았습니다" |
+| 읽을 수 없는 값 | NULL로 쓰고 **성공**(코드로 확인) | 실패: "41행 customer_no 열의 값을 읽을 수 없습니다(SQLException 22007)" |
+| 같은 이름의 두 원본, 덮어쓰기, 차례로 | **성공**, 뒤의 것만 남음 | 둘 다 있음(뒤의 것은 새 이름) |
+| 하나의 파일, 둘째 쿼리 실패 | 실패, 첫 시트만 있는 파일이 남음 | 실패, 어제 파일 그대로 |
+| 하나의 파일 + ZIP | 마지막 쿼리만 보임(코드로 확인) | 모든 쿼리가 있음 |
+| 덮어쓰기 중 세션 끊김·취소 | 실패, 어제 파일 없어짐 | 실패, 어제 파일 그대로 |
+| 텍스트 덧붙이기가 중간에 실패 | (시험하지 않음) | 실패, 덧붙이기 전 내용 그대로 |
+| 표의 CSV·Excel 내보내기 취소 | 어제 파일 없어짐(코드로 확인) | 어제 파일 그대로 |
+
+- **드물지만 있을 수 있는 값**(CSV와 XLSX로 시험): 0인 날짜, 일부가 0인 날짜, 24시간을 넘거나 음수인 TIME, SQLite 날짜 열의 글과 숫자, PostgreSQL 무한대·기원전·NaN·간격, SQL Server
+  `datetimeoffset`·`hierarchyid`·`geometry`·`sql_variant`, Oracle 기원전·간격·시간대·XMLTYPE은 내보내기를 멈추지 않는다. 멈추는 것은 둘이다: MySQL 드라이버로 연결하고 "날짜/시간 값을 데이터베이스 형식으로 표시"를 끈
+  때의 일부가 0인 DATETIME(전에는 NULL), 디렉터리가 없는 Oracle BFILE(전에도 실패).
+- **한계:** 나눈 파일은 하나씩 이름을 바꾸므로 그 사이 앱이 죽으면 일부만 새 파일이다. 여러 파일로 내보내면 실패 전에 끝난 파일은 남는다. LOB를 파일로 빼면 `files/` 폴더의 파일은
+  바로 쓰이고 실패해도 남는다. 고른 문자 집합에 없는 글자는 `?`가 된다(기존 동작).
+- **확인하지 못함:** Linux·macOS(POSIX 권한, 주인, 링크 수), 심볼릭 링크, 다른 컴퓨터의 공유 폴더, 실제 정전, 실제로 찬 디스크(쓰기 오류를 넣어 시험).
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 파일·클립보드로 내보내기 전부(마법사, `@export`, 저장된 작업과 예약), 표의 CSV·Excel 내보내기와 Excel에서 열기, 끝난 뒤 처리기.
 
 ## upstream 대비 변경점
 
@@ -1616,3 +1680,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-27 작업 887(`chromite/task-887-postgres-type-mapping`): 대상에 대응하는 형식이 없는 `inet`·범위·`sql_variant` 같은 열을 목록의 첫 형식(SQL Server `geometry` 등) 대신
   `varchar(100)`으로 만듦([schema-compare.md](schema-compare.md) "대상에 없는 형식"). `com.seizia.chromite.model`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 다른 종류 DB로 새 테이블이나 열을 만드는 데이터 옮기기.
+- 2026-12-27 작업 892(`chromite/task-892-export-never-looks-complete`): 다 쓴 뒤에만 파일을 바꿔치기하고, 쓰기·값 읽기·폴더·결과 집합 오류를 까닭과 함께 실패로 알림. "실패하면 파일
+  삭제"를 지움(위 "실패한 내보내기는 다 된 것처럼 보이지 않음"). `data.transfer`, `data.office`, `ui.swing`. 회귀 테스트는 실행하지 않았다.

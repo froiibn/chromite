@@ -63,6 +63,8 @@ import java.util.Map;
  *   같은 모니터로 그 문장에 닿으므로 잇지 않음 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 설정을 읽거나 준비하다 취소된 전송도 오류로 끝남. 전에는 아무것도 하지 않고 오류 없이 끝났다 (작업 852,
  *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
+ * - 2026-12-27 하나의 파일에 쓰는 원본들은 동시에 읽지 않고, 실패·취소한 전송은 다 되지 않은 파일을 남기지 않음. 저장된 작업은 대체 폴더에
+ *   쓰지 않음 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -180,6 +182,9 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
             monitor.beginTask("Initialize pipes", dataPipes.size());
             try {
                 Object consumerRuntimeParameters = settings.getNodeSettings(settings.getConsumer()).prepareRuntimeParameters();
+                if (consumerRuntimeParameters instanceof StreamConsumerSettings.ConsumerRuntimeParameters streamParameters) {
+                    streamParameters.fallbackFolderAllowed = task == null || task.isTemporary();
+                }
                 for (int i = 0; i < dataPipes.size(); i++) {
                     DataTransferPipe pipe = dataPipes.get(i);
                     pipe.initPipe(settings, i, dataPipes.size());
@@ -220,7 +225,10 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         @NotNull DataTransferSettings settings
     ) {
         final List<DataTransferPipe> dataPipes = settings.getDataPipes();
-        final int totalJobs = Math.min(dataPipes.size(), settings.getMaxJobCount());
+        // The sources of a single file are written one after another
+        final boolean singleFile = settings.getNodeSettings(settings.getConsumer()) instanceof StreamConsumerSettings streamSettings
+            && streamSettings.isUseSingleFile();
+        final int totalJobs = singleFile ? Math.min(dataPipes.size(), 1) : Math.min(dataPipes.size(), settings.getMaxJobCount());
         if (totalJobs == 0) {
             return null;
         }
@@ -440,6 +448,14 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
             } catch (DBException e) {
                 recordException(e);
             } finally {
+                if (error != null) {
+                    // A cancel between two sources of a single file ends no consumer
+                    for (DataTransferPipe pipe : dataPipes) {
+                        if (pipe.getConsumer() instanceof StreamTransferConsumer consumer) {
+                            consumer.discardOutput(error);
+                        }
+                    }
+                }
                 monitor.done();
             }
 

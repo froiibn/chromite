@@ -283,13 +283,6 @@
                 class="com.seizia.chromite.tools.transfer.processor.ExecuteCommandEventProcessor"
                 nodes="streamTransferConsumer"/>
 
-        <eventProcessor
-                id="failedExportFileCleaner"
-                label="%dataTransfer.eventProcessor.failedExportFileCleaner.label"
-                description="%dataTransfer.eventProcessor.failedExportFileCleaner.description"
-                class="com.seizia.chromite.tools.transfer.processor.FailedExportFileCleanerProcessor"
-                nodes="streamTransferConsumer"/>
-
     </extension>
 
     <extension point="com.seizia.chromite.task">

@@ -25,6 +25,13 @@ import com.seizia.chromite.model.task.DBTTask;
 
 import java.util.Map;
 
+/**
+ * A step that runs after a data transfer has succeeded.
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 실패했을 때 부르던 processError를 지움. 그것을 쓰던 실패한 파일 지우기가 없어짐 (작업 892,
+ *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ */
 public interface IDataTransferEventProcessor<T extends IDataTransferConsumer<?, ?>> {
     void processEvent(
         @NotNull DBRProgressMonitor monitor,
@@ -33,16 +40,6 @@ public interface IDataTransferEventProcessor<T extends IDataTransferConsumer<?, 
         @Nullable DBTTask task,
         @NotNull Map<String, Object> settings
     ) throws DBException;
-
-    default void processError(
-        @NotNull DBRProgressMonitor monitor,
-        @NotNull Throwable error,
-        @NotNull T consumer,
-        @Nullable DBTTask task,
-        @NotNull Map<String, Object> settings
-    ) throws DBException {
-        // do nothing by default
-    }
 
     enum Event {
         START,

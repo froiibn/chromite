@@ -59,7 +59,6 @@ import com.seizia.chromite.tools.transfer.database.DatabaseProducerSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferProducer;
 import com.seizia.chromite.tools.transfer.processor.ExecuteCommandEventProcessor;
-import com.seizia.chromite.tools.transfer.processor.FailedExportFileCleanerProcessor;
 import com.seizia.chromite.tools.transfer.processor.ShowInExplorerEventProcessor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferNodeDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferProcessorDescriptor;
@@ -105,7 +104,7 @@ import java.util.Set;
  *     <li>형식: {@link StreamTransferConsumer} 노드에 등록된 처리기 전체(SWT "Choose export format"과 같은 목록, 원본 형식에 맞는 것만)다.
  *     형식별 설정은 처리기 속성을 {@link PropertySourceCustom}에 담아 {@link ConnectionPropertiesTable}로 고친다(SWT {@code StreamConsumerPageSettings}).</li>
  *     <li>출력: {@link StreamConsumerSettings}의 폴더, 파일 이름 패턴(변수), 문자 집합, BOM, 하나의 파일, ZIP, 클립보드, 같은 이름 파일 처리,
- *     끝나면 폴더 열기({@link ShowInExplorerEventProcessor}), 실패한 파일 지우기({@link FailedExportFileCleanerProcessor}),
+ *     끝나면 폴더 열기({@link ShowInExplorerEventProcessor}),
  *     끝나면 명령 실행({@link ExecuteCommandEventProcessor}: 명령, 작업 폴더) — SWT {@code StreamConsumerPageOutput}.
  *     마법사는 명령을 설정에 넣기만 한다. 실행은 그 단계가 할 때마다 승인 서비스로 묻는다(docs/chromite/shell-command-approval.md).
  *     명령은 기억하지 않는다: 나중의 내보내기가 사용자가 그때 넣지 않은 명령을 실행하면 안 되기 때문이다.</li>
@@ -171,6 +170,8 @@ import java.util.Set;
  * - 2026-12-21 원본 이름(200자)과 요약의 원본 이름(300자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-26 쿼리 결과를 새 연결로 내보내면 결과가 나온 DB·스키마에서 시작({@link #readContextDefaults}). 전에는 창이 지금 있는 곳이라 옮긴 뒤에는
  *   그곳의 같은 이름 테이블을 내보냈다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
+ * - 2026-12-27 출력 페이지의 "내보내기에 실패하면 파일 삭제"를 뺌: 실패한 내보내기는 이제 파일을 남기지 않음. {@code @export}의 그 옵션은 받기만
+ *   함 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  */
 final class DataExportWizard extends DataTransferWizard {
 
@@ -190,6 +191,7 @@ final class DataExportWizard extends DataTransferWizard {
     private static final String EXPORT_COMPRESS = "compressResults"; //$NON-NLS-1$
     private static final String EXPORT_SINGLE_FILE = "useSingleFile"; //$NON-NLS-1$
     private static final String EXPORT_OPEN_FOLDER = "openFolderOnFinish"; //$NON-NLS-1$
+    // Accepted for old scripts, without an effect: a failed export leaves no file (removed on 2026-12-27)
     private static final String EXPORT_DELETE_ON_FAILURE = "deleteFileInCaseOfFail"; //$NON-NLS-1$
     private static final String EXPORT_CONFLICT = "dataFileConflictBehavior"; //$NON-NLS-1$
     private static final String EXPORT_VALUE_FORMAT = "valueFormat"; //$NON-NLS-1$
@@ -330,7 +332,6 @@ final class DataExportWizard extends DataTransferWizard {
     private final JComboBox<StreamConsumerSettings.DataFileConflictBehavior> conflictCombo =
         new JComboBox<>(StreamConsumerSettings.DataFileConflictBehavior.values());
     private final JCheckBox openFolderCheck = new JCheckBox(ToolsMessages.export_output_open_folder);
-    private final JCheckBox deleteOnFailureCheck = new JCheckBox(ToolsMessages.export_output_delete_on_failure, true);
     // The model's "execute process" step (ExecuteCommandEventProcessor); not remembered between exports
     private final JCheckBox runCommandCheck = new JCheckBox(ToolsMessages.export_output_run_command);
     private final JTextField commandField = new JTextField(30);
@@ -732,7 +733,6 @@ final class DataExportWizard extends DataTransferWizard {
         output.saveSettings(outputSettings);
         outputSettings.keySet().retainAll(EXPORT_CONSUMER_OPTIONS);
         outputSettings.put(EXPORT_OPEN_FOLDER, output.hasEventProcessor(ShowInExplorerEventProcessor.ID));
-        outputSettings.put(EXPORT_DELETE_ON_FAILURE, output.hasEventProcessor(FailedExportFileCleanerProcessor.ID));
         return new ExportCommand(processor, properties, outputSettings, getSourceOptions(loaded));
     }
 
@@ -792,7 +792,6 @@ final class DataExportWizard extends DataTransferWizard {
         applyCheck(consumer, EXPORT_COMPRESS, compressCheck);
         applyCheck(consumer, EXPORT_SINGLE_FILE, singleFileCheck);
         applyCheck(consumer, EXPORT_OPEN_FOLDER, openFolderCheck);
-        applyCheck(consumer, EXPORT_DELETE_ON_FAILURE, deleteOnFailureCheck);
         if (consumer.containsKey(EXPORT_CONFLICT)) {
             conflictCombo.setSelectedItem(CommonUtils.valueOf(StreamConsumerSettings.DataFileConflictBehavior.class,
                 CommonUtils.toString(consumer.get(EXPORT_CONFLICT)), (StreamConsumerSettings.DataFileConflictBehavior) conflictCombo.getSelectedItem()));
@@ -953,9 +952,6 @@ final class DataExportWizard extends DataTransferWizard {
         }
         if (openFolderCheck.isSelected() && !isClipboardOutput()) {
             output.getEventProcessorSettings(ShowInExplorerEventProcessor.ID);
-        }
-        if (deleteOnFailureCheck.isSelected()) {
-            output.getEventProcessorSettings(FailedExportFileCleanerProcessor.ID);
         }
         if (isRunCommand()) {
             // Only stored here: the step asks for approval every time it runs (ExecuteCommandEventProcessor)
@@ -1690,7 +1686,6 @@ final class DataExportWizard extends DataTransferWizard {
                 TransferOptionsMessages.output_max_size_note);
             row = DataTransferObjects.addRow(form, row, null, clipboardCheck, null);
             row = DataTransferObjects.addRow(form, row, null, openFolderCheck, null);
-            row = DataTransferObjects.addRow(form, row, null, deleteOnFailureCheck, null);
             row = DataTransferObjects.addRow(form, row, null, runCommandCheck, null);
             row = DataTransferObjects.addRow(form, row, ToolsMessages.export_output_command, commandField, null);
             DataTransferObjects.addRow(form, row, ToolsMessages.export_output_working_directory, workingDirectoryPanel, null);
@@ -1730,7 +1725,6 @@ final class DataExportWizard extends DataTransferWizard {
             splitCheck.setEnabled(toFile && !binary);
             maxSizeSpinner.setEnabled(splitCheck.isSelected() && splitCheck.isEnabled());
             openFolderCheck.setEnabled(toFile);
-            deleteOnFailureCheck.setEnabled(toFile);
             runCommandCheck.setEnabled(toFile);
             boolean runCommand = isRunCommand();
             commandField.setEnabled(runCommand);
