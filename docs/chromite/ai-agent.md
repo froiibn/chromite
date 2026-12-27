@@ -1439,7 +1439,7 @@ SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도
   | `disconnect` | 이 연결의 모든 실행 문맥(쿼리 창은 상태 줄과 같은 규칙 `QMTransactionState.isOpen()`, 에이전트 문맥은 아래 표시) | 예 |
   | `setCurrentDatabase` | 이 연결의 에이전트 문맥 | 예 |
   | `commitTransaction`, `rollbackTransaction` | 에이전트 문맥(답이 곧 커밋·롤백 결정) | 예 |
-  | `runSql`, `runScript`, `changeSchema` (MySQL/MariaDB·Oracle) | DDL이 열린 에이전트 트랜잭션을 암묵적으로 커밋하므로 | 예 |
+  | `runSql`, `runScript`, `runLibraryQuery`, `changeSchema`, `createTarget`을 준 `copyTable` (MySQL/MariaDB·Oracle) | DDL과 몇 가지 문장이 열린 에이전트 트랜잭션을 암묵적으로 커밋하므로(아래 "암묵적 커밋 앞의 질문") | 예 |
   | `killSession` | 대상 서버 세션의 열린 트랜잭션(끝내면 서버가 롤백) | 아니요(Roll back / Cancel) |
 
 - **쓰기 도구의 커밋**: 에이전트 문맥은 연결의 기본 커밋 방식(`DBPDataSourceContainer.isDefaultAutoCommit()`, 연결 종류)을 그대로 쓴다.
@@ -1501,7 +1501,7 @@ SQLite에서는 드라이버가 트랜잭션 안에서 다시 시작하다 실�
 - **열렸는지는 호출 직전에 DB에 묻는다**(`isTransactionOpen`). 앞 호출의 기록만 믿지 않으며, 질의가 실패하면 열린 것으로 본다.
 - **SQLite**는 서버에 물을 질의가 없어 `BEGIN`을 알지 못했다. 방언의 판단(`JDBCTransactionRestore.isTransactionOpen`)을 쓴다. 이제 `transactionOpen`,
   `getTransactionStatus`, `commitTransaction`, `rollbackTransaction`이 그 트랜잭션을 알고, 읽기 도구는 그 안에서 읽는다.
-- **중간에 실패하면 무엇이 남았는지 말한다**(`runInOpenTransaction`): 저장점을 두지 않으므로 실패 전에 바뀐 행은 트랜잭션에 남는다. `runSql`과 같은 `transactionNote`를
+- **중간에 실패하면 무엇이 남았는지 말한다**(`runWithoutOwnTransaction`): 저장점을 두지 않으므로 실패 전에 바뀐 행은 트랜잭션에 남는다. `runSql`과 같은 `transactionNote`를
   붙인다("배치의 부분 실패"). 수동 커밋의 `ATOMIC` 호출은 전에 오류만 답했고 이제 같은 안내를 붙인다.
 
 `BEGIN` 뒤 `UPDATE`(1행)를 실행한 다음의 호출. 값은 다른 연결에서 읽었다.
@@ -1513,8 +1513,37 @@ SQLite에서는 드라이버가 트랜잭션 안에서 다시 시작하다 실�
 | 둘째 행에서 실패하는 `insertRows` | `UPDATE`까지 롤백되고 오류만 답함 | 트랜잭션은 열린 채(PostgreSQL은 중단된 채), `transactionNote`로 알림 |
 | `runSql`, `runScript`, `changeSchema`, 읽기·계획 도구 (PostgreSQL, MariaDB, SQL Server) | 트랜잭션을 건드리지 않음(MariaDB의 DDL은 먼저 물음) | 같음 |
 
-남은 것: MySQL·MariaDB·Oracle에서 `copyTable`의 `createTarget`은 `CREATE TABLE`이 열린 트랜잭션을 암묵적으로 커밋하는데 묻지 않는다(수동 커밋도 같음).
-트랜잭션을 물을 수 없는 그 밖의 DB는 자동 커밋의 `BEGIN`을 알지 못한다.
+남은 것: 트랜잭션을 물을 수 없는 그 밖의 DB는 자동 커밋의 `BEGIN`을 알지 못한다.
+
+### 암묵적 커밋 앞의 질문 (2026-12-27, 작업 817)
+
+MySQL·MariaDB·Oracle은 DDL을 받으면 열린 트랜잭션을 커밋한다. 전에는 `runSql`·`runScript`·`changeSchema`만 묻고, 글의 첫 글자가 `CREATE` 등 일곱 낱말인지만 보았다.
+그래서 `copyTable`의 `createTarget`, DDL인 라이브러리 쿼리, 주석으로 시작하는 DDL, DDL이 아니지만 커밋하는 문장이 에이전트의 앞 변경을 묻지 않고 커밋했다. 지금 규칙은 이렇다.
+
+- **문장을 보내는 도구는 모두 같은 검사를 쓴다**(`QueryTools.implicitCommitRisk`): `runSql`, `runScript`, `runLibraryQuery`, `changeSchema`, `copyTable`(`createTarget`).
+  `copyTable`의 `CREATE TABLE`은 대상 연결(`connection`)에서 돈다. 원본 연결은 읽기만 하므로 묻지 않는다.
+- **서버가 읽는 첫 낱말로 정한다**(`AgentSqlClassifier.implicitCommit`): 주석, 문장 접두어, MariaDB `SET STATEMENT … FOR`는 건너뛰고, 서버가 실행하는 주석(`/*! … */`)은 내용을 읽는다.
+  글 하나에 문장이 여럿이면 문장마다 본다.
+- **커밋하는 문장**은 서버 설명서의 목록이고, 아래 표의 것은 서버에서 확인했다. 커밋하지 않는 임시 테이블 문장과 Oracle `ALTER SESSION`은 이제 묻지 않는다.
+- 질문은 전과 같다. 이유 "DDL 전에 암시적으로 커밋됨"은 DDL일 때만 붙이고, 그 밖의 문장은 `disconnect`처럼 커밋하지 않은 작업만 적는다.
+
+| DB | 커밋함(확인) | 커밋하지 않음(확인) |
+|---|---|---|
+| MySQL 8.4, MariaDB 11 | `CREATE`, `DROP`, `RENAME`, `TRUNCATE`, `START TRANSACTION`, `BEGIN`, `SET autocommit = 1`, `LOCK TABLES`, `ANALYZE`·`CHECK`·`OPTIMIZE`·`REPAIR TABLE`, `FLUSH TABLES`. MySQL만: `CACHE INDEX`, `LOAD INDEX` | `CREATE`·`DROP TEMPORARY TABLE`, `SET autocommit = 0`, `CHECKSUM TABLE`, `UNLOCK TABLES`, `SAVEPOINT`, MariaDB `BEGIN NOT ATOMIC` |
+| Oracle 26ai | `CREATE`, `ALTER TABLE`, `DROP`, `RENAME`, `TRUNCATE`, `COMMENT`, `ANALYZE`, `PURGE`, `FLASHBACK` | `ALTER SESSION`, `CREATE PRIVATE TEMPORARY TABLE`, `LOCK TABLE`, `SET ROLE`, `EXPLAIN PLAN` |
+
+서버 전체에 걸리는 문장(`RESET`, `INSTALL PLUGIN`, `START REPLICA`)과 권한 문장(`GRANT`, `SET PASSWORD`, `AUDIT`)은 실행하지 않고 설명서를 따랐다.
+
+에이전트의 `UPDATE`(1행)가 열린 채의 다음 호출. 값은 다른 연결에서 읽었고, 질문에는 취소로 답했다.
+
+| 다음 호출 | 전 | 지금 |
+|---|---|---|
+| `copyTable` `createTarget`, DDL인 `runLibraryQuery` | 묻지 않고 `UPDATE`가 커밋됨 | 물음, 취소하면 트랜잭션은 열린 채 |
+| `runSql`·`runScript`의 주석 뒤 DDL, `START TRANSACTION`, `ANALYZE TABLE`, Oracle `COMMENT` | 묻지 않고 커밋됨 | 물음 |
+| `CREATE TEMPORARY TABLE`, `ALTER SESSION` | 물음 | 묻지 않고 실행, 트랜잭션은 열린 채 |
+
+남은 것: 프로시저, PL/SQL 블록, MariaDB 복합문, `EXECUTE`가 안에서 실행하는 DDL은 글로 알 수 없어 묻지 못한다. 결과의 `transactionOpen: false`로만 보인다.
+에이전트가 자기 세션에서 보내는 다른 문장(행 쓰기, `KILL`, 계획, 메타데이터)은 커밋하지 않는다. 백업·복원과 SQL Server 작업은 에이전트의 트랜잭션이 없는 자기 세션이나 프로그램에서 돈다.
 
 ### 감사 기록
 
@@ -2957,6 +2986,11 @@ SQL 도구(`runSql` 등)는 JDBC를 직접 읽는다(`AgentSql.Runner.execute`, 
   - 자동 커밋, PostgreSQL, 한 번의 실행(`runSql`): "PostgreSQL ran the statements of this call as one transaction, so the error rolled all of them back, unless
     the SQL committed by itself" (pgjdbc가 한 `execute`의 문장을 Sync 하나로 보내 서버가 암시적 트랜잭션 하나로 실행함, 아래 확인).
   - 그 밖의 자동 커밋: "statements that ran before or after the error are already committed; a failed procedure call may have committed part of its work".
+  - 호출 전에 열려 있던 트랜잭션이 끝남(2026-12-27, 작업 817): "The agent's transaction that was open before this call has ended: the server rolled it back at the
+    error (as at a deadlock, or with SQL Server XACT_ABORT), or the SQL ended it. …". 서버는 둘 중 무엇인지 알려 주지 않는다. 전에는 자동 커밋의 `BEGIN`이면
+    서버가 롤백한 앞 변경까지 "already committed"라고 했다. 읽기 호출의 오류가 트랜잭션을 끝냈을 때도 같다(전에는 그 트랜잭션이 열린 것으로 남았다).
+  - 열린 트랜잭션이 있고 오류 뒤에도 문장이 실행됨(`ranAfterError`, 2026-12-27 작업 817): 서버가 오류에서 롤백했으면 뒤의 문장이 새 트랜잭션을 연 것이므로 "If the server rolled
+    back at the error …, only what ran after it is in there and what was open before is lost"라고 한다. 전에는 앞뒤 모두 열린 트랜잭션에 있다고 했다.
   - 수동 커밋인데 열린 것이 없음: "No agent transaction is open after the call".
   - **공유 세션**("단일 연결" 연결, `isForceUseSingleConnection`: 격리 문맥을 열 수 없어 에이전트가 쿼리 창과 같은 기본 문맥에서 실행): 호출 뒤 그 세션의
     트랜잭션을 쿼리 창과 같은 규칙으로 DB에 묻고 기록한다(`QMUtils.refreshTransactionState`, 모드·커밋은 건드리지 않음). 열려 있으면 `transactionOpen: true`와
@@ -3170,6 +3204,7 @@ GCP VM 공용 서버의 `chr_agent_tools_r2` 데이터베이스·스키마, 두 
   `COMMIT`이 테이블 별칭). 그래서 격리 문맥에서도 `runReadOnlySql`이 이것을 읽기로 실행해 행을 지우고 커밋했다(2026-11-12 확인).~~
   2026-11-12 고침(앱 변경 #93): 아래 "읽기 판정의 토큰 검사".
 - 공유 세션의 `ATOMIC`은 호출을 한 트랜잭션으로 묶지 못한다(자동 커밋이면 오류 전 행이 커밋됨). 결과의 `transactionNote`는 사실대로 "already committed"다.
+  2026-12-27까지는 실패한 `ATOMIC` 호출의 결과에 `transactionNote`가 없었다(작업 817).
 - 공유 세션에서 수동 커밋이면 읽기도 그 세션에 트랜잭션을 시작한다(드라이버가 자동 커밋이 아닌 세션의 첫 문장에서 시작). 쿼리 창에서 읽어도 같다.
 
 ## 공유 세션의 commitTransaction·rollbackTransaction (앱 변경 #92, 2026-11-12)
@@ -3872,6 +3907,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 2026-12-27 BEGIN으로 연 트랜잭션 안의 호출: 자동 커밋 연결에서 에이전트가 연 트랜잭션이 있으면 `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`도 그 안에서
   실행하고 끝내지 않음. 전에는 앞 변경까지 묻지 않고 커밋했다. SQLite의 `BEGIN`을 알아봄(작업 815, "BEGIN으로 연 트랜잭션 안의 호출"). 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: 에이전트의 행 쓰기 도구, 수동 커밋 연결에서 실패한 쓰기 호출의 결과, SQLite 연결의 에이전트 호출
+- 2026-12-27 MySQL/MariaDB·Oracle의 암묵적 커밋을 모든 도구에서 먼저 물음(`copyTable`의 `createTarget`, `runLibraryQuery`, 주석 뒤의 DDL, DDL이 아닌 문장), 오류와 함께 끝난
+  트랜잭션을 "이미 커밋됨"이라고 하지 않음, 공유 세션에서 실패한 `ATOMIC` 호출에 `transactionNote`를 붙임, `insertRows`·`importCsv`의 설명을 고침(작업 817, "암묵적 커밋 앞의
+  질문"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트의 SQL·DDL·라이브러리 쿼리·표 복사 호출의 질문, 실패한 호출의 결과
 - 2026-12-27 `runSql`과 문장이 하나인 `runScript`의 질문에 바뀔 행과 되돌리기 스크립트(작업 767, `chromite/task-767-undo-agent`, [undo-script.md](undo-script.md) "Chromite Agent").
   에이전트의 세션을 기다리는 동안에도 취소가 듣는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 확인 대화상자, "항상 허용", 도구 카드, 감사 기록, MCP 호출의 취소.
 - 2026-12-27 `listRoutines`가 PostgreSQL과 SQL Server의 프로시저를 `FUNCTION`으로 적던 것을 고치고, 이름이 같은 함수와 프로시저를 각각 적음(작업 780,

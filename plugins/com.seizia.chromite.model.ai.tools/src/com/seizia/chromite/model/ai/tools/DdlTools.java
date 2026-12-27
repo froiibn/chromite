@@ -378,7 +378,7 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         if (context.getTool().getId().equals(PREVIEW)) {
             return List.of();
         }
-        // Every operation here is DDL; the statement head is what implicitCommitRisk looks at
+        // Every operation here is DDL; the first word is what implicitCommitRisk looks at
         return QueryTools.implicitCommitRisk(context, List.of("CREATE"));
     }
 

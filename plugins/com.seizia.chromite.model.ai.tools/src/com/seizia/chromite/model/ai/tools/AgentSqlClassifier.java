@@ -26,6 +26,7 @@ import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.parser.SQLParserContext;
@@ -118,6 +119,8 @@ import java.util.regex.Pattern;
  *   밖), 트리거 사건, GRANT 권한 등을 "may start another statement"로 거절했다 (docs/chromite/ai-agent.md "한 문장 판정")
  * - 2026-12-22 주석만: "단일 연결" 연결에서는 읽기 도구가 실행되지 않으므로(작업 692) 이 분류가 그 연결의 유일한 보호라는 말을 고침
    (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-27 {@link #implicitCommit}: 서버가 열린 트랜잭션을 스스로 커밋하는 문장을 첫 낱말로 앎. {@link QueryTools}가 글의 첫 글자만 비교하던
+ *   것을 옮김 (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 public final class AgentSqlClassifier {
 
@@ -168,6 +171,22 @@ public final class AgentSqlClassifier {
      */
     private static final Set<String> ALTER_TABLE_ACTIONS = Set.of(
         "DROP", "ALTER", "RENAME", "SET", "RESET", "ENABLE", "DISABLE", "CLUSTER", "ATTACH", "DETACH", "TRUNCATE", "ANALYZE", "LOCK");
+
+    /**
+     * The first words of the DDL statements that commit the open transaction: of Oracle (its DDL list), and of MySQL and
+     * MariaDB (their lists of implicit commits).
+     */
+    private static final Set<String> ORACLE_COMMITTING_DDL = Set.of("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE",
+        "COMMENT", "ANALYZE", "PURGE", "FLASHBACK", "AUDIT", "NOAUDIT", "ASSOCIATE", "DISASSOCIATE");
+    private static final Set<String> MYSQL_COMMITTING_DDL = Set.of("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE",
+        "INSTALL", "UNINSTALL");
+
+    /**
+     * The first words of the other statements that commit in MySQL or MariaDB, whatever follows; {@link #implicitCommit}
+     * reads on where that depends on the next words.
+     */
+    private static final Set<String> MYSQL_COMMITTING_COMMANDS = Set.of("START", "STOP", "CHECK", "OPTIMIZE", "REPAIR", "FLUSH", "CACHE",
+        "RESET", "CHANGE");
 
     private static final Pattern WORD_OR_PARENTHESIS = Pattern.compile("[\\p{L}\\p{N}_@#$]+|[()]");
 
@@ -470,6 +489,68 @@ public final class AgentSqlClassifier {
             }
         }
         return null;
+    }
+
+    /**
+     * What makes the server commit the open transaction at a statement that is not a COMMIT.
+     */
+    enum ImplicitCommit {
+        NONE,
+        /** A statement that is not DDL: MySQL's and MariaDB's START TRANSACTION, LOCK TABLES, ANALYZE TABLE, SET autocommit = 1 */
+        COMMAND,
+        DDL
+    }
+
+    /**
+     * Whether the server commits the open transaction at the statement, told from its first words as the server reads them:
+     * comments and a statement prefix are skipped, the content of a comment the server runs is read. What a procedure, a
+     * block or dynamic SQL does is not in the text.
+     *
+     * @param family MySQL, MariaDB or Oracle
+     */
+    @NotNull
+    static ImplicitCommit implicitCommit(@NotNull DBPDataSource dataSource, @NotNull DbFamily family, @NotNull String statement) {
+        List<String> words = words(dataSource, withoutPrefix(dataSource, SQLUtils.getExecutedText(dataSource.getSQLDialect(), statement)));
+        if (words.size() > 1 && words.getFirst().equals("SET") && words.get(1).equals("STATEMENT")) {
+            // MariaDB SET STATEMENT variable = value FOR statement
+            words = words.subList(words.indexOf("FOR") + 1, words.size());
+        }
+        if (words.isEmpty()) {
+            return ImplicitCommit.NONE;
+        }
+        String first = words.getFirst();
+        String second = words.size() > 1 ? words.get(1) : "";
+        if (family == DbFamily.ORACLE) {
+            boolean session = first.equals("ALTER") && second.equals("SESSION") || first.equals("CREATE") && second.equals("PRIVATE");
+            return ORACLE_COMMITTING_DDL.contains(first) && !session ? ImplicitCommit.DDL : ImplicitCommit.NONE;
+        }
+        if (MYSQL_COMMITTING_DDL.contains(first)) {
+            boolean temporary = second.equals("TEMPORARY")
+                || second.equals("OR") && words.size() > 3 && words.get(2).equals("REPLACE") && words.get(3).equals("TEMPORARY");
+            return temporary ? ImplicitCommit.NONE : ImplicitCommit.DDL;
+        }
+        boolean commits = MYSQL_COMMITTING_COMMANDS.contains(first) || switch (first) {
+            // MariaDB BEGIN NOT ATOMIC starts a compound statement
+            case "BEGIN" -> !second.equals("NOT");
+            case "LOCK" -> second.equals("TABLE") || second.equals("TABLES");
+            // Not MariaDB ANALYZE SELECT, which runs the query for its plan
+            case "ANALYZE" -> second.equals("TABLE") || second.equals("LOCAL") || second.equals("NO_WRITE_TO_BINLOG");
+            case "LOAD" -> second.equals("INDEX");
+            case "SET" -> second.equals("PASSWORD") || turnsAutoCommitOn(words);
+            default -> false;
+        };
+        return commits ? ImplicitCommit.COMMAND : ImplicitCommit.NONE;
+    }
+
+    // SET [other = value,] [SESSION | @@] autocommit = 1 | ON | TRUE
+    private static boolean turnsAutoCommitOn(@NotNull List<String> words) {
+        for (int i = 1; i < words.size() - 1; i++) {
+            if ((words.get(i).equals("AUTOCOMMIT") || words.get(i).equals("@@AUTOCOMMIT"))
+                && Set.of("1", "ON", "TRUE").contains(words.get(i + 1))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -236,10 +236,13 @@ import java.util.concurrent.locks.ReentrantLock;
  *   결과는 아는 것만 말한다({@link #describeLostSession}): 서버가 커밋한 UPDATE를 "열린 트랜잭션에 있고 커밋되지 않음"(MariaDB·SQL Server)이나 "모두
  *   롤백됨"(PostgreSQL)이라고 했다. 답이 오지 않은 커밋은 실패가 아니라 모른다고 답한다. 롤백이 실패한 호출의 세션은 자동 커밋으로 되돌리지 않고 끊는다
  *   ({@link #rollbackOwn}) (작업 806, docs/chromite/ai-agent.md "연결이 끊긴 호출")
- * - 2026-12-27 자동 커밋에서 에이전트가 BEGIN으로 연 트랜잭션이 있으면 {@link Mode#ATOMIC} 호출도 그 안에서 실행함({@link #runInOpenTransaction}).
+ * - 2026-12-27 자동 커밋에서 에이전트가 BEGIN으로 연 트랜잭션이 있으면 {@link Mode#ATOMIC} 호출도 그 안에서 실행함({@link #runWithoutOwnTransaction}).
  *   전에는 그 트랜잭션을 이어받아 호출 끝의 커밋이 에이전트의 앞 변경까지 묻지 않고 커밋했고, 실패하면 함께 롤백했다. SQLite의 BEGIN도 알아봄
  *   ({@link #isTransactionOpen}). 열린 트랜잭션에서 실패한 호출의 결과가 무엇이 남았는지 말함 (작업 815, docs/chromite/ai-agent.md
  *   "BEGIN으로 연 트랜잭션 안의 호출")
+ * - 2026-12-27 오류와 함께 끝난 에이전트 트랜잭션(교착 상태, SQL Server XACT_ABORT)을 결과가 말함({@link #describeTransaction}): 서버가 롤백한 앞
+ *   변경을 "이미 커밋됨"이라고 했고, 읽기가 끝낸 트랜잭션은 열린 것으로 남았다. "단일 연결"에서 실패한 {@link Mode#ATOMIC} 호출의 결과에도
+ *   트랜잭션 상태를 붙임 (작업 817, docs/chromite/ai-agent.md "배치의 부분 실패")
  */
 public final class AgentSql {
 
@@ -743,7 +746,7 @@ public final class AgentSql {
                     refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, databaseNamed, source);
                     long start = System.currentTimeMillis();
                     try {
-                        return work.run(connection, runner);
+                        return mode == Mode.ATOMIC ? runWithoutOwnTransaction(connection, runner, work) : work.run(connection, runner);
                     } finally {
                         if (!autoCommit) {
                             recordSharedWork(agentContext.context, runner, mode, start);
@@ -771,11 +774,12 @@ public final class AgentSql {
                         case NATIVE -> work.run(connection, runner);
                         case ATOMIC -> autoCommit
                             ? runAtomic(agentContext, dataSource, connection, runner, work)
-                            : runInOpenTransaction(connection, runner, work);
+                            : runWithoutOwnTransaction(connection, runner, work);
                         case ROLLBACK -> runRolledBack(agentContext, connection, runner, work);
                     };
                 } finally {
-                    if (mode == Mode.NATIVE || mode == Mode.ATOMIC) {
+                    // A read too can end the open transaction by its error (a deadlock, SQL Server XACT_ABORT)
+                    if (mode == Mode.NATIVE || mode == Mode.ATOMIC || pendingBefore) {
                         agentContext.pending = isTransactionOpen(dataSource, connection);
                     }
                 }
@@ -783,7 +787,7 @@ public final class AgentSql {
                 String lostNote = isSessionLost(agentContext)
                     ? describeLostSession(mode, agentContext.isolated, autoCommit, pendingBefore) : null;
                 if (e instanceof PartialResultException partial) {
-                    describeTransaction(partial, family, mode, agentContext.isolated, autoCommit, agentContext.pending,
+                    describeTransaction(partial, family, mode, agentContext.isolated, autoCommit, pendingBefore, agentContext.pending,
                         agentContext.sharedOpen, lostNote);
                     if (agentContext.isolated && mode == Mode.NATIVE && !isSessionLost(agentContext)) {
                         noteMoved(monitor, agentContext, family, autoCommit, partial.getResult());
@@ -896,6 +900,7 @@ public final class AgentSql {
         @NotNull Mode mode,
         boolean isolated,
         boolean autoCommit,
+        boolean pendingBefore,
         boolean pending,
         boolean sharedOpen,
         @Nullable String lostNote
@@ -913,8 +918,17 @@ public final class AgentSql {
             note = "The agent's transaction is open but PostgreSQL aborted it at the error: nothing in it can be committed any more. " +
                 "Ask the user, then call rollbackTransaction (it asks the user to confirm).";
         } else if (pending) {
-            note = "What ran, before and after the error, is in the agent's open transaction and not committed. " +
+            // A statement after the error may have opened a new transaction: the one before it is gone when the server ended it
+            note = (failure.getResult().has("ranAfterError")
+                ? "The agent's transaction is open and not committed. If the server rolled back at the error (as at a deadlock, or with " +
+                    "SQL Server XACT_ABORT), only what ran after it is in there and what was open before is lost: check the data first. "
+                : "What ran, before and after the error, is in the agent's open transaction and not committed. ") +
                 "Ask the user, then call commitTransaction or rollbackTransaction (both ask the user to confirm).";
+        } else if (pendingBefore) {
+            // Which of the two it was is not known: the server does not say it, and a procedure may have committed
+            note = "The agent's transaction that was open before this call has ended: the server rolled it back at the error (as at a " +
+                "deadlock, or with SQL Server XACT_ABORT), or the SQL ended it. Its uncommitted changes are lost unless the SQL committed " +
+                "them, and what ran after its end may be committed. Check the data before running anything again.";
         } else if (isolated && (mode == Mode.READ_ONLY || mode == Mode.ROLLBACK || mode == Mode.ATOMIC && autoCommit)) {
             // READ_ONLY and ROLLBACK roll back every call; ATOMIC rolls back its own transaction on an error (runAtomic)
             note = "Nothing this call did was kept: this tool runs the call in its own transaction and rolled it back.";
@@ -1121,10 +1135,11 @@ public final class AgentSql {
     }
 
     /**
-     * An {@link Mode#ATOMIC} call in the agent's transaction: an error rolls nothing back, so what ran before it stays there.
-     * The failure carries a result, to which {@link #run} adds the state of the transaction as for a {@link Mode#NATIVE} call.
+     * An {@link Mode#ATOMIC} call in the agent's open transaction or in the shared session of a "single connection" connection:
+     * an error rolls nothing back, so what ran before it stays. The failure carries a result, to which {@link #run} adds the
+     * state of the transaction as for a {@link Mode#NATIVE} call.
      */
-    private static <T> T runInOpenTransaction(
+    private static <T> T runWithoutOwnTransaction(
         @NotNull Connection connection,
         @NotNull Runner runner,
         @NotNull Work<T> work

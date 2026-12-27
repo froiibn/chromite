@@ -345,7 +345,7 @@
         </function>
         <function id="insertRows" name="%tool.insertRows.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.data" class="com.seizia.chromite.model.ai.tools.DataTools"
-            description="Inserts rows given as JSON objects into a table; values are converted to the column types. WRITE: the user confirms. One call is one transaction on auto-commit connections. For a CSV file use importCsv; for rows of another table copyTable; for INSERT ... SELECT runSql.">
+            description="Inserts rows given as JSON objects into a table; values are converted to the column types. WRITE: the user confirms. Auto-commit: one call is one transaction unless one is open. For a CSV file use importCsv; for rows of another table copyTable; for INSERT ... SELECT runSql.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="table" type="string" required="true" description="Table"/>
@@ -435,7 +435,7 @@
         </function>
         <function id="importCsv" name="%tool.importCsv.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.transfer" class="com.seizia.chromite.model.ai.tools.TransferTools"
-            description="Inserts the rows of a CSV file on this computer (header = column names) into an existing table of 'connection'. WRITE: the user confirms. One transaction on auto-commit connections. For rows given in the chat use insertRows.">
+            description="Inserts the rows of a CSV file on this computer (header = column names) into an existing table of 'connection'. WRITE: the user confirms. Auto-commit: one transaction unless one is open. For rows given in the chat use insertRows.">
             <parameter name="connection" type="string" description="Connection of the target table"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="file" type="string" required="true" description="Absolute path of the CSV file"/>
