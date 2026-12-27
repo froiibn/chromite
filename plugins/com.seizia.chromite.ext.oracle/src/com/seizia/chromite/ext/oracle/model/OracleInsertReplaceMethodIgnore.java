@@ -32,6 +32,10 @@ import org.jkiss.utils.CommonUtils;
 import java.util.Collection;
 import java.util.Optional;
 
+/**
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 행을 오류 없이 빼는 변형임을 알림 (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ */
 public class OracleInsertReplaceMethodIgnore implements DBDInsertReplaceMethod {
     private static final Log log = Log.getLog(OracleInsertReplaceMethodIgnore.class);
 
@@ -60,5 +64,10 @@ public class OracleInsertReplaceMethodIgnore implements DBDInsertReplaceMethod {
     @Override
     public String getTrailingClause(@NotNull DBRProgressMonitor monitor, @NotNull DBSTable table, @NotNull DBSAttributeBase[] attributes) {
         return null;
+    }
+
+    @Override
+    public boolean isLeavingRowsOut() {
+        return true;
     }
 }
