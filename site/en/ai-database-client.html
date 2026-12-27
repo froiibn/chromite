@@ -126,7 +126,7 @@
         <dt>DROP and other dangerous calls</dt><dd>Chromite asks even if writes run automatically. The only exception is a rule you set for one connection and one tool.</dd>
         <dt>Production connections</dt><dd>Writes are blocked when the connection type is Production, unless you add a rule for that connection.</dd>
         <dt>Read-only connections</dt><dd>Nothing that changes the database runs. No rule can change this.</dd>
-        <dt>Audit log</dt><dd>Every call the AI makes is recorded on your computer, including denied and blocked ones. SQL is kept as it is; only inputs named like a password or token are masked.</dd>
+        <dt>Audit log</dt><dd>Every call the AI makes is recorded on your computer, including denied and blocked ones. Inputs named like a password or token, and account, connection string and backup passwords found in SQL statements, are replaced with <code>***</code>.</dd>
       </dl>
       <p>Change the rules per connection in Tools &gt; Options &gt; Chromite Agent &gt; Tool Policy. With any client, the surest way to allow reads only is to connect with a database user that has only read permissions.</p>
     </div>
@@ -143,7 +143,7 @@
         <li>the text and history of your query windows, and server status such as sessions and locks, if the AI reads them</li>
         <li>the server address and database user name, if the AI looks up the connection details</li>
       </ul>
-      <p>Saved passwords are not sent. Passwords and personal data written in SQL or stored in your tables are not masked. The <a href="/en/privacy.html">privacy page</a> lists what is sent in detail.</p>
+      <p>Saved passwords are not sent. Account, connection string and backup passwords that Chromite finds in SQL statements are replaced with <code>***</code> in tool results. Values in statements that work with data, passwords and personal data in your tables, and what you type in a chat are not masked. The <a href="/en/privacy.html">privacy page</a> lists what is sent in detail.</p>
       <p>With MCP, what is read goes to the connected AI tool, and that tool's settings and terms decide what happens next. If data may not leave your network, connect Chromite Agent to an Ollama or vLLM server inside it. See also <a href="/en/offline-database-client.html">using Chromite without internet access</a>.</p>
     </div>
   </section>
