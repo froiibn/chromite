@@ -44,6 +44,7 @@ import com.seizia.chromite.model.struct.DBSAttributeKeyReader;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDescriptionEditable;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyDeferability;
@@ -61,6 +62,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-26 {@link #readAttributeKeys}: the navigator reads the keys with a list of columns, so that their icons show the
  *   key at once (task 755, docs/chromite/column-key-icons.md).
+ * - 2026-12-28 {@link #loadReferences}: the key made for a foreign key that points at no key is known to that foreign key only.
+ *   The table had it as its primary key, and an edit by it changed other rows (task 973, docs/chromite/generic-keys.md).
  */
 public abstract class GenericTableBase extends JDBCTable<GenericDataSource, GenericStructContainer> implements DBPRefreshableObject, DBPSystemObject, DBPScriptObject, DBSDescriptionEditable, DBSAttributeKeyReader {
     private static final Log log = Log.getLog(GenericTableBase.class);
@@ -277,10 +280,6 @@ public abstract class GenericTableBase extends JDBCTable<GenericDataSource, Gene
         return null;
     }
 
-    public void addUniqueKey(GenericUniqueKey constraint) {
-        getContainer().getConstraintKeysCache().cacheObject(constraint);
-    }
-
     @Override
     public Collection<? extends GenericTableForeignKey> getReferences(@NotNull DBRProgressMonitor monitor)
         throws DBException {
@@ -427,6 +426,8 @@ public abstract class GenericTableBase extends JDBCTable<GenericDataSource, Gene
 
             List<GenericTableForeignKey> fkList = new ArrayList<>();
             Map<String, GenericTableForeignKey> fkMap = new HashMap<>();
+            // Keys made here for foreign keys that point at no key of this table
+            Set<DBSEntityReferrer> fakeKeys = new HashSet<>();
             for (ForeignKeyInfo info : fkInfos) {
                 DBSForeignKeyModifyRule deleteRule = JDBCUtils.getCascadeFromNum(info.deleteRuleNum);
                 DBSForeignKeyModifyRule updateRule = JDBCUtils.getCascadeFromNum(info.updateRuleNum);
@@ -477,15 +478,6 @@ public abstract class GenericTableBase extends JDBCTable<GenericDataSource, Gene
                         }
                     }
                 }
-                if (pk == null) {
-                    log.warn("Can't find unique key for table " + this.getFullyQualifiedName(DBPEvaluationContext.DDL) + " column " + pkColumn.getName());
-                    // Too bad. But we have to create new fake PK for this FK
-                    //String pkFullName = getFullyQualifiedName() + "." + info.pkName;
-                    pk = this.getDataSource().getMetaModel().createConstraintImpl(this, info.pkName, DBSEntityConstraintType.PRIMARY_KEY, null, true);
-                    pk.addColumn(new GenericTableConstraintColumn(pk, pkColumn, info.keySeq));
-                    // Add this fake constraint to it's owner
-                    this.addUniqueKey(pk);
-                }
 
                 // Find (or create) FK
                 GenericTableForeignKey fk;
@@ -507,12 +499,22 @@ public abstract class GenericTableBase extends JDBCTable<GenericDataSource, Gene
                 if (fk == null) {
                     fk = fkMap.get(info.fkName);
                     if (fk == null) {
+                        if (pk == null) {
+                            log.warn("Can't find unique key for table " + this.getFullyQualifiedName(DBPEvaluationContext.DDL) + " column " + pkColumn.getName());
+                            // The foreign key needs a key to point at: one of its own, which this table does not get
+                            // (ForeignKeysCache does the same)
+                            pk = this.getDataSource().getMetaModel().createConstraintImpl(this, info.pkName, DBSEntityConstraintType.PRIMARY_KEY, null, true);
+                            fakeKeys.add(pk);
+                        }
                         fk = fkTable.getDataSource().getMetaModel().createTableForeignKeyImpl(fkTable, info.fkName, null, pk, deleteRule, updateRule, deferability, true);
                         fkMap.put(info.fkName, fk);
                         fkList.add(fk);
                     }
                     GenericTableForeignKeyColumnTable fkColumnInfo = new GenericTableForeignKeyColumnTable(fk, fkColumn, info.keySeq, pkColumn);
                     fk.addColumn(fkColumnInfo);
+                    if (fk.getReferencedConstraint() instanceof GenericUniqueKey key && fakeKeys.contains(key) && !key.hasColumn(pkColumn)) {
+                        key.addColumn(new GenericTableConstraintColumn(key, pkColumn, info.keySeq));
+                    }
                 }
             }
 

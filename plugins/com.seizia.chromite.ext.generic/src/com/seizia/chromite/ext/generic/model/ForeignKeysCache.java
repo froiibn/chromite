@@ -51,15 +51,18 @@ import java.util.*;
  *
  * 설계: 외래 키가 가리키는 열은 드라이버가 준 PKCOLUMN_NAME이고, 가리키는 키는 PK_NAME으로 찾거나 그 열이 든 유일 키에서 찾는다. 그렇게 찾은
  * 키의 열이 외래 키의 열과 다를 수 있어(드라이버가 언제나 기본 키의 이름을 줌, 같은 열이 든 키가 여럿) 행을 다 읽은 뒤 열이 똑같은 키로 바꾼다.
+ * 그런 키가 테이블에 없으면 외래 키마다 가리킬 키를 하나 만든다. 이 키는 외래 키만 알고 테이블의 제약 목록에는 넣지 않는다: 유일하다는 보장이
+ * 없어, 목록에 있으면 이 키로 행을 고칠 때 다른 행까지 바뀌고 DDL에 없는 기본 키가 나온다.
  *
  * 변경 이력:
  * - 2026-12-26 UNIQUE 키나 유일 인덱스를 가리키는 외래 키의 열을 잃지 않음. 이름으로 찾은 키에 없는 열은 버려져 열이 없는 외래 키가 되었다
  *   (작업 744, docs/chromite/sqlite-metadata.md)
+ * - 2026-12-28 만든 키를 테이블에 넣지 않고, 외래 키마다 따로 모든 열로 만듦. 외래 키를 읽고 나면 키가 없는 테이블을 고칠 수 있었고 같은 값의 다른
+ *   행까지 바뀌었다 (작업 973, docs/chromite/generic-keys.md)
  */
 public class ForeignKeysCache
     extends JDBCCompositeCache<GenericStructContainer, GenericTableBase, GenericTableForeignKey, GenericTableForeignKeyColumnTable> {
 
-    private final Map<String, GenericUniqueKey> pkMap = new HashMap<>();
     private final GenericMetaObject foreignKeyObject;
     private int fkIndex;
 
@@ -72,12 +75,6 @@ public class ForeignKeysCache
         );
         foreignKeyObject = tableCache.getDataSource().getMetaObject(GenericConstants.OBJECT_FOREIGN_KEY);
         fkIndex = 1;
-    }
-
-    @Override
-    public void clearCache() {
-        pkMap.clear();
-        super.clearCache();
     }
 
     @NotNull
@@ -204,20 +201,13 @@ public class ForeignKeysCache
             if (pk == null) {
                 log.warn("Can't find unique key for table " + pkTable.getFullyQualifiedName(DBPEvaluationContext.DDL) + " column "
                     + pkColumn.getName() + ". Making fake one.");
-                GenericUniqueKey fakePk;
-                // Too bad. But we have to create new fake PK for this FK
+                // The foreign key needs a key to point at: one of its own, which the table does not get (it has no such key).
+                // Its other columns are added in setReferencedKey
                 if (pkName == null) {
                     pkName = "primary_key";
                 }
-                String pkFullName = pkTable.getFullyQualifiedName(DBPEvaluationContext.DDL) + "." + pkName;
-                fakePk = pkMap.get(pkFullName);
-                if (fakePk == null) {
-                    fakePk = pkTable.getDataSource().getMetaModel()
-                        .createConstraintImpl(pkTable, pkName, DBSEntityConstraintType.PRIMARY_KEY, dbResult, true);
-                    pkMap.put(pkFullName, fakePk);
-                    // Add this fake constraint to it's owner
-                    fakePk.getTable().addUniqueKey(fakePk);
-                }
+                GenericUniqueKey fakePk = pkTable.getDataSource().getMetaModel()
+                    .createConstraintImpl(pkTable, pkName, DBSEntityConstraintType.PRIMARY_KEY, dbResult, true);
                 fakePk.addColumn(new GenericTableConstraintColumn(fakePk, pkColumn, keySeq));
                 pk = fakePk;
             }
@@ -301,7 +291,7 @@ public class ForeignKeysCache
 
     /**
      * Takes the referenced table's unique key or unique index of exactly the referenced columns when the key found first has
-     * others. The key found first stays if there is none.
+     * others. The key found first stays if there is none; one made for this foreign key gets all the referenced columns.
      */
     private static void setReferencedKey(
         @NotNull DBRProgressMonitor monitor,
@@ -327,6 +317,13 @@ public class ForeignKeysCache
             if (index.isUnique() && hasColumns(monitor, index, columns)) {
                 foreignKey.setReferencedConstraint(index);
                 return;
+            }
+        }
+        if (current instanceof GenericUniqueKey key && !CommonUtils.safeCollection(pkTable.getConstraints(monitor)).contains(key)) {
+            for (GenericTableForeignKeyColumnTable row : rows) {
+                if (row.getReferencedColumn() instanceof GenericTableColumn column && !key.hasColumn(column)) {
+                    key.addColumn(new GenericTableConstraintColumn(key, column, row.getOrdinalPosition()));
+                }
             }
         }
     }
