@@ -21,6 +21,7 @@ import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -28,10 +29,11 @@ import com.seizia.chromite.model.sql.exec.SQLDataCompare;
 import com.seizia.chromite.model.sql.exec.SQLDataCompare.Cell;
 import com.seizia.chromite.model.sql.exec.SQLDataCompare.Comparison;
 import com.seizia.chromite.model.sql.exec.SQLDataCompareScript;
+import com.seizia.chromite.model.sql.exec.SQLDataCompareTables;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
-import com.seizia.chromite.model.struct.DBSWrapper;
+import com.seizia.chromite.model.struct.rdb.DBSView;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CompareMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
@@ -42,6 +44,7 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
@@ -63,9 +66,11 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
- * Data Compare 문서 탭: 두 테이블의 행을 키로 맞추어 비교하고 차이를 보인다.
+ * Data Compare 문서 탭: 두 테이블, 또는 두 스키마의 이름이 같은 테이블들의 행을 키로 맞추어 비교하고 차이를 보인다.
  *
  * 설계:
  * <ul>
@@ -76,12 +81,16 @@ import java.util.Set;
  *     <li>거절과 오류는 상태 줄 한 줄로 알린다. 비교하지 않은 열과 결과에 관한 알림은 그 위의 한 줄이고, 전체는 도구 설명에 있다.</li>
  *     <li>스크립트: 갈래마다 확인란이 있고 DELETE가 될 갈래(대상에만 있음)는 처음에 꺼져 있다. {@link SQLDataCompareScript}가 만든 글을 대상 연결의
  *     새 쿼리 창에 열기만 하고 실행하지 않는다. 보이는 행은 갈래의 처음 일부여서 행마다 고르게 하지 않는다.</li>
+ *     <li>여러 테이블: 트리의 맨 위가 테이블의 상태(다름, 비교하지 못함, 한쪽에만 있음, 같음)이고 그 아래가 테이블, 그 아래가 한 테이블을 비교할 때와
+ *     같은 갈래다. 짝이 없거나 거절된 테이블도 이유와 함께 있다. 중지하면 끝난 테이블은 남기고 나머지는 비교하지 못함에 둔다. 테이블이나 상태의 확인란은
+ *     DELETE가 될 갈래를 켜지 않는다: 삭제는 테이블마다 켠다.</li>
  *     <li>빈칸과 줄 바꿈만 다른 두 값이 같아 보이지 않도록 값 끝의 빈칸과 제어 문자는 기호로 보인다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 833, docs/chromite/data-compare.md)
  * - 2026-12-27 스크립트 생성, 좁은 창에서 고르는 칸을 두 줄로 둠 (작업 833)
+ * - 2026-12-27 스키마의 여러 테이블이나 모든 테이블을 한 번에 비교함 (작업 833)
  */
 final class DataComparePanel extends JPanel implements ToolDocument {
 
@@ -126,7 +135,49 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         }
     }
 
-    private record Compared(@NotNull SQLDataCompare.Result result, @NotNull DBSEntity source, @NotNull DBSEntity target) {
+    private enum TableStatus {
+        DIFFERENT,
+        NOT_COMPARED,
+        ONLY_SOURCE,
+        ONLY_TARGET,
+        IDENTICAL
+    }
+
+    /**
+     * A table of the tree.
+     *
+     * @param source null when only the target has it
+     * @param target null when only the source has it
+     * @param result null when it was not compared
+     * @param reason why not, else null
+     */
+    private record Table(
+        @Nullable DBSEntity source,
+        @Nullable DBSEntity target,
+        @Nullable SQLDataCompare.Result result,
+        @Nullable String reason
+    ) {
+        @NotNull
+        String getName() {
+            return (source == null ? Objects.requireNonNull(target) : source).getName();
+        }
+
+        long getDifferences() {
+            return result == null ? 0 : result.onlySource().count() + result.onlyTarget().count() + result.different().count();
+        }
+
+        @NotNull
+        TableStatus getStatus() {
+            return source == null ? TableStatus.ONLY_TARGET : target == null ? TableStatus.ONLY_SOURCE
+                : result == null || getDifferences() == 0 && result.notCompared().count() > 0 ? TableStatus.NOT_COMPARED
+                : getDifferences() > 0 ? TableStatus.DIFFERENT : TableStatus.IDENTICAL;
+        }
+    }
+
+    /**
+     * The tables with the same status.
+     */
+    private record StatusGroup(@NotNull TableStatus status, int count) {
     }
 
     private final ObjectExplorerPanel.QueryWindows host;
@@ -168,8 +219,9 @@ final class DataComparePanel extends JPanel implements ToolDocument {
             setDefaultRenderer(Object.class, new ValueRenderer());
         }
     };
+    // The table whose name, notes and values are shown
     @Nullable
-    private Compared compared;
+    private Table shownTable;
     @Nullable
     private AbstractJob job;
     private int serial;
@@ -177,16 +229,37 @@ final class DataComparePanel extends JPanel implements ToolDocument {
     /**
      * Opens a new Data Compare tab.
      *
-     * @param selectedNode node selected in Object Explorer: its table, or its database or schema, is the first source
+     * @param selectedNodes nodes selected in Object Explorer: their tables, or their database or schema, are the first source
      */
-    static void open(@NotNull ObjectExplorerPanel.QueryWindows host, @Nullable DBNNode selectedNode) {
-        DBSObject object = selectedNode instanceof DBSWrapper wrapper ? wrapper.getObject() : null;
-        String table = CompareSidePicker.isTable(object) ? object.getName() : null;
-        DBSObjectContainer initial = SchemaComparePanel.findContainer(selectedNode);
-        host.openToolDocument("dataCompare#" + (++documentCounter), () -> new DataComparePanel(host, initial, table)); //$NON-NLS-1$
+    static void open(@NotNull ObjectExplorerPanel.QueryWindows host, @NotNull List<DBNNode> selectedNodes) {
+        CompareSidePicker.Tables tables = findTables(selectedNodes);
+        DBSObjectContainer initial = selectedNodes.isEmpty() ? null : SchemaComparePanel.findContainer(selectedNodes.getFirst());
+        host.openToolDocument("dataCompare#" + (++documentCounter), () -> new DataComparePanel(host, initial, tables)); //$NON-NLS-1$
     }
 
-    private DataComparePanel(@NotNull ObjectExplorerPanel.QueryWindows host, @Nullable DBSObjectContainer initial, @Nullable String table) {
+    /**
+     * The tables that the nodes stand for: tables of one parent, or all tables of a schema, a database or its folder of
+     * tables. Null for other nodes.
+     */
+    @Nullable
+    static CompareSidePicker.Tables findTables(@NotNull List<DBNNode> nodes) {
+        DataSearchPanel.Scope scope = DataSearchPanel.findScope(nodes);
+        if (scope == null) {
+            return null;
+        }
+        if (scope.tables() != null) {
+            return scope.tables().stream().allMatch(CompareSidePicker::isTable)
+                ? new CompareSidePicker.Tables(scope.tables().stream().map(DBSObject::getName).collect(Collectors.toSet())) : null;
+        }
+        Class<?> children = scope.parent() instanceof DBNDatabaseFolder folder ? folder.getChildrenClass() : null;
+        return children != null && DBSView.class.isAssignableFrom(children) ? null : CompareSidePicker.Tables.ALL;
+    }
+
+    private DataComparePanel(
+        @NotNull ObjectExplorerPanel.QueryWindows host,
+        @Nullable DBSObjectContainer initial,
+        @Nullable CompareSidePicker.Tables tables
+    ) {
         super(new BorderLayout());
         this.host = host;
         sourcePicker.setOtherSide(targetPicker);
@@ -280,7 +353,7 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         setStatus(CompareMessages.compare_data_hint, false);
 
         if (initial != null) {
-            SwingUtilities.invokeLater(() -> sourcePicker.select(initial, table));
+            SwingUtilities.invokeLater(() -> sourcePicker.select(initial, tables));
         }
     }
 
@@ -302,13 +375,13 @@ final class DataComparePanel extends JPanel implements ToolDocument {
     private void swap() {
         DBSObjectContainer source = sourcePicker.getContainer();
         DBSObjectContainer target = targetPicker.getContainer();
-        String sourceTable = sourcePicker.getTable() == null ? null : sourcePicker.getTable().getName();
-        String targetTable = targetPicker.getTable() == null ? null : targetPicker.getTable().getName();
+        CompareSidePicker.Tables sourceTables = sourcePicker.getSelection();
+        CompareSidePicker.Tables targetTables = targetPicker.getSelection();
         if (target != null) {
-            sourcePicker.select(target, targetTable);
+            sourcePicker.select(target, targetTables);
         }
         if (source != null) {
-            targetPicker.select(source, sourceTable);
+            targetPicker.select(source, sourceTables);
         }
     }
 
@@ -322,13 +395,12 @@ final class DataComparePanel extends JPanel implements ToolDocument {
             job.cancelUnneeded();
             jobEnded();
         }
-        compared = null;
         generateButton.setEnabled(false);
         treeRoot.removeAllChildren();
+        treeRoot.setUserObject(null);
         treeModel.reload();
         valueModel.set(List.of());
-        setHeaders(CompareMessages.compare_data_source, CompareMessages.compare_data_target);
-        noteLabel.setVisible(false);
+        showTable(null);
         setHint(CompareMessages.compare_data_hint);
     }
 
@@ -341,12 +413,15 @@ final class DataComparePanel extends JPanel implements ToolDocument {
     private void compare() {
         sourcePicker.refresh();
         targetPicker.refresh();
-        DBSEntity source = sourcePicker.getTable();
-        DBSEntity target = targetPicker.getTable();
-        if (source == null || target == null) {
+        if (sourcePicker.getSelection() == null || targetPicker.getSelection() == null) {
             setHint(CompareMessages.compare_data_choose_both);
             return;
         }
+        DBSEntity source = sourcePicker.getTable();
+        DBSEntity target = targetPicker.getTable();
+        boolean several = source == null || target == null;
+        List<DBSEntity> sources = several ? sourcePicker.getTables() : List.of(source);
+        List<DBSEntity> targets = several ? targetPicker.getTables() : List.of(target);
         clearResult();
         int current = serial;
         setStatus(CompareMessages.compare_data_connecting, false);
@@ -355,28 +430,31 @@ final class DataComparePanel extends JPanel implements ToolDocument {
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
-                SQLDataCompare.Result result = null;
+                List<SQLDataCompareTables.Compared> finished = new ArrayList<>();
+                SQLDataCompareTables.Pairs tables = null;
                 String failure = null;
                 try {
-                    result = SQLDataCompare.compare(monitor, source, target, (sourceRows, targetRows) -> SwingUtilities.invokeLater(() -> {
+                    tables = several ? SQLDataCompareTables.pair(monitor, sources, targets)
+                        : new SQLDataCompareTables.Pairs(List.of(new SQLDataCompareTables.Pair(source, target)), List.of(), List.of());
+                    List<SQLDataCompareTables.Pair> pairs = tables.pairs();
+                    SQLDataCompareTables.compare(monitor, pairs, (index, sourceRows, targetRows) -> SwingUtilities.invokeLater(() -> {
                         if (current == serial && !isCanceled()) {
-                            setStatus(NLS.bind(CompareMessages.compare_data_reading, format(sourceRows), format(targetRows)), false);
+                            String rows = NLS.bind(CompareMessages.compare_data_reading, format(sourceRows), format(targetRows));
+                            setStatus(!several ? rows : NLS.bind(CompareMessages.compare_data_reading_table,
+                                new Object[]{format(index + 1), format(pairs.size()), pairs.get(index).source().getName(), rows}), false);
                         }
-                    }));
+                    }), finished::add);
                 } catch (Throwable e) {
                     // Not logged: an error of a driver may name a value
-                    failure = monitor.isCanceled() ? null : ErrorText.describeLine(e);
+                    failure = monitor.isCanceled() ? CompareMessages.compare_data_stopped : ErrorText.describeLine(e);
                 }
-                SQLDataCompare.Result finished = result;
-                String error = failure;
+                SQLDataCompareTables.Pairs found = tables;
+                String reason = failure;
+                boolean canceled = reason != null && monitor.isCanceled();
                 SwingUtilities.invokeLater(() -> {
                     if (current == serial) {
                         jobEnded();
-                        if (finished != null) {
-                            showResult(new Compared(finished, source, target));
-                        } else {
-                            setStatus(error != null ? error : CompareMessages.compare_data_stopped, error != null);
-                        }
+                        showResult(several, found, finished, reason, canceled);
                     }
                 });
                 return Status.OK_STATUS;
@@ -414,74 +492,193 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         return NumberFormat.getIntegerInstance().format(number);
     }
 
-    private void showResult(@NotNull Compared finished) {
-        compared = finished;
-        SQLDataCompare.Result result = finished.result();
-        List<TreePath> groups = new ArrayList<>();
-        for (Group group : List.of(new Group(Kind.ONLY_SOURCE, result.onlySource(), SQLDataCompareScript.Change.INSERT),
-            new Group(Kind.ONLY_TARGET, result.onlyTarget(), SQLDataCompareScript.Change.DELETE),
-            new Group(Kind.DIFFERENT, result.different(), SQLDataCompareScript.Change.UPDATE),
-            new Group(Kind.NOT_COMPARED, result.notCompared(), null))) {
-            if (group.rows.count() == 0) {
-                continue;
+    /**
+     * @param pairs    null when they could not be found
+     * @param reason   why the pairs that are not finished were not compared, else null
+     * @param canceled by the user
+     */
+    private void showResult(
+        boolean several,
+        @Nullable SQLDataCompareTables.Pairs pairs,
+        @NotNull List<SQLDataCompareTables.Compared> finished,
+        @Nullable String reason,
+        boolean canceled
+    ) {
+        if (pairs == null) {
+            setStatus(CommonUtils.notEmpty(reason), !canceled);
+            return;
+        }
+        List<Table> tables = new ArrayList<>();
+        for (int i = 0; i < pairs.pairs().size(); i++) {
+            SQLDataCompareTables.Pair pair = pairs.pairs().get(i);
+            SQLDataCompareTables.Compared compared = i < finished.size() ? finished.get(i) : null;
+            tables.add(new Table(pair.source(), pair.target(), compared == null ? null : compared.result(),
+                compared == null ? reason : compared.error() == null ? null : ErrorText.describeLine(compared.error())));
+        }
+        if (!several) {
+            Table table = tables.getFirst();
+            if (table.result() == null) {
+                setStatus(table.reason(), !canceled);
+            } else {
+                showOneTable(table);
             }
-            DefaultMutableTreeNode groupNode = new DefaultMutableTreeNode(group);
-            group.rows.rows().forEach(row -> groupNode.add(new DefaultMutableTreeNode(row, false)));
-            treeRoot.add(groupNode);
-            groups.add(new TreePath(groupNode.getPath()));
+            return;
         }
+        if (finished.isEmpty() && reason != null) {
+            // Holds for all of them
+            setStatus(reason, !canceled);
+            return;
+        }
+        pairs.onlySource().forEach(table -> tables.add(new Table(table, null, null, null)));
+        pairs.onlyTarget().forEach(table -> tables.add(new Table(null, table, null, null)));
+        showTables(tables, canceled);
+    }
+
+    private void showOneTable(@NotNull Table table) {
+        SQLDataCompare.Result result = Objects.requireNonNull(table.result());
+        treeRoot.setUserObject(table);
+        addGroups(treeRoot, result);
         treeModel.reload();
-        groups.forEach(tree::expandPath);
-        setHeaders(NLS.bind(CompareMessages.compare_ddl_source, describe(finished.source())),
-            NLS.bind(CompareMessages.compare_ddl_target, describe(finished.target())));
-
-        List<String> notes = new ArrayList<>(result.notes());
-        if (!result.skippedColumns().isEmpty()) {
-            notes.add(NLS.bind(CompareMessages.compare_data_skipped,
-                String.join(", ", result.skippedColumns().stream().map(column -> column.name() + " (" + column.reason() + ")").toList()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (int i = treeRoot.getChildCount() - 1; i >= 0; i--) {
+            tree.expandRow(i);
         }
-        noteLabel.setText(String.join("  ", notes)); //$NON-NLS-1$
-        noteLabel.setToolTipText(getNoteToolTip(result));
-        noteLabel.setVisible(!notes.isEmpty());
+        showTable(table);
 
-        long differences = result.onlySource().count() + result.onlyTarget().count() + result.different().count();
         long notCompared = result.notCompared().count();
-        String summary = differences == 0 && notCompared == 0
+        String summary = table.getDifferences() == 0 && notCompared == 0
             ? NLS.bind(CompareMessages.compare_data_no_differences, format(result.equalCount()))
-            : NLS.bind(CompareMessages.compare_data_summary, format(differences), format(result.equalCount()));
+            : NLS.bind(CompareMessages.compare_data_summary, format(table.getDifferences()), format(result.equalCount()));
         setStatus(notCompared == 0 ? summary : NLS.bind(CompareMessages.compare_data_summary_not_compared, summary, format(notCompared)), false);
-        generateButton.setEnabled(differences > 0);
-        if (!groups.isEmpty()) {
+        generateButton.setEnabled(table.getDifferences() > 0);
+        if (treeRoot.getChildCount() > 0) {
             tree.setSelectionRow(1);
         }
     }
 
+    private static void addGroups(@NotNull DefaultMutableTreeNode parent, @NotNull SQLDataCompare.Result result) {
+        for (Group group : List.of(new Group(Kind.ONLY_SOURCE, result.onlySource(), SQLDataCompareScript.Change.INSERT),
+            new Group(Kind.ONLY_TARGET, result.onlyTarget(), SQLDataCompareScript.Change.DELETE),
+            new Group(Kind.DIFFERENT, result.different(), SQLDataCompareScript.Change.UPDATE),
+            new Group(Kind.NOT_COMPARED, result.notCompared(), null))) {
+            if (group.rows.count() > 0) {
+                DefaultMutableTreeNode groupNode = new DefaultMutableTreeNode(group);
+                group.rows.rows().forEach(row -> groupNode.add(new DefaultMutableTreeNode(row, false)));
+                parent.add(groupNode);
+            }
+        }
+    }
+
+    private void showTables(@NotNull List<Table> tables, boolean stopped) {
+        List<TreePath> open = new ArrayList<>();
+        List<String> summary = new ArrayList<>();
+        if (stopped) {
+            summary.add(CompareMessages.compare_data_stopped);
+        }
+        boolean different = false;
+        for (TableStatus status : TableStatus.values()) {
+            List<Table> members = tables.stream().filter(table -> table.getStatus() == status).toList();
+            if (members.isEmpty()) {
+                continue;
+            }
+            StatusGroup group = new StatusGroup(status, members.size());
+            DefaultMutableTreeNode statusNode = new DefaultMutableTreeNode(group);
+            treeRoot.add(statusNode);
+            summary.add(getStatusText(group));
+            for (Table table : members) {
+                DefaultMutableTreeNode tableNode = new DefaultMutableTreeNode(table);
+                statusNode.add(tableNode);
+                if (table.result() != null && status != TableStatus.IDENTICAL) {
+                    addGroups(tableNode, table.result());
+                    // So that every check box is seen. The rows of all tables would be too many lines
+                    open.add(new TreePath(tableNode.getPath()));
+                }
+            }
+            if (status == TableStatus.NOT_COMPARED || status == TableStatus.ONLY_SOURCE || status == TableStatus.ONLY_TARGET) {
+                open.add(new TreePath(statusNode.getPath()));
+            }
+            different |= status == TableStatus.DIFFERENT;
+        }
+        treeModel.reload();
+        open.forEach(tree::expandPath);
+        setStatus(tables.isEmpty() ? CompareMessages.compare_data_no_tables : String.join("  ", summary), //$NON-NLS-1$
+            tables.stream().anyMatch(table -> table.getStatus() == TableStatus.NOT_COMPARED));
+        generateButton.setEnabled(different);
+        tree.setSelectionRow(0);
+    }
+
+    @Nullable
+    private static Object getItem(@Nullable Object node) {
+        return node instanceof DefaultMutableTreeNode treeNode ? treeNode.getUserObject() : null;
+    }
+
+    /**
+     * The changes that the check box of a node stands for: that of a group, else those below it that delete nothing. Rows
+     * are deleted only where the user says so for the very table.
+     */
+    @NotNull
+    private static List<Group> getChanges(@Nullable Object node) {
+        Object item = getItem(node);
+        if (item instanceof Group group) {
+            return group.change == null ? List.of() : List.of(group);
+        }
+        List<Group> changes = new ArrayList<>();
+        if (item instanceof Table || item instanceof StatusGroup) {
+            forEachGroup((DefaultMutableTreeNode) node, group -> {
+                if (group.change != null && group.change != SQLDataCompareScript.Change.DELETE) {
+                    changes.add(group);
+                }
+            });
+        }
+        return changes;
+    }
+
+    private static void forEachGroup(@NotNull DefaultMutableTreeNode parent, @NotNull Consumer<Group> action) {
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            DefaultMutableTreeNode child = (DefaultMutableTreeNode) parent.getChildAt(i);
+            if (child.getUserObject() instanceof Group group) {
+                action.accept(group);
+            } else {
+                forEachGroup(child, action);
+            }
+        }
+    }
+
     private void toggle(@Nullable TreePath path) {
-        if (path != null && ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject() instanceof Group group && group.change != null) {
-            group.checked = !group.checked;
-            tree.repaint();
+        List<Group> changes = path == null ? List.of() : getChanges(path.getLastPathComponent());
+        boolean checked = changes.stream().anyMatch(group -> group.checked);
+        changes.forEach(group -> group.checked = !checked);
+        tree.repaint();
+    }
+
+    // The tables with a checked group
+    private void addChecked(@NotNull DefaultMutableTreeNode node, @NotNull List<SQLDataCompareScript.Table> tables) {
+        if (node.getUserObject() instanceof Table table) {
+            Set<SQLDataCompareScript.Change> changes = EnumSet.noneOf(SQLDataCompareScript.Change.class);
+            forEachGroup(node, group -> {
+                if (group.checked) {
+                    changes.add(group.change);
+                }
+            });
+            if (!changes.isEmpty()) {
+                tables.add(new SQLDataCompareScript.Table(table.source(), table.target(), table.result(), changes));
+            }
+            return;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            addChecked((DefaultMutableTreeNode) node.getChildAt(i), tables);
         }
     }
 
     private void generateScript() {
-        Compared chosen = compared;
-        if (chosen == null) {
-            return;
-        }
-        Set<SQLDataCompareScript.Change> changes = EnumSet.noneOf(SQLDataCompareScript.Change.class);
-        for (int i = 0; i < treeRoot.getChildCount(); i++) {
-            if (((DefaultMutableTreeNode) treeRoot.getChildAt(i)).getUserObject() instanceof Group group && group.checked) {
-                changes.add(group.change);
-            }
-        }
-        if (changes.isEmpty()) {
+        List<SQLDataCompareScript.Table> tables = new ArrayList<>();
+        addChecked(treeRoot, tables);
+        if (tables.isEmpty()) {
             setStatus(CompareMessages.compare_nothing_checked, false);
             return;
         }
         SQLDataCompareScript.Script script;
         try {
-            script = ProgressDialog.runTask(CompareMessages.compare_progress_script, monitor ->
-                SQLDataCompareScript.create(monitor, chosen.source(), chosen.target(), chosen.result(), changes));
+            script = ProgressDialog.runTask(CompareMessages.compare_progress_script, monitor -> SQLDataCompareScript.create(monitor, tables));
         } catch (DBException e) {
             if (!ErrorText.isUserCancel(e)) {
                 setStatus(ErrorText.describeLine(e), true);
@@ -491,18 +688,47 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         List<String> texts = new ArrayList<>();
         texts.add(script.text() == null ? CompareMessages.compare_data_script_empty : NLS.bind(CompareMessages.compare_data_script,
             new Object[]{format(script.inserts()), format(script.updates()), format(script.deletes())}));
+        for (SQLDataCompareScript.LeftOut table : script.leftOut()) {
+            texts.add(NLS.bind(CompareMessages.compare_data_script_left_out, table.target().getName(), ErrorText.describeLine(table.error())));
+        }
         if (script.changed() > 0) {
             texts.add(NLS.bind(CompareMessages.compare_data_script_changed, format(script.changed())));
         }
         if (script.notExact() > 0) {
             texts.add(NLS.bind(CompareMessages.compare_data_script_not_exact, format(script.notExact())));
         }
-        setStatus(String.join("  ", texts), script.text() == null || script.notExact() > 0); //$NON-NLS-1$
+        setStatus(String.join("  ", texts), script.text() == null || script.notExact() > 0 || !script.leftOut().isEmpty()); //$NON-NLS-1$
         if (script.text() != null) {
-            DBPDataSource dataSource = Objects.requireNonNull(chosen.target().getDataSource());
+            DBSEntity target = tables.getFirst().target();
+            DBPDataSource dataSource = Objects.requireNonNull(target.getDataSource());
             // Never run here: the user reviews the script in the query window and runs it there
-            host.openScript(dataSource.getContainer(), chosen.target(), script.text(), 0, false);
+            host.openScript(dataSource.getContainer(), target, script.text(), 0, false);
         }
+    }
+
+    /**
+     * Shows which table the values are of, and what is to know about its result.
+     */
+    private void showTable(@Nullable Table table) {
+        shownTable = table;
+        setHeaders(table == null || table.source() == null ? CompareMessages.compare_data_source
+                : NLS.bind(CompareMessages.compare_ddl_source, describe(table.source())),
+            table == null || table.target() == null ? CompareMessages.compare_data_target
+                : NLS.bind(CompareMessages.compare_ddl_target, describe(table.target())));
+        List<String> notes = new ArrayList<>();
+        SQLDataCompare.Result result = table == null ? null : table.result();
+        if (result != null) {
+            notes.addAll(result.notes());
+            if (!result.skippedColumns().isEmpty()) {
+                notes.add(NLS.bind(CompareMessages.compare_data_skipped,
+                    String.join(", ", result.skippedColumns().stream().map(column -> column.name() + " (" + column.reason() + ")").toList()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+        } else if (table != null && table.reason() != null) {
+            notes.add(table.reason());
+        }
+        noteLabel.setText(String.join("  ", notes)); //$NON-NLS-1$
+        noteLabel.setToolTipText(result == null ? noteLabel.getText() : getNoteToolTip(result));
+        noteLabel.setVisible(!notes.isEmpty());
     }
 
     private void setHeaders(@NotNull String source, @NotNull String target) {
@@ -535,14 +761,27 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         DBWorkbench.getPlatformUI().showError(CompareMessages.compare_data_title, message, e);
     }
 
+    @Nullable
+    private static Table findTable(@NotNull TreePath path) {
+        for (TreePath parent = path; parent != null; parent = parent.getParentPath()) {
+            if (getItem(parent.getLastPathComponent()) instanceof Table table) {
+                return table;
+            }
+        }
+        return null;
+    }
+
     private void showValues() {
         TreePath path = tree.getSelectionPath();
-        SQLDataCompare.Result result = compared == null ? null : compared.result();
-        if (path == null || result == null
-            || !(((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject() instanceof SQLDataCompare.Row row)) {
+        Table table = path == null ? null : findTable(path);
+        if (table != shownTable) {
+            showTable(table);
+        }
+        if (table == null || table.result() == null || !(getItem(path.getLastPathComponent()) instanceof SQLDataCompare.Row row)) {
             valueModel.set(List.of());
             return;
         }
+        SQLDataCompare.Result result = table.result();
         boolean source = row.cells().isEmpty() || row.cells().getFirst().source() != null;
         boolean target = row.cells().isEmpty() || row.cells().getFirst().target() != null;
         List<ValueRow> rows = new ArrayList<>();
@@ -675,23 +914,72 @@ final class DataComparePanel extends JPanel implements ToolDocument {
     // Rendering
 
     @NotNull
-    private String getNodeText(@Nullable Object value) {
-        Object item = value instanceof DefaultMutableTreeNode node ? node.getUserObject() : null;
+    private static String getNodeText(@Nullable Object node) {
+        Object item = getItem(node);
         if (item instanceof Group group) {
-            String count = format(group.rows.count());
-            return NLS.bind(switch (group.kind) {
-                case ONLY_SOURCE -> CompareMessages.compare_group_only_source;
-                case ONLY_TARGET -> CompareMessages.compare_group_only_target;
-                case DIFFERENT -> CompareMessages.compare_group_different;
-                case NOT_COMPARED -> CompareMessages.compare_data_group_not_compared;
-            }, group.rows.rows().size() == group.rows.count() ? count
-                : NLS.bind(CompareMessages.compare_data_group_first, count, format(group.rows.rows().size())));
+            return getGroupText(group.kind, group.rows, true);
         }
-        return item instanceof SQLDataCompare.Row row && compared != null ? getRowText(compared.result(), row) : ""; //$NON-NLS-1$
+        if (item instanceof StatusGroup group) {
+            return getStatusText(group);
+        }
+        if (item instanceof Table table) {
+            return getTableText(table);
+        }
+        Table table = item instanceof SQLDataCompare.Row ? findTable(new TreePath(((DefaultMutableTreeNode) node).getPath())) : null;
+        return table == null || table.result() == null ? "" : getRowText(table.result(), (SQLDataCompare.Row) item); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private static String getGroupText(@NotNull Kind kind, @NotNull SQLDataCompare.Group rows, boolean withRows) {
+        String count = format(rows.count());
+        return NLS.bind(switch (kind) {
+            case ONLY_SOURCE -> CompareMessages.compare_group_only_source;
+            case ONLY_TARGET -> CompareMessages.compare_group_only_target;
+            case DIFFERENT -> CompareMessages.compare_group_different;
+            case NOT_COMPARED -> CompareMessages.compare_data_group_not_compared;
+        }, !withRows || rows.rows().size() == rows.count() ? count
+            : NLS.bind(CompareMessages.compare_data_group_first, count, format(rows.rows().size())));
+    }
+
+    @NotNull
+    private static String getStatusText(@NotNull StatusGroup group) {
+        return NLS.bind(switch (group.status()) {
+            case DIFFERENT -> CompareMessages.compare_data_tables_different;
+            case NOT_COMPARED -> CompareMessages.compare_data_tables_not_compared;
+            case ONLY_SOURCE -> CompareMessages.compare_data_tables_only_source;
+            case ONLY_TARGET -> CompareMessages.compare_data_tables_only_target;
+            case IDENTICAL -> CompareMessages.compare_data_tables_identical;
+        }, format(group.count()));
     }
 
     /**
-     * A row, or a check box and the name of a group.
+     * "orders — Only in source (3), Different (5)"
+     */
+    @NotNull
+    private static String getTableText(@NotNull Table table) {
+        SQLDataCompare.Result result = table.result();
+        List<String> texts = new ArrayList<>();
+        if (result != null) {
+            List<SQLDataCompare.Group> groups = List.of(result.onlySource(), result.onlyTarget(), result.different(), result.notCompared());
+            for (int i = 0; i < groups.size(); i++) {
+                if (groups.get(i).count() > 0) {
+                    texts.add(getGroupText(Kind.values()[i], groups.get(i), false));
+                }
+            }
+            if (texts.isEmpty()) {
+                texts.add(NLS.bind(CompareMessages.compare_data_table_identical, format(result.equalCount())));
+            }
+            if (!result.skippedColumns().isEmpty()) {
+                texts.add(NLS.bind(CompareMessages.compare_data_table_skipped, format(result.skippedColumns().size())));
+            }
+        } else if (table.reason() != null) {
+            texts.add(table.reason());
+        }
+        return texts.isEmpty() ? table.getName() : table.getName() + " \u2014 " + String.join(", ", texts); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * A row, or a check box and the name of a group or a table.
      */
     private static final class RowRenderer extends JPanel implements TreeCellRenderer {
         private final JCheckBox check = new JCheckBox();
@@ -714,10 +1002,11 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         public Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded, boolean leaf, int row, boolean hasFocus) {
             label.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, false);
             label.setIcon(null);
-            Group group = value instanceof DefaultMutableTreeNode node && node.getUserObject() instanceof Group item ? item : null;
-            check.setVisible(group != null && group.change != null);
-            check.setSelected(group != null && group.checked);
-            setToolTipText(group != null && group.change == SQLDataCompareScript.Change.DELETE ? CompareMessages.compare_data_delete_tip : null);
+            List<Group> changes = getChanges(value);
+            check.setVisible(!changes.isEmpty());
+            check.setSelected(changes.stream().anyMatch(group -> group.checked));
+            setToolTipText(getItem(value) instanceof Group group && group.change == SQLDataCompareScript.Change.DELETE
+                ? CompareMessages.compare_data_delete_tip : null);
             return this;
         }
     }

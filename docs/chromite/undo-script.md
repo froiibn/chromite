@@ -550,6 +550,8 @@ SQL Server의 `SET IDENTITY_INSERT`는 테이블이 바뀔 때마다 켜고 끈�
   전에는 앞의 것을 알리지 않았고, 자기 참조의 동작과 "자식 행도 삭제"는 거절했다. 행을 지우지 않는 저장의 스크립트는 그대로다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 결과 표 저장, 저장하고 커밋, 변경 미리 보기, 자식 행과 함께 지우기
 - 2026-12-27 거절에 이유의 종류(`SQLUndoRefusedException.Reason`)를 더함. [데이터 비교](data-compare.md)가 같은 테이블 읽기를 쓰고 제 글로 말한다. 되돌리기의 글과 동작은 그대로다(`chromite/task-833-data-compare`).
+- 2026-12-27 외래 키를 확인하는 세션인지(`isForeignKeyChecked`)와 선언된 외래 키(`readDeclaredReferrers`)를 나누어 읽음. 되돌리기는 전처럼 확인하는 세션의 키만 본다
+  (`chromite/task-833c-data-compare-tables`).
 - 2026-12-27 작업 850(`chromite/task-850-undo-oracle-redaction`): Oracle에서 가린 값을 열마다 첫 행이 아니라 모든 행에서, 키까지 확인한다("가린 값"). 전에는 값이 있는 첫 행이
   가린 모습과 같으면 나머지 행의 가린 값이 스크립트에 들어가, 실행하면 원래 값을 덮어썼다. 네 길(쿼리 창, 결과 표의 저장, 함께 지워지는 행, Chromite Agent)이 모두 그랬다.
   인덱스로 구성한 테이블(IOT)은 ROWID를 글로 바꾸지 못해 ORA-01410으로 거절되던 것도 만들게 됐다.

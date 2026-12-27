@@ -42,6 +42,7 @@ import java.util.Locale;
  * - 2026-12-27 열과 다른 데이터 정렬로 비교하는 인덱스를 키로 쓰지 않음. {@code NOCASE} 열의 {@code BINARY} 유니크 인덱스에서 스크립트가 다른
  *   행도 고쳤다 (작업 767)
  * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
+ * - 2026-12-27 {@code foreign_keys}가 꺼진 세션인지를 외래 키를 읽는 것과 나눔 (작업 833)
  */
 final class SQLUndoTableSQLite extends SQLUndoTable {
 
@@ -170,14 +171,19 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
         return quoteName(name);
     }
 
+    // Off unless the session turns it on
+    @Override
+    boolean isForeignKeyChecked(@NotNull Reader reader) throws DBException {
+        return isTrue(readRow(reader, "PRAGMA foreign_keys")[0]);
+    }
+
     /**
-     * Without the session's {@code foreign_keys} no action runs. The server compares by the type and the collation of the
-     * column referred to: the collation is that of the left side of a comparison, and columns of another type are left out.
+     * The server compares by the type and the collation of the column referred to: the collation is that of the left side of
+     * a comparison, and columns of another type are left out.
      */
     @NotNull
     @Override
     List<String[]> readReferrerRows(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
-        boolean enforced = isTrue(readRow(reader, "PRAGMA foreign_keys")[0]);
         String schema = SQLUndoText.quote(parts.getFirst());
         String table = SQLUndoText.quote(parts.getLast());
         return reader.read("SELECT m.name || ':' || f.id, " + schema + ", m.name, c.name, p.name, f.on_delete, f.on_update,"
@@ -188,7 +194,7 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
             // Without a column it refers to the primary key
             + " LEFT JOIN pragma_table_xinfo(" + table + ", " + schema + ") p"
             + " ON CASE WHEN f.\"to\" IS NULL THEN p.pk = f.seq + 1 ELSE p.name = f.\"to\" COLLATE NOCASE END"
-            + " WHERE " + (enforced ? "" : "0 AND ") + "m.type = 'table' AND f.\"table\" = " + table + " COLLATE NOCASE"
+            + " WHERE m.type = 'table' AND f.\"table\" = " + table + " COLLATE NOCASE"
             + " ORDER BY m.name, f.id, f.seq");
     }
 

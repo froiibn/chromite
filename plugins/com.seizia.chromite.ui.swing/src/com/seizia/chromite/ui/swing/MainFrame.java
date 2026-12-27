@@ -3722,7 +3722,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         compareSchemasItem.addActionListener(e -> SchemaComparePanel.open(this, explorerPanel.getSelectedNode()));
         JMenuItem compareDataItem = new JMenuItem(CompareMessages.compare_data_command);
         compareDataItem.setToolTipText(CompareMessages.compare_data_command_tip);
-        compareDataItem.addActionListener(e -> DataComparePanel.open(this, explorerPanel.getSelectedNode()));
+        compareDataItem.addActionListener(e -> DataComparePanel.open(this, explorerPanel.getSelectedNavigatorNodes()));
         JMenuItem driverManagerItem = new JMenuItem(DriverManagerMessages.drivermgr_menu);
         driverManagerItem.setToolTipText(DriverManagerMessages.drivermgr_menu_tip);
         driverManagerItem.addActionListener(e -> DriverManagerDialog.open(this));

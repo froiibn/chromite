@@ -181,11 +181,17 @@ abstract class SQLDataCompareDialect {
     }
 
     /**
-     * What is run in the session before anything is read.
+     * What is run once in the session before anything is read.
      */
     @NotNull
     List<String> getSessionSettings() {
         return List.of();
+    }
+
+    /**
+     * Right before the definition of a table is read: undoes what {@link #begin} did for the rows of the table before.
+     */
+    void beginCatalog(@NotNull Reader reader) throws DBException {
     }
 
     /**

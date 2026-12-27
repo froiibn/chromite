@@ -60,6 +60,8 @@ import java.util.Set;
  *   {@link SQLUndoChildRows}가 대신함 (작업 768)
  * - 2026-12-27 말없이 다른 값을 줄 수 있는 서버의 값을 모두 증명함({@link SQLUndoValueCheck}) (작업 850)
  * - 2026-12-27 거절의 이유를 {@link SQLUndoRefusedException.Reason}으로도 알림. 글은 그대로다 (작업 833)
+ * - 2026-12-27 이 세션이 외래 키를 확인하지 않아도 선언된 키를 읽을 수 있게 함({@link #readDeclaredReferrers}): 데이터 비교의 스크립트는 다른
+ *   세션에서 실행된다 (작업 833)
  */
 abstract class SQLUndoTable {
 
@@ -449,6 +451,21 @@ abstract class SQLUndoTable {
      */
     @NotNull
     final List<ForeignKey> readReferrers(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        return isForeignKeyChecked(reader) ? readDeclaredReferrers(reader, parts) : List.of();
+    }
+
+    /**
+     * Whether foreign keys do anything in this session. Another one may have the other setting.
+     */
+    boolean isForeignKeyChecked(@NotNull Reader reader) throws DBException {
+        return true;
+    }
+
+    /**
+     * {@link #readReferrers} for a statement that runs in another session: also when this one does not check foreign keys.
+     */
+    @NotNull
+    final List<ForeignKey> readDeclaredReferrers(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
         List<ForeignKey> keys = new ArrayList<>();
         for (String[] row : readReferrerRows(reader, parts)) {
             boolean certain = row[3] != null && row[4] != null && isTrue(row[7]);
@@ -473,7 +490,7 @@ abstract class SQLUndoTable {
     }
 
     /**
-     * What {@link #readReferrers} reads, one row for each column of a key, in the order of the keys: id, schema and name of
+     * What {@link #readDeclaredReferrers} reads, one row for each column of a key, in the order of the keys: id, schema and name of
      * the child table, column, column referred to, ON DELETE, ON UPDATE, 1 when its rows can be found by comparing the two
      * columns; then, where a partition can be referred to by itself, schema and name of the table referred to.
      */

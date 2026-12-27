@@ -48,6 +48,7 @@ import java.awt.event.ComponentEvent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -71,6 +72,7 @@ import java.util.function.Function;
  *   목록에 넣고, 찾지 못하면 비워 두고 이유를 알림({@link #getMissing}) (작업 875)
  * - 2026-12-27 스키마 비교의 고르는 칸도 줄어들고 좁은 창에서 두 줄이 됨({@link #foldWhenNarrow}): 이름이 길거나 창이 좁으면 연결 칸과
  *   비교 단추가 창 밖으로 잘렸다 (작업 874)
+ * - 2026-12-27 테이블 칸에서 여러 테이블이나 모든 테이블을 고름({@link Tables}): 이름으로 짝짓는 것이라 두 쪽이 늘 같은 것을 고른다 (작업 833)
  */
 final class CompareSidePicker {
 
@@ -84,20 +86,39 @@ final class CompareSidePicker {
         }
     }
 
+    /**
+     * What is compared of a schema.
+     *
+     * @param names the names of the tables, null for all tables
+     */
+    record Tables(@Nullable Set<String> names) {
+        static final Tables ALL = new Tables(null);
+
+        boolean isOne() {
+            return names != null && names.size() == 1;
+        }
+
+        @Override
+        public String toString() {
+            return names == null ? CompareMessages.compare_all_tables : NLS.bind(CompareMessages.compare_several_tables, names.size());
+        }
+    }
+
     private final boolean withTables;
     private final Runnable changed;
     private final BiConsumer<String, DBException> errorHandler;
     private final JComboBox<DBPDataSourceContainer> connectionCombo = new JComboBox<>();
     private final JComboBox<Choice<DBSObjectContainer>> databaseCombo = new JComboBox<>();
     private final JComboBox<Choice<DBSObjectContainer>> schemaCombo = new JComboBox<>();
-    private final JComboBox<Choice<DBSEntity>> tableCombo = new JComboBox<>();
+    // A choice, or several tables
+    private final JComboBox<Object> tableCombo = new JComboBox<>();
     @Nullable
     private CompareSidePicker otherSide;
     @Nullable
     private DBSObjectContainer root;
-    // The table to choose when the tables are read next
+    // What to choose when the tables are read next
     @Nullable
-    private String preferredTable;
+    private Tables preferredTables;
     @Nullable
     private String lastTable;
     @Nullable
@@ -122,7 +143,7 @@ final class CompareSidePicker {
         setRenderer(connectionCombo, DBPDataSourceContainer::getName, CompareMessages.compare_choose_connection, () -> true);
         setRenderer(databaseCombo, Choice::toString, CompareMessages.compare_choose_database, databaseCombo::isEnabled);
         setRenderer(schemaCombo, Choice::toString, CompareMessages.compare_choose_schema, schemaCombo::isEnabled);
-        setRenderer(tableCombo, Choice::toString, CompareMessages.compare_choose_table, tableCombo::isEnabled);
+        setRenderer(tableCombo, Object::toString, CompareMessages.compare_choose_table, tableCombo::isEnabled);
         for (JComboBox<?> combo : List.of(connectionCombo, databaseCombo, schemaCombo, tableCombo)) {
             combo.setPreferredSize(new Dimension(UIScale.scale(170), combo.getPreferredSize().height));
             // Up to four of them in a row: names get cut
@@ -268,6 +289,36 @@ final class CompareSidePicker {
     }
 
     /**
+     * What is chosen of the tables, null for nothing.
+     */
+    @Nullable
+    Tables getSelection() {
+        DBSEntity table = getTable();
+        return table != null ? new Tables(Set.of(table.getName())) : tableCombo.getSelectedItem() instanceof Tables tables ? tables : null;
+    }
+
+    /**
+     * The chosen tables that this side has. A name that is not there stands for the one that differs in case only.
+     */
+    @NotNull
+    List<DBSEntity> getTables() {
+        Tables selection = getSelection();
+        List<DBSEntity> tables = new ArrayList<>();
+        for (int i = 0; selection != null && i < tableCombo.getItemCount(); i++) {
+            if (tableCombo.getItemAt(i) instanceof Choice<?> choice) {
+                tables.add((DBSEntity) choice.object());
+            }
+        }
+        if (selection == null || selection.names() == null) {
+            return tables;
+        }
+        List<String> others = new ArrayList<>(selection.names());
+        tables.forEach(table -> others.remove(table.getName()));
+        return tables.stream().filter(table -> selection.names().contains(table.getName())
+            || others.stream().anyMatch(table.getName()::equalsIgnoreCase)).toList();
+    }
+
+    /**
      * What was asked for but is not there, so that nothing is chosen in its place.
      */
     @Nullable
@@ -289,9 +340,9 @@ final class CompareSidePicker {
      * Chooses a container (Object Explorer selection, Swap): its connection, then its database and schema.
      * Nothing is chosen in place of what is not found.
      *
-     * @param table the name of the table to choose in it
+     * @param tables what to choose in it
      */
-    void select(@NotNull DBSObjectContainer container, @Nullable String table) {
+    void select(@NotNull DBSObjectContainer container, @Nullable Tables tables) {
         DBPDataSource dataSource = container.getDataSource();
         if (dataSource == null) {
             return;
@@ -302,21 +353,21 @@ final class CompareSidePicker {
         } finally {
             updating = false;
         }
-        preferredTable = table;
+        preferredTables = tables;
         loadConnection(dataSource.getContainer(), container);
-        preferredTable = null;
+        preferredTables = null;
     }
 
     /**
-     * Reads the chosen table again when its connection was closed or opened anew since.
+     * Reads the chosen tables again when its connection was closed or opened anew since.
      */
     void refresh() {
         DBSObjectContainer container = getContainer();
-        DBSEntity table = getTable();
+        Tables tables = getSelection();
         DBPDataSource dataSource = container == null ? null : container.getDataSource();
-        if (table != null && dataSource != null
+        if (tables != null && dataSource != null
             && (!dataSource.getContainer().isConnected() || dataSource.getContainer().getDataSource() != dataSource)) {
-            select(container, table.getName());
+            select(container, tables);
         }
     }
 
@@ -395,23 +446,23 @@ final class CompareSidePicker {
             errorHandler.accept(NLS.bind(CompareMessages.compare_read_failed, container.getName()), e);
             return;
         }
-        if (preferredTable != null && getTable() == null) {
-            setMissing(preferredTable, container.getName());
+        if (preferredTables != null && getSelection() == null) {
+            setMissing(preferredTables.isOne() ? preferredTables.names().iterator().next() : preferredTables.toString(), container.getName());
         }
     }
 
     private void setTables(@NotNull List<DBSEntity> tables) {
-        DBSEntity otherTable = otherSide == null ? null : otherSide.getTable();
-        String name = preferredTable != null ? preferredTable : otherTable == null ? null : otherTable.getName();
+        Tables wanted = preferredTables != null ? preferredTables : otherSide == null ? null : otherSide.getSelection();
         updating = true;
         try {
             tableCombo.removeAllItems();
             if (!tables.isEmpty()) {
                 tableCombo.addItem(null);
+                tableCombo.addItem(Tables.ALL);
             }
             tables.forEach(table -> tableCombo.addItem(new Choice<>(table)));
             tableCombo.setEnabled(!tables.isEmpty());
-            selectTable(name, preferredTable != null);
+            selectTables(wanted, preferredTables != null);
         } finally {
             updating = false;
         }
@@ -419,42 +470,61 @@ final class CompareSidePicker {
     }
 
     /**
-     * @param exact the very table is wanted, not the one with the same name on another server
+     * @param exact the very table is wanted, not the one with the same name on another server. Of several, those that are
+     *              not there are found by the comparison: the other side may have them
      */
-    private void selectTable(@Nullable String name, boolean exact) {
-        Choice<DBSEntity> found = null;
-        for (int i = 0; name != null && i < tableCombo.getItemCount(); i++) {
-            Choice<DBSEntity> choice = tableCombo.getItemAt(i);
-            if (choice != null && choice.toString().equals(name)) {
-                found = choice;
-                break;
+    private void selectTables(@Nullable Tables tables, boolean exact) {
+        Object found = null;
+        if (tables != null && tables.isOne()) {
+            String name = tables.names().iterator().next();
+            for (int i = 0; i < tableCombo.getItemCount(); i++) {
+                if (tableCombo.getItemAt(i) instanceof Choice<?> choice) {
+                    if (choice.toString().equals(name)) {
+                        found = choice;
+                        break;
+                    }
+                    if (!exact && found == null && choice.toString().equalsIgnoreCase(name)) {
+                        found = choice;
+                    }
+                }
             }
-            if (!exact && choice != null && found == null && choice.toString().equalsIgnoreCase(name)) {
-                found = choice;
+        } else if (tables != null && tableCombo.isEnabled()) {
+            found = tables;
+            if (((DefaultComboBoxModel<Object>) tableCombo.getModel()).getIndexOf(tables) < 0) {
+                // After all tables
+                tableCombo.insertItemAt(tables, 2);
             }
         }
         tableCombo.setSelectedItem(found);
     }
 
-    // The other side goes along while it has the same table or none; not when its own table was not found
+    // The other side goes along while it has the same table or none; not when its own table was not found. Several tables are
+    // paired by their names: both sides have the same ones
     private void tableChosen() {
         DBSEntity table = getTable();
+        Tables selection = getSelection();
         String previous = lastTable;
         lastTable = table == null ? null : table.getName();
-        if (table == null || otherSide == null || otherSide.missing != null) {
+        if (selection == null || otherSide == null || otherSide.missing != null) {
+            return;
+        }
+        if (table == null) {
+            if (!selection.equals(otherSide.getSelection())) {
+                otherSide.follow(selection);
+            }
             return;
         }
         DBSEntity otherTable = otherSide.getTable();
         if (otherTable == null || previous != null && otherTable.getName().equalsIgnoreCase(previous)
             && !previous.equalsIgnoreCase(table.getName())) {
-            otherSide.follow(table.getName());
+            otherSide.follow(selection);
         }
     }
 
-    private void follow(@NotNull String name) {
+    private void follow(@NotNull Tables tables) {
         updating = true;
         try {
-            selectTable(name, false);
+            selectTables(tables, false);
             lastTable = getTable() == null ? null : getTable().getName();
         } finally {
             updating = false;
