@@ -56,8 +56,9 @@ import java.util.Map;
  * 끝나는 글이 닫는 따옴표와 붙어 \"로 읽히지 않는다.
  * 열 너비는 한 묶음(batchSize)의 모든 칸을 쓸 글 그대로 잰 뒤 정하므로, 한 묶음의 행은 모두 같은 너비로 쓴다. 이진 LOB의 글은 LOB
  * 인코딩(Binary, Base64, Hex, Native)이 정하고 길이가 바이트 수와 다르므로, 사이트가 같은 글을 길이만 세는 Writer에 한 번 써서 잰다
- * (writeBinaryText). 내용은 값이 메모리나 임시 파일에 갖고 있어 실제로 쓸 때 다시 읽는다. 앞 묶음은 이미 쓰였으므로 뒤 묶음의 더 긴 값은
- * 뒤 묶음의 너비만 늘린다: 내보내기 전체를 메모리에 두지 않기 위한 묶음 설계다.
+ * (writeBinaryText). 내용은 행을 받을 때 값의 메모리나 임시 파일로 읽어 두고(묶음을 쓸 때는 다음 행이나 닫힌 연결 때문에 드라이버가 주지 않을
+ * 수 있다) 실제로 쓸 때 거기서 다시 읽는다. 앞 묶음은 이미 쓰였으므로 뒤 묶음의 더 긴 값은 뒤 묶음의 너비만 늘린다: 내보내기 전체를 메모리에
+ * 두지 않기 위한 묶음 설계다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 칸 글(최대 열 길이)과 넘침 표시 앞의 LOB 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음
@@ -73,6 +74,8 @@ import java.util.Map;
  *   글이 바이트 수와 달라 열이 어긋났고, 묶음 중간에 늘어난 너비가 앞서 쓴 행에 닿지 않았다. 쓰는 중에 너비를 늘리던 writeRow의 분기는 닿을
  *   일이 없어 지움. LOB 글의 역슬래시를 \\로 씀
  *   (결함 673, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB 열 너비와 LOB 글의 역슬래시")
+ * - 2026-12-28 Chromite: 이진 LOB을 행을 받을 때 읽음. 마지막 묶음은 연결을 닫은 뒤에 쓰여 Oracle BLOB이 있는 테이블의 내보내기가 ORA-17008로
+ *   실패했다. 쓰지 못한 행의 내용도 놓음({@link #dispose}) (작업 1005, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB을 읽는 때")
  */
 public class DataExporterTXT extends StreamExporterAbstract implements IAppendableDataExporter {
     
@@ -333,6 +336,9 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                         content.release();
                     }
                 } else {
+                    // Read while the row is current: the batch is written after later rows were read or the connection was
+                    // closed, when a driver no longer gives the contents of a LOB (Oracle)
+                    content.getContents(session.getProgressMonitor());
                     values[index] = new CellContentValue(content);
                 }
             } else {
@@ -415,6 +421,24 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
     @Override
     public void exportFooter(DBRProgressMonitor monitor) throws DBException, IOException {
         writeQueue(monitor);
+    }
+
+    /**
+     * Releases the contents (temporary files) of the rows that a failed or canceled export did not write.
+     */
+    @Override
+    public void dispose() throws IOException {
+        if (batchQueue != null) {
+            for (CellValue[] row : batchQueue) {
+                for (CellValue value : row) {
+                    if (value instanceof CellContentValue contentValue) {
+                        contentValue.content.release();
+                    }
+                }
+            }
+            batchQueue.clear();
+        }
+        super.dispose();
     }
 
     @Override

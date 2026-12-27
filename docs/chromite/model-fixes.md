@@ -2968,6 +2968,18 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   임시 파일 내용)은 쓰지 않았고 두 번 읽기는 코드로만 확인했다. Native 인코딩은 기본 방언의 형식만 확인했다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: TXT 내보내기(이진 LOB 열의 너비, 역슬래시가 든 글 LOB), 다른 글 형식 내보내기의 이진 LOB 값(같은 인코딩 코드를 나눔).
 
+## TXT 내보내기의 이진 LOB을 읽는 때 (2026-12-28, 작업 1005)
+
+- 증상: Oracle의 `BLOB` 열이 있는 테이블을 TXT로 내보내면 `ORA-17008`(접속을 해제했습니다)로 실패하고 파일이 남지 않았다. 행 수와 관계없다. 원본의 "새 연결 열기"(기본)를 끄면 되었다.
+- 원인: `DataExporterTXT`는 열 너비를 정하려고 200행까지 모았다가 쓴다. 글 LOB은 행을 받을 때 읽었지만 이진 LOB은 모은 행을 쓸 때 읽었다. 마지막 묶음은 `exportFooter`에서 쓰는데, 그때는
+  원본이 자기 연결을 닫은 뒤다(`DataTransferJob`).
+- 고침: 이진 LOB도 행을 받을 때 읽는다(`exportRow`의 `getContents`). 내용은 전처럼 값의 메모리(`content.memory.maxsize` 미만)나 임시 파일에 남아 묶음을 쓸 때 거기서 다시 읽으므로,
+  한 묶음이 쓰는 메모리는 같다. 실패하거나 취소한 내보내기는 쓰지 못한 행의 임시 파일을 `dispose`에서 지운다.
+- 연결을 늦게 닫는 것으로는 고치지 않았다: 다른 형식은 모두 행을 받을 때 쓴다.
+- 다른 형식과 DB: CSV, JSON, HTML, XML, SQL, Markdown, DbUnit, Source code, XLSX는 Oracle에서도 되었다. PostgreSQL(`bytea`, `oid`), SQL Server(`varbinary(max)`, `image`), MySQL·MariaDB(`LONGBLOB`), SQLite는
+  TXT도 되었다: 그 드라이버의 값은 행을 읽을 때 메모리에 있다.
+- 확인: 마법사와 저장된 작업이 함께 쓰는 `DTTaskHandlerTransfer`로 4행과 250행(120,000바이트 값, NULL 포함)을 새 연결과 있던 연결로 내보냈다.
+
 ## Informix 루틴의 종류 (2026-12-21, 결함 675)
 
 결함 671 검토에서 코드로 본 것(`chromite/defect-675-informix-routine-kind`). Informix 루틴 지우기는 결함 657부터 `sysprocedures` 행의 인수 형식
@@ -4449,6 +4461,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   못함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Exasol 실행 계획, Altibase 계열의 예상 계획과 실제 계획.
 - 2026-12-27 "취소되거나 실패한 계획의 세션 설정"에 Oracle을 더함(작업 927, `chromite/task-927-oracle-statistics-level`): `statistics_level`을 켜기가 실패해도 되돌림. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: Oracle 실제 계획.
+- 2026-12-28 "TXT 내보내기의 이진 LOB을 읽는 때"(작업 1005, `chromite/task-1005-txt-lob`): Oracle `BLOB`이 있는 테이블의 TXT 내보내기가 실패하지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: TXT 내보내기
 - 2026-12-28 PostgreSQL 기존 열의 정렬 규칙을 바꾸는 문장을 만들고, 형식을 바꿀 때 정렬 규칙을 지킴(작업 884, `chromite/task-884-compare-column-collation`). "남긴 것"에서
   지움. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 "따옴표로 싸인 것처럼 보이는 이름"(작업 869, `chromite/task-869-quoted-looking-name`): 서버에 있는 객체의 이름이 따옴표로 시작하고 끝나도 그 객체를 가리킴. 회귀 테스트는 실행하지 않았다. 영향받을 수
