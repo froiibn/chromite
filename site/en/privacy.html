@@ -91,7 +91,14 @@
   <section class="sect">
     <h2>Undo scripts</h2>
     <div class="body">
-      <p>With “Save an undo script” ticked in the question before an UPDATE or DELETE (it is at first), the old values of the rows are saved in the workspace on this computer in an unencrypted file. When Chromite starts, it deletes files last changed more than 30 days ago. They are never sent anywhere.</p>
+      <p>With “Save an undo script” ticked in the question before an UPDATE or DELETE, a save of the result grid or a call of Chromite Agent (it is at first), the old values of the rows, and of rows that foreign keys delete or change along, are saved in the workspace on this computer in an unencrypted file. When Chromite starts, it deletes files last changed more than 30 days ago. They are never sent anywhere.</p>
+    </div>
+  </section>
+
+  <section class="sect">
+    <h2>Query history</h2>
+    <div class="body">
+      <p>Statements run in query windows are kept in the workspace on this computer in an unencrypted file. With “Also record changes made outside query windows” on in Options (off by default), values changed in the result grid, the login, the operating system user and the computer name are kept too. They leave this computer only in tool results of Chromite Agent (see above) and in files you export.</p>
     </div>
   </section>
 

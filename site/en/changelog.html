@@ -56,6 +56,30 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.4.1">
+    <h2>26.4.1</h2>
+    <div class="body">
+      <p>Several cases are fixed where saving the result grid or losing a connection changed the wrong data or reported the wrong outcome. Undo scripts now cover saves of the result grid, Chromite Agent and rows that foreign keys delete along. Chromite can tell you about blocked sessions, long-open transactions and a server that is running out of sessions.</p>
+      <ul>
+        <li>Safety · Saving the result grid: a new row could receive the key of another row, and the next save then changed that other row. That is fixed. When one key matches several rows, because of a unique index that is not the primary key or PostgreSQL inheritance (<code>INHERITS</code>), the save is refused instead of changing them all. Still open: a primary key that the database does not enforce, such as a disabled or unvalidated constraint, is not checked. Change such tables with a query.</li>
+        <li>Safety · A connection lost during a commit: Chromite said that the changes were rolled back although the server may have committed them. It now says that the outcome is not known. After a failed rollback, going back to auto-commit or closing the connection no longer commits what was left. A session opened again keeps the commit mode you chose.</li>
+        <li>Safety · Your transactions: a failed export without a new connection, or a failed value list of a filter, no longer rolls back the statements you ran in the same window meanwhile. Where PostgreSQL aborts the transaction and it can't be avoided, Chromite says so. Creating Oracle's plan table no longer commits your uncommitted changes. An execution plan, or a canceled delete of child rows, no longer leaves a transaction open.</li>
+        <li>Safety · Transactions of Chromite Agent: on MySQL, MariaDB and Oracle, every statement that commits the open transaction, such as creating a table, asks before it runs. Tools that write rows no longer commit or roll back a transaction begun with <code>BEGIN</code>. When the server rolls a transaction back, the rest of the script does not run. After a lost connection, the agent is told what may have been committed and goes on in a new session. When one key matches several rows, nothing is changed.</li>
+        <li>Safety · Masked passwords: account, connection string and backup passwords in SQL statements are replaced with <code>***</code> in the tool results of Chromite Agent, the audit log and saved conversations. Existing files are not changed. The <a href="/en/privacy.html">privacy page</a> says what is not masked.</li>
+        <li>Safety · The database a query runs in: after a reconnect or a typed <code>USE</code>, a window could run in another database than the one shown. That is fixed for DuckDB, Snowflake, Doris, StarRocks, Databricks and generic drivers. Databases with a <code>-</code> or a quote in their name can be chosen. Snowflake, Doris, StarRocks and Databricks were not checked against real servers.</li>
+        <li>Safety · Users and permissions: when you cancel while several statements run, all of them are rolled back in manual commit. Otherwise Chromite shows which were applied and which were not. Before, the dialog closed as if everything had been done.</li>
+        <li>Added · Undo scripts can also be saved from the question before the result grid is saved, and from the questions of Chromite Agent and <code>@ai</code>. They bring back rows of other tables that <code>ON DELETE</code> of a foreign key deletes or changes. Tables that can't be brought back are named before the statement runs.</li>
+        <li>Added · Server alerts (Options ▸ Connection Types) tell you when sessions are blocked, when a transaction of another session stays open for long, and when the server is running out of sessions. They work with SQL Server, PostgreSQL, Oracle, MySQL and MariaDB, the last one not with SQL Server. All are off by default. When one is on, each connection uses one more session for the checks.</li>
+        <li>Added · Query History: export the history to a CSV or Excel file, choose the period by dates, and show only the statements that change something. With “Also record changes made outside query windows” under Options ▸ General (off by default), changes made by saving the result grid, by object changes, tasks and tools are recorded too, with the login, the computer and how the transaction ended.</li>
+        <li>Added · Chromite Agent is told to read the target rows before it changes data and to send one statement at a time. When the number of rows differs from what it expected, the question shows it.</li>
+        <li>Fix · Canceling a query: when the cancel can't be sent, the window no longer stays at “Canceling…”. It shows the reason, and you can cancel again.</li>
+        <li>Fix · Activity Monitor: a login without the right to see other sessions gets the reason and the statement that grants the right instead of an empty list. On MySQL and MariaDB, the time spent waiting for a lock was wrong when the time zones differed. That is fixed.</li>
+        <li>Fix · Delete child rows: on PostgreSQL it failed when a child table has partitions. That is fixed.</li>
+        <li>Fix · Appearance: the SQL stays readable in questions with many rows. Many notifications go on in a column to the left instead of leaving the window. A notification is as high as its text, and the last line of a notification or message is no longer cut after a theme change. The time and type in the transaction log are no longer cut.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.4.0">
     <h2>26.4.0</h2>
     <div class="body">
