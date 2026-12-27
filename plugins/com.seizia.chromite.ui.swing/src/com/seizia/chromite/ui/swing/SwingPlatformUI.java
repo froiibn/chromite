@@ -33,6 +33,7 @@ import com.seizia.chromite.model.connection.DBPAuthInfo;
 import com.seizia.chromite.model.connection.DBPAuthModelDescriptor;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPWriteHours;
+import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.navigator.DBNUtils;
@@ -124,6 +125,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-27 {@link #createMessageComponent}: 대화상자가 열려 있을 때 테마가 바뀌면(시스템을 따름) 글의 마지막 줄이 잘리던 문제. 테두리가
  *   null이면 그때 여백이 있는 기본 테두리가 들어오므로 빈 테두리를 둠 (작업 831, docs/chromite/swing-options.md)
+ * - 2026-12-27 {@link #showError}: 답이 오지 않은 커밋이면 "적용하지 못했습니다" 같은 부르는 쪽의 첫 문장을 뺌. 저장되었는지 모르기 때문이다
+ *   (작업 818, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class SwingPlatformUI implements DBPPlatformUI {
 
@@ -175,6 +178,10 @@ public class SwingPlatformUI implements DBPPlatformUI {
         if (ErrorText.isUserCancel(e)) {
             // The user's own cancel is not an error: no window, no "skipped error" note in a scheduled run's log
             return UserResponse.OK;
+        }
+        if (DBCUnansweredCommitException.isCauseOf(e)) {
+            // The caller's sentence says that the work failed, which is not known. The error says what is known
+            message = null;
         }
         if (UnattendedRuns.skip(title, joinText(ErrorText.clean(message), ErrorText.describe(e)))
             || skipWhileExiting(title, ErrorText.clean(message), e)) {
