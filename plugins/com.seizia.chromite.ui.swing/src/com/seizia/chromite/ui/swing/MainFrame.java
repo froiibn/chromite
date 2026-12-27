@@ -940,6 +940,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         databaseTasksPanel = new DatabaseTasksPanel();
         toolWindowDocking.addToolWindow(tasksWindow, databaseTasksPanel, false, upperRightPlaces);
         // Scheduled library queries and saved tasks run while this window is open (docs/chromite/task-scheduling.md)
+        QueryHistoryRecorder.update();
         RunScheduler.getInstance().start();
         TaskScheduler.getInstance().start();
         // Every statement the query manager recorded: a wide table along the bottom edge, like SWT's bottom views; hidden until

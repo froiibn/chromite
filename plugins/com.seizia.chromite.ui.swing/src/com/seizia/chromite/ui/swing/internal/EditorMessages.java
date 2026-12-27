@@ -354,6 +354,23 @@ public class EditorMessages extends NLS {
     public static String editor_history_export_cut;
     public static String editor_history_column_values;
     public static String editor_history_column_error;
+    public static String editor_history_column_source;
+    public static String editor_history_column_transaction;
+    public static String editor_history_column_login;
+    public static String editor_history_column_os_user;
+    public static String editor_history_column_computer;
+    public static String editor_history_source_window;
+    public static String editor_history_source_grid;
+    public static String editor_history_source_object;
+    public static String editor_history_source_task;
+    public static String editor_history_source_tool;
+    public static String editor_history_source_agent;
+    public static String editor_history_source_mcp;
+    public static String editor_history_transaction_auto;
+    public static String editor_history_transaction_committed;
+    public static String editor_history_transaction_rolled_back;
+    public static String editor_history_transaction_unknown;
+    public static String editor_history_export_note_outside;
 
     // Query status line (QueryStatusLine)
     public static String editor_status_ready;

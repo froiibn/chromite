@@ -22,10 +22,15 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
+import com.seizia.chromite.model.runtime.AbstractJob;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.PrefUtils;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.jkiss.utils.CommonUtils;
 
+import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -35,11 +40,18 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.swing.SwingUtilities;
 
 /**
- * Query history: every statement executed in a query window, kept in the workspace across restarts.
+ * Query history: every statement executed in a query window, and on request the changes made outside them, kept in the
+ * workspace across restarts.
  *
  * 설계:
  * <ul>
@@ -48,7 +60,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *     문장만 Chromite 저장소에 남긴다. 편집기는 엔진의 문장 끝 이벤트({@code SQLQueryListener.onEndQuery})에서 {@link #add}를 부른다.</li>
  *     <li>저장: 작업 공간 {@code .metadata/chromite-query-history.jsonl}에 기록마다 JSON 한 줄을 덧붙인다. 덧붙이기라 실행할 때마다 파일 전체를
  *     다시 쓰지 않고, 앱이 비정상 종료되어도 그때까지의 기록이 남는다. 처음 읽을 때 보관 기간({@link #getRetentionDays}, Tools &gt; Options)이 지난 기록과
- *     깨진 줄을 빼고 파일을 다시 쓴다. 기록 수는 {@value #MAX_ENTRIES}개까지다(오래된 것부터 버림).</li>
+ *     깨진 줄을 빼고 파일을 다시 쓴다. {@value #MAX_ENTRIES}개를 넘으면 오래된 조회부터 버리고, 변경은 {@value #MAX_CHANGES}개까지 남긴다.</li>
+ *     <li>쿼리 창 밖의 변경({@link QueryHistoryRecorder}, Options에서 켤 때만): 문장이 끝난 때에는 트랜잭션이 어떻게 끝날지 모르므로, 끝난 뒤
+ *     그 결과를 새 줄({@link Outcome})로 덧붙인다. 읽을 때 기록에 합치고, 그 줄이 없는 기록은 "알 수 없음"으로 읽는다. 앱이 먼저 끝나도 결과를
+ *     꾸미지 않는다. 옵션을 끄면 이 항목들이 비고 파일은 전과 같다.</li>
  *     <li>연결은 ID와 이름을 함께 남긴다. 다시 열 때는 ID로 찾고, 지웠거나 다른 작업 공간이면 이름만 보인다.</li>
  *     <li>DB/스키마는 둘을 남긴다. {@link Entry#database}는 목록에 보이는 글자로, 문장이 세션을 옮겼으면 옮긴 뒤의 것이다. {@link Entry#catalog}와
  *     {@link Entry#schema}는 문장이 시작한 곳이고, 기록에서 연 창은 거기서 돈다({@link Entry#getPlace}): 옮긴 뒤의 곳에서 다시 돌면 배치의 앞
@@ -56,7 +71,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *     <li>값을 바인딩한 실행(Query Library)은 {@code :name}이 남은 문장과 바인딩한 값·형식({@link Entry#parameters})을 남긴다.
  *     기록에서 다시 실행할 때 같은 값을 다시 바인딩하기 위해서다. 이 항목이 없는 예전 기록과 다른 실행은 그대로 읽힌다.</li>
  * </ul>
- * 메서드는 어느 스레드에서 불러도 된다(파일 쓰기는 이 클래스의 잠금 안).
+ * 메서드는 어느 스레드에서 불러도 된다(파일 쓰기는 이 클래스의 잠금 안). UI 스레드에서 바꾸면 작업에서 쓴다. {@link #getEntries}만 UI 스레드에서
+ * 부르지 않는다: 처음에는 파일을 읽는다.
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-sql-editor-plus.md)
@@ -64,6 +80,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * - 2026-11-08 값의 주석 줄({@link Parameter#toCommentLines})을 기록 미리 보기와 SQL 터미널이 함께 씀 (docs/chromite/swing-sql-terminal.md)
  * - 2026-12-26 문장이 시작한 DB/스키마({@link Entry#catalog}, {@link Entry#schema}, {@link Entry#getPlace}): 기록에서 연 창이 연결의 기본 DB에서 돌아
  *   다른 DB의 같은 이름 표를 바꿨다 (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
+ * - 2026-12-27 쿼리 창 밖의 변경과 함께 남기는 항목({@link Entry#source}부터), 트랜잭션 결과 줄, 변경을 더 오래 남기는 한도, UI 스레드에서
+ *   파일을 쓰지 않음 (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  */
 final class QueryHistory {
 
@@ -72,11 +90,33 @@ final class QueryHistory {
     static final String PREF_RETENTION_DAYS = "sqlEditor.history.retentionDays"; //$NON-NLS-1$
     static final int DEFAULT_RETENTION_DAYS = 30;
     static final int MAX_RETENTION_DAYS = 3650;
+    static final String PREF_RECORD_OUTSIDE = "sqlEditor.history.recordOutside"; //$NON-NLS-1$
+    // Agent calls up to this time are not listed: Clear History cannot remove them from the Agent's own audit log
+    private static final String PREF_AGENT_CLEARED = "sqlEditor.history.agentClearedUntil"; //$NON-NLS-1$
     private static final int MAX_ENTRIES = 20000;
+    private static final int MAX_CHANGES = 100000;
+    // Of all statements together: a save of many large values must not fill the memory
+    private static final long MAX_CHARACTERS = 100_000_000;
+    // Statements of one outcome line
+    private static final int MAX_OUTCOME_IDS = 500;
     private static final String FILE_NAME = "chromite-query-history.jsonl"; //$NON-NLS-1$
 
     enum Status {
         SUCCESS, ERROR, CANCELED
+    }
+
+    /**
+     * What ran the statement.
+     */
+    enum Source {
+        QUERY_WINDOW, RESULTS_GRID, OBJECT_CHANGE, TASK, TOOL, AGENT, MCP
+    }
+
+    /**
+     * How the statement's transaction ended, as {@link QueryHistoryTransactions} saw it.
+     */
+    enum Transaction {
+        AUTO_COMMIT, COMMITTED, ROLLED_BACK, NOT_KNOWN
     }
 
     /**
@@ -92,6 +132,13 @@ final class QueryHistory {
      * @param parameters   the values bound to the statement's {@code :name} markers, or null if it was not bound
      * @param catalog      default catalog when it started, or null (also in entries of versions that did not record it)
      * @param schema       default schema when it started, or null (as {@code catalog})
+     * @param id           names the entry in a later outcome line; null when only the statement was recorded
+     *                     ({@link #isRecordingOutside}) and in entries of versions that did not record it, as the next ones
+     * @param source       what ran it
+     * @param login        the user name of the connection
+     * @param osUser       the user of this computer
+     * @param computer     the name of this computer
+     * @param transaction  how its transaction ended, or null when that is not known (yet)
      */
     record Entry(
         long time,
@@ -105,8 +152,28 @@ final class QueryHistory {
         @Nullable String error,
         @Nullable List<Parameter> parameters,
         @Nullable String catalog,
-        @Nullable String schema
+        @Nullable String schema,
+        @Nullable String id,
+        @Nullable Source source,
+        @Nullable String login,
+        @Nullable String osUser,
+        @Nullable String computer,
+        @Nullable Transaction transaction
     ) {
+        /**
+         * How the transaction ended, or null for an entry that was recorded without it.
+         */
+        @Nullable
+        Transaction getOutcome() {
+            return id == null && source == null ? null : transaction == null ? Transaction.NOT_KNOWN : transaction;
+        }
+
+        @NotNull
+        Entry with(@Nullable Transaction transaction) {
+            return new Entry(time, connectionId, connectionName, database, query, durationMs, rows, status, error, parameters, catalog, schema,
+                id, source, login, osUser, computer, transaction);
+        }
+
         /**
          * Where a window opened from the entry runs, or null when nothing was recorded.
          */
@@ -145,15 +212,36 @@ final class QueryHistory {
         }
     }
 
+    /**
+     * Added after the entries when their transaction ended.
+     */
+    private record Outcome(@Nullable List<String> outcomeOf, @Nullable Transaction transaction) {
+    }
+
+    private static final String OUTCOME_PREFIX = "{\"outcomeOf\":"; //$NON-NLS-1$
+
     private static final Gson GSON = new Gson();
     private static final Object lock = new Object();
     // Oldest first; null until the file was read
     @Nullable
     private static List<Entry> entries;
+    // The number of entries at which the next ones are dropped
+    private static int trimAt = MAX_ENTRIES * 11 / 10;
+    private static long characters;
+    private static final String ID_PREFIX = Long.toString(System.currentTimeMillis(), Character.MAX_RADIX) + "-"; //$NON-NLS-1$
+    private static final AtomicLong lastId = new AtomicLong();
     private static final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private static volatile boolean defaultsSet;
 
     private QueryHistory() {
+    }
+
+    /**
+     * An id no other entry has.
+     */
+    @NotNull
+    static String newId() {
+        return ID_PREFIX + Long.toString(lastId.incrementAndGet(), Character.MAX_RADIX);
     }
 
     /**
@@ -163,28 +251,43 @@ final class QueryHistory {
         if (getRetentionDays() <= 0) {
             return;
         }
-        synchronized (lock) {
+        change(() -> {
             List<Entry> list = load();
             list.add(entry);
-            try {
-                Path file = getFile();
-                Files.createDirectories(file.getParent());
-                Files.writeString(file, GSON.toJson(entry) + "\n", StandardCharsets.UTF_8, //$NON-NLS-1$
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-            } catch (IOException e) {
-                log.warn("Can't write the query history", e);
-            }
-            if (list.size() > MAX_ENTRIES * 11 / 10) {
-                // Compact now and then rather than on every statement
-                list.subList(0, list.size() - MAX_ENTRIES).clear();
+            append(GSON.toJson(entry));
+            characters += entry.query().length();
+            if (list.size() > trimAt || characters > MAX_CHARACTERS) {
+                trim(list);
                 rewrite(list);
             }
-        }
-        listeners.forEach(Runnable::run);
+        });
     }
 
     /**
-     * All entries, newest first.
+     * Records how the transaction of entries ended. Entries that are gone meanwhile are left out.
+     */
+    static void setTransaction(@NotNull List<String> ids, @NotNull Transaction transaction) {
+        if (ids.isEmpty() || getRetentionDays() <= 0) {
+            return;
+        }
+        change(() -> {
+            List<Entry> list = load();
+            Set<String> wanted = new HashSet<>(ids);
+            // Most of them are the last ones
+            for (int i = list.size() - 1; i >= 0 && !wanted.isEmpty(); i--) {
+                Entry entry = list.get(i);
+                if (entry.id() != null && wanted.remove(entry.id())) {
+                    list.set(i, entry.with(transaction));
+                }
+            }
+            for (int from = 0; from < ids.size(); from += MAX_OUTCOME_IDS) {
+                append(GSON.toJson(new Outcome(ids.subList(from, Math.min(ids.size(), from + MAX_OUTCOME_IDS)), transaction)));
+            }
+        });
+    }
+
+    /**
+     * All entries, newest first. Reads the file the first time: not for the UI thread.
      */
     @NotNull
     static List<Entry> getEntries() {
@@ -198,13 +301,66 @@ final class QueryHistory {
      * Removes every entry (Query History window: Clear).
      */
     static void clear() {
-        synchronized (lock) {
+        DBPPreferenceStore preferences = getPreferences();
+        preferences.setValue(PREF_AGENT_CLEARED, System.currentTimeMillis());
+        PrefUtils.savePreferenceStore(preferences);
+        change(() -> {
             List<Entry> list = load();
             list.clear();
+            characters = 0;
             rewrite(list);
-        }
-        listeners.forEach(Runnable::run);
+        });
     }
+
+    /**
+     * The end of the agent calls that Clear History took from the list (epoch milliseconds), 0 when it was never used.
+     */
+    static long getAgentClearedUntil() {
+        return getPreferences().getLong(PREF_AGENT_CLEARED);
+    }
+
+    /**
+     * Changes the entries and their file, never on the UI thread.
+     */
+    private static void change(@NotNull Runnable change) {
+        Runnable locked = () -> {
+            synchronized (lock) {
+                change.run();
+            }
+            listeners.forEach(Runnable::run);
+        };
+        if (!SwingUtilities.isEventDispatchThread()) {
+            locked.run();
+            return;
+        }
+        new AbstractJob("Write query history") { //$NON-NLS-1$
+            {
+                setSystem(true);
+                setUser(false);
+                setRule(WRITE_RULE);
+            }
+
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                locked.run();
+                return org.eclipse.core.runtime.Status.OK_STATUS;
+            }
+        }.schedule();
+    }
+
+    // Changes made on the UI thread run one after another
+    private static final ISchedulingRule WRITE_RULE = new ISchedulingRule() {
+        @Override
+        public boolean contains(ISchedulingRule rule) {
+            return rule == this;
+        }
+
+        @Override
+        public boolean isConflicting(ISchedulingRule rule) {
+            return rule == this;
+        }
+    };
 
     /**
      * Called (in any thread) after the history changed.
@@ -225,12 +381,25 @@ final class QueryHistory {
         DBPPreferenceStore preferences = getPreferences();
         preferences.setValue(PREF_RETENTION_DAYS, Math.clamp(days, 0, MAX_RETENTION_DAYS));
         PrefUtils.savePreferenceStore(preferences);
-        synchronized (lock) {
+        change(() -> {
             if (entries != null && prune(entries)) {
                 rewrite(entries);
             }
-        }
-        listeners.forEach(Runnable::run);
+        });
+    }
+
+    /**
+     * Whether changes made outside query windows are recorded, and with every statement who ran it and how its transaction
+     * ended ({@link QueryHistoryRecorder}).
+     */
+    static boolean isRecordingOutside() {
+        return getPreferences().getBoolean(PREF_RECORD_OUTSIDE);
+    }
+
+    static void setRecordingOutside(boolean record) {
+        DBPPreferenceStore preferences = getPreferences();
+        preferences.setValue(PREF_RECORD_OUTSIDE, record);
+        PrefUtils.savePreferenceStore(preferences);
     }
 
     @NotNull
@@ -242,15 +411,34 @@ final class QueryHistory {
         Path file = getFile();
         boolean dirty = false;
         if (Files.exists(file)) {
-            try {
-                for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            // Entries whose outcome may follow
+            Map<String, Integer> open = new HashMap<>();
+            // Every entry has the same few names
+            Map<String, String> names = new HashMap<>();
+            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                     if (line.isBlank()) {
                         continue;
                     }
                     try {
+                        if (line.startsWith(OUTCOME_PREFIX)) {
+                            Outcome outcome = GSON.fromJson(line, Outcome.class);
+                            if (outcome.outcomeOf() != null && outcome.transaction() != null) {
+                                for (String id : outcome.outcomeOf()) {
+                                    Integer index = open.remove(id);
+                                    if (index != null) {
+                                        list.set(index, list.get(index).with(outcome.transaction()));
+                                    }
+                                }
+                                continue;
+                            }
+                        }
                         Entry entry = GSON.fromJson(line, Entry.class);
                         if (entry != null && entry.query() != null && entry.status() != null) {
-                            list.add(entry);
+                            if (entry.id() != null && entry.transaction() == null) {
+                                open.put(entry.id(), list.size());
+                            }
+                            list.add(share(entry, names));
                             continue;
                         }
                     } catch (JsonParseException e) {
@@ -260,17 +448,58 @@ final class QueryHistory {
                 }
             } catch (IOException e) {
                 log.warn("Can't read the query history", e);
+                // Not written again below: the rest of the file would be lost
+                list.clear();
+                dirty = false;
             }
         }
-        if (list.size() > MAX_ENTRIES) {
-            list.subList(0, list.size() - MAX_ENTRIES).clear();
-            dirty = true;
-        }
-        if (prune(list) || dirty) {
+        dirty |= prune(list);
+        dirty |= trim(list);
+        if (dirty) {
             rewrite(list);
         }
         entries = list;
         return list;
+    }
+
+    @NotNull
+    private static Entry share(@NotNull Entry entry, @NotNull Map<String, String> names) {
+        return new Entry(entry.time(), share(entry.connectionId(), names), share(entry.connectionName(), names), share(entry.database(), names),
+            entry.query(), entry.durationMs(), entry.rows(), entry.status(), entry.error(), entry.parameters(),
+            share(entry.catalog(), names), share(entry.schema(), names), entry.id(), entry.source(),
+            share(entry.login(), names), share(entry.osUser(), names), share(entry.computer(), names), entry.transaction());
+    }
+
+    @Nullable
+    private static String share(@Nullable String name, @NotNull Map<String, String> names) {
+        return name == null ? null : names.computeIfAbsent(name, n -> n);
+    }
+
+    /**
+     * Drops the oldest statements that only read down to {@value #MAX_ENTRIES} entries, and the oldest entries over
+     * {@value #MAX_CHANGES} or, by a tenth more, over {@value #MAX_CHARACTERS} characters.
+     *
+     * @return true if something was dropped
+     */
+    private static boolean trim(@NotNull List<Entry> list) {
+        int size = list.size();
+        int[] over = {size - MAX_ENTRIES};
+        // From the oldest on; a statement is judged only while entries are over
+        list.removeIf(entry -> over[0] > 0 && QueryHistoryReads.isRead(entry.query()) && over[0]-- > 0);
+        if (list.size() > MAX_CHANGES) {
+            list.subList(0, list.size() - MAX_CHANGES).clear();
+        }
+        characters = list.stream().mapToLong(entry -> entry.query().length()).sum();
+        if (characters > MAX_CHARACTERS) {
+            int from = 0;
+            for (; characters > MAX_CHARACTERS * 9 / 10; from++) {
+                characters -= list.get(from).query().length();
+            }
+            list.subList(0, from).clear();
+        }
+        // Now and then rather than on every statement
+        trimAt = Math.max(list.size(), MAX_ENTRIES) * 11 / 10;
+        return list.size() < size;
     }
 
     /**
@@ -282,6 +511,17 @@ final class QueryHistory {
         int days = getRetentionDays();
         long oldest = System.currentTimeMillis() - Duration.ofDays(days).toMillis();
         return list.removeIf(entry -> days <= 0 || entry.time() < oldest);
+    }
+
+    private static void append(@NotNull String line) {
+        try {
+            Path file = getFile();
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, line + "\n", StandardCharsets.UTF_8, //$NON-NLS-1$
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            log.warn("Can't write the query history", e);
+        }
     }
 
     private static void rewrite(@NotNull List<Entry> list) {

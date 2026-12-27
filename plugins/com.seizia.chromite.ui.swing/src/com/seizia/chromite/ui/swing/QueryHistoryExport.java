@@ -54,11 +54,13 @@ import javax.swing.*;
  *     창의 목록은 그대로다. 가리기는 문장마다 글자를 훑는 일이라 진행 대화상자의 작업 스레드에서 한다.</li>
  *     <li>시각은 이 컴퓨터의 시간대 차이를 붙여 글자로 쓴다. 다른 시간대에서 열어도 같은 때를 가리킨다.</li>
  *     <li>엑셀 칸은 {@value #XLSX_MAX_CELL_CHARACTERS}자까지다. 더 긴 글은 자르고 칸 끝에 전체 길이를 적는다. 잘린 문장을 전부로 읽지 않게 하기 위해서다. CSV는 자르지 않는다.</li>
- *     <li>쿼리 창 밖에서 한 변경은 기록에 없으므로 저장 대화상자가 그렇게 말한다.</li>
+ *     <li>기록에 없는 것을 저장 대화상자가 말한다: 쿼리 창 밖의 변경, 그것도 기록하면({@link QueryHistoryRecorder}) 거기서도 빠지는 것.</li>
+ *     <li>로그인, OS 사용자, 컴퓨터는 기록할 때 남긴 값만 쓴다. 없는 기록을 내보내는 사람과 컴퓨터로 채우지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 810, docs/chromite/swing-sql-editor-plus.md "기록 내보내기")
+ * - 2026-12-27 출처, 트랜잭션, 로그인, OS 사용자, 컴퓨터 (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  */
 final class QueryHistoryExport {
 
@@ -71,13 +73,18 @@ final class QueryHistoryExport {
         EditorMessages.editor_history_column_time,
         EditorMessages.editor_history_column_connection,
         EditorMessages.editor_history_column_database,
+        EditorMessages.editor_history_column_source,
         EditorMessages.editor_history_column_statement,
         EditorMessages.editor_history_column_values,
         EditorMessages.editor_history_column_rows,
         EditorMessages.editor_history_column_status,
-        EditorMessages.editor_history_column_error
+        EditorMessages.editor_history_column_error,
+        EditorMessages.editor_history_column_transaction,
+        EditorMessages.editor_history_column_login,
+        EditorMessages.editor_history_column_os_user,
+        EditorMessages.editor_history_column_computer
     };
-    private static final int ROWS_COLUMN = 5;
+    private static final int ROWS_COLUMN = 6;
 
     private QueryHistoryExport() {
     }
@@ -92,7 +99,8 @@ final class QueryHistoryExport {
 
     @NotNull
     private static JComponent createNote() {
-        return ResultSetExport.createNote(EditorMessages.editor_history_export_note);
+        return ResultSetExport.createNote(QueryHistory.isRecordingOutside()
+            ? EditorMessages.editor_history_export_note_outside : EditorMessages.editor_history_export_note);
     }
 
     @NotNull
@@ -134,11 +142,17 @@ final class QueryHistoryExport {
             TIME_FORMAT.format(Instant.ofEpochMilli(entry.time()).atZone(ZoneId.systemDefault())),
             entry.connectionName(),
             AISecretMask.maskNullable(entry.database()),
+            CommonUtils.nullIfEmpty(QueryHistoryDialog.getSourceText(entry.source())),
             AISecretMask.maskStatements(entry.query()),
             getValues(entry),
             entry.rows() < 0 ? null : entry.rows(),
             QueryHistoryDialog.getStatusText(entry.status()),
-            getError(entry)
+            getError(entry),
+            // As recorded: the person and the computer that export may be others
+            CommonUtils.nullIfEmpty(QueryHistoryDialog.getTransactionText(entry.getOutcome())),
+            entry.login(),
+            entry.osUser(),
+            entry.computer()
         };
     }
 

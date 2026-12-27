@@ -122,6 +122,15 @@ final class QueryHistoryReads {
         return read && !hasChange(code);
     }
 
+    /**
+     * The first word in upper case, empty when the text starts with something else.
+     */
+    @NotNull
+    static String getFirstWord(@NotNull String code) {
+        int start = skipSpace(code, 0);
+        return upper(code, start, wordEnd(code, start));
+    }
+
     private static boolean isReadHead(@NotNull String code, int start) {
         int end = wordEnd(code, start);
         String head = upper(code, start, end);
@@ -180,7 +189,7 @@ final class QueryHistoryReads {
      * database where one of them ends.
      */
     @Nullable
-    private static String getCode(@NotNull String text) {
+    static String getCode(@NotNull String text) {
         int length = text.length();
         StringBuilder code = new StringBuilder(length);
         int i = 0;

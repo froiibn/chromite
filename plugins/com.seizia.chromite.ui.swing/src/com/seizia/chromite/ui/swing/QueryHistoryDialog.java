@@ -34,6 +34,8 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableColumn;
+import javax.swing.table.TableColumnModel;
 import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -71,12 +73,22 @@ import java.util.concurrent.ExecutionException;
  *   (B12, docs/chromite/swing-options.md "특정 페이지로 여는 곳")
  * - 2026-12-21 문장 도구 설명(500자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-27 Export…, Choose dates…, Changes only (작업 810, docs/chromite/swing-sql-editor-plus.md "기록 내보내기")
+ * - 2026-12-27 쿼리 창 밖의 변경: Source와 Transaction 열(그 항목이 있는 기록이 있을 때만), 에이전트의 변경을 합침, 기록을 작업 스레드에서 읽음. 창 밖의
+ *   변경은 열 수만 있고 바로 실행할 수 없다 (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  */
 final class QueryHistoryDialog extends JDialog {
 
     private static final Log log = Log.getLog(QueryHistoryDialog.class);
 
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"); //$NON-NLS-1$
+    private static final int RELOAD_DELAY_MS = 300;
+    private static final int CONNECTION_COLUMN = 1;
+    private static final int DATABASE_COLUMN = 2;
+    private static final int SOURCE_COLUMN = 3;
+    private static final int DURATION_COLUMN = 4;
+    private static final int ROWS_COLUMN = 5;
+    private static final int TRANSACTION_COLUMN = 7;
+    private static final int STATEMENT_COLUMN = 8;
     private static final String ALL_CONNECTIONS = EditorMessages.editor_history_all_connections;
 
     /**
@@ -124,7 +136,13 @@ final class QueryHistoryDialog extends JDialog {
     private final JButton openButton = new JButton(EditorMessages.editor_history_open);
     private final JButton executeButton = new JButton(EditorMessages.editor_common_execute);
     private final JButton exportButton = new JButton(EditorMessages.editor_history_export);
-    private final Runnable historyListener = () -> SwingUtilities.invokeLater(this::reload);
+    // A save of many rows changes the history many times
+    private final Timer reloadTimer = new Timer(RELOAD_DELAY_MS, e -> reload());
+    private final Runnable historyListener = () -> SwingUtilities.invokeLater(reloadTimer::start);
+    private final TableColumn sourceColumn;
+    private final TableColumn transactionColumn;
+    private boolean loading;
+    private boolean changedMeanwhile;
     private boolean updatingCombo;
     private Period period = Period.ALL;
     @Nullable
@@ -188,14 +206,19 @@ final class QueryHistoryDialog extends JDialog {
         table.setShowVerticalLines(false);
         table.getTableHeader().setReorderingAllowed(false);
         table.setDefaultRenderer(Object.class, new HistoryRenderer());
-        // Time, connection, database, duration, rows and status keep room for their text; the statement takes the rest
-        int[] widths = {170, 170, 150, 90, 70, 120, 480};
+        // The columns before the statement keep room for their text; the statement takes the rest
+        int[] widths = {170, 170, 150, 110, 90, 70, 120, 110, 480};
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(UIScale.scale(widths[i]));
             if (i < widths.length - 1) {
                 table.getColumnModel().getColumn(i).setMinWidth(UIScale.scale(Math.min(widths[i], 120)));
             }
         }
+        // Only in a history that has them (showRecordedColumns)
+        sourceColumn = table.getColumnModel().getColumn(SOURCE_COLUMN);
+        transactionColumn = table.getColumnModel().getColumn(TRANSACTION_COLUMN);
+        table.removeColumn(sourceColumn);
+        table.removeColumn(transactionColumn);
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 selectionChanged();
@@ -255,9 +278,11 @@ final class QueryHistoryDialog extends JDialog {
         getRootPane().registerKeyboardAction(e -> dispose(),
             KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
 
+        reloadTimer.setRepeats(false);
         QueryHistory.addListener(historyListener);
         reload();
-        setSize(1100, 640);
+        // Two more columns
+        setSize(QueryHistory.isRecordingOutside() ? 1300 : 1100, 640);
         setLocationRelativeTo(owner);
     }
 
@@ -276,15 +301,90 @@ final class QueryHistoryDialog extends JDialog {
     @Override
     public void dispose() {
         QueryHistory.removeListener(historyListener);
+        reloadTimer.stop();
         if (instance == this) {
             instance = null;
         }
         super.dispose();
     }
 
+    /**
+     * Reads the entries in the background, the first time from the file, then shows them.
+     */
     private void reload() {
-        List<QueryHistory.Entry> entries = QueryHistory.getEntries();
+        if (loading) {
+            changedMeanwhile = true;
+            return;
+        }
+        loading = true;
+        new SwingWorker<List<QueryHistory.Entry>, Void>() {
+            @Override
+            protected List<QueryHistory.Entry> doInBackground() {
+                List<QueryHistory.Entry> entries = QueryHistory.getEntries();
+                return QueryHistory.isRecordingOutside() ? merge(entries, QueryHistoryAgent.getEntries()) : entries;
+            }
+
+            @Override
+            protected void done() {
+                loading = false;
+                if (!isDisplayable()) {
+                    return;
+                }
+                try {
+                    showEntries(get());
+                } catch (InterruptedException | ExecutionException e) {
+                    log.warn("Can't show the query history", e);
+                }
+                if (changedMeanwhile) {
+                    changedMeanwhile = false;
+                    reloadTimer.start();
+                }
+            }
+        }.execute();
+    }
+
+    /**
+     * Two lists, each newest first, as one.
+     */
+    @NotNull
+    private static List<QueryHistory.Entry> merge(@NotNull List<QueryHistory.Entry> entries, @NotNull List<QueryHistory.Entry> others) {
+        if (others.isEmpty()) {
+            return entries;
+        }
+        List<QueryHistory.Entry> result = new ArrayList<>(entries.size() + others.size());
+        int next = 0;
+        for (QueryHistory.Entry entry : entries) {
+            while (next < others.size() && others.get(next).time() > entry.time()) {
+                result.add(others.get(next++));
+            }
+            result.add(entry);
+        }
+        result.addAll(others.subList(next, others.size()));
+        return result;
+    }
+
+    private void showRecordedColumns(boolean show) {
+        TableColumnModel columns = table.getColumnModel();
+        if (show == (columns.getColumnCount() == model.getColumnCount())) {
+            return;
+        }
+        if (show) {
+            columns.addColumn(sourceColumn);
+            columns.moveColumn(columns.getColumnCount() - 1, SOURCE_COLUMN);
+            columns.addColumn(transactionColumn);
+            columns.moveColumn(columns.getColumnCount() - 1, TRANSACTION_COLUMN);
+        } else {
+            columns.removeColumn(sourceColumn);
+            columns.removeColumn(transactionColumn);
+        }
+        // Their room comes from the names rather than from the statement
+        columns.getColumn(CONNECTION_COLUMN).setPreferredWidth(UIScale.scale(show ? 110 : 170));
+        columns.getColumn(DATABASE_COLUMN).setPreferredWidth(UIScale.scale(show ? 100 : 150));
+    }
+
+    private void showEntries(@NotNull List<QueryHistory.Entry> entries) {
         model.setAll(entries);
+        showRecordedColumns(entries.stream().anyMatch(entry -> entry.source() != null));
         Map<QueryHistory.Entry, Boolean> known = new IdentityHashMap<>();
         for (QueryHistory.Entry entry : entries) {
             Boolean read = reads.get(entry);
@@ -366,7 +466,7 @@ final class QueryHistoryDialog extends JDialog {
             visible.add(entry);
         }
         model.setVisible(visible);
-        int index = selected == null ? -1 : visible.indexOf(selected);
+        int index = selected == null ? -1 : indexOf(visible, selected);
         if (index < 0 && !visible.isEmpty()) {
             index = 0;
         }
@@ -428,6 +528,17 @@ final class QueryHistoryDialog extends JDialog {
         menu.show(exportButton, 0, exportButton.getHeight());
     }
 
+    // The same entry has another transaction once that has ended
+    private static int indexOf(@NotNull List<QueryHistory.Entry> entries, @NotNull QueryHistory.Entry wanted) {
+        for (int i = 0; i < entries.size(); i++) {
+            QueryHistory.Entry entry = entries.get(i);
+            if (entry.time() == wanted.time() && (entry.id() == null ? entry.equals(wanted) : entry.id().equals(wanted.id()))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private static boolean contains(@Nullable String text, @NotNull String search) {
         return text != null && text.toLowerCase(Locale.ROOT).contains(search);
     }
@@ -444,7 +555,8 @@ final class QueryHistoryDialog extends JDialog {
         preview.setText(entry == null ? "" : getPreviewText(entry)); //$NON-NLS-1$
         preview.setCaretPosition(0);
         openButton.setEnabled(entry != null);
-        executeButton.setEnabled(entry != null);
+        // The text of a change made outside may be cut, have masked passwords or name a tool of the Agent
+        executeButton.setEnabled(entry != null && (entry.source() == null || entry.source() == QueryHistory.Source.QUERY_WINDOW));
     }
 
     private void openSelected(boolean execute) {
@@ -512,6 +624,31 @@ final class QueryHistoryDialog extends JDialog {
         };
     }
 
+    @NotNull
+    static String getSourceText(@Nullable QueryHistory.Source source) {
+        return switch (source) {
+            case null -> ""; //$NON-NLS-1$
+            case QUERY_WINDOW -> EditorMessages.editor_history_source_window;
+            case RESULTS_GRID -> EditorMessages.editor_history_source_grid;
+            case OBJECT_CHANGE -> EditorMessages.editor_history_source_object;
+            case TASK -> EditorMessages.editor_history_source_task;
+            case TOOL -> EditorMessages.editor_history_source_tool;
+            case AGENT -> EditorMessages.editor_history_source_agent;
+            case MCP -> EditorMessages.editor_history_source_mcp;
+        };
+    }
+
+    @NotNull
+    static String getTransactionText(@Nullable QueryHistory.Transaction transaction) {
+        return switch (transaction) {
+            case null -> ""; //$NON-NLS-1$
+            case AUTO_COMMIT -> EditorMessages.editor_history_transaction_auto;
+            case COMMITTED -> EditorMessages.editor_history_transaction_committed;
+            case ROLLED_BACK -> EditorMessages.editor_history_transaction_rolled_back;
+            case NOT_KNOWN -> EditorMessages.editor_history_transaction_unknown;
+        };
+    }
+
     /**
      * The chosen dates in the closed list; the open list keeps "Choose dates…", which asks for them again.
      */
@@ -525,8 +662,9 @@ final class QueryHistoryDialog extends JDialog {
 
     private static final class HistoryModel extends AbstractTableModel {
         private static final String[] COLUMNS = {EditorMessages.editor_history_column_time, EditorMessages.editor_history_column_connection,
-            EditorMessages.editor_history_column_database, EditorMessages.editor_history_column_duration, EditorMessages.editor_history_column_rows,
-            EditorMessages.editor_history_column_status, EditorMessages.editor_history_column_statement};
+            EditorMessages.editor_history_column_database, EditorMessages.editor_history_column_source, EditorMessages.editor_history_column_duration,
+            EditorMessages.editor_history_column_rows, EditorMessages.editor_history_column_status, EditorMessages.editor_history_column_transaction,
+            EditorMessages.editor_history_column_statement};
         private List<QueryHistory.Entry> all = List.of();
         private List<QueryHistory.Entry> visible = List.of();
 
@@ -561,9 +699,11 @@ final class QueryHistoryDialog extends JDialog {
                 case 0 -> TIME_FORMAT.format(Instant.ofEpochMilli(entry.time()).atZone(ZoneId.systemDefault()));
                 case 1 -> CommonUtils.notEmpty(entry.connectionName());
                 case 2 -> CommonUtils.notEmpty(entry.database());
-                case 3 -> formatDuration(entry.durationMs());
-                case 4 -> entry.rows() < 0 ? "" : String.valueOf(entry.rows());
-                case 5 -> entry.status();
+                case SOURCE_COLUMN -> getSourceText(entry.source());
+                case DURATION_COLUMN -> formatDuration(entry.durationMs());
+                case ROWS_COLUMN -> entry.rows() < 0 ? "" : String.valueOf(entry.rows());
+                case 6 -> entry.status();
+                case TRANSACTION_COLUMN -> getTransactionText(entry.getOutcome());
                 default -> entry.query().strip().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
             };
         }
@@ -574,10 +714,11 @@ final class QueryHistoryDialog extends JDialog {
      */
     private static final class HistoryRenderer extends DefaultTableCellRenderer {
         @Override
-        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
-            super.getTableCellRendererComponent(table, value, isSelected, false, row, column);
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int viewColumn) {
+            super.getTableCellRendererComponent(table, value, isSelected, false, row, viewColumn);
+            int column = table.convertColumnIndexToModel(viewColumn);
             setIcon(null);
-            setHorizontalAlignment(column == 3 || column == 4 ? RIGHT : LEFT);
+            setHorizontalAlignment(column == DURATION_COLUMN || column == ROWS_COLUMN ? RIGHT : LEFT);
             if (value instanceof QueryHistory.Status status) {
                 setText(getStatusText(status));
                 setIcon(UiIcons.get(switch (status) {
@@ -586,7 +727,7 @@ final class QueryHistoryDialog extends JDialog {
                     case CANCELED -> "warning"; //$NON-NLS-1$
                 }));
             }
-            setToolTipText(column == 6 && value != null ? GeneralUtils.truncateText(value.toString(), 500) : null);
+            setToolTipText(column == STATEMENT_COLUMN && value != null ? GeneralUtils.truncateText(value.toString(), 500) : null);
             return this;
         }
     }

@@ -1511,6 +1511,9 @@ SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도
 
 파일이 10 MB를 넘으면 `audit.1.jsonl`로 바꾸고 새로 시작한다(하나만 보관).
 
+쿼리 기록이 `AIToolAuditLog.readChanges`로 두 파일을 읽어, 실행된 쓰기 호출을 Query History 창과 내보내기에 함께 보인다(설정을 켰을 때만,
+[swing-sql-editor-plus.md](swing-sql-editor-plus.md) "쿼리 창 밖의 변경"). 도구가 실행한 문장은 쿼리 기록에 따로 남기지 않는다.
+
 **인수 안의 비밀 이름** (2026-12-27, 결함 813): `insertRows`의 `rows`, `updateRows`의 `values`와 `key`, `runLibraryQuery`의 `parameters`처럼 객체나 목록인
 인수는 채팅과 MCP 모두 JSON 글로 도구에 넘긴다. `AIToolAuditLog.maskSecrets`는 그 글을 읽어 안쪽 이름까지 보고 값을 `***`로 바꾼다. 가릴 것이 없으면 쓰인 글
 그대로 둔다. 읽을 수 없는 JSON(도구가 거절하는 호출)은 비밀 이름이 나온 자리에서 나머지를 자른다. 확인 창의 인수 표도 같은 함수를 쓴다. 그 위의 "실행할
@@ -3828,6 +3831,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 감사 기록을 쿼리 기록이 읽음(`AIToolAuditLog.readChanges`), 도구가 도는 스레드의 표시(`AIToolExecutor.isRunning`) (작업 810, "감사 기록"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 객체와 목록 안의 비밀 이름도 감사 기록과 확인 창의 인수 표에서 가림(결함 813, `chromite/task-813-mask-lists`, 위 "감사 기록"). 전에는
   `insertRows`와 `updateRows`가 `password` 열에 넣은 값이 그대로 남았다. 디버그 로그(`chromite-debug.log`)에 적는 도구의 오류에서도 문장의 비밀번호를 가린다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 감사 기록, Audit Log 탭, 확인 창의 인수 표, 도구 오류의 디버그 로그.

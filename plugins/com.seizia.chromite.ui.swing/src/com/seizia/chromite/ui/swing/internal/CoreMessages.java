@@ -238,6 +238,8 @@ public class CoreMessages extends NLS {
     public static String options_query_history;
     public static String options_keep_history;
     public static String options_keep_history_hint;
+    public static String options_history_outside;
+    public static String options_history_outside_hint;
     public static String options_query_library;
     public static String options_keep_runs;
     public static String options_keep_runs_hint;

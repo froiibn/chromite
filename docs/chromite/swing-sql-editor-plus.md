@@ -35,6 +35,7 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
 | `.../SqlPlanExplainer.java` | 계획기로 문장들의 예상 계획을 구하는 Job |
 | `.../ActualPlanReceiver.java` | 실행 중 계획 결과 집합을 계획으로, 나머지는 결과 표로 보내는 수신기 |
 | `.../QueryHistoryExport.java`, `QueryHistoryDateRange.java`, `QueryHistoryReads.java` | 기록 내보내기, 기간의 날짜 고르기, "Changes only"의 읽기 판정 |
+| `.../QueryHistoryRecorder.java`, `QueryHistoryTransactions.java`, `QueryHistoryAgent.java` | 쿼리 창 밖의 변경: 기록하는 처리기, 문장마다 트랜잭션이 어떻게 끝났는지, 에이전트 감사 기록의 변경 |
 | `.../QueryHistory.java`, `QueryHistoryDialog.java` | 쿼리 기록 저장소(작업 공간 `.metadata/chromite-query-history.jsonl`)와 Query History 창 |
 | `.../SqlEditCommands.java` | Format SQL, 대소문자, 주석, 들여쓰기, Edit > Advanced 메뉴, 서식 설정 |
 | `.../SqlTemplates.java`, `SqlTemplatesPage.java` | 템플릿 저장소·넣기와 Options의 Templates 탭 |
@@ -567,7 +568,8 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
   ([swing-query-library.md](swing-query-library.md) "매개변수 대화상자와 바인딩 하나로", 2026-11-08 전에는 값을 SQL 리터럴로 넣은 글자).
   실제 계획 결과 집합은 행 수에 넣지 않는다.
 - 저장은 작업 공간 `.metadata/chromite-query-history.jsonl`에 기록마다 JSON 한 줄 덧붙이기다. 실행할 때마다 파일 전체를 다시 쓰지 않고,
-  비정상 종료되어도 그때까지 남는다. 처음 읽을 때 보관 기간이 지난 기록과 깨진 줄을 빼고 다시 쓴다. 최대 20,000개.
+  비정상 종료되어도 그때까지 남는다. 처음 읽을 때 보관 기간이 지난 기록과 깨진 줄을 빼고 다시 쓴다. 20,000개를 넘으면 오래된 조회부터 버리고, 변경은 100,000개까지 남긴다
+  (아래 "쿼리 창 밖의 변경"의 "한도").
 - 보관 기간: Tools > Options > General > Query History "Keep history" (일, 기본 30, 0이면 기록하지 않음). 이 번들의 설정 저장소 키 `sqlEditor.history.retentionDays`.
 - Query History 창: 모달이 아닌 창 하나. 찾기(문장·연결·DB, 대소문자 무시), 연결, 기간(Today, Last 7 days, Last 30 days, All, Choose dates…), Changes only로 거르고,
   두 번 누르기·Enter·Open in Editor는 기록의 연결로 새 쿼리 창에 문장을 넣고, Execute는 넣고 실행한다. 연결을 지웠으면 연결 없이 연다.
@@ -577,7 +579,8 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 Query History 창의 **Export…**가 목록에 보이는 기록을 CSV나 엑셀 파일로 저장한다. 언제 어떤 연결에서 무엇을 실행했는지 남에게 건네는 용도다. 앱은 파일을 이 컴퓨터에
 쓰기만 하고 어디로도 보내지 않는다.
 
-- **무엇을 내보내나.** 찾기, 연결, 기간, Changes only로 거른 그대로다. 열은 시각(시간대 차이를 붙임), 연결, 데이터베이스, 문장, 바인딩 값, 행, 상태, 오류다.
+- **무엇을 내보내나.** 찾기, 연결, 기간, Changes only로 거른 그대로다. 열은 시각(시간대 차이를 붙임), 연결, 데이터베이스, 출처, 문장, 바인딩 값, 행, 상태, 오류,
+  트랜잭션, 로그인, OS 사용자, 컴퓨터다. 출처와 트랜잭션부터는 아래 "쿼리 창 밖의 변경"을 켠 동안의 기록에만 있다. 없는 칸은 비우고, 내보내는 사람과 컴퓨터로 채우지 않는다.
 - **기간의 "Choose dates…".** 시작일과 종료일을 고른다(두 날 모두 포함, 이 컴퓨터의 시간대). 고른 날짜는 닫힌 목록에 보인다.
 - **비밀번호는 가린다.** 문장과 오류는 `AISecretMask`([ai-agent.md](ai-agent.md))로, 이름이 비밀번호인 바인딩 값(`:new_password`)은 값 전체를 `***`로 쓴다. 오류가 그 값을 되풀이하면
   거기서도 가린다. 창의 목록과 기록 파일은 그대로다: 다시 실행하려면 원래 글자가 있어야 한다. `WHERE password = 'x'`처럼 데이터로 쓴 값은 가리지 않는다.
@@ -599,9 +602,8 @@ Query History 창의 **Export…**가 목록에 보이는 기록을 CSV나 엑�
 - 판정은 작업 스레드에서 문장마다 한 번만 한다. 끝나기 전의 문장은 목록에 보인다.
 - Oracle은 인수 없는 함수를 괄호 없이 부를 수 있어(`SELECT f FROM dual`) 열 이름과 구별되지 않는다. 이런 조회는 감춰진다.
 
-**파일에 없는 것.** 쿼리 창 밖에서 한 변경(결과 표의 저장, 개체 편집, 작업, 도구, Chromite Agent)은 기록에 없다. 저장 대화상자가 "Changes made outside query windows are not included."라고
-말한다. 로그인, 컴퓨터, 트랜잭션이 커밋되었는지도 없다. 프로시저나 트리거가 안에서 바꾼 것과 다른 프로그램에서 한 일은 알 수 없다. 기록 파일은 사용자가 고칠 수 있는 파일이라 위조를 막지
-못한다. 보관 기간(기본 30일)이 지난 기록은 지워지고, 창의 개수 글이 그 기간을 보인다.
+**파일에 없는 것.** 쿼리 창 밖에서 한 변경은 아래 설정을 켜야 기록된다. 꺼져 있으면 저장 대화상자가 "Changes made outside query windows are not included."라고 말하고, 켜져 있으면
+그래도 빠지는 것을 말한다. 기록 파일은 사용자가 고칠 수 있는 파일이라 위조를 막지 못한다. 보관 기간(기본 30일)이 지난 기록은 지워지고, 창의 개수 글이 그 기간을 보인다.
 
 확인(실제 앱, 만들어 넣은 기록):
 
@@ -614,6 +616,76 @@ Query History 창의 **Export…**가 목록에 보이는 기록을 CSV나 엑�
 | 날짜 고르기 | 두 날을 포함해 거름. 없는 날짜나 앞뒤가 바뀐 날짜는 OK가 꺼짐. 취소하면 전의 기간 |
 | 기록 19,991개 | 체크한 뒤 0.2초 안에 5,003개로 거름, 그 5,003개의 내보내기는 0.5초 안 |
 | 결과 표의 CSV·엑셀 내보내기 | 전과 같은 파일 이름 제안과 내용 |
+
+회귀 테스트는 실행하지 않았다(사용자 요청 없음).
+
+#### 쿼리 창 밖의 변경 (2026-12-27, 작업 810)
+
+Tools > Options > General > Query History의 **Also record changes made outside query windows**(기본 꺼짐)를 켜면 결과 표의 저장, 개체 변경, 작업, 도구가 실행한 변경도 쿼리 기록에
+남는다. 그때부터 모든 기록에 로그인, OS 사용자, 컴퓨터, 트랜잭션이 어떻게 끝났는지도 남는다. 바꾼 값이 작업 공간에 저장되므로 사용자가 고르게 했다. 어디로도 보내지 않는다.
+끄면 기록 파일과 창이 전과 같다.
+
+| 출처 | 무엇 | 어디서 오나 |
+|---|---|---|
+| Query window | 쿼리 창에서 실행한 문장(조회 포함) | 편집기(전과 같음) |
+| Results grid | 표에 저장한 행마다 문장 하나, 값이 들어간 글자 | `QueryHistoryRecorder` |
+| Object change | 탐색기와 디자이너가 만든 DDL | 〃 |
+| Task | SQL 스크립트 작업, 예약한 라이브러리 쿼리 | 〃 |
+| Tool | 유지 관리, 세션 끝내기 같은 도구 | 〃 |
+| Chromite Agent, MCP | 읽기가 아닌 도구 호출 | 감사 기록([ai-agent.md](ai-agent.md) "감사 기록")을 목록이 열 때 읽음 |
+
+- **한 곳에서 받는다.** `QueryHistoryRecorder`는 쿼리 관리자의 처리기다. 변경이 저마다 다른 코드에서 나가지만 모두 세션을 거치므로 기능마다 기록 코드를 넣지 않았다. 쿼리 창의 문장은
+  편집기가 자기 스레드를 표시하고 직접 남기므로 두 번 남지 않는다. 에이전트의 호출은 감사 기록에 이미 있어 다시 쓰지 않는다(`AIToolExecutor.isRunning`).
+- **빼는 것.** 앱이 스스로 하는 메타데이터 읽기, 조회, 세션 설정, 실행 계획 표, 서버 출력 읽기, 디버거의 문장.
+- **글자.** 창 밖의 문장은 비밀번호를 가리고 65,536자에서 잘라 저장한다(자른 자리에 표시와 전체 길이). 창 밖의 기록은 편집기에서 열 수만 있고 Execute는 꺼진다.
+- **에이전트의 기록**은 감사 기록에 있는 만큼이다: 문장은 2,000자까지, 행 수는 비고, 트랜잭션은 "Not known"이다. 문장이 없는 도구는 도구 이름과 인수가 보인다. 소요 시간은 확인을 기다린 시간을 포함한다. Clear History는 그 전의
+  호출을 목록에서 빼고 감사 기록은 건드리지 않는다.
+
+**트랜잭션** 칸은 넷 중 하나다. 틀린 답보다 "Not known"이 낫다. 이 때문에 DB에 더 묻지 않고, Chromite가 커밋하거나 롤백하는 일도 없다.
+
+| 값 | 언제 |
+|---|---|
+| Auto-commit | 자동 커밋 방식에서 실행했고 열린 트랜잭션이 없었음. 실패한 문장도 이 방식이면 이 값이다 |
+| Committed, Rolled back | 문장이 든 트랜잭션의 커밋이나 롤백이 성공한 것을 Chromite가 봄. 저장점까지 롤백하면 그 뒤의 문장만 Rolled back |
+| Not known | 아직 열려 있음, 세션이 끊기거나 닫힘, 답을 받지 못한 커밋, 앱이 먼저 끝남, 트랜잭션을 끝냈을 수 있는 다른 문장이 사이에 있음 |
+
+- 자동 커밋이라도 `BEGIN`을 실행한 뒤의 문장은 그 트랜잭션의 끝을 따른다. 프로시저 호출이나 블록이 트랜잭션을 열어 두었는지는 쿼리 관리자가 실행 뒤에 이미 받은 답으로 안다.
+- MySQL, MariaDB, Oracle처럼 DDL이 스스로 커밋하는 DB에서 트랜잭션 안의 DDL과 그 앞의 문장은, 나중에 롤백하면 "Not known"이다. 커밋하면 "Committed"다.
+- 안에서 `COMMIT`하는 블록, 커밋 방식을 바꾸는 `SET autocommit`, SQL Server에서 트랜잭션까지 롤백한 오류 뒤도 "Not known"이다.
+- 결과는 트랜잭션이 끝난 뒤에 알 수 있어 기록 파일에 새 줄(`{"outcomeOf": [...], "transaction": "COMMITTED"}`)로 덧붙인다. 그 줄이 없으면 "Not known"으로 읽는다.
+- 저장점까지의 롤백이 어느 문장부터인지 알도록 `JDBCExecutionContext.setSavepoint`가 저장점을 쿼리 관리자에 알린다(전에는 롤백만 알림).
+
+**한도.** 20,000개를 넘으면 오래된 조회부터 버리고, 변경은 100,000개까지 남긴다. 문장을 모두 합쳐 1억 자를 넘어도 오래된 것부터 버린다(큰 값이 많은 저장이 메모리를 채우지 않게).
+잰 값(변경 하나가 약 100자, 최대 힙 1 GB):
+
+| 기록 | 파일 | 처음 읽기 | 메모리 |
+|---|---|---|---|
+| 20,000개 | 8.7 MB | 0.1~0.2초 | 5~6 MB |
+| 100,000개 | 44~46 MB | 0.4~0.9초 | 30 MB |
+
+기록 읽기와 쓰기는 UI 스레드에서 하지 않는다. 100,000개를 여는 동안 UI가 멈춘 가장 긴 시간은 0.07초, Changes only로 거를 때는 0.1초였다.
+
+**켜도 없는 것.** 가져오거나 복사한 행과 PostgreSQL COPY, 외부 도구(백업 등), 비밀번호를 바꾸는 창의 문장, 프로시저나 트리거가 안에서 바꾼 것, 다른 프로그램에서 한 일. 파일을 고치는 것을 막지
+못하고, 회사 정책으로 이 설정을 강제하는 것은 아직 없다. 스키마 비교의 스크립트는 쿼리 창에서 실행하므로 Query window로 남는다.
+
+확인(실제 앱, SQLite, PostgreSQL 17, SQL Server 2022, MariaDB 11, Oracle 23.26의 시험 객체):
+
+| 확인한 것 | 결과 |
+|---|---|
+| 설정 끔: 쿼리 창과 표 저장 | 쿼리 창의 문장만, 새 항목 없음. 창의 열도 전과 같음 |
+| 표 저장, 탐색기의 표 삭제와 같은 명령, SQL 스크립트 작업, VACUUM | 출처와 결과가 맞음. 작업 안의 `SELECT`는 기록하지 않음 |
+| 자동 커밋에서 `BEGIN` … `COMMIT` / `ROLLBACK`, 한 번에 실행한 세 문장 | Committed / Rolled back |
+| 저장점까지 롤백한 뒤 커밋(PostgreSQL, SQL Server) | 그 사이 문장만 Rolled back, 나머지 Committed |
+| 중단된 PostgreSQL 트랜잭션의 `COMMIT` | Rolled back |
+| 트랜잭션 안에서 세션이 끊김 | Not known |
+| 트랜잭션 안의 DDL 뒤 `ROLLBACK`(MariaDB, Oracle), 안에서 커밋하는 Oracle 블록 | DDL과 그 앞은 Not known, 뒤의 문장은 Rolled back |
+| 트랜잭션을 열어 둔 SQL Server 프로시저, `XACT_ABORT` 오류 | 프로시저와 중단된 트랜잭션의 문장은 Not known, 열린 뒤의 문장은 그 끝을 따름 |
+| 표에 저장한 접속 문자열의 비밀번호 | 기록 파일, CSV, 엑셀에 없음(`***`) |
+| 70,000자 값 저장 | 65,536자와 잘렸다는 표시 |
+| 에이전트의 `runSql`, `insertRows`(가짜 로컬 모델) | 감사 기록에서 한 번만 보임. Clear History 뒤 목록에서 사라짐 |
+| 앱을 다시 시작 | 결과 줄이 합쳐져 같은 값 |
+
+확인하지 못한 것: 예약한 라이브러리 쿼리, MCP, MySQL 서버.
 
 회귀 테스트는 실행하지 않았다(사용자 요청 없음).
 
@@ -974,3 +1046,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   행 수·값 목록·내보내기, 저장 뒤 새로 고침.
 - 2026-12-27 `chromite/task-810-history-export`(작업 810): "기록 내보내기", 기간의 날짜 고르기, Changes only. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Query History 창의
   거르기, 결과 표의 CSV·엑셀 내보내기와 Excel에서 열기(쓰기 코드를 함께 씀).
+- 2026-12-27 `chromite/task-810-record-changes`(작업 810): "쿼리 창 밖의 변경". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 기록의 저장과 읽기, Query History 창, 기록 내보내기,
+  Clear History, 쿼리 창의 실행, 설정을 켰을 때 결과 표 저장·개체 변경·작업·도구, Chromite Agent의 도구 실행, 저장점을 쓰는 데이터 전송.

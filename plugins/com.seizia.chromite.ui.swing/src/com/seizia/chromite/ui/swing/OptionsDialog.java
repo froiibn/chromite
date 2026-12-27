@@ -211,6 +211,7 @@ final class OptionsDialog extends JDialog {
     private final JSpinner delaySpinner;
     private final JSpinner historyDaysSpinner = new JSpinner(new SpinnerNumberModel(
         Math.min(QueryHistory.getRetentionDays(), QueryHistory.MAX_RETENTION_DAYS), 0, QueryHistory.MAX_RETENTION_DAYS, 1));
+    private final JCheckBox historyOutsideBox = new JCheckBox(CoreMessages.options_history_outside);
     private final JComboBox<String> formatterCombo = new JComboBox<>(new String[]{CoreMessages.options_formatter_default, CoreMessages.options_formatter_compact});
     private final JComboBox<String> keywordCaseCombo = new JComboBox<>(new String[]{
         CoreMessages.options_case_database, CoreMessages.options_case_upper, CoreMessages.options_case_lower, CoreMessages.options_case_as_typed});
@@ -333,6 +334,8 @@ final class OptionsDialog extends JDialog {
         row = addRow(form, row, null, confirmDropSqlBox, null);
         row = addSection(form, row, CoreMessages.options_query_history);
         row = addRow(form, row, CoreMessages.options_keep_history, historyDaysSpinner, CoreMessages.options_keep_history_hint);
+        historyOutsideBox.setSelected(QueryHistory.isRecordingOutside());
+        row = addRow(form, row, null, historyOutsideBox, CoreMessages.options_history_outside_hint);
         row = addSection(form, row, CoreMessages.options_query_library);
         row = addRow(form, row, CoreMessages.options_keep_runs, libraryHistoryRunsSpinner, CoreMessages.options_keep_runs_hint);
         row = addRow(form, row, CoreMessages.options_keep_days, libraryHistoryDaysSpinner, CoreMessages.options_keep_days_hint);
@@ -1001,9 +1004,17 @@ final class OptionsDialog extends JDialog {
             () -> SqlCompletionPopup.setAutoActivationDelay(((Number) delaySpinner.getValue()).intValue()),
             () -> delaySpinner.setValue(getSavedDelay())));
         state.add(OptionsSaving.part(CoreMessages.options_query_history,
-            () -> OptionsSaving.differs(historyDaysSpinner.getValue(), getSavedHistoryDays()),
-            () -> QueryHistory.setRetentionDays(((Number) historyDaysSpinner.getValue()).intValue()),
-            () -> historyDaysSpinner.setValue(getSavedHistoryDays())));
+            () -> OptionsSaving.differs(historyDaysSpinner.getValue(), getSavedHistoryDays())
+                + OptionsSaving.differs(historyOutsideBox.isSelected(), QueryHistory.isRecordingOutside()),
+            () -> {
+                QueryHistory.setRetentionDays(((Number) historyDaysSpinner.getValue()).intValue());
+                QueryHistory.setRecordingOutside(historyOutsideBox.isSelected());
+                QueryHistoryRecorder.update();
+            },
+            () -> {
+                historyDaysSpinner.setValue(getSavedHistoryDays());
+                historyOutsideBox.setSelected(QueryHistory.isRecordingOutside());
+            }));
         state.add(OptionsSaving.part(CoreMessages.options_query_library,
             () -> OptionsSaving.differs(libraryHistoryRunsSpinner.getValue(), QueryLibraryHistory.getMaxRuns())
                 + OptionsSaving.differs(libraryHistoryDaysSpinner.getValue(), QueryLibraryHistory.getMaxDays())
