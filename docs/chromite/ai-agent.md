@@ -1624,6 +1624,35 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 남은 것: 단일 연결 설정이고 자동 커밋이면 호출은 사용자의 세션에서 문장마다 커밋된다. 둘째 키에서 거부해도 첫 키의 변경은 남고, `transactionNote`가 이미 커밋됐다고
 알린다. 다른 실패도 같다.
 
+### 트리거가 있는 테이블의 행 도구 (2026-12-28, 작업 942)
+
+**문제.** SQL Server는 트리거의 답(행 수, 결과, 오류)을 문장 자신의 행 수보다 먼저 보낸다. 행 도구는 `executeUpdate`를 썼고, 이것은 결과가 있으면 실패하고 첫 행 수에서 멈춘다.
+
+| 트리거가 하는 일 | `insertRows`·`updateRows`·`deleteRows`, 전 | 지금 |
+|---|---|---|
+| `SELECT`(`SET NOCOUNT ON`이 있어도 같음) | 오류 "A result set was generated for update.". 자동 커밋은 롤백, 열린 에이전트 트랜잭션에는 첫 행의 변경이 남음 | 성공, 맞는 행 수 |
+| 다른 테이블 3행을 `UPDATE`, `SELECT` | 성공, 틀린 행 수(두 행에 `inserted: 6`) | 성공, `inserted: 2` |
+| `UPDATE`, `SELECT`, `THROW` | **성공(`inserted: 6`)이라고 했지만 서버가 모두 롤백함** | 트리거의 오류 |
+| `UPDATE`, `SELECT`, `ROLLBACK` | 위와 같음 | 오류 "The transaction ended in the trigger…" |
+| `UPDATE`, `SELECT`, `RAISERROR`(16) | 성공, 오류를 알리지 않음 | 트리거의 오류. 자동 커밋은 롤백 |
+
+열린 에이전트 트랜잭션에서 `THROW`한 트리거는 트랜잭션까지 롤백한다. 이제 답의 `transactionNote`가 그것을 말한다.
+
+**고친 것.** `DataTools.executeRowChange`가 답을 끝까지 읽는다. 오류는 던지고, 마지막 행 수를 문장의 행 수로 쓴다. SQL Server 드라이버에서만 이렇게 한다. 다른 DB의 트리거는 결과를 내지 않고, 끝을
+알리지 않고 같은 답을 되풀이하는 드라이버가 있다. 표의 저장도 같은 방법이다([swing-grid-editing.md](swing-grid-editing.md) "행을 바꾸지 못한 저장").
+
+**`importCsv`와 `copyTable`.** 배치로 넣으므로 `SELECT`하는 트리거에서 같은 오류로 실패했고, 행 수도 틀릴 수 있었다(세 행에 `inserted: 9`). 드라이버에는 배치의 답을 하나씩 읽는 길이 없다. 행마다 문장을 보내면
+맞지만 느리다(왕복이 약 50ms인 연결에서 3,000행에 배치 0.3초, 한 행씩 155초). 그래서 첫 행만 따로 보내고, 트리거가 결과를 냈을 때만 나머지도 한 행씩 보낸다. 트리거가 있는지를 카탈로그에서 묻지 않는 까닭: 뷰 아래
+테이블의 트리거가 보이지 않고, 결과를 내지 않는 흔한 트리거까지 느려진다.
+
+**남은 것**
+
+- 첫 행에는 결과를 내지 않고 뒤의 행에만 내는 트리거에서는 `importCsv`·`copyTable`이 전처럼 실패하거나 행 수를 잘못 말한다. 실패하면 넣은 행은 다른 실패처럼 처리된다.
+- `INSTEAD OF` 트리거가 행을 넣지 않아도 서버는 그 행을 센다.
+- jTDS와 Sybase 드라이버는 확인하지 못했고 전과 같다.
+
+확인: SQL Server 2022, 자동 커밋과 열린 에이전트 트랜잭션, 다른 연결에서 행을 읽음. 회귀 테스트는 실행하지 않았다.
+
 ### 감사 기록
 
 모든 도구 호출(거부·막힘 포함)을 작업 공간 `.metadata/chromite-ai/audit.jsonl`에 JSON 한 줄씩 덧붙인다.
@@ -4109,6 +4138,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 942(`chromite/task-942-agent-trigger-rows`): SQL Server의 트리거가 낸 답을 끝까지 읽음("트리거가 있는 테이블의 행 도구"). 트리거가 롤백한 변경을 성공이라고 답했다. `model.ai.tools`의 `DataTools`,
+  `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`(채팅과 MCP)
 - 2026-12-28 작업 936(`chromite/task-936-agent-bc-dates`): PostgreSQL `timestamptz` 열에 글이 말하는 순간을 넣음("시간대가 있는 시각"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `timestamptz` 열에 쓰는
   `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`.
 - 2026-12-28 작업 936(`chromite/task-936-agent-bc-dates`): 기원전 날짜를 ` BC`와 함께 읽고 씀. Oracle의 날짜 키가 행을 찾고, 내보낸 파일에 Oracle의 시간대가 있는 시각이 글로 나감
