@@ -58,6 +58,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 ## 화면
 
 - 위: 원본·대상 줄마다 연결 / 데이터베이스 / 스키마 콤보, 오른쪽에 Compare(비교)·Swap(바꾸기).
+  - 콤보는 창에 맞추어 줄고 늘어난다. 잘린 이름은 도구 설명에 있다. 탭이 800픽셀보다 좁으면 스키마가 둘째 줄로, 단추가 그 아래로 간다(데이터 비교와 같은
+    `CompareSidePicker.foldWhenNarrow`). 전에는 콤보가 가장 긴 이름보다 좁아지지 않아 양쪽 끝의 연결과 비교 단추가 잘렸다.
   - 단계는 모델 계층(`DBSObjectContainer.getPrimaryChildType`)으로 정한다. 카탈로그만 있는 DB(MySQL)는 스키마 콤보가, 스키마만 있는 DB(Oracle)는
     데이터베이스 콤보가, 둘 다 없는 DB(SQLite)는 둘 다 꺼진다. 시스템 스키마(`pg_catalog`, `sys` 등)는 목록에서 뺀다.
     다만 Object Explorer에서 고른 곳, 바꾸기로 옮긴 곳, 연결의 기본값이면 넣는다.
@@ -1385,3 +1387,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   ([mysql-generated-columns.md](mysql-generated-columns.md)). `cmp.simple`·`ext.mysql`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 작업 875(`chromite/task-875-compare-system-schema`): 시스템 데이터베이스나 스키마에서 열면 목록의 첫 번째 것이 말없이 원본이 되던 것을 고침(위 "화면").
   회귀 테스트는 실행하지 않았다.
+- 2026-12-27 작업 874(`chromite/task-874-schema-compare-narrow`): 좁은 창에서 고르는 칸을 두 줄로 두고 단추를 그 아래로 옮김(위 "화면"). 접는 일은 데이터 비교에서
+  `CompareSidePicker`로 옮겨 함께 쓴다. 회귀 테스트는 실행하지 않았다.

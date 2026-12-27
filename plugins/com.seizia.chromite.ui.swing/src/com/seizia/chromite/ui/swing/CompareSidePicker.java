@@ -43,11 +43,14 @@ import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -66,6 +69,8 @@ import java.util.function.Function;
  * - 2026-12-27 좁은 창에서는 스키마와 테이블을 다음 줄에 둠: 테이블 칸이 창 밖으로 잘려 고를 수 없었다 (작업 833)
  * - 2026-12-27 누른 테이블이 시스템 스키마에 있으면 목록의 첫 스키마를 골라 같은 이름의 다른 테이블을 비교하던 것을 고침: 바라는 곳은 시스템이라도
  *   목록에 넣고, 찾지 못하면 비워 두고 이유를 알림({@link #getMissing}) (작업 875)
+ * - 2026-12-27 스키마 비교의 고르는 칸도 줄어들고 좁은 창에서 두 줄이 됨({@link #foldWhenNarrow}): 이름이 길거나 창이 좁으면 연결 칸과
+ *   비교 단추가 창 밖으로 잘렸다 (작업 874)
  */
 final class CompareSidePicker {
 
@@ -119,12 +124,10 @@ final class CompareSidePicker {
         setRenderer(schemaCombo, Choice::toString, CompareMessages.compare_choose_schema, schemaCombo::isEnabled);
         setRenderer(tableCombo, Choice::toString, CompareMessages.compare_choose_table, tableCombo::isEnabled);
         for (JComboBox<?> combo : List.of(connectionCombo, databaseCombo, schemaCombo, tableCombo)) {
-            combo.setPreferredSize(new Dimension(UIScale.scale(withTables ? 170 : 200), combo.getPreferredSize().height));
-            if (withTables) {
-                // Four of them in a row: names get cut
-                combo.setMinimumSize(new Dimension(UIScale.scale(combo == tableCombo ? 90 : 50), combo.getPreferredSize().height));
-                combo.addActionListener(e -> combo.setToolTipText(getName(combo.getSelectedItem())));
-            }
+            combo.setPreferredSize(new Dimension(UIScale.scale(170), combo.getPreferredSize().height));
+            // Up to four of them in a row: names get cut
+            combo.setMinimumSize(new Dimension(UIScale.scale(combo == tableCombo ? 90 : 50), combo.getPreferredSize().height));
+            combo.addActionListener(e -> combo.setToolTipText(getName(combo.getSelectedItem())));
         }
         databaseCombo.setEnabled(false);
         schemaCombo.setEnabled(false);
@@ -182,8 +185,24 @@ final class CompareSidePicker {
         this.otherSide = otherSide;
     }
 
-    void addRow(@NotNull JPanel form, int row, @NotNull String label) {
-        addRow(form, row, label, false);
+    /**
+     * Fills the form of both sides, and again whenever the tab gets narrower or wider than a width.
+     *
+     * @param fillForm its argument is whether the form is folded: {@link #addRow} takes two lines for a side
+     */
+    static void foldWhenNarrow(@NotNull JComponent tab, int minWideWidth, @NotNull Consumer<Boolean> fillForm) {
+        fillForm.accept(false);
+        tab.addComponentListener(new ComponentAdapter() {
+            private boolean folded;
+
+            @Override
+            public void componentResized(ComponentEvent e) {
+                if (folded != tab.getWidth() < UIScale.scale(minWideWidth)) {
+                    folded = !folded;
+                    fillForm.accept(folded);
+                }
+            }
+        });
     }
 
     /**
@@ -197,14 +216,21 @@ final class CompareSidePicker {
         constraints.gridx = 0;
         form.add(new JLabel(label), constraints);
         addCombo(form, connectionCombo, constraints, 1);
-        addLabeledCombo(form, CompareMessages.compare_label_database, databaseCombo, constraints);
+        constraints.gridx++;
+        form.add(new JLabel(CompareMessages.compare_label_database), constraints);
+        addCombo(form, databaseCombo, constraints, 1);
         if (folded) {
             constraints.gridx = -1;
             constraints.gridy++;
             // Apart from the other side
             constraints.insets.bottom = UIScale.scale(8);
         }
-        addLabeledCombo(form, CompareMessages.compare_label_schema, schemaCombo, constraints);
+        constraints.gridx++;
+        form.add(new JLabel(CompareMessages.compare_label_schema), constraints);
+        if (folded && !withTables) {
+            constraints.gridwidth = GridBagConstraints.REMAINDER;
+        }
+        addCombo(form, schemaCombo, constraints, 1);
         if (withTables) {
             // The names of tables are the longest
             constraints.gridx++;
@@ -213,18 +239,10 @@ final class CompareSidePicker {
         }
     }
 
-    private void addLabeledCombo(@NotNull JPanel form, @NotNull String label, @NotNull JComboBox<?> combo, @NotNull GridBagConstraints constraints) {
-        constraints.gridx++;
-        form.add(new JLabel(label), constraints);
-        addCombo(form, combo, constraints, 1);
-    }
-
     private void addCombo(@NotNull JPanel form, @NotNull JComboBox<?> combo, @NotNull GridBagConstraints constraints, int weight) {
         constraints.gridx++;
-        if (withTables) {
-            constraints.fill = GridBagConstraints.HORIZONTAL;
-            constraints.weightx = weight;
-        }
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.weightx = weight;
         form.add(combo, constraints);
         constraints.fill = GridBagConstraints.NONE;
         constraints.weightx = 0;
