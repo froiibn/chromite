@@ -38,7 +38,8 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 727, docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
  * - 2026-12-27 취소된 문장이 적용되었는지 모를 때 {@code script_canceled_partial_lost}, {@code script_canceled_lost}
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
- * - 2026-12-27 {@code transfer_duplicates_skipped} (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-27 {@code transfer_duplicates_skipped}(작업 915)를 지움: 모델의 글을 함께 씀 (작업 919,
+ *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  */
 public class ToolsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ToolsMessages"; //$NON-NLS-1$
@@ -72,7 +73,6 @@ public class ToolsMessages extends NLS {
     public static String transfer_column_status;
     public static String transfer_column_rows;
     public static String transfer_column_message;
-    public static String transfer_duplicates_skipped;
 
     public static String export_output_bom;
     public static String export_output_single_file;

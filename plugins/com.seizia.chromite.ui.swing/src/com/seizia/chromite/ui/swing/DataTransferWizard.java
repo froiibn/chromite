@@ -115,6 +115,8 @@ import java.util.Map;
  * - 2026-12-27 오류 없이 끝난 전송은 취소를 눌렀어도 성공. 다 넣은 뒤의 취소가 "취소됨"으로 보였다 (작업 883,
  *   docs/chromite/swing-data-transfer.md "취소한 전송의 오류")
  * - 2026-12-27 끝난 행의 메시지 칸에 건너뛴 중복 행의 수 (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-27 그 칸에 INSERT 변형이 넣지 않은 행의 수도. 글은 저장된 작업의 결과와 같은 것을 씀 (작업 919,
+ *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -836,8 +838,7 @@ abstract class DataTransferWizard extends JDialog {
         // No statistics after a successful transfer means no rows (an empty table)
         row.rows = rows >= 0 ? String.valueOf(rows) : state == PipeState.SUCCESS ? "0" : "";
         if (state == PipeState.SUCCESS) {
-            long duplicates = row.pipe.getConsumer() instanceof DatabaseTransferConsumer consumer ? consumer.getDuplicateRowsSkipped() : 0;
-            row.message = duplicates > 0 ? NLS.bind(ToolsMessages.transfer_duplicates_skipped, duplicates) : "";
+            row.message = CommonUtils.notEmpty(DatabaseTransferConsumer.describeRowsLeftOut(List.of(row.pipe)));
             try {
                 String result = describeResult(row.pipe);
                 if (result != null) {

@@ -117,8 +117,10 @@ import java.util.Map;
  * - 2026-12-27 자동 커밋 넣기를 취소했을 때 결과를 모르는 행을 알림({@link #describeInDoubt}). 드라이버가 스스로 만든 취소·시간 초과 오류(SQL Server)는
  *   한 행짜리 문장도 결과를 모름: 전에는 그 행을 쓰이지 않은 것으로 보고 다시 시도를 물었다 (작업 908,
  *   docs/chromite/swing-data-transfer.md "자동 커밋 넣기의 취소")
- * - 2026-12-27 중복이라 건너뛴 행의 수를 실행 로그에 남기고 돌려줌({@link #getDuplicateRowsSkipped}). 전에는 말없이 빠졌다 (작업 915,
+ * - 2026-12-27 중복이라 건너뛴 행의 수를 실행 로그에 남기고 돌려줌({@link #describeRowsLeftOut}). 전에는 말없이 빠졌다 (작업 915,
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-27 INSERT 변형(INSERT IGNORE 등)이 넣지 않은 행의 수도 같은 곳에 알림. 마법사와 저장된 작업이 같은 글을 쓰도록
+ *   글을 여기서 만듦({@link #describeRowsLeftOut}) (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -598,6 +600,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                             }
                         } else {
                             stopWhenOutcomeUnknown(e);
+                        }
+                        if (executeBatch.getAppliedRowCount() > 0
+                            && options.get(DBSDataManipulator.OPTION_INSERT_REPLACE_METHOD) instanceof DBDInsertReplaceMethod method
+                            && method.isLeavingRowsOut()) {
+                            // These rows stay, but the counts of a failed execution are lost with it
+                            statistics.addRowsLeftOut(-1);
                         }
                         // After a skip the rows that follow the failed ones are inserted at once: left in the batch, the
                         // last execution's were dropped when the batch closed
@@ -1303,6 +1311,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         if (!last && duplicateRowsSkipped > 0) {
             log.info("Duplicate rows skipped in " + getTargetName() + ": " + duplicateRowsSkipped);
         }
+        if (!last && statistics.getRowsLeftOut() > 0) {
+            log.info("Rows not inserted into " + getTargetName() + " by the INSERT variant: "
+                + (statistics.isRowsLeftOutPartial() ? "at least " : "") + statistics.getRowsLeftOut());
+        }
         if (last && error == null) {
             try {
                 if (settings.hasPostTransferActions()
@@ -1553,10 +1565,30 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
-     * @return the rows "Ignore duplicate rows" left out because of a unique key
+     * The rows that did not reach the tables without anyone being asked about them: left out by "Ignore duplicate rows" because of a
+     * unique key, or by the INSERT variant of the destination.
+     *
+     * @return null when there are none, or nothing is known of them
      */
-    public long getDuplicateRowsSkipped() {
-        return duplicateRowsSkipped;
+    @Nullable
+    public static String describeRowsLeftOut(@NotNull List<DataTransferPipe> pipes) {
+        long duplicates = 0;
+        DBCStatistics total = new DBCStatistics();
+        for (DataTransferPipe pipe : pipes) {
+            if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
+                duplicates += consumer.duplicateRowsSkipped;
+                total.accumulate(consumer.statistics);
+            }
+        }
+        List<String> texts = new ArrayList<>();
+        if (duplicates > 0) {
+            texts.add(NLS.bind(DTMessages.database_transfer_consumer_duplicates_skipped, duplicates));
+        }
+        if (total.getRowsLeftOut() > 0) {
+            texts.add(NLS.bind(total.isRowsLeftOutPartial() ? DTMessages.database_transfer_consumer_left_out_partial
+                : DTMessages.database_transfer_consumer_left_out, total.getRowsLeftOut()));
+        }
+        return texts.isEmpty() ? null : String.join(", ", texts);
     }
 
     private class PreviewBatch implements DBSDataManipulator.ExecuteBatch {

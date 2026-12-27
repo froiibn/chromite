@@ -44,6 +44,8 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 건너뛴 중복 행의 수(database_transfer_consumer_duplicates_skipped) 추가
  *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-27 INSERT 변형이 넣지 않은 행의 수(database_transfer_consumer_left_out, _partial) 추가
+ *   (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -150,6 +152,8 @@ public class DTMessages extends NLS {
     public static String sql_script_task_single_session;
 
     public static String database_transfer_consumer_duplicates_skipped;
+    public static String database_transfer_consumer_left_out;
+    public static String database_transfer_consumer_left_out_partial;
     public static String database_transfer_consumer_txn_before;
     public static String database_transfer_consumer_rolled_back_title;
     public static String database_transfer_consumer_rolled_back;

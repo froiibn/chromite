@@ -56,6 +56,8 @@ import java.util.Map;
  * - 2026-12-27 Chromite: 스크립트의 키 값을 방언의 {@code getRowKeyOperand}가 리터럴에 정한 글로 씀. SQL Server의 {@code varchar} 키가
  *   {@code CAST(N'ss' AS varchar(8000))} 대신 {@code 'ss'}로 보인다. 실행하는 문장은 그대로다 (작업 856,
  *   docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
+ * - 2026-12-27 Chromite: 문장마다 보낸 행 수와 드라이버가 답한 수를 하위 클래스에 알림({@link #rowsExecuted}). 답이 없는(음수) 수를 1로
+ *   세기 전의 값이라, 모르는 것을 모른다고 할 수 있다 (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -228,7 +230,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                         if (actions == null && statementsInBatch > 0) {
                             failFrom = applied;
                             failTo = rowIndex;
-                            flushBatch(statistics, statement);
+                            flushBatch(statistics, statement, 1);
                             applied = rowIndex;
                         }
                         DBUtils.closeSafely(statement);
@@ -260,6 +262,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                             statistics.addExecuteTime(System.currentTimeMillis() - startTime);
 
                             long rowCount = statement.getUpdateRowCount();
+                            rowsExecuted(statistics, 1, rowCount);
                             if (rowCount >= 0) {
                                 statistics.addRowsUpdated(rowCount);
                             }
@@ -291,7 +294,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                 if (actions == null) {
                     failFrom = applied;
                     failTo = values.size();
-                    flushBatch(statistics, statement);
+                    flushBatch(statistics, statement, 1);
                 }
                 DBUtils.closeSafely(statement);
                 statement = null;
@@ -385,12 +388,22 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         return formatted.toString();
     }
 
-    void flushBatch(DBCStatistics statistics, DBCStatement statement) throws DBCException {
+    /**
+     * Called for each executed statement, to count what its rows became.
+     *
+     * @param rowsSent      rows the statement carried
+     * @param rowsAnswered  affected rows as the driver told them, below zero when it did not
+     */
+    protected void rowsExecuted(@NotNull DBCStatistics statistics, int rowsSent, long rowsAnswered) {
+    }
+
+    void flushBatch(DBCStatistics statistics, DBCStatement statement, int rowsPerStatement) throws DBCException {
         long startTime = System.currentTimeMillis();
         long[] updatedRows = statement.executeStatementBatch();
         statistics.addExecuteTime(System.currentTimeMillis() - startTime);
         if (!ArrayUtils.isEmpty(updatedRows)) {
             for (long rows : updatedRows) {
+                rowsExecuted(statistics, rowsPerStatement, rows);
                 if (rows < 0) {
                     // In some cases (e.g. JDBC API) negative means "unknown".
                     // "Statement.SUCCESS_NO_INFO — the command was processed successfully, but the number of rows affected is unknown"
@@ -402,6 +415,8 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                 }
                 statistics.addRowsUpdated(rows);
             }
+        } else {
+            rowsExecuted(statistics, rowsPerStatement, -1);
         }
         saveExecuteWarnings(statistics, statement);
     }

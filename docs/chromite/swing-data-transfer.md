@@ -556,6 +556,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 - **테이블 복사 넣기 설정(SWT `DatabaseConsumerPageLoadSettings`):** 조건은 SWT와 같다.
   - 중복 키일 때: 대상 방언의 INSERT 변형(`getSupportedInsertReplaceMethodsDescriptors`: MariaDB·MySQL `REPLACE INTO`/`INSERT IGNORE`/`ON DUPLICATE KEY UPDATE`,
     PostgreSQL `ON CONFLICT DO NOTHING`/`ON CONFLICT DO UPDATE SET` 등). 변형이 없는 대상(SQL Server, Oracle)은 꺼지고 도구 설명에 이유. 대량 로드를 켜면 꺼진다.
+    행을 말없이 빼는 변형은 아래 "INSERT 변형이 넣지 않은 행".
   - 고유 키를 어기는 행 건너뛰기: 행을 하나씩 삽입할 때만(일괄 처리는 한꺼번에 실패), 대량 로드가 아닐 때만. 어떤 오류가 고유 키 위반인지는
     아래 "고유 키를 어기는 행만 건너뛰기".
   - 여러 행 INSERT에 값을 직접 쓰기(매개 변수 없음): 여러 행 INSERT를 켜고 대상 드라이버가 문장 바인딩을 쓸 때만(SWT도 다른 드라이버에서는 숨김).
@@ -1337,8 +1338,29 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 
   SQLite에서는 빈 칸이 NULL이 아닌 값으로 들어가고 앱의 세션이 외래 키를 검사하지 않아 3번과 7번이 들어갔다. 제약 하나씩 어긴 INSERT로 오류의 종류도 확인했다: 여섯 DB 모두
   기본 키, UNIQUE, 고유 인덱스만 고유 키 위반이다. 예약 실행은 SQL Server의 3번, SQLite의 6번 행에서 실패로 끝났다. 1586은 일으켜 보지 못했다.
-- 바꾸지 않은 것: DB가 스스로 건너뛰는 "중복 키일 때"의 변형. MySQL·MariaDB `INSERT IGNORE`는 외래 키·CHECK를 어긴 행을 버리고, NULL은 0으로, 긴 글은 잘라 넣는다. SQLite
-  `INSERT OR IGNORE`는 CHECK·NOT NULL을 어긴 행도 버린다. 둘 다 앱에는 오류가 오지 않는다.
+- DB가 스스로 건너뛰는 "중복 키일 때"의 변형은 아래 "INSERT 변형이 넣지 않은 행".
+
+## INSERT 변형이 넣지 않은 행 (2026-12-27, 작업 919)
+
+- 증상: "중복 키일 때"를 `INSERT IGNORE`로 둔 넣기가 행을 버려도 "성공"만 보였다. DB가 스스로 건너뛰므로 앱에는 오류가 오지 않고, 이름은 중복만 다루는 것처럼 읽힌다.
+
+| 변형 | 오류 없이 빼는 행 | 그 밖의 오류 |
+|---|---|---|
+| MySQL·MariaDB `INSERT IGNORE` | 중복, CHECK, 외래 키 | NOT NULL 열의 NULL은 0 등으로, 긴 글은 잘라서 넣음 |
+| SQLite `INSERT OR IGNORE` | 중복, CHECK, NOT NULL | 오류 |
+
+- 수: 보낸 행 수에서 드라이버가 답한 영향 행 수를 뺀다. 문장마다(일괄 처리의 문장, 여러 행 INSERT, 한 행씩) `ExecuteBatchImpl.rowsExecuted`가 알리고,
+  `ExecuteInsertBatchImpl`이 행을 빼는 변형(`DBDInsertReplaceMethod.isLeavingRowsOut`)일 때만 `DBCStatistics.getRowsLeftOut`에 더한다. `REPLACE INTO`,
+  `ON DUPLICATE KEY UPDATE`는 바꾼 행을 저마다의 방법으로 세므로(MySQL은 2) 세지 않는다.
+- 모르는 수: 드라이버가 수를 답하지 않은 문장(`SUCCESS_NO_INFO`)과, 실패한 실행에서 이미 들어간 행(그 실행의 수는 오류와 함께 사라짐)이 있으면 "행을 N개 이상 넣지 않음".
+  아는 수가 0이면 아무 말도 하지 않는다.
+- 알리는 곳: 중복 행의 수와 같다(실행 로그, 저장된 작업의 결과 글, 마법사의 메시지 칸). 글은 `DatabaseTransferConsumer.describeRowsLeftOut` 한 곳에서 만든다.
+- 이름: MySQL·MariaDB "INSERT IGNORE(다른 오류도 무시, 값이 바뀔 수 있음)", SQLite "INSERT OR IGNORE(NOT NULL·CHECK 위반도 무시)". 확장점의 `label`이라 결과의 SQL 생성 메뉴에도
+  같은 이름이 나온다.
+- 확인(시험 서버와 SQLite 파일). 일괄 처리, 3행짜리 여러 행 INSERT, 한 행씩에서 모두 같은 수였다: MariaDB·MySQL 8행 중 3(중복, CHECK, 외래 키), SQLite 2(중복, CHECK).
+  MariaDB 드라이버의 `rewriteBatchedStatements`·`useBulkStmts`를 켜도 같았다. `REPLACE INTO`, `ON DUPLICATE KEY UPDATE`, `INSERT OR REPLACE`는 수를 말하지 않았다.
+  MySQL Connector/J로는 확인하지 못했다.
+- 바뀐 값의 수는 알리지 않는다. `getWarnings`가 행마다 1265·1048을 주지만, MySQL의 일괄 처리에서는 마지막 문장의 경고만 온다.
 
 ## 실패한 내보내기는 다 된 것처럼 보이지 않음 (2026-12-27, 작업 892)
 
@@ -1744,3 +1766,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 대상의 넣기에서 고유 키를 어기는 행 건너뛰기.
 - 2026-12-27 글 열이나 CSV의 값을 Oracle `FLOAT` 열에 넣을 때 `Float`으로 어림하지 않음(작업 917, `chromite/task-917-oracle-float-exact`, [swing-grid-editing.md](swing-grid-editing.md) "Oracle FLOAT 칸에 친 값").
   회귀 테스트는 실행하지 않았다.
+- 2026-12-27 `INSERT IGNORE`처럼 행을 오류 없이 빼는 변형이 넣지 않은 행의 수를 알리고, 이름이 무엇을 더 무시하는지 말함(작업 919,
+  `chromite/task-919-insert-ignore-count`), 위 "INSERT 변형이 넣지 않은 행". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: "중복 키일 때"를 고른 테이블 복사와 저장된 작업, 결과의 SQL 생성
+  메뉴의 이름, 데이터 전송 밖에서 같은 일괄 INSERT를 쓰는 기능(수를 세지 않음).
