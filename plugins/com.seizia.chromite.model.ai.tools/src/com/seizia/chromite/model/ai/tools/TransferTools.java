@@ -42,6 +42,7 @@ import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
+import com.seizia.chromite.model.exec.DBExecUtils;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -100,6 +101,9 @@ import java.util.Map;
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  * - 2026-12-27 {@code copyTable}의 {@code createTarget}이 MySQL/MariaDB·Oracle에서 열린 에이전트 트랜잭션을 커밋하기 전에 물음
  *   ({@link #findPendingTransactions}) (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-27 만든 대상 테이블이 실패한 {@code copyTable} 뒤에 남으면 결과가 말함({@link #describeCreatedTable}): DDL을 바로 커밋하는 DB에서는
+ *   롤백이 {@code CREATE TABLE}을 되돌리지 않는데, 자동 커밋에서는 오류만 답했고 수동 커밋에서는 커밋되지 않았다고 했다 (작업 829,
+ *   docs/chromite/ai-agent.md "배치의 부분 실패")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -502,21 +506,39 @@ public class TransferTools extends AgentTool
             }
             return null;
         });
-        int inserted = AgentSql.run(context.getMonitor(), target, AgentArgs.getString(args, "database"), AgentSql.Mode.ATOMIC, (connection, runner) -> {
-            AgentNames.QName name = AgentNames.resolve(connection, targetFamily, targetTable);
-            String quoted = name.quoted(targetDs);
-            if (createTarget) {
-                try (Statement statement = connection.createStatement()) {
-                    statement.execute("CREATE TABLE " + quoted + " (\n    " + String.join(",\n    ", createColumns) + "\n)");
+        // Only where the server commits the CREATE TABLE at once: the table it created, or may have created without answering
+        String[] createdTable = new String[1];
+        boolean[] createUnanswered = new boolean[1];
+        int inserted;
+        try {
+            inserted = AgentSql.run(context.getMonitor(), target, AgentArgs.getString(args, "database"), AgentSql.Mode.ATOMIC, (connection, runner) -> {
+                AgentNames.QName name = AgentNames.resolve(connection, targetFamily, targetTable);
+                String quoted = name.quoted(targetDs);
+                if (createTarget) {
+                    boolean committedAtOnce = connection.getMetaData().dataDefinitionCausesTransactionCommit();
+                    try (Statement statement = connection.createStatement()) {
+                        statement.execute("CREATE TABLE " + quoted + " (\n    " + String.join(",\n    ", createColumns) + "\n)");
+                    } catch (SQLException e) {
+                        if (committedAtOnce && DBExecUtils.isAnswerLost(targetDs, e)) {
+                            createdTable[0] = quoted;
+                            createUnanswered[0] = true;
+                        }
+                        throw e;
+                    }
+                    if (committedAtOnce) {
+                        createdTable[0] = quoted;
+                    }
                 }
-            }
-            AgentValues.TableColumns columns = AgentValues.columns(connection, quoted);
-            List<String> targetColumns = new ArrayList<>();
-            for (String column : columnNames) {
-                targetColumns.add(columns.column(column));
-            }
-            return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, quoted, columns, targetColumns, rows);
-        });
+                AgentValues.TableColumns columns = AgentValues.columns(connection, quoted);
+                List<String> targetColumns = new ArrayList<>();
+                for (String column : columnNames) {
+                    targetColumns.add(columns.column(column));
+                }
+                return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, quoted, columns, targetColumns, rows);
+            });
+        } catch (DBException e) {
+            throw createdTable[0] == null ? e : describeCreatedTable(e, createdTable[0], createUnanswered[0], targetFamily);
+        }
         JsonObject json = new JsonObject();
         json.addProperty("source", source.getName() + ": " + sourceTable);
         json.addProperty("target", target.getName() + ": " + targetTable);
@@ -525,6 +547,48 @@ public class TransferTools extends AgentTool
         json.addProperty("truncated", truncated[0]);
         QueryTools.addTransactionState(target, json);
         return json;
+    }
+
+    /**
+     * Says in the result of a failed copy that its target table was created and stays: no rollback, neither the call's own
+     * nor a later one of the agent's transaction, takes back a CREATE TABLE that the server committed at once. The table is
+     * not dropped here: that is the user's decision.
+     *
+     * @param unanswered the connection was lost before the server answered the CREATE TABLE
+     * @return the error with the result; the given one when it carries one already (the call ran in an open transaction)
+     */
+    @NotNull
+    private static DBException describeCreatedTable(
+        @NotNull DBException error,
+        @NotNull String table,
+        boolean unanswered,
+        @NotNull DbFamily family
+    ) {
+        JsonObject partial = AgentSql.getPartialResult(error);
+        JsonObject result = partial == null ? new JsonObject() : partial;
+        String note;
+        if (unanswered) {
+            note = "The server did not answer the CREATE TABLE of " + table + ": it is not known whether the table exists. No rows were sent.";
+        } else {
+            result.addProperty("createdTable", table);
+            note = "Table " + table + " was created and stays: this database commits a CREATE TABLE at once, and no rollback removes it. ";
+            if (partial != null) {
+                note += "transactionNote is about the rows, not about the table.";
+            } else if (error instanceof AgentSql.CommitUnansweredException) {
+                note += "It is not known whether its rows were saved.";
+            } else if (family == DbFamily.MYSQL || family == DbFamily.MARIADB) {
+                note += "The rows this call inserted were rolled back, unless the table's engine has no transactions (such as MyISAM).";
+            } else {
+                note += "The rows this call inserted were rolled back.";
+            }
+        }
+        result.addProperty("createdTableNote", note + " Check it before copying again, and ask the user before dropping it.");
+        if (partial != null) {
+            return error;
+        }
+        String message = AIToolExecutor.getMessage(error);
+        SQLException cause = error.getCause() instanceof SQLException e ? e : new SQLException(message, error);
+        return new DBException(message, new AgentSql.PartialResultException(message, cause, result, false));
     }
 
     // Same family: the source type name with its length; otherwise a portable type for the JDBC type

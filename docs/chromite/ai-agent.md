@@ -3049,6 +3049,11 @@ SQL 도구(`runSql` 등)는 JDBC를 직접 읽는다(`AgentSql.Runner.execute`, 
   보호와 측정 호출의 매번 롤백, 자동 커밋 연결에서 `insertRows`·`importCsv`·`copyTable`이 자기 호출을 묶은 트랜잭션을 오류 때 롤백(`runAtomic`, 위
   "쓰기 도구의 커밋"). 앞의 둘은 쓰기가 없거나 되돌리는 것이 목적이고, 셋째는 이 호출이 시작한 자기 트랜잭션만 되돌린다(열린 에이전트 트랜잭션이 있으면
   `ATOMIC`도 그 안에서 실행하고 롤백하지 않음). 그 결과는 "Nothing this call did was kept"로 알린다.
+- **`copyTable`이 만든 테이블**(2026-12-27, 작업 829): DDL을 바로 커밋하는 DB(드라이버의 `dataDefinitionCausesTransactionCommit`: MySQL, MariaDB, Oracle)에서는 `createTarget`의
+  `CREATE TABLE` 뒤에 실패하면 테이블이 남는다. 어떤 롤백도 되돌리지 못한다. 결과가 `createdTable`(테이블 이름)과 `createdTableNote`로 말한다: 테이블은 남고, 이 호출이 넣은 행은
+  롤백되었다(트랜잭션이 없는 엔진은 제외). 열린 트랜잭션이나 수동 커밋이면 행은 `transactionNote`가 말하는 대로다. 답이 오지 않은 커밋이면 행을, 답이 오지 않은 `CREATE`면 테이블을
+  모른다고 한다. 도구는 테이블을 지우지 않는다. 전에는 자동 커밋에서 오류만 답했고, 수동 커밋에서는 실행한 것이 모두 커밋되지 않았다고 했다. `CREATE`가 롤백되는 DB(PostgreSQL, SQL Server,
+  SQLite)의 결과는 그대로다.
 - **`runScript`**: 문장(드라이버 구분자로 나눈 것)마다 실행하는 것은 그대로다(2026-11-12 앱 변경 #88부터 SQL Server는 `GO` 배치마다, 아래 "runScript의 실행 단위"). 실패한 문장이 있으면 호출을 오류로 끝내되 문장마다의 결과를 모두 돌려준다
   (요약 "1 of 3 statements failed; statement 2: … (1 statement(s) after it ran)" 또는 "(the script stopped there)"). 실패한 문장 안에서 오류 뒤가 실행됐으면
   그 문장 항목에 `steps`·`ranAfterError`가 붙는다. `stopOnError=false`로 실패 뒤 문장이 실행됐으면 `ranAfterError`.
@@ -3952,6 +3957,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 2026-12-27 MySQL/MariaDB·Oracle의 암묵적 커밋을 모든 도구에서 먼저 물음(`copyTable`의 `createTarget`, `runLibraryQuery`, 주석 뒤의 DDL, DDL이 아닌 문장), 오류와 함께 끝난
   트랜잭션을 "이미 커밋됨"이라고 하지 않음, 공유 세션에서 실패한 `ATOMIC` 호출에 `transactionNote`를 붙임, `insertRows`·`importCsv`의 설명을 고침(작업 817, "암묵적 커밋 앞의
   질문"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트의 SQL·DDL·라이브러리 쿼리·표 복사 호출의 질문, 실패한 호출의 결과
+- 2026-12-27 `copyTable`의 `createTarget`이 만든 테이블이 실패 뒤에 남으면 결과가 말함(작업 829, `chromite/task-829-copytable-created-note`, "배치의 부분 실패").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB·Oracle에서 실패한 `copyTable`의 결과와 감사 기록
 - 2026-12-27 `runSql`과 문장이 하나인 `runScript`의 질문에 바뀔 행과 되돌리기 스크립트(작업 767, `chromite/task-767-undo-agent`, [undo-script.md](undo-script.md) "Chromite Agent").
   에이전트의 세션을 기다리는 동안에도 취소가 듣는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 확인 대화상자, "항상 허용", 도구 카드, 감사 기록, MCP 호출의 취소.
 - 2026-12-27 `listRoutines`가 PostgreSQL과 SQL Server의 프로시저를 `FUNCTION`으로 적던 것을 고치고, 이름이 같은 함수와 프로시저를 각각 적음(작업 780,
