@@ -626,6 +626,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
     private static String getPropertyLabel(@NotNull SchemaCompareItem.Property property) {
         return switch (property) {
             case TYPE -> CompareMessages.compare_property_type;
+            case COLLATION -> CompareMessages.compare_property_collation;
             case NULLABLE -> CompareMessages.compare_property_nullable;
             case DEFAULT -> CompareMessages.compare_property_default;
             case AUTO_GENERATED -> CompareMessages.compare_property_auto_generated;

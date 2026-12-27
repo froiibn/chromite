@@ -39,6 +39,7 @@ import com.seizia.chromite.model.preferences.DBPPropertySource;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSAttributeCollation;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAssociation;
@@ -203,6 +204,8 @@ import java.util.regex.Pattern;
  * - 2026-12-26 대상이 키를 CREATE TABLE에서만 받으면(SQLite) DB가 키로 만든 인덱스를 그 키로 읽음({@link #getUniqueKeys}). 전에는 일반 인덱스로
  *   읽어 스크립트가 SQLite가 거절하는 {@code CREATE/DROP INDEX sqlite_autoindex_…}를 썼다 (결함 731, docs/chromite/schema-compare.md
  *   "ALTER TABLE이 없는 대상의 키")
+ * - 2026-12-27 열의 정렬 규칙을 같은 종류 DB에서 비교함. MySQL·MariaDB의 문자 집합 차이도 이것으로 나온다. 전에는 같다고 나왔다
+ *   (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  */
 public final class SchemaComparer {
 
@@ -906,6 +909,12 @@ public final class SchemaComparer {
                 child.addDifference(SchemaCompareItem.Property.TYPE, sameText && sourceSchemaType != null ? sourceSchemaType : sourceType,
                     sameText && targetSchemaType != null ? targetSchemaType : targetType);
             }
+            String sourceCollation = sameDialect ? getCollationName(sourceColumn) : null;
+            String targetCollation = sameDialect ? getCollationName(targetColumn) : null;
+            // A column that becomes text gets the source's collation with its new type
+            if (sourceCollation != null && targetCollation != null && !sourceCollation.equalsIgnoreCase(targetCollation)) {
+                child.addDifference(SchemaCompareItem.Property.COLLATION, sourceCollation, targetCollation);
+            }
             if (sourceColumn.isRequired() != targetColumn.isRequired()) {
                 child.addDifference(SchemaCompareItem.Property.NULLABLE, nullability(sourceColumn), nullability(targetColumn));
             }
@@ -929,6 +938,15 @@ public final class SchemaComparer {
                 item.addChild(child);
             }
         }
+    }
+
+    /**
+     * The collation of a text column, or null (other types, and drivers that don't say it).
+     */
+    @Nullable
+    static String getCollationName(@NotNull DBSEntityAttribute column) {
+        return column instanceof DBSAttributeCollation collation && !CommonUtils.isEmpty(collation.getCollationName())
+            ? collation.getCollationName() : null;
     }
 
     /**

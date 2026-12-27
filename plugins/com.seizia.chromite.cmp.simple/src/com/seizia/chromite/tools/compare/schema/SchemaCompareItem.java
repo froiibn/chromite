@@ -39,6 +39,8 @@ import java.util.List;
  *   둘 다 전에는 비교하지 않아 스크립트로 만든 테이블에서 빠져도 다시 비교하면 같다고 나왔다.
  * - 2026-12-20 설명(DESCRIPTION: SQL Server MS_Description, PostgreSQL·Oracle COMMENT, MySQL COMMENT) 차이와 자식이 있는 항목의 자기 선택
  *   ({@link #isOwnSelected})을 추가했다. 전에는 설명만 다른 객체가 같다고 나왔다 (작업 607, docs/chromite/schema-compare.md "설명")
+ * - 2026-12-27 열의 정렬 규칙(COLLATION) 차이를 추가했다. MySQL·MariaDB에서는 문자 집합도 이것이 정한다
+ *   (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  */
 public final class SchemaCompareItem {
 
@@ -66,6 +68,7 @@ public final class SchemaCompareItem {
      */
     public enum Property {
         TYPE,
+        COLLATION,
         NULLABLE,
         DEFAULT,
         AUTO_GENERATED,

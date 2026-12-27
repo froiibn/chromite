@@ -43,6 +43,8 @@ import org.eclipse.osgi.util.NLS;
  *   객체에 스크립트가 설명을 넣지 않는다는 주석 (작업 607, docs/chromite/schema-compare.md "설명")
  * - 2026-12-20 {@code script_foreign_key_not_remade}: 스크립트가 외래 키가 기대는 키·테이블·열을 아주 지워 그 외래 키도 지우고 다시
  *   만들지 않는다는 주석 (결함 616, docs/chromite/schema-compare.md "참조되는 키의 외래 키")
+ * - 2026-12-27 {@code script_collation_*}, {@code script_cannot_change_collation}, {@code script_charset_*}: 열의 정렬 규칙과 문자 집합이
+ *   원본과 달라지거나 바뀔 때의 주석 (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -64,6 +66,12 @@ public class SchemaCompareMessages extends NLS {
     public static String script_type_not_found;
     public static String script_type_not_found_table;
     public static String script_type_not_found_object;
+    public static String script_collation_not_found;
+    public static String script_collation_not_found_default;
+    public static String script_collation_target_default;
+    public static String script_cannot_change_collation;
+    public static String script_charset_widened;
+    public static String script_charset_narrowed;
     public static String script_view_recreated_table;
     public static String script_view_recreated_columns;
     public static String script_view_indexes_recreated;
