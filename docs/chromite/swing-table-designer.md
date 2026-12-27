@@ -180,7 +180,7 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
   - `TableDesignSession.save`: 실패했는데 적용된 문장이 없으면 전처럼 변경을 대기로 둔다(고쳐서 다시 저장). 적용된 문장이 있으면 적용하지 못한 변경의 스크립트를 만든 뒤
     남은 변경을 버리고(`resetChanges`) `PartialSaveException`을 던진다. 테이블은 알린 뒤에 DB에서 다시 읽는다(`readSaved`, `FORCE_REFRESH`).
   - `TableDesignerPanel.save`: 오류 창에 "'…'의 변경 중 일부를 적용한 뒤 저장이 실패했습니다 … 적용함: … 적용하지 못함: …"과 원래 오류를 보인다(`designer_error_save_partial`).
-    저장하는 중에 연결이 끊겼으면 마지막에 보낸 문장이 적용되었는지 알 수 없으므로 나머지를 "적용하지 못했거나 적용되었는지 알 수 없음"으로 보인다(`designer_error_save_partial_lost`, 작업 803).
+    저장하는 중에 연결이 끊겼거나 드라이버가 시간 초과로 멈췄으면(SQL Server, 작업 879) 마지막에 보낸 문장이 적용되었는지 알 수 없으므로 나머지를 "적용하지 못했거나 적용되었는지 알 수 없음"으로 보인다(`designer_error_save_partial_lost`, 작업 803).
     커밋의 답이 오지 않은 경우에도 이 글을 보인다(`SwingPlatformUI.showPartialError`, 작업 844). 전에는 오류만 보여 앞에 적용한 문장을 알 수 없었다.
 - 결정: 적용하지 못한 변경은 디자이너에 남기지 않는다. DB에서 다시 읽은 객체는 새 객체라 옛 객체에 걸린 명령을 그대로 둘 수 없다. 대신 그 문장을 창에 보여 다시 할 수 있게 한다.
 

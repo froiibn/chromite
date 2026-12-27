@@ -104,6 +104,8 @@ import java.util.Map;
  * - 2026-12-27 만든 대상 테이블이 실패한 {@code copyTable} 뒤에 남으면 결과가 말함({@link #describeCreatedTable}): DDL을 바로 커밋하는 DB에서는
  *   롤백이 {@code CREATE TABLE}을 되돌리지 않는데, 자동 커밋에서는 오류만 답했고 수동 커밋에서는 커밋되지 않았다고 했다 (작업 829,
  *   docs/chromite/ai-agent.md "배치의 부분 실패")
+ * - 2026-12-27 서버가 멈춘 CREATE TABLE(시간 한도, KILL QUERY)은 만들어졌을 수 있다고 하지 않음 (작업 879,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -519,7 +521,7 @@ public class TransferTools extends AgentTool
                     try (Statement statement = connection.createStatement()) {
                         statement.execute("CREATE TABLE " + quoted + " (\n    " + String.join(",\n    ", createColumns) + "\n)");
                     } catch (SQLException e) {
-                        if (committedAtOnce && DBExecUtils.isAnswerLost(targetDs, e)) {
+                        if (committedAtOnce && DBExecUtils.isStatementAnswerLost(targetDs, e)) {
                             createdTable[0] = quoted;
                             createUnanswered[0] = true;
                         }

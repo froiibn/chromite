@@ -407,7 +407,7 @@ SQL Server만이 아니다. 같은 꼴의 가상 폴더가 있는 PostgreSQL(Ind
 여러 개체를 지우거나 유지 관리 명령을 실행하다 하나가 실패하면 앞의 것은 이미 적용되어 있다. 전에는 실패한 개체와 오류만 보여, 앞의 것이 지워졌는지 알 수 없었다.
 
 - 오류 창의 첫 문장(실패한 개체) 뒤에 "적용함"과 "적용하지 못함"의 문장을 보인다(`SwingPlatformUI.showPartialError`, `script_error_partial`). 적용한 문장이 없으면 전과 같다.
-- 연결이 끊겼으면 둘째 목록의 제목이 "적용하지 못했거나 적용되었는지 알 수 없음"이다(`script_error_partial_lost`).
+- 연결이 끊겼거나 드라이버가 시간 초과로 멈췄으면(SQL Server) 둘째 목록의 제목이 "적용하지 못했거나 적용되었는지 알 수 없음"이다(`script_error_partial_lost`).
 - 커밋의 답이 오지 않았으면 "삭제하지 못했습니다" 같은 첫 문장은 빠지지만 두 목록은 남는다([transactions.md](transactions.md) "답이 오지 않은 커밋").
 - 유지 관리 명령은 남은 문장의 수를 `ObjectMaintenanceActions.ExecutionException.getAppliedCount`로 받는다. 수동 커밋이고 DDL이 되돌려지는 DB는 롤백하므로 0이고, 앞에 끝난 데이터베이스의 문장은
   센다(PostgreSQL에서 여러 데이터베이스의 개체를 골랐을 때).

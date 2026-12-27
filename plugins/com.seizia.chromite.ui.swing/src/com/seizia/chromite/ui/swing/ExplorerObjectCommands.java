@@ -226,6 +226,8 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-explorer-object-actions.md "실행 중 취소")
  * - 2026-12-27 {@link #runChange}가 여러 문장 가운데서 실패해도 적용한 문장과 하지 않은 문장을 알림. 전에는 실패한 개체의 이름만 보였다 (작업 844,
  *   docs/chromite/swing-explorer-object-actions.md "실행 중 실패")
+ * - 2026-12-27 서버가 멈춘 문장(시간 한도, KILL QUERY)은 적용되었는지 알 수 없다고 하지 않음 (작업 879,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class ExplorerObjectCommands {
 
@@ -1349,7 +1351,7 @@ final class ExplorerObjectCommands {
             } else {
                 DBPDataSource dataSource = current[0] == null ? null : current[0].getDataSource();
                 SwingPlatformUI.showPartialError(title, message, NLS.bind(
-                    DBExecUtils.isAnswerLost(dataSource, e) ? ToolsMessages.script_error_partial_lost : ToolsMessages.script_error_partial,
+                    DBExecUtils.isStatementAnswerLost(dataSource, e) ? ToolsMessages.script_error_partial_lost : ToolsMessages.script_error_partial,
                     partial.appliedScript().strip(), partial.notAppliedScript().strip()), e);
             }
             return false;
