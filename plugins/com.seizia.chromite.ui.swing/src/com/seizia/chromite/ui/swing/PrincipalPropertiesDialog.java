@@ -60,6 +60,7 @@ import java.util.regex.Pattern;
  * - 2026-11-06 최초 작성 (docs/chromite/swing-security.md)
  * - 2026-11-08 기본 권한 탭(PostgreSQL ALTER DEFAULT PRIVILEGES), 일반 탭의 자원 제한(MySQL/MariaDB) (docs/chromite/swing-security.md)
  * - 2026-11-16 자원 제한 칸이 숫자만 받음({@link NumberInputFilter}, 앱 변경 #142). 읽은 값(-1)은 그대로 보이고 그대로 두면 저장된다
+ * - 2026-12-27 일부만 적용된 뒤의 OK가 적용한 문장(CREATE USER 등)을 다시 보내지 않음 (작업 839, docs/chromite/swing-security.md "일부만 적용된 뒤")
  */
 final class PrincipalPropertiesDialog extends JDialog {
 
@@ -72,6 +73,8 @@ final class PrincipalPropertiesDialog extends JDialog {
     private final SecurityDialect dialect;
     private final SecurityPrincipal original;
     private final SecurityPrincipal edited;
+    /** What stayed from an OK that failed or was canceled in the middle */
+    private final List<SecurityStatement> applied = new ArrayList<>();
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     private final ObjectExplorerPanel explorer;
     @Nullable
@@ -140,7 +143,7 @@ final class PrincipalPropertiesDialog extends JDialog {
         scriptButton.addActionListener(e -> {
             List<SecurityStatement> statements = collectStatements();
             if (statements != null) {
-                SecurityCommands.showScript(this, getTitle(), dialect, statements, queryWindows);
+                SecurityCommands.showScript(this, getTitle(), dialect, statements, applied, queryWindows);
             }
         });
         JButton okButton = new JButton(ToolsMessages.button_ok);
@@ -629,9 +632,9 @@ final class PrincipalPropertiesDialog extends JDialog {
         if (statements == null) {
             return;
         }
-        SecurityCommands.ApplyResult result = SecurityCommands.applyScript(this, getTitle(), dialect, statements, queryWindows,
+        SecurityCommands.ApplyResult result = SecurityCommands.applyScript(this, getTitle(), dialect, statements, applied, queryWindows,
             explorer, folder, original.getObject());
-        // The password is only kept until it is executed or the dialog closes
+        // The password is not kept longer than its field, which goes with the dialog (as does the statement of it in applied)
         edited.setPassword(null);
         if (result == SecurityCommands.ApplyResult.EXECUTED) {
             dispose();

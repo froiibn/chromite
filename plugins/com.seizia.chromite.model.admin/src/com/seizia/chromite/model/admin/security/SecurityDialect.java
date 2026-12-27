@@ -82,6 +82,8 @@ import java.util.Set;
  * - 2026-12-27 실패한 문장 뒤의 롤백도 실패하면 처음 오류를 알림. 전에는 롤백의 오류가 그것을 가렸다 (작업 814, docs/chromite/swing-security.md)
  * - 2026-12-27 {@link #execute}: 문장 사이에서 취소하면 롤백하고 취소로 알림. 되돌릴 수 없는 문장은 몇 개가 적용됐는지 알림
  *   ({@link CanceledChangesException}). 전에는 취소 전의 문장을 커밋하고 다 적용한 것처럼 끝났다 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
+ * - 2026-12-27 {@link ExecutionException#getAppliedCount}: 실패한 문장 앞에 남은 문장의 수. 창이 그 문장을 다시 보내지 않는다
+ *   (작업 839, docs/chromite/swing-security.md "일부만 적용된 뒤")
  */
 public abstract class SecurityDialect {
 
@@ -122,15 +124,24 @@ public abstract class SecurityDialect {
     public static final class ExecutionException extends DBDatabaseException {
         @NotNull
         private final SecurityStatement statement;
+        private final int appliedCount;
 
-        ExecutionException(@NotNull SecurityStatement statement, @NotNull Throwable cause, @NotNull DBPDataSource dataSource) {
+        ExecutionException(@NotNull SecurityStatement statement, int appliedCount, @NotNull Throwable cause, @NotNull DBPDataSource dataSource) {
             super(cause.getMessage(), cause, dataSource);
             this.statement = statement;
+            this.appliedCount = appliedCount;
         }
 
         @NotNull
         public SecurityStatement getStatement() {
             return statement;
+        }
+
+        /**
+         * How many statements, from the start of the list, stay applied.
+         */
+        public int getAppliedCount() {
+            return appliedCount;
         }
     }
 
@@ -424,6 +435,8 @@ public abstract class SecurityDialect {
         try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Apply security changes")) { //$NON-NLS-1$
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(executionContext);
             boolean commit = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
+            // Read before the statements: a connection lost during one of them no longer answers
+            boolean undone = commit && !ObjectMaintenanceActions.isDdlCommitting(session);
             monitor.beginTask("Apply security changes", statements.size()); //$NON-NLS-1$
             String database = null;
             SecurityStatement current = null;
@@ -458,7 +471,7 @@ public abstract class SecurityDialect {
                     }
                 }
                 if (canceled) {
-                    int applied = commit && !ObjectMaintenanceActions.isDdlCommitting(session) ? 0 : executed;
+                    int applied = undone ? 0 : executed;
                     if (applied == 0) {
                         throw new DBInterruptedException("Canceled by the user"); //$NON-NLS-1$
                     } else if (applied < statements.size()) {
@@ -469,7 +482,8 @@ public abstract class SecurityDialect {
                 if (commit) {
                     rollback(txnManager, session);
                 }
-                throw current == null ? new DBDatabaseException(e, getDataSource()) : new ExecutionException(current, e, getDataSource());
+                throw current == null ? new DBDatabaseException(e, getDataSource())
+                    : new ExecutionException(current, undone ? 0 : executed, e, getDataSource());
             } finally {
                 monitor.done();
             }

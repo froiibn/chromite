@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.model.admin.security.PermissionGrid;
 import com.seizia.chromite.model.admin.security.Securable;
 import com.seizia.chromite.model.admin.security.SecurityDialect;
+import com.seizia.chromite.model.admin.security.SecurityStatement;
 import com.seizia.chromite.ui.swing.internal.SecurityMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.osgi.util.NLS;
@@ -42,6 +43,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-security.md)
+ * - 2026-12-27 일부만 적용된 뒤의 OK가 적용한 문장을 다시 보내지 않음 (작업 839, docs/chromite/swing-security.md "일부만 적용된 뒤")
  */
 final class ObjectPermissionsDialog extends JDialog {
 
@@ -55,6 +57,8 @@ final class ObjectPermissionsDialog extends JDialog {
     private final Securable securable;
     private final PermissionGrid<String> original;
     private final PermissionGrid<String> edited;
+    /** What stayed from an OK that failed or was canceled in the middle */
+    private final List<SecurityStatement> applied = new ArrayList<>();
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     private final ObjectExplorerPanel explorer;
     private final PermissionEditorPanel<String> editor;
@@ -84,7 +88,7 @@ final class ObjectPermissionsDialog extends JDialog {
 
         JButton scriptButton = new JButton(SecurityMessages.security_button_script);
         scriptButton.addActionListener(e -> SecurityCommands.showScript(this, getTitle(), dialect,
-            dialect.generateObjectScript(securable, original, edited), queryWindows));
+            dialect.generateObjectScript(securable, original, edited), applied, queryWindows));
         JButton okButton = new JButton(ToolsMessages.button_ok);
         okButton.addActionListener(e -> apply());
         JButton cancelButton = new JButton(ToolsMessages.button_cancel);
@@ -147,7 +151,7 @@ final class ObjectPermissionsDialog extends JDialog {
 
     private void apply() {
         if (SecurityCommands.applyScript(this, getTitle(), dialect, dialect.generateObjectScript(securable, original, edited),
-            queryWindows, explorer, null, null) == SecurityCommands.ApplyResult.EXECUTED) {
+            applied, queryWindows, explorer, null, null) == SecurityCommands.ApplyResult.EXECUTED) {
             dispose();
         }
     }
