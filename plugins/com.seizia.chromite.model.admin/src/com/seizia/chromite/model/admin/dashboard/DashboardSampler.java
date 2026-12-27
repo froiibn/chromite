@@ -87,6 +87,8 @@ import java.util.function.Function;
  *   "읽기·쓰기 전환을 모든 경로에서 거절")
  * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖이면 쓰는 차트 질의도 그 차트의 오류로 거절. 시간은 바뀌므로 기억하지 않고 새로 고칠 때마다 판단 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 차트 질의에서 CR로 끝낸 줄 주석이 뒤의 글을 삼키지 않게 함 (작업 860,
+ *   docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  */
 public final class DashboardSampler {
 
@@ -177,7 +179,8 @@ public final class DashboardSampler {
     ) throws DBException {
         Map<String, Object> values = new HashMap<>();
         long time = System.currentTimeMillis();
-        try (DBCStatement dbStat = session.prepareStatement(DBCStatementType.QUERY, mapQuery.getQueryText(), false, false, false)) {
+        String queryText = SQLScriptParser.fixLineFeeds(session.getDataSource(), mapQuery.getQueryText());
+        try (DBCStatement dbStat = session.prepareStatement(DBCStatementType.QUERY, queryText, false, false, false)) {
             if (dbStat.executeStatement()) {
                 try (DBCResultSet dbResults = dbStat.openResultSet()) {
                     time = System.currentTimeMillis();
@@ -283,8 +286,9 @@ public final class DashboardSampler {
             if (monitor.isCanceled()) {
                 break;
             }
-            checkReadOnly(session.getDataSource(), query.getQueryText());
-            try (DBCStatement dbStat = session.prepareStatement(DBCStatementType.QUERY, query.getQueryText(), false, false, false)) {
+            String queryText = SQLScriptParser.fixLineFeeds(session.getDataSource(), query.getQueryText());
+            checkReadOnly(session.getDataSource(), queryText);
+            try (DBCStatement dbStat = session.prepareStatement(DBCStatementType.QUERY, queryText, false, false, false)) {
                 if (dbStat.executeStatement()) {
                     try (DBCResultSet dbResults = dbStat.openResultSet()) {
                         if (dbResults != null) {

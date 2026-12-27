@@ -75,6 +75,8 @@ import java.util.function.BiConsumer;
  *   (작업 722, docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 세션이 하나인 연결에서 사용자가 자동 커밋에서 BEGIN으로 연 트랜잭션도 열린 트랜잭션으로 봄: 실패한 조회 쿼리가 그것을 중단시켰다
  *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-27 조회 쿼리에서 CR로 끝낸 줄 주석이 뒤의 글을 삼키지 않게 함 (작업 860,
+ *   docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  */
 final class QueryParameterLookup extends AbstractJob {
 
@@ -117,7 +119,7 @@ final class QueryParameterLookup extends AbstractJob {
     private final DBPDataSourceContainer container;
     @Nullable
     private final SqlEditorPanel.DefaultObjectNames defaults;
-    private final String sql;
+    private String sql;
     private final BiConsumer<List<Value>, String> reader;
 
     /**
@@ -147,6 +149,7 @@ final class QueryParameterLookup extends AbstractJob {
         String error = null;
         try {
             DBPDataSource dataSource = connect(monitor);
+            sql = SQLScriptParser.fixLineFeeds(dataSource, sql);
             checkReadOnly(dataSource);
             if (!monitor.isCanceled() && !confirmWrite(dataSource)) {
                 throw new DBException(ErrorMessages.error_canceled);

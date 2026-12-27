@@ -262,7 +262,7 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         @NotNull Map<String, Object> args
     ) throws SQLException, AIToolArgumentException {
         AgentNames.QName view = name(connection, family, args, "view");
-        String select = AgentSqlClassifier.stripTrailingDelimiter(AgentArgs.require(args, "select"));
+        String select = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "select"));
         QueryTools.requireReadOnly(dataSource, select, "createView");
         boolean replace = AgentArgs.getBoolean(args, "replace", false);
         String create = !replace ? "CREATE VIEW " : family == DbFamily.SQLSERVER ? "CREATE OR ALTER VIEW " : "CREATE OR REPLACE VIEW ";

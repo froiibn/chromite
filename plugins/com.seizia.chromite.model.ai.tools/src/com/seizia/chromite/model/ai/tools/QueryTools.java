@@ -168,7 +168,7 @@ public class QueryTools extends AgentTool
     private static JsonElement runReadOnlySql(@NotNull AIToolCallContext context, @NotNull Map<String, Object> args) throws DBException {
         DBPDataSourceContainer container = requireConnection(context);
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
-        String sql = AgentSqlClassifier.stripTrailingDelimiter(AgentArgs.require(args, "sql"));
+        String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "sql"));
         requireReadOnly(dataSource, sql, "runReadOnlySql");
         AgentLimits limits = AgentLimits.of(args);
         String database = AgentArgs.getString(args, "database");
@@ -372,7 +372,7 @@ public class QueryTools extends AgentTool
     private static JsonElement validate(@NotNull AIToolCallContext context, @NotNull Map<String, Object> args) throws DBException {
         DBPDataSourceContainer container = requireConnection(context);
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
-        String sql = AgentSqlClassifier.stripTrailingDelimiter(AgentArgs.require(args, "sql"));
+        String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "sql"));
         SQLQuery query = new SQLQuery(dataSource, sql);
         JsonObject json = new JsonObject();
         SQLQueryType type = query.getType();

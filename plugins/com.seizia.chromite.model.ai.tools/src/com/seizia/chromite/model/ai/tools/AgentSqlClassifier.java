@@ -121,6 +121,8 @@ import java.util.regex.Pattern;
    (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-27 {@link #implicitCommit}: 서버가 열린 트랜잭션을 스스로 커밋하는 문장을 첫 낱말로 앎. {@link QueryTools}가 글의 첫 글자만 비교하던
  *   것을 옮김 (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-27 {@link #stripTrailingDelimiter}: CR로 끝낸 줄 주석이 보낼 때 뒤의 글을 삼키지 않게 함. 판정한 WHERE를 서버가 주석으로 읽어
+ *   MariaDB·Oracle·SQLite에서 모든 행이 바뀌었다 (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  */
 public final class AgentSqlClassifier {
 
@@ -570,7 +572,7 @@ public final class AgentSqlClassifier {
      */
     @NotNull
     public static Verdict classify(@Nullable DBPDataSource dataSource, @NotNull String sql) {
-        String text = stripTrailingDelimiter(sql);
+        String text = stripTrailingDelimiter(dataSource, sql);
         Verdict verdict = proveRead(dataSource, text);
         if (!verdict.readOnly() || dataSource == null) {
             return verdict;
@@ -653,7 +655,7 @@ public final class AgentSqlClassifier {
      */
     @NotNull
     public static AIToolAccess access(@Nullable DBPDataSource dataSource, @NotNull String sql) {
-        String text = stripTrailingDelimiter(sql);
+        String text = stripTrailingDelimiter(dataSource, sql);
         List<String> parts = dataSource == null ? List.of(text) : QueryTools.splitScript(dataSource, text);
         if (parts.size() > 1) {
             AIToolAccess access = AIToolAccess.WRITE;
@@ -716,8 +718,8 @@ public final class AgentSqlClassifier {
      */
     @NotNull
     static String trimTrailingDelimiter(@Nullable DBPDataSource dataSource, @NotNull String sql) {
-        String text = stripTrailingDelimiter(sql);
-        if (dataSource == null || text.length() == sql.strip().length()) {
+        String text = stripTrailingDelimiter(dataSource, sql);
+        if (dataSource == null || !sql.stripTrailing().endsWith(SQLConstants.DEFAULT_STATEMENT_DELIMITER)) {
             return text;
         }
         List<String> statements = QueryTools.splitScript(dataSource, sql);
@@ -726,9 +728,15 @@ public final class AgentSqlClassifier {
             : text;
     }
 
+    /**
+     * The statement text without its trailing delimiters, with the line ends the script parser gives a statement
+     * ({@link SQLScriptParser#fixLineFeeds(DBPDataSource, String)}): on MySQL, MariaDB, Oracle and SQLite a lone CR does not end
+     * a {@code --} comment, so the server would drop the WHERE after it that was judged and shown. Without a data source the
+     * text is only judged, and judged again once connected.
+     */
     @NotNull
-    static String stripTrailingDelimiter(@NotNull String sql) {
-        String text = sql.strip();
+    static String stripTrailingDelimiter(@Nullable DBPDataSource dataSource, @NotNull String sql) {
+        String text = (dataSource == null ? sql : SQLScriptParser.fixLineFeeds(dataSource, sql)).strip();
         while (text.endsWith(";")) {
             text = text.substring(0, text.length() - 1).strip();
         }

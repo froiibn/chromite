@@ -191,6 +191,8 @@ import java.util.function.Predicate;
  * - 2026-12-27 {@link #setSavepoint}이 저장점을 쿼리 관리자에 알림: 그 저장점까지의 롤백만 알려져, 쿼리 기록이 어느 문장부터 롤백됐는지 알 수 없었다
  *   (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  * - 2026-12-27 {@link #isDdlCommitting} (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 {@link #filterBootstrapQueries}: 시작 쿼리에서 CR로 끝낸 줄 주석이 뒤의 글을 삼키지 않게 함 (작업 860,
+ *   docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -468,10 +470,14 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * "Ignore SQL errors" keeps its meaning: with it they are left out, logged and shown once per connect, and the rest
      * run; without it the open fails with the refusal naming them ({@link #connect}) before any of them is sent. Other
      * session settings and statements the check cannot judge (procedure calls, blocks) are sent as before.
+     * <p>
+     * On every connection the server gets the queries as the check reads them
+     * ({@link SQLScriptParser#fixLineFeeds(DBPDataSource, String)}).
      */
     @NotNull
     @Override
-    protected List<String> filterBootstrapQueries(@NotNull List<String> queries, boolean ignoreErrors) throws DBException {
+    protected List<String> filterBootstrapQueries(@NotNull List<String> bootstrapQueries, boolean ignoreErrors) throws DBException {
+        List<String> queries = bootstrapQueries.stream().map(query -> SQLScriptParser.fixLineFeeds(dataSource, query)).toList();
         boolean readOnly = dataSource.getContainer().isConnectionReadOnly();
         String writingRefusal = readOnly ? SQLReadOnlyCheck.getRefusedMessage() : DBPWriteHours.getRefusal(dataSource.getContainer());
         if (queries.isEmpty() || writingRefusal == null) {

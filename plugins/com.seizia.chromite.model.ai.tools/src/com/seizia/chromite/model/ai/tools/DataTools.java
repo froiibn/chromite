@@ -33,6 +33,7 @@ import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.exec.SessionSavepoints;
+import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -72,6 +73,8 @@ import java.util.Set;
  * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
  * - 2026-12-27 updateRows·deleteRows의 키 하나가 여러 행을 바꾸지 않음. NULL이 든 키, 부분 고유 인덱스, 상속한 테이블의 같은 키 등에서 여러
  *   행을 바꾸고 커밋했다 (작업 822, docs/chromite/ai-agent.md "키 하나는 한 행")
+ * - 2026-12-27 {@code sampleRows}·{@code countRows}의 {@code where}에서 CR로 끝낸 줄 주석이 뒤의 조건을 삼키지 않게 함
+ *   (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -116,7 +119,8 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         boolean objects = !"arrays".equalsIgnoreCase(AgentArgs.getString(args, "rowFormat"));
         return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
-            String sql = "SELECT * FROM " + name.quoted(dataSource) + where(args) + orderBy(args);
+            String sql = SQLScriptParser.fixLineFeeds(
+                dataSource, "SELECT * FROM " + name.quoted(dataSource) + where(args) + orderBy(args));
             QueryTools.requireReadOnly(dataSource, sql, "sampleRows");
             JsonObject members = new JsonObject();
             members.addProperty("table", name.display());
@@ -136,7 +140,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         String table = AgentArgs.require(args, "table");
         return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
-            String sql = "SELECT COUNT(*) FROM " + name.quoted(dataSource) + where(args);
+            String sql = SQLScriptParser.fixLineFeeds(dataSource, "SELECT COUNT(*) FROM " + name.quoted(dataSource) + where(args));
             QueryTools.requireReadOnly(dataSource, sql, "countRows");
             JsonObject rows = runner.query(connection, sql, null, new AgentLimits(1, 100, AgentLimits.DEFAULT_BYTES), false);
             JsonObject json = new JsonObject();
@@ -237,11 +241,12 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         @NotNull DBPDataSource dataSource,
         @NotNull Map<String, Object> args
     ) throws DBException {
-        String sqlA = AgentSqlClassifier.stripTrailingDelimiter(AgentArgs.require(args, "sqlA"));
-        String sqlB = AgentSqlClassifier.stripTrailingDelimiter(AgentArgs.require(args, "sqlB"));
+        String sqlA = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "sqlA"));
+        String rawB = AgentArgs.require(args, "sqlB");
         String otherName = AgentArgs.getString(args, "connectionB");
         DBPDataSourceContainer other = otherName == null ? container : AIToolConnections.find(otherName);
         DBPDataSource otherSource = AgentSql.connect(context.getMonitor(), other);
+        String sqlB = AgentSqlClassifier.stripTrailingDelimiter(otherSource, rawB);
         QueryTools.requireReadOnly(dataSource, sqlA, "compareQueryResults");
         QueryTools.requireReadOnly(otherSource, sqlB, "compareQueryResults");
         int maxRows = Math.max(1, Math.min(100_000, AgentArgs.getInt(args, AgentLimits.PARAM_LIMIT, 10_000)));

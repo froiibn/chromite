@@ -3638,14 +3638,39 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 |---|---|---|
 | SQL 스크립트 작업, 에이전트 `runScript` | CRLF | CR |
 | 쿼리 창(스크립트, 커서 문장, 선택), 편집기 문서에 CR이 있을 때 | CRLF | CR |
-| SQL Server의 문장이 둘 이상인 배치(쿼리 창, `runScript`), 에이전트 `runSql`의 한 문장 | CR (원문을 보냄) | 같음 |
+| SQL Server의 문장이 둘 이상인 배치(쿼리 창, `runScript`), 에이전트 `runSql`의 한 문장 | CR | 같음 |
 | 쿼리 창에 연 파일, 편집기에 끌어 놓은 글, `@include` 파일 | LF (읽을 때 줄바꿈을 `\n`으로 맞춤) | 같음 |
 
 - 되돌리기 스크립트는 문장에 줄바꿈 글자를 쓰지 않아(`SQLUndoScript`가 거절) 이 일과 상관없다. 네이티브 클라이언트의 스크립트 파일 실행은 파서를 쓰지 않는다.
 - 모듈 본문(`CREATE PROCEDURE` 등): PostgreSQL의 달러 따옴표 본문은 쓴 글 그대로 저장된다. SQL Server, MariaDB, Oracle은 본문도 코드라 줄 끝의 CR은 CRLF로 저장되고
   본문 안 문자열의 CR은 남는다. Oracle과 MariaDB는 줄 끝을 바꾸지 않으면 `--` 주석이 있는 본문이 깨진다(PLS-00905, 구문 오류).
-- 한계: 에이전트 `runSql`은 한 문장을 원문으로 보내므로, 주석이 CR에서 끝나지 않는 서버에서는 CR로 끝낸 줄 주석이 뒤의 글을 삼킨다.
-  `DELETE FROM t -- 글` CR `WHERE id = 1`은 MariaDB, Oracle, SQLite에서 모든 행을 지웠다. 앱의 검사는 WHERE가 있는 문장으로 읽는다.
+- 파서의 문장이 아니라 받은 글을 그대로 보내는 길은 아래 "원문을 보내는 길의 홀로 있는 CR".
+
+## 원문을 보내는 길의 홀로 있는 CR (2026-12-27, 작업 860)
+
+- 증상: 에이전트가 `DELETE FROM t -- 글` CR `WHERE id = 1`을 `runSql`로 실행하면 MariaDB, Oracle, SQLite에서 모든 행이 지워졌다. 확인 질문과 도구의 검사는 WHERE가 있는
+  문장으로 읽었고 오류나 경고는 없었다. 읽기에서는 조건이 빠진 결과가 나왔다.
+- 원인: 앱은 글을 스크립트 파서로 판단하고(CR이 줄 주석을 끝낸다), 서버에는 받은 글을 그대로 보냈다. 그 서버들은 LF에서만 주석을 끝낸다(위 표). 파서가 만든 문장은 줄 끝을
+  맞춰 보내므로 쿼리 창, `runScript`, SQL 스크립트 작업, 예약 쿼리, `@ai`에는 이 결함이 없다.
+- 고친 것: 위 절의 변환을 한 문장에도 쓸 수 있게 `SQLScriptParser.fixLineFeeds(DBPDataSource, String)`로 열고, 받은 글을 보내는 길이 판단하기 전에 부른다. 판단한 글, 행을
+  세는 글, 보내는 글이 같다. 거절 대신 변환을 쓰는 까닭은 뜻이 분명한 문장이고 파서를 거치는 길이 이미 그렇게 하기 때문이다. 문자열과 따옴표 이름의 CR은 그대로 간다.
+
+| 길 | 부르는 곳 |
+|---|---|
+| 에이전트 `runSql`(행 수 세기와 되돌리기 스크립트 포함), `runReadOnlySql`, `runLibraryQuery`, `validateSql`, `explainQuery`, `getActualPlan`, `comparePlans`, `whatIfIndex`, `compareQueryResults`, `exportData`, `changeSchema`의 `createView` | `AgentSqlClassifier.stripTrailingDelimiter`: 모든 도구가 문장을 다듬는 자리이고 분류(`classify`, `access`)도 같은 글을 본다 |
+| 에이전트 `sampleRows`·`countRows`의 `where`, `orderBy` | `DataTools` |
+| 결과를 다시 읽는 쿼리와 저장한 내보내기 작업의 쿼리, 그 필터 | `SQLQueryDataContainer.readData` |
+| 테이블 데이터의 필터 조건(읽기, 행 수) | `JDBCTable` |
+| 연결의 시작 쿼리 | `JDBCExecutionContext.filterBootstrapQueries` |
+| 대시보드 차트 질의 | `DashboardSampler` |
+| 라이브러리 매개변수의 조회 쿼리 | `QueryParameterLookup` |
+
+- 아래 다섯 길의 글은 앱의 입력 칸에서는 CR이 들어가지 않는다(편집 칸이 줄바꿈을 `\n`으로 맞춘다). 설정 파일, 가져온 파일, 회사 정책 파일이 CR을 넣을 수 있다.
+- 연결하지 않은 연결의 문장은 방언이 없어 바꾸지 않고 판단만 한다. 실행기는 연결한 뒤 다시 판단한다.
+- 원문을 그대로 두는 곳:
+  - 문장이 둘 이상인 SQL Server 배치(`SQLScriptBatches`): SQL Server는 CR에서 주석을 끝내므로 판단한 뜻과 같고, `ERROR_LINE`이 홀로 있는 CR을 줄로 세지 않아 오류 줄이 문서의
+    줄과 맞는다. 같은 길을 쓰는 Sybase ASE는 시험할 서버가 없어 확인하지 못했다.
+  - 서버에서 읽은 정의를 다시 보내는 DDL(뷰, 트리거 등): 서버가 이미 자기 규칙으로 읽은 글이라 바꾸면 뜻이 달라진다.
 
 ## 확인 (2026-11-07)
 
@@ -4140,3 +4165,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 SQL 생성·복사·내보내기, 저장 미리 보기, 필터, 설명·이름 바꾸기 문장, 에이전트 작업, 백업·복원, 서버 로그 검색, 유지 관리.
 - 2026-12-27 "문자열 안의 홀로 있는 CR"(작업 858, `chromite/task-858-lone-cr-literal`): 스크립트 파서가 문자열·따옴표 이름·달러 따옴표 본문·여러 줄 주석의 홀로 있는 CR을 바꾸지
   않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 쿼리 창 실행, SQL 스크립트 작업, 에이전트 `runScript`에서 홀로 있는 CR이 든 문장.
+- 2026-12-27 "원문을 보내는 길의 홀로 있는 CR"(작업 860, `chromite/task-860-raw-statement-cr`): 에이전트의 한 문장 도구, 내보내기 작업, 필터, 시작 쿼리, 대시보드, 조회 쿼리가
+  CR로 끝낸 줄 주석을 판단한 대로 보냄. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 길에서 홀로 있는 CR이 든 글.

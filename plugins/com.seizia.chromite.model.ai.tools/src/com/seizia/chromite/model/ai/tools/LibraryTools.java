@@ -279,7 +279,7 @@ public class LibraryTools extends AgentTool
             json.addProperty("reason", e.getMessage());
             return json;
         }
-        boolean readOnly = AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(bound.sql())).readOnly();
+        boolean readOnly = AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, bound.sql())).readOnly();
         if (monitoringOnly && !readOnly) {
             json.addProperty("status", "SKIPPED");
             json.addProperty("reason", "the query is not provably read-only; run it with runLibraryQuery (asks the user)");
@@ -574,7 +574,7 @@ public class LibraryTools extends AgentTool
         LibraryReader.Item item = judgedItem(context, arguments);
         DBPDataSource dataSource = context.getDataSource();
         Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
-        String sql = AgentSqlClassifier.stripTrailingDelimiter(bound.sql());
+        String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, bound.sql());
         if (!AgentSqlClassifier.classify(dataSource, sql).readOnly()) {
             return AgentSqlClassifier.access(dataSource, sql);
         }
