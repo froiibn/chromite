@@ -25,10 +25,14 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * Comparison of SQL Server tables.
@@ -44,6 +48,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
+ * - 2026-12-27 스크립트({@link SQLDataCompareScript}): 형식마다 받는 값, 쓸 수 있는 열
  */
 final class SQLDataCompareSQLServer extends SQLDataCompareDialect {
 
@@ -128,7 +133,42 @@ final class SQLDataCompareSQLServer extends SQLDataCompareDialect {
             default -> Kind.SAME_TYPE;
         };
         // The same xml can be stored in more than one way
-        return new Type(name, kind, name, type.equals("xml") ? null : name + " " + collation, 0, masked);
+        return new Type(name, kind, name, type.equals("xml") ? null : name + " " + collation, 0, masked, name + " " + collation,
+            getKeeps(type, length, SQLUndoTable.toInt(precision), SQLUndoTable.toInt(scale), collation));
+    }
+
+    @NotNull
+    private static Predicate<String> getKeeps(@NotNull String type, int length, int precision, int scale, @Nullable String collation) {
+        boolean utf8 = collation != null && collation.toUpperCase(Locale.ENGLISH).endsWith("_UTF8");
+        return switch (type) {
+            case "tinyint" -> keepsNumbers(BigDecimal.ZERO, BigDecimal.valueOf(255), 0);
+            case "smallint" -> keepsIntegers(16);
+            case "int" -> keepsIntegers(32);
+            case "bigint" -> keepsIntegers(64);
+            case "decimal", "numeric" -> keepsDecimals(precision, scale);
+            case "money" -> keepsNumbers(BigDecimal.valueOf(Long.MIN_VALUE, 4), BigDecimal.valueOf(Long.MAX_VALUE, 4), 4);
+            case "smallmoney" -> keepsNumbers(BigDecimal.valueOf(Integer.MIN_VALUE, 4), BigDecimal.valueOf(Integer.MAX_VALUE, 4), 4);
+            case "float", "real" -> KEEPS_ALL;
+            case "char", "varchar", "text" -> keepsTexts(type.equals("text") ? 0 : length, true, utf8);
+            case "nchar", "nvarchar", "ntext" -> keepsTexts(type.equals("ntext") ? 0 : length / 2, false, true);
+            // The text begins with 0x
+            case "varbinary", "image" -> text -> type.equals("image") || length < 0 || text.length() / 2 - 1 <= length;
+            default -> KEEPS_UNKNOWN;
+        };
+    }
+
+    @NotNull
+    @Override
+    Map<String, Writing> readWritings(@NotNull Reader reader) throws DBException {
+        Map<String, Writing> writings = new HashMap<>();
+        for (String[] row : reader.read("SELECT c.name, CASE WHEN c.is_nullable = 0 AND c.default_object_id = 0 AND c.is_identity = 0"
+            + " THEN 1 ELSE 0 END, CASE WHEN c.is_identity = 0 THEN 1 ELSE 0 END"
+            + " FROM " + table.quote(table.database) + ".sys.columns c WHERE c.object_id = OBJECT_ID(N" + SQLUndoText.quote(table.fullName) + ")"
+            + " AND c.is_computed = 0 AND c.generated_always_type = 0 AND c.system_type_id <> 189")) {
+            // The script turns IDENTITY_INSERT on
+            writings.put(row[0], new Writing(SQLUndoTable.isTrue(row[1]), true, SQLUndoTable.isTrue(row[2])));
+        }
+        return writings;
     }
 
     // SNAPSHOT can't read the catalog of a database that does not allow it, so it is set when all else is known

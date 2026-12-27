@@ -35,7 +35,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Comparison of Oracle tables.
@@ -52,6 +54,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
+ * - 2026-12-27 스크립트({@link SQLDataCompareScript}): 형식마다 받는 값, 쓸 수 있는 열
  */
 final class SQLDataCompareOracle extends SQLDataCompareDialect {
 
@@ -61,6 +64,7 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
     // Rows with LOBs: the driver reads each of them by itself
     private static final int LOB_FETCH_ROWS = 50;
 
+    private String charset = "";
     private boolean unicode;
     private boolean nationalUtf16;
     // The login can't see whether the values are redacted
@@ -81,7 +85,8 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
             + " (SELECT VALUE FROM NLS_DATABASE_PARAMETERS WHERE PARAMETER = 'NLS_CHARACTERSET'),"
             + " (SELECT VALUE FROM NLS_DATABASE_PARAMETERS WHERE PARAMETER = 'NLS_NCHAR_CHARACTERSET'),"
             + " (SELECT COUNT(*) FROM SESSION_PRIVS WHERE PRIVILEGE = 'EXEMPT REDACTION POLICY') FROM DUAL");
-        unicode = "AL32UTF8".equals(server[0]);
+        charset = server[0];
+        unicode = "AL32UTF8".equals(charset);
         nationalUtf16 = "AL16UTF16".equals(server[1]);
         Set<String> redacted = new HashSet<>();
         if (!SQLUndoTable.isTrue(server[2])) {
@@ -110,7 +115,7 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
     }
 
     @NotNull
-    private static Type getType(@NotNull String[] row, boolean masked) {
+    private Type getType(@NotNull String[] row, boolean masked) {
         String type = row[1] == null ? "?" : row[1];
         int length = SQLUndoTable.toInt(row[2]);
         String name = switch (type) {
@@ -130,7 +135,47 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
         };
         // Times come with all nine digits whatever the column keeps
         String group = type.startsWith("TIMESTAMP") || type.startsWith("INTERVAL") ? type.replaceAll("\\(\\d+\\)", "") : name;
-        return new Type(name, kind, group, name, type.endsWith("LOB") ? 0 : Math.max(length * 2, 64), masked);
+        return new Type(name, kind, group, name, type.endsWith("LOB") ? 0 : Math.max(length * 2, 64), masked,
+            // NUMBER(*,0) has a scale without a precision
+            type.equals("NUMBER") || type.equals("FLOAT") ? type + " " + row[4] + " " + row[5] : name + " " + charset, getKeeps(type, row));
+    }
+
+    @NotNull
+    private Predicate<String> getKeeps(@NotNull String type, @NotNull String[] row) {
+        if (type.startsWith("TIMESTAMP")) {
+            return keepsFractions(getArgument(type, 6));
+        }
+        if (type.startsWith("INTERVAL DAY")) {
+            return keepsFractions(getArgument(type.substring(type.indexOf("TO")), 6));
+        }
+        // An empty text or RAW is NULL, an empty LOB is not
+        return switch (type) {
+            case "NUMBER" -> row[4] == null && row[5] == null ? KEEPS_ALL
+                : keepsDecimals(row[4] == null ? 38 : SQLUndoTable.toInt(row[4]), SQLUndoTable.toInt(row[5]));
+            case "BINARY_DOUBLE", "BINARY_FLOAT", "BLOB" -> KEEPS_ALL;
+            case "VARCHAR2" -> keepsTexts(SQLUndoTable.toInt("C".equals(row[6]) ? row[3] : row[2]), !"C".equals(row[6]), unicode)
+                .and(text -> !text.isEmpty());
+            case "NVARCHAR2" -> text -> !text.isEmpty() && text.length() <= SQLUndoTable.toInt(row[3]);
+            case "CLOB" -> keepsTexts(0, false, unicode);
+            case "NCLOB" -> KEEPS_ALL;
+            case "RAW" -> text -> !text.isEmpty() && text.length() / 2 <= SQLUndoTable.toInt(row[2]);
+            default -> KEEPS_UNKNOWN;
+        };
+    }
+
+    @NotNull
+    @Override
+    Map<String, Writing> readWritings(@NotNull Reader reader) throws DBException {
+        Set<String> always = new HashSet<>();
+        reader.read("SELECT COLUMN_NAME FROM ALL_TAB_IDENTITY_COLS WHERE OWNER = ? AND TABLE_NAME = ? AND GENERATION_TYPE = 'ALWAYS'", table.parts)
+            .forEach(row -> always.add(row[0]));
+        Map<String, Writing> writings = new HashMap<>();
+        for (String[] row : reader.read("SELECT COLUMN_NAME, CASE WHEN NULLABLE = 'N' AND DEFAULT_LENGTH IS NULL THEN 1 ELSE 0 END"
+            + " FROM ALL_TAB_COLS WHERE OWNER = ? AND TABLE_NAME = ? AND USER_GENERATED = 'YES' AND VIRTUAL_COLUMN = 'NO'", table.parts)) {
+            boolean written = !always.contains(row[0]);
+            writings.put(row[0], new Writing(SQLUndoTable.isTrue(row[1]), written, written));
+        }
+        return writings;
     }
 
     @Override
@@ -166,7 +211,6 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
 
     @Override
     int getFetchRows(@NotNull DBCSession session, @NotNull Reader reader, @NotNull List<Column> columns) {
-        sums = new long[columns.size()];
         long width = columns.stream().mapToLong(column -> getType(column).width()).sum();
         int rows = getFetchRows(width);
         return columns.stream().anyMatch(column -> getType(column).width() == 0) ? Math.min(rows, LOB_FETCH_ROWS) : rows;
@@ -211,6 +255,18 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
         return new Value(value.state(), kind == Kind.DOUBLE ? Double.toString(bytes.getDouble()) : Float.toString(bytes.getFloat()), "", 0);
     }
 
+    @NotNull
+    @Override
+    String[] getCodecTexts(@NotNull Column column, @NotNull String text, @NotNull String type) {
+        return getType(column).name().equals("BLOB") ? new String[]{String.valueOf(text.length() / 2), text}
+            : super.getCodecTexts(column, text, type);
+    }
+
+    @Override
+    void beginRows(int columns) {
+        sums = new long[columns];
+    }
+
     @Override
     void textRead(int index, @NotNull Column column, @Nullable String text) {
         if (digest != null && text != null) {
@@ -221,7 +277,7 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
 
     @NotNull
     @Override
-    List<Column> findMasked(@NotNull Reader reader, @NotNull List<Column> columns) throws DBException {
+    List<Column> findMasked(@NotNull Reader reader, @NotNull List<Column> columns, @NotNull String condition) throws DBException {
         if (!unproven) {
             return List.of();
         }
@@ -235,7 +291,8 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
             outer.append(i == 0 ? "" : ", ").append("CASE WHEN H").append(i).append(" = ").append(sums[i])
                 .append(" THEN '" + SAME + "' ELSE 'other' END");
         }
-        String[] same = SQLUndoTable.readRow(reader, "SELECT " + outer + " FROM (SELECT " + inner + " FROM " + table.fullName + " t)");
+        String[] same = SQLUndoTable.readRow(reader,
+            "SELECT " + outer + " FROM (SELECT " + inner + " FROM " + table.fullName + " t" + condition + ")");
         List<Column> masked = new ArrayList<>();
         for (int i = 0; i < same.length; i++) {
             if (!SAME.equals(same[i])) {

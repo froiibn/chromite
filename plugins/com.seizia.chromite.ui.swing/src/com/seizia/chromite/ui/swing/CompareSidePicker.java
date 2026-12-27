@@ -61,6 +61,7 @@ import java.util.function.Function;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성: 스키마 비교의 고르기를 옮기고 테이블을 더함 (작업 833, docs/chromite/data-compare.md)
+ * - 2026-12-27 좁은 창에서는 스키마와 테이블을 다음 줄에 둠: 테이블 칸이 창 밖으로 잘려 고를 수 없었다 (작업 833)
  */
 final class CompareSidePicker {
 
@@ -174,32 +175,47 @@ final class CompareSidePicker {
     }
 
     void addRow(@NotNull JPanel form, int row, @NotNull String label) {
+        addRow(form, row, label, false);
+    }
+
+    /**
+     * @param folded puts the schema and the table on a line of their own, the next one
+     */
+    void addRow(@NotNull JPanel form, int row, @NotNull String label, boolean folded) {
         GridBagConstraints constraints = new GridBagConstraints();
         constraints.gridy = row;
         constraints.anchor = GridBagConstraints.WEST;
         constraints.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), UIScale.scale(8));
         constraints.gridx = 0;
         form.add(new JLabel(label), constraints);
-        addCombo(form, connectionCombo, constraints);
+        addCombo(form, connectionCombo, constraints, 1);
         addLabeledCombo(form, CompareMessages.compare_label_database, databaseCombo, constraints);
+        if (folded) {
+            constraints.gridx = -1;
+            constraints.gridy++;
+            // Apart from the other side
+            constraints.insets.bottom = UIScale.scale(8);
+        }
         addLabeledCombo(form, CompareMessages.compare_label_schema, schemaCombo, constraints);
         if (withTables) {
-            addLabeledCombo(form, CompareMessages.compare_label_table, tableCombo, constraints);
+            // The names of tables are the longest
+            constraints.gridx++;
+            form.add(new JLabel(CompareMessages.compare_label_table), constraints);
+            addCombo(form, tableCombo, constraints, folded ? 1 : 4);
         }
     }
 
     private void addLabeledCombo(@NotNull JPanel form, @NotNull String label, @NotNull JComboBox<?> combo, @NotNull GridBagConstraints constraints) {
         constraints.gridx++;
         form.add(new JLabel(label), constraints);
-        addCombo(form, combo, constraints);
+        addCombo(form, combo, constraints, 1);
     }
 
-    private void addCombo(@NotNull JPanel form, @NotNull JComboBox<?> combo, @NotNull GridBagConstraints constraints) {
+    private void addCombo(@NotNull JPanel form, @NotNull JComboBox<?> combo, @NotNull GridBagConstraints constraints, int weight) {
         constraints.gridx++;
         if (withTables) {
             constraints.fill = GridBagConstraints.HORIZONTAL;
-            // The names of tables are the longest
-            constraints.weightx = combo == tableCombo ? 4 : 1;
+            constraints.weightx = weight;
         }
         form.add(combo, constraints);
         constraints.fill = GridBagConstraints.NONE;

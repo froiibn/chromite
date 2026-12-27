@@ -31,6 +31,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -51,6 +52,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
+ * - 2026-12-27 스크립트({@link SQLDataCompareScript})가 다시 읽을 키를 갈래마다 남김
  */
 public final class SQLDataCompare {
 
@@ -120,8 +122,9 @@ public final class SQLDataCompare {
     /**
      * @param count all rows of the group
      * @param rows  the first of them
+     * @param keys  those of all rows, empty when there are more than a script takes
      */
-    public record Group(long count, @NotNull List<Row> rows) {
+    public record Group(long count, @NotNull List<Row> rows, @NotNull List<Value[]> keys) {
     }
 
     public record SkippedColumn(@NotNull String name, @NotNull String reason) {
@@ -152,6 +155,15 @@ public final class SQLDataCompare {
         private long count;
         private long size;
         private final List<Row> rows = new ArrayList<>();
+        private final List<Value[]> keys = new ArrayList<>();
+
+        void count(@NotNull Value[] row, int keySize) {
+            if (++count <= SQLDataCompareScript.MAX_ROWS) {
+                keys.add(Arrays.copyOf(row, keySize));
+            } else {
+                keys.clear();
+            }
+        }
 
         boolean isOpen() {
             return rows.size() < MAX_ROWS && size < MAX_TEXT;
@@ -171,14 +183,14 @@ public final class SQLDataCompare {
 
         @NotNull
         Group build() {
-            return new Group(count, rows);
+            return new Group(count, rows, keys);
         }
     }
 
     /**
      * The columns that are read, those of the key first.
      */
-    private record Plan(
+    record Plan(
         @NotNull List<Column> source,
         @NotNull List<Column> target,
         @NotNull List<KeyOrder> sourceOrders,
@@ -190,11 +202,11 @@ public final class SQLDataCompare {
         }
     }
 
-    private final SQLDataCompareSide source;
-    private final SQLDataCompareSide target;
+    final SQLDataCompareSide source;
+    final SQLDataCompareSide target;
     private final Set<String> notes = new LinkedHashSet<>();
 
-    private SQLDataCompare(@NotNull DBSEntity source, @NotNull DBSEntity target) throws DBException {
+    SQLDataCompare(@NotNull DBSEntity source, @NotNull DBSEntity target) throws DBException {
         this.source = new SQLDataCompareSide(source, ModelSQLMessages.model_sql_data_compare_source);
         this.target = new SQLDataCompareSide(target, ModelSQLMessages.model_sql_data_compare_target);
     }
@@ -221,20 +233,28 @@ public final class SQLDataCompare {
         try {
             return compare.run(monitor, progress);
         } finally {
-            // Both first: each waits for its own statement
-            compare.source.cancel();
-            compare.target.cancel();
-            compare.source.await();
-            compare.target.await();
-            compare.source.close();
-            compare.target.close();
+            compare.close();
         }
+    }
+
+    void open(@NotNull DBRProgressMonitor monitor) throws DBException {
+        source.open(monitor, notes);
+        target.open(monitor, notes);
+    }
+
+    void close() {
+        // Both first: each waits for its own statement
+        source.cancel();
+        target.cancel();
+        source.await();
+        target.await();
+        source.close();
+        target.close();
     }
 
     @NotNull
     private Result run(@NotNull DBRProgressMonitor monitor, @NotNull Progress progress) throws DBException {
-        source.open(monitor, notes);
-        target.open(monitor, notes);
+        open(monitor);
         if (source.isSameTable(target)) {
             throw refuse(ModelSQLMessages.model_sql_data_compare_refused_same);
         }
@@ -254,7 +274,7 @@ public final class SQLDataCompare {
     // Columns
 
     @NotNull
-    private Plan createPlan() throws DBException {
+    Plan createPlan() throws DBException {
         List<SkippedColumn> skipped = new ArrayList<>();
         List<Column[]> pairs = new ArrayList<>();
         List<Column> targetsLeft = new ArrayList<>(target.dialect.table.columns);
@@ -427,12 +447,12 @@ public final class SQLDataCompare {
     }
 
     @NotNull
-    private static List<String> getNames(@NotNull Plan plan, int from, int to) {
+    static List<String> getNames(@NotNull Plan plan, int from, int to) {
         return plan.source().subList(from, to).stream().map(Column::name).toList();
     }
 
     private static void addOneSide(@NotNull GroupBuilder group, @NotNull Plan plan, @NotNull Value[] row, boolean source) {
-        group.count++;
+        group.count(row, plan.keySize());
         if (group.isOpen()) {
             List<Cell> cells = new ArrayList<>();
             for (int i = plan.keySize(); i < row.length; i++) {
@@ -465,7 +485,7 @@ public final class SQLDataCompare {
             return result;
         }
         GroupBuilder group = result == Comparison.DIFFERENT ? different : notCompared;
-        group.count++;
+        group.count(row, plan.keySize());
         if (group.isOpen()) {
             List<Cell> cells = new ArrayList<>();
             for (int i = plan.keySize(); i < row.length; i++) {

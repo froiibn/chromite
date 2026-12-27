@@ -126,6 +126,11 @@ public class CompareMessages extends NLS {
     public static String compare_data_not_read;
     public static String compare_data_source;
     public static String compare_data_target;
+    public static String compare_data_script;
+    public static String compare_data_script_empty;
+    public static String compare_data_script_changed;
+    public static String compare_data_script_not_exact;
+    public static String compare_data_delete_tip;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, CompareMessages.class);
