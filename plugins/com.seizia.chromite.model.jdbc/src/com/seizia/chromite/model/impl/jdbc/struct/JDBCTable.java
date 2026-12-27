@@ -78,6 +78,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값")
  * - 2026-12-27 필터의 조건 글에서 CR로 끝낸 줄 주석이 뒤의 조건을 삼키지 않게 함 (작업 860,
  *   docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
+ * - 2026-12-27 고치는 행에서 쓰는 열과 행을 찾는 열을 나누어 알림({@code getWrittenAttributeCount}): 쓰는 값만 열의 범위를 확인한다
+ *   (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -437,6 +439,11 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         DBSAttributeBase[] attributes = ArrayUtils.concatArrays(updateAttributes, keyAttributes);
 
         return new ExecuteBatchImpl(attributes, keysReceiver, false) {
+            @Override
+            protected int getWrittenAttributeCount() {
+                return updateAttributes.length;
+            }
+
             @NotNull
             @Override
             protected DBCStatement prepareStatement(@NotNull DBCSession session, DBDValueHandler[] handlers, Object[] attributeValues, Map<String, Object> options) throws DBCException {
@@ -520,6 +527,11 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         readRequiredMeta(session.getProgressMonitor());
 
         return new ExecuteBatchImpl(keyAttributes, null, false) {
+            @Override
+            protected int getWrittenAttributeCount() {
+                return 0;
+            }
+
             @NotNull
             @Override
             protected DBCStatement prepareStatement(@NotNull DBCSession session, DBDValueHandler[] handlers, Object[] attributeValues, Map<String, Object> options) throws DBCException {

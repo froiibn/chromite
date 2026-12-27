@@ -1478,7 +1478,7 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - 증상: MySQL·MariaDB `BIT(n)`과 PostgreSQL `bit(n)`·`varbit`을 숫자 열로 옮기면 비트 글자가 십진수로 들어갔다(`b'101'`이 101). 32비트 열에는 `-954437177`처럼 잘린 수가 들어가기도 했고, PostgreSQL `boolean`에는 늘 거짓이 들어갔다. 모두 알림이 없었다.
 - 원인: 비트는 글자로 읽는데 대상 열의 값 처리기는 그것이 비트인 줄 모른다. 아는 것은 원본 열뿐이다.
 - 고침: 전송 소비자(`DatabaseTransferConsumer.getNumberOfBits`)가 원본이 비트 열이고 대상이 숫자나 참거짓 열이면 글자를 부호 없는 수로 바꾼다(`b'101'`은 5). 대상도 비트 열이거나 글 열이면 글자 그대로다.
-- 들어가지 않는 값은 거절한다. 정수와 `DECIMAL`의 범위는 서버가 본다. 63비트를 넘는 수를 `INT`처럼 작은 정수 열에 넣거나 0과 1이 아닌 비트를 참거짓 열(`boolean`, SQL Server `bit`, `BIT(1)`)에 넣으면 앱이 거절한다. 처리기와 SQL Server가 그런 값을 말없이 줄이기 때문이다.
+- 들어가지 않는 값은 거절한다. 정수와 `DECIMAL`은 아래 "정수 열에 들어가지 않는 수"를 따른다. 0과 1이 아닌 비트를 참거짓 열(`boolean`, SQL Server `bit`, `BIT(1)`)에 넣으면 앱이 거절한다.
 - 실수 열은 다른 큰 정수처럼 가장 가까운 실수를 갖는다.
 - CSV의 글자는 전과 같다. CSV에는 열 형식이 없다.
 - 데이터 비교는 비트 열과 숫자 열을 비교하지 않고 건너뛴 열로 알린다. 전부터 그랬다. SQL 내보내기는 `b'101'`이라고 쓰므로 정수 열에 실행해도 5다.
@@ -1550,6 +1550,25 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
   `####`로 보일 수 있다. 날짜의 소수 초는 1000분의 1초까지 들어 있지만 형식에 보이지 않는다.
 - **확인하지 못함:** 실제 Excel에서 열기와 인쇄(파일을 풀어 읽어 확인함).
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: XLSX로 내보내는 모든 길, 저장된 전송 작업의 결과 글.
+
+## 정수 열에 들어가지 않는 수 (2026-12-27, 작업 937)
+
+- 증상: 정수 열보다 큰 수가 다른 수로 저장되고 알림이 없었다. `NUMERIC` 5000000000은 `INT`에 705032704, `SMALLINT`에 -3584로, 99999999999999999999는 `BIGINT`에 7766279631452241919로 들어갔다. CSV 가져오기도 같았다. PostgreSQL `boolean`과 SQL Server `bit`에는 256과 5000000000이 거짓으로 들어갔다. 반대로 `INT UNSIGNED`에 들어가는 4294967295는 `NUMERIC`에서 오면 거절되었다.
+- 원인: 값 처리기(`JDBCNumberValueHandler`)가 열의 JDBC 형식에 맞는 Java 정수로 바꿀 때 `intValue()`처럼 자르는 변환을 썼다. 참거짓 처리기(`JDBCBooleanValueHandler`)는 수의 마지막 바이트만 보았다. 숫자 형식으로 글자를 읽는 `NumberDataFormatter`도 같은 식으로 잘랐다.
+- 고침: 형식에 들어가지 않는 수는 그 수 그대로(`long`, 더 크면 `BigDecimal`) 보내고 서버가 정한다. `INT UNSIGNED`와 `BIGINT UNSIGNED`는 받고, 다른 열은 거절한다. 들어가는 수는 전과 같은 Java 형식으로 보낸다. NaN과 무한대, 100자리가 넘는 정수는 보낼 수 없어 앱이 거절한다.
+- 서버가 거절하지 않는 곳은 앱이 거절한다. 열이 `DBSAttributeValueGuard`를 구현하고, 행을 넣거나 고치기 직전에 쓰는 값만 확인한다. 필터 조건의 값은 확인하지 않는다: `v < 5000000000`은 `INT` 열에도 맞는 조건이다.
+  - MySQL·MariaDB의 정수와 비트 열: strict 모드가 아니거나 `INSERT IGNORE`이면 서버가 가장 가까운 값을 저장한다. 모드를 묻지 않고 늘 확인하므로 strict 모드에서도 서버 대신 앱의 글이 나온다. 이 글에는 열과 값이 있다.
+  - SQLite의 정수 열: 64비트를 넘는 정수는 실수로 저장된다. 그 실수가 같은 수가 아니면 거절한다.
+- 참거짓 열: 0은 거짓, 다른 수는 모두 참이다. PostgreSQL의 형 변환과 SQL Server `bit`가 그렇게 한다. MySQL·MariaDB `BIT(1)`은 0과 1만 받는다.
+- 거절하는 글은 한 곳(`DBValueFormatting.getOutOfRangeError`)에서 만든다: `Value [5000000000] is out of the range of column 'v' (int)`.
+- 소수 자리는 전과 같다: MySQL·MariaDB·PostgreSQL·SQL Server의 정수 열에 2.7은 2로 들어가고 알림이 없다. Oracle은 서버가 3으로 반올림한다.
+- 확인(MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server 2022, Oracle, SQLite. MySQL과 MariaDB는 strict 모드와 `sql_mode=''` 모두):
+  - 정수 열마다 경계 안팎의 수를 `NUMERIC`·정수·실수·글자로 넣고 다시 읽음. 바르게 저장되거나 거절된다.
+  - 데이터 전송(한 행씩 묶음, 여러 행 INSERT, 값을 글자로 쓰기, 대량 적재, `INSERT IGNORE`), CSV 가져오기, 그리드의 칸 편집과 새 행, 필터 값 5000000000, 실행 취소 스크립트, Agent의 `insertRows`·`updateRows`·`importCsv`.
+  - 속도(4000행): `long`만, `NUMERIC`만, 섞인 값의 차이는 PostgreSQL에 없다(`reWriteBatchedInserts`를 켜도 같다). MariaDB는 한 묶음에서 형식이 행마다 바뀌면 0.05초가 3.5초로, SQL Server는 10초가 57초로 늘었다. 형식이 바뀌는 것은 `NUMERIC`에서 `INT UNSIGNED`로 2^31 이상과 미만이 섞여 갈 때처럼 전에는 거절되던 값이 있을 때다.
+- 남은 것
+  - strict 모드가 아닌 MySQL·MariaDB는 `DECIMAL`의 범위, 긴 글자, 잘못된 날짜도 말없이 바꾼다. 앱은 정수와 비트 열만 확인한다.
+  - PostgreSQL `boolean` 열에 넣는 글자는 `true`만 참이다. CSV의 `1`, `t`, `yes`, `on`은 알림 없이 거짓이 된다.
 
 ## upstream 대비 변경점
 
@@ -1906,3 +1925,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   회귀 테스트는 실행하지 않았다.
 - 2026-12-27 비트 열의 값을 숫자 열에 그 비트의 수로 넣음. 전에는 `b'101'`이 101로 들어갔다(작업 933, `chromite/task-933-bits-into-number`), 위 "비트 열을 숫자 열로". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB `BIT(n)`과
   PostgreSQL `bit(n)`·`varbit`에서 숫자·참거짓 열로 가는 데이터 전송, 비트 열이 있는 다른 DB(Altibase는 확인하지 못함)
+- 2026-12-27 정수 열에 들어가지 않는 수를 자르지 않음. `NUMERIC` 5000000000이 `INT`에 705032704로 들어갔다(작업 937, `chromite/task-937-integer-overflow`), 위 "정수 열에 들어가지 않는 수". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든
+  DB의 정수·참거짓 열에 쓰는 데이터 전송, CSV 가져오기, 결과 그리드 저장, 필터 값, Agent의 행 쓰기 도구

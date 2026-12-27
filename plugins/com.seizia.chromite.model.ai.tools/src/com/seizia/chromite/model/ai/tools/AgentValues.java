@@ -22,6 +22,7 @@ import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -63,13 +64,17 @@ import java.util.Set;
  * - 2026-12-27 까닭이 없는 숫자 해석 오류({@code ""}, {@code 1e})에 "null"을 붙이지 않음 (작업 777)
  * - 2026-12-27 여러 비트의 열({@code BIT(8)})에 참거짓이 아니라 비트를 넣음({@link #bindBits}). 전에는 어떤 값을 줘도 0이 저장되었다
  *   (작업 932, docs/chromite/ai-agent.md "비트 열의 값")
+ * - 2026-12-27 2^63 이상의 정수를 BIGINT 열에 보내 서버에 맡김: BIGINT UNSIGNED에 들어가는 수도 거절했다. strict 모드가 아닌
+ *   MySQL·MariaDB의 정수와 비트 열은 범위를 확인하고, 참거짓 열에 주는 1이 아닌 수를 거짓으로 바꾸지 않음 (작업 937,
+ *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 final class AgentValues {
 
     /**
      * @param precision number of bits of a BIT column
+     * @param mysqlType name of the type on MySQL and MariaDB, which may store another number than the given one; null elsewhere
      */
-    record ColumnType(int jdbcType, int precision) {
+    record ColumnType(int jdbcType, int precision, @Nullable String mysqlType) {
     }
 
     /**
@@ -94,7 +99,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null));
         }
     }
 
@@ -104,11 +109,17 @@ final class AgentValues {
     @NotNull
     static TableColumns columns(@NotNull Connection connection, @NotNull String quotedTable) throws SQLException {
         Map<String, ColumnType> types = new LinkedHashMap<>();
+        String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
+        boolean mysql = product.contains("mysql") || product.contains("mariadb");
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
-                types.put(meta.getColumnName(i), new ColumnType(meta.getColumnType(i), meta.getPrecision(i)));
+                types.put(meta.getColumnName(i), new ColumnType(
+                    meta.getColumnType(i),
+                    meta.getPrecision(i),
+                    mysql ? meta.getColumnTypeName(i) : null
+                ));
             }
         }
         return new TableColumns(types);
@@ -127,15 +138,23 @@ final class AgentValues {
         String text = value.toString();
         try {
             if (sqlType == Types.BIT && type.precision() > 1) {
-                bindBits(statement, index, text.trim(), number, type.precision());
+                bindBits(statement, index, text.trim(), number, type);
                 return;
             }
             switch (sqlType) {
-                case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT ->
-                    statement.setLong(index, new BigDecimal(text.trim()).longValueExact());
+                case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT -> {
+                    BigDecimal decimal = new BigDecimal(text.trim());
+                    checkRange(decimal, type);
+                    if (sqlType == Types.BIGINT && decimal.scale() == 0 && decimal.toBigInteger().bitLength() == Long.SIZE) {
+                        // BIGINT UNSIGNED holds it, another column refuses it
+                        statement.setBigDecimal(index, decimal);
+                    } else {
+                        statement.setLong(index, decimal.longValueExact());
+                    }
+                }
                 case Types.DECIMAL, Types.NUMERIC -> statement.setBigDecimal(index, new BigDecimal(text.trim()));
                 case Types.REAL, Types.FLOAT, Types.DOUBLE -> statement.setDouble(index, Double.parseDouble(text.trim()));
-                case Types.BIT, Types.BOOLEAN -> statement.setBoolean(index, parseBoolean(text));
+                case Types.BIT, Types.BOOLEAN -> statement.setBoolean(index, number ? new BigDecimal(text).signum() != 0 : parseBoolean(text));
                 case Types.DATE -> {
                     String date = text.trim();
                     statement.setObject(index, LocalDate.parse(date.substring(0, AITextUtils.characterEnd(date, Math.min(10, date.length())))));
@@ -160,7 +179,7 @@ final class AgentValues {
         int index,
         @NotNull String text,
         boolean number,
-        int bitCount
+        @NotNull ColumnType type
     ) throws SQLException {
         BigInteger bits;
         if (number) {
@@ -171,12 +190,28 @@ final class AgentValues {
             bits = new BigInteger(text.substring(2), 16);
         } else {
             try {
-                bits = new BigInteger(Long.toUnsignedString(DBValueFormatting.parseBitString(text, bitCount)));
+                bits = new BigInteger(Long.toUnsignedString(DBValueFormatting.parseBitString(text, type.precision())));
             } catch (DBException e) {
                 throw new SQLException(e.getMessage(), e);
             }
         }
-        statement.setBigDecimal(index, new BigDecimal(bits));
+        BigDecimal value = new BigDecimal(bits);
+        checkRange(value, type);
+        statement.setBigDecimal(index, value);
+    }
+
+    /**
+     * Without the strict sql_mode the server stores the nearest number of the column and only warns.
+     */
+    private static void checkRange(@NotNull BigDecimal number, @NotNull ColumnType type) {
+        if (type.mysqlType() != null && MySQLUtils.isOutOfRange(
+            number,
+            type.mysqlType().split(" ")[0],
+            type.mysqlType().toLowerCase(Locale.ROOT).contains("unsigned"),
+            type.precision())
+        ) {
+            throw new ArithmeticException("Out of range of " + type.mysqlType());
+        }
     }
 
     private static boolean parseBoolean(@NotNull String text) {

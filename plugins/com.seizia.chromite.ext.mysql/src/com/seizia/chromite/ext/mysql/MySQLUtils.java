@@ -33,6 +33,8 @@ import com.seizia.chromite.utils.RuntimeUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -46,6 +48,8 @@ import java.util.*;
  * - 2026-12-27 ALTER USER와 열의 SRID를 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  * - 2026-12-27 {@link #quoteName}: 서버가 준 이름을 그대로 가리키는 역따옴표 이름 (작업 865, docs/chromite/model-fixes.md
  *   "MySQL·MariaDB의 역따옴표가 든 데이터베이스 이름")
+ * - 2026-12-27 {@link #isOutOfRange}: 정수와 비트 열의 범위. 모델의 열과 Agent의 쓰기 도구가 함께 쓴다 (작업 937,
+ *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 public class MySQLUtils {
     private static final Log log = Log.getLog(MySQLUtils.class);
@@ -209,6 +213,38 @@ public class MySQLUtils {
     @NotNull
     public static File getClientExecutablePath(@NotNull AbstractNativeToolSettings<?> settings) throws IOException {
         return getExecutablePath(settings, "mysql", "mariadb"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Whether an integer or bit column can't hold the number. Its fraction doesn't count.
+     *
+     * @param typeName name of the type without the word UNSIGNED
+     * @param bitCount length of a BIT column
+     */
+    public static boolean isOutOfRange(@NotNull Number number, @NotNull String typeName, boolean unsigned, int bitCount) {
+        boolean bit = typeName.equalsIgnoreCase("bit");
+        int bits = switch (typeName.toLowerCase(Locale.ENGLISH)) {
+            case "tinyint" -> 8;
+            case "smallint" -> 16;
+            case "mediumint" -> 24;
+            case "int", "integer" -> 32;
+            case "bigint" -> 64;
+            case "bit" -> bitCount;
+            default -> 0;
+        };
+        if (bits == 0) {
+            return false;
+        }
+        BigDecimal decimal;
+        try {
+            decimal = new BigDecimal(number.toString());
+        } catch (NumberFormatException e) {
+            // NaN and Infinity
+            return true;
+        }
+        BigDecimal limit = new BigDecimal(BigInteger.ONE.shiftLeft(unsigned || bit ? bits : bits - 1));
+        BigDecimal lowest = unsigned || bit ? BigDecimal.ZERO : limit.negate();
+        return decimal.compareTo(limit) >= 0 || decimal.compareTo(lowest.subtract(BigDecimal.ONE)) <= 0;
     }
 
     @NotNull

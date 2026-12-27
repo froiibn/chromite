@@ -27,6 +27,8 @@ import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPOrderedObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.gis.GisAttribute;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
@@ -71,11 +73,13 @@ import java.util.Map;
  *   문자 집합으로 바꾼다 (작업 876, docs/chromite/model-fixes.md "MariaDB의 uca1400 정렬 규칙")
  * - 2026-12-27 다른 서버에서 온 정렬 규칙의 이름을 받음({@link #setCollationName}): 스키마 비교가 새 열에 넣지 않아 대상의 문자 집합으로
  *   만들어졌다 (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
+ * - 2026-12-27 정수와 비트 열에 들어가지 않는 수를 거절함({@link #checkWrittenValue}). 서버는 strict 모드가 아니거나 INSERT IGNORE이면 가장
+ *   가까운 값을 말없이 저장한다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
     implements DBSTableColumn, DBPScriptObject, DBSTypedObjectExt3, DBPNamedObject2, DBPOrderedObject, GisAttribute, DBSDescriptionEditable,
-    DBSAttributeGenerated, DBSAttributeCollation
+    DBSAttributeGenerated, DBSAttributeCollation, DBSAttributeValueGuard
 {
     private static final Log log = Log.getLog(MySQLTableColumn.class);
 
@@ -255,6 +259,22 @@ public class MySQLTableColumn
 
         if (MySQLUtils.isColumnSridSupported(getDataSource())) {
             srid = JDBCUtils.safeGetInteger(dbResult, MySQLConstants.COL_SRS_ID);
+        }
+    }
+
+    /**
+     * Without the strict sql_mode, and for INSERT IGNORE in any mode, the server stores the nearest number of the column and
+     * only warns.
+     */
+    @Override
+    public void checkWrittenValue(@Nullable Object value) throws DBCException {
+        if (value instanceof Number number && MySQLUtils.isOutOfRange(
+            number,
+            CommonUtils.notEmpty(getTypeName()),
+            CommonUtils.notEmpty(fullTypeName).toLowerCase(Locale.ENGLISH).contains("unsigned"),
+            CommonUtils.toInt(getPrecision(), 1))
+        ) {
+            throw DBValueFormatting.getOutOfRangeError(value, getName(), this);
         }
     }
 
