@@ -267,6 +267,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 상태 줄의 ←·→ 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  * - 2026-12-28 다시 읽은 결과가 필터를 이름과 별칭으로 이어받음({@link #rebindFilter}): 이름이 같은 다른 열이 있으면 필터를 잃거나 두 열에
  *   걸렸다 (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
+ * - 2026-12-28 이진 열의 숫자 칸(SQLite)에서 16진수 편집을 끄고 외부 편집기에 그 글자를 줌: 둘 다 빈 값으로 열린다
+ *   (작업 992, docs/chromite/sqlite-untyped-columns.md "값의 저장 종류")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -1667,11 +1669,12 @@ final class ResultSetViewerPanel extends JPanel {
             || value instanceof DBDContent content && !DBUtils.isNullValue(content);
         ContextMenus.set(loadFileAction, appliesLoadFromFile(selectedColumn), load && !reading);
         ContextMenus.set(saveFileAction, isLobColumn(selectedColumn, false), save);
-        // Hex: a binary value, or an editable binary LOB cell (also NULL: new bytes are typed)
+        // Hex: a binary value, or an editable binary LOB cell (also NULL: new bytes are typed). A number has no bytes (SQLite
+        // keeps one in a BLOB column)
         boolean binary = value instanceof byte[] || (value instanceof ResultSetCellContent content && !content.isText())
             || (value instanceof DBDContent content && !DBUtils.isNullValue(content) && !ResultSetLobFiles.isText(content));
         ContextMenus.set(hexAction, isLobColumn(selectedColumn, true),
-            cell != null && (binary || load && !editModel.isTextContentColumn(cell[1])) && !reading);
+            cell != null && (binary || load && !(value instanceof Number) && !editModel.isTextContentColumn(cell[1])) && !reading);
         // External editor: a value to open, or an editable cell to fill. It applies to every cell (any text opens), so
         // it stays in the menu and only its state follows the cell
         externalAction.setEnabled(cell != null && (save || isTextEditable(cell[0], cell[1]) || load
@@ -1835,7 +1838,7 @@ final class ResultSetViewerPanel extends JPanel {
         } else if (value instanceof DBDContent content && !DBUtils.isNullValue(content)) {
             text = ResultSetLobFiles.isText(content);
             writer = (monitor, file) -> ResultSetLobFiles.writeContent(monitor, content, file, text);
-        } else if (contentColumn) {
+        } else if (contentColumn && !(value instanceof Number)) {
             // A NULL LOB cell: an empty file to fill
             text = editModel.isTextContentColumn(column);
             writer = (monitor, file) -> ResultSetLobFiles.writeLoaded(text ? "" : null, text ? null : new byte[0], file); //$NON-NLS-1$

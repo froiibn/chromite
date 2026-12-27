@@ -24,7 +24,6 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandlerProvider;
-import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCContentValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.ArrayUtils;
 
@@ -33,6 +32,7 @@ import org.jkiss.utils.ArrayUtils;
  *
  * 변경 이력:
  * - 2026-12-28 Chromite: 기하 처리기를 열마다 만듦. 열이 기하를 담는 형식을 기억한다 (작업 980, docs/chromite/swing-data-transfer.md "기하 값")
+ * - 2026-12-28 Chromite: BLOB 열에 SQLite의 처리기를 씀. 숫자가 글자의 바이트로 바뀌었다 (작업 992, docs/chromite/sqlite-untyped-columns.md)
  */
 public class SQLiteValueHandlerProvider implements DBDValueHandlerProvider {
 
@@ -45,7 +45,7 @@ public class SQLiteValueHandlerProvider implements DBDValueHandlerProvider {
     ) {
         final DBPDataKind dataKind = typedObject.getDataKind();
         if (dataKind == DBPDataKind.BINARY) {
-            return JDBCContentValueHandler.INSTANCE;
+            return SQLiteBinaryValueHandler.INSTANCE;
         }
         if (ArrayUtils.contains(SQLiteGeometryValueHandler.GEOMETRY_TYPES, typedObject.getTypeName())) {
             return new SQLiteGeometryValueHandler();
