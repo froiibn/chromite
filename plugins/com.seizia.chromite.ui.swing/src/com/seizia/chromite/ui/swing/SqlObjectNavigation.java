@@ -28,7 +28,6 @@ import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
-import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSearchUtils;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.parser.SQLIdentifierDetector;
@@ -116,6 +115,8 @@ import java.util.function.Consumer;
  *   (앱 변경 252·257, docs/chromite/swing-sql-editor-ergonomics.md)
  * - 2026-12-11 키워드·자료형 색의 단어도 문장이 이름으로 쓰면 찾음({@code FROM user}의 MariaDB·MySQL {@code mysql.user}, 열 {@code data}).
  *   전에는 색만 보고 이름이 아니라고 해 아무것도 하지 않았다(앱 변경 274, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-27 본문 전체에서 이름을 찾지 못하면 본문 안의 문장 하나에서 다시 찾음({@link #getStatementsAt}). Oracle 패키지 본문은 문법이 읽지
+ *   못한다 (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
 
@@ -422,9 +423,11 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
         DBSObject object = null;
         int definitionStart = -1;
         int definitionEnd = -1;
-        SQLScriptElement element = SQLScriptParser.extractQueryAtPos(parserContext, offset, false);
         boolean usedAsName = false;
-        if (element instanceof SQLQuery query && !monitor.isCanceled()) {
+        for (SQLQuery query : getStatementsAt(parserContext, offset)) {
+            if (object != null || definitionStart >= 0 || monitor.isCanceled()) {
+                break;
+            }
             SQLDocumentSyntaxContext syntaxContext = SqlCompletionAnalysis.recognizeStatement(monitor, parserContext, executionContext, query);
             SQLQuerySymbolEntry token = syntaxContext != null ? syntaxContext.findToken(offset) : null;
             // A keyword or type word is a name where the statement has a symbol for it other than a data type
@@ -471,6 +474,19 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
             return new Target(object, definitionStart, definitionEnd, null, node);
         }
         return new Target(object, definitionStart, definitionEnd, describe(monitor, object), null);
+    }
+
+    /**
+     * The statements to look in: the whole one at the position, which declares the names of its body, then the inner one of
+     * the body alone, for a body the grammar can't read.
+     */
+    @NotNull
+    private static List<SQLQuery> getStatementsAt(@NotNull SQLParserContext parserContext, int offset) {
+        if (!(SQLScriptParser.extractQueryAtPos(parserContext, offset, false) instanceof SQLQuery query)) {
+            return List.of();
+        }
+        SQLQuery inner = SqlProceduralBlockText.findInnerStatement(parserContext, query, offset);
+        return inner == null || inner == query ? List.of(query) : List.of(query, inner);
     }
 
     /**
