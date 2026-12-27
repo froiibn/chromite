@@ -94,6 +94,8 @@ import java.util.regex.Pattern;
  *   "MariaDB·MySQL 실행 주석과 SET STATEMENT").
  * - 2026-12-17 Chromite: {@link #getNativeBinaryFormatter}: 빈 이진 값은 {@code X''}. 일반 형식의 {@code 0x}는 MySQL 리터럴이 아니라
  *   SQL 생성·Copy As SQL의 문장이 1054(알 수 없는 열)로 실패했다(결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값").
+ * - 2026-12-27 Chromite: 이름을 문자열처럼 이스케이프하던 {@code quoteIdentifier}를 지웠다. 역따옴표 안의 역슬래시는 보통 글자라서
+ *   이름 {@code b\s}가 다른 이름 {@code b\\s}로 나갔다(작업 854, docs/chromite/model-fixes.md "MySQL·MariaDB의 역슬래시가 든 이름").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -584,26 +586,8 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
 
     @NotNull
     @Override
-    protected String quoteIdentifier(@NotNull String str, @NotNull String[][] quoteStrings) {
-        // Escape with first (default) quote string
-        return quoteStrings[0][0] + escapeString(str, quoteStrings[0]) + quoteStrings[0][1];
-    }
-
-    @NotNull
-    @Override
     public String escapeString(@NotNull String string) {
-        return escapeString(string, null);
-    }
-
-    @NotNull
-    protected String escapeString(@NotNull String string, @Nullable String[] quotes) {
-        if (quotes != null) {
-            string = string.replace(quotes[0], quotes[0] + quotes[0]);
-        } else {
-            string = super.escapeString(string);
-        }
-
-        return string.replaceAll("\\\\(?![_%?])", "\\\\\\\\");
+        return super.escapeString(string).replaceAll("\\\\(?![_%?])", "\\\\\\\\");
     }
 
     @NotNull
