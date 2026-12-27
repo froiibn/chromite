@@ -28,6 +28,10 @@ import java.util.stream.Collectors;
 
 /**
  * Data filter
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 이름으로 조건을 찾을 때 결과의 이름(별칭)도 봄({@link #getConstraint(String, String)}). 식 {@code a+0 AS b}와 열
+ *   {@code b AS x}는 이름이 모두 {@code b}라 다른 열의 조건을 받았다 (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  */
 public class DBDDataFilter {
 
@@ -126,16 +130,26 @@ public class DBDDataFilter {
         return null;
     }
 
+    /**
+     * The constraint of the column with this name and label, else the first one with this name: two result columns may
+     * have the same name (an expression named as a table column, one column given twice).
+     */
     @Nullable
-    public DBDAttributeConstraint getConstraint(@NotNull String name) {
+    public DBDAttributeConstraint getConstraint(@NotNull String name, @NotNull String label) {
+        DBDAttributeConstraint sameName = null;
         synchronized (constraints) {
             for (DBDAttributeConstraint co : constraints) {
-                if (CommonUtils.equalObjects(co.getAttributeName(), name)) {
-                    return co;
+                if (co.getAttributeName().equals(name)) {
+                    if (co.getAttributeLabel().equals(label)) {
+                        return co;
+                    }
+                    if (sameName == null) {
+                        sameName = co;
+                    }
                 }
             }
         }
-        return null;
+        return sameName;
     }
 
     public void addConstraint(@NotNull DBDAttributeConstraint constraint) {

@@ -265,6 +265,8 @@ import java.util.function.Consumer;
  * - 2026-12-26 결과를 다시 읽다(필터, 정렬, 다음 행, 외래 키 이동) 실패해도 열린 트랜잭션이 중단되지 않게 저장점을 둠({@link #readData})
  *   (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  * - 2026-12-27 상태 줄의 ←·→ 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-28 다시 읽은 결과가 필터를 이름과 별칭으로 이어받음({@link #rebindFilter}): 이름이 같은 다른 열이 있으면 필터를 잃거나 두 열에
+ *   걸렸다 (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -2319,13 +2321,13 @@ final class ResultSetViewerPanel extends JPanel {
     }
 
     /**
-     * The filter for the columns of a new fetch, with the conditions and orders of the old one (by column name).
+     * The filter for the columns of a new fetch, with the conditions and orders of the old one (by column name and label).
      */
     @NotNull
     private static DBDDataFilter rebindFilter(@NotNull DBDDataFilter old, @NotNull DBDAttributeBinding[] bindings) {
         DBDDataFilter filter = createDataFilter(bindings);
         for (DBDAttributeConstraint constraint : filter.getConstraints()) {
-            DBDAttributeConstraint previous = old.getConstraint(constraint.getAttributeName());
+            DBDAttributeConstraint previous = old.getConstraint(constraint.getAttributeName(), constraint.getAttributeLabel());
             if (previous != null) {
                 constraint.setOrderPosition(previous.getOrderPosition());
                 constraint.setOrderDescending(previous.isOrderDescending());
@@ -3596,7 +3598,6 @@ final class ResultSetViewerPanel extends JPanel {
         if (reading || context == null || !fetched.source().canRequery()) {
             return;
         }
-        DBDAttributeBinding[] bindings = fetched.data().bindings();
         DBDDataFilter target = ResultSetVirtualColumns.withoutVirtualColumns(dataFilter);
         for (DBDAttributeConstraint constraint : target.getConstraints()) {
             ResultSetColumnFilterPopup.clearCondition(constraint);
@@ -3605,7 +3606,7 @@ final class ResultSetViewerPanel extends JPanel {
                 constraint.setOrderDescending(false);
             }
         }
-        ResultSetSavedFilters.Restored restored = ResultSetSavedFilters.restore(entry, target, bindings, context, withOrder);
+        ResultSetSavedFilters.Restored restored = ResultSetSavedFilters.restore(entry, target, context, withOrder);
         if (!restored.missingColumns().isEmpty()) {
             host.appendMessage(NLS.bind(GridVirtualMessages.gridvirt_filters_skipped,
                 entry.name().isEmpty() ? ResultSetSavedFilters.shorten(entry.text(), 80) : entry.name(), String.join(", ", restored.missingColumns()))); //$NON-NLS-1$

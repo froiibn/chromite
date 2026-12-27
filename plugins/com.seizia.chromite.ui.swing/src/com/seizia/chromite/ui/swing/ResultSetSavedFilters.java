@@ -70,7 +70,8 @@ import java.util.Objects;
  *     <li><b>값:</b> JSON에 넣을 수 있게 종류와 글자로 둔다. 글자·불리언은 그대로, 숫자는 정밀도를 잃지 않게 10진 글자({@link BigDecimal}),
  *     날짜 같은 그 밖의 값은 열 값 처리기의 편집 형식 글자다. 적용할 때 열 값 처리기로 다시 값을 만든다(셀 편집기·필터 팝업과 같은 변환).
  *     값을 만들 수 없으면 글자 그대로 쓴다. IN 값 목록(팝업의 값 고르기)은 목록이고 NULL을 담을 수 있다.</li>
- *     <li><b>열 맞추기:</b> 적용할 때 열 이름으로 결과의 열을 찾는다(같은 테이블의 다른 쿼리 결과에도 쓰게). 결과에 없는 열의 조건은 빼고
+ *     <li><b>열 맞추기:</b> 적용할 때 열 이름으로 결과의 열을 찾는다(같은 테이블의 다른 쿼리 결과에도 쓰게). 이름은 테이블 열의 것이고, 결과에서
+ *     다른 이름(별칭)이면 함께 두어 이름이 같은 열이 여럿일 때 고른다. 결과에 없는 열의 조건은 빼고
  *     그 열 이름을 알린다. 가상 열에는 조건과 서버 정렬을 두지 않는다({@link ResultSetVirtualColumns}).</li>
  *     <li>저장·지우기 대화상자는 연결 설정을 바꾸므로 기본 단추가 Cancel이다. 필터를 적용하는 것은 열 필터 팝업과 같이 묻지 않는다
  *     (저장하지 않은 편집이 있으면 결과 뷰어가 먼저 묻는다).</li>
@@ -80,6 +81,8 @@ import java.util.Objects;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-saved-filters-virtual-columns.md "저장한 필터와 최근 필터")
  * - 2026-12-21 메뉴·꼬리표의 필터 글({@link #shorten})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-28 저장한 이름(테이블 열)을 결과 열의 이름과 견주어 별칭이 있는 열의 조건이 빠지거나 다른 열에 붙던 것을 고침. 별칭도 저장함
+ *   (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  */
 final class ResultSetSavedFilters {
 
@@ -99,6 +102,7 @@ final class ResultSetSavedFilters {
     private static final String KEY_TEXT = "text"; //$NON-NLS-1$
     private static final String KEY_CONSTRAINTS = "constraints"; //$NON-NLS-1$
     private static final String KEY_COLUMN = "column"; //$NON-NLS-1$
+    private static final String KEY_LABEL = "label"; //$NON-NLS-1$
     private static final String KEY_CRITERIA = "criteria"; //$NON-NLS-1$
     private static final String KEY_OPERATOR = "operator"; //$NON-NLS-1$
     private static final String KEY_REVERSE = "reverse"; //$NON-NLS-1$
@@ -366,6 +370,9 @@ final class ResultSetSavedFilters {
             }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put(KEY_COLUMN, constraint.getAttributeName());
+            if (!constraint.getAttributeLabel().equals(constraint.getAttributeName())) {
+                item.put(KEY_LABEL, constraint.getAttributeLabel());
+            }
             if (condition) {
                 if (!CommonUtils.isEmpty(constraint.getCriteria())) {
                     item.put(KEY_CRITERIA, constraint.getCriteria());
@@ -410,7 +417,6 @@ final class ResultSetSavedFilters {
     static Restored restore(
         @NotNull Entry entry,
         @NotNull DBDDataFilter target,
-        @NotNull DBDAttributeBinding[] bindings,
         @NotNull DBCExecutionContext context,
         boolean withOrder
     ) {
@@ -423,9 +429,8 @@ final class ResultSetSavedFilters {
                     continue;
                 }
                 String column = CommonUtils.toString(stored.get(KEY_COLUMN));
-                DBDAttributeBinding binding = findBinding(bindings, column);
-                DBDAttributeConstraint constraint = binding == null ? null : target.getConstraint(binding);
-                if (constraint == null) {
+                DBDAttributeConstraint constraint = findConstraint(target, column, CommonUtils.toString(stored.get(KEY_LABEL), column));
+                if (constraint == null || !(constraint.getAttribute() instanceof DBDAttributeBinding binding)) {
                     missing.add(column);
                     continue;
                 }
@@ -450,24 +455,22 @@ final class ResultSetSavedFilters {
     }
 
     /**
-     * The result column of a stored column name (the same name, else the same name in another case); virtual columns
-     * take no conditions.
+     * The constraint of a stored column: the same name and label, else the same name, else the same name in another case.
+     * The name is the one {@link #encodeConstraints} stores (the table column's), not the one the driver gives the result
+     * column. Virtual columns take no conditions.
      */
     @Nullable
-    private static DBDAttributeBinding findBinding(@NotNull DBDAttributeBinding[] bindings, @NotNull String name) {
-        DBDAttributeBinding other = null;
-        for (DBDAttributeBinding binding : bindings) {
-            if (binding.isCustom()) {
-                continue;
-            }
-            if (binding.getName().equals(name)) {
-                return binding;
-            }
-            if (other == null && binding.getName().equalsIgnoreCase(name)) {
-                other = binding;
+    private static DBDAttributeConstraint findConstraint(@NotNull DBDDataFilter filter, @NotNull String name, @NotNull String label) {
+        DBDAttributeConstraint constraint = filter.getConstraint(name, label);
+        if (constraint != null && !ResultSetVirtualColumns.isVirtual(constraint)) {
+            return constraint;
+        }
+        for (DBDAttributeConstraint other : filter.getConstraints()) {
+            if (!ResultSetVirtualColumns.isVirtual(other) && other.getAttributeName().equalsIgnoreCase(name)) {
+                return other;
             }
         }
-        return other;
+        return null;
     }
 
     private static void restoreCondition(

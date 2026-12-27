@@ -30,6 +30,10 @@ import java.util.Arrays;
 
 /**
  * Attribute constraint
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 별칭을 모르는 열의 {@link #getAttributeLabel()}이 null이 아니라 이름임 (작업 967,
+ *   docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  */
 public class DBDAttributeConstraint extends DBDAttributeConstraintBase {
 
@@ -96,6 +100,7 @@ public class DBDAttributeConstraint extends DBDAttributeConstraintBase {
     void setAttribute(@NotNull DBSAttributeBase binding) {
         this.attribute = binding;
         this.attributeName = this.attribute.getName();
+        this.attributeLabel = this.attributeName;
         if (this.attribute instanceof DBDAttributeBindingMeta) {
             DBSEntityAttribute entityAttribute = ((DBDAttributeBindingMeta) this.attribute).getEntityAttribute();
             if (entityAttribute != null) {
