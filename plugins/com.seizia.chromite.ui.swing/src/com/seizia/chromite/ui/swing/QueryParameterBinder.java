@@ -24,6 +24,8 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreParameterTypes;
+import com.seizia.chromite.ext.sqlite.SQLiteUtils;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPContextProvider;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
@@ -141,6 +143,7 @@ import java.util.function.Supplier;
  * - 2026-12-27 {@link #getParameterSql}: 바인딩한 값을 SQL 글자로. 저장된 내보내기 작업의 변수는 SQL 글자라, 형식을 잃지 않도록 서버의
  *   리터럴로 저장함 (작업 895, docs/chromite/swing-database-tasks.md "작업 변수")
  * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각을 옮기지 않음 (작업 1008, docs/chromite/missing-times.md)
+ * - 2026-12-28 SQLite에 날짜를 밀리초 대신 SQLite의 글로 보냄: 글로 담긴 날짜를 찾지 못했다 (작업 1017, docs/chromite/sqlite-date-text.md)
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -237,10 +240,14 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
             throw new DBCException("Query parameters can only be bound on JDBC connections");
         }
         try {
+            DBPDataSource dataSource = statement.getSession().getDataSource();
             for (int i = 0; i < bound.values().size(); i++) {
                 Object value = bound.values().get(i);
-                if (value instanceof Temporal date && !(statement.getSession().getDataSource() instanceof PostgreDataSource)) {
-                    bindMissingDate(statement, prepared, i, date);
+                if (dataSource instanceof SQLiteDataSource sqlite) {
+                    value = SQLiteUtils.getParameterValue(sqlite, value);
+                }
+                if (value instanceof Temporal date && !(dataSource instanceof PostgreDataSource)) {
+                    bindMissingDate(statement, i, date);
                 } else {
                     bindValue(prepared, i, value, bound.types().get(i));
                 }
@@ -270,16 +277,10 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
      */
     private static void bindMissingDate(
         @NotNull DBCStatement statement,
-        @NotNull PreparedStatement prepared,
         int index,
         @NotNull Temporal value
-    ) throws DBCException, SQLException {
+    ) throws DBCException {
         DBCSession session = statement.getSession();
-        if ("sqlite".equals(session.getDataSource().getSQLDialect().getDialectId())) { //$NON-NLS-1$
-            // Bound as milliseconds like the other dates
-            prepared.setObject(index + 1, toSqlDate(value));
-            return;
-        }
         boolean withTime = value instanceof LocalDateTime;
         DBSTypedObject type = new SimpleTypedObject(withTime ? "TIMESTAMP" : "DATE") { //$NON-NLS-1$ //$NON-NLS-2$
             @Override
@@ -390,6 +391,8 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
                 case "sqlserver", "oracle", "sqlite" -> flag ? "1" : "0"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
                 default -> flag ? "TRUE" : "FALSE"; //$NON-NLS-1$ //$NON-NLS-2$
             };
+            case java.util.Date date when dataSource instanceof SQLiteDataSource sqlite -> SQLiteUtils.getDateLiteral(sqlite, date);
+            case Temporal date when dataSource instanceof SQLiteDataSource sqlite -> SQLiteUtils.getDateLiteral(sqlite, date);
             case java.util.Date date -> toDateSql(dialect, date, date instanceof Timestamp);
             case Temporal date -> toDateSql(dialect, date, date instanceof LocalDateTime);
             default -> SQLUtils.quoteString(dataSource, value.toString());
@@ -402,8 +405,6 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
         return switch (dialect) {
             // It has no date literal; the T makes the text mean the same under every DATEFORMAT
             case "sqlserver" -> "CAST('" + text.replace(' ', 'T') + "' AS " + (withTime ? "datetime2" : "date") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-            // It has no date type: the driver binds milliseconds
-            case "sqlite" -> String.valueOf(toSqlDate(date).getTime()); //$NON-NLS-1$
             default -> (withTime ? "TIMESTAMP '" : "DATE '") + text + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         };
     }

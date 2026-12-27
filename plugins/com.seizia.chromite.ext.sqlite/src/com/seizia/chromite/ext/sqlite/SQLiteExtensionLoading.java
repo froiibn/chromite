@@ -105,8 +105,16 @@ public final class SQLiteExtensionLoading {
     }
 
     public static boolean isEnabled(@Nullable String url, @NotNull Properties properties) {
-        if (properties.containsKey(ENABLE_LOAD_EXTENSION)) {
-            return Boolean.parseBoolean(properties.getProperty(ENABLE_LOAD_EXTENSION));
+        return Boolean.parseBoolean(getDriverSetting(url, properties, ENABLE_LOAD_EXTENSION));
+    }
+
+    /**
+     * The value the xerial driver finds for one of its settings, null if the user did not set it.
+     */
+    @Nullable
+    public static String getDriverSetting(@Nullable String url, @NotNull Properties properties, @NotNull String name) {
+        if (properties.containsKey(name)) {
+            return properties.getProperty(name);
         }
         int delimiter = url == null ? -1 : url.indexOf('?');
         if (delimiter >= 0) {
@@ -114,14 +122,14 @@ public final class SQLiteExtensionLoading {
             // xerial gives properties precedence over the URL and reads URL parameters in reverse order
             for (int index = parameters.length - 1; index >= 0; index--) {
                 String[] setting = parameters[index].trim().split("=");
-                if (setting.length > 1 && ENABLE_LOAD_EXTENSION.equalsIgnoreCase(setting[0].trim())) {
+                if (setting.length > 1 && name.equalsIgnoreCase(setting[0].trim())) {
                     String value = setting[1].trim();
                     if (!value.isEmpty()) {
-                        return Boolean.parseBoolean(value);
+                        return value;
                     }
                 }
             }
         }
-        return false;
+        return null;
     }
 }

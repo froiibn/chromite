@@ -2597,7 +2597,7 @@ public final class AgentSql {
                 if (matchTypes && context.getDataSource() instanceof PostgreDataSource) {
                     PostgreParameterTypes.bindDate(statement, index, date);
                 } else {
-                    AgentValues.bindDate(statement, index + 1, date, DbFamily.of(container));
+                    AgentValues.bindDate(statement, index + 1, date, container);
                 }
             } else {
                 statement.setObject(index + 1, value);
