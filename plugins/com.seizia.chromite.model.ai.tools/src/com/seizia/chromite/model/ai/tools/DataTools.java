@@ -22,6 +22,7 @@ import com.google.gson.JsonObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
@@ -53,7 +54,9 @@ import java.util.Set;
  *     <li>읽기 도구가 만드는 SELECT에 모델의 {@code where}·{@code orderBy}가 들어가므로, 완성된 문장 전체를 분류기로 다시 검사한다
  *     ({@link QueryTools#requireReadOnly}). 식별자는 방언으로 따옴표를 붙인다.</li>
  *     <li>{@code updateRows}·{@code deleteRows}는 키가 기본 키나 고유 인덱스의 열을 모두 덮어야 한다. 키가 고유하지 않으면 한 번에 여러 행이 바뀌는 사고가
- *     나므로 실행 전에 거부한다. 쓰기는 {@link AgentSql.Mode#ATOMIC}(자동 커밋 연결: 한 호출 = 한 트랜잭션, 수동 커밋 연결: 열어 둠).</li>
+ *     나므로 실행 전에 거부한다. 덮어도 여러 행이 맞을 수 있으므로(부분 인덱스, NULL, 지키지 않는 기본 키 등) 키마다 문장 앞에서 행을
+ *     세어 둘 이상이면 거부한다. 갱신 수로 판단하지 않는 까닭: SQL Server는 트리거가 바꾼 행의 수를 답할 수 있다.
+ *     쓰기는 {@link AgentSql.Mode#ATOMIC}(자동 커밋 연결: 한 호출 = 한 트랜잭션, 수동 커밋 연결: 열어 둠).</li>
  *     <li>{@code profileColumns}는 열마다 집계 쿼리를 따로 돌린다. 형식 때문에 MIN/MAX가 안 되는 열(긴 텍스트, XML)은 그 값만 빠지고
  *     PostgreSQL은 저장점으로 나머지 열을 계속한다. 저장점이 없는 서버(Redshift 등)에서는 저장점 없이 읽어, 처음 실패한 뒤의 값은 오류로 나온다.</li>
  * </ul>
@@ -67,6 +70,8 @@ import java.util.Set;
  * - 2026-12-27 profileColumns가 저장점이 없는 서버에 저장점을 보내지 않음. 그 실패로 도구 전체가 실패했다
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
+ * - 2026-12-27 updateRows·deleteRows의 키 하나가 여러 행을 바꾸지 않음. NULL이 든 키, 부분 고유 인덱스, 상속한 테이블의 같은 키 등에서 여러
+ *   행을 바꾸고 커밋했다 (작업 822, docs/chromite/ai-agent.md "키 하나는 한 행")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -462,7 +467,9 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             AgentValues.TableColumns columns = AgentValues.columns(connection, quoted);
             List<Set<String>> uniqueKeys = AgentValues.uniqueKeys(connection, name);
             int count = 0;
+            int keyNumber = 0;
             for (JsonElement k : keys) {
+                keyNumber++;
                 Map<String, JsonElement> key = AgentValues.keyColumns(k.getAsJsonObject(), columns);
                 Set<String> keyNames = new java.util.HashSet<>();
                 key.keySet().forEach(c -> keyNames.add(c.toLowerCase(Locale.ROOT)));
@@ -484,20 +491,41 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                         first = false;
                     }
                 }
-                sql.append(" WHERE ");
+                StringBuilder where = new StringBuilder(" WHERE ");
+                int firstKeyValue = values.size();
                 boolean first = true;
                 for (Map.Entry<String, JsonElement> e : key.entrySet()) {
-                    sql.append(first ? "" : " AND ").append(DBUtils.getQuotedIdentifier(dataSource, e.getKey()));
+                    where.append(first ? "" : " AND ").append(DBUtils.getQuotedIdentifier(dataSource, e.getKey()));
                     if (e.getValue().isJsonNull()) {
-                        sql.append(" IS NULL");
+                        where.append(" IS NULL");
                     } else {
-                        sql.append(" = ?");
+                        where.append(" = ?");
                         values.add(e.getValue());
                         types.add(columns.type(e.getKey()));
                     }
                     first = false;
                 }
-                try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
+                List<Object> keyValues = values.subList(firstKeyValue, values.size());
+                List<Integer> keyTypes = types.subList(firstKeyValue, types.size());
+                long rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
+                if (rows > 1) {
+                    Set<String> primaryKey = AgentValues.primaryKey(connection, name);
+                    String advice = "Add columns to the key that tell the rows apart; if none does, ask the user.";
+                    // SQLite's driver may name a primary key column with its collation, which is no column of the table
+                    if (!primaryKey.isEmpty() && !keyNames.containsAll(primaryKey)
+                        && columns.types().keySet().stream().map(c -> c.toLowerCase(Locale.ROOT)).toList().containsAll(primaryKey)) {
+                        advice = "Use the primary key " + primaryKey + ".";
+                    } else if (dataSource instanceof PostgreDataSource postgres && postgres.getServerType().supportsInheritance()
+                        && countRows(connection, runner, "ONLY " + quoted + where, keyValues, keyTypes) == 1) {
+                        advice = "The others are in tables that inherit from it: runSql with " +
+                            (delete ? "DELETE FROM ONLY" : "UPDATE ONLY") + " leaves them out.";
+                    }
+                    // With the state of the transaction: an earlier key of the call may have changed its row
+                    throw new AgentSql.PartialResultException("The key " + key.keySet() +
+                        (keys.size() > 1 ? " (" + keyNumber + " of " + keys.size() + ")" : "") + " matches " + rows + " rows of " +
+                        name.display() + ", not one; refusing to change several rows. " + advice, null);
+                }
+                try (PreparedStatement statement = connection.prepareStatement(sql.append(where).toString())) {
                     for (int i = 0; i < values.size(); i++) {
                         AgentValues.bind(statement, i + 1, values.get(i), types.get(i));
                     }
@@ -515,6 +543,21 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         json.addProperty(delete ? "deleted" : "updated", changed);
         QueryTools.addTransactionState(container, json);
         return json;
+    }
+
+    private static long countRows(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull String from,
+        @NotNull List<Object> values,
+        @NotNull List<Integer> types
+    ) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM " + from)) {
+            for (int i = 0; i < values.size(); i++) {
+                AgentValues.bind(statement, i + 1, values.get(i), types.get(i));
+            }
+            return runner.count(statement);
+        }
     }
 
     @NotNull
