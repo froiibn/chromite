@@ -197,6 +197,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #isManualCommitTaken}, {@link #keepManualCommit}: H2는 입력한 BEGIN의 트랜잭션이 끝나면 세션을 자동 커밋으로 돌려, 수동 커밋
  *   창의 뒤 문장이 말없이 커밋됐다. 끝난 바로 뒤에 수동 커밋으로 되돌리고, 되돌리지 못하면 앱이 드라이버의 방식을 따르고 알림 (작업 978,
  *   docs/chromite/transactions.md "입력한 BEGIN이 끝난 뒤의 수동 커밋")
+ * - 2026-12-28 커밋 방식을 말하지 못하는 드라이버는, 전환이 성공했으면 요청한 방식으로 봄. 전에는 연결할 때 늘 수동 커밋으로 보이고 전환은 된 뒤에
+ *   오류로 끝나, 창은 수동 커밋인데 드라이버는 자동 커밋이었다 (작업 994, docs/chromite/transactions.md "커밋 방식을 말하지 못하는 드라이버")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -371,22 +373,18 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 }
             }
 
+            boolean switched = false;
             try {
                 connection.setAutoCommit(autoCommit);
-                this.autoCommit = autoCommit;
+                switched = true;
             } catch (Throwable e) {
                 log.debug("Can't set auto-commit state: " + e.getMessage()); //$NON-NLS-1$
             }
             {
-                // Cache auto-commit
-                try {
-                    this.autoCommit = connection.getAutoCommit();
-                    driverManualCommit = !this.autoCommit;
-                } catch (Throwable e) {
-                    log.debug("Can't check auto-commit state", e); //$NON-NLS-1$
-                    this.autoCommit = false;
-                    driverManualCommit = false;
-                }
+                // Cache auto-commit. Of a driver that can't say it, the mode it was just given
+                Boolean driverMode = readDriverMode(connection);
+                this.autoCommit = driverMode != null ? driverMode : switched && autoCommit;
+                driverManualCommit = Boolean.FALSE.equals(driverMode);
             }
             boolean reportedOpen = reopenInQueryManager;
             if (reportedOpen) {
@@ -814,17 +812,14 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         boolean commits = autoCommit && !isSessionGone() && isTransactionRecorded();
         try {
             switchDriverCommitMode(dbCon, autoCommit);
-            commitModeSwitched(dbCon, dbCon.getAutoCommit());
+            Boolean driverMode = readDriverMode(dbCon);
+            // The switch succeeded: a driver that can't say its mode is in the one it was given
+            commitModeSwitched(dbCon, driverMode == null ? autoCommit : driverMode);
         } catch (SQLException e) {
             if (commits && recordUnansweredCommit(e, true)) {
                 throw new DBCUnansweredCommitException(e, this);
             }
-            Boolean driverMode = null;
-            try {
-                driverMode = dbCon.getAutoCommit();
-            } catch (SQLException ex) {
-                log.debug("Can't read the commit mode after a failed switch: " + ex.getMessage());
-            }
+            Boolean driverMode = readDriverMode(dbCon);
             if (driverMode != null && !driverMode.equals(this.autoCommit)) {
                 commitModeSwitched(dbCon, driverMode);
             } else if (autoCommit) {
@@ -927,10 +922,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         }
     }
 
-    // The mode the driver says, for every reader: this context (tool bar), the query manager's record, the listeners
+    // The mode the driver says, or was given when it can't say it, for every reader: this context (tool bar), the query manager's record, the listeners
     private void commitModeSwitched(@NotNull Connection dbCon, boolean autoCommit) {
         this.autoCommit = autoCommit;
-        driverManualCommit = !autoCommit;
+        driverManualCommit = !autoCommit && Boolean.FALSE.equals(readDriverMode(dbCon));
         if (!autoCommit) {
             try {
                 transactionIsolationLevel = dbCon.getTransactionIsolation();
