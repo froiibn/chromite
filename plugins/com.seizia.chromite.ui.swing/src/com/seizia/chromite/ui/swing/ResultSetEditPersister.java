@@ -70,6 +70,7 @@ import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSDocumentContainer;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
+import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
 import com.seizia.chromite.runtime.jobs.DataSourceJob;
@@ -192,6 +193,8 @@ import java.util.function.Consumer;
  *   저장이 잠시 끈 자동 커밋이 꺼진 채 남았다 (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  * - 2026-12-27 되돌리기 스크립트에 행이 없는 테이블을 미리 보기 Job이 알아내 저장 확인에 넘기고({@link #getUndoChildRows}), 저장한 뒤의 메시지에도 적음
  *   (작업 768)
+ * - 2026-12-27 "자식 행도 삭제" 상자를 외래 키로 참조될 때만 보임. 파티션이나 상속하는 테이블만 있어도 보였다
+ *   (작업 819, docs/chromite/swing-grid-editing.md "파티션과 상속하는 테이블")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -438,7 +441,9 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         DBSEntity entity = identifier.getEntity();
         try {
             childReferences = entity.getDataSource().getInfo().supportsReferentialIntegrity()
-                && !CommonUtils.isEmpty(entity.getReferences(monitor));
+                // Partitions and inheriting tables are listed too, without a foreign key
+                && CommonUtils.safeCollection(entity.getReferences(monitor)).stream()
+                .anyMatch(reference -> reference.getConstraintType() != DBSEntityConstraintType.INHERITANCE);
         } catch (DBException e) {
             log.debug("Can't read the references of " + entity.getName(), e);
         }
