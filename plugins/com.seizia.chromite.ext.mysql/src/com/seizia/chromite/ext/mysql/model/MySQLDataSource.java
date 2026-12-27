@@ -112,6 +112,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 {@link #countsRowLockWaits}: 성능 보고가 잠금 대기를 따로 보일 수 있는 서버. 버전 뒤에 글이 없는 서버(8.0.28)의 끝 숫자를 잘라
  *   읽던 것(8.0.2)도 고침 (작업 938, docs/chromite/performance-report.md)
+ * - 2026-12-28 {@link CatalogCache}: 기본 데이터베이스만 보이는 연결이 그 이름 그대로 찾음. LIKE여서 app_1이 app21도 보였다 (작업 986,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -973,26 +975,26 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                 MySQLConstants.PROP_SHOW_ALL_DBS_DEFAULT
             );
             String databaseName = getDatabaseName(configuration);
-            if (!showAllDatabases && CommonUtils.isNotEmpty(databaseName)) {
-                catalogFilters = new DBSObjectFilter();
-                catalogFilters.addInclude(databaseName);
-            }
-            if (catalogFilters != null) {
+            boolean defaultDatabaseOnly = !showAllDatabases && CommonUtils.isNotEmpty(databaseName);
+            if (defaultDatabaseOnly || catalogFilters != null) {
                 boolean supportsCondition = owner.supportsConditionForShowDatabasesStatement();
                 if (!supportsCondition) {
                     catalogQuery.setLength(0);
                     catalogQuery.append("SELECT SCHEMA_NAME FROM ").append(MySQLConstants.META_TABLE_SCHEMATA);
                 }
-                JDBCUtils.appendFilterClause(
-                    catalogQuery,
-                    catalogFilters,
-                    supportsCondition ? MySQLConstants.COL_DATABASE_NAME : MySQLConstants.COL_SCHEMA_NAME,
-                    true,
-                    owner
-                );
+                String nameColumn = supportsCondition ? MySQLConstants.COL_DATABASE_NAME : MySQLConstants.COL_SCHEMA_NAME;
+                if (defaultDatabaseOnly) {
+                    // Not a filter: that is a pattern, and the _ in app_1 would also find app21
+                    SQLUtils.appendFirstClause(catalogQuery, true);
+                    catalogQuery.append(nameColumn).append("=?");
+                } else {
+                    JDBCUtils.appendFilterClause(catalogQuery, catalogFilters, nameColumn, true, owner);
+                }
             }
             JDBCPreparedStatement dbStat = session.prepareStatement(catalogQuery.toString());
-            if (catalogFilters != null) {
+            if (defaultDatabaseOnly) {
+                dbStat.setString(1, databaseName);
+            } else if (catalogFilters != null) {
                 JDBCUtils.setFilterParameters(dbStat, 1, catalogFilters);
             }
             return dbStat;

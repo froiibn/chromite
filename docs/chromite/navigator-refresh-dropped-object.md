@@ -11,7 +11,7 @@
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `model` | `DBPRefreshableObject.refreshObject` | 약속: 다시 읽은 자기 자신이나 같은 종류의 새 객체를 준다. null은 개체가 없어졌다는 뜻 |
-| `model.jdbc` | `JDBCObjectLookupCache.refreshObject`, `JDBCStructLookupCache.refreshObject` | 그 개체 하나를 다시 읽어(`reloadObject`) 캐시의 객체에 복사한다(`deepCopyCachedObject`). 서버에 없으면 캐시에서 빼고 null을 준다. 목록이 다 읽히지 않았고 그 개체도 캐시에 없으면(캐시를 비우기 전에 얻은 개체) 목록을 읽고 이름으로 찾은 것(없으면 null)을 준다 |
+| `model.jdbc` | `JDBCObjectLookupCache.refreshObject`, `JDBCStructLookupCache.refreshObject` | 그 개체 하나를 다시 읽어(`reloadObject`) 캐시의 객체에 복사한다(`deepCopyCachedObject`). 서버에 없으면 캐시에서 빼고 null을 준다. 목록이 다 읽히지 않았고 그 개체도 캐시에 없으면(캐시를 비우기 전에 얻은 개체) 목록을 읽고 캐시 키(고유 이름)로 찾은 것(없으면 null)을 준다 |
 | `model` | `DBNDatabaseNode.refreshNode` | 개체의 `refreshObject`가 null이면 `DBNModel.removeObjectNodes`로 그 개체와 딸린 개체의 노드를 모두 빼고 null을 준다 |
 | `model` | `DBNModel.removeObjectNodes` | 그 개체를 보이는 노드 전부와, 부모를 따라 올라가면 그 개체가 나오는 개체의 노드를 각자의 부모에서 뺀다(노드마다 제거 사건). 아무것도 읽지 않는다 |
 | `ui.swing` | `ObjectExplorerPanel` | 제거 사건에 행을 뺀다(`databaseNodeRemoved`). 트리의 Refresh가 새로 고친 노드가 null이면 그 행도 뺀다(`loadChildren` → `removeNode`) |
@@ -45,6 +45,8 @@
 - **PostgreSQL 스키마 하나는 이름 그대로 찾는다(작업 982).** 전에는 개체 필터와 같은 길로 찾아 이름의 `_`가 LIKE의 아무 글자였고, 일반 캐시는
   첫 행을 받는다. 그래서 `app21`이 있는 데이터베이스에서 스키마 `app_1`을 새로 고치면 그 노드의 이름과 OID가 `app21`의 것이 되었고, 그 뒤의
   명령은 다른 스키마에 갔다. 목록을 다 읽은 뒤에는 전에도 그랬고, 위의 변경으로 다 읽지 않은 때에도 그렇게 될 것이어서 함께 고쳤다.
+- **캐시를 비우기 전에 얻은 개체는 캐시 키로 찾는다(작업 986).** 캐시 키는 고유 이름(`DBPUniqueObject`: PostgreSQL 루틴의 `f(int4)`, SQL Server
+  확장 속성의 `이름:번호:번호`)인데 이름으로 찾아, 서버에 있는 개체에 null을 주었다(탐색기에서는 노드가 빠지는 답이다).
 - **드라이버의 덮어쓰기도 같은 약속을 지킨다.** Oracle 패키지 캐시는 위의 문제를 피하려고 일반 캐시를 덮어써 늘 행 하나를 다시 읽었고, 이
   덮어쓰기가 서버에 없는 패키지에도 옛 객체를 주어 노드가 남았다(결함 515). 작업 982 뒤로는 일반 캐시가 같은 일을 하므로 지웠다.
   Java 클래스와 스케줄러 작업은 캐시를 비우거나 캐시에서 빼기만 하고 자기 자신을 주어, 지운 개체의 노드가 남고 다시 만든 작업은 옛 정의를
@@ -100,7 +102,7 @@
 
 - `JDBCObjectLookupCache.refreshObject`(`model.jdbc`): 캐시가 다 읽혔으면 `reloadObject`가 조회문(`prepareLookupStatement`)의 **첫 행을 이름 확인 없이**
   가져와 캐시의 객체에 복사한다. 조회문이 이름으로 거르지 않으면 다른 개체의 행이 복사된다. 다 읽히지 않았으면 목록을 다시 읽고
-  `getCachedObject(getName())`으로 찾는다(작업 982 뒤로는 캐시에 없는 개체만). 캐시 키는 고유 이름(`DBPUniqueObject.getUniqueName()`)이라 이름과 키가 다르면 있는 개체도 null이다.
+  `getCachedObject(getName())`으로 찾는다(작업 982 뒤로는 캐시에 없는 개체만, 작업 986 뒤로는 이름이 아니라 캐시 키인 고유 이름 `DBPUniqueObject.getUniqueName()`으로).
 - `JDBCStructLookupCache.reloadObject`(`model.jdbc`): 행 가운데 이름이 같은 것을 고른다. 없으면 방언이 대소문자 무시 찾기
   (`useCaseInsensitiveNameLookup`, MySQL·MariaDB의 `lower_case_table_names`≠0)일 때 이름이 대소문자만 다른 첫 행을 준다(고침: 전에는 이름이
   다른 아무 행, `JDBCStructLookupCache.java:157`).
@@ -135,7 +137,6 @@
 | `KingbaseProcedure.refreshObject`, `KingbaseFunction.refreshObject` | `ext.kingbase` | 스키마의 Kingbase 프로시저·함수 캐시(탐색기 목록과 같은 캐시) | ID(**고침**, 전에는 빠짐, 결함 512 전부터) | `KingbaseProcedure.java:110`, `KingbaseFunction.java:52`, 캐시 `KingbaseSchema.java:90`, `:133`(OID로 거름). 전에는 읽힌 적 없는 PostgreSQL 루틴 캐시 → 다 읽히지 않은 길 → 키 `f(int4)`와 이름 `f` 불일치 → null. 코드로만(서버 없음) |
 | `KingbaseDatabase` | `ext.kingbase` | `super` → `return this` | 남음 | `KingbaseDatabase.java:129` |
 | `GaussDBProcedure.refreshObject`, `GaussDBFunction.refreshObject` | `ext.gaussdb` | 패키지 루틴은 패키지의 루틴 캐시, 그 밖은 스키마의 GaussDB 프로시저·함수 캐시 | ID(**고침**, 전에는 빠짐, 결함 512 전부터) | `GaussDBProcedure.java:86`, `GaussDBFunction.java:52`, 캐시 `GaussDBSchema.java:123`, `:156`, `GaussDBPackage.java:202`(OID로 거름). 패키지 루틴은 스키마가 읽어 둔 패키지 가운데 `propackageid`가 같은 것의 캐시. 코드로만(서버 없음) |
-| `GaussDBDatabase.SchemaCache` | `ext.gaussdb` | — | 해당 없음 | 조회가 이름을 거르지 않지만 쓰는 곳이 없음(`PostgreServerGaussDB.java:71`은 `GaussDBSchemaCache`) |
 | Greenplum 함수(`GreenplumSchema` 캐시) | `ext.greenplum` | 스키마 함수 캐시 | ID | 조회 `GreenplumSchema.java:166`(OID) |
 | `SQLServerTableBase.refreshObject`(테이블, 뷰) | `ext.mssql` | 스키마 테이블 캐시 | 맞음 | `SQLServerTableBase.java:302`, 조회 `SQLServerSchema.java:419`(`o.type IN ('U','S','V','TT') AND o.name = ...`). 앱 확인 |
 | `SQLServerTable`, `SQLServerView` | `ext.mssql` | `super` | 맞음 | `SQLServerTable.java:183`, `SQLServerView.java:164` |
@@ -195,8 +196,6 @@
   로그인·역할을 바꾸지 않는 규칙 때문에 확인할 수도 없어 결함 515에서 고치지 않았다.
 - GaussDB·Kingbase 루틴 캐시(`ext.gaussdb`, `ext.kingbase`)는 PostgreSQL 루틴 객체를 물려받지만 자기 캐시라 매개변수 받기(`setParametersFrom`)가
   없어, 새로 고친 루틴의 매개변수가 처음 읽은 것으로 남는다(코드로만 확인, 서버 없음). 범위 밖으로 보고했다.
-- 캐시를 비우기 전에 얻은 개체의 새로 고침은 목록을 읽은 뒤 `getCachedObject(이름)`으로 찾는다. 캐시 키가 고유 이름(`DBPUniqueObject`:
-  PostgreSQL 계열 루틴의 `f(int4)`, SQL Server 확장 속성의 `이름:번호:번호`)인 개체는 이름만으로 찾지 못해 있는 개체도 null이 된다.
 - 감사 표에서 "남음"인 개체(자기 자신을 주는 데이터베이스·스키마·사용자·역할, DB2·Exasol·Altibase·Generic·Vertica·Mimer·Dameng의 루틴 등)는
   다른 연결이 지운 뒤 새로 고쳐도 노드가 남는다. 대부분 한 개체를 읽는 캐시가 없어 캐시를 새로 만들어야 하고 시험 서버가 없어 결함 518에서 고치지
   않았다. ExasolGrantee는 지운 개체에 null 대신 오류를 낸다.
@@ -310,3 +309,9 @@ MariaDB 11.8, MySQL 8.4(개발 빌드에 MySQL 드라이버 파일이 없어 Mar
   고침. `JDBCObjectLookupCache`, `JDBCStructLookupCache`, `JDBCObjectCache.isCached`. Oracle 패키지 캐시의 덮어쓰기를 지움.
   이름에 `_`가 있는 PostgreSQL 스키마의 새로 고침이 다른 스키마를 가져오던 것을 고침(`PostgreDatabase.SchemaCache`). 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: 모든 드라이버에서 테이블·뷰·루틴·트리거·스키마 하나의 새로 고침, Oracle 패키지 새로 고침
+- 2026-12-28 작업 986(`chromite/task-986-exact-object-name`): 개체 하나를 이름 그대로 찾음.
+  - 캐시를 비우기 전에 얻은 PostgreSQL 루틴과 SQL Server 확장 속성의 새로 고침이 있는 개체에 null을 주던 것을 고침(두 일반 캐시).
+  - 기본 데이터베이스만 보이는 MySQL·MariaDB 연결이 LIKE로 찾아 `app_1`에 `app21`도 보이던 것을 고침(`MySQLDataSource.CatalogCache`).
+  - 쓰는 곳이 없던 `GaussDBDatabase.SchemaCache`를 지움. 이름을 거르지 않아 다시 쓰면 다른 스키마를 줄 캐시였다. GaussDB의 스키마는
+    `PostgreDatabase.SchemaCache`를 물려받은 `GaussDBSchemaCache`가 읽는다.
+  - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 루틴과 확장 속성의 새로 고침, MySQL·MariaDB의 데이터베이스 목록

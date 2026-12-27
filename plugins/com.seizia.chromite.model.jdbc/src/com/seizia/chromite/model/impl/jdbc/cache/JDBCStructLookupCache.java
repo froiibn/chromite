@@ -58,6 +58,8 @@ import java.util.Set;
  * - 2026-12-28 Chromite: a refresh reads the object again also when the list was never read as a whole. It read the list, and
  *   the merge kept the cached object as it was, so the first refresh changed nothing (task 982,
  *   docs/chromite/navigator-refresh-dropped-object.md).
+ * - 2026-12-28 Chromite: an object from before the cache was cleared is found by its unique name, which is the key of the cache
+ *   (task 986, the same document).
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
@@ -111,9 +113,10 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         OBJECT object = oldObject;
         if (!isFullyCached() && !isCached(oldObject)) {
             // The cache was cleared since the object was read
-            OBJECT cachedObject = getCachedObject(objectName);
+            String cacheName = getObjectName(oldObject);
+            OBJECT cachedObject = getCachedObject(cacheName);
             this.loadObjects(monitor, owner);
-            object = getCachedObject(objectName);
+            object = getCachedObject(cacheName);
             if (object == null || object != cachedObject) {
                 return object;
             }
