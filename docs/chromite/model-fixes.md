@@ -3683,6 +3683,21 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 
 다른 DB는 해당하지 않는다. PostgreSQL 스키마는 이름을 바꾸면 서버의 `search_path`가 옛 이름을 그대로 가져 세션이 `public`으로 가고, 모델도 `public`이라고 말한다(실제 서버에서 확인).
 
+## MySQL·MariaDB의 역슬래시가 든 이름 (2026-12-27, 작업 854)
+
+- 증상: 역슬래시가 든 이름이 앱이 쓰는 모든 문장에서 두 개로 나갔다(열 `b\s`가 `` `b\\s` ``). Schema Compare는 `b\\s`라는 다른 이름의 테이블·열을 만들었고, 있는 테이블의
+  변경, DDL 보기, 격자의 INSERT·UPDATE·DELETE는 1146(없는 테이블)이나 1054(없는 열)로 실패했다.
+- 원인: `MySQLDialect.quoteIdentifier`가 이름을 문자열 리터럴처럼 이스케이프했다. MySQL과 MariaDB는 역따옴표 안에서 역따옴표만 두 번 쓰고, 역슬래시는 보통 글자로 읽는다.
+  이름을 읽는 쪽(`getUnquotedIdentifier`)은 역슬래시를 그대로 두므로 쓰고 읽은 이름도 서로 달랐다.
+- 고친 것: `MySQLDialect`의 `quoteIdentifier`를 지워 모든 방언의 것(`AbstractSQLDialect`: 싸는 따옴표만 두 번)을 쓴다. 테이블, 열, 인덱스, 키, 외래 키의 이름이
+  함께 고쳐진다. 역따옴표를 직접 쓰는 곳(`MySQLDatabaseManager`, `MySQLViewManager`, `MySQLView`)은 전부터 역슬래시를 그대로 쓴다.
+  문자열 값의 이스케이프(`escapeString`)는 전과 같다.
+- 확인(MySQL 8.4, MariaDB 11.8, 둘 다 MariaDB 드라이버): 이름 `b\s`, `p\_q`, `d\\d`, `` q`\' ``가 든 테이블 두 개(기본 키, 고유 키, 인덱스, 외래 키)와 없는 열을 Schema Compare
+  스크립트로 만든 뒤 다시 비교하면 차이가 없다. 격자가 쓰는 INSERT·UPDATE·DELETE가 한 행씩 바꾸고, 역슬래시로 끝나는 테이블·열 이름(`v\`)도 그렇다. DDL을 읽는다.
+- 확인하지 않은 것: MySQL Connector/J, TiDB와 이 방언을 쓰는 다른 데이터베이스(같은 코드로 쓴다).
+- 남은 것: 스크립트 파서는 역따옴표 안의 역슬래시도 이스케이프로 읽는다(`SQLRuleManager`). 역슬래시로 끝나는 이름(`` `e\` ``)이 든 문장 뒤의 `;`를 보지 못해 두 문장이 하나로 나간다.
+  역슬래시가 이름 가운데에 있으면 맞게 나뉜다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4180,3 +4195,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   CR로 끝낸 줄 주석을 판단한 대로 보냄. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 길에서 홀로 있는 CR이 든 글.
 - 2026-12-27 "이름을 바꾼 현재 데이터베이스"(작업 855, `chromite/task-855-session-move-search`): SQL Server 데이터베이스의 이름을 바꾼 뒤 세션의 현재 데이터베이스를 다시 읽음.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 데이터베이스 이름 바꾸기, 그 뒤 새 쿼리 창이 시작하는 데이터베이스.
+- 2026-12-27 "MySQL·MariaDB의 역슬래시가 든 이름"(작업 854, `chromite/task-854-mysql-backslash-name`): 이름의 역슬래시를 두 번 쓰지 않음.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB와 이 방언을 쓰는 데이터베이스에서 이름을 쓰는 모든 문장. 역슬래시가 없는 이름은 전과 같다.
