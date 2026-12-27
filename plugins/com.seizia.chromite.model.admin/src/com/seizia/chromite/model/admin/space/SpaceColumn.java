@@ -31,12 +31,13 @@ import org.jkiss.code.Nullable;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: 공간 사용량 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-27 {@link Kind#DECIMAL}: 문장의 시간(밀리초) (작업 898, docs/chromite/performance-report.md)
  */
 public record SpaceColumn(@NotNull String label, @NotNull Kind kind, @Nullable String toolTip) {
 
     /**
      * Value kinds. Values are {@link String} for {@link #TEXT}, {@link Long} for {@link #BYTES}, {@link #BYTES_LIMIT} and
-     * {@link #COUNT}, {@link Double} for {@link #PERCENT}; any of them may be null (unknown or not readable).
+     * {@link #COUNT}, {@link Double} for {@link #PERCENT} and {@link #DECIMAL}; any of them may be null (unknown or not readable).
      */
     public enum Kind {
         TEXT,
@@ -47,7 +48,9 @@ public record SpaceColumn(@NotNull String label, @NotNull Kind kind, @Nullable S
         /** A number of rows, tables, files */
         COUNT,
         /** 0 to 100 */
-        PERCENT
+        PERCENT,
+        /** A number with two decimals */
+        DECIMAL
     }
 
     /**
@@ -73,5 +76,10 @@ public record SpaceColumn(@NotNull String label, @NotNull Kind kind, @Nullable S
     @NotNull
     public static SpaceColumn percent(@NotNull String label) {
         return new SpaceColumn(label, Kind.PERCENT, null);
+    }
+
+    @NotNull
+    public static SpaceColumn decimal(@NotNull String label) {
+        return new SpaceColumn(label, Kind.DECIMAL, null);
     }
 }

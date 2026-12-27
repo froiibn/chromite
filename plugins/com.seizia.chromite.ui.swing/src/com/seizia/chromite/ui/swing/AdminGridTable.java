@@ -59,6 +59,7 @@ import java.util.List;
  * - 2026-11-07 최초 작성: 공간 사용량·서버 로그 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-09 단축키를 플랫폼 명령 키로({@link UiKeys}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md)
  * - 2026-12-21 칸의 긴 글 도구 설명을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-27 소수 열({@link SpaceColumn.Kind#DECIMAL}) (작업 898, docs/chromite/performance-report.md)
  */
 final class AdminGridTable extends JTable {
 
@@ -283,6 +284,12 @@ final class AdminGridTable extends JTable {
                 format.setMaximumFractionDigits(1);
                 yield format.format(((Number) value).doubleValue()) + " %"; //$NON-NLS-1$
             }
+            case DECIMAL -> {
+                NumberFormat format = NumberFormat.getNumberInstance();
+                format.setMinimumFractionDigits(2);
+                format.setMaximumFractionDigits(2);
+                yield format.format(((Number) value).doubleValue());
+            }
             case TEXT -> String.valueOf(value).replaceAll("\\s+", " ").trim(); //$NON-NLS-1$ //$NON-NLS-2$
         };
     }
@@ -299,7 +306,7 @@ final class AdminGridTable extends JTable {
             case BYTES, COUNT -> String.valueOf(((Number) value).longValue());
             case BYTES_LIMIT -> ((Number) value).longValue() == SpaceColumn.UNLIMITED ? AdminViewMessages.admin_unlimited
                 : String.valueOf(((Number) value).longValue());
-            case PERCENT -> String.valueOf(((Number) value).doubleValue());
+            case PERCENT, DECIMAL -> String.valueOf(((Number) value).doubleValue());
             case TEXT -> format(column, value);
         };
     }

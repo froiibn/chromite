@@ -68,6 +68,8 @@ import java.util.function.Consumer;
  * - 2026-11-07 공간 사용량·서버 로그 탭도 이 연결을 씀(주석만 고침, docs/chromite/swing-admin-tools.md)
  * - 2026-11-08 격리된 컨텍스트를 자동 커밋으로 둠: 수동 커밋 연결에서 잠금 탭이 새 대기를 보이지 않던 문제
  *   (docs/chromite/swing-admin-tools.md "모니터링 연결의 커밋 방식")
+ * - 2026-12-27 {@link #run}이 취소할 수 있게 작업을 돌려주고, {@link #sharesUserTransaction}으로 성능 탭이 사용자의 트랜잭션에서 읽지 않음
+ *   (작업 898, docs/chromite/performance-report.md)
  */
 final class AdminConnection {
 
@@ -114,9 +116,11 @@ final class AdminConnection {
      *
      * @param onResult called on the EDT with the result
      * @param onError  called on the EDT with the error
+     * @return the job, to cancel it
      */
-    <T> void run(@NotNull String title, @NotNull Task<T> task, @NotNull Consumer<T> onResult, @NotNull Consumer<Throwable> onError) {
-        new AbstractJob(title) {
+    @NotNull
+    <T> AbstractJob run(@NotNull String title, @NotNull Task<T> task, @NotNull Consumer<T> onResult, @NotNull Consumer<Throwable> onError) {
+        AbstractJob job = new AbstractJob(title) {
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
@@ -136,7 +140,29 @@ final class AdminConnection {
                 }
                 return Status.OK_STATUS;
             }
-        }.schedule();
+        };
+        job.schedule();
+        return job;
+    }
+
+    /**
+     * Whether a read would run in a transaction of the user: the connection has one session for everything, and it is in manual commit mode.
+     */
+    boolean sharesUserTransaction() {
+        if (!container.isForceUseSingleConnection()) {
+            return false;
+        }
+        DBPDataSource dataSource = container.getDataSource();
+        if (dataSource == null) {
+            return !container.isDefaultAutoCommit();
+        }
+        DBCTransactionManager transactions = DBUtils.getTransactionManager(DBUtils.getDefaultContext(dataSource, false));
+        try {
+            return transactions != null && !transactions.isAutoCommit();
+        } catch (DBException e) {
+            log.debug("Error reading the commit mode", e); //$NON-NLS-1$
+            return true;
+        }
     }
 
     private <T> T execute(@NotNull DBRProgressMonitor monitor, @NotNull String title, @NotNull Task<T> task) throws DBException {

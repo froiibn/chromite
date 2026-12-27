@@ -20,7 +20,7 @@ import javax.swing.*;
 import java.awt.*;
 
 /**
- * A left-aligned {@link FlowLayout} for a row of a form (Find Objects, Find Data) whose size counts the lines the row wraps
+ * A left-aligned {@link FlowLayout} for a row of a form (Find Objects, Find Data) or a tool bar (Performance) whose size counts the lines the row wraps
  * into at its width.
  *
  * 설계: {@link FlowLayout}은 컨테이너 폭에 들어가지 않는 구성 요소를 다음 줄로 넘기지만, 크기는 늘 한 줄의 높이로 알린다. 그래서
@@ -33,6 +33,7 @@ import java.awt.*;
  *
  * 변경 이력:
  * - 2026-12-19 최초 작성: Find Objects·Find Data 폼 줄 (결함 494, docs/chromite/swing-admin-tools.md "Find Objects")
+ * - 2026-12-27 Performance 탭의 도구 막대에도 씀 (작업 898, docs/chromite/performance-report.md)
  */
 final class WrapFlowLayout extends FlowLayout {
 

@@ -21,6 +21,7 @@ import com.seizia.chromite.ui.swing.internal.AdminViewMessages;
 import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
 import com.seizia.chromite.ui.swing.internal.DashboardMessages;
 import com.seizia.chromite.ui.swing.internal.MaintenanceViewMessages;
+import com.seizia.chromite.ui.swing.internal.PerformanceViewMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -30,7 +31,7 @@ import java.awt.*;
 
 /**
  * Activity Monitor 문서 탭: 연결 하나의 Overview(서버 대시보드), Processes(세션), Locks(잠금 대기), Disk Usage(공간 사용량),
- * Server Logs(서버 로그), Maintenance(유지 관리), Replication(복제).
+ * Server Logs(서버 로그), Maintenance(유지 관리), Replication(복제), Performance(성능).
  *
  * 설계: SSMS Activity Monitor처럼 서버 활동을 문서 탭 하나에 모은다. SWT에서는 세션 관리자({@code AbstractSessionEditor})와
  * 잠금 관리자({@code AbstractLockEditor})가 따로 여는 편집기다. 두 탭은 서버 연결({@link AdminConnection}, 격리된 실행 컨텍스트 하나)을
@@ -38,7 +39,7 @@ import java.awt.*;
  * SSMS처럼 서버 활동 차트(개요, {@link DashboardPanel})를 첫 탭에 둔다. SWT에서는 따로 여는 대시보드 보기({@code DataSourceDashboardView})다.
  * 공간 사용량({@link DiskUsagePanel})과 서버 로그({@link ServerLogPanel})도 같은 서버 연결을 쓰는 탭으로 둔다(새 문서 종류를 만들지 않고
  * Tools·Object Explorer 메뉴에서 이 문서를 그 탭으로 연다, {@link AdminViewCommands}). 유지 관리({@link MaintenancePanel})와 복제 상태
- * ({@link ReplicationPanel})도 같은 방식의 탭이다.
+ * ({@link ReplicationPanel}), 성능 보고({@link PerformancePanel})도 같은 방식의 탭이다.
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-admin-tools.md)
@@ -50,6 +51,7 @@ import java.awt.*;
  * - 2026-11-07 Maintenance·Replication 탭을 더함(DB 관리 축 4·6, docs/chromite/swing-admin-tools.md)
  * - 2026-12-27 {@link #expireLocks}, {@link #expireProcesses}: 서버 알림에서 온 사용자가 그 전에 읽은 목록을 보지 않게 함
  *   (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 Performance 탭을 더함(작업 898, docs/chromite/performance-report.md)
  */
 final class ActivityMonitorPanel extends JPanel implements ToolDocument {
 
@@ -60,6 +62,7 @@ final class ActivityMonitorPanel extends JPanel implements ToolDocument {
     static final int SERVER_LOGS_TAB = 4;
     static final int MAINTENANCE_TAB = 5;
     static final int REPLICATION_TAB = 6;
+    static final int PERFORMANCE_TAB = 7;
 
     private final DBPDataSourceContainer container;
     private final AdminConnection connection;
@@ -70,8 +73,9 @@ final class ActivityMonitorPanel extends JPanel implements ToolDocument {
     private final ServerLogPanel serverLogPanel;
     private final MaintenancePanel maintenancePanel;
     private final ReplicationPanel replicationPanel;
+    private final PerformancePanel performancePanel;
     private final JTabbedPane tabs = new JTabbedPane();
-    private final boolean[] loaded = new boolean[7];
+    private final boolean[] loaded = new boolean[8];
 
     ActivityMonitorPanel(@NotNull DBPDataSourceContainer container, @NotNull ObjectExplorerPanel.QueryWindows queryWindows) {
         super(new BorderLayout());
@@ -92,6 +96,8 @@ final class ActivityMonitorPanel extends JPanel implements ToolDocument {
         replicationPanel = new ReplicationPanel(connection);
         tabs.addTab(MaintenanceViewMessages.maintview_maint_tab, UiIcons.get("settings"), maintenancePanel); //$NON-NLS-1$
         tabs.addTab(MaintenanceViewMessages.maintview_repl_tab, UiIcons.get("connection"), replicationPanel); //$NON-NLS-1$
+        performancePanel = new PerformancePanel(connection, queryWindows, this::showCurrentLocks);
+        tabs.addTab(PerformanceViewMessages.perfview_tab, UiIcons.get("plan"), performancePanel); //$NON-NLS-1$
         tabs.addChangeListener(e -> loadSelectedTab());
         add(tabs, BorderLayout.CENTER);
     }
@@ -111,6 +117,11 @@ final class ActivityMonitorPanel extends JPanel implements ToolDocument {
      */
     void expireLocks() {
         loaded[LOCKS_TAB] = false;
+    }
+
+    private void showCurrentLocks() {
+        expireLocks();
+        showTab(LOCKS_TAB);
     }
 
     /**
@@ -140,6 +151,8 @@ final class ActivityMonitorPanel extends JPanel implements ToolDocument {
             serverLogPanel.refresh();
         } else if (index == MAINTENANCE_TAB) {
             maintenancePanel.refresh();
+        } else if (index == PERFORMANCE_TAB) {
+            performancePanel.refresh();
         } else {
             replicationPanel.refresh();
         }

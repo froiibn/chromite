@@ -33,6 +33,7 @@ import java.awt.*;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: PostgreSQL·Oracle 세션·잠금 권한 안내 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-27 처음 읽은 뒤에 생긴 안내가 화면을 다 덮던 문제: 숨어 있어 폭이 없던 줄은 부모의 폭으로 잰다 (작업 898)
  */
 final class AccessNoticeBar extends JPanel {
 
@@ -41,7 +42,12 @@ final class AccessNoticeBar extends JPanel {
         @Override
         public Dimension getPreferredSize() {
             // Wrap at the width the bar has: a text area wraps only once it knows its width
-            int width = AccessNoticeBar.this.getWidth() - AccessNoticeBar.this.getInsets().left - AccessNoticeBar.this.getInsets().right
+            int barWidth = AccessNoticeBar.this.getWidth();
+            if (barWidth <= 0 && AccessNoticeBar.this.getParent() != null) {
+                // Not laid out yet, because it was hidden: without a width the text wraps at every character and the bar takes the whole panel
+                barWidth = AccessNoticeBar.this.getParent().getWidth();
+            }
+            int width = barWidth - AccessNoticeBar.this.getInsets().left - AccessNoticeBar.this.getInsets().right
                 - iconLabel.getPreferredSize().width - UIScale.scale(8);
             if (width > 0 && getWidth() != width) {
                 setSize(width, Short.MAX_VALUE);
