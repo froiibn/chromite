@@ -92,6 +92,7 @@ import java.util.StringJoiner;
  * - 2026-12-28 포함한 파일도 작업의 스크립트처럼 나눔({@link SQLScriptBatches#extractTaskQueries}). 전에는 {@code GO} 배치를 통째로 보내, 배치 안의
  *   문장이 실패해도 그 뒤 문장이 실행됐다. {@code GO n}이 되풀이하는 문장은 매개변수 값을 넣기 전에 원래 글로 되돌림
  *   (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
+ * - 2026-12-28 글이 있는데 문장을 찾지 못한 포함한 파일은 실패 (작업 978, 같은 문서 "문장을 찾지 못한 스크립트")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -378,7 +379,11 @@ public class SQLScriptProcessor {
                 List<SQLScriptElement> elements = SQLReadOnlyCheck.isTransactSql(session.getDataSource().getSQLDialect())
                     ? SQLScriptBatches.extractTaskQueries(session.getDataSource(), includedScript.getText())
                     : includedScript.getScriptElements();
+                SQLScriptBatches.checkStatementsFound(session.getDataSource(), includedScript.getText(), elements);
                 this.executeScript(session, elements, false);
+            } catch (DBException e) {
+                lastError = e;
+                return false;
             } finally {
                 scriptContext = outerContext;
                 includedSource = outerSource;

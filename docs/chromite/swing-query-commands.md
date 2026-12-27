@@ -722,6 +722,59 @@ Outline과 코드 접기는 연결 없이도 되는 자기 나누기(`SqlFoldPar
 
 확인하지 못한 것: Sybase는 서버가 없어 나누기만 비교했다. 회귀 테스트는 실행하지 않았다.
 
+### 닫히지 않은 블록과 트랜잭션의 BEGIN (2026-12-28)
+
+**결함(작업 978):** 문장을 나눌 때 블록이 닫히지 않으면 그 블록과 뒤의 글을 말없이 버렸다.
+
+- `BEGIN; INSERT …; ROLLBACK;`에서 `BEGIN`이 빠졌다(H2 등). `INSERT`는 자동 커밋으로 바로 저장되고 `ROLLBACK`은 아무것도 되돌리지 못했다.
+- `BEGIN WORK; …`, `END`를 빠뜨린 블록은 뒤의 문장까지 모두 사라졌다. 쿼리 창은 아무것도 실행하지 않았고, SQL 스크립트 작업은 성공으로 끝났다.
+
+**근본 원인:** 파서는 `BEGIN`을 언제나 블록의 시작으로 보고, `;`가 바로 뒤에 오면 그 낱말만 지웠다. 블록이 열린 채 글이 끝나면 모은 글을 문장으로 돌려주지 않았다.
+
+**고친 것(`SQLScriptParser`):**
+
+- **아무것도 버리지 않는다.** 닫히지 않은 블록은 시작부터 스크립트 끝(배치 구분자가 있으면 `GO`)까지 한 문장으로 서버에 간다. 서버가 구문 오류로 거절하고 아무것도 실행하지 않는다.
+- **트랜잭션을 시작하는 `BEGIN`은 블록이 아니라 한 문장이다**(`isTransactionStart`). 뒤에 오는 것으로 가른다.
+
+| `BEGIN` 뒤 | 읽는 법 |
+|---|---|
+| `;`, 글의 끝 | 문장 |
+| `TRANSACTION`, `TRAN`, `WORK` | 문장. 그 낱말 뒤가 `:=`, `=`, `.`, `(`, `%`이면 그 이름의 변수·호출이므로 블록 |
+| `READ ONLY`, `READ WRITE`, `ISOLATION LEVEL` | 문장 |
+| `DEFERRED`, `IMMEDIATE`, `EXCLUSIVE`와 그 뒤의 `;`나 `TRANSACTION` | 문장 |
+| 그 밖(`ATOMIC`, `NOT ATOMIC`, 문장, 이름) | 블록 |
+
+- **`BEGIN`만으로 트랜잭션을 시작하지 않는 방언에서는 위 표를 쓰지 않는다**(`isTransactionStartedByBegin`). T-SQL(SQL Server, Sybase)의 `BEGIN; … END`는 블록이고 트랜잭션은
+  `BEGIN TRAN`뿐이며 그 방언의 규칙이 따로 있다. PL/SQL(Oracle, 블록 뒤에 구분자를 쓰는 방언)의 `BEGIN work; END;`는 프로시저 호출이다.
+- **GaussDB와 Kingbase는 PostgreSQL과 같다.** 블록 뒤에 구분자를 쓰지만 `BEGIN`이 블록 낱말이 아니므로, 위 규칙과 상관없이 `BEGIN;`, `BEGIN TRANSACTION`, `BEGIN ISOLATION LEVEL …`,
+  `BEGIN READ ONLY`는 언제나 한 문장이다.
+- **Generic 드라이버의 "Use script delimiter after SQL block" 설정을 켜면**(기본 끔) PL/SQL의 규칙을 쓴다. `BEGIN; INSERT …; COMMIT;`은 스크립트 끝까지 한 글로 간다.
+- **커서.** 트랜잭션의 `BEGIN` 위에서 현재 문장은 그 `BEGIN` 하나이고, 뒤 문장 위에서는 그 문장이다.
+
+**실행 전 판단.** 닫히지 않은 글은 여러 문장이 든 한 글로 가므로 첫 낱말만 보고 판단하지 않는다. 읽기 전용 거절, 쓰기 허용 시간, WHERE 없는 `UPDATE`·`DELETE`와 `DROP`·`TRUNCATE` 질문은
+글 전체와 그 안의 문장마다 판단한다(`SQLReadOnlyCheck.addOpenBlockStatements`). Oracle에서 닫히지 않은 블록의 `SELECT … INTO`는 읽기 전용 연결에서 쓰기로 보아 거절한다.
+
+입력한 `BEGIN`이 시작한 트랜잭션은 상태 줄에 열린 트랜잭션으로 보이고, 창 닫기·연결 끊기·앱 끝내기·작업 끝에서 묻는다. 수동 커밋 창에서 그 트랜잭션이 끝난 뒤는
+[transactions.md](transactions.md) "입력한 BEGIN이 끝난 뒤의 수동 커밋".
+
+**확인 (2026-12-28, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, H2 2.2.220 메모리 DB와 시험 서버. —는 재지 않은 것):**
+
+| 경우 | 전 | 지금 |
+|---|---|---|
+| H2 자동 커밋, `begin; insert; rollback;` | 행이 저장됨 | 행 없음 |
+| H2, `begin; insert;` 뒤 연결 끊기·창 닫기·앱 끝내기·작업 끝 | 트랜잭션 없음, 이미 저장됨 | 커밋·롤백·취소를 물음 |
+| H2, `begin work; insert; commit work;` | 아무것도 실행되지 않음 | 저장됨 |
+| SQL Server, `begin; insert; insert; end` | — | 두 행 |
+| SQL Server, `begin work;`나 `END` 없는 블록 | 실행되지 않고 알림 없음 | 오류 102, 저장된 것 없음 |
+| Oracle, `END` 없는 블록 | 실행되지 않고 알림 없음 | PLS-00103, 저장된 것 없음 |
+| 닫히지 않은 글의 읽기 전용·WHERE 없는 문장 판단(H2, Oracle, SQL Server, MariaDB) | 첫 낱말만 | 글 안의 문장 모두 |
+
+- 방언 44개에 3,293개 글을 나누어 전과 비교: 2,799개 결과가 달라졌고, 글을 덜 보내는 것은 없다. 낱말이 있는데 문장이 하나도 없는 글도 없다.
+- 커서를 연결마다 324,005자리에 두고 비교: MariaDB·SQLite는 같고, PostgreSQL은 세 자리(문장을 못 찾던 곳), H2·Oracle·SQL Server는 위 규칙대로 달라졌다.
+
+**확인하지 못한 것:** Altibase와 YashanDB(PL/SQL의 규칙을 씀), BigQuery(트랜잭션의 규칙을 씀), GaussDB, Kingbase, Sybase, Snowflake는 서버가 없어 나누기만 비교했다. DuckDB는 드라이버가 없어 확인하지
+못했다. 회귀 테스트는 실행하지 않았다.
+
 ### SQLite 스크립트 나누기: 트리거 본문 (2026-12-27)
 
 **결함(작업 862):** SQLite의 `CREATE TRIGGER … BEGIN …; …; END`가 본문의 `;`마다 나뉘었다. 첫 조각은 `incomplete input`으로 실패하지만 나머지는 따로
@@ -981,3 +1034,5 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
 - 2026-12-28 SQL Server·Sybase에서 프로시저·함수·트리거의 정의부터 배치 끝까지가 한 문장(작업 963, `chromite/task-963c-module-batch`, 위 "SQL Server 프로시저·함수·트리거의 본문"). `GO` 없이
   본문 뒤에 쓴 `@set`·`@include`는 이제 오류 102다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Sybase의 스크립트 실행, 현재 문장(실행, 복사, 행 수, 식), 커서부터,
   이전·다음 문장, 자동 완성, 이름 이동, 위험한 문 질문, 읽기 전용 판단, SQL 스크립트 작업, Agent
+- 2026-12-28 닫히지 않은 블록을 버리지 않고, 트랜잭션을 시작하는 `BEGIN`을 한 문장으로 읽음(작업 978, `chromite/task-978a-open-blocks`, "닫히지 않은 블록과 트랜잭션의 BEGIN"). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, 쓰기 허용 시간, SQL 스크립트 작업, Agent

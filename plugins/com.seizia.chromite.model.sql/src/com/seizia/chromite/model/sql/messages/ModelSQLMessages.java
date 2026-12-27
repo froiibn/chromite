@@ -36,6 +36,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-27 저장된 작업의 쿼리에 값이 없는 매개변수가 있을 때의 글(model_sql_exec_parameter_no_value) 추가
  *   (작업 895, docs/chromite/swing-database-tasks.md "값이 없는 매개변수")
  * - 2026-12-27 포함한 파일에서 난 오류의 자리(model_sql_exec_included_place) 추가 (작업 928, docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-28 글이 있는 스크립트에서 문장을 찾지 못했을 때의 글(model_sql_exec_no_statement) 추가
+ *   (작업 978, docs/chromite/swing-database-tasks.md "문장을 찾지 못한 스크립트")
  */
 public class ModelSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.sql.messages.ModelSQLResources"; //$NON-NLS-1$
@@ -80,6 +82,7 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_exec_result_place_refused;
     // The place of an error in an included file: the file, the line (com.seizia.chromite.model.sql.exec.SQLScriptProcessor)
     public static String model_sql_exec_included_place;
+    public static String model_sql_exec_no_statement;
     // A saved task whose query has a parameter without a value (com.seizia.chromite.model.sql.SQLScriptContext)
     public static String model_sql_exec_parameter_no_value;
 
