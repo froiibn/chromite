@@ -1256,6 +1256,31 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 
 - 고친 뒤 작업 공간 로그에는 알림 줄(경고)만 있고 "Dispose error"나 칸 길이 오류는 없다.
 
+## 새 열의 문자 집합과 정렬 규칙 (2026-12-27, 작업 885)
+
+- 증상: MySQL·MariaDB에서 `utf8mb4` 열을 `latin1` 데이터베이스로 복사하면 새 열이 대상의 기본값(`latin1`)이 되었다.
+  - `ENUM('가','b')`는 `enum('?','b')`로 만들어지고 `가`가 `?`로 저장되었다. 엄격 모드에서도 복사는 성공으로 나왔다. 그런 값이 둘이면 CREATE가 거부되었다.
+  - `VARCHAR`·`TEXT`의 `가`는 거부되어(1366) 빈 테이블만 남았다. 이미 있는 테이블에 더한 열도 같다.
+  - `utf8mb4_bin` 열은 대소문자를 가리지 않게 되어, 기본 키면 `a`와 `A`가 중복으로 거부되고(1062) 아니면 알리지 않고 바뀌었다.
+- 원인: 원본의 정렬 규칙은 대상이 `DBSCollationProvider`일 때만 옮겼는데 그것은 SQL Server뿐이다. SQL Server의 길은 바꾸지 않았다.
+- 고침: 그것이 아닌 대상은 원본과 데이터 소스 클래스가 같으면 원본의 정렬 규칙을 새 열에 준다(`DatabaseMappingAttribute.getSameTypeCollation`).
+  대상에 없는 이름은 새 열이 같은 문자 집합의 기본값으로 바꾼다([schema-compare.md](schema-compare.md) "열의 문자 집합과 정렬 규칙").
+  - 클래스가 같은 것은 `mysql` 데이터 소스의 드라이버다: MySQL, MySQL 5 (Legacy), MySQL (Old), NDB Cluster, MariaDB. TiDB·OceanBase·StarRocks 드라이버는 자기 클래스를
+    쓴다. MySQL 드라이버로 연결한 TiDB·Doris 같은 서버는 구별되지 않고, 시험하지 못했다.
+  - MySQL에 `DBSCollationProvider`를 만들지 않은 이유: 스키마 비교가 그것을 보고 SQL Server처럼 "기본값과 다를 때만" 쓰게 된다.
+  - 문자 집합을 쓸 수 있는 형식에만 준다. 마법사에서 형식을 `uuid`로 바꾼 열에 쓰면 MariaDB가 거부한다(1064).
+- 새 테이블의 문자 집합이나 정렬 규칙을 마법사의 테이블 속성에서 고르면 그것이 이긴다. 열에는 따로 쓰지 않아 테이블을 따른다. 둘 중 하나만 골라도 같다.
+  - 매핑에는 사용자가 바꾼 속성만 들어 있으므로(저장한 작업은 `changedProperties`) 그 안의 `charset`, `collation`으로 안다. 새 테이블이 스스로 가진 값은 거기에 없다.
+- 달라지는 점: `latin1` 테이블을 `utf8mb4` 데이터베이스로 복사하면 열이 `latin1`로 남는다. 전에는 `utf8mb4`가 되었다. 복사가 키가 받는 값을 바꾸면 안 되고,
+  긴 `latin1` 키는 `utf8mb4`로 만들 수도 없다(`VARCHAR(1000)` 키는 1071). SQL Server도 이렇게 복사한다. `utf8mb4`로 바꾸려면 테이블 속성에서 문자 집합을 고른다.
+- 남은 것
+  - 다른 종류 DB에서 오면 대상의 기본값이다. 담지 못하는 글은 서버가 거부하고, 테이블 속성에서 문자 집합을 고르면 된다.
+  - 대상에 문자 집합이 없거나(MariaDB의 `gb18030`) 테이블 속성에서 좁은 문자 집합을 고르면 ENUM·SET 값이 여전히 `?`가 될 수 있다. 만들기 전에 값을 확인하는 것은 따로 다룬다.
+  - SQL Server는 대상 서버가 모르는 정렬 규칙이면 알리지 않고 대상의 기본값을 쓴다.
+- 확인: MySQL 8.4와 MariaDB 11.8의 네 방향에서 `VARCHAR`·`TEXT`·값이 둘인 ENUM·SET·`utf8mb4_bin` 기본 키를, 각 서버 안에서 값이 하나인 ENUM, 기존 테이블에 더한 열,
+  `latin1` `VARCHAR(1000)` 키를 복사했다. 모두 복사되고 바이트가 같다. 테이블 속성(문자 집합만, 정렬 규칙만)은 마법사의 코드와 저장한 작업에서 확인했다.
+  SQL Server와 주고받는 다섯 방향은 전과 같다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -1576,3 +1601,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   않았다. 영향받을 수 있는 기능: 데이터 전송의 넣기
 - 2026-12-27 대상 테이블을 만들다 취소하면 반만 만든 테이블을 커밋하고 말없이 끝나지 않음(작업 837, `chromite/task-837-designer-cancel`), 위 "대상 테이블을 만들다 취소하면".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 데이터 가져오기와 테이블 복사의 대상 만들기.
+- 2026-12-27 작업 885(`chromite/task-885-transfer-column-charset`): MySQL·MariaDB의 새 열이 원본의 문자 집합과 정렬 규칙을 가짐(위 "새 열의 문자 집합과 정렬 규칙"). `data.transfer`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB로 새 테이블이나 열을 만드는 데이터 옮기기와 저장한 작업.

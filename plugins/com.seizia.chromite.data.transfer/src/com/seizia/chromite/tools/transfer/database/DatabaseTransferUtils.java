@@ -66,12 +66,17 @@ import java.util.*;
 *   (결함 731, docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
 * - 2026-12-27 Chromite: 대상 DDL을 취소하면 실행한 문장을 롤백하고, 되돌릴 수 없는 문장의 수를 돌려줌. 전에는 반만 만든 것을
 *   커밋하고 다 만든 것처럼 돌아갔다 (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
+* - 2026-12-27 Chromite: MySQL·MariaDB의 새 열이 원본의 문자 집합과 정렬 규칙을 가짐. 대상의 기본값이 되어 ENUM 값이 알리지 않고 ?로
+*   바뀌던 것 (작업 885, docs/chromite/swing-data-transfer.md "새 열의 문자 집합과 정렬 규칙")
 */
 public class DatabaseTransferUtils {
 
     private static final Log log = Log.getLog(DatabaseTransferUtils.class);
 
     private static final boolean USE_STRUCT_DDL = true;
+
+    // Properties of a new table that its columns take their character set from
+    private static final Set<String> TABLE_COLLATION_PROPERTIES = Set.of("charset", "collation"); //$NON-NLS-1$ //$NON-NLS-2$
 
     // As the table designer names a new primary key
     private static final String PRIMARY_KEY_SUFFIX = "_pk";
@@ -502,6 +507,7 @@ public class DatabaseTransferUtils {
             List<String> primaryKeyNames = createPrimaryKey && createCommand != null ?
                 getPrimaryKeyNames(monitor, containerMapping.getSource()) : Collections.emptyList();
             Map<String, DBSEntityAttribute> primaryKeyColumns = new HashMap<>();
+            boolean tableCollationSet = createCommand != null && isTableCollationSet(changedProperties, containerMapping);
             if (attributeManager != null) {
                 for (DatabaseMappingAttribute attributeMapping : containerMapping.getAttributeMappings(monitor)) {
                     if (attributeMapping.getMappingType() != DatabaseMappingType.create) {
@@ -547,7 +553,11 @@ public class DatabaseTransferUtils {
                     }
 
                     if (newAttribute instanceof DBSAttributeCollation collationAttr) {
-                        collationAttr.setCollationName(attributeMapping.getTargetCollation(monitor));
+                        String collation = attributeMapping.getTargetCollation(monitor);
+                        if (collation == null && !tableCollationSet) {
+                            collation = attributeMapping.getSameTypeCollation(executionContext.getDataSource(), newAttribute);
+                        }
+                        collationAttr.setCollationName(collation);
                     }
 
                     transferComment(monitor, commandContext, newAttribute, getSourceDescription(attributeMapping.getSource()));
@@ -653,6 +663,21 @@ public class DatabaseTransferUtils {
         } else {
             descEditable.setDescription(description);
         }
+    }
+
+    /**
+     * Whether the user chose the character set or the collation of the new table, which its columns must follow then. The
+     * mapping holds only the properties that were changed (by id only in a saved task), never those the new table has itself.
+     */
+    private static boolean isTableCollationSet(
+        @Nullable Map<DBPPropertyDescriptor, Object> changedProperties,
+        @NotNull DatabaseMappingContainer containerMapping
+    ) {
+        if (!CommonUtils.isEmpty(changedProperties)) {
+            return changedProperties.keySet().stream().anyMatch(property -> TABLE_COLLATION_PROPERTIES.contains(property.getId()));
+        }
+        Map<String, Object> saved = containerMapping.getRawChangedPropertiesMap();
+        return saved != null && saved.keySet().stream().anyMatch(TABLE_COLLATION_PROPERTIES::contains);
     }
 
     public static void applyPropertyChanges(
