@@ -63,6 +63,8 @@ import java.util.Date;
  * - 2026-12-17 Chromite: the NATIVE text (SQL literal) of an OffsetTime keeps its offset and fraction
  *   ('10:11:12.5+09:00'); it was made a java.sql.Time, so Generate SQL wrote a PostgreSQL timetz without them
  *   (defect 431, docs/chromite/swing-result-generate-sql.md).
+ * - 2026-12-27 Chromite: no special zero date value any more. It was bound as 1970-01-01 in every database but MySQL; MySQL
+ *   gives such a date as text (task 906, docs/chromite/mysql-zero-dates.md).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -287,8 +289,6 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             return java.sql.Time.valueOf(offsetTime.toLocalTime());
         } else if (value instanceof DBDEndOfDayValue) {
             return java.sql.Time.valueOf(LocalTime.MAX);
-        } else if (value == DBDZeroTimestampValue.INSTANCE || value == DBDZeroDateValue.INSTANCE) {
-            return new java.sql.Time(0);
         }  else if (value != null) {
             return java.sql.Time.valueOf(value.toString());
         } else {
@@ -306,8 +306,6 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             return java.sql.Date.valueOf(localDate);
         } else if (value instanceof LocalDateTime localDateTime) {
             return java.sql.Date.valueOf(localDateTime.toLocalDate());
-        } else if (value == DBDZeroTimestampValue.INSTANCE || value == DBDZeroDateValue.INSTANCE) {
-            return new java.sql.Date(0);
         } else if (value != null) {
             return java.sql.Date.valueOf(value.toString());
         } else {
@@ -335,8 +333,6 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             return Timestamp.valueOf(offsetTime.toLocalTime().atDate(LocalDate.EPOCH));
         } else if (value instanceof DBDEndOfDayValue) {
             return DBDEndOfDayValue.TIMESTAMP;
-        } else if (value == DBDZeroTimestampValue.INSTANCE || value == DBDZeroDateValue.INSTANCE) {
-            return new Timestamp(0);
         } else if (value != null) {
             return Timestamp.valueOf(value.toString());
         } else {

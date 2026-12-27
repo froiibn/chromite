@@ -21,10 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
-import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
-import com.seizia.chromite.model.data.DBDZeroDateValue;
-import com.seizia.chromite.model.data.DBDZeroTimestampValue;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -44,11 +41,19 @@ import java.util.Date;
 
 /**
  * MySQL datetime handler
+ *
+ * 설계: MySQL의 날짜는 연·월·일이 0일 수 있고({@code 0000-00-00}, {@code 2026-00-10}) Java의 날짜 형식은 그런 값을 담지 못한다. 드라이버는 다른
+ * 날짜로 바꾸거나 NULL로 주거나 실패하므로, 0이 든 날짜는 서버가 준 글자 그대로 읽고 그 글자 그대로 바인딩한다. 원래 날짜 형식 설정을 켠 연결은
+ * 모든 날짜를 글자로 읽어 이미 그랬다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 월이나 일만 0인 날짜와 0000년의 날짜를 글자로. MariaDB 드라이버가 {@code 2026-00-10}을 2025-12-10으로 바꿨다. 모두 0인 날짜도
+ *   글자로: 따로 만든 표식 값은 다른 DB에 1970-01-01로 들어갔고, DATETIME(6)에서는 NULL이 됐다. Connector/J도 형식 설정과 상관없이 같은 글자를
+ *   준다(작업 906, docs/chromite/mysql-zero-dates.md).
  */
 public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
     private static final String ZERO_DATE_STRING = "0000-00-00";
-    private static final String ZERO_TIMESTAMP_STRING = "0000-00-00 00:00:00";
 
     public MySQLDateTimeValueHandler(DBDFormatSettings formatSettings)
     {
@@ -76,10 +81,10 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
                 if (isMariaDB && type.getTypeID() == Types.TIME) {
                     return dbResults.getString(index + 1);
                 }
-                if (isMariaDB && isMariaDBDateTimeStringRead(type)) {
-                    Object result = this.tryReinterpretEdgeStringAsDateTime(type, dbResults.getString(index + 1));
-                    if (result != null) {
-                        return result;
+                if (isDateOrTimestamp(type) && !formatSettings.isUseNativeDateTimeFormat()) {
+                    String text = dbResults.getString(index + 1);
+                    if (hasZeroDatePart(text) && !(text.startsWith(ZERO_DATE_STRING) && isZeroDateLeftToDriver(session, isMariaDB))) {
+                        return text;
                     }
                 }
             } catch (SQLException e) {
@@ -106,20 +111,7 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
     @Override
     public void bindValueObject(@NotNull DBCSession session, @NotNull DBCStatement statement, @NotNull DBSTypedObject type, int index, @Nullable Object value) throws DBCException {
-        if (value == DBDZeroDateValue.INSTANCE || value == DBDZeroTimestampValue.INSTANCE) {
-            // Workaround for zero values (#1127)
-            try {
-                JDBCPreparedStatement dbStat = (JDBCPreparedStatement)statement;
-                if (value == DBDZeroDateValue.INSTANCE) {
-                    dbStat.setString(index + 1, ZERO_DATE_STRING);
-                } else {
-                    dbStat.setString(index + 1, ZERO_TIMESTAMP_STRING);
-                }
-            }
-            catch (SQLException e) {
-                throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
-            }
-        } else if (MySQLConstants.TYPE_YEAR.equalsIgnoreCase(type.getTypeName())) {
+        if (MySQLConstants.TYPE_YEAR.equalsIgnoreCase(type.getTypeName())) {
             try {
                 JDBCPreparedStatement dbStat = (JDBCPreparedStatement)statement;
                 if (value instanceof Number) {
@@ -142,47 +134,31 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
         }
     }
 
-    @NotNull
-    @Override
-    public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
-        if (format == DBDDisplayFormat.NATIVE) {
-            if (value == DBDZeroDateValue.INSTANCE) {
-                return "'" + ZERO_DATE_STRING + "'";
-            } else if (value == DBDZeroTimestampValue.INSTANCE) {
-                return "'" + ZERO_TIMESTAMP_STRING + "'";
-            }
-        }
-        return super.getValueDisplayString(column, value, format);
-    }
-
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
-        if (object instanceof String s) {
-            Object result = this.tryReinterpretEdgeStringAsDateTime(type, s);
-            if (result != null) {
-                return result;
-            }
+        if (object instanceof String text && isDateOrTimestamp(type) && hasZeroDatePart(text)) {
+            return text;
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
     }
 
-    @Nullable
-    private Object tryReinterpretEdgeStringAsDateTime(@NotNull DBSTypedObject type, @Nullable String object) {
-        if (object != null) {
-            if (type.getTypeID() == Types.DATE) {
-                if (object.equals(ZERO_DATE_STRING)) {
-                    return DBDZeroDateValue.INSTANCE;
-                }
-            } else {
-                if (object.equals(ZERO_TIMESTAMP_STRING)) {
-                    return DBDZeroTimestampValue.INSTANCE;
-                }
-            }
-        }
-        return null;
+    /**
+     * Whether the year, the month or the day of a date in the server's form is zero: no Java date is equal to it.
+     */
+    private static boolean hasZeroDatePart(@Nullable String text) {
+        return text != null && text.length() >= ZERO_DATE_STRING.length() && text.charAt(4) == '-' && text.charAt(7) == '-'
+            && (text.startsWith("0000") || text.startsWith("00", 5) || text.startsWith("00", 8));
     }
 
-    private boolean isMariaDBDateTimeStringRead(@NotNull DBSTypedObject type) {
+    /**
+     * Whether the user chose in the driver properties of the connection what Connector/J makes of 0000-00-00.
+     */
+    private static boolean isZeroDateLeftToDriver(@NotNull DBCSession session, boolean isMariaDB) {
+        return !isMariaDB && session.getDataSource().getContainer().getActualConnectionConfiguration()
+            .getProperty(MySQLConstants.PROP_ZERO_DATETIME_BEHAVIOR) != null;
+    }
+
+    private static boolean isDateOrTimestamp(@NotNull DBSTypedObject type) {
         return switch (type.getTypeID()) {
             case Types.DATE, Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE -> true;
             default -> false;
