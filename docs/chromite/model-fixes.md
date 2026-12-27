@@ -3627,7 +3627,8 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 | MySQL 8.4, MariaDB 11.8 (`#` 주석도), Oracle 26ai, SQLite 3.54 | 1 (CR 뒤의 글이 말없이 주석이 됨) |
 
 - 공백 자리의 CR은 여섯 서버 모두 공백으로 읽는다.
-- 고친 것: `SQLScriptParser.fixLineFeeds`가 문장을 같은 규칙으로 다시 읽어 다음 토큰의 CR을 둔다. 나머지(줄 주석, 공백)는 전과 같이 CRLF로 바꾼다.
+- 고친 것: `SQLScriptParser.fixLineFeeds`가 문장을 같은 규칙으로 다시 읽어 다음 토큰의 CR을 둔다. 나머지(줄 주석, 공백)는 LF로 바꾼다
+  (아래 "CR로 끝낸 주석 뒤의 매개변수 자리").
   - 문자열(`'…'`, `E'…'`, MySQL `"…"`, Oracle `q'[…]'`, 문자열로 읽는 `$$…$$`)과 따옴표 이름(`"…"`, SQL Server `[…]`, MySQL 백틱).
   - 코드로 읽는 달러 따옴표 본문. 본문은 서버에게 문자열이고, PL/pgSQL은 그 안의 `--` 주석을 CR에서 끝낸다.
   - 여러 줄 주석. 줄 끝으로 닫히지 않아 바꿀 까닭이 없고, MySQL의 `/*!40000 … */` 안에는 실행되는 문자열이 있다.
@@ -3642,7 +3643,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 | 쿼리 창에 연 파일, 편집기에 끌어 놓은 글, `@include` 파일 | LF (읽을 때 줄바꿈을 `\n`으로 맞춤) | 같음 |
 
 - 되돌리기 스크립트는 문장에 줄바꿈 글자를 쓰지 않아(`SQLUndoScript`가 거절) 이 일과 상관없다. 네이티브 클라이언트의 스크립트 파일 실행은 파서를 쓰지 않는다.
-- 모듈 본문(`CREATE PROCEDURE` 등): PostgreSQL의 달러 따옴표 본문은 쓴 글 그대로 저장된다. SQL Server, MariaDB, Oracle은 본문도 코드라 줄 끝의 CR은 CRLF로 저장되고
+- 모듈 본문(`CREATE PROCEDURE` 등): PostgreSQL의 달러 따옴표 본문은 쓴 글 그대로 저장된다. SQL Server, MariaDB, Oracle은 본문도 코드라 줄 끝의 CR은 LF로 저장되고
   본문 안 문자열의 CR은 남는다. Oracle과 MariaDB는 줄 끝을 바꾸지 않으면 `--` 주석이 있는 본문이 깨진다(PLS-00905, 구문 오류).
 - 파서의 문장이 아니라 받은 글을 그대로 보내는 길은 아래 "원문을 보내는 길의 홀로 있는 CR".
 
@@ -3651,7 +3652,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 증상: 에이전트가 `DELETE FROM t -- 글` CR `WHERE id = 1`을 `runSql`로 실행하면 MariaDB, Oracle, SQLite에서 모든 행이 지워졌다. 확인 질문과 도구의 검사는 WHERE가 있는
   문장으로 읽었고 오류나 경고는 없었다. 읽기에서는 조건이 빠진 결과가 나왔다.
 - 원인: 앱은 글을 스크립트 파서로 판단하고(CR이 줄 주석을 끝낸다), 서버에는 받은 글을 그대로 보냈다. 그 서버들은 LF에서만 주석을 끝낸다(위 표). 파서가 만든 문장은 줄 끝을
-  맞춰 보내므로 쿼리 창, `runScript`, SQL 스크립트 작업, 예약 쿼리, `@ai`에는 이 결함이 없다.
+  LF로 맞춰 보내므로 쿼리 창, `runScript`, SQL 스크립트 작업, 예약 쿼리, `@ai`에는 이 결함이 없다.
 - 고친 것: 위 절의 변환을 한 문장에도 쓸 수 있게 `SQLScriptParser.fixLineFeeds(DBPDataSource, String)`로 열고, 받은 글을 보내는 길이 판단하기 전에 부른다. 판단한 글, 행을
   세는 글, 보내는 글이 같다. 거절 대신 변환을 쓰는 까닭은 뜻이 분명한 문장이고 파서를 거치는 길이 이미 그렇게 하기 때문이다. 문자열과 따옴표 이름의 CR은 그대로 간다.
 
@@ -3727,6 +3728,25 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   - 방언의 "이미 싼 이름" 판단은 테이블 같은 다른 개체의 이름에도 쓰인다. 모든 데이터베이스가 함께 쓰는 코드다(`AbstractSQLDialect.getQuotedIdentifier`).
   - MySQL에서 데이터베이스의 문자 집합만 바꾸면 전의 정렬 규칙을 함께 써서 서버가 1253으로 거절한다.
   - `MySQLUser.getFullName`은 사용자 이름의 작은따옴표를 두 번 쓰지 않는다(`SHOW GRANTS FOR`). 코드로만 보았다.
+
+## CR로 끝낸 주석 뒤의 매개변수 자리 (2026-12-27, 작업 861)
+
+- 증상: 홀로 있는 CR이 줄 주석을 끝낸 문장에서 그 뒤의 매개변수 값이 앞쪽으로 밀려 들어갔다. `select 1 -- n` CR `+ :a, :b`에 11을 넣으면 `+11a`, `11b`가 됐다. CR 하나마다
+  한 글자씩 밀렸다. `${변수}`와 서버가 문자 자리로 알리는 오류 위치(PostgreSQL, Oracle)도 같았다.
+- 원인: 매개변수의 자리는 스크립트 글에서 재는데(`SQLScriptParser.extractScriptQueries`), 문장의 글은 CR을 CRLF로 늘려 자리가 달라졌다.
+- 고친 것: `SQLUtils.fixLineFeeds`가 CR을 LF로 바꾼다. 문장의 길이가 스크립트와 같아 글에서 잰 자리가 모두 맞는다. 자리를 하나씩 고쳐 재는 대신 원인을 없앴다. 줄 주석은 여섯
+  서버 모두 LF에서 끝난다.
+- 확인(PostgreSQL 17, SQL Server 2022, MariaDB 11.8, Oracle 26ai, SQLite): `:이름`과 `${변수}`를 글로 채우는 길과 값으로 묶는 길, 문자열의 CR, CR 주석이 둘 이상인 스크립트.
+- 모듈 본문의 줄 끝 CR은 SQL Server, MariaDB, Oracle에 LF로 저장된다(전에는 CRLF). 컴파일되고 실행된다. Schema Compare는 공백을 같게 보고(`SchemaComparer.normalizeDefinition`),
+  DDL 탭은 줄바꿈을 LF로 맞춰 보이므로 둘 다 CRLF로 저장한 본문과 같게 본다.
+- 오류 줄: 편집기는 LF만 줄로 센다. 문서에 홀로 있는 CR이 있을 때(앱의 여는 길과 붙여넣기는 넣지 않는다):
+
+| 문장 뒤쪽의 오류 | 전 | 지금 |
+|---|---|---|
+| PostgreSQL, Oracle (문자 자리) | CR 수만큼 뒤 | 맞음 |
+| SQL Server, 문장이 하나인 배치 (서버의 줄 번호) | CR 수만큼 아래 줄 | 같음 |
+| SQL Server, 문장이 둘 이상인 배치 (CR을 그대로 보냄) | 맞음 | 같음 |
+| MariaDB, SQLite (이름 오류에 위치 없음) | 문장의 첫 줄 | 같음 |
 
 ## 확인 (2026-11-07)
 
@@ -4231,3 +4251,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB와 이 방언을 쓰는 데이터베이스에서 문자열 값을 쓰는 모든 문장. `\?`가 없는 값은 전과 같다.
 - 2026-12-27 "MySQL·MariaDB의 역따옴표가 든 데이터베이스 이름"(작업 865, `chromite/task-865-mysql-database-name`): 이름의 역따옴표를 두 번 씀.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 데이터베이스의 만들기·바꾸기·지우기, 프로시저와 함수의 DDL 글.
+- 2026-12-27 "CR로 끝낸 주석 뒤의 매개변수 자리"(작업 861, `chromite/task-861-parameter-offset`): 홀로 있는 CR을 CRLF가 아니라 LF로 바꿔 문장의 길이를 지킴. 단위 시험
+  `SQLUtilsTest.fixLineFeedsTest`의 기대 값 하나를 바꿈. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 홀로 있는 CR이 든 문장의 매개변수·변수 채우기, 오류 자리, 저장된 모듈 본문의 줄바꿈.
