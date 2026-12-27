@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeValue;
+import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
 
 import java.util.ArrayList;
@@ -33,6 +34,7 @@ import java.util.List;
  * - 2026-12-19 Chromite: 자식 행 삭제 표시({@link #isCascade})와 스크립트의 주석 줄({@link #getScriptComment}) (P41, docs/chromite/swing-grid-editing.md
  *   "자식 행과 함께 지우기")
  * - 2026-12-27 키가 한 행을 가리키는지 확인할 문 표시({@link #isKeyChecked}) (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-27 {@link #isKeyChecked} 설명: 상속하는 테이블이 있는 테이블의 기본 키도 확인함 (작업 820)
  */
 public class DBDDataStatementInfo {
     protected final List<DBDAttributeValue> updateAttributes = new ArrayList<>();
@@ -100,7 +102,8 @@ public class DBDDataStatementInfo {
     }
 
     /**
-     * The key attributes are a unique key other than the primary key. It may be unique only for a part of the rows, so the
+     * The key attributes are a unique key other than the primary key, or the table has rows its primary key does not cover
+     * ({@link DBSDataManipulator#FEATURE_DATA_INHERITED_ROWS}). The key may be unique only for a part of the rows, so the
      * rows it matches are counted before the statement runs.
      */
     public boolean isKeyChecked() {

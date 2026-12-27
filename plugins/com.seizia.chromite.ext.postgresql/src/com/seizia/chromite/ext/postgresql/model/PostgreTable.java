@@ -42,6 +42,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.cache.SimpleObjectCache;
+import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
@@ -62,6 +63,8 @@ import java.util.stream.Collectors;
  *   전에 받은 테이블과 다른 스키마에서 참조되는 테이블의 참조가 빠졌다 (작업 750, docs/chromite/postgresql-references-after-refresh.md)
  * - 2026-12-26 {@link #readAttributeKeys}: 열 목록을 보일 때 기본 키의 열 번호만 읽음. 제약 조건 캐시를 채우면 외래 키마다 참조 테이블의 열까지
  *   읽는다 (작업 755, docs/chromite/column-key-icons.md)
+ * - 2026-12-27 {@link #getSupportedFeatures}가 INHERITS로 상속하는 테이블이 있음을 알림. 테이블 목록을 읽을 때 받은 값이라 문장을 더 보내지 않는다
+ *   (작업 820, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 public abstract class PostgreTable extends PostgreTableReal
     implements PostgreTableContainer, DBDPseudoAttributeContainer, DBSEntityConstrainable, DBSAttributeKeyReader
@@ -188,6 +191,17 @@ public abstract class PostgreTable extends PostgreTableReal
 
     public void setHasRowLevelSecurity(boolean hasRowLevelSecurity) {
         this.hasRowLevelSecurity = hasRowLevelSecurity;
+    }
+
+    /**
+     * The primary key of a partitioned table covers its partitions; that of a table with INHERITS children only its own rows.
+     */
+    @NotNull
+    @Override
+    public String[] getSupportedFeatures() {
+        String[] features = super.getSupportedFeatures();
+        return hasSubClasses && !hasPartitions && getDataSource().getServerType().supportsInheritance()
+            ? ArrayUtils.add(String.class, features, DBSDataManipulator.FEATURE_DATA_INHERITED_ROWS) : features;
     }
 
     @Property(viewable = true, order = 42)
