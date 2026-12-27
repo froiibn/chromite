@@ -75,6 +75,8 @@ import java.util.stream.Collectors;
  * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
  * - 2026-12-27 원천이 꺼졌거나 안 보이면 빈 행 대신 "확인하지 못했다"와 이유 (작업 893, docs/chromite/ai-agent.md "확인하지 못한 것을 말하기")
  * - 2026-12-27 SQL 대신 모델이 행을 만드는 문장({@link IndexFindingRows}, getUnusedIndexes) (작업 897, docs/chromite/index-advice.md)
+ * - 2026-12-27 다른 세션의 DDL 잠금을 끝없이 기다리지 않음({@link LockWaitLimit}) (작업 900, docs/chromite/swing-admin-tools.md
+ *   "DDL 잠금 뒤의 읽기")
  */
 public class DiagnosticSqlTool extends AgentTool {
 
@@ -133,9 +135,11 @@ public class DiagnosticSqlTool extends AgentTool {
         DiagnosticReport report = new DiagnosticReport();
         JsonObject result = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY,
             (connection, runner) -> {
-                JsonObject json = runBlock(connection, runner, context.getTool(), block, args, limits, report);
-                DiagnosticPostProcessor.processInSession(scriptName, connection, runner, this, context, block, args, limits, json, report);
-                return json;
+                try (LockWaitLimit ignored = LockWaitLimit.set(connection, family)) {
+                    JsonObject json = runBlock(connection, runner, context.getTool(), block, args, limits, report);
+                    DiagnosticPostProcessor.processInSession(scriptName, connection, runner, this, context, block, args, limits, json, report);
+                    return json;
+                }
             });
         JsonObject output = new JsonObject();
         output.addProperty("connection", container.getName());
@@ -223,6 +227,8 @@ public class DiagnosticSqlTool extends AgentTool {
         List<String> errors = new ArrayList<>();
         Map<String, List<SourceProblem>> checked = new HashMap<>();
         boolean answered = false;
+        // Failed for another reason than a lock, so that a missing right may be the cause
+        boolean refused = false;
         boolean savepoints = block.family() == DbFamily.POSTGRESQL && SessionSavepoints.isSupported(runner.getSession().getDataSource());
         IndexFindingRows indexFindings = null;
         for (DiagnosticScript.Statement statement : block.statements()) {
@@ -254,10 +260,12 @@ public class DiagnosticSqlTool extends AgentTool {
                 answered = true;
                 problems.forEach(p -> report.addIncomplete(statement.name(), p.reason()));
             } catch (SQLException e) {
-                String message = AIToolExecutor.getMessage(e);
+                boolean locked = LockWaitLimit.isExceeded(e);
+                String message = locked ? LockWaitLimit.REASON : AIToolExecutor.getMessage(e);
                 errors.add(statement.name() + ": " + message);
+                refused |= !locked;
                 JsonObject error = AgentJson.error(message, null);
-                if (!block.requires().isEmpty()) {
+                if (!locked && !block.requires().isEmpty()) {
                     JsonArray requires = new JsonArray();
                     block.requires().forEach(requires::add);
                     error.add("requires", requires);
@@ -270,7 +278,7 @@ public class DiagnosticSqlTool extends AgentTool {
         }
         if (!errors.isEmpty() && !answered) {
             throw new DBException(String.join("; ", errors) +
-                (block.requires().isEmpty() ? "" : " (requires: " + String.join(", ", block.requires()) + ")"));
+                (!refused || block.requires().isEmpty() ? "" : " (requires: " + String.join(", ", block.requires()) + ")"));
         }
         return result;
     }
@@ -400,6 +408,10 @@ public class DiagnosticSqlTool extends AgentTool {
             }
             return found;
         } catch (SQLException e) {
+            if (LockWaitLimit.isExceeded(e)) {
+                // The statement would wait for the same lock
+                return List.of(new SourceProblem(true, LockWaitLimit.REASON));
+            }
             return List.of(new SourceProblem(false, "These rows may be incomplete: " + AIToolExecutor.getMessage(e) +
                 (block.requires().isEmpty() ? "" : " (requires: " + String.join(", ", block.requires()) + ")")));
         }

@@ -111,6 +111,8 @@ public class SpaceMessages extends NLS {
     public static String space_value_temp_file;
     public static String space_value_checkpoint_path;
     public static String space_error;
+    public static String space_locked_sizes;
+    public static String space_locked_unavailable;
     public static String space_mssql_edition;
     public static String space_mssql_hidden_databases;
     public static String space_mssql_tables_partial;

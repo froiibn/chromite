@@ -71,6 +71,7 @@ import java.util.Map;
  * - 2026-11-07 최초 작성: DB 관리 축 4 유지 관리 (docs/chromite/swing-admin-tools.md)
  * - 2026-12-02 명령이 데이터베이스를 바꾸는지 알림({@link MaintenanceCommand#changesDatabase}, 읽기 전용 연결의 거절. 앱 변경 226,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-27 잠긴 테이블의 대화상자가 크기를 기다리지 않음 (작업 900, docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
  */
 public class PostgreMaintenanceDialect extends MaintenanceDialect {
 
@@ -280,12 +281,14 @@ public class PostgreMaintenanceDialect extends MaintenanceDialect {
                     String table = target.table();
                     String[] state = new String[11];
                     // Owner, MAINTAIN (17+), statistics of the table
-                    AdminSql.query(session, "SELECT CASE WHEN pg_has_role(c.relowner, 'USAGE') THEN 't' ELSE 'f' END, " //$NON-NLS-1$
+                    AdminSql.query(session, "WITH " + PostgreLockedRelations.CTE //$NON-NLS-1$
+                        + "SELECT CASE WHEN pg_has_role(c.relowner, 'USAGE') THEN 't' ELSE 'f' END, " //$NON-NLS-1$
                         + (v17 ? "CASE WHEN has_table_privilege(c.oid, 'MAINTAIN') THEN 't' ELSE 'f' END, " : "'f', ") //$NON-NLS-1$ //$NON-NLS-2$
                         + "s.n_live_tup, s.n_dead_tup, s.n_mod_since_analyze, " //$NON-NLS-1$
                         + "to_char(s.last_vacuum, 'YYYY-MM-DD HH24:MI:SS'), to_char(s.last_autovacuum, 'YYYY-MM-DD HH24:MI:SS'), " //$NON-NLS-1$
                         + "to_char(s.last_analyze, 'YYYY-MM-DD HH24:MI:SS'), to_char(s.last_autoanalyze, 'YYYY-MM-DD HH24:MI:SS'), " //$NON-NLS-1$
-                        + "c.oid::text, pg_size_pretty(pg_total_relation_size(c.oid)) " //$NON-NLS-1$
+                        + "c.oid::text, CASE WHEN NOT " + PostgreLockedRelations.IS_TABLE_LOCKED //$NON-NLS-1$
+                        + " THEN pg_size_pretty(pg_total_relation_size(c.oid)) END " //$NON-NLS-1$
                         + "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_stat_all_tables s ON s.relid = c.oid " //$NON-NLS-1$
                         + "WHERE n.nspname = ? AND c.relname = ?", rs -> { //$NON-NLS-1$
                             for (int i = 0; i < state.length; i++) {
@@ -297,7 +300,7 @@ public class PostgreMaintenanceDialect extends MaintenanceDialect {
                     }
                     boolean maintain = superuser || "t".equals(state[0]) || "t".equals(state[1]); //$NON-NLS-1$ //$NON-NLS-2$
                     plan.addFact(NLS.bind(MaintenanceMessages.maint_pg_fact_rows, new Object[] {
-                        dash(state[2]), dash(state[3]), dash(state[4]), state[10]}));
+                        dash(state[2]), dash(state[3]), dash(state[4]), dash(state[10])}));
                     plan.addFact(NLS.bind(MaintenanceMessages.maint_pg_fact_times, new Object[] {
                         never(state[5]), never(state[6]), never(state[7]), never(state[8])}));
                     List<MaintenanceOption.Choice> indexes = new ArrayList<>();
