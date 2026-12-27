@@ -12,7 +12,7 @@
 - **보이고 입력하는 글:** `model`의 `DateTimePattern`이 형식의 `Z`를 초가 있을 때만 `+HH:MM:SS`로 쓴다. `DateTimeDataFormatter`(결과 표, 칸 편집, 내보내기)와 CSV 가져오기(`data.transfer`의
   `StreamImporterAbstract`, `StreamTransferResultSet`)가 같은 클래스를 쓴다. 가져오기가 내보낸 글을 읽는다.
 - **달력:** `java.util.Date`는 1582년 전을 율리우스력으로, java.time은 그레고리력으로 센다. 둘 사이의 변환은 `DateTimeDataFormatter`의 `toOffsetDateTime`과 `toTimestamp` 한 쌍이 하고 벽시계의 날짜를 지킨다.
-  CSV 가져오기, Oracle의 시간대가 있는 형식(`TemporalAccessorValueHandler`), SQL Server의 `datetimeoffset`이 순간으로 바꾸어 넣던 것을 이 쌍으로 바꿨다.
+  CSV 가져오기, Oracle의 시간대가 있는 형식(`TemporalAccessorValueHandler`), SQL Server의 `datetimeoffset`(읽기와 넣기), 오프셋이 있는 값을 `Timestamp`로 묶는 곳(`JDBCDateTimeValueHandler`)이 이 쌍을 쓴다.
 - **서버로 보내는 글:** PostgreSQL은 초가 있는 오프셋을 받는다. Oracle의 리터럴과 SQL Server의 `datetimeoffset`은 받지 않으므로 `toWholeMinuteOffset`이 같은 순간을 분 단위 오프셋으로 쓴다
   (`OracleTimestampConverter.toLiteralValue`, `SQLServerDateTimeOffsetHandler.toServerText`). 초가 없는 오프셋의 글은 그대로 간다.
 
@@ -49,15 +49,31 @@
 | PostgreSQL, MariaDB → SQL Server | 거절 | 0 |
 | 표에 `+08:27:52`를 입력: Oracle, SQL Server, MariaDB | 거절 | 맞는 순간 |
 
+### SQL Server와 Oracle의 1582년 전 값
+
+SQL Server의 값 17개와 Oracle의 값 8개를 다섯 서버로 옮기고 서버의 질의로 비교했다.
+
+| 값과 하는 일 | 전 | 후 |
+|---|---|---|
+| SQL Server의 `1582-10-04 21:00 +09:00`을 표에서 보기 | 1582-10-14 | 1582-10-04 |
+| 그 값을 SQL Server, Oracle로 복사 | 1582-10-14 | 1582-10-04 |
+| Oracle의 서기 1년 1월 5일을 PostgreSQL, MariaDB, MySQL로 복사 | 1월 7일 | 1월 5일 |
+| Oracle의 기원전 44년 3월 15일을 PostgreSQL로 복사 | 3월 17일 | 3월 15일 |
+
+SQL Server의 값을 PostgreSQL, MariaDB, MySQL로 복사한 것은 두 오류가 서로 지워 전에도 맞았고 지금도 맞다. `datetimeoffset`이 기본 키인 표에서 1582년 전의 행을 고쳐 저장하면 그 행이 바뀐다. CSV로 내보내고 다시 가져온
+값은 아래 한계의 날짜 말고는 원래 값과 같다.
+
 ## 한계
 
 - 오프셋의 초를 버리는 글자를 쓴 형식과 26.4.1까지 내보낸 파일(`+0827`)에는 52초가 없다. 다시 읽어도 52초 다른 시각이 되고, 앱이 되살릴 수 없다.
-- SQL Server `datetimeoffset`의 1582년 10월 15일 전 값은 표와 CSV에 며칠 다른 날짜로 보인다(1582-10-04가 1582-10-14로). SQL Server끼리 복사하거나, Oracle로 복사하거나, 그 CSV를 다시 가져오면 다른 날짜가
-  저장된다.
-- Oracle의 시간대가 있는 1582년 전 값을 PostgreSQL, MariaDB, MySQL로 복사하면 달력의 차이만큼 밀린다(서기 44년은 2일).
-- 시간대 글자가 있는 형식으로 MariaDB `DATETIME`에 입력한 1582년 전의 날짜도 같은 만큼 밀린다.
+- SQL Server `datetimeoffset`의 1582년 10월 5일부터 14일까지(UTC)는 10일 뒤로 보인다. 드라이버가 그렇게 주고, 그 값은 10일 뒤의 진짜 값과 같아서 구별할 수 없다. Oracle의 같은 날짜는 Oracle과 SQL Server로는
+  그대로 가고, PostgreSQL, MariaDB, MySQL로는 10일 뒤가 된다. Oracle은 1582-10-15의 이른 시각도 UTC로 14일이면 10월 5일로 준다.
+- 율리우스력에만 있는 윤일(1500-02-29)이 되는 시각은 가까운 다른 오프셋으로 보인다(`1500-03-01 05:00 +09:00`은 `1500-02-28 23:00 +03:00`). 같은 순간이다. 앱의 시간대에서 그 윤일이면 PostgreSQL, MariaDB,
+  MySQL이 거절한다.
 
 ## 변경 이력
 
+- 2026-12-28: SQL Server `datetimeoffset`의 1582년 전 값이 며칠 다른 날짜로 보이고 저장되던 것과, Oracle의 그런 값을 PostgreSQL, MariaDB, MySQL로 복사하면 밀리던 것을 고침(작업 948). 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: `datetimeoffset` 열의 표, 편집, 내보내기, 복사, 시간대가 있는 값을 시간대가 없는 열로 복사.
 - 2026-12-28: CSV 가져오기도 ` BC`를 읽음(작업 941, [date-input.md](date-input.md)).
 - 2026-12-28: 처음 작성. 초가 있는 오프셋이 다른 시각이 되던 것과, CSV 가져오기와 Oracle·SQL Server에 넣기에서 1582년 전 날짜가 밀리던 것을 고침(작업 939). 회귀 테스트는 실행하지 않았다.
