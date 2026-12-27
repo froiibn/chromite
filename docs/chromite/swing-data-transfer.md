@@ -1756,6 +1756,29 @@ NULL 300행, 열 200개 300행, 열 1,020개 70행, 자동 생성 열 옮기기(
   - `content.hex.encoding`을 UTF-8이 아닌 것으로 바꾸면 그 문자 집합에 없는 글자는 이진 열에 `?`로 들어가고 알리지 않는다.
   - 길이를 받아야 하는 드라이버는 실제 드라이버가 아니라 같은 오류를 내는 가짜 문장으로 확인했다.
 
+## 이진 열과 CLOB에 넣는 수 (2026-12-28, 작업 992)
+
+- 증상: 수를 형식이 다른 대상 열에 넣으면 값이 바뀌거나 거절되었다.
+
+  | 대상 열 | 전 | 지금 |
+  |---|---|---|
+  | SQL Server `varbinary` | 12가 `0x12`. 7은 "Odd number of hexadecimal digits"로 거절 | 숫자 글자의 바이트. 12는 `0x3132` |
+  | Oracle `CLOB` | 7이 글자 `37`, 12가 `3132` | `7`, `12` |
+  | 모든 글자 열과 이진 열의 지수가 있는 소수 | `1E-10`, `1.000E-7`. 지수가 양수인 값은 `1E+10` 꼴 | `0.0000000001`, `0.0000001000` |
+
+- 원인: `JDBCContentValueHandler`가 수를 글을 받는 `JDBCContentBytes` 생성자로 만들었다. 이 생성자는 글을 격자가 이진 값을 보이는 형식으로 읽는다. SQL Server의 형식은 16진수다.
+  대상이 이진 열이 아니어도 바이트가 되어 Oracle이 `CLOB`에 16진수를 썼다.
+- 고침: 이진 열(`BINARY` 종류이거나 이진 형식 번호)에는 글자의 바이트를, 나머지 열에는 글자를 넣는다.
+- 글자의 모양은 글자 열로 갈 때와 같고 로캘과 표시 형식을 따르지 않는다.
+  - 정수와 소수: 자릿수 그대로다. 소수 끝의 0을 지키고 지수를 쓰지 않는다(`JDBCAbstractValueHandler.getTextForm`).
+  - 부동소수: Java의 글자다. 1은 `1.0`, 1e300은 `1.0E300`.
+- 확인: PostgreSQL의 `integer`, `bigint`, `numeric(30,10)`, `numeric`, `double precision`, `real`, `boolean`, `varchar`, `timestamp`를 아래 열로 옮겨 전과 뒤를 견줬다.
+  - SQL Server `varbinary(100)`, `varbinary(max)`, `text`, `ntext`, `varchar(max)`, `nvarchar(max)`
+  - PostgreSQL `bytea`, `text`. MySQL과 MariaDB `LONGBLOB`, `LONGTEXT`. Oracle `BLOB`, `CLOB`, `RAW`, `VARCHAR2`
+  - `numeric(30,10)`은 SQL Server `varbinary(100)`에 리터럴, 여러 행, 대량 방식으로도 넣었다.
+- 수가 아닌 값은 이 고침의 대상이 아니고 전과 같다. `boolean`과 날짜는 글로 가고, SQL Server `varbinary`, Oracle `BLOB`·`RAW`, PostgreSQL `bytea`는 이를 거절한다.
+- 남은 것: 다른 DB의 `varchar` 값을 SQL Server `varbinary`에 넣으면 16진수로 읽는다. `'12'`는 `0x12`가 되고 `'abc'`는 거절된다. 처리기는 이 글을 사용자가 격자에 친 16진수와 구별하지 못한다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -2133,3 +2156,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   있는 기능: SQL Server(Azure, Fabric, Babelfish 포함)로 보내는 데이터 전송과 CSV 가져오기. 특히 트리거가 있는 테이블과 뷰, 여러 행 INSERT, 값을 글자로 쓰는 INSERT
 - 2026-12-28 다른 연결의 JSON, XML, CLOB을 이진 열에 넣을 때 끝이 잘리지 않음(작업 1000, `chromite/task-1000-content-bytes`), 위 "이진 열에 넣는 글". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 모든 DB의 이진 열로 가는 데이터 전송
+- 2026-12-28 수를 이진 열과 CLOB에 넣을 때 숫자 글자를 그대로 씀(작업 992, `chromite/task-992-number-digits`), 위 "이진 열과 CLOB에 넣는 수". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 수를 글자 열, 이진 열, CLOB으로 옮기는 데이터 전송. 특히 SQL Server와 Oracle 대상, 지수가 있는 소수
