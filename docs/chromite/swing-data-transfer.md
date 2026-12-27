@@ -1471,7 +1471,19 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - 원인과 고침: 읽은 비트 글자를 쓸 때 십진수로 풀었다. 이제 비트로 읽는다([swing-grid-editing.md](swing-grid-editing.md) "비트 칸에 친 값").
 - CSV의 `BIT(n)` 열은 `101`, `b'101'`, `0b101`을 받는다. `5`처럼 비트가 아닌 글자는 거절하고 다른 삽입 오류와 같은 대화 상자를 보인다. 전에는 십진수 `5`가 5로 들어갔으므로, 십진수로 쓴 CSV는 비트로 바꿔야 한다.
 - 확인(서버에서 읽음): MySQL과 MariaDB 안에서와 서로 사이, PostgreSQL `bit(64)`·`bit(8)`로, SQL Server `varchar`로, PostgreSQL `bit(64)`에서 `BIT(64)`로, `BIGINT UNSIGNED`(최댓값 포함)에서 `BIT(64)`로, 내보낸 CSV를 다시 가져오기.
-- 남은 것: `BIT(n)`을 정수 열로 옮기면 비트 글자가 십진수로 들어간다(`b'101'`이 101). 대상이 정수라 글자를 읽는 쪽은 그것이 비트인 줄 모른다. SQL Server와 PostgreSQL `bit(n)`의 기본 형식은 작업 903에서 다룬다.
+- SQL Server와 PostgreSQL `bit(n)`의 기본 형식은 작업 903에서 다룬다.
+
+### 비트 열을 숫자 열로 (작업 933)
+
+- 증상: MySQL·MariaDB `BIT(n)`과 PostgreSQL `bit(n)`·`varbit`을 숫자 열로 옮기면 비트 글자가 십진수로 들어갔다(`b'101'`이 101). 32비트 열에는 `-954437177`처럼 잘린 수가 들어가기도 했고, PostgreSQL `boolean`에는 늘 거짓이 들어갔다. 모두 알림이 없었다.
+- 원인: 비트는 글자로 읽는데 대상 열의 값 처리기는 그것이 비트인 줄 모른다. 아는 것은 원본 열뿐이다.
+- 고침: 전송 소비자(`DatabaseTransferConsumer.getNumberOfBits`)가 원본이 비트 열이고 대상이 숫자나 참거짓 열이면 글자를 부호 없는 수로 바꾼다(`b'101'`은 5). 대상도 비트 열이거나 글 열이면 글자 그대로다.
+- 들어가지 않는 값은 거절한다. 정수와 `DECIMAL`의 범위는 서버가 본다. 63비트를 넘는 수를 `INT`처럼 작은 정수 열에 넣거나 0과 1이 아닌 비트를 참거짓 열(`boolean`, SQL Server `bit`, `BIT(1)`)에 넣으면 앱이 거절한다. 처리기와 SQL Server가 그런 값을 말없이 줄이기 때문이다.
+- 실수 열은 다른 큰 정수처럼 가장 가까운 실수를 갖는다.
+- CSV의 글자는 전과 같다. CSV에는 열 형식이 없다.
+- 데이터 비교는 비트 열과 숫자 열을 비교하지 않고 건너뛴 열로 알린다. 전부터 그랬다. SQL 내보내기는 `b'101'`이라고 쓰므로 정수 열에 실행해도 5다.
+- 확인: 앱에서 MySQL·MariaDB·PostgreSQL을 원본으로, 이 셋과 SQL Server·Oracle·SQLite를 대상으로 옮기고 저장된 값을 서버에서 읽었다. 비트 8개와 64개(모두 1, 최상위만 1), PostgreSQL `varbit` 100개, 비트 1개, NULL을 정수·`DECIMAL`·실수·참거짓 열에 넣었다. 쿼리 원본, 이미 있는 대상 테이블, 여러 행 INSERT, 값 직접 쓰기, 한 행씩 넣기, 대량 넣기(PostgreSQL, SQL Server)도 했다. 비트 열과 글 열로 가는 값은 비트 그대로다.
+- 남은 것: 빈 `varbit`(`B''`)은 숫자 열에서 NULL이 된다(코드로 확인).
 
 ## 읽기 좋은 Excel 파일 (2026-12-27, 작업 896)
 
@@ -1892,3 +1904,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-27 `BIT(n)` 열의 값을 비트로 넣음. MySQL·MariaDB 사이의 복사가 `b'101'`을 101로 바꾸던 문제(작업 932, `chromite/task-932-mysql-bit-string`), 위 "비트 열"
 - 2026-12-27 읽기 좋은 Excel 파일(작업 896, `chromite/task-896-readable-excel`): 머리글 고정·필터·열 너비·인쇄 설정, 종류별 날짜 형식, 정확한 수, 행이 없는 결과. 위 "읽기 좋은 Excel 파일".
   회귀 테스트는 실행하지 않았다.
+- 2026-12-27 비트 열의 값을 숫자 열에 그 비트의 수로 넣음. 전에는 `b'101'`이 101로 들어갔다(작업 933, `chromite/task-933-bits-into-number`), 위 "비트 열을 숫자 열로". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB `BIT(n)`과
+  PostgreSQL `bit(n)`·`varbit`에서 숫자·참거짓 열로 가는 데이터 전송, 비트 열이 있는 다른 DB(Altibase는 확인하지 못함)
