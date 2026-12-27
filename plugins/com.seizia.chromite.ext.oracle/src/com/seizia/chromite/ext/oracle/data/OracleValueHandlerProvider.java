@@ -40,6 +40,7 @@ import java.sql.Types;
  *   so object types get {@link OracleObjectValueHandler}: the generic handlers could not bind Oracle collections (defect 432).
  * - 2026-12-27 FLOAT gets {@link OracleFloatValueHandler}: a typed value was cut to 7 digits (task 917). So do REAL and
  *   DOUBLE PRECISION, which attributes of object types keep as their names (task 922).
+ * - 2026-12-28 LONG gets {@link OracleLongValueHandler}: its text can't be compared (task 976, docs/chromite/oracle-long.md).
  */
 public class OracleValueHandlerProvider implements DBDValueHandlerProvider {
 
@@ -80,6 +81,8 @@ public class OracleValueHandlerProvider implements DBDValueHandlerProvider {
                 return OracleBFILEValueHandler.INSTANCE;
             case OracleConstants.TYPE_NAME_REFCURSOR:
                 return OracleRefCursorValueHandler.INSTANCE;
+            case OracleConstants.TYPE_LONG:
+                return OracleLongValueHandler.INSTANCE;
             case OracleConstants.TYPE_NAME_JSON:
                 return JDBCContentValueHandler.INSTANCE;
             case OracleBinaryFloatValueHandler.TYPE_NAME_BINARY_FLOAT:

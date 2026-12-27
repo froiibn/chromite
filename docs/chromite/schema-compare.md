@@ -1221,7 +1221,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   - 알리지 않고 값이 달라진다: Oracle `RAW(10)` → MySQL·MariaDB `BINARY(10)`은 뒤를 0으로 채운다. SQL Server의 `varchar(100)`은 서버의 코드 페이지라 배열 안의 `가`가 `?`가 된다.
     Oracle `ROWID` → PostgreSQL `oid`는 NULL이 된다.
   - 만들어지지만 값을 받지 않는다(옮길 때 오류): `year`와 PostgreSQL `interval` → 날짜·시각 형식, MySQL 공간 형식 → `bytea`·`varbinary`, `ROWID` → MySQL `BINARY`·SQL Server
-    `uniqueidentifier`, Oracle `LONG` → SQL Server `varbinary`(1바이트). SQL Server `hierarchyid` → MySQL `BINARY(892)`는 CREATE가 거부된다.
+    `uniqueidentifier`. SQL Server `hierarchyid` → MySQL `BINARY(892)`는 CREATE가 거부된다.
 - 확인: MySQL 8.4, MariaDB 11.8, SQL Server 2022, PostgreSQL, Oracle 26ai의 18방향에서 형식마다 두 길의 답이 같다(571개). 첫 네 DB에서 만든 테이블을 14방향으로
   비교해 스크립트를 실행하면 거부되는 문장이 없다. 달라진 형식의 값을 같은 형식의 열로 옮겨 읽었고, 위에 적은 것 말고는 원본과 같다. `cid`·`xid`·`tid`는 값을 옮겨 보지 않았다.
 

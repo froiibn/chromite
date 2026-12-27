@@ -453,6 +453,7 @@
 
             <type name="XMLTYPE"/>
             <type name="JSON"/>
+            <type name="LONG"/>
             <type name="FLOAT"/>
             <type name="REAL"/>
             <type name="DOUBLE PRECISION"/>

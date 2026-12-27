@@ -111,6 +111,8 @@ import java.util.Objects;
  *   다른 바이트가 되었다. 16진수로 건 {@code b8 = 0x00000000000007D1}을 텍스트 형식에서 ≠로 바꾸면 {@code b8 <> 0x3030…374431}로 걸렀다
  *   (결함 490, docs/chromite/swing-grid-column-filters.md)
  * - 2026-12-21 값 읽기 오류 글(80자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-28 비교할 수 없는 형식(Oracle LONG)의 열에는 값 목록이 없음({@link #getValuesUnavailableReason}): 묶는 쿼리를 서버가 거절한다
+ *   (작업 976, docs/chromite/oracle-long.md)
  */
 final class ResultSetColumnFilterPopup {
 
@@ -763,7 +765,9 @@ final class ResultSetColumnFilterPopup {
             return GridFilterMessages.gridfilter_values_unavailable_query;
         }
         DBPDataKind kind = binding.getDataKind();
-        if (kind != DBPDataKind.STRING && kind != DBPDataKind.NUMERIC && kind != DBPDataKind.DATETIME && kind != DBPDataKind.BOOLEAN) {
+        if (kind != DBPDataKind.STRING && kind != DBPDataKind.NUMERIC && kind != DBPDataKind.DATETIME && kind != DBPDataKind.BOOLEAN
+            || !ArrayUtils.contains(binding.getValueHandler().getSupportedOperators(binding), DBCLogicalOperator.EQUALS)) {
+            // A type that can't be compared can't be grouped either (Oracle LONG)
             return GridFilterMessages.gridfilter_values_unavailable_type;
         }
         for (DBDAttributeBinding other : bindings) {

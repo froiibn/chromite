@@ -77,6 +77,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값").
  * - 2026-12-27 Chromite: {@link #getRowKeyOperand} writes an ASCII literal without the N instead of a CAST (task 856,
  *   docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값").
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: a binary type without a length becomes varbinary(max), not one byte
+ *   (task 976, docs/chromite/oracle-long.md).
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -317,6 +319,10 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
         if (typeID == Types.TINYINT && !CommonUtils.notEmpty(sourceTypedObject.getFullTypeName()).toLowerCase(Locale.ENGLISH).contains("unsigned")) {
             // SQL Server tinyint is unsigned (0..255), a signed TINYINT of other databases goes down to -128
             return SQLServerConstants.TYPE_SMALLINT;
+        }
+        if (sourceTypedObject.getDataKind() == DBPDataKind.BINARY && sourceTypedObject.getMaxLength() <= 0) {
+            // Without a length varbinary holds one byte (Oracle LONG RAW)
+            return SQLServerConstants.TYPE_VARBINARY + MAX_LENGTH_MODIFIER;
         }
         if (sourceTypedObject.getDataKind() == DBPDataKind.STRING) {
             boolean fixedLength = typeID == Types.CHAR || typeID == Types.NCHAR
