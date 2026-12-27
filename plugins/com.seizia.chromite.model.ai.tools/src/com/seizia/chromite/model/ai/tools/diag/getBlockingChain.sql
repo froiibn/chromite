@@ -1,6 +1,7 @@
 -- getBlockingChain: sessions that block or wait (DiagnosticPostProcessor builds the tree and the findings) and their locks.
 -- Session columns used by the post-processor: session_id, blocked_by, status/state, tx_age_sec, sql_text, program_name,
 -- host_name, login_name, isolation, wait_type/wait_event, wait_time_ms, wait_resource, lock_count.
+-- INNODB_TRX times are in the zone of the server's operating system, NOW() in the session's: CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM') is now in the former.
 -- @family: sqlserver
 -- @requires: VIEW SERVER STATE
 -- @statement: sessions
@@ -113,9 +114,9 @@ ORDER BY 4 DESC, 1
 -- @statement: sessions
 SELECT t.trx_mysql_thread_id AS session_id, b.trx_mysql_thread_id AS blocked_by, p.USER AS login_name, p.HOST AS host_name,
        p.DB AS database_name, p.COMMAND AS command, p.STATE AS state, t.trx_state AS status, t.trx_started AS tx_begin_time,
-       TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) AS tx_age_sec, t.trx_isolation_level AS isolation,
+       TIMESTAMPDIFF(SECOND, t.trx_started, CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')) AS tx_age_sec, t.trx_isolation_level AS isolation,
        t.trx_rows_locked AS lock_count, t.trx_tables_locked, t.trx_rows_modified,
-       TIMESTAMPDIFF(SECOND, t.trx_wait_started, NOW()) * 1000 AS wait_time_ms,
+       TIMESTAMPDIFF(SECOND, t.trx_wait_started, CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')) * 1000 AS wait_time_ms,
        CONCAT(lk.lock_mode, ' ', lk.lock_type, ' on ', lk.lock_table, COALESCE(CONCAT(' index ', lk.lock_index), '')) AS wait_resource,
        LEFT(COALESCE(t.trx_query, p.INFO), 4000) AS sql_text
 FROM information_schema.INNODB_TRX t
@@ -138,9 +139,9 @@ LEFT JOIN information_schema.INNODB_LOCK_WAITS w ON w.requested_lock_id = lk.loc
 -- @statement: sessions
 SELECT t.trx_mysql_thread_id AS session_id, bt.PROCESSLIST_ID AS blocked_by, p.USER AS login_name, p.HOST AS host_name,
        p.DB AS database_name, p.COMMAND AS command, p.STATE AS state, t.trx_state AS status, t.trx_started AS tx_begin_time,
-       TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) AS tx_age_sec, t.trx_isolation_level AS isolation,
+       TIMESTAMPDIFF(SECOND, t.trx_started, CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')) AS tx_age_sec, t.trx_isolation_level AS isolation,
        t.trx_rows_locked AS lock_count, t.trx_tables_locked, t.trx_rows_modified,
-       TIMESTAMPDIFF(SECOND, t.trx_wait_started, NOW()) * 1000 AS wait_time_ms,
+       TIMESTAMPDIFF(SECOND, t.trx_wait_started, CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')) * 1000 AS wait_time_ms,
        CONCAT(rl.LOCK_MODE, ' ', rl.LOCK_TYPE, ' on ', rl.OBJECT_SCHEMA, '.', rl.OBJECT_NAME, COALESCE(CONCAT(' index ', rl.INDEX_NAME), '')) AS wait_resource,
        LEFT(COALESCE(t.trx_query, p.INFO), 4000) AS sql_text
 FROM information_schema.INNODB_TRX t

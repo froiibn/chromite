@@ -3945,6 +3945,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 MySQL·MariaDB의 `getBlockingChain`과 `listOpenTransactions`: 세션의 `time_zone`이 서버 운영 체제의 시간대와 다르면 `tx_age_sec`와 `wait_time_ms`가 그만큼 틀리고
+  `minSeconds`가 잘못 거르던 문제(작업 834, `chromite/task-834-mysql-wait-time`, [swing-admin-tools.md](swing-admin-tools.md) "MySQL·MariaDB의 대기 시간"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 `updateRows`·`deleteRows`의 키 하나가 여러 행을 바꾸지 않음(작업 822, `chromite/task-822-agent-one-row`, 위 "키 하나는 한 행"). 열린 트랜잭션에서 도구가
   거부한 호출이 PostgreSQL의 트랜잭션이 중단됐다고 적지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `updateRows`, `deleteRows`, 열린 트랜잭션에서
   거부한 `insertRows`·`importCsv`·`copyTable`의 안내.

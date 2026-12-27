@@ -55,13 +55,22 @@ import java.util.Set;
  * - 2026-12-27 {@link #checkAccess}: PROCESS 권한이 없으면 세션 목록은 말없이 자기 세션만, 잠금은 서버 오류였다. 서버 알림의 권한 확인을 여기로
  *   옮겨 함께 씀 (작업 823, docs/chromite/swing-admin-tools.md "권한 확인")
  * - 2026-12-27 {@link #findMissingProcessGrant}: 오래 열린 트랜잭션 알림은 PROCESS 권한만 있으면 된다 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 {@link #INNODB_NOW}: 세션의 time_zone이 서버 운영 체제의 시간대와 다르면 대기 시간이 그만큼 틀렸다. sys 뷰의 {@code wait_age_secs}도 같은
+ *   잘못이 있어 {@code wait_started}로 센다 (작업 834, docs/chromite/swing-admin-tools.md)
  */
 public class MySQLLockManager extends AbstractBlockingLockManager {
+
+    /**
+     * Now, on the clock of the times in {@code INNODB_TRX}: the server writes them in the zone of its operating system, while
+     * {@code NOW()} follows the session's {@code time_zone}. The zone {@code SYSTEM} needs no time zone tables.
+     */
+    public static final String INNODB_NOW = "CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')"; //$NON-NLS-1$
 
     private static final String SYS_LOCK_WAITS_QUERY =
         "SELECT w.waiting_pid AS wait_id, wp.USER AS wait_user, w.blocking_pid AS hold_id, bp.USER AS hold_user,\n" +
         "w.waiting_query AS wait_statement, w.blocking_query AS hold_statement,\n" +
-        "w.locked_table, w.locked_index, w.waiting_lock_mode, w.wait_age_secs\n" +
+        "w.locked_table, w.locked_index, w.waiting_lock_mode,\n" +
+        "TIMESTAMPDIFF(SECOND, w.wait_started, " + INNODB_NOW + ") AS wait_age_secs\n" +
         "FROM sys.innodb_lock_waits w\n" +
         "LEFT OUTER JOIN information_schema.PROCESSLIST wp ON wp.ID = w.waiting_pid\n" +
         "LEFT OUTER JOIN information_schema.PROCESSLIST bp ON bp.ID = w.blocking_pid\n" +
@@ -71,7 +80,7 @@ public class MySQLLockManager extends AbstractBlockingLockManager {
         "SELECT rt.trx_mysql_thread_id AS wait_id, wp.USER AS wait_user, bt.trx_mysql_thread_id AS hold_id, bp.USER AS hold_user,\n" +
         "rt.trx_query AS wait_statement, bt.trx_query AS hold_statement,\n" +
         "rl.lock_table AS locked_table, rl.lock_index AS locked_index, rl.lock_mode AS waiting_lock_mode,\n" +
-        "TIMESTAMPDIFF(SECOND, rt.trx_wait_started, NOW()) AS wait_age_secs\n" +
+        "TIMESTAMPDIFF(SECOND, rt.trx_wait_started, " + INNODB_NOW + ") AS wait_age_secs\n" +
         "FROM information_schema.INNODB_LOCK_WAITS w\n" +
         "JOIN information_schema.INNODB_TRX rt ON rt.trx_id = w.requesting_trx_id\n" +
         "JOIN information_schema.INNODB_TRX bt ON bt.trx_id = w.blocking_trx_id\n" +

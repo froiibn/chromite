@@ -93,7 +93,7 @@ Oracle은 Diagnostics Pack이나 Tuning Pack이 필요한 뷰를 읽지 않는�
 | MySQL, MariaDB | `information_schema.INNODB_TRX.trx_started`(복제 스레드 제외). 조회만 한 것도 봄 | `PROCESS` |
 
 MySQL과 MariaDB의 `trx_started`는 서버 운영 체제의 시간대로, `NOW()`는 세션의 `time_zone`으로 나온다. 둘이 다르면 `NOW()`로 뺀 값이 시간대만큼 틀리므로
-`CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')`으로 뺀다.
+`CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')`으로 뺀다. 차단된 세션의 `trx_wait_started`도 같다([swing-admin-tools.md](swing-admin-tools.md) "MySQL·MariaDB의 대기 시간").
 
 ### 알리는 때
 
@@ -150,3 +150,5 @@ SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLS
 - 2026-12-27 처음 작성. 공통 부분과 차단된 세션(작업 816, `chromite/task-816-alerts-blocking`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 권한 확인을 Activity Monitor의 잠금 관리자로 옮겨 함께 씀(작업 823).
 - 2026-12-27 오래 열린 트랜잭션. 권한과 실패의 알림에 어느 알림인지 적고, 권한 알림을 하나로 모음(작업 816, `chromite/task-816-alerts-transactions`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 MySQL·MariaDB의 차단된 세션: 세션의 `time_zone`이 서버 운영 체제의 시간대보다 앞서면 모든 대기를 바로 알리고, 뒤지면 알리지 않던 문제(작업 834,
+  `chromite/task-834-mysql-wait-time`). 회귀 테스트는 실행하지 않았다.
