@@ -17,9 +17,13 @@
 package com.seizia.chromite.model.admin.mysql;
 
 import com.seizia.chromite.model.admin.AbstractBlockingLockManager;
+import com.seizia.chromite.model.admin.ActivityAccessMessages;
 import com.seizia.chromite.model.admin.BlockingSessionLock;
+import com.seizia.chromite.model.admin.ServerAdminAccess;
 import com.seizia.chromite.model.admin.SessionLockItem;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -29,6 +33,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * MySQL·MariaDB InnoDB 잠금 대기 관리자.
@@ -47,6 +52,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-06 최초 작성: MySQL/MariaDB 잠금 보기 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-07 세션 끝내기가 행을 받음(상위 클래스 변경, Oracle SERIAL# 때문)
+ * - 2026-12-27 {@link #checkAccess}: PROCESS 권한이 없으면 세션 목록은 말없이 자기 세션만, 잠금은 서버 오류였다. 서버 알림의 권한 확인을 여기로
+ *   옮겨 함께 씀 (작업 823, docs/chromite/swing-admin-tools.md "권한 확인")
  */
 public class MySQLLockManager extends AbstractBlockingLockManager {
 
@@ -87,11 +94,97 @@ public class MySQLLockManager extends AbstractBlockingLockManager {
         "JOIN performance_schema.threads t ON t.THREAD_ID = l.THREAD_ID\n" +
         "WHERE t.PROCESSLIST_ID = ?";
 
+    // Needs only PROCESS, which the session list needs too
+    private static final String PROCESS_QUERY = "SELECT COUNT(*) FROM information_schema.INNODB_TRX";
+    // Database, table, column, privilege and routine access denied, and a view whose tables may not be read
+    private static final Set<Integer> REFUSED = Set.of(1044, 1142, 1143, 1227, 1356, 1370);
+
     private final MySQLDataSource dataSource;
 
     public MySQLLockManager(@NotNull MySQLDataSource dataSource) {
         super(dataSource);
         this.dataSource = dataSource;
+    }
+
+    /**
+     * Checks whether the login sees the sessions and locks of others.
+     */
+    @NotNull
+    public ServerAdminAccess checkAccess(@NotNull JDBCSession session) throws SQLException {
+        String grant = findMissingGrant(session);
+        if (grant == null) {
+            return ServerAdminAccess.FULL;
+        }
+        String notice = isProcessRefused(session) ? ActivityAccessMessages.access_mysql_no_process : ActivityAccessMessages.access_mysql_no_locks;
+        return new ServerAdminAccess(NLS.bind(notice, grant), true, false, true);
+    }
+
+    /**
+     * The statements that give the login the rights to see the lock waits, or null when it has them.
+     */
+    @Nullable
+    public String findMissingGrant(@NotNull JDBCSession session) throws SQLException {
+        if (!isProcessRefused(session)) {
+            try {
+                readLockWaits(session);
+                return null;
+            } catch (SQLException e) {
+                if (!isRefused(e)) {
+                    throw e;
+                }
+            }
+        }
+        String account;
+        try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT CURRENT_USER()");
+             JDBCResultSet dbResult = dbStat.executeQuery()) {
+            dbResult.next();
+            account = quoteAccount(dbResult.getString(1));
+        }
+        List<String> grants = new ArrayList<>();
+        grants.add("GRANT PROCESS ON *.* TO " + account + ";");
+        if (dataSource.supportsSysSchema()) {
+            // The view that names the blocking session, and the functions in it
+            grants.add("GRANT SELECT, EXECUTE ON sys.* TO " + account + ";");
+            if (!dataSource.isMariaDB() && dataSource.isServerVersionAtLeast(8, 0)) {
+                grants.add("GRANT SELECT ON performance_schema.* TO " + account + ";");
+            }
+        }
+        return String.join("\n", grants);
+    }
+
+    private static boolean isProcessRefused(@NotNull JDBCSession session) throws SQLException {
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(PROCESS_QUERY);
+             JDBCResultSet dbResult = dbStat.executeQuery()) {
+            return !dbResult.next();
+        } catch (SQLException e) {
+            if (isRefused(e)) {
+                return true;
+            }
+            throw e;
+        }
+    }
+
+    private static boolean isRefused(@NotNull SQLException error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sqlError && REFUSED.contains(sqlError.getErrorCode())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 'user'@'host' of CURRENT_USER(), which gives them without quotes. The host has no @, the user may.
+     */
+    @NotNull
+    private static String quoteAccount(@NotNull String account) {
+        int at = account.lastIndexOf('@');
+        return at < 0 ? quote(account) : quote(account.substring(0, at)) + "@" + quote(account.substring(at + 1));
+    }
+
+    @NotNull
+    private static String quote(@NotNull String name) {
+        return "'" + name.replace("\\", "\\\\").replace("'", "''") + "'";
     }
 
     @NotNull

@@ -82,6 +82,7 @@ Oracle은 Diagnostics Pack이나 Tuning Pack이 필요한 뷰를 읽지 않는�
 
 연결마다 처음 확인할 때 권한을 본다. SQL Server는 권한이 없으면 오류 없이 자기 세션만 보여 주므로 `HAS_PERMS_BY_NAME`으로 묻는다. 권한이 없으면 확인을
 그만두고, DBA에게 줄 수 있는 `GRANT` 문을 한 번 알린다. 다시 연결하거나 옵션을 껐다 켜면 다시 본다.
+SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLServerLockManager.findMissingGrant`, `MySQLLockManager.findMissingGrant`).
 
 ## 설계 결정과 이유
 
@@ -111,3 +112,4 @@ Oracle은 Diagnostics Pack이나 Tuning Pack이 필요한 뷰를 읽지 않는�
 ## 변경 이력
 
 - 2026-12-27 처음 작성. 공통 부분과 차단된 세션(작업 816, `chromite/task-816-alerts-blocking`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 권한 확인을 Activity Monitor의 잠금 관리자로 옮겨 함께 씀(작업 823).

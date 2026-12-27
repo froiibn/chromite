@@ -27,6 +27,8 @@ import com.seizia.chromite.model.admin.ServerAdminProfile;
 import com.seizia.chromite.model.admin.locks.DBAServerLock;
 import com.seizia.chromite.model.admin.locks.DBAServerLockItem;
 import com.seizia.chromite.model.admin.locks.DBAServerLockManager;
+import com.seizia.chromite.model.admin.mssql.SQLServerLockManager;
+import com.seizia.chromite.model.admin.mysql.MySQLLockManager;
 import com.seizia.chromite.model.admin.oracle.OracleBlockingLock;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -36,12 +38,9 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Reads which sessions wait for a lock and how long, one subclass per database.
@@ -61,6 +60,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 SQL Server와 MySQL/MariaDB의 권한 확인을 잠금 탭과 함께 쓰도록 잠금 관리자로 옮김 (작업 823)
  */
 abstract class BlockedSessionsReader {
 
@@ -70,7 +70,7 @@ abstract class BlockedSessionsReader {
     @Nullable
     static BlockedSessionsReader create(@NotNull DBPDataSource dataSource) {
         if (dataSource instanceof SQLServerDataSource sqlServer && sqlServer.supportsDatabaseFiles()) {
-            return new SQLServer();
+            return new SQLServer(sqlServer);
         } else if (dataSource instanceof PostgreDataSource postgre
             && postgre.getServerType() instanceof PostgreServerPostgreSQL && postgre.isServerVersionAtLeast(9, 6)) {
             return postgre.isServerVersionAtLeast(14, 0) ? new Postgre() : new PostgreWithoutWaitStart();
@@ -86,7 +86,7 @@ abstract class BlockedSessionsReader {
      * The statement that gives the login the right this reader needs, or null when it has it.
      */
     @Nullable
-    abstract String findMissingRight(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws DBException, SQLException;
+    abstract String findMissingRight(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws SQLException;
 
     /**
      * The sessions that wait for a lock, by the key of the lock manager's rows, with the milliseconds they have waited.
@@ -143,61 +143,22 @@ abstract class BlockedSessionsReader {
         }
     }
 
-    /**
-     * Whether the server refused the read with one of these error numbers.
-     */
-    private static boolean isRefused(@NotNull Throwable error, @NotNull Set<Integer> errorCodes) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof SQLException sqlError && errorCodes.contains(sqlError.getErrorCode())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static final class SQLServer extends BlockedSessionsReader {
 
         private static final String WAITS_QUERY =
             "SELECT session_id, wait_time FROM sys.dm_exec_requests\n" +
             "WHERE blocking_session_id <> 0 AND blocking_session_id <> session_id AND wait_type LIKE N'LCK[_]M[_]%'"; //$NON-NLS-1$
-        // VIEW SERVER PERFORMANCE STATE: SQL Server 2022, null before
-        private static final String RIGHTS_QUERY =
-            "SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE'),\n" +
-            "HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE'), QUOTENAME(ORIGINAL_LOGIN())"; //$NON-NLS-1$
-        private static final Set<Integer> REFUSED = Set.of(297, 300);
+
+        private final SQLServerDataSource dataSource;
+
+        SQLServer(@NotNull SQLServerDataSource dataSource) {
+            this.dataSource = dataSource;
+        }
 
         @Nullable
         @Override
-        String findMissingRight(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws DBException, SQLException {
-            String login;
-            boolean performanceState;
-            try (JDBCPreparedStatement dbStat = session.prepareStatement(RIGHTS_QUERY);
-                 JDBCResultSet dbResult = dbStat.executeQuery()) {
-                dbResult.next();
-                if (dbResult.getInt(1) == 1) {
-                    return null;
-                }
-                performanceState = dbResult.getInt(2) == 1;
-                login = dbResult.getString(3);
-            }
-            if (!performanceState) {
-                return grant(login);
-            }
-            // The requests can be read; the connections of the blocking sessions need the security state on SQL Server 2022
-            try {
-                readChains(session, profile);
-                return null;
-            } catch (DBException e) {
-                if (isRefused(e, REFUSED)) {
-                    return grant(login);
-                }
-                throw e;
-            }
-        }
-
-        @NotNull
-        private static String grant(@NotNull String login) {
-            return "USE master; GRANT VIEW SERVER STATE TO " + login + ";"; //$NON-NLS-1$ //$NON-NLS-2$
+        String findMissingRight(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws SQLException {
+            return new SQLServerLockManager(dataSource).findMissingGrant(session);
         }
 
         @NotNull
@@ -310,8 +271,6 @@ abstract class BlockedSessionsReader {
         private static final String WAITS_QUERY =
             "SELECT trx_mysql_thread_id, TIMESTAMPDIFF(SECOND, trx_wait_started, NOW()) * 1000\n" +
             "FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'"; //$NON-NLS-1$
-        // Database, table, column, privilege and routine access denied, and a view whose tables may not be read
-        private static final Set<Integer> REFUSED = Set.of(1044, 1142, 1143, 1227, 1356, 1370);
 
         private final MySQLDataSource dataSource;
 
@@ -321,41 +280,8 @@ abstract class BlockedSessionsReader {
 
         @Nullable
         @Override
-        String findMissingRight(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws DBException, SQLException {
-            try {
-                readWaits(session, profile);
-                readChains(session, profile);
-                return null;
-            } catch (DBException | SQLException e) {
-                if (!isRefused(e, REFUSED)) {
-                    throw e;
-                }
-            }
-            String account = quoteAccount(readText(session, "SELECT CURRENT_USER()")); //$NON-NLS-1$
-            List<String> grants = new ArrayList<>();
-            grants.add("GRANT PROCESS ON *.* TO " + account + ";"); //$NON-NLS-1$ //$NON-NLS-2$
-            if (dataSource.supportsSysSchema()) {
-                // The view that names the blocking session, and the functions in it
-                grants.add("GRANT SELECT, EXECUTE ON sys.* TO " + account + ";"); //$NON-NLS-1$ //$NON-NLS-2$
-                if (!dataSource.isMariaDB() && dataSource.isServerVersionAtLeast(8, 0)) {
-                    grants.add("GRANT SELECT ON performance_schema.* TO " + account + ";"); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-            }
-            return String.join("\n", grants); //$NON-NLS-1$
-        }
-
-        /**
-         * 'user'@'host' of CURRENT_USER(), which gives them without quotes. The host has no @, the user may.
-         */
-        @NotNull
-        private static String quoteAccount(@NotNull String account) {
-            int at = account.lastIndexOf('@');
-            return at < 0 ? quote(account) : quote(account.substring(0, at)) + "@" + quote(account.substring(at + 1)); //$NON-NLS-1$
-        }
-
-        @NotNull
-        private static String quote(@NotNull String name) {
-            return "'" + name.replace("\\", "\\\\").replace("'", "''") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        String findMissingRight(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws SQLException {
+            return new MySQLLockManager(dataSource).findMissingGrant(session);
         }
 
         @NotNull

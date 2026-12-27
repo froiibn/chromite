@@ -243,6 +243,8 @@ Activity Monitor·Locks)는 원래부터 연결된 모든 DB에서 켜져 있었
 |---|---|---|
 | PostgreSQL | `rolsuper OR pg_has_role(.., 'pg_read_all_stats', 'USAGE')`(10+; pg_monitor가 포함), 9.6은 `rolsuper` | 자기 세션만 읽고(`sa.usename = current_user`) 안내한다. 남의 세션은 SQL·상태가 "insufficient privilege"로만 보이기 때문이다. 잠금은 그대로 읽는다. 끝내기는 서버가 판단한다(자기 세션은 됨, 남의 세션은 `pg_signal_backend` 필요) |
 | Oracle | 뷰마다 `SELECT 1 FROM <뷰> WHERE 1 = 0`(SELECT_CATALOG_ROLE, SELECT ANY DICTIONARY, 개별 GRANT 어느 쪽이든 실제로 읽히는지), `SESSION_PRIVS`의 ALTER SYSTEM | 못 읽는 뷰 이름과 "SELECT_CATALOG_ROLE을 부여하라"를 안내한다. 세션 뷰를 못 읽으면 세션 목록, 잠금 뷰를 못 읽으면 잠금을 읽지 않고 상태 줄에도 같은 안내를 보인다. `DBA_OBJECTS`만 없으면 `ALL_OBJECTS`로 객체 이름을 찾는다. ALTER SYSTEM이 없으면 Kill/Disconnect/Cancel Query 단추를 끈다. RAC 판단은 `GV$INSTANCE`의 행 수(못 읽으면 단일 인스턴스) |
+| SQL Server(엔진 에디션 1–4) | `HAS_PERMS_BY_NAME`의 `VIEW SERVER STATE`, 2022부터는 `VIEW SERVER PERFORMANCE STATE`도 | 권한이 없으면 서버가 요청(`dm_exec_requests`)은 오류 없이 묻는 세션만 주고, 연결(`dm_exec_connections`)은 오류 300으로 거부한다. 그래서 세션도 잠금도 읽지 않고 `GRANT` 문이 든 안내를 보인다(전에는 Processes가 오류 300, Locks가 빈 목록). `PERFORMANCE STATE`만 있으면 잠금 대기 질의를 실제로 읽어 본다. Azure SQL Database 등은 필요한 권한이 달라 확인하지 않는다(전과 같음) |
+| MySQL, MariaDB | `information_schema.INNODB_TRX`(PROCESS 권한), 이어서 잠금 대기 질의를 실제로 읽어 봄(sys 스키마) | PROCESS가 없으면 서버가 자기 세션만 준다: 그대로 보이고 안내한다. 잠금은 읽지 않고 안내한다(전에는 서버 오류 1142, 1227) |
 
 확인 질의가 실패하면(권한과 상관없는 오류) 모두 허용으로 두고 서버가 거부하는 오류를 그대로 보인다(지금까지와 같음).
 
@@ -833,3 +835,5 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
   전체 이름에 인자 목록을 붙인다(결함 493, 위 "Find Objects").
 - 2026-12-19 Find Objects: 전체 이름을 `ObjectExplorerPanel#getObjectFullName`으로 만든다(삭제 확인 등과 같은 도우미). 이름·종류·연결 줄이 좁은 폭에서
   넘긴 줄만큼 높아져 Search 단추가 잘리지 않는다(`WrapFlowLayout`, 결함 494, 위 "Find Objects"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Find Objects·Find Data 폼 배치).
+- 2026-12-27 "권한 확인"에 SQL Server와 MySQL/MariaDB를 더함: SQL Server에서 VIEW SERVER STATE가 없는 로그인의 Locks 탭이 까닭 없이 비어 있었다. 서버 알림
+  ([server-alerts.md](server-alerts.md))과 같은 확인을 잠금 관리자에 하나만 둔다(작업 823, `chromite/task-823-locks-rights`). 회귀 테스트는 실행하지 않았다.
