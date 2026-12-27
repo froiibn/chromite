@@ -25,6 +25,7 @@ import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -32,6 +33,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.runtime.DBInterruptedException;
@@ -39,6 +41,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
@@ -61,6 +64,11 @@ import java.util.List;
  *     <li>진행 메시지: {@code STATS}가 보내는 "N percent processed."(메시지 3211)와 완료 메시지는 JDBC 경고로 온다. 드라이버는
  *     응답을 읽으면서 경고를 문장에 붙이므로, 실행하는 동안 다른 스레드에서 경고 사슬을 짧은 간격으로 읽어 새 것만 넘긴다.
  *     진행률은 메시지 번호(언어와 상관없음)로 알아낸다({@link #PROGRESS_MESSAGE}).</li>
+ *     <li>끝내지 못한 복원: "기존 연결 닫기"로 단일 사용자 모드가 된 데이터베이스는 오류나 취소로 멈춰도 전의 접근 모드로 되돌린다
+ *     ({@link #putAccessBack}). 뒤의 {@code SET MULTI_USER} 일괄 처리까지 가지 못하면 다른 사용자가 모두 막히기 때문이다. 되돌리지
+ *     못하면 {@link AccessListener}로 알리고, 처음 오류는 그대로 던진다.</li>
+ *     <li>단일 연결이면 {@code USE [master]}가 함께 쓰는 세션을 옮기므로, 끝나면 그 세션이 있던 데이터베이스로 돌아간다
+ *     ({@link #putDatabaseBack}).</li>
  *     <li>취소: 모니터가 취소되면 {@link Statement#cancel()}(서버에 attention)을 보낸다. 서버가 멈추면 문장이 오류로 끝난다.</li>
  * </ul>
  *
@@ -75,6 +83,8 @@ import java.util.List;
  *   (작업 847, docs/chromite/swing-backup-restore.md "작업 창의 끝")
  * - 2026-12-27 Chromite: {@link #quoteString}이 줄바꿈 앞 역슬래시를 지킴(백업·미디어 설명) (작업 857, docs/chromite/model-fixes.md
  *   "SQL Server 문자열의 줄 이음")
+ * - 2026-12-27 Chromite: 실패하거나 취소된 복원 뒤 데이터베이스의 접근 모드를, 단일 연결이면 세션의 현재 데이터베이스도 되돌림. 전에는
+ *   데이터베이스가 SINGLE_USER로, 함께 쓰는 세션이 master에 남았다(작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
  */
 public final class SQLServerBackupRestore {
 
@@ -87,6 +97,11 @@ public final class SQLServerBackupRestore {
 
     private static final long POLL_INTERVAL_MS = 200;
 
+    private static final int CLEANUP_TIMEOUT_SEC = 10;
+
+    private static final String ACCESS_SINGLE_USER = "SINGLE_USER"; //$NON-NLS-1$
+    private static final String STATE_RESTORING = "RESTORING"; //$NON-NLS-1$
+
     /**
      * Receives the server messages of a running batch, in order.
      */
@@ -97,6 +112,37 @@ public final class SQLServerBackupRestore {
          * @param percent progress of a {@link #PROGRESS_MESSAGE} message, else -1
          */
         void message(int number, @NotNull String text, int percent);
+    }
+
+    /**
+     * Why a database whose connections were closed for the restore is left in single-user mode.
+     */
+    public enum AccessProblem {
+        /**
+         * The server refused the statement or did not finish it in time.
+         */
+        REFUSED,
+        /**
+         * The restore stopped halfway: the access of a database in this state can't be changed, only another restore ends it.
+         */
+        RESTORING,
+        /**
+         * The connection was lost, so the access is not known.
+         */
+        CONNECTION_LOST
+    }
+
+    /**
+     * Told when the access of the database could not be put back after a restore that did not finish.
+     */
+    public interface AccessListener {
+        /**
+         * @param statement the statement that gives the database the access it had before the restore
+         */
+        void accessNotPutBack(@NotNull AccessProblem problem, @NotNull String statement);
+    }
+
+    private record DatabaseAccess(@NotNull String state, @NotNull String access) {
     }
 
     /**
@@ -146,6 +192,10 @@ public final class SQLServerBackupRestore {
     public record DatabaseInfo(@NotNull String recoveryModel, @NotNull String state) {
         public boolean isSimpleRecovery() {
             return "SIMPLE".equalsIgnoreCase(recoveryModel); //$NON-NLS-1$
+        }
+
+        public boolean isRestoring() {
+            return STATE_RESTORING.equalsIgnoreCase(state);
         }
     }
 
@@ -370,11 +420,12 @@ public final class SQLServerBackupRestore {
     public static void restore(
         @NotNull DBRProgressMonitor monitor,
         @NotNull SQLServerDataSource dataSource,
-        @NotNull List<String> batches,
-        @NotNull MessageListener listener
+        @NotNull SQLServerRestoreSettings settings,
+        @NotNull MessageListener listener,
+        @NotNull AccessListener accessListener
     ) throws DBException {
         ReadOnlyConnectionGuard.checkWritable(dataSource.getContainer());
-        execute(monitor, dataSource, batches, listener);
+        execute(monitor, dataSource, settings.buildBatches(), listener, settings, accessListener);
     }
 
     /**
@@ -391,6 +442,17 @@ public final class SQLServerBackupRestore {
         @NotNull List<String> batches,
         @NotNull MessageListener listener
     ) throws DBException {
+        execute(monitor, dataSource, batches, listener, null, null);
+    }
+
+    private static void execute(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLServerDataSource dataSource,
+        @NotNull List<String> batches,
+        @NotNull MessageListener listener,
+        @Nullable SQLServerRestoreSettings restore,
+        @Nullable AccessListener accessListener
+    ) throws DBException {
         boolean ownContext = !dataSource.getContainer().isForceUseSingleConnection();
         DBCExecutionContext context = ownContext
             ? dataSource.getDefaultInstance().openIsolatedContext(monitor, "Chromite backup/restore", null) //$NON-NLS-1$
@@ -405,15 +467,29 @@ public final class SQLServerBackupRestore {
                 }
                 connection.setAutoCommit(true);
             }
+            String database = ownContext ? null : connection.getCatalog();
+            String closeStatement = restore == null ? null : restore.getCloseConnectionsStatement();
+            DatabaseAccess access = null;
+            boolean finished = false;
             try {
                 for (String batch : batches) {
                     if (monitor.isCanceled()) {
                         throw new DBInterruptedException("Canceled by the user"); //$NON-NLS-1$
                     }
                     monitor.subTask(GeneralUtils.truncateText(batch, 200));
+                    if (batch.equals(closeStatement)) {
+                        access = readAccess(connection, restore.getTargetDatabase());
+                    }
                     executeBatch(monitor, connection, batch, listener);
                 }
+                finished = true;
             } finally {
+                if (!finished && access != null && accessListener != null) {
+                    putAccessBack(connection, restore.getTargetDatabase(), access.access(), accessListener);
+                }
+                if (database != null) {
+                    putDatabaseBack(context, connection, database);
+                }
                 if (!autoCommit && !ownContext) {
                     connection.setAutoCommit(false);
                 }
@@ -424,6 +500,88 @@ public final class SQLServerBackupRestore {
             if (ownContext) {
                 context.close();
             }
+        }
+    }
+
+    /**
+     * State and access of a database; null if there is no such database.
+     */
+    @Nullable
+    private static DatabaseAccess readAccess(@NotNull Connection connection, @NotNull String database) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT state_desc, user_access_desc FROM sys.databases WHERE name = ?")) { //$NON-NLS-1$
+            statement.setQueryTimeout(CLEANUP_TIMEOUT_SEC);
+            statement.setString(1, database);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next()
+                    ? new DatabaseAccess(CommonUtils.notEmpty(result.getString(1)), CommonUtils.notEmpty(result.getString(2)))
+                    : null;
+            }
+        }
+    }
+
+    /**
+     * Gives the database the access it had before its connections were closed. Runs also after a cancel, so it does not look
+     * at the monitor. Never throws: the error that stopped the restore is the one to show.
+     */
+    private static void putAccessBack(
+        @NotNull Connection connection,
+        @NotNull String database,
+        @NotNull String accessBefore,
+        @NotNull AccessListener listener
+    ) {
+        String statement = "ALTER DATABASE " + quoteName(database) + " SET " + accessBefore; //$NON-NLS-1$ //$NON-NLS-2$
+        try {
+            DatabaseAccess access = readAccess(connection, database);
+            if (access == null || access.access().equals(accessBefore)) {
+                return;
+            }
+            if (!STATE_RESTORING.equals(access.state())) {
+                try {
+                    executeCleanup(connection, statement);
+                    return;
+                } catch (SQLException e) {
+                    log.debug("Can't put the access of the database back", e);
+                }
+                access = readAccess(connection, database);
+            }
+            if (access != null && ACCESS_SINGLE_USER.equals(access.access())) {
+                listener.accessNotPutBack(
+                    STATE_RESTORING.equals(access.state()) ? AccessProblem.RESTORING : AccessProblem.REFUSED, statement);
+            }
+        } catch (SQLException e) {
+            log.debug("Can't read the access of the database", e);
+            listener.accessNotPutBack(AccessProblem.CONNECTION_LOST, statement);
+        }
+    }
+
+    /**
+     * Moves the shared session back to the database it was in. The database can be closed to it now (restored without
+     * recovery): the session then stays where it is, and the model reads that place, so that the next command does not
+     * take it for the old one.
+     */
+    private static void putDatabaseBack(
+        @NotNull DBCExecutionContext context,
+        @NotNull Connection connection,
+        @NotNull String database
+    ) {
+        try {
+            if (!database.equals(connection.getCatalog())) {
+                executeCleanup(connection, "USE " + quoteName(database)); //$NON-NLS-1$
+            }
+        } catch (SQLException e) {
+            log.debug("Can't put the session back to its database", e);
+            DBCExecutionContextDefaults<?, ?> contextDefaults = context.getContextDefaults();
+            if (contextDefaults != null) {
+                DBUtils.refreshContextDefaultsAndReflect(new VoidProgressMonitor(), contextDefaults, context);
+            }
+        }
+    }
+
+    private static void executeCleanup(@NotNull Connection connection, @NotNull String sql) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.setQueryTimeout(CLEANUP_TIMEOUT_SEC);
+            statement.execute(sql);
         }
     }
 

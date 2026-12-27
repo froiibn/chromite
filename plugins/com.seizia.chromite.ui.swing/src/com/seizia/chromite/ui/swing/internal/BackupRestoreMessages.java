@@ -167,6 +167,9 @@ public class BackupRestoreMessages extends NLS {
     public static String restore_error_no_target;
     public static String restore_error_no_sets;
     public static String restore_success;
+    public static String restore_access_refused;
+    public static String restore_access_restoring;
+    public static String restore_access_connection_lost;
 
     // Back Up / Restore with the local client tools (PostgreSQL, MySQL/MariaDB)
     public static String native_page_client;

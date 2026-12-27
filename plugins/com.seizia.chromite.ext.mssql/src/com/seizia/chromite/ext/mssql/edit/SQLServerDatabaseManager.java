@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mssql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
@@ -30,18 +31,36 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.*;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * SQL Server 데이터베이스의 만들기, 이름 바꾸기, 설명, 삭제.
+ *
+ * 설계: "기존 연결 닫기"를 켠 삭제는 {@code SET SINGLE_USER}를 준비 문장으로, 전의 접근 모드로 되돌리는 문장을 마무리 문장으로 둔다.
+ * 마무리 문장은 삭제가 실패하거나 취소돼도 실행되므로, 남은 데이터베이스가 다른 사용자에게 막히지 않는다. 이 문장들은 트랜잭션 안에서
+ * 거절되므로(226) 삭제는 자동 커밋으로 저장한다. 수동 커밋으로는 접근 모드를 읽는 SELECT가 암시적 트랜잭션을 연다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 실패하거나 취소된 삭제 뒤 접근 모드를 되돌림. 전에는 SINGLE_USER로 남았다
+ *   (작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
+ */
 public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase, SQLServerDataSource> implements DBEObjectRenamer<SQLServerDatabase> {
+
+    private static final Log log = Log.getLog(SQLServerDatabaseManager.class);
 
     @Override
     public boolean canCreateObject(@NotNull Object container) {
@@ -73,17 +92,66 @@ public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase,
     }
 
     @Override
+    public void deleteObject(
+        @NotNull DBECommandContext commandContext,
+        @NotNull SQLServerDatabase object,
+        @NotNull Map<String, Object> options
+    ) {
+        commandContext.addCommand(new ObjectDeleteCommand(object, ModelMessages.model_jdbc_delete_object) {
+            @Override
+            public void validateCommand(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> commandOptions) {
+                // The server refuses ALTER DATABASE and DROP DATABASE in a transaction (error 226)
+                commandOptions.put(DBECommandContext.OPTION_AVOID_TRANSACTIONS, true);
+            }
+        }, new DeleteObjectReflector<>(this), true);
+    }
+
+    @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) {
-        if (CommonUtils.getOption(options, DBEObjectManager.OPTION_CLOSE_EXISTING_CONNECTIONS)) {
+        final SQLServerDatabase database = command.getObject();
+        final String name = DBUtils.getQuotedIdentifier(database);
+        final boolean closeConnections = CommonUtils.getOption(options, DBEObjectManager.OPTION_CLOSE_EXISTING_CONNECTIONS);
+        if (closeConnections) {
             actions.add(new SQLDatabasePersistAction(
                 "Drop database connections",
-                "ALTER DATABASE " + DBUtils.getQuotedIdentifier(command.getObject()) + " SET SINGLE_USER WITH ROLLBACK IMMEDIATE;"
+                "ALTER DATABASE " + name + " SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
+                DBEPersistAction.ActionType.INITIALIZER
             ));
         }
         actions.add(new SQLDatabasePersistAction(
                 "Drop database",
-                "DROP DATABASE " + DBUtils.getQuotedIdentifier(command.getObject()) + ";"
+                "DROP DATABASE " + name + ";"
         ));
+        if (closeConnections) {
+            // A drop that failed or was canceled must not leave the database closed to everybody else
+            actions.add(new SQLDatabasePersistAction(
+                "Restore database access",
+                "IF DB_ID(" + SQLUtils.quoteString(database, database.getName()) + ") IS NOT NULL ALTER DATABASE " + name +
+                    " SET " + readUserAccess(monitor, executionContext, database) + ";",
+                DBEPersistAction.ActionType.FINALIZER
+            ));
+        }
+    }
+
+    /**
+     * The access of the database now: MULTI_USER, RESTRICTED_USER or SINGLE_USER.
+     */
+    @NotNull
+    private static String readUserAccess(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull SQLServerDatabase database
+    ) {
+        try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.META, "Read database access")) {
+            final String access = JDBCUtils.queryString(
+                session, "SELECT user_access_desc FROM sys.databases WHERE name = ?", database.getName());
+            if (!CommonUtils.isEmpty(access)) {
+                return access;
+            }
+        } catch (SQLException e) {
+            log.debug("Can't read the access of the database", e);
+        }
+        return "MULTI_USER";
     }
 
     @Override

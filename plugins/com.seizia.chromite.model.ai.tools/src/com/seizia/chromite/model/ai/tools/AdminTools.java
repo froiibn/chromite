@@ -79,6 +79,7 @@ import java.util.regex.Pattern;
  *   {@code fileLocation}, 호출마다 쓰는 대상({@link #classifyWrites}) (도구 정리, docs/chromite/ai-agent.md "별칭")
  * - 2026-12-22 killSession의 열린 트랜잭션 확인이 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692). 값을 묶은 시스템 뷰 고정 질의라
  *   "단일 연결" 연결에서도 확인 요청 전에 그대로 묻는다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-27 복원 설정에 대상 데이터베이스의 상태를 넘김(작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
  */
 public class AdminTools extends AgentTool implements AIToolTransactionGuard, AIToolPreviewProvider, AIToolWritesClassifier {
 
@@ -264,7 +265,7 @@ public class AdminTools extends AgentTool implements AIToolTransactionGuard, AIT
         settings.resetTargetPaths(info.dataFolder(), info.logFolder());
         settings.setReplace(AgentArgs.getBoolean(args, "replace", false));
         settings.setRecovery(true);
-        settings.setTargetExists(SQLServerBackupRestore.readDatabaseInfo(context.getMonitor(), dataSource, target) != null);
+        settings.setTargetInfo(SQLServerBackupRestore.readDatabaseInfo(context.getMonitor(), dataSource, target));
         String problem = settings.validate();
         if (problem != null) {
             throw new AIToolArgumentException(problem);
