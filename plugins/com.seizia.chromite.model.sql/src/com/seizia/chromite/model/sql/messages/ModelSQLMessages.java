@@ -35,6 +35,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-27 데이터 비교의 거절 이유, 비교하지 않은 열, 알림(model_sql_data_compare_*) 추가 (작업 833, docs/chromite/data-compare.md)
  * - 2026-12-27 저장된 작업의 쿼리에 값이 없는 매개변수가 있을 때의 글(model_sql_exec_parameter_no_value) 추가
  *   (작업 895, docs/chromite/swing-database-tasks.md "값이 없는 매개변수")
+ * - 2026-12-27 포함한 파일에서 난 오류의 자리(model_sql_exec_included_place) 추가 (작업 928, docs/chromite/swing-query-commands.md "@include")
  */
 public class ModelSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.sql.messages.ModelSQLResources"; //$NON-NLS-1$
@@ -77,6 +78,8 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_exec_read_only_refused;
     public static String model_sql_exec_read_only_switch_refused;
     public static String model_sql_exec_result_place_refused;
+    // The place of an error in an included file: the file, the line (com.seizia.chromite.model.sql.exec.SQLScriptProcessor)
+    public static String model_sql_exec_included_place;
     // A saved task whose query has a parameter without a value (com.seizia.chromite.model.sql.SQLScriptContext)
     public static String model_sql_exec_parameter_no_value;
 

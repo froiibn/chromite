@@ -54,6 +54,7 @@ import com.seizia.chromite.model.sql.SQLScriptCommitType;
 import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLScriptErrorHandling;
+import com.seizia.chromite.model.sql.exec.SQLIncludedScriptException;
 import com.seizia.chromite.model.sql.exec.SQLScriptProcessor;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
@@ -143,6 +144,7 @@ import java.util.WeakHashMap;
  *   실행이 성공으로 기록됐다. 창은 트랜잭션이 끝났어도 열려 있다고 했다 (작업 883, 같은 문서 "끝내기 질문의 커밋이 실패했을 때")
  * - 2026-12-27 스크립트 문맥에 스크립트 파일을 넣어({@link ScriptFile}) {@code @include}의 상대 경로가 쿼리 창처럼 그 파일의 폴더에서 시작. 전에는
  *   저장한 스크립트인데도 "needs a saved script"로 실패했다 (작업 923, docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-27 포함한 파일에서 실패하면 그 파일과 줄도 실패 글에 씀 (작업 928, docs/chromite/swing-query-commands.md "@include")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -503,20 +505,19 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
     }
 
     /**
-     * Why a script failed and which script it was: {@code reason (file)}. The record of the run keeps only this message, and a
-     * run nobody watched has to say why it failed. The reason goes first, because the Database Tasks table cuts the end of the
-     * line.
+     * Why a script failed and which script it was: {@code reason (file)}, or {@code reason (included file, line) (file)} when
+     * it failed in a file the script included. The record of the run keeps only this message, and a run nobody watched has to
+     * say why it failed. The reason goes first, because the Database Tasks table cuts the end of the line.
      */
     @NotNull
     private static String describeFailure(@NotNull String filePath, @NotNull Throwable error) {
         String reason = describeReason(error);
-        if (reason.contains(filePath)) {
-            return reason;
-        }
+        SQLIncludedScriptException included = CommonUtils.getCauseOfType(error, SQLIncludedScriptException.class);
+        String place = (included == null ? "" : " (" + included.getPlace() + ")")
+            + (reason.contains(filePath) ? "" : " (" + filePath + ")");
         // The first line is the one the table shows
         int lineEnd = reason.indexOf('\n');
-        return lineEnd < 0 ? reason + " (" + filePath + ")"
-            : reason.substring(0, lineEnd).stripTrailing() + " (" + filePath + ")" + reason.substring(lineEnd);
+        return lineEnd < 0 ? reason + place : reason.substring(0, lineEnd).stripTrailing() + place + reason.substring(lineEnd);
     }
 
     /**

@@ -21,6 +21,7 @@ import com.seizia.chromite.model.sql.exec.SQLActualPlanProvider;
 import com.seizia.chromite.model.sql.exec.SQLActualPlanSupport;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
 import com.seizia.chromite.model.sql.exec.SQLCommandStatementConfirmation;
+import com.seizia.chromite.model.sql.exec.SQLErrorPosition;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteHandler;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteJob;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
@@ -511,6 +512,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 되돌리기 스크립트에 행이 없는 테이블을 실행 뒤의 메시지에도 적음 (작업 768)
  * - 2026-12-27 자동 커밋에서 멈춘 문장이 이미 적용되었을 수 있으면 취소 메시지 아래에 씀
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-27 오류의 줄 찾기를 {@link SQLErrorPosition}으로 옮김: SQL 스크립트 작업이 같은 줄을 알림 (작업 928,
+ *   docs/chromite/swing-query-commands.md "@include")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3398,7 +3401,7 @@ final class SqlEditorPanel extends JPanel {
             boolean aligned = run.text.startsWith(text, query.getOffset());
             for (OracleCompileErrors.CompileError error : errors) {
                 int offset = query.getOffset() + OracleCompileErrors.getErrorOffset(text, unit.sourceStart(), error);
-                int line = aligned ? lineOf(run.text, offset) : lineOf(run.text, query.getOffset());
+                int line = SQLErrorPosition.getLine(run.text, aligned ? offset : query.getOffset());
                 int column = aligned ? offset - run.text.lastIndexOf('\n', offset - 1) : 0;
                 String message = column > 0 ? NLS.bind(RoutineMessages.routine_compile_error_position, new Object[] {line, column, error.text()})
                     : NLS.bind(RoutineMessages.routine_compile_error_line, line, error.text());
@@ -3522,34 +3525,9 @@ final class SqlEditorPanel extends JPanel {
         SQLQueryExecuteJob engine = run.engine;
         SQLIncludedScript included = engine == null ? null : run.includedScripts.get(engine.getCurrentScriptContext());
         String text = included != null ? included.getText() : run.text;
-        int errorOffset = -1;
-        int line = -1;
-        int column = -1;
-        try {
-            DBPErrorAssistant errorAssistant = DBUtils.getAdapter(DBPErrorAssistant.class, session.getDataSource());
-            DBPErrorAssistant.ErrorPosition[] positions = errorAssistant == null ? null :
-                errorAssistant.getErrorPosition(session.getProgressMonitor(), session.getExecutionContext(), query.getText(), error);
-            if (positions != null && positions.length > 0) {
-                DBPErrorAssistant.ErrorPosition position = positions[0];
-                if (position.line < 0) {
-                    if (position.position >= 0) {
-                        errorOffset = query.getOffset() + position.position;
-                    }
-                } else {
-                    // Line within the query, position within that line (both zero-based)
-                    line = lineOf(text, query.getOffset()) + position.line;
-                    column = position.position >= 0 ? position.position + 1 : -1;
-                }
-            }
-        } catch (Throwable e) {
-            log.debug("Can't get error position", e);
-        }
-        if (errorOffset >= 0 && errorOffset <= text.length()) {
-            line = lineOf(text, errorOffset);
-            column = errorOffset - text.lastIndexOf('\n', errorOffset - 1);
-        } else if (line < 0) {
-            line = lineOf(text, query.getOffset());
-        }
+        SQLErrorPosition position = SQLErrorPosition.find(session, text, query, error);
+        int line = position.line();
+        int column = position.column();
 
         StringBuilder header = new StringBuilder();
         SQLException sqlException = findSqlException(error);
@@ -3574,7 +3552,7 @@ final class SqlEditorPanel extends JPanel {
         int sourceOffset = -1;
         QueryResultsView.FilePosition filePosition = null;
         if (included == null) {
-            sourceOffset = errorOffset >= 0 && errorOffset <= text.length() ? errorOffset
+            sourceOffset = position.offset() >= 0 ? position.offset()
                 : Math.min(text.length(), offsetOfLine(text, line) + Math.max(column - 1, 0));
         } else {
             filePosition = new QueryResultsView.FilePosition(included.getFile(), line, Math.max(column, 0));
@@ -3610,20 +3588,6 @@ final class SqlEditorPanel extends JPanel {
             }
         }
         return null;
-    }
-
-    /**
-     * One-based line number of an offset.
-     */
-    private static int lineOf(@NotNull String text, int offset) {
-        int line = 1;
-        int end = Math.min(offset, text.length());
-        for (int i = 0; i < end; i++) {
-            if (text.charAt(i) == '\n') {
-                line++;
-            }
-        }
-        return line;
     }
 
     @NotNull
