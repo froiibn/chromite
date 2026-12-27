@@ -121,6 +121,7 @@ public class ConnectionTransferMessages extends NLS {
     public static String transfer_other_mysqlworkbench;
     public static String transfer_other_ssms;
     public static String transfer_other_heidisql;
+    public static String transfer_other_datasources;
     public static String transfer_other_csv;
     public static String transfer_other_note;
     public static String transfer_other_open_title;
@@ -134,6 +135,7 @@ public class ConnectionTransferMessages extends NLS {
     public static String transfer_other_filter_mysqlworkbench;
     public static String transfer_other_filter_ssms;
     public static String transfer_other_filter_heidisql;
+    public static String transfer_other_filter_datasources;
     public static String transfer_other_filter_csv;
     public static String transfer_other_progress;
     public static String transfer_other_failed;

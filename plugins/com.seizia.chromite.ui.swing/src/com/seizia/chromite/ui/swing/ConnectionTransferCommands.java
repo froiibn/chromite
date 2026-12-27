@@ -23,12 +23,14 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.registry.ConnectionTransfer;
 import com.seizia.chromite.registry.ConnectionTransferException;
 import com.seizia.chromite.registry.ConnectionTransferFile;
 import com.seizia.chromite.registry.CsvConnectionReader;
 import com.seizia.chromite.registry.DataGripConnectionReader;
+import com.seizia.chromite.registry.DataSourcesFileImport;
 import com.seizia.chromite.registry.DbVisualizerConnectionReader;
 import com.seizia.chromite.registry.ForeignConnectionImport;
 import com.seizia.chromite.registry.ForeignConnectionReader;
@@ -93,6 +95,7 @@ import java.util.Map;
  * - 2026-12-15 Navicat, SQuirreL SQL, MySQL Workbench를 원본 도구 목록에 더하고 SQuirreL·MySQL Workbench의 파일 고르기 시작 폴더
  *   (앱 변경 409, docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
  * - 2026-12-28 SQL Server Management Studio와 HeidiSQL을 원본 도구 목록에 더함. 내보낸 파일이라 정해진 폴더가 없다 (작업 944)
+ * - 2026-12-28 {@code data-sources.json}을 목록에 더함. 제품 이름을 쓰지 않고 시작 폴더도 정하지 않는다 (작업 945)
  */
 final class ConnectionTransferCommands {
 
@@ -187,7 +190,7 @@ final class ConnectionTransferCommands {
         ConnectionTransfer.ImportFile importFile;
         try {
             importFile = ProgressDialog.runTask(ConnectionTransferMessages.transfer_other_progress,
-                monitor -> ForeignConnectionImport.prepare(monitor, source.reader.read(file), registry));
+                monitor -> source.read(monitor, file, registry));
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_other_title, ConnectionTransferMessages.transfer_other_failed, e);
             return;
@@ -461,6 +464,7 @@ final class ConnectionTransferCommands {
         MYSQL_WORKBENCH(new MySqlWorkbenchConnectionReader(), "xml"), //$NON-NLS-1$
         SSMS(new SsmsConnectionReader(), SsmsConnectionReader.FILE_EXTENSION),
         HEIDISQL(new HeidiSqlConnectionReader(), "txt"), //$NON-NLS-1$
+        DATA_SOURCES(null, "json"), //$NON-NLS-1$
         CSV(new CsvConnectionReader(), "csv", "txt"); //$NON-NLS-1$ //$NON-NLS-2$
 
         /**
@@ -486,12 +490,27 @@ final class ConnectionTransferCommands {
             "AppData/Roaming/MySQL/Workbench", "Library/Application Support/MySQL/Workbench", ".mysql/workbench" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         };
 
+        /**
+         * Null for a file in the registry's own format.
+         */
+        @Nullable
         private final ForeignConnectionReader reader;
         private final String[] extensions;
 
-        ForeignSource(@NotNull ForeignConnectionReader reader, @NotNull String... extensions) {
+        ForeignSource(@Nullable ForeignConnectionReader reader, @NotNull String... extensions) {
             this.reader = reader;
             this.extensions = extensions;
+        }
+
+        @NotNull
+        ConnectionTransfer.ImportFile read(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull Path file,
+            @NotNull DBPDataSourceRegistry registry
+        ) throws DBException {
+            return reader == null
+                ? DataSourcesFileImport.read(file, registry)
+                : ForeignConnectionImport.prepare(monitor, reader.read(file), registry);
         }
 
         @NotNull
@@ -507,6 +526,7 @@ final class ConnectionTransferCommands {
                 case MYSQL_WORKBENCH -> ConnectionTransferMessages.transfer_other_mysqlworkbench;
                 case SSMS -> ConnectionTransferMessages.transfer_other_ssms;
                 case HEIDISQL -> ConnectionTransferMessages.transfer_other_heidisql;
+                case DATA_SOURCES -> ConnectionTransferMessages.transfer_other_datasources;
                 case CSV -> ConnectionTransferMessages.transfer_other_csv;
             };
         }
@@ -524,6 +544,7 @@ final class ConnectionTransferCommands {
                 case MYSQL_WORKBENCH -> ConnectionTransferMessages.transfer_other_filter_mysqlworkbench;
                 case SSMS -> ConnectionTransferMessages.transfer_other_filter_ssms;
                 case HEIDISQL -> ConnectionTransferMessages.transfer_other_filter_heidisql;
+                case DATA_SOURCES -> ConnectionTransferMessages.transfer_other_filter_datasources;
                 case CSV -> ConnectionTransferMessages.transfer_other_filter_csv;
             };
         }
@@ -540,7 +561,7 @@ final class ConnectionTransferCommands {
                 case DBVISUALIZER -> getExistingFolder(DBVISUALIZER_FOLDERS);
                 case SQUIRREL -> getExistingFolder(SquirrelConnectionReader.HOME_FOLDER);
                 case MYSQL_WORKBENCH -> getExistingFolder(MYSQL_WORKBENCH_FOLDERS);
-                case TOAD, PGADMIN, NAVICAT, SSMS, HEIDISQL, CSV -> null;
+                case TOAD, PGADMIN, NAVICAT, SSMS, HEIDISQL, DATA_SOURCES, CSV -> null;
             };
         }
 

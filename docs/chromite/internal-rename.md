@@ -47,7 +47,8 @@ Chromite 이름으로 한 번에 바꾼다. 2026-11-06 독립 개발로 정하�
 | `tools/rename/rules.py` | 규칙과 유지 목록(데이터). `transform()`, `transform_path()` |
 | `tools/rename/rename.py` | `plan`(보고만), `move`(파일 이동), `rewrite`(내용 치환), `headers`(수정 표시 줄), `patch`(upstream 패치 변환) |
 | `tools/rename/gate.py` | 정적 검사 G1–G8. CI(`build.yml`)가 매 빌드마다 실행 |
-| `plugins/com.seizia.chromite.model.rcp/…/LegacyNameMigration.java` | 이름 변경 전 사용자 데이터를 시작 시 한 번 복사("사용자 데이터 이전"). 옛 이름을 쓰는 유일한 코드라 `EXCLUDE_FILES`에 있다 |
+| `plugins/com.seizia.chromite.model.rcp/…/LegacyNameMigration.java` | 이름 변경 전 사용자 데이터를 시작 시 한 번 복사("사용자 데이터 이전"). 옛 이름을 쓰는 코드라 `EXCLUDE_FILES`에 있다 |
+| `plugins/com.seizia.chromite.registry/…/LegacyNames.java` | 저장된 옛 이름을 새 이름으로 바꾸는 규칙. `LegacyNameMigration`과 `data-sources.json` 가져오기가 함께 쓴다. 게이트와 변환 도구에서 제외(`EXCLUDE_FILES`) |
 
 - **git blob 단위로 처리한다.** Windows 작업 트리는 `core.autocrlf`에 따라 줄바꿈이 바뀌어 있고 일부 파일은 저장소에 CRLF·LF가 섞여 있다.
   도구는 인덱스의 blob을 읽어 바이트로 바꾸고(latin-1 왕복, 모든 패턴이 ASCII) `--no-filters`로 다시 쓴다. 그래서 바꾼 이름 외의 바이트는 그대로다.
@@ -210,7 +211,7 @@ DBeaver 6.1.3 이전 형식(`<프로젝트>/.dbeaver-data-sources*.xml`)을 읽�
 - 대화상자 설정 구역 이름 `"DBeaver.<대화상자>"`(44곳), 문자열 `"DBeaver"`(세션 종류, Eclipse 플러그인 판 제품명 등). 저장 키·문구라 브랜딩 작업에서 고른다.
 - `.ide/.idea`(IDEA 설정), `.agents/skills/dbeaver-code-review`, `osgi-app.properties`의 `dbeaver/` 경로: 외부 도구가 읽는 이름.
 - 예전 DBeaver 작업 공간 가져오기 코드: `ChromiteSettingsImporter`와 `WORKSPACE_DIR_4`는 SWT 제품과 함께 지워졌고(#68),
-  `.chromite-data-sources*` 읽기는 2026-11-07에 지웠다("사용자 데이터 이전"). 옛 이름은 `LegacyNameMigration`에만 남는다.
+  `.chromite-data-sources*` 읽기는 2026-11-07에 지웠다("사용자 데이터 이전"). 옛 이름은 `LegacyNameMigration`과 `LegacyNames`에만 남는다.
 - import 순서: `com.seizia.chromite.*` import가 예전 `org.jkiss.dbeaver.*` 자리(`org.jkiss.code`와 `org.jkiss.utils` 사이)에 남아
   알파벳 순서가 아니다. 7,000여 파일을 더 고치지 않으려고 그대로 두었다(동작 영향 없음, 파일을 고칠 때 정리).
 
@@ -270,3 +271,4 @@ git apply -3 chromite.patch
 - 2026-11-17 "진행 중이던 브랜치 옮기기"에 더 쓰지 않는다는 안내 추가(이력 정리, [history-cleanup.md](history-cleanup.md)). 태그 `pre-internal-rename`을 지워 두 곳의 언급을 커밋 해시로 바꿈.
 - 2026-12-19 DataDam 삭제(작업 505, [datadam-removal.md](datadam-removal.md)): 유지하는 이름 표의 `deps/` 이름과 외부 등록 값에서 DataDam을 뺌, `DeploymentId` 줄에 삭제를 적음.
 - 2026-12-19 `DeploymentId` 줄: 이 값을 만들던 코드를 지워 새 이름 칸을 "없음"으로 고침(작업 507, [datadam-removal.md](datadam-removal.md)).
+- 2026-12-28 이름 규칙을 `LegacyNames`로 옮김(작업 945): `data-sources.json` 가져오기도 같은 규칙을 쓴다([connection-transfer.md](connection-transfer.md)).

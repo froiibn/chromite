@@ -36,6 +36,7 @@ EXCLUDE_FILES = {
     'LICENSE.md',
     'docs/chromite/internal-rename.md',
     'plugins/com.seizia.chromite.model.rcp/src/com/seizia/chromite/model/rcp/LegacyNameMigration.java',
+    'plugins/com.seizia.chromite.registry/src/com/seizia/chromite/registry/LegacyNames.java',
 }
 
 # DOC mode: only structural names (packages, bundle paths, type names, file names) are mapped, see module docstring.

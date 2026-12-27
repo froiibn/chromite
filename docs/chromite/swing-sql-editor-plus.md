@@ -903,7 +903,7 @@ read it again." 결과 표의 행은 그대로 남고, DB 선택에서 A로 돌�
 - ~~Oracle 적응 계획: PLAN_TABLE에는 쓰이지 않는 행도 있어 트리·그림에 함께 보인다.~~ 2026-11-08 고침(위 "Oracle 적응 계획").
 - 문장 머리말의 누락 인덱스 줄을 눌러 CREATE 문을 편집기로 여는 동작(SQL Server 도구에는 있음): 요청 범위 밖.
 - PostgreSQL·MySQL/MariaDB 등의 실제 계획: `EXPLAIN ANALYZE`(MariaDB `ANALYZE FORMAT=JSON`)는 결과를 보이려면 문장을 한 번 더 실행해야 해서
-  토글을 끈다(2026-11-08 사용자 결정). 별도 설계로 미룸.
+  토글을 끈다(2026-11-08 사용자 결정). 하지 않기로 했다([roadmap-post-1.0.md](roadmap-post-1.0.md) 13번).
 - ~~템플릿 변수의 같은 이름 동시 편집(linked mode)~~: 2026-11-28 더함(VOC V190, 위 "템플릿"). 문맥 값 제안(테이블·열 이름 목록)은 2026-12-15 더함(앱 변경 412).
 - 매개변수 대화상자의 Cancel은 그 문장을 실행하지 않고 끝내지만, 엔진이 이를 오류나 취소로 알리지 않아 상태 줄은 "Query executed successfully"로 남는다(실행 엔진 `SQLQueryExecuteJob`의 결과 보고를 바꿔야 함).
 

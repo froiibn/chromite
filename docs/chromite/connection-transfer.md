@@ -41,6 +41,7 @@
 | | `ForeignConnection`, `ForeignConnectionReader` | 다른 도구의 연결 하나(드라이버 단서, 주소, 사용자, 평문 비밀번호, 공급자 속성, 네트워크 처리기)와 형식별 읽기 인터페이스 |
 | | `CsvConnectionReader` | CSV 읽기 |
 | | `SsmsConnectionReader`, `HeidiSqlConnectionReader` | SQL Server Management Studio(등록된 서버 내보내기 `.regsrvr`), HeidiSQL(설정 내보내기) 읽기 |
+| | `DataSourcesFileImport`, `UrlSecrets`, `LegacyNames` | 프로젝트의 `data-sources.json` 읽기, URL에서 비밀번호 빼기, 이름 변경 전 이름 바꾸기 |
 | | `DataGripConnectionReader`, `DbVisualizerConnectionReader`, `PgAdminConnectionReader` | DataGrip(`dataSources.xml`·`dataSources.local.xml`), DbVisualizer(`dbvis.xml`), pgAdmin 4(서버 내보내기 JSON) 읽기 |
 | | `ForeignConnectionImport` | 드라이버 고르기, 연결 설정 만들기, `ConnectionTransfer`의 가져오기 파일로 바꾸기 |
 | `plugins/com.seizia.chromite.ext.oracle` | `importer/SqlDeveloperConnectionReader`, `importer/ToadConnectionReader`, `importer/OracleImportUtils` | Oracle SQL Developer(`connections.json`/`connections.xml`)와 Toad(연결 내보내기 XML) 읽기 |
@@ -171,6 +172,7 @@
 | SQuirreL SQL | 별칭 파일 `SQLAliases23.xml`(`~/.squirrel-sql`, 같은 폴더 `SQLDrivers.xml`을 함께 읽음) | 별칭 이름, JDBC URL(호스트·포트·DB를 뽑음), 사용자, 드라이버 이름·클래스 | 별칭의 평문 `password` |
 | SQL Server Management Studio | 등록된 서버 내보내기 파일(`.regsrvr`, Registered Servers > Tasks > Export) | 이름, 그룹, 서버 주소(인스턴스, 포트), DB, 사용자, 인증 방식(Windows, Microsoft Entra), 암호화 설정. 드라이버는 늘 SQL Server | 읽지 않음(Windows 사용자의 키로 암호화한 값) |
 | HeidiSQL | 설정 내보내기 파일(`.txt`, Export settings file). 휴대용 판의 설정 파일도 같은 형식 | 세션 이름, 폴더, 서버 종류, 호스트, 포트, DB, 사용자, Windows 인증, SSH 터널, SSL | 읽지 않음(HeidiSQL이 바꿔 적은 값) |
+| `data-sources.json` | 프로젝트 메타데이터 폴더의 연결 파일(이 저장소의 upstream과 Chromite가 쓰는 형식) | 연결의 거의 모든 설정(아래 "data-sources.json") | 읽지 않음 |
 | CSV | 첫 줄이 열 이름: `name`(필수), `driver`(또는 `type`), `host`, `port`, `database`, `user`, 그리고 있으면 `password`, `url`, `folder`(또는 `group`), `driver_class` | 쉼표, 없으면 세미콜론·탭 구분. UTF-8(BOM 무시), UTF-8이 아니면 이 PC의 기본 인코딩. 따옴표 안의 따옴표는 두 번(RFC 4180), 역슬래시는 글자 그대로 | `password` 열(사용자가 만든 평문 파일) |
 
 감사 표(A-X4)에 SQL Workbench/J로 적혀 있던 것은 SWT `ui.config.migration`의 `sqlworkbench` 패키지이고, 이 패키지는 MySQL Workbench(`connections.xml`,
@@ -190,6 +192,7 @@
 | SQuirreL SQL | 별칭의 `password`를 그대로 넣었다(평문) | 같음. 있는 별칭만 "비밀번호 저장"을 켠다. 별칭의 드라이버 속성은 읽지 않는다 |
 | MySQL Workbench | 읽지 않았다(`password`·`sshPassword` 키를 건너뜀). SSH는 "비밀번호 저장"을 켰다 | 같음. MySQL Workbench는 비밀번호를 이 파일이 아니라 자기 보관소("Store in Vault": Windows는 사용자 설정 폴더의 암호화한 `workbench_user_data.dat`, macOS 키체인, Linux 키링)에 둔다. SSH "비밀번호 저장"은 켜지 않는다 |
 | SQL Server Management Studio, HeidiSQL | (SWT에 없었다) | 읽지 않는다. 비밀번호 값은 담지 않고 건너뛰어 오류와 로그에도 나오지 않는다. HeidiSQL의 비밀번호는 키 없이 풀 수 있지만 원본 도구의 암호화는 풀지 않는다 |
+| `data-sources.json` | (SWT에 없었다) | 옆에 있는 암호화한 자격 증명 파일은 읽지 않는다. `data-sources.json`에 평문으로 남은 비밀 값은 빼고 사용자 이름만 남긴다 |
 
 가져온 비밀번호는 Chromite 파일과 같은 길(`DataSourceRegistry.addDataSource` → 지금 쓰는 저장소, 2026-11-07부터 OS 보안 저장소)로 저장된다.
 
@@ -419,6 +422,39 @@ SSL을 켜지 않은 연결에는 아무것도 넣지 않아 Chromite 드라이�
 
 빠지는 것: 비밀번호와 SSH 비밀번호, SQLite 암호화 설정(`Databases`에 들어 있다), `AdditionalParams`, 설명, 색, 시작 스크립트, 시간 제한, 압축, MySQL의 Windows 인증, ClickHouse의 포트(MySQL 프로토콜의 포트라 JDBC 드라이버가 쓰지 못한다).
 
+### data-sources.json
+
+프로젝트 메타데이터 폴더의 `data-sources.json`을 읽는다. 화면에는 파일 이름만 쓰고, 파일 고르기의 시작 폴더를 정하지 않는다.
+레지스트리가 쓰는 형식 그대로라 `ForeignConnection`을 거치지 않고 Chromite 연결 파일과 같은 길(`ConnectionTransfer.readConfiguration`)로 넘긴다. 그래서 다른 도구의 파일보다 옮겨지는 것이 많다.
+
+| 항목 | 가져오기 |
+|---|---|
+| 이름, 설명, 호스트·포트·DB·URL, 사용자(파일에 있을 때), 인증 방식, 읽기 전용, 색, 필터, 연결별 설정, 드라이버 속성, 초기화 SQL, 가상 모델(가상 열·키, 색 규칙) | 그대로 |
+| 그룹 | 그대로. 파일이 하위 그룹을 이름과 `parent`로 적어도 전체 경로로 바꾼다. 빈 그룹도 만든다 |
+| SSH, SSL, 프록시 처리기 | 그대로. 비밀번호가 없으므로 "비밀번호 저장"은 꺼진다 |
+| 네트워크 프로필 | 가져올 파일의 연결이 쓰는 것만. 같은 이름이 있으면 있는 것을 쓴다 |
+| 연결 유형 | 연결이 쓰는 것만. 같은 ID가 있으면 있는 것을 쓴다 |
+| 드라이버 | 공급자와 드라이버 ID로 찾는다. 없으면 "설치 안 됨"으로 들어온다 |
+| 연결 전후의 셸 명령 | 그대로. 처음 실행하기 전에 승인을 묻는다([shell-command-approval.md](shell-command-approval.md)) |
+| 이름 변경 전 이름(필터의 클래스 이름, 공급자 속성의 접두어, 경로 변수) | `LegacyNames`가 지금 이름으로 바꾼다. 작업 공간 이전과 같은 규칙이다([internal-rename.md](internal-rename.md) "사용자 데이터 이전") |
+
+자격 증명은 가져오지 않는다. 비밀번호는 보통 옆의 암호화한 파일에 있어 이 파일에는 없지만, 예전 형식이나 손으로 고친 파일에는 평문이 남아 있을 수 있다.
+
+- 이름이 비밀 값으로 보이는 항목(`password`, `pwd`, `passphrase`, `secret`, `token`, `credential`, `apikey`, 개인 키의 내용 등)을 연결, 처리기, 드라이버 속성, 프로필에서 뺀다. 드라이버마다 속성 이름이 달라 다 알 수 없으므로 넓게 뺀다.
+  값이 예·아니요면 설정이라 남긴다. MySQL의 `passwordCharacterEncoding`처럼 비밀이 아닌데 빠지는 것이 있다.
+- 인증 속성과 연결 잠금 암호는 모두 뺀다.
+- 호스트·포트·데이터베이스로 만든 연결의 URL은 파일에서 가져오지 않고 그 값으로 다시 만든다. 호스트나 데이터베이스 칸에 비밀번호를 붙여 적은 연결은 그 값들을 버리고 아래 URL 규칙을 쓴다.
+- URL로 만든 연결의 URL은 읽는 방법이 하나뿐일 때만 남긴다(`UrlSecrets`). 비밀번호가 없거나, 호스트 앞의 비밀번호(`//사용자:비밀번호@`, Oracle의 `사용자/비밀번호@`)나 비밀 값 매개 변수의 끝이 분명하면
+  그것만 뺀다. 구분 글자와 `@`가 섞여 있으면 드라이버 접두어(`jdbc:postgresql://`, `jdbc:oracle:thin:@`)만 남긴다: 비밀번호가 남거나, 원래 호스트가 아닌 이름이 호스트가 되지 않게 하기 위해서다.
+  이런 연결은 주소 없이 들어오므로 연결하기 전에 URL을 다시 넣어야 한다. 비밀번호가 없어도 `//host:5432/db?ApplicationName=me@company.com`처럼 포트 뒤에 `@`가 있으면 여기에 든다.
+  SQL Server와 파일 DB의 URL에는 호스트 앞의 사용자가 없어 `@`를 가리지 않는다(`;user=me@server`가 남는다).
+- 초기화 SQL과 셸 명령은 글 그대로 온다. 그 안에 적은 비밀번호도 함께 온다.
+
+빠지는 것: 비밀번호, 인증 프로필, 저장한 필터, 연결의 출처(클라우드 등), 공유 자격 증명 표시, 그룹의 설명, 사용자가 만든 드라이버의 정의(다른 파일에 있다).
+작업 공간 전체의 네트워크 프로필도 다른 파일에 있다. 그것을 쓰는 연결은 프로필 이름만 들어오고, 같은 이름의 프로필을 만들기 전에는 터널 없이 연결한다. Chromite에 없는 종류의 처리기는 들어오지 않는다.
+Chromite에 없는 드라이버는 `generic`의 `couchbase-ce`, `cql-ce`, `mongo-ce`, `neo4j_jdbc`, `odbc`, `redis-ce`, `salesforce-ce`, `timestream-ce`와 `wmi:wmi`다(upstream 커밋 540580c1ad의 `plugin.xml`과 비교). 처리기와 인증 방식은 모두 있다.
+암호화한 프로젝트의 파일은 읽을 수 없다고 알린다. JSON 오류의 문구는 파일 내용을 담을 수 있어 보이지 않는다.
+
 ## upstream·SWT 대비
 
 SWT `ProjectExportWizard`/`ProjectImportWizard`(`263b8ddb45`의 `plugins/com.seizia.chromite.core/src/com/seizia/chromite/tools/project/`)는
@@ -554,8 +590,27 @@ OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에�
 
 확인하지 못한 것: 실제 SSMS와 HeidiSQL이 만든 파일, Windows 인증과 Entra 인증, SSH 터널, MySQL 8 드라이버로 연결.
 
+## 확인 결과 (2026-12-28, data-sources.json)
+
+위와 같은 방법으로 확인했다. 견본은 upstream의 저장 코드(`DataSourceSerializerModern`)가 쓰는 모양으로 지어낸 이름과 가짜 비밀번호 표지를 넣어 만들었다.
+
+| # | 확인 | 결과 |
+|---|---|---|
+| 1 | 연결 10개(하위 그룹, 사용자 연결 유형, SSH 터널, 네트워크 프로필, 셸 명령, URL 방식, 없는 드라이버 3개) | 10개 미리 보기, 드라이버 3개 "설치 안 됨". 저장된 설정이 표대로. 쓰지 않는 유형과 프로필은 들어오지 않음 |
+| 2 | 이름 변경 전 이름 | 필터 클래스, `@chromite-…` 속성, `${chromite_home}`으로 바뀜 |
+| 3 | 비밀번호 표지(연결, 처리기, 드라이버 속성, 인증 속성, 프로필, URL 네 모양)를 작업 공간·설정·데이터·로그에서 검색 | 0건 |
+| 4 | 같은 파일 다시 | 10개 모두 "같은 연결", 건너뜀 |
+| 5 | 깨진 JSON, 다른 JSON, JSON이 아닌 파일, 연결이 없는 파일 | 읽을 수 없다는 안내, 연결이 없다는 안내 |
+| 6 | 시험 서버에 연결(PostgreSQL, SQL Server, MariaDB SSL) | 연결됨. 초기화 SQL이 실행되고 가상 열과 색 규칙이 저장됨 |
+| 7 | 이름 변경 전 작업 공간의 이전(`LegacyNameMigration`, 옮긴 이름 규칙) | 시작할 때 복사되고 이름이 바뀜 |
+| 8 | URL 146개(Oracle thin·TNS, SQL Server, PostgreSQL, MySQL·MariaDB의 여러 호스트와 `address=(…)`, 파일 DB 등; 비밀번호에 `? ; / @ & =`)를 가져와 비밀번호 표지를 미리 보기와 작업 공간에서 검색하고, 남은 호스트를 원본의 호스트와 비교 | 표지 0건, 원본에 없는 호스트 0개. 그대로 25개, 비밀번호만 뺀 것 52개, 접두어만 69개 |
+| 9 | 호스트로 만든 연결 11개(호스트나 데이터베이스 칸에 비밀번호를 붙인 것, 저장된 URL에만 비밀번호가 있는 것 포함) | URL이 호스트·포트·데이터베이스로 다시 만들어짐. 표지 0건 |
+
+확인하지 못한 것: 실제로 쓰던 프로젝트의 파일, SSH 터널과 네트워크 프로필로 연결, 가져온 셸 명령의 승인 질문.
+
 ## 변경 이력
 
+- 2026-12-28 다른 도구에서 가져오기에 `data-sources.json`(작업 945, `chromite/task-945-import-data-sources`): `DataSourcesFileImport`, 이름 규칙을 `LegacyNameMigration`에서 `LegacyNames`로 옮겨 함께 씀. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 다른 도구에서 가져오기에 SQL Server Management Studio와 HeidiSQL(작업 944, `chromite/task-944-import-ssms-heidisql`): 읽기 클래스 두 개, 다른 도구의 연결에 인증 방식, MySQL SSL 처리기를 만드는 공용 코드.
   비밀번호를 가져오지 않는 파일의 안내를 "가져올 비밀번호가 없습니다"로(파일에는 있을 수 있다). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 회사 정책이 주는 연결은 내보내지 않고, 가져온 연결로 바꾸지 않음(작업 740, `chromite/task-740-company-policy-connections`, [company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다.
