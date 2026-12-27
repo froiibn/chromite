@@ -23,14 +23,17 @@ import com.seizia.chromite.ext.oracle.model.OracleSchedulerJob;
 import com.seizia.chromite.ext.oracle.model.OracleSchema;
 import com.seizia.chromite.ext.oracle.model.OracleUtils;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.CanceledChangesException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCCallableStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -62,6 +65,8 @@ import java.util.function.Consumer;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-27 {@link #execute}가 취소를 정상 종료로 돌려주지 않고, 앞의 문장이 남으면 몇 개인지 알림 (작업 838,
+ *   docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 public final class OracleSchedulerManager {
 
@@ -427,10 +432,13 @@ public final class OracleSchedulerManager {
     }
 
     /**
-     * Runs PL/SQL blocks in an isolated connection, one after the other; stops at the first failure.
+     * Runs PL/SQL blocks in an isolated connection, one after the other; stops at the first failure or a cancel. Each block
+     * commits, so earlier ones stay applied.
      *
      * @param messages receives the server's warnings, or null
      * @throws OracleSchedulerException with the failed statement
+     * @throws CanceledChangesException canceled, and the statements before stay
+     * @throws DBInterruptedException   canceled, and nothing was applied
      */
     public static void execute(
         @NotNull DBRProgressMonitor monitor,
@@ -441,9 +449,10 @@ public final class OracleSchedulerManager {
         DBCExecutionContext context = dataSource.getDefaultInstance().openIsolatedContext(monitor, "Oracle Scheduler changes", null); //$NON-NLS-1$
         try (JDBCSession session = (JDBCSession) context.openSession(monitor, DBCExecutionPurpose.UTIL, "Apply Oracle Scheduler changes")) { //$NON-NLS-1$
             monitor.beginTask("Apply Oracle Scheduler changes", statements.size()); //$NON-NLS-1$
+            int applied = 0;
             for (String statement : statements) {
                 if (monitor.isCanceled()) {
-                    break;
+                    throw applied == 0 ? new DBInterruptedException("Canceled by the user") : new CanceledChangesException(applied); //$NON-NLS-1$
                 }
                 monitor.subTask(statement);
                 try (JDBCStatement dbStatement = session.createStatement()) {
@@ -454,8 +463,13 @@ public final class OracleSchedulerManager {
                         }
                     }
                 } catch (SQLException e) {
+                    if (applied > 0 && monitor.isCanceled() && DBExecUtils.isExecutionCanceled(dataSource, e)) {
+                        // The cancel stopped this statement: only the ones before it stay
+                        throw new CanceledChangesException(applied);
+                    }
                     throw OracleSchedulerException.wrap(e, dataSource, statement);
                 }
+                applied++;
                 monitor.worked(1);
             }
         } finally {

@@ -27,6 +27,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -50,6 +51,8 @@ import java.util.function.Consumer;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
  * - 2026-12-27 {@link #execute}가 자동 커밋으로 되돌리지 않음. 롤백이 실패한 뒤 되돌리면 드라이버가 남은 변경을 커밋했고, 연결은 어차피 닫는다.
  *   커밋의 답이 오지 않으면 저장되었는지 알 수 없다고 알림 (작업 814, docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-27 {@link #execute}가 취소의 롤백 뒤에 정상으로 돌아가지 않고 취소로 끝남 (작업 838,
+ *   docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 public final class PostgreCronManager {
 
@@ -163,10 +166,12 @@ public final class PostgreCronManager {
     }
 
     /**
-     * Runs statements in an isolated connection to the database, in one transaction (rolled back if one fails).
+     * Runs statements in an isolated connection to the database, in one transaction (rolled back if one fails or the user
+     * cancels).
      *
      * @param messages receives the server's notices, or null
-     * @throws PostgreCronException with the failed statement
+     * @throws PostgreCronException   with the failed statement
+     * @throws DBInterruptedException canceled, and nothing was applied
      */
     public static void execute(
         @NotNull DBRProgressMonitor monitor,
@@ -200,6 +205,7 @@ public final class PostgreCronManager {
                 current = null;
                 if (monitor.isCanceled()) {
                     session.rollback();
+                    throw new DBInterruptedException("Canceled by the user"); //$NON-NLS-1$
                 } else {
                     // The context's commit tells one that was not answered (DBCUnansweredCommitException)
                     context.commit(session);

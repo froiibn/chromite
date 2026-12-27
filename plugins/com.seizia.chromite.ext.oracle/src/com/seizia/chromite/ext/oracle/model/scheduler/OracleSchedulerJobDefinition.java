@@ -40,14 +40,16 @@ import java.util.Objects;
  * blocks that create or change it.
  *
  * 설계: 새 작업은 {@code CREATE_JOB} 한 번, 기존 작업은 바뀐 속성만 {@code SET_ATTRIBUTE}(값을 비우면 {@code SET_ATTRIBUTE_NULL})로
- * 고치고 사용 여부는 마지막에 {@code ENABLE}/{@code DISABLE}로 맞춘다. 바꾸는 호출은 한 PL/SQL 블록에 모아 미리 보기·쿼리 창·실행에
- * 같은 글을 쓴다. 작업 유형은 PL/SQL 블록과 저장 프로시저만 만들고 고친다. 프로그램이나 이름 있는 일정을 쓰는 작업, 다른 유형
+ * 고치고 사용 여부는 마지막에 {@code ENABLE}/{@code DISABLE}로 맞춘다. 호출마다 스스로 커밋하므로 호출마다 PL/SQL 블록을 따로 두고
+ * (한 블록이 도중에 실패하거나 취소되면 어디까지 적용됐는지 말할 수 없다), 미리 보기·쿼리 창·실행에 같은 글을 쓴다. 작업 유형은 PL/SQL 블록과 저장 프로시저만 만들고 고친다. 프로그램이나 이름 있는 일정을 쓰는 작업, 다른 유형
  * (EXECUTABLE, CHAIN …)은 실행 동작·일정을 그대로 두고({@link #isActionEditable}, {@link #isScheduleEditable}) 나머지만 고친다.
  * 날짜는 {@link OracleSchedulerManager#DATE_FORMAT} 글자로 다루어 지역 시간대 이름(일광 절약 시간)을 잃지 않는다.
  * 작업 이름은 DBMS_SCHEDULER에 이름 바꾸기가 없어 기존 작업에서는 바꿀 수 없다.
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-27 바꾸는 호출마다 블록을 따로 둠: 전에는 한 블록이라 뒤의 호출이 실패하면 앞의 호출이 적용됐는데도 블록 전체를 실패한 문으로
+ *   알렸다 (작업 838, docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 public class OracleSchedulerJobDefinition {
 
@@ -258,7 +260,7 @@ public class OracleSchedulerJobDefinition {
     // Statements
 
     /**
-     * The block that creates the job, or the block of the changed attributes; empty when nothing changed.
+     * The block that creates the job, or a block for each changed attribute; empty when nothing changed.
      */
     @NotNull
     public List<String> generateStatements() {
@@ -314,10 +316,7 @@ public class OracleSchedulerJobDefinition {
                 ? "DBMS_SCHEDULER.ENABLE(name => " + jobName + ")" //$NON-NLS-1$ //$NON-NLS-2$
                 : "DBMS_SCHEDULER.DISABLE(name => " + jobName + ", force => FALSE)"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (calls.isEmpty()) {
-            return List.of();
-        }
-        return List.of("BEGIN\n  " + String.join(";\n  ", calls) + ";\nEND;"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return calls.stream().map(call -> "BEGIN\n  " + call + ";\nEND;").toList(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static void addDateChange(@NotNull List<String> calls, @NotNull String jobName, @NotNull String attribute, @Nullable String oldValue, @Nullable String newValue) {
