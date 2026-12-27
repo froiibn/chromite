@@ -81,6 +81,8 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
   아키텍처 규칙(AGENTS-Architecture.md)에 따라 Swing 번들이 아니라 `ext.mssql`에 Chromite 패키지로 넣고, 다른 DB와 같이 `getAdapter`로 노출했다.
   SWT 편집기에서도 SQL Server 계획을 볼 수 있게 된다.
 - **예상 계획(SQL Server)**: `SET SHOWPLAN_XML ON` → 문장 실행(서버는 실행하지 않고 계획 XML 한 행을 돌려줌) → `SET SHOWPLAN_XML OFF`(오류가 나도 실행).
+  켜는 문장이 취소돼도 끈다(작업 855): 취소는 답을 기다리는 동안 가므로 서버는 이미 켰을 수 있다. 전에는 그 세션의 다음 문장이 모두 실행되지 않고 계획 XML만 돌려줬다.
+  실제 계획의 `STATISTICS XML`도 같다. 켜는 동안 Stop을 누르면 켜진 채 남아, 그 창의 다음 실행마다 계획 XML 결과 집합이 하나씩 더 붙었다.
   SET 문은 일괄 처리에 혼자 있어야 해서 따로 실행한다. 비용 %는 연산자 자신의 비용(하위 트리 비용 - 자식 하위 트리 비용) / 문장 비용으로,
   SQL Server 계획 도구의 "Cost: N %"와 같은 정의다. 문장 행의 %는 일괄 처리 대비다. `GO` 배치 하나는 계획 하나이고 그 아래에 문장마다
   SELECT 등의 문장 노드가 있다(머리말의 문장 수는 문장 노드 수).
@@ -1048,3 +1050,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   거르기, 결과 표의 CSV·엑셀 내보내기와 Excel에서 열기(쓰기 코드를 함께 씀).
 - 2026-12-27 `chromite/task-810-record-changes`(작업 810): "쿼리 창 밖의 변경". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 기록의 저장과 읽기, Query History 창, 기록 내보내기,
   Clear History, 쿼리 창의 실행, 설정을 켰을 때 결과 표 저장·개체 변경·작업·도구, Chromite Agent의 도구 실행, 저장점을 쓰는 데이터 전송.
+- 2026-12-27 SQL Server 계획 설정을 켜는 문장이 취소돼도 끔(작업 855, `chromite/task-855-session-move-search`), 위 "예상 계획(SQL Server)". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server 예상 계획과 실제 계획, 계획을 켜는 동안의 Stop.

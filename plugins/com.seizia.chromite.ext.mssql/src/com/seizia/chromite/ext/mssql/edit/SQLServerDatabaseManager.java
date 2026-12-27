@@ -30,8 +30,11 @@ import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.*;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -57,6 +60,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-27 Chromite: 실패하거나 취소된 삭제 뒤 접근 모드를 되돌림. 전에는 SINGLE_USER로 남았다
  *   (작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
+ * - 2026-12-27 Chromite: 이름을 바꾼 뒤 세션의 현재 데이터베이스를 다시 읽음 (작업 855, docs/chromite/model-fixes.md
+ *   "이름을 바꾼 현재 데이터베이스")
  */
 public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase, SQLServerDataSource> implements DBEObjectRenamer<SQLServerDatabase> {
 
@@ -163,7 +168,18 @@ public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase,
         actions.add(new SQLDatabasePersistAction(
                 "Rename database",
                 "ALTER DATABASE " + oldName + " MODIFY NAME = " + newName + ";"
-        ));
+        ) {
+            @Override
+            public void afterExecute(@NotNull DBCSession session, @Nullable Throwable error) throws DBCException {
+                super.afterExecute(session, error);
+                final DBCExecutionContextDefaults<?, ?> defaults = session.getExecutionContext().getContextDefaults();
+                if (error == null && defaults != null) {
+                    // The session may be in the renamed database, and its context knows the database by name. No other
+                    // session can be in it: the server renames only a database that nobody else uses
+                    DBUtils.refreshContextDefaultsAndReflect(session.getProgressMonitor(), defaults, session.getExecutionContext());
+                }
+            }
+        });
     }
 
     @Override

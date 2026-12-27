@@ -52,6 +52,7 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
@@ -247,6 +248,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   하지 않음. 실패한 문장이 없어 트랜잭션은 그대로 커밋할 수 있다 (작업 822, docs/chromite/ai-agent.md "키 하나는 한 행")
  * - 2026-12-27 스크립트 안에서 연 트랜잭션이 오류와 함께 끝났으면({@link #TRANSACTION_ENDED_AT}) 롤백된 문장을 "이미 커밋됨"이라고 하지 않음
  *   (작업 830, docs/chromite/ai-agent.md "배치의 부분 실패")
+ * - 2026-12-27 공유 세션의 쓰는 호출 뒤 세션의 DB·스키마를 다시 읽음: {@code USE}가 옮긴 것을 모델이 몰라 탐색기가 다른 DB의 개체를 삭제했다
+ *   (작업 855, docs/chromite/ai-agent.md "공유 세션의 DB·스키마")
  */
 public final class AgentSql {
 
@@ -759,6 +762,13 @@ public final class AgentSql {
                     } finally {
                         if (!autoCommit) {
                             recordSharedWork(agentContext.context, runner, mode, start);
+                        }
+                        DBCExecutionContextDefaults<?, ?> defaults = agentContext.context.getContextDefaults();
+                        if (defaults != null && (mode == Mode.NATIVE || mode == Mode.ATOMIC)) {
+                            // The SQL may have moved the session, also when it failed or was canceled. The Explorer leaves out
+                            // the USE of a statement when it believes the session is in the object's database already
+                            DBUtils.refreshContextDefaultsAndReflect(
+                                monitor.isCanceled() ? new VoidProgressMonitor() : monitor, defaults, agentContext.context);
                         }
                         // Asked from the database with the query windows' rule and recorded for them, so that their status
                         // line, Query menu and getTransactionStatus show what the agent left in the shared session
