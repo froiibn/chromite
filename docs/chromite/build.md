@@ -157,6 +157,7 @@ git subtree pull --prefix=deps/dbeaver-common --squash https://github.com/dbeave
 
 - 갱신 전에 바뀌는 내용(특히 `root/pom.xml`의 Tycho·Eclipse 버전, P2 저장소 주소, 버전 번호)을 사용자에게 알린다.
 - `com.dbeaver.common.main` 버전이 바뀌면 Chromite `pom.xml`의 `<parent>` 버전도 같이 바꾼다.
+- 제품에 들어가는 라이브러리가 더해지거나 버전이 바뀌면 [third-party-licenses.md](third-party-licenses.md) "라이브러리를 더하거나 바꿀 때"를 따른다.
 - 갱신한 뒤 이 문서의 커밋 ID 표와 `NOTICE`의 커밋 ID를 고치고, 변경 이력에 적는다.
 - 갱신하면 `LICENSE.md`의 JSch 줄이 upstream 표기로 돌아오므로, upstream이 고치지 않았으면 같은 수정을 다시 적용한다.
 - `deps/dbeaver-common/root/pom.xml`의 `datadam.api.version` 속성은 upstream 그대로 두었다. 이 저장소에서 읽는 곳이 없다.
@@ -192,3 +193,4 @@ git subtree pull --prefix=deps/dbeaver-common --squash https://github.com/dbeave
 - 2026-12-19 DataDam 삭제(사용자 결정, 작업 505, `chromite/remove-505-datadam`, [datadam-removal.md](datadam-removal.md)): `deps/datadam-api`와
   `product/aggregate/pom.xml`·`osgi-app.properties`의 경로를 지움. 구조, 커밋 표, 부모 관계, "`deps/` 폴더에 둔 이유"(위 테스트 수정 예외 포함),
   `project.deps` 처리, 갱신 방법에서 `datadam-api`를 뺌. `NOTICE`에서도 뺌.
+- 2026-12-28 갱신 방법에 라이선스 목록을 고치는 규칙을 더함(작업 965, `chromite/task-965-third-party-licenses`).
