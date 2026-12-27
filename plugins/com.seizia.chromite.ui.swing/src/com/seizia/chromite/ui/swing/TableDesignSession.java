@@ -146,6 +146,8 @@ import java.util.Set;
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 저장을 취소한 뒤에도 적용한 문장과 하지 않은 문장을 알리고 테이블을 다시 읽음({@link #readSaved}) (작업 837,
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 저장이 미리 보기와 같은 옵션으로 문장을 만듦({@link #createSaveOptions}): PostgreSQL 새 테이블의 열 설명이 미리 보기에만 있고
+ *   실행되지 않았다 (작업 841, docs/chromite/swing-table-designer.md "미리 보기와 저장의 옵션")
  */
 final class TableDesignSession {
 
@@ -1044,10 +1046,8 @@ final class TableDesignSession {
         for (DBECommand<?> command : commands) {
             monitor.subTask(command.getTitle());
             command.validateCommand(monitor, validateOptions);
-            Map<String, Object> options = new HashMap<>();
-            options.put(DBPScriptObject.OPTION_OBJECT_SAVE, true);
             List<DBEPersistAction> actions = new ArrayList<>();
-            DBEPersistAction[] commandActions = command.getPersistActions(monitor, executionContext, options);
+            DBEPersistAction[] commandActions = command.getPersistActions(monitor, executionContext, createSaveOptions());
             if (commandActions != null) {
                 for (DBEPersistAction action : commandActions) {
                     if (!appliedScripts.remove(action.getScript())) {
@@ -1060,6 +1060,17 @@ final class TableDesignSession {
         }
         monitor.done();
         return script.toString();
+    }
+
+    /**
+     * The options the object managers write the statements with. One place for the preview and the save: what the save runs
+     * must be what the user saw.
+     */
+    @NotNull
+    private static Map<String, Object> createSaveOptions() {
+        Map<String, Object> options = new HashMap<>();
+        options.put(DBPScriptObject.OPTION_OBJECT_SAVE, true);
+        return options;
     }
 
     /**
@@ -1087,7 +1098,7 @@ final class TableDesignSession {
         try {
             // A lost connection reconnects but does not save again: the statement in flight may or may not have been done
             DBExecUtils.tryExecuteReconnectOnly(monitor, executionContext.getDataSource(), param ->
-                commandContext.saveChanges(monitor, new HashMap<>()));
+                commandContext.saveChanges(monitor, createSaveOptions()));
         } catch (DBException e) {
             List<DBEPersistAction> applied = ((AbstractCommandContext) commandContext).getAppliedActions();
             if (applied.isEmpty()) {
