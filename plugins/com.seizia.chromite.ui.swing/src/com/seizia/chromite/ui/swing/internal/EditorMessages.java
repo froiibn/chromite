@@ -150,6 +150,8 @@ public class EditorMessages extends NLS {
     public static String editor_sql_affected_counting;
     public static String editor_sql_affected_update;
     public static String editor_sql_affected_delete;
+    public static String editor_sql_affected_update_expected;
+    public static String editor_sql_affected_delete_expected;
     public static String editor_sql_affected_not_countable;
     public static String editor_sql_affected_open_transaction;
     public static String editor_sql_affected_next_transaction;

@@ -41,6 +41,7 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 모델이 예상한 행 수({@link #getExpectedRows}): 다르면 질문이 알린다 (작업 807)
  */
 public abstract class AIToolRowChange implements SQLAffectedRowsPreview.Source {
 
@@ -110,6 +111,12 @@ public abstract class AIToolRowChange implements SQLAffectedRowsPreview.Source {
      * Whether the statement is a DELETE.
      */
     public abstract boolean isDelete();
+
+    /**
+     * How many rows the model said the statement changes, null when it did not say. Only shown: it never stops the call.
+     */
+    @Nullable
+    public abstract Long getExpectedRows();
 
     /**
      * The user allowed the call with an undo script, which is saved: the session stays taken for the call.
