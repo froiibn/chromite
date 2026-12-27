@@ -158,12 +158,7 @@ final class AgentValues {
         DatabaseMetaData meta = connection.getMetaData();
         List<Set<String>> keys = new ArrayList<>();
         // The primary key also comes back as a unique index: keep each column set once
-        Set<String> pk = new HashSet<>();
-        try (ResultSet rs = meta.getPrimaryKeys(table.catalog(), table.schema(), table.name())) {
-            while (rs.next()) {
-                pk.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
-            }
-        }
+        Set<String> pk = primaryKey(connection, table);
         if (!pk.isEmpty()) {
             keys.add(pk);
         }
@@ -183,6 +178,20 @@ final class AgentValues {
             }
         }
         return keys;
+    }
+
+    /**
+     * The primary key's columns in lower case, empty when the driver tells none.
+     */
+    @NotNull
+    static Set<String> primaryKey(@NotNull Connection connection, @NotNull AgentNames.QName table) throws SQLException {
+        Set<String> columns = new HashSet<>();
+        try (ResultSet rs = connection.getMetaData().getPrimaryKeys(table.catalog(), table.schema(), table.name())) {
+            while (rs.next()) {
+                columns.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
+            }
+        }
+        return columns;
     }
 
     /**

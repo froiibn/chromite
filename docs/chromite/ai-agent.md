@@ -1153,6 +1153,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | `deleteRows` | 키로 행 지우기 | W | `connection`, `table`, `key` | `deleted` | G | 1 |
 
 `updateRows`·`deleteRows`는 `key`가 고유 키(기본 키 또는 고유 제약) 열 전체를 덮지 않으면 거부한다. 한 번에 여러 행이 바뀌는 사고를 막기 위해서다.
+덮어도 여러 행이 맞으면 거부한다(아래 "키 하나는 한 행").
 
 ### DDL (`agent.ddl`)
 
@@ -1544,6 +1545,44 @@ MySQL·MariaDB·Oracle은 DDL을 받으면 열린 트랜잭션을 커밋한다. 
 
 남은 것: 프로시저, PL/SQL 블록, MariaDB 복합문, `EXECUTE`가 안에서 실행하는 DDL은 글로 알 수 없어 묻지 못한다. 결과의 `transactionOpen: false`로만 보인다.
 에이전트가 자기 세션에서 보내는 다른 문장(행 쓰기, `KILL`, 계획, 메타데이터)은 커밋하지 않는다. 백업·복원과 SQL Server 작업은 에이전트의 트랜잭션이 없는 자기 세션이나 프로그램에서 돈다.
+
+### 키 하나는 한 행 (2026-12-27, 작업 822)
+
+`updateRows`·`deleteRows`의 키 객체 하나는 많아야 한 행을 바꾼다. 전에는 키가 기본 키나 고유 인덱스의 열을 덮는지만 보고 갱신 수를 더했다. 고유 인덱스를
+덮어도 여러 행이 맞을 수 있어, 여러 행을 바꾸고 커밋한 뒤 `updated: 2`라고 답했다.
+
+| 여러 행이 맞는 키 | 까닭 | 확인한 DB |
+|---|---|---|
+| 고유 인덱스의 열이 NULL | 조건은 `IS NULL`이고 고유 인덱스는 NULL을 여러 번 받는다 | PostgreSQL, SQLite |
+| 부분(필터) 고유 인덱스 | 인덱스 밖의 행은 같은 값을 가질 수 있다 | PostgreSQL, SQL Server, SQLite |
+| 열과 데이터 정렬이 다른 고유 인덱스 | 조건은 열의 규칙(`NOCASE`)으로, 인덱스는 자기 규칙(`BINARY`)으로 비교한다 | SQLite |
+| 식이 든 고유 인덱스 `(a, lower(b))` | SQLite 드라이버는 식의 열 이름을 주지 않아 `a`만의 고유 인덱스로 보인다 | SQLite |
+| 상속(`INHERITS`)한 테이블이 있는 PostgreSQL 테이블의 기본 키 | 기본 키는 테이블마다 따로이고 문장은 상속한 테이블의 행도 바꾼다 | PostgreSQL |
+| `DEFERRABLE` 기본 키 | 트랜잭션이 끝날 때 검사하므로 그 안에서는 같은 키가 있을 수 있다 | PostgreSQL |
+| `INTEGER`가 아닌 SQLite 기본 키의 NULL | SQLite는 그런 기본 키에 NULL을 여러 번 받는다 | SQLite |
+| DB가 지키지 않는 기본 키(`DISABLE`) | 드라이버는 기본 키로 답하지만 같은 키가 들어간다 | Oracle |
+| `SQL_Latin1_General_CP1_CI_AS`의 `varchar` 기본 키 | `ss`와 `ß`가 따로 들어가지만 유니코드 매개변수 `ss`에는 둘 다 맞는다 | SQL Server |
+
+드라이버의 키 목록(`getPrimaryKeys`, `getIndexInfo`)으로는 이것을 가를 수 없다. 그래서 예외 없이 **키마다 문장 앞에서 `SELECT COUNT(*)`로 행을 세고, 둘 이상이면
+그 문장을 보내지 않고 거부한다.** 기본 키로 한 행을 세는 값은 모델의 한 차례에 견주면 거의 없고, 이 도구는 바뀔 행을 사람이 보지 않는다. 갱신 수로 판단하지 않는
+까닭: SQL Server는 트리거가 바꾼 행의 수를 답할 수 있다. 세는 문장도 다른 문장처럼 취소할 수 있다(`Runner.count`).
+
+거부한 호출의 글(키의 값은 적지 않는다). 뒤에 붙는 조언은 거부할 때만 알아본다:
+
+| 키 | 글 |
+|---|---|
+| 기본 키가 따로 있음 | `The key [code] (2 of 2) matches 2 rows of public.t, not one; refusing to change several rows. Use the primary key [id].` |
+| PostgreSQL, 테이블 자신에는 한 행(`SELECT COUNT(*) FROM ONLY`) | `… The others are in tables that inherit from it: runSql with UPDATE ONLY leaves them out.` (지우기는 `DELETE FROM ONLY`) |
+| 그 밖 | `… Add columns to the key that tell the rows apart; if none does, ask the user.` |
+
+앞 키가 이미 바꾼 행은 다른 실패와 같다. 자동 커밋에서는 호출의 트랜잭션과 함께 롤백되고, 열린 트랜잭션에서는 남으며, 어느 쪽이든 `transactionNote`가 말한다.
+도구의 거부는 실패한 문장이 아니므로 PostgreSQL의 열린 트랜잭션도 중단되지 않는다. 전에는 열린 트랜잭션에서 둘째 키가 고유 키를 덮지 않아 거부한 호출에도 "PostgreSQL
+aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤백하게 했다(`PartialResultException.refusal`).
+
+질문 창에는 문장의 꼴과 키만 있고 행 수는 없다. "한 행"이라고 말하는 곳도 없다.
+
+남은 것: 단일 연결 설정이고 자동 커밋이면 호출은 사용자의 세션에서 문장마다 커밋된다. 둘째 키에서 거부해도 첫 키의 변경은 남고, `transactionNote`가 이미 커밋됐다고
+알린다. 다른 실패도 같다.
 
 ### 감사 기록
 
@@ -3892,6 +3931,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 `updateRows`·`deleteRows`의 키 하나가 여러 행을 바꾸지 않음(작업 822, `chromite/task-822-agent-one-row`, 위 "키 하나는 한 행"). 열린 트랜잭션에서 도구가
+  거부한 호출이 PostgreSQL의 트랜잭션이 중단됐다고 적지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `updateRows`, `deleteRows`, 열린 트랜잭션에서
+  거부한 `insertRows`·`importCsv`·`copyTable`의 안내.
 - 2026-12-27 감사 기록을 쿼리 기록이 읽음(`AIToolAuditLog.readChanges`), 도구가 도는 스레드의 표시(`AIToolExecutor.isRunning`) (작업 810, "감사 기록"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 객체와 목록 안의 비밀 이름도 감사 기록과 확인 창의 인수 표에서 가림(결함 813, `chromite/task-813-mask-lists`, 위 "감사 기록"). 전에는
   `insertRows`와 `updateRows`가 `password` 열에 넣은 값이 그대로 남았다. 디버그 로그(`chromite-debug.log`)에 적는 도구의 오류에서도 문장의 비밀번호를 가린다.

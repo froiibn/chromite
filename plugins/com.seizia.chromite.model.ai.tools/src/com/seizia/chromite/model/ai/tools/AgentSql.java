@@ -243,6 +243,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-27 오류와 함께 끝난 에이전트 트랜잭션(교착 상태, SQL Server XACT_ABORT)을 결과가 말함({@link #describeTransaction}): 서버가 롤백한 앞
  *   변경을 "이미 커밋됨"이라고 했고, 읽기가 끝낸 트랜잭션은 열린 것으로 남았다. "단일 연결"에서 실패한 {@link Mode#ATOMIC} 호출의 결과에도
  *   트랜잭션 상태를 붙임 (작업 817, docs/chromite/ai-agent.md "배치의 부분 실패")
+ * - 2026-12-27 열린 트랜잭션에서 도구가 스스로 거부한 호출({@link PartialResultException#refusal})의 안내가 PostgreSQL이 트랜잭션을 중단했다고
+ *   하지 않음. 실패한 문장이 없어 트랜잭션은 그대로 커밋할 수 있다 (작업 822, docs/chromite/ai-agent.md "키 하나는 한 행")
  */
 public final class AgentSql {
 
@@ -909,11 +911,11 @@ public final class AgentSql {
         if (lostNote != null) {
             note = lostNote;
         } else if (!isolated && sharedOpen) {
-            note = SHARED_SESSION_NOTE + (family == DbFamily.POSTGRESQL
+            note = SHARED_SESSION_NOTE + (family == DbFamily.POSTGRESQL && !failure.refusal
                 ? " PostgreSQL aborted that transaction at the error: only a rollback ends it." : "");
         } else if (!isolated && !autoCommit) {
             note = "No transaction is open in the connection's shared session after the call: nothing that ran is waiting for a commit.";
-        } else if (pending && family == DbFamily.POSTGRESQL) {
+        } else if (pending && family == DbFamily.POSTGRESQL && !failure.refusal) {
             // The error aborted the transaction: the server refuses every statement until it ends, and a COMMIT rolls back
             note = "The agent's transaction is open but PostgreSQL aborted it at the error: nothing in it can be committed any more. " +
                 "Ask the user, then call rollbackTransaction (it asks the user to confirm).";
@@ -968,6 +970,8 @@ public final class AgentSql {
         private final transient JsonObject result;
         // The statements went to the server in one execution (runSql), not one by one (runScript)
         private final boolean oneExecution;
+        // The tool refused to go on; no statement failed
+        private final boolean refusal;
 
         PartialResultException(
             @NotNull String message,
@@ -978,6 +982,17 @@ public final class AgentSql {
             super(message, firstError.getSQLState(), firstError.getErrorCode(), firstError);
             this.result = result;
             this.oneExecution = oneExecution;
+            this.refusal = false;
+        }
+
+        /**
+         * A refusal of the tool itself after something may have run.
+         */
+        PartialResultException(@NotNull String message, @Nullable AIToolArgumentException cause) {
+            super(message, cause);
+            this.result = new JsonObject();
+            this.oneExecution = false;
+            this.refusal = true;
         }
 
         @NotNull
@@ -1154,6 +1169,9 @@ public final class AgentSql {
                 throw e;
             }
             String message = AIToolExecutor.getMessage(e);
+            if (e instanceof AIToolArgumentException refusal) {
+                throw new PartialResultException(message, refusal);
+            }
             throw new PartialResultException(
                 message, e instanceof SQLException error ? error : new SQLException(message, e), new JsonObject(), false);
         }
@@ -2366,6 +2384,19 @@ public final class AgentSql {
             } else {
                 // The tools' own statements (inserts, exports, plans, server checks) cannot end a transaction but by an error,
                 // which is not passed here: the context asks after each (SQLite) and records an end as rolled back
+                endTracking(statement, null, null);
+            }
+        }
+
+        /**
+         * Runs the caller's prepared query of one number, as a tracked read of the call.
+         */
+        long count(@NotNull PreparedStatement statement) throws SQLException {
+            startTracking(statement);
+            try (ResultSet rs = statement.executeQuery()) {
+                reads++;
+                return rs.next() ? rs.getLong(1) : 0;
+            } finally {
                 endTracking(statement, null, null);
             }
         }
