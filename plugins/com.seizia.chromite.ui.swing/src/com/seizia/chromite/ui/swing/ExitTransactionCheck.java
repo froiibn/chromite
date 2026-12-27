@@ -126,6 +126,8 @@ import java.util.function.Function;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-27 고른 커밋의 답이 오지 않고 연결이 끊겼으면 변경이 저장되었는지 알 수 없다고 물음. 전에는 "커밋하지 않은 변경은 이미
  *   사라졌습니다"라고 했는데 서버가 커밋했을 수 있다 (작업 797, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 에이전트의 트랜잭션도 커밋의 답이 오지 않으면 저장되었는지 알 수 없다고 말함 (작업 806,
+ *   docs/chromite/ai-agent.md "연결이 끊긴 호출")
  */
 final class ExitTransactionCheck {
 
@@ -345,7 +347,10 @@ final class ExitTransactionCheck {
                 ProgressDialog.runTask(UpdateMessages.exit_txn_progress, monitor -> AgentSql.endTransaction(monitor, container, commit));
             } catch (DBException e) {
                 log.warn("Cannot end the AI agent transaction of " + container.getName(), e); //$NON-NLS-1$
-                ErrorDialog.show(parent, UpdateMessages.exit_txn_title, NLS.bind(error, container.getName()), e);
+                ErrorDialog.show(parent, UpdateMessages.exit_txn_title, SwingIdleTransactionService.describeFailedEnd(
+                    e instanceof AgentSql.CommitUnansweredException ? SwingIdleTransactionService.FailedCommit.LOST
+                        : SwingIdleTransactionService.FailedCommit.OPEN,
+                    container.getName(), error), e);
                 return false;
             }
         }

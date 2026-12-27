@@ -1463,6 +1463,33 @@ SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도
   aborted the call's transaction, so none of its work was kept (rolled back)." 판단은 쿼리 창과 같은 드라이버 상태다(`JDBCTransactionProbe.isAborted`,
   [transactions.md](transactions.md) "기록과 서버가 다를 때"의 "287").
 
+### 연결이 끊긴 호출 (2026-12-27, 작업 806)
+
+에이전트가 보낸 문장이나 커밋의 답이 오기 전에 연결이 끊기면 서버가 그 일을 했는지 알 수 없다. 전에는 드라이버가 이미 닫은 세션에 물어
+"확인할 수 없으면 열린 것"으로 기록했다. 그래서 모델은 이미 커밋된 변경을 "에이전트의 열린 트랜잭션에 있다"고 듣고, 그 세션이 풀에 남아 사용자가 다시
+연결할 때까지 다음 호출이 모두 실패했다. 지금 규칙은 이렇다(`AgentSql`).
+
+- **끊긴 세션은 버린다**: 드라이버가 세션을 닫았으면(`JDBCExecutionContext.isSessionGone`) 풀에서 빼고 닫는다(`discard`). 다음 호출은 새 세션에서 실행한다.
+  실행하던 문장은 다시 보내지 않는다. "단일 연결"의 공유 세션은 사용자의 것이라 버리지 않고, 앱이 다시 연결한다.
+- **끊긴 세션에는 열린 트랜잭션이 없다**: `isTransactionOpen`이 닫힌 연결에는 `false`로 답한다.
+- **무엇이 남았을 수 있는지 말한다**(`describeLostSession`): 자동 커밋이면 "보낸 것의 전부나 일부가 커밋되었을 수 있다", 수동 커밋이면 "커밋하지 않은 것은 세션과 함께
+  롤백된다", 열린 트랜잭션이 있었으면 "그 트랜잭션이 세션과 함께 끝났다". 호출이 자기 트랜잭션에서 실행돼 남을 것이 없으면(읽기, 측정, 원자 호출의 커밋 전) 드라이버 오류만 알린다.
+- **답이 오지 않은 커밋은 실패가 아니다**: `commitTransaction`, 원자 호출의 마지막 커밋, `disconnect`의 Commit은 저장되었는지 알 수 없다고 답한다
+  (`CommitUnansweredException`). 앱을 닫을 때의 확인도 같은 뜻의 화면 문구를 쓴다([transactions.md](transactions.md) "답이 오지 않은 커밋").
+- **쉬는 동안 끊겼는데 열린 트랜잭션이 있었으면 다음 호출을 실행하지 않는다**: 모델은 앞의 변경이 아직 열려 있다고 알고 있으므로, 새 세션에서 이어서 실행하면 뒤의 변경만
+  커밋된다. "Not run."으로 답하고 그다음 호출부터 새 세션을 쓴다. 열린 트랜잭션이 없었으면 말없이 새 세션에서 실행한다.
+- **호출의 롤백이 실패한 세션도 버린다**(`rollbackOwn`): 자동 커밋으로 되돌리면 드라이버가 남은 변경을 커밋한다. 닫을 때 커밋하는 DB(Oracle)가 있어 `Connection.abort`로 끊는다.
+
+| 경우 | 전 | 지금 |
+|---|---|---|
+| 자동 커밋 UPDATE의 답이 오지 않음(서버는 커밋함), MariaDB·SQL Server | `transactionOpen: true`, "not committed", 다음 호출은 "connection is closed" | `transactionOpen: false`, "may be committed", 다음 호출은 새 세션 |
+| 같은 경우, PostgreSQL | "the error rolled all of them back" | 위와 같음 |
+| `commitTransaction`의 답이 오지 않음 | "Commit failed: …", 상태는 계속 열림 | "it is not known whether the changes were saved", 상태는 닫힘 |
+| `rollbackTransaction`의 답이 오지 않음 | "Rollback failed: …", 상태는 계속 열림 | 그 오류와 "ended with its session", 상태는 닫힘 |
+| 읽기 도중 끊김 | MariaDB는 다음 읽기도 실패 | 다음 읽기는 새 세션 |
+
+바꾸지 않은 것: 연결은 살아 있는데 오류가 난 경우의 설명("배치의 부분 실패")과 열린 트랜잭션의 판단.
+
 ### 감사 기록
 
 모든 도구 호출(거부·막힘 포함)을 작업 공간 `.metadata/chromite-ai/audit.jsonl`에 JSON 한 줄씩 덧붙인다.
@@ -3809,6 +3836,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 도구의 결과와 오류 글, 감사 기록, 저장된 대화, "Ask Chromite Agent", `@ai`의 뷰 설명.
 - 2026-12-27 데이터를 바꾸는 순서를 지시문과 도구 설명에 넣고 `runSql`에 `expectedRows`를 더함(작업 807, `chromite/task-807-agent-data-change`, 위 "데이터 변경").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 채팅과 MCP의 지시문, `runSql`의 인수와 결과, 에이전트 호출의 확인 대화상자, 쿼리 창의 실행 확인 질문의 행 수 줄.
+- 2026-12-27 연결이 끊긴 호출: 끊긴 세션을 버리고 다음 호출은 새 세션에서 실행, 답이 오지 않은 문장과 커밋의 결과를 사실대로 알림, 롤백하지 못한 호출의 세션을
+  자동 커밋으로 되돌리지 않음(작업 806, "연결이 끊긴 호출"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트의 쓰기·읽기 도구의 세션 고르기, `commitTransaction`·`rollbackTransaction`, `disconnect`, 앱을 닫을 때의
+  에이전트 트랜잭션 확인
 - 2026-12-27 `runSql`과 문장이 하나인 `runScript`의 질문에 바뀔 행과 되돌리기 스크립트(작업 767, `chromite/task-767-undo-agent`, [undo-script.md](undo-script.md) "Chromite Agent").
   에이전트의 세션을 기다리는 동안에도 취소가 듣는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 확인 대화상자, "항상 허용", 도구 카드, 감사 기록, MCP 호출의 취소.
 - 2026-12-27 `listRoutines`가 PostgreSQL과 SQL Server의 프로시저를 `FUNCTION`으로 적던 것을 고치고, 이름이 같은 함수와 프로시저를 각각 적음(작업 780,

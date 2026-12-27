@@ -49,6 +49,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
@@ -100,6 +101,8 @@ import java.util.Map;
  *   (작업 747, docs/chromite/ai-agent.md "호출이 시작하는 DB와 스키마")
  * - 2026-12-26 getAgentToolPolicy가 도구의 정적 분류의 권한만 말하던 것에, 권한이 다른 쓰기·위험 호출을 {@code calls}로 더하고 쓰는 대상을 DB 종류로 봄
  *   (작업 762, docs/chromite/ai-agent.md "설정과 판정 순서")
+ * - 2026-12-27 disconnect의 답으로 보낸 커밋의 답이 오지 않으면 모델에 저장되었는지 알 수 없다고 영어로 답함 (작업 806,
+ *   docs/chromite/ai-agent.md "연결이 끊긴 호출")
  */
 public class ConnectionTools extends AgentTool implements AIToolTransactionGuard {
 
@@ -473,6 +476,9 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
                 }
                 try (DBCSession session = ctx.openSession(context.getMonitor(), DBCExecutionPurpose.UTIL, "End transaction")) {
                     IdleTransactionMonitor.commitOrRollback(session, commit);
+                } catch (DBCUnansweredCommitException e) {
+                    // Its own text is for the user, in the UI language
+                    throw new AgentSql.CommitUnansweredException(e.getCause());
                 }
             }
         }
