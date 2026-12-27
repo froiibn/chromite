@@ -74,6 +74,7 @@ import java.util.Map;
  * - 2026-12-21 SQL 열의 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-27 {@link #getEndText}: 답이 오지 않은 커밋을 롤백으로 보이지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 시각·종류·걸린 시간·트랜잭션 열이 기본 창 크기에서 글을 자르지 않게 넓히고 그만큼 SQL 열을 줄임 (docs/chromite/transactions.md "트랜잭션 로그")
  */
 final class TransactionLogDialog extends JDialog {
 
@@ -84,7 +85,10 @@ final class TransactionLogDialog extends JDialog {
     // How far back the session's statements are looked through for previous transactions
     private static final int MAX_PREVIOUS_STATEMENTS = 5000;
     // Time, type, statement, duration, rows, result, and the transaction when previous ones are shown
-    private static final int[] COLUMN_WIDTHS = {100, 80, 520, 90, 110, 160, 170};
+    private static final int[] COLUMN_WIDTHS = {130, 115, 440, 105, 110, 160, 265};
+    private static final int STATEMENT_COLUMN = 2;
+    // What the statement column gives up while the transaction column is shown, so that no other column gets narrower
+    private static final int STATEMENT_COLUMN_CUT = 95;
 
     // EDT only: the open log of each context
     private static final Map<DBCExecutionContext, TransactionLogDialog> dialogs = new IdentityHashMap<>();
@@ -190,7 +194,8 @@ final class TransactionLogDialog extends JDialog {
      */
     private void applyColumnWidths() {
         for (int i = 0; i < table.getColumnCount(); i++) {
-            table.getColumnModel().getColumn(i).setPreferredWidth(UIScale.scale(COLUMN_WIDTHS[i]));
+            int width = i == STATEMENT_COLUMN && previousBox.isSelected() ? COLUMN_WIDTHS[i] - STATEMENT_COLUMN_CUT : COLUMN_WIDTHS[i];
+            table.getColumnModel().getColumn(i).setPreferredWidth(UIScale.scale(width));
         }
     }
 
