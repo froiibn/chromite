@@ -107,6 +107,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  * - 2026-12-28 이진 열에 주는 글을 바이트로 읽고({@link #parseBytes}) 다른 글은 거절함: MySQL·MariaDB·SQLite가 {@code 0x00ff}를 글자로
  *   저장해, CSV로 내보낸 테이블을 다시 넣으면 이진 값이 바뀌었다 (작업 989, docs/chromite/ai-agent.md "이진 열에 주는 글")
+ * - 2026-12-28 MariaDB의 {@code uuid} 열에 글을 넣음({@link #getMySQLType}): 드라이버가 모든 글을 거절했다 (작업 996,
+ *   docs/chromite/ai-agent.md "MariaDB의 uuid 열")
  * - 2026-12-28 STRICT 테이블의 ANY 열도 형식 없는 열로 봄({@link #readSQLiteTypes}): 값을 바꾸지 않는다 (작업 971,
  *   docs/chromite/sqlite-type-mapping.md)
  */
@@ -240,8 +242,7 @@ final class AgentValues {
                 String sqliteType = !sqlite ? null
                     : "".equals(declared.get(meta.getColumnName(i))) ? "" : CommonUtils.notEmpty(meta.getColumnTypeName(i));
                 types.put(meta.getColumnName(i), new ColumnType(
-                    postgresql ? getPostgreType(meta, i)
-                        : mysql && MySQLConstants.TYPE_YEAR.equalsIgnoreCase(meta.getColumnTypeName(i)) ? Types.INTEGER : meta.getColumnType(i),
+                    postgresql ? getPostgreType(meta, i) : mysql ? getMySQLType(meta, i) : meta.getColumnType(i),
                     meta.getPrecision(i),
                     mysql ? meta.getColumnTypeName(i) : null,
                     sqliteType,
@@ -275,6 +276,15 @@ final class AgentValues {
             case PostgreConstants.TYPE_BOOL -> Types.BOOLEAN;
             default -> type == Types.SQLXML || type == Types.ARRAY ? Types.OTHER : type;
         };
+    }
+
+    private static int getMySQLType(@NotNull ResultSetMetaData meta, int column) throws SQLException {
+        if (MySQLConstants.TYPE_YEAR.equalsIgnoreCase(meta.getColumnTypeName(column))) {
+            return Types.INTEGER;
+        }
+        int type = meta.getColumnType(column);
+        // The uuid of MariaDB: its driver binds nothing as OTHER, and the server reads a text
+        return type == Types.OTHER ? Types.CHAR : type;
     }
 
     /**
