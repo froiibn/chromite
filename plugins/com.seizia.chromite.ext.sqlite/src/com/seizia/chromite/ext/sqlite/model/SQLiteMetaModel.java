@@ -24,6 +24,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.*;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
+import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
 import com.seizia.chromite.ext.sqlite.SQLiteUtils;
 import com.seizia.chromite.ext.sqlite.edit.SQLiteTableDefinition;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -60,9 +61,10 @@ import java.util.regex.Pattern;
 /**
  * SQLiteMetaModel
  *
- * 설계: 한 테이블의 외래 키와 인덱스는 드라이버의 메타데이터 대신 SQLite의 pragma 테이블 함수로 읽는다(행의 열은 JDBC 메타데이터와 같아 Generic
+ * 설계: 한 테이블의 기본 키, 외래 키, 인덱스는 드라이버의 메타데이터 대신 SQLite의 pragma 테이블 함수로 읽는다(행의 열은 JDBC 메타데이터와 같아 Generic
  * 캐시가 그대로 읽는다). 드라이버는 인덱스 열의 DESC를 알려 주지 않고, 외래 키의 PK_NAME에는 가리키는 키가 무엇이든 기본 키의 이름을 주며,
- * 외래 키의 이름을 다른 외래 키에 붙이고, 이름 없는 여러 열 외래 키를 열마다 나눈다. 모든 테이블을 한 번에 읽는 길은 드라이버가 답하지 않아
+ * 외래 키의 이름을 다른 외래 키에 붙이고, 이름 없는 여러 열 외래 키를 열마다 나눈다. 기본 키의 열은 CREATE TABLE의 글을 쉼표와
+ * 괄호에서 잘라 만들어, 이름에 그 글자가 있으면 열이 빠진다. 모든 테이블을 한 번에 읽는 길은 드라이버가 답하지 않아
  * 테이블마다 읽는다. 카탈로그가 있는 Cloudflare D1은 그 드라이버로 읽는다.
  *
  * 변경 이력:
@@ -71,6 +73,8 @@ import java.util.regex.Pattern;
  * - 2026-12-26 Chromite: 외래 키({@link #prepareForeignKeysLoadStatement})와 인덱스({@link #prepareIndexesLoadStatement})를 pragma로 읽음.
  *   UNIQUE 열을 가리키는 외래 키의 열이 빠지고 인덱스의 DESC를 몰라 비교 때마다 다르다고 나왔다 (작업 744, docs/chromite/sqlite-metadata.md)
  * - 2026-12-28 Chromite: ANY로 선언한 열을 형식 없는 열과 구별해 읽음 (작업 960, docs/chromite/sqlite-untyped-columns.md)
+ * - 2026-12-28 Chromite: 기본 키({@link #prepareUniqueConstraintsLoadStatement})의 열도 pragma로 읽음. {@code PRIMARY KEY (id, "a,b")}가
+ *   {@code (id)}로 읽혀 한 행을 고치면 id가 같은 다른 행도 바뀌었다 (작업 964, docs/chromite/sqlite-metadata.md)
  */
 public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(SQLiteMetaModel.class);
@@ -272,6 +276,70 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
         // Autoindex tables - are some kind of index tables? No information about them. But they broke our ERD diagrams.
         // Let's hide these "tables" deeper.
         return table.getName().startsWith(KEY_INDEX_PREFIX);
+    }
+
+    @Override
+    public JDBCStatement prepareUniqueConstraintsLoadStatement(
+        @NotNull JDBCSession session,
+        @NotNull GenericStructContainer owner,
+        @Nullable GenericTableBase forParent
+    ) throws SQLException, DBException {
+        if (forParent == null || owner.getCatalog() != null) {
+            return super.prepareUniqueConstraintsLoadStatement(session, owner, forParent);
+        }
+        // No pragma has the name of the key; the driver reads it from the CREATE TABLE
+        String name = null;
+        try (JDBCResultSet dbResult = session.getMetaData().getPrimaryKeys(null, null, forParent.getName())) {
+            if (dbResult.next()) {
+                name = JDBCUtils.safeGetString(dbResult, JDBCConstants.PK_NAME);
+            }
+        }
+        JDBCPreparedStatement dbStat = session.prepareStatement("""
+            SELECT
+                NULL AS TABLE_CAT,
+                NULL AS TABLE_SCHEM,
+                ? AS TABLE_NAME,
+                c.name AS COLUMN_NAME,
+                c.pk AS KEY_SEQ,
+                ? AS PK_NAME
+            FROM
+                pragma_table_xinfo(?) AS c
+            WHERE
+                c.pk > 0
+            ORDER BY
+                c.pk
+            """);
+        dbStat.setString(1, forParent.getName());
+        dbStat.setString(2, name);
+        dbStat.setString(3, forParent.getName());
+        return dbStat;
+    }
+
+    /**
+     * The generic model takes the quotes off a column name, as some drivers report it quoted. Here it is the column's name
+     * as it is, and {@code "v"} with the quotes in it is another column than {@code v}.
+     */
+    @Nullable
+    @Override
+    public GenericTableConstraintColumn[] createConstraintColumnsImpl(
+        @NotNull JDBCSession session,
+        @NotNull GenericTableBase parent,
+        @NotNull GenericUniqueKey object,
+        GenericMetaObject pkObject,
+        JDBCResultSet dbResult
+    ) throws DBException {
+        if (parent.getCatalog() != null) {
+            return super.createConstraintColumnsImpl(session, parent, object, pkObject, dbResult);
+        }
+        String columnName = JDBCUtils.safeGetString(dbResult, JDBCConstants.COLUMN_NAME);
+        GenericTableColumn column = columnName == null ? null : parent.getAttribute(session.getProgressMonitor(), columnName);
+        if (column == null) {
+            log.warn("Column '" + columnName + "' of the primary key not found in table '" + parent.getName() + "'");
+            return null;
+        }
+        return new GenericTableConstraintColumn[] {
+            new GenericTableConstraintColumn(object, column, JDBCUtils.safeGetInt(dbResult, JDBCConstants.KEY_SEQ))
+        };
     }
 
     @NotNull
