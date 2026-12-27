@@ -312,3 +312,5 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
   (`chromite/port-oracle-object-privileges`, 앱 변경 362, SWT 감사 B-O3·D-O16). 위 "확인 (2026-12-15, 앱 변경 362, …)". 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Oracle 사용자의 기본·임시 테이블스페이스·할당량·프로필: SWT도 편집하지 않았음을 확인해 위 "Oracle"에 근거를 적음(코드 변경 없음,
   `chromite/port-oracle-user-tablespace-quota-profile`, 앱 변경 391, SWT 감사 D-O16, 결정 D58).
+- 2026-12-27 수동 커밋 연결에서 문장이 실패하고 롤백도 실패하면 롤백의 오류가 처음 오류를 가리던 것(작업 814, `chromite/task-814-cron-rollback`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  보안 창의 실행 오류.

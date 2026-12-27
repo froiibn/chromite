@@ -124,6 +124,8 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
   `ALL_SCHEDULER_GLOBAL_ATTRIBUTE`, `V$PARAMETER`(job_queue_processes)만 읽는다.
 - **트랜잭션 안전.** 바꾸는 문은 모두 격리된 실행 문맥(새 연결)에서 실행하고 닫는다. DBMS_SCHEDULER 호출과 CREATE/ALTER/DROP EVENT는 스스로 커밋해서,
   사용자 편집기 세션에서 실행하면 그 세션의 진행 중인 트랜잭션까지 커밋된다. pg_cron 문은 그 연결에서 자동 커밋을 끄고 한 트랜잭션으로 실행한다(실패하면 모두 롤백).
+  끝난 뒤 자동 커밋으로 되돌리지 않고 닫는다. 롤백이 실패한 뒤 되돌리면 드라이버가 남은 변경을 커밋한다(작업 814). 커밋의 답이 오지 않으면 저장되었는지 알 수 없다고 알린다
+  ([transactions.md](transactions.md) "답이 오지 않은 커밋").
   Oracle·MySQL은 한 트랜잭션으로 되돌릴 수 없어 실패한 문을 알리고 앞의 문은 적용된 채 둔다(Oracle 속성 바꾸기는 한 PL/SQL 블록이라 대개 문이 하나다).
   읽기는 탐색기와 같은 메타 세션에서 한다(SELECT만).
 - **지금 실행.** 기본은 `RUN_JOB(use_current_session => FALSE)`(스케줄러 작업 세션, 바로 돌아옴)이고, "끝날 때까지 기다림"을 고르면 `TRUE`로 이 도구의 격리된
@@ -230,3 +232,5 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
 - 2026-12-21 pgAgent 작업·단계·일정의 이름 속성이 `PostgreJobNameTransformer`를 선언: "새 작업" 등의 이름 대화상자가 이름(`pga_job` 등의 글 값)을
   소문자로 바꾸던 것(결함 680, [swing-create-objects.md](swing-create-objects.md) "식별자가 아닌 이름"). 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: pgAgent 작업·단계·일정의 New와 속성 편집.
+- 2026-12-27 pg_cron 문의 실행이 자동 커밋으로 되돌리지 않음(작업 814, `chromite/task-814-cron-rollback`): 취소의 롤백이 실패하면 이미 실행한 문이 커밋되던 것. 답이 오지 않은 커밋도 그렇게
+  알린다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: pg_cron 작업의 만들기·바꾸기·사용·사용 안 함·삭제.
