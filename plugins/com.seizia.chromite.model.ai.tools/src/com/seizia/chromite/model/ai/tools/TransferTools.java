@@ -27,6 +27,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
@@ -121,6 +122,7 @@ import java.util.Map;
  *   docs/chromite/bc-dates.md "Agent 도구")
  * - 2026-12-28 SQL Server에서 트리거가 결과를 내는 테이블에는 행을 하나씩 넣음({@link #insertBatch}). 배치는 그런 트리거에서 실패하거나 행 수를
  *   트리거의 것으로 답했다 (작업 942, docs/chromite/ai-agent.md "트리거가 있는 테이블의 행 도구")
+ * - 2026-12-28 {@code copyTable}이 SQLite 사이에서 값을 읽은 그대로 넣음 (작업 969, docs/chromite/sqlite-date-text.md)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -471,7 +473,7 @@ public class TransferTools extends AgentTool
             (connection, runner) -> {
                 AgentNames.QName name = AgentNames.resolve(connection, family, table);
                 String quoted = name.quoted(dataSource);
-                AgentValues.TableColumns columns = AgentValues.columns(connection, quoted);
+                AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
                 List<String> targetColumns = new ArrayList<>();
                 for (String h : header) {
                     targetColumns.add(columns.column(h.trim()));
@@ -623,7 +625,10 @@ public class TransferTools extends AgentTool
                         createdTable[0] = quoted;
                     }
                 }
-                AgentValues.TableColumns columns = AgentValues.columns(connection, quoted);
+                AgentValues.TableColumns columns = AgentValues.columns(connection, targetDs, name);
+                if (sourceDs instanceof SQLiteDataSource) {
+                    columns = AgentValues.asShown(columns);
+                }
                 List<String> targetColumns = new ArrayList<>();
                 for (String column : columnNames) {
                     targetColumns.add(columns.column(column));

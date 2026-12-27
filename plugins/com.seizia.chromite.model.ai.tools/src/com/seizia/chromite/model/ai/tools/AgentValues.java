@@ -25,10 +25,15 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
+import com.seizia.chromite.ext.sqlite.SQLiteUtils;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
+import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -52,6 +57,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashSet;
@@ -91,6 +97,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 MySQL·MariaDB {@code TIMESTAMP}에도 글이 말하는 순간을 넣고({@link #toSessionTime}), Oracle의 시간대가 있는 시각이 읽은 글을
  *   받고({@link #bindOracleInstant}), PostgreSQL이 {@code infinity}를 받음. {@code DATE}는 날짜 뒤의 글과 0시가 아닌 시각을 거절함: 앞 10자만
  *   읽었다. MySQL·MariaDB·SQL Server는 기원전 날짜를 거절함: 드라이버가 서기 날짜로 넣었다 (작업 957, 같은 절)
+ * - 2026-12-28 SQLite의 날짜와 시각을 앱의 다른 곳과 같은 글로 쓰고, 읽은 값을 그대로 키로 받음({@link #bindSQLite}): 날짜에 {@code T}를 넣어
+ *   앱이 쓴 행을 찾지 못했고, TIME 열과 형식 없는 열은 글을 모두 거절했다 (작업 969, docs/chromite/sqlite-date-text.md)
  */
 final class AgentValues {
 
@@ -100,6 +108,8 @@ final class AgentValues {
     static final String NEGATIVE_INFINITY = "-infinity";
     private static final String MYSQL_TIMESTAMP = "TIMESTAMP";
     private static final int MYSQL_FRACTION_DIGITS = 6;
+    private static final String SQLITE_TIME = "TIME";
+    private static final Pattern SQLITE_NUMERIC = Pattern.compile("(?i)^(num|dec)");
     private static final Pattern BC_YEAR = Pattern.compile("(?!0000)\\d{4}-");
     // BC in another place or form (B.C., BCE), which the parts read after a date would lose
     private static final Pattern ERA = Pattern.compile("(?i)(?<![a-z])B\\.?C");
@@ -107,11 +117,30 @@ final class AgentValues {
     /**
      * @param precision  number of bits of a BIT column
      * @param mysqlType  name of the type on MySQL and MariaDB, which may store another number than the given one; null elsewhere
+     * @param sqliteType name of the type on SQLite, empty for a column without one; null elsewhere. Its driver says NUMERIC for
+     *                   every name it does not know
+     * @param driverDate whether the driver writes the dates of this SQLite column ({@link SQLiteUtils#isDateLeftToDriver})
+     * @param shown      whether the values are those a result showed, to be taken as they are (SQLite, where a column keeps
+     *                   several forms of the same date)
      * @param oracle     a column of Oracle, whose driver sends a LocalDateTime that equals no stored value
      * @param postgresql a column of PostgreSQL, whose dates can be infinite
      * @param bc         whether the database can have dates before the year 1. The drivers of those that can't drop the era
      */
-    record ColumnType(int jdbcType, int precision, @Nullable String mysqlType, boolean oracle, boolean postgresql, boolean bc) {
+    record ColumnType(
+        int jdbcType,
+        int precision,
+        @Nullable String mysqlType,
+        @Nullable String sqliteType,
+        boolean driverDate,
+        boolean shown,
+        boolean oracle,
+        boolean postgresql,
+        boolean bc
+    ) {
+        @NotNull
+        ColumnType withShown(boolean shown) {
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, bc);
+        }
     }
 
     /**
@@ -142,16 +171,33 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, false, false, true));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, true));
         }
+    }
+
+    /**
+     * The columns for values read from another SQLite table, which are copied as they are.
+     */
+    @NotNull
+    static TableColumns asShown(@NotNull TableColumns columns) {
+        Map<String, ColumnType> types = new LinkedHashMap<>(columns.types());
+        types.replaceAll((name, type) -> type.withShown(true));
+        return new TableColumns(types);
     }
 
     private AgentValues() {
     }
 
     @NotNull
-    static TableColumns columns(@NotNull Connection connection, @NotNull String quotedTable) throws SQLException {
+    static TableColumns columns(
+        @NotNull Connection connection,
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName table
+    ) throws SQLException {
         Map<String, ColumnType> types = new LinkedHashMap<>();
+        String quotedTable = table.quoted(dataSource);
+        boolean sqlite = dataSource instanceof SQLiteDataSource;
+        Set<String> untyped = sqlite ? readUntypedColumns(connection, table) : Set.of();
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
         boolean mysql = product.contains("mysql") || product.contains("mariadb");
         boolean oracle = product.contains("oracle");
@@ -161,11 +207,16 @@ final class AgentValues {
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
+                String sqliteType = !sqlite ? null : untyped.contains(meta.getColumnName(i)) ? "" : CommonUtils.notEmpty(meta.getColumnTypeName(i));
                 // The PostgreSQL driver tells timestamp and timestamptz apart by the name only
                 types.put(meta.getColumnName(i), new ColumnType(
                     PostgreConstants.TYPE_TIMESTAMPTZ.equals(meta.getColumnTypeName(i)) ? Types.TIMESTAMP_WITH_TIMEZONE : meta.getColumnType(i),
                     meta.getPrecision(i),
                     mysql ? meta.getColumnTypeName(i) : null,
+                    sqliteType,
+                    sqliteType != null && isSQLiteDate(meta.getColumnType(i), sqliteType) && SQLiteUtils.isDateLeftToDriver(
+                        dataSource, connection, quotedTable, DBUtils.getQuotedIdentifier(dataSource, meta.getColumnName(i))),
+                    false,
                     oracle,
                     postgresql,
                     bc
@@ -175,9 +226,31 @@ final class AgentValues {
         return new TableColumns(types);
     }
 
+    /**
+     * The columns of a SQLite table that are declared without a type. In a result the driver calls them NUMERIC.
+     */
+    @NotNull
+    private static Set<String> readUntypedColumns(@NotNull Connection connection, @NotNull AgentNames.QName table) throws SQLException {
+        Set<String> columns = new HashSet<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT name FROM pragma_table_xinfo(?" + (table.schema() == null ? "" : ", ?") + ") WHERE type = ''")) {
+            statement.setString(1, table.name());
+            if (table.schema() != null) {
+                statement.setString(2, table.schema());
+            }
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    columns.add(rs.getString(1));
+                }
+            }
+        }
+        return columns;
+    }
+
     static void bind(@NotNull PreparedStatement statement, int index, @Nullable Object value, @NotNull ColumnType type) throws SQLException {
         int sqlType = type.jdbcType();
         boolean number = value instanceof Number || value instanceof JsonPrimitive primitive && primitive.isNumber();
+        boolean truth = value instanceof JsonPrimitive primitive && primitive.isBoolean();
         if (value instanceof JsonElement json) {
             value = json.isJsonNull() ? null : json.isJsonPrimitive() ? json.getAsJsonPrimitive().getAsString() : json.toString();
         }
@@ -187,6 +260,9 @@ final class AgentValues {
         }
         String text = value.toString();
         try {
+            if (type.sqliteType() != null && !truth && bindSQLite(statement, index, text, number, type)) {
+                return;
+            }
             if (sqlType == Types.BIT && type.precision() > 1) {
                 bindBits(statement, index, text.trim(), number, type);
                 return;
@@ -244,6 +320,64 @@ final class AgentValues {
             throw new SQLException("Value '" + (text.length() > 100 ? text.substring(0, AITextUtils.characterEnd(text, 100)) : text) + "' does not fit column type " +
                 sqlType + (e.getMessage() == null ? "" : ": " + e.getMessage()), e);
         }
+    }
+
+    /**
+     * SQLite keeps what it is given and compares dates as texts. So a new date or time gets the form the app and SQLite itself
+     * write, and a value that a result showed is taken as it is, whatever its form. The value of a column whose type SQLite
+     * does not know is left to its rules too.
+     *
+     * @return false for a type whose values are bound as in every database
+     */
+    private static boolean bindSQLite(
+        @NotNull PreparedStatement statement,
+        int index,
+        @NotNull String text,
+        boolean number,
+        @NotNull ColumnType type
+    ) throws SQLException {
+        boolean date = isSQLiteDate(type.jdbcType(), type.sqliteType());
+        // A column of milliseconds also takes the number that a result shows
+        if (!type.shown() && !(date && number && type.driverDate())) {
+            if (date) {
+                statement.setObject(index, SQLiteUtils.getStoredDate(toSQLiteDate(text, type), type.driverDate()));
+                return true;
+            }
+            if (type.jdbcType() != Types.NUMERIC || SQLITE_NUMERIC.matcher(type.sqliteType()).find()) {
+                return false;
+            }
+        }
+        if (!number) {
+            statement.setString(index, text);
+            return true;
+        }
+        BigDecimal decimal = new BigDecimal(text);
+        if (decimal.scale() == 0 && decimal.toBigInteger().bitLength() < Long.SIZE) {
+            statement.setLong(index, decimal.longValue());
+        } else {
+            statement.setDouble(index, decimal.doubleValue());
+        }
+        return true;
+    }
+
+    private static boolean isSQLiteDate(int jdbcType, @NotNull String typeName) {
+        return jdbcType == Types.DATE || jdbcType == Types.TIMESTAMP || SQLITE_TIME.equalsIgnoreCase(typeName);
+    }
+
+    /**
+     * The offset of the text is kept: SQLite's date functions know it, but no region.
+     */
+    @NotNull
+    private static TemporalAccessor toSQLiteDate(@NotNull String text, @NotNull ColumnType type) {
+        if (SQLITE_TIME.equalsIgnoreCase(type.sqliteType())) {
+            return LocalTime.parse(text.trim());
+        }
+        ZonedTime time = parseTime(text, type);
+        if (time.zone() != null) {
+            return time.zone() instanceof ZoneOffset offset ? time.local().atOffset(offset) : toRegionOffset(time);
+        }
+        boolean dateOnly = type.jdbcType() == Types.DATE && time.local().toLocalTime().equals(LocalTime.MIDNIGHT);
+        return dateOnly ? time.local().toLocalDate() : time.local();
     }
 
     /**

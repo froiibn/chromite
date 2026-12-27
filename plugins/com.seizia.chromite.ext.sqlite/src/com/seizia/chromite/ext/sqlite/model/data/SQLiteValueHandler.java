@@ -20,8 +20,12 @@ package com.seizia.chromite.ext.sqlite.model.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.sqlite.SQLiteUtils;
 import com.seizia.chromite.ext.sqlite.model.SQLiteAffinity;
+import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
 import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFormatter;
@@ -40,6 +44,7 @@ import com.seizia.chromite.utils.ContentUtils;
 
 import java.sql.SQLException;
 import java.sql.Types;
+import java.time.temporal.TemporalAccessor;
 import java.util.Date;
 import java.util.Locale;
 
@@ -50,6 +55,8 @@ import java.util.Locale;
  * 변경 이력:
  * - 2026-12-28 Chromite: 형식 없는 열에 주는 이진 값을 이진 값으로 저장함: 데이터 옮기기가 글로 저장했다 (작업 960,
  *   docs/chromite/sqlite-untyped-columns.md)
+ * - 2026-12-28 Chromite: 다른 DB에서 온 날짜와 시각을 글로 저장함({@link #toStoredValue}): 드라이버가 1970년부터의 밀리초를 저장해 날짜로 읽을 수
+ *   없었다. 이미 밀리초가 든 열에는 밀리초를 씀 (작업 969, docs/chromite/sqlite-date-text.md)
  */
 public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable {
 
@@ -59,6 +66,9 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
     private final DBSTypedObject type;
     private DBDDataFormatter numberFormatter;
     private DBDDataFormatter timestampFormatter;
+    // Null until a date is written
+    @Nullable
+    private Boolean dateLeftToDriver;
 
     public SQLiteValueHandler(DBSTypedObject type, DBDFormatSettings formatSettings)
     {
@@ -75,7 +85,7 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
 
     @Override
     protected void bindParameter(@NotNull JDBCSession session, @NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject paramType, int paramIndex, Object value) throws DBCException, SQLException {
-        statement.setObject(paramIndex, value);
+        statement.setObject(paramIndex, toStoredValue(session, paramType, value));
     }
 
     @NotNull
@@ -109,7 +119,30 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
             return content.isNull() ? null : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
         }
 
-        return object;
+        return toStoredValue(session, type, object);
+    }
+
+    /**
+     * A date as the column stores its dates. The table is asked once per handler: a transfer has one for each column.
+     */
+    @Nullable
+    private Object toStoredValue(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object value) throws DBCException {
+        if (!(value instanceof Date || value instanceof TemporalAccessor) || type.getDataKind() == DBPDataKind.NUMERIC) {
+            return value;
+        }
+        if (dateLeftToDriver == null) {
+            try {
+                dateLeftToDriver = type instanceof SQLiteTableColumn column && column.isPersisted() && session instanceof JDBCSession jdbcSession
+                    && SQLiteUtils.isDateLeftToDriver(
+                        session.getDataSource(),
+                        jdbcSession,
+                        DBUtils.getObjectFullName(column.getTable(), DBPEvaluationContext.DML),
+                        DBUtils.getQuotedIdentifier(column));
+            } catch (SQLException e) {
+                throw new DBCException(e, session.getExecutionContext());
+            }
+        }
+        return SQLiteUtils.getStoredDate(value, dateLeftToDriver);
     }
 
     @NotNull

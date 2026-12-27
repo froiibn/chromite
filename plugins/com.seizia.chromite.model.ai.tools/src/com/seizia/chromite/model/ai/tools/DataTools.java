@@ -90,6 +90,8 @@ import java.util.Set;
  *   {@code SELECT}하고 오류를 내면 서버가 롤백한 변경을 성공이라고 답했다 (작업 942, docs/chromite/ai-agent.md "트리거가 있는 테이블의 행 도구")
  * - 2026-12-28 updateRows·deleteRows가 MySQL·MariaDB의 FLOAT 키를 저장된 값으로 바꿔 행을 찾음({@link #findStoredKey}). 결과에 보인 값으로 찾으면
  *   똑같이 보이는 다른 행을 고치거나 지웠다 (작업 956, docs/chromite/ai-agent.md "FLOAT 키로 찾는 행")
+ * - 2026-12-28 updateRows·deleteRows가 SQLite의 키를 읽은 값 그대로 찾음: 앱이 쓴 날짜 키가 언제나 0행이었다 (작업 969,
+ *   docs/chromite/sqlite-date-text.md)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -180,7 +182,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String from = name.quoted(dataSource);
-            AgentValues.TableColumns columns = AgentValues.columns(connection, from);
+            AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
             List<String> selected = new ArrayList<>();
             if (wanted.isEmpty()) {
                 selected.addAll(columns.types().keySet());
@@ -417,7 +419,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         int inserted = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.ATOMIC, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String quoted = name.quoted(dataSource);
-            AgentValues.TableColumns columns = AgentValues.columns(connection, quoted);
+            AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
             int count = 0;
             for (JsonElement r : rows) {
                 if (!r.isJsonObject()) {
@@ -520,7 +522,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         int changed = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.ATOMIC, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String quoted = name.quoted(dataSource);
-            AgentValues.TableColumns columns = AgentValues.columns(connection, quoted);
+            AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
             List<Set<String>> uniqueKeys = AgentValues.uniqueKeys(connection, name);
             int count = 0;
             int keyNumber = 0;
@@ -562,13 +564,18 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     } else {
                         where.append(" = ?");
                         values.add(e.getValue());
-                        types.add(columns.type(e.getKey()));
+                        types.add(columns.type(e.getKey()).withShown(true));
                     }
                     first = false;
                 }
                 List<Object> keyValues = values.subList(firstKeyValue, values.size());
                 List<AgentValues.ColumnType> keyTypes = types.subList(firstKeyValue, types.size());
                 long rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
+                if (rows == 0 && keyTypes.stream().anyMatch(AgentValues.ColumnType::shown)) {
+                    // The key may be written as the model gave it to insertRows, which stores a date in its own form
+                    keyTypes.replaceAll(type -> type.withShown(false));
+                    rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
+                }
                 if (rows > 1) {
                     Set<String> primaryKey = AgentValues.primaryKey(connection, name);
                     String advice = "Add columns to the key that tell the rows apart; if none does, ask the user.";
