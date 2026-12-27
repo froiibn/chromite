@@ -81,6 +81,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPEvent;
 import com.seizia.chromite.model.DBPStatefulObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.admin.CanceledChangesException;
 import com.seizia.chromite.model.admin.oracle.OracleCompileErrors;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -99,6 +100,7 @@ import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectState;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -186,6 +188,8 @@ import java.util.function.Consumer;
  * - 2026-12-15 TRUNCATE·구체화된 뷰 새로 고침의 옵션({@link Option}: PostgreSQL ONLY·RESTART IDENTITY·CASCADE·WITH NO DATA, Oracle
  *   REUSE STORAGE·새로 고침 방식, MySQL/MariaDB 외래 키 검사 끄기)(앱 변경 383, 결정 D54,
  *   docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
+ * - 2026-12-27 {@link #execute}: 문장 사이에서 취소하면 롤백하고 취소로 알림. 되돌릴 수 없는 문장은 몇 개가 적용됐는지 알림
+ *   ({@link CanceledChangesException}). 전에는 취소 전의 문장을 커밋하고 다 실행한 것처럼 끝났다 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  */
 public final class ObjectMaintenanceActions {
 
@@ -584,8 +588,20 @@ public final class ObjectMaintenanceActions {
      */
     public static boolean isDdlCommitting(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, object, "Read DDL transaction behavior")) { //$NON-NLS-1$
+            return isDdlCommitting(session);
+        } catch (DBException | RuntimeException e) {
+            log.debug("Cannot read the DDL transaction behavior", e); //$NON-NLS-1$
+            return false;
+        }
+    }
+
+    /**
+     * {@link #isDdlCommitting(DBRProgressMonitor, DBSObject)} read with an open session.
+     */
+    public static boolean isDdlCommitting(@NotNull JDBCSession session) {
+        try {
             return session.getMetaData().dataDefinitionCausesTransactionCommit();
-        } catch (SQLException | DBException | RuntimeException e) {
+        } catch (SQLException | RuntimeException e) {
             log.debug("Cannot read the DDL transaction behavior", e); //$NON-NLS-1$
             return false;
         }
@@ -593,23 +609,29 @@ public final class ObjectMaintenanceActions {
 
     /**
      * Runs the statements in an isolated connection of each object's instance (committed at the end when the connection
-     * is not in auto-commit mode, rolled back when a statement fails).
+     * is not in auto-commit mode, rolled back when a statement fails or the user cancels).
      *
-     * @throws ExecutionException with the failed statement
+     * @throws ExecutionException       with the failed statement
+     * @throws CanceledChangesException canceled, and the statements before stay: auto-commit, a database that commits DDL
+     *                                  by itself, or an instance before
+     * @throws DBInterruptedException   canceled, and nothing was applied
      */
     public static void execute(@NotNull DBRProgressMonitor monitor, @NotNull List<Statement> statements) throws DBException {
         monitor.beginTask("Execute maintenance script", statements.size()); //$NON-NLS-1$
         try {
             int index = 0;
-            while (index < statements.size() && !monitor.isCanceled()) {
+            while (index < statements.size()) {
                 // Statements of one instance (PostgreSQL: one database) run in one connection
                 DBSInstance instance = getInstance(statements.get(index).object());
                 int end = index;
                 while (end < statements.size() && getInstance(statements.get(end).object()) == instance) {
                     end++;
                 }
-                executeInInstance(monitor, instance, statements.subList(index, end));
-                index = end;
+                // After a cancel no connection to the next instance is opened: its failure would hide what was applied
+                index += monitor.isCanceled() ? 0 : executeInInstance(monitor, instance, statements.subList(index, end));
+                if (index < end) {
+                    throw index == 0 ? new DBInterruptedException("Canceled by the user") : new CanceledChangesException(index); //$NON-NLS-1$
+                }
             }
         } finally {
             monitor.done();
@@ -634,7 +656,10 @@ public final class ObjectMaintenanceActions {
         }
     }
 
-    private static void executeInInstance(
+    /**
+     * @return how many statements stay applied: less than all of them when the user canceled
+     */
+    private static int executeInInstance(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSInstance instance,
         @NotNull List<Statement> statements
@@ -644,6 +669,7 @@ public final class ObjectMaintenanceActions {
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(executionContext);
             boolean commit = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
             Statement current = null;
+            int executed = 0;
             try {
                 for (Statement statement : statements) {
                     if (monitor.isCanceled()) {
@@ -653,23 +679,38 @@ public final class ObjectMaintenanceActions {
                     monitor.subTask(statement.sql());
                     JDBCUtils.executeStatement(session, statement.sql());
                     monitor.worked(1);
+                    executed++;
                 }
+                // Read once: a cancel that comes during the commit no longer cancels it
+                boolean canceled = monitor.isCanceled();
                 if (commit) {
-                    txnManager.commit(session);
+                    if (canceled) {
+                        rollback(txnManager, session);
+                    } else {
+                        txnManager.commit(session);
+                    }
                 }
+                return canceled && commit && !isDdlCommitting(session) ? 0 : executed;
             } catch (SQLException e) {
                 if (commit) {
-                    try {
-                        txnManager.rollback(session, null);
-                    } catch (DBCException rollbackError) {
-                        log.debug("Rollback after a failed maintenance statement failed", rollbackError); //$NON-NLS-1$
-                    }
+                    rollback(txnManager, session);
                 }
                 throw current == null ? new DBDatabaseException(e, instance.getDataSource())
                     : new ExecutionException(current, e, instance.getDataSource());
             }
         } finally {
             executionContext.close();
+        }
+    }
+
+    /**
+     * A failed rollback is only logged: closing the isolated connection ends its transaction without a commit.
+     */
+    private static void rollback(@NotNull DBCTransactionManager txnManager, @NotNull JDBCSession session) {
+        try {
+            txnManager.rollback(session, null);
+        } catch (DBCException e) {
+            log.debug("Rollback of the maintenance statements failed", e); //$NON-NLS-1$
         }
     }
 

@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.admin.CanceledChangesException;
 import com.seizia.chromite.model.admin.objects.ObjectMaintenanceActions;
 import com.seizia.chromite.model.admin.oracle.OracleCompileErrors;
 import com.seizia.chromite.model.navigator.DBNDatabaseItem;
@@ -132,6 +133,7 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-27 일부만 실행하고 취소되면 적용한 문장과 적용하지 않은 문장을 알림 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  */
 final class ObjectMaintenanceCommands {
 
@@ -402,14 +404,17 @@ final class ObjectMaintenanceCommands {
             });
             executed = true;
         } catch (DBInterruptedException e) {
-            // Canceled between statements: the statements before stay executed
+            // Canceled, nothing was applied
+        } catch (CanceledChangesException e) {
+            ScriptPreviewDialog.showCanceled(window, title, toScript(toRun.subList(0, e.getAppliedCount())),
+                toScript(toRun.subList(e.getAppliedCount(), toRun.size())));
         } catch (ObjectMaintenanceActions.ExecutionException e) {
             DBWorkbench.getPlatformUI().showError(title, NLS.bind(ObjectMaintenanceMessages.objmaint_error_statement,
                 DBUtils.getObjectFullName(e.getStatement().object(), DBPEvaluationContext.UI), e.getStatement().sql()), e);
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(title, null, e);
         }
-        // Also after a failure: statements of other databases before it may have run
+        // Also after a failure or a cancel: statements before it may have been applied
         refreshNodes.forEach(this::refresh);
         if (isJobAction(action) || isExecutionAction(action)) {
             explorer.showSelectionAgain();

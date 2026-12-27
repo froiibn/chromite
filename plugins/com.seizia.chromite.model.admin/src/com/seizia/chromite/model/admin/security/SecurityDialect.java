@@ -27,6 +27,8 @@ import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.admin.CanceledChangesException;
+import com.seizia.chromite.model.admin.objects.ObjectMaintenanceActions;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
@@ -46,6 +48,7 @@ import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSView;
+import com.seizia.chromite.runtime.DBInterruptedException;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -77,6 +80,8 @@ import java.util.Set;
  *   {@link #createDefaultPrivileges}) (docs/chromite/swing-security.md "열 권한과 기본 권한")
  * - 2026-11-28 {@link #getContext}: 스크립트를 연 쿼리 창이 실행과 같은 DB에서 돌게 (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-12-27 실패한 문장 뒤의 롤백도 실패하면 처음 오류를 알림. 전에는 롤백의 오류가 그것을 가렸다 (작업 814, docs/chromite/swing-security.md)
+ * - 2026-12-27 {@link #execute}: 문장 사이에서 취소하면 롤백하고 취소로 알림. 되돌릴 수 없는 문장은 몇 개가 적용됐는지 알림
+ *   ({@link CanceledChangesException}). 전에는 취소 전의 문장을 커밋하고 다 적용한 것처럼 끝났다 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  */
 public abstract class SecurityDialect {
 
@@ -402,7 +407,13 @@ public abstract class SecurityDialect {
     }
 
     /**
-     * Runs the statements in an isolated connection (committed at the end when the connection is not in auto-commit mode).
+     * Runs the statements in an isolated connection. When the connection is not in auto-commit mode, they are committed at
+     * the end, and rolled back when one fails or the user cancels.
+     *
+     * @throws ExecutionException       with the failed statement
+     * @throws CanceledChangesException canceled, and the statements before stay: auto-commit, or a database that commits
+     *                                  DDL by itself
+     * @throws DBInterruptedException   canceled, and nothing was applied
      */
     public void execute(@NotNull DBRProgressMonitor monitor, @NotNull List<SecurityStatement> statements) throws DBException {
         DBSInstance instance = DBUtils.getObjectOwnerInstance(context);
@@ -416,6 +427,7 @@ public abstract class SecurityDialect {
             monitor.beginTask("Apply security changes", statements.size()); //$NON-NLS-1$
             String database = null;
             SecurityStatement current = null;
+            int executed = 0;
             try {
                 for (SecurityStatement statement : statements) {
                     if (monitor.isCanceled()) {
@@ -434,17 +446,28 @@ public abstract class SecurityDialect {
                         session.enableLogging(true);
                     }
                     monitor.worked(1);
+                    executed++;
                 }
+                // Read once: a cancel that comes during the commit no longer cancels it
+                boolean canceled = monitor.isCanceled();
                 if (commit) {
-                    txnManager.commit(session);
+                    if (canceled) {
+                        rollback(txnManager, session);
+                    } else {
+                        txnManager.commit(session);
+                    }
+                }
+                if (canceled) {
+                    int applied = commit && !ObjectMaintenanceActions.isDdlCommitting(session) ? 0 : executed;
+                    if (applied == 0) {
+                        throw new DBInterruptedException("Canceled by the user"); //$NON-NLS-1$
+                    } else if (applied < statements.size()) {
+                        throw new CanceledChangesException(applied);
+                    }
                 }
             } catch (SQLException e) {
                 if (commit) {
-                    try {
-                        txnManager.rollback(session, null);
-                    } catch (DBCException rollbackError) {
-                        log.debug("Rollback after a failed security change failed", rollbackError); //$NON-NLS-1$
-                    }
+                    rollback(txnManager, session);
                 }
                 throw current == null ? new DBDatabaseException(e, getDataSource()) : new ExecutionException(current, e, getDataSource());
             } finally {
@@ -452,6 +475,17 @@ public abstract class SecurityDialect {
             }
         } finally {
             executionContext.close();
+        }
+    }
+
+    /**
+     * A failed rollback is only logged: closing the isolated connection ends its transaction without a commit.
+     */
+    private static void rollback(@NotNull DBCTransactionManager txnManager, @NotNull JDBCSession session) {
+        try {
+            txnManager.rollback(session, null);
+        } catch (DBCException e) {
+            log.debug("Rollback of the security changes failed", e); //$NON-NLS-1$
         }
     }
 

@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
+import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -70,6 +71,7 @@ import java.util.function.Supplier;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-27 결과 표 저장 확인의 스크립트와 단추 사이에 되돌리기 스크립트의 확인란({@link UndoScriptRow})을 둘 자리 (작업 766,
  *   docs/chromite/undo-script.md "결과 표의 저장")
+ * - 2026-12-27 {@link #showCanceled}: 일부만 적용하고 취소된 스크립트의 알림 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -345,5 +347,13 @@ final class ScriptPreviewDialog extends JDialog {
     ) {
         return open(owner, title, container,
             () -> new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, options, null, container));
+    }
+
+    /**
+     * Tells that the user canceled a script after a part of it was applied, and which part.
+     */
+    static void showCanceled(@NotNull Component owner, @NotNull String title, @NotNull String appliedScript, @NotNull String notAppliedScript) {
+        JOptionPane.showMessageDialog(owner, SwingPlatformUI.createMessageComponent(
+            NLS.bind(ToolsMessages.script_canceled_partial, appliedScript.strip(), notAppliedScript.strip())), title, JOptionPane.WARNING_MESSAGE);
     }
 }
