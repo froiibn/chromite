@@ -23,8 +23,10 @@ package com.seizia.chromite.model.admin.alerts;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 세션 한도 (작업 816)
  */
 public enum ServerAlertKind {
     BLOCKED_SESSIONS,
-    LONG_TRANSACTIONS
+    LONG_TRANSACTIONS,
+    SESSION_LIMIT
 }

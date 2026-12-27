@@ -53,7 +53,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/swing-options.md "Options &gt; Oracle")
  * - 2026-12-26 Connection Types의 쓰기 전 연결 이름 입력({@code types_type_name*}) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 연결 유형의 쓰기 허용 시간과 새 연결 읽기 전용 칸(types_write_hours*, types_new_read_only*) (작업 722)
- * - 2026-12-27 연결 유형의 차단된 세션 알림({@code types_alert_blocked*})과 오래 열린 트랜잭션 알림({@code types_alert_transactions*}) (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 연결 유형의 차단된 세션 알림({@code types_alert_blocked*})과 오래 열린 트랜잭션 알림({@code types_alert_transactions*}),
+ *   세션 한도 알림({@code types_alert_sessions*}) (작업 816, docs/chromite/server-alerts.md)
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -150,6 +151,9 @@ public class SettingsMessages extends NLS {
     public static String types_alert_transactions;
     public static String types_alert_transactions_tip;
     public static String types_alert_transactions_period;
+    public static String types_alert_sessions;
+    public static String types_alert_sessions_tip;
+    public static String types_alert_sessions_percent;
     public static String types_section_restrictions;
     public static String types_type_name;
     public static String types_type_name_tip;

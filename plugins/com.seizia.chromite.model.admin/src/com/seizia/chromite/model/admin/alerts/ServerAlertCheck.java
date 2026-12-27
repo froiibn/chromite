@@ -44,7 +44,7 @@ import java.util.Locale;
  * One thing the server alerts watch on one connection.
  *
  * 설계: 확인마다 자기 간격, 자기 옵션, 자기 권한이 있다. 세션을 열고 닫는 일, 시간 제한, 실패 뒤 물러나기는 {@link ServerAlertWatch}가 모든 확인에
- * 똑같이 한다. 그래서 다음 확인(세션 한도, 디스크)은 이 클래스 하나를 더 두면 된다. 연결할 때마다 새로 만들어 알린 상태가
+ * 똑같이 한다. 그래서 다음 확인(디스크)은 이 클래스 하나를 더 두면 된다. 연결할 때마다 새로 만들어 알린 상태가
  * 다음 연결로 넘어가지 않는다. {@link #run}과 {@link #findMissingRight}은 알림의 작업 스레드에서만 부른다.
  *
  * 변경 이력:

@@ -76,7 +76,8 @@ import java.util.stream.Collectors;
  * - 2026-12-26 회사 정책의 연결도 가상 모델을 쓰고, 프로젝트의 인증 프로필은 건드리지 않음 (작업 740, docs/chromite/company-policy.md)
  * - 2026-12-27 연결 유형 사본의 차단된 세션 알림({@code alert-blocked-sessions}, {@code blocked-sessions-seconds})을 읽고 씀
  *   (작업 816, docs/chromite/server-alerts.md)
- * - 2026-12-27 오래 열린 트랜잭션 알림({@code alert-long-transactions}, {@code long-transactions-minutes})도 같은 방식 (작업 816)
+ * - 2026-12-27 오래 열린 트랜잭션 알림({@code alert-long-transactions}, {@code long-transactions-minutes})과 세션 한도 알림
+ *   ({@code alert-session-limit}, {@code session-limit-percent})도 같은 방식 (작업 816)
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
@@ -250,6 +251,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                             JSONUtils.field(jsonWriter, "blocked-sessions-seconds", ct.getBlockedSessionsSeconds());
                             JSONUtils.field(jsonWriter, "alert-long-transactions", ct.isAlertLongTransactions());
                             JSONUtils.field(jsonWriter, "long-transactions-minutes", ct.getLongTransactionsMinutes());
+                            JSONUtils.field(jsonWriter, "alert-session-limit", ct.isAlertSessionLimit());
+                            JSONUtils.field(jsonWriter, "session-limit-percent", ct.getSessionLimitPercent());
                             JSONUtils.field(jsonWriter, "auto-close-connections", ct.isAutoCloseConnections());
                             JSONUtils.field(jsonWriter, "close-connections-period", ct.getCloseIdleConnectionPeriod());
                             serializeModifyPermissions(jsonWriter, ct, true);
@@ -522,6 +525,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     Object blockedSessionsSeconds = JSONUtils.getObjectProperty(ctConfig, "blocked-sessions-seconds");
                     Boolean alertLongTransactions = JSONUtils.getObjectProperty(ctConfig, "alert-long-transactions");
                     Object longTransactionsMinutes = JSONUtils.getObjectProperty(ctConfig, "long-transactions-minutes");
+                    Boolean alertSessionLimit = JSONUtils.getObjectProperty(ctConfig, "alert-session-limit");
+                    Object sessionLimitPercent = JSONUtils.getObjectProperty(ctConfig, "session-limit-percent");
                     Boolean autoCloseConnections = JSONUtils.getObjectProperty(ctConfig, "auto-close-connections");
                     Object closeConnectionsPeriod = JSONUtils.getObjectProperty(ctConfig, "close-connections-period");
                     DBPConnectionType ct = new DBPConnectionType(
@@ -548,6 +553,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     ct.setBlockedSessionsSeconds(CommonUtils.toInt(blockedSessionsSeconds, DBPConnectionType.DEFAULT_BLOCKED_SESSIONS_SECONDS));
                     ct.setAlertLongTransactions(CommonUtils.toBoolean(alertLongTransactions));
                     ct.setLongTransactionsMinutes(CommonUtils.toInt(longTransactionsMinutes, DBPConnectionType.DEFAULT_LONG_TRANSACTIONS_MINUTES));
+                    ct.setAlertSessionLimit(CommonUtils.toBoolean(alertSessionLimit));
+                    ct.setSessionLimitPercent(CommonUtils.toInt(sessionLimitPercent, DBPConnectionType.DEFAULT_SESSION_LIMIT_PERCENT));
                     providerRegistry.addConnectionType(ct);
                     deserializeModifyPermissions(ctConfig, ct);
                 }

@@ -64,6 +64,7 @@ import java.util.*;
  * - 2026-12-27 {@link #isAlertBlockedSessions()}와 {@link #getBlockedSessionsSeconds()}: 차단된 세션 알림. 모든 기본 유형에서 꺼짐, 같은 까닭으로
  *   속성. 회사 정책의 옵션은 아니다: 보호가 아니라 사용자가 받는 알림이다 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 {@link #isAlertLongTransactions()}와 {@link #getLongTransactionsMinutes()}: 다른 세션의 오래 열린 트랜잭션 알림. 같은 방식 (작업 816)
+ * - 2026-12-27 {@link #isAlertSessionLimit()}와 {@link #getSessionLimitPercent()}: 세션 한도 알림. 같은 방식 (작업 816)
  */
 public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
@@ -83,6 +84,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
      */
     public static final int DEFAULT_BLOCKED_SESSIONS_SECONDS = 30;
     public static final int DEFAULT_LONG_TRANSACTIONS_MINUTES = 30;
+    public static final int DEFAULT_SESSION_LIMIT_PERCENT = 90;
+    public static final int MIN_SESSION_LIMIT_PERCENT = 10;
 
     private static final Log log = Log.getLog(DBPConnectionType.class);
 
@@ -210,6 +213,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     private int blockedSessionsSeconds = DEFAULT_BLOCKED_SESSIONS_SECONDS;
     private boolean alertLongTransactions;
     private int longTransactionsMinutes = DEFAULT_LONG_TRANSACTIONS_MINUTES;
+    private boolean alertSessionLimit;
+    private int sessionLimitPercent = DEFAULT_SESSION_LIMIT_PERCENT;
     private final String colorConstant;
     // The getters give the user's own values, see withoutPolicy
     private boolean withoutPolicy;
@@ -245,6 +250,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
         this.blockedSessionsSeconds = source.blockedSessionsSeconds;
         this.alertLongTransactions = source.alertLongTransactions;
         this.longTransactionsMinutes = source.longTransactionsMinutes;
+        this.alertSessionLimit = source.alertSessionLimit;
+        this.sessionLimitPercent = source.sessionLimitPercent;
     }
 
     public DBPConnectionType(
@@ -600,6 +607,26 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     }
 
     /**
+     * Whether Chromite tells when the sessions of the server reach {@link #getSessionLimitPercent()} of the number it takes.
+     * Off, nothing is asked of the server.
+     */
+    public boolean isAlertSessionLimit() {
+        return alertSessionLimit;
+    }
+
+    public void setAlertSessionLimit(boolean alertSessionLimit) {
+        this.alertSessionLimit = alertSessionLimit;
+    }
+
+    public int getSessionLimitPercent() {
+        return sessionLimitPercent;
+    }
+
+    public void setSessionLimitPercent(int sessionLimitPercent) {
+        this.sessionLimitPercent = Math.clamp(sessionLimitPercent, MIN_SESSION_LIMIT_PERCENT, 100);
+    }
+
+    /**
      * Whether the company policy restricts it on the type's connections, whatever the type or the connection says.
      */
     public boolean isRestrictedByPolicy(@NotNull DBPDataSourcePermission permission) {
@@ -689,6 +716,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
                 blockedSessionsSeconds == ct.blockedSessionsSeconds &&
                 alertLongTransactions == ct.alertLongTransactions &&
                 longTransactionsMinutes == ct.longTransactionsMinutes &&
+                alertSessionLimit == ct.alertSessionLimit &&
+                sessionLimitPercent == ct.sessionLimitPercent &&
                 predefined == ct.predefined &&
                 CommonUtils.equalObjects(connectionModifyRestrictions, ct.connectionModifyRestrictions);
         }

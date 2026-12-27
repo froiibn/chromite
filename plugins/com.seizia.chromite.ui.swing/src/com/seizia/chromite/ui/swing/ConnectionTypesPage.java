@@ -73,7 +73,8 @@ import java.util.Set;
  *     유휴 트랜잭션 알림과 기간({@code IdleTransactionMonitor}), 유휴 연결 닫기와 기간({@code DataSourceMonitorJob}), 수정 제한
  *     ({@code hasModifyPermission}: 데이터 편집, 구조 편집, 스크립트 실행, 데이터 가져오기), 스마트 커밋과 그 뒤 자동 커밋으로 돌아가기
  *     ({@link SmartCommit}, 2026-11-08부터 쿼리 창이 씀), 조회만 한 트랜잭션 자동으로 끝내기({@code IdleTransactionMonitor.endReadOnlyAfterWork}),
- *     차단된 세션 알림과 초({@code BlockedSessionsCheck}), 다른 세션의 오래 열린 트랜잭션 알림과 분({@code LongTransactionsCheck}).</li>
+ *     차단된 세션 알림과 초({@code BlockedSessionsCheck}), 다른 세션의 오래 열린 트랜잭션 알림과 분({@code LongTransactionsCheck}), 세션 한도 알림과
+ *     비율({@code SessionLimitCheck}).</li>
  *     <li>유휴 트랜잭션은 "알림"이다(롤백 동의가 아님, docs/chromite/idle-transactions.md). 묻지 않는 자동 롤백은 연결마다 사용자가 켜고,
  *     유형에는 두지 않는다. 조회만 한 트랜잭션 자동으로 끝내기(2026-11-09, 앱 변경 #31)는 사용자 결정대로 유형에 두고 기본은 꺼짐이다.
  *     버리는 것이 없는 롤백이라 자동 롤백과 달리 경고 문구는 두지 않고 도구 설명에 언제 하고 언제 하지 않는지를 적는다.</li>
@@ -104,7 +105,7 @@ import java.util.Set;
  *   유형 목록이 먼저 좁아짐 (작업 737, docs/chromite/swing-options.md "연결 유형 양식의 폭")
  * - 2026-12-26 회사 정책이 정한 옵션은 정책의 값을 보이고 잠근다. 꺼진 칸은 저장하지 않으므로 사용자의 값이 남고, 정책에 있는 유형은 지우지 못함
  *   (작업 738, docs/chromite/company-policy.md)
- * - 2026-12-27 연결 절의 차단된 세션 알림과 초, 오래 열린 트랜잭션 알림과 분. 기본은 꺼짐 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 연결 절의 차단된 세션 알림과 초, 오래 열린 트랜잭션 알림과 분, 세션 한도 알림과 비율. 기본은 꺼짐 (작업 816, docs/chromite/server-alerts.md)
  */
 final class ConnectionTypesPage extends JPanel {
 
@@ -151,6 +152,9 @@ final class ConnectionTypesPage extends JPanel {
         DBPConnectionType.MIN_BLOCKED_SESSIONS_SECONDS, MAX_SECONDS, 10));
     private final JCheckBox alertTransactionsBox = new JCheckBox(SettingsMessages.types_alert_transactions);
     private final JSpinner alertTransactionsSpinner = new JSpinner(new SpinnerNumberModel(1, 1, MAX_SECONDS / 60, 10));
+    private final JCheckBox alertSessionsBox = new JCheckBox(SettingsMessages.types_alert_sessions);
+    private final JSpinner alertSessionsSpinner = new JSpinner(new SpinnerNumberModel(DBPConnectionType.DEFAULT_SESSION_LIMIT_PERCENT,
+        DBPConnectionType.MIN_SESSION_LIMIT_PERCENT, 100, 5));
     private final JCheckBox typeNameBox = new JCheckBox(SettingsMessages.types_type_name);
     private final JCheckBox writeHoursBox = new JCheckBox();
     private final JSpinner writeHoursStart = createTimeSpinner();
@@ -226,16 +230,19 @@ final class ConnectionTypesPage extends JPanel {
         closeIdleBox.setToolTipText(SettingsMessages.types_close_idle_tip);
         alertBlockedBox.setToolTipText(SettingsMessages.types_alert_blocked_tip);
         alertTransactionsBox.setToolTipText(SettingsMessages.types_alert_transactions_tip);
+        alertSessionsBox.setToolTipText(SettingsMessages.types_alert_sessions_tip);
         typeNameBox.setToolTipText(SettingsMessages.types_type_name_tip);
         writeHoursBox.setToolTipText(SettingsMessages.types_write_hours_tip);
         newReadOnlyBox.setToolTipText(SettingsMessages.types_new_read_only_tip);
         for (JCheckBox box : List.of(autoCommitBox, smartCommitBox, smartCommitRecoverBox, confirmExecuteBox, confirmDataChangeBox, idleTxnBox,
-            endReadOnlyBox, closeIdleBox, alertBlockedBox, alertTransactionsBox, typeNameBox, writeHoursBox, newReadOnlyBox)) {
+            endReadOnlyBox, closeIdleBox, alertBlockedBox, alertTransactionsBox, alertSessionsBox, typeNameBox, writeHoursBox,
+            newReadOnlyBox)) {
             box.addActionListener(e -> storeSelected());
             // Fields of the selected type: saved with the page's Save, as the rest of the table
             box.putClientProperty(OptionsForm.VALUE_CHECK_BOX, true);
         }
-        for (JSpinner spinner : List.of(idleTxnSpinner, closeIdleSpinner, alertBlockedSpinner, alertTransactionsSpinner)) {
+        for (JSpinner spinner : List.of(idleTxnSpinner, closeIdleSpinner, alertBlockedSpinner, alertTransactionsSpinner,
+            alertSessionsSpinner)) {
             // Without digit grouping, as in the connection dialog
             JSpinner.NumberEditor editor = new JSpinner.NumberEditor(spinner, "#"); //$NON-NLS-1$
             spinner.setEditor(editor);
@@ -269,6 +276,8 @@ final class ConnectionTypesPage extends JPanel {
         row = OptionsDialog.addRow(form, row, null, alertTransactionsBox, null);
         row = OptionsDialog.addRow(form, row, SettingsMessages.types_alert_transactions_period, alertTransactionsSpinner,
             SettingsMessages.types_minutes);
+        row = OptionsDialog.addRow(form, row, null, alertSessionsBox, null);
+        row = OptionsDialog.addRow(form, row, SettingsMessages.types_alert_sessions_percent, alertSessionsSpinner, "%"); //$NON-NLS-1$
         row = OptionsDialog.addSection(form, row, SettingsMessages.types_section_restrictions);
         row = OptionsDialog.addRow(form, row, null, typeNameBox, null);
         // One row: the times say nothing without the check box, which stands where the other rows have theirs
@@ -360,6 +369,8 @@ final class ConnectionTypesPage extends JPanel {
             alertTransactionsBox.setSelected(type != null && type.isAlertLongTransactions());
             alertTransactionsSpinner.setValue(type == null ? DBPConnectionType.DEFAULT_LONG_TRANSACTIONS_MINUTES
                 : Math.clamp(type.getLongTransactionsMinutes(), 1, MAX_SECONDS / 60));
+            alertSessionsBox.setSelected(type != null && type.isAlertSessionLimit());
+            alertSessionsSpinner.setValue(type == null ? DBPConnectionType.DEFAULT_SESSION_LIMIT_PERCENT : type.getSessionLimitPercent());
             typeNameBox.setSelected(type != null && type.isTypeNameBeforeWrites());
             DBPWriteHours writeHours = type == null ? null : type.getWriteHours();
             writeHoursBox.setSelected(writeHours != null);
@@ -372,7 +383,7 @@ final class ConnectionTypesPage extends JPanel {
             }
             for (JComponent component : List.of(nameField, descriptionField, colorButton, colorNoneButton, darkColorButton,
                 darkColorNoneButton, autoCommitBox, smartCommitBox, confirmExecuteBox, confirmDataChangeBox, idleTxnBox, endReadOnlyBox, closeIdleBox,
-                alertBlockedBox, alertTransactionsBox, typeNameBox, writeHoursBox, newReadOnlyBox, liftEditingBox)) {
+                alertBlockedBox, alertTransactionsBox, alertSessionsBox, typeNameBox, writeHoursBox, newReadOnlyBox, liftEditingBox)) {
                 component.setEnabled(editable);
             }
             deleteButton.setEnabled(type != null && !type.isPredefined());
@@ -443,6 +454,8 @@ final class ConnectionTypesPage extends JPanel {
         type.setBlockedSessionsSeconds((Integer) alertBlockedSpinner.getValue());
         type.setAlertLongTransactions(alertTransactionsBox.isSelected());
         type.setLongTransactionsMinutes((Integer) alertTransactionsSpinner.getValue());
+        type.setAlertSessionLimit(alertSessionsBox.isSelected());
+        type.setSessionLimitPercent((Integer) alertSessionsSpinner.getValue());
         if (typeNameBox.isEnabled()) {
             type.setTypeNameBeforeWrites(typeNameBox.isSelected());
         }
@@ -509,6 +522,7 @@ final class ConnectionTypesPage extends JPanel {
         closeIdleSpinner.setEnabled(closeIdleBox.isEnabled() && closeIdleBox.isSelected());
         alertBlockedSpinner.setEnabled(alertBlockedBox.isEnabled() && alertBlockedBox.isSelected());
         alertTransactionsSpinner.setEnabled(alertTransactionsBox.isEnabled() && alertTransactionsBox.isSelected());
+        alertSessionsSpinner.setEnabled(alertSessionsBox.isEnabled() && alertSessionsBox.isSelected());
         boolean writeHours = writeHoursBox.isEnabled() && writeHoursBox.isSelected();
         // Not stored (storeSelected): the type keeps the hours it had
         String outline = writeHours && getTime(writeHoursStart).equals(getTime(writeHoursEnd)) ? FlatClientProperties.OUTLINE_ERROR : null;
@@ -786,6 +800,8 @@ final class ConnectionTypesPage extends JPanel {
         to.setBlockedSessionsSeconds(from.getBlockedSessionsSeconds());
         to.setAlertLongTransactions(from.isAlertLongTransactions());
         to.setLongTransactionsMinutes(from.getLongTransactionsMinutes());
+        to.setAlertSessionLimit(from.isAlertSessionLimit());
+        to.setSessionLimitPercent(from.getSessionLimitPercent());
         to.setTypeNameBeforeWrites(from.isTypeNameBeforeWrites());
         to.setWriteHours(from.getWriteHours());
         to.setNewConnectionsReadOnly(from.isNewConnectionsReadOnly());
