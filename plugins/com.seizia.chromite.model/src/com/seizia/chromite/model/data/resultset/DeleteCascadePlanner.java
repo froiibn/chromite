@@ -117,6 +117,8 @@ import java.util.TreeSet;
  * - 2026-12-27 자식 행은 기본 키로 찾고({@link #getIdentity}), 기본 키가 한 행을 보장하지 않거나 값이 NULL이거나 다른 키로 찾았으면 문을
  *   표시함({@link #isOneRowKey}). 기본 키가 있어도 다른 고유 인덱스(부분 인덱스일 수 있음)로 찾고 세지 않았고, 꺼진 기본 키도 세지 않아 다른
  *   부모의 자식 행까지 지울 수 있었다 (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-28 반올림되어 보이는 열은 저장된 값으로 바꿔 자식 행을 찾음({@link StoredRowKey}). 똑같이 보이는 다른 행의 자식 행을 지울 수 있었다
+ *   (작업 931, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
  */
 final class DeleteCascadePlanner {
 
@@ -301,7 +303,11 @@ final class DeleteCascadePlanner {
         // The deleted result rows first: a child row that is one of them is the same row
         List<Node> roots = new ArrayList<>();
         for (int i = 0; i < rootKeys.size(); i++) {
-            List<DBDAttributeValue> keys = rootKeys.get(i);
+            // A key that looks like another row's would find the child rows of that one
+            List<DBDAttributeValue> keys = StoredRowKey.find(session, rootEntity, rootKeys.get(i));
+            if (keys == null) {
+                throw StoredRowKey.refuse(rootEntity, rootKeys.get(i));
+            }
             List<Object> keyValues = new ArrayList<>();
             for (DBDAttributeValue key : keys) {
                 keyValues.add(key.getValue());
@@ -524,6 +530,19 @@ final class DeleteCascadePlanner {
         RowsReceiver receiver = new RowsReceiver(entity, columns);
         container.readData(new AbstractExecutionSource(container, context, this), session, receiver,
             createFilter(filterAttributes, filterValues), 0, 0, DBSDataContainer.FLAG_NONE, 0);
+        for (Map<String, Object> row : receiver.rows) {
+            List<DBDAttributeValue> shown = new ArrayList<>();
+            for (DBSEntityAttribute column : columns) {
+                shown.add(new DBDAttributeValue(column, row.get(column.getName())));
+            }
+            List<DBDAttributeValue> stored = StoredRowKey.find(session, entity, shown);
+            if (stored == null) {
+                throw StoredRowKey.refuse(entity, shown);
+            }
+            for (DBDAttributeValue value : stored) {
+                row.put(value.getAttribute().getName(), value.getValue());
+            }
+        }
         return receiver.rows;
     }
 
