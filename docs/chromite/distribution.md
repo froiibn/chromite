@@ -1530,3 +1530,6 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-25 지원 범위 페이지(ko·en)의 Caché, SAP ASE, DBF 행에서 드라이버와 오프라인 묶음 칸을 고침(작업 714, `chromite/task-714-driver-file-source`): DBeaver 서버에서 받던 파일을 더 받지 않는다. 다음 배포 때 나간다.
 - 2026-12-27 26.4.0 준비(`chromite/release-26-4-0`): 바뀔 행 미리 보기와 되돌리기 스크립트, 연결 유형 보호 설정과 회사 정책 파일, GitHub Copilot, 안전·트랜잭션 결함 수정
 - 2026-12-27 26.4.0 릴리스 기록(하네스 `record`): 26.3.2 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
+- 2026-12-27 개인정보 페이지와 비교 페이지 `ai-database-client.html`(ko·en)의 비밀번호 가리기 문장을 바뀐 동작에 맞춤(`chromite/site-secret-mask-text`, 앱 변경 811·813,
+  `AISecretMask.maskStatements`, `AIToolAuditLog`): SQL 문장에 적힌 계정·연결 문자열·백업의 비밀번호도 도구 결과, 감사 기록, 대화 기록에서 찾아서 가린다. 데이터를 다루는 문장의 값,
+  데이터, 대화에 직접 쓴 글은 가리지 않는다. 이전 버전이 남긴 파일은 그대로다. 이 가림이 들어 있는 앱 버전과 함께 다음 배포 때 나간다.
