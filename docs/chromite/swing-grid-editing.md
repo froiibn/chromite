@@ -441,16 +441,42 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 - 원인: Oracle `FLOAT(p)`는 이진 126자리(십진 약 38자리)까지의 십진수인데 드라이버는 JDBC의 이진 실수 `FLOAT`, 소수 자리 -127로 알려 준다. 일반 처리기는 소수 자리가 있는 `FLOAT`의 글자를 `Float`(약 7자리)로 바꾸었다.
   `REAL`과 `DOUBLE PRECISION`으로 만든 열도 테이블에는 `FLOAT(63)`, `FLOAT(126)`으로 남으므로 같다.
 - 고침: `ext.oracle`의 `OracleFloatValueHandler`가 `FLOAT`의 글자를 `BigDecimal`로 바꾼다. YashanDB는 Oracle 드라이버 정의를 물려받아 이 처리기를 쓴다(서버가 없어 확인하지 못함).
-- 이 규칙을 공통 처리기에 두지 않은 이유: 이진 실수 열에 보낸 `BigDecimal`은 서버가 십진수로 읽은 뒤 바꾸므로 지수가 크거나 작으면 값이 달라진다(아래 "남은 것").
+- 이 규칙을 공통 처리기에 두지 않은 이유: 이진 실수 열에 보낸 `BigDecimal`은 서버가 십진수로 읽은 뒤 바꾸므로 지수가 크거나 작으면 값이 달라진다(아래 "실수 칸의 아주 크거나 작은 수").
   공통 처리기는 소수 자리가 있는 `FLOAT`을 `Double`로 바꾸고, 정밀도가 7자리 이하로 알려진 열만 `Float`으로 둔다. PostgreSQL `float4`(정밀도 6)가 그렇다.
   `Double` 0.1은 `float4` 열에 저장된 0.1과 다른 수라 `WHERE f = 0.1::float8`은 그 행을 찾지 못한다.
 - `BINARY_FLOAT`은 `Float`, `BINARY_DOUBLE`은 `Double` 그대로다(`OracleBinaryFloatValueHandler`).
-- 남은 것: 소수 자리를 알려 주지 않는 이진 실수 열(MySQL·MariaDB `DOUBLE`·`FLOAT`, SQL Server `float`·`real`)의 글자는 예전부터 `BigDecimal`이다.
-  보통 크기의 값은 정확하지만, MySQL·MariaDB `DOUBLE` 칸에 친 `1.2e300`은 `1.0E65`로, `4.9e-320`은 0으로, SQL Server `float` 칸의 `1.2345678901234567e-40`은 0으로 알림 없이 저장된다.
-  SQL Server는 `1.5e39`처럼 큰 값을 거절한다.
+- 소수 자리를 알려 주지 않는 이진 실수 열(MySQL·MariaDB `DOUBLE`·`FLOAT`, SQL Server `float`·`real`)의 `BigDecimal`은 작업 922에서 고쳤다(아래 "실수 칸의 아주 크거나 작은 수").
 - 확인(칸 편집기에 쳐서 저장하고 `TO_CHAR`로 읽음, Oracle 26ai): `FLOAT(126)`·`FLOAT(10)`·`REAL`·`DOUBLE PRECISION`에 `1073741823`, `922337203685477.5807`, 38자리 수, `0.1`, `12.50`, `-1e-30`, `9e125`(새 행)가 그대로이고,
   저장 미리 보기도 친 자리 그대로다. 47자리 수는 서버가 126비트로 반올림한다. 열 필터가 같은 행을 찾고, 붙여 넣기, 독일어 형식, CSV 가져오기, Oracle끼리의 데이터 전송도 같다.
   `BINARY_FLOAT`·`BINARY_DOUBLE`과 PostgreSQL `float4`·`float8`에 친 값은 전과 같다.
+
+### 실수 칸의 아주 크거나 작은 수 (2026-12-27, 작업 922)
+
+- 증상 1: MySQL·MariaDB `DOUBLE` 칸에 친 `1.2e300`이 `1.0E65`로, `4.9e-320`이 0으로, SQL Server `float` 칸의 `1.23e-40`과 `real` 칸의 `1e-40`이 0으로 알림 없이 저장되었다. SQL Server는 `1.5e39`나 `real`의 `3.4e38`처럼
+  맞는 값도 거절했다. 글 열이나 `numeric` 열에서 옮긴 값과 CSV 가져오기도 같았다(MySQL은 알림 없이 바뀌고, MariaDB와 SQL Server는 배치가 실패).
+- 원인 1: 소수 자리를 알려 주지 않는 이진 실수 열의 글자를 `BigDecimal`로 바꿨다. 서버는 그것을 십진수로 먼저 읽는데 그 십진수는 지수가 큰 수를 담지 못한다.
+- 증상 2: PostgreSQL `float8` 칸의 `1e400`과 `float4` 칸의 `1e40`이 `Infinity`로, `1e-400`과 `1e-50`이 0으로 알림 없이 저장되었다.
+- 원인 2: 범위를 벗어난 글자를 Java의 `Float.valueOf`·`Double.valueOf`가 오류 없이 `Infinity`나 0으로 바꾼다.
+- 고침:
+  - `JDBCNumberValueHandler`: JDBC 형식 `DOUBLE`은 늘 `Double`, `REAL`은 늘 `Float`(JDBC가 정한 4바이트 실수). 이 열에 `BigDecimal`이 오면(`numeric` 열에서 옮긴 값) 보내기 전에 같은 형식으로 바꾼다.
+  - SQL Server `float`은 JDBC 형식이 `FLOAT`이라 `SQLServerFloatValueHandler`가 `Double`로 바꾼다. `float(24)`까지는 서버가 `real`로 알려 준다.
+  - `DBValueFormatting`: 숫자가 `Infinity`가 되거나 0이 아닌 수가 0이 되면 거절한다. `Infinity`, `NaN`이라고 친 것과 `0`은 받는다. Oracle `BINARY_FLOAT`·`BINARY_DOUBLE`도 같은 검사를 지난다.
+- 사용자가 보는 것: 칸 편집기는 닫히지 않고 "a의 값이 잘못되었습니다: Number [1e40] is out of the range of a float"를 보이며, 여러 칸 붙여 넣기는 그 칸을 건너뛰고 같은 이유를 적는다.
+  데이터 전송과 CSV 가져오기는 같은 글로 "실행 오류 / 일괄 삽입" 대화 상자를 띄운다. 다른 삽입 오류와 같이 멈추거나, 일괄 삽입을 끄고 그 행을 건너뛸 수 있다.
+- `REAL`을 `Double`로 하지 않은 이유: `Double` 0.1은 4바이트 열에 저장된 0.1과 다른 수다. SQL Server는 지금 `real` 열에서 0.1을 찾는데, `float` 매개 변수로 비교하면 찾지 못하게 된다.
+- 소수 자리를 알려 주지 않는 `FLOAT`은 공통 처리기에서 `BigDecimal` 그대로다. Oracle처럼 십진수인 데이터베이스가 있을 수 있고, 시험할 서버가 없다.
+- Oracle 객체 형식의 속성은 `REAL`·`DOUBLE PRECISION`이라는 이름을 그대로 가지므로 두 이름도 `OracleFloatValueHandler`가 맡는다(십진수. 이 갈래는 서버에서 확인하지 못함).
+- 열 필터(전과 후, `0.1`과 `16777217`): SQL Server `real`·`float`·`float(24)`·`float(53)`은 전부터 찾았고 지금도 찾는다. MySQL·MariaDB는 `DOUBLE`, `FLOAT(10,2)`, `DOUBLE(20,5)`에서 찾던 행을 모두 찾고,
+  `FLOAT`과 MariaDB `FLOAT(10,2)`의 `16777217`을 새로 찾는다(저장된 `16777216`과 비교).
+- 남은 것: MySQL·MariaDB `FLOAT`의 `0.1`은 전처럼 찾지 못한다. 서버가 `FLOAT` 열을 배정밀도 0.1과 비교하기 때문이다.
+- 남은 것: 그래서 MySQL·MariaDB의 `FLOAT` 기본 키로 행을 고치면 값에 따라 전처럼 0행이다. 서버는 `FLOAT`을 여섯 자리로 어림해 내주므로(`1234567`은 `1234570`), 내준 수를 배정밀도로 읽은 값이 저장된 4바이트 수와
+  같을 때만 행을 찾는다. `0.5`, `1234.5`, `123456`인 행은 고쳐지고, `0.1`, `1234567`, `16777217`(저장된 값 `16777216`)인 행은 고쳐지지 않는다. 메시지 탭에 문이 행을 바꾸지 않았다는 경고가 남는다.
+- 남은 것: 드라이버가 8바이트 열을 `REAL`로 알려 주면 그 열에 친 값은 약 7자리가 된다. SQLite의 `REAL`도 8바이트지만 모든 형식을 `SQLiteValueHandler`가 맡아 이 규칙을 지나지 않는다. Snowflake는 `REAL`이 8바이트인데
+  형식 목록(`SnowflakeDataTypeCache`)이 그 이름을 `Types.REAL`로 둔다. 시험할 서버가 없어 열이 그렇게 오는지 확인하지 못했다.
+- 남은 것: 4바이트 열에 보내는 `Double`(`float8` 열에서 옮긴 값)은 그대로 보낸다. 범위를 벗어나면 SQL Server, MySQL, MariaDB가 거절한다(확인함).
+- 확인(칸에 쳐서 저장하고 서버에서 읽음, SQL Server 2022, MySQL 8.4, MariaDB 11.8, PostgreSQL): 8바이트 열의 `1.2e300`, `-1.7976931348623157e308`, `4.9e-320`, `1.2345678901234567e-40`, `1.5e39`와
+  4바이트 열의 `3.4e38`, `1e-40`이 친 그대로이고, `1e400`, `1e-400`, `1e40`, `1e-50`은 거절된다. 독일어 형식(`1,5E40`), CSV 가져오기, 글 열과 `numeric` 열에서 옮기기, 4바이트 기본 키를 두 번 고치기,
+  Oracle `BINARY_FLOAT`·`BINARY_DOUBLE`과 작업 917의 확인도 다시 했다.
 
 ### 데이터베이스가 만드는 열 (2026-12-19, 결함 460)
 
@@ -1170,3 +1196,7 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-27 작업 917(`chromite/task-917-oracle-float-exact`): Oracle `FLOAT` 칸에 친 값을 `Float`을 거치지 않고 그대로 저장("Oracle FLOAT 칸에 친 값"). `ext.oracle`의 `OracleFloatValueHandler`(새 파일),
   `OracleValueHandlerProvider`, `OracleBinaryFloatValueHandler`, `plugin.xml`, `model.jdbc`의 `JDBCNumberValueHandler`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle `FLOAT`·`BINARY_FLOAT`·
   `BINARY_DOUBLE` 칸 편집·붙여 넣기·열 필터·CSV 가져오기, 드라이버가 `FLOAT`과 소수 자리를 알려 주는 다른 DB의 실수 칸
+- 2026-12-27 작업 922(`chromite/task-922-binary-float-range`): 이진 실수 칸에 친 아주 크거나 작은 수를 그대로 저장하고 범위를 벗어난 수는 거절("실수 칸의 아주 크거나 작은 수"). `model`의 `DBValueFormatting`,
+  `model.jdbc`의 `JDBCNumberValueHandler`, `ext.mssql`의 `SQLServerFloatValueHandler`(새 파일)·`SQLServerStandardValueHandlerProvider`·`plugin.xml`, `ext.oracle`의 `OracleFloatValueHandler`·
+  `OracleBinaryFloatValueHandler`·`OracleValueHandlerProvider`·`plugin.xml`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 JDBC DB의 `REAL`·`DOUBLE` 칸 편집·붙여 넣기·열 필터·CSV 가져오기·
+  데이터 전송, SQL Server `float`. 드라이버가 8바이트 열을 `REAL`로 알려 주는 DB(Snowflake는 확인하지 못함)

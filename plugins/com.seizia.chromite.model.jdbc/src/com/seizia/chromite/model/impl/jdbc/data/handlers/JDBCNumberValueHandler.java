@@ -41,13 +41,16 @@ import java.util.Date;
  * JDBC number value handler
  *
  * 설계: 글자를 숫자로 바꿀 때 DECIMAL·NUMERIC은 자리를 하나도 잃지 않는 BigDecimal로, 데이터베이스도 어림값으로 저장하는
- * FLOAT·REAL·DOUBLE은 Float·Double로(소수 자리를 알려 주지 않는 열은 BigDecimal로) 바꾼다({@link #getNumberType}). 표의 칸 편집, 붙여 넣기, CSV 가져오기, 데이터 전송이 모두 이 길을 지난다.
+ * FLOAT·REAL·DOUBLE은 Float·Double로 바꾼다({@link #getNumberType}). 이진 실수 열에 BigDecimal을 보내면 서버가 십진수로 먼저 읽어
+ * 아주 크거나 작은 수가 달라진다. 소수 자리를 알려 주지 않는 FLOAT만 BigDecimal이다: 십진수인 데이터베이스가 있을 수 있다. 표의 칸 편집, 붙여 넣기, CSV 가져오기, 데이터 전송이 모두 이 길을 지난다.
  *
  * 변경 이력:
  * - 2026-12-27 소수 자리가 있는 DECIMAL을 Double 대신 BigDecimal로 바꿈: 칸에 친 922337203685477.5807이 MySQL·MariaDB·SQL Server에
  *   어림값으로 저장되던 문제 (작업 916, docs/chromite/swing-grid-editing.md "소수 칸에 친 값")
  * - 2026-12-27 FLOAT은 4바이트 실수로 알려진 열만 Float, 나머지는 Double로 바꿈: 7자리로 잘렸다. 십진수인 Oracle FLOAT은 ext.oracle의
  *   OracleFloatValueHandler가 맡는다 (작업 917)
+ * - 2026-12-27 DOUBLE은 늘 Double, REAL은 늘 Float(JDBC의 4바이트 실수)으로 바꾸고, 그 열에 보내는 BigDecimal도 그렇게 바꿈: MySQL
+ *   DOUBLE에 친 1.2e300이 1e65로 저장되었다 (작업 922, 같은 문서 "실수 칸의 아주 크거나 작은 수")
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
@@ -254,6 +257,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     }
                     break;
                 case Types.FLOAT:
+                    number = roundToColumn(number, paramType);
                     if (number instanceof BigDecimal) {
                         statement.setBigDecimal(paramIndex, (BigDecimal) number);
                     } else if (number instanceof Double) {
@@ -264,6 +268,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     break;
                 case Types.DOUBLE:
                 case Types.REAL:
+                    number = roundToColumn(number, paramType);
                     if (number instanceof BigDecimal) {
                         statement.setBigDecimal(paramIndex, (BigDecimal) number);
                     } else if (number instanceof Float) {
@@ -366,12 +371,10 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
             case Types.BIGINT:
                 return Long.class;
             case Types.DOUBLE:
+                return Double.class;
             case Types.REAL:
-                if (CommonUtils.toInt(type.getScale()) > 0) {
-                    // Workaround for Oracle #3062
-                    return Double.class;
-                }
-                return BigDecimal.class;
+                // Not a Double: 0.1 as one is another number than the 0.1 of a 4-byte column
+                return Float.class;
             case Types.FLOAT:
                 if (CommonUtils.toInt(type.getScale()) > 0) {
                     return isSinglePrecision(type) ? Float.class : Double.class;
@@ -405,6 +408,17 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
         }
     }
 
+    @NotNull
+    private Number roundToColumn(@NotNull Number number, @NotNull DBSTypedObject type) throws DBCException {
+        if (number instanceof BigDecimal) {
+            Class<? extends Number> numberType = getNumberType(type);
+            if (numberType == Float.class || numberType == Double.class) {
+                return DBValueFormatting.convertNumberToBinary(number, numberType);
+            }
+        }
+        return number;
+    }
+
     /**
      * JDBC FLOAT is a double by its definition, but PostgreSQL reports its 4-byte float4 with it (precision 6). Such a column
      * needs a Float: a Double 0.1 is another number than the stored one, and a WHERE on the column would not find it.
@@ -427,12 +441,9 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
             case Types.BIGINT:
                 return 0L;
             case Types.DOUBLE:
+                return 0D;
             case Types.REAL:
-                if (CommonUtils.toInt(type.getScale()) > 0) {
-                    // Workaround for Oracle #3062
-                    return 0D;
-                }
-                return new BigDecimal(0);
+                return 0F;
             case Types.FLOAT:
                 if (CommonUtils.toInt(type.getScale()) > 0) {
                     return isSinglePrecision(type) ? (Number) 0F : (Number) 0D;

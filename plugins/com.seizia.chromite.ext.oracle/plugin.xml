@@ -454,6 +454,8 @@
             <type name="XMLTYPE"/>
             <type name="JSON"/>
             <type name="FLOAT"/>
+            <type name="REAL"/>
+            <type name="DOUBLE PRECISION"/>
             <type name="BINARY_FLOAT"/>
             <type name="BINARY_DOUBLE"/>
             <type name="SYS.XMLTYPE"/>
