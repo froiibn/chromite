@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.model.admin.CanceledChangesException;
 import com.seizia.chromite.model.admin.security.Securable;
 import com.seizia.chromite.model.admin.security.SecurityDialect;
 import com.seizia.chromite.model.admin.security.SecurityPrincipal;
@@ -70,6 +71,7 @@ import java.util.List;
  *   자기 세션에서 돈다. 전에는 성공해도 공유 세션이 마지막 {@code USE}의 DB에 남았다(앱 변경 #202,
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-27 일부만 적용하고 취소되면 적용한 문장과 적용하지 않은 문장을 알리고, 창은 열어 둠 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  */
 final class SecurityCommands {
 
@@ -258,10 +260,13 @@ final class SecurityCommands {
         } catch (SecurityDialect.ExecutionException e) {
             DBWorkbench.getPlatformUI().showError(title,
                 NLS.bind(SecurityMessages.security_error_apply, e.getStatement().displaySql()), e);
+        } catch (CanceledChangesException e) {
+            ScriptPreviewDialog.showCanceled(owner, title, dialect.formatScript(statements.subList(0, e.getAppliedCount())),
+                dialect.formatScript(statements.subList(e.getAppliedCount(), statements.size())));
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(title, SecurityMessages.security_error_apply_generic, e);
         }
-        // Statements before the failing one may have been executed (DDL is not transactional everywhere)
+        // Statements before the failing one or the cancel may have been executed (DDL is not transactional everywhere)
         refresh(explorer, node[0]);
         return ApplyResult.NOT_EXECUTED;
     }
