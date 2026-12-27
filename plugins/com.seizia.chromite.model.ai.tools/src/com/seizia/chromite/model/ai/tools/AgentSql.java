@@ -245,6 +245,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   트랜잭션 상태를 붙임 (작업 817, docs/chromite/ai-agent.md "배치의 부분 실패")
  * - 2026-12-27 열린 트랜잭션에서 도구가 스스로 거부한 호출({@link PartialResultException#refusal})의 안내가 PostgreSQL이 트랜잭션을 중단했다고
  *   하지 않음. 실패한 문장이 없어 트랜잭션은 그대로 커밋할 수 있다 (작업 822, docs/chromite/ai-agent.md "키 하나는 한 행")
+ * - 2026-12-27 스크립트 안에서 연 트랜잭션이 오류와 함께 끝났으면({@link #TRANSACTION_ENDED_AT}) 롤백된 문장을 "이미 커밋됨"이라고 하지 않음
+ *   (작업 830, docs/chromite/ai-agent.md "배치의 부분 실패")
  */
 public final class AgentSql {
 
@@ -349,6 +351,11 @@ public final class AgentSql {
             this.pool = pool;
         }
     }
+
+    /**
+     * In a script's result: the number of the statement at whose error the open transaction ended ({@link ScriptTransaction}).
+     */
+    static final String TRANSACTION_ENDED_AT = "transactionEndedAt"; //$NON-NLS-1$
 
     /**
      * What the model is told when the agent's work is in the open transaction of a "single connection" connection's shared
@@ -910,6 +917,11 @@ public final class AgentSql {
         String note;
         if (lostNote != null) {
             note = lostNote;
+        } else if (failure.getResult().has(TRANSACTION_ENDED_AT)) {
+            // As at pendingBefore below, but the script stopped there: nothing ran after the end
+            note = "The transaction that was open before the error of statement " + failure.getResult().get(TRANSACTION_ENDED_AT) +
+                " has ended: the server rolled it back at the error (as at a deadlock, or with SQL Server XACT_ABORT), " +
+                "or the SQL ended it (a procedure, for one). Its uncommitted changes are lost unless the SQL committed them. Check the data before running anything again.";
         } else if (!isolated && sharedOpen) {
             note = SHARED_SESSION_NOTE + (family == DbFamily.POSTGRESQL && !failure.refusal
                 ? " PostgreSQL aborted that transaction at the error: only a rollback ends it." : "");
