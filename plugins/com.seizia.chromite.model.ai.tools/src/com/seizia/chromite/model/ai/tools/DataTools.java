@@ -22,6 +22,7 @@ import com.google.gson.JsonObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -75,6 +76,8 @@ import java.util.Set;
  *   행을 바꾸고 커밋했다 (작업 822, docs/chromite/ai-agent.md "키 하나는 한 행")
  * - 2026-12-27 {@code sampleRows}·{@code countRows}의 {@code where}에서 CR로 끝낸 줄 주석이 뒤의 조건을 삼키지 않게 함
  *   (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
+ * - 2026-12-28 SQL Server에서 트리거가 낸 답을 끝까지 읽음({@link #executeRowChange}). 트리거가 {@code SELECT}하면 도구가 실패했고, 행을 고친 뒤
+ *   {@code SELECT}하고 오류를 내면 서버가 롤백한 변경을 성공이라고 답했다 (작업 942, docs/chromite/ai-agent.md "트리거가 있는 테이블의 행 도구")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -443,10 +446,46 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             }
             runner.track(statement, true);
             try {
-                return statement.executeUpdate();
+                return executeRowChange(dataSource, statement).count();
             } finally {
                 runner.track(statement, false);
             }
+        }
+    }
+
+    /**
+     * What an INSERT, UPDATE or DELETE answered.
+     *
+     * @param count     the statement's own row count, without the counts of triggers
+     * @param resultSet whether a trigger returned a result set
+     */
+    record RowChange(int count, boolean resultSet) {
+    }
+
+    /**
+     * Executes an INSERT, UPDATE or DELETE that the caller tracks, and reads all its answers on SQL Server: the counts, results
+     * and errors of triggers come before the statement's own count. {@code executeUpdate} fails at a trigger's result set, or
+     * stops at a trigger's count and never reads the error that follows.
+     */
+    @NotNull
+    static RowChange executeRowChange(@NotNull DBPDataSource dataSource, @NotNull PreparedStatement statement) throws SQLException {
+        if (!SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver())) {
+            return new RowChange(statement.executeUpdate(), false);
+        }
+        int count = 0;
+        boolean anyResultSet = false;
+        boolean resultSet = statement.execute();
+        while (true) {
+            if (resultSet) {
+                anyResultSet = true;
+            } else {
+                int next = statement.getUpdateCount();
+                if (next == -1) {
+                    return new RowChange(count, anyResultSet);
+                }
+                count = next;
+            }
+            resultSet = statement.getMoreResults();
         }
     }
 
@@ -536,7 +575,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     }
                     runner.track(statement, true);
                     try {
-                        count += statement.executeUpdate();
+                        count += executeRowChange(dataSource, statement).count();
                     } finally {
                         runner.track(statement, false);
                     }

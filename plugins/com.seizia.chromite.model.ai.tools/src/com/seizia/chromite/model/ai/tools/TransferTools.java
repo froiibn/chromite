@@ -26,6 +26,7 @@ import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
@@ -118,6 +119,8 @@ import java.util.Map;
  *   한 비트의 열이 되고 값이 0이 되었다 (작업 932, docs/chromite/ai-agent.md "비트 열의 값")
  * - 2026-12-28 기원전 날짜를 {@code BC}와 함께 내보내고 복사함({@link AgentJson#dateText}): 서기 날짜가 되었다 (작업 936,
  *   docs/chromite/bc-dates.md "Agent 도구")
+ * - 2026-12-28 SQL Server에서 트리거가 결과를 내는 테이블에는 행을 하나씩 넣음({@link #insertBatch}). 배치는 그런 트리거에서 실패하거나 행 수를
+ *   트리거의 것으로 답했다 (작업 942, docs/chromite/ai-agent.md "트리거가 있는 테이블의 행 도구")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -497,6 +500,9 @@ public class TransferTools extends AgentTool
         }
         sql.append(") VALUES (").append("?, ".repeat(targetColumns.size() - 1)).append("?)");
         int inserted = 0;
+        // The driver can't read a batch whose trigger returns result sets, and one statement for each row takes far longer than a
+        // batch. So the first row goes alone and shows whether a trigger returns one
+        boolean single = SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver());
         try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
             runner.track(statement, true);
             try {
@@ -511,6 +517,12 @@ public class TransferTools extends AgentTool
                             value = null;
                         }
                         AgentValues.bind(statement, i + 1, value, columns.type(targetColumns.get(i)));
+                    }
+                    if (single) {
+                        DataTools.RowChange change = DataTools.executeRowChange(dataSource, statement);
+                        inserted += change.count();
+                        single = change.resultSet();
+                        continue;
                     }
                     statement.addBatch();
                     if (++pending == 500) {
