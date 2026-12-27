@@ -243,6 +243,36 @@ PostgreSQL 10부터 괄호 안 열이 하나인 행 형태는 오른쪽이 부�
 결과 `select id …`의 두 행으로 만든 글은 고치기 전 0A000, 고친 뒤 실행됨. `select * …`(두 열)의 글은 전에도 실행됐고 고친 뒤에도 실행됨.
 데이터 전송 경로는 같은 방식 문자열을 쓰는 것을 코드로만 확인했다(`ExecuteInsertBatchImpl`).
 
+## 키 조건의 문자 값 (2026-12-27, 작업 856)
+
+**증상:** SQL Server에서 `SQL_…` 콜레이션의 `varchar` 키가 `ss`인 행으로 UPDATE·DELETE·MERGE를 만들어 실행하면 키가 `ß`인 행도 함께 바뀌거나 지워졌다.
+SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
+
+**원인:** 문자 값의 리터럴은 `SQLUtils.convertValueToSQL`이 방언의 따옴표(`SQLServerDialectBase.getQuotedString`)로 쓰고, SQL Server에서는 늘 `N'…'`다.
+저장할 값에는 맞지만 조건에서는 `varchar` 열이 `nvarchar`로 바뀌어 유니코드 규칙으로 비교된다. 저장의 문장은 이 문제를 `SQLDialect.getRowKeyOperand`로
+풀었고([swing-grid-editing.md](swing-grid-editing.md) "한 행을 찾는 조건의 문자 값"), 글을 만드는 곳은 그것을 쓰지 않았다.
+
+**고친 것:** 행을 찾는 값은 글에서도 `getRowKeyOperand`를 지난다. 리터럴이면 방언이 더 짧은 글을 고른다.
+
+| `char`·`varchar` 열(`SQL_…` 콜레이션)의 값 | 글 |
+|---|---|
+| ASCII 문자만 | `k='ss'` |
+| 열의 코드 페이지에 있는 다른 문자 | `k=CAST(N'ß' COLLATE <열의 콜레이션> AS varchar(8000))` |
+| 코드 페이지에 없는 문자(저장하지 않은 편집) | `k=N'ж' COLLATE Latin1_General_BIN2` |
+
+- ASCII가 아닌 값을 `'ß'`로 짧게 쓰지 않는다. 서버는 N 없는 리터럴을 열이 아니라 **지금 데이터베이스**의 코드 페이지로 읽는다. CP1252 데이터베이스에서 CP1251 열의
+  `k='жж'`는 `'??'`가 되어 키가 `??`인 다른 행에 맞았다. 만든 글은 어느 데이터베이스의 창에서도 실행될 수 있으므로 지금 창의 콜레이션을 보고 정하지 않는다.
+- 그 밖의 콜레이션과 `nvarchar`는 전처럼 `N'…'`다. 열의 콜레이션을 모르는 일반 모델은 ASCII 값은 `'…'`, 나머지는 `COLLATE Latin1_General_BIN`이다. 다른 DB의 글은 그대로다.
+- 쓰는 곳: 결과 행의 SELECT 둘·UPDATE·DELETE의 WHERE(키 없는 테이블의 모든 열 조건 포함), MERGE의 원본 SELECT에 있는 키 값(`ON`이 그 값의 형식으로 비교함),
+  Copy As SQL IN, 저장 미리 보기(`ExecuteBatchImpl.formatQueryParameters`). 저장이 실행하는 문장은 매개변수라 `CAST(? AS varchar(8000))` 그대로이고 기록에도 그렇게 남는다.
+- SET과 INSERT의 값, Copy As SQL INSERT는 `N'…'`를 유지한다. MERGE는 원본의 키 값을 INSERT에도 쓰지만, 열의 형식과 코드 페이지로 쓴 값이라 같은 값이 들어간다.
+- 되돌리기 스크립트는 자기 규칙(`SQLUndoTableSQLServer.writeKey`)으로 이미 같은 비교를 쓴다.
+- 결과 표의 필터와 필터 줄의 글은 `k = N'ss'`이고 `ß` 행도 보인다. 데이터를 바꾸지 않으므로 그대로 두었다.
+
+**확인**(SQL Server 2022, 데이터베이스 CP1252, 만든 글을 트랜잭션에서 실행하고 바뀐 행 수를 읽은 뒤 롤백): `varchar`·`char` 키의 `ss`, `ß`, `é`, `it's`, CP1251 키의 `жж`와 `??`,
+두 열 키, 키 없는 테이블의 `varchar(max)`에서 문장마다 한 행. CP1252 열의 저장하지 않은 `ж`는 0행. 저장 미리 보기의 글과 저장 결과. Windows 콜레이션, `nvarchar`, PostgreSQL의 글은 전과 같다.
+일반 모델은 Microsoft 드라이버를 붙여 확인했다(jTDS 드라이버는 확인하지 못함).
+
 ## upstream 대비 변경점
 
 - 모델: `SQLDialect.supportsMergeStatement`, `SQLGeneratorMergeFromData`·`SQLGeneratorInsertReplaceFromData`(새), `SQLGeneratorResultSet.isUniqueKeyRequired`·`getTableColumns`,
@@ -338,3 +368,5 @@ PostgreSQL 10부터 괄호 안 열이 하나인 행 형태는 오른쪽이 부�
   INSERT 열 목록에 없는 자동 생성 열(BY DEFAULT identity, serial)도 뺌(결함 475, `chromite/defect-475-pg-template-conflict`,
   [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 틀이 실행되도록"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 탐색기 MERGE 틀을 가리는 방언 속성과 결과 행 MERGE의 `supportsMergeStatement`가 따로임을 적음(결함 498, `chromite/defect-498-merge-menu`). 결과 행 메뉴는 바뀌지 않았다.
+- 2026-12-27 "키 조건의 문자 값"(작업 856, `chromite/task-856-generated-sql-key`): SQL Server의 `char`·`varchar` 키 조건을 열의 규칙으로 비교하는 글로 씀. Copy As SQL IN과
+  저장 미리 보기도 같음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL 생성(결과 행), Copy As SQL IN, 저장 미리 보기, SQL Server의 저장한 행 다시 읽기.

@@ -46,6 +46,9 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-08 Chromite: {@link #isUniqueKeyRequired}, 결과의 원본 테이블 열만 고르는 {@link #getTableColumns}
  *   (MERGE·INSERT 대체 방식 생성기용) (docs/chromite/swing-result-generate-sql.md)
+ * - 2026-12-27 Chromite: 키 조건의 값을 방언의 {@code getRowKeyOperand}로 씀({@link #appendKeyValue}). SQL Server의 {@code varchar} 키에
+ *   {@code N'ss'}로 써서 실행하면 {@code ss}와 {@code ß} 행이 함께 바뀌었다 (작업 856, docs/chromite/swing-result-generate-sql.md
+ *   "키 조건의 문자 값")
  */
 public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSetDataProvider> {
 
@@ -147,8 +150,26 @@ public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSe
             sql.append(" IS NULL");
         } else {
             sql.append("=");
-            appendAttributeValue(dataProvider, sql, binding, firstRow, true);
+            appendKeyValue(dataProvider, sql, binding, firstRow, true);
         }
+    }
+
+    /**
+     * The value of a column that the statement finds the row by. A value that the statement stores is written by
+     * {@link #appendAttributeValue}.
+     */
+    protected void appendKeyValue(
+        @NotNull DBDResultSetDataProvider dataProvider,
+        @NotNull StringBuilder sql,
+        @NotNull DBDAttributeBinding binding,
+        @NotNull DBDValueRow row,
+        boolean isInCondition
+    ) throws DBException {
+        StringBuilder literal = new StringBuilder();
+        appendAttributeValue(dataProvider, literal, binding, row, isInCondition);
+        Object value = dataProvider.getCellValue(binding, row);
+        sql.append(DBUtils.isNullValue(value) ? literal
+            : binding.getDataSource().getSQLDialect().getRowKeyOperand(binding, literal.toString(), value));
     }
 
     protected void appendAttributeValue(

@@ -50,6 +50,8 @@ import java.util.List;
  *   ORA-54013으로 실패했다 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
  * - 2026-12-19 UPDATE SET의 대상 열을 별칭 없이 씀(SQL 표준의 SET 대상, 탐색기 MERGE와 같은 형태). 별칭을 붙인 대상은 PostgreSQL이 거절한다
  *   (결함 466, docs/chromite/swing-explorer-object-actions.md "SQL 생성 MERGE의 별칭")
+ * - 2026-12-27 원본 SELECT의 키 값을 {@link #appendKeyValue}로 씀: ON이 그 값의 형식으로 비교한다 (작업 856,
+ *   docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
  */
 public class SQLGeneratorMergeFromData extends SQLGeneratorResultSet {
 
@@ -114,7 +116,11 @@ public class SQLGeneratorMergeFromData extends SQLGeneratorResultSet {
                 if (hasColumn) {
                     sql.append(", ");
                 }
-                appendAttributeValue(dataProvider, sql, column, row, false);
+                if (keys.contains(column)) {
+                    appendKeyValue(dataProvider, sql, column, row, false);
+                } else {
+                    appendAttributeValue(dataProvider, sql, column, row, false);
+                }
                 sql.append(" AS ").append(getColumnName(column));
                 hasColumn = true;
             }

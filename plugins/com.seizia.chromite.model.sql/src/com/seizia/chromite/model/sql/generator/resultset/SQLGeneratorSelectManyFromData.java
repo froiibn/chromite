@@ -36,6 +36,7 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-08 Chromite: {@link #isUniqueKeyRequired} — without a key the statement was {@code WHERE  IN (…)}, not valid
  *   SQL (docs/chromite/swing-result-generate-sql.md)
+ * - 2026-12-27 Chromite: 키 값을 {@link #appendKeyValue}로 씀 (작업 856, docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
  */
 public class SQLGeneratorSelectManyFromData extends SQLGeneratorResultSet {
 
@@ -78,7 +79,7 @@ public class SQLGeneratorSelectManyFromData extends SQLGeneratorResultSet {
             hasAttr = false;
             for (DBDAttributeBinding binding : keyAttributes) {
                 if (hasAttr) sql.append(",");
-                appendAttributeValue(dataProvider, sql, binding, firstRow, true);
+                appendKeyValue(dataProvider, sql, binding, firstRow, true);
                 hasAttr = true;
             }
             if (multiKey) sql.append(")");
