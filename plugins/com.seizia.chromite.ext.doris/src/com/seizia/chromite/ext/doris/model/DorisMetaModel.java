@@ -29,8 +29,8 @@ import com.seizia.chromite.ext.generic.model.GenericTableColumn;
 import com.seizia.chromite.ext.generic.model.GenericView;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
-import com.seizia.chromite.ext.doris.DorisUtils;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -45,6 +45,12 @@ import java.util.Map;
 
 /**
  * Doris meta model - provides Doris-specific metadata loading
+ *
+ * 설계: 읽는 문장마다 카탈로그 이름을 적는다. 메타데이터 연결을 따로 열지 않으면 쿼리 창과 같은 세션에서 읽으므로 그 세션의 카탈로그를 바꾸지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@code SWITCH}로 세션을 옮긴 뒤 읽지 않음. 되돌리지 않아 다음 문장이 다른 카탈로그에서 실행됐다. 서버에서 실행해 보지 않았다
+ *   (작업 926, docs/chromite/swing-sql-editor-session-ui.md "읽기가 옮기던 카탈로그: Doris")
  */
 public class DorisMetaModel extends GenericMetaModel {
 
@@ -106,11 +112,8 @@ public class DorisMetaModel extends GenericMetaModel {
 
         List<GenericSchema> schemas = new ArrayList<>();
         try {
-            // Switch to the catalog context
-            DorisUtils.setCatalogContext(session, (DorisDataSource) dataSource, catalog.getName());
-
-            // Load databases using SHOW DATABASES
-            try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW DATABASES")) { //$NON-NLS-1$
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SHOW DATABASES FROM " + DBUtils.getQuotedIdentifier(catalog))) { //$NON-NLS-1$
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     while (dbResult.next()) {
                         String schemaName = JDBCUtils.safeGetString(dbResult, 1);
@@ -134,11 +137,6 @@ public class DorisMetaModel extends GenericMetaModel {
         @Nullable GenericTableBase object,
         @Nullable String objectName
     ) throws SQLException {
-        GenericCatalog catalog = owner.getCatalog();
-        if (catalog != null) {
-            DorisUtils.setCatalogContext(session, (DorisDataSource) owner.getDataSource(), catalog.getName());
-        }
-
         GenericSchema schema = owner.getSchema();
         String schemaName = schema != null ? schema.getName() : owner.getName();
 
@@ -146,7 +144,7 @@ public class DorisMetaModel extends GenericMetaModel {
             "SELECT t.table_name, " + //$NON-NLS-1$
             "       CASE WHEN t.table_type = 'BASE TABLE' THEN 'BASE TABLE' ELSE 'VIEW' END as table_type, " + //$NON-NLS-1$
             "       t.table_comment as REMARKS " + //$NON-NLS-1$
-            "FROM information_schema.tables t " + //$NON-NLS-1$
+            "FROM " + getInformationSchemaName(owner.getCatalog()) + ".tables t " + //$NON-NLS-1$ //$NON-NLS-2$
             "WHERE t.table_schema = ?"; //$NON-NLS-1$
 
         JDBCPreparedStatement stmt = session.prepareStatement(query);
@@ -196,12 +194,6 @@ public class DorisMetaModel extends GenericMetaModel {
         @NotNull GenericStructContainer owner,
         @Nullable GenericTableBase forTable
     ) throws SQLException {
-        // Switch to the catalog context
-        GenericCatalog catalog = owner.getCatalog();
-        if (catalog != null) {
-            DorisUtils.setCatalogContext(session, (DorisDataSource) owner.getDataSource(), catalog.getName());
-        }
-
         GenericSchema schema = owner.getSchema();
         String schemaName = schema != null ? schema.getName() : owner.getName();
 
@@ -216,7 +208,7 @@ public class DorisMetaModel extends GenericMetaModel {
             "COLUMN_DEFAULT, " + //$NON-NLS-1$
             "COLUMN_COMMENT, " + //$NON-NLS-1$
             "ORDINAL_POSITION " + //$NON-NLS-1$
-            "FROM information_schema.columns " + //$NON-NLS-1$
+            "FROM " + getInformationSchemaName(owner.getCatalog()) + ".columns " + //$NON-NLS-1$ //$NON-NLS-2$
             "WHERE table_schema = ?" + //$NON-NLS-1$
             (forTable == null ? " " : " AND table_name = ? ") + //$NON-NLS-1$ //$NON-NLS-2$
             "ORDER BY TABLE_NAME, ORDINAL_POSITION"; //$NON-NLS-1$
@@ -227,6 +219,11 @@ public class DorisMetaModel extends GenericMetaModel {
             stmt.setString(2, forTable.getName());
         }
         return stmt;
+    }
+
+    @NotNull
+    private static String getInformationSchemaName(@Nullable GenericCatalog catalog) {
+        return catalog == null ? "information_schema" : DBUtils.getQuotedIdentifier(catalog) + ".information_schema"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Override

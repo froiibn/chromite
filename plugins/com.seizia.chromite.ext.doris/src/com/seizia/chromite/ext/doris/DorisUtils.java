@@ -19,10 +19,7 @@ package com.seizia.chromite.ext.doris;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import com.seizia.chromite.ext.generic.model.GenericCatalog;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
-import com.seizia.chromite.ext.doris.model.DorisCatalog;
-import com.seizia.chromite.ext.doris.model.DorisDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
@@ -33,29 +30,15 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.sql.SQLException;
-import java.sql.Statement;
 
+/**
+ * 변경 이력:
+ * - 2026-12-27 읽기 전에 세션을 다른 카탈로그로 옮기던 메서드를 없앰. 이름에 카탈로그가 들어 있어 옮길 필요가 없다 (작업 926,
+ *   docs/chromite/swing-sql-editor-session-ui.md "읽기가 옮기던 카탈로그: Doris")
+ */
 public class DorisUtils {
 
     private DorisUtils() {
-    }
-
-    /**
-     * Temporarily sets the catalog context for the current session.
-     *
-     * @param session the JDBC session to set the catalog for
-     * @param dataSource the Doris data source
-     * @param catalogName the catalog name to switch to
-     * @throws SQLException if the SWITCH command fails
-     */
-    public static void setCatalogContext(
-        @NotNull JDBCSession session,
-        @NotNull DorisDataSource dataSource,
-        @NotNull String catalogName
-    ) throws SQLException {
-        try (Statement stmt = session.getOriginal().createStatement()) {
-            stmt.execute("SWITCH " + DBUtils.getQuotedIdentifier(dataSource, catalogName)); //$NON-NLS-1$
-        }
     }
 
     /**
@@ -78,12 +61,6 @@ public class DorisUtils {
         @NotNull String columnName
     ) throws DBCException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, table, sessionTitle)) {
-            // Switch to the correct catalog context if this is a Doris catalog
-            GenericCatalog catalog = table.getCatalog();
-            if (catalog instanceof DorisCatalog) {
-                setCatalogContext(session, (DorisDataSource) table.getDataSource(), catalog.getName());
-            }
-
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
                     showCommand + " " + table.getFullyQualifiedName(DBPEvaluationContext.DDL))) { //$NON-NLS-1$
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
@@ -97,8 +74,6 @@ public class DorisUtils {
             } catch (SQLException e) {
                 throw new DBCException(e, session.getExecutionContext());
             }
-        } catch (SQLException e) {
-            throw new DBCException("Error loading DDL: " + e.getMessage(), e); //$NON-NLS-1$
         }
         return null;
     }
