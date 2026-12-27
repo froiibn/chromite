@@ -103,6 +103,8 @@ import java.util.stream.Collectors;
  *   거절하는 구체화된 뷰의 결과가 편집할 수 있다고 보였다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
  * - 2026-12-26 구체화된 뷰를 지운 뒤 그 테이블을 다시 읽음({@link TableCache#reloadTableOfDropped}): 펼친 Tables 폴더가 없어진 테이블을
  *   보였다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
+ * - 2026-12-27 제약 조건 목록이 {@code VALIDATED}와 {@code DEFERRABLE}도 읽음({@link OracleTableConstraint#canMatchSeveralRows}). 문장은 늘지 않는다
+ *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1390,6 +1392,8 @@ public class OracleSchema extends OracleGlobalObject implements
                         "    c.CONSTRAINT_NAME,\r\n" + 
                         "    c.CONSTRAINT_TYPE,\r\n" + 
                         "    c.STATUS,\r\n" + 
+                        "    c.VALIDATED,\r\n" + 
+                        "    c.DEFERRABLE,\r\n" + 
                         "    c.SEARCH_CONDITION,\r\n" + 
                         "    (\r\n" + 
                         "      SELECT LISTAGG(COLUMN_NAME || ':' || POSITION,',') WITHIN GROUP (ORDER BY \"POSITION\") \r\n" + 
@@ -1420,6 +1424,8 @@ public class OracleSchema extends OracleGlobalObject implements
                          "    c.CONSTRAINT_NAME,\r\n" + 
                          "    c.CONSTRAINT_TYPE,\r\n" + 
                          "    c.STATUS,\r\n" + 
+                         "    c.VALIDATED,\r\n" + 
+                         "    c.DEFERRABLE,\r\n" + 
                          "    c.SEARCH_CONDITION,\r\n" + 
                          "    (\r\n" + 
                          "        SELECT LTRIM(MAX(SYS_CONNECT_BY_PATH(cname || ':' || NVL(p,1),','))    KEEP (DENSE_RANK LAST ORDER BY curr),',') \r\n" + 
@@ -1451,7 +1457,7 @@ public class OracleSchema extends OracleGlobalObject implements
             } else {
                 sql
                     .append("SELECT ").append(OracleUtils.getSysCatalogHint(owner.getDataSource())).append("\n" +
-                        "c.TABLE_NAME, c.CONSTRAINT_NAME,c.CONSTRAINT_TYPE,c.STATUS,c.SEARCH_CONDITION," +
+                        "c.TABLE_NAME, c.CONSTRAINT_NAME,c.CONSTRAINT_TYPE,c.STATUS,c.VALIDATED,c.DEFERRABLE,c.SEARCH_CONDITION," +
                         "col.COLUMN_NAME,col.POSITION\n" +
                         "FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "CONSTRAINTS") +
                         " c, " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "CONS_COLUMNS") + " col\n" +

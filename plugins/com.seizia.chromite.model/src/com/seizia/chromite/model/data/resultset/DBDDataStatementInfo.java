@@ -23,6 +23,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeValue;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityConstraint;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +36,7 @@ import java.util.List;
  *   "자식 행과 함께 지우기")
  * - 2026-12-27 키가 한 행을 가리키는지 확인할 문 표시({@link #isKeyChecked}) (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-27 {@link #isKeyChecked} 설명: 상속하는 테이블이 있는 테이블의 기본 키도 확인함 (작업 820)
+ * - 2026-12-27 {@link #isKeyChecked} 설명: 값이 NULL이거나 DB가 한 행을 보장하지 않는 기본 키도 확인함 (작업 828)
  */
 public class DBDDataStatementInfo {
     protected final List<DBDAttributeValue> updateAttributes = new ArrayList<>();
@@ -102,9 +104,10 @@ public class DBDDataStatementInfo {
     }
 
     /**
-     * The key attributes are a unique key other than the primary key, or the table has rows its primary key does not cover
-     * ({@link DBSDataManipulator#FEATURE_DATA_INHERITED_ROWS}). The key may be unique only for a part of the rows, so the
-     * rows it matches are counted before the statement runs.
+     * The key attributes are a unique key other than the primary key, or a primary key that may match several rows: the table
+     * has rows it does not cover ({@link DBSDataManipulator#FEATURE_DATA_INHERITED_ROWS}), the database does not hold it for one
+     * row ({@link DBSEntityConstraint#canMatchSeveralRows}) or a value is NULL. The rows it matches are counted before the
+     * statement runs.
      */
     public boolean isKeyChecked() {
         return keyChecked;

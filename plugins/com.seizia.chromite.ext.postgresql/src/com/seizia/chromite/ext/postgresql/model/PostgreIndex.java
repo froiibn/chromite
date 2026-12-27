@@ -63,6 +63,8 @@ import java.util.Map;
  *   with "relation already exists" (defect 479, docs/chromite/postgresql-table-ddl-constraints.md).
  * - 2026-12-19 Chromite: a definition the OID no longer finds ({@code pg_get_indexdef} gives NULL) is an error; the index's DDL
  *   tab was empty and the materialized view's DDL wrote "null" for it (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-27 Chromite: tells a key that can match several rows ({@link #canMatchSeveralRows}; task 828,
+ *   docs/chromite/swing-grid-editing.md).
  */
 public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase>
         implements PostgreObject, PostgreScriptObject, DBPHiddenObject, DBPNamedObject2 {
@@ -207,6 +209,15 @@ public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase
     @Property(viewable = false, order = 24)
     public boolean isValid() {
         return isValid;
+    }
+
+    /**
+     * The index of a deferrable key is checked at the end of the statement or transaction. A key made with ALTER TABLE ONLY on
+     * a partitioned table is not valid until each partition has its own: rows with the same key can be in two partitions.
+     */
+    @Override
+    public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) {
+        return !isValid || !isImmediate;
     }
 
     @Property(viewable = false, order = 25)

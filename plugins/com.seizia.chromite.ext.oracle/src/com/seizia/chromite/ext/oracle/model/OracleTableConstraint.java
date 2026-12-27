@@ -23,6 +23,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import org.jkiss.utils.CommonUtils;
 
@@ -30,12 +31,19 @@ import java.sql.ResultSet;
 
 /**
  * OracleTableConstraint
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 서버가 고유를 보장하지 않는 키를 알림({@link #canMatchSeveralRows}). 꺼졌거나, 있던 행을 검사하지 않았거나
+ *   (NOVALIDATE), 커밋 때 검사할 수 있는(DEFERRABLE) 키는 같은 값의 행이 여럿일 수 있다 (작업 828, docs/chromite/swing-grid-editing.md
+ *   "키가 한 행을 가리키지 않을 때")
  */
 public class OracleTableConstraint extends OracleTableConstraintBase {
 
     private static final Log log = Log.getLog(OracleTableConstraint.class);
 
     private String searchCondition;
+    // The server holds the constraint for every row at any time: enabled, validated and not deferrable. A new one is made so
+    private boolean held = true;
 
     public OracleTableConstraint(OracleTableBase oracleTable, String name, DBSEntityConstraintType constraintType, String searchCondition, OracleObjectStatus status)
     {
@@ -54,6 +62,9 @@ public class OracleTableConstraint extends OracleTableConstraintBase {
                 OracleObjectStatus.ENABLED),
             true);
         this.searchCondition = JDBCUtils.safeGetString(dbResult, "SEARCH_CONDITION");
+        this.held = getStatus() == OracleObjectStatus.ENABLED
+            && "VALIDATED".equals(JDBCUtils.safeGetStringTrimmed(dbResult, "VALIDATED"))
+            && "NOT DEFERRABLE".equals(JDBCUtils.safeGetStringTrimmed(dbResult, "DEFERRABLE"));
     }
 
     @Property(viewable = true, editable = true, order = 4)
@@ -64,6 +75,11 @@ public class OracleTableConstraint extends OracleTableConstraintBase {
 
     public void setSearchCondition(String searchCondition) {
         this.searchCondition = searchCondition;
+    }
+
+    @Override
+    public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) {
+        return !held;
     }
 
     @NotNull
