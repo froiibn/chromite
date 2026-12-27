@@ -30,6 +30,10 @@ import java.util.*;
 /**
  * SQLTokensParser
  * TODO: check comment characters from syntax manager, not constants
+ *
+ * 변경 이력:
+ * - 2026-12-27 문자열의 이스케이프를 둘씩 읽고({@code 'a\\'}가 거기서 끝남), 방언이 그렇다고 하면 역따옴표 이름의 역슬래시를 보통 글자로 읽음.
+ *   전에는 뒤의 이름과 문자열 안을 고쳤다 (작업 872, docs/chromite/model-fixes.md "SQL 포맷터와 역슬래시")
  */
 class SQLTokensParser {
 
@@ -247,6 +251,8 @@ class SQLTokensParser {
                     }
                 }
 
+                boolean plainBackslash = endQuoteChar == '`' && configuration.getSyntaxManager().getDialect().isBackslashPlainInBackticks();
+                char escape = plainBackslash ? 0 : escapeChar;
                 StringBuilder s = new StringBuilder();
                 s.append(fChar);
                 int posMark = fPos;
@@ -256,15 +262,14 @@ class SQLTokensParser {
                     fPos++;
                     char fNextChar = fPos >= fBefore.length() - 1 ? 0 : fBefore.charAt(fPos);
                     boolean isDoubledQuote = fChar == endQuoteChar && fNextChar == endQuoteChar;
-                    boolean isEscapedQuote = fChar == escapeChar && fNextChar == endQuoteChar;
-                    if (isDoubledQuote || isEscapedQuote) {
-                        // Escaped quote
+                    if (fChar == endQuoteChar && !isDoubledQuote) {
+                        return new FormatterToken(TokenType.VALUE, s.toString(), start_pos);
+                    }
+                    // The escaped character can be the escape character itself
+                    boolean isEscape = escape != 0 && fChar == escape && fNextChar != 0;
+                    if (isDoubledQuote || isEscape) {
                         s.append(fNextChar);
                         fPos++;
-                        continue;
-                    }
-                    if (fChar == endQuoteChar) {
-                        return new FormatterToken(TokenType.VALUE, s.toString(), start_pos);
                     }
                 }
                 // Bad quoting (no close quote)

@@ -98,6 +98,8 @@ import java.util.regex.Pattern;
  *   이름 {@code b\s}가 다른 이름 {@code b\\s}로 나갔다(작업 854, docs/chromite/model-fixes.md "MySQL·MariaDB의 역슬래시가 든 이름").
  * - 2026-12-27 Chromite: {@link #escapeString}: 물음표 앞의 역슬래시도 두 번 쓴다. 서버가 지워 값 {@code a\?b}가 {@code a?b}로 저장되고 그런 키를
  *   찾지 못했다(작업 864, docs/chromite/model-fixes.md "MySQL·MariaDB 문자열의 물음표 앞 역슬래시").
+ * - 2026-12-27 Chromite: {@link #isBackslashPlainInBackticks}: 역따옴표 이름의 역슬래시는 보통 글자(작업 872, docs/chromite/model-fixes.md
+ *   "SQL 포맷터와 역슬래시").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -525,6 +527,11 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     @Override
     public char getStringEscapeCharacter() {
         return '\\';
+    }
+
+    @Override
+    public boolean isBackslashPlainInBackticks() {
+        return true;
     }
 
     @Nullable
