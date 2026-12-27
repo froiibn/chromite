@@ -27,7 +27,11 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Comparison of PostgreSQL tables.
@@ -43,6 +47,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
+ * - 2026-12-27 스크립트({@link SQLDataCompareScript}): 형식마다 받는 값, 쓸 수 있는 열
  */
 final class SQLDataComparePostgreSQL extends SQLDataCompareDialect {
 
@@ -50,6 +55,7 @@ final class SQLDataComparePostgreSQL extends SQLDataCompareDialect {
     private static final Set<String> SHORT_TYPES = Set.of("bool", "int2", "int4", "int8", "float4", "float8", "oid", "uuid", "date", "time",
         "timetz", "timestamp", "timestamptz", "interval", "name", "inet", "cidr", "macaddr", "macaddr8", "pg_lsn");
     private static final int SHORT_WIDTH = 64;
+    private static final Pattern NUMERIC = Pattern.compile("numeric\\((\\d+),(-?\\d+)\\)");
 
     private boolean unicode;
 
@@ -68,16 +74,21 @@ final class SQLDataComparePostgreSQL extends SQLDataCompareDialect {
         types = new HashMap<>();
         for (String[] row : reader.read("SELECT a.attname::text, pg_catalog.format_type(a.atttypid, a.atttypmod),"
             + " CASE WHEN COALESCE(b.typnamespace, t.typnamespace) = 'pg_catalog'::regnamespace THEN COALESCE(b.typname, t.typname) END::text,"
-            + " (COALESCE(b.typtype, t.typtype) = 'e')::text, a.atttypmod::text"
+            + " (COALESCE(b.typtype, t.typtype) = 'e')::text, a.atttypmod::text,"
+            // A domain has the limits of its own type, and one of the same name may have others in another database
+            + " CASE WHEN t.typtype = 'd' THEN pg_catalog.format_type(t.typbasetype, t.typtypmod)"
+            + " ELSE pg_catalog.format_type(a.atttypid, a.atttypmod) END, (b.typtype IS NOT DISTINCT FROM 'd')::text"
             + " FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid = a.atttypid"
             + " LEFT JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype"
             + " WHERE a.attrelid = to_regclass(" + SQLUndoText.quote(table.fullName) + ") AND a.attnum > 0 AND NOT a.attisdropped")) {
-            types.put(row[0], getType(row[1], row[2] == null ? "" : row[2], SQLUndoTable.isTrue(row[3]), SQLUndoTable.toInt(row[4]) - 4));
+            types.put(row[0], getType(row[1], row[2] == null ? "" : row[2], SQLUndoTable.isTrue(row[3]), SQLUndoTable.toInt(row[4]) - 4,
+                // A domain over a domain: not followed
+                SQLUndoTable.isTrue(row[6]) ? table.database + " " + row[0] : row[5]));
         }
     }
 
     @NotNull
-    private static Type getType(@NotNull String name, @NotNull String base, boolean enumeration, int length) {
+    private Type getType(@NotNull String name, @NotNull String base, boolean enumeration, int length, @NotNull String rule) {
         Kind kind = enumeration ? Kind.TEXT : switch (base) {
             case "int2", "int4", "int8", "numeric" -> Kind.NUMBER;
             case "float8" -> Kind.DOUBLE;
@@ -89,7 +100,41 @@ final class SQLDataComparePostgreSQL extends SQLDataCompareDialect {
             : isAny(base, "varchar", "bpchar") && length > 0 && length <= 1000 ? 4 * length : 0;
         // The text of a time has no trailing zeros
         String group = base.startsWith("time") || base.equals("interval") ? name.replaceFirst("\\(\\d+\\)", "") : name;
-        return new Type(name, kind, group, name, width, false);
+        return new Type(name, kind, group, name, width, false, rule, enumeration ? KEEPS_UNKNOWN : getKeeps(base, rule));
+    }
+
+    @NotNull
+    private Predicate<String> getKeeps(@NotNull String base, @NotNull String rule) {
+        return switch (base) {
+            case "int2" -> keepsIntegers(16);
+            case "int4" -> keepsIntegers(32);
+            case "int8" -> keepsIntegers(64);
+            case "numeric" -> {
+                Matcher matcher = NUMERIC.matcher(rule);
+                yield rule.equals("numeric") ? KEEPS_ALL
+                    : matcher.matches() ? keepsDecimals(Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2))) : KEEPS_UNKNOWN;
+            }
+            case "float4", "float8" -> KEEPS_ALL;
+            case "text", "varchar" -> rule.equals("text") || rule.startsWith("character varying")
+                ? keepsTexts(getArgument(rule, 0), false, unicode) : KEEPS_UNKNOWN;
+            case "time", "timetz", "timestamp", "timestamptz" -> rule.startsWith("time") ? keepsFractions(getArgument(rule, 6)) : KEEPS_UNKNOWN;
+            default -> KEEPS_UNKNOWN;
+        };
+    }
+
+    @NotNull
+    @Override
+    Map<String, Writing> readWritings(@NotNull Reader reader) throws DBException {
+        Map<String, Writing> writings = new HashMap<>();
+        for (String[] row : reader.read("SELECT a.attname::text, ((a.attnotnull OR t.typnotnull) AND NOT a.atthasdef AND a.attidentity = ''"
+            + " AND t.typdefault IS NULL)::text, (a.attidentity <> 'a')::text"
+            + " FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid = a.atttypid"
+            + " WHERE a.attrelid = to_regclass(" + SQLUndoText.quote(table.fullName) + ") AND a.attnum > 0 AND NOT a.attisdropped"
+            + " AND a.attgenerated = ''")) {
+            // INSERT says OVERRIDING SYSTEM VALUE
+            writings.put(row[0], new Writing(SQLUndoTable.isTrue(row[1]), true, SQLUndoTable.isTrue(row[2])));
+        }
+        return writings;
     }
 
     @Override

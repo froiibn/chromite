@@ -68,6 +68,7 @@ import java.util.concurrent.TimeUnit;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
+ * - 2026-12-27 연결과 문장 실행을 스크립트({@link SQLDataCompareKeyReader})와 함께 씀
  */
 final class SQLDataCompareSide {
 
@@ -145,6 +146,19 @@ final class SQLDataCompareSide {
             }
             dialect.read(reader, label, notes);
         }
+    }
+
+    @NotNull
+    DBPDataSource getDataSource() {
+        return dataSource;
+    }
+
+    /**
+     * The session opened by {@link #open}, for the calling thread.
+     */
+    @NotNull
+    DBCSession openSession(@NotNull DBRProgressMonitor monitor) {
+        return context.openSession(monitor, DBCExecutionPurpose.UTIL, SESSION_NAME);
     }
 
     boolean isSameTable(@NotNull SQLDataCompareSide other) {
@@ -263,11 +277,11 @@ final class SQLDataCompareSide {
     //////////////////////////////////////////////////////////////
     // Reading
 
-    private interface RowsReader {
+    interface RowsReader {
         void read(@NotNull DBCResultSet resultSet) throws DBException;
     }
 
-    private static void execute(
+    static void execute(
         @NotNull DBCSession session,
         @NotNull String text,
         @NotNull List<String> parameters,
@@ -315,14 +329,26 @@ final class SQLDataCompareSide {
         }
     }
 
-    private static void checkCanceled(@NotNull DBRProgressMonitor monitor) throws DBException {
+    static void checkCanceled(@NotNull DBRProgressMonitor monitor) throws DBException {
         if (monitor.isCanceled()) {
             throw new DBInterruptedException("Canceled");
         }
     }
 
+    static void endTransaction(@NotNull DBCSession session) {
+        DBCTransactionManager transactions = DBUtils.getTransactionManager(session.getExecutionContext());
+        try {
+            if (transactions != null && !transactions.isAutoCommit()) {
+                transactions.rollback(session, null);
+            }
+        } catch (DBException e) {
+            // The session is closed next, which ends it as well
+            log.debug("The read of a compared table was not rolled back", e);
+        }
+    }
+
     @NotNull
-    private static SQLUndoTable.Reader getReader(@NotNull DBCSession session) {
+    static SQLUndoTable.Reader getReader(@NotNull DBCSession session) {
         return (text, parameters) -> {
             List<String[]> rows = new ArrayList<>();
             execute(session, text, parameters, 0, resultSet -> {
@@ -342,6 +368,56 @@ final class SQLDataCompareSide {
             texts[i] = SQLUndoScript.readText(resultSet.getAttributeValue(from + i));
         }
         return texts;
+    }
+
+    static long getSize(@NotNull String[] texts) {
+        long size = 0;
+        for (String text : texts) {
+            size += text == null ? 0 : text.length();
+        }
+        return size;
+    }
+
+    /**
+     * What a SELECT asks for the columns, and its rows.
+     */
+    static final class RowFormat {
+        private final SQLDataCompareDialect dialect;
+        private final List<Column> columns;
+        private final List<String> expressions = new ArrayList<>();
+        private final int[] counts;
+
+        RowFormat(@NotNull SQLDataCompareDialect dialect, @NotNull List<Column> columns) {
+            this.dialect = dialect;
+            this.columns = columns;
+            this.counts = new int[columns.size()];
+            for (int i = 0; i < counts.length; i++) {
+                List<String> column = dialect.getExpressions(columns.get(i));
+                expressions.addAll(column);
+                counts[i] = column.size();
+            }
+        }
+
+        @NotNull
+        String getExpressions() {
+            return String.join(", ", expressions);
+        }
+
+        /**
+         * @param texts gets the text of each value as the server gave it
+         */
+        @NotNull
+        Value[] read(@NotNull DBCResultSet resultSet, @NotNull String[] texts) throws DBException {
+            Value[] row = new Value[counts.length];
+            for (int i = 0, from = 0; i < counts.length; from += counts[i++]) {
+                Column column = columns.get(i);
+                String[] value = readTexts(resultSet, from, counts[i]);
+                dialect.textRead(i, column, value[1]);
+                row[i] = dialect.getValue(column, value);
+                texts[i] = value[1];
+            }
+            return row;
+        }
     }
 
     private final class ReadJob extends AbstractJob {
@@ -395,45 +471,22 @@ final class SQLDataCompareSide {
             return Status.OK_STATUS;
         }
 
-        private void endTransaction(@NotNull DBCSession session) {
-            DBCTransactionManager transactions = DBUtils.getTransactionManager(session.getExecutionContext());
-            try {
-                if (transactions != null && !transactions.isAutoCommit()) {
-                    transactions.rollback(session, null);
-                }
-            } catch (DBException e) {
-                // The session is closed next, which ends it as well
-                log.debug("The read of a compared table was not rolled back", e);
-            }
-        }
-
         private void readRows(@NotNull DBCSession session) throws DBException {
             SQLUndoTable.Reader reader = getReader(session);
             dialect.begin(session, reader);
             int fetchRows = dialect.getFetchRows(session, reader, columns);
-            List<String> expressions = new ArrayList<>();
-            int[] counts = new int[columns.size()];
-            for (int i = 0; i < counts.length; i++) {
-                List<String> column = dialect.getExpressions(columns.get(i));
-                expressions.addAll(column);
-                counts[i] = column.size();
-            }
-            String text = "SELECT " + String.join(", ", expressions) + " FROM " + dialect.table.fullName + " t ORDER BY "
+            dialect.beginRows(columns.size());
+            RowFormat format = new RowFormat(dialect, columns);
+            String text = "SELECT " + format.getExpressions() + " FROM " + dialect.table.fullName + " t ORDER BY "
                 + String.join(", ", keyOrders.stream().map(KeyOrder::expression).toList());
             List<Value[]> rows = new ArrayList<>();
             execute(session, text, List.of(), fetchRows, resultSet -> {
                 List<Value[]> part = new ArrayList<>(BATCH_ROWS);
                 long size = 0;
                 while (resultSet.nextRow()) {
-                    Value[] row = new Value[counts.length];
-                    for (int i = 0, from = 0; i < counts.length; from += counts[i++]) {
-                        Column column = columns.get(i);
-                        String[] texts = readTexts(resultSet, from, counts[i]);
-                        dialect.textRead(i, column, texts[1]);
-                        row[i] = dialect.getValue(column, texts);
-                        size += texts[1] == null ? 0 : texts[1].length();
-                    }
-                    part.add(row);
+                    String[] texts = new String[columns.size()];
+                    part.add(format.read(resultSet, texts));
+                    size += getSize(texts);
                     if (part.size() == BATCH_ROWS || size > BATCH_TEXT) {
                         put(session.getProgressMonitor(), new Batch(part, false));
                         part = new ArrayList<>(BATCH_ROWS);
@@ -444,7 +497,7 @@ final class SQLDataCompareSide {
                 rows.addAll(part);
             });
             // Known before the comparison sees the end
-            dialect.findMasked(reader, columns).forEach(column -> masked.add(column.name()));
+            dialect.findMasked(reader, columns, "").forEach(column -> masked.add(column.name()));
             put(session.getProgressMonitor(), new Batch(rows, true));
         }
 

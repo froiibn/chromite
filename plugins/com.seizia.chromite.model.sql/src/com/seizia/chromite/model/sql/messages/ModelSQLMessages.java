@@ -162,6 +162,25 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_data_compare_column_unreadable;
     public static String model_sql_data_compare_note_locking;
     public static String model_sql_data_compare_note_policy;
+    public static String model_sql_data_compare_script_title;
+    public static String model_sql_data_compare_script_table;
+    public static String model_sql_data_compare_script_rows;
+    public static String model_sql_data_compare_script_changed;
+    public static String model_sql_data_compare_script_not_exact;
+    public static String model_sql_data_compare_script_columns;
+    public static String model_sql_data_compare_script_later;
+    public static String model_sql_data_compare_script_triggers;
+    public static String model_sql_data_compare_script_children;
+    public static String model_sql_data_compare_script_order;
+    public static String model_sql_data_compare_script_unique;
+    public static String model_sql_data_compare_script_progress;
+    public static String model_sql_data_compare_script_refused_rows;
+    public static String model_sql_data_compare_script_refused_size;
+    public static String model_sql_data_compare_script_refused_conflict;
+    public static String model_sql_data_compare_script_refused_required;
+    public static String model_sql_data_compare_script_refused_identity;
+    public static String model_sql_data_compare_script_refused_changed;
+    public static String model_sql_data_compare_script_refused_unreadable;
 
     static {
         // initialize resource bundle

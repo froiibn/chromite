@@ -30,12 +30,16 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * What differs between the databases when a table is read for a comparison ({@link SQLDataCompare}).
@@ -47,10 +51,13 @@ import java.util.Set;
  *     <li>키의 순서는 서버가 정한 정렬 규칙을 믿지 않는다. 바이트나 코드 순서로 늘어놓는 식과 그 순서를 자바에서 똑같이 비교하는 것을 짝으로 두고
  *     ({@link KeyOrder}), 읽는 동안 앞 행과 비교해 어긋나면 멈춘다.</li>
  *     <li>세션 설정은 비교가 연 제 세션에서만 바꾼다.</li>
+ *     <li>스크립트에 쓸 값은 대상 열이 그대로 받는다고 아는 것만 쓴다({@link Type#keeps}). 서버는 넘치는 값을 거절하기도 하지만 말없이 반올림하거나
+ *     물음표로 바꾸기도 한다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
+ * - 2026-12-27 스크립트({@link SQLDataCompareScript}): 열이 받는 값과 쓸 수 있는 열, 리터럴, 일부 행만의 가림 확인
  */
 abstract class SQLDataCompareDialect {
 
@@ -91,6 +98,8 @@ abstract class SQLDataCompareDialect {
      * @param storage equal when the same value has the same size in both columns, null when that is not known
      * @param width   characters that a value takes at most, 0 when there is no small limit
      * @param masked  the values that this login gets are not those of the table
+     * @param rule    equal when the columns take the same values and keep them as they are
+     * @param keeps   whether a column of another rule keeps the value with this text as it is; false when that is not known
      */
     record Type(
         @NotNull String name,
@@ -98,11 +107,23 @@ abstract class SQLDataCompareDialect {
         @NotNull String group,
         @Nullable String storage,
         int width,
-        boolean masked
+        boolean masked,
+        @NotNull String rule,
+        @NotNull Predicate<String> keeps
     ) {
         boolean isComparable(@NotNull Type other) {
             return kind == other.kind && (kind != Kind.SAME_TYPE || group.equals(other.group));
         }
+    }
+
+    /**
+     * What a column takes from a script.
+     *
+     * @param required an INSERT without it fails: it takes no NULL, and the server has no value for it
+     * @param inserted an INSERT may name it
+     * @param updated  an UPDATE may name it
+     */
+    record Writing(boolean required, boolean inserted, boolean updated) {
     }
 
     enum State {
@@ -137,6 +158,9 @@ abstract class SQLDataCompareDialect {
      */
     record KeyOrder(@NotNull String name, @NotNull String expression, @NotNull Comparator<Value> comparator) {
     }
+
+    private static final Pattern FRACTION = Pattern.compile("\\.(\\d+)");
+    private static final Pattern ARGUMENT = Pattern.compile("\\((\\d+)");
 
     static final Comparator<String> CODE_POINTS = SQLDataCompareDialect::compareCodePoints;
 
@@ -187,12 +211,27 @@ abstract class SQLDataCompareDialect {
     /**
      * Whether what the login got is the truth, checked after all rows were read.
      *
+     * @param condition the WHERE of the rows read, with a blank before it, or empty for all
      * @return the columns whose values were masked
      */
     @NotNull
-    List<Column> findMasked(@NotNull Reader reader, @NotNull List<Column> columns) throws DBException {
+    List<Column> findMasked(@NotNull Reader reader, @NotNull List<Column> columns, @NotNull String condition) throws DBException {
         return List.of();
     }
+
+    /**
+     * Before the rows are read that {@link #findMasked} is asked about.
+     *
+     * @param columns the number of columns read
+     */
+    void beginRows(int columns) {
+    }
+
+    /**
+     * What a script can write into the columns, by their names. Those that the server computes are left out.
+     */
+    @NotNull
+    abstract Map<String, Writing> readWritings(@NotNull Reader reader) throws DBException;
 
     /**
      * Whether only {@link #findMasked} will tell if the login gets the true values.
@@ -276,6 +315,96 @@ abstract class SQLDataCompareDialect {
         } catch (NumberFormatException e) {
             return value;
         }
+    }
+
+    /**
+     * The value in a statement that writes this column. The text may be that of a column of another type, but of the same kind:
+     * how it is written depends on the column that takes it.
+     *
+     * @param text as the server gave it
+     * @param type of the value ({@link Value#type})
+     * @param key  the value is compared with the column
+     * @return null when it can't be written exactly
+     */
+    @Nullable
+    final String write(@NotNull Column column, @NotNull String text, @NotNull String type, boolean key) {
+        return SQLUndoText.isReadable(text) ? column.codec().writer().write(getCodecTexts(column, text, type), key) : null;
+    }
+
+    /**
+     * What the expressions of the codec would give for an exact value.
+     */
+    @NotNull
+    String[] getCodecTexts(@NotNull Column column, @NotNull String text, @NotNull String type) {
+        return new String[]{text, "1"};
+    }
+
+    /**
+     * Whether the column of the other table keeps the value.
+     */
+    static boolean isKept(@NotNull String text, @NotNull Type type, @NotNull Type other) {
+        return type.rule().equals(other.rule()) || other.keeps().test(text);
+    }
+
+    static final Predicate<String> KEEPS_ALL = text -> true;
+    static final Predicate<String> KEEPS_UNKNOWN = text -> false;
+
+    /**
+     * Servers round to the scale, and some cut to the range, without a word.
+     */
+    @NotNull
+    static Predicate<String> keepsNumbers(@NotNull BigDecimal min, @NotNull BigDecimal max, int scale) {
+        return text -> {
+            try {
+                BigDecimal number = new BigDecimal(text.trim());
+                return number.compareTo(min) >= 0 && number.compareTo(max) <= 0
+                    && (number.signum() == 0 || number.stripTrailingZeros().scale() <= scale);
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        };
+    }
+
+    @NotNull
+    static Predicate<String> keepsIntegers(int bits) {
+        BigDecimal limit = BigDecimal.TWO.pow(bits - 1);
+        return keepsNumbers(limit.negate(), limit.subtract(BigDecimal.ONE), 0);
+    }
+
+    @NotNull
+    static Predicate<String> keepsDecimals(int precision, int scale) {
+        BigDecimal limit = BigDecimal.TEN.pow(precision).subtract(BigDecimal.ONE).scaleByPowerOfTen(-scale);
+        return keepsNumbers(limit.negate(), limit, scale);
+    }
+
+    /**
+     * @param length  0 or less when there is no limit
+     * @param bytes   the length is in bytes
+     * @param unicode the column takes any character, not only those of ASCII
+     */
+    @NotNull
+    static Predicate<String> keepsTexts(long length, boolean bytes, boolean unicode) {
+        return text -> (unicode || SQLUndoText.isAscii(text))
+            && (length <= 0 || (bytes ? text.getBytes(StandardCharsets.UTF_8).length : text.length()) <= length);
+    }
+
+    /**
+     * Texts that end with a number of digits after the second.
+     */
+    @NotNull
+    static Predicate<String> keepsFractions(int digits) {
+        return text -> {
+            Matcher matcher = FRACTION.matcher(text);
+            return !matcher.find() || matcher.group(1).replaceFirst("0+$", "").length() <= digits;
+        };
+    }
+
+    /**
+     * The number between the parentheses of a type's name, else the other one.
+     */
+    static int getArgument(@NotNull String name, int other) {
+        Matcher matcher = ARGUMENT.matcher(name);
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : other;
     }
 
     @NotNull
