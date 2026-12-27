@@ -22,8 +22,10 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,6 +50,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 {@code ROW ARCHIVAL} 테이블은 만들지 않음: 숨긴 상태 열이 스크립트에 없어 보관한 행이 보통 행으로 돌아왔고, 스크립트를 실행하는
  *   세션에는 보관한 행이 보이지 않아 UPDATE가 찾지 못한다
+ * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
  */
 final class SQLUndoTableOracle extends SQLUndoTable {
 
@@ -89,9 +92,8 @@ final class SQLUndoTableOracle extends SQLUndoTable {
         name = getServerName(target.parts().getLast());
         checkWrittenName(schema);
         checkWrittenName(name);
-        fullName = quoteName(schema) + "." + quoteName(name);
-        String owner = SQLUndoText.quote(schema);
-        String tableName = SQLUndoText.quote(name);
+        parts = List.of(schema, name);
+        fullName = getFullName(parts);
 
         String[] table = readRow(reader, "SELECT TEMPORARY, NESTED,"
             + " (SELECT COUNT(*) FROM ALL_EXTERNAL_TABLES x WHERE x.OWNER = t.OWNER AND x.TABLE_NAME = t.TABLE_NAME),"
@@ -103,7 +105,7 @@ final class SQLUndoTableOracle extends SQLUndoTable {
             // The hidden column of ROW ARCHIVAL
             + " (SELECT COUNT(*) FROM ALL_TAB_COLS a WHERE a.OWNER = t.OWNER AND a.TABLE_NAME = t.TABLE_NAME"
             + " AND a.COLUMN_NAME = 'ORA_ARCHIVE_STATE' AND a.USER_GENERATED = 'NO')"
-            + " FROM ALL_TABLES t WHERE t.OWNER = " + owner + " AND t.TABLE_NAME = " + tableName);
+            + " FROM ALL_TABLES t WHERE t.OWNER = ? AND t.TABLE_NAME = ?", parts);
         if (!"N".equals(table[0]) || !"NO".equals(table[1]) || !"0".equals(table[2]) || !"0".equals(table[3])
             || !"0".equals(table[7])) {
             throw refuseTable();
@@ -118,7 +120,7 @@ final class SQLUndoTableOracle extends SQLUndoTable {
 
         Set<String> notNull = new HashSet<>();
         for (String[] row : reader.read("SELECT COLUMN_NAME, DATA_TYPE, DATA_TYPE_OWNER, VIRTUAL_COLUMN, NULLABLE FROM ALL_TAB_COLS"
-            + " WHERE OWNER = " + owner + " AND TABLE_NAME = " + tableName + " AND USER_GENERATED = 'YES' ORDER BY INTERNAL_COLUMN_ID")) {
+            + " WHERE OWNER = ? AND TABLE_NAME = ? AND USER_GENERATED = 'YES' ORDER BY INTERNAL_COLUMN_ID", parts)) {
             checkWrittenName(row[0]);
             if ("N".equals(row[4])) {
                 notNull.add(row[0]);
@@ -127,7 +129,7 @@ final class SQLUndoTableOracle extends SQLUndoTable {
             columns.add(new Column(row[0], quoted, "NO".equals(row[3]), false,
                 row[1] == null || row[2] != null ? null : getCodec(quoted, row[1])));
         }
-        // Joins of these views for the keys, the nullable columns and the parents took seconds for every new table
+        // Joins of these views for the keys, the nullable columns and the parents took seconds
         KeyNames names = new KeyNames();
         KeyNames references = new KeyNames();
         Map<String, List<String>> keyColumns = new HashMap<>();
@@ -136,15 +138,14 @@ final class SQLUndoTableOracle extends SQLUndoTable {
             + " c.STATUS, c.R_OWNER, c.R_CONSTRAINT_NAME, c.DELETE_RULE, k.POSITION"
             + " FROM ALL_CONSTRAINTS c JOIN ALL_CONS_COLUMNS k ON k.OWNER = c.OWNER AND k.CONSTRAINT_NAME = c.CONSTRAINT_NAME"
             + " AND k.TABLE_NAME = c.TABLE_NAME"
-            + " WHERE c.OWNER = " + owner + " AND c.TABLE_NAME = " + tableName + " AND c.CONSTRAINT_TYPE IN ('P', 'U', 'R')"
-            + " ORDER BY DECODE(c.CONSTRAINT_TYPE, 'P', 1, 'U', 2, 3), c.CONSTRAINT_NAME, k.POSITION")) {
+            + " WHERE c.OWNER = ? AND c.TABLE_NAME = ? AND c.CONSTRAINT_TYPE IN ('P', 'U', 'R')"
+            + " ORDER BY DECODE(c.CONSTRAINT_TYPE, 'P', 1, 'U', 2, 3), c.CONSTRAINT_NAME, k.POSITION", parts)) {
             if (!"R".equals(row[0])) {
                 addKeyColumn(row[1], row[2], isTrue(row[3]) && notNull.contains(row[2]), names);
                 keyColumns.computeIfAbsent(row[1], key -> new ArrayList<>()).add(row[2]);
             } else if ("ENABLED".equals(row[4]) && schema.equals(row[5]) && keyColumns.containsKey(row[6])) {
-                checkSelfReferenceAction(target, row[7]);
                 // Oracle has no ON UPDATE action
-                addSelfReferenceColumn(row[1], row[2], keyColumns.get(row[6]).get(toInt(row[8]) - 1), null, references);
+                addSelfReferenceColumn(row[1], row[2], keyColumns.get(row[6]).get(toInt(row[8]) - 1), row[7], null, references);
             }
         }
     }
@@ -258,6 +259,62 @@ final class SQLUndoTableOracle extends SQLUndoTable {
     @NotNull
     private static String getServerName(@NotNull SQLAffectedRowsQuery.Name name) {
         return name.quoted() ? name.text() : name.text().toUpperCase(Locale.ENGLISH);
+    }
+
+    @NotNull
+    @Override
+    String quote(@NotNull String name) {
+        return quoteName(name);
+    }
+
+    // One query of these views with both sides of the keys takes the server seconds to parse
+    @NotNull
+    @Override
+    List<String[]> readReferrerRows(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        List<String> names = new ArrayList<>(List.of(parts.getFirst()));
+        reader.read("SELECT CONSTRAINT_NAME FROM ALL_CONSTRAINTS WHERE OWNER = ? AND TABLE_NAME = ? AND CONSTRAINT_TYPE IN ('P', 'U')", parts)
+            .forEach(row -> names.add(row[0]));
+        List<String[]> keys = names.size() == 1 ? List.of()
+            : reader.read("SELECT OWNER, CONSTRAINT_NAME, TABLE_NAME, R_OWNER, R_CONSTRAINT_NAME, DELETE_RULE FROM ALL_CONSTRAINTS"
+                + " WHERE CONSTRAINT_TYPE = 'R' AND STATUS = 'ENABLED' AND R_OWNER = ?"
+                + " AND R_CONSTRAINT_NAME IN (" + String.join(", ", Collections.nCopies(names.size() - 1, "?"))
+                + ") ORDER BY OWNER, CONSTRAINT_NAME", names);
+        if (keys.isEmpty()) {
+            return List.of();
+        }
+        Set<List<String>> constraints = new LinkedHashSet<>();
+        for (String[] key : keys) {
+            constraints.add(List.of(key[0], key[1]));
+            constraints.add(List.of(key[3], key[4]));
+        }
+        Map<List<String>, List<String>> columns = new HashMap<>();
+        for (String[] row : reader.read("SELECT OWNER, CONSTRAINT_NAME, COLUMN_NAME FROM ALL_CONS_COLUMNS WHERE (OWNER, CONSTRAINT_NAME) IN ("
+            + String.join(", ", Collections.nCopies(constraints.size(), "(?, ?)")) + ") ORDER BY OWNER, CONSTRAINT_NAME, POSITION",
+            constraints.stream().flatMap(List::stream).toList())) {
+            columns.computeIfAbsent(List.of(row[0], row[1]), key -> new ArrayList<>()).add(row[2]);
+        }
+        List<String[]> rows = new ArrayList<>();
+        for (String[] key : keys) {
+            List<String> child = columns.getOrDefault(List.of(key[0], key[1]), List.of());
+            List<String> parent = columns.getOrDefault(List.of(key[3], key[4]), List.of());
+            for (int i = 0; i < Math.max(1, Math.max(child.size(), parent.size())); i++) {
+                rows.add(new String[]{key[0] + "." + key[1], key[0], key[2], i < child.size() ? child.get(i) : null,
+                    i < parent.size() ? parent.get(i) : null, key[5], null, "1"});
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * ALL_CONSTRAINTS has the tables that the login can use. Those of its own schema are among them, and a table of another
+     * schema can refer to one of its own only by the privilege REFERENCES.
+     */
+    @Override
+    boolean isReferrerHidden(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        String owner = SQLUndoText.quote(parts.getFirst());
+        return !isTrue(readRow(reader, "SELECT CASE WHEN EXISTS (SELECT 1 FROM SESSION_PRIVS WHERE PRIVILEGE = 'SELECT ANY TABLE')"
+            + " OR SYS_CONTEXT('USERENV', 'SESSION_USER') = " + owner + " AND NOT EXISTS (SELECT 1 FROM ALL_TAB_PRIVS WHERE TABLE_SCHEMA = "
+            + owner + " AND TABLE_NAME = " + SQLUndoText.quote(parts.getLast()) + " AND PRIVILEGE = 'REFERENCES') THEN 1 ELSE 0 END FROM DUAL")[0]);
     }
 
     @NotNull

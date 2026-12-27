@@ -162,6 +162,8 @@ public class EditorMessages extends NLS {
     public static String editor_sql_affected_value_large;
     public static String editor_sql_affected_value_not_read;
     public static String editor_sql_affected_failed;
+    public static String editor_sql_affected_child_deleted;
+    public static String editor_sql_affected_child_changed;
     public static String editor_sql_undo_save;
     public static String editor_sql_undo_saving;
     public static String editor_sql_undo_not_saved;
@@ -172,6 +174,7 @@ public class EditorMessages extends NLS {
     public static String editor_sql_undo_unknown;
     public static String editor_sql_undo_note_unknown;
     public static String editor_sql_undo_none;
+    public static String editor_sql_undo_unsaved_tables;
     public static String editor_sql_discard_and_execute;
     public static String editor_sql_discard_confirm_one;
     public static String editor_sql_discard_confirm_many;

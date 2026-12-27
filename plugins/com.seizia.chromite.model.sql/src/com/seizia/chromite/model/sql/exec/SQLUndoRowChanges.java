@@ -84,6 +84,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
+ * - 2026-12-27 자기 참조의 ON DELETE 동작이 있는 테이블의 삭제를 여기서 거절함 (작업 768)
  */
 public final class SQLUndoRowChanges {
 
@@ -127,7 +128,7 @@ public final class SQLUndoRowChanges {
     /**
      * A part of WHERE.
      *
-     * @param attribute what the value is bound as, null when the text has no parameter
+     * @param attribute what the value is bound as, null for a name in the catalog or when the text has no parameter
      */
     private record Condition(@NotNull String text, @Nullable DBSAttributeBase attribute, @Nullable Object value) {
     }
@@ -217,7 +218,7 @@ public final class SQLUndoRowChanges {
             case SERVER_AUTO_COMMIT_OFF -> ModelSQLMessages.model_sql_undo_refused_server_auto_commit;
             case NOT_COUNTABLE -> ModelSQLMessages.model_sql_undo_refused_session_settings;
             case CANCELED -> throw canceled();
-            case FAILED, SESSION_NOT_FREE -> throw result.error() instanceof DBException e ? e
+            case FAILED, SESSION_NOT_FREE, TABLES_NOT_SAVED -> throw result.error() instanceof DBException e ? e
                 : new DBException("Can't read the table of the undo script", result.error());
         };
         if (refusal != null) {
@@ -262,6 +263,9 @@ public final class SQLUndoRowChanges {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_conflict);
         }
         if (!deletes.isEmpty()) {
+            if (table.selfReferences.stream().anyMatch(reference -> SQLUndoTable.isAction(reference.onDelete()))) {
+                throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_cascade);
+            }
             List<Column> columns = checkColumns(table.columns.stream().filter(Column::written).toList());
             for (DBDDataStatementInfo statement : deletes) {
                 checkKey(statement);
@@ -400,9 +404,9 @@ public final class SQLUndoRowChanges {
                 }
             }
         }
-        check.run(table, text -> {
+        check.run(table, (text, parameters) -> {
             List<String[]> result = new ArrayList<>();
-            execute(session, text, List.of(), (readSession, resultSet) -> {
+            execute(session, text, parameters.stream().map(name -> new Condition("", null, name)).toList(), (readSession, resultSet) -> {
                 String[] values = new String[resultSet.getMeta().getAttributes().size()];
                 for (int i = 0; i < values.length; i++) {
                     values[i] = SQLUndoScript.readText(resultSet.getAttributeValue(i));
@@ -609,7 +613,7 @@ public final class SQLUndoRowChanges {
         } else if (saved.changedRows() != saved.rows() + saved.missingRows()) {
             lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_count, saved.rows(), saved.changedRows()));
         }
-        SQLUndoScript.addLimitLines(lines, table, counts[0] + counts[1] > 0);
+        SQLUndoScript.addLimitLines(lines, table.triggers, counts[0] + counts[1] > 0);
         if (counts[0] > 0) {
             lines.add(ModelSQLMessages.model_sql_undo_header_added);
         }
@@ -756,6 +760,8 @@ public final class SQLUndoRowChanges {
                         DBDValueHandler handler = condition.attribute() instanceof DBDAttributeBinding binding ? binding.getValueHandler()
                             : DBUtils.findValueHandler(readSession, condition.attribute());
                         handler.bindValueObject(readSession, statement, condition.attribute(), index++, condition.value());
+                    } else if (condition.value() instanceof String name) {
+                        SQLUndoTable.bind(statement, index++, name);
                     }
                 }
                 if (statement.executeStatement()) {

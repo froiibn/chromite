@@ -67,6 +67,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-27 저장하지 못한 자식 테이블과, 데이터베이스가 세지 않을 수 있는 행 수 (작업 768)
  * - 2026-12-27 결과 표 저장의 스크립트({@code _SAVE.sql}) (작업 766)
  */
 final class UndoScripts {
@@ -196,6 +197,8 @@ final class UndoScripts {
         private Path file;
         private long rows;
         private boolean failureMayChange;
+        private long cascadedRows;
+        private List<String> unsavedTables = List.of();
         private volatile boolean statementStarted;
 
         @NotNull
@@ -241,6 +244,15 @@ final class UndoScripts {
             this.failureMayChange = failureMayChange;
         }
 
+        /**
+         * @param cascadedRows  rows of the statement that the database may leave out of its number
+         * @param unsavedTables tables whose rows the script does not bring back
+         */
+        void setChildRows(long cascadedRows, @NotNull List<String> unsavedTables) {
+            this.cascadedRows = cascadedRows;
+            this.unsavedTables = unsavedTables;
+        }
+
         void delete() {
             if (temp != null) {
                 UndoScripts.delete(temp);
@@ -260,6 +272,18 @@ final class UndoScripts {
 
         long getRows() {
             return rows;
+        }
+
+        /**
+         * Whether the number that the database reported is that of the rows saved.
+         */
+        boolean isReported(long count) {
+            return count <= rows && count >= rows - cascadedRows;
+        }
+
+        @NotNull
+        List<String> getUnsavedTables() {
+            return unsavedTables;
         }
 
         boolean isFailureMayChange() {

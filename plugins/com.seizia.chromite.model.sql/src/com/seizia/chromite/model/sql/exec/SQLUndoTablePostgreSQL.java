@@ -45,6 +45,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 파티션에 있는 트리거와 파티션을 거치는 자기 참조를 봄. 자기 참조의 ON UPDATE 동작을 읽음
  * - 2026-12-27 열과 다른 데이터 정렬로 비교하는 인덱스를 키로 쓰지 않음. 비결정적 데이터 정렬의 열에서 스크립트가 다른 행도 고쳤다 (작업 767)
+ * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
  */
 final class SQLUndoTablePostgreSQL extends SQLUndoTable {
 
@@ -104,7 +105,8 @@ final class SQLUndoTablePostgreSQL extends SQLUndoTable {
             // A trigger of the parent is internal on its partitions in some versions; the server's own ones belong to a constraint
             + " (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE (t.tgrelid = c.oid"
             + " OR t.tgrelid IN (SELECT p.relid FROM pg_catalog.pg_partition_tree(c.oid) p))"
-            + " AND (NOT t.tgisinternal OR t.tgconstraint = 0) AND t.tgenabled <> 'D')::text"
+            + " AND (NOT t.tgisinternal OR t.tgconstraint = 0) AND t.tgenabled <> 'D')::text, c.relispartition::text,"
+            + " pg_catalog.pg_partition_root(c.oid)::oid::text"
             + " FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = " + id);
         if (!table[2].equals("r") && !table[2].equals("p") || !table[3].equals("p") && !table[3].equals("u") || isTrue(table[4])
             || !"0".equals(table[6]) || !"0".equals(table[7]) || table[0].equals("pg_catalog")) {
@@ -114,10 +116,13 @@ final class SQLUndoTablePostgreSQL extends SQLUndoTable {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_row_security);
         }
         triggers = !"0".equals(table[8]);
+        partition = isTrue(table[9]);
+        partitionRoot = table[10];
         name = table[1];
         checkWrittenName(table[0]);
         checkWrittenName(name);
-        fullName = quoteName(table[0]) + "." + quoteName(name);
+        parts = List.of(table[0], name);
+        fullName = getFullName(parts);
 
         Map<String, Type> types = readTypes(reader, id);
         for (String[] row : reader.read("SELECT a.attname::text, a.atttypid::text, pg_catalog.format_type(a.atttypid, a.atttypmod),"
@@ -154,8 +159,7 @@ final class SQLUndoTablePostgreSQL extends SQLUndoTable {
             + " JOIN pg_catalog.pg_attribute p ON p.attrelid = f.confrelid AND p.attnum = k.parent"
             + " WHERE f.contype = 'f' AND f.conparentid = 0 AND f.conrelid IN " + family + " AND f.confrelid IN " + family
             + " ORDER BY f.oid, k.n")) {
-            checkSelfReferenceAction(target, row[3]);
-            addSelfReferenceColumn(row[0], row[1], row[2], row[4], references);
+            addSelfReferenceColumn(row[0], row[1], row[2], row[3], row[4], references);
         }
         if (target.update() && target.setColumns() != null) {
             for (SQLAffectedRowsQuery.Name set : target.setColumns()) {
@@ -256,6 +260,45 @@ final class SQLUndoTablePostgreSQL extends SQLUndoTable {
             i = next;
         }
         return result.append('\'').toString();
+    }
+
+    @NotNull
+    @Override
+    String quote(@NotNull String name) {
+        return quoteName(name);
+    }
+
+    /**
+     * The server keeps a copy of a key for each partition on both sides: only the topmost ones pointing at the table or its
+     * partitions are taken. What a key does is done by its triggers, which can be disabled, also for the whole session
+     * ({@code session_replication_role}); with some of the partitions disabled it is not known for which rows it acts.
+     */
+    @NotNull
+    @Override
+    List<String[]> readReferrerRows(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        String table = "to_regclass(" + SQLUndoText.quote(getFullName(parts)) + ")";
+        String family = "(SELECT " + table + "::oid UNION SELECT t.relid::oid FROM pg_catalog.pg_partition_tree(" + table + ") t)";
+        return reader.read("SELECT f.oid::text, n.nspname::text, c.relname::text, a.attname::text, p.attname::text,"
+            + " CASE f.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE '' END,"
+            + " CASE f.confupdtype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE '' END,"
+            + " (g.enabled = g.total AND a.attcollation = p.attcollation AND has_table_privilege(f.conrelid, 'SELECT')"
+            + " AND NOT (c.relrowsecurity AND row_security_active(c.oid)))::text,"
+            + " rn.nspname::text, r.relname::text"
+            + " FROM pg_catalog.pg_constraint f"
+            + " JOIN pg_catalog.pg_class c ON c.oid = f.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+            + " JOIN pg_catalog.pg_class r ON r.oid = f.confrelid JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace"
+            + " CROSS JOIN LATERAL (WITH RECURSIVE d(id) AS (SELECT f.oid"
+            + " UNION SELECT x.oid FROM pg_catalog.pg_constraint x JOIN d ON x.conparentid = d.id)"
+            + " SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE t.tgenabled = 'A' OR t.tgenabled ="
+            + " CASE WHEN current_setting('session_replication_role') = 'replica' THEN 'R' ELSE 'O' END) AS enabled"
+            // 8: fires on DELETE
+            + " FROM d JOIN pg_catalog.pg_trigger t ON t.tgconstraint = d.id WHERE t.tgrelid IN " + family + " AND t.tgtype & 8 <> 0) g"
+            + " CROSS JOIN LATERAL unnest(f.conkey, f.confkey) WITH ORDINALITY k(child, parent, n)"
+            + " JOIN pg_catalog.pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = k.child"
+            + " JOIN pg_catalog.pg_attribute p ON p.attrelid = f.confrelid AND p.attnum = k.parent"
+            + " WHERE f.contype = 'f' AND f.confrelid IN " + family + " AND g.enabled > 0"
+            + " AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint u WHERE u.oid = f.conparentid AND u.confrelid IN " + family + ")"
+            + " ORDER BY f.oid, k.n");
     }
 
     @NotNull
