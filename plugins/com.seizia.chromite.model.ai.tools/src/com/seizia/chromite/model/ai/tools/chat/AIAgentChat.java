@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.model.ai.tools.chat;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 import com.seizia.chromite.model.ai.AIFunctionCall;
@@ -23,6 +24,7 @@ import com.seizia.chromite.model.ai.AIFunctionResult;
 import com.seizia.chromite.model.ai.AIFunctionType;
 import com.seizia.chromite.model.ai.AIMessage;
 import com.seizia.chromite.model.ai.AITextUtils;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.tools.AgentJson;
 import org.jkiss.code.NotNull;
@@ -73,6 +75,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-27 호출의 되돌리기 스크립트({@link Entry#getUndoScript}, 저장됨, 모델에는 보내지 않음) (작업 767, docs/chromite/undo-script.md
  *   "Chromite Agent")
+ * - 2026-12-27 저장하는 대화에서 도구 호출의 문장에 적힌 비밀번호를 가림 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  */
 public final class AIAgentChat {
 
@@ -648,9 +651,20 @@ public final class AIAgentChat {
         return tokens;
     }
 
+    /**
+     * The conversation as saved. The passwords in the statements of its tool calls are masked; the running conversation keeps
+     * them, because a provider gets back the calls its model made as they were.
+     */
     @NotNull
     String toJson() {
-        return AgentJson.GSON.toJson(this);
+        JsonObject json = AgentJson.GSON.toJsonTree(this).getAsJsonObject();
+        for (JsonElement entry : json.getAsJsonArray("entries")) { //$NON-NLS-1$
+            JsonElement arguments = entry.getAsJsonObject().get("arguments"); //$NON-NLS-1$
+            if (arguments != null) {
+                AISecretMask.maskJson(arguments);
+            }
+        }
+        return AgentJson.GSON.toJson(json);
     }
 
     @Nullable

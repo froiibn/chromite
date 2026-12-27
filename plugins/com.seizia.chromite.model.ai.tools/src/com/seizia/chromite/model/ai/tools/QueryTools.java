@@ -121,6 +121,8 @@ import java.util.Map;
  *   (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 {@code runSql}의 {@code expectedRows}: 모델이 예상한 행 수가 센 수나 바뀐 수와 다르면 질문과 결과가 알림
  *   (작업 807, docs/chromite/ai-agent.md "데이터 변경")
+ * - 2026-12-27 {@code getEditorHistory}가 이름이 비밀인 매개변수에 넣은 값을 보내지 않음 (결함 811, docs/chromite/ai-agent.md
+ *   "문장에 적힌 비밀번호 가리기")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -468,6 +470,15 @@ public class QueryTools extends AgentTool
                 }
                 if (query != null && query.length() > limits.maxCellChars()) {
                     entry.addProperty("query", query.substring(0, AITextUtils.characterEnd(query, limits.maxCellChars())) + "...");
+                }
+                if (entry.get("parameters") instanceof JsonArray parameters) {
+                    // The value bound to :password of ALTER USER ... IDENTIFIED BY :password
+                    for (JsonElement parameter : parameters) {
+                        String name = parameter.isJsonObject() ? string(parameter.getAsJsonObject(), "name") : null;
+                        if (name != null && AISecretMask.isSecretName(name)) {
+                            parameter.getAsJsonObject().addProperty("value", "***");
+                        }
+                    }
                 }
                 if (entry.has("time")) {
                     entry.addProperty("time", java.time.Instant.ofEpochMilli(entry.get("time").getAsLong()).toString());

@@ -27,6 +27,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.AIUsage;
 import com.seizia.chromite.model.ai.agent.AIAgentProviders;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.registry.AISettingsEventListener;
 import com.seizia.chromite.model.ai.registry.AISettingsManager;
@@ -149,6 +150,7 @@ import java.util.Set;
  * - 2026-12-27 보내지 못한 중지를 상태 줄에 알리고, 다시 누르면 다시 보냄 (작업 787,
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 도구 카드의 되돌리기 스크립트 링크({@link Host#openUndoScript}) (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 쿼리 창의 문장을 묻는 글에서 그 문장의 비밀번호를 가림 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -1906,7 +1908,8 @@ final class AiAssistantPanel extends JPanel {
             }
             connectionChanged(getCurrentDatabase(editor));
         }
-        send(NLS.bind(AiMessages.ai_ask_prompt, sql), null);
+        // The query window keeps the statement; only the copy that goes to the provider is masked
+        send(NLS.bind(AiMessages.ai_ask_prompt, AISecretMask.maskStatements(sql)), null);
     }
 
     //////////////////////////////////////////////////////////

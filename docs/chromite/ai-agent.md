@@ -1025,7 +1025,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
   객체 관리자의 CREATE(`DBStructUtils.generateObjectDDL`, 중첩 개체·주석 포함)다.
 - DDL 탭과 다른 점: SQL Server DDL 탭은 글 앞에 `USE <db>` 배치와 끝의 `GO`를 둔다. 붙여 실행할 때 개체의 DB에서 돌게 하는 화면 쪽 감싸기
   (`SourceScripts.inObjectDatabase`)라 도구의 글에는 없다. 줄바꿈은 생성기 그대로(CRLF가 섞일 수 있음)이고 DDL 탭은 LF로 보인다. 외부 서버의
-  비밀번호 같은 옵션 값은 `***`다("저장된 비밀번호 가리기").
+  비밀번호 같은 옵션 값과 본문의 문장에 적힌 비밀번호는 `***`다("저장된 비밀번호 가리기", "문장에 적힌 비밀번호 가리기").
 - 전에는 개체 종류를 `DBSEntity`로 갈라 표 DDL 생성기로 보냈다. 모델의 엔터티에는 표가 아닌 것도 있어 PostgreSQL 시퀀스는
   "Can't generate DDL: table editor not found"였고 뷰·구체화된 뷰는 DDL 탭과 다른 글이었다. 이름은 `getChild`로만 찾아 루틴, 트리거, 형식, 인덱스,
   SQL Server·MariaDB·Oracle의 시퀀스, 동의어, 이벤트를 찾지 못했다(결함 564). 표는 표 DDL 생성기(`DBStructUtils.generateTableDDL`, 중첩 개체·주석
@@ -1475,7 +1475,7 @@ SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도
 | `operation` | 합친 도구의 작업(`plugin.xml`의 `operationParameter`: `changeSchema`의 `operation`, `getTopQueries`의 `source`). 2026-11-15부터 |
 | `calledAs` | 옛 ID(별칭)로 부른 호출의 그 ID. 26.1.x의 기록에만 있다(26.2.0에서 별칭과 함께 지움) |
 | `connectionId`, `connectionName` | 연결(없으면 생략) |
-| `arguments` | 인수. 이름에 password·secret·token·key·credential이 들어가면 `***`, 긴 문자열은 2,000자에서 자름(두 반쪽 문자는 가르지 않음, 위 "모델에 가지 않는 글의 자르기") |
+| `arguments` | 인수. 이름에 password·secret·token·key·credential이 들어가면 `***`, 문장에 적힌 비밀번호도 `***`(아래 "문장에 적힌 비밀번호 가리기"), 긴 문자열은 2,000자에서 자름(두 반쪽 문자는 가르지 않음, 위 "모델에 가지 않는 글의 자르기") |
 | `permission`, `reason` | 정책 판정과 이유 |
 | `outcome` | `SUCCESS`, `ERROR`, `DENIED`, `BLOCKED`, `READ_ONLY`, `CANCELED`, `INVALID` |
 | `durationMs`, `error` | 실행 시간, 오류 문구(부분 실패면 도구 결과의 `error`와 같은 요약, 아래 "배치의 부분 실패") |
@@ -1534,7 +1534,8 @@ claude mcp add --transport http chromite http://127.0.0.1:47821/mcp --header "Au
 ## 보안
 
 - **비밀 없음**: 도구는 비밀번호, 인증 속성, SSH 키·암호, 프록시 비밀번호를 돌려주지 않는다. `getConnectionInfo`는 인증 속성 가운데 사용자 이름만 낸다.
-  감사 기록도 비밀 이름의 인수를 지운다. 개체 정의·주석·오류 글에 섞인 비밀번호는 가린다(아래 "저장된 비밀번호 가리기").
+  감사 기록도 비밀 이름의 인수를 지운다. 개체 정의·주석·오류 글에 섞인 비밀번호와 문장에 적힌 비밀번호는 가린다(아래 "저장된 비밀번호 가리기",
+  "문장에 적힌 비밀번호 가리기").
 - **로컬만**: MCP 서버는 루프백에만 묶고, 토큰과 Origin/Host 검사를 함께 한다. 꺼진 것이 기본이다.
 - **쓰기 확인 기본**: WRITE·DANGEROUS는 기본 확인, 운영 연결은 기본 막힘, 읽기 전용 연결은 늘 막힘. 화면이 없으면 확인은 거부다.
 - **읽기 보호**: 읽기 도구는 분류기 + 읽기 전용 트랜잭션 + 롤백으로 실행한다(위 "읽기 전용 보호").
@@ -1574,10 +1575,43 @@ claude mcp add --transport http chromite http://127.0.0.1:47821/mcp --header "Au
 - 남는 것: ClickHouse 비밀번호에 `')` 다음 `;`이나 줄바꿈이 들어 있으면 PostgreSQL 목록의 끝과 구별할 수 없어 그 뒤가 남는다. 따옴표 없는 값과 URL의
   비밀번호는 공백에서 끝난다. 외부 개체의 이름이나 값에 `COMMENT '`(또는 `CONNECTION='`)와 `secret '`처럼 끝나는 글이 함께 들어 있으면 그 뒤의
   비밀번호가 남을 수 있다.
-- 가리지 않는 것: 쿼리 문장, 쿼리 결과(`pg_user_mappings`나 `mysql.servers`를 조회한 결과 포함), 뷰·루틴·트리거·패키지의 정의, 에이전트 작업의 명령, 오류
-  로그. 사용자가 쓴 글과 데이터이고, 본문을 가리면 에이전트가 고쳐 실행할 때 개체가 망가진다. 개인정보 페이지에 적혀 있다.
+- 쿼리 문장, 뷰·루틴·트리거·패키지의 본문, 에이전트 작업의 명령, 오류 로그, 쿼리 결과의 글은 다음 절의 방법으로 가린다. 값만 있는 결과
+  (`pg_user_mappings`의 `password=…` 한 칸, `mysql.servers`의 `Password` 열)는 데이터라 가리지 않는다.
 - 닿지 않는 것(코드로 확인, 사용자 매핑은 실행으로도): PostgreSQL 사용자 매핑은 외부 서버 노드 아래에 있어 이름 찾기가 닿지 않는다. 역할 정의에는 비밀번호가 없고, Oracle
   DB 링크 모델에는 사용자와 호스트만 있다. SSH 오류 글에는 서버 주소와 키 파일 경로만 있다.
+
+### 문장에 적힌 비밀번호 가리기 (2026-12-27, 결함 811)
+
+`CREATE USER kim IDENTIFIED BY '…'` 같은 문장에는 비밀번호가 글로 적혀 있다. 그런 문장이 감사 기록과 저장된 대화에 그대로 남고, 도구 결과에 실려 AI
+제공자로 갔다. `AISecretMask.maskStatements`가 비밀번호 자리를 `***`로 바꾼다. 찾는 일은 `StatementSecrets`가 한다.
+
+| 새던 곳 | 가리는 자리 |
+|---|---|
+| 도구 결과: `getEditorHistory`(쿼리, 오류), `getQueryWindowText`, `getObjectDdl`과 `getRoutineSource`의 본문, 세션·잠금·느린 쿼리·계획·교착 상태의 문장, 에이전트 작업의 명령, 라이브러리의 SQL, `runScript`의 문장, 쿼리 결과의 글 | `AIToolExecutor.finish` 한 곳(채팅과 MCP). `getRoutineSource`는 줄 번호를 붙이기 전에(`DiagnosticPostProcessor.numbered`) |
+| `getEditorHistory`의 매개변수 값(`:password`에 넣은 값) | `QueryTools.history`: 이름이 비밀 이름이면 값이 `***` |
+| 오류 글이 인용하는 문장의 일부(`near 'x'`) | `AIToolExecutor.finish`: 실패한 호출의 문장에서 찾은 비밀번호를 오류에서도 가린다 |
+| 감사 기록의 인수(`sql`, `script`, `text`) | `AIToolAuditLog.newEntry`, 2,000자에서 자르기 전 |
+| 저장된 대화(`.metadata/chromite-ai/chats`)의 도구 호출 | `AIAgentChat.toJson` |
+| 쿼리 창의 "Ask Chromite Agent"가 만드는 질문 | `AiAssistantPanel.askAbout` |
+| `@ai`에 보내는 뷰 정의, 엔진의 디버그 로그 | `AISchemaGeneratorImpl`, `AIAssistantImpl` |
+
+- **사본만 가린다.** 실행하는 문장, 사용자에게 묻는 확인 창, 쿼리 창의 글, 쿼리 기록 파일은 그대로다.
+- **낱말이 아니라 자리로 찾는다.** `CREATE TABLE users (password varchar(50), secret_key text)`처럼 열 이름이 `password`인 표·뷰·인덱스·루틴·주석은
+  바뀌지 않는다. 가리는 자리: 계정 문장(CREATE/ALTER USER·LOGIN·ROLE, `GRANT … IDENTIFIED BY`, `SET PASSWORD`), CREDENTIAL, DATABASE LINK,
+  SUBSCRIPTION, USER MAPPING과 SERVER의 OPTIONS, BACKUP/RESTORE와 키·인증서의 PASSWORD 절, 로그인 프로시저(`sp_addlogin`, `sp_password`, 연결된
+  서버의 로그인), `OPENROWSET`, SQL*Plus의 `CONNECT`, 문자열 안의 연결 문자열과 URL.
+- **값의 모양:** `'…'`, `N'…'`, `E'…'`, `$$…$$`, `"…"`, 따옴표 없는 Oracle 비밀번호, `REPLACE "옛 비밀번호"`, `IDENTIFIED WITH 플러그인 BY/AS`, 해시.
+- **끝이 분명하지 않으면 그 문장의 나머지를 자른다.** 문장마다 따로 보므로 다음 문장은 남는다. 문장의 시작에서 온 것이 아닌 글(영어 설명)은 자르지 않고
+  따옴표 값만 가린다.
+- **토크나이저를 따로 둔 이유:** 쿼리 창의 것은 방언과 연결된 데이터 소스가 필요한데, 기록에는 연결되지 않은 연결의 문장이 온다. 역슬래시는 DB마다 뜻이
+  달라 두 가지로 읽고 둘 다 가린다. 문자열과 주석 안의 SQL(동적 SQL, 함수 본문)도 네 겹까지 읽는다. 1 MB 글에서 24가지 꼴 모두 0.1초 안에 끝난다.
+- **가린 글을 되돌려 실행하지 못한다.** 모델은 `***`가 든 글을 받으므로 그대로 고쳐 실행하면 비밀번호가 `***`로 바뀐다. 그래서 WRITE·DANGEROUS 호출의
+  글에서 비밀번호 자리가 `***`이면 묻기 전에 `INVALID`로 거절한다. `openInEditor`로 열어 사용자가 채우는 길은 남는다.
+- **가리지 않는 것:**
+  - 데이터 문장의 값(`UPDATE users SET password = 'x'`, `WHERE password = 'x'`)과 `mysql.servers`의 열처럼 값만 있는 결과.
+  - 사용자가 채팅이나 `@ai`에 직접 적은 글과 모델의 답. 실행 중인 대화는 모델이 스스로 만든 도구 호출을 그 제공자에게 그대로 돌려준다.
+  - 이름 없이 순서로만 적는 비밀번호(ClickHouse `MySQL('host', 'db', 'table', 'user', 'password')`), 작업 명령의 `sqlcmd -P`, SQLite `PRAGMA key`.
+- 이미 저장된 감사 기록과 대화는 고치지 않는다. 옛 기록에는 비밀번호가 남아 있을 수 있다.
 
 ## 엔진
 
@@ -3762,6 +3796,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 문장에 적힌 비밀번호를 감사 기록, 저장된 대화, AI 제공자와 MCP 클라이언트로 가는 글에서 가림(결함 811,
+  `chromite/task-811-secret-mask`, 위 "문장에 적힌 비밀번호 가리기"). 비밀번호 자리에 `***`를 적은 쓰기 호출은 거절한다. 옛 기록은 그대로 둔다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 도구의 결과와 오류 글, 감사 기록, 저장된 대화, "Ask Chromite Agent", `@ai`의 뷰 설명.
 - 2026-12-27 데이터를 바꾸는 순서를 지시문과 도구 설명에 넣고 `runSql`에 `expectedRows`를 더함(작업 807, `chromite/task-807-agent-data-change`, 위 "데이터 변경").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 채팅과 MCP의 지시문, `runSql`의 인수와 결과, 에이전트 호출의 확인 대화상자, 쿼리 창의 실행 확인 질문의 행 수 줄.
 - 2026-12-27 `runSql`과 문장이 하나인 `runScript`의 질문에 바뀔 행과 되돌리기 스크립트(작업 767, `chromite/task-767-undo-agent`, [undo-script.md](undo-script.md) "Chromite Agent").

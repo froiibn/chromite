@@ -16,9 +16,14 @@
  */
 package com.seizia.chromite.model.ai.agent;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,9 +33,11 @@ import java.util.regex.Pattern;
  * 설계: 외부 표·외부 서버의 옵션, 표의 {@code CONNECTION}·주석, 연결 URL은 다른 서버의 비밀번호를 담을 수 있는데, 도구 결과는 AI 제공자로 간다.
  * 화면의 DDL 탭은 그대로여야 하므로 모델이나 DDL 생성기가 아니라 도구가 결과를 만들 때 이 클래스로 가린다. 글만 보고 찾는 까닭은 도구가 DB 종류를
  * 모르고, 정의 글이 서버({@code SHOW CREATE TABLE})나 드라이버에서 이미 만들어져 오기 때문이다. 비밀번호가 놓이는 자리만 고른다: 열 이름이
- * {@code password}인 표의 기본값이나 CHECK 조건은 비밀번호가 아니라 정의다. 값의 끝이 분명하지 않으면 더 넓게 가린다. 쿼리 문장, 루틴·트리거·뷰의
- * 본문, 쿼리 결과에는 쓰지 않는다: 사용자가 쓴 글과 데이터이고, 가린 본문을 다시 실행하면 개체가 망가진다
- * (docs/chromite/ai-agent.md "저장된 비밀번호 가리기").
+ * {@code password}인 표의 기본값이나 CHECK 조건은 비밀번호가 아니라 정의다. 값의 끝이 분명하지 않으면 더 넓게 가린다
+ * (docs/chromite/ai-agent.md "저장된 비밀번호 가리기"). 사용자나 에이전트가 쓴 문장, 루틴·트리거·뷰의 본문, 쿼리 결과의 글에는
+ * {@link #maskStatements}를 쓴다: 계정·자격 증명 문장의 값만 가리고 나머지는 그대로 둔다. 저장하거나 보내는 사본만 가리고, 실행하는 문장과
+ * 사용자에게 묻는 글은 그대로다. 가린 글을 받은 모델이 {@code ***}를 되돌려 보내 실행하지 않도록 {@link #hasPlaceholder}로 찾는다
+ * (docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기").
  *
  * 변경 이력:
  * - 2026-12-24 최초 작성 (작업 703)
@@ -38,10 +45,12 @@ import java.util.regex.Pattern;
  *   남던 문제. 글자를 담는 반복은 되돌아가지 않는 수량자({@code *+})로 쓴다: 긴 글에서 느려지거나 스택이 넘치지 않는다
  * - 2026-12-25 앞의 이름이나 값이 {@code token '}처럼 끝나도 그 뒤의 진짜 비밀번호를 가림 (결함 713): 외부 서버의 DDL에 TYPE과 VERSION의 글이
  *   생겨 그런 자리가 늘었다
+ * - 2026-12-27 SQL 문장의 비밀번호를 가림({@link #maskStatements}): 에이전트가 실행한 {@code CREATE USER ... IDENTIFIED BY}가 감사 기록에, 쿼리
+ *   기록의 같은 문장이 AI 제공자에 그대로 갔다 (결함 811)
  */
 public final class AISecretMask {
 
-    private static final String MASK = "***"; //$NON-NLS-1$
+    private static final String MASK = StatementSecrets.MASK;
 
     private static final String SECRET_WORD =
         "(?:password|passwd|passphrase|pwd|secret|token|credentials?|" + //$NON-NLS-1$
@@ -85,6 +94,15 @@ public final class AISecretMask {
     // user:x@host without the scheme, as a driver's parser quotes a part of the URL
     private static final Pattern HOST_USER = Pattern.compile(
         "(?<![\\w.%+\\-])(?:(?<![:/])[\\w.%+\\-]++|\\w*+[.%+\\-][\\w.%+\\-]++):(?=[^@])"); //$NON-NLS-1$
+    // Another property of a connection string beside the password: Server=x;Password=y, host=x password=y. Without one, or with
+    // the words of a statement or more than one line, the text is SQL (SET password = x, a function's body)
+    private static final Pattern CONNECTION_PROPERTY = Pattern.compile(
+        "(?i)(?<![\\w.@])(?:host|hostaddr|server|data source|address|addr|network address|dsn|driver|provider|uid|user id|user|" + //$NON-NLS-1$
+            "username|dbname|database|initial catalog|port|aws_access_key_id)\\s?=\\s?[^\\s=]"); //$NON-NLS-1$
+    private static final Pattern STATEMENT_WORD = Pattern.compile(
+        "(?i)[\\r\\n]|(?<!\\w)(?:set|where|select|insert|update|delete|begin|then|return)(?!\\w)"); //$NON-NLS-1$
+    // A masked URL or connection string
+    private static final Pattern MASKED_CONNECTION = Pattern.compile("(?i):\\*{3}@|(?:" + SECRET_WORD + ")\\s?=\\s?\\*{3}"); //$NON-NLS-1$ //$NON-NLS-2$
     // jdbc:cubrid:host:port:database:user:x:
     private static final Pattern CUBRID_USER = Pattern.compile("(?i)(\\bcubrid:(?:[^:\\s]*:){4})[^:\\s]+(?=:)"); //$NON-NLS-1$
 
@@ -177,6 +195,92 @@ public final class AISecretMask {
     @Nullable
     public static String maskNullable(@Nullable String text) {
         return text == null ? null : maskConnectionText(text);
+    }
+
+    /**
+     * SQL text (statements, a script, a part of one, a routine's body, or any text that may hold them) with the credentials
+     * that its statements introduce masked: the passwords of accounts, database links, credentials, keys and backups, of
+     * connection strings and URLs. A column that is only named {@code password}, and the data of a statement, stay.
+     */
+    @NotNull
+    public static String maskStatements(@NotNull String text) {
+        return maskUrls(new StatementSecrets(text).getMasked());
+    }
+
+    /**
+     * An error text with the credentials masked: the ones of a URL, of a statement it quotes, and the ones of the statement
+     * that failed, which a server quotes in part ({@code syntax error near 'x'}).
+     *
+     * @param statements texts of the call that failed
+     */
+    @NotNull
+    public static String maskError(@NotNull String error, @NotNull Collection<String> statements) {
+        String result = maskStatements(maskConnectionText(error));
+        for (String statement : statements) {
+            result = new StatementSecrets(statement).maskIn(result);
+        }
+        return result;
+    }
+
+    /**
+     * Whether a statement has the mask itself where a credential stands: it was written from a masked text, and running it
+     * would set {@code ***} as the password.
+     */
+    public static boolean hasPlaceholder(@NotNull String text) {
+        return text.contains(MASK) && (MASKED_CONNECTION.matcher(text).find() || new StatementSecrets(text).hasPlaceholder());
+    }
+
+    /**
+     * Whether a name (a parameter of a query) ends in a word for a credential: {@code password}, {@code new_password}, {@code api_key}.
+     */
+    public static boolean isSecretName(@NotNull String name) {
+        return StatementSecrets.isSecretName(name);
+    }
+
+    /**
+     * {@link #maskStatements} for every text inside a JSON value; the objects and arrays are changed in place.
+     *
+     * @return the value to use instead, the same one when it holds no credential
+     */
+    @NotNull
+    public static JsonElement maskJson(@NotNull JsonElement value) {
+        if (value.isJsonObject()) {
+            for (Map.Entry<String, JsonElement> member : value.getAsJsonObject().entrySet()) {
+                member.setValue(maskJson(member.getValue()));
+            }
+        } else if (value.isJsonArray()) {
+            JsonArray array = value.getAsJsonArray();
+            for (int i = 0; i < array.size(); i++) {
+                array.set(i, maskJson(array.get(i)));
+            }
+        } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            String text = value.getAsString();
+            String masked = maskStatements(text);
+            return masked.equals(text) ? value : new JsonPrimitive(masked);
+        }
+        return value;
+    }
+
+    // user:x@host behind a scheme. A / ends the user, so that the @ of a path (https://host:80/@name) is none
+    @NotNull
+    private static String maskUrls(@NotNull String text) {
+        return text.contains("://") ? replaceUser(Source.CONNECTION.urlUser, Source.CONNECTION.hostPassword, text) : text; //$NON-NLS-1$
+    }
+
+    /**
+     * The inside of a string in a statement: the passwords of a connection string (a linked server's provider string, dblink,
+     * a subscription). A parameter in their place ({@code password=@p}) stays.
+     */
+    @NotNull
+    static String maskConnectionString(@NotNull String text) {
+        if (!text.contains("=") || !CONNECTION_PROPERTY.matcher(text).find() || STATEMENT_WORD.matcher(text).find()) { //$NON-NLS-1$
+            return text;
+        }
+        return Source.CONNECTION.assignment.matcher(text).replaceAll(m -> {
+            String value = text.substring(m.end(1), m.end());
+            boolean parameter = value.isEmpty() || "@:?$%&{".indexOf(value.charAt(0)) >= 0 && !value.startsWith("{"); //$NON-NLS-1$ //$NON-NLS-2$
+            return Matcher.quoteReplacement(parameter ? m.group() : m.group(1) + MASK);
+        });
     }
 
     @NotNull
