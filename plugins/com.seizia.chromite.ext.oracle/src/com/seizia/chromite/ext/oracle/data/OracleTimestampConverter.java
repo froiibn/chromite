@@ -30,11 +30,13 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoField;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -53,6 +55,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 TIMESTAMP WITH LOCAL TIME ZONE을 데이터베이스 시간대에서 바꿈. 전에는 JVM 시간대로 저장된 값으로 읽어, 데이터베이스가 UTC이고
  *   PC가 서울이면 9시간 이르게 보이고 그대로 저장됐다 (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
  * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글 (작업 912, docs/chromite/bc-dates.md)
+ * - 2026-12-28 Oracle의 달력에 없거나 다른 날이 되는 날짜를 가려냄({@link #isOracleDate}) (작업 968, docs/chromite/bc-dates.md "다른 달력의 날짜")
  * - 2026-12-28 초가 있는 오프셋의 리터럴이 같은 순간을 가리킴 (작업 939, docs/chromite/offset-seconds.md)
  */
 public class OracleTimestampConverter {
@@ -60,6 +63,10 @@ public class OracleTimestampConverter {
     private static final String TO_TIMESTAMP_METHOD_NAME = "timestampValue";
     private static final String TO_OFFSET_DATE_TIME_METHOD_NAME = "offsetDateTimeValue";
     private static final String SESSION_TIME_ZONE_METHOD_NAME = "getSessionTimeZone";
+    // 4712 BC
+    private static final int FIRST_YEAR = -4711;
+    private static final LocalDate JULIAN_END = LocalDate.of(1582, 10, 5);
+    private static final LocalDate GREGORIAN_START = LocalDate.of(1582, 10, 15);
     private static final Pattern YEAR = Pattern.compile("^(-?\\d+)(?=-)");
     // The driver writes +09:00 as GMT+9:00 and -03:30 as GMT-3:0-30
     private static final Pattern OFFSET = Pattern.compile("(?:GMT)?([+-]?\\d{1,2}):0?([+-]?\\d{1,2})");
@@ -130,6 +137,50 @@ public class OracleTimestampConverter {
         } catch (DateTimeException e) {
             return null;
         }
+    }
+
+    /**
+     * Whether Oracle stores a value as the date it is. Oracle has the Julian calendar before 1582 as java.util.Date has, but
+     * counts the years 4 BC, 8 BC as leap years, Java 5 BC and 9 BC. It has no date before 4712 BC.
+     */
+    public static boolean isOracleDate(@NotNull Object value, int typeID) {
+        boolean localZone = typeID == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_LOCAL_TIMEZONE;
+        if (localZone || typeID == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_TIMEZONE) {
+            if (toLiteralValue(value) instanceof OffsetDateTime dateTime) {
+                return isOracleInstant(dateTime);
+            }
+            if (localZone && value instanceof Timestamp timestamp
+                && DateTimeDataFormatter.toOffsetDateTime(timestamp, 0).getYear() < FIRST_YEAR
+            ) {
+                // Stored in the zone of the database
+                return false;
+            }
+        }
+        Object local = DateTimeDataFormatter.toLocalValue(value);
+        return !DateTimeDataFormatter.isBC(local) || !DateTimeDataFormatter.isLeapDay(local);
+    }
+
+    /**
+     * The driver makes the UTC time of a value with an offset in the calendar of java.time and sends both. The server makes the
+     * wall time of it in its own calendar, which is the same one only if both have the same day next to it.
+     */
+    private static boolean isOracleInstant(@NotNull OffsetDateTime dateTime) {
+        LocalDate day = dateTime.toLocalDate();
+        LocalDate utcDay = dateTime.withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
+        LocalDate first = day.isBefore(utcDay) ? day : utcDay;
+        LocalDate last = day.isBefore(utcDay) ? utcDay : day;
+        if (first.getYear() < FIRST_YEAR || DateTimeDataFormatter.isBC(last) && DateTimeDataFormatter.isLeapDay(last)
+            || DateTimeDataFormatter.isBC(first) && DateTimeDataFormatter.isLeapDay(first)
+        ) {
+            return false;
+        }
+        if (first.equals(last) || !first.isBefore(GREGORIAN_START)) {
+            return true;
+        }
+        // From 28 February to 1 March in a leap year of Oracle, or in the days that October 1582 did not have
+        boolean leapDayBetween = first.getMonthValue() == 2 && last.getMonthValue() == 3 && first.getDayOfMonth() == 28
+            && first.get(ChronoField.YEAR_OF_ERA) % 4 == 0;
+        return !leapDayBetween && day.isBefore(JULIAN_END);
     }
 
     /**

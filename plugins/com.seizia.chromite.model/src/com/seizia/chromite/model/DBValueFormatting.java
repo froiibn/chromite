@@ -28,6 +28,7 @@ import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.*;
@@ -41,6 +42,8 @@ import java.math.BigInteger;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.ParseException;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
 import java.util.Collection;
 import java.util.Date;
 import java.util.Locale;
@@ -67,6 +70,8 @@ import java.util.regex.Pattern;
  *   "읽지 못한 값이 앞 행의 값이 되던 것")
  * - 2026-12-28 그 글이 배열과 이진 값도 값으로 보임 (작업 949, 같은 문서 "값이 될 수 없는 것")
  * - 2026-12-28 숫자가 아닌 글자도 그 글로 거절함: 열을 말하지 않았다 (작업 952, 같은 문서 "숫자 뒤에 남는 글자")
+ * - 2026-12-28 데이터베이스의 달력에 없는 날짜를 거절하는 글({@link #getOtherCalendarError})을 둠 (작업 968,
+ *   docs/chromite/bc-dates.md "다른 달력의 날짜")
  */
 public final class DBValueFormatting {
 
@@ -335,6 +340,22 @@ public final class DBValueFormatting {
         boolean binary = value instanceof byte[] || value instanceof DBDContent content && !ContentUtils.isTextContent(content);
         return new DBCException((binary ? "Binary value [" : "Value [") + cutErrorValue(getDefaultValueDisplayString(value, DBDDisplayFormat.UI)) +
             "] can't be read as a value of " + describeColumn(columnName, type));
+    }
+
+    /**
+     * The refusal of a date that the calendar of the database does not have or has as another day.
+     */
+    @NotNull
+    public static DBCException getOtherCalendarError(@NotNull Object value, @NotNull DBSAttributeBase column) {
+        String text = value.toString();
+        if (DateTimeDataFormatter.isBC(value)) {
+            // java.sql leaves the era out, java.time writes 44 BC as the year -43
+            text = (value instanceof TemporalAccessor temporal
+                ? String.format("%04d", temporal.get(ChronoField.YEAR_OF_ERA)) + text.replaceFirst("^-?\\d+", "")
+                : text) + DateTimeDataFormatter.BC_SUFFIX;
+        }
+        return new DBCException("Date [" + text + "] can't be stored in " + describeColumn(column.getName(), column) +
+            ": the calendar of the database does not have it or counts it as another day");
     }
 
     @NotNull

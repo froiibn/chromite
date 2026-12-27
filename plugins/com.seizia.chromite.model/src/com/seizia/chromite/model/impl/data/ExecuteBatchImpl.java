@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
@@ -69,6 +70,8 @@ import java.util.Map;
  *   docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  * - 2026-12-28 Chromite: 스크립트의 키 리터럴은 방언이 매개 변수를 그대로 둘 때도 방언에 물음. MySQL의 FLOAT 키는 리터럴만 바뀐다 (작업 931,
  *   docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
+ * - 2026-12-28 Chromite: 날짜 열이 거절한 글을 값 바인딩을 건너뛰는 넣기에서도 거절함. 바인딩만 거절해서 리터럴로 서버에 갔다 (작업 968,
+ *   docs/chromite/date-input.md)
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -350,6 +353,10 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
      */
     protected final void checkWrittenValues(@NotNull Object[] rowValues) throws DBCException {
         for (int i = 0; i < getWrittenAttributeCount(); i++) {
+            if (rowValues[i] instanceof DateTimeCustomValueHandler.RefusedText refused) {
+                // Binding refuses it too, but an INSERT with literals binds nothing
+                throw DBValueFormatting.getNotBoundError(refused, attributes[i]);
+            }
             DBSAttributeBase attribute = attributes[i] instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attributes[i];
             if (attribute instanceof DBSAttributeValueGuard guard) {
                 guard.checkWrittenValue(rowValues[i]);
