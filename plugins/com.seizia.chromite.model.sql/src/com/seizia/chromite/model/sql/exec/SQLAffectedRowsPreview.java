@@ -392,7 +392,7 @@ public final class SQLAffectedRowsPreview {
                 SQLUndoScript script = SQLUndoScript.create(context.getDataSource(), reader, rowsQuery, query.getText());
                 double size = script.checkSize(reader);
                 if (script.hasChildRows()) {
-                    script.readAll((text, rowReader) -> execute(session, text, 0, SAVE_FETCH_SIZE, rowReader), count, size);
+                    script.readAll(reader, (text, rowReader) -> execute(session, text, 0, SAVE_FETCH_SIZE, rowReader), count, size);
                     checkCanceled(monitor);
                     unsavedTables.addAll(script.getChildRows().unsaved());
                     if (!knownUnsaved.containsAll(unsavedTables)) {
@@ -455,9 +455,10 @@ public final class SQLAffectedRowsPreview {
     ) throws DBException {
         try {
             SQLUndoScript.checkCount(count);
-            SQLUndoScript script = SQLUndoScript.create(context.getDataSource(), getReader(session), rowsQuery, query.getText());
+            SQLUndoTable.Reader reader = getReader(session);
+            SQLUndoScript script = SQLUndoScript.create(context.getDataSource(), reader, rowsQuery, query.getText());
             if (count > 0 && script.hasChildRows()) {
-                script.findChildRows((text, rowReader) -> execute(session, text, 0, SAVE_FETCH_SIZE, rowReader), count);
+                script.findChildRows(reader, (text, rowReader) -> execute(session, text, 0, SAVE_FETCH_SIZE, rowReader), count);
                 checkCanceled(session.getProgressMonitor());
                 receiver.childRowsFound(script.getChildRows());
             }

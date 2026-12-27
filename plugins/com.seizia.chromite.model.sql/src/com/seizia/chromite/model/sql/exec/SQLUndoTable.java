@@ -25,6 +25,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
+import java.math.BigInteger;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -57,6 +58,7 @@ import java.util.Set;
  *   ({@link #transactional}), 중복을 말없이 처리하는지({@link #conflictActions}) (작업 766)
  * - 2026-12-27 테이블을 가리키는 외래 키({@link #readReferrers})와 자기 참조의 ON DELETE 동작을 읽음. 그런 테이블의 DELETE를 거절하던 것은
  *   {@link SQLUndoChildRows}가 대신함 (작업 768)
+ * - 2026-12-27 말없이 다른 값을 줄 수 있는 서버의 값을 모두 증명함({@link SQLUndoValueCheck}) (작업 850)
  * - 2026-12-27 거절의 이유를 {@link SQLUndoRefusedException.Reason}으로도 알림. 글은 그대로다 (작업 833)
  */
 abstract class SQLUndoTable {
@@ -93,8 +95,19 @@ abstract class SQLUndoTable {
      * @param expressions what the SELECT reads for a value, all texts or LOBs
      * @param size        an expression with the size of a value when the type has no small limit
      * @param comparable  {@code column = literal} finds exactly the row of this value
+     * @param maskable    the server may give another value than the one of the table without saying so
+     *                    ({@link SQLUndoValueCheck}); the first expression is NULL for NULL only
      */
-    record Codec(@NotNull List<String> expressions, @Nullable String size, boolean comparable, @NotNull LiteralWriter writer) {
+    record Codec(
+        @NotNull List<String> expressions,
+        @Nullable String size,
+        boolean comparable,
+        boolean maskable,
+        @NotNull LiteralWriter writer
+    ) {
+        Codec(@NotNull List<String> expressions, @Nullable String size, boolean comparable, @NotNull LiteralWriter writer) {
+            this(expressions, size, comparable, false, writer);
+        }
 
         @NotNull
         static Codec of(@NotNull String expression, @NotNull LiteralWriter writer) {
@@ -112,12 +125,17 @@ abstract class SQLUndoTable {
 
         @NotNull
         Codec sized(@NotNull String size) {
-            return new Codec(expressions, size, comparable, writer);
+            return new Codec(expressions, size, comparable, maskable, writer);
         }
 
         @NotNull
         Codec notComparable() {
-            return new Codec(expressions, size, false, writer);
+            return new Codec(expressions, size, false, maskable, writer);
+        }
+
+        @NotNull
+        Codec masked() {
+            return new Codec(expressions, size, comparable, true, writer);
         }
     }
 
@@ -327,7 +345,7 @@ abstract class SQLUndoTable {
     }
 
     /**
-     * An expression that finds a row again in the same transaction, null when {@link #checkRow} needs none.
+     * An expression that finds a row again in the same transaction, null when the values read are always those of the table.
      */
     @Nullable
     String getRowExpression() {
@@ -335,16 +353,30 @@ abstract class SQLUndoTable {
     }
 
     /**
-     * Checks the literals of one row on the server.
+     * A number that the server can compute for the value of the table too. Only with {@link #getRowExpression}, as the next two.
      *
-     * @param row    the value of {@link #getRowExpression}
-     * @param values the literals of the columns
-     * @return the first column whose literal does not find the row, null when all do
+     * @param texts what the expressions of the codec gave
      */
-    @Nullable
-    Column checkRow(@NotNull Reader reader, @NotNull String row, @NotNull List<Column> columns, @NotNull List<String> values)
-        throws DBException {
-        return null;
+    @NotNull
+    BigInteger getChecksum(@NotNull Column column, @NotNull String[] texts) {
+        return BigInteger.ZERO;
+    }
+
+    /**
+     * The checksum of the value does not tell it apart from others: its first text has to be compared too.
+     */
+    boolean isComparedWhole(@NotNull Column column, @NotNull String[] texts) {
+        return false;
+    }
+
+    /**
+     * Compares the values read with those of the table.
+     *
+     * @return the columns that have others
+     */
+    @NotNull
+    List<Column> findOtherValues(@NotNull Reader reader, @NotNull SQLUndoValueCheck.Batch batch) throws DBException {
+        return List.of();
     }
 
     final void addKeyColumn(@NotNull String key, @NotNull String column, boolean identifying, @NotNull KeyNames names) {
@@ -561,6 +593,15 @@ abstract class SQLUndoTable {
     @NotNull
     static SQLUndoRefusedException refuseColumns(@NotNull List<Column> columns) {
         return new SQLUndoRefusedException(NLS.bind(ModelSQLMessages.model_sql_undo_refused_columns,
+            String.join(", ", columns.stream().map(Column::name).toList())));
+    }
+
+    /**
+     * The values read are not those of the table.
+     */
+    @NotNull
+    static SQLUndoRefusedException refuseOtherValues(@NotNull List<Column> columns) {
+        return new SQLUndoRefusedException(NLS.bind(ModelSQLMessages.model_sql_undo_refused_other_values,
             String.join(", ", columns.stream().map(Column::name).toList())));
     }
 }

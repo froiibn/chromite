@@ -42,7 +42,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -74,6 +73,7 @@ import java.util.Set;
  * - 2026-12-27 값 읽기, 머리글, 글 쓰기를 결과 표의 저장({@link SQLUndoRowChanges})과 함께 씀 (작업 766)
  * - 2026-12-27 외래 키의 ON DELETE로 함께 지워지거나 바뀌는 행도 저장({@link SQLUndoChildRows}) (작업 768)
  * - 2026-12-27 ON CONFLICT가 있는 SQLite 테이블을 거절: REPLACE가 말없이 지운 행이 스크립트에 없었다 (작업 767)
+ * - 2026-12-27 서버가 가릴 수 있는 값을 첫 행만이 아니라 모든 행에서, 키까지 확인함({@link SQLUndoValueCheck}). 가린 값이 스크립트에 들어갔다 (작업 850)
  */
 public final class SQLUndoScript {
 
@@ -150,7 +150,7 @@ public final class SQLUndoScript {
     private final List<Column> columns;
     // What WHERE compares, empty for a DELETE
     private final List<Column> keys;
-    private final LiteralCheck literalCheck;
+    private final SQLUndoValueCheck valueCheck;
     // Null when the statement does nothing to other rows by a foreign key
     @Nullable
     private final SQLUndoChildRows childRows;
@@ -173,7 +173,7 @@ public final class SQLUndoScript {
         this.table = table;
         this.columns = columns;
         this.keys = keys;
-        this.literalCheck = new LiteralCheck(columns);
+        this.valueCheck = new SQLUndoValueCheck(table);
         this.childRows = childRows;
     }
 
@@ -300,15 +300,19 @@ public final class SQLUndoScript {
     /**
      * Finds the other rows without reading what the script writes.
      */
-    void findChildRows(@NotNull SQLUndoChildRows.RowSource source, long count) throws DBException {
-        List<String> expressions = new ArrayList<>();
-        addExpressions(expressions, childRows.getKeyColumns());
-        if (!expressions.isEmpty()) {
+    void findChildRows(@NotNull SQLUndoTable.Reader reader, @NotNull SQLUndoChildRows.RowSource source, long count) throws DBException {
+        if (!childRows.getKeyColumns().isEmpty()) {
+            List<String> expressions = new ArrayList<>();
+            int index = valueCheck.addExpression(expressions);
+            addExpressions(expressions, childRows.getKeyColumns());
             source.read(query.getRowsText(String.join(", ", expressions)), resultSet -> {
                 while (resultSet.nextRow()) {
-                    childRows.addRow(resultSet, 0);
+                    valueCheck.beginRow(resultSet, 0);
+                    childRows.addRow(resultSet, index, valueCheck);
+                    valueCheck.endRow();
                 }
             });
+            valueCheck.run(reader);
         }
         childRows.read(source, count, 0, 0, false, List.of());
     }
@@ -318,11 +322,13 @@ public final class SQLUndoScript {
      *
      * @param size what {@link #checkSize} gave
      */
-    void readAll(@NotNull SQLUndoChildRows.RowSource source, long count, double size) throws DBException {
+    void readAll(@NotNull SQLUndoTable.Reader reader, @NotNull SQLUndoChildRows.RowSource source, long count, double size)
+        throws DBException {
         long[] textSize = {0};
         int index = (table.getRowExpression() == null ? 0 : 1) + countExpressions(getReadColumns());
         source.read(getRowsText(), resultSet -> {
             while (resultSet.nextRow()) {
+                valueCheck.beginRow(resultSet, 0);
                 Row row = readRow(resultSet);
                 textSize[0] += row.statement().getBytes(StandardCharsets.UTF_8).length + 2;
                 if (statementRows.size() == count) {
@@ -332,12 +338,15 @@ public final class SQLUndoScript {
                     throw refuseSize();
                 }
                 statementRows.add(row);
-                childRows.addRow(resultSet, index);
+                childRows.addRow(resultSet, index, valueCheck);
+                valueCheck.endRow();
             }
         });
         if (statementRows.size() != count) {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_changed);
         }
+        // The other rows are found by these values
+        valueCheck.run(reader);
         childRows.read(source, count, size, textSize[0], true, List.of());
     }
 
@@ -423,9 +432,7 @@ public final class SQLUndoScript {
     @NotNull
     String getRowsText() {
         List<String> expressions = new ArrayList<>();
-        if (table.getRowExpression() != null) {
-            expressions.add(table.getRowExpression());
-        }
+        valueCheck.addExpression(expressions);
         addExpressions(expressions, getReadColumns());
         if (childRows != null) {
             addExpressions(expressions, childRows.getKeyColumns());
@@ -438,7 +445,8 @@ public final class SQLUndoScript {
      */
     static void addExpressions(@NotNull List<String> expressions, @NotNull List<Column> columns) {
         for (Column column : columns) {
-            expressions.add("CASE WHEN " + column.quotedName() + " IS NULL THEN 1 ELSE 0 END");
+            // An answer to the question for NULL could be another one than that of the table too
+            expressions.add(column.codec().maskable() ? "0" : "CASE WHEN " + column.quotedName() + " IS NULL THEN 1 ELSE 0 END");
             expressions.addAll(column.codec().expressions());
         }
     }
@@ -471,7 +479,9 @@ public final class SQLUndoScript {
                 if (++read > count) {
                     throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_changed);
                 }
+                valueCheck.beginRow(resultSet, 0);
                 Row row = readRow(resultSet);
+                valueCheck.endRow();
                 if (ordered) {
                     size += row.statement().length();
                     if (size > MAX_SIZE) {
@@ -529,56 +539,15 @@ public final class SQLUndoScript {
     }
 
     /**
-     * Checks literals of the rows written on the server where the database needs it.
+     * Proves the values of the rows written where the database needs it.
      */
     void checkValues(@NotNull SQLUndoTable.Reader reader) throws DBException {
-        literalCheck.run(table, reader);
-    }
-
-    /**
-     * The first literal of each column that is not NULL, to be checked on the server by the expression that finds its row again.
-     */
-    static final class LiteralCheck {
-        private final Map<String, Map<Column, String>> literals = new LinkedHashMap<>();
-        private final Set<Column> uncheckedColumns;
-
-        LiteralCheck(@NotNull Collection<Column> columns) {
-            uncheckedColumns = new LinkedHashSet<>(columns);
-        }
-
-        /**
-         * @param row the value of {@link SQLUndoTable#getRowExpression}, null when there is none
-         */
-        void add(@Nullable String row, @NotNull Column column, @NotNull String literal) {
-            if (row != null && uncheckedColumns.remove(column)) {
-                literals.computeIfAbsent(row, k -> new LinkedHashMap<>()).put(column, literal);
-            }
-        }
-
-        void run(@NotNull SQLUndoTable table, @NotNull SQLUndoTable.Reader reader) throws DBException {
-            for (Map.Entry<String, Map<Column, String>> entry : literals.entrySet()) {
-                Column wrong = table.checkRow(reader, entry.getKey(), List.copyOf(entry.getValue().keySet()), List.copyOf(entry.getValue().values()));
-                if (wrong != null) {
-                    throw SQLUndoTable.refuseColumns(List.of(wrong));
-                }
-            }
-        }
+        valueCheck.run(reader);
     }
 
     @NotNull
     private Row readRow(@NotNull DBCResultSet resultSet) throws DBException {
-        int index = 0;
-        String rowKey = null;
-        if (table.getRowExpression() != null) {
-            rowKey = readText(resultSet.getAttributeValue(index++));
-        }
-        Map<Column, String> values = readLiterals(resultSet, index, getReadColumns(), keys);
-        for (Column column : columns) {
-            String literal = values.get(column);
-            if (!literal.equals(NULL)) {
-                literalCheck.add(rowKey, column, literal);
-            }
-        }
+        Map<Column, String> values = readLiterals(resultSet, table.getRowExpression() == null ? 0 : 1, getReadColumns(), keys, valueCheck);
         List<String> written = columns.stream().map(values::get).toList();
         if (query.getTarget().update()) {
             return new Row(table, table.getUpdate(columns, written, keys, keys.stream().map(values::get).toList()), Map.of());
@@ -610,20 +579,24 @@ public final class SQLUndoScript {
      *
      * @param index the first column of the result set to read
      * @param keys  those of the columns that WHERE compares
+     * @param check takes the values, in the row that it began
      */
     @NotNull
     static Map<Column, String> readLiterals(
         @NotNull DBCResultSet resultSet,
         int index,
         @NotNull List<Column> columns,
-        @NotNull Collection<Column> keys
+        @NotNull Collection<Column> keys,
+        @NotNull SQLUndoValueCheck check
     ) throws DBException {
         Map<Column, String> literals = new HashMap<>();
         for (Column column : columns) {
             boolean key = keys.contains(column);
-            String literal = readLiteral(resultSet, index, column, key);
+            String literal = readLiteral(resultSet, index, column, key, check);
             if (key && literal.equals(NULL)) {
-                throw SQLUndoTable.refuseColumns(List.of(column));
+                // Keys are NOT NULL
+                throw column.codec().maskable() ? SQLUndoTable.refuseOtherValues(List.of(column))
+                    : SQLUndoTable.refuseColumns(List.of(column));
             }
             literals.put(column, literal);
             index += countExpressions(List.of(column));
@@ -636,7 +609,13 @@ public final class SQLUndoScript {
      * @return {@link #NULL} for NULL
      */
     @NotNull
-    static String readLiteral(@NotNull DBCResultSet resultSet, int index, @NotNull Column column, boolean key) throws DBException {
+    static String readLiteral(
+        @NotNull DBCResultSet resultSet,
+        int index,
+        @NotNull Column column,
+        boolean key,
+        @NotNull SQLUndoValueCheck check
+    ) throws DBException {
         if (SQLUndoTable.isTrue(readText(resultSet.getAttributeValue(index)))) {
             return NULL;
         }
@@ -644,11 +623,19 @@ public final class SQLUndoScript {
         for (int i = 0; i < texts.length; i++) {
             texts[i] = readText(resultSet.getAttributeValue(index + 1 + i));
         }
+        boolean maskable = column.codec().maskable();
+        if (texts[0] == null && maskable) {
+            check.add(column, texts);
+            return NULL;
+        }
         // The server gave no text for a value that is there: a value longer than it can convert
         String literal = texts[0] == null || !SQLUndoText.isReadable(texts[0]) ? null : column.codec().writer().write(texts, key);
         if (literal == null || literal.isBlank()) {
-            throw SQLUndoTable.refuseColumns(List.of(column));
+            // A blank for a number: Oracle gives that for a masked one
+            throw maskable && texts[0].isBlank() ? SQLUndoTable.refuseOtherValues(List.of(column))
+                : SQLUndoTable.refuseColumns(List.of(column));
         }
+        check.add(column, texts);
         return literal;
     }
 

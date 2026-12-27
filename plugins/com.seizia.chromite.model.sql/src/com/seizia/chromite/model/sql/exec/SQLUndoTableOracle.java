@@ -17,14 +17,22 @@
 package com.seizia.chromite.model.sql.exec;
 
 import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import org.jkiss.utils.CommonUtils;
 
+import java.math.BigInteger;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -41,8 +49,13 @@ import java.util.regex.Pattern;
  *     <li>VARCHAR2 값은 VARCHAR2 식으로만 만든다({@code TO_CHAR(UNISTR(…))}). NVARCHAR2가 섞이면 이어 붙인 결과의 한도가 2,000자로 준다.</li>
  *     <li>CLOB은 {@value #CLOB_PART}자 조각을 {@code TO_CLOB}으로 이어 쓴다(리터럴의 한도 4,000바이트). 큰 BLOB은 SQL 문장 하나로 쓸 길이 없어
  *     거절한다.</li>
- *     <li>Data Redaction은 SELECT 목록의 값만 가리고 카탈로그에서는 권한 없이 알 수 없다. 그래서 열마다 값이 있는 첫 행의 리터럴로 그 행을 WHERE에서
- *     다시 찾아 본다({@link #checkRow}). 가려진 값이면 찾지 못한다.</li>
+ *     <li>Data Redaction은 SELECT가 내보내는 값만 말없이 바꾸고 카탈로그에서는 권한 없이 알 수 없다. WHERE 안의 값은 바꾸지 않으므로, 받은 글마다의
+ *     해시를 더한 것이 원래 값으로 더한 것과 같은지 WHERE에서 묻는다({@link #findOtherValues}). 인라인 뷰에서 더하면 안 된다: 거기서는 PL/SQL 함수가
+ *     가린 값을 받는다.</li>
+ *     <li>{@value #MAX_HASHED_CLOB}자보다 긴 CLOB은 나누어 바인딩한 글로 견준다. 해시 함수는 CLOB을 받지 않고, 서버에서 조각으로 자르면 자리가 대리
+ *     쌍의 가운데일 때 ORA-22831이다. 리터럴로 견주면 해석이 다섯 배 걸린다.</li>
+ *     <li>NULL인지는 값의 글로 안다. 따로 물은 답도 가려지고(RANDOM이면 아무 수나 온다), 같은 숫자나 날짜를 다른 식으로 두 번 읽으면 ORA-12702가
+ *     난다.</li>
  *     <li>카탈로그 질의에는 이름을 매개변수로 넘긴다. 이 뷰들의 질의는 해석에만 몇 초가 들고, 이름이 글에 있으면 테이블마다 다시 해석한다.</li>
  *     <li>GENERATED ALWAYS 식별 열이 있는 테이블의 DELETE는 만들지 않는다. 원래 키로 다시 넣을 방법이 없다.</li>
  * </ul>
@@ -52,6 +65,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 {@code ROW ARCHIVAL} 테이블은 만들지 않음: 숨긴 상태 열이 스크립트에 없어 보관한 행이 보통 행으로 돌아왔고, 스크립트를 실행하는
  *   세션에는 보관한 행이 보이지 않아 UPDATE가 찾지 못한다
  * - 2026-12-27 테이블을 가리키는 외래 키를 읽음. 카탈로그 질의에 이름을 매개변수로 넘김 (작업 768)
+ * - 2026-12-27 첫 행만 확인하던 가린 값을 모든 행에서 확인함. NULL을 따로 묻지 않음. 인덱스로 구성한 테이블의 ROWID를 읽음 (작업 850)
  * - 2026-12-27 거절의 이유를 {@link SQLUndoRefusedException.Reason}으로도 알림. 글은 그대로다 (작업 833)
  */
 final class SQLUndoTableOracle extends SQLUndoTable {
@@ -64,6 +78,18 @@ final class SQLUndoTableOracle extends SQLUndoTable {
     // Bytes: the longest HEXTORAW literal
     private static final int MAX_BLOB = 2000;
 
+    // Characters: what TO_NCHAR takes in any case
+    private static final int MAX_HASHED_CLOB = 1000;
+    // Characters of a parameter: four bytes, or the five of an escaped one, fit in what a text parameter takes
+    private static final int PIECE = 800;
+    // Of one statement that compares long texts
+    private static final int MAX_LONGS = 100;
+    private static final int MAX_PARAMETERS = 1000;
+    // Digits of a hash: the sum for all rows of a statement stays exact in a NUMBER
+    private static final int HASH_DIGITS = 15;
+    private static final String HASH = "TO_NUMBER(SUBSTR(RAWTOHEX(STANDARD_HASH(%s, 'MD5')), 1, " + HASH_DIGITS + "), '"
+        + "X".repeat(HASH_DIGITS) + "')";
+
     private static final String NUMBER_FORMAT = "'NLS_NUMERIC_CHARACTERS=''.,'''";
     private static final String DATE_FORMAT = "'SYYYY-MM-DD HH24:MI:SS'";
     private static final String CALENDAR = "'NLS_CALENDAR=GREGORIAN'";
@@ -73,6 +99,9 @@ final class SQLUndoTableOracle extends SQLUndoTable {
 
     // The database character set is Unicode: any character can stand in a literal
     private boolean unicode;
+    // How the server keeps national text
+    private Charset nationalCharset = StandardCharsets.UTF_16BE;
+    private final Map<String, String> types = new HashMap<>();
 
     @Override
     void load(@NotNull Reader reader, @NotNull SQLAffectedRowsQuery.Target target) throws DBException {
@@ -81,7 +110,8 @@ final class SQLUndoTableOracle extends SQLUndoTable {
             + " (SELECT VALUE FROM NLS_DATABASE_PARAMETERS WHERE PARAMETER = 'NLS_CHARACTERSET'),"
             + " (SELECT VALUE FROM NLS_SESSION_PARAMETERS WHERE PARAMETER = 'NLS_COMP'),"
             + " (SELECT VALUE FROM NLS_SESSION_PARAMETERS WHERE PARAMETER = 'NLS_SORT'),"
-            + " SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'), SYS_CONTEXT('USERENV', 'DB_NAME') FROM DUAL");
+            + " SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'), SYS_CONTEXT('USERENV', 'DB_NAME'),"
+            + " (SELECT VALUE FROM NLS_DATABASE_PARAMETERS WHERE PARAMETER = 'NLS_NCHAR_CHARACTERSET') FROM DUAL");
         if (server[0] == null || toInt(server[0].replaceFirst("\\..*", "")) < MIN_VERSION) {
             throw refuseDatabase();
         }
@@ -89,6 +119,9 @@ final class SQLUndoTableOracle extends SQLUndoTable {
             throw refuseSession("NLS_COMP");
         }
         unicode = "AL32UTF8".equals(server[1]);
+        if ("UTF8".equals(server[6])) {
+            nationalCharset = Charset.forName("CESU-8");
+        }
         database = server[5] == null ? "" : server[5];
         String schema = target.parts().size() == 2 ? getServerName(target.parts().getFirst()) : server[4];
         name = getServerName(target.parts().getLast());
@@ -128,8 +161,9 @@ final class SQLUndoTableOracle extends SQLUndoTable {
                 notNull.add(row[0]);
             }
             String quoted = quoteName(row[0]);
-            columns.add(new Column(row[0], quoted, "NO".equals(row[3]), false,
-                row[1] == null || row[2] != null ? null : getCodec(quoted, row[1])));
+            Codec codec = row[1] == null || row[2] != null ? null : getCodec(quoted, row[1]);
+            types.put(row[0], CommonUtils.notEmpty(row[1]));
+            columns.add(new Column(row[0], quoted, "NO".equals(row[3]), false, codec == null ? null : codec.masked()));
         }
         // Joins of these views for the keys, the nullable columns and the parents took seconds
         KeyNames names = new KeyNames();
@@ -333,29 +367,142 @@ final class SQLUndoTableOracle extends SQLUndoTable {
     @NotNull
     @Override
     String getRowExpression() {
-        return "ROWIDTOCHAR(ROWID)";
+        // ROWIDTOCHAR does not take the row of an index-organized table
+        return "CAST(ROWID AS VARCHAR2(4000))";
     }
 
-    @Nullable
+    @NotNull
     @Override
-    Column checkRow(@NotNull Reader reader, @NotNull String row, @NotNull List<Column> columns, @NotNull List<String> values)
-        throws DBException {
-        StringBuilder text = new StringBuilder("SELECT ");
-        for (int i = 0; i < columns.size(); i++) {
-            String column = columns.get(i).quotedName();
-            String value = values.get(i);
-            // A LOB can't be compared with =
-            boolean lob = value.startsWith("TO_CLOB(") || value.startsWith("TO_NCLOB(") || value.startsWith("EMPTY_")
-                || columns.get(i).codec() != null && columns.get(i).codec().expressions().size() > 1 && value.startsWith("HEXTORAW(");
-            text.append(i == 0 ? "" : ", ").append("(SELECT COUNT(*) FROM ").append(fullName).append(" WHERE ROWID = '").append(row)
-                .append("' AND ").append(lob ? "DBMS_LOB.COMPARE(" + column + ", " + value + ") = 0" : column + " = " + value).append(")");
+    BigInteger getChecksum(@NotNull Column column, @NotNull String[] texts) {
+        if (texts[0] == null) {
+            return BigInteger.ZERO;
         }
-        String[] counts = readRow(reader, text.append(" FROM DUAL").toString());
-        for (int i = 0; i < counts.length; i++) {
-            if (!"1".equals(counts[i])) {
-                return columns.get(i);
+        if (isClob(column)) {
+            BigInteger length = BigInteger.valueOf(texts[0].length() + 1L);
+            return texts[0].isEmpty() || isComparedWhole(column, texts) ? length : length.add(getHash(texts[0], nationalCharset));
+        }
+        if (isBlob(column)) {
+            BigInteger length = BigInteger.valueOf(toInt(texts[0]) + 1L);
+            return texts[1] == null ? length : length.add(getHash(texts[1], StandardCharsets.UTF_8));
+        }
+        String type = types.get(column.name());
+        boolean text = type.endsWith("CHAR") || type.endsWith("CHAR2");
+        boolean national = text && (type.startsWith("N") || !unicode);
+        return BigInteger.ONE.add(getHash(texts[0], national ? nationalCharset : StandardCharsets.UTF_8));
+    }
+
+    /**
+     * {@link #getChecksum} for the value of the table.
+     */
+    @NotNull
+    private String getChecksumExpression(@NotNull Column column) {
+        String name = column.quotedName();
+        List<String> expressions = column.codec().expressions();
+        String checksum;
+        if (isClob(column)) {
+            checksum = "LENGTH(" + name + ") + CASE WHEN LENGTH(" + name + ") BETWEEN 1 AND " + MAX_HASHED_CLOB + " THEN "
+                + HASH.formatted("TO_NCHAR(" + name + ")") + " ELSE 0 END";
+        } else if (isBlob(column)) {
+            checksum = expressions.getFirst() + " + CASE WHEN " + expressions.getFirst() + " > 0 THEN "
+                + HASH.formatted(expressions.getLast()) + " ELSE 0 END";
+        } else {
+            checksum = HASH.formatted(expressions.getFirst());
+            if (expressions.size() > 1) {
+                // The text brings the value back (Codec.checked)
+                checksum += " + CASE WHEN " + expressions.getLast() + " = 1 THEN 0 ELSE 1 END";
             }
         }
-        return null;
+        // NVL: a value that gives no text is not NULL
+        return "SUM(CASE WHEN " + name + " IS NULL THEN 0 ELSE 1 + NVL(" + checksum + ", 0) END)";
+    }
+
+    @NotNull
+    private static BigInteger getHash(@NotNull String text, @NotNull Charset charset) {
+        try {
+            byte[] hash = MessageDigest.getInstance("MD5").digest(text.getBytes(charset));
+            return new BigInteger(HexFormat.of().formatHex(hash).substring(0, HASH_DIGITS), 16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("MD5 is not available", e);
+        }
+    }
+
+    private boolean isClob(@NotNull Column column) {
+        return types.get(column.name()).endsWith("CLOB");
+    }
+
+    private boolean isBlob(@NotNull Column column) {
+        return types.get(column.name()).equals("BLOB");
+    }
+
+    @Override
+    boolean isComparedWhole(@NotNull Column column, @NotNull String[] texts) {
+        return isClob(column) && texts[0] != null && texts[0].length() > MAX_HASHED_CLOB;
+    }
+
+    @NotNull
+    @Override
+    List<Column> findOtherValues(@NotNull Reader reader, @NotNull SQLUndoValueCheck.Batch batch) throws DBException {
+        List<Column> all = List.copyOf(batch.sums().keySet());
+        if (!isSame(reader, batch, all)) {
+            List<Column> other = new ArrayList<>();
+            for (Column column : all) {
+                if (!isSame(reader, batch, List.of(column))) {
+                    other.add(column);
+                }
+            }
+            return other.isEmpty() ? all : other;
+        }
+        List<SQLUndoValueCheck.Value> values = batch.longs();
+        for (int i = 0; i < values.size(); ) {
+            StringBuilder text = new StringBuilder("SELECT COUNT(*) FROM DUAL WHERE ");
+            List<String> parameters = new ArrayList<>();
+            int start = i;
+            for (; i < values.size() && i - start < MAX_LONGS && parameters.size() < MAX_PARAMETERS; i++) {
+                SQLUndoValueCheck.Value value = values.get(i);
+                text.append(i == start ? "" : " AND ").append("EXISTS (SELECT 1 FROM ").append(fullName)
+                    .append(" WHERE ROWID = ? AND DBMS_LOB.COMPARE(").append(value.column().quotedName()).append(", ");
+                parameters.add(value.row());
+                addLongText(text, parameters, value.text(), types.get(value.column().name()).equals("NCLOB"));
+                text.append(") = 0)");
+            }
+            if (!"1".equals(readRow(reader, text.toString(), parameters)[0])) {
+                return values.subList(start, i).stream().map(SQLUndoValueCheck.Value::column).distinct().toList();
+            }
+        }
+        return List.of();
+    }
+
+    private static void addLongText(@NotNull StringBuilder text, @NotNull List<String> parameters, @NotNull String value, boolean national) {
+        for (int from = 0; from < value.length(); ) {
+            int end = GeneralUtils.characterEnd(value, Math.min(from + PIECE, value.length()));
+            text.append(from == 0 ? "" : " || ").append(national ? "TO_NCLOB(UNISTR(?))" : "TO_CLOB(?)");
+            // The database's character set may not have the characters of a national text
+            parameters.add(national ? escape(value, from, end) : value.substring(from, end));
+            from = end;
+        }
+    }
+
+    @NotNull
+    private static String escape(@NotNull String value, int from, int end) {
+        StringBuilder escaped = new StringBuilder();
+        for (int i = from; i < end; i++) {
+            escaped.append("\\%04X".formatted((int) value.charAt(i)));
+        }
+        return escaped.toString();
+    }
+
+    // The condition stands in WHERE: a select list, also that of an inline view, may work with other values
+    private boolean isSame(@NotNull Reader reader, @NotNull SQLUndoValueCheck.Batch batch, @NotNull List<Column> columns)
+        throws DBException {
+        List<String> parameters = new ArrayList<>(batch.rows());
+        StringBuilder text = new StringBuilder("SELECT COUNT(*) FROM DUAL WHERE EXISTS (SELECT 1 FROM ").append(fullName)
+            .append(" WHERE ROWID IN (").append(String.join(", ", Collections.nCopies(batch.rows().size(), "?")))
+            .append(") HAVING COUNT(*) = TO_NUMBER(?)");
+        parameters.add(String.valueOf(batch.rows().size()));
+        for (Column column : columns) {
+            text.append(" AND ").append(getChecksumExpression(column)).append(" = TO_NUMBER(?)");
+            parameters.add(batch.sums().get(column).toString());
+        }
+        return "1".equals(readRow(reader, text.append(")").toString(), parameters)[0]);
     }
 }
