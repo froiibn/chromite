@@ -17,6 +17,7 @@
 package com.seizia.chromite.model.admin.mssql;
 
 import com.seizia.chromite.DBDatabaseException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.model.admin.AdminSql;
 import com.seizia.chromite.model.admin.logs.LogMessages;
@@ -60,6 +61,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: 서버 로그 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-27 찾을 글자의 줄바꿈 앞 역슬래시를 지킴 (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
  */
 public class SQLServerLogDialect extends ServerLogDialect {
 
@@ -218,6 +220,6 @@ public class SQLServerLogDialect extends ServerLogDialect {
 
     @NotNull
     private static String unicodeLiteral(@NotNull String text) {
-        return "N'" + text.replace("'", "''") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        return "N'" + SQLServerUtils.escapeLiteral(text) + "'"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

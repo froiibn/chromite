@@ -21,6 +21,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -72,6 +73,8 @@ import java.util.List;
  * - 2026-12-21 Chromite: 진행 글의 배치(200자)를 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  * - 2026-12-27 Chromite: 일괄 처리 사이의 취소를 {@link DBInterruptedException}으로 알림. 창이 취소와 다른 오류를 가른다
  *   (작업 847, docs/chromite/swing-backup-restore.md "작업 창의 끝")
+ * - 2026-12-27 Chromite: {@link #quoteString}이 줄바꿈 앞 역슬래시를 지킴(백업·미디어 설명) (작업 857, docs/chromite/model-fixes.md
+ *   "SQL Server 문자열의 줄 이음")
  */
 public final class SQLServerBackupRestore {
 
@@ -158,11 +161,11 @@ public final class SQLServerBackupRestore {
     }
 
     /**
-     * N'text' with ' doubled.
+     * The text as an N'' literal.
      */
     @NotNull
     public static String quoteString(@NotNull String text) {
-        return "N'" + text.replace("'", "''") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        return "N'" + SQLServerUtils.escapeLiteral(text) + "'"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

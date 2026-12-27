@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.mssql.model.agent;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 
@@ -43,6 +44,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
+ * - 2026-12-27 {@link #literal}이 줄바꿈 앞 역슬래시를 지킴. CmdExec·T-SQL 단계의 명령과 설명에서 둘이 말없이 지워졌다
+ *   (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
  */
 public final class SQLServerAgentSql {
 
@@ -62,7 +65,7 @@ public final class SQLServerAgentSql {
      */
     @NotNull
     public static String literal(@Nullable String value) {
-        return value == null ? "NULL" : "N'" + value.replace("'", "''") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        return value == null ? "NULL" : "N'" + SQLServerUtils.escapeLiteral(value) + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**

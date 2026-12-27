@@ -3583,6 +3583,37 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   "읽기 전용 연결의 다시 연결 뒤의 DB").
 - 확인하지 못한 것: Connector/J 5.1.49("MySQL 5 (Legacy)")가 없어, 거절하는 두 경우는 실제 연결을 감싸 만들었다.
 
+## SQL Server 문자열의 줄 이음 (2026-12-27, 작업 857)
+
+- 증상: 역슬래시 바로 뒤에서 줄이 바뀌는 값(`cd C:\dir\` 다음 줄 `xcopy …`)으로 만든 SQL을 실행하면 역슬래시와 줄바꿈이 없는 값이 들어갔다. 오류나 경고는 없다.
+  키가 그런 값이면 만든 SELECT·UPDATE·DELETE와 필터가 행을 찾지 못했다.
+- 원인: T-SQL은 문자열 리터럴에서 줄 끝의 `\`를 줄 이음으로 읽어 `\`와 줄바꿈(LF, CRLF)을 함께 지운다(Microsoft 문서 "Backslash (Line Continuation)").
+  홀로 있는 CR 앞에서는 문서에 없지만 `\`만 지운다(SQL Server 2022에서 잼). 앱은 작은따옴표만 겹쳤다.
+- 고친 것: `SQLServerUtils.escapeLiteral`이 리터럴 안의 글을 만든다. `\`+줄바꿈은 `\\`+줄바꿈+줄바꿈, `\`+홀로 있는 CR은 `\\`+CR로 쓴다. 서버가 더한 쪽을 지우고 값이 남는다.
+  나머지 역슬래시(값 끝, 따옴표 앞, 다른 글자 앞)는 그대로다.
+- 리터럴을 `N'…\' + N'…'`로 나누지 않는다. `+`로 이은 글은 8,000바이트에서 잘린다.
+- 방언(`SQLServerDialectBase.escapeString`)이 쓰므로 SQL 생성, SQL INSERT·IN 복사, SQL 내보내기, 저장 미리 보기, 필터, 설명(MS_Description), 이름 바꾸기, 인덱스 정의
+  읽기가 전용 모델과 일반 모델에서 모두 고쳐진다. 방언 없이 T-SQL을 쓰는 에이전트(`SQLServerAgentSql`), 백업·복원(`SQLServerBackupRestore`), 서버 로그
+  검색(`SQLServerLogDialect`), 유지 관리(`SQLServerMaintenanceDialect`)는 같은 메서드를 직접 부른다.
+- 값과 서버가 받은 값(`¶`는 줄바꿈):
+
+| 값 | 전의 리터럴 → 서버의 값 | 지금의 리터럴 → 서버의 값 |
+|---|---|---|
+| `a\¶b` (LF, CRLF) | `N'a\¶b'` → `ab` | `N'a\\¶¶b'` → `a\¶b` |
+| `a\` CR `b` | `N'a\` CR `b'` → `a` CR `b` | `N'a\\` CR `b'` → `a\` CR `b` |
+| `a\\¶b` | `N'a\\¶b'` → `a\b` | `N'a\\\¶¶b'` → `a\\¶b` |
+| `end\` | `N'end\'` → `end\` | 같음 |
+
+- 되돌리기 스크립트와 테이블 비교 스크립트는 전에도 맞았다. 줄바꿈과 그 앞의 `\`를 `NCHAR`로 써서 리터럴에 두 글자가 이어지지 않는다(`SQLUndoText.concatenate`).
+- 바꾸지 않은 것:
+  - 모듈 본문(프로시저·뷰·함수·트리거)과 서버가 돌려준 기본값·CHECK·계산 열·필터 인덱스의 식은 이미 T-SQL 글이라 그대로 쓴다. 본문에 `\`+줄바꿈이 든 리터럴이 있으면
+    서버의 원본도 이어진 값으로 동작하고, 그 글로 다시 만든 개체도 같다. 기본값과 CHECK는 값을 맞게 쓴 리터럴로 만들어도 서버가 풀어 쓴 글(`(N'a\¶b')`)로 저장하고
+    그 글을 다시 읽어 `ab`로 쓴다. 서버의 동작이라 앱이 고칠 수 없다.
+  - Babelfish는 `\`와 줄바꿈을 글자로 둔다(AWS 문서 "T-SQL differences in Babelfish"). 방언이 전과 같은 글을 쓴다.
+  - Sybase ASE의 방언도 전과 같은 글을 쓴다. ASE 문서에 줄 이음이 있지만 지워지는 글자를 확인하지 못했고 시험할 서버가 없다.
+- 한계: 앱의 스크립트 파서(`SQLScriptParser`)는 실행할 문장에서 홀로 있는 CR을 CRLF로 바꾼다(`SQLUtils.fixLineFeeds`, 모든 DB). 이 길로 실행하면 `\`+CR 값은 `\`만 남는다.
+- 확인하지 못한 것: Azure Synapse와 Fabric 웨어하우스. 줄 이음 문서의 대상에 없고, SQL Server로 보고 쓴다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4072,3 +4103,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 2026-12-27 "MySQL 읽기 전용 세션의 DB 바꾸기"(작업 789, `chromite/task-789-mysql-readonly-restore`): 읽기 전용을 끄지 않고 `USE`를 보내고, 꺼야 했는데 되돌리지
   못하면 세션을 닫음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB·OceanBase·TiDB 읽기 전용 연결에서 현재 DB 바꾸기(쿼리 창의 DB 선택, 기본값으로
   설정, 에이전트).
+- 2026-12-27 "SQL Server 문자열의 줄 이음"(작업 857, `chromite/task-857-tsql-line-continuation`): SQL Server 리터럴이 줄바꿈 앞 역슬래시를 지킴.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 SQL 생성·복사·내보내기, 저장 미리 보기, 필터, 설명·이름 바꾸기 문장, 에이전트 작업, 백업·복원, 서버 로그 검색, 유지 관리.
