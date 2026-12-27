@@ -54,7 +54,7 @@
   <div class="page-head">
     <h1>AI와 MCP로 데이터베이스 쓰기</h1>
     <p>AI로 데이터베이스를 다루는 방법은 둘입니다. 데이터베이스 도구 안의 AI에게 묻거나, 평소 쓰는 AI 도구를 MCP로 데이터베이스에 연결합니다. Chromite에서는 두 방법을 모두 쓸 수 있습니다. 앱은 무료이고, Claude나 OpenAI 같은 AI의 사용료는 그 회사에 직접 냅니다.</p>
-    <p>이 글은 Chromite를 만드는 쪽에서 썼습니다. 다른 제품에 관한 내용은 각 회사의 공식 페이지에서 2026년 12월 24일에, Chromite에 관한 내용은 26.4.1의 코드에서 2026년 12월 27일에 확인했습니다.</p>
+    <p>이 글은 Chromite를 만드는 쪽에서 썼습니다. 다른 제품에 관한 내용은 각 회사의 공식 페이지에서 2026년 12월 24일에, Chromite에 관한 내용은 26.4.2의 코드에서 2026년 12월 28일에 확인했습니다.</p>
   </div>
 
   <section class="sect" id="ways">
@@ -74,7 +74,7 @@
       <div class="matrix" tabindex="0">
         <table>
           <caption>Chromite, DBeaver, DataGrip의 AI 기능과 MCP 비교</caption>
-          <thead><tr><th scope="col" class="db">항목</th><th scope="col">Chromite 26.4.1</th><th scope="col">DBeaver 26.3</th><th scope="col">DataGrip</th></tr></thead>
+          <thead><tr><th scope="col" class="db">항목</th><th scope="col">Chromite 26.4.2</th><th scope="col">DBeaver 26.3</th><th scope="col">DataGrip</th></tr></thead>
           <tbody>
             <tr><th scope="row">앱 안의 AI 채팅</th><td class="y">있음</td><td class="y">있음<small>무료 Community 포함</small></td><td class="y">있음<small>AI Assistant 플러그인 설치</small></td></tr>
             <tr><th scope="row">로컬 MCP 서버</th><td class="y">있음</td><td class="p">일부<small>유료 Lite, Enterprise, Ultimate만</small></td><td class="y">있음<small>2025.2부터</small></td></tr>
@@ -143,7 +143,7 @@
         <li>AI가 읽은 쿼리 창의 글과 실행 기록, 세션과 잠금 같은 서버 상태</li>
         <li>AI가 연결 정보를 확인하면 서버 주소와 데이터베이스 계정 이름</li>
       </ul>
-      <p>저장된 비밀번호는 보내지 않습니다. SQL 문장에 적힌 계정·연결 문자열·백업의 비밀번호는 도구 결과에서 찾아서 <code>***</code>로 바꿉니다. 데이터를 다루는 문장의 값, 데이터 안의 비밀번호와 개인정보, 대화에 직접 쓴 글은 가리지 않습니다. 보내는 정보의 자세한 목록은 <a href="/ko/privacy.html">개인정보</a>에 있습니다.</p>
+      <p>저장된 비밀번호는 보내지 않습니다. SQL 문장에 적힌 계정·연결 문자열·백업의 비밀번호는 도구 결과에서 찾아서 <code>***</code>로 바꿉니다. 느린 쿼리나 세션처럼 서버가 기록해 둔 문장은 값을 모두 <code>?</code>로 바꿉니다. 그 밖의 문장에 든 값, 데이터 안의 비밀번호와 개인정보, 대화에 직접 쓴 글은 가리지 않습니다. 보내는 정보의 자세한 목록은 <a href="/ko/privacy.html">개인정보</a>에 있습니다.</p>
       <p>MCP로 연결하면 읽은 내용이 그 AI 도구로 가고, 그 뒤의 처리는 그 도구의 설정과 약관을 따릅니다. 데이터를 밖으로 보낼 수 없다면 내부에 둔 Ollama나 vLLM을 Chromite Agent에 연결하세요. <a href="/ko/offline-database-client.html">폐쇄망에서 쓰는 방법</a>도 정리해 두었습니다.</p>
     </div>
   </section>

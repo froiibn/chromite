@@ -56,6 +56,35 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.4.2">
+    <h2>26.4.2</h2>
+    <div class="body">
+      <p>Dropping an object could remove the object of the same name in another database, and saves, imports and data transfers could store a different value without saying so. Those cases are fixed. A new Performance tab shows slow queries and indexes, and Data Compare compares the rows of two tables.</p>
+      <ul>
+        <li>Safety · Changing objects in SQL Server: when a change in another database failed or was canceled, the session stayed in that database, and the next drop could remove the object of the same name there. That is fixed. A restore or a drop of a database that fails no longer leaves the database in single-user mode.</li>
+        <li>Safety · Saving the result grid: a row was shown as saved although the server had not changed it, because another session had deleted it or a trigger prevented it. Rows that are not known to be saved now stay as edited, and Chromite says so. On SQL Server tables with triggers, a later edit of a newly added row could change another row. That is fixed.</li>
+        <li>Safety · Primary keys that match several rows: on Oracle, SQL Server and PostgreSQL, Chromite now also counts the rows of a disabled or unvalidated primary key before a save, and refuses the save when there are several. A <code>varchar</code> key in SQL Server no longer changes other rows with similar letters. Still open: databases that don't enforce primary keys at all, such as Redshift and Snowflake, are not checked.</li>
+        <li>Safety · Finding the statement to run: with the caret right before the first character of a statement, the statement before it ran. That is fixed. A statement that creates a SQLite trigger is no longer run in pieces. On MySQL, MariaDB, Oracle and SQLite, a comment in text with CR-only line ends could make a statement run without its <code>WHERE</code>. That is fixed.</li>
+        <li>Safety · Cancel and lost connections: when you cancel a save of several statements, Chromite shows which were applied and which were not, and keeps the changes that did not run. When the server may have finished a canceled statement, it says that the outcome is not known. Tasks and backups are recorded as canceled only when the cancel ended them.</li>
+        <li>Safety · Undo scripts: values hidden by Oracle Data Redaction could end up in the script. That is fixed.</li>
+        <li>Safety · Chromite Agent: values in statements that the server recorded, such as slow queries, sessions, deadlocks and cached plans, are replaced with <code>?</code> before they go to the AI provider. Canceling a script stops the rest of it, and an export that fails or is canceled keeps the old file.</li>
+        <li>Fix · Numbers stored differently: the last digits of long numbers typed into <code>DECIMAL</code> and Oracle <code>FLOAT</code> cells changed, integers too large for the column became other numbers, and very large or small floating-point numbers changed. That is fixed. Numbers that don't fit are refused.</li>
+        <li>Fix · Bits and booleans stored differently: text for a <code>BIT(n)</code> column of MySQL and MariaDB is read as bits, not as a decimal number. Text such as <code>1</code>, <code>yes</code> and <code>on</code> was stored as false in boolean columns. That is fixed, and text that can't be read is refused.</li>
+        <li>Fix · Dates stored differently: Oracle <code>TIMESTAMP WITH LOCAL TIME ZONE</code> values were off by the time zone, and an import stored the date of the previous row in place of one it could not read. That is fixed. MySQL and MariaDB dates with a zero month or day are no longer turned into other dates, and copying them to a database that has no such dates is refused. Dates before the year 1 are shown and read with <code>BC</code> at the end.</li>
+        <li>Fix · Character sets: columns created by copying a table or by Schema Compare lost their character set and collation, and Korean text was stored as question marks. That is fixed. MySQL values and passwords with <code>\?</code>, and names with a backslash or backtick, are kept as they are.</li>
+        <li>Added · The Performance tab of the Activity Monitor shows blocked sessions, slow queries, suggested, duplicate and unused indexes, and full scans. It works with SQL Server, PostgreSQL, Oracle, MySQL and MariaDB. Checks that could not be made say why, and Chromite never runs a statement that creates or drops an index by itself. Chromite Agent reads the same report.</li>
+        <li>Added · Data Compare (Tools ▸ Compare Data…) compares the rows of two tables or two schemas by their key and opens a script in a query window that makes the target equal to the source. You run the script yourself. It works with SQL Server, PostgreSQL, Oracle, MySQL and MariaDB, and SQLite, between databases of the same kind.</li>
+        <li>Changed · Excel export: new files get a frozen header with a filter, column widths and print settings, and dates are written as dates. Integers and decimals with more than 15 significant digits are written as text so that they keep their last digits. Saved tasks keep their date format.</li>
+        <li>Changed · Saved tasks that may now fail: problems that used to end as a success are now reported as a failure with the reason, such as an export to a folder that can't be written, a parameter without a value, or a value that can't be read. An export that fails or is canceled does not change the old file.</li>
+        <li>Changed · “Skip rows that violate a unique key” in an import skips only such rows and says how many. Before, rows that violated <code>NOT NULL</code> or a foreign key were left out too, without a word.</li>
+        <li>Fix · Code completion suggests columns in statements inside procedure and trigger bodies. Memory use no longer grows without end as you open more SQL. In exchange, suggestions come later than before in SQLite triggers of several hundred lines and in long bodies with very many different statements.</li>
+        <li>Fix · SQL scripts: relative paths of <code>@include</code> work in script tasks, and errors name the included file and line. The line of an error inside a SQL Server procedure was wrong. That is fixed. Formatting SQL no longer changes PostgreSQL and Oracle strings.</li>
+        <li>Fix · MySQL and MariaDB: Chromite asks the server, not the driver, whether it is MariaDB, so locks, replication status and execution plans work on MySQL connected with the MariaDB driver. Generated columns can be changed.</li>
+        <li>Fix · The Activity Monitor no longer waits behind an uncommitted schema change of another session. With a single connection, it no longer leaves a transaction open in your session.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.4.1">
     <h2>26.4.1</h2>
     <div class="body">
