@@ -160,7 +160,7 @@ public final class StoredRowKey {
     }
 
     @Nullable
-    private static DBSAttributeBase getColumn(@NotNull DBSAttributeBase attribute) {
+    static DBSAttributeBase getColumn(@NotNull DBSAttributeBase attribute) {
         return attribute instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attribute;
     }
 }
