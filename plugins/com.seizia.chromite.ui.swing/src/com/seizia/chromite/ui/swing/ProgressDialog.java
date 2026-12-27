@@ -82,6 +82,9 @@ import java.util.List;
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-12-27 보내지 못한 취소를 작업 문구 자리에 알리고 취소를 다시 누를 수 있게 함. 곧 닫힐 창({@link #isInMetadataCall})에는 알리지 않음
  *   (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-27 일이 끝나기 전에 돌아가지 않음: 창의 주인이 닫히면 Swing이 이 창도 닫아, 부른 쪽이 빈 결과를 성공으로 받았다. 진행 창은 다른 창의
+ *   주인이 되지 않고({@link #getOwnerWindow}), 주인과 함께 닫힌 창은 다시 연다({@link #waitFor}). 시작하기 전에 취소한 일도 취소로 돌려줌
+ *   (작업 843, docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
  */
 final class ProgressDialog {
 
@@ -94,7 +97,7 @@ final class ProgressDialog {
     // The window grows up to this for the text of a failed cancel; the rest is in the tool tip
     private static final int MAX_WIDTH = 720;
 
-    private final JDialog dialog;
+    private final TaskWindow dialog;
     private final JLabel taskLabel = new JLabel(" ");
     private final JButton cancelButton = new JButton(CoreMessages.common_cancel);
     // The task's monitor (runTask only): its active blocks tell whether the task is inside a metadata call
@@ -107,7 +110,7 @@ final class ProgressDialog {
     private volatile boolean cancelRequested;
 
     private ProgressDialog(@Nullable Window owner, @NotNull String title) {
-        dialog = new JDialog(owner, title, Dialog.ModalityType.APPLICATION_MODAL);
+        dialog = new TaskWindow(owner, title);
         dialog.setIconImages(ChromiteIcons.getWindowIcons());
         dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
 
@@ -133,12 +136,13 @@ final class ProgressDialog {
      * Runs a task in a background job and waits for it with a progress dialog. Must be called on the EDT.
      *
      * @throws DBInterruptedException when the dialog was closed after Cancel while the task was still inside a metadata call,
-     *                                or when the task ended after Cancel with the driver's report of the canceled statement
+     *                                when the task was canceled before it started, or when it ended after Cancel with the
+     *                                driver's report of the canceled statement
      */
     static <T> T runTask(@NotNull String title, @NotNull DBRRunnableWithReturn<T> runnable) throws DBException {
         Object[] result = new Object[1];
         Throwable[] error = new Throwable[1];
-        ProgressDialog progressDialog = new ProgressDialog(getActiveWindow(), title);
+        ProgressDialog progressDialog = new ProgressDialog(getOwnerWindow(), title);
         AbstractJob job = new AbstractJob(title) {
             @NotNull
             @Override
@@ -160,6 +164,9 @@ final class ProgressDialog {
         progressDialog.waitFor(job);
         if (progressDialog.released) {
             throw new DBInterruptedException("Canceled while the database call was still running");
+        }
+        if (progressDialog.taskMonitor == null) {
+            throw new DBInterruptedException("Canceled before the task started");
         }
         if (progressDialog.cancelRequested && error[0] != null && isDriverCancel(error[0])) {
             // The driver's report of the user's own cancel: callers see it as the cancel it is, not as a failure
@@ -190,7 +197,7 @@ final class ProgressDialog {
      * Must be called on the EDT.
      */
     static void waitForJob(@NotNull String title, @NotNull AbstractJob job) {
-        new ProgressDialog(getActiveWindow(), title).waitFor(job);
+        new ProgressDialog(getOwnerWindow(), title).waitFor(job);
     }
 
     private void waitFor(@NotNull AbstractJob job) {
@@ -219,8 +226,11 @@ final class ProgressDialog {
             Thread.currentThread().interrupt();
             log.debug("Interrupted while waiting for " + job.getName());
         }
-        // Blocks in a modal event loop until the job's done listener disposes the dialog
-        dialog.setVisible(true);
+        // Blocks in a modal event loop until the job's done listener disposes the dialog. Swing also closes it with its
+        // owner: the job still runs then, and the caller must not take that for its end
+        while (!jobDone && !released) {
+            dialog.setVisible(true);
+        }
     }
 
     private void cancel(@NotNull AbstractJob job) {
@@ -315,9 +325,16 @@ final class ProgressDialog {
         }
     }
 
+    /**
+     * The owner for a window that opens now: the active window, or else any visible frame. Never a progress dialog: it
+     * closes by itself when its task ends, and Swing would close an error or a question it owns unread with it.
+     */
     @Nullable
-    private static Window getActiveWindow() {
+    static Window getOwnerWindow() {
         Window window = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+        while (window instanceof TaskWindow) {
+            window = window.getOwner();
+        }
         if (window != null) {
             return window;
         }
@@ -327,5 +344,14 @@ final class ProgressDialog {
             }
         }
         return null;
+    }
+
+    /**
+     * A type of its own so that {@link #getOwnerWindow} knows the window.
+     */
+    private static final class TaskWindow extends JDialog {
+        TaskWindow(@Nullable Window owner, @NotNull String title) {
+            super(owner, title, ModalityType.APPLICATION_MODAL);
+        }
     }
 }

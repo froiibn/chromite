@@ -45,6 +45,8 @@ import java.util.List;
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
  * - 2026-11-12 경고 글자는 아이콘 색 대신 글자용 경고 색 {@code Chromite.status.warningForeground}(앱 변경 #55: 밝은 테마의 경고 색 #FFAF0F는
  *   흰 바탕에서 1.8:1) (docs/chromite/design-spec.md "적용 현황 — 글자 선명도와 대비")
+ * - 2026-12-27 창의 주인이 진행 창이 되지 않게 함: 진행 창이 끝나면 함께 닫혔다 (작업 843,
+ *   docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
  */
 final class QueryRunHistoryDialog extends JDialog {
 
@@ -115,7 +117,7 @@ final class QueryRunHistoryDialog extends JDialog {
      * @param parent component of the window to open it over, or null for the active window
      */
     static void open(@Nullable Component parent, @NotNull QueryLibraryItem item) {
-        Window owner = parent != null ? SwingUtilities.getWindowAncestor(parent) : KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+        Window owner = parent != null ? SwingUtilities.getWindowAncestor(parent) : ProgressDialog.getOwnerWindow();
         if (owner == null && parent instanceof Window window) {
             owner = window;
         }

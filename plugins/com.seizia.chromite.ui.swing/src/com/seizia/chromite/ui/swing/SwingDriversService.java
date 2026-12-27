@@ -31,7 +31,6 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ui.UIServiceDrivers;
 
 import javax.swing.*;
-import java.awt.KeyboardFocusManager;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,6 +63,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-11-06 화면 문구를 ConnectionMessages로 옮김(OS 언어를 따름)
  * - 2026-11-12 예약 실행({@link UnattendedRuns})에서는 묻지도 내려받지도 않고 실행이 실패한다(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
  * - 2026-12-15 다운로드 질문의 "다시 묻지 않음"(앱 변경 384, 결정 D8, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
+ * - 2026-12-27 질문의 주인이 진행 창이 되지 않게 함: 진행 창이 끝나면 답하기 전에 함께 닫혔다 (작업 843,
+ *   docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
  */
 public class SwingDriversService implements UIServiceDrivers {
 
@@ -126,7 +127,7 @@ public class SwingDriversService implements UIServiceDrivers {
         // Parent: the focused window, so that the question appears over the dialog that started the download. A remembered
         // "Download" skips the question; the progress dialog still shows the download and can cancel it
         return ConfirmationAnswers.confirm(
-            KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow(),
+            ProgressDialog.getOwnerWindow(),
             ConfirmationAnswers.DRIVER_DOWNLOAD,
             message.toString(),
             ConnectionMessages.drivers_download_title,

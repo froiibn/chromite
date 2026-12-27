@@ -127,6 +127,8 @@ import java.util.stream.Collectors;
  *   null이면 그때 여백이 있는 기본 테두리가 들어오므로 빈 테두리를 둠 (작업 831, docs/chromite/swing-options.md)
  * - 2026-12-27 {@link #showError}: 답이 오지 않은 커밋이면 "적용하지 못했습니다" 같은 부르는 쪽의 첫 문장을 뺌. 저장되었는지 모르기 때문이다
  *   (작업 818, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@link #getDialogParent}: 오류와 질문의 주인이 진행 창이 되지 않게 함. 진행 창이 끝나면 읽지 않은 오류와 답하지 않은 질문이 함께
+ *   닫혔다 (작업 843, docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
  */
 public class SwingPlatformUI implements DBPPlatformUI {
 
@@ -1147,20 +1149,12 @@ public class SwingPlatformUI implements DBPPlatformUI {
     }
 
     /**
-     * The focused window, or else any visible frame, so that dialogs stay on top of the application.
+     * The parent of a dialog that opens now, so that it stays on top of the application
+     * ({@link ProgressDialog#getOwnerWindow}).
      */
     @Nullable
     static Component getDialogParent() {
-        Window activeWindow = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
-        if (activeWindow != null) {
-            return activeWindow;
-        }
-        for (Frame frame : Frame.getFrames()) {
-            if (frame.isVisible()) {
-                return frame;
-            }
-        }
-        return null;
+        return ProgressDialog.getOwnerWindow();
     }
 
     /**

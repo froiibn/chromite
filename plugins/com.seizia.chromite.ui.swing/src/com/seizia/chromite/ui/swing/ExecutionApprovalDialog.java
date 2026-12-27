@@ -41,6 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-27 질문의 주인이 진행 창이 되지 않게 함: 진행 창이 끝나면 답하기 전에 함께 닫혔다 (작업 843,
+ *   docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
  */
 final class ExecutionApprovalDialog {
 
@@ -73,7 +75,7 @@ final class ExecutionApprovalDialog {
             Object[] options = {allowLabel, CoreMessages.common_cancel};
             int answer = JOptionPane.showOptionDialog(
                 // The focused window, so that the question appears over the dialog that started the connection
-                KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow(),
+                ProgressDialog.getOwnerWindow(),
                 createMessage(message, context, execution, notes),
                 title,
                 JOptionPane.DEFAULT_OPTION,
