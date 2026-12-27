@@ -79,6 +79,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * JDBCExecutionContext.
@@ -193,6 +194,9 @@ import java.util.function.Predicate;
  * - 2026-12-27 {@link #isDdlCommitting} (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 {@link #filterBootstrapQueries}: 시작 쿼리에서 CR로 끝낸 줄 주석이 뒤의 글을 삼키지 않게 함 (작업 860,
  *   docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
+ * - 2026-12-28 {@link #isManualCommitTaken}, {@link #keepManualCommit}: H2는 입력한 BEGIN의 트랜잭션이 끝나면 세션을 자동 커밋으로 돌려, 수동 커밋
+ *   창의 뒤 문장이 말없이 커밋됐다. 끝난 바로 뒤에 수동 커밋으로 되돌리고, 되돌리지 못하면 앱이 드라이버의 방식을 따르고 알림 (작업 978,
+ *   docs/chromite/transactions.md "입력한 BEGIN이 끝난 뒤의 수동 커밋")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -218,12 +222,15 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // Longest wait of the UI thread for the connection another session holds, whose work may need this thread
     private static final int UI_HOLD_WAIT_SECONDS = 5;
     private static final String SAVEPOINT_WORD = "SAVEPOINT"; //$NON-NLS-1$
+    private static final Pattern AUTO_COMMIT_WORD = Pattern.compile("AUTOCOMMIT", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
     private volatile Connection connection;
     // The server's number of the session of this connection (JDBCServerSessionIdReader), read once when it opens
     @Nullable
     private volatile String serverSessionId;
     private volatile Boolean autoCommit;
+    // Whether the driver last said manual commit (isManualCommitTaken). False too for a driver that can't say its mode
+    private volatile boolean driverManualCommit;
     private volatile Integer transactionIsolationLevel;
     private transient volatile boolean txnIsolationLevelReadInProgress;
     private final List<DBCTransactionListener> transactionListeners = new CopyOnWriteArrayList<>();
@@ -374,9 +381,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 // Cache auto-commit
                 try {
                     this.autoCommit = connection.getAutoCommit();
+                    driverManualCommit = !this.autoCommit;
                 } catch (Throwable e) {
                     log.debug("Can't check auto-commit state", e); //$NON-NLS-1$
                     this.autoCommit = false;
+                    driverManualCommit = false;
                 }
             }
             boolean reportedOpen = reopenInQueryManager;
@@ -905,6 +914,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 throw new SQLException(ModelMessages.model_jdbc_exception_manual_commit_transaction_open);
             }
             dbCon.setAutoCommit(autoCommit);
+            // A session may switch the driver only (JDBCConnectionImpl.setAutoCommit), without the mode of this context
+            driverManualCommit = !autoCommit && Boolean.FALSE.equals(readDriverMode(dbCon));
             forgetWork();
         } catch (SQLException e) {
             if (restore != null && autoCommit) {
@@ -919,6 +930,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // The mode the driver says, for every reader: this context (tool bar), the query manager's record, the listeners
     private void commitModeSwitched(@NotNull Connection dbCon, boolean autoCommit) {
         this.autoCommit = autoCommit;
+        driverManualCommit = !autoCommit;
         if (!autoCommit) {
             try {
                 transactionIsolationLevel = dbCon.getTransactionIsolation();
@@ -1003,7 +1015,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     /**
      * Sends the commit or rollback as {@link #commit} and {@link #rollback} do, so the databases whose drivers accept it see
      * the same calls. A refusal of the driver does not fail it: the statement ended the transaction, and the driver's
-     * manual commit is restored ({@link #restoreManualCommit}). It is then recorded as committed or rolled back.
+     * manual commit is restored ({@link #restoreManualCommit}). It is then recorded as committed or rolled back. It fails when
+     * the end took manual commit from the session and the driver does not take it back ({@link #keepManualCommit}).
      * Nothing is sent when the statement's end already began the transaction again and recorded the end
      * ({@link #transactionEndedAtStatement}, SQLite): a commit or rollback now would end that new transaction and record a
      * second end. An end that the statement's end kept for the session on another database
@@ -1020,14 +1033,14 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
             return;
         }
-        if (commit) {
-            commit(session, true);
-        } else {
-            rollback(session, null, true);
+        if (!(commit ? commit(session, true) : rollback(session, null, true))) {
+            // The transaction ended as the statement said, but the script's next statements would be committed at once
+            throw new DBCException(ModelMessages.model_jdbc_exception_manual_commit_lost);
         }
     }
 
-    private void commit(@NotNull DBCSession session, boolean endedByStatement)
+    // Returns false when the session is in auto-commit since (keepManualCommit)
+    private boolean commit(@NotNull DBCSession session, boolean endedByStatement)
         throws DBCException {
         awaitReadBeforeTransactionCall(session);
         // The commit's own record ends the transaction that a statement ended, as before (transactionEndedByStatement)
@@ -1035,7 +1048,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         if (takeAbortedEndByStatement(session)) {
             // The session's statement just before ended the aborted transaction, recorded as rolled back: nothing is left
             notifyTransactionListeners(listener -> listener.transactionRolledBack(null));
-            return;
+            return true;
         }
         // A commit on a session that is gone already is not sent: its transaction ended with the session
         boolean sent = !isSessionGone();
@@ -1053,6 +1066,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                     throw e;
                 }
             } finally {
+                takeManualCommitBack(dbCon);
                 driverCallEnded();
             }
         } catch (SQLException e) {
@@ -1060,6 +1074,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 throw new DBCUnansweredCommitException(e, this);
             }
             QMUtils.handleTransactionEndFailure(this, session.isLoggingEnabled());
+            keepManualCommit();
             throw new JDBCException(e, this);
         }
         if (session.isLoggingEnabled()) {
@@ -1067,7 +1082,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         } else {
             QMUtils.handleUnloggedTransactionEnd(this, true, null);
         }
+        boolean manualCommitKept = keepManualCommit();
         notifyTransactionListeners(DBCTransactionListener::transactionCommitted);
+        return manualCommitKept;
     }
 
     /**
@@ -1125,7 +1142,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         rollback(session, savepoint, false);
     }
 
-    private void rollback(@NotNull DBCSession session, @Nullable DBCSavepoint savepoint, boolean endedByStatement)
+    // Returns what commit does
+    private boolean rollback(@NotNull DBCSession session, @Nullable DBCSavepoint savepoint, boolean endedByStatement)
         throws DBCException {
         awaitReadBeforeTransactionCall(session);
         if (savepoint == null) {
@@ -1154,6 +1172,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                     throw e;
                 }
             } finally {
+                takeManualCommitBack(dbCon);
                 driverCallEnded();
             }
         } catch (SQLException e) {
@@ -1162,6 +1181,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             } else {
                 // Not reported as a rollback: the database is asked whether the transaction is still there
                 QMUtils.handleTransactionEndFailure(this, session.isLoggingEnabled());
+                keepManualCommit();
                 throw new JDBCException(e, this);
             }
         }
@@ -1170,7 +1190,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         } else {
             QMUtils.handleUnloggedTransactionEnd(this, false, savepoint);
         }
+        boolean manualCommitKept = keepManualCommit();
         notifyTransactionListeners(listener -> listener.transactionRolledBack(savepoint));
+        return manualCommitKept;
     }
 
     /**
@@ -1452,6 +1474,83 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         }
     }
 
+    /**
+     * Whether the end of a transaction took manual commit from the session. H2 gives a session back the mode it had outside
+     * the transaction that a typed BEGIN began, and that is auto-commit whatever the driver was set to: the next statements
+     * would be committed one by one while the app says manual commit. The driver says it, without a request to the server.
+     * Only a driver that said manual commit and says auto-commit now counts: one that never takes manual commit has nothing
+     * to give back, and of one that can't say its mode nothing is known. Never true for the databases that can be asked
+     * ({@link JDBCTransactionProbe}), whose drivers keep the mode, nor for SQLite, whose driver does not say it
+     * ({@link JDBCTransactionRestore}).
+     */
+    private boolean isManualCommitTaken(@NotNull Connection dbCon) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        return Boolean.FALSE.equals(autoCommit) && driverManualCommit
+            && !(dialect instanceof JDBCTransactionProbe) && !(dialect instanceof JDBCTransactionRestore)
+            && Boolean.TRUE.equals(readDriverMode(dbCon));
+    }
+
+    // Null when the driver can't say it: some throw an unchecked exception for a call they do not support
+    @Nullable
+    private static Boolean readDriverMode(@NotNull Connection dbCon) {
+        try {
+            return dbCon.getAutoCommit();
+        } catch (Throwable e) {
+            log.debug("Can't read the driver's commit mode: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Puts the driver back to manual commit when the end of the transaction took it ({@link #isManualCommitTaken}). The switch
+     * commits nothing: the driver left manual commit because the transaction ended, and nothing ran since.
+     *
+     * @return false when the driver said auto-commit and its switch failed or left it there
+     */
+    private boolean takeManualCommitBack(@NotNull Connection dbCon) {
+        if (!isManualCommitTaken(dbCon)) {
+            return true;
+        }
+        try {
+            dbCon.setAutoCommit(false);
+        } catch (Throwable e) {
+            log.debug("Can't return the connection to manual commit: " + e.getMessage());
+            return isSessionGone();
+        }
+        if (Boolean.TRUE.equals(readDriverMode(dbCon))) {
+            return false;
+        }
+        log.debug("The end of the transaction left the session in auto-commit; it is in manual commit again");
+        return true;
+    }
+
+    /**
+     * After the end of a transaction was recorded, and before the next statement runs. When the driver can't be put back to
+     * manual commit, the session takes the driver's mode, so that nobody works in a manual commit that is not there.
+     *
+     * @return false when the session is in auto-commit now; the user was told
+     */
+    public boolean keepManualCommit() {
+        Connection dbCon = this.connection;
+        if (dbCon == null || takeManualCommitBack(dbCon)) {
+            return true;
+        }
+        commitModeSwitched(dbCon, true);
+        DBWorkbench.getPlatformUI().showWarningNotification(
+            dataSource.getContainer().getName(), ModelMessages.model_jdbc_exception_manual_commit_lost);
+        return false;
+    }
+
+    /**
+     * The session closed: a mode that its last statement left ({@link #keepManualCommit}) is not checked by a next one of it.
+     * A statement of another session that runs now has checked it already.
+     */
+    public void sessionClosed() {
+        if (executingStatements.isEmpty()) {
+            keepManualCommit();
+        }
+    }
+
     @Override
     public boolean isSupportsTransactions() {
         return instance.getDataSource().getInfo().supportsTransactions();
@@ -1668,6 +1767,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
         } finally {
             connectionLock.unlock();
+        }
+        if (!keepManualCommit()) {
+            // It would be committed at once
+            removeExecutingStatement(stmt);
+            throw new SQLException(ModelMessages.model_jdbc_exception_manual_commit_lost);
         }
         if (session.getPurpose().isUser()) {
             try {
@@ -2472,7 +2576,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         }
         JDBCTransactionRestore.End end = null;
         if (session != null) {
-            end = readEndedTransaction(query, error);
+            end = readEndedTransaction(stmt, query, error);
             if (end != null) {
                 recordTransactionEnd(session, session.isLoggingEnabled(), end == JDBCTransactionRestore.End.COMMITTED);
             }
@@ -2502,7 +2606,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         @Nullable String query,
         @Nullable Throwable error
     ) {
-        JDBCTransactionRestore.End end = readEndedTransaction(query, error);
+        JDBCTransactionRestore.End end = readEndedTransaction(stmt, query, error);
         if (end != null && !(dataSource.getSQLDialect() instanceof JDBCTransactionRestore)) {
             // Before another session may take the connection (statementExecuteStarted drops it then)
             pendingEnd = new PendingEnd(stmt.getSession(), end == JDBCTransactionRestore.End.COMMITTED);
@@ -2547,14 +2651,18 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      *     <li>Where the driver begins the next transaction itself ({@link JDBCTransactionRestore}, SQLite), the dialect
      *     checks after every statement that may have ended it, a failed one or one whose text is not known included, and
      *     begins a transaction again: the database tells whether one was there.</li>
-     *     <li>Elsewhere nothing is sent, and only an end that is certain counts: a text of one COMMIT or ROLLBACK statement
+     *     <li>Elsewhere nothing is asked, and only an end that is certain counts: a text of one COMMIT or ROLLBACK statement
      *     (as the query window classifies it) that succeeded on a connection in manual commit. A failed statement, a text of
      *     several statements, a procedure call, a savepoint or a word the classification does not read as an end is not
      *     known to have ended the transaction, and the record stays open, which keeps the user asked.</li>
      * </ul>
      */
     @Nullable
-    private JDBCTransactionRestore.End readEndedTransaction(@Nullable String query, @Nullable Throwable error) {
+    private JDBCTransactionRestore.End readEndedTransaction(
+        @NotNull Object stmt,
+        @Nullable String query,
+        @Nullable Throwable error
+    ) {
         SQLDialect dialect = dataSource.getSQLDialect();
         if (dialect instanceof JDBCTransactionProbe) {
             return null;
@@ -2577,17 +2685,57 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 }
                 return restore.restoreTransaction(dataSource, dbCon, reading != null && error == null && reading.onlyCommits());
             }
+            manualCommitChecked(dbCon, stmt, query, error);
             if (query == null || error != null) {
                 return null;
             }
             Boolean commit = SQLTransactionEnds.read(dataSource, query).certainCommit();
-            if (commit == null || dbCon.getAutoCommit()) {
+            if (commit == null || !driverManualCommit) {
                 return null;
             }
             return commit ? JDBCTransactionRestore.End.COMMITTED : JDBCTransactionRestore.End.ROLLED_BACK;
         } catch (Throwable e) {
             log.debug("Can't check whether a statement ended the transaction: " + e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * Looks at the driver's mode after a statement. When it left manual commit and the statement ended the transaction
+     * (a COMMIT or ROLLBACK in its text, an error, or a text that is not known), manual commit is taken back, now or, while a
+     * result is still open, before the next statement ({@link #statementExecuteStarted}). A text that sets the mode itself
+     * is the user's own choice and is not undone.
+     */
+    private void manualCommitChecked(
+        @NotNull Connection dbCon,
+        @NotNull Object stmt,
+        @Nullable String query,
+        @Nullable Throwable error
+    ) {
+        if (!isManualCommitTaken(dbCon)) {
+            return;
+        }
+        boolean ran;
+        boolean reading;
+        connectionLock.lock();
+        try {
+            ran = executingStatements.stream().anyMatch(executing -> executing.statement() == stmt);
+            reading = !openResults.isEmpty();
+        } finally {
+            connectionLock.unlock();
+        }
+        if (!ran) {
+            // The result of a metadata call, wrapped as a statement: an earlier statement took the mode
+            return;
+        }
+        if (query != null && (AUTO_COMMIT_WORD.matcher(query).find()
+            || error == null && !SQLTransactionEnds.read(dataSource, query).mayEnd())
+        ) {
+            driverManualCommit = false;
+            return;
+        }
+        if (!reading) {
+            takeManualCommitBack(dbCon);
         }
     }
 

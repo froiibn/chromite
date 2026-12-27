@@ -1940,6 +1940,59 @@ Oracle은 첫 실행에서 `runScript` 뒤 Query > Roll Back이 아무것도 하
 - Agent 도구가 스스로 만든 문장(`Runner.track`)은 글이 없어 SQLite 수동 커밋 공유 세션에서 문장마다 `BEGIN`을 보내 본다(`DataTools`가 행마다 보내는 INSERT
   등). 그 문장이 오류로 트랜잭션을 끝냈으면 롤백으로 기록한다.
 
+### 입력한 BEGIN이 끝난 뒤의 수동 커밋 (2026-12-28, 작업 978, `chromite/task-978a-open-blocks`)
+
+#### 문제와 원인
+
+H2의 `BEGIN`은 트랜잭션이 끝날 때 세션을 자동 커밋으로 돌린다. 드라이버가 수동 커밋이었어도 같다. 수동 커밋 창에서 `BEGIN`을 입력해 쓰고 커밋이나 롤백을 하면(입력한 문장이든 도구 모음이든)
+그 뒤의 문장은 하나씩 바로 커밋됐다. 창은 "Manual commit"과 열린 트랜잭션을 보였고 Roll Back은 아무것도 되돌리지 못했다.
+
+#### 규칙 (`JDBCExecutionContext`)
+
+- **트랜잭션이 끝난 바로 뒤, 앱의 방식이 수동 커밋이고 드라이버가 `getAutoCommit()` = true라고 할 때만 `setAutoCommit(false)`로 되돌린다**(`takeManualCommitBack`). 끝은 성공한 `COMMIT`·`ROLLBACK`·
+  `END`가 든 글, 실패한 문장, 드라이버의 `commit()`·`rollback()`이다. 쿼리 창, 스크립트, 작업, 스마트 커밋, Agent의 공유 세션, 닫기·끊기 질문이 모두 이 길을 지난다.
+- **커밋하는 것이 없다.** H2가 자동 커밋이 되는 것은 트랜잭션이 끝났을 때뿐이고, 되돌리기 전에는 다른 문장이 실행되지 않는다. `COMMIT; BEGIN; INSERT`를 한 글로 보내면 새 트랜잭션이 열려
+  있고 드라이버는 수동 커밋이라고 답하므로 되돌릴 것이 없다. 실패한 `COMMIT`도 방식을 바꾸지 않는다.
+- **결과를 읽는 동안에는 하지 않는다.** 열린 결과가 있으면 다음 문장을 보내기 전이나 세션을 닫을 때 한다.
+- **되돌리지 못하면 창이 드라이버의 방식을 따른다**(`keepManualCommit`). 도구 모음과 상태 줄이 자동 커밋으로 바뀌고 "트랜잭션이 끝난 뒤 수동 커밋으로 되돌리지 못했습니다. 세션은 이제 자동
+  커밋입니다"를 알린다. 스크립트는 거기서 오류로 멈추고 다음 문장을 보내지 않는다.
+- **드라이버가 방식을 말하지 못하면 아무것도 하지 않는다.** `getAutoCommit()`이 오류를 내면(확인하지 않는 예외도) 아는 것이 없으므로 되돌리지 않고, 알리지 않고, 문장을 그대로 보낸다.
+  드라이버가 수동 커밋이라고 말한 적이 있고 지금 자동 커밋이라고 말할 때만 되돌리고, 그때 `setAutoCommit(false)`가 실패하거나 듣지 않는 것만 "되돌리지 못한" 것이다.
+- **사용자가 고른 방식은 되돌리지 않는다.** `AUTOCOMMIT`이 든 글이나, 끝내는 낱말 없이 방식을 바꾼 글 뒤에는 건드리지 않는다. 세션이 드라이버만 자동 커밋으로 바꾼 동안(백업 등)도 같다.
+- 메타데이터 호출의 결과를 감싼 문장(`JDBCFakeStatementImpl`)은 드라이버에 아무것도 보내지 않으므로 이 판단에 들지 않는다.
+- 물어볼 수 있는 DB(`JDBCTransactionProbe`: PostgreSQL, MySQL·MariaDB, SQL Server, Oracle 계열)의 드라이버는 방식을 스스로 바꾸지 않아 제외한다. SQLite는 위 앱 변경 315의 길을 쓴다.
+
+#### 서버에 더 묻지 않는다
+
+`getAutoCommit()`은 드라이버 안의 값을 읽는다. pgjdbc 42.7.14, MariaDB 3.5.10, mssql-jdbc 13.4.0, ojdbc11 23.2, sqlite-jdbc 3.54.1.0, H2 2.2.220(내장, TCP)의 바이트코드로 확인했고, H2 TCP에서는
+보낸 바이트가 0이었다. `setAutoCommit(false)`는 되돌릴 때만 한 번 간다.
+
+#### 확인 (이 브랜치 빌드, 사설 작업 공간, 앱 안 시험 에이전트, H2 2.2.220 메모리 DB, 다른 연결에서 행을 셈. —는 고치기 전에 재지 않은 것)
+
+| 수동 커밋 창 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `begin; insert 2;` → Roll Back → `insert 3;` | 3이 바로 보임, 상태 줄은 Manual commit | 3이 보이지 않음, 열린 트랜잭션 |
+| 그 뒤 Roll Back | 3이 남음 | 3이 없어짐 |
+| 같은 순서를 Commit으로 | 3이 바로 보이고 남음 | 2만 저장, 3은 되돌림 |
+| `begin; insert 4; commit; insert 5;`(F5, `begin work`도) → Roll Back | 4와 5가 남음 | 4만 남음 |
+| `insert 1; commit; begin; insert 4;` → Roll Back | — | 1만 남음 |
+| 한 글로 보낸 `commit; begin; insert 8` → Roll Back | — | 8은 되돌려짐 |
+| 한 글로 보낸 `select …(3,000행); commit`, `insert 9; commit` 뒤 `insert 2;` → Roll Back | — | 2가 없어짐 |
+| 실패한 `commit transaction nope`, `commit and chain`(H2에서 구문 오류) | — | 트랜잭션이 그대로 열림 |
+| 스마트 커밋, `begin; insert 4; commit; insert 5;` → Roll Back | — | 4만 남음 |
+| 단일 연결을 함께 쓰는 Agent `runSql`·`runScript`의 `begin`·`commit`·`rollback` 뒤 `insert` → Roll Back | — | 되돌려짐 |
+| 작업(자동 커밋 끔), `begin; insert 2; commit; insert 3;` | — | 3을 두고 묻고, 롤백하면 2만 남음 |
+| `setAutoCommit(false)`가 실패(대리 연결) | — | 창이 Auto-commit, 알림, 스크립트가 멈추고 다음 `insert`는 보내지 않음 |
+| `getAutoCommit()`이 연결부터 늘 실패(`SQLException`, `UnsupportedOperationException`) | — | 문장이 실행됨, 알림 없음 |
+| `getAutoCommit()`이 나중에 한 번 실패: 트랜잭션 안에서, 끝난 바로 뒤에 | — | 문장이 실행됨. 끝난 뒤면 다음 문장 앞에서 다시 묻고 되돌림 |
+| 드라이버의 `commit()`이 실패(대리 연결) | — | 오류, 트랜잭션이 그대로 열림, 수동 커밋 |
+
+PostgreSQL, MariaDB, SQL Server, Oracle, SQLite의 수동 커밋 창에서 `insert; commit; insert` → Roll Back은 앞 행만 남기고, PostgreSQL과 MariaDB의 `COMMIT AND CHAIN` 뒤에도 수동 커밋이다.
+
+`begin; insert; commit; insert`를 한 글로 보내면 H2가 둘째 `insert`를 스스로 커밋한다. 앱은 글이 끝난 뒤에만 되돌릴 수 있다.
+
+확인하지 못한 것: DuckDB는 드라이버가 없어 확인하지 못했다. 서버가 오류로 트랜잭션을 롤백한 경우(교착 상태)는 시험에서 창이 희생자로 뽑히지 않아 보지 못했다. 회귀 테스트는 실행하지 않았다.
+
 ### 보낸 텍스트 안의 끝 (2026-12-15, 앱 변경 352, `chromite/transaction-end-records`)
 
 #### 문제
@@ -3150,3 +3203,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
 - 2026-12-27 커밋하다 끊긴 세션의 버리기 질문이 트랜잭션에 무엇이 있었는지 맞게 보임(작업 902, `chromite/task-902-lost-commit-question`, "답이 오지 않은 커밋"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 창 닫기·연결 끊기·앱 끝내기·개체 변경 앞의 트랜잭션 질문
 - 2026-12-27 "부르는 곳"에 단일 연결의 Activity Monitor를 더함(작업 924, `chromite/task-924-monitor-leaves-transaction`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 입력한 `BEGIN`의 트랜잭션이 끝난 뒤 수동 커밋을 되돌림(작업 978, `chromite/task-978a-open-blocks`, "입력한 BEGIN이 끝난 뒤의 수동 커밋"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: H2처럼 물어볼 수 없는 DB의 수동 커밋 창, 스크립트와 작업, 스마트 커밋, Agent의 공유 세션, 창 닫기·연결 끊기의 질문

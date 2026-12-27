@@ -49,6 +49,8 @@ import org.eclipse.osgi.util.NLS;
  *   개념이고 여러 번들이 같은 글을 쓴다 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-27 답이 오지 않은 커밋(error_commit_unanswered, 화면 번들에서 옮김)과 롤백하지 못한 개체 저장 뒤의 수동 커밋(error_save_manual_commit)
  *   문구 추가 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-28 트랜잭션이 끝난 뒤 수동 커밋으로 되돌리지 못했을 때의 글(model_jdbc_exception_manual_commit_lost) 추가
+ *   (작업 978, docs/chromite/transactions.md "입력한 BEGIN이 끝난 뒤의 수동 커밋")
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
@@ -139,6 +141,7 @@ public class ModelMessages extends NLS {
     public static String model_jdbc_exception_could_not_bind_statement_parameter;
     public static String model_jdbc_exception_internal_jdbc_driver_error;
     public static String model_jdbc_exception_invalid_transaction_isolation_parameter;
+    public static String model_jdbc_exception_manual_commit_lost;
     public static String model_jdbc_exception_manual_commit_transaction_open;
     public static String model_jdbc_fetch_table_data;
     public static String model_jdbc_fetch_table_row_count;

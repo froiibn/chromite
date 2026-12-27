@@ -83,6 +83,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 {@link #commit}: 답이 오지 않은 커밋을 롤백으로 기록하지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-28 {@link #close()}: 세션의 마지막 문장이 남긴 커밋 방식을 문맥이 확인함 ({@link JDBCExecutionContext#sessionClosed}, 작업 978)
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -428,6 +429,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
         // A held cancel of this session has nothing left to stop, and a statement left open nothing to read
         callStarted();
         context.sessionResultsClosed(this);
+        context.sessionClosed();
 
         super.close();
     }
