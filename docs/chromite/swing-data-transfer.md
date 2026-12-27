@@ -1319,8 +1319,8 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - SQLSTATE 23000만 주고 번호를 모르는 드라이버에서는 중복 행마다 묻는다. 말없이 버리는 것보다 낫고, Skip All로 이어 갈 수 있다. 확장 코드를 주지 않는 SQLite 계열
   드라이버(LibSQL, Cloudflare D1)도 같다.
 - 이 오류 종류를 읽는 곳은 `DatabaseTransferConsumer.insertBatch` 하나다.
-- 알림: 실행 로그에 테이블마다 `Duplicate rows skipped in <테이블>: <수>`, 저장된 작업의 결과 글 맨 앞에 "중복 행 N개를 건너뜀"(`DTTaskHandlerTransfer`). 사용자가 질문에서
-  Skip으로 버린 행은 세지 않는다.
+- 알림: 실행 로그에 테이블마다 `Duplicate rows skipped in <테이블>: <수>`, 저장된 작업의 결과 글 맨 앞에 "중복 행 N개를 건너뜀"(`DTTaskHandlerTransfer`), 마법사는 끝난
+  행의 메시지 칸에 같은 글(`DataTransferWizard.completeRow`). 사용자가 질문에서 Skip으로 버린 행은 세지 않는다.
 - 확인(시험 서버와 SQLite 파일, 스크래치 작업 공간). 원본 8행 중 4번은 중복, 3번은 NOT NULL 열이 빔, 6번은 CHECK, 7번은 외래 키 위반이고 질문에는 Skip을 눌렀다:
 
 | 대상 | 전: 말없이 버린 행 | 후: 말없이 버린 행 | 후: 물은 행 |
@@ -1734,3 +1734,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   회귀 테스트는 실행하지 않았다.
 - 2026-12-27 "고유 키를 어기는 행은 건너뛰기"가 고유 키 위반만 건너뛰고 그 수를 알림(작업 915, `chromite/task-915-ignore-duplicates-only`), 위 "고유 키를 어기는 행만 건너뛰기". 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: 그 옵션을 켠 테이블 복사·가져오기와 저장된 작업, 저장된 전송 작업의 결과 글.
+- 2026-12-27 복사·가져오기 마법사가 끝난 행의 메시지 칸에 건너뛴 중복 행의 수를 보임(작업 915, `chromite/task-915-wizard-duplicates`), 위 "고유 키를 어기는 행만 건너뛰기". 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 전송 마법사의 진행 표.
