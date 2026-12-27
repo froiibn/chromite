@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -81,12 +82,15 @@ import java.util.function.Function;
  * - 2026-12-27 되돌리기 스크립트의 확인란과 이유 줄을 {@link UndoScriptRow}로 옮김: 결과 표의 저장 확인도 씀 (작업 766)
  * - 2026-12-27 행을 세고 스크립트를 저장하며 답을 기다리는 부분({@link #askWithRows})과 {@link AffectedRowsPanel}을 Agent의 확인
  *   ({@link AiConfirmationDialog})도 씀. 세션은 읽을 때마다 받는다 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 높이가 모자라면 행 표가 먼저 줄고 SQL은 다섯 줄까지 남으며({@link QuestionBody}) 화면보다 커지지 않음
+ *   (작업 808, docs/chromite/swing-sql-exec-safety.md "확인 대화상자의 크기")
  */
 final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
 
     private static final Log log = Log.getLog(SqlConfirmDialog.class);
 
     private static final int ANSWER_POLL_MS = 200;
+    private static final int DIALOG_WIDTH = 760;
 
     enum Choice {
         CANCEL,
@@ -144,6 +148,7 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
         textArea.discardAllEdits();
         RTextScrollPane scrollPane = new RTextScrollPane(textArea, true);
         textArea.applyTheme();
+        QuestionBody.setSqlSize(scrollPane, DIALOG_WIDTH);
 
         JPanel header = new JPanel(new BorderLayout(12, 0));
         header.setBorder(BorderFactory.createEmptyBorder(0, 0, 10, 0));
@@ -174,18 +179,21 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
 
         JPanel content = new JPanel(new BorderLayout());
         content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        content.add(header, BorderLayout.NORTH);
-        content.add(scrollPane, BorderLayout.CENTER);
-        if (rowsPanel == null && nameRow == null) {
+        QuestionBody body = new QuestionBody(0);
+        body.add(header);
+        body.add(scrollPane);
+        if (rowsPanel == null) {
+            body.setPriorities(scrollPane, List.of(scrollPane));
+        } else {
+            body.add(rowsPanel);
+            body.setPriorities(scrollPane, List.of(rowsPanel, scrollPane));
+        }
+        content.add(body.createScrollPane(), BorderLayout.CENTER);
+        if (nameRow == null) {
             content.add(buttons, BorderLayout.SOUTH);
         } else {
             JPanel bottom = new JPanel(new BorderLayout());
-            if (rowsPanel != null) {
-                bottom.add(rowsPanel, nameRow == null ? BorderLayout.CENTER : BorderLayout.NORTH);
-            }
-            if (nameRow != null) {
-                bottom.add(nameRow, BorderLayout.CENTER);
-            }
+            bottom.add(nameRow, BorderLayout.CENTER);
             bottom.add(buttons, BorderLayout.SOUTH);
             content.add(bottom, BorderLayout.SOUTH);
         }
@@ -194,8 +202,7 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
         getRootPane().registerKeyboardAction(e -> cancel(),
             KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         // Room for the rows under the SQL
-        setSize(760, rowsPanel == null ? 480 : 640);
-        setLocationRelativeTo(owner);
+        QuestionBody.setBounds(this, new Dimension(DIALOG_WIDTH, rowsPanel == null ? 480 : 640));
         SwingUtilities.invokeLater(nameRow == null ? cancelButton::requestFocusInWindow : nameRow::requestFocusInField);
     }
 
@@ -627,6 +634,10 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
      * The number of the rows and the first of them, under the SQL, and the choice of the undo script.
      */
     static final class AffectedRowsPanel extends JPanel {
+        // Rows that a dialog has room for when it opens, and that stay when the height is short; the others scroll
+        private static final int OPENING_ROWS = 7;
+        private static final int KEPT_ROWS = 3;
+
         private final boolean delete;
         private final ResultSetDisplayOptions displayOptions;
         private final JLabel spinner = SpinnerIcon.createLabel();
@@ -650,6 +661,13 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             if (offerUndo) {
                 add(undoRow, BorderLayout.SOUTH);
             }
+        }
+
+        /**
+         * The height that a dialog keeps for the rows, which come after it is open.
+         */
+        static int getRowsHeight() {
+            return (OPENING_ROWS + 1) * UIScale.scale(UIManager.getInt("Table.rowHeight")); //$NON-NLS-1$
         }
 
         boolean isUndoSelected() {
@@ -712,6 +730,7 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             int height = table.getTableHeader().getPreferredSize().height + rows.rows().size() * table.getRowHeight()
                 + scrollPane.getHorizontalScrollBar().getPreferredSize().height + scrollPane.getInsets().top + scrollPane.getInsets().bottom;
             scrollPane.setPreferredSize(new Dimension(0, height));
+            scrollPane.setMinimumSize(new Dimension(0, height - Math.max(0, rows.rows().size() - KEPT_ROWS) * table.getRowHeight()));
             add(scrollPane, BorderLayout.CENTER);
             validateWindow();
         }

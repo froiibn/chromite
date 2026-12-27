@@ -2028,6 +2028,21 @@ SQL 아래에 한 줄("바뀔 행: 1,234개", "지워질 행: 1,234개")과 처�
 
 Chromite Agent의 호출을 묻는 대화상자도 같은 패널을 보인다(같은 문서 "Chromite Agent"). `@ai`가 만든 UPDATE·DELETE 하나의 질문도 같다(같은 문서 "@ai"). 결과 표 저장, 예약 실행, MERGE, INSERT에는 없다.
 
+### 확인 대화상자의 크기
+
+사용자는 보이는 SQL을 승인하므로, 높이가 모자라면 SQL이 마지막에 준다. 쿼리 창의 질문과 Chromite Agent의 질문이 같은 배치(`QuestionBody`)를 쓴다.
+
+| 부분 | 높이가 모자랄 때 |
+|---|---|
+| 행 표 | 가장 먼저 준다. 머리글과 3행은 남는다 |
+| 인수 표(Agent의 질문만) | 다음. 머리글과 인수 하나는 남는다 |
+| SQL | 마지막. 다섯 줄은 남고, 더 짧은 SQL은 제 줄만큼 남는다 |
+| 질문 문구, 도구와 연결, 행 수, 확인란과 이유 | 줄지 않는다 |
+
+- 남는 높이는 SQL이 갖는다. 행은 대화상자가 열린 뒤에 오므로 처음 높이에 행의 자리를 둔다.
+- 위의 최소 높이도 들어가지 않으면(200% 배율의 작은 화면, 사용자가 줄인 창) 단추와 연결 이름 칸 위의 부분 전체가 스크롤된다.
+- 대화상자는 여는 창이 있는 화면의 쓸 수 있는 영역(작업 표시줄 제외)보다 커지지 않는다. 긴 한 줄 SQL은 상자 안에서 가로로 스크롤된다.
+
 ### 구조
 
 | 파일 | 역할 |
@@ -2041,6 +2056,7 @@ Chromite Agent의 호출을 묻는 대화상자도 같은 패널을 보인다(�
 | `model.sql/exec/SQLReadOnlyCheck.java` | 토큰 읽기(`getCodeTokens`)와 `isTransactSql`을 패키지 안에 연다. 판단은 같다 |
 | `ui.swing/SqlExecutionSafety.java`, `SqlEditorPanel.java` | 두 질문에서 미리 보기를 부른다 |
 | `ui.swing/SqlConfirmDialog.java` | `confirmWithRows`: 대화상자를 먼저 열고 부른 Job 스레드에서 센다. `askWithRows`는 에이전트의 질문도 쓴다 |
+| `ui.swing/QuestionBody.java` | 두 질문의 배치: 모자란 높이를 내주는 차례, 화면 안에 들어가는 크기(위 "확인 대화상자의 크기") |
 | `ui.swing/ResultSetCursorView.java` | 행 읽기(`readRows`)와 표(`createTable`)를 메서드로 나눠 함께 쓴다. 커서 보기의 동작은 같다 |
 
 ### 세는 문장
@@ -2611,3 +2627,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   알린다. 쿼리 창의 질문은 그대로다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 실행 확인 질문
 - 2026-12-27 작업 767(`chromite/task-767b-undo-ai-command`): `@ai`가 만든 UPDATE·DELETE 하나의 질문이 "바뀔 행 미리 보기"를 씀. 규칙, 제목, 글, 다른 문장의 질문은 그대로다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 `@ai`, `@include`
+- 2026-12-27 작업 808(`chromite/task-808-agent-question-size`): 두 실행 확인 질문의 배치를 `QuestionBody` 하나로 함("확인 대화상자의 크기"). 전에는 행 10개가 보이면 Agent의 질문에
+  SQL이 반 줄만 남았고, 쿼리 창의 질문도 긴 이유와 연결 이름 칸이 있으면 같았다. 긴 한 줄 SQL은 Agent의 질문을 화면보다 넓혔다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 쿼리 창의 실행 확인, `@ai`가 만든 SQL의 확인, Chromite Agent의 확인과 트랜잭션 질문
