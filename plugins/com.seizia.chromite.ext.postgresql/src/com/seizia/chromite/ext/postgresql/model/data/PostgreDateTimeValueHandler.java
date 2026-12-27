@@ -87,6 +87,8 @@ import java.util.Date;
  *   docs/chromite/missing-times.md).
  * - 2026-12-28 Chromite: a time of another database keeps its fraction, bound and in SQL (task 1001,
  *   docs/chromite/exact-times.md).
+ * - 2026-12-28 Chromite: 24:00:00 is bound as its text. It was stored as 23:59:59, and a change of its row was written to the
+ *   row at 23:59:59 (task 1018, docs/chromite/exact-times.md).
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -397,6 +399,10 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             value = SERVER_TIME_FORMAT.format(toServerTime(time));
         } else if (value instanceof OffsetTime offsetTime) {
             value = SERVER_OFFSET_TIME_FORMAT.format(offsetTime);
+        } else if (value instanceof DBDEndOfDayValue
+            && (type.getTypeID() == Types.TIME || type.getTypeID() == Types.TIME_WITH_TIMEZONE)) {
+            // No type of Java has 24:00:00: setTime would store 23:59:59, or find that row
+            value = getServerText(type, value);
         }
         if (value instanceof String) {
             try {
