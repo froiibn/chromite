@@ -28,11 +28,13 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-27 Chromite: INSERT 변형이 오류 없이 넣지 않은 행의 수({@link #getRowsLeftOut}). 드라이버가 수를 말하지 않은 실행이 섞이면
  *   적어도 그만큼이라는 표시를 함께 둠({@link #isRowsLeftOutPartial}) (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-27 Chromite: 바꾼 행의 수에도 적어도 그만큼이라는 표시를 둠({@link #isRowsUpdatedPartial}) (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
  */
 public class DBCStatistics implements DBCExecutionResult {
 
     private final long startTime;
     private long rowsUpdated = -1;
+    private boolean rowsUpdatedPartial;
     private long rowsFetched = -1;
     private long rowsLeftOut;
     private boolean rowsLeftOutPartial;
@@ -65,6 +67,17 @@ public class DBCStatistics implements DBCExecutionResult {
             this.rowsUpdated = 0;
         }
         this.rowsUpdated += rowsUpdated;
+    }
+
+    /**
+     * @return true when a statement ran and the rows it changed are not known: {@link #getRowsUpdated} counts the others
+     */
+    public boolean isRowsUpdatedPartial() {
+        return rowsUpdatedPartial;
+    }
+
+    public void setRowsUpdatedPartial(boolean rowsUpdatedPartial) {
+        this.rowsUpdatedPartial = rowsUpdatedPartial;
     }
 
     public long getRowsFetched() {
@@ -199,6 +212,7 @@ public class DBCStatistics implements DBCExecutionResult {
             if (rowsUpdated < 0) rowsUpdated = 0;
             rowsUpdated += stat.rowsUpdated;
         }
+        rowsUpdatedPartial |= stat.rowsUpdatedPartial;
         if (stat.rowsFetched > 0) {
             if (rowsFetched < 0) rowsFetched = 0;
             rowsFetched += stat.rowsFetched;
@@ -222,6 +236,7 @@ public class DBCStatistics implements DBCExecutionResult {
 
     public void reset() {
         rowsUpdated = -1;
+        rowsUpdatedPartial = false;
         rowsFetched = -1;
         rowsLeftOut = 0;
         rowsLeftOutPartial = false;

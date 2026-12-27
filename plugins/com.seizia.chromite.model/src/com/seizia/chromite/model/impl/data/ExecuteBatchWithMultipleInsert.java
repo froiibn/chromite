@@ -48,6 +48,7 @@ import java.util.Map;
  *   (SQL Server 2100)를 넘을 수 있었다 (docs/chromite/swing-data-transfer.md "여러 행 INSERT의 문장당 행 수")
  * - 2026-12-27 Chromite: 문장이 실은 행 수를 넘겨 INSERT 변형이 넣지 않은 행을 셈 (작업 919,
  *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-27 Chromite: 실패한 실행의 통계를 남김 (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
  */
 public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
@@ -144,7 +145,7 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
             values.clear();
             completed = true;
         } finally {
-            finishExecution(completed, applied, failFrom, failTo);
+            finishExecution(completed, statistics, applied, failFrom, failTo);
         }
         return statistics;
     }

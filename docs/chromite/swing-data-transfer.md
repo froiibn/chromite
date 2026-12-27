@@ -1351,11 +1351,10 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 | PostgreSQL `ON CONFLICT DO NOTHING` | 중복 | 오류 |
 | Oracle `IGNORE_ROW_ON_DUPKEY_INDEX` 힌트 | 중복(기본 키). JDBC 일괄 처리에서는 동작하지 않아 ORA-38911을 물음 | 오류 |
 
-- 수: 보낸 행 수에서 드라이버가 답한 영향 행 수를 뺀다. 문장마다(일괄 처리의 문장, 여러 행 INSERT, 한 행씩) `ExecuteBatchImpl.rowsExecuted`가 알리고,
-  `ExecuteInsertBatchImpl`이 행을 빼는 변형(`DBDInsertReplaceMethod.isLeavingRowsOut`)일 때만 `DBCStatistics.getRowsLeftOut`에 더한다. `REPLACE INTO`,
+- 수: 보낸 행 수에서 드라이버가 답한 영향 행 수를 뺀다. 문장마다(일괄 처리의 문장, 여러 행 INSERT, 한 행씩) `ExecuteBatchImpl.countRows`가 세고,
+  행을 빼는 변형(`DBDInsertReplaceMethod.isLeavingRowsOut`)일 때만 `DBCStatistics.getRowsLeftOut`에 더한다. `REPLACE INTO`,
   `ON DUPLICATE KEY UPDATE`, `ON CONFLICT DO UPDATE`는 바꾼 행을 저마다의 방법으로 세므로(MySQL은 2) 세지 않는다.
-- 모르는 수: 드라이버가 수를 답하지 않은 문장(`SUCCESS_NO_INFO`)과, 실패한 실행에서 이미 들어간 행(그 실행의 수는 오류와 함께 사라짐)이 있으면 "행을 N개 이상 넣지 않음".
-  아는 수가 0이면 아무 말도 하지 않는다.
+- 모르는 수: 드라이버가 수를 답하지 않은 문장(`SUCCESS_NO_INFO`)이 있으면 "행을 N개 이상 넣지 않음". 아는 수가 0이면 이 글은 없고, 넣은 행의 수가 "이상"이 된다(아래 "넣은 행의 수").
 - 알리는 곳: 중복 행의 수와 같다(실행 로그, 저장된 작업의 결과 글, 마법사의 메시지 칸). 글은 `DatabaseTransferConsumer.describeRowsLeftOut` 한 곳에서 만든다.
 - 이름: MySQL·MariaDB "INSERT IGNORE(다른 오류도 무시, 값이 바뀔 수 있음)", SQLite "INSERT OR IGNORE(NOT NULL·CHECK 위반도 무시)". 확장점의 `label`이라 결과의 SQL 생성 메뉴에도
   같은 이름이 나온다.
@@ -1364,6 +1363,43 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
   `INSERT OR REPLACE`, `ON CONFLICT DO UPDATE`는 수를 말하지 않았다. pgjdbc의 `reWriteBatchedInserts`를 켜면 드라이버가 수를 답하지 않아, 다시 쓴 묶음에서 빠진 행은 말하지 못한다(한 문장이
   답한 1행만 알 때 "1개 이상"). MySQL Connector/J로는 확인하지 못했다.
 - 바뀐 값의 수는 알리지 않는다. `getWarnings`가 행마다 1265·1048을 주지만, MySQL의 일괄 처리에서는 마지막 문장의 경고만 온다.
+
+## 넣은 행의 수 (2026-12-27, 작업 921)
+
+- 증상: 저장된 작업의 "수정한 행"과 마법사의 행 칸이 넣은 수와 달랐다.
+- 원인: ① 드라이버가 수를 답하지 않은 문장을 언제나 1행으로 셌다. 빠졌을 수 있는 행(`ON CONFLICT DO NOTHING`)도 들어간 것이 되고, 여러 행 INSERT는 몇 행이든 1행이 됐다.
+  ② 실패한 실행의 통계는 오류와 함께 사라졌다. 자동 커밋이면 그 실행에서 먼저 들어간 행은 남는데 세지 않았다.
+- 고친 것:
+
+| 답하지 않은 문장 | 전 | 후 |
+|---|---|---|
+| 일괄 처리나 여러 행 INSERT, 행을 빼지 않는 INSERT | 1 | 보낸 행 수(못 넣으면 오류이므로 확실하다) |
+| 일괄 처리나 여러 행 INSERT, 행을 빼는 변형 | 1 | 세지 않고 "이상" |
+| 일괄 처리의 키로 하는 UPDATE·DELETE | 1 | 1 |
+| 한 행씩 실행한 문장 | 세지 않음 | 세지 않고 "이상" |
+
+  - "이상"은 `DBCStatistics.isRowsUpdatedPartial`이다. 저장된 작업은 "수정한 행: N개 이상"(`rows modified: at least N`), 마법사의 행 칸은 "≥ N"으로 보인다. 아는 수가 0이어도 보인다.
+    전에는 읽은 행 수가 대신 보였다.
+  - 실패한 실행의 통계는 `ExecuteBatch.takeAppliedStatistics`가 한 번만 준다. 다시 시도는 실패한 행부터 하므로 두 번 세지 않는다. `DatabaseTransferConsumer`는 행이 남을 때만 더한다:
+    자동 커밋이거나 트랜잭션이 없는 DB, 그리고 수동 커밋에서 저장점이 없어 트랜잭션에 남는 경우. 저장점으로 되돌리면(`restoreAppliedRows`) 비운다. 넣지 않은 행의 수도 함께 넘어와 정확해졌다.
+- 이 수를 읽는 다른 곳: 결과 표의 저장(`ResultSetEditPersister`)은 한 행씩 실행하고 답이 없는 수를 "모름"(-1)으로 다룬다. 그래서 한 행씩일 때는 1로 세지 않고 그대로 두었다. 쿼리 실행, 스크립트
+  작업, 도구 작업은 저마다 드라이버의 답을 더하므로 이 경로와 관계없다.
+- 확인(시험 서버):
+
+| 넣기(파일 8행) | 실제로 들어감 | 전 | 후 |
+|---|---|---|---|
+| PostgreSQL `ON CONFLICT DO NOTHING`, 드라이버의 `reWriteBatchedInserts` | 6 | 7 | 1 이상 |
+| 같은 것, 3행짜리 여러 행 INSERT나 한 행씩 | 6 | 6 | 6 |
+| PostgreSQL 자동 커밋, NOT NULL 위반 한 행을 건너뜀 | 7 | 5 | 7 |
+| 같은 것, `ON CONFLICT DO NOTHING`(중복 하나) | 6 | 5, 넣지 않은 행은 말하지 못함 | 6, "행 1개를 넣지 않음" |
+| 같은 것, 수동 커밋(저장점) | 7 | 7 | 7 |
+| SQL Server `SET NOCOUNT ON`, 3행짜리 여러 행 INSERT | 8 | 3 | 8 |
+| 같은 것, 일괄 처리 | 8 | 8 | 8 |
+| 같은 것, 한 행씩 | 8 | 말하지 않음 | 0 이상 |
+
+- 마법사(PostgreSQL, 5행 중 2행이 중복, `reWriteBatchedInserts`): 행 칸이 5에서 "≥ 1"로. 들어간 것은 3행이다.
+- 저장된 작업의 "쿼리" 수에는 이제 실패한 실행의 문장도 든다. 앞의 행이 들어간 실행만이고, 실패한 문장까지 센다.
+- 확인하지 못한 것: 저장점이 없는 DB의 수동 커밋, 여러 행을 실은 문장이 답하지 않는 다른 드라이버.
 
 ## 실패한 내보내기는 다 된 것처럼 보이지 않음 (2026-12-27, 작업 892)
 
@@ -1774,3 +1810,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   메뉴의 이름, 데이터 전송 밖에서 같은 일괄 INSERT를 쓰는 기능(수를 세지 않음).
 - 2026-12-27 글·`numeric` 열이나 CSV의 아주 크거나 작은 수를 이진 실수 열에 그대로 넣고, 범위를 벗어난 수는 `Infinity`나 0으로 넣지 않고 삽입 오류로 알림(작업 922, `chromite/task-922-binary-float-range`,
   [swing-grid-editing.md](swing-grid-editing.md) "실수 칸의 아주 크거나 작은 수"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 넣은 행의 수: 드라이버가 답하지 않은 문장과 실패한 자동 커밋 실행에서 남은 행(작업 921, `chromite/task-921-rows-modified-count`), 위 "넣은 행의 수". 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사와 파일 가져오기의 행 수, 저장된 작업의 결과 글, 오류 뒤 건너뛰기·다시 시도.

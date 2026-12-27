@@ -121,6 +121,7 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 INSERT 변형(INSERT IGNORE 등)이 넣지 않은 행의 수도 같은 곳에 알림. 마법사와 저장된 작업이 같은 글을 쓰도록
  *   글을 여기서 만듦({@link #describeRowsLeftOut}) (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-27 실패한 실행에서 들어가 남은 행도 수에 더함. 그 실행의 통계가 오류와 함께 사라졌다 (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -572,6 +573,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                             executedUncommitted = true;
                         }
                     } catch (Throwable e) {
+                        if (!manualCommit) {
+                            // The rows executed before the failure stay, whatever comes next
+                            statistics.accumulate(executeBatch.takeAppliedStatistics());
+                        }
                         if (targetSession.getProgressMonitor().isCanceled()) {
                             endInsertHold();
                             if (DBExecUtils.isCanceledByUser(targetSession.getProgressMonitor(), targetSession.getDataSource(), e)) {
@@ -598,14 +603,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                             } finally {
                                 endInsertHold();
                             }
+                            // Without a savepoint the rows executed before the failure stay in the transaction
+                            statistics.accumulate(executeBatch.takeAppliedStatistics());
                         } else {
                             stopWhenOutcomeUnknown(e);
-                        }
-                        if (executeBatch.getAppliedRowCount() > 0
-                            && options.get(DBSDataManipulator.OPTION_INSERT_REPLACE_METHOD) instanceof DBDInsertReplaceMethod method
-                            && method.isLeavingRowsOut()) {
-                            // These rows stay, but the counts of a failed execution are lost with it
-                            statistics.addRowsLeftOut(-1);
                         }
                         // After a skip the rows that follow the failed ones are inserted at once: left in the batch, the
                         // last execution's were dropped when the batch closed

@@ -117,6 +117,8 @@ import java.util.Map;
  * - 2026-12-27 끝난 행의 메시지 칸에 건너뛴 중복 행의 수 (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 그 칸에 INSERT 변형이 넣지 않은 행의 수도. 글은 저장된 작업의 결과와 같은 것을 씀 (작업 919,
  *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-27 드라이버가 수를 답하지 않은 문장이 있으면 행 칸에 "≥ N". 읽은 행 수나 덜 센 수가 넣은 수로 보였다 (작업 921,
+ *   docs/chromite/swing-data-transfer.md "넣은 행의 수")
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -834,9 +836,14 @@ abstract class DataTransferWizard extends JDialog {
 
     private void completeRow(@NotNull PipeRow row, @NotNull PipeState state) {
         row.state = state;
-        long rows = getRowCount(row.pipe);
-        // No statistics after a successful transfer means no rows (an empty table)
-        row.rows = rows >= 0 ? String.valueOf(rows) : state == PipeState.SUCCESS ? "0" : "";
+        IDataTransferConsumer<?, ?> consumer = row.pipe.getConsumer();
+        if (consumer != null && consumer.getStatistics().isRowsUpdatedPartial()) {
+            row.rows = "\u2265 " + Math.max(0, consumer.getStatistics().getRowsUpdated()); //$NON-NLS-1$
+        } else {
+            long rows = getRowCount(row.pipe);
+            // No statistics after a successful transfer means no rows (an empty table)
+            row.rows = rows >= 0 ? String.valueOf(rows) : state == PipeState.SUCCESS ? "0" : "";
+        }
         if (state == PipeState.SUCCESS) {
             row.message = CommonUtils.notEmpty(DatabaseTransferConsumer.describeRowsLeftOut(List.of(row.pipe)));
             try {

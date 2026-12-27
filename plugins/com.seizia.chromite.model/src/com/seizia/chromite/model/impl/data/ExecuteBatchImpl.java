@@ -56,8 +56,11 @@ import java.util.Map;
  * - 2026-12-27 Chromite: 스크립트의 키 값을 방언의 {@code getRowKeyOperand}가 리터럴에 정한 글로 씀. SQL Server의 {@code varchar} 키가
  *   {@code CAST(N'ss' AS varchar(8000))} 대신 {@code 'ss'}로 보인다. 실행하는 문장은 그대로다 (작업 856,
  *   docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
- * - 2026-12-27 Chromite: 문장마다 보낸 행 수와 드라이버가 답한 수를 하위 클래스에 알림({@link #rowsExecuted}). 답이 없는(음수) 수를 1로
- *   세기 전의 값이라, 모르는 것을 모른다고 할 수 있다 (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-27 Chromite: 문장마다 보낸 행 수와 드라이버가 답한 수로 INSERT 변형이 넣지 않은 행을 셈 (작업 919,
+ *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-27 Chromite: 바꾼 행의 수를 한 곳({@link #countRows})에서 셈. 드라이버가 답하지 않은 문장을 1행으로 세어, 빠진 행이 들어간
+ *   것으로, 여러 행 INSERT가 1행으로 보였다. 실패한 실행에서 이미 실행한 행의 수도 넘겨줌({@link #takeAppliedStatistics}) (작업 921,
+ *   docs/chromite/swing-data-transfer.md "넣은 행의 수")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -72,6 +75,8 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
     private int appliedRows;
     private int failedFrom;
     private int failedTo;
+    // What the failed execution counted for the rows it executed, null when it executed none
+    private DBCStatistics appliedStatistics;
 
     /**
      * Constructs new batch
@@ -122,6 +127,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
     @Override
     public void restoreAppliedRows() {
         appliedRows = 0;
+        appliedStatistics = null;
     }
 
     @Override
@@ -139,17 +145,27 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         return failedTo - failedFrom;
     }
 
+    @NotNull
+    @Override
+    public DBCStatistics takeAppliedStatistics() {
+        DBCStatistics statistics = appliedStatistics == null ? new DBCStatistics() : appliedStatistics;
+        appliedStatistics = null;
+        return statistics;
+    }
+
     /**
      * Records how an execution ended, for the next one and for the caller: completed (the rows are done), or failed
      * after executing the first {@code applied} rows, on the rows from {@code failFrom} to {@code failTo} (exclusive).
      */
-    protected void finishExecution(boolean completed, int applied, int failFrom, int failTo) {
+    protected void finishExecution(boolean completed, @NotNull DBCStatistics statistics, int applied, int failFrom, int failTo) {
         if (completed) {
             appliedRows = 0;
             failedFrom = 0;
             failedTo = 0;
+            appliedStatistics = null;
         } else {
             // Kept for Retry and the recovery: they go on from the failed row
+            appliedStatistics = applied > appliedRows ? statistics : null;
             appliedRows = applied;
             failedFrom = failFrom;
             failedTo = failTo;
@@ -261,11 +277,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                             applied = rowIndex + 1;
                             statistics.addExecuteTime(System.currentTimeMillis() - startTime);
 
-                            long rowCount = statement.getUpdateRowCount();
-                            rowsExecuted(statistics, 1, rowCount);
-                            if (rowCount >= 0) {
-                                statistics.addRowsUpdated(rowCount);
-                            }
+                            countRows(statistics, 1, statement.getUpdateRowCount());
 
                             // Read keys
                             if (keysReceiver != null) {
@@ -305,7 +317,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
             if (reuseStatement && statement != null) {
                 DBUtils.closeSafely(statement);
             }
-            finishExecution(completed, applied, failFrom, failTo);
+            finishExecution(completed, statistics, applied, failFrom, failTo);
         }
 
         return statistics;
@@ -389,12 +401,27 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
     }
 
     /**
-     * Called for each executed statement, to count what its rows became.
+     * Whether the prepared statement leaves rows out without an error (INSERT IGNORE): only the driver's answer tells how many.
+     */
+    protected boolean isLeavingRowsOut() {
+        return false;
+    }
+
+    /**
+     * Counts what the rows of an executed statement became.
      *
      * @param rowsSent      rows the statement carried
      * @param rowsAnswered  affected rows as the driver told them, below zero when it did not
      */
-    protected void rowsExecuted(@NotNull DBCStatistics statistics, int rowsSent, long rowsAnswered) {
+    private void countRows(@NotNull DBCStatistics statistics, int rowsSent, long rowsAnswered) {
+        if (isLeavingRowsOut()) {
+            statistics.addRowsLeftOut(rowsAnswered < 0 ? -1 : Math.max(0, rowsSent - rowsAnswered));
+        }
+        if (rowsAnswered < 0) {
+            statistics.setRowsUpdatedPartial(true);
+        } else {
+            statistics.addRowsUpdated(rowsAnswered);
+        }
     }
 
     void flushBatch(DBCStatistics statistics, DBCStatement statement, int rowsPerStatement) throws DBCException {
@@ -403,20 +430,18 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         statistics.addExecuteTime(System.currentTimeMillis() - startTime);
         if (!ArrayUtils.isEmpty(updatedRows)) {
             for (long rows : updatedRows) {
-                rowsExecuted(statistics, rowsPerStatement, rows);
-                if (rows < 0) {
+                if (rows < 0 && !ArrayUtils.isEmpty(attributes) && !isLeavingRowsOut()) {
                     // In some cases (e.g. JDBC API) negative means "unknown".
                     // "Statement.SUCCESS_NO_INFO — the command was processed successfully, but the number of rows affected is unknown"
-                    // But we are quite sure that it has to be 1 (because each statement inserts/deletes/updates a single row)
-                    // The only exception is bulk delete  (without WHERE condition)
-                    if (!ArrayUtils.isEmpty(attributes)) {
-                        rows = 1;
-                    }
+                    // But we are quite sure that it has to be the rows sent (an INSERT that fails on a row it can't insert,
+                    // or an UPDATE or a DELETE of a single row)
+                    // The exceptions are bulk delete (without WHERE condition) and an INSERT that leaves rows out
+                    rows = rowsPerStatement;
                 }
-                statistics.addRowsUpdated(rows);
+                countRows(statistics, rowsPerStatement, rows);
             }
         } else {
-            rowsExecuted(statistics, rowsPerStatement, -1);
+            countRows(statistics, rowsPerStatement, -1);
         }
         saveExecuteWarnings(statistics, statement);
     }
