@@ -78,6 +78,8 @@ import java.util.Set;
  * - 2026-12-26 최초 작성(결함 725)
  * - 2026-12-27 {@link #mayHaveBeenDone}: 멈춘 문장에도 "해롭지 않음이 글에서 보이는지"의 같은 판단을 씀 (작업 894,
  *   docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-27 {@link #mayChange}: 자기 트랜잭션 상태를 따로 아는 Chromite Agent가 그 판단만 씀 (작업 907, docs/chromite/ai-agent.md
+ *   "답 없이 끝난 문장")
  */
 public final class SQLUncommittedChanges {
 
@@ -163,6 +165,13 @@ public final class SQLUncommittedChanges {
         if (state.isTransactionMode() || state.isOpen() && !state.isUnknown()) {
             return false;
         }
+        return mayChange(dataSource, query);
+    }
+
+    /**
+     * Whether the text (a batch: any statement of it) does not show that it changes nothing.
+     */
+    public static boolean mayChange(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
         return SQLReadOnlyCheck.getStatements(dataSource, syntaxManager, List.of(query)).stream()
             .anyMatch(statement -> !isHarmless(dataSource, syntaxManager, statement.query()));
