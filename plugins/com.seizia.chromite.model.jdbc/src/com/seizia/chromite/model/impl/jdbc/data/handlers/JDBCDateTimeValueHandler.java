@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
@@ -65,6 +66,8 @@ import java.util.Date;
  *   (defect 431, docs/chromite/swing-result-generate-sql.md).
  * - 2026-12-27 Chromite: no special zero date value any more. It was bound as 1970-01-01 in every database but MySQL; MySQL
  *   gives such a date as text (task 906, docs/chromite/mysql-zero-dates.md).
+ * - 2026-12-28 Chromite: the refusal of a value that is no date names the value and the column. It was the text of a Java
+ *   exception, often "null" (task 949, docs/chromite/swing-data-transfer.md "값이 될 수 없는 것").
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -204,6 +207,9 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                         break;
                 }
             }
+        } catch (IllegalArgumentException e) {
+            // From the valueOf methods of java.sql, which read the text of an unknown object
+            throw DBValueFormatting.getNotBoundError(value, type);
         } catch (SQLException e) {
             throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
         }

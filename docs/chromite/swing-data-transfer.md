@@ -1576,14 +1576,13 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
 - 고침: 글자를 `DBValueFormatting.parseBoolean` 한 곳에서 읽는다. PostgreSQL이 받는 것과 같다: `true`, `false`, `yes`, `no`, `on`, `off`, `1`, `0`과 다른 말과 겹치지 않는 앞부분(`t`, `fal`, `y`, `of`). 대소문자와 앞뒤 공백은 가리지 않는다.
 - 다른 글자는 거절한다: `Value [abc] is neither true nor false for column 'v' (bool)`. 배열의 원소는 글자 그대로 보내 서버가 거절한다(정수 배열과 같다).
 - 글자 `2`는 거절한다. PostgreSQL과 Oracle이 글자 `2`를 거절한다. 수 2는 참이다("정수 열에 들어가지 않는 수"). SQL Server `bit`은 숫자 처리기를 쓰므로 그대로다: 글자 `256`은 1이 된다.
-- 빈 글자는 전처럼 거짓이다. CSV의 빈 칸이 빈 글자로 온다. 가져오기 옵션으로 빈 글자를 NULL로 바꾸면 NULL이 된다.
+- 빈 글자는 숫자 열처럼 NULL이 된다(작업 949, 아래 "값이 될 수 없는 것"). 공백만 있는 글자는 거절한다.
 - Oracle은 앞부분 가운데 한 글자(`t`, `f`, `y`, `n`)만 받는다. 앱이 참거짓으로 바꾸어 보내므로 `tr`도 저장된다.
 - 달라지는 곳: 이 처리기를 쓰는 모든 DB(`BOOLEAN`으로 알려진 열, ClickHouse `Bool`)의 데이터 전송과 저장한 전송 작업, CSV 가져오기, 그리드에 붙여 넣기, 필터, 배열 편집. 전에 거짓으로 저장되던 `abc` 같은 값이 있으면 이제 전송이 멈추고 알린다.
 - 확인(PostgreSQL, Oracle 26ai)
   - 글자 32가지를 서버에 직접 물은 답과 앱이 저장한 값을 비교함. PostgreSQL과 모두 같다. Oracle은 위의 앞부분만 다르다.
   - PostgreSQL로 데이터 전송: PostgreSQL `text`(한 행씩 묶음, 여러 행 INSERT, 값을 글자로 쓰기, 대량 적재), MySQL `varchar`·`TEXT`, SQL Server `varchar(max)`, Oracle `CLOB`. 글자 배열을 `boolean[]`로.
   - PostgreSQL의 CSV 가져오기, 그리드에 붙여 넣기와 필터, 배열 편집. Agent의 `insertRows`는 PostgreSQL, MySQL, MariaDB, SQL Server.
-- 남은 것: Oracle `CLOB`을 숫자 열로 옮기면 알림 없이 NULL이 된다(작업 949).
 
 ## 읽지 못한 값이 앞 행의 값이 되던 것 (2026-12-28, 작업 947)
 
@@ -1602,6 +1601,27 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
   - 글자 열에서 옮기는 테이블 복사, 그리드의 한 칸과 두 칸 저장.
   - SQLite 기하 열의 글자 `POINT(3 3)`을 MySQL로 옮기면 앞 행의 점이 저장되던 것도 거절한다. 읽을 수 있는 기하 값과 PostgreSQL 복합 값의 복사는 그대로다.
   - ClickHouse 튜플을 PostgreSQL 복합 열로 옮기는 것은 ClickHouse 서버가 없어 실행하지 못했다.
+
+## 값이 될 수 없는 것 (2026-12-28, 작업 949)
+
+- 증상: Oracle `CLOB`을 숫자 열로 옮기면 모든 행이 알림 없이 NULL이 되었다. JSON과 XML, 이진 값, 배열, UUID, 시각을 숫자 열로 옮겨도 같았다. 배열, UUID, 날짜를 참거짓 열로 옮겨도 NULL이 되었다.
+- 원인: 숫자와 참거짓 처리기가 모르는 값을 받으면 로그만 남기고 NULL을 돌려주었다. 긴 글자는 글자가 아니라 `DBDContent`로 온다.
+- 고침
+  - 긴 글자: 숫자, 참거짓, 날짜와 시각 열로 가는 `DBDContent`를 전송이 글자로 읽는다(`DatabaseTransferConsumer.readLongText`). 그 뒤는 보통 글자와 같다. DB마다 처리기가 글자를 읽는 규칙이 달라서, 처리기마다 넣지 않고 처리기를 부르기 전 한 곳에 두었다. 읽은 값은 바로 놓아 준다.
+  - 이진 값은 거절한다. 전에는 글자로 읽히는 `bytea`나 `RAW`가 날짜 열에 들어갔다.
+  - 2,000자가 넘으면 거절한다. 드라이버와 서버가 오류에 글자 전체를 넣기 때문이다. `CLOB`은 길이만 묻고 읽지 않는다. XML은 드라이버가 길이를 알려 주지 않아 한 번 읽는다.
+  - 처리기가 모르는 값은 거절한다: `Value [[1, 2]] can't be read as a value of column 'v' (int8)`. 날짜 열도 같은 글로 거절한다. 전에는 `IllegalArgumentException: null`처럼 값과 열이 없는 글이 나왔다.
+- 참거짓 열에 넣는 빈 글자는 숫자 열처럼 NULL이 된다. 전에는 거짓이 되었다.
+  - `NOT NULL` 열이면 서버가 거절한다. 전송은 NULL인 열을 INSERT에서 빼므로 기본값이 있는 열에는 기본값이 들어간다(숫자 열과 같다).
+  - 글자 열은 그대로다: 빈 글자는 빈 글자로, 가져오기의 "빈 문자열을 NULL로" 옵션을 켜면 NULL로 들어간다.
+  - 필터 창은 빈 글자를 잘못된 값이라고 알린다. Agent의 도구는 전처럼 거절한다.
+- 달라지는 곳: 데이터 전송과 저장한 전송 작업이 NULL을 넣는 대신 멈추고 알린다. 그리드에서는 드라이버가 숫자 열에 모르는 값을 주면 NULL 대신 그 칸에 오류가 보인다.
+- 확인
+  - Oracle `CLOB`을 다섯 DB의 숫자, 참거짓, 날짜, 시각 열로 옮긴 27가지. PostgreSQL로는 `NCLOB`, `XMLTYPE`, `BLOB`, `RAW`(Oracle), `text`, `json`, `xml`, `bytea`(PostgreSQL), `varchar(max)`, `text`, `xml`, `varbinary(max)`(SQL Server), `longtext`, `json`, `BLOB`(MySQL, 앞뒤 둘은 MariaDB도), `TEXT`, `BLOB`(SQLite).
+  - PostgreSQL의 `int4`, `boolean`, `numeric`, `int4[]`, `uuid`, `bytea`, `time`, `timetz`, `date`, `timestamptz`를 PostgreSQL, SQL Server, MySQL, Oracle의 숫자, 참거짓, 날짜, 시각 열로.
+  - 한 행의 `CLOB` 다섯 개(NULL, 빈 글자, 30,000자 포함)를 숫자, 글자, 정수, 시각, 글자 열로. 한 행씩 묶음, 여러 행 INSERT, 값을 글자로 쓰기, 대량 적재에서 같다.
+  - 빈 글자: PostgreSQL의 CSV 가져오기(옵션을 켤 때와 끌 때), 그리드에 붙여 넣기, 필터.
+- 남은 것: Oracle `CLOB`을 MySQL `ENUM` 열로 옮기면 드라이버의 글로 거절된다.
 
 ## upstream 대비 변경점
 
@@ -1964,3 +1984,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   기능: `BOOLEAN` 열이 있는 모든 DB의 데이터 전송, CSV 가져오기, 결과 그리드 편집과 필터, PostgreSQL 배열과 복합 값, Agent의 행 쓰기 도구
 - 2026-12-28 읽지 못한 값이 앞 행의 값으로 저장되던 것을 거절함(작업 947, `chromite/task-947-unbound-temporal`), 위 "읽지 못한 값이 앞 행의 값이 되던 것". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: Oracle 시간대 열의 데이터 전송, CSV 가져오기, 그리드 편집, 기하 값의 전송, PostgreSQL 복합 값의 전송
+- 2026-12-28 숫자, 참거짓, 날짜 열이 받을 수 없는 값을 NULL로 넣지 않고 거절하고, Oracle `CLOB` 같은 긴 글자는 글자로 읽음. 빈 글자는 참거짓 열에서 NULL이 됨(작업 949, `chromite/task-949-clob-into-number`), 위 "값이 될 수 없는 것". 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: 모든 DB의 데이터 전송, CSV 가져오기, 결과 그리드의 읽기, 편집, 필터

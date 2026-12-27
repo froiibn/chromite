@@ -25,6 +25,7 @@ import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.edit.DBEPersistAction;
@@ -54,6 +55,7 @@ import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.registry.DataTransferEventProcessorDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
+import com.seizia.chromite.utils.ContentUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
 
@@ -132,6 +134,8 @@ import java.util.regex.Pattern;
  *   b'101'이 101이 되었다 (작업 933, docs/chromite/swing-data-transfer.md "비트 열")
  * - 2026-12-27 들어가지 않는 비트를 거절하는 글을 정수와 같은 곳에서 만듦. 큰 수는 값 처리기가 이제 자르지 않으므로 서버가 거절함 (작업 937,
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 숫자, 참거짓, 날짜 열로 가는 긴 글자(Oracle CLOB, JSON, XML)를 글자로 읽고 이진 값은 거절함({@link #readLongText}). 숫자 열에서
+ *   알림 없이 NULL이 되었다 (작업 949, docs/chromite/swing-data-transfer.md "값이 될 수 없는 것")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -141,6 +145,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     public static final String NODE_ID = "databaseTransferConsumer";
     private static final Set<String> BIT_STRING_TYPES = Set.of("bit", "varbit", "bit varying");
     private static final Pattern BIT_STRING = Pattern.compile("[01]+");
+    // Well above the longest number a column can be declared for (PostgreSQL's numeric: 1000 digits). Drivers and servers
+    // put the whole text into their error
+    private static final int MAX_LONG_TEXT_LENGTH = 2000;
 
     private final DBCStatistics statistics = new DBCStatistics();
     private DatabaseConsumerSettings settings;
@@ -470,6 +477,15 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 DBSTypedObject targetType = targetAttr.getTarget() == null ? targetAttr.getSource() : targetAttr.getTarget();
                 if (column.sourceBits && attrValue instanceof String bits && !isBitString(targetType)) {
                     attrValue = getNumberOfBits(bits, targetType, targetAttr.getTargetName());
+                } else if (attrValue instanceof DBDContent content && isPlainValue(targetType)) {
+                    try {
+                        attrValue = readLongText(session, content, targetType);
+                    } finally {
+                        if (!(column.sourceAttr instanceof DBDAttributeBindingCustom)) {
+                            // The value of a virtual column can be that of another column of the row
+                            content.release();
+                        }
+                    }
                 }
                 rowValues[column.targetIndex] = column.targetValueHandler.getValueFromObject(
                     targetSession,
@@ -513,6 +529,35 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         //session.getProgressMonitor().worked(1);
 
         insertBatch(false);
+    }
+
+    private static boolean isPlainValue(@NotNull DBSTypedObject type) {
+        return switch (type.getDataKind()) {
+            case NUMERIC, BOOLEAN, DATETIME -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * The value handlers of numbers, truth values and dates read texts but no long values, so the text is read here for all of
+     * them. A text too long to be such a value is refused by its length, without reading it where the driver tells the length.
+     */
+    @Nullable
+    private static String readLongText(
+        @NotNull DBCSession session,
+        @NotNull DBDContent content,
+        @NotNull DBSTypedObject targetType
+    ) throws DBCException {
+        if (content.isNull()) {
+            return null;
+        }
+        if (ContentUtils.isTextContent(content) && content.getContentLength() <= MAX_LONG_TEXT_LENGTH) {
+            String text = ContentUtils.getContentStringValue(session.getProgressMonitor(), content);
+            if (text == null || text.length() <= MAX_LONG_TEXT_LENGTH) {
+                return text;
+            }
+        }
+        throw DBValueFormatting.getNotBoundError(content, targetType);
     }
 
     /**
