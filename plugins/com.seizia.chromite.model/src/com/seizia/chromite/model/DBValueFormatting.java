@@ -52,6 +52,7 @@ import java.util.Locale;
  *   그 글자가 편집 값·생성한 SQL에 쓰이던 문제 (docs/chromite/swing-result-viewer.md)
  * - 2026-12-17 Float·Double의 원래 형식은 정수 자리가 38자리를 넘으면 지수 표기를 둠: 1.5E300이 301자리 글자가 되어
  *   MySQL이 1E65로 넣던 문제 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
+ * - 2026-12-27 BigDecimal로 바꾸는 글자의 앞뒤 공백을 Float·Double처럼 받음 (작업 916, docs/chromite/swing-grid-editing.md "소수 칸에 친 값")
  */
 public final class DBValueFormatting {
 
@@ -224,7 +225,8 @@ public final class DBValueFormatting {
             } else if (hintType == BigInteger.class) {
                 return new BigInteger(text);
             } else {
-                return new BigDecimal(text);
+                // Spaces around the number are allowed, as Float and Double allow them ("a, 12.5" of a CSV file)
+                return new BigDecimal(text.trim());
             }
         } catch (NumberFormatException e) {
             try {

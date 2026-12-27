@@ -39,6 +39,13 @@ import java.util.Date;
 
 /**
  * JDBC number value handler
+ *
+ * 설계: 글자를 숫자로 바꿀 때 DECIMAL·NUMERIC은 자리를 하나도 잃지 않는 BigDecimal로, 데이터베이스도 어림값으로 저장하는
+ * FLOAT·REAL·DOUBLE은 Float·Double로 바꾼다({@link #getNumberType}). 표의 칸 편집, 붙여 넣기, CSV 가져오기, 데이터 전송이 모두 이 길을 지난다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 소수 자리가 있는 DECIMAL을 Double 대신 BigDecimal로 바꿈: 칸에 친 922337203685477.5807이 MySQL·MariaDB·SQL Server에
+ *   어림값으로 저장되던 문제 (작업 916, docs/chromite/swing-grid-editing.md "소수 칸에 친 값")
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
@@ -354,7 +361,6 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
         switch (type.getTypeID()) {
             case Types.BIGINT:
                 return Long.class;
-            case Types.DECIMAL:
             case Types.DOUBLE:
             case Types.REAL:
                 if (CommonUtils.toInt(type.getScale()) > 0) {
@@ -383,7 +389,9 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     // bit string (hopefully long is enough)
                     return Long.class;
                 }
+            case Types.DECIMAL:
             case Types.NUMERIC:
+                // Exact in the database: a double keeps about 16 digits only
                 return BigDecimal.class;
             default:
                 if (CommonUtils.toInt(type.getScale()) > 0) {
@@ -406,7 +414,6 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
         switch (type.getTypeID()) {
             case Types.BIGINT:
                 return 0L;
-            case Types.DECIMAL:
             case Types.DOUBLE:
             case Types.REAL:
                 if (CommonUtils.toInt(type.getScale()) > 0) {
@@ -432,6 +439,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     // bit string (hopefully long is enough)
                     return (long)0;
                 }
+            case Types.DECIMAL:
             case Types.NUMERIC:
                 return new BigDecimal(0);
             default:

@@ -416,6 +416,24 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 `??` 행을 건드리지 않음, UTF-8·Windows 콜레이션과 `nvarchar`의 문장은 그대로. 10만 행에서 150행 저장(되돌리기 스크립트 끔): `SQL_…` 콜레이션 14.6–16.2초에서 1.3–1.5초, Windows 콜레이션은 1.4–2.6초.
 일반 모델은 jTDS 대신 Microsoft 드라이버를 붙여 확인했다. jTDS 드라이버와 SQL Server 2000에서는 확인하지 못했다.
 
+### 소수 칸에 친 값 (2026-12-27, 작업 916)
+
+- 증상: MySQL·MariaDB·SQL Server의 `DECIMAL(30,4)` 칸에 친 `922337203685477.5807`이 `…477.6000`(MariaDB), `…477.6250`(SQL Server)으로, `12345678901234567.89`가 `12345678901234568.0000`으로
+  알림 없이 저장되었다. 붙여 넣기, CSV 가져오기, 글 열에서 옮긴 값, 열 필터의 값도 같은 길이라 같았다.
+- 원인: `JDBCNumberValueHandler.getNumberType`이 소수 자리가 있는 `DECIMAL`(JDBC 형식 3)의 글자를 `Double`(약 16자리)로 바꾸었다. PostgreSQL과 Oracle은 `NUMERIC`(2)으로 알려 주어 처음부터 정확했다.
+  그 분기에 적힌 Oracle #3062(dbeaver/dbeaver)는 `FLOAT(126)` 열의 문제였다. 그때 고친 것은 소수 자리가 없는 경우를 `BigDecimal`로 바꾼 것이고, `DECIMAL`은 같은 `case`에 묶여 있었을 뿐이다.
+- 고침: `DECIMAL`도 `NUMERIC`처럼 `BigDecimal`로 바꾼다. 데이터베이스도 어림값으로 저장하는 `FLOAT`·`REAL`·`DOUBLE`은 그대로다.
+- `BigDecimal`은 `Double`과 달리 앞뒤 공백을 받지 않는다. CSV의 `a, 12.5`가 새로 거절되지 않도록 `DBValueFormatting.convertStringToNumber`가 공백을 떼고 읽는다. `NUMERIC` 칸도 이제 공백을 받는다.
+- 저장 미리 보기와 만든 문장의 값은 친 자리 그대로다: `12.50`은 `12.50`, `1e3`은 `1000`. 되돌리기 스크립트는 데이터베이스에서 읽은 값을 쓴다.
+- 지나지 않는 길: SQL Server `money`·`smallmoney`(`SQLServerMoneyValueHandler`)와 SQLite(`SQLiteValueHandler`)는 친 글자를 그대로 보낸다. 데이터 비교는 이 처리기를 쓰지 않는다.
+- 남은 것
+  - Oracle `FLOAT`·`REAL`은 `Float`(약 7자리)로 바뀐다: `FLOAT(126)` 칸의 `1073741823`이 `1073741800`으로 저장된다.
+  - 글자를 그대로 보내는 두 곳은 사용자의 숫자 형식을 읽지 않는다. 독일어 형식의 `1.234,5`는 SQL Server `money`에 `1.2345`로, SQLite `DECIMAL` 열에는 글로 저장된다.
+  - SQLite의 `DECIMAL`은 값을 배정밀도 실수로 저장하므로 `922337203685477.5807`이 `…477.6`이 된다. 앱에서 바꿀 수 없다.
+- 확인(표의 칸 편집기에 한 글자씩 쳐서 저장하고 다른 연결에서 글로 읽음): MariaDB 11.8, MySQL 8.4, SQL Server 2022, PostgreSQL, Oracle 26ai에서 `922337203685477.5807`, `12345678901234567.89`, `-0.0001`, `1e3`,
+  `12.50`이 그대로이고, 다른 열을 고친 행의 소수는 바뀌지 않는다. 독일어(`1.234.567.890.123.456,7891`)와 한국어 형식, 여러 칸 붙여 넣기의 칸 처리, 소수 기본 키를 고치고 넣기와 되돌리기 스크립트,
+  `DECIMAL UNSIGNED`와 `DECIMAL(65,30)`, 열 필터, CSV 가져오기, 글 열에서 옮기기도 같다. SQLite는 고친 열의 정렬과 `SUM`이 숫자로 맞다.
+
 ### 데이터베이스가 만드는 열 (2026-12-19, 결함 460)
 
 **증상:** PostgreSQL 생성 열(`GENERATED ALWAYS AS (…) STORED`)과 `GENERATED ALWAYS AS IDENTITY` 열을 그리드가 편집할 수 있는 열로 다뤘다.
@@ -1129,3 +1147,5 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-27 작업 848(`chromite/task-848-varchar-key-binding`): SQL Server의 `char`·`varchar` 키를 `varchar`로 비교("한 행을 찾는 조건의 문자 값"). `SQL_…` 콜레이션에서 `ss`와 `ß`가 한 행씩 맞고 인덱스로 찾는다. 그런 키의
   행 수는 세지 않는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 결과 표의 행 수정·삭제 저장, 저장한 행 다시 읽기, 자식 행과 함께 지우기, 되돌리기 스크립트
 - 2026-12-27 작업 856(`chromite/task-856-generated-sql-key`): 글로 쓰는 키 조건의 ASCII 값을 `CAST` 대신 `'ss'`로 씀("한 행을 찾는 조건의 문자 값"). 실행하는 UPDATE·DELETE는 그대로다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 작업 916(`chromite/task-916-decimal-exact`): 소수 자리가 있는 `DECIMAL` 칸에 친 값을 `Double`을 거치지 않고 그대로 저장("소수 칸에 친 값"). `model.jdbc`의 `JDBCNumberValueHandler`, `model`의
+  `DBValueFormatting`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 `DECIMAL` 칸 편집·붙여 넣기·새 행, 열 필터, CSV 가져오기, 글 열에서 옮기기
