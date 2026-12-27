@@ -19,6 +19,7 @@ package com.seizia.chromite.model.ai.tools;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * Turns the raw permission probe ({@code diag/checkDiagnosticAccess.sql}) into checks and the tools each one enables.
@@ -41,11 +43,17 @@ import java.util.TreeMap;
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): SQL 자원 이름 checkDiagnosticAccess, Query Store 상위 쿼리는 getTopQueries
  * - 2026-12-04 SQL Server의 {@code msdb_jobs} 검사를 지움: 그것이 열던 {@code getJobHistory}의 SQL Server 블록이 26.2.0에서 없어졌다.
  *   에이전트 작업 기록 권한은 {@code msdb_agent}가 본다
+ * - 2026-12-27 MariaDB의 {@code SHOW GRANTS}가 주는 암호 해시({@code IDENTIFIED BY PASSWORD})를 답에서 뺌 (작업 846)
  */
 final class PermissionProbe {
 
     private record Check(@NotNull String name, @NotNull String description, @NotNull List<String> tools) {
     }
+
+    // The authentication clause of a grant, up to the clause after it (REQUIRE, WITH). A cut answer can end inside the hash
+    private static final Pattern IDENTIFIED = Pattern.compile(
+        "\\s+IDENTIFIED\\s+(?:BY|VIA)\\b(?:'(?:[^'\\\\]|\\\\.|'')*+(?:'|$)|(?!\\s(?:REQUIRE|WITH)\\s)[^'])*+",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private PermissionProbe() {
     }
@@ -213,11 +221,13 @@ final class PermissionProbe {
         }
     }
 
-    // "GRANT PROCESS, SELECT ON *.* TO `u`@`%`" → grant:PROCESS, grant:SELECT
+    // "GRANT PROCESS, SELECT ON *.* TO `u`@`%`" → grant:PROCESS, grant:SELECT.
+    // MariaDB adds IDENTIFIED BY PASSWORD with the hash of the password: it is taken out of the answer
     private static void mysqlGrants(@NotNull JsonArray rows, @NotNull Map<String, Boolean> facts) {
         for (JsonElement r : rows) {
             for (Map.Entry<String, JsonElement> column : r.getAsJsonObject().entrySet()) {
-                String grant = column.getValue().isJsonNull() ? "" : column.getValue().getAsString();
+                String grant = column.getValue().isJsonNull() ? "" : IDENTIFIED.matcher(column.getValue().getAsString()).replaceAll("");
+                column.setValue(new JsonPrimitive(grant));
                 if (!grant.toUpperCase(Locale.ROOT).startsWith("GRANT ") || !grant.contains(" ON *.*")) {
                     continue;
                 }

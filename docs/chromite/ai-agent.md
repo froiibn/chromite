@@ -3945,6 +3945,13 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 MariaDB의 진단 답 세 가지를 고침(작업 846, `chromite/task-846-mariadb-principals`). 회귀 테스트는 실행하지 않았다.
+  - `listPrincipals`: MySQL 문장이 `mysql.user`에 없는 `account_locked`를 물어 실패했다(MariaDB의 `mysql.user`는 뷰). MariaDB 블록을 더해 사용자와 역할(`is_role`), 역할 소속, 권한을
+    준다. 잠김은 `mysql.global_priv`의 JSON에서 그 값 하나만 읽는다. 그 문서에 암호 해시가 있기 때문이다. MariaDB 문서에 따르면 `global_priv`와 계정 잠금은 10.4부터 있으므로 10.4 이상에서 된다.
+    그 전 버전에서는 전처럼 사용자 문장만 오류를 준다. 11.8에서만 시험했다.
+  - `getIndexUsage`: 별칭 `reads`가 MySQL과 MariaDB의 예약어라 두 서버에서 늘 문법 오류(1064)였다. 따옴표를 붙였다.
+  - `checkDiagnosticAccess`: MariaDB의 `SHOW GRANTS`는 `IDENTIFIED BY PASSWORD`와 함께 암호 해시를 준다. 그 절을 답에서 뺀다(`PermissionProbe`).
+  - MySQL 블록을 함께 쓰는 나머지 진단 SQL은 MariaDB 11.8에서 하나씩 실행해 오류가 없음을 확인했다. 시험 서버는 `performance_schema`가 꺼져 있어 그것을 읽는 도구는 빈 답만 보았다.
 - 2026-12-27 MariaDB 드라이버로 연결한 MySQL 8을 MySQL로 봄(`DbFamily`가 모델에 물음). 진단 SQL과 실제 계획이 MariaDB의 문장이라 실패했다(작업 824,
   [mysql-server-kind.md](mysql-server-kind.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 MySQL·MariaDB의 `getBlockingChain`과 `listOpenTransactions`: 세션의 `time_zone`이 서버 운영 체제의 시간대와 다르면 `tx_age_sec`와 `wait_time_ms`가 그만큼 틀리고

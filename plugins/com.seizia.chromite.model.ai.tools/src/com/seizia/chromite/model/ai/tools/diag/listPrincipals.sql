@@ -1,4 +1,6 @@
 -- listPrincipals: logins, users, roles and memberships
+-- MariaDB (10.4+): mysql.user is a view without account_locked, which is in the JSON document of mysql.global_priv. That
+-- document also holds the password hash: select single values of it, never the document.
 -- @family: sqlserver
 -- @requires: VIEW ANY DEFINITION (to see other logins)
 -- @statement: serverPrincipals
@@ -31,6 +33,19 @@ ORDER BY r.rolcanlogin DESC, r.rolname
 SELECT User AS name, Host AS host, account_locked, password_expired, max_connections, plugin
 FROM mysql.user
 ORDER BY User, Host
+-- @statement: privileges
+SELECT GRANTEE, PRIVILEGE_TYPE, IS_GRANTABLE FROM information_schema.USER_PRIVILEGES ORDER BY GRANTEE, PRIVILEGE_TYPE
+
+-- @family: mariadb
+-- @requires: SELECT on mysql.user and mysql.global_priv (users statement), SELECT on mysql.roles_mapping (memberships statement)
+-- @statement: users
+SELECT u.User AS name, u.Host AS host, u.is_role,
+       (SELECT IF(JSON_VALUE(g.Priv, '$.account_locked'), 'Y', 'N') FROM mysql.global_priv g WHERE g.User = u.User AND g.Host = u.Host) AS account_locked,
+       u.password_expired, u.max_connections, u.plugin, u.default_role
+FROM mysql.user u
+ORDER BY u.User, u.Host
+-- @statement: memberships
+SELECT User AS name, Host AS host, Role AS role, Admin_option AS admin_option FROM mysql.roles_mapping ORDER BY User, Host, Role
 -- @statement: privileges
 SELECT GRANTEE, PRIVILEGE_TYPE, IS_GRANTABLE FROM information_schema.USER_PRIVILEGES ORDER BY GRANTEE, PRIVILEGE_TYPE
 
