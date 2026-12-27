@@ -1,0 +1,69 @@
+# 다른 DB의 형식을 SQLite 열로 (2026-12-28, 작업 971)
+
+## 목적
+
+SQLite는 아무 이름이나 형식으로 받고, 이름에 든 글자로 열이 값을 바꾸는 방식(affinity)을 정한다. 원본의 형식 이름을 그대로 쓰면 뜻이 달라진다: `enum`은 숫자 열이라 `'007'`이 7이 된다.
+새 열은 원본의 열이 담는 것에 맞는 이름으로 만든다.
+
+## 전에는
+
+| 원본 | 만든 열 | 결과 |
+|---|---|---|
+| MySQL·MariaDB `ENUM`, PostgreSQL enum·`name`·글 위의 도메인, SQL Server `sysname` | 원본의 이름 | `'007'`→7, `'1.50'`→1.5, `'1e3'`→1000 |
+| PostgreSQL `bit(4)`, `varbit` | `REAL` | `0110`→6.0. 길이를 잃음 |
+| Oracle `CLOB`·`NCLOB`·`XMLTYPE`·`JSON`, SQL Server `xml`, PostgreSQL `json`·`jsonb`·`xml` | `BLOB` | 글이 바이트로 저장됨 |
+| 정밀도가 없는 `numeric`(PostgreSQL), `NUMBER`(Oracle), 숫자 위의 도메인 | `REAL` | 9007199254740993→9007199254740992.0 |
+| MySQL·MariaDB `BIT(64)` | `NUMERIC` | 2^63 이상이 가까운 실수가 됨 |
+| MySQL·MariaDB `SET`, SQL Server 별칭 형식(`dbo.phone`) | 원본의 이름 | 문법 오류로 테이블을 만들지 못함 |
+| PostgreSQL `money` | `INTEGER` | `$1,234.56`을 읽지 못해 전송이 멈춤 |
+
+이미 있는 `TEXT` 열로 보낼 때도 Oracle `CLOB`은 `[CLOB]`, PostgreSQL `xml`은 `[XML]`이라는 글이 값 대신 저장되었다.
+
+## 규칙
+
+`SQLiteSQLDialect.convertExternalDataType`이 정한다. 형식 이름의 목록은 없다. 원본 열의 종류(`DBPDataKind`), JDBC 형식, 원본의 값 처리기가 주는 값의 클래스를 본다.
+
+| 원본의 열 | 새 열 |
+|---|---|
+| 글이고, 그 이름이 SQLite에서도 글 열이며 따옴표 없이 쓸 수 있음(`varchar(5)`, `nvarchar`, `longtext`) | 원본의 이름 |
+| 그 밖의 글, 행 주소, 이진이 아닌 긴 값(CLOB, XML, JSON) | `TEXT` |
+| 종류는 수나 날짜인데 값이 글이고 소수 자릿수가 없음(비트열, `money`, `interval`) | `TEXT` |
+| 날짜, 시각, 날짜와 시각 | `DATE`, `TIME`, `TIMESTAMP`. 저장되는 글은 [sqlite-date-text.md](sqlite-date-text.md) |
+| 정밀도가 없는 십진수 | `NUMERIC` |
+| 값이 글인 십진수(SQL Server `money`) | `NUMERIC(19,4)` |
+| MySQL·MariaDB `BIT(n)` | `INTEGER`. 앱의 그리드가 이 열을 수로 보이고, 다시 읽어도 같은 수다. 2^63 이상은 전송이 거절한다 |
+| 나머지(정수, 실수, 이진, 배열, `inet` 등) | 전과 같음 |
+
+- 스키마 비교가 다른 DB의 테이블을 SQLite에 만들 때도 이 규칙을 쓴다.
+- 이미 있는 테이블의 열과 매핑에서 사용자가 고른 형식은 바꾸지 않는다.
+- `TEXT`·`DATE`·`TIME`·`TIMESTAMP`에는 길이를 쓰지 않는다. SQLite에서 뜻이 없고, 원본의 길이는 다른 것의 길이일 수 있다(`uniqueidentifier`는 16바이트, 글은 36자).
+
+긴 글은 `SQLiteValueHandler`가 글로 읽어 저장한다. 읽은 뒤 `DatabaseTransferConsumer`가 원본의 값을 놓는다: 큰 값은 임시 파일에 있다.
+
+## 열다섯 자리가 넘는 십진수
+
+SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 십진수와 2^63 이상의 정수를 실수로 저장해 앞의 15~17자리만 남는다: `1234567890123456789012345678.0123456789`는
+`1.2345678901234569e+27`이 되고 알리지 않는다. 모든 자리가 필요하면 매핑에서 그 열의 형식을 `TEXT`로 고른다. 그러면 값은 그대로지만 정렬과 비교는 글자 순서이고 `SUM`은 다시 실수로 계산한다.
+기본값이 `NUMERIC`인 까닭은 대부분의 십진수가 15자리 안이고, 글 열에서는 정렬과 크기 비교가 틀리기 때문이다.
+
+## Agent의 copyTable
+
+- SQLite 사이의 새 테이블은 원본에 선언된 형식을 그대로 쓴다. 전에는 형식 없는 열이 첫 행의 값의 형식이 되었다. STRICT 테이블의 `ANY`는 형식 없는 열로 만든다([sqlite-untyped-columns.md](sqlite-untyped-columns.md)).
+- Oracle `BINARY_FLOAT`과 `BINARY_DOUBLE`은 실수 열이 된다. 전에는 글 열이었다. SQLite가 아닌 대상도 같다.
+
+## 확인
+
+- PostgreSQL 44개, SQL Server 25개, MySQL 24개, MariaDB 27개, Oracle 24개 형식을 실제로 옮겨 `typeof`와 값을 읽었다. 글을 받는 형식에는 `'007'`, `'1.50'`, `'1e3'`을 넣었다.
+- 같은 값을 만든 테이블에 다시 보내도 같다. 매핑이 보이는 형식, DDL 탭의 문장, 만든 테이블이 서로 같다(MySQL `INT UNSIGNED`은 대소문자만 다르다).
+- 매핑에서 `TEXT`나 `VARCHAR(50)`을 고른 십진수는 38자리와 소수점 아래 0까지 그대로다. enum에 `NUMERIC`을 고르면 고른 대로 만들고 `'007'`은 7이 된다.
+- 빈칸이 든 긴 글(CLOB 12,000자, `json`·`xml`·`nvarchar(max)` 36,000자)이 그대로다.
+- 확인하지 못한 것: LibSQL과 Cloudflare D1(같은 방언을 쓴다).
+
+## 남은 것
+
+- MySQL·MariaDB `YEAR`는 `DATE` 열이 된다. 값은 수 2007 그대로다. 드라이버가 이 형식을 날짜라고 한다.
+
+## 변경 이력
+
+- 2026-12-28 작업 971(`chromite/task-971-sqlite-affinity`): 처음 만듦. `ext.sqlite`·`data.transfer`·`model.ai.tools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 DB에서 SQLite·LibSQL·Cloudflare D1로
+  보내는 데이터 전송과 스키마 비교, 이 DB들에 저장하는 CLOB·XML, Agent의 `copyTable`

@@ -95,7 +95,9 @@ import java.util.regex.Pattern;
 public final class AgentJson {
 
     public static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
-    // oracle.jdbc.OracleTypes.TIMESTAMPTZ / TIMESTAMPLTZ (the driver is not a dependency of this bundle)
+    // oracle.jdbc.OracleTypes (the driver is not a dependency of this bundle)
+    static final int ORACLE_BINARY_FLOAT = 100;
+    static final int ORACLE_BINARY_DOUBLE = 101;
     static final int ORACLE_TIMESTAMPTZ = -101;
     static final int ORACLE_TIMESTAMPLTZ = -102;
     // org.postgresql.PGStatement.DATE_POSITIVE_INFINITY / DATE_NEGATIVE_INFINITY, the milliseconds of an infinite date or timestamp

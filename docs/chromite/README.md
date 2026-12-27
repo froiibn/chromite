@@ -85,6 +85,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [generic-keys.md](generic-keys.md) | Generic 드라이버의 키 읽기: 외래 키가 키 아닌 열을 가리킬 때 만든 키를 테이블의 키로 쓰지 않는 까닭, 그때 읽기 전용이 되는 테이블, 열을 다 읽지 못한 키 |
 | [sqlite-untyped-columns.md](sqlite-untyped-columns.md) | SQLite의 형식 없는 열과 `ANY`: 데이터 전송과 스키마 비교가 만드는 열, `'007'`이 7이 되던 것, 이진 값, 수 기본값 |
 | [sqlite-date-text.md](sqlite-date-text.md) | SQLite의 날짜와 시각: 앱이 쓰는 한 가지 글, 밀리초가 든 열, `date_class`, Agent의 날짜 키 |
+| [sqlite-type-mapping.md](sqlite-type-mapping.md) | 다른 DB의 형식을 SQLite 열로: enum과 도메인의 `'007'`이 7이 되던 것, CLOB·XML·JSON을 글로, 15자리가 넘는 십진수 |
 | [schema-compare.md](schema-compare.md) | 스키마 비교(Tools > Compare Schemas…): 같은·다른 연결의 두 스키마 비교(테이블·열·키·인덱스·뷰·루틴·트리거·시퀀스), 결과 트리와 DDL 나란히 보기, 대상 드라이버의 객체 관리자로 만드는 마이그레이션 스크립트(실행하지 않음, DROP은 처음에 꺼짐) |
 | [data-compare.md](data-compare.md) | 데이터 비교(Tools > Compare Data…): 같은·다른 연결의 두 테이블이나 두 스키마의 테이블들을 키로 맞추어 행의 차이를 보이고 대상을 맞추는 스크립트를 만듦. 여러 테이블의 짝과 외래 키 순서, 키의 순서, 같은 값의 기준, 가려진 값과 숨은 행, 잠금, 중지, 거절하는 경우 |
 | [procedure-debugger.md](procedure-debugger.md) | 프로시저 디버거: PostgreSQL pldbgapi(중단점, 단계 실행, 변수·호출 스택, attach 모드), Oracle DBMS_DEBUG(디버그 컴파일 질문, 프로시저 나가기, 권한 안내), 복원한 디버그 모델, 끝낼 때 트랜잭션 질문, SQL Server·MySQL·Altibase 가능성과 추정 |

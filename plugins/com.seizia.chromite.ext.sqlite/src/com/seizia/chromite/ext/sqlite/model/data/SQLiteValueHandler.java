@@ -57,6 +57,8 @@ import java.util.Locale;
  *   docs/chromite/sqlite-untyped-columns.md)
  * - 2026-12-28 Chromite: 다른 DB에서 온 날짜와 시각을 글로 저장함({@link #toStoredValue}): 드라이버가 1970년부터의 밀리초를 저장해 날짜로 읽을 수
  *   없었다. 이미 밀리초가 든 열에는 밀리초를 씀 (작업 969, docs/chromite/sqlite-date-text.md)
+ * - 2026-12-28 Chromite: 다른 DB의 CLOB과 XML을 글로 저장함. 값 대신 {@code [CLOB]}, {@code [XML]}이 저장되었다 (작업 971,
+ *   docs/chromite/sqlite-type-mapping.md)
  */
 public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable {
 
@@ -114,9 +116,14 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
             }
         }
 
-        if (object instanceof DBDContent content && SQLiteAffinity.ANY.name().equalsIgnoreCase(type.getTypeName()) &&
-            !ContentUtils.isTextContent(content)) {
-            return content.isNull() ? null : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+        if (object instanceof DBDContent content) {
+            if (ContentUtils.isTextContent(content)) {
+                // The driver would write the text the grid shows for it, [CLOB] or [XML]
+                return ContentUtils.getContentStringValue(session.getProgressMonitor(), content);
+            }
+            if (SQLiteAffinity.ANY.name().equalsIgnoreCase(type.getTypeName())) {
+                return content.isNull() ? null : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+            }
         }
 
         return toStoredValue(session, type, object);

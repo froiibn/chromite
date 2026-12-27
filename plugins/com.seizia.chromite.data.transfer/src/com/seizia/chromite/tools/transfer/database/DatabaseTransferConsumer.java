@@ -139,6 +139,8 @@ import java.util.regex.Pattern;
  *   알림 없이 NULL이 되었다 (작업 949, docs/chromite/swing-data-transfer.md "값이 될 수 없는 것")
  * - 2026-12-28 날짜가 필요한 열로 가는 시각만 있는 글을 거절함({@link #checkDateText}). 1970-01-01의 시각으로 저장되었다. 원본의 시각 열은 그대로
  *   그 날짜로 들어감 (작업 941, docs/chromite/date-input.md)
+ * - 2026-12-28 대상의 값 처리기가 긴 글을 글로 바꾼 뒤 원본의 값을 놓음: 큰 값의 임시 파일이 남는다 (작업 971,
+ *   docs/chromite/sqlite-type-mapping.md)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -496,6 +498,11 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     targetType,
                     attrValue,
                     false, false);
+                if (attrValue instanceof DBDContent content && !(rowValues[column.targetIndex] instanceof DBDContent)
+                    && !(column.sourceAttr instanceof DBDAttributeBindingCustom)) {
+                    // The target took the text itself. A long one is in a temporary file
+                    content.release();
+                }
             }
         }
 
