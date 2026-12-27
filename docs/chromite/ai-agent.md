@@ -1221,7 +1221,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | `getTableStatistics` | 행 수, 테이블·인덱스 크기, 통계 마지막 갱신, 표본 행, 갱신 후 변경 수, 데드 튜플·자동 분석 시각 | R | `connection`, `table` 또는 `schema` | `tables[]`, `statistics[]` | MS PG MY OR | 1 |
 | `getIndexUsage` | 인덱스 사용 통계(탐색·스캔·조회·갱신), 잠금 에스컬레이션 시도 | R | `connection`, `table` 또는 `schema` | `indexes[]` | MS PG MY OR | 1 |
 | `getMissingIndexes` | 누락 인덱스 제안(MS DMV, PG: 순차 스캔이 많은 큰 테이블, OR: 캐시된 계획에서 1만 행 넘는 테이블의 전체 스캔과 그 필터 조건) | R | `connection`, `database` | `rows[]` | MS PG OR | 1 (OR 1b, MY 미룸) |
-| `getUnusedIndexes` | 쓰이지 않는·중복 인덱스(OR: 인덱스 사용 추적 `DBA_INDEX_USAGE`, 캐시된 계획에 있는지) | R | `connection`, `schema` | `unused[]`, `duplicates[]` | MS PG MY OR | 1 (OR 1b) |
+| `getUnusedIndexes` | 쓰이지 않는·중복 인덱스(OR: 인덱스 사용 추적 `DBA_INDEX_USAGE`, 캐시된 계획에 있는지) | R | `connection`, `schema` | `unused[]`, `duplicates[]`, `overlaps[]`([index-advice.md](index-advice.md)) | MS PG MY OR | 1 (OR 1b) |
 | `getIndexFragmentation` | 조각화·부풀음(MS `dm_db_index_physical_stats` LIMITED, PG pgstattuple 있으면 그것, 없으면 추정, MY `data_free`) | R | `connection`, `table` 또는 `schema` | `indexes[]` | MS PG MY | 1 |
 | `getRoutineStats` | 루틴의 실행 통계와 **문장별 통계**(MS: 문장 오프셋 → 줄 번호, PG: `pg_stat_user_functions` + `pg_stat_statements`, MY: performance_schema 프로그램 요약, OR: `V$SQL`의 `PROGRAM_ID`·`PROGRAM_LINE#`) | R | `connection`, `object` | `routine`, `statements[]` | MS PG MY OR | 1 (OR 1b) |
 | `getCachedPlans` | 루틴·쿼리 텍스트의 캐시된 계획을 문장별 구조화 JSON으로(MS) | R | `connection`, `object` 또는 `contains`, `limit` | `plans[]` | MS | 1 (PG는 계획 캐시가 없어 `explainQuery`로 대신) |
@@ -2451,7 +2451,7 @@ Advisor는 쓰지 않는다(Diagnostics/Tuning Pack).
 | `getDeadlocks` | `V$DIAG_ALERT_EXT`의 ORA-00060 항목(30일) + 항목이 가리키는 추적 파일의 "DEADLOCK DETECTED" 절(교착 상태 그래프, 대기 세션과 SQL)을 `V$DIAG_TRACE_FILE_CONTENTS`에서 읽음. 한 추적 파일의 n번째 오래된 항목 = n번째 절 | `V$DIAG_ALERT_EXT`는 `SELECT_CATALOG_ROLE`로 읽을 수 없다(시험에서 ORA-00942): SYS로 `GRANT SELECT ON SYS.V_$DIAG_ALERT_EXT TO <user>`. 그래프는 `SELECT_CATALOG_ROLE` |
 | `getRoutineStats` | `V$SQL`의 `PROGRAM_ID`(루틴 객체)·`PROGRAM_LINE#`(줄)로 문장별 실행 수·CPU·시간·읽기. 루틴 행은 그 문장들의 합(팩 없이 호출당 합계는 없음) | `SELECT_CATALOG_ROLE` |
 | `getMissingIndexes` | 캐시된 계획(`V$SQL_PLAN`)에서 1만 행 넘는 테이블의 `TABLE ACCESS … FULL`과 그 필터 조건, `V$SQL` 읽기 수 순(Oracle 자체 인덱스 조언은 Tuning Pack) | `SELECT_CATALOG_ROLE` |
-| `getUnusedIndexes` | 인덱스 사용 추적(`DBA_INDEX_USAGE`, 12.2+, 팩 없음)에 접근이 없는 비고유 인덱스, 캐시된 계획에 있는지(`in_cached_plan`), 크기. 중복·왼쪽 접두 인덱스(`ALL_IND_COLUMNS`) | `SELECT_CATALOG_ROLE`(`DBA_*`) |
+| `getUnusedIndexes` | 인덱스 사용 추적(`DBA_INDEX_USAGE`, 12.2+, 팩 없음)에 접근이 없는 비고유 인덱스, 캐시된 계획에 있는지(`in_cached_plan`), 크기. 필요 없는·겹치는 인덱스는 [index-advice.md](index-advice.md) | `SELECT_CATALOG_ROLE`(`DBA_*`) |
 
 - `getErrorLog`의 Oracle 필요 권한 글도 같은 GRANT로 고쳤다. `probePermissions`에 `alert_log` 검사(위 GRANT)를 더하고 Oracle V$ 검사에 위 도구들을 넣었다.
 - 예상 계획(`explainQuery`)과 실제 계획이 같은 해석기(`PlanParser.parseOracle`)를 쓴다. 예상 계획에도 전체 테이블 스캔 소견과 hotspots가 생겼다.
@@ -4038,6 +4038,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   스크립트"). `cancelQuery`와 `stopOnError`의 설명도 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runScript`의 취소와 결과, `cancelQuery`가 답하는 수.
 - 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있음을 결과가 말함(작업 907, `chromite/task-907-agent-cancel-unknown`, "답 없이 끝난 문장"). SQL 도구 작업의 로그도 말함.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runSql`, `runScript`와 DDL 도구의 오류 결과, SQL 도구 작업의 실행 기록.
+- 2026-12-27 `getUnusedIndexes`의 비교를 SQL에서 Java로 옮기고 틀린 조언을 없앰(작업 897, `chromite/task-897-index-comparison`, [index-advice.md](index-advice.md)).
+  회귀 테스트는 실행하지 않았다.
 - 2026-12-27 진단 도구가 꺼졌거나 이 로그인에 숨긴 원천을 빈 행으로 답하던 것을 고침(작업 893, `chromite/task-893-diagnostics-not-checked`, 위 "확인하지 못한 것을
   말하기"): `notChecked`·`incomplete` 목록과 이유, 잠금 대기와 실행 시간 나누기, `checkDiagnosticAccess`의 권한과 도구의 짝. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 `listPrincipals`가 MySQL 8의 역할 소속(`memberships`)을 줌(작업 859, `chromite/task-859-mysql-role-memberships`). 전에는 MariaDB만 주었다. 회귀 테스트는 실행하지 않았다.
