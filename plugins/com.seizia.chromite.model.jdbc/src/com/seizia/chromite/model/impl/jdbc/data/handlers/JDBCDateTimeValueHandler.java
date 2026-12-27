@@ -45,10 +45,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
-import java.util.Calendar;
 import java.util.Date;
-import java.util.GregorianCalendar;
-import java.util.TimeZone;
 
 /**
  * JDBC date/time value handler
@@ -68,8 +65,6 @@ import java.util.TimeZone;
  *   (defect 431, docs/chromite/swing-result-generate-sql.md).
  * - 2026-12-27 Chromite: no special zero date value any more. It was bound as 1970-01-01 in every database but MySQL; MySQL
  *   gives such a date as text (task 906, docs/chromite/mysql-zero-dates.md).
- * - 2026-12-27 Chromite: {@link #toTimestamp} for dates typed with an offset, moved here from the PostgreSQL handler
- *   (task 912, docs/chromite/bc-dates.md).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -343,23 +338,6 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         } else {
             return null;
         }
-    }
-
-    /**
-     * The timestamp that shows the wall time of {@code dateTime} in its offset. {@link Timestamp#from} would move a date before
-     * 1582 by the difference of the calendars: java.util.Date has the Julian calendar there.
-     */
-    @NotNull
-    protected static Timestamp toTimestamp(@NotNull OffsetDateTime dateTime) {
-        Calendar utc = new GregorianCalendar(TimeZone.getTimeZone(ZoneOffset.UTC));
-        utc.clear();
-        // Year 0 and below are the years BC
-        utc.set(
-            dateTime.getYear(), dateTime.getMonthValue() - 1, dateTime.getDayOfMonth(),
-            dateTime.getHour(), dateTime.getMinute(), dateTime.getSecond());
-        Timestamp timestamp = new Timestamp(utc.getTimeInMillis() - dateTime.getOffset().getTotalSeconds() * 1000L);
-        timestamp.setNanos(dateTime.getNano());
-        return timestamp;
     }
 
     protected static String getTwoDigitValue(int value) {

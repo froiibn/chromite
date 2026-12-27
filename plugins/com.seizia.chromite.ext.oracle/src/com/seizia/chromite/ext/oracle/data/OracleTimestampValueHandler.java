@@ -32,6 +32,7 @@ import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -120,7 +121,7 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
         Object value = super.getValueFromObject(session, type, object, copy, validateValue);
         if (object instanceof String && value instanceof OffsetDateTime dateTime && type.getTypeID() == Types.TIMESTAMP) {
             // Typed in a pattern with a zone
-            return toTimestamp(dateTime);
+            return DateTimeDataFormatter.toTimestamp(dateTime);
         }
         return value;
     }
@@ -129,6 +130,7 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
         if (format == DBDDisplayFormat.NATIVE && (value instanceof ZonedDateTime || value instanceof OffsetDateTime)) {
+            value = OracleTimestampConverter.toLiteralValue(value);
             return OracleTimestampConverter.toLiteral(DEFAULT_DATETIME_TZ_FORMAT.format((TemporalAccessor) value), value);
         }
         if (value instanceof OffsetDateTime dateTime) {

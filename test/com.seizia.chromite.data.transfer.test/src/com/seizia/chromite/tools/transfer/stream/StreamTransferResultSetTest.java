@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.junit.ChromiteUnitTest;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -32,7 +33,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -94,7 +94,7 @@ class StreamTransferResultSetTest extends ChromiteUnitTest {
             Mockito.mock(DBCStatement.class),
             mapping
         );
-        resultSet.setDateTimeFormat(DateTimeFormatter.ofPattern(pattern), zoneId);
+        resultSet.setDateTimeFormat(new DateTimePattern(pattern), zoneId);
         resultSet.setStreamRow(new Object[]{input});
         return resultSet.getAttributeValue(0);
     }

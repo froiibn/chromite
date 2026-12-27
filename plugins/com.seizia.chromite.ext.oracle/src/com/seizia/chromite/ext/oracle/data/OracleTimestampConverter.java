@@ -53,6 +53,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 TIMESTAMP WITH LOCAL TIME ZONE을 데이터베이스 시간대에서 바꿈. 전에는 JVM 시간대로 저장된 값으로 읽어, 데이터베이스가 UTC이고
  *   PC가 서울이면 9시간 이르게 보이고 그대로 저장됐다 (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
  * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글 (작업 912, docs/chromite/bc-dates.md)
+ * - 2026-12-28 초가 있는 오프셋의 리터럴이 같은 순간을 가리킴 (작업 939, docs/chromite/offset-seconds.md)
  */
 public class OracleTimestampConverter {
     // See  https://docs.oracle.com/en/database/oracle/oracle-database/12.2/jajdb/oracle/sql/TIMESTAMP.html#timestampValue--
@@ -137,6 +138,18 @@ public class OracleTimestampConverter {
     @NotNull
     static String toLiteral(@NotNull String literal, @NotNull Object value) {
         return DateTimeDataFormatter.isBC(value) ? literal.replaceFirst("'", "'-") : literal;
+    }
+
+    /**
+     * The value as a literal can tell it: the offset of an Oracle literal has no seconds. The driver stores a value with such
+     * an offset the same way.
+     */
+    @NotNull
+    static Object toLiteralValue(@NotNull Object value) {
+        if (value instanceof ZonedDateTime zoned) {
+            value = zoned.toOffsetDateTime();
+        }
+        return value instanceof OffsetDateTime dateTime ? DateTimeDataFormatter.toWholeMinuteOffset(dateTime) : value;
     }
 
     /**
