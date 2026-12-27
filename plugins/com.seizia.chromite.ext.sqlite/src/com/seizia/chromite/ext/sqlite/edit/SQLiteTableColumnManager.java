@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.edit.GenericTableColumnManager;
 import com.seizia.chromite.ext.generic.model.GenericTableColumn;
 import com.seizia.chromite.ext.sqlite.internal.SQLiteMessages;
+import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
@@ -45,6 +46,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-16 열 삭제를 테이블 다시 만들기(모델의 DDL로, CHECK·COLLATE·인덱스·트리거 등을 잃음) 대신 ALTER TABLE … DROP COLUMN으로 함
  *   (결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
+ * - 2026-12-28 새 열의 COLLATE를 씀 (작업 884, docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
  */
 public class SQLiteTableColumnManager extends GenericTableColumnManager implements DBEObjectRenamer<GenericTableColumn> {
 
@@ -59,11 +61,18 @@ public class SQLiteTableColumnManager extends GenericTableColumnManager implemen
         GenericTableColumn column, Map<String, Object> options
     ) {
         return new ColumnModifier[]{
-            DataTypeModifier, sqliteDefaultModifier, NotNullModifier
+            DataTypeModifier, sqliteDefaultModifier, NotNullModifier, sqliteCollateModifier
         };
     }
 
     protected SQLiteDefaultModifier sqliteDefaultModifier = new SQLiteDefaultModifier();
+
+    private final ColumnModifier<GenericTableColumn> sqliteCollateModifier = (monitor, column, sql, command) -> {
+        String collation = column instanceof SQLiteTableColumn sqliteColumn ? sqliteColumn.getCollationName() : null;
+        if (collation != null && !collation.equalsIgnoreCase(SQLiteTableColumn.COLLATION_BINARY)) {
+            sql.append(" COLLATE ").append(DBUtils.getQuotedIdentifier(column.getDataSource(), collation));
+        }
+    };
 
     @Override
     public boolean canDeleteObject(@NotNull GenericTableColumn object) {

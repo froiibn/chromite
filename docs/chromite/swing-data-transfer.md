@@ -1288,6 +1288,7 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
   대상에 없는 이름은 새 열이 같은 문자 집합의 기본값으로 바꾼다([schema-compare.md](schema-compare.md) "열의 문자 집합과 정렬 규칙").
   - 클래스가 같은 것은 `mysql` 데이터 소스의 드라이버다: MySQL, MySQL 5 (Legacy), MySQL (Old), NDB Cluster, MariaDB. TiDB·OceanBase·StarRocks 드라이버는 자기 클래스를
     쓴다. MySQL 드라이버로 연결한 TiDB·Doris 같은 서버는 구별되지 않고, 시험하지 못했다.
+  - PostgreSQL의 `text`·`varchar` 열과 SQLite의 `TEXT`·`VARCHAR`·`CHAR` 열도 원본의 것을 갖는다(작업 884). PostgreSQL의 `char(n)`과 배열 열은 대상의 기본값이다.
   - MySQL에 `DBSCollationProvider`를 만들지 않은 이유: 스키마 비교가 그것을 보고 SQL Server처럼 "기본값과 다를 때만" 쓰게 된다.
   - 문자 집합을 쓸 수 있는 형식에만 준다. 마법사에서 형식을 `uuid`로 바꾼 열에 쓰면 MariaDB가 거부한다(1064).
 - 새 테이블의 문자 집합이나 정렬 규칙을 마법사의 테이블 속성에서 고르면 그것이 이긴다. 열에는 따로 쓰지 않아 테이블을 따른다. 둘 중 하나만 골라도 같다.
@@ -2008,3 +2009,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   않았다. 영향받을 수 있는 기능: 모든 DB의 데이터 전송, CSV 가져오기, 결과 그리드의 읽기, 편집, 필터
 - 2026-12-28 숫자 뒤에 다른 글자가 남는 글자를 숫자 열에서 거절함(작업 952, `chromite/task-952-text-after-number`), 위 "숫자 뒤에 남는 글자". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: 숫자 열이 있는 모든 DB의 데이터 전송, CSV 가져오기, 결과 그리드 편집과 필터, 숫자 형식 설정
+- 2026-12-28 PostgreSQL과 SQLite의 새 열도 원본의 정렬 규칙을 가짐(작업 884, `chromite/task-884-compare-column-collation`), 위 "새 열의 문자 집합과 정렬 규칙". 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL끼리, SQLite끼리의 테이블 복사

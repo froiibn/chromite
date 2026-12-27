@@ -54,8 +54,8 @@ MariaDB 시퀀스 값의 지연 읽기와 DDL 글의 DB 이름(앱 변경 #224·
   서버가 열 정의의 `STORAGE`를 모를 때 쓰는 `ALTER COLUMN … SET STORAGE`(`addObjectCreateActions`)는 형식의 저장 방식이 PLAIN이 아닐 때만 붙인다
   (`acceptsStorage`). 값은 열에 남으므로 다시 문자형으로 돌리면 원래 정렬 규칙이 붙는다(SQL Server의 같은 수정과 같은 방식,
   [swing-followup-fixes.md](swing-followup-fixes.md) "SQL Server 열 정렬 규칙").
-- 같은 원인의 다른 경우: 기존 열의 형식 변경(`ALTER COLUMN … TYPE`, `addObjectModifyActions`)은 정렬 규칙·저장 방식을 쓰지 않아 해당하지 않는다
-  (PostgreSQL이 새 형식의 기본값으로 바꾼다). 기존 열의 정렬 규칙만 바꾸는 변경은 스크립트를 만들지 않는다(upstream 그대로, 이 항목 범위 밖).
+- 같은 원인의 다른 경우: 기존 열의 형식 변경(`ALTER COLUMN … TYPE`, `addObjectModifyActions`)은 저장 방식을 쓰지 않아 해당하지 않는다
+  (PostgreSQL이 새 형식의 기본값으로 바꾼다). 정렬 규칙은 새 형식이 받을 때 함께 쓴다([schema-compare.md](schema-compare.md) "PostgreSQL과 SQLite의 열 정렬 규칙").
 
 ## MySQL/MariaDB 계획의 비용 (#70)
 
@@ -3916,7 +3916,6 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 
 - OceanBase 계획(`OceanbasePlanNodeJSON.getNodeCost`)도 자식 비용을 `long`으로 더한다. `COST`가 정수면 문제가 없고, 확인할 시험 DB가 없다.
 - SQL Server OUTPUT 매개변수는 입력도 받지만 OUT으로 둔다. 자동완성은 OUTPUT 매개변수를 입력으로 제안하지 않는다.
-- PostgreSQL 기존 열의 정렬 규칙만 바꾸는 변경은 스크립트를 만들지 않는다(upstream 그대로).
 - Altibase·Dameng·DB2·CUBRID 시퀀스의 ALTER도 모든 절을 다시 적는다(위 "Oracle ALTER SEQUENCE"). 그 DB가 바꾸지 않은 절을 거절하는지 확인한 뒤 고친다.
 - Oracle 시퀀스의 Value(마지막 값)는 고칠 수 있게 보이지만 문장이 없다. Oracle 18c 이상 `ALTER SEQUENCE … RESTART START WITH n`으로 넣을 수 있다(새 기능이라 두지 않음).
 - Schema Compare는 열 형식을 화면용 이름(`getFullTypeName`, SQL Server 사용자 정의 형식은 이름만)으로 비교해 `sales.phone`과 `dbo.phone`을 같다고
@@ -4422,3 +4421,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   못함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Exasol 실행 계획, Altibase 계열의 예상 계획과 실제 계획.
 - 2026-12-27 "취소되거나 실패한 계획의 세션 설정"에 Oracle을 더함(작업 927, `chromite/task-927-oracle-statistics-level`): `statistics_level`을 켜기가 실패해도 되돌림. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: Oracle 실제 계획.
+- 2026-12-28 PostgreSQL 기존 열의 정렬 규칙을 바꾸는 문장을 만들고, 형식을 바꿀 때 정렬 규칙을 지킴(작업 884, `chromite/task-884-compare-column-collation`). "남긴 것"에서
+  지움. 회귀 테스트는 실행하지 않았다.

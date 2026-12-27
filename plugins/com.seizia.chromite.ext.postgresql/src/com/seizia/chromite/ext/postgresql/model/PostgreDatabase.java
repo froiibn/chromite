@@ -69,6 +69,8 @@ import java.util.*;
  *   (대화상자를 닫을 때까지 읽던 작업이 멈췄음) (앱 변경 264, docs/chromite/swing-job-schedulers.md "pgAgent 작업 이름 조회")
  * - 2026-12-25 {@link ForeignDataWrapperCache}: 처리기와 검증 함수의 이름과 스키마를 래퍼와 함께 읽음 (결함 713,
  *   docs/chromite/postgresql-foreign-options.md)
+ * - 2026-12-28 이름으로 정렬 규칙을 찾음({@link #getCollation(DBRProgressMonitor, String, PostgreSchema)}) (작업 884,
+ *   docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
  */
 public class PostgreDatabase extends JDBCRemoteInstance
     implements
@@ -591,6 +593,35 @@ public class PostgreDatabase extends JDBCRemoteInstance
         log.debug("Collation '" + id + "' not found in schema " + getName());
         return null;
     }
+
+    /**
+     * The collation of a name that this database can use. The server also has the names for other encodings, and any schema
+     * can have a collation of the name: that of pg_catalog comes first, as in a statement, then that of the given schema.
+     */
+    @Nullable
+    public PostgreCollation getCollation(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull String name,
+        @Nullable PostgreSchema schema
+    ) throws DBException {
+        if (!getDataSource().getServerType().supportsCollations()) {
+            return null;
+        }
+        PostgreCollation found = null;
+        for (PostgreCollation collation : collationCache.getAllObjects(monitor, this)) {
+            if (!name.equals(collation.getName()) || collation.getEncodingId() >= 0 && collation.getEncodingId() != encodingId) {
+                continue;
+            }
+            if (collation.isInCatalogSchema()) {
+                return collation;
+            }
+            if (found == null || collation.getSchema() == schema) {
+                found = collation;
+            }
+        }
+        return found;
+    }
+
     ///////////////////////////////////////////////
     // Data types
 

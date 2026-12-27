@@ -52,6 +52,9 @@ import java.util.Map;
  *   "collations are not supported by type integer", "can only have storage PLAIN"으로 실패하던 문제 (docs/chromite/model-fixes.md)
  * - 2026-12-19 열 형식은 {@link PostgreDataType#getTypeNameInSQL}로 씀: "char" 열과 길이 없는 "bit" 열이 DDL에서 char, bit로 써져
  *   character(1), bit(1) 열을 만들던 문제 (결함 470, docs/chromite/postgresql-type-names-in-sql.md)
+ * - 2026-12-28 있는 열의 형식을 바꾸는 문장에 COLLATE를 쓰고({@link #getCollateClause}) 정렬 규칙만의 변경에도 그 문장을 씀. 서버는 COLLATE가
+ *   없으면 열의 정렬 규칙을 형식의 기본값으로 바꾼다. pg_catalog 밖의 정렬 규칙은 스키마와 함께 씀 (작업 884,
+ *   docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
  */
 public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTableColumn, PostgreTableBase>
         implements DBEObjectRenamer<PostgreTableColumn>, DBPScriptObjectExt2 {
@@ -114,22 +117,36 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
         }
     };
 
-    protected final ColumnModifier<PostgreTableColumn> PostgreCollateModifier = (monitor, column, sql, command) -> {
+    protected final ColumnModifier<PostgreTableColumn> PostgreCollateModifier = (monitor, column, sql, command) ->
+        sql.append(getCollateClause(monitor, column, true));
+
+    /**
+     * The COLLATE clause of a column, empty for the collation that its type gives it: "default", or that of a domain.
+     *
+     * @param chosen the collation is set for this type; otherwise "default" is just that of the type before
+     */
+    @NotNull
+    private static String getCollateClause(@NotNull DBRProgressMonitor monitor, @NotNull PostgreAttribute<?> column, boolean chosen) {
         try {
             // The column keeps its collation when its type is changed (a copied text column changed to int4), but
             // PostgreSQL accepts COLLATE only for collatable types (pg_type.typcollation <> 0)
             PostgreDataType dataType = column.getDataType();
-            if (dataType != null && dataType.getCollationId(monitor) == null) {
-                return;
+            PostgreCollation typeCollation = dataType == null ? null : dataType.getCollationId(monitor);
+            if (dataType != null && typeCollation == null) {
+                return "";
             }
             PostgreCollation collation = column.getCollation(monitor);
-            if (collation != null && !PostgreConstants.COLLATION_DEFAULT.equals(collation.getName())) {
-                sql.append(" COLLATE \"").append(collation.getName()).append("\"");
+            if (collation != null
+                && (typeCollation == null || collation.getObjectId() != typeCollation.getObjectId())
+                && (chosen && typeCollation != null || !PostgreConstants.COLLATION_DEFAULT.equals(collation.getName()))) {
+                return " COLLATE " + (collation.isInCatalogSchema() ? "" : DBUtils.getQuotedIdentifier(collation.getSchema()) + ".") +
+                    "\"" + collation.getName() + "\"";
             }
         } catch (DBException e) {
             log.debug(e);
         }
-    };
+        return "";
+    }
 
     protected final ColumnModifier<PostgreTableColumn> PostgreCommentModifier = (monitor, column, sql, command) -> {
         String comment = column.getDescription();
@@ -250,7 +267,7 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
         String prefix = "ALTER " + table.getTableTypeName() + " " + DBUtils.getObjectFullName(table, DBPEvaluationContext.DDL) +
             " ALTER COLUMN " + DBUtils.getQuotedIdentifier(column) + " ";
         final String fullTypeName = column.getFullTypeName();
-        String typeClause = fullTypeName;
+        String typeClause = fullTypeName + getCollateClause(monitor, column, command.hasProperty("collation"));
         // PostgreSQL doesn't support USING clause when altering column type of a foreign table
         if (!(table instanceof PostgreTableForeign)
             && column.getDataSource().getServerType().supportsAlterTableColumnWithUSING()) {
@@ -258,7 +275,8 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
             typeClause += column.getDataSource().getSQLDialect().getTypeCastClause(column, DBUtils.getQuotedIdentifier(column), true);
             typeClause += "::" + fullTypeName;
         }
-        if (command.hasProperty("fullTypeName") || command.hasProperty("maxLength") || command.hasProperty("precision") || command.hasProperty("scale")) {
+        if (command.hasProperty("fullTypeName") || command.hasProperty("maxLength") || command.hasProperty("precision") || command.hasProperty("scale")
+            || command.hasProperty("collation")) {
             actionList.add(new SQLDatabasePersistActionAtomic("Set column type", prefix + "TYPE " + typeClause, isAtomic));
         }
         if (command.hasProperty(DBConstants.PROP_ID_REQUIRED)) {
