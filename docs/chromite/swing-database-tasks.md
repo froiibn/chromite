@@ -326,7 +326,7 @@ SWT 제품이나 손으로 고친 작업 파일에서 온다.
 - **실패의 까닭(2026-12-26, 작업 737).** 실행 기록(`DBTTaskRun.getErrorMessage`)은 처리기가 던진 오류의 글 하나다. 스크립트 작업은 모든 오류를
   "Error executing script '파일'"로 감싸서 기록에 까닭이 없었고, Database Tasks 창은 저장된 호출 기록의 가장 안쪽 원인을 대신 보여 파일과 오류 번호·상태가 없었다
   (Oracle은 드라이버 안쪽 오류의 긴 영어 글이 보였다).
-  - **기록의 글(`SQLScriptExecuteHandler.describeFailure`)은 "까닭 (파일)"이다.** 까닭은 서버 오류면 앱의 다른 곳과 같은 글(`SQL 오류 [번호] [상태]: 서버 글`,
+  - **기록의 글(`SQLScriptExecuteHandler.describeFailure`)은 "까닭 (파일)"이다.** `@include`로 포함한 파일에서 났으면 그 파일과 줄이 사이에 있다([swing-query-commands.md](swing-query-commands.md) "`@include`"). 까닭은 서버 오류면 앱의 다른 곳과 같은 글(`SQL 오류 [번호] [상태]: 서버 글`,
     `DBDatabaseException`), 아니면 가장 안쪽 원인의 글(읽기 전용·쓰기 허용 시간의 거절, 파일을 찾지 못함)이다. 연결하지 못한 오류는 그 아래에 네트워크 오류를 한 줄 더 쓴다.
     글만으로 뜻이 없는 파일 오류는 종류를 앞에 붙인다("MalformedInputException: Input length = 1").
   - **까닭이 먼저, 파일이 뒤다.** 표는 첫 줄만 보이고 끝을 자른다(위 "수가 맨 앞인 까닭"과 같음). 파일은 첫 줄 끝에 두고, 까닭에 파일이 이미 있으면 다시 쓰지 않는다.

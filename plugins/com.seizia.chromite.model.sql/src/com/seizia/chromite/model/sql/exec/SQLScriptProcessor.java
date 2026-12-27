@@ -17,6 +17,7 @@
  */
 package com.seizia.chromite.model.sql.exec;
 
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -31,6 +32,7 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.*;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
+import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.utils.DurationFormat;
 import com.seizia.chromite.utils.DurationFormatter;
@@ -38,9 +40,10 @@ import com.seizia.chromite.utils.RuntimeUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * SQLScriptProcessor
@@ -83,6 +86,8 @@ import java.util.Set;
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  * - 2026-12-27 값이 없는 매개변수가 있는 문장은 보내지 않고 작업을 실패로 끝냄. 전에는 NULL로 바꿔 실행했다
  *   (작업 895, docs/chromite/swing-database-tasks.md "값이 없는 매개변수")
+ * - 2026-12-27 포함한 파일에서 난 오류와 거절에 그 파일과 줄을 붙임({@link SQLIncludedScriptException}). 전에는 작업의 스크립트만 알 수 있었다
+ *   (작업 928, docs/chromite/swing-query-commands.md "@include")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -91,12 +96,19 @@ public class SQLScriptProcessor {
     private final List<SQLScriptElement> queries;
     // The context of the running statement: an included file's context while its statements run
     private SQLScriptContext scriptContext;
+    // Where the running statement is, while an included file runs; null in the script itself
+    @Nullable
+    private IncludedSource includedSource;
     private final DBDDataReceiver dataReceiver;
     private final Log log;
 
     private Throwable lastError = null;
     // The last error written to the log as ignored, so that each one is written and counted once
     private Throwable reportedError;
+    // The last error whose place was looked for, and its place in an included file (null: it is in the script itself)
+    private Throwable placedError;
+    @Nullable
+    private String errorPlace;
     // Statements whose error was ignored (IGNORE), refused ones included
     private int failedStatements;
     // The user's cancel left a part of the script undone
@@ -104,8 +116,9 @@ public class SQLScriptProcessor {
     // What refuses the writing statements: the script's task began outside the write hours of the connection's type
     @Nullable
     private String writeHoursRefusal;
-    // Why statements were not sent (getRefusal, fillParameters), each text once
-    private final Set<String> refusals = new LinkedHashSet<>();
+    // Why statements were not sent (getRefusal, fillParameters), each text once, with the place of the first such statement
+    // when it is in an included file (else null)
+    private final Map<String, String> refusals = new LinkedHashMap<>();
     // Created when the first statement is checked
     private SQLSyntaxManager readOnlySyntaxManager;
     // Statement errors of the running query's batch that the driver reported while the results were read (SQLBatchErrors)
@@ -229,6 +242,9 @@ public class SQLScriptProcessor {
         }
 
         if (lastError != null && errorHandling != SQLScriptErrorHandling.IGNORE) {
+            if (errorPlace != null) {
+                throw new SQLIncludedScriptException("Script execute failed", lastError, errorPlace);
+            }
             throw new DBCException("Script execute failed", lastError);
         }
         if (stopped) {
@@ -236,7 +252,9 @@ public class SQLScriptProcessor {
         }
         if (!refusals.isEmpty()) {
             // The errors were ignored and the rest of the script ran, but what it asked for was not done
-            throw new DBCException(String.join("\n", refusals));
+            StringJoiner text = new StringJoiner("\n");
+            refusals.forEach((refusal, place) -> text.add(place == null ? refusal : refusal + " (" + place + ")"));
+            throw new DBCException(text.toString());
         }
     }
 
@@ -252,6 +270,10 @@ public class SQLScriptProcessor {
             }
             // Execute query
             boolean runNext = executeSingleQuery(session, query);
+            if (lastError != null && lastError != placedError) {
+                placedError = lastError;
+                errorPlace = describePlace(session, query, lastError);
+            }
             boolean canceled = lastError != null && lastError != reportedError
                 && DBExecUtils.isCanceledByUser(session.getProgressMonitor(), session.getDataSource(), lastError);
             if (canceled && query instanceof SQLQuery sqlQuery && SQLUncommittedChanges.mayHaveBeenDone(executionContext, sqlQuery, lastError)) {
@@ -292,11 +314,37 @@ public class SQLScriptProcessor {
         failedStatements++;
         String text = element.getText().strip();
         int lineEnd = text.indexOf('\n');
-        log.warn(STAT_LOG_PREFIX + "Query failed, error ignored\n" + (lineEnd > 0 ? text.substring(0, lineEnd).strip() + " ..." : text)
-            + "\n" + error.getMessage());
+        log.warn(STAT_LOG_PREFIX + "Query failed, error ignored" + (errorPlace == null ? "" : " (" + errorPlace + ")") + "\n"
+            + (lineEnd > 0 ? text.substring(0, lineEnd).strip() + " ..." : text) + "\n" + error.getMessage());
     }
 
-    private boolean executeSingleQuery(@NotNull DBCSession session, @NotNull SQLScriptElement element) {
+    /**
+     * The included file and the line in it where an element failed; null for an element of the script itself.
+     *
+     * @param error the error of the element, or null when only the element's own line is wanted
+     */
+    @Nullable
+    private String describePlace(@NotNull DBCSession session, @NotNull SQLScriptElement element, @Nullable Throwable error) {
+        if (includedSource == null) {
+            return null;
+        }
+        SQLIncludedScript script = includedSource.script();
+        SQLScriptElement source = includedSource.command() != null ? includedSource.command() : element;
+        int line = source instanceof SQLQuery query && error != null
+            ? SQLErrorPosition.find(session, script.getText(), query, error).line()
+            : SQLErrorPosition.getLine(script.getText(), source.getOffset());
+        // The whole path: files of one name in different folders are usual, and a record of a run has no link to the file
+        return NLS.bind(ModelSQLMessages.model_sql_exec_included_place, script.getFile(), line);
+    }
+
+    private void addRefusal(@NotNull DBCSession session, @NotNull SQLScriptElement element, @NotNull String refusal) {
+        if (!refusals.containsKey(refusal)) {
+            refusals.put(refusal, describePlace(session, element, null));
+        }
+    }
+
+    private boolean executeSingleQuery(@NotNull DBCSession session, @NotNull SQLScriptElement scriptElement) {
+        SQLScriptElement element = scriptElement;
         if (element instanceof SQLControlCommand controlCommand) {
             log.debug(STAT_LOG_PREFIX + "Execute command\n" + element.getText());
             try {
@@ -318,23 +366,34 @@ public class SQLScriptProcessor {
         String refusal;
         if (element instanceof SQLIncludedScript includedScript) {
             SQLScriptContext outerContext = scriptContext;
+            IncludedSource outerSource = includedSource;
             scriptContext = includedScript.getScriptContext();
+            includedSource = new IncludedSource(includedScript, null);
             try {
                 this.executeScript(session, includedScript.getScriptElements(), false);
             } finally {
                 scriptContext = outerContext;
+                includedSource = outerSource;
             }
         } else if (element instanceof SQLScript script) {
-            this.executeScript(session, script.getScriptElements(), false);
+            IncludedSource outerSource = includedSource;
+            if (outerSource != null) {
+                includedSource = new IncludedSource(outerSource.script(), scriptElement);
+            }
+            try {
+                this.executeScript(session, script.getScriptElements(), false);
+            } finally {
+                includedSource = outerSource;
+            }
         } else if (!(element instanceof SQLQuery sqlQuery)) {
             log.error("Unsupported SQL element type: " + element);
             return false;
         } else if ((refusal = getRefusal(sqlQuery)) != null) {
             // Not sent: the same rule and text as the query window's refusal
             log.debug(STAT_LOG_PREFIX + "Not executed (" + refusal + ")\n" + sqlQuery.getText());
-            refusals.add(refusal);
+            addRefusal(session, scriptElement, refusal);
             lastError = new DBCException(refusal);
-        } else if (fillParameters(sqlQuery)) {
+        } else if (fillParameters(session, sqlQuery)) {
             lastError = null;
             statementErrors.clear();
 
@@ -371,12 +430,12 @@ public class SQLScriptProcessor {
     /**
      * @return false when a parameter has no value: the statement is not sent, and the script fails also when it ignores errors
      */
-    private boolean fillParameters(@NotNull SQLQuery query) {
+    private boolean fillParameters(@NotNull DBCSession session, @NotNull SQLQuery query) {
         try {
             scriptContext.fillQueryParameters(query, () -> dataReceiver, true);
             return true;
         } catch (DBException e) {
-            refusals.add(e.getMessage());
+            addRefusal(session, query, e.getMessage());
             lastError = e;
             return false;
         }
@@ -551,4 +610,9 @@ public class SQLScriptProcessor {
         return failedStatements;
     }
 
+    /**
+     * @param command the command of the file whose generated statements run (their offsets are not in the file), or null
+     */
+    private record IncludedSource(@NotNull SQLIncludedScript script, @Nullable SQLScriptElement command) {
+    }
 }
