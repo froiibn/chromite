@@ -81,6 +81,8 @@ import java.util.Map;
  *   (작업 827, docs/chromite/swing-notifications.md)
  * - 2026-12-27 알림이 많으면 위의 것이 창 밖으로 나가 아래 것을 닫기 전에는 읽지도 닫지도 못하던 문제: 자리가 없으면 왼쪽 열로 이어 쌓음
  *   (작업 835, docs/chromite/swing-notifications.md "알림의 자리")
+ * - 2026-12-27 긴 알림의 글과 단추 사이에 빈 줄이 남던 문제: 글자 수로 어림한 줄 수가 최소 높이가 되었다. 높이는 줄을 나눈 뒤에 재므로 어림을 지움
+ *   (작업 840, docs/chromite/swing-notifications.md)
  */
 final class NotificationToast extends JPanel {
 
@@ -175,7 +177,6 @@ final class NotificationToast extends JPanel {
             messageArea.setFont(UIManager.getFont("Label.font")); //$NON-NLS-1$
             // Not null: a theme change would install the padded default border, and the text would no longer fit the toast
             messageArea.setBorder(BorderFactory.createEmptyBorder());
-            messageArea.setRows(Math.min(4, Math.max(1, message.length() / 45 + 1)));
             text.add(messageArea, BorderLayout.CENTER);
             if (feedback != null) {
                 messageArea.addMouseListener(createFeedbackListener(feedback));
