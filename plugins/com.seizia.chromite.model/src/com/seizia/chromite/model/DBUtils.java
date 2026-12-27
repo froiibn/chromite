@@ -85,6 +85,8 @@ import java.util.*;
  *   모든 따옴표를 차례로 벗기고 되돌리지 않아 {@code "a""b"}가 카탈로그의 {@code a"b}와 달랐다(작업 744, docs/chromite/model-fixes.md
  *   "따옴표가 든 이름 싸기와 나누기")
  * - 2026-12-26 readRowCount: 행 수 세기가 실패해도 사용자의 열린 트랜잭션이 중단되지 않게 저장점을 둠 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-28 객체를 받는 getQuotedIdentifier와 getFullQualifiedName: 서버에 있는 객체의 이름은 방언의 {@link SQLDialect#getQuotedObjectName}으로
+ *   쌈. 이름이 {@code "x"}인 테이블의 삭제가 테이블 {@code x}로 갔다(작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public final class DBUtils {
 
@@ -135,9 +137,32 @@ public final class DBUtils {
             return cba.formatMemberReference(false, null, DBPAttributeReferencePurpose.UNSPECIFIED);
         } else {
             return object instanceof DBSObject dbo
-                ? getQuotedIdentifier(dbo.getDataSource(), object.getName())
+                ? getQuotedIdentifier(dbo.getDataSource(), object)
                 : object.getName();
         }
+    }
+
+    /**
+     * The name of an object on the server is its name there, so quotes around it belong to it if the dialect says so
+     * ({@link SQLDialect#getQuotedObjectName}). The name of an object that isn't there yet is what the user typed, maybe in
+     * quotes.
+     */
+    @NotNull
+    public static String getQuotedIdentifier(@NotNull DBPDataSource dataSource, @NotNull DBPNamedObject object) {
+        return isNameFromServer(object)
+            ? dataSource.getSQLDialect().getQuotedObjectName(object.getName())
+            : getQuotedIdentifier(dataSource, object.getName());
+    }
+
+    private static boolean isNameFromServer(@NotNull DBPNamedObject object) {
+        if (object instanceof DBDAttributeBinding) {
+            return true;
+        }
+        if (object instanceof DBSEntityAttributeRef ref) {
+            // The column of an index or key has its table column's name. Without one its name is an expression.
+            return ref.getAttribute() != null && ref.getAttribute().isPersisted();
+        }
+        return object instanceof DBSObject dbo && dbo.isPersisted();
     }
 
     public static void closeSafely(@NotNull AutoCloseable object) {
@@ -159,7 +184,7 @@ public final class DBUtils {
         if (object instanceof DBSContextBoundAttribute cba) {
             return cba.formatMemberReference(false, null, DBPAttributeReferencePurpose.UNSPECIFIED);
         } else {
-            return getQuotedIdentifier(object.getDataSource(), object.getName());
+            return getQuotedIdentifier(object.getDataSource(), (DBPNamedObject) object);
         }
     }
 
@@ -175,7 +200,7 @@ public final class DBUtils {
         if (object instanceof DBSContextBoundAttribute cba) {
             return cba.formatMemberReference(false, null, purpose);
         } else {
-            return getQuotedIdentifier(object.getDataSource(), object.getName());
+            return getQuotedIdentifier(object.getDataSource(), (DBPNamedObject) object);
         }
     }
 
@@ -291,7 +316,7 @@ public final class DBUtils {
                         name.append(sqlDialect.getStructSeparator());
                     }
                 }
-                name.append(DBUtils.getQuotedIdentifier(dataSource, namePart.getName()));
+                name.append(getQuotedIdentifier(dataSource, namePart));
                 parent = namePart;
             }
         }
@@ -2004,7 +2029,7 @@ public final class DBUtils {
         } else if (object instanceof DBPQualifiedObject qo) {
             return qo.getFullyQualifiedName(context);
         } else {
-            return getQuotedIdentifier(dataSource, object.getName());
+            return getQuotedIdentifier(dataSource, object);
         }
     }
 

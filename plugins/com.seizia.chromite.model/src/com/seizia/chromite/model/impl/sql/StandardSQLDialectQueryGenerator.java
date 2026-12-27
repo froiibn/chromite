@@ -57,6 +57,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/shardsphere.md "접두어 문장 다시 읽기")
  * - 2026-12-27 Chromite: 행의 키인 조건({@link DBDAttributeConstraint#isRowKey})의 값은 방언의 {@code getRowKeyOperand}로 씀
  *   (작업 848, docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값")
+ * - 2026-12-28 Chromite: 결과 열의 이름은 서버의 이름이라 {@code getQuotedObjectName}으로 쌈. 이름이 {@code "v"}인 열의 필터가 열 {@code v}를
+ *   골랐다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
     private static final Log log = Log.getLog(StandardSQLDialectQueryGenerator.class);
@@ -415,8 +417,7 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
                     for (int i = 0; i < array.length; i++) {
                         if (i > 0) {
                             conString.append(" OR ");
-                            conString.append(DBUtils.getQuotedIdentifier(
-                                dataSource,
+                            conString.append(dataSource.getSQLDialect().getQuotedObjectName(
                                 CommonUtils.isEmpty(constraint.getAttributeLabel()) ?
                                     constraint.getAttributeName() :
                                     constraint.getAttributeLabel()
@@ -561,8 +562,7 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
                 if (binding.getMetaAttribute() == null || binding.getEntityAttribute() != null) {
                     // Seems to a reference on a table column.
                     // It is better to use real table column in expressions because aliases may not work
-                    return DBUtils.getQuotedIdentifier(
-                        dataSource,
+                    return dataSource.getSQLDialect().getQuotedObjectName(
                         subQuery ? constraint.getAttributeLabel() : constraint.getAttributeName()
                     );
                 } else {
@@ -576,7 +576,7 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
                         attrName = binding.getMetaAttribute().getLabel();
                     }
                     // We must quote it because aliases/column names may contain spaces
-                    return DBUtils.getQuotedIdentifier(dataSource, attrName);
+                    return dataSource.getSQLDialect().getQuotedObjectName(attrName);
                 }
             }
         } else if (cAttr != null) {

@@ -55,6 +55,8 @@ import java.util.Map;
  *   PostgreSQL은 그 DB에 세션이 있으면 이름 바꾸기를 거절한다("being accessed by other users"). 탐색기에서 그 DB를 고르기만 해도 속성 읽기가
  *   그 DB의 세션을 열므로 전에는 화면에서 이름 바꾸기가 늘 거절됐다. 다른 사용자의 세션은 건드리지 않는다. 열린 트랜잭션은 실행 전에
  *   화면이 묻는다 (앱 변경 #227, docs/chromite/swing-explorer-object-actions.md "PostgreSQL 데이터베이스 이름 바꾸기")
+ * - 2026-12-28 CREATE DATABASE의 이름은 사용자가 친 글임. {@link PostgreDatabase#isPersisted}가 새 것에도 참이라 서버의 이름으로 쌀 수 있다 (작업 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, PostgreDataSource> implements DBEObjectRenamer<PostgreDatabase> {
 
@@ -100,7 +102,7 @@ public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, Pos
         final PostgreDatabase database = command.getObject();
         verifyCanCreateDB(database);
         StringBuilder sql = new StringBuilder();
-        sql.append("CREATE DATABASE ").append(DBUtils.getQuotedIdentifier(database));
+        sql.append("CREATE DATABASE ").append(DBUtils.getQuotedIdentifier(database.getDataSource(), database.getName()));
 
         if (database.getInitialOwner() != null) {
             sql.append("\nOWNER = ").append(DBUtils.getQuotedIdentifier(database.getInitialOwner()));

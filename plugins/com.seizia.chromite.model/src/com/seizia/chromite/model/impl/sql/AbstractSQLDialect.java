@@ -63,6 +63,9 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * - 2026-12-26 Chromite: {@link #quoteIdentifier}가 이름을 싸는 따옴표만 두 번 씀. 방언이 아는 다른 따옴표까지 두 번 써서 SQLite의
  *   {@code a'b}가 {@code "a''b"}가 되었고, 역따옴표로만 싸는 방언(Hive 등)은 이름 안의 역따옴표를 그대로 썼다 (작업 744,
  *   docs/chromite/model-fixes.md "따옴표가 든 이름 싸기와 나누기")
+ * - 2026-12-28 Chromite: {@link #getQuotedObjectName}: 서버에서 읽은 이름 {@code "x"}의 따옴표는 이름의 글자라서 다시 싼다. 그대로 써서
+ *   삭제가 다른 테이블 {@code x}로 갔다. {@link #setObjectNamePlain}을 부른 방언에서만 그렇다 (작업 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class AbstractSQLDialect implements SQLDialect {
 
@@ -83,6 +86,8 @@ public abstract class AbstractSQLDialect implements SQLDialect {
     public static final Pair<String, String> IN_CLAUSE_PARENTHESES = new Pair<>("(", ")");
 
     public static final Locale DEF_LOCALE = Locale.ENGLISH;
+
+    private boolean objectNamePlain;
 
     private static class KeywordHolder {
         DBPKeywordType type;
@@ -485,6 +490,28 @@ public abstract class AbstractSQLDialect implements SQLDialect {
         } else {
             return str;
         }
+    }
+
+    @Override
+    public boolean isObjectNamePlain() {
+        return objectNamePlain;
+    }
+
+    /**
+     * For a dialect class that several servers share: only for the server whose answers were checked.
+     */
+    protected void setObjectNamePlain(boolean objectNamePlain) {
+        this.objectNamePlain = objectNamePlain;
+    }
+
+    @NotNull
+    @Override
+    public String getQuotedObjectName(@NotNull String name) {
+        String[][] quoteStrings = getIdentifierQuoteStrings();
+        if (objectNamePlain && quoteStrings != null && isQuotedIdentifier(name)) {
+            return quoteIdentifier(name, quoteStrings);
+        }
+        return getQuotedIdentifier(name, true, false);
     }
 
     public boolean mustBeQuoted(@NotNull String str, boolean forceCaseSensitive) {

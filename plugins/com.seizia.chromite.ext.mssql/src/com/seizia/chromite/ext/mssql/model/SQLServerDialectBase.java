@@ -74,6 +74,8 @@ import java.util.*;
  * - 2026-12-26 Chromite: T-SQL의 저장점 문장(작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
  * - 2026-12-27 Chromite: {@link #escapeString}이 줄바꿈 앞 역슬래시를 지킴. 서버가 둘을 줄 이음으로 지워, 만든 SQL의 값이 말없이 달랐다
  *   (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
+ * - 2026-12-28 Chromite: {@link #isObjectNamePlain}: SQL Server의 이름은 대괄호나 큰따옴표로 시작하고 끝나도 그것이 이름의 글자다. Sybase,
+ *   Babelfish와 예전 일반 드라이버의 연결은 확인하지 못해 그대로다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -143,6 +145,8 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
         this.isSqlServer = SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver());
         // Babelfish keeps the backslash and the break as characters of the literal
         this.lineContinuation = isSqlServer && !SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver());
+        setObjectNamePlain(dataSource instanceof SQLServerDataSource
+            && !SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver()));
 
         addFunctions(Arrays.asList(SQLSERVER_FUNCTIONS_DATETIME));
         addFunctions(Collections.singleton("SQL_VARIANT"));

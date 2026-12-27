@@ -53,6 +53,8 @@ import java.util.StringJoiner;
  * 변경 이력:
  * - 2026-12-06 {@link #canCreateObject}: pgAgent가 없는 데이터베이스에도 "새 작업"이 보여 고르면 42P01로 실패하던 것
  *   (앱 변경 264, docs/chromite/swing-job-schedulers.md "pgAgent 작업 이름 조회")
+ * - 2026-12-28 {@link #getServerName}: 이름은 문자열로 쓰므로 친 따옴표도 이름임 (작업 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreJobManager extends SQLStructEditor<PostgreJob, PostgreDataSource> implements DBEObjectRenamer<PostgreJob> {
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
@@ -214,5 +216,11 @@ public class PostgreJobManager extends SQLStructEditor<PostgreJob, PostgreDataSo
     @Override
     public void renameObject(@NotNull DBECommandContext commandContext, @NotNull PostgreJob object, @NotNull Map<String, Object> options, @NotNull String newName) throws DBException {
         processObjectRename(commandContext, object, options, newName);
+    }
+
+    @NotNull
+    @Override
+    protected String getServerName(@NotNull PostgreJob object, @NotNull String typedName) {
+        return typedName;
     }
 }

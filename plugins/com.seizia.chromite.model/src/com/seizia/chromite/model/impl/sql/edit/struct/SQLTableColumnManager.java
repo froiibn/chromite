@@ -53,6 +53,8 @@ import java.util.*;
  *   docs/chromite/model-fixes.md "새 개체 이름 고르기의 취소")
  * - 2026-12-28 {@link #OPTION_SOURCE_COLUMN}: the name of a type does not say everything about it on SQLite (task 960,
  *   docs/chromite/sqlite-untyped-columns.md)
+ * - 2026-12-28 The declaration of a saved column quotes its name as the server's: a column named {@code "v"} was declared as
+ *   {@code v} (task 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class SQLTableColumnManager<OBJECT_TYPE extends DBSEntityAttribute, TABLE_TYPE extends DBSEntity>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE> implements DBEObjectWithDependencies
@@ -214,7 +216,7 @@ public abstract class SQLTableColumnManager<OBJECT_TYPE extends DBSEntityAttribu
         OBJECT_TYPE column = command.getObject();
 
         // Create column
-        String columnName = DBUtils.getQuotedIdentifier(column.getDataSource(), column.getName());
+        String columnName = DBUtils.getQuotedIdentifier(column);
 
         if (command instanceof SQLObjectEditor.ObjectRenameCommand) {
             columnName = DBUtils.getQuotedIdentifier(column.getDataSource(), ((ObjectRenameCommand) command).getNewName());

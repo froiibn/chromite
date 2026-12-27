@@ -63,6 +63,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 저장된 열의 DDL이 이름을 가진 기본값 제약 조건을 {@code CONSTRAINT 이름 DEFAULT …}로 씀({@link #isDefaultConstraintNamedInDDL}).
  *   이름 없이 써서 실행한 DB에서는 서버가 지은 이름이 되었고, 제약 조건의 설명을 붙일 곳이 없었다 (결함 589,
  *   docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-28 Chromite: sp_rename의 새 이름을 대괄호로 싸서 치면 벗겨서 넘김. 대괄호까지 이름이 되어 모델의 이름과 달랐다 (작업 869,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -330,14 +332,14 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     {
         final SQLServerTableColumn column = command.getObject();
 
-        // The new name is taken as it is (brackets would become part of it), so it is a plain string like the table's rename
+        // The server takes the new name as it is, brackets would become part of it
         actions.add(
             new SQLDatabasePersistAction(
                 "Rename column",
                     "EXEC " + SQLServerUtils.getSystemTableName(column.getTable().getDatabase(), "sp_rename") + " " +
                     SQLUtils.quoteString(column, column.getTable().getFullyQualifiedName(DBPEvaluationContext.DML) + "." +
                         DBUtils.getQuotedIdentifier(column.getDataSource(), command.getOldName())) +
-                    ", " + SQLUtils.quoteString(column, command.getNewName()) + ", 'COLUMN'")
+                    ", " + SQLUtils.quoteString(column, DBUtils.getUnQuotedIdentifier(column.getDataSource(), command.getNewName())) + ", 'COLUMN'")
         );
     }
 

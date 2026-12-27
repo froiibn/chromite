@@ -56,6 +56,8 @@ import java.util.Map;
  *   docs/chromite/postgresql-ddl-after-rename.md).
  * - 2026-12-19 Chromite: the refusal to drop a key's index no longer says "unique": the index of an exclusion constraint is
  *   refused the same way now (defect 479, docs/chromite/postgresql-table-ddl-constraints.md).
+ * - 2026-12-28 Chromite: that constraint gets the name on the server, not the text typed, which may be in quotes (task 869,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름").
  */
 public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTableBase> implements DBEObjectRenamer<PostgreIndex> {
 
@@ -195,7 +197,7 @@ public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTa
             for (PostgreTableConstraintBase<?> constraint : CommonUtils.safeList(constraintCache.getCachedObjects(table))) {
                 if (constraint.isPersisted() && constraint.getIndexId() == index.getObjectId()
                     && PostgreConstraintManager.ownsIndex(constraint.getConstraintType())) {
-                    PostgreConstraintManager.renameInModel(constraintCache, constraint, getNewName());
+                    PostgreConstraintManager.renameInModel(constraintCache, constraint, index.getName());
                 }
             }
         }

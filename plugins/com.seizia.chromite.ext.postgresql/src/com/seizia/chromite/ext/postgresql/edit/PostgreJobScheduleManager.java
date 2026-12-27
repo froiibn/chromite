@@ -42,6 +42,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
 
+/**
+ * PostgreJobScheduleManager
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: {@link #getServerName}: 이름은 문자열로 쓰므로 친 따옴표도 이름임 (작업 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름")
+ */
 public class PostgreJobScheduleManager extends SQLObjectEditor<PostgreJobSchedule, PostgreJob> implements DBEObjectRenamer<PostgreJobSchedule> {
     @Override
     public long getMakerOptions(@NotNull DBPDataSource dataSource) {
@@ -127,6 +134,12 @@ public class PostgreJobScheduleManager extends SQLObjectEditor<PostgreJobSchedul
     @Override
     public void renameObject(@NotNull DBECommandContext commandContext, @NotNull PostgreJobSchedule object, @NotNull Map<String, Object> options, @NotNull String newName) throws DBException {
         processObjectRename(commandContext, object, options, newName);
+    }
+
+    @NotNull
+    @Override
+    protected String getServerName(@NotNull PostgreJobSchedule object, @NotNull String typedName) {
+        return typedName;
     }
 
     @NotNull

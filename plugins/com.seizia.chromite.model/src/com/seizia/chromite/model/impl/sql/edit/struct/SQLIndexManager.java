@@ -21,7 +21,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -55,6 +54,9 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 Chromite: an index whose columns can't be read, or that has none, is a comment; the error was only logged and
  *   the column list left empty (defect 514, docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-28 Chromite: the declaration of a saved index quotes its name as the server's (task 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름"). Writing the DDL no longer gives the index its quoted name: a saved index {@code My Idx}
+ *   was shown as {@code "My Idx"} after its DDL was written once
  */
 public abstract class SQLIndexManager<OBJECT_TYPE extends AbstractTableIndex, TABLE_TYPE extends AbstractTable>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE>
@@ -74,13 +76,7 @@ public abstract class SQLIndexManager<OBJECT_TYPE extends AbstractTableIndex, TA
         final OBJECT_TYPE index = command.getObject();
 
         // Create index
-        final String indexName = DBUtils.getQuotedIdentifier(index.getDataSource(), index.getName());
-        if (index instanceof DBPNamedObject2) {
-            ((DBPNamedObject2) index).setName(indexName);
-        } else {
-            log.error("Cannot set index name");
-        }
-
+        final String indexName = DBUtils.getQuotedIdentifier(index);
         final String tableName = DBUtils.getEntityScriptName(table, options);
 
         StringBuilder decl = new StringBuilder(40);

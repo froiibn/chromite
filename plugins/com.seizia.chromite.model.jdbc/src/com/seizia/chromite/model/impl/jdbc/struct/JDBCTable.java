@@ -80,6 +80,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  * - 2026-12-27 고치는 행에서 쓰는 열과 행을 찾는 열을 나누어 알림({@code getWrittenAttributeCount}): 쓰는 값만 열의 범위를 확인한다
  *   (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 키 값 목록의 앞쪽 키 열도 서버에 있는 열의 이름으로 쌈 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는
+ *   이름")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -674,7 +676,7 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
                 for (DBDAttributeValue pkColumn : pk) {
                     if (hasCond) query.append(" AND ");
                     hasCond = true;
-                    query.append(DBUtils.getQuotedIdentifier(getDataSource(), pkColumn.getAttribute().getName())).append(" = ?");
+                    query.append(DBUtils.getQuotedIdentifier(getDataSource(), pkColumn.getAttribute())).append(" = ?");
                 }
             }
         }
@@ -860,7 +862,7 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         if (precedingKeys != null && !precedingKeys.isEmpty()) {
             for (DBDAttributeValue precedingKey : precedingKeys) {
                 if (hasCond) query.append(" AND ");
-                query.append(DBUtils.getQuotedIdentifier(getDataSource(), precedingKey.getAttribute().getName())).append(" = ?");
+                query.append(DBUtils.getQuotedIdentifier(getDataSource(), precedingKey.getAttribute())).append(" = ?");
                 hasCond = true;
             }
         }

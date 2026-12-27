@@ -51,6 +51,8 @@ import java.util.Set;
  *   kept the node of a table or view dropped by another connection (defect 512, docs/chromite/navigator-refresh-dropped-object.md).
  * - 2026-12-20 Chromite: the case-insensitive fallback takes only a row whose name matches ignoring case; it took any other row
  *   (defect 518, docs/chromite/navigator-refresh-dropped-object.md).
+ * - 2026-12-28 Chromite: a refresh keeps the quotes of a name where they belong to it (SQLDialect.isObjectNamePlain); the
+ *   table "x" turned into the table x (task 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름").
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
@@ -94,7 +96,8 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         throws DBException
     {
         String objectName = oldObject.getName();
-        if (oldObject instanceof DBPNamedObject2 no && DBUtils.isQuotedIdentifier(oldObject.getDataSource(), objectName)) {
+        if (oldObject instanceof DBPNamedObject2 no && !oldObject.getDataSource().getSQLDialect().isObjectNamePlain()
+            && DBUtils.isQuotedIdentifier(oldObject.getDataSource(), objectName)) {
             // Remove quotes in object name. Quotes are allowed only for a new (not-yet-persisted) objects
             // https://github.com/dbeaver/dbeaver/issues/20383
             objectName = DBUtils.getUnQuotedIdentifier(oldObject.getDataSource(), objectName);

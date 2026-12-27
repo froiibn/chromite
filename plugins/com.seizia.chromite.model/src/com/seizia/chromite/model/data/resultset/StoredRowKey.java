@@ -54,6 +54,7 @@ import java.util.StringJoiner;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 931, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
+ * - 2026-12-28 키 열의 이름을 서버에 있는 열의 이름으로 쌈 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public final class StoredRowKey {
 
@@ -82,7 +83,7 @@ public final class StoredRowKey {
             ) {
                 rounded.add(i);
                 constraints.get(i).setCriteria(column.getRoundedCondition(number));
-                String name = DBUtils.getQuotedIdentifier(entity.getDataSource(), getColumn(value.getAttribute()).getName());
+                String name = DBUtils.getQuotedIdentifier(entity.getDataSource(), getColumn(value.getAttribute()));
                 columns.add(name).add(column.getStoredValueExpression(name));
             }
         }

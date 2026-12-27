@@ -57,6 +57,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-15 최초 작성(앱 변경 #128, docs/chromite/mssql-storage.md)
+ * - 2026-12-28 {@link #getServerName}: 논리 이름은 문자열로 쓰므로 친 대괄호도 이름임 (작업 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerDatabaseFileManager extends SQLServerStorageObjectEditor<SQLServerDatabaseFile, DBSObject> {
 
@@ -172,5 +174,11 @@ public class SQLServerDatabaseFileManager extends SQLServerStorageObjectEditor<S
         } catch (SQLException e) {
             log.debug("Cannot read filegroup " + filegroup.getName() + " again", e);
         }
+    }
+
+    @NotNull
+    @Override
+    protected String getServerName(@NotNull SQLServerDatabaseFile object, @NotNull String typedName) {
+        return typedName;
     }
 }

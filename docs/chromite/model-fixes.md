@@ -3521,7 +3521,8 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   못 찾은 5건, 열을 못 찾아 원본의 따옴표로 쓴 `INSERT`가 구문 오류로 멈춘 9건. 마법사가 만드는 DDL 24개는 고치기 전과 글자까지 같다.
 - 확인하지 못한 것: 표의 다른 부르는 곳은 코드를 읽어 판단했고 화면에서 돌려 보지 않았다. Oracle과 다른 서버로의 복사도 돌려 보지 않았다.
 - 남긴 것: 따옴표 문자열을 받는 정적 `DBUtils.getUnQuotedIdentifier(이름, 따옴표)`와 `SQLUtils.splitFullIdentifier`는 여기서 고치지 않았다(아래 "따옴표가 든 이름 싸기와
-  나누기"에서 고침). 이름 자체가 따옴표로 시작하고 끝나는 객체(`"a"`가 이름)는 따옴표를 붙인 `a`와 구별할 수 없다.
+  나누기"에서 고침). 이름 자체가 따옴표로 시작하고 끝나는 객체(`"a"`가 이름)는 글만 보고는 따옴표를 붙인 `a`와
+  구별할 수 없다(아래 "따옴표로 싸인 것처럼 보이는 이름").
 
 ## 따옴표가 든 이름 싸기와 나누기 (2026-12-26, 작업 744)
 
@@ -3749,6 +3750,7 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   닿은 뒤 아래 이유로 거절했다). 루틴의 DDL 글이 서버가 읽는 이름이다.
 - 남은 것(고치지 않음):
   - 방언의 "이미 싼 이름" 판단은 테이블 같은 다른 개체의 이름에도 쓰인다. 모든 데이터베이스가 함께 쓰는 코드다(`AbstractSQLDialect.getQuotedIdentifier`).
+    작업 869에서 고침(아래 "따옴표로 싸인 것처럼 보이는 이름").
   - MySQL에서 데이터베이스의 문자 집합만 바꾸면 전의 정렬 규칙을 함께 써서 서버가 1253으로 거절한다.
   - `MySQLUser.getFullName`은 사용자 이름의 작은따옴표를 두 번 쓰지 않는다(`SHOW GRANTS FOR`). 코드로만 보았다.
 
@@ -3896,6 +3898,32 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   - 다른 데이터베이스에서 온, 시간대가 없는 값은 받는 세션의 시각으로 들어간다. PostgreSQL `timestamptz`도 PC 시간대의 시각으로 오므로, 받는 Oracle 세션의 시간대가 PC와 다르면 그 차이만큼 틀리게 저장된다
     (PC가 뉴욕이고 `timezoneAsRegion=false`이면 여름의 값이 한 시간 늦다). 서머타임이 끝날 때 두 번 오는 한 시간은 앞의 것이 된다. 작업 911 전에도 같았다.
   - 시간대가 있는 값과 오프셋이 붙은 값은 Excel에 날짜가 아니라 글로 들어간다.
+
+## 따옴표로 싸인 것처럼 보이는 이름 (2026-12-28, 작업 869)
+
+- 증상: 이름이 따옴표로 시작하고 끝나는 객체를 다루면 따옴표가 없는 이름의 다른 객체가 바뀌었다. 테이블 `"x"`를 지우면 테이블 `x`가 지워졌고, 열 `"v"`를 고치거나 지우면 열 `v`가 바뀌었다.
+  외래 키의 DDL, 행 지우기, 필터, 내보내기도 다른 객체를 가리켰다.
+- 원인: `AbstractSQLDialect.getQuotedIdentifier`는 따옴표로 시작하고 끝나는 글을 이미 싼 이름으로 보고 그대로 쓴다. 사용자가 친 `"내 표"`에는 맞지만 서버가 준 이름에는 틀리다.
+- 고친 것
+  - `SQLDialect.isObjectNamePlain`: 이 서버가 준 이름의 따옴표는 이름의 글자인가. 기본은 아니오이고, 그러면 모든 것이 전과 같다.
+  - `SQLDialect.getQuotedObjectName`: 서버에 있는 객체의 이름을 싼다. 위 답이 예이면 따옴표로 싸인 것처럼 보이는 이름도 다시 싼다(`"""x"""`).
+  - 객체를 받는 `DBUtils.getQuotedIdentifier`, `getFullQualifiedName`, `getObjectFullName`: 서버에 있는 객체(`isPersisted`)와 결과의 열은 `getQuotedObjectName`으로, 아직 없는 객체는 사용자가 친 글이라 전처럼 싼다.
+  - 이름을 글로 넘기던 공통 코드도 객체를 넘긴다: 열·키·인덱스 선언, 결과 필터, 키로 정렬하기, 키 값 목록, 저장된 키 읽기.
+  - `SQLObjectEditor`: 따옴표로 싸서 친 이름은 객체를 만들거나 이름을 바꾸면 따옴표를 벗긴다. 저장 뒤에는 서버의 이름이므로 화면에도 따옴표 없이 보인다.
+    이름을 문자열 값으로 쓰는 관리자(SQL Server의 데이터베이스 파일과 확장 속성, PostgreSQL의 pgAgent 작업·단계·일정)는 친 따옴표도 이름의 글자라서 `getServerName`에서 그대로 둔다.
+  - `SQLIndexManager`: 인덱스의 DDL을 만들 때 객체의 이름을 싼 이름으로 바꾸지 않는다. 저장된 인덱스 `My Idx`의 DDL을 한 번 열면 MySQL, MariaDB, SQLite에서 탐색기의 이름이 `"My Idx"`가 되었다.
+  - 새 PostgreSQL 데이터베이스와 테이블스페이스의 `CREATE`는 이름을 사용자가 친 글로 싼다. 이 두 형식은 새 객체도 `isPersisted`가 참이다.
+  - `JDBCStructLookupCache`: 새로 고칠 때 이름의 따옴표를 벗기지 않는다. 테이블 `"x"`를 새로 고치면 테이블 `x`가 되었다.
+  - SQL Server의 `sp_rename`: 새 이름을 대괄호로 싸서 치면 벗겨서 넘긴다. 서버는 받은 글을 그대로 이름으로 써서 이름에 대괄호가 남았다.
+- 예라고 답하는 방언: MySQL과 MariaDB, PostgreSQL, SQL Server, SQLite. 실제 서버로 확인한 것만이다.
+- 그대로인 것: Oracle과 다른 모든 방언. 위 방언을 함께 쓰지만 확인할 서버가 없는 것도 그대로다: TiDB, OceanBase, PostgreSQL 드라이버의 다른 서버(Timescale, Google Cloud SQL, EDB, Greenplum, Redshift,
+  CockroachDB, YugabyteDB, CrateDB, Materialize, RisingWave, Yellowbrick, GaussDB, Kingbase), Babelfish, Sybase, Cloudflare D1.
+- 남은 것(고치지 않음)
+  - 드라이버가 이름을 글로 넘기는 문장: 이름 바꾸기의 옛 이름(`RENAME COLUMN "v"`는 아직 열 `v`를 가리킨다), PostgreSQL의 정책·권한·역할·자료형, SQL Server의 로그인, SQLite의 테이블 다시 만들기.
+  - SQL 내보내기가 쓰는 열 이름, MERGE 만들기, 결과를 감싸는 열 목록.
+  - 쿼리에 열 이름을 쓰면(``SELECT ```v``` ``, `SELECT [[v]]]`) MySQL·MariaDB·SQL Server의 결과는 읽기 전용이다. `SELECT *`는 고칠 수 있다.
+- 확인: MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server, SQLite에서 `x`와 `"x"`(서버마다 역따옴표, 대괄호도), 열 `v`와 `"v"`를 함께 두고 삭제, DDL, 외래 키, 그리드 편집, 필터, 정렬, 새로 고침, 내보내기를
+  고치기 전과 뒤에 돌렸다. 고친 뒤에는 가리킨 객체만 바뀌었다. 따옴표로 싸서 친 이름으로 테이블과 열을 만들고, 이름을 바꾸고, 지웠다. Oracle의 문장은 전과 같다.
 
 ## 확인 (2026-11-07)
 
@@ -4423,3 +4451,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   않았다. 영향받을 수 있는 기능: Oracle 실제 계획.
 - 2026-12-28 PostgreSQL 기존 열의 정렬 규칙을 바꾸는 문장을 만들고, 형식을 바꿀 때 정렬 규칙을 지킴(작업 884, `chromite/task-884-compare-column-collation`). "남긴 것"에서
   지움. 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 "따옴표로 싸인 것처럼 보이는 이름"(작업 869, `chromite/task-869-quoted-looking-name`): 서버에 있는 객체의 이름이 따옴표로 시작하고 끝나도 그 객체를 가리킴. 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: MySQL, MariaDB, PostgreSQL, SQL Server, SQLite에서 객체 이름이 든 모든 문장, 따옴표로 싸서 친 이름으로 만들기와 이름 바꾸기

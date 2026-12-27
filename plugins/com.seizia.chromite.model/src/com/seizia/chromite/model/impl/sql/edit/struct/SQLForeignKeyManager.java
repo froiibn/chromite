@@ -56,6 +56,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 Chromite: the columns that can't be read stop the DDL; the error was only logged and the column list left empty
  *   (defect 514, docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-28 Chromite: the declaration of a saved foreign key quotes its name as the server's (task 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableConstraint & DBSTableForeignKey, TABLE_TYPE extends AbstractTable>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE>
@@ -113,7 +115,7 @@ public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableCons
         boolean constraintDuplicated = isFKConstraintDuplicated(owner);
 
         // Create column
-        String constraintName = DBUtils.getQuotedIdentifier(foreignKey.getDataSource(), foreignKey.getName());
+        String constraintName = DBUtils.getQuotedIdentifier(foreignKey);
 
         StringBuilder decl = new StringBuilder(40);
         if (!legacySyntax || !foreignKey.isPersisted() || constraintDuplicated) {

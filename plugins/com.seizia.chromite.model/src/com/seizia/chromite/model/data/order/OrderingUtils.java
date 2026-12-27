@@ -34,6 +34,10 @@ import java.util.List;
 
 /**
  * Utilities for applying default ordering in a non-UI layer.
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 키 열의 이름을 서버에 있는 열의 이름으로 쌈. 이름이 {@code "v"}인 키 열 대신 열 {@code v}로 정렬했다 (작업 869,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public final class OrderingUtils {
     private static final Log log = Log.getLog(OrderingUtils.class);
@@ -87,7 +91,7 @@ public final class OrderingUtils {
             return;
         }
         dataFilter.setOrder(String.join(",", attrs.stream()
-            .map(attr -> DBUtils.getQuotedIdentifier(entity.getDataSource(), attr.getName()))
+            .map(attr -> DBUtils.getQuotedIdentifier(entity.getDataSource(), attr))
             .toList()) + " " + (policy == OrderingPolicy.PRIMARY_KEY_DESC ? "DESC" : "ASC"));
     }
 }
