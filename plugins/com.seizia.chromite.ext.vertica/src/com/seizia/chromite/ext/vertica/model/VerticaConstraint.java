@@ -17,13 +17,22 @@
  */
 package com.seizia.chromite.ext.vertica.model;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
 import com.seizia.chromite.ext.generic.model.GenericUniqueKey;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.rdb.DBSTableCheckConstraint;
 
+/**
+ * 설계: Vertica는 제약마다 지킬지를 따로 정하고 기본은 지키지 않는다. 그래서 드라이버의 매개변수가 아니라 제약이 답한다.
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 꺼진 키는 여러 행에 맞을 수 있다고 알림({@link #canMatchSeveralRows})
+ *   (작업 849, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ */
 public class VerticaConstraint extends GenericUniqueKey implements DBSTableCheckConstraint {
 
     private String checkConstraintDefinition;
@@ -54,5 +63,13 @@ public class VerticaConstraint extends GenericUniqueKey implements DBSTableCheck
 
     public void setEnabled(boolean enabled) {
         isEnabled = enabled;
+    }
+
+    /**
+     * A disabled key is not kept: rows with the same key can be added.
+     */
+    @Override
+    public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) {
+        return !isEnabled;
     }
 }

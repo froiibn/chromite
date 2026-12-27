@@ -168,6 +168,7 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
             null,
             DBSEntityConstraintType.PRIMARY_KEY,
             index,
+            true,
             false);
     }
 

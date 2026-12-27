@@ -25,4 +25,6 @@ public class DBPDriverConstants {
     public static final String PARAM_SUPPORTS_READ_ONLY_MODE = "supports-read-only-mode";
     public static final String PARAM_SUPPORTS_CATALOG_SELECTION = "supports-catalog-selection";
     public static final String PARAM_SUPPORTS_SCHEMA_SELECTION = "supports-schema-selection";
+    /** False when the database accepts a primary key without keeping its values unique: a key can match several rows. */
+    public static final String PARAM_PRIMARY_KEYS_ENFORCED = "primary-keys-enforced";
 }

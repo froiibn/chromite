@@ -51,20 +51,25 @@ import java.util.List;
  *   쓴다 (결함 613, docs/chromite/schema-compare.md "키의 클러스터형")
  * - 2026-12-27 Chromite: 여러 행에 맞을 수 있는지는 키의 인덱스가 답함({@link #canMatchSeveralRows}). 인덱스를 꺼도 키의 카탈로그
  *   ({@code sys.key_constraints.is_enforced})는 켜진 채다 (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-28 Chromite: {@code NOT ENFORCED} 키(Fabric, Synapse)도 그렇다고 답함. 그 값은 인덱스가 아니라 키의 카탈로그에 있다
+ *   (작업 849, 같은 문서)
  */
 public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableBase, DBSTableConstraintColumn> {
     private final SQLServerTableIndex index;
+    private final boolean enforced;
     private final List<SQLServerTableUniqueKeyColumn> columns = new ArrayList<>();
 
-    public SQLServerTableUniqueKey(SQLServerTableBase table, String name, String remarks, DBSEntityConstraintType constraintType, SQLServerTableIndex index, boolean persisted) {
+    public SQLServerTableUniqueKey(SQLServerTableBase table, String name, String remarks, DBSEntityConstraintType constraintType, SQLServerTableIndex index, boolean enforced, boolean persisted) {
         super(table, name, remarks, constraintType, persisted);
         this.index = index;
+        this.enforced = enforced;
     }
 
     // Copy constructor
     protected SQLServerTableUniqueKey(DBRProgressMonitor monitor, SQLServerTableBase table, DBSEntityConstraint source) throws DBException {
         super(table, source, false);
         this.index = table.getIndex(monitor, source.getName());
+        this.enforced = true;
     }
 
     @Property(viewable = true, order = 10)
@@ -83,7 +88,7 @@ public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableB
 
     @Override
     public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) {
-        return index != null && index.canMatchSeveralRows(monitor);
+        return !enforced || index != null && index.canMatchSeveralRows(monitor);
     }
 
     /**
