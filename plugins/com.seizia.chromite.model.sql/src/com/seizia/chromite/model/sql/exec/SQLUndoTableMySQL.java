@@ -56,6 +56,7 @@ import java.util.regex.Pattern;
  *   보였다. 자기 참조의 ON UPDATE 동작을 읽음
  * - 2026-12-27 조인은 MySQL의 TIMESTAMP 키로 행을 잇지 않음({@link #isEqualOnlyToItself}) (작업 765)
  * - 2026-12-27 결과 표의 저장이 쓸 자동 증가 열, 롤백되지 않는 엔진, 시간대를 정한 DELETE (작업 766)
+ * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
  */
 final class SQLUndoTableMySQL extends SQLUndoTable {
 
@@ -117,7 +118,9 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
         name = table[1];
         checkWrittenName(database);
         checkWrittenName(name);
-        fullName = quoteName(database) + "." + quoteName(name);
+        parts = List.of(database, name);
+        cascadedRowsCounted = false;
+        fullName = getFullName(parts);
         String filter = "TABLE_SCHEMA = " + writeText(database) + " AND TABLE_NAME = " + writeText(name);
         String exact = " AND BINARY TABLE_SCHEMA = BINARY " + writeText(database) + " AND BINARY TABLE_NAME = BINARY " + writeText(name);
 
@@ -155,8 +158,7 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
             + " WHERE k.TABLE_SCHEMA = " + writeText(database) + " AND k.TABLE_NAME = " + writeText(name)
             + " AND k.REFERENCED_TABLE_SCHEMA = " + writeText(database) + " AND k.REFERENCED_TABLE_NAME = " + writeText(name)
             + " ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION")) {
-            checkSelfReferenceAction(target, row[3]);
-            addSelfReferenceColumn(row[0], row[1], row[2], row[4], references);
+            addSelfReferenceColumn(row[0], row[1], row[2], row[3], row[4], references);
         }
     }
 
@@ -308,6 +310,34 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
         return SQLUndoText.isAscii(text) && SQLUndoText.isPlain(text)
             ? SQLUndoText.quote(text)
             : "_utf8mb4 X'" + HexFormat.of().withUpperCase().formatHex(text.getBytes(StandardCharsets.UTF_8)) + "'";
+    }
+
+    @NotNull
+    @Override
+    String quote(@NotNull String name) {
+        return quoteName(name);
+    }
+
+    // Without foreign_key_checks no action runs
+    @NotNull
+    @Override
+    List<String[]> readReferrerRows(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        String schema = writeText(parts.getFirst());
+        String table = writeText(parts.getLast());
+        return reader.read("SELECT CONCAT(k.TABLE_SCHEMA, '.', k.TABLE_NAME, '.', k.CONSTRAINT_NAME), k.TABLE_SCHEMA, k.TABLE_NAME, k.COLUMN_NAME,"
+            + " k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE, 1"
+            + " FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r"
+            + " ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME"
+            + " WHERE @@foreign_key_checks = 1 AND k.REFERENCED_TABLE_SCHEMA = " + schema + " AND k.REFERENCED_TABLE_NAME = " + table
+            + " AND (@@lower_case_table_names <> 0 OR BINARY k.REFERENCED_TABLE_SCHEMA = BINARY " + schema
+            + " AND BINARY k.REFERENCED_TABLE_NAME = BINARY " + table + ")"
+            + " ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION");
+    }
+
+    // The literal is in UTC, and only the statements of the script set the time zone
+    @Override
+    boolean isFoundInSession(@NotNull Column column) {
+        return !timestamps.contains(column.quotedName());
     }
 
     @NotNull

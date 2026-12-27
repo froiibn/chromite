@@ -41,6 +41,7 @@ import java.util.Locale;
  * - 2026-12-27 ON CONFLICT를 {@code case_sensitive_like}와 상관없이 찾고, 문장의 스크립트도 거절하므로 {@link #failureMayChange}에서 뺌 (작업 767)
  * - 2026-12-27 열과 다른 데이터 정렬로 비교하는 인덱스를 키로 쓰지 않음. {@code NOCASE} 열의 {@code BINARY} 유니크 인덱스에서 스크립트가 다른
  *   행도 고쳤다 (작업 767)
+ * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
  */
 final class SQLUndoTableSQLite extends SQLUndoTable {
 
@@ -67,7 +68,9 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
         name = table[1];
         checkWrittenName(database);
         checkWrittenName(name);
-        fullName = quoteName(database) + "." + quoteName(name);
+        parts = List.of(database, name);
+        cascadedRowsCounted = false;
+        fullName = getFullName(parts);
         String arguments = "(" + SQLUndoText.quote(name) + ", " + SQLUndoText.quote(database) + ")";
 
         List<String[]> infos = reader.read("SELECT name, type, \"notnull\", pk, hidden FROM pragma_table_xinfo" + arguments + " ORDER BY cid");
@@ -112,14 +115,13 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
         KeyNames references = new KeyNames();
         for (String[] row : reader.read("SELECT id, \"from\", \"to\", on_delete, on_update FROM pragma_foreign_key_list" + arguments
             + " WHERE \"table\" = " + SQLUndoText.quote(name) + " COLLATE NOCASE ORDER BY id, seq")) {
-            checkSelfReferenceAction(target, row[3]);
             // Without a column it refers to the primary key
             Column column = row[1] == null ? null : findColumnIgnoreCase(row[1]);
             Column parent = findColumnIgnoreCase(row[2] != null ? row[2] : primaryKey.size() == 1 ? primaryKey.getFirst()[0] : "");
             if (column == null || parent == null) {
                 throw refuseTable();
             }
-            addSelfReferenceColumn(row[0], column.name(), parent.name(), row[4], references);
+            addSelfReferenceColumn(row[0], column.name(), parent.name(), row[3], row[4], references);
         }
     }
 
@@ -160,6 +162,34 @@ final class SQLUndoTableSQLite extends SQLUndoTable {
                 default -> null;
             };
         });
+    }
+
+    @NotNull
+    @Override
+    String quote(@NotNull String name) {
+        return quoteName(name);
+    }
+
+    /**
+     * Without the session's {@code foreign_keys} no action runs. The server compares by the type and the collation of the
+     * column referred to: the collation is that of the left side of a comparison, and columns of another type are left out.
+     */
+    @NotNull
+    @Override
+    List<String[]> readReferrerRows(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        boolean enforced = isTrue(readRow(reader, "PRAGMA foreign_keys")[0]);
+        String schema = SQLUndoText.quote(parts.getFirst());
+        String table = SQLUndoText.quote(parts.getLast());
+        return reader.read("SELECT m.name || ':' || f.id, " + schema + ", m.name, c.name, p.name, f.on_delete, f.on_update,"
+            + " CASE WHEN upper(c.type) = upper(p.type) THEN 1 ELSE 0 END"
+            + " FROM " + quoteName(parts.getFirst()) + ".sqlite_master m"
+            + " JOIN pragma_foreign_key_list(m.name, " + schema + ") f"
+            + " LEFT JOIN pragma_table_xinfo(m.name, " + schema + ") c ON c.name = f.\"from\" COLLATE NOCASE"
+            // Without a column it refers to the primary key
+            + " LEFT JOIN pragma_table_xinfo(" + table + ", " + schema + ") p"
+            + " ON CASE WHEN f.\"to\" IS NULL THEN p.pk = f.seq + 1 ELSE p.name = f.\"to\" COLLATE NOCASE END"
+            + " WHERE " + (enforced ? "" : "0 AND ") + "m.type = 'table' AND f.\"table\" = " + table + " COLLATE NOCASE"
+            + " ORDER BY m.name, f.id, f.seq");
     }
 
     @NotNull

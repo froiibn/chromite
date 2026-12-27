@@ -46,6 +46,7 @@ import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -105,6 +106,8 @@ import java.util.concurrent.TimeUnit;
  *   되돌아갔다 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  * - 2026-12-27 앱의 기록에 문장이 없는 세션(Chromite Agent)에서도 셈: 기록 대신 부른 쪽이 아는 트랜잭션과 설정을 받는다. 세션을 묻는 동안 쥐지
  *   않는 쪽도 쓰도록 읽을 때마다 세션을 받는 {@link Source} (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 외래 키로 함께 지워지거나 바뀌는 행도 읽음. 저장하지 못하는 테이블을 사용자에게 알리지 않았으면 저장하지 않는다
+ *   ({@link Status#TABLES_NOT_SAVED}) (작업 768, docs/chromite/undo-script.md "함께 지워지는 행")
  */
 public final class SQLAffectedRowsPreview {
 
@@ -138,6 +141,11 @@ public final class SQLAffectedRowsPreview {
         SHARED_TRANSACTION,
         /** Not counted: auto-commit is off on the server only, so the count would leave a transaction open. */
         SERVER_AUTO_COMMIT_OFF,
+        /**
+         * {@link #save} found tables whose rows the script does not bring back and which the user was not told of
+         * ({@link SaveResult#unsavedTables}). Nothing was written.
+         */
+        TABLES_NOT_SAVED,
         /** The server or the driver failed ({@link Result#error}). */
         FAILED,
         /** {@link #cancel} or the monitor ended it. */
@@ -169,6 +177,12 @@ public final class SQLAffectedRowsPreview {
          * Called instead of {@link #readRows} when the values would not be shown as they are.
          */
         default void rowsNotShown(@NotNull String reason) {
+        }
+
+        /**
+         * The rows of a DELETE do not go alone; called before {@link #undoChecked}.
+         */
+        default void childRowsFound(@NotNull SQLUndoScript.ChildRows childRows) {
         }
 
         /**
@@ -328,7 +342,7 @@ public final class SQLAffectedRowsPreview {
             }
             if (checkUndo) {
                 try {
-                    receiver.undoChecked(getUndoRefusal(session, rowsQuery, count));
+                    receiver.undoChecked(getUndoRefusal(session, rowsQuery, count, receiver));
                 } catch (DBException e) {
                     if (!isCanceled(monitor)) {
                         undoFailed[0] = true;
@@ -353,12 +367,20 @@ public final class SQLAffectedRowsPreview {
      * Writes the undo script ({@link SQLUndoScript}) for all rows, by the same rules as {@link #run}. The user's statement
      * may be sent only after {@link Status#DONE}.
      *
+     * @param knownUnsaved the tables that the user was told the script does not bring back
+     *                     ({@link SQLUndoScript.ChildRows#unsaved})
      * @return the error is a {@link SQLUndoRefusedException} when the app refused a script
      */
     @NotNull
-    public SaveResult save(@NotNull DBRProgressMonitor monitor, @NotNull SQLUndoScript.Output output) {
+    public SaveResult save(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLUndoScript.Output output,
+        @NotNull Collection<String> knownUnsaved
+    ) {
         long[] rows = {0};
+        long[] cascadedRows = {0};
         boolean[] failureMayChange = {false};
+        List<String> unsavedTables = new ArrayList<>();
         Result result = run(monitor, (session, rowsQuery) -> {
             long count = readCount(session, rowsQuery);
             if (count < 0) {
@@ -368,31 +390,77 @@ public final class SQLAffectedRowsPreview {
                 SQLUndoScript.checkCount(count);
                 SQLUndoTable.Reader reader = getReader(session);
                 SQLUndoScript script = SQLUndoScript.create(context.getDataSource(), reader, rowsQuery, query.getText());
-                script.checkSize(reader);
-                execute(session, script.getRowsText(), 0, SAVE_FETCH_SIZE, resultSet -> script.write(resultSet, count, output));
+                double size = script.checkSize(reader);
+                if (script.hasChildRows()) {
+                    script.readAll((text, rowReader) -> execute(session, text, 0, SAVE_FETCH_SIZE, rowReader), count, size);
+                    checkCanceled(monitor);
+                    unsavedTables.addAll(script.getChildRows().unsaved());
+                    if (!knownUnsaved.containsAll(unsavedTables)) {
+                        return Status.TABLES_NOT_SAVED;
+                    }
+                }
+                script.checkReferrers(reader);
+                if (script.hasChildRows()) {
+                    script.writeAll(output);
+                    cascadedRows[0] = script.countCascadedRows();
+                } else {
+                    execute(session, script.getRowsText(), 0, SAVE_FETCH_SIZE, resultSet -> script.write(resultSet, count, output));
+                }
                 script.checkValues(reader);
                 failureMayChange[0] = script.isFailureMayChange();
             }
             rows[0] = count;
             return Status.DONE;
         });
-        return new SaveResult(result.status(), result.error(), rows[0], failureMayChange[0]);
+        return new SaveResult(result.status(), result.error(), rows[0], cascadedRows[0], unsavedTables, failureMayChange[0]);
     }
 
     /**
      * How {@link #save} ended.
      *
-     * @param rows             the rows saved; no file was opened when there are none
+     * @param rows             the rows of the statement that were saved; no file was opened when there are none
+     * @param cascadedRows     those of them that the database may leave out of its number, because other ones delete them too
+     * @param unsavedTables    tables whose rows the script does not bring back
      * @param failureMayChange the statement may have changed rows also when it ends with an error
      */
-    public record SaveResult(@NotNull Status status, @Nullable Throwable error, long rows, boolean failureMayChange) {
+    public record SaveResult(
+        @NotNull Status status,
+        @Nullable Throwable error,
+        long rows,
+        long cascadedRows,
+        @NotNull List<String> unsavedTables,
+        boolean failureMayChange
+    ) {
+        /**
+         * Nothing was read.
+         */
+        public SaveResult(@NotNull Status status, @Nullable Throwable error) {
+            this(status, error, 0, 0, List.of(), false);
+        }
+    }
+
+    // The rows of a child table that can't be read are left out, which must not hide a cancel
+    private void checkCanceled(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (isCanceled(monitor)) {
+            throw new DBCException("Canceled");
+        }
     }
 
     @Nullable
-    private String getUndoRefusal(@NotNull DBCSession session, @NotNull SQLAffectedRowsQuery rowsQuery, long count) throws DBException {
+    private String getUndoRefusal(
+        @NotNull DBCSession session,
+        @NotNull SQLAffectedRowsQuery rowsQuery,
+        long count,
+        @NotNull Receiver receiver
+    ) throws DBException {
         try {
             SQLUndoScript.checkCount(count);
-            SQLUndoScript.create(context.getDataSource(), getReader(session), rowsQuery, query.getText());
+            SQLUndoScript script = SQLUndoScript.create(context.getDataSource(), getReader(session), rowsQuery, query.getText());
+            if (count > 0 && script.hasChildRows()) {
+                script.findChildRows((text, rowReader) -> execute(session, text, 0, SAVE_FETCH_SIZE, rowReader), count);
+                checkCanceled(session.getProgressMonitor());
+                receiver.childRowsFound(script.getChildRows());
+            }
             return null;
         } catch (SQLUndoRefusedException e) {
             return e.getMessage();
@@ -402,9 +470,9 @@ public final class SQLAffectedRowsPreview {
     // The rows of a query as texts
     @NotNull
     private SQLUndoTable.Reader getReader(@NotNull DBCSession session) {
-        return text -> {
+        return (text, parameters) -> {
             List<String[]> rows = new ArrayList<>();
-            execute(session, text, 0, SAVE_FETCH_SIZE, resultSet -> {
+            execute(session, text, parameters, 0, SAVE_FETCH_SIZE, resultSet -> {
                 int columns = resultSet.getMeta().getAttributes().size();
                 while (resultSet.nextRow()) {
                     String[] row = new String[columns];
@@ -621,7 +689,7 @@ public final class SQLAffectedRowsPreview {
         return manualCommit || autoCommit[0] ? Status.DONE : Status.SERVER_AUTO_COMMIT_OFF;
     }
 
-    private interface ResultReader {
+    interface ResultReader {
         void read(@NotNull DBCResultSet resultSet) throws DBException;
     }
 
@@ -638,8 +706,23 @@ public final class SQLAffectedRowsPreview {
         int fetchSize,
         @NotNull ResultReader reader
     ) throws DBException {
+        execute(session, text, List.of(), limit, fetchSize, reader);
+    }
+
+    private void execute(
+        @NotNull DBCSession session,
+        @NotNull String text,
+        @NotNull List<String> parameters,
+        int limit,
+        int fetchSize,
+        @NotNull ResultReader reader
+    ) throws DBException {
         // As plain text: the server reads the statement as it reads the user's one
-        try (DBCStatement selectStatement = session.prepareStatement(DBCStatementType.SCRIPT, text, false, false, false)) {
+        DBCStatementType type = parameters.isEmpty() ? DBCStatementType.SCRIPT : DBCStatementType.QUERY;
+        try (DBCStatement selectStatement = session.prepareStatement(type, text, false, false, false)) {
+            for (int i = 0; i < parameters.size(); i++) {
+                SQLUndoTable.bind(selectStatement, i, parameters.get(i));
+            }
             if (limit > 0) {
                 selectStatement.setLimit(0, limit);
             }

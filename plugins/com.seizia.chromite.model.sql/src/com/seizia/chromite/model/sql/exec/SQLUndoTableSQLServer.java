@@ -41,6 +41,7 @@ import java.util.Set;
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 TEXTSIZE가 잘라 낸 값을 원래 값으로 저장하던 것을 고침
  * - 2026-12-27 결과 표의 저장이 쓸 IDENTITY 열을 읽음 (작업 766)
+ * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
  */
 final class SQLUndoTableSQLServer extends SQLUndoTable {
 
@@ -120,7 +121,8 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
         name = table[1];
         checkWrittenName(table[0]);
         checkWrittenName(name);
-        fullName = quoteName(database) + "." + quoteName(table[0]) + "." + quoteName(name);
+        parts = List.of(database, table[0], name);
+        fullName = getFullName(parts);
 
         for (String[] row : reader.read("SELECT c.name, b.name, u.name, CASE WHEN u.is_assembly_type = 1 AND u.is_user_defined = 0 THEN 1 ELSE 0 END,"
             + " c.max_length, c.collation_name, c.is_identity,"
@@ -159,8 +161,7 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
             + " JOIN " + catalog + "columns p ON p.object_id = f.parent_object_id AND p.column_id = k.referenced_column_id"
             + " WHERE f.parent_object_id = " + id + " AND f.referenced_object_id = " + id
             + " ORDER BY f.object_id, k.constraint_column_id")) {
-            checkSelfReferenceAction(target, row[3]);
-            addSelfReferenceColumn(row[0], row[1], row[2], row[4], references);
+            addSelfReferenceColumn(row[0], row[1], row[2], row[3], row[4], references);
         }
     }
 
@@ -251,6 +252,39 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
                 : "CONVERT(nchar(1), 0x%02X%02X)".formatted(c & 0xFF, c >> 8));
         }
         return result.toString();
+    }
+
+    @NotNull
+    @Override
+    String quote(@NotNull String name) {
+        return quoteName(name);
+    }
+
+    // An untrusted key acts as well
+    @NotNull
+    @Override
+    List<String[]> readReferrerRows(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        String catalog = quoteName(parts.getFirst()) + ".sys.";
+        return reader.read("SELECT CONVERT(varchar(20), f.object_id), s.name, t.name, c.name, p.name, f.delete_referential_action_desc,"
+            + " f.update_referential_action_desc,"
+            // A filter hides rows from a SELECT
+            + " CASE WHEN EXISTS (SELECT 1 FROM " + catalog + "security_predicates x JOIN " + catalog + "security_policies y"
+            + " ON y.object_id = x.object_id WHERE x.target_object_id = f.parent_object_id AND x.predicate_type = 0 AND y.is_enabled = 1)"
+            + " THEN 0 ELSE 1 END"
+            + " FROM " + catalog + "foreign_keys f"
+            + " JOIN " + catalog + "foreign_key_columns k ON k.constraint_object_id = f.object_id"
+            + " JOIN " + catalog + "columns c ON c.object_id = f.parent_object_id AND c.column_id = k.parent_column_id"
+            + " JOIN " + catalog + "columns p ON p.object_id = f.referenced_object_id AND p.column_id = k.referenced_column_id"
+            + " JOIN " + catalog + "tables t ON t.object_id = f.parent_object_id"
+            + " JOIN " + catalog + "schemas s ON s.schema_id = t.schema_id"
+            + " WHERE f.referenced_object_id = OBJECT_ID(N" + SQLUndoText.quote(getFullName(parts)) + ") AND f.is_disabled = 0"
+            + " ORDER BY f.object_id, k.constraint_column_id");
+    }
+
+    @Override
+    boolean isReferrerHidden(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        return !isTrue(readRow(reader, "SELECT HAS_PERMS_BY_NAME(N" + SQLUndoText.quote(quoteName(parts.getFirst()))
+            + ", 'DATABASE', 'VIEW DEFINITION')")[0]);
     }
 
     @NotNull

@@ -507,6 +507,7 @@ import java.util.regex.Pattern;
  *   전에는 문장이 끝까지 도는 동안 "취소하는 중"이고 중지가 꺼져 있었다 (작업 787, docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 문장의 결과로 되돌리기 스크립트의 끝을 정하는 {@link #finishUndoScript}를 Agent의 호출도 씀 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 {@code @ai}가 만든 UPDATE·DELETE의 질문을 실행의 세션({@link RunContext})이 맡음 (작업 767, docs/chromite/undo-script.md "@ai")
+ * - 2026-12-27 되돌리기 스크립트에 행이 없는 테이블을 실행 뒤의 메시지에도 적음 (작업 768)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3259,14 +3260,18 @@ final class SqlEditorPanel extends JPanel {
                 return rows > 0 ? new UndoOutcome(null, EditorMessages.editor_sql_undo_none, true, null) : null;
             }
             DefaultObjectNames names = getDefaultNames(session.getExecutionContext());
-            if (rows == undoScript.getRows()) {
-                return new UndoOutcome(file, NLS.bind(EditorMessages.editor_sql_undo_saved, rows), false, names);
+            List<String> unsavedTables = undoScript.getUnsavedTables();
+            String unsaved = unsavedTables.isEmpty() ? "" //$NON-NLS-1$
+                : NLS.bind(EditorMessages.editor_sql_undo_unsaved_tables, String.join(", ", unsavedTables)); //$NON-NLS-1$ //$NON-NLS-2$
+            if (undoScript.isReported(rows)) {
+                return new UndoOutcome(file, NLS.bind(EditorMessages.editor_sql_undo_saved, undoScript.getRows())
+                    + (unsaved.isEmpty() ? "" : ". " + unsaved), false, names); //$NON-NLS-1$ //$NON-NLS-2$
             }
             // No count: SET NOCOUNT ON
             String note = rows < 0 ? NLS.bind(EditorMessages.editor_sql_undo_no_count, undoScript.getRows())
                 : NLS.bind(EditorMessages.editor_sql_undo_different, undoScript.getRows(), rows);
             undoScript.addNote(note);
-            return new UndoOutcome(file, note, true, names);
+            return new UndoOutcome(file, unsaved.isEmpty() ? note : note + " " + unsaved, true, names); //$NON-NLS-1$
         } catch (Throwable e) {
             log.warn("Can't compare an undo script with its statement", e);
             return keepUnknownUndoScript(undoScript, session.getExecutionContext());

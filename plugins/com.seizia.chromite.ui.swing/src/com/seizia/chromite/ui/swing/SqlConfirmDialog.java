@@ -44,6 +44,7 @@ import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -86,6 +87,8 @@ import java.util.function.Function;
  *   (작업 808, docs/chromite/swing-sql-exec-safety.md "확인 대화상자의 크기")
  * - 2026-12-27 {@link AffectedRowsPanel}이 센 수와 다른 예상 행 수를 경고색으로 함께 보임: Agent의 질문만 예상 수를 준다
  *   (작업 807, docs/chromite/ai-agent.md "데이터 변경")
+ * - 2026-12-27 외래 키로 함께 지워지거나 바뀔 행과, 스크립트가 되돌리지 못할 테이블을 보임. 저장하면서 그런 테이블을 새로 알게 되면 문장을 보내지
+ *   않고 이름을 보인 뒤 다시 묻는다 (작업 768, docs/chromite/undo-script.md "함께 지워지는 행")
  */
 final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
 
@@ -375,13 +378,14 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
         AffectedRowsDialog[] shown = new AffectedRowsDialog[1];
         SwingUtilities.invokeLater(() -> {
             try {
-                shown[0] = create.apply(choice -> question.choose(choice, shown[0].getRowsPanel().isSaving()));
+                shown[0] = create.apply(choice -> question.choose(choice, shown[0].getRowsPanel().isSaving(),
+                    shown[0].getRowsPanel().getUnsavedTables()));
                 shown[0].open();
             } catch (Throwable e) {
                 log.error("Execution confirmation failed", e);
             } finally {
                 // Closed by its title bar or by a failure; a choice made before stays the first one
-                question.choose(Choice.CANCEL, false);
+                question.choose(Choice.CANCEL, false, List.of());
             }
         });
         // Canceled also by an answer: taking the session may have to wait
@@ -411,6 +415,11 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             }
 
             @Override
+            public void childRowsFound(@NotNull SQLUndoScript.ChildRows childRows) {
+                update(shown, rowsPanel -> rowsPanel.showChildRows(childRows));
+            }
+
+            @Override
             public void undoChecked(@Nullable String refusal) {
                 update(shown, rowsPanel -> rowsPanel.showUndoRefusal(refusal));
             }
@@ -436,12 +445,14 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
                     return new Answer(reply.choice(), null, false);
                 }
                 UndoScripts.File undoScript = new UndoScripts.File();
-                SQLAffectedRowsPreview.SaveResult saved = read(source, openMonitor, question, saving -> saving.save(monitor, undoScript),
-                    error -> new SQLAffectedRowsPreview.SaveResult(getOpenFailure(openMonitor), error, 0, false));
+                SQLAffectedRowsPreview.SaveResult saved = read(source, openMonitor, question,
+                    saving -> saving.save(monitor, undoScript, reply.knownUnsaved()),
+                    error -> new SQLAffectedRowsPreview.SaveResult(getOpenFailure(openMonitor), error));
                 Throwable error = saved.error();
                 if (saved.status() == SQLAffectedRowsPreview.Status.DONE) {
                     try {
                         undoScript.keep(saved.rows(), saved.failureMayChange());
+                        undoScript.setChildRows(saved.cascadedRows(), saved.unsavedTables());
                         if (question.finish() && !monitor.isCanceled()) {
                             close(shown);
                             return new Answer(reply.choice(), undoScript, false);
@@ -459,10 +470,14 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
                     close(shown);
                     return Answer.CANCEL;
                 }
-                String reason = describeNotSaved(saved.status(), error);
+                boolean unsavedTables = saved.status() == SQLAffectedRowsPreview.Status.TABLES_NOT_SAVED;
+                String reason = unsavedTables ? describeUnsavedTables(saved.unsavedTables()) : describeNotSaved(saved.status(), error);
                 SwingUtilities.invokeLater(() -> {
                     if (shown[0] != null) {
                         shown[0].showNotSaved(reason);
+                        if (unsavedTables) {
+                            shown[0].getRowsPanel().offerWithoutTables(saved.unsavedTables());
+                        }
                     }
                 });
             }
@@ -536,6 +551,11 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
     }
 
     @NotNull
+    private static String describeUnsavedTables(@NotNull List<String> tables) {
+        return NLS.bind(EditorMessages.editor_sql_undo_unsaved_tables, String.join(", ", tables)); //$NON-NLS-1$
+    }
+
+    @NotNull
     private static String describeNotCounted(@NotNull SQLAffectedRowsPreview.Status status, @Nullable Throwable error) {
         return switch (status) {
             case OPEN_TRANSACTION -> EditorMessages.editor_sql_affected_open_transaction;
@@ -552,7 +572,10 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
      * What the user chose, between the dialog and the thread that reads the rows.
      */
     private static final class Question {
-        record Reply(@NotNull Choice choice, boolean save) {
+        /**
+         * @param knownUnsaved the tables that the dialog has said the undo script leaves out
+         */
+        record Reply(@NotNull Choice choice, boolean save, @NotNull List<String> knownUnsaved) {
         }
 
         private final BlockingQueue<Reply> replies = new LinkedBlockingQueue<>();
@@ -576,7 +599,7 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
         }
 
         // Any choice stops what is being read
-        synchronized void choose(@NotNull Choice choice, boolean save) {
+        synchronized void choose(@NotNull Choice choice, boolean save, @NotNull List<String> knownUnsaved) {
             if (finished || canceled) {
                 return;
             }
@@ -589,7 +612,7 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             if (reading != null) {
                 reading.cancel();
             }
-            replies.add(new Reply(choice, save));
+            replies.add(new Reply(choice, save, knownUnsaved));
         }
 
         /**
@@ -646,7 +669,10 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
         private final ResultSetDisplayOptions displayOptions;
         private final JLabel spinner = SpinnerIcon.createLabel();
         private final JLabel line = new JLabel(EditorMessages.editor_sql_affected_counting);
-        private final UndoScriptRow undoRow = new UndoScriptRow(() -> {});
+        // The rows of other tables that go along with those of a DELETE
+        private final JLabel childLine = new JLabel();
+        private final UndoScriptRow undoRow = new UndoScriptRow(this::showUnsavedTables);
+        private List<String> unsavedTables = List.of();
         private boolean counted;
         private boolean saving;
         // What the line said before the script was being saved
@@ -671,6 +697,8 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             JPanel status = new JPanel(new BorderLayout(6, 0));
             status.add(spinner, BorderLayout.WEST);
             status.add(line, BorderLayout.CENTER);
+            childLine.setVisible(false);
+            status.add(childLine, BorderLayout.SOUTH);
             add(status, BorderLayout.NORTH);
             if (offerUndo) {
                 add(undoRow, BorderLayout.SOUTH);
@@ -713,6 +741,54 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             line.setForeground(countColor);
             undoRow.setBox(true, false);
             undoRow.showLine(NLS.bind(EditorMessages.editor_sql_undo_not_sent, reason), true);
+        }
+
+        /**
+         * The tables whose rows the undo script does not bring back, as far as the dialog says so.
+         */
+        @NotNull
+        List<String> getUnsavedTables() {
+            return unsavedTables;
+        }
+
+        void showChildRows(@NotNull SQLUndoScript.ChildRows childRows) {
+            if (saving) {
+                return;
+            }
+            List<String> texts = new ArrayList<>();
+            if (!childRows.deleted().isEmpty()) {
+                texts.add(NLS.bind(EditorMessages.editor_sql_affected_child_deleted, join(childRows.deleted())));
+            }
+            if (!childRows.changed().isEmpty()) {
+                texts.add(NLS.bind(EditorMessages.editor_sql_affected_child_changed, join(childRows.changed())));
+            }
+            if (!texts.isEmpty()) {
+                childLine.setText(String.join(" · ", texts)); //$NON-NLS-1$
+                childLine.setToolTipText(childLine.getText());
+                childLine.setVisible(true);
+            }
+            unsavedTables = childRows.unsaved();
+            showUnsavedTables();
+            validateWindow();
+        }
+
+        @NotNull
+        private static String join(@NotNull List<SQLUndoScript.TableRows> tables) {
+            return String.join(", ", tables.stream().map(SQLUndoScript.TableRows::toString).toList()); //$NON-NLS-1$
+        }
+
+        private void showUnsavedTables() {
+            if (!unsavedTables.isEmpty() && undoRow.isUndoSelected()) {
+                undoRow.showLine(describeUnsavedTables(unsavedTables), true);
+            }
+        }
+
+        /**
+         * After {@link #showNotSaved}: executing again saves a script without these tables.
+         */
+        void offerWithoutTables(@NotNull List<String> tables) {
+            unsavedTables = tables;
+            undoRow.setBox(true, true);
         }
 
         void showUndoRefusal(@Nullable String refusal) {

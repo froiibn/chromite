@@ -16,6 +16,8 @@
  */
 package com.seizia.chromite.model.sql.exec;
 
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import org.eclipse.osgi.util.NLS;
@@ -23,6 +25,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,6 +55,8 @@ import java.util.Set;
  * - 2026-12-27 조인이 키로 행을 이을 수 있는지({@link #isEqualOnlyToItself}) (작업 765)
  * - 2026-12-27 결과 표의 저장이 쓸 DELETE({@link #getDelete}), 생성된 키의 열({@link #generatedColumn}), 롤백되는 테이블인지
  *   ({@link #transactional}), 중복을 말없이 처리하는지({@link #conflictActions}) (작업 766)
+ * - 2026-12-27 테이블을 가리키는 외래 키({@link #readReferrers})와 자기 참조의 ON DELETE 동작을 읽음. 그런 테이블의 DELETE를 거절하던 것은
+ *   {@link SQLUndoChildRows}가 대신함 (작업 768)
  */
 abstract class SQLUndoTable {
 
@@ -58,8 +64,16 @@ abstract class SQLUndoTable {
      * Runs one SELECT in the session of the statement.
      */
     interface Reader {
+        /**
+         * @param parameters the texts for the question marks: a server that takes long to parse the query does it once for all tables
+         */
         @NotNull
-        List<String[]> read(@NotNull String text) throws DBException;
+        List<String[]> read(@NotNull String text, @NotNull List<String> parameters) throws DBException;
+
+        @NotNull
+        default List<String[]> read(@NotNull String text) throws DBException {
+            return read(text, List.of());
+        }
     }
 
     interface LiteralWriter {
@@ -125,11 +139,51 @@ abstract class SQLUndoTable {
     /**
      * A foreign key of the table to itself.
      *
-     * @param onUpdate what the server does to the rows that refer to a changed key: CASCADE, SET NULL and so on, empty for nothing
+     * @param onDelete what the server does to the rows that refer to a deleted row: CASCADE, SET NULL and so on
+     * @param onUpdate what it does to those that refer to a changed key
      */
-    record SelfReference(@NotNull List<String> columns, @NotNull List<String> parentColumns, @NotNull String onUpdate) {
+    record SelfReference(
+        @NotNull List<String> columns,
+        @NotNull List<String> parentColumns,
+        @NotNull String onDelete,
+        @NotNull String onUpdate
+    ) {
         boolean isUpdateCascade() {
             return onUpdate.startsWith("CASCADE");
+        }
+    }
+
+    /**
+     * A foreign key that points at a table, as the server enforces it in this session.
+     *
+     * @param id            tells the keys of one database apart
+     * @param child         the parts of the name of the table that has it
+     * @param parentName    the quoted name of the table that it refers to: a partition may have keys of its own pointing at it
+     * @param certain       its rows can be found by comparing the columns as a query does
+     */
+    record ForeignKey(
+        @NotNull String id,
+        @NotNull List<String> child,
+        @NotNull List<String> columns,
+        @NotNull String parentName,
+        @NotNull List<String> parentColumns,
+        @NotNull String onDelete,
+        @NotNull String onUpdate,
+        boolean certain
+    ) {
+        boolean isDeleteCascade() {
+            return onDelete.startsWith("CASCADE");
+        }
+
+        /**
+         * Deleting a row that it refers to changes other rows.
+         */
+        boolean isDeleteAction() {
+            return isAction(onDelete);
+        }
+
+        boolean isUpdateAction() {
+            return isAction(onUpdate);
         }
     }
 
@@ -137,9 +191,18 @@ abstract class SQLUndoTable {
     String database = "";
     String name = "";
     String fullName = "";
+    // The name without quotes: the schema (SQL Server: the database before it) and the table
+    List<String> parts = List.of();
     boolean triggers;
     // A statement that ends with an error may have changed rows all the same
     boolean failureMayChange;
+    // PostgreSQL: the table is one of the partitions of another one
+    boolean partition;
+    // The topmost table that it is or belongs to, null when there are no partitions
+    @Nullable
+    String partitionRoot;
+    // The number of rows of a DELETE includes those that a cascade of another row had deleted already
+    boolean cascadedRowsCounted = true;
     // A rollback undoes what a statement did to the table
     boolean transactional = true;
     // The server may skip a row or replace another one instead of refusing a duplicate
@@ -307,26 +370,95 @@ abstract class SQLUndoTable {
         @NotNull String key,
         @NotNull String column,
         @NotNull String parentColumn,
+        @Nullable String onDelete,
         @Nullable String onUpdate,
         @NotNull KeyNames names
     ) {
         if (!key.equals(names.last)) {
             names.last = key;
-            selfReferences.add(new SelfReference(new ArrayList<>(), new ArrayList<>(), getActionWord(onUpdate)));
+            selfReferences.add(new SelfReference(new ArrayList<>(), new ArrayList<>(), getActionWord(onDelete), getActionWord(onUpdate)));
         }
         selfReferences.getLast().columns().add(column);
         selfReferences.getLast().parentColumns().add(parentColumn);
     }
 
+    static boolean isAction(@NotNull String word) {
+        return word.startsWith("CASCADE") || word.startsWith("SET");
+    }
+
     /**
-     * Refuses an ON DELETE action of the table's foreign key to itself: it deletes or changes rows that the condition of the
-     * statement does not find.
+     * The table of a foreign key, by its name without quotes.
      */
-    static void checkSelfReferenceAction(@NotNull SQLAffectedRowsQuery.Target target, @Nullable String action) throws DBException {
-        String word = getActionWord(action);
-        if (!target.update() && (word.startsWith("CASCADE") || word.startsWith("SET"))) {
-            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_cascade);
+    @NotNull
+    final SQLUndoTable readTable(
+        @NotNull SQLDialect dialect,
+        @NotNull Reader reader,
+        @NotNull List<String> parts,
+        boolean update
+    ) throws DBException {
+        String fullName = getFullName(parts);
+        return read(dialect, reader, new SQLAffectedRowsQuery.Target(fullName, fullName,
+            parts.stream().map(part -> new SQLAffectedRowsQuery.Name(part, true)).toList(), update, null));
+    }
+
+    @NotNull
+    final String getFullName(@NotNull List<String> parts) {
+        return String.join(".", parts.stream().map(this::quote).toList());
+    }
+
+    @NotNull
+    abstract String quote(@NotNull String name);
+
+    /**
+     * The foreign keys that point at a table of the same database and do something in this session, whatever their action is.
+     *
+     * @param parts as in {@link #parts}
+     */
+    @NotNull
+    final List<ForeignKey> readReferrers(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        List<ForeignKey> keys = new ArrayList<>();
+        for (String[] row : readReferrerRows(reader, parts)) {
+            boolean certain = row[3] != null && row[4] != null && isTrue(row[7]);
+            ForeignKey last = keys.isEmpty() ? null : keys.getLast();
+            if (last == null || !last.id().equals(row[0])) {
+                List<String> child = new ArrayList<>(parts.subList(0, parts.size() - 2));
+                child.add(row[1]);
+                child.add(row[2]);
+                last = new ForeignKey(row[0], List.copyOf(child), new ArrayList<>(),
+                    getFullName(row.length > 8 ? List.of(row[8], row[9]) : parts), new ArrayList<>(),
+                    getActionWord(row[5]), getActionWord(row[6]), certain);
+                keys.add(last);
+            } else if (!certain && last.certain()) {
+                last = new ForeignKey(last.id(), last.child(), last.columns(), last.parentName(), last.parentColumns(),
+                    last.onDelete(), last.onUpdate(), false);
+                keys.set(keys.size() - 1, last);
+            }
+            last.columns().add(row[3]);
+            last.parentColumns().add(row[4]);
         }
+        return keys;
+    }
+
+    /**
+     * What {@link #readReferrers} reads, one row for each column of a key, in the order of the keys: id, schema and name of
+     * the child table, column, column referred to, ON DELETE, ON UPDATE, 1 when its rows can be found by comparing the two
+     * columns; then, where a partition can be referred to by itself, schema and name of the table referred to.
+     */
+    @NotNull
+    abstract List<String[]> readReferrerRows(@NotNull Reader reader, @NotNull List<String> parts) throws DBException;
+
+    /**
+     * The database says that this login may not see every table that refers to the given one.
+     */
+    boolean isReferrerHidden(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
+        return false;
+    }
+
+    /**
+     * Whether {@code column = literal} means the same in a query of this session as in the script.
+     */
+    boolean isFoundInSession(@NotNull Column column) {
+        return true;
     }
 
     @NotNull
@@ -339,11 +471,27 @@ abstract class SQLUndoTable {
      */
     @NotNull
     static String[] readRow(@NotNull Reader reader, @NotNull String text) throws DBException {
-        List<String[]> rows = reader.read(text);
+        return readRow(reader, text, List.of());
+    }
+
+    @NotNull
+    static String[] readRow(@NotNull Reader reader, @NotNull String text, @NotNull List<String> parameters) throws DBException {
+        List<String[]> rows = reader.read(text, parameters);
         if (rows.size() != 1) {
             throw refuseTable();
         }
         return rows.getFirst();
+    }
+
+    /**
+     * Binds a parameter of {@link Reader#read(String, List)}.
+     */
+    static void bind(@NotNull DBCStatement statement, int index, @NotNull String parameter) throws DBException {
+        try {
+            ((PreparedStatement) statement).setString(index + 1, parameter);
+        } catch (SQLException e) {
+            throw new DBCException("Can't bind the name of a table", e);
+        }
     }
 
     /**

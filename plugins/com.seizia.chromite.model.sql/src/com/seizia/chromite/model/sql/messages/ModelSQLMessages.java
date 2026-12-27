@@ -112,6 +112,11 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_undo_header_title;
     public static String model_sql_undo_header_connection;
     public static String model_sql_undo_header_rows;
+    public static String model_sql_undo_header_child_deleted;
+    public static String model_sql_undo_header_child_changed;
+    public static String model_sql_undo_header_unsaved;
+    public static String model_sql_undo_header_hidden;
+    public static String model_sql_undo_other_rows;
     public static String model_sql_undo_header_statement;
     public static String model_sql_undo_header_limits;
     public static String model_sql_undo_header_triggers;
