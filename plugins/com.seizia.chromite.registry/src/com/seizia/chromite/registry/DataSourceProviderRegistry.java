@@ -67,6 +67,8 @@ import java.util.stream.Collectors;
  *   ({@link DBPConnectionType#isNewConnectionsReadOnly})을 저장하고 읽음. 없는 파일은 꺼짐 (작업 722, docs/chromite/production-protection.md)
  * - 2026-12-26 Chromite: 회사 정책이 더하는 연결 유형을 사용자의 유형 뒤에 더하고, 파일에는 사용자의 값만 저장함
  *   (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-27 Chromite: 연결 유형의 차단된 세션 알림({@link DBPConnectionType#isAlertBlockedSessions})과 초를 저장하고 읽음.
+ *   없는 파일은 꺼짐 (작업 816, docs/chromite/server-alerts.md)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -816,6 +818,8 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                             xml.addAttribute(RegistryConstants.ATTR_WRITE_HOURS, connectionType.getWriteHours().toString());
                         }
                         xml.addAttribute(RegistryConstants.ATTR_NEW_CONNECTIONS_READ_ONLY, connectionType.isNewConnectionsReadOnly());
+                        xml.addAttribute(RegistryConstants.ATTR_ALERT_BLOCKED_SESSIONS, connectionType.isAlertBlockedSessions());
+                        xml.addAttribute(RegistryConstants.ATTR_BLOCKED_SESSIONS_SECONDS, connectionType.getBlockedSessionsSeconds());
                         xml.addAttribute(RegistryConstants.ATTR_AUTO_CLOSE_CONNECTIONS, connectionType.isAutoCloseConnections());
                         xml.addAttribute(RegistryConstants.ATTR_CLOSE_CONNECTIONS_PERIOD, connectionType.getCloseIdleConnectionPeriod());
                         List<DBPDataSourcePermission> modifyPermission = connectionType.getModifyPermission();
@@ -1013,6 +1017,10 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                 connectionType.setWriteHours(DBPWriteHours.parse(attributes.getValue(RegistryConstants.ATTR_WRITE_HOURS)));
                 connectionType.setNewConnectionsReadOnly(
                     CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_NEW_CONNECTIONS_READ_ONLY), false));
+                connectionType.setAlertBlockedSessions(
+                    CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_ALERT_BLOCKED_SESSIONS), false));
+                connectionType.setBlockedSessionsSeconds(CommonUtils.toInt(
+                    attributes.getValue(RegistryConstants.ATTR_BLOCKED_SESSIONS_SECONDS), DBPConnectionType.DEFAULT_BLOCKED_SESSIONS_SECONDS));
                 String modifyPermissionList = attributes.getValue("modifyPermission");
                 if (!CommonUtils.isEmpty(modifyPermissionList)) {
                     List<DBPDataSourcePermission> permList = new ArrayList<>();

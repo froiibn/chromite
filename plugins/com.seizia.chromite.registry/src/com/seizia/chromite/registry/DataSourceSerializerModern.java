@@ -74,6 +74,8 @@ import java.util.stream.Collectors;
  * - 2026-12-26 연결 유형 사본의 쓰기 허용 시간({@code write-hours})과 새 연결 읽기 전용({@code new-connections-read-only})을 읽고 씀
  *   (작업 722, docs/chromite/production-protection.md)
  * - 2026-12-26 회사 정책의 연결도 가상 모델을 쓰고, 프로젝트의 인증 프로필은 건드리지 않음 (작업 740, docs/chromite/company-policy.md)
+ * - 2026-12-27 연결 유형 사본의 차단된 세션 알림({@code alert-blocked-sessions}, {@code blocked-sessions-seconds})을 읽고 씀
+ *   (작업 816, docs/chromite/server-alerts.md)
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
@@ -243,6 +245,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                                 JSONUtils.field(jsonWriter, "write-hours", ct.getWriteHours().toString());
                             }
                             JSONUtils.field(jsonWriter, "new-connections-read-only", ct.isNewConnectionsReadOnly());
+                            JSONUtils.field(jsonWriter, "alert-blocked-sessions", ct.isAlertBlockedSessions());
+                            JSONUtils.field(jsonWriter, "blocked-sessions-seconds", ct.getBlockedSessionsSeconds());
                             JSONUtils.field(jsonWriter, "auto-close-connections", ct.isAutoCloseConnections());
                             JSONUtils.field(jsonWriter, "close-connections-period", ct.getCloseIdleConnectionPeriod());
                             serializeModifyPermissions(jsonWriter, ct, true);
@@ -511,6 +515,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     Boolean typeNameBeforeWrites = JSONUtils.getObjectProperty(ctConfig, "type-name-before-writes");
                     String writeHours = JSONUtils.getObjectProperty(ctConfig, "write-hours");
                     Boolean newConnectionsReadOnly = JSONUtils.getObjectProperty(ctConfig, "new-connections-read-only");
+                    Boolean alertBlockedSessions = JSONUtils.getObjectProperty(ctConfig, "alert-blocked-sessions");
+                    Object blockedSessionsSeconds = JSONUtils.getObjectProperty(ctConfig, "blocked-sessions-seconds");
                     Boolean autoCloseConnections = JSONUtils.getObjectProperty(ctConfig, "auto-close-connections");
                     Object closeConnectionsPeriod = JSONUtils.getObjectProperty(ctConfig, "close-connections-period");
                     DBPConnectionType ct = new DBPConnectionType(
@@ -533,6 +539,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     ct.setTypeNameBeforeWrites(CommonUtils.toBoolean(typeNameBeforeWrites));
                     ct.setWriteHours(DBPWriteHours.parse(writeHours));
                     ct.setNewConnectionsReadOnly(CommonUtils.toBoolean(newConnectionsReadOnly));
+                    ct.setAlertBlockedSessions(CommonUtils.toBoolean(alertBlockedSessions));
+                    ct.setBlockedSessionsSeconds(CommonUtils.toInt(blockedSessionsSeconds, DBPConnectionType.DEFAULT_BLOCKED_SESSIONS_SECONDS));
                     providerRegistry.addConnectionType(ct);
                     deserializeModifyPermissions(ctConfig, ct);
                 }

@@ -142,6 +142,7 @@ SWT `PrefPageConnectionTypes`의 Swing판이다. 지금까지 연결 유형은 �
 | 유휴 트랜잭션 알림, 시간(분) | `autoCloseTransactions`, `closeIdleTransactionPeriod` | `IdleTransactionMonitor`(연결이 자체 값을 정하지 않았을 때) |
 | 조회만 한 트랜잭션은 문장이 끝나면 자동으로 끝내기(2026-11-09, 기본 꺼짐) | `autoEndReadOnlyTransactions`(Chromite가 더함) | `IdleTransactionMonitor.endReadOnlyAfterWork`([idle-transactions.md](idle-transactions.md) "조회만 한 트랜잭션 끝내기") |
 | 유휴 연결 닫기, 시간(초) | `autoCloseConnections`, `closeIdleConnectionPeriod` | `DataSourceMonitorJob.getDisconnectTimeoutSeconds`, 새 연결의 기본값 |
+| 세션이 차단되면 알림(기본 꺼짐), 차단 시간(초) | `alertBlockedSessions`, `blockedSessionsSeconds` | `BlockedSessionsCheck` ([server-alerts.md](server-alerts.md)) |
 | 제한(데이터 편집, 구조 편집, 스크립트 실행, 데이터 가져오기) | `modifyPermission` | `hasModifyPermission`(DBExecUtils, 데이터 전송, `SqlExecutionSafety`) |
 | 편집 제한 해제(2026-11-28, VOC 191) | 저장 값 없음: `confirmDataChange`와 `modifyPermission`의 데이터 편집·구조 편집·데이터 가져오기를 바꾸고 그 값에서 상태를 읽음 | 위 두 줄과 같음. 아래 "운영 연결의 편집 제한" |
 | 쓰기 전에 연결 이름 입력(2026-12-26, 기본 꺼짐) | `typeNameBeforeWrites`(Chromite가 더함) | `ConnectionNameRow`, `SQLQueryExecuteJob`, Chromite Agent 도구 정책([production-protection.md](production-protection.md)). 편집 제한 해제는 이 값을 바꾸지 않음 |

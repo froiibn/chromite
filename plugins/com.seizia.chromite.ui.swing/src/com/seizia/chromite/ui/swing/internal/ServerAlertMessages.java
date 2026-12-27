@@ -1,0 +1,57 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.ui.swing.internal;
+
+import org.eclipse.osgi.util.NLS;
+
+/**
+ * Texts of the server alerts' notices ({@code SwingServerAlertsService}). The options are in {@link SettingsMessages}.
+ *
+ * 설계: 다른 작업과 같은 파일을 고치지 않도록 이 클래스에 따로 둔다
+ * (영어 {@code ServerAlertMessages.properties}, 한국어 {@code ServerAlertMessages_ko.properties}).
+ *
+ * 변경 이력:
+ * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
+ */
+public class ServerAlertMessages extends NLS {
+    private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ServerAlertMessages"; //$NON-NLS-1$
+
+    public static String blocked_title;
+    public static String blocked_message;
+    public static String blocked_more;
+    public static String blocked_show_locks;
+    public static String blocked_show_window;
+    public static String blocker_session;
+    public static String blocker_session_login;
+    public static String blocker_window;
+    public static String blocker_own_session;
+    public static String over_title;
+    public static String over_message;
+    public static String state_title;
+    public static String right_message;
+    public static String right_copy;
+    public static String paused_message;
+    public static String failing_message;
+    public static String failing_no_answer;
+
+    static {
+        NLS.initializeMessages(BUNDLE_NAME, ServerAlertMessages.class);
+    }
+
+    private ServerAlertMessages() {
+    }
+}

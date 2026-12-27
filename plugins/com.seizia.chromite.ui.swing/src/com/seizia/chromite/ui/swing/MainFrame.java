@@ -461,6 +461,7 @@ import java.util.stream.Collectors;
  * - 2026-12-26 회사 정책이 Chromite Agent를 끄면 도구 창을 보이지 않고 그 명령을 끔 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-27 Chromite Agent의 호출이 저장한 되돌리기 스크립트를 카드의 링크와 MCP 호출의 알림({@link #reportUndoScript})에서 엶
  *   (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 차단된 세션 알림이 잠금 탭을 새로 읽어 엶({@link #showCurrentLocks}) (작업 816, docs/chromite/server-alerts.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1639,6 +1640,18 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         ActivityMonitorPanel monitor = new ActivityMonitorPanel(dataSource, this);
         addToolDocument(monitor);
         monitor.showTab(tab);
+    }
+
+    /**
+     * Opens the Locks tab of the Activity Monitor with the locks of now, also when an open one has read them before.
+     */
+    void showCurrentLocks(@NotNull DBPDataSourceContainer dataSource) {
+        for (Component document : documentTabs.getComponents()) {
+            if (document instanceof ActivityMonitorPanel monitor && monitor.getContainer() == dataSource) {
+                monitor.expireLocks();
+            }
+        }
+        openActivityMonitor(dataSource, ActivityMonitorPanel.LOCKS_TAB);
     }
 
     @Override
