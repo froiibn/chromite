@@ -58,6 +58,8 @@ import java.util.Set;
  *     <li>SET NULL·SET DEFAULT의 행은 지워지는 행과 따로 센다({@link Node#delete}). 두 길로 함께 닿은 행은 지워진 행이다.</li>
  *     <li>스크립트에는 부모부터 넣고 바뀐 열은 마지막에 되돌린다. 테이블끼리 서로 참조하면 행 단위로 순서를 정하고, 그래도 정해지지 않으면 머리글에
  *     알린다. 순서에는 동작이 없는 외래 키도 본다.</li>
+ *     <li>결과 표의 저장이 자기 문장으로 지우는 자식 행({@link Deletion})은 외래 키를 다 따라간 뒤에 더한다. 두 길로 닿은 행은 하나다. 키가 없는
+ *     행은 값으로 같은지 본다: 값이 모두 같은 행은 어느 조건으로도 늘 함께 나온다.</li>
  *     <li>읽다가 데이터베이스가 거절한 테이블(권한 없음, 잠금 시간 초과)도 이름을 알린다. PostgreSQL은 예외다: 실패한 문장이 사용자의 트랜잭션을
  *     중단시키므로 저장점까지 롤백하도록 오류를 그대로 넘긴다.</li>
  * </ul>
@@ -98,12 +100,50 @@ final class SQLUndoChildRows {
     }
 
     /**
+     * A statement of the caller that deletes rows of a child table itself (a save with its child rows).
+     */
+    static final class Deletion {
+        private final List<String> parts;
+        private final String condition;
+        private final RowSource source;
+        private long rows = -1;
+
+        /**
+         * @param parts     the name of the table as in {@link SQLUndoTable#parts}
+         * @param condition its WHERE
+         * @param source    binds the parameters of the condition
+         */
+        Deletion(@NotNull List<String> parts, @NotNull String condition, @NotNull RowSource source) {
+            this.parts = parts;
+            this.condition = condition;
+            this.source = source;
+        }
+
+        @NotNull
+        List<String> getParts() {
+            return parts;
+        }
+
+        /**
+         * The rows that the statement deletes, without those that another one of the same table was read for; negative when
+         * that is not known.
+         */
+        long getRows() {
+            return rows;
+        }
+    }
+
+    /**
      * Rows whose order is to be found by their references to each other.
      */
     record Group(@NotNull List<SQLUndoScript.Row> rows, @NotNull List<Link> links) {
     }
 
     private record NodeKey(@NotNull List<String> parts, boolean delete) {
+    }
+
+    private interface Reading {
+        void read(@NotNull List<Map<Column, String>> found) throws DBException;
     }
 
     // Rows whose keys are to be followed
@@ -135,6 +175,10 @@ final class SQLUndoChildRows {
         final Set<String> references = new LinkedHashSet<>();
         // By the key that tells the rows apart, or by an object of its own without one
         final Map<Object, ChildRow> rows = new LinkedHashMap<>();
+        // The values of the rows without a key: equal ones are always found together
+        final Set<Map<Column, String>> keylessRows = new HashSet<>();
+        // Those of them that the caller's own statements delete
+        final Set<Map<Column, String>> keylessDeletions = new HashSet<>();
         final List<SQLUndoScript.LiteralCheck> checks = new ArrayList<>();
         // Null until rows were found, and when it can't be read
         @Nullable
@@ -198,13 +242,19 @@ final class SQLUndoChildRows {
     }
 
     /**
+     * @param deletions the caller deletes rows of other tables itself
      * @return null when deleting rows of the table does nothing to other rows
      */
     @Nullable
-    static SQLUndoChildRows create(@NotNull DBPDataSource dataSource, @NotNull SQLUndoTable.Reader reader, @NotNull SQLUndoTable table)
-        throws DBException {
+    static SQLUndoChildRows create(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLUndoTable.Reader reader,
+        @NotNull SQLUndoTable table,
+        boolean deletions
+    ) throws DBException {
         List<ForeignKey> referrers = table.readReferrers(reader, table.parts);
-        return referrers.stream().noneMatch(ForeignKey::isDeleteAction) ? null : new SQLUndoChildRows(dataSource, reader, table, referrers);
+        return !deletions && referrers.stream().noneMatch(ForeignKey::isDeleteAction) ? null
+            : new SQLUndoChildRows(dataSource, reader, table, referrers);
     }
 
     /**
@@ -219,19 +269,24 @@ final class SQLUndoChildRows {
      * Adds a row that the statement itself deletes.
      *
      * @param index where {@link #getKeyColumns} begin
+     * @return what tells the row apart ({@link #isCascaded}), null when nothing does
      */
-    void addRow(@NotNull DBCResultSet resultSet, int index) throws DBException {
+    @Nullable
+    Object addRow(@NotNull DBCResultSet resultSet, int index) throws DBException {
         Map<Column, String> keys;
         try {
             keys = readKeys(resultSet, index, root.keyColumns);
         } catch (SQLUndoRefusedException e) {
             unreadable = true;
-            return;
+            return null;
         }
         rootKeys.add(keys);
-        if (root.identity != null) {
-            rootRows.add(root.identity.stream().map(keys::get).toList());
+        if (root.identity == null) {
+            return null;
         }
+        Object id = root.identity.stream().map(keys::get).toList();
+        rootRows.add(id);
+        return id;
     }
 
     /**
@@ -241,8 +296,16 @@ final class SQLUndoChildRows {
      * @param size     the size of their values
      * @param textSize the size of their INSERTs
      * @param values   also read what the script writes, else only find the rows
+     * @param deletions the caller's statements for rows of other tables, those that others refer to first
      */
-    void read(@NotNull RowSource source, long count, double size, long textSize, boolean values) throws DBException {
+    void read(
+        @NotNull RowSource source,
+        long count,
+        double size,
+        long textSize,
+        boolean values,
+        @NotNull List<Deletion> deletions
+    ) throws DBException {
         this.source = source;
         this.maxRows = SQLUndoScript.MAX_ROWS - count;
         this.freeSize = SQLUndoScript.MAX_SIZE - RESERVED_SIZE - size;
@@ -256,6 +319,23 @@ final class SQLUndoChildRows {
             }
         }
         steps.add(new Step(root, rootKeys));
+        followSteps();
+        for (Deletion deletion : deletions) {
+            follow(deletion);
+            followSteps();
+        }
+        dropDeletedRows();
+        planUpdates();
+        closeDependents();
+        if (values) {
+            checkValues();
+            closeDependents();
+            checkStatements();
+            closeDependents();
+        }
+    }
+
+    private void followSteps() throws DBException {
         while (!steps.isEmpty()) {
             Step step = steps.removeFirst();
             if (step.node().closed) {
@@ -266,15 +346,6 @@ final class SQLUndoChildRows {
                     follow(step, key);
                 }
             }
-        }
-        dropDeletedRows();
-        planUpdates();
-        closeDependents();
-        if (values) {
-            checkValues();
-            closeDependents();
-            checkStatements();
-            closeDependents();
         }
     }
 
@@ -301,14 +372,28 @@ final class SQLUndoChildRows {
         if (parents.isEmpty()) {
             return;
         }
-        List<Map<Column, String>> found = new ArrayList<>();
         List<String> all = List.copyOf(parents);
-        try {
-            load(child);
+        read(child, found -> {
             int step = parentColumns.size() == 1 ? KEYS_PER_QUERY : CONDITIONS_PER_QUERY;
             for (int i = 0; i < all.size() && !child.closed; i += step) {
                 readRows(child, key, parentColumns, all.subList(i, Math.min(i + step, all.size())), found);
             }
+        });
+    }
+
+    private void follow(@NotNull Deletion deletion) throws DBException {
+        Node child = getNode(deletion.parts, true);
+        if (!child.closed) {
+            read(child, found -> readRows(child, deletion, found));
+        }
+    }
+
+    // Adds rows of a table, whose keys are followed next
+    private void read(@NotNull Node child, @NotNull Reading reading) throws DBException {
+        List<Map<Column, String>> found = new ArrayList<>();
+        try {
+            load(child);
+            reading.read(found);
         } catch (DBException e) {
             if (!(e instanceof SQLUndoRefusedException)) {
                 if (root.table instanceof SQLUndoTablePostgreSQL) {
@@ -374,24 +459,72 @@ final class SQLUndoChildRows {
         if (child.unsaved) {
             values = List.of();
         }
-        String sizes = SQLUndoScript.getSizeExpressions(values);
-        if (!sizes.isEmpty()) {
-            freeSize -= SQLUndoScript.getSize(SQLUndoTable.readRow(reader, "SELECT " + sizes + rows));
-            if (freeSize < 0) {
-                close(child);
-                return;
-            }
+        if (takeSize(source, child, values, rows.toString())
+            && readFoundRows(source, child, withValues ? values : List.of(), set, rows.toString(), found, null) != count) {
+            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_changed);
         }
-        readFoundRows(child, withValues ? values : List.of(), set, rows.toString(), count, found);
     }
 
-    private void readFoundRows(
+    private void readRows(@NotNull Node child, @NotNull Deletion deletion, @NotNull List<Map<Column, String>> found) throws DBException {
+        if (child.table == null || isOtherPart(child.table)) {
+            close(child);
+            return;
+        }
+        String rows = " FROM " + child.table.fullName + " " + ROWS + " WHERE " + deletion.condition;
+        if (child.identity != null && !child.sources.isEmpty() && isFound(child, deletion, rows)) {
+            // By an ON DELETE of a row that is deleted too
+            return;
+        }
+        List<Column> values = child.unsaved ? List.of() : child.insertColumns;
+        if (takeSize(deletion.source, child, values, rows)) {
+            readFoundRows(deletion.source, child, withValues ? values : List.of(), Set.of(), rows, found, deletion);
+        }
+    }
+
+    private boolean isFound(@NotNull Node child, @NotNull Deletion deletion, @NotNull String rows) throws DBException {
+        List<String> expressions = new ArrayList<>();
+        SQLUndoScript.addExpressions(expressions, child.identity);
+        List<Object> ids = new ArrayList<>();
+        deletion.source.read("SELECT " + String.join(", ", expressions) + rows, resultSet -> {
+            while (resultSet.nextRow()) {
+                Map<Column, String> keys = readKeys(resultSet, 0, child.identity);
+                ids.add(child.identity.stream().map(keys::get).toList());
+            }
+        });
+        deletion.rows = ids.size();
+        return child.rows.keySet().containsAll(ids);
+    }
+
+    private boolean takeSize(@NotNull RowSource source, @NotNull Node child, @NotNull List<Column> values, @NotNull String rows)
+        throws DBException {
+        String sizes = SQLUndoScript.getSizeExpressions(values);
+        if (!sizes.isEmpty()) {
+            source.read("SELECT " + sizes + rows, resultSet -> {
+                if (resultSet.nextRow()) {
+                    String[] size = new String[resultSet.getMeta().getAttributes().size()];
+                    for (int i = 0; i < size.length; i++) {
+                        size[i] = SQLUndoScript.readText(resultSet.getAttributeValue(i));
+                    }
+                    freeSize -= SQLUndoScript.getSize(size);
+                }
+            });
+            if (freeSize < 0) {
+                close(child);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Returns how many rows there were
+    private long readFoundRows(
+        @NotNull RowSource source,
         @NotNull Node child,
         @NotNull List<Column> values,
         @NotNull Set<Column> set,
         @NotNull String rows,
-        long count,
-        @NotNull List<Map<Column, String>> found
+        @NotNull List<Map<Column, String>> found,
+        @Nullable Deletion deletion
     ) throws DBException {
         SQLUndoScript.LiteralCheck check = new SQLUndoScript.LiteralCheck(values);
         child.checks.add(check);
@@ -407,15 +540,26 @@ final class SQLUndoChildRows {
         }
         int first = rowExpression == null ? 0 : 1;
         long[] read = {0};
+        List<Map<Column, String>> keylessRows = new ArrayList<>();
+        List<Map<Column, String>> keylessDeletions = new ArrayList<>();
         source.read("SELECT " + String.join(", ", expressions) + rows, resultSet -> {
             while (resultSet.nextRow()) {
                 read[0]++;
                 Map<Column, String> literals = SQLUndoScript.readLiterals(resultSet, first, values, List.of());
                 Map<Column, String> keys = readKeys(resultSet, first + SQLUndoScript.countExpressions(values), child.keyColumns);
                 Object id = child.identity == null ? new Object() : child.identity.stream().map(keys::get).toList();
+                if (deletion != null && child.identity == null && !child.keylessDeletions.contains(literals)) {
+                    keylessDeletions.add(literals);
+                }
                 if (child.delete && isStatementRow(child, id)) {
                     cascadedIds.add(id);
                     continue;
+                }
+                if (child.identity == null && !literals.isEmpty()) {
+                    if (child.keylessRows.contains(literals)) {
+                        continue;
+                    }
+                    keylessRows.add(literals);
                 }
                 ChildRow row = child.rows.get(id);
                 if (row == null) {
@@ -436,9 +580,12 @@ final class SQLUndoChildRows {
                 }
             }
         });
-        if (read[0] != count) {
-            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_changed);
+        child.keylessRows.addAll(keylessRows);
+        if (deletion != null) {
+            deletion.rows = child.identity != null ? read[0] : values.isEmpty() ? -1 : keylessDeletions.size();
+            child.keylessDeletions.addAll(keylessDeletions);
         }
+        return read[0];
     }
 
     /**
@@ -576,6 +723,7 @@ final class SQLUndoChildRows {
         node.closed = true;
         node.unsaved = true;
         node.rows.clear();
+        node.keylessRows.clear();
         node.checks.clear();
         if (node.delete) {
             for (ForeignKey key : getReferrers(node)) {
@@ -829,6 +977,38 @@ final class SQLUndoChildRows {
      */
     long countCascadedRows() {
         return cascadedIds.size();
+    }
+
+    /**
+     * Whether the row may be gone before its own statement, because another row of the statements deletes it too.
+     *
+     * @param id what {@link #addRow} gave
+     */
+    boolean isCascaded(@NotNull Object id) {
+        Node others = nodes.get(new NodeKey(root.parts, true));
+        return cascadedIds.contains(id) || others != null && others.closed;
+    }
+
+    /**
+     * The table of the statement has other rows that are deleted or changed.
+     */
+    boolean isOwnTableAffected() {
+        return nodes.values().stream().anyMatch(node -> node.parts.equals(root.parts) && isAffected(node));
+    }
+
+    /**
+     * A rollback brings the rows of all tables back.
+     */
+    boolean isTransactional() {
+        return nodes.values().stream().allMatch(node -> node.table == null || node.table.transactional);
+    }
+
+    /**
+     * Whether the number that the database gives for a statement may be that of a trigger.
+     */
+    boolean hasTriggers(@NotNull Deletion deletion) {
+        SQLUndoTable table = getNode(deletion.parts, true).table;
+        return table == null || table.triggers;
     }
 
     boolean isFailureMayChange() {

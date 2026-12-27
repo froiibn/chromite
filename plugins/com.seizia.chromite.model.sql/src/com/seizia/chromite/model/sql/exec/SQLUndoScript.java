@@ -127,7 +127,7 @@ public final class SQLUndoScript {
      * @param unsaved the tables whose rows a script does not bring back
      */
     public record ChildRows(@NotNull List<TableRows> deleted, @NotNull List<TableRows> changed, @NotNull List<String> unsaved) {
-        static final ChildRows NONE = new ChildRows(List.of(), List.of(), List.of());
+        public static final ChildRows NONE = new ChildRows(List.of(), List.of(), List.of());
 
         public boolean isEmpty() {
             return deleted.isEmpty() && changed.isEmpty() && unsaved.isEmpty();
@@ -221,7 +221,7 @@ public final class SQLUndoScript {
             throw SQLUndoTable.refuseColumns(unknown);
         }
         return new SQLUndoScript(dataSource, query, statementText, table, columns, keys,
-            target.update() ? null : SQLUndoChildRows.create(dataSource, reader, table));
+            target.update() ? null : SQLUndoChildRows.create(dataSource, reader, table, false));
     }
 
     /**
@@ -310,7 +310,7 @@ public final class SQLUndoScript {
                 }
             });
         }
-        childRows.read(source, count, 0, 0, false);
+        childRows.read(source, count, 0, 0, false, List.of());
     }
 
     /**
@@ -338,27 +338,31 @@ public final class SQLUndoScript {
         if (statementRows.size() != count) {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_changed);
         }
-        childRows.read(source, count, size, textSize[0], true);
+        childRows.read(source, count, size, textSize[0], true, List.of());
     }
 
     /**
      * Asks whether the login may not see all foreign keys that point at the tables. Only where the database can say so.
      */
     void checkReferrers(@NotNull SQLUndoTable.Reader reader) {
-        if (query.getTarget().update()) {
-            return;
-        }
+        referrerHidden = !query.getTarget().update() && isReferrerHidden(reader, table, childRows);
+    }
+
+    static boolean isReferrerHidden(@NotNull SQLUndoTable.Reader reader, @NotNull SQLUndoTable table, @Nullable SQLUndoChildRows childRows) {
         List<List<String>> tables = new ArrayList<>(List.of(table.parts));
         if (childRows != null) {
             tables.addAll(childRows.getDeletedTables());
         }
         try {
             for (List<String> parts : tables) {
-                referrerHidden |= table.isReferrerHidden(reader, parts);
+                if (table.isReferrerHidden(reader, parts)) {
+                    return true;
+                }
             }
         } catch (DBException e) {
             log.debug("Can't ask for the rights of the login: " + e.getClass().getName());
         }
+        return false;
     }
 
     /**
@@ -672,7 +676,7 @@ public final class SQLUndoScript {
      * The rows with every row after the rows it refers to, or null when they refer to each other in a circle.
      */
     @Nullable
-    private static List<Row> sortParentsFirst(@NotNull List<Row> rows, @NotNull List<SQLUndoChildRows.Link> links) {
+    static List<Row> sortParentsFirst(@NotNull List<Row> rows, @NotNull List<SQLUndoChildRows.Link> links) {
         List<Map<String, Integer>> parents = new ArrayList<>();
         for (SQLUndoChildRows.Link link : links) {
             Map<String, Integer> index = new HashMap<>();
@@ -743,19 +747,7 @@ public final class SQLUndoScript {
         boolean update = query.getTarget().update();
         List<String> lines = getHeadLines(dataSource, table);
         lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_rows, count));
-        ChildRows children = getChildRows();
-        if (!children.deleted().isEmpty()) {
-            lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_child_deleted, join(children.deleted())));
-        }
-        if (!children.changed().isEmpty()) {
-            lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_child_changed, join(children.changed())));
-        }
-        if (!children.unsaved().isEmpty()) {
-            lines.addAll(NLS.bind(ModelSQLMessages.model_sql_undo_header_unsaved, join(children.unsaved())).lines().toList());
-        }
-        if (referrerHidden) {
-            lines.add(ModelSQLMessages.model_sql_undo_header_hidden);
-        }
+        addChildLines(lines, getChildRows(), referrerHidden);
         lines.add(ModelSQLMessages.model_sql_undo_header_statement);
         String statement = statementText.strip();
         boolean cut = statement.length() > MAX_STATEMENT_COMMENT;
@@ -771,6 +763,24 @@ public final class SQLUndoScript {
             lines.add(ModelSQLMessages.model_sql_undo_header_unique);
         }
         script.begin(lines);
+    }
+
+    /**
+     * Adds what became of the rows of other tables.
+     */
+    static void addChildLines(@NotNull List<String> lines, @NotNull ChildRows children, boolean referrerHidden) {
+        if (!children.deleted().isEmpty()) {
+            lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_child_deleted, join(children.deleted())));
+        }
+        if (!children.changed().isEmpty()) {
+            lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_child_changed, join(children.changed())));
+        }
+        if (!children.unsaved().isEmpty()) {
+            lines.addAll(NLS.bind(ModelSQLMessages.model_sql_undo_header_unsaved, join(children.unsaved())).lines().toList());
+        }
+        if (referrerHidden) {
+            lines.add(ModelSQLMessages.model_sql_undo_header_hidden);
+        }
     }
 
     @NotNull

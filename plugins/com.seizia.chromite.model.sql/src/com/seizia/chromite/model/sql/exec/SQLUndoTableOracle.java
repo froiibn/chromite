@@ -43,6 +43,7 @@ import java.util.regex.Pattern;
  *     거절한다.</li>
  *     <li>Data Redaction은 SELECT 목록의 값만 가리고 카탈로그에서는 권한 없이 알 수 없다. 그래서 열마다 값이 있는 첫 행의 리터럴로 그 행을 WHERE에서
  *     다시 찾아 본다({@link #checkRow}). 가려진 값이면 찾지 못한다.</li>
+ *     <li>카탈로그 질의에는 이름을 매개변수로 넘긴다. 이 뷰들의 질의는 해석에만 몇 초가 들고, 이름이 글에 있으면 테이블마다 다시 해석한다.</li>
  *     <li>GENERATED ALWAYS 식별 열이 있는 테이블의 DELETE는 만들지 않는다. 원래 키로 다시 넣을 방법이 없다.</li>
  * </ul>
  *
@@ -50,7 +51,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
  * - 2026-12-26 {@code ROW ARCHIVAL} 테이블은 만들지 않음: 숨긴 상태 열이 스크립트에 없어 보관한 행이 보통 행으로 돌아왔고, 스크립트를 실행하는
  *   세션에는 보관한 행이 보이지 않아 UPDATE가 찾지 못한다
- * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
+ * - 2026-12-27 테이블을 가리키는 외래 키를 읽음. 카탈로그 질의에 이름을 매개변수로 넘김 (작업 768)
  */
 final class SQLUndoTableOracle extends SQLUndoTable {
 

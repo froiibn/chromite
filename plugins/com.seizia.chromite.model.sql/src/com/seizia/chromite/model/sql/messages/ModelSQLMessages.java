@@ -106,6 +106,7 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_undo_refused_conflict;
     public static String model_sql_undo_refused_tables;
     public static String model_sql_undo_refused_child_rows;
+    public static String model_sql_undo_refused_unsaved_tables;
     public static String model_sql_undo_refused_grid_key;
     public static String model_sql_undo_refused_same_row;
     public static String model_sql_undo_refused_trigger_key;
