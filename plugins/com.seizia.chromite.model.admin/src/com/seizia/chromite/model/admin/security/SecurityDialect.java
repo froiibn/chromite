@@ -86,6 +86,8 @@ import java.util.Set;
  * - 2026-12-27 {@link ExecutionException#getAppliedCount}: 실패한 문장 앞에 남은 문장의 수. 창이 그 문장을 다시 보내지 않는다
  *   (작업 839, docs/chromite/swing-security.md "일부만 적용된 뒤")
  * - 2026-12-27 {@link #execute}: 실행 중인 문장을 취소해 드라이버가 낸 오류도 취소로 알림 (작업 844, docs/chromite/swing-security.md "실행 중 취소")
+ * - 2026-12-27 {@link #execute}: 취소된 문장이 적용되었는지 모르면 그렇다고 알림. 전에는 적용된 문장도 적용하지 않은 것으로 알렸다
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public abstract class SecurityDialect {
 
@@ -425,7 +427,7 @@ public abstract class SecurityDialect {
      *
      * @throws ExecutionException       with the failed statement
      * @throws CanceledChangesException canceled, and the statements before stay: auto-commit, or a database that commits
-     *                                  DDL by itself
+     *                                  DDL by itself. Also without one, when the canceled statement itself may be applied
      * @throws DBInterruptedException   canceled, and nothing was applied
      */
     public void execute(@NotNull DBRProgressMonitor monitor, @NotNull List<SecurityStatement> statements) throws DBException {
@@ -486,6 +488,9 @@ public abstract class SecurityDialect {
                 }
                 int applied = undone ? 0 : executed;
                 if (DBExecUtils.isCanceledByUser(monitor, getDataSource(), e)) {
+                    if (!undone && DBExecUtils.isStatementAnswerLost(getDataSource(), e)) {
+                        throw new CanceledChangesException(applied, true);
+                    }
                     // The cancel stopped this statement: only the ones before it stay
                     throw applied == 0 ? new DBInterruptedException("Canceled by the user", e) : new CanceledChangesException(applied); //$NON-NLS-1$
                 }

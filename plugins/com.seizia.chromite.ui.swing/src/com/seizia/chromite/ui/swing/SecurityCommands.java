@@ -75,6 +75,8 @@ import java.util.List;
  * - 2026-12-27 일부만 적용하고 취소되면 적용한 문장과 적용하지 않은 문장을 알리고, 창은 열어 둠 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  * - 2026-12-27 열어 둔 창이 이미 적용한 문장을 다시 보내지 않음({@link ScriptPreviewDialog#withoutApplied}). 실패하면 앞에 적용된 문장도 알림
  *   (작업 839, docs/chromite/swing-security.md "일부만 적용된 뒤")
+ * - 2026-12-27 취소된 문장이 적용되었는지 모르면 하나뿐이어도 그렇다고 알림
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 final class SecurityCommands {
 
@@ -276,7 +278,7 @@ final class SecurityCommands {
             applied.addAll(stayed);
         } catch (CanceledChangesException e) {
             ScriptPreviewDialog.showCanceled(owner, title, dialect.formatScript(statements.subList(0, e.getAppliedCount())),
-                dialect.formatScript(statements.subList(e.getAppliedCount(), statements.size())));
+                dialect.formatScript(statements.subList(e.getAppliedCount(), statements.size())), e.isNextUnknown());
             applied.addAll(statements.subList(0, e.getAppliedCount()));
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(title, SecurityMessages.security_error_apply_generic, e);

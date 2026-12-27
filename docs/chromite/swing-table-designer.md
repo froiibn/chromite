@@ -180,7 +180,7 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
   - `TableDesignSession.save`: 실패했는데 적용된 문장이 없으면 전처럼 변경을 대기로 둔다(고쳐서 다시 저장). 적용된 문장이 있으면 적용하지 못한 변경의 스크립트를 만든 뒤
     남은 변경을 버리고(`resetChanges`) `PartialSaveException`을 던진다. 테이블은 알린 뒤에 DB에서 다시 읽는다(`readSaved`, `FORCE_REFRESH`).
   - `TableDesignerPanel.save`: 오류 창에 "'…'의 변경 중 일부를 적용한 뒤 저장이 실패했습니다 … 적용함: … 적용하지 못함: …"과 원래 오류를 보인다(`designer_error_save_partial`).
-    저장하는 중에 연결이 끊겼거나 드라이버가 시간 초과로 멈췄으면(SQL Server, 작업 879) 마지막에 보낸 문장이 적용되었는지 알 수 없으므로 나머지를 "적용하지 못했거나 적용되었는지 알 수 없음"으로 보인다(`designer_error_save_partial_lost`, 작업 803).
+    저장하는 중에 연결이 끊겼거나, 롤백하지 못하는 저장이 답을 받지 못했으면(`AbstractCommandContext.isStoppedStatementUnknown`, 작업 894) 마지막에 보낸 문장이 적용되었는지 알 수 없으므로 나머지를 "적용하지 못했거나 적용되었는지 알 수 없음"으로 보인다(`designer_error_save_partial_lost`, 작업 803).
     커밋의 답이 오지 않은 경우에도 이 글을 보인다(`SwingPlatformUI.showPartialError`, 작업 844). 전에는 오류만 보여 앞에 적용한 문장을 알 수 없었다.
 - 결정: 적용하지 못한 변경은 디자이너에 남기지 않는다. DB에서 다시 읽은 객체는 새 객체라 옛 객체에 걸린 명령을 그대로 둘 수 없다. 대신 그 문장을 창에 보여 다시 할 수 있게 한다.
 
@@ -206,6 +206,7 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
   준비 문장과 마무리 문장은 변경이 아니므로 반만 실행된 명령의 적용한 문장으로 세지 않는다.
 - **화면:** 적용한 문장이 없으면 알림 없이 변경이 대기로 남는다. 있으면 "변경 중 일부를 적용한 뒤 취소했습니다."와 적용한 문장·적용하지 않은 문장을 보이고
   (`ScriptPreviewDialog.showCanceled`, [swing-security.md](swing-security.md) "실행 중 취소"와 같은 창), 그 뒤에 테이블을 다시 읽는다. 남은 변경을 버리는 까닭은 실패했을 때와 같다.
+  취소된 문장이 적용되었는지 알 수 없으면 창이 그렇게 말하고, 적용한 문장이 없어도 보인다(작업 894, [transactions.md](transactions.md) "드라이버가 만든 취소").
 - **알린 뒤에 새 진행 창으로 읽는다**(`TableDesignSession.readSaved`, 실패했을 때도 같음). 취소한 진행 창은 메타데이터 읽기를 1.5초만 기다리고 결과를 버리므로
   ([cancel-busy-connection.md](cancel-busy-connection.md)), 저장과 같은 작업에서 읽으면 읽기가 느린 연결에서 일부만 적용했다는 말도 버려질 수 있다. 다 저장한 뒤에 온 취소도
   취소된 모니터로 읽지 않고 새 진행 창으로 읽는다(`checkReadCanceled`). 도중에 끊긴 읽기는 지금 테이블이 아닐 수 있기 때문이다.

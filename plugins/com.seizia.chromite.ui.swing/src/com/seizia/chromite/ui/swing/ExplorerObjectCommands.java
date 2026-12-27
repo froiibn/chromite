@@ -228,6 +228,8 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-explorer-object-actions.md "실행 중 실패")
  * - 2026-12-27 서버가 멈춘 문장(시간 한도, KILL QUERY)은 적용되었는지 알 수 없다고 하지 않음 (작업 879,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 취소된 문장이 적용되었는지 모르면 하나뿐이어도 그렇다고 알림
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 final class ExplorerObjectCommands {
 
@@ -329,8 +331,10 @@ final class ExplorerObjectCommands {
 
     /**
      * What a canceled or failed change left: the script of the statements that stay in the database and of those that do not.
+     *
+     * @param unknown it is not known whether the first of those that do not was applied
      */
-    private record PartialChange(@NotNull String appliedScript, @NotNull String notAppliedScript) {
+    private record PartialChange(@NotNull String appliedScript, @NotNull String notAppliedScript, boolean unknown) {
     }
 
     @FunctionalInterface
@@ -1340,18 +1344,17 @@ final class ExplorerObjectCommands {
             // Objects changed before the failing one or the cancel stay changed (each command commits); the rest are discarded
             PartialChange partial = getPartialChange(prepared, saved[0]);
             discard(prepared.changes());
-            if (partial != null && ErrorText.isUserCancel(e)) {
-                ScriptPreviewDialog.showCanceled(window, title, partial.appliedScript(), partial.notAppliedScript());
+            if (ErrorText.isUserCancel(e) && (partial.unknown() || !partial.appliedScript().isEmpty())) {
+                ScriptPreviewDialog.showCanceled(window, title, partial.appliedScript(), partial.notAppliedScript(), partial.unknown());
                 return false;
             }
             String objectName = current[0] == null ? "" : ObjectExplorerPanel.getObjectFullName(current[0]); //$NON-NLS-1$
             String message = NLS.bind(errorMessage, objectName);
-            if (partial == null) {
+            if (partial.appliedScript().isEmpty()) {
                 DBWorkbench.getPlatformUI().showError(title, message, e);
             } else {
-                DBPDataSource dataSource = current[0] == null ? null : current[0].getDataSource();
                 SwingPlatformUI.showPartialError(title, message, NLS.bind(
-                    DBExecUtils.isStatementAnswerLost(dataSource, e) ? ToolsMessages.script_error_partial_lost : ToolsMessages.script_error_partial,
+                    partial.unknown() ? ToolsMessages.script_error_partial_lost : ToolsMessages.script_error_partial,
                     partial.appliedScript().strip(), partial.notAppliedScript().strip()), e);
             }
             return false;
@@ -1364,9 +1367,8 @@ final class ExplorerObjectCommands {
      * and back (SQL Server's USE) are listed too: the list may be run again, and the others are right only in their place.
      *
      * @param saved how many of the changes were saved completely; the next one may have run in part
-     * @return null when nothing was applied
      */
-    @Nullable
+    @NotNull
     private static PartialChange getPartialChange(@NotNull PreparedChange prepared, int saved) {
         List<DBEPersistAction> applied = new ArrayList<>();
         List<DBEPersistAction> notApplied = new ArrayList<>();
@@ -1390,13 +1392,13 @@ final class ExplorerObjectCommands {
                 }
             }
         }
-        if (applied.isEmpty()) {
-            return null;
-        }
+        boolean unknown = saved < prepared.changes().size()
+            && prepared.changes().get(saved).context() instanceof AbstractCommandContext stopped && stopped.isStoppedStatementUnknown();
         DBPDataSource dataSource = prepared.changes().getFirst().context().getExecutionContext().getDataSource();
         return new PartialChange(
             SQLUtils.generateScript(dataSource, applied.toArray(new DBEPersistAction[0]), false),
-            SQLUtils.generateScript(dataSource, notApplied.toArray(new DBEPersistAction[0]), false));
+            SQLUtils.generateScript(dataSource, notApplied.toArray(new DBEPersistAction[0]), false),
+            unknown);
     }
 
     /**

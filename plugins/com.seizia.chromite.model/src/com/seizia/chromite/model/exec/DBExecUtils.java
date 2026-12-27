@@ -129,6 +129,8 @@ import java.util.function.UnaryOperator;
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 {@link #isStatementAnswerLost}: 서버가 스스로 멈춘 문장(시간 한도, KILL QUERY)을 끊긴 연결로 읽지 않음
  *   (작업 879, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@link #isStatementAnswerLost}, {@link #isAnswerLost}: 드라이버가 스스로 만든 취소 오류(SQL Server)도 답이 오지 않은 것.
+ *   적용된 문장을 "적용하지 않음"이라고 했다 (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public class DBExecUtils {
 
@@ -267,12 +269,12 @@ public class DBExecUtils {
     }
 
     /**
-     * Whether the error of a commit means that the server's answer never came (the connection was lost, a timeout), so that
-     * the commit may or may not have been done. For any other statement: {@link #isStatementAnswerLost}.
+     * Whether the error of a commit means that the server's answer never came (the connection was lost, a timeout, a cancel
+     * the driver reported itself), so that the commit may or may not have been done. For any other statement: {@link #isStatementAnswerLost}.
      */
     public static boolean isAnswerLost(@Nullable DBPDataSource dataSource, @NotNull Throwable error) {
         for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
-            if (cause instanceof SQLTimeoutException) {
+            if (cause instanceof SQLTimeoutException || isCancelOfDriver(cause)) {
                 return true;
             }
         }
@@ -280,20 +282,30 @@ public class DBExecUtils {
     }
 
     /**
-     * Whether the error of a statement leaves open if it was done: the connection was lost, or a timeout that the server did not
-     * report itself. MariaDB's and Oracle's drivers also throw {@link SQLTimeoutException} for a statement that the server
+     * Whether the error of a statement leaves open if it was done: the connection was lost, or a timeout or cancel that the
+     * server did not report itself. MariaDB's and Oracle's drivers also throw {@link SQLTimeoutException} for a statement that the server
      * stopped (a time limit, KILL QUERY). Not for a commit ({@link #isAnswerLost}): one that was stopped may have been done.
      * The unanswered commit of a change that is saved with its own commit counts.
      */
     public static boolean isStatementAnswerLost(@Nullable DBPDataSource dataSource, @NotNull Throwable error) {
         for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
             if (cause instanceof DBCUnansweredCommitException
+                || isCancelOfDriver(cause)
                 || cause instanceof SQLTimeoutException timeout && !isStoppedByServer(dataSource, timeout)
             ) {
                 return true;
             }
         }
         return isConnectionLost(dataSource, error);
+    }
+
+    /**
+     * SQL Server's driver raises the error of a cancel itself, also when the statement was done and just the answer came late.
+     * The class HY of its SQLState is for errors of the driver's own interface. No number alone tells nothing: PostgreSQL's
+     * server has none, and reports the cancel itself with a state of its own.
+     */
+    private static boolean isCancelOfDriver(@NotNull Throwable error) {
+        return error instanceof SQLException sql && sql.getErrorCode() == 0 && SQLState.SQL_HY008.getCode().equals(sql.getSQLState());
     }
 
     /**

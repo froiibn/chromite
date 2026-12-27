@@ -74,6 +74,8 @@ import java.util.function.Supplier;
  * - 2026-12-27 {@link #showCanceled}: 일부만 적용하고 취소된 스크립트의 알림 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  * - 2026-12-27 {@link #withoutApplied}: 이미 적용한 문장을 뺀 스크립트. 보안 창과 작업 창이 같은 규칙을 씀 (작업 847,
  *   docs/chromite/swing-security.md "일부만 적용된 뒤")
+ * - 2026-12-27 {@link #showCanceled}: 취소된 문장이 적용되었는지 모를 때의 글
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -352,11 +354,23 @@ final class ScriptPreviewDialog extends JDialog {
     }
 
     /**
-     * Tells that the user canceled a script after a part of it was applied, and which part.
+     * Tells that the user canceled a script after a part of it was applied, or may have been, and which part.
+     *
+     * @param appliedScript blank only when {@code unknown}
+     * @param unknown       it is not known whether the first statement of {@code notAppliedScript} was applied
      */
-    static void showCanceled(@NotNull Component owner, @NotNull String title, @NotNull String appliedScript, @NotNull String notAppliedScript) {
-        JOptionPane.showMessageDialog(owner, SwingPlatformUI.createMessageComponent(
-            NLS.bind(ToolsMessages.script_canceled_partial, appliedScript.strip(), notAppliedScript.strip())), title, JOptionPane.WARNING_MESSAGE);
+    static void showCanceled(
+        @NotNull Component owner,
+        @NotNull String title,
+        @NotNull String appliedScript,
+        @NotNull String notAppliedScript,
+        boolean unknown
+    ) {
+        String message = appliedScript.isBlank()
+            ? NLS.bind(ToolsMessages.script_canceled_lost, notAppliedScript.strip())
+            : NLS.bind(unknown ? ToolsMessages.script_canceled_partial_lost : ToolsMessages.script_canceled_partial,
+                appliedScript.strip(), notAppliedScript.strip());
+        JOptionPane.showMessageDialog(owner, SwingPlatformUI.createMessageComponent(message), title, JOptionPane.WARNING_MESSAGE);
     }
 
     /**

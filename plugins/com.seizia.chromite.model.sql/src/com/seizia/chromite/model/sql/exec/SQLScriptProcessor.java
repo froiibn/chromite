@@ -79,6 +79,8 @@ import java.util.Set;
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  * - 2026-12-27 취소로 멈춘 스크립트는 {@link DBInterruptedException}으로 끝남. 전에는 오류 없이 돌아가 다 실행한 것과 구별되지 않았다. 취소된
  *   문장은 무시한 오류로 세지 않음 (작업 852, docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
+ * - 2026-12-27 취소된 문장이 이미 적용되었을 수 있으면 로그에 씀({@link SQLUncommittedChanges#mayHaveBeenDone})
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -248,8 +250,12 @@ public class SQLScriptProcessor {
             }
             // Execute query
             boolean runNext = executeSingleQuery(session, query);
-            if (errorHandling == SQLScriptErrorHandling.IGNORE && lastError != null && lastError != reportedError
-                && DBExecUtils.isCanceledByUser(session.getProgressMonitor(), session.getDataSource(), lastError)) {
+            boolean canceled = lastError != null && lastError != reportedError
+                && DBExecUtils.isCanceledByUser(session.getProgressMonitor(), session.getDataSource(), lastError);
+            if (canceled && query instanceof SQLQuery sqlQuery && SQLUncommittedChanges.mayHaveBeenDone(executionContext, sqlQuery, lastError)) {
+                log.warn(STAT_LOG_PREFIX + "The statement may have been done: check the data");
+            }
+            if (canceled && errorHandling == SQLScriptErrorHandling.IGNORE) {
                 // Not an error to ignore
                 stopped = true;
                 break;

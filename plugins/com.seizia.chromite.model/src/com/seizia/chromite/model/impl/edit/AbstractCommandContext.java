@@ -59,6 +59,8 @@ import java.util.*;
  *   다음 명령이 다른 DB에서 돌 수 있었다 (작업 842, docs/chromite/swing-table-designer.md "세션을 되돌리는 문장")
  * - 2026-12-27 실행 중인 문장을 취소해 드라이버가 낸 오류도 저장의 취소로 끝남({@link DBExecUtils#isCanceledByUser}). 전에는 저장의 실패로 보였다 (작업 844,
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 {@link #isStoppedStatementUnknown}: 롤백한 저장의 문장은 드라이버가 답을 받지 못했어도 적용되지 않은 것임을 화면이 알 수 있게 함
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -70,6 +72,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
     private List<CommandQueue> commandQueues;
     // The statements saves applied to the database since the last completed save (committed, or run without a transaction)
     private final List<DBEPersistAction> appliedActions = new ArrayList<>();
+    private boolean stoppedStatementUnknown;
 
     private final Map<Object, Object> userParams = new HashMap<>();
     private final List<DBECommandListener> listeners = new ArrayList<>();
@@ -120,11 +123,20 @@ public abstract class AbstractCommandContext implements DBECommandContext {
     }
 
     /**
+     * Whether the statement at which the last save ended, the first one that is not among {@link #getAppliedActions}, may be
+     * applied all the same: its answer never came, and the save did not take it back with its own transaction.
+     */
+    public boolean isStoppedStatementUnknown() {
+        return stoppedStatementUnknown;
+    }
+
+    /**
      * Saves the pending changes. A cancel is noticed between two statements and ends the save as a failure there does, with
      * {@link DBInterruptedException}: what was not run stays pending. A cancel after the last statement changes nothing.
      */
     @Override
     public void saveChanges(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        stoppedStatementUnknown = false;
         if (!executionContext.isConnected()) {
             executionContext.invalidateContext(monitor);
             if (!executionContext.isConnected()) {
@@ -165,6 +177,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
         }
 
         boolean rollbackFailed = false;
+        boolean undone = false;
         try {
             executeCommands(monitor, options, useAutoCommit ? null : txnManager);
 
@@ -179,11 +192,13 @@ public abstract class AbstractCommandContext implements DBECommandContext {
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
                 try (DBCSession session = executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Rollback script transaction")) {
                     txnManager.rollback(session, null);
+                    undone = !txnManager.isDdlCommitting() && !DBCUnansweredCommitException.isCauseOf(e);
                 } catch (DBCException e1) {
                     log.warn("Can't rollback transaction after error", e1);
                     rollbackFailed = true;
                 }
             }
+            stoppedStatementUnknown = !undone && DBExecUtils.isStatementAnswerLost(executionContext.getDataSource(), e);
             if (rollbackFailed && oldAutoCommit != useAutoCommit && !txnManager.restoreLostSessionMode(oldAutoCommit)) {
                 // The session keeps manual commit: switching to auto-commit would commit what could not be rolled back
                 throw new DBException(ModelMessages.error_save_manual_commit, e);

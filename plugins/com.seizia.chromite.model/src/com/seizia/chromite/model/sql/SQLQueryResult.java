@@ -37,6 +37,8 @@ import java.util.List;
  *   (docs/chromite/sql-batch-errors.md)
  * - 2026-11-12 {@link #startAgain}: 연결이 끊겨 읽기를 다시 실행할 때 실패한 시도의 오류와 결과를 지움. 남기면 다시 실행이 성공해도 쿼리가
  *   실패로 끝났다(SQL Server는 끊긴 결과 읽기의 596을 쿼리 오류로 모은다) (앱 변경 #86, docs/chromite/transactions.md "연결이 끊긴 쿼리")
+ * - 2026-12-27 {@link #getCancelError}: 사용자가 멈춘 쿼리가 적용되었을 수 있는지 창이 알 수 있게 함
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public class SQLQueryResult implements DBCExecutionResult
 {
@@ -94,6 +96,7 @@ public class SQLQueryResult implements DBCExecutionResult
     private Throwable error;
     // Errors after the first one (later statements of the same batch), in the order they happened
     private final List<Throwable> laterErrors = new ArrayList<>();
+    private Throwable cancelError;
     private long queryTime;
     private List<Throwable> warnings;
     private List<ExecuteResult> executeResults = new ArrayList<>();
@@ -166,6 +169,18 @@ public class SQLQueryResult implements DBCExecutionResult
         errors.add(error);
         errors.addAll(laterErrors);
         return errors;
+    }
+
+    /**
+     * What the driver reported for the query that the user stopped. Not an error of the query ({@link #getError}).
+     */
+    @Nullable
+    public Throwable getCancelError() {
+        return cancelError;
+    }
+
+    public void setCancelError(@NotNull Throwable cancelError) {
+        this.cancelError = cancelError;
     }
 
     public long getQueryTime()

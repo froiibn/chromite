@@ -36,6 +36,8 @@ import org.eclipse.osgi.util.NLS;
  *   (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
  * - 2026-12-26 쿼리의 DB·스키마를 쓸 수 없어 실행하지 않은 이유 {@code library_run_refused*}
  *   (앱 변경 727, docs/chromite/swing-query-library.md "머리말 DB를 쓸 수 없을 때")
+ * - 2026-12-27 취소된 문장이 적용되었는지 모를 때 {@code script_canceled_partial_lost}, {@code script_canceled_lost}
+ *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public class ToolsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ToolsMessages"; //$NON-NLS-1$
@@ -205,6 +207,8 @@ public class ToolsMessages extends NLS {
     public static String script_preview_open_tip;
     public static String script_preview_copy;
     public static String script_canceled_partial;
+    public static String script_canceled_partial_lost;
+    public static String script_canceled_lost;
     public static String script_failed_partial;
     public static String script_error_partial;
     public static String script_error_partial_lost;

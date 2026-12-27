@@ -286,6 +286,7 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
 | 마지막 문장 뒤에 취소가 옴 | 수동 커밋이면 롤백. 그 밖에는 모두 적용됐으므로 성공으로 끝난다 | 위와 같음 / 창이 닫힌다 |
 
 - 문장이 도는 중에 취소하면 드라이버가 그 문장을 오류로 끝낸다. 오류가 그 취소이면 문장 사이에서 취소한 것과 같이 알린다(작업 844, `DBExecUtils.isCanceledByUser`). 다른 오류는 실패한 문장이다.
+- 취소된 문장이 적용되었는지 알 수 없으면(SQL Server의 자동 커밋 연결) 그렇게 알리고, 적용한 문장이 없어도 알린다(작업 894, [transactions.md](transactions.md) "드라이버가 만든 취소").
 - DDL을 스스로 커밋하는지는 드라이버의 `dataDefinitionCausesTransactionCommit`으로 안다(유지 관리 명령의 미리 보기와 같은 판단, `ObjectMaintenanceActions.isDdlCommitting`).
 - 롤백이 실패해도 커밋되지 않는다: 격리 연결을 닫을 때 끝난다([transactions.md](transactions.md)).
 - `CanceledChangesException`(`model.exec`)은 적용된 문장의 수만 담는다. 보이는 글은 미리 보기와 같은 `formatScript`가 만들어 암호가 가려진다.
