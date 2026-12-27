@@ -111,7 +111,7 @@ Chromite가 실행 중일 때 정해진 시각에 저절로 돌게 한다. 로�
 - 예약 실행은 그 Job을 `UnattendedRuns.begin`으로 표시하고 Job 안에서 작업 관리자의 `runTask`로 바로 실행한다. 표시된 Job이 일정에 올리는 Job도 표시된다
   (전역 Job 알림의 `scheduled`는 일정에 올리는 스레드에서 불린다). 데이터 전송이 파이프를 다른 Job(`DataTransferJob`)에서 돌려도 걸린다.
 - 표시된 Job에서 불린 질문은 묻지 않는다. 취소 같은 답을 대신 돌려주지 않고 예외(`UnattendedRuns.QuestionRefused`)를 던져 실행이
-  "A scheduled run can't ask, decide it in a run by hand: "제목" 내용"으로 실패한다. 취소를 받은 코드가 그 뒤에 무엇을 할지(건너뛰고 계속, 열어 두기)가 질문마다
+  "예약 실행은 물을 수 없습니다. 직접 실행해서 정하십시오: "제목" 내용"(영어 "A scheduled run can't ask, decide it in a run by hand: …")으로 실패한다. 취소를 받은 코드가 그 뒤에 무엇을 할지(건너뛰고 계속, 열어 두기)가 질문마다
   달라 "대신 답함"이 되기 때문이다.
 - 가드가 있는 메서드(각 메서드 첫 줄):
   - `SwingPlatformUI`: `confirmAction`(3·4인수), `showUserChoice`, `showErrorStopRetryIgnore`, `promptUserCredentials`(8인수, 6인수는 이리 옴),
@@ -270,3 +270,5 @@ chr_task_scheduling.dbo", 손 실행도 같음, 스키마 객체 ID가 0). 같�
 - 2026-12-27 작업 852(`chromite/task-852-saved-task-cancel`): 취소를 누른 예약 실행도 취소가 아닌 까닭으로 실패했으면 알림([swing-database-tasks.md](swing-database-tasks.md) "실행을
   취소했을 때의 결과"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 작업 892(`chromite/task-892-export-never-looks-complete`): 예약한 내보내기는 다 쓴 파일만 남기고, 쓸 수 없는 폴더는 대체 폴더 대신 실패. 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 작업 895(`chromite/task-895-export-task-parameters`): 거절한 질문, 묻지 않고 실행한 명령, 보이지 않은 화면의 글이 한국어 화면에서 한국어로 나옴
+  (전에는 늘 영어였다. 위 확인 결과의 영어 글은 그때의 것이다). 회귀 테스트는 실행하지 않았다.

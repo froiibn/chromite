@@ -40,6 +40,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/swing-database-tasks.md "작업 변수", "최근 작업")
  * - 2026-12-26 SQL 스크립트 작업의 연결별 DB·스키마 script_database_tip, script_schema_tip, tasks_run_confirm_default_database 추가 (작업 742,
  *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
+ * - 2026-12-27 예약 실행이 거절한 질문, 묻지 않고 실행한 명령, 보이지 않은 화면의 글(UnattendedRuns에 영어로 있던 것)
+ *   tasks_schedule_question_refused, tasks_schedule_command_accepted, tasks_schedule_not_shown 추가 (작업 895, docs/chromite/task-scheduling.md)
  */
 public class DatabaseTasksMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages"; //$NON-NLS-1$
@@ -166,6 +168,9 @@ public class DatabaseTasksMessages extends NLS {
     public static String tasks_schedule_confirm_button;
     public static String tasks_schedule_reading;
     public static String tasks_schedule_left_open;
+    public static String tasks_schedule_question_refused;
+    public static String tasks_schedule_command_accepted;
+    public static String tasks_schedule_not_shown;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, DatabaseTasksMessages.class);
