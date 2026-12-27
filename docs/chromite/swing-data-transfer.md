@@ -1694,3 +1694,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   삭제"를 지움(위 "실패한 내보내기는 다 된 것처럼 보이지 않음"). `data.transfer`, `data.office`, `ui.swing`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 자동 커밋 넣기를 취소하면 결과를 모르는 행을 알림, 드라이버의 시간 초과로 끝난 한 행은 다시 시도를 묻지 않고 멈춤(작업 908, `chromite/task-908-transfer-cancel-unknown`),
   위 "자동 커밋 넣기의 취소". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: "트랜잭션 사용"을 끈 데이터 전송·가져오기의 취소와 삽입 오류.
+- 2026-12-27 글 열이나 CSV의 값을 소수 자리가 있는 `DECIMAL` 열에 넣을 때 `Double`로 어림하지 않음(작업 916, `chromite/task-916-decimal-exact`, [swing-grid-editing.md](swing-grid-editing.md) "소수 칸에 친 값").
+  회귀 테스트는 실행하지 않았다.
