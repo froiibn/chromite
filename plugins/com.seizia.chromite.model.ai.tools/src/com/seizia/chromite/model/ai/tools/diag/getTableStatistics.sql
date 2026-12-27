@@ -1,6 +1,8 @@
 -- getTableStatistics: row counts, sizes and statistics freshness of a table or a schema
 -- @family: sqlserver
+-- @source: place definition
 -- @requires: VIEW DATABASE STATE
+-- @note: statistics without last_updated were never computed, or this login may not read the columns they are on.
 -- @statement: tables
 SELECT OBJECT_SCHEMA_NAME(ps.object_id) + '.' + OBJECT_NAME(ps.object_id) AS table_name,
        SUM(CASE WHEN ps.index_id IN (0, 1) THEN ps.row_count ELSE 0 END) AS row_count,
@@ -23,14 +25,16 @@ SELECT OBJECT_SCHEMA_NAME(s.object_id) + '.' + OBJECT_NAME(s.object_id) AS table
        CAST(100.0 * sp.modification_counter / NULLIF(sp.rows, 0) AS decimal(9, 1)) AS modified_pct,
        DATEDIFF(DAY, sp.last_updated, GETDATE()) AS age_days
 FROM sys.stats s
-CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp
+OUTER APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp
 WHERE OBJECTPROPERTY(s.object_id, 'IsUserTable') = 1
   AND (${table} IS NULL OR s.object_id = OBJECT_ID(${table}))
   AND (${schema} IS NULL OR OBJECT_SCHEMA_NAME(s.object_id) = ${schema})
 ORDER BY sp.modification_counter DESC
 
 -- @family: postgresql
+-- @source: place
 -- @statement: tables
+-- @source: table_counters
 SELECT t.schemaname || '.' || t.relname AS table_name, t.n_live_tup AS row_estimate, t.n_dead_tup AS dead_rows,
        round((100.0 * t.n_dead_tup / nullif(t.n_live_tup + t.n_dead_tup, 0))::numeric, 1) AS dead_pct,
        t.n_mod_since_analyze AS modified_since_analyze, t.last_analyze, t.last_autoanalyze, t.last_vacuum, t.last_autovacuum,
@@ -43,6 +47,7 @@ WHERE (${table}::text IS NULL OR t.relname = ${table} OR t.schemaname || '.' || 
 ORDER BY t.n_live_tup DESC
 LIMIT ${limit}
 -- @statement: columns
+-- @source: column_statistics
 SELECT s.schemaname || '.' || s.tablename AS table_name, s.attname AS column_name, s.null_frac, s.n_distinct, s.correlation,
        s.avg_width, left(s.most_common_vals::text, 300) AS most_common_vals, left(s.most_common_freqs::text, 300) AS most_common_freqs
 FROM pg_stats s
@@ -50,6 +55,7 @@ WHERE ${table}::text IS NOT NULL
   AND (s.tablename = ${table} OR s.schemaname || '.' || s.tablename = ${table})
 
 -- @family: mysql
+-- @source: place tables
 -- @statement: tables
 SELECT CONCAT(TABLE_SCHEMA, '.', TABLE_NAME) AS table_name, ENGINE, TABLE_ROWS AS row_estimate,
        ROUND(DATA_LENGTH / 1048576, 1) AS table_mb, ROUND(INDEX_LENGTH / 1048576, 1) AS indexes_mb,
@@ -72,6 +78,7 @@ WHERE TABLE_SCHEMA = COALESCE(${schema}, IF(LOCATE('.', COALESCE(${table}, '')) 
 ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX
 
 -- @family: oracle
+-- @source: place
 -- @statement: tables
 SELECT owner || '.' || table_name AS table_name, num_rows, blocks, avg_row_len, sample_size, last_analyzed, stale_stats,
        ROUND(SYSDATE - last_analyzed) AS age_days

@@ -38,6 +38,7 @@ LIMIT 20
 SELECT count(*) AS wal_files, sum(size) / 1048576 AS wal_mb FROM pg_ls_waldir()
 
 -- @family: mysql
+-- @source: tables
 -- @statement: schemas
 SELECT TABLE_SCHEMA AS database_name, ROUND(SUM(DATA_LENGTH) / 1048576, 1) AS data_mb, ROUND(SUM(INDEX_LENGTH) / 1048576, 1) AS index_mb,
        ROUND(SUM(DATA_FREE) / 1048576, 1) AS reclaimable_mb
@@ -54,6 +55,7 @@ LIMIT 20
 
 -- @family: oracle
 -- @requires: SELECT on DBA_TABLESPACE_USAGE_METRICS
+-- @note: No quotas row: this user has no quota of its own, for example because it has UNLIMITED TABLESPACE.
 -- @statement: tablespaces
 SELECT m.tablespace_name, ROUND(m.used_space * t.block_size / 1048576, 1) AS used_mb,
        ROUND(m.tablespace_size * t.block_size / 1048576, 1) AS max_mb, ROUND(m.used_percent, 1) AS used_pct

@@ -29,6 +29,7 @@ WHERE s.is_user_process = 1 AND s.session_id <> @@SPID
 ORDER BY at.transaction_begin_time
 
 -- @family: postgresql
+-- @source: sessions
 SELECT a.pid AS session_id, a.usename AS login_name, a.client_addr::text AS host_name, a.application_name AS program_name,
        a.state AS status, a.xact_start AS tx_begin_time, (extract(epoch FROM now() - a.xact_start))::bigint AS tx_age_sec,
        (extract(epoch FROM now() - a.state_change))::bigint AS state_age_sec,

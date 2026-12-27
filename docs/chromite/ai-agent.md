@@ -2391,6 +2391,54 @@ DANGEROUS 4)다. 표시 이름은 `model.ai.tools`의 `OSGI-INF/l10n/bundle*.pro
 - 상태·결과 이름은 모델의 표시 이름(화면 언어)과 코드(`lastRunOutcomeCode`, `outcomeCode`)를 함께 낸다. 일정 설명은 서버 글(`Every day at 30000`처럼 시각이
   hhmmss 수)이라 `activeStartTime`·`activeEndTime`(HH:MM:SS)을 더했다.
 
+### 확인하지 못한 것을 말하기
+
+상태·성능 뷰는 꺼져 있거나 이 로그인에 숨긴 것을 오류 없이 빈 행으로 답하는 일이 많다(MariaDB의 `performance_schema` 기본값 OFF, PostgreSQL의
+`track_functions`, 다른 사용자의 세션, 카탈로그의 보이지 않는 객체). 빈 행은 "문제 없음"으로 읽히므로, 진단 도구는 **빈 행을 "없다"는 뜻일 때만** 준다.
+
+- 원천 확인은 `diag/sourceChecks.sql`에 DB 종류별로 이름을 붙여 모아 둔다. 진단 스크립트는 `-- @source: place counters`로 문장마다(첫 문장 앞이면 그 DB
+  종류의 모든 문장에) 확인을 고른다. 확인 문장은 원천이 멀쩡하면 행을 주지 않고, 문제가 있으면 문제마다 한 행(`result`, `reason`)을 준다.
+- `DiagnosticSqlTool`이 문장 전에 확인을 적은 순서대로 돌린다. 한 호출 안에서 같은 확인은 한 번만 돌린다.
+  - `notChecked`: 그 문장은 돌리지 않는다. 행 자리에 `{"notChecked": true}`가 온다.
+  - `incomplete`: 문장은 돌리고, 행이 다가 아니라고 말한다.
+  - 확인 문장이 실패하면(권한 없음) `incomplete`로 "행이 다가 아닐 수 있다"와 서버의 오류, 필요 권한을 적는다.
+  - 저장점이 없는 PostgreSQL 계열 서버(Redshift, Materialize, RisingWave)에서는 확인을 보내지 않고 `incomplete`로 확인하지 않았다고 적는다. 거기서는
+    실패한 확인이 트랜잭션을 중단시켜, 확인이 없으면 답할 문장까지 실패한다.
+- 답의 맨 앞에 `notChecked`와 `incomplete` 목록이 온다. 한 항목은 `parts`(문장 이름)와 `reason`이고, 같은 이유는 한 번만 적는다(`DiagnosticReport`).
+  권한이나 버전 때문에 실패한 문장도 `notChecked`에 들어간다(행 자리의 `error`·`requires`는 그대로다). 비어 있으면 목록이 없다.
+- 답한 문장이 하나도 없고 실패한 문장이 있으면 도구 호출이 오류로 끝난다. 확인에서 막힌 문장만 있으면 오류가 아니라 이유를 담은 답이다.
+- 이름을 잘못 준 테이블·스키마·객체·권한 주체도 `notChecked`다. "인덱스가 없다"와 "그런 테이블이 없다"는 다르다.
+- `getBlockingChain`은 볼 수 없는 세션이 있으면 "블로킹 없음"이라고 하지 않고 "이 로그인이 볼 수 있는 세션 가운데는 없다"고 한다. `getObjectDependencies`는 끝까지
+  따라가지 못한 객체를, `getRoutineSource`는 원문이 없는 객체(테이블 등)를 말한다.
+- `listAgentJobs`와 작업을 고르지 않은 `getAgentJobHistory`는 자기 작업만 볼 수 있는 로그인(`SQLAgentUserRole`)이면 `incomplete`로 말한다.
+- 뷰의 성질이라 늘 그런 것은 `@note`로 말한다(계획 캐시에서 밀려난 문장, MariaDB `INNODB_LOCKS`는 기다리는 잠금만, `ALL_TAB_PRIVS`의 범위).
+- MCP 지시문과 상태 점검 플레이북이 이 두 목록을 사용자에게 전하게 한다.
+
+| DB | 원천 확인 |
+|---|---|
+| SQL Server | `VIEW DEFINITION`, 다른 로그인·데이터베이스 파일이 보이는지, `VIEW DATABASE STATE`, system_health 세션, Query Store의 상태·수집 방식·대기 수집, 객체·스키마·주체의 존재, 숨긴 원문 |
+| PostgreSQL | 다른 사용자의 세션(`pg_read_all_stats`), `track_counts`, `track_functions`, `track_activities`, `pg_stat_statements`와 그 `track`, `logging_collector`, `pgstattuple`, `pg_cron`과 행 보안, 접속할 수 없는 DB, 관리자 전용 설정, 열 통계를 읽을 권한과 ANALYZE 여부, 객체의 존재 |
+| MySQL·MariaDB | `performance_schema`와 그 소비자·계측, `PROCESS`, 전역 `SELECT`·`TRIGGER`·`EVENT`와 `mysql` 데이터베이스의 `SELECT`, 이벤트 스케줄러, 고른 데이터베이스, 객체의 존재 |
+| Oracle | `V$INDEX_USAGE_INFO`(인덱스 사용 추적), `TIMED_STATISTICS`, 다른 스키마를 볼 권한, 스케줄러 작업을 볼 권한, 객체의 존재 |
+
+**잠금 대기와 실행 시간**: 비싼 문장 목록에서 잠금을 오래 기다린 문장은 느린 문장처럼 보인다. 서버가 따로 세는 곳에서는 나눠 보여 준다.
+
+| DB | `getTopQueries`·`getRoutineStats` |
+|---|---|
+| MySQL·MariaDB | `total_lock_wait_ms`(`SUM_LOCK_TIME`)와 `total_run_ms`(그것을 뺀 시간). CPU 시간이 없으므로 `sortBy=cpu`는 `total_run_ms` 순이다 |
+| Oracle | `total_lock_wait_ms`(`APPLICATION_WAIT_TIME`: 대부분 행·테이블 잠금) |
+| SQL Server 계획 캐시 | `total_wait_ms`(걸린 시간 − CPU). 무엇을 기다렸는지는 캐시가 구분하지 않는다 |
+| SQL Server Query Store | `lockWaits`: 잠금을 기다린 쿼리(`sys.query_store_wait_stats`, 2017+) |
+| PostgreSQL | 나눌 수 없다고 `notes`에 적는다 |
+
+MySQL·MariaDB의 전역 권한은 이름을 주지 않은 `SHOW GRANTS`로 본다. 켜진 역할과 그 역할이 받은 역할의 권한도 여기에 나온다.
+`information_schema.USER_PRIVILEGES`는 `mysql` 데이터베이스를 읽을 수 있는 로그인에게 다른 계정의 행도 주고, 역할로 받은 권한은 알 수 없다.
+일부 데이터베이스에서 거둔 권한(MySQL의 `REVOKE` 행, MariaDB의 `DENY` 행)은 전역 권한으로 치지 않는다.
+
+`checkDiagnosticAccess`의 권한과 도구의 짝은 도구가 실제로 읽는 뷰를 따른다. SQL Server의 인덱스 사용 통계는 데이터베이스 권한이 아니라
+`VIEW SERVER STATE`(2022는 `VIEW SERVER PERFORMANCE STATE`)가 필요하다. MySQL·MariaDB의 `PROCESS`와 `performance_schema`는 `SHOW GRANTS`를 읽지 않고
+서버에 직접 물어본다(뷰가 답하는지가 알고 싶은 것이다).
+
 ### Oracle 진단
 
 ORACLE LICENSE GUARD: 쓰는 것은 `V$SQL`, `V$SQL_PLAN`, `V$SQL_PLAN_STATISTICS_ALL`, `DBMS_XPLAN.DISPLAY_CURSOR`, `V$DIAG_ALERT_EXT`,
@@ -2412,8 +2460,8 @@ Advisor는 쓰지 않는다(Diagnostics/Tuning Pack).
 ### SQL Server Query Store
 
 - 도구 3개(`getQueryStoreTopQueries`, `getQueryStoreRegressions`, `getQueryStoreForcedPlans`)는 진단 SQL(`diag/*.sql`)이다. 각 도구의 첫 문장이
-  `sys.database_query_store_options`이고, 후처리가 그 행을 `queryStore` 객체로 바꾼다. **꺼져 있으면** `queryStoreOff: true`와 "Query Store is OFF in
-  database …: it has recorded nothing … ALTER DATABASE … SET QUERY_STORE = ON …" 문장을 낸다. READ_ONLY(저장 한도 등)·ERROR 상태도 문장으로 알린다.
+  `sys.database_query_store_options`이고, 후처리가 그 행을 `queryStore` 객체로 바꾼다. **꺼져 있으면** `queryStoreOff: true`와 함께 "Query Store is OFF in
+  database … ALTER DATABASE … SET QUERY_STORE = ON …"을 `notChecked`(남은 행이 있으면 `incomplete`)에 적는다. READ_ONLY(저장 한도 등)·ERROR 상태와 새 쿼리를 모으지 않는 설정(`QUERY_CAPTURE_MODE = NONE`)은 `incomplete`다.
   master·tempdb처럼 옵션 행이 없는 DB는 "이 DB에는 Query Store가 없다, `database` 인수로 사용자 DB를 주라"고 알린다(시험에서 연결 기본 DB가 master였다).
 - 회귀는 두 창(최근 `recentMinutes`, 그 앞 `historyMinutes`, 분 단위)의 평균 시간 비교다. 구간(interval)은 시작 시각으로 창을 정한다. `plan_changed` = 최근 창에
   앞 창에 없던 계획이 있음. 분 단위로 둔 것은 짧은 구간(1분)의 시험과 "방금 느려짐" 질문을 위해서다.
@@ -3990,6 +4038,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   스크립트"). `cancelQuery`와 `stopOnError`의 설명도 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runScript`의 취소와 결과, `cancelQuery`가 답하는 수.
 - 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있음을 결과가 말함(작업 907, `chromite/task-907-agent-cancel-unknown`, "답 없이 끝난 문장"). SQL 도구 작업의 로그도 말함.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runSql`, `runScript`와 DDL 도구의 오류 결과, SQL 도구 작업의 실행 기록.
+- 2026-12-27 진단 도구가 꺼졌거나 이 로그인에 숨긴 원천을 빈 행으로 답하던 것을 고침(작업 893, `chromite/task-893-diagnostics-not-checked`, 위 "확인하지 못한 것을
+  말하기"): `notChecked`·`incomplete` 목록과 이유, 잠금 대기와 실행 시간 나누기, `checkDiagnosticAccess`의 권한과 도구의 짝. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 `listPrincipals`가 MySQL 8의 역할 소속(`memberships`)을 줌(작업 859, `chromite/task-859-mysql-role-memberships`). 전에는 MariaDB만 주었다. 회귀 테스트는 실행하지 않았다.
   - `mysql.role_edges`에서 읽고 열 이름은 MariaDB와 같다. MySQL의 역할은 호스트까지가 이름이라 `role_host`를 더했다. `FROM`이 역할, `TO`가 그 역할을 받은 계정이다. MySQL 설명서의 글은
     반대로 적었지만, 서버의 뷰 `information_schema.APPLICABLE_ROLES`(MySQL 8.4의 `SHOW CREATE VIEW`)가 `TO_USER`를 지금 사용자와 비교하고 `FROM_USER`를 역할로 준다.

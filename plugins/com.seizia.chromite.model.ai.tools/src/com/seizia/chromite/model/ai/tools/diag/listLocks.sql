@@ -36,6 +36,7 @@ WHERE OBJECTPROPERTY(s.object_id, 'IsUserTable') = 1
 ORDER BY s.row_lock_wait_in_ms + s.page_lock_wait_in_ms DESC
 
 -- @family: postgresql
+-- @note: Locks on relations of other databases are left out (connect to that database), and those on system catalogs. state is empty for a session this login may not see.
 -- @statement: locks
 -- @limit: 500
 SELECT l.pid AS session_id, l.locktype AS resource_type, l.mode AS request_mode,
@@ -54,6 +55,7 @@ ORDER BY 4 DESC, 9 DESC
 
 -- @family: mariadb
 -- @requires: PROCESS
+-- @note: MariaDB lists only locks that a transaction waits for and those that block it (INNODB_LOCKS); transactions shows how many rows each one locks. Metadata locks are not read (they need the plugin metadata_lock_info).
 -- @statement: locks
 SELECT t.trx_mysql_thread_id AS session_id, lk.lock_type AS resource_type, lk.lock_mode AS request_mode,
        CASE WHEN w.requested_lock_id IS NULL THEN 'GRANT' ELSE 'WAIT' END AS request_status,
@@ -69,6 +71,7 @@ FROM information_schema.INNODB_TRX
 WHERE ${session} IS NULL OR trx_mysql_thread_id = ${session}
 
 -- @family: mysql
+-- @source: performance_schema
 -- @requires: SELECT on performance_schema
 -- @statement: locks
 -- @limit: 500
@@ -79,6 +82,7 @@ JOIN performance_schema.threads th ON th.THREAD_ID = l.THREAD_ID
 WHERE ${session} IS NULL OR th.PROCESSLIST_ID = ${session}
 GROUP BY th.PROCESSLIST_ID, l.LOCK_TYPE, l.LOCK_MODE, l.LOCK_STATUS, l.OBJECT_SCHEMA, l.OBJECT_NAME, l.INDEX_NAME
 -- @statement: metadataLocks
+-- @source: metadata_locks
 SELECT th.PROCESSLIST_ID AS session_id, m.OBJECT_TYPE, m.OBJECT_SCHEMA, m.OBJECT_NAME, m.LOCK_TYPE, m.LOCK_DURATION, m.LOCK_STATUS
 FROM performance_schema.metadata_locks m
 JOIN performance_schema.threads th ON th.THREAD_ID = m.OWNER_THREAD_ID
@@ -88,9 +92,9 @@ WHERE m.OBJECT_SCHEMA NOT IN ('performance_schema', 'mysql', 'sys')
 -- @family: oracle
 -- @requires: SELECT on V$LOCK, V$LOCKED_OBJECT
 -- @statement: locks
-SELECT lo.session_id, o.owner || '.' || o.object_name AS object_name, o.object_type,
+SELECT lo.session_id, NVL2(o.object_id, o.owner || '.' || o.object_name, 'object ' || lo.object_id) AS object_name, o.object_type,
        DECODE(lo.locked_mode, 1, 'NULL', 2, 'ROW SHARE', 3, 'ROW EXCLUSIVE', 4, 'SHARE', 5, 'SHARE ROW EXCLUSIVE', 6, 'EXCLUSIVE') AS request_mode,
        lo.oracle_username AS login_name, lo.os_user_name
 FROM v$locked_object lo
-JOIN all_objects o ON o.object_id = lo.object_id
+LEFT JOIN all_objects o ON o.object_id = lo.object_id
 WHERE ${session} IS NULL OR lo.session_id = ${session}

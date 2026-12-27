@@ -1,5 +1,6 @@
 -- getCachedPlans: cached plans per statement of a routine or of statements containing a text (parsed by PlanParser)
 -- @family: sqlserver
+-- @source: object
 -- @limit: 10
 -- @requires: VIEW SERVER STATE
 -- @maxCellChars: 2000000

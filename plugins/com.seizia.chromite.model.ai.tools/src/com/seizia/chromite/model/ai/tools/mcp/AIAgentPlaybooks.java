@@ -37,6 +37,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): 지시문과 플레이북이 새 도구 ID를 부름
+ * - 2026-12-27 지시문에 확인하지 못한 것을 전하라는 말 (작업 893, docs/chromite/ai-agent.md "확인하지 못한 것을 말하기")
  * - 2026-12-27 지시문에 데이터를 바꾸는 순서 (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  */
 public final class AIAgentPlaybooks {
@@ -48,7 +49,8 @@ public final class AIAgentPlaybooks {
         "Chromite gives you the database connections the user configured in the Chromite desktop app. " +
         "Start with listConnections. On a connection, call getServerInfo (version picks the system views) and checkDiagnosticAccess " +
         "(which checks this login can run) before diagnosing. Prefer specific tools (getBlockingChain, explainQuery, getTopQueries, ...) " +
-        "and use runReadOnlySql for anything else that only reads. Tools marked WRITE or DANGEROUS ask the user in the Chromite app " +
+        "and use runReadOnlySql for anything else that only reads. An answer names under notChecked and incomplete what it could not see " +
+        "and why: pass that on to the user, it is not \"nothing found\". Tools marked WRITE or DANGEROUS ask the user in the Chromite app " +
         "and may be blocked by the user's policy (getAgentToolPolicy shows it); show the SQL/DDL to the user before calling them. " +
         "To change data, read the target rows first (if you can't, say so) and use their key in WHERE. Send each UPDATE or DELETE as its " +
         "own runSql call with expectedRows: the user sees its rows there and decides about an undo script, so do not promise one. " +

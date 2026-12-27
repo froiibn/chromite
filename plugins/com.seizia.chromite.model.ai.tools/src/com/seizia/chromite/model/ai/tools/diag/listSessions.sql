@@ -30,6 +30,7 @@ ORDER BY CASE WHEN r.session_id IS NULL THEN 1 ELSE 0 END, s.session_id
 OFFSET 0 ROWS FETCH NEXT ${limit} ROWS ONLY
 
 -- @family: postgresql
+-- @source: sessions
 -- @requires: pg_monitor or pg_read_all_stats (to see other users' query text)
 SELECT
     a.pid AS session_id,
@@ -47,12 +48,14 @@ SELECT
     a.backend_start,
     left(a.query, 4000) AS sql_text
 FROM pg_stat_activity a
-WHERE a.backend_type = 'client backend' AND a.pid <> pg_backend_pid()
-  AND (${activeOnly} = 0 OR a.state <> 'idle')
+-- backend_type and state are NULL for the sessions this login may not look into: they are listed without details
+WHERE (a.backend_type = 'client backend' OR a.backend_type IS NULL AND a.datid IS NOT NULL) AND a.pid <> pg_backend_pid()
+  AND (${activeOnly} = 0 OR a.state IS DISTINCT FROM 'idle')
 ORDER BY a.state = 'idle', a.pid
 LIMIT ${limit}
 
 -- @family: mysql
+-- @source: process
 -- @requires: PROCESS (to see other users' sessions)
 SELECT ID AS session_id, USER AS login_name, HOST AS host_name, DB AS database_name, COMMAND AS command,
        TIME AS time_sec, STATE AS state, LEFT(INFO, 4000) AS sql_text

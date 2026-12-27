@@ -51,7 +51,7 @@ import java.util.Set;
  * 설계: 해석은 결정적인 규칙만 한다(트리 만들기, XML 읽기, 임계값 비교). "왜"를 설명하는 최종 문장은 모델이 쓴다. 다만 블로킹은 같은 규칙
  * (잠자는 머리 블로커 + 열린 트랜잭션 = 앱이 커밋하지 않음 등)을 매번 모델이 다시 추론하지 않도록 {@code findings}로 후보를 미리 낸다
  * (docs/chromite/ai-agent.md 플레이북 5).
- * Query Store 도구는 Query Store가 꺼져 있으면 뷰가 빈 결과를 돌려준다. 모델이 이를 "비싼 쿼리 없음"으로 읽지 않도록 상태를 결과 맨 앞의 문장으로 밝힌다.
+ * 못 본 것은 {@link DiagnosticReport}에 적는다: Query Store가 꺼져 있으면 뷰가 빈 결과를 돌려주고, 세션이 다 보이지 않으면 막힌 세션이 없어 보인다.
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
@@ -63,6 +63,8 @@ import java.util.Set;
  *   상태 절)을 자를 때 두 반쪽 문자를 가르지 않음: 모두 {@link #truncate}나 {@link AITextUtils#characterEnd}로 자름
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
+ * - 2026-12-27 Query Store 상태를 {@link DiagnosticReport}에 적음, 보이지 않는 세션이 있으면 "블로킹 없음"이라고 하지 않음, 의존 관계를 끝까지
+ *   따라가지 못한 객체와 원문이 없는 객체를 말함 (작업 893, docs/chromite/ai-agent.md "확인하지 못한 것을 말하기")
  * - 2026-12-27 루틴 원문의 비밀번호를 줄 번호를 붙이기 전에 가림 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  */
 final class DiagnosticPostProcessor {
@@ -87,37 +89,39 @@ final class DiagnosticPostProcessor {
         @NotNull DiagnosticScript.Block block,
         @NotNull Map<String, Object> args,
         @NotNull AgentLimits limits,
-        @NotNull JsonObject result
+        @NotNull JsonObject result,
+        @NotNull DiagnosticReport report
     ) throws DBException {
         if (toolId.equals("getObjectDependencies")) {
-            dependencyGraph(connection, runner, tool, context, block, args, limits, result);
+            dependencyGraph(connection, runner, tool, context, block, args, limits, result, report);
         } else if (toolId.equals("getDeadlocks") && block.family() == DbFamily.ORACLE) {
             oracleDeadlockGraphs(connection, result);
         }
     }
 
-    @NotNull
-    static JsonElement process(
+    static void process(
         @NotNull String toolId,
-        @NotNull AIToolCallContext context,
         @NotNull DbFamily family,
         @NotNull Map<String, Object> args,
-        @NotNull JsonObject result
+        @NotNull JsonObject result,
+        @NotNull DiagnosticReport report
     ) throws DBException {
         switch (toolId) {
-            case "getRoutineSource" -> numberSources(result);
-            case "getBlockingChain" -> blockingChain(result, family);
+            case "getRoutineSource" -> {
+                numberSources(result);
+                explainNoSource(result, args);
+            }
+            case "getBlockingChain" -> blockingChain(result, family, report);
             case "listLocks" -> lockSummary(result);
             case "getDeadlocks" -> deadlocks(result, family);
             case "getCachedPlans" -> cachedPlans(result);
             case "checkDiagnosticAccess" -> PermissionProbe.summarize(result, family);
             case "getErrorLog" -> errorLogTail(result, args);
-            case "getQueryStoreTopQueries", "getQueryStoreRegressions", "getQueryStoreForcedPlans" -> queryStoreState(result);
+            case "getQueryStoreTopQueries", "getQueryStoreRegressions", "getQueryStoreForcedPlans" -> queryStoreState(result, report);
             default -> {
                 // rows as they are
             }
         }
-        return result;
     }
 
     // ------------------------------------------------------------------ routine source
@@ -168,6 +172,25 @@ final class DiagnosticPostProcessor {
         }
     }
 
+    // The object is there (the source check found it) but no part has a row: it has no source, which empty parts don't say
+    private static void explainNoSource(@NotNull JsonObject result, @NotNull Map<String, Object> args) {
+        boolean checked = false;
+        for (Map.Entry<String, JsonElement> e : result.entrySet()) {
+            if (!e.getValue().isJsonObject()) {
+                continue;
+            }
+            JsonArray rows = rows(e.getValue());
+            if (rows == null || !rows.isEmpty()) {
+                return;
+            }
+            checked = true;
+        }
+        if (checked) {
+            result.addProperty("message", AgentArgs.getString(args, "object") +
+                " is no routine, trigger or view: it has no source. Use describeTable or getObjectDdl.");
+        }
+    }
+
     // The credentials are masked before the line numbers stand between the words of a statement
     @NotNull
     static String numbered(@NotNull String text) {
@@ -182,7 +205,7 @@ final class DiagnosticPostProcessor {
 
     // ------------------------------------------------------------------ blocking
 
-    private static void blockingChain(@NotNull JsonObject result, @NotNull DbFamily family) {
+    private static void blockingChain(@NotNull JsonObject result, @NotNull DbFamily family, @NotNull DiagnosticReport report) {
         JsonArray rows = rows(result.get("sessions"));
         if (rows == null) {
             return;
@@ -223,7 +246,9 @@ final class DiagnosticPostProcessor {
             findings.add("Sessions block each other in a cycle: a deadlock the server should resolve; see getDeadlocks");
         }
         if (blocking.isEmpty()) {
-            findings.add("No blocking right now.");
+            findings.add(report.isIncomplete("sessions")
+                ? "No blocking among the sessions this login can see; the others were not checked."
+                : "No blocking right now.");
         }
         result.remove("sessions");
         result.add("heads", heads);
@@ -293,6 +318,8 @@ final class DiagnosticPostProcessor {
                 text.append(" with an open transaction");
             }
             text.append(": the application started a transaction and did not commit or roll back");
+        } else if (family == DbFamily.POSTGRESQL && state.isEmpty()) {
+            text.append(" does something this login may not see (pg_read_all_stats)");
         } else {
             text.append(" is running");
             String wait = str(head, "wait_type", "wait_event", "event");
@@ -590,7 +617,7 @@ final class DiagnosticPostProcessor {
      * The Query Store options row becomes one object, and a Query Store that records nothing is said in a sentence: its views
      * then answer with old or no rows, which must not read as "nothing expensive ran".
      */
-    private static void queryStoreState(@NotNull JsonObject result) {
+    private static void queryStoreState(@NotNull JsonObject result, @NotNull DiagnosticReport report) {
         JsonArray rows = rows(result.get("queryStore"));
         if (rows == null) {
             return;
@@ -598,7 +625,7 @@ final class DiagnosticPostProcessor {
         if (rows.isEmpty()) {
             // master and tempdb have no Query Store options row (seen on SQL Server 2022)
             result.addProperty("queryStoreOff", true);
-            result.addProperty("message", "This database has no Query Store (master and tempdb have none): pass the user " +
+            queryStoreGap(result, report, true, "This database has no Query Store (master and tempdb have none): pass the user " +
                 "database as the 'database' argument.");
             return;
         }
@@ -608,15 +635,33 @@ final class DiagnosticPostProcessor {
         String database = str(options, "database_name");
         if ("OFF".equalsIgnoreCase(state)) {
             result.addProperty("queryStoreOff", true);
-            result.addProperty("message", "Query Store is OFF in database " + database + ": it has recorded nothing, so these results " +
-                "are empty. It is turned on with ALTER DATABASE [" + database + "] SET QUERY_STORE = ON (ALTER permission on the " +
+            queryStoreGap(result, report, true, "Query Store is OFF in database " + database + ": it records nothing. It is turned on with ALTER DATABASE [" + database + "] SET QUERY_STORE = ON (ALTER permission on the " +
                 "database; ask the user), and then needs the workload to run. Until then getTopQueries reads the plan cache.");
         } else if ("READ_ONLY".equalsIgnoreCase(state)) {
-            result.addProperty("message", "Query Store is READ_ONLY in database " + database + " (readonly_reason " +
+            queryStoreGap(result, report, false, "Query Store is READ_ONLY in database " + database + " (readonly_reason " +
                 str(options, "readonly_reason") + "; 65536 = max_storage_size_mb reached): it keeps old data but records nothing " +
                 "new, so recent activity is missing.");
         } else if ("ERROR".equalsIgnoreCase(state)) {
-            result.addProperty("message", "Query Store is in ERROR state in database " + database + ": its data may be incomplete.");
+            queryStoreGap(result, report, false, "Query Store is in ERROR state in database " + database + ": its data may be incomplete.");
+        } else if ("NONE".equalsIgnoreCase(str(options, "query_capture_mode_desc"))) {
+            queryStoreGap(result, report, false, "Query Store records no new queries in database " + database + " (QUERY_CAPTURE_MODE = NONE): " +
+                "only those it already knew are here.");
+        }
+    }
+
+    // A store that is off and has no rows can't tell anything; what a store kept from before is shown, as incomplete
+    private static void queryStoreGap(@NotNull JsonObject result, @NotNull DiagnosticReport report, boolean off, @NotNull String reason) {
+        for (String part : List.copyOf(result.keySet())) {
+            JsonArray rows = part.equals("queryStore") ? null : rows(result.get(part));
+            if (rows == null) {
+                continue;
+            }
+            if (off && rows.isEmpty()) {
+                result.add(part, DiagnosticReport.notCheckedPart());
+                report.addNotChecked(part, reason);
+            } else {
+                report.addIncomplete(part, reason);
+            }
         }
     }
 
@@ -660,8 +705,13 @@ final class DiagnosticPostProcessor {
         @NotNull DiagnosticScript.Block block,
         @NotNull Map<String, Object> args,
         @NotNull AgentLimits limits,
-        @NotNull JsonObject result
+        @NotNull JsonObject result,
+        @NotNull DiagnosticReport report
     ) throws DBException {
+        if (rows(result.get("edges")) == null) {
+            // Not checked: no graph, rather than an empty one
+            return;
+        }
         int depth = Math.max(1, Math.min(3, AgentArgs.getInt(args, "depth", 1)));
         String start = AgentArgs.getString(args, "object");
         Map<String, JsonObject> nodes = new LinkedHashMap<>();
@@ -681,7 +731,13 @@ final class DiagnosticPostProcessor {
                 }
                 Map<String, Object> nested = new LinkedHashMap<>(args);
                 nested.put("object", object);
-                JsonObject more = tool.runBlockQuietly(connection, runner, context, block, nested, limits);
+                JsonObject more;
+                try {
+                    more = tool.runBlock(connection, runner, context.getTool(), block, nested, limits, null);
+                } catch (DBException e) {
+                    report.addIncomplete("edges", "What " + object + " uses was not read: " + AIToolExecutor.getMessage(e));
+                    continue;
+                }
                 JsonArray before = edgeList.deepCopy();
                 addEdges(more, nodes, edges, edgeList);
                 JsonArray added = new JsonArray();

@@ -31,6 +31,7 @@ WHERE s.is_user_process = 1 AND r.session_id <> @@SPID
 ORDER BY r.total_elapsed_time DESC
 
 -- @family: postgresql
+-- @source: sessions
 SELECT a.pid AS session_id, a.usename AS login_name, a.client_addr::text AS host_name, a.application_name AS program_name,
        a.datname AS database_name, a.state AS status, (extract(epoch FROM now() - a.query_start))::bigint AS elapsed_sec,
        a.wait_event_type, a.wait_event, pg_blocking_pids(a.pid)::text AS blocked_by, left(a.query, 4000) AS sql_text
@@ -40,6 +41,7 @@ WHERE a.state = 'active' AND a.pid <> pg_backend_pid() AND a.backend_type = 'cli
 ORDER BY a.query_start
 
 -- @family: mysql
+-- @source: process
 -- @requires: PROCESS
 SELECT ID AS session_id, USER AS login_name, HOST AS host_name, DB AS database_name, COMMAND AS command, TIME AS elapsed_sec,
        STATE AS state, LEFT(INFO, 4000) AS sql_text

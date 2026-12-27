@@ -8,6 +8,7 @@
 -- @family: sqlserver
 -- @requires: VIEW ANY DEFINITION (to see other logins)
 -- @statement: serverPrincipals
+-- @source: server_principals
 SELECT p.name, p.type_desc, p.is_disabled, p.default_database_name, p.create_date, p.modify_date,
        (SELECT STRING_AGG(r.name, ',') FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
          WHERE m.member_principal_id = p.principal_id) AS server_roles
@@ -15,6 +16,7 @@ FROM sys.server_principals p
 WHERE p.type IN ('S', 'U', 'G', 'R', 'E', 'X') AND p.name NOT LIKE '##%'
 ORDER BY p.type_desc, p.name
 -- @statement: databasePrincipals
+-- @source: definition
 SELECT p.name, p.type_desc, p.authentication_type_desc, p.default_schema_name, SUSER_SNAME(p.sid) AS login_name,
        p.create_date,
        (SELECT STRING_AGG(r.name, ',') FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id
@@ -24,6 +26,7 @@ WHERE p.type IN ('S', 'U', 'G', 'R', 'E', 'X', 'A') AND p.name NOT IN ('sys', 'I
 ORDER BY p.type_desc, p.name
 
 -- @family: postgresql
+-- @note: The predefined roles (pg_...) are not listed; member_of names them.
 SELECT r.rolname AS name, r.rolsuper AS is_superuser, r.rolcanlogin AS can_login, r.rolcreatedb, r.rolcreaterole,
        r.rolreplication, r.rolbypassrls, r.rolconnlimit, r.rolvaliduntil,
        ARRAY(SELECT b.rolname FROM pg_auth_members m JOIN pg_roles b ON b.oid = m.roleid WHERE m.member = r.oid ORDER BY 1)::text AS member_of
@@ -42,6 +45,7 @@ SELECT TO_USER AS name, TO_HOST AS host, FROM_USER AS role, WITH_ADMIN_OPTION AS
 FROM mysql.role_edges
 ORDER BY TO_USER, TO_HOST, FROM_USER, FROM_HOST
 -- @statement: privileges
+-- @source: grants
 SELECT GRANTEE, PRIVILEGE_TYPE, IS_GRANTABLE FROM information_schema.USER_PRIVILEGES ORDER BY GRANTEE, PRIVILEGE_TYPE
 
 -- @family: mariadb
@@ -55,10 +59,12 @@ ORDER BY u.User, u.Host
 -- @statement: memberships
 SELECT User AS name, Host AS host, Role AS role, Admin_option AS admin_option FROM mysql.roles_mapping ORDER BY User, Host, Role
 -- @statement: privileges
+-- @source: grants
 SELECT GRANTEE, PRIVILEGE_TYPE, IS_GRANTABLE FROM information_schema.USER_PRIVILEGES ORDER BY GRANTEE, PRIVILEGE_TYPE
 
 -- @family: oracle
 -- @requires: SELECT on DBA_ROLE_PRIVS (roles statement)
+-- @note: Accounts that Oracle maintains (SYS, SYSTEM and others) are not listed.
 -- @statement: users
 SELECT username AS name, user_id, created, common, oracle_maintained FROM all_users WHERE oracle_maintained = 'N' ORDER BY username
 -- @statement: roles

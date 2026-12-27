@@ -4,6 +4,7 @@
 EXEC master.dbo.xp_readerrorlog 0, 1, ${contains}, NULL, NULL, NULL, N'desc'
 
 -- @family: postgresql
+-- @source: log_file
 -- @requires: pg_read_server_files or superuser; logging_collector = on (Docker images log to stderr by default)
 -- @maxCellChars: 300000
 SELECT pg_current_logfile() AS log_file,
@@ -18,10 +19,11 @@ ORDER BY LOGGED DESC
 LIMIT ${limit}
 
 -- @family: mariadb
--- @note: MariaDB has no SQL view of the error log; this is the file to read on the server host.
+-- @note: MariaDB has no SQL view of the error log; this is the file to read on the server host. An empty name: the server writes to its standard error output (for example the container log).
 SELECT @@log_error AS log_error_file
 
 -- @family: oracle
+-- @note: Entries of the last 7 days.
 -- @requires: SELECT on V$DIAG_ALERT_EXT, which SELECT_CATALOG_ROLE does not include: as SYS, GRANT SELECT ON SYS.V_$DIAG_ALERT_EXT TO <user>
 SELECT originating_timestamp, message_level, SUBSTR(message_text, 1, 2000) AS message
 FROM v$diag_alert_ext
