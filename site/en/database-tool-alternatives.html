@@ -156,8 +156,8 @@
   <section class="sect" id="move">
     <h2>Bring your connections along</h2>
     <div class="body">
-      <p>In Chromite, File &gt; Import Connections &gt; From Another Tool reads connection files from Oracle SQL Developer, Toad, DataGrip, DbVisualizer, pgAdmin 4, Navicat, SQuirreL SQL and MySQL Workbench. Most passwords are not carried over, so you enter them again the first time you connect.</p>
-      <p>It cannot read connection files from DBeaver or HeidiSQL. For those, list the name, driver, host, port, database and user in a CSV file and import that.</p>
+      <p>In Chromite, File &gt; Import Connections &gt; From Another Tool reads connection files from Oracle SQL Developer, Toad, DataGrip, DbVisualizer, pgAdmin 4, Navicat, SQuirreL SQL, MySQL Workbench, SQL Server Management Studio, HeidiSQL and DBeaver. Most passwords are not carried over, so you enter them again the first time you connect.</p>
+      <p>For DBeaver, choose <code>.dbeaver/data-sources.json</code> in the project folder; HeidiSQL on Windows writes its file with File &gt; Export settings, and SQL Server Management Studio with Tasks &gt; Export on a group in Registered Servers. For any other tool, list the name, driver, host, port, database and user in a CSV file and import that.</p>
     </div>
   </section>
 
@@ -185,12 +185,13 @@
   <section class="sect" id="sources">
     <h2>Sources and trademarks</h2>
     <div class="body">
-      <p>These pages were checked on December 24, 2026. The Orange page is in Korean.</p>
+      <p>These pages were checked on December 24, 2026, and the ones on connection files on December 28. The Orange page is in Korean.</p>
       <ul>
-        <li>DBeaver: <a href="https://dbeaver.io/about/">About</a> (license, plugins), <a href="https://dbeaver.io/download/">Download</a> (version, operating systems), <a href="https://dbeaver.com/company/">company history</a>, <a href="https://dbeaver.com/switch-to-dbeaver-pro/">comparison with PRO</a> (task scheduling, support), <a href="https://github.com/dbeaver/dbeaver">GitHub repository</a> (NoSQL), <a href="https://dbeaver.com/docs/dbeaver/Driver-Manager/">Driver Manager</a>, <a href="https://dbeaver.com/docs/dbeaver/Auto-and-Manual-Commit-Modes/">transaction modes</a>, <a href="https://dbeaver.com/docs/dbeaver/PGDebugger/">PostgreSQL debugger</a></li>
+        <li>DBeaver: <a href="https://dbeaver.io/about/">About</a> (license, plugins), <a href="https://dbeaver.io/download/">Download</a> (version, operating systems), <a href="https://dbeaver.com/company/">company history</a>, <a href="https://dbeaver.com/switch-to-dbeaver-pro/">comparison with PRO</a> (task scheduling, support), <a href="https://github.com/dbeaver/dbeaver">GitHub repository</a> (NoSQL), <a href="https://dbeaver.com/docs/dbeaver/Driver-Manager/">Driver Manager</a>, <a href="https://dbeaver.com/docs/dbeaver/Auto-and-Manual-Commit-Modes/">transaction modes</a>, <a href="https://dbeaver.com/docs/dbeaver/PGDebugger/">PostgreSQL debugger</a>, <a href="https://dbeaver.com/docs/dbeaver/Admin-Manage-Connections/">connections</a> (connection file)</li>
         <li>DataGrip: <a href="https://www.jetbrains.com/datagrip/">product page</a> (databases, free non-commercial use), <a href="https://www.jetbrains.com/datagrip/download/">download</a> (Mac), <a href="https://www.jetbrains.com/help/datagrip/jdbc-drivers.html">JDBC drivers</a></li>
         <li>Navicat: <a href="https://help.navicat.com/hc/en-us/articles/34528864643609-Is-Navicat-Premium-Lite-can-be-used-in-commercial">commercial use of Premium Lite</a> and its <a href="https://www.navicat.com/en/download/navicat-premium-lite">download</a> (number of users, operating systems), <a href="https://www.navicat.com/en/products/navicat-premium">Navicat Premium</a> (databases)</li>
-        <li>HeidiSQL: <a href="https://www.heidisql.com/">product page</a>, <a href="https://www.heidisql.com/help.php">help</a> (Mac, Oracle)</li>
+        <li>HeidiSQL: <a href="https://www.heidisql.com/">product page</a>, <a href="https://www.heidisql.com/help.php">help</a> (Mac, Oracle, connection file)</li>
+        <li>SQL Server Management Studio: <a href="https://learn.microsoft.com/en-us/ssms/register-servers/export-registered-server-information-sql-server-management-studio">exporting registered servers</a> (connection file)</li>
         <li>Oracle SQL Developer: <a href="https://www.oracle.com/database/sqldeveloper/">product page</a>, <a href="https://www.oracle.com/database/sqldeveloper/technologies/download/">download</a></li>
         <li>Toad for Oracle: <a href="https://support-public.cfm.quest.com/82280_ToadForOracle_2026_R1_ReleaseNotes.pdf">2026 R1 release notes (PDF)</a> (what is missing on a Mac)</li>
         <li>Orange: <a href="https://www.warevalley.com/ko/product/orange">product page</a></li>

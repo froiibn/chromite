@@ -156,8 +156,8 @@
   <section class="sect" id="move">
     <h2>쓰던 연결 옮기기</h2>
     <div class="body">
-      <p>Chromite의 파일 &gt; 연결 가져오기 &gt; 다른 도구에서 메뉴는 Oracle SQL Developer, Toad, DataGrip, DbVisualizer, pgAdmin 4, Navicat, SQuirreL SQL, MySQL Workbench의 연결 파일을 읽습니다. 암호는 대부분 옮겨지지 않아 처음 연결할 때 다시 넣어야 합니다.</p>
-      <p>DBeaver와 HeidiSQL의 연결 파일은 바로 읽지 못합니다. 이름, 드라이버, 호스트, 포트, 데이터베이스, 사용자를 CSV 파일로 정리해 가져오세요.</p>
+      <p>Chromite의 파일 &gt; 연결 가져오기 &gt; 다른 도구에서 메뉴는 Oracle SQL Developer, Toad, DataGrip, DbVisualizer, pgAdmin 4, Navicat, SQuirreL SQL, MySQL Workbench, SQL Server Management Studio, HeidiSQL, DBeaver의 연결 파일을 읽습니다. 암호는 대부분 옮겨지지 않아 처음 연결할 때 다시 넣어야 합니다.</p>
+      <p>DBeaver는 프로젝트 폴더의 <code>.dbeaver/data-sources.json</code>을 고르고, Windows용 HeidiSQL은 File &gt; Export settings로, SQL Server Management Studio는 Registered Servers의 그룹에서 Tasks &gt; Export로 파일을 만듭니다. 그 밖의 도구는 이름, 드라이버, 호스트, 포트, 데이터베이스, 사용자를 CSV 파일로 정리해 가져오세요.</p>
     </div>
   </section>
 
@@ -185,12 +185,13 @@
   <section class="sect" id="sources">
     <h2>출처와 상표</h2>
     <div class="body">
-      <p>아래 페이지를 2026년 12월 24일에 확인했습니다. Orange 페이지만 한국어이고 나머지는 영문입니다.</p>
+      <p>아래 페이지를 2026년 12월 24일에, 연결 파일에 관한 페이지는 12월 28일에 확인했습니다. Orange 페이지만 한국어이고 나머지는 영문입니다.</p>
       <ul>
-        <li>DBeaver: <a href="https://dbeaver.io/about/">소개</a>(라이선스, 플러그인), <a href="https://dbeaver.io/download/">다운로드</a>(버전, 운영체제), <a href="https://dbeaver.com/company/">회사 연혁</a>, <a href="https://dbeaver.com/switch-to-dbeaver-pro/">유료판 비교</a>(작업 예약, 기술 지원), <a href="https://github.com/dbeaver/dbeaver">GitHub 저장소</a>(NoSQL), <a href="https://dbeaver.com/docs/dbeaver/Driver-Manager/">드라이버 관리자</a>, <a href="https://dbeaver.com/docs/dbeaver/Auto-and-Manual-Commit-Modes/">트랜잭션 모드</a>, <a href="https://dbeaver.com/docs/dbeaver/PGDebugger/">PostgreSQL 디버거</a></li>
+        <li>DBeaver: <a href="https://dbeaver.io/about/">소개</a>(라이선스, 플러그인), <a href="https://dbeaver.io/download/">다운로드</a>(버전, 운영체제), <a href="https://dbeaver.com/company/">회사 연혁</a>, <a href="https://dbeaver.com/switch-to-dbeaver-pro/">유료판 비교</a>(작업 예약, 기술 지원), <a href="https://github.com/dbeaver/dbeaver">GitHub 저장소</a>(NoSQL), <a href="https://dbeaver.com/docs/dbeaver/Driver-Manager/">드라이버 관리자</a>, <a href="https://dbeaver.com/docs/dbeaver/Auto-and-Manual-Commit-Modes/">트랜잭션 모드</a>, <a href="https://dbeaver.com/docs/dbeaver/PGDebugger/">PostgreSQL 디버거</a>, <a href="https://dbeaver.com/docs/dbeaver/Admin-Manage-Connections/">연결</a>(연결 파일)</li>
         <li>DataGrip: <a href="https://www.jetbrains.com/datagrip/">제품 페이지</a>(데이터베이스, 비상업용 무료), <a href="https://www.jetbrains.com/datagrip/download/">다운로드</a>(Mac), <a href="https://www.jetbrains.com/help/datagrip/jdbc-drivers.html">JDBC 드라이버</a></li>
         <li>Navicat: Premium Lite의 <a href="https://help.navicat.com/hc/en-us/articles/34528864643609-Is-Navicat-Premium-Lite-can-be-used-in-commercial">업무용 사용 조건</a>과 <a href="https://www.navicat.com/en/download/navicat-premium-lite">다운로드</a>(인원, 운영체제), <a href="https://www.navicat.com/en/products/navicat-premium">Navicat Premium</a>(데이터베이스)</li>
-        <li>HeidiSQL: <a href="https://www.heidisql.com/">제품 페이지</a>, <a href="https://www.heidisql.com/help.php">도움말</a>(Mac, Oracle)</li>
+        <li>HeidiSQL: <a href="https://www.heidisql.com/">제품 페이지</a>, <a href="https://www.heidisql.com/help.php">도움말</a>(Mac, Oracle, 연결 파일)</li>
+        <li>SQL Server Management Studio: <a href="https://learn.microsoft.com/en-us/ssms/register-servers/export-registered-server-information-sql-server-management-studio">등록된 서버 내보내기</a>(연결 파일)</li>
         <li>Oracle SQL Developer: <a href="https://www.oracle.com/database/sqldeveloper/">제품 페이지</a>, <a href="https://www.oracle.com/database/sqldeveloper/technologies/download/">다운로드</a></li>
         <li>Toad for Oracle: <a href="https://support-public.cfm.quest.com/82280_ToadForOracle_2026_R1_ReleaseNotes.pdf">2026 R1 릴리스 노트(PDF)</a>(Mac에서 빠지는 기능)</li>
         <li>Orange: <a href="https://www.warevalley.com/ko/product/orange">제품 페이지</a></li>
