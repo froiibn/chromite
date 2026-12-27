@@ -150,12 +150,21 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
 
     /**
      * The wall time and offset of a timestamp in the JVM's zone as java.util.Date has them: the Julian calendar before
-     * 1582, and before 1900 the zone's offset, not its local mean time. Servers have no leap day that only the Julian
-     * calendar has (1500-02-29): such a time is told in the nearest offset where it is another day.
+     * 1582, and before 1900 the zone's offset, not its local mean time.
      */
     @NotNull
     public static OffsetDateTime toOffsetDateTime(@NotNull Timestamp timestamp) {
-        int offset = TimeZone.getDefault().getOffset(timestamp.getTime());
+        return toOffsetDateTime(timestamp, TimeZone.getDefault().getOffset(timestamp.getTime()));
+    }
+
+    /**
+     * The wall time of a timestamp at an offset, in the calendar of java.util.Date. Servers have no leap day that only the
+     * Julian calendar has (1500-02-29): such a time is told in the nearest offset where it is another day.
+     *
+     * @param offset in milliseconds
+     */
+    @NotNull
+    public static OffsetDateTime toOffsetDateTime(@NotNull Timestamp timestamp, int offset) {
         Calendar wall = new GregorianCalendar(TimeZone.getTimeZone(ZoneOffset.UTC));
         wall.setTimeInMillis(timestamp.getTime() + offset);
         if (!Year.isLeap(getIsoYear(wall)) && wall.get(Calendar.MONTH) == Calendar.FEBRUARY && wall.get(Calendar.DAY_OF_MONTH) == 29) {

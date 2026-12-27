@@ -71,6 +71,8 @@ import java.util.Date;
  *   exception, often "null" (task 949, docs/chromite/swing-data-transfer.md "값이 될 수 없는 것").
  * - 2026-12-28 Chromite: a typed time of day no longer goes into a TIMESTAMP column on 1970-01-01, it is refused. A text
  *   with a zone becomes a Timestamp in every database, not only in PostgreSQL (task 941, docs/chromite/date-input.md).
+ * - 2026-12-28 Chromite: a value with an offset before 1582 keeps its date when it is bound as a Timestamp. The instant moved
+ *   it by the difference of the calendars (task 948, docs/chromite/offset-seconds.md).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -337,9 +339,9 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         } else if (value instanceof LocalDateTime localDateTime) {
             return Timestamp.valueOf(localDateTime);
         } else if (value instanceof OffsetDateTime offsetDateTime) {
-            return Timestamp.from(offsetDateTime.toInstant());
+            return DateTimeDataFormatter.toTimestamp(offsetDateTime);
         } else if (value instanceof ZonedDateTime zonedDateTime) {
-            return Timestamp.from(zonedDateTime.toInstant());
+            return DateTimeDataFormatter.toTimestamp(zonedDateTime.toOffsetDateTime());
         } else if (value instanceof LocalTime localTime) {
             return Timestamp.valueOf(localTime.atDate(LocalDate.EPOCH));
         } else if (value instanceof OffsetTime offsetTime) {
