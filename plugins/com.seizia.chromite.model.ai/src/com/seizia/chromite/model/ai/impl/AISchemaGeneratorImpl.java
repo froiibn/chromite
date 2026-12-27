@@ -52,6 +52,7 @@ import java.util.stream.Collectors;
  *
  * 변경 이력:
  * - 2026-12-24 표 정의와 주석의 비밀번호를 가림({@link AISecretMask}) (작업 703)
+ * - 2026-12-27 뷰의 본문에 든 연결 문자열의 비밀번호를 가림(dblink, OPENDATASOURCE) (결함 811)
  */
 public class AISchemaGeneratorImpl implements AISchemaGenerator {
     private static final Log log = Log.getLog(AISchemaGeneratorImpl.class);
@@ -73,7 +74,8 @@ public class AISchemaGeneratorImpl implements AISchemaGenerator {
                 false
             );
             // A view's definition is SQL the user wrote; a table's may hold a remote server's password
-            DBStructUtils.addDDLLine(ddl, DBUtils.isView(entity) ? tableDDL : AISecretMask.maskDefinition(tableDDL));
+            DBStructUtils.addDDLLine(ddl, DBUtils.isView(entity)
+                ? AISecretMask.maskStatements(tableDDL) : AISecretMask.maskDefinition(tableDDL));
         } else {
             generateCustomDDL(monitor, executionContext, options, entity, ddl);
             ddl.append(SQLConstants.DEFAULT_STATEMENT_DELIMITER).append(GeneralUtils.getDefaultLineSeparator());

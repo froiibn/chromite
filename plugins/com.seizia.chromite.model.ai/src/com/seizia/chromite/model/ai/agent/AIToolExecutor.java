@@ -134,6 +134,8 @@ import java.util.function.Consumer;
  *   갔다 (작업 773, docs/chromite/ai-agent.md "드라이버가 구현하지 않은 메타데이터")
  * - 2026-12-27 UPDATE·DELETE 하나를 실행하는 호출({@link AIToolRowChange.Provider})의 질문에 바뀔 행과 되돌리기 스크립트를 넘기고, 저장한
  *   파일의 이름과 행 수를 결과와 감사 기록에 담음. 실행하지 않은 호출의 스크립트는 지움 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 결과와 오류에 든 문장의 비밀번호를 여기서 한 번 가림: 쿼리 기록·쿼리 창·세션·루틴의 문장이 그대로 AI 제공자로 갔다. 가린 글을 받은
+ *   모델이 {@code ***}를 비밀번호로 적은 쓰기 호출은 거절함 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  */
 public final class AIToolExecutor {
 
@@ -257,6 +259,12 @@ public final class AIToolExecutor {
                     break;
                 }
                 access = callAccess;
+                if (access.isWrite() && args.values().stream().anyMatch(
+                    value -> value instanceof String text && AISecretMask.hasPlaceholder(text))) {
+                    throw new AIToolArgumentException("The text has *** in the place of a password or key that Chromite hides from you. " +
+                        "Nothing was run or changed: *** would replace the real one. Leave that statement to the user, or open it with " +
+                        "openInEditor so that the user fills in the password");
+                }
                 writes = instance instanceof AIToolWritesClassifier writesClassifier
                     ? writesClassifier.classifyWrites(context, args)
                     : tool.getWrites();
@@ -757,13 +765,16 @@ public final class AIToolExecutor {
     ) {
         long duration = System.currentTimeMillis() - start;
         String toolId = audit.tool();
-        // A failed connect names the connection URL, which may hold a password the user typed into it
-        String message = AISecretMask.maskNullable(error);
+        // A failed connect names the connection URL, which may hold a password the user typed into it, and a server quotes
+        // the statement near the error
+        String message = error == null ? null : AISecretMask.maskError(error,
+            args.values().stream().filter(String.class::isInstance).map(String.class::cast).toList());
+        String result = text == null ? null : maskResult(text);
         AIToolAuditLog.getInstance().append(AIToolAuditLog.newEntry(
             audit.client(), toolId, audit.operation(), access, connection, args, decision, outcome, duration, message,
             resolution == null ? null : resolution.action(), resolution == null ? 0 : resolution.count(), undoScript));
-        if (outcome == AIToolOutcome.SUCCESS && text != null) {
-            return fit(withResolution(withUndoScript(new AIToolCallResult(outcome, access, text, undoScript)), resolution));
+        if (outcome == AIToolOutcome.SUCCESS && result != null) {
+            return fit(withResolution(withUndoScript(new AIToolCallResult(outcome, access, result, undoScript)), resolution));
         }
         JsonObject json = new JsonObject();
         json.addProperty("error", message == null ? outcome.name() : message);
@@ -773,10 +784,27 @@ public final class AIToolExecutor {
             json.addProperty("policy", decision.permission().name());
             json.addProperty("policyReason", decision.reason());
         }
-        if (text != null) {
-            addPartialResult(json, text);
+        if (result != null) {
+            addPartialResult(json, result);
         }
         return fit(withResolution(withUndoScript(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(json), undoScript)), resolution));
+    }
+
+    /**
+     * The result text with the credentials masked that the statements in it hold: every tool's result goes to the AI provider
+     * or the MCP client through here. A result without one stays as the tool wrote it.
+     */
+    @NotNull
+    private static String maskResult(@NotNull String text) {
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(text);
+        } catch (RuntimeException e) {
+            return AISecretMask.maskStatements(text);
+        }
+        String before = RESULT_GSON.toJson(parsed);
+        String masked = RESULT_GSON.toJson(AISecretMask.maskJson(parsed));
+        return masked.equals(before) ? text : masked;
     }
 
     /**

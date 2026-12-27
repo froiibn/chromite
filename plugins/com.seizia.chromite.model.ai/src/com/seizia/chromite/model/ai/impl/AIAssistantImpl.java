@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.*;
 import com.seizia.chromite.model.ai.agent.AIAgentProviders;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolCallResult;
 import com.seizia.chromite.model.ai.agent.AIToolClient;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
@@ -60,6 +61,7 @@ import java.util.stream.Collectors;
  *   (docs/chromite/ai-agent.md "2단계(채팅 화면) 인터페이스")
  * - 2026-12-24 제공자가 없는 대화의 요청을 맨 먼저 설정한 제공자 대신 고른 제공자로 보내고, 요청을 로그에 남길지를 요청을 받는 제공자의 설정으로
  *   정함 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
+ * - 2026-12-27 로그에 남기는 요청·응답·함수 호출에서 문장의 비밀번호를 가림 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  */
 public class AIAssistantImpl implements AIAssistant {
     private static final Log log = Log.getLog(AIAssistantImpl.class);
@@ -273,7 +275,7 @@ public class AIAssistantImpl implements AIAssistant {
 
         if (isLoggingEnabled(profile)) {
             log.debug("AI chat request (" + getEngineInfo(profile, engine) + "):\n"
-                + CommonUtils.addTextIndent(request.getMessages().toString(), LOG_INDENT));
+                + CommonUtils.addTextIndent(AISecretMask.maskStatements(request.getMessages().toString()), LOG_INDENT));
             log.debug("AI chat request functions: " + request.getFunctions().stream().map(AIFunctionDescriptor::getId).toList());
 
             AIDatabaseContext context = functionContext.getContext();
@@ -457,7 +459,7 @@ public class AIAssistantImpl implements AIAssistant {
         if (isLoggingEnabled(profile)) {
             log.debug("Call AI function " + functionCall.getFunctionName() + "(" +
                 functionCall.getArguments().entrySet().stream()
-                    .map(e -> e.getKey() + "=" + e.getValue())
+                    .map(e -> e.getKey() + "=" + AISecretMask.maskStatements(String.valueOf(e.getValue())))
                     .collect(Collectors.joining(",")) +
                 ")");
         }
@@ -540,13 +542,14 @@ public class AIAssistantImpl implements AIAssistant {
             boolean loggingEnabled = isLoggingEnabled(profile);
             if (loggingEnabled) {
                 log.debug("AI request (" + getEngineInfo(profile, engine) + "):\n"
-                    + CommonUtils.addTextIndent(request.getMessages().toString(), LOG_INDENT));
+                    + CommonUtils.addTextIndent(AISecretMask.maskStatements(request.getMessages().toString()), LOG_INDENT));
             }
 
             AIEngineResponse completionResponse = callWithRetry(() -> engine.requestCompletion(monitor, request));
 
             if (loggingEnabled) {
-                log.debug("AI response:\n" + CommonUtils.addTextIndent(completionResponse.toString(), LOG_INDENT));
+                log.debug("AI response:\n" +
+                    CommonUtils.addTextIndent(AISecretMask.maskStatements(completionResponse.toString()), LOG_INDENT));
             }
 
             return completionResponse;

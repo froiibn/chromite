@@ -48,7 +48,8 @@ import java.util.Map;
  *     <li>한 호출 = JSON 한 줄 덧붙이기. 앱이 비정상 종료되어도 그때까지의 기록이 남고, 파일 전체를 다시 쓰지 않는다
  *     (Swing 쿼리 기록 {@code QueryHistory}와 같은 방식).</li>
  *     <li>10 MB를 넘으면 {@code audit.1.jsonl}로 바꾸고 새로 시작한다. 하나만 보관해 디스크를 무한히 쓰지 않는다.</li>
- *     <li>인수의 비밀은 {@link #maskSecrets}로 지운다. 확인 요청에도 같은 함수를 쓴다.</li>
+ *     <li>이름이 비밀인 인수는 {@link #maskSecrets}로 지운다. 확인 요청에도 같은 함수를 쓴다. 문장에 적힌 비밀번호는 기록에서만 가린다
+ *     ({@link AISecretMask#maskStatements}): 확인 창은 사용자가 허락할 문장을 그대로 보여야 한다.</li>
  *     <li>트랜잭션 질문에 Commit / Roll back으로 답했으면 그 답을 {@code transactionsBeforeCall}로 남긴다. 그런 호출의 정책 판정은 대개
  *     AUTO라, 이것이 없으면 사용자가 물음을 받고 무엇을 골랐는지 기록에 없다.</li>
  * </ul>
@@ -64,6 +65,8 @@ import java.util.Map;
  * - 2026-12-21 2,000자를 넘는 인수를 두 반쪽 문자 사이에서 자르지 않음({@link AITextUtils#characterEnd}). 반쪽이 남으면 기록 줄을 UTF-8로
  *   쓰지 못해 그 호출의 기록이 통째로 빠졌다 (결함 654, docs/chromite/ai-agent.md "감사 기록")
  * - 2026-12-27 호출의 되돌리기 스크립트({@code undoScript}: 파일 이름과 행 수)를 기록함 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 인수의 문장에 적힌 비밀번호를 가림: {@code runSql}의 {@code CREATE USER ... IDENTIFIED BY}가 그대로 남았다 (결함 811,
+ *   docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  */
 public final class AIToolAuditLog {
 
@@ -187,7 +190,7 @@ public final class AIToolAuditLog {
             access,
             connection == null ? null : connection.getId(),
             connection == null ? null : connection.getName(),
-            maskSecrets(arguments),
+            maskSecrets(maskStatements(arguments)),
             decision == null ? null : decision.permission(),
             decision == null ? null : decision.reason(),
             outcome,
@@ -244,6 +247,35 @@ public final class AIToolAuditLog {
             log.warn("Can't read the AI tool audit log " + file, e);
         }
         return result;
+    }
+
+    // Before the long ones are cut: a cut statement may have lost what tells its password
+    @NotNull
+    private static Map<String, Object> maskStatements(@NotNull Map<String, Object> arguments) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        arguments.forEach((name, value) -> result.put(name, maskStatements(value)));
+        return result;
+    }
+
+    @Nullable
+    private static Object maskStatements(@Nullable Object value) {
+        if (value instanceof String text) {
+            return AISecretMask.maskStatements(text);
+        }
+        if (value instanceof JsonElement json) {
+            return AISecretMask.maskJson(json.deepCopy());
+        }
+        if (value instanceof List<?> list) {
+            List<Object> result = new ArrayList<>(list.size());
+            list.forEach(item -> result.add(maskStatements(item)));
+            return result;
+        }
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            map.forEach((name, item) -> result.put(String.valueOf(name), maskStatements(item)));
+            return result;
+        }
+        return value;
     }
 
     /**

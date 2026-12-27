@@ -24,6 +24,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.ai.AITextUtils;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import org.w3c.dom.Document;
@@ -62,6 +63,7 @@ import java.util.Set;
  *   상태 절)을 자를 때 두 반쪽 문자를 가르지 않음: 모두 {@link #truncate}나 {@link AITextUtils#characterEnd}로 자름
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
+ * - 2026-12-27 루틴 원문의 비밀번호를 줄 번호를 붙이기 전에 가림 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  */
 final class DiagnosticPostProcessor {
 
@@ -166,9 +168,10 @@ final class DiagnosticPostProcessor {
         }
     }
 
+    // The credentials are masked before the line numbers stand between the words of a statement
     @NotNull
     static String numbered(@NotNull String text) {
-        String[] lines = text.split("\\R", -1);
+        String[] lines = AISecretMask.maskStatements(text).split("\\R", -1);
         int width = String.valueOf(lines.length).length();
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < lines.length; i++) {
