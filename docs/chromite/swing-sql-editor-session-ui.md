@@ -810,6 +810,33 @@ Snowflake 드라이버의 `USE DATABASE "?"`는 쓰이지 않는다(자기 문�
 - `SQLServerDialect.quoteIdentifier`는 옛 Sybase에도 `[ ]`를 쓴다.
 - Mimer의 대체 경로는 다시 여는 세션에서 쓰이지 않는다. Doris의 쓰이지 않는 접근자도 그대로다.
 
+## 읽기가 옮기던 카탈로그 (2026-12-27, 작업 868)
+
+- 증상: 메타데이터 연결을 따로 열지 않는 StarRocks 연결(단일 연결, 메타데이터 연결 "Never")에서 탐색기로 다른 카탈로그를 펼치면 쿼리 창의 세션이 그 카탈로그로 옮겨 갔다.
+  창은 옛 이름을 보이고, 다음 문장은 다른 카탈로그에서 실행됐다. `SET CATALOG`가 현재 DB를 비우는 서버에서는 같은 카탈로그를 펼쳐도 현재 DB가 없어졌다.
+- 원인: 데이터베이스·테이블·열·DDL을 읽기 전에 `StarRocksUtils.setCatalogContext`가 `SET CATALOG`로 세션을 옮기고 되돌리지 않았다. 서버 소스에서 3.0의 `SET CATALOG`는
+  현재 DB 이름을 두고, 3.5는 비운다(`ConnectContext.changeCatalog`).
+- 고친 것: 세션을 옮기지 않고 문장에 카탈로그를 적는다. 되돌리는 방법은 쓰지 않았다. 현재 카탈로그를 모르는 서버가 있고(`CATALOG()`), 준비한 문장은 나중에 실행되며, 되돌리기가 실패할 수 있다.
+
+| 읽는 것 | 전 | 후 |
+|---|---|---|
+| 데이터베이스 | `SET CATALOG c`, `SHOW DATABASES` | `SHOW DATABASES FROM c` |
+| 테이블·뷰 | `SET CATALOG c`, `… FROM information_schema.tables`(내부 카탈로그는 `materialized_views`도) | `… FROM c.information_schema.tables` |
+| 열 | `SET CATALOG c`, `… FROM information_schema.columns` | `… FROM c.information_schema.columns` |
+| 테이블·뷰·구체화된 뷰의 DDL | `SET CATALOG c`, `SHOW CREATE … c.db.t` | `SHOW CREATE … c.db.t` |
+
+- 근거: 매뉴얼은 `SHOW DATABASES [FROM <catalog_name>]`과 다른 카탈로그의 `catalog_name.database_name.table_name`을 적는다. `SHOW CREATE`의 세 부분 이름은 매뉴얼에는 없고(`[db_name.]table_name`)
+  문법(`qualifiedName`)에 있다. 앱은 전부터 세 부분을 보냈다. `SHOW DATABASES FROM`은 2.3부터, `SET CATALOG`는 2.5부터 문법에 있어, 전에 읽던 버전은 모두 읽는다. 서버는 이름에 카탈로그가
+  없을 때만 현재 카탈로그를 채우므로(`TableName.normalization`) 두 글은 같은 테이블을 가리킨다.
+- 확인: 카탈로그 3개를 흉내 내는 시험 드라이버(3.5처럼 `SET CATALOG`가 현재 DB를 비움)로 앱에서 모두 펼치고 DDL을 읽었다. 읽은 이름과 DDL은 전후가 같다.
+
+| 상황(창은 default_catalog.b) | 전: 서버 | 후: 서버 |
+|---|---|---|
+| 메타데이터 연결 "Never", 카탈로그 셋을 모두 펼침 | 마지막 카탈로그.(없음) | default_catalog.b |
+| 메타데이터 연결 "Default" | default_catalog.b | default_catalog.b |
+
+- 서버가 없어 진짜 StarRocks에서는 확인하지 못했다.
+
 ## 개체에서 연 창의 DB (2026-11-28)
 
 **보고("다른 곳에서 바뀐 세션의 DB"의 범위 밖, 중간 확신):** "모든 데이터베이스 표시"를 켠 PostgreSQL에서 다른 데이터베이스의 표나 노드에서
@@ -2361,3 +2388,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   연결의 DB 선택, "기본값으로 설정", 새 쿼리 창, 자동 완성.
 - 2026-12-27 `chromite/task-804-default-name-quoting`(작업 804): "고른 이름을 보내는 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `query-set-active-db`가 있는 모든 드라이버와
   Doris·StarRocks·Snowflake·DuckDB 연결의 DB 선택, "기본값으로 설정", 새 쿼리 창, Invalidate/Reconnect, 끊긴 세션 다시 열기, 연결 설정의 기본 DB·스키마.
+- 2026-12-27 `chromite/task-868-starrocks-catalog-back`(작업 868): "읽기가 옮기던 카탈로그". 서버가 없어 확인하지 못함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: StarRocks 연결의
+  탐색기(카탈로그·DB·테이블·뷰·구체화된 뷰·열), DDL 보기, 자동 완성, 단일 연결의 쿼리 창이 도는 곳.

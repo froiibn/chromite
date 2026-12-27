@@ -29,7 +29,6 @@ import com.seizia.chromite.ext.generic.model.GenericTableColumn;
 import com.seizia.chromite.ext.generic.model.GenericView;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
-import com.seizia.chromite.ext.starrocks.StarRocksUtils;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -46,6 +45,12 @@ import java.util.Map;
 
 /**
  * StarRocks meta model - provides StarRocks-specific metadata loading
+ *
+ * 설계: 읽는 문장마다 카탈로그 이름을 적는다. 메타데이터 연결을 따로 열지 않으면 쿼리 창과 같은 세션에서 읽으므로 그 세션의 카탈로그를 바꾸지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@code SET CATALOG}로 세션을 옮긴 뒤 읽지 않음. 되돌리지 않아 다음 문장이 다른 카탈로그에서 실행됐다. 서버에서 실행해 보지 않았다
+ *   (작업 868, docs/chromite/swing-sql-editor-session-ui.md "읽기가 옮기던 카탈로그")
  */
 public class StarRocksMetaModel extends GenericMetaModel {
 
@@ -108,11 +113,8 @@ public class StarRocksMetaModel extends GenericMetaModel {
 
         List<GenericSchema> schemas = new ArrayList<>();
         try {
-            // Switch to the catalog context
-            StarRocksUtils.setCatalogContext(session, (StarRocksDataSource) dataSource, catalog.getName());
-
-            // Load databases using SHOW DATABASES
-            try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW DATABASES")) { //$NON-NLS-1$
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SHOW DATABASES FROM " + DBUtils.getQuotedIdentifier(catalog))) { //$NON-NLS-1$
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     while (dbResult.next()) {
                         String schemaName = JDBCUtils.safeGetString(dbResult, 1);
@@ -137,9 +139,7 @@ public class StarRocksMetaModel extends GenericMetaModel {
         @Nullable String objectName
     ) throws SQLException {
         GenericCatalog catalog = owner.getCatalog();
-        if (catalog != null) {
-            StarRocksUtils.setCatalogContext(session, (StarRocksDataSource) owner.getDataSource(), catalog.getName());
-        }
+        String informationSchema = getInformationSchemaName(catalog);
 
         GenericSchema schema = owner.getSchema();
         String schemaName = schema != null ? schema.getName() : owner.getName();
@@ -157,8 +157,8 @@ public class StarRocksMetaModel extends GenericMetaModel {
                 "       CASE WHEN t.table_type = 'BASE TABLE' THEN 'BASE TABLE' ELSE 'VIEW' END as table_type, " + //$NON-NLS-1$
                 "       (mv.table_name IS NOT NULL) as is_materialized, " + //$NON-NLS-1$
                 "       t.table_comment as REMARKS " + //$NON-NLS-1$
-                "FROM information_schema.tables t " + //$NON-NLS-1$
-                "LEFT JOIN information_schema.materialized_views mv " + //$NON-NLS-1$
+                "FROM " + informationSchema + ".tables t " + //$NON-NLS-1$ //$NON-NLS-2$
+                "LEFT JOIN " + informationSchema + ".materialized_views mv " + //$NON-NLS-1$ //$NON-NLS-2$
                 "  ON t.table_schema = mv.table_schema AND t.table_name = mv.table_name " + //$NON-NLS-1$
                 "WHERE t.table_schema = ?"; //$NON-NLS-1$
         } else {
@@ -167,7 +167,7 @@ public class StarRocksMetaModel extends GenericMetaModel {
                 "       CASE WHEN t.table_type = 'BASE TABLE' THEN 'BASE TABLE' ELSE 'VIEW' END as table_type, " + //$NON-NLS-1$
                 "       FALSE as is_materialized, " + //$NON-NLS-1$
                 "       t.table_comment as REMARKS " + //$NON-NLS-1$
-                "FROM information_schema.tables t " + //$NON-NLS-1$
+                "FROM " + informationSchema + ".tables t " + //$NON-NLS-1$ //$NON-NLS-2$
                 "WHERE t.table_schema = ?"; //$NON-NLS-1$
         }
 
@@ -228,12 +228,6 @@ public class StarRocksMetaModel extends GenericMetaModel {
             throw new SQLException("Cannot load columns without specifying a table"); //$NON-NLS-1$
         }
 
-        // Switch to the catalog context
-        GenericCatalog catalog = owner.getCatalog();
-        if (catalog != null) {
-            StarRocksUtils.setCatalogContext(session, (StarRocksDataSource) owner.getDataSource(), catalog.getName());
-        }
-
         GenericSchema schema = owner.getSchema();
         String schemaName = schema != null ? schema.getName() : owner.getName();
 
@@ -247,7 +241,7 @@ public class StarRocksMetaModel extends GenericMetaModel {
             "COLUMN_DEFAULT, " + //$NON-NLS-1$
             "COLUMN_COMMENT, " + //$NON-NLS-1$
             "ORDINAL_POSITION " + //$NON-NLS-1$
-            "FROM information_schema.columns " + //$NON-NLS-1$
+            "FROM " + getInformationSchemaName(owner.getCatalog()) + ".columns " + //$NON-NLS-1$ //$NON-NLS-2$
             "WHERE table_schema = ? AND table_name = ? " + //$NON-NLS-1$
             "ORDER BY ORDINAL_POSITION"; //$NON-NLS-1$
 
@@ -295,6 +289,11 @@ public class StarRocksMetaModel extends GenericMetaModel {
             return materializedView.getObjectDefinitionText(monitor, options);
         }
         return super.getTableDDL(monitor, sourceObject, options);
+    }
+
+    @NotNull
+    private static String getInformationSchemaName(@Nullable GenericCatalog catalog) {
+        return catalog == null ? "information_schema" : DBUtils.getQuotedIdentifier(catalog) + ".information_schema"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Override
