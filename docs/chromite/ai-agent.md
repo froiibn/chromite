@@ -4049,7 +4049,42 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - `copyTable`은 MySQL·MariaDB에 `BIT(n)`을, 다른 DB에 글자 열을 만든다. 글자는 16진수(`0x05`)다. 데이터 전송과 같은 형식 매핑은 작업 904에서 다룬다.
 - 정수와 참거짓 열(작업 937): `BIGINT UNSIGNED`에 2^63 이상의 수를 넣는다. MySQL·MariaDB의 정수와 비트 열에 들어가지 않는 수는 거절한다: strict 모드가 아니면 서버가 가장 가까운 값을 저장하고 도구는 성공이라고 답했다. PostgreSQL `boolean`과 SQL Server `bit`에 주는 수는 0만 거짓이다. 전에는 1만 참이었다. MySQL·MariaDB의 `BIT(1)`은 0과 1만 받는다(작업 946). 참거짓 열에 주는 글자는 `true`, `false`, `yes`, `no`, `on`, `off`, `1`, `0`과 그 앞부분만 받고 나머지는 거절한다(작업 946). 전에는 `1`, `t`, `true`, `y`, `yes`가 아니면 거짓이 되었다. 까닭은 [swing-data-transfer.md](swing-data-transfer.md) "정수 열에 들어가지 않는 수".
 - 확인(MySQL 8.4, MariaDB 11.8): 위 다섯 도구와 `deleteRows`(`BIT(64)` 키), 최댓값과 NULL, 맨 위 비트, PostgreSQL `bit(8)`에서 `BIT(8)`로.
-- 남은 것: PostgreSQL `bit` 열에 넣는 값은 전처럼 서버가 거절한다. MySQL의 `BOOLEAN`(`TINYINT(1)`)에 JSON `true`를 주면 전처럼 오류이고, 그래서 `BIT(1)` 열이 있는 테이블의 MySQL과 MariaDB 사이 `copyTable`도 실패한다.
+- PostgreSQL의 `bit`과 `varbit`은 비트의 글(`0110`)과 JSON의 `true`, `false`, 1, 0을 받는다(작업 972). 다른 수는 거절한다: 10이 수인지 두 비트인지 알 수 없다.
+- 남은 것: MySQL의 `BOOLEAN`(`TINYINT(1)`)에 JSON `true`를 주면 전처럼 오류다.
+
+## 복사하고 내보내는 값 (작업 972, 2026-12-28)
+
+- 증상: `copyTable`이 다른 값을 저장하고 성공이라고 답했다. 원인은 셋이다: 드라이버 객체의 `toString()`을 값으로 썼고, 이진 값을 읽기 도구가 보이는 글(`0x00ff`)로 바꿔 넘겼고, 만드는 열이 원본의 소수 초와 길이를 잃었다.
+  `exportData`와 읽기 도구도 값을 같은 곳(`AgentJson.readObject`)에서 읽어 앞의 원인이 같다.
+
+| 값 | 전 | 지금 |
+|---|---|---|
+| 이진 값 | SQLite·MySQL·MariaDB의 이진 열에 글 `0x00ff41`이 저장됨. PostgreSQL·SQL Server·Oracle은 오류 | 같은 바이트. 글 열에는 `0x00ff41` |
+| PostgreSQL `xml`, Oracle `XMLTYPE`·`BLOB` | `org.postgresql.jdbc.PgSQLXML@…` | 값 |
+| MySQL `JSON`(MariaDB 드라이버) | `0x7b2261…`, 읽기 도구와 JSON 파일은 오류 | JSON 글 |
+| 시각의 소수부 `10:20:30.5` | `10:20:30` | `10:20:30.5` |
+| PostgreSQL `timetz` `10:20:30-03:30` | 앱의 시간대로 옮긴 `22:50:30`. 오프셋이 없음 | 그대로. 다른 DB에는 글 열을 만듦 |
+| MySQL·MariaDB `TIME` `100:20:30.5`, `-10:20:30.5` | `04:20:30`, `13:39:29` | 그대로. 하루의 시각만 받는 대상은 거절 |
+| PostgreSQL `time` `24:00:00` | `00:00:00` | 그대로(PostgreSQL·MySQL·MariaDB). 다른 대상은 거절 |
+| MySQL·MariaDB `YEAR` 2007 | `2007-01-01` | 2007 |
+| 빈 글 | NULL | 빈 글. Oracle은 빈 글을 NULL로 저장한다 |
+| 글 열에 넣는 0시 | `2024-02-29 00:00:00.0` | `2024-02-29 00:00:00` |
+| PostgreSQL `money` | 천 단위 쉼표가 있으면 오류 | 서버가 쓰는 글 `$1,234.56`. 다른 DB에는 글 열을 만듦 |
+| MySQL·MariaDB에 만드는 시각 열 | `DATETIME`, `TIME`: 소수 초를 버리거나 반올림 | `DATETIME(6)`, `TIME(6)`. 같은 DB에서는 원본의 자릿수 |
+| `BIGINT UNSIGNED` 2^63 이상 | SQLite에서 가까운 실수, 다른 DB는 오류 | 다른 DB에 `DECIMAL(20)`(Oracle `NUMBER(20)`)을 만듦. SQLite는 거절 |
+| PostgreSQL `bit(1)` | 글 열과 CSV에 `true` | `1`. 읽기 도구도 `bit(4)`처럼 비트의 글로 보인다 |
+| SQL Server `time(7)`에 넣는 `10:20:30.1234567` | `10:20:30.1233333`: 드라이버가 `datetime`으로 보냄 | 그대로 |
+| SQL Server `sql_variant` 안의 수와 이진 값 | 글이 됨 | 같은 형식 |
+
+- 전에 오류이던 것도 옮긴다: 참거짓을 MySQL·MariaDB·Oracle로, 같은 DB 사이의 PostgreSQL `xml`·`bit`·배열, SQL Server `varbinary(max)`·`nvarchar(max)`·`money`·`uniqueidentifier`·`hierarchyid`, Oracle `RAW`.
+- `insertRows`·`updateRows`·`importCsv`도 PostgreSQL `xml`·`money`·`timetz`·`bit`·배열, MySQL `YEAR`와 하루를 넘는 `TIME`을 받는다. `importCsv`의 빈 칸은 전처럼 NULL이다: CSV에는 둘의 구별이 없다.
+- `exportData`의 JSON 파일은 이진 값을 64바이트에서 자르지 않는다. 긴 글이 있는 테이블(SQL Server `xml`, MySQL `TEXT`, Oracle `CLOB`)을 JSON으로 내보낼 때 메모리가 모자라 실패하지 않는다: 읽기 전에 1GB를 잡았다.
+- 확인: 원본 PostgreSQL 22개, SQL Server 15개, MySQL·MariaDB 17개, Oracle 14개, SQLite 7개 형식을 여섯 대상의 새 테이블과 글 열에 넣고 서버에서 읽었다. 120,000바이트의 이진 값, CSV와 JSON 파일.
+- 남은 것:
+  - Oracle은 길이가 0인 이진 값을 NULL로 저장한다. SQLite는 `NaN`을 NULL로 저장한다.
+  - 다른 DB의 숫자, 날짜, 참거짓, 이진 열로 가는 빈 글(SQLite의 숫자 열에는 있을 수 있다)은 전처럼 NULL이 된다.
+  - `insertRows`와 `importCsv`가 이진 열에 주는 글 `0x00ff`는 전처럼 바이트로 읽지 않는다.
+  - Oracle 사이의 `INTERVAL` 열과 SQL Server 사이의 `rowversion` 열은 서버가 거절한다.
 
 ## 시간대가 있는 시각 (작업 936·957, 2026-12-28)
 
@@ -4176,6 +4211,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 972(`chromite/task-972-copy-values`): `copyTable`과 `exportData`가 값을 그대로 옮김(위 "복사하고 내보내는 값"). `AgentJson`, `AgentValues`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 시각·XML·JSON·이진 값을 읽는 모든 도구, `insertRows`·`updateRows`·`deleteRows`·`importCsv`(채팅과 MCP)
 - 2026-12-28 작업 966(`chromite/task-966-ask-float-columns`): 어느 `FLOAT` 열이 반올림되는지 묻는 일을 표의 저장과 합침("FLOAT 키로 찾는 행"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `updateRows`·`deleteRows`(채팅과 MCP)
 - 2026-12-28 작업 971(`chromite/task-971-sqlite-affinity`): `copyTable`이 SQLite 사이에서 선언된 형식을 쓰고, Oracle의 `BINARY_FLOAT`·`BINARY_DOUBLE`을 실수 열로 만듦([sqlite-type-mapping.md](sqlite-type-mapping.md)). 회귀 테스트는 실행하지 않았다.
