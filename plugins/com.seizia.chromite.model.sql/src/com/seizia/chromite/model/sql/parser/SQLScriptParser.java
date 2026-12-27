@@ -109,10 +109,20 @@ import java.util.*;
  *   뒤와 명령({@code @include}) 다음 줄에서 앞 문장이어서 {@code delete from t; |select 1}이 DELETE를 실행했고, 다음 문장으로 가기는 같은
  *   문장에 머물렀다
  *   (작업 880, docs/chromite/swing-query-commands.md "한 줄의 여러 문장과 커서")
+ * - 2026-12-28 Chromite: 배치 구분자가 있는 방언에서 프로시저·함수·트리거의 정의가 시작하는 곳({@link #findModuleDefinition}). 그 본문은 배치
+ *   끝에서만 끝난다 (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
  */
 public class SQLScriptParser {
 
     static protected final Log log = Log.getLog(SQLScriptParser.class);
+
+    // CREATE, ALTER or CREATE OR ALTER (Sybase: REPLACE) and the kinds of the modules whose body ends only with the batch
+    private static final String KEYWORD_CREATE = "CREATE";
+    private static final String KEYWORD_ALTER = "ALTER";
+    private static final String KEYWORD_REPLACE = "REPLACE";
+    private static final Set<String> BATCH_MODULE_KINDS = Set.of("PROC", "PROCEDURE", "FUNCTION", "TRIGGER");
+    // What follows the permission of that name (GRANT CREATE PROCEDURE, CREATE FUNCTION TO ...) where a definition has its name
+    private static final Set<String> AFTER_PERMISSION = Set.of(",", "TO", "FROM", ";");
 
     // The text read from a statement's start to find its prefix: a prefix with its leading comments is short
     private static final int STATEMENT_PREFIX_WINDOW = 1024;
@@ -696,6 +706,48 @@ public class SQLScriptParser {
         }
         return ArrayUtils.contains(dialect.getBlockHeaderStrings(), firstKeyword) ||
             ArrayUtils.contains(dialect.getDDLKeywords(), firstKeyword);
+    }
+
+    /**
+     * Where the first definition of a procedure, a function or a trigger starts in a batch of a dialect with batch
+     * delimiters. The body goes on to the end of the batch, with BEGIN ... END or without: no delimiter in the batch ends it.
+     * The definition is looked for by its words, because the statement before it may have no delimiter.
+     *
+     * @return the offset of CREATE or ALTER, -1 when the batch defines none
+     */
+    public static int findModuleDefinition(@NotNull SQLParserContext context, int batchStart, int batchEnd) {
+        if (context.getSyntaxManager().getBatchDelimiters().length == 0) {
+            return -1;
+        }
+        IDocument document = context.getDocument();
+        TPRuleBasedScanner scanner = context.getScanner();
+        scanner.setRange(document, batchStart, batchEnd - batchStart);
+        int definition = -1;
+        String previous = "";
+        try {
+            for (TPToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
+                if (token.isWhitespace()
+                    || token instanceof TPTokenDefault defaultToken && defaultToken.getData() == SQLTokenType.T_COMMENT) {
+                    continue;
+                }
+                String word = document.get(scanner.getTokenOffset(), scanner.getTokenLength()).toUpperCase(Locale.ENGLISH);
+                if (definition >= 0 && BATCH_MODULE_KINDS.contains(previous) && !AFTER_PERMISSION.contains(word)) {
+                    return definition;
+                }
+                boolean afterOr = definition >= 0 && SQLConstants.KEYWORD_OR.equals(previous);
+                if (KEYWORD_CREATE.equals(word) || KEYWORD_ALTER.equals(word) && !afterOr) {
+                    definition = scanner.getTokenOffset();
+                } else if (!BATCH_MODULE_KINDS.contains(word)
+                    && !(SQLConstants.KEYWORD_OR.equals(word) && KEYWORD_CREATE.equals(previous))
+                    && !(afterOr && (KEYWORD_ALTER.equals(word) || KEYWORD_REPLACE.equals(word)))) {
+                    definition = -1;
+                }
+                previous = word;
+            }
+        } catch (BadLocationException e) {
+            log.debug(e);
+        }
+        return -1;
     }
 
     /**

@@ -37,6 +37,7 @@ import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.utils.DurationFormat;
 import com.seizia.chromite.utils.DurationFormatter;
 import com.seizia.chromite.utils.RuntimeUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -88,6 +89,9 @@ import java.util.StringJoiner;
  *   (작업 895, docs/chromite/swing-database-tasks.md "값이 없는 매개변수")
  * - 2026-12-27 포함한 파일에서 난 오류와 거절에 그 파일과 줄을 붙임({@link SQLIncludedScriptException}). 전에는 작업의 스크립트만 알 수 있었다
  *   (작업 928, docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-28 포함한 파일도 작업의 스크립트처럼 나눔({@link SQLScriptBatches#extractTaskQueries}). 전에는 {@code GO} 배치를 통째로 보내, 배치 안의
+ *   문장이 실패해도 그 뒤 문장이 실행됐다. {@code GO n}이 되풀이하는 문장은 매개변수 값을 넣기 전에 원래 글로 되돌림
+ *   (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -370,7 +374,11 @@ public class SQLScriptProcessor {
             scriptContext = includedScript.getScriptContext();
             includedSource = new IncludedSource(includedScript, null);
             try {
-                this.executeScript(session, includedScript.getScriptElements(), false);
+                // The command splits its file for the query window: whole batches, which an error does not stop
+                List<SQLScriptElement> elements = SQLReadOnlyCheck.isTransactSql(session.getDataSource().getSQLDialect())
+                    ? SQLScriptBatches.extractTaskQueries(session.getDataSource(), includedScript.getText())
+                    : includedScript.getScriptElements();
+                this.executeScript(session, elements, false);
             } finally {
                 scriptContext = outerContext;
                 includedSource = outerSource;
@@ -431,6 +439,10 @@ public class SQLScriptProcessor {
      * @return false when a parameter has no value: the statement is not sent, and the script fails also when it ignores errors
      */
     private boolean fillParameters(@NotNull DBCSession session, @NotNull SQLQuery query) {
+        if (!CommonUtils.isEmpty(query.getParameters())) {
+            // GO n repeats the same element: the values of its last run are in the text
+            query.reset();
+        }
         try {
             scriptContext.fillQueryParameters(query, () -> dataReceiver, true);
             return true;
