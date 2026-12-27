@@ -3997,6 +3997,13 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 확인(MySQL 8.4, MariaDB 11.8): 위 다섯 도구와 `deleteRows`(`BIT(64)` 키), 최댓값과 NULL, 맨 위 비트, PostgreSQL `bit(8)`에서 `BIT(8)`로.
 - 남은 것: PostgreSQL `bit` 열에 넣는 값은 전처럼 서버가 거절한다. MySQL의 `BOOLEAN`(`TINYINT(1)`)에 JSON `true`를 주면 전처럼 오류이고, 그래서 `BIT(1)` 열이 있는 테이블의 MySQL과 MariaDB 사이 `copyTable`도 실패한다.
 
+## 시간대가 있는 시각 (작업 936, 2026-12-28)
+
+- 증상: PostgreSQL `timestamptz` 열에 `2026-12-28T10:20:30Z`를 넣으면 세션 시간대의 10:20:30이 저장되었다(서울이면 9시간 이른 순간). 1908년 전의 값은 읽은 글을 키로 주면 0행이고, `copyTable`과 `importCsv`에서 32분 밀렸다.
+- 원인: 드라이버가 `timestamp`와 `timestamptz`의 JDBC 형식을 같다고 하여(`TIMESTAMP`), 오프셋을 버리고 시간대 없는 시각을 보냈다.
+- 고침(`AgentValues.parseOffsetDateTime`): 형식 이름으로 `timestamptz`를 가려 순간으로 묶는다. 오프셋이 없는 글은 앱의 시간대로 읽는다. 읽기 도구가 이 열을 앱의 시간대로 보이기 때문이다. `SET TIME ZONE`으로 세션의 시간대를 바꾼 연결에서도 같다.
+- 시간대가 없는 열(`timestamp`, MySQL `DATETIME`, Oracle `DATE`)에 주는 오프셋은 전처럼 버리고 벽시계 시각을 넣는다. MySQL·MariaDB의 `TIMESTAMP`도 같다.
+
 ## 설계 결정과 이유
 
 - **확장점 하나, 레지스트리 하나**: 새 도구도 기존 `com.seizia.chromite.ai.function`에 등록해 채팅과 MCP가 같은 목록을 본다. 분류를 위해 `access`, `writes` 속성만 더했다.
@@ -4102,6 +4109,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 936(`chromite/task-936-agent-bc-dates`): PostgreSQL `timestamptz` 열에 글이 말하는 순간을 넣음("시간대가 있는 시각"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `timestamptz` 열에 쓰는
+  `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`.
 - 2026-12-28 작업 936(`chromite/task-936-agent-bc-dates`): 기원전 날짜를 ` BC`와 함께 읽고 씀. Oracle의 날짜 키가 행을 찾고, 내보낸 파일에 Oracle의 시간대가 있는 시각이 글로 나감
   ([bc-dates.md](bc-dates.md) "Agent 도구"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`·`exportData`와 날짜 열을 읽는 도구.
 - 2026-12-28 작업 946(`chromite/task-946-boolean-text`): 참거짓 열에 주는 글자를 서버처럼 읽고 다른 글자와 MySQL·MariaDB `BIT(1)`에 들어가지 않는 수를 거절함("비트 열의 값"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`
