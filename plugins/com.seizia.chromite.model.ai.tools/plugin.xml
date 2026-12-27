@@ -644,6 +644,15 @@
 
         <!-- ============================================================ Performance -->
 
+        <function id="getPerformanceReport" name="%tool.getPerformanceReport.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
+            categoryId="agent.performance" class="com.seizia.chromite.model.ai.tools.PerformanceReportTool"
+            description="What Activity Monitor > Performance shows, in one answer: blocked sessions, slow statements, indexes the server suggests (SQL Server, with the similar indexes the table has), indexes another one makes needless or that overlap, indexes nothing read, and full scans of large tables; each with its source and since when it is counted, or why it was not checked. Start here when the whole server or database is slow. For one query use explainQuery. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle.">
+            <parameter name="connection" type="string" description="Connection id or name"/>
+            <parameter name="database" type="string" description="Database (Oracle: schema) whose indexes are read; default: current"/>
+            <parameter name="source" type="string" validValues="planCache,queryStore" description="SQL Server: source of the statements; default: planCache, or queryStore when the login may not read the plan cache"/>
+            <parameter name="sortBy" type="string" defaultValue="totalTime" validValues="totalTime,averageTime,cpuTime,reads,runs" description="Order of the slow statements (default totalTime)"/>
+            <parameter name="limit" type="integer" description="Max rows per list (default 20); the checks still count all"/>
+        </function>
         <function id="getTableStatistics" name="%tool.getTableStatistics.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.performance" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
             description="Per table (one table or a schema): row count, table and index sizes, statistics last update, rows sampled, modifications since the update, dead rows and vacuum/analyze times. Use for stale statistics, table growth or cheap row counts of many tables. For an exact count use countRows. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle.">
@@ -695,7 +704,7 @@
         </function>
         <function id="getCachedPlans" name="%tool.getCachedPlans.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.performance" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
-            description="SQL Server only: plans in the plan cache for each statement of a routine (by start line) or of statements containing a text, parsed like explainQuery (operators, warnings, compiled parameter values). Use to see the plan the server actually uses, for example for parameter sniffing. For a fresh estimate use explainQuery.">
+            description="SQL Server only: plans in the plan cache for each statement of a routine (by start line) or of statements containing a text, parsed like explainQuery (operators, warnings, parameters). Use to see the plan the server actually uses. Values are replaced with ?. For a fresh estimate use explainQuery.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="object" type="string" description="Routine: name or schema.name (or give contains)"/>

@@ -92,6 +92,7 @@ public class AiMessages extends NLS {
     public static String ai_empty_hint;
     public static String ai_playbook_tune;
     public static String ai_playbook_health;
+    public static String ai_playbook_performance;
     public static String ai_playbook_why_slow;
     public static String ai_playbook_system_check;
     public static String ai_playbook_blocking;

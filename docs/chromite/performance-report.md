@@ -12,6 +12,7 @@
 | DB별 읽기 | `com.seizia.chromite.model.admin.performance`의 `PerformanceDialect`와 `SQLServerPerformanceDialect`, `PostgrePerformanceDialect`, `MySQLPerformanceDialect`(MariaDB 포함), `OraclePerformanceDialect` |
 | 인덱스 목록 | `IndexFindings`: 네 서버가 함께 쓴다. 판단은 `IndexComparison`이 한다([index-advice.md](index-advice.md)) |
 | 결과 | `PerformanceReport`: 제목이 있는 표(`AdminGrid`)의 목록. 첫 표가 요약이고 확인(`PerformanceCheck`)마다 한 줄이다. 화면을 모르므로 다른 곳에도 그대로 쓸 수 있다 |
+| Agent | 도구 `getPerformanceReport`(`PerformanceReportTool`): 같은 보고를 JSON으로 옮긴다. 아래 "Agent" |
 | 화면 | `PerformancePanel`: Activity Monitor의 여덟 번째 탭(`ActivityMonitorPanel.PERFORMANCE_TAB`). Tools와 Object Explorer 메뉴의 Performance로도 연다 |
 | 문구 | 표와 이유는 `PerformanceMessages`(`perf_`), 도구 막대는 `PerformanceViewMessages`(`perfview_`) |
 
@@ -60,12 +61,22 @@
 Oracle의 AWR, ASH, SQL Monitor(`DBA_HIST_*`, `V$ACTIVE_SESSION_HISTORY`, `V$SQL_MONITOR`)는 Diagnostics·Tuning Pack이 필요해 읽지 않는다. Azure SQL Database와 다른
 PostgreSQL 계열은 지원하지 않는다고 알린다.
 
+## Agent
+
+채팅의 "성능 점검"과 MCP의 프롬프트 `performance-check`는 이 보고에서 시작해, 막힌 세션과 가장 느린 문장의 계획을 더 읽고 할 일을 순위로 답한다([ai-agent.md](ai-agent.md)
+"시나리오 플레이북" 7).
+
+- 도구는 탭과 같은 `PerformanceDialect`를 부른다. 원천을 고르는 규칙, 판단, 열 이름, 이유의 글이 같아 답을 화면에서 찾을 수 있다.
+- **서버가 모아 둔 문장의 값은 가려서 보낸다**(ai-agent.md "서버가 모아 둔 문장의 값 가리기"). 탭은 전체를 보인다. 어느 열이 그런 글인지는 `PerformanceReport.holdsRecordedSql`이 정한다.
+- 인덱스는 `CREATE INDEX`를 보여 주거나 쿼리 창에 열기만 한다. 지우는 스크립트는 만들지 않는다.
+- 읽지 못하는 데이터베이스를 고르면 다른 것을 대신 읽지 않고, 고를 수 있는 이름을 적은 오류를 준다.
+
 ## 설계 결정과 이유
 
 - **계획 캐시가 먼저다.** 서버 전체를 보이고 켜 둘 것이 없다. 로그인에 서버 권한이 없을 때만 저절로 Query Store로 가고, 그랬다고 적는다. 도구 막대에서 직접 고르면
   다른 원천으로 넘어가지 않는다.
-- **실행 시간과 잠금 대기를 나눈다.** 다른 세션을 기다린 `UPDATE`가 "가장 느린 쿼리"로 보이면 문장을 고치려 하게 된다. MySQL·MariaDB, Oracle, Query Store(2017+)는 잠금
-  대기를 따로 센다. 계획 캐시는 까닭을 나누지 않아 "대기"(합계 − CPU)로, PostgreSQL은 나눌 수 없어 설명으로 알린다.
+- **실행 시간과 잠금 대기를 나눈다.** 다른 세션을 기다린 `UPDATE`가 "가장 느린 쿼리"로 보이면 문장을 고치려 하게 된다. MySQL, Oracle, Query Store(2017+)는 잠금
+  대기를 따로 센다. MariaDB의 "잠금 대기"에는 InnoDB의 행 잠금을 기다린 시간이 들지 않는다. 서버가 그 시간을 `SUM_LOCK_TIME`에 넣지 않아 합계에만 보인다. 계획 캐시는 까닭을 나누지 않아 "대기"(합계 − CPU)로, PostgreSQL은 나눌 수 없어 설명으로 알린다.
 - **값만 다른 문장은 한 줄이다.** SQL Server는 `query_hash`, Oracle은 `FORCE_MATCHING_SIGNATURE`로 묶는다(다른 서버는 스스로 묶는다). 데이터베이스 여러 곳에서 실행한 같은
   문장도 SQL Server에서는 한 줄이고, 시간이 가장 많이 든 것의 글과 데이터베이스를 보인다.
 - **보고가 보낸 질의는 뺀다.** 문장에 든 시스템 뷰의 이름으로 가린다(`getOwnMarks`). 같은 모양으로 그 뷰를 읽는 사용자의 문장도 함께 빠진다.
@@ -85,8 +96,7 @@ PostgreSQL 계열은 지원하지 않는다고 알린다.
 
 ## 확인하지 못한 것
 
-- `pg_stat_statements`를 서버가 올린 PostgreSQL. 확장이 없을 때와 올리지 않았을 때는 실제로 보았고, 목록은 같은 열을 가진 표로만 확인했다.
-- `performance_schema`를 켠 MariaDB, `statements_digest`를 끈 MySQL.
+- `statements_digest`를 끈 MySQL과 MariaDB, `pg_stat_statements` 1.11이 아닌 판.
 - Oracle 12.2 전 판, 소문자가 든 이름의 Oracle 스키마.
 - SQL Server 2022가 아닌 판, 읽기 전용·오류 상태의 Query Store, Oracle RAC(인스턴스 하나의 문장만 읽는다).
 
@@ -97,3 +107,4 @@ PostgreSQL 계열은 지원하지 않는다고 알린다.
 - 2026-12-27 "단일 연결"의 수동 커밋에서도 읽음(작업 924, `chromite/task-924-monitor-leaves-transaction`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 제안·중복·안 쓰는 인덱스와 전체 읽기, 데이터베이스·스키마 고르기, 문장 열에서 매개 변수 목록을 뺌(작업 898, `chromite/task-898-index-findings`). 회귀 테스트는
   실행하지 않았다(영향받을 수 있는 기능: `OracleIndexCatalog`와 `SQLServerIndexCatalog`를 함께 쓰는 Agent의 `getUnusedIndexes`).
+- 2026-12-27 Agent가 같은 보고를 읽음: 도구 `getPerformanceReport`, "성능 점검"(작업 899, `chromite/task-899-agent-performance`). 회귀 테스트는 실행하지 않았다.
