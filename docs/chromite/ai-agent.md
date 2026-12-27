@@ -4102,6 +4102,13 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 확인: 여섯 DB의 이진 형식에 글 17가지를 넣고 읽었다. 키로 고치고 지우기, CSV, 잘린 값.
 - 남은 것: SQLite의 이진 열에 글과 바이트가 섞여 있고 첫 행이 바이트이면, 읽기 도구는 글 `abc`도 그 바이트 `0x616263`으로 보인다. 그 값으로는 행을 찾지 못한다.
 
+## MariaDB의 uuid 열 (작업 996, 2026-12-28)
+
+- 증상: `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`이 MariaDB `uuid` 열의 값을 모두 거절했다(`Could not convert […] to 1111`). NULL만 들어갔다.
+- 원인: MariaDB 드라이버는 `uuid`를 `Types.OTHER`라고 알려 주면서 값을 그 형식으로 묶지는 못한다.
+- 고침(`AgentValues.getMySQLType`): 글로 묶어 서버가 읽게 한다. 틀린 글은 서버가 거절한다.
+- `inet4`, `inet6`, `json`은 결과의 메타데이터에서 글 형식이라 전부터 되었다. 드라이버가 테이블 정보(`getColumns`)에서만 `OTHER`라고 하고, 행 도구는 그것을 쓰지 않는다.
+
 ## 시간대가 있는 시각 (작업 936·957, 2026-12-28)
 
 - 증상: PostgreSQL `timestamptz` 열에 `2026-12-28T10:20:30Z`를 넣으면 세션 시간대의 10:20:30이 저장되었다(서울이면 9시간 이른 순간). 1908년 전의 값은 읽은 글을 키로 주면 0행이고, `copyTable`과 `importCsv`에서 32분 밀렸다.
@@ -4227,6 +4234,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 996(`chromite/task-996-mariadb-uuid`): MariaDB의 `uuid` 열에 값을 넣음(위 "MariaDB의 uuid 열"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL·MariaDB의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`(채팅과 MCP)
 - 2026-12-28 작업 989(`chromite/task-989-binary-text`): 이진 열에 주는 글을 바이트로 읽음(위 "이진 열에 주는 글"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 이진 열이 있는 테이블의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`(채팅과 MCP)
 - 2026-12-28 작업 972(`chromite/task-972-copy-values`): `copyTable`과 `exportData`가 값을 그대로 옮김(위 "복사하고 내보내는 값"). `AgentJson`, `AgentValues`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
