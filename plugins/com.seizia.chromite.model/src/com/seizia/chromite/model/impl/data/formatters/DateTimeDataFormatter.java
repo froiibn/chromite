@@ -26,11 +26,12 @@ import org.jkiss.utils.time.ExtendedDateFormat;
 
 import java.sql.Timestamp;
 import java.text.DateFormat;
-import java.text.DateFormatSymbols;
 import java.text.FieldPosition;
 import java.text.ParseException;
-import java.text.SimpleDateFormat;
+import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.Year;
 import java.time.ZoneId;
@@ -39,6 +40,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
+import java.time.temporal.TemporalQueries;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.GregorianCalendar;
@@ -53,12 +55,16 @@ import java.util.TimeZone;
  * 설계: a pattern letter y is the year of the era, so 44 BC and AD 44 have the same text. A date before the year 1 is shown and
  * read with " BC" after the whole text, whatever the pattern: the user's own patterns need no change, and dates of our era
  * keep their text. A pattern that tells the era itself (G) is used as it is. The letter Z writes and reads the seconds of an
- * offset that has them (+08:27:52), and only of such a one.
+ * offset that has them (+08:27:52), and only of such a one. All texts are read by {@link DateTimePattern}, which refuses what
+ * names no date; SimpleDateFormat, which writes the java.util dates, ignores what follows the date.
  *
  * 변경 이력:
  * - 2026-12-27 Chromite: the era of dates before the year 1. They were shown and read as dates of our era
  *   (task 912, docs/chromite/bc-dates.md).
  * - 2026-12-27 Chromite: the seconds of an offset. Its text named another instant (task 939, docs/chromite/offset-seconds.md).
+ * - 2026-12-28 Chromite: a text that names no date is not read. 30 February became the 28th, and a text after the date was
+ *   ignored. A text shown in the zone of the options is read in it ({@link #toInstantInZone}), a day before 1582 is shown in it
+ *   (task 941, docs/chromite/date-input.md).
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -77,14 +83,11 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     private Locale locale;
     private ZoneId zone;
     private DateFormat dateFormat;
-    // The same pattern after an era, null if the pattern has no year of era or has the era itself
-    private DateFormat bcDateFormat;
     private StringBuffer buffer;
     private FieldPosition position;
     private DateTimePattern dateTimePattern;
     // What is around the offset of dateFormat
     private List<String> offsetParts;
-    private boolean hasZone;
 
     @Override
     public void init(DBSTypedObject type, @NotNull Locale locale, @NotNull Map<String, Object> properties)
@@ -101,19 +104,8 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
         dateFormat.setLenient(false);
         buffer = new StringBuffer();
         position = new FieldPosition(0);
-        // DateTimeFormatter pattern for nanoseconds is "n" but old "f" (ExtendedDateFormat)
-        String java8DatePattern = pattern.replaceAll("f+", "n");
-        dateTimePattern = new DateTimePattern(java8DatePattern);
-        offsetParts = DateTimePattern.splitAtOffset(sdfPattern);
-        hasZone = java8DatePattern.contains("Z");
-        if (DateTimePattern.hasLetter(pattern, 'y') && !DateTimePattern.hasLetter(pattern, 'G')) {
-            SimpleDateFormat format = new ExtendedDateFormat("G " + sdfPattern, locale);
-            DateFormatSymbols symbols = format.getDateFormatSymbols();
-            symbols.setEras(new String[] {"BC", "AD"});
-            format.setDateFormatSymbols(symbols);
-            format.setLenient(false);
-            bcDateFormat = format;
-        }
+        dateTimePattern = new DateTimePattern(pattern, locale);
+        offsetParts = DateTimePattern.splitAt(sdfPattern, 'Z');
     }
 
     /**
@@ -142,6 +134,18 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
             calendar.get(Calendar.MINUTE),
             calendar.get(Calendar.SECOND),
             date instanceof Timestamp timestamp ? timestamp.getNanos() : calendar.get(Calendar.MILLISECOND) * 1_000_000);
+    }
+
+    /**
+     * Whether java.util.Date has this wall time in the JVM's zone. It has neither the hour that daylight saving time skips nor
+     * the days that the Gregorian calendar skipped in October 1582, and makes another time of them.
+     */
+    static boolean isInJavaCalendar(@NotNull LocalDateTime dateTime) {
+        try {
+            return toLocalDateTime(Timestamp.valueOf(dateTime)).equals(dateTime);
+        } catch (DateTimeException e) {
+            return false;
+        }
     }
 
     /**
@@ -203,16 +207,6 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
         return seconds % 60 == 0 ? dateTime : dateTime.withOffsetSameInstant(ZoneOffset.ofTotalSeconds(seconds / 60 * 60));
     }
 
-    /**
-     * The text before {@link #BC_SUFFIX} (in any case), null if the text does not end so.
-     */
-    @Nullable
-    private static String removeEra(@NotNull String text) {
-        String date = text.stripTrailing();
-        int end = date.length() - BC_SUFFIX.length();
-        return date.regionMatches(true, end, BC_SUFFIX, 0, BC_SUFFIX.length()) ? date.substring(0, end).stripTrailing() : null;
-    }
-
     @NotNull
     private static Calendar toCalendar(@NotNull Date date) {
         Calendar calendar = new GregorianCalendar();
@@ -223,6 +217,15 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     @Nullable
     public ZoneId getZone() {
         return zone;
+    }
+
+    /**
+     * The instant of a typed wall time in the zone that the texts are shown in. The value itself if there is no such zone, or if
+     * the text named an offset or no date.
+     */
+    @NotNull
+    public Object toInstantInZone(@NotNull Object value) {
+        return zone != null && value instanceof LocalDateTime dateTime ? dateTime.atZone(zone).toOffsetDateTime() : value;
     }
 
     @NotNull
@@ -239,6 +242,9 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     @Override
     public String formatValue(Object value)
     {
+        if (value instanceof Timestamp timestamp && zone != null) {
+            return formatTemporal(toOffsetDateTime(timestamp).atZoneSameInstant(zone));
+        }
         if (value instanceof Date && zone != null) {
             return formatTemporal(ZonedDateTime.ofInstant(((Date) value).toInstant(), zone));
         }
@@ -272,7 +278,7 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
 
     @NotNull
     private String withEra(@NotNull String text, @NotNull Object value) {
-        return bcDateFormat != null && isBC(value) ? text + BC_SUFFIX : text;
+        return dateTimePattern.isEraMissing() && isBC(value) ? text + BC_SUFFIX : text;
     }
 
     @NotNull
@@ -289,34 +295,57 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     @Override
     public Object parseValue(String value, Class<?> typeHint) throws ParseException
     {
-        String bcText = bcDateFormat == null ? null : removeEra(value);
-        boolean bc = bcText != null;
-        String text = bc ? bcText : value;
-        if (typeHint != null) {
-            if (LocalDateTime.class.isAssignableFrom(typeHint)) {
-                try {
-                    return dateTimePattern.parse(text, bc, LocalDateTime::from);
-                } catch (DateTimeParseException e) {
-                    throw new ParseException(e.getParsedString(), e.getErrorIndex());
-                }
-            }
-            if (OffsetDateTime.class.isAssignableFrom(typeHint)) {
-                try {
-                    return dateTimePattern.parse(text, bc, OffsetDateTime::from);
-                } catch (DateTimeParseException e) {
-                    throw new ParseException(e.getParsedString(), e.getErrorIndex());
-                }
-            }
-        }
         try {
-            if (hasZone) {
-                return dateTimePattern.parse(text, bc, OffsetDateTime::from);
-            } else {
-                return dateTimePattern.parse(text, bc, LocalDateTime::from);
+            if (typeHint != null && LocalDateTime.class.isAssignableFrom(typeHint)) {
+                return dateTimePattern.parse(value, LocalDateTime::from);
             }
-        } catch (Exception e) {
-            return bc ? bcDateFormat.parse("BC " + text) : dateFormat.parse(text);
+            if (typeHint != null && OffsetDateTime.class.isAssignableFrom(typeHint)) {
+                return dateTimePattern.parse(value, OffsetDateTime::from);
+            }
+            Object result = dateTimePattern.parse(value, DateTimeDataFormatter::toValue);
+            return result instanceof OffsetDateTime dateTime ? withWholeOffset(dateTime, value) : result;
+        } catch (DateTimeParseException e) {
+            throw new ParseException(e.getMessage(), e.getErrorIndex());
         }
+    }
+
+    /**
+     * The letter X writes +05 for the offset +05:30, and XXX leaves out its seconds. If the text is the one of the same wall time
+     * in the JVM's zone, that time is meant.
+     */
+    @NotNull
+    private OffsetDateTime withWholeOffset(@NotNull OffsetDateTime parsed, @NotNull String text) {
+        Timestamp wallTime = Timestamp.valueOf(parsed.toLocalDateTime());
+        OffsetDateTime local = toOffsetDateTime(wallTime);
+        return !local.getOffset().equals(parsed.getOffset()) && text.equals(formatValue(wallTime)) ? local : parsed;
+    }
+
+    /**
+     * An OffsetDateTime if the text has an offset or a zone, otherwise a LocalDateTime: of a date its start. A time without a
+     * date is a Timestamp on 1970-01-01, as the java.sql.Time that is made of it.
+     */
+    @NotNull
+    private static Object toValue(@NotNull TemporalAccessor parsed) {
+        ZoneId zone = parsed.query(TemporalQueries.zone());
+        if (ZoneId.systemDefault().equals(zone)) {
+            // A wall time, as the texts without a zone: java.util.Date has other offsets for it before 1900
+            zone = null;
+        }
+        LocalDate date = parsed.query(TemporalQueries.localDate());
+        LocalTime time = parsed.query(TemporalQueries.localTime());
+        if (date == null) {
+            LocalDateTime dateTime = LocalTime.from(parsed).atDate(LocalDate.EPOCH);
+            return zone == null ? Timestamp.valueOf(dateTime) : Timestamp.from(dateTime.atZone(zone).toInstant());
+        }
+        if (time == null) {
+            LocalDateTime dateTime = date.atStartOfDay();
+            if (!isInJavaCalendar(dateTime)) {
+                // The server stores the day as it is written
+                throw new DateTimeException("Not in the calendar of java.util.Date: " + date);
+            }
+            return dateTime;
+        }
+        return zone == null ? date.atTime(time) : ZonedDateTime.from(parsed).toOffsetDateTime();
     }
 
 }

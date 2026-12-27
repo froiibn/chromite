@@ -20,22 +20,52 @@ package com.seizia.chromite.model.impl.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandlerConfigurable;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.impl.data.formatters.DefaultDataFormatter;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
+import java.sql.Types;
 import java.text.ParseException;
 import java.util.Date;
+import java.util.regex.Pattern;
 
 /**
  * Customizable date/time value handler
+ *
+ * 설계: a text that the display pattern does not read goes to the server as it is. The server reads more formats (now, infinity,
+ * ISO dates), and refuses what is no date. Two kinds of text don't go there, because servers read another date into them: a
+ * day and a month as numbers if the pattern has the day or the month first, and a time of day without a date, which SQL Server
+ * puts on 1900-01-01 and MySQL reads as year, month and day.
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 앱이 형식 밖의 글을 스스로 읽지 않음({@code new Date(String)}). 27/12/2026이 2028년 3월 12일로 저장되었다
+ *   (작업 941, docs/chromite/date-input.md)
  */
 public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable {
+
+    // Hours and minutes, maybe seconds, a fraction, AM or PM and an offset. Possessive, so that thousands of blanks are read once
+    private static final Pattern TIME_OF_DAY = Pattern.compile(
+        "\\s*+-?\\d{1,3}:\\d{1,2}(:\\d{1,2}([.,]\\d*+)?)?\\s*+([AaPp][Mm]\\s*+)?([+-]\\d.*+|Z\\s*+)?", Pattern.DOTALL);
+
+    /**
+     * A text that is no value of a date column. Binding it is refused with the value and the column, so an import can ask
+     * whether to skip the row: an error while the row is read would end the import.
+     */
+    public record RefusedText(@NotNull String text) {
+        @NotNull
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
 
     protected static final Log log = Log.getLog(DateTimeCustomValueHandler.class);
 
@@ -66,25 +96,44 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
             }
 
             try {
-                return getFormatter(type).parseValue(strValue, null);
+                DBDDataFormatter dateFormatter = getFormatter(type);
+                Object value = dateFormatter.parseValue(strValue, null);
+                // Only what the user types is a text of the shown zone, not the text of a file or of a driver
+                return validateValue && dateFormatter instanceof DateTimeDataFormatter zoned ? zoned.toInstantInZone(value) : value;
             } catch (ParseException e) {
-                // Try to parse with standard date/time formats
-
-                //DateFormat.get
-                try {
-                    // Try to parse as java date
-                    @SuppressWarnings("deprecation")
-                    Date result = new Date(strValue);
-                    return result;
-                } catch (Exception e1) {
-                    //log.debug("Can't parse string value [" + strValue + "] to date/time value", e);
-                    return object;
-                }
+                return getUnreadText(type, strValue, validateValue);
             }
         } else {
             //log.warn("Unrecognized type '" + object.getClass().getName() + "' - can't convert to date/time value");
             return super.getValueFromObject(session, type, object, copy, validateValue);
         }
+    }
+
+    /**
+     * The text itself, for the server to read.
+     *
+     * @throws DBCException a typed date whose day and month the server may confuse
+     */
+    @NotNull
+    protected String getUnreadText(@NotNull DBSTypedObject type, @NotNull String text, boolean validateValue) throws DBCException {
+        if (validateValue && (DateTimePattern.isConfusable(getFormatter(type).getPattern(), text) || isDateMissing(type, text))) {
+            throw DBValueFormatting.getNotBoundError(text, type);
+        }
+        return text;
+    }
+
+    /**
+     * Whether a text is a time of day and the column needs a date.
+     */
+    public boolean isDateMissing(@NotNull DBSTypedObject type, @NotNull String text) {
+        return hasDate(type) && TIME_OF_DAY.matcher(text).matches();
+    }
+
+    protected boolean hasDate(@NotNull DBSTypedObject type) {
+        return switch (type.getTypeID()) {
+            case Types.DATE, Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE -> true;
+            default -> false;
+        };
     }
 
     @NotNull

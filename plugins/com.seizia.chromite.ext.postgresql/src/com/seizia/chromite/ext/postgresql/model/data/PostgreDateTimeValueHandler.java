@@ -42,6 +42,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.chrono.IsoEra;
 import java.time.format.DateTimeFormatter;
@@ -79,6 +80,8 @@ import java.util.Date;
  *   of the calendars; a bulk load stored other values (task 935, docs/chromite/swing-result-generate-sql.md).
  * - 2026-12-27 Chromite: the texts of a date before the year 1 end in ' BC' and are read so; they named the date of our era
  *   (task 912, docs/chromite/bc-dates.md).
+ * - 2026-12-28 Chromite: a typed timestamp is one of the zone that the options show timestamps in (task 941,
+ *   docs/chromite/date-input.md).
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -144,18 +147,15 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
         if (object instanceof String text && (session == null || !session.isUseNativeDateTimeFormat())) {
-            Object value = parseServerText(type, text.trim());
+            // An array element (not validated) is the server's text, the user types the text of the shown zone
+            ZoneId zone = validateValue && getFormatter(type) instanceof DateTimeDataFormatter formatter ? formatter.getZone() : null;
+            Object value = parseServerText(type, text.trim(), zone);
             if (value != null) {
                 return value;
             }
         }
         if (!(object instanceof Date date)) {
-            Object value = super.getValueFromObject(session, type, object, copy, validateValue);
-            if (object instanceof String && value instanceof OffsetDateTime dateTime && type.getTypeID() == Types.TIMESTAMP) {
-                // Typed in a pattern with a zone
-                return DateTimeDataFormatter.toTimestamp(dateTime);
-            }
-            return value;
+            return super.getValueFromObject(session, type, object, copy, validateValue);
         }
         final long time = date.getTime();
         if (time == NEGATIVE_INFINITY || time == NEGATIVE_SMALLER_INFINITY) {
@@ -172,9 +172,11 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
      * '2020-05-17 10:11:12.123456', '2020-05-17 10:11:12.654321+09') as the driver reads such a column: a Date, a
      * LocalTime, an OffsetTime, or a Timestamp of the same wall time or instant. A date and a timestamp may end in ' BC'.
      * Other text (infinity, the display format) is left to the display format.
+     *
+     * @param zone the zone of a timestamp without an offset, null for the JVM's zone
      */
     @Nullable
-    private static Object parseServerText(@NotNull DBSTypedObject type, @NotNull String text) {
+    private static Object parseServerText(@NotNull DBSTypedObject type, @NotNull String text, @Nullable ZoneId zone) {
         try {
             switch (type.getTypeID()) {
                 case Types.DATE -> {
@@ -188,9 +190,9 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                     if (offset < 0) {
                         return TIME_END_OF_DAY_STRING.equals(time) ? DBDEndOfDayValue.withoutOffset() : LocalTime.parse(time);
                     }
-                    ZoneOffset zone = ZoneOffset.of(text.substring(offset));
+                    ZoneOffset timeOffset = ZoneOffset.of(text.substring(offset));
                     return TIME_END_OF_DAY_STRING.equals(time) ?
-                        DBDOffsetEndOfDayValue.withOffset(zone) : OffsetTime.of(LocalTime.parse(time), zone);
+                        DBDOffsetEndOfDayValue.withOffset(timeOffset) : OffsetTime.of(LocalTime.parse(time), timeOffset);
                 }
                 case Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE -> {
                     boolean bc = isBCText(text);
@@ -205,9 +207,11 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                     LocalDateTime local = LocalDateTime.of(
                         parseServerDate(text.substring(0, space), bc),
                         LocalTime.parse(text.substring(space + 1, offset < 0 ? text.length() : offset).trim()));
-                    return offset < 0 ?
-                        Timestamp.valueOf(local) :
-                        DateTimeDataFormatter.toTimestamp(OffsetDateTime.of(local, ZoneOffset.of(text.substring(offset))));
+                    if (offset < 0 && zone == null) {
+                        return Timestamp.valueOf(local);
+                    }
+                    ZoneId textZone = offset < 0 ? zone : ZoneOffset.of(text.substring(offset));
+                    return DateTimeDataFormatter.toTimestamp(local.atZone(textZone).toOffsetDateTime());
                 }
                 default -> {
                     return null;

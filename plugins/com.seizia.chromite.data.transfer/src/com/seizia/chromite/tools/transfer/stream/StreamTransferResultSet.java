@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDValueMeta;
 import com.seizia.chromite.model.exec.*;
+import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.impl.local.LocalResultSetColumn;
@@ -49,6 +50,9 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-12-27 날짜를 결과 표와 같은 형식 클래스로 읽음. 우리가 내보낸 CSV의 오프셋 초와 1582년 전 날짜가 다른 시각으로 들어갔다
  *   (작업 939, docs/chromite/offset-seconds.md)
+ * - 2026-12-28 일이나 월이 먼저인 형식으로 읽지 못한 숫자 날짜는 서버에 보내지 않고 거절함. 서버가 일과 월을 바꿔 읽을 수 있다. 시각이 없는 날짜는
+ *   시간대를 바꾸지 않음
+ *   (작업 941, docs/chromite/date-input.md)
  */
 public class StreamTransferResultSet implements DBCResultSet {
 
@@ -101,15 +105,18 @@ public class StreamTransferResultSet implements DBCResultSet {
         Object value = streamRow[index];
         if (value != null && dateTimeFormat != null && attr.getDataKind() == DBPDataKind.DATETIME && !(value instanceof Date)) {
             // Convert string to timestamp
+            String strValue = CommonUtils.toString(value);
+            if (CommonUtils.isEmptyTrimmed(strValue)) {
+                return null;
+            }
             try {
-                String strValue = CommonUtils.toString(value);
-                if (CommonUtils.isEmptyTrimmed(strValue)) {
-                    return null;
-                }
-                TemporalAccessor ta = dateTimeFormat.parse(strValue, false, temporal -> temporal);
+                TemporalAccessor ta = dateTimeFormat.parse(strValue, temporal -> temporal);
                 Date zonedDate = toZonedDate(ta);
                 value = zonedDate != null ? zonedDate : toLocalTimestamp(ta);
             } catch (Exception e) {
+                if (dateTimeFormat.isConfusable(strValue)) {
+                    return new DateTimeCustomValueHandler.RefusedText(strValue);
+                }
                 // Can't parse. Ignore format then
                 log.debug("Error parsing datetime string: " + e.getMessage());
             }
@@ -138,13 +145,12 @@ public class StreamTransferResultSet implements DBCResultSet {
 
     @NotNull
     private Timestamp toLocalTimestamp(@NotNull TemporalAccessor ta) {
-        LocalDateTime localDT;
-        if (ta.isSupported(ChronoField.NANO_OF_SECOND)) {
-            localDT = LocalDateTime.from(ta);
-        } else {
-            localDT = LocalDate.from(ta).atStartOfDay();
+        if (!ta.isSupported(ChronoField.NANO_OF_SECOND)) {
             log.debug("No time present in datetime string, defaulting to the start of the day");
+            // In every zone the same day: moved to another zone it could become the day before
+            return Timestamp.valueOf(LocalDate.from(ta).atStartOfDay());
         }
+        LocalDateTime localDT = LocalDateTime.from(ta);
         if (dateTimeZoneId != null) {
             // Shift LocalDateTime to specified zone
             // https://stackoverflow.com/questions/42280454/changing-localdatetime-based-on-time-difference-in-current-time-zone-vs-eastern
