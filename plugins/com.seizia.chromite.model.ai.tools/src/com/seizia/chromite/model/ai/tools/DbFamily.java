@@ -18,6 +18,7 @@ package com.seizia.chromite.model.ai.tools;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 
@@ -28,11 +29,14 @@ import java.util.Locale;
  * Database family of a connection, which picks the system views of diagnostic SQL.
  *
  * 설계: 드라이버 공급자 ID(plugin.xml의 {@code datasource id}: sqlserver, postgresql, mysql, oracle)를 먼저 보고, 같은 드라이버 계열이 여러 제품을
- * 다루는 경우(MySQL 드라이버의 MariaDB, PostgreSQL 드라이버의 Greenplum 등)는 서버가 알려 준 제품 이름으로 나눈다. MariaDB는 MySQL과 시스템 뷰가
+ * 다루는 경우(PostgreSQL 드라이버의 Greenplum 등)는 서버가 알려 준 제품 이름으로 나눈다. MySQL과 MariaDB는 서로의 드라이버로도 연결하므로 연결한 뒤에는
+ * 모델에 묻는다({@link MySQLDataSource#isMariaDBServer}). 연결하기 전에는 드라이버가 정한다. MariaDB는 MySQL과 시스템 뷰가
  * 대부분 같아 진단 SQL을 찾을 때 {@code mariadb} 블록이 없으면 {@code mysql} 블록을 쓴다({@link #lookupChain()}).
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md)
+ * - 2026-12-27 MariaDB 드라이버로 연결한 MySQL 8을 MySQL로 봄. MariaDB의 진단 SQL과 {@code ANALYZE FORMAT=JSON}을 받아 실패했다
+ *   (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public enum DbFamily {
     SQLSERVER("sqlserver", "SQL Server"),
@@ -84,7 +88,8 @@ public enum DbFamily {
         if (provider.equals("postgresql") || provider.equals("greenplum") || product.contains("postgresql")) {
             return POSTGRESQL;
         }
-        if (product.contains("mariadb") || driverId.contains("mariadb")) {
+        if (dataSource instanceof MySQLDataSource mySQL ? mySQL.isMariaDBServer()
+            : product.contains("mariadb") || driverId.contains("mariadb")) {
             return MARIADB;
         }
         if (provider.equals("mysql") || product.contains("mysql")) {

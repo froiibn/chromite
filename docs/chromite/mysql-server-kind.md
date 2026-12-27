@@ -17,7 +17,7 @@ MariaDB 드라이버는 MySQL 서버에도 연결한다. 앱에는 MariaDB 드�
 | `isMariaDB()` | 드라이버가 MariaDB의 것인가. 드라이버 속성(`zeroDateTimeBehavior`, SSL, 키 저장소), 연결을 연 뒤의 암호 만료 확인, 결과 읽기 방식, SQLSTATE 08의 뜻 |
 | `isMariaDBServer()` | 서버가 MariaDB인가. 그 밖의 모두 |
 
-새 코드에서 "이 뷰나 문장이 있나"는 `isMariaDBServer()`로 묻는다.
+새 코드에서 "이 뷰나 문장이 있나"는 `isMariaDBServer()`로 묻는다. Agent의 `DbFamily`도 연결한 뒤에는 이 답을 쓴다([ai-agent.md](ai-agent.md)).
 
 ### 서버를 알아보는 방법
 
@@ -65,6 +65,8 @@ MariaDB 11.8에서는 위의 모든 답이 전과 같다.
 - 위 표의 앞 일곱 줄을 두 빌드에서 실행해 견줌. 데이터베이스의 폴더는 이 브랜치 빌드에서만 봄. 마지막 두 줄은 어느 쪽으로 답하는지만 보고 문장은 실행하지 않음.
   시험용 테이블은 지웠다.
 - MySQL 8.4의 차단된 세션 알림이 뜨고, "잠금 보기"로 연 표에 막은 세션과 기다리는 세션이 보임.
+- Agent의 읽기 도구를 앞뒤 빌드에서 실행(AI 제공자에는 연결하지 않음). MySQL 8.4에서 `getBlockingChain`, `listLocks`, 실제 계획(`getActualPlan`)이 실패하다가 답하고,
+  `getErrorLog`는 파일 이름 대신 로그를 읽음. `listSequences`는 빈 목록 대신 MySQL에는 없다고 함. 연결하기 전의 `TABLE t`를 MariaDB라며 거절하지 않음. MariaDB 11.8의 답은 전과 같음.
 
 ## 확인하지 못한 것
 
@@ -81,3 +83,4 @@ MariaDB 11.8에서는 위의 모든 답이 전과 같다.
 ## 변경 이력
 
 - 2026-12-27 처음 작성. `isMariaDBServer()`를 만들고 서버에 대한 물음을 옮김. 암호 만료를 두 코드로 알아봄(작업 824, `chromite/task-824-mysql-server-kind`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 Agent의 `DbFamily`도 서버로 정함(작업 824, `chromite/task-824-agent-db-family`). 회귀 테스트는 실행하지 않았다.

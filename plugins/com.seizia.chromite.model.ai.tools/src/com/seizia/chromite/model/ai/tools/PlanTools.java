@@ -137,6 +137,7 @@ import java.util.regex.Pattern;
  *   {@code SELECT f()}의 실제 계획이 사용자 세션에서 쓰는 함수를 실행했다. 실제 계획·MariaDB/MySQL·드라이버 계획기별 거절은 이 거절에
  *   들어가 지움 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
+ * - 2026-12-27 {@link #unmeasured}: 연결하기 전의 MariaDB 드라이버 연결은 MySQL 서버일 수 있어 두 서버 모두 측정하지 않는 문장만 거절함 (작업 824)
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -1014,10 +1015,10 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             case POSTGRESQL -> POSTGRESQL_MEASURED.contains(first) || first.equals("CREATE") && postgresCreateMeasured(words) ? null
                 : "PostgreSQL actual plans take a SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, TABLE, EXECUTE, DECLARE, " +
                     "CREATE TABLE ... AS or CREATE MATERIALIZED VIEW statement (or a WITH query)";
-            case MARIADB -> MARIADB_MEASURED.contains(first) ? null
+            // Before the connection is connected the server on either driver can be the other one: refused only when neither
+            // server measures it
+            case MARIADB -> MARIADB_MEASURED.contains(first) || dataSource == null && MYSQL_MEASURED.contains(first) ? null
                 : "MariaDB actual plans take a SELECT, INSERT, REPLACE, UPDATE, DELETE or VALUES statement (or a WITH query)";
-            // Before the connection is connected a MariaDB server on the MySQL driver is not known yet: refused only when
-            // neither server measures it
             case MYSQL -> MYSQL_MEASURED.contains(first) || dataSource == null && MARIADB_MEASURED.contains(first) ? null
                 : "MySQL actual plans take a SELECT, TABLE, INSERT, REPLACE, UPDATE or DELETE statement (or a WITH query)";
             case SQLSERVER -> {

@@ -346,7 +346,7 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 
 - **어디서 정하나.** `classify`가 "단일 연결" 거절(모든 계획 도구)과 `requireOneStatement` 다음, 읽기 판정 앞에서 `requireMeasured`를 부른다. 읽기로 판정될 문장(예:
   MariaDB `TABLE t`, PostgreSQL `SHOW`)도 측정하지 못하면 같은 글로 거절한다(전에는 묻지 않고 실행해 서버의 문법 오류). 실행 경로(`plan`, 실제 계획)도
-  같은 판단을 불러 `comparePlans`(actual=true)도 같은 글로 거절한다. 연결하지 않은 MySQL 드라이버 연결은 MariaDB 서버일 수 있어, 데이터 소스가 생기기
+  같은 판단을 불러 `comparePlans`(actual=true)도 같은 글로 거절한다. 연결하지 않은 MySQL·MariaDB 드라이버 연결은 서로의 서버일 수 있어, 데이터 소스가 생기기
   전에는 두 서버 모두 측정하지 않는 문장만 거절한다(연결한 뒤 실행기가 다시 분류한다, 위 "권한 분류를 정하는 때").
 - **두 문장 글도 묻기 전에.** 스크립트 파서가 둘 이상으로 나누는 글은 `plan`이 실행 전에 "Pass exactly one statement"로 거절하는데, 그 판단이 분류에
   없어 WRITE로 물은 뒤 거절했다(MariaDB `BEGIN NOT ATOMIC …; END`). 분류도 데이터 소스가 있으면 같은 판단으로 먼저 거절한다. 연결하기 전에는 나눌 수 없어,
@@ -434,8 +434,8 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   결과의 `note`는 `The statement was not executed: it was planned in a transaction that was rolled back. Functions it reaches (also through views and subqueries) may have run while it was planned; what a rollback can't undo stays: non-transactional tables, sequences, user variables.`
 - **불변식 4: "단일 연결" 연결은 묻기 전에 거절한다.** 공유 세션에는 롤백할 자기 트랜잭션도 읽기 전용 트랜잭션도 없다. 문장과 상관없이 모든 계획 도구를
   같은 글로 거절한다(아래 "단일 연결 연결의 읽기 도구").
-- **불변식 5: 데이터 소스 없이 정한 분류는 연결한 뒤 올라가면 다시 묻는다**(위 "권한 분류를 정하는 때"). MariaDB 드라이버 연결은 연결하기 전에도
-  MariaDB라 같은 판단을 하고, MySQL 드라이버의 `WITH … UPDATE`처럼 데이터 소스가 있어야 종류를 아는 글은 연결한 뒤 WRITE로 올라가 묻는다.
+- **불변식 5: 데이터 소스 없이 정한 분류는 연결한 뒤 올라가면 다시 묻는다**(위 "권한 분류를 정하는 때"). MariaDB 드라이버 연결은 연결하기 전에는
+  MariaDB로 판단하고 연결한 뒤에는 서버로 판단한다(작업 824). `WITH … UPDATE`처럼 데이터 소스가 있어야 종류를 아는 글은 연결한 뒤 WRITE로 올라가 묻는다.
 - **불변식 6: 자동 커밋과 세션의 읽기 전용 상태는 호출 뒤에 같다**(거부·오류 뒤에도). `ROLLBACK` 방식이 원래 상태를 되돌린다.
 - **`validateSql`**은 묻지 않는 도구라, 판단이 참이면 서버 검사를 하지 않고 `serverNote`로 이유와 `explainQuery`를 알린다: `Not checked on the server: MariaDB plans this statement only outside a read-only transaction, and this check runs only in one. explainQuery plans it in a transaction that is rolled back, after the user confirms.`
 - **MCP 힌트**: `explainQuery`·`comparePlans`의 가장 높은 분류가 WRITE라 `readOnlyHint: false`(`destructiveHint`는 DANGEROUS만이라 그대로 false).
@@ -3945,6 +3945,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 MariaDB 드라이버로 연결한 MySQL 8을 MySQL로 봄(`DbFamily`가 모델에 물음). 진단 SQL과 실제 계획이 MariaDB의 문장이라 실패했다(작업 824,
+  [mysql-server-kind.md](mysql-server-kind.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 MySQL·MariaDB의 `getBlockingChain`과 `listOpenTransactions`: 세션의 `time_zone`이 서버 운영 체제의 시간대와 다르면 `tx_age_sec`와 `wait_time_ms`가 그만큼 틀리고
   `minSeconds`가 잘못 거르던 문제(작업 834, `chromite/task-834-mysql-wait-time`, [swing-admin-tools.md](swing-admin-tools.md) "MySQL·MariaDB의 대기 시간"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 `updateRows`·`deleteRows`의 키 하나가 여러 행을 바꾸지 않음(작업 822, `chromite/task-822-agent-one-row`, 위 "키 하나는 한 행"). 열린 트랜잭션에서 도구가
