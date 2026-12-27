@@ -46,6 +46,8 @@ import java.util.Map;
  * - 2026-12-19 Chromite: 문장의 행 수를 그 문장의 첫 행부터 셈. 전에는 행 번호가 문장당 행 수의 배수일 때 끊고 마지막 행을 앞 문장에
  *   붙여, 실행의 마지막 행 번호가 배수이면 마지막 문장이 한 행 더 실었다(문장당 2행에 5행이면 2, 3). 서버의 매개 변수 한도
  *   (SQL Server 2100)를 넘을 수 있었다 (docs/chromite/swing-data-transfer.md "여러 행 INSERT의 문장당 행 수")
+ * - 2026-12-27 Chromite: 문장이 실은 행 수를 넘겨 INSERT 변형이 넣지 않은 행을 셈 (작업 919,
+ *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  */
 public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
@@ -154,6 +156,6 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
             bindStatement(handlers, batchStatement, allMultiInsertValues);
         }
         batchStatement.addToBatch();
-        flushBatch(statistics, batchStatement);
+        flushBatch(statistics, batchStatement, allMultiInsertValues.length / attributes.length);
     }
 }

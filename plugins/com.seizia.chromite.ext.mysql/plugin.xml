@@ -377,7 +377,7 @@
     </extension>
 
     <extension point="com.seizia.chromite.sqlInsertMethod">
-        <method id="mysqlInsertIgnore" class="com.seizia.chromite.ext.mysql.model.MySQLInsertReplaceMethodIgnore" label="INSERT IGNORE" description="Insert ignore duplicate key value"/>
+        <method id="mysqlInsertIgnore" class="com.seizia.chromite.ext.mysql.model.MySQLInsertReplaceMethodIgnore" label="%sql.insert.method.ignore.label" description="Insert ignore duplicate key value"/>
         <method id="mysqlReplaceIgnore" class="com.seizia.chromite.ext.mysql.model.MySQLInsertReplaceMethod" label="REPLACE INTO" description="Insert replace duplicate key value"/>
         <method id="mysqlReplaceIgnoreUpdate" class="com.seizia.chromite.ext.mysql.model.MySQLInsertReplaceMethodUpdate" label="ON DUPLICATE KEY UPDATE" description="Insert update duplicate key value"/>
     </extension>

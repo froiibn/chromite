@@ -55,6 +55,8 @@ import java.util.StringJoiner;
  *   ALWAYS identity·생성 열이 있으면 모든 행이 428C9·3105로 실패했다 (결함 477, docs/chromite/swing-data-transfer.md "중복 키일 때 갱신")
  * - 2026-12-19 Chromite: 여러 행 INSERT에서도 문장의 어느 행이든 NULL을 보내는 그런 열을 갱신 절에서 뺌. MySQL에서 충돌한 행의 번호가 새
  *   AUTO_INCREMENT 값으로 바뀌었다(id 1→3) (결함 482, 같은 문서 "중복 키일 때 갱신")
+ * - 2026-12-27 Chromite: 행을 오류 없이 빼는 변형(INSERT IGNORE 등)이 넣지 않은 행을 셈({@link #rowsExecuted}) (작업 919,
+ *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  */
 public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
 
@@ -64,6 +66,7 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
     private boolean useUpsert;
     private boolean allNulls;
     private boolean allColumnsDefault;
+    private boolean leavingRowsOut;
 
     /**
      * Constructs new batch
@@ -127,6 +130,13 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
         }
     }
 
+    @Override
+    protected void rowsExecuted(@NotNull DBCStatistics statistics, int rowsSent, long rowsAnswered) {
+        if (leavingRowsOut) {
+            statistics.addRowsLeftOut(rowsAnswered < 0 ? -1 : Math.max(0, rowsSent - rowsAnswered));
+        }
+    }
+
     StringBuilder prepareQueryForStatement(
         @NotNull DBCSession session,
         DBDValueHandler[] handlers,
@@ -150,6 +160,7 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
             method = new BaseInsertMethod();
         }
 
+        leavingRowsOut = !useUpsert && method.isLeavingRowsOut();
         if (useUpsert) {
             query.append(SQLConstants.KEYWORD_UPSERT).append(" INTO");
         } else {

@@ -20,7 +20,6 @@ package com.seizia.chromite.tools.transfer.task;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.jobs.JobGroup;
-import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -68,12 +67,14 @@ import java.util.Map;
  *   쓰지 않음 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  * - 2026-12-27 저장된 작업의 결과 글이 건너뛴 중복 행의 수를 말함 (작업 915,
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-27 INSERT 변형이 넣지 않은 행의 수도 말함 (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
 
     private final DBCStatistics totalStatistics = new DBCStatistics();
-    private long duplicateRowsSkipped;
+    // What the load left out without asking
+    private String rowsLeftOut;
 
     @Override
     public boolean transformTaskState(@NotNull Map<String, Object> state, @NotNull Map<String, String> projectNames) {
@@ -116,10 +117,9 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         executeWithSettings(runnableContext, task, locale, log, logStream, listener, settings[0]);
 
         DBTTaskRunStatus status = DBTTaskRunStatus.makeStatisticsStatus(totalStatistics);
-        if (duplicateRowsSkipped > 0) {
+        if (rowsLeftOut != null) {
             // First, as the ignored errors of a script task: the Database Tasks table cuts the end of the text
-            String skipped = NLS.bind(DTMessages.database_transfer_consumer_duplicates_skipped, duplicateRowsSkipped);
-            status.setResultMessage(status.getResultMessage() == null ? skipped : skipped + ", " + status.getResultMessage()); //$NON-NLS-1$
+            status.setResultMessage(status.getResultMessage() == null ? rowsLeftOut : rowsLeftOut + ", " + status.getResultMessage()); //$NON-NLS-1$
         }
         return status;
     }
@@ -450,11 +450,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                     return;
                 }
 
-                for (DataTransferPipe pipe : dataPipes) {
-                    if (pipe.getConsumer() instanceof DatabaseTransferConsumer consumer) {
-                        duplicateRowsSkipped += consumer.getDuplicateRowsSkipped();
-                    }
-                }
+                rowsLeftOut = DatabaseTransferConsumer.describeRowsLeftOut(dataPipes);
 
                 monitor.done();
                 monitor.beginTask("Finalizing data transfer", 1);

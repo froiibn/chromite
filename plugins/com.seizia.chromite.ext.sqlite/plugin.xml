@@ -134,7 +134,7 @@
 
     <extension point="com.seizia.chromite.sqlInsertMethod">
         <method id="sqLiteInsertIgnore" class="com.seizia.chromite.ext.sqlite.model.SQLiteInsertReplaceMethodIgnore"
-                label="INSERT OR IGNORE" description="Insert ignore duplicate key value"/>
+                label="%sql.insert.method.ignore.label" description="Insert ignore duplicate key value"/>
         <method id="sqLiteReplaceIgnore" class="com.seizia.chromite.ext.sqlite.model.SQLiteInsertReplaceMethod"
                 label="INSERT OR REPLACE" description="Insert replace duplicate key value"/>
     </extension>

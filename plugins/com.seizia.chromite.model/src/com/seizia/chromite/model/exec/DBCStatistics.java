@@ -24,12 +24,18 @@ import java.util.*;
 
 /**
  * Execution statistics
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: INSERT 변형이 오류 없이 넣지 않은 행의 수({@link #getRowsLeftOut}). 드라이버가 수를 말하지 않은 실행이 섞이면
+ *   적어도 그만큼이라는 표시를 함께 둠({@link #isRowsLeftOutPartial}) (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  */
 public class DBCStatistics implements DBCExecutionResult {
 
     private final long startTime;
     private long rowsUpdated = -1;
     private long rowsFetched = -1;
+    private long rowsLeftOut;
+    private boolean rowsLeftOutPartial;
     private long executeTime;
     private long fetchTime;
     private int statementsCount;
@@ -67,6 +73,31 @@ public class DBCStatistics implements DBCExecutionResult {
 
     public void setRowsFetched(long rowsFetched) {
         this.rowsFetched = rowsFetched;
+    }
+
+    /**
+     * @return rows sent to the database that an INSERT variant left out without an error (INSERT IGNORE)
+     */
+    public long getRowsLeftOut() {
+        return rowsLeftOut;
+    }
+
+    /**
+     * @return true when the rows an execution left out are not known: {@link #getRowsLeftOut} counts the others
+     */
+    public boolean isRowsLeftOutPartial() {
+        return rowsLeftOutPartial;
+    }
+
+    /**
+     * @param rowsLeftOut rows an execution left out, below zero when that is not known
+     */
+    public void addRowsLeftOut(long rowsLeftOut) {
+        if (rowsLeftOut < 0) {
+            rowsLeftOutPartial = true;
+        } else {
+            this.rowsLeftOut += rowsLeftOut;
+        }
     }
 
     public long getExecuteTime() {
@@ -172,6 +203,8 @@ public class DBCStatistics implements DBCExecutionResult {
             if (rowsFetched < 0) rowsFetched = 0;
             rowsFetched += stat.rowsFetched;
         }
+        rowsLeftOut += stat.rowsLeftOut;
+        rowsLeftOutPartial |= stat.rowsLeftOutPartial;
         executeTime += stat.executeTime;
         fetchTime += stat.fetchTime;
         statementsCount += stat.statementsCount;
@@ -190,6 +223,8 @@ public class DBCStatistics implements DBCExecutionResult {
     public void reset() {
         rowsUpdated = -1;
         rowsFetched = -1;
+        rowsLeftOut = 0;
+        rowsLeftOutPartial = false;
         executeTime = 0;
         fetchTime = 0;
         statementsCount = 0;
