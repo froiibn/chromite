@@ -41,15 +41,19 @@ import java.util.Date;
  * JDBC number value handler
  *
  * 설계: 글자를 숫자로 바꿀 때 DECIMAL·NUMERIC은 자리를 하나도 잃지 않는 BigDecimal로, 데이터베이스도 어림값으로 저장하는
- * FLOAT·REAL·DOUBLE은 Float·Double로 바꾼다({@link #getNumberType}). 표의 칸 편집, 붙여 넣기, CSV 가져오기, 데이터 전송이 모두 이 길을 지난다.
+ * FLOAT·REAL·DOUBLE은 Float·Double로(소수 자리를 알려 주지 않는 열은 BigDecimal로) 바꾼다({@link #getNumberType}). 표의 칸 편집, 붙여 넣기, CSV 가져오기, 데이터 전송이 모두 이 길을 지난다.
  *
  * 변경 이력:
  * - 2026-12-27 소수 자리가 있는 DECIMAL을 Double 대신 BigDecimal로 바꿈: 칸에 친 922337203685477.5807이 MySQL·MariaDB·SQL Server에
  *   어림값으로 저장되던 문제 (작업 916, docs/chromite/swing-grid-editing.md "소수 칸에 친 값")
+ * - 2026-12-27 FLOAT은 4바이트 실수로 알려진 열만 Float, 나머지는 Double로 바꿈: 7자리로 잘렸다. 십진수인 Oracle FLOAT은 ext.oracle의
+ *   OracleFloatValueHandler가 맡는다 (작업 917)
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
     private static final Log log = Log.getLog(JDBCNumberValueHandler.class);
+
+    private static final int FLOAT_DECIMAL_DIGITS = 7;
 
     private final DBDFormatSettings formatSettings;
     private int useScientificNotation = -1;
@@ -370,8 +374,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                 return BigDecimal.class;
             case Types.FLOAT:
                 if (CommonUtils.toInt(type.getScale()) > 0) {
-                    // Workaround for Oracle #3062
-                    return Float.class;
+                    return isSinglePrecision(type) ? Float.class : Double.class;
                 }
                 return BigDecimal.class;
             //Workaround for MySQL Unsigned INTEGER #8786
@@ -402,6 +405,15 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
         }
     }
 
+    /**
+     * JDBC FLOAT is a double by its definition, but PostgreSQL reports its 4-byte float4 with it (precision 6). Such a column
+     * needs a Float: a Double 0.1 is another number than the stored one, and a WHERE on the column would not find it.
+     */
+    private static boolean isSinglePrecision(@NotNull DBSTypedObject type) {
+        int precision = CommonUtils.toInt(type.getPrecision());
+        return precision > 0 && precision <= FLOAT_DECIMAL_DIGITS;
+    }
+
     @NotNull
     @Override
     public String getDefaultValueLabel() {
@@ -423,8 +435,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                 return new BigDecimal(0);
             case Types.FLOAT:
                 if (CommonUtils.toInt(type.getScale()) > 0) {
-                    // Workaround for Oracle #3062
-                    return 0F;
+                    return isSinglePrecision(type) ? (Number) 0F : (Number) 0D;
                 }
                 return new BigDecimal(0);
             case Types.INTEGER:
