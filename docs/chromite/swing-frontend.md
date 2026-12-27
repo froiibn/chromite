@@ -665,6 +665,7 @@ C단계의 목표는 SSMS식 SQL 편집기와 결과 창이다: 편집기 탭을
   `extractScriptQueries(..., includeBatchDelimiterElements = true)`로 나누고, 두 `SQLBatchDelimiterElement` 사이의 `SQLQuery`들을 첫 문장 시작부터 마지막 문장 끝까지의
   원문 그대로 `SQLQuery` 하나로 합친다(사이의 `;`·주석 포함, 매개변수는 합친 범위에서 다시 찾음). 문장이 하나뿐인 배치는 파서가 만든 쿼리를 그대로 쓴다.
 - `GO 2`처럼 반복 횟수가 있으면 SSMS·sqlcmd처럼 그 배치를 그만큼 실행한다. 빈 배치(처음·연속 `GO`)는 건너뛴다. 제어 명령은 배치를 끊고 따로 실행한다.
+  되풀이하는 배치는 같은 `SQLQuery` 객체다. 실행할 때마다 매개변수 값을 원래 글에 다시 넣는다(`SQLQueryExecuteJob.executeSingleElement`).
 - 배치 구분자가 없는 방언은 지금까지처럼 문장마다 하나다.
 - 배치 안의 여러 문장이 낸 오류와 결과는 [sql-batch-errors.md](sql-batch-errors.md)대로 읽는다(오류마다 줄 번호와 함께 Messages에 쓰고, 오류 뒤에 실행된
   문장의 결과도 읽고, 실행은 실패로 끝남).
@@ -4813,3 +4814,5 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
 - 2026-12-27 "화면 글을 자르는 곳의 두 반쪽 문자": 되돌리기 스크립트를 만들지 못한 이유의 600자 자르기도 같은 규칙(작업 774, `chromite/task-774-undetermined-preview`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 "DB별 취소 오류의 분류": SQLite 9와 SQLSTATE 57014도 취소(작업 852, `chromite/task-852-saved-task-cancel`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite 문장의 취소,
   쿼리 기록의 취소 표시.
+- 2026-12-28 "GO 배치": 매개변수가 있는 배치의 `GO n`이 두 번째부터 이미 값을 넣은 글에 값을 다시 넣던 것을 고침. 값이 `${n}`보다 짧으면 범위 오류, 길면 틀린 값이 오류 없이 들어갔다(작업 985,
+  `chromite/task-985-go-repeat-variables`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 매개변수가 있는 문장의 실행(쿼리 창, Query Library 예약 실행).
