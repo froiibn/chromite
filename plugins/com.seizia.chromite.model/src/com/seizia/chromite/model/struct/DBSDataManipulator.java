@@ -45,6 +45,8 @@ import java.util.Map;
  *   (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
  * - 2026-12-27 Chromite: {@link #FEATURE_DATA_INHERITED_ROWS}. 기본 키가 가리키는 행이 하나가 아닐 수 있는 테이블을 저장 엔진이 문장 없이
  *   알아야 한다 (작업 820, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-27 Chromite: {@link ExecuteBatch#takeAppliedStatistics}. 실패한 실행에서 들어가 남은 행을 호출자가 셀 수 있도록
+ *   (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
  */
 public interface DBSDataManipulator extends DBSDataContainer {
 
@@ -117,6 +119,16 @@ public interface DBSDataManipulator extends DBSDataContainer {
          */
         default int getFailedRowCount() {
             return 0;
+        }
+
+        /**
+         * After {@link #execute} failed: what that execution counted for the rows it executed before the failure. The error took
+         * the place of its result, but without a transaction to undo them the rows stay. Given once, and empty after
+         * {@link #restoreAppliedRows}.
+         */
+        @NotNull
+        default DBCStatistics takeAppliedStatistics() {
+            return new DBCStatistics();
         }
 
         void close();

@@ -218,6 +218,7 @@ public class ModelMessages extends NLS {
 
     public static String task_rows_fetched_message_part;
     public static String task_rows_modified_message_part;
+    public static String task_rows_modified_partial_message_part;
     public static String task_statements_executed_message_part;
 
     public static String tasks_restore_confirmation_title;

@@ -24,6 +24,10 @@ import com.seizia.chromite.model.messages.ModelMessages;
 
 import java.util.StringJoiner;
 
+/**
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 드라이버가 수를 답하지 않은 문장이 있으면 바꾼 행의 수를 "이상"으로 말함 (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
+ */
 public class DBTTaskRunStatus {
 
     private String resultMessage;
@@ -44,14 +48,16 @@ public class DBTTaskRunStatus {
         DBTTaskRunStatus taskResultStatus = new DBTTaskRunStatus();
 
         if (statistics.getRowsFetched() > 0 ||
-            statistics.getRowsUpdated() > 0 ||
+            statistics.getRowsUpdated() > 0 || statistics.isRowsUpdatedPartial() ||
             statistics.getStatementsCount() > 0) {
 
             StringJoiner joiner = new StringJoiner(", ");
             if (statistics.getRowsFetched() > 0) {
                 joiner.add(NLS.bind(ModelMessages.task_rows_fetched_message_part, statistics.getRowsFetched()));
             }
-            if (statistics.getRowsUpdated() > 0) {
+            if (statistics.isRowsUpdatedPartial()) {
+                joiner.add(NLS.bind(ModelMessages.task_rows_modified_partial_message_part, Math.max(0, statistics.getRowsUpdated())));
+            } else if (statistics.getRowsUpdated() > 0) {
                 joiner.add(NLS.bind(ModelMessages.task_rows_modified_message_part, statistics.getRowsUpdated()));
             }
             if (statistics.getStatementsCount() > 0) {
