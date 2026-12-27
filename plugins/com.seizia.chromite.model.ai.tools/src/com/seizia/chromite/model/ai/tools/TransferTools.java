@@ -128,6 +128,8 @@ import java.util.Map;
  * - 2026-12-28 {@code copyTable}이 SQLite 사이에서 값을 읽은 그대로 넣음 (작업 969, docs/chromite/sqlite-date-text.md)
  * - 2026-12-28 {@code copyTable}이 SQLite 사이에서 선언된 형식을 씀: 형식 없는 열이 첫 행의 값의 형식이 되었다. Oracle의 BINARY_FLOAT과
  *   BINARY_DOUBLE이 글 열이 되지 않게 함 (작업 971, docs/chromite/sqlite-type-mapping.md)
+ * - 2026-12-28 {@code importCsv}가 이진 열의 {@code 0x00ff}를 바이트로 읽음: 글자로 저장되었다 (작업 989, docs/chromite/ai-agent.md
+ *   "이진 열에 주는 글")
  * - 2026-12-28 {@code copyTable}이 이진 값과 참거짓을 그 형식으로, 빈 글을 빈 글로 넘기고, 만드는 열이 소수 초와 길이를 지킴({@link #targetType}).
  *   이진 값은 글 {@code 0x00ff}가 되고 빈 글은 NULL이 되었다 (작업 972, docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
@@ -504,7 +506,7 @@ public class TransferTools extends AgentTool
         @NotNull AgentValues.TableColumns columns,
         @NotNull List<String> targetColumns,
         @NotNull List<? extends List<?>> rows,
-        boolean emptyIsNull
+        boolean csv
     ) throws SQLException {
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(quotedTable).append(" (");
         for (int i = 0; i < targetColumns.size(); i++) {
@@ -526,8 +528,11 @@ public class TransferTools extends AgentTool
                     for (int i = 0; i < targetColumns.size(); i++) {
                         Object value = i < row.size() ? row.get(i) : null;
                         AgentValues.ColumnType type = columns.type(targetColumns.get(i));
-                        if (value instanceof String s && s.isEmpty() && (emptyIsNull || !AgentValues.takesEmptyText(type))) {
+                        if (value instanceof String s && s.isEmpty() && (csv || !AgentValues.takesEmptyText(type))) {
                             value = null;
+                        } else if (csv && value instanceof String s) {
+                            // Another table gives its bytes as such, a CSV file as text
+                            value = AgentValues.parseBytes(s, type);
                         }
                         AgentValues.bind(statement, i + 1, value, type);
                     }

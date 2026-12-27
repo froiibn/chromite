@@ -63,6 +63,7 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -104,6 +105,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@code copyTable}의 이진 값, 참거짓을 그 형식으로 넣음: 이진 열에 {@code 0x00ff}라는 글이 저장되었다. PostgreSQL의 money, timetz,
  *   xml, bit, 배열과 MySQL의 {@code YEAR}, 하루를 넘는 {@code TIME}에 글을 넣을 수 있게 하고, SQLite의 정수 열은 2^63 이상을 거절함 (작업 972,
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
+ * - 2026-12-28 이진 열에 주는 글을 바이트로 읽고({@link #parseBytes}) 다른 글은 거절함: MySQL·MariaDB·SQLite가 {@code 0x00ff}를 글자로
+ *   저장해, CSV로 내보낸 테이블을 다시 넣으면 이진 값이 바뀌었다 (작업 989, docs/chromite/ai-agent.md "이진 열에 주는 글")
  * - 2026-12-28 STRICT 테이블의 ANY 열도 형식 없는 열로 봄({@link #readSQLiteTypes}): 값을 바꾸지 않는다 (작업 971,
  *   docs/chromite/sqlite-type-mapping.md)
  */
@@ -122,6 +125,9 @@ final class AgentValues {
     static final int SQLSERVER_SQL_VARIANT = -156;
     private static final String SQLITE_TIME = "TIME";
     private static final String SQLITE_ANY = "ANY";
+    private static final Pattern SQLITE_BINARY = Pattern.compile("(?i)BLOB|BINARY");
+    private static final Pattern BINARY_NAME = Pattern.compile("(?i)BLOB|BINARY|RAW|BYTE|IMAGE|BIT DATA|ROWVERSION|TIMESTAMP");
+    private static final String HEX_PREFIX = "0x";
     private static final String SQLITE_MAIN = "main";
     private static final Pattern SQLITE_NUMERIC = Pattern.compile("(?i)^(num|dec)");
     private static final Pattern BC_YEAR = Pattern.compile("(?!0000)\\d{4}-");
@@ -139,6 +145,8 @@ final class AgentValues {
      * @param oracle     a column of Oracle, whose driver sends a LocalDateTime that equals no stored value
      * @param postgresql a column of PostgreSQL, whose dates can be infinite
      * @param sqlServer  a column of SQL Server, whose driver rounds a time
+     * @param ownText    whether the name of the type is no binary one. If the driver calls it binary, the server may read texts of
+     *                   its own for it, such as /1/ for a hierarchyid of SQL Server
      */
     record ColumnType(
         int jdbcType,
@@ -149,7 +157,8 @@ final class AgentValues {
         boolean shown,
         boolean oracle,
         boolean postgresql,
-        boolean sqlServer
+        boolean sqlServer,
+        boolean ownText
     ) {
         /**
          * Whether the database can have dates before the year 1. The drivers of those that can't drop the era.
@@ -160,7 +169,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType withShown(boolean shown) {
-            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer);
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer, ownText);
         }
     }
 
@@ -192,7 +201,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false, false));
         }
     }
 
@@ -241,7 +250,8 @@ final class AgentValues {
                     false,
                     oracle,
                     postgresql,
-                    sqlServer
+                    sqlServer,
+                    !BINARY_NAME.matcher(CommonUtils.notEmpty(meta.getColumnTypeName(i))).find()
                 ));
             }
         }
@@ -309,6 +319,12 @@ final class AgentValues {
      */
     static void bind(@NotNull PreparedStatement statement, int index, @Nullable Object value, @NotNull ColumnType type) throws SQLException {
         int sqlType = type.jdbcType();
+        if (value instanceof JsonElement json && !json.isJsonNull() && holdsBytes(type)) {
+            // A key of SQLite can be a number
+            if (!type.shown() || !(json instanceof JsonPrimitive primitive && primitive.isNumber())) {
+                value = parseBytes(getText(json), type);
+            }
+        }
         if (value instanceof byte[] bytes) {
             if (takesBytes(type)) {
                 statement.setBytes(index, bytes);
@@ -329,7 +345,7 @@ final class AgentValues {
             value = Boolean.parseBoolean(value instanceof JsonPrimitive primitive ? primitive.getAsString() : value.toString()) ? "1" : "0";
         }
         if (value instanceof JsonElement json) {
-            value = json.isJsonNull() ? null : json.isJsonPrimitive() ? json.getAsJsonPrimitive().getAsString() : json.toString();
+            value = json.isJsonNull() ? null : getText(json);
         }
         if (value == null) {
             statement.setNull(index, bits ? Types.OTHER : sqlType);
@@ -418,9 +434,83 @@ final class AgentValues {
                 default -> statement.setString(index, text);
             }
         } catch (NumberFormatException | ArithmeticException | DateTimeException e) {
-            throw new SQLException("Value '" + (text.length() > 100 ? text.substring(0, AITextUtils.characterEnd(text, 100)) : text) + "' does not fit column type " +
+            throw new SQLException("Value '" + shorten(text) + "' does not fit column type " +
                 sqlType + (e.getMessage() == null ? "" : ": " + e.getMessage()), e);
         }
+    }
+
+    // SQLite: by the name, as its driver tells no type for LONGBLOB. A column without a type keeps any text
+    private static boolean holdsBytes(@NotNull ColumnType type) {
+        if (type.sqliteType() != null) {
+            return SQLITE_BINARY.matcher(type.sqliteType()).find();
+        }
+        return switch (type.jdbcType()) {
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * What a text of the model or of a CSV file means for the column. For a binary one it is the bytes as the read tools show
+     * them (0x00FF): MySQL, MariaDB and SQLite would store the characters of any text.
+     *
+     * @return the bytes, or the text for a column that is not binary, for a type that has texts of its own and for a key of
+     *     SQLite, whose binary columns can hold texts
+     */
+    @NotNull
+    static Object parseBytes(@NotNull String text, @NotNull ColumnType type) throws SQLException {
+        if (!holdsBytes(type)) {
+            return text;
+        }
+        String hex = text.trim();
+        if (hex.regionMatches(true, 0, HEX_PREFIX, 0, HEX_PREFIX.length())) {
+            if (hex.endsWith(AgentJson.CUT)) {
+                throw notBytes(text, "This is only the start of the value, as a read tool showed it. Give all bytes");
+            }
+            try {
+                return HexFormat.of().parseHex(hex, HEX_PREFIX.length(), hex.length());
+            } catch (IllegalArgumentException e) {
+                throw notBytes(text, "Give bytes");
+            }
+        }
+        if (type.oracle() && hex.chars().allMatch(HexFormat::isHexDigit)) {
+            // Oracle reads any text for a RAW or BLOB as these digits, but compares a key as text
+            return HexFormat.of().parseHex(hex.length() % 2 == 0 ? hex : "0" + hex);
+        }
+        if (type.shown() || type.ownText()) {
+            return text;
+        }
+        throw notBytes(text, "Give bytes");
+    }
+
+    /**
+     * Changes a key that matched no row as a result shows it. It may be written as the model gave it to insertRows, which
+     * stores a date in its own form. In a binary column of SQLite, 0x00FF can be a stored text.
+     */
+    static void toGivenKey(@NotNull List<Object> values, @NotNull List<ColumnType> types) {
+        for (int i = 0; i < types.size(); i++) {
+            if (!holdsBytes(types.get(i))) {
+                types.set(i, types.get(i).withShown(false));
+            } else if (values.get(i) instanceof JsonPrimitive primitive && primitive.isString()) {
+                values.set(i, primitive.getAsString());
+            }
+        }
+    }
+
+    @NotNull
+    private static String getText(@NotNull JsonElement json) {
+        return json.isJsonPrimitive() ? json.getAsString() : json.toString();
+    }
+
+    @NotNull
+    private static SQLException notBytes(@NotNull String text, @NotNull String advice) {
+        return new SQLException("Value '" + shorten(text) + "' does not fit a binary column: " + advice +
+            " as 0x and two hexadecimal digits for each, such as 0x00FF");
+    }
+
+    @NotNull
+    private static String shorten(@NotNull String text) {
+        return text.length() > 100 ? text.substring(0, AITextUtils.characterEnd(text, 100)) : text;
     }
 
     /**

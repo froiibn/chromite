@@ -345,7 +345,7 @@
         </function>
         <function id="insertRows" name="%tool.insertRows.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.data" class="com.seizia.chromite.model.ai.tools.DataTools"
-            description="Inserts rows given as JSON objects into a table; values are converted to the column types. WRITE: the user confirms. Auto-commit: one call is one transaction unless one is open. For a CSV file use importCsv; for rows of another table copyTable; for INSERT ... SELECT runSql.">
+            description="Inserts rows given as JSON objects into a table; values are converted to the column types (bytes: 0x00FF). WRITE: the user confirms. Auto-commit: one call is one transaction unless one is open. For a CSV file use importCsv; for rows of another table copyTable; for INSERT ... SELECT runSql.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="table" type="string" required="true" description="Table"/>

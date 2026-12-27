@@ -116,6 +116,8 @@ public final class AgentJson {
     private static final Pattern YEAR = Pattern.compile("^-?\\d+(?=-)");
     private static final int BINARY_PREVIEW_BYTES = 64;
     private static final int READ_BUFFER_CHARACTERS = 8192;
+    // The end of a value that was cut
+    static final String CUT = "...";
     // A cell limit for values that are written whole, binary ones too
     static final int WHOLE_VALUE = Integer.MAX_VALUE / 4;
 
@@ -760,7 +762,7 @@ public final class AgentJson {
     private static Value binary(@NotNull byte[] bytes, int maxChars) {
         boolean cut = bytes.length > BINARY_PREVIEW_BYTES && maxChars != WHOLE_VALUE;
         byte[] shown = cut ? java.util.Arrays.copyOf(bytes, BINARY_PREVIEW_BYTES) : bytes;
-        return new Value(new JsonPrimitive("0x" + HexFormat.of().formatHex(shown).toUpperCase() + (cut ? "..." : "")), cut);
+        return new Value(new JsonPrimitive("0x" + HexFormat.of().formatHex(shown).toUpperCase() + (cut ? CUT : "")), cut);
     }
 
     /**

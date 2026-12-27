@@ -91,6 +91,8 @@ import java.util.Set;
  * - 2026-12-28 updateRows·deleteRows가 SQLite의 키를 읽은 값 그대로 찾음: 앱이 쓴 날짜 키가 언제나 0행이었다 (작업 969,
  *   docs/chromite/sqlite-date-text.md)
  * - 2026-12-28 어느 FLOAT 열이 반올림되는지 그리드와 같은 곳({@link StoredRowKey})에서 묻게 함 (작업 966, 같은 문서 같은 절)
+ * - 2026-12-28 SQLite의 이진 열에 글로 저장된 {@code 0x00ff}도 키로 찾음({@link AgentValues#toGivenKey}) (작업 989,
+ *   docs/chromite/ai-agent.md "이진 열에 주는 글")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -572,8 +574,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                 List<AgentValues.ColumnType> keyTypes = types.subList(firstKeyValue, types.size());
                 long rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
                 if (rows == 0 && keyTypes.stream().anyMatch(AgentValues.ColumnType::shown)) {
-                    // The key may be written as the model gave it to insertRows, which stores a date in its own form
-                    keyTypes.replaceAll(type -> type.withShown(false));
+                    AgentValues.toGivenKey(keyValues, keyTypes);
                     rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
                 }
                 if (rows > 1) {
