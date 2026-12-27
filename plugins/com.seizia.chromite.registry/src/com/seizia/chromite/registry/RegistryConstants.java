@@ -27,6 +27,7 @@ package com.seizia.chromite.registry;
  * - 2026-11-09 연결 유형의 조회만 한 트랜잭션 자동으로 끝내기 속성 이름 (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-12-26 연결 유형의 쓰기 전에 연결 이름 입력 속성 이름 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 연결 유형의 쓰기 허용 시간과 새 연결 읽기 전용 속성 이름 (작업 722, docs/chromite/production-protection.md)
+ * - 2026-12-27 연결 유형의 차단된 세션 알림 속성 이름 (작업 816, docs/chromite/server-alerts.md)
  */
 public class RegistryConstants {
 
@@ -137,6 +138,8 @@ public class RegistryConstants {
     public static final String ATTR_TYPE_NAME_BEFORE_WRITES = "typeNameBeforeWrites"; //$NON-NLS-1$
     public static final String ATTR_WRITE_HOURS = "writeHours"; //$NON-NLS-1$
     public static final String ATTR_NEW_CONNECTIONS_READ_ONLY = "newConnectionsReadOnly"; //$NON-NLS-1$
+    public static final String ATTR_ALERT_BLOCKED_SESSIONS = "alertBlockedSessions"; //$NON-NLS-1$
+    public static final String ATTR_BLOCKED_SESSIONS_SECONDS = "blockedSessionsSeconds"; //$NON-NLS-1$
     public static final String ATTR_AUTO_CLOSE_CONNECTIONS = "autoCloseConnections"; //$NON-NLS-1$
     public static final String ATTR_CLOSE_CONNECTIONS_PERIOD = "closeConnectionsPeriod"; //$NON-NLS-1$
     public static final String ATTR_PARENT = "parent"; //$NON-NLS-1$

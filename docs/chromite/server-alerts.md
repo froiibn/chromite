@@ -1,0 +1,113 @@
+# 서버 알림
+
+## 목적
+
+연결해 둔 서버에 문제가 생겨도 Activity Monitor를 열어 보지 않으면 알 수 없다(로드맵 11번). Chromite가 켜져 있고 그 서버에 연결되어 있는 동안 서버를
+가끔 확인해, 문제가 있으면 알림으로 알리고 이미 있는 화면으로 이끈다.
+
+- 모든 알림은 연결 유형의 옵션이고 **기본은 꺼짐**이다. 꺼져 있으면 아무 세션도 열지 않고 서버에 아무것도 묻지 않는다.
+- 알림은 알리기만 한다. 세션이나 트랜잭션을 끝내지 않는다.
+- 새 감시 화면은 만들지 않는다. 자세한 것은 Activity Monitor에 있다.
+
+지금 있는 알림: 차단된 세션(2026-12-27). 앞으로: 오래 열린 트랜잭션, 세션 수 한도, 디스크([roadmap-post-1.0.md](roadmap-post-1.0.md) 11번).
+
+## 구조
+
+| 무엇 | 번들 | 클래스 |
+|---|---|---|
+| 옵션 값 | `com.seizia.chromite.model` | `DBPConnectionType`(`alertBlockedSessions`, `blockedSessionsSeconds`) |
+| 옵션 저장 | `com.seizia.chromite.registry` | `DataSourceProviderRegistry`(`alertBlockedSessions`, `blockedSessionsSeconds`), `DataSourceSerializerModern`(`alert-blocked-sessions`, `blocked-sessions-seconds`) |
+| 부르는 곳 | `com.seizia.chromite.model` | `DataSourceMonitorJob`(3초마다) → 서비스 `DBServiceServerAlerts` |
+| 연결마다의 감시: 알림 세션, 시간 제한, 실패, 쉼 | `com.seizia.chromite.model.admin` | `alerts.ServerAlertsService`, `alerts.ServerAlertWatch` |
+| 확인 하나의 틀(자기 간격을 가짐) | `com.seizia.chromite.model.admin` | `alerts.ServerAlertCheck` |
+| 차단된 세션: 언제 알리는가 / 서버에서 읽기 | `com.seizia.chromite.model.admin` | `alerts.BlockedSessionsCheck` / `alerts.BlockedSessionsReader` |
+| 화면이 구현하는 서비스 | `com.seizia.chromite.model.admin` | `alerts.UIServiceServerAlerts` |
+| 알림 창 | `com.seizia.chromite.ui.swing` | `SwingServerAlertsService`, 문구 `ServerAlertMessages` |
+| 옵션 화면 | `com.seizia.chromite.ui.swing` | `ConnectionTypesPage`(연결 절) |
+
+두 서비스는 `com.seizia.chromite.service` 확장으로 등록한다. 화면 서비스가 없는 제품에서는 서버를 확인하지 않는다.
+
+## 알림 세션
+
+확인은 Chromite가 따로 여는 세션 하나에서 한다. 쿼리 창의 세션은 쓰지도 바꾸지도 않는다. 서버에는 다른 도구처럼 프로그램 이름이
+"Chromite … - Alerts"로 보인다.
+
+- **언제 여는가**: 옵션이 켜져 있고, 연결되어 있고, 이 DB에서 할 확인이 있을 때 한 번. 알림 때문에 연결하지 않는다. 단일 연결 모드와 내장 DB에서는 열지
+  않는다(세션을 하나 더 열 수 없거나 다른 세션이 없다).
+- **여는 동안**: 새 쿼리 창과 같은 길과 같은 연결 시간 제한을 쓴다. 여는 동안 그 인스턴스의 잠금을 쥐는 것도 같다. 그래서 바로 그때 새 창을 여는 사용자는
+  길어야 연결 하나를 여는 시간만큼 기다린다. 연결마다 한 번이다.
+- **트랜잭션**: 확인할 때마다 자동 커밋을 먼저 맞춘다. 트랜잭션을 열어 두지 않는다.
+- **세션을 잃으면 쉰다**: 연결을 잃은 것으로 보이는 동안 다시 열지 않는다. 그 연결에 전에 없던 세션이 생기면, 곧 다른 누가 방금 서버에 닿았으면 다시 연다.
+  알아내려고 서버에 묻지 않는다. 30초 뒤에도 쉬고 있으면 한 번 알린다.
+- **복구를 부르지 않는다**: 보통 문장이 연결 오류로 실패하면 `DBExecUtils`의 복구가 그 연결의 모든 세션을 확인하고 다시 연다. 알림 때문에 사용자의
+  세션이 다시 열리면 안 되므로 확인은 `DBExecUtils.executeWithoutRecovery` 안에서 돈다. 이 메서드는 이 세션만 쓴다.
+- **느린 서버**: 연결마다 한 번에 하나만 돈다. 앞의 것이 끝나지 않았으면 건너뛴다. 5초가 넘은 문장은 취소한다. 실패하면 다음 확인까지의 시간을 두 배씩
+  늘리고(최대 10분), 세 번 이어서 실패하면 한 번 알린다. 60초 동안 답이 없어도 알린다.
+- **사용자 세션이 아니다**: 연결을 끊을 때의 물음, 열린 트랜잭션 목록, 종료 물음은 열린 트랜잭션이 있는 세션을 보므로 이 세션은 들어가지 않는다.
+
+### 유휴 연결 닫기
+
+"유휴 연결 닫기"는 연결의 어떤 세션이든 마지막으로 쓴 때를 본다. 알림 세션은 여기서 뺀다(`DataSourceMonitorJob`). 넣으면 15초마다 쓰는 세션 때문에 유휴
+연결이 닫히지 않는다. 연결 유지(keep-alive)도 이 세션에는 보내지 않는다.
+
+## 차단된 세션
+
+옵션: Options > Connection Types > 연결 절의 "세션이 차단되면 알림"과 "차단 시간"(기본 30초, 최소 10초).
+
+15초마다 서버 전체에서 다른 세션의 잠금을 기다리는 세션의 번호와 기다린 시간만 읽는다(가벼운 문장 하나). 차단 시간을 넘긴 것이 있을 때만 잠금 탭과 같은
+문장으로 사슬을 읽는다. 그래서 알림과 잠금 탭이 같은 것을 말한다.
+
+| DB | 기다리는 세션 | 권한 |
+|---|---|---|
+| SQL Server(Azure SQL Database 등은 제외) | `sys.dm_exec_requests`의 `LCK_M_*` | `VIEW SERVER STATE` |
+| PostgreSQL 9.6 이상 | `pg_locks`의 받지 못한 잠금. 14부터 `waitstart`, 그 전은 Chromite가 처음 본 때부터 셈 | 없음 |
+| Oracle 11g 이상 | `V$SESSION`(RAC는 `GV$SESSION`)의 `enq:%`, `library cache%` | `SELECT_CATALOG_ROLE` |
+| MySQL, MariaDB | `information_schema.INNODB_TRX`(행 잠금만) | `PROCESS`와 `sys`, `performance_schema` 읽기 |
+
+Oracle은 Diagnostics Pack이나 Tuning Pack이 필요한 뷰를 읽지 않는다. 표에 없는 DB에서는 옵션이 아무 일도 하지 않는다.
+
+### 알리는 때
+
+- 막는 세션마다가 아니라 연결마다 알림 하나다. 가장 많이 막는 세션을 말하고 나머지는 수로 적는다.
+- 새로 막는 세션이 나타나면 알린다. 앞 확인의 사슬에 있던 세션이 이어서 막으면 같은 일이라 떠 있는 알림의 글만 바꾼다.
+  기다리는 세션이 두 배로 늘었을 때도 글을 바꾼다. 세션 수는 그 뒤에서 기다리는 모든 세션이다(차단 시간을 아직 넘기지 않은 것도).
+- 사용자가 닫은 알림은 문제가 남아 있으면 10분 뒤에 다시 알린다. 떠 있는 동안은 다시 알리지 않는다.
+- 두 번 이어서 막힌 세션이 없으면 끝난 것이다. 알림이 떠 있었으면 그 알림을 닫고 풀렸다는 짧은 알림을 띄운다. 사용자가 이미 닫았으면 아무것도 띄우지 않는다.
+- 같은 서버의 연결이 여럿이면 하나만 알린다. 서버는 연결 설정의 주소와 포트로 견준다. SSH 터널 같은 네트워크 처리기를 쓰는 연결은 주소로 서버를 알 수 없어
+  견주지 않는다.
+- 단추는 하나다. "잠금 보기"는 잠금 탭을 새로 읽어 연다. 막는 것이 이 Chromite의 쿼리 창이고 트랜잭션이 열려 있으면 "쿼리 창으로 이동"이다.
+- 알림에는 문장의 글을 넣지 않는다.
+
+### 권한이 없을 때
+
+연결마다 처음 확인할 때 권한을 본다. SQL Server는 권한이 없으면 오류 없이 자기 세션만 보여 주므로 `HAS_PERMS_BY_NAME`으로 묻는다. 권한이 없으면 확인을
+그만두고, DBA에게 줄 수 있는 `GRANT` 문을 한 번 알린다. 다시 연결하거나 옵션을 껐다 켜면 다시 본다.
+
+## 설계 결정과 이유
+
+| 결정 | 이유 |
+|---|---|
+| 자기 세션을 따로 엶 | 쿼리 창 세션을 쓰면 사용자의 문장 뒤에서 기다리고, 사용자의 트랜잭션 안에서 읽게 된다 |
+| 연결 유형의 옵션 | 운영은 켜고 개발은 끄는 식으로 쓴다. 유휴 트랜잭션, 유휴 연결 닫기와 같은 자리 |
+| 문장 취소를 드라이버의 시간 제한이 아니라 감시 작업이 함 | 드라이버마다 문장 시간 제한의 동작이 다르고 연결 오류로 끝나는 것이 있다 |
+| OS 서비스, 메일 없음 | Chromite는 데스크톱 앱이다. 늘 켜져 있는 감시는 서버의 도구가 한다 |
+
+## 확인한 것 (2026-12-27, 작업 816, 이 브랜치 빌드, 앱 안 시험 에이전트, OS 입력 없음)
+
+- SQL Server 2022, PostgreSQL 17, Oracle 26ai, MariaDB 11: 다른 프로그램의 세션끼리 막게 하고 알림, 세션 수, 풀림, 닫은 뒤 10분 다시 알림.
+- 막는 것이 자기 쿼리 창일 때 창으로 이동(SQL Server, PostgreSQL). 같은 서버의 연결 셋 가운데 하나만 알림.
+- 옵션 끔: 세션 없음. 켜고 끄기, 연결 끊기, 유휴 연결 닫기(45초로 줄여 실제로 닫힘), 단일 연결, 읽기 전용 연결.
+- 프록시로 답을 막음: 약 70초 뒤 한 번 알리고, 그동안 사용자의 다시 연결(1.4초)과 연결 끊기(3초)가 막히지 않음. 연결을 끊고 거절함: 다시 열려고 하지 않고, 새 쿼리
+  창이 열리면 이어서 확인함.
+- 일반 로그인: SQL Server, Oracle, MariaDB, MySQL에서 권한 알림. PostgreSQL은 그대로 확인함.
+
+## 확인하지 못한 것
+
+- MySQL 드라이버로 연결한 MySQL(시험 환경에 드라이버가 없음). 쓰는 문장 두 개는 MySQL 8.4에서 따로 실행해 확인했다. MySQL 8 서버에 MariaDB 드라이버로 연결하면
+  잠금 탭과 같은 까닭으로(서버가 아니라 드라이버로 MariaDB인지 판단) 사슬을 읽지 못하고, 확인이 실패한다고 알린다.
+- Azure SQL Managed Instance, Oracle RAC, PostgreSQL 13 이하.
+- MySQL과 Oracle의 `GRANT` 문을 실행한 뒤의 동작(시험 서버의 권한을 바꾸지 않았다).
+
+## 변경 이력
+
+- 2026-12-27 처음 작성. 공통 부분과 차단된 세션(작업 816, `chromite/task-816-alerts-blocking`). 회귀 테스트는 실행하지 않았다.

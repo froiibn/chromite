@@ -15,6 +15,7 @@
 | 모델 알림(`ChromiteNotifications`: 유휴 연결 닫힘, 다시 연결 성공·실패) | 같은 번들 | `SwingModelNotifications` |
 | 오래 걸린 작업 알림(`UIServiceSystemAgent`, 네이티브 도구 작업이 기준보다 오래 걸리면) | 같은 번들 | `SwingSystemAgent` |
 | 저장된 작업이 끝났다는 알림 | 같은 번들 | `DatabaseTasksPanel.taskDone` |
+| 서버 알림([server-alerts.md](server-alerts.md)) | 같은 번들 | `SwingServerAlertsService` |
 | 설정 화면 | 같은 번들 | `NotificationsOptionsPage`(Options의 Notifications) |
 
 알림의 종류는 정보·경고·오류 셋이다. 보통 알림은 시간이 지나면 닫히고, 답 단추가 있는 알림(유휴 트랜잭션: 커밋·롤백·열어 두기)과

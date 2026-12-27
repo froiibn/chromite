@@ -631,7 +631,7 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
     }
 
     @Nullable
-    private static JFrame findMainFrame() {
+    static JFrame findMainFrame() {
         for (Frame frame : Frame.getFrames()) {
             if (frame instanceof MainFrame mainFrame && mainFrame.isDisplayable()) {
                 return mainFrame;

@@ -44,6 +44,7 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSInstance;
+import com.seizia.chromite.runtime.DBServiceServerAlerts;
 import com.seizia.chromite.runtime.DBServiceUnrecordedSessions;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ChromiteNotifications;
@@ -60,6 +61,7 @@ import java.util.*;
  * Performs connection keep-alive ping.
  * Watches idle transactions ({@link IdleTransactionMonitor}).
  * Closes idle connections ({@link #isIdleConnection}).
+ * Gives the server alerts their turn ({@link DBServiceServerAlerts}).
  *
  * 설계(유휴 연결 닫기): 유휴 시간은 연결마다 마지막으로 쓴 때부터 잰다. 업스트림은 전역 마우스·키보드 활동 시각
  * ({@code DBPApplication.getLastUserActivityTime})을 썼는데, Swing에는 그 값이 없어 유휴 시간이 늘 직전 점검(3초 전)부터였고
@@ -79,6 +81,8 @@ import java.util.*;
  *   (docs/chromite/idle-transactions.md "유휴 연결 닫기")
  * - 2026-11-08 절전 때 연결 닫기와 깨어난 뒤 다시 초기화도 쓰는 중인 연결({@link #isInUse}: 열린 트랜잭션, 실행 중, 작업, Chromite Agent)은
  *   건드리지 않음. 전에는 둘 다 묻지 않고 롤백했다(Swing에 절전 감지가 생겨 닫기 경로가 열림) (docs/chromite/connection-lifecycle.md "절전")
+ * - 2026-12-27 점검 때마다 서버 알림({@link DBServiceServerAlerts})을 부름. 알림의 세션은 유휴 연결 닫기와 "쓰는 중" 판단에서 뺌: 알림이 켜져
+ *   있다고 유휴 연결이 열린 채 남으면 안 된다 (작업 816, docs/chromite/server-alerts.md "유휴 연결 닫기")
  */
 public class DataSourceMonitorJob extends AbstractJob {
     private static final int MONITOR_INTERVAL = 3000; // once per 3 seconds
@@ -209,6 +213,10 @@ public class DataSourceMonitorJob extends AbstractJob {
         IdleTransactionMonitor.beginPass();
         checkDataSourceAliveInWorkspace(workspace);
         IdleTransactionMonitor.sweep();
+        DBServiceServerAlerts alerts = DBWorkbench.findService(DBServiceServerAlerts.class);
+        if (alerts != null) {
+            alerts.sweep();
+        }
     }
 
     protected void checkDataSourceAliveInWorkspace(DBPWorkspace workspace) {
@@ -230,6 +238,10 @@ public class DataSourceMonitorJob extends AbstractJob {
         }
 
         IdleTransactionMonitor.check(dataSourceDescriptor);
+        DBServiceServerAlerts alerts = DBWorkbench.findService(DBServiceServerAlerts.class);
+        if (alerts != null) {
+            alerts.check(dataSourceDescriptor);
+        }
 
         final String dsId = dataSourceDescriptor.getId();
         synchronized (this) {
@@ -329,7 +341,8 @@ public class DataSourceMonitorJob extends AbstractJob {
      * <ul>
      *     <li>Last use: the latest of its connection time and of the last use of each of its sessions as the query manager saw
      *     it ({@link QMUtils#getLastUseTime}: statements of any purpose, commit, rollback), and of the sessions the query
-     *     manager does not see ({@link DBServiceUnrecordedSessions}, the AI agent). The keep-alive ping is not a use.</li>
+     *     manager does not see ({@link DBServiceUnrecordedSessions}, the AI agent). The keep-alive ping is not a use, nor is
+     *     the session of the server alerts ({@link DBServiceServerAlerts}).</li>
      *     <li>Never idle while a session has an open transaction: closing the JDBC connection would roll it back without
      *     asking. {@link IdleTransactionMonitor} reminds about it (or rolls it back when the user turned that on), after
      *     which the idle time starts again from the commit or rollback.</li>
@@ -345,7 +358,9 @@ public class DataSourceMonitorJob extends AbstractJob {
         long lastUse = connectTime.getTime();
         for (DBSInstance instance : dataSource.getAvailableInstances()) {
             for (DBCExecutionContext context : instance.getAllContexts()) {
-                lastUse = Math.max(lastUse, QMUtils.getLastUseTime(context));
+                if (!DBServiceServerAlerts.isAlertContext(context)) {
+                    lastUse = Math.max(lastUse, QMUtils.getLastUseTime(context));
+                }
             }
         }
         DBServiceUnrecordedSessions unrecorded = DBWorkbench.findService(DBServiceUnrecordedSessions.class);
@@ -366,6 +381,10 @@ public class DataSourceMonitorJob extends AbstractJob {
         if (dataSource != null) {
             for (DBSInstance instance : dataSource.getAvailableInstances()) {
                 for (DBCExecutionContext context : instance.getAllContexts()) {
+                    if (DBServiceServerAlerts.isAlertContext(context)) {
+                        // Chromite's own reads, nothing to lose
+                        continue;
+                    }
                     QMTransactionState transaction = QMUtils.getTransactionState(context);
                     if (transaction.isOpen() || transaction.isExecuting() || QMUtils.isTransactionActive(context)
                         || Job.getJobManager().find(context).length > 0) {

@@ -120,6 +120,8 @@ import java.util.function.UnaryOperator;
  *   (작업 748, docs/chromite/connection-lifecycle.md "SQLite의 BEGIN")
  * - 2026-12-27 {@link #isConnectionLost}, {@link #isAnswerLost}: 커밋의 답이 오지 않았는지의 판단을 화면 번들에서 옮김.
  *   {@link #tryExecuteRecover}는 답이 오지 않은 커밋이 든 작업을 다시 실행하지 않음 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@link #executeWithoutRecovery}: 알림 세션의 확인은 복구 없이 실행한다. 사용자가 시키지 않은 확인이 연결이 끊긴 것을 알았다고
+ *   사용자의 세션을 다시 연결하면 안 된다 (작업 816, docs/chromite/server-alerts.md "알림 세션")
  */
 public class DBExecUtils {
 
@@ -501,6 +503,33 @@ public class DBExecUtils {
         RecoveryState recoveryState = recoveryStack.get();
         if (recoveryState != null) {
             recoveryState.recoveryFailed = true;
+        }
+    }
+
+    /**
+     * Runs work whose failure must not recover anything: every {@link #tryExecuteRecover} inside it, on this thread, runs
+     * its operation once and gives its error, without rolling back or reconnecting any session. Only for work the user did
+     * not ask for (the session of the server alerts). Unlike {@link #preventRecovery} it holds from the start, also when no
+     * recovery is running around it.
+     */
+    public static void executeWithoutRecovery(@NotNull DBRRunnable runnable) throws DBException {
+        RecoveryState recoveryState = recoveryStack.get();
+        if (recoveryState == null) {
+            recoveryState = new RecoveryState();
+            recoveryStack.set(recoveryState);
+        }
+        boolean failedBefore = recoveryState.recoveryFailed;
+        // Counts as an outer operation, so that the end of one inside does not forget the state
+        recoveryState.recoveryDepth++;
+        recoveryState.recoveryFailed = true;
+        try {
+            runnable.run();
+        } finally {
+            recoveryState.recoveryFailed = failedBefore;
+            recoveryState.recoveryDepth--;
+            if (recoveryState.recoveryDepth == 0) {
+                recoveryStack.set(null);
+            }
         }
     }
 

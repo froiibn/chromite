@@ -26,6 +26,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSInstance;
+import com.seizia.chromite.runtime.DBServiceServerAlerts;
 
 import java.util.HashMap;
 import java.util.List;
@@ -39,6 +40,8 @@ import java.util.Map;
  *   ({@link TransactionRecoveryGuard}, docs/chromite/transactions.md "오류 복구와 열린 트랜잭션")
  * - 2026-11-08 끊긴 문맥이 격리 문맥이면 데이터 소스 전체 대신 그 문맥만 다시 엶({@link TransactionRecoveryGuard#reopenLostSession},
  *   docs/chromite/transactions.md "끊긴 세션의 쿼리 창")
+ * - 2026-12-27 서버 알림의 세션은 핑하지 않음: 스스로 서버에 묻고 있고, 끊겼을 때 다시 여는 때도 스스로 정한다
+ *   (작업 816, docs/chromite/server-alerts.md "알림 세션")
  */
 class KeepAlivePingJob extends AbstractJob {
     private static final Log log = Log.getLog(KeepAlivePingJob.class);
@@ -62,6 +65,9 @@ class KeepAlivePingJob extends AbstractJob {
         Exception deadContextError = null;
         for (final DBSInstance instance : dataSource.getAvailableInstances()) {
             for (final DBCExecutionContext context : instance.getAllContexts()) {
+                if (DBServiceServerAlerts.isAlertContext(context)) {
+                    continue;
+                }
                 try {
                     context.checkContextAlive(monitor);
                 } catch (Exception e) {

@@ -48,6 +48,7 @@ import java.awt.*;
  * - 2026-11-07 탭 스타일을 밀도 B 값({@link UiSizes#TOOL_TABS_STYLE}) 하나로: 두 브랜치를 합칠 때 남은 옛 고정값(tabHeight 32) 줄 삭제
  * - 2026-11-07 Disk Usage·Server Logs 탭을 더함(DB 관리 축 3·5, docs/chromite/swing-admin-tools.md)
  * - 2026-11-07 Maintenance·Replication 탭을 더함(DB 관리 축 4·6, docs/chromite/swing-admin-tools.md)
+ * - 2026-12-27 {@link #expireLocks}: 차단된 세션 알림에서 온 사용자가 그 전에 읽은 잠금 목록을 보지 않게 함 (작업 816, docs/chromite/server-alerts.md)
  */
 final class ActivityMonitorPanel extends JPanel implements ToolDocument {
 
@@ -102,6 +103,13 @@ final class ActivityMonitorPanel extends JPanel implements ToolDocument {
             tabs.setSelectedIndex(index);
         }
         loadSelectedTab();
+    }
+
+    /**
+     * The Locks tab reads the server again when it is shown next.
+     */
+    void expireLocks() {
+        loaded[LOCKS_TAB] = false;
     }
 
     private void loadSelectedTab() {

@@ -215,4 +215,9 @@ WHERE NAME IN ('base time in second', 'write redo log bytes')
 
     </extension>
 
+    <extension point="com.seizia.chromite.service">
+        <!-- Watches the connected servers for blocked sessions; the connection monitor calls it (docs/chromite/server-alerts.md) -->
+        <service name="com.seizia.chromite.runtime.DBServiceServerAlerts" class="com.seizia.chromite.model.admin.alerts.ServerAlertsService"/>
+    </extension>
+
 </plugin>

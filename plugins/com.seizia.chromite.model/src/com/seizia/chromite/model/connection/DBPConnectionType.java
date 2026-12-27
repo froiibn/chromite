@@ -61,6 +61,8 @@ import java.util.*;
  *   꺼짐, 같은 까닭으로 속성 (작업 722, docs/chromite/production-protection.md)
  * - 2026-12-26 회사 정책이 정한 옵션을 getter가 겹쳐서 돌려준다. 필드와 setter, {@link #equals}는 사용자의 값이고, 사용자의 값을 쓰는 곳은
  *   {@link #withoutPolicy()}를 거친다 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-27 {@link #isAlertBlockedSessions()}와 {@link #getBlockedSessionsSeconds()}: 차단된 세션 알림. 모든 기본 유형에서 꺼짐, 같은 까닭으로
+ *   속성. 회사 정책의 옵션은 아니다: 보호가 아니라 사용자가 받는 알림이다 (작업 816, docs/chromite/server-alerts.md)
  */
 public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
@@ -70,6 +72,15 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
     public static final DBPConnectionType[] SYSTEM_TYPES;
     public static final DBPConnectionType DEFAULT_TYPE;
+
+    /**
+     * The shortest wait the blocked sessions alert can be set to: the check runs less often than locks come and go.
+     */
+    public static final int MIN_BLOCKED_SESSIONS_SECONDS = 10;
+    /**
+     * Below the 50 seconds after which MySQL and MariaDB end a row lock wait themselves (innodb_lock_wait_timeout).
+     */
+    public static final int DEFAULT_BLOCKED_SESSIONS_SECONDS = 30;
 
     private static final Log log = Log.getLog(DBPConnectionType.class);
 
@@ -193,6 +204,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     @Nullable
     private DBPWriteHours writeHours;
     private boolean newConnectionsReadOnly;
+    private boolean alertBlockedSessions;
+    private int blockedSessionsSeconds = DEFAULT_BLOCKED_SESSIONS_SECONDS;
     private final String colorConstant;
     // The getters give the user's own values, see withoutPolicy
     private boolean withoutPolicy;
@@ -224,6 +237,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
         this.typeNameBeforeWrites = source.typeNameBeforeWrites;
         this.writeHours = source.writeHours;
         this.newConnectionsReadOnly = source.newConnectionsReadOnly;
+        this.alertBlockedSessions = source.alertBlockedSessions;
+        this.blockedSessionsSeconds = source.blockedSessionsSeconds;
     }
 
     public DBPConnectionType(
@@ -539,6 +554,26 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     }
 
     /**
+     * Whether Chromite tells about sessions of the server that wait for another session's lock for longer than
+     * {@link #getBlockedSessionsSeconds()}. Off, nothing is asked of the server.
+     */
+    public boolean isAlertBlockedSessions() {
+        return alertBlockedSessions;
+    }
+
+    public void setAlertBlockedSessions(boolean alertBlockedSessions) {
+        this.alertBlockedSessions = alertBlockedSessions;
+    }
+
+    public int getBlockedSessionsSeconds() {
+        return blockedSessionsSeconds;
+    }
+
+    public void setBlockedSessionsSeconds(int blockedSessionsSeconds) {
+        this.blockedSessionsSeconds = Math.max(MIN_BLOCKED_SESSIONS_SECONDS, blockedSessionsSeconds);
+    }
+
+    /**
      * Whether the company policy restricts it on the type's connections, whatever the type or the connection says.
      */
     public boolean isRestrictedByPolicy(@NotNull DBPDataSourcePermission permission) {
@@ -624,6 +659,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
                 typeNameBeforeWrites == ct.typeNameBeforeWrites &&
                 CommonUtils.equalObjects(writeHours, ct.writeHours) &&
                 newConnectionsReadOnly == ct.newConnectionsReadOnly &&
+                alertBlockedSessions == ct.alertBlockedSessions &&
+                blockedSessionsSeconds == ct.blockedSessionsSeconds &&
                 predefined == ct.predefined &&
                 CommonUtils.equalObjects(connectionModifyRestrictions, ct.connectionModifyRestrictions);
         }
