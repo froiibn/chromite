@@ -82,6 +82,8 @@ import java.util.List;
  *   알린다. 기본은 끔이라 다른 데이터베이스는 저장점의 왕복이 없다 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
  * - 2026-12-27 Chromite: {@link #getSavepointQuery}가 저장점이 없는 서버에서 null로 답함. 앱의 저장점 문장이 그런 서버(Redshift 등)에서 사용자의
  *   트랜잭션을 중단시켰다 (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
+ * - 2026-12-27 Chromite: {@link #isStatementKeptAtBlankLines}를 추가. 커서의 문장이 본문 안 빈 줄에서 나뉘지 않게 할 서버(SQLite)를 방언이
+ *   알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 862, docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
  */
 public interface SQLDialect {
 
@@ -575,6 +577,14 @@ public interface SQLDialect {
      * they are right before the block declaration
      */
     boolean isStripCommentsBeforeBlocks();
+
+    /**
+     * Whether the statement at the caret keeps the blank lines inside its body, where a blank line ends a statement
+     * otherwise. By default it does not: a part of a routine between blank lines can be run by itself.
+     */
+    default boolean isStatementKeptAtBlankLines() {
+        return false;
+    }
 
     /**
      * Returns true if need to escape backslash character

@@ -522,7 +522,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 - 복합 트리거(`CREATE TRIGGER … COMPOUND TRIGGER g NUMBER; PROCEDURE p IS … BEFORE STATEMENT IS BEGIN … END BEFORE STATEMENT; END;`)는 첫 선언의 `;`에서
   나뉜다(고치기 전·뒤 같음). 복합 트리거에는 블록 조건이 없다.
 - 한 줄에 `;`가 둘 있는 줄의 가운데(`PROCEDURE q IS BEGIN NULL; END q;`의 `END q` 위)에서 Ctrl+Enter를 누르면 앞 `;` 뒤의 `END q`만 간다. 줄 첫 글자에서는
-  루틴 전체가 간다. 이번 두 고침과 관계없이 지난 고침의 독립 루틴에서도 같다(고친 빌드에서 확인).
+  루틴 전체가 간다. 이번 두 고침과 관계없이 지난 고침의 독립 루틴에서도 같다(고친 빌드에서 확인). 2026-12-27에 고쳐 루틴 전체가 간다(아래 "SQLite 스크립트 나누기").
 
 ### 저장 루틴 DDL 글을 그대로 실행 (MySQL·MariaDB, SQL Server)
 
@@ -562,7 +562,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   2026-12-01(앱 변경 #199): CREATE 대상·SQL 생성 ▸ DDL(객체 하나) 창은 객체의 DB를 실행 기준으로 가진다(`QueryWindows.openPlacedScript`). 주 세션을 함께 쓰는 창에서
   그 `USE`가 공유 세션을 옮겨 그 세션을 쓰는 창이 모두 따라갔기 때문이다. 그런 창은 그 DB로 연 자기 세션에서 돌고, 글의 `USE`는 그대로 둔다
   ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
-- **남은 것:** Ctrl+Enter(현재 문장)는 커서 줄 앞의 구분자 줄부터 문장을 찾으므로(`extractQueryAtPos`, upstream) 본문 가운데에 커서를 두면 본문 조각을 실행한다.
+- **남은 것:** Ctrl+Enter(현재 문장)는 커서 위의 빈 줄부터 문장을 찾으므로(`extractQueryAtPos`, upstream) 본문의 빈 줄 뒤에 커서를 두면 본문 조각을 실행한다.
   Oracle 본문과 같은 동작이다. MariaDB의 이름 없는 블록(`BEGIN NOT ATOMIC … END`)은 저장 프로그램이 아니라 전처럼 나뉜다.
   Generate SQL DDL에서 SQL Server 개체 여러 개를 고르면 개체 사이에 `GO`가 있고 개체 글 뒤에 `;`가 없다([table-list-ddl.md](table-list-ddl.md) "배치 구분자").
 
@@ -631,6 +631,53 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 | Ctrl+Enter: ATOMIC 함수 첫 줄 / 본문 줄 / `--` 뒤 꼬리표 함수 / 그 뒤 조회 | 첫 조각 42601 / 본문 조각 42703 / 뒤 문장까지 합쳐 실행 / 합친 문장 실행 | 함수 전체 / 함수 전체 / 그 함수만 / 그 조회만 |
 | Oracle(`/` 블록, 패키지, 트리거, `q'[…]'`), SQL Server(`GO`, `BEGIN … END`, TRY/CATCH), MariaDB(`DELIMITER`, `BEGIN;`, 루틴) 스크립트 | 12·5·13문장 | 문장 목록과 줄마다 고른 문장이 바이트까지 같음 |
 | 다시 연결한 뒤 | — | 같은 나누기 |
+
+### SQLite 스크립트 나누기: 트리거 본문 (2026-12-27)
+
+**결함(작업 862):** SQLite의 `CREATE TRIGGER … BEGIN …; …; END`가 본문의 `;`마다 나뉘었다. 첫 조각은 `incomplete input`으로 실패하지만 나머지는 따로
+실행되는 문장이고, 끝의 `END`는 SQLite에서 `COMMIT`이다.
+- 스크립트 실행의 "오류가 나면 계속", Agent `runScript`의 `stopOnError=false`, 스크립트 작업의 "무시": 본문의 `UPDATE`가 바로 행을 바꾸고, `END`가 사용자의 열린
+  트랜잭션을 묻지 않고 커밋했다. 그 뒤의 `ROLLBACK`으로 되돌릴 수 없었다. 기본값(첫 오류에서 멈춤)에서는 아무것도 바뀌지 않고 트리거만 만들어지지 않았다.
+- 현재 문장(Ctrl+Enter): 본문의 `UPDATE` 위에서는 그 `UPDATE`가, 마지막 `end` 위에서는 `COMMIT`이 실행됐다.
+
+**근본 원인:**
+- SQLite 방언에는 블록이 없다. `BEGIN`을 블록 낱말로 더할 수 없다: `BEGIN;`·`BEGIN IMMEDIATE;`는 트랜잭션 시작이고 `END;`는 끝이다.
+- 현재 문장은 커서 줄의 첫 `;` 뒤를 언제나 문장의 시작으로 보았다. 그 `;`가 본문·문자열·주석·괄호 안에 있어도 같았으므로, 블록을 아는 방언에서도 한 줄에
+  `;`가 있는 본문은 뒤 조각만 실행됐다(모든 DB).
+- 기본 설정(빈 줄로 문 끝내기 "항상")에서 현재 문장은 커서 위의 빈 줄에서 시작한다. 본문 안의 빈 줄도 같았다.
+
+**고친 것:**
+
+| 위치 | 바꾼 것 |
+|---|---|
+| `SQLiteSQLDialect.makeTriggerBodyPredicates` (새, 생성자에서) | `CREATE [TEMP\|TEMPORARY] TRIGGER`로 시작한 문장에서만 `BEGIN`이 블록을 열고 `;` 바로 뒤의 `END`가 닫는다. 문법에서 본문의 모든 문장이 `;`로 끝나므로 `CASE … END`의 `END`나 이름이 `end`인 열(`new.end`)은 닫지 않는다 |
+| `SQLScriptParser.extractQueryAtPosImpl` | 커서 줄의 `;`가 문장을 끝낼 때만 그 뒤를 시작으로 본다(`isInsideStatement`). 모든 DB에 해당한다 |
+| `SQLDialect.isStatementKeptAtBlankLines` (새, 기본 끔, SQLite만 켬), `SQLScriptParser.findStatementAroundBlankLine` | 본문 안의 빈 줄을 현재 문장의 시작으로 보지 않는다. SQLite에서는 조각의 `END`가 사용자의 트랜잭션을 끝내기 때문이다. 다른 DB는 빈 줄 사이의 부분만 실행하는 전의 동작 그대로다 |
+| `SQLQuery.hasOpenBlock` (새) | 블록이나 괄호가 닫히지 않은 채 스크립트가 끝난 문장. 입력 중인 문장이 뒤의 문장을 모두 삼키지 않도록 위 두 규칙이 이런 문장에는 닿지 않는다 |
+
+- 같은 방언을 쓰는 libSQL과 Cloudflare D1에도 같은 결함이 있었고 함께 고쳐진다(그 서버들에서 실행해 보지는 않았다).
+- 트랜잭션 낱말은 전과 같다: 트리거 밖의 `BEGIN;`, `BEGIN IMMEDIATE;`, `COMMIT;`, `END;`, `END TRANSACTION;`은 저마다 한 문장이다.
+
+**남은 것:**
+- `END`가 없는 트리거는 스크립트 실행에서 뒤의 문장까지 한 문장이 된다. 서버가 `incomplete input`으로 거절하므로 아무것도 실행되지 않는다.
+- `END`가 없는 트리거의 본문에서는 현재 문장이 전처럼 커서 줄의 `;`나 빈 줄 뒤에서 시작한다.
+- 트리거 본문에서 자동 완성이 읽는 문장도 트리거 전체다. 문법이 그 안의 일부를 읽지 못해 `SELECT l.| FROM t l`과 `DELETE FROM t WHERE |`에서 열이 나오지 않는다.
+  본문의 둘째 문장부터는 전에 나왔다. MySQL·MariaDB의 트리거와 같다.
+
+**확인 (2026-12-27, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, 임시 SQLite 파일. 본문은 `delete …; update …;`, 창에는 커밋하지 않은
+행 하나, 결과는 다른 연결에서 읽음):**
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 스크립트 실행, 첫 오류에서 멈춤 | `incomplete input`, 행·트랜잭션 그대로, 트리거 없음 | 한 문장, 트리거가 만들어짐, 트랜잭션은 열린 채 |
+| 스크립트 실행, 오류가 나도 계속(수동 커밋, 자동 커밋에서 직접 쓴 `BEGIN` 뒤) | 두 행이 바뀌고 커밋하지 않은 행까지 커밋됨, `ROLLBACK`으로 되돌릴 수 없음 | 위와 같음. `ROLLBACK`이 모두 되돌림 |
+| 현재 문장, 본문의 `update` / 마지막 `end` | `update`만 실행 / 트랜잭션이 커밋됨 | 트리거 전체 |
+| Agent `runScript`(`stopOnError` 켬/끔), 스크립트 작업(멈춤/무시) | 3문장. 끔·무시에서 두 행이 바뀜 | 1문장, 실패 0, 행 그대로, 트리거가 만들어짐 |
+| 실행 전 확인 | 조각마다(`UPDATE without a WHERE clause`) | 트리거 문장 하나 |
+| 트리거 일곱 모양(본문 여러 문장, 빈 줄, `WHEN`과 본문의 `CASE … END`, 겹친 괄호, `FOR EACH ROW`, `TEMP`·`TEMPORARY`, `IF NOT EXISTS`, 대소문자, 따옴표 이름, `end;`가 든 주석·문자열, CR 줄 끝)을 스크립트, 현재 문장(처음·본문·`end`), 선택으로 | 선택만 됨 | 모두 만들어짐 |
+| 직접 쓴 `BEGIN … END`, `BEGIN TRANSACTION … END TRANSACTION`, `BEGIN … ROLLBACK` | 커밋, 커밋, 되돌림 | 같음 |
+| DDL 탭의 트리거 글을 스크립트로 실행 | 실패 | 만들어짐 |
+| 커서의 모든 자리에서 찾은 현재 문장(PostgreSQL·SQL Server·MariaDB·Oracle·SQLite의 시험 글, 자리 16,352곳) | — | 바뀐 것은 본문이나 괄호 안에 `;`나 (SQLite만) 빈 줄이 있는 문장뿐이고, 모두 조각에서 문장 전체로 바뀜 |
 
 ### 이름 바꾸기 문장 뒤 (결함 598)
 
@@ -801,3 +848,6 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
   나머지는 독점 수량자와 이름 길이 상한을 씀(결함 598 후속). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 `sp_rename`·종류 없는 `RENAME` 뒤 갱신
 - 2026-12-26 거절한 `@include` 파일을 사용자의 취소로 알리던 것을 고침(작업 737, `chromite/task-737-script-task-reason`, 위 "거절은 예외, 취소는 false"). 없는 파일은 "건너뛰고 계속"에서도 멈춘다고 바로잡음. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창과 SQL 터미널의 `@include`·`SOURCE`(읽기 전용 연결, 쓰기 허용 시간, 위험한 문 질문)
+- 2026-12-27 SQLite의 `CREATE TRIGGER`를 본문의 `;`에서 나누지 않음, 현재 문장이 본문·문자열·주석·괄호 안의 `;` 뒤에서 시작하지 않음(작업 862,
+  `chromite/task-862-sqlite-trigger-split`, 위 "SQLite 스크립트 나누기"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 현재 문장(실행, 복사, 행 수, 식,
+  이전·다음 문장, 실행 계획), 자동 완성·이름 이동·AI 도우미가 읽는 커서의 문장, SQLite·libSQL·Cloudflare D1의 스크립트 실행·스크립트 작업·Agent `runScript`

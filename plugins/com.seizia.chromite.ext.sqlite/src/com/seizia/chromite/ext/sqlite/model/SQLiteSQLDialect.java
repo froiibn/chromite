@@ -29,6 +29,12 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.qm.QMUtils;
+import com.seizia.chromite.model.sql.parser.SQLParserActionKind;
+import com.seizia.chromite.model.sql.parser.tokens.SQLTokenType;
+import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateFactory;
+import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateNode;
+import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateSet;
+import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicatesCondition;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 
@@ -56,6 +62,8 @@ import java.util.Set;
  *   드라이버가 먼저 {@code begin;}을 보내 친 BEGIN이 실패했다. {@link #isTransactionOpen}, {@link #keepManualCommit}: 실패한 전환이
  *   드라이버의 방식만 바꾸지 않게 함 (작업 748, docs/chromite/connection-lifecycle.md "SQLite의 BEGIN", docs/chromite/transactions.md
  *   "실패한 전환")
+ * - 2026-12-27 {@link #makeTriggerBodyPredicates}: 트리거 본문의 ';'에서 문장을 나누지 않게 함. 나뉜 조각이 따로 실행되고 끝의 END가 COMMIT으로
+ *   보내졌다 (작업 862, docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
 
@@ -82,6 +90,30 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
     public SQLiteSQLDialect() {
         super("SQLite", "sqlite");
         addKeywords(Set.of("STRICT"), DBPKeywordType.OTHER);
+        cachedDialectSkipTokenPredicates = makeTriggerBodyPredicates();
+    }
+
+    /**
+     * The body of a trigger ({@code BEGIN …; …; END}) is one block of the CREATE TRIGGER statement, which ends at the
+     * delimiter after its {@code END}. Only in that statement, not by {@link #getBlockBoundStrings}: {@code BEGIN} and
+     * {@code END} are transaction commands everywhere else. By the grammar the body's {@code END} is the one after a ';',
+     * which the {@code END} of a {@code CASE} and a column named end never are. The words match whatever type the scanner
+     * gives them (made here, without a connection, so a script of a dialect not yet connected splits the same way).
+     */
+    @NotNull
+    private static TokenPredicateSet makeTriggerBodyPredicates() {
+        TokenPredicateFactory tt = new TokenPredicateFactory() {
+            @Nullable
+            @Override
+            protected SQLTokenType classifyToken(@NotNull String tokenString) {
+                return null;
+            }
+        };
+        TokenPredicateNode trigger = tt.sequence("CREATE", tt.optional(tt.alternative("TEMP", "TEMPORARY")), "TRIGGER");
+        return TokenPredicateSet.of(
+            new TokenPredicatesCondition(SQLParserActionKind.BEGIN_BLOCK, trigger, tt.sequence(tt.not("."), "BEGIN")),
+            new TokenPredicatesCondition(SQLParserActionKind.END_BLOCK, trigger, tt.sequence(";", "END"))
+        );
     }
 
     @NotNull
@@ -182,6 +214,14 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
     @Override
     public String[][] getBlockBoundStrings() {
         return null;
+    }
+
+    /**
+     * A part of a trigger's body must not run by itself: its END commits the open transaction.
+     */
+    @Override
+    public boolean isStatementKeptAtBlankLines() {
+        return true;
     }
 
     /**
