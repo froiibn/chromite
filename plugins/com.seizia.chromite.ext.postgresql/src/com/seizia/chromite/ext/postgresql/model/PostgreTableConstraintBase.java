@@ -56,6 +56,7 @@ import java.util.Map;
  *   나왔다 (결함 503, docs/chromite/postgresql-ddl-after-rename.md)
  * - 2026-12-27 Chromite: 여러 행에 맞을 수 있는지는 키의 인덱스가 답함({@link #canMatchSeveralRows}). 유효하지 않은 것은 인덱스에만 적혀 있다
  *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-28 Chromite: 키를 지키지 않는 DB의 드라이버(Redshift, Yellowbrick)면 인덱스를 보지 않고 그렇다고 답함 (작업 849, 같은 문서)
  */
 public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableConstraintColumn> extends JDBCTableConstraint<PostgreTableBase, COLUMN>
         implements PostgreObject, PostgreScriptObject, DBPInheritedObject, DBPNamedObject2 {
@@ -173,10 +174,14 @@ public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableCons
     }
 
     /**
-     * The indexes of the table, not of the schema ({@link #getIndex}): those are read when the row key is chosen.
+     * No key of a driver that says so holds (Redshift, Yellowbrick). Otherwise the index knows. The indexes of the table, not
+     * of the schema ({@link #getIndex}): those are read when the row key is chosen.
      */
     @Override
     public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (super.canMatchSeveralRows(monitor)) {
+            return true;
+        }
         for (DBSTableIndex index : CommonUtils.safeCollection(getTable().getIndexes(monitor))) {
             if (index instanceof PostgreIndex keyIndex && keyIndex.getObjectId() == indexId) {
                 return keyIndex.canMatchSeveralRows(monitor);

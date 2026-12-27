@@ -362,8 +362,19 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
   | Oracle 기본 키가 `DISABLE`, `NOVALIDATE`, `DEFERRABLE` | 제약 조건 목록의 `STATUS`, `VALIDATED`, `DEFERRABLE` |
   | SQL Server 기본 키의 인덱스가 꺼짐(`ALTER INDEX … DISABLE`). `sys.key_constraints.is_enforced`는 켜진 채다 | 인덱스 목록의 `is_disabled` |
   | PostgreSQL 기본 키의 인덱스가 유효하지 않음(파티션 테이블의 `ALTER TABLE ONLY … ADD PRIMARY KEY`)이거나 `DEFERRABLE` | 인덱스 목록의 `indisvalid`, `indimmediate` |
+  | 기본 키를 선언만 받고 지키지 않는 DB: Redshift, Yellowbrick(작업 849) | 드라이버의 매개변수 `primary-keys-enforced="false"`(`plugin.xml`) |
+  | 지킬지를 키마다 정하는 DB: Vertica(기본이 꺼짐), Exasol의 `DISABLE`, Db2의 `NOT ENFORCED`(작업 849) | 키와 함께 읽던 `is_enabled`, `CONSTRAINT_ENABLED`, `ENFORCED` |
+  | SQL Server 계열의 `NOT ENFORCED` 기본 키(Fabric, Synapse)(작업 849) | 키 목록의 `sys.key_constraints.is_enforced`. 그 열이 없는 서버의 키는 지키는 것으로 봄 |
 
-  - 키가 스스로 답한다(`DBSEntityConstraint.canMatchSeveralRows`, 기본은 아니오). 저장 엔진은 드라이버를 모른다. 다른 DB의 드라이버는 답하지 않으므로 NULL만 본다.
+  - 키가 스스로 답한다(`DBSEntityConstraint.canMatchSeveralRows`). 저장 엔진은 드라이버를 모른다. 기본 답은 드라이버의 매개변수가 정하고, 매개변수가 없으면 지키는 DB로
+    보아 NULL만 본다. 새 드라이버를 넣을 때 그 DB가 기본 키를 지키지 않으면 이 매개변수를 넣는다.
+  - 어느 DB가 지키지 않는지는 제조사 문서로 정했다. **그 DB들의 서버가 없어 서버에서는 확인하지 못했다.** 매개변수가 켜는 길은 PostgreSQL과 SQLite 연결의 드라이버에 넣어, 키마다 정하는
+    DB는 값을 정한 키 객체로 확인했다.
+  - 세는 문장은 저장과 같은 연결, 같은 트랜잭션에서 바꾸는 문장 바로 앞에 간다. 바꾸거나 지우는 행마다 한 번이고(한 행의 셀 여럿은 한 번), 넣는 행은 세지 않는다. 세는 문장이 실패하면
+    바꾸는 문장을 보내지 않고, 실패한 문장처럼 이 저장이 한 일만 되돌린다.
+  - 값은 행마다 왕복 한 번이다. 원격 PostgreSQL에서 100행을 고칠 때 세는 문장 하나가 43~54 ms(UPDATE 하나는 42~56 ms)여서, 첫 문장부터 마지막 문장까지 5.0초가 8.5~11.0초가 됐다.
+  - 제조사 문서에 기본 키를 지키지 않는다고 적혔지만 드라이버에 매개변수가 없는 DB는 전처럼 세지 않는다: Snowflake, BigQuery, Databricks, Hive, Impala, Netezza, Dremio, ClickHouse, Doris,
+    StarRocks, Ocient, Denodo.
   - 답은 테이블과 함께 읽은 메타데이터에서 온다. 문장이 늘지 않지만 그만큼 오래된 것일 수 있다: 메타데이터를 읽은 뒤 다른 세션이나 쿼리 창에서 제약을 끄면 테이블이나 연결을 새로 고치고 결과를 다시 읽을 때까지
     알지 못한다. 저장할 때마다 서버에 물으면 보통 테이블의 저장에도 문장이 하나 늘어 묻지 않는다.
   - 거절된 행을 바꾸는 길: 쿼리 창에서 다른 열을 더한 조건으로 바꾼다.
@@ -1308,3 +1319,6 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-27 작업 930(`chromite/task-930-edit-changed-no-row`): 서버의 행을 바꾸지 못한 저장을 저장된 것으로 보이지 않고 보류로 남김("행을 바꾸지 못한 저장"). `model`의 `SavedRowCheck`(새 파일), `DBDResultSetDataUpdater`,
   `DBDDataStatementInfo`, `ExecuteBatchImpl`, `DBCStatement`, `DBSTrigger`, `model.jdbc`의 `JDBCPreparedStatementImpl`, `ext.mssql`의 `SQLServerPreparedStatement`(새 파일), `SQLServerDataSource`, `ui.swing`의 `ResultSetEditPersister`, `ResultSetGrid`, `EditorMessages*`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 표 편집·삽입·삭제와 저장하고 커밋, 자식 행과 함께 지우기,
   창을 닫을 때의 저장, 되돌리기 스크립트, 뷰와 트리거가 있는 테이블의 저장, 일괄 처리를 끈 데이터 전송의 행 수, SQL Server 새 행의 키
+- 2026-12-28 작업 849(`chromite/task-849-unenforced-keys`): 기본 키를 지키지 않는 DB에서도 기본 키로 고치거나 지우기 전에 행 수를 셈("키가 한 행을 가리키지 않을 때"). 드라이버의 매개변수
+  `primary-keys-enforced`(Redshift, Yellowbrick)와 키마다의 답(Vertica, Exasol, Db2, SQL Server 계열의 `NOT ENFORCED`). `model`의 `DBSEntityConstraint`·`DBPDriverConstants`, `ext.postgresql`,
+  `ext.vertica`, `ext.exasol`, `ext.db2`, `ext.mssql`. 그 DB들의 서버가 없어 서버에서는 확인하지 못했고 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 표의 저장, 자식 행과 함께 지우기

@@ -1073,7 +1073,9 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             // Null when the table's index list was read before the key was created: kept without its index (no columns)
             SQLServerTableIndex index = table.getIndex(session.getProgressMonitor(), indexId);
             DBSEntityConstraintType cType = "PK".equals(type) ? DBSEntityConstraintType.PRIMARY_KEY : DBSEntityConstraintType.UNIQUE_KEY;
-            return new SQLServerTableUniqueKey(table, name, JDBCUtils.safeGetString(resultSet, "description"), cType, index, true);
+            // Not every server has the column: a key is enforced where it can't be declared otherwise
+            boolean enforced = JDBCUtils.safeGetBoolean(resultSet, "is_enforced", true);
+            return new SQLServerTableUniqueKey(table, name, JDBCUtils.safeGetString(resultSet, "description"), cType, index, enforced, true);
         }
 
         @Override

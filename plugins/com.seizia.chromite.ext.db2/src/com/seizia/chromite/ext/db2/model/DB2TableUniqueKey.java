@@ -43,6 +43,10 @@ import java.util.List;
 /**
  * DB2 Table Unique Key
  *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: {@code NOT ENFORCED} 키는 여러 행에 맞을 수 있다고 알림({@link #canMatchSeveralRows})
+ *   (작업 849, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ *
  * @author Denis Forveille
  */
 public class DB2TableUniqueKey extends JDBCTableConstraint<DB2Table, DB2TableKeyColumn> {
@@ -160,6 +164,14 @@ public class DB2TableUniqueKey extends JDBCTableConstraint<DB2Table, DB2TableKey
     @Property(viewable = false, editable = false)
     public Boolean getEnforced() {
         return enforced;
+    }
+
+    /**
+     * A NOT ENFORCED key is only information for the optimizer: rows with the same key can be added.
+     */
+    @Override
+    public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) {
+        return !Boolean.TRUE.equals(enforced);
     }
 
     @Property(viewable = false, editable = false)

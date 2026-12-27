@@ -19,16 +19,21 @@ package com.seizia.chromite.model.struct;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.connection.DBPDriverConstants;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import org.jkiss.utils.CommonUtils;
 
 /**
  * Entity constraint
  *
  * 설계: 키가 정말 한 행을 가리키는지는 DB마다 다른 것(꺼진 제약, 유효하지 않은 인덱스, 콜레이션)이 정하므로 키가 스스로 답한다
- * ({@link #canMatchSeveralRows}). 저장 엔진은 드라이버를 모른 채 그런 키만 행 수를 센다.
+ * ({@link #canMatchSeveralRows}). 저장 엔진은 드라이버를 모른 채 그런 키만 행 수를 센다. 키를 선언만 받고 지키지 않는 DB는 모든 키가 같은
+ * 답이므로 번들마다 클래스를 두지 않고 드라이버의 매개변수({@link DBPDriverConstants#PARAM_PRIMARY_KEYS_ENFORCED})로 알린다.
  *
  * 변경 이력:
  * - 2026-12-27 Chromite: {@link #canMatchSeveralRows} (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-28 Chromite: 기본 답을 드라이버의 매개변수에서 읽음 (작업 849, 같은 문서)
  */
 public interface DBSEntityConstraint extends DBSEntityElement {
 
@@ -42,10 +47,12 @@ public interface DBSEntityConstraint extends DBSEntityElement {
     /**
      * Whether a condition on all columns of this primary key can match several rows: the database does not hold the key
      * (disabled, not validated, checked only at the commit). It is answered from the metadata read with the table, as old
-     * as that is.
+     * as that is. By default the driver says it for all its keys.
      */
     default boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return false;
+        DBPDataSource dataSource = getDataSource();
+        return dataSource != null && !CommonUtils.getBoolean(
+            dataSource.getContainer().getDriver().getDriverParameter(DBPDriverConstants.PARAM_PRIMARY_KEYS_ENFORCED), true);
     }
 
 }

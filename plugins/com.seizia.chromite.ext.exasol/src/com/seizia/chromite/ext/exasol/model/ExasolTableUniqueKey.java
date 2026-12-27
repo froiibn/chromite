@@ -38,6 +38,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 꺼진 키는 여러 행에 맞을 수 있다고 알림({@link #canMatchSeveralRows})
+ *   (작업 849, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ *
  * @author Karl Griesser
  */
 public class ExasolTableUniqueKey extends JDBCTableConstraint<ExasolTable, ExasolTableKeyColumn>
@@ -136,6 +140,14 @@ public class ExasolTableUniqueKey extends JDBCTableConstraint<ExasolTable, Exaso
     @Property(viewable = true, editable = true, updatable = true)
     public Boolean getEnabled() {
         return enabled;
+    }
+
+    /**
+     * A disabled key is not kept: rows with the same key can be added.
+     */
+    @Override
+    public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) {
+        return !Boolean.TRUE.equals(enabled);
     }
     
     

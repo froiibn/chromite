@@ -485,6 +485,7 @@
                     <file type="license" path="licenses/external/pg.txt"/>
                     <file type="jar" path="drivers/yellowbrick" bundle="drivers.yellowbrick"/>
                     <parameter name="serverType" value="yellowbrick"/>
+                    <parameter name="primary-keys-enforced" value="false"/>
                     <property name="loginTimeout" value="20"/>
                     <property name="connectTimeout" value="20"/>
                     <property name="@chromite-default-resultset.maxrows.sql" value="true"/>
@@ -590,6 +591,7 @@
                     <file type="license" path="licenses/external/pg.txt"/>
 
                     <parameter name="serverType" value="redshift"/>
+                    <parameter name="primary-keys-enforced" value="false"/>
                     <property name="loginTimeout" value="20"/>
                     <property name="connectTimeout" value="20"/>
                     <property name="@chromite-default-resultset.maxrows.sql" value="true"/>
