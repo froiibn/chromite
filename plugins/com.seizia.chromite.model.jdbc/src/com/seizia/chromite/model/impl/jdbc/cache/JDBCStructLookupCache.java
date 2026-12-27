@@ -42,6 +42,8 @@ import java.util.Set;
  * 설계: {@link #refreshObject} keeps the cached instance (other objects and navigator nodes hold it), copies the object read
  * again into it and forgets its children. An object the server no longer has is removed from the cache and the refresh gives
  * null, which callers take as "gone" ({@code DBPRefreshableObject.refreshObject}: the navigator removes the object's nodes).
+ * An object that was read before the cache was cleared is no longer in it: the list is read then, and the object of that name
+ * is given.
  * Reading one object takes the row with the same name; with a case-insensitive name lookup in the dialect, a row whose name
  * differs only in case is taken when there is no exact one. Other rows (a lookup that reads more than the name, a LIKE
  * pattern) are never taken: their object would be copied into the refreshed one.
@@ -53,6 +55,9 @@ import java.util.Set;
  *   (defect 518, docs/chromite/navigator-refresh-dropped-object.md).
  * - 2026-12-28 Chromite: a refresh keeps the quotes of a name where they belong to it (SQLDialect.isObjectNamePlain); the
  *   table "x" turned into the table x (task 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름").
+ * - 2026-12-28 Chromite: a refresh reads the object again also when the list was never read as a whole. It read the list, and
+ *   the merge kept the cached object as it was, so the first refresh changed nothing (task 982,
+ *   docs/chromite/navigator-refresh-dropped-object.md).
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
@@ -103,22 +108,27 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
             objectName = DBUtils.getUnQuotedIdentifier(oldObject.getDataSource(), objectName);
             no.setName(objectName);
         }
-        if (!isFullyCached()) {
+        OBJECT object = oldObject;
+        if (!isFullyCached() && !isCached(oldObject)) {
+            // The cache was cleared since the object was read
+            OBJECT cachedObject = getCachedObject(objectName);
             this.loadObjects(monitor, owner);
-        } else {
-            OBJECT newObject = this.reloadObject(monitor, owner, oldObject, null);
-            if (isChildrenCached(oldObject)) {
-                clearChildrenCache(oldObject);
+            object = getCachedObject(objectName);
+            if (object == null || object != cachedObject) {
+                return object;
             }
-            if (newObject != null) {
-                deepCopyCachedObject(newObject, oldObject);
-            } else {
-                removeObject(oldObject, false);
-                return null;
-            }
-            return oldObject;
         }
-        return getCachedObject(objectName);
+        OBJECT newObject = this.reloadObject(monitor, owner, object, null);
+        if (isChildrenCached(object)) {
+            clearChildrenCache(object);
+        }
+        if (newObject != null) {
+            deepCopyCachedObject(newObject, object);
+        } else {
+            removeObject(object, false);
+            return null;
+        }
+        return object;
     }
 
 
