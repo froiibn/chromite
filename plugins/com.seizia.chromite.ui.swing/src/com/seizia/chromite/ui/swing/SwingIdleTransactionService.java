@@ -104,6 +104,8 @@ import java.util.function.Consumer;
  *   판단한다: 연결이 없으면 묻기가 "트랜잭션 없음"으로 답할 수 있다 (작업 797, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 답이 오지 않은 커밋의 판단과 글을 모델로 옮김({@link DBCUnansweredCommitException}): 스크립트·개체 변경·데이터 전송도 같은 것을
  *   알려야 한다 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@link #describeFailedEnd}: 끝내지 못한 까닭을 첫 줄 아래에 보임. 접힌 "자세히"에만 있어, 롤백해야 끝나는 트랜잭션에 커밋을 다시
+ *   누르게 했다 (작업 901, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  */
 public class SwingIdleTransactionService implements UIServiceIdleTransactions {
 
@@ -387,7 +389,7 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
                             IdleTransactionMonitor.keepOpen(context, transactionStart);
                         }
                         ErrorDialog.show(parent, ConnectionMessages.idle_txn_title,
-                            describeFailedEnd(finalFailedCommit, container.getName(), ConnectionMessages.idle_txn_error), finalError);
+                            describeFailedEnd(finalFailedCommit, container.getName(), ConnectionMessages.idle_txn_error, finalError), finalError);
                     } else if (!finalDone) {
                         IdleTransactionMonitor.keepOpen(context, transactionStart);
                         JOptionPane.showMessageDialog(parent, ConnectionMessages.idle_txn_not_ended, ConnectionMessages.idle_txn_title,
@@ -484,18 +486,29 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
 
     /**
      * The message of a commit or rollback that failed: what the database said about the transaction after a failed commit
-     * ({@link #checkFailedCommit}), else the caller's text that the transaction could not be ended.
+     * ({@link #checkFailedCommit}), else the caller's text that the transaction could not be ended; below it the reason.
      *
      * @param notEnded the caller's text, {@code {0}} = the connection
      */
     @NotNull
-    static String describeFailedEnd(@NotNull FailedCommit failedCommit, @NotNull String connection, @NotNull String notEnded) {
-        return NLS.bind(switch (failedCommit) {
+    static String describeFailedEnd(
+        @NotNull FailedCommit failedCommit,
+        @NotNull String connection,
+        @NotNull String notEnded,
+        @NotNull Throwable error
+    ) {
+        String result = NLS.bind(switch (failedCommit) {
             case OPEN -> notEnded;
             case ROLLED_BACK -> ConnectionMessages.idle_txn_commit_rolled_back;
             case UNKNOWN -> ConnectionMessages.idle_txn_commit_unknown;
             case LOST -> ModelMessages.error_commit_unanswered;
         }, connection);
+        String reason = ErrorText.describe(error);
+        if (reason.startsWith(result)) {
+            // An unanswered commit's error begins with this very text
+            reason = reason.substring(result.length()).strip();
+        }
+        return reason.isEmpty() ? result : result + "\n\n" + reason; //$NON-NLS-1$
     }
 
     /**
@@ -530,7 +543,7 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
                     if (finalError != null) {
                         log.warn("Cannot end the read-only transaction of " + container.getName(), finalError); //$NON-NLS-1$
                         ErrorDialog.show(parent, ConnectionMessages.idle_txn_title,
-                            NLS.bind(ConnectionMessages.idle_txn_error, container.getName()), finalError);
+                            describeFailedEnd(FailedCommit.OPEN, container.getName(), ConnectionMessages.idle_txn_error, finalError), finalError);
                     } else if (finalResult == IdleTransactionMonitor.ReadOnlyEnd.ENDED) {
                         log.info("Ended the read-only transaction of " + container.getName() //$NON-NLS-1$
                             + " (" + context.getContextName() + ")"); //$NON-NLS-1$ //$NON-NLS-2$

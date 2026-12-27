@@ -44,6 +44,7 @@ import org.jkiss.dbeaver.DBException;
 
 import javax.swing.*;
 import java.awt.*;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -128,6 +129,8 @@ import java.util.function.Function;
  *   사라졌습니다"라고 했는데 서버가 커밋했을 수 있다 (작업 797, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 에이전트의 트랜잭션도 커밋의 답이 오지 않으면 저장되었는지 알 수 없다고 말함 (작업 806,
  *   docs/chromite/ai-agent.md "연결이 끊긴 호출")
+ * - 2026-12-27 고른 커밋이나 롤백이 실패한 까닭을 오류 창의 첫 줄 아래에 보임({@link SwingIdleTransactionService#describeFailedEnd}). 에이전트의
+ *   트랜잭션은 드라이버의 오류만 보임: 그 예외의 글은 모델이 읽는 영어다 (작업 901, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  */
 final class ExitTransactionCheck {
 
@@ -338,7 +341,7 @@ final class ExitTransactionCheck {
                 log.warn("Cannot end the transaction of " + context.getDataSource().getContainer().getName(), e); //$NON-NLS-1$
                 ErrorDialog.show(parent, UpdateMessages.exit_txn_title, SwingIdleTransactionService.describeFailedEnd(
                     commit ? checkFailedCommit(context, e) : SwingIdleTransactionService.FailedCommit.OPEN,
-                    context.getDataSource().getContainer().getName(), error), e);
+                    context.getDataSource().getContainer().getName(), error, e), e);
                 return false;
             }
         }
@@ -350,7 +353,8 @@ final class ExitTransactionCheck {
                 ErrorDialog.show(parent, UpdateMessages.exit_txn_title, SwingIdleTransactionService.describeFailedEnd(
                     e instanceof AgentSql.CommitUnansweredException ? SwingIdleTransactionService.FailedCommit.LOST
                         : SwingIdleTransactionService.FailedCommit.OPEN,
-                    container.getName(), error), e);
+                    // The text of the Agent's own exception is for the model
+                    container.getName(), error, e.getCause() instanceof SQLException cause ? cause : e), e);
                 return false;
             }
         }
