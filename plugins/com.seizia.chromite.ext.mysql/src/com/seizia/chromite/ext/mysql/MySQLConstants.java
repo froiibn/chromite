@@ -30,6 +30,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  *   docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  * - 2026-12-20 {@link #META_TABLE_VIEW_TABLE_USAGE}: 뷰를 읽는 뷰(결함 533, docs/chromite/table-list-ddl.md)
  * - 2026-12-27 {@link #ER_MUST_CHANGE_PASSWORD}: MariaDB만의 코드가 아니어서 이름을 바꿈 (작업 824, docs/chromite/mysql-server-kind.md)
+ * - 2026-12-27 고유 키 위반 {@link #ER_DUP_ENTRY}, {@link #ER_DUP_ENTRY_WITH_KEY_NAME} (작업 915,
+ *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class MySQLConstants {
     public static final int DEFAULT_PORT = 3306;
@@ -260,6 +262,10 @@ public class MySQLConstants {
     public static final int ER_MUST_CHANGE_PASSWORD = 1820;
     /** "Query execution was interrupted": the statement's KILL QUERY, sent by the driver's Statement.cancel or by another session. */
     public static final int ER_QUERY_INTERRUPTED = 1317;
+    /** "Duplicate entry '%s' for key %d". */
+    public static final int ER_DUP_ENTRY = 1062;
+    /** "Duplicate entry '%s' for key '%s'". */
+    public static final int ER_DUP_ENTRY_WITH_KEY_NAME = 1586;
     public static final int ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION = 1792;
     /**
      * MySQL Connector/J's report of its own Statement.cancel, with no vendor code and no SQL state. Its query timeout is another

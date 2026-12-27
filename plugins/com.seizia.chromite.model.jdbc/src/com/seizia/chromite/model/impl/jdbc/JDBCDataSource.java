@@ -90,6 +90,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   커밋했다 (작업 818, docs/chromite/connection-lifecycle.md "롤백이 실패한 연결 닫기")
  * - 2026-12-27 {@link #discoverErrorType}: SQLSTATE 57014도 취소. PostgreSQL 말고 DB2와 H2의 문서도 이 값을 취소라고 한다
  *   (작업 852, docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
+ * - 2026-12-27 {@link #discoverErrorType}: SQLSTATE 23000을 고유 키 위반으로 보지 않음. NOT NULL, CHECK, 외래 키 위반도 이 값이다. 23000만 주는
+ *   DB는 자기 오류 번호로 답한다 (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -939,8 +941,9 @@ public abstract class JDBCDataSource extends AbstractDataSource
                     SQLState.SQL_08S01.getCode().equals(sqlState)) {
                 return ErrorType.CONNECTION_LOST;
             }
-            if (SQLState.SQL_23000.getCode().equals(sqlState) ||
-                SQLState.SQL_23505.getCode().equals(sqlState)) {
+            // Not 23000: any integrity constraint, NOT NULL, CHECK and foreign keys as well. The data sources of the databases
+            // that report no more than that know the error number
+            if (SQLState.SQL_23505.getCode().equals(sqlState)) {
                 return ErrorType.UNIQUE_KEY_VIOLATION;
             }
             if (SQLState.SQL_28000.getCode().equals(sqlState) ||

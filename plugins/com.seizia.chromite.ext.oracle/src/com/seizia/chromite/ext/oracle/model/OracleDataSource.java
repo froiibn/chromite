@@ -113,6 +113,8 @@ import java.util.regex.Pattern;
  *   opened a SELECT without a limit (app change #183, docs/chromite/swing-explorer-object-actions.md "행 수 제한").
  * - 2026-12-27 Chromite: {@link #createPlanTable} runs its DDL over a connection of its own. In the session of the plan it
  *   committed the user's open transaction (task 805, docs/chromite/transactions.md "Oracle 계획 테이블 만들기").
+ * - 2026-12-27 Chromite: {@link #discoverErrorType} knows a unique key violation by its number, ORA-00001. SQLSTATE 23000 stands
+ *   for the other constraints too (task 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기").
  */
 public class OracleDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector, DBPAdaptable, DBDPseudoAttributeContainer {
     private static final Log log = Log.getLog(OracleDataSource.class);
@@ -501,6 +503,11 @@ public class OracleDataSource extends JDBCDataSource implements DBPObjectStatist
         }
         if (JDBCUtils.matchesSQLException(error, exception -> exception.getErrorCode() == OracleConstants.EC_USER_REQUESTED_CANCEL)) {
             return ErrorType.EXECUTION_CANCELED;
+        }
+        // With the state: 1 is a number that the driver of another database using this class may give to anything
+        if (JDBCUtils.matchesSQLException(error, exception -> exception.getErrorCode() == OracleConstants.EC_UNIQUE_CONSTRAINT_VIOLATED
+            && SQLState.SQL_23000.getCode().equals(exception.getSQLState()))) {
+            return ErrorType.UNIQUE_KEY_VIOLATION;
         }
         return super.discoverErrorType(error);
     }

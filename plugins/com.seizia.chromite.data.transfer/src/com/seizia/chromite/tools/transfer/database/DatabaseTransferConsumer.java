@@ -117,6 +117,8 @@ import java.util.Map;
  * - 2026-12-27 자동 커밋 넣기를 취소했을 때 결과를 모르는 행을 알림({@link #describeInDoubt}). 드라이버가 스스로 만든 취소·시간 초과 오류(SQL Server)는
  *   한 행짜리 문장도 결과를 모름: 전에는 그 행을 쓰이지 않은 것으로 보고 다시 시도를 물었다 (작업 908,
  *   docs/chromite/swing-data-transfer.md "자동 커밋 넣기의 취소")
+ * - 2026-12-27 중복이라 건너뛴 행의 수를 실행 로그에 남기고 돌려줌({@link #getDuplicateRowsSkipped}). 전에는 말없이 빠졌다 (작업 915,
+ *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -158,6 +160,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     // counts told when the outcome of rows is unknown
     private long rowsSkipped;
     private long rowsSkippedCommitted;
+    // Rows left out by "Ignore duplicate rows", nobody was asked about them
+    private long duplicateRowsSkipped;
 
     // Used only for non-explicit import
     // In this case consumer will be replaced with explicit consumers during configuration
@@ -600,6 +604,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         if (ignoreDuplicateRowsErrors && (e.getCause() instanceof SQLException)) {
                             DBPErrorAssistant.ErrorType errorType = DBExecUtils.discoverErrorType(targetSession.getDataSource(), e.getCause());
                             if (errorType == DBPErrorAssistant.ErrorType.UNIQUE_KEY_VIOLATION) {
+                                duplicateRowsSkipped += executeBatch.getFailedRowCount();
                                 skipFailedRows();
                                 retryInsert = true;
                                 continue;
@@ -1295,6 +1300,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     @Override
     public void finishTransfer(@NotNull DBRProgressMonitor monitor, @Nullable Throwable error, @Nullable DBTTask task, boolean last) {
         boolean headlessMode = DBWorkbench.getPlatform().getApplication().isHeadlessMode();
+        if (!last && duplicateRowsSkipped > 0) {
+            log.info("Duplicate rows skipped in " + getTargetName() + ": " + duplicateRowsSkipped);
+        }
         if (last && error == null) {
             try {
                 if (settings.hasPostTransferActions()
@@ -1542,6 +1550,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     @NotNull
     public DBCStatistics getStatistics() {
         return statistics;
+    }
+
+    /**
+     * @return the rows "Ignore duplicate rows" left out because of a unique key
+     */
+    public long getDuplicateRowsSkipped() {
+        return duplicateRowsSkipped;
     }
 
     private class PreviewBatch implements DBSDataManipulator.ExecuteBatch {

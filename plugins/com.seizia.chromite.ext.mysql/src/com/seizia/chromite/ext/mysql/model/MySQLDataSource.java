@@ -108,6 +108,8 @@ import java.util.regex.Pattern;
  *   로그가 실패하고 CHECK 제약과 생성 열의 식이 보이지 않았다 (작업 824, docs/chromite/mysql-server-kind.md)
  * - 2026-12-27 {@link #loadSharedCollations}: MariaDB의 uca1400 정렬 규칙도 읽음. 그런 열의 다른 것을 고치면 문자 집합이 테이블의 것으로 바뀌었다
  *   (작업 876, docs/chromite/model-fixes.md "MariaDB의 uca1400 정렬 규칙")
+ * - 2026-12-27 {@link #discoverErrorType}: 고유 키 위반은 오류 번호로 앎. SQLSTATE 23000은 다른 제약 위반에도 온다 (작업 915,
+ *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -1097,6 +1099,10 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         if (JDBCUtils.matchesSQLException(error, exception -> exception.getErrorCode() == MySQLConstants.ER_QUERY_INTERRUPTED
             || MySQLConstants.CJ_STATEMENT_CANCELLED_EXCEPTION.equals(exception.getClass().getName()))) {
             return ErrorType.EXECUTION_CANCELED;
+        }
+        if (JDBCUtils.matchesSQLException(error, exception -> exception.getErrorCode() == MySQLConstants.ER_DUP_ENTRY
+            || exception.getErrorCode() == MySQLConstants.ER_DUP_ENTRY_WITH_KEY_NAME)) {
+            return ErrorType.UNIQUE_KEY_VIOLATION;
         }
         if (isMariaDB()) {
             // MariaDB-specific. They have bad SQLState support

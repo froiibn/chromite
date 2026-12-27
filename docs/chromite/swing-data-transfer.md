@@ -556,7 +556,8 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 - **테이블 복사 넣기 설정(SWT `DatabaseConsumerPageLoadSettings`):** 조건은 SWT와 같다.
   - 중복 키일 때: 대상 방언의 INSERT 변형(`getSupportedInsertReplaceMethodsDescriptors`: MariaDB·MySQL `REPLACE INTO`/`INSERT IGNORE`/`ON DUPLICATE KEY UPDATE`,
     PostgreSQL `ON CONFLICT DO NOTHING`/`ON CONFLICT DO UPDATE SET` 등). 변형이 없는 대상(SQL Server, Oracle)은 꺼지고 도구 설명에 이유. 대량 로드를 켜면 꺼진다.
-  - 고유 키를 어기는 행 건너뛰기: 행을 하나씩 삽입할 때만(일괄 처리는 한꺼번에 실패), 대량 로드가 아닐 때만.
+  - 고유 키를 어기는 행 건너뛰기: 행을 하나씩 삽입할 때만(일괄 처리는 한꺼번에 실패), 대량 로드가 아닐 때만. 어떤 오류가 고유 키 위반인지는
+    아래 "고유 키를 어기는 행만 건너뛰기".
   - 여러 행 INSERT에 값을 직접 쓰기(매개 변수 없음): 여러 행 INSERT를 켜고 대상 드라이버가 문장 바인딩을 쓸 때만(SWT도 다른 드라이버에서는 숨김).
   - INSERT 문을 쿼리 관리자에 기록(`enableQmLogging`).
 - **매핑 규칙(매핑 단계 "매핑 규칙", SWT `MappingRulesDialog`):** 새 테이블·열 이름의 대소문자(기본/대문자/소문자), 이름의 공백(그대로/밑줄/카멜 표기),
@@ -1300,6 +1301,41 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
   `latin1` `VARCHAR(1000)` 키를 복사했다. 모두 복사되고 바이트가 같다. 테이블 속성(문자 집합만, 정렬 규칙만)은 마법사의 코드와 저장한 작업에서 확인했다.
   SQL Server와 주고받는 다섯 방향은 전과 같다.
 
+## 고유 키를 어기는 행만 건너뛰기 (2026-12-27, 작업 915)
+
+- 증상: "고유 키를 어기는 행은 건너뛰기"를 켠 넣기가 NOT NULL, CHECK, 외래 키를 어긴 행도 말없이 버리고 성공으로 끝났다. 버린 행의 수도 알리지 않았다.
+- 원인: 건너뛸지는 오류의 종류 `UNIQUE_KEY_VIOLATION`(`DBPErrorAssistant`)으로 정한다. `JDBCDataSource.discoverErrorType`은 SQLSTATE 23000을, SQLite는 오류 번호 19를
+  고유 키 위반으로 보았는데, 둘 다 모든 제약 위반의 값이다. PostgreSQL은 제약마다 다른 SQLSTATE를 주어 맞았다.
+- 규칙: 고유 키 위반임이 확실한 오류만 건너뛴다. 나머지는 옵션이 없을 때처럼 묻고(Stop, Retry, Skip, Skip All), 예약 실행은 물을 수 없어 실패한다.
+
+| 대상 | 고유 키 위반의 증거 |
+|---|---|
+| 일반(`JDBCDataSource`) | SQLSTATE 23505 |
+| SQLite | 드라이버의 확장 오류 코드 `SQLITE_CONSTRAINT_PRIMARYKEY`, `_UNIQUE`, `_ROWID`. 오류 번호에는 기본 코드 19만 있어 예외의 `resultCode`를 읽음 |
+| SQL Server | 2627(기본 키·UNIQUE 제약), 2601(고유 인덱스) |
+| MySQL, MariaDB | 1062, 1586 |
+| Oracle | ORA-00001. 이 클래스를 물려받는 다른 DB의 드라이버가 1을 다른 뜻으로 쓸 수 있어 SQLSTATE 23000도 함께 봄 |
+
+- SQLSTATE 23000만 주고 번호를 모르는 드라이버에서는 중복 행마다 묻는다. 말없이 버리는 것보다 낫고, Skip All로 이어 갈 수 있다. 확장 코드를 주지 않는 SQLite 계열
+  드라이버(LibSQL, Cloudflare D1)도 같다.
+- 이 오류 종류를 읽는 곳은 `DatabaseTransferConsumer.insertBatch` 하나다.
+- 알림: 실행 로그에 테이블마다 `Duplicate rows skipped in <테이블>: <수>`, 저장된 작업의 결과 글 맨 앞에 "중복 행 N개를 건너뜀"(`DTTaskHandlerTransfer`). 사용자가 질문에서
+  Skip으로 버린 행은 세지 않는다.
+- 확인(시험 서버와 SQLite 파일, 스크래치 작업 공간). 원본 8행 중 4번은 중복, 3번은 NOT NULL 열이 빔, 6번은 CHECK, 7번은 외래 키 위반이고 질문에는 Skip을 눌렀다:
+
+| 대상 | 전: 말없이 버린 행 | 후: 말없이 버린 행 | 후: 물은 행 |
+|---|---|---|---|
+| SQL Server, Oracle | 3, 4, 6, 7 | 4 | 3, 6, 7 |
+| MariaDB | 4, 6, 7 | 4 | 3, 6, 7 |
+| MySQL | 4, 7 | 4 | 3, 6, 7 |
+| SQLite | 4, 6 | 4 | 6 |
+| PostgreSQL | 4 | 4 | 3, 6, 7 |
+
+  SQLite에서는 빈 칸이 NULL이 아닌 값으로 들어가고 앱의 세션이 외래 키를 검사하지 않아 3번과 7번이 들어갔다. 제약 하나씩 어긴 INSERT로 오류의 종류도 확인했다: 여섯 DB 모두
+  기본 키, UNIQUE, 고유 인덱스만 고유 키 위반이다. 예약 실행은 SQL Server의 3번, SQLite의 6번 행에서 실패로 끝났다. 1586은 일으켜 보지 못했다.
+- 바꾸지 않은 것: DB가 스스로 건너뛰는 "중복 키일 때"의 변형. MySQL·MariaDB `INSERT IGNORE`는 외래 키·CHECK를 어긴 행을 버리고, NULL은 0으로, 긴 글은 잘라 넣는다. SQLite
+  `INSERT OR IGNORE`는 CHECK·NOT NULL을 어긴 행도 버린다. 둘 다 앱에는 오류가 오지 않는다.
+
 ## 실패한 내보내기는 다 된 것처럼 보이지 않음 (2026-12-27, 작업 892)
 
 - **문제:** 예약한 보고서를 받는 사람은 파일만 본다. 그런데 다 되지 않은 내보내기가 성공으로 끝나거나, 다 된 것 같은 파일을 남기거나, 어제 파일을 없앴다(아래 표).
@@ -1696,3 +1732,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   위 "자동 커밋 넣기의 취소". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: "트랜잭션 사용"을 끈 데이터 전송·가져오기의 취소와 삽입 오류.
 - 2026-12-27 글 열이나 CSV의 값을 소수 자리가 있는 `DECIMAL` 열에 넣을 때 `Double`로 어림하지 않음(작업 916, `chromite/task-916-decimal-exact`, [swing-grid-editing.md](swing-grid-editing.md) "소수 칸에 친 값").
   회귀 테스트는 실행하지 않았다.
+- 2026-12-27 "고유 키를 어기는 행은 건너뛰기"가 고유 키 위반만 건너뛰고 그 수를 알림(작업 915, `chromite/task-915-ignore-duplicates-only`), 위 "고유 키를 어기는 행만 건너뛰기". 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: 그 옵션을 켠 테이블 복사·가져오기와 저장된 작업, 저장된 전송 작업의 결과 글.
