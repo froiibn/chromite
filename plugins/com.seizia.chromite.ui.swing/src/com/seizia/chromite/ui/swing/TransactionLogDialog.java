@@ -72,6 +72,8 @@ import java.util.Map;
  * - 2026-12-02 문장(모델이 만든 문장은 플랫폼 줄바꿈)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-21 SQL 열의 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-27 {@link #getEndText}: 답이 오지 않은 커밋을 롤백으로 보이지 않음 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class TransactionLogDialog extends JDialog {
 
@@ -151,6 +153,16 @@ final class TransactionLogDialog extends JDialog {
         timer.start();
         setSize(UIScale.scale(1000), UIScale.scale(520));
         setLocationRelativeTo(owner);
+    }
+
+    /**
+     * How an ended transaction ended, {@code {0}} = when. A commit that was not answered is neither committed nor rolled back.
+     */
+    @NotNull
+    static String getEndText(@NotNull QMMTransactionInfo transaction) {
+        return transaction.isCommitted() ? LifecycleMessages.txn_log_committed
+            : transaction.isCommitUnanswered() ? LifecycleMessages.txn_log_commit_unanswered
+            : LifecycleMessages.txn_log_rolled_back;
     }
 
     /**
@@ -283,7 +295,7 @@ final class TransactionLogDialog extends JDialog {
         }
 
         /**
-         * How the statement's transaction ended: committed or rolled back and when, or still open.
+         * How the statement's transaction ended: committed, rolled back or its commit not answered, and when; or still open.
          */
         @NotNull
         private static String describeTransaction(@NotNull QMMStatementExecuteInfo exec) {
@@ -292,7 +304,7 @@ final class TransactionLogDialog extends JDialog {
                 return LifecycleMessages.txn_log_open;
             }
             String time = START_FORMAT.format(Instant.ofEpochMilli(transaction.getCloseTime()).atZone(ZoneId.systemDefault()));
-            return NLS.bind(transaction.isCommitted() ? LifecycleMessages.txn_log_committed : LifecycleMessages.txn_log_rolled_back, time);
+            return NLS.bind(getEndText(transaction), time);
         }
 
         @NotNull

@@ -74,6 +74,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-11-08 끊긴 격리 문맥만 다시 열기({@link #reopenLostSession}), 세션이 끊겼는지 확인({@link #isSessionLost}), 끊긴 세션의
  *   트랜잭션을 쿼리 관리자에 롤백으로 기록({@link #discardLostTransaction}) (docs/chromite/transactions.md "끊긴 세션의 쿼리 창")
  * - 2026-11-08 주석만: 열린 트랜잭션의 기준이 DB의 답으로 바뀜 (docs/chromite/idle-transactions.md "트랜잭션 상태")
+ * - 2026-12-27 {@link #reopenLostSession}: 답이 오지 않은 커밋 뒤에는 문장을 잃었다고 알리지 않음. 서버가 커밋했을 수 있다
+ *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public final class TransactionRecoveryGuard {
 
@@ -231,6 +233,8 @@ public final class TransactionRecoveryGuard {
         // What is lost: the transaction before the failed attempt (a transaction only the attempt opened holds nothing)
         QMTransactionState lost = attempt != null && attempt.context() == context
             ? attempt.transactionBefore() : QMUtils.getTransactionState(context);
+        // After a commit without an answer the statements are not known to be lost, and the commit's error says so
+        boolean statementsLost = lost.isOpen() && !QMUtils.isLastCommitUnanswered(context);
         Exception reopenError = null;
         Object lock = instance.getExclusiveLock().acquireExclusiveLock();
         try {
@@ -248,10 +252,10 @@ public final class TransactionRecoveryGuard {
             return false;
         }
         log.info("Session " + name + " was lost and reopened alone; uncommitted statements lost: "
-            + (lost.isOpen() ? lost.getExecuteCount() : 0));
+            + (statementsLost ? lost.getExecuteCount() : 0));
         UIServiceIdleTransactions ui = DBWorkbench.findService(UIServiceIdleTransactions.class);
         if (ui != null) {
-            ui.showSessionReopened(context, lost.isOpen() ? lost : null, error);
+            ui.showSessionReopened(context, statementsLost ? lost : null, error);
         }
         return true;
     }

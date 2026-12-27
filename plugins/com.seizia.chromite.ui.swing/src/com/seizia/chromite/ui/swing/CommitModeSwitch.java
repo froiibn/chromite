@@ -79,6 +79,8 @@ import java.awt.*;
  *   없었음 (작업 748, docs/chromite/transactions.md "실패한 전환")
  * - 2026-12-27 바꾸기 전의 커밋에 서버가 답하지 않았으면 저장되었는지 알 수 없다고 알림 (작업 797, docs/chromite/transactions.md
  *   "답이 오지 않은 커밋")
+ * - 2026-12-27 답이 오지 않은 커밋의 글은 커밋의 오류가 스스로 말함 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class CommitModeSwitch {
 
@@ -192,8 +194,6 @@ final class CommitModeSwitch {
         }
         Boolean endTransaction = commit;
         long transactionStart = transaction.getTransactionStartTime();
-        // Written by the task before it fails, read after it
-        String[] unknownCommit = {""}; //$NON-NLS-1$
         Outcome outcome;
         try {
             outcome = ProgressDialog.runTask(texts.progress(), monitor -> {
@@ -214,12 +214,7 @@ final class CommitModeSwitch {
                     try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL,
                         endTransaction ? "Commit before " + texts.logName() : "Roll back before " + texts.logName())) { //$NON-NLS-1$ //$NON-NLS-2$
                         if (endTransaction) {
-                            try {
-                                txnManager.commit(session);
-                            } catch (DBException e) {
-                                unknownCommit[0] = SwingIdleTransactionService.describeUnansweredCommit(monitor, context, e);
-                                throw e;
-                            }
+                            txnManager.commit(session);
                         } else {
                             txnManager.rollback(session, null);
                         }
@@ -232,7 +227,7 @@ final class CommitModeSwitch {
             log.warn("Cannot switch " + connection + " (" + context.getContextName() + ") to " + texts.logName(), e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             // The reason in sight, not only in the collapsed details: a refused switch says there what to do first
             ErrorDialog.show(parent, texts.title(),
-                NLS.bind(texts.error(), windowName, connection) + "\n\n" + unknownCommit[0] + ErrorText.describe(e), e); //$NON-NLS-1$
+                NLS.bind(texts.error(), windowName, connection) + "\n\n" + ErrorText.describe(e), e); //$NON-NLS-1$
             return false;
         }
         if (outcome == Outcome.RUNNING || outcome == Outcome.CHANGED) {

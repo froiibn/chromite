@@ -25,6 +25,10 @@ import java.sql.SQLException;
 
 /**
  * Simple transaction wrapper
+ *
+ * 변경 이력:
+ * - 2026-12-27 롤백이 실패하면 {@link #close}가 자동 커밋으로 바꾸지 않음. 바꾸면 롤백하지 못한 문장이 커밋된다 (작업 803,
+ *   docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 public class JDBCTransaction implements AutoCloseable {
 
@@ -32,6 +36,7 @@ public class JDBCTransaction implements AutoCloseable {
 
     private final Connection dbCon;
     private final boolean oldAutoCommit;
+    private boolean rollbackFailed;
 
     public JDBCTransaction(Connection dbCon) throws SQLException {
         this.dbCon = dbCon;
@@ -52,6 +57,7 @@ public class JDBCTransaction implements AutoCloseable {
             if (JDBCUtils.isRollbackWarning(e)) {
                 log.debug("Rollback warning: " + e.getMessage());
             } else {
+                rollbackFailed = true;
                 throw e;
             }
         }
@@ -59,7 +65,8 @@ public class JDBCTransaction implements AutoCloseable {
 
     @Override
     public void close() {
-        if (oldAutoCommit) {
+        // Switching to auto-commit would commit what could not be rolled back
+        if (oldAutoCommit && !rollbackFailed) {
             try {
                 this.dbCon.setAutoCommit(true);
             } catch (SQLException e) {

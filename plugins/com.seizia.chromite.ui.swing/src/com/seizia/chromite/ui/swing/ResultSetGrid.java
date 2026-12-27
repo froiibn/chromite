@@ -38,6 +38,7 @@ import com.seizia.chromite.model.data.resultset.DBDResultSetDataUpdater;
 import com.seizia.chromite.model.data.resultset.DataUpdaterJob;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
@@ -263,6 +264,8 @@ import java.util.function.Consumer;
  *   (작업 797, docs/chromite/swing-grid-editing.md "결과를 알 수 없는 저장")
  * - 2026-12-27 저장 확인에 되돌리기 스크립트의 확인란({@link UndoScriptRow})과 만들 수 없는 이유, 저장한 뒤의 알림 (작업 766,
  *   docs/chromite/undo-script.md "결과 표의 저장")
+ * - 2026-12-27 저장 트랜잭션이 커밋 전에 끊기면 "앞에 보낸 것은 저장되었을 수 있다"는 글을 붙이지 않음: 커밋하지 않은 것은 저장되지 않는다 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -2046,7 +2049,10 @@ final class ResultSetGrid extends JPanel {
         if (transaction == ResultSetEditPersister.TransactionMode.NONE) {
             reportSaveUnknown(tableName, error, EditorMessages.editor_grid_statement_unknown);
         } else {
-            reportSaveError(tableName, error, EditorMessages.editor_grid_lost_before_commit);
+            // The driver's error: the reconnect's text (DBExecUtils.tryExecuteReconnectOnly) says that a part may be saved, which is
+            // so only without a transaction
+            boolean reconnected = error.getCause() == null && error.getSuppressed().length > 0;
+            reportSaveError(tableName, reconnected ? error.getSuppressed()[0] : error, EditorMessages.editor_grid_lost_before_commit);
         }
     }
 
@@ -2056,7 +2062,9 @@ final class ResultSetGrid extends JPanel {
      * @param message {@code {0}} = the table
      */
     private void reportSaveUnknown(@NotNull String tableName, @NotNull Throwable error, @NotNull String message) {
-        host.appendError(NLS.bind(message, tableName) + "\n" + ErrorText.describe(error)); //$NON-NLS-1$
+        // The message says already what an unanswered commit's own text says
+        Throwable driverError = error instanceof DBCUnansweredCommitException && error.getCause() != null ? error.getCause() : error;
+        host.appendError(NLS.bind(message, tableName) + "\n" + ErrorText.describe(driverError)); //$NON-NLS-1$
         host.showMessages();
         transientStatus = NLS.bind(EditorMessages.editor_grid_save_unknown, getChangeCount());
         updateState();

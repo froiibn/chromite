@@ -185,6 +185,9 @@ import java.util.function.Predicate;
  * - 2026-12-27 {@link #restoreLostSessionMode}: 앱이 자기 일을 위해 커밋 방식을 바꾼 동안 세션이 없어지면 다음 연결이 사용자의 방식으로 열림.
  *   연결은 이 문맥이 기억하는 방식으로 다시 열리므로 기억하는 값을 되돌린다. {@link #setAutoCommit}도 없는 세션에는 다음 세션의 방식만 정함. 실패하면
  *   방식을 바꾸고 시작하는 저장이 다시 연결하는 문장까지 가지 못한다 (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-27 {@link #recordUnansweredCommit}: 답이 오지 않은 커밋(트랜잭션이 열린 채 자동 커밋으로 바꾸기도)을 {@link DBCUnansweredCommitException}으로
+ *   알리고 롤백으로 기록하지 않음. 스크립트·개체 변경·데이터 전송이 서버가 커밋한 문장을 저장되지 않은 것처럼 알렸다
+ *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -789,10 +792,15 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         monitor.subTask("Set JDBC connection auto-commit " + autoCommit);
         awaitReadBeforeTransactionCall(monitor);
         Connection dbCon = getConnection();
+        // The switch commits an open transaction. Asked first: the record ends with a lost session
+        boolean commits = autoCommit && !isSessionGone() && isTransactionRecorded();
         try {
             switchDriverCommitMode(dbCon, autoCommit);
             commitModeSwitched(dbCon, dbCon.getAutoCommit());
         } catch (SQLException e) {
+            if (commits && recordUnansweredCommit(e, true)) {
+                throw new DBCUnansweredCommitException(e, this);
+            }
             Boolean driverMode = null;
             try {
                 driverMode = dbCon.getAutoCommit();
@@ -807,6 +815,22 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
             throw new JDBCException(e, this);
         }
+    }
+
+    /**
+     * After a commit that was sent failed: when its answer never came, the query manager's record says so and the database is
+     * not asked (a lost session would answer that there is no transaction).
+     *
+     * @param logged whether the session that sent it has logging on
+     * @return false when the server answered: the commit was not done
+     */
+    public boolean recordUnansweredCommit(@NotNull Throwable error, boolean logged) {
+        boolean sessionGone = isSessionGone();
+        if (!sessionGone && !DBExecUtils.isAnswerLost(dataSource, error)) {
+            return false;
+        }
+        QMUtils.handleUnansweredCommit(this, logged, sessionGone);
+        return true;
     }
 
     private boolean isTransactionRecorded() {
@@ -830,7 +854,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * Gone is what the driver has closed or a failed reconnect left without a connection, not what only failed: a session that
      * still answers may hold the statements a command could not roll back.
      */
-    private boolean isSessionGone() {
+    public boolean isSessionGone() {
         Connection dbCon = this.connection;
         try {
             return dbCon == null || dbCon.isClosed();
@@ -956,6 +980,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * rolled it back; {@link QMUtils#handleTransactionEndFailure} asks which. Not sent when the driver knows that an error
      * aborted the transaction ({@link JDBCTransactionProbe#isAborted}): the database would roll it back and report
      * success, so the user would take it for a commit. The transaction then stays as it was, for the user to roll back.
+     *
+     * @throws DBCUnansweredCommitException the commit was sent and its answer never came
      */
     @Override
     public void commit(@NotNull DBCSession session)
@@ -1000,6 +1026,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             notifyTransactionListeners(listener -> listener.transactionRolledBack(null));
             return;
         }
+        // A commit on a session that is gone already is not sent: its transaction ended with the session
+        boolean sent = !isSessionGone();
         try {
             Connection dbCon = getConnection();
             if (JDBCTransactionProbe.isAborted(dataSource, dbCon)) {
@@ -1017,6 +1045,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 driverCallEnded();
             }
         } catch (SQLException e) {
+            if (sent && recordUnansweredCommit(e, session.isLoggingEnabled())) {
+                throw new DBCUnansweredCommitException(e, this);
+            }
             QMUtils.handleTransactionEndFailure(this, session.isLoggingEnabled());
             throw new JDBCException(e, this);
         }

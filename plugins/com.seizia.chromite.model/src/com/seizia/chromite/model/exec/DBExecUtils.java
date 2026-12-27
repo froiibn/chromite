@@ -70,6 +70,8 @@ import org.jkiss.utils.CommonUtils;
 import java.lang.reflect.InvocationTargetException;
 import java.net.Authenticator;
 import java.nio.channels.ClosedByInterruptException;
+import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.util.*;
 import java.util.function.UnaryOperator;
 
@@ -116,12 +118,16 @@ import java.util.function.UnaryOperator;
  *   되돌리지 않는다. 되돌리면 JDBC가 그 변경을 커밋한다 (작업 730, docs/chromite/connection-lifecycle.md "스마트 커밋")
  * - 2026-12-26 {@link #checkSmartAutoCommit}: 사용자가 연 트랜잭션 때문에 수동 커밋으로 바꿀 수 없으면(SQLite) 경고로 남기지 않는다
  *   (작업 748, docs/chromite/connection-lifecycle.md "SQLite의 BEGIN")
+ * - 2026-12-27 {@link #isConnectionLost}, {@link #isAnswerLost}: 커밋의 답이 오지 않았는지의 판단을 화면 번들에서 옮김.
+ *   {@link #tryExecuteRecover}는 답이 오지 않은 커밋이 든 작업을 다시 실행하지 않음 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class DBExecUtils {
 
     public static final int DEFAULT_READ_FETCH_SIZE = 10000;
 
     private static final Log log = Log.getLog(DBExecUtils.class);
+
+    private static final String SQL_STATE_CONNECTION = "08";
 
     /**
      * Current execution context. Used by global authenticators and network handlers
@@ -231,6 +237,40 @@ public class DBExecUtils {
     }
 
     /**
+     * The error says that the connection was lost: the driver's error assistant or an SQLState of class 08 (connection
+     * exception). Suppressed errors count too: {@link #tryExecuteReconnectOnly} reports a loss after which it reconnected
+     * that way.
+     */
+    public static boolean isConnectionLost(@Nullable DBPDataSource dataSource, @NotNull Throwable error) {
+        for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+            if (discoverErrorType(dataSource, cause) == DBPErrorAssistant.ErrorType.CONNECTION_LOST
+                || cause instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith(SQL_STATE_CONNECTION)
+            ) {
+                return true;
+            }
+            for (Throwable suppressed : cause.getSuppressed()) {
+                if (isConnectionLost(dataSource, suppressed)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the error of a commit means that the server's answer never came (the connection was lost, a timeout), so that
+     * the commit may or may not have been done.
+     */
+    public static boolean isAnswerLost(@Nullable DBPDataSource dataSource, @NotNull Throwable error) {
+        for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+            if (cause instanceof SQLTimeoutException) {
+                return true;
+            }
+        }
+        return isConnectionLost(dataSource, error);
+    }
+
+    /**
      * Whether the error reports a canceled execution: an interruption ({@link #isInterruption}) or a database error that the
      * connection's error assistant calls {@link DBPErrorAssistant.ErrorType#EXECUTION_CANCELED}.
      * <p>
@@ -279,7 +319,9 @@ public class DBExecUtils {
      * Runs the runnable and, when it fails because the transaction was aborted or the connection was lost, recovers
      * (rolls back the aborted transaction or reconnects) and runs it again. When only the failed isolated context's
      * session was lost, it reopens that context alone. It does not recover when that would end a transaction with the
-     * user's statements: it then fails with the error and the user is told ({@link TransactionRecoveryGuard}).
+     * user's statements: it then fails with the error and the user is told ({@link TransactionRecoveryGuard}). After a
+     * commit that was not answered ({@link DBCUnansweredCommitException}) it reconnects but does not run the runnable again:
+     * its work may be saved.
      *
      * @param param DBRProgressProgress monitor or DBCSession
      *
@@ -309,6 +351,9 @@ public class DBExecUtils {
                 ? TransactionRecoveryGuard.Attempt.start(session.getExecutionContext()) : null;
             Throwable lastError = null;
             for (int i = 0; i < tryCount; i++) {
+                if (lastError != null && DBCUnansweredCommitException.isCauseOf(lastError)) {
+                    break;
+                }
                 try {
                     runnable.run(param);
                     lastError = null;

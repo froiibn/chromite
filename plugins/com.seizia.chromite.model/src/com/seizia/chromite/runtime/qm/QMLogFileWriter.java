@@ -53,6 +53,8 @@ import java.util.stream.Stream;
  *   (evening #33, docs/chromite/model-fixes.md "후속 수정 3")
  * - 2026-11-25 앱이 취소한 실행({@code QMMStatementExecuteInfo#isCanceledByApplication})은 오류가 없어도 "SUCCESS" 대신 "CANCELED"(심각도 CANCEL)
  *   (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
+ * - 2026-12-27 답이 오지 않은 커밋은 "ROLLBACK" 대신 "COMMIT NOT ANSWERED" (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class QMLogFileWriter implements QMMetaListener, DBPPreferenceListener {
 
@@ -214,6 +216,8 @@ public class QMLogFileWriter implements QMMetaListener, DBPPreferenceListener {
             case QMMTransactionInfo transactionInfo -> {
                 if (transactionInfo.isCommitted()) {
                     buffer.append("COMMIT");
+                } else if (transactionInfo.isCommitUnanswered()) {
+                    buffer.append("COMMIT NOT ANSWERED");
                 } else {
                     buffer.append("ROLLBACK");
                 }

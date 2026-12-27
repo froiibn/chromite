@@ -71,6 +71,8 @@ import java.util.Map;
  * - 2026-11-08 열린 트랜잭션을 상태 줄과 같은 규칙(DB의 답)으로 찾음 (docs/chromite/idle-transactions.md "트랜잭션 상태")
  * - 2026-12-27 바꾸기 전의 커밋에 서버가 답하지 않았으면 저장되었는지 알 수 없다고 알림 (작업 797, docs/chromite/transactions.md
  *   "답이 오지 않은 커밋")
+ * - 2026-12-27 답이 오지 않은 커밋의 글은 커밋의 오류가 스스로 말함 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class AutoCommitApplier {
 
@@ -187,18 +189,12 @@ final class AutoCommitApplier {
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 List<String> failures = new ArrayList<>();
                 for (Target target : targets) {
-                    String unknownCommit = ""; //$NON-NLS-1$
                     try {
                         if (target.pendingChanges() && finalPending != null) {
                             try (DBCSession session = target.context().openSession(monitor, DBCExecutionPurpose.UTIL,
                                 finalPending == Pending.COMMIT ? "Commit before auto-commit" : "Roll back before auto-commit")) {
                                 if (finalPending == Pending.COMMIT) {
-                                    try {
-                                        target.txnManager().commit(session);
-                                    } catch (DBCException e) {
-                                        unknownCommit = SwingIdleTransactionService.describeUnansweredCommit(monitor, target.context(), e);
-                                        throw e;
-                                    }
+                                    target.txnManager().commit(session);
                                 } else {
                                     target.txnManager().rollback(session, null);
                                 }
@@ -207,7 +203,7 @@ final class AutoCommitApplier {
                         target.txnManager().setAutoCommit(monitor, autoCommit);
                     } catch (Exception e) {
                         log.debug("Can't change auto-commit of " + target.context().getContextName(), e);
-                        failures.add(target.label() + ": " + unknownCommit + ErrorText.describe(e)); //$NON-NLS-1$
+                        failures.add(target.label() + ": " + ErrorText.describe(e)); //$NON-NLS-1$
                     }
                 }
                 SwingUtilities.invokeLater(() -> {

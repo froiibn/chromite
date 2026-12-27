@@ -30,6 +30,8 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.DBCTransactionProbe;
+import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -96,6 +98,8 @@ import java.util.Map;
  * - 2026-12-08 {@link #commitOrRollback}: 자동 커밋 모드에서도 드라이버가 트랜잭션이 오류로 중단됐다고 하면 COMMIT 문장을 보내지 않고
  *   실패한다(수동 커밋 모드의 트랜잭션 관리자 커밋과 같은 규칙). PostgreSQL은 중단된 트랜잭션의 COMMIT을 롤백하고 성공으로 답해, 커밋으로
  *   기록했다 (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-27 {@link #commitOrRollback}: COMMIT 문장의 답이 오지 않으면 드라이버의 커밋과 같은 오류({@link DBCUnansweredCommitException})
+ *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public final class IdleTransactionMonitor {
 
@@ -450,6 +454,11 @@ public final class IdleTransactionMonitor {
                 }
                 try (DBCStatement statement = DBUtils.createStatement(session, commit ? "COMMIT" : "ROLLBACK", false)) { //$NON-NLS-1$ //$NON-NLS-2$
                     statement.executeStatement();
+                } catch (DBCException e) {
+                    if (commit && DBExecUtils.isAnswerLost(context.getDataSource(), e)) {
+                        throw new DBCUnansweredCommitException(e, context);
+                    }
+                    throw e;
                 }
                 if (commit) {
                     QMUtils.getDefaultHandler().handleTransactionCommit(context);

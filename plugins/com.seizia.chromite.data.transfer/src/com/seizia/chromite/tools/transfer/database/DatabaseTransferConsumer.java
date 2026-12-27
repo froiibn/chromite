@@ -106,6 +106,8 @@ import java.util.Map;
  *   실행된 사용자의 문장도 말없이 되돌아갔다 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  * - 2026-12-27 새 연결 없는 넣기가 연결을 잃으면 다음 세션을 사용자의 커밋 방식으로 엶({@link #closeExporter})
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-27 {@code stopWhenOutcomeUnknown}: 시간이 다 된 커밋도 답이 오지 않은 커밋으로 보고, 행이 없는 커밋(테이블 비우기만)도 롤백했다고 알리지 않음 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -731,15 +733,21 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      * @throws DBCException with the rows written for certain and the rows in doubt
      */
     private void stopWhenOutcomeUnknown(@NotNull Throwable error, long firstRow, long skippedBefore) throws DBCException {
-        if (DBExecUtils.discoverErrorType(targetSession.getDataSource(), error) != DBPErrorAssistant.ErrorType.CONNECTION_LOST
-            || firstRow > rowsExported) {
+        boolean commitUnanswered = error instanceof DBCUnansweredCommitException;
+        if (!commitUnanswered
+            && DBExecUtils.discoverErrorType(targetSession.getDataSource(), error) != DBPErrorAssistant.ErrorType.CONNECTION_LOST) {
             return;
         }
         boolean truncateInDoubt = truncateUncommitted;
         // Not to be told as rolled back when the consumer closes: whether they were committed is not known
         resetUncommitted();
+        if (firstRow > rowsExported) {
+            // No rows to name: the caller's error tells
+            return;
+        }
         throw stopInDoubt(DTMessages.database_transfer_consumer_in_doubt_lost, firstRow, rowsExported,
-            rowsExported - firstRow + 1 - (rowsSkipped - skippedBefore), skippedBefore, truncateInDoubt, error);
+            rowsExported - firstRow + 1 - (rowsSkipped - skippedBefore), skippedBefore, truncateInDoubt,
+            commitUnanswered && error.getCause() != null ? error.getCause() : error);
     }
 
     @NotNull

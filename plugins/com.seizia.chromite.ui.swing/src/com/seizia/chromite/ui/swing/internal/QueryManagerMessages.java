@@ -47,6 +47,7 @@ public class QueryManagerMessages extends NLS {
     public static String qm_type_connection;
     public static String qm_commit;
     public static String qm_rollback;
+    public static String qm_commit_unanswered;
     public static String qm_rollback_savepoint;
     public static String qm_connected;
     public static String qm_disconnected;
