@@ -43,6 +43,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  *   "동의어 목록 질의")
  * - 2026-12-26 구체화된 뷰가 데이터 변경을 받는지 읽는 뷰·열 이름({@link #VIEW_MVIEWS}, {@link #COLUMN_MVIEW_UPDATABLE}, 작업 760,
  *   docs/chromite/oracle-materialized-view-names.md)
+ * - 2026-12-27 고유 키 위반 {@link #EC_UNIQUE_CONSTRAINT_VIOLATED} (작업 915,
+ *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class OracleConstants {
 
@@ -254,6 +256,8 @@ public class OracleConstants {
     /**
      * Oracle error codes
      */
+    /** ORA-00001: unique constraint violated. */
+    public static final int EC_UNIQUE_CONSTRAINT_VIOLATED = 1;
     public static final int EC_INVALID_USERNAME_PASSWORD = 1017;
     public static final int EC_INVALID_OLD_PASSWORD = 28008;
     public static final int EC_FEATURE_NOT_SUPPORTED = 17023;

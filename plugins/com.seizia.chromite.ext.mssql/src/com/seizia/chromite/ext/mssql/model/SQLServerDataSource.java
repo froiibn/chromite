@@ -108,6 +108,8 @@ import java.util.regex.Pattern;
  *   멈춤(결함 698, docs/chromite/swing-conn-advanced.md "운영체제에서 쓸 수 없는 인증 방식")
  * - 2026-12-26 Chromite: {@link #getResultReading}, {@link #receiveOpenResults}: 다른 세션의 남은 결과를 빈 배치로 먼저 받아, 그동안 중지한 문장이
  *   실행되지 않게 함 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 Chromite: {@link #discoverErrorType}: 고유 키 위반은 오류 번호로 앎. SQLSTATE 23000은 다른 제약 위반에도 온다
+ *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -225,6 +227,10 @@ public class SQLServerDataSource
             || errorCode == SQLServerConstants.EC_BACKUP_RESTORE_IN_TRANSACTION
             || errorCode == SQLServerConstants.EC_PROCEDURE_NOT_ALLOWED_IN_TRANSACTION) {
             return ErrorType.TRANSACTION_NOT_ALLOWED;
+        }
+        if (errorCode == SQLServerConstants.EC_UNIQUE_CONSTRAINT_VIOLATED
+            || errorCode == SQLServerConstants.EC_UNIQUE_INDEX_VIOLATED) {
+            return ErrorType.UNIQUE_KEY_VIOLATION;
         }
         return super.discoverErrorType(error);
     }

@@ -42,6 +42,8 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  * - 2026-12-27 대상 테이블을 만들다 취소했을 때의 문구(database_transfer_consumer_target_canceled) 추가
  *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 건너뛴 중복 행의 수(database_transfer_consumer_duplicates_skipped) 추가
+ *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -147,6 +149,7 @@ public class DTMessages extends NLS {
     public static String sql_script_task_not_run;
     public static String sql_script_task_single_session;
 
+    public static String database_transfer_consumer_duplicates_skipped;
     public static String database_transfer_consumer_txn_before;
     public static String database_transfer_consumer_rolled_back_title;
     public static String database_transfer_consumer_rolled_back;

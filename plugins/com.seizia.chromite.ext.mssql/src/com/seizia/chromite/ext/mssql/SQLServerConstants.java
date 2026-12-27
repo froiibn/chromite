@@ -36,6 +36,7 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  *   (결함 552, docs/chromite/mssql-schema-ddl.md)
  * - 2026-12-20 Chromite: {@link #SQL_SERVER_2022_VERSION_MAJOR}. 클러스터형 columnstore 인덱스의 정렬 열({@code ORDER})은 2022부터
  *   카탈로그에 있다 (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
+ * - 2026-12-27 Chromite: 고유 키 위반의 오류 번호 2627, 2601 (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class SQLServerConstants {
 
@@ -180,6 +181,10 @@ public class SQLServerConstants {
     // "Cannot continue the execution because the session is in the kill state": the statement in flight when the
     // session is killed (KILL) gets this before the connection closes
     public static final int EC_SESSION_KILLED = 596;
+    // "Violation of %ls constraint '%.*ls'. Cannot insert duplicate key in object" (PRIMARY KEY, UNIQUE) and "Cannot insert
+    // duplicate key row in object '%.*ls' with unique index '%.*ls'"
+    public static final int EC_UNIQUE_CONSTRAINT_VIOLATED = 2627;
+    public static final int EC_UNIQUE_INDEX_VIOLATED = 2601;
     // Statements refused inside a transaction (in manual commit the driver keeps one open): "%ls statement not allowed
     // within multi-statement transaction" (CREATE/ALTER DATABASE), "%ls statement cannot be used inside a user transaction"
     // (DROP DATABASE, CREATE FULLTEXT CATALOG), "Cannot perform a backup or restore operation within a transaction",

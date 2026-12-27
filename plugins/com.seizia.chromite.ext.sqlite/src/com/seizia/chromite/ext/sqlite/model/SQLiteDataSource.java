@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.sqlite.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.GenericExecutionContext;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
@@ -45,6 +46,7 @@ import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBWorkbench;
+import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -53,6 +55,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 /**
  * SQLite data source.
@@ -68,14 +71,28 @@ import java.util.Properties;
  *   "다른 세션이 결과를 읽는 동안")
  * - 2026-12-27 {@link #discoverErrorType}: 취소된 문장의 오류(SQLITE_INTERRUPT). SQLSTATE가 없어 취소가 실패로 보였다 (작업 852,
  *   docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
+ * - 2026-12-27 {@link #discoverErrorType}: 고유 키 위반은 확장 오류 코드로 앎. 오류 번호 19는 CHECK, NOT NULL, 외래 키 위반에도 온다
+ *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class SQLiteDataSource extends GenericDataSource {
+
+    private static final Log log = Log.getLog(SQLiteDataSource.class);
 
     /** The schema name SQLite gives the database opened by the connection */
     private static final String MAIN_DATABASE_NAME = "main";
 
     /** SQLITE_INTERRUPT: the statement was stopped by {@code Statement.cancel} */
     private static final int EC_INTERRUPT = 9;
+
+    /** SQLITE_CONSTRAINT: a constraint of any kind was violated */
+    private static final int EC_CONSTRAINT = 19;
+
+    /** The extended result codes of a violated unique key, as the driver names them */
+    private static final Set<String> UNIQUE_KEY_RESULT_CODES = Set.of(
+        "SQLITE_CONSTRAINT_PRIMARYKEY",
+        "SQLITE_CONSTRAINT_ROWID",
+        "SQLITE_CONSTRAINT_UNIQUE"
+    );
 
     private SQLiteExtensionLoading extensionLoading;
 
@@ -250,8 +267,9 @@ public class SQLiteDataSource extends GenericDataSource {
     @NotNull
     @Override
     public ErrorType discoverErrorType(@NotNull Throwable error) {
-        if (error instanceof SQLException && ((SQLException) error).getErrorCode() == 19) {
-            // SQLite doesn't have a specific Exception SQL state for the constraint violation, but it has a specific vendor code
+        if (error instanceof SQLException sqlException && sqlException.getErrorCode() == EC_CONSTRAINT
+            && UNIQUE_KEY_RESULT_CODES.contains(getExtendedResultCode(sqlException))
+        ) {
             return ErrorType.UNIQUE_KEY_VIOLATION;
         }
         // Also as a cause: the SQLiteException itself does not know its data source, only the errors around it do
@@ -259,6 +277,23 @@ public class SQLiteDataSource extends GenericDataSource {
             return ErrorType.EXECUTION_CANCELED;
         }
         return super.discoverErrorType(error);
+    }
+
+    /**
+     * The name of the extended result code: the error number the driver gives is the primary code only. The driver's classes
+     * come from its own class loader, so the property is read by name.
+     *
+     * @return an empty string when the driver has no such code
+     */
+    @NotNull
+    private static String getExtendedResultCode(@NotNull SQLException error) {
+        try {
+            // Not toString(): that is a sentence
+            return BeanUtils.readObjectProperty(error, "resultCode") instanceof Enum<?> code ? code.name() : ""; //$NON-NLS-1$
+        } catch (ReflectiveOperationException e) {
+            log.debug("Can't read the extended result code", e); //$NON-NLS-1$
+            return "";
+        }
     }
 
     public boolean supportsStrictTyping() {
