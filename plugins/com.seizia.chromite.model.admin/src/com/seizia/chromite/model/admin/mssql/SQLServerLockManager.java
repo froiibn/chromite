@@ -17,9 +17,13 @@
 package com.seizia.chromite.model.admin.mssql;
 
 import com.seizia.chromite.model.admin.AbstractBlockingLockManager;
+import com.seizia.chromite.model.admin.ActivityAccessMessages;
 import com.seizia.chromite.model.admin.BlockingSessionLock;
+import com.seizia.chromite.model.admin.ServerAdminAccess;
 import com.seizia.chromite.model.admin.SessionLockItem;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -29,6 +33,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * SQL Server 잠금 대기 관리자.
@@ -42,6 +47,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-06 최초 작성: SQL Server 잠금 보기 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-07 세션 끝내기가 행을 받음(상위 클래스 변경, Oracle SERIAL# 때문)
+ * - 2026-12-27 {@link #checkAccess}: VIEW SERVER STATE가 없으면 {@code dm_exec_requests}가 오류 없이 자기 세션만 주어 빈 목록이 "잠금 없음"으로
+ *   보였다. 서버 알림의 권한 확인을 여기로 옮겨 함께 씀 (작업 823, docs/chromite/swing-admin-tools.md "권한 확인")
  */
 public class SQLServerLockManager extends AbstractBlockingLockManager {
 
@@ -66,8 +73,56 @@ public class SQLServerLockManager extends AbstractBlockingLockManager {
         "WHERE l.request_session_id = ?\n" +
         "ORDER BY CASE l.request_status WHEN 'WAIT' THEN 0 ELSE 1 END, l.resource_type";
 
+    // The second: SQL Server 2022, which splits the right in two; null before
+    private static final String RIGHTS_QUERY =
+        "SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE'), HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE'),\n" +
+        "QUOTENAME(ORIGINAL_LOGIN())";
+    private static final Set<Integer> REFUSED = Set.of(297, 300);
+
     public SQLServerLockManager(@NotNull SQLServerDataSource dataSource) {
         super(dataSource);
+    }
+
+    /**
+     * Checks whether the login sees the sessions and locks of others.
+     */
+    @NotNull
+    public ServerAdminAccess checkAccess(@NotNull JDBCSession session) throws SQLException {
+        String grant = findMissingGrant(session);
+        // The session list was refused to such a login too: it reads the connections
+        return grant == null ? ServerAdminAccess.FULL
+            : new ServerAdminAccess(NLS.bind(ActivityAccessMessages.access_sqlserver_no_server_state, grant), false, false, true);
+    }
+
+    /**
+     * The statement that gives the login the right to see the lock waits, or null when it has it. The right is asked first: without it
+     * the server gives the requests of the asking session only, and no error.
+     */
+    @Nullable
+    public String findMissingGrant(@NotNull JDBCSession session) throws SQLException {
+        String login;
+        boolean performanceState;
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(RIGHTS_QUERY);
+             JDBCResultSet dbResult = dbStat.executeQuery()) {
+            dbResult.next();
+            if (dbResult.getInt(1) == 1) {
+                return null;
+            }
+            performanceState = dbResult.getInt(2) == 1;
+            login = dbResult.getString(3);
+        }
+        if (performanceState) {
+            // Enough for the requests; whether it is for the connections of the blocking sessions, the server tells
+            try {
+                readLockWaits(session);
+                return null;
+            } catch (SQLException e) {
+                if (!REFUSED.contains(e.getErrorCode())) {
+                    throw e;
+                }
+            }
+        }
+        return "USE master; GRANT VIEW SERVER STATE TO " + login + ";";
     }
 
     @NotNull

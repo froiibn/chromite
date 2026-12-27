@@ -93,6 +93,7 @@ import java.util.function.Function;
  * - 2026-11-07 PostgreSQL·Oracle 세션·잠금 관리자를 이 번들의 것으로 바꾸고 권한 확인을 더함 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-08 Altibase 잠금 관리자를 더함 (docs/chromite/swing-admin-tools.md "Altibase 잠금")
  * - 2026-11-08 Oracle 18c+ 쿼리 취소(ALTER SYSTEM CANCEL SQL) 명령 (docs/chromite/swing-admin-tools.md "Oracle RAC와 쿼리 취소")
+ * - 2026-12-27 SQL Server(Azure 등 제외)와 MySQL/MariaDB의 권한 확인 (작업 823, docs/chromite/swing-admin-tools.md "권한 확인")
  */
 public final class ServerAdminProfile {
 
@@ -210,7 +211,12 @@ public final class ServerAdminProfile {
             profile.sessionActions.add(new SessionAction(ServerAdminMessages.action_terminate,
                 ServerAdminMessages.action_terminate_tip, Map.of(), false, false, null));
             profile.sessionUserReader = session -> session instanceof SQLServerSession sqlServerSession ? sqlServerSession.getLoginName() : null;
-            profile.lockManager = (DBAServerLockManager) new SQLServerLockManager(sqlServerDataSource);
+            SQLServerLockManager lockManager = new SQLServerLockManager(sqlServerDataSource);
+            profile.lockManager = (DBAServerLockManager) lockManager;
+            if (sqlServerDataSource.supportsDatabaseFiles()) {
+                // Azure SQL Database and the like have other rights for the same views (VIEW DATABASE STATE)
+                profile.accessChecker = lockManager::checkAccess;
+            }
         } else if (dataSource instanceof MySQLDataSource mySQLDataSource) {
             // MySQLSessionEditor (MySQL and MariaDB); DBeaver has no MySQL lock editor
             profile = new ServerAdminProfile(new MySQLSessionManager(mySQLDataSource));
@@ -225,7 +231,9 @@ public final class ServerAdminProfile {
             profile.sessionActions.add(new SessionAction(ServerAdminMessages.action_kill_query,
                 ServerAdminMessages.action_kill_query_tip, Map.of(MySQLSessionManager.PROP_KILL_QUERY, true), true, true, null));
             profile.sessionUserReader = session -> session instanceof MySQLSession mySQLSession ? mySQLSession.getUser() : null;
-            profile.lockManager = (DBAServerLockManager) new MySQLLockManager(mySQLDataSource);
+            MySQLLockManager lockManager = new MySQLLockManager(mySQLDataSource);
+            profile.lockManager = (DBAServerLockManager) lockManager;
+            profile.accessChecker = lockManager::checkAccess;
         } else if (dataSource instanceof OracleDataSource oracleDataSource) {
             // OracleSessionEditor, OracleLockEditor
             // V$SESSION.BLOCKING_SESSION and SQL_ID: Oracle 10g+
