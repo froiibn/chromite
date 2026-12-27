@@ -55,6 +55,8 @@ import java.util.regex.Pattern;
  * - 2026-11-17 Chromite: 문장 접두어가 있는 쿼리는 방언의 하위 질의 형태 바깥에 필터·정렬을 둠({@link #getPrefixedFilterQuery}). 괄호로
  *   감싸면 접두어가 괄호 안에 들어가 서버가 거절하고, 파싱해 조건을 넣으면 접두어를 잃는다(앱 변경 #139 작업 6b,
  *   docs/chromite/shardsphere.md "접두어 문장 다시 읽기")
+ * - 2026-12-27 Chromite: 행의 키인 조건({@link DBDAttributeConstraint#isRowKey})의 값은 방언의 {@code getRowKeyOperand}로 씀
+ *   (작업 848, docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값")
  */
 public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
     private static final Log log = Log.getLog(StandardSQLDialectQueryGenerator.class);
@@ -522,6 +524,9 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
             strValue = SQLUtils.convertValueToSQL(dataSource, constraint.getAttribute(), valueHandler, value, DBDDisplayFormat.NATIVE, true);
         } else {
             strValue = dataSource.getSQLDialect().getTypeCastClause(constraint.getAttribute(), "?", true);
+        }
+        if (constraint.isRowKey() && constraint.getAttribute() != null) {
+            strValue = dataSource.getSQLDialect().getRowKeyOperand(constraint.getAttribute(), strValue, value);
         }
         return strValue;
     }

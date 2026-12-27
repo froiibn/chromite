@@ -1130,6 +1130,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 DBDAttributeConstraint constraint = new DBDAttributeConstraint(keyAttribute);
                 constraint.setOperator(DBCLogicalOperator.EQUALS);
                 constraint.setValue(keyValue);
+                constraint.setRowKey(true);
                 constraints.add(constraint);
             }
             if (constraints != null) {

@@ -820,6 +820,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             } else {
                 constraint.setOperator(DBCLogicalOperator.EQUALS);
                 constraint.setValue(key.getValue());
+                constraint.setRowKey(true);
             }
             constraints.add(constraint);
             keyColumns.add(key.getAttribute().getName());

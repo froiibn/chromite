@@ -41,6 +41,7 @@ public class DBDAttributeConstraint extends DBDAttributeConstraintBase {
     private String attributeName;
     private int originalVisualPosition;
     private boolean plainNameReference; // Disables ordering by column index
+    private boolean rowKey;
 
     public DBDAttributeConstraint(@NotNull DBDAttributeBinding attribute) {
         setAttribute(attribute);
@@ -80,6 +81,7 @@ public class DBDAttributeConstraint extends DBDAttributeConstraintBase {
         this.attributeLabel = source.attributeLabel;
         this.originalVisualPosition = source.originalVisualPosition;
         this.plainNameReference = source.plainNameReference;
+        this.rowKey = source.rowKey;
     }
 
     public static boolean isVisibleByDefault(@NotNull DBDAttributeBinding binding) {
@@ -135,6 +137,18 @@ public class DBDAttributeConstraint extends DBDAttributeConstraintBase {
 
     public void setPlainNameReference(boolean plainNameReference) {
         this.plainNameReference = plainNameReference;
+    }
+
+    /**
+     * Whether the value is one of the key of a row to find again, not a filter of the user
+     * ({@link com.seizia.chromite.model.sql.SQLDialect#getRowKeyOperand}).
+     */
+    public boolean isRowKey() {
+        return rowKey;
+    }
+
+    public void setRowKey(boolean rowKey) {
+        this.rowKey = rowKey;
     }
 
     @Override

@@ -41,8 +41,8 @@ public interface DBSEntityConstraint extends DBSEntityElement {
 
     /**
      * Whether a condition on all columns of this primary key can match several rows: the database does not hold the key
-     * (disabled, not validated, checked only at the commit), or compares the values in a condition by looser rules than in
-     * the key. It is answered from the metadata read with the table, as old as that is.
+     * (disabled, not validated, checked only at the commit). It is answered from the metadata read with the table, as old
+     * as that is.
      */
     default boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) throws DBException {
         return false;

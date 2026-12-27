@@ -21,20 +21,25 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
+import com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericTableColumn;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.connection.DBPDriver;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -43,6 +48,8 @@ import java.sql.Types;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * SQL Server dialect
@@ -66,12 +73,21 @@ import java.util.Set;
  *   "DDL 글의 객체 이름 줄").
  * - 2026-12-27 Chromite: {@link #probeTransaction} tells of open cursors that the end of the transaction closes (task 769,
  *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션").
+ * - 2026-12-27 Chromite: {@link #getRowKeyOperand}: the keys of varchar columns are compared as varchar (task 848,
+ *   docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
     // Longest nvarchar(n)/nchar(n); longer or unbounded character data needs nvarchar(max)
     private static final int MAX_NCHAR_LENGTH = 4000;
     private static final String MAX_LENGTH_MODIFIER = "(MAX)";
+    // Longest varchar(n)
+    private static final int MAX_CHAR_LENGTH = 8000;
+
+    // The collations SQL Server had before those of Windows (SQL_Latin1_General_CP1_CI_AS, the default in the US), each with
+    // its code page in the name; CP1 is 1252
+    private static final String SQL_COLLATION_PREFIX = "SQL_";
+    private static final Pattern SQL_COLLATION_CODE_PAGE = Pattern.compile("_CP(\\d+)_");
 
     // One batch, so that the transaction count is read before anything else: in manual commit (IMPLICIT_TRANSACTIONS ON)
     // a SELECT from a DMV starts a transaction. The DMVs need VIEW SERVER STATE (2022: VIEW SERVER PERFORMANCE STATE);
@@ -96,6 +112,62 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
 
     public SQLServerDialectMssql() {
         super("SQLServer", "sqlserver");
+    }
+
+    /**
+     * The drivers send every string as nvarchar. A char or varchar column with an SQL collation is then compared by the
+     * Unicode rules of the collation, not by those of its index: two keys the index holds apart ({@code ss} and {@code ß})
+     * are equal, and the index is read from end to end. The value is made varchar on the server instead. The collations of
+     * Windows have the same rules for both types, so those columns are compared as they were.
+     * <p>
+     * A character that the code page of the column does not have would become {@code ?}, or the letter most like it, and
+     * match another row. Such a value is compared byte for byte, which no other row can match.
+     * <p>
+     * The generic model does not know the collation of a column. A value of ASCII characters is the same in every code page,
+     * any other is compared byte for byte, which reads the whole index. It serves SQL Server 2000 too, which has only the
+     * older of the two binary collations; they find the same values equal.
+     */
+    @NotNull
+    @Override
+    public String getRowKeyOperand(@NotNull DBSAttributeBase attribute, @NotNull String expression, @NotNull Object value) {
+        DBSAttributeBase column = attribute instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attribute;
+        String typeName;
+        String collation;
+        if (column instanceof SQLServerTableColumn tableColumn) {
+            // An alias type answers as the system type it is based on
+            SQLServerDataType type = tableColumn.getDataType() instanceof SQLServerDataType dataType ? dataType.getSystemDataType() : null;
+            typeName = type == null ? null : type.getName();
+            collation = CommonUtils.notEmpty(tableColumn.getCollationName());
+            if (!collation.startsWith(SQL_COLLATION_PREFIX)) {
+                return expression;
+            }
+        } else if (column instanceof SQLServerGenericTableColumn tableColumn) {
+            // An alias type is known by its JDBC type only
+            typeName = tableColumn.getUserTypeSqlName() == null ? column.getTypeName()
+                : column.getTypeID() == Types.CHAR || column.getTypeID() == Types.VARCHAR ? SQLServerConstants.TYPE_VARCHAR : null;
+            collation = null;
+        } else {
+            return expression;
+        }
+        if (!(value instanceof String text)
+            || !SQLServerConstants.TYPE_CHAR.equals(typeName) && !SQLServerConstants.TYPE_VARCHAR.equals(typeName)) {
+            return expression;
+        }
+        boolean ascii = StandardCharsets.US_ASCII.newEncoder().canEncode(text);
+        if (!ascii && (collation == null || !isInCodePage(collation, text))) {
+            return expression + " COLLATE Latin1_General_BIN" + (collation == null ? "" : "2");
+        }
+        return "CAST(" + expression + (ascii ? "" : " COLLATE " + collation) + " AS varchar("
+            + (text.length() > MAX_CHAR_LENGTH ? "max" : MAX_CHAR_LENGTH) + "))";
+    }
+
+    private static boolean isInCodePage(@NotNull String sqlCollation, @NotNull String text) {
+        Matcher matcher = SQL_COLLATION_CODE_PAGE.matcher(sqlCollation);
+        if (!matcher.find()) {
+            return false;
+        }
+        String charset = "Cp" + ("1".equals(matcher.group(1)) ? "1252" : matcher.group(1));
+        return Charset.isSupported(charset) && Charset.forName(charset).newEncoder().canEncode(text);
     }
 
     /**
