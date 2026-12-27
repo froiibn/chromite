@@ -219,6 +219,31 @@ SQLite의 이진 값을 SQL 글에 `0x0102`로 썼다. SQLite에서 `0x…`는 �
 
 기본 전송과 한 행씩 넣는 전송은 값을 바인드하므로 전부터 맞았다. LibSQL과 Cloudflare D1도 이 방언을 쓰지만 확인하지 못했다.
 
+## MySQL의 기하 값과 좌표 순서 (2026-12-28, 작업 995)
+
+MySQL 8은 WKT 글의 좌표를 좌표계가 정한 순서로 읽는다. 4326을 비롯한 지리 좌표계는 대부분 위도가 먼저다. 앱은 경도를 먼저 쓰므로 위도 37.5, 경도 12인 점을
+`ST_GeomFromText('POINT (12 37.5)', 4326)`으로 내보냈고, 이 글을 실행하면 위도 12, 경도 37.5가 오류 없이 저장되었다. 경도가 90을 넘으면(한국은 124~132) 거절되었다(3617).
+
+- **원인:** 서버가 주는 값과 묶어 보내는 값은 좌표계와 상관없이 x(경도), y(위도) 순서인데, 글을 읽는 함수만 순서가 다르다.
+- **고침:** MySQL 8부터는 `ST_GeomFromText('POINT (12 37.5)', 4326, 'axis-order=long-lat')`로 쓴다(`MySQLGeometryValueHandler.getValueLiteral`, `MySQLUtils.isAxisOrderSupported`).
+  서버의 종류는 드라이버가 아니라 서버로 정한다([mysql-server-kind.md](mysql-server-kind.md)). SRID가 없는 값은 전처럼 SRID 없이 쓴다.
+- **좌표계별 결과**(MySQL 8.4에서 `HEX`로 읽음). 세 번째 인수는 어느 좌표계에서나 받으므로 SRID가 있으면 언제나 쓴다.
+
+| SRID | 순서 | 세 번째 인수가 없으면 | 있으면 |
+|---|---|---|---|
+| 4326, 4737 | 위도가 먼저 | 뒤바뀜 | 맞음 |
+| 7035 (경도가 먼저인 지리 좌표계 8개 중 하나) | 경도가 먼저 | 맞음 | 맞음 |
+| 3857, 5186 (투영) | x가 먼저로 읽음 | 맞음 | 맞음 |
+| 0 | 없음 | 맞음 | 맞음 |
+| 표에 없는 번호 | – | 거절(3548) | 거절(3548) |
+
+- **같은 글을 쓰는 곳:** SQL 내보내기, 리터럴로 넣는 데이터 전송, SQL 생성, Copy As SQL. 값으로 필터 메뉴는 기하 값에 항목을 주지 않는다.
+- **해당하지 않는 곳:** 기본 전송과 그리드 저장은 바이트를 묶어 보낸다. 되돌리기 스크립트와 데이터 비교는 서버의 `HEX` 값을 `X'…'`로 따로 쓴다(`SQLUndoTableMySQL`, 코드로 확인).
+- **내보낸 파일은 원본 제품에서 실행하는 글이다.** MariaDB는 세 번째 인수를 거절한다(1582). 전에는 MySQL 8에서 내보낸 기하가 MariaDB에서 맞게 들어갔다. MariaDB로 옮길 때는 데이터 전송을 쓴다.
+- **WKT를 읽는 쪽:** CSV의 글은 x, y 순서로 읽는다. 앱이 내보낸 CSV는 그대로 돌아가지만, MySQL 8의 `ST_AsText`가 준 4326 글은 위도가 먼저라 뒤바뀐다. 바꾸지 않았다.
+- **확인:** 위 좌표계의 점과 4326의 `GEOMETRYCOLLECTION`, `POLYGON`, 경도 127인 점을 앱에서 내보내고 실행해 `HEX`가 원본과 같음을 봤다. 리터럴 전송도 같다. MariaDB의 글과 CSV는 전과 같다.
+- **확인하지 못한 것:** MySQL 5.7, Aurora MySQL, Percona Server.
+
 ## 데이터베이스가 만드는 열 (2026-12-19, 결함 463)
 
 **증상:** SQL 생성(결과 행의 INSERT·UPDATE·MERGE·중복 키 INSERT, 탐색기 테이블의 INSERT·UPDATE·MERGE·INSERT ON CONFLICT·UPDATE FROM)과
@@ -425,3 +450,5 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
   고쳐짐. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 "SQLite의 이진 값"(작업 990, `chromite/task-990-sqlite-blob-literals`): SQLite의 이진 값을 정수로 읽히는 `0x…` 대신 `x'…'`로 씀. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1의 SQL 내보내기, SQL 생성, Copy As SQL, 이진 값의 필터, 리터럴로 넣는 데이터 전송.
+- 2026-12-28 "MySQL의 기하 값과 좌표 순서"(작업 995, `chromite/task-995-mysql-axis-order`): MySQL 8의 SQL 글에 좌표 순서를 써서 위도와 경도가 바뀌어 저장되지 않게 함. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL·MariaDB 기하 열의 SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송.
