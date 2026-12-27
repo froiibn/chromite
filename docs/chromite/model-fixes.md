@@ -3764,6 +3764,19 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   - SQL 서식(`SQLTokensParser`)도 이름에 이스케이프를 쓴다. ``select `e\` , `from x` from t``를 서식하면 뒤의 이름이 `` ` from x` ``로 바뀐다. 방언이 이름의 이스케이프를 알려 주어야 고칠 수 있다.
   - Hive, Databricks, Cloudera Impala의 방언은 이스케이프 문자가 있어 스크립트 파서의 공통 규칙이 같은 문제를 가질 수 있다(시험할 서버가 없다).
 
+## MySQL·MariaDB 데이터베이스의 문자 집합만 바꾸기 (2026-12-27, 작업 870)
+
+- 증상: 속성에서 데이터베이스의 문자 집합만 바꾸면 서버가 거절했다(1253). 정렬 규칙을 먼저 바꿀 수도 없다(목록에 지금 문자 집합의 것만 있다). 그래서 속성에서는 문자 집합을 바꿀 수 없었다.
+  정렬 규칙이 앱의 목록에 없는 데이터베이스(아래 MariaDB)는 정렬 규칙을 보내지 않아 바뀌었다.
+- 원인: ALTER DATABASE가 새 문자 집합과 전의 정렬 규칙을 함께 보냈다.
+- 고친 것: `MySQLCatalog.AdditionalInfo.getDefaultCollation`은 정렬 규칙이 지금 문자 집합의 것이 아니면 그 문자 집합의 기본 정렬 규칙을 준다. 속성 창과 문장이 같은 값을 쓴다.
+- 문자 집합을 넣을 때 정렬 규칙을 바꾸지 않는 이유(테이블의 `setCharset`은 바꾼다): 스크립트 미리 보기에서 취소하면 문자 집합만 되돌아가고 전의 정렬 규칙을 잃는다.
+  같은 이유로, 새로 고치기 전에 문자 집합을 처음 것으로 다시 바꾸면 처음의 정렬 규칙이 함께 나간다. 미리 보기와 속성에 보인다.
+- MariaDB의 `utf8mb4_uca1400_ai_ci`는 앱의 목록(`SHOW COLLATION`)에 없어 utf8mb4로 바꾸면 정렬 규칙을 쓰지 않고, 서버가 자기 기본값을 쓴다.
+- 확인(MySQL 8.4, MariaDB 11.8, 속성 창이 쓰는 모델 명령으로): utf8mb4(utf8mb4_bin) → latin1 → utf8mb4, latin1 → utf8mb4, 문자 집합과 정렬 규칙을 함께, 정렬 규칙만, 같은 문자 집합 다시 고르기(문장 없음),
+  취소하면 utf8mb4_bin이 그대로. 서버의 값이 보이는 값과 같다(목록에 없는 위 MariaDB 정렬 규칙은 빈칸). 속성 창을 눌러 보지는 않았다.
+- 남은 것(코드로만 봄): 테이블과 열의 문자 집합을 속성에서 바꾸고 취소하면 정렬 규칙이 기본값으로 남는다(`MySQLTable`, `MySQLTableColumn`의 `setCharset`).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4271,3 +4284,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   `SQLUtilsTest.fixLineFeedsTest`의 기대 값 하나를 바꿈. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 홀로 있는 CR이 든 문장의 매개변수·변수 채우기, 오류 자리, 저장된 모듈 본문의 줄바꿈.
 - 2026-12-27 "MySQL·MariaDB의 역슬래시로 끝나는 이름 읽기"(작업 866, `chromite/task-866-backtick-backslash-split`): 역따옴표 안의 역슬래시를 이스케이프로 읽지 않음.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 쿼리 창의 문장 나누기, 실행 확인(WHERE 없음), 읽기 전용 판단.
+- 2026-12-27 "MySQL·MariaDB 데이터베이스의 문자 집합만 바꾸기"(작업 870, `chromite/task-870-mysql-database-charset`): 새 문자 집합의 기본 정렬 규칙을 함께 보냄.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 데이터베이스의 속성, 새 데이터베이스, 새 테이블의 기본 문자 집합과 정렬 규칙.

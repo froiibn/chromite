@@ -65,6 +65,8 @@ import java.util.*;
  * - 2026-12-20 {@link #getObjectDefinitionText}: 서버가 정의를 주지 않으면(행 없음) 주석 글을 정의로 두지 않고 오류를 올림. 그 글은 새로 고치기
  *   전까지 DDL로 남았다 (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의")
  * - 2026-12-27 CHECK 제약을 읽는 문장을 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
+ * - 2026-12-27 문자 집합만 바꾸면 정렬 규칙은 새 문자 집합의 기본값({@link AdditionalInfo#getDefaultCollation}). 전의 정렬 규칙을 함께
+ *   보내 서버가 거절했다 (작업 870, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스의 문자 집합만 바꾸기")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -116,9 +118,18 @@ public class MySQLCatalog implements
             this.defaultCharset = defaultCharset;
         }
 
+        /**
+         * The collation, or the default one of the character set if that was changed and the collation belongs to another.
+         * It is not replaced when the character set is set: undoing that change (Cancel in the script preview) must give
+         * the database its own collation back.
+         */
         @Property(viewable = true, editable = true, updatable = true, listProvider = CollationListProvider.class, order = 3)
         public MySQLCollation getDefaultCollation()
         {
+            if (defaultCharset != null && defaultCollation != null
+                && !defaultCollation.getCharset().getName().equals(defaultCharset.getName())) {
+                return defaultCharset.getDefaultCollation();
+            }
             return defaultCollation;
         }
 
