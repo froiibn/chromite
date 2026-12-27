@@ -327,7 +327,6 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
 - 결과 칸의 SQL 값(결함 431)에서 확인했지만 고치지 않은 것(같은 변환이라 SQL 생성도 같다):
   - 날짜·시각의 소수 초가 밀리초에서 잘린다: MySQL·MariaDB datetime(6), SQL Server datetime2·time(7).
     Oracle은 방언의 TIMESTAMP 리터럴이라 그대로다.
-  - Oracle TIMESTAMP WITH LOCAL TIME ZONE은 세션 시간대가 아니라 UTC 시각의 리터럴이 되어 9시간 이른 값이 들어간다.
   - Oracle BINARY_DOUBLE의 큰 값(1.5E300)은 NUMBER 리터럴의 범위를 넘어 `ORA-01426`이다(`1.5E300D`가 필요).
   - Oracle은 빈 문자열이 NULL이라 빈 CLOB·BLOB은 `''`로 써도 NULL이 된다(`EMPTY_CLOB()`·`EMPTY_BLOB()`가 필요).  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
 
@@ -371,3 +370,4 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
 - 2026-12-19 탐색기 MERGE 틀을 가리는 방언 속성과 결과 행 MERGE의 `supportsMergeStatement`가 따로임을 적음(결함 498, `chromite/defect-498-merge-menu`). 결과 행 메뉴는 바뀌지 않았다.
 - 2026-12-27 "키 조건의 문자 값"(작업 856, `chromite/task-856-generated-sql-key`): SQL Server의 `char`·`varchar` 키 조건을 열의 규칙으로 비교하는 글로 씀. Copy As SQL IN과
   저장 미리 보기도 같음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL 생성(결과 행), Copy As SQL IN, 저장 미리 보기, SQL Server의 저장한 행 다시 읽기.
+- 2026-12-27 Oracle TIMESTAMP WITH LOCAL TIME ZONE의 리터럴이 세션 시간대의 시각이 됨(작업 911, [model-fixes.md](model-fixes.md)). 알려진 제한에서 뺐다.
