@@ -64,6 +64,8 @@ import java.util.Set;
  *   "실패한 전환")
  * - 2026-12-27 {@link #makeTriggerBodyPredicates}: 트리거 본문의 ';'에서 문장을 나누지 않게 함. 나뉜 조각이 따로 실행되고 끝의 END가 COMMIT으로
  *   보내졌다 (작업 862, docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
+ * - 2026-12-28 {@link #isObjectNamePlain}: 이름이 따옴표로 시작하고 끝나도 그것이 이름의 글자다. Cloudflare D1은 확인하지 못해 그대로다
+ *   (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
 
@@ -129,6 +131,7 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
     public void initDriverSettings(JDBCSession session, JDBCDataSource dataSource, JDBCDatabaseMetaData metaData) {
         super.initDriverSettings(session, dataSource, metaData);
         driverBegins = isXerialDriver(dataSource);
+        setObjectNamePlain(dataSource.getClass() == SQLiteDataSource.class);
     }
 
     private static boolean isXerialDriver(@NotNull DBPDataSource dataSource) {

@@ -36,6 +36,13 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * SQLServerExtendedPropertyManager
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: {@link #getServerName}: 이름은 문자열로 쓰므로 친 따옴표도 이름임 (작업 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름")
+ */
 public class SQLServerExtendedPropertyManager extends SQLObjectEditor<SQLServerExtendedProperty, SQLServerExtendedPropertyOwner> {
     @Override
     protected SQLServerExtendedProperty createDatabaseObject(
@@ -88,5 +95,11 @@ public class SQLServerExtendedPropertyManager extends SQLObjectEditor<SQLServerE
     @Override
     public long getMakerOptions(@NotNull DBPDataSource dataSource) {
         return 0;
+    }
+
+    @NotNull
+    @Override
+    protected String getServerName(@NotNull SQLServerExtendedProperty object, @NotNull String typedName) {
+        return typedName;
     }
 }

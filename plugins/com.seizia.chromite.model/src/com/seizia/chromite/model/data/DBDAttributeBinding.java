@@ -38,6 +38,10 @@ import java.util.Map;
 
 /**
  * Base attribute binding
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 결과 열의 이름은 서버의 이름이라 {@link com.seizia.chromite.model.sql.SQLDialect#getQuotedObjectName}으로 쌈. 이름이
+ *   {@code "v"}인 열의 수정이 열 {@code v}로 갔다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class DBDAttributeBinding implements DBSObject, DBSAttributeBase, DBSTypedObjectEx, DBPQualifiedObject {
 
@@ -261,7 +265,7 @@ public abstract class DBDAttributeBinding implements DBSObject, DBSAttributeBase
         }
         final DBPDataSource dataSource = getDataSource();
         if (getParentObject() == null) {
-            return DBUtils.getQuotedIdentifier(dataSource, getName());
+            return dataSource.getSQLDialect().getQuotedObjectName(getName());
         }
         char structSeparator = dataSource.getSQLDialect().getStructSeparator();
 
@@ -275,7 +279,7 @@ public abstract class DBDAttributeBinding implements DBSObject, DBSAttributeBase
             if (hasPrevIdentifier) {
                 query.insert(0, structSeparator);
             }
-            query.insert(0, DBUtils.getQuotedIdentifier(dataSource, attribute.getName()));
+            query.insert(0, dataSource.getSQLDialect().getQuotedObjectName(attribute.getName()));
             hasPrevIdentifier = true;
         }
 

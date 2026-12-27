@@ -50,6 +50,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-15 이름 바꾸기, 소유자·옵션 고치기(앱 변경 #129, docs/chromite/swing-object-properties.md "PostgreSQL 테이블스페이스")
+ * - 2026-12-28 아직 서버에 없는 테이블스페이스의 이름은 사용자가 친 글로 쌈. {@link #isPersisted}가 새 것에도 참이라 서버의 이름으로
+ *   쌀 수 있다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class PostgreTablespace extends PostgreInformation implements PostgreScriptObject, DBPNamedObject2 {
 
@@ -192,7 +194,8 @@ public class PostgreTablespace extends PostgreInformation implements PostgreScri
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sb = new StringBuilder("CREATE TABLESPACE ");
-        sb.append(DBUtils.getQuotedIdentifier(this)).append(" OWNER ").append(DBUtils.getQuotedIdentifier(getOwner(monitor)));
+        // A new tablespace has no id yet
+        sb.append(oid == 0 ? DBUtils.getQuotedIdentifier(getDataSource(), name) : DBUtils.getQuotedIdentifier(this)).append(" OWNER ").append(DBUtils.getQuotedIdentifier(getOwner(monitor)));
         if (CommonUtils.isNotEmpty(getLoc())) {
             sb.append(" LOCATION '").append(getLoc()).append("'");
         }

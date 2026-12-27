@@ -67,6 +67,8 @@ import java.util.Map;
  *   옛 이름이 보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
  * - 2026-12-19 Chromite: 키의 이름을 바꾼 뒤 그 인덱스도 모델에서 새 이름으로 바꿈. 서버는 바꾸었는데 모델과 탐색기의 Indexes 목록이 새로 고침
  *   전까지 옛 이름이었다 (결함 476, docs/chromite/postgresql-ddl-after-rename.md)
+ * - 2026-12-28 Chromite: 그 인덱스의 이름은 친 글이 아니라 서버의 이름(따옴표를 벗긴 것) (작업 869, docs/chromite/model-fixes.md "따옴표로
+ *   싸인 것처럼 보이는 이름")
  */
 public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableConstraintBase<?>, PostgreTableBase> implements DBEObjectRenamer<PostgreTableConstraintBase<?>> {
 
@@ -221,7 +223,7 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
             super.updateModel();
             PostgreIndex ownIndex = getOwnIndex(getObject());
             if (ownIndex != null) {
-                renameInModel(getIndexCache(ownIndex.getTable()), ownIndex, getNewName());
+                renameInModel(getIndexCache(ownIndex.getTable()), ownIndex, getObject().getName());
             }
         }
     }

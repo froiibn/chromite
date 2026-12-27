@@ -58,6 +58,8 @@ import java.util.Map;
  *   검사 제약 조건과 인덱스는 따로 선 문장이라 그 관리자가 문장 뒤에 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-20 Chromite: 열 선언이 이름을 붙인 기본값 제약 조건의 설명과, 키가 만드는 인덱스의 설명(인덱스의 것, 키 설명 다음)도 씀. 그 인덱스는
  *   테이블 DDL에 {@code CREATE INDEX}가 없어 설명이 빠졌다 (결함 589, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-28 Chromite: sp_rename의 새 이름을 대괄호로 싸서 치면 벗겨서 넘김. 대괄호까지 이름이 되어 모델의 이름과 달랐다 (작업 869,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBase> extends SQLTableManager<OBJECT, SQLServerSchema> implements DBEObjectRenamer<OBJECT> {
 
@@ -215,7 +217,8 @@ public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBas
                 "EXEC " + SQLServerUtils.getSystemTableName(object.getDatabase(), "sp_rename") + " " +
                     SQLUtils.quoteString(object.getDataSource(), object.getSchema().getFullyQualifiedName(DBPEvaluationContext.DML) + "." +
                         DBUtils.getQuotedIdentifier(object.getDataSource(), command.getOldName())) +
-                    ", " + SQLUtils.quoteString(object.getDataSource(), command.getNewName()) + ", 'OBJECT'")
+                    ", " + SQLUtils.quoteString(object.getDataSource(), DBUtils.getUnQuotedIdentifier(object.getDataSource(), command.getNewName())) +
+                    ", 'OBJECT'")
         );
     }
 

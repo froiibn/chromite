@@ -86,6 +86,9 @@ import java.util.List;
  *   알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 862, docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
  * - 2026-12-27 Chromite: {@link #isBackslashPlainInBackticks}를 추가. 문자열에는 이스케이프가 있지만 역따옴표 이름에는 없는 서버(MySQL, MariaDB)를
  *   방언이 알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 872, docs/chromite/model-fixes.md "SQL 포맷터와 역슬래시")
+ * - 2026-12-28 Chromite: {@link #isObjectNamePlain}과 {@link #getQuotedObjectName}을 추가. 서버의 이름이 따옴표로 시작하고 끝나도 그 따옴표가
+ *   이름의 글자인 서버를 방언이 알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인
+ *   것처럼 보이는 이름")
  */
 public interface SQLDialect {
 
@@ -460,6 +463,23 @@ public interface SQLDialect {
     boolean isQuotedIdentifier(String identifier);
 
     String getQuotedIdentifier(String identifier, boolean forceCaseSensitive, boolean forceQuotes);
+
+    /**
+     * Whether the names of the objects read from the server never carry quotes of their own: a name such as {@code "x"} is
+     * three characters long there, and {@code x} is another object. Off by default: some drivers may report quoted names.
+     */
+    default boolean isObjectNamePlain() {
+        return false;
+    }
+
+    /**
+     * The name of an object that exists on the server, in quotes if they are needed. {@link #getQuotedIdentifier} is for names
+     * the user typed, maybe in quotes already.
+     */
+    @NotNull
+    default String getQuotedObjectName(@NotNull String name) {
+        return getQuotedIdentifier(name, true, false);
+    }
 
     /**
      * @param str - string that must be unquoted for this check - otherwise method will return true

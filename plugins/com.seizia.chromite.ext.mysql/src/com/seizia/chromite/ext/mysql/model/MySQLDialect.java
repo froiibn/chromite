@@ -103,6 +103,8 @@ import java.util.regex.Pattern;
  *   "SQL 포맷터와 역슬래시").
  * - 2026-12-28 Chromite: {@link #getRowKeyOperand}: FLOAT 키의 리터럴을 저장된 수의 자릿수로 씀(작업 931, docs/chromite/swing-grid-editing.md
  *   "FLOAT 키로 찾는 행").
+ * - 2026-12-28 Chromite: {@link #isObjectNamePlain}: MySQL과 MariaDB의 이름은 역따옴표로 시작하고 끝나도 그것이 이름의 글자다. 다른 드라이버의
+ *   TiDB와 OceanBase는 확인하지 못해 그대로다(작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -502,6 +504,7 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     public void afterDataSourceInitialization(@NotNull DBPDataSource dataSource) {
         this.lowerCaseTableNames = ((MySQLDataSource) dataSource).getLowerCaseTableNames();
         this.setSupportsUnquotedMixedCase(lowerCaseTableNames != 2);
+        setObjectNamePlain(dataSource.getClass() == MySQLDataSource.class);
     }
 
     @Nullable

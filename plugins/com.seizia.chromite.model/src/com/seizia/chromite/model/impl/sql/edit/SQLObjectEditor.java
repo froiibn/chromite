@@ -34,6 +34,8 @@ import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.rm.RMConstants;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableWithProgress;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.cache.DBSCompositeCache;
@@ -58,6 +60,9 @@ import java.util.Map;
  * - 2026-12-20 Chromite: {@link ColumnsReadException}, 명령의 {@code getPersistActions}가 선언에서 나온 그 오류를 다시 던짐. 키·외래 키의
  *   열을 읽지 못하면 빈 열 목록({@code PRIMARY KEY ()})을 썼다 (결함 514, docs/chromite/table-ddl-read-errors.md)
  * - 2026-12-27 Chromite: 이름 바꾸기와 순서 바꾸기도 {@code DBException}으로 거절할 수 있음 (작업 845, docs/chromite/mysql-generated-columns.md)
+ * - 2026-12-28 Chromite: {@link #getServerName}: 따옴표로 싸서 친 이름은 객체가 서버에 있게 되면 따옴표를 벗김. 서버에 있는 객체의 이름은
+ *   따옴표까지 이름으로 읽힌다. 이름을 문자열 값으로 쓰는 관리자는 친 그대로 둔다 (작업 869, docs/chromite/model-fixes.md
+ *   "따옴표로 싸인 것처럼 보이는 이름")
  */
 public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
         extends AbstractObjectManager<OBJECT_TYPE>
@@ -485,6 +490,17 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         }
     }
 
+    /**
+     * The name a typed one, maybe in quotes, has on the server. An object that isn't there yet keeps the name as it was typed:
+     * its CREATE is written with it. A manager that writes the name with the quotes the user typed as a part of it (a string
+     * literal) returns the typed name.
+     */
+    @NotNull
+    protected String getServerName(@NotNull OBJECT_TYPE object, @NotNull String typedName) {
+        SQLDialect dialect = object.isPersisted() ? SQLUtils.getDialectFromObject(object) : null;
+        return dialect != null && dialect.isObjectNamePlain() ? dialect.getUnquotedIdentifier(typedName) : typedName;
+    }
+
     public class ObjectCreateCommand extends NestedObjectCommand<OBJECT_TYPE, PropertyHandler> implements DBECommandWithOptions {
 
         private Map<String, Object> options;
@@ -545,10 +561,22 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         public void updateModel() {
             super.updateModel();
             OBJECT_TYPE object = getObject();
-            if (!object.isPersisted()) {
-                if (object instanceof DBPSaveableObject) {
-                    ((DBPSaveableObject) object).setPersisted(true);
+            boolean changed = !object.isPersisted();
+            if (changed && object instanceof DBPSaveableObject) {
+                ((DBPSaveableObject) object).setPersisted(true);
+            }
+            // Also for a type that always says it is persisted (a PostgreSQL database or tablespace)
+            String typedName = object.getName();
+            String serverName = getServerName(object, typedName);
+            if (!serverName.equals(typedName) && object instanceof DBPNamedObject2 namedObject) {
+                namedObject.setName(serverName);
+                DBSObjectCache<? extends DBSObject, OBJECT_TYPE> cache = getObjectsCache(object);
+                if (cache != null) {
+                    cache.renameObject(object, typedName, serverName);
                 }
+                changed = true;
+            }
+            if (changed) {
                 DBUtils.fireObjectUpdate(object);
             }
         }
@@ -676,12 +704,13 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         @Override
         public void redoCommand(@NotNull ObjectRenameCommand command) {
             if (command.getObject() instanceof DBPNamedObject2) {
-                ((DBPNamedObject2) command.getObject()).setName(command.newName);
+                String newName = getServerName(command.getObject(), command.newName);
+                ((DBPNamedObject2) command.getObject()).setName(newName);
 
                 // Update cache
                 DBSObjectCache<? extends DBSObject, OBJECT_TYPE> cache = getObjectsCache(command.getObject());
                 if (cache != null) {
-                    cache.renameObject(command.getObject(), command.getOldName(), command.getNewName());
+                    cache.renameObject(command.getObject(), command.getOldName(), newName);
                 }
 
                 Map<String, Object> options = new LinkedHashMap<>(command.getOptions());
@@ -700,7 +729,8 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
                 // Update cache
                 DBSObjectCache<? extends DBSObject, OBJECT_TYPE> cache = getObjectsCache(command.getObject());
                 if (cache != null) {
-                    cache.renameObject(command.getObject(), command.getNewName(), command.getOldName());
+                    cache.renameObject(
+                        command.getObject(), getServerName(command.getObject(), command.getNewName()), command.getOldName());
                 }
 
                 Map<String, Object> options = new LinkedHashMap<>(command.getOptions());

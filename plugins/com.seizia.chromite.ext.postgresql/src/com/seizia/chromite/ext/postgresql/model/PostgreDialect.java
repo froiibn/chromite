@@ -113,6 +113,9 @@ import java.util.*;
  *   itself aborted the user's transaction (task 764, docs/chromite/transactions.md).
  * - 2026-12-27 Chromite: {@link #probeTransaction} tells of open cursors, and that settings and LISTEN are not in its answer:
  *   the app rolled back the user's transaction with them (task 769, docs/chromite/transactions.md).
+ * - 2026-12-28 Chromite: {@link #isObjectNamePlain} on PostgreSQL itself: a DROP of the table "x", quotes included, dropped
+ *   the table x. The other servers of this dialect were not checked (task 869, docs/chromite/model-fixes.md "따옴표로 싸인
+ *   것처럼 보이는 이름").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1253,6 +1256,7 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
         if (dataSource instanceof PostgreDataSource) {
             serverExtension = ((PostgreDataSource) dataSource).getServerType();
             serverExtension.configureDialect(this);
+            setObjectNamePlain(serverExtension.getClass() == PostgreServerPostgreSQL.class);
         }
 
         // #12723 Redshift driver returns wrong infor about unquoted case

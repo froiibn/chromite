@@ -55,6 +55,8 @@ import java.util.Map;
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
  * - 2026-12-02 Chromite: 지우기도 같은 옵션을 따름. Schema Compare 글에서 지우기 뒤의 {@code USE <기본 DB>}가 창의 세션을 옮겨
  *   다음 만들기가 기본 DB에서 돌았다 (docs/chromite/schema-compare.md "SQL Server: 지우기 뒤의 USE")
+ * - 2026-12-28 Chromite: sp_rename의 새 이름을 대괄호로 싸서 치면 벗겨서 넘김. 대괄호까지 이름이 되어 모델의 이름과 달랐다 (작업 869,
+ *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
 public class SQLServerProcedureManager extends SQLServerObjectManager<SQLServerProcedure, SQLServerSchema>
     implements DBEObjectRenamer<SQLServerProcedure> {
@@ -157,7 +159,8 @@ public class SQLServerProcedureManager extends SQLServerObjectManager<SQLServerP
                 "EXEC " + SQLServerUtils.getSystemTableName(procedure.getDatabase(), "sp_rename") + " " +
                     SQLUtils.quoteString(procedure.getDataSource(), procedure.getContainer().getFullyQualifiedName(DBPEvaluationContext.DML) + "." +
                         DBUtils.getQuotedIdentifier(procedure.getDataSource(), command.getOldName())) +
-                    ", " + SQLUtils.quoteString(procedure.getDataSource(), command.getNewName())));
+                    ", " + SQLUtils.quoteString(
+                        procedure.getDataSource(), DBUtils.getUnQuotedIdentifier(procedure.getDataSource(), command.getNewName()))));
     }
 
     @Override
