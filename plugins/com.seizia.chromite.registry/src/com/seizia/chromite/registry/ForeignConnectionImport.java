@@ -24,6 +24,7 @@ import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.connection.DBPDriverConfigurationType;
+import com.seizia.chromite.model.impl.net.SSLHandlerTrustStoreImpl;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -67,6 +68,8 @@ import java.util.*;
  * - 2026-11-08 최초 작성 (docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
  * - 2026-12-15 DataGrip, DbVisualizer, pgAdmin: 연결의 드라이버 속성(password 제외)을 설정에 넣고, 이 번들의 읽기 클래스가 함께 쓰는 SSH 터널
  *   만들기({@link #createSshTunnel}, "비밀번호 저장"을 끄고 만들어 연결할 때 묻게 함)와 홈 폴더 자리표시 풀기({@link #resolveHomePath})를 둠. SSH 번들이 이 번들에 의존해 {@code SSHConstants}를 쓸 수 없어 속성 이름을 상수로 둔다 (앱 변경 405)
+ * - 2026-12-28 SSMS, HeidiSQL: 연결의 인증 방식, 읽기 클래스가 함께 쓰는 그룹 경로({@link #getFolderPath})와 MySQL SSL 처리기
+ *   ({@link #createMySqlSsl}). {@code ext.mysql}도 이 번들에 의존해 그 상수를 쓸 수 없어 처리기 ID와 속성 이름을 상수로 둔다 (작업 944)
  */
 public final class ForeignConnectionImport {
 
@@ -90,6 +93,12 @@ public final class ForeignConnectionImport {
     private static final String SSH_AUTH_PASSWORD = "PASSWORD"; //$NON-NLS-1$
     private static final String SSH_AUTH_PUBLIC_KEY = "PUBLIC_KEY"; //$NON-NLS-1$
     private static final String SSH_AUTH_AGENT = "AGENT"; //$NON-NLS-1$
+    // The MySQL SSL handler and its cipher, "require SSL" and "verify server certificate" properties: MySQLConstants of the
+    // ext.mysql bundle, which depends on this bundle and so cannot be referenced here; keep them equal
+    private static final String MYSQL_SSL_HANDLER = "mysql_ssl"; //$NON-NLS-1$
+    private static final String SSL_PROP_CIPHER_SUITES = "ssl.cipher.suites"; //$NON-NLS-1$
+    private static final String SSL_PROP_REQUIRE = "ssl.require"; //$NON-NLS-1$
+    private static final String SSL_PROP_VERIFY_SERVER = "ssl.verify.server"; //$NON-NLS-1$
 
     /**
      * Common other names of a database type (normalized: lower case, no space, '-', '_' or '.') → "provider:driver".
@@ -412,6 +421,50 @@ public final class ForeignConnectionImport {
         return ssh;
     }
 
+    /**
+     * An enabled SSL handler of a MySQL or MariaDB connection.
+     *
+     * @return null when the MySQL bundle is not installed
+     */
+    @Nullable
+    static DBWHandlerConfiguration createMySqlSsl(
+        boolean require,
+        boolean verifyServer,
+        @Nullable String caCertificate,
+        @Nullable String clientCertificate,
+        @Nullable String clientKey,
+        @Nullable String ciphers
+    ) {
+        NetworkHandlerDescriptor descriptor = NetworkHandlerRegistry.getInstance().getDescriptor(MYSQL_SSL_HANDLER);
+        if (descriptor == null) {
+            return null;
+        }
+        DBWHandlerConfiguration ssl = new DBWHandlerConfiguration(descriptor, null);
+        ssl.setEnabled(true);
+        // Written even when false: the SSL panel reads a missing "verify" as on while the data source reads it as off
+        ssl.setProperty(SSL_PROP_REQUIRE, String.valueOf(require));
+        ssl.setProperty(SSL_PROP_VERIFY_SERVER, String.valueOf(verifyServer));
+        setProperty(ssl, SSLHandlerTrustStoreImpl.PROP_SSL_CA_CERT, caCertificate);
+        setProperty(ssl, SSLHandlerTrustStoreImpl.PROP_SSL_CLIENT_CERT, clientCertificate);
+        setProperty(ssl, SSLHandlerTrustStoreImpl.PROP_SSL_CLIENT_KEY, clientKey);
+        setProperty(ssl, SSL_PROP_CIPHER_SUITES, ciphers);
+        return ssl;
+    }
+
+    private static void setProperty(@NotNull DBWHandlerConfiguration handler, @NotNull String name, @Nullable String value) {
+        if (value != null) {
+            handler.setProperty(name, value);
+        }
+    }
+
+    /**
+     * The path of nested groups, outermost first, or null for none. A slash in a name would make another group of it.
+     */
+    @Nullable
+    static String getFolderPath(@NotNull List<String> names) {
+        return names.isEmpty() ? null : String.join("/", names.stream().map(name -> name.replace('/', '-')).toList()); //$NON-NLS-1$
+    }
+
     @NotNull
     private static DBPConnectionConfiguration createConfiguration(@NotNull ForeignConnection connection, @NotNull DBPDriver driver) {
         DBPConnectionConfiguration configuration = new DBPConnectionConfiguration();
@@ -438,6 +491,9 @@ public final class ForeignConnectionImport {
         }
         configuration.setUserName(connection.getUser());
         configuration.setUserPassword(connection.getPassword());
+        if (connection.getAuthModelId() != null) {
+            configuration.setAuthModelId(connection.getAuthModelId());
+        }
         if (!connection.getProviderProperties().isEmpty()) {
             configuration.setProviderProperties(connection.getProviderProperties());
         }

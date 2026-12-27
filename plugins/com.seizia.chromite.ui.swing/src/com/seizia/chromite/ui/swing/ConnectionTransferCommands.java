@@ -32,10 +32,12 @@ import com.seizia.chromite.registry.DataGripConnectionReader;
 import com.seizia.chromite.registry.DbVisualizerConnectionReader;
 import com.seizia.chromite.registry.ForeignConnectionImport;
 import com.seizia.chromite.registry.ForeignConnectionReader;
+import com.seizia.chromite.registry.HeidiSqlConnectionReader;
 import com.seizia.chromite.registry.MySqlWorkbenchConnectionReader;
 import com.seizia.chromite.registry.NavicatConnectionReader;
 import com.seizia.chromite.registry.PgAdminConnectionReader;
 import com.seizia.chromite.registry.SquirrelConnectionReader;
+import com.seizia.chromite.registry.SsmsConnectionReader;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.ConnectionTransferMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
@@ -90,6 +92,7 @@ import java.util.Map;
  *   (앱 변경 405, docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
  * - 2026-12-15 Navicat, SQuirreL SQL, MySQL Workbench를 원본 도구 목록에 더하고 SQuirreL·MySQL Workbench의 파일 고르기 시작 폴더
  *   (앱 변경 409, docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
+ * - 2026-12-28 SQL Server Management Studio와 HeidiSQL을 원본 도구 목록에 더함. 내보낸 파일이라 정해진 폴더가 없다 (작업 944)
  */
 final class ConnectionTransferCommands {
 
@@ -456,6 +459,8 @@ final class ConnectionTransferCommands {
         NAVICAT(new NavicatConnectionReader(), NavicatConnectionReader.FILE_EXTENSION),
         SQUIRREL(new SquirrelConnectionReader(), "xml"), //$NON-NLS-1$
         MYSQL_WORKBENCH(new MySqlWorkbenchConnectionReader(), "xml"), //$NON-NLS-1$
+        SSMS(new SsmsConnectionReader(), SsmsConnectionReader.FILE_EXTENSION),
+        HEIDISQL(new HeidiSqlConnectionReader(), "txt"), //$NON-NLS-1$
         CSV(new CsvConnectionReader(), "csv", "txt"); //$NON-NLS-1$ //$NON-NLS-2$
 
         /**
@@ -500,6 +505,8 @@ final class ConnectionTransferCommands {
                 case NAVICAT -> ConnectionTransferMessages.transfer_other_navicat;
                 case SQUIRREL -> ConnectionTransferMessages.transfer_other_squirrel;
                 case MYSQL_WORKBENCH -> ConnectionTransferMessages.transfer_other_mysqlworkbench;
+                case SSMS -> ConnectionTransferMessages.transfer_other_ssms;
+                case HEIDISQL -> ConnectionTransferMessages.transfer_other_heidisql;
                 case CSV -> ConnectionTransferMessages.transfer_other_csv;
             };
         }
@@ -515,6 +522,8 @@ final class ConnectionTransferCommands {
                 case NAVICAT -> ConnectionTransferMessages.transfer_other_filter_navicat;
                 case SQUIRREL -> ConnectionTransferMessages.transfer_other_filter_squirrel;
                 case MYSQL_WORKBENCH -> ConnectionTransferMessages.transfer_other_filter_mysqlworkbench;
+                case SSMS -> ConnectionTransferMessages.transfer_other_filter_ssms;
+                case HEIDISQL -> ConnectionTransferMessages.transfer_other_filter_heidisql;
                 case CSV -> ConnectionTransferMessages.transfer_other_filter_csv;
             };
         }
@@ -531,7 +540,7 @@ final class ConnectionTransferCommands {
                 case DBVISUALIZER -> getExistingFolder(DBVISUALIZER_FOLDERS);
                 case SQUIRREL -> getExistingFolder(SquirrelConnectionReader.HOME_FOLDER);
                 case MYSQL_WORKBENCH -> getExistingFolder(MYSQL_WORKBENCH_FOLDERS);
-                case TOAD, PGADMIN, NAVICAT, CSV -> null;
+                case TOAD, PGADMIN, NAVICAT, SSMS, HEIDISQL, CSV -> null;
             };
         }
 

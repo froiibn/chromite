@@ -42,6 +42,7 @@ import java.util.Map;
  * - 2026-11-08 최초 작성 (docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
  * - 2026-12-15 JDBC 드라이버 속성({@link #getProperties()}): DataGrip의 드라이버 속성과 pgAdmin의 연결 매개변수(SSL 등)를
  *   SWT처럼 연결의 드라이버 속성으로 옮긴다 (앱 변경 405)
+ * - 2026-12-28 인증 방식({@link #getAuthModelId()}): SSMS와 HeidiSQL의 Windows 인증 연결을 그대로 옮긴다 (작업 944)
  */
 public final class ForeignConnection {
 
@@ -67,6 +68,8 @@ public final class ForeignConnection {
     private String user;
     @Nullable
     private String password;
+    @Nullable
+    private String authModelId;
     @NotNull
     private final Map<String, String> providerProperties = new LinkedHashMap<>();
     @NotNull
@@ -183,6 +186,18 @@ public final class ForeignConnection {
 
     public void setPassword(@Nullable String password) {
         this.password = password;
+    }
+
+    /**
+     * Authentication model of the driver, or null for its default one (user name and password).
+     */
+    @Nullable
+    public String getAuthModelId() {
+        return authModelId;
+    }
+
+    public void setAuthModelId(@Nullable String authModelId) {
+        this.authModelId = authModelId;
     }
 
     @NotNull
