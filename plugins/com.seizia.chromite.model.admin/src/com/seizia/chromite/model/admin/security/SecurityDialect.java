@@ -33,6 +33,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -84,6 +85,7 @@ import java.util.Set;
  *   ({@link CanceledChangesException}). 전에는 취소 전의 문장을 커밋하고 다 적용한 것처럼 끝났다 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  * - 2026-12-27 {@link ExecutionException#getAppliedCount}: 실패한 문장 앞에 남은 문장의 수. 창이 그 문장을 다시 보내지 않는다
  *   (작업 839, docs/chromite/swing-security.md "일부만 적용된 뒤")
+ * - 2026-12-27 {@link #execute}: 실행 중인 문장을 취소해 드라이버가 낸 오류도 취소로 알림 (작업 844, docs/chromite/swing-security.md "실행 중 취소")
  */
 public abstract class SecurityDialect {
 
@@ -482,8 +484,13 @@ public abstract class SecurityDialect {
                 if (commit) {
                     rollback(txnManager, session);
                 }
+                int applied = undone ? 0 : executed;
+                if (DBExecUtils.isCanceledByUser(monitor, getDataSource(), e)) {
+                    // The cancel stopped this statement: only the ones before it stay
+                    throw applied == 0 ? new DBInterruptedException("Canceled by the user", e) : new CanceledChangesException(applied); //$NON-NLS-1$
+                }
                 throw current == null ? new DBDatabaseException(e, getDataSource())
-                    : new ExecutionException(current, undone ? 0 : executed, e, getDataSource());
+                    : new ExecutionException(current, applied, e, getDataSource());
             } finally {
                 monitor.done();
             }

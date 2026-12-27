@@ -124,6 +124,8 @@ import java.util.Set;
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 일부만 적용하고 취소된 저장을 {@link ScriptPreviewDialog#showCanceled}로 알림. 테이블은 알린 뒤에 다시 읽음 (작업 837,
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 일부만 적용하고 실패한 저장의 알림이 답이 오지 않은 커밋에서도 적용한 문장을 보임({@link SwingPlatformUI#showPartialError})
+ *   (작업 844, docs/chromite/swing-table-designer.md "저장이 중간에 실패할 때")
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -918,7 +920,7 @@ final class TableDesignerPanel extends JPanel {
             if (ErrorText.isUserCancel(e.getCause())) {
                 ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, e.getAppliedScript(), e.getNotAppliedScript());
             } else {
-                DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(
+                SwingPlatformUI.showPartialError(ToolsMessages.designer_save, null, NLS.bind(
                     e.isAnswerLost() ? ToolsMessages.designer_error_save_partial_lost : ToolsMessages.designer_error_save_partial,
                     new Object[]{session.getTable().getName(), e.getAppliedScript().strip(), e.getNotAppliedScript().strip()}), e.getCause());
             }

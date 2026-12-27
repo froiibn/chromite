@@ -206,6 +206,8 @@ public class ToolsMessages extends NLS {
     public static String script_preview_copy;
     public static String script_canceled_partial;
     public static String script_failed_partial;
+    public static String script_error_partial;
+    public static String script_error_partial_lost;
     public static String script_already_applied;
 
     public static String designer_save;

@@ -285,7 +285,7 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
 | 자동 커밋, 또는 DDL을 스스로 커밋하는 DB(MySQL, MariaDB, Oracle) | 앞의 문장이 남는다 | "변경 중 일부를 적용한 뒤 취소했습니다."와 적용한 문장·적용하지 않은 문장을 보이고, 속성 창은 열린 채로 남는다. 폴더를 다시 읽는다 |
 | 마지막 문장 뒤에 취소가 옴 | 수동 커밋이면 롤백. 그 밖에는 모두 적용됐으므로 성공으로 끝난다 | 위와 같음 / 창이 닫힌다 |
 
-- 문장이 도는 중에 취소하면 드라이버가 그 문장을 오류로 끝낸다. 이것은 전과 같이 실패한 문장으로 알린다(`ExecutionException`).
+- 문장이 도는 중에 취소하면 드라이버가 그 문장을 오류로 끝낸다. 오류가 그 취소이면 문장 사이에서 취소한 것과 같이 알린다(작업 844, `DBExecUtils.isCanceledByUser`). 다른 오류는 실패한 문장이다.
 - DDL을 스스로 커밋하는지는 드라이버의 `dataDefinitionCausesTransactionCommit`으로 안다(유지 관리 명령의 미리 보기와 같은 판단, `ObjectMaintenanceActions.isDdlCommitting`).
 - 롤백이 실패해도 커밋되지 않는다: 격리 연결을 닫을 때 끝난다([transactions.md](transactions.md)).
 - `CanceledChangesException`(`model.exec`)은 적용된 문장의 수만 담는다. 보이는 글은 미리 보기와 같은 `formatScript`가 만들어 암호가 가려진다.
@@ -354,3 +354,4 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 로그인·사용자·역할의 속성과 새로 만들기, 개체의 사용 권한, 보안 창의 스크립트 단추, 보안 개체 삭제.
 - 2026-12-27 `withoutApplied`를 작업 창과 함께 쓰도록 `ScriptPreviewDialog`로 옮김. 동작은 같다(작업 847, `chromite/task-847-task-window-end`). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 로그인·사용자·역할의 속성, 개체의 사용 권한.
+- 2026-12-27 실행 중인 문장의 취소를 실패로 알리지 않음(작업 844, `chromite/task-844-explorer-partial`), 위 "실행 중 취소". 회귀 테스트는 실행하지 않았다.
