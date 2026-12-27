@@ -124,6 +124,8 @@ import java.util.WeakHashMap;
  * - 2026-12-21 DBMS 출력 콜백을 등록하지 못한 오류를 메시지만이 아니라 예외와 함께 로그에 남김: 리플렉션 호출의 오류는 메시지가 없어
  *   로그에 "null"만 남았다
  *   (결함 632, docs/chromite/model-fixes.md "Altibase 계열의 빈 계획 글과 들여쓰기")
+ * - 2026-12-27 {@link #discoverErrorType}: 고유 키 위반을 오류 번호로 앎 (작업 915,
+ *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  */
 public class AltibaseDataSource extends GenericDataSource implements DBPObjectStatisticsCollector {
 
@@ -430,6 +432,9 @@ public class AltibaseDataSource extends GenericDataSource implements DBPObjectSt
         if (JDBCUtils.matchesSQLException(error, e -> e.getErrorCode() == AltibaseConstants.EC_SESSION_CLOSED)) {
             // The session is gone: the driver reports 08S01 (communication link failure) only from the next statement on
             return ErrorType.CONNECTION_LOST;
+        }
+        if (JDBCUtils.matchesSQLException(error, e -> e.getErrorCode() == AltibaseConstants.EC_UNIQUE_VIOLATION)) {
+            return ErrorType.UNIQUE_KEY_VIOLATION;
         }
         return super.discoverErrorType(error);
     }
