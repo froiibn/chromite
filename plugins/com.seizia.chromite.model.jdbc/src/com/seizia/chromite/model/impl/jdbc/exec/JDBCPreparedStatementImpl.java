@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCObjectSupplier;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.sql.DBSQLException;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -40,6 +41,8 @@ import java.io.Reader;
 import java.math.BigDecimal;
 import java.net.URL;
 import java.sql.*;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Calendar;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -51,6 +54,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-27 Chromite: 생성자를 하위 클래스에 엶. SQL Server의 문장이 새 행의 키를 따로 찾는다 (작업 930, docs/chromite/swing-grid-editing.md
  *   "행을 바꾸지 못한 저장")
+ * - 2026-12-28 Chromite: 실행 기록에 java.time의 날짜와 시각을 값으로 씀. {@code DATA(LocalDateTime)}으로 적혔다 (작업 983,
+ *   docs/chromite/missing-times.md)
  */
 public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> extends JDBCStatementImpl<STATEMENT> implements JDBCPreparedStatement {
 
@@ -168,6 +173,8 @@ public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> exte
             } catch (Exception e) {
                 log.debug("Error formatting date [" + value + "]", e);
             }
+        } else if (value instanceof LocalDateTime || value instanceof LocalDate) {
+            return SQLUtils.quoteString(connection.getDataSource(), DateTimeDataFormatter.toText(value));
         } else if (value == NULL_VALUE) {
             return "NULL";
         }
@@ -530,7 +537,10 @@ public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> exte
     {
         getOriginal().setTimestamp(parameterIndex, x, cal);
 
-        handleStatementBind(parameterIndex, x);
+        // The server gets the time in the zone of the calendar
+        handleStatementBind(
+            parameterIndex,
+            x == null || cal == null ? x : LocalDateTime.ofInstant(x.toInstant(), cal.getTimeZone().toZoneId()));
     }
 
     @Override

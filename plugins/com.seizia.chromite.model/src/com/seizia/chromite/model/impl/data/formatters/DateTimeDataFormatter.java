@@ -37,8 +37,10 @@ import java.time.Year;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalQueries;
 import java.util.Calendar;
@@ -67,6 +69,8 @@ import java.util.TimeZone;
  *   (task 941, docs/chromite/date-input.md).
  * - 2026-12-28 Chromite: what the columns of a database need to refuse a day that its calendar does not have
  *   (task 968, docs/chromite/bc-dates.md "다른 달력의 날짜").
+ * - 2026-12-28 Chromite: tells the java.util dates that may stand for a time they can't have ({@link #isMovedTime})
+ *   (task 983, docs/chromite/missing-times.md).
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -82,6 +86,11 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     private static final long YEAR_ONE = -62_135_000_000_000L;
     // Later than 15 October 1582 in every time zone: java.util.Date has the Gregorian calendar from there on
     private static final long GREGORIAN = -12_219_000_000_000L;
+    // October 1582 in every time zone, from before the 15th to after the 24th, and the days that the calendar skipped
+    private static final long MOVED_DAYS_START = -12_219_400_000_000L;
+    private static final long MOVED_DAYS_END = -12_218_300_000_000L;
+    private static final int SKIPPED_DAYS = 10;
+    private static final long DAY = 86_400_000L;
 
     private String pattern;
     private Locale locale;
@@ -179,12 +188,59 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
      * Whether java.util.Date has this wall time in the JVM's zone. It has neither the hour that daylight saving time skips nor
      * the days that the Gregorian calendar skipped in October 1582, and makes another time of them.
      */
-    static boolean isInJavaCalendar(@NotNull LocalDateTime dateTime) {
+    public static boolean isInJavaCalendar(@NotNull LocalDateTime dateTime) {
         try {
             return toLocalDateTime(Timestamp.valueOf(dateTime)).equals(dateTime);
         } catch (DateTimeException e) {
             return false;
         }
+    }
+
+    /**
+     * Whether java.sql.Date has this day. A day whose first hour is skipped is one: its text is the day all the same.
+     */
+    public static boolean isInJavaCalendar(@NotNull LocalDate date) {
+        try {
+            return toLocalDateTime(java.sql.Date.valueOf(date)).toLocalDate().equals(date);
+        } catch (DateTimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * The text of a value for a column of texts. A wall time that java.util.Date does not have gets the form of a Timestamp, as
+     * the other times of its column have it.
+     */
+    @NotNull
+    public static String toText(@NotNull Object value) {
+        if (!(value instanceof LocalDateTime dateTime) || isInJavaCalendar(dateTime)) {
+            return value.toString();
+        }
+        Timestamp sameFraction = Timestamp.valueOf(dateTime);
+        String text = sameFraction.toString();
+        return dateTime.toLocalDate() + " " + dateTime.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
+            .format(DateTimeFormatter.ISO_LOCAL_TIME) + text.substring(text.lastIndexOf('.'));
+    }
+
+    /**
+     * Whether a driver may have made this value of a wall time that java.util.Date does not have ({@link #isInJavaCalendar}):
+     * 03:30 of 02:30 in the hour that daylight saving time skips. Quick for all other values, since every value read is asked.
+     */
+    public static boolean isMovedTime(@NotNull Date date) {
+        long time = date.getTime();
+        LocalDateTime missing;
+        if (time > MOVED_DAYS_START && time < MOVED_DAYS_END) {
+            missing = toLocalDateTime(date).minusDays(SKIPPED_DAYS);
+        } else {
+            TimeZone zone = TimeZone.getDefault();
+            // Whole days are skipped too (Samoa, 30 December 2011)
+            int skipped = zone.getOffset(time) - zone.getOffset(time - DAY);
+            if (skipped <= 0) {
+                return false;
+            }
+            missing = toLocalDateTime(date).minus(skipped, ChronoUnit.MILLIS);
+        }
+        return !isInJavaCalendar(missing) && Timestamp.valueOf(missing).getTime() == time;
     }
 
     /**

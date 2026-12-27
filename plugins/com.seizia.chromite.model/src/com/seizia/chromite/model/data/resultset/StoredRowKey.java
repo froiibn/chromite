@@ -23,6 +23,7 @@ import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
 import com.seizia.chromite.model.data.DBDAttributeValue;
 import com.seizia.chromite.model.data.DBDDataFilter;
+import com.seizia.chromite.model.data.DBDUncertainTime;
 import com.seizia.chromite.model.data.messages.DataMessages;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
@@ -62,6 +63,7 @@ import java.util.StringJoiner;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 931, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
+ * - 2026-12-28 행에 있는지 알 수 없는 시각({@link DBDUncertainTime})이 든 키는 거절함 (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 키 열의 이름을 서버에 있는 열의 이름으로 쌈 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-28 정수로 읽어 둔 키 열의 값이 소수이고 처리기가 소수를 자르면 저장하지 않음({@link WholeNumberColumns#isCut}). 소수를 잘라 보내므로 키가 0.5인 행 대신 0인 행이 바뀌었다
  *   (작업 966, 같은 문서 같은 절)
@@ -102,6 +104,7 @@ public final class StoredRowKey {
         @NotNull List<DBDAttributeValue> key
     ) throws DBException {
         for (DBDAttributeValue value : key) {
+            DBDUncertainTime.checkKeyValue(value.getAttribute(), value.getValue());
             DBSAttributeBase column = getColumn(value.getAttribute());
             if (column != null && value.getValue() instanceof Number number && WholeNumberColumns.isCut(session.getDataSource(), column, number)) {
                 throw new DBCException(NLS.bind(DataMessages.controls_resultset_key_no_integer,

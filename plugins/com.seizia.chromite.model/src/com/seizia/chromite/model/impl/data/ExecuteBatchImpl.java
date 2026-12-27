@@ -72,6 +72,8 @@ import java.util.Map;
  *   docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
  * - 2026-12-28 Chromite: 날짜 열이 거절한 글을 값 바인딩을 건너뛰는 넣기에서도 거절함. 바인딩만 거절해서 리터럴로 서버에 갔다 (작업 968,
  *   docs/chromite/date-input.md)
+ * - 2026-12-28 Chromite: 행에 있는지 알 수 없는 시각({@link DBDUncertainTime})이 키인 문장을 거절함 (작업 983,
+ *   docs/chromite/missing-times.md)
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -349,13 +351,17 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
     }
 
     /**
-     * Refuses a value the server would store as another one without an error.
+     * Refuses a value the server would store as another one without an error, and a key that may name another row.
      */
     protected final void checkWrittenValues(@NotNull Object[] rowValues) throws DBCException {
-        for (int i = 0; i < getWrittenAttributeCount(); i++) {
+        for (int i = 0; i < rowValues.length; i++) {
             if (rowValues[i] instanceof DateTimeCustomValueHandler.RefusedText refused) {
-                // Binding refuses it too, but an INSERT with literals binds nothing
+                // Binding refuses it too, but a statement with literals binds nothing
                 throw DBValueFormatting.getNotBoundError(refused, attributes[i]);
+            }
+            if (i >= getWrittenAttributeCount()) {
+                DBDUncertainTime.checkKeyValue(attributes[i], rowValues[i]);
+                continue;
             }
             DBSAttributeBase attribute = attributes[i] instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attributes[i];
             if (attribute instanceof DBSAttributeValueGuard guard) {

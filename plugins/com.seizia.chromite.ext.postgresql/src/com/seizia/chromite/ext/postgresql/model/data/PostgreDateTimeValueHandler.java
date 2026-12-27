@@ -82,6 +82,8 @@ import java.util.Date;
  *   (task 912, docs/chromite/bc-dates.md).
  * - 2026-12-28 Chromite: a typed timestamp is one of the zone that the options show timestamps in (task 941,
  *   docs/chromite/date-input.md).
+ * - 2026-12-28 Chromite: a wall time that java.util.Date does not have keeps its time, in arrays and texts too (task 983,
+ *   docs/chromite/missing-times.md).
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -150,6 +152,9 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             // An array element (not validated) is the server's text, the user types the text of the shown zone
             ZoneId zone = validateValue && getFormatter(type) instanceof DateTimeDataFormatter formatter ? formatter.getZone() : null;
             Object value = parseServerText(type, text.trim(), zone);
+            if (value instanceof LocalDateTime dateTime) {
+                return getMissingTimeValue(type, dateTime, validateValue);
+            }
             if (value != null) {
                 return value;
             }
@@ -170,7 +175,8 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     /**
      * Reads a date, time or timestamp in the server's text form ('2020-05-17', '23:59:59.5', '10:11:12.123456-05:30',
      * '2020-05-17 10:11:12.123456', '2020-05-17 10:11:12.654321+09') as the driver reads such a column: a Date, a
-     * LocalTime, an OffsetTime, or a Timestamp of the same wall time or instant. A date and a timestamp may end in ' BC'.
+     * LocalTime, an OffsetTime, or a Timestamp of the same wall time or instant. A date and a timestamp may end in ' BC'. A day
+     * or wall time that java.util.Date does not have is a LocalDate or a LocalDateTime.
      * Other text (infinity, the display format) is left to the display format.
      *
      * @param zone the zone of a timestamp without an offset, null for the JVM's zone
@@ -182,7 +188,8 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                 case Types.DATE -> {
                     // The display format may differ (dd.MM.yyyy): a date element of an array text would stay text
                     boolean bc = isBCText(text);
-                    return java.sql.Date.valueOf(parseServerDate(bc ? removeEra(text) : text, bc));
+                    LocalDate date = parseServerDate(bc ? removeEra(text) : text, bc);
+                    return DateTimeDataFormatter.isInJavaCalendar(date) ? java.sql.Date.valueOf(date) : date;
                 }
                 case Types.TIME, Types.TIME_WITH_TIMEZONE -> {
                     int offset = findOffset(text, 0);
@@ -208,7 +215,7 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                         parseServerDate(text.substring(0, space), bc),
                         LocalTime.parse(text.substring(space + 1, offset < 0 ? text.length() : offset).trim()));
                     if (offset < 0 && zone == null) {
-                        return Timestamp.valueOf(local);
+                        return DateTimeDataFormatter.isInJavaCalendar(local) ? Timestamp.valueOf(local) : local;
                     }
                     ZoneId textZone = offset < 0 ? zone : ZoneOffset.of(text.substring(offset));
                     return DateTimeDataFormatter.toTimestamp(local.atZone(textZone).toOffsetDateTime());
@@ -282,6 +289,10 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                 // A leap day that only the Julian calendar has: the display format writes it
                 log.debug("No PostgreSQL date for " + timestamp, e);
             }
+        } else if (value instanceof LocalDateTime dateTime) {
+            return withEra(SERVER_TIMESTAMP_FORMAT.format(dateTime), dateTime);
+        } else if (value instanceof LocalDate date) {
+            return withEra(SERVER_DATE_FORMAT.format(date), date);
         } else if (value instanceof java.sql.Date date) {
             try {
                 return withEra(SERVER_DATE_FORMAT.format(DateTimeDataFormatter.toLocalDateTime(date)), date);
@@ -299,6 +310,11 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     // The driver reports timestamptz as Types.TIMESTAMP
     private static boolean isTimestampWithTimeZone(@NotNull DBSTypedObject type) {
         return type.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE || PostgreConstants.TYPE_TIMESTAMPTZ.equals(type.getTypeName());
+    }
+
+    @Override
+    protected boolean isWallTime(@NotNull DBSTypedObject type) {
+        return super.isWallTime(type) && !isTimestampWithTimeZone(type);
     }
 
     @Override
@@ -393,6 +409,8 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             } else if (value instanceof LocalTime localTime && localTime.getNano() != 0) {
                 // The default form ('HH:mm:ss') has no fraction
                 return "'" + SERVER_TIME_FORMAT.format(localTime) + "'";
+            } else if (value instanceof LocalDateTime dateTime) {
+                return "'" + withEra(NATIVE_TIMESTAMP_FORMAT.format(dateTime), dateTime) + "'";
             } else if (value instanceof Timestamp timestamp) {
                 // The default form of a timestamptz had no offset, so the text named the instant only in a session of the
                 // JVM's zone

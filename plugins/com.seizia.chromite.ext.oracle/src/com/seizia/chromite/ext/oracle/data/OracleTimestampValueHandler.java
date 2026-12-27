@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
@@ -50,13 +51,17 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.Temporal;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalQueries;
+import java.util.Calendar;
 import java.util.Comparator;
 import java.util.Locale;
+import java.util.TimeZone;
 
 /**
  * Object type support
@@ -66,6 +71,8 @@ import java.util.Locale;
  *   시간대가 있는 값과 없는 값이 섞인 열은 순간으로 정렬함
  *   (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
  * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글에 시대를 씀. 같은 해의 서기 날짜로 읽혔다 (작업 912, docs/chromite/bc-dates.md)
+ * - 2026-12-28 JVM 시간대에 없는 시각(서머타임이 건너뛴 02:30)을 UTC 달력으로 묶음({@link #bindMissingTime}) (작업 983,
+ *   docs/chromite/missing-times.md)
  * - 2026-12-28 없는 날짜의 글을 서버에 보내 거절하게 함. java.sql의 valueOf는 2월 30일을 3월 2일로 읽는다 (작업 941, docs/chromite/date-input.md)
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
@@ -201,14 +208,14 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
                 int typeID = type.getTypeID();
                 if (typeID == Types.DATE) {
                     try {
-                        dbStat.setDate(index + 1, java.sql.Date.valueOf(JDBC_DATE_PATTERN.parse((String) value, LocalDate::from)));
+                        super.bindValueObject(session, statement, type, index, JDBC_DATE_PATTERN.parse((String) value, LocalDate::from));
                     } catch (DateTimeParseException e) {
                         dbStat.setString(index + 1, (String) value);
                     }
                 } else if (typeID == Types.TIMESTAMP) {
                     try {
-                        LocalDateTime dateTime = JDBC_TIMESTAMP_PATTERN.parse((String) value, OracleTimestampValueHandler::toDateTime);
-                        dbStat.setTimestamp(index + 1, Timestamp.valueOf(dateTime));
+                        LocalDateTime dateTime = parseText((String) value);
+                        super.bindValueObject(session, statement, type, index, dateTime);
                     } catch (DateTimeParseException e) {
                         dbStat.setString(index + 1, (String) value);
                     }
@@ -224,6 +231,36 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
         } catch (SQLException e) {
             throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
         }
+    }
+
+    @NotNull
+    @Override
+    protected Object getMissingTimeValue(@NotNull DBSTypedObject type, @NotNull LocalDateTime dateTime, boolean typed) {
+        // In a column of instants a typed 02:30 becomes 03:30, but a day that Oracle does not have is refused as in the others
+        return super.getMissingTimeValue(type, dateTime, typed && OracleTimestampConverter.isOracleDate(dateTime, type.getTypeID()));
+    }
+
+    /**
+     * The driver sends a LocalDateTime with a fraction of zero, which the server keeps apart from the same time without one. The
+     * calendar in UTC skips no hour.
+     */
+    @Override
+    protected void bindMissingTime(@NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject type, int parameter, @NotNull Temporal value)
+        throws SQLException, DBCException {
+        if (!OracleTimestampConverter.isOracleDate(value, type.getTypeID())) {
+            // The driver would store it, and the server counts it as no day
+            throw DBValueFormatting.getNotBoundError(value, type);
+        }
+        LocalDateTime dateTime = value instanceof LocalDate date ? date.atStartOfDay() : (LocalDateTime) value;
+        statement.setTimestamp(
+            parameter,
+            DateTimeDataFormatter.toTimestamp(dateTime.atOffset(ZoneOffset.UTC)),
+            Calendar.getInstance(TimeZone.getTimeZone(ZoneOffset.UTC)));
+    }
+
+    @NotNull
+    static LocalDateTime parseText(@NotNull String text) {
+        return JDBC_TIMESTAMP_PATTERN.parse(text, OracleTimestampValueHandler::toDateTime);
     }
 
     @NotNull

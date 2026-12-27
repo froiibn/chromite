@@ -36,7 +36,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
+import java.time.temporal.TemporalQueries;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -56,6 +59,7 @@ import java.util.regex.Pattern;
  *   PC가 서울이면 9시간 이르게 보이고 그대로 저장됐다 (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
  * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글 (작업 912, docs/chromite/bc-dates.md)
  * - 2026-12-28 Oracle의 달력에 없거나 다른 날이 되는 날짜를 가려냄({@link #isOracleDate}) (작업 968, docs/chromite/bc-dates.md "다른 달력의 날짜")
+ * - 2026-12-28 1582년 10월 5일부터 14일까지를 시간대가 있는 형식과 없는 형식 모두에서 거절함 (작업 983, 같은 절)
  * - 2026-12-28 초가 있는 오프셋의 리터럴이 같은 순간을 가리킴 (작업 939, docs/chromite/offset-seconds.md)
  */
 public class OracleTimestampConverter {
@@ -67,6 +71,7 @@ public class OracleTimestampConverter {
     private static final int FIRST_YEAR = -4711;
     private static final LocalDate JULIAN_END = LocalDate.of(1582, 10, 5);
     private static final LocalDate GREGORIAN_START = LocalDate.of(1582, 10, 15);
+    private static final Pattern SKIPPED_DAY_TEXT = Pattern.compile("\\s*1582-10-(0[5-9]|1[0-4])");
     private static final Pattern YEAR = Pattern.compile("^(-?\\d+)(?=-)");
     // The driver writes +09:00 as GMT+9:00 and -03:30 as GMT-3:0-30
     private static final Pattern OFFSET = Pattern.compile("(?:GMT)?([+-]?\\d{1,2}):0?([+-]?\\d{1,2})");
@@ -141,9 +146,21 @@ public class OracleTimestampConverter {
 
     /**
      * Whether Oracle stores a value as the date it is. Oracle has the Julian calendar before 1582 as java.util.Date has, but
-     * counts the years 4 BC, 8 BC as leap years, Java 5 BC and 9 BC. It has no date before 4712 BC.
+     * counts the years 4 BC, 8 BC as leap years, Java 5 BC and 9 BC. It has no date before 4712 BC, and none from 5 to 14 October
+     * 1582: the driver stores such a one all the same, and the server makes 15 October of it in a literal.
      */
     public static boolean isOracleDate(@NotNull Object value, int typeID) {
+        if (value instanceof String text) {
+            try {
+                value = OracleTimestampValueHandler.parseText(text);
+            } catch (DateTimeParseException e) {
+                // The server reads it, and makes 15 October of a skipped day
+                return !SKIPPED_DAY_TEXT.matcher(text).lookingAt();
+            }
+        }
+        if (value instanceof TemporalAccessor temporal && isSkippedDay(temporal.query(TemporalQueries.localDate()))) {
+            return false;
+        }
         boolean localZone = typeID == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_LOCAL_TIMEZONE;
         if (localZone || typeID == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_TIMEZONE) {
             if (toLiteralValue(value) instanceof OffsetDateTime dateTime) {
@@ -158,6 +175,10 @@ public class OracleTimestampConverter {
         }
         Object local = DateTimeDataFormatter.toLocalValue(value);
         return !DateTimeDataFormatter.isBC(local) || !DateTimeDataFormatter.isLeapDay(local);
+    }
+
+    private static boolean isSkippedDay(@Nullable LocalDate day) {
+        return day != null && !day.isBefore(JULIAN_END) && day.isBefore(GREGORIAN_START);
     }
 
     /**
