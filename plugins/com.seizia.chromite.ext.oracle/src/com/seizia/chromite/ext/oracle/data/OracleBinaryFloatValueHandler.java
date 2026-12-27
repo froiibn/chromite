@@ -36,6 +36,8 @@ import java.sql.SQLException;
  *
  * 변경 이력:
  * - 2026-11-07 Chromite: created (Copy Tables into Oracle BINARY_DOUBLE columns).
+ * - 2026-12-27 A text for BINARY_FLOAT stays a Float: Oracle gives no precision for it, and the generic handler now takes a
+ *   FLOAT without one for a double (task 917).
  */
 public class OracleBinaryFloatValueHandler extends JDBCNumberValueHandler {
 
@@ -48,6 +50,11 @@ public class OracleBinaryFloatValueHandler extends JDBCNumberValueHandler {
 
     public OracleBinaryFloatValueHandler(@NotNull DBSTypedObject type, @NotNull DBDFormatSettings formatSettings) {
         super(type, formatSettings);
+    }
+
+    @Override
+    public Class<? extends Number> getNumberType(DBSTypedObject type) {
+        return TYPE_NAME_BINARY_FLOAT.equals(type.getTypeName()) ? Float.class : Double.class;
     }
 
     @Override

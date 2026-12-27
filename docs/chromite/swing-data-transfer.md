@@ -1742,3 +1742,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   실행하지 않았다. 영향받을 수 있는 기능: 전송 마법사의 진행 표.
 - 2026-12-27 Altibase 계열의 고유 키 위반(69720)도 앎(작업 915, `chromite/task-915-altibase-duplicates`), 위 "고유 키를 어기는 행만 건너뛰기". 서버가 없어 확인하지 못함. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 대상의 넣기에서 고유 키를 어기는 행 건너뛰기.
+- 2026-12-27 글 열이나 CSV의 값을 Oracle `FLOAT` 열에 넣을 때 `Float`으로 어림하지 않음(작업 917, `chromite/task-917-oracle-float-exact`, [swing-grid-editing.md](swing-grid-editing.md) "Oracle FLOAT 칸에 친 값").
+  회귀 테스트는 실행하지 않았다.

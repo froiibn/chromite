@@ -427,12 +427,30 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 - 저장 미리 보기와 만든 문장의 값은 친 자리 그대로다: `12.50`은 `12.50`, `1e3`은 `1000`. 되돌리기 스크립트는 데이터베이스에서 읽은 값을 쓴다.
 - 지나지 않는 길: SQL Server `money`·`smallmoney`(`SQLServerMoneyValueHandler`)와 SQLite(`SQLiteValueHandler`)는 친 글자를 그대로 보낸다. 데이터 비교는 이 처리기를 쓰지 않는다.
 - 남은 것
-  - Oracle `FLOAT`·`REAL`은 `Float`(약 7자리)로 바뀐다: `FLOAT(126)` 칸의 `1073741823`이 `1073741800`으로 저장된다.
+  - Oracle `FLOAT`·`REAL`: 작업 917에서 고쳤다(아래 "Oracle FLOAT 칸에 친 값").
   - 글자를 그대로 보내는 두 곳은 사용자의 숫자 형식을 읽지 않는다. 독일어 형식의 `1.234,5`는 SQL Server `money`에 `1.2345`로, SQLite `DECIMAL` 열에는 글로 저장된다.
   - SQLite의 `DECIMAL`은 값을 배정밀도 실수로 저장하므로 `922337203685477.5807`이 `…477.6`이 된다. 앱에서 바꿀 수 없다.
 - 확인(표의 칸 편집기에 한 글자씩 쳐서 저장하고 다른 연결에서 글로 읽음): MariaDB 11.8, MySQL 8.4, SQL Server 2022, PostgreSQL, Oracle 26ai에서 `922337203685477.5807`, `12345678901234567.89`, `-0.0001`, `1e3`,
   `12.50`이 그대로이고, 다른 열을 고친 행의 소수는 바뀌지 않는다. 독일어(`1.234.567.890.123.456,7891`)와 한국어 형식, 여러 칸 붙여 넣기의 칸 처리, 소수 기본 키를 고치고 넣기와 되돌리기 스크립트,
   `DECIMAL UNSIGNED`와 `DECIMAL(65,30)`, 열 필터, CSV 가져오기, 글 열에서 옮기기도 같다. SQLite는 고친 열의 정렬과 `SUM`이 숫자로 맞다.
+
+### Oracle FLOAT 칸에 친 값 (2026-12-27, 작업 917)
+
+- 증상: Oracle `FLOAT(126)`·`REAL`·`DOUBLE PRECISION` 칸에 친 `1073741823`이 `1073741800`으로, `922337203685477.5807`이 `922337200000000`으로 알림 없이 저장되었다. 붙여 넣기, CSV 가져오기,
+  글 열에서 옮긴 값, 열 필터의 값도 같은 길이다. 읽기와 숫자 열끼리의 데이터 전송은 처음부터 정확했다(드라이버가 `BigDecimal`을 준다).
+- 원인: Oracle `FLOAT(p)`는 이진 126자리(십진 약 38자리)까지의 십진수인데 드라이버는 JDBC의 이진 실수 `FLOAT`, 소수 자리 -127로 알려 준다. 일반 처리기는 소수 자리가 있는 `FLOAT`의 글자를 `Float`(약 7자리)로 바꾸었다.
+  `REAL`과 `DOUBLE PRECISION`으로 만든 열도 테이블에는 `FLOAT(63)`, `FLOAT(126)`으로 남으므로 같다.
+- 고침: `ext.oracle`의 `OracleFloatValueHandler`가 `FLOAT`의 글자를 `BigDecimal`로 바꾼다. YashanDB는 Oracle 드라이버 정의를 물려받아 이 처리기를 쓴다(서버가 없어 확인하지 못함).
+- 이 규칙을 공통 처리기에 두지 않은 이유: 이진 실수 열에 보낸 `BigDecimal`은 서버가 십진수로 읽은 뒤 바꾸므로 지수가 크거나 작으면 값이 달라진다(아래 "남은 것").
+  공통 처리기는 소수 자리가 있는 `FLOAT`을 `Double`로 바꾸고, 정밀도가 7자리 이하로 알려진 열만 `Float`으로 둔다. PostgreSQL `float4`(정밀도 6)가 그렇다.
+  `Double` 0.1은 `float4` 열에 저장된 0.1과 다른 수라 `WHERE f = 0.1::float8`은 그 행을 찾지 못한다.
+- `BINARY_FLOAT`은 `Float`, `BINARY_DOUBLE`은 `Double` 그대로다(`OracleBinaryFloatValueHandler`).
+- 남은 것: 소수 자리를 알려 주지 않는 이진 실수 열(MySQL·MariaDB `DOUBLE`·`FLOAT`, SQL Server `float`·`real`)의 글자는 예전부터 `BigDecimal`이다.
+  보통 크기의 값은 정확하지만, MySQL·MariaDB `DOUBLE` 칸에 친 `1.2e300`은 `1.0E65`로, `4.9e-320`은 0으로, SQL Server `float` 칸의 `1.2345678901234567e-40`은 0으로 알림 없이 저장된다.
+  SQL Server는 `1.5e39`처럼 큰 값을 거절한다.
+- 확인(칸 편집기에 쳐서 저장하고 `TO_CHAR`로 읽음, Oracle 26ai): `FLOAT(126)`·`FLOAT(10)`·`REAL`·`DOUBLE PRECISION`에 `1073741823`, `922337203685477.5807`, 38자리 수, `0.1`, `12.50`, `-1e-30`, `9e125`(새 행)가 그대로이고,
+  저장 미리 보기도 친 자리 그대로다. 47자리 수는 서버가 126비트로 반올림한다. 열 필터가 같은 행을 찾고, 붙여 넣기, 독일어 형식, CSV 가져오기, Oracle끼리의 데이터 전송도 같다.
+  `BINARY_FLOAT`·`BINARY_DOUBLE`과 PostgreSQL `float4`·`float8`에 친 값은 전과 같다.
 
 ### 데이터베이스가 만드는 열 (2026-12-19, 결함 460)
 
@@ -1149,3 +1167,6 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-27 작업 856(`chromite/task-856-generated-sql-key`): 글로 쓰는 키 조건의 ASCII 값을 `CAST` 대신 `'ss'`로 씀("한 행을 찾는 조건의 문자 값"). 실행하는 UPDATE·DELETE는 그대로다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 작업 916(`chromite/task-916-decimal-exact`): 소수 자리가 있는 `DECIMAL` 칸에 친 값을 `Double`을 거치지 않고 그대로 저장("소수 칸에 친 값"). `model.jdbc`의 `JDBCNumberValueHandler`, `model`의
   `DBValueFormatting`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 `DECIMAL` 칸 편집·붙여 넣기·새 행, 열 필터, CSV 가져오기, 글 열에서 옮기기
+- 2026-12-27 작업 917(`chromite/task-917-oracle-float-exact`): Oracle `FLOAT` 칸에 친 값을 `Float`을 거치지 않고 그대로 저장("Oracle FLOAT 칸에 친 값"). `ext.oracle`의 `OracleFloatValueHandler`(새 파일),
+  `OracleValueHandlerProvider`, `OracleBinaryFloatValueHandler`, `plugin.xml`, `model.jdbc`의 `JDBCNumberValueHandler`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle `FLOAT`·`BINARY_FLOAT`·
+  `BINARY_DOUBLE` 칸 편집·붙여 넣기·열 필터·CSV 가져오기, 드라이버가 `FLOAT`과 소수 자리를 알려 주는 다른 DB의 실수 칸
