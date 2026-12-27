@@ -58,6 +58,8 @@ import java.sql.SQLException;
  * - 2026-11-17 오류 문장에서 제품 이름을 뺌: 이 공급자의 ShardSphere 연결에도 보인다(앱 변경 #149, docs/chromite/drivers.md "ShardSphere 화면의 Altibase 이름")
  * - 2026-12-21 모드 읽기·바꾸기를 패키지 안에 엶: 예상 계획이 모드를 켠 채 두었다(결함 631, docs/chromite/model-fixes.md
  *   "Altibase 계열 예상 계획의 오류와 계획 모드")
+ * - 2026-12-27 켜기가 실패하거나 취소돼도 켜기 전 모드로 되돌림. 서버에서 실행해 보지 않았다 (작업 867,
+ *   docs/chromite/model-fixes.md "취소되거나 실패한 계획의 세션 설정")
  */
 public class AltibaseActualPlanProvider implements SQLActualPlanProvider {
 
@@ -78,7 +80,17 @@ public class AltibaseActualPlanProvider implements SQLActualPlanProvider {
     public Run startRun(@NotNull DBCSession session) throws DBException {
         Connection connection = getConnection(session);
         byte previousMode = readExplainPlanMode(connection);
-        setExplainPlanMode(session, connection, AltibaseConstants.ExplainPlan.ON.getArgValue());
+        try {
+            setExplainPlanMode(session, connection, AltibaseConstants.ExplainPlan.ON.getArgValue());
+        } catch (DBException e) {
+            // No run to finish: the server may have turned it on before the cancel reached it
+            try {
+                setExplainPlanMode(session, connection, previousMode);
+            } catch (DBException resetError) {
+                log.warn("Can't set the explain plan mode of the session back", resetError);
+            }
+            throw e;
+        }
         return new Run() {
             @Nullable
             @Override

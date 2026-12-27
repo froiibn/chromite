@@ -54,6 +54,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-10 수동 커밋 세션에서 잃을 것이 있을 수 있으면(앱의 기록이 마지막 커밋·롤백 뒤 사용자 문장을 보았거나 기록이 없으면) 문장을 보내기
  *   전에 실행 계획을 거절(앱 변경 312). 전에는 중간의 롤백·커밋과 끝의 롤백이 사용자의 트랜잭션을 묻지 않고 끝냈다. Exasol 서버에서 실행해 보지 않았다
+ * - 2026-12-27 문장이 실패하거나 취소돼도 프로파일을 끔. 전에는 켜진 채 남았다. Exasol 서버에서 실행해 보지 않았다 (작업 867,
+ *   docs/chromite/model-fixes.md "취소되거나 실패한 계획의 세션 설정")
  *
  * @author Karl
  */
@@ -117,14 +119,19 @@ public class ExasolPlanAnalyser extends AbstractExecutionPlan {
             if (oldAutoCommit)
                 connection.setAutoCommit(false);
 
-            //alter session
-            JDBCUtils.executeSQL(connection, "ALTER SESSION SET PROFILE = 'ON'");
+            try {
+                // Inside the try: a canceled ON may have been done on the server
+                JDBCUtils.executeSQL(connection, "ALTER SESSION SET PROFILE = 'ON'");
 
-            //execute query
-            JDBCUtils.executeSQL(connection, query);
-
-            //alter session
-            JDBCUtils.executeSQL(connection, "ALTER SESSION SET PROFILE = 'OFF'");
+                //execute query
+                JDBCUtils.executeSQL(connection, query);
+            } finally {
+                try {
+                    JDBCUtils.executeSQL(connection, "ALTER SESSION SET PROFILE = 'OFF'");
+                } catch (SQLException e) {
+                    LOG.warn("Can't turn the profiling off", e);
+                }
+            }
 
             //rollback in case of DML
             connection.rollback();

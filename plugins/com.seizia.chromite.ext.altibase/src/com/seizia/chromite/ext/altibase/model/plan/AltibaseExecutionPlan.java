@@ -53,6 +53,8 @@ import java.util.Map;
  *   (결함 631, docs/chromite/model-fixes.md "Altibase 계열 예상 계획의 오류와 계획 모드")
  * - 2026-12-21 실제 계획 생성자가 계획 글을 읽지 못한 오류({@link AltibasePlanBuilder#build})를 던짐(결함 632, docs/chromite/model-fixes.md
  *   "Altibase 계열의 빈 계획 글과 들여쓰기")
+ * - 2026-12-27 모드 켜기 자체가 실패하거나 취소돼도 되돌림. 서버에서 실행해 보지 않았다 (작업 867,
+ *   docs/chromite/model-fixes.md "취소되거나 실패한 계획의 세션 설정")
  */
 public class AltibaseExecutionPlan extends AbstractExecutionPlan {
 
@@ -140,9 +142,10 @@ public class AltibaseExecutionPlan extends AbstractExecutionPlan {
                         AltibaseConstants.PREF_EXPLAIN_PLAN_TYPE));
         Connection conn = AltibaseActualPlanProvider.getConnection(session);
         byte previousMode = AltibaseActualPlanProvider.readExplainPlanMode(conn);
-        AltibaseActualPlanProvider.setExplainPlanMode(session, conn, expPlan.getArgValue());
         String plan;
         try {
+            // Inside the try: a canceled change may have been done on the server
+            AltibaseActualPlanProvider.setExplainPlanMode(session, conn, expPlan.getArgValue());
             plan = readExplainPlan(session, conn, expPlan, query);
         } catch (Throwable e) {
             try {
