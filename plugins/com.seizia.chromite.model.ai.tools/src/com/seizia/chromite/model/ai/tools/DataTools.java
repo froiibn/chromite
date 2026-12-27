@@ -484,7 +484,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                 }
                 StringBuilder sql = new StringBuilder(delete ? "DELETE FROM " : "UPDATE ").append(quoted);
                 List<Object> values = new ArrayList<>();
-                List<Integer> types = new ArrayList<>();
+                List<AgentValues.ColumnType> types = new ArrayList<>();
                 if (!delete) {
                     sql.append(" SET ");
                     boolean first = true;
@@ -511,7 +511,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     first = false;
                 }
                 List<Object> keyValues = values.subList(firstKeyValue, values.size());
-                List<Integer> keyTypes = types.subList(firstKeyValue, types.size());
+                List<AgentValues.ColumnType> keyTypes = types.subList(firstKeyValue, types.size());
                 long rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
                 if (rows > 1) {
                     Set<String> primaryKey = AgentValues.primaryKey(connection, name);
@@ -555,7 +555,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         @NotNull AgentSql.Runner runner,
         @NotNull String from,
         @NotNull List<Object> values,
-        @NotNull List<Integer> types
+        @NotNull List<AgentValues.ColumnType> types
     ) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM " + from)) {
             for (int i = 0; i < values.size(); i++) {

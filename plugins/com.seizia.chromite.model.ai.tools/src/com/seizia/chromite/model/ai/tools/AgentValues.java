@@ -18,12 +18,16 @@ package com.seizia.chromite.model.ai.tools;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
@@ -57,13 +61,21 @@ import java.util.Set;
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-21 날짜 값을 앞 10자로 읽을 때도 두 반쪽 문자를 가르지 않음. 그 부분이 해석 오류 글에 들어가 모델에 간다 (결함 654, 같은 절)
  * - 2026-12-27 까닭이 없는 숫자 해석 오류({@code ""}, {@code 1e})에 "null"을 붙이지 않음 (작업 777)
+ * - 2026-12-27 여러 비트의 열({@code BIT(8)})에 참거짓이 아니라 비트를 넣음({@link #bindBits}). 전에는 어떤 값을 줘도 0이 저장되었다
+ *   (작업 932, docs/chromite/ai-agent.md "비트 열의 값")
  */
 final class AgentValues {
 
     /**
-     * Column name (as the database spells it) → JDBC type, in table order.
+     * @param precision number of bits of a BIT column
      */
-    record TableColumns(@NotNull Map<String, Integer> types) {
+    record ColumnType(int jdbcType, int precision) {
+    }
+
+    /**
+     * Column name (as the database spells it) → type, in table order.
+     */
+    record TableColumns(@NotNull Map<String, ColumnType> types) {
         /**
          * The database spelling of a column name given by the model (case-insensitive).
          */
@@ -80,8 +92,9 @@ final class AgentValues {
             throw new AIToolArgumentException("Column '" + name + "' not found; columns: " + String.join(", ", types.keySet()));
         }
 
-        int type(@NotNull String column) {
-            return types.getOrDefault(column, Types.VARCHAR);
+        @NotNull
+        ColumnType type(@NotNull String column) {
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0));
         }
     }
 
@@ -90,18 +103,20 @@ final class AgentValues {
 
     @NotNull
     static TableColumns columns(@NotNull Connection connection, @NotNull String quotedTable) throws SQLException {
-        Map<String, Integer> types = new LinkedHashMap<>();
+        Map<String, ColumnType> types = new LinkedHashMap<>();
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
-                types.put(meta.getColumnName(i), meta.getColumnType(i));
+                types.put(meta.getColumnName(i), new ColumnType(meta.getColumnType(i), meta.getPrecision(i)));
             }
         }
         return new TableColumns(types);
     }
 
-    static void bind(@NotNull PreparedStatement statement, int index, @Nullable Object value, int sqlType) throws SQLException {
+    static void bind(@NotNull PreparedStatement statement, int index, @Nullable Object value, @NotNull ColumnType type) throws SQLException {
+        int sqlType = type.jdbcType();
+        boolean number = value instanceof Number || value instanceof JsonPrimitive primitive && primitive.isNumber();
         if (value instanceof JsonElement json) {
             value = json.isJsonNull() ? null : json.isJsonPrimitive() ? json.getAsJsonPrimitive().getAsString() : json.toString();
         }
@@ -111,6 +126,10 @@ final class AgentValues {
         }
         String text = value.toString();
         try {
+            if (sqlType == Types.BIT && type.precision() > 1) {
+                bindBits(statement, index, text.trim(), number, type.precision());
+                return;
+            }
             switch (sqlType) {
                 case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT ->
                     statement.setLong(index, new BigDecimal(text.trim()).longValueExact());
@@ -131,6 +150,33 @@ final class AgentValues {
             throw new SQLException("Value '" + (text.length() > 100 ? text.substring(0, AITextUtils.characterEnd(text, 100)) : text) + "' does not fit column type " +
                 sqlType + (e.getMessage() == null ? "" : ": " + e.getMessage()), e);
         }
+    }
+
+    /**
+     * A number is the value of the bits, a text the bits themselves (also hexadecimal, as the read tools show them).
+     */
+    private static void bindBits(
+        @NotNull PreparedStatement statement,
+        int index,
+        @NotNull String text,
+        boolean number,
+        int bitCount
+    ) throws SQLException {
+        BigInteger bits;
+        if (number) {
+            bits = new BigDecimal(text).toBigIntegerExact();
+        } else if (text.equalsIgnoreCase("true") || text.equalsIgnoreCase("false")) {
+            bits = parseBoolean(text) ? BigInteger.ONE : BigInteger.ZERO;
+        } else if (text.regionMatches(true, 0, "0x", 0, 2)) {
+            bits = new BigInteger(text.substring(2), 16);
+        } else {
+            try {
+                bits = new BigInteger(Long.toUnsignedString(DBValueFormatting.parseBitString(text, bitCount)));
+            } catch (DBException e) {
+                throw new SQLException(e.getMessage(), e);
+            }
+        }
+        statement.setBigDecimal(index, new BigDecimal(bits));
     }
 
     private static boolean parseBoolean(@NotNull String text) {

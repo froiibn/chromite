@@ -21,18 +21,14 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
-import com.seizia.chromite.model.exec.DBCException;
-import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
-import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCNumberValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
-import org.jkiss.utils.CommonUtils;
-
-import java.sql.SQLException;
-import java.sql.Types;
 
 /**
  * MySQL number value handler
+ *
+ * 변경 이력:
+ * - 2026-12-27 비트 글자를 보내는 부분을 지움: 공통 처리기가 BIT(n)의 글자를 비트로 읽는다 (작업 932)
  */
 public class MySQLNumberValueHandler extends JDBCNumberValueHandler {
 
@@ -63,30 +59,4 @@ public class MySQLNumberValueHandler extends JDBCNumberValueHandler {
     protected boolean isReadDecimalsAsDouble() {
         return true;
     }
-
-    @Override
-    protected void bindParameter(
-        @NotNull JDBCSession session, @NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject paramType,
-        int paramIndex, Object value) throws SQLException, DBCException {
-        if (value instanceof String) {
-            String strValue = (String) value;
-            if (paramType.getTypeID() == Types.BIT) {
-                // Bit string
-                long longValue;
-                try {
-                    longValue = Long.parseLong(strValue, 2);
-                } catch (NumberFormatException e) {
-                    throw new SQLException("Can't convert value '" + value + "' into bit string", e);
-                }
-                if (CommonUtils.toInt(paramType.getPrecision()) <= 1) {
-                    statement.setByte(paramIndex, (byte)longValue);
-                } else {
-                    statement.setLong(paramIndex, longValue);
-                }
-                return;
-            }
-        }
-        super.bindParameter(session, statement, paramType, paramIndex, value);
-    }
-
 }

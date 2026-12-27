@@ -3927,6 +3927,16 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 단일 연결에서 읽기는 쿼리 창에서 하거나 `runSql`(확인)로 해야 한다. 진단 도구도 쓸 수 없다. 단일 연결을 강제하는 드라이버(위 "공유 세션에서 롤백에 기대는 호출"의 드라이버 목록)의
   에이전트 진단은 사용자가 쿼리 창에서 해야 한다.
 
+## 비트 열의 값 (작업 932, 2026-12-27)
+
+- 증상: MySQL·MariaDB의 `BIT(8)`·`BIT(64)`에 `insertRows`·`updateRows`·`importCsv`가 어떤 값을 넣어도 0이 저장되고 도구는 성공이라고 답했다. 그 열이 키이면 행을 찾지 못했다. `copyTable`의 `createTarget`은 같은 DB에서 `BIT(1)`,
+  PostgreSQL과 SQL Server에서 참거짓 열을 만들어 값이 모두 0이 되었다.
+- 원인: JDBC 형식 `BIT`을 모두 참거짓으로 보고 `1`과 `true`가 아니면 거짓으로 넣었다.
+- 고침(`AgentValues.bindBits`): 정밀도가 1보다 크면 JSON의 수는 수로, 글자는 비트(`101`, `b'101'`, `0b101`)나 읽기 도구가 보여 주는 16진수(`0x05`)로 읽는다. 다른 글자와 너무 긴 비트는 거절한다. `BIT(1)`과 SQL Server `bit`은 전과 같다.
+- `copyTable`은 MySQL·MariaDB에 `BIT(n)`을, 다른 DB에 글자 열을 만든다. 글자는 16진수(`0x05`)다. 데이터 전송과 같은 형식 매핑은 작업 904에서 다룬다.
+- 확인(MySQL 8.4, MariaDB 11.8): 위 다섯 도구와 `deleteRows`(`BIT(64)` 키), 최댓값과 NULL, 맨 위 비트, PostgreSQL `bit(8)`에서 `BIT(8)`로.
+- 남은 것: PostgreSQL `bit` 열에 넣는 값은 전처럼 서버가 거절한다. MySQL의 `BOOLEAN`(`TINYINT(1)`)에 JSON `true`를 주면 전처럼 오류이고, 그래서 `BIT(1)` 열이 있는 테이블의 MySQL과 MariaDB 사이 `copyTable`도 실패한다.
+
 ## 설계 결정과 이유
 
 - **확장점 하나, 레지스트리 하나**: 새 도구도 기존 `com.seizia.chromite.ai.function`에 등록해 채팅과 MCP가 같은 목록을 본다. 분류를 위해 `access`, `writes` 속성만 더했다.
@@ -4032,6 +4042,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 작업 932(`chromite/task-932-mysql-bit-string`): 여러 비트의 열에 값을 비트로 넣음("비트 열의 값"). 전에는 무엇을 주어도 0이 저장되었다
 - 2026-12-27 실패하거나 취소된 `exportData`가 있던 파일을 그대로 두고, 파일을 쓰지 않았다고 말함(작업 905, `chromite/task-905-agent-export-file`, "전송 (`agent.transfer`)"). 전에는 취소가 성공으로
   답해졌다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `exportData`의 CSV·JSON·XLSX 파일과 결과.
 - 2026-12-27 취소된 `runScript`는 `stopOnError=false`여도 거기서 끝나고, 취소된 문장과 실행하지 않은 문장을 말함(작업 910, `chromite/task-910-cancel-ends-agent-script`, "취소된

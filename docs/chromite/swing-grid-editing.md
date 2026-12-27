@@ -478,6 +478,21 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
   4바이트 열의 `3.4e38`, `1e-40`이 친 그대로이고, `1e400`, `1e-400`, `1e40`, `1e-50`은 거절된다. 독일어 형식(`1,5E40`), CSV 가져오기, 글 열과 `numeric` 열에서 옮기기, 4바이트 기본 키를 두 번 고치기,
   Oracle `BINARY_FLOAT`·`BINARY_DOUBLE`과 작업 917의 확인도 다시 했다.
 
+### 비트 칸에 친 값 (2026-12-27, 작업 932)
+
+- 증상: MySQL·MariaDB `BIT(n)`(n > 1)은 비트(`b'00000101'`)로 보이는데 쓸 때는 글자를 십진수로 읽었다. `BIT(64)` 칸에 `101`을 치면 5가 아니라 101(`0x65`)이 저장되고, 열 필터 `101`은 5인 행을 찾지 못했다.
+  테이블 복사는 읽은 글자를 그대로 쓰므로 값 5가 101로 알림 없이 바뀌었다. 맨 위 비트가 1인 `BIT(64)`는 음수로 읽혀 SQL·CSV 내보내기에 `-`가 든 글자가 나가고, 그 열이 키이면 행을 저장하지 못했다. 26.4.1에도 있는 문제다.
+- 원인: `JDBCNumberValueHandler`가 `BIT(n)`을 이진 글자로 읽으면서, 쓸 때는 다른 숫자 열처럼 십진수로 풀었다.
+- 고침: 여러 비트의 열에서 글자는 늘 비트다(`DBValueFormatting.parseBitString`). `101`, `b'101'`, `0b101`을 받고 왼쪽을 0으로 채운다. 다른 글자(`5`, `-1`)와 열보다 긴 비트는 자르지 않고 거절하며, 오류가 바라는 형태를 보여 준다.
+  길이는 첫 1부터 센다. `000000100`은 `BIT(8)`에 들어간다.
+- 수는 수다. 정수 열에서 옮긴 값은 그 수의 비트가 되고, 음수나 넘치는 수는 서버가 판단한다(`-1`은 `BIT(8)`에서 거절되고 `BIT(64)`에는 1이 64개로 들어간다).
+  맨 위 비트가 1인 `BIT(64)`는 부호 없는 수로 보낸다. 음수로 보내면 저장은 되지만 `WHERE`가 그 행을 찾지 못한다.
+- `5`를 수 5로 받지 않은 이유: `10`과 `101`은 어느 쪽인지 알 수 없다. 칸이 비트로 보이므로 비트로 읽는다.
+- `BIT(1)`과 SQL Server `bit`은 0과 1인 수 그대로다. PostgreSQL `bit(n)`은 자기 처리기(`PostgreBitStringValueHandler`)를 쓴다.
+- 확인(MySQL 8.4, MariaDB 11.8, 서버에서 `HEX`로 읽음, 값 0, 5, `b'1000…0'`, `b'1000…1'`, 1이 64개, NULL): 칸 편집, 새 행, 붙여 넣기, `BIT(64)` 키로 고치기와 키 바꾸기, 열 필터, SQL 내보내기(나온 INSERT를 실행함), CSV 내보내기와
+  가져오기, "SQL 생성", 저장의 되돌리기 스크립트(실행함), 데이터 비교. SQL Server `bit`과 `BIT(1)`은 전과 같다. 데이터 전송과 Agent 도구는 [swing-data-transfer.md](swing-data-transfer.md) "비트 열", [ai-agent.md](ai-agent.md) "비트 열의 값".
+- 확인하지 못한 곳: 형식을 `Types.BIT`과 1보다 큰 정밀도로 알려 주는 다른 DB도 같은 규칙을 따른다. 코드로 보면 Manticore의 `bit` 열, MySQL 처리기를 쓰는 TiDB와 OceanBase(MySQL 모드), 자기 처리기가 없는 일반 JDBC 드라이버다.
+
 ### 데이터베이스가 만드는 열 (2026-12-19, 결함 460)
 
 **증상:** PostgreSQL 생성 열(`GENERATED ALWAYS AS (…) STORED`)과 `GENERATED ALWAYS AS IDENTITY` 열을 그리드가 편집할 수 있는 열로 다뤘다.
@@ -1200,3 +1215,6 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
   `model.jdbc`의 `JDBCNumberValueHandler`, `ext.mssql`의 `SQLServerFloatValueHandler`(새 파일)·`SQLServerStandardValueHandlerProvider`·`plugin.xml`, `ext.oracle`의 `OracleFloatValueHandler`·
   `OracleBinaryFloatValueHandler`·`OracleValueHandlerProvider`·`plugin.xml`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 JDBC DB의 `REAL`·`DOUBLE` 칸 편집·붙여 넣기·열 필터·CSV 가져오기·
   데이터 전송, SQL Server `float`. 드라이버가 8바이트 열을 `REAL`로 알려 주는 DB(Snowflake는 확인하지 못함)
+- 2026-12-27 작업 932(`chromite/task-932-mysql-bit-string`): MySQL·MariaDB `BIT(n)` 칸의 글자를 십진수가 아니라 비트로 읽고, 맨 위 비트가 1인 `BIT(64)`를 음수로 보이지 않음("비트 칸에 친 값"). `model`의 `DBValueFormatting`,
+  `model.jdbc`의 `JDBCNumberValueHandler`, `ext.mysql`의 `MySQLNumberValueHandler`, `model.ai.tools`의 `AgentValues`·`DataTools`·`TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB `BIT(n)` 칸 편집·
+  붙여 넣기·열 필터·CSV 가져오기·데이터 전송·내보내기, Agent의 행 도구와 `importCsv`·`copyTable`, 같은 처리기를 쓰는 다른 DB의 여러 비트 열

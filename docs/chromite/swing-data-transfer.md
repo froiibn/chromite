@@ -1464,6 +1464,15 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - **확인하지 못함:** Linux·macOS(POSIX 권한, 주인, 링크 수), 심볼릭 링크, 다른 컴퓨터의 공유 폴더, 실제 정전, 실제로 찬 디스크(쓰기 오류를 넣어 시험).
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 파일·클립보드로 내보내기 전부(마법사, `@export`, 저장된 작업과 예약), 표의 CSV·Excel 내보내기와 Excel에서 열기, 끝난 뒤 처리기.
 
+## 비트 열 (2026-12-27, 작업 932)
+
+- 증상: MySQL·MariaDB의 `BIT(n)`(n > 1)을 같은 형식의 열로 복사하면 값이 알림 없이 바뀌었다(`BIT(64)`의 5가 101로, 3이 11로). 큰 값은 "Data too long"으로 실패했다. PostgreSQL `bit(64)`에서 `BIT(64)`로도 값이 바뀌었고,
+  맨 위 비트가 1인 값은 PostgreSQL에서 실패하고 SQL Server의 글 열에는 `-`가 든 글자로 들어갔다. CSV의 `101`은 101로 들어갔다.
+- 원인과 고침: 읽은 비트 글자를 쓸 때 십진수로 풀었다. 이제 비트로 읽는다([swing-grid-editing.md](swing-grid-editing.md) "비트 칸에 친 값").
+- CSV의 `BIT(n)` 열은 `101`, `b'101'`, `0b101`을 받는다. `5`처럼 비트가 아닌 글자는 거절하고 다른 삽입 오류와 같은 대화 상자를 보인다. 전에는 십진수 `5`가 5로 들어갔으므로, 십진수로 쓴 CSV는 비트로 바꿔야 한다.
+- 확인(서버에서 읽음): MySQL과 MariaDB 안에서와 서로 사이, PostgreSQL `bit(64)`·`bit(8)`로, SQL Server `varchar`로, PostgreSQL `bit(64)`에서 `BIT(64)`로, `BIGINT UNSIGNED`(최댓값 포함)에서 `BIT(64)`로, 내보낸 CSV를 다시 가져오기.
+- 남은 것: `BIT(n)`을 정수 열로 옮기면 비트 글자가 십진수로 들어간다(`b'101'`이 101). 대상이 정수라 글자를 읽는 쪽은 그것이 비트인 줄 모른다. SQL Server와 PostgreSQL `bit(n)`의 기본 형식은 작업 903에서 다룬다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -1812,3 +1821,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   [swing-grid-editing.md](swing-grid-editing.md) "실수 칸의 아주 크거나 작은 수"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 넣은 행의 수: 드라이버가 답하지 않은 문장과 실패한 자동 커밋 실행에서 남은 행(작업 921, `chromite/task-921-rows-modified-count`), 위 "넣은 행의 수". 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 테이블 복사와 파일 가져오기의 행 수, 저장된 작업의 결과 글, 오류 뒤 건너뛰기·다시 시도.
+- 2026-12-27 `BIT(n)` 열의 값을 비트로 넣음. MySQL·MariaDB 사이의 복사가 `b'101'`을 101로 바꾸던 문제(작업 932, `chromite/task-932-mysql-bit-string`), 위 "비트 열"
