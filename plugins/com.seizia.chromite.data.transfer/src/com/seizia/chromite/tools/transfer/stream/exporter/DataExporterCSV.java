@@ -18,6 +18,7 @@
 package com.seizia.chromite.tools.transfer.stream.exporter;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
@@ -49,6 +50,10 @@ import java.util.regex.Pattern;
 
 /**
  * CSV Exporter
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: java.util.Date에 없는 시각에 같은 열의 다른 시각처럼 따옴표를 붙이지 않음
+ *   (작업 983, docs/chromite/missing-times.md)
  */
 public class DataExporterCSV extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -262,12 +267,12 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
                 }
 
                 if (quoteStrategy == QuoteStrategy.DISABLED) {
-                    if (!stringValue.isEmpty() && !(row[i] instanceof Number) && !(row[i] instanceof Date) && Character.isDigit(stringValue.charAt(0))) {
+                    if (!stringValue.isEmpty() && !(row[i] instanceof Number) && !isDate(row[i]) && Character.isDigit(stringValue.charAt(0))) {
                         // Quote string values which starts from number
                         quote = true;
                     }
                 } else if (quoteStrategy == QuoteStrategy.STRINGS) {
-                    if (!stringValue.isEmpty() && !(row[i] instanceof Number) && !(row[i] instanceof Date)) {
+                    if (!stringValue.isEmpty() && !(row[i] instanceof Number) && !isDate(row[i])) {
                         quote = true;
                     }
                 } else if (quoteStrategy == QuoteStrategy.ALL_BUT_NUMBERS) {
@@ -295,6 +300,10 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
             }
         }
         writeRowLimit();
+    }
+
+    private static boolean isDate(@Nullable Object value) {
+        return value instanceof Date || isMissingTime(value);
     }
 
     private String editArrayPrefixAndSuffix(DataExporterArrayFormat modifiedFormat, String stringValue) {

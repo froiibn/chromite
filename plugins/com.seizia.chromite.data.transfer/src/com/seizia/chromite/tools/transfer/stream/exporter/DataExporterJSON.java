@@ -48,6 +48,9 @@ import java.util.Locale;
 
 /**
  * JSON Exporter
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: java.util.Date에 없는 시각도 ISO 형식으로 씀 (작업 983, docs/chromite/missing-times.md)
  */
 public class DataExporterJSON extends StreamExporterAbstract implements IDocumentDataExporter {
 
@@ -117,6 +120,8 @@ public class DataExporterJSON extends StreamExporterAbstract implements IDocumen
                     out.write(cellValue.toString());
                 } else if (cellValue instanceof Date && formatDateISO) {
                     writeTextCell(JSONUtils.formatDate((Date) cellValue), true);
+                } else if (formatDateISO && isMissingTime(cellValue)) {
+                    writeTextCell(formatMissingTime(cellValue), true);
                 } else if (PROP_EXPORT_JSON_VALUES_AS_JSON.equalsIgnoreCase(exportJsonAs) && hasJsonDataType(column)) {
                     writeTextCell(super.getValueDisplayString(column, cellValue), false);
                 } else {

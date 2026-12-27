@@ -17,21 +17,33 @@
  */
 package com.seizia.chromite.tools.transfer.stream.exporter;
 
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueHandler;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporter;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 /**
  * Abstract Exporter
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: java.util.Date에 없는 시각을 날짜로 알아보고 ISO 글로 쓰는 메서드를 둠. 내보내기 여럿이 날짜를
+ *   {@code instanceof Date}로 가린다(작업 983, docs/chromite/missing-times.md)
  */
 public abstract class StreamExporterAbstract implements IStreamDataExporter {
+
+    private static final DateTimeFormatter ISO_WALL_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS");
 
     private IStreamDataExporterSite site;
     private DBDDisplayFormat exportFormat;
@@ -74,6 +86,23 @@ public abstract class StreamExporterAbstract implements IStreamDataExporter {
             this.exportFormat = getSite().getExportFormat();
         }
         return this.exportFormat;
+    }
+
+    /**
+     * Whether a value is a date or a time that java.util.Date does not have, in a column where the other values are such dates.
+     */
+    protected static boolean isMissingTime(@Nullable Object value) {
+        return value instanceof LocalDateTime dateTime && !DateTimeDataFormatter.isInJavaCalendar(dateTime)
+            || value instanceof LocalDate date && !DateTimeDataFormatter.isInJavaCalendar(date);
+    }
+
+    /**
+     * The ISO text of a value that {@link #isMissingTime} is true for. Without the "Z" of the other times: the time zone has no
+     * such time, so it is no instant.
+     */
+    @NotNull
+    protected static String formatMissingTime(@NotNull Object value) {
+        return value instanceof LocalDateTime dateTime ? ISO_WALL_TIME.format(dateTime) : value.toString();
     }
 
 }

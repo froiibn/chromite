@@ -53,6 +53,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Time;
+import java.time.LocalDateTime;
 import java.util.*;
 
 /**
@@ -94,6 +95,8 @@ import java.util.*;
  * - 2026-12-27 Chromite: 머리글 고정·필터·열 너비·인쇄 설정, 종류별 날짜 형식, 15자리가 넘는 정수·소수와 1900년 전 날짜를 글로 씀. 행이 없는
  *   결과에 빈 행을 쓰지 않고, 그때 열 설명 머리글이 오류를 내지 않음. 시트 하나인 파일의 시트에 덧붙일 때 footer가 없는 시트를 찾다 내던 오류를
  *   없앰(작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
+ * - 2026-12-28 Chromite: java.util.Date에 없는 시각도 날짜 칸으로 씀. 엑셀의 날짜에는 시간대가 없다
+ *   (작업 983, docs/chromite/missing-times.md)
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -132,7 +135,8 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     enum FontStyleProp {NONE, BOLD, ITALIC, STRIKEOUT, UNDERLINE}
 
     private static final int ROW_WINDOW = 100;
-    private static final Date EXCEL_MIN_DATE = new GregorianCalendar(1900, Calendar.JANUARY, 1).getTime();
+    private static final int EXCEL_MIN_YEAR = 1900;
+    private static final Date EXCEL_MIN_DATE = new GregorianCalendar(EXCEL_MIN_YEAR, Calendar.JANUARY, 1).getTime();
 
     // Value of the date format property: the format of each value's type, instead of one for all
     private static final String DATE_FORMAT_BY_TYPE = "by column type";
@@ -571,6 +575,10 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                     wsh.fitFormatted(cell, cell.getCellStyle().getDataFormatString().length());
                 }
 
+            } else if (row[i] instanceof LocalDateTime dateTime && isMissingTime(dateTime) && dateTime.getYear() >= EXCEL_MIN_YEAR) {
+                cell.setCellValue(dateTime);
+                cell.setCellStyle(styleDateTime);
+                wsh.fitFormatted(cell, cell.getCellStyle().getDataFormatString().length());
             } else {
                 String stringValue = super.getValueDisplayString(column, row[i]);
                 cell.setCellValue(getPreparedString(stringValue, column));
