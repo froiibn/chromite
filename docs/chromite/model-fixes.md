@@ -3611,8 +3611,41 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
     그 글을 다시 읽어 `ab`로 쓴다. 서버의 동작이라 앱이 고칠 수 없다.
   - Babelfish는 `\`와 줄바꿈을 글자로 둔다(AWS 문서 "T-SQL differences in Babelfish"). 방언이 전과 같은 글을 쓴다.
   - Sybase ASE의 방언도 전과 같은 글을 쓴다. ASE 문서에 줄 이음이 있지만 지워지는 글자를 확인하지 못했고 시험할 서버가 없다.
-- 한계: 앱의 스크립트 파서(`SQLScriptParser`)는 실행할 문장에서 홀로 있는 CR을 CRLF로 바꾼다(`SQLUtils.fixLineFeeds`, 모든 DB). 이 길로 실행하면 `\`+CR 값은 `\`만 남는다.
+- 한계: 쿼리 창에 연 파일과 `@include` 파일은 홀로 있는 CR을 LF로 읽는다. 이 길로 실행하면 `\`+CR 값은 `\`만 남는다(아래 "문자열 안의 홀로 있는 CR").
 - 확인하지 못한 것: Azure Synapse와 Fabric 웨어하우스. 줄 이음 문서의 대상에 없고, SQL Server로 보고 쓴다.
+
+## 문자열 안의 홀로 있는 CR (2026-12-27, 작업 858)
+
+- 증상: 스크립트의 문자열에 홀로 있는 CR(뒤에 LF가 없는 CR)이 있으면 서버에 CRLF가 저장됐다. 오류나 경고는 없다. 따옴표 이름에 있으면 다른 이름이 되어 열을 찾지 못했고,
+  SQLite는 없는 `"이름"`을 문자열로 읽어 말없이 그 글을 넣었다.
+- 원인: `SQLScriptParser`가 실행할 문장의 모든 홀로 있는 CR에 LF를 붙였다(`SQLUtils.fixLineFeeds`). 이 일은 줄 주석에 필요하다. 파서는 CR에서 `--` 주석이 끝난다고 보지만 서버는
+  다르다:
+
+| `select 1 -- x` CR `+ 1` | 결과 |
+|---|---|
+| PostgreSQL 17, SQL Server 2022 | 2 (CR이 주석을 끝냄) |
+| MySQL 8.4, MariaDB 11.8 (`#` 주석도), Oracle 26ai, SQLite 3.54 | 1 (CR 뒤의 글이 말없이 주석이 됨) |
+
+- 공백 자리의 CR은 여섯 서버 모두 공백으로 읽는다.
+- 고친 것: `SQLScriptParser.fixLineFeeds`가 문장을 같은 규칙으로 다시 읽어 다음 토큰의 CR을 둔다. 나머지(줄 주석, 공백)는 전과 같이 CRLF로 바꾼다.
+  - 문자열(`'…'`, `E'…'`, MySQL `"…"`, Oracle `q'[…]'`, 문자열로 읽는 `$$…$$`)과 따옴표 이름(`"…"`, SQL Server `[…]`, MySQL 백틱).
+  - 코드로 읽는 달러 따옴표 본문. 본문은 서버에게 문자열이고, PL/pgSQL은 그 안의 `--` 주석을 CR에서 끝낸다.
+  - 여러 줄 주석. 줄 끝으로 닫히지 않아 바꿀 까닭이 없고, MySQL의 `/*!40000 … */` 안에는 실행되는 문자열이 있다.
+- 토큰은 방언의 규칙이 정한다(스캐너를 따로 두지 않는다). 고칠 CR이 없는 문장은 다시 읽지 않는다.
+- 실행하는 길과 저장된 값(`'a` CR `b'`):
+
+| 길 | 전 | 지금 |
+|---|---|---|
+| SQL 스크립트 작업, 에이전트 `runScript` | CRLF | CR |
+| 쿼리 창(스크립트, 커서 문장, 선택), 편집기 문서에 CR이 있을 때 | CRLF | CR |
+| SQL Server의 문장이 둘 이상인 배치(쿼리 창, `runScript`), 에이전트 `runSql`의 한 문장 | CR (원문을 보냄) | 같음 |
+| 쿼리 창에 연 파일, 편집기에 끌어 놓은 글, `@include` 파일 | LF (읽을 때 줄바꿈을 `\n`으로 맞춤) | 같음 |
+
+- 되돌리기 스크립트는 문장에 줄바꿈 글자를 쓰지 않아(`SQLUndoScript`가 거절) 이 일과 상관없다. 네이티브 클라이언트의 스크립트 파일 실행은 파서를 쓰지 않는다.
+- 모듈 본문(`CREATE PROCEDURE` 등): PostgreSQL의 달러 따옴표 본문은 쓴 글 그대로 저장된다. SQL Server, MariaDB, Oracle은 본문도 코드라 줄 끝의 CR은 CRLF로 저장되고
+  본문 안 문자열의 CR은 남는다. Oracle과 MariaDB는 줄 끝을 바꾸지 않으면 `--` 주석이 있는 본문이 깨진다(PLS-00905, 구문 오류).
+- 한계: 에이전트 `runSql`은 한 문장을 원문으로 보내므로, 주석이 CR에서 끝나지 않는 서버에서는 CR로 끝낸 줄 주석이 뒤의 글을 삼킨다.
+  `DELETE FROM t -- 글` CR `WHERE id = 1`은 MariaDB, Oracle, SQLite에서 모든 행을 지웠다. 앱의 검사는 WHERE가 있는 문장으로 읽는다.
 
 ## 확인 (2026-11-07)
 
@@ -4105,3 +4138,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   설정, 에이전트).
 - 2026-12-27 "SQL Server 문자열의 줄 이음"(작업 857, `chromite/task-857-tsql-line-continuation`): SQL Server 리터럴이 줄바꿈 앞 역슬래시를 지킴.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 SQL 생성·복사·내보내기, 저장 미리 보기, 필터, 설명·이름 바꾸기 문장, 에이전트 작업, 백업·복원, 서버 로그 검색, 유지 관리.
+- 2026-12-27 "문자열 안의 홀로 있는 CR"(작업 858, `chromite/task-858-lone-cr-literal`): 스크립트 파서가 문자열·따옴표 이름·달러 따옴표 본문·여러 줄 주석의 홀로 있는 CR을 바꾸지
+  않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 쿼리 창 실행, SQL 스크립트 작업, 에이전트 `runScript`에서 홀로 있는 CR이 든 문장.
