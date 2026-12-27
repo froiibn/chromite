@@ -24,6 +24,7 @@ import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.*;
+import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -31,6 +32,8 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.impl.data.ExecuteBatchWithInsertRequests;
+import com.seizia.chromite.model.impl.data.ExecuteBatchWithMultipleInsert;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCStructCache;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTable;
@@ -58,12 +61,16 @@ import java.util.*;
  *   {@code 'Table'}이라 뷰의 확장 속성 추가·변경·삭제가 15135 오류였다 (결함 685, docs/chromite/model-fixes.md "SQL Server 뷰의 확장 속성")
  * - 2026-12-26 Chromite: {@link #readAttributeKeys}: 열 목록을 보일 때 기본 키의 열 번호를 읽음. 열 아이콘이 쓴다
  *   (작업 757, docs/chromite/column-key-icons.md)
+ * - 2026-12-28 Chromite: {@link #insertData}: 트리거가 있는 테이블과 뷰에는 답을 모두 읽는 요청으로 넣음. 드라이버의 일괄 처리는 트리거의 결과 뒤에 온 오류를
+ *   알리지 않아, 거절된 행이 없는데도 성공으로 끝났다 (작업 959, docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
  */
 public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, SQLServerSchema>
     implements SQLServerObject, SQLServerExtendedPropertyOwner, DBPNamedObject2, DBPRefreshableObject, DBSObjectWithScript, DBPScriptObjectExt2, DBPSystemObject, DBSDataManipulatorExt, DBSDescriptionEditable,
     DBSAttributeKeyReader
 {
     private static final Log log = Log.getLog(SQLServerTableBase.class);
+    // The server takes 2100, and the call that runs a prepared statement needs some of them itself
+    private static final int MAX_REQUEST_PARAMETERS = 2000;
 
     private long objectId;
     private String type;
@@ -270,6 +277,59 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
 
     ////////////////////////////////////////////////////////
     // Data manipulation handler
+
+    @NotNull
+    @Override
+    public ExecuteBatch insertData(
+        @NotNull DBCSession session,
+        @NotNull DBSAttributeBase[] attributes,
+        @Nullable DBDDataReceiver keysReceiver,
+        @NotNull DBCExecutionSource source,
+        @NotNull Map<String, Object> options
+    ) throws DBCException {
+        ExecuteBatch batch = super.insertData(session, attributes, keysReceiver, source, options);
+        if (batch instanceof ExecuteBatchWithMultipleInsert
+            || keysReceiver != null
+            || !SQLServerUtils.isDriverSqlServer(getDataSource().getContainer().getDriver())
+        ) {
+            return batch;
+        }
+        return new ExecuteBatchWithInsertRequests(attributes, session, source, this, MAX_REQUEST_PARAMETERS) {
+            private Boolean triggered;
+
+            @Override
+            protected boolean isBatchUnsafe(@NotNull DBCSession session) {
+                if (triggered == null) {
+                    triggered = mayRunTriggers((JDBCSession) session);
+                }
+                return triggered;
+            }
+        };
+    }
+
+    /**
+     * Asks the server: the triggers read before may be out of date. A login that may insert sees them.
+     *
+     * @return true also when the server does not tell
+     */
+    private boolean mayRunTriggers(@NotNull JDBCSession session) {
+        if (isView()) {
+            // Triggers of the tables under it run too, and nothing of the view tells that
+            return true;
+        }
+        try {
+            Number triggers = JDBCUtils.queryObject(
+                session,
+                "SELECT (SELECT COUNT(*) FROM " + SQLServerUtils.getSystemTableName(getDatabase(), "triggers") +
+                    " t WHERE t.parent_id=o.object_id AND t.is_disabled=0) FROM " +
+                    SQLServerUtils.getSystemTableName(getDatabase(), "all_objects") + " o WHERE o.object_id=?",
+                getObjectId());
+            return triggers == null || triggers.intValue() > 0;
+        } catch (SQLException e) {
+            log.debug("Can't read the triggers of " + getName(), e);
+            return true;
+        }
+    }
 
     @Override
     public void beforeDataChange(@NotNull DBCSession session, @NotNull DBSManipulationType type, @NotNull DBSAttributeBase[] attributes, @NotNull DBCExecutionSource source) throws DBCException {

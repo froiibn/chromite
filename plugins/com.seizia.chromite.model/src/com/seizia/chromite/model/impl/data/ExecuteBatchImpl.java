@@ -460,7 +460,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
      * @param rowsSent      rows the statement carried
      * @param rowsAnswered  affected rows as the driver told them, below zero when it did not
      */
-    private void countRows(@NotNull DBCStatistics statistics, int rowsSent, long rowsAnswered) {
+    void countRows(@NotNull DBCStatistics statistics, int rowsSent, long rowsAnswered) {
         if (isLeavingRowsOut()) {
             statistics.addRowsLeftOut(rowsAnswered < 0 ? -1 : Math.max(0, rowsSent - rowsAnswered));
         }
