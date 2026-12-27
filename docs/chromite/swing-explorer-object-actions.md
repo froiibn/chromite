@@ -1059,7 +1059,7 @@ SWT의 `NavigatorHandlerObjectMove`(맨 위·위·아래·맨 아래)를 옮긴 
 - 고른 것에 순서 있는 개체(`DBPOrderedObject`)이고 그 종류의 관리자가 `DBEObjectReorderer`인 노드(MySQL·MariaDB 열, Firebird 열)가 있을 때 보인다.
   표, 인덱스 등만 고르면 보이지 않는다.
 - 켜짐: 고른 노드가 모두 같은 부모 노드(한 표의 Columns 폴더) 아래의 같은 종류이고, 관리자가 모두를 편집하고(`DBEObjectEditor.canEditObject`,
-  뷰의 열은 아님), 모두 관리자의 최소·최대 순번이 다르고(MySQL·MariaDB 생성 열은 같다, 아래 "생성 열"), 명령이 순서를 바꿀 때.
+  뷰의 열은 아님), 모두 관리자의 최소·최대 순번이 다르고, 명령이 순서를 바꿀 때.
   그래서 여러 표의 열, 열과 표를 섞어 고르면 네 항목 모두 꺼진다. 고른 열이 이미 맨 위(맨 아래)에 모여 있으면 맨 위로·위로(아래로·맨 아래로)가 꺼진다.
 - 옮긴 뒤의 순서(`getMovedOrder`): 맨 위로·맨 아래로는 고른 열을 그 끝에 모은다. 위로·아래로는 고른 열이 이어진 덩어리마다 한 칸 옮긴다
   (덩어리 앞·뒤의 열이 덩어리를 건너감). 이미 끝에 닿은 덩어리는 그대로다. 고른 열끼리, 고르지 않은 열끼리의 순서는 그대로다.
@@ -1076,7 +1076,6 @@ SWT의 `NavigatorHandlerObjectMove`(맨 위·위·아래·맨 아래)를 옮긴 
 | `ExplorerObjectCommands.getReorderer` | 개체 종류의 관리자가 `DBEObjectReorderer`이면 돌려줌 |
 | `ObjectExplorerPanel` | 메뉴에 네 항목(`getMoveActions`)을 둠 |
 | `MySQLTableColumnManager.addObjectReorderActions` | `ALTER TABLE … CHANGE 열 <선언> FIRST|AFTER 열`, 앞 열은 명령의 형제 목록에서 |
-| `MySQLTableColumnManager.getMinimumOrdinalPosition` / `getMaximumOrdinalPosition` | 생성 열은 둘 다 자기 순번(옮길 수 없음) |
 | `FireBirdTableColumnManager.addObjectReorderActions` | `ALTER TABLE … ALTER COLUMN 열 POSITION n`, n은 명령의 형제 목록에서의 자리 |
 | `NavigatorMessages` `navigator_move_*` | 이름, 툴팁, 실패 알림 |
 
@@ -1102,21 +1101,11 @@ SWT의 `NavigatorHandlerObjectMove`(맨 위·위·아래·맨 아래)를 옮긴 
 
 ### 생성 열
 
-MySQL·MariaDB 생성 열(`GENERATED ALWAYS AS (…) VIRTUAL` / `STORED`)은 옮기지 못한다. 순서 문장은 열을 `CHANGE 열 열 <선언>`으로 다시 쓰는데,
-그 선언(열 수정자, 표 디자이너의 DDL도 같은 것을 씀)이 생성 열을 바르게 쓰지 못한다.
-
-- VIRTUAL: ``… GENERATED ALWAYS AS (concat('n',`id`)) VIRTUAL NULL COMMENT … AFTER id`` — 식 뒤에 `NULL`이 붙는다.
-- STORED: `… decimal(12,2) STORED GENERATED NULL COMMENT … AFTER id` — 식 없이 `EXTRA` 값을 그대로 붙인다.
-
-MariaDB 11.8은 둘 다 1064(문법 오류)로 거절한다(복사한 시험 표에서 확인). 문장이 실패할 뿐 열은 바뀌지 않지만 명령이 될 수 없으므로,
-`MySQLTableColumnManager`가 생성 열의 최소·최대 순번을 자기 순번으로 돌려주고(`isGenerated`, `EXTRA`에 `VIRTUAL GENERATED`·`STORED GENERATED`,
-`DEFAULT_GENERATED`는 아님) 개체 탐색기는 고른 열 가운데 최소가 최대보다 작지 않은 열이 있으면 네 명령을 모두 끈다(보이되 꺼짐). 고치려면 표 디자이너의 DDL도
-쓰는 열 선언을 바꿔야 해서 이 변경의 범위 밖이다. 보통 열을 생성 열 너머로 옮기는 것은 그 열의 문장만 나가므로 된다(아래 "확인").
+MySQL·MariaDB 생성 열도 옮긴다. 2026-12-27 전에는 순서 문장의 열 선언이 생성 열을 바르게 쓰지 못해 막아 두었다([mysql-generated-columns.md](mysql-generated-columns.md)).
 
 ### 남은 것
 
 - Firebird는 서버가 없어 코드로만 확인했다(위 "문장은 걸음 뒤의 순서에서"의 `POSITION n`).
-- MySQL·MariaDB 생성 열은 옮기지 못한다(위 "생성 열").
 - MySQL 8.4에서 옮긴 문자열 열의 `SHOW CREATE TABLE`에 `CHARACTER SET utf8mb4`가 새로 적힌다. 문장이 문자 집합을 밝혀 쓰기 때문이고
   (손으로 같은 `CHANGE`를 써도 같음), `information_schema.COLUMNS`의 문자 집합·정렬은 그대로다. MariaDB 11.8은 바뀌지 않는다.
 
@@ -1530,3 +1519,4 @@ PostgreSQL 15 이상·SQL Server·Oracle·DB2·H2·HSQLDB·Firebird·Altibase·S
   끝났다(작업 836, `chromite/task-836-security-cancel`, [swing-security.md](swing-security.md) "실행 중 취소"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 유지 관리 명령 전체.
 - 2026-12-27 삭제·이름 바꾸기 등을 문장 사이에서 취소하면 다 된 것처럼 끝나지 않고 적용한 문장과 적용하지 않은 문장을 알림(작업 837, `chromite/task-837-designer-cancel`), 위 "실행 중 취소".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 개체 탐색기의 삭제·이름 바꾸기·이동·새 개체·속성.
+- 2026-12-27 MySQL·MariaDB 생성 열의 순서를 바꿀 수 있음(작업 845, 위 "생성 열"). 회귀 테스트는 실행하지 않았다.

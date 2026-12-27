@@ -44,6 +44,9 @@ import java.util.Map;
 
 /**
  * MySQL table manager
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 새 테이블의 생성 열도 세션의 NO_BACKSLASH_ESCAPES를 확인함 (작업 845, docs/chromite/mysql-generated-columns.md)
  */
 public class MySQLTableManager extends SQLTableManager<MySQLTableBase, MySQLCatalog> implements DBEObjectRenamer<MySQLTableBase> {
 
@@ -118,6 +121,11 @@ public class MySQLTableManager extends SQLTableManager<MySQLTableBase, MySQLCata
         @NotNull StructCreateCommand command,
         @NotNull Map<String, Object> options
     ) throws DBException {
+        for (DBPObject object : command.getObjectCommands().keySet()) {
+            if (object instanceof MySQLTableColumn column) {
+                MySQLTableColumnManager.checkBackslashEscapes(monitor, executionContext, column);
+            }
+        }
 
         if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_OBJECT_DROP)) {
             final MySQLTableBase table = command.getObject();

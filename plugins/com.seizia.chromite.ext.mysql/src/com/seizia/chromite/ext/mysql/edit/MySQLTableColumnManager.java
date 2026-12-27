@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mysql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.model.MySQLTable;
 import com.seizia.chromite.ext.mysql.model.MySQLTableBase;
@@ -35,8 +36,11 @@ import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEObjectReorderer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -47,11 +51,13 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraint;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.SQLException;
 import java.sql.Types;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * MySQL table column manager
@@ -61,16 +67,24 @@ import java.util.Map;
  *   새 키만 보므로 저장 상태 인자를 뺌(앱 변경 #280, docs/chromite/swing-table-designer.md "MySQL·MariaDB 기본 키 바꾸기")
  * - 2026-12-15 Chromite: 순서 바꾸기 문장의 AFTER 열을 명령의 새 위치로 찾음: 원자적 명령 묶음(개체 탐색기 위로·아래로 이동)은 저장 뒤에야
  *   모델의 위치를 바꾸므로, 전에는 열의 지금 앞 열 뒤로 가는(바뀌지 않는) 문장이 나왔다(앱 변경 368,
- *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 생성 열(VIRTUAL·STORED)은 최소·최대 순번이 자기 순번이라
- *   옮길 수 없음({@link #isGenerated}): 열 선언이 STORED 식을 쓰지 않고 VIRTUAL 뒤에 NULL을 붙여 MariaDB가 거절한다
+ *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 생성 열(VIRTUAL·STORED)은 옮길 수 없음
  * - 2026-12-16 Chromite: AFTER 열을 형제 목록(호출한 쪽이 이 이동 뒤의 순서로 줌)의 앞 열로 찾음. 여러 열을 한 명령 묶음으로 옮기면 모델의 위치가
  *   저장 뒤에야 바뀌어, 앞 명령이 옮긴 열을 모델의 위치로는 찾을 수 없다(앱 변경 426, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  * - 2026-12-19 Chromite: 생성 열 판단을 열의 {@link MySQLTableColumn#isGeneratedAlways()}로 옮김: 결과 그리드도 같은 판단을 쓴다
  *   (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
+ * - 2026-12-27 Chromite: 생성 열의 선언에 STORED의 식을 쓰고, MariaDB가 받지 않는 NULL을 뺌. 그래서 생성 열도 옮길 수 있음. 식에 역슬래시가 있으면
+ *   NO_BACKSLASH_ESCAPES인 세션에는 쓰지 않음({@link #checkBackslashEscapes}) (작업 845, docs/chromite/mysql-generated-columns.md)
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
 {
+
+    // The kind of a generated column in EXTRA, with MariaDB's comma before the next attribute
+    private static final Pattern GENERATED_KIND = Pattern.compile("(\\w+) GENERATED,?", Pattern.CASE_INSENSITIVE);
+    // What the server keeps with a backslash in a literal: \, NUL, LF, CR and 0x1A, as they are or as bytes in hex. (A quote
+    // it refuses itself.)
+    private static final Pattern BACKSLASH = Pattern.compile(
+        "[\\\\\\x00\\n\\r\\x1A]|\\b(?:X'|0x)(?:[0-9A-F]{2})*?(?:5C|00|0A|0D|1A)", Pattern.CASE_INSENSITIVE);
 
     private final ColumnModifier<MySQLTableColumn> MySQLDataTypeModifier = (monitor, column, sql, command) -> {
         sql.append(' ');
@@ -106,13 +120,12 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
                 // remove "DEFAULT_GENERATED" See #13577
                 extraInfo = extraInfo.replaceAll(MySQLConstants.EXTRA_INFO_DEFAULT_GENERATED,"");
             }
-            if (!CommonUtils.isEmpty(extraInfo) && MySQLConstants.EXTRA_INFO_VIRTUAL_GENERATED.equalsIgnoreCase(extraInfo)) {
-                if (!CommonUtils.isEmpty(column.getGenExpression())) {
-                    sql.append(" GENERATED ALWAYS AS (").append(column.getGenExpression()).append(") VIRTUAL"); //$NON-NLS-1$ //$NON-NLS-2$
-                } else {
-                    log.debug("No virtual column generate expression found for " + column.getName());
-                }
-            } 
+            if (column.isGeneratedAlways()) {
+                // Without an expression the server refuses the statement. Left out, it would make a STORED column a plain one
+                sql.append(" GENERATED ALWAYS AS (").append(CommonUtils.notEmpty(column.getGenExpression())).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
+                // Other attributes follow the kind: "VIRTUAL GENERATED INVISIBLE" (MySQL), "STORED GENERATED, INVISIBLE" (MariaDB)
+                sql.append(" ").append(GENERATED_KIND.matcher(extraInfo).replaceFirst("$1")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
 //             else if (MySQLConstants.EXTRA_INFO_DEFAULT_GENERATED.equals(extraInfo)) {
 //                // Do not add "DEFAULT_GENERATED" to the statement. It caused MySQLSyntaxErrorException. See #10797
 //            }
@@ -133,6 +146,14 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     @NotNull
     protected ColumnModifier[] getSupportedModifiers(MySQLTableColumn column, Map<String, Object> options)
     {
+        if (column.isGeneratedAlways()) {
+            // MariaDB takes neither NULL nor NOT NULL for it, and no server a default. A default or NOT NULL the user set is
+            // written all the same: the server refuses it, and left out it would look saved
+            return new ColumnModifier[] {
+                MySQLDataTypeModifier, CharsetModifier, CollationModifier, DefaultModifier, ExtraInfoModifier,
+                column.getDataSource().isMariaDBServer() ? NotNullModifier : NullNotNullModifier
+            };
+        }
         return new ColumnModifier[] {MySQLDataTypeModifier, CharsetModifier, CollationModifier, DefaultModifier, ExtraInfoModifier, NullNotNullModifier};
     }
 
@@ -203,10 +224,51 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         return column;
     }
 
+    /**
+     * Refuses to write an expression the server keeps with a backslash for a session whose sql_mode has
+     * NO_BACKSLASH_ESCAPES. The servers keep the expression with backslash escapes and read them in the mode of the
+     * session, so the statement would run and change the values. No other spelling helps: MySQL turns X'5C' into the same
+     * text, and MariaDB does not keep it.
+     */
+    static void checkBackslashEscapes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull MySQLTableColumn column
+    ) throws DBException {
+        String expression = column.getGenExpression();
+        if (!column.isGeneratedAlways() || expression == null || !BACKSLASH.matcher(expression).find()) {
+            return;
+        }
+        String mode;
+        try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Read sql_mode")) {
+            mode = JDBCUtils.queryString(session, "SELECT @@sql_mode"); //$NON-NLS-1$
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, executionContext.getDataSource());
+        }
+        if (mode != null && mode.contains("NO_BACKSLASH_ESCAPES")) { //$NON-NLS-1$
+            throw new DBException("The expression of the generated column " + column.getName() + " has a backslash or a control "
+                + "character, and the sql_mode of this session has NO_BACKSLASH_ESCAPES. The server would read the expression "
+                + "differently and change the values. Remove NO_BACKSLASH_ESCAPES from the sql_mode and try again.");
+        }
+    }
+
     @Override
-    protected void addObjectModifyActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actionList, @NotNull ObjectChangeCommand command, @NotNull Map<String, Object> options)
+    protected void addObjectCreateActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull ObjectCreateCommand command,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        checkBackslashEscapes(monitor, executionContext, command.getObject());
+        super.addObjectCreateActions(monitor, executionContext, actions, command, options);
+    }
+
+    @Override
+    protected void addObjectModifyActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actionList, @NotNull ObjectChangeCommand command, @NotNull Map<String, Object> options) throws DBException
     {
         final MySQLTableColumn column = command.getObject();
+        checkBackslashEscapes(monitor, executionContext, column);
 
         actionList.add(
             new SQLDatabasePersistAction(
@@ -220,9 +282,10 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     }
 
     @Override
-    protected void addObjectRenameActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectRenameCommand command, @NotNull Map<String, Object> options)
+    protected void addObjectRenameActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectRenameCommand command, @NotNull Map<String, Object> options) throws DBException
     {
         final MySQLTableColumn column = command.getObject();
+        checkBackslashEscapes(monitor, executionContext, column);
 
         actions.add(
             new SQLDatabasePersistAction(
@@ -233,8 +296,9 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     }
 
     @Override
-    protected void addObjectReorderActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectReorderCommand command, @NotNull Map<String, Object> options) {
+    protected void addObjectReorderActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectReorderCommand command, @NotNull Map<String, Object> options) throws DBException {
         final MySQLTableColumn column = command.getObject();
+        checkBackslashEscapes(monitor, executionContext, column);
         // The column follows the one before it in the siblings: the caller (Object Explorer) gives them in their order after
         // this move. Its context is atomic, so the model's positions change only after the save, and a move of several columns
         // is one command per column, each given the order the ones before it leave.
@@ -258,21 +322,12 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
 
     @Override
     public int getMinimumOrdinalPosition(@NotNull MySQLTableColumn object) {
-        return isGenerated(object) ? object.getOrdinalPosition() : 1;
+        return 1;
     }
 
     @Override
     public int getMaximumOrdinalPosition(@NotNull MySQLTableColumn object) {
-        return isGenerated(object) ? object.getOrdinalPosition() : object.getTable().getCachedAttributes().size();
-    }
-
-    /**
-     * A generated column (VIRTUAL or STORED) keeps its place: the reorder statement restates the column with the column
-     * modifiers, which do not write a STORED column's expression and put NULL after a VIRTUAL one; MariaDB rejects both.
-     * DEFAULT_GENERATED (an expression default) is not a generated column.
-     */
-    private static boolean isGenerated(@NotNull MySQLTableColumn column) {
-        return column.isGeneratedAlways();
+        return object.getTable().getCachedAttributes().size();
     }
 
     @Override

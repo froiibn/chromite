@@ -63,6 +63,8 @@ import java.util.Map;
  * - 2026-12-19 Chromite: ENUM·SET 허용 값을 읽을 때 COLUMN_TYPE의 역슬래시 이스케이프를 풂({@link #parseEnumValues}): 줄바꿈이 든 값이
  *   {@code a\nb} 글자가 되어 결과 그리드의 ENUM 목록·SET 확인란이 저장된 값과 맞지 않던 것(결함 488, docs/chromite/swing-grid-editing.md "ENUM")
  * - 2026-12-27 생성 열의 식을 드라이버가 아니라 서버를 보고 읽음. MySQL 8에 MariaDB 드라이버면 식을 몰라 열을 고치는 문장에서 정의가 빠졌다 (작업 824, docs/chromite/mysql-server-kind.md)
+ * - 2026-12-27 Chromite: 생성 열의 식을 MariaDB에서도 읽고, MySQL이 바꿔 적은 글을 되돌림({@link MySQLGenerationExpression})
+ *   (작업 845, docs/chromite/mysql-generated-columns.md)
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
@@ -200,8 +202,13 @@ public class MySQLTableColumn
             enumValues = parseEnumValues(fullTypeName);
         }
 
-        if (!getDataSource().isMariaDBServer() && getDataSource().isServerVersionAtLeast(5, 7)) {
+        if (isGeneratedAlways()) {
+            // It has none. MariaDB reports NULL, which would be written into the statement and refused
+            setDefaultValue(null);
             genExpression = JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_COLUMN_GENERATION_EXPRESSION);
+            if (genExpression != null && !getDataSource().isMariaDBServer()) {
+                genExpression = MySQLGenerationExpression.restore(genExpression);
+            }
         }
 
         for (String modifier : CommonUtils.notEmpty(fullTypeName).toLowerCase().split(" ")) {

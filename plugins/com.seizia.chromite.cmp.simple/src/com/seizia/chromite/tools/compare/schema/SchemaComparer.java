@@ -230,6 +230,11 @@ public final class SchemaComparer {
      */
     static final List<String> AUTO_GENERATION_OPTION_PROPERTIES = List.of("seedValue", "incrementValue"); //$NON-NLS-1$ //$NON-NLS-2$
     /**
+     * Column properties of MySQL and MariaDB that together define a generated column: its kind ({@code STORED GENERATED})
+     * and its expression. Copied to a new column in the same database type.
+     */
+    static final List<String> GENERATED_COLUMN_PROPERTIES = List.of("extraInfo", "genExpression"); //$NON-NLS-1$ //$NON-NLS-2$
+    /**
      * Sequence property of the drivers that names the column whose definition makes the sequence (Oracle, PostgreSQL).
      */
     private static final List<String> SEQUENCE_COLUMN_PROPERTIES = List.of("identityOf"); //$NON-NLS-1$
@@ -1141,7 +1146,7 @@ public final class SchemaComparer {
      * The value of the first of these driver properties the object's class has, or null if it has none.
      */
     @Nullable
-    private static Object readProperty(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, @NotNull List<String> ids) {
+    static Object readProperty(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, @NotNull List<String> ids) {
         PropertyCollector properties = new PropertyCollector(object, false);
         properties.collectProperties();
         for (String id : ids) {

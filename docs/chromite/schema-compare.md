@@ -1379,3 +1379,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   그 사이 다시 읽은 캐시에 옛 객체를 넣지 않음(위 "모델을 바꾸지 않는 스크립트 만들기"). `cmp.simple`·`model`·`model.jdbc`. 회귀 테스트는 실행하지 않았다. 영향받을
   수 있는 기능: Schema Compare 스크립트, 탐색기의 Delete·Rename 미리 보기, 테이블 디자이너의 열·키·인덱스 지우기와 취소, 모든 JDBC 드라이버의 열 목록 캐시
 - 2026-12-27 고르기를 `CompareSidePicker`로 옮겨 데이터 비교와 함께 씀(`chromite/task-833-data-compare`). 동작은 그대로다.
+- 2026-12-27 작업 845(`chromite/task-845-generated-column-change`): MySQL·MariaDB의 생성 열을 새로 만들 때 종류와 식을 옮김. 전에는 보통 열로 만들었다
+  ([mysql-generated-columns.md](mysql-generated-columns.md)). `cmp.simple`·`ext.mysql`. 회귀 테스트는 실행하지 않았다.

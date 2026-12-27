@@ -38,6 +38,7 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.DBERegistry;
 import com.seizia.chromite.model.edit.DBEStructEditor;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.impl.edit.AbstractObjectManager;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
@@ -250,6 +251,8 @@ import java.util.regex.Pattern;
  *   (결함 731, docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
  * - 2026-12-26 스크립트를 만들 때 지우고 만드는 객체를 모델 캐시와 탐색기에 반영하지 않음. 그 사이 새로 고침이 있으면 다음 비교에 같은
  *   테이블이 두 번 나와 {@code DROP TABLE}이 두 번 쓰였다(작업 744, docs/chromite/schema-compare.md "모델을 바꾸지 않는 스크립트 만들기")
+ * - 2026-12-27 MySQL·MariaDB의 생성 열을 새로 만들 때 종류와 식을 옮김. 전에는 보통 열로 만들었다
+ *   (작업 845, docs/chromite/mysql-generated-columns.md)
  */
 public final class SchemaScriptGenerator {
 
@@ -1308,6 +1311,12 @@ public final class SchemaScriptGenerator {
         String defaultValue = getTargetDefault(table, sourceColumn, notes);
         if (defaultValue != null) {
             setProperty(new PropertySourceEditable(context, column, column), column, PROP_DEFAULT_VALUE, defaultValue);
+        }
+        if (result.isSameDialect() && DBExecUtils.isGeneratedAlways(sourceColumn)) {
+            for (String id : SchemaComparer.GENERATED_COLUMN_PROPERTIES) {
+                setProperty(new PropertySourceEditable(context, column, column), column, id,
+                    SchemaComparer.readProperty(monitor, sourceColumn, List.of(id)));
+            }
         }
         defineAutoGeneration(context, column, table, sourceColumn, notes, pending);
         return true;
