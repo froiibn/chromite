@@ -1788,7 +1788,7 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
 ## 취소되거나 실패한 계획의 세션 설정 (2026-12-27, 작업 867)
 
 실행 계획은 세션의 설정을 켜고 문장을 보낸 뒤 끈다. SQL Server에서 고친 것(작업 855, [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "예상 계획(SQL Server)")과 같은 원인을
-Exasol과 Altibase 계열에서 찾아 같은 방법으로 고쳤다.
+Exasol, Altibase 계열, Oracle(작업 927)에서 찾아 같은 방법으로 고쳤다.
 
 - 원인: 끄는 문장이 성공한 길에만 있었거나, 켜는 문장이 되돌리는 `try` 밖에 있었다. 취소는 답을 기다리는 동안 가므로, 켜기가 오류로 끝나도 서버는 이미 켰을 수 있다.
 
@@ -1797,6 +1797,7 @@ Exasol과 Altibase 계열에서 찾아 같은 방법으로 고쳤다.
 | Exasol 실행 계획(`ExasolPlanAnalyser`) | 문장이 실패하거나 취소되면 `PROFILE`이 `ON`으로 남음 | 늘 `OFF`. 끄지 못하면 앱 로그에 경고 |
 | Altibase 계열 예상 계획(`AltibaseExecutionPlan`) | 모드 켜기가 실패하면 되돌리지 않음(그 뒤 단계의 실패는 결함 631부터 되돌림) | 켜기 전 모드로 되돌림 |
 | Altibase 계열 실제 계획(`AltibaseActualPlanProvider.startRun`) | 모드 켜기가 실패하면 되돌리지 않음 | 켜기 전 모드로 되돌림. 되돌리지 못하면 앱 로그에 경고 |
+| Oracle 실제 계획(`OracleActualPlanProvider.startRun`) | `statistics_level = ALL`이 실패하면 되돌리지 않음 | 켜기 전 값으로 되돌림. 되돌리지 못하면 앱 로그에 경고 |
 
 - 되돌리기가 실패해도 계획이 실패한 처음 오류를 보인다. Exasol에서 문장은 성공하고 끄기만 실패하면 전에는 계획 대신 오류였고, 이제 경고를 남기고 계획을 보인다(SQL Server와 같음).
 - Altibase 드라이버의 `setExplainPlan(byte)`는 속성을 서버에 먼저 보내고 값을 마지막에 기억한다(드라이버 바이트코드). 그래서 켜기가 실패하면 드라이버는 옛 값을 기억해도 서버는 새 값일 수 있어,
@@ -1804,6 +1805,10 @@ Exasol과 Altibase 계열에서 찾아 같은 방법으로 고쳤다.
 - 바꾸지 않은 것: 사용자가 스스로 `PROFILE`을 켜 둔 Exasol 세션은 계획 뒤 꺼진다(전과 같음).
 - 확인: 앱의 코드를 가짜 드라이버 연결로 실행했다. 켜기, 문장, 끄기에서 취소 오류를 냈을 때 전에는 Exasol의 `PROFILE`이 `ON`, Altibase 계열의 모드가 1(실제)·2(예상)로 남았고, 이제 `OFF`와
   0으로 돌아간다. 서버가 없어 Exasol과 Altibase 계열 서버에서는 확인하지 못했다.
+- 확인(Oracle): 시험 서버에서 `ALL`의 답을 늦추고 중지하면 드라이버는 오류 없이 답을 받아, 켜기가 실패하는 경우를 만들지 못했다(그때는 실행이 끝날 때 되돌린다). 그래서 진짜 세션에서 `ALL`을
+  실행한 뒤 앱에만 취소 오류(ORA-01013)를 주었다: 전에는 세션이 `all`로 남았고, 이제 `typical`이다.
+- Oracle에서 실행이 끝날 때의 되돌리기(`Run.finish`)는 취소가 건너뛰지 못한다. 쿼리 창이 작업이 끝난 뒤, 취소되지 않는 모니터로 부른다(`SqlEditorPanel.disableActualPlan`). 되돌리기가 실패하면
+  메시지 탭에 알린다. 문장을 도는 동안 중지해도 `typical`로 돌아갔다.
 
 ## Altibase 계열의 빈 계획 글과 들여쓰기 (2026-12-21, 결함 632)
 
@@ -4415,3 +4420,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이 형식의 열이 있는 표, 편집, 내보내기, 데이터 전송, 복사.
 - 2026-12-27 "취소되거나 실패한 계획의 세션 설정"(작업 867, `chromite/task-867-plan-settings-off`): Exasol의 `PROFILE`과 Altibase 계열의 계획 모드를 실패·취소에도 되돌림. 서버가 없어 확인하지
   못함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Exasol 실행 계획, Altibase 계열의 예상 계획과 실제 계획.
+- 2026-12-27 "취소되거나 실패한 계획의 세션 설정"에 Oracle을 더함(작업 927, `chromite/task-927-oracle-statistics-level`): `statistics_level`을 켜기가 실패해도 되돌림. 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: Oracle 실제 계획.
