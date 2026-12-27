@@ -104,6 +104,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 {@link #initializeContextState}: 읽기 전용 연결의 세션도 원본 세션의 DB를 받음. 읽기 전용 세션에서 USE를 거절하던 드라이버 때문에
  *   건너뛰었고, 다시 연 쿼리 창이 알림 없이 연결 설정의 DB에서 실행했다 (작업 792, docs/chromite/swing-sql-editor-session-ui.md
  *   "읽기 전용 연결의 다시 연결 뒤의 DB")
+ * - 2026-12-27 {@link #isMariaDBServer}: 서버에 대한 물음을 드라이버가 아니라 서버로 정함. MariaDB 드라이버로 연결한 MySQL 8에서 잠금 탭, 복제, 오류
+ *   로그가 실패하고 CHECK 제약과 생성 열의 식이 보이지 않았다 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -123,6 +125,8 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     private SQLHelpProvider helpProvider;
     private volatile boolean hasStatistics;
     private boolean containsCheckConstraintTable;
+    // The MariaDB driver is connected to a server that runs MySQL's code
+    private volatile boolean mySQLCode;
 
     private transient boolean inServerTimezoneHandle;
 
@@ -315,9 +319,10 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     public void initialize(@NotNull DBRProgressMonitor monitor)
         throws DBException {
         super.initialize(monitor);
+        readServerKind(monitor);
 
         dataTypeCache.getAllObjects(monitor, this);
-        if ((!isMariaDB() && isServerVersionAtLeast(5, 7))
+        if ((!isMariaDBServer() && isServerVersionAtLeast(5, 7))
             && dataTypeCache.getCachedObject(MySQLConstants.TYPE_JSON) == null)
         {
             // For MariaDB JSON is an alias for LONGTEXT introduced for compatibility reasons with MySQL's JSON data type.
@@ -335,7 +340,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                     0));
         }
         // A refresh keeps the data types, so only types that are not there yet are added
-        if ((isMariaDB() ? isServerVersionAtLeast(5, 4) : isServerVersionAtLeast(5, 7))
+        if ((isMariaDBServer() ? isServerVersionAtLeast(5, 4) : isServerVersionAtLeast(5, 7))
             && dataTypeCache.getCachedObject(MySQLConstants.TYPE_GEOMETRY) == null) {
             addGISDatatype(MySQLConstants.TYPE_GEOMETRY);
             addGISDatatype(MySQLConstants.TYPE_POINT);
@@ -347,7 +352,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
             addGISDatatype(MySQLConstants.TYPE_GEOMETRYCOLLECTION);
 
         }
-        if (isMariaDB() && isServerVersionAtLeast(10, 7) && dataTypeCache.getCachedObject(MySQLConstants.TYPE_UUID) == null) {
+        if (isMariaDBServer() && isServerVersionAtLeast(10, 7) && dataTypeCache.getCachedObject(MySQLConstants.TYPE_UUID) == null) {
             // Not supported by MariaDB driver for now (3.0.8). Waiting for the driver support
             dataTypeCache.cacheObject(
                 new JDBCDataType<>(
@@ -882,7 +887,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         if (hasStatistics && !forceRefresh) {
             return;
         }
-        if (!this.isMariaDB() && !this.isServerVersionAtLeast(4, 1)) {
+        if (!this.isMariaDBServer() && !this.isServerVersionAtLeast(4, 1)) {
             // Not supported by MySQL server
             hasStatistics = true;
             return;
@@ -1001,9 +1006,48 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         return isMariaDB() || fetchSize == Integer.MIN_VALUE ? JDBCResultReading.EXCLUSIVE : JDBCResultReading.SHARED;
     }
 
+    /**
+     * Whether the driver is MariaDB's: for its properties and behavior. It also connects to MySQL, so what the server can do
+     * is a question for {@link #isMariaDBServer}.
+     */
     public boolean isMariaDB() {
         return MySQLConstants.DRIVER_CLASS_MARIA_DB.equals(
             getContainer().getDriver().getDriverClassName());
+    }
+
+    /**
+     * Whether the server is MariaDB, whatever the driver:
+     * <ul>
+     *     <li>MariaDB writes its name in the version it reports, also through the MySQL driver.</li>
+     *     <li>Any other server is not MariaDB through the MySQL driver and those of other vendors.</li>
+     *     <li>Through the MariaDB driver, servers that run MySQL's code (MySQL, Percona Server, Aurora MySQL) are not MariaDB
+     *     ({@link #readServerKind}). Servers that only speak the protocol (TiDB, Doris, StarRocks) count as MariaDB: as MySQL
+     *     they would get statements such as {@code EXPLAIN FORMAT=JSON}, which nobody has tried on them.</li>
+     * </ul>
+     * Before the connection has read the version, or when it could not, the driver decides.
+     */
+    public boolean isMariaDBServer() {
+        return isMariaDBVersion(getInfo().getDatabaseProductVersion()) || isMariaDB() && !mySQLCode;
+    }
+
+    private static boolean isMariaDBVersion(@Nullable String version) {
+        return version != null && version.toLowerCase(Locale.ENGLISH).contains("mariadb"); //$NON-NLS-1$
+    }
+
+    /**
+     * MySQL's code is recognized by the engine of its performance schema, which it lists also when the schema is turned off.
+     * TiDB lists InnoDB alone, Doris and StarRocks nothing. The version does not tell: such servers report one of MySQL.
+     */
+    private void readServerKind(@NotNull DBRProgressMonitor monitor) {
+        if (!isMariaDB() || isMariaDBVersion(getInfo().getDatabaseProductVersion())) {
+            return;
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read the kind of server")) {
+            mySQLCode = JDBCUtils.queryString(session,
+                "SELECT ENGINE FROM information_schema.ENGINES WHERE ENGINE = 'PERFORMANCE_SCHEMA'") != null; //$NON-NLS-1$
+        } catch (Exception e) {
+            log.debug("Error reading the kind of server", e);
+        }
     }
 
     @NotNull
@@ -1046,7 +1090,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     }
 
     public boolean supportsCheckConstraints() {
-        if (this.isMariaDB()) {
+        if (this.isMariaDBServer()) {
             return this.isServerVersionAtLeast(10, 2) && containsCheckConstraintTable;
         }
         else {
@@ -1066,7 +1110,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     }
 
     public boolean supportsSequences() {
-        if (this.isMariaDB()) {
+        if (this.isMariaDBServer()) {
             return this.isServerVersionAtLeast(10, 3);
         }
         return false;
@@ -1078,7 +1122,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
      * @return {@code true} if column statistics is supported
      */
     public boolean supportsColumnStatistics() {
-        return !isMariaDB() && isServerVersionAtLeast(8, 0);
+        return !isMariaDBServer() && isServerVersionAtLeast(8, 0);
     }
 
     public boolean supportsUserManagement() {
@@ -1098,7 +1142,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
      * and later. MariaDB has no such table.
      */
     public boolean supportsViewTableUsage() {
-        if (isMariaDB()) {
+        if (isMariaDBServer()) {
             return false;
         }
         Version serverVersion = getVersion();
@@ -1183,7 +1227,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     }
 
     public boolean supportsSysSchema() {
-        return isMariaDB() ? isServerVersionAtLeast(10, 6) : isServerVersionAtLeast(5, 7);
+        return isMariaDBServer() ? isServerVersionAtLeast(10, 6) : isServerVersionAtLeast(5, 7);
     }
 
     /**
@@ -1230,7 +1274,7 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
                 MySQLConstants.PROP_CACHE_META_DATA),
                 true);
             if (readeAllCaches) {
-                if (isMariaDB()) {
+                if (isMariaDBServer()) {
                     readeAllCaches = isServerVersionAtLeast(10, 4);
                 } else if (getVersion() != null) {
                     Version version = getVersion();
@@ -1241,11 +1285,14 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         return readeAllCaches;
     }
 
+    /**
+     * The server refuses the login or lets it in and refuses the first statement, whichever it is set to: neither the driver
+     * nor the kind of server tells which code comes.
+     */
     private boolean isPasswordExpired(@NotNull Throwable error) {
-        int errorCode = isMariaDB()
-            ? MySQLConstants.MARIA_ER_MUST_CHANGE_PASSWORD_LOGIN
-            : MySQLConstants.ER_MUST_CHANGE_PASSWORD_LOGIN;
-        return JDBCUtils.matchesSQLException(error, exception -> exception.getErrorCode() == errorCode);
+        return JDBCUtils.matchesSQLException(error, exception ->
+            exception.getErrorCode() == MySQLConstants.ER_MUST_CHANGE_PASSWORD_LOGIN
+                || exception.getErrorCode() == MySQLConstants.ER_MUST_CHANGE_PASSWORD);
     }
 
     private boolean changeExpiredPassword(@NotNull DBRProgressMonitor monitor) throws DBCException {
@@ -1276,7 +1323,12 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         container.getActualConnectionConfiguration().setProperty("disconnectOnExpiredPasswords", "false");
         try (Connection connection = super.openConnection(monitor, null, "Change expired password")) {
             try (Statement stmt = connection.createStatement()) {
-                if (isMariaDB()) {
+                // This session may only change the password: the kind of server cannot be read (readServerKind), its version
+                // can. PASSWORD() is gone since MySQL 8.0. TiDB reports an 8.0 version and does not know REPLACE
+                DatabaseMetaData metaData = connection.getMetaData();
+                String version = CommonUtils.notEmpty(metaData.getDatabaseProductVersion());
+                if (isMariaDBVersion(version)
+                    || isMariaDB() && (metaData.getDatabaseMajorVersion() < 8 || version.contains("TiDB"))) { //$NON-NLS-1$
                     stmt.execute("SET PASSWORD FOR %s = PASSWORD(%s)".formatted(
                         SQLUtils.quoteString(this, userName),
                         SQLUtils.quoteString(this, newPassword)

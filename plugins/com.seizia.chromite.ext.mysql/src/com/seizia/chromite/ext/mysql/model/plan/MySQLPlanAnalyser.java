@@ -47,6 +47,7 @@ import java.util.Map;
  *   (앱 변경 410, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  * - 2026-12-27 EXPLAIN이 연 트랜잭션을 끝냄. 수동 커밋의 손대지 않은 창에 열린 트랜잭션이 남아 그 표의 {@code ALTER TABLE}을 막았다
  *   (작업 783, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-27 JSON 계획을 쓸지 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLPlanAnalyser extends AbstractExecutionPlanSerializer implements DBCQueryPlanner {
 
@@ -65,7 +66,7 @@ public class MySQLPlanAnalyser extends AbstractExecutionPlanSerializer implement
     }
 
     private boolean supportsExplainJSON() {
-        if (dataSource.isMariaDB()) {
+        if (dataSource.isMariaDBServer()) {
             return dataSource.isServerVersionAtLeast(10, 1);
         } else {
             return dataSource.isServerVersionAtLeast(5, 6);

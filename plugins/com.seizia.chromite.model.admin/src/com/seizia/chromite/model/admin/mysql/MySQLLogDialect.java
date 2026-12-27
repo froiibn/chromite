@@ -58,6 +58,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: 서버 로그 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-27 오류 로그 표가 있는지 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLLogDialect extends ServerLogDialect {
 
@@ -91,7 +92,7 @@ public class MySQLLogDialect extends ServerLogDialect {
             List<ServerLogSource> sources = new ArrayList<>();
 
             // Error log
-            if (dataSource.isMariaDB()) {
+            if (dataSource.isMariaDBServer()) {
                 sources.add(ServerLogSource.unavailable(ERROR_LOG, LogMessages.log_mysql_error_log,
                     NLS.bind(LogMessages.log_mysql_mariadb_error_log, errorFile)));
             } else if (!isAtLeast(version, 8, 0, 22)) {

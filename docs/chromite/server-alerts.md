@@ -164,7 +164,8 @@ SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLS
 - 오래 열린 트랜잭션(1분으로 줄여 확인): 위 서버와 MySQL 8.4에서 다른 프로그램의 트랜잭션 둘이 알림 하나로 나오고, 자기 쿼리 창의 트랜잭션과 SQL Server에서 조회만 한
   트랜잭션은 나오지 않음. 같은 서버의 연결 둘 가운데 하나만 알림. 닫으면 다시 나오지 않고, 새 트랜잭션은 나옴. 끝나면 남은 것으로 바뀌거나 닫힘. 옵션 끔, 연결 끊기.
   "프로세스 보기"가 Oracle에서 쉬는 세션까지 보임. 일반 로그인은 PostgreSQL까지 다섯 DB 모두 권한 알림.
-- 차단된 세션의 확인만 실패할 때(MySQL 8에 MariaDB 드라이버) 오래 열린 트랜잭션은 이어서 확인하고, 실패 알림이 남아 있음.
+- MySQL 8.4에 MariaDB 드라이버로 연결해 차단된 세션을 알림(작업 824).
+- 차단된 세션의 확인만 실패할 때(작업 824 전의 MySQL 8에 MariaDB 드라이버) 오래 열린 트랜잭션은 이어서 확인하고, 실패 알림이 남아 있음.
 - MariaDB와 MySQL에서 세션의 `time_zone`을 바꾸면 `NOW()`로 센 시간은 5시간 틀리고 위의 식은 맞음.
 - 세션 수 한도(10%로 줄이고 쉬는 세션을 열어 확인): PostgreSQL 17, Oracle 26ai, MariaDB 11, MySQL 8.4에서 센 수가 맞음. 같은 서버의 연결 가운데 하나만 알리고, 끊으면 다른
   연결이 이어받음. 닫은 알림은 다시 나오지 않고, 세션이 줄면 떠 있는 알림이 닫히고, 다시 늘면 나옴. 옵션 끔과 켬, 저장, "프로세스 보기". SQL Server에서는 알림 세션도
@@ -173,8 +174,7 @@ SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLS
 
 ## 확인하지 못한 것
 
-- MySQL 드라이버로 연결한 MySQL(시험 환경에 드라이버가 없음). 쓰는 문장 두 개는 MySQL 8.4에서 따로 실행해 확인했다. MySQL 8 서버에 MariaDB 드라이버로 연결하면
-  잠금 탭과 같은 까닭으로(서버가 아니라 드라이버로 MariaDB인지 판단) 사슬을 읽지 못하고, 확인이 실패한다고 알린다.
+- MySQL 드라이버로 연결한 MySQL(시험 환경에 드라이버가 없음). 쓰는 문장 두 개는 MySQL 8.4에서 따로 실행해 확인했다.
 - Azure SQL Managed Instance, Oracle RAC, PostgreSQL 13 이하.
 - 오래 열린 트랜잭션에서 MySQL 복제 스레드를 빼는 조건(시험 서버에 복제가 없음).
 - 세션 수 한도: 실제로 한도가 찬 서버, PostgreSQL 16 미만, Oracle 11g~23ai, 한도가 없는 MySQL 계열 서버(TiDB의 0).
@@ -188,3 +188,4 @@ SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLS
 - 2026-12-27 MySQL·MariaDB의 차단된 세션: 세션의 `time_zone`이 서버 운영 체제의 시간대보다 앞서면 모든 대기를 바로 알리고, 뒤지면 알리지 않던 문제(작업 834,
   `chromite/task-834-mysql-wait-time`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 세션 수 한도(작업 816, `chromite/task-816-alerts-sessions`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 MariaDB 드라이버로 연결한 MySQL 8의 차단된 세션을 읽음(작업 824, [mysql-server-kind.md](mysql-server-kind.md)).
