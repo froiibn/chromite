@@ -81,6 +81,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   "다른 세션이 결과를 읽는 동안")
  * - 2026-12-27 {@link #cancelOpenStatements}: 아직 열린 문장의 취소를 보내지 못하면 부른 쪽에 알림. 전에는 디버그 로그뿐이었다 (작업 787,
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-27 {@link #commit}: 답이 오지 않은 커밋을 롤백으로 기록하지 않음 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -353,6 +355,8 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     {
         context.awaitExclusiveRead(this);
         Connection original = getOriginal();
+        // A commit on a session that is gone already is not sent
+        boolean sent = !context.isSessionGone();
         try {
             if (JDBCTransactionProbe.isAborted(context.getDataSource(), original)) {
                 // Not sent: the database would roll the aborted transaction back and report success
@@ -365,7 +369,9 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
                 context.driverCallEnded();
             }
         } catch (SQLException | RuntimeException e) {
-            QMUtils.handleTransactionEndFailure(context, isLoggingEnabled());
+            if (!sent || !context.recordUnansweredCommit(e, isLoggingEnabled())) {
+                QMUtils.handleTransactionEndFailure(context, isLoggingEnabled());
+            }
             throw e;
         }
 

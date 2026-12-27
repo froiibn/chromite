@@ -27,12 +27,15 @@ import com.seizia.chromite.model.exec.DBCSavepoint;
  * - 2026-12-08 {@link #rollback}: 세이브포인트까지의 롤백은 트랜잭션을 닫지 않음. 수집기는 세이브포인트를 기록하지 않아 스택에 찾는
  *   세이브포인트가 없으므로 전에는 트랜잭션 전체를 "롤백됨"으로 닫았고, 표 저장의 세이브포인트 롤백 뒤 아직 열린 트랜잭션이 트랜잭션 로그의
  *   지난 트랜잭션에서 "롤백됨"으로 보였다 (앱 변경 302, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-27 {@link #isCommitUnanswered}: 답이 오지 않은 커밋. 끊긴 세션의 트랜잭션이 롤백으로 기록되어, 서버가 커밋한 문장도
+ *   "롤백함"으로 보였다 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class QMMTransactionInfo extends QMMObject {
 
     private final QMMConnectionInfo connection;
     private final transient QMMTransactionInfo previous;
     private boolean committed;
+    private boolean commitUnanswered;
     private final transient QMMTransactionSavepointInfo savepointStack = new QMMTransactionSavepointInfo(this, null, null, null);
 
     QMMTransactionInfo(QMMConnectionInfo connection, QMMTransactionInfo previous) {
@@ -56,6 +59,10 @@ public class QMMTransactionInfo extends QMMObject {
             }
         }
         super.close();
+    }
+
+    void commitUnanswered() {
+        this.commitUnanswered = true;
     }
 
     void rollback(DBCSavepoint toSavepoint)
@@ -87,6 +94,14 @@ public class QMMTransactionInfo extends QMMObject {
 
     public boolean isCommitted() {
         return committed;
+    }
+
+    /**
+     * A commit was sent and its answer never came: when the transaction ended without {@link #isCommitted()}, it is not
+     * known whether it was committed or rolled back.
+     */
+    public boolean isCommitUnanswered() {
+        return commitUnanswered;
     }
 
     public QMMTransactionSavepointInfo getCurrentSavepoint()

@@ -48,6 +48,8 @@ import java.util.*;
  *   없다(앱 변경 #230, docs/chromite/transactions.md "실패한 개체 저장의 트랜잭션")
  * - 2026-12-27 Chromite: 저장하다 연결이 끊기면 다음 세션을 사용자의 커밋 방식으로 엶. 롤백이 실패하면 자동 커밋으로 바꾸지 않음. 바꾸면 롤백하지
  *   못한 문장이 커밋된다 (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-27 롤백이 실패해 세션이 수동 커밋으로 남으면 오류가 그것을 말함({@code ModelMessages.error_save_manual_commit}) (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -164,20 +166,19 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                 try (DBCSession session = executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Rollback script transaction")) {
                     txnManager.rollback(session, null);
                 } catch (DBCException e1) {
-                    log.warn("Can't rollback transaction after error", e);
+                    log.warn("Can't rollback transaction after error", e1);
                     rollbackFailed = true;
                 }
+            }
+            if (rollbackFailed && oldAutoCommit != useAutoCommit && !txnManager.restoreLostSessionMode(oldAutoCommit)) {
+                // The session keeps manual commit: switching to auto-commit would commit what could not be rolled back
+                throw new DBException(ModelMessages.error_save_manual_commit, e);
             }
             throw e;
         } finally {
             if (txnManager != null && txnManager.isSupportsTransactions()) {
-                if (oldAutoCommit != useAutoCommit) {
-                    if (rollbackFailed) {
-                        // Switching to auto-commit would commit what could not be rolled back
-                        txnManager.restoreLostSessionMode(oldAutoCommit);
-                    } else {
-                        txnManager.restoreAutoCommit(monitor, oldAutoCommit);
-                    }
+                if (oldAutoCommit != useAutoCommit && !rollbackFailed) {
+                    txnManager.restoreAutoCommit(monitor, oldAutoCommit);
                 }
             }
         }

@@ -40,6 +40,8 @@ import org.jkiss.utils.CommonUtils;
  *   (앱 변경 269, docs/chromite/swing-query-manager.md "이미 취소된 모니터의 문장")
  * - 2026-12-06 {@link #lateError}: 실행 호출이 끝난 뒤 드라이버가 알린 오류를 그 실행의 오류로 기록한다(앱 변경 286,
  *   docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
+ * - 2026-12-27 {@link #commitUnanswered}: 답이 오지 않은 커밋을 롤백으로 기록하지 않음 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
 
@@ -196,6 +198,15 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
             return this.transaction.getPrevious();
         }
         return null;
+    }
+
+    /**
+     * A commit of the current transaction was sent and not answered ({@link QMMTransactionInfo#isCommitUnanswered}).
+     */
+    public void commitUnanswered() {
+        if (this.transactional && this.transaction != null) {
+            this.transaction.commitUnanswered();
+        }
     }
 
     public QMMObject rollback(DBCSavepoint savepoint)

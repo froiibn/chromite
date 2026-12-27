@@ -140,6 +140,8 @@ import java.util.Set;
  * - 2026-12-20 PK 확인란이 저장된 기본 키를 지우고 다시 만들 때 옛 키를 관리자의 복사 원본({@code copyFrom})으로 넘김: 새 키가 빈 키로 만들어져
  *   SQL Server의 비클러스터형 기본 키가 클러스터형으로, 내림차순 열이 오름차순으로 바뀌고 파티션된 테이블의 키가 놓인 곳을 잃었다
  *   (결함 609, docs/chromite/swing-table-designer.md "저장된 기본 키의 열 바꾸기")
+ * - 2026-12-27 {@link PartialSaveException#isAnswerLost}: 연결이 끊긴 저장의 나머지를 "적용하지 못함"이라고만 하지 않음 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class TableDesignSession {
 
@@ -1094,7 +1096,8 @@ final class TableDesignSession {
             String notAppliedScript = generateScript(monitor, applied);
             commandContext.resetChanges(true);
             readFromDatabase(monitor, true);
-            throw new PartialSaveException(appliedScript, notAppliedScript, e);
+            throw new PartialSaveException(appliedScript, notAppliedScript,
+                DBExecUtils.isAnswerLost(table.getDataSource(), e), e);
         }
         readFromDatabase(monitor, isNewObject);
     }
@@ -1105,11 +1108,25 @@ final class TableDesignSession {
     static final class PartialSaveException extends DBException {
         private final String appliedScript;
         private final String notAppliedScript;
+        private final boolean answerLost;
 
-        PartialSaveException(@NotNull String appliedScript, @NotNull String notAppliedScript, @NotNull DBException cause) {
+        PartialSaveException(
+            @NotNull String appliedScript,
+            @NotNull String notAppliedScript,
+            boolean answerLost,
+            @NotNull DBException cause
+        ) {
             super(cause.getMessage(), cause);
             this.appliedScript = appliedScript;
             this.notAppliedScript = notAppliedScript;
+            this.answerLost = answerLost;
+        }
+
+        /**
+         * The connection was lost: the first statement of {@link #getNotAppliedScript} may have been applied.
+         */
+        boolean isAnswerLost() {
+            return answerLost;
         }
 
         @NotNull

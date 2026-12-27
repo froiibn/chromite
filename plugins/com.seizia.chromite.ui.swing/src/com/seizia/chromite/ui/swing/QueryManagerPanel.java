@@ -146,6 +146,8 @@ import java.util.function.ToLongFunction;
  * - 2026-12-22 결과 열의 오류 코드를 {@link SQLState#isVendorCode}로: 0이 아니면 붙여 MariaDB 드라이버 오류에 {@code [-1]}이 붙었다
  *   (결함 688, docs/chromite/model-fixes.md "감싸지 않은 SQLException의 오류 코드")
  * - 2026-12-26 쿼리 창에서 연 문장이 연결의 기본 DB 대신 돌았던 DB/스키마에서 돎 (작업 735, docs/chromite/swing-query-manager.md "열 때의 DB")
+ * - 2026-12-27 답이 오지 않은 커밋을 롤백으로 보이지 않음 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPreferenceListener {
 
@@ -934,7 +936,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
     }
 
     /**
-     * How the transaction ended: committed or rolled back and when, or still open; auto-commit without one.
+     * How the transaction ended: committed, rolled back or its commit not answered, and when; or still open; auto-commit without one.
      */
     @NotNull
     private static String describeTransaction(@Nullable QMMTransactionInfo transaction) {
@@ -945,7 +947,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
             return LifecycleMessages.txn_log_open;
         }
         String time = END_TIME_FORMAT.format(Instant.ofEpochMilli(transaction.getCloseTime()).atZone(ZoneId.systemDefault()));
-        return NLS.bind(transaction.isCommitted() ? LifecycleMessages.txn_log_committed : LifecycleMessages.txn_log_rolled_back, time);
+        return NLS.bind(TransactionLogDialog.getEndText(transaction), time);
     }
 
     @NotNull
@@ -1005,7 +1007,8 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         String getStatementText() {
             return switch (event.getObject()) {
                 case QMMStatementExecuteInfo exec -> CommonUtils.notEmpty(exec.getQueryString());
-                case QMMTransactionInfo txn -> txn.isCommitted() ? QueryManagerMessages.qm_commit : QueryManagerMessages.qm_rollback;
+                case QMMTransactionInfo txn -> txn.isCommitted() ? QueryManagerMessages.qm_commit
+                    : txn.isCommitUnanswered() ? QueryManagerMessages.qm_commit_unanswered : QueryManagerMessages.qm_rollback;
                 case QMMTransactionSavepointInfo savepoint ->
                     savepoint.isCommitted() ? QueryManagerMessages.qm_commit : QueryManagerMessages.qm_rollback_savepoint;
                 case QMMConnectionInfo ignored ->

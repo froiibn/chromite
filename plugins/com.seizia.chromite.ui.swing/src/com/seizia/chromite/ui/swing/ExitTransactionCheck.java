@@ -24,6 +24,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.struct.DBSInstance;
@@ -324,7 +325,7 @@ final class ExitTransactionCheck {
                     return null;
                 });
             } catch (DBException e) {
-                if (SwingIdleTransactionService.isConnectionLost(context, e)) {
+                if (DBExecUtils.isConnectionLost(context.getDataSource(), e)) {
                     // The session was lost although the check did not tell (no answer in time, or lost since)
                     log.debug("The session of " + context.getDataSource().getContainer().getName() + " was lost: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
                     if (!confirmDiscard(parent, List.of(context), commit ? ConnectionMessages.lost_txn_commit_message : ConnectionMessages.lost_txn_message)) {

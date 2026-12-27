@@ -47,12 +47,16 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 회사 정책의 문구(company_policy_*) 추가: 파일의 오류, 거절, 잠긴 설정의 도움말, About과 시작할 때의 알림. 정책은 모델의
  *   개념이고 여러 번들이 같은 글을 쓴다 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-27 답이 오지 않은 커밋(error_commit_unanswered, 화면 번들에서 옮김)과 롤백하지 못한 개체 저장 뒤의 수동 커밋(error_save_manual_commit)
+ *   문구 추가 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
 
     public static String error_not_connected_to_database;
     public static String error_save_connection_lost;
+    public static String error_save_manual_commit;
+    public static String error_commit_unanswered;
     public static String error_default_database_not_found;
     public static String error_default_schema_not_found;
     public static String error_default_database_not_changed;

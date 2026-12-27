@@ -137,6 +137,7 @@ public class LifecycleMessages extends NLS {
     public static String txn_log_open;
     public static String txn_log_committed;
     public static String txn_log_rolled_back;
+    public static String txn_log_commit_unanswered;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, LifecycleMessages.class);

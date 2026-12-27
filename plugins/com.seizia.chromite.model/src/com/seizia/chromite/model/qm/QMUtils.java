@@ -115,6 +115,8 @@ import java.util.Set;
  *   사용자의 커서·SET·스냅숏·LISTEN을 롤백했다. 사용자 문장이 든 트랜잭션은 DB의 답이 빠짐없을 때만 앱의 것이다.
  *   {@link QMTransactionState#isReadOnly()}는 열린 커서와 롤백하면 되돌아가는 SET이 있으면 거짓 (작업 769,
  *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-27 {@link #handleUnansweredCommit}, {@link #isLastCommitUnanswered}: 답이 오지 않은 커밋을 롤백으로 기록하지 않음
+ *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class QMUtils {
 
@@ -497,6 +499,43 @@ public class QMUtils {
         } catch (Throwable e) {
             log.debug("Can't ask about the transaction after a failed commit or rollback: " + e.getMessage());
         }
+    }
+
+    /**
+     * A commit was sent and its answer never came. The record says so instead of a rollback when the transaction ends.
+     *
+     * @param logged      as in {@link #handleTransactionEndFailure}
+     * @param sessionGone the transaction ended with its session, so the record ends it now; else it stays as it is
+     */
+    public static void handleUnansweredCommit(@NotNull DBCExecutionContext executionContext, boolean logged, boolean sessionGone) {
+        if (qmRegistry == null) {
+            return;
+        }
+        QMMConnectionInfo sessionInfo = getCurrentConnection(executionContext);
+        if (sessionInfo != null) {
+            sessionInfo.commitUnanswered();
+        }
+        if (!sessionGone) {
+            return;
+        }
+        if (logged) {
+            getDefaultHandler().handleTransactionRollback(executionContext, null);
+        } else {
+            handleUnloggedTransactionEnd(executionContext, false, null);
+        }
+    }
+
+    /**
+     * Whether the last transaction of the context ended with a commit that was not answered, and nothing ran since.
+     */
+    public static boolean isLastCommitUnanswered(@NotNull DBCExecutionContext executionContext) {
+        QMMConnectionInfo sessionInfo = qmRegistry == null ? null : getCurrentConnection(executionContext);
+        QMMTransactionInfo transaction = sessionInfo == null ? null : sessionInfo.getTransaction();
+        if (transaction == null || transaction.getCurrentSavepoint().getLastExecute() != null) {
+            return transaction != null && transaction.isCommitUnanswered();
+        }
+        return transaction.isCommitUnanswered()
+            || transaction.getPrevious() != null && transaction.getPrevious().isCommitUnanswered();
     }
 
     /**

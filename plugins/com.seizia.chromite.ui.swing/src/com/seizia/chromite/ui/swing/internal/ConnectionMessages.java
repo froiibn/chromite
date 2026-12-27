@@ -541,7 +541,6 @@ public class ConnectionMessages extends NLS {
     public static String idle_txn_error;
     public static String idle_txn_commit_rolled_back;
     public static String idle_txn_commit_unknown;
-    public static String idle_txn_commit_lost;
     public static String recovery_aborted_title;
     public static String recovery_aborted_message;
     public static String recovery_reconnect_title;

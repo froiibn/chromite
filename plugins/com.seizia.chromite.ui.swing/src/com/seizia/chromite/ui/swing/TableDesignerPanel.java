@@ -120,6 +120,8 @@ import java.util.Set;
  *   두어, 변경 없이 다시 연결한 디자이너도 저장이 늘 거절되었다 (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 상태와 추가 단추의 도움말이 정책을 말함 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-27 연결이 끊긴 저장의 글을 가름 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -897,7 +899,8 @@ final class TableDesignerPanel extends JPanel {
             return false;
         } catch (TableDesignSession.PartialSaveException e) {
             // Part of the script is in the database: say which part, the grids now show the table read again
-            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(ToolsMessages.designer_error_save_partial,
+            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(
+                e.isAnswerLost() ? ToolsMessages.designer_error_save_partial_lost : ToolsMessages.designer_error_save_partial,
                 new Object[]{session.getTable().getName(), e.getAppliedScript().strip(), e.getNotAppliedScript().strip()}), e.getCause());
             reload();
             return false;

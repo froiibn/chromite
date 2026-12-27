@@ -1563,3 +1563,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   쿼리 결과의 Export Data).
 - 2026-12-27 새 연결 없는 넣기와 내보내기의 저장점이 그 사이 사용자가 같은 세션에서 실행한 문장을 되돌리지 않음(작업 799, `chromite/task-799-own-savepoint-statement`). 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: 새 연결 없는 넣기와 내보내기
+- 2026-12-27 답이 오지 않은 커밋(시간 초과 포함)의 행과 비우기를 롤백했다고 알리지 않음(작업 803, `chromite/task-803-unanswered-commit-model`, [transactions.md](transactions.md) "답이 오지 않은 커밋"). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: 데이터 전송의 넣기

@@ -89,6 +89,8 @@ import java.util.List;
  *   docs/chromite/model-fixes.md "작업 중 찾은 죽은 코드와 틀린 주석")
  * - 2026-12-26 execute 앞부터 결과나 문장을 닫거나 다시 실행하거나 실패할 때까지 문맥에 열린 결과로 알린다. 다른 세션이 결과를
  *   읽는 동안의 취소는 그 읽기를 멈출 수 있어 문맥이 미룬다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 답이 오지 않은 COMMIT 문장을 롤백으로 기록하지 않음 (작업 803,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -576,11 +578,19 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         if (startedAborted && executeError == null) {
             recordAbortedTransactionEnd();
         }
+        if (executeError != null && isCommitStatement()) {
+            connection.getExecutionContext().recordUnansweredCommit(executeError, isQMLoggingEnabled());
+        }
         if (restoredEnd != null) {
             // After the statement's own record, so that it counts in the transaction it ended
             connection.getExecutionContext().transactionEndedAtStatement(
                 connection, restoredEnd == JDBCTransactionRestore.End.COMMITTED, isQMLoggingEnabled());
         }
+    }
+
+    private boolean isCommitStatement() {
+        String queryString = getQueryString();
+        return queryString != null && new SQLQuery(connection.getDataSource(), queryString).getType() == SQLQueryType.COMMIT;
     }
 
     private boolean isTransactionAborted() {

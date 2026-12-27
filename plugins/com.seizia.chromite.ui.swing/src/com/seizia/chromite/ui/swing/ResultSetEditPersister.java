@@ -55,6 +55,7 @@ import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.qm.QMUtils;
@@ -721,7 +722,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             }
             // A cancel during the statements ends them as a failed save: the engine undid what they did and says what
             Throwable error = super.executeUpdate(monitor, options);
-            connectionLost = error != null && SwingIdleTransactionService.isConnectionLost(context, error);
+            connectionLost = error != null && DBExecUtils.isConnectionLost(context.getDataSource(), error);
             if (switchedAutoCommit) {
                 if (error == null && monitor.isCanceled()) {
                     // Canceled after every statement ran, before the commit: the save transaction is rolled back whole
