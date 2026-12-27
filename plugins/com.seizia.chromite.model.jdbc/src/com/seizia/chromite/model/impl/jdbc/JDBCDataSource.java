@@ -86,6 +86,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   답한다. 모르는 드라이버에서는 다른 세션의 취소를 미룬다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  * - 2026-12-27 {@link #openConnection}: 드라이버가 연결을 연 뒤 실패하면(읽기 전용 거절, 시간 초과) 그 연결을 닫음. 전에는 서버에 세션이 남았다
  *   (작업 790, docs/chromite/connection-lifecycle.md "열다가 실패한 연결")
+ * - 2026-12-27 {@link #closeConnection}: 롤백이 실패한 연결은 닫기 전에 끊음({@link Connection#abort}). Oracle은 닫으면서 롤백하지 못한 변경을
+ *   커밋했다 (작업 818, docs/chromite/connection-lifecycle.md "롤백이 실패한 연결 닫기")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -525,7 +527,7 @@ public abstract class JDBCDataSource extends AbstractDataSource
     }
 
     /**
-     * Closes JDBC connection.
+     * Closes JDBC connection. If the rollback before it fails, the connection is aborted, so that closing commits nothing.
      * Do actual close in separate thread.
      * After ModelPreferences.CONNECTION_CLOSE_TIMEOUT delay returns false.
      * @return true on successful connection close
@@ -554,6 +556,13 @@ public abstract class JDBCDataSource extends AbstractDataSource
                                 } else {
                                     // Do not write warning because connection maybe broken before the moment of close
                                     log.debug("Error closing active transaction", e);
+                                    // On Oracle close() commits what could not be rolled back, abort() does not.
+                                    // A driver without abort() is only closed, as before
+                                    try {
+                                        connection.abort(Runnable::run);
+                                    } catch (Throwable ex) {
+                                        log.debug("Error aborting connection", ex);
+                                    }
                                 }
                             }
                         }

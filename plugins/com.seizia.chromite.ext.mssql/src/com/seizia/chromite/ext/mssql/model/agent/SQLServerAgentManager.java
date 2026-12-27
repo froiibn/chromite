@@ -24,6 +24,8 @@ import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -49,6 +51,8 @@ import java.util.function.Consumer;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
+ * - 2026-12-27 {@link #execute}: COMMIT의 답이 오지 않으면 실패가 아니라 저장되었는지 알 수 없다고 알림 (작업 818,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public final class SQLServerAgentManager {
 
@@ -298,6 +302,7 @@ public final class SQLServerAgentManager {
      *
      * @param messages receives the server's informational messages, or null
      * @throws SQLServerAgentException with the failed statement
+     * @throws DBCUnansweredCommitException the commit was sent and its answer never came
      */
     public static void execute(
         @NotNull DBRProgressMonitor monitor,
@@ -315,6 +320,8 @@ public final class SQLServerAgentManager {
 
     /**
      * Runs statements in a session, in one transaction (rolled back if one fails).
+     *
+     * @throws DBCUnansweredCommitException the commit was sent and its answer never came
      */
     public static void execute(
         @NotNull DBRProgressMonitor monitor,
@@ -324,6 +331,7 @@ public final class SQLServerAgentManager {
     ) throws DBException {
         monitor.beginTask("Apply SQL Server Agent changes", statements.size()); //$NON-NLS-1$
         String current = null;
+        boolean committing = false;
         try {
             JDBCUtils.executeStatement(session, "BEGIN TRANSACTION"); //$NON-NLS-1$
             for (String statement : statements) {
@@ -339,12 +347,16 @@ public final class SQLServerAgentManager {
                 monitor.worked(1);
             }
             current = null;
-            JDBCUtils.executeStatement(session, monitor.isCanceled() ? "ROLLBACK TRANSACTION" : "COMMIT TRANSACTION"); //$NON-NLS-1$ //$NON-NLS-2$
+            committing = !monitor.isCanceled();
+            JDBCUtils.executeStatement(session, committing ? "COMMIT TRANSACTION" : "ROLLBACK TRANSACTION"); //$NON-NLS-1$ //$NON-NLS-2$
         } catch (SQLException e) {
             try {
                 JDBCUtils.executeStatement(session, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"); //$NON-NLS-1$
             } catch (SQLException rollbackError) {
                 log.debug("Rollback failed", rollbackError); //$NON-NLS-1$
+            }
+            if (committing && DBExecUtils.isAnswerLost(session.getDataSource(), e)) {
+                throw new DBCUnansweredCommitException(e, session.getExecutionContext());
             }
             throw SQLServerAgentException.wrap(e, session.getDataSource(), current);
         } finally {
