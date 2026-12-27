@@ -66,6 +66,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 처리기가 바인딩하지 못하는 값을 거절하는 글({@link #getNotBoundError})을 둠 (작업 947, 같은 문서
  *   "읽지 못한 값이 앞 행의 값이 되던 것")
  * - 2026-12-28 그 글이 배열과 이진 값도 값으로 보임 (작업 949, 같은 문서 "값이 될 수 없는 것")
+ * - 2026-12-28 숫자가 아닌 글자도 그 글로 거절함: 열을 말하지 않았다 (작업 952, 같은 문서 "숫자 뒤에 남는 글자")
  */
 public final class DBValueFormatting {
 
@@ -217,12 +218,17 @@ public final class DBValueFormatting {
     }
 
     @Nullable
-    public static Object convertStringToNumber(String text, Class<?> hintType, @NotNull DBDDataFormatter formatter, boolean validateValue) throws DBCException
-    {
+    public static Object convertStringToNumber(
+        @Nullable String text,
+        @NotNull Class<?> hintType,
+        @NotNull DBDDataFormatter formatter,
+        @NotNull DBSTypedObject type,
+        boolean validateValue
+    ) throws DBCException {
         if (text == null || text.isEmpty()) {
             return null;
         }
-        Object number = parseNumber(text, hintType, formatter, validateValue);
+        Object number = parseNumber(text, hintType, formatter, type, validateValue);
         if (isOutOfRange(text, number)) {
             if (validateValue) {
                 throw new DBCException("Number [" + text + "] is out of the range of a " + number.getClass().getSimpleName().toLowerCase(Locale.ENGLISH));
@@ -362,6 +368,7 @@ public final class DBValueFormatting {
         @NotNull String text,
         @NotNull Class<?> hintType,
         @NotNull DBDDataFormatter formatter,
+        @NotNull DBSTypedObject type,
         boolean validateValue
     ) throws DBCException {
         try {
@@ -392,7 +399,7 @@ public final class DBValueFormatting {
                 return formatter.parseValue(text, hintType);
             } catch (ParseException e1) {
                 if (validateValue) {
-                    throw new DBCException("Can't parse numeric value [" + text + "] using formatter", e);
+                    throw getNotBoundError(text, type);
                 }
                 log.debug("Can't parse numeric value [" + text + "] using formatter: " + e.getMessage());
                 return text;

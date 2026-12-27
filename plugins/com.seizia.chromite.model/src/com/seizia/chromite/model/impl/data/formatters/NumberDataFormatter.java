@@ -37,6 +37,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-27 바라는 정수 형식에 들어가지 않는 수를 자르지 않고 더 넓은 형식으로 돌려줌({@link #toWholeNumber}): BIT(1) 열에 넣는 글자
  *   256이 0이, TINYINT 열에 넣는 65541이 5가 되었다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 숫자 뒤에 다른 글자가 남으면 읽지 않음({@link #parseText}): Java의 parse는 읽은 데까지만 돌려주어 "5abc"가 5, "1 234"가 1이
+ *   되었다 (작업 952, docs/chromite/swing-data-transfer.md "숫자 뒤에 남는 글자")
  */
 public class NumberDataFormatter implements DBDDataFormatter {
 
@@ -203,9 +205,16 @@ public class NumberDataFormatter implements DBDDataFormatter {
     {
         synchronized (this) {
             boolean isWhole = typeHint == Byte.class || typeHint == Short.class || typeHint == Integer.class || typeHint == Long.class;
-            numberFormat.setParseBigDecimal(isWhole || typeHint == BigDecimal.class || typeHint == BigInteger.class);
-            Number number = numberFormat.parse(value);
-            if (number != null && typeHint != null) {
+            boolean isDecimal = isWhole || typeHint == BigDecimal.class || typeHint == BigInteger.class;
+            Number number = parseText(numberFormat, value, isDecimal);
+            if (number == null) {
+                // formatValue writes small values with it, and the user's pattern can have a text of its own around the number
+                number = parseText(scientificFormat, value, isDecimal);
+            }
+            if (number == null) {
+                throw new ParseException("Unparseable number: \"" + value + "\"", 0);
+            }
+            if (typeHint != null) {
                 if (isWhole) {
                     return toWholeNumber(number, typeHint);
                 } else if (typeHint == Float.class) {
@@ -216,6 +225,24 @@ public class NumberDataFormatter implements DBDDataFormatter {
             }
             return number;
         }
+    }
+
+    /**
+     * @return null when the text is not a number from end to end. White space around it doesn't count
+     */
+    @Nullable
+    private static Number parseText(@NotNull DecimalFormat format, @NotNull String text, boolean isDecimal) {
+        ParsePosition position = new ParsePosition(skipSpaces(text, 0));
+        format.setParseBigDecimal(isDecimal);
+        Number number = format.parse(text, position);
+        return number == null || skipSpaces(text, position.getIndex()) < text.length() ? null : number;
+    }
+
+    private static int skipSpaces(@NotNull String text, int index) {
+        while (index < text.length() && (Character.isWhitespace(text.charAt(index)) || Character.isSpaceChar(text.charAt(index)))) {
+            index++;
+        }
+        return index;
     }
 
     /**

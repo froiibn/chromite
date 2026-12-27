@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPOrderedObject;
 import com.seizia.chromite.model.DBPScriptObject;
@@ -44,6 +45,7 @@ import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -75,6 +77,7 @@ import java.util.Map;
  *   만들어졌다 (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  * - 2026-12-27 정수와 비트 열에 들어가지 않는 수를 거절함({@link #checkWrittenValue}). 서버는 strict 모드가 아니거나 INSERT IGNORE이면 가장
  *   가까운 값을 말없이 저장한다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 숫자 열에 넣는 숫자가 아닌 글자도 거절함: 그런 서버는 앞의 숫자만 저장한다 (작업 952, 같은 문서 "숫자 뒤에 남는 글자")
  * - 2026-12-28 FLOAT이 반올림되어 온다는 것과 저장된 값을 읽는 글을 알려 줌({@link DBSAttributeRounded}) (작업 931,
  *   docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
  */
@@ -269,8 +272,8 @@ public class MySQLTableColumn
     }
 
     /**
-     * Without the strict sql_mode, and for INSERT IGNORE in any mode, the server stores the nearest number of the column and
-     * only warns.
+     * Without the strict sql_mode, and for INSERT IGNORE in any mode, the server stores the nearest number of the column, or
+     * the digits at the beginning of a text, and only warns.
      */
     @Override
     public void checkWrittenValue(@Nullable Object value) throws DBCException {
@@ -281,6 +284,12 @@ public class MySQLTableColumn
             CommonUtils.toInt(getPrecision(), 1))
         ) {
             throw DBValueFormatting.getOutOfRangeError(value, getName(), this);
+        }
+        // The value handler of a number column leaves only what is no number as text, except the bits of a BIT(n)
+        if (value instanceof String && getDataKind() == DBPDataKind.NUMERIC &&
+            (getTypeID() != Types.BIT || CommonUtils.toInt(getPrecision(), 1) <= 1)
+        ) {
+            throw DBValueFormatting.getNotBoundError(value, this);
         }
     }
 

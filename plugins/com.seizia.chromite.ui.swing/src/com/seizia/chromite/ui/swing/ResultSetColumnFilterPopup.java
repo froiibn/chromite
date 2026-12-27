@@ -1091,7 +1091,7 @@ final class ResultSetColumnFilterPopup {
         try (DBCSession session = context.openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Make filter value")) { //$NON-NLS-1$
             value = binding.getValueHandler().getValueFromObject(session, binding, input, false, true);
         } catch (DBCException | RuntimeException e) {
-            // The value handler's message is technical ("Can't parse numeric value … using formatter"): name the input instead
+            // The value handler's message is technical ("Value [abc] can't be read as a value of …"): name the input instead
             log.debug("Invalid filter value " + text, e);
             throw new InvalidInput(NLS.bind(GridFilterMessages.gridfilter_value_invalid, input));
         }

@@ -254,7 +254,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
         if (value instanceof String) {
             String strValue = (String) value;
             // Some number. Actually we shouldn't be here
-            Object number = DBValueFormatting.convertStringToNumber(strValue, getNumberType(paramType), getFormatter(paramType), true);
+            Object number = DBValueFormatting.convertStringToNumber(strValue, getNumberType(paramType), getFormatter(paramType), paramType, true);
             if (number != null) {
                 value = number;
             } else if (!strValue.isEmpty()) {
@@ -462,7 +462,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     return strValue;
                 }
             }
-            return DBValueFormatting.convertStringToNumber(strValue, getNumberType(type), getFormatter(type), validateValue);
+            return DBValueFormatting.convertStringToNumber(strValue, getNumberType(type), getFormatter(type), type, validateValue);
         } else if (object instanceof Boolean) {
             return (Boolean) object ? 1 : 0;
         } else if (object instanceof Date) {
