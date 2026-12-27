@@ -42,6 +42,8 @@ import java.text.ParseException;
 import java.util.Collection;
 import java.util.Date;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * DB value formatting utilities
@@ -55,6 +57,7 @@ import java.util.Locale;
  * - 2026-12-27 BigDecimal로 바꾸는 글자의 앞뒤 공백을 Float·Double처럼 받음 (작업 916, docs/chromite/swing-grid-editing.md "소수 칸에 친 값")
  * - 2026-12-27 Float·Double의 범위를 벗어난 수를 거절함: Java는 1e40의 Float을 Infinity로, 1e-50을 0으로 만들고 그 값이 저장되었다
  *   (작업 922, 같은 문서 "실수 칸의 아주 크거나 작은 수")
+ * - 2026-12-27 비트 글자를 읽고 쓰는 {@link #parseBitString}·{@link #formatBitString}을 둠 (작업 932, 같은 문서 "비트 칸에 친 값")
  */
 public final class DBValueFormatting {
 
@@ -63,6 +66,9 @@ public final class DBValueFormatting {
     // The widest exact numeric of most databases (SQL Server DECIMAL, Oracle NUMBER): beyond it a plain literal's digits
     // are only zeros padding the double, and a database may cut or reject it
     private static final int MAX_NATIVE_INTEGER_DIGITS = 38;
+
+    // 101, b'101' or 0b101
+    private static final Pattern BIT_STRING = Pattern.compile("(?:0b)?([01]+)|b'([01]+)'", Pattern.CASE_INSENSITIVE);
 
     private static final Log log = Log.getLog(DBValueFormatting.class);
 
@@ -232,6 +238,34 @@ public final class DBValueFormatting {
             throw new DBCException("Number [" + number + "] is out of the range of a " + type.getSimpleName().toLowerCase(Locale.ENGLISH));
         }
         return result;
+    }
+
+    /**
+     * Reads the text of a value of several bits. Such a value is shown as its bits, so a text without them is refused and not
+     * taken for a decimal number: 10 would be two and 5 five.
+     *
+     * @param bitCount length of the column. Zeros on the left don't count, anything longer is refused
+     * @return the bits, the first of 64 is the sign of the long
+     */
+    public static long parseBitString(@NotNull String text, int bitCount) throws DBCException {
+        Matcher matcher = BIT_STRING.matcher(text.trim());
+        if (matcher.matches()) {
+            String bits = CommonUtils.notNull(matcher.group(1), matcher.group(2)).replaceFirst("^0+(?=.)", "");
+            if (bits.length() <= Math.min(bitCount, Long.SIZE)) {
+                return Long.parseUnsignedLong(bits, 2);
+            }
+        }
+        throw new DBCException("Can't convert value '" + text + "' into bit string: up to " + bitCount +
+            " digits 0 and 1 are expected, as in 101 or b'101'");
+    }
+
+    /**
+     * @param bitCount length of the column, a shorter value gets zeros on the left
+     */
+    @NotNull
+    public static String formatBitString(long bits, int bitCount) {
+        String text = Long.toBinaryString(bits);
+        return "0".repeat(Math.max(0, bitCount - text.length())) + text;
     }
 
     /**

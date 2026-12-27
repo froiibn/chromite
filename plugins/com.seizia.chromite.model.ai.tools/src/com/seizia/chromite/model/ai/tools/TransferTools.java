@@ -112,6 +112,8 @@ import java.util.Map;
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@code exportData}가 실패하거나 취소되면 있던 파일을 그대로 두고, 파일을 쓰지 않았다고 결과가 말함. 전에는 쓰다 만 파일이
  *   남았고, 행을 읽다가 취소되면 성공이라고 답했다 (작업 905, docs/chromite/ai-agent.md "전송 (`agent.transfer`)")
+ * - 2026-12-27 {@code copyTable}이 여러 비트의 열을 같은 길이로(다른 DB에서는 글자 열로) 만들고 수를 수로 넘김: MySQL {@code BIT(8)}이
+ *   한 비트의 열이 되고 값이 0이 되었다 (작업 932, docs/chromite/ai-agent.md "비트 열의 값")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -569,7 +571,7 @@ public class TransferTools extends AgentTool
                         List<Object> row = new ArrayList<>(columnNames.size());
                         for (int i = 1; i <= columnNames.size(); i++) {
                             Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
-                            row.add(value == null ? null : value instanceof Number || value instanceof Boolean ? value.toString() : text(value));
+                            row.add(value == null || value instanceof Number ? value : text(value));
                         }
                         rows.add(row);
                     }
@@ -679,7 +681,7 @@ public class TransferTools extends AgentTool
         if (source == target) {
             String name = meta.getColumnTypeName(column);
             boolean sized = type == Types.VARCHAR || type == Types.NVARCHAR || type == Types.CHAR || type == Types.NCHAR ||
-                type == Types.VARBINARY || type == Types.BINARY;
+                type == Types.VARBINARY || type == Types.BINARY || type == Types.BIT && precision > 1;
             if (sized && precision > 0 && precision < 100_000) {
                 return name + "(" + precision + ")";
             }
@@ -690,6 +692,11 @@ public class TransferTools extends AgentTool
         }
         boolean oracle = target == DbFamily.ORACLE;
         boolean sqlServer = target == DbFamily.SQLSERVER;
+        if (type == Types.BIT && precision > 1) {
+            // Several bits are no truth value: elsewhere they are kept as text
+            return precision <= Long.SIZE && (target == DbFamily.MYSQL || target == DbFamily.MARIADB) ? "BIT(" + precision + ")"
+                : sqlServer ? "NVARCHAR(MAX)" : oracle ? "CLOB" : "TEXT";
+        }
         return switch (type) {
             case Types.TINYINT, Types.SMALLINT -> oracle ? "NUMBER(5)" : "SMALLINT";
             case Types.INTEGER -> oracle ? "NUMBER(10)" : "INTEGER";

@@ -33,6 +33,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.Date;
@@ -43,6 +44,7 @@ import java.util.Date;
  * 설계: 글자를 숫자로 바꿀 때 DECIMAL·NUMERIC은 자리를 하나도 잃지 않는 BigDecimal로, 데이터베이스도 어림값으로 저장하는
  * FLOAT·REAL·DOUBLE은 Float·Double로 바꾼다({@link #getNumberType}). 이진 실수 열에 BigDecimal을 보내면 서버가 십진수로 먼저 읽어
  * 아주 크거나 작은 수가 달라진다. 소수 자리를 알려 주지 않는 FLOAT만 BigDecimal이다: 십진수인 데이터베이스가 있을 수 있다. 표의 칸 편집, 붙여 넣기, CSV 가져오기, 데이터 전송이 모두 이 길을 지난다.
+ * BIT(n)은 비트 글자("0101")로 읽으므로 그 열에 쓰는 글자도 비트로 읽는다({@link #isBitString}).
  *
  * 변경 이력:
  * - 2026-12-27 소수 자리가 있는 DECIMAL을 Double 대신 BigDecimal로 바꿈: 칸에 친 922337203685477.5807이 MySQL·MariaDB·SQL Server에
@@ -51,6 +53,8 @@ import java.util.Date;
  *   OracleFloatValueHandler가 맡는다 (작업 917)
  * - 2026-12-27 DOUBLE은 늘 Double, REAL은 늘 Float(JDBC의 4바이트 실수)으로 바꾸고, 그 열에 보내는 BigDecimal도 그렇게 바꿈: MySQL
  *   DOUBLE에 친 1.2e300이 1e65로 저장되었다 (작업 922, 같은 문서 "실수 칸의 아주 크거나 작은 수")
+ * - 2026-12-27 BIT(n)의 글자를 십진수가 아니라 비트로 읽고, 맨 위 비트가 있는 BIT(64)를 음수로 보이지 않게 함: 테이블 복사가 b'101'을
+ *   101(0x65)로 저장했다 (작업 932, 같은 문서 "비트 칸에 친 값")
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
@@ -160,7 +164,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     }
                 } else {
                     // bit string
-                    String bitString = CommonUtils.toBinaryString(resultSet.getLong(index), CommonUtils.toInt(type.getPrecision()));
+                    String bitString = DBValueFormatting.formatBitString(resultSet.getLong(index), CommonUtils.toInt(type.getPrecision()));
                     if (resultSet.wasNull()) {
                         return null;
                     } else {
@@ -228,6 +232,16 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
     protected void bindParameter(
         @NotNull JDBCSession session, @NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject paramType,
         int paramIndex, Object value) throws SQLException, DBCException {
+        if (value instanceof String && !((String) value).isEmpty() && isBitString(paramType)) {
+            long bits = DBValueFormatting.parseBitString((String) value, CommonUtils.toInt(paramType.getPrecision()));
+            if (bits < 0) {
+                // The highest of 64 bits is no sign: MySQL finds no row when it compares the bits with a negative number
+                statement.setBigDecimal(paramIndex, new BigDecimal(Long.toUnsignedString(bits)));
+            } else {
+                statement.setLong(paramIndex, bits);
+            }
+            return;
+        }
         if (value instanceof String) {
             String strValue = (String) value;
             // Some number. Actually we shouldn't be here
@@ -297,6 +311,9 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                 case Types.BIT:
                     if (CommonUtils.toInt(paramType.getPrecision()) <= 1) {
                         statement.setByte(paramIndex, number.byteValue());
+                    } else if (number instanceof BigInteger || number instanceof BigDecimal) {
+                        // An unsigned number above the range of a long is one of 64 bits
+                        statement.setBigDecimal(paramIndex, new BigDecimal(number.toString()).setScale(0, RoundingMode.DOWN));
                     } else {
                         statement.setLong(paramIndex, number.longValue());
                     }
@@ -355,6 +372,18 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                 // Empty string means NULL value
                 return null;
             }
+            if (isBitString(type)) {
+                int bitCount = CommonUtils.toInt(type.getPrecision());
+                try {
+                    return DBValueFormatting.formatBitString(DBValueFormatting.parseBitString(strValue, bitCount), bitCount);
+                } catch (DBCException e) {
+                    if (validateValue) {
+                        throw e;
+                    }
+                    log.debug(e.getMessage());
+                    return strValue;
+                }
+            }
             return DBValueFormatting.convertStringToNumber(strValue, getNumberType(type), getFormatter(type), validateValue);
         } else if (object instanceof Boolean) {
             return (Boolean) object ? 1 : 0;
@@ -406,6 +435,14 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                     return Long.class;
                 }
         }
+    }
+
+    /**
+     * A column of several bits. Its values are read as text of 0 and 1, so text written to it is bits as well, never a decimal
+     * number: 101 is five.
+     */
+    private static boolean isBitString(@NotNull DBSTypedObject type) {
+        return type.getTypeID() == Types.BIT && CommonUtils.toInt(type.getPrecision()) > 1;
     }
 
     @NotNull
