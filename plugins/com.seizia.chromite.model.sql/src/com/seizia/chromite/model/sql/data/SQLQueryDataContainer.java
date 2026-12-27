@@ -90,6 +90,8 @@ import java.util.Map;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 {@link #setResultPlace}: 결과가 나온 DB·스키마에 세션이 없으면 다시 읽지 않고 거절. 창을 옮긴 뒤 필터·다음 페이지·행 수·내보내기가
  *   옮긴 곳의 같은 이름 테이블을 읽었다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
+ * - 2026-12-27 {@link #readData}: 저장한 내보내기 작업의 쿼리와 필터 조건에서 CR로 끝낸 줄 주석이 뒤의 글을 삼키지 않게 함
+ *   (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  */
 public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContainer, DBPContextProvider, DBPImageProvider {
 
@@ -166,9 +168,8 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
         SQLQuery sqlQuery = query;
         String queryText = sqlQuery.getText();//.trim();
         if (dataFilter != null && dataFilter.hasFilters()) {
-            String filteredQueryText;
             try {
-                filteredQueryText = dataSource.getSQLDialect().addFiltersToQuery(
+                queryText = dataSource.getSQLDialect().addFiltersToQuery(
                     session.getProgressMonitor(),
                     dataSource,
                     queryText,
@@ -177,10 +178,9 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
             } catch (DBException e) {
                 throw new DBCException("Unable to apply filters to query", e, session.getExecutionContext());
             }
-            sqlQuery = new SQLQuery(dataSource, filteredQueryText, sqlQuery);
-        } else {
-            sqlQuery = new SQLQuery(dataSource, queryText, sqlQuery);
         }
+        // The query of a saved export task and the filter's conditions do not come from the script parser
+        sqlQuery = new SQLQuery(dataSource, SQLScriptParser.fixLineFeeds(dataSource, queryText), sqlQuery);
 
         if (scriptContext != null) {
             SQLSyntaxManager syntaxManager = new SQLSyntaxManager();

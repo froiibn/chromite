@@ -246,8 +246,9 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         @NotNull Map<String, Object> args
     ) throws DBException {
         DbFamily family = DbFamily.of(container);
-        String sql = AgentSqlClassifier.stripTrailingDelimiter(AgentArgs.require(args, "sql"));
-        String index = AgentSqlClassifier.stripTrailingDelimiter(AgentArgs.require(args, "index"));
+        DBPDataSource dataSource = container.getDataSource();
+        String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "sql"));
+        String index = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "index"));
         JsonObject result = new JsonObject();
         result.addProperty("family", family.getId());
         if (family != DbFamily.POSTGRESQL) {
@@ -256,7 +257,6 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                 " has none in Chromite. Compare explainQuery before and after a real index (changeSchema createIndex, confirmed by the user) instead.");
             return result;
         }
-        DBPDataSource dataSource = container.getDataSource();
         if (dataSource != null && QueryTools.splitScript(dataSource, sql).size() > 1) {
             throw new AIToolArgumentException("Pass exactly one statement in 'sql'");
         }
@@ -841,13 +841,13 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             if (dataSource != null && QueryTools.splitScript(dataSource, AgentSqlClassifier.trimTrailingDelimiter(dataSource, sql)).size() > 1) {
                 throw new AIToolArgumentException("Pass exactly one statement");
             }
-            requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+            requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql));
             if (container != null) {
-                requireMeasured(DbFamily.of(container), dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+                requireMeasured(DbFamily.of(container), dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql));
             }
         }
         AgentSqlClassifier.Verdict verdict = sql == null ? null
-            : AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+            : AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql));
         if (verdict == null || verdict.readOnly()) {
             return AIToolAccess.READ;
         }
@@ -876,14 +876,14 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         for (String name : sqlArguments) {
             String sql = AgentArgs.getString(arguments, name);
             if (sql != null && plannerMayExecute(family, dataSource, sql)) {
-                requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+                requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql));
                 access = AIToolAccess.WRITE;
                 continue;
             }
             if (sql == null || !plannedRolledBack(family, dataSource, sql)) {
                 continue;
             }
-            requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+            requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql));
             access = AIToolAccess.WRITE;
         }
         return access;
@@ -907,7 +907,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         if (!mariaDb && !mySql) {
             return false;
         }
-        String text = AgentSqlClassifier.stripTrailingDelimiter(sql);
+        String text = AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql);
         // EXPLAIN takes one statement: for several the server answers with a syntax error in either transaction
         if (dataSource != null && QueryTools.splitScript(dataSource, text).size() > 1) {
             return false;
@@ -951,7 +951,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         if (!plannedByDriver(family, dataSource)) {
             return false;
         }
-        String text = AgentSqlClassifier.stripTrailingDelimiter(sql);
+        String text = AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql);
         return QueryTools.splitScript(dataSource, text).size() <= 1 && !AgentSqlClassifier.classify(dataSource, text).readOnly();
     }
 

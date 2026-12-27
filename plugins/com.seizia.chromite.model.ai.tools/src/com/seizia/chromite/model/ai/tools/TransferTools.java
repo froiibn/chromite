@@ -152,7 +152,7 @@ public class TransferTools extends AgentTool
         long[] written = new long[1];
         CellCuts cuts = new CellCuts();
         AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
-            String sql = sqlArg != null ? AgentSqlClassifier.stripTrailingDelimiter(sqlArg)
+            String sql = sqlArg != null ? AgentSqlClassifier.stripTrailingDelimiter(dataSource, sqlArg)
                 : "SELECT * FROM " + AgentNames.resolve(connection, family, table).quoted(dataSource);
             QueryTools.requireReadOnly(dataSource, sql, "exportData");
             try (Statement statement = connection.createStatement()) {

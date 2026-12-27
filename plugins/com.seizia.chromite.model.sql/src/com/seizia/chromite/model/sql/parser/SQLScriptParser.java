@@ -99,6 +99,8 @@ import java.util.*;
  *   블록 토글을 함께 가진 방언, 지금은 PostgreSQL 계열뿐이다(결함 522, docs/chromite/swing-query-commands.md "PostgreSQL 스크립트 나누기")
  * - 2026-12-27 Chromite: 홀로 있는 CR을 CRLF로 바꾸는 일({@link #fixLineFeeds})에서 문자열, 따옴표 이름, 달러 따옴표 본문, 여러 줄 주석을 뺌.
  *   문장 전체를 바꾸어, 스크립트에 적힌 값과 다른 값이 말없이 저장됐다(앱 변경 858, docs/chromite/model-fixes.md "문자열 안의 홀로 있는 CR")
+ * - 2026-12-27 Chromite: 파서의 문장이 아니라 원문을 보내는 길도 그 일을 하도록 {@link #fixLineFeeds(DBPDataSource, String)}를 공개함
+ *   (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  */
 public class SQLScriptParser {
 
@@ -738,6 +740,16 @@ public class SQLScriptParser {
         return fixed.append(SQLUtils.fixLineFeeds(text.substring(written))).toString();
     }
 
+    /**
+     * What the parser does to the line ends of its statements, for a text that is sent as it is given: the server then reads
+     * the statement that the app's checks and the user read. The sender judges and sends the result.
+     */
+    @NotNull
+    public static String fixLineFeeds(@NotNull DBPDataSource dataSource, @NotNull String sql) {
+        // The usual text needs no parser
+        return SQLUtils.fixLineFeeds(sql).equals(sql) ? sql : fixLineFeeds(createParserContext(dataSource, sql), sql);
+    }
+
     private static int countLineFeeds(@NotNull final IDocument document, final int offset, final int length) {
         int lfCount = 0;
         try {
@@ -1216,6 +1228,12 @@ public class SQLScriptParser {
 
     @NotNull
     public static List<SQLScriptElement> parseScript(@NotNull DBPDataSource dataSource, @NotNull String sqlScriptContent) {
+        return SQLScriptParser.extractScriptQueries(
+            createParserContext(dataSource, sqlScriptContent), 0, sqlScriptContent.length(), true, false, true);
+    }
+
+    @NotNull
+    private static SQLParserContext createParserContext(@NotNull DBPDataSource dataSource, @NotNull String sqlScriptContent) {
         SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
         syntaxManager.init(dataSource.getSQLDialect(), dataSource.getContainer().getPreferenceStore());
         SQLRuleManager ruleManager = new SQLRuleManager(syntaxManager);
@@ -1223,8 +1241,7 @@ public class SQLScriptParser {
 
         Document sqlDocument = new Document(sqlScriptContent);
 
-        SQLParserContext parserContext = new SQLParserContext(dataSource, syntaxManager, ruleManager, sqlDocument);
-        return SQLScriptParser.extractScriptQueries(parserContext, 0, sqlScriptContent.length(), true, false, true);
+        return new SQLParserContext(dataSource, syntaxManager, ruleManager, sqlDocument);
     }
 
     @NotNull

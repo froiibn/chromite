@@ -76,6 +76,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-27 고치거나 지울 행의 키를 방언의 {@link SQLDialect#getRowKeyOperand}로 비교 (작업 848,
  *   docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값")
+ * - 2026-12-27 필터의 조건 글에서 CR로 끝낸 줄 주석이 뒤의 조건을 삼키지 않게 함 (작업 860,
+ *   docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -210,7 +212,7 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         }
         SQLUtils.appendQueryOrder(dataSource, query, tableAlias, dataFilter);
 
-        String sqlQuery = query.toString();
+        String sqlQuery = SQLScriptParser.fixLineFeeds(dataSource, query.toString());
         statistics.setQueryText(sqlQuery);
         checkReadOnly(dataSource, sqlQuery, dataFilter);
 
@@ -350,11 +352,12 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         } catch (DBException e) {
             throw new DBCException("Can't generate query conditions", e, session.getExecutionContext());
         }
-        checkReadOnly(getDataSource(), query.toString(), dataFilter);
+        String sqlQuery = SQLScriptParser.fixLineFeeds(getDataSource(), query.toString());
+        checkReadOnly(getDataSource(), sqlQuery, dataFilter);
         monitor.subTask(ModelMessages.model_jdbc_fetch_table_row_count);
         try (DBCStatement dbStat = session.prepareStatement(
             DBCStatementType.QUERY,
-            query.toString(),
+            sqlQuery,
             false, false, false))
         {
             dbStat.setStatementSource(source);
