@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDEndOfDayValue;
 import com.seizia.chromite.model.data.DBDExactTime;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
@@ -55,6 +56,7 @@ import java.util.Date;
  *   준다(작업 906, docs/chromite/mysql-zero-dates.md).
  * - 2026-12-28 다른 DB에서 온 시각과 SQL 글에 밀리초보다 작은 자리도 씀. 시각의 SQL 글에는 소수 초가 아예 없었다(작업 1001,
  *   docs/chromite/exact-times.md).
+ * - 2026-12-28 PostgreSQL의 24:00:00을 그대로 저장. 23:59:59로 저장됐다(작업 1018, docs/chromite/exact-times.md).
  */
 public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
@@ -136,6 +138,9 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
             catch (SQLException e) {
                 throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
             }
+        } else if (value instanceof DBDEndOfDayValue && type.getTypeID() == Types.TIME) {
+            // TIME has 24:00:00, but no zone
+            super.bindValueObject(session, statement, type, index, DBDEndOfDayValue.withoutOffset().toString());
         } else {
             super.bindValueObject(session, statement, type, index, value);
         }
