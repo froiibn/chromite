@@ -73,7 +73,7 @@ import java.util.List;
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-27 일부만 적용하고 취소되면 적용한 문장과 적용하지 않은 문장을 알리고, 창은 열어 둠 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
- * - 2026-12-27 열어 둔 창이 이미 적용한 문장을 다시 보내지 않음({@link #withoutApplied}). 실패하면 앞에 적용된 문장도 알림
+ * - 2026-12-27 열어 둔 창이 이미 적용한 문장을 다시 보내지 않음({@link ScriptPreviewDialog#withoutApplied}). 실패하면 앞에 적용된 문장도 알림
  *   (작업 839, docs/chromite/swing-security.md "일부만 적용된 뒤")
  */
 final class SecurityCommands {
@@ -228,7 +228,7 @@ final class SecurityCommands {
         @Nullable DBNDatabaseNode refreshNode,
         @Nullable DBSObject refreshParentOf
     ) {
-        List<SecurityStatement> statements = withoutApplied(owner, title, script, applied);
+        List<SecurityStatement> statements = ScriptPreviewDialog.withoutApplied(owner, title, script, applied);
         if (statements == null) {
             return ApplyResult.NOT_EXECUTED;
         }
@@ -287,27 +287,6 @@ final class SecurityCommands {
     }
 
     /**
-     * The statements still to send. The script is always the way from the state the window read to the edited one: when it
-     * begins with the statements that stayed, the rest of it leads on from there. When it does not (the user changed
-     * something that is already applied), no statement of it would undo that, so the window has to be opened again.
-     *
-     * @return null (after telling the user) if the window has to be opened again
-     */
-    @Nullable
-    private static List<SecurityStatement> withoutApplied(
-        @NotNull Component owner,
-        @NotNull String title,
-        @NotNull List<SecurityStatement> script,
-        @NotNull List<SecurityStatement> applied
-    ) {
-        if (script.size() < applied.size() || !script.subList(0, applied.size()).equals(applied)) {
-            JOptionPane.showMessageDialog(owner, SecurityMessages.security_error_already_applied, title, JOptionPane.WARNING_MESSAGE);
-            return null;
-        }
-        return script.subList(applied.size(), script.size());
-    }
-
-    /**
      * Shows the script that OK would send, without Execute ("Script" button).
      *
      * @param applied the statements that stayed from earlier calls of {@link #applyScript}
@@ -320,7 +299,7 @@ final class SecurityCommands {
         @NotNull List<SecurityStatement> applied,
         @NotNull ObjectExplorerPanel.QueryWindows queryWindows
     ) {
-        List<SecurityStatement> statements = withoutApplied(owner, title, script, applied);
+        List<SecurityStatement> statements = ScriptPreviewDialog.withoutApplied(owner, title, script, applied);
         if (statements == null) {
             return;
         }

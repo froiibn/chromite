@@ -18,12 +18,14 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.ui.swing.internal.SchedulerMessages;
+import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -41,6 +43,8 @@ import java.util.Objects;
  * - 2026-11-28 스크립트를 여는 쿼리 창이 실행과 같은 DB에서 돈다({@code Backend.location}) (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-27 일부만 적용하고 취소되면 적용한 문과 하지 않은 문을 알림 (작업 838, docs/chromite/swing-job-schedulers.md "실행 중 취소")
+ * - 2026-12-27 일부만 적용된 뒤의 확인이 적용한 문을 다시 보내지 않고, 적용된 것을 바꿨으면 창을 다시 열라고 알림({@link #getRemaining}).
+ *   실패하면 앞에 적용된 문도 알림 (작업 847, docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
 
@@ -50,6 +54,8 @@ abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     @Nullable
     private List<String> statements;
+    /** What stayed from a run that failed or was canceled in the middle */
+    private final List<String> applied = new ArrayList<>();
 
     /**
      * @param refreshNode explorer node read again after a successful run (the folder or the scheduler node), or null
@@ -81,9 +87,21 @@ abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
         return null;
     }
 
+    /**
+     * The statements still to send ({@link ScriptPreviewDialog#withoutApplied}), or null after telling the user to open the
+     * job again.
+     */
+    @Nullable
+    private List<String> getRemaining() {
+        return ScriptPreviewDialog.withoutApplied(this, getTitle(), buildStatements(), applied);
+    }
+
     @Override
     protected boolean confirmRun() {
-        List<String> built = buildStatements();
+        List<String> built = getRemaining();
+        if (built == null) {
+            return false;
+        }
         if (built.isEmpty()) {
             // Nothing changed: OK just closes, as in the property dialogs this one follows
             dispose();
@@ -115,13 +133,8 @@ abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
     @NotNull
     @Override
     protected TaskRun prepareRun() {
-        List<String> run = statements == null ? buildStatements() : statements;
+        List<String> run = Objects.requireNonNull(statements);
         return monitor -> backend.execute(monitor, run, this::appendMessage);
-    }
-
-    @Override
-    protected boolean isCancelReported() {
-        return true;
     }
 
     @Override
@@ -129,6 +142,19 @@ abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
         List<String> run = Objects.requireNonNull(statements);
         ScriptPreviewDialog.showCanceled(this, getTitle(), backend.formatScript(run.subList(0, appliedCount)),
             backend.formatScript(run.subList(appliedCount, run.size())));
+        stayed(appliedCount);
+    }
+
+    @Override
+    protected void runFailed(@NotNull Throwable error) {
+        int appliedCount = SchedulerCommands.getAppliedCount(error);
+        if (appliedCount > 0) {
+            stayed(appliedCount);
+        }
+    }
+
+    private void stayed(int appliedCount) {
+        applied.addAll(Objects.requireNonNull(statements).subList(0, appliedCount));
         backend.changed();
         SchedulerCommands.refreshNode(refreshNode);
     }
@@ -151,15 +177,22 @@ abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
     protected String getErrorText(@NotNull Throwable error) {
         String text = super.getErrorText(error);
         String statement = SchedulerCommands.getFailedStatement(error);
-        return statement == null ? text : text + "\n\n" + NLS.bind(SchedulerMessages.scheduler_failed_statement, statement); //$NON-NLS-1$
+        if (statement == null) {
+            return text;
+        }
+        int appliedCount = SchedulerCommands.getAppliedCount(error);
+        return text + "\n\n" + (appliedCount == 0 //$NON-NLS-1$
+            ? NLS.bind(SchedulerMessages.scheduler_failed_statement, statement)
+            : NLS.bind(ToolsMessages.script_failed_partial,
+                backend.formatScript(Objects.requireNonNull(statements).subList(0, appliedCount)).strip(), statement));
     }
 
     @NotNull
     @Override
     protected List<Action> getScriptActions() {
         return createSqlScriptActions(queryWindows, backend.location(), () -> {
-            List<String> built = buildStatements();
-            return built.isEmpty() ? "-- " + SchedulerMessages.scheduler_no_changes + "\n" : backend.formatScript(built); //$NON-NLS-1$ //$NON-NLS-2$
+            List<String> built = getRemaining();
+            return built == null ? null : built.isEmpty() ? "-- " + SchedulerMessages.scheduler_no_changes + "\n" : backend.formatScript(built); //$NON-NLS-1$ //$NON-NLS-2$
         });
     }
 }

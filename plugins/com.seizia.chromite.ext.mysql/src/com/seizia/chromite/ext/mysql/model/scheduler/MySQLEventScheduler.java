@@ -62,6 +62,7 @@ import java.util.function.Consumer;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
  * - 2026-12-27 {@link #execute}가 취소를 정상 종료로 돌려주지 않고, 앞의 문장이 남으면 몇 개인지 알림 (작업 838,
  *   docs/chromite/swing-job-schedulers.md "실행 중 취소")
+ * - 2026-12-27 이벤트를 바꾼 뒤 세션을 되돌리는 {@code SET}만 실패하면 성공으로 끝남: 바꾼 것은 남아 있다 (작업 847, 같은 절)
  */
 public final class MySQLEventScheduler {
 
@@ -232,6 +233,10 @@ public final class MySQLEventScheduler {
                     if (changed && monitor.isCanceled() && DBExecUtils.isExecutionCanceled(dataSource, e)) {
                         // The cancel stopped this statement: only the ones before it stay
                         throw new CanceledChangesException(executed);
+                    } else if (changed && isSessionOnly(statements.subList(executed, statements.size()))) {
+                        // The event is changed; what is left concerns the connection that is closed now
+                        log.debug("Setting the session back failed", e); //$NON-NLS-1$
+                        break;
                     }
                     throw MySQLEventSchedulerException.wrap(e, dataSource, statement);
                 }

@@ -41,7 +41,6 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
- * - 2026-12-27 커밋하는 중에 온 취소는 성공으로 끝남 (작업 838, docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 abstract class AgentObjectDialog extends DatabaseTaskDialog {
 
@@ -101,11 +100,6 @@ abstract class AgentObjectDialog extends DatabaseTaskDialog {
     protected TaskRun prepareRun() {
         List<String> run = statements == null ? buildStatements() : statements;
         return monitor -> SQLServerAgentManager.execute(monitor, agent.getDataSource(), run, this::appendMessage);
-    }
-
-    @Override
-    protected boolean isCancelReported() {
-        return true;
     }
 
     @NotNull

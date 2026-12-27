@@ -72,6 +72,8 @@ import java.util.function.Supplier;
  * - 2026-12-27 결과 표 저장 확인의 스크립트와 단추 사이에 되돌리기 스크립트의 확인란({@link UndoScriptRow})을 둘 자리 (작업 766,
  *   docs/chromite/undo-script.md "결과 표의 저장")
  * - 2026-12-27 {@link #showCanceled}: 일부만 적용하고 취소된 스크립트의 알림 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
+ * - 2026-12-27 {@link #withoutApplied}: 이미 적용한 문장을 뺀 스크립트. 보안 창과 작업 창이 같은 규칙을 씀 (작업 847,
+ *   docs/chromite/swing-security.md "일부만 적용된 뒤")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -355,5 +357,22 @@ final class ScriptPreviewDialog extends JDialog {
     static void showCanceled(@NotNull Component owner, @NotNull String title, @NotNull String appliedScript, @NotNull String notAppliedScript) {
         JOptionPane.showMessageDialog(owner, SwingPlatformUI.createMessageComponent(
             NLS.bind(ToolsMessages.script_canceled_partial, appliedScript.strip(), notAppliedScript.strip())), title, JOptionPane.WARNING_MESSAGE);
+    }
+
+    /**
+     * The statements still to send from a window that stayed open after a part of its script was applied. The script is
+     * always the way from the state the window read to the edited one: when it begins with the statements that stayed, the
+     * rest of it leads on from there. When it does not (the user changed something that is already applied), no statement of
+     * it would undo that, so the window has to be opened again.
+     *
+     * @return null (after telling the user) if the window has to be opened again
+     */
+    @Nullable
+    static <T> List<T> withoutApplied(@NotNull Component owner, @NotNull String title, @NotNull List<T> script, @NotNull List<T> applied) {
+        if (script.size() < applied.size() || !script.subList(0, applied.size()).equals(applied)) {
+            JOptionPane.showMessageDialog(owner, ToolsMessages.script_already_applied, title, JOptionPane.WARNING_MESSAGE);
+            return null;
+        }
+        return script.subList(applied.size(), script.size());
     }
 }

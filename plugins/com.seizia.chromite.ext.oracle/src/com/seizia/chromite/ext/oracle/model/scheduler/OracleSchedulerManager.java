@@ -67,6 +67,7 @@ import java.util.function.Consumer;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
  * - 2026-12-27 {@link #execute}가 취소를 정상 종료로 돌려주지 않고, 앞의 문장이 남으면 몇 개인지 알림 (작업 838,
  *   docs/chromite/swing-job-schedulers.md "실행 중 취소")
+ * - 2026-12-27 실패도 앞의 문장이 몇 개 남았는지 알림({@link OracleSchedulerException#getAppliedCount}) (작업 847, 같은 절)
  */
 public final class OracleSchedulerManager {
 
@@ -467,7 +468,7 @@ public final class OracleSchedulerManager {
                         // The cancel stopped this statement: only the ones before it stay
                         throw new CanceledChangesException(applied);
                     }
-                    throw OracleSchedulerException.wrap(e, dataSource, statement);
+                    throw OracleSchedulerException.wrap(e, dataSource, statement, applied);
                 }
                 applied++;
                 monitor.worked(1);

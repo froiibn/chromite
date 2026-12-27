@@ -71,6 +71,8 @@ import java.util.*;
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-25 Chromite: 도구를 시작하기 전에 클라이언트 파일을 내려받던 단계를 지움(작업 714,
  *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
+ * - 2026-12-27 Chromite: 취소로 끝낸 도구는 종료 코드의 오류가 아니라 중단으로 끝남
+ *   (작업 847, docs/chromite/swing-backup-restore.md "작업 창의 끝")
  */
 public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
@@ -255,13 +257,19 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             monitor.subTask("Executing");
             Thread.sleep(100);
 
+            boolean stopped = false;
             for (; ; ) {
                 Thread.sleep(100);
-                if (monitor.isCanceled()) {
+                if (monitor.isCanceled() && process.isAlive()) {
                     process.destroy();
+                    stopped = true;
                 }
                 try {
                     final int exitCode = process.exitValue();
+                    if (stopped && exitCode != 0) {
+                        // The exit code of a tool that was stopped here is not an error of the tool
+                        throw new InterruptedException();
+                    }
                     validateErrorCode(exitCode);
                 } catch (IllegalThreadStateException e) {
                     // Still running

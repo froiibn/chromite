@@ -23,7 +23,6 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -34,6 +33,7 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import com.seizia.chromite.utils.GeneralUtils;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
@@ -70,6 +70,8 @@ import java.util.List;
  * - 2026-12-07 단일 연결의 수동 커밋 기본 문맥에 잃을 것이 있는 트랜잭션이 있으면 {@link #execute}가 자동 커밋을 켜지 않고 거절(앱 변경 299).
  *   전에는 {@code setAutoCommit(true)}가 쿼리 창의 커밋하지 않은 변경을 묻지 않고 커밋했다 (docs/chromite/swing-backup-restore.md "실행과 진행 메시지")
  * - 2026-12-21 Chromite: 진행 글의 배치(200자)를 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-27 Chromite: 일괄 처리 사이의 취소를 {@link DBInterruptedException}으로 알림. 창이 취소와 다른 오류를 가른다
+ *   (작업 847, docs/chromite/swing-backup-restore.md "작업 창의 끝")
  */
 public final class SQLServerBackupRestore {
 
@@ -376,7 +378,9 @@ public final class SQLServerBackupRestore {
      * Runs the batches one after another on an own connection, passing the server messages to the listener.
      * Stops at the first failing batch.
      *
-     * @throws DBException the failing batch's error (its message includes all server error messages)
+     * @throws DBInterruptedException canceled between two batches
+     * @throws DBException            the failing batch's error (its message includes all server error messages); a cancel
+     *                                during a batch ends it with the driver's error of a canceled statement
      */
     public static void execute(
         @NotNull DBRProgressMonitor monitor,
@@ -401,7 +405,7 @@ public final class SQLServerBackupRestore {
             try {
                 for (String batch : batches) {
                     if (monitor.isCanceled()) {
-                        throw new DBCException("Canceled"); //$NON-NLS-1$
+                        throw new DBInterruptedException("Canceled by the user"); //$NON-NLS-1$
                     }
                     monitor.subTask(GeneralUtils.truncateText(batch, 200));
                     executeBatch(monitor, connection, batch, listener);
