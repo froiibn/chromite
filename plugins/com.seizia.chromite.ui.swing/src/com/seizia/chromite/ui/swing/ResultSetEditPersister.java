@@ -84,10 +84,14 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * 결과 표의 바뀐 내용을 DB에 저장한다. 모델 계층의 저장 엔진 {@link DBDResultSetDataUpdater}를 상속한다.
@@ -195,6 +199,8 @@ import java.util.function.Consumer;
  *   (작업 768)
  * - 2026-12-27 "자식 행도 삭제" 상자를 외래 키로 참조될 때만 보임. 파티션이나 상속하는 테이블만 있어도 보였다
  *   (작업 819, docs/chromite/swing-grid-editing.md "파티션과 상속하는 테이블")
+ * - 2026-12-27 저장되지 않은 행과 저장되었는지 알 수 없는 행을 저장된 행과 나누어 넘김({@link Outcome#notSaved}). 그런 행이 있으면 저장하고 커밋의
+ *   커밋을 하지 않는다 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -205,7 +211,9 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
      *
      * @param error          the first error, or null if everything was saved
      * @param executedRows   rows whose statements ran and stay applied
-     * @param zeroRowChanges statements that changed no rows
+     * @param notSaved       rows whose statement ran but which the database does not have as sent: they stay pending
+     * @param unknownRows    rows of which that is not known: they stay pending too
+     * @param zeroRowChanges deletes of child rows that changed no rows
      * @param transaction    how the changes were committed
      * @param rollback       what a failed save in a transaction undid; for a save transaction only {@code FAILED} (its
      *                       statements are still in the session's transaction) or {@code NONE}
@@ -227,6 +235,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         int inserted,
         int updated,
         int deleted,
+        int notSaved,
+        int unknownRows,
         int zeroRowChanges,
         @NotNull TransactionMode transaction,
         @NotNull FailedSaveRollback rollback,
@@ -269,7 +279,6 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         }
     }
 
-    private int zeroRowChanges;
     // The INSERT that asked for its generated keys, until it has run
     @Nullable
     private StatementInfo keyStatement;
@@ -291,8 +300,6 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     private UndoScripts.File undoFile;
     @Nullable
     private SQLUndoRowChanges.Saved undoRows;
-    // The rows the database reported for each statement that ran, in the order they ran
-    private final List<Long> changedCounts = new ArrayList<>();
 
     ResultSetEditPersister(@NotNull ResultSetEditModel model) {
         super(model, model.getExecutionContext());
@@ -552,6 +559,12 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
 
     @Nullable
     @Override
+    protected Object getGeneratedValue(@NotNull DBDDataStatementInfo statement, @NotNull DBDAttributeBinding attribute) {
+        return ((StatementInfo) statement).updatedCells.get(attribute.getOrdinalPosition());
+    }
+
+    @Nullable
+    @Override
     protected DBDDataReceiver getKeyReceiver(@NotNull DBDDataStatementInfo statement) {
         keyStatement = statement instanceof StatementInfo info ? info : null;
         return keyStatement == null ? null : new KeyDataReceiver(keyStatement);
@@ -562,15 +575,19 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         // Called after each statement: only the one that just ran may lose its key
         StatementInfo inserted = keyStatement;
         keyStatement = null;
-        if (statistics.getRowsUpdated() == 0) {
-            zeroRowChanges++;
-            if (inserted != null && inserted.getEntity() instanceof DBDPseudoAttributeContainer) {
-                // SQLite gives the key of the row it inserted last, also when this INSERT added none (ON CONFLICT IGNORE).
-                // Not for every database: SQL Server reports the count of a trigger first, which may be zero
-                inserted.updatedCells.clear();
-            }
+        if (statistics.getRowsUpdated() == 0 && inserted != null && inserted.getEntity() instanceof DBDPseudoAttributeContainer) {
+            // SQLite gives the key of the row it inserted last, also when this INSERT added none (ON CONFLICT IGNORE).
+            // Not for every database: the driver may have given the count of a trigger, which may be zero
+            inserted.updatedCells.clear();
         }
-        changedCounts.add(statistics.getRowsUpdated());
+    }
+
+    /**
+     * After a save job: every change is known to be saved.
+     */
+    boolean isEverythingSaved() {
+        return Stream.of(deleteStatements, insertStatements, updateStatements).flatMap(List::stream)
+            .allMatch(StatementInfo::isExecuted);
     }
 
     @Override
@@ -645,11 +662,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
 
         @Override
         public long getChangedRows(@NotNull DBDDataStatementInfo statement) {
-            // The order of the engine
-            List<StatementInfo> statements = new ArrayList<>(deleteStatements);
-            statements.addAll(insertStatements);
-            statements.addAll(updateStatements);
-            return changedCounts.size() == statements.size() ? changedCounts.get(statements.indexOf(statement)) : -1;
+            return statement.getChangedRows();
         }
     }
 
@@ -682,8 +695,6 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @Nullable
         @Override
         protected Throwable executeUpdate(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) {
-            zeroRowChanges = 0;
-            changedCounts.clear();
             undoChanges = null;
             undoFile = null;
             undoRows = null;
@@ -753,7 +764,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 // Canceled after every statement ran, before the commit: the statements stay in the open transaction
                 // (saved there, as after a failed commit) and nothing is committed
                 commitError = new DBCException("Commit was canceled");
-            } else if (error == null && commit && transaction == TransactionMode.OPEN_TRANSACTION) {
+            } else if (error == null && commit && transaction == TransactionMode.OPEN_TRANSACTION && isEverythingSaved()) {
                 // Save and Commit: the user's command commits the open transaction, the saved statements with it
                 try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Commit results save")) {
                     if (txnManager.isAutoCommit()) {
@@ -873,15 +884,33 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             int inserted = 0;
             int updated = 0;
             int deleted = 0;
+            int zeroRowChanges = 0;
+            Set<ResultSetEditModel.Row> notSaved = new HashSet<>();
+            Set<ResultSetEditModel.Row> unknown = new HashSet<>();
             if (keepExecuted) {
+                // The statements of a row (one for each table of a join): the row is saved when all of them are
+                Set<ResultSetEditModel.Row> saved = new LinkedHashSet<>();
+                Set<ResultSetEditModel.Row> pending = new HashSet<>();
                 for (List<StatementInfo> statements : List.of(deleteStatements, insertStatements, updateStatements)) {
                     for (StatementInfo statement : statements) {
-                        // A child row's delete (delete cascade) does not save the result row it was found under
-                        if (statement.isExecuted() && !statement.isCascade() && !executedRows.contains(statement.row)) {
-                            executedRows.add(statement.row);
+                        if (statement.isCascade()) {
+                            // A child row's delete (delete cascade) does not save the result row it was found under
+                            zeroRowChanges += statement.getChangedRows() == 0 ? 1 : 0;
+                        } else if (statement.isExecuted()) {
+                            saved.add(statement.row);
+                        } else {
+                            pending.add(statement.row);
+                            if (statement.getResult() == DBDDataStatementInfo.Result.NOT_SAVED) {
+                                notSaved.add(statement.row);
+                            } else if (statement.getResult() == DBDDataStatementInfo.Result.UNKNOWN) {
+                                unknown.add(statement.row);
+                            }
                         }
                     }
                 }
+                saved.removeAll(pending);
+                unknown.removeAll(notSaved);
+                executedRows.addAll(saved);
                 // Statistics without executed statements report -1
                 inserted = (int) Math.max(0, getInsertStats().getRowsUpdated());
                 updated = (int) Math.max(0, getUpdateStats().getRowsUpdated());
@@ -890,7 +919,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             List<StatementInfo> keyStatements = keepExecuted ? new ArrayList<>(insertStatements) : List.of();
             FailedSaveRollback rollback = transaction != TransactionMode.SAVE_TRANSACTION ? getFailedSaveRollback()
                 : saveRollbackFailed ? FailedSaveRollback.FAILED : FailedSaveRollback.NONE;
-            Outcome outcome = new Outcome(error, executedRows, inserted, updated, deleted, zeroRowChanges, transaction,
+            Outcome outcome = new Outcome(error, executedRows, inserted, updated, deleted,
+                notSaved.size(), unknown.size(), zeroRowChanges, transaction,
                 rollback, committed, commitError, failedCommit, connectionLost, manualCommit, () -> {
                     // Generated keys of the inserted rows, as SWT reflectKeysUpdate
                     for (StatementInfo statement : keyStatements) {

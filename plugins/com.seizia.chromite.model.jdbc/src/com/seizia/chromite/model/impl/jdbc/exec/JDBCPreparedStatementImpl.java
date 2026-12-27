@@ -47,6 +47,10 @@ import java.util.Map;
 /**
  * Manageable prepared statement.
  * Stores information about execution in query manager and operated progress monitor.
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 생성자를 하위 클래스에 엶. SQL Server의 문장이 새 행의 키를 따로 찾는다 (작업 930, docs/chromite/swing-grid-editing.md
+ *   "행을 바꾸지 못한 저장")
  */
 public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> extends JDBCStatementImpl<STATEMENT> implements JDBCPreparedStatement {
 
@@ -77,7 +81,7 @@ public class JDBCPreparedStatementImpl<STATEMENT extends PreparedStatement> exte
         }
     }
 
-    JDBCPreparedStatementImpl(
+    protected JDBCPreparedStatementImpl(
         @NotNull JDBCSession connection,
         @NotNull JDBCObjectSupplier<STATEMENT> stmtSupplier,
         @Nullable String query,

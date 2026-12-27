@@ -64,6 +64,9 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "넣은 행의 수")
  * - 2026-12-27 Chromite: 서버가 말없이 다른 값으로 저장할 값을 실행하기 전에 거절함({@link #checkWrittenValues}) (작업 937,
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-27 Chromite: 한 행씩 실행할 때 문장 자신의 행 수를 문장에게 물음({@link DBCStatement#readOwnUpdateCount}). SQL Server는 트리거의 행 수를
+ *   먼저 알려 그 수가 문장의 것으로 쓰였고, 그 뒤에 온 트리거의 오류는 아무도 읽지 않아 되돌려진 행이 저장된 것으로 보였다 (작업 930,
+ *   docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -281,7 +284,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                             applied = rowIndex + 1;
                             statistics.addExecuteTime(System.currentTimeMillis() - startTime);
 
-                            countRows(statistics, 1, statement.getUpdateRowCount());
+                            long updatedRows = statement.getUpdateRowCount();
 
                             // Read keys
                             if (keysReceiver != null) {
@@ -291,6 +294,12 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                                     log.warn("Error reading auto-generated keys", e);
                                 }
                             }
+
+                            // An error met here (a trigger that failed after its first count) is one of this row
+                            applied = rowIndex;
+                            updatedRows = statement.readOwnUpdateCount(updatedRows);
+                            applied = rowIndex + 1;
+                            countRows(statistics, 1, updatedRows);
                         }
                     } else {
                         String queryString = formatQueryParameters(session, statement.getQueryString(), handlers, rowValues);

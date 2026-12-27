@@ -35,18 +35,27 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
+import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
+import com.seizia.chromite.model.struct.rdb.DBSTable;
+import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
+import com.seizia.chromite.model.struct.rdb.DBSTrigger;
+import com.seizia.chromite.model.struct.rdb.DBSView;
 import com.seizia.chromite.model.virtual.DBVEntityConstraint;
+import org.jkiss.utils.CommonUtils;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 
 /**
@@ -100,12 +109,14 @@ import java.util.StringJoiner;
  *   행의 값과 새 키를 읽는다. 오류는 실패한 문장처럼 저장을 되돌린다 (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
  * - 2026-12-27 기본 키가 아닌 고유 키로 고치거나 지우기 전에 그 키의 행 수를 세고 여럿이면 저장을 실패로 끝냄({@link #checkKey}). 테이블
  *   일부에만 고유한 인덱스(부분 인덱스, 열과 콜레이션이 다른 인덱스)도 키로 쓰여, 한 행을 고치면 다른 행까지 바뀌었다. 문장이 바꾼 행 수로
- *   보지 않는 것은 SQL Server가 트리거가 바꾼 행 수를 먼저 돌려주기 때문이다 (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ *   보지 않는 것은 트리거가 있으면 그 수가 다른 문장의 것일 수 있기 때문이다 (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-27 상속하는 테이블이 있는 테이블({@link DBSDataManipulator#FEATURE_DATA_INHERITED_ROWS})은 기본 키의 행 수도 셈. PostgreSQL의 기본 키는
  *   INHERITS로 상속하는 테이블의 행에 걸리지 않아, 한 행을 고치거나 지우면 같은 키 값의 상속 행까지 바뀌었다 (작업 820, 같은 문서)
  * - 2026-12-27 기본 키라도 값이 NULL이거나 DB가 한 행을 보장하지 않으면({@link DBSEntityConstraint#canMatchSeveralRows}) 행 수를 셈. 꺼진
  *   제약 조건, 유효하지 않은 인덱스, 비교가 더 느슨한 콜레이션의 기본 키로 고치거나 지우면 다른 행까지 바뀌었다. 첫 문장 앞의 일(되돌리기
  *   스크립트의 읽기)이 그런 키 때문에 실패하면 그 오류 대신 키의 오류를 알림({@link #findKeyError}) (작업 828, 같은 문서)
+ * - 2026-12-27 오류 없이 끝난 문장의 행이 저장되었는지 확인함({@link SavedRowCheck}). 0행을 바꾼 문장도 저장된 것으로 넘겨, 화면이 서버에 없는
+ *   값을 저장된 것으로 보였다 (작업 930, 같은 문서 "행을 바꾸지 못한 저장")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -166,6 +177,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     @Nullable
     private List<DeleteCascadePlanner.PlannedDelete> cascadePlan;
     private boolean cascadePlanDeep;
+    // The count of a DELETE may not tell of its row: a trigger is there, or another DELETE of this save may delete it too
+    private boolean rowsReadBeforeDelete;
 
     public DBDResultSetDataUpdater(@NotNull M model, @Nullable DBCExecutionContext executionContext) {
         this.model = model;
@@ -236,8 +249,12 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 for (DBDAttributeBinding changedAttr : changedAttrsForTable) {
                     if (!isVirtualColumn(changedAttr)) {
                         statement.getUpdateAttributes().add(new DBDAttributeValue(changedAttr, model.getCellValue(changedAttr, row)));
+                        if (changes != null) {
+                            statement.getLoadedAttributes().add(new DBDAttributeValue(changedAttr, changes.get(changedAttr)));
+                        }
                     }
                 }
+                statement.setCountMisleading(isCountMisleading(monitor, table));
 
                 List<DBDAttributeBinding> idColumns = rowIdentifier.getAttributes();
                 for (DBDAttributeBinding metaColumn : idColumns) {
@@ -279,9 +296,13 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         if (table == null) {
             throw new DBCException("Internal error: can't get single entity metadata, insert is not possible");
         }
+        boolean countMisleading = isCountMisleading(monitor, table);
+        boolean replaceable = countMisleading && isReplaceable(monitor, table);
         for (R row : addedRows) {
             loadFinalRowValues(row);
             T statement = getDataStatementInfo(DBSManipulationType.INSERT, row, table);
+            statement.setCountMisleading(countMisleading);
+            statement.setReplaceable(replaceable);
             DBDAttributeBinding docAttr = model.getDocumentAttribute();
             if (docAttr != null) {
                 statement.getKeyAttributes().add(new DBDAttributeValue(docAttr, getInsertDocumentValue(docAttr, row)));
@@ -336,10 +357,13 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         }
         DBSDataManipulator dataManipulator = getDataManipulator(rowIdentifier.getEntity());
         boolean supportsRI = dataManipulator.getDataSource().getInfo().supportsReferentialIntegrity();
+        boolean countMisleading = isCountMisleading(monitor, rowIdentifier.getEntity());
+        rowsReadBeforeDelete = countMisleading || deletedRows.size() > 1 && isDeletingOwnRows(monitor, rowIdentifier.getEntity());
 
         for (R row : deletedRows) {
             loadFinalRowValues(row);
             T statement = getDataStatementInfo(DBSManipulationType.DELETE, row, rowIdentifier.getEntity());
+            statement.setCountMisleading(countMisleading);
             List<DBDAttributeBinding> keyColumns = rowIdentifier.getAttributes();
             for (DBDAttributeBinding binding : keyColumns) {
                 statement.getKeyAttributes().add(getDeleteKeyAttributeValue(binding, row));
@@ -377,6 +401,51 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 && manipulator.isFeatureSupported(DBSDataManipulator.FEATURE_DATA_INHERITED_ROWS)
             || key.canMatchSeveralRows(monitor)
             || keyValues.stream().anyMatch(keyValue -> DBUtils.isNullValue(keyValue.getValue()));
+    }
+
+    /**
+     * Whether a count of changed rows does not prove a change ({@link DBDDataStatementInfo#isCountMisleading}).
+     */
+    private static boolean isCountMisleading(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) {
+        try {
+            return entity instanceof DBSView
+                || entity instanceof DBSTable table && !CommonUtils.isEmpty(table.getTriggers(monitor));
+        } catch (DBException e) {
+            log.debug("Can't read the triggers of " + entity.getName(), e);
+            return true;
+        }
+    }
+
+    /**
+     * Whether an INSTEAD OF trigger may run in place of a statement on the entity.
+     */
+    private static boolean isReplaceable(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) {
+        try {
+            return entity instanceof DBSView || entity instanceof DBSTable table
+                && CommonUtils.safeCollection(table.getTriggers(monitor)).stream().anyMatch(DBSTrigger::isInsteadOfTrigger);
+        } catch (DBException e) {
+            log.debug("Can't read the triggers of " + entity.getName(), e);
+            return true;
+        }
+    }
+
+    /**
+     * Whether deleting a row also deletes the rows of the table that refer to it.
+     */
+    private static boolean isDeletingOwnRows(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) {
+        try {
+            for (DBSEntityAssociation association : CommonUtils.safeCollection(entity.getAssociations(monitor))) {
+                if (association.getAssociatedEntity() == entity
+                    && association instanceof DBSTableForeignKey foreignKey
+                    && foreignKey.getDeleteRule() == DBSForeignKeyModifyRule.CASCADE) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (DBException e) {
+            log.debug("Can't read the foreign keys of " + entity.getName(), e);
+            return true;
+        }
     }
 
     /**
@@ -571,6 +640,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                     return keyError == null ? e : keyError;
                 }
             }
+            Set<DBDDataStatementInfo> foundRows = generateScript || !rowsReadBeforeDelete ? Set.of() : findRowsToDelete(session);
             for (DBDDataStatementInfo statement : deleteStatements) {
                 if (monitor.isCanceled()) {
                     return cancelStatements(session, generateScript);
@@ -589,9 +659,13 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                         )
                     ) {
                         Object[] attributes = new Object[statement.getKeyAttributes().size()];
-                        extractDataAndProcessBatch(session, options, statement, batch, attributes, deleteStats, generateScript);
+                        DBCStatistics bs = extractDataAndProcessBatch(session, options, statement, batch, attributes, generateScript);
+                        if (bs != null) {
+                            // The delete of a child row says nothing of the result row it was found under
+                            finishStatement(statement, bs, deleteStats, statement.isCascade() ? DBDDataStatementInfo.Result.SAVED
+                                : new SavedRowCheck(session, statement, bs.getRowsUpdated()).checkDelete(foundRows.contains(statement)));
+                        }
                     }
-                    processStatementChanges(statement);
                 } catch (DBException e) {
                     processStatementError(statement, session, generateScript);
                     return e;
@@ -621,10 +695,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                             // Notify rsv container about statement execute
                             this.notifyContainer(bs);
 
-                            insertStats.accumulate(bs);
+                            finishStatement(statement, bs, insertStats,
+                                new SavedRowCheck(session, statement, bs.getRowsUpdated()).checkInsert(getInsertedKey(statement)));
                         }
                     }
-                    processStatementChanges(statement);
                 } catch (DBException e) {
                     processStatementError(statement, session, generateScript);
                     return e;
@@ -651,9 +725,12 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                         for (int i = 0; i < statement.getUpdateAttributes().size(); i++) {
                             attributes[i] = statement.getUpdateAttributes().get(i).getValue();
                         }
-                        extractDataAndProcessBatch(session, options, statement, batch, attributes, updateStats, generateScript);
+                        DBCStatistics bs = extractDataAndProcessBatch(session, options, statement, batch, attributes, generateScript);
+                        if (bs != null) {
+                            finishStatement(statement, bs, updateStats,
+                                new SavedRowCheck(session, statement, bs.getRowsUpdated()).checkUpdate());
+                        }
                     }
-                    processStatementChanges(statement);
                 } catch (DBException e) {
                     processStatementError(statement, session, generateScript);
                     return e;
@@ -741,13 +818,70 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         return autocommit;
     }
 
-    private void extractDataAndProcessBatch(
+    /**
+     * The rows to delete that are there before the first DELETE.
+     */
+    @NotNull
+    private Set<DBDDataStatementInfo> findRowsToDelete(@NotNull DBCSession session) {
+        Set<DBDDataStatementInfo> found = new HashSet<>();
+        for (DBDDataStatementInfo statement : deleteStatements) {
+            if (!statement.isCascade() && new SavedRowCheck(session, statement, -1).isRowFound()) {
+                found.add(statement);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The key of the row that an INSERT added, from the values sent and those the database generated. Empty when not all of it
+     * is known.
+     */
+    @NotNull
+    private List<DBDAttributeValue> getInsertedKey(@NotNull DBDDataStatementInfo statement) {
+        DBDRowIdentifier identifier = model.getDefaultRowIdentifier();
+        List<DBDAttributeValue> key = new ArrayList<>();
+        for (DBDAttributeBinding attribute : identifier == null ? List.<DBDAttributeBinding>of() : identifier.getAttributes()) {
+            Object value = statement.getKeyAttributes().stream().filter(sent -> sent.getAttribute() == attribute)
+                .map(DBDAttributeValue::getValue).filter(sent -> !DBUtils.isNullValue(sent)).findFirst()
+                .orElseGet(() -> getGeneratedValue(statement, attribute));
+            if (DBUtils.isNullValue(value)) {
+                return List.of();
+            }
+            key.add(new DBDAttributeValue(attribute, value));
+        }
+        return key;
+    }
+
+    /**
+     * The value that the database generated for a new row, as far as the save has received it.
+     */
+    @Nullable
+    protected Object getGeneratedValue(@NotNull DBDDataStatementInfo statement, @NotNull DBDAttributeBinding attribute) {
+        return null;
+    }
+
+    private static void finishStatement(
+        @NotNull DBDDataStatementInfo statement,
+        @NotNull DBCStatistics statistics,
+        @NotNull DBCStatistics total,
+        @NotNull DBDDataStatementInfo.Result result
+    ) {
+        statement.setResult(result, statistics.getRowsUpdated());
+        if (statement.isExecuted()) {
+            total.accumulate(statistics);
+        }
+    }
+
+    /**
+     * @return what the statement did, null for a script
+     */
+    @Nullable
+    private DBCStatistics extractDataAndProcessBatch(
         @NotNull DBCSession session,
         @NotNull Map<String, Object> options,
         @NotNull DBDDataStatementInfo statement,
         @NotNull DBSDataManipulator.ExecuteBatch batch,
         @NotNull Object[] attributes,
-        @NotNull DBCStatistics stats,
         boolean generateScript
     ) throws DBException {
         if (!generateScript && statement.isKeyChecked()) {
@@ -766,13 +900,12 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         batch.add(attributes);
         if (generateScript) {
             batch.generatePersistActions(session, actions, options);
-        } else {
-            DBCStatistics bs = batch.execute(session, options);
-            // Notify rsv container about statement execute
-            this.notifyContainer(bs);
-
-            stats.accumulate(bs);
+            return null;
         }
+        DBCStatistics bs = batch.execute(session, options);
+        // Notify rsv container about statement execute
+        this.notifyContainer(bs);
+        return bs;
     }
 
     /**
@@ -811,18 +944,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             || !container.isFeatureSupported(DBSDataContainer.FEATURE_DATA_COUNT)) {
             return null;
         }
-        List<DBDAttributeConstraint> constraints = new ArrayList<>();
         StringJoiner keyColumns = new StringJoiner(", ");
         for (DBDAttributeValue key : statement.getKeyAttributes()) {
-            DBDAttributeConstraint constraint = new DBDAttributeConstraint(key.getAttribute(), constraints.size());
-            if (DBUtils.isNullValue(key.getValue())) {
-                constraint.setOperator(DBCLogicalOperator.IS_NULL);
-            } else {
-                constraint.setOperator(DBCLogicalOperator.EQUALS);
-                constraint.setValue(key.getValue());
-                constraint.setRowKey(true);
-            }
-            constraints.add(constraint);
             keyColumns.add(key.getAttribute().getName());
         }
         long count;
@@ -832,7 +955,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         ) {
             count = container.countData(
                 new AbstractExecutionSource(container, session.getExecutionContext(), this),
-                countSession, new DBDDataFilter(constraints), DBSDataContainer.FLAG_NONE);
+                countSession, new DBDDataFilter(SavedRowCheck.createConstraints(statement.getKeyAttributes())),
+                DBSDataContainer.FLAG_NONE);
         }
         if (count > 1) {
             return new DBCException(NLS.bind(DataMessages.controls_resultset_key_not_unique,
@@ -841,12 +965,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         return null;
     }
 
-    private void processStatementChanges(@NotNull DBDDataStatementInfo statement) {
-        statement.setExecuted(true);
-    }
-
     private void processStatementError(@NotNull DBDDataStatementInfo statement, @NotNull DBCSession session, boolean generateScript) {
-        statement.setExecuted(false);
+        statement.setResult(null, -1);
         rollbackChanges(session, generateScript);
     }
 

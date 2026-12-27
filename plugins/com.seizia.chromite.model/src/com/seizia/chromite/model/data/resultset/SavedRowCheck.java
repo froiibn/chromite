@@ -1,0 +1,319 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.model.data.resultset;
+
+import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDAttributeConstraint;
+import com.seizia.chromite.model.data.DBDAttributeValue;
+import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDDataFilter;
+import com.seizia.chromite.model.data.DBDDataReceiver;
+import com.seizia.chromite.model.data.resultset.DBDDataStatementInfo.Result;
+import com.seizia.chromite.model.exec.DBCAttributeMetaData;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBCLogicalOperator;
+import com.seizia.chromite.model.exec.DBCResultSet;
+import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
+import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSDataContainer;
+import com.seizia.chromite.utils.ContentUtils;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Finds out whether a statement of a result set save changed its row, when the count of changed rows does not tell.
+ *
+ * 설계: 드라이버가 알린 행 수만으로는 저장되었는지 알 수 없는 때가 있다. 0은 행이 없다는 뜻일 수도, 같은 값이 이미 있다는 뜻(MySQL
+ * {@code useAffectedRows})일 수도, 트리거가 센 수일 수도 있고, 수가 없을 수도 있으며(SQL Server {@code NOCOUNT}), {@code INSTEAD OF} 트리거의 1은
+ * 행이 바뀌었다는 뜻이 아니다. 그래서 그런 때만 저장과 같은 세션에서 행을 키로 다시 읽어 보낸 값, 처음 읽은 값과 비교한다. 그 밖의 문장에는 읽기가
+ * 늘지 않는다. 읽은 것으로 정할 수 없으면 어느 쪽도 말하지 않는다({@link Result#UNKNOWN}). 읽기가 실패해도 저장의 트랜잭션은 그대로다
+ * ({@link SessionStatementGuard}).
+ *
+ * 변경 이력:
+ * - 2026-12-27 최초 작성 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
+ */
+final class SavedRowCheck {
+
+    private static final Log log = Log.getLog(SavedRowCheck.class);
+
+    /**
+     * @param rows     rows with the key, at most two are read
+     * @param asSent   the row has the values that were sent
+     * @param asLoaded the row has the values that the result set had loaded
+     */
+    private record Found(int rows, boolean asSent, boolean asLoaded) {
+    }
+
+    private final DBCSession session;
+    private final DBDDataStatementInfo statement;
+    private final long changedRows;
+
+    /**
+     * @param changedRows rows changed as the driver told them, below zero when it did not
+     */
+    SavedRowCheck(@NotNull DBCSession session, @NotNull DBDDataStatementInfo statement, long changedRows) {
+        this.session = session;
+        this.statement = statement;
+        this.changedRows = changedRows;
+    }
+
+    @NotNull
+    Result checkUpdate() {
+        if (isCountTrusted()) {
+            return Result.SAVED;
+        }
+        List<DBDAttributeValue> key = statement.getKeyAttributes();
+        List<DBDAttributeValue> sent = statement.getUpdateAttributes();
+        Found row = read(key, sent, statement.getLoadedAttributes());
+        if (row == null || row.rows > 1) {
+            return undecided();
+        }
+        if (row.rows == 1) {
+            // Found by the key of the WHERE: without a count the statement changed it, if not to what was sent then to what the
+            // server made of it (rounded, padded, set by a trigger)
+            return row.asSent ? Result.SAVED : row.asLoaded ? notSaved() : undecided(changedRows != 0);
+        }
+        List<DBDAttributeValue> newKey = key.stream()
+            .map(value -> sent.stream().filter(s -> s.getAttribute() == value.getAttribute()).findFirst().orElse(value))
+            .toList();
+        if (newKey.equals(key)) {
+            return changedRows > 0 ? Result.UNKNOWN : notSaved();
+        }
+        row = read(newKey, List.of(), List.of());
+        if (row == null) {
+            return undecided();
+        }
+        // Without a count, a row with the new key may be another one that was there before
+        return row.rows > 0 ? undecided() : changedRows > 0 ? Result.UNKNOWN : notSaved();
+    }
+
+    /**
+     * @param foundBefore the row was there before the save's first DELETE, so if it is gone now, the save did it
+     *                    (ON DELETE CASCADE within the table, a trigger)
+     */
+    @NotNull
+    Result checkDelete(boolean foundBefore) {
+        if (isCountTrusted()) {
+            return Result.SAVED;
+        }
+        Found row = read(statement.getKeyAttributes(), List.of(), List.of());
+        if (row == null) {
+            return undecided();
+        }
+        // Not found and not deleted: gone already, or there under another key
+        return row.rows > 0 || changedRows == 0 && !foundBefore ? notSaved() : Result.SAVED;
+    }
+
+    /**
+     * @param key the key of the new row, empty when not known
+     */
+    @NotNull
+    Result checkInsert(@NotNull List<DBDAttributeValue> key) {
+        if (isCountTrusted() || changedRows < 0 && !statement.isCountMisleading()) {
+            // Without a count too: an INSERT fails on a row it can't insert
+            return Result.SAVED;
+        }
+        List<DBDAttributeValue> sent = statement.getKeyAttributes().stream()
+            .filter(value -> !DBUtils.isNullValue(value.getValue())).toList();
+        Found row = key.isEmpty() ? null : read(key, sent, List.of());
+        if (row == null) {
+            return undecided(changedRows != 0 && !statement.isReplaceable());
+        }
+        if (row.rows == 0) {
+            return changedRows != 0 ? Result.UNKNOWN : notSaved();
+        }
+        return row.asSent ? Result.SAVED : undecided(changedRows != 0);
+    }
+
+    /**
+     * Whether a row has the key of the statement.
+     */
+    boolean isRowFound() {
+        Found row = read(statement.getKeyAttributes(), List.of(), List.of());
+        return row != null && row.rows > 0;
+    }
+
+    private boolean isCountTrusted() {
+        return changedRows > 0 && !statement.isCountMisleading();
+    }
+
+    @NotNull
+    private Result undecided() {
+        return undecided(changedRows > 0);
+    }
+
+    @NotNull
+    private static Result undecided(boolean changed) {
+        return changed ? Result.SAVED : Result.UNKNOWN;
+    }
+
+    // A database without transactions may apply the statement later (ClickHouse mutations)
+    @NotNull
+    private Result notSaved() {
+        return session.getDataSource().getInfo().supportsTransactions() ? Result.NOT_SAVED : Result.UNKNOWN;
+    }
+
+    /**
+     * Reads the row by its key, in the session of the save and so in its transaction.
+     *
+     * @return null when it can't be read
+     */
+    @Nullable
+    private Found read(
+        @NotNull List<DBDAttributeValue> key,
+        @NotNull List<DBDAttributeValue> sent,
+        @NotNull List<DBDAttributeValue> loaded
+    ) {
+        if (!(statement.getEntity() instanceof DBSDataContainer container)
+            || !container.isFeatureSupported(DBSDataContainer.FEATURE_DATA_FILTER)) {
+            return null;
+        }
+        DBRProgressMonitor monitor = session.getProgressMonitor();
+        RowReceiver receiver = new RowReceiver(sent, loaded);
+        try (
+            DBCSession readSession = session.getExecutionContext().openSession(
+                monitor, DBCExecutionPurpose.UTIL, "Check the saved row");
+            SessionStatementGuard guard = SessionStatementGuard.begin(readSession)
+        ) {
+            container.readData(
+                new AbstractExecutionSource(container, session.getExecutionContext(), this),
+                readSession, receiver, new DBDDataFilter(createConstraints(key)), 0, 2, DBSDataContainer.FLAG_NONE, 0);
+            guard.succeeded();
+        } catch (Exception e) {
+            log.debug("Can't read the saved row", e);
+            return null;
+        }
+        // A canceled read ends without an error and without the row
+        return monitor.isCanceled() ? null : new Found(receiver.rows, receiver.asSent, receiver.asLoaded);
+    }
+
+    /**
+     * The conditions that find a row by its key.
+     */
+    @NotNull
+    static List<DBDAttributeConstraint> createConstraints(@NotNull List<DBDAttributeValue> key) {
+        List<DBDAttributeConstraint> constraints = new ArrayList<>();
+        for (DBDAttributeValue value : key) {
+            DBDAttributeConstraint constraint = new DBDAttributeConstraint(value.getAttribute(), constraints.size());
+            if (DBUtils.isNullValue(value.getValue())) {
+                constraint.setOperator(DBCLogicalOperator.IS_NULL);
+            } else {
+                constraint.setOperator(DBCLogicalOperator.EQUALS);
+                constraint.setValue(value.getValue());
+                constraint.setRowKey(true);
+            }
+            constraints.add(constraint);
+        }
+        return constraints;
+    }
+
+    private static final class RowReceiver implements DBDDataReceiver {
+        private final List<DBDAttributeValue> sent;
+        private final List<DBDAttributeValue> loaded;
+        private int rows;
+        private boolean asSent;
+        private boolean asLoaded;
+
+        RowReceiver(@NotNull List<DBDAttributeValue> sent, @NotNull List<DBDAttributeValue> loaded) {
+            this.sent = sent;
+            this.loaded = loaded;
+        }
+
+        @Override
+        public void fetchStart(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, long offset, long maxRows) {
+        }
+
+        // Compared while the row is there: a LOB can't be read later
+        @Override
+        public void fetchRow(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBCException {
+            if (++rows == 1) {
+                asSent = hasValues(session, resultSet, sent);
+                asLoaded = !asSent && !loaded.isEmpty() && hasValues(session, resultSet, loaded);
+            }
+        }
+
+        @Override
+        public void fetchEnd(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) {
+        }
+
+        @Override
+        public void close() {
+        }
+
+        private static boolean hasValues(
+            @NotNull DBCSession session,
+            @NotNull DBCResultSet resultSet,
+            @NotNull List<DBDAttributeValue> values
+        ) throws DBCException {
+            List<? extends DBCAttributeMetaData> columns = resultSet.getMeta().getAttributes();
+            for (DBDAttributeValue value : values) {
+                if (!(value.getAttribute() instanceof DBDAttributeBinding binding)) {
+                    return false;
+                }
+                String name = binding.getEntityAttribute() != null ? binding.getEntityAttribute().getName() : binding.getName();
+                DBCAttributeMetaData column = DBUtils.findObject(columns, name);
+                if (column == null) {
+                    return false;
+                }
+                Object current = binding.getValueHandler().fetchValueObject(session, resultSet, binding, columns.indexOf(column));
+                try {
+                    if (!isSame(session.getProgressMonitor(), current, value.getValue())) {
+                        return false;
+                    }
+                } finally {
+                    DBUtils.releaseValue(current);
+                }
+            }
+            return true;
+        }
+
+        private static boolean isSame(@NotNull DBRProgressMonitor monitor, @Nullable Object value1, @Nullable Object value2) {
+            if (DBUtils.isNullValue(value1) || DBUtils.isNullValue(value2)) {
+                return DBUtils.isNullValue(value1) && DBUtils.isNullValue(value2);
+            }
+            try {
+                if (value1 instanceof DBDContent content1 && value2 instanceof DBDContent content2) {
+                    if (ContentUtils.isTextContent(content1)) {
+                        return Objects.equals(
+                            ContentUtils.getContentStringValue(monitor, content1), ContentUtils.getContentStringValue(monitor, content2));
+                    }
+                    byte[] bytes = ContentUtils.getContentBinaryValue(monitor, content1);
+                    return bytes != null && Arrays.equals(bytes, ContentUtils.getContentBinaryValue(monitor, content2));
+                }
+                if (value1 instanceof Number && value2 instanceof Number && value1.getClass() != value2.getClass()) {
+                    // As texts: compared as doubles, neighboring large integers are the same
+                    return new BigDecimal(value1.toString()).compareTo(new BigDecimal(value2.toString())) == 0;
+                }
+                return DBUtils.compareDataValues(value1, value2) == 0;
+            } catch (DBCException | RuntimeException e) {
+                log.debug("Can't compare the saved value", e);
+                return false;
+            }
+        }
+    }
+}

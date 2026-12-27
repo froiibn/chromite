@@ -37,12 +37,31 @@ import java.util.List;
  * - 2026-12-27 키가 한 행을 가리키는지 확인할 문 표시({@link #isKeyChecked}) (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-27 {@link #isKeyChecked} 설명: 상속하는 테이블이 있는 테이블의 기본 키도 확인함 (작업 820)
  * - 2026-12-27 {@link #isKeyChecked} 설명: 값이 NULL이거나 DB가 한 행을 보장하지 않는 기본 키도 확인함 (작업 828)
+ * - 2026-12-27 실행했는지 대신 저장된 것으로 아는지를 남김({@link Result}). 아무 행도 바꾸지 않은 문장도 실행된 것이라 저장으로 보였다
+ *   (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  */
 public class DBDDataStatementInfo {
+
+    /**
+     * What is known of the row of a statement that ran without an error.
+     */
+    public enum Result {
+        SAVED,
+        /** The database does not have the change. */
+        NOT_SAVED,
+        /** Neither is known. */
+        UNKNOWN
+    }
+
     protected final List<DBDAttributeValue> updateAttributes = new ArrayList<>();
     protected final List<DBDAttributeValue> keyAttributes = new ArrayList<>();
     protected final DBSEntity entity;
-    protected boolean executed = false;
+    private final List<DBDAttributeValue> loadedAttributes = new ArrayList<>();
+    @Nullable
+    private Result result;
+    private long changedRows = -1;
+    private boolean countMisleading;
+    private boolean replaceable;
     private boolean keysRequired;
     private boolean cascade;
     private boolean keyChecked;
@@ -68,12 +87,63 @@ public class DBDDataStatementInfo {
         return keyAttributes;
     }
 
-    public boolean isExecuted() {
-        return executed;
+    /**
+     * The changed attributes of an UPDATE with the values that the result set had loaded.
+     */
+    @NotNull
+    public List<DBDAttributeValue> getLoadedAttributes() {
+        return loadedAttributes;
     }
 
-    public void setExecuted(boolean executed) {
-        this.executed = executed;
+    /**
+     * The statement ran and its change is known to be in the database (in the open transaction of the save).
+     */
+    public boolean isExecuted() {
+        return result == Result.SAVED;
+    }
+
+    /**
+     * Null when the statement did not run or failed.
+     */
+    @Nullable
+    public Result getResult() {
+        return result;
+    }
+
+    /**
+     * Rows the statement changed as the driver told them, zero when it is known that the row was not changed, below zero when
+     * not known.
+     */
+    public long getChangedRows() {
+        return changedRows;
+    }
+
+    void setResult(@Nullable Result result, long changedRows) {
+        this.result = result;
+        this.changedRows = result == Result.NOT_SAVED ? 0 : changedRows;
+    }
+
+    /**
+     * A count of changed rows does not prove that the row was changed: the entity is a view or has triggers, and an INSTEAD OF
+     * trigger may do nothing.
+     */
+    public boolean isCountMisleading() {
+        return countMisleading;
+    }
+
+    void setCountMisleading(boolean countMisleading) {
+        this.countMisleading = countMisleading;
+    }
+
+    /**
+     * An INSTEAD OF trigger may run in place of the statement.
+     */
+    public boolean isReplaceable() {
+        return replaceable;
+    }
+
+    void setReplaceable(boolean replaceable) {
+        this.replaceable = replaceable;
     }
 
     public boolean needKeys() {

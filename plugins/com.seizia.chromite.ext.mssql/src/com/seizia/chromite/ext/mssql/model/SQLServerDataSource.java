@@ -48,6 +48,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.impl.jdbc.JDBCResultReading;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectCache;
+import com.seizia.chromite.model.impl.jdbc.exec.JDBCFactoryDefault;
 import com.seizia.chromite.model.impl.net.SSLHandlerTrustStoreImpl;
 import com.seizia.chromite.model.impl.sql.QueryTransformerTop;
 import com.seizia.chromite.model.meta.Association;
@@ -66,6 +67,7 @@ import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.Collection;
 import java.util.List;
@@ -113,6 +115,8 @@ import java.util.regex.Pattern;
  *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 Chromite: {@link #getErrorPosition}: 배치가 실행한 프로시저·함수·트리거 안의 오류와 배치에 없는 줄은 자리로 알리지 않음. 모듈 안의 줄을 배치의
  *   줄로 더해 스크립트에 없는 줄을 알렸다 (작업 929, docs/chromite/sql-batch-errors.md "오류의 줄")
+ * - 2026-12-27 Chromite: {@link #createJdbcFactory}: 트리거가 있어도 새 행의 키를 찾는 {@link SQLServerPreparedStatement} (작업 930,
+ *   docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -208,6 +212,25 @@ public class SQLServerDataSource
             info.setSupportsResultSetScroll(false);
         }
         return info;
+    }
+
+    @NotNull
+    @Override
+    protected JDBCFactory createJdbcFactory() {
+        if (!SQLServerUtils.isDriverSqlServer(getContainer().getDriver())) {
+            return super.createJdbcFactory();
+        }
+        return new JDBCFactoryDefault() {
+            @Override
+            public JDBCPreparedStatement createPreparedStatement(
+                @NotNull JDBCSession session,
+                @NotNull JDBCObjectSupplier<PreparedStatement> stmtSupplier,
+                @Nullable String sql,
+                boolean disableLogging
+            ) throws SQLException {
+                return new SQLServerPreparedStatement(session, stmtSupplier, sql, disableLogging);
+            }
+        };
     }
 
     @NotNull
