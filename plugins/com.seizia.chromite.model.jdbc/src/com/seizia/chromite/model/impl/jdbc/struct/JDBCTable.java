@@ -74,6 +74,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
  * - 2026-12-26 연결 유형의 쓰기 허용 시간 밖도 같은 자리에서 거절({@link SQLReadOnlyCheck#isRefusing}) (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 고치거나 지울 행의 키를 방언의 {@link SQLDialect#getRowKeyOperand}로 비교 (작업 848,
+ *   docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -1044,7 +1046,8 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         if (DBUtils.isNullValue(value)) {
             query.append(" IS NULL"); //$NON-NLS-1$
         } else {
-            query.append("=").append(dialect.getTypeCastClause(attribute, "?", true)); //$NON-NLS-1$
+            query.append("=") //$NON-NLS-1$
+                .append(dialect.getRowKeyOperand(attribute, dialect.getTypeCastClause(attribute, "?", true), value)); //$NON-NLS-1$
         }
     }
 

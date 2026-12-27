@@ -73,6 +73,8 @@ import java.util.List;
  *   한다. 기본은 끔이라 다른 데이터베이스는 그대로다 (결함 604, docs/chromite/schema-compare.md "뷰 바꾸기")
  * - 2026-12-26 Chromite: {@link #getUnquotedIdentifier}가 언제나 두 번 쓴 따옴표를 되돌리고, 이것을 고르던 두 번째 형태를 지움. 고르지 않은
  *   곳이 모두 틀린 이름을 얻었다 (결함 732, docs/chromite/model-fixes.md "따옴표가 든 이름 벗기기")
+ * - 2026-12-27 Chromite: {@link #getRowKeyOperand}를 추가. 한 행을 찾는 조건의 값을 열의 규칙으로 비교하게 만드는 자리. SQL Server만 쓰고
+ *   기본은 식 그대로라 다른 데이터베이스는 그대로다 (작업 848, docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값")
  * - 2026-12-26 Chromite: 저장점 문장({@link #getSavepointQuery}, {@link #getRollbackToSavepointQuery}, {@link #getReleaseSavepointQuery})을 추가.
  *   자동 커밋 세션에서 드라이버는 저장점을 만들지 않으므로, 사용자가 BEGIN으로 연 트랜잭션 안에서는 문장으로 만든다. 기본은 SQL 표준이고
  *   T-SQL만 다르다 (작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
@@ -424,6 +426,19 @@ public interface SQLDialect {
      */
     @NotNull
     String getTypeCastClause(@NotNull DBSTypedObject attribute, @NotNull String expression, boolean isInCondition, boolean exprIsAttrRef);
+
+    /**
+     * What a key column is compared with ({@code =}) to find one row again: the rows to change, their count, the row read
+     * back after a save. Two values that the key of the table holds apart must not be equal in that comparison.
+     *
+     * @param attribute  the key column
+     * @param expression the value in SQL: a parameter or a literal
+     * @param value      the value, not NULL
+     */
+    @NotNull
+    default String getRowKeyOperand(@NotNull DBSAttributeBase attribute, @NotNull String expression, @NotNull Object value) {
+        return expression;
+    }
 
     /**
      * Quoting functions

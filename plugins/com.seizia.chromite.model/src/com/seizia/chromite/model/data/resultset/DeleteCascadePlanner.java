@@ -534,6 +534,7 @@ final class DeleteCascadePlanner {
             DBDAttributeConstraint constraint = new DBDAttributeConstraint(attributes.get(i), i);
             constraint.setOperator(DBCLogicalOperator.EQUALS);
             constraint.setValue(values.get(i));
+            constraint.setRowKey(true);
             constraints.add(constraint);
         }
         return new DBDDataFilter(constraints);

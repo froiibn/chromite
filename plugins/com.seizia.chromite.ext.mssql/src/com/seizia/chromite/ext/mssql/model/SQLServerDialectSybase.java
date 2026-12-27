@@ -17,6 +17,9 @@
  */
 package com.seizia.chromite.ext.mssql.model;
 
+import org.jkiss.code.NotNull;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
+
 /**
  * Sybase dialect
  *
@@ -24,6 +27,8 @@ package com.seizia.chromite.ext.mssql.model;
  * - 2026-12-20 Chromite: {@link #isCommentBeforeCreateStored} stays off. It was turned on for SQL Server only, where the
  *   stored comments were checked; Sybase scripts keep their object name lines as before (task 586,
  *   docs/chromite/swing-explorer-object-actions.md "DDL 글의 객체 이름 줄").
+ * - 2026-12-27 Chromite: {@link #getRowKeyOperand} leaves the value as it is: Sybase has no COLLATE clause (task 848,
+ *   docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값").
  */
 public class SQLServerDialectSybase extends SQLServerDialectMssql {
     public SQLServerDialectSybase() {
@@ -38,5 +43,11 @@ public class SQLServerDialectSybase extends SQLServerDialectMssql {
     @Override
     public boolean isCommentBeforeCreateStored() {
         return false;
+    }
+
+    @NotNull
+    @Override
+    public String getRowKeyOperand(@NotNull DBSAttributeBase attribute, @NotNull String expression, @NotNull Object value) {
+        return expression;
     }
 }

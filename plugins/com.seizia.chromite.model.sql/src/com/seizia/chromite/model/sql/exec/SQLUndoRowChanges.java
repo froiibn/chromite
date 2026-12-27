@@ -913,7 +913,8 @@ public final class SQLUndoRowChanges {
         DBSAttributeBase attribute = key.getAttribute();
         String name = dialect.getCastedAttributeName(attribute, DBStructUtils.getAttributeName(attribute));
         return DBUtils.isNullValue(key.getValue()) ? new Condition(name + " IS NULL", null, null)
-            : new Condition(name + " = " + dialect.getTypeCastClause(attribute, "?", true), attribute, key.getValue());
+            : new Condition(name + " = " + dialect.getRowKeyOperand(
+                attribute, dialect.getTypeCastClause(attribute, "?", true), key.getValue()), attribute, key.getValue());
     }
 
     /**

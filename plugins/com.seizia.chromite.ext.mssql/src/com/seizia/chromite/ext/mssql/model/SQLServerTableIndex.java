@@ -78,15 +78,12 @@ import java.util.TreeMap;
  *   인덱스의 기본 XML 인덱스 id를 목록과 함께 읽음({@link #isSecondaryXmlIndex}) (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
  * - 2026-12-20 Chromite: 보조 XML 인덱스가 모델 훅 {@link #getBaseIndex}로 기본 XML 인덱스를 알림. 스키마 비교가 이름 순으로 만들어 이름이 앞서는
  *   보조 XML 인덱스가 6333으로 실패했다 (결함 614, docs/chromite/schema-compare.md "인덱스의 순서")
- * - 2026-12-27 Chromite: 여러 행에 맞을 수 있는 키를 알림({@link #canMatchSeveralRows}): 꺼진 인덱스와, 유니코드가 아닌 문자 열의 {@code SQL_} 콜레이션
+ * - 2026-12-27 Chromite: 꺼진 인덱스는 여러 행에 맞을 수 있는 키라고 알림({@link #canMatchSeveralRows})
  *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
 {
-    // The collations SQL Server had before those of Windows (SQL_Latin1_General_CP1_CI_AS, the default in the US)
-    private static final String SQL_COLLATION_PREFIX = "SQL_";
-
     private boolean unique;
     private boolean primary;
     private String indexComment;
@@ -193,30 +190,11 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     }
 
     /**
-     * A disabled index is not kept: rows with the same key can be added. The driver sends the values of a condition as
-     * nvarchar, and a char, varchar or text column with an SQL collation is then compared by the Unicode rules of the
-     * collation, not by those of the index: two keys the index holds apart ({@code ss} and {@code ß}) are equal there.
+     * A disabled index is not kept: rows with the same key can be added.
      */
     @Override
     public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) {
-        if (disabled) {
-            return true;
-        }
-        for (SQLServerTableIndexColumn column : CommonUtils.safeCollection(columns)) {
-            SQLServerTableColumn tableColumn = column.getTableColumn();
-            if (tableColumn != null
-                && CommonUtils.notEmpty(tableColumn.getCollationName()).startsWith(SQL_COLLATION_PREFIX)
-                && !isUnicode(tableColumn)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isUnicode(@NotNull SQLServerTableColumn column) {
-        // An alias type answers as the system type it is based on
-        SQLServerDataType type = column.getDataType() instanceof SQLServerDataType dataType ? dataType.getSystemDataType() : null;
-        return type != null && (SQLServerConstants.TYPE_NCHAR.equals(type.getName()) || SQLServerConstants.TYPE_NVARCHAR.equals(type.getName()));
+        return disabled;
     }
 
     /**
