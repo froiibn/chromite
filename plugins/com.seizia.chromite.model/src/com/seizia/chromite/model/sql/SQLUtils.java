@@ -74,6 +74,8 @@ import java.util.regex.Pattern;
  *   오류 자리가 밀렸다 (작업 861, docs/chromite/model-fixes.md "CR로 끝낸 주석 뒤의 매개변수 자리")
  * - 2026-12-27 Chromite: {@link #maskDialectLineComments}가 역따옴표 이름의 역슬래시를 이스케이프로 보지 않음. {@code `e\`} 뒤의 {@code #} 주석을
  *   못 지워 WHERE 없는 DELETE를 묻지 않았다 (작업 866, docs/chromite/model-fixes.md "MySQL·MariaDB의 역슬래시로 끝나는 이름 읽기")
+ * - 2026-12-27 Chromite: 그것을 방언에 물음({@link SQLDialect#isBackslashPlainInBackticks}) (작업 872, docs/chromite/model-fixes.md
+ *   "SQL 포맷터와 역슬래시")
  */
 public final class SQLUtils {
 
@@ -221,9 +223,7 @@ public final class SQLUtils {
             if (escapeChar != 0 && sql.charAt(pos) == escapeChar) {
                 pos += 2; // skip an escaped char, so a stray "\'" can't open a phantom string
             } else if (quote != null) {
-                // Of the dialects with such comments and an escape character only MySQL and those like it have names in
-                // backticks, and a backslash in them is an ordinary character
-                pos = skipQuoted(sql, pos, quote, "`".equals(quote[0]) ? 0 : escapeChar);
+                pos = skipQuoted(sql, pos, quote, "`".equals(quote[0]) && dialect.isBackslashPlainInBackticks() ? 0 : escapeChar);
             } else if (sql.startsWith(SQLConstants.SL_COMMENT, pos)) {
                 pos = getLineEnd(sql, pos);
             } else if (sql.startsWith(SQLConstants.ML_COMMENT_START, pos)) {

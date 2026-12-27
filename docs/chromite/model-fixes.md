@@ -3757,11 +3757,11 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 고친 것:
   - `MySQLDialectRules`가 이스케이프 없는 역따옴표 규칙을 공통 규칙보다 앞에 둔다. TiDB처럼 `MySQLDialect`를 잇는 방언도 쓴다.
     큰따옴표는 기본 모드에서 문자열이라 전과 같이 역슬래시를 이스케이프로 읽는다.
-  - `maskDialectLineComments`는 역따옴표 이름에서 이스케이프를 쓰지 않는다. 이 메서드는 `--`가 아닌 한 줄 주석이 있는 방언에서만 일하고, BigQuery와 ClickHouse의 방언은 그렇지 않아 영향이 없다.
+  - `maskDialectLineComments`는 역따옴표 이름에서 이스케이프를 쓰지 않는다(작업 872부터 방언에 물어서). 이 메서드는 `--`가 아닌 한 줄 주석이 있는 방언에서만 일하고, BigQuery와 ClickHouse의 방언은 그렇지 않아 영향이 없다.
 - 확인(MySQL 8.4, MariaDB 11.8 연결의 방언): 역슬래시로 끝나는 이름, `` `a``\` ``, `;`가 든 이름, 뒤에 주석이 있는 이름이 든 두 문장이 둘로 나뉜다. `'a\'; b'`와 `"a\"; b"`는 전과 같이 한 문자열이다.
   WHERE 확인과 읽기 전용 판단이 이름 `e`와 `e\`에서 같다.
 - 남은 것(고치지 않음):
-  - SQL 서식(`SQLTokensParser`)도 이름에 이스케이프를 쓴다. ``select `e\` , `from x` from t``를 서식하면 뒤의 이름이 `` ` from x` ``로 바뀐다. 방언이 이름의 이스케이프를 알려 주어야 고칠 수 있다.
+  - SQL 서식(`SQLTokensParser`)도 이름에 이스케이프를 썼다. 작업 872에서 고쳤다(아래 "SQL 포맷터와 역슬래시").
   - Hive, Databricks, Cloudera Impala의 방언은 이스케이프 문자가 있어 스크립트 파서의 공통 규칙이 같은 문제를 가질 수 있다(시험할 서버가 없다).
 
 ## MySQL·MariaDB 데이터베이스의 문자 집합만 바꾸기 (2026-12-27, 작업 870)
@@ -3815,6 +3815,20 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   목록 1,288개는 서버가 주는 수와 같고 겹치는 이름이 없다. MySQL 8.4의 목록(286개)과 문장은 그대로다. 화면을 눌러 보지는 않았다.
 - 확인하지 못한 것: 11.8이 아닌 MariaDB. 위 표에 온전한 이름의 열이 없는 서버라면 목록에는 나오지 않고, 있는 열의 정렬 규칙만 지킨다.
 - 남은 것: 스키마 비교가 만드는 테이블과 열은 MySQL과 MariaDB 모두 열의 문자 집합과 정렬 규칙을 말없이 뺀다(이 수정과 관계없이 전부터).
+
+## SQL 포맷터와 역슬래시 (2026-12-27, 작업 872)
+
+- 증상(MySQL, MariaDB): 역슬래시로 끝나는 문자열이나 이름 뒤에서 SQL 서식이 이름과 문자열 안을 고쳤다. `insert into t values ('C:\\dir\\','x  from,y')`를 서식하면 뒤의 값에 줄바꿈과 공백이 들어가,
+  실행하면 다른 값이 저장된다. 이름은 ``select `e\` , `from x` from t``에서 뒤의 이름이 `` ` from x` ``가 됐다.
+- 원인: 서식의 `SQLTokensParser`가 이스케이프를 둘씩 읽지 않아 `'a\\'`의 둘째 역슬래시가 닫는 따옴표를 이스케이프한다고 보았다. 역따옴표 이름에도 문자열의 이스케이프를 썼다.
+- 고친 것:
+  - 이스케이프 문자와 그다음 글자를 함께 읽는다. 문자열에 이스케이프 문자가 있는 모든 방언에 해당한다.
+  - 역따옴표 이름의 역슬래시가 보통 글자인지는 방언이 답한다(`SQLDialect.isBackslashPlainInBackticks`, 기본은 아니라고 답해 전과 같다). `MySQLDialect`와 그것을 잇는 TiDB가 그렇다고 답한다.
+    ClickHouse와 BigQuery의 문서는 이름이 문자열과 같은 이스케이프를 쓴다고 적어, 모두에게 한 규칙을 쓰면 이스케이프한 역따옴표가 든 이름이 잘린다.
+  - `SQLUtils.maskDialectLineComments`도 역따옴표를 직접 보지 않고 방언에 묻는다. 답은 어느 방언에서도 달라지지 않는다: 이 메서드가 일하는 방언은 MySQL과 TiDB, 그리고 이스케이프 문자가 없는 Snowflake와 Sybase다.
+- 확인: MySQL 8.4와 MariaDB 11.8에서 이름과 문자열 20가지를 다른 이름, 문자열 사이에 두고 서식한 글에 모두 그대로 있다. 하나(`'\'`)는 닫히지 않은 문자열이라 문장이 틀렸다. PostgreSQL, SQL Server, Oracle, SQLite의
+  보통 문자열과 이름은 전과 같다. 서버 없이 방언만으로 ClickHouse, BigQuery, Hive, Snowflake, TiDB의 서식과 주석 지우기를 보았다. 작업 866의 확인도 다시 해서 같다.
+- 확인하지 못한 것: Databricks, Hive, Impala, Spark의 역따옴표 이름. 전과 같이 둔다. Hive의 문서는 역따옴표를 두 번 쓰는 것 말고는 글자 그대로라고 적고, Impala와 Databricks의 문서는 역슬래시를 말하지 않는다.
 
 ## 확인 (2026-11-07)
 
@@ -4331,3 +4345,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 열의 속성과 테이블 디자이너.
 - 2026-12-27 "MariaDB의 uca1400 정렬 규칙"(작업 876, `chromite/task-876-mariadb-uca-collation`): 그런 열의 다른 것을 고쳐도 문자 집합이 그대로임.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 문자 집합과 정렬 규칙 목록, 열을 고치는 문장, 테이블 복사.
+- 2026-12-27 "SQL 포맷터와 역슬래시"(작업 872, `chromite/task-872-formatter-backtick`): 역슬래시로 끝나는 문자열과 이름 뒤에서 서식이 글자를 고치지 않음.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이스케이프 문자가 있는 방언의 SQL 서식, MySQL의 `#` 주석을 지우고 보는 판단.

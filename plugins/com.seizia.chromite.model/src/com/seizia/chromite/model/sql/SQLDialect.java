@@ -84,6 +84,8 @@ import java.util.List;
  *   트랜잭션을 중단시켰다 (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  * - 2026-12-27 Chromite: {@link #isStatementKeptAtBlankLines}를 추가. 커서의 문장이 본문 안 빈 줄에서 나뉘지 않게 할 서버(SQLite)를 방언이
  *   알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 862, docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
+ * - 2026-12-27 Chromite: {@link #isBackslashPlainInBackticks}를 추가. 문자열에는 이스케이프가 있지만 역따옴표 이름에는 없는 서버(MySQL, MariaDB)를
+ *   방언이 알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 872, docs/chromite/model-fixes.md "SQL 포맷터와 역슬래시")
  */
 public interface SQLDialect {
 
@@ -214,6 +216,14 @@ public interface SQLDialect {
      * Back slash in many dialects
      */
     char getStringEscapeCharacter();
+
+    /**
+     * Whether a backslash in a name in backticks is an ordinary character though strings have it as the escape character. By
+     * default it is not: ClickHouse and BigQuery names take the escapes of strings.
+     */
+    default boolean isBackslashPlainInBackticks() {
+        return false;
+    }
 
     /**
      * Catalog name usage in queries
