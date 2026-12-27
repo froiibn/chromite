@@ -36,6 +36,7 @@ import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
@@ -213,14 +214,20 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         return type.getTypeID() == Types.TIMESTAMP || type.getTypeID() == Types.DATE;
     }
 
+    @Nullable
+    private Object readMovedTime(@NotNull JDBCResultSet resultSet, @NotNull DBSTypedObject type, int column, @Nullable Object value) {
+        return value instanceof Date date && isWallTime(type) ? readMovedTime(resultSet, column, date) : value;
+    }
+
     /**
-     * The value of the column if the driver made another time of it: the same cell is read again, as the types of java.time.
+     * The value of a cell with a wall time if the driver made another time of it: the same cell is read again, as the types of
+     * java.time.
      *
      * @param value what the driver gave, returned if it is right. A {@link DBDUncertainTime} if the driver can't tell.
      */
-    @Nullable
-    private Object readMovedTime(@NotNull JDBCResultSet resultSet, @NotNull DBSTypedObject type, int column, @Nullable Object value) {
-        if (!(value instanceof Date date) || !isWallTime(type) || !DateTimeDataFormatter.isMovedTime(date)) {
+    @NotNull
+    public static Object readMovedTime(@NotNull ResultSet resultSet, int column, @NotNull Date value) {
+        if (!DateTimeDataFormatter.isMovedTime(value)) {
             return value;
         }
         try {
@@ -233,7 +240,7 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                 LocalDateTime dateTime = resultSet.getObject(column, LocalDateTime.class);
                 if (dateTime != null) {
                     // Another time of the java calendar is one in the zone of the server, of which the driver made this instant
-                    return isMadeOf(date, dateTime) ? dateTime : value;
+                    return isMadeOf(value, dateTime) ? dateTime : value;
                 }
             }
         } catch (SQLException | RuntimeException | LinkageError e) {
@@ -242,7 +249,7 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         try {
             // Only another text than the one of the value is a proof: a driver may write the text of the value it made
             LocalDateTime dateTime = parseText(resultSet.getString(column));
-            if (dateTime != null && isMadeOf(date, dateTime)) {
+            if (dateTime != null && isMadeOf(value, dateTime)) {
                 return value instanceof java.sql.Date ? dateTime.toLocalDate() : dateTime.withNano(getTimestampValue(value).getNanos());
             }
         } catch (SQLException e) {

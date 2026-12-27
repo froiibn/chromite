@@ -132,6 +132,8 @@ import java.util.Map;
  *   "이진 열에 주는 글")
  * - 2026-12-28 {@code copyTable}이 이진 값과 참거짓을 그 형식으로, 빈 글을 빈 글로 넘기고, 만드는 열이 소수 초와 길이를 지킴({@link #targetType}).
  *   이진 값은 글 {@code 0x00ff}가 되고 빈 글은 NULL이 되었다 (작업 972, docs/chromite/ai-agent.md "복사하고 내보내는 값")
+ * - 2026-12-28 {@code copyTable}이 앱의 시간대에 없는 시각을 옮기지 않음({@link AgentJson#readObject})
+ *   (작업 983, docs/chromite/missing-times.md)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -614,8 +616,10 @@ public class TransferTools extends AgentTool
                         for (int i = 1; i <= columnNames.size(); i++) {
                             Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
                             boolean plain = value == null || value instanceof Number || value instanceof Boolean || value instanceof byte[];
-                            row.add(plain ? value : value instanceof Timestamp || sourceFamily == DbFamily.ORACLE && isTimestamp(meta.getColumnType(i))
-                                ? trimZeroFraction(text(value)) : text(value));
+                            // SQLite keeps the text of a time as it was written
+                            boolean time = value instanceof Timestamp ||
+                                !(sourceDs instanceof SQLiteDataSource) && isTimestamp(meta.getColumnType(i));
+                            row.add(plain ? value : time ? trimZeroFraction(text(value)) : text(value));
                         }
                         rows.add(row);
                     }

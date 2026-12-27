@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeValueHandler;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
@@ -111,6 +112,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "MariaDB의 uuid 열")
  * - 2026-12-28 STRICT 테이블의 ANY 열도 형식 없는 열로 봄({@link #readSQLiteTypes}): 값을 바꾸지 않는다 (작업 971,
  *   docs/chromite/sqlite-type-mapping.md)
+ * - 2026-12-28 앱의 시간대에 없는 시각을 오프셋 없이 순간을 담는 열에 주면 거절하고({@link #toOffsetDateTime}), 1582년 10월 5일부터 14일까지를
+ *   SQL Server에는 그대로 넣고 Oracle에서는 거절함: 다른 시각이 저장되었고 모델은 그것을 볼 수 없었다 (작업 983, docs/chromite/missing-times.md)
  */
 final class AgentValues {
 
@@ -415,7 +418,11 @@ final class AgentValues {
                     if (!time.toLocalTime().equals(LocalTime.MIDNIGHT)) {
                         throw new DateTimeException("The column holds a date without a time");
                     }
-                    statement.setObject(index, time.toLocalDate());
+                    if (type.sqlServer()) {
+                        SQLServerDateTimeValueHandler.bindWallTime(statement, index, time.toLocalDate());
+                    } else {
+                        statement.setObject(index, time.toLocalDate());
+                    }
                 }
                 case Types.TIME -> {
                     String time = text.trim();
@@ -677,6 +684,8 @@ final class AgentValues {
                 index,
                 DateTimeDataFormatter.toTimestamp(time.atOffset(ZoneOffset.UTC)),
                 Calendar.getInstance(TimeZone.getTimeZone(ZoneOffset.UTC)));
+        } else if (type.sqlServer()) {
+            SQLServerDateTimeValueHandler.bindWallTime(statement, index, time);
         } else {
             statement.setObject(index, time);
         }
@@ -686,6 +695,9 @@ final class AgentValues {
     private static void checkOracleDate(@NotNull LocalDateTime time) {
         if (DateTimeDataFormatter.isBC(time) && time.getMonth() == Month.FEBRUARY && time.getDayOfMonth() == 29) {
             throw new DateTimeException("Oracle has no February 29 in the year " + (1 - time.getYear()) + " BC");
+        }
+        if (time.getYear() == 1582 && !DateTimeDataFormatter.isInJavaCalendar(time.toLocalDate())) {
+            throw new DateTimeException("Oracle has no October 5 to 14 in the year 1582");
         }
     }
 
@@ -700,10 +712,13 @@ final class AgentValues {
         int sqlType
     ) throws SQLException {
         checkOracleDate(time.local());
+        OffsetDateTime dateTime = toOffsetDateTime(time);
+        // The driver sends the UTC time too, and the server makes the wall time of it
+        checkOracleDate(dateTime.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime());
         if (sqlType == AgentJson.ORACLE_TIMESTAMPTZ && time.zone() != null && !(time.zone() instanceof ZoneOffset)) {
             statement.setObject(index, ZonedDateTime.ofInstant(toRegionOffset(time).toInstant(), time.zone()));
         } else {
-            statement.setObject(index, DateTimeDataFormatter.toWholeMinuteOffset(toOffsetDateTime(time)));
+            statement.setObject(index, DateTimeDataFormatter.toWholeMinuteOffset(dateTime));
         }
     }
 
@@ -727,6 +742,25 @@ final class AgentValues {
                 throw new DateTimeException("The session's time zone has the local time " + text + " twice, and the server takes the other one");
             }
             return parseTime(text).local();
+        }
+    }
+
+    /**
+     * Whether a key has a time that a driver may also give for one that the JVM's zone skips. So the model may have read it from
+     * the row of the other time.
+     */
+    static boolean mayBeMoved(@Nullable Object value, @NotNull ColumnType type) {
+        if (type.sqliteType() != null || type.jdbcType() != Types.DATE && type.jdbcType() != Types.TIMESTAMP
+            || !(value instanceof JsonElement json) || json.isJsonNull()
+        ) {
+            return false;
+        }
+        try {
+            LocalDateTime time = parseTime(getText(json)).local();
+            return DateTimeDataFormatter.isInJavaCalendar(time) && DateTimeDataFormatter.isMovedTime(Timestamp.valueOf(time));
+        } catch (DateTimeException e) {
+            // Such as infinity
+            return false;
         }
     }
 
@@ -794,7 +828,8 @@ final class AgentValues {
     }
 
     /**
-     * A time without a zone is one of the JVM's zone, in which the read tools show the values of columns with a time zone.
+     * A time without a zone is one of the JVM's zone, in which the read tools show the values of columns with a time zone. One
+     * that this zone skips is refused: the model would not see that another time was stored.
      */
     @NotNull
     private static OffsetDateTime toOffsetDateTime(@NotNull ZonedTime time) {
@@ -803,9 +838,13 @@ final class AgentValues {
         }
         if (time.zone() != null) {
             OffsetDateTime dateTime = toRegionOffset(time);
-            if (!time.zone().equals(ZoneId.systemDefault())) {
+            if (!time.zone().equals(ZoneId.systemDefault()) || !DateTimeDataFormatter.isInJavaCalendar(time.local())) {
                 return dateTime;
             }
+        }
+        if (!DateTimeDataFormatter.isInJavaCalendar(time.local())) {
+            throw new DateTimeException(ZoneId.systemDefault() + ", the time zone of the app, has no such local time; " +
+                "give it with an offset, as in 2026-03-08 02:30:00+00:00");
         }
         return DateTimeDataFormatter.toOffsetDateTime(Timestamp.valueOf(time.local()));
     }

@@ -4174,6 +4174,8 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - **`DATE` 열**(작업 957)은 날짜 뒤에 0시인 시각까지만 받는다(`2024-02-29 00:00:00.0`). 다른 시각과 뒤에 붙은 글(`2024-02-29abc`)은 거절한다. 전에는 앞 10자만 읽고 나머지를 버렸다. `copyTable`이 시각이 있는 값을 `DATE` 열에 넣을 때도 같다.
 - MySQL·MariaDB와 SQL Server는 기원전 날짜를 거절한다(작업 957). 드라이버가 서기 날짜로 넣었다.
 - 시간대가 없는 열(`timestamp`, MySQL `DATETIME`, Oracle `DATE`)에 주는 오프셋은 버리고 벽시계 시각을 넣는다.
+- 앱의 시간대에 없는 시각(서머타임이 건너뛴 02:30)과 1582년 10월 5~14일(작업 983)은 옮기지 않고 읽고 넣는다. 오프셋 없이 `timestamptz`나 Oracle의 시간대가 있는 열에 주면
+  거절한다([missing-times.md](missing-times.md) "Agent 도구").
 - 남은 것:
   - PostgreSQL `timestamptz`의 글에는 오프셋이 없다. 앱의 시간대에 서머타임이 있으면 두 번 있는 시각의 두 순간이 같은 글로 보인다.
   - MySQL 연결의 드라이버 속성 `preserveInstants`를 켜면 읽은 `TIMESTAMP`의 글이 앱의 시간대라서, 그 글을 키로 주면 행을 찾지 못한다. 오프셋이 있는 글은 이 설정에서도 맞는 순간을 저장한다.
@@ -4284,6 +4286,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 983(`chromite/task-983-agent`): 앱의 시간대에 없는 시각을 옮기지 않음(위 "시간대가 있는 시각", [missing-times.md](missing-times.md)). `AgentJson`, `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 962(`chromite/task-962-compare-repeated-keys`): `compareQueryResults`가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음(위 "결과 비교"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `compareQueryResults`(채팅과 MCP)
 - 2026-12-28 작업 997(`chromite/task-997-sqlite-mixed-blob`): SQLite의 값을 칸마다 그 형식으로 읽음(위 "SQLite의 섞인 열"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
