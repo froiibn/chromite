@@ -65,6 +65,8 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
+ * - 2026-12-27 자동 커밋에서 서버가 멈춘 문장(시간 한도, KILL QUERY)을 "알 수 없음"으로 적지 않음 (작업 879,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class QueryHistoryTransactions {
 
@@ -212,7 +214,10 @@ final class QueryHistoryTransactions {
             boolean manual = session != null && session.isTransactional();
             Kind kind = getKind(context.getDataSource(), text);
             boolean failed = error != null;
-            if (kind == Kind.COMMIT && failed && DBExecUtils.isAnswerLost(context.getDataSource(), error)) {
+            boolean unanswered = failed && (kind == Kind.COMMIT
+                ? DBExecUtils.isAnswerLost(context.getDataSource(), error)
+                : DBExecUtils.isStatementAnswerLost(context.getDataSource(), error));
+            if (kind == Kind.COMMIT && unanswered) {
                 kind = Kind.ANY;
             } else if (failed
                 && (kind == Kind.BEGIN || kind == Kind.COMMIT || kind == Kind.ROLLBACK || kind == Kind.ROLLBACK_TO_SAVEPOINT)
@@ -230,7 +235,7 @@ final class QueryHistoryTransactions {
                 if (failed || !useSavepoint(state, item, context.getDataSource(), text, ends)) {
                     runInTransaction(state, context, statement, kind);
                 }
-            } else if (state.modeUnknown || failed && DBExecUtils.isAnswerLost(context.getDataSource(), error)) {
+            } else if (state.modeUnknown || unanswered) {
                 ends.add(item, QueryHistory.Transaction.NOT_KNOWN);
             } else if (kind == Kind.BEGIN) {
                 state.begun = true;

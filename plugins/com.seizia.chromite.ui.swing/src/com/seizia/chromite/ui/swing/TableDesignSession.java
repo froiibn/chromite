@@ -148,6 +148,8 @@ import java.util.Set;
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 저장이 미리 보기와 같은 옵션으로 문장을 만듦({@link #createSaveOptions}): PostgreSQL 새 테이블의 열 설명이 미리 보기에만 있고
  *   실행되지 않았다 (작업 841, docs/chromite/swing-table-designer.md "미리 보기와 저장의 옵션")
+ * - 2026-12-27 서버가 멈춘 문장(시간 한도, KILL QUERY)은 적용되었는지 알 수 없다고 하지 않음 (작업 879,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class TableDesignSession {
 
@@ -1114,7 +1116,7 @@ final class TableDesignSession {
             String notAppliedScript = generateScript(monitor.isCanceled() ? new VoidProgressMonitor() : monitor, applied);
             commandContext.resetChanges(true);
             throw new PartialSaveException(appliedScript, notAppliedScript,
-                DBExecUtils.isAnswerLost(table.getDataSource(), e), e);
+                DBExecUtils.isStatementAnswerLost(table.getDataSource(), e), e);
         }
         checkReadCanceled(monitor);
         readFromDatabase(monitor, isNewObject);

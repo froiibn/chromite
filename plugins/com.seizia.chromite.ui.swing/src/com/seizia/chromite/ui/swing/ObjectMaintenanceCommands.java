@@ -137,6 +137,8 @@ import java.util.stream.Collectors;
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-27 일부만 실행하고 취소되면 적용한 문장과 적용하지 않은 문장을 알림 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
  * - 2026-12-27 일부만 실행하고 실패해도 적용한 문장과 적용하지 않은 문장을 알림 (작업 844, docs/chromite/swing-explorer-object-actions.md "실행 중 실패")
+ * - 2026-12-27 서버가 멈춘 문장(시간 한도, KILL QUERY)은 적용되었는지 알 수 없다고 하지 않음 (작업 879,
+ *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class ObjectMaintenanceCommands {
 
@@ -419,7 +421,7 @@ final class ObjectMaintenanceCommands {
                 DBWorkbench.getPlatformUI().showError(title, message, e);
             } else {
                 SwingPlatformUI.showPartialError(title, message, NLS.bind(
-                    DBExecUtils.isAnswerLost(e.getStatement().object().getDataSource(), e)
+                    DBExecUtils.isStatementAnswerLost(e.getStatement().object().getDataSource(), e)
                         ? ToolsMessages.script_error_partial_lost : ToolsMessages.script_error_partial,
                     toScript(toRun.subList(0, applied)).strip(), toScript(toRun.subList(applied, toRun.size())).strip()), e);
             }

@@ -50,6 +50,7 @@ import com.seizia.chromite.model.runtime.*;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLSelectItem;
+import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
@@ -126,6 +127,8 @@ import java.util.function.UnaryOperator;
  *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 {@link #isCanceledByUser}: 여러 문장을 실행하는 곳이 드라이버의 취소 오류를 실패로 알리지 않게 (작업 844,
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 {@link #isStatementAnswerLost}: 서버가 스스로 멈춘 문장(시간 한도, KILL QUERY)을 끊긴 연결로 읽지 않음
+ *   (작업 879, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public class DBExecUtils {
 
@@ -265,7 +268,7 @@ public class DBExecUtils {
 
     /**
      * Whether the error of a commit means that the server's answer never came (the connection was lost, a timeout), so that
-     * the commit may or may not have been done.
+     * the commit may or may not have been done. For any other statement: {@link #isStatementAnswerLost}.
      */
     public static boolean isAnswerLost(@Nullable DBPDataSource dataSource, @NotNull Throwable error) {
         for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
@@ -274,6 +277,33 @@ public class DBExecUtils {
             }
         }
         return isConnectionLost(dataSource, error);
+    }
+
+    /**
+     * Whether the error of a statement leaves open if it was done: the connection was lost, or a timeout that the server did not
+     * report itself. MariaDB's and Oracle's drivers also throw {@link SQLTimeoutException} for a statement that the server
+     * stopped (a time limit, KILL QUERY). Not for a commit ({@link #isAnswerLost}): one that was stopped may have been done.
+     * The unanswered commit of a change that is saved with its own commit counts.
+     */
+    public static boolean isStatementAnswerLost(@Nullable DBPDataSource dataSource, @NotNull Throwable error) {
+        for (Throwable cause = error; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+            if (cause instanceof DBCUnansweredCommitException
+                || cause instanceof SQLTimeoutException timeout && !isStoppedByServer(dataSource, timeout)
+            ) {
+                return true;
+            }
+        }
+        return isConnectionLost(dataSource, error);
+    }
+
+    /**
+     * Only with an error number of the server. SQL Server's driver raises its timeout itself, without one, and also when the
+     * statement was done and just the answer came late.
+     */
+    private static boolean isStoppedByServer(@Nullable DBPDataSource dataSource, @NotNull SQLTimeoutException error) {
+        return error.getErrorCode() > 0
+            && (SQLState.SQL_70100.getCode().equals(error.getSQLState())
+            || discoverErrorType(dataSource, error) == DBPErrorAssistant.ErrorType.EXECUTION_CANCELED);
     }
 
     /**

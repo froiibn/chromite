@@ -28,6 +28,7 @@ import java.sql.SQLException;
  * - 2026-12-22 Chromite: {@link #isVendorCode}, the one rule for whether an error code is the server's code, shared by the
  *   model's error message and the UI's error texts (defect 688, docs/chromite/model-fixes.md "감싸지 않은 SQLException의 오류 코드")
  * - 2026-12-27 Chromite: 취소된 문장의 57014 (작업 852, docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
+ * - 2026-12-27 Chromite: MariaDB가 멈춘 문장의 70100 (작업 879, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 public enum SQLState {
 
@@ -90,6 +91,8 @@ public enum SQLState {
     SQL_42S23("42S23", "No default for column"),
     SQL_44000("44000", "WITH CHECK OPTION violation"),
     SQL_57014("57014", "Processing was canceled as requested"),
+    // MySQL and MariaDB: a statement stopped by KILL QUERY or by a time limit
+    SQL_70100("70100", "Query execution was interrupted"),
 
     SQL_S1009("S1009", "WITH CHECK OPTION violation"),
 
