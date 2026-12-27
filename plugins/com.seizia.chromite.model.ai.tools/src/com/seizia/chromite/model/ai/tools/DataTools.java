@@ -528,7 +528,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     // With the state of the transaction: an earlier key of the call may have changed its row
                     throw new AgentSql.PartialResultException("The key " + key.keySet() +
                         (keys.size() > 1 ? " (" + keyNumber + " of " + keys.size() + ")" : "") + " matches " + rows + " rows of " +
-                        name.display() + ", not one; refusing to change several rows. " + advice, null);
+                        name.display() + ", not one; refusing to change several rows. " + advice, null, new JsonObject());
                 }
                 try (PreparedStatement statement = connection.prepareStatement(sql.append(where).toString())) {
                     for (int i = 0; i < values.size(); i++) {
