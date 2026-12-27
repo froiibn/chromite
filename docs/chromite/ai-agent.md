@@ -1639,8 +1639,8 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 
 - 모델이 정확한 값(`1234567`)을 주면 저장된 값과 같은 행을 찾는다.
 - 거부한 뒤의 트랜잭션은 다른 거부와 같다("키 하나는 한 행").
-- 소수 자리를 정한 `FLOAT(M,D)`는 저장된 대로 오므로 모델이 준 값을 그대로 쓴다. 어느 열이 반올림되는지는 서버에 묻는다(`information_schema`의 소수 자리). 연결의 테이블 정보가 그와 다르면(연결한 뒤 만들거나 바꾼
-  테이블) 한 번 새로 읽는다(`AgentModelLookup`).
+- 소수 자리를 정한 `FLOAT(M,D)`는 저장된 대로 오므로 모델이 준 값을 그대로 쓴다. 어느 열이 반올림되는지는 표의 저장과 같은 곳에서 호출마다 한 번 서버에 묻는다
+  (`StoredRowKey`, 작업 966). 연결의 테이블 정보에 키의 열이 없거나 `FLOAT` 열이 정수·글자 등으로 되어 있으면(연결한 뒤 만들거나 바꾼 테이블) 한 번 새로 읽는다(`AgentModelLookup`).
 - 키의 다른 열은 정수·`DECIMAL`·글자 열만 조회의 조건에 넣는다. 날짜 등의 글은 도구가 스스로 읽어 보내므로 리터럴로 쓰면 다른 값이 될 수 있다. 그런 열은 조건에서 빠져, 다른 날짜에 똑같이 보이는
   `FLOAT`이 있으면 거부한다. 다른 행을 바꾸는 일은 없다.
 
@@ -4176,6 +4176,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 966(`chromite/task-966-ask-float-columns`): 어느 `FLOAT` 열이 반올림되는지 묻는 일을 표의 저장과 합침("FLOAT 키로 찾는 행"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `updateRows`·`deleteRows`(채팅과 MCP)
 - 2026-12-28 작업 971(`chromite/task-971-sqlite-affinity`): `copyTable`이 SQLite 사이에서 선언된 형식을 쓰고, Oracle의 `BINARY_FLOAT`·`BINARY_DOUBLE`을 실수 열로 만듦([sqlite-type-mapping.md](sqlite-type-mapping.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 969(`chromite/task-969-sqlite-date-text`): SQLite의 날짜와 시각을 앱의 다른 곳과 같은 글로 쓰고 읽은 값 그대로를 키로 받음. `TIME` 열과 형식 없는 열이 글을 받음([sqlite-date-text.md](sqlite-date-text.md)).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite에 쓰는 행 도구, `importCsv`, `copyTable`(채팅과 MCP)

@@ -179,6 +179,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     @Nullable
     private List<DeleteCascadePlanner.PlannedDelete> cascadePlan;
     private boolean cascadePlanDeep;
+    // Asks the server about each table once in a save
+    private StoredRowKey storedRowKey = new StoredRowKey();
     // The count of a DELETE may not tell of its row: a trigger is there, or another DELETE of this save may delete it too
     private boolean rowsReadBeforeDelete;
 
@@ -616,6 +618,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         this.inTransaction = false;
         this.ownTransaction = false;
         this.failedSaveRollback = FailedSaveRollback.NONE;
+        this.storedRowKey = new StoredRowKey();
         if (!generateScript && txnManager != null) {
             try {
                 this.inTransaction = !this.autocommit || QMUtils.isAutoCommitTransactionOpen(getExecutionContext());
@@ -669,7 +672,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                         if (bs != null) {
                             // The delete of a child row says nothing of the result row it was found under
                             finishStatement(statement, bs, deleteStats, statement.isCascade() ? DBDDataStatementInfo.Result.SAVED
-                                : new SavedRowCheck(session, statement, bs.getRowsUpdated()).checkDelete(foundRows.contains(statement)));
+                                : new SavedRowCheck(session, storedRowKey, statement, bs.getRowsUpdated())
+                                    .checkDelete(foundRows.contains(statement)));
                         }
                     }
                 } catch (DBException e) {
@@ -702,7 +706,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                             this.notifyContainer(bs);
 
                             finishStatement(statement, bs, insertStats,
-                                new SavedRowCheck(session, statement, bs.getRowsUpdated()).checkInsert(getInsertedKey(statement)));
+                                new SavedRowCheck(session, storedRowKey, statement, bs.getRowsUpdated())
+                                    .checkInsert(getInsertedKey(statement)));
                         }
                     }
                 } catch (DBException e) {
@@ -734,7 +739,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                         DBCStatistics bs = extractDataAndProcessBatch(session, options, statement, batch, attributes, generateScript);
                         if (bs != null) {
                             finishStatement(statement, bs, updateStats,
-                                new SavedRowCheck(session, statement, bs.getRowsUpdated()).checkUpdate());
+                                new SavedRowCheck(session, storedRowKey, statement, bs.getRowsUpdated()).checkUpdate());
                         }
                     }
                 } catch (DBException e) {
@@ -831,7 +836,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     private Set<DBDDataStatementInfo> findRowsToDelete(@NotNull DBCSession session) {
         Set<DBDDataStatementInfo> found = new HashSet<>();
         for (DBDDataStatementInfo statement : deleteStatements) {
-            if (!statement.isCascade() && new SavedRowCheck(session, statement, -1).isRowFound()) {
+            if (!statement.isCascade() && new SavedRowCheck(session, storedRowKey, statement, -1).isRowFound()) {
                 found.add(statement);
             }
         }
@@ -929,12 +934,12 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                     continue;
                 }
                 List<DBDAttributeValue> key = statement.getKeyAttributes();
-                List<DBDAttributeValue> stored = StoredRowKey.find(session, statement.getEntity(), key);
-                if (stored == null) {
+                StoredRowKey.Result stored = storedRowKey.find(session, statement.getEntity(), key);
+                if (stored.match() == StoredRowKey.Match.SEVERAL) {
                     throw StoredRowKey.refuse(statement.getEntity(), key);
                 }
                 for (int i = 0; i < key.size(); i++) {
-                    key.set(i, stored.get(i));
+                    key.set(i, stored.key().get(i));
                 }
             }
         }

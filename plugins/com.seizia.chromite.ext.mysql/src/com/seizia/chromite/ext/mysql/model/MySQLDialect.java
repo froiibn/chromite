@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBPIdentifierCase;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
@@ -105,6 +106,8 @@ import java.util.regex.Pattern;
  *   "FLOAT 키로 찾는 행").
  * - 2026-12-28 Chromite: {@link #isObjectNamePlain}: MySQL과 MariaDB의 이름은 역따옴표로 시작하고 끝나도 그것이 이름의 글자다. 다른 드라이버의
  *   TiDB와 OceanBase는 확인하지 못해 그대로다(작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름").
+ * - 2026-12-28 Chromite: 키 값의 글({@link #getRowKeyOperand})을 읽어 둔 열이 아니라 결과의 형식으로 정한다. FLOAT에서 DOUBLE로 바뀐 열의 키 0.1이
+ *   0.10000000149011612가 되어, 저장 뒤 그 행을 다시 읽으면 다른 행의 값이 보였다(작업 966, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -138,6 +141,8 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     };
     // SERVER_STATUS_IN_TRANS of the client protocol's status flags
     private static final int SERVER_STATUS_IN_TRANS = 1;
+    // The server gives a FLOAT without a fixed number of decimals this one
+    private static final int DECIMALS_NOT_FIXED = 31;
 
     // InnoDB fills INNODB_TRX from a cache refreshed when it is read and older than 0.1 s; a read this much later is current
     private static final long INNODB_TRX_REFRESH_MILLIS = 110;
@@ -726,12 +731,16 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
 
     /**
      * The server compares a FLOAT as a double, and 0.1 as one is another number than the 0.1 of a FLOAT. The literal gets the
-     * digits of the stored number (a parameter: {@code MySQLNumberValueHandler}).
+     * digits of the stored number (a parameter: {@code MySQLNumberValueHandler}). The type is that of the result the value comes
+     * from: the column may have been read before the last ALTER TABLE.
      */
     @NotNull
     @Override
     public String getRowKeyOperand(@NotNull DBSAttributeBase attribute, @NotNull String expression, @NotNull Object value) {
-        if (attribute.getTypeID() == Types.REAL && CommonUtils.toInt(attribute.getScale()) == 0
+        DBSTypedObject type = attribute instanceof DBDAttributeBinding binding && binding.getMetaAttribute() != null
+            ? binding.getMetaAttribute() : attribute;
+        int scale = CommonUtils.toInt(type.getScale());
+        if (type.getTypeID() == Types.REAL && (scale == 0 || scale == DECIMALS_NOT_FIXED)
             && value instanceof Number number && !expression.contains("?")
         ) {
             double stored = number.floatValue();

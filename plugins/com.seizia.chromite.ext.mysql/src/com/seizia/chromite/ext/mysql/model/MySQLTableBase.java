@@ -25,6 +25,9 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCStructCache;
@@ -33,6 +36,7 @@ import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
+import com.seizia.chromite.model.struct.DBSEntityRounded;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
@@ -44,7 +48,10 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * MySQLTable base
@@ -55,11 +62,16 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 Chromite: 행이 없으면 {@code DDL is not available} 글 대신 오류 (결함 535, docs/chromite/table-ddl-read-errors.md
  *   "MySQL·MariaDB 개체의 정의")
+ * - 2026-12-28 Chromite: 어느 FLOAT 열이 반올림되어 오는지 서버에 묻고 저장된 값을 읽는 글을 알려 줌({@link DBSEntityRounded}) (작업 966,
+ *   docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
  */
 public abstract class MySQLTableBase extends JDBCTable<MySQLDataSource, MySQLCatalog>
-    implements DBPNamedObject2,DBPRefreshableObject, MySQLSourceObject
+    implements DBPNamedObject2,DBPRefreshableObject, MySQLSourceObject, DBSEntityRounded
 {
     private static final Log log = Log.getLog(MySQLTableBase.class);
+
+    // More than the half of the sixth digit that a FLOAT is rounded by when it is sent
+    private static final double FLOAT_ROUNDING = 1e-5;
 
     private boolean isPartition;
 
@@ -173,4 +185,42 @@ public abstract class MySQLTableBase extends JDBCTable<MySQLDataSource, MySQLCat
         }
     }
 
+    /**
+     * The server sends a FLOAT with six digits: 1234567 and 1234570 look the same. FLOAT(M,D) comes with all it stores.
+     * SHOW COLUMNS and not information_schema: it fails with the server's reason (no such table, no right) where the other gives
+     * no rows, and it knows a temporary table.
+     */
+    @NotNull
+    @Override
+    public Set<String> readRoundedColumns(@NotNull DBCSession session) throws DBException {
+        Set<String> result = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        try (JDBCPreparedStatement dbStat = ((JDBCSession) session).prepareStatement(
+            "SHOW COLUMNS FROM " + getFullyQualifiedName(DBPEvaluationContext.DML));
+             JDBCResultSet dbResult = dbStat.executeQuery()
+        ) {
+            while (dbResult.next()) {
+                String type = CommonUtils.notEmpty(dbResult.getString(2)).toLowerCase(Locale.ENGLISH);
+                if (type.startsWith("float") && !type.contains("(")) {
+                    result.add(dbResult.getString(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, session.getDataSource());
+        }
+        return result;
+    }
+
+    // A range, so that the index is used. MySQL finds nothing up to a bound that no FLOAT can be
+    @NotNull
+    @Override
+    public String getRoundedCondition(double value) {
+        double margin = Math.abs(value) * FLOAT_ROUNDING + Float.MIN_VALUE;
+        return "BETWEEN " + Math.max(value - margin, -Float.MAX_VALUE) + " AND " + Math.min(value + margin, Float.MAX_VALUE);
+    }
+
+    @NotNull
+    @Override
+    public String getStoredValueExpression(@NotNull String columnName) {
+        return columnName + " + 0e0";
+    }
 }

@@ -1178,14 +1178,15 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.USER_FILTERED, "Refresh row(s) after insert/update");
                      SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
                     AbstractExecutionSource source = new AbstractExecutionSource(dataContainer, context, model);
+                    StoredRowKey storedRowKey = new StoredRowKey();
                     for (int i = 0; i < keyedRows.size(); i++) {
-                        List<DBDAttributeValue> key = StoredRowKey.find(session, entity, keys.get(i));
-                        if (key == null) {
+                        StoredRowKey.Result key = storedRowKey.find(session, entity, keys.get(i));
+                        if (key.match() == StoredRowKey.Match.SEVERAL) {
                             // Another row looks the same
                             continue;
                         }
                         List<DBDAttributeConstraint> constraints = new ArrayList<>();
-                        for (DBDAttributeValue value : key) {
+                        for (DBDAttributeValue value : key.key()) {
                             DBDAttributeConstraint constraint = new DBDAttributeConstraint((DBDAttributeBinding) value.getAttribute());
                             constraint.setOperator(DBCLogicalOperator.EQUALS);
                             constraint.setValue(value.getValue());
