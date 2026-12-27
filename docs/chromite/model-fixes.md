@@ -3712,6 +3712,22 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 남은 것: `unEscapeString`은 `escapeString`의 반대가 아니다(` `` `를 `` ` ``로 바꾸고 `\'`, `\n`을 풀지 않는다). 이것을 쓰는 `SQLUtils.unQuoteString`을 부르는 곳이 없어 고치지 않았다.
   `NO_BACKSLASH_ESCAPES` 세션에서는 전처럼 역슬래시가 두 개로 들어간다.
 
+## MySQL·MariaDB의 역따옴표가 든 데이터베이스 이름 (2026-12-27, 작업 865)
+
+- 증상: 역따옴표가 든 데이터베이스를 만들거나 바꾸거나 지우면 이름의 나머지가 SQL로 나갔다. 대개 문법 오류(1064)였지만, 이름이 ``chr_865` #``인 데이터베이스를 지우면
+  `chr_865`가 지워졌고(두 서버에서 확인), ``chr_865` CHARACTER SET latin1 #``를 만들면 `chr_865`가 latin1로 만들어졌다. 그런 데이터베이스의 프로시저·함수 DDL 글도 실행할 수 없었다.
+- 원인: `MySQLDatabaseManager`의 CREATE·ALTER·DROP과 `MySQLProcedure.normalizeCreateStatement`가 이름의 역따옴표를 두 번 쓰지 않고 역따옴표로 싸기만 했다.
+- 고친 것: `MySQLUtils.quoteName`이 이름의 역따옴표를 늘 두 번 쓴다. 네 곳이 이것을 쓴다. 역따옴표가 없는 이름의 문장은 전과 같다.
+- 방언의 따옴표(`getQuotedIdentifier`)를 쓰지 않은 이유: 역따옴표로 시작해 역따옴표로 끝나는 이름은 이미 싼 것으로 보고 그대로 돌려준다. 데이터베이스 `` `chr_865q` ``를 지우는 문장이
+  `chr_865q`를 가리키게 된다.
+- 역따옴표를 직접 쓰는 다른 곳은 맞게 쓴다: `MySQLView`, `MySQLViewManager`, `MySQLPackage`, `SQLUndoTableMySQL`. `MySQLLockManager`의 테이블 이름은 보여 주기만 한다.
+- 확인(MySQL 8.4, MariaDB 11.8): 위 이름과 ``chr_865`x``, `chr_865\s`를 만들고 지우면 그 데이터베이스만 생기고 없어진다. ALTER는 두 이름으로 확인했다(MySQL은 문장이 맞은 데이터베이스에
+  닿은 뒤 아래 이유로 거절했다). 루틴의 DDL 글이 서버가 읽는 이름이다.
+- 남은 것(고치지 않음):
+  - 방언의 "이미 싼 이름" 판단은 테이블 같은 다른 개체의 이름에도 쓰인다. 모든 데이터베이스가 함께 쓰는 코드다(`AbstractSQLDialect.getQuotedIdentifier`).
+  - MySQL에서 데이터베이스의 문자 집합만 바꾸면 전의 정렬 규칙을 함께 써서 서버가 1253으로 거절한다.
+  - `MySQLUser.getFullName`은 사용자 이름의 작은따옴표를 두 번 쓰지 않는다(`SHOW GRANTS FOR`). 코드로만 보았다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4213,3 +4229,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB와 이 방언을 쓰는 데이터베이스에서 이름을 쓰는 모든 문장. 역슬래시가 없는 이름은 전과 같다.
 - 2026-12-27 "MySQL·MariaDB 문자열의 물음표 앞 역슬래시"(작업 864, `chromite/task-864-mysql-question-mark-value`): 값 `a\?b`의 역슬래시를 지킴.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB와 이 방언을 쓰는 데이터베이스에서 문자열 값을 쓰는 모든 문장. `\?`가 없는 값은 전과 같다.
+- 2026-12-27 "MySQL·MariaDB의 역따옴표가 든 데이터베이스 이름"(작업 865, `chromite/task-865-mysql-database-name`): 이름의 역따옴표를 두 번 씀.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 데이터베이스의 만들기·바꾸기·지우기, 프로시저와 함수의 DDL 글.

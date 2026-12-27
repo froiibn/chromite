@@ -23,6 +23,7 @@ import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPRefreshableObject;
@@ -59,6 +60,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 읽지 못한 정의 자리에 오류 글을 두지 않고 오류만 올림
  *   (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의").
  * - 2026-12-20 Chromite: 새로 읽기 옵션이면 정의를 서버에서 다시 읽음(결함 538, 같은 문서 "새로 읽기").
+ * - 2026-12-27 Chromite: 정의에 붙이는 DB 이름의 역따옴표를 두 번 씀(작업 865, docs/chromite/model-fixes.md
+ *   "MySQL·MariaDB의 역따옴표가 든 데이터베이스 이름").
  */
 public class MySQLProcedure extends AbstractProcedure<MySQLDataSource, MySQLCatalog> implements MySQLSourceObject, DBPRefreshableObject
 {
@@ -170,7 +173,7 @@ public class MySQLProcedure extends AbstractProcedure<MySQLDataSource, MySQLCata
         int divPos = createDDL.indexOf(procType + " `");
         if (divPos != -1) {
             return createDDL.substring(0, divPos) + procType +
-                " `" + getContainer().getName() + "`." +
+                " " + MySQLUtils.quoteName(getContainer().getName()) + "." +
                 createDDL.substring(divPos + procType.length() + 1);
         }
         return createDDL;
