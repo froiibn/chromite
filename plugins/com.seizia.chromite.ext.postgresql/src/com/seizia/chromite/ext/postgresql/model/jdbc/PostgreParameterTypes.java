@@ -36,6 +36,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.time.temporal.Temporal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -72,6 +73,7 @@ import java.util.regex.Pattern;
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  * - 2026-12-27 묻는 동안 연결을 쥠. 거절된 해석을 되돌리면 그 사이 같은 세션에서 실행된 사용자의 문장도 말없이 되돌아갔다
  *   (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
+ * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각도 받음({@link #bindDate}) (작업 1008, docs/chromite/missing-times.md)
  */
 public final class PostgreParameterTypes {
 
@@ -149,7 +151,8 @@ public final class PostgreParameterTypes {
      *
      * @param session       the session the statement runs in
      * @param statement     the driver's statement with the values bound
-     * @param values        the bound values; dates as {@link java.sql.Date} or {@link java.sql.Timestamp}
+     * @param values        the bound values; dates as {@link java.sql.Date} or {@link java.sql.Timestamp}, or as a LocalDate or
+     *                      LocalDateTime where java.util.Date does not have them ({@link #bindDate})
      * @param driverBinding binds a value again as it is bound now
      * @throws SQLException the user canceled
      */
@@ -170,6 +173,15 @@ public final class PostgreParameterTypes {
         } catch (DBCException e) {
             throw new SQLException(e.getMessage(), e);
         }
+    }
+
+    /**
+     * Binds a LocalDate or a LocalDateTime without a type, as the driver binds the java.sql values.
+     *
+     * @param index index of the parameter, from 0
+     */
+    public static void bindDate(@NotNull PreparedStatement statement, int index, @NotNull Temporal value) throws SQLException {
+        statement.setObject(index + 1, value.toString(), Types.OTHER);
     }
 
     private static void adjustHeld(
@@ -335,7 +347,7 @@ public final class PostgreParameterTypes {
                     statement.setNull(index + 1, date ? Types.DATE : Types.TIMESTAMP, date ? "date" : "timestamp"); //$NON-NLS-1$ //$NON-NLS-2$
                 } else {
                     statement.setObject(index + 1, value instanceof java.sql.Timestamp timestamp ? timestamp.toLocalDateTime()
-                        : ((java.sql.Date) value).toLocalDate());
+                        : value instanceof java.sql.Date date ? date.toLocalDate() : value);
                 }
             }
         }
