@@ -268,6 +268,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 저장 트랜잭션이 커밋 전에 끊기면 "앞에 보낸 것은 저장되었을 수 있다"는 글을 붙이지 않음: 커밋하지 않은 것은 저장되지 않는다 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 저장 확인의 확인란 아래에 외래 키로 함께 지워지거나 바뀔 행과, 되돌리기 스크립트에 행이 없는 테이블을 보임 (작업 768)
+ * - 2026-12-27 저장이 오류 없이 끝났어도 서버에 없는 행은 저장 실패처럼 보류로 남기고 알림({@link #reportPendingRows}). 전에는 저장된 것으로 보이고
+ *   메시지 탭에만 경고가 남았다 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1735,7 +1737,7 @@ final class ResultSetGrid extends JPanel {
         DataUpdaterJob job = persister.createSaveJob(commitAfter, outcome -> finishSave(tableName, outcome, startTime));
         if (wait) {
             ProgressDialog.waitForJob(EditorMessages.editor_grid_save_job, job);
-            return job.getError() == null;
+            return job.getError() == null && persister.isEverythingSaved();
         }
         job.schedule();
         return true;
@@ -1895,14 +1897,17 @@ final class ResultSetGrid extends JPanel {
             // The database ended the transaction at the failed commit: nothing was saved, the changes stay pending
             reportSaveError(tableName, commitError, GridEditMessages.gridedit_commit_rolled_back);
         } else if (error == null) {
-            host.appendMessage(NLS.bind(EditorMessages.editor_grid_saved,
-                new Object[]{tableName, outcome.inserted(), outcome.updated(), outcome.deleted()}));
+            boolean anySaved = !outcome.executedRows().isEmpty();
+            if (anySaved) {
+                host.appendMessage(NLS.bind(EditorMessages.editor_grid_saved,
+                    new Object[]{tableName, outcome.inserted(), outcome.updated(), outcome.deleted()}));
+            }
             if (outcome.zeroRowChanges() > 0) {
                 host.appendMessage(NLS.bind(EditorMessages.editor_grid_zero_rows, outcome.zeroRowChanges()));
             }
             if (outcome.committed()) {
                 host.appendMessage(GridEditMessages.gridedit_committed);
-            } else if (outcome.transaction() == ResultSetEditPersister.TransactionMode.OPEN_TRANSACTION
+            } else if (anySaved && outcome.transaction() == ResultSetEditPersister.TransactionMode.OPEN_TRANSACTION
                 && failedCommit == SwingIdleTransactionService.FailedCommit.OPEN) {
                 host.appendMessage(EditorMessages.editor_grid_open_transaction);
             }
@@ -1916,6 +1921,7 @@ final class ResultSetGrid extends JPanel {
             }
             reportUndoScript(outcome);
             host.appendMessage(NLS.bind(EditorMessages.editor_grid_save_time, System.currentTimeMillis() - startTime));
+            reportPendingRows(tableName, outcome);
             if (isDisplayable()) {
                 ResultSetEditPersister.refreshRows(editModel, refreshRows, refreshed -> {
                     refreshed.forEach((row, values) -> editModel.replaceValues(row, values[0], values[1]));
@@ -1930,6 +1936,31 @@ final class ResultSetGrid extends JPanel {
             host.appendError(EditorMessages.editor_grid_manual_commit);
             host.showMessages();
         }
+    }
+
+    /**
+     * The rows of a save without an error that are not saved, or not known to be: they stay pending, and the user sees it as
+     * after a failed save.
+     */
+    private void reportPendingRows(@NotNull String tableName, @NotNull ResultSetEditPersister.Outcome outcome) {
+        if (outcome.unknownRows() > 0) {
+            reportPendingRows(NLS.bind(EditorMessages.editor_grid_rows_unknown, tableName, outcome.unknownRows()),
+                EditorMessages.editor_grid_save_unknown);
+        }
+        if (outcome.notSaved() > 0) {
+            reportPendingRows(NLS.bind(EditorMessages.editor_grid_rows_not_saved, tableName, outcome.notSaved()),
+                EditorMessages.editor_grid_save_failed);
+        }
+    }
+
+    /**
+     * @param status {@code {0}} = the pending changes
+     */
+    private void reportPendingRows(@NotNull String message, @NotNull String status) {
+        host.appendError(message);
+        host.showMessages();
+        transientStatus = NLS.bind(status, getChangeCount());
+        updateState();
     }
 
     private void reportUndoScript(@NotNull ResultSetEditPersister.Outcome outcome) {

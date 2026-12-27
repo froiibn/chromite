@@ -22,10 +22,22 @@ import com.seizia.chromite.model.struct.DBSObject;
 
 /**
  * DBSTrigger
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: {@link #isInsteadOfTrigger}: 그런 트리거가 있으면 행 수가 행이 바뀌었다는 증거가 아니다 (작업 930,
+ *   docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  */
 public interface DBSTrigger extends DBSObject
 {
     DBSTable getTable();
+
+    /**
+     * The trigger runs in place of the statement, which then changes only what the trigger does. False when the driver does
+     * not tell.
+     */
+    default boolean isInsteadOfTrigger() {
+        return false;
+    }
 
 //    DBSActionTiming getActionTiming();
 //

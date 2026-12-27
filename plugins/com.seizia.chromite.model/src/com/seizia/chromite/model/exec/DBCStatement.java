@@ -109,6 +109,18 @@ public interface DBCStatement extends DBPObject, DBRBlockingObject, DBPCloseable
     long getUpdateRowCount() throws DBCException;
 
     /**
+     * The rows the executed statement itself changed. A database that sends the counts of the statement's triggers first
+     * reads on to its own here; asked once per execution, after the generated keys.
+     *
+     * @param firstCount what {@link #getUpdateRowCount} told after the execution
+     * @return the count, below zero when it is not known
+     * @throws DBCException also when a trigger failed after its first count: the statement failed then
+     */
+    default long readOwnUpdateCount(long firstCount) throws DBCException {
+        return firstCount;
+    }
+
+    /**
      * Checks whether there are additional results (result set or update count).
      * Moves statement to the next result set if it presents.
      */

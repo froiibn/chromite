@@ -1485,8 +1485,8 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
    표시되지 않았어도 생성된 키를 요청하고(SQLite의 `INTEGER` 기본 키는 rowid 별칭이지만 모델이 자동 생성 열로 표시하지 않는다), 드라이버가 붙인 이름(`last_insert_rowid()`)의
    키 값 하나는 그 행에 없는 키 열에 넣는다. 그래야 새 행을 키로 다시 읽고 이어서 고치거나 지울 수 있다(SWT는 이 경우 키가 `NULL`로 남는다).
    생성된 키가 ROWID(Oracle)이면 키 열에 넣지 않고 그 위치로 키 값을 읽는다(2026-12-06, [swing-grid-editing.md](swing-grid-editing.md) "새 행의 생성된 키와 행 위치").
-5. **끝(EDT):** 성공하면 Messages에 `Saved changes to Artist: 1 inserted, 1 updated, 0 deleted.`와 저장 시간, 0행 문장이 있으면 경고(SWT의 0행 경고 대화상자 대신)를 쓰고,
-   지운 행은 빼고 나머지는 저장된 값을 새 기준으로 삼는다. 실패하면 Messages에 오류(무엇이 롤백되었는지와 DB 오류 메시지)를 빨간색으로 쓰고 Messages 탭을 보이며, 바뀐 내용은 그대로 둔다.
+5. **끝(EDT):** 성공하면 Messages에 `Saved changes to Artist: 1 inserted, 1 updated, 0 deleted.`와 저장 시간을 쓰고,
+   지운 행은 빼고 나머지는 저장된 값을 새 기준으로 삼는다. 서버의 행을 바꾸지 못한 변경은 보류로 남긴다([swing-grid-editing.md](swing-grid-editing.md) "행을 바꾸지 못한 저장"). 실패하면 Messages에 오류(무엇이 롤백되었는지와 DB 오류 메시지)를 빨간색으로 쓰고 Messages 탭을 보이며, 바뀐 내용은 그대로 둔다.
 6. **저장 뒤 새로 고침:** SWT 기본값처럼 추가·수정한 행만 키로 다시 읽는다. 원래 쿼리를 키 조건으로 거른 쿼리(`SQLQueryDataContainer.readData` + 방언의 `addFiltersToQuery`)라 열 구성이 같고,
    DB가 정한 값(자동 증가 키, 기본값, 트리거가 바꾼 값)이 보인다. **쿼리를 다시 실행하지 않은 이유:** 편집기 실행은 스크립트 전체(다른 DML 포함)를 다시 실행하게 되고,
    같은 실행의 다른 결과 표와 스크롤·선택 위치가 사라진다. 다시 읽기에 실패해도 저장은 끝났으므로 입력한 값을 그대로 두고 로그만 남긴다. 키를 모르는 새 행(키가 생성되지 않은 경우)은 다시 읽지 않는다.
