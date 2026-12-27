@@ -25,6 +25,7 @@ import com.seizia.chromite.ext.postgresql.model.PostgreDataTypeAttribute;
 import com.seizia.chromite.ext.postgresql.model.PostgreTypeType;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -62,6 +63,9 @@ import java.util.function.IntFunction;
  *   changing another member changed that member too (defect 465, docs/chromite/swing-value-editors.md).
  * - 2026-12-19 Chromite: the CSV line reader of function argument defaults ({@code parseSingleObject}) is removed; they are
  *   split by SQL quoting in {@code PostgreUtils.splitExpressionList} (defect 467, docs/chromite/postgresql-routine-defaults.md).
+ * - 2026-12-28 Chromite: a boolean is read as the server reads it, and a text that is none stays a text for the server to
+ *   refuse, as with the numbers. Every text without a "t" at its start was false, so the item "yes" of an array was stored as
+ *   false (task 946, docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자").
  */
 public class PostgreValueParser {
 
@@ -88,7 +92,8 @@ public class PostgreValueParser {
         try {
             switch (arrayType.getTypeID()) {
                 case Types.BOOLEAN:
-                    return string.length() > 0 && Character.toLowerCase(string.charAt(0)) == 't'; //todo: add support of alternatives to "true/false"
+                    Boolean bool = DBValueFormatting.parseBoolean(string);
+                    return bool == null ? string : bool;
                 case Types.TINYINT:
                     return Byte.parseByte(string);
                 case Types.SMALLINT:

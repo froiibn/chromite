@@ -59,6 +59,8 @@ import java.util.regex.Pattern;
  *   (작업 922, 같은 문서 "실수 칸의 아주 크거나 작은 수")
  * - 2026-12-27 비트 글자를 읽고 쓰는 {@link #parseBitString}·{@link #formatBitString}을 둠 (작업 932, 같은 문서 "비트 칸에 친 값")
  * - 2026-12-27 열에 들어가지 않는 값을 거절하는 글을 한 곳에 둠({@link #getOutOfRangeError}) (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 참거짓을 나타내는 글자를 읽는 {@link #parseBoolean}과 다른 글자를 거절하는 글({@link #getNotBooleanError})을 둠 (작업 946,
+ *   docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
  */
 public final class DBValueFormatting {
 
@@ -277,12 +279,47 @@ public final class DBValueFormatting {
      */
     @NotNull
     public static DBCException getOutOfRangeError(@NotNull Object value, @Nullable String columnName, @NotNull DBSTypedObject type) {
-        String text = value.toString();
-        if (text.length() > MAX_ERROR_VALUE_LENGTH) {
-            text = text.substring(0, MAX_ERROR_VALUE_LENGTH) + "...";
+        return new DBCException("Value [" + cutErrorValue(value) + "] is out of the range of " + describeColumn(columnName, type));
+    }
+
+    /**
+     * Reads the text of a truth value as PostgreSQL does: true, false, yes, no, on, off, 1, 0 and their unique beginnings, in
+     * any case and with blanks around. Oracle takes the same words and of the beginnings one letter only.
+     *
+     * @return null for any other text, also for an empty one and for 2: the servers refuse it as a text, though the number 2 is true
+     */
+    @Nullable
+    public static Boolean parseBoolean(@NotNull String text) {
+        String word = text.trim().toLowerCase(Locale.ENGLISH);
+        if (word.isEmpty()) {
+            return null;
+        } else if ("true".startsWith(word) || "yes".startsWith(word) || word.equals("on") || word.equals("1")) {
+            return true;
+        } else if ("false".startsWith(word) || "no".startsWith(word) || word.equals("off") || word.equals("of") || word.equals("0")) {
+            return false;
         }
-        return new DBCException("Value [" + text + "] is out of the range of " +
-            (columnName == null ? type.getFullTypeName() : "column '" + columnName + "' (" + type.getFullTypeName() + ")"));
+        return null;
+    }
+
+    /**
+     * The refusal of a value that is neither true nor false.
+     *
+     * @param columnName null when the value is no column's, as the item of an array
+     */
+    @NotNull
+    public static DBCException getNotBooleanError(@NotNull Object value, @Nullable String columnName, @NotNull DBSTypedObject type) {
+        return new DBCException("Value [" + cutErrorValue(value) + "] is neither true nor false for " + describeColumn(columnName, type));
+    }
+
+    @NotNull
+    private static String cutErrorValue(@NotNull Object value) {
+        String text = value.toString();
+        return text.length() > MAX_ERROR_VALUE_LENGTH ? text.substring(0, MAX_ERROR_VALUE_LENGTH) + "..." : text;
+    }
+
+    @NotNull
+    private static String describeColumn(@Nullable String columnName, @NotNull DBSTypedObject type) {
+        return columnName == null ? type.getFullTypeName() : "column '" + columnName + "' (" + type.getFullTypeName() + ")";
     }
 
     /**

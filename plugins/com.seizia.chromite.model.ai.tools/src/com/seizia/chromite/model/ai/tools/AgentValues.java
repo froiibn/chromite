@@ -67,6 +67,8 @@ import java.util.Set;
  * - 2026-12-27 2^63 이상의 정수를 BIGINT 열에 보내 서버에 맡김: BIGINT UNSIGNED에 들어가는 수도 거절했다. strict 모드가 아닌
  *   MySQL·MariaDB의 정수와 비트 열은 범위를 확인하고, 참거짓 열에 주는 1이 아닌 수를 거짓으로 바꾸지 않음 (작업 937,
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 참거짓 열에 주는 글자를 앱의 다른 곳처럼 읽고({@link DBValueFormatting#parseBoolean}) 다른 글자는 거절함: 거짓으로 넣었다.
+ *   MySQL·MariaDB의 BIT(1)에 0과 1이 아닌 수도 거절함 (작업 946, docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
  */
 final class AgentValues {
 
@@ -154,7 +156,19 @@ final class AgentValues {
                 }
                 case Types.DECIMAL, Types.NUMERIC -> statement.setBigDecimal(index, new BigDecimal(text.trim()));
                 case Types.REAL, Types.FLOAT, Types.DOUBLE -> statement.setDouble(index, Double.parseDouble(text.trim()));
-                case Types.BIT, Types.BOOLEAN -> statement.setBoolean(index, number ? new BigDecimal(text).signum() != 0 : parseBoolean(text));
+                case Types.BIT, Types.BOOLEAN -> {
+                    if (number) {
+                        BigDecimal decimal = new BigDecimal(text);
+                        checkRange(decimal, type);
+                        statement.setBoolean(index, decimal.signum() != 0);
+                    } else {
+                        Boolean bool = DBValueFormatting.parseBoolean(text);
+                        if (bool == null) {
+                            throw new NumberFormatException("Neither true nor false");
+                        }
+                        statement.setBoolean(index, bool);
+                    }
+                }
                 case Types.DATE -> {
                     String date = text.trim();
                     statement.setObject(index, LocalDate.parse(date.substring(0, AITextUtils.characterEnd(date, Math.min(10, date.length())))));
@@ -185,7 +199,7 @@ final class AgentValues {
         if (number) {
             bits = new BigDecimal(text).toBigIntegerExact();
         } else if (text.equalsIgnoreCase("true") || text.equalsIgnoreCase("false")) {
-            bits = parseBoolean(text) ? BigInteger.ONE : BigInteger.ZERO;
+            bits = text.equalsIgnoreCase("true") ? BigInteger.ONE : BigInteger.ZERO;
         } else if (text.regionMatches(true, 0, "0x", 0, 2)) {
             bits = new BigInteger(text.substring(2), 16);
         } else {
@@ -212,11 +226,6 @@ final class AgentValues {
         ) {
             throw new ArithmeticException("Out of range of " + type.mysqlType());
         }
-    }
-
-    private static boolean parseBoolean(@NotNull String text) {
-        String t = text.trim().toLowerCase(Locale.ROOT);
-        return t.equals("true") || t.equals("1") || t.equals("t") || t.equals("y") || t.equals("yes");
     }
 
     @NotNull
