@@ -18,8 +18,8 @@ package com.seizia.chromite.ext.postgresql.model.cron;
 
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreDatabase;
+import com.seizia.chromite.ext.postgresql.model.PostgreExecutionContext;
 import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -48,6 +48,8 @@ import java.util.function.Consumer;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-27 {@link #execute}가 자동 커밋으로 되돌리지 않음. 롤백이 실패한 뒤 되돌리면 드라이버가 남은 변경을 커밋했고, 연결은 어차피 닫는다.
+ *   커밋의 답이 오지 않으면 저장되었는지 알 수 없다고 알림 (작업 814, docs/chromite/swing-job-schedulers.md)
  */
 public final class PostgreCronManager {
 
@@ -172,13 +174,12 @@ public final class PostgreCronManager {
         @NotNull List<String> statements,
         @Nullable Consumer<String> messages
     ) throws DBException {
-        DBCExecutionContext context = database.openIsolatedContext(monitor, "pg_cron changes", null); //$NON-NLS-1$
+        PostgreExecutionContext context = database.openIsolatedContext(monitor, "pg_cron changes", null); //$NON-NLS-1$
         try (JDBCSession session = (JDBCSession) context.openSession(monitor, DBCExecutionPurpose.UTIL, "Apply pg_cron changes")) { //$NON-NLS-1$
             monitor.beginTask("Apply pg_cron changes", statements.size()); //$NON-NLS-1$
             String current = null;
-            boolean autoCommit = true;
             try {
-                autoCommit = session.getAutoCommit();
+                // Not switched back: that would commit what a failed rollback left, and the connection is closed below
                 session.setAutoCommit(false);
                 for (String statement : statements) {
                     if (monitor.isCanceled()) {
@@ -200,7 +201,8 @@ public final class PostgreCronManager {
                 if (monitor.isCanceled()) {
                     session.rollback();
                 } else {
-                    session.commit();
+                    // The context's commit tells one that was not answered (DBCUnansweredCommitException)
+                    context.commit(session);
                 }
             } catch (SQLException e) {
                 try {
@@ -209,12 +211,6 @@ public final class PostgreCronManager {
                     log.debug("Rollback failed", rollbackError); //$NON-NLS-1$
                 }
                 throw PostgreCronException.wrap(e, database.getDataSource(), current);
-            } finally {
-                try {
-                    session.setAutoCommit(autoCommit);
-                } catch (SQLException e) {
-                    log.debug("Can't restore auto-commit", e); //$NON-NLS-1$
-                }
             }
         } finally {
             monitor.done();

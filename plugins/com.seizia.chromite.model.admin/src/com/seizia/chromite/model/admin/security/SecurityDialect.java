@@ -20,12 +20,14 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
@@ -74,8 +76,11 @@ import java.util.Set;
  * - 2026-11-08 PostgreSQL 기본 권한의 종류·대상 역할·행({@link #getDefaultPrivilegeKinds}, {@link #listDefaultPrivilegeRoles},
  *   {@link #createDefaultPrivileges}) (docs/chromite/swing-security.md "열 권한과 기본 권한")
  * - 2026-11-28 {@link #getContext}: 스크립트를 연 쿼리 창이 실행과 같은 DB에서 돌게 (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-27 실패한 문장 뒤의 롤백도 실패하면 처음 오류를 알림. 전에는 롤백의 오류가 그것을 가렸다 (작업 814, docs/chromite/swing-security.md)
  */
 public abstract class SecurityDialect {
+
+    private static final Log log = Log.getLog(SecurityDialect.class);
 
     /**
      * Shown instead of a password in scripts.
@@ -435,7 +440,11 @@ public abstract class SecurityDialect {
                 }
             } catch (SQLException e) {
                 if (commit) {
-                    txnManager.rollback(session, null);
+                    try {
+                        txnManager.rollback(session, null);
+                    } catch (DBCException rollbackError) {
+                        log.debug("Rollback after a failed security change failed", rollbackError); //$NON-NLS-1$
+                    }
                 }
                 throw current == null ? new DBDatabaseException(e, getDataSource()) : new ExecutionException(current, e, getDataSource());
             } finally {
