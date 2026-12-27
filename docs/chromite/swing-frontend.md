@@ -1204,8 +1204,8 @@ RSyntaxTextArea의 `com.fifesoft:autocomplete`(BSD-3) 3.3.2 소스를 확인했�
   표시 문자열 행만 437,280바이트, 원래 값 사본을 더하면 146,950바이트가 늘었다(약 34%). 기본 최대 행 수(200)나 Select Top 1000 기준으로 결과 표 하나에 수백 KB 이내라 받아들였다.
 - **쓰기:** 모델의 `DataExporterXLSX`를 그대로 쓴다(머리글 굵게·테두리, 숫자·불리언·날짜 셀, 셀 최대 글자 수, 시트당 최대 행 수 나누기 등 SWT와 같은 결과). 세션·결과 집합 없이 부르도록
   내보내기 사이트(`IStreamDataExporterSite`)를 결과 표 데이터로 구현했다: 열은 결과 집합의 바인딩, 행은 남긴 원래 값이 있으면 그 값, NULL이면 빈 칸, 나머지는 표시 문자열(값 처리기를 다시 거치지 않음).
-  속성은 Office 확장의 "Open in Excel"(`OpenSpreadsheetHandler`)과 같은 `DataExporterXLSX.getDefaultProperties()`(행 번호 없음, 얇은 테두리, 기본 시트 이름)에 머리글 포함 여부와 날짜 형식 `yyyy-MM-dd HH:mm:ss`를 더했다.
-  기본 속성의 날짜 형식은 빈 문자열이라 날짜 셀이 숫자로 보이고, 이 형식은 엑셀 셀 형식과 엔진이 1900년 이전 날짜에 쓰는 `SimpleDateFormat`에서 뜻이 같다.
+  속성은 Office 확장의 "Open in Excel"(`OpenSpreadsheetHandler`)과 같은 `DataExporterXLSX.getDefaultProperties()`(행 번호 없음, 얇은 테두리, 기본 시트 이름)에 머리글 포함 여부를 더했다.
+  날짜 형식, 수, 시트의 모양은 엔진의 기본값이다([swing-data-transfer.md](swing-data-transfer.md) "읽기 좋은 Excel 파일").
 - **대화상자:** CSV처럼 저장 대화상자 옆에 "Include column headers"와 "이미 가져온 N행만 내보내며 쿼리를 다시 실행하지 않는다" 안내(최대 행 수에서 멈춘 결과는 굵게 경고).
   쓰기는 진행 대화상자의 작업 스레드에서 하고, 취소·실패하면 파일을 지운다. CSV 동작은 바뀌지 않았다(파일 대화상자·안내 문구 코드만 함께 씀).
 

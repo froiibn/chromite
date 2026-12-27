@@ -71,8 +71,7 @@ import java.util.Map;
  *     <li>XLSX는 모델의 내보내기 엔진 {@link DataExporterXLSX}({@code com.seizia.chromite.data.office}, Apache POI)로 쓴다(SWT Office 확장의 "Open in Excel"과 같은 기본 속성).
  *     숫자·불리언·날짜 칸은 결과 표가 표시 문자열과 함께 남긴 원래 값({@link ResultSetGrid.Data#values()})을 넘겨 숫자·불리언·날짜 셀이 되고,
  *     나머지 값은 표에 보이는 표시 문자열을 그대로 쓴다({@link GridXlsxExporter}). 그래서 세션·결과 집합 없이 쓸 수 있다(LOB 값이 엔진에 가지 않음).
- *     날짜 셀 형식은 {@value #XLSX_DATE_FORMAT}이다(엔진 기본 속성의 빈 형식 대신. 엑셀 셀 형식과 엔진이 1900년 이전 날짜에 쓰는
- *     {@code SimpleDateFormat}에서 같은 뜻이다). NULL은 빈 칸이다.</li>
+ *     날짜 셀 형식, 큰 수, 시트의 모양은 엔진의 기본값을 따르므로 마법사가 쓴 파일과 같다. NULL은 빈 칸이다.</li>
  *     <li>Excel에서 열기({@link #openXlsx}, SWT Office 확장의 "Open in Excel"): 같은 XLSX 쓰기({@link #writeXlsx})로 플랫폼 임시 폴더
  *     ({@code DBPPlatform.getTempFolder}, 이름 {@value #OPEN_TEMP_FOLDER}, SWT와 같은 이름)의 새 파일에 쓰고 {@link Desktop#open}으로 .xlsx의 기본 앱에
  *     넘긴다. 내보내기처럼 표가 가져온 행 전부(편집 중인 값 포함)이고 열 머리글을 넣는다(엔진 기본값. 묻는 대화상자는 없다). 파일 이름은 시각을 넣어
@@ -102,6 +101,8 @@ import java.util.Map;
  * - 2026-12-27 쿼리 기록의 내보내기가 함께 씀({@link DataReader}) (작업 810, docs/chromite/swing-sql-editor-plus.md "기록 내보내기")
  * - 2026-12-27 덮어쓰기가 실패하거나 취소되어도 있던 파일이 남음({@link ExportFile}). 전에는 먼저 비우고 끝에 지웠다 (작업 892,
  *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ * - 2026-12-27 XLSX의 날짜 형식을 따로 정하지 않고 엔진의 종류별 형식을 씀. 전에는 날짜에 00:00:00이, TIME에 1970-01-01이 붙었다
+ *   (작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  */
 final class ResultSetExport {
 
@@ -116,10 +117,8 @@ final class ResultSetExport {
      * Property ids of the XLSX processor ({@code com.seizia.chromite.data.office} plugin.xml, {@code DataExporterXLSX.PROP_*}).
      */
     private static final String XLSX_PROP_HEADER = "header"; //$NON-NLS-1$
-    private static final String XLSX_PROP_DATE_FORMAT = "dateFormat"; //$NON-NLS-1$
     private static final String XLSX_HEADER_LABEL = "label"; //$NON-NLS-1$
     private static final String XLSX_HEADER_NONE = "none"; //$NON-NLS-1$
-    static final String XLSX_DATE_FORMAT = "yyyy-MM-dd HH:mm:ss"; //$NON-NLS-1$
 
     private static final String RESULTS_NAME = "Results"; //$NON-NLS-1$
 
@@ -411,7 +410,6 @@ final class ResultSetExport {
         monitor.beginTask(NLS.bind(EditorMessages.editor_export_task, rows.size(), file.getFileName()), rows.size());
         Map<String, Object> properties = DataExporterXLSX.getDefaultProperties();
         properties.put(XLSX_PROP_HEADER, headers ? XLSX_HEADER_LABEL : XLSX_HEADER_NONE);
-        properties.put(XLSX_PROP_DATE_FORMAT, XLSX_DATE_FORMAT);
         try (ExportFile exportFile = ExportFile.open(file, false)) {
             // Closed before the commit: the stream writes its last bytes then
             try (OutputStream out = new BufferedOutputStream(exportFile.openStream(false))) {

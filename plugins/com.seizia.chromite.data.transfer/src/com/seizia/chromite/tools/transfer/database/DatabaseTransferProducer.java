@@ -111,6 +111,8 @@ import java.util.Map;
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  * - 2026-12-27 파일로 내보내다 읽기가 실패하면 원본의 오류만 알림. "대상은 쓴 행을 그대로 둔다"는 문구는 넣기에만 맞다 (작업 892,
  *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ * - 2026-12-27 행이 없는 원본의 통계는 읽은 행을 0으로 둠. 통계를 더할 때 0이 버려져 읽지 않은 것과 같았다 (작업 896,
+ *   docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -410,6 +412,10 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                         monitor.done();
                     }
                     readFailed = false;
+                    if (delivered.rows == 0 && producerStatistics.getRowsFetched() < 0) {
+                        // accumulate() adds only counts above zero: without this an empty source looks like one that was not read
+                        producerStatistics.setRowsFetched(0);
+                    }
                 } finally {
                     if (ownTransaction || !selectiveExportFromUI && (newConnection || forceDataReadTransactions)) {
                         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);

@@ -20,6 +20,7 @@ package com.seizia.chromite.tools.transfer.task;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.jobs.JobGroup;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -28,6 +29,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPWriteHours;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.exec.DBCStatistics;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.runtime.DBRRunnableWithProgress;
@@ -68,6 +70,7 @@ import java.util.Map;
  * - 2026-12-27 저장된 작업의 결과 글이 건너뛴 중복 행의 수를 말함 (작업 915,
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 INSERT 변형이 넣지 않은 행의 수도 말함 (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-27 행이 하나도 없던 전송의 결과 글이 읽은 행 0을 말함 (작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -75,6 +78,8 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
     private final DBCStatistics totalStatistics = new DBCStatistics();
     // What the load left out without asking
     private String rowsLeftOut;
+    // The transfer succeeded and no source had a row
+    private boolean noRows;
 
     @Override
     public boolean transformTaskState(@NotNull Map<String, Object> state, @NotNull Map<String, String> projectNames) {
@@ -117,6 +122,10 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         executeWithSettings(runnableContext, task, locale, log, logStream, listener, settings[0]);
 
         DBTTaskRunStatus status = DBTTaskRunStatus.makeStatisticsStatus(totalStatistics);
+        if (noRows) {
+            String noRowsText = NLS.bind(ModelMessages.task_rows_fetched_message_part, 0);
+            status.setResultMessage(status.getResultMessage() == null ? noRowsText : noRowsText + ", " + status.getResultMessage()); //$NON-NLS-1$
+        }
         if (rowsLeftOut != null) {
             // First, as the ignored errors of a script task: the Database Tasks table cuts the end of the text
             status.setResultMessage(status.getResultMessage() == null ? rowsLeftOut : rowsLeftOut + ", " + status.getResultMessage()); //$NON-NLS-1$
@@ -451,6 +460,8 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                 }
 
                 rowsLeftOut = DatabaseTransferConsumer.describeRowsLeftOut(dataPipes);
+                noRows = error == null && dataPipes.stream().allMatch(
+                    pipe -> pipe.getProducer() != null && pipe.getProducer().getStatistics().getRowsFetched() == 0);
 
                 monitor.done();
                 monitor.beginTask("Finalizing data transfer", 1);
