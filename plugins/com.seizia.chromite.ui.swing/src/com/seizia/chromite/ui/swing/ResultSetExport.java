@@ -81,6 +81,8 @@ import java.util.Map;
  *     않도록 따로 스레드에서 부른다({@link ResultSetExternalEditor}와 같음).</li>
  *     <li>LOB 칸: CSV는 칸 글자가 값의 일부(앞부분·자리 표시)인 LOB를 DB 없이 얻을 수 있으면 전문으로 쓴다({@link ResultSetCellContent#readFullText}, 쓰는 동안 한 칸씩 읽음).
  *     XLSX는 칸 글자 그대로다: 엑셀 칸 하나는 32,767자까지라 전문(최대 1,000,000자)을 넣을 수 없다.</li>
+ *     <li>쿼리 기록의 내보내기({@link QueryHistoryExport})도 같은 저장 대화상자와 쓰기를 쓴다. 파일을 고른 뒤 작업 스레드에서 행을 만들고({@link DataReader}),
+ *     가져온 행 안내 대신 자기 안내를 준다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -95,6 +97,7 @@ import java.util.Map;
  *   (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-19 Excel에서 열기({@link #openXlsx}): 임시 파일로 쓰고 .xlsx의 기본 앱으로 엶 (앱 변경 447 P43,
  *   docs/chromite/swing-data-transfer.md "Excel에서 열기")
+ * - 2026-12-27 쿼리 기록의 내보내기가 함께 씀({@link DataReader}) (작업 810, docs/chromite/swing-sql-editor-plus.md "기록 내보내기")
  */
 final class ResultSetExport {
 
@@ -102,7 +105,7 @@ final class ResultSetExport {
 
     private static final String CSV_LINE_END = "\r\n"; //$NON-NLS-1$
     private static final int PROGRESS_STEP = 1000;
-    // Width of the fetched rows note beside the file chooser
+    // Width of the note beside the file chooser
     private static final int NOTE_WIDTH = 260;
 
     /**
@@ -113,6 +116,8 @@ final class ResultSetExport {
     private static final String XLSX_HEADER_LABEL = "label"; //$NON-NLS-1$
     private static final String XLSX_HEADER_NONE = "none"; //$NON-NLS-1$
     static final String XLSX_DATE_FORMAT = "yyyy-MM-dd HH:mm:ss"; //$NON-NLS-1$
+
+    private static final String RESULTS_NAME = "Results"; //$NON-NLS-1$
 
     /**
      * Folder of the workbooks opened in the spreadsheet application, under the platform's temporary folder.
@@ -134,6 +139,14 @@ final class ResultSetExport {
     private static boolean lastEscapeFormulas = true;
     private static boolean lastXlsxHeaders = true;
 
+    /**
+     * Makes the rows to export, after the file was chosen and in the job of the progress dialog.
+     */
+    interface DataReader {
+        @NotNull
+        ResultSetGrid.Data read(@NotNull DBRProgressMonitor monitor) throws DBException;
+    }
+
     private ResultSetExport() {
     }
 
@@ -143,6 +156,22 @@ final class ResultSetExport {
      * database ({@link ResultSetCellContent#readFullText}).
      */
     static void exportCsv(@NotNull Component parent, @NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> fullTexts) {
+        exportCsv(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, fullTexts);
+    }
+
+    /**
+     * Asks for the file and options, then writes the rows as CSV.
+     *
+     * @param name the file name offered, without the extension
+     * @param note what the user should know about the rows, under the options
+     */
+    static void exportCsv(
+        @NotNull Component parent,
+        @NotNull String name,
+        @NotNull JComponent note,
+        @NotNull DataReader reader,
+        @NotNull Map<Long, ResultSetCellContent> fullTexts
+    ) {
         JCheckBox headersCheck = new JCheckBox(EditorMessages.editor_export_include_headers, lastIncludeHeaders);
         JComboBox<String> delimiterCombo = new JComboBox<>(DELIMITER_LABELS);
         delimiterCombo.setSelectedIndex(lastDelimiter);
@@ -161,10 +190,10 @@ final class ResultSetExport {
         options.add(delimiterPanel, constraints);
         options.add(bomCheck, constraints);
         options.add(formulaCheck, constraints);
-        options.add(createFetchedRowsNote(data), constraints);
+        options.add(note, constraints);
 
         Path file = chooseFile(parent, EditorMessages.editor_export_csv_title, options,
-            new FileNameExtensionFilter(EditorMessages.editor_export_csv_filter, "csv"), "Results.csv", "csv"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new FileNameExtensionFilter(EditorMessages.editor_export_csv_filter, "csv"), name + ".csv", "csv"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         if (file == null) {
             return;
         }
@@ -177,7 +206,7 @@ final class ResultSetExport {
         Path target = file;
         try {
             ProgressDialog.runTask(EditorMessages.editor_export_csv_title, monitor -> {
-                writeCsv(monitor, target, data, csvOptions, fullTexts);
+                writeCsv(monitor, target, reader.read(monitor), csvOptions, fullTexts);
                 return null;
             });
         } catch (DBInterruptedException e) {
@@ -209,6 +238,16 @@ final class ResultSetExport {
         // whose minimum was its size): the notes keep their width and the height of their lines there
         notes.setMinimumSize(notes.getPreferredSize());
         return notes;
+    }
+
+    /**
+     * One paragraph for the options panel, as wide as {@link #createFetchedRowsNote} and never narrower.
+     */
+    @NotNull
+    static JComponent createNote(@NotNull String text) {
+        WrappingNote note = new WrappingNote(text, NOTE_WIDTH);
+        note.setMinimumSize(note.getPreferredSize());
+        return note;
     }
 
     /**
@@ -248,6 +287,16 @@ final class ResultSetExport {
      * Asks for the file and options, then writes the fetched rows as an Excel workbook.
      */
     static void exportXlsx(@NotNull Component parent, @NotNull ResultSetGrid.Data data) {
+        exportXlsx(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data);
+    }
+
+    /**
+     * Asks for the file and options, then writes the rows as an Excel workbook.
+     *
+     * @param name the file name offered, without the extension
+     * @param note what the user should know about the rows, under the options
+     */
+    static void exportXlsx(@NotNull Component parent, @NotNull String name, @NotNull JComponent note, @NotNull DataReader reader) {
         JCheckBox headersCheck = new JCheckBox(EditorMessages.editor_export_include_headers, lastXlsxHeaders);
         JPanel options = new JPanel(new GridBagLayout());
         options.setBorder(BorderFactory.createTitledBorder(EditorMessages.editor_export_excel_options));
@@ -256,10 +305,10 @@ final class ResultSetExport {
         constraints.anchor = GridBagConstraints.WEST;
         constraints.insets = new Insets(2, 6, 2, 6);
         options.add(headersCheck, constraints);
-        options.add(createFetchedRowsNote(data), constraints);
+        options.add(note, constraints);
 
         Path file = chooseFile(parent, EditorMessages.editor_export_xlsx_title, options,
-            new FileNameExtensionFilter(EditorMessages.editor_export_xlsx_filter, "xlsx"), "Results.xlsx", "xlsx"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new FileNameExtensionFilter(EditorMessages.editor_export_xlsx_filter, "xlsx"), name + ".xlsx", "xlsx"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         if (file == null) {
             return;
         }
@@ -267,7 +316,7 @@ final class ResultSetExport {
         boolean headers = lastXlsxHeaders;
         try {
             ProgressDialog.runTask(EditorMessages.editor_export_xlsx_title, monitor -> {
-                writeXlsx(monitor, file, data, headers);
+                writeXlsx(monitor, file, reader.read(monitor), headers);
                 return null;
             });
         } catch (DBInterruptedException e) {
@@ -443,7 +492,7 @@ final class ResultSetExport {
         @Override
         public DBPNamedObject getSource() {
             // Sheets keep the default names (useDefaultSpreadsheetNames); the source only needs a name
-            return () -> "Results"; //$NON-NLS-1$
+            return () -> RESULTS_NAME;
         }
 
         @Override

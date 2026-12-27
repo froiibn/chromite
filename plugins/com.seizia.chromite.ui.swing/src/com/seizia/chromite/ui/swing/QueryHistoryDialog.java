@@ -22,6 +22,7 @@ import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -42,9 +43,13 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutionException;
 
 /**
  * Query &gt; Query History: the statements executed in query windows ({@link QueryHistory}), newest first.
@@ -53,6 +58,9 @@ import java.util.TreeSet;
  * 아래 미리 보기는 읽기 전용 SQL 편집 영역이다. 두 번 누르기·Enter·Open in Editor는 기록의 연결로 새 쿼리 창을 열어 문장을 넣고,
  * Execute는 열고 바로 실행한다(편집기를 여는 일은 메인 창이 한다: {@link Opener}). 기록이 바뀌면(다른 창에서 실행) 목록을 다시 채운다.
  * 값을 바인딩한 실행은 미리 보기에서 문장 아래에 값을 주석 줄({@code -- :name = 값})로 보인다(문장에는 {@code :name}이 남아 있다).
+ * 기간은 날짜로도 고른다({@link QueryHistoryDateRange}). Export…는 목록에 보이는 기록을 내보낸다({@link QueryHistoryExport}).
+ * "Changes only"는 읽기라고 확실한 문장만 감춘다({@link QueryHistoryReads}). 기록이 많으면 판정이 화면을 멈추게 하므로 작업 스레드에서 한 번만 하고 남겨 둔다.
+ * 판정이 끝나기 전의 기록은 목록에 보인다: 그 사이에 내보내도 변경이 빠지지 않는다.
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-sql-editor-plus.md)
@@ -62,8 +70,11 @@ import java.util.TreeSet;
  * - 2026-11-12 개수 글의 "(Tools &gt; Options)" 대신 General 페이지를 여는 링크, 닫으면 보관 일수를 다시 읽음
  *   (B12, docs/chromite/swing-options.md "특정 페이지로 여는 곳")
  * - 2026-12-21 문장 도구 설명(500자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-27 Export…, Choose dates…, Changes only (작업 810, docs/chromite/swing-sql-editor-plus.md "기록 내보내기")
  */
 final class QueryHistoryDialog extends JDialog {
+
+    private static final Log log = Log.getLog(QueryHistoryDialog.class);
 
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"); //$NON-NLS-1$
     private static final String ALL_CONNECTIONS = EditorMessages.editor_history_all_connections;
@@ -80,7 +91,9 @@ final class QueryHistoryDialog extends JDialog {
 
     private enum Period {
         TODAY(EditorMessages.editor_history_period_today, 0), WEEK(EditorMessages.editor_history_period_week, 7),
-        MONTH(EditorMessages.editor_history_period_month, 30), ALL(EditorMessages.editor_history_period_all, -1);
+        MONTH(EditorMessages.editor_history_period_month, 30), ALL(EditorMessages.editor_history_period_all, -1),
+        // The dates are in dateRange
+        DATES(EditorMessages.editor_history_period_dates, -1);
 
         private final String label;
         private final int days;
@@ -103,14 +116,22 @@ final class QueryHistoryDialog extends JDialog {
     private final JTextField searchField = new JTextField(24);
     private final JComboBox<String> connectionCombo = new JComboBox<>();
     private final JComboBox<Period> periodCombo = new JComboBox<>(Period.values());
+    private final JCheckBox changesCheck = new JCheckBox(EditorMessages.editor_history_changes_only);
     private final HistoryModel model = new HistoryModel();
     private final JTable table = new JTable(model);
     private final SqlEditorPanel.SqlTextArea preview = new SqlEditorPanel.SqlTextArea();
     private final JLabel countLabel = new JLabel();
     private final JButton openButton = new JButton(EditorMessages.editor_history_open);
     private final JButton executeButton = new JButton(EditorMessages.editor_common_execute);
+    private final JButton exportButton = new JButton(EditorMessages.editor_history_export);
     private final Runnable historyListener = () -> SwingUtilities.invokeLater(this::reload);
     private boolean updatingCombo;
+    private Period period = Period.ALL;
+    @Nullable
+    private QueryHistoryDateRange.Range dateRange;
+    // Whether an entry only reads, for the entries judged so far (by identity: the entries of the history stay the same objects)
+    private Map<QueryHistory.Entry, Boolean> reads = new IdentityHashMap<>();
+    private boolean judging;
 
     private QueryHistoryDialog(@NotNull Frame owner, @NotNull Opener opener) {
         super(owner, EditorMessages.editor_history_title, false);
@@ -140,8 +161,15 @@ final class QueryHistoryDialog extends JDialog {
                 applyFilter();
             }
         });
-        periodCombo.setSelectedItem(Period.ALL);
-        periodCombo.addActionListener(e -> applyFilter());
+        periodCombo.setSelectedItem(period);
+        periodCombo.setRenderer(new PeriodRenderer());
+        periodCombo.addActionListener(e -> {
+            if (!updatingCombo) {
+                periodSelected();
+            }
+        });
+        changesCheck.setToolTipText(EditorMessages.editor_history_changes_only_tip);
+        changesCheck.addActionListener(e -> applyFilter());
         JButton clearButton = new JButton(EditorMessages.editor_history_clear);
         clearButton.addActionListener(e -> clearHistory());
 
@@ -149,6 +177,7 @@ final class QueryHistoryDialog extends JDialog {
         filters.add(searchField);
         filters.add(connectionCombo);
         filters.add(periodCombo);
+        filters.add(changesCheck);
         JPanel top = new JPanel(new BorderLayout());
         top.add(filters, BorderLayout.WEST);
         top.add(clearButton, BorderLayout.EAST);
@@ -196,6 +225,7 @@ final class QueryHistoryDialog extends JDialog {
         split.setResizeWeight(0.7);
         split.setContinuousLayout(true);
 
+        exportButton.addActionListener(e -> showExportMenu());
         openButton.setToolTipText(EditorMessages.editor_history_open_tip);
         openButton.addActionListener(e -> openSelected(false));
         executeButton.setToolTipText(EditorMessages.editor_history_execute_tip);
@@ -204,6 +234,7 @@ final class QueryHistoryDialog extends JDialog {
         closeButton.addActionListener(e -> dispose());
         countLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        buttons.add(exportButton);
         buttons.add(openButton);
         buttons.add(executeButton);
         buttons.add(closeButton);
@@ -254,6 +285,14 @@ final class QueryHistoryDialog extends JDialog {
     private void reload() {
         List<QueryHistory.Entry> entries = QueryHistory.getEntries();
         model.setAll(entries);
+        Map<QueryHistory.Entry, Boolean> known = new IdentityHashMap<>();
+        for (QueryHistory.Entry entry : entries) {
+            Boolean read = reads.get(entry);
+            if (read != null) {
+                known.put(entry, read);
+            }
+        }
+        reads = known;
         // Connection filter: the connection names in the history
         Object selected = connectionCombo.getSelectedItem();
         TreeSet<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -276,22 +315,52 @@ final class QueryHistoryDialog extends JDialog {
         applyFilter();
     }
 
+    private void periodSelected() {
+        Period selected = (Period) periodCombo.getSelectedItem();
+        if (selected == Period.DATES) {
+            QueryHistoryDateRange.Range range = QueryHistoryDateRange.choose(this,
+                dateRange != null ? dateRange : new QueryHistoryDateRange.Range(LocalDate.now().minusDays(Period.WEEK.days), LocalDate.now()));
+            if (range == null) {
+                updatingCombo = true;
+                try {
+                    periodCombo.setSelectedItem(period);
+                } finally {
+                    updatingCombo = false;
+                }
+                return;
+            }
+            dateRange = range;
+            // The closed list gets the width of the dates, which PeriodRenderer shows there
+            periodCombo.setPrototypeDisplayValue(null);
+            periodCombo.setPrototypeDisplayValue(Period.DATES);
+        }
+        period = selected == null ? Period.ALL : selected;
+        applyFilter();
+    }
+
     private void applyFilter() {
         String search = searchField.getText().trim().toLowerCase(Locale.ROOT);
         String connection = connectionCombo.getSelectedItem() instanceof String name && !name.equals(ALL_CONNECTIONS) ? name : null;
-        Period period = (Period) periodCombo.getSelectedItem();
+        boolean changesOnly = changesCheck.isSelected();
         long since = Long.MIN_VALUE;
-        if (period != null && period.days >= 0) {
+        long until = Long.MAX_VALUE;
+        if (period == Period.DATES && dateRange != null) {
+            since = dateRange.getStart();
+            until = dateRange.getEnd();
+        } else if (period.days >= 0) {
             since = LocalDate.now().minusDays(period.days).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
         }
         QueryHistory.Entry selected = getSelectedEntry();
         List<QueryHistory.Entry> visible = new ArrayList<>();
         for (QueryHistory.Entry entry : model.all) {
-            if (entry.time() < since || (connection != null && !connection.equals(entry.connectionName()))) {
+            if (entry.time() < since || entry.time() >= until || (connection != null && !connection.equals(entry.connectionName()))) {
                 continue;
             }
             if (!search.isEmpty() && !contains(entry.query(), search) && !contains(entry.connectionName(), search)
                 && !contains(entry.database(), search)) {
+                continue;
+            }
+            if (changesOnly && Boolean.TRUE.equals(reads.get(entry))) {
                 continue;
             }
             visible.add(entry);
@@ -305,8 +374,58 @@ final class QueryHistoryDialog extends JDialog {
             table.getSelectionModel().setSelectionInterval(index, index);
         }
         selectionChanged();
+        exportButton.setEnabled(!visible.isEmpty());
+        if (changesOnly) {
+            judgeReads();
+        }
         countLabel.setText(NLS.bind(model.all.size() == 1 ? EditorMessages.editor_history_count_one : EditorMessages.editor_history_count_many,
             new Object[]{visible.size(), model.all.size(), QueryHistory.getRetentionDays()}));
+    }
+
+    /**
+     * Finds out in the background which of the entries not judged yet only read, then filters again.
+     */
+    private void judgeReads() {
+        List<QueryHistory.Entry> entries = model.all.stream().filter(entry -> !reads.containsKey(entry)).toList();
+        if (judging || entries.isEmpty()) {
+            return;
+        }
+        judging = true;
+        new SwingWorker<Map<QueryHistory.Entry, Boolean>, Void>() {
+            @Override
+            protected Map<QueryHistory.Entry, Boolean> doInBackground() {
+                Map<QueryHistory.Entry, Boolean> result = new IdentityHashMap<>();
+                // The same statement is often executed again
+                Map<String, Boolean> texts = new HashMap<>();
+                for (QueryHistory.Entry entry : entries) {
+                    result.put(entry, texts.computeIfAbsent(entry.query(), QueryHistoryReads::isRead));
+                }
+                return result;
+            }
+
+            @Override
+            protected void done() {
+                judging = false;
+                try {
+                    reads.putAll(get());
+                } catch (InterruptedException | ExecutionException e) {
+                    // The entries stay in the list
+                    log.debug("Can't find the statements that only read", e);
+                    return;
+                }
+                if (isDisplayable()) {
+                    applyFilter();
+                }
+            }
+        }.execute();
+    }
+
+    private void showExportMenu() {
+        List<QueryHistory.Entry> entries = model.visible;
+        JPopupMenu menu = new JPopupMenu();
+        menu.add(EditorMessages.editor_grid_export_csv).addActionListener(e -> QueryHistoryExport.exportCsv(this, entries));
+        menu.add(EditorMessages.editor_grid_export_xlsx).addActionListener(e -> QueryHistoryExport.exportXlsx(this, entries));
+        menu.show(exportButton, 0, exportButton.getHeight());
     }
 
     private static boolean contains(@Nullable String text, @NotNull String search) {
@@ -384,6 +503,26 @@ final class QueryHistoryDialog extends JDialog {
         return String.format(Locale.ROOT, "%.2f s", millis / 1000.0); //$NON-NLS-1$
     }
 
+    @NotNull
+    static String getStatusText(@NotNull QueryHistory.Status status) {
+        return switch (status) {
+            case SUCCESS -> EditorMessages.editor_history_status_success;
+            case ERROR -> EditorMessages.editor_history_status_error;
+            case CANCELED -> EditorMessages.editor_history_status_canceled;
+        };
+    }
+
+    /**
+     * The chosen dates in the closed list; the open list keeps "Choose dates…", which asks for them again.
+     */
+    private final class PeriodRenderer extends DefaultListCellRenderer {
+        @Override
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
+            return super.getListCellRendererComponent(list, index < 0 && value == Period.DATES && dateRange != null ? dateRange : value,
+                index, isSelected, cellHasFocus);
+        }
+    }
+
     private static final class HistoryModel extends AbstractTableModel {
         private static final String[] COLUMNS = {EditorMessages.editor_history_column_time, EditorMessages.editor_history_column_connection,
             EditorMessages.editor_history_column_database, EditorMessages.editor_history_column_duration, EditorMessages.editor_history_column_rows,
@@ -440,11 +579,7 @@ final class QueryHistoryDialog extends JDialog {
             setIcon(null);
             setHorizontalAlignment(column == 3 || column == 4 ? RIGHT : LEFT);
             if (value instanceof QueryHistory.Status status) {
-                setText(switch (status) {
-                    case SUCCESS -> EditorMessages.editor_history_status_success;
-                    case ERROR -> EditorMessages.editor_history_status_error;
-                    case CANCELED -> EditorMessages.editor_history_status_canceled;
-                });
+                setText(getStatusText(status));
                 setIcon(UiIcons.get(switch (status) {
                     case SUCCESS -> "check"; //$NON-NLS-1$
                     case ERROR -> "error"; //$NON-NLS-1$

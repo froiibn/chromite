@@ -50,7 +50,10 @@ import java.util.regex.Pattern;
  */
 public final class AISecretMask {
 
-    private static final String MASK = StatementSecrets.MASK;
+    /**
+     * What stands in the place of a credential.
+     */
+    public static final String MASK = StatementSecrets.MASK;
 
     private static final String SECRET_WORD =
         "(?:password|passwd|passphrase|pwd|secret|token|credentials?|" + //$NON-NLS-1$
