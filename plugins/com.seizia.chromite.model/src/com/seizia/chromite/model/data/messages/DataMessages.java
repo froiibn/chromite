@@ -40,6 +40,7 @@ public class DataMessages extends NLS {
     public static String controls_resultset_delete_cascade_deleted_rows;
     public static String controls_resultset_delete_cascade_inherited_table;
     public static String controls_resultset_key_looks_same;
+    public static String controls_resultset_key_no_integer;
     public static String controls_resultset_key_not_unique;
 
     static {

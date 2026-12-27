@@ -39,9 +39,9 @@ import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
-import com.seizia.chromite.model.struct.DBSAttributeRounded;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityRounded;
 import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -54,6 +54,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
 
 /**
@@ -85,12 +86,20 @@ final class SavedRowCheck {
     private final DBCSession session;
     private final DBDDataStatementInfo statement;
     private final long changedRows;
+    private final StoredRowKey storedRowKey;
 
     /**
+     * @param storedRowKey the save's, which knows the rounded columns
      * @param changedRows rows changed as the driver told them, below zero when it did not
      */
-    SavedRowCheck(@NotNull DBCSession session, @NotNull DBDDataStatementInfo statement, long changedRows) {
+    SavedRowCheck(
+        @NotNull DBCSession session,
+        @NotNull StoredRowKey storedRowKey,
+        @NotNull DBDDataStatementInfo statement,
+        long changedRows
+    ) {
         this.session = session;
+        this.storedRowKey = storedRowKey;
         this.statement = statement;
         this.changedRows = changedRows;
     }
@@ -240,20 +249,19 @@ final class SavedRowCheck {
     ) throws DBException {
         List<DBDAttributeValue> rounded = new ArrayList<>();
         StringJoiner expressions = new StringJoiner(", ");
+        DBSEntity entity = statement.getEntity();
+        Set<String> roundedNames = storedRowKey.getRoundedColumns(readSession, entity, sent);
         for (DBDAttributeValue value : sent) {
-            if (StoredRowKey.getColumn(value.getAttribute()) instanceof DBSAttributeRounded column && column.isRoundedInResults()
-                && value.getValue() instanceof Number
-            ) {
+            String name = StoredRowKey.getColumnName(value);
+            if (entity instanceof DBSEntityRounded table && roundedNames.contains(name) && !DBUtils.isNullValue(value.getValue())) {
                 rounded.add(value);
-                expressions.add(column.getStoredValueExpression(DBUtils.getQuotedIdentifier(
-                    session.getDataSource(), StoredRowKey.getColumn(value.getAttribute()).getName())));
+                expressions.add(table.getStoredValueExpression(StoredRowKey.getQuotedColumn(session.getDataSource(), value)));
             }
         }
         Map<DBSAttributeBase, Boolean> result = new HashMap<>();
         if (rounded.isEmpty()) {
             return result;
         }
-        DBSEntity entity = statement.getEntity();
         StringBuilder query = new StringBuilder("SELECT ").append(expressions).append(" FROM ")
             .append(DBUtils.getObjectFullName(entity, DBPEvaluationContext.DML));
         SQLUtils.appendQueryConditions(entity.getDataSource(), query, null, new DBDDataFilter(createConstraints(key)));
@@ -264,7 +272,7 @@ final class SavedRowCheck {
                         for (int i = 0; i < rounded.size(); i++) {
                             // As the column stores it: a typed value may have more digits
                             result.put(rounded.get(i).getAttribute(), resultSet.getAttributeValue(i) instanceof Number stored
-                                && stored.floatValue() == ((Number) rounded.get(i).getValue()).floatValue());
+                                && stored.floatValue() == (float) StoredRowKey.toDouble(rounded.get(i)));
                         }
                     }
                 }

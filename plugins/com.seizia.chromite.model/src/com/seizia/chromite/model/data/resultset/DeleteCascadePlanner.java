@@ -200,6 +200,7 @@ final class DeleteCascadePlanner {
     private final DBSEntity rootEntity;
     private final List<DBSEntityAttribute> rootIdentity;
     private final boolean deep;
+    private final StoredRowKey storedRowKey = new StoredRowKey();
     private final Map<String, List<Reference>> references = new HashMap<>();
     private final Map<String, List<DBSEntityAttribute>> identities = new HashMap<>();
     // Tables with tables that inherit from them and are no partitions, filled with the references
@@ -304,10 +305,11 @@ final class DeleteCascadePlanner {
         List<Node> roots = new ArrayList<>();
         for (int i = 0; i < rootKeys.size(); i++) {
             // A key that looks like another row's would find the child rows of that one
-            List<DBDAttributeValue> keys = StoredRowKey.find(session, rootEntity, rootKeys.get(i));
-            if (keys == null) {
+            StoredRowKey.Result storedKey = storedRowKey.find(session, rootEntity, rootKeys.get(i));
+            if (storedKey.match() == StoredRowKey.Match.SEVERAL) {
                 throw StoredRowKey.refuse(rootEntity, rootKeys.get(i));
             }
+            List<DBDAttributeValue> keys = storedKey.key();
             List<Object> keyValues = new ArrayList<>();
             for (DBDAttributeValue key : keys) {
                 keyValues.add(key.getValue());
@@ -535,11 +537,11 @@ final class DeleteCascadePlanner {
             for (DBSEntityAttribute column : columns) {
                 shown.add(new DBDAttributeValue(column, row.get(column.getName())));
             }
-            List<DBDAttributeValue> stored = StoredRowKey.find(session, entity, shown);
-            if (stored == null) {
+            StoredRowKey.Result stored = storedRowKey.find(session, entity, shown);
+            if (stored.match() == StoredRowKey.Match.SEVERAL) {
                 throw StoredRowKey.refuse(entity, shown);
             }
-            for (DBDAttributeValue value : stored) {
+            for (DBDAttributeValue value : stored.key()) {
                 row.put(value.getAttribute().getName(), value.getValue());
             }
         }

@@ -38,7 +38,6 @@ import com.seizia.chromite.model.data.resultset.StoredRowKey;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
-import com.seizia.chromite.model.struct.DBSAttributeRounded;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
@@ -51,7 +50,6 @@ import java.sql.Savepoint;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -92,6 +90,7 @@ import java.util.Set;
  *   똑같이 보이는 다른 행을 고치거나 지웠다 (작업 956, docs/chromite/ai-agent.md "FLOAT 키로 찾는 행")
  * - 2026-12-28 updateRows·deleteRows가 SQLite의 키를 읽은 값 그대로 찾음: 앱이 쓴 날짜 키가 언제나 0행이었다 (작업 969,
  *   docs/chromite/sqlite-date-text.md)
+ * - 2026-12-28 어느 FLOAT 열이 반올림되는지 그리드와 같은 곳({@link StoredRowKey})에서 묻게 함 (작업 966, 같은 문서 같은 절)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -526,6 +525,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             List<Set<String>> uniqueKeys = AgentValues.uniqueKeys(connection, name);
             int count = 0;
             int keyNumber = 0;
+            StoredRowKey storedRowKey = new StoredRowKey();
             for (JsonElement k : keys) {
                 keyNumber++;
                 Map<String, JsonElement> key = AgentValues.keyColumns(k.getAsJsonObject(), columns);
@@ -535,7 +535,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     throw new AIToolArgumentException("The key " + key.keySet() + " does not cover a primary key or unique index of " +
                         name.display() + " (unique keys: " + uniqueKeys + "); refusing to change possibly many rows");
                 }
-                Map<String, Object> storedKey = findStoredKey(connection, runner, dataSource, name, key, columns);
+                Map<String, Object> storedKey = findStoredKey(connection, runner, dataSource, storedRowKey, name, key, columns);
                 if (storedKey == null) {
                     // No row shows the key. The statement must not run: the number of the key may be the stored one of another row
                     continue;
@@ -625,6 +625,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         @NotNull Connection connection,
         @NotNull AgentSql.Runner runner,
         @NotNull DBPDataSource dataSource,
+        @NotNull StoredRowKey storedRowKey,
         @NotNull AgentNames.QName name,
         @NotNull Map<String, JsonElement> key,
         @NotNull AgentValues.TableColumns columns
@@ -633,16 +634,11 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         if (key.keySet().stream().noneMatch(column -> isMySQLFloat(columns.type(column)))) {
             return result;
         }
-        Set<String> rounded = findRoundedColumns(connection, name);
-        List<String> floats = key.keySet().stream().filter(column -> rounded.contains(column) && !key.get(column).isJsonNull()).toList();
-        if (floats.isEmpty()) {
-            return result;
-        }
-        DBSEntity table = findTable(connection, runner, dataSource, name, key.keySet(), floats);
+        DBSEntity table = findTable(connection, runner, dataSource, name, key.keySet(), columns);
         List<DBDAttributeValue> values = new ArrayList<>();
         for (Map.Entry<String, JsonElement> e : key.entrySet()) {
             DBSEntityAttribute attribute = table.getAttribute(runner.getMonitor(), e.getKey());
-            if (floats.contains(e.getKey())) {
+            if (isMySQLFloat(columns.type(e.getKey())) && !e.getValue().isJsonNull()) {
                 try {
                     values.add(new DBDAttributeValue(attribute, Double.parseDouble(e.getValue().getAsString().trim())));
                 } catch (NumberFormatException | IllegalStateException | UnsupportedOperationException ex) {
@@ -655,51 +651,30 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             }
             // Another column is left out: a wrong literal would find no row, and without the column at worst the key is refused
         }
-        List<DBDAttributeValue> stored = StoredRowKey.find(runner.getSession(), table, values);
-        if (stored == null) {
+        StoredRowKey.Result stored = storedRowKey.find(runner.getSession(), table, values);
+        if (stored.match() == StoredRowKey.Match.SEVERAL) {
             // With the state of the transaction: an earlier key of the call may have changed its row
             throw new AgentSql.PartialResultException("Several rows of " + name.display() + " show the key's value in the FLOAT column " +
-                String.join(", ", floats) + ": the server rounds FLOAT to six digits in results, so the key does not tell which row is " +
-                "meant. Nothing was changed for this key. Use another unique key of the table. If there is none, read the exact " +
-                "values with SELECT " + floats.getFirst() + " + 0e0 and use runSql with the exact value in WHERE.",
+                String.join(", ", stored.columns()) + ": the server rounds FLOAT to six digits in results, so the key does not tell " +
+                "which row is meant. Nothing was changed for this key. Use another unique key of the table. If there is none, read the exact " +
+                "values with SELECT " + stored.columns().getFirst() + " + 0e0 and use runSql with the exact value in WHERE.",
                 null, new JsonObject());
         }
-        for (int i = 0; i < values.size(); i++) {
-            String column = values.get(i).getAttribute().getName();
-            if (floats.contains(column)) {
-                // Each of these columns was looked up (findTable), so an unchanged value means that no row was found
-                if (stored.get(i) == values.get(i)) {
-                    return null;
-                }
-                result.put(column, stored.get(i).getValue());
+        if (stored.match() == StoredRowKey.Match.NONE) {
+            return null;
+        }
+        for (DBDAttributeValue value : stored.key()) {
+            String column = value.getAttribute().getName();
+            if (stored.columns().contains(column)) {
+                result.put(column, value.getValue());
             }
         }
         return result;
     }
 
     /**
-     * The FLOAT columns without a fixed number of decimals. The server is asked, as the connection's model may be older than the
-     * last ALTER TABLE.
-     */
-    @NotNull
-    private static Set<String> findRoundedColumns(@NotNull Connection connection, @NotNull AgentNames.QName name) throws SQLException {
-        Set<String> result = new HashSet<>();
-        try (PreparedStatement statement = connection.prepareStatement(
-            "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? " +
-                "AND DATA_TYPE = 'float' AND COALESCE(NUMERIC_SCALE, 0) = 0")) {
-            statement.setString(1, name.catalog() != null ? name.catalog() : connection.getCatalog());
-            statement.setString(2, name.name());
-            try (ResultSet rs = statement.executeQuery()) {
-                while (rs.next()) {
-                    result.add(rs.getString(1));
-                }
-            }
-        }
-        return result;
-    }
-
-    /**
-     * The table in the connection's model, read again when the model does not have the FLOAT columns as the server does.
+     * The table in the connection's model, read again when the model does not have the key's columns, or a FLOAT one
+     * as another type.
      */
     @NotNull
     private static DBSEntity findTable(
@@ -707,8 +682,8 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         @NotNull AgentSql.Runner runner,
         @NotNull DBPDataSource dataSource,
         @NotNull AgentNames.QName name,
-        @NotNull Set<String> columns,
-        @NotNull List<String> floats
+        @NotNull Set<String> keyColumns,
+        @NotNull AgentValues.TableColumns columns
     ) throws DBException, SQLException {
         DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
         DBCExecutionContext context = runner.getSession().getExecutionContext();
@@ -717,10 +692,10 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             if (!(DBUtils.getObjectByPath(runner.getMonitor(), context, root, catalog, null, name.name()) instanceof DBSEntity entity)) {
                 return null;
             }
-            for (String column : columns) {
+            for (String column : keyColumns) {
                 DBSEntityAttribute attribute = entity.getAttribute(runner.getMonitor(), column);
-                if (attribute == null || !attribute.getName().equals(column) || floats.contains(column)
-                    && !(attribute instanceof DBSAttributeRounded floatColumn && floatColumn.isRoundedInResults())) {
+                if (attribute == null || !attribute.getName().equals(column)
+                    || isMySQLFloat(columns.type(column)) && !StoredRowKey.isApproximate(attribute)) {
                     return null;
                 }
             }
