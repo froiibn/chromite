@@ -38,12 +38,18 @@ import org.jkiss.utils.CommonUtils;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
  * DatabaseMappingAttribute
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 정렬 규칙을 고르게 하는 대상({@link DBSCollationProvider})이 아니어도 원본과 같은 종류면 원본의 것을 새 열에 줌
+ *   ({@link #getSameTypeCollation}, 작업 885, docs/chromite/swing-data-transfer.md "새 열의 문자 집합과 정렬 규칙")
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -53,6 +59,10 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
     // collation names are bare identifiers, anything else would break the generated DDL
     private static final Pattern COLLATION_NAME_PATTERN = Pattern.compile("\\w+");
+
+    // The types a character set can be written for: MariaDB uuid counts as text too and refuses it
+    private static final Set<String> CHARSET_TYPES =
+        Set.of("char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set");
 
     private final DatabaseMappingContainer parent;
     @Nullable
@@ -406,6 +416,24 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
         }
         DBSCollationProvider provider = getTargetCollationProvider();
         return provider != null && provider.isCollationSupported(monitor, collation) ? collation : null;
+    }
+
+    /**
+     * The collation of the source for a target of the same type that is no {@link DBSCollationProvider} (MySQL, MariaDB):
+     * its names mean the same there, and the new column finds the one to use if the server lacks it.
+     *
+     * @param targetAttribute the new column with its type set (the user can have chosen another one than the source's)
+     */
+    @Nullable
+    String getSameTypeCollation(@NotNull DBPDataSource targetDataSource, @NotNull DBSEntityAttribute targetAttribute) {
+        DBSEntityAttribute sourceAttr = source instanceof DBDAttributeBinding binding ? binding.getEntityAttribute()
+            : source instanceof DBSEntityAttribute attribute ? attribute : null;
+        if (sourceAttr == null || sourceAttr.getDataSource() == null || getTargetCollationProvider() != null
+            || sourceAttr.getDataSource().getClass() != targetDataSource.getClass()
+            || !CHARSET_TYPES.contains(targetAttribute.getTypeName().toLowerCase(Locale.ENGLISH))) {
+            return null;
+        }
+        return getSourceCollation();
     }
 
     public void setTargetCollation(@Nullable String targetCollation) {
