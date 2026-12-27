@@ -23,13 +23,24 @@ import org.jkiss.code.NotNull;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 인덱스와 전체 읽기 (작업 898)
  */
 public enum PerformanceCheck {
     /**
      * Its list is the Locks tab, not a grid of the report.
      */
     BLOCKED_SESSIONS(PerformanceMessages.perf_check_blocked),
-    STATEMENTS(PerformanceMessages.perf_grid_statements);
+    STATEMENTS(PerformanceMessages.perf_grid_statements),
+    /**
+     * SQL Server only: no other server advises indexes on its own.
+     */
+    SUGGESTED_INDEXES(PerformanceMessages.perf_grid_suggested),
+    DUPLICATE_INDEXES(PerformanceMessages.perf_grid_duplicates),
+    UNUSED_INDEXES(PerformanceMessages.perf_grid_unused),
+    /**
+     * The servers without {@link #SUGGESTED_INDEXES}.
+     */
+    FULL_SCANS(PerformanceMessages.perf_grid_scans);
 
     private final String title;
 

@@ -18,6 +18,7 @@ package com.seizia.chromite.model.admin.postgresql;
 
 import com.seizia.chromite.model.admin.AdminSql;
 import com.seizia.chromite.model.admin.ServerAdminProfile;
+import com.seizia.chromite.model.admin.performance.IndexFindings;
 import com.seizia.chromite.model.admin.performance.PerformanceCheck;
 import com.seizia.chromite.model.admin.performance.PerformanceDialect;
 import com.seizia.chromite.model.admin.performance.PerformanceFindings;
@@ -30,9 +31,12 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /**
  * PostgreSQL의 성능 보고.
@@ -49,6 +53,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 인덱스와 전체 읽기 (작업 898)
  */
 public class PostgrePerformanceDialect extends PerformanceDialect {
 
@@ -70,6 +75,11 @@ public class PostgrePerformanceDialect extends PerformanceDialect {
         + "min(query) AS query FROM %s.pg_stat_statements GROUP BY dbid, queryid, CASE WHEN queryid IS NULL THEN userid END) s " //$NON-NLS-1$
         + "LEFT JOIN pg_catalog.pg_database d ON d.oid = s.dbid ORDER BY %s DESC LIMIT ?"; //$NON-NLS-1$
 
+    private static final String FULL_SCANS_SQL = "WITH " + PostgreLockedRelations.CTE //$NON-NLS-1$
+        + "SELECT s.schemaname || '.' || s.relname, s.seq_scan, s.seq_tup_read, s.idx_scan, s.n_live_tup, " //$NON-NLS-1$
+        + "CASE WHEN s.relid NOT IN (SELECT k.relation FROM locked_relations k) THEN pg_catalog.pg_relation_size(s.relid) END " //$NON-NLS-1$
+        + "FROM pg_catalog.pg_stat_user_tables s WHERE s.seq_scan > 0 AND s.n_live_tup > ? ORDER BY s.seq_tup_read DESC"; //$NON-NLS-1$
+
     @NotNull
     @Override
     public List<StatementOrder> getOrders() {
@@ -78,8 +88,12 @@ public class PostgrePerformanceDialect extends PerformanceDialect {
 
     @NotNull
     @Override
-    protected String getOwnMark() {
-        return ".pg_stat_statements"; //$NON-NLS-1$
+    protected List<String> getOwnMarks() {
+        return List.of(
+            ".pg_stat_statements", //$NON-NLS-1$
+            "locked_relations", //$NON-NLS-1$
+            "pg_catalog.pg_stat_database", //$NON-NLS-1$
+            "pg_catalog.pg_constraint c JOIN pg_catalog.pg_attribute a"); //$NON-NLS-1$
     }
 
     @Nullable
@@ -99,7 +113,68 @@ public class PostgrePerformanceDialect extends PerformanceDialect {
         PerformanceFindings blocked = checkBlockedSessions(monitor, session, profile);
         PerformanceFindings statements = check(monitor, session, PerformanceCheck.STATEMENTS, PerformanceMessages.perf_statements_none,
             findings -> readStatements(session, request, findings));
-        return new PerformanceReport(createGrids(List.of(blocked, statements)), List.of(), null, null);
+        IndexFindings[] indexes = new IndexFindings[1];
+        PerformanceFindings duplicates = check(monitor, session, PerformanceCheck.DUPLICATE_INDEXES, PerformanceMessages.perf_idx_none_duplicate,
+            findings -> getIndexes(session, indexes).readDuplicates(findings, request.limit(), null));
+        PerformanceFindings unused = check(monitor, session, PerformanceCheck.UNUSED_INDEXES, PerformanceMessages.perf_idx_none_unused, findings -> {
+            if (readCounters(session, "pg_stat_user_indexes", findings)) { //$NON-NLS-1$
+                getIndexes(session, indexes).readUnused(findings, request.limit());
+            }
+        });
+        PerformanceFindings scans = check(monitor, session, PerformanceCheck.FULL_SCANS, PerformanceMessages.perf_scan_none, findings -> {
+            if (readCounters(session, "pg_stat_user_tables", findings)) { //$NON-NLS-1$
+                readFullScans(session, request, findings);
+            }
+        });
+        return new PerformanceReport(createGrids(List.of(blocked, statements, duplicates, unused, scans)), List.of(), null, null);
+    }
+
+    // The definitions of the first list that could read them serve the others
+    @NotNull
+    private static IndexFindings getIndexes(@NotNull JDBCSession session, @NotNull IndexFindings[] indexes) throws DBException, SQLException {
+        if (indexes[0] == null) {
+            String database = AdminSql.queryString(session, "SELECT pg_catalog.current_database()"); //$NON-NLS-1$
+            indexes[0] = createIndexFindings(session, UnaryOperator.identity(), null, String.valueOf(database));
+        }
+        return indexes[0];
+    }
+
+    /**
+     * Tells since when the statistics collector counts.
+     *
+     * @return false if it does not count
+     */
+    private static boolean readCounters(@NotNull JDBCSession session, @NotNull String view, @NotNull PerformanceFindings findings) throws SQLException {
+        String[] state = queryRow(session, "SELECT pg_catalog.current_setting('track_counts'), " //$NON-NLS-1$
+            + "pg_catalog.to_char(stats_reset, 'YYYY-MM-DD HH24:MI:SS'), datname FROM pg_catalog.pg_stat_database " //$NON-NLS-1$
+            + "WHERE datname = pg_catalog.current_database()"); //$NON-NLS-1$
+        if (state != null && "off".equals(state[0])) { //$NON-NLS-1$
+            findings.setNotChecked(PerformanceMessages.perf_pg_counts_off);
+            return false;
+        }
+        findings.setSource(state == null ? view : view + " (" + state[2] + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+        findings.setSince(state == null ? null : state[1]);
+        return true;
+    }
+
+    private void readFullScans(@NotNull JDBCSession session, @NotNull PerformanceReport.Request request, @NotNull PerformanceFindings findings)
+        throws SQLException {
+        findings.addNote(NLS.bind(PerformanceMessages.perf_scan_note, LARGE_TABLE_ROWS));
+        List<PerformanceFindings.Row> rows = new ArrayList<>();
+        query(session, FULL_SCANS_SQL, rs -> {
+            long scans = rs.getLong(2);
+            long read = rs.getLong(3);
+            rows.add(new PerformanceFindings.Row(null, null, rs.getString(1), scans, read, read / scans, AdminSql.getLong(rs, 4),
+                AdminSql.getLong(rs, 5), AdminSql.getLong(rs, 6)));
+        }, LARGE_TABLE_ROWS);
+        findings.setRows(List.of(
+            SpaceColumn.text(PerformanceMessages.perf_col_table),
+            SpaceColumn.count(PerformanceMessages.perf_col_scans),
+            SpaceColumn.count(PerformanceMessages.perf_col_rows_read),
+            SpaceColumn.count(PerformanceMessages.perf_col_scan_rows),
+            SpaceColumn.count(PerformanceMessages.perf_col_index_scans),
+            SpaceColumn.count(PerformanceMessages.perf_col_table_rows),
+            SpaceColumn.bytes(PerformanceMessages.perf_col_size)), rows, request.limit());
     }
 
     private void readStatements(@NotNull JDBCSession session, @NotNull PerformanceReport.Request request, @NotNull PerformanceFindings findings)

@@ -56,6 +56,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 인덱스를 읽을 데이터베이스를 늘 고를 수 있음 (작업 898)
  */
 final class PerformancePanel extends JPanel {
 
@@ -66,9 +67,8 @@ final class PerformancePanel extends JPanel {
     private final AdminConnection connection;
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     private final Runnable openLocks;
-    private final JLabel sourceLabel = createLabel(PerformanceViewMessages.perfview_source_label);
     private final JComboBox<StatementSource> sourceCombo = new JComboBox<>(StatementSource.values());
-    private final JLabel databaseLabel = createLabel(PerformanceViewMessages.perfview_database_label);
+    private final JLabel databaseLabel = createLabel(""); //$NON-NLS-1$
     private final JComboBox<String> databaseCombo = new JComboBox<>();
     private final JComboBox<StatementOrder> orderCombo = new JComboBox<>(StatementOrder.values());
     private final JComboBox<Integer> limitCombo = new JComboBox<>(LIMITS);
@@ -113,16 +113,16 @@ final class PerformancePanel extends JPanel {
         stopAction.setEnabled(false);
         toolBar.add(UiIcons.createActionButton(stopAction, "stop")); //$NON-NLS-1$
         toolBar.addSeparator();
-        toolBar.add(sourceLabel);
-        addCombo(toolBar, sourceCombo, PerformanceViewMessages.perfview_source_tip, () -> source = (StatementSource) sourceCombo.getSelectedItem());
-        toolBar.add(databaseLabel);
+        addCombo(toolBar, createLabel(PerformanceViewMessages.perfview_source_label), sourceCombo,
+            PerformanceViewMessages.perfview_source_tip, () -> source = (StatementSource) sourceCombo.getSelectedItem());
         databaseCombo.setPrototypeDisplayValue("XXXXXXXXXXXXXXXX"); //$NON-NLS-1$
-        addCombo(toolBar, databaseCombo, PerformanceViewMessages.perfview_database_tip, () -> database = (String) databaseCombo.getSelectedItem());
-        toolBar.add(createLabel(PerformanceViewMessages.perfview_order_label));
-        addCombo(toolBar, orderCombo, PerformanceViewMessages.perfview_order_tip, () -> { });
-        toolBar.add(createLabel(MaintenanceViewMessages.maintview_limit_label));
+        addCombo(toolBar, databaseLabel, databaseCombo,
+            PerformanceViewMessages.perfview_database_tip, () -> database = (String) databaseCombo.getSelectedItem());
+        addCombo(toolBar, createLabel(PerformanceViewMessages.perfview_order_label), orderCombo,
+            PerformanceViewMessages.perfview_order_tip, () -> { });
         limitCombo.setSelectedItem(DEFAULT_LIMIT);
-        addCombo(toolBar, limitCombo, MaintenanceViewMessages.maintview_limit_tip, () -> { });
+        addCombo(toolBar, createLabel(MaintenanceViewMessages.maintview_limit_label), limitCombo,
+            MaintenanceViewMessages.maintview_limit_tip, () -> { });
         toolBar.addSeparator();
         openAction = createAction(PerformanceViewMessages.perfview_open, () -> openRow(gridTabs.getSelectedTag()));
         openAction.setEnabled(false);
@@ -162,9 +162,17 @@ final class PerformancePanel extends JPanel {
     }
 
     /**
+     * Adds a box with its label as one component: a narrow tool bar never puts them on different lines.
+     *
      * @param onChange takes the choice of the user, before the report is read again
      */
-    private void addCombo(@NotNull JToolBar toolBar, @NotNull JComboBox<?> combo, @NotNull String toolTip, @NotNull Runnable onChange) {
+    private void addCombo(
+        @NotNull JToolBar toolBar,
+        @NotNull JLabel label,
+        @NotNull JComboBox<?> combo,
+        @NotNull String toolTip,
+        @NotNull Runnable onChange
+    ) {
         combo.setToolTipText(toolTip);
         combo.setMaximumSize(combo.getPreferredSize());
         combo.addActionListener(e -> {
@@ -173,14 +181,16 @@ final class PerformancePanel extends JPanel {
                 refresh();
             }
         });
-        toolBar.add(combo);
+        JPanel field = new JPanel(new BorderLayout());
+        field.setOpaque(false);
+        field.add(label, BorderLayout.WEST);
+        field.add(combo, BorderLayout.CENTER);
+        toolBar.add(field);
     }
 
     private void showSources(boolean sources, boolean databases) {
-        sourceLabel.setVisible(sources);
-        sourceCombo.setVisible(sources);
-        databaseLabel.setVisible(databases);
-        databaseCombo.setVisible(databases);
+        sourceCombo.getParent().setVisible(sources);
+        databaseCombo.getParent().setVisible(databases);
     }
 
     private void setLoading(@Nullable AbstractJob newJob) {
@@ -210,7 +220,7 @@ final class PerformancePanel extends JPanel {
             if (dialect == null || !(session instanceof JDBCSession jdbcSession)) {
                 return null;
             }
-            return new Result(dialect.getOrders(), dialect.read(monitor, jdbcSession, profile, request));
+            return new Result(dialect.getOrders(), dialect.getScopeLabel(), dialect.read(monitor, jdbcSession, profile, request));
         }, this::showReport, error -> {
             setLoading(null);
             statusLabel.setText(NLS.bind(ConnectionMessages.common_status_error, ErrorText.describeLine(error)));
@@ -219,7 +229,7 @@ final class PerformancePanel extends JPanel {
         }));
     }
 
-    private record Result(@NotNull List<StatementOrder> orders, @NotNull PerformanceReport report) {
+    private record Result(@NotNull List<StatementOrder> orders, @NotNull String scopeLabel, @NotNull PerformanceReport report) {
     }
 
     private void showReport(@Nullable Result result) {
@@ -243,8 +253,8 @@ final class PerformancePanel extends JPanel {
             if (report.source() != null) {
                 sourceCombo.setSelectedItem(report.source());
             }
-            // The plan cache covers the whole server
-            showSources(report.source() != null, report.source() == StatementSource.QUERY_STORE);
+            databaseLabel.setText(result.scopeLabel() + ":"); //$NON-NLS-1$
+            showSources(report.source() != null, !report.databases().isEmpty());
         } finally {
             updating = false;
         }

@@ -86,7 +86,7 @@ public class MySQLMaintenanceDialect extends MaintenanceDialect {
      */
     private static final double FREE_RATIO_SUGGESTION = 0.1;
 
-    private static final String SYSTEM_SCHEMAS = "('mysql', 'information_schema', 'performance_schema', 'sys')"; //$NON-NLS-1$
+    static final String SYSTEM_SCHEMAS = "('mysql', 'information_schema', 'performance_schema', 'sys')"; //$NON-NLS-1$
 
     @NotNull
     private final MySQLDataSource dataSource;

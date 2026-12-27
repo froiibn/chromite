@@ -13,7 +13,7 @@ DBeaver(SWT)의 서버 관리 도구를 Swing 프런트엔드로 옮긴다. 배�
 - **Maintenance**(유지 관리, DB 관리 축 4): VACUUM·ANALYZE·REINDEX, ANALYZE/OPTIMIZE/CHECK/REPAIR TABLE, DBMS_STATS·다시 컴파일, 인덱스 다시 작성·통계·CHECKDB를
   미리 보기와 확인을 거쳐 실행하는 대화상자와, 후보·상태 목록을 보이는 Activity Monitor의 탭(아래 "유지 관리").
 - **Replication**(복제 상태, DB 관리 축 6): 대기 서버·슬롯·복제본·Data Guard·가용성 그룹 상태, 읽기 전용. Activity Monitor의 탭이다(아래 "복제 상태").
-- **Performance**(성능): 막힌 세션과 느린 쿼리, 읽기 전용. Activity Monitor의 탭이다([performance-report.md](performance-report.md)).
+- **Performance**(성능): 막힌 세션, 느린 쿼리, 인덱스 점검, 읽기 전용. Activity Monitor의 탭이다([performance-report.md](performance-report.md)).
 
 ## 여는 곳
 

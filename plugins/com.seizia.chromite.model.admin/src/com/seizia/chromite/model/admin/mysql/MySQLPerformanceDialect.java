@@ -19,6 +19,7 @@ package com.seizia.chromite.model.admin.mysql;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.model.admin.AdminSql;
 import com.seizia.chromite.model.admin.ServerAdminProfile;
+import com.seizia.chromite.model.admin.performance.IndexFindings;
 import com.seizia.chromite.model.admin.performance.PerformanceCheck;
 import com.seizia.chromite.model.admin.performance.PerformanceDialect;
 import com.seizia.chromite.model.admin.performance.PerformanceFindings;
@@ -31,10 +32,15 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * MySQL·MariaDB의 성능 보고.
@@ -46,10 +52,12 @@ import java.util.Set;
  *     <li>표에는 값을 지운 글({@code DIGEST_TEXT})을 두고, 쿼리 창에는 서버가 남긴 실제 문장 하나(MySQL 8 {@code QUERY_SAMPLE_TEXT})를 연다.
  *     값을 지운 글은 실행할 수 없다. 서버가 뒤를 자른 문장("..."로 끝남)은 열지 않고 값을 지운 글을 연다. 주석 가운데서 잘리면 WHERE가 없는 문장이
  *     그대로 실행된다.</li>
+ *     <li>인덱스와 전체 읽기는 데이터베이스 하나만 본다. {@code information_schema}를 서버 전체로 읽으면 테이블이 많은 서버에서 오래 걸린다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 인덱스와 전체 읽기 (작업 898)
  */
 public class MySQLPerformanceDialect extends PerformanceDialect {
 
@@ -59,6 +67,12 @@ public class MySQLPerformanceDialect extends PerformanceDialect {
     private static final String STATEMENTS_SQL = "SELECT COUNT_STAR, SUM_TIMER_WAIT / 1000000000, AVG_TIMER_WAIT / 1000000000, " //$NON-NLS-1$
         + "SUM_LOCK_TIME / 1000000000, SUM_ROWS_EXAMINED, SUM_ROWS_SENT, DATE_FORMAT(LAST_SEEN, '%%Y-%%m-%%d %%H:%%i:%%s'), SCHEMA_NAME, DIGEST_TEXT, %s " //$NON-NLS-1$
         + "FROM performance_schema.events_statements_summary_by_digest WHERE COUNT_STAR > 0 AND DIGEST IS NOT NULL ORDER BY %s DESC LIMIT ?"; //$NON-NLS-1$
+
+    // The row without an index counts the rows read by scanning the table
+    private static final String FULL_SCANS_SQL = "SELECT OBJECT_NAME, SUM(CASE WHEN INDEX_NAME IS NULL THEN COUNT_READ ELSE 0 END) AS scanned, " //$NON-NLS-1$
+        + "SUM(CASE WHEN INDEX_NAME IS NOT NULL THEN COUNT_READ ELSE 0 END) " //$NON-NLS-1$
+        + "FROM performance_schema.table_io_waits_summary_by_index_usage WHERE OBJECT_SCHEMA = ? " //$NON-NLS-1$
+        + "GROUP BY OBJECT_NAME HAVING scanned > 0 ORDER BY scanned DESC"; //$NON-NLS-1$
 
     @NotNull
     private final MySQLDataSource dataSource;
@@ -75,8 +89,12 @@ public class MySQLPerformanceDialect extends PerformanceDialect {
 
     @NotNull
     @Override
-    protected String getOwnMark() {
-        return "events_statements_summary_by_digest"; //$NON-NLS-1$
+    protected List<String> getOwnMarks() {
+        return List.of(
+            "events_statements_summary_by_digest", //$NON-NLS-1$
+            "table_io_waits_summary_by_index_usage", //$NON-NLS-1$
+            "`information_schema` . `KEY_COLUMN_USAGE`", //$NON-NLS-1$
+            "`information_schema` . `STATISTICS`"); //$NON-NLS-1$
     }
 
     @Nullable
@@ -96,7 +114,113 @@ public class MySQLPerformanceDialect extends PerformanceDialect {
         PerformanceFindings blocked = checkBlockedSessions(monitor, session, profile);
         PerformanceFindings statements = check(monitor, session, PerformanceCheck.STATEMENTS, PerformanceMessages.perf_statements_none,
             findings -> readStatements(session, request, findings));
-        return new PerformanceReport(createGrids(List.of(blocked, statements)), List.of(), null, null);
+        List<String> databases = new ArrayList<>();
+        String[] database = {request.database()};
+        IndexFindings[] indexes = new IndexFindings[1];
+        PerformanceFindings duplicates = check(monitor, session, PerformanceCheck.DUPLICATE_INDEXES, PerformanceMessages.perf_idx_none_duplicate,
+            findings -> {
+                if (findDatabase(session, databases, database, findings)) {
+                    getIndexes(session, indexes, database[0]).readDuplicates(findings, request.limit(), PerformanceMessages.perf_idx_primary_key);
+                }
+            });
+        PerformanceFindings unused = check(monitor, session, PerformanceCheck.UNUSED_INDEXES, PerformanceMessages.perf_idx_none_unused, findings -> {
+            if (findDatabase(session, databases, database, findings) && readCounters(session, database[0], findings)) {
+                getIndexes(session, indexes, database[0]).readUnused(findings, request.limit());
+            }
+        });
+        PerformanceFindings scans = check(monitor, session, PerformanceCheck.FULL_SCANS, PerformanceMessages.perf_scan_none, findings -> {
+            if (findDatabase(session, databases, database, findings) && readCounters(session, database[0], findings)) {
+                readFullScans(session, request, database[0], findings);
+            }
+        });
+        return new PerformanceReport(createGrids(List.of(blocked, statements, duplicates, unused, scans)), databases, database[0], null);
+    }
+
+    /**
+     * Settles whose indexes are read: the choice of the user, or the database of the session, or the first one.
+     */
+    private static boolean findDatabase(
+        @NotNull JDBCSession session,
+        @NotNull List<String> databases,
+        @NotNull String[] database,
+        @NotNull PerformanceFindings findings
+    ) throws SQLException {
+        if (databases.isEmpty()) {
+            databases.addAll(AdminSql.queryStrings(session, "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN " //$NON-NLS-1$
+                + MySQLMaintenanceDialect.SYSTEM_SCHEMAS + " ORDER BY SCHEMA_NAME")); //$NON-NLS-1$
+            if (!databases.contains(database[0])) {
+                String current = AdminSql.queryString(session, "SELECT DATABASE()"); //$NON-NLS-1$
+                database[0] = databases.contains(current) ? current : databases.isEmpty() ? null : databases.get(0);
+            }
+        }
+        if (database[0] == null) {
+            findings.setNotChecked(PerformanceMessages.perf_my_no_database);
+        }
+        return database[0] != null;
+    }
+
+    // The definitions of the first list that could read them serve the other
+    @NotNull
+    private static IndexFindings getIndexes(@NotNull JDBCSession session, @NotNull IndexFindings[] indexes, @NotNull String database)
+        throws DBException {
+        if (indexes[0] == null) {
+            indexes[0] = createIndexFindings(session, UnaryOperator.identity(), database, database);
+        }
+        return indexes[0];
+    }
+
+    /**
+     * Tells since when the server counts the reads of tables and indexes.
+     *
+     * @return false if it does not count
+     */
+    private static boolean readCounters(@NotNull JDBCSession session, @NotNull String database, @NotNull PerformanceFindings findings)
+        throws SQLException {
+        String[] enabled = queryRow(session, "SELECT @@performance_schema"); //$NON-NLS-1$
+        if (enabled == null || !"1".equals(enabled[0])) { //$NON-NLS-1$
+            findings.setNotChecked(PerformanceMessages.perf_my_index_schema_off);
+            return false;
+        }
+        String[] off = queryRow(session, "SELECT NAME FROM performance_schema.setup_consumers WHERE NAME = 'global_instrumentation' " //$NON-NLS-1$
+            + "AND ENABLED = 'NO' UNION ALL SELECT NAME FROM performance_schema.setup_instruments " //$NON-NLS-1$
+            + "WHERE NAME = 'wait/io/table/sql/handler' AND ENABLED = 'NO'"); //$NON-NLS-1$
+        if (off != null) {
+            findings.setNotChecked(NLS.bind(PerformanceMessages.perf_my_index_off, off[0]));
+            return false;
+        }
+        findings.setSource("table_io_waits_summary_by_index_usage (" + database + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+        String[] uptime = queryRow(session, "SHOW GLOBAL STATUS LIKE 'Uptime'"); //$NON-NLS-1$
+        if (uptime != null) {
+            findings.setSince(AdminSql.queryString(session, "SELECT DATE_FORMAT(NOW() - INTERVAL ? SECOND, '%Y-%m-%d %H:%i:%s')", //$NON-NLS-1$
+                Long.parseLong(uptime[1])));
+        }
+        return true;
+    }
+
+    private void readFullScans(
+        @NotNull JDBCSession session,
+        @NotNull PerformanceReport.Request request,
+        @NotNull String database,
+        @NotNull PerformanceFindings findings
+    ) throws SQLException {
+        findings.addNote(NLS.bind(PerformanceMessages.perf_scan_note, LARGE_TABLE_ROWS));
+        // Joined here: the names of the two schemas may have different collations
+        Map<String, Long[]> tables = new HashMap<>();
+        query(session, "SELECT TABLE_NAME, TABLE_ROWS, DATA_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?", //$NON-NLS-1$
+            rs -> tables.put(rs.getString(1), new Long[] {AdminSql.getLong(rs, 2), AdminSql.getLong(rs, 3)}), database);
+        List<PerformanceFindings.Row> rows = new ArrayList<>();
+        query(session, FULL_SCANS_SQL, rs -> {
+            Long[] table = tables.getOrDefault(rs.getString(1), new Long[2]);
+            if (table[0] != null && table[0] > LARGE_TABLE_ROWS) {
+                rows.add(new PerformanceFindings.Row(null, null, database + "." + rs.getString(1), rs.getLong(2), rs.getLong(3), table[0], table[1])); //$NON-NLS-1$
+            }
+        }, database);
+        findings.setRows(List.of(
+            SpaceColumn.text(PerformanceMessages.perf_col_table),
+            new SpaceColumn(PerformanceMessages.perf_col_rows_read, SpaceColumn.Kind.COUNT, PerformanceMessages.perf_my_scan_rows_tip),
+            new SpaceColumn(PerformanceMessages.perf_my_col_index_rows, SpaceColumn.Kind.COUNT, PerformanceMessages.perf_my_col_index_rows_tip),
+            SpaceColumn.count(PerformanceMessages.perf_col_table_rows),
+            SpaceColumn.bytes(PerformanceMessages.perf_col_size)), rows, request.limit());
     }
 
     private void readStatements(@NotNull JDBCSession session, @NotNull PerformanceReport.Request request, @NotNull PerformanceFindings findings)
@@ -106,10 +230,10 @@ public class MySQLPerformanceDialect extends PerformanceDialect {
             findings.setNotChecked(PerformanceMessages.perf_my_schema_off);
             return;
         }
-        String[] consumer = queryRow(session,
-            "SELECT ENABLED FROM performance_schema.setup_consumers WHERE NAME = 'statements_digest'"); //$NON-NLS-1$
-        if (consumer != null && !"YES".equals(consumer[0])) { //$NON-NLS-1$
-            findings.setNotChecked(PerformanceMessages.perf_my_digest_off);
+        String[] off = queryRow(session, "SELECT NAME FROM performance_schema.setup_consumers " //$NON-NLS-1$
+            + "WHERE NAME IN ('global_instrumentation', 'statements_digest') AND ENABLED = 'NO'"); //$NON-NLS-1$
+        if (off != null) {
+            findings.setNotChecked(NLS.bind(PerformanceMessages.perf_my_digest_off, off[0]));
             return;
         }
         findings.setColumns(List.of(
