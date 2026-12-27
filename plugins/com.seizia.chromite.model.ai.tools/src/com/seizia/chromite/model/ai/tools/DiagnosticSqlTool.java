@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.admin.indexes.IndexCatalog;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionParameter;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -73,6 +74,7 @@ import java.util.stream.Collectors;
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
  * - 2026-12-27 원천이 꺼졌거나 안 보이면 빈 행 대신 "확인하지 못했다"와 이유 (작업 893, docs/chromite/ai-agent.md "확인하지 못한 것을 말하기")
+ * - 2026-12-27 SQL 대신 모델이 행을 만드는 문장({@link IndexFindingRows}, getUnusedIndexes) (작업 897, docs/chromite/index-advice.md)
  */
 public class DiagnosticSqlTool extends AgentTool {
 
@@ -82,6 +84,7 @@ public class DiagnosticSqlTool extends AgentTool {
     private static final String SOURCE_CACHE = "cache"; //$NON-NLS-1$
     private static final String SOURCE_QUERY_STORE = "queryStore"; //$NON-NLS-1$
     private static final String PARAM_SESSION = "session"; //$NON-NLS-1$
+    private static final String PARAM_SCHEMA = "schema"; //$NON-NLS-1$
     private static final String SOURCE_CHECKS = "sourceChecks"; //$NON-NLS-1$
     private static final AgentLimits CHECK_LIMITS = new AgentLimits(20, 1000, AgentLimits.DEFAULT_BYTES);
     private static final AgentLimits GRANT_LIMITS = new AgentLimits(1000, AgentLimits.DEFAULT_CELL_CHARS, AgentLimits.DEFAULT_BYTES);
@@ -94,6 +97,12 @@ public class DiagnosticSqlTool extends AgentTool {
      * @param blocking the statement can't answer: it is not run
      */
     private record SourceProblem(boolean blocking, @NotNull String reason) {
+    }
+
+    @FunctionalInterface
+    private interface Query {
+        @NotNull
+        JsonObject run() throws SQLException;
     }
 
     @NotNull
@@ -215,6 +224,7 @@ public class DiagnosticSqlTool extends AgentTool {
         Map<String, List<SourceProblem>> checked = new HashMap<>();
         boolean answered = false;
         boolean savepoints = block.family() == DbFamily.POSTGRESQL && SessionSavepoints.isSupported(runner.getSession().getDataSource());
+        IndexFindingRows indexFindings = null;
         for (DiagnosticScript.Statement statement : block.statements()) {
             if (runner.getMonitor().isCanceled()) {
                 throw new DBException("Canceled");
@@ -232,9 +242,15 @@ public class DiagnosticSqlTool extends AgentTool {
                 statement.maxCellChars() != null ? Math.max(statement.maxCellChars(), limits.maxCellChars()) : limits.maxCellChars(),
                 limits.maxBytes()
             );
+            if (IndexFindingRows.MODEL.equals(statement.model()) && indexFindings == null) {
+                indexFindings = openIndexFindings(connection, runner, args);
+            }
+            IndexFindingRows findings = indexFindings;
             List<Object> values = bind(tool, statement.parameters(), args, statementLimits);
             try {
-                result.add(statement.name(), query(connection, runner, block.family(), statement.sql(), values, statementLimits, savepoints));
+                result.add(statement.name(), statement.model() == null
+                    ? query(connection, runner, block.family(), statement.sql(), values, statementLimits, savepoints)
+                    : inSavepoint(connection, savepoints, () -> findings.table(statement.name(), statementLimits)));
                 answered = true;
                 problems.forEach(p -> report.addIncomplete(statement.name(), p.reason()));
             } catch (SQLException e) {
@@ -259,7 +275,19 @@ public class DiagnosticSqlTool extends AgentTool {
         return result;
     }
 
-    // One statement. On PostgreSQL an error ends the whole transaction, so each statement has its own savepoint to go back to
+    @NotNull
+    private static IndexFindingRows openIndexFindings(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull Map<String, Object> args
+    ) throws DBException {
+        IndexCatalog catalog = IndexCatalog.forDataSource(runner.getSession().getDataSource());
+        if (catalog == null) {
+            throw new DBException("The indexes of this server can't be compared: its catalog is not one of those known here");
+        }
+        return new IndexFindingRows(connection, runner, catalog, AgentArgs.getString(args, PARAM_SCHEMA));
+    }
+
     @NotNull
     private static JsonObject query(
         @NotNull Connection connection,
@@ -270,13 +298,22 @@ public class DiagnosticSqlTool extends AgentTool {
         @NotNull AgentLimits limits,
         boolean savepoints
     ) throws SQLException {
-        Savepoint savepoint = savepoints && !connection.getAutoCommit() ? connection.setSavepoint() : null;
-        try {
+        return inSavepoint(connection, savepoints, () -> {
             JsonObject table = runner.query(connection, sql, values, limits, true);
             if (family == DbFamily.ORACLE) {
                 // Oracle upper-cases unquoted aliases; the post-processors and the other families use lower case
                 AgentJson.lowerCaseColumns(table);
             }
+            return table;
+        });
+    }
+
+    // One statement. On PostgreSQL an error ends the whole transaction, so each statement has its own savepoint to go back to
+    @NotNull
+    private static JsonObject inSavepoint(@NotNull Connection connection, boolean savepoints, @NotNull Query query) throws SQLException {
+        Savepoint savepoint = savepoints && !connection.getAutoCommit() ? connection.setSavepoint() : null;
+        try {
+            JsonObject table = query.run();
             if (savepoint != null) {
                 connection.releaseSavepoint(savepoint);
             }

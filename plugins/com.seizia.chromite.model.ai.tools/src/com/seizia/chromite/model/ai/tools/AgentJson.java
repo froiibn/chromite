@@ -81,6 +81,7 @@ import java.util.Map;
  * - 2026-12-24 {@link #error}가 연결 URL의 비밀번호를 가림({@link AISecretMask}) (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  * - 2026-12-26 PostgreSQL {@code refcursor}를 커서의 이름으로 읽음({@link #readObject}). 전에는 드라이버가 커서를 읽고 닫아 이어지는 {@code FETCH}가
  *   실패했고, 값은 드라이버 객체 이름이었다 (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
+ * - 2026-12-27 메모리에서 만든 행도 같은 한도로 씀({@link #toTable}) (작업 897, docs/chromite/index-advice.md)
  */
 public final class AgentJson {
 
@@ -112,6 +113,30 @@ public final class AgentJson {
         boolean objects
     ) throws SQLException {
         return readRows(rs, limits, objects).table();
+    }
+
+    /**
+     * Writes rows made in memory as {@link #readResultSet} writes those of a result set, within the same limits.
+     */
+    @NotNull
+    static JsonObject toTable(@NotNull List<String> columns, @NotNull List<JsonObject> objects, @NotNull AgentLimits limits) {
+        JsonArray names = new JsonArray();
+        columns.forEach(names::add);
+        Rows rows = new Rows(names, limits.maxBytes(), limits.maxCellChars());
+        for (JsonObject row : objects) {
+            int length = GSON.toJson(row).length();
+            if (rows.size() >= limits.maxRows()) {
+                rows.hasMore = true;
+                break;
+            }
+            if (rows.size() > 0 && rows.boundWith(length, 0) > limits.maxBytes()) {
+                rows.bytesCut = true;
+                rows.hasMore = true;
+                break;
+            }
+            rows.add(row, length, 0, new boolean[columns.size()]);
+        }
+        return rows.table();
     }
 
     /**

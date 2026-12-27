@@ -671,7 +671,7 @@
         </function>
         <function id="getUnusedIndexes" name="%tool.getUnusedIndexes.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.performance" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
-            description="Indexes that are written but never read since the last restart, and duplicate or left-prefix indexes, in a database or schema. Use before dropping indexes. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle (index usage tracking DBA_INDEX_USAGE, 12.2+).">
+            description="Indexes nothing read since the counters started (unique, constraint and foreign-key indexes are left out and counted), indexes another one makes needless, and indexes that only overlap with what differs, in a database or schema. Use before dropping indexes. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle (index usage tracking DBA_INDEX_USAGE, 12.2+).">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="schema" type="string" description="Schema"/>
