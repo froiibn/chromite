@@ -236,6 +236,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *   결과는 아는 것만 말한다({@link #describeLostSession}): 서버가 커밋한 UPDATE를 "열린 트랜잭션에 있고 커밋되지 않음"(MariaDB·SQL Server)이나 "모두
  *   롤백됨"(PostgreSQL)이라고 했다. 답이 오지 않은 커밋은 실패가 아니라 모른다고 답한다. 롤백이 실패한 호출의 세션은 자동 커밋으로 되돌리지 않고 끊는다
  *   ({@link #rollbackOwn}) (작업 806, docs/chromite/ai-agent.md "연결이 끊긴 호출")
+ * - 2026-12-27 자동 커밋에서 에이전트가 BEGIN으로 연 트랜잭션이 있으면 {@link Mode#ATOMIC} 호출도 그 안에서 실행함({@link #runInOpenTransaction}).
+ *   전에는 그 트랜잭션을 이어받아 호출 끝의 커밋이 에이전트의 앞 변경까지 묻지 않고 커밋했고, 실패하면 함께 롤백했다. SQLite의 BEGIN도 알아봄
+ *   ({@link #isTransactionOpen}). 열린 트랜잭션에서 실패한 호출의 결과가 무엇이 남았는지 말함 (작업 815, docs/chromite/ai-agent.md
+ *   "BEGIN으로 연 트랜잭션 안의 호출")
  */
 public final class AgentSql {
 
@@ -258,6 +262,11 @@ public final class AgentSql {
          */
         METADATA,
         NATIVE,
+        /**
+         * Keep the call's changes whole: in auto-commit mode it runs in a transaction of its own, committed at the end and
+         * rolled back at an error. While a transaction of the agent is open, begun by the driver (manual commit) or with a
+         * statement (BEGIN in auto-commit mode), it runs in that one and ends nothing.
+         */
         ATOMIC,
         /**
          * Run in a transaction that is always rolled back (Oracle EXPLAIN PLAN writes PLAN_TABLE; the actual plan of a DML
@@ -706,7 +715,8 @@ public final class AgentSql {
         AgentContext agentContext = kept != null ? kept
             : acquire(monitor, container, dataSource, database, schema, databaseNamed, source, mode);
         DbFamily family = DbFamily.of(container);
-        // The connection's own commit mode, before a read-only or measuring call changes it
+        // The connection's own commit mode, before a read-only or measuring call changes it. False too for an ATOMIC call in a
+        // transaction that was begun with a statement: what it leaves is what it leaves in manual commit
         boolean autoCommit = true;
         boolean pendingBefore = agentContext.pending;
         T result;
@@ -743,6 +753,13 @@ public final class AgentSql {
                         agentContext.sharedOpen = QMUtils.refreshTransactionState(agentContext.context).isOpen();
                     }
                 }
+                if (mode == Mode.ATOMIC && autoCommit && isTransactionOpen(dataSource, connection)) {
+                    // The driver would take the open transaction over when auto-commit goes off, and the call's own commit or
+                    // rollback would end the agent's earlier work with it. The database is asked, not the record of the last call
+                    agentContext.pending = true;
+                    pendingBefore = true;
+                    autoCommit = false;
+                }
                 if (agentContext.pending && family == DbFamily.POSTGRESQL) {
                     clearStatisticsSnapshot(connection);
                 }
@@ -752,9 +769,9 @@ public final class AgentSql {
                             ? work.run(connection, runner)
                             : runReadOnly(agentContext, connection, family, runner, work);
                         case NATIVE -> work.run(connection, runner);
-                        case ATOMIC -> connection.getAutoCommit()
+                        case ATOMIC -> autoCommit
                             ? runAtomic(agentContext, dataSource, connection, runner, work)
-                            : work.run(connection, runner);
+                            : runInOpenTransaction(connection, runner, work);
                         case ROLLBACK -> runRolledBack(agentContext, connection, runner, work);
                     };
                 } finally {
@@ -1103,8 +1120,32 @@ public final class AgentSql {
         return record;
     }
 
-    // Auto-commit context, nothing pending: the call's own statements in one transaction (what auto-commit would keep anyway,
-    // without half-applied batches); a failure rolls back only this call's own work
+    /**
+     * An {@link Mode#ATOMIC} call in the agent's transaction: an error rolls nothing back, so what ran before it stays there.
+     * The failure carries a result, to which {@link #run} adds the state of the transaction as for a {@link Mode#NATIVE} call.
+     */
+    private static <T> T runInOpenTransaction(
+        @NotNull Connection connection,
+        @NotNull Runner runner,
+        @NotNull Work<T> work
+    ) throws Exception {
+        try {
+            return work.run(connection, runner);
+        } catch (PartialResultException e) {
+            throw e;
+        } catch (Exception e) {
+            if (!(e instanceof SQLException) && runner.started == 0) {
+                // A wrong argument, found before anything ran
+                throw e;
+            }
+            String message = AIToolExecutor.getMessage(e);
+            throw new PartialResultException(
+                message, e instanceof SQLException error ? error : new SQLException(message, e), new JsonObject(), false);
+        }
+    }
+
+    // Auto-commit context without an open transaction: the call's own statements in one transaction (what auto-commit would
+    // keep anyway, without half-applied batches); a failure rolls back only this call's own work
     private static <T> T runAtomic(
         @NotNull AgentContext agentContext,
         @NotNull DBPDataSource dataSource,
@@ -1143,7 +1184,8 @@ public final class AgentSql {
      * Whether the agent's connection has a transaction that holds something or was begun explicitly, asked from the
      * database with the same rule as the query windows ({@link JDBCTransactionProbe}). Unknown counts as open: a false
      * "closed" could let a later call end the transaction silently. A database without a probe is unknown in manual
-     * commit; in auto-commit mode its statements ended their own transactions. A lost session has no transaction.
+     * commit; in auto-commit mode its statements ended their own transactions, except after a BEGIN, which SQLite's
+     * dialect tells ({@link JDBCTransactionRestore#isTransactionOpen}). A lost session has no transaction.
      */
     static boolean isTransactionOpen(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
         if (connection.isClosed()) {
@@ -1151,7 +1193,16 @@ public final class AgentSql {
         }
         DBCServerTransaction answer = JDBCTransactionProbe.probe(dataSource, connection);
         if (answer == null) {
-            return !connection.getAutoCommit();
+            if (!connection.getAutoCommit()) {
+                return true;
+            }
+            try {
+                return dataSource.getSQLDialect() instanceof JDBCTransactionRestore restore
+                    && restore.isTransactionOpen(dataSource, connection);
+            } catch (SQLException e) {
+                log.debug("Can't ask whether the agent's transaction is open", e);
+                return true;
+            }
         }
         return switch (answer.kind()) {
             case NONE, EMPTY -> false;
