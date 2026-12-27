@@ -219,6 +219,22 @@ SQLite의 이진 값을 SQL 글에 `0x0102`로 썼다. SQLite에서 `0x…`는 �
 
 기본 전송과 한 행씩 넣는 전송은 값을 바인드하므로 전부터 맞았다. LibSQL과 Cloudflare D1도 이 방언을 쓰지만 확인하지 못했다.
 
+## H2의 이진 값 (2026-12-28, 작업 991)
+
+H2도 `0x01`을 정수로 읽는다. 내보낸 INSERT를 실행하면 `VARBINARY`와 `BLOB` 열에 1바이트 값이 `00000001`(4바이트)로 오류 없이 저장되었다. 9바이트부터와 빈 값은 거절되었고,
+이진 키의 `WHERE K=0x0102`는 오류(90110)였다. SQLite와 같은 방법으로 `H2SQLDialect`가 `x'01'`을 쓰게 했다.
+
+확인(H2 2.2.220, 앱에서 1, 8, 9, 0바이트와 NULL): 내보낸 SQL의 실행과 리터럴로 넣는 전송은 저장된 바이트가 원본과 같다. 전에는 1바이트가 달라지거나 거절되었다.
+이진 칸의 값으로 필터는 그 행만 찾는다(전에는 조건이 걸리지 않았다). 키 조건은 글을 읽고 `K=x'0102'`가 행을 찾음을 봤다. CSV는 그대로다. H2 1.4, 2.1, 2.4와 H2GIS는 실행하지 않았다.
+
+**확인하지 못한 DB.** 일반 형식 `0x…`를 물려받은 드라이버다. 시험할 서버나 드라이버가 없어 바꾸지 않았다.
+
+- 문서로는 틀린 것으로 보이는 것: ClickHouse(`0x…`는 수, `x'…'`가 이진 글자), DuckDB(`0x` 이진 리터럴이 없음. 2.0부터 `X'…'`가 BLOB이고 그 전에는 글자), Snowflake(문서에 `TO_BINARY('…')`만 있음).
+- 문서에서 뚜렷한 답을 찾지 못한 것: Derby, HSQLDB, Vertica.
+- 살펴보지 않은 것: Altibase, Athena, BigQuery, Cubrid, Dameng, Databend, Databricks, DB2 i, DB2 z/OS, Denodo, Doris, Exasol, GBase 8s, Greptime, Hive, Manticore, Mimer, Netezza, Ocient, Phoenix,
+  Spanner, StarRocks, Teradata, TiDB Lake, Timeplus, 일반(generic) 드라이버.
+- SQL Server도 이 형식을 물려받으며 `0x…`가 맞다.
+
 ## MySQL의 기하 값과 좌표 순서 (2026-12-28, 작업 995)
 
 MySQL 8은 WKT 글의 좌표를 좌표계가 정한 순서로 읽는다. 4326을 비롯한 지리 좌표계는 대부분 위도가 먼저다. 앱은 경도를 먼저 쓰므로 위도 37.5, 경도 12인 점을
@@ -452,3 +468,5 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
   영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1의 SQL 내보내기, SQL 생성, Copy As SQL, 이진 값의 필터, 리터럴로 넣는 데이터 전송.
 - 2026-12-28 "MySQL의 기하 값과 좌표 순서"(작업 995, `chromite/task-995-mysql-axis-order`): MySQL 8의 SQL 글에 좌표 순서를 써서 위도와 경도가 바뀌어 저장되지 않게 함. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB 기하 열의 SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송.
+- 2026-12-28 "H2의 이진 값"(작업 991, `chromite/task-991-h2-binary-literals`): H2의 이진 값을 정수로 읽히는 `0x…` 대신 `x'…'`로 씀. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: H2·H2GIS의 SQL 내보내기, SQL 생성, Copy As SQL, 이진 값의 필터, 리터럴로 넣는 데이터 전송.
