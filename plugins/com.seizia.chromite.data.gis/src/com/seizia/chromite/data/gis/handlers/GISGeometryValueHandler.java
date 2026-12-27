@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -41,6 +42,10 @@ import java.sql.SQLException;
 
 /**
  * GIS geometry handler
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: a value that is no geometry is refused. No parameter was set for it, so a batch stored the value of the
+ *   row before (task 947, docs/chromite/swing-data-transfer.md "읽지 못한 값이 앞 행의 값이 되던 것").
  */
 public class GISGeometryValueHandler extends JDBCAbstractValueHandler {
 
@@ -97,6 +102,8 @@ public class GISGeometryValueHandler extends JDBCAbstractValueHandler {
             bindBytes(statement, paramIndex, (byte[]) value);
         } else if (value instanceof Geometry) {
             bindGeometryParameter(session, statement, paramIndex, (Geometry) value);
+        } else {
+            throw DBValueFormatting.getNotBoundError(value, paramType);
         }
     }
 

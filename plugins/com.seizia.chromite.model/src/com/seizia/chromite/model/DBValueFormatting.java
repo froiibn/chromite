@@ -61,6 +61,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 열에 들어가지 않는 값을 거절하는 글을 한 곳에 둠({@link #getOutOfRangeError}) (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 참거짓을 나타내는 글자를 읽는 {@link #parseBoolean}과 다른 글자를 거절하는 글({@link #getNotBooleanError})을 둠 (작업 946,
  *   docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
+ * - 2026-12-28 처리기가 바인딩하지 못하는 값을 거절하는 글({@link #getNotBoundError})을 둠 (작업 947, 같은 문서
+ *   "읽지 못한 값이 앞 행의 값이 되던 것")
  */
 public final class DBValueFormatting {
 
@@ -309,6 +311,16 @@ public final class DBValueFormatting {
     @NotNull
     public static DBCException getNotBooleanError(@NotNull Object value, @Nullable String columnName, @NotNull DBSTypedObject type) {
         return new DBCException("Value [" + cutErrorValue(value) + "] is neither true nor false for " + describeColumn(columnName, type));
+    }
+
+    /**
+     * The refusal of a value whose handler can't bind it. A handler that only leaves the parameter out makes a batch store the
+     * value of the row before.
+     */
+    @NotNull
+    public static DBCException getNotBoundError(@NotNull Object value, @NotNull DBSTypedObject type) {
+        String columnName = type instanceof DBSAttributeBase attribute ? attribute.getName() : null;
+        return new DBCException("Value [" + cutErrorValue(value) + "] can't be read as a value of " + describeColumn(columnName, type));
     }
 
     @NotNull

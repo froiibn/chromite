@@ -32,6 +32,7 @@ import com.seizia.chromite.ext.postgresql.model.PostgreSchemaMyTemp;
 import com.seizia.chromite.ext.postgresql.model.PostgreTableColumn;
 import com.seizia.chromite.ext.postgresql.model.PostgreTypeType;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueHandler;
@@ -109,6 +110,8 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  *   savepoints: the savepoint itself aborted it (task 764, docs/chromite/transactions.md).
  * - 2026-12-27 Chromite: the lookup keeps the connection while its savepoint is set: a statement that the user ran in the
  *   same session meanwhile was undone with a failed lookup (task 799, docs/chromite/transactions.md).
+ * - 2026-12-28 Chromite: a composite of another kind (as a ClickHouse tuple) is refused. No parameter was set for it, so a batch
+ *   stored the value of the row before (task 947, docs/chromite/swing-data-transfer.md "읽지 못한 값이 앞 행의 값이 되던 것").
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -136,6 +139,8 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
                 // The composite's text as Generate SQL writes it: each attribute in its own type's form
                 final String string = getValueDisplayString(paramType, struct, DBDDisplayFormat.NATIVE);
                 statement.setObject(paramIndex, string, Types.OTHER);
+            } else {
+                throw DBValueFormatting.getNotBoundError(value, paramType);
             }
         } else {
             throw new DBCException("Struct parameter type '" + value.getClass().getName() + "' not supported");
