@@ -45,6 +45,7 @@ import java.util.Map;
  * 설계: {@code DBPPlatformUI.showNotification}은 백그라운드 작업이 결과를 알릴 때 쓰므로 모달 대화상자로 막으면 안 된다
  * (SWT 버전도 비모달 알림 팝업을 쓴다). 별도 창 대신 메인 창의 레이어 창({@link JLayeredPane#POPUP_LAYER})에 올려
  * 포커스를 빼앗지 않고 창과 함께 움직이게 했다. 여러 알림은 위로 쌓이고, 일정 시간 뒤 사라진다(오류는 더 오래).
+ * 더 쌓을 자리가 없으면 왼쪽에 다음 열을 만든다. 닫을 때까지 남는 알림은 저절로 자리를 비우지 않으므로 모두 읽고 닫을 수 있게 보여야 한다.
  * 알림을 누르면 {@code feedback} 동작(있으면)을 실행하고 닫는다. 모든 메서드는 EDT에서 호출한다.
  * 알림을 띄울 때 앱의 대화상자가 열려 있으면 레이어 창에 올리지 않는다: 대화상자는 메인 창 위의 별도 창이라 레이어 창을 덮는다
  * (내보내기 마법사가 알림의 아이콘과 제목을 가렸다). 그때는 그 대화상자가 소유한 포커스를 받지 않는 창({@link JWindow})에 담아
@@ -78,6 +79,8 @@ import java.util.Map;
  *   정했다. {@link #attach}에서 창을 먼저 만듦 (작업 826, docs/chromite/swing-notifications.md)
  * - 2026-12-27 열려 있는 알림의 윤곽선이 테마를 바꾼 뒤에도 옛 색이던 문제: 색을 만들 때 한 번 읽었다. Agent의 카드처럼 FlatLaf 스타일로 둠
  *   (작업 827, docs/chromite/swing-notifications.md)
+ * - 2026-12-27 알림이 많으면 위의 것이 창 밖으로 나가 아래 것을 닫기 전에는 읽지도 닫지도 못하던 문제: 자리가 없으면 왼쪽 열로 이어 쌓음
+ *   (작업 835, docs/chromite/swing-notifications.md "알림의 자리")
  */
 final class NotificationToast extends JPanel {
 
@@ -477,13 +480,19 @@ final class NotificationToast extends JPanel {
      * Stacks the toasts of the layered pane upwards from the lower right corner of the frame (newest at the bottom), and the
      * toasts in windows of their own downwards from the upper right corner of their dialog, under its title bar (newest at the
      * top): the dialog's action buttons are at its bottom. A small dialog does not cut or move them.
+     * A toast that no longer fits, below the frame's title bar or above the end of the screen, starts the next column to the
+     * left. Without room for another column the last one goes on; closing a toast brings those behind it into view.
      */
     private static void layoutToasts(@NotNull JRootPane rootPane) {
         JLayeredPane layeredPane = rootPane.getLayeredPane();
         List<NotificationToast> toasts = getToasts(rootPane);
-        int bottom = layeredPane.getHeight() - MARGIN - getStatusBarHeight(rootPane);
-        // The top of the next toast over each dialog, on the screen
-        Map<Window, Integer> dialogTops = new HashMap<>();
+        int lowest = layeredPane.getHeight() - MARGIN - getStatusBarHeight(rootPane);
+        int bottom = lowest;
+        int left = layeredPane.getWidth() - WIDTH - MARGIN;
+        // The title bar painted in the root pane keeps its buttons
+        int highest = rootPane.getContentPane().getY() + MARGIN;
+        // The place of the next toast over each dialog, on the screen
+        Map<Window, Point> dialogPlaces = new HashMap<>();
         for (int i = toasts.size() - 1; i >= 0; i--) {
             NotificationToast toast = toasts.get(i);
             // The wrapped message's preferred height follows its current width: lay the toast out at its width first.
@@ -493,7 +502,11 @@ final class NotificationToast extends JPanel {
             toast.validate();
             Dimension size = toast.getPreferredSize();
             if (toast.window == null) {
-                toast.setBounds(layeredPane.getWidth() - WIDTH - MARGIN, bottom - size.height, WIDTH, size.height);
+                if (bottom - size.height < highest && bottom < lowest && left - GAP - WIDTH >= MARGIN) {
+                    left -= WIDTH + GAP;
+                    bottom = lowest;
+                }
+                toast.setBounds(left, bottom - size.height, WIDTH, size.height);
                 toast.validate();
                 bottom -= size.height + GAP;
                 continue;
@@ -504,16 +517,32 @@ final class NotificationToast extends JPanel {
                 continue;
             }
             Rectangle area = getContentBounds(dialog);
-            int top = dialogTops.getOrDefault(dialog, area.y + MARGIN);
-            toast.window.setBounds(area.x + area.width - WIDTH - MARGIN, top, WIDTH, size.height);
+            int top = area.y + MARGIN;
+            Point place = dialogPlaces.computeIfAbsent(dialog, d -> new Point(area.x + area.width - WIDTH - MARGIN, top));
+            Rectangle screen = getScreenArea(dialog);
+            if (place.y + size.height > screen.y + screen.height && place.y > top && place.x - GAP - WIDTH >= screen.x) {
+                place.setLocation(place.x - GAP - WIDTH, top);
+            }
+            toast.window.setBounds(place.x, place.y, WIDTH, size.height);
             toast.window.validate();
             if (!toast.window.isVisible()) {
                 // Only once: showing an already visible window would bring it to the front again
                 toast.window.setVisible(true);
             }
-            dialogTops.put(dialog, top + size.height + GAP);
+            place.y += size.height + GAP;
         }
         layeredPane.repaint();
+    }
+
+    /**
+     * The window's screen without the taskbar.
+     */
+    @NotNull
+    private static Rectangle getScreenArea(@NotNull Window window) {
+        Rectangle area = window.getGraphicsConfiguration().getBounds();
+        Insets insets = window.getToolkit().getScreenInsets(window.getGraphicsConfiguration());
+        return new Rectangle(area.x + insets.left, area.y + insets.top,
+            area.width - insets.left - insets.right, area.height - insets.top - insets.bottom);
     }
 
     /**
