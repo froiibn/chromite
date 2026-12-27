@@ -4083,8 +4083,24 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 남은 것:
   - Oracle은 길이가 0인 이진 값을 NULL로 저장한다. SQLite는 `NaN`을 NULL로 저장한다.
   - 다른 DB의 숫자, 날짜, 참거짓, 이진 열로 가는 빈 글(SQLite의 숫자 열에는 있을 수 있다)은 전처럼 NULL이 된다.
-  - `insertRows`와 `importCsv`가 이진 열에 주는 글 `0x00ff`는 전처럼 바이트로 읽지 않는다.
   - Oracle 사이의 `INTERVAL` 열과 SQL Server 사이의 `rowversion` 열은 서버가 거절한다.
+
+## 이진 열에 주는 글 (작업 989, 2026-12-28)
+
+- 증상: `insertRows`·`updateRows`·`importCsv`가 MySQL·MariaDB·SQLite의 이진 열에 `0x00ff`를 여섯 글자로 저장하고 성공이라고 답했다. CSV로 내보낸 테이블을 다시 넣으면 이진 값이 모두 바뀌었다.
+  PostgreSQL과 SQL Server는 오류였고, 읽기 도구가 보인 이진 키로는 어느 DB에서도 행을 찾지 못했다.
+- 규칙(`AgentValues.parseBytes`): 이진 열의 글은 `0x`와 짝수 개의 16진수(대소문자 모두)이고 그 바이트를 뜻한다. `0x`만 있으면 0바이트다. 다른 글, 수, 참거짓은 이 형식을 알려 주며 거절한다. 키도 같다.
+  PostgreSQL의 `\x00ff`도 거절한다. 전에도 오류였다.
+- 읽기 도구가 64바이트에서 자른 `0x…...`는 값의 앞부분일 뿐이라 저장하지도, 키로 쓰지도 않는다.
+- `importCsv`의 빈 칸은 NULL이다. `insertRows`의 빈 글은 거절한다.
+- 예외:
+  - Oracle은 `0x` 없는 16진수도 전처럼 받는다: 서버가 이진 열의 글을 언제나 16진수로 읽어 잘못 저장될 값이 없다. 자릿수가 홀수이면 앞에 0을 붙인다(`0ff` → `00FF`).
+  - SQL Server의 `hierarchyid`처럼 드라이버만 이진이라고 하는 형식은 서버의 글(`/1/`)도 받는다. 형식의 이름으로 가린다.
+  - SQLite의 형식 없는 열은 어떤 글이든 그대로 받는다. 이름에 `BLOB`이나 `BINARY`가 있는 열만 이진 열이다.
+  - SQLite의 이진 열에는 글과 수도 있을 수 있어, 그런 키로도 행을 찾는다. `0x00ff`는 바이트로 먼저 찾고 없으면 글로 찾는다(`toGivenKey`).
+- `copyTable`은 이 규칙을 쓰지 않는다: 글 열을 이진 열로 옮기면 글자가 그대로 간다.
+- 확인: 여섯 DB의 이진 형식에 글 17가지를 넣고 읽었다. 키로 고치고 지우기, CSV, 잘린 값.
+- 남은 것: SQLite의 이진 열에 글과 바이트가 섞여 있고 첫 행이 바이트이면, 읽기 도구는 글 `abc`도 그 바이트 `0x616263`으로 보인다. 그 값으로는 행을 찾지 못한다.
 
 ## 시간대가 있는 시각 (작업 936·957, 2026-12-28)
 
@@ -4211,6 +4227,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 989(`chromite/task-989-binary-text`): 이진 열에 주는 글을 바이트로 읽음(위 "이진 열에 주는 글"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 이진 열이 있는 테이블의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`(채팅과 MCP)
 - 2026-12-28 작업 972(`chromite/task-972-copy-values`): `copyTable`과 `exportData`가 값을 그대로 옮김(위 "복사하고 내보내는 값"). `AgentJson`, `AgentValues`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 시각·XML·JSON·이진 값을 읽는 모든 도구, `insertRows`·`updateRows`·`deleteRows`·`importCsv`(채팅과 MCP)
 - 2026-12-28 작업 966(`chromite/task-966-ask-float-columns`): 어느 `FLOAT` 열이 반올림되는지 묻는 일을 표의 저장과 합침("FLOAT 키로 찾는 행"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
