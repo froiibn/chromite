@@ -16,11 +16,14 @@
  */
 package com.seizia.chromite.ext.mssql.model.data;
 
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -39,6 +42,7 @@ import java.time.temporal.Temporal;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 {@code datetime2}의 SQL 글에 밀리초보다 작은 자리도 씀 (작업 1001, docs/chromite/exact-times.md)
  */
 public class SQLServerDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
@@ -50,6 +54,15 @@ public class SQLServerDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
     public SQLServerDateTimeValueHandler(@NotNull DBDFormatSettings formatSettings) {
         super(formatSettings);
+    }
+
+    @NotNull
+    @Override
+    public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
+        // Not for datetime and smalldatetime: the server refuses their texts with more than three digits
+        String literal = format == DBDDisplayFormat.NATIVE && SQLServerConstants.TYPE_DATETIME2.equalsIgnoreCase(column.getTypeName())
+            ? getExactLiteral(column, value, SQLServerConstants.TIME_DIGITS) : null;
+        return literal != null ? literal : super.getValueDisplayString(column, value, format);
     }
 
     @Override

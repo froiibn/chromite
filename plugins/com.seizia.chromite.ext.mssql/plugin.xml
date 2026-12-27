@@ -655,6 +655,7 @@
             <type standard="FLOAT"/>
             <type standard="TIMESTAMP"/>
             <type standard="DATE"/>
+            <type standard="TIME"/>
         </provider>
     </extension>
 

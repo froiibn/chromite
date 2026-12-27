@@ -63,6 +63,7 @@ import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.Pair;
 
 import java.lang.reflect.InvocationTargetException;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -91,6 +92,7 @@ import java.util.*;
  * - 2026-12-28 객체를 받는 getQuotedIdentifier와 getFullQualifiedName: 서버에 있는 객체의 이름은 방언의 {@link SQLDialect#getQuotedObjectName}으로
  *   쌈. 이름이 {@code "x"}인 테이블의 삭제가 테이블 {@code x}로 갔다(작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-28 compareDataValues: java.util.Date에 없는 시각의 LocalDateTime과 Timestamp를 시각으로 비교함 (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 compareDataValues: 두 형식의 하루 중 시각을 소수 초의 모든 자리로 비교함 (작업 1001, docs/chromite/exact-times.md)
  */
 public final class DBUtils {
 
@@ -2553,6 +2555,9 @@ public final class DBUtils {
             return CommonUtils.compareNumbers((Number) cell1, (Number) cell2);
         } else if (cell1 instanceof Comparable cmp1 && cell1.getClass() == cell2.getClass()) {
             return cmp1.compareTo(cell2);
+        } else if (cell1 instanceof Time time1 && cell2 instanceof Time time2) {
+            // Only one of them is a DBDExactTime
+            return DBDExactTime.toLocalTime(time1).compareTo(DBDExactTime.toLocalTime(time2));
         } else if (cell1 instanceof Date date1 && cell2 instanceof Date date2) {
             // One of them may be a DBDUncertainTime
             return date1 instanceof Timestamp time1 && date2 instanceof Timestamp time2 ? time1.compareTo(time2) : date1.compareTo(date2);
