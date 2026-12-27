@@ -67,12 +67,18 @@ LIMIT ${limit}
 -- @family: mysql
 -- @source: object performance_schema
 -- @requires: SELECT on performance_schema, which must be enabled
--- @note: No row means the routine did not run since the server started or performance_schema was reset. statements_lock_wait_ms is part of the durations: time spent waiting for row locks, not running (waits for metadata locks are only in the durations). No such column: the server (MariaDB, MySQL before 8.0.28) does not count row lock waits apart, they are inside the durations.
+-- @note: No row means the routine did not run since the server started or performance_schema was reset. statement_totals sums what the statements inside it did. statements_lock_wait_ms is part of the durations: time spent waiting for row locks, not running (waits for metadata locks are only in the durations). No such column: the server (MariaDB, MySQL before 8.0.28) does not count row lock waits apart, they are inside the durations.
 -- @statement: routine
--- MariaDB and MySQL before 8.0.28 skip the comments with that version
+-- @source: routines
 SELECT CONCAT(OBJECT_SCHEMA, '.', OBJECT_NAME) AS routine, OBJECT_TYPE AS kind, COUNT_STAR AS execution_count,
-       ROUND(SUM_TIMER_WAIT / 1000000000, 1) AS total_duration_ms, ROUND(AVG_TIMER_WAIT / 1000000000, 2) AS avg_duration_ms,
-       COUNT_STATEMENTS AS statements_executed, ROUND(SUM_STATEMENTS_WAIT / 1000000000, 1) AS statements_duration_ms,
+       ROUND(SUM_TIMER_WAIT / 1000000000, 1) AS total_duration_ms, ROUND(AVG_TIMER_WAIT / 1000000000, 2) AS avg_duration_ms
+FROM performance_schema.events_statements_summary_by_program
+WHERE OBJECT_NAME = SUBSTRING_INDEX(${object}, '.', -1)
+  AND OBJECT_SCHEMA = IF(LOCATE('.', ${object}) > 0, SUBSTRING_INDEX(${object}, '.', 1), DATABASE())
+-- @statement: statement_totals
+-- @source: routines routine_statements
+-- MariaDB and MySQL before 8.0.28 skip the comments with that version
+SELECT CONCAT(OBJECT_SCHEMA, '.', OBJECT_NAME) AS routine, COUNT_STATEMENTS AS statements_executed, ROUND(SUM_STATEMENTS_WAIT / 1000000000, 1) AS statements_duration_ms,
        /*!80028 ROUND(SUM_LOCK_TIME / 1000000000, 1) AS statements_lock_wait_ms, */
        SUM_ROWS_EXAMINED AS rows_examined, SUM_NO_INDEX_USED AS no_index_used
 FROM performance_schema.events_statements_summary_by_program

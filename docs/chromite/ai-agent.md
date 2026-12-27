@@ -2483,6 +2483,21 @@ MySQL·MariaDB의 전역 권한은 이름을 주지 않은 `SHOW GRANTS`로 본�
 `VIEW SERVER STATE`(2022는 `VIEW SERVER PERFORMANCE STATE`)가 필요하다. MySQL·MariaDB의 `PROCESS`와 `performance_schema`는 `SHOW GRANTS`를 읽지 않고
 서버에 직접 물어본다(뷰가 답하는지가 알고 싶은 것이다).
 
+**꺼진 소비자·계측과 0**: MySQL·MariaDB의 `performance_schema`는 소비자(`setup_consumers`)나 계측(`setup_instruments`)이 꺼져 있어도 행을 주고 값만 0으로 둔다.
+`setup_objects`가 뺀 데이터베이스도 같다. 0이 "일이 없었다"로 읽히지 않게 확인으로 가른다.
+
+| 꺼진 것 | 0으로 남는 것 | 답 |
+|---|---|---|
+| `events_statements_current`(MariaDB는 기본으로 꺼짐), `thread_instrumentation`, 계측 `statement/sp/stmt` | `getRoutineStats`의 `statement_totals`(안의 문장 수, 걸린 시간, 읽은 행, 인덱스 없이 읽은 문장) | `statement_totals`만 `notChecked`. `routine`(실행 수, 합계·평균 시간)은 이 소비자와 상관없이 세어져 그대로 준다 |
+| `global_instrumentation` | 모두 | `notChecked` |
+| `setup_objects`에서 뺀 루틴 | `routine`, `statement_totals` | `notChecked` |
+| `setup_objects`에서 뺀 데이터베이스·테이블(기본값: `mysql`, `performance_schema`, `information_schema`) | `getIndexUsage`, `getUnusedIndexes`의 `unused` | `notChecked`. 확인이 없으면 모든 인덱스가 안 쓰이는 것으로 보인다 |
+| 문장 계측(`statement/%`)이 꺼짐, 시간을 재지 않음 | `getTopQueries`에서 그 종류의 문장이나 시간 | `incomplete` |
+
+`events_statements_current`가 꺼져 있으면 서버는 문장이 어느 루틴에 속하는지 적지 않아 루틴의 합에 더하지 않는다(MariaDB 11.8과 MySQL 5.7, 8.0, 8.4의 `pfs.cc`). 문장
+요약(`getTopQueries`)은 이 소비자와 `thread_instrumentation`이 꺼져 있어도 세어진다. MySQL이 기본으로 꺼 두는 `statement/sp/set` 같은 계측은 루틴 안의 `SET`·`IF`이므로 말하지 않는다.
+사용자별로 계측을 끈 것(`setup_actors`)과 `setup_objects`의 `TIMED`는 확인하지 않는다.
+
 ### Oracle 진단
 
 ORACLE LICENSE GUARD: 쓰는 것은 `V$SQL`, `V$SQL_PLAN`, `V$SQL_PLAN_STATISTICS_ALL`, `DBMS_XPLAN.DISPLAY_CURSOR`, `V$DIAG_ALERT_EXT`,
@@ -4086,6 +4101,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 MariaDB의 `getRoutineStats`가 세지 않은 값을 0으로 보이지 않음, 계측에서 빠진 데이터베이스의 인덱스를 안 쓰인다고 하지 않음(작업 940,
+  `chromite/task-940-mariadb-routine-zeros`, "꺼진 소비자·계측과 0"). 안의 문장의 합은 `routine`에서 `statement_totals`로 나뉘었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는
+  기능: MySQL·MariaDB의 `getRoutineStats`·`getTopQueries`·`getIndexUsage`·`getUnusedIndexes`).
 - 2026-12-27 MariaDB와 8.0.28 전 MySQL의 `getTopQueries`·`getRoutineStats`가 행 잠금 대기를 0으로 보이지 않음(작업 938, `chromite/task-938-mariadb-lock-wait`, "잠금 대기와 실행 시간").
   전에는 기다린 문장이 느린 문장으로 보였고, `notes`는 기다린 시간을 뺐다고 했다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 작업 932(`chromite/task-932-mysql-bit-string`): 여러 비트의 열에 값을 비트로 넣음("비트 열의 값"). 전에는 무엇을 주어도 0이 저장되었다

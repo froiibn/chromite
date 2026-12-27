@@ -58,12 +58,15 @@ import java.util.function.UnaryOperator;
  *     <li>인덱스와 전체 읽기는 데이터베이스 하나만 본다. {@code information_schema}를 서버 전체로 읽으면 테이블이 많은 서버에서 오래 걸린다.</li>
  *     <li>이 보고만 쓰는 질의에는 별칭({@link #OWN_ALIAS})을 붙여 목록에서 뺀다. 서버가 값을 지운 글에는 주석이 남지 않고, 시스템 뷰의 이름으로
  *     가리면 같은 뷰를 읽는 다른 도구의 문장도 빠진다.</li>
+ *     <li>계측이 꺼진 종류의 문장은 오류 없이 빠지고, 시간을 재지 않는 종류는 0ms로 보인다. 그래서 몇 종류인지 적는다. {@code setup_objects}가 뺀
+ *     데이터베이스의 카운터도 0이라, 그 인덱스가 안 쓰이는 것으로 보이지 않게 확인하지 못했다고 한다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 898, docs/chromite/performance-report.md)
  * - 2026-12-27 인덱스와 전체 읽기 (작업 898)
  * - 2026-12-27 행 잠금 대기를 세지 않는 서버에서 "잠금 대기" 열을 뺌, 보고가 보낸 작은 질의도 목록에서 뺌 (작업 938)
+ * - 2026-12-27 꺼진 문장 계측을 적고, {@code setup_objects}가 뺀 데이터베이스의 읽기를 0으로 보이지 않음 (작업 940)
  */
 public class MySQLPerformanceDialect extends PerformanceDialect {
 
@@ -196,7 +199,10 @@ public class MySQLPerformanceDialect extends PerformanceDialect {
         String[] off = queryRow(session, "SELECT NAME AS " + OWN_ALIAS //$NON-NLS-1$
             + " FROM performance_schema.setup_consumers WHERE NAME = 'global_instrumentation' " //$NON-NLS-1$
             + "AND ENABLED = 'NO' UNION ALL SELECT NAME FROM performance_schema.setup_instruments " //$NON-NLS-1$
-            + "WHERE NAME = 'wait/io/table/sql/handler' AND ENABLED = 'NO'"); //$NON-NLS-1$
+            + "WHERE NAME = 'wait/io/table/sql/handler' AND ENABLED = 'NO' " //$NON-NLS-1$
+            + "UNION ALL SELECT 'setup_objects' FROM DUAL WHERE COALESCE((SELECT ENABLED FROM performance_schema.setup_objects " //$NON-NLS-1$
+            + "WHERE OBJECT_TYPE = 'TABLE' AND OBJECT_NAME = '%' AND OBJECT_SCHEMA IN (?, '%') " //$NON-NLS-1$
+            + "ORDER BY OBJECT_SCHEMA = '%' LIMIT 1), 'NO') = 'NO'", database); //$NON-NLS-1$
         if (off != null) {
             findings.setNotChecked(NLS.bind(PerformanceMessages.perf_my_index_off, off[0]));
             return false;
@@ -272,6 +278,13 @@ public class MySQLPerformanceDialect extends PerformanceDialect {
         findings.setSince(since == null ? null : since[0]);
         if (since != null && since[1] != null && !"0".equals(since[1])) { //$NON-NLS-1$
             findings.addNote(NLS.bind(PerformanceMessages.perf_my_digests_full, since[1]));
+        }
+        // MySQL leaves the other parts of a routine (SET, IF, ...) off by default: they are no statements of their own
+        String[] instruments = queryRow(session, "SELECT COUNT(*) AS " + OWN_ALIAS + " FROM performance_schema.setup_instruments " //$NON-NLS-1$ //$NON-NLS-2$
+            + "WHERE NAME LIKE 'statement/%' AND (NAME NOT LIKE 'statement/sp/%' OR NAME = 'statement/sp/stmt') " //$NON-NLS-1$
+            + "AND (ENABLED = 'NO' OR TIMED = 'NO')"); //$NON-NLS-1$
+        if (instruments != null && !"0".equals(instruments[0])) { //$NON-NLS-1$
+            findings.addNote(NLS.bind(PerformanceMessages.perf_my_instruments_off, instruments[0]));
         }
         findings.addNote(lockWaits ? PerformanceMessages.perf_my_lock_note : PerformanceMessages.perf_time_note);
         String order = switch (request.order()) {

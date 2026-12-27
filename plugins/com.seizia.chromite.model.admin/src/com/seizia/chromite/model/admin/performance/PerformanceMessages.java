@@ -89,6 +89,7 @@ public class PerformanceMessages extends NLS {
     public static String perf_my_schema_off;
     public static String perf_my_digest_off;
     public static String perf_my_digests_full;
+    public static String perf_my_instruments_off;
     public static String perf_ora_note;
     public static String perf_first_shown;
     public static String perf_grid_suggested;
