@@ -63,6 +63,7 @@ import java.util.regex.Pattern;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-sql-editor-plus.md "실제 계획 토글을 Altibase·Oracle로")
  * - 2026-11-12 커서를 드라이버가 준 SQL_ID로 찾음: 최대 행 수(기본 200)에 닿은 쿼리는 PREV_SQL_ID가 앞 문장을 가리켜 "another statement
  *   ran" 오류로 계획이 나오지 않았다(앱 변경 #58, docs/chromite/swing-sql-editor-plus.md "실제 계획 토글 점검")
+ * - 2026-12-27 켜기가 실패하거나 취소돼도 켜기 전 값으로 되돌림 (작업 927, docs/chromite/model-fixes.md "취소되거나 실패한 계획의 세션 설정")
  */
 public class OracleActualPlanProvider implements SQLActualPlanProvider {
 
@@ -106,7 +107,17 @@ public class OracleActualPlanProvider implements SQLActualPlanProvider {
         }
         boolean changed = !ALL.equalsIgnoreCase(previous);
         if (changed) {
-            setStatisticsLevel(jdbcSession, ALL);
+            try {
+                setStatisticsLevel(jdbcSession, ALL);
+            } catch (DBException e) {
+                // No run to finish: the server may have changed it before the cancel reached it
+                try {
+                    setStatisticsLevel(jdbcSession, previous);
+                } catch (DBException resetError) {
+                    log.warn("Can't set the statistics level of the session back", resetError); //$NON-NLS-1$
+                }
+                throw e;
+            }
         }
         return new Run() {
             // The SQL_ID the driver gave for the statement while it was open, and that statement's text
