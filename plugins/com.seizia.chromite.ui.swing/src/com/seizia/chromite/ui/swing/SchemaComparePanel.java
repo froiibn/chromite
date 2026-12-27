@@ -104,6 +104,8 @@ import java.util.Objects;
  *   확인란이 고르는 것에 넣음({@link #isFullySelected}) (작업 607, docs/chromite/schema-compare.md "설명")
  * - 2026-12-21 차이 값의 긴 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-27 고르기를 데이터 비교와 함께 쓰는 {@link CompareSidePicker}로 옮김 (작업 833, docs/chromite/data-compare.md)
+ * - 2026-12-27 시스템 스키마에서 열면 목록의 첫 스키마가 원본이 되던 것을 고침: 연 스키마가 원본이고, 찾지 못하면 비워 두고 상태 줄이 알림
+ *   (작업 875, docs/chromite/schema-compare.md "화면")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -262,15 +264,22 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         treeRoot.removeAllChildren();
         treeModel.reload();
         generateButton.setEnabled(false);
-        statusLabel.setText(CompareMessages.compare_hint);
+        setHint(CompareMessages.compare_hint);
         showTexts(null, null, null, null);
+    }
+
+    // What was asked for and not found comes first
+    private void setHint(@NotNull String hint) {
+        String missing = sourcePicker.getMissing() != null ? sourcePicker.getMissing() : targetPicker.getMissing();
+        statusLabel.setText(missing != null ? missing : hint);
+        statusLabel.setIcon(missing != null ? UiIcons.get("warning") : null); //$NON-NLS-1$
     }
 
     private void compare() {
         DBSObjectContainer source = sourcePicker.getContainer();
         DBSObjectContainer target = targetPicker.getContainer();
         if (source == null || target == null) {
-            statusLabel.setText(CompareMessages.compare_choose_both);
+            setHint(CompareMessages.compare_choose_both);
             return;
         }
         if (source == target) {

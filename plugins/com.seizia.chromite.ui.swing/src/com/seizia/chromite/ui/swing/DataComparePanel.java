@@ -342,7 +342,13 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         valueModel.set(List.of());
         setHeaders(CompareMessages.compare_data_source, CompareMessages.compare_data_target);
         noteLabel.setVisible(false);
-        setStatus(CompareMessages.compare_data_hint, false);
+        setHint(CompareMessages.compare_data_hint);
+    }
+
+    // What was asked for and not found comes first
+    private void setHint(@NotNull String hint) {
+        String missing = sourcePicker.getMissing() != null ? sourcePicker.getMissing() : targetPicker.getMissing();
+        setStatus(missing != null ? missing : hint, missing != null);
     }
 
     private void compare() {
@@ -351,7 +357,7 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         DBSEntity source = sourcePicker.getTable();
         DBSEntity target = targetPicker.getTable();
         if (source == null || target == null) {
-            setStatus(CompareMessages.compare_data_choose_both, false);
+            setHint(CompareMessages.compare_data_choose_both);
             return;
         }
         clearResult();

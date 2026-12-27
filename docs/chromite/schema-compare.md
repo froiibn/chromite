@@ -60,7 +60,9 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 - 위: 원본·대상 줄마다 연결 / 데이터베이스 / 스키마 콤보, 오른쪽에 Compare(비교)·Swap(바꾸기).
   - 단계는 모델 계층(`DBSObjectContainer.getPrimaryChildType`)으로 정한다. 카탈로그만 있는 DB(MySQL)는 스키마 콤보가, 스키마만 있는 DB(Oracle)는
     데이터베이스 콤보가, 둘 다 없는 DB(SQLite)는 둘 다 꺼진다. 시스템 스키마(`pg_catalog`, `sys` 등)는 목록에서 뺀다.
+    다만 Object Explorer에서 고른 곳, 바꾸기로 옮긴 곳, 연결의 기본값이면 넣는다.
   - 연결을 고르면 연결되지 않은 연결은 연결하고(모달 진행 대화상자, 비밀번호 질문 가능) 목록을 읽는다. 처음 값은 연결의 기본 DB·스키마.
+    기본값이 없으면 하나뿐일 때만 고르고, 고른 곳을 찾지 못하면 비워 두고 상태 줄이 알린다. 목록의 첫 번째를 대신 고르지 않는다([data-compare.md](data-compare.md) "화면").
 - 가운데: 결과 트리. "원본에만 있음 (n)", "대상에만 있음 (n)", "다름 (n)" 세 묶음. 다른 테이블 아래에 열·키·인덱스·트리거의 차이가 있고, 묶음과 다른 상태의 자식은
   "원본에만 있음"·"대상에만 있음"이라고 붙인다. 항목 글: `열 name — 형식: 원본 varchar(100), 대상 varchar(50); NULL 허용: 원본 NOT NULL, 대상 NULL`.
   - 확인란(누르기 또는 Space)으로 스크립트에 넣을 항목을 고른다. 테이블·묶음의 확인란은 아래 항목을 모두 켜거나 끈다.
@@ -1381,3 +1383,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-27 고르기를 `CompareSidePicker`로 옮겨 데이터 비교와 함께 씀(`chromite/task-833-data-compare`). 동작은 그대로다.
 - 2026-12-27 작업 845(`chromite/task-845-generated-column-change`): MySQL·MariaDB의 생성 열을 새로 만들 때 종류와 식을 옮김. 전에는 보통 열로 만들었다
   ([mysql-generated-columns.md](mysql-generated-columns.md)). `cmp.simple`·`ext.mysql`. 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 작업 875(`chromite/task-875-compare-system-schema`): 시스템 데이터베이스나 스키마에서 열면 목록의 첫 번째 것이 말없이 원본이 되던 것을 고침(위 "화면").
+  회귀 테스트는 실행하지 않았다.
