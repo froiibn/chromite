@@ -19,7 +19,27 @@ PostgreSQL과 Oracle은 기원전 날짜를 저장한다. 날짜 형식의 글�
 - **PostgreSQL:** `PostgreDateTimeValueHandler`가 SQL 글(bulk load, SQL 생성, 값으로 필터, 저장 미리 보기)과 배열·복합 형식 요소의 글을 ` BC`로 쓰고 읽는다.
 - **Oracle:** `OracleTimestampConverter.toLiteral`이 리터럴의 연도에 부호를 붙인다. Oracle에는 0년이 없어서 기원전 44년은 `-0044`다. SQL 파일 내보내기가 쓰는 드라이버의 글은
   `toServerText`가 고친다: 드라이버는 `DATE`와 시간대가 있는 형식에서 시대를 버리고(`0044`), `TIMESTAMP`에서는 ISO 연도(`-43`)를 써서 서버가 기원전 43년으로 읽는다.
+- **Agent 도구:** `AgentJson.dateText`가 읽은 값을 쓰고 `AgentValues.toIsoDate`가 모델이 준 값을 읽는다(아래 "Agent 도구").
 - **달력 단추:** `ResultSetDateTimePicker`가 기원전에서 시작하고 달 이름에 시대를 붙인다(`BC 44년 3월`).
+
+## Agent 도구
+
+- 모델이 읽는 값과 `exportData`의 파일은 드라이버의 글 뒤에 ` BC`를 붙인다: PostgreSQL `date` `0044-03-15 BC`, 그 밖의 시각 `0044-03-15 10:20:30.0 BC`. Oracle의 연도는 네 자리로 쓴다(드라이버의 글은 `44`와 `-43`이다).
+- `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`은 같은 글을 읽는다. 읽은 값을 그대로 키로 주면 그 행이 바뀐다.
+- 다른 모양의 기원전 연도(`-0044`, `44 BC`, `B.C.`, `BCE`, `BC`를 붙여 쓴 글)는 ` BC`로 쓰라는 오류로 거절한다. 부호 있는 연도는 Oracle 리터럴에서 기원전 44년, ISO 8601에서 45년이라 모델이 무엇을 뜻했는지 알 수 없다.
+- Oracle에 없는 윤일(기원전 5년 2월 29일)은 거절한다. 드라이버는 이 날을 보내고 `DATE` 열에 날짜가 아닌 값이 저장된다.
+- Oracle의 날짜는 `Timestamp`로 묶는다. 드라이버는 `LocalDateTime`을 0인 소수 초와 함께 보내고, 서버는 그것을 소수 초가 없는 같은 시각과 다르게 본다. 그래서 서기 날짜도 키로 쓰면 언제나 0행이었다.
+- Oracle의 시간대가 있는 `TIMESTAMP`는 보이는 글 그대로 다시 넣을 수 없다: 서버가 세션의 형식으로 읽고 거절한다. 서기 날짜도 같다.
+
+PostgreSQL과 Oracle에 숫자가 같은 기원전과 서기 행(44년, 1년)을 함께 두고 확인했다.
+
+| 하는 일 | 전 | 후 |
+|---|---|---|
+| `sampleRows` | 두 행이 같은 글 | ` BC`로 다름 |
+| 기원전 행의 읽은 값으로 `updateRows` | PostgreSQL: 서기 행이 바뀜, Oracle: 0행이나 오류 | 그 행 |
+| `{"d": "0044-03-15 BC"}`로 `deleteRows` | PostgreSQL `date`: 서기 행이 지워짐, 그 밖: 오류 | 그 행 |
+| `0044-03-15 BC`를 `insertRows` | PostgreSQL `date`: 서기, 그 밖: 오류 | 기원전 |
+| `exportData`와 `importCsv`, `copyTable` | 서기나 오류 | 원본과 같음 |
 
 ## 결정
 
@@ -62,4 +82,5 @@ PostgreSQL 7행(기원전 1년, 44년, 4713년, 윤일 기원전 5년 2월 29일
 
 ## 변경 이력
 
+- 2026-12-28: Agent 도구가 기원전 날짜를 서기 날짜로 읽고 쓰던 것을 고침(작업 936, "Agent 도구"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜 열을 읽고 쓰는 Agent 도구.
 - 2026-12-27: 처음 작성. 기원전 날짜가 서기 날짜로 보이고, 리터럴과 입력한 값이 서기 날짜가 되던 것을 고침(작업 912).

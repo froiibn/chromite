@@ -63,7 +63,9 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -114,6 +116,8 @@ import java.util.Map;
  *   남았고, 행을 읽다가 취소되면 성공이라고 답했다 (작업 905, docs/chromite/ai-agent.md "전송 (`agent.transfer`)")
  * - 2026-12-27 {@code copyTable}이 여러 비트의 열을 같은 길이로(다른 DB에서는 글자 열로) 만들고 수를 수로 넘김: MySQL {@code BIT(8)}이
  *   한 비트의 열이 되고 값이 0이 되었다 (작업 932, docs/chromite/ai-agent.md "비트 열의 값")
+ * - 2026-12-28 기원전 날짜를 {@code BC}와 함께 내보내고 복사함({@link AgentJson#dateText}): 서기 날짜가 되었다 (작업 936,
+ *   docs/chromite/bc-dates.md "Agent 도구")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -421,6 +425,9 @@ public class TransferTools extends AgentTool
         }
         if (value instanceof byte[] bytes) {
             return "0x" + java.util.HexFormat.of().formatHex(bytes);
+        }
+        if (value instanceof Date || value instanceof TemporalAccessor) {
+            return AgentJson.dateText(value);
         }
         return value.toString();
     }

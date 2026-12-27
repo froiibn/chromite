@@ -4102,6 +4102,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 936(`chromite/task-936-agent-bc-dates`): 기원전 날짜를 ` BC`와 함께 읽고 씀. Oracle의 날짜 키가 행을 찾고, 내보낸 파일에 Oracle의 시간대가 있는 시각이 글로 나감
+  ([bc-dates.md](bc-dates.md) "Agent 도구"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`·`exportData`와 날짜 열을 읽는 도구.
 - 2026-12-28 작업 946(`chromite/task-946-boolean-text`): 참거짓 열에 주는 글자를 서버처럼 읽고 다른 글자와 MySQL·MariaDB `BIT(1)`에 들어가지 않는 수를 거절함("비트 열의 값"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`
 - 2026-12-27 MariaDB의 `getRoutineStats`가 세지 않은 값을 0으로 보이지 않음, 계측에서 빠진 데이터베이스의 인덱스를 안 쓰인다고 하지 않음(작업 940,
   `chromite/task-940-mariadb-routine-zeros`, "꺼진 소비자·계측과 0"). 안의 문장의 합은 `routine`에서 `statement_totals`로 나뉘었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는

@@ -25,6 +25,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AISecretMask;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -45,6 +46,8 @@ import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * JSON results of agent tools: result sets, values and size limits.
@@ -82,6 +85,9 @@ import java.util.Map;
  * - 2026-12-26 PostgreSQL {@code refcursor}를 커서의 이름으로 읽음({@link #readObject}). 전에는 드라이버가 커서를 읽고 닫아 이어지는 {@code FETCH}가
  *   실패했고, 값은 드라이버 객체 이름이었다 (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
  * - 2026-12-27 메모리에서 만든 행도 같은 한도로 씀({@link #toTable}) (작업 897, docs/chromite/index-advice.md)
+ * - 2026-12-28 기원전 날짜를 앱의 표처럼 {@code 0044-03-15 BC}로 씀({@link #dateText}): 서기 44년과 같은 글이라 모델이 그 값을 키로 돌려주면
+ *   서기 행이 바뀌었다. Oracle의 연도는 네 자리로 쓰고, 시간대가 있는 시각을 {@link #readObject}가 글로 읽음: 내보낸 파일에 드라이버 객체
+ *   이름이 나갔다 (작업 936, docs/chromite/bc-dates.md "Agent 도구")
  */
 public final class AgentJson {
 
@@ -89,6 +95,9 @@ public final class AgentJson {
     // oracle.jdbc.OracleTypes.TIMESTAMPTZ / TIMESTAMPLTZ (the driver is not a dependency of this bundle)
     private static final int ORACLE_TIMESTAMPTZ = -101;
     private static final int ORACLE_TIMESTAMPLTZ = -102;
+    // The driver's object of a TIMESTAMP, whose text has no leading zeros of the year and an ISO year for the years BC (-43)
+    private static final String ORACLE_TIMESTAMP_CLASS = "oracle.sql.TIMESTAMP";
+    private static final Pattern YEAR = Pattern.compile("^-?\\d+(?=-)");
     private static final int BINARY_PREVIEW_BYTES = 64;
 
     private AgentJson() {
@@ -548,22 +557,59 @@ public final class AgentJson {
                 }
                 return binary(bytes);
             }
-            case Types.TIMESTAMP_WITH_TIMEZONE, ORACLE_TIMESTAMPTZ, ORACLE_TIMESTAMPLTZ -> {
-                // The Oracle driver's getObject gives oracle.sql.TIMESTAMPTZ, whose toString is not the value; its text is
-                value = rs.getString(index);
-            }
+            case Types.TIMESTAMP_WITH_TIMEZONE -> value = rs.getString(index);
             default -> value = readObject(rs, index, sqlType);
         }
         return toJson(value, maxChars);
     }
 
     /**
-     * The driver's object of a value, but a PostgreSQL refcursor as the cursor's name: the driver would read all rows of the
-     * cursor and close it, and a later FETCH of the same call would fail.
+     * The driver's object of a value, but as text:
+     * <ul>
+     *     <li>a PostgreSQL refcursor as the cursor's name: the driver would read all rows of the cursor and close it, and a
+     *     later FETCH of the same call would fail;</li>
+     *     <li>the Oracle timestamps, whose objects are of the driver: the one with a time zone has no text of the value, and
+     *     the driver's text of it does not tell the years BC.</li>
+     * </ul>
      */
     @Nullable
     static Object readObject(@NotNull ResultSet rs, int index, int sqlType) throws SQLException {
-        return sqlType == Types.REF_CURSOR ? rs.getString(index) : rs.getObject(index);
+        switch (sqlType) {
+            case Types.REF_CURSOR -> {
+                return rs.getString(index);
+            }
+            case ORACLE_TIMESTAMPTZ, ORACLE_TIMESTAMPLTZ -> {
+                String text = rs.getString(index);
+                return text == null ? null : withEra(text, DateTimeDataFormatter.isBC(rs.getTimestamp(index)));
+            }
+            default -> {
+                Object value = rs.getObject(index);
+                return value != null && value.getClass().getName().equals(ORACLE_TIMESTAMP_CLASS) ? withEra(value.toString(), false) : value;
+            }
+        }
+    }
+
+    /**
+     * The text of a date or time of java.sql or java.time. A year BC is written as the app shows it (0044-03-15 BC), which
+     * {@link AgentValues#bind} reads: java.sql writes the year without its era, java.time the ISO year (-0043).
+     */
+    @NotNull
+    static String dateText(@NotNull Object value) {
+        return DateTimeDataFormatter.isBC(value) ? withEra(value.toString(), value instanceof Date) : value.toString();
+    }
+
+    /**
+     * @param bc whether the text has a year BC without its era; an ISO year tells it by itself
+     */
+    @NotNull
+    private static String withEra(@NotNull String text, boolean bc) {
+        Matcher matcher = YEAR.matcher(text);
+        if (!matcher.find()) {
+            return text;
+        }
+        int year = Integer.parseInt(matcher.group());
+        boolean iso = year < 1;
+        return String.format("%04d", iso ? 1 - year : year) + text.substring(matcher.end()) + (iso || bc ? DateTimeDataFormatter.BC_SUFFIX : "");
     }
 
     @NotNull
@@ -609,7 +655,7 @@ public final class AgentJson {
             return new Value(json, cut);
         }
         if (value instanceof Date || value instanceof TemporalAccessor) {
-            return new Value(new JsonPrimitive(value.toString()), false);
+            return new Value(new JsonPrimitive(dateText(value)), false);
         }
         return text(value.toString(), maxChars);
     }
