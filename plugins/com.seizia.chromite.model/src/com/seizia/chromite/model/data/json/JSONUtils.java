@@ -23,6 +23,7 @@ import com.google.gson.stream.JsonWriter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.data.DBDExactTime;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
@@ -41,6 +42,7 @@ import java.util.*;
  *
  * 변경 이력:
  * - 2026-12-19 DataDam 토큰만 읽던 {@code parseJwtClaims()}를 지움(작업 507, docs/chromite/datadam-removal.md)
+ * - 2026-12-28 {@link #formatDate}: 하루 중 시각을 UTC의 순간이 아니라 그 시각 그대로 씀(작업 1009, docs/chromite/exact-times.md)
  */
 public class JSONUtils {
 
@@ -59,8 +61,9 @@ public class JSONUtils {
 
     public static String formatDate(Date date) {
         try {
-            if (date instanceof java.sql.Time) {
-                return DateTimeFormatter.ISO_TIME.format(Instant.ofEpochMilli(date.getTime()).atZone(ZoneId.of("UTC")));
+            if (date instanceof java.sql.Time time) {
+                // A time of day is no instant: it has no time zone to convert from
+                return DateTimeFormatter.ISO_LOCAL_TIME.format(DBDExactTime.toLocalTime(time));
             } else if (date instanceof java.sql.Date) {
                 return DateTimeFormatter.ISO_DATE.format(((java.sql.Date) date).toLocalDate());
             } else {

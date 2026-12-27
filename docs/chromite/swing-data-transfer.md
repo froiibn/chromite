@@ -999,9 +999,8 @@ SWT 대조 C-36·C-37·C-40의 남은 것(감사 P10). 브랜치 `chromite/port-
   - SQL INSERT: 숫자, 글자, 이진(`decode('00FF10AB','hex')`, `0x00FF10AB`), JSON, NULL은 같다. 날짜·시각은 다르다(아래 "값" 한계).
 - **한계 (값):**
   - SQL 형식의 "원래 날짜 형식"(기본)은 다시 실행할 때 세션을 원래 날짜 형식으로 바꿔 서버 글자를 그대로 쓴다(`2026-12-15 10:20:30.123456+09`). 가져온 행은
-    표가 읽은 값 객체를 값 처리기의 형식으로 쓴다. 그래서 PostgreSQL `timestamp`·`timestamptz`는 밀리초까지만, PostgreSQL
-    `timestamptz`는 시간대 없이 앱의 시간대로 적힌다(`'2026-12-15 10:20:30.123'`, 대상 세션의 시간대가 다르면 다른 순간이 된다). SQL Server
-    `datetimeoffset`은 같은 순간을 다른 모양(`N'2026-12-15T10:20:30.123456+09:00'`)으로 적는다. 날짜 칸도 `N'…'` 대신 `'…'`이다. 표는 서버 글자를
+    표가 읽은 값 객체를 값 처리기의 형식으로 쓴다. 값은 모든 자리가 같고 모양만 다르다: PostgreSQL `timestamptz`는 오프셋이 `+0900`, SQL Server
+    `datetimeoffset`은 `N'2026-12-15T10:20:30.123456+09:00'`이다. 날짜 칸도 `N'…'` 대신 `'…'`이다. 표는 서버 글자를
     남기지 않으므로 DB 없이 같게 만들 수 없다.
   - PostgreSQL의 NULL jsonb: 다시 실행한 CSV는 `""`(모델이 NULL 내용 값을 빈 글자로 씀), 가져온 행은 빈 칸.
   - 값 객체가 없는 칸(DB에서만 다 읽을 수 있는 LOB, 지오메트리, 표에서 고친 LOB)은 표시 글자다.
@@ -2159,3 +2158,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-28 수를 이진 열과 CLOB에 넣을 때 숫자 글자를 그대로 씀(작업 992, `chromite/task-992-number-digits`), 위 "이진 열과 CLOB에 넣는 수". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 수를 글자 열, 이진 열, CLOB으로 옮기는 데이터 전송. 특히 SQL Server와 Oracle 대상, 지수가 있는 소수
 - 2026-12-28 SQL Server `time`과 `datetime2`의 소수 초를 지킴(작업 1001, `chromite/task-1001-exact-times`), [exact-times.md](exact-times.md). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `time` 열이 있는 데이터 전송, 값을 글자로 쓰는 `datetime2`
+- 2026-12-28 위 "가져온 행"의 한계를 고쳐 씀: PostgreSQL `timestamp`·`timestamptz`는 결함 434부터 소수 초와 오프셋을 다 쓴다(작업 1009). 코드는 바꾸지 않았다.

@@ -43,6 +43,8 @@ import org.jkiss.utils.CommonUtils;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Reader;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.Locale;
 
@@ -51,6 +53,7 @@ import java.util.Locale;
  *
  * 변경 이력:
  * - 2026-12-28 Chromite: java.util.Date에 없는 시각도 ISO 형식으로 씀 (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 Chromite: LocalTime(PostgreSQL time)도 소수 초의 모든 자리를 ISO 형식으로 씀 (작업 1009, docs/chromite/exact-times.md)
  */
 public class DataExporterJSON extends StreamExporterAbstract implements IDocumentDataExporter {
 
@@ -120,6 +123,8 @@ public class DataExporterJSON extends StreamExporterAbstract implements IDocumen
                     out.write(cellValue.toString());
                 } else if (cellValue instanceof Date && formatDateISO) {
                     writeTextCell(JSONUtils.formatDate((Date) cellValue), true);
+                } else if (cellValue instanceof LocalTime time && formatDateISO) {
+                    writeTextCell(DateTimeFormatter.ISO_LOCAL_TIME.format(time), true);
                 } else if (formatDateISO && isMissingTime(cellValue)) {
                     writeTextCell(formatMissingTime(cellValue), true);
                 } else if (PROP_EXPORT_JSON_VALUES_AS_JSON.equalsIgnoreCase(exportJsonAs) && hasJsonDataType(column)) {
