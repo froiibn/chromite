@@ -35,6 +35,9 @@ import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -56,6 +59,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-result-charts-spatial.md)
+ * - 2026-12-28 시계의 시각으로 놓은 가로축({@link Data#wallTimes})의 눈금 (작업 1015, docs/chromite/missing-times.md)
  * - 2026-12-21 너비에 맞춘 글({@link #fit})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ResultSetChart extends JComponent {
@@ -73,11 +77,12 @@ final class ResultSetChart extends JComponent {
     /**
      * What to draw.
      *
-     * @param xTitle   the name of the X axis (column name or "Row")
-     * @param labels   the category label of each point
-     * @param xValues  positions of the points on a proportional X axis (numbers or epoch milliseconds, ascending), or
-     *                 null for evenly spaced categories
-     * @param timeAxis whether {@code xValues} are epoch milliseconds
+     * @param xTitle    the name of the X axis (column name or "Row")
+     * @param labels    the category label of each point
+     * @param xValues   positions of the points on a proportional X axis (numbers or epoch milliseconds, ascending), or
+     *                  null for evenly spaced categories
+     * @param timeAxis  whether {@code xValues} are epoch milliseconds
+     * @param wallTimes whether these milliseconds are times of the clock counted as UTC, not instants
      */
     record Data(
         @NotNull Type type,
@@ -85,6 +90,7 @@ final class ResultSetChart extends JComponent {
         @NotNull String[] labels,
         @Nullable double[] xValues,
         boolean timeAxis,
+        boolean wallTimes,
         @NotNull List<Series> series
     ) {
     }
@@ -383,7 +389,9 @@ final class ResultSetChart extends JComponent {
             }
             int nextLeft = Integer.MIN_VALUE;
             for (double value : ticks) {
-                String label = pattern != null ? new SimpleDateFormat(pattern).format(new Date((long) value)) : formatAxis(value, (last - first) / 10);
+                String label = pattern == null ? formatAxis(value, (last - first) / 10)
+                    : data.wallTimes() ? DateTimeFormatter.ofPattern(pattern).format(Instant.ofEpochMilli((long) value).atOffset(ZoneOffset.UTC))
+                    : new SimpleDateFormat(pattern).format(new Date((long) value));
                 int labelWidth = fm.stringWidth(label);
                 int x = plot.x + (int) Math.round((value - first) / (last - first) * plot.width) - labelWidth / 2;
                 x = Math.max(plot.x - UIScale.scale(4), Math.min(plot.x + plot.width - labelWidth + UIScale.scale(4), x));
