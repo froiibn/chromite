@@ -126,6 +126,8 @@ import java.util.Map;
  *   "값이 없는 매개변수")
  * - 2026-12-27 Chromite: 사용자가 멈춘 문장의 드라이버 오류를 {@link SQLQueryResult#getCancelError}로 알림
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-28 Chromite: 매개변수를 채우기 전에 문장을 원문으로 되돌림. {@code GO n}은 같은 문장 객체를 되풀이해, 두 번째부터 이미 채운 글에 값을 다시
+ *   넣어 오류가 나거나 틀린 값을 보냈다 (작업 985, docs/chromite/swing-frontend.md "GO 배치")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -688,6 +690,10 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         DBRProgressMonitor monitor = session.getProgressMonitor();
         monitor.beginTask("Get data receiver", 1);
         monitor.subTask("Create results view");
+        if (!CommonUtils.isEmpty(originalQuery.getParameters())) {
+            // The same element runs again for GO n and for a retry: the values of its last run are in the text
+            originalQuery.reset();
+        }
         try {
             if (!elementContext.fillQueryParameters(
                 originalQuery,
