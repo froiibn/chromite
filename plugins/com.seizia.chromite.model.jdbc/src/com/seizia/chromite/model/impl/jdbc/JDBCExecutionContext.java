@@ -188,6 +188,8 @@ import java.util.function.Predicate;
  * - 2026-12-27 {@link #recordUnansweredCommit}: 답이 오지 않은 커밋(트랜잭션이 열린 채 자동 커밋으로 바꾸기도)을 {@link DBCUnansweredCommitException}으로
  *   알리고 롤백으로 기록하지 않음. 스크립트·개체 변경·데이터 전송이 서버가 커밋한 문장을 저장되지 않은 것처럼 알렸다
  *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@link #setSavepoint}이 저장점을 쿼리 관리자에 알림: 그 저장점까지의 롤백만 알려져, 쿼리 기록이 어느 문장부터 롤백됐는지 알 수 없었다
+ *   (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -944,7 +946,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         } catch (SQLException e) {
             throw new DBCException(e, this);
         }
-        return new JDBCSavepointImpl(this, savepoint);
+        DBCSavepoint result = new JDBCSavepointImpl(this, savepoint);
+        QMUtils.getDefaultHandler().handleTransactionSavepoint(result);
+        return result;
     }
 
     @Override

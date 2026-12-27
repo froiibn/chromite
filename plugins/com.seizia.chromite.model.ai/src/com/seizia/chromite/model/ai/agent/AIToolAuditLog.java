@@ -27,8 +27,10 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AITextUtils;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -76,6 +78,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 객체와 목록 안의 비밀 이름도 가림: 채팅과 MCP는 객체와 목록을 JSON 글로 넘기는데 글은 이름을 보지 않아, {@code insertRows}의
  *   {@code rows}와 {@code updateRows}의 {@code values}에 든 비밀번호가 기록과 확인 창의 인수에 그대로 남았다 (결함 813,
  *   docs/chromite/ai-agent.md "감사 기록")
+ * - 2026-12-27 {@link #readChanges}: 쿼리 기록의 목록과 내보내기가 에이전트의 변경을 읽음 (작업 810, docs/chromite/ai-agent.md "감사 기록")
  */
 public final class AIToolAuditLog {
 
@@ -87,6 +90,9 @@ public final class AIToolAuditLog {
     private static final int MAX_ARGUMENT_CHARS = 2000;
     private static final String MASK = "***"; //$NON-NLS-1$
     private static final String[] SECRET_NAME_PARTS = {"password", "secret", "token", "key", "credential", "pwd"}; //$NON-NLS-1$
+
+    // The SQL of runSql and runScript
+    private static final List<String> STATEMENT_ARGUMENTS = List.of("sql", "script"); //$NON-NLS-1$ //$NON-NLS-2$
 
     // "name": in JSON text that cannot be read
     private static final Pattern JSON_NAME = Pattern.compile("[\"']([^\"'\\\\]{1,200}+)[\"']\\s*+:"); //$NON-NLS-1$
@@ -153,6 +159,24 @@ public final class AIToolAuditLog {
             AIToolExecutor.addUndoScript(json, undoScript);
             return json;
         }
+    }
+
+    /**
+     * A call that changed a database or may have.
+     *
+     * @param time      when it ended (epoch milliseconds)
+     * @param statement the call's SQL, or the tool with its arguments; masked and cut as the log has it
+     */
+    public record Change(
+        long time,
+        @NotNull AIToolClient client,
+        @NotNull String connectionId,
+        @Nullable String connectionName,
+        @NotNull String statement,
+        @NotNull AIToolOutcome outcome,
+        long durationMs,
+        @Nullable String error
+    ) {
     }
 
     private AIToolAuditLog() {
@@ -260,6 +284,82 @@ public final class AIToolAuditLog {
             log.warn("Can't read the AI tool audit log " + file, e);
         }
         return result;
+    }
+
+    /**
+     * The calls that ran and are no reads, in both files, oldest first. Refused and denied calls changed nothing and are
+     * left out, and so are tools that write no database.
+     */
+    @NotNull
+    public synchronized List<Change> readChanges() {
+        Path file = getFile();
+        List<Change> result = new ArrayList<>();
+        for (Path part : List.of(file.resolveSibling(OLD_FILE_NAME), file)) {
+            if (!Files.exists(part)) {
+                continue;
+            }
+            try (BufferedReader reader = Files.newBufferedReader(part, StandardCharsets.UTF_8)) {
+                for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                    try {
+                        Change change = readChange(line);
+                        if (change != null) {
+                            result.add(change);
+                        }
+                    } catch (RuntimeException e) {
+                        // A torn line after a crash, or a value of another version
+                        log.debug("Skipping an audit line that cannot be read");
+                    }
+                }
+            } catch (IOException e) {
+                log.warn("Can't read the AI tool audit log " + part, e);
+            }
+        }
+        return result;
+    }
+
+    @Nullable
+    private static Change readChange(@NotNull String line) {
+        if (line.isBlank() || !(JsonParser.parseString(line) instanceof JsonObject json) || !json.has("access") || !json.has("connectionId")
+            || !AIToolAccess.valueOf(json.get("access").getAsString()).isWrite()) {
+            return null;
+        }
+        AIToolOutcome outcome = AIToolOutcome.valueOf(json.get("outcome").getAsString());
+        if (outcome != AIToolOutcome.SUCCESS && outcome != AIToolOutcome.ERROR && outcome != AIToolOutcome.CANCELED) {
+            return null;
+        }
+        String toolId = json.get("tool").getAsString();
+        AIFunctionDescriptor tool = AIToolCatalog.getTool(toolId);
+        if (tool != null && tool.getWrites() != AIToolWrites.DATABASE) {
+            return null;
+        }
+        return new Change(
+            OffsetDateTime.parse(json.get("time").getAsString()).toInstant().toEpochMilli(),
+            AIToolClient.valueOf(json.get("client").getAsString()),
+            json.get("connectionId").getAsString(),
+            getText(json, "connectionName"),
+            getStatement(toolId, json),
+            outcome,
+            json.get("durationMs").getAsLong(),
+            getText(json, "error"));
+    }
+
+    @NotNull
+    private static String getStatement(@NotNull String toolId, @NotNull JsonObject json) {
+        JsonObject arguments = json.has("arguments") ? json.getAsJsonObject("arguments") : new JsonObject();
+        for (String name : STATEMENT_ARGUMENTS) {
+            String text = getText(arguments, name);
+            if (text != null) {
+                return text;
+            }
+        }
+        JsonObject others = arguments.deepCopy();
+        others.remove("connection");
+        return toolId + " " + ARGUMENT_GSON.toJson(others);
+    }
+
+    @Nullable
+    private static String getText(@NotNull JsonObject json, @NotNull String name) {
+        return json.get(name) instanceof JsonPrimitive value ? value.getAsString() : null;
     }
 
     // Before the long ones are cut: a cut statement may have lost what tells its password

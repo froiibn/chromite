@@ -117,6 +117,8 @@ import java.util.Set;
  *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  * - 2026-12-27 {@link #handleUnansweredCommit}, {@link #isLastCommitUnanswered}: 답이 오지 않은 커밋을 롤백으로 기록하지 않음
  *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@link #isTransactionAnswerPending}: 쿼리 기록이 문장 앞의 답으로 그 문장의 트랜잭션을 정하지 않게 (작업 810,
+ *   docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  */
 public class QMUtils {
 
@@ -579,6 +581,16 @@ public class QMUtils {
         DBCTransactionManager txnManager = executionContext == null ? null : DBUtils.getTransactionManager(executionContext);
         return txnManager != null && txnManager.isSupportsTransactions() && txnManager.isAutoCommit()
             && refreshTransactionState(executionContext).isOpen();
+    }
+
+    /**
+     * Whether work ran in the context after the database's last answer about its transaction, so that
+     * {@link #getTransactionState} still tells the state before that work. Cheap like {@link #getTransactionState}.
+     */
+    public static boolean isTransactionAnswerPending(@NotNull DBCExecutionContext executionContext) {
+        QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
+        QMTransactionTracker.Snapshot tracked = tracker == null ? null : tracker.get(executionContext);
+        return tracked != null && tracked.pending();
     }
 
     /**

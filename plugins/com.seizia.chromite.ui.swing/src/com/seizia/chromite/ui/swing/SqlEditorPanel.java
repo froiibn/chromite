@@ -3951,6 +3951,7 @@ final class SqlEditorPanel extends JPanel {
             run.gridResultSets.remove(query);
             wasAutoCommit = SmartCommit.isAutoCommit(session.getExecutionContext());
             syncServerOutput(session);
+            QueryHistoryRecorder.startWindowStatement();
             // The statement's place in the window's text; a statement of an included file has none, and the include
             // command stays the running statement
             if (!isIncludedStatement(run)) {
@@ -3967,6 +3968,7 @@ final class SqlEditorPanel extends JPanel {
 
         @Override
         public void onEndQuery(@NotNull DBCSession session, @NotNull SQLQueryResult result, @NotNull DBCStatistics statistics) {
+            QueryHistoryRecorder.WindowStatement recorded = QueryHistoryRecorder.endWindowStatement();
             // Judged first and told also when one of the reads below fails: they must not lose the script or change its outcome
             UndoScripts.File undoScript = run.undoScript;
             run.undoScript = null;
@@ -3994,7 +3996,7 @@ final class SqlEditorPanel extends JPanel {
             } finally {
                 reportUndoScript(run, undoOutcome);
             }
-            recordHistory(run, context, result);
+            recordHistory(run, context, result, recorded);
             if (result.getError() == null) {
                 metadataRefresh.collect(session, result.getStatement());
             } else if (!isIncludedStatement(run)) {
@@ -4071,8 +4073,15 @@ final class SqlEditorPanel extends JPanel {
 
     /**
      * Adds a finished statement to the query history (job thread).
+     *
+     * @param recorded its transaction, or null when only the statement is recorded
      */
-    private static void recordHistory(@NotNull Execution run, @NotNull DBCExecutionContext context, @NotNull SQLQueryResult result) {
+    private static void recordHistory(
+        @NotNull Execution run,
+        @NotNull DBCExecutionContext context,
+        @NotNull SQLQueryResult result,
+        @Nullable QueryHistoryRecorder.WindowStatement recorded
+    ) {
         try {
             long rows = -1;
             List<ActualPlanReceiver> planReceivers = run.planReceivers.getOrDefault(result.getStatement(), List.of());
@@ -4091,7 +4100,7 @@ final class SqlEditorPanel extends JPanel {
                 : run.cancelRequested ? QueryHistory.Status.CANCELED : QueryHistory.Status.SUCCESS;
             DBPDataSourceContainer container = run.dataSourceContainer;
             DBCCachedContextDefaults place = run.statementPlace;
-            QueryHistory.add(new QueryHistory.Entry(
+            QueryHistory.Entry entry = new QueryHistory.Entry(
                 System.currentTimeMillis() - result.getQueryTime(),
                 container.getId(),
                 container.getName(),
@@ -4104,7 +4113,18 @@ final class SqlEditorPanel extends JPanel {
                 result.getError() == null ? null : ErrorText.describe(result.getError()),
                 run.binding.getHistoryParameters(result.getStatement()),
                 place == null ? null : CommonUtils.nullIfEmpty(place.catalogName()),
-                place == null ? null : CommonUtils.nullIfEmpty(place.schemaName())));
+                place == null ? null : CommonUtils.nullIfEmpty(place.schemaName()),
+                recorded == null ? null : recorded.getId(),
+                recorded == null ? null : QueryHistory.Source.QUERY_WINDOW,
+                recorded == null ? null : QueryHistoryRecorder.getLogin(container),
+                recorded == null ? null : QueryHistoryRecorder.getOsUser(),
+                recorded == null ? null : QueryHistoryRecorder.getComputer(),
+                null);
+            if (recorded == null) {
+                QueryHistory.add(entry);
+            } else {
+                recorded.store(entry);
+            }
         } catch (Throwable e) {
             log.debug("Can't record the query history", e);
         }

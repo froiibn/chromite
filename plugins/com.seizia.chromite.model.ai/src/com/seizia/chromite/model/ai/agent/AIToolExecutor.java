@@ -139,9 +139,12 @@ import java.util.function.Consumer;
  * - 2026-12-27 결과와 오류에 든 문장의 비밀번호를 여기서 한 번 가림: 쿼리 기록·쿼리 창·세션·루틴의 문장이 그대로 AI 제공자로 갔다. 가린 글을 받은
  *   모델이 {@code ***}를 비밀번호로 적은 쓰기 호출은 거절함 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  * - 2026-12-27 앱의 디버그 로그에 적는 도구의 오류도 가림: 서버가 문장의 비밀번호를 인용하면 그대로 남았다 (결함 813)
+ * - 2026-12-27 {@link #isRunning}: 쿼리 기록이 도구가 실행한 문장을 감사 기록과 두 번 남기지 않게 (작업 810,
+ *   docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  */
 public final class AIToolExecutor {
 
+    private static final ThreadLocal<Boolean> running = new ThreadLocal<>();
     private static final Log log = Log.getLog(AIToolExecutor.class);
     // Writes every result text the executor makes or writes again (a strict-JSON rewrite, an error result, a result with the
     // transaction answer, a cut result, and the sizes the cut measures) as the tools write theirs (AgentJson): no HTML
@@ -207,6 +210,33 @@ public final class AIToolExecutor {
      */
     @NotNull
     public static AIToolCallResult execute(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull AIToolClient client,
+        @NotNull String toolId,
+        @NotNull Map<String, Object> arguments,
+        @Nullable AIFunctionContext chatContext,
+        @Nullable Consumer<String> progressListener
+    ) {
+        boolean nested = isRunning();
+        running.set(Boolean.TRUE);
+        try {
+            return run(monitor, client, toolId, arguments, chatContext, progressListener);
+        } finally {
+            if (!nested) {
+                running.remove();
+            }
+        }
+    }
+
+    /**
+     * Whether an agent tool runs on this thread: what it does is in the audit log.
+     */
+    public static boolean isRunning() {
+        return running.get() != null;
+    }
+
+    @NotNull
+    private static AIToolCallResult run(
         @NotNull DBRProgressMonitor monitor,
         @NotNull AIToolClient client,
         @NotNull String toolId,

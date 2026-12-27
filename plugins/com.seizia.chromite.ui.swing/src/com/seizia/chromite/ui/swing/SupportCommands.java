@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.util.UIScale;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
@@ -41,6 +42,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
 
 /**
  * Help menu support tools: Collect Diagnostic Information, Clear History, Reset Settings.
@@ -62,6 +64,8 @@ import java.util.Locale;
  * - 2026-12-26 기록 지우기에 되돌리기 스크립트 (docs/chromite/undo-script.md)
  */
 final class SupportCommands {
+
+    private static final Log log = Log.getLog(SupportCommands.class);
 
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"); //$NON-NLS-1$
     private static final String ZIP = "zip"; //$NON-NLS-1$
@@ -149,7 +153,26 @@ final class SupportCommands {
      * Help &gt; Clear History: query history, recent files, connection history and undo scripts, chosen in one dialog.
      */
     static void clearHistory(@NotNull Component parent) {
-        JCheckBox queries = createBox(SupportMessages.support_clear_queries, QueryHistory.getEntries().size());
+        // The first read of the query history reads its file
+        new SwingWorker<Integer, Void>() {
+            @Override
+            protected Integer doInBackground() {
+                return QueryHistory.getEntries().size();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    clearHistory(parent, get());
+                } catch (InterruptedException | ExecutionException e) {
+                    log.warn("Can't read the query history", e);
+                }
+            }
+        }.execute();
+    }
+
+    private static void clearHistory(@NotNull Component parent, int queryCount) {
+        JCheckBox queries = createBox(SupportMessages.support_clear_queries, queryCount);
         JCheckBox files = createBox(SupportMessages.support_clear_files, RecentFiles.get().size());
         JCheckBox connections = createBox(SupportMessages.support_clear_connections, ConnectionHistory.count());
         JCheckBox undoScripts = createBox(SupportMessages.support_clear_undo_scripts, UndoScripts.count());
