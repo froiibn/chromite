@@ -39,7 +39,9 @@ import org.jkiss.dbeaver.DBException;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -62,6 +64,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 확인이 둘(오래 열린 트랜잭션): 없는 권한은 한 알림에 모으고, 한 확인이 성공해도 다른 확인이 실패하는 동안은 실패 알림을 닫지 않음 (작업 816)
  */
 final class ServerAlertWatch {
 
@@ -114,7 +117,9 @@ final class ServerAlertWatch {
         long nextTime;
         int failures;
         boolean rightsRead;
-        boolean rightMissing;
+        // The statement that grants it, null when nothing is missing
+        @Nullable
+        String missingRight;
 
         CheckState(@NotNull ServerAlertCheck check) {
             this.check = check;
@@ -126,12 +131,12 @@ final class ServerAlertWatch {
             failures = 0;
             rightsRead = false;
             // Turning the option off and on again asks the server once more
-            rightMissing = false;
+            missingRight = null;
         }
     }
 
     static boolean isAnyEnabled(@NotNull DBPConnectionType type) {
-        return type.isAlertBlockedSessions();
+        return type.isAlertBlockedSessions() || type.isAlertLongTransactions();
     }
 
     @NotNull
@@ -144,6 +149,10 @@ final class ServerAlertWatch {
         BlockedSessionsCheck blockedSessions = BlockedSessionsCheck.create(container, dataSource);
         if (blockedSessions != null) {
             checks.add(new CheckState(blockedSessions));
+        }
+        LongTransactionsCheck longTransactions = LongTransactionsCheck.create(container, dataSource);
+        if (longTransactions != null) {
+            checks.add(new CheckState(longTransactions));
         }
         return checks;
     }
@@ -193,7 +202,7 @@ final class ServerAlertWatch {
         for (CheckState state : checks) {
             if (!state.check.isEnabled(type)) {
                 state.reset();
-            } else if (!state.rightMissing) {
+            } else if (state.missingRight == null) {
                 wanted = true;
                 if (now >= state.nextTime) {
                     due.add(state);
@@ -323,13 +332,28 @@ final class ServerAlertWatch {
         state.failures = 0;
         state.nextTime = System.currentTimeMillis() + state.check.getIntervalMillis();
         pauseTold = false;
-        if (state.rightMissing) {
-            // Its notice has just replaced that of the problem
-            problemTold = false;
-        } else {
+        if (checks.stream().noneMatch(other -> other.failures >= FAILURES_TO_TELL)) {
             closeProblem();
         }
         rememberSessions();
+    }
+
+    /**
+     * One notice for all checks that miss a right: usually the same statement grants it.
+     */
+    private synchronized void tellMissingRights() {
+        Set<ServerAlertKind> kinds = EnumSet.noneOf(ServerAlertKind.class);
+        Set<String> grants = new LinkedHashSet<>();
+        for (CheckState state : checks) {
+            if (state.missingRight != null) {
+                kinds.add(state.check.getKind());
+                grants.addAll(state.missingRight.lines().toList());
+            }
+        }
+        UIServiceServerAlerts ui = DBWorkbench.findService(UIServiceServerAlerts.class);
+        if (!kinds.isEmpty() && ui != null) {
+            ui.showMissingRight(container, kinds, String.join("\n", grants)); //$NON-NLS-1$
+        }
     }
 
     private synchronized void rememberSessions() {
@@ -345,7 +369,7 @@ final class ServerAlertWatch {
         UIServiceServerAlerts ui = DBWorkbench.findService(UIServiceServerAlerts.class);
         if (state.failures == FAILURES_TO_TELL && ui != null) {
             problemTold = true;
-            ui.showFailing(container, error);
+            ui.showFailing(container, state.check.getKind(), error);
         }
     }
 
@@ -360,6 +384,9 @@ final class ServerAlertWatch {
         private final long startTime = System.currentTimeMillis();
         // When the running check began, 0 while the session opens or closes
         private volatile long checkTime;
+        // The running check, or the next one
+        @Nullable
+        private volatile CheckState current;
         private volatile boolean outOfTime;
         // The monitor's thread only
         private boolean hangTold;
@@ -369,6 +396,7 @@ final class ServerAlertWatch {
             this.source = source;
             this.type = type;
             this.due = due;
+            this.current = due.isEmpty() ? null : due.getFirst();
             setUser(false);
             setSystem(true);
         }
@@ -384,10 +412,11 @@ final class ServerAlertWatch {
                 cancel();
             }
             UIServiceServerAlerts ui = DBWorkbench.findService(UIServiceServerAlerts.class);
-            if (now - startTime > NO_ANSWER_MILLIS && !due.isEmpty() && !hangTold && ui != null) {
+            CheckState waiting = current;
+            if (now - startTime > NO_ANSWER_MILLIS && waiting != null && !hangTold && ui != null) {
                 hangTold = true;
                 problemTold = true;
-                ui.showFailing(container, null);
+                ui.showFailing(container, waiting.check.getKind(), null);
             }
         }
 
@@ -432,13 +461,16 @@ final class ServerAlertWatch {
                     return;
                 }
             }
+            boolean newRightMissing = false;
             for (CheckState state : due) {
                 if (monitor.isCanceled()) {
-                    return;
+                    break;
                 }
                 try {
+                    current = state;
                     checkTime = System.currentTimeMillis();
                     runCheck(monitor, context, state);
+                    newRightMissing |= state.missingRight != null;
                     succeeded(state);
                 } catch (Throwable e) {
                     if (!isStillConnected()) {
@@ -455,6 +487,9 @@ final class ServerAlertWatch {
                 } finally {
                     checkTime = 0;
                 }
+            }
+            if (newRightMissing) {
+                tellMissingRights();
             }
         }
 
@@ -475,14 +510,9 @@ final class ServerAlertWatch {
             try (JDBCSession dbSession = (JDBCSession) context.openSession(monitor, DBCExecutionPurpose.UTIL, SESSION_NAME)) {
                 dbSession.enableLogging(false);
                 if (!state.rightsRead) {
-                    String grant = state.check.findMissingRight(dbSession, profile);
+                    state.missingRight = state.check.findMissingRight(dbSession, profile);
                     state.rightsRead = true;
-                    if (grant != null) {
-                        state.rightMissing = true;
-                        UIServiceServerAlerts ui = DBWorkbench.findService(UIServiceServerAlerts.class);
-                        if (ui != null) {
-                            ui.showMissingRight(container, grant);
-                        }
+                    if (state.missingRight != null) {
                         return;
                     }
                 }

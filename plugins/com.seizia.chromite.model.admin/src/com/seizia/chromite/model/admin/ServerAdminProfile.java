@@ -94,6 +94,7 @@ import java.util.function.Function;
  * - 2026-11-08 Altibase 잠금 관리자를 더함 (docs/chromite/swing-admin-tools.md "Altibase 잠금")
  * - 2026-11-08 Oracle 18c+ 쿼리 취소(ALTER SYSTEM CANCEL SQL) 명령 (docs/chromite/swing-admin-tools.md "Oracle RAC와 쿼리 취소")
  * - 2026-12-27 SQL Server(Azure 등 제외)와 MySQL/MariaDB의 권한 확인 (작업 823, docs/chromite/swing-admin-tools.md "권한 확인")
+ * - 2026-12-27 {@link FilterOption#idleValue}: 쉬는 세션이 보이는 값 (작업 816, docs/chromite/server-alerts.md)
  */
 public final class ServerAdminProfile {
 
@@ -104,8 +105,15 @@ public final class ServerAdminProfile {
      *
      * @param optionKey    key in the options of {@code DBAServerSessionManager#getSessions}
      * @param defaultValue value of a new window (as in the SWT editors)
+     * @param idleValue    value with which idle sessions are listed; null when the option does not concern them
      */
-    public record FilterOption(@NotNull String optionKey, @NotNull String label, @NotNull String toolTip, boolean defaultValue) {
+    public record FilterOption(
+        @NotNull String optionKey,
+        @NotNull String label,
+        @NotNull String toolTip,
+        boolean defaultValue,
+        @Nullable Boolean idleValue
+    ) {
     }
 
     /**
@@ -185,7 +193,7 @@ public final class ServerAdminProfile {
                 profile = new ServerAdminProfile(DBUtils.getAdapter(DBAServerSessionManager.class, dataSource));
             }
             profile.filterOptions.add(new FilterOption(PostgreSessionManager.OPTION_SHOW_IDLE,
-                ServerAdminMessages.filter_show_idle, ServerAdminMessages.filter_show_idle_tip, true));
+                ServerAdminMessages.filter_show_idle, ServerAdminMessages.filter_show_idle_tip, true, true));
             profile.sessionActions.add(new SessionAction(ServerAdminMessages.action_terminate,
                 ServerAdminMessages.action_terminate_tip, Map.of(), false, false, null));
             profile.sessionActions.add(new SessionAction(ServerAdminMessages.action_cancel_query,
@@ -207,7 +215,7 @@ public final class ServerAdminProfile {
             // SQLServerSessionEditor; DBeaver has no SQL Server lock editor
             profile = new ServerAdminProfile(new SQLServerSessionManager(sqlServerDataSource));
             profile.filterOptions.add(new FilterOption(SQLServerSessionManager.OPTION_SHOW_ONLY_CONNECTIONS,
-                ServerAdminMessages.filter_only_connections, ServerAdminMessages.filter_only_connections_tip, true));
+                ServerAdminMessages.filter_only_connections, ServerAdminMessages.filter_only_connections_tip, true, null));
             profile.sessionActions.add(new SessionAction(ServerAdminMessages.action_terminate,
                 ServerAdminMessages.action_terminate_tip, Map.of(), false, false, null));
             profile.sessionUserReader = session -> session instanceof SQLServerSession sqlServerSession ? sqlServerSession.getLoginName() : null;
@@ -221,10 +229,10 @@ public final class ServerAdminProfile {
             // MySQLSessionEditor (MySQL and MariaDB); DBeaver has no MySQL lock editor
             profile = new ServerAdminProfile(new MySQLSessionManager(mySQLDataSource));
             profile.filterOptions.add(new FilterOption(MySQLSessionManager.OPTION_HIDE_SLEEPING,
-                ServerAdminMessages.filter_hide_sleeping, ServerAdminMessages.filter_hide_sleeping_tip, false));
+                ServerAdminMessages.filter_hide_sleeping, ServerAdminMessages.filter_hide_sleeping_tip, false, false));
             if (mySQLDataSource.supportsSysSchema()) {
                 profile.filterOptions.add(new FilterOption(MySQLSessionManager.OPTION_SHOW_PERFORMANCE,
-                    ServerAdminMessages.filter_show_performance, ServerAdminMessages.filter_show_performance_tip, false));
+                    ServerAdminMessages.filter_show_performance, ServerAdminMessages.filter_show_performance_tip, false, null));
             }
             profile.sessionActions.add(new SessionAction(ServerAdminMessages.action_kill_session,
                 ServerAdminMessages.action_kill_session_tip, Map.of(MySQLSessionManager.PROP_KILL_QUERY, false), false, false, null));
@@ -255,9 +263,9 @@ public final class ServerAdminProfile {
                 };
             }
             profile.filterOptions.add(new FilterOption(OracleServerSessionManager.OPTION_SHOW_BACKGROUND,
-                ServerAdminMessages.filter_show_background, ServerAdminMessages.filter_show_background_tip, false));
+                ServerAdminMessages.filter_show_background, ServerAdminMessages.filter_show_background_tip, false, null));
             profile.filterOptions.add(new FilterOption(OracleServerSessionManager.OPTION_SHOW_INACTIVE,
-                ServerAdminMessages.filter_show_inactive, ServerAdminMessages.filter_show_inactive_tip, false));
+                ServerAdminMessages.filter_show_inactive, ServerAdminMessages.filter_show_inactive_tip, false, true));
             profile.sessionActions.add(new SessionAction(ServerAdminMessages.action_kill_session,
                 ServerAdminMessages.action_kill_session_tip, Map.of(OracleServerSessionManager.PROP_KILL_SESSION, true), false, false,
                 OracleServerSessionManager.PROP_IMMEDIATE));

@@ -61,6 +61,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 SQL Server와 MySQL/MariaDB의 권한 확인을 잠금 탭과 함께 쓰도록 잠금 관리자로 옮김 (작업 823)
+ * - 2026-12-27 Oracle의 RAC 판단과 {@code GRANT} 문을 {@link ServerAlertCheck}로 옮김 (작업 816)
  */
 abstract class BlockedSessionsReader {
 
@@ -95,13 +96,6 @@ abstract class BlockedSessionsReader {
     abstract Map<Long, Long> readWaits(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws SQLException;
 
     /**
-     * Whether a session is more than its number: on Oracle RAC the numbers of the instances overlap.
-     */
-    boolean isMultiInstance(@NotNull ServerAdminProfile profile) {
-        return false;
-    }
-
-    /**
      * The blocking chains as the Locks tab reads them, by the key of the session.
      */
     @NotNull
@@ -132,15 +126,6 @@ abstract class BlockedSessionsReader {
             }
         }
         return waits;
-    }
-
-    @NotNull
-    private static String readText(@NotNull JDBCSession session, @NotNull String query) throws SQLException {
-        try (JDBCPreparedStatement dbStat = session.prepareStatement(query);
-             JDBCResultSet dbResult = dbStat.executeQuery()) {
-            String text = dbResult.next() ? dbResult.getString(1) : null;
-            return text == null ? "" : text; //$NON-NLS-1$
-        }
     }
 
     private static final class SQLServer extends BlockedSessionsReader {
@@ -235,24 +220,13 @@ abstract class BlockedSessionsReader {
         @Override
         String findMissingRight(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws SQLException {
             profile.checkAccess(session);
-            if (profile.getAccess().canReadLocks()) {
-                return null;
-            }
-            String login = readText(session, "SELECT USER FROM DUAL"); //$NON-NLS-1$
-            return "GRANT SELECT_CATALOG_ROLE TO \"" + login + "\";"; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-
-        @Override
-        boolean isMultiInstance(@NotNull ServerAdminProfile profile) {
-            DBAServerLockManager<?, ?> manager = profile.getLockManager();
-            // The lock manager shows the instances only on RAC
-            return manager != null && OracleBlockingLock.class.equals(manager.getLocksType());
+            return profile.getAccess().canReadLocks() ? null : ServerAlertCheck.getOracleGrant(session);
         }
 
         @NotNull
         @Override
         Map<Long, Long> readWaits(@NotNull JDBCSession session, @NotNull ServerAdminProfile profile) throws SQLException {
-            if (!isMultiInstance(profile)) {
+            if (!ServerAlertCheck.isMultiInstance(profile)) {
                 return BlockedSessionsReader.readWaits(session, WAITS_QUERY);
             }
             Map<Long, Long> waits = new LinkedHashMap<>();

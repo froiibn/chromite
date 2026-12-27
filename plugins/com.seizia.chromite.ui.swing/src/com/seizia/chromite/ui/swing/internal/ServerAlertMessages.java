@@ -26,6 +26,7 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 오래 열린 트랜잭션({@code transaction_*})과 알림의 이름({@code kind_*}) (작업 816)
  */
 public class ServerAlertMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ServerAlertMessages"; //$NON-NLS-1$
@@ -41,6 +42,12 @@ public class ServerAlertMessages extends NLS {
     public static String blocker_own_session;
     public static String over_title;
     public static String over_message;
+    public static String transaction_title;
+    public static String transaction_message;
+    public static String transaction_more;
+    public static String transaction_show_processes;
+    public static String kind_blocked_sessions;
+    public static String kind_long_transactions;
     public static String state_title;
     public static String right_message;
     public static String right_copy;

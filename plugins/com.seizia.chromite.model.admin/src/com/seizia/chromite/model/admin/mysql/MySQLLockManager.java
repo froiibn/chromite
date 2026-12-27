@@ -54,6 +54,7 @@ import java.util.Set;
  * - 2026-11-07 세션 끝내기가 행을 받음(상위 클래스 변경, Oracle SERIAL# 때문)
  * - 2026-12-27 {@link #checkAccess}: PROCESS 권한이 없으면 세션 목록은 말없이 자기 세션만, 잠금은 서버 오류였다. 서버 알림의 권한 확인을 여기로
  *   옮겨 함께 씀 (작업 823, docs/chromite/swing-admin-tools.md "권한 확인")
+ * - 2026-12-27 {@link #findMissingProcessGrant}: 오래 열린 트랜잭션 알림은 PROCESS 권한만 있으면 된다 (작업 816, docs/chromite/server-alerts.md)
  */
 public class MySQLLockManager extends AbstractBlockingLockManager {
 
@@ -134,14 +135,9 @@ public class MySQLLockManager extends AbstractBlockingLockManager {
                 }
             }
         }
-        String account;
-        try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT CURRENT_USER()");
-             JDBCResultSet dbResult = dbStat.executeQuery()) {
-            dbResult.next();
-            account = quoteAccount(dbResult.getString(1));
-        }
+        String account = readAccount(session);
         List<String> grants = new ArrayList<>();
-        grants.add("GRANT PROCESS ON *.* TO " + account + ";");
+        grants.add(getProcessGrant(account));
         if (dataSource.supportsSysSchema()) {
             // The view that names the blocking session, and the functions in it
             grants.add("GRANT SELECT, EXECUTE ON sys.* TO " + account + ";");
@@ -150,6 +146,28 @@ public class MySQLLockManager extends AbstractBlockingLockManager {
             }
         }
         return String.join("\n", grants);
+    }
+
+    /**
+     * The statement that gives the login the right to see the sessions and transactions of others, or null when it has it.
+     */
+    @Nullable
+    public String findMissingProcessGrant(@NotNull JDBCSession session) throws SQLException {
+        return isProcessRefused(session) ? getProcessGrant(readAccount(session)) : null;
+    }
+
+    @NotNull
+    private static String getProcessGrant(@NotNull String account) {
+        return "GRANT PROCESS ON *.* TO " + account + ";";
+    }
+
+    @NotNull
+    private static String readAccount(@NotNull JDBCSession session) throws SQLException {
+        try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT CURRENT_USER()");
+             JDBCResultSet dbResult = dbStat.executeQuery()) {
+            dbResult.next();
+            return quoteAccount(dbResult.getString(1));
+        }
     }
 
     private static boolean isProcessRefused(@NotNull JDBCSession session) throws SQLException {
