@@ -225,6 +225,9 @@ public class MaintenanceMessages extends NLS {
     public static String maint_ms_checkdb_op_desc;
     public static String maint_ms_online_tip;
     public static String maint_ms_online_edition;
+    public static String maint_ms_online_disabled;
+    public static String maint_ms_disabled_reorganize;
+    public static String maint_ms_disabled_clustered;
     public static String maint_ms_sort_tip;
     public static String maint_ms_lob_tip;
     public static String maint_ms_scan_default;
@@ -238,6 +241,8 @@ public class MaintenanceMessages extends NLS {
     public static String maint_ms_locked;
     public static String maint_ms_fact_fragmentation;
     public static String maint_ms_fact_statistics;
+    public static String maint_ms_fact_disabled;
+    public static String maint_ms_fact_disabled_indexes;
     public static String maint_ms_fact_checkdb;
 
     static {
