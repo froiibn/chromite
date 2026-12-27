@@ -18,9 +18,11 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.runtime.DBRQuestionRefusedException;
+import com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
@@ -52,6 +54,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * - 2026-11-12 최초 작성(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
  * - 2026-12-26 거절 예외를 모델의 {@link DBRQuestionRefusedException}으로 옮김: 예약 실행의 연결이 물을 수 없어 끝나면, 그 연결을 기다리던
  *   사용자의 연결은 스스로 연결하며 묻는다(결함 726, docs/chromite/connection-lifecycle.md "함께 온 연결 요청")
+ * - 2026-12-27 거절한 질문, 승인으로 본 명령, 건너뛴 화면의 글을 {@link DatabaseTasksMessages}로 옮김: 한국어 화면에 영어로 나왔다
+ *   (작업 895, docs/chromite/task-scheduling.md "무인 실행")
  */
 final class UnattendedRuns {
 
@@ -136,8 +140,7 @@ final class UnattendedRuns {
         if (run == null) {
             return;
         }
-        String text = describe(title, question);
-        String message = "A scheduled run can't ask, decide it in a run by hand: " + text; //$NON-NLS-1$
+        String message = NLS.bind(DatabaseTasksMessages.tasks_schedule_question_refused, describe(title, question));
         run.notes.add(message);
         log.warn("Scheduled run '" + run.name + "': " + message); //$NON-NLS-1$ //$NON-NLS-2$
         throw new DBRQuestionRefusedException(message);
@@ -156,7 +159,7 @@ final class UnattendedRuns {
         if (run == null || scope != null && !scope.equals(run.taskScope)) {
             return false;
         }
-        String text = "Run without asking (the schedule was turned on for this task): " + command; //$NON-NLS-1$
+        String text = NLS.bind(DatabaseTasksMessages.tasks_schedule_command_accepted, command);
         run.notes.add(text);
         log.info("Scheduled run '" + run.name + "': " + text); //$NON-NLS-1$ //$NON-NLS-2$
         return true;
@@ -172,7 +175,7 @@ final class UnattendedRuns {
         if (run == null) {
             return false;
         }
-        String text = "Not shown in a scheduled run: " + describe(title, message); //$NON-NLS-1$
+        String text = NLS.bind(DatabaseTasksMessages.tasks_schedule_not_shown, describe(title, message));
         run.notes.add(text);
         log.warn("Scheduled run '" + run.name + "': " + text); //$NON-NLS-1$ //$NON-NLS-2$
         return true;
