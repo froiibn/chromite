@@ -105,6 +105,8 @@ import java.util.Map;
  *   매시간 실행이 되던 것
  * - 2026-12-26 SQL 스크립트 작업의 커밋 방식과 열린 트랜잭션을 연결의 주 세션이 아니라 작업의 세션으로 판단 (작업 742,
  *   docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
+ * - 2026-12-27 취소를 누른 예약 실행도 취소가 아닌 까닭으로 실패했으면 알림 (작업 852,
+ *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
  */
 final class TaskScheduler implements DBTTaskListener {
 
@@ -742,7 +744,9 @@ final class TaskScheduler implements DBTTaskListener {
         }
         boolean success = failure == null && run != null && run.isRunSuccess() && leftOpen.isEmpty();
         log.info("Scheduled task '" + task.getName() + "' " + (success ? "succeeded" : "failed")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        if (!success && !monitor.isCanceled()) {
+        // A run that was canceled before it started has no record
+        boolean canceled = monitor.isCanceled() && (run == null || DatabaseTasksPanel.isCanceled(run));
+        if (!success && !canceled) {
             String reason = failure != null ? ErrorText.describe(failure)
                 : !leftOpen.isEmpty() ? String.join("\n", leftOpen) //$NON-NLS-1$
                 : run == null ? "" : DatabaseTasksPanel.describeError(run); //$NON-NLS-1$

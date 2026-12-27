@@ -37,6 +37,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.impl.jdbc.JDBCResultReading;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLDialect;
@@ -65,11 +66,16 @@ import java.util.Properties;
  *   (앱 변경 #125, docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
  * - 2026-12-26 {@link #getResultReading}: 다른 세션이 결과를 읽는 동안에는 취소를 미룬다 (작업 746, docs/chromite/transactions.md
  *   "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-27 {@link #discoverErrorType}: 취소된 문장의 오류(SQLITE_INTERRUPT). SQLSTATE가 없어 취소가 실패로 보였다 (작업 852,
+ *   docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  */
 public class SQLiteDataSource extends GenericDataSource {
 
     /** The schema name SQLite gives the database opened by the connection */
     private static final String MAIN_DATABASE_NAME = "main";
+
+    /** SQLITE_INTERRUPT: the statement was stopped by {@code Statement.cancel} */
+    private static final int EC_INTERRUPT = 9;
 
     private SQLiteExtensionLoading extensionLoading;
 
@@ -247,6 +253,10 @@ public class SQLiteDataSource extends GenericDataSource {
         if (error instanceof SQLException && ((SQLException) error).getErrorCode() == 19) {
             // SQLite doesn't have a specific Exception SQL state for the constraint violation, but it has a specific vendor code
             return ErrorType.UNIQUE_KEY_VIOLATION;
+        }
+        // Also as a cause: the SQLiteException itself does not know its data source, only the errors around it do
+        if (JDBCUtils.matchesSQLException(error, exception -> exception.getErrorCode() == EC_INTERRUPT)) {
+            return ErrorType.EXECUTION_CANCELED;
         }
         return super.discoverErrorType(error);
     }

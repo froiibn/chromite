@@ -266,3 +266,5 @@ chr_task_scheduling.dbo", 손 실행도 같음, 스키마 객체 ID가 0). 같�
 - 2026-12-26 작업 722(`chromite/task-722-write-hours`): 쓰기 허용 시간 밖의 예약 실행을 거절하고 까닭을 기록("무인 실행"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 작업 742(`chromite/task-742-script-task-database`): SQL 스크립트 작업의 확인과 동의 지문에 연결마다 정한 DB·스키마를 넣고, 커밋 방식과 열린 트랜잭션을 작업의
   세션으로 판단. 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 작업 852(`chromite/task-852-saved-task-cancel`): 취소를 누른 예약 실행도 취소가 아닌 까닭으로 실패했으면 알림([swing-database-tasks.md](swing-database-tasks.md) "실행을
+  취소했을 때의 결과"). 회귀 테스트는 실행하지 않았다.

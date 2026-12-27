@@ -58,6 +58,7 @@ import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.model.task.*;
 import com.seizia.chromite.registry.ApplicationPolicyProvider;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
@@ -134,6 +135,8 @@ import java.util.WeakHashMap;
  *   남고, 나머지는 "Error executing script '파일'"뿐이었다 (작업 737, docs/chromite/swing-database-tasks.md "실패의 까닭")
  * - 2026-12-26 연결의 주 세션 대신 작업 자신의 세션에서, 작업에 적은 DB·스키마(없으면 연결의 기본 DB)에서 시작 (작업 742, 같은 문서 "스크립트가 도는
  *   세션과 DB")
+ * - 2026-12-27 열린 트랜잭션 질문에서 취소하면 오류({@link DBInterruptedException})로 끝남. 작업 실행기는 오류 없이 끝난 실행을 다 한 것으로 본다
+ *   (작업 852, 같은 문서 "실행을 취소했을 때의 결과")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -251,7 +254,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
                 if (session == null) {
                     // Not run: TaskRunJob records a canceled run
                     monitor.getNestedMonitor().setCanceled(true);
-                    return;
+                    throw new DBInterruptedException("The question about an open transaction was canceled");
                 }
                 sessions.put(dataSource, session);
             }

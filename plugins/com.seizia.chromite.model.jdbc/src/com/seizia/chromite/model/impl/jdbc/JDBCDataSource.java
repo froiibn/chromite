@@ -88,6 +88,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   (작업 790, docs/chromite/connection-lifecycle.md "열다가 실패한 연결")
  * - 2026-12-27 {@link #closeConnection}: 롤백이 실패한 연결은 닫기 전에 끊음({@link Connection#abort}). Oracle은 닫으면서 롤백하지 못한 변경을
  *   커밋했다 (작업 818, docs/chromite/connection-lifecycle.md "롤백이 실패한 연결 닫기")
+ * - 2026-12-27 {@link #discoverErrorType}: SQLSTATE 57014도 취소. PostgreSQL 말고 DB2와 H2의 문서도 이 값을 취소라고 한다
+ *   (작업 852, docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -926,7 +928,8 @@ public abstract class JDBCDataSource extends AbstractDataSource
     public ErrorType discoverErrorType(@NotNull Throwable error) {
         String sqlState = SQLState.getStateFromException(error);
         if (sqlState != null) {
-            if (SQLState.SQL_HY008.getCode().equals(sqlState)) {
+            if (SQLState.SQL_HY008.getCode().equals(sqlState) ||
+                SQLState.SQL_57014.getCode().equals(sqlState)) {
                 return ErrorType.EXECUTION_CANCELED;
             }
             if (SQLState.SQL_08000.getCode().equals(sqlState) ||

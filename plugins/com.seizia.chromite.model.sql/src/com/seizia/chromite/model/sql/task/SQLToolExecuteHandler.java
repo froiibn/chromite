@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.sql.task;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -32,6 +33,7 @@ import com.seizia.chromite.model.runtime.PrintStreamProgressMonitor;
 import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.task.*;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -66,6 +68,8 @@ import java.util.stream.Collectors;
  *   커밋하거나 그 안에 섞이던 것을 막음(앱 변경 235, docs/chromite/swing-sql-exec-safety.md "SQL 도구 작업의 실행 문맥")
  * - 2026-12-27 Chromite: 취소한 뒤의 개체를 처리했다고("Process [...]") 실행 기록에 적지 않음(작업 838,
  *   docs/chromite/swing-sql-exec-safety.md "SQL 도구 작업의 취소")
+ * - 2026-12-27 Chromite: 취소로 멈춘 실행은 오류로 끝나고, 취소가 그 전의 오류를 덮지 않음 (작업 852,
+ *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
  */
 public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTINGS extends SQLToolExecuteSettings<OBJECT_TYPE>>
     implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
@@ -135,6 +139,8 @@ public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTI
     private void executeTool(DBRProgressMonitor monitor, DBTTask task, SETTINGS settings, Log log, PrintStream outLog, DBTTaskExecutionListener listener) throws DBException, IOException {
         List<OBJECT_TYPE> objectList = settings.getObjectList();
         Exception lastError = null;
+        // Work was left undone because of the cancel
+        boolean stopped = false;
         // The tool's own connection per database instance of the objects, closed at the end
         Map<DBSInstance, DBCExecutionContext> contexts = new LinkedHashMap<>();
 
@@ -149,6 +155,7 @@ public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTI
             for (OBJECT_TYPE object : objectList) {
                 if (monitor.isCanceled()) {
                     // The log names only the objects whose statements were sent
+                    stopped = true;
                     break;
                 }
                 monitor.subTask("Process [" + DBUtils.getObjectFullName(object, DBPEvaluationContext.UI) + "]");
@@ -159,6 +166,7 @@ public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTI
 
                     for (DBEPersistAction action : queries) {
                         if (monitor.isCanceled()) {
+                            stopped = true;
                             break;
                         }
                         if (!CommonUtils.isEmpty(action.getTitle())) {
@@ -222,7 +230,7 @@ public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTI
                                 }
                             }
                         } catch (Exception e) {
-                            lastError = e;
+                            lastError = chooseError(monitor, lastError, e);
                             log.debug("Error executing query", e);
                             outLog.println("Error executing query\n" + e.getMessage());
                             if(listener instanceof SQLToolRunListener) {
@@ -238,17 +246,28 @@ public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTI
                 monitor.worked(1);
             }
         } catch (Exception e) {
-            lastError = e;
+            lastError = chooseError(monitor, lastError, e);
             log.debug(e);
             outLog.println("Process error\n" + e.getMessage());
         } finally {
             closeToolContexts(contexts, log);
             monitor.done();
         }
+        if (stopped && lastError == null) {
+            lastError = new DBInterruptedException("Canceled");
+        }
         listener.taskFinished(task, null, lastError, settings);
 
         outLog.println("Tool execution finished");
         outLog.flush();
+    }
+
+    /**
+     * The error the run ends with: the last one, but the cancel does not hide the error of a statement before it.
+     */
+    @NotNull
+    private static Exception chooseError(@NotNull DBRProgressMonitor monitor, @Nullable Exception previous, @NotNull Exception error) {
+        return previous != null && DBExecUtils.isCanceledByUser(monitor, null, error) ? previous : error;
     }
 
     /**

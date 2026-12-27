@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTaskExecution;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -60,6 +61,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   거절({@link ReadOnlyConnectionGuard#checkTask}, 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-26 그 검사를 확인 질문 뒤에도 함: 질문이 열려 있는 동안 쓰기 허용 시간이 끝났으면 실행하지 않음 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 취소를 누른 실행은 그 취소로 끝났을 때만 "Canceled"({@link #isEndedByCancel}). 전에는 답이 오지 않은 커밋, 끊긴 연결, 다 끝난 뒤의
+ *   취소도 "Canceled"라 무엇이 잘못되었는지 기록에 없었다. 취소로 멈춘 처리기는 오류로 끝나야 한다 (작업 852,
+ *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
  */
 public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
 
@@ -148,7 +152,7 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
                         monitor.done();
                         elapsedTime = getElapsedTime();
                         taskRun.setRunDuration(elapsedTime.toMillis());
-                        if (activeMonitor.isCanceled() || monitor.isCanceled()) {
+                        if (isEndedByCancel()) {
                             taskRun.setErrorMessage("Canceled");
                             taskLog.info(getExecutionDescription() + " canceled after " + elapsedTime.toMillis() + " ms"
                                 + (canceledByTimeOut.get() ? " (timeout)" : ""));
@@ -203,7 +207,7 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
             ReadOnlyConnectionGuard.checkTask(task, taskHandler);
         }
         DBTTaskRunStatus taskStatus = taskHandler.executeTask(this, task, locale, taskLog, logWriter, executionListener);
-        if (monitor.isCanceled()) {
+        if (isEndedByCancel()) {
             if (canceledByTimeOut.get()) {
                 taskStatus.setResultMessage("by timeout reached");
             }
@@ -212,6 +216,14 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
             }
         }
         return taskStatus;
+    }
+
+    /**
+     * Whether the run ended because it was canceled. A run without an error did all of its work before the cancel came, and
+     * any other error (a lost connection, a commit without an answer) is what the run has to report.
+     */
+    private boolean isEndedByCancel() {
+        return taskError != null && DBExecUtils.isCanceledByUser(activeMonitor, null, taskError);
     }
 
     @NotNull

@@ -333,7 +333,7 @@ Object Explorer의 TRUNCATE·트리거 명령(`ObjectMaintenanceActions`)과 유
 
 ### SQL 도구 작업의 취소
 
-- 취소한 작업의 상태는 전부터 "취소됨"이고 실행 기록의 마지막 줄도 `canceled after … ms`다(`TaskRunJob`). 이미 실행한 문장은 자동 커밋이라 남고, 문장 수가 기록에 남는다.
+- 취소로 문장을 남긴 작업의 상태는 "취소됨"이고(그 밖의 끝은 [swing-database-tasks.md](swing-database-tasks.md) "실행을 취소했을 때의 결과") 실행 기록의 마지막 줄도 `canceled after … ms`다(`TaskRunJob`). 이미 실행한 문장은 자동 커밋이라 남고, 문장 수가 기록에 남는다.
 - 전에는 취소한 뒤에도 남은 개체마다 `Process [개체]`를 기록에 적었다. 실행하지 않은 개체를 처리했다고 읽혔다. 이제 개체 사이에서 멈춘다(2026-12-27, 작업 838).
 
 ### 확인 (2026-12-02)
