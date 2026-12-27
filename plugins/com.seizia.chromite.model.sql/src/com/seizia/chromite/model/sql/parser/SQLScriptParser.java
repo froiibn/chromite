@@ -97,7 +97,7 @@ import java.util.*;
  * - 2026-12-20 Chromite: 블록 토글이 연 본문(코드로 읽는 PostgreSQL {@code $$ … $$}) 안의 토큰은 방언의 블록 규칙에 넣지 않음. 본문은 서버에게
  *   문자열인데, PostgreSQL 방언의 {@code BEGIN ATOMIC} 규칙이 PL/pgSQL 본문의 {@code END}로 본문 블록을 닫았다. 이 길에 닿는 방언: 블록 규칙과
  *   블록 토글을 함께 가진 방언, 지금은 PostgreSQL 계열뿐이다(결함 522, docs/chromite/swing-query-commands.md "PostgreSQL 스크립트 나누기")
- * - 2026-12-27 Chromite: 홀로 있는 CR을 CRLF로 바꾸는 일({@link #fixLineFeeds})에서 문자열, 따옴표 이름, 달러 따옴표 본문, 여러 줄 주석을 뺌.
+ * - 2026-12-27 Chromite: 홀로 있는 CR을 줄바꿈으로 바꾸는 일({@link #fixLineFeeds})에서 문자열, 따옴표 이름, 달러 따옴표 본문, 여러 줄 주석을 뺌.
  *   문장 전체를 바꾸어, 스크립트에 적힌 값과 다른 값이 말없이 저장됐다(앱 변경 858, docs/chromite/model-fixes.md "문자열 안의 홀로 있는 CR")
  * - 2026-12-27 Chromite: 파서의 문장이 아니라 원문을 보내는 길도 그 일을 하도록 {@link #fixLineFeeds(DBPDataSource, String)}를 공개함
  *   (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
@@ -705,14 +705,14 @@ public class SQLScriptParser {
      * {@link SQLUtils#fixLineFeeds} for the code of a statement: a CR that ends a line comment only for the parser must end
      * it for the server too. What the server stores or looks up as written stays: strings, quoted names, quoted bodies
      * (PostgreSQL $$ … $$, also when read as code) and multi-line comments, which no line end closes and which may hold
-     * code with strings (MySQL /*!40000 … *&#47;).
+     * code with strings (MySQL /*!40000 … *&#47;). A place in the text stays where it is: the CR becomes an LF.
      */
     @NotNull
     private static String fixLineFeeds(@NotNull SQLParserContext context, @NotNull String text) {
         if (SQLUtils.fixLineFeeds(text).equals(text)) {
             return text;
         }
-        StringBuilder fixed = new StringBuilder(text.length() + 16);
+        StringBuilder fixed = new StringBuilder(text.length());
         int written = 0;
         String openToggle = null;
         TPRuleBasedScanner scanner = context.getScanner();

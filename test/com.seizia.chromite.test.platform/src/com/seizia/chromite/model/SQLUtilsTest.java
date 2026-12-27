@@ -41,7 +41,7 @@ public class SQLUtilsTest extends ChromiteUnitTest {
     @Test
     public void fixLineFeedsTest() {
         Assertions.assertEquals(
-            "SELECT LastName -- x\r\n"
+            "SELECT LastName -- x\n"
                 + "FROM Persons drai where PersonID  = 1\r\n"
                 + "-- AND ResourceId  = 1\n\r"
                 + "ORDER BY PersonID ;",

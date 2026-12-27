@@ -70,6 +70,8 @@ import java.util.regex.Pattern;
  *   판단({@code SQLSemanticProcessor.isSelectQuery})도 같은 글을 봄 (작업 724, docs/chromite/swing-sql-exec-safety.md "읽기만 하는 글의 증명")
  * - 2026-12-26 Chromite: {@link #splitFullIdentifier}가 따옴표 안에 두 번 쓴 닫는 따옴표를 이름의 글자로 봄. 전에는 거기서 이름을 잘라
  *   {@code "a""b".t}가 세 부분이 되었다 (작업 744, docs/chromite/model-fixes.md "따옴표가 든 이름 싸기와 나누기")
+ * - 2026-12-27 Chromite: {@link #fixLineFeeds}가 홀로 있는 CR을 CRLF가 아니라 LF로 바꿔 글의 길이를 지킴. 길이가 늘어 그 뒤의 매개변수 값과
+ *   오류 자리가 밀렸다 (작업 861, docs/chromite/model-fixes.md "CR로 끝낸 주석 뒤의 매개변수 자리")
  */
 public final class SQLUtils {
 
@@ -1285,8 +1287,9 @@ public final class SQLUtils {
     }
 
     /**
-     * Makes \r\n of every \r that is alone (no \n before or after it, not the last character): in MySQL, MariaDB, Oracle and
-     * SQLite only \n ends a line comment, so the text after {@code -- comment\r} would be part of the comment.
+     * Makes \n of every \r that is alone (no \n before or after it, not the last character): in MySQL, MariaDB, Oracle and
+     * SQLite only \n ends a line comment, so the text after {@code -- comment\r} would be part of the comment. The text keeps
+     * its length, so that a place in it (a parameter, the server's error position) is the same place in the script.
      * It does so wherever the \r is, in a string too: for a statement use the script parser, which keeps the strings.
      */
     @NotNull
@@ -1298,20 +1301,11 @@ public final class SQLUtils {
         char[] initial = sql.toCharArray();
         StringBuilder fixed = new StringBuilder(initial.length);
         for (int i = 0; i < initial.length; i++) {
-            fixed.append(initial[i]);
-            if (initial[i] == '\r') {
-                if (i > 0 && initial[i - 1] == '\n') {
-                    // \n\r
-                    continue;
-                }
-                if (i == initial.length - 1 || initial[i + 1] == '\n') {
-                    // \r\n
-                    continue;
-                }
-                // Single \r - add \n after it to get \r\n sequence
-                fixed.append('\n');
-                hasFixes = true;
-            }
+            // Not of \n\r and \r\n
+            boolean single = initial[i] == '\r' && (i == 0 || initial[i - 1] != '\n')
+                && i < initial.length - 1 && initial[i + 1] != '\n';
+            fixed.append(single ? '\n' : initial[i]);
+            hasFixes |= single;
         }
         return hasFixes ? fixed.toString() : sql;
     }
