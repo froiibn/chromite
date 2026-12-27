@@ -54,6 +54,22 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 - "새 쿼리 창에 작업 스크립트"는 스크립트를 연결의 새 쿼리 창(`QueryWindows.openScript`)에 넣고 대화상자를 닫는다(모달이라 그대로 두면 쿼리 창을 쓸 수 없다).
   SQL Server 복원의 스크립트는 `USE [master]`로 시작하므로 `QueryWindows.openMovingScript`로 연다: 주 세션을 함께 쓰는 창은 자기 세션에서 돈다(2026-12-01, 앱 변경 #202).
 
+### 작업 창의 끝 (2026-12-27, 작업 847)
+
+백업·복원과 작업(Job)·이벤트 창은 모두 `DatabaseTaskDialog.finished`에서 끝난다. 전에는 취소를 누른 뒤라면 어떤 오류든 "취소됨"이었다. 커밋하는 중에 취소를 누르고 그 답이 오지 않으면
+저장되었는지 알 수 없는데 "작업을 취소했습니다."만 보였다. 반대로 마지막 일괄 처리가 끝난 뒤의 취소는 다 된 백업을 "취소됨"으로 보였다.
+
+| 실행의 끝 | 취소를 눌렀을 때의 창 |
+|---|---|
+| 오류 없음 | 완료. 취소가 늦었다 |
+| 그 취소인 오류: 중단, 드라이버가 취소라고 한 문장 오류(`DBExecUtils.isExecutionCanceled`), `CanceledChangesException` | 취소됨 |
+| 답이 오지 않은 커밋(`DBCUnansweredCommitException`), 끊긴 연결, 그 밖의 오류 | 실패와 오류 전문 |
+
+- 그래서 실행하는 쪽은 취소로 멈췄으면 반드시 오류로 끝난다. `SQLServerBackupRestore.execute`는 일괄 처리 사이에서 멈추면 `DBInterruptedException`을 던진다.
+- 네이티브 도구를 취소하면 프로세스를 끝내므로 종료 코드가 0이 아니다. 그것은 도구의 오류가 아니라 중단이다(`AbstractNativeToolHandler.executeProcess`). 취소하기 전에 이미 오류로 끝난 도구는
+  그 오류를 알린다.
+- 네이티브 도구가 끝난 뒤의 취소는 여전히 "취소됨"이다. 도구의 출력을 파일로 옮기는 스레드도 취소를 보고 멈추므로 파일이 덜 쓰였을 수 있다.
+
 ### SQL Server 백업
 
 - 페이지: **일반**(데이터베이스, 복구 모델, 백업 유형 전체/차등/트랜잭션 로그, 복사 전용, 백업 파일), **미디어 옵션**(기존 세트에 추가 = `NOFORMAT, NOINIT`,
@@ -368,3 +384,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   데이터베이스마다 mysqldump 한 번, 겹치는 파일 이름 거절, 저장된 작업에 여러 데이터베이스. "고급 백업·복원"·"확인 (2026-12-15, MySQL 여러 데이터베이스)" 절. 회귀 테스트는 실행하지 않았다
 - 2026-12-25 내려받는 네이티브 클라이언트의 정의와 코드를 지움(작업 714): `nativeClients`·`inheritClients`, `NativeClientDescriptor`·`NativeClientDistributionDescriptor`·`NativeClientFileDescriptor`·
   `RemoteNativeClientLocation`, `DBPNativeClientLocation.validateFilesPresence`. "로컬 클라이언트" 설명을 고침. 회귀 테스트는 실행하지 않았다
+- 2026-12-27 취소를 누른 뒤의 오류를 모두 "취소됨"으로, 다 된 백업도 "취소됨"으로 보이던 것(작업 847, `chromite/task-847-task-window-end`), 위 "작업 창의 끝". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 백업·복원·스크립트 실행 창과 저장된 네이티브 도구 작업의 취소, 작업·이벤트·경고·운영자 창의 끝, Chromite Agent의 SQL Server 백업·복원.

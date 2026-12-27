@@ -35,6 +35,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-27 {@link #getAppliedCount}: 실패한 문 앞에 적용된 문의 수 (작업 847, docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 public class OracleSchedulerException extends DBDatabaseException {
 
@@ -60,31 +61,48 @@ public class OracleSchedulerException extends DBDatabaseException {
     private final Kind kind;
     @Nullable
     private final String statement;
+    private final int appliedCount;
 
     private OracleSchedulerException(
         @NotNull String message,
         @NotNull SQLException cause,
         @Nullable DBPDataSource dataSource,
         @NotNull Kind kind,
-        @Nullable String statement
+        @Nullable String statement,
+        int appliedCount
     ) {
         super(message, cause, dataSource);
         this.kind = kind;
         this.statement = statement;
+        this.appliedCount = appliedCount;
     }
 
     /**
-     * @param statement the script statement that failed, or null for reads
+     * @param statement the statement that failed, or null for reads
      */
     @NotNull
     public static OracleSchedulerException wrap(@NotNull SQLException error, @Nullable DBPDataSource dataSource, @Nullable String statement) {
+        return wrap(error, dataSource, statement, 0);
+    }
+
+    /**
+     * @param statement    the script statement that failed
+     * @param appliedCount how many statements before it stay applied
+     */
+    @NotNull
+    static OracleSchedulerException wrap(
+        @NotNull SQLException error,
+        @Nullable DBPDataSource dataSource,
+        @Nullable String statement,
+        int appliedCount
+    ) {
         Kind kind = classify(error);
         String message = switch (kind) {
             case PERMISSION -> OracleSchedulerMessages.error_permission;
             case NOT_RUNNING -> OracleSchedulerMessages.error_not_running;
             case OTHER -> CommonUtils.notEmpty(error.getMessage());
         };
-        return new OracleSchedulerException(message, error, dataSource, kind, statement);
+        return new OracleSchedulerException(message, error, dataSource, kind, statement, appliedCount);
     }
 
     @NotNull
@@ -103,6 +121,13 @@ public class OracleSchedulerException extends DBDatabaseException {
     @NotNull
     public Kind getKind() {
         return kind;
+    }
+
+    /**
+     * How many statements of the script, from its start, stay applied.
+     */
+    public int getAppliedCount() {
+        return appliedCount;
     }
 
     /**

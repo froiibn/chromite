@@ -108,6 +108,7 @@ import java.util.function.Supplier;
  *   전에는 연결의 기본 DB에서 열려 pg_cron이 다른 DB에 있으면 {@code cron} 함수를 찾지 못한다(코드 읽기) (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 묻지 않던 사용 전환·중지도 물음({@link SwingPlatformUI#confirmWrite})
  *   (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-27 {@link #getAppliedCount}: 실패한 스크립트에서 남은 문의 수 (작업 847, docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 final class SchedulerCommands {
 
@@ -950,6 +951,19 @@ final class SchedulerCommands {
             }
         }
         return null;
+    }
+
+    /**
+     * How many statements before the failed one stay applied. Only an Oracle script can stop halfway: pg_cron runs in a
+     * transaction, and a MySQL script has one change.
+     */
+    static int getAppliedCount(@NotNull Throwable error) {
+        for (Throwable e = error; e != null; e = e.getCause()) {
+            if (e instanceof OracleSchedulerException oracleError) {
+                return oracleError.getAppliedCount();
+            }
+        }
+        return 0;
     }
 
     /**

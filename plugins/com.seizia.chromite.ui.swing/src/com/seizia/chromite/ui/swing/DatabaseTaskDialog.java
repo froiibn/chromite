@@ -18,6 +18,8 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.model.exec.CanceledChangesException;
+import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.ui.swing.internal.BackupRestoreMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
@@ -78,7 +80,9 @@ import java.util.List;
  * - 2026-12-27 보내지 못한 취소를 메시지에 알리고 취소를 다시 누를 수 있게 함 (작업 787,
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 일부 문장이 남은 취소를 하위 클래스가 알리고({@link #canceledInPart}), 마지막 문장 뒤에 온 취소는 성공으로 끝낼 수 있음
- *   ({@link #isCancelReported}) (작업 838, docs/chromite/swing-job-schedulers.md "실행 중 취소")
+ *   (작업 838, docs/chromite/swing-job-schedulers.md "실행 중 취소")
+ * - 2026-12-27 취소를 누른 뒤의 오류는 그 취소일 때만 "취소됨"으로, 오류 없이 끝난 실행은 늘 성공으로 알림({@link #isCancel}). 전에는 답이 오지
+ *   않은 커밋과 끊긴 연결도 "취소됨"이라 아무것도 저장되지 않은 것처럼 보였다 (작업 847, docs/chromite/swing-backup-restore.md "작업 창의 끝")
  */
 abstract class DatabaseTaskDialog extends JDialog {
 
@@ -275,7 +279,9 @@ abstract class DatabaseTaskDialog extends JDialog {
     protected abstract TaskRun prepareRun();
 
     /**
-     * The work of a run, in a background job.
+     * The work of a run, in a background job. A cancel that stopped it ends it with an error (an interruption, the driver's
+     * error of a canceled statement, or {@link CanceledChangesException}); a run that returns is complete, also when the user
+     * pressed Cancel too late to stop it.
      */
     interface TaskRun {
         void run(@NotNull DBRProgressMonitor monitor) throws Exception;
@@ -294,19 +300,17 @@ abstract class DatabaseTaskDialog extends JDialog {
     }
 
     /**
-     * Whether the work ends with an error when a cancel stopped it. A run that returned normally is then complete, also when
-     * the user pressed Cancel during its last statement. The native tools return normally from a cancel.
-     */
-    protected boolean isCancelReported() {
-        return false;
-    }
-
-    /**
      * Called on the EDT after the user canceled a run whose first statements stay applied.
      *
      * @param appliedCount how many statements, from the start of the list
      */
     protected void canceledInPart(int appliedCount) {
+    }
+
+    /**
+     * Called on the EDT after a run that failed, or that was canceled before it changed anything.
+     */
+    protected void runFailed(@NotNull Throwable error) {
     }
 
     /**
@@ -316,10 +320,10 @@ abstract class DatabaseTaskDialog extends JDialog {
     protected abstract List<Action> getScriptActions();
 
     /**
-     * Builds a script on the EDT (may read the server with a progress dialog).
+     * Builds a script on the EDT (may read the server with a progress dialog); null after telling the user why it can't.
      */
     interface ScriptBuilder {
-        @NotNull
+        @Nullable
         String build() throws Exception;
     }
 
@@ -516,7 +520,7 @@ abstract class DatabaseTaskDialog extends JDialog {
     private void finished(@Nullable Throwable error, boolean canceled) {
         runningJob = null;
         progressBar.setIndeterminate(false);
-        if (error == null && (!canceled || isCancelReported())) {
+        if (error == null) {
             succeeded = true;
             progressBar.setValue(100);
             statusLabel.setText(BackupRestoreMessages.task_status_completed);
@@ -525,7 +529,7 @@ abstract class DatabaseTaskDialog extends JDialog {
             runSucceeded();
         } else {
             progressBar.setValue(0);
-            if (canceled) {
+            if (canceled && isCancel(error)) {
                 statusLabel.setText(BackupRestoreMessages.task_status_canceled);
                 appendMessage(ErrorMessages.error_canceled);
             } else {
@@ -542,8 +546,19 @@ abstract class DatabaseTaskDialog extends JDialog {
             cancelButton.setEnabled(true);
             if (error instanceof CanceledChangesException partial) {
                 canceledInPart(partial.getAppliedCount());
+            } else {
+                runFailed(error);
             }
         }
+    }
+
+    /**
+     * Whether the error of a run the user canceled is that cancel. A lost connection is not, nor is a commit whose answer
+     * never came: the changes may be saved.
+     */
+    private boolean isCancel(@NotNull Throwable error) {
+        return error instanceof CanceledChangesException
+            || !DBCUnansweredCommitException.isCauseOf(error) && DBExecUtils.isExecutionCanceled(container.getDataSource(), error);
     }
 
     private void cancelOrClose() {

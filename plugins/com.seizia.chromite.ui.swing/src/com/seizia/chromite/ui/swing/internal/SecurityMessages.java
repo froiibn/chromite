@@ -156,7 +156,6 @@ public class SecurityMessages extends NLS {
     public static String security_error_load;
     public static String security_error_apply;
     public static String security_error_apply_generic;
-    public static String security_error_already_applied;
     public static String security_error_metadata_restricted;
     public static String security_no_changes;
     public static String security_error_name_required;
