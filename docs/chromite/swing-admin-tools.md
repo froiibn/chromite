@@ -935,3 +935,7 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
   PostgreSQL 대시보드와 성능 보고).
 - 2026-12-27 비활성 인덱스가 있는 SQL Server 테이블의 유지 관리 대화상자가 오류로 열리지 않던 것을 고침(작업 925, `chromite/task-925-maintenance-disabled-index`, "SQL Server의 비활성 인덱스").
   회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: SQL Server의 유지 관리 대화상자와 Maintenance 탭의 통계 목록).
+- 2026-12-27 MySQL·MariaDB 세션의 성능 값 가운데 서버가 세지 않은 것을 0이 아니라 빈 값으로 보임(작업 943, `chromite/task-943-session-zeros`): 읽은 행·보낸 행·바뀐 행, 임시 테이블,
+  전체 읽기. MariaDB는 소비자 `events_statements_current`가 기본으로 꺼져 있어 이 값들이 비어 있다. 진행률도 서버가 NULL을 주면 비지만, MariaDB는 서버가 0을 주므로
+  0으로 보인다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: MySQL·MariaDB의
+  Processes 탭 "성능 정보 표시" 옵션과 Details).

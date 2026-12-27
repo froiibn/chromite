@@ -30,7 +30,13 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * MySQL session
+ * A session of MySQL or MariaDB.
+ *
+ * 설계: 성능 열은 {@code sys.processlist}에서 온다. 서버가 세지 않은 값은 NULL이고(MariaDB는 {@code events_statements_current}가 기본으로 꺼져 있다,
+ * 백그라운드 스레드) 0이 아니라 빈 값으로 둔다. {@code full_scan}은 그때도 뷰가 NO를 주므로 같은 문장의 값이 없으면 비운다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 세지 않은 성능 값을 0과 NO로 보이지 않음 (작업 943, docs/chromite/swing-admin-tools.md)
  */
 public class MySQLSession extends AbstractServerSession {
 
@@ -47,11 +53,11 @@ public class MySQLSession extends AbstractServerSession {
 
     private String statementLatency;
     private String lockLatency;
-    private long rowsExamined;
-    private long rowsSent;
-    private long rowsAffected;
-    private long tmpTables;
-    private long tmpDiskTables;
+    private Long rowsExamined;
+    private Long rowsSent;
+    private Long rowsAffected;
+    private Long tmpTables;
+    private Long tmpDiskTables;
     private String fullScan;
     private String lastStatement;
     private String lastStatementLatency;
@@ -59,7 +65,7 @@ public class MySQLSession extends AbstractServerSession {
     private String trxLatency;
     private String trxState;
     private String trxAutocommit;
-    private long progress;
+    private Long progress;
     private String source;
     private String programName;
 
@@ -78,19 +84,20 @@ public class MySQLSession extends AbstractServerSession {
         if (readPerformanceStats) {
             this.statementLatency = JDBCUtils.safeGetString(dbResult, "statement_latency");
             this.lockLatency = JDBCUtils.safeGetString(dbResult, "lock_latency");
-            this.rowsExamined = JDBCUtils.safeGetLong(dbResult, "rows_examined");
-            this.rowsSent = JDBCUtils.safeGetLong(dbResult, "rows_sent");
-            this.rowsAffected = JDBCUtils.safeGetLong(dbResult, "rows_affected");
-            this.tmpTables = JDBCUtils.safeGetLong(dbResult, "tmp_tables");
-            this.tmpDiskTables = JDBCUtils.safeGetLong(dbResult, "tmp_disk_tables");
-            this.fullScan = JDBCUtils.safeGetString(dbResult, "full_scan");
+            this.rowsExamined = JDBCUtils.safeGetLongNullable(dbResult, "rows_examined");
+            this.rowsSent = JDBCUtils.safeGetLongNullable(dbResult, "rows_sent");
+            this.rowsAffected = JDBCUtils.safeGetLongNullable(dbResult, "rows_affected");
+            this.tmpTables = JDBCUtils.safeGetLongNullable(dbResult, "tmp_tables");
+            this.tmpDiskTables = JDBCUtils.safeGetLongNullable(dbResult, "tmp_disk_tables");
+            // The view turns "not recorded" into NO
+            this.fullScan = rowsExamined == null ? null : JDBCUtils.safeGetString(dbResult, "full_scan");
             this.lastStatement = JDBCUtils.safeGetString(dbResult, "last_statement");
             this.lastStatementLatency = JDBCUtils.safeGetString(dbResult, "last_statement_latency");
             this.currentMemory = JDBCUtils.safeGetString(dbResult, "current_memory");
             this.trxLatency = JDBCUtils.safeGetString(dbResult, "trx_latency");
             this.trxState = JDBCUtils.safeGetString(dbResult, "trx_state");
             this.trxAutocommit = JDBCUtils.safeGetString(dbResult, "trx_autocommit");
-            this.progress = JDBCUtils.safeGetLong(dbResult, "progress");
+            this.progress = JDBCUtils.safeGetLongNullable(dbResult, "progress");
             this.source = JDBCUtils.safeGetString(dbResult, "source");
             this.programName = JDBCUtils.safeGetString(dbResult, "program_name");
         }
@@ -161,27 +168,32 @@ public class MySQLSession extends AbstractServerSession {
     }
 
     @Property(category = CAT_PERFORMANCE, visibleIf = PerformanceReadingValueValidator.class, order = 11)
-    public long getRowsExamined() {
+    @Nullable
+    public Long getRowsExamined() {
         return rowsExamined;
     }
 
     @Property(category = CAT_PERFORMANCE, visibleIf = PerformanceReadingValueValidator.class, order = 12)
-    public long getRowsSent() {
+    @Nullable
+    public Long getRowsSent() {
         return rowsSent;
     }
 
     @Property(category = CAT_PERFORMANCE, visibleIf = PerformanceReadingValueValidator.class, order = 13)
-    public long getRowsAffected() {
+    @Nullable
+    public Long getRowsAffected() {
         return rowsAffected;
     }
 
     @Property(category = CAT_PERFORMANCE, visibleIf = PerformanceReadingValueValidator.class, order = 14)
-    public long getTmpTables() {
+    @Nullable
+    public Long getTmpTables() {
         return tmpTables;
     }
 
     @Property(category = CAT_PERFORMANCE, visibleIf = PerformanceReadingValueValidator.class, order = 15)
-    public long getTmpDiskTables() {
+    @Nullable
+    public Long getTmpDiskTables() {
         return tmpDiskTables;
     }
 
@@ -221,7 +233,8 @@ public class MySQLSession extends AbstractServerSession {
     }
 
     @Property(category = CAT_PERFORMANCE, visibleIf = PerformanceReadingValueValidator.class, order = 23)
-    public long getProgress() {
+    @Nullable
+    public Long getProgress() {
         return progress;
     }
 
