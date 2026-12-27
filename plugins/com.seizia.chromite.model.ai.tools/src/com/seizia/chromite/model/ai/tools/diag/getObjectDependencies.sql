@@ -1,6 +1,7 @@
 -- getObjectDependencies: direct edges of one object; DiagnosticPostProcessor follows "uses" edges up to depth 3
 -- Columns: direction, from_object, from_type, to_object, to_type, kind
 -- @family: sqlserver
+-- @source: object definition
 -- @requires: VIEW DEFINITION
 -- @statement: edges
 SELECT 'uses' AS direction,
@@ -37,6 +38,7 @@ FROM sys.foreign_keys fk
 WHERE fk.referenced_object_id = OBJECT_ID(${object})
 
 -- @family: postgresql
+-- @source: object
 -- @note: PL/pgSQL bodies are not tracked by pg_depend; edges of kind "mentioned in source" come from a name search in the function source and can be false positives.
 -- @statement: edges
 WITH rel AS (SELECT to_regclass(${object}) AS oid),
@@ -82,6 +84,7 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND p.oid <> fn.oid
   AND fn.prosrc ~* ('\m' || p.proname || '\s*\(')
 
 -- @family: mysql
+-- @source: object tables
 -- @note: MySQL/MariaDB do not track routine dependencies; edges of kind "mentioned in source" come from a name search and can be false positives.
 -- @statement: edges
 SELECT 'uses' AS direction, CONCAT(k.TABLE_SCHEMA, '.', k.TABLE_NAME) AS from_object, 'TABLE' AS from_type,
@@ -117,6 +120,7 @@ WHERE r.ROUTINE_NAME = SUBSTRING_INDEX(${object}, '.', -1)
   AND r.ROUTINE_DEFINITION LIKE CONCAT('%', c.ROUTINE_NAME, '(%')
 
 -- @family: oracle
+-- @source: object
 -- @statement: edges
 SELECT 'uses' AS direction, d.owner || '.' || d.name AS from_object, d.type AS from_type,
        d.referenced_owner || '.' || d.referenced_name AS to_object, d.referenced_type AS to_type, d.dependency_type AS kind

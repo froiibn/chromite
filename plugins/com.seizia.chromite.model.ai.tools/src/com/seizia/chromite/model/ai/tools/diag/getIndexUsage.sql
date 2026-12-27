@@ -1,6 +1,7 @@
 -- getIndexUsage: how indexes are used since the server started
 -- @family: sqlserver
--- @requires: VIEW DATABASE STATE (VIEW SERVER STATE for usage stats)
+-- @source: place definition
+-- @requires: VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022)
 SELECT OBJECT_SCHEMA_NAME(i.object_id) + '.' + OBJECT_NAME(i.object_id) AS table_name, i.name AS index_name, i.type_desc,
        i.is_unique, i.is_primary_key, i.is_disabled, i.fill_factor, i.has_filter,
        STUFF((SELECT ',' + c.name FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
@@ -20,6 +21,7 @@ WHERE OBJECTPROPERTY(i.object_id, 'IsUserTable') = 1 AND i.index_id > 0
 ORDER BY table_name, i.index_id
 
 -- @family: postgresql
+-- @source: place counters
 SELECT s.schemaname || '.' || s.relname AS table_name, s.indexrelname AS index_name, s.idx_scan, s.idx_tup_read, s.idx_tup_fetch,
        pg_relation_size(s.indexrelid) / 1048576 AS index_mb, x.indisunique AS is_unique, x.indisprimary AS is_primary_key,
        x.indisvalid AS is_valid, pg_get_indexdef(s.indexrelid) AS definition
@@ -30,7 +32,8 @@ ORDER BY 1, 2
 LIMIT ${limit}
 
 -- @family: mysql
--- @requires: performance_schema enabled
+-- @source: place performance_schema index_reads
+-- @requires: SELECT on performance_schema, which must be enabled
 SELECT CONCAT(OBJECT_SCHEMA, '.', OBJECT_NAME) AS table_name, INDEX_NAME AS index_name, COUNT_STAR AS accesses, COUNT_READ AS `reads`,
        COUNT_WRITE AS writes, COUNT_FETCH, COUNT_INSERT, COUNT_UPDATE, COUNT_DELETE
 FROM performance_schema.table_io_waits_summary_by_index_usage
@@ -39,6 +42,7 @@ WHERE OBJECT_SCHEMA = COALESCE(${schema}, IF(LOCATE('.', COALESCE(${table}, ''))
 ORDER BY 1, 2
 
 -- @family: oracle
+-- @source: place
 -- @note: Oracle records index usage only with index monitoring or in DBA_INDEX_USAGE (12.2+, needs privileges); this lists index statistics.
 SELECT owner || '.' || table_name AS table_name, index_name, index_type, uniqueness, status, num_rows, distinct_keys, clustering_factor,
        leaf_blocks, last_analyzed

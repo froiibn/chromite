@@ -1,5 +1,6 @@
 -- getIndexFragmentation: fragmentation / bloat of indexes and tables
 -- @family: sqlserver
+-- @source: place database_state
 -- @requires: VIEW DATABASE STATE
 -- @note: LIMITED scan mode; indexes under 1000 pages are skipped because their fragmentation does not matter.
 SELECT OBJECT_SCHEMA_NAME(ps.object_id) + '.' + OBJECT_NAME(ps.object_id) AS table_name, i.name AS index_name, ps.index_type_desc,
@@ -13,8 +14,11 @@ WHERE ps.page_count >= 1000 AND ps.index_id > 0
 ORDER BY ps.avg_fragmentation_in_percent DESC
 
 -- @family: postgresql
+-- @source: place
 -- @requires: pgstattuple extension (pgstatindex statement only)
+-- @note: pgstatindex lists B-tree indexes over 8 MB, at most 20.
 -- @statement: tableBloat
+-- @source: counters
 SELECT schemaname || '.' || relname AS table_name, n_live_tup, n_dead_tup,
        round((100.0 * n_dead_tup / nullif(n_live_tup + n_dead_tup, 0))::numeric, 1) AS dead_pct,
        pg_relation_size(relid) / 1048576 AS table_mb, last_autovacuum, last_vacuum
@@ -24,6 +28,7 @@ WHERE (${table}::text IS NULL OR relname = ${table} OR schemaname || '.' || reln
 ORDER BY n_dead_tup DESC
 LIMIT ${limit}
 -- @statement: pgstatindex
+-- @source: pgstattuple
 SELECT s.schemaname || '.' || s.indexrelname AS index_name, (pgstatindex(s.indexrelid)).avg_leaf_density,
        (pgstatindex(s.indexrelid)).leaf_fragmentation, pg_relation_size(s.indexrelid) / 1048576 AS index_mb
 FROM pg_stat_user_indexes s JOIN pg_class c ON c.oid = s.indexrelid JOIN pg_am am ON am.oid = c.relam
@@ -33,6 +38,7 @@ WHERE am.amname = 'btree' AND pg_relation_size(s.indexrelid) > 8 * 1024 * 1024
 LIMIT 20
 
 -- @family: mysql
+-- @source: place tables
 -- @note: InnoDB reports reclaimable space (DATA_FREE) per tablespace, not per index; OPTIMIZE TABLE rebuilds a table.
 SELECT CONCAT(TABLE_SCHEMA, '.', TABLE_NAME) AS table_name, ENGINE, ROUND(DATA_LENGTH / 1048576, 1) AS data_mb,
        ROUND(INDEX_LENGTH / 1048576, 1) AS index_mb, ROUND(DATA_FREE / 1048576, 1) AS free_mb,

@@ -8,4 +8,4 @@ Steps:
 5. Safety: getBackupHistory (age of the last full and log backup), getJobHistory (failures; SQL Server: getAgentJobHistory with failedOnly=true), getErrorLog (recent errors). SQL Server: listAgentJobs (is the agent running, last outcomes).
 6. Configuration: getServerConfig (findings).
 
-Answer with a table: area, status (OK / WARNING / CRITICAL / NOT CHECKED), evidence (numbers), and what to do. List the checks that were skipped and why.
+Answer with a table: area, status (OK / WARNING / CRITICAL / NOT CHECKED), evidence (numbers), and what to do. An area whose answer has notChecked is NOT CHECKED, not OK. List the checks that were skipped and what the answers could not see (notChecked, incomplete), each with the reason.

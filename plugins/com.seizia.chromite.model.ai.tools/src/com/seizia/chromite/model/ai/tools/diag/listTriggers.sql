@@ -1,5 +1,6 @@
 -- listTriggers: triggers of a table or a schema
 -- @family: sqlserver
+-- @source: place definition
 SELECT
     SCHEMA_NAME(o.schema_id) AS schema_name,
     o.name AS table_name,
@@ -17,6 +18,7 @@ WHERE t.parent_class = 1
 ORDER BY schema_name, table_name, trigger_name
 
 -- @family: postgresql
+-- @source: place
 SELECT
     n.nspname AS schema_name,
     c.relname AS table_name,
@@ -36,6 +38,7 @@ WHERE NOT t.tgisinternal
 ORDER BY 1, 2, 3
 
 -- @family: mysql
+-- @source: place triggers
 SELECT TRIGGER_SCHEMA AS schema_name, EVENT_OBJECT_TABLE AS table_name, TRIGGER_NAME AS trigger_name,
        ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORIENTATION, CREATED, DEFINER
 FROM information_schema.TRIGGERS
@@ -44,6 +47,7 @@ WHERE TRIGGER_SCHEMA = COALESCE(${schema}, IF(LOCATE('.', COALESCE(${table}, '')
 ORDER BY 1, 2, 3
 
 -- @family: oracle
+-- @source: place
 SELECT owner AS schema_name, table_name, trigger_name, trigger_type, triggering_event, status, base_object_type
 FROM all_triggers
 WHERE owner = COALESCE(UPPER(${schema}),

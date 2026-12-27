@@ -69,6 +69,7 @@ GROUP BY l.request_session_id, l.resource_type, l.resource_database_id, l.reques
 ORDER BY l.request_status, lock_count DESC
 
 -- @family: postgresql
+-- @source: sessions
 -- @requires: pg_monitor or pg_read_all_stats (query text of other users)
 -- @note: PostgreSQL does not expose the isolation level of other sessions.
 -- @statement: sessions
@@ -135,6 +136,7 @@ JOIN information_schema.INNODB_TRX t ON t.trx_id = lk.lock_trx_id
 LEFT JOIN information_schema.INNODB_LOCK_WAITS w ON w.requested_lock_id = lk.lock_id
 
 -- @family: mysql
+-- @source: performance_schema
 -- @requires: PROCESS and SELECT on performance_schema
 -- @statement: sessions
 SELECT t.trx_mysql_thread_id AS session_id, bt.PROCESSLIST_ID AS blocked_by, p.USER AS login_name, p.HOST AS host_name,
@@ -164,7 +166,7 @@ GROUP BY th.PROCESSLIST_ID, l.LOCK_TYPE, l.LOCK_MODE, l.LOCK_STATUS, l.OBJECT_SC
 SELECT s.sid AS session_id, s.serial# AS serial, s.blocking_session AS blocked_by, s.username AS login_name, s.machine AS host_name,
        s.program AS program_name, s.status, s.event AS wait_event, s.seconds_in_wait * 1000 AS wait_time_ms,
        t.start_date AS tx_begin_time, ROUND((SYSDATE - t.start_date) * 86400) AS tx_age_sec,
-       o.owner || '.' || o.object_name AS wait_resource,
+       NVL2(o.object_id, o.owner || '.' || o.object_name, NULL) AS wait_resource,
        (SELECT SUBSTR(q.sql_text, 1, 1000) FROM v$sql q WHERE q.sql_id = NVL(s.sql_id, s.prev_sql_id) AND ROWNUM = 1) AS sql_text
 FROM v$session s
 LEFT JOIN v$transaction t ON t.addr = s.taddr
@@ -172,7 +174,7 @@ LEFT JOIN all_objects o ON o.object_id = s.row_wait_obj#
 WHERE s.blocking_session IS NOT NULL
    OR s.sid IN (SELECT blocking_session FROM v$session WHERE blocking_session IS NOT NULL)
 -- @statement: locks
-SELECT lo.session_id, o.owner || '.' || o.object_name AS object_name, o.object_type,
+SELECT lo.session_id, NVL2(o.object_id, o.owner || '.' || o.object_name, 'object ' || lo.object_id) AS object_name, o.object_type,
        DECODE(lo.locked_mode, 1, 'NULL', 2, 'ROW SHARE', 3, 'ROW EXCLUSIVE', 4, 'SHARE', 5, 'SHARE ROW EXCLUSIVE', 6, 'EXCLUSIVE') AS request_mode
 FROM v$locked_object lo
-JOIN all_objects o ON o.object_id = lo.object_id
+LEFT JOIN all_objects o ON o.object_id = lo.object_id

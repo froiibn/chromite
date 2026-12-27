@@ -43,11 +43,14 @@ import java.util.regex.Pattern;
  * -- &#64;statement: sessions          문장 이름(결과 JSON의 키). 생략하면 "rows"
  * -- &#64;maxCellChars: 200000         이 문장의 칸 한도(원문·계획 XML처럼 긴 값)
  * -- &#64;limit: 1000                  이 문장의 기본 행 한도(도구의 limit 인수가 없을 때)
+ * -- &#64;source: place counters       문장 전에 돌릴 원천 확인({@code diag/sourceChecks.sql}의 문장 이름). 첫 statement 앞에 두면 그 DB 종류의
+ *                                  모든 문장에 걸린다. 적은 순서대로 돌린다
  * </pre>
  * 문장 안의 {@code ${이름}}은 도구 인수 값을 묶는 {@code ?}가 된다(식별자는 쓰지 않음: SQL 주입 방지). {@code ${limit}}는 행 한도.
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "설계 결정과 이유")
+ * - 2026-12-27 {@code source} 지시어: 원천이 꺼졌거나 안 보이는지 먼저 본다 (작업 893, docs/chromite/ai-agent.md "확인하지 못한 것을 말하기")
  */
 public final class DiagnosticScript {
 
@@ -60,13 +63,15 @@ public final class DiagnosticScript {
      *
      * @param sql        SQL with {@code ?} placeholders
      * @param parameters argument names in placeholder order
+     * @param sources    names of the source checks to run before it, in order
      */
     public record Statement(
         @NotNull String name,
         @NotNull String sql,
         @NotNull List<String> parameters,
         @Nullable Integer maxCellChars,
-        @Nullable Integer limit
+        @Nullable Integer limit,
+        @NotNull List<String> sources
     ) {
     }
 
@@ -137,6 +142,8 @@ public final class DiagnosticScript {
         String statementName = null;
         Integer maxCellChars = null;
         Integer limit = null;
+        List<String> blockSources = List.of();
+        List<String> sources = new ArrayList<>();
         StringBuilder sql = new StringBuilder();
         for (String line : text.split("\\R")) {
             Matcher m = DIRECTIVE.matcher(line);
@@ -145,8 +152,15 @@ public final class DiagnosticScript {
                 String value = m.group(2);
                 if (key.equals("family") || key.equals("statement")) {
                     if (statements != null) {
-                        addStatement(statements, statementName, sql, maxCellChars, limit);
+                        addStatement(statements, statementName, sql, maxCellChars, limit, sources);
                     }
+                    if (key.equals("statement") && statementName == null && sql.toString().isBlank()) {
+                        // What stood before the first statement of the family is for all of them
+                        blockSources = List.copyOf(sources);
+                    } else if (key.equals("family")) {
+                        blockSources = List.of();
+                    }
+                    sources = new ArrayList<>(blockSources);
                     sql.setLength(0);
                     maxCellChars = null;
                     limit = null;
@@ -176,6 +190,7 @@ public final class DiagnosticScript {
                     }
                     case "maxCellChars" -> maxCellChars = Integer.parseInt(value);
                     case "limit" -> limit = Integer.parseInt(value);
+                    case "source" -> sources.addAll(List.of(value.split("\\s+")));
                     default -> throw new DBException("Unknown directive in diagnostic SQL: " + key);
                 }
                 continue;
@@ -185,7 +200,7 @@ public final class DiagnosticScript {
             }
         }
         if (statements != null) {
-            addStatement(statements, statementName, sql, maxCellChars, limit);
+            addStatement(statements, statementName, sql, maxCellChars, limit, sources);
         }
         return new DiagnosticScript(blocks);
     }
@@ -195,7 +210,8 @@ public final class DiagnosticScript {
         @Nullable String name,
         @NotNull StringBuilder sql,
         @Nullable Integer maxCellChars,
-        @Nullable Integer limit
+        @Nullable Integer limit,
+        @NotNull List<String> sources
     ) {
         String text = sql.toString().strip();
         if (text.isEmpty()) {
@@ -212,6 +228,6 @@ public final class DiagnosticScript {
             m.appendReplacement(bound, "?");
         }
         m.appendTail(bound);
-        statements.add(new Statement(name == null ? "rows" : name, bound.toString(), parameters, maxCellChars, limit));
+        statements.add(new Statement(name == null ? "rows" : name, bound.toString(), parameters, maxCellChars, limit, List.copyOf(sources)));
     }
 }

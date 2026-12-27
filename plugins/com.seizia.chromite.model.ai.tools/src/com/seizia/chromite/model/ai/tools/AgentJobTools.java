@@ -73,6 +73,7 @@ import java.util.Map;
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): 이름 거르기 인수 filter → contains
  * - 2026-12-21 단계의 명령, 기록의 메시지, 작업 설명을 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd})
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-27 자기 작업만 볼 수 있는 로그인이면 작업 목록과 기록이 다가 아니라고 말함 (작업 893)
  */
 public class AgentJobTools extends AgentTool implements AIToolPreviewProvider {
 
@@ -80,6 +81,9 @@ public class AgentJobTools extends AgentTool implements AIToolPreviewProvider {
     // run_status / last_run_outcome codes of msdb: 0 failed, 3 canceled
     private static final int OUTCOME_FAILED = 0;
     private static final int OUTCOME_CANCELED = 3;
+    // The job procedures leave out the jobs of other owners without a word. SQLAgentOperatorRole is a member of SQLAgentReaderRole.
+    private static final String SEES_ALL_JOBS_QUERY = "EXEC msdb.sys.sp_executesql N'SELECT CASE WHEN IS_SRVROLEMEMBER(''sysadmin'') = 1 " +
+        "OR IS_ROLEMEMBER(''SQLAgentReaderRole'') = 1 THEN 1 ELSE 0 END AS all_jobs'"; //$NON-NLS-1$
 
     @NotNull
     @Override
@@ -165,6 +169,7 @@ public class AgentJobTools extends AgentTool implements AIToolPreviewProvider {
             jobs.add(jobJson(job));
         }
         JsonObject result = new JsonObject();
+        reportHiddenJobs(context, agent, result, "jobs");
         result.add("agent", agentJson(agent));
         result.addProperty("jobCount", jobs.size());
         result.add("jobs", jobs);
@@ -263,6 +268,8 @@ public class AgentJobTools extends AgentTool implements AIToolPreviewProvider {
         JsonObject result = new JsonObject();
         if (job != null) {
             result.addProperty("job", job.getName());
+        } else {
+            reportHiddenJobs(context, agent, result, "history");
         }
         result.addProperty("rowCount", rows.size());
         result.addProperty("hasMore", matching > rows.size());
@@ -270,6 +277,25 @@ public class AgentJobTools extends AgentTool implements AIToolPreviewProvider {
         result.addProperty("note", "stepId 0 rows are the outcome of a whole run; the step rows that follow belong to the same run. " +
             "msdb keeps a limited history per job (SQL Server Agent properties).");
         return result;
+    }
+
+    private static void reportHiddenJobs(
+        @NotNull AIToolCallContext context,
+        @NotNull SQLServerAgent agent,
+        @NotNull JsonObject result,
+        @NotNull String part
+    ) throws DBException {
+        List<Boolean> seesAll = new ArrayList<>();
+        try (JDBCSession session = DBUtils.openMetaSession(context.getMonitor(), agent.getDataSource(), "Read SQL Server Agent rights")) { //$NON-NLS-1$
+            SQLServerAgentSql.readRows(session, SEES_ALL_JOBS_QUERY, new Object[0],
+                row -> seesAll.add(JDBCUtils.safeGetInt(row, "all_jobs") == 1)); //$NON-NLS-1$
+        }
+        if (!seesAll.contains(true)) {
+            DiagnosticReport report = new DiagnosticReport();
+            report.addIncomplete(part, "Only jobs this login owns are listed: it is neither sysadmin nor in the msdb role SQLAgentReaderRole");
+            report.addTo(result);
+            report.finish(result);
+        }
     }
 
     // ------------------------------------------------------------------ change

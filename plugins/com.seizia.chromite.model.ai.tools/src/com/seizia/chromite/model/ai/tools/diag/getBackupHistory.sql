@@ -1,6 +1,7 @@
 -- getBackupHistory: last backup per database and recent backups
 -- @family: sqlserver
 -- @requires: SELECT on msdb.dbo.backupset
+-- @note: From the backup history of msdb. Backups are missing from it when the history was purged, or when they were taken on another replica.
 -- @statement: databases
 SELECT d.name AS database_name, d.recovery_model_desc,
        MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END) AS last_full,
@@ -8,7 +9,7 @@ SELECT d.name AS database_name, d.recovery_model_desc,
        MAX(CASE WHEN b.type = 'L' THEN b.backup_finish_date END) AS last_log,
        DATEDIFF(HOUR, MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END), GETDATE()) AS full_age_hours,
        DATEDIFF(MINUTE, MAX(CASE WHEN b.type = 'L' THEN b.backup_finish_date END), GETDATE()) AS log_age_minutes,
-       CASE WHEN MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END) IS NULL THEN 'NEVER BACKED UP'
+       CASE WHEN MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END) IS NULL THEN 'NO FULL BACKUP IN THE HISTORY'
             WHEN d.recovery_model_desc <> 'SIMPLE' AND MAX(CASE WHEN b.type = 'L' THEN b.backup_finish_date END) IS NULL
                  THEN 'FULL/BULK_LOGGED recovery without log backups: the log grows' END AS warning
 FROM sys.databases d

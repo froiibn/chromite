@@ -34,6 +34,7 @@ WHERE database_id > 4 OR name = DB_NAME()
 ORDER BY name
 
 -- @family: postgresql
+-- @source: settings
 SELECT name, setting, unit, source, boot_val AS default_value, pending_restart, short_desc,
        -- Nested CASE: the numeric casts run only for the setting they belong to
        CASE name

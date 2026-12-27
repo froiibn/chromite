@@ -1,7 +1,8 @@
 -- getQueryStoreRegressions: queries slower in the recent window than in the earlier one (Query Store of the current database)
 -- @family: sqlserver
+-- @source: database_state
 -- @requires: VIEW DATABASE STATE (VIEW DATABASE PERFORMANCE STATE on SQL Server 2022)
--- @note: An interval belongs to the recent window when it starts inside it. plan_changed = 1 when the recent window ran a plan the earlier one did not: compare the plans (getCachedPlans, explainQuery) before forcing one. Durations are in milliseconds.
+-- @note: An interval belongs to the recent window when it starts inside it. plan_changed = 1 when the recent window ran a plan the earlier one did not: compare the plans (getCachedPlans, explainQuery) before forcing one. Durations are in milliseconds and include waits, for example on locks: a query whose duration rose and whose CPU time did not waits longer.
 -- @statement: queryStore
 SELECT DB_NAME() AS database_name, actual_state_desc, desired_state_desc, readonly_reason, query_capture_mode_desc,
        current_storage_size_mb, max_storage_size_mb, interval_length_minutes, stale_query_threshold_days

@@ -1,5 +1,6 @@
 -- listGrants (listPermissions before 26.1.0): grants on an object or of a principal (current database)
 -- @family: sqlserver
+-- @source: grant_target definition
 SELECT
     pr.name AS principal_name,
     pr.type_desc AS principal_type,
@@ -19,6 +20,8 @@ WHERE (${object} IS NULL OR (pe.class = 1 AND pe.major_id = OBJECT_ID(${object})
 ORDER BY securable, principal_name, permission_name
 
 -- @family: postgresql
+-- @source: grant_target grants
+-- @note: Grants on tables, views and routines; those on schemas, sequences and the database are not listed.
 SELECT grantee AS principal_name, privilege_type AS permission_name, table_schema || '.' || table_name AS securable,
        'TABLE' AS class_desc, is_grantable, grantor
 FROM information_schema.role_table_grants
@@ -34,6 +37,8 @@ WHERE (${object}::text IS NULL OR routine_name = ${object} OR routine_schema || 
 ORDER BY 3, 1, 2
 
 -- @family: mysql
+-- @source: grant_target grants
+-- @note: Grants on databases and tables; global ones are in listPrincipals (privileges), those on routines and columns are not listed.
 SELECT GRANTEE AS principal_name, PRIVILEGE_TYPE AS permission_name, CONCAT(TABLE_SCHEMA, '.', TABLE_NAME) AS securable,
        'TABLE' AS class_desc, IS_GRANTABLE
 FROM information_schema.TABLE_PRIVILEGES
@@ -47,6 +52,8 @@ WHERE (${object} IS NULL OR TABLE_SCHEMA = ${object})
 ORDER BY 3, 1, 2
 
 -- @family: oracle
+-- @source: grant_target
+-- @note: Only grants to or by this user, its enabled roles or PUBLIC (ALL_TAB_PRIVS). System privileges are not listed.
 SELECT grantee AS principal_name, privilege AS permission_name, table_schema || '.' || table_name AS securable,
        type AS class_desc, grantable, grantor
 FROM all_tab_privs

@@ -1,5 +1,6 @@
 -- getQueryStoreForcedPlans: plans forced through the Query Store of the current database (read only)
 -- @family: sqlserver
+-- @source: database_state
 -- @requires: VIEW DATABASE STATE (VIEW DATABASE PERFORMANCE STATE on SQL Server 2022)
 -- @note: plan_forcing_type_desc AUTO means automatic tuning (FORCE_LAST_GOOD_PLAN) forced the plan. A failed force (force_failure_count > 0) leaves the optimizer free to choose another plan.
 -- @statement: queryStore

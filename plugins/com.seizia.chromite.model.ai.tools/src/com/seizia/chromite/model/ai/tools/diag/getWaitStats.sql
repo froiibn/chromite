@@ -33,6 +33,7 @@ WHERE waiting_tasks_count > 0
 ORDER BY wait_time_ms DESC
 
 -- @family: postgresql
+-- @source: sessions
 -- @limit: 20
 -- @note: PostgreSQL keeps no cumulative wait statistics; this is what client sessions wait on right now. Call again to sample.
 SELECT wait_event_type, wait_event, state, count(*) AS sessions
@@ -43,8 +44,9 @@ ORDER BY sessions DESC
 LIMIT ${limit}
 
 -- @family: mysql
+-- @source: performance_schema waits
 -- @limit: 20
--- @requires: performance_schema enabled
+-- @requires: SELECT on performance_schema, which must be enabled
 SELECT EVENT_NAME AS wait_type, COUNT_STAR AS waiting_tasks_count, ROUND(SUM_TIMER_WAIT / 1000000000, 1) AS wait_time_ms,
        ROUND(AVG_TIMER_WAIT / 1000000000, 3) AS avg_wait_ms
 FROM performance_schema.events_waits_summary_global_by_event_name
@@ -53,6 +55,7 @@ ORDER BY SUM_TIMER_WAIT DESC
 LIMIT ${limit}
 
 -- @family: oracle
+-- @source: timing
 -- @limit: 20
 -- @requires: SELECT on V$SYSTEM_EVENT
 SELECT event AS wait_type, wait_class, total_waits AS waiting_tasks_count, ROUND(time_waited_micro / 1000) AS wait_time_ms,

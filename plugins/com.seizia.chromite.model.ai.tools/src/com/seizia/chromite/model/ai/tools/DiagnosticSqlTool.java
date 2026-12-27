@@ -29,11 +29,13 @@ import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.exec.SessionSavepoints;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -47,8 +49,12 @@ import java.util.stream.Collectors;
  *     <li>한 도구의 문장이 여럿이면 하나가 실패해도(권한 없음, 확장 없음, 버전 차이) 나머지는 실행하고, 실패한 문장 자리에 오류와 필요 권한을 넣는다.
  *     "권한이 되는 검사만 하고 안 되는 것은 이유를 말한다"는 시나리오 요구(docs/chromite/ai-agent.md "플레이북")를 도구 수준에서 지키기 위해서다.
  *     PostgreSQL은 트랜잭션 안의 오류가 트랜잭션 전체를 멈추므로 문장마다 저장점을 두고 실패하면 저장점으로 되돌린다. 저장점이
- *     없는 서버(Redshift 등)에서는 저장점 없이 읽어, 처음 실패한 뒤의 문장도 오류로 나온다.</li>
- *     <li>모든 문장이 실패하면 오류로 끝낸다(감사 기록에 ERROR로 남게).</li>
+ *     없는 서버(Redshift 등)에서는 저장점 없이 읽어, 처음 실패한 뒤의 문장도 오류로 나온다. 그래서 거기서는 원천 확인을 보내지 않고
+ *     확인하지 않았다고 적는다. 확인이 실패하면 확인이 없을 때 답하던 문장까지 실패한다.</li>
+ *     <li>답한 문장이 하나도 없고 실패한 문장이 있으면 오류로 끝낸다(감사 기록에 ERROR로 남게).</li>
+ *     <li>빈 행은 "없다"는 뜻일 때만 준다. 원천이 꺼졌거나 이 로그인에 숨기면 서버는 오류 없이 빈 행을 주므로, 문장 전에 원천을 확인한다
+ *     ({@code diag/sourceChecks.sql}, 스크립트의 {@code source}). 확인에서 막힌 문장은 돌리지 않고, 일부만 보이면 돌리되, 둘 다 이유를
+ *     {@link DiagnosticReport}에 적는다. 실패한 문장도 거기에 적는다. 확인 자체가 실패하면(권한 없음) 행이 다가 아닐 수 있다고 적는다.</li>
  *     <li>해석이 필요한 결과(블로킹 트리, 교착 상태 XML, 계획 XML, 줄 번호)는 {@link DiagnosticPostProcessor}가 다듬는다.</li>
  *     <li>SQL 자원은 도구 ID의 파일이다. 합친 도구는 인수로 자원을 고른다: {@code getTopQueries}의 {@code source=queryStore}는
  *     {@code getQueryStoreTopQueries.sql}(26.1.0 전에는 따로 있던 도구). SQL Server 에이전트 작업 기록은 {@code getAgentJobHistory}가 맡아
@@ -66,6 +72,7 @@ import java.util.stream.Collectors;
  * - 2026-12-27 저장점이 없는 서버에 저장점을 보내지 않음. 그 실패로 도구의 문장이 모두 실패했다
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  * - 2026-12-27 드라이버가 글 없이 던진 오류도 결과에 말로 적음({@link AIToolExecutor#getMessage}) (작업 773)
+ * - 2026-12-27 원천이 꺼졌거나 안 보이면 빈 행 대신 "확인하지 못했다"와 이유 (작업 893, docs/chromite/ai-agent.md "확인하지 못한 것을 말하기")
  */
 public class DiagnosticSqlTool extends AgentTool {
 
@@ -75,6 +82,19 @@ public class DiagnosticSqlTool extends AgentTool {
     private static final String SOURCE_CACHE = "cache"; //$NON-NLS-1$
     private static final String SOURCE_QUERY_STORE = "queryStore"; //$NON-NLS-1$
     private static final String PARAM_SESSION = "session"; //$NON-NLS-1$
+    private static final String SOURCE_CHECKS = "sourceChecks"; //$NON-NLS-1$
+    private static final AgentLimits CHECK_LIMITS = new AgentLimits(20, 1000, AgentLimits.DEFAULT_BYTES);
+    private static final AgentLimits GRANT_LIMITS = new AgentLimits(1000, AgentLimits.DEFAULT_CELL_CHARS, AgentLimits.DEFAULT_BYTES);
+    private static final SourceProblem SOURCES_NOT_CHECKED = new SourceProblem(false, "These rows may be incomplete: whether their " +
+        "sources are on and visible to this login was not checked. This server has no savepoints, so a check that fails would end the transaction");
+
+    /**
+     * What a source check found.
+     *
+     * @param blocking the statement can't answer: it is not run
+     */
+    private record SourceProblem(boolean blocking, @NotNull String reason) {
+    }
 
     @NotNull
     @Override
@@ -101,15 +121,17 @@ public class DiagnosticSqlTool extends AgentTool {
         normalizeSession(family, args);
         AgentLimits limits = AgentLimits.of(args);
         String database = AgentArgs.getString(args, PARAM_DATABASE);
+        DiagnosticReport report = new DiagnosticReport();
         JsonObject result = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY,
             (connection, runner) -> {
-                JsonObject json = runBlock(connection, runner, context.getTool(), block, args, limits);
-                DiagnosticPostProcessor.processInSession(scriptName, connection, runner, this, context, block, args, limits, json);
+                JsonObject json = runBlock(connection, runner, context.getTool(), block, args, limits, report);
+                DiagnosticPostProcessor.processInSession(scriptName, connection, runner, this, context, block, args, limits, json, report);
                 return json;
             });
         JsonObject output = new JsonObject();
         output.addProperty("connection", container.getName());
         output.addProperty("family", family.getId());
+        report.addTo(output);
         for (Map.Entry<String, JsonElement> e : result.entrySet()) {
             output.add(e.getKey(), e.getValue());
         }
@@ -118,7 +140,9 @@ public class DiagnosticSqlTool extends AgentTool {
             block.notes().forEach(notes::add);
             output.add("notes", notes);
         }
-        return DiagnosticPostProcessor.process(scriptName, context, family, args, output);
+        DiagnosticPostProcessor.process(scriptName, family, args, output, report);
+        report.finish(output);
+        return output;
     }
 
     /**
@@ -171,9 +195,10 @@ public class DiagnosticSqlTool extends AgentTool {
     }
 
     /**
-     * Runs every statement of a block; a failed statement becomes {@code {"error":..., "requires":[...]}}.
+     * Runs every statement of a block whose sources can answer; a failed statement becomes {@code {"error":..., "requires":[...]}}.
      *
-     * @throws DBException when every statement failed
+     * @param report collects what the answer does not cover; null = the sources were already checked (follow-up queries)
+     * @throws DBException when no statement answered and one failed
      */
     @NotNull
     JsonObject runBlock(
@@ -182,14 +207,25 @@ public class DiagnosticSqlTool extends AgentTool {
         @NotNull AIFunctionDescriptor tool,
         @NotNull DiagnosticScript.Block block,
         @NotNull Map<String, Object> args,
-        @NotNull AgentLimits limits
+        @NotNull AgentLimits limits,
+        @Nullable DiagnosticReport report
     ) throws DBException {
         JsonObject result = new JsonObject();
         List<String> errors = new ArrayList<>();
+        Map<String, List<SourceProblem>> checked = new HashMap<>();
+        boolean answered = false;
         boolean savepoints = block.family() == DbFamily.POSTGRESQL && SessionSavepoints.isSupported(runner.getSession().getDataSource());
         for (DiagnosticScript.Statement statement : block.statements()) {
             if (runner.getMonitor().isCanceled()) {
                 throw new DBException("Canceled");
+            }
+            List<SourceProblem> problems = report == null
+                ? List.of()
+                : checkSources(connection, runner, tool, block, statement, args, savepoints, checked);
+            if (problems.stream().anyMatch(SourceProblem::blocking)) {
+                problems.stream().filter(SourceProblem::blocking).forEach(p -> report.addNotChecked(statement.name(), p.reason()));
+                result.add(statement.name(), DiagnosticReport.notCheckedPart());
+                continue;
             }
             AgentLimits statementLimits = new AgentLimits(
                 statement.limit() != null && args.get(AgentLimits.PARAM_LIMIT) == null ? statement.limit() : limits.maxRows(),
@@ -197,28 +233,11 @@ public class DiagnosticSqlTool extends AgentTool {
                 limits.maxBytes()
             );
             List<Object> values = bind(tool, statement.parameters(), args, statementLimits);
-            Savepoint savepoint = null;
             try {
-                if (savepoints && !connection.getAutoCommit()) {
-                    savepoint = connection.setSavepoint();
-                }
-                JsonObject table = runner.query(connection, statement.sql(), values, statementLimits, true);
-                if (block.family() == DbFamily.ORACLE) {
-                    // Oracle upper-cases unquoted aliases; the post-processors and the other families use lower case
-                    AgentJson.lowerCaseColumns(table);
-                }
-                result.add(statement.name(), table);
-                if (savepoint != null) {
-                    connection.releaseSavepoint(savepoint);
-                }
+                result.add(statement.name(), query(connection, runner, block.family(), statement.sql(), values, statementLimits, savepoints));
+                answered = true;
+                problems.forEach(p -> report.addIncomplete(statement.name(), p.reason()));
             } catch (SQLException e) {
-                if (savepoint != null) {
-                    try {
-                        connection.rollback(savepoint);
-                    } catch (SQLException ignore) {
-                        // the transaction is gone; the next statements report their own errors
-                    }
-                }
                 String message = AIToolExecutor.getMessage(e);
                 errors.add(statement.name() + ": " + message);
                 JsonObject error = AgentJson.error(message, null);
@@ -228,32 +247,182 @@ public class DiagnosticSqlTool extends AgentTool {
                     error.add("requires", requires);
                 }
                 result.add(statement.name(), error);
+                if (report != null) {
+                    report.addNotChecked(statement.name(), message);
+                }
             }
         }
-        if (!errors.isEmpty() && errors.size() == block.statements().size()) {
+        if (!errors.isEmpty() && !answered) {
             throw new DBException(String.join("; ", errors) +
                 (block.requires().isEmpty() ? "" : " (requires: " + String.join(", ", block.requires()) + ")"));
         }
         return result;
     }
 
-    /**
-     * {@link #runBlock} for follow-up queries (dependency graph levels): a failure gives an empty result.
-     */
+    // One statement. On PostgreSQL an error ends the whole transaction, so each statement has its own savepoint to go back to
     @NotNull
-    JsonObject runBlockQuietly(
+    private static JsonObject query(
         @NotNull Connection connection,
         @NotNull AgentSql.Runner runner,
-        @NotNull AIToolCallContext context,
-        @NotNull DiagnosticScript.Block block,
-        @NotNull Map<String, Object> args,
-        @NotNull AgentLimits limits
-    ) {
+        @NotNull DbFamily family,
+        @NotNull String sql,
+        @NotNull List<Object> values,
+        @NotNull AgentLimits limits,
+        boolean savepoints
+    ) throws SQLException {
+        Savepoint savepoint = savepoints && !connection.getAutoCommit() ? connection.setSavepoint() : null;
         try {
-            return runBlock(connection, runner, context.getTool(), block, args, limits);
-        } catch (DBException e) {
-            return new JsonObject();
+            JsonObject table = runner.query(connection, sql, values, limits, true);
+            if (family == DbFamily.ORACLE) {
+                // Oracle upper-cases unquoted aliases; the post-processors and the other families use lower case
+                AgentJson.lowerCaseColumns(table);
+            }
+            if (savepoint != null) {
+                connection.releaseSavepoint(savepoint);
+            }
+            return table;
+        } catch (SQLException e) {
+            if (savepoint != null) {
+                try {
+                    connection.rollback(savepoint);
+                } catch (SQLException ignore) {
+                    // the transaction is gone; the next statements report their own errors
+                }
+            }
+            throw e;
         }
+    }
+
+    /**
+     * Runs the source checks of a statement in their order, up to the first one that says the statement can't answer.
+     *
+     * @param checked what the checks of this call found so far: the statements of a block share checks
+     */
+    @NotNull
+    private static List<SourceProblem> checkSources(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull AIFunctionDescriptor tool,
+        @NotNull DiagnosticScript.Block block,
+        @NotNull DiagnosticScript.Statement statement,
+        @NotNull Map<String, Object> args,
+        boolean savepoints,
+        @NotNull Map<String, List<SourceProblem>> checked
+    ) throws DBException {
+        if (block.family() == DbFamily.POSTGRESQL && !savepoints && !statement.sources().isEmpty() && !isAutoCommit(connection)) {
+            return List.of(SOURCES_NOT_CHECKED);
+        }
+        List<SourceProblem> problems = new ArrayList<>();
+        for (String source : statement.sources()) {
+            List<SourceProblem> found = checked.get(source);
+            if (found == null) {
+                found = checkSource(connection, runner, tool, block, source, args, savepoints);
+                checked.put(source, found);
+            }
+            problems.addAll(found);
+            if (found.stream().anyMatch(SourceProblem::blocking)) {
+                break;
+            }
+        }
+        return problems;
+    }
+
+    @NotNull
+    private static List<SourceProblem> checkSource(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull AIFunctionDescriptor tool,
+        @NotNull DiagnosticScript.Block block,
+        @NotNull String source,
+        @NotNull Map<String, Object> args,
+        boolean savepoints
+    ) throws DBException {
+        DiagnosticScript script = DiagnosticScript.load(SOURCE_CHECKS);
+        DiagnosticScript.Block checks = script == null ? null : script.getBlock(block.family());
+        DiagnosticScript.Statement check = checks == null ? null : checks.statements().stream()
+            .filter(s -> s.name().equals(source))
+            .findFirst()
+            .orElse(null);
+        if (check == null) {
+            throw new DBException("No source check '" + source + "' for " + block.family().getDisplayName());
+        }
+        try {
+            JsonArray rows = DiagnosticPostProcessor.rows(query(connection, runner, block.family(), check.sql(),
+                bind(tool, check.parameters(), args, CHECK_LIMITS), CHECK_LIMITS, savepoints));
+            List<SourceProblem> found = new ArrayList<>();
+            if (rows != null) {
+                for (JsonElement r : rows) {
+                    JsonObject row = r.getAsJsonObject();
+                    String privilege = DiagnosticPostProcessor.str(row, "unless_granted");
+                    if (privilege != null && isGranted(connection, runner, privilege, DiagnosticPostProcessor.str(row, "granted_on"))) {
+                        continue;
+                    }
+                    found.add(new SourceProblem(DiagnosticReport.NOT_CHECKED.equals(DiagnosticPostProcessor.str(row, "result")),
+                        CommonUtils.notEmpty(DiagnosticPostProcessor.str(row, "reason"))));
+                }
+            }
+            return found;
+        } catch (SQLException e) {
+            return List.of(new SourceProblem(false, "These rows may be incomplete: " + AIToolExecutor.getMessage(e) +
+                (block.requires().isEmpty() ? "" : " (requires: " + String.join(", ", block.requires()) + ")")));
+        }
+    }
+
+    private static boolean isAutoCommit(@NotNull Connection connection) throws DBException {
+        try {
+            return connection.getAutoCommit();
+        } catch (SQLException e) {
+            throw new DBException("Can't read the commit mode", e);
+        }
+    }
+
+    /**
+     * MySQL and MariaDB: whether the login, itself or through an active role, has a privilege on every database, or on the
+     * given one. {@code SHOW GRANTS} without a name lists the grants of the active roles too, also of the roles granted to them.
+     *
+     * @param database null = on every database; a privilege revoked or denied on some then does not count
+     */
+    private static boolean isGranted(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull String privilege,
+        @Nullable String database
+    ) throws SQLException {
+        JsonArray rows = DiagnosticPostProcessor.rows(runner.query(connection, "SHOW GRANTS", List.of(), GRANT_LIMITS, true));
+        boolean granted = false;
+        if (rows != null) {
+            for (JsonElement r : rows) {
+                for (Map.Entry<String, JsonElement> column : r.getAsJsonObject().entrySet()) {
+                    // GRANT SELECT, INSERT ON *.* TO ..., REVOKE SELECT ON `db`.* FROM ... (MySQL), DENY ... (MariaDB)
+                    String grant = column.getValue().isJsonNull() ? "" : column.getValue().getAsString();
+                    int verbEnd = grant.indexOf(' ');
+                    int listEnd = grant.indexOf(" ON ");
+                    int placeEnd = grant.indexOf(".* ", Math.max(listEnd, 0));
+                    if (verbEnd < 0 || listEnd < verbEnd || placeEnd < 0 || !names(grant.substring(verbEnd + 1, listEnd), privilege)) {
+                        continue;
+                    }
+                    String place = grant.substring(listEnd + 4, placeEnd).replace("`", "").replace("\"", "");
+                    boolean concerned = place.equals("*") || place.equals(database);
+                    if (!grant.startsWith("GRANT ")) {
+                        if (concerned || database == null) {
+                            return false;
+                        }
+                    } else if (concerned) {
+                        granted = true;
+                    }
+                }
+            }
+        }
+        return granted;
+    }
+
+    private static boolean names(@NotNull String privileges, @NotNull String privilege) {
+        for (String name : privileges.split(",")) {
+            if (name.trim().equals(privilege) || name.trim().equals("ALL PRIVILEGES")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @NotNull

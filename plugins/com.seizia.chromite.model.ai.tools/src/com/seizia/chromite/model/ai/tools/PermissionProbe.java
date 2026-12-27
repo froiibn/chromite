@@ -43,6 +43,8 @@ import java.util.regex.Pattern;
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): SQL 자원 이름 checkDiagnosticAccess, Query Store 상위 쿼리는 getTopQueries
  * - 2026-12-04 SQL Server의 {@code msdb_jobs} 검사를 지움: 그것이 열던 {@code getJobHistory}의 SQL Server 블록이 26.2.0에서 없어졌다.
  *   에이전트 작업 기록 권한은 {@code msdb_agent}가 본다
+ * - 2026-12-27 권한과 도구의 짝을 도구가 읽는 뷰에 맞춤: 인덱스 사용 통계는 서버 권한(SQL Server), PROCESS와 performance_schema는 서버에 직접
+ *   물어봄({@code SHOW GRANTS}의 행을 풀지 않고 뷰가 답하는지를 봄), PostgreSQL 로그 파일은 함수 실행 권한 (작업 893)
  * - 2026-12-27 MariaDB의 {@code SHOW GRANTS}가 주는 암호 해시({@code IDENTIFIED BY PASSWORD})를 답에서 뺌 (작업 846)
  */
 final class PermissionProbe {
@@ -127,12 +129,14 @@ final class PermissionProbe {
         List<Check> checks = new ArrayList<>();
         switch (family) {
             case SQLSERVER -> {
-                checks.add(new Check("view_server_state", "VIEW SERVER STATE: server-wide DMVs (sessions, requests, waits, plan cache, XE)",
+                checks.add(new Check("view_server_state", "VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022): server-wide DMVs " +
+                    "(sessions, requests, waits, plan cache, index usage, XE)",
                     List.of("listSessions", "getBlockingChain", "listLocks", "listOpenTransactions", "getLongRunningQueries",
-                        "getWaitStats", "getTopQueries", "getCachedPlans", "getRoutineStats", "getMissingIndexes", "getDeadlocks", "killSession")));
-                checks.add(new Check("view_database_state", "VIEW DATABASE STATE: index usage, physical stats, statistics properties, Query Store",
-                    List.of("getIndexUsage", "getUnusedIndexes", "getIndexFragmentation", "getTableStatistics", "getSpaceUsage",
-                        "getTopQueries", "getQueryStoreRegressions", "getQueryStoreForcedPlans")));
+                        "getWaitStats", "getTopQueries", "getCachedPlans", "getRoutineStats", "getMissingIndexes", "getIndexUsage", "getUnusedIndexes",
+                        "getDeadlocks", "getSpaceUsage", "killSession")));
+                checks.add(new Check("view_database_state", "VIEW DATABASE STATE: physical stats, table sizes, Query Store",
+                    List.of("getIndexFragmentation", "getTableStatistics", "getTopQueries with source=queryStore", "getQueryStoreRegressions",
+                        "getQueryStoreForcedPlans")));
                 checks.add(new Check("showplan", "SHOWPLAN: estimated and actual plans",
                     List.of("explainQuery", "getActualPlan", "comparePlans")));
                 checks.add(new Check("view_definition", "VIEW DEFINITION: routine source and dependencies of objects you do not own",
@@ -146,11 +150,12 @@ final class PermissionProbe {
             }
             case POSTGRESQL -> {
                 checks.add(new Check("pg_read_all_stats", "pg_monitor / pg_read_all_stats: query text and state of other users' sessions",
-                    List.of("listSessions", "getBlockingChain", "listOpenTransactions", "getLongRunningQueries")));
+                    List.of("listSessions", "getBlockingChain", "listOpenTransactions", "getLongRunningQueries", "getWaitStats")));
                 checks.add(new Check("ext_pg_stat_statements", "pg_stat_statements extension installed in this database",
                     List.of("getTopQueries", "getRoutineStats")));
                 checks.add(new Check("pg_signal_backend", "pg_signal_backend or superuser: end other users' sessions", List.of("killSession")));
-                checks.add(new Check("pg_read_server_files", "pg_read_server_files or superuser, and logging_collector on: read the server log",
+                checks.add(new Check("read_server_log", "superuser, or EXECUTE on pg_current_logfile, pg_stat_file and pg_read_file, and " +
+                    "logging_collector on: read the server log",
                     List.of("getErrorLog")));
                 checks.add(new Check("ext_pgstattuple", "pgstattuple extension: exact bloat/fragmentation", List.of("getIndexFragmentation")));
                 checks.add(new Check("ext_hypopg", "hypopg extension: hypothetical indexes", List.of("whatIfIndex")));
@@ -162,6 +167,11 @@ final class PermissionProbe {
                     List.of("listSessions", "getBlockingChain", "listLocks", "listOpenTransactions", "getLongRunningQueries", "getDeadlocks")));
                 checks.add(new Check("performance_schema", "performance_schema enabled (MariaDB: off by default)",
                     List.of("getTopQueries", "getWaitStats", "getRoutineStats", "getIndexUsage", "getUnusedIndexes")));
+                checks.add(new Check("performance_schema_select", "SELECT on performance_schema",
+                    family == DbFamily.MARIADB
+                        ? List.of("getTopQueries", "getWaitStats", "getRoutineStats", "getIndexUsage", "getUnusedIndexes")
+                        : List.of("getTopQueries", "getWaitStats", "getRoutineStats", "getIndexUsage", "getUnusedIndexes", "listLocks",
+                            "getBlockingChain", "getErrorLog")));
                 checks.add(new Check("CONNECTION_ADMIN", "SUPER or CONNECTION_ADMIN: end other users' sessions", List.of("killSession")));
             }
             case ORACLE -> {
@@ -172,7 +182,8 @@ final class PermissionProbe {
                 checks.add(new Check("alert_log", "SELECT on V$DIAG_ALERT_EXT, which SELECT_CATALOG_ROLE does not include " +
                     "(as SYS: GRANT SELECT ON SYS.V_$DIAG_ALERT_EXT TO <user>)", List.of("getErrorLog", "getDeadlocks")));
                 checks.add(new Check("ALTER SYSTEM", "ALTER SYSTEM: end sessions", List.of("killSession")));
-                checks.add(new Check("dba_views", "DBA_* views (DBA role): tablespaces, all users", List.of("getSpaceUsage", "getDatabaseSizes", "listPrincipals")));
+                checks.add(new Check("dba_views", "DBA_* views (SELECT_CATALOG_ROLE or SELECT ANY DICTIONARY): tablespaces, segments, index usage, roles",
+                    List.of("getSpaceUsage", "getDatabaseSizes", "getUnusedIndexes", "listPrincipals")));
             }
             default -> {
             }
@@ -194,7 +205,7 @@ final class PermissionProbe {
                 return switch (check) {
                     case "pg_read_all_stats" -> superuser || is(facts, "pg_read_all_stats") || is(facts, "pg_monitor");
                     case "pg_signal_backend" -> superuser || is(facts, "pg_signal_backend");
-                    case "pg_read_server_files" -> (superuser || is(facts, "pg_read_server_files")) && is(facts, "logging_collector");
+                    case "read_server_log" -> (superuser || is(facts, check)) && is(facts, "logging_collector");
                     default -> is(facts, check);
                 };
             }
@@ -202,8 +213,7 @@ final class PermissionProbe {
                 boolean all = is(facts, "grant:ALL PRIVILEGES");
                 return switch (check) {
                     case "CONNECTION_ADMIN" -> all || is(facts, "grant:SUPER") || is(facts, "grant:CONNECTION_ADMIN");
-                    case "performance_schema" -> is(facts, "performance_schema");
-                    default -> all || is(facts, "grant:" + check);
+                    default -> is(facts, check);
                 };
             }
             case ORACLE -> {
@@ -211,7 +221,7 @@ final class PermissionProbe {
                     case "vdollar" -> is(facts, "vdollar");
                     case "alert_log" -> is(facts, "alert_log");
                     case "ALTER SYSTEM" -> is(facts, "priv:ALTER SYSTEM");
-                    case "dba_views" -> is(facts, "role:DBA") || is(facts, "priv:SELECT ANY DICTIONARY");
+                    case "dba_views" -> is(facts, "role:DBA") || is(facts, "role:SELECT_CATALOG_ROLE") || is(facts, "priv:SELECT ANY DICTIONARY");
                     default -> false;
                 };
             }

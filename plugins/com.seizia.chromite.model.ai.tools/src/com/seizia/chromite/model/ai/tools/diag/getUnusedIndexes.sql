@@ -1,5 +1,6 @@
 -- getUnusedIndexes: indexes with writes but no reads since start, and duplicate key lists
 -- @family: sqlserver
+-- @source: place definition
 -- @requires: VIEW SERVER STATE
 -- @note: Usage counters reset when the server restarts; check the server uptime (getServerInfo) before dropping anything.
 -- @statement: unused
@@ -27,8 +28,10 @@ FROM keys a JOIN keys b ON b.object_id = a.object_id AND b.index_id <> a.index_i
 WHERE (a.key_list = b.key_list AND a.index_id > b.index_id) OR (b.key_list LIKE a.key_list + ',%')
 
 -- @family: postgresql
+-- @source: place
 -- @note: Counters are since the last statistics reset (pg_stat_reset); unique and primary-key indexes are excluded.
 -- @statement: unused
+-- @source: counters
 SELECT s.schemaname || '.' || s.relname AS table_name, s.indexrelname AS index_name, s.idx_scan,
        pg_relation_size(s.indexrelid) / 1048576 AS index_mb, pg_get_indexdef(s.indexrelid) AS definition
 FROM pg_stat_user_indexes s JOIN pg_index x ON x.indexrelid = s.indexrelid
@@ -43,14 +46,17 @@ GROUP BY x.indrelid, x.indkey::text, x.indclass::text, coalesce(x.indexprs::text
 HAVING count(*) > 1
 
 -- @family: mysql
--- @requires: performance_schema enabled (unused statement)
+-- @source: place
+-- @requires: SELECT on performance_schema, which must be enabled (unused statement)
 -- @statement: unused
+-- @source: performance_schema index_reads
 SELECT CONCAT(OBJECT_SCHEMA, '.', OBJECT_NAME) AS table_name, INDEX_NAME AS index_name, COUNT_WRITE AS writes
 FROM performance_schema.table_io_waits_summary_by_index_usage
 WHERE INDEX_NAME IS NOT NULL AND INDEX_NAME <> 'PRIMARY' AND COUNT_READ = 0
   AND OBJECT_SCHEMA = COALESCE(${schema}, DATABASE())
 ORDER BY COUNT_WRITE DESC
 -- @statement: duplicates
+-- @source: tables
 SELECT CONCAT(a.TABLE_SCHEMA, '.', a.TABLE_NAME) AS table_name, a.INDEX_NAME AS index_name, b.INDEX_NAME AS duplicate_of, a.cols AS key_columns
 FROM (SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS cols
       FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = COALESCE(${schema}, DATABASE()) GROUP BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME) a
@@ -60,9 +66,11 @@ JOIN (SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, GROUP_CONCAT(COLUMN_NAME ORDE
 WHERE (a.cols = b.cols AND a.INDEX_NAME > b.INDEX_NAME) OR b.cols LIKE CONCAT(a.cols, ',%')
 
 -- @family: oracle
+-- @source: place
 -- @requires: SELECT on DBA_INDEX_USAGE, DBA_SEGMENTS and V$SQL_PLAN (SELECT_CATALOG_ROLE or SELECT ANY DICTIONARY)
 -- @note: Index usage tracking (DBA_INDEX_USAGE, Oracle 12.2+, no pack needed) samples executions and writes them about every 15 minutes, so a recently used index can still show here; in_cached_plan = 1 means a plan in the shared pool uses it. Unique and primary-key indexes are excluded. Schema default: the current schema.
 -- @statement: unused
+-- @source: index_usage
 SELECT i.table_owner || '.' || i.table_name AS table_name, i.owner || '.' || i.index_name AS index_name, i.index_type,
        i.num_rows, ROUND(sg.bytes / 1048576, 1) AS index_mb, u.total_access_count, u.last_used,
        CASE WHEN EXISTS (SELECT 1 FROM v$sql_plan p WHERE p.object_owner = i.owner AND p.object_name = i.index_name) THEN 1 ELSE 0 END AS in_cached_plan

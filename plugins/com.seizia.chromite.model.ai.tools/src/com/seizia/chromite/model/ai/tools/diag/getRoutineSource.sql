@@ -1,5 +1,6 @@
 -- getRoutineSource: routine/trigger/view source (numbered by DiagnosticPostProcessor) and parameters
 -- @family: sqlserver
+-- @source: object source_text
 -- @requires: VIEW DEFINITION on the object
 -- @statement: routine
 -- @maxCellChars: 1000000
@@ -27,6 +28,7 @@ WHERE p.object_id = OBJECT_ID(${object})
 ORDER BY p.parameter_id
 
 -- @family: postgresql
+-- @source: object
 -- @statement: routine
 -- @maxCellChars: 1000000
 SELECT
@@ -75,6 +77,7 @@ WHERE c.relkind IN ('v', 'm')
   AND (n.nspname || '.' || c.relname = ${object} OR (c.relname = ${object} AND n.nspname = ANY (current_schemas(false))))
 
 -- @family: mysql
+-- @source: object
 -- @statement: routine
 -- @maxCellChars: 1000000
 SELECT ROUTINE_SCHEMA AS schema_name, ROUTINE_NAME AS name, ROUTINE_TYPE AS type_desc, DTD_IDENTIFIER AS result_type,
@@ -104,6 +107,7 @@ WHERE TABLE_NAME = SUBSTRING_INDEX(${object}, '.', -1)
   AND TABLE_SCHEMA = IF(LOCATE('.', ${object}) > 0, SUBSTRING_INDEX(${object}, '.', 1), DATABASE())
 
 -- @family: oracle
+-- @source: object
 -- @statement: routine
 -- @limit: 20000
 SELECT owner AS schema_name, name, type AS type_desc, line, text

@@ -1,5 +1,6 @@
 -- getDatabaseSizes: size of every database (data and log)
 -- @family: sqlserver
+-- @source: file_sizes
 -- @requires: VIEW ANY DEFINITION (sys.master_files of all databases)
 SELECT d.name AS database_name, d.state_desc, d.recovery_model_desc,
        CAST(SUM(CASE WHEN mf.type = 0 THEN mf.size END) * 8.0 / 1024 AS decimal(18, 1)) AS data_mb,
@@ -11,6 +12,7 @@ GROUP BY d.name, d.state_desc, d.recovery_model_desc
 ORDER BY total_mb DESC
 
 -- @family: postgresql
+-- @source: databases
 SELECT datname AS database_name, pg_database_size(datname) / 1048576 AS total_mb, datallowconn, datconnlimit,
        pg_encoding_to_char(encoding) AS encoding, datcollate AS collation
 FROM pg_database
@@ -18,6 +20,7 @@ WHERE NOT datistemplate AND has_database_privilege(datname, 'CONNECT')
 ORDER BY 2 DESC
 
 -- @family: mysql
+-- @source: tables
 SELECT TABLE_SCHEMA AS database_name, ROUND(SUM(DATA_LENGTH) / 1048576, 1) AS data_mb, ROUND(SUM(INDEX_LENGTH) / 1048576, 1) AS index_mb,
        ROUND(SUM(DATA_FREE) / 1048576, 1) AS free_mb, ROUND(SUM(DATA_LENGTH + INDEX_LENGTH) / 1048576, 1) AS total_mb, COUNT(*) AS tables
 FROM information_schema.TABLES
