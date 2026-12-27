@@ -20,7 +20,6 @@ package com.seizia.chromite.model.impl.jdbc.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDContentCached;
 import com.seizia.chromite.model.data.DBDContentStorage;
@@ -31,7 +30,6 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSTypedObject;
-import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.MimeTypes;
 
 import java.io.*;
@@ -48,12 +46,12 @@ import java.util.Arrays;
  * 변경 이력:
  * - 2026-12-19 Chromite: 형식의 {@link IllegalArgumentException}을 {@link DBCException}으로 알림. 전에는 형식이 아닌 글자도 다른 바이트로
  *   읽혔다(결함 492, docs/chromite/swing-grid-column-filters.md "이진 값")
+ * - 2026-12-28 Chromite: {@link #updateContents}가 스트림을 끝까지 읽음. 글은 길이가 글자 수라, 그만큼의 바이트만 읽어 ASCII가 아닌 글자가 있는
+ *   글의 끝이 말없이 잘렸다(작업 1000, docs/chromite/swing-data-transfer.md "이진 열에 넣는 글")
  *
  * @author Serge Rider
  */
 public class JDBCContentBytes extends JDBCContentAbstract implements DBDContentStorage, DBDContentCached {
-
-    private static final Log log = Log.getLog(JDBCContentBytes.class);
 
     private final byte[] originalData;
     private byte[] data;
@@ -149,22 +147,13 @@ public class JDBCContentBytes extends JDBCContentAbstract implements DBDContentS
         if (storage == null) {
             data = null;
         } else {
-            try {
-                InputStream is = storage.getContentStream();
-                try {
-                    byte[] newData = new byte[(int)storage.getContentLength()];
-                    int count = is.read(newData);
-                    if (count != newData.length) {
-                        log.warn("Actual content length (" + count + ") is less than declared (" + newData.length + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    }
-                    if (data != null && Arrays.equals(data, newData)) {
-                        return false;
-                    }
-                    data = newData;
+            // Read to the end: the declared length of a text is in characters
+            try (InputStream is = storage.getContentStream()) {
+                byte[] newData = is.readAllBytes();
+                if (data != null && Arrays.equals(data, newData)) {
+                    return false;
                 }
-                finally {
-                    ContentUtils.close(is);
-                }
+                data = newData;
             }
             catch (IOException e) {
                 throw new DBCException("IO error while reading content", e);

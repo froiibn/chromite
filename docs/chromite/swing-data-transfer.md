@@ -1733,6 +1733,29 @@ SQL Server 2022, 5행 CSV, 트리거가 id 3을 거절. 저장된 행은 두 번
 값은 드라이버의 일괄 처리로 넣은 것과 서버에서 비교해 같다: `varchar`·`nvarchar(max)`·`varbinary(max)`·`varchar(max)`·`datetime2`·`datetimeoffset`·`time`·`date`·`smalldatetime`·`money`·`decimal`·`bit`·`uniqueidentifier`·`float`·`real`·`bigint`와
 NULL 300행, 열 200개 300행, 열 1,020개 70행, 자동 생성 열 옮기기(`IDENTITY_INSERT`) 150행, 모든 열이 NULL인 70행. 중복 행 건너뛰기, Retry, 몇 행마다 커밋, 취소는 전과 같다. `@@ROWCOUNT`를 보거나 임시 테이블을 쓰는 트리거는 행마다 1행으로 실행된다.
 
+## 이진 열에 넣는 글 (2026-12-28, 작업 1000)
+
+- 증상: 다른 연결의 JSON, XML, CLOB 값을 이진 열(`bytea`, `LONGBLOB`, `varbinary`, SQLite `BLOB`)로 옮기면, ASCII가 아닌 글자가 하나라도 있는 글은 끝이 잘렸다. `{"a":"가나"}`는 `{"a":"가`가 되었다.
+  오류도 알림도 없었다. 열이 이진인 줄 모르고 만나는 경우도 있다: XML 열은 MySQL과 MariaDB의 새 테이블에서 `LONGBLOB`이 되고, Oracle `XMLTYPE`은 SQL Server에서 `varbinary(2000)`이 된다.
+- 원인: 메모리에 든 글의 `getContentLength()`는 글자 수인데 `JDBCContentBytes.updateContents`가 그만큼의 바이트만 읽었다. 파일에 둔 긴 CLOB(10,000자부터)은 길이가 바이트 수라 잘리지 않았다.
+- 고침
+  - `JDBCContentBytes.updateContents`가 스트림을 끝까지 읽는다.
+  - `JDBCContentBLOB`은 길이를 받아야 하는 드라이버에 스트림을 세어 바이트 수를 준다(`ContentUtils.calculateContentLength`). 길이 없는 메서드가 있는 드라이버는 전과 같다.
+- 바이트의 문자 집합
+  - 드라이버가 글로 준 값(PostgreSQL과 MySQL의 JSON, SQLite의 글)과 CLOB은 원본 연결의 `content.hex.encoding`(Options > Binary and LOB)을 쓴다. 기본값은 UTF-8이고 PC의 설정을 따르지 않는다.
+  - XML은 늘 UTF-8이다.
+- 다른 곳에서 쓰는 길이는 버퍼의 크기, 진행 표시, 메모리와 파일을 가르는 기준이라 값이 달라지지 않는다. Base64로 쓰는 내보내기는 이진 값만 그 길로 가고, 이진 값의 길이는 바이트 수다.
+- 확인
+  - PostgreSQL `json`, MySQL `json`, SQL Server `xml`, Oracle `clob`, SQLite의 글을 PostgreSQL, MariaDB, SQL Server, Oracle, SQLite의 이진 열로 보내 길이와 끝 바이트를 맞췄다.
+    1~4바이트 글자, 60,000바이트와 100,000바이트의 글, 빈 글, NULL이다. Oracle은 빈 글을 NULL로 저장한다.
+  - SQL Server끼리와 Oracle끼리 같은 연결 안에서는 서버가 형식이 맞지 않는다고 거절한다. 잘리지 않는다.
+  - XML을 새 테이블로: MySQL, MariaDB, SQL Server(원본이 Oracle), SQLite.
+  - 결과 격자의 파일 불러오기와 위 행 복사, CSV 가져오기, Agent의 `copyTable`은 이 길을 쓰지 않는다. 고치기 전에도 잘리지 않았다.
+  - CSV, JSON, 텍스트, XML, DbUnit 내보내기의 Base64와 16진수(DbUnit은 Base64만, 텍스트는 SQLite에서만).
+- 남은 것
+  - `content.hex.encoding`을 UTF-8이 아닌 것으로 바꾸면 그 문자 집합에 없는 글자는 이진 열에 `?`로 들어가고 알리지 않는다.
+  - 길이를 받아야 하는 드라이버는 실제 드라이버가 아니라 같은 오류를 내는 가짜 문장으로 확인했다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -2108,3 +2131,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1의 기하 열, 모든 DB의 글자·숫자·날짜 열로 가는 전송, SQL 생성과 SQL 내보내기
 - 2026-12-28 SQL Server 트리거의 결과 뒤에 온 오류를 읽음. 거절된 행이 없는데도 전송이 성공으로 끝났고 행 수도 트리거의 것이었다(작업 959, `chromite/task-959-trigger-answers`), 위 "트리거가 결과를 내는 테이블". 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: SQL Server(Azure, Fabric, Babelfish 포함)로 보내는 데이터 전송과 CSV 가져오기. 특히 트리거가 있는 테이블과 뷰, 여러 행 INSERT, 값을 글자로 쓰는 INSERT
+- 2026-12-28 다른 연결의 JSON, XML, CLOB을 이진 열에 넣을 때 끝이 잘리지 않음(작업 1000, `chromite/task-1000-content-bytes`), 위 "이진 열에 넣는 글". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 모든 DB의 이진 열로 가는 데이터 전송
