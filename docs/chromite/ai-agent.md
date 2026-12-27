@@ -144,6 +144,7 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
   나눠, `Sales`를 쓴 뒤 `sales`를 부르면 `Sales`에서 실행됐다.
 - 세션의 DB를 바꿀 수 없는 드라이버(그 밖의 DB)에 다른 DB를 `database`로 주면 거절한다. 전에는 조용히 지금 DB에서 실행했다. 문맥도 드라이버도 지금 DB를 말하지 못하면 비교할 수 없어
   쿼리 창처럼 실행한다. 그 밖의 DB에서 지금 DB·스키마 이름이 없던 세션이 옮겨졌는지도 알 수 없다(이름이 없는 것과 모르는 것을 가릴 수 없다).
+- 공유 세션에서 에이전트가 실행한 `SET autocommit`은 사용자 세션에 남고, 쿼리 창이 바뀐 커밋 방식을 따른다([transactions.md](transactions.md) "입력한 SET autocommit").
 - "단일 연결" 연결의 공유 세션은 옮기지 않는다(아래 "공유 세션의 DB·스키마"). 그 세션에서는 `runSql`의 `USE`가 사용자 세션에 남는다: 사용자가 확인하고 실행한 문장이고, 되돌리면
   에이전트가 사용자 세션을 옮기는 것이 된다. 인수 없는 호출은 세션의 지금 자리에서 실행되고, `getCurrentDatabase`가 그 자리를 말한다.
   쓰는 호출(`NATIVE`, `ATOMIC`)이 끝나면 실패하거나 취소됐어도 그 세션의 DB·스키마를 서버에서 다시 읽어 모델에 알린다(작업 855, 쿼리 창이 실행 뒤에 하는 것과 같음). 전에는 모델이
@@ -4292,6 +4293,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 2026-12-28 작업 1003(`chromite/task-1003-empty-text`): `copyTable`이 빈 글을 이진 열과 SQL Server `sql_variant`에도 넣음. NULL이 되었다. 위 "복사하고 내보내는 값". `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 997(`chromite/task-997-sqlite-mixed-blob`): SQLite의 값을 칸마다 그 형식으로 읽음(위 "SQLite의 섞인 열"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 행을 돌려주는 모든 도구(`sampleRows`, `runReadOnlySql`, `runSql` 등, 채팅과 MCP)
+- 2026-12-28 작업 988(`chromite/task-988-typed-commit-mode`): 공유 세션의 `SET autocommit`을 쿼리 창이 따름([transactions.md](transactions.md) "입력한 SET autocommit"). `model.ai.tools`의 `AgentSql`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: "단일 연결" 연결의 `runSql`·`runScript`
 - 2026-12-28 작업 996(`chromite/task-996-mariadb-uuid`): MariaDB의 `uuid` 열에 값을 넣음(위 "MariaDB의 uuid 열"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`(채팅과 MCP)
 - 2026-12-28 작업 989(`chromite/task-989-binary-text`): 이진 열에 주는 글을 바이트로 읽음(위 "이진 열에 주는 글"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.

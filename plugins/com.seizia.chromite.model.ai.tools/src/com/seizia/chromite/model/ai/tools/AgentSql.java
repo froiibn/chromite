@@ -256,6 +256,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   오류를 내는데 그 문장에 대해서는 아무 말도 없었다 (작업 907, docs/chromite/ai-agent.md "답 없이 끝난 문장")
  * - 2026-12-27 {@link #cancelRunning}이 실행 중인 스크립트도 끝냄({@link #runScript}). 전에는 문장만 멈춰, 오류를 무시하는 스크립트가 다음 문장으로 갔다
  *   (작업 910, docs/chromite/ai-agent.md "취소된 스크립트")
+ * - 2026-12-28 공유 세션에서 {@code SET autocommit}이 바꾼 방식을 사용자의 창이 따름({@link JDBCExecutionContext#takeTypedCommitMode}). 창은 자동 커밋을
+ *   보이는데 세션은 수동 커밋이어서, 사용자의 다음 변경이 커밋되지 않은 채 보이지 않았다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
  */
 public final class AgentSql {
 
@@ -790,7 +792,8 @@ public final class AgentSql {
                     try {
                         return mode == Mode.ATOMIC ? runWithoutOwnTransaction(connection, runner, work) : work.run(connection, runner);
                     } finally {
-                        if (!autoCommit) {
+                        // A SET autocommit of the call switched the session: the mode it left counts
+                        if (runner.typedAutoCommit == null ? !autoCommit : !runner.typedAutoCommit) {
                             recordSharedWork(agentContext.context, runner, mode, start);
                         }
                         DBCExecutionContextDefaults<?, ?> defaults = agentContext.context.getContextDefaults();
@@ -2148,6 +2151,9 @@ public final class AgentSql {
         private int endedStarted;
         private int endedReads;
         private long endedTime;
+        // The commit mode that a text of the call switched the shared session to, or null
+        @Nullable
+        private Boolean typedAutoCommit;
         // A statement of the call that may change data ended without the server's answer (checkAnswer)
         private boolean unanswered;
         // cancelQuery was called for the script that this runner runs (cancelRunning)
@@ -2241,7 +2247,7 @@ public final class AgentSql {
             startedBefore = started;
             lastError = null;
             awaitConnection();
-            JDBCTransactionRestore.End end = null;
+            boolean ended = false;
             try (Statement statement = parameters == null ? connection.createStatement() : prepare(connection, sql, parameters)) {
                 startTracking(statement);
                 Throwable thrown = null;
@@ -2285,7 +2291,7 @@ public final class AgentSql {
                     throw e;
                 } finally {
                     Throwable error = thrown != null ? thrown : report.errors.isEmpty() ? null : report.errors.getFirst();
-                    end = endTracking(statement, sql, error);
+                    ended = endTracking(statement, sql, error);
                     if (rowChange != null) {
                         List<Long> counts = new ArrayList<>();
                         report.updateCounts.forEach(count -> counts.add(count.getAsLong()));
@@ -2312,9 +2318,9 @@ public final class AgentSql {
                 }
                 throw failure(report, messages, sql);
             }
-            if (end == null && report.updateCounts.isEmpty() && !context.getDataSource().getSQLDialect().isTransactionModifyingQuery(sql)) {
+            if (!ended && report.updateCounts.isEmpty() && !context.getDataSource().getSQLDialect().isTransactionModifyingQuery(sql)) {
                 // Read only, by the rule of the query manager's record (no update count, not a data-changing statement); a
-                // statement that ended the transaction belongs to the ended one
+                // statement that ended the transaction or switched the commit mode belongs to what was before
                 reads++;
             }
             JsonObject result = new JsonObject();
@@ -2658,26 +2664,27 @@ public final class AgentSql {
         /**
          * Ends the span of a statement. When the statement ended the session's transaction and the context recorded the end
          * (on SQLite after it began a transaction again, {@link JDBCTransactionRestore}), what the call ran so far is in the
-         * ended transaction: the record of the shared session counts only what follows ({@link #recordSharedWork}).
+         * ended transaction: the record of the shared session counts only what follows ({@link #recordSharedWork}). The same after
+         * a text that switched the shared session's commit mode: all before it was committed, or is now.
          *
          * @param sql   the statement's text, or null for a statement the tool ran itself ({@link #track})
          * @param error the statement's error, or null
-         * @return how the statement ended the transaction, or null
+         * @return whether the statement ended the transaction or switched the commit mode
          */
-        @Nullable
-        private JDBCTransactionRestore.End endTracking(
+        private boolean endTracking(
             @NotNull Statement statement,
             @Nullable String sql,
             @Nullable Throwable error
         ) {
             Set<StatementBlock> statements = running.computeIfAbsent(container.getId(), id -> ConcurrentHashMap.newKeySet());
-            JDBCTransactionRestore.End end = null;
+            boolean ended = false;
             for (StatementBlock block : List.copyOf(statements)) {
                 if (block.statement == statement) {
                     statements.remove(block);
-                    JDBCTransactionRestore.End blockEnd = block.ended(sql, error);
-                    if (blockEnd != null) {
-                        end = blockEnd;
+                    ended |= block.ended(sql, error, !agentContext.isolated) != null;
+                    if (block.typedAutoCommit != null) {
+                        typedAutoCommit = block.typedAutoCommit;
+                        ended = true;
                     }
                 }
             }
@@ -2686,12 +2693,12 @@ public final class AgentSql {
                 agentContext.settingsPending = SQLAffectedRowsPreview.isSettingsPending(
                     context.getDataSource(), sql, error != null, agentContext.settingsPending);
             }
-            if (end != null) {
+            if (ended) {
                 endedStarted = started;
                 endedReads = reads;
                 endedTime = System.currentTimeMillis();
             }
-            return end;
+            return ended;
         }
     }
 
@@ -2802,6 +2809,9 @@ public final class AgentSql {
         // In the span: only then a cancel for this statement goes to the driver
         private volatile boolean inSpan;
         private volatile Thread thread;
+        // The commit mode that the statement's text switched the user's session to, or null
+        @Nullable
+        private Boolean typedAutoCommit;
 
         StatementBlock(@NotNull JDBCSession session, @Nullable Statement statement) {
             this.session = session;
@@ -2822,10 +2832,12 @@ public final class AgentSql {
         /**
          * @param sql   the statement's text, or null when the tool ran it itself ({@link Runner#track})
          * @param error the statement's error, or null
+         * @param shared whether the session is the user's: its windows follow a commit mode the text switched
+         *               ({@link JDBCExecutionContext#takeTypedCommitMode})
          * @return how the statement ended the session's transaction when the context recorded the end, else null
          */
         @Nullable
-        JDBCTransactionRestore.End ended(@Nullable String sql, @Nullable Throwable error) {
+        JDBCTransactionRestore.End ended(@Nullable String sql, @Nullable Throwable error, boolean shared) {
             // The span ends at the gate: a cancel of this statement that is being sent holds the gate until the driver's
             // cancel returned, so it reaches the server before the session's next call. That call is often not a tracked one
             // (the rollback and auto-commit restore of a read-only call, the transaction probe after a write), so waiting at
@@ -2834,6 +2846,9 @@ public final class AgentSql {
             JDBCTransactionRestore.End[] end = new JDBCTransactionRestore.End[1];
             context.driverCallStarted(() -> {
                 inSpan = false;
+                if (shared) {
+                    typedAutoCommit = context.takeTypedCommitMode(statement, sql, error);
+                }
                 end[0] = context.statementExecuteEnded(statement, sql, error);
             });
             context.driverCallEnded();

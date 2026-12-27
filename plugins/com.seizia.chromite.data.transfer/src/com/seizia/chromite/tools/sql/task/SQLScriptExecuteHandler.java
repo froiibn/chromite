@@ -104,7 +104,7 @@ import java.util.WeakHashMap;
  *     <li>SWT는 "자동 커밋"을 끄면 커밋 방식 {@code AT_END}로 스크립트 끝에 커밋하고 오류면 롤백했으며, 자동 커밋 연결에서는
  *     세션을 수동 커밋으로 바꿨다가 되돌려(JDBC가 그때 커밋) 결국 묻지 않고 커밋했다. 이제 세션의 커밋 방식은 바꾸지 않는다:
  *     자동 커밋 세션은 {@code AUTOCOMMIT}, 수동 커밋 세션은 {@code NO_COMMIT}로 돌린다. 작업의 "자동 커밋"을 켜면 사용자가 고른
- *     대로 문장마다 커밋한다(세션을 자동 커밋으로 바꿨다 되돌림, 아래 확인 뒤라 끝낼 트랜잭션이 없음).</li>
+ *     대로 문장마다 커밋한다(세션을 자동 커밋으로 바꿨다 되돌림, 앞 스크립트가 남긴 열린 트랜잭션이 없을 때만).</li>
  *     <li>오류에서 멈춤은 {@code STOP_COMMIT}이다. {@code NO_COMMIT}과 함께면 멈추기만 하고 커밋·롤백하지 않는다({@code STOP_ROLLBACK}은 롤백함).</li>
  *     <li>주 세션에서 도는 작업은 실행하기 전에 그 세션에 열린 트랜잭션이 있으면 커밋 / 롤백 / 취소를 묻는다(취소가 기본, 취소하면 실행하지 않음).
  *     스크립트가 남의 트랜잭션에 섞이지 않게 하기 위해서다.</li>
@@ -150,6 +150,8 @@ import java.util.WeakHashMap;
  *   나머지가 스크립트의 문장으로 실행됐는데도 작업은 성공이었다 (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
  * - 2026-12-28 글이 있는데 문장을 찾지 못한 스크립트는 실패({@link SQLScriptBatches#checkStatementsFound}). 전에는 아무것도 실행하지 않고 성공이었다
  *   (작업 978, 같은 문서 "문장을 찾지 못한 스크립트")
+ * - 2026-12-28 앞 스크립트가 {@code SET autocommit}으로 수동 커밋을 켜고 트랜잭션을 남겼으면, 작업의 "자동 커밋"이 다음 스크립트 앞에서 그것을
+ *   묻지 않고 커밋하지 않음. 다음 스크립트는 그 트랜잭션에 들어가고 끝에서 함께 묻는다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -556,8 +558,9 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         SQLScriptDataReceiver dataReceiver = new SQLScriptDataReceiver();
         SQLScriptProcessor scriptProcessor = new SQLScriptProcessor(executionContext, scriptElements, scriptContext, dataReceiver, log);
 
-        // The session keeps its commit mode and its transaction (see the class comment)
-        scriptProcessor.setCommitType(settings.isAutoCommit() || !isManualCommit(executionContext)
+        // The session keeps its commit mode and its transaction (see the class comment). The task's "Auto-commit" would commit
+        // a transaction that an earlier script of the task left open: this script joins it, and the end asks about both
+        scriptProcessor.setCommitType(settings.isAutoCommit() && !hasOpenTransaction(executionContext) || !isManualCommit(executionContext)
             ? SQLScriptCommitType.AUTOCOMMIT : SQLScriptCommitType.NO_COMMIT);
         scriptProcessor.setWriteHoursRefusal(writeHoursRefusal);
         scriptProcessor.setErrorHandling(settings.isIgnoreErrors() ? SQLScriptErrorHandling.IGNORE : SQLScriptErrorHandling.STOP_COMMIT);
