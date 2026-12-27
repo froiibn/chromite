@@ -60,6 +60,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -99,6 +100,8 @@ import java.util.regex.Pattern;
  *   읽었다. MySQL·MariaDB·SQL Server는 기원전 날짜를 거절함: 드라이버가 서기 날짜로 넣었다 (작업 957, 같은 절)
  * - 2026-12-28 SQLite의 날짜와 시각을 앱의 다른 곳과 같은 글로 쓰고, 읽은 값을 그대로 키로 받음({@link #bindSQLite}): 날짜에 {@code T}를 넣어
  *   앱이 쓴 행을 찾지 못했고, TIME 열과 형식 없는 열은 글을 모두 거절했다 (작업 969, docs/chromite/sqlite-date-text.md)
+ * - 2026-12-28 STRICT 테이블의 ANY 열도 형식 없는 열로 봄({@link #readSQLiteTypes}): 값을 바꾸지 않는다 (작업 971,
+ *   docs/chromite/sqlite-type-mapping.md)
  */
 final class AgentValues {
 
@@ -109,6 +112,8 @@ final class AgentValues {
     private static final String MYSQL_TIMESTAMP = "TIMESTAMP";
     private static final int MYSQL_FRACTION_DIGITS = 6;
     private static final String SQLITE_TIME = "TIME";
+    private static final String SQLITE_ANY = "ANY";
+    private static final String SQLITE_MAIN = "main";
     private static final Pattern SQLITE_NUMERIC = Pattern.compile("(?i)^(num|dec)");
     private static final Pattern BC_YEAR = Pattern.compile("(?!0000)\\d{4}-");
     // BC in another place or form (B.C., BCE), which the parts read after a date would lose
@@ -197,7 +202,7 @@ final class AgentValues {
         Map<String, ColumnType> types = new LinkedHashMap<>();
         String quotedTable = table.quoted(dataSource);
         boolean sqlite = dataSource instanceof SQLiteDataSource;
-        Set<String> untyped = sqlite ? readUntypedColumns(connection, table) : Set.of();
+        Map<String, String> declared = sqlite ? readSQLiteTypes(connection, table) : Map.of();
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
         boolean mysql = product.contains("mysql") || product.contains("mariadb");
         boolean oracle = product.contains("oracle");
@@ -207,7 +212,8 @@ final class AgentValues {
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
-                String sqliteType = !sqlite ? null : untyped.contains(meta.getColumnName(i)) ? "" : CommonUtils.notEmpty(meta.getColumnTypeName(i));
+                String sqliteType = !sqlite ? null
+                    : "".equals(declared.get(meta.getColumnName(i))) ? "" : CommonUtils.notEmpty(meta.getColumnTypeName(i));
                 // The PostgreSQL driver tells timestamp and timestamptz apart by the name only
                 types.put(meta.getColumnName(i), new ColumnType(
                     PostgreConstants.TYPE_TIMESTAMPTZ.equals(meta.getColumnTypeName(i)) ? Types.TIMESTAMP_WITH_TIMEZONE : meta.getColumnType(i),
@@ -227,24 +233,40 @@ final class AgentValues {
     }
 
     /**
-     * The columns of a SQLite table that are declared without a type. In a result the driver calls them NUMERIC.
+     * The types of the columns of a SQLite table as declared. In a result the driver names a column without a type by the value
+     * of the first row.
+     *
+     * @return empty for a column that keeps its values as they are: one without a type, and one of type ANY in a STRICT table.
+     *     In every other table ANY turns texts into numbers
      */
     @NotNull
-    private static Set<String> readUntypedColumns(@NotNull Connection connection, @NotNull AgentNames.QName table) throws SQLException {
-        Set<String> columns = new HashSet<>();
+    static Map<String, String> readSQLiteTypes(@NotNull Connection connection, @NotNull AgentNames.QName table) throws SQLException {
+        Map<String, String> types = new HashMap<>();
         try (PreparedStatement statement = connection.prepareStatement(
-            "SELECT name FROM pragma_table_xinfo(?" + (table.schema() == null ? "" : ", ?") + ") WHERE type = ''")) {
+            "SELECT name, type FROM pragma_table_xinfo(?" + (table.schema() == null ? ")" : ", ?)"))) {
             statement.setString(1, table.name());
             if (table.schema() != null) {
                 statement.setString(2, table.schema());
             }
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
-                    columns.add(rs.getString(1));
+                    types.put(rs.getString(1), CommonUtils.notEmpty(rs.getString(2)));
                 }
             }
         }
-        return columns;
+        if (types.values().stream().anyMatch(SQLITE_ANY::equalsIgnoreCase)) {
+            try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT 1 FROM pragma_table_list(?) WHERE strict AND schema = ?")) {
+                statement.setString(1, table.name());
+                statement.setString(2, table.schema() == null ? SQLITE_MAIN : table.schema());
+                try (ResultSet rs = statement.executeQuery()) {
+                    if (rs.next()) {
+                        types.replaceAll((column, type) -> SQLITE_ANY.equalsIgnoreCase(type) ? "" : type);
+                    }
+                }
+            }
+        }
+        return types;
     }
 
     static void bind(@NotNull PreparedStatement statement, int index, @Nullable Object value, @NotNull ColumnType type) throws SQLException {

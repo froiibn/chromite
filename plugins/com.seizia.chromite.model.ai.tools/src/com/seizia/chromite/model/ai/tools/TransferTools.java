@@ -123,6 +123,8 @@ import java.util.Map;
  * - 2026-12-28 SQL Server에서 트리거가 결과를 내는 테이블에는 행을 하나씩 넣음({@link #insertBatch}). 배치는 그런 트리거에서 실패하거나 행 수를
  *   트리거의 것으로 답했다 (작업 942, docs/chromite/ai-agent.md "트리거가 있는 테이블의 행 도구")
  * - 2026-12-28 {@code copyTable}이 SQLite 사이에서 값을 읽은 그대로 넣음 (작업 969, docs/chromite/sqlite-date-text.md)
+ * - 2026-12-28 {@code copyTable}이 SQLite 사이에서 선언된 형식을 씀: 형식 없는 열이 첫 행의 값의 형식이 되었다. Oracle의 BINARY_FLOAT과
+ *   BINARY_DOUBLE이 글 열이 되지 않게 함 (작업 971, docs/chromite/sqlite-type-mapping.md)
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -571,7 +573,11 @@ public class TransferTools extends AgentTool
         List<List<Object>> rows = new ArrayList<>();
         boolean[] truncated = new boolean[1];
         AgentSql.run(context.getMonitor(), source, AgentArgs.getString(args, "sourceDatabase"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
-            String sql = "SELECT * FROM " + AgentNames.resolve(connection, sourceFamily, sourceTable).quoted(sourceDs);
+            AgentNames.QName sourceQName = AgentNames.resolve(connection, sourceFamily, sourceTable);
+            // Between SQLite databases the declared types: the driver's name of a type depends on the first row
+            Map<String, String> declaredTypes = sourceDs instanceof SQLiteDataSource && targetDs instanceof SQLiteDataSource
+                ? AgentValues.readSQLiteTypes(connection, sourceQName) : Map.of();
+            String sql = "SELECT * FROM " + sourceQName.quoted(sourceDs);
             try (Statement statement = connection.createStatement()) {
                 statement.setMaxRows(maxRows + 1);
                 statement.setFetchSize(1000);
@@ -579,9 +585,10 @@ public class TransferTools extends AgentTool
                 try (ResultSet rs = statement.executeQuery(sql)) {
                     ResultSetMetaData meta = rs.getMetaData();
                     for (int i = 1; i <= meta.getColumnCount(); i++) {
+                        String declaredType = declaredTypes.get(meta.getColumnName(i));
                         columnNames.add(meta.getColumnName(i));
                         createColumns.add(DBUtils.getQuotedIdentifier(targetDs, meta.getColumnName(i)) + " " +
-                            targetType(meta, i, sourceFamily, targetFamily) +
+                            (declaredType != null ? declaredType : targetType(meta, i, sourceFamily, targetFamily)) +
                             (meta.isNullable(i) == ResultSetMetaData.columnNoNulls ? " NOT NULL" : ""));
                     }
                     while (rs.next()) {
@@ -726,8 +733,8 @@ public class TransferTools extends AgentTool
             case Types.INTEGER -> oracle ? "NUMBER(10)" : "INTEGER";
             case Types.BIGINT -> oracle ? "NUMBER(19)" : "BIGINT";
             case Types.DECIMAL, Types.NUMERIC -> (oracle ? "NUMBER" : "DECIMAL") + (precision > 0 && precision <= 38 ? "(" + precision + "," + scale + ")" : "");
-            case Types.REAL, Types.FLOAT -> oracle ? "BINARY_FLOAT" : "REAL";
-            case Types.DOUBLE -> oracle ? "BINARY_DOUBLE" : sqlServer ? "FLOAT" : "DOUBLE PRECISION";
+            case Types.REAL, Types.FLOAT, AgentJson.ORACLE_BINARY_FLOAT -> oracle ? "BINARY_FLOAT" : "REAL";
+            case Types.DOUBLE, AgentJson.ORACLE_BINARY_DOUBLE -> oracle ? "BINARY_DOUBLE" : sqlServer ? "FLOAT" : "DOUBLE PRECISION";
             case Types.BIT, Types.BOOLEAN -> sqlServer ? "BIT" : oracle ? "NUMBER(1)" : "BOOLEAN";
             case Types.DATE -> "DATE";
             case Types.TIME -> oracle ? "VARCHAR2(20)" : "TIME";

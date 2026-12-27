@@ -2014,3 +2014,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL끼리, SQLite끼리의 테이블 복사
 - 2026-12-28 SQLite의 형식 없는 열을 형식 없이 만들고 그 열의 이진 값을 바이트로 넣음(작업 960, [sqlite-untyped-columns.md](sqlite-untyped-columns.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 SQLite로 보내는 날짜와 시각을 밀리초 대신 글로 씀(작업 969, [sqlite-date-text.md](sqlite-date-text.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 다른 DB의 글 열을 SQLite에서 글 열로 만들고, CLOB과 XML을 글로 저장함(작업 971, [sqlite-type-mapping.md](sqlite-type-mapping.md)). 회귀 테스트는 실행하지 않았다.

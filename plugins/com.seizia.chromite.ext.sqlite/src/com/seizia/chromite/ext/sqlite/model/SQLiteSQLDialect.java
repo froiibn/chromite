@@ -22,27 +22,36 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericSQLDialect;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBPKeywordType;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.qm.QMUtils;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.parser.SQLParserActionKind;
 import com.seizia.chromite.model.sql.parser.tokens.SQLTokenType;
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateFactory;
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateNode;
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateSet;
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicatesCondition;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * SQLite dialect.
@@ -64,6 +73,8 @@ import java.util.Set;
  *   "실패한 전환")
  * - 2026-12-27 {@link #makeTriggerBodyPredicates}: 트리거 본문의 ';'에서 문장을 나누지 않게 함. 나뉜 조각이 따로 실행되고 끝의 END가 COMMIT으로
  *   보내졌다 (작업 862, docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
+ * - 2026-12-28 {@link #convertExternalDataType}: 다른 DB의 글 열을 TEXT로 만듦. SQLite는 형식 이름의 글자로 값을 바꾸므로 원본의 이름을 그대로 쓴
+ *   enum 열의 '007'이 7이 되었다 (작업 971, docs/chromite/sqlite-type-mapping.md)
  * - 2026-12-28 {@link #isObjectNamePlain}: 이름이 따옴표로 시작하고 끝나도 그것이 이름의 글자다. Cloudflare D1은 확인하지 못해 그대로다
  *   (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  */
@@ -80,6 +91,11 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
     // SQLite's answer to a BEGIN inside a transaction; its error code is the general one
     private static final String TRANSACTION_OPEN_ERROR = "within a transaction";
 
+    private static final String TYPE_DATE = "DATE";
+    private static final String TYPE_TIME = "TIME";
+    private static final String TYPE_TIMESTAMP = "TIMESTAMP";
+    private static final Set<String> TYPES_WITHOUT_LENGTH = Set.of(SQLiteAffinity.TEXT.name(), TYPE_DATE, TYPE_TIME, TYPE_TIMESTAMP);
+
     private static final String[][] SQLITE_QUOTE_STRINGS = {
         {"\"", "\""},
         {"[", "]"},
@@ -87,12 +103,98 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
         {"`", "`"}
     };
 
+    // A type name that needs no quotes, unlike the user-defined dbo.phone of SQL Server
+    private static final Pattern PLAIN_TYPE_NAME = Pattern.compile("\\w+( \\w+)*");
+
     private volatile boolean driverBegins;
 
     public SQLiteSQLDialect() {
         super("SQLite", "sqlite");
         addKeywords(Set.of("STRICT"), DBPKeywordType.OTHER);
         cachedDialectSkipTokenPredicates = makeTriggerBodyPredicates();
+    }
+
+    /**
+     * SQLite takes any name as a type and decides by its letters whether the column turns texts into numbers. So the name of
+     * the source's type is kept only where it means the same here; what the column holds comes from the kind of the source's
+     * column and from the values its handler gives.
+     */
+    @Nullable
+    @Override
+    public String convertExternalDataType(
+        @NotNull SQLDialect sourceDialect,
+        @NotNull DBSTypedObject sourceTypedObject,
+        @Nullable DBPDataTypeProvider targetTypeProvider
+    ) {
+        String converted = super.convertExternalDataType(sourceDialect, sourceTypedObject, targetTypeProvider);
+        if (converted != null || sourceDialect instanceof SQLiteSQLDialect) {
+            return converted;
+        }
+        int typeID = sourceTypedObject.getTypeID();
+        return switch (sourceTypedObject.getDataKind()) {
+            case STRING -> isTextTypeName(sourceTypedObject.getTypeName()) ? null : SQLiteAffinity.TEXT.name();
+            case ROWID -> SQLiteAffinity.TEXT.name();
+            // JSON, XML and CLOB: as a BLOB the text would be bytes to every function of SQLite
+            case CONTENT -> typeID == Types.BLOB || typeID == Types.BINARY || typeID == Types.VARBINARY || typeID == Types.LONGVARBINARY
+                ? null : SQLiteAffinity.TEXT.name();
+            case DATETIME -> switch (typeID) {
+                case Types.DATE -> TYPE_DATE;
+                case Types.TIME, Types.TIME_WITH_TIMEZONE -> TYPE_TIME;
+                default -> DBStructUtils.isTimestamp(sourceTypedObject) ? TYPE_TIMESTAMP
+                    : isReadAsText(sourceTypedObject) ? SQLiteAffinity.TEXT.name() : null;
+            };
+            case NUMERIC -> {
+                boolean text = isReadAsText(sourceTypedObject);
+                if (text && CommonUtils.toInt(sourceTypedObject.getScale()) == 0) {
+                    // Bit strings, whose leading zeros count, and amounts with their currency
+                    yield SQLiteAffinity.TEXT.name();
+                }
+                if (typeID == Types.BIT && CommonUtils.toInt(sourceTypedObject.getPrecision()) > 1) {
+                    // Only a column of integers refuses bits that are no integer of SQLite
+                    yield SQLiteAffinity.INTEGER.name();
+                }
+                if (text) {
+                    yield SQLiteAffinity.NUMERIC.name() + "(" + sourceTypedObject.getPrecision() + "," + sourceTypedObject.getScale() + ")";
+                }
+                // Without a precision the generic mapping takes REAL, which rounds large integers
+                yield (typeID == Types.NUMERIC || typeID == Types.DECIMAL) && CommonUtils.toInt(sourceTypedObject.getPrecision()) <= 0
+                    ? SQLiteAffinity.NUMERIC.name() : null;
+            }
+            default -> null;
+        };
+    }
+
+    /**
+     * No length for texts and dates: SQLite has none, and that of the source can be another one (bytes of a UUID, characters of
+     * a shown date). None for a number without a precision either: the generic rule would take the bytes of an Oracle NUMBER.
+     */
+    @Nullable
+    @Override
+    public String getColumnTypeModifiers(
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBSTypedObject column,
+        @NotNull String typeName,
+        @NotNull DBPDataKind dataKind
+    ) {
+        String name = typeName.toUpperCase(Locale.ENGLISH);
+        boolean plain = TYPES_WITHOUT_LENGTH.contains(name)
+            || SQLiteAffinity.NUMERIC.name().equals(name) && CommonUtils.toInt(column.getPrecision()) <= 0;
+        return plain ? null
+            : super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
+    }
+
+    /**
+     * Whether SQLite keeps texts as they are in a column of this type (https://www.sqlite.org/datatype3.html, 3.1).
+     */
+    private static boolean isTextTypeName(@NotNull String typeName) {
+        String name = typeName.toUpperCase(Locale.ENGLISH);
+        return PLAIN_TYPE_NAME.matcher(name).matches() && !name.contains("INT")
+            && (name.contains("CHAR") || name.contains("CLOB") || name.contains("TEXT"));
+    }
+
+    private static boolean isReadAsText(@NotNull DBSTypedObject type) {
+        return type instanceof DBSObject object && object.getDataSource() != null
+            && DBUtils.findValueHandler(object.getDataSource(), type).getValueObjectType(type) == String.class;
     }
 
     /**
