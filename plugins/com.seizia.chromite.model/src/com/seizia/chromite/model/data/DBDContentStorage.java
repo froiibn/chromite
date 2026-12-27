@@ -38,6 +38,10 @@ public interface DBDContentStorage {
     @NotNull
     Reader getContentReader() throws IOException;
 
+    /**
+     * The length in the storage's own unit: characters of a text held in memory, bytes of a file or of binary data, -1 if unknown.
+     * The bytes of {@link #getContentStream} and the characters of {@link #getContentReader} can be more or fewer.
+     */
     long getContentLength() throws IOException;
 
     @NotNull

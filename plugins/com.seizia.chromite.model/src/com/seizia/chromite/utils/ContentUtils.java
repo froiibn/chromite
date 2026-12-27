@@ -191,6 +191,15 @@ public class ContentUtils {
         }
     }
 
+    /**
+     * The number of bytes of a stream, which is read to its end and closed.
+     */
+    public static long calculateContentLength(@NotNull InputStream stream) throws IOException {
+        try (stream) {
+            return stream.transferTo(OutputStream.nullOutputStream());
+        }
+    }
+
     public static void close(@NotNull Closeable closeable) {
         try {
             closeable.close();

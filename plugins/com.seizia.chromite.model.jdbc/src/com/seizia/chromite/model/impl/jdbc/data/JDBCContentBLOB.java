@@ -52,6 +52,10 @@ import java.sql.SQLFeatureNotSupportedException;
 /**
  * JDBCContentBLOB
  *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 길이를 받는 드라이버에 스트림의 바이트 수를 줌. 글은 {@link DBDContentStorage#getContentLength}가 글자 수라 끝이
+ *   잘렸다(작업 1000, docs/chromite/swing-data-transfer.md "이진 열에 넣는 글")
+ *
  * @author Serge Rider
  */
 public class JDBCContentBLOB extends JDBCContentLOB {
@@ -181,14 +185,16 @@ public class JDBCContentBLOB extends JDBCContentLOB {
                         if (e instanceof SQLException) {
                             throw (SQLException)e;
                         } else {
+                            // The driver reads this many bytes, and the declared length of a text is in characters
+                            long streamLength = ContentUtils.calculateContentLength(storage.getContentStream());
                             try {
-                                preparedStatement.setBinaryStream(paramIndex, tmpStream, storage.getContentLength());
+                                preparedStatement.setBinaryStream(paramIndex, tmpStream, streamLength);
                             }
                             catch (Throwable e1) {
                                 if (e1 instanceof SQLException) {
                                     throw (SQLException)e1;
                                 } else {
-                                    preparedStatement.setBinaryStream(paramIndex, tmpStream, (int)storage.getContentLength());
+                                    preparedStatement.setBinaryStream(paramIndex, tmpStream, (int) streamLength);
                                 }
                             }
                         }
