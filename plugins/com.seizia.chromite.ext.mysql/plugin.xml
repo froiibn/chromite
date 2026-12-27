@@ -93,7 +93,7 @@
                                 </folder>
                             </items>
                         </folder>
-                        <folder type="com.seizia.chromite.ext.mysql.model.MySQLPackage" label="%tree.packages.node.name" icon="#packages" description="%tree.packages.node.description" visibleIf="object.dataSource.mariaDB">
+                        <folder type="com.seizia.chromite.ext.mysql.model.MySQLPackage" label="%tree.packages.node.name" icon="#packages" description="%tree.packages.node.description" visibleIf="object.dataSource.mariaDBServer">
                             <items label="%tree.package.node.name" path="package" property="packages" icon="#package">
                             </items>
                         </folder>

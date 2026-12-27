@@ -65,6 +65,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-security.md)
  * - 2026-11-08 자원 제한(MAX_QUERIES_PER_HOUR 등) (docs/chromite/swing-security.md "MySQL/MariaDB 자원 제한")
+ * - 2026-12-27 MariaDB인지 {@link MySQLDataSource#isMariaDBServer}로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 final class MySQLSecurityDialect extends SecurityDialect {
 
@@ -91,9 +92,7 @@ final class MySQLSecurityDialect extends SecurityDialect {
     MySQLSecurityDialect(@NotNull DBSObject context, @NotNull MySQLDataSource dataSource) {
         super(context);
         this.dataSource = dataSource;
-        // The MySQL driver can be connected to a MariaDB server: check the server, not only the driver
-        this.mariaDB = dataSource.isMariaDB()
-            || CommonUtils.notEmpty(dataSource.getInfo().getDatabaseProductVersion()).toLowerCase(Locale.ENGLISH).contains("mariadb"); //$NON-NLS-1$
+        this.mariaDB = dataSource.isMariaDBServer();
     }
 
     @Override

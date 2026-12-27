@@ -55,6 +55,7 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: DB 관리 축 6 복제 상태 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-27 복제 문장을 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLReplicationDialect extends ReplicationDialect {
 
@@ -73,7 +74,7 @@ public class MySQLReplicationDialect extends ReplicationDialect {
     @NotNull
     @Override
     public ReplicationReport read(@NotNull DBRProgressMonitor monitor, @NotNull JDBCSession session) throws DBException {
-        boolean mariaDB = dataSource.isMariaDB();
+        boolean mariaDB = dataSource.isMariaDBServer();
         List<String> notices = new ArrayList<>();
         try {
             AdminGrid replicas = new AdminGrid("sources", ReplicationMessages.repl_grid_my_sources, //$NON-NLS-1$

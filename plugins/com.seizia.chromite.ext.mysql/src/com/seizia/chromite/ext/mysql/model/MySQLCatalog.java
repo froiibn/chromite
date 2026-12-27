@@ -64,6 +64,7 @@ import java.util.*;
  *   (앱 변경 396, docs/chromite/swing-source-editor.md "MariaDB 패키지")
  * - 2026-12-20 {@link #getObjectDefinitionText}: 서버가 정의를 주지 않으면(행 없음) 주석 글을 정의로 두지 않고 오류를 올림. 그 글은 새로 고치기
  *   전까지 DDL로 남았다 (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의")
+ * - 2026-12-27 CHECK 제약을 읽는 문장을 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -883,7 +884,7 @@ public class MySQLCatalog implements
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull MySQLCatalog owner, @Nullable MySQLTable forTable) throws SQLException {
             JDBCPreparedStatement dbStat = session.prepareStatement(
-                buildCheckConstraintsQuery(owner.getDataSource().isMariaDB(), forTable != null));
+                buildCheckConstraintsQuery(owner.getDataSource().isMariaDBServer(), forTable != null));
             dbStat.setString(1, owner.getName());
             if (forTable != null) {
                 dbStat.setString(2, forTable.getName());

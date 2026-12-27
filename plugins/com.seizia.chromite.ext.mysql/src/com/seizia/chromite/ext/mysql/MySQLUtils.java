@@ -41,6 +41,9 @@ import java.util.*;
 
 /**
  * MySQL utils
+ *
+ * 변경 이력:
+ * - 2026-12-27 ALTER USER와 열의 SRID를 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLUtils {
     private static final Log log = Log.getLog(MySQLUtils.class);
@@ -161,7 +164,7 @@ public class MySQLUtils {
     }
 
     public static boolean isAlterUSerSupported(MySQLDataSource dataSource) {
-        return dataSource.isMariaDB() ? dataSource.isServerVersionAtLeast(10, 2) : dataSource.isServerVersionAtLeast(5, 7);
+        return dataSource.isMariaDBServer() ? dataSource.isServerVersionAtLeast(10, 2) : dataSource.isServerVersionAtLeast(5, 7);
     }
 
     /**
@@ -169,7 +172,7 @@ public class MySQLUtils {
      */
     public static boolean isColumnSridSupported(@NotNull MySQLDataSource dataSource) {
         // There's no any documentation in which version this feature was added
-        return !dataSource.isMariaDB() && dataSource.isServerVersionAtLeast(8, 0);
+        return !dataSource.isMariaDBServer() && dataSource.isServerVersionAtLeast(8, 0);
     }
 
     /**

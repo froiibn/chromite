@@ -57,6 +57,7 @@ import java.util.Set;
  * - 2026-12-27 {@link #findMissingProcessGrant}: 오래 열린 트랜잭션 알림은 PROCESS 권한만 있으면 된다 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 {@link #INNODB_NOW}: 세션의 time_zone이 서버 운영 체제의 시간대와 다르면 대기 시간이 그만큼 틀렸다. sys 뷰의 {@code wait_age_secs}도 같은
  *   잘못이 있어 {@code wait_started}로 센다 (작업 834, docs/chromite/swing-admin-tools.md)
+ * - 2026-12-27 잠금을 읽는 표를 드라이버가 아니라 서버로 정함({@link MySQLDataSource#isMariaDBServer}) (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLLockManager extends AbstractBlockingLockManager {
 
@@ -150,7 +151,7 @@ public class MySQLLockManager extends AbstractBlockingLockManager {
         if (dataSource.supportsSysSchema()) {
             // The view that names the blocking session, and the functions in it
             grants.add("GRANT SELECT, EXECUTE ON sys.* TO " + account + ";");
-            if (!dataSource.isMariaDB() && dataSource.isServerVersionAtLeast(8, 0)) {
+            if (!dataSource.isMariaDBServer() && dataSource.isServerVersionAtLeast(8, 0)) {
                 grants.add("GRANT SELECT ON performance_schema.* TO " + account + ";");
             }
         }
@@ -242,7 +243,7 @@ public class MySQLLockManager extends AbstractBlockingLockManager {
     @NotNull
     @Override
     protected List<SessionLockItem> readLockItems(@NotNull JDBCSession session, long sessionId) throws SQLException {
-        boolean dataLocks = !dataSource.isMariaDB() && dataSource.isServerVersionAtLeast(8, 0);
+        boolean dataLocks = !dataSource.isMariaDBServer() && dataSource.isServerVersionAtLeast(8, 0);
         List<SessionLockItem> items = new ArrayList<>();
         try (JDBCPreparedStatement dbStat = session.prepareStatement(dataLocks ? DATA_LOCKS_QUERY : INNODB_LOCKS_QUERY)) {
             dbStat.setLong(1, sessionId);

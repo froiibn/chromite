@@ -29,6 +29,7 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  * - 2026-11-22 취소 보고 {@link #ER_QUERY_INTERRUPTED}, {@link #CJ_STATEMENT_CANCELLED_EXCEPTION} (앱 변경 #169,
  *   docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  * - 2026-12-20 {@link #META_TABLE_VIEW_TABLE_USAGE}: 뷰를 읽는 뷰(결함 533, docs/chromite/table-list-ddl.md)
+ * - 2026-12-27 {@link #ER_MUST_CHANGE_PASSWORD}: MariaDB만의 코드가 아니어서 이름을 바꿈 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLConstants {
     public static final int DEFAULT_PORT = 3306;
@@ -253,7 +254,10 @@ public class MySQLConstants {
 
     // https://dev.mysql.com/doc/mysql-errors/8.4/en/server-error-reference.html
     public static final int ER_ACCESS_DENIED_ERROR = 1045;
+    /** The password is expired and the login is refused. */
     public static final int ER_MUST_CHANGE_PASSWORD_LOGIN = 1862;
+    /** The password is expired: the login is let in, all statements but the change of the password are refused. */
+    public static final int ER_MUST_CHANGE_PASSWORD = 1820;
     /** "Query execution was interrupted": the statement's KILL QUERY, sent by the driver's Statement.cancel or by another session. */
     public static final int ER_QUERY_INTERRUPTED = 1317;
     public static final int ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION = 1792;
@@ -262,7 +266,4 @@ public class MySQLConstants {
      * class (a SQLTimeoutException).
      */
     public static final String CJ_STATEMENT_CANCELLED_EXCEPTION = "com.mysql.cj.jdbc.exceptions.MySQLStatementCancelledException";
-
-    // https://mariadb.com/kb/en/e1820/
-    public static final int MARIA_ER_MUST_CHANGE_PASSWORD_LOGIN = 1820;
 }

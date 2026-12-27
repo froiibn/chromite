@@ -37,6 +37,9 @@ import java.util.Map;
 
 /**
  * MySQL JSON plan
+ *
+ * 변경 이력:
+ * - 2026-12-27 EXPLAIN의 형식을 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  */
 public class MySQLPlanJSON extends MySQLPlanAbstract {
 
@@ -117,7 +120,7 @@ public class MySQLPlanJSON extends MySQLPlanAbstract {
     @Nullable
     @Override
     public Object getPlanFeature(@NotNull String feature) {
-        if (dataSource.isMariaDB()) {
+        if (dataSource.isMariaDBServer()) {
             if (DBCPlanCostNode.FEATURE_PLAN_ROWS.equals(feature)) {
                 return true;
             }
