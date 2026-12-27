@@ -19,9 +19,7 @@ package com.seizia.chromite.model.impl.jdbc.data.handlers;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBValueFormatting;
-import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDValueDefaultGenerator;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -30,7 +28,6 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
-import com.seizia.chromite.utils.ContentUtils;
 
 import java.sql.SQLException;
 
@@ -41,13 +38,13 @@ import java.sql.SQLException;
  * - 2026-12-27 0이 아닌 수는 모두 참으로 저장함({@link #isTrue}). 전에는 수의 마지막 바이트만 보아 256과 5000000000이 거짓이 되었다
  *   (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 글자를 서버처럼 읽고 다른 글자는 거절함({@link #readText}). 전에는 true가 아니면 모두 거짓이 되어 CSV의 1, t, yes가 거짓으로
- *   저장되었다. Oracle CLOB의 글자도 읽음: NULL이 되었다 (작업 946, docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
+ *   저장되었다 (작업 946, docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
+ * - 2026-12-28 빈 글자를 숫자 열처럼 NULL로 읽음: 거짓이 되었다. 참거짓으로 바꿀 수 없는 것(배열, UUID, 날짜, 이진 값)을 거절함: 로그만 남기고
+ *   NULL로 저장했다. 긴 글자는 데이터 전송이 읽어 준다 (작업 949, docs/chromite/swing-data-transfer.md "값이 될 수 없는 것")
  */
 public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements DBDValueDefaultGenerator {
 
     public static final JDBCBooleanValueHandler INSTANCE = new JDBCBooleanValueHandler();
-
-    private static final Log log = Log.getLog(JDBCBooleanValueHandler.class);
 
     @Override
     protected Object fetchColumnValue(@NotNull DBCSession session, @NotNull JDBCResultSet resultSet, @NotNull DBSTypedObject type, int index)
@@ -69,7 +66,12 @@ public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements
         } else if (value instanceof Number) {
             statement.setBoolean(paramIndex, isTrue((Number) value));
         } else {
-            statement.setBoolean(paramIndex, readText(value.toString(), paramType));
+            Boolean bool = readText(value.toString(), paramType);
+            if (bool == null) {
+                statement.setNull(paramIndex, paramType.getTypeID());
+            } else {
+                statement.setBoolean(paramIndex, bool);
+            }
         }
     }
 
@@ -80,10 +82,11 @@ public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements
         return number.doubleValue() != 0;
     }
 
-    private static boolean readText(@NotNull String text, @NotNull DBSTypedObject type) throws DBCException {
+    @Nullable
+    private static Boolean readText(@NotNull String text, @NotNull DBSTypedObject type) throws DBCException {
         if (text.isEmpty()) {
-            // The CSV import gives it for an empty field, unless its option makes NULL of it
-            return false;
+            // Empty string means NULL value, as for a number
+            return null;
         }
         Boolean value = DBValueFormatting.parseBoolean(text);
         if (value == null) {
@@ -110,12 +113,8 @@ public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements
             return readText((String) object, type);
         } else if (object instanceof Number) {
             return isTrue((Number) object);
-        } else if (object instanceof DBDContent content) {
-            String text = ContentUtils.getContentStringValue(session.getProgressMonitor(), content);
-            return text == null ? null : readText(text, type);
         } else {
-            log.warn("Unrecognized type '" + object.getClass().getName() + "' - can't convert to boolean");
-            return null;
+            throw DBValueFormatting.getNotBoundError(object, type);
         }
     }
 

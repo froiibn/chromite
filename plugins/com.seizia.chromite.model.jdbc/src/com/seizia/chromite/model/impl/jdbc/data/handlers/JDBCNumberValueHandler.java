@@ -58,6 +58,8 @@ import java.util.Date;
  *   101(0x65)로 저장했다 (작업 932, 같은 문서 "비트 칸에 친 값")
  * - 2026-12-27 정수 열의 형식에 들어가지 않는 수를 Java가 자르지 않게 하고 그 수 그대로 보냄({@link #bindWholeNumber}): NUMERIC
  *   5000000000이 INT에 705032704로 저장되었다. 거절은 서버가 한다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 숫자로 바꿀 수 없는 것(배열, UUID, 시각, 이진 값)을 거절함. 전에는 로그만 남기고 NULL로 저장했다 (작업 949,
+ *   docs/chromite/swing-data-transfer.md "값이 될 수 없는 것")
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
@@ -466,8 +468,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
         } else if (object instanceof Date) {
             return DBValueFormatting.convertDateToNumber(((Date) object), getNumberType(type), getFormatter(type), validateValue);
         } else {
-            log.warn("Unrecognized type '" + object.getClass().getName() + "' - can't convert to numeric");
-            return null;
+            throw DBValueFormatting.getNotBoundError(object, type);
         }
     }
 

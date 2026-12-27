@@ -24,12 +24,14 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.data.DBDComposite;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.*;
+import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -63,6 +65,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
  * - 2026-12-28 처리기가 바인딩하지 못하는 값을 거절하는 글({@link #getNotBoundError})을 둠 (작업 947, 같은 문서
  *   "읽지 못한 값이 앞 행의 값이 되던 것")
+ * - 2026-12-28 그 글이 배열과 이진 값도 값으로 보임 (작업 949, 같은 문서 "값이 될 수 없는 것")
  */
 public final class DBValueFormatting {
 
@@ -314,13 +317,18 @@ public final class DBValueFormatting {
     }
 
     /**
-     * The refusal of a value whose handler can't bind it. A handler that only leaves the parameter out makes a batch store the
-     * value of the row before.
+     * The refusal of a value that the handler of a column can't read or bind, as an array for a number. A handler that only
+     * leaves the parameter out makes a batch store the value of the row before.
+     *
+     * @param type the column, or the type alone when the value is no column's
      */
     @NotNull
     public static DBCException getNotBoundError(@NotNull Object value, @NotNull DBSTypedObject type) {
         String columnName = type instanceof DBSAttributeBase attribute ? attribute.getName() : null;
-        return new DBCException("Value [" + cutErrorValue(value) + "] can't be read as a value of " + describeColumn(columnName, type));
+        // Binary data can be shown as its text, and then [5] looks as if it fitted
+        boolean binary = value instanceof byte[] || value instanceof DBDContent content && !ContentUtils.isTextContent(content);
+        return new DBCException((binary ? "Binary value [" : "Value [") + cutErrorValue(getDefaultValueDisplayString(value, DBDDisplayFormat.UI)) +
+            "] can't be read as a value of " + describeColumn(columnName, type));
     }
 
     @NotNull

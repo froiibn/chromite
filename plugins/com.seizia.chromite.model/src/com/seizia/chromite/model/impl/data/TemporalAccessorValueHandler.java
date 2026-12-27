@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
@@ -51,6 +52,8 @@ import java.util.Date;
  * - 2026-12-27 Chromite: a java.util.Date before the year 1 keeps its era (task 912, docs/chromite/bc-dates.md).
  * - 2026-12-28 Chromite: a java.util.Date before 1582 keeps its date in a zoned type; the other calendar moved it by days
  *   (task 939, docs/chromite/offset-seconds.md).
+ * - 2026-12-28 Chromite: the refusal of another kind of value names the column (task 949,
+ *   docs/chromite/swing-data-transfer.md "값이 될 수 없는 것").
  */
 public abstract class TemporalAccessorValueHandler extends BaseValueHandler implements DBDValueHandlerConfigurable {
 
@@ -101,7 +104,7 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
                 DateTimeDataFormatter.toOffsetDateTime(timestamp).atZoneSameInstant(ZoneId.systemDefault()) :
                 DateTimeDataFormatter.toLocalDateTime(timestamp);
         } else {
-            throw new DBCException("Bad temporal accessor value: " + object);
+            throw DBValueFormatting.getNotBoundError(object, type);
         }
     }
 
