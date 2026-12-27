@@ -96,6 +96,14 @@ public class DTMessages extends NLS {
     public static String stream_transfer_consumer_message_cannot_get_attributes_from;
     public static String stream_transfer_consumer_title_configuration_load_failed;
     public static String stream_transfer_consumer_message_cannot_load_configuration;
+    public static String stream_transfer_consumer_cannot_write_file;
+    public static String stream_transfer_consumer_cannot_write_folder;
+    public static String stream_transfer_consumer_access_denied;
+    public static String stream_transfer_consumer_file_appeared;
+    public static String stream_transfer_consumer_is_folder;
+    public static String stream_transfer_consumer_no_space;
+    public static String stream_transfer_consumer_cannot_read_value;
+    public static String stream_transfer_consumer_no_result_set;
 
     public static String data_transfer_task_handler_unexpected_error_title;
     public static String data_transfer_task_handler_unexpected_error_message;

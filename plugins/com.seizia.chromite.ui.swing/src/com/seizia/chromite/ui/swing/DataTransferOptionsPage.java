@@ -45,7 +45,8 @@ import java.util.List;
  *     <li>연결 페이지에서 읽을 때 연결이 자기 값을 갖지 않은 키는 번들 저장소의 값을 보인다(연결 저장소의 부모는 플랫폼 저장소라 그대로 읽으면 0이 된다).</li>
  *     <li>값의 번호는 모델 열거형의 선택 번호다({@link MappingNameCase#getCaseBySelectionId}). 콤보의 순서가 그 번호다.</li>
  *     <li>전송할 때 읽으므로 다시 연결하지 않아도 된다.</li>
- *     <li>대체 출력 폴더({@link DTConstants#PREF_FALLBACK_OUTPUT_DIRECTORY}): 파일 내보내기가 출력 폴더에 파일을 만들지 못하면 쓰는 폴더다
+ *     <li>대체 출력 폴더({@link DTConstants#PREF_FALLBACK_OUTPUT_DIRECTORY}): 직접 내보낼 때 출력 폴더에 파일을 만들지 못하면 쓰는 폴더다.
+ *     저장한 작업은 쓰지 않고 실패한다
  *     ({@code StreamTransferConsumer}). 모델은 데이터 전송 번들 저장소에서만 읽으므로 전역 페이지에만 둔다(연결 페이지에 두면 효과가 없다).
  *     비우면 기본값(임시 폴더)으로 돌아간다. 칸의 안내 글자가 그 기본 폴더다.</li>
  * </ul>
@@ -53,6 +54,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
  * - 2026-12-15 전역 페이지에 대체 출력 폴더(SWT의 같은 칸) (앱 변경 411, docs/chromite/swing-data-transfer.md "대체 출력 폴더")
+ * - 2026-12-27 안내 문구: 저장한 작업은 대체 폴더를 쓰지 않음 (작업 892, docs/chromite/swing-data-transfer.md
+ *   "실패한 내보내기는 다 된 것처럼 보이지 않음")
  */
 final class DataTransferOptionsPage extends SettingsPage {
 

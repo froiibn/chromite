@@ -520,7 +520,7 @@ SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과
 | 페이지 | 항목 | 키 | 읽는 곳 |
 |---|---|---|---|
 | Data Transfer(`DataTransferOptionsPage`) | 새 테이블·열 이름의 대소문자, 공백 처리, 최대 형식 길이 | `nameCaseMapping`, `replaceMapping`, `maxTypeLengthMapping` | `DatabaseTransferUtils.getTransformedName`(데이터베이스 복사 매핑 `DatabaseCopyMappings`), `DatabaseMappingAttribute`, `StreamDataImporterColumnInfo` |
-| Data Transfer(전역만) | 대체 출력 폴더(비우면 임시 폴더) | `fallbackOutputDirectory` | `StreamTransferConsumer.getFallbackOutputFolder`(번들 저장소만 읽어 연결별 값이 없음, [swing-data-transfer.md](swing-data-transfer.md) "대체 출력 폴더") |
+| Data Transfer(전역만) | 대체 출력 폴더(비우면 임시 폴더, 직접 내보낼 때만) | `fallbackOutputDirectory` | `StreamTransferConsumer.getFallbackOutputFolder`(번들 저장소만 읽어 연결별 값이 없음, [swing-data-transfer.md](swing-data-transfer.md) "대체 출력 폴더") |
 | Code Completion(`CodeCompletionOptionsPage`) | 테이블 별칭(넣지 않음 / `my_table mt` / `my_table AS mt`), 스키마 없이 이름, 항상 전체 이름 | `sql.proposals.insert.table.alias`, `SQLEditor.ContentAssistant.proposals.short.name`, `…proposals.long.name` | `SQLQueryCompletionTextProvider`(쿼리 창 자동 완성 엔진), `SqlCompletionAnalysis`의 완성 문맥 |
 
 - 데이터 전송 키는 **대상** 연결의 설정 저장소가 자기 값을 가지면 그 값을, 아니면 데이터 전송 번들의 저장소(`DTActivator`)를 읽는다. 그래서 이
@@ -1591,7 +1591,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Expert Settings | `connections.preferredIPAddresses` | **추가함**: Options > Connections(2026-12-15, 시작의 맨 앞에서 `java.net.preferIPv6Addresses`, 다시 시작 뒤 적용. IPv4는 JDK 기본값과 같음) |
 | Expert Settings | `connections.preferredIPType` | 효과 없음: JDK가 `java.net.preferIPv4Stack`을 애플리케이션 코드보다 앞서 읽음. 시작 인수 `-Djava.net.preferIPv4Stack=true`로만 정함(2026-12-15 실행 확인, "Options > Connections") |
 | Data Transfer | `captureUnsavedTaskLogs` | 효과 없음(읽는 곳 없음) |
-| Data Transfer | `fallbackOutputDirectory` | **추가함**: Options > Data Transfer "대체 출력 폴더"(2026-12-15, 앱 변경 411, 전역만. `StreamTransferConsumer`가 출력 폴더에 파일을 만들지 못할 때 읽음) |
+| Data Transfer | `fallbackOutputDirectory` | **추가함**: Options > Data Transfer "대체 출력 폴더"(2026-12-15, 앱 변경 411, 전역만. `StreamTransferConsumer`가 출력 폴더에 파일을 만들지 못할 때 읽음. 2026-12-27부터 저장된 작업은 읽지 않고 실패) |
 | Data Transfer | `maxTypeLengthMapping` | **추가함**: Options > Data Transfer(2026-11-08, 연결별 값) |
 | Data Transfer | `nameCaseMapping` | **추가함**: Options > Data Transfer(2026-11-08, 연결별 값) |
 | Data Transfer | `reconnectToLastDatabase` | 효과 없음(읽는 곳 없음) |

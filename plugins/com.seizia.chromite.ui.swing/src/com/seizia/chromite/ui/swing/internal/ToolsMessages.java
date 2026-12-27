@@ -77,7 +77,6 @@ public class ToolsMessages extends NLS {
     public static String export_output_compress;
     public static String export_output_clipboard;
     public static String export_output_open_folder;
-    public static String export_output_delete_on_failure;
     public static String export_output_run_command;
     public static String export_output_command;
     public static String export_output_working_directory;

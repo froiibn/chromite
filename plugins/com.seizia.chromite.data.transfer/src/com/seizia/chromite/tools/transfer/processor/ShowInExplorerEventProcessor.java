@@ -20,7 +20,6 @@ package com.seizia.chromite.tools.transfer.processor;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.model.fs.DBFUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -31,19 +30,21 @@ import org.jkiss.utils.IOUtils;
 import java.nio.file.Path;
 import java.util.Map;
 
+/**
+ * Data transfer "open the folder" step: shows the exported file in the system's file manager.
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 설정으로 만든 경로가 아니라 실제로 쓴 파일을 보임 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는
+ *   다 된 것처럼 보이지 않음")
+ */
 public class ShowInExplorerEventProcessor implements IDataTransferEventProcessor<StreamTransferConsumer> {
     public static final String ID = "showInExplorer";
 
     @Override
     public void processEvent(@NotNull DBRProgressMonitor monitor, @NotNull Event event, @NotNull StreamTransferConsumer consumer, @Nullable DBTTask task, @NotNull Map<String, Object> processorSettings) throws DBException {
-        if (!consumer.getSettings().isOutputClipboard()) {
-            final String folder = consumer.getOutputFolder();
-            final String filename = consumer.getOutputFileName();
-            Path finalFile = DBFUtils.resolvePathFromString(
-                    monitor,
-                    consumer.getProject(),
-                    folder)
-                .resolve(filename);
+        // The files the export wrote: a fallback folder, a changed name or a ZIP file differ from the settings
+        if (!consumer.getOutputFiles().isEmpty()) {
+            Path finalFile = consumer.getOutputFiles().getLast();
             if (IOUtils.isLocalURI(finalFile.toUri())) {
                 String finalPath = finalFile.toAbsolutePath().toString();
                 DBWorkbench.getPlatformUI().showInSystemExplorer(finalPath);

@@ -49,6 +49,7 @@ import org.jkiss.utils.CommonUtils;
 import java.awt.*;
 import java.awt.Color;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -77,6 +78,8 @@ import java.util.*;
  * - 2026-12-21 Chromite: 머리글 칸, SQL 시트 칸, 사용자가 정한 글의 칸도 같은 한도로 자르고 알림에 종류별로 셈. 전에는 긴 열 설명·이름이
  *   내보내기를 실패시켰고 긴 SQL은 SQL 시트를 말없이 비웠다. 알림의 첫 칸 열 이름은 100자로 줄여 긴 이름이 알림을 키우지 않게 함(결함 663,
  *   docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
+ * - 2026-12-27 Chromite: SQL 시트를 쓰다 난 오류를 로그로만 남기지 않고 내보내기의 오류로 냄. 통합 문서를 쓰지 못해도 POI의 임시 파일을 지움
+ *   (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -269,25 +272,23 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
     @Override
     public void dispose() throws IOException {
-        if (exportSql && wb != null) {
-            try {
-
-                Sheet sh = wb.createSheet();
-                String[] sqlText = getSqlSheetTexts();
-                for (int sqlRownum = 0; sqlRownum < sqlText.length; sqlRownum++) {
-                    Row row = sh.createRow(sqlRownum);
-                    Cell newcell = row.createCell(0);
-                    // Cut as exportFooter counted it for the notice
-                    newcell.setCellValue(GeneralUtils.truncateText(sqlText[sqlRownum], EXCEL_MAX_CELL_CHARACTERS));
-                }
-            } catch (Exception e) {
-                log.error("Dispose error", e);
-            }
-        }
         if (wb != null) {
-            wb.write(getSite().getOutputStream());
-            wb.close();
-            wb = null;
+            // Closed even if writing fails: it holds temporary files of the size of the workbook
+            try (SXSSFWorkbook workbook = wb) {
+                if (exportSql) {
+                    Sheet sh = workbook.createSheet();
+                    String[] sqlText = getSqlSheetTexts();
+                    for (int sqlRownum = 0; sqlRownum < sqlText.length; sqlRownum++) {
+                        Row row = sh.createRow(sqlRownum);
+                        Cell newcell = row.createCell(0);
+                        // Cut as exportFooter counted it for the notice
+                        newcell.setCellValue(GeneralUtils.truncateText(sqlText[sqlRownum], EXCEL_MAX_CELL_CHARACTERS));
+                    }
+                }
+                workbook.write(getSite().getOutputStream());
+            } finally {
+                wb = null;
+            }
         }
         if (!CommonUtils.isEmpty(worksheets)) {
             for (Worksheet w : worksheets.values()) {
@@ -621,10 +622,9 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         if (file == null || !Files.exists(file)) {
             return;
         }
-        try {
-            wb = new SXSSFWorkbook(
-                new XSSFWorkbook(
-                    Files.newInputStream(file)));
+        // Closed at once: the finished export replaces this file
+        try (InputStream in = Files.newInputStream(file)) {
+            wb = new SXSSFWorkbook(new XSSFWorkbook(in));
         } catch (Exception e) {
             throw new DBException("Error opening workbook", e);
         }

@@ -31,7 +31,6 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.processor.ExecuteCommandEventProcessor;
-import com.seizia.chromite.tools.transfer.processor.FailedExportFileCleanerProcessor;
 import com.seizia.chromite.tools.transfer.processor.ShowInExplorerEventProcessor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferEventProcessorDescriptor;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -39,6 +38,7 @@ import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.StandardConstants;
 
 import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,6 +46,11 @@ import java.util.Map;
 
 /**
  * Stream transfer settings
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: "실패하면 파일 삭제" 처리기와 그 옵션(deleteFileInCaseOfFail)을 지움. 실패한 내보내기는 이제 파일을 남기지 않음
+ *   ({@link ExportFile}). 저장된 설정에 남은 것은 읽을 때 뺌 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼
+ *   보이지 않음")
  */
 public class StreamConsumerSettings implements IDataTransferConsumerSettings {
 
@@ -58,10 +63,49 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
         public Integer blobFileConflictPreviousChoice = null;
         public boolean dontDropBlobFileConflictBehavior = false;
         public String outputFileNameToReuse = null;
-        
+        /**
+         * Whether the files go to the fallback folder when the output folder can't be written to. Not for a saved task: nobody
+         * looks for its file there.
+         */
+        public boolean fallbackFolderAllowed = true;
+        /**
+         * The files several sources are written to one after another. They get their names after the last source.
+         */
+        final Map<Path, ExportFile> singleFiles = new LinkedHashMap<>();
+        // The files the sources of this transfer write, by name; true: complete. An unfinished one is not on the disk under
+        // its name, so another source (another thread) can't see there that the name is taken
+        private final Map<Path, Boolean> takenFiles = new HashMap<>();
+
         public ConsumerRuntimeParameters() {
             this.dataFileConflictBehavior = StreamConsumerSettings.this.dataFileConflictBehavior;
             this.blobFileConflictBehavior = StreamConsumerSettings.this.blobFileConflictBehavior;
+        }
+
+        /**
+         * Takes a file name for a source.
+         *
+         * @return false if a source of this transfer has it
+         */
+        synchronized boolean takeFile(@NotNull Path file) {
+            return takenFiles.putIfAbsent(getKey(file), false) == null;
+        }
+
+        /**
+         * Takes the file of another source to add rows to it.
+         *
+         * @return false if the other source is still writing it
+         */
+        synchronized boolean takeCompleteFile(@NotNull Path file) {
+            return takenFiles.replace(getKey(file), true, false);
+        }
+
+        synchronized void completeFile(@NotNull Path file) {
+            takenFiles.put(getKey(file), true);
+        }
+
+        @NotNull
+        private static Path getKey(@NotNull Path file) {
+            return file.toAbsolutePath().normalize();
         }
 
         /**
@@ -339,7 +383,6 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
         maxOutFileSize = CommonUtils.toLong(settings.get("maxOutFileSize"), maxOutFileSize);
 
         final boolean openFolderOnFinish = CommonUtils.getBoolean(settings.get("openFolderOnFinish"), false);
-        final boolean deleteFileInCaseOfFail = CommonUtils.getBoolean(settings.get("deleteFileInCaseOfFail"), true);
         final boolean executeProcessOnFinish = CommonUtils.getBoolean(settings.get("executeProcessOnFinish"), false);
         final String finishProcessCommand = CommonUtils.toString(settings.get("finishProcessCommand"));
 
@@ -383,15 +426,14 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
 
         final Map<String, Object> processors = JSONUtils.getObject(settings, "eventProcessors");
         for (String processor : processors.keySet()) {
-            eventProcessors.put(processor, JSONUtils.getObject(processors, processor));
+            // Settings saved before 2026-12-27 may have this removed step: a failed export never leaves a file now
+            if (!"failedExportFileCleaner".equals(processor)) {
+                eventProcessors.put(processor, JSONUtils.getObject(processors, processor));
+            }
         }
 
         if (openFolderOnFinish && !eventProcessors.containsKey(ShowInExplorerEventProcessor.ID)) {
             eventProcessors.put(ShowInExplorerEventProcessor.ID, new HashMap<>());
-        }
-
-        if (deleteFileInCaseOfFail && !eventProcessors.containsKey(FailedExportFileCleanerProcessor.ID)) {
-            eventProcessors.put(FailedExportFileCleanerProcessor.ID, new HashMap<>());
         }
 
         if (executeProcessOnFinish && !eventProcessors.containsKey(ExecuteCommandEventProcessor.ID)) {

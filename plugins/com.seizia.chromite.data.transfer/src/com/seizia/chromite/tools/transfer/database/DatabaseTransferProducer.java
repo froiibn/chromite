@@ -54,6 +54,7 @@ import com.seizia.chromite.tools.transfer.IDataTransferProducer;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.serialize.DTObjectSerializer;
 import com.seizia.chromite.tools.transfer.serialize.SerializerContext;
+import com.seizia.chromite.tools.transfer.stream.StreamTransferConsumer;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
@@ -108,6 +109,8 @@ import java.util.Map;
  *   트랜잭션을 중단시켰으면(PostgreSQL) 되돌리고 알림 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  * - 2026-12-27 읽다가 연결이 끊기면 다음 세션을 사용자의 커밋 방식으로 엶. 전에는 내보내기가 끈 자동 커밋이 꺼진 채 남았다
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-27 파일로 내보내다 읽기가 실패하면 원본의 오류만 알림. "대상은 쓴 행을 그대로 둔다"는 문구는 넣기에만 맞다 (작업 892,
+ *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -469,7 +472,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                     // twice into a table without a key). The rows already handed over stay where the consumer put them
                     log.debug("Reading " + getObjectName() + " failed after " + delivered.rows + " rows were handed over: not read again");
                     DBExecUtils.preventRecovery();
-                    if (!delivered.consumerFailed && !monitor.isCanceled()) {
+                    // A file keeps no rows of a failed export: the source's own error says it all
+                    if (!delivered.consumerFailed && !monitor.isCanceled() && !(consumer instanceof StreamTransferConsumer)) {
                         throw DatabaseTransferConsumer.stopException(NLS.bind(DTMessages.database_transfer_producer_read_failed,
                             new Object[]{getObjectName(), delivered.rows, e.getMessage()}), e);
                     }

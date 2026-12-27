@@ -32,6 +32,7 @@ import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
 
 import javax.swing.*;
@@ -65,7 +66,8 @@ import java.util.Map;
  *     줄 끝 CRLF)으로 여기서 쓴다. NULL은 빈 칸이다({@code DataExporterCSV}의 기본 NULL 문자열과 같음).</li>
  *     <li>수식 이스케이프: {@code DataExporterCSV}의 기본 동작처럼 {@code = + - @}, 탭, 줄바꿈으로 시작하는 글자 값 앞에 {@code '}를 붙여
  *     스프레드시트가 수식으로 실행하지 않게 한다(CSV injection). 숫자 열은 건드리지 않는다. 대화상자에서 끌 수 있다.</li>
- *     <li>파일 쓰기는 진행 대화상자({@link ProgressDialog}, 취소 가능)의 작업 스레드에서 한다. 취소하거나 실패하면 쓰다 만 파일을 지운다.</li>
+ *     <li>파일 쓰기는 진행 대화상자({@link ProgressDialog}, 취소 가능)의 작업 스레드에서 한다. {@link ExportFile}로 쓰므로 취소하거나 실패하면
+ *     고른 이름의 파일은 전과 같다(있던 파일이 남고, 없던 파일은 생기지 않음).</li>
  *     <li>XLSX는 모델의 내보내기 엔진 {@link DataExporterXLSX}({@code com.seizia.chromite.data.office}, Apache POI)로 쓴다(SWT Office 확장의 "Open in Excel"과 같은 기본 속성).
  *     숫자·불리언·날짜 칸은 결과 표가 표시 문자열과 함께 남긴 원래 값({@link ResultSetGrid.Data#values()})을 넘겨 숫자·불리언·날짜 셀이 되고,
  *     나머지 값은 표에 보이는 표시 문자열을 그대로 쓴다({@link GridXlsxExporter}). 그래서 세션·결과 집합 없이 쓸 수 있다(LOB 값이 엔진에 가지 않음).
@@ -98,6 +100,8 @@ import java.util.Map;
  * - 2026-12-19 Excel에서 열기({@link #openXlsx}): 임시 파일로 쓰고 .xlsx의 기본 앱으로 엶 (앱 변경 447 P43,
  *   docs/chromite/swing-data-transfer.md "Excel에서 열기")
  * - 2026-12-27 쿼리 기록의 내보내기가 함께 씀({@link DataReader}) (작업 810, docs/chromite/swing-sql-editor-plus.md "기록 내보내기")
+ * - 2026-12-27 덮어쓰기가 실패하거나 취소되어도 있던 파일이 남음({@link ExportFile}). 전에는 먼저 비우고 끝에 지웠다 (작업 892,
+ *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  */
 final class ResultSetExport {
 
@@ -342,7 +346,13 @@ final class ResultSetExport {
         try {
             file = ProgressDialog.runTask(EditorMessages.editor_grid_open_xlsx, monitor -> {
                 Path created = createOpenFile(monitor);
-                writeXlsx(monitor, created, data, true);
+                try {
+                    writeXlsx(monitor, created, data, true);
+                } catch (DBException e) {
+                    // The empty file that took the name
+                    created.toFile().delete();
+                    throw e;
+                }
                 return created;
             });
         } catch (DBInterruptedException e) {
@@ -402,39 +412,45 @@ final class ResultSetExport {
         Map<String, Object> properties = DataExporterXLSX.getDefaultProperties();
         properties.put(XLSX_PROP_HEADER, headers ? XLSX_HEADER_LABEL : XLSX_HEADER_NONE);
         properties.put(XLSX_PROP_DATE_FORMAT, XLSX_DATE_FORMAT);
-        boolean completed = false;
-        try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(file))) {
-            GridXlsxExporter exporter = new GridXlsxExporter();
-            exporter.init(new XlsxSite(data.bindings(), properties, out, file));
-            try {
-                // No session: the header has no column descriptions and the values hold no LOB content
-                exporter.exportHeader(null);
-                for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
-                    exporter.exportRow(null, null, getExportValues(data, rowIndex));
-                    if ((rowIndex + 1) % PROGRESS_STEP == 0) {
-                        if (monitor.isCanceled()) {
-                            throw new DBInterruptedException("Export canceled");
-                        }
-                        monitor.worked(PROGRESS_STEP);
-                    }
-                }
-                exporter.exportFooter(monitor);
-            } finally {
-                // Writes the workbook to the stream and releases POI's temporary files
-                exporter.dispose();
+        try (ExportFile exportFile = ExportFile.open(file, false)) {
+            // Closed before the commit: the stream writes its last bytes then
+            try (OutputStream out = new BufferedOutputStream(exportFile.openStream(false))) {
+                writeXlsxRows(monitor, out, file, data, properties);
             }
-            completed = true;
+            exportFile.commit();
         } catch (IOException e) {
-            throw new DBException(NLS.bind(EditorMessages.editor_export_error_writing, file), e);
+            throw ExportFile.createError(file, e);
         } finally {
             monitor.done();
-            if (!completed) {
-                try {
-                    Files.deleteIfExists(file);
-                } catch (IOException e) {
-                    // Reported by the original error
+        }
+    }
+
+    private static void writeXlsxRows(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OutputStream out,
+        @NotNull Path file,
+        @NotNull ResultSetGrid.Data data,
+        @NotNull Map<String, Object> properties
+    ) throws DBException, IOException {
+        List<Object[]> rows = data.rows();
+        GridXlsxExporter exporter = new GridXlsxExporter();
+        exporter.init(new XlsxSite(data.bindings(), properties, out, file));
+        try {
+            // No session: the header has no column descriptions and the values hold no LOB content
+            exporter.exportHeader(null);
+            for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
+                exporter.exportRow(null, null, getExportValues(data, rowIndex));
+                if ((rowIndex + 1) % PROGRESS_STEP == 0) {
+                    if (monitor.isCanceled()) {
+                        throw new DBInterruptedException("Export canceled");
+                    }
+                    monitor.worked(PROGRESS_STEP);
                 }
             }
+            exporter.exportFooter(monitor);
+        } finally {
+            // Writes the workbook to the stream and releases POI's temporary files
+            exporter.dispose();
         }
     }
 
@@ -573,60 +589,65 @@ final class ResultSetExport {
     ) throws DBException {
         List<Object[]> rows = data.rows();
         monitor.beginTask(NLS.bind(EditorMessages.editor_export_task, rows.size(), file.getFileName()), rows.size());
-        boolean completed = false;
-        try (OutputStream out = Files.newOutputStream(file);
-             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))) {
-            if (options.bom()) {
-                writer.write('﻿');
+        try (ExportFile exportFile = ExportFile.open(file, false)) {
+            // Closed before the commit: the writer writes its last characters then
+            try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(exportFile.openStream(false), StandardCharsets.UTF_8))) {
+                writeCsvRows(monitor, writer, data, options, fullTexts);
             }
-            if (options.headers()) {
-                String[] columns = data.columns();
-                for (int i = 0; i < columns.length; i++) {
-                    if (i > 0) {
-                        writer.write(options.delimiter());
-                    }
-                    writer.write(quote(escapeFormula(columns[i], options), options.delimiter()));
-                }
-                writer.write(CSV_LINE_END);
-            }
-            for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
-                Object[] row = rows.get(rowIndex);
-                for (int i = 0; i < row.length; i++) {
-                    if (i > 0) {
-                        writer.write(options.delimiter());
-                    }
-                    Object value = row[i];
-                    if (value == null || value == ResultSetGrid.NULL_VALUE) {
-                        continue;
-                    }
-                    String text = getFullText(fullTexts.get(ResultSetGrid.cellKey(rowIndex, i)));
-                    if (text == null) {
-                        text = value.toString();
-                    }
-                    if (i >= data.numeric().length || !data.numeric()[i]) {
-                        text = escapeFormula(text, options);
-                    }
-                    writer.write(quote(text, options.delimiter()));
-                }
-                writer.write(CSV_LINE_END);
-                if ((rowIndex + 1) % PROGRESS_STEP == 0) {
-                    if (monitor.isCanceled()) {
-                        throw new DBInterruptedException("Export canceled");
-                    }
-                    monitor.worked(PROGRESS_STEP);
-                }
-            }
-            completed = true;
+            exportFile.commit();
         } catch (IOException e) {
-            throw new DBException(NLS.bind(EditorMessages.editor_export_error_writing, file), e);
+            throw ExportFile.createError(file, e);
         } finally {
             monitor.done();
-            if (!completed) {
-                try {
-                    Files.deleteIfExists(file);
-                } catch (IOException e) {
-                    // Reported by the original error
+        }
+    }
+
+    private static void writeCsvRows(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull BufferedWriter writer,
+        @NotNull ResultSetGrid.Data data,
+        @NotNull CsvOptions options,
+        @NotNull Map<Long, ResultSetCellContent> fullTexts
+    ) throws DBException, IOException {
+        List<Object[]> rows = data.rows();
+        if (options.bom()) {
+            writer.write('﻿');
+        }
+        if (options.headers()) {
+            String[] columns = data.columns();
+            for (int i = 0; i < columns.length; i++) {
+                if (i > 0) {
+                    writer.write(options.delimiter());
                 }
+                writer.write(quote(escapeFormula(columns[i], options), options.delimiter()));
+            }
+            writer.write(CSV_LINE_END);
+        }
+        for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
+            Object[] row = rows.get(rowIndex);
+            for (int i = 0; i < row.length; i++) {
+                if (i > 0) {
+                    writer.write(options.delimiter());
+                }
+                Object value = row[i];
+                if (value == null || value == ResultSetGrid.NULL_VALUE) {
+                    continue;
+                }
+                String text = getFullText(fullTexts.get(ResultSetGrid.cellKey(rowIndex, i)));
+                if (text == null) {
+                    text = value.toString();
+                }
+                if (i >= data.numeric().length || !data.numeric()[i]) {
+                    text = escapeFormula(text, options);
+                }
+                writer.write(quote(text, options.delimiter()));
+            }
+            writer.write(CSV_LINE_END);
+            if ((rowIndex + 1) % PROGRESS_STEP == 0) {
+                if (monitor.isCanceled()) {
+                    throw new DBInterruptedException("Export canceled");
+                }
+                monitor.worked(PROGRESS_STEP);
             }
         }
     }

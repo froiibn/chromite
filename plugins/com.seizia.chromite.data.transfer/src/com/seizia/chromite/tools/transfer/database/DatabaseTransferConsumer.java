@@ -113,6 +113,7 @@ import java.util.Map;
  * - 2026-12-27 대상 테이블을 만들다 취소하면 만든 문장과 하지 않은 문장을 알림 (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 취소를 누른 뒤의 삽입 오류도 그 취소가 아니면(끊긴 연결) 오류로 끝남. 질문은 하지 않음 (작업 883,
  *   docs/chromite/swing-data-transfer.md "취소한 전송의 오류")
+ * - 2026-12-27 Chromite: 끝난 뒤의 처리기를 성공한 전송에만 부름(processError를 지움) (작업 892)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -1333,7 +1334,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             }
         }
 
-        if (last) {
+        if (last && error == null) {
             final DataTransferRegistry registry = DataTransferRegistry.getInstance();
             for (Map.Entry<String, Map<String, Object>> entry : settings.getEventProcessors().entrySet()) {
                 final DataTransferEventProcessorDescriptor descriptor = registry.getEventProcessorById(entry.getKey());
@@ -1344,11 +1345,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 try {
                     final IDataTransferEventProcessor<DatabaseTransferConsumer> processor = descriptor.create();
 
-                    if (error == null) {
-                        processor.processEvent(monitor, IDataTransferEventProcessor.Event.FINISH, this, task, entry.getValue());
-                    } else {
-                        processor.processError(monitor, error, this, task, entry.getValue());
-                    }
+                    processor.processEvent(monitor, IDataTransferEventProcessor.Event.FINISH, this, task, entry.getValue());
                 } catch (DBException e) {
                     DBWorkbench.getPlatformUI()
                         .showError(
