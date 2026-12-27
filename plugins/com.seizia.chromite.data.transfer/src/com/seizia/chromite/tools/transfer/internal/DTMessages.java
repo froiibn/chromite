@@ -156,7 +156,9 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_in_doubt;
     public static String database_transfer_consumer_target_canceled;
     public static String database_transfer_consumer_in_doubt_lost;
+    public static String database_transfer_consumer_in_doubt_canceled_title;
     public static String database_transfer_consumer_in_doubt_batch;
+    public static String database_transfer_consumer_in_doubt_no_answer;
     public static String database_transfer_consumer_in_doubt_truncate;
     public static String database_transfer_consumer_txn_ended;
     public static String database_transfer_producer_read_failed;
