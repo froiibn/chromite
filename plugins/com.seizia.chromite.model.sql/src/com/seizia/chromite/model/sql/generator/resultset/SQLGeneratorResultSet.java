@@ -49,6 +49,8 @@ import java.util.List;
  * - 2026-12-27 Chromite: 키 조건의 값을 방언의 {@code getRowKeyOperand}로 씀({@link #appendKeyValue}). SQL Server의 {@code varchar} 키에
  *   {@code N'ss'}로 써서 실행하면 {@code ss}와 {@code ß} 행이 함께 바뀌었다 (작업 856, docs/chromite/swing-result-generate-sql.md
  *   "키 조건의 문자 값")
+ * - 2026-12-28 Chromite: 행에 있는지 알 수 없는 시각({@link DBDUncertainTime})이 키인 문장은 만들지 않음 (작업 983,
+ *   docs/chromite/missing-times.md)
  */
 public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSetDataProvider> {
 
@@ -165,9 +167,10 @@ public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSe
         @NotNull DBDValueRow row,
         boolean isInCondition
     ) throws DBException {
+        Object value = dataProvider.getCellValue(binding, row);
+        DBDUncertainTime.checkKeyValue(binding, value);
         StringBuilder literal = new StringBuilder();
         appendAttributeValue(dataProvider, literal, binding, row, isInCondition);
-        Object value = dataProvider.getCellValue(binding, row);
         sql.append(DBUtils.isNullValue(value) ? literal
             : binding.getDataSource().getSQLDialect().getRowKeyOperand(binding, literal.toString(), value));
     }

@@ -26,6 +26,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -34,6 +35,12 @@ import java.sql.SQLException;
 
 /**
  * JDBC string value handler
+ *
+ * 설계: a value of another type (copied between databases) becomes its text.
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: a time that java.util.Date does not have gets the text of the others, without a T (task 983,
+ *   docs/chromite/missing-times.md).
  */
 public class JDBCStringValueHandler extends JDBCAbstractValueHandler implements DBDValueDefaultGenerator {
 
@@ -86,7 +93,7 @@ public class JDBCStringValueHandler extends JDBCAbstractValueHandler implements 
             // Special workaround for #798 - convert array to string (weird stuff)
             return GeneralUtils.makeDisplayString(object);
         } else {
-            return object.toString();
+            return DateTimeDataFormatter.toText(object);
         }
     }
 

@@ -39,6 +39,7 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.text.DateFormat;
 import java.text.Format;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -47,7 +48,12 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
+import java.time.temporal.Temporal;
 import java.util.Date;
+import java.util.GregorianCalendar;
+import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * JDBC date/time value handler
@@ -73,6 +79,9 @@ import java.util.Date;
  *   with a zone becomes a Timestamp in every database, not only in PostgreSQL (task 941, docs/chromite/date-input.md).
  * - 2026-12-28 Chromite: a value with an offset before 1582 keeps its date when it is bound as a Timestamp. The instant moved
  *   it by the difference of the calendars (task 948, docs/chromite/offset-seconds.md).
+ * - 2026-12-28 Chromite: a wall time that java.util.Date does not have (02:30 when daylight saving time starts, 10 October
+ *   1582) stays a LocalDateTime or LocalDate, read, shown, bound and in SQL. It became 03:30, and a save by such a key changed
+ *   the row of 03:30 (task 983, docs/chromite/missing-times.md).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -88,6 +97,12 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         .appendOffset("+HH:MM", "+00:00")
         .toFormatter();
 
+    // How a server and its driver write a time, without the fraction
+    private static final DateTimeFormatter SERVER_TEXT_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
+    private static final Pattern TEXT_FRACTION = Pattern.compile("(?<=^.{19})\\.(\\d{1,9})");
+    private static final int DATE_LENGTH = 10;
+    private static final int DATE_TIME_LENGTH = 19;
+
     public JDBCDateTimeValueHandler(DBDFormatSettings formatSettings) {
         super(formatSettings);
     }
@@ -96,6 +111,10 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
         Object value = super.getValueFromObject(session, type, object, copy, validateValue);
         if (value instanceof Date || value instanceof LocalDate || value instanceof LocalDateTime) {
+            LocalDateTime wallTime = getMissingTime(value);
+            if (wallTime != null) {
+                return getMissingTimeValue(type, wallTime, validateValue);
+            }
             return switch (type.getTypeID()) {
                 case Types.TIME, Types.TIME_WITH_TIMEZONE -> getTimeValue(value);
                 case Types.DATE -> getDateValue(value);
@@ -127,7 +146,7 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                 // check for native format
                 if (formatSettings.isUseNativeDateTimeFormat()) {
                     try {
-                        return dbResults.getString(index + 1);
+                        return readNativeText(dbResults, type, index + 1);
                     } catch (SQLException e) {
                         log.debug("Can't read date/time value as string: " + e.getMessage());
                     }
@@ -139,13 +158,14 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                     case Types.TIME, Types.TIME_WITH_TIMEZONE -> dbResults.getTime(index + 1);
                     case Types.DATE -> {
                         if (isReadDateAsObject()) {
-                            yield getValueFromObject(session, type, dbResults.getObject(index + 1), false, false);
+                            Object value = getValueFromObject(session, type, dbResults.getObject(index + 1), false, false);
+                            yield readMovedTime(dbResults, type, index + 1, value);
                         }
-                        yield dbResults.getDate(index + 1);
+                        yield readMovedTime(dbResults, type, index + 1, dbResults.getDate(index + 1));
                     }
                     default -> {
-                        Object value = dbResults.getObject(index + 1);
-                        yield getValueFromObject(session, type, value, false, false);
+                        Object value = getValueFromObject(session, type, dbResults.getObject(index + 1), false, false);
+                        yield readMovedTime(dbResults, type, index + 1, value);
                     }
                 };
             } else {
@@ -186,6 +206,145 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
     }
 
     /**
+     * Whether a column has wall times, not instants, and so may have one that java.util.Date does not have.
+     */
+    protected boolean isWallTime(@NotNull DBSTypedObject type) {
+        return type.getTypeID() == Types.TIMESTAMP || type.getTypeID() == Types.DATE;
+    }
+
+    /**
+     * The value of the column if the driver made another time of it: the same cell is read again, as the types of java.time.
+     *
+     * @param value what the driver gave, returned if it is right. A {@link DBDUncertainTime} if the driver can't tell.
+     */
+    @Nullable
+    private Object readMovedTime(@NotNull JDBCResultSet resultSet, @NotNull DBSTypedObject type, int column, @Nullable Object value) {
+        if (!(value instanceof Date date) || !isWallTime(type) || !DateTimeDataFormatter.isMovedTime(date)) {
+            return value;
+        }
+        try {
+            if (value instanceof java.sql.Date) {
+                LocalDate day = resultSet.getObject(column, LocalDate.class);
+                if (day != null) {
+                    return DateTimeDataFormatter.isInJavaCalendar(day) ? value : day;
+                }
+            } else {
+                LocalDateTime dateTime = resultSet.getObject(column, LocalDateTime.class);
+                if (dateTime != null) {
+                    // Another time of the java calendar is one in the zone of the server, of which the driver made this instant
+                    return isMadeOf(date, dateTime) ? dateTime : value;
+                }
+            }
+        } catch (SQLException | RuntimeException | LinkageError e) {
+            log.debug("Can't read a date/time value as a java.time object: " + e.getMessage());
+        }
+        try {
+            // Only another text than the one of the value is a proof: a driver may write the text of the value it made
+            LocalDateTime dateTime = parseText(resultSet.getString(column));
+            if (dateTime != null && isMadeOf(date, dateTime)) {
+                return value instanceof java.sql.Date ? dateTime.toLocalDate() : dateTime.withNano(getTimestampValue(value).getNanos());
+            }
+        } catch (SQLException e) {
+            log.debug("Can't read a date/time value as a string: " + e.getMessage());
+        }
+        return value instanceof java.sql.Date day ? new DBDUncertainTime.UncertainDate(day)
+            : new DBDUncertainTime.UncertainTimestamp(getTimestampValue(value));
+    }
+
+    /**
+     * Whether a value is the one that java.util.Date has for a wall time which it does not have. The texts that are compared
+     * have no fraction.
+     */
+    private static boolean isMadeOf(@NotNull Date value, @NotNull LocalDateTime dateTime) {
+        return !DateTimeDataFormatter.isInJavaCalendar(dateTime)
+            && Timestamp.valueOf(dateTime).toInstant().getEpochSecond() == Instant.ofEpochMilli(value.getTime()).getEpochSecond();
+    }
+
+    /**
+     * The text of the driver. Some drivers write it from a value of java.util.Date, so it may name another time too.
+     */
+    @Nullable
+    private Object readNativeText(@NotNull JDBCResultSet resultSet, @NotNull DBSTypedObject type, int column) throws SQLException {
+        String text = resultSet.getString(column);
+        LocalDateTime dateTime = isWallTime(type) ? parseText(text) : null;
+        if (dateTime == null || !DateTimeDataFormatter.isInJavaCalendar(dateTime)) {
+            return text;
+        }
+        Matcher fraction = TEXT_FRACTION.matcher(text);
+        if (fraction.find()) {
+            dateTime = dateTime.withNano(Integer.parseInt((fraction.group(1) + "00000000").substring(0, 9)));
+        }
+        Date shown = type.getTypeID() == Types.DATE ? getDateValue(dateTime) : getTimestampValue(dateTime);
+        Object value = readMovedTime(resultSet, type, column, shown);
+        if (value == shown) {
+            return text;
+        }
+        if (value instanceof DBDUncertainTime) {
+            return value;
+        }
+        String exact = value instanceof LocalDateTime wallTime ? SERVER_TEXT_FORMAT.format(wallTime) : value.toString();
+        return exact + text.substring(exact.length());
+    }
+
+    /**
+     * The wall time that the text of a server begins with (2026-03-08 02:30:00.0000), to the second.
+     */
+    @Nullable
+    private static LocalDateTime parseText(@Nullable String text) {
+        if (text == null || text.length() < DATE_LENGTH) {
+            return null;
+        }
+        try {
+            return text.length() < DATE_TIME_LENGTH ? LocalDate.parse(text.substring(0, DATE_LENGTH)).atStartOfDay()
+                : LocalDateTime.parse(text.substring(0, DATE_TIME_LENGTH).replace(' ', 'T'));
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The wall time that a value stands for if java.util.Date does not have it, otherwise null.
+     */
+    @Nullable
+    private static LocalDateTime getMissingTime(@NotNull Object value) {
+        LocalDateTime dateTime = switch (value) {
+            case LocalDateTime time -> time;
+            case LocalDate date -> date.atStartOfDay();
+            // The first hour of the day is skipped: the date has the next one
+            case java.sql.Date date when DateTimeDataFormatter.isMovedTime(date) ->
+                DateTimeDataFormatter.toLocalDateTime(date).toLocalDate().atStartOfDay();
+            default -> null;
+        };
+        return dateTime == null || DateTimeDataFormatter.isInJavaCalendar(dateTime) ? null : dateTime;
+    }
+
+    /**
+     * The value of a column for a wall time that java.util.Date does not have. A column of instants has no such time in the zone
+     * of the JVM either.
+     *
+     * @param typed whether the user typed it, and sees what becomes of it
+     */
+    @NotNull
+    protected Object getMissingTimeValue(@NotNull DBSTypedObject type, @NotNull LocalDateTime dateTime, boolean typed) {
+        return switch (type.getTypeID()) {
+            case Types.TIME, Types.TIME_WITH_TIMEZONE -> getTimeValue(dateTime);
+            case Types.DATE -> DateTimeDataFormatter.isInJavaCalendar(dateTime.toLocalDate()) ? getDateValue(dateTime) : dateTime.toLocalDate();
+            default -> isWallTime(type) ? dateTime
+                : typed ? Timestamp.valueOf(dateTime) : new RefusedText(SERVER_TEXT_FORMAT.format(dateTime));
+        };
+    }
+
+    /**
+     * Binds a wall time that java.util.Date does not have.
+     *
+     * @param value a LocalDateTime, or a LocalDate for a column of dates
+     */
+    protected void bindMissingTime(@NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject type, int parameter, @NotNull Temporal value)
+        throws SQLException, DBCException {
+        statement.setObject(parameter, value);
+    }
+
+    /**
      * Allow to read datatime from LocalTime object
      */
     protected boolean isReadDateAsObject() {
@@ -202,6 +361,15 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             } else if (value instanceof String) {
                 // Some custom value format.
                 dbStat.setString(index + 1, (String) value);
+            } else if (value instanceof RefusedText) {
+                // Its text may name a date, which Timestamp.valueOf would move
+                throw DBValueFormatting.getNotBoundError(value, type);
+            } else if (value instanceof LocalDateTime dateTime && type.getTypeID() == Types.TIMESTAMP
+                && !DateTimeDataFormatter.isInJavaCalendar(dateTime)
+            ) {
+                bindMissingTime(dbStat, type, index + 1, dateTime);
+            } else if (value instanceof LocalDate date && type.getTypeID() == Types.DATE && !DateTimeDataFormatter.isInJavaCalendar(date)) {
+                bindMissingTime(dbStat, type, index + 1, date);
             } else {
                 switch (type.getTypeID()) {
                     case Types.TIME:
@@ -235,10 +403,13 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             //     case Types.DATE -> getDateValue(value);
             //     default -> value;
             // };
-            if (value instanceof LocalDate localDate) {
-                value = getDateValue(localDate);
-            } else if (value instanceof LocalDateTime localDateTime) {
-                value = getTimestampValue(localDateTime);
+            if (value instanceof LocalDate || value instanceof LocalDateTime) {
+                LocalDateTime wallTime = value instanceof LocalDate date ? date.atStartOfDay() : (LocalDateTime) value;
+                if (DateTimeDataFormatter.isInJavaCalendar(wallTime)) {
+                    value = value instanceof LocalDate ? getDateValue(value) : getTimestampValue(value);
+                } else if (getNativeValueFormat(column) instanceof DateFormat nativeFormat) {
+                    return formatMissingTime(nativeFormat, wallTime);
+                }
             } else if (value instanceof LocalTime localTime) {
                 value = getTimeValue(localTime);
             } else if (value instanceof OffsetTime offsetTime) {
@@ -256,6 +427,11 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                 }
             }
         }
+        if (format != DBDDisplayFormat.NATIVE && value instanceof LocalDateTime dateTime
+            && getFormatter(column) instanceof DateTimeDataFormatter formatter && formatter.getZone() != null) {
+            // The time in another zone is the one of an instant
+            value = getTimestampValue(dateTime);
+        }
         String strValue = super.getValueDisplayString(column, value, format);
         // Native formatters return SQL expressions; fallback formatters return display text.
         if (format == DBDDisplayFormat.NATIVE && !DBUtils.isNullValue(value)
@@ -263,6 +439,18 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             strValue = SQLUtils.quoteString(column, strValue);
         }
         return strValue;
+    }
+
+    /**
+     * Writes a wall time in a format of java.text: its calendar gets the one without gaps.
+     */
+    @NotNull
+    private static String formatMissingTime(@NotNull DateFormat format, @NotNull LocalDateTime dateTime) {
+        GregorianCalendar calendar = new GregorianCalendar(TimeZone.getTimeZone(ZoneOffset.UTC));
+        calendar.setGregorianChange(new Date(Long.MIN_VALUE));
+        DateFormat exactFormat = (DateFormat) format.clone();
+        exactFormat.setCalendar(calendar);
+        return exactFormat.format(Timestamp.from(dateTime.toInstant(ZoneOffset.UTC)));
     }
 
     @Nullable

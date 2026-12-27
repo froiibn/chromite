@@ -66,8 +66,9 @@ SQL Server의 값을 PostgreSQL, MariaDB, MySQL로 복사한 것은 두 오류�
 ## 한계
 
 - 오프셋의 초를 버리는 글자를 쓴 형식과 26.4.1까지 내보낸 파일(`+0827`)에는 52초가 없다. 다시 읽어도 52초 다른 시각이 되고, 앱이 되살릴 수 없다.
-- SQL Server `datetimeoffset`의 1582년 10월 5일부터 14일까지(UTC)는 10일 뒤로 보인다. 드라이버가 그렇게 주고, 그 값은 10일 뒤의 진짜 값과 같아서 구별할 수 없다. Oracle의 같은 날짜는 Oracle과 SQL Server로는
-  그대로 가고, PostgreSQL, MariaDB, MySQL로는 10일 뒤가 된다. Oracle은 1582-10-15의 이른 시각도 UTC로 14일이면 10월 5일로 준다.
+- SQL Server `datetimeoffset`의 1582년 10월 5일부터 14일까지(UTC)는 10일 뒤로 보인다. 드라이버가 그렇게 주고, 그 값은 10일 뒤의 진짜 값과 같아서 구별할 수 없다. Oracle의 같은 날짜는 SQL Server로는
+  그대로 가고, PostgreSQL, MariaDB, MySQL로는 10일 뒤가 된다. Oracle로는 거절한다([bc-dates.md](bc-dates.md)). Oracle은 1582-10-15의 이른 시각도 UTC로 14일이면 10월 5일로 주므로
+  그 값도 거절된다.
 - 율리우스력에만 있는 윤일(1500-02-29)이 되는 시각은 가까운 다른 오프셋으로 보인다(`1500-03-01 05:00 +09:00`은 `1500-02-28 23:00 +03:00`). 같은 순간이다. 앱의 시간대에서 그 윤일이면 PostgreSQL, MariaDB,
   MySQL이 거절한다.
 

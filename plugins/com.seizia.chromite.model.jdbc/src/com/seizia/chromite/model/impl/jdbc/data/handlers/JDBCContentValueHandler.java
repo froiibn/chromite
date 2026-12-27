@@ -32,6 +32,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.*;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -39,7 +40,6 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.MimeTypes;
-import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
 
 import java.io.*;
@@ -55,6 +55,8 @@ import java.sql.*;
  *
  * 변경 이력:
  * - 2026-11-07 Chromite: convert content values of other data sources (Copy Tables PostgreSQL json -> Oracle JSON).
+ * - 2026-12-28 Chromite: a time that java.util.Date does not have gets the text of the others, without a T (task 983,
+ *   docs/chromite/missing-times.md).
  *
  * @author Serge Rider
  */
@@ -265,7 +267,7 @@ public class JDBCContentValueHandler extends JDBCAbstractValueHandler implements
             return (DBDContent) object;
         } else {
             // Give up. Let's show string value
-            return new JDBCContentChars(session.getExecutionContext(), CommonUtils.toString(object));
+            return new JDBCContentChars(session.getExecutionContext(), DateTimeDataFormatter.toText(object));
             //throw new DBCException(ModelMessages.model_jdbc_unsupported_value_type_ + object.getClass().getName());
         }
     }
