@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -37,6 +38,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.DateTimeException;
 import java.time.LocalDate;
@@ -80,6 +82,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@code 0044-03-15 BC}를 기원전 날짜로 읽고 다른 모양의 기원전 연도는 거절함({@link #toIsoDate}): 날짜 열에서는 BC를 버려
  *   서기 행을 고치고 지웠다. Oracle의 날짜 키가 행을 찾음({@link #bindTimestamp}): 언제나 0행이었다 (작업 936,
  *   docs/chromite/bc-dates.md "Agent 도구")
+ * - 2026-12-28 PostgreSQL {@code timestamptz}에 글이 말하는 순간을 넣음({@link #parseOffsetDateTime}). 드라이버가 시간대 없는 형식이라고
+ *   하여 {@code 10:20:30Z}가 세션 시간대의 10:20:30이 되었다 (작업 936, docs/chromite/ai-agent.md "시간대가 있는 시각")
  */
 final class AgentValues {
 
@@ -134,8 +138,9 @@ final class AgentValues {
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
+                // The PostgreSQL driver tells timestamp and timestamptz apart by the name only
                 types.put(meta.getColumnName(i), new ColumnType(
-                    meta.getColumnType(i),
+                    PostgreConstants.TYPE_TIMESTAMPTZ.equals(meta.getColumnTypeName(i)) ? Types.TIMESTAMP_WITH_TIMEZONE : meta.getColumnType(i),
                     meta.getPrecision(i),
                     mysql ? meta.getColumnTypeName(i) : null,
                     oracle
@@ -194,7 +199,7 @@ final class AgentValues {
                 }
                 case Types.TIME -> statement.setObject(index, LocalTime.parse(text.trim()));
                 case Types.TIMESTAMP -> bindTimestamp(statement, index, parseTimestamp(toIsoDate(text.trim())), type);
-                case Types.TIMESTAMP_WITH_TIMEZONE -> statement.setObject(index, OffsetDateTime.parse(toIsoDate(text.trim())));
+                case Types.TIMESTAMP_WITH_TIMEZONE -> statement.setObject(index, parseOffsetDateTime(toIsoDate(text.trim())));
                 case Types.OTHER -> statement.setObject(index, text, Types.OTHER);
                 default -> statement.setString(index, text);
             }
@@ -296,10 +301,21 @@ final class AgentValues {
         if (t.length() == (t.startsWith("-") ? 11 : 10)) {
             return LocalDate.parse(t).atStartOfDay();
         }
-        if (t.endsWith("Z") || t.matches(".*[+-]\\d\\d:\\d\\d$")) {
-            return OffsetDateTime.parse(t).toLocalDateTime();
-        }
-        return LocalDateTime.parse(t);
+        return hasOffset(t) ? OffsetDateTime.parse(t).toLocalDateTime() : LocalDateTime.parse(t);
+    }
+
+    /**
+     * A time without an offset is one of the JVM's zone, in which the read tools show the values of these columns.
+     */
+    @NotNull
+    private static OffsetDateTime parseOffsetDateTime(@NotNull String text) {
+        String t = text.replace(' ', 'T');
+        return hasOffset(t) ? OffsetDateTime.parse(t)
+            : DateTimeDataFormatter.toOffsetDateTime(Timestamp.valueOf(parseTimestamp(text)));
+    }
+
+    private static boolean hasOffset(@NotNull String text) {
+        return text.endsWith("Z") || text.matches(".*[+-]\\d\\d:\\d\\d$");
     }
 
     /**
