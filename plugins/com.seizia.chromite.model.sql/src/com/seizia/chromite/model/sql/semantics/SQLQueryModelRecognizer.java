@@ -102,7 +102,8 @@ public class SQLQueryModelRecognizer {
         STMSource querySource = STMSource.fromString(text);
         LSMAnalyzer analyzer = LSMDialectRegistry.getInstance().getAnalyzerFactoryForDialect(this.dialect)
             .createAnalyzer(LSMAnalyzerParameters.forDialect(this.dialect, this.recognitionContext.getSyntaxManager()));
-        STMTreeRuleNode tree = analyzer.parseSqlQueryTree(querySource, new STMSkippingErrorListener());
+        STMTreeRuleNode tree = analyzer.parseSqlQueryTree(
+            querySource, new STMSkippingErrorListener(), this.recognitionContext.getMonitor()::isCanceled);
 
         if (this.recognitionContext.getMonitor().isCanceled()) {
             return null;

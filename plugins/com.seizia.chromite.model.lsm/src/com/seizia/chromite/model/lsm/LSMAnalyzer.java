@@ -23,9 +23,24 @@ import com.seizia.chromite.model.stm.STMErrorListener;
 import com.seizia.chromite.model.stm.STMSource;
 import com.seizia.chromite.model.stm.STMTreeRuleNode;
 
+import java.util.function.BooleanSupplier;
+
 public interface LSMAnalyzer {
 
     @Nullable
-    STMTreeRuleNode parseSqlQueryTree(@NotNull STMSource source, @Nullable STMErrorListener errorListener);
+    default STMTreeRuleNode parseSqlQueryTree(@NotNull STMSource source, @Nullable STMErrorListener errorListener) {
+        return parseSqlQueryTree(source, errorListener, () -> false);
+    }
+
+    /**
+     * @param canceled asked again and again while a long text is parsed, which takes many seconds
+     * @return null when canceled
+     */
+    @Nullable
+    STMTreeRuleNode parseSqlQueryTree(
+        @NotNull STMSource source,
+        @Nullable STMErrorListener errorListener,
+        @NotNull BooleanSupplier canceled
+    );
 
 }
