@@ -94,6 +94,7 @@ import java.util.Set;
  * - 2026-12-27 최초 작성 (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
  * - 2026-12-27 외래 키의 ON DELETE로 함께 지워지거나 바뀌는 행과, 저장이 자기 문장으로 지우는 자식 행("자식 행도 삭제")도 되돌림. 전에는 앞의 것을
  *   알리지 않았고, 자기 참조의 동작과 "자식 행도 삭제"는 거절했다 (작업 768)
+ * - 2026-12-27 {@link #getNameParts}를 데이터 비교({@link SQLDataCompareSide})도 씀 (작업 833)
  */
 public final class SQLUndoRowChanges {
 
@@ -431,7 +432,7 @@ public final class SQLUndoRowChanges {
     }
 
     @NotNull
-    private static List<SQLAffectedRowsQuery.Name> getNameParts(@NotNull SQLDialect dialect, @NotNull String name) {
+    static List<SQLAffectedRowsQuery.Name> getNameParts(@NotNull SQLDialect dialect, @NotNull String name) {
         String[][] quotes = dialect.getIdentifierQuoteStrings();
         List<SQLAffectedRowsQuery.Name> parts = new ArrayList<>();
         for (String part : SQLUtils.splitFullIdentifier(name, String.valueOf(dialect.getStructSeparator()), quotes, true)) {

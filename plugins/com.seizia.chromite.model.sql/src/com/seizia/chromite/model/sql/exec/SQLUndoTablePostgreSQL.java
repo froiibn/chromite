@@ -16,7 +16,6 @@
  */
 package com.seizia.chromite.model.sql.exec;
 
-import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -46,6 +45,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 파티션에 있는 트리거와 파티션을 거치는 자기 참조를 봄. 자기 참조의 ON UPDATE 동작을 읽음
  * - 2026-12-27 열과 다른 데이터 정렬로 비교하는 인덱스를 키로 쓰지 않음. 비결정적 데이터 정렬의 열에서 스크립트가 다른 행도 고쳤다 (작업 767)
  * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
+ * - 2026-12-27 거절의 이유를 {@link SQLUndoRefusedException.Reason}으로도 알림. 글은 그대로다 (작업 833)
  */
 final class SQLUndoTablePostgreSQL extends SQLUndoTable {
 
@@ -113,7 +113,7 @@ final class SQLUndoTablePostgreSQL extends SQLUndoTable {
             throw refuseTable();
         }
         if (isTrue(table[5])) {
-            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_row_security);
+            throw refuseRowSecurity();
         }
         triggers = !"0".equals(table[8]);
         partition = isTrue(table[9]);

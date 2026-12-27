@@ -110,6 +110,7 @@
 | Reconnect, Invalidate/Reconnect | 1293–1294 | 연결 노드 | 연결됨 |
 | Activity Monitor, Locks, Server Dashboard, Disk Usage, Server Logs, Maintenance, Replication | 1295–1298 | 연결 노드 | – |
 | Find Objects…, Compare Schemas… | 1299, 1301 | 빈 곳, 연결 노드, 데이터베이스·스키마(`ObjectSearchPanel.findScope`, `SchemaComparePanel.findContainer`가 고른 노드에서 시작) | – |
+| Compare Data… | (2026-12-27 새 항목) | 테이블 하나(뷰 제외, `CompareSidePicker.isTable`) | – |
 | Search Data… | 1300 `findScope` | 같음(스키마·카탈로그·테이블 폴더, 같은 부모의 테이블) | – |
 | Edit Connection…, Duplicate Connection | 1302, 1330 | 연결 노드 | – |
 | Read-only connection(체크, 2026-12-15 앱 변경 372) | 없음(새 항목) | 연결 노드 | –(체크는 연결의 읽기 전용 설정) |
@@ -486,3 +487,4 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
   [swing-data-transfer.md](swing-data-transfer.md) "Excel에서 열기").
 - 2026-12-19 결과 그리드에 Replace…(Find… 다음, Ctrl+H). 읽기 전용 결과에서도 보이고 바꾸지 못한 칸은 찾기 줄이 이유와 함께 센다(앱 변경 458,
   `chromite/port-grid-find-replace`, [swing-grid-navigation.md](swing-grid-navigation.md) "결과 안 찾기와 바꾸기").
+- 2026-12-27 Compare Data… 항목([data-compare.md](data-compare.md))(`chromite/task-833-data-compare`).

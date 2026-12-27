@@ -47,6 +47,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | | `DBSTableIndex.getBaseIndex(monitor)` | 인덱스가 그 위에 만들어지는 같은 테이블의 인덱스(기본 null, SQL Server 보조 XML 인덱스만 돌려줌, 아래 "인덱스의 순서") |
 | | `SQLTableManager.OPTION_STORAGE_SOURCE` | 새 테이블 만들기의 옵션: 새 테이블이 그곳에 놓일 저장된 테이블(아래 "새 테이블이 놓이는 곳") |
 | `ui.swing` | `SchemaComparePanel` | 문서 탭(`ToolDocument`): 원본·대상 고르기, 비교, 결과 트리(확인란), 두 DDL 나란히 보기(`TextDiffView`, [text-compare.md](text-compare.md)), Generate Script |
+| | `CompareSidePicker` | 연결·데이터베이스·스키마 고르기. [데이터 비교](data-compare.md)와 함께 쓴다 |
 | | `SourceScripts.generateContainerScript` | 스크립트 글: Modify와 같은 구분자(SQL Server `GO`, MySQL `DELIMITER`)와 대상 DB 맞추기(`USE`, 기본 문맥), SQL Server에서 주석 줄을 따로 배치로(아래 "SQL Server: 주석과 모듈의 배치") |
 | | `internal/CompareMessages` | 화면 문구(영어, `_ko` 한국어) |
 | | `MainFrame`, `ObjectExplorerPanel` | Tools 메뉴와 Object Explorer 메뉴의 Compare Schemas… (`QueryWindows.openToolDocument`로 탭 열기) |
@@ -1377,3 +1378,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-26 작업 744(`chromite/task-744-compare-doubles`): 스크립트를 만들 때 지우고 만드는 객체를 모델 캐시와 탐색기에 반영하지 않고, 지우기 명령의 되돌리기는
   그 사이 다시 읽은 캐시에 옛 객체를 넣지 않음(위 "모델을 바꾸지 않는 스크립트 만들기"). `cmp.simple`·`model`·`model.jdbc`. 회귀 테스트는 실행하지 않았다. 영향받을
   수 있는 기능: Schema Compare 스크립트, 탐색기의 Delete·Rename 미리 보기, 테이블 디자이너의 열·키·인덱스 지우기와 취소, 모든 JDBC 드라이버의 열 목록 캐시
+- 2026-12-27 고르기를 `CompareSidePicker`로 옮겨 데이터 비교와 함께 씀(`chromite/task-833-data-compare`). 동작은 그대로다.

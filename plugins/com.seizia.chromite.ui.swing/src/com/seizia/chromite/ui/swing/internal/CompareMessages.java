@@ -30,6 +30,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
  * - 2026-12-06 스키마 비교의 고유 키 항목과 자동 생성 차이 이름 (docs/chromite/schema-compare.md "자동 생성과 UNIQUE")
  * - 2026-12-20 설명 차이 이름 {@code compare_property_description} (작업 607, docs/chromite/schema-compare.md "설명")
+ * - 2026-12-27 데이터 비교의 화면 문구 {@code compare_data_*} (작업 833, docs/chromite/data-compare.md)
  */
 public class CompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CompareMessages"; //$NON-NLS-1$
@@ -99,6 +100,32 @@ public class CompareMessages extends NLS {
     public static String compare_failed;
     public static String compare_script_failed;
     public static String compare_read_failed;
+
+    // Data Compare (DataComparePanel)
+    public static String compare_data_title;
+    public static String compare_data_tooltip;
+    public static String compare_data_command;
+    public static String compare_data_command_tip;
+    public static String compare_label_table;
+    public static String compare_choose_table;
+    public static String compare_progress_tables;
+    public static String compare_data_hint;
+    public static String compare_data_choose_both;
+    public static String compare_data_stop;
+    public static String compare_data_connecting;
+    public static String compare_data_reading;
+    public static String compare_data_stopping;
+    public static String compare_data_stopped;
+    public static String compare_data_group_not_compared;
+    public static String compare_data_group_first;
+    public static String compare_data_no_differences;
+    public static String compare_data_summary;
+    public static String compare_data_summary_not_compared;
+    public static String compare_data_skipped;
+    public static String compare_data_unknown;
+    public static String compare_data_not_read;
+    public static String compare_data_source;
+    public static String compare_data_target;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, CompareMessages.class);

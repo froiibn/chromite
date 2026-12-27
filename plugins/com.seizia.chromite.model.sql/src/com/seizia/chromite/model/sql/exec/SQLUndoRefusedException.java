@@ -17,6 +17,7 @@
 package com.seizia.chromite.model.sql.exec;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
 /**
@@ -27,10 +28,47 @@ import org.jkiss.dbeaver.DBException;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (docs/chromite/undo-script.md)
+ * - 2026-12-27 테이블을 읽을 때의 이유를 글과 따로 알림({@link Reason}): 데이터 비교가 같은 테이블 읽기를 쓰고 제 글로 말한다
+ *   (작업 833, docs/chromite/data-compare.md)
  */
 public final class SQLUndoRefusedException extends DBException {
 
-    SQLUndoRefusedException(@NotNull String reason) {
-        super(reason);
+    /**
+     * Why {@link SQLUndoTable#read} does not take a table, for callers that say it in other words.
+     */
+    enum Reason {
+        DATABASE,
+        TABLE,
+        SESSION,
+        TRIGGER,
+        ROW_SECURITY,
+        OTHER
+    }
+
+    private final Reason reason;
+    @Nullable
+    private final String detail;
+
+    SQLUndoRefusedException(@NotNull String message) {
+        this(Reason.OTHER, message, null);
+    }
+
+    /**
+     * @param detail the session setting for {@link Reason#SESSION}
+     */
+    SQLUndoRefusedException(@NotNull Reason reason, @NotNull String message, @Nullable String detail) {
+        super(message);
+        this.reason = reason;
+        this.detail = detail;
+    }
+
+    @NotNull
+    Reason getReason() {
+        return reason;
+    }
+
+    @Nullable
+    String getDetail() {
+        return detail;
     }
 }

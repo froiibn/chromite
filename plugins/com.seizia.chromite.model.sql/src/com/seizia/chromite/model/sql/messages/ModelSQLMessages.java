@@ -32,6 +32,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-26 키의 형식, ON UPDATE 동작, 트리거와 키의 글을 더하고, 바뀔 행의 표를 보이지 못하는 이유(model_sql_affected_rows_session)를 추가
  * - 2026-12-26 세션이 결과가 나온 DB·스키마에 없을 때 다시 읽기를 거절하는 글(model_sql_exec_result_place_refused) 추가
  *   (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
+ * - 2026-12-27 데이터 비교의 거절 이유, 비교하지 않은 열, 알림(model_sql_data_compare_*) 추가 (작업 833, docs/chromite/data-compare.md)
  */
 public class ModelSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.sql.messages.ModelSQLResources"; //$NON-NLS-1$
@@ -131,6 +132,35 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_undo_header_missing;
     public static String model_sql_undo_header_count;
     public static String model_sql_undo_header_no_count;
+
+    // Comparison of the rows of two tables (com.seizia.chromite.model.sql.exec.SQLDataCompare)
+    public static String model_sql_data_compare_source;
+    public static String model_sql_data_compare_target;
+    public static String model_sql_data_compare_refused_database;
+    public static String model_sql_data_compare_refused_types;
+    public static String model_sql_data_compare_refused_table;
+    public static String model_sql_data_compare_refused_session;
+    public static String model_sql_data_compare_refused_trigger;
+    public static String model_sql_data_compare_refused_row_security;
+    public static String model_sql_data_compare_refused_same;
+    public static String model_sql_data_compare_refused_single_connection;
+    public static String model_sql_data_compare_refused_no_key;
+    public static String model_sql_data_compare_refused_key_type;
+    public static String model_sql_data_compare_refused_key_masked;
+    public static String model_sql_data_compare_refused_key_mask_unknown;
+    public static String model_sql_data_compare_refused_key_value;
+    public static String model_sql_data_compare_refused_order;
+    public static String model_sql_data_compare_refused_changed;
+    public static String model_sql_data_compare_refused_columns;
+    public static String model_sql_data_compare_column_only_source;
+    public static String model_sql_data_compare_column_only_target;
+    public static String model_sql_data_compare_column_generated;
+    public static String model_sql_data_compare_column_type;
+    public static String model_sql_data_compare_column_masked;
+    public static String model_sql_data_compare_column_mask_unknown;
+    public static String model_sql_data_compare_column_unreadable;
+    public static String model_sql_data_compare_note_locking;
+    public static String model_sql_data_compare_note_policy;
 
     static {
         // initialize resource bundle

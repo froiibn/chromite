@@ -368,6 +368,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-explorer-productivity.md "DDL 탭의 쿼리 창에서 열기")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 읽기 전용 항목을 끔 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 회사가 주는 연결은 이름 바꾸기, 삭제, 읽기 전용 항목을 끔 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-27 데이터 비교 항목({@link DataComparePanel}) (작업 833, docs/chromite/data-compare.md)
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -580,6 +581,7 @@ final class ObjectExplorerPanel extends JPanel {
     private final Action findObjectsAction;
     private final Action searchDataAction;
     private final Action compareSchemasAction;
+    private final Action compareDataAction;
     private final Action designAction;
     private final Action newTableAction;
     private final Action viewDiagramAction;
@@ -824,6 +826,8 @@ final class ObjectExplorerPanel extends JPanel {
         searchDataAction.putValue(Action.SHORT_DESCRIPTION, DataSearchMessages.datasearch_command_tip);
         compareSchemasAction = createAction(CompareMessages.compare_command, () -> SchemaComparePanel.open(queryWindows, getSelectedNavigatorNode()));
         compareSchemasAction.putValue(Action.SHORT_DESCRIPTION, CompareMessages.compare_command_tip);
+        compareDataAction = createAction(CompareMessages.compare_data_command, () -> DataComparePanel.open(queryWindows, getSelectedNavigatorNode()));
+        compareDataAction.putValue(Action.SHORT_DESCRIPTION, CompareMessages.compare_data_command_tip);
         designAction = createAction(CoreMessages.explorer_design, () -> {
             if (getSelectedObject() instanceof DBSEntity table) {
                 queryWindows.designTable(table);
@@ -1128,6 +1132,7 @@ final class ObjectExplorerPanel extends JPanel {
         popupMenu.add(findObjectsAction);
         popupMenu.add(searchDataAction);
         popupMenu.add(compareSchemasAction);
+        popupMenu.add(compareDataAction);
         popupMenu.addSeparator();
         popupMenu.add(editConnectionAction);
         popupMenu.add(new JCheckBoxMenuItem(readOnlyAction));
@@ -1685,6 +1690,7 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.set(searchDataAction, DataSearchPanel.findScope(getSelectedNavigatorNodes()) != null, true);
         ContextMenus.setApplies(compareSchemasAction, projectPlace || scopeNode);
         compareSchemasAction.setEnabled(project);
+        ContextMenus.set(compareDataAction, selectedNodes.size() == 1 && CompareSidePicker.isTable(object), true);
         ContextMenus.set(editConnectionAction, connectionNode, true);
         boolean policyConnection = connectionNode && dataSource != null && DBPCompanyPolicy.isPolicyConnection(dataSource);
         boolean policyReadOnly = policyConnection || connectionNode && dataSource != null && DBPCompanyPolicy.isReadOnly(dataSource);

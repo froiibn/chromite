@@ -57,6 +57,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 조인은 MySQL의 TIMESTAMP 키로 행을 잇지 않음({@link #isEqualOnlyToItself}) (작업 765)
  * - 2026-12-27 결과 표의 저장이 쓸 자동 증가 열, 롤백되지 않는 엔진, 시간대를 정한 DELETE (작업 766)
  * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
+ * - 2026-12-27 {@link #writeText}를 데이터 비교({@link SQLDataCompareMySQL})도 씀 (작업 833)
  */
 final class SQLUndoTableMySQL extends SQLUndoTable {
 
@@ -306,7 +307,7 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
     }
 
     @NotNull
-    private static String writeText(@NotNull String text) {
+    static String writeText(@NotNull String text) {
         return SQLUndoText.isAscii(text) && SQLUndoText.isPlain(text)
             ? SQLUndoText.quote(text)
             : "_utf8mb4 X'" + HexFormat.of().withUpperCase().formatHex(text.getBytes(StandardCharsets.UTF_8)) + "'";

@@ -42,6 +42,7 @@ import java.util.Set;
  * - 2026-12-26 TEXTSIZE가 잘라 낸 값을 원래 값으로 저장하던 것을 고침
  * - 2026-12-27 결과 표의 저장이 쓸 IDENTITY 열을 읽음 (작업 766)
  * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
+ * - 2026-12-27 거절의 이유를 {@link SQLUndoRefusedException.Reason}으로도 알림. 글은 그대로다 (작업 833)
  */
 final class SQLUndoTableSQLServer extends SQLUndoTable {
 
@@ -113,7 +114,7 @@ final class SQLUndoTableSQLServer extends SQLUndoTable {
             throw refuseTable();
         }
         if (toInt(table[4]) > 0) {
-            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_trigger);
+            throw new SQLUndoRefusedException(SQLUndoRefusedException.Reason.TRIGGER, ModelSQLMessages.model_sql_undo_refused_trigger, null);
         }
         triggers = toInt(table[3]) > 0;
         // An error that a trigger raises does not undo the statement
