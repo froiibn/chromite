@@ -74,6 +74,8 @@ import java.util.Set;
  * - 2026-12-26 {@link #setWriteHoursRefusal}: 연결 유형의 쓰기 허용 시간 밖에 시작한 작업의 쓰는 문장을 거절. 시간 안에 시작한 작업은 도중에
  *   자르지 않으므로, 문장마다 시간을 보지 않고 작업이 시작할 때의 답을 받는다 (작업 722,
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
+ * - 2026-12-27 스크립트를 위해 바꾼 커밋 방식을 세션이 없어진 뒤에도 되돌림({@link DBCTransactionManager#restoreAutoCommit})
+ *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -207,7 +209,7 @@ public class SQLScriptProcessor {
 
                 // Restore transactions settings
                 if (txnManager != null && txnManager.isSupportsTransactions() && oldAutoCommit != newAutoCommit) {
-                    txnManager.setAutoCommit(monitor, oldAutoCommit);
+                    txnManager.restoreAutoCommit(monitor, oldAutoCommit);
                 }
                 if (session.isLoggingEnabled()) {
                     QMUtils.getDefaultHandler().handleScriptEnd(session);

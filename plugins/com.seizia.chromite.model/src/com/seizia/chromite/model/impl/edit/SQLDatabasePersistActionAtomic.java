@@ -26,6 +26,10 @@ import com.seizia.chromite.model.exec.DBCTransactionManager;
 
 /**
  * Atomic persist action. Executed in auto-commit mode
+ *
+ * 변경 이력:
+ * - 2026-12-27 Chromite: 수동 커밋 세션이 동작 중에 없어지면 다음 세션도 수동 커밋으로 열림({@link DBCTransactionManager#restoreAutoCommit})
+ *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 public class SQLDatabasePersistActionAtomic extends SQLDatabasePersistAction {
 
@@ -59,7 +63,7 @@ public class SQLDatabasePersistActionAtomic extends SQLDatabasePersistAction {
         if (wasTransactional) {
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
             if (txnManager != null) {
-                txnManager.setAutoCommit(session.getProgressMonitor(), false);
+                txnManager.restoreAutoCommit(session.getProgressMonitor(), false);
             }
         }
     }

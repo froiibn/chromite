@@ -120,6 +120,8 @@ import java.util.Map;
  *   사용자의 취소로 끝났다 (작업 737, docs/chromite/swing-query-commands.md "@include")
  * - 2026-12-27 Chromite: 보내지 못한 취소 뒤의 오류는 문장의 오류로 보고함({@link #isUserCancel}). 취소로 보면 서버의 오류가 사라졌다 (작업 787,
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-27 Chromite: 스크립트를 위해 바꾼 커밋 방식을 세션이 없어진 뒤에도 되돌림({@link DBCTransactionManager#restoreAutoCommit})
+ *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -426,7 +428,7 @@ public class SQLQueryExecuteJob extends DataSourceJob {
 
                 // Restore transactions settings
                 if (txnManager != null && !oldAutoCommit && newAutoCommit) {
-                    txnManager.setAutoCommit(monitor, false);
+                    txnManager.restoreAutoCommit(monitor, false);
                 }
                 if (session.isLoggingEnabled()) {
                     QMUtils.getDefaultHandler().handleScriptEnd(session);

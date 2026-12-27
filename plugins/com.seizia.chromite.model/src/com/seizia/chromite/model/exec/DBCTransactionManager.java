@@ -41,6 +41,9 @@ import org.jkiss.dbeaver.DBException;
  *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  * - 2026-12-27 {@link #setOwnSavepoint}: 사용자의 트랜잭션 안에서 오래 읽는 앱이 저장점까지 롤백할 때, 그 사이 사용자가 실행한 문장을 말없이
  *   되돌리지 않게 함 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
+ * - 2026-12-27 {@link #restoreAutoCommit}, {@link #restoreLostSessionMode}: 앱이 자기 일을 위해 바꾼 커밋 방식을 되돌릴 때 세션이 이미 없으면
+ *   다음에 여는 세션이 되돌릴 방식을 받게 함. 결과 표 저장이 연결을 잃으면 자동 커밋 사용자의 세션이 수동 커밋으로 다시 열렸다
+ *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 public interface DBCTransactionManager {
     DBPTransactionIsolation getTransactionIsolation() throws DBCException;
@@ -50,6 +53,28 @@ public interface DBCTransactionManager {
     boolean isAutoCommit() throws DBCException;
 
     void setAutoCommit(@NotNull DBRProgressMonitor monitor, boolean autoCommit) throws DBCException;
+
+    /**
+     * Returns to the commit mode that was there before a command changed it for its own work. When the session is lost it
+     * does not fail as {@link #setAutoCommit} does: the session opened next has the mode ({@link #restoreLostSessionMode}). It
+     * still fails when the switch was to commit an open transaction, which may be lost with the session; the next session
+     * has the mode then too. Not after a rollback that failed: the switch to auto-commit commits what is left, so
+     * such a command calls only {@link #restoreLostSessionMode}.
+     */
+    default void restoreAutoCommit(@NotNull DBRProgressMonitor monitor, boolean autoCommit) throws DBCException {
+        setAutoCommit(monitor, autoCommit);
+    }
+
+    /**
+     * When the session is gone, sets the commit mode of the session that is opened next, for a command that changed the mode
+     * for its own work and could not put it back. Its transaction ended with the session, so nothing can be
+     * committed by it. A session that is still there keeps its mode.
+     *
+     * @return false when the session is still there; nothing was changed
+     */
+    default boolean restoreLostSessionMode(boolean autoCommit) {
+        return false;
+    }
 
     boolean supportsSavepoints();
 

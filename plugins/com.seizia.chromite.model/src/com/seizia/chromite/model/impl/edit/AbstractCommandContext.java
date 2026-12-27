@@ -46,6 +46,8 @@ import java.util.*;
  *   종료 질문이 없는 트랜잭션을 물었다. 롤백은 서버가 트랜잭션을 중단했어도 명령이 직접 한다(사용자 결정 B): 개체 변경 전 질문이 열린
  *   트랜잭션을 이미 끝내게 하므로 이 트랜잭션에는 이 명령의 문장만 있고, 중단된 트랜잭션은 롤백으로만 끝나며, 묻는 동안 세션을 쓸 수
  *   없다(앱 변경 #230, docs/chromite/transactions.md "실패한 개체 저장의 트랜잭션")
+ * - 2026-12-27 Chromite: 저장하다 연결이 끊기면 다음 세션을 사용자의 커밋 방식으로 엶. 롤백이 실패하면 자동 커밋으로 바꾸지 않음. 바꾸면 롤백하지
+ *   못한 문장이 커밋된다 (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -146,6 +148,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
             }
         }
 
+        boolean rollbackFailed = false;
         try {
             executeCommands(monitor, options, useAutoCommit ? null : txnManager);
 
@@ -162,13 +165,19 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                     txnManager.rollback(session, null);
                 } catch (DBCException e1) {
                     log.warn("Can't rollback transaction after error", e);
+                    rollbackFailed = true;
                 }
             }
             throw e;
         } finally {
             if (txnManager != null && txnManager.isSupportsTransactions()) {
                 if (oldAutoCommit != useAutoCommit) {
-                    txnManager.setAutoCommit(monitor, oldAutoCommit);
+                    if (rollbackFailed) {
+                        // Switching to auto-commit would commit what could not be rolled back
+                        txnManager.restoreLostSessionMode(oldAutoCommit);
+                    } else {
+                        txnManager.restoreAutoCommit(monitor, oldAutoCommit);
+                    }
                 }
             }
         }

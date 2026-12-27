@@ -66,6 +66,8 @@ import java.util.List;
  * - 2026-12-21 Chromite: 스키마를 받는 문장에 카탈로그 이름을 넣지 않음. 일반 PostgreSQL 연결은 DB 고르기, 개체에서 연 쿼리 창,
  *   Schema Compare 글의 창, "기본값으로 설정"이 {@code SET search_path = "postgres"}처럼 데이터베이스 이름을 search_path로 썼고(결함 638,
  *   docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 search_path"), 쿼리 창 DB 선택은 스키마 대신 데이터베이스를 보였다
+ * - 2026-12-27 카탈로그를 바꾸는 동안 켠 자동 커밋을 세션이 없어진 뒤에도 되돌림({@link DBCTransactionManager#restoreAutoCommit})
+ *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 public class GenericExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<GenericCatalog, GenericSchema> {
     private static final Log log = Log.getLog(GenericExecutionContext.class);
@@ -541,7 +543,7 @@ public class GenericExecutionContext extends JDBCExecutionContext implements DBC
             throw new DBCException(e, this);
         } finally {
             if (needToSetAutocommit && !autoCommit) {
-                txnManager.setAutoCommit(monitor, false);
+                txnManager.restoreAutoCommit(monitor, false);
             }
         }
         selectedEntityName = catalogName;

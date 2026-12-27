@@ -104,6 +104,8 @@ import java.util.Map;
  *   (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  * - 2026-12-27 새 연결 없는 넣기는 삽입 저장점을 둔 동안 연결을 쥠({@link #holdInsert}). 실패한 삽입을 되돌리면 그 사이 같은 세션에서
  *   실행된 사용자의 문장도 말없이 되돌아갔다 (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
+ * - 2026-12-27 새 연결 없는 넣기가 연결을 잃으면 다음 세션을 사용자의 커밋 방식으로 엶({@link #closeExporter})
+ *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -1043,6 +1045,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         try {
                             txnManager.rollback(targetSession, null);
                         } catch (DBCException e) {
+                            txnManager.restoreLostSessionMode(oldAutoCommit);
                             if (uncommitted != null) {
                                 DBWorkbench.getPlatformUI().showError(DTMessages.database_transfer_consumer_rolled_back_title,
                                     NLS.bind(DTMessages.database_transfer_consumer_rollback_failed,
@@ -1056,7 +1059,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                                 NLS.bind(DTMessages.database_transfer_consumer_rolled_back, new Object[]{getTargetName(), connection, uncommitted}));
                         }
                     }
-                    txnManager.setAutoCommit(targetSession.getProgressMonitor(), oldAutoCommit);
+                    txnManager.restoreAutoCommit(targetSession.getProgressMonitor(), oldAutoCommit);
                 }
             } catch (Exception e) {
                 log.debug("Error reverting auto-commit mode", e);
