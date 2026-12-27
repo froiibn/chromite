@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mysql.MySQLMessages;
+import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.mysql.model.MySQLCatalog;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.model.DBPDataSource;
@@ -38,6 +39,10 @@ import java.util.Map;
 
 /**
  * MySQLDatabaseManager
+ *
+ * 변경 이력:
+ * - 2026-12-27 이름의 역따옴표를 두 번 씀. 이름의 나머지가 SQL로 실행되어 다른 데이터베이스를 지울 수 있었다
+ *   (작업 865, docs/chromite/model-fixes.md "MySQL·MariaDB의 역따옴표가 든 데이터베이스 이름")
  */
 public class MySQLDatabaseManager extends SQLObjectEditor<MySQLCatalog, MySQLDataSource> implements DBEObjectRenamer<MySQLCatalog> {
 
@@ -69,7 +74,7 @@ public class MySQLDatabaseManager extends SQLObjectEditor<MySQLCatalog, MySQLDat
     protected void addObjectCreateActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectCreateCommand command, @NotNull Map<String, Object> options)
     {
         final MySQLCatalog catalog = command.getObject();
-        final StringBuilder script = new StringBuilder("CREATE SCHEMA `" + catalog.getName() + "`");
+        final StringBuilder script = new StringBuilder("CREATE SCHEMA " + MySQLUtils.quoteName(catalog.getName()));
         appendDatabaseModifiers(catalog, script);
         actions.add(
             new SQLDatabasePersistAction("Create schema", script.toString()) //$NON-NLS-2$
@@ -78,7 +83,7 @@ public class MySQLDatabaseManager extends SQLObjectEditor<MySQLCatalog, MySQLDat
 
     protected void addObjectModifyActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actionList, @NotNull ObjectChangeCommand command, @NotNull Map<String, Object> options) {
         final MySQLCatalog catalog = command.getObject();
-        final StringBuilder script = new StringBuilder("ALTER DATABASE `" + catalog.getName() + "`");
+        final StringBuilder script = new StringBuilder("ALTER DATABASE " + MySQLUtils.quoteName(catalog.getName()));
         appendDatabaseModifiers(catalog, script);
         actionList.add(
             new SQLDatabasePersistAction("Alter database", script.toString()) //$NON-NLS-2$
@@ -97,7 +102,7 @@ public class MySQLDatabaseManager extends SQLObjectEditor<MySQLCatalog, MySQLDat
     @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options)
     {
-        actions.add(new SQLDatabasePersistAction("Drop schema", "DROP SCHEMA `" + command.getObject().getName() + "`")); //$NON-NLS-2$
+        actions.add(new SQLDatabasePersistAction("Drop schema", "DROP SCHEMA " + MySQLUtils.quoteName(command.getObject().getName()))); //$NON-NLS-2$
     }
 
     @Override

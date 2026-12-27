@@ -44,6 +44,8 @@ import java.util.*;
  *
  * 변경 이력:
  * - 2026-12-27 ALTER USER와 열의 SRID를 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
+ * - 2026-12-27 {@link #quoteName}: 서버가 준 이름을 그대로 가리키는 역따옴표 이름 (작업 865, docs/chromite/model-fixes.md
+ *   "MySQL·MariaDB의 역따옴표가 든 데이터베이스 이름")
  */
 public class MySQLUtils {
     private static final Log log = Log.getLog(MySQLUtils.class);
@@ -193,6 +195,15 @@ public class MySQLUtils {
             default:
                 return false;
         }
+    }
+
+    /**
+     * The name in backticks, whatever it holds. The dialect's quoting returns a name that starts and ends with a backtick as
+     * it is, taking it as quoted already: a DROP written so would drop the object named without the backticks.
+     */
+    @NotNull
+    public static String quoteName(@NotNull String name) {
+        return "`" + name.replace("`", "``") + "`"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     @NotNull
