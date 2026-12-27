@@ -22,6 +22,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.DBDatabaseException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.edit.GenericTableManager;
 import com.seizia.chromite.ext.generic.model.*;
 import com.seizia.chromite.ext.sqlite.internal.SQLiteMessages;
@@ -29,6 +30,7 @@ import com.seizia.chromite.ext.sqlite.model.SQLiteTable;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTableForeignKey;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.*;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -49,8 +51,11 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -63,12 +68,22 @@ import java.util.stream.Collectors;
  * 인덱스·트리거도 저장된 글로 다시 만든다. 열 삭제는 다시 만들지 않고 SQLite의 ALTER TABLE … DROP COLUMN을 쓴다
  * ({@link SQLiteTableColumnManager}).
  * <p>
+ * 다른 SQLite DB의 테이블을 본뜬 새 테이블({@link #OPTION_STORAGE_SOURCE}, 스키마 비교)도 같은 까닭으로 그 테이블의 저장된 글로 만든다. 그 DB에
+ * 만들 수 없는 외래 키와 정렬 규칙만 글에서 뺀다. 가상 테이블은 모듈이 있어야 하고 그 내부 테이블은 가상 테이블이 만들므로 문장 대신 주석을 쓴다.
+ * <p>
  * 변경 이력:
  * - 2026-12-16 테이블 다시 만들기를 모델의 DDL 대신 저장된 CREATE TABLE 글로 하고 인덱스·트리거·AUTOINCREMENT 값을 다시 만듦, 외래 키 검사가
  *   켜져 있고 다른 테이블이 참조하면 거절, 한 테이블의 외래 키 변경을 한 다시 만들기로 모음, 명령을 집계기에서 일반 명령으로 바꿈
  *   (결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
+ * - 2026-12-28 본뜬 테이블의 저장된 글로 새 테이블을 만듦: CHECK, 생성 열, AUTOINCREMENT, 형식의 길이, STRICT, WITHOUT ROWID를 잃었다
+ *   (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
  */
 public class SQLiteTableManager extends GenericTableManager implements DBEObjectRenamer<GenericTableBase> {
+
+    private static final Log log = Log.getLog(SQLiteTableManager.class);
+
+    // The type of the internal tables of a virtual table in pragma_table_list, which SQLite has since 3.37
+    private static final String TABLE_TYPE_SHADOW = "shadow";
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
         SQLiteTableColumn.class,
@@ -95,6 +110,173 @@ public class SQLiteTableManager extends GenericTableManager implements DBEObject
                                       + "." : "") + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) +//$NON-NLS-1$
                     " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())) //$NON-NLS-1$
         );
+    }
+
+    @Override
+    protected void addStructObjectCreateActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull StructCreateCommand command,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        if (!(options.get(OPTION_STORAGE_SOURCE) instanceof SQLiteTable source) || !source.isPersisted()) {
+            super.addStructObjectCreateActions(monitor, executionContext, actions, command, options);
+            return;
+        }
+        GenericTableBase table = command.getObject();
+        String definition = null;
+        boolean shadow = false;
+        try {
+            definition = readStoredDefinition(monitor, source);
+            shadow = isShadowTable(monitor, source);
+        } catch (DBException e) {
+            log.debug("Can't read the stored definition of " + source.getName(), e);
+        }
+        if (shadow) {
+            actions.add(new SQLDatabasePersistActionComment(table.getDataSource(),
+                NLS.bind(SQLiteMessages.table_shadow_not_created, table.getName())));
+            return;
+        }
+        if (definition != null && SQLiteTableDefinition.isVirtualTable(definition)) {
+            actions.add(new SQLDatabasePersistActionComment(table.getDataSource(),
+                NLS.bind(SQLiteMessages.table_virtual_not_created, table.getName())));
+            // A comment is one line
+            definition.lines().forEach(line -> actions.add(new SQLDatabasePersistActionComment(table.getDataSource(), line)));
+            return;
+        }
+        String copy = definition == null ? null : copyDefinition(monitor, definition, source, command, options);
+        if (copy == null) {
+            super.addStructObjectCreateActions(monitor, executionContext, actions, command, options);
+            actions.add(new SQLDatabasePersistActionComment(table.getDataSource(),
+                NLS.bind(SQLiteMessages.table_definition_not_copied, table.getName())));
+            return;
+        }
+        actions.add(new SQLDatabasePersistAction(ModelMessages.model_jdbc_create_new_table, copy));
+    }
+
+    /**
+     * The stored text of the source for the new table, without the source's foreign keys and collations that the new table does
+     * not have in this command. A foreign key that the model does not know (its table is missing) stays, as SQLite takes it.
+     *
+     * @return null if the text is not a {@code CREATE TABLE} statement with columns
+     */
+    @Nullable
+    private String copyDefinition(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull String definition,
+        @NotNull SQLiteTable source,
+        @NotNull StructCreateCommand command,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        SQLiteTableDefinition parsed = SQLiteTableDefinition.parse(definition);
+        if (parsed == null) {
+            return null;
+        }
+        Map<String, String> collations = parsed.getCollations();
+        Set<String> createdKeys = new HashSet<>();
+        for (DBPObject object : command.getObjectCommands().keySet()) {
+            if (object instanceof GenericTableForeignKey key) {
+                createdKeys.add(getForeignKeyId(monitor, key));
+            } else if (parsed != null && object instanceof SQLiteTableColumn column) {
+                parsed = SQLiteTableDefinition.parse(removeMissingCollation(parsed, collations, column));
+            }
+        }
+        for (GenericTableForeignKey key : CommonUtils.safeCollection(source.getAssociations(monitor))) {
+            if (parsed != null && key.getReferencedTable() != null && !createdKeys.contains(getForeignKeyId(monitor, key))) {
+                parsed = SQLiteTableDefinition.parse(parsed.withoutForeignKeys(getColumnNames(monitor, key), key.getReferencedTable().getName()));
+            }
+        }
+        if (parsed == null) {
+            return null;
+        }
+        GenericTableBase table = command.getObject();
+        String scriptName = DBUtils.getEntityScriptName(table, options);
+        // The name as the source writes it, unless it needs a schema
+        boolean sameName = parsed.getName().equals(table.getName()) && scriptName.equals(DBUtils.getQuotedIdentifier(table));
+        return sameName ? parsed.getText() : parsed.withName(scriptName);
+    }
+
+    /**
+     * The text without the collation of this column if the new column does not have it: a connection refuses a table with one
+     * that it does not know.
+     */
+    @NotNull
+    static String removeMissingCollation(
+        @NotNull SQLiteTableDefinition definition,
+        @NotNull Map<String, String> collations,
+        @NotNull SQLiteTableColumn column
+    ) {
+        String stored = collations.get(column.getName().toLowerCase(Locale.ENGLISH));
+        boolean missing = stored != null && !stored.equalsIgnoreCase(SQLiteTableColumn.COLLATION_BINARY) && !stored.equalsIgnoreCase(column.getCollationName());
+        return missing ? definition.withoutCollation(column.getName()) : definition.getText();
+    }
+
+    /**
+     * The internal tables of a virtual table go with it, which may have been dropped before in the same script.
+     */
+    @Override
+    protected void addObjectDeleteActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull ObjectDeleteCommand command,
+        @NotNull Map<String, Object> options
+    ) {
+        boolean shadow = false;
+        try {
+            shadow = command.getObject() instanceof SQLiteTable table && isShadowTable(monitor, table);
+        } catch (DBException e) {
+            log.debug("Can't read the type of " + command.getObject().getName(), e);
+        }
+        if (shadow) {
+            actions.add(new SQLDatabasePersistAction(ModelMessages.model_jdbc_drop_table,
+                "DROP TABLE IF EXISTS " + DBUtils.getEntityScriptName(command.getObject(), options)));
+        } else {
+            super.addObjectDeleteActions(monitor, executionContext, actions, command, options);
+        }
+    }
+
+    /**
+     * The text SQLite stored for the table, null if there is none.
+     */
+    @Nullable
+    static String readStoredDefinition(@NotNull DBRProgressMonitor monitor, @NotNull SQLiteTable table) throws DBException {
+        String schema = table.getSchema() == null ? "" : DBUtils.getQuotedIdentifier(table.getSchema()) + ".";
+        String condition = " WHERE type = 'table' AND name = ?";
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read SQLite table definition")) {
+            String definition = JDBCUtils.queryString(session, "SELECT sql FROM " + schema + "sqlite_master" + condition, table.getName());
+            return definition != null ? definition
+                : JDBCUtils.queryString(session, "SELECT sql FROM sqlite_temp_master" + condition, table.getName());
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, table.getDataSource());
+        }
+    }
+
+    private static boolean isShadowTable(@NotNull DBRProgressMonitor monitor, @NotNull SQLiteTable table) throws DBException {
+        if (!table.getDataSource().isServerVersionAtLeast(3, 37)) {
+            return false;
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read SQLite table type")) {
+            return TABLE_TYPE_SHADOW.equals(JDBCUtils.queryString(session, "SELECT type FROM pragma_table_list WHERE name = ?", table.getName()));
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, table.getDataSource());
+        }
+    }
+
+    @NotNull
+    private static String getForeignKeyId(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableForeignKey key) throws DBException {
+        GenericTableBase refTable = key.getReferencedTable();
+        return (getColumnNames(monitor, key) + " " + (refTable == null ? "" : refTable.getName())).toLowerCase(Locale.ENGLISH);
+    }
+
+    @NotNull
+    private static List<String> getColumnNames(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableForeignKey key) throws DBException {
+        List<String> names = new ArrayList<>();
+        for (GenericTableForeignKeyColumnTable column : CommonUtils.safeCollection(key.getAttributeReferences(monitor))) {
+            names.add(column.getAttribute().getName());
+        }
+        return names;
     }
 
     /**
@@ -152,10 +334,7 @@ public class SQLiteTableManager extends GenericTableManager implements DBEObject
         }
         String newDefinition = definition;
         for (GenericTableForeignKey key : deletedKeys) {
-            List<String> keyColumns = new ArrayList<>();
-            for (GenericTableForeignKeyColumnTable column : CommonUtils.safeCollection(key.getAttributeReferences(monitor))) {
-                keyColumns.add(column.getAttribute().getName());
-            }
+            List<String> keyColumns = getColumnNames(monitor, key);
             GenericTableBase refTable = key.getReferencedTable();
             SQLiteTableDefinition current = SQLiteTableDefinition.parse(newDefinition);
             String edited = current == null || refTable == null ? null : current.removeForeignKey(keyColumns, refTable.getName(), key.getName());

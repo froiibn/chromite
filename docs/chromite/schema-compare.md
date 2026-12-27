@@ -1205,6 +1205,36 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: PostgreSQL 17의 두 스키마와 두 데이터베이스, SQLite 파일 둘에서 스크립트를 실행하고 정렬 규칙을 서버에서 읽었다. `C`, `POSIX`, ICU, 사용자가 만든 것, 배열, 도메인,
   UNIQUE, 인덱스가 있는 열을 넣었다. 다시 비교하면 대상에 없는 이름과 SQLite의 이미 있는 열만 남는다. 속성 창은 눌러 보지 않았다. 파티션과 외부 테이블은 시험하지 못했다.
 
+### SQLite의 저장된 정의 (2026-12-28, 작업 960)
+
+- 증상: 두 SQLite 파일을 비교해 새 테이블을 만들면 형식의 길이, CHECK, 생성 열, AUTOINCREMENT, STRICT, WITHOUT ROWID, `ON CONFLICT`, `DEFERRABLE`이 빠졌다. AUTOINCREMENT와 생성 열에만
+  "드라이버가 자동 생성을 여기서 설정할 수 없습니다" 주석이 있었고, 나머지는 알리지 않았다.
+- 원인: pragma에 없는 것이라 모델이 모른다. 스크립트는 모델로 CREATE TABLE을 만들었다.
+- 고침: SQLite가 저장한 원본의 글(`sqlite_master.sql`)로 만든다. 주석, 따옴표, 제약 조건의 이름도 원본 그대로다.
+
+| 대상 | 스크립트 |
+|---|---|
+| 새 테이블 | 원본의 글. 이름은 그대로 두고, 스키마가 필요한 대상에서만 바꾼다. SQLite는 `IF NOT EXISTS`, `TEMP`, 스키마를 글에 저장하지 않고, 바꾼 이름은 저장한다 |
+| 대상에 만들 수 없는 외래 키, 대상이 모르는 정렬 규칙 | 글에서 그 절만 빼고 전처럼 주석을 남긴다 |
+| 원본에도 참조 테이블이 없는 외래 키 | 그대로 둔다. SQLite가 받는다 |
+| 있는 테이블에 더하는 열 | 원본의 글에서 그 열의 정의. 키(PRIMARY KEY, UNIQUE, REFERENCES)는 빼고 전처럼 주석을 남긴다 |
+| 더하는 STORED 생성 열 | 주석. SQLite는 VIRTUAL 생성 열만 더한다 |
+| 가상 테이블(fts5, rtree 등) | 원본의 문장을 주석으로. 대상 연결에 모듈이 없을 수 있다 |
+| 가상 테이블의 내부 테이블 | 만들 때는 주석. 지울 때는 `DROP TABLE IF EXISTS`: 가상 테이블을 지우면 함께 없어진다 |
+| 글을 읽을 수 없는 테이블·열 | 모델로 만들고 "저장된 정의를 읽을 수 없습니다" 주석 |
+
+- 구조: `SchemaScriptGenerator`가 원본을 `SQLTableManager.OPTION_STORAGE_SOURCE`(테이블)와 `SQLTableColumnManager.OPTION_SOURCE_COLUMN`(열)으로 준다. 글을 읽고 고치는 것은
+  `SQLiteTableManager`·`SQLiteTableColumnManager`와 `SQLiteTableDefinition`이다.
+- `sqlite_sequence`의 행은 시퀀스로 비교하지 않는다. AUTOINCREMENT 열의 값이고 테이블과 함께 생기고 없어진다. 전에는 스크립트가 SQLite에 없는 `DROP SEQUENCE`를 썼다.
+- 데이터 전송이 만드는 테이블은 모델로 만든다. 열을 빼거나 형식을 바꿀 수 있어서 원본의 글을 쓸 수 없다. 위의 것들은 전송에서 빠진다.
+- 남은 것
+  - 이미 있는 테이블의 형식 길이, CHECK, STRICT, 생성 열의 식이 다른 것은 나오지 않는다.
+  - 부분 인덱스는 `WHERE` 없이 만들어진다. 식 인덱스는 주석이다.
+  - 더하는 열의 CHECK나 식이 뒤에 더하는 열을 쓰면 SQLite가 거부한다.
+- 확인: SQLite 3.54.1의 두 파일. 새 테이블 15개와 더하는 열 11개의 스크립트를 실행해 저장된 글을 원본과 맞추고, 넣은 값이 CHECK·STRICT·AUTOINCREMENT·생성 열을 따르는지 봤다. 빈칸·예약어·한글
+  이름, 이름을 바꾼 테이블, `CREATE TABLE … AS`, 서로 참조하는 테이블, 정렬 규칙 `KOREAN`, fts5와 rtree를 넣었다. SQLite와 PostgreSQL 사이의 스크립트는 저장된 글을 쓰지 않는다.
+  Cloudflare D1은 서버가 없어 보지 못했다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1257,7 +1287,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   들어 있어 그것은 다시 만들지만 대상에만 있던 권한은 잃는다. 스크립트가 읽는 테이블을 바꾸는 Oracle 뷰는 지우지 않는다(위 "뷰 바꾸기").
 - Oracle 뷰를 그 자리에서 바꾸면 대상에만 있는 권한이 남는다. 스크립트는 권한을 거두지 않는다. Oracle 뷰의 정의 글(DDL 형식 FULL)에는 권한이 들어 있어 다시
   비교하면 그 뷰가 다르다고 나온다. DDL 형식이 COMPACT면 정의에 주석이 없어, 바꾼 뷰의 주석은 다시 만들어지지 않는다(Oracle이 지운다).
-- 비교하지 않는 것: CHECK 제약 조건, Oracle의 열 정렬 규칙(위 "PostgreSQL과 SQLite의 열 정렬 규칙"), 테이블의 기본 문자 집합, 테이블 저장 옵션(테이블스페이스, 파티션. 같은 종류 SQL Server의 새 테이블은 원본이 놓인 곳에
+- 비교하지 않는 것: CHECK 제약 조건(SQLite의 새 테이블과 열은 원본의 것을 갖는다, 위 "SQLite의 저장된 정의"), Oracle의 열 정렬 규칙(위 "PostgreSQL과 SQLite의 열 정렬 규칙"), 테이블의 기본 문자 집합, 테이블 저장 옵션(테이블스페이스, 파티션. 같은 종류 SQL Server의 새 테이블은 원본이 놓인 곳에
   만든다, 위 "새 테이블이 놓이는 곳"), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
   (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블·시퀀스·루틴을 스크립트에서 빼고 주석을 남긴다.
   루틴은 매개변수·반환 형식만 본다. 본문에서만 쓰는 형식(변수, 형 변환)과 Oracle 인자의 형식(드라이버가 형식 객체로 알려 주지 않는다)은 찾지 않아 실행할 때 실패할 수 있다.
@@ -1485,3 +1515,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-28 작업 884(`chromite/task-884-compare-column-collation`): PostgreSQL과 SQLite 열의 정렬 규칙을 옮기고 비교함(위 "PostgreSQL과 SQLite의 열 정렬 규칙").
   `ext.postgresql`·`ext.sqlite`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 DB의 스키마 비교, 데이터 전송이 만드는 테이블, PostgreSQL 열의 형식 변경과 테이블 DDL.
 - 2026-12-28 작업 960(`chromite/task-960a-sqlite-untyped`): SQLite의 형식 없는 열을 형식 없이 만듦([sqlite-untyped-columns.md](sqlite-untyped-columns.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 작업 960(`chromite/task-960b-sqlite-stored-ddl`): SQLite 사이의 새 테이블과 열을 원본의 저장된 글로 만들고, `sqlite_sequence`의 행을 시퀀스로 비교하지 않음(위 "SQLite의 저장된 정의").
+  `ext.sqlite`·`cmp.simple`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·Cloudflare D1의 스키마 비교, SQLite 가상 테이블의 내부 테이블 지우기.

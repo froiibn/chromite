@@ -21,6 +21,7 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.edit.GenericTableColumnManager;
 import com.seizia.chromite.ext.generic.model.GenericTableColumn;
 import com.seizia.chromite.ext.sqlite.internal.SQLiteMessages;
@@ -35,6 +36,9 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
+import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.util.List;
@@ -50,14 +54,20 @@ import java.util.Map;
  * 형식 없는 열은 모델에서 ANY로 보이지만, STRICT가 아닌 테이블에서 SQLite의 {@code ANY}는 숫자로 보이는 글을 숫자로 바꾼다. 그래서 값을 그대로
  * 두는 열({@link SQLiteTableColumn#isKeepingValues})을 본뜬 새 열은 형식 없이 쓴다. 본뜬 열이 없으면 고른 형식을 그대로 쓴다.
  * <p>
+ * 다른 SQLite DB의 열을 본떠 있는 테이블에 더하는 열(스키마 비교)은 그 열의 저장된 글로 쓴다: 모델에는 형식의 길이, CHECK, 생성 열의 식이 없다.
+ * ALTER TABLE이 받지 않는 키는 글에서 뺀다. STORED 생성 열은 SQLite가 더하지 못하므로 문장 대신 주석을 쓴다.
+ * <p>
  * 변경 이력:
  * - 2026-12-16 열 삭제를 테이블 다시 만들기(모델의 DDL로, CHECK·COLLATE·인덱스·트리거 등을 잃음) 대신 ALTER TABLE … DROP COLUMN으로 함
  *   (결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
  * - 2026-12-28 새 열의 COLLATE를 씀 (작업 884, docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
  * - 2026-12-28 형식 없는 열을 형식 없이 쓰고 그 기본값인 수를 따옴표 없이 씀: {@code '007'}이 7로 저장되었다 (작업 960,
  *   docs/chromite/sqlite-untyped-columns.md)
+ * - 2026-12-28 본뜬 열의 저장된 글로 열을 더함 (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
  */
 public class SQLiteTableColumnManager extends GenericTableColumnManager implements DBEObjectRenamer<GenericTableColumn> {
+
+    private static final Log log = Log.getLog(SQLiteTableColumnManager.class);
 
     @Override
     public boolean canCreateObject(@NotNull Object container) {
@@ -104,6 +114,44 @@ public class SQLiteTableColumnManager extends GenericTableColumnManager implemen
             sqliteColumn.setKeepingValues(isAnyType(source) && source.isKeepingValues());
         }
         return column;
+    }
+
+    @Override
+    protected void addObjectCreateActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull ObjectCreateCommand command,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        if (!(options.get(SQLTableManager.OPTION_STORAGE_SOURCE) instanceof SQLiteTable source) || !source.isPersisted()
+            || !(options.get(OPTION_SOURCE_COLUMN) instanceof SQLiteTableColumn sourceColumn)
+            || !(command.getObject() instanceof SQLiteTableColumn column)
+        ) {
+            super.addObjectCreateActions(monitor, executionContext, actions, command, options);
+            return;
+        }
+        String columnName = column.getTable().getName() + "." + column.getName();
+        SQLiteTableDefinition definition = null;
+        try {
+            String stored = SQLiteTableManager.readStoredDefinition(monitor, source);
+            definition = stored == null ? null : SQLiteTableDefinition.parse(stored);
+            if (definition != null) {
+                definition = SQLiteTableDefinition.parse(SQLiteTableManager.removeMissingCollation(definition, definition.getCollations(), column));
+            }
+        } catch (DBException e) {
+            log.debug("Can't read the stored definition of " + source.getName(), e);
+        }
+        String declaration = definition == null ? null : definition.getAddedColumn(sourceColumn.getName());
+        if (declaration == null) {
+            super.addObjectCreateActions(monitor, executionContext, actions, command, options);
+            actions.add(new SQLDatabasePersistActionComment(column.getDataSource(), NLS.bind(SQLiteMessages.table_definition_not_copied, columnName)));
+        } else if (definition.isStoredColumn(sourceColumn.getName())) {
+            actions.add(new SQLDatabasePersistActionComment(column.getDataSource(), NLS.bind(SQLiteMessages.column_stored_not_added, columnName)));
+        } else {
+            actions.add(new SQLDatabasePersistAction(ModelMessages.model_jdbc_create_new_table_column,
+                "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " ADD COLUMN " + declaration));
+        }
     }
 
     private static boolean isAnyType(@NotNull GenericTableColumn column) {

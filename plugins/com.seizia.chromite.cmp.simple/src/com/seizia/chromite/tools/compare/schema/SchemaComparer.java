@@ -206,6 +206,8 @@ import java.util.regex.Pattern;
  *   "ALTER TABLE이 없는 대상의 키")
  * - 2026-12-27 열의 정렬 규칙을 같은 종류 DB에서 비교함. MySQL·MariaDB의 문자 집합 차이도 이것으로 나온다. 전에는 같다고 나왔다
  *   (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
+ * - 2026-12-28 SQLite의 sqlite_sequence 행은 AUTOINCREMENT 열의 것이므로 시퀀스로 비교하지 않음: 스크립트가 SQLite에 없는 DROP SEQUENCE를 썼다
+ *   (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
  */
 public final class SchemaComparer {
 
@@ -431,8 +433,13 @@ public final class SchemaComparer {
 
     /**
      * Whether a sequence is made by a column's definition (identity, serial), so it is created and dropped with the column.
+     * SQLite has no other ones: they are the counters of its AUTOINCREMENT columns.
      */
     private boolean isColumnSequence(@NotNull DBSObject sequence) {
+        if (sequence.getDataSource() != null
+            && SchemaScriptGenerator.DIALECT_SQLITE.equals(sequence.getDataSource().getSQLDialect().getDialectId())) {
+            return true;
+        }
         Object column = readProperty(monitor, sequence, SEQUENCE_COLUMN_PROPERTIES);
         return column != null && !CommonUtils.isEmptyTrimmed(column.toString());
     }
