@@ -3696,8 +3696,6 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 확인(MySQL 8.4, MariaDB 11.8, 둘 다 MariaDB 드라이버): 이름 `b\s`, `p\_q`, `d\\d`, `` q`\' ``가 든 테이블 두 개(기본 키, 고유 키, 인덱스, 외래 키)와 없는 열을 Schema Compare
   스크립트로 만든 뒤 다시 비교하면 차이가 없다. 격자가 쓰는 INSERT·UPDATE·DELETE가 한 행씩 바꾸고, 역슬래시로 끝나는 테이블·열 이름(`v\`)도 그렇다. DDL을 읽는다.
 - 확인하지 않은 것: MySQL Connector/J, TiDB와 이 방언을 쓰는 다른 데이터베이스(같은 코드로 쓴다).
-- 남은 것: 스크립트 파서는 역따옴표 안의 역슬래시도 이스케이프로 읽는다(`SQLRuleManager`). 역슬래시로 끝나는 이름(`` `e\` ``)이 든 문장 뒤의 `;`를 보지 못해 두 문장이 하나로 나간다.
-  역슬래시가 이름 가운데에 있으면 맞게 나뉜다.
 
 ## MySQL·MariaDB 문자열의 물음표 앞 역슬래시 (2026-12-27, 작업 864)
 
@@ -3747,6 +3745,24 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 | SQL Server, 문장이 하나인 배치 (서버의 줄 번호) | CR 수만큼 아래 줄 | 같음 |
 | SQL Server, 문장이 둘 이상인 배치 (CR을 그대로 보냄) | 맞음 | 같음 |
 | MariaDB, SQLite (이름 오류에 위치 없음) | 문장의 첫 줄 | 같음 |
+
+## MySQL·MariaDB의 역슬래시로 끝나는 이름 읽기 (2026-12-27, 작업 866)
+
+- 증상: 역슬래시로 끝나는 이름(`` `e\` ``)이 든 글에서 앱이 닫는 역따옴표를 보지 못했다.
+  - 뒤의 `;`를 보지 못해 두 문장이 하나로 나갔다. 읽기 전용 판단도 한 문장으로 보아 뒤에 있는 `DROP TABLE`을 쓰기로 보지 않았다.
+  - 뒤의 `#` 주석을 지우지 못해 ``DELETE FROM `e\` # WHERE id = 1``에서 WHERE가 없다고 묻지 않았다.
+- 원인: 문자열의 이스케이프 문자를 역따옴표로 싼 이름에도 썼다. MySQL과 MariaDB는 역따옴표 안의 역슬래시를 보통 글자로 읽는다. 읽는 곳이 둘이다: 스크립트 파서의 공통 규칙(`SQLRuleManager`)과
+  `SQLUtils.maskDialectLineComments`.
+- 방언마다 다르다(각 공식 문서): BigQuery와 ClickHouse의 이름은 문자열과 같은 이스케이프를 쓴다. Databricks 문서는 역따옴표를 두 번 쓰는 것만 적고 역슬래시는 말하지 않는다. 그래서 공통 규칙은 두었다.
+- 고친 것:
+  - `MySQLDialectRules`가 이스케이프 없는 역따옴표 규칙을 공통 규칙보다 앞에 둔다. TiDB처럼 `MySQLDialect`를 잇는 방언도 쓴다.
+    큰따옴표는 기본 모드에서 문자열이라 전과 같이 역슬래시를 이스케이프로 읽는다.
+  - `maskDialectLineComments`는 역따옴표 이름에서 이스케이프를 쓰지 않는다. 이 메서드는 `--`가 아닌 한 줄 주석이 있는 방언에서만 일하고, BigQuery와 ClickHouse의 방언은 그렇지 않아 영향이 없다.
+- 확인(MySQL 8.4, MariaDB 11.8 연결의 방언): 역슬래시로 끝나는 이름, `` `a``\` ``, `;`가 든 이름, 뒤에 주석이 있는 이름이 든 두 문장이 둘로 나뉜다. `'a\'; b'`와 `"a\"; b"`는 전과 같이 한 문자열이다.
+  WHERE 확인과 읽기 전용 판단이 이름 `e`와 `e\`에서 같다.
+- 남은 것(고치지 않음):
+  - SQL 서식(`SQLTokensParser`)도 이름에 이스케이프를 쓴다. ``select `e\` , `from x` from t``를 서식하면 뒤의 이름이 `` ` from x` ``로 바뀐다. 방언이 이름의 이스케이프를 알려 주어야 고칠 수 있다.
+  - Hive, Databricks, Cloudera Impala의 방언은 이스케이프 문자가 있어 스크립트 파서의 공통 규칙이 같은 문제를 가질 수 있다(시험할 서버가 없다).
 
 ## 확인 (2026-11-07)
 
@@ -4253,3 +4269,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 데이터베이스의 만들기·바꾸기·지우기, 프로시저와 함수의 DDL 글.
 - 2026-12-27 "CR로 끝낸 주석 뒤의 매개변수 자리"(작업 861, `chromite/task-861-parameter-offset`): 홀로 있는 CR을 CRLF가 아니라 LF로 바꿔 문장의 길이를 지킴. 단위 시험
   `SQLUtilsTest.fixLineFeedsTest`의 기대 값 하나를 바꿈. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 홀로 있는 CR이 든 문장의 매개변수·변수 채우기, 오류 자리, 저장된 모듈 본문의 줄바꿈.
+- 2026-12-27 "MySQL·MariaDB의 역슬래시로 끝나는 이름 읽기"(작업 866, `chromite/task-866-backtick-backslash-split`): 역따옴표 안의 역슬래시를 이스케이프로 읽지 않음.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 쿼리 창의 문장 나누기, 실행 확인(WHERE 없음), 읽기 전용 판단.
