@@ -95,7 +95,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   외래 키의 참조 열은 외래 키 자신의 열마다의 참조 열이다(아래 "외래 키의 참조 열").
   기본 키는 이름을 보지 않고 열을 비교한다. 키의 열은 모델이 방향을 알 때(SQL Server) 내림차순 열에 `DESC`를 붙여 비교하고, 키가 서버의 인덱스인 DB(SQL Server)는
   클러스터형 여부도 비교한다(아래 "키의 클러스터형"). UNIQUE는 열 목록으로 짝지어진 것은 방향·클러스터형만, 이름으로 짝지어진 것은 열 목록도 "다름"이 된다. 제약 조건 목록에 인덱스 객체를 그대로 넣는 드라이버의 고유 인덱스는 인덱스 비교에 맡긴다.
-- 열: 형식은 "원본 열로 대상에 만들 형식"(데이터 옮기기와 같은 `DBStructUtils.mapTargetDataType`)과 대상 형식을 공백·대소문자 없이 비교한다.
+- 열: 형식은 "원본 열로 대상에 만들 형식"(데이터 옮기기와 같은 `DBStructUtils.mapTargetDataType`, 아래 "대상에 없는 형식")과 대상 형식을 공백·대소문자 없이 비교한다.
   같은 종류 DB는 원본 형식 그대로다. `decimal`은 `numeric`으로 본다(SQL 표준의 같은 형식). 다른 종류 DB에서 이름이 달라도 두 이름을 대상의 형식 목록에서 찾아
   JDBC 형식과 데이터 종류가 같고 괄호 안(길이·정밀도)이 같으면 같게 본다. 바꾼 형식이 대상 형식의 다른 이름인 경우다
   (SQL Server `int` → PostgreSQL `int`와 대상 `int4`, 시퀀스 기본값이 붙은 `serial4`). 그 대신 같은 JDBC 형식으로 보고되는 형식(PostgreSQL `varchar`와 `text`)도 같게 본다.
@@ -1175,6 +1175,26 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   새 열에 넣은 `가`도 그대로 읽힌다. 다시 비교하면 서버가 거부한 문장, 대상에 없는 이름, SQL Server의 이미 있는 열만 남는다. SQL Server가 모르는 정렬 규칙은
   서버가 하나뿐이라 앱이 읽어 둔 목록을 줄여 확인했다. PostgreSQL과 MySQL 사이의 주석은 양쪽 방향에서 확인했다. 옛 서버(`utf8_…`로 알려 주는)는 시험하지 못했다.
 
+### 대상에 없는 형식 (2026-12-27, 작업 887)
+
+- 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
+  `datetime`이 Oracle `TIME WITH TZ`, SQL Server `nvarchar(20)`이 MySQL `LONG VARCHAR(20)`이 되었다. 대개 서버가 CREATE를 거부했지만, 길이가 붙지 않는
+  `longblob`·`varbinary(MAX)`·`image`는 `oidvector` 열로, `year`와 `interval`은 날짜·시각 열로 그대로 만들어졌다.
+- 원인: `DBStructUtils.mapTargetDataType`이 이름을 못 찾으면 대상의 기본 형식을 쓰는데, 그것을 받은 컨테이너에게 물었다. 데이터 옮기기는 데이터 소스를 주지만 스키마 비교는
+  스키마를 주고, 스키마는 형식 제공자(`DBPDataTypeProvider`)가 아니라 `?`를 답한다. 그러면 대상 형식 목록의 첫 형식을 골랐다.
+- 고침: 앞에서 찾은 형식 제공자에게 기본 형식을 묻는다. 이제 스키마 비교와 데이터 옮기기가 같은 형식을 만든다.
+- 목록의 첫 형식은 더 고르지 않는다. 기본 형식(`varchar`)이 같은 종류의 형식이 아닌 `inet`·`cidr`·`macaddr`·범위·`tsvector`·`inet6`·`sql_variant`·`VECTOR`가 이 길로
+  SQL Server `geometry`, PostgreSQL `int4multirange`, MariaDB `UUID`, Oracle `TABLE`이 되었다. 데이터 옮기기도 같았다. 이제 `varchar(100)`이다. 값은 글로 담기고,
+  100자가 넘는 값은 서버가 거부한다. 원본의 이름을 그대로 쓰지 않은 이유: SQL Server가 거부되지 않고 `varchar`(한 글자)로 만들어졌다.
+- 원본보다 좁거나 뜻이 바뀌는 기본 형식: 위의 형식과 배열·Oracle 객체는 `varchar(100)`, 이진 형식은 PostgreSQL에서 길이 없는 `bytea`, MySQL의 공간 형식도 PostGIS가 없으면 `bytea`(SQL Server는 `varbinary`).
+- 남은 것 (데이터 옮기기는 전부터 같다. 형식을 정하는 곳이 DB별 방언이라 따로 다룬다)
+  - 알리지 않고 값이 달라진다: Oracle `RAW(10)` → MySQL·MariaDB `BINARY(10)`은 뒤를 0으로 채운다. SQL Server의 `varchar(100)`은 서버의 코드 페이지라 배열 안의 `가`가 `?`가 된다.
+    Oracle `ROWID` → PostgreSQL `oid`는 NULL이 된다.
+  - 만들어지지만 값을 받지 않는다(옮길 때 오류): `year`와 PostgreSQL `interval` → 날짜·시각 형식, MySQL 공간 형식 → `bytea`·`varbinary`, `ROWID` → MySQL `BINARY`·SQL Server
+    `uniqueidentifier`, Oracle `LONG` → SQL Server `varbinary`(1바이트). SQL Server `hierarchyid` → MySQL `BINARY(892)`는 CREATE가 거부된다.
+- 확인: MySQL 8.4, MariaDB 11.8, SQL Server 2022, PostgreSQL, Oracle 26ai의 18방향에서 형식마다 두 길의 답이 같다(571개). 첫 네 DB에서 만든 테이블을 14방향으로
+  비교해 스크립트를 실행하면 거부되는 문장이 없다. 달라진 형식의 값을 같은 형식의 열로 옮겨 읽었고, 위에 적은 것 말고는 원본과 같다. `cid`·`xid`·`tid`는 값을 옮겨 보지 않았다.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -1430,3 +1450,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB·SQL Server의 스키마 비교, 정렬 규칙이 다른 열을 바꾸는 스크립트.
 - 2026-12-27 작업 833(`chromite/task-833c-data-compare-tables`): SQLite의 노드나 연결 노드에서 열면 원본이 비어 있던 것을 고침(위 "화면"). 데이터 비교도 같은 코드로
   시작할 곳을 찾는다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 작업 887(`chromite/task-887-postgres-type-mapping`): 대상이 모르는 형식에 목록의 첫 형식 대신 대상의 기본 형식을 씀(위 "대상에 없는 형식"). `com.seizia.chromite.model`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류 DB 사이의 스키마 비교, 데이터 옮기기·테이블 복사·새 테이블로 가져오기의 대상 형식.

@@ -217,7 +217,7 @@ Copy Tables와 새 테이블로 가져오기는 대상 열 형식을 모델이 �
    길이 없는 `varchar`만 처리, `JDBCSQLDialect.java:452-475`) SSMS 가져오기·내보내기 마법사도 다른 DB의 문자열을 `nvarchar`(DT_WSTR)로 만든다.
    같은 원인: MariaDB `TIMESTAMP`는 1970~2038만 담는데 PostgreSQL `timestamp`·SQL Server `datetime2` → `TIMESTAMP`(1900-01-01 행이 깨짐), SQL Server `datetime`(1/300초,
    1753년부터)이 `timestamp`의 대상, MariaDB `TEXT`(64 KB)가 PostgreSQL `text`의 대상, Oracle `DATE`(시각 포함) → `date`.
-3. **CONTENT·OBJECT 형식의 대체 선택.** 이름을 못 찾으면 데이터 종류를 받을 수 있는 첫 형식을 고른다(:403-407, :484-486). PostgreSQL `uuid`(OBJECT) → SQL Server
+3. **CONTENT·OBJECT 형식의 대체 선택.** 이름을 못 찾으면 데이터 종류를 받을 수 있는 첫 형식을 고른다(:403-407, :484-486. 2026-12-27부터 고르지 않음, 작업 887). PostgreSQL `uuid`(OBJECT) → SQL Server
    `geometry`, `json`/`jsonb`·Oracle `CLOB`(CONTENT) → `varbinary`/`LONGBLOB`/`bytea`, SQL Server `uniqueidentifier` → `varchar(16)`(이진 길이 16), Oracle에서는 `uuid` → `TABLE`.
 4. **길이를 받지 않는 형식에 길이를 붙임.** `AbstractSQLDialect.getColumnTypeModifiers`(:819-842)는 괄호 없는 문자열·이진 형식에 원본 길이를 붙인다.
    PostgreSQL `text`·`bytea`는 길이가 없어 `text(10485760)`(SQL Server `ntext`, MariaDB `longtext`), `bytea(4000)`(Oracle `BLOB`)으로 CREATE TABLE이 실패했다.
@@ -1613,3 +1613,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB로 새 테이블이나 열을 만드는 데이터 옮기기와 저장한 작업.
 - 2026-12-27 취소를 누른 전송도 취소가 아닌 오류로 끝났으면 실패, 다 끝난 전송은 성공(작업 883, `chromite/task-883-task-commit-fails`), 위 "취소한 전송의 오류". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 데이터 내보내기·가져오기·테이블 복사의 취소, 저장된 전송 작업의 결과.
+- 2026-12-27 작업 887(`chromite/task-887-postgres-type-mapping`): 대상에 대응하는 형식이 없는 `inet`·범위·`sql_variant` 같은 열을 목록의 첫 형식(SQL Server `geometry` 등) 대신
+  `varchar(100)`으로 만듦([schema-compare.md](schema-compare.md) "대상에 없는 형식"). `com.seizia.chromite.model`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 다른 종류 DB로 새 테이블이나 열을 만드는 데이터 옮기기.
