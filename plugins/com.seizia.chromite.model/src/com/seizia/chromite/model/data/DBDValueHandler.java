@@ -20,6 +20,7 @@ package com.seizia.chromite.model.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
@@ -28,6 +29,11 @@ import java.util.Comparator;
 /**
  * DBD Value Handler.
  * Extract, edit and bind database values.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-28 Chromite: {@link #getValueLiteral}. 열의 종류로는 SQL 글의 형태를 알 수 없는 값이 있다: SQLite의 기하 열은 이름에 따라 숫자나 글자로
+ *   분류되지만 이진 값을 담는다. NATIVE 글자로 주지 않는 것은 CSV도 숫자로 분류된 열을 그 글자로 쓰기 때문이다 (작업 980,
+ *   docs/chromite/swing-data-transfer.md "기하 값")
  */
 public interface DBDValueHandler extends DBDValueRenderer
 {
@@ -133,6 +139,15 @@ public interface DBDValueHandler extends DBDValueRenderer
      */
     @NotNull
     DBCLogicalOperator[] getSupportedOperators(@NotNull DBSTypedObject attribute);
+
+    /**
+     * The whole SQL literal of a value that is not written by the data kind of its column, with its quotes; null for a
+     * value that is.
+     */
+    @Nullable
+    default String getValueLiteral(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type, @NotNull Object value) {
+        return null;
+    }
 
     /**
      * Get comparator for compare values
