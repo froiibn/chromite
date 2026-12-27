@@ -74,6 +74,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -253,6 +254,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   (작업 855, docs/chromite/ai-agent.md "공유 세션의 DB·스키마")
  * - 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있으면 결과가 말함({@link Runner#checkAnswer}): SQL Server의 드라이버는 끝난 문장에도 취소
  *   오류를 내는데 그 문장에 대해서는 아무 말도 없었다 (작업 907, docs/chromite/ai-agent.md "답 없이 끝난 문장")
+ * - 2026-12-27 {@link #cancelRunning}이 실행 중인 스크립트도 끝냄({@link #runScript}). 전에는 문장만 멈춰, 오류를 무시하는 스크립트가 다음 문장으로 갔다
+ *   (작업 910, docs/chromite/ai-agent.md "취소된 스크립트")
  */
 public final class AgentSql {
 
@@ -458,6 +461,8 @@ public final class AgentSql {
     private static final Map<ContextKey, List<AgentContext>> pools = new ConcurrentHashMap<>();
     // Per connection: the statements the agent is running (cancelQuery)
     private static final Map<String, Set<StatementBlock>> running = new ConcurrentHashMap<>();
+    // Per connection: the scripts the agent is running, also between two of their statements (cancelQuery)
+    private static final Map<String, Set<Runner>> scripts = new ConcurrentHashMap<>();
     // Per connection: when the agent last finished work on it (the query manager does not see the agent's statements)
     private static final Map<String, Long> lastUse = new ConcurrentHashMap<>();
     // setCurrentDatabase: per connection, {database, schema}
@@ -645,6 +650,27 @@ public final class AgentSql {
         CallPlace place = CallPlace.of(container, database);
         return run(context.getMonitor(), container, place.database(), place.schema(), false, place.source(), Mode.NATIVE, work,
             context.getRowChange() instanceof RowChange rowChange ? rowChange : null);
+    }
+
+    /**
+     * {@link #runChange} for a script that the work runs statement by statement: {@link #cancelRunning} also ends the script,
+     * which must look at {@link Runner#isCanceled} before each statement.
+     */
+    static <T> T runScript(
+        @NotNull AIToolCallContext context,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @NotNull Work<T> work
+    ) throws DBException {
+        return runChange(context, container, database, (connection, runner) -> {
+            Set<Runner> running = scripts.computeIfAbsent(container.getId(), id -> ConcurrentHashMap.newKeySet());
+            running.add(runner);
+            try {
+                return work.run(connection, runner);
+            } finally {
+                running.remove(runner);
+            }
+        });
     }
 
     /**
@@ -1001,7 +1027,7 @@ public final class AgentSql {
         private final transient JsonObject result;
         // The statements went to the server in one execution (runSql), not one by one (runScript)
         private final boolean oneExecution;
-        // The tool refused to go on; no statement failed
+        // The tool did not go on (it refused, or the script was canceled between two statements); no statement failed
         private final boolean refusal;
 
         PartialResultException(
@@ -1017,11 +1043,11 @@ public final class AgentSql {
         }
 
         /**
-         * A refusal of the tool itself after something may have run.
+         * The tool itself did not go on after something may have run: a refusal, or a script canceled between two statements.
          */
-        PartialResultException(@NotNull String message, @Nullable AIToolArgumentException cause) {
+        PartialResultException(@NotNull String message, @Nullable AIToolArgumentException cause, @NotNull JsonObject result) {
             super(message, cause);
-            this.result = new JsonObject();
+            this.result = result;
             this.oneExecution = false;
             this.refusal = true;
         }
@@ -1201,7 +1227,7 @@ public final class AgentSql {
             }
             String message = AIToolExecutor.getMessage(e);
             if (e instanceof AIToolArgumentException refusal) {
-                throw new PartialResultException(message, refusal);
+                throw new PartialResultException(message, refusal, new JsonObject());
             }
             throw new PartialResultException(
                 message, e instanceof SQLException error ? error : new SQLException(message, e), new JsonObject(), false);
@@ -2044,24 +2070,31 @@ public final class AgentSql {
 
     /**
      * Cancels the statements the agent is running on a connection, through the cancel gate of their context
-     * ({@link StatementBlock#cancel}).
+     * ({@link StatementBlock#cancel}), and ends its scripts there ({@link #runScript}).
      *
      * @return the number of statements and calls canceled: a wait for the connection behind another session's statement
-     * ended, or the driver's cancel sent (a statement that ended meanwhile gets none)
+     * ended, or the driver's cancel sent (a statement that ended meanwhile gets none); a script none of whose statements was
+     * canceled counts as one
      */
     public static int cancelRunning(@NotNull DBPDataSourceContainer container) {
-        Set<StatementBlock> statements = running.get(container.getId());
-        if (statements == null) {
-            return 0;
-        }
+        // The scripts first: the error of a canceled statement must find its script canceled
+        List<Runner> canceledScripts = List.copyOf(scripts.getOrDefault(container.getId(), Set.of()));
+        canceledScripts.forEach(script -> script.cancelRequested = true);
+        Set<JDBCSession> reached = new HashSet<>();
         int count = 0;
-        for (StatementBlock block : List.copyOf(statements)) {
+        for (StatementBlock block : List.copyOf(running.getOrDefault(container.getId(), Set.of()))) {
             try {
                 if (block.cancel()) {
                     count++;
+                    reached.add(block.session);
                 }
             } catch (DBException e) {
                 log.debug("Can't cancel an agent statement", e);
+            }
+        }
+        for (Runner script : canceledScripts) {
+            if (!reached.contains(script.session)) {
+                count++;
             }
         }
         return count;
@@ -2117,6 +2150,12 @@ public final class AgentSql {
         private long endedTime;
         // A statement of the call that may change data ended without the server's answer (checkAnswer)
         private boolean unanswered;
+        // cancelQuery was called for the script that this runner runs (cancelRunning)
+        private volatile boolean cancelRequested;
+        // Of the last execute(): started before it, and the error at which the reading of its results ended
+        private int startedBefore;
+        @Nullable
+        private SQLException lastError;
         // The parameters are values of a saved query (matchParameterTypes)
         private boolean matchTypes;
 
@@ -2140,6 +2179,23 @@ public final class AgentSql {
         @NotNull
         public DBRProgressMonitor getMonitor() {
             return monitor;
+        }
+
+        /**
+         * Whether the call was canceled: by its monitor (the chat's Stop, an MCP cancel) or, for a script, by cancelQuery.
+         */
+        boolean isCanceled() {
+            return cancelRequested || monitor.isCanceled();
+        }
+
+        /**
+         * Whether the last {@link #execute}, which threw, was ended by the cancel of this call: before it reached the driver, or
+         * by the error of a cancel. The same error without a cancel of this call is another session's or a time limit's.
+         */
+        boolean isEndedByCancel() {
+            return isCanceled() && (lastError == null
+                ? started == startedBefore
+                : DBExecUtils.isExecutionCanceled(context.getDataSource(), lastError));
         }
 
         /**
@@ -2182,6 +2238,8 @@ public final class AgentSql {
         ) throws SQLException {
             BatchReport report = new BatchReport();
             List<String> messages = new ArrayList<>();
+            startedBefore = started;
+            lastError = null;
             awaitConnection();
             JDBCTransactionRestore.End end = null;
             try (Statement statement = parameters == null ? connection.createStatement() : prepare(connection, sql, parameters)) {
@@ -2241,7 +2299,8 @@ public final class AgentSql {
             }
             if (!report.errors.isEmpty()) {
                 // The reading stops at the error of a cancel, so it is the last one
-                checkAnswer(sql, report.errors.getLast());
+                lastError = report.errors.getLast();
+                checkAnswer(sql, lastError);
                 if (report.errors.size() == 1 && report.results.isEmpty() && report.updateCounts.isEmpty()) {
                     SQLException error = report.errors.getFirst();
                     if (!keepsChanges) {

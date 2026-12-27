@@ -130,6 +130,9 @@ import java.util.Map;
  * - 2026-12-27 {@code runScript}가 열린 트랜잭션이 오류와 함께 끝나면 {@code stopOnError=false}여도 거기서 멈추고 실행하지 않은 문장을 말함
  *   ({@link ScriptTransaction}). 전에는 그 트랜잭션에 들어갈 뒤의 문장을 계속 실행해 하나씩 커밋하거나 새 트랜잭션에 넣었다 (작업 830,
  *   docs/chromite/ai-agent.md "배치의 부분 실패")
+ * - 2026-12-27 취소된 {@code runScript}는 {@code stopOnError=false}여도 거기서 끝나고, 어느 문장에서 취소됐고 무엇을 실행하지 않았는지 말함.
+ *   {@code cancelQuery}는 문장만 멈춰 스크립트가 다음 문장으로 갔고, 문장 사이의 취소는 성공으로 답했다 (작업 910,
+ *   docs/chromite/ai-agent.md "취소된 스크립트")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -222,7 +225,7 @@ public class QueryTools extends AgentTool
         List<String> statements = units.stream().map(element -> element.getText().strip()).toList();
         boolean stopOnError = AgentArgs.getBoolean(args, "stopOnError", true);
         AgentLimits limits = AgentLimits.of(args, SCRIPT_RESULT_ROWS);
-        JsonObject result = AgentSql.runChange(context, container, AgentArgs.getString(args, "database"),
+        JsonObject result = AgentSql.runScript(context, container, AgentArgs.getString(args, "database"),
             (connection, runner) -> {
                 JsonArray list = new JsonArray();
                 int failed = 0;
@@ -234,8 +237,13 @@ public class QueryTools extends AgentTool
                 ScriptTransaction transaction = new ScriptTransaction(dataSource, DbFamily.of(container), connection);
                 // The statement at whose error the open transaction ended
                 int endedAt = 0;
+                // A cancel kept the next statement from running, or ended the statement canceledAt with its error
+                boolean canceled = false;
+                int canceledAt = 0;
+                SQLException cancelError = null;
                 for (int i = 0; i < statements.size(); i++) {
-                    if (runner.getMonitor().isCanceled()) {
+                    if (runner.isCanceled()) {
+                        canceled = true;
                         break;
                     }
                     JsonObject item = new JsonObject();
@@ -256,8 +264,15 @@ public class QueryTools extends AgentTool
                         JsonObject r = runner.execute(connection, statements.get(i), null, limits, true);
                         r.entrySet().forEach(e -> item.add(e.getKey(), e.getValue()));
                     } catch (SQLException e) {
-                        failed++;
-                        if (firstError == null) {
+                        if (runner.isEndedByCancel()) {
+                            // Not a failure to ignore: the script ends here
+                            canceledAt = i + 1;
+                            cancelError = e;
+                            item.addProperty("canceled", true);
+                        } else {
+                            failed++;
+                        }
+                        if (firstError == null && canceledAt == 0) {
                             firstError = e;
                             firstFailed = i + 1;
                         }
@@ -270,7 +285,7 @@ public class QueryTools extends AgentTool
                         if (transaction.endedAtError(statement, item)) {
                             endedAt = i + 1;
                         }
-                        if (stopOnError || endedAt > 0) {
+                        if (stopOnError || endedAt > 0 || canceledAt > 0) {
                             break;
                         }
                         continue;
@@ -286,12 +301,17 @@ public class QueryTools extends AgentTool
                 }
                 json.addProperty("failed", failed);
                 json.add("results", list);
+                if (ranAfter > 0) {
+                    json.addProperty("ranAfterError", ranAfter + " statement(s) after the first failed one ran. " +
+                        "The error did not undo them; transactionNote says whether they are committed.");
+                }
+                if (canceled || canceledAt > 0) {
+                    throw canceled(json, statements.size(), statements.size() - list.size(), canceledAt, cancelError, failed, firstFailed, firstError, endedAt);
+                }
                 if (firstError != null) {
                     // A script with a failed statement is a failed call, whose result still lists what every statement did
                     String message = failed + " of " + statements.size() + " statements failed; statement " + firstFailed + ": " + AIToolExecutor.getMessage(firstError);
                     if (ranAfter > 0) {
-                        json.addProperty("ranAfterError", ranAfter + " statement(s) after the first failed one ran. " +
-                            "The error did not undo them; transactionNote says whether they are committed.");
                         message += " (" + ranAfter + " statement(s) after it ran)";
                     } else if (list.size() < statements.size() && endedAt == 0) {
                         message += " (the script stopped there)";
@@ -314,6 +334,52 @@ public class QueryTools extends AgentTool
             });
         addTransactionState(container, result);
         return result;
+    }
+
+    /**
+     * The end of a canceled script: which statement the cancel ended, or after which it came, and what was not run.
+     *
+     * @param notRun      the statements after the last one that ran
+     * @param canceledAt  the statement that the cancel ended, or 0 when it came between two or one ended without its error
+     * @param firstFailed the first statement that failed before the cancel, with {@code firstError}
+     * @param endedAt     the statement at whose error the open transaction ended, or 0
+     */
+    @NotNull
+    private static AgentSql.PartialResultException canceled(
+        @NotNull JsonObject json,
+        int statements,
+        int notRun,
+        int canceledAt,
+        @Nullable SQLException cancelError,
+        int failed,
+        int firstFailed,
+        @Nullable SQLException firstError,
+        int endedAt
+    ) {
+        int last = statements - notRun;
+        String message = "The script was canceled " +
+            (last == 0 ? "before its first statement" : (canceledAt > 0 ? "at" : "after") + " statement " + last + " of " + statements);
+        if (canceledAt > 0) {
+            json.addProperty("canceledAt", canceledAt);
+        }
+        if (endedAt > 0) {
+            json.addProperty(AgentSql.TRANSACTION_ENDED_AT, endedAt);
+        }
+        if (notRun > 0) {
+            String what = notRun == 1 ? "Statement " + statements + " was not run" : "Statements " + (last + 1) + " to " + statements + " were not run";
+            json.addProperty("notRun", what + ": the script was canceled.");
+            message += ". " + what;
+        }
+        if (firstError != null) {
+            message += ". " + failed + " failed before the cancel (statement " + firstFailed + ": " + AIToolExecutor.getMessage(firstError) + ")";
+        }
+        if (cancelError != null) {
+            message += ". Statement " + canceledAt + ": " + AIToolExecutor.getMessage(cancelError);
+        }
+        SQLException error = cancelError != null ? cancelError : firstError;
+        return error == null
+            ? new AgentSql.PartialResultException(message, null, json)
+            : new AgentSql.PartialResultException(message, error, json, false);
     }
 
     static void addTransactionState(@NotNull DBPDataSourceContainer container, @NotNull JsonObject result) {

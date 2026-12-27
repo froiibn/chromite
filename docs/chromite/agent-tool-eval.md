@@ -159,7 +159,7 @@ ai-agent.md "도구 선택 점검"에 적는다.
 | `runReadOnlySql` | 쿼리 | R | Runs one read-only statement you write (SELECT, system views, SHOW, read-only DBCC, sp_who/sp_help* procedures) in a rolled-back read-only transaction | `sql`\*, `limit`, `offset`, `rowFormat`, `maxCellChars` | `runSelect` |
 | `runSql` | 쿼리 | W | Runs one statement that may change data or schema (INSERT, UPDATE, DELETE, MERGE, DDL, EXEC) | `sql`\*, `limit` | — |
 | `runScript` | 쿼리 | W | Runs a script of several statements split by the database's delimiter rules (GO for SQL Server); returns each statement's result or error | `script`\*, `stopOnError` | — |
-| `cancelQuery` | 쿼리 | R | Cancels the statements the agent itself is running on the connection; returns canceled | — | — |
+| `cancelQuery` | 쿼리 | R | Cancels the statements the agent itself is running on the connection and ends its running script there; returns canceled, how many it reached | — | — |
 | `explainQuery` | 쿼리 | R | Estimated execution plan without running the statement, as JSON: operator tree (op, object, estRows, cost, predicates), hotspots and findings (scans, key lookups, implicit conversions, missing statistics or indexes, compiled parameter values) | `sql`\* | — |
 | `getActualPlan` | 쿼리 | R | Runs the statement and returns the actual plan with run-time values (actual rows, executions, time, reads/buffers, spills; SQL Server also STATISTICS IO/TIME messages) | `sql`\* | — |
 | `comparePlans` | 쿼리 | R | Plans of two statements (a query and its rewrite) side by side with a diff: cost change and operators only in A or B; actual=true also runs both (read-only statements only) for measured time | `sqlA`\*, `sqlB`\*, `actual` | — |

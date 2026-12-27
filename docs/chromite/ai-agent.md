@@ -1135,7 +1135,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | `getTransactionStatus` | 에이전트 문맥의 열린 트랜잭션(DB에 직접 확인: 쿼리 창과 같은 방언 질의 `JDBCTransactionProbe`, [idle-transactions.md](idle-transactions.md) "트랜잭션 상태")과 이 연결의 쿼리 창 트랜잭션(`otherOpenTransactions`, DB에 확인할 수 없는 것은 `otherUnverifiedTransactions`) | R | `connection` | 객체 | MS PG MY OR, G | 1 |
 | `commitTransaction` | 에이전트의 열린 트랜잭션 커밋. **자동 실행 설정과 상관없이 늘 확인** | W | `connection` | 결과 | G | 1 |
 | `rollbackTransaction` | 에이전트의 열린 트랜잭션 롤백. 늘 확인. 운영 연결에서도 에이전트가 자기 일을 되돌릴 수 있어야 하므로 분류는 READ(막히지 않음)이고, 되돌릴 것이 있으면 트랜잭션 안전 규칙이 늘 묻는다 | R | `connection` | 결과 | G | 1 |
-| `cancelQuery` | 에이전트가 실행 중인 문장 취소 | R | `connection` | 취소한 수 | G | 1 |
+| `cancelQuery` | 에이전트가 실행 중인 문장을 취소하고 실행 중인 스크립트를 끝냄(위 "취소된 스크립트") | R | `connection` | 취소한 수 | G | 1 |
 | `explainQuery` | 예상 실행 계획을 **구조화 JSON**으로(연산자, 비용, 예상 행, 경고, 누락 인덱스, 매개변수 컴파일 값). MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장(데이터 변경 등)은 WRITE로 묻고 롤백되는 트랜잭션에서 계획(위 "MariaDB·MySQL 데이터 변경의 예상 계획"). 그 밖의 DB는 계획기가 에이전트 세션의 롤백되는 트랜잭션에서 계획하고, 읽기라고 증명되지 않은 문장은 WRITE로 물음(위 "드라이버 계획기의 예상 계획") | R (MY·G: R→W) | `connection`, `sql`, `database` | `plan` | MS PG MY OR, G(계획기) | 1 |
 | `getActualPlan` | 실제 실행 계획과 실행 통계(실제 행, 반복, 시간, 논리 읽기·버퍼, SET STATISTICS IO/TIME, EXPLAIN ANALYZE BUFFERS, OR: `GATHER_PLAN_STATISTICS` + `DISPLAY_CURSOR('ALLSTATS LAST')`) | R→W | `connection`, `sql`, `database` | `plan`, `runtime` | MS PG MY OR | 1 (OR 1b) |
 | `comparePlans` | 두 쿼리(또는 같은 쿼리의 인덱스 전후)의 계획 비교: 비용, 연산자 바뀜(스캔→탐색), 행 추정. `actual=false`에서 두 문장 가운데 하나라도 `explainQuery`처럼 WRITE로 묻는 문장이면 호출이 WRITE(질문 하나) | R (MY·G: R→W) | `connection`, `sqlA`, `sqlB`, `actual` | `a`, `b`, `diff` | MS PG MY OR | 1 |
@@ -1503,6 +1503,27 @@ SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도
 - 자동 커밋이고 열린 트랜잭션이 없을 때만 `transactionNote`에 "the statement that was canceled or timed out ended without the server's answer, so it may have been done and
   committed"를 넣는다. 열린 트랜잭션, 스스로 롤백한 호출, 끊긴 연결의 안내는 그대로다.
 - 백업처럼 도구가 `Runner.track`으로 직접 실행하는 문장은 오류만 답한다. 적용되지 않았다고 말하지는 않는다.
+
+#### 취소된 스크립트 (2026-12-27, 작업 910)
+
+- 문제: `stopOnError=false`인 `runScript`의 문장을 `cancelQuery`로 멈추면 그 오류를 무시하고 다음 문장으로 갔다. 취소를 보냈는데 문장이 이미 끝났거나 취소가 문장 사이에 왔으면
+  스크립트가 끝까지 가고 성공으로 답했다. 채팅 중지와 MCP 취소는 모니터를 취소하므로 다음 문장 앞에서 멈췄지만, 문장 사이에서는 아무 말 없이 성공으로 답했다.
+- **취소는 무시할 오류가 아니다**: 세 방법 모두 `stopOnError`와 관계없이 스크립트를 끝낸다. `cancelQuery`는 실행 중인 스크립트에 먼저 표시하고(`AgentSql.runScript`,
+  `Runner.isCanceled`) 문장을 취소한다. 순서가 반대면 문장의 오류가 표시보다 먼저 올 수 있다.
+- 다른 세션이 멈춘 문장과 서버의 시간 제한은 같은 오류 코드여도 이 호출의 취소가 아니므로 전처럼 오류이고 `stopOnError=false`가 무시한다(`Runner.isEndedByCancel`).
+  취소를 눌렀어도 다른 오류로 끝난 문장은 실패로 센다.
+- 결과: 호출은 오류("The script was canceled at statement 2 of 3. …"), 취소된 문장의 항목에 `canceled: true`(`failed`에는 세지 않음), `canceledAt`, 실행하지 않은 문장은 `notRun`.
+  취소가 문장 사이에 왔거나 문장이 취소보다 먼저 끝났으면 "after statement 1 of 3"이고 `canceledAt`은 없다. 마지막 문장까지 끝났으면 성공이다.
+- `cancelQuery`의 `canceled`는 취소한 문장의 수이고, 문장 사이에서 끝낸 스크립트도 하나로 센다.
+
+| 자동 커밋, 문장 셋, `stopOnError=false` | 전 | 지금 |
+|---|---|---|
+| `cancelQuery`가 둘째 문장을 멈춤 | 셋째도 실행됨, "1 of 3 statements failed" | "canceled at statement 2 of 3", 셋째는 실행 안 됨 |
+| `cancelQuery`, 둘째 문장은 이미 끝남(MariaDB) | 셋째도 실행됨, 성공 | "canceled after statement 2 of 3", 셋째는 실행 안 됨 |
+| `cancelQuery`가 첫 문장과 둘째 사이에 옴 | `canceled: 0`, 셋 다 실행됨, 성공 | `canceled: 1`, "canceled after statement 1 of 3" |
+| 채팅 중지·MCP 취소, 둘째 문장을 멈춤 | 셋째는 실행 안 됨, "1 of 3 statements failed" | 셋째는 실행 안 됨, "canceled at statement 2 of 3" |
+| 채팅 중지·MCP 취소, 문장 사이 | 둘째부터 실행 안 됨, 성공 | "canceled after statement 1 of 3" |
+| 다른 세션의 취소, `statement_timeout`(PostgreSQL) | 셋째도 실행됨 | 같음 |
 
 ### BEGIN으로 연 트랜잭션 안의 호출 (2026-12-27, 작업 815)
 
@@ -3068,7 +3089,7 @@ SQL 도구(`runSql` 등)는 JDBC를 직접 읽는다(`AgentSql.Runner.execute`, 
   SQLite)의 결과는 그대로다.
 - **`runScript`**: 문장(드라이버 구분자로 나눈 것)마다 실행하는 것은 그대로다(2026-11-12 앱 변경 #88부터 SQL Server는 `GO` 배치마다, 아래 "runScript의 실행 단위"). 실패한 문장이 있으면 호출을 오류로 끝내되 문장마다의 결과를 모두 돌려준다
   (요약 "1 of 3 statements failed; statement 2: … (1 statement(s) after it ran)" 또는 "(the script stopped there)"). 실패한 문장 안에서 오류 뒤가 실행됐으면
-  그 문장 항목에 `steps`·`ranAfterError`가 붙는다. `stopOnError=false`로 실패 뒤 문장이 실행됐으면 `ranAfterError`.
+  그 문장 항목에 `steps`·`ranAfterError`가 붙는다. `stopOnError=false`로 실패 뒤 문장이 실행됐으면 `ranAfterError`. 취소는 늘 스크립트를 끝낸다(위 "취소된 스크립트").
 - **열린 트랜잭션이 오류와 함께 끝나면 스크립트는 멈춘다**(2026-12-27, 작업 830, `ScriptTransaction`): `stopOnError=false`여도 그렇다. 뒤의 문장은 그 트랜잭션에서 실행하려던 것인데, 계속하면
   자동 커밋에서는 하나씩 커밋되고 수동 커밋에서는 앞의 변경 없이 새 트랜잭션에 들어간다. 결과의 `transactionEndedAt`이 그 문장의 번호, `notRun`이 실행하지 않은 문장과 이유, `transactionNote`가 앞
   변경이 어떻게 되었는지다.
@@ -3957,6 +3978,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 취소된 `runScript`는 `stopOnError=false`여도 거기서 끝나고, 취소된 문장과 실행하지 않은 문장을 말함(작업 910, `chromite/task-910-cancel-ends-agent-script`, "취소된
+  스크립트"). `cancelQuery`와 `stopOnError`의 설명도 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runScript`의 취소와 결과, `cancelQuery`가 답하는 수.
 - 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있음을 결과가 말함(작업 907, `chromite/task-907-agent-cancel-unknown`, "답 없이 끝난 문장"). SQL 도구 작업의 로그도 말함.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runSql`, `runScript`와 DDL 도구의 오류 결과, SQL 도구 작업의 실행 기록.
 - 2026-12-27 `listPrincipals`가 MySQL 8의 역할 소속(`memberships`)을 줌(작업 859, `chromite/task-859-mysql-role-memberships`). 전에는 MariaDB만 주었다. 회귀 테스트는 실행하지 않았다.
