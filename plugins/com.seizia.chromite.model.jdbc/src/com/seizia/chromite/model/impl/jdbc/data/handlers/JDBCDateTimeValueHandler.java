@@ -82,6 +82,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: a wall time that java.util.Date does not have (02:30 when daylight saving time starts, 10 October
  *   1582) stays a LocalDateTime or LocalDate, read, shown, bound and in SQL. It became 03:30, and a save by such a key changed
  *   the row of 03:30 (task 983, docs/chromite/missing-times.md).
+ * - 2026-12-28 Chromite: a wrapped NULL is NULL, it was refused (task 980, docs/chromite/swing-data-transfer.md "기하 값").
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -109,7 +110,7 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
-        Object value = super.getValueFromObject(session, type, object, copy, validateValue);
+        Object value = super.getValueFromObject(session, type, DBUtils.isNullValue(object) ? null : object, copy, validateValue);
         if (value instanceof Date || value instanceof LocalDate || value instanceof LocalDateTime) {
             LocalDateTime wallTime = getMissingTime(value);
             if (wallTime != null) {

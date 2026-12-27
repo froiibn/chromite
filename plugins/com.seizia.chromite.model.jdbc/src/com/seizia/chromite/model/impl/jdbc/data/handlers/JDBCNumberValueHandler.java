@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPNamedObject;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.exec.DBCException;
@@ -60,6 +61,7 @@ import java.util.Date;
  *   5000000000이 INT에 705032704로 저장되었다. 거절은 서버가 한다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 숫자로 바꿀 수 없는 것(배열, UUID, 시각, 이진 값)을 거절함. 전에는 로그만 남기고 NULL로 저장했다 (작업 949,
  *   docs/chromite/swing-data-transfer.md "값이 될 수 없는 것")
+ * - 2026-12-28 감싼 NULL도 NULL로 둠: 거절했다 (작업 980, 같은 문서 "기하 값")
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
@@ -440,7 +442,7 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException
     {
-        if (object == null) {
+        if (DBUtils.isNullValue(object)) {
             return null;
         } else if (object instanceof Number) {
             return object;

@@ -19,6 +19,7 @@ package com.seizia.chromite.model.impl.jdbc.data.handlers;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDValueDefaultGenerator;
 import com.seizia.chromite.model.exec.DBCException;
@@ -41,6 +42,7 @@ import java.sql.SQLException;
  *   저장되었다 (작업 946, docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
  * - 2026-12-28 빈 글자를 숫자 열처럼 NULL로 읽음: 거짓이 되었다. 참거짓으로 바꿀 수 없는 것(배열, UUID, 날짜, 이진 값)을 거절함: 로그만 남기고
  *   NULL로 저장했다. 긴 글자는 데이터 전송이 읽어 준다 (작업 949, docs/chromite/swing-data-transfer.md "값이 될 수 없는 것")
+ * - 2026-12-28 감싼 NULL도 NULL로 둠: 거절했다 (작업 980, 같은 문서 "기하 값")
  */
 public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements DBDValueDefaultGenerator {
 
@@ -105,7 +107,7 @@ public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException
     {
-        if (object == null) {
+        if (DBUtils.isNullValue(object)) {
             return null;
         } else if (object instanceof Boolean) {
             return object;

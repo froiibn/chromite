@@ -32,7 +32,6 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
-import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.*;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -57,6 +56,8 @@ import java.sql.*;
  * - 2026-11-07 Chromite: convert content values of other data sources (Copy Tables PostgreSQL json -> Oracle JSON).
  * - 2026-12-28 Chromite: a time that java.util.Date does not have gets the text of the others, without a T (task 983,
  *   docs/chromite/missing-times.md).
+ * - 2026-12-28 Chromite: a wrapped NULL that is no content (geometry, array) is NULL, and a value without a text form is
+ *   refused. The name of a Java object was stored (task 980, docs/chromite/swing-data-transfer.md "기하 값").
  *
  * @author Serge Rider
  */
@@ -147,7 +148,7 @@ public class JDBCContentValueHandler extends JDBCAbstractValueHandler implements
     @Override
     public DBDContent getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException
     {
-        if (object == null) {
+        if (object == null || !(object instanceof DBDContent) && DBUtils.isNullValue(object)) {
             // Create wrapper using column type
             switch (type.getTypeID()) {
                 case java.sql.Types.CHAR:
@@ -267,7 +268,7 @@ public class JDBCContentValueHandler extends JDBCAbstractValueHandler implements
             return (DBDContent) object;
         } else {
             // Give up. Let's show string value
-            return new JDBCContentChars(session.getExecutionContext(), DateTimeDataFormatter.toText(object));
+            return new JDBCContentChars(session.getExecutionContext(), getTextForm(object, type));
             //throw new DBCException(ModelMessages.model_jdbc_unsupported_value_type_ + object.getClass().getName());
         }
     }
