@@ -54,6 +54,8 @@ import java.util.Date;
  *   (task 939, docs/chromite/offset-seconds.md).
  * - 2026-12-28 Chromite: the refusal of another kind of value names the column (task 949,
  *   docs/chromite/swing-data-transfer.md "값이 될 수 없는 것").
+ * - 2026-12-28 Chromite: a typed text without an offset is one of the zone that the options show timestamps in (task 941,
+ *   docs/chromite/date-input.md).
  */
 public abstract class TemporalAccessorValueHandler extends BaseValueHandler implements DBDValueHandlerConfigurable {
 
@@ -88,7 +90,11 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
         } else if (object instanceof String) {
             String strValue = (String)object;
             try {
-                return getFormatter(type).parseValue(strValue, isZonedType(type) ? ZonedDateTime.class : LocalDateTime.class);
+                boolean zonedType = isZonedType(type);
+                DBDDataFormatter dateFormatter = getFormatter(type);
+                Object value = dateFormatter.parseValue(strValue, zonedType ? ZonedDateTime.class : LocalDateTime.class);
+                // Only what the user types is a text of the shown zone; a value without a zone is shown as it is
+                return validateValue && zonedType && dateFormatter instanceof DateTimeDataFormatter zoned ? zoned.toInstantInZone(value) : value;
             } catch (ParseException e) {
                 // Try to parse with standard date/time formats
                 try {

@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -68,6 +69,8 @@ import java.util.Date;
  *   gives such a date as text (task 906, docs/chromite/mysql-zero-dates.md).
  * - 2026-12-28 Chromite: the refusal of a value that is no date names the value and the column. It was the text of a Java
  *   exception, often "null" (task 949, docs/chromite/swing-data-transfer.md "값이 될 수 없는 것").
+ * - 2026-12-28 Chromite: a typed time of day no longer goes into a TIMESTAMP column on 1970-01-01, it is refused. A text
+ *   with a zone becomes a Timestamp in every database, not only in PostgreSQL (task 941, docs/chromite/date-input.md).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -97,7 +100,11 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                 default -> getTimestampValue(value);
             };
         }
-        if (value instanceof String text && type.getTypeID() == Types.TIMESTAMP) {
+        if (object instanceof String && value instanceof OffsetDateTime dateTime && type.getTypeID() == Types.TIMESTAMP) {
+            // Typed in a pattern with a zone: the column has the value of the driver, not an offset
+            return DateTimeDataFormatter.toTimestamp(dateTime);
+        }
+        if (!validateValue && value instanceof String text && type.getTypeID() == Types.TIMESTAMP) {
             // A time of day that the source keeps as text (MariaDB TIME, which may exceed 24 hours) going to a
             // timestamp column (Oracle has no TIME type): the text was bound as is and failed with ORA-01843.
             // It goes on 1970-01-01 like a java.sql.Time value.

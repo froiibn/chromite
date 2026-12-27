@@ -31,6 +31,7 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
 import com.seizia.chromite.model.impl.struct.AbstractAttribute;
 import com.seizia.chromite.model.meta.DBSerializable;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -136,6 +137,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 숫자, 참거짓, 날짜 열로 가는 긴 글자(Oracle CLOB, JSON, XML)를 글자로 읽고 이진 값은 거절함({@link #readLongText}). 숫자 열에서
  *   알림 없이 NULL이 되었다 (작업 949, docs/chromite/swing-data-transfer.md "값이 될 수 없는 것")
+ * - 2026-12-28 날짜가 필요한 열로 가는 시각만 있는 글을 거절함({@link #checkDateText}). 1970-01-01의 시각으로 저장되었다. 원본의 시각 열은 그대로
+ *   그 날짜로 들어감 (작업 941, docs/chromite/date-input.md)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -487,6 +490,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         }
                     }
                 }
+                attrValue = checkDateText(column, targetType, attrValue);
                 rowValues[column.targetIndex] = column.targetValueHandler.getValueFromObject(
                     targetSession,
                     targetType,
@@ -529,6 +533,29 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         //session.getProgressMonitor().worked(1);
 
         insertBatch(false);
+    }
+
+    /**
+     * A text that a date column must refuse stays a {@link DateTimeCustomValueHandler.RefusedText}, other columns take it as text.
+     * Of a time of day, only a time column of the source goes into a date column (on 1970-01-01, as its other values do).
+     */
+    @Nullable
+    private Object checkDateText(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType, @Nullable Object value) throws DBCException {
+        Object result = value;
+        if (value instanceof DateTimeCustomValueHandler.RefusedText refused && targetType.getDataKind() != DBPDataKind.DATETIME) {
+            result = refused.text();
+        } else if (value instanceof String text
+            && column.sourceAttr.getTypeID() != Types.TIME
+            && column.targetValueHandler instanceof DateTimeCustomValueHandler handler
+            && handler.isDateMissing(targetType, text)
+        ) {
+            result = new DateTimeCustomValueHandler.RefusedText(text);
+        }
+        if (result instanceof DateTimeCustomValueHandler.RefusedText && bulkLoadManager != null) {
+            // A bulk load binds nothing
+            throw DBValueFormatting.getNotBoundError(result, targetType);
+        }
+        return result;
     }
 
     private static boolean isPlainValue(@NotNull DBSTypedObject type) {

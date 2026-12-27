@@ -33,6 +33,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -45,11 +46,17 @@ import java.sql.Types;
 import java.text.Format;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.TemporalAccessor;
+import java.time.temporal.TemporalQueries;
 import java.util.Comparator;
+import java.util.Locale;
 
 /**
  * Object type support
@@ -59,6 +66,7 @@ import java.util.Comparator;
  *   시간대가 있는 값과 없는 값이 섞인 열은 순간으로 정렬함
  *   (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
  * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글에 시대를 씀. 같은 해의 서기 날짜로 읽혔다 (작업 912, docs/chromite/bc-dates.md)
+ * - 2026-12-28 없는 날짜의 글을 서버에 보내 거절하게 함. java.sql의 valueOf는 2월 30일을 3월 2일로 읽는다 (작업 941, docs/chromite/date-input.md)
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
@@ -68,6 +76,10 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
     // Oracle expects the offset as TZH:TZM, e.g. +03:00
     private static final DateTimeFormatter DEFAULT_DATETIME_TZ_FORMAT = DateTimeFormatter.ofPattern("'TIMESTAMP '''yyyy-MM-dd HH:mm:ss.SSSSSSSSS xxx''");
+
+    // The texts that the valueOf methods of java.sql take, which also make a day of 30 February
+    private static final DateTimePattern JDBC_TIMESTAMP_PATTERN = new DateTimePattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.ENGLISH);
+    private static final DateTimePattern JDBC_DATE_PATTERN = new DateTimePattern("yyyy-MM-dd", Locale.ENGLISH);
 
     @NotNull
     private DBPDataSource dataSource;
@@ -189,14 +201,15 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
                 int typeID = type.getTypeID();
                 if (typeID == Types.DATE) {
                     try {
-                        dbStat.setDate(index + 1, java.sql.Date.valueOf(value.toString()));
-                    } catch (IllegalArgumentException e) {
+                        dbStat.setDate(index + 1, java.sql.Date.valueOf(JDBC_DATE_PATTERN.parse((String) value, LocalDate::from)));
+                    } catch (DateTimeParseException e) {
                         dbStat.setString(index + 1, (String) value);
                     }
                 } else if (typeID == Types.TIMESTAMP) {
                     try {
-                        dbStat.setTimestamp(index + 1, java.sql.Timestamp.valueOf(value.toString()));
-                    } catch (IllegalArgumentException e) {
+                        LocalDateTime dateTime = JDBC_TIMESTAMP_PATTERN.parse((String) value, OracleTimestampValueHandler::toDateTime);
+                        dbStat.setTimestamp(index + 1, Timestamp.valueOf(dateTime));
+                    } catch (DateTimeParseException e) {
                         dbStat.setString(index + 1, (String) value);
                     }
                 } else {
@@ -211,6 +224,12 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
         } catch (SQLException e) {
             throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
         }
+    }
+
+    @NotNull
+    private static LocalDateTime toDateTime(@NotNull TemporalAccessor parsed) {
+        LocalTime time = parsed.query(TemporalQueries.localTime());
+        return LocalDate.from(parsed).atTime(time == null ? LocalTime.MIDNIGHT : time);
     }
 
     /**

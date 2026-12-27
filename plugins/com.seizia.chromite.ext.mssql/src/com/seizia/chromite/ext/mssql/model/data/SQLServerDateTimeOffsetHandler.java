@@ -56,6 +56,8 @@ import java.time.format.DateTimeFormatter;
  *   (docs/chromite/swing-followup-fixes.md "날짜/시간 소수 초").
  * - 2026-12-28 Chromite: an offset with seconds is written in whole minutes, the same instant. The server refused it. A
  *   Timestamp before 1582 keeps its date: the other calendar moved it by days (task 939, docs/chromite/offset-seconds.md).
+ * - 2026-12-28 Chromite: a typed day and month that the server may confuse is refused as in the other date columns (task 941,
+ *   docs/chromite/date-input.md).
  */
 public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
     private static final Log log = Log.getLog(JDBCStringValueHandler.class);
@@ -109,7 +111,7 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
                 // The server reads more formats than the client formatter; an unreadable value fails there instead
                 // of being silently saved as NULL
                 log.debug("Error parsing offset datetime value", e);
-                return text;
+                return getUnreadText(type, text, validateValue);
             }
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
@@ -122,6 +124,11 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
             return SQLUtils.quoteString(column, toServerText(offsetDateTime));
         }
         return super.getValueDisplayString(column, value, format);
+    }
+
+    @Override
+    protected boolean hasDate(@NotNull DBSTypedObject type) {
+        return true;
     }
 
     @NotNull
