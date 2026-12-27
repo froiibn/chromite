@@ -34,6 +34,7 @@ import org.eclipse.osgi.util.NLS;
  *   취소를 이 중립 문구로 보임(앱 변경 #168, docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-12-05 {@code error_needs_auto_commit}: 트랜잭션 안에서 실행할 수 없는 문장의 안내(앱 변경 #231,
  *   docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
+ * - 2026-12-27 {@code error_commit_aborted}: 중단된 트랜잭션이라 보내지 않은 커밋(작업 891, docs/chromite/transactions.md)
  */
 public class ErrorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ErrorMessages"; //$NON-NLS-1$
@@ -58,6 +59,7 @@ public class ErrorMessages extends NLS {
     public static String error_sql_state;
     public static String error_sql_code_state;
     public static String error_needs_auto_commit;
+    public static String error_commit_aborted;
     public static String error_disconnect;
     public static String error_canceled;
 

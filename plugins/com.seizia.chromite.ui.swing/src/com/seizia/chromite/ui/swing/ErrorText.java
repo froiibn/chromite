@@ -21,6 +21,7 @@ import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCTransactionProbe;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.sql.SQLState;
@@ -97,6 +98,8 @@ import java.util.regex.Pattern;
  *   (앱 변경 #268, 같은 문서 절)
  * - 2026-12-22 {@link #describeSqlCode}: 오류 코드를 {@link SQLState#isVendorCode}로 판단. 전에는 양수만 붙여, 감싸지 않은
  *   {@link SQLException}의 음수 코드(CUBRID -493, Db2 -204)가 빠졌다(결함 688, docs/chromite/model-fixes.md "감싸지 않은 SQLException의 오류 코드")
+ * - 2026-12-27 {@link #cleanMessage}: 보내지 않은 커밋의 까닭({@link DBCTransactionProbe#ABORTED_COMMIT_MESSAGE}, 예외라 영어)을 화면 언어로.
+ *   감싼 예외와 작업 기록이 이 글을 그대로 품으므로 글로 찾는다 (작업 891, docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 final class ErrorText {
 
@@ -409,7 +412,8 @@ final class ErrorText {
     }
 
     /**
-     * Removes leading class names and shortens qualified product names; null if nothing is left.
+     * Removes leading class names, shortens qualified product names and puts the reason of a commit that was not sent
+     * into the user's language; null if nothing is left.
      */
     @Nullable
     private static String cleanMessage(@Nullable String message, @NotNull Set<String> classNames) {
@@ -424,7 +428,8 @@ final class ErrorText {
             }
             text = text.substring(matcher.end()).strip();
         }
-        text = INTERNAL_NAME.matcher(text).replaceAll("$1"); //$NON-NLS-1$
+        text = INTERNAL_NAME.matcher(text).replaceAll("$1") //$NON-NLS-1$
+            .replace(DBCTransactionProbe.ABORTED_COMMIT_MESSAGE, ErrorMessages.error_commit_aborted);
         return text.isEmpty() ? null : text;
     }
 
