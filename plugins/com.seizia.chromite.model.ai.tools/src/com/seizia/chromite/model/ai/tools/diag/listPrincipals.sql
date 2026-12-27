@@ -1,6 +1,10 @@
 -- listPrincipals: logins, users, roles and memberships
 -- MariaDB (10.4+): mysql.user is a view without account_locked, which is in the JSON document of mysql.global_priv. That
 -- document also holds the password hash: select single values of it, never the document.
+-- MySQL keeps a role as an account like any other, so the users statement can't tell a role from a user: the accounts in the
+-- role column of the memberships are the ones used as a role. A role there is an account name with a host (role_host).
+-- In mysql.role_edges FROM is the role and TO the account that has it: the server's own view APPLICABLE_ROLES reads it so (the
+-- manual's text says the opposite).
 -- @family: sqlserver
 -- @requires: VIEW ANY DEFINITION (to see other logins)
 -- @statement: serverPrincipals
@@ -28,11 +32,15 @@ WHERE r.rolname NOT LIKE 'pg\_%'
 ORDER BY r.rolcanlogin DESC, r.rolname
 
 -- @family: mysql
--- @requires: SELECT on mysql.user (users statement)
+-- @requires: SELECT on mysql.user (users statement), SELECT on mysql.role_edges (memberships statement, MySQL 8.0+)
 -- @statement: users
 SELECT User AS name, Host AS host, account_locked, password_expired, max_connections, plugin
 FROM mysql.user
 ORDER BY User, Host
+-- @statement: memberships
+SELECT TO_USER AS name, TO_HOST AS host, FROM_USER AS role, WITH_ADMIN_OPTION AS admin_option, FROM_HOST AS role_host
+FROM mysql.role_edges
+ORDER BY TO_USER, TO_HOST, FROM_USER, FROM_HOST
 -- @statement: privileges
 SELECT GRANTEE, PRIVILEGE_TYPE, IS_GRANTABLE FROM information_schema.USER_PRIVILEGES ORDER BY GRANTEE, PRIVILEGE_TYPE
 

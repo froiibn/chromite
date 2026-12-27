@@ -3945,6 +3945,14 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 `listPrincipals`가 MySQL 8의 역할 소속(`memberships`)을 줌(작업 859, `chromite/task-859-mysql-role-memberships`). 전에는 MariaDB만 주었다. 회귀 테스트는 실행하지 않았다.
+  - `mysql.role_edges`에서 읽고 열 이름은 MariaDB와 같다. MySQL의 역할은 호스트까지가 이름이라 `role_host`를 더했다. `FROM`이 역할, `TO`가 그 역할을 받은 계정이다. MySQL 설명서의 글은
+    반대로 적었지만, 서버의 뷰 `information_schema.APPLICABLE_ROLES`(MySQL 8.4의 `SHOW CREATE VIEW`)가 `TO_USER`를 지금 사용자와 비교하고 `FROM_USER`를 역할로 준다.
+  - MySQL은 역할과 사용자를 같은 계정으로 두고 구별하는 표시가 없다. 새 역할은 잠겨 있지만 `ALTER USER`로 바뀌고 사용자도 잠글 수 있어, 잠김으로 역할을 판단하지 않는다.
+    소속의 `role` 열에 나온 계정이 역할로 쓰이는 계정이다. 아무에게도 주지 않은 역할은 알 수 없다.
+  - 기본 역할(`mysql.default_roles`)은 넣지 않았다. 계정 하나에 여러 개일 수 있어 MariaDB의 `default_role` 열과 맞지 않고, 사용자 문장에 넣으면 이 테이블이 없는 5.7에서 사용자 목록까지
+    실패한다. `mandatory_roles` 변수로 모두에게 준 역할도 소속에 나오지 않을 수 있다.
+  - MySQL 5.7에는 `role_edges`가 없어 소속만 오류로 답하고 나머지 둘은 답한다(5.7 서버가 없어 실행하지 않았다. 권한이 없는 로그인에서 문장마다 따로 답하는 것은 확인했다).
 - 2026-12-27 MariaDB의 진단 답 세 가지를 고침(작업 846, `chromite/task-846-mariadb-principals`). 회귀 테스트는 실행하지 않았다.
   - `listPrincipals`: MySQL 문장이 `mysql.user`에 없는 `account_locked`를 물어 실패했다(MariaDB의 `mysql.user`는 뷰). MariaDB 블록을 더해 사용자와 역할(`is_role`), 역할 소속, 권한을
     준다. 잠김은 `mysql.global_priv`의 JSON에서 그 값 하나만 읽는다. 그 문서에 암호 해시가 있기 때문이다. MariaDB 문서에 따르면 `global_priv`와 계정 잠금은 10.4부터 있으므로 10.4 이상에서 된다.
