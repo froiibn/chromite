@@ -89,6 +89,8 @@ import java.util.*;
  *   docs/chromite/model-fixes.md "일반 모델 루틴 지우기의 종류")
  * - 2026-12-26 Chromite: {@link #isKeyIndex} 추가: DB가 키로 만든 인덱스를 Schema Compare가 그 키로 읽음 (결함 731,
  *   docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
+ * - 2026-12-28 Chromite: 키의 열은 드라이버가 준 이름 그대로 먼저 찾음. 언제나 따옴표를 벗겨, 이름이 따옴표째 {@code "v"}인 열 대신 열
+ *   {@code v}가 키가 되거나 그 열이 빠졌다 (작업 964, docs/chromite/generic-keys.md)
  */
 public class GenericMetaModel {
 
@@ -1332,14 +1334,16 @@ public class GenericMetaModel {
             log.debug("Null primary key column for '" + object.getName() + "'");
             return null;
         }
-        if ((columnName.startsWith("[") && columnName.endsWith("]")) ||
-                (columnName.startsWith(SQLConstants.DEFAULT_IDENTIFIER_QUOTE) && columnName.endsWith(SQLConstants.DEFAULT_IDENTIFIER_QUOTE))) {
-            // [JDBC: SQLite] Escaped column name. Let's un-escape it
-            columnName = columnName.substring(1, columnName.length() - 1);
-        }
         int keySeq = GenericUtils.safeGetInt(pkObject, dbResult, JDBCConstants.KEY_SEQ);
 
         GenericTableColumn tableColumn = parent.getAttribute(session.getProgressMonitor(), columnName);
+        if (tableColumn == null && columnName.length() > 2 &&
+            ((columnName.startsWith("[") && columnName.endsWith("]")) ||
+                (columnName.startsWith(SQLConstants.DEFAULT_IDENTIFIER_QUOTE) && columnName.endsWith(SQLConstants.DEFAULT_IDENTIFIER_QUOTE)))) {
+            // Some drivers quote the name. Tried only now: the quotes can belong to the name, and another column can have it without them
+            columnName = columnName.substring(1, columnName.length() - 1);
+            tableColumn = parent.getAttribute(session.getProgressMonitor(), columnName);
+        }
         if (tableColumn == null) {
             log.warn("Column '" + columnName + "' not found in table '" + parent.getFullyQualifiedName(DBPEvaluationContext.DDL) + "' for PK '" + object.getFullyQualifiedName(DBPEvaluationContext.DDL) + "'");
             return null;

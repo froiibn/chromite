@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.postgresql.model.data.PostgreStructValueHandler;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
@@ -49,6 +50,8 @@ import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityConstraint;
+import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.Types;
@@ -121,8 +124,11 @@ import java.util.Objects;
  *   (결함 462, docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
  * - 2026-12-26 테이블이 데이터 변경을 받는지를 고유 키보다 먼저 봄. 키가 없고 변경도 받지 않는 테이블(집계한 Oracle 구체화된 뷰)에
  *   가상 키를 정하라고 했다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
+ * - 2026-12-28 키는 있지만 그 열을 읽지 못해 읽기 전용이면 그 키의 이름을 까닭에 적음 (작업 964, docs/chromite/generic-keys.md)
  */
 final class ResultSetEditModel implements DBDResultSetModel {
+
+    private static final Log log = Log.getLog(ResultSetEditModel.class);
 
     enum RowState {
         NORMAL,
@@ -383,7 +389,10 @@ final class ResultSetEditModel implements DBDResultSetModel {
         }
         DBDRowIdentifier identifier = findDefaultRowIdentifier(bindings);
         if (identifier == null || identifier.isIncomplete() || !identifier.isValidIdentifier()) {
-            return EditorMessages.editor_grid_reason_no_unique_key;
+            String unreadKey = findUnreadKey(source);
+            return unreadKey == null
+                ? EditorMessages.editor_grid_reason_no_unique_key
+                : NLS.bind(EditorMessages.editor_grid_reason_key_columns, EditorMessages.editor_grid_reason_no_unique_key, unreadKey);
         }
         for (DBDAttributeBinding keyAttribute : identifier.getAttributes()) {
             int position = keyAttribute.getOrdinalPosition();
@@ -397,6 +406,33 @@ final class ResultSetEditModel implements DBDResultSetModel {
             }
         }
         return EditorMessages.editor_grid_reason_no_editable_columns;
+    }
+
+    /**
+     * Whether a read-only reason is that the table has no key to identify a row by, so that a virtual key would help.
+     */
+    static boolean isNoKeyReason(@Nullable String reason) {
+        return reason != null && reason.startsWith(EditorMessages.editor_grid_reason_no_unique_key);
+    }
+
+    /**
+     * The name of a key that the table has but whose columns were not read (a key read from the database has columns),
+     * or null.
+     */
+    @Nullable
+    private static String findUnreadKey(@NotNull DBSEntity source) {
+        VoidProgressMonitor monitor = new VoidProgressMonitor();
+        try {
+            for (DBSEntityConstraint constraint : CommonUtils.safeCollection(source.getConstraints(monitor))) {
+                if (constraint.isPersisted() && constraint.getConstraintType().isUnique() && constraint instanceof DBSEntityReferrer key
+                    && CommonUtils.isEmpty(key.getAttributeReferences(monitor))) {
+                    return constraint.getName();
+                }
+            }
+        } catch (DBException e) {
+            log.debug("Error reading table constraints", e);
+        }
+        return null;
     }
 
     /**
