@@ -24,6 +24,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreParameterTypes;
 import com.seizia.chromite.model.DBPContextProvider;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDDataReceiver;
@@ -38,6 +39,7 @@ import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryParameter;
 import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.registry.SQLQueryParameterRegistry;
@@ -47,6 +49,7 @@ import org.jkiss.utils.CommonUtils;
 import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.lang.reflect.InvocationTargetException;
+import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -126,6 +129,8 @@ import java.util.function.Supplier;
  *   하나로 물음. PostgreSQL의 형식({@link PostgreParameterTypes}) (앱 변경 728, 같은 문서 "찾기", "PostgreSQL의 매개변수 형식")
  * - 2026-12-26 {@link PostgreParameterTypes}가 PostgreSQL 모델 번들로 옮겨져 드라이버의 문장과 형식의 종류({@link #getKind})를 넘김
  *   (작업 743, docs/chromite/ai-agent.md "Query Library 매개변수")
+ * - 2026-12-27 {@link #getParameterSql}: 바인딩한 값을 SQL 글자로. 저장된 내보내기 작업의 변수는 SQL 글자라, 형식을 잃지 않도록 서버의
+ *   리터럴로 저장함 (작업 895, docs/chromite/swing-database-tasks.md "작업 변수")
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -297,6 +302,50 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     @Override
     public void bindParameters(@NotNull DBCStatement statement, @NotNull SQLQuery query) throws DBCException {
         bind(statement, query);
+    }
+
+    @Nullable
+    @Override
+    public String getParameterSql(@NotNull DBPDataSource dataSource, @NotNull SQLQueryParameter parameter) {
+        String key = parameter.getName().toLowerCase(Locale.ROOT);
+        if (!values.containsKey(key)) {
+            return null;
+        }
+        QueryLibraryParameter definition = definitions.get(key);
+        Object value = definition != null ? definition.toJdbcValue(values.get(key)) : CommonUtils.nullIfEmpty(values.get(key));
+        return value == null ? "" : toSql(dataSource, value); //$NON-NLS-1$
+    }
+
+    /**
+     * A bound value ({@link QueryLibraryParameter#toJdbcValue}) as a literal of the same type.
+     */
+    @NotNull
+    private static String toSql(@NotNull DBPDataSource dataSource, @NotNull Object value) {
+        String dialect = CommonUtils.notEmpty(dataSource.getSQLDialect().getDialectId());
+        return switch (value) {
+            case Number number -> {
+                String text = number instanceof BigDecimal decimal ? decimal.toPlainString() : number.toString();
+                // "x -:n" must not become the comment "x --1"
+                yield text.startsWith("-") ? "(" + text + ")" : text; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+            // Servers without a boolean literal in every version; their drivers bind 1 and 0
+            case Boolean flag -> switch (dialect) {
+                case "sqlserver", "oracle", "sqlite" -> flag ? "1" : "0"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                default -> flag ? "TRUE" : "FALSE"; //$NON-NLS-1$ //$NON-NLS-2$
+            };
+            case java.util.Date date -> {
+                boolean withTime = date instanceof java.sql.Timestamp;
+                String text = QueryLibraryParameter.formatDate(date);
+                yield switch (dialect) {
+                    // It has no date literal; the T makes the text mean the same under every DATEFORMAT
+                    case "sqlserver" -> "CAST('" + text.replace(' ', 'T') + "' AS " + (withTime ? "datetime2" : "date") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                    // It has no date type: the driver binds milliseconds
+                    case "sqlite" -> String.valueOf(date.getTime()); //$NON-NLS-1$
+                    default -> (withTime ? "TIMESTAMP '" : "DATE '") + text + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                };
+            }
+            default -> SQLUtils.quoteString(dataSource, value.toString());
+        };
     }
 
     /**

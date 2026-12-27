@@ -34,11 +34,19 @@ import com.seizia.chromite.model.exec.output.DBCOutputWriter;
 import com.seizia.chromite.model.impl.OutputWriterAdapter;
 import com.seizia.chromite.model.impl.sql.AbstractSQLDialect;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
+import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
+import com.seizia.chromite.model.sql.parser.SQLParserContext;
+import com.seizia.chromite.model.sql.parser.tokens.SQLTokenType;
 import com.seizia.chromite.model.sql.registry.SQLCommandHandlerDescriptor;
 import com.seizia.chromite.model.sql.registry.SQLCommandsRegistry;
 import com.seizia.chromite.model.sql.registry.SQLQueryParameterRegistry;
 import com.seizia.chromite.model.sql.registry.SQLVariablesRegistry;
+import com.seizia.chromite.model.text.parser.TPRuleBasedScanner;
+import com.seizia.chromite.model.text.parser.TPToken;
+import com.seizia.chromite.model.text.parser.TPTokenDefault;
 import com.seizia.chromite.runtime.IVariableResolver;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -55,6 +63,9 @@ import java.util.function.Supplier;
  * - 2026-11-08 {@link #getParametersProvider}: {@code @include}가 포함한 파일의 문맥에도 같은 매개변수 제공자를 넘기도록
  *   (docs/chromite/swing-query-commands.md "@include")
  * - 2026-12-27 {@link #getContextProvider}: {@code @ai}가 만든 문장을 묻는 일을 실행한 쿼리 창이 맡도록 (작업 767, docs/chromite/undo-script.md "@ai")
+ * - 2026-12-27 {@link #fillQueryParameters}: 물을 수 없는 실행(매개변수 제공자가 없는 저장된 작업)도 값을 쿼리 창과 같은 곳(바깥 스크립트, 연결의 변수)에서
+ *   찾고, 그래도 값이 없는 매개변수는 그 이름으로 실패. 전에는 조용히 NULL이 들어가 빈 파일이 성공으로 끝났다. 저장할 값은
+ *   {@link #getScriptValue} (작업 895, docs/chromite/swing-database-tasks.md "값이 없는 매개변수")
  */
 public class SQLScriptContext implements DBCScriptContext {
 
@@ -247,6 +258,27 @@ public class SQLScriptContext implements DBCScriptContext {
         }
     }
 
+    /**
+     * The value that the user or the script gave to a parameter, as the next read of the same result uses it: typed in the
+     * parameter dialog, else a script variable (of this script or one around it). Variables of the connection are left out.
+     *
+     * @return the SQL text, empty for a parameter set to nothing (NULL), or null when nothing was given
+     */
+    @Nullable
+    public String getScriptValue(@NotNull String name) {
+        Object typed = getParameterDefaultValue(name);
+        if (typed != null) {
+            return typed.toString();
+        }
+        for (SQLScriptContext context = this; context != null; context = context.parentContext) {
+            VariableInfo variable = context.variables.get(context.getNormalizedVarName(name));
+            if (variable != null) {
+                return CommonUtils.toString(variable.value);
+            }
+        }
+        return null;
+    }
+
     @NotNull
     public Map<String, Map<String, Object>> getPragmas() {
         if (parentContext != null) {
@@ -318,11 +350,17 @@ public class SQLScriptContext implements DBCScriptContext {
         this.pragmas.putAll(context.pragmas);
     }
 
+    /**
+     * Writes the values of the query's parameters into its text.
+     *
+     * @return false when the user canceled the question for the values
+     * @throws DBException nobody can be asked (no {@link #getParametersProvider provider}) and a parameter has no value
+     */
     public boolean fillQueryParameters(
         @NotNull SQLQuery query,
         @NotNull Supplier<DBDDataReceiver> dataReceiverSupplier,
         boolean useDefaults
-    ) {
+    ) throws DBException {
         if (ignoreParameters) {
             clearFoundQueryParameters(query);
             return true;
@@ -351,27 +389,49 @@ public class SQLScriptContext implements DBCScriptContext {
                 return false;
             }
         } else {
-            for (SQLQueryParameter parameter : parameters) {
-                String normalizedVarName = getNormalizedVarName(parameter.getVarName());
-                String normalizedParamName = getNormalizedVarName(parameter.getName());
-                Object varValue = variables.get(normalizedVarName);
-                if (varValue == null) {
-                    varValue = variables.get(normalizedParamName);
-                }
-                if (varValue == null) {
-                    varValue = defaultParameters.get(normalizedParamName);
-                } else {
-                    varValue = ((VariableInfo)varValue).value;
-                }
-                if (varValue != null) {
-                    parameter.setValue(CommonUtils.toString(varValue));
-                }
-            }
+            assignKnownValues(query, parameters);
         }
 
         SQLUtils.fillQueryParameters(query, parameters.stream().filter(p -> !p.isNativeBinding()).toList());
 
         return true;
+    }
+
+    /**
+     * The parameters of a run that can't ask (a saved task). A variable that is set to nothing means NULL; one that is not
+     * set at all must not: the query would run and find nothing.
+     */
+    private void assignKnownValues(@NotNull SQLQuery query, @NotNull List<SQLQueryParameter> parameters) throws DBException {
+        Set<String> missing = new LinkedHashSet<>();
+        for (SQLQueryParameter parameter : parameters) {
+            String name = parameter.getName();
+            if (hasVariable(name)) {
+                parameter.setValue(CommonUtils.toString(getVariable(name)));
+            } else if (getParameterDefaultValue(name) != null) {
+                parameter.setValue(CommonUtils.toString(getParameterDefaultValue(name)));
+            } else if (parameter.getValue() == null && !isInComment(query, parameter)) {
+                int start = parameter.getTokenOffset();
+                missing.add(query.getText().substring(start, start + parameter.getTokenLength()));
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new DBException(NLS.bind(ModelSQLMessages.model_sql_exec_parameter_no_value, String.join(", ", missing)));
+        }
+    }
+
+    /**
+     * The parser finds {@code ${name}} in comments too, where its value changes nothing.
+     */
+    private static boolean isInComment(@NotNull SQLQuery query, @NotNull SQLQueryParameter parameter) {
+        SQLParserContext context = SQLScriptBatches.createParserContext(query.getDataSource(), query.getText());
+        TPRuleBasedScanner scanner = context.getScanner();
+        scanner.setRange(context.getDocument(), 0, query.getText().length());
+        for (TPToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
+            if (scanner.getTokenOffset() + scanner.getTokenLength() > parameter.getTokenOffset()) {
+                return token instanceof TPTokenDefault typed && typed.getData() == SQLTokenType.T_COMMENT;
+            }
+        }
+        return false;
     }
 
     private void clearFoundQueryParameters(@NotNull SQLQuery query) {

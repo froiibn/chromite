@@ -122,6 +122,8 @@ import java.util.Map;
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 Chromite: 스크립트를 위해 바꾼 커밋 방식을 세션이 없어진 뒤에도 되돌림({@link DBCTransactionManager#restoreAutoCommit})
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-27 Chromite: 물을 수 없는 실행에서 값이 없는 매개변수는 문장의 오류 (작업 895, docs/chromite/swing-database-tasks.md
+ *   "값이 없는 매개변수")
  * - 2026-12-27 Chromite: 사용자가 멈춘 문장의 드라이버 오류를 {@link SQLQueryResult#getCancelError}로 알림
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
@@ -686,13 +688,18 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         DBRProgressMonitor monitor = session.getProgressMonitor();
         monitor.beginTask("Get data receiver", 1);
         monitor.subTask("Create results view");
-        if (!elementContext.fillQueryParameters(
-            originalQuery,
-            () -> handler.getDataReceiver(originalQuery, resultSetNumber),
-            CommonUtils.isBitSet(fetchFlags, DBSDataContainer.FLAG_REFRESH)
-        )) {
-            // User canceled
-            canceledByUser = true;
+        try {
+            if (!elementContext.fillQueryParameters(
+                originalQuery,
+                () -> handler.getDataReceiver(originalQuery, resultSetNumber),
+                CommonUtils.isBitSet(fetchFlags, DBSDataContainer.FLAG_REFRESH)
+            )) {
+                // User canceled
+                canceledByUser = true;
+                return false;
+            }
+        } catch (DBException e) {
+            lastError = e;
             return false;
         }
         monitor.done();

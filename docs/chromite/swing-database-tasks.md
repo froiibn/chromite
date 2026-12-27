@@ -137,6 +137,20 @@ SWT 제품이나 손으로 고친 작업 파일에서 온다.
   - "실행 때 변수 묻기" 칸은 두지 않는다. 실행 때 묻지 않기로 했기 때문이다(사용자 결정 D45).
 - **편집해 저장해도 남는다.** 데이터 전송 마법사의 작업 저장과 SQL 스크립트 작업 대화상자의 저장은 묻기 설정과 실행 문맥을 그대로 두고,
   변수는 위 편집에서 고친 것만 바뀐다.
+- **매개변수가 있는 쿼리의 내보내기는 값도 함께 저장한다**(2026-12-27, 작업 895). 결과 표의 내보내기 마법사에서 **작업으로 저장**을 누르면 그 결과가 나온 값이 작업
+  변수가 된다: 매개변수 대화상자에 친 값, 스크립트의 `@set` 변수, Query Library 쿼리의 값. 전에는 쿼리의 원문(`:이름`)만 저장되어 실행이 NULL로 읽었다.
+  - 값은 SQL 글자다. 쿼리 창에서 친 값은 친 그대로, Query Library의 값은 서버의 리터럴로 저장한다(글자 `'O''Brien'`, 날짜 `DATE '2026-11-06'`,
+    SQL Server는 `CAST('2026-11-06' AS date)`, SQLite는 드라이버가 바인딩하는 밀리초).
+  - 이미 있는 작업 변수는 바꾸지 않는다. 변수… 단추에서 고친 값이 남는다.
+  - 대화상자에서 "무시"를 고른 쿼리는 매개변수가 아니라고 한 표식(`:이름`)이 그대로 값이 되어, 실행이 같은 글을 보낸다.
+  - 연결의 변수(`${database}`, `${user}` 등)로 채워진 값은 저장하지 않는다. 실행이 그 연결에서 다시 찾는다.
+  - **값은 평문이다.** 다른 작업 변수와 같이 작업 파일(`tasks.json`)과 변수 화면에 그대로 보인다. 비밀로 해야 할 값을 매개변수로 쓰는 쿼리는 작업으로 저장하지 않는다.
+- **값이 없는 매개변수**(2026-12-27, 작업 895): 손 실행이든 예약 실행이든 실패하고 까닭에 그 이름이 나온다("매개변수에 값이 없습니다: :minimum. 작업의 변수에 값을
+  넣으십시오."). 전에는 조용히 NULL이 들어가 `WHERE id > NULL`이 0행짜리 파일을 "성공"으로 남기고, 스크립트의 `INSERT`는 NULL을 넣었다.
+  - 값은 쿼리 창과 같은 곳에서 찾는다: 작업 변수, 스크립트의 `@set`(`@include`한 파일은 바깥 스크립트의 변수도), 연결의 변수와 시스템·환경
+    변수. 그래서 `:username`처럼 환경 변수와 이름이 같은 매개변수는 값을 넣지 않아도 실패하지 않고, 쿼리 창과 똑같이 그 값으로 돈다.
+  - 값을 비워 둔 변수는 값이 있는 것이고 NULL이다. 주석 안의 `${이름}`은 값이 없어도 된다. 문자열 안의 `${이름}`은 값이 있어야 한다.
+  - SQL 스크립트 작업은 그 문장을 보내지 않는다. "오류를 무시하고 계속"이면 나머지 문장은 실행하지만 작업은 실패로 끝난다(읽기 전용 거절과 같음).
 - **실행은 저장된 값으로 돈다.** SQL 스크립트 작업의 `${이름}`은 저장된 변수 값으로 바뀌고(SQL 스크립트 처리기), 내보내기의 쿼리 원본도 같은 변수를 받는다.
   데이터 전송 원본은 실행 문맥의 카탈로그·스키마에서 돈다. "실행 때 변수 묻기"가 켜져 있어도 묻지 않는다(손 실행, 최근 작업 메뉴, 예약 실행 모두).
 - **작업 로그에 남긴다**(2026-12-15, 앱 변경 385): 변수가 있는 작업은 실행 처음(처리기 시작 전)에 한 줄을 남긴다.
@@ -172,7 +186,9 @@ SWT 제품이나 손으로 고친 작업 파일에서 온다.
 | `ui.swing` `ConnectionSettingsPanel` | 연결 속성의 로컬 클라이언트 칸 |
 | `ui.swing` `internal/DatabaseTasksMessages` (새), `BackupRestoreMessages`, `ConnectionMessages` | 화면 문구(영어·한국어) |
 | `model.ai.tools` `NativeBackupTools` | 로컬 클라이언트 안내 문구에 연결 편집기의 칸을 더함 |
-| `data.transfer` `tools/transfer/task/DTSavedTasks` (새) | 데이터 전송 작업 저장(`saveTransferTask`, SWT 형식)·읽기(`loadTransferTask`), SQL 스크립트 작업 저장·읽기, 목록용 연결(`findTaskConnection`)·대상 변경(`getTargetChanges`). 고친 작업을 저장할 때 작업 변수·묻기 설정·실행 문맥 보존(`storeTask`, `KEPT_TASK_KEYS`) |
+| `data.transfer` `tools/transfer/task/DTSavedTasks` (새) | 데이터 전송 작업 저장(`saveTransferTask`, SWT 형식)·읽기(`loadTransferTask`), SQL 스크립트 작업 저장·읽기, 목록용 연결(`findTaskConnection`)·대상 변경(`getTargetChanges`). 고친 작업을 저장할 때 작업 변수·묻기 설정·실행 문맥 보존(`storeTask`, `KEPT_TASK_KEYS`). 내보내는 쿼리의 매개변수 값을 작업 변수로(`collectVariables`) |
+| `model.sql` `SQLScriptContext`, `data/SQLQueryDataContainer` | 물을 수 없는 실행의 매개변수 값 찾기와 실패(`assignKnownValues`), 저장할 값(`getScriptValue`, `getParameterValues`) |
+| `ui.swing` `QueryParameterBinder` | Query Library의 바인딩한 값을 서버의 SQL 리터럴로(`getParameterSql`) |
 | `data.transfer` `tools/sql/SQLScriptExecuteSettings` | 작업의 연결마다 DB·스키마 저장(`getPlace`, `setPlace`), 실제로 시작할 곳(`getStartPlace`) |
 | `data.transfer` `tools/sql/SessionPlace` (새) | 세션을 DB·스키마로 옮기고 확인(`apply`), 옮기지 않고 확인(`check`), 되돌리기(`putBack`). Query Library의 `QueryDefaults`도 씀 |
 | `ext.postgresql` `PostgreExecutionContext` | `setSearchPath`: 트랜잭션이 없는 수동 커밋 세션에서는 BEGIN 없이 스키마를 바꿈 |
@@ -723,3 +739,6 @@ SQL 스크립트 작업의 끝내기 질문에서 고른 커밋이 실패해도 
   영향받을 수 있는 기능: SQL 도구·SQL 스크립트·데이터 전송·네이티브 도구 작업의 취소, SQLite와 57014를 쓰는 드라이버의 문장 취소, 예약 실행의 실패 알림, 데이터 전송 마법사의 취소.
 - 2026-12-27 작업 883(`chromite/task-883-task-commit-fails`): 끝내기 질문에서 고른 커밋·롤백이 실패하면 실행도 실패("끝내기 질문의 커밋이 실패했을 때"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL 스크립트 작업의 끝내기 질문, 작업의 마지막 결과와 알림.
+- 2026-12-27 작업 895(`chromite/task-895-export-task-parameters`): 매개변수가 있는 쿼리의 내보내기를 작업으로 저장하면 값도 작업 변수로 저장하고, 값이 없는 매개변수가 있는 작업
+  실행은 그 이름으로 실패("작업 변수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 저장된 내보내기·SQL 스크립트 작업의 손 실행과 예약 실행(전에 값이 없어도 성공으로 끝나던
+  작업이 실패한다), 쿼리 창과 Query Library 결과의 내보내기 마법사.
