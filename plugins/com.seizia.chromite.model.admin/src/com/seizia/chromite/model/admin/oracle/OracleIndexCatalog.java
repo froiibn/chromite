@@ -28,6 +28,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -43,17 +44,30 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 897, docs/chromite/index-advice.md)
+ * - 2026-12-27 소문자가 든 이름의 스키마도 읽음 (작업 898, docs/chromite/performance-report.md)
  */
 public final class OracleIndexCatalog extends IndexCatalog {
 
     private static final String NORMAL = "NORMAL"; //$NON-NLS-1$
     private static final String FUNCTION_BASED = "FUNCTION-BASED "; //$NON-NLS-1$
     private static final String IOT = "IOT - TOP"; //$NON-NLS-1$
-    private static final String OF_SCHEMA = " = NVL(UPPER(?), SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))"; //$NON-NLS-1$
+    private static final String OF_SCHEMA = " = NVL(?, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))"; //$NON-NLS-1$
+
+    // A name typed without quotes means the one in upper case, unless a user has the name as it is
+    @Nullable
+    private static String findSchema(@NotNull Queries queries, @Nullable String schema) throws SQLException {
+        if (schema == null) {
+            return null;
+        }
+        List<String> names = new ArrayList<>();
+        queries.query("SELECT username FROM all_users WHERE username = ?", rs -> names.add(rs.getString(1)), schema); //$NON-NLS-1$
+        return names.isEmpty() ? schema.toUpperCase(Locale.ENGLISH) : schema;
+    }
 
     @NotNull
     @Override
     public List<IndexDefinition> readDefinitions(@NotNull Queries queries, @Nullable String schema) throws SQLException {
+        schema = findSchema(queries, schema);
         Map<String, String> expressions = new HashMap<>();
         queries.query("SELECT column_expression, index_owner, index_name, column_position FROM all_ind_expressions" + //$NON-NLS-1$
             " WHERE table_owner" + OF_SCHEMA, rs -> { //$NON-NLS-1$
@@ -125,6 +139,7 @@ public final class OracleIndexCatalog extends IndexCatalog {
     @NotNull
     @Override
     public Map<String, IndexUsage> readUsage(@NotNull Queries queries, @Nullable String schema) throws SQLException {
+        schema = findSchema(queries, schema);
         Map<String, Long> sizes = new HashMap<>();
         queries.query("SELECT owner, segment_name, SUM(bytes) FROM dba_segments" + //$NON-NLS-1$
             " WHERE segment_type LIKE 'INDEX%' GROUP BY owner, segment_name", //$NON-NLS-1$

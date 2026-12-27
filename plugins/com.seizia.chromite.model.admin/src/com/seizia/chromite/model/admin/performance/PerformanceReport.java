@@ -26,7 +26,7 @@ import java.util.List;
  * The performance of a server, read once.
  *
  * @param grids     the summary first, then the list of each check
- * @param databases databases the report can look into, empty when it always covers what the connection sees
+ * @param databases databases (Oracle: schemas) the report can look into, empty when it always covers what the connection sees
  * @param database  the one it looked into, or null
  * @param source    where the statements come from; null when the server has one place
  *
@@ -45,13 +45,13 @@ public record PerformanceReport(
      *
      * @param database one of {@link PerformanceReport#databases}, or null: that of the session
      * @param source   null = the plan cache, or the Query Store when the login may not read the plan cache
-     * @param limit    rows of a list
+     * @param limit    rows of a list; the summary still counts all of them
      */
     public record Request(@Nullable String database, @Nullable StatementSource source, @NotNull StatementOrder order, int limit) {
     }
 
     /**
-     * The tag of a statement row.
+     * The tag of a row with a statement to open: one the server ran, or a script the report wrote.
      *
      * @param database database (Oracle: schema) the statement ran in, or null if unknown
      */

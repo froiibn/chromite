@@ -33,6 +33,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 {@link #setRows}: 다 읽은 뒤 앞부분만 보이는 인덱스 목록 (작업 898)
  */
 public final class PerformanceFindings {
 
@@ -61,6 +62,36 @@ public final class PerformanceFindings {
     @NotNull
     AdminGrid getGrid() {
         return grid;
+    }
+
+    /**
+     * One line of a list that is read whole before it is shown.
+     *
+     * @param tag    see {@link AdminGrid#addTaggedRow}
+     * @param detail see {@link AdminGrid#addTaggedRow}
+     */
+    public record Row(@Nullable Object tag, @Nullable String detail, @NotNull Object... values) {
+    }
+
+    /**
+     * Shows the first rows of a list and counts all of them. Columns without any value are left out: not every server knows them.
+     */
+    public void setRows(@NotNull List<SpaceColumn> columns, @NotNull List<Row> rows, int limit) {
+        List<Integer> used = new ArrayList<>();
+        for (int i = 0; i < columns.size(); i++) {
+            int column = i;
+            if (rows.isEmpty() || rows.stream().anyMatch(row -> row.values()[column] != null)) {
+                used.add(column);
+            }
+        }
+        setColumns(used.stream().map(columns::get).toList());
+        for (Row row : rows.subList(0, Math.min(limit, rows.size()))) {
+            addRow(row.tag(), row.detail(), used.stream().map(column -> row.values()[column]).toArray());
+        }
+        if (rows.size() > limit) {
+            addNote(NLS.bind(PerformanceMessages.perf_first_shown, limit));
+        }
+        count = rows.size();
     }
 
     public void addRow(@Nullable Object tag, @Nullable String detail, @NotNull Object... values) {

@@ -35,7 +35,6 @@ public class PerformanceViewMessages extends NLS {
     public static String perfview_tab;
     public static String perfview_source_label;
     public static String perfview_source_tip;
-    public static String perfview_database_label;
     public static String perfview_database_tip;
     public static String perfview_order_label;
     public static String perfview_order_tip;

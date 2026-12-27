@@ -14,6 +14,7 @@
 | 인덱스의 정의와 카운터 | `com.seizia.chromite.model.admin.indexes`의 `IndexDefinition`, `IndexUsage` |
 | 카탈로그 읽기 | `IndexCatalog`와 `SQLServerIndexCatalog`, `PostgreIndexCatalog`, `MySQLIndexCatalog`(MariaDB 포함), `OracleIndexCatalog` |
 | 비교 규칙 | `IndexComparison` |
+| Activity Monitor의 Performance 탭 | `IndexFindings`(`com.seizia.chromite.model.admin.performance`, [performance-report.md](performance-report.md)) |
 | Agent 도구 `getUnusedIndexes` | `IndexFindingRows`(`com.seizia.chromite.model.ai.tools`). `diag/getUnusedIndexes.sql`에는 SQL 대신 `-- @model: indexes`가 있고 원천 확인, 권한, 설명만 남는다 |
 
 - 카탈로그는 이어 붙이기만 하는 짧은 질의로 읽고, 비교는 Java에서 테이블마다 한다. 질의를 돌리는 것은 부르는 쪽(`IndexCatalog.Queries`)이다.
@@ -83,6 +84,7 @@ PostgreSQL과 Oracle의 힙 테이블 인덱스에는 해당이 없다.
   그 열이 있다.
 - **DDL 잠금을 기다리지 않는다.** `OBJECT_NAME`(SQL Server)과 `pg_get_indexdef`·`pg_get_expr`(PostgreSQL)는 다른 세션이 테이블을 바꾸는 동안 멈춘다. 앞의 것은 카탈로그
   뷰를 `NOLOCK`으로 이어 피하고, 뒤의 것은 식이나 조건이 있는 인덱스에만, 그 테이블이 `ACCESS EXCLUSIVE`로 잠기지 않았을 때만 부른다. 못 읽은 식은 어떤 식과도 같지 않다.
+  권한이 없어 가려진 필터 인덱스의 조건(SQL Server, VIEW DEFINITION)도 그렇다.
   그래도 기다리는 것이 둘 있어 3초 뒤 그만둔다(SQL Server): 필터 인덱스의 조건(모르는 조건으로 두고 비교를 이어 감)과 읽기 카운터
   (`sys.dm_db_index_usage_stats`, `unused`만 확인하지 못했다고 답함) ([swing-admin-tools.md](swing-admin-tools.md) "DDL 잠금 뒤의 읽기").
 - **MySQL의 쓰기 수를 보이지 않는다.** 서버는 보조 인덱스를 고친 일을 그 인덱스에 세지 않아 늘 0에 가깝다.
@@ -99,3 +101,5 @@ PostgreSQL과 Oracle의 힙 테이블 인덱스에는 해당이 없다.
 - 2026-12-27 최초 작성(작업 897, `chromite/task-897-index-comparison`): 비교를 모델 하나로 모으고 `getUnusedIndexes`가 그것을 쓴다. 전에는 기본 키를 "다른 인덱스의
   왼쪽 접두"라고 했고(SQL Server, MySQL), 고유 인덱스·조건·포함 열·정렬·콜레이션이 다른 인덱스와 전문 검색 인덱스를 중복이라고 했으며, 고유 인덱스와 외래 키를 받치는
   인덱스를 안 쓰인다고 했다. PostgreSQL의 왼쪽 접두와 식 인덱스는 찾지 못했다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 Performance 탭의 목록(작업 898, `chromite/task-898-index-findings`). 권한이 없어 읽지 못한 필터 인덱스의 조건을 "조건 없음"으로 보지 않고, 소문자가 든 이름의 Oracle
+  스키마도 읽는다. 회귀 테스트는 실행하지 않았다.

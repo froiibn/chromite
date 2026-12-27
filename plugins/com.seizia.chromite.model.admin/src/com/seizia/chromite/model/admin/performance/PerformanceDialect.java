@@ -26,6 +26,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.admin.AdminGrid;
 import com.seizia.chromite.model.admin.AdminSql;
 import com.seizia.chromite.model.admin.ServerAdminProfile;
+import com.seizia.chromite.model.admin.indexes.IndexCatalog;
 import com.seizia.chromite.model.admin.locks.DBAServerLock;
 import com.seizia.chromite.model.admin.mssql.SQLServerPerformanceDialect;
 import com.seizia.chromite.model.admin.mysql.MySQLPerformanceDialect;
@@ -46,6 +47,7 @@ import org.jkiss.dbeaver.DBException;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /**
  * The performance report of a server, one subclass per database.
@@ -59,11 +61,13 @@ import java.util.List;
  *     <li>Oracle은 Diagnostics·Tuning Pack이 필요한 뷰(AWR, ASH, SQL Monitor)를 읽지 않는다.</li>
  *     <li>값만 다른 문장은 하나로 묶는다. PostgreSQL과 MySQL은 서버가 그렇게 세고, SQL Server는 {@code query_hash}, Oracle은
  *     {@code FORCE_MATCHING_SIGNATURE}로 묶는다. 묶지 않으면 값을 글에 넣어 수천 번 보낸 싼 문장이 목록에 나타나지 않는다.</li>
- *     <li>이 화면이 보낸 통계 질의는 문장에 든 통계 뷰의 이름({@link #getOwnMark})으로 뺀다.</li>
+ *     <li>이 화면이 보낸 질의는 문장에 든 시스템 뷰의 이름({@link #getOwnMarks})으로 뺀다. 인덱스가 많은 데이터베이스에서는 그것이 목록의 맨 위에 온다.</li>
+ *     <li>인덱스 목록은 어느 서버나 {@link IndexFindings}가 만든다. 방언은 카운터의 원천이 켜져 있는지와 언제부터 센 것인지만 안다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 인덱스와 전체 읽기, 문장 앞의 매개 변수 목록을 열에서 뺌 (작업 898)
  */
 public abstract class PerformanceDialect {
 
@@ -73,11 +77,15 @@ public abstract class PerformanceDialect {
     /**
      * Rows read above the limit, for the statements of this report that are left out.
      */
-    protected static final int OWN_STATEMENTS = 10;
+    protected static final int OWN_STATEMENTS = 50;
     /**
      * A longer text is cut, and then can't be opened as a script.
      */
     protected static final int MAX_TEXT = 100_000;
+    /**
+     * Full scans of smaller tables cost little, and an index would not change that.
+     */
+    protected static final int LARGE_TABLE_ROWS = 10_000;
 
     /**
      * Part of a check that may fail.
@@ -104,13 +112,21 @@ public abstract class PerformanceDialect {
             return new MySQLPerformanceDialect(mysql);
         }
         if (dataSource instanceof OracleDataSource oracle && oracle.isAtLeastV10()) {
-            return new OraclePerformanceDialect();
+            return new OraclePerformanceDialect(oracle);
         }
         return null;
     }
 
     @NotNull
     public abstract List<StatementOrder> getOrders();
+
+    /**
+     * What {@link PerformanceReport#databases} are, for the label of the choice.
+     */
+    @NotNull
+    public String getScopeLabel() {
+        return PerformanceMessages.perf_col_database;
+    }
 
     @NotNull
     public abstract PerformanceReport read(
@@ -127,10 +143,18 @@ public abstract class PerformanceDialect {
     protected abstract String getMissingRight(@NotNull SQLException error);
 
     /**
-     * Name of the view this report reads statements from.
+     * Parts of the texts of this report's own queries, as the server keeps them.
      */
     @NotNull
-    protected abstract String getOwnMark();
+    protected abstract List<String> getOwnMarks();
+
+    /**
+     * The statement itself in a text of the server, for the column of a list. The details and the script keep the whole text.
+     */
+    @NotNull
+    protected String getStatement(@NotNull String text) {
+        return text;
+    }
 
     /**
      * Runs one check. It never fails: an error becomes the reason why it was not checked.
@@ -245,6 +269,25 @@ public abstract class PerformanceDialect {
     }
 
     /**
+     * The index lists of a database or schema, read with the time limit of the report.
+     *
+     * @param wrap what a query is sent as (to run it in another database)
+     */
+    @NotNull
+    protected static IndexFindings createIndexFindings(
+        @NotNull JDBCSession session,
+        @NotNull UnaryOperator<String> wrap,
+        @Nullable String schema,
+        @NotNull String place
+    ) throws DBException {
+        IndexCatalog catalog = IndexCatalog.forDataSource(session.getDataSource());
+        if (catalog == null) {
+            throw new DBException("Indexes of this database cannot be read"); //$NON-NLS-1$
+        }
+        return new IndexFindings(catalog, (sql, reader, parameters) -> query(session, wrap.apply(sql), reader::read, parameters), schema, place);
+    }
+
+    /**
      * The first row as texts, or null.
      */
     @Nullable
@@ -274,16 +317,16 @@ public abstract class PerformanceDialect {
         @Nullable String script,
         @NotNull Object... values
     ) {
-        if (findings.getCount() >= limit || text != null && text.contains(getOwnMark())) {
+        if (findings.getCount() >= limit || text != null && getOwnMarks().stream().anyMatch(text::contains)) {
             return;
         }
         boolean cut = text != null && text.length() > MAX_TEXT;
-        String shown = cut ? text.substring(0, GeneralUtils.characterEnd(text, MAX_TEXT)) + "…" : text; //$NON-NLS-1$
+        String detail = cut ? text.substring(0, GeneralUtils.characterEnd(text, MAX_TEXT)) + "…" : text; //$NON-NLS-1$
         String runnable = script == null ? text : script;
         Object[] row = new Object[values.length + 1];
-        row[0] = shown == null ? PerformanceMessages.perf_no_text : shown;
+        row[0] = detail == null ? PerformanceMessages.perf_no_text : getStatement(detail);
         System.arraycopy(values, 0, row, 1, values.length);
-        findings.addRow(runnable == null || cut ? null : new PerformanceReport.Statement(database, runnable), shown, row);
+        findings.addRow(runnable == null || cut ? null : new PerformanceReport.Statement(database, runnable), detail, row);
     }
 
     /**

@@ -171,7 +171,7 @@ public class OracleMaintenanceDialect extends MaintenanceDialect {
      * Condition that leaves out the schemas installed with the database.
      */
     @NotNull
-    private String userSchemas(@NotNull String column) {
+    String userSchemas(@NotNull String column) {
         if (dataSource.isAtLeastV12()) {
             return column + " IN (SELECT username FROM all_users WHERE oracle_maintained = 'N')"; //$NON-NLS-1$
         }

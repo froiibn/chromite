@@ -45,6 +45,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 897, docs/chromite/index-advice.md)
  * - 2026-12-27 다른 세션의 DDL 잠금을 끝없이 기다리지 않음 (작업 900, docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
+ * - 2026-12-27 권한이 없어 못 읽은 조건을 "조건 없음"으로 보지 않음 (작업 898)
  */
 public final class SQLServerIndexCatalog extends IndexCatalog {
 
@@ -155,7 +156,13 @@ public final class SQLServerIndexCatalog extends IndexCatalog {
         Map<String, String> filters = new HashMap<>();
         try {
             queries.query(LOCK_TIMEOUT + "SELECT object_id, index_id, filter_definition FROM sys.indexes WITH (NOLOCK) WHERE has_filter = 1'", //$NON-NLS-1$
-                rs -> filters.put(id(rs.getLong(1), rs.getInt(2)), rs.getString(3)));
+                rs -> {
+                    String filter = rs.getString(3);
+                    // Null: this login may not read it (VIEW DEFINITION)
+                    if (filter != null) {
+                        filters.put(id(rs.getLong(1), rs.getInt(2)), filter);
+                    }
+                });
         } catch (SQLException e) {
             if (e.getErrorCode() != LOCK_TIMEOUT_ERROR) {
                 throw e;

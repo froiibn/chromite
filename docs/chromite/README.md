@@ -26,7 +26,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [ai.md](ai.md) | AI 제공자별 모델 목록과 모델 정보의 출처, dbeaver.com 모델 카탈로그 제거, 구독·API 키 연결 계획 |
 | [ai-agent.md](ai-agent.md) | Chromite Agent(에이전트 기능의 공식 이름): DBA 도구 카탈로그, 연결·도구별 권한 정책과 감사 기록, 로컬 MCP 서버, Anthropic·OpenAI·Google Gemini·GitHub Copilot·Ollama·vLLM 엔진, 시나리오 플레이북(1단계), Chromite Agent 채팅 창·확인 대화상자·설정·기준값 편집(2단계) |
 | [copilot-provider.md](copilot-provider.md) | GitHub Copilot 제공자(Copilot SDK): 실행 파일을 처음 쓸 때 내려받기, 자식 프로세스, 도구는 설명만 넘기고 Chromite가 실행, 토큰과 로그인 |
-| [performance-report.md](performance-report.md) | 성능 보고: Activity Monitor의 Performance 탭(막힌 세션, 느린 쿼리), DB별 원천과 권한, "확인하지 못함"의 이유 |
+| [performance-report.md](performance-report.md) | 성능 보고: Activity Monitor의 Performance 탭(막힌 세션, 느린 쿼리, 제안·중복·안 쓰는 인덱스, 전체 읽기), DB별 원천과 권한, "확인하지 못함"의 이유 |
 | [index-advice.md](index-advice.md) | 필요 없는 인덱스 찾기: 안 쓰임·필요 없음·겹침의 규칙, DB별 카탈로그 읽기, `getUnusedIndexes` |
 | [agent-tool-eval.md](agent-tool-eval.md) | Chromite Agent 도구 선택 평가 세트: 대표 질문 60개(한국어·영어)와 질문별 허용·틀린 첫 도구, 재는 방법, 도구 101개 목록 |
 | [swing-frontend.md](swing-frontend.md) | Swing 프런트엔드 구조, 재사용 분석, MVP 범위, 쿼리 실행(F5) 사양, 쿼리 실행 계층(SWT 없는 실행 API), A–G단계 구현 현황(D단계: 범용 연결 화면, 연결 명령, G단계: 결과 편집·저장) |
