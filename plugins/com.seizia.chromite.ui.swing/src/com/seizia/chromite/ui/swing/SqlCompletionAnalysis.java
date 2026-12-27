@@ -74,8 +74,10 @@ import org.jkiss.utils.CommonUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * 편집기 자동완성 제안 계산(작업 스레드). 화면은 {@link SqlCompletionPopup}이 맡는다.
@@ -136,6 +138,9 @@ import java.util.function.Supplier;
  * - 2026-12-16 이름만으로 루틴을 부르는 방언(Oracle)에서 커서가 PL/SQL 블록 안이면 블록 전체를 분석하고({@link SqlProceduralBlockText}),
  *   문법이 그 블록을 읽지 못하면 커서가 없는 선언을 지운 글로 한 번 더 분석. 스크립트 파서의 문장은 한 줄의 두 문장·블록 안 빈 줄에서
  *   블록의 뒷부분뿐이었고 END 없는 블록에서는 없었다 (작업 429, docs/chromite/swing-sql-completion.md "PL/SQL 블록의 문장과 선언부")
+ * - 2026-12-27 다른 방언에서는 루틴·트리거 본문 안의 문장 하나를 분석하고({@link SqlProceduralBlockText#findInnerStatement}), 그 밖에서
+ *   선언한 매개변수와 변수는 문장 전체의 분석에서 더함
+ *   (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlCompletionAnalysis {
 
@@ -253,24 +258,64 @@ final class SqlCompletionAnalysis {
                 parserContext = SQLScriptBatches.createParserContext(dataSource, blanked);
             }
         }
-        IDocument document = parserContext.getDocument();
         SQLScriptElement editorQuery = parserContext == textContext ? textQuery : SQLScriptParser.extractQueryAtPos(parserContext, offset, false);
         // Inside a PL/SQL block: the whole block, as the script parser's statement may be only the block's tail or nothing
-        // at all (SqlProceduralBlockText)
-        SqlProceduralBlockText.Block block = parserContext.getDialect().getDialectFeatures().isRoutineCallByNameInBlocks()
-            ? SqlProceduralBlockText.find(parserContext, offset) : null;
-        SQLScriptElement activeQuery = block != null ? block.query() : editorQuery;
-        SQLParserContext analyzedContext = parserContext;
+        // at all. Inside the body of a routine or trigger of another dialect: first only the statement at the caret, as the
+        // grammar reads a body with an unfinished statement only partly (SqlProceduralBlockText)
+        boolean wholeBlock = parserContext.getDialect().getDialectFeatures().isRoutineCallByNameInBlocks();
+        SqlProceduralBlockText.Block block = wholeBlock ? SqlProceduralBlockText.find(parserContext, offset) : null;
+        SQLScriptElement activeQuery = block != null ? block.query()
+            : !wholeBlock && editorQuery instanceof SQLQuery query
+                ? SqlProceduralBlockText.findInnerStatement(parserContext, query, offset) : editorQuery;
+        Result result = analyze(monitor, parserContext, completionContext, executionContext, activeQuery, block, contentType, request);
+        if (result == null || wholeBlock || activeQuery == null || activeQuery == editorQuery) {
+            return result;
+        }
+        Result whole = analyze(monitor, parserContext, completionContext, executionContext, editorQuery, null, contentType, request);
+        if (whole == null) {
+            return null;
+        }
+        if (hasOnlyKeywords(result) && !hasOnlyKeywords(whole)) {
+            // Statements without a ";" between them (T-SQL), or the condition of an IF before the statement
+            return whole;
+        }
+        // The parameters and variables of the body are declared outside the statement at the caret
+        Set<String> names = result.proposals().stream().map(Proposal::getDisplayString).collect(Collectors.toSet());
+        for (Proposal proposal : whole.proposals()) {
+            if (proposal.getItemKind() == SQLQueryCompletionItemKind.LOCAL_VARIABLE && names.add(proposal.getDisplayString())) {
+                result.proposals().add(proposal);
+            }
+        }
+        return result;
+    }
+
+    private static boolean hasOnlyKeywords(@NotNull Result result) {
+        return result.proposals().stream().allMatch(p -> p.getItemKind() == SQLQueryCompletionItemKind.RESERVED);
+    }
+
+    /** The engine's proposals with {@code activeQuery} as the statement at the caret; null when canceled. */
+    @Nullable
+    private static Result analyze(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLParserContext parserContext,
+        @NotNull SwingCompletionContext completionContext,
+        @NotNull DBCExecutionContext executionContext,
+        @Nullable SQLScriptElement activeQuery,
+        @Nullable SqlProceduralBlockText.Block block,
+        @NotNull String contentType,
+        @NotNull Request request
+    ) throws DBException {
+        int offset = request.offset();
         // The SWT editor uses the simple mode for auto-activated sessions
         SQLCompletionRequest completionRequest = new SQLCompletionRequest(
-            completionContext, document, offset, activeQuery, !request.explicit());
+            completionContext, parserContext.getDocument(), offset, activeQuery, !request.explicit());
         completionRequest.setContentType(contentType);
 
         Analyzer analyzer = new Analyzer(
-            m -> obtainCompletionContext(m, analyzedContext, executionContext, activeQuery, block, offset, request),
+            m -> obtainCompletionContext(m, parserContext, executionContext, activeQuery, block, offset, request),
             completionRequest,
             () -> offset);
-        DBExecUtils.tryExecuteRecover(monitor, dataSource, analyzer);
+        DBExecUtils.tryExecuteRecover(monitor, parserContext.getDataSource(), analyzer);
         if (monitor.isCanceled()) {
             return null;
         }

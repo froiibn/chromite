@@ -37,11 +37,12 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 자동완성이 읽을 PL/SQL 블록의 글: 커서가 블록 안에 있으면 그 블록 문장 전체를 찾고, 커서가 없는 선언을 공백으로 지운 글
  * (위치는 그대로)을 돌려준다({@link #find}). 이름만으로 루틴을 부르는 방언({@code SQLDialectFeatures.isRoutineCallByNameInBlocks},
- * Oracle과 그 방언을 물려받는 YashanDB)에서만 쓴다.
+ * Oracle과 그 방언을 물려받는 YashanDB)에서만 쓴다. 다른 방언에서는 본문 안의 문장 하나만 돌려준다({@link #findInnerStatement}).
  *
  * 설계:
  * <ul>
@@ -73,6 +74,9 @@ import java.util.Locale;
  *     분석할 글 뒤에는 열린 것을 닫는 낱말({@code END IF;}, {@code END;} …)을 붙인다. 문법은 글 끝에서 끝나는 블록도 받지만
  *     ({@code proceduralBlock}의 {@code EOF}), 완성 엔진이 글 끝 바로 앞의 이름을 값 자리로 읽어(괄호 붙은 함수, 테이블) {@code END}가 있는
  *     블록과 목록이 달랐다. 붙인 낱말은 문서에 없으므로 문장의 범위(위치·길이)는 문서의 것 그대로다.</li>
+ *     <li>다른 방언은 문장 맨 앞의 이름으로 루틴을 부르지 않아 블록의 구조가 필요 없고, 문법은 입력 중인 문장이 든 본문을 잘 읽지 못한다
+ *     ({@code SELECT l.| FROM t l}, {@code DELETE FROM t WHERE |}에 열이 없음). 그래서 {@link #findInnerStatement}는 커서 앞뒤의
+ *     {@code ;}(본문의 첫 문장은 {@code BEGIN}) 사이만 떼어, 밖에 쓴 문장과 같은 제안을 얻는다. 실행은 문장 전체를 보낸다.</li>
  *     <li>커서가 블록 밖이면 아무것도 하지 않는다(일반 SQL과 다른 방언은 전과 같음). 알 수 없는 구조(복합 트리거)도 전과 같이 둔다.</li>
  * </ul>
  *
@@ -80,6 +84,8 @@ import java.util.Locale;
  * - 2026-12-16 최초 작성: 한 줄의 두 문장, 빈 줄이 있는 블록, {@code END}가 없는 블록, 문법이 읽지 못하는 선언이 있는 블록, 패키지 본문의
  *   서브프로그램에서도 블록 안 완성이 되게 함 (작업 429, docs/chromite/swing-sql-completion.md "PL/SQL 블록의 문장과 선언부")
  * - 2026-12-27 스크립트 파서가 닫힌 블록 안의 {@code ;} 뒤를 시작으로 보지 않게 되어 위 설명을 고침 (작업 862)
+ * - 2026-12-27 {@link #findInnerStatement}: 다른 방언의 본문에서는 커서의 안쪽 문장만 분석. 커서 문장이 본문 전체가 되면서 SQLite 트리거와
+ *   한 줄 본문에서 열 제안이 사라졌다 (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlProceduralBlockText {
 
@@ -132,6 +138,8 @@ final class SqlProceduralBlockText {
     private static final String CLOSE_IF = "END IF;";
     private static final String CLOSE_LOOP = "END LOOP;";
     private static final String CLOSE_DECLARATIONS = "BEGIN NULL; END;";
+    // The words after BEGIN that belong to it, not to the first statement of the body
+    private static final Set<String> BEGIN_SUFFIXES = Set.of("ATOMIC", "TRY", "CATCH", "TRAN", "TRANSACTION");
     // The longest word read (NONEDITIONABLE): longer words are names, skipped without a copy
     private static final int MAX_KEYWORD_LENGTH = 14;
 
@@ -202,6 +210,85 @@ final class SqlProceduralBlockText {
             log.debug(e);
             return null;
         }
+    }
+
+    /**
+     * The statement holding the caret inside the body of a routine, trigger or block: from the ";" or BEGIN before the caret
+     * to the ";" after it. The statement itself when it has no body before the caret; null when nothing is written at the
+     * caret between two statements of the body.
+     */
+    @Nullable
+    static SQLQuery findInnerStatement(@NotNull SQLParserContext context, @NotNull SQLQuery statement, int caret) {
+        IDocument document = context.getDocument();
+        String text = document.get();
+        int statementEnd = Math.min(text.length(), statement.getOffset() + statement.getLength());
+        if (statementEnd > statement.getOffset() && text.charAt(statementEnd - 1) == ';') {
+            // The statement's own end
+            statementEnd--;
+        }
+        if (caret > statementEnd) {
+            return statement;
+        }
+        int start = -1;
+        int end = -1;
+        boolean afterBegin = false;
+        try {
+            int offset = statement.getOffset();
+            while (offset < statementEnd && end < 0) {
+                ITypedRegion region = TextUtilities.getPartition(document, SQLParserPartitions.SQL_PARTITIONING, offset, false);
+                int regionEnd = Math.min(statementEnd, region.getOffset() + region.getLength());
+                if (regionEnd <= offset) {
+                    break;
+                }
+                // Strings, comments and quoted names hold no word and no ";" of the statement
+                for (int i = IDocument.DEFAULT_CONTENT_TYPE.equals(region.getType()) ? offset : regionEnd; i < regionEnd; i++) {
+                    char c = text.charAt(i);
+                    if (c == ';') {
+                        if (i >= caret) {
+                            end = i;
+                            break;
+                        }
+                        start = i + 1;
+                        afterBegin = false;
+                    } else if (Scan.isWordPart(c)) {
+                        int wordStart = i;
+                        while (i + 1 < regionEnd && Scan.isWordPart(text.charAt(i + 1))) {
+                            i++;
+                        }
+                        // The word at the caret is being typed. BEGIN as the first word may start a transaction.
+                        if (i + 1 < caret && wordStart > statement.getOffset()) {
+                            String word = text.substring(wordStart, i + 1).toUpperCase(Locale.ENGLISH);
+                            boolean begin = word.equals(SQLConstants.BLOCK_BEGIN);
+                            if (begin || afterBegin && BEGIN_SUFFIXES.contains(word)) {
+                                start = i + 1;
+                            }
+                            afterBegin = begin;
+                        }
+                    }
+                }
+                offset = regionEnd;
+            }
+        } catch (BadLocationException e) {
+            log.debug(e);
+            return statement;
+        }
+        if (start < 0) {
+            return statement;
+        }
+        boolean closed = end >= 0;
+        if (!closed) {
+            end = statementEnd;
+        }
+        while (start < end && Character.isWhitespace(text.charAt(start))) {
+            start++;
+        }
+        if (start == end || start > caret) {
+            return null;
+        }
+        // As the script parser gives it: the length counts the ";", the text does not hold it
+        SQLQuery query = new SQLQuery(context.getDataSource(), text.substring(start, end), start, end - start + (closed ? 1 : 0));
+        query.setEndsWithDelimiter(closed);
+        return query;
     }
 
     private static final class Scan {
