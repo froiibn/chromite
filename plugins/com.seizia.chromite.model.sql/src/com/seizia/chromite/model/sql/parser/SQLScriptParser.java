@@ -54,6 +54,7 @@ import org.jkiss.utils.CommonUtils;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.*;
+import java.util.function.Predicate;
 
 /**
  * SQL parser
@@ -111,6 +112,11 @@ import java.util.*;
  *   (작업 880, docs/chromite/swing-query-commands.md "한 줄의 여러 문장과 커서")
  * - 2026-12-28 Chromite: 배치 구분자가 있는 방언에서 프로시저·함수·트리거의 정의가 시작하는 곳({@link #findModuleDefinition}). 그 본문은 배치
  *   끝에서만 끝난다 (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
+ * - 2026-12-28 Chromite: 블록 끝 낱말이 {@code END}인데 {@code CASE}가 블록 낱말이 아닌 방언에서, 열린 블록이나 괄호 안의 {@code CASE}도 세어 그
+ *   {@code END}가 바깥 블록을 닫지 않음({@link #isCaseEndedLikeBlock}). 전에는 {@code BEGIN … END} 본문이 첫 {@code CASE … END;}에서 끝나고 나머지가 따로
+ *   실행됐다. {@code WHEN}이 없는 {@code CASE}는 이름이다. {@code GO}는 끝나지 않은 블록도 끝내고, {@code END} 바로 뒤의
+ *   {@code BEGIN}은 새 블록이다(T-SQL). 이 길에 닿는 방언: SQL Server, Sybase, Firebird, Snowflake와 기본 블록 규칙을 쓰는 방언
+ *   (작업 963, docs/chromite/swing-query-commands.md "본문의 CASE … END와 문장 나누기")
  */
 public class SQLScriptParser {
 
@@ -123,6 +129,10 @@ public class SQLScriptParser {
     private static final Set<String> BATCH_MODULE_KINDS = Set.of("PROC", "PROCEDURE", "FUNCTION", "TRIGGER");
     // What follows the permission of that name (GRANT CREATE PROCEDURE, CREATE FUNCTION TO ...) where a definition has its name
     private static final Set<String> AFTER_PERMISSION = Set.of(",", "TO", "FROM", ";");
+
+    private static final String KEYWORD_WHEN = "WHEN";
+    // The words a CASE statement may follow. After them a CASE may also be an expression
+    private static final Set<String> BEFORE_STATEMENT = Set.of("THEN", "ELSE", "DO", "LOOP");
 
     // The text read from a statement's start to find its prefix: a prefix with its leading comments is short
     private static final int STATEMENT_PREFIX_WINDOW = 1024;
@@ -213,6 +223,10 @@ public class SQLScriptParser {
         SQLTokenType prevNotEmptyTokenType = SQLTokenType.T_UNKNOWN;
         String firstKeyword = null, lastKeyword = null;
         boolean endClosedCaseBlock = false;
+        // The dialect the block words come from: without a connection the context has another one
+        boolean caseEndsLikeBlock = isCaseEndedLikeBlock(context.getSyntaxManager().getDialect());
+        boolean isTransactSql = context.getSyntaxManager().getDialect().getBatchDelimiters().length > 0;
+        boolean hasCountedCase = false;
         // A dialect predicate closed the header block a predicate had opened, with no BEGIN, or ended the statement with no
         // block open: a routine without a body (a call specification, a function implemented by a type). Its rest is not a
         // declaration section, so the next delimiter ends it
@@ -281,6 +295,39 @@ public class SQLScriptParser {
                     }
                 }
                 lastTokenLineFeeds = 0;
+                if (curBlock != null && (isBatchSeparator || (hasCountedCase && token.isEOF()))) {
+                    // The statement is not finished: the server must get it and say so
+                    hasValuableTokens = true;
+                    if (isBatchSeparator) {
+                        // It ends the batch for the server too, whatever is open
+                        curBlock = null;
+                    }
+                }
+                if (caseEndsLikeBlock && curBlock != null) {
+                    if (tokenType == SQLTokenType.T_DELIMITER) {
+                        curBlock = leaveCase(curBlock, block -> block.isCaseWithoutWhen || block.isCaseExpression);
+                    } else if (tokenType == SQLTokenType.T_BLOCK_END) {
+                        curBlock = leaveCase(curBlock, block -> block.isCaseWithoutWhen);
+                    } else if (tokenLength == 1 && ")]}".indexOf(document.getChar(tokenOffset)) >= 0) {
+                        curBlock = leaveCase(curBlock, block -> true);
+                    } else if (curBlock.isCaseWithoutWhen && isWord(document, tokenOffset, tokenLength, KEYWORD_WHEN)) {
+                        curBlock.isCaseWithoutWhen = false;
+                    } else if (prevNotEmptyTokenType != SQLTokenType.T_BLOCK_END
+                        && isWord(document, tokenOffset, tokenLength, SQLConstants.KEYWORD_CASE)
+                        && (tokenOffset == 0 || document.getChar(tokenOffset - 1) != '.')) {
+                        // Its END would close the block around it. With no block open there is nothing to close
+                        boolean isStatement = prevNotEmptyTokenType == SQLTokenType.T_DELIMITER
+                            || prevNotEmptyTokenType == SQLTokenType.T_BLOCK_BEGIN
+                            || prevNotEmptyTokenType == SQLTokenType.T_COMMENT
+                            || (lastKeyword != null && BEFORE_STATEMENT.contains(lastKeyword.toUpperCase(Locale.ENGLISH)));
+                        boolean isExpression = curBlock.isCaseExpression || !isStatement;
+                        curBlock = new ScriptBlockInfo(curBlock, false);
+                        curBlock.beginToken = SQLConstants.KEYWORD_CASE;
+                        curBlock.isCaseWithoutWhen = true;
+                        curBlock.isCaseExpression = isExpression;
+                        hasCountedCase = true;
+                    }
+                }
                 if (tokenLength == 1) {
                     // Check for bracket block begin/end
                     char aChar = document.getChar(tokenOffset);
@@ -292,11 +339,14 @@ public class SQLScriptParser {
                         }
                     }
                 }
-                if (tokenType == SQLTokenType.T_BLOCK_BEGIN && prevNotEmptyTokenType == SQLTokenType.T_BLOCK_END) {
+                if (tokenType == SQLTokenType.T_BLOCK_BEGIN && prevNotEmptyTokenType == SQLTokenType.T_BLOCK_END
+                    && !(isTransactSql && isWord(document, tokenOffset, tokenLength, SQLConstants.BLOCK_BEGIN))) {
                     // This is a tricky thing.
                     // In some dialects block end looks like END CASE, END LOOP. It is parsed as
                     // Block end followed by block begin (as CASE and LOOP are block begin tokens)
                     // So let's ignore block begin if previous token was block end and there were no delimiters.
+                    // Not a BEGIN of T-SQL: it names no kind of block, and that END was of a CASE (IF @x = CASE ... END BEGIN) or
+                    // of a block before it
                     tokenType = SQLTokenType.T_UNKNOWN;
                 }
                 if (tokenType == SQLTokenType.T_DELIMITER && prevNotEmptyTokenType == SQLTokenType.T_BLOCK_BEGIN) {
@@ -748,6 +798,36 @@ public class SQLScriptParser {
             log.debug(e);
         }
         return -1;
+    }
+
+    /**
+     * Whether END closes a block in the dialect and CASE, which also ends with END, is not one of its block words
+     */
+    private static boolean isCaseEndedLikeBlock(@NotNull SQLDialect dialect) {
+        boolean blockEnd = false;
+        for (String[] bounds : ArrayUtils.safeArray(dialect.getBlockBoundStrings())) {
+            if (SQLConstants.KEYWORD_CASE.equalsIgnoreCase(bounds[0])) {
+                return false;
+            }
+            blockEnd |= bounds.length == 2 && SQLConstants.BLOCK_END.equalsIgnoreCase(bounds[1]);
+        }
+        return blockEnd;
+    }
+
+    /**
+     * The open block without the innermost CASE words that end here though no END came
+     */
+    @Nullable
+    private static ScriptBlockInfo leaveCase(@NotNull ScriptBlockInfo block, @NotNull Predicate<ScriptBlockInfo> endsHere) {
+        ScriptBlockInfo b = block;
+        while (b != null && SQLConstants.KEYWORD_CASE.equals(b.beginToken) && endsHere.test(b)) {
+            b = b.parent;
+        }
+        return b;
+    }
+
+    private static boolean isWord(@NotNull IDocument document, int offset, int length, @NotNull String word) throws BadLocationException {
+        return length == word.length() && word.equalsIgnoreCase(document.get(offset, length));
     }
 
     /**
@@ -1437,6 +1517,11 @@ public class SQLScriptParser {
         // The word that opened a block begin token's block (BEGIN, CASE, LOOP) or a header word's header (DECLARE, PACKAGE)
         @Nullable
         String beginToken;
+        // Of a CASE that is no block word of the dialect (isCaseEndedLikeBlock). No WHEN came after it yet: maybe a name (an
+        // alias, a label), which nothing ends
+        boolean isCaseWithoutWhen;
+        // An expression, which holds no delimiter, and not the CASE statement of a procedural language
+        boolean isCaseExpression;
 
         ScriptBlockInfo(@Nullable ScriptBlockInfo parent, boolean isHeader) {
             this.parent = parent;
