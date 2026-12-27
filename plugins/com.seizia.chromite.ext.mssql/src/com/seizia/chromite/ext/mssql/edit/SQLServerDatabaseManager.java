@@ -62,6 +62,8 @@ import java.util.Map;
  *   (작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
  * - 2026-12-27 Chromite: 이름을 바꾼 뒤 세션의 현재 데이터베이스를 다시 읽음 (작업 855, docs/chromite/model-fixes.md
  *   "이름을 바꾼 현재 데이터베이스")
+ * - 2026-12-27 Chromite: 복원 중(RESTORING)인 데이터베이스는 접근 모드를 바꾸지 않고 삭제함. 그 상태에서는 ALTER가 거절되어(5052)
+ *   "기존 연결 닫기"를 켜면 삭제할 수 없었다 (작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
  */
 public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase, SQLServerDataSource> implements DBEObjectRenamer<SQLServerDatabase> {
 
@@ -115,8 +117,9 @@ public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase,
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) {
         final SQLServerDatabase database = command.getObject();
         final String name = DBUtils.getQuotedIdentifier(database);
-        final boolean closeConnections = CommonUtils.getOption(options, DBEObjectManager.OPTION_CLOSE_EXISTING_CONNECTIONS);
-        if (closeConnections) {
+        final String userAccess = CommonUtils.getOption(options, DBEObjectManager.OPTION_CLOSE_EXISTING_CONNECTIONS)
+            ? readUserAccess(monitor, executionContext, database) : null;
+        if (userAccess != null) {
             actions.add(new SQLDatabasePersistAction(
                 "Drop database connections",
                 "ALTER DATABASE " + name + " SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
@@ -127,21 +130,22 @@ public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase,
                 "Drop database",
                 "DROP DATABASE " + name + ";"
         ));
-        if (closeConnections) {
+        if (userAccess != null) {
             // A drop that failed or was canceled must not leave the database closed to everybody else
             actions.add(new SQLDatabasePersistAction(
                 "Restore database access",
                 "IF DB_ID(" + SQLUtils.quoteString(database, database.getName()) + ") IS NOT NULL ALTER DATABASE " + name +
-                    " SET " + readUserAccess(monitor, executionContext, database) + ";",
+                    " SET " + userAccess + ";",
                 DBEPersistAction.ActionType.FINALIZER
             ));
         }
     }
 
     /**
-     * The access of the database now: MULTI_USER, RESTRICTED_USER or SINGLE_USER.
+     * The access of the database now: MULTI_USER, RESTRICTED_USER or SINGLE_USER. Null for a database being restored:
+     * the server refuses to change its access (error 5052), and nobody can be connected to it.
      */
-    @NotNull
+    @Nullable
     private static String readUserAccess(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBCExecutionContext executionContext,
@@ -149,9 +153,11 @@ public class SQLServerDatabaseManager extends SQLObjectEditor<SQLServerDatabase,
     ) {
         try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.META, "Read database access")) {
             final String access = JDBCUtils.queryString(
-                session, "SELECT user_access_desc FROM sys.databases WHERE name = ?", database.getName());
+                session,
+                "SELECT CASE state_desc WHEN 'RESTORING' THEN state_desc ELSE user_access_desc END FROM sys.databases WHERE name = ?",
+                database.getName());
             if (!CommonUtils.isEmpty(access)) {
-                return access;
+                return "RESTORING".equals(access) ? null : access;
             }
         } catch (SQLException e) {
             log.debug("Can't read the access of the database", e);
