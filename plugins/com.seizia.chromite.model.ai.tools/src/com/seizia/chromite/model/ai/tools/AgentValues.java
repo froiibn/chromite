@@ -114,6 +114,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/sqlite-type-mapping.md)
  * - 2026-12-28 앱의 시간대에 없는 시각을 오프셋 없이 순간을 담는 열에 주면 거절하고({@link #toOffsetDateTime}), 1582년 10월 5일부터 14일까지를
  *   SQL Server에는 그대로 넣고 Oracle에서는 거절함: 다른 시각이 저장되었고 모델은 그것을 볼 수 없었다 (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 {@code copyTable}의 빈 글을 이진 열과 {@code sql_variant}에도 넣음({@link #takesEmptyText}): NULL이 되었다 (작업 1003,
+ *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
 final class AgentValues {
 
@@ -338,6 +340,10 @@ final class AgentValues {
                 value = parseBytes(getText(json), type);
             }
         }
+        if (value instanceof String text && text.isEmpty() && type.sqliteType() == null && holdsBytes(type)) {
+            // An empty text of another table. PostgreSQL and SQL Server refuse any text for a binary column
+            value = new byte[0];
+        }
         if (value instanceof byte[] bytes) {
             if (takesBytes(type)) {
                 statement.setBytes(index, bytes);
@@ -549,12 +555,14 @@ final class AgentValues {
     }
 
     /**
-     * Whether an empty text is a value of the column.
+     * Whether an empty text is a value of the column. In a binary one it is no bytes ({@link #bind}).
      */
     static boolean takesEmptyText(@NotNull ColumnType type) {
-        return keepsAnyValue(type) || !isNumber(type.jdbcType()) && !takesBytes(type) && switch (type.jdbcType()) {
+        return keepsAnyValue(type) || !isNumber(type.jdbcType()) && switch (type.jdbcType()) {
             // A bit varying of PostgreSQL can have no bits
             case Types.BIT -> type.postgresql();
+            // No bytes are no value of a type such as geometry, and another one for a hierarchyid (/)
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> !type.ownText();
             case Types.BOOLEAN, Types.DATE, Types.TIME, Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE,
                 AgentJson.ORACLE_TIMESTAMPTZ, AgentJson.ORACLE_TIMESTAMPLTZ -> false;
             default -> true;
