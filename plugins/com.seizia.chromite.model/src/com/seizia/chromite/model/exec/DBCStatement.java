@@ -121,6 +121,13 @@ public interface DBCStatement extends DBPObject, DBRBlockingObject, DBPCloseable
     }
 
     /**
+     * Whether {@link #readOwnUpdateCount} reads all answers of the execution, and so meets every error among them.
+     */
+    default boolean isEveryAnswerRead() {
+        return false;
+    }
+
+    /**
      * Checks whether there are additional results (result set or update count).
      * Moves statement to the next result set if it presents.
      */

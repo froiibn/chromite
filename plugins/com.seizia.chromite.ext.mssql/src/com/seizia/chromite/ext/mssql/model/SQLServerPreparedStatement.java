@@ -38,12 +38,12 @@ import java.sql.SQLException;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
+ * - 2026-12-28 답을 끝까지 읽는 부분을 {@link SQLServerStatement}와 함께 쓰고, 끝까지 읽는다고 알림({@link #isEveryAnswerRead}) (작업 959,
+ *   docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
  */
 class SQLServerPreparedStatement extends JDBCPreparedStatementImpl<PreparedStatement> {
 
     private static final String KEYS_COLUMN = "GENERATED_KEYS"; //$NON-NLS-1$
-    // Far above what triggers send; only so that the reading ends whatever the driver answers
-    private static final int MAX_ANSWERS = 1_000_000;
 
     // Passed on the way to the keys: the last count (below zero when there was none) and the error that ended the way
     private long passedCount = -1;
@@ -64,7 +64,7 @@ class SQLServerPreparedStatement extends JDBCPreparedStatementImpl<PreparedState
     public JDBCResultSet openGeneratedKeysResultSet() throws DBCException {
         passedCount = -1;
         passedError = null;
-        for (int i = 0; i < MAX_ANSWERS; i++) {
+        for (int i = 0; i < SQLServerStatement.MAX_ANSWERS; i++) {
             try {
                 ResultSet result = getOriginal().getResultSet();
                 if (result == null) {
@@ -81,7 +81,7 @@ class SQLServerPreparedStatement extends JDBCPreparedStatementImpl<PreparedState
             }
             try {
                 if (i > 0) {
-                    checkCanceled();
+                    SQLServerStatement.checkCanceled(this);
                 }
                 nextResults();
             } catch (DBCException e) {
@@ -102,22 +102,11 @@ class SQLServerPreparedStatement extends JDBCPreparedStatementImpl<PreparedState
         if (error != null) {
             throw error;
         }
-        for (int i = 0; i < MAX_ANSWERS; i++) {
-            boolean resultSet = nextResults();
-            long next = resultSet ? -1 : getUpdateRowCount();
-            if (next >= 0) {
-                count = next;
-            } else if (!resultSet) {
-                return count;
-            }
-            checkCanceled();
-        }
-        return -1;
+        return SQLServerStatement.readAnswers(this, count);
     }
 
-    private void checkCanceled() throws DBCException {
-        if (getSession().getProgressMonitor().isCanceled()) {
-            throw new DBCException("Canceled while the results of the statement's triggers were read");
-        }
+    @Override
+    public boolean isEveryAnswerRead() {
+        return true;
     }
 }

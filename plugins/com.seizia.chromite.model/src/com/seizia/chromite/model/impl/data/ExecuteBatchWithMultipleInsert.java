@@ -51,6 +51,9 @@ import java.util.Map;
  * - 2026-12-27 Chromite: 실패한 실행의 통계를 남김 (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
  * - 2026-12-27 Chromite: 서버가 말없이 다른 값으로 저장할 값을 실행하기 전에 거절함 (작업 937,
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 Chromite: 답을 끝까지 읽는 문장({@link DBCStatement#isEveryAnswerRead})은 일괄 처리로 보내지 않고 바로 실행함. SQL Server 드라이버의
+ *   일괄 처리는 트리거의 결과 뒤에 온 오류를 알리지 않아, 트리거가 거절한 행이 없는데도 성공으로 끝났고 행 수도 트리거의 것이었다 (작업 959,
+ *   docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
  */
 public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
@@ -161,7 +164,17 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
         if (!skipBindValues) {
             bindStatement(handlers, batchStatement, allMultiInsertValues);
         }
+        int rows = allMultiInsertValues.length / attributes.length;
+        if (batchStatement.isEveryAnswerRead()) {
+            // As a batch of one, the driver would leave out an error behind a trigger's result
+            long startTime = System.currentTimeMillis();
+            executeStatement(statistics, batchStatement);
+            long updatedRows = batchStatement.readOwnUpdateCount(batchStatement.getUpdateRowCount());
+            statistics.addExecuteTime(System.currentTimeMillis() - startTime);
+            countRows(statistics, rows, updatedRows);
+            return;
+        }
         batchStatement.addToBatch();
-        flushBatch(statistics, batchStatement, allMultiInsertValues.length / attributes.length);
+        flushBatch(statistics, batchStatement, rows);
     }
 }

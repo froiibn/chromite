@@ -57,6 +57,8 @@ import java.util.StringJoiner;
  *   AUTO_INCREMENT 값으로 바뀌었다(id 1→3) (결함 482, 같은 문서 "중복 키일 때 갱신")
  * - 2026-12-27 Chromite: 행을 오류 없이 빼는 변형(INSERT IGNORE 등)이 넣지 않은 행을 셈({@link #isLeavingRowsOut}) (작업 919,
  *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-28 Chromite: 한 행의 값을 넘기는 부분을 {@link #bindRow}로 나눔. {@link ExecuteBatchWithInsertRequests}가 요청 하나에 여러 행을 넣는다
+ *   (작업 959, 같은 문서 "트리거가 결과를 내는 테이블")
  */
 public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
 
@@ -110,11 +112,25 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
 
     @Override
     protected void bindStatement(@NotNull DBDValueHandler[] handlers, @NotNull DBCStatement statement, Object[] attributeValues) throws DBCException {
+        bindRow(handlers, statement, attributeValues, 0);
+    }
+
+    /**
+     * Binds a row whose NULL columns are those of the row the statement was prepared for.
+     *
+     * @param paramIndex the row's first parameter in the statement
+     * @return the first parameter of the next row
+     */
+    int bindRow(
+        @NotNull DBDValueHandler[] handlers,
+        @NotNull DBCStatement statement,
+        @NotNull Object[] attributeValues,
+        int paramIndex
+    ) throws DBCException {
         if (allColumnsDefault) {
             // There is nothing to bind in this statement
-            return;
+            return paramIndex;
         }
-        int paramIndex = 0;
         for (int k = 0; k < handlers.length; k++) {
             DBSAttributeBase attribute = attributes[k];
             if (DBUtils.isPseudoAttribute(attribute) || (!allNulls && DBUtils.isNullValue(attributeValues[k]))) {
@@ -128,6 +144,7 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
                 break;
             }
         }
+        return paramIndex;
     }
 
     @Override

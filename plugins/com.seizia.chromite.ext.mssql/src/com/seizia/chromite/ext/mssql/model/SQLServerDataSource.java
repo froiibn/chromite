@@ -117,6 +117,8 @@ import java.util.regex.Pattern;
  *   줄로 더해 스크립트에 없는 줄을 알렸다 (작업 929, docs/chromite/sql-batch-errors.md "오류의 줄")
  * - 2026-12-27 Chromite: {@link #createJdbcFactory}: 트리거가 있어도 새 행의 키를 찾는 {@link SQLServerPreparedStatement} (작업 930,
  *   docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
+ * - 2026-12-28 Chromite: {@link #createJdbcFactory}: 매개 변수가 없는 문장도 트리거의 답을 끝까지 읽음({@link SQLServerStatement}) (작업 959,
+ *   docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -221,6 +223,15 @@ public class SQLServerDataSource
             return super.createJdbcFactory();
         }
         return new JDBCFactoryDefault() {
+            @Override
+            public JDBCStatement createStatement(
+                @NotNull JDBCSession session,
+                @NotNull JDBCObjectSupplier<java.sql.Statement> stmtSupplier,
+                boolean disableLogging
+            ) throws SQLException {
+                return new SQLServerStatement(session, stmtSupplier, disableLogging);
+            }
+
             @Override
             public JDBCPreparedStatement createPreparedStatement(
                 @NotNull JDBCSession session,
