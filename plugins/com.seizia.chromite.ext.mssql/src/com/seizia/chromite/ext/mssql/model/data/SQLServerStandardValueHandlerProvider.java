@@ -26,6 +26,14 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStandardValueHandlerProvider;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
+import java.sql.Types;
+
+/**
+ * SQL Server data types provider
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@code float}에 {@link SQLServerFloatValueHandler}를 줌 (작업 922)
+ */
 public class SQLServerStandardValueHandlerProvider extends JDBCStandardValueHandlerProvider {
 
     @Nullable
@@ -42,6 +50,8 @@ public class SQLServerStandardValueHandlerProvider extends JDBCStandardValueHand
             return SQLServerSQLVariantValueHandler.INSTANCE;
         } else if (typeName.equals(SQLServerConstants.TYPE_DATETIMEOFFSET)) {
             return new SQLServerDateTimeOffsetHandler(preferences);
+        } else if (typedObject.getTypeID() == Types.FLOAT) {
+            return new SQLServerFloatValueHandler(typedObject, preferences);
         } else {
             return null;
         }

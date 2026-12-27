@@ -33,10 +33,13 @@ import java.math.BigDecimal;
  *
  * 변경 이력:
  * - 2026-12-27 Chromite: created (task 917: 1073741823 typed into FLOAT(126) was stored as 1073741800).
+ * - 2026-12-27 Also for attributes declared as REAL or DOUBLE PRECISION, which the generic handler makes binary numbers (task 922).
  */
 public class OracleFloatValueHandler extends JDBCNumberValueHandler {
 
     public static final String TYPE_NAME_FLOAT = "FLOAT";
+    public static final String TYPE_NAME_REAL = "REAL";
+    public static final String TYPE_NAME_DOUBLE_PRECISION = "DOUBLE PRECISION";
 
     public OracleFloatValueHandler(@NotNull DBSTypedObject type, @NotNull DBDFormatSettings formatSettings) {
         super(type, formatSettings);

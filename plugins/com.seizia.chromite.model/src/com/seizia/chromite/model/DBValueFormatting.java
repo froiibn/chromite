@@ -53,6 +53,8 @@ import java.util.Locale;
  * - 2026-12-17 Float·Double의 원래 형식은 정수 자리가 38자리를 넘으면 지수 표기를 둠: 1.5E300이 301자리 글자가 되어
  *   MySQL이 1E65로 넣던 문제 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  * - 2026-12-27 BigDecimal로 바꾸는 글자의 앞뒤 공백을 Float·Double처럼 받음 (작업 916, docs/chromite/swing-grid-editing.md "소수 칸에 친 값")
+ * - 2026-12-27 Float·Double의 범위를 벗어난 수를 거절함: Java는 1e40의 Float을 Infinity로, 1e-50을 0으로 만들고 그 값이 저장되었다
+ *   (작업 922, 같은 문서 "실수 칸의 아주 크거나 작은 수")
  */
 public final class DBValueFormatting {
 
@@ -205,6 +207,55 @@ public final class DBValueFormatting {
         if (text == null || text.isEmpty()) {
             return null;
         }
+        Object number = parseNumber(text, hintType, formatter, validateValue);
+        if (isOutOfRange(text, number)) {
+            if (validateValue) {
+                throw new DBCException("Number [" + text + "] is out of the range of a " + number.getClass().getSimpleName().toLowerCase(Locale.ENGLISH));
+            }
+            log.debug("Number [" + text + "] is out of the range of " + number.getClass().getSimpleName());
+            return text;
+        }
+        return number;
+    }
+
+    /**
+     * Rounds a number to the binary number of a column. A number the column can't hold is refused, Java would make it
+     * Infinity or 0.
+     *
+     * @param type Float or Double
+     */
+    @NotNull
+    public static Number convertNumberToBinary(@NotNull Number number, @NotNull Class<? extends Number> type) throws DBCException {
+        Number result = type == Float.class ? (Number) number.floatValue() : (Number) number.doubleValue();
+        // Infinity, NaN and zero themselves have no digit but 0 in their text
+        if (isOutOfRange(number.toString(), result)) {
+            throw new DBCException("Number [" + number + "] is out of the range of a " + type.getSimpleName().toLowerCase(Locale.ENGLISH));
+        }
+        return result;
+    }
+
+    /**
+     * Whether Java made Infinity or 0 of a text with another number. The text can be in the user's number format, so only its
+     * digits are looked at: the word or sign of infinity has none, and a zero has no other digit before its exponent.
+     */
+    private static boolean isOutOfRange(@NotNull String text, @Nullable Object number) {
+        if (!(number instanceof Float) && !(number instanceof Double)) {
+            return false;
+        }
+        double value = ((Number) number).doubleValue();
+        if (Double.isInfinite(value)) {
+            return text.chars().anyMatch(Character::isDigit);
+        }
+        return value == 0 && text.chars().takeWhile(c -> c != 'e' && c != 'E').anyMatch(c -> Character.digit(c, 10) > 0);
+    }
+
+    @Nullable
+    private static Object parseNumber(
+        @NotNull String text,
+        @NotNull Class<?> hintType,
+        @NotNull DBDDataFormatter formatter,
+        boolean validateValue
+    ) throws DBCException {
         try {
             if (hintType == Long.class) {
                 try {

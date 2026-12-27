@@ -38,7 +38,8 @@ import java.sql.Types;
  *   NUMBER range overflowed).
  * - 2026-12-17 ARRAY (VARRAY, nested table) gets {@link OracleCollectionValueHandler}, and STRUCT is registered in plugin.xml
  *   so object types get {@link OracleObjectValueHandler}: the generic handlers could not bind Oracle collections (defect 432).
- * - 2026-12-27 FLOAT gets {@link OracleFloatValueHandler}: a typed value was cut to 7 digits (task 917).
+ * - 2026-12-27 FLOAT gets {@link OracleFloatValueHandler}: a typed value was cut to 7 digits (task 917). So do REAL and
+ *   DOUBLE PRECISION, which attributes of object types keep as their names (task 922).
  */
 public class OracleValueHandlerProvider implements DBDValueHandlerProvider {
 
@@ -85,6 +86,8 @@ public class OracleValueHandlerProvider implements DBDValueHandlerProvider {
             case OracleBinaryFloatValueHandler.TYPE_NAME_BINARY_DOUBLE:
                 return new OracleBinaryFloatValueHandler(typedObject, preferences);
             case OracleFloatValueHandler.TYPE_NAME_FLOAT:
+            case OracleFloatValueHandler.TYPE_NAME_REAL:
+            case OracleFloatValueHandler.TYPE_NAME_DOUBLE_PRECISION:
                 return new OracleFloatValueHandler(typedObject, preferences);
         }
 

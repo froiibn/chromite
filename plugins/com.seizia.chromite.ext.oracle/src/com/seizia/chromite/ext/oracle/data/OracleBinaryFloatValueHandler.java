@@ -17,6 +17,7 @@
 package com.seizia.chromite.ext.oracle.data;
 
 import org.jkiss.code.NotNull;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -38,6 +39,7 @@ import java.sql.SQLException;
  * - 2026-11-07 Chromite: created (Copy Tables into Oracle BINARY_DOUBLE columns).
  * - 2026-12-27 A text for BINARY_FLOAT stays a Float: Oracle gives no precision for it, and the generic handler now takes a
  *   FLOAT without one for a double (task 917).
+ * - 2026-12-27 A number out of the column's range is refused, it was sent as Infinity or 0 (task 922).
  */
 public class OracleBinaryFloatValueHandler extends JDBCNumberValueHandler {
 
@@ -67,9 +69,11 @@ public class OracleBinaryFloatValueHandler extends JDBCNumberValueHandler {
     ) throws SQLException, DBCException {
         if (value instanceof Number number) {
             if (TYPE_NAME_BINARY_FLOAT.equals(paramType.getTypeName())) {
-                statement.setObject(paramIndex, number.floatValue(), ORACLE_TYPE_BINARY_FLOAT);
+                statement.setObject(
+                    paramIndex, DBValueFormatting.convertNumberToBinary(number, Float.class), ORACLE_TYPE_BINARY_FLOAT);
             } else {
-                statement.setObject(paramIndex, number.doubleValue(), ORACLE_TYPE_BINARY_DOUBLE);
+                statement.setObject(
+                    paramIndex, DBValueFormatting.convertNumberToBinary(number, Double.class), ORACLE_TYPE_BINARY_DOUBLE);
             }
         } else {
             super.bindParameter(session, statement, paramType, paramIndex, value);

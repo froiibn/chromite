@@ -1772,3 +1772,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-27 `INSERT IGNORE`처럼 행을 오류 없이 빼는 변형이 넣지 않은 행의 수를 알리고, 이름이 무엇을 더 무시하는지 말함. Oracle에도 변형이 있다고 고침(작업 919,
   `chromite/task-919-insert-ignore-count`), 위 "INSERT 변형이 넣지 않은 행". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: "중복 키일 때"를 고른 테이블 복사와 저장된 작업, 결과의 SQL 생성
   메뉴의 이름, 데이터 전송 밖에서 같은 일괄 INSERT를 쓰는 기능(수를 세지 않음).
+- 2026-12-27 글·`numeric` 열이나 CSV의 아주 크거나 작은 수를 이진 실수 열에 그대로 넣고, 범위를 벗어난 수는 `Infinity`나 0으로 넣지 않고 삽입 오류로 알림(작업 922, `chromite/task-922-binary-float-range`,
+  [swing-grid-editing.md](swing-grid-editing.md) "실수 칸의 아주 크거나 작은 수"). 회귀 테스트는 실행하지 않았다.
