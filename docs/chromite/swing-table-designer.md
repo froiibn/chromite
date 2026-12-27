@@ -178,10 +178,39 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
   - `AbstractCommandContext`: 실행된 명령과 그 명령으로 합쳐진 명령을 모두 지운다(`getMergeTarget`). 저장에서 적용된 문장을 기록한다(`getAppliedActions`: 커밋한 명령의 문장,
     트랜잭션 없이 실행되어 남은 문장. 트랜잭션 안에서 실패한 명령의 문장은 롤백되므로 빼고, 다 저장되거나 되돌리면 비움).
   - `TableDesignSession.save`: 실패했는데 적용된 문장이 없으면 전처럼 변경을 대기로 둔다(고쳐서 다시 저장). 적용된 문장이 있으면 적용하지 못한 변경의 스크립트를 만든 뒤
-    남은 변경을 버리고(`resetChanges`) 테이블을 DB에서 다시 읽고(`FORCE_REFRESH`) `PartialSaveException`을 던진다.
+    남은 변경을 버리고(`resetChanges`) `PartialSaveException`을 던진다. 테이블은 알린 뒤에 DB에서 다시 읽는다(`readSaved`, `FORCE_REFRESH`).
   - `TableDesignerPanel.save`: 오류 창에 "'…'의 변경 중 일부를 적용한 뒤 저장이 실패했습니다 … 적용함: … 적용하지 못함: …"과 원래 오류를 보인다(`designer_error_save_partial`).
     저장하는 중에 연결이 끊겼으면 마지막에 보낸 문장이 적용되었는지 알 수 없으므로 나머지를 "적용하지 못했거나 적용되었는지 알 수 없음"으로 보인다(`designer_error_save_partial_lost`, 작업 803).
 - 결정: 적용하지 못한 변경은 디자이너에 남기지 않는다. DB에서 다시 읽은 객체는 새 객체라 옛 객체에 걸린 명령을 그대로 둘 수 없다. 대신 그 문장을 창에 보여 다시 할 수 있게 한다.
+
+### 저장을 취소할 때
+
+(2026-12-27, 작업 837) 저장하는 중에 진행 창의 취소를 누르면 `AbstractCommandContext.executeCommands`는 다음 문장 앞에서 멈춘다. 전에는 멈춘 뒤에 반만 실행한 명령을
+커밋하고, 실행하지 않은 명령을 목록에서 지우고, 오류 없이 돌아갔다. 그래서 디자이너는 저장할 것이 없다고 보였고, 탭을 닫으며 저장했으면 탭이 닫혔다.
+
+- **취소는 그 자리에서 난 실패와 같은 길로 간다.** `DBInterruptedException`으로 끝나고, 실행하지 않은 명령은 목록에 남는다(`isDirty`가 참).
+
+| 취소한 때 | 트랜잭션으로 DDL을 되돌리는 DB(PostgreSQL, SQL Server) | DDL을 스스로 커밋하는 DB(MySQL, MariaDB, Oracle), 자동 커밋으로 도는 저장 |
+|---|---|---|
+| 명령과 명령 사이 | 앞의 명령은 이미 커밋되어 남는다 | 같음 |
+| 한 명령의 문장 사이 | 그 명령의 문장은 롤백된다 | 실행한 문장이 남고 `getAppliedActions`가 알린다 |
+| 마지막 문장 뒤 | 성공 | 성공 |
+
+- **DDL을 스스로 커밋하는 DB의 반만 실행된 명령**은 실패했을 때도 `getAppliedActions`에 없었다. 저장이 수동 커밋으로 돌아서 롤백되는 줄 알았기 때문이다. 디자이너는 모두 대기로
+  보였고 다음 저장이 이미 적용한 문장을 다시 보내 실패했다. 이제 `DBCTransactionManager.isDdlCommitting`(드라이버의 `dataDefinitionCausesTransactionCommit`)으로 안다.
+  `getDDLTransactionBehavior`는 DDL이 다른 세션에 언제 보이는지를 답하므로 쓰지 않는다.
+- **마무리 문장(`FINALIZER`)은 취소 뒤에도 실행한다.** 쓰는 곳은 Oracle 소스 개체의 `ALTER SESSION SET CURRENT_SCHEMA=<기본 스키마>`(`OracleUtils.addSchemaChangeActions`)와 저장 작업
+  MySQL 잘라내기의 `SET FOREIGN_KEY_CHECKS = 1`이다. 모두 세션을 되돌리는 문장이다. 저장은 연결이 함께 쓰는 세션에서 돌므로, 건너뛰면 다음 문장이 다른 스키마에서 돈다.
+  준비 문장과 마무리 문장은 변경이 아니므로 반만 실행된 명령의 적용한 문장으로 세지 않는다.
+- **화면:** 적용한 문장이 없으면 알림 없이 변경이 대기로 남는다. 있으면 "변경 중 일부를 적용한 뒤 취소했습니다."와 적용한 문장·적용하지 않은 문장을 보이고
+  (`ScriptPreviewDialog.showCanceled`, [swing-security.md](swing-security.md) "실행 중 취소"와 같은 창), 그 뒤에 테이블을 다시 읽는다. 남은 변경을 버리는 까닭은 실패했을 때와 같다.
+- **알린 뒤에 새 진행 창으로 읽는다**(`TableDesignSession.readSaved`, 실패했을 때도 같음). 취소한 진행 창은 메타데이터 읽기를 1.5초만 기다리고 결과를 버리므로
+  ([cancel-busy-connection.md](cancel-busy-connection.md)), 저장과 같은 작업에서 읽으면 읽기가 느린 연결에서 일부만 적용했다는 말도 버려질 수 있다. 다 저장한 뒤에 온 취소도
+  취소된 모니터로 읽지 않고 새 진행 창으로 읽는다(`checkReadCanceled`). 도중에 끊긴 읽기는 지금 테이블이 아닐 수 있기 때문이다.
+- **다음 저장:** 커밋된 명령은 목록에서 빠져 다시 실행하지 않는다. 되돌릴 수 없는 DB에서 반만 실행된 명령은 문맥에 통째로 남아, 그대로 다시 저장하면 앞의 문장도 다시 보낸다
+  (실패했을 때와 같음). 앱의 호출자는 그렇게 하지 않는다: 디자이너와 개체 탐색기는 적용한 문장이 있으면 남은 명령을 버린다.
+- **같은 코드를 쓰는 곳:** 개체 탐색기의 삭제·이름 바꾸기·이동·새 개체·속성([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "실행 중 취소"),
+  데이터 전송의 대상 테이블([swing-data-transfer.md](swing-data-transfer.md) "대상 테이블을 만들다 취소하면").
 
 ### 기본값 제약 조건 이름
 
@@ -724,3 +753,5 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
 - 2026-12-20 결함 609(`chromite/defect-609-designer-pk-clustering`): PK 확인란이 저장된 기본 키를 다시 만들 때 옛 키를 관리자의 복사 원본으로 넘기고,
   SQL Server의 새 키가 옛 키의 클러스터형·놓인 곳·열 방향을 씀. 위 "저장된 기본 키의 열 바꾸기". 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 일부를 적용한 뒤 연결이 끊긴 저장이 나머지를 "적용하지 못함"이라고 단정하지 않음(작업 803, `chromite/task-803-unanswered-commit-model`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 연결이 끊긴 디자이너 저장의 오류 창
+- 2026-12-27 저장을 취소하면 반만 실행한 명령을 커밋하지 않고, 실행하지 않은 변경을 버리지 않으며, 다 저장한 것처럼 끝나지 않음(작업 837, `chromite/task-837-designer-cancel`),
+  위 "저장을 취소할 때". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 디자이너 저장, 개체 탐색기의 삭제·이름 바꾸기·이동·새 개체·속성, 데이터 가져오기와 복사의 대상 테이블.

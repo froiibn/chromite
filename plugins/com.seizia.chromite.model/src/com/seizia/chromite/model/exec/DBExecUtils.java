@@ -122,6 +122,8 @@ import java.util.function.UnaryOperator;
  *   {@link #tryExecuteRecover}는 답이 오지 않은 커밋이 든 작업을 다시 실행하지 않음 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@link #executeWithoutRecovery}: 알림 세션의 확인은 복구 없이 실행한다. 사용자가 시키지 않은 확인이 연결이 끊긴 것을 알았다고
  *   사용자의 세션을 다시 연결하면 안 된다 (작업 816, docs/chromite/server-alerts.md "알림 세션")
+ * - 2026-12-27 {@link #executePersistActions}가 실행한 수를 돌려줌. 전에는 취소되어도 다 실행한 것처럼 돌아갔다
+ *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 public class DBExecUtils {
 
@@ -605,12 +607,18 @@ public class DBExecUtils {
         }
     }
 
-    public static void executePersistActions(
+    /**
+     * Runs the actions in order.
+     *
+     * @return how many ran, fewer than given after a cancel; they stay as the session's commit mode has them
+     */
+    public static int executePersistActions(
         @NotNull DBCSession session,
         @NotNull DBEPersistAction[] persistActions
     ) throws DBException {
         DBRProgressMonitor monitor = session.getProgressMonitor();
         monitor.beginTask(session.getTaskTitle(), persistActions.length);
+        int executed = 0;
         try {
             for (DBEPersistAction action : persistActions) {
                 if (monitor.isCanceled()) {
@@ -620,10 +628,12 @@ public class DBExecUtils {
                     monitor.subTask(action.getTitle());
                 }
                 executePersistAction(session, action);
+                executed++;
             }
         } finally {
             monitor.done();
         }
+        return executed;
     }
 
     public static void executePersistAction(@NotNull DBCSession session, @NotNull DBEPersistAction action) throws DBException {

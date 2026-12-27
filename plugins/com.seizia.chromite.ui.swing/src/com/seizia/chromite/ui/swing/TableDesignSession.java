@@ -51,6 +51,7 @@ import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNEvent;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
@@ -69,6 +70,7 @@ import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.model.struct.rdb.DBSView;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.DataSourcePropertyFilter;
 import com.seizia.chromite.runtime.properties.ObjectAttributeDescriptor;
@@ -142,6 +144,8 @@ import java.util.Set;
  *   (결함 609, docs/chromite/swing-table-designer.md "저장된 기본 키의 열 바꾸기")
  * - 2026-12-27 {@link PartialSaveException#isAnswerLost}: 연결이 끊긴 저장의 나머지를 "적용하지 못함"이라고만 하지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 저장을 취소한 뒤에도 적용한 문장과 하지 않은 문장을 알리고 테이블을 다시 읽음({@link #readSaved}) (작업 837,
+ *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 final class TableDesignSession {
 
@@ -1060,9 +1064,10 @@ final class TableDesignSession {
 
     /**
      * Executes the pending changes ({@code EntityEditor.saveCommandContext}) and reads the table again from the database.
-     * When the save fails after some statements were applied, the rest is discarded, the table is read again and
-     * {@link PartialSaveException} tells both parts. A table that is no longer the model's object is refused first
-     * ({@link #checkSaveTarget}).
+     * When the save fails or is canceled after some statements were applied, the rest is discarded and
+     * {@link PartialSaveException} tells both parts; the caller tells the user and then reads the table again
+     * ({@link #readSaved}). Without an applied statement the changes stay pending. A table that is no longer the model's
+     * object is refused first ({@link #checkSaveTarget}).
      */
     void save(@NotNull DBRProgressMonitor monitor) throws DBException {
         if (!table.getDataSource().getContainer().hasModifyPermission(DBPDataSourcePermission.PERMISSION_EDIT_METADATA)) {
@@ -1089,21 +1094,43 @@ final class TableDesignSession {
                 // Nothing reached the database: the changes stay pending, to be corrected and saved again
                 throw e;
             }
-            // Each command commits, so the statements before the failed one stay in the database: the designer would show
-            // them as pending and the next save would run them again. Tell what was applied and what was not, and show
-            // the table as the database has it
+            // Each command commits, so the statements before the failed one or the cancel stay in the database: the designer
+            // would show them as pending and the next save would run them again. Tell what was applied and what was not. The
+            // table is read again only after that, in a progress window of its own: the canceled one either does not wait for
+            // a metadata read, and what this save ends with would be lost, or could not be left when the read hangs
             String appliedScript = SQLUtils.generateScript(table.getDataSource(), applied.toArray(new DBEPersistAction[0]), false);
-            String notAppliedScript = generateScript(monitor, applied);
+            // A read with the canceled monitor may be cut short
+            String notAppliedScript = generateScript(monitor.isCanceled() ? new VoidProgressMonitor() : monitor, applied);
             commandContext.resetChanges(true);
-            readFromDatabase(monitor, true);
             throw new PartialSaveException(appliedScript, notAppliedScript,
                 DBExecUtils.isAnswerLost(table.getDataSource(), e), e);
         }
+        checkReadCanceled(monitor);
         readFromDatabase(monitor, isNewObject);
     }
 
     /**
-     * A save that failed after some of its statements were applied. The designer was read again from the database.
+     * Ends a save whose changes are all in the database when its cancel came too late: the caller sees that nothing is pending
+     * any more ({@link #isDirty}) and reads the table again ({@link #readSaved}). What a canceled read left would not be the
+     * table as it is now.
+     */
+    static void checkReadCanceled(@NotNull DBRProgressMonitor monitor) throws DBInterruptedException {
+        if (monitor.isCanceled()) {
+            throw new DBInterruptedException("Canceled after everything was saved");
+        }
+    }
+
+    /**
+     * Reads the table again from the database after a save that told no more than its end: applied in part, or canceled when
+     * everything was saved.
+     */
+    void readSaved(@NotNull DBRProgressMonitor monitor) throws DBException {
+        readFromDatabase(monitor, true);
+    }
+
+    /**
+     * A save that failed or was canceled after some of its statements were applied. The rest was discarded; the table is
+     * still the one before the save until {@link #readSaved}.
      */
     static final class PartialSaveException extends DBException {
         private final String appliedScript;

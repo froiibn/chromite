@@ -64,6 +64,8 @@ import java.util.*;
 *   "남은 매핑과 기본 키")
 * - 2026-12-26 Chromite: CREATE TABLE 안에 넣는 키의 규칙을 Schema Compare와 함께 쓰는 {@link SQLCreateTableKeys}로 옮김. 문장은 그대로
 *   (결함 731, docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
+* - 2026-12-27 Chromite: 대상 DDL을 취소하면 실행한 문장을 롤백하고, 되돌릴 수 없는 문장의 수를 돌려줌. 전에는 반만 만든 것을
+*   커밋하고 다 만든 것처럼 돌아갔다 (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
 */
 public class DatabaseTransferUtils {
 
@@ -742,18 +744,30 @@ public class DatabaseTransferUtils {
         }
     }
 
-    public static void executeDDL(@NotNull DBCSession session, @NotNull DBEPersistAction[] actions) throws DBException {
+    /**
+     * Runs the DDL of a target and commits it. After a cancel with statements left, those that ran are rolled back where the
+     * session is in a transaction that holds DDL (the caller ended the user's own before, so it has only these statements).
+     *
+     * @return how many of the actions are applied: all of them, or after a cancel the first ones that stay in the database
+     */
+    public static int executeDDL(@NotNull DBCSession session, @NotNull DBEPersistAction[] actions) throws DBException {
         if (actions.length == 0) {
-            return;
+            return 0;
         }
         ensureHasEditMetadataPermission(session.getDataSource().getContainer());
-        // Process actions
-        DBExecUtils.executePersistActions(session, actions);
-        // Commit DDL changes
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
-        if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
+        boolean inTransaction = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
+        // Process actions
+        int applied = DBExecUtils.executePersistActions(session, actions);
+        if (inTransaction) {
+            if (applied < actions.length && !txnManager.isDdlCommitting()) {
+                txnManager.rollback(session, null);
+                return 0;
+            }
+            // Commit DDL changes
             txnManager.commit(session);
         }
+        return applied;
     }
 
     @Nullable

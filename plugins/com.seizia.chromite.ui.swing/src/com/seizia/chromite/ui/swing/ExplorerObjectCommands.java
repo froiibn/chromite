@@ -91,10 +91,12 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -220,6 +222,8 @@ import java.util.function.Supplier;
  *   ({@link ObjectPropertyEdits#apply}, 결함 550, docs/chromite/swing-object-properties.md "저장 뒤 다른 보기")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 정책을 말하는 글로 거절 (작업 738, docs/chromite/company-policy.md)
+ * - 2026-12-27 {@link #runChange}가 여러 문장 사이에서 취소되면 적용한 문장과 하지 않은 문장을 알림. 전에는 다 된 것처럼 끝났다 (작업 837,
+ *   docs/chromite/swing-explorer-object-actions.md "실행 중 취소")
  */
 final class ExplorerObjectCommands {
 
@@ -307,14 +311,22 @@ final class ExplorerObjectCommands {
      * @param ddlCommits  the database commits DDL statements at once
      * @param leavesPlace an object is elsewhere than the session the script was made with ({@link #isElsewhere})
      * @param place       where the "Open in query window" window runs ({@link #getWindowPlace}), null for the connection's default
+     * @param statements  the statements of each change as the script shows them (a new object's secrets masked), without comments
      */
     private record PreparedChange(
         @NotNull List<Change> changes,
         @NotNull String script,
         boolean ddlCommits,
         boolean leavesPlace,
-        @Nullable DBSObject place
+        @Nullable DBSObject place,
+        @NotNull List<List<DBEPersistAction>> statements
     ) {
+    }
+
+    /**
+     * What a canceled change left: the script of the statements that stay in the database and of those that do not.
+     */
+    private record CanceledChange(@NotNull String appliedScript, @NotNull String notAppliedScript) {
     }
 
     @FunctionalInterface
@@ -1297,6 +1309,7 @@ final class ExplorerObjectCommands {
             return false;
         }
         DBSObject[] current = new DBSObject[1];
+        int[] saved = new int[1];
         try {
             ProgressDialog.runTask(NavigatorMessages.navigator_change_execute_progress, monitor -> {
                 for (Change change : prepared.changes()) {
@@ -1315,17 +1328,62 @@ final class ExplorerObjectCommands {
                             secrets.clear(change.object());
                         }
                     }
+                    saved[0]++;
                 }
                 return null;
             });
         } catch (DBException e) {
-            // Objects changed before the failing one stay changed (each command commits); the rest are discarded
+            // Objects changed before the failing one or the cancel stay changed (each command commits); the rest are discarded
+            CanceledChange canceled = ErrorText.isUserCancel(e) ? getCanceledChange(prepared, saved[0]) : null;
             discard(prepared.changes());
+            if (canceled != null) {
+                ScriptPreviewDialog.showCanceled(window, title, canceled.appliedScript(), canceled.notAppliedScript());
+                return false;
+            }
             String objectName = current[0] == null ? "" : ObjectExplorerPanel.getObjectFullName(current[0]); //$NON-NLS-1$
             DBWorkbench.getPlatformUI().showError(title, NLS.bind(errorMessage, objectName), e);
             return false;
         }
         return true;
+    }
+
+    /**
+     * What a canceled change left, before its commands are discarded.
+     *
+     * @param saved how many of the changes were saved completely; the next one may have run in part
+     * @return null when nothing was applied
+     */
+    @Nullable
+    private static CanceledChange getCanceledChange(@NotNull PreparedChange prepared, int saved) {
+        List<DBEPersistAction> applied = new ArrayList<>();
+        List<DBEPersistAction> notApplied = new ArrayList<>();
+        for (int i = 0; i < prepared.changes().size(); i++) {
+            Change change = prepared.changes().get(i);
+            List<DBEPersistAction> statements = prepared.statements().get(i);
+            if (i < saved) {
+                applied.addAll(statements);
+                continue;
+            }
+            // The save ran the statements in this order. Those of an object with secrets hold the real ones, not the text shown
+            Iterator<DBEPersistAction> ran = change.context() instanceof AbstractCommandContext context
+                ? context.getAppliedActions().iterator() : Collections.emptyIterator();
+            DBEPersistAction next = ran.hasNext() ? ran.next() : null;
+            for (DBEPersistAction statement : statements) {
+                if (next != null && (change.secrets() != null || Objects.equals(next.getScript(), statement.getScript()))) {
+                    applied.add(statement);
+                    next = ran.hasNext() ? ran.next() : null;
+                } else {
+                    notApplied.add(statement);
+                }
+            }
+        }
+        if (applied.isEmpty()) {
+            return null;
+        }
+        DBPDataSource dataSource = prepared.changes().getFirst().context().getExecutionContext().getDataSource();
+        return new CanceledChange(
+            SQLUtils.generateScript(dataSource, applied.toArray(new DBEPersistAction[0]), false),
+            SQLUtils.generateScript(dataSource, notApplied.toArray(new DBEPersistAction[0]), false));
     }
 
     /**
@@ -1387,7 +1445,10 @@ final class ExplorerObjectCommands {
             StringBuilder script = new StringBuilder();
             boolean ddlCommits = false;
             boolean leavesPlace = false;
+            List<List<DBEPersistAction>> statements = new ArrayList<>();
             for (Change change : changes) {
+                List<DBEPersistAction> changeStatements = new ArrayList<>();
+                statements.add(changeStatements);
                 DBCExecutionContext executionContext = change.context().getExecutionContext();
                 DBPDataSource dataSource = executionContext.getDataSource();
                 leavesPlace |= isElsewhere(change.object(), executionContext);
@@ -1399,12 +1460,19 @@ final class ExplorerObjectCommands {
                         text = SQLUtils.generateComments(dataSource, actions, false);
                     }
                     script.append(text);
+                    if (actions != null) {
+                        for (DBEPersistAction action : actions) {
+                            if (action.getType() != DBEPersistAction.ActionType.COMMENT) {
+                                changeStatements.add(action);
+                            }
+                        }
+                    }
                 }
                 ddlCommits |= isDdlCommitting(monitor, executionContext);
             }
             // Before a canceled preview discards the commands, which tell a drop
             DBSObject place = changes.isEmpty() ? null : getWindowPlace(changes.getFirst());
-            return new PreparedChange(changes, script.toString(), ddlCommits, leavesPlace, place);
+            return new PreparedChange(changes, script.toString(), ddlCommits, leavesPlace, place, statements);
         } catch (DBException | RuntimeException e) {
             discard(changes);
             throw e;
