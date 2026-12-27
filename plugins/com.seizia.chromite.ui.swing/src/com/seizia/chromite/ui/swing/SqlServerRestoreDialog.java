@@ -77,6 +77,7 @@ import java.util.List;
  * - 2026-12-07 단일 연결이면 실행 전에 열린 트랜잭션의 커밋/롤백/취소를 물음({@link #confirmRun}): 복원은 주 세션에서 자동 커밋으로
  *   실행되어 쿼리 창의 커밋하지 않은 변경을 커밋했다(앱 변경 299, docs/chromite/swing-backup-restore.md "실행과 진행 메시지")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 실행 전에 물음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-27 끝내지 못한 복원이 데이터베이스를 단일 사용자 모드로 남기면 메시지에 한 줄로 알림(작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
  */
 final class SqlServerRestoreDialog extends DatabaseTaskDialog {
 
@@ -403,14 +404,17 @@ final class SqlServerRestoreDialog extends DatabaseTaskDialog {
         applyOptions();
         String target = settings.getTargetDatabase();
         return monitor -> {
-            settings.setTargetExists(SQLServerBackupRestore.readDatabaseInfo(monitor, dataSource, target) != null);
-            List<String> batches = settings.buildBatches();
-            SQLServerBackupRestore.restore(monitor, dataSource, batches, (number, text, percent) -> {
+            settings.setTargetInfo(SQLServerBackupRestore.readDatabaseInfo(monitor, dataSource, target));
+            SQLServerBackupRestore.restore(monitor, dataSource, settings, (number, text, percent) -> {
                 appendMessage(text);
                 if (percent >= 0) {
                     reportProgress(percent);
                 }
-            });
+            }, (problem, statement) -> appendMessage(NLS.bind(switch (problem) {
+                case REFUSED -> BackupRestoreMessages.restore_access_refused;
+                case RESTORING -> BackupRestoreMessages.restore_access_restoring;
+                case CONNECTION_LOST -> BackupRestoreMessages.restore_access_connection_lost;
+            }, target, statement)));
         };
     }
 
@@ -466,8 +470,8 @@ final class SqlServerRestoreDialog extends DatabaseTaskDialog {
         return createSqlScriptActions(queryWindows, null, true, () -> {
             applyOptions();
             String target = settings.getTargetDatabase();
-            settings.setTargetExists(ProgressDialog.runTask(BackupRestoreMessages.task_progress_reading,
-                monitor -> SQLServerBackupRestore.readDatabaseInfo(monitor, dataSource, target) != null));
+            settings.setTargetInfo(ProgressDialog.runTask(BackupRestoreMessages.task_progress_reading,
+                monitor -> SQLServerBackupRestore.readDatabaseInfo(monitor, dataSource, target)));
             return SQLServerBackupRestore.toScript(settings.buildBatches());
         });
     }

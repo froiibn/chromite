@@ -98,8 +98,31 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 - 스크립트: `USE [master]` → (연결 닫기이고 대상이 있으면) `ALTER DATABASE … SET SINGLE_USER WITH ROLLBACK IMMEDIATE` → 고른 세트마다
   `RESTORE DATABASE|LOG [대상] FROM DISK = N'…' WITH FILE = n, [MOVE …,] NORECOVERY|RECOVERY, NOUNLOAD, [REPLACE,] STATS = 10`
   (마지막 세트만 고른 복구 상태, `MOVE`·`REPLACE`는 첫 문장만) → (연결 닫기이고 `RECOVERY`이면) `SET MULTI_USER`.
-  복원 중 상태로 남는 데이터베이스는 ALTER할 수 없으므로 `NORECOVERY`면 마지막 문장을 넣지 않는다. 대상이 서버에 있는지는 실행(또는 스크립트)할 때 `sys.databases`로 확인한다.
+  복원 중 상태로 남는 데이터베이스는 ALTER할 수 없으므로 `NORECOVERY`면 마지막 문장을 넣지 않는다(접근 모드는 끝난 RESTORE가 백업의 것으로 바꾼다). 대상이 서버에 있는지는 실행(또는 스크립트)할 때 `sys.databases`로 확인한다.
 - 성공하면 탐색기에서 데이터베이스가 든 폴더를 다시 읽는다(새 이름의 데이터베이스나 바뀐 상태가 보이게).
+
+### 끝내지 못한 복원 (2026-12-27, 작업 851)
+
+"기존 연결 닫기"는 데이터베이스를 `SINGLE_USER`로 만들고 마지막 일괄 처리(`SET MULTI_USER`)로 푼다. 실행은 처음 실패한 일괄 처리에서 멈추므로, 전에는
+복원이 실패하거나(다른 데이터베이스의 백업, 꽉 찬 디스크) 취소되면 멀쩡하던 데이터베이스가 단일 사용자 모드로 남아 다른 사용자가 모두 막혔다.
+
+- 닫는 문장을 보내기 바로 전에 `sys.databases.user_access_desc`를 읽어 두고, 실행이 끝까지 가지 못하면 같은 세션에서 그 접근 모드로 되돌린다
+  (일부러 `RESTRICTED_USER`였으면 그것으로). 취소된 모니터를 보지 않고, 문장마다 10초까지만 기다린다. 이 정리의 오류는 로그에만 쓰고 창에는 처음 오류를 보인다.
+- 되돌리지 못하면 창의 메시지에 한 줄로 알린다(`AccessListener`).
+  - 서버가 거절하거나 제때 끝내지 않음: 아직 단일 사용자 모드라는 것과 끝내는 문장. 단일 사용자 모드로 만든 세션이 그 한 자리를 쥐고 있어(시험 서버에서 확인),
+    같은 세션에서 되돌리는 동안 다른 세션이 끼어들어 거절되는 일은 없다.
+  - 복원 중(`RESTORING`) 상태: 이 상태의 데이터베이스는 ALTER할 수 없다(5052). 다시 복원하면 상태와 접근 모드가 함께 풀린다. RESTORE 도중에 취소하면 이렇게 된다.
+    이때 "기존 연결 닫기"를 켠 채 다시 복원해도 닫는 문장은 보내지 않는다. 전에는 그 문장이 5052로 거절되어 같은 설정으로 다시 복원할 수 없었다.
+  - 연결이 끊김: 접근 모드를 알 수 없으므로 "일 수 있다"고 쓰고 끝내는 문장을 준다.
+- 끝까지 간 복원은 전과 같다(`SET MULTI_USER`, SSMS와 같음).
+- 단일 연결이면 `USE [master]`가 쿼리 창과 탐색기가 함께 쓰는 주 세션을 옮긴다. 전에는 끝나도 `master`에 남아, 모델이 아는 현재 데이터베이스와 달랐다.
+  이제 성공해도 실패해도 그 세션이 있던 데이터베이스로 돌아간다. 들어갈 수 없으면(그 데이터베이스를 `NORECOVERY`로 복원함) `master`에 남고,
+  모델이 세션의 실제 자리를 다시 읽어 화면의 현재 데이터베이스도 `master`가 된다.
+- 데이터베이스 삭제의 "기존 연결 닫기"(`SQLServerDatabaseManager`)도 같은 원인이었다. `SET SINGLE_USER`는 준비 문장, 전의 접근 모드로 되돌리는
+  `IF DB_ID(…) IS NOT NULL ALTER DATABASE … SET …`은 마무리 문장이다. 마무리 문장은 삭제가 실패하거나 취소돼도 실행되고, 미리 보기에도 보인다.
+  이 문장들은 트랜잭션 안에서 거절되므로(226) 데이터베이스 삭제는 자동 커밋으로 저장한다(`OPTION_AVOID_TRANSACTIONS`).
+- 스크립트를 쿼리 창에서 실행하면 창은 실패한 RESTORE에서 멈추므로 `SET MULTI_USER`를 사용자가 이어서 실행해야 한다. SSMS가 만드는 스크립트와 같은 모양이라 바꾸지 않았다.
+- Chromite Agent의 복원 도구는 연결을 닫지 않으므로 단일 사용자 모드를 만들지 않는다.
 
 ### 실행과 진행 메시지 (`SQLServerBackupRestore.execute`)
 
@@ -386,3 +409,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   `RemoteNativeClientLocation`, `DBPNativeClientLocation.validateFilesPresence`. "로컬 클라이언트" 설명을 고침. 회귀 테스트는 실행하지 않았다
 - 2026-12-27 취소를 누른 뒤의 오류를 모두 "취소됨"으로, 다 된 백업도 "취소됨"으로 보이던 것(작업 847, `chromite/task-847-task-window-end`), 위 "작업 창의 끝". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 백업·복원·스크립트 실행 창과 저장된 네이티브 도구 작업의 취소, 작업·이벤트·경고·운영자 창의 끝, Chromite Agent의 SQL Server 백업·복원.
+- 2026-12-27 실패하거나 취소된 복원·삭제가 데이터베이스를 단일 사용자 모드로 남기던 것, 단일 연결의 복원이 주 세션을 `master`에 남기던 것(작업 851, `chromite/task-851-restore-single-user`), 위 "끝내지 못한 복원".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 복원과 백업의 실행·취소, Chromite Agent의 SQL Server 백업·복원, 탐색기의 SQL Server 데이터베이스 삭제.

@@ -39,13 +39,17 @@ import java.util.*;
  *     원래 데이터베이스 이름을 대상 이름으로 바꾼다(없으면 앞에 붙인다). SSMS가 새 이름으로 복원할 때 파일이 원본과 부딪치지
  *     않게 하는 것과 같은 목적이다. "모든 파일을 폴더로 옮기기"를 켜면 데이터·로그 폴더로 옮긴다.</li>
  *     <li>"기존 연결 닫기"는 SSMS와 같이 복원 앞에 {@code SET SINGLE_USER WITH ROLLBACK IMMEDIATE}, 뒤에 {@code SET MULTI_USER}다.
- *     대상 데이터베이스가 서버에 있을 때만 넣고, 복원 뒤 데이터베이스가 복원 중 상태로 남는(NORECOVERY) 경우에는
- *     뒤 문장을 넣지 않는다(복원 중인 데이터베이스는 ALTER할 수 없다).</li>
+ *     대상 데이터베이스가 서버에 있을 때만 넣고(앞 문장은 복원 중 상태가 아닐 때만), 복원 뒤 데이터베이스가 복원 중 상태로 남는(NORECOVERY) 경우에는
+ *     뒤 문장을 넣지 않는다(복원 중인 데이터베이스는 ALTER할 수 없고, 접근 모드는 RESTORE가 백업의 것으로 바꾼다). 복원이 뒤 문장까지
+ *     가지 못하면 {@link SQLServerBackupRestore#restore}가 전의 접근 모드로 되돌린다.</li>
  *     <li>모든 일괄 처리는 {@code USE [master]}로 시작하는 연결에서 실행한다(복원 대상 데이터베이스를 쓰고 있으면 복원할 수 없다).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성: 백업·복원 (docs/chromite/swing-backup-restore.md)
+ * - 2026-12-27 {@link #getCloseConnectionsStatement}: 끝내지 못한 복원이 접근 모드를 되돌릴지 이 문장으로 앎. 복원 중(RESTORING) 상태의
+ *   대상에는 닫는 문장을 보내지 않음. 전에는 5052로 거절되어, 도중에 멈춘 복원을 같은 설정으로 다시 할 수 없었다
+ *   (작업 851, docs/chromite/swing-backup-restore.md "끝내지 못한 복원")
  */
 public class SQLServerRestoreSettings {
 
@@ -55,7 +59,8 @@ public class SQLServerRestoreSettings {
     private final List<SQLServerBackupFile> files = new ArrayList<>();
     private final Map<String, String> fileTargets = new LinkedHashMap<>();
     private String targetDatabase = ""; //$NON-NLS-1$
-    private boolean targetExists;
+    @Nullable
+    private SQLServerBackupRestore.DatabaseInfo targetInfo;
     private boolean replace;
     private boolean recovery = true;
     private boolean closeConnections;
@@ -258,14 +263,10 @@ public class SQLServerRestoreSettings {
     }
 
     /**
-     * The target database exists on the server (closing its connections applies).
+     * The target database as it is on the server now, null if there is none (closing its connections applies to an existing one).
      */
-    public boolean isTargetExists() {
-        return targetExists;
-    }
-
-    public void setTargetExists(boolean targetExists) {
-        this.targetExists = targetExists;
+    public void setTargetInfo(@Nullable SQLServerBackupRestore.DatabaseInfo targetInfo) {
+        this.targetInfo = targetInfo;
     }
 
     /**
@@ -324,6 +325,17 @@ public class SQLServerRestoreSettings {
     }
 
     /**
+     * The batch that closes the connections to the target database; null if they are not closed. A database left in the
+     * RESTORING state has no connections, and the server refuses to change its access (error 5052).
+     */
+    @Nullable
+    public String getCloseConnectionsStatement() {
+        return closeConnections && targetInfo != null && !targetInfo.isRestoring()
+            ? "ALTER DATABASE " + SQLServerBackupRestore.quoteName(targetDatabase.trim()) + " SET SINGLE_USER WITH ROLLBACK IMMEDIATE" //$NON-NLS-1$ //$NON-NLS-2$
+            : null;
+    }
+
+    /**
      * The batches that perform the restore (see the class comment).
      */
     @NotNull
@@ -332,9 +344,9 @@ public class SQLServerRestoreSettings {
         String database = SQLServerBackupRestore.quoteName(targetDatabase.trim());
         String source = SQLServerBackupRestore.quoteString(sourcePath.trim());
         batches.add("USE [master]"); //$NON-NLS-1$
-        boolean closing = closeConnections && targetExists;
-        if (closing) {
-            batches.add("ALTER DATABASE " + database + " SET SINGLE_USER WITH ROLLBACK IMMEDIATE"); //$NON-NLS-1$ //$NON-NLS-2$
+        String closeStatement = getCloseConnectionsStatement();
+        if (closeStatement != null) {
+            batches.add(closeStatement);
         }
         List<SQLServerBackupSet> sets = getSelectedSets();
         boolean first = true;
@@ -367,7 +379,7 @@ public class SQLServerRestoreSettings {
             batches.add(sql.toString());
             first = false;
         }
-        if (closing && recovery) {
+        if (closeConnections && targetInfo != null && recovery) {
             batches.add("ALTER DATABASE " + database + " SET MULTI_USER"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return batches;
