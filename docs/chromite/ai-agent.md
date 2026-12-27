@@ -3057,6 +3057,15 @@ SQL 도구(`runSql` 등)는 JDBC를 직접 읽는다(`AgentSql.Runner.execute`, 
 - **`runScript`**: 문장(드라이버 구분자로 나눈 것)마다 실행하는 것은 그대로다(2026-11-12 앱 변경 #88부터 SQL Server는 `GO` 배치마다, 아래 "runScript의 실행 단위"). 실패한 문장이 있으면 호출을 오류로 끝내되 문장마다의 결과를 모두 돌려준다
   (요약 "1 of 3 statements failed; statement 2: … (1 statement(s) after it ran)" 또는 "(the script stopped there)"). 실패한 문장 안에서 오류 뒤가 실행됐으면
   그 문장 항목에 `steps`·`ranAfterError`가 붙는다. `stopOnError=false`로 실패 뒤 문장이 실행됐으면 `ranAfterError`.
+- **열린 트랜잭션이 오류와 함께 끝나면 스크립트는 멈춘다**(2026-12-27, 작업 830, `ScriptTransaction`): `stopOnError=false`여도 그렇다. 뒤의 문장은 그 트랜잭션에서 실행하려던 것인데, 계속하면
+  자동 커밋에서는 하나씩 커밋되고 수동 커밋에서는 앞의 변경 없이 새 트랜잭션에 들어간다. 결과의 `transactionEndedAt`이 그 문장의 번호, `notRun`이 실행하지 않은 문장과 이유, `transactionNote`가 앞
+  변경이 어떻게 되었는지다.
+  - 열렸는지는 DB에 묻는다(`isTransactionOpen`, 모르면 열린 것으로 보고 계속한다). 이 질문도 세션에서 도는 문장이라 `ROW_COUNT()`·`@@ROWCOUNT`를 바꾸므로 문장마다 묻지 않는다. 시작할 때, 트랜잭션을
+    시작하거나 끝내는 문장(암묵적 커밋 포함) 뒤, 열려 있던 트랜잭션에서 난 오류 뒤에만 묻는다. 수동 커밋에서는 행을 바꾼 문장이 트랜잭션을 연 것으로 본다.
+  - 스크립트의 `COMMIT`이나 암묵적 커밋이 끝낸 트랜잭션은 서버의 롤백이 아니다. 뒤의 오류에서 멈추지 않는다. 오류가 난 문장 자신이 커밋한 때도 같다. 그 문장에 `ROLLBACK`도 있으면(흔한 `CATCH` 블록) 멈춘다.
+  - 프로시저나 동적 SQL이 끝낸 트랜잭션은 글에 보이지 않아 다음 오류에서 서버의 롤백과 구별되지 않는다. 멈추고 두 가지를 다 말한다.
+  - PostgreSQL은 오류가 트랜잭션을 끝내지 않고 중단시킨다. 전처럼 계속 보내고 서버가 뒤의 문장을 모두 거절한다.
+  - 전에는 스크립트 안의 `BEGIN`으로 연 트랜잭션을 서버가 롤백했을 때 `stopOnError`와 관계없이 "already committed"라고 했다.
 - **같은 실행 경로의 다른 도구**: `Runner.execute`/`query`를 쓰는 도구는 모두 같은 결과를 낸다(`AgentTool`에서 한 번 처리): `runReadOnlySql`, `runLibraryQuery`,
   DDL 도구, `killSession`, 계획 도구의 질의. 진단 SQL 도구(`DiagnosticSqlTool`)는 문장마다 오류를 잡아 `{"error": …}`로 두는 기존 방식 그대로이고(고정된
   읽기 전용 SQL), 오류 글은 위 요약이다. `runSelect`·`sampleRows` 등 `queryPage`는 `executeQuery` 하나라 배치가 없다.
@@ -3961,6 +3970,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB·Oracle에서 실패한 `copyTable`의 결과와 감사 기록
 - 2026-12-27 `runSql`과 문장이 하나인 `runScript`의 질문에 바뀔 행과 되돌리기 스크립트(작업 767, `chromite/task-767-undo-agent`, [undo-script.md](undo-script.md) "Chromite Agent").
   에이전트의 세션을 기다리는 동안에도 취소가 듣는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 확인 대화상자, "항상 허용", 도구 카드, 감사 기록, MCP 호출의 취소.
+- 2026-12-27 `runScript`가 열린 트랜잭션이 오류와 함께 끝난 문장에서 멈춤(작업 830, `chromite/task-830-script-after-server-rollback`, "배치의 부분 실패"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 실패한 문장이 있는 `runScript`의 결과, `stopOnError=false`인 스크립트의 실행
 - 2026-12-27 `listRoutines`가 PostgreSQL과 SQL Server의 프로시저를 `FUNCTION`으로 적던 것을 고치고, 이름이 같은 함수와 프로시저를 각각 적음(작업 780,
   `chromite/task-780-agent-routine-types`, 위 "루틴의 종류"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `listRoutines`의 종류와 순서,
   `searchObjects`의 루틴.

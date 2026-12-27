@@ -127,6 +127,9 @@ import java.util.Map;
  * - 2026-12-27 암묵적 커밋을 문장의 첫 글자가 아니라 서버가 읽는 첫 낱말로 앎({@link #implicitCommitRisk}). 주석 뒤의 DDL과 DDL이 아닌 문장
  *   (MySQL/MariaDB의 START TRANSACTION, ANALYZE TABLE 등, Oracle의 COMMENT)이 에이전트의 앞 변경을 묻지 않고 커밋했다 (작업 817,
  *   docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-27 {@code runScript}가 열린 트랜잭션이 오류와 함께 끝나면 {@code stopOnError=false}여도 거기서 멈추고 실행하지 않은 문장을 말함
+ *   ({@link ScriptTransaction}). 전에는 그 트랜잭션에 들어갈 뒤의 문장을 계속 실행해 하나씩 커밋하거나 새 트랜잭션에 넣었다 (작업 830,
+ *   docs/chromite/ai-agent.md "배치의 부분 실패")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -228,6 +231,9 @@ public class QueryTools extends AgentTool
                 int ranAfter = 0;
                 SQLException firstError = null;
                 int firstFailed = 0;
+                ScriptTransaction transaction = new ScriptTransaction(dataSource, DbFamily.of(container), connection);
+                // The statement at whose error the open transaction ended
+                int endedAt = 0;
                 for (int i = 0; i < statements.size(); i++) {
                     if (runner.getMonitor().isCanceled()) {
                         break;
@@ -261,12 +267,16 @@ public class QueryTools extends AgentTool
                             partial.getResult().entrySet().forEach(x -> item.add(x.getKey(), x.getValue()));
                         }
                         list.add(item);
-                        if (stopOnError) {
+                        if (transaction.endedAtError(statement, item)) {
+                            endedAt = i + 1;
+                        }
+                        if (stopOnError || endedAt > 0) {
                             break;
                         }
                         continue;
                     }
                     list.add(item);
+                    transaction.ran(statement, item);
                 }
                 JsonObject json = new JsonObject();
                 json.addProperty("statements", statements.size());
@@ -283,8 +293,20 @@ public class QueryTools extends AgentTool
                         json.addProperty("ranAfterError", ranAfter + " statement(s) after the first failed one ran. " +
                             "The error did not undo them; transactionNote says whether they are committed.");
                         message += " (" + ranAfter + " statement(s) after it ran)";
-                    } else if (list.size() < statements.size()) {
+                    } else if (list.size() < statements.size() && endedAt == 0) {
                         message += " (the script stopped there)";
+                    }
+                    if (endedAt > 0) {
+                        json.addProperty(AgentSql.TRANSACTION_ENDED_AT, endedAt);
+                        if (endedAt < statements.size()) {
+                            json.addProperty("notRun", (endedAt + 1 == statements.size()
+                                ? "Statement " + statements.size() + " was"
+                                : "Statements " + (endedAt + 1) + " to " + statements.size() + " were") +
+                                " not run: meant for the transaction that ended at statement " + endedAt + " (transactionNote), " +
+                                (transaction.isAutoCommit() ? "each statement would have been committed by itself."
+                                    : "what follows would have begun a new transaction without the changes before it."));
+                            message += " (the script stopped at statement " + endedAt + ": its open transaction had ended)";
+                        }
                     }
                     throw new AgentSql.PartialResultException(message, firstError, json, false);
                 }
