@@ -43,17 +43,19 @@ import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.tools.transfer.stream.ExportFile;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -75,7 +77,9 @@ import java.util.Map;
  *     스트리밍 통합 문서). 기본 최대 100,000행이고, 그보다 크면 마법사를 쓰라고 안내한다.</li>
  *     <li>{@code importCsv}·{@code copyTable}의 {@code connection} 인수는 쓰는 쪽(대상) 연결이다. 정책·읽기 전용 검사가 실제로 바뀌는 연결에 걸리게
  *     하기 위해서다. 읽는 쪽은 {@code sourceConnection}.</li>
- *     <li>파일은 절대 경로만 받고, 있는 파일은 {@code overwrite=true}일 때만 덮어쓴다.</li>
+ *     <li>파일은 절대 경로만 받고, 있는 파일은 {@code overwrite=true}일 때만 덮어쓴다. 마법사와 같은 {@link ExportFile}로 다 쓴 뒤에 바꿔치기한다:
+ *     실패하거나 취소된 내보내기가 있던 파일을 없애거나 다 된 파일처럼 보이지 않게 한다. 결과가 파일이 없다고 말한다
+ *     ({@link #describeUnwrittenFile}).</li>
  *     <li>대상에 넣기는 {@link AgentSql.Mode#ATOMIC}: 자동 커밋 연결이면 한 호출이 한 트랜잭션이라 중간 실패 시 반만 들어가지 않는다.</li>
  *     <li>읽는 쪽은 읽기 전용 보호 안에서 읽는다({@link AgentSql.Mode#READ_ONLY}). "단일 연결" 연결에는 그 보호가 없어 {@code exportData}와 그
  *     연결에서 읽는 {@code copyTable}을 거절한다({@link AgentSql#sharedSessionReadRefusal}). 두 도구는 늘 확인을 받으므로, 사용자가 허용한 뒤
@@ -106,6 +110,8 @@ import java.util.Map;
  *   docs/chromite/ai-agent.md "배치의 부분 실패")
  * - 2026-12-27 서버가 멈춘 CREATE TABLE(시간 한도, KILL QUERY)은 만들어졌을 수 있다고 하지 않음 (작업 879,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@code exportData}가 실패하거나 취소되면 있던 파일을 그대로 두고, 파일을 쓰지 않았다고 결과가 말함. 전에는 쓰다 만 파일이
+ *   남았고, 행을 읽다가 취소되면 성공이라고 답했다 (작업 905, docs/chromite/ai-agent.md "전송 (`agent.transfer`)")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -153,26 +159,41 @@ public class TransferTools extends AgentTool
         }
         long[] written = new long[1];
         CellCuts cuts = new CellCuts();
-        AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
-            String sql = sqlArg != null ? AgentSqlClassifier.stripTrailingDelimiter(dataSource, sqlArg)
-                : "SELECT * FROM " + AgentNames.resolve(connection, family, table).quoted(dataSource);
-            QueryTools.requireReadOnly(dataSource, sql, "exportData");
-            try (Statement statement = connection.createStatement()) {
-                statement.setMaxRows(maxRows + 1);
-                statement.setFetchSize(1000);
-                runner.track(statement, true);
-                try (ResultSet rs = statement.executeQuery(sql)) {
-                    written[0] = switch (format) {
-                        case "json" -> writeJson(rs, file, maxRows, runner);
-                        case "xlsx" -> writeXlsx(rs, file, maxRows, runner, cuts);
-                        default -> writeCsv(rs, file, maxRows, delimiter, runner);
-                    };
-                } finally {
-                    runner.track(statement, false);
+        FileTime oldTime = lastModified(file);
+        try (ExportFile export = ExportFile.open(file, false)) {
+            AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
+                String sql = sqlArg != null ? AgentSqlClassifier.stripTrailingDelimiter(dataSource, sqlArg)
+                    : "SELECT * FROM " + AgentNames.resolve(connection, family, table).quoted(dataSource);
+                QueryTools.requireReadOnly(dataSource, sql, "exportData");
+                try (Statement statement = connection.createStatement()) {
+                    statement.setMaxRows(maxRows + 1);
+                    statement.setFetchSize(1000);
+                    runner.track(statement, true);
+                    try (ResultSet rs = statement.executeQuery(sql)) {
+                        written[0] = switch (format) {
+                            case "json" -> writeJson(rs, export, maxRows, runner);
+                            case "xlsx" -> writeXlsx(rs, export, maxRows, runner, cuts);
+                            default -> writeCsv(rs, export, maxRows, delimiter, runner);
+                        };
+                    } finally {
+                        runner.track(statement, false);
+                    }
+                } catch (IOException e) {
+                    throw ExportFile.createError(file, e);
                 }
+                return null;
+            });
+            if (context.getMonitor().isCanceled()) {
+                throw new DBException("Canceled");
             }
-            return null;
-        });
+            export.commit();
+        } catch (AIToolArgumentException e) {
+            throw e;
+        } catch (IOException e) {
+            throw describeUnwrittenFile(ExportFile.createError(file, e), file, oldTime);
+        } catch (DBException e) {
+            throw describeUnwrittenFile(e, file, oldTime);
+        }
         JsonObject json = new JsonObject();
         json.addProperty("file", file.toString());
         json.addProperty("format", format);
@@ -205,18 +226,63 @@ public class TransferTools extends AgentTool
         return json;
     }
 
-    private static long writeCsv(@NotNull ResultSet rs, @NotNull Path file, int maxRows, @NotNull String delimiter, @NotNull AgentSql.Runner runner)
-        throws SQLException, IOException {
+    @Nullable
+    private static FileTime lastModified(@NotNull Path file) {
+        try {
+            return Files.getLastModifiedTime(file);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Says in the result of a failed or canceled export that there is no new file, and what became of the old one.
+     *
+     * @param oldTime when the old file was changed before the export, null when there was none
+     */
+    @NotNull
+    private static DBException describeUnwrittenFile(@NotNull DBException error, @NotNull Path file, @Nullable FileTime oldTime) {
+        String note = "No file was written.";
+        if (oldTime != null) {
+            FileTime time = lastModified(file);
+            // A file that can't be renamed over is overwritten in place, which can fail halfway (ExportFile)
+            note = oldTime.equals(time) ? "No file was written. The old file is unchanged."
+                : time == null ? "No file was written, and the old file is gone: replacing it failed halfway."
+                : "No whole file was written, and the old file changed during the export: it may be incomplete.";
+        }
+        JsonObject result = new JsonObject();
+        result.addProperty("fileWritten", false);
+        result.addProperty("note", note);
+        return withResult(error, result);
+    }
+
+    /**
+     * A canceled export fails: what was read so far must not look like the whole result.
+     */
+    private static boolean nextRow(@NotNull ResultSet rs, @NotNull AgentSql.Runner runner) throws SQLException {
+        if (runner.getMonitor().isCanceled()) {
+            throw new SQLException("Canceled");
+        }
+        return rs.next();
+    }
+
+    private static long writeCsv(
+        @NotNull ResultSet rs,
+        @NotNull ExportFile file,
+        int maxRows,
+        @NotNull String delimiter,
+        @NotNull AgentSql.Runner runner
+    ) throws SQLException, IOException {
         ResultSetMetaData meta = rs.getMetaData();
         int count = meta.getColumnCount();
         long rows = 0;
-        try (Writer out = Files.newBufferedWriter(file, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+        try (Writer out = openWriter(file)) {
             for (int i = 1; i <= count; i++) {
                 out.write((i > 1 ? delimiter : "") + csv(meta.getColumnLabel(i), delimiter));
             }
             out.write("\r\n");
-            while (rs.next()) {
-                if (++rows > maxRows || runner.getMonitor().isCanceled()) {
+            while (nextRow(rs, runner)) {
+                if (++rows > maxRows) {
                     break;
                 }
                 for (int i = 1; i <= count; i++) {
@@ -229,6 +295,12 @@ public class TransferTools extends AgentTool
         return rows;
     }
 
+    // As Files.newBufferedWriter: a text that UTF-8 can't hold is an error, not a '?'
+    @NotNull
+    private static Writer openWriter(@NotNull ExportFile file) throws IOException {
+        return new BufferedWriter(new OutputStreamWriter(file.openStream(false), StandardCharsets.UTF_8.newEncoder()));
+    }
+
     @NotNull
     private static String csv(@NotNull String value, @NotNull String delimiter) {
         if (value.contains(delimiter) || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
@@ -237,17 +309,16 @@ public class TransferTools extends AgentTool
         return value;
     }
 
-    private static long writeJson(@NotNull ResultSet rs, @NotNull Path file, int maxRows, @NotNull AgentSql.Runner runner)
+    private static long writeJson(@NotNull ResultSet rs, @NotNull ExportFile file, int maxRows, @NotNull AgentSql.Runner runner)
         throws SQLException, IOException {
         ResultSetMetaData meta = rs.getMetaData();
         int count = meta.getColumnCount();
         long rows = 0;
-        try (BufferedWriter out = Files.newBufferedWriter(file, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-             JsonWriter writer = new JsonWriter(out)) {
+        try (JsonWriter writer = new JsonWriter(openWriter(file))) {
             writer.setIndent("  ");
             writer.beginArray();
-            while (rs.next()) {
-                if (++rows > maxRows || runner.getMonitor().isCanceled()) {
+            while (nextRow(rs, runner)) {
+                if (++rows > maxRows) {
                     break;
                 }
                 writer.beginObject();
@@ -264,7 +335,7 @@ public class TransferTools extends AgentTool
 
     private static long writeXlsx(
         @NotNull ResultSet rs,
-        @NotNull Path file,
+        @NotNull ExportFile file,
         int maxRows,
         @NotNull AgentSql.Runner runner,
         @NotNull CellCuts cuts
@@ -283,8 +354,8 @@ public class TransferTools extends AgentTool
                 }
                 header.createCell(i - 1).setCellValue(label);
             }
-            while (rs.next()) {
-                if (++rows > maxRows || runner.getMonitor().isCanceled()) {
+            while (nextRow(rs, runner)) {
+                if (++rows > maxRows) {
                     break;
                 }
                 Row row = sheet.createRow((int) rows);
@@ -313,7 +384,7 @@ public class TransferTools extends AgentTool
                     }
                 }
             }
-            try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            try (OutputStream out = file.openStream(false)) {
                 workbook.write(out);
             }
             workbook.dispose();
@@ -585,9 +656,14 @@ public class TransferTools extends AgentTool
             }
         }
         result.addProperty("createdTableNote", note + " Check it before copying again, and ask the user before dropping it.");
-        if (partial != null) {
-            return error;
-        }
+        return partial != null ? error : withResult(error, result);
+    }
+
+    /**
+     * An error whose result still goes to the model, also when the call was canceled.
+     */
+    @NotNull
+    private static DBException withResult(@NotNull DBException error, @NotNull JsonObject result) {
         String message = AIToolExecutor.getMessage(error);
         SQLException cause = error.getCause() instanceof SQLException e ? e : new SQLException(message, error);
         return new DBException(message, new AgentSql.PartialResultException(message, cause, result, false));

@@ -1178,6 +1178,12 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | `copyTable` | 테이블을 다른 연결(또는 같은 연결)의 테이블로 복사. 대상이 없으면 만들 수 있음(같은 DB 종류일 때 형식 그대로) | W | `connection`, `table`, `targetConnection`, `targetTable`, `createTarget`, `limit` | 복사한 행 수 | G | 1 |
 
 - 파일 경로는 절대 경로여야 하고, 기존 파일을 덮어쓰지 않는다(`overwrite=true`일 때만).
+- 다 쓰기 전에는 그 이름의 파일이 생기거나 바뀌지 않는다(2026-12-27, 작업 905). 마법사와 같은 `ExportFile`을 쓴다([swing-data-transfer.md](swing-data-transfer.md) "실패한 내보내기는 다 된 것처럼
+  보이지 않음"). 그래서 `model.ai.tools`가 `data.transfer`에 의존한다.
+  - 전에는 파일을 열자마자 비웠다. 5,000번째 행에서 실패하면 CSV·JSON에 앞의 행만 남았고, 행을 읽다가 취소하면 읽은 데까지를 파일로 두고 `SUCCESS`와 `"truncated": false`를 답했다.
+  - 실패와 취소의 결과에 `"fileWritten": false`와 `note`가 붙는다("No file was written. The old file is unchanged."). 취소도 결과의 종류는 `ERROR`이다: `CANCELED`는 글이 "Canceled"뿐이라 파일
+    이야기를 전하지 못한다. 인수가 틀린 호출(`INVALID`)은 파일을 열기 전에 끝나거나 있던 파일을 그대로 두므로 붙이지 않는다.
+  - 이름을 바꿀 수 없어 있던 파일에 옮겨 쓰다가 실패하면 있던 파일을 지키지 못한다. 그때는 `note`가 그렇게 말한다(고친 시각으로 안다).
 - 열 형식 매핑, 대량 적재, 진행 화면이 필요한 큰 전송은 Swing 데이터 전송 마법사(`swing-data-transfer.md`)를 쓴다. 도구는 작은~중간 크기(기본 최대 100,000행)용이다.
 
 ### 상태·관리 (`agent.health`)
@@ -3978,6 +3984,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 실패하거나 취소된 `exportData`가 있던 파일을 그대로 두고, 파일을 쓰지 않았다고 말함(작업 905, `chromite/task-905-agent-export-file`, "전송 (`agent.transfer`)"). 전에는 취소가 성공으로
+  답해졌다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `exportData`의 CSV·JSON·XLSX 파일과 결과.
 - 2026-12-27 취소된 `runScript`는 `stopOnError=false`여도 거기서 끝나고, 취소된 문장과 실행하지 않은 문장을 말함(작업 910, `chromite/task-910-cancel-ends-agent-script`, "취소된
   스크립트"). `cancelQuery`와 `stopOnError`의 설명도 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runScript`의 취소와 결과, `cancelQuery`가 답하는 수.
 - 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있음을 결과가 말함(작업 907, `chromite/task-907-agent-cancel-unknown`, "답 없이 끝난 문장"). SQL 도구 작업의 로그도 말함.
