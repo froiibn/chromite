@@ -232,10 +232,16 @@ public class DTUtils {
     }
 
     public static void closeContents(@NotNull DBCResultSet resultSet, @NotNull DBDContent content) {
-        if (resultSet.getFeature(DBCResultSet.FEATURE_NAME_LOCAL) != null) {
-            return;
+        if (ownsContents(resultSet)) {
+            content.release();
         }
-        content.release();
+    }
+
+    /**
+     * The values of a local result set belong to whoever filled it (the result grid) and are used after the export.
+     */
+    public static boolean ownsContents(@NotNull DBCResultSet resultSet) {
+        return resultSet.getFeature(DBCResultSet.FEATURE_NAME_LOCAL) == null;
     }
 
     @NotNull
