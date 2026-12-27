@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.*;
@@ -42,6 +43,7 @@ import com.seizia.chromite.utils.MimeTypes;
 import org.jkiss.utils.IOUtils;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.sql.*;
 
 /**
@@ -58,6 +60,8 @@ import java.sql.*;
  *   docs/chromite/missing-times.md).
  * - 2026-12-28 Chromite: a wrapped NULL that is no content (geometry, array) is NULL, and a value without a text form is
  *   refused. The name of a Java object was stored (task 980, docs/chromite/swing-data-transfer.md "기하 값").
+ * - 2026-12-28 Chromite: a number is stored as its digits, in a binary column as their bytes and elsewhere as text. SQL Server
+ *   got 0x12 for 12, an Oracle CLOB '37' for 7 (task 992, docs/chromite/swing-data-transfer.md "이진 열과 CLOB에 넣는 수").
  *
  * @author Serge Rider
  */
@@ -202,7 +206,11 @@ public class JDBCContentValueHandler extends JDBCAbstractValueHandler implements
                     return new JDBCContentChars(session.getExecutionContext(), (String) object);
             }
         } else if (object instanceof Number) {
-            return new JDBCContentBytes(session.getExecutionContext(), object.toString());
+            // The text itself: the constructor for texts reads them in the format the grid shows binary values in, 12 as 0x12
+            String text = getTextForm(object, type);
+            return isBinaryColumn(type)
+                ? new JDBCContentBytes(session.getExecutionContext(), text.getBytes(StandardCharsets.US_ASCII))
+                : new JDBCContentChars(session.getExecutionContext(), text);
         } else if (object instanceof Blob) {
             final JDBCContentBLOB blob = new JDBCContentBLOB(session.getExecutionContext(), (Blob) object);
             final DBPPreferenceStore preferenceStore = session.getDataSource().getContainer().getPreferenceStore();
@@ -271,6 +279,13 @@ public class JDBCContentValueHandler extends JDBCAbstractValueHandler implements
             return new JDBCContentChars(session.getExecutionContext(), getTextForm(object, type));
             //throw new DBCException(ModelMessages.model_jdbc_unsupported_value_type_ + object.getClass().getName());
         }
+    }
+
+    private static boolean isBinaryColumn(@NotNull DBSTypedObject type) {
+        return type.getDataKind() == DBPDataKind.BINARY || switch (type.getTypeID()) {
+            case java.sql.Types.BINARY, java.sql.Types.VARBINARY, java.sql.Types.LONGVARBINARY, java.sql.Types.BLOB -> true;
+            default -> false;
+        };
     }
 
     @NotNull

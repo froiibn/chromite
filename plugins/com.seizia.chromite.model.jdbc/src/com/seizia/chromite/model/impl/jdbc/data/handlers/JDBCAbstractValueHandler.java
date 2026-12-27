@@ -33,6 +33,7 @@ import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 
 /**
@@ -41,6 +42,7 @@ import java.sql.SQLException;
  * 변경 이력:
  * - 2026-12-28 Chromite: 글자로 저장할 값의 글자를 정하는 {@link #getTextForm}. 글자로 나타낼 수 없는 값은 Java 객체 이름이 저장되었다
  *   (작업 980, docs/chromite/swing-data-transfer.md "기하 값")
+ * - 2026-12-28 Chromite: 소수의 글자에 지수를 쓰지 않음(1E+10) (작업 992, 같은 문서 "이진 열과 CLOB에 넣는 수")
  */
 public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
 
@@ -87,7 +89,8 @@ public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
      */
     @NotNull
     protected static String getTextForm(@NotNull Object value, @NotNull DBSTypedObject type) throws DBCException {
-        String text = DateTimeDataFormatter.toText(value);
+        // A decimal as its digits, without an exponent
+        String text = value instanceof BigDecimal number ? number.toPlainString() : DateTimeDataFormatter.toText(value);
         Object rawValue = value instanceof DBDValue wrapped ? wrapped.getRawValue() : null;
         if (text.equals(getObjectName(value)) || rawValue != null && text.equals(getObjectName(rawValue))) {
             throw DBValueFormatting.getNotBoundError(value, type);
