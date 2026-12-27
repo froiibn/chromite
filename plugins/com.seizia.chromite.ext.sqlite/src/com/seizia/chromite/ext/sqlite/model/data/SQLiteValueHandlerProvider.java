@@ -30,6 +30,9 @@ import org.jkiss.utils.ArrayUtils;
 
 /**
  * SQLiteValueHandlerProvider
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 기하 처리기를 열마다 만듦. 열이 기하를 담는 형식을 기억한다 (작업 980, docs/chromite/swing-data-transfer.md "기하 값")
  */
 public class SQLiteValueHandlerProvider implements DBDValueHandlerProvider {
 
@@ -45,7 +48,7 @@ public class SQLiteValueHandlerProvider implements DBDValueHandlerProvider {
             return JDBCContentValueHandler.INSTANCE;
         }
         if (ArrayUtils.contains(SQLiteGeometryValueHandler.GEOMETRY_TYPES, typedObject.getTypeName())) {
-            return SQLiteGeometryValueHandler.INSTANCE;
+            return new SQLiteGeometryValueHandler();
         }
         // All types must be handled by unified SQLite handler
         return new SQLiteValueHandler(typedObject, preferences);

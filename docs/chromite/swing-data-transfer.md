@@ -1644,6 +1644,31 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
   - 프랑스어 로캘의 자릿수 구분 기호는 좁은 공백(U+202F)이라, 보통 공백으로 쓴 `1 234`는 거절된다.
   - `1e5`는 소수와 실수 열에서 100000이지만 정수 열에서는 거절된다. `1E5`는 어디서나 100000이다.
 
+## 기하 값 (2026-12-28, 작업 980)
+
+SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌표계 번호 SRID, WKB)을 담는다. SQLite에는 기하 형식이 없어 열의 선언만으로는 어느 쪽인지 알 수 없다.
+
+- 증상
+  - SQLite끼리 테이블을 복사하면 GeoPackage 값이 `POINT (1 2)` 글자가 되고 SRID가 없어졌다. NULL은 `com.seizia…DBGeometry@1b2c3d` 같은 Java 객체 이름이 되었다.
+  - 머리말보다 짧은 이진 값이 있으면 내보내기가 멈췄다.
+- 고침
+  - **읽은 그대로 쓴다.** GeoPackage 값은 읽은 바이트를 함께 갖는다(`SQLiteGeometryValueHandler.GeoPackageGeometry`). 고치지 않은 값은 그 바이트로 저장하므로 바이트 순서와 범위(envelope), SRID가 그대로다.
+  - **열이 담은 형식을 따른다**(`ColumnForm`). `gpkg_geometry_columns`에 등록된 열이면 GeoPackage, 아니면 앞의 100,000행에서 처음 나오는 값의 형식이다. 처리기마다 한 번 읽고, 전송은 열마다 처리기 하나를 쓴다.
+    - GeoPackage 열: 다른 DB의 기하와 WKT 글자를 GeoPackage 값으로 바꾼다. SRID가 없는 값은 열의 SRID를 받는다. 빈 글자는 숫자 열처럼 NULL이 되고, WKT가 아닌 글자는 값과 열을 말하며 거절한다.
+    - 글자 열: WKT로 쓴다.
+    - 값이 없는 열: 기하는 GeoPackage 값, 글자는 글자다.
+- 확인
+  - SQLite끼리 복사: 두 바이트 순서, 범위가 있는 값, Z가 있는 값, 짧은 이진 값, NULL이 같은 바이트다. WKT 열은 글자 그대로다.
+  - MySQL과 MariaDB의 점(SRID 4326), 선(SRID 없음), NULL: SQLite의 빈 열, 글자 열, GeoPackage 열과 SQL Server, PostgreSQL, Oracle의 글자 열.
+  - CSV 가져오기: GeoPackage 열과 글자 열.
+- 남은 것
+  - MySQL·MariaDB의 기하 열을 SQLite의 새 테이블로 옮기면 열이 `BLOB`이 되고 값은 WKT 글자다. SRID가 없어진다.
+  - MySQL·MariaDB의 기하 열을 새 테이블로 옮기면 SQL Server, PostgreSQL, Oracle은 형식이 맞지 않는다고 거절한다. 대상의 열을 글자로 만들어 두면 WKT로 들어간다.
+  - Agent의 `insertRows`는 준 글자를 그대로 넣어, GeoPackage 열에도 WKT 글자가 저장된다.
+  - WKT 글자는 좌표의 열일곱째 유효 숫자를 잃을 수 있다. GeoPackage 값끼리는 바이트라서 해당하지 않는다.
+  - 그리드에서 기하 칸은 고칠 수 없다. 전과 같다.
+  - LibSQL과 Cloudflare D1은 확인하지 못했다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -2015,3 +2040,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-28 SQLite의 형식 없는 열을 형식 없이 만들고 그 열의 이진 값을 바이트로 넣음(작업 960, [sqlite-untyped-columns.md](sqlite-untyped-columns.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 SQLite로 보내는 날짜와 시각을 밀리초 대신 글로 씀(작업 969, [sqlite-date-text.md](sqlite-date-text.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 다른 DB의 글 열을 SQLite에서 글 열로 만들고, CLOB과 XML을 글로 저장함(작업 971, [sqlite-type-mapping.md](sqlite-type-mapping.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 "기하 값"(작업 980, `chromite/task-980-geometry-values`): SQLite의 기하를 열이 담은 형식과 바이트 그대로 씀.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1의 기하 열
