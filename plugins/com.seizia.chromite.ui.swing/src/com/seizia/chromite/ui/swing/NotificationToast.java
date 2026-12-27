@@ -73,6 +73,8 @@ import java.util.Map;
  *   대화상자의 오른쪽 위(제목 표시줄 아래, 아래쪽 동작 단추를 가리지 않게)에 띄우고, 대화상자가 닫히면 남은 알림을 옮김
  *   (작업 662, docs/chromite/swing-notifications.md "알림의 자리")
  * - 2026-12-27 모서리를 팝업 토큰(반지름 8)으로, × 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-27 열려 있는 알림의 마지막 줄이 테마를 바꾼 뒤 잘리던 문제: 글 상자의 테두리가 null이면 테마를 바꿀 때 여백이 있는 기본 테두리가
+ *   들어와 글이 밀렸다. 빈 테두리를 둠 (작업 825, docs/chromite/swing-notifications.md)
  */
 final class NotificationToast extends JPanel {
 
@@ -168,7 +170,8 @@ final class NotificationToast extends JPanel {
             messageArea.setLineWrap(true);
             messageArea.setWrapStyleWord(true);
             messageArea.setFont(UIManager.getFont("Label.font")); //$NON-NLS-1$
-            messageArea.setBorder(null);
+            // Not null: a theme change would install the padded default border, and the text would no longer fit the toast
+            messageArea.setBorder(BorderFactory.createEmptyBorder());
             messageArea.setRows(Math.min(4, Math.max(1, message.length() / 45 + 1)));
             text.add(messageArea, BorderLayout.CENTER);
             if (feedback != null) {
