@@ -137,6 +137,8 @@ import java.util.Map;
  *   작업의 오류 번호·상태·파일이 빠졌다 (작업 737, docs/chromite/swing-database-tasks.md "실패의 까닭")
  * - 2026-12-26 SQL 스크립트 작업의 실행 확인이 연결마다 시작하는 DB를 보임({@link #describeStartPlace}) (작업 742, docs/chromite/swing-database-tasks.md
  *   "스크립트가 도는 세션과 DB")
+ * - 2026-12-27 {@link #describeError}: 원인의 글에 예외 이름만 붙인 글은 더 말하는 것이 없으므로 가장 안쪽 원인을 보임. 커밋의 답이 오지 않은
+ *   전송이 "Error while finishing result set fetching"으로만 보였다 (작업 883, docs/chromite/swing-database-tasks.md "실패의 까닭")
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -612,7 +614,9 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
                     int separator = line.indexOf(": ", "Caused by: ".length()); //$NON-NLS-1$ //$NON-NLS-2$
                     cause = separator > 0 ? line.substring(separator + 2) : ""; //$NON-NLS-1$
                     // A layer that only repeats its cause's text may repeat a generic one: the innermost cause decides then
-                    if (!cause.isBlank() && message.contains(cause) && !message.lines().findFirst().orElse("").equals(cause)) { //$NON-NLS-1$
+                    if (!cause.isBlank() && message.contains(cause)
+                        && !ErrorText.clean(message.lines().findFirst().orElse("")).equals(ErrorText.clean(cause)) //$NON-NLS-1$
+                    ) {
                         return ErrorText.clean(message);
                     }
                 }

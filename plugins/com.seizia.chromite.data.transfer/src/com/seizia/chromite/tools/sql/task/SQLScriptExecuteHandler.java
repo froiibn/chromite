@@ -37,6 +37,8 @@ import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
+import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.fs.DBFUtils;
 import com.seizia.chromite.model.navigator.DBNModel;
 import com.seizia.chromite.model.navigator.DBNNode;
@@ -137,6 +139,8 @@ import java.util.WeakHashMap;
  *   세션과 DB")
  * - 2026-12-27 열린 트랜잭션 질문에서 취소하면 오류({@link DBInterruptedException})로 끝남. 작업 실행기는 오류 없이 끝난 실행을 다 한 것으로 본다
  *   (작업 852, 같은 문서 "실행을 취소했을 때의 결과")
+ * - 2026-12-27 끝내기 질문에서 고른 커밋이나 롤백이 실패하면 실행도 실패({@link #askEndTransaction}). 전에는 오류 창만 뜨고 변경이 저장되지 않은
+ *   실행이 성공으로 기록됐다. 창은 트랜잭션이 끝났어도 열려 있다고 했다 (작업 883, 같은 문서 "끝내기 질문의 커밋이 실패했을 때")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -240,6 +244,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         }
         // Their open transactions are asked about at the end, also after an error
         Map<DBPDataSourceContainer, ScriptSession> sessions = new LinkedHashMap<>();
+        DBException scriptError = null;
         try {
             for (DBPDataSourceContainer dataSource : dataSources) {
                 if (sessions.containsKey(dataSource)) {
@@ -259,11 +264,17 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
                 sessions.put(dataSource, session);
             }
             runScripts(monitor, task, settings, log, logStream, dataSources, writeHoursRefusals, sessions);
+        } catch (DBException e) {
+            scriptError = e;
+            throw e;
         } finally {
             RuntimeException refused = null;
+            DBException endError = null;
             for (ScriptSession session : sessions.values()) {
                 try {
                     endSession(monitor, task, session, logStream);
+                } catch (DBException e) {
+                    endError = endError == null ? e : joinErrors(endError, e);
                 } catch (RuntimeException e) {
                     // The question of a scheduled run (DBRQuestionRefusedException): the other sessions have to be ended too
                     refused = refused == null ? e : refused;
@@ -272,7 +283,22 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
             if (refused != null) {
                 throw refused;
             }
+            if (endError != null) {
+                // First, also after a cancel: it says what became of the changes
+                throw scriptError == null ? endError : joinErrors(endError, scriptError);
+            }
         }
+    }
+
+    /**
+     * One error for the record of the run, which keeps a single message. The second error is suppressed, not a cause: a
+     * canceled script must not make the failed commit read as canceled.
+     */
+    @NotNull
+    private static DBException joinErrors(@NotNull DBException first, @NotNull DBException second) {
+        DBException joined = new DBException(first.getMessage() + "\n" + second.getMessage(), first.getCause());
+        joined.addSuppressed(second);
+        return joined;
     }
 
     /**
@@ -400,13 +426,15 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
     /**
      * After the scripts: the question about their transaction, then closes the task's own session or puts the connection's
      * only session back where it was.
+     *
+     * @throws DBException the transaction could not be ended as the user chose
      */
     private static void endSession(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBTTask task,
         @NotNull ScriptSession session,
         @NotNull PrintStream logStream
-    ) {
+    ) throws DBException {
         DBCExecutionContext context = session.context();
         if (session.before() != null) {
             try {
@@ -572,13 +600,15 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
     /**
      * After the scripts (also after an error or a cancel): asks Commit / Roll back / Keep open when they left a transaction
      * that is not committed in the session (Keep open is the default). Nothing is committed or rolled back without the answer.
+     *
+     * @throws DBException the commit or rollback failed; the message says what became of the transaction
      */
     private static void askEndTransaction(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBTTask task,
         @NotNull DBCExecutionContext context,
         @NotNull PrintStream logStream
-    ) {
+    ) throws DBException {
         if (!hasOpenTransaction(context)) {
             return;
         }
@@ -595,8 +625,17 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
             endTransaction(monitor, context, choice == 0, logStream);
         } catch (DBException e) {
             logStream.println("Can't end the transaction in the session of " + connection + ": " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
-            DBWorkbench.getPlatformUI().showError(DTMessages.sql_script_task_txn_title,
-                NLS.bind(DTMessages.sql_script_task_txn_error, connection), e);
+            String state;
+            if (e instanceof DBCUnansweredCommitException) {
+                state = e.getMessage();
+            } else {
+                // A refused COMMIT may have ended the transaction (PostgreSQL's deferred constraints), a lost connection ends it
+                QMUtils.refreshTransactionState(context);
+                boolean open = !DBExecUtils.isConnectionLost(context.getDataSource(), e) && hasOpenTransaction(context);
+                state = NLS.bind(open ? DTMessages.sql_script_task_txn_error : DTMessages.sql_script_task_txn_not_ended, connection);
+            }
+            DBWorkbench.getPlatformUI().showError(DTMessages.sql_script_task_txn_title, state, e);
+            throw new DBException(state + "\n" + describeReason(e), e);
         }
     }
 

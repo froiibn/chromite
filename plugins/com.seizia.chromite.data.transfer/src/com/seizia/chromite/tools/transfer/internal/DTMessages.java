@@ -134,6 +134,7 @@ public class DTMessages extends NLS {
     public static String sql_script_task_txn_cancel;
     public static String sql_script_task_txn_keep;
     public static String sql_script_task_txn_error;
+    public static String sql_script_task_txn_not_ended;
     public static String sql_script_task_errors_ignored;
     public static String sql_script_task_not_run;
     public static String sql_script_task_single_session;

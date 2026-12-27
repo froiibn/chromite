@@ -111,6 +111,8 @@ import java.util.Map;
  * - 2026-12-27 {@code stopWhenOutcomeUnknown}: 시간이 다 된 커밋도 답이 오지 않은 커밋으로 보고, 행이 없는 커밋(테이블 비우기만)도 롤백했다고 알리지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 대상 테이블을 만들다 취소하면 만든 문장과 하지 않은 문장을 알림 (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 취소를 누른 뒤의 삽입 오류도 그 취소가 아니면(끊긴 연결) 오류로 끝남. 질문은 하지 않음 (작업 883,
+ *   docs/chromite/swing-data-transfer.md "취소한 전송의 오류")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -561,11 +563,19 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         }
                     } catch (Throwable e) {
                         if (targetSession.getProgressMonitor().isCanceled()) {
-                            // The user canceled the transfer and with it the running statement: not an error to ask about.
-                            // The load transaction is rolled back and told when the consumer closes
-                            log.debug("Insert canceled: " + e.getMessage());
                             endInsertHold();
-                            break;
+                            if (DBExecUtils.isCanceledByUser(targetSession.getProgressMonitor(), targetSession.getDataSource(), e)) {
+                                // The user canceled the transfer and with it the running statement: not an error to ask about.
+                                // The load transaction is rolled back and told when the consumer closes
+                                log.debug("Insert canceled: " + e.getMessage());
+                                break;
+                            }
+                            // The transfer ends with this error; nobody is asked whether to go on with a canceled one
+                            if (!manualCommit) {
+                                stopWhenOutcomeUnknown(e);
+                            }
+                            insertStopped = true;
+                            throw new DBCException("Can't insert row", e);
                         }
                         if (manualCommit) {
                             try {
