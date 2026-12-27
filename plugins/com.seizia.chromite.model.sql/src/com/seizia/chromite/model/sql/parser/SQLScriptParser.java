@@ -105,6 +105,10 @@ import java.util.*;
  *   ({@link #isInsideStatement}). 방언이 알리면 본문 안의 빈 줄도 시작이 아니다({@link #findStatementAroundBlankLine}). 전에는 본문의
  *   ';' 뒤 조각이 따로 실행됐고, SQLite 트리거의 마지막 END는 COMMIT이었다
  *   (작업 862, docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
+ * - 2026-12-27 Chromite: 커서가 문장의 첫 글자 바로 앞이면 앞 문장이 바로 그 앞에서 끝나도 그 문장이다({@link #isBeforeStatementText}). 전에는 같은 줄의 구분자
+ *   뒤와 명령({@code @include}) 다음 줄에서 앞 문장이어서 {@code delete from t; |select 1}이 DELETE를 실행했고, 다음 문장으로 가기는 같은
+ *   문장에 머물렀다
+ *   (작업 880, docs/chromite/swing-query-commands.md "한 줄의 여러 문장과 커서")
  */
 public class SQLScriptParser {
 
@@ -896,6 +900,10 @@ public class SQLScriptParser {
                 IRegion region = document.getLineInformation(currentLine);
                 if (lineFeedIsDelimiter) {
                     startPos = currentPos = region.getOffset();
+                } else if (isBeforeStatementText(document, currentPos, statementDelimiters)) {
+                    // The end of a statement counts as inside it, so at the first character of the next one both match.
+                    // One character further only the next one does
+                    currentPos++;
                 } else if (region.getLength() > 0) {
                     int offsetFromLineStart = currentPos - region.getOffset();
                     String lineStr = document.get(region.getOffset(), offsetFromLineStart);
@@ -926,6 +934,23 @@ public class SQLScriptParser {
         return parseQueryImpl(
             context, startPos, document.getLength(), currentPos, false, false, forceExtractComments, false
         );
+    }
+
+    /**
+     * Whether the position is directly before a character of a statement, not before white space or a delimiter
+     */
+    private static boolean isBeforeStatementText(@NotNull IDocument document, int pos, @NotNull String[] delimiters) throws BadLocationException {
+        if (pos >= document.getLength() || Character.isWhitespace(document.getChar(pos))) {
+            return false;
+        }
+        for (String delimiter : delimiters) {
+            // A word (GO) is a delimiter only on a line of its own
+            if (!Character.isLetterOrDigit(delimiter.charAt(0)) && pos + delimiter.length() <= document.getLength()
+                && document.get(pos, delimiter.length()).equals(delimiter)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
