@@ -27,9 +27,11 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBPKeywordType;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
+import com.seizia.chromite.model.impl.data.formatters.BinaryFormatterHexString;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.sql.SQLDialect;
@@ -77,6 +79,8 @@ import java.util.regex.Pattern;
  *   enum 열의 '007'이 7이 되었다 (작업 971, docs/chromite/sqlite-type-mapping.md)
  * - 2026-12-28 {@link #isObjectNamePlain}: 이름이 따옴표로 시작하고 끝나도 그것이 이름의 글자다. Cloudflare D1은 확인하지 못해 그대로다
  *   (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-28 {@link #getNativeBinaryFormatter}: SQL 글의 이진 값을 {@code x'0102'}로 씀. 물려받은 {@code 0x0102}는 SQLite에서 정수라
+ *   내보낸 INSERT가 258을 저장했다 (작업 990, docs/chromite/swing-result-generate-sql.md "SQLite의 이진 값")
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
 
@@ -218,6 +222,12 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
             new TokenPredicatesCondition(SQLParserActionKind.BEGIN_BLOCK, trigger, tt.sequence(tt.not("."), "BEGIN")),
             new TokenPredicatesCondition(SQLParserActionKind.END_BLOCK, trigger, tt.sequence(";", "END"))
         );
+    }
+
+    @NotNull
+    @Override
+    public DBDBinaryFormatter getNativeBinaryFormatter() {
+        return BinaryFormatterHexString.INSTANCE;
     }
 
     @NotNull
