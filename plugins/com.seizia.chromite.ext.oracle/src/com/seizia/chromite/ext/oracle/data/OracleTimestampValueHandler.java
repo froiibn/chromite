@@ -57,6 +57,7 @@ import java.util.Comparator;
  * - 2026-12-27 시간대가 있는 값(TIMESTAMP WITH LOCAL TIME ZONE)은 그 시간대와 함께 넣고 리터럴로 씀. 시각만 보내면 서버가 세션 시간대로 읽는다.
  *   시간대가 있는 값과 없는 값이 섞인 열은 순간으로 정렬함
  *   (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
+ * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글에 시대를 씀. 같은 해의 서기 날짜로 읽혔다 (작업 912, docs/chromite/bc-dates.md)
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
@@ -96,7 +97,15 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
             }
         }
 
-        return super.fetchValueObject(session, resultSet, type, index);
+        Object value = super.fetchValueObject(session, resultSet, type, index);
+        if (value instanceof String text && resultSet instanceof JDBCResultSet dbResults) {
+            try {
+                return OracleTimestampConverter.toServerText(text, dbResults, index + 1);
+            } catch (SQLException e) {
+                log.debug("Can't read the era of a date", e);
+            }
+        }
+        return value;
     }
 
     @Override
@@ -108,14 +117,19 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
                 throw new DBCException("Error extracting Oracle TIMESTAMP value", e);
             }
         }
-        return super.getValueFromObject(session, type, object, copy, validateValue);
+        Object value = super.getValueFromObject(session, type, object, copy, validateValue);
+        if (object instanceof String && value instanceof OffsetDateTime dateTime && type.getTypeID() == Types.TIMESTAMP) {
+            // Typed in a pattern with a zone
+            return toTimestamp(dateTime);
+        }
+        return value;
     }
 
     @NotNull
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
         if (format == DBDDisplayFormat.NATIVE && (value instanceof ZonedDateTime || value instanceof OffsetDateTime)) {
-            return DEFAULT_DATETIME_TZ_FORMAT.format((TemporalAccessor) value);
+            return OracleTimestampConverter.toLiteral(DEFAULT_DATETIME_TZ_FORMAT.format((TemporalAccessor) value), value);
         }
         if (value instanceof OffsetDateTime dateTime) {
             // Not in the time zone of the session (OracleTimestampConverter)
@@ -127,6 +141,9 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
             } else {
                 return (String) value;
             }
+        }
+        if (format == DBDDisplayFormat.NATIVE && value != null) {
+            return OracleTimestampConverter.toLiteral(super.getValueDisplayString(column, value, format), value);
         }
         return super.getValueDisplayString(column, value, format);
     }

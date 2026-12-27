@@ -26,6 +26,7 @@ import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandlerConfigurable;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.data.formatters.DefaultDataFormatter;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
@@ -47,6 +48,7 @@ import java.util.Date;
  * 변경 이력:
  * - 2026-11-07 Chromite: accept java.util.Date values (Copy Tables PostgreSQL timestamptz to Oracle
  *   TIMESTAMP WITH TIME ZONE failed with "Bad temporal accessor value").
+ * - 2026-12-27 Chromite: a java.util.Date before the year 1 keeps its era (task 912, docs/chromite/bc-dates.md).
  */
 public abstract class TemporalAccessorValueHandler extends BaseValueHandler implements DBDValueHandlerConfigurable {
 
@@ -93,7 +95,7 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
             }
         } else if (object instanceof Date date) {
             Timestamp timestamp = date instanceof Timestamp ts ? ts : new Timestamp(date.getTime());
-            return isZonedType(type) ? timestamp.toInstant().atZone(ZoneId.systemDefault()) : timestamp.toLocalDateTime();
+            return isZonedType(type) ? timestamp.toInstant().atZone(ZoneId.systemDefault()) : DateTimeDataFormatter.toLocalDateTime(timestamp);
         } else {
             throw new DBCException("Bad temporal accessor value: " + object);
         }

@@ -24,16 +24,22 @@ import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCTemporalAccessorValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
+import java.sql.SQLException;
 import java.sql.Types;
 import java.time.format.DateTimeFormatter;
 
 /**
  * Object type support
+ *
+ * 변경 이력:
+ * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글에 시대를 씀. 같은 해의 서기 날짜로 읽혔다 (작업 912, docs/chromite/bc-dates.md)
  */
 public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValueHandler {
 
@@ -46,6 +52,24 @@ public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValu
     public OracleTemporalAccessorValueHandler(DBDFormatSettings formatSettings)
     {
         super(formatSettings);
+    }
+
+    @Override
+    public Object fetchValueObject(
+        @NotNull DBCSession session,
+        @NotNull DBCResultSet resultSet,
+        @NotNull DBSTypedObject type,
+        int index
+    ) throws DBCException {
+        Object value = super.fetchValueObject(session, resultSet, type, index);
+        if (value instanceof String text && resultSet instanceof JDBCResultSet dbResults) {
+            try {
+                return OracleTimestampConverter.toServerText(text, dbResults, index + 1);
+            } catch (SQLException e) {
+                log.debug("Can't read the era of a date", e);
+            }
+        }
+        return value;
     }
 
     @Override
@@ -69,6 +93,9 @@ public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValu
             } else {
                 return (String) value;
             }
+        }
+        if (format == DBDDisplayFormat.NATIVE && value != null) {
+            return OracleTimestampConverter.toLiteral(super.getValueDisplayString(column, value, format), value);
         }
         return super.getValueDisplayString(column, value, format);
     }

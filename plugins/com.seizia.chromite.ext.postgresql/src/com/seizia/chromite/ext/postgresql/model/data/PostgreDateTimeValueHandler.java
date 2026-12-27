@@ -28,6 +28,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -41,10 +42,14 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
+import java.time.Year;
 import java.time.ZoneOffset;
+import java.time.chrono.IsoEra;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.GregorianCalendar;
@@ -76,6 +81,8 @@ import java.util.TimeZone;
  * - 2026-12-27 Chromite: the texts of an old timestamp name the instant that the driver binds. The offset was written
  *   without its seconds (Asia/Seoul before 1908: +0827 for +08:27:52) and dates before 1582 were moved by the difference
  *   of the calendars; a bulk load stored other values (task 935, docs/chromite/swing-result-generate-sql.md).
+ * - 2026-12-27 Chromite: the texts of a date before the year 1 end in ' BC' and are read so; they named the date of our era
+ *   (task 912, docs/chromite/bc-dates.md).
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -114,10 +121,16 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
         .appendLiteral(' ')
         .appendOffset("+HH:MM:ss", "+0000")
         .toFormatter();
-    // The server's text of a timestamp, its offset and a date. ISO years (uuuu), which parseServerText reads back to the
-    // same value also outside 1-9999
+    // The server's text of a date, a timestamp and its offset. The era of a year BC follows the whole text (withEra)
+    private static final DateTimeFormatter SERVER_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter SERVER_BC_DATE_FORMAT = new DateTimeFormatterBuilder()
+        .append(SERVER_DATE_FORMAT)
+        .parseDefaulting(ChronoField.ERA, IsoEra.BCE.getValue())
+        .toFormatter()
+        .withResolverStyle(ResolverStyle.STRICT);
     private static final DateTimeFormatter SERVER_TIMESTAMP_FORMAT = new DateTimeFormatterBuilder()
-        .appendPattern("uuuu-MM-dd ")
+        .append(SERVER_DATE_FORMAT)
+        .appendLiteral(' ')
         .append(SERVER_TIME_FORMAT)
         .toFormatter();
     private static final DateTimeFormatter SERVER_OFFSET_FORMAT = new DateTimeFormatterBuilder()
@@ -141,7 +154,12 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             }
         }
         if (!(object instanceof Date date)) {
-            return super.getValueFromObject(session, type, object, copy, validateValue);
+            Object value = super.getValueFromObject(session, type, object, copy, validateValue);
+            if (object instanceof String && value instanceof OffsetDateTime dateTime && type.getTypeID() == Types.TIMESTAMP) {
+                // Typed in a pattern with a zone
+                return toTimestamp(dateTime);
+            }
+            return value;
         }
         final long time = date.getTime();
         if (time == NEGATIVE_INFINITY || time == NEGATIVE_SMALLER_INFINITY) {
@@ -156,8 +174,8 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     /**
      * Reads a date, time or timestamp in the server's text form ('2020-05-17', '23:59:59.5', '10:11:12.123456-05:30',
      * '2020-05-17 10:11:12.123456', '2020-05-17 10:11:12.654321+09') as the driver reads such a column: a Date, a
-     * LocalTime, an OffsetTime, or a Timestamp of the same wall time or instant. Other text (infinity, BC, the display
-     * format) is left to the display format.
+     * LocalTime, an OffsetTime, or a Timestamp of the same wall time or instant. A date and a timestamp may end in ' BC'.
+     * Other text (infinity, the display format) is left to the display format.
      */
     @Nullable
     private static Object parseServerText(@NotNull DBSTypedObject type, @NotNull String text) {
@@ -165,7 +183,8 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             switch (type.getTypeID()) {
                 case Types.DATE -> {
                     // The display format may differ (dd.MM.yyyy): a date element of an array text would stay text
-                    return java.sql.Date.valueOf(LocalDate.parse(text));
+                    boolean bc = isBCText(text);
+                    return java.sql.Date.valueOf(parseServerDate(bc ? removeEra(text) : text, bc));
                 }
                 case Types.TIME, Types.TIME_WITH_TIMEZONE -> {
                     int offset = findOffset(text, 0);
@@ -178,16 +197,21 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                         DBDOffsetEndOfDayValue.withOffset(zone) : OffsetTime.of(LocalTime.parse(time), zone);
                 }
                 case Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE -> {
+                    boolean bc = isBCText(text);
+                    if (bc) {
+                        text = removeEra(text);
+                    }
                     int space = text.indexOf(' ');
                     if (space < 0) {
                         return null;
                     }
                     int offset = findOffset(text, space);
-                    LocalDateTime local = LocalDateTime.parse(
-                        (offset < 0 ? text : text.substring(0, offset).trim()).replace(' ', 'T'));
+                    LocalDateTime local = LocalDateTime.of(
+                        parseServerDate(text.substring(0, space), bc),
+                        LocalTime.parse(text.substring(space + 1, offset < 0 ? text.length() : offset).trim()));
                     return offset < 0 ?
                         Timestamp.valueOf(local) :
-                        toTimestamp(local, ZoneOffset.of(text.substring(offset)));
+                        toTimestamp(OffsetDateTime.of(local, ZoneOffset.of(text.substring(offset))));
                 }
                 default -> {
                     return null;
@@ -199,20 +223,45 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
         }
     }
 
+    private static boolean isBCText(@NotNull String text) {
+        int length = DateTimeDataFormatter.BC_SUFFIX.length();
+        return text.regionMatches(true, text.length() - length, DateTimeDataFormatter.BC_SUFFIX, 0, length);
+    }
+
+    @NotNull
+    private static String removeEra(@NotNull String text) {
+        return text.substring(0, text.length() - DateTimeDataFormatter.BC_SUFFIX.length()).trim();
+    }
+
+    @NotNull
+    private static LocalDate parseServerDate(@NotNull String text, boolean bc) {
+        return bc ? LocalDate.parse(text, SERVER_BC_DATE_FORMAT) : LocalDate.parse(text);
+    }
+
+    @NotNull
+    private static String withEra(@NotNull String text, @NotNull Object value) {
+        return DateTimeDataFormatter.isBC(value) ? text + DateTimeDataFormatter.BC_SUFFIX : text;
+    }
+
     /**
      * The wall time and offset of a timestamp in the JVM's zone as java.util.Date has them: the Julian calendar before
-     * 1582, and before 1900 the zone's offset, not its local mean time.
-     *
-     * @throws DateTimeException a leap day that only the Julian calendar has (1500-02-29). The server has no such date
+     * 1582, and before 1900 the zone's offset, not its local mean time. The server has no leap day that only the Julian
+     * calendar has (1500-02-29): such a time is told in the nearest offset where it is another day.
      */
     @NotNull
     private static OffsetDateTime toOffsetDateTime(@NotNull Timestamp timestamp) {
         int offset = TimeZone.getDefault().getOffset(timestamp.getTime());
         Calendar wall = new GregorianCalendar(TimeZone.getTimeZone(ZoneOffset.UTC));
         wall.setTimeInMillis(timestamp.getTime() + offset);
-        int year = wall.get(Calendar.YEAR);
+        if (!Year.isLeap(getIsoYear(wall)) && wall.get(Calendar.MONTH) == Calendar.FEBRUARY && wall.get(Calendar.DAY_OF_MONTH) == 29) {
+            int hour = wall.get(Calendar.HOUR_OF_DAY);
+            int dayBefore = offset - (hour + 1) * 3_600_000;
+            int dayAfter = offset + (24 - hour) * 3_600_000;
+            offset = Math.abs(dayBefore) < Math.abs(dayAfter) ? dayBefore : dayAfter;
+            wall.setTimeInMillis(timestamp.getTime() + offset);
+        }
         return OffsetDateTime.of(
-            wall.get(Calendar.ERA) == GregorianCalendar.BC ? 1 - year : year,
+            getIsoYear(wall),
             wall.get(Calendar.MONTH) + 1,
             wall.get(Calendar.DAY_OF_MONTH),
             wall.get(Calendar.HOUR_OF_DAY),
@@ -222,19 +271,9 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             ZoneOffset.ofTotalSeconds(offset / 1000));
     }
 
-    /**
-     * The reverse of {@link #toOffsetDateTime}.
-     */
-    @NotNull
-    private static Timestamp toTimestamp(@NotNull LocalDateTime wall, @NotNull ZoneOffset offset) {
-        Calendar utc = new GregorianCalendar(TimeZone.getTimeZone(ZoneOffset.UTC));
-        utc.clear();
-        // Year 0 and below are the years BC
-        utc.set(
-            wall.getYear(), wall.getMonthValue() - 1, wall.getDayOfMonth(), wall.getHour(), wall.getMinute(), wall.getSecond());
-        Timestamp timestamp = new Timestamp(utc.getTimeInMillis() - offset.getTotalSeconds() * 1000L);
-        timestamp.setNanos(wall.getNano());
-        return timestamp;
+    private static int getIsoYear(@NotNull Calendar calendar) {
+        int year = calendar.get(Calendar.YEAR);
+        return calendar.get(Calendar.ERA) == GregorianCalendar.BC ? 1 - year : year;
     }
 
     // A time of day has no sign: a '+' or '-' after the start (the date of a timestamp) starts the offset
@@ -266,11 +305,22 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
         } else if (value instanceof OffsetTime offsetTime) {
             return SERVER_OFFSET_TIME_FORMAT.format(offsetTime);
         } else if (value instanceof Timestamp timestamp) {
-            return isTimestampWithTimeZone(type) ?
-                SERVER_TIMESTAMP_TZ_FORMAT.format(toOffsetDateTime(timestamp)) :
-                SERVER_TIMESTAMP_FORMAT.format(timestamp.toLocalDateTime());
+            if (isTimestampWithTimeZone(type)) {
+                OffsetDateTime dateTime = toOffsetDateTime(timestamp);
+                return withEra(SERVER_TIMESTAMP_TZ_FORMAT.format(dateTime), dateTime);
+            }
+            try {
+                return withEra(SERVER_TIMESTAMP_FORMAT.format(DateTimeDataFormatter.toLocalDateTime(timestamp)), timestamp);
+            } catch (DateTimeException e) {
+                // A leap day that only the Julian calendar has: the display format writes it
+                log.debug("No PostgreSQL date for " + timestamp, e);
+            }
         } else if (value instanceof java.sql.Date date) {
-            return date.toLocalDate().toString();
+            try {
+                return withEra(SERVER_DATE_FORMAT.format(DateTimeDataFormatter.toLocalDateTime(date)), date);
+            } catch (DateTimeException e) {
+                log.debug("No PostgreSQL date for " + date, e);
+            }
         } else if (value instanceof java.sql.Time time) {
             return SERVER_TIME_FORMAT.format(time.toLocalTime());
         } else if (value instanceof String text) {
@@ -383,16 +433,27 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                 if (zoned || timestamp.getNanos() % 1_000_000 != 0) {
                     // The default form has milliseconds only; the same wall time in the JVM's zone, as that form writes it
                     try {
-                        OffsetDateTime dateTime = toOffsetDateTime(timestamp);
-                        DateTimeFormatter nativeFormat = !zoned ? NATIVE_TIMESTAMP_FORMAT :
-                            dateTime.getOffset().getTotalSeconds() % 60 == 0 ? NATIVE_TIMESTAMP_TZ_FORMAT :
-                            NATIVE_TIMESTAMP_TZ_SECONDS_FORMAT;
-                        return "'" + nativeFormat.format(dateTime) + "'";
+                        TemporalAccessor dateTime;
+                        DateTimeFormatter nativeFormat;
+                        if (zoned) {
+                            OffsetDateTime zonedTime = toOffsetDateTime(timestamp);
+                            dateTime = zonedTime;
+                            nativeFormat = zonedTime.getOffset().getTotalSeconds() % 60 == 0 ?
+                                NATIVE_TIMESTAMP_TZ_FORMAT : NATIVE_TIMESTAMP_TZ_SECONDS_FORMAT;
+                        } else {
+                            dateTime = DateTimeDataFormatter.toLocalDateTime(timestamp);
+                            nativeFormat = NATIVE_TIMESTAMP_FORMAT;
+                        }
+                        return "'" + withEra(nativeFormat.format(dateTime), dateTime) + "'";
                     } catch (DateTimeException e) {
                         // The default form writes the leap day, which the server refuses, as it refuses it from the driver
                         log.debug("No PostgreSQL date for " + timestamp, e);
                     }
                 }
+            }
+            if ((value instanceof Date || value instanceof LocalDate || value instanceof LocalDateTime) && DateTimeDataFormatter.isBC(value)) {
+                String text = super.getValueDisplayString(column, value, format);
+                return text.substring(0, text.length() - 1) + DateTimeDataFormatter.BC_SUFFIX + "'";
             }
         }
         return super.getValueDisplayString(column, value, format);
