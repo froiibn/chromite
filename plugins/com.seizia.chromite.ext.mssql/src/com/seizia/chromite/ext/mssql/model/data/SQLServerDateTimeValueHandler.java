@@ -22,6 +22,7 @@ import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandle
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.code.NotNull;
 
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -54,6 +55,13 @@ public class SQLServerDateTimeValueHandler extends JDBCDateTimeValueHandler {
     @Override
     protected void bindMissingTime(@NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject type, int parameter, @NotNull Temporal value)
         throws SQLException {
+        bindWallTime(statement, parameter, value);
+    }
+
+    /**
+     * Binds a LocalDate or a LocalDateTime as the date it is.
+     */
+    public static void bindWallTime(@NotNull PreparedStatement statement, int parameter, @NotNull Temporal value) throws SQLException {
         LocalDate day = value instanceof LocalDateTime dateTime ? dateTime.toLocalDate() : (LocalDate) value;
         if (day.getYear() == 1582) {
             statement.setString(parameter, value instanceof LocalDateTime dateTime ? TEXT_FORMAT.format(dateTime) : value.toString());

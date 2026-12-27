@@ -28,6 +28,7 @@ import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -44,6 +45,7 @@ import java.sql.SQLXML;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.LocalDate;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Date;
@@ -99,6 +101,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  * - 2026-12-28 SQLite의 값을 칸마다 그 형식으로 읽음({@link #readRows}): 열의 첫 값이 이진이면 다른 행의 글과 수도 바이트로 나가, 그 값으로 행을
  *   찾지 못했다 (작업 997, docs/chromite/ai-agent.md "SQLite의 섞인 열")
+ * - 2026-12-28 앱의 시간대에 없는 시각(서머타임이 건너뛴 02:30, 1582년 10월 10일)을 그리드와 같은 방법으로 읽음({@link #readObject}): 03:30으로
+ *   읽어, 모델이 그 값을 키로 돌려주면 03:30 행이 바뀌었다. MySQL의 {@code date}가 그런 날이면 질의 전체가 실패했다
+ *   (작업 983, docs/chromite/missing-times.md)
  */
 public final class AgentJson {
 
@@ -599,7 +604,9 @@ public final class AgentJson {
      *     the driver's text of it does not tell the years BC;</li>
      *     <li>a time: java.sql.Time has no fraction, no offset and no more than a day (MySQL's 100:20:30 became 04:20:30);</li>
      *     <li>XML, whose object has no text of the value, and PostgreSQL's money, which its driver can't read as a number;</li>
-     *     <li>MySQL's JSON, which the driver gives as bytes.</li>
+     *     <li>MySQL's JSON, which the driver gives as bytes;</li>
+     *     <li>a wall time that the JVM's zone skips, in the form of the other times of its column. The driver's object is another
+     *     time, and the MySQL driver fails on such a date.</li>
      * </ul>
      * A BLOB is read into its bytes, MySQL's YEAR as the number it is, not as a January 1, and one bit of PostgreSQL as the bit
      * string it is, like several bits. SQL Server's type of the same name is a truth value.
@@ -622,7 +629,17 @@ public final class AgentJson {
                 if (sqlType == Types.DOUBLE && PostgreConstants.TYPE_MONEY.equals(rs.getMetaData().getColumnTypeName(index))) {
                     return rs.getString(index);
                 }
-                Object value = rs.getObject(index);
+                Object value;
+                try {
+                    value = rs.getObject(index);
+                } catch (SQLException e) {
+                    // The MySQL driver fails on a date that java.sql.Date does not have, and with it the whole query
+                    LocalDate day = sqlType == Types.DATE ? rs.getObject(index, LocalDate.class) : null;
+                    if (day == null) {
+                        throw e;
+                    }
+                    return day.toString();
+                }
                 if (value instanceof Time) {
                     return timeText(rs.getString(index));
                 }
@@ -638,6 +655,14 @@ public final class AgentJson {
                 if (value instanceof Boolean && PostgreConstants.TYPE_BIT.equals(rs.getMetaData().getColumnTypeName(index)) &&
                     AgentValues.isPostgreSQL(rs.getStatement().getConnection())) {
                     return rs.getString(index);
+                }
+                // The PostgreSQL driver calls a timestamptz a TIMESTAMP
+                if (value instanceof Date date && (sqlType == Types.TIMESTAMP || sqlType == Types.DATE)
+                    && DateTimeDataFormatter.isMovedTime(date)
+                    && !PostgreConstants.TYPE_TIMESTAMPTZ.equals(rs.getMetaData().getColumnTypeName(index))
+                ) {
+                    Object exact = JDBCDateTimeValueHandler.readMovedTime(rs, index, date);
+                    return exact instanceof Date ? exact : DateTimeDataFormatter.toText(exact);
                 }
                 return value != null && value.getClass().getName().equals(ORACLE_TIMESTAMP_CLASS) ? withEra(value.toString(), false) : value;
             }

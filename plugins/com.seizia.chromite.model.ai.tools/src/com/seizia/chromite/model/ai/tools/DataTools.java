@@ -34,6 +34,7 @@ import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.data.DBDAttributeValue;
+import com.seizia.chromite.model.data.DBDUncertainTime;
 import com.seizia.chromite.model.data.resultset.StoredRowKey;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.SessionSavepoints;
@@ -97,6 +98,8 @@ import java.util.TreeMap;
  *   docs/chromite/ai-agent.md "이진 열에 주는 글")
  * - 2026-12-28 compareQueryResults가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음({@link #compare}). 키마다 마지막 행만
  *   비교해서, 없어진 행이 있어도 {@code equal: true}였다 (작업 962, docs/chromite/ai-agent.md "결과 비교")
+ * - 2026-12-28 드라이버가 정확히 말하지 못하는 시각을 키로 받으면 거절함({@link #checkKeyTimes}): 다른 행의 시각일 수 있다
+ *   (작업 983, docs/chromite/missing-times.md)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -669,6 +672,9 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                         (keys.size() > 1 ? " (" + keyNumber + " of " + keys.size() + ")" : "") + " matches " + rows + " rows of " +
                         name.display() + ", not one; refusing to change several rows. " + advice, null, new JsonObject());
                 }
+                if (rows == 1) {
+                    checkKeyTimes(connection, runner, dataSource, quoted + where, storedKey, columns, keyValues, keyTypes);
+                }
                 try (PreparedStatement statement = connection.prepareStatement(sql.append(where).toString())) {
                     for (int i = 0; i < values.size(); i++) {
                         AgentValues.bind(statement, i + 1, values.get(i), types.get(i));
@@ -781,6 +787,47 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             throw new DBException("Can't read the columns of " + name.display() + " to find the stored values of its FLOAT key");
         }
         return table;
+    }
+
+    /**
+     * Refuses a key with a time of which the driver can't tell whether the row has it ({@link DBDUncertainTime}): the model may
+     * have read 03:30 from the row of 02:30. Only the driver knows, so the key of the row is read again.
+     */
+    private static void checkKeyTimes(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull DBPDataSource dataSource,
+        @NotNull String from,
+        @NotNull Map<String, Object> key,
+        @NotNull AgentValues.TableColumns columns,
+        @NotNull List<Object> keyValues,
+        @NotNull List<AgentValues.ColumnType> keyTypes
+    ) throws SQLException {
+        for (Map.Entry<String, Object> e : key.entrySet()) {
+            AgentValues.ColumnType type = columns.type(e.getKey());
+            if (!AgentValues.mayBeMoved(e.getValue(), type)) {
+                continue;
+            }
+            String sql = "SELECT " + DBUtils.getQuotedIdentifier(dataSource, e.getKey()) + " FROM " + from;
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                for (int i = 0; i < keyValues.size(); i++) {
+                    AgentValues.bind(statement, i + 1, keyValues.get(i), keyTypes.get(i));
+                }
+                runner.track(statement, true);
+                try (ResultSet rs = statement.executeQuery()) {
+                    if (rs.next() && AgentJson.readObject(rs, 1, rs.getMetaData().getColumnType(1)) instanceof DBDUncertainTime) {
+                        // With the state of the transaction: an earlier key of the call may have changed its row
+                        throw new AgentSql.PartialResultException("The key's value of the column " + e.getKey() +
+                            " may be of another row: this driver gives it also for a time that the app's time zone skips. " +
+                            "Nothing was changed for this key. Use another unique key of the table. If there is none, " +
+                            "compare the column as text in SQL and use runSql.",
+                            null, new JsonObject());
+                    }
+                } finally {
+                    runner.track(statement, false);
+                }
+            }
+        }
     }
 
     private static boolean isMySQLFloat(@NotNull AgentValues.ColumnType type) {
