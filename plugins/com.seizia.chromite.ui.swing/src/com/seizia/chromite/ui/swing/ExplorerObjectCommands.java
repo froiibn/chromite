@@ -802,7 +802,7 @@ final class ExplorerObjectCommands {
     /**
      * The siblings of the selected objects in their order, if they can move together: saved ordered objects of one kind
      * under the same parent node (the columns of one table), each edited by its manager (not a view's column) and given more
-     * than one place (minimum and maximum position not the same: not a MySQL/MariaDB generated column). Null otherwise.
+     * than one place (minimum and maximum position not the same). Null otherwise.
      * The range is not compared with the siblings' positions, which may be past the maximum when the positions have gaps.
      * In-memory model data only.
      */

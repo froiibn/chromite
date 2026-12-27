@@ -57,6 +57,7 @@ import java.util.Map;
  *   문장이 빠졌다 (docs/chromite/swing-table-designer.md "저장된 열 이름 바꾸기")
  * - 2026-12-20 Chromite: {@link ColumnsReadException}, 명령의 {@code getPersistActions}가 선언에서 나온 그 오류를 다시 던짐. 키·외래 키의
  *   열을 읽지 못하면 빈 열 목록({@code PRIMARY KEY ()})을 썼다 (결함 514, docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-27 Chromite: 이름 바꾸기와 순서 바꾸기도 {@code DBException}으로 거절할 수 있음 (작업 845, docs/chromite/mysql-generated-columns.md)
  */
 public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
         extends AbstractObjectManager<OBJECT_TYPE>
@@ -219,7 +220,7 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         @NotNull List<DBEPersistAction> actions,
         @NotNull ObjectRenameCommand command,
         @NotNull Map<String, Object> options
-    ) {
+    ) throws DBException {
         // Base SQL syntax do not support object properties change
         throw new IllegalStateException("Object rename is not supported in " + getClass().getSimpleName()); //$NON-NLS-1$
     }
@@ -230,7 +231,7 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         @NotNull List<DBEPersistAction> actions,
         @NotNull ObjectReorderCommand command,
         @NotNull Map<String, Object> options
-    ) {
+    ) throws DBException {
         if (command.getObject().isPersisted()) {
             // Not supported by implementation
             throw new IllegalStateException("Object reorder is not supported in " + getClass().getSimpleName()); //$NON-NLS-1$
@@ -621,7 +622,7 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
 
         @Nullable
         @Override
-        public DBEPersistAction[] getPersistActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull Map<String, Object> options) {
+        public DBEPersistAction[] getPersistActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull Map<String, Object> options) throws DBException {
             if (CommonUtils.equalObjects(oldName, newName)) {
                 return new DBEPersistAction[0];
             }
@@ -735,7 +736,7 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
 
         @Nullable
         @Override
-        public DBEPersistAction[] getPersistActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull Map<String, Object> options) {
+        public DBEPersistAction[] getPersistActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull Map<String, Object> options) throws DBException {
             List<DBEPersistAction> actions = new ArrayList<>();
             addObjectReorderActions(monitor, executionContext, actions, this, options);
             return actions.toArray(new DBEPersistAction[actions.size()]);
