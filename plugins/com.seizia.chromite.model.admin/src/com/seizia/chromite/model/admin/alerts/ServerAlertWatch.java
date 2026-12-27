@@ -65,6 +65,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 확인이 둘(오래 열린 트랜잭션): 없는 권한은 한 알림에 모으고, 한 확인이 성공해도 다른 확인이 실패하는 동안은 실패 알림을 닫지 않음 (작업 816)
+ * - 2026-12-27 세션 한도 확인을 더함 (작업 816)
  */
 final class ServerAlertWatch {
 
@@ -136,7 +137,7 @@ final class ServerAlertWatch {
     }
 
     static boolean isAnyEnabled(@NotNull DBPConnectionType type) {
-        return type.isAlertBlockedSessions() || type.isAlertLongTransactions();
+        return type.isAlertBlockedSessions() || type.isAlertLongTransactions() || type.isAlertSessionLimit();
     }
 
     @NotNull
@@ -153,6 +154,10 @@ final class ServerAlertWatch {
         LongTransactionsCheck longTransactions = LongTransactionsCheck.create(container, dataSource);
         if (longTransactions != null) {
             checks.add(new CheckState(longTransactions));
+        }
+        SessionLimitCheck sessionLimit = SessionLimitCheck.create(container, dataSource);
+        if (sessionLimit != null) {
+            checks.add(new CheckState(sessionLimit));
         }
         return checks;
     }

@@ -69,7 +69,8 @@ import java.util.stream.Collectors;
  *   (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-27 Chromite: 연결 유형의 차단된 세션 알림({@link DBPConnectionType#isAlertBlockedSessions})과 초를 저장하고 읽음.
  *   없는 파일은 꺼짐 (작업 816, docs/chromite/server-alerts.md)
- * - 2026-12-27 Chromite: 오래 열린 트랜잭션 알림({@link DBPConnectionType#isAlertLongTransactions})과 분도 같은 방식 (작업 816)
+ * - 2026-12-27 Chromite: 오래 열린 트랜잭션 알림({@link DBPConnectionType#isAlertLongTransactions})과 분, 세션 한도 알림
+ *   ({@link DBPConnectionType#isAlertSessionLimit})과 비율도 같은 방식 (작업 816)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -823,6 +824,8 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                         xml.addAttribute(RegistryConstants.ATTR_BLOCKED_SESSIONS_SECONDS, connectionType.getBlockedSessionsSeconds());
                         xml.addAttribute(RegistryConstants.ATTR_ALERT_LONG_TRANSACTIONS, connectionType.isAlertLongTransactions());
                         xml.addAttribute(RegistryConstants.ATTR_LONG_TRANSACTIONS_MINUTES, connectionType.getLongTransactionsMinutes());
+                        xml.addAttribute(RegistryConstants.ATTR_ALERT_SESSION_LIMIT, connectionType.isAlertSessionLimit());
+                        xml.addAttribute(RegistryConstants.ATTR_SESSION_LIMIT_PERCENT, connectionType.getSessionLimitPercent());
                         xml.addAttribute(RegistryConstants.ATTR_AUTO_CLOSE_CONNECTIONS, connectionType.isAutoCloseConnections());
                         xml.addAttribute(RegistryConstants.ATTR_CLOSE_CONNECTIONS_PERIOD, connectionType.getCloseIdleConnectionPeriod());
                         List<DBPDataSourcePermission> modifyPermission = connectionType.getModifyPermission();
@@ -1028,6 +1031,10 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
                     CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_ALERT_LONG_TRANSACTIONS), false));
                 connectionType.setLongTransactionsMinutes(CommonUtils.toInt(
                     attributes.getValue(RegistryConstants.ATTR_LONG_TRANSACTIONS_MINUTES), DBPConnectionType.DEFAULT_LONG_TRANSACTIONS_MINUTES));
+                connectionType.setAlertSessionLimit(
+                    CommonUtils.getBoolean(attributes.getValue(RegistryConstants.ATTR_ALERT_SESSION_LIMIT), false));
+                connectionType.setSessionLimitPercent(CommonUtils.toInt(
+                    attributes.getValue(RegistryConstants.ATTR_SESSION_LIMIT_PERCENT), DBPConnectionType.DEFAULT_SESSION_LIMIT_PERCENT));
                 String modifyPermissionList = attributes.getValue("modifyPermission");
                 if (!CommonUtils.isEmpty(modifyPermissionList)) {
                     List<DBPDataSourcePermission> permList = new ArrayList<>();

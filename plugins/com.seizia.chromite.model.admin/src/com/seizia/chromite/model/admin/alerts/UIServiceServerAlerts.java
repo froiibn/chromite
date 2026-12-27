@@ -32,6 +32,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 오래 열린 트랜잭션. 권한과 실패의 알림이 어느 알림의 것인지 받음 (작업 816)
+ * - 2026-12-27 세션 한도 (작업 816)
  */
 public interface UIServiceServerAlerts {
 
@@ -56,6 +57,16 @@ public interface UIServiceServerAlerts {
      * Closes the connection's alert, if it is still shown: the transactions have ended or are no longer watched.
      */
     void closeLongTransaction(@NotNull DBPDataSourceContainer container);
+
+    /**
+     * Shows the alert until the user closes it, in place of the one of the same connection.
+     */
+    void showSessionLimit(@NotNull SessionLimitAlert alert);
+
+    /**
+     * Closes the connection's alert, if it is still shown: there is room again, or it is no longer watched.
+     */
+    void closeSessionLimit(@NotNull DBPDataSourceContainer container);
 
     /**
      * The login may not read what these alerts need: they are not checked until the next connect.
