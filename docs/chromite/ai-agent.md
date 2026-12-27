@@ -1128,7 +1128,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
 | `runReadOnlySql` | 모델이 쓴 읽기 전용 문장 하나(SELECT, 시스템 뷰, `SHOW`, 읽기 전용 `DBCC`·시스템 프로시저). 결과 집합 여러 개와 서버 메시지, `offset`을 주면 한 페이지(`hasMore`, `nextOffset`). `rowFormat`은 둘 다에 적용(위 "runReadOnlySql의 행 모양"). 26.1.0에서 `runSelect`를 합침(옛 ID는 26.1.x까지 별칭) | R | `connection`, `sql`, `database`, `limit`, `offset`, `rowFormat`, `maxCellChars` | `results[]`, `messages[]` 또는 한 페이지 | G | 1 |
-| `runSql` | 아무 문장 하나 실행(갱신 수 또는 결과). 연결의 커밋 방식 그대로: 수동 커밋 연결이면 트랜잭션을 열어 둔 채 `transactionOpen: true`를 알린다 | W (R→W/D) | `connection`, `sql` | `updateCount` 또는 표, `transactionOpen`, 세션을 옮겼으면 `sessionNote`. 실패는 아래 "배치의 부분 실패" | G | 1 |
+| `runSql` | 아무 문장 하나 실행(갱신 수 또는 결과). 연결의 커밋 방식 그대로: 수동 커밋 연결이면 트랜잭션을 열어 둔 채 `transactionOpen: true`를 알린다 | W (R→W/D) | `connection`, `sql`, `expectedRows`(위 "데이터 변경") | `updateCounts` 또는 표, 예상과 다르면 `rowsNote`, `transactionOpen`, 세션을 옮겼으면 `sessionNote`. 실패는 아래 "배치의 부분 실패" | G | 1 |
 | `runScript` | 스크립트(여러 문장, 드라이버의 구분자 규칙. 쿼리 창과 같은 단위: SQL Server `GO` 배치는 한 번에, 2026-11-12). 커밋 방식은 `runSql`과 같다 | W (W/D) | `connection`, `script`, `stopOnError` | 문장별 결과, `transactionOpen`, 세션을 옮겼으면 `sessionNote`. 실패한 문장이 있으면 오류(아래 "배치의 부분 실패") | G | 1 |
 | `getTransactionStatus` | 에이전트 문맥의 열린 트랜잭션(DB에 직접 확인: 쿼리 창과 같은 방언 질의 `JDBCTransactionProbe`, [idle-transactions.md](idle-transactions.md) "트랜잭션 상태")과 이 연결의 쿼리 창 트랜잭션(`otherOpenTransactions`, DB에 확인할 수 없는 것은 `otherUnverifiedTransactions`) | R | `connection` | 객체 | MS PG MY OR, G | 1 |
 | `commitTransaction` | 에이전트의 열린 트랜잭션 커밋. **자동 실행 설정과 상관없이 늘 확인** | W | `connection` | 결과 | G | 1 |
@@ -1388,6 +1388,37 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
   확인란을 보인다([undo-script.md](undo-script.md) "Chromite Agent"). 스크립트를 저장했으면 결과 JSON에 `undoScript`(`saved`, `file`, `rows`)가 붙는다. 값과 스크립트의 글은 모델에 보내지 않는다.
 - 처리기가 없으면(화면 없음, 헤드리스) **거부**한다(`DENIED`, "no confirmation UI"). MCP의 기본값도 같다: 실행 중인 앱의 대화상자, 없으면 거부.
 - 확인 대화상자의 "이 연결에서 항상 허용"은 2단계가 `AIToolPolicy.setPermission(연결 ID, 도구 ID, AUTO)`로 구현한다.
+
+### 데이터 변경 (2026-12-27, 작업 807)
+
+자연어로 부탁한 데이터 변경을 모델이 정해진 순서로 하게 한다. 사용자는 바뀔 행을 보고 허용하고, 되돌리기 스크립트를 저장할 수 있다([undo-script.md](undo-script.md) "Chromite Agent").
+
+1. 바꿀 행을 먼저 읽는다. 읽을 수 없으면 그렇다고 말한다. WHERE에는 그 행의 키를 쓴다.
+2. UPDATE와 DELETE는 하나씩 따로 `runSql`로 보낸다. 문장이 여럿인 `runScript`의 질문에는 행도 확인란도 없다.
+3. 예상한 행 수를 `expectedRows`로 준다.
+4. 실행한 뒤 `updateCounts`를 예상과 견주고, 다르면 말한다.
+5. 자동 커밋에서는 호출마다 커밋된다. 문장이 여럿인 변경은 시작하기 전에 그렇게 말한다.
+
+- **지시문.** 채팅(핵심, 전체)과 MCP가 함께 쓰는 `AIAgentPlaybooks.INSTRUCTIONS`, 최소 묶음의 `MINIMAL_INSTRUCTIONS`, `runSql`·`runScript`·`updateRows`·`deleteRows`의 설명에 있다.
+  되돌리기 스크립트를 약속하지 말라고 한다: 사용자가 정하고, 거절될 수 있으며, 규칙으로 허용한 호출에는 없다. `BEGIN`이나 `COMMIT`을 쓰라고 하지 않는다.
+- **`expectedRows`.** 호출을 막지 않는다. 센 수와 다르면 질문의 줄이 경고색으로 "바뀔 행: 12개 (예상: 1개)"라고 보인다. 같거나, 세지 못했거나, 주지 않았으면 줄은 전과 같다.
+  0 이상의 정수가 아니면 묻기 전에 인수 오류다.
+- **결과의 `rowsNote`.** 실제로 바뀐 수가 예상과 다를 때만 `"Expected 1, changed 12"`가 붙는다. 묻지 않은 호출과 미리 세지 못한 문장에도 있다. 갱신 수가 여럿이면(트리거 등) 어느 것이
+  문장의 것인지 알 수 없어 붙이지 않는다.
+- `insertRows`, `updateRows`, `deleteRows`의 질문은 행을 보이지 않는다. `updateRows`와 `deleteRows`의 설명이 그렇게 말하고 `runSql`을 가리킨다.
+
+SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도구 묶음"의 "크기"와 같다.
+
+| 묶음 | 도구 수 | 도구 정의 | 지시문 | 늘어난 양 |
+|---|---|---|---|---|
+| 최소 | 13 | 5,717 B → 5,876 B | 583 B → 779 B | 355 B, 약 90토큰 (8k 컨텍스트의 1.1%) |
+| 핵심 | 43 | 29,006 B → 29,280 B | 719 B → 1,129 B | 684 B, 약 170토큰 |
+| 전체 | 87 | 62,853 B → 63,238 B | 719 B → 1,129 B | 795 B, 약 200토큰 |
+
+확인(여섯 DB, 가짜 AI 서버와 실제 대화상자): 예상과 같음, 많음, 적음, 0행, 예상 0, DELETE, 셀 수 없는 문장, `expectedRows` 없음, 틀린 값 셋, 규칙으로 허용한 호출.
+실제 모델이 이 순서를 따르는지는 재지 않았다([agent-tool-eval.md](agent-tool-eval.md) 42, 43번).
+
+남은 것: 문장 여럿을 한 트랜잭션으로 묶는 `runScript`의 `atomic`. 지금은 자동 커밋에서 중간 문장이 실패하면 앞의 문장이 커밋된 채 남는다.
 
 ### 트랜잭션 안전 (사용자 규칙, 2026-11-07)
 
@@ -3731,6 +3762,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 데이터를 바꾸는 순서를 지시문과 도구 설명에 넣고 `runSql`에 `expectedRows`를 더함(작업 807, `chromite/task-807-agent-data-change`, 위 "데이터 변경").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 채팅과 MCP의 지시문, `runSql`의 인수와 결과, 에이전트 호출의 확인 대화상자, 쿼리 창의 실행 확인 질문의 행 수 줄.
 - 2026-12-27 `runSql`과 문장이 하나인 `runScript`의 질문에 바뀔 행과 되돌리기 스크립트(작업 767, `chromite/task-767-undo-agent`, [undo-script.md](undo-script.md) "Chromite Agent").
   에이전트의 세션을 기다리는 동안에도 취소가 듣는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 확인 대화상자, "항상 허용", 도구 카드, 감사 기록, MCP 호출의 취소.
 - 2026-12-27 `listRoutines`가 PostgreSQL과 SQL Server의 프로시저를 `FUNCTION`으로 적던 것을 고치고, 이름이 같은 함수와 프로시저를 각각 적음(작업 780,

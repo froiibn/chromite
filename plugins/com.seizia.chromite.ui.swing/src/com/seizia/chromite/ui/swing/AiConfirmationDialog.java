@@ -106,6 +106,7 @@ import java.util.function.Supplier;
  * - 2026-12-27 바뀔 행과 되돌리기 스크립트 확인란 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 높이가 모자라면 행 표, 인수 표, SQL의 차례로 줄고({@link QuestionBody}) 화면보다 커지지 않음: 행 10개가 보이면 SQL이 반 줄만
  *   남았고, 긴 한 줄 SQL이 대화상자를 화면보다 넓혔다 (작업 808, docs/chromite/swing-sql-exec-safety.md "확인 대화상자의 크기")
+ * - 2026-12-27 센 행 수가 모델의 예상과 다르면 예상 수도 보임 (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  */
 final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
 
@@ -209,7 +210,7 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
             AtomicReference<AiConfirmationDialog> shown = new AtomicReference<>();
             SqlConfirmDialog.Answer answer = SqlConfirmDialog.askWithRows(AiMessages.ai_confirm_title, monitor, source, true, listener -> {
                 AiConfirmationDialog dialog = new AiConfirmationDialog(owner.get(), request, new SqlConfirmDialog.AffectedRowsPanel(
-                    rowChange.isDelete(), ResultSetDisplayOptions.read(connection.getPreferenceStore()), true), listener);
+                    rowChange.isDelete(), rowChange.getExpectedRows(), ResultSetDisplayOptions.read(connection.getPreferenceStore()), true), listener);
                 shown.set(dialog);
                 return dialog;
             });

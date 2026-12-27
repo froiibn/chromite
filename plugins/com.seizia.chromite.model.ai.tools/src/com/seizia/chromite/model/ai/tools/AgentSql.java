@@ -490,23 +490,39 @@ public final class AgentSql {
         @Nullable
         private final SQLQuery query;
         private final boolean delete;
+        @Nullable
+        private final Long expectedRows;
         // Locked by this thread
         @Nullable
         private AgentContext taken;
 
         /**
-         * @param query the statement as it will be sent; null while the connection is not connected, whose rows can't be read
+         * @param query        the statement as it will be sent; null while the connection is not connected, whose rows can't be read
+         * @param expectedRows {@link #getExpectedRows}
          */
-        RowChange(@NotNull DBPDataSourceContainer container, @Nullable String database, @Nullable SQLQuery query, boolean delete) {
+        RowChange(
+            @NotNull DBPDataSourceContainer container,
+            @Nullable String database,
+            @Nullable SQLQuery query,
+            boolean delete,
+            @Nullable Long expectedRows
+        ) {
             this.container = container;
             this.database = database;
             this.query = query;
             this.delete = delete;
+            this.expectedRows = expectedRows;
         }
 
         @Override
         public boolean isDelete() {
             return delete;
+        }
+
+        @Nullable
+        @Override
+        public Long getExpectedRows() {
+            return expectedRows;
         }
 
         @NotNull
@@ -560,18 +576,20 @@ public final class AgentSql {
     /**
      * What a call will do to the rows of a table, for the question about it; null for any other statement.
      *
-     * @param sql the statement as it will be sent
+     * @param sql          the statement as it will be sent
+     * @param expectedRows {@link AIToolRowChange#getExpectedRows}
      */
     @Nullable
     static AIToolRowChange createRowChange(
         @NotNull DBPDataSourceContainer container,
         @NotNull DBPDataSource dataSource,
         @Nullable String database,
-        @NotNull String sql
+        @NotNull String sql,
+        @Nullable Long expectedRows
     ) {
         SQLQuery query = new SQLQuery(dataSource, sql);
         return SQLAffectedRowsQuery.isUpdateOrDelete(dataSource, query)
-            ? new RowChange(container, database, query, SQLAffectedRowsQuery.isDelete(dataSource, query)) : null;
+            ? new RowChange(container, database, query, SQLAffectedRowsQuery.isDelete(dataSource, query), expectedRows) : null;
     }
 
     /**

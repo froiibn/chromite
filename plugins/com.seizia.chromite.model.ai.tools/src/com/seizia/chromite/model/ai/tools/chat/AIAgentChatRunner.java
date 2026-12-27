@@ -96,6 +96,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 시스템 프롬프트가 읽기 전용 연결과 회사 정책은 권한 정책으로 풀리지 않는다고 말하고, 화면의 이름(권한 정책 탭, 읽기 전용 연결)을
  *   화면 언어로 부름 (작업 773, docs/chromite/ai-agent.md "요청 크기")
  * - 2026-12-27 호출의 되돌리기 스크립트를 항목에 둠: 카드가 링크를 보인다 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 최소 묶음의 지시문에 데이터를 바꾸는 순서 (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  */
 public final class AIAgentChatRunner {
 
@@ -112,7 +113,9 @@ public final class AIAgentChatRunner {
         "Chromite gives you the database connections the user configured in the Chromite desktop app. You have a small set of tools. " +
         "Find tables with listTables or searchObjects and read their structure with describeTable. For data and for diagnosis write " +
         "one read-only SQL statement (the database's system views and catalogs) and run it with runReadOnlySql; explain a slow query " +
-        "with explainQuery. runSql changes data and the user confirms it. If a task needs a tool you do not have, call findTools " +
+        "with explainQuery. runSql changes data and the user confirms it: read the target rows first (if you can't, say so), send each " +
+        "UPDATE or DELETE as its own call with expectedRows, and compare updateCounts afterwards. With auto-commit each call commits by " +
+        "itself. If a task needs a tool you do not have, call findTools " +
         "with English keywords. Never commit or roll back a transaction unless the user asked for it.";
     private static final String FIND_TOOLS_INSTRUCTION =
         "Only part of the tools are offered. If none fits the task, call findTools with English keywords (and an area); " +

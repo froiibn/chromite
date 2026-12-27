@@ -239,16 +239,17 @@
         </function>
         <function id="runSql" name="%tool.runSql.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true" toolSet="minimal"
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.QueryTools"
-            shortDescription="Runs one statement that changes data or schema. The user confirms it. On manual-commit connections the transaction stays open."
-            description="Runs one statement that may change data or schema (INSERT, UPDATE, DELETE, MERGE, DDL, EXEC). WRITE: the user sees the SQL and confirms unless their policy allows it; DROP, TRUNCATE and DELETE/UPDATE without WHERE are DANGEROUS. Returns results or update counts and transactionOpen; on manual-commit connections the transaction stays open until commitTransaction or rollbackTransaction. For several statements use runScript; for reads use runReadOnlySql.">
+            shortDescription="Runs one statement that changes data or schema. The user confirms it and sees the rows of an UPDATE or DELETE. On manual-commit connections the transaction stays open."
+            description="Runs one statement that may change data or schema (INSERT, UPDATE, DELETE, MERGE, DDL, EXEC). WRITE: the user sees the SQL and confirms unless their policy allows it; DROP, TRUNCATE and DELETE/UPDATE without WHERE are DANGEROUS. Returns results or update counts and transactionOpen; on manual-commit connections the transaction stays open until commitTransaction or rollbackTransaction. For an UPDATE or DELETE the user also sees the row count and the first rows, so send each by itself. For other scripts use runScript; for reads use runReadOnlySql.">
             <parameter name="connection" type="string" description="Connection id or name" shortDescription="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current" shortDescription="Database; default: current"/>
-            <parameter name="sql" type="string" required="true" description="One statement; several statements go to runScript" shortDescription="One statement"/>
+            <parameter name="sql" type="string" required="true" description="One statement" shortDescription="One statement"/>
+            <parameter name="expectedRows" type="integer" description="Rows you expect the UPDATE or DELETE to change; the user sees when the count differs" shortDescription="Rows the UPDATE or DELETE should change; the user sees a difference"/>
             <parameter name="limit" type="integer" description="Rows returned if it produces results (default 100)" shortDescription="Rows returned (default 100)"/>
         </function>
         <function id="runScript" name="%tool.runScript.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.QueryTools"
-            description="Runs a script of several statements split by the database's delimiter rules (GO for SQL Server); returns each statement's result or error. Same confirmation and transaction rules as runSql. Use for a routine rewrite or a multi-statement change; for one statement use runSql.">
+            description="Runs a script of several statements split by the database's delimiter rules (GO for SQL Server); returns each statement's result or error. Same confirmation and transaction rules as runSql. Use for a routine rewrite or a script of DDL or inserts. It does not show the user the rows of its UPDATE and DELETE statements: send those one by one with runSql.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="script" type="string" required="true" description="The script"/>
@@ -352,7 +353,7 @@
         </function>
         <function id="updateRows" name="%tool.updateRows.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.data" class="com.seizia.chromite.model.ai.tools.DataTools"
-            description="Updates rows identified by key values that cover the primary key or a unique index (other keys are refused), setting the given column values. WRITE: the user confirms. For a set-based UPDATE with a WHERE condition use runSql.">
+            description="Updates rows identified by key values that cover the primary key or a unique index (other keys are refused), setting the given column values. WRITE: the user confirms, without seeing the rows. For an UPDATE whose rows the user sees first, or one with a WHERE condition, use runSql.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="table" type="string" required="true" description="Table"/>
@@ -361,7 +362,7 @@
         </function>
         <function id="deleteRows" name="%tool.deleteRows.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.data" class="com.seizia.chromite.model.ai.tools.DataTools"
-            description="Deletes rows identified by key values that cover the primary key or a unique index (other keys are refused). WRITE: the user confirms. For a set-based DELETE with a WHERE condition use runSql.">
+            description="Deletes rows identified by key values that cover the primary key or a unique index (other keys are refused). WRITE: the user confirms, without seeing the rows. For a DELETE whose rows the user sees first, or one with a WHERE condition, use runSql.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="table" type="string" required="true" description="Table"/>

@@ -37,6 +37,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): 지시문과 플레이북이 새 도구 ID를 부름
+ * - 2026-12-27 지시문에 데이터를 바꾸는 순서 (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  */
 public final class AIAgentPlaybooks {
 
@@ -49,6 +50,10 @@ public final class AIAgentPlaybooks {
         "(which checks this login can run) before diagnosing. Prefer specific tools (getBlockingChain, explainQuery, getTopQueries, ...) " +
         "and use runReadOnlySql for anything else that only reads. Tools marked WRITE or DANGEROUS ask the user in the Chromite app " +
         "and may be blocked by the user's policy (getAgentToolPolicy shows it); show the SQL/DDL to the user before calling them. " +
+        "To change data, read the target rows first (if you can't, say so) and use their key in WHERE. Send each UPDATE or DELETE as its " +
+        "own runSql call with expectedRows: the user sees its rows there and decides about an undo script, so do not promise one. " +
+        "Compare updateCounts with what you expected and report a difference. With auto-commit each call commits by itself: say so before " +
+        "a change of several statements. " +
         "Never commit or roll back a transaction unless the user asked for it. Prompts describe step-by-step playbooks for common DBA tasks.";
 
     private record Playbook(@NotNull String name, @NotNull String title, @NotNull String description, @NotNull List<String> arguments) {

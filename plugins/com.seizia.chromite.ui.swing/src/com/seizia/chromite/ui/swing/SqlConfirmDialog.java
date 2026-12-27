@@ -84,6 +84,8 @@ import java.util.function.Function;
  *   ({@link AiConfirmationDialog})도 씀. 세션은 읽을 때마다 받는다 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 높이가 모자라면 행 표가 먼저 줄고 SQL은 다섯 줄까지 남으며({@link QuestionBody}) 화면보다 커지지 않음
  *   (작업 808, docs/chromite/swing-sql-exec-safety.md "확인 대화상자의 크기")
+ * - 2026-12-27 {@link AffectedRowsPanel}이 센 수와 다른 예상 행 수를 경고색으로 함께 보임: Agent의 질문만 예상 수를 준다
+ *   (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  */
 final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
 
@@ -332,7 +334,7 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
         boolean isDelete = SQLAffectedRowsQuery.isDelete(context.getDataSource(), query);
         return askWithRows(title, monitor, readingMonitor -> new SQLAffectedRowsPreview(context, query), offerUndo,
             listener -> new SqlConfirmDialog(getOwnerWindow(parent), title, message, sql, true,
-                new AffectedRowsPanel(isDelete, ResultSetDisplayOptions.read(context), offerUndo), executeAll, typeNameOf, listener));
+                new AffectedRowsPanel(isDelete, null, ResultSetDisplayOptions.read(context), offerUndo), executeAll, typeNameOf, listener));
     }
 
     /**
@@ -639,6 +641,8 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
         private static final int KEPT_ROWS = 3;
 
         private final boolean delete;
+        @Nullable
+        private final Long expectedRows;
         private final ResultSetDisplayOptions displayOptions;
         private final JLabel spinner = SpinnerIcon.createLabel();
         private final JLabel line = new JLabel(EditorMessages.editor_sql_affected_counting);
@@ -647,10 +651,20 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
         private boolean saving;
         // What the line said before the script was being saved
         private String countLine = EditorMessages.editor_sql_affected_not_countable;
+        private Color countColor = line.getForeground();
 
-        AffectedRowsPanel(boolean delete, @NotNull ResultSetDisplayOptions displayOptions, boolean offerUndo) {
+        /**
+         * @param expectedRows the number that whoever wrote the statement gave, shown when the count differs; null when none was given
+         */
+        AffectedRowsPanel(
+            boolean delete,
+            @Nullable Long expectedRows,
+            @NotNull ResultSetDisplayOptions displayOptions,
+            boolean offerUndo
+        ) {
             super(new BorderLayout(0, 6));
             this.delete = delete;
+            this.expectedRows = expectedRows;
             this.displayOptions = displayOptions;
             setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
             // The label takes the width that is left: a long error is cut there and is whole in the tooltip
@@ -684,7 +698,9 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             undoRow.showLine(null, false);
             if (counted) {
                 countLine = line.getText();
+                countColor = line.getForeground();
             }
+            line.setForeground(UIManager.getColor("Label.foreground")); //$NON-NLS-1$
             line.setText(EditorMessages.editor_sql_undo_saving);
             line.setToolTipText(null);
             spinner.setVisible(true);
@@ -694,6 +710,7 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             saving = false;
             spinner.setVisible(false);
             line.setText(counted ? countLine : " "); //$NON-NLS-1$
+            line.setForeground(countColor);
             undoRow.setBox(true, false);
             undoRow.showLine(NLS.bind(EditorMessages.editor_sql_undo_not_sent, reason), true);
         }
@@ -717,10 +734,22 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
                 return;
             }
             counted = true;
-            line.setText(NLS.bind(delete ? EditorMessages.editor_sql_affected_delete : EditorMessages.editor_sql_affected_update,
-                String.format("%,d", count))); //$NON-NLS-1$
+            if (expectedRows == null || expectedRows == count) {
+                line.setText(NLS.bind(delete ? EditorMessages.editor_sql_affected_delete : EditorMessages.editor_sql_affected_update,
+                    formatCount(count)));
+            } else {
+                line.setText(NLS.bind(
+                    delete ? EditorMessages.editor_sql_affected_delete_expected : EditorMessages.editor_sql_affected_update_expected,
+                    formatCount(count), formatCount(expectedRows)));
+                line.setForeground(UIManager.getColor("Chromite.status.warningForeground")); //$NON-NLS-1$
+            }
             // The rows are read next; without rows there is nothing to wait for
             spinner.setVisible(count > 0);
+        }
+
+        @NotNull
+        private static String formatCount(long count) {
+            return String.format("%,d", count); //$NON-NLS-1$
         }
 
         void showRows(@NotNull ResultSetCursorView.Snapshot rows) {

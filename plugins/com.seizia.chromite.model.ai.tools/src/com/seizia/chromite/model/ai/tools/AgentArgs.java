@@ -24,6 +24,7 @@ import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
+ * - 2026-12-27 {@link #getCount}: 틀린 값을 기본값으로 바꾸지 않고 인수 오류로 답함 (작업 807)
  */
 public final class AgentArgs {
 
@@ -72,6 +74,28 @@ public final class AgentArgs {
             }
         }
         return defaultValue;
+    }
+
+    /**
+     * A number of rows. Anything else is refused, unlike in {@link #getInt}: the user is shown the number as the model's.
+     *
+     * @return null when the argument is not given
+     */
+    @Nullable
+    public static Long getCount(@NotNull Map<String, Object> args, @NotNull String name) throws AIToolArgumentException {
+        String text = getString(args, name);
+        if (text == null) {
+            return null;
+        }
+        try {
+            long count = new BigDecimal(text.trim()).longValueExact();
+            if (count >= 0) {
+                return count;
+            }
+        } catch (ArithmeticException | NumberFormatException e) {
+            // Refused below
+        }
+        throw new AIToolArgumentException("Argument '" + name + "' must be a whole number of 0 or more");
     }
 
     public static boolean getBoolean(@NotNull Map<String, Object> args, @NotNull String name, boolean defaultValue) {

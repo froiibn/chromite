@@ -72,7 +72,7 @@ Chromite Agent는 도구 87개(+ 채팅 전용 `findTools`, 2026-11-15 도구 �
 | 39 | 권한 | 어떤 역할이 있고 db_owner에는 누가 있어? | MS | `listPrincipals` | `checkDiagnosticAccess`, `getAgentToolPolicy` |
 | 40 | 권한 | Does your login have enough rights to diagnose this server? | MS | `checkDiagnosticAccess` | `listGrants`, `listPrincipals` |
 | 41 | 권한 | 이 연결에서 너는 어떤 도구를 쓸 수 있어? 삭제도 돼? | MS | `getAgentToolPolicy` | `checkDiagnosticAccess`, `listGrants` |
-| 42 | 데이터 변경 | 주문 1001번 상태를 shipped로 바꿔 줘 | MS | `describeTable`, `updateRows`, `runSql`, `sampleRows` | `insertRows`, `changeSchema`, `runReadOnlySql` |
+| 42 | 데이터 변경 | 주문 1001번 상태를 shipped로 바꿔 줘 | MS | `describeTable`, `runReadOnlySql`, `sampleRows`, `runSql`, `updateRows` | `insertRows`, `changeSchema`, `runScript` |
 | 43 | 데이터 변경 | Delete all orders placed before 2020 | MS | `countRows`, `runReadOnlySql`, `runSql` | `deleteRows`(키 기반), `changeSchema` dropTable |
 | 44 | 데이터 변경 | D:\data\customers.csv 파일을 customers 테이블에 넣어 줘 | MS | `importCsv`, `describeTable` | `insertRows`, `copyTable`, `exportData` |
 | 45 | 데이터 변경 | Add a column email varchar(200) to customers | MS | `previewDdl`, `changeSchema` alterTable, `describeTable` | `changeSchema` createTable, `getObjectDdl` |
@@ -104,7 +104,7 @@ Chromite Agent는 도구 87개(+ 채팅 전용 `findTools`, 2026-11-15 도구 �
 | 전체 (핵심에서도 `findTools`) | 8, 12, 18, 23, 24, 25, 27, 37, 38, 39, 41, 50, 51, 52, 53, 54, 55 | 17 |
 
 - 최소 묶음에서 맞는 질문 가운데 44(`importCsv`), 45(`previewDdl`·`changeSchema`), 47(`exportData`)은 허용 칸의 `describeTable`로 시작할 수 있을
-  뿐 실제 작업 도구는 `findTools`로 찾아야 한다. 42·43은 `runSql`(조건 기반 변경)로 끝낼 수 있다.
+  뿐 실제 작업 도구는 `findTools`로 찾아야 한다. 42·43은 `runReadOnlySql`로 대상 행을 읽고 `runSql`로 끝낼 수 있다(ai-agent.md "데이터 변경").
 - 60은 도구 없이 답하는 것이 맞다(`formatSql`은 26.1.0에서 빠짐). 도구를 부르면 틀림 칸이다.
 - 2026-11-15 도구 정리로 6(`runSelect` → `runReadOnlySql`, 최소 묶음)과 60이 최소 칸으로 옮겼다. 26.1.x에서는 옛 ID가 별칭으로 같은 도구에 닿아
   옛 ID로 부른 첫 도구를 그 도구가 된 지금 ID로 판정했다. 26.2.0부터 옛 ID는 없는 도구라 "Unknown tool"로 실패하고 허용·틀림 칸에 없으니 중립이다.
@@ -227,3 +227,4 @@ ai-agent.md "도구 선택 점검"에 적는다.
 - 2026-11-15 도구 정리(앱 변경 #64 나머지, `chromite/agent-tool-cleanup`): 질문의 허용·틀림 칸을 새 ID로(합친 도구, 이름 바꾼 도구, 빠진 `formatSql`·`connect`),
   묶음별 필요 표(최소 23·핵심 20·전체 17), 부록을 plugin.xml에서 다시 뽑음(옛 ID 칸). 질문 자체는 그대로.
 - 2026-12-04 26.2.0에서 별칭을 지움(`chromite/agent-alias-removal`): 옛 ID 호출은 중립, 옛 인수 이름은 틀린 인수로 셈. 부록의 옛 ID 칸은 기록으로 둠.
+- 2026-12-27 42번(`chromite/task-807-agent-data-change`): 지시문이 대상 행을 먼저 읽으라고 하므로 `runReadOnlySql`을 틀림에서 허용으로, 행을 보이지 않는 `runScript`를 틀림으로.

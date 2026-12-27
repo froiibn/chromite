@@ -119,11 +119,14 @@ import java.util.Map;
  *   읽었다 (작업 773)
  * - 2026-12-27 UPDATE나 DELETE 하나를 실행하는 {@code runSql}·{@code runScript}의 확인 질문에 바뀔 행과 되돌리기 스크립트({@link #getRowChange})
  *   (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 {@code runSql}의 {@code expectedRows}: 모델이 예상한 행 수가 센 수나 바뀐 수와 다르면 질문과 결과가 알림
+ *   (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
 
     private static final String HISTORY_FILE = "chromite-query-history.jsonl"; //$NON-NLS-1$
+    private static final String EXPECTED_ROWS = "expectedRows"; //$NON-NLS-1$
     private static final int SCRIPT_RESULT_ROWS = 20;
     private static final String HISTORY_SIZE_NOTE =
         "Older entries did not fit in one tool result and were left out; give contains to find an older statement"; //$NON-NLS-1$
@@ -186,10 +189,20 @@ public class QueryTools extends AgentTool
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         String sql = AgentSqlClassifier.trimTrailingDelimiter(dataSource, AgentArgs.require(args, "sql"));
         AgentLimits limits = AgentLimits.of(args);
+        Long expectedRows = AgentArgs.getCount(args, EXPECTED_ROWS);
         JsonObject result = AgentSql.runChange(context, container, AgentArgs.getString(args, "database"),
             (connection, runner) -> runner.execute(connection, sql, null, limits, true));
+        addExpectedRows(result, expectedRows);
         addTransactionState(container, result);
         return result;
+    }
+
+    // Of several counts (triggers, a batch) none can be told to be the statement's own
+    private static void addExpectedRows(@NotNull JsonObject result, @Nullable Long expectedRows) {
+        if (expectedRows != null && result.get("updateCounts") instanceof JsonArray counts && counts.size() == 1
+            && counts.get(0).getAsLong() != expectedRows) {
+            result.addProperty("rowsNote", "Expected " + expectedRows + ", changed " + counts.get(0).getAsLong());
+        }
     }
 
     @NotNull
@@ -511,6 +524,10 @@ public class QueryTools extends AgentTool
         if (!toolId.equals("runSql") && !toolId.equals("runScript")) {
             return context.getTool().getAccess();
         }
+        if (toolId.equals("runSql")) {
+            // A wrong value is refused before the question
+            AgentArgs.getCount(arguments, EXPECTED_ROWS);
+        }
         DBPDataSource dataSource = context.getDataSource();
         AIToolAccess access = AIToolAccess.WRITE;
         for (String statement : statements(context, arguments, dataSource)) {
@@ -531,7 +548,8 @@ public class QueryTools extends AgentTool
      */
     @Nullable
     @Override
-    public AIToolRowChange getRowChange(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+    public AIToolRowChange getRowChange(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments)
+        throws AIToolArgumentException {
         DBPDataSourceContainer container = context.getConnection();
         boolean script = context.getTool().getId().equals("runScript");
         String sql = AgentArgs.getString(arguments, script ? "script" : "sql");
@@ -539,22 +557,24 @@ public class QueryTools extends AgentTool
             return null;
         }
         String database = AgentArgs.getString(arguments, "database");
+        Long expectedRows = script ? null : AgentArgs.getCount(arguments, EXPECTED_ROWS);
         DBPDataSource dataSource = container.getDataSource();
         if (dataSource == null) {
             // The question says why there are no rows. Whether a script is one statement can't be told without its dialect
             String word = script ? null : SQLUtils.getFirstKeyword(BasicSQLDialect.INSTANCE, sql);
             boolean delete = SQLQueryType.DELETE.name().equalsIgnoreCase(word);
             return delete || SQLQueryType.UPDATE.name().equalsIgnoreCase(word)
-                ? new AgentSql.RowChange(container, database, null, delete) : null;
+                ? new AgentSql.RowChange(container, database, null, delete, expectedRows) : null;
         }
         if (script) {
             List<SQLScriptElement> units = scriptUnits(dataSource, sql);
             if (units.size() != 1 || units.getFirst() instanceof SQLControlCommand) {
                 return null;
             }
-            return AgentSql.createRowChange(container, dataSource, database, units.getFirst().getText().strip());
+            return AgentSql.createRowChange(container, dataSource, database, units.getFirst().getText().strip(), null);
         }
-        return AgentSql.createRowChange(container, dataSource, database, AgentSqlClassifier.trimTrailingDelimiter(dataSource, sql));
+        return AgentSql.createRowChange(
+            container, dataSource, database, AgentSqlClassifier.trimTrailingDelimiter(dataSource, sql), expectedRows);
     }
 
     @NotNull

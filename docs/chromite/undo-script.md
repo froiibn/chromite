@@ -241,6 +241,8 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
 
 - **어느 호출.** `runSql`과 문장이 하나인 `runScript`가 UPDATE나 DELETE를 실행할 때다. 문장이 여럿인 `runScript`는 앞 문장이 행을 바꿀 수 있어 행도 확인란도 없이 다른 문장처럼
   묻는다. SQL Server는 `GO` 사이가 한 문장으로 가므로, UPDATE나 DELETE로 시작하는 묶음은 줄이 있고 "행 수를 미리 셀 수 없는 문장입니다."다.
+- **예상한 행 수.** 모델이 `runSql`의 `expectedRows`로 준 수가 센 수와 다르면 줄이 경고색으로 "바뀔 행: 12개 (예상: 1개)"라고 보인다. 호출을 막지 않는다
+  ([ai-agent.md](ai-agent.md) "데이터 변경").
 - **규칙으로 허용해 묻지 않는 호출에는 행도 스크립트도 없다.** 사용자가 묻지 않기로 한 호출에 새 질문이나 몰래 남기는 파일을 두지 않는다.
 - **세션.** 호출이 쓸 세션에서 세고 저장한다. 에이전트의 문장은 쿼리 관리자의 기록에 없으므로, 열린 트랜잭션과 다음 트랜잭션의 설정은 에이전트 문맥이 아는 것을 세기에 넘긴다.
   규칙은 쿼리 창과 같다. 앞의 호출이 트랜잭션을 열어 두었으면 PostgreSQL과 Oracle은 저장점 안에서 세고, SQL Server, MariaDB, MySQL, SQLite는 세지 않는다.
@@ -430,3 +432,4 @@ SELECT … FROM T chr_rows WHERE EXISTS (SELECT 1 FROM (사용자의 FROM) WHERE
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 기본 키가 없는 SQLite·PostgreSQL 테이블의 되돌리기 스크립트
 - 2026-12-27 작업 808(`chromite/task-808-agent-question-size`): 행이 보여도 SQL이 읽히게 두 질문의 배치를 바꿈([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "확인 대화상자의 크기").
   문장이 여럿인 `runScript`의 질문에 줄이 있다고 적었던 것을 실제 동작으로 고침("Chromite Agent")
+- 2026-12-27 작업 807(`chromite/task-807-agent-data-change`): Chromite Agent의 질문이 모델이 예상한 행 수를 센 수와 다를 때 함께 보임("Chromite Agent"). 회귀 테스트는 실행하지 않았다
