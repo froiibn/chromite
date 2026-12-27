@@ -31,14 +31,17 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AITextUtils;
+import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
+import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -95,8 +98,11 @@ import java.util.Map;
  * - 2026-12-26 PostgreSQL {@code refcursor}를 커서의 이름으로 씀({@link AgentJson#readObject}). 전에는 드라이버가 커서를 읽고 닫았다
  *   (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
+ * - 2026-12-27 {@code copyTable}의 {@code createTarget}이 MySQL/MariaDB·Oracle에서 열린 에이전트 트랜잭션을 커밋하기 전에 물음
+ *   ({@link #findPendingTransactions}) (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
-public class TransferTools extends AgentTool implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider {
+public class TransferTools extends AgentTool
+    implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
 
     private static final int DEFAULT_MAX_ROWS = 100_000;
     private static final int MAX_ROWS = 1_000_000;
@@ -629,6 +635,26 @@ public class TransferTools extends AgentTool implements AIToolAccessClassifier, 
                 (AgentArgs.getBoolean(arguments, "createTarget", false) ? " (creates the table)" : "");
             default -> null;
         };
+    }
+
+    @NotNull
+    @Override
+    public List<AIPendingTransaction> findPendingTransactions(
+        @NotNull AIToolCallContext context,
+        @NotNull Map<String, Object> arguments
+    ) {
+        boolean creates = context.getTool().getId().equals("copyTable") && AgentArgs.getBoolean(arguments, "createTarget", false);
+        // The CREATE TABLE of copyTable goes to 'connection', the target; the source is only read
+        return creates ? QueryTools.implicitCommitRisk(context, List.of("CREATE")) : List.of();
+    }
+
+    @Override
+    public void resolvePendingTransactions(
+        @NotNull AIToolCallContext context,
+        @NotNull Map<String, Object> arguments,
+        @NotNull AIToolConfirmationAnswer answer
+    ) throws DBException {
+        AgentSql.endTransaction(context.getMonitor(), requireConnection(context), answer == AIToolConfirmationAnswer.COMMIT);
     }
 
     /**

@@ -26,16 +26,19 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
+import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
 import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPolicy;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
+import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryParameter;
 import com.seizia.chromite.model.sql.SQLScriptElement;
@@ -94,8 +97,11 @@ import java.util.regex.Pattern;
  *   "Query Library 매개변수", "물은 것과 실행하는 것")
  * - 2026-12-26 연결을 대지 않은 라이브러리 쿼리의 대상 연결에도 회사 정책의 상한을 적용 (작업 739, docs/chromite/company-policy.md "도구 권한의 상한")
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
+ * - 2026-12-27 {@code runLibraryQuery}의 DDL이 MySQL/MariaDB·Oracle에서 열린 에이전트 트랜잭션을 커밋하기 전에 물음
+ *   ({@link #findPendingTransactions}) (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
-public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider {
+public class LibraryTools extends AgentTool
+    implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
 
     // yyyy-MM-dd
     private static final int DATE_LENGTH = 10;
@@ -610,5 +616,25 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
             value == null || value instanceof AgentSql.NullValue ? "NULL"
                 : value instanceof Number || value instanceof Boolean ? value : new JsonPrimitive(value.toString())));
         return preview.toString();
+    }
+
+    @NotNull
+    @Override
+    public List<AIPendingTransaction> findPendingTransactions(
+        @NotNull AIToolCallContext context,
+        @NotNull Map<String, Object> arguments
+    ) throws DBException {
+        // runMonitoringChecks runs reads only
+        return context.getTool().getId().equals("runLibraryQuery")
+            ? QueryTools.implicitCommitRisk(context, List.of(judgedItem(context, arguments).sql())) : List.of();
+    }
+
+    @Override
+    public void resolvePendingTransactions(
+        @NotNull AIToolCallContext context,
+        @NotNull Map<String, Object> arguments,
+        @NotNull AIToolConfirmationAnswer answer
+    ) throws DBException {
+        AgentSql.endTransaction(context.getMonitor(), requireConnection(context), answer == AIToolConfirmationAnswer.COMMIT);
     }
 }

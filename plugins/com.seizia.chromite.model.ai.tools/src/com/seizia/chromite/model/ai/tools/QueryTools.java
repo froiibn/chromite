@@ -70,7 +70,8 @@ import java.util.Map;
  *     거절한다({@link AgentSql#sharedSessionReadRefusal}). {@code validateSql}은 그 연결에서 서버 검사를 하지 않고 파서의 답만 준다.</li>
  *     <li>{@code runSql}·{@code runScript}는 WRITE다. 문장에 따라 DANGEROUS로 올린다({@link AIToolAccessClassifier}). 확인 요청에 문장 전체를 보인다
  *     ({@link AIToolPreviewProvider}). 연결의 커밋 방식 그대로 실행하고({@link AgentSql.Mode#NATIVE}), 수동 커밋 연결이면 트랜잭션이 열려 있다고 알린다.
- *     MySQL/MariaDB·Oracle의 DDL은 열린 트랜잭션을 암묵적으로 커밋하므로, 에이전트 트랜잭션이 열려 있으면 실행기가 Commit / Roll back / Cancel을 묻는다.</li>
+ *     MySQL/MariaDB·Oracle은 DDL과 몇 가지 문장({@link AgentSqlClassifier#implicitCommit})에서 열린 트랜잭션을 암묵적으로 커밋하므로, 에이전트 트랜잭션이
+ *     열려 있으면 실행기가 Commit / Roll back / Cancel을 묻는다.</li>
  *     <li>{@code runScript}는 쿼리 창이 실행하는 단위({@link SQLScriptBatches#extractQueries})로 보낸다: SQL Server처럼 배치 구분자({@code GO})가 있는
  *     방언은 배치 하나를 한 번에, 아니면 문장 하나씩. 쿼리 창의 명령({@code DELIMITER}, {@code @set} 등)은 서버로 보내지 않고 건너뛴 것으로 알린다.</li>
  *     <li>{@code getEditorHistory}는 Swing 쿼리 창 기록 파일({@code .metadata/chromite-query-history.jsonl}, Swing {@code QueryHistory})을 읽기만 한다.
@@ -123,6 +124,9 @@ import java.util.Map;
  *   (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  * - 2026-12-27 {@code getEditorHistory}가 이름이 비밀인 매개변수에 넣은 값을 보내지 않음 (결함 811, docs/chromite/ai-agent.md
  *   "문장에 적힌 비밀번호 가리기")
+ * - 2026-12-27 암묵적 커밋을 문장의 첫 글자가 아니라 서버가 읽는 첫 낱말로 앎({@link #implicitCommitRisk}). 주석 뒤의 DDL과 DDL이 아닌 문장
+ *   (MySQL/MariaDB의 START TRANSACTION, ANALYZE TABLE 등, Oracle의 COMMENT)이 에이전트의 앞 변경을 묻지 않고 커밋했다 (작업 817,
+ *   docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -607,28 +611,38 @@ public class QueryTools extends AgentTool
     }
 
     /**
-     * MySQL/MariaDB and Oracle commit the open transaction before a DDL statement: with an open agent transaction that is an
-     * implicit commit the user must decide on first.
+     * MySQL/MariaDB and Oracle commit the open transaction at a DDL statement and some others
+     * ({@link AgentSqlClassifier#implicitCommit}): with an open agent transaction that is an implicit commit the user must
+     * decide on first.
+     *
+     * @param statements what the call sends; each is split again, since the server may run several statements from one text
      */
     @NotNull
     static List<AIPendingTransaction> implicitCommitRisk(@NotNull AIToolCallContext context, @NotNull List<String> statements) {
         DBPDataSourceContainer container = context.getConnection();
         List<AIPendingTransaction> result = new ArrayList<>();
-        if (container == null || !container.isConnected() || !AgentSql.hasPendingTransaction(container)) {
+        DBPDataSource dataSource = container == null ? null : container.getDataSource();
+        if (dataSource == null || !AgentSql.hasPendingTransaction(container)) {
             return result;
         }
         DbFamily family = DbFamily.of(container);
         if (family != DbFamily.MYSQL && family != DbFamily.MARIADB && family != DbFamily.ORACLE) {
             return result;
         }
-        for (String statement : statements) {
-            String head = statement.stripLeading().toUpperCase(Locale.ROOT);
-            if (head.startsWith("CREATE") || head.startsWith("ALTER") || head.startsWith("DROP") || head.startsWith("TRUNCATE") ||
-                head.startsWith("RENAME") || head.startsWith("GRANT") || head.startsWith("REVOKE")) {
-                for (String database : AgentSql.getPendingTransactionDatabases(container)) {
-                    result.add(AgentSql.pendingAgentTransaction(database, family.getDisplayName()));
+        AgentSqlClassifier.ImplicitCommit commit = AgentSqlClassifier.ImplicitCommit.NONE;
+        for (String text : statements) {
+            for (String statement : splitScript(dataSource, text)) {
+                AgentSqlClassifier.ImplicitCommit found = AgentSqlClassifier.implicitCommit(dataSource, family, statement);
+                if (found.compareTo(commit) > 0) {
+                    commit = found;
                 }
-                break;
+            }
+        }
+        if (commit != AgentSqlClassifier.ImplicitCommit.NONE) {
+            // The question names DDL as the reason, so only when one of the statements is DDL
+            String ddlCommitBy = commit == AgentSqlClassifier.ImplicitCommit.DDL ? family.getDisplayName() : null;
+            for (String database : AgentSql.getPendingTransactionDatabases(container)) {
+                result.add(AgentSql.pendingAgentTransaction(database, ddlCommitBy));
             }
         }
         return result;
