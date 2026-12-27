@@ -171,6 +171,33 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
 - 그리드 글자, 정렬, 값으로 필터, 찾기, 일반 복사(Ctrl+C, 머리글 포함 복사, CSV·TSV·Markdown·JSON·XML·HTML·고급 복사)는 바뀌지 않는다.
   예외는 UTC 서쪽 오프셋의 timetz 칸으로, 이제 그 값의 오프셋으로 보인다.
 
+## PostgreSQL의 옛 timestamp (2026-12-27, 작업 935)
+
+`timestamptz`의 SQL 글과 밀리초보다 자세한 `timestamp`의 SQL 글(`PostgreDateTimeValueHandler`)이 옛 값에서 다른 시각이 되었다. bulk load(COPY)는 그 글을 저장하므로 오류 없이 다른 값이
+들어갔고, SQL 생성·값으로 필터·저장 미리 보기·배열 요소도 같은 글을 쓴다.
+
+- **원인:** 드라이버의 `Timestamp`는 java.util의 달력(1582년 전은 율리우스력)과 오프셋을 따르는데 글은 java.time으로 만들었다. java.time은 1582년 전도 그레고리력으로 세고, 1900년 전에는
+  시간대의 지방 평균시를 쓴다. 또 오프셋의 초를 버렸다: 서울의 1908년 전 오프셋 +08:27:52가 `+0827`이 되어 52초가 밀렸다.
+- **고침:** 글을 드라이버와 결과 표가 쓰는 벽시계 시각과 오프셋으로 쓴다. 초가 있는 오프셋만 콜론을 넣어 `+08:27:52`로 쓰고(PostgreSQL은 콜론 없는 초를 읽지 않는다) 나머지는 전과 같은 `+0900`이다.
+  배열·복합 형식의 글을 읽을 때도 같은 달력을 쓴다. 전에는 `timestamptz[]`의 1500년 요소가 표에 10일 전으로 보였다.
+- **초가 있는 오프셋을 읽지 못하는 서버:** pgjdbc도 값을 넣을 때 서버를 가리지 않고 같은 형태를 보낸다. 읽지 못하는 서버라면 다른 값을 넣지 않고 오류를 낸다. Greenplum과 Redshift에서는
+  확인하지 못했다. 1908년 뒤의 서울처럼 오프셋에 초가 없는 값은 전과 같은 글자다.
+
+확인: 1500년부터 2026년까지와 서기 44년의 시각 13개와 무한대 2개를 `timestamp`, `timestamptz`와 그 배열에 넣고, 글마다 서버에서 원래 값과 비교했다. 표는 56개 가운데 틀린 값의 수이고, SQL 글, bulk load, SQL 생성이 모두 같은 수다.
+
+| 앱의 시간대 | 전 | 후 |
+|---|---|---|
+| Asia/Seoul | 20 | 0 |
+| America/New_York | 16 | 0 |
+| UTC | 6 | 0 |
+| Africa/Monrovia(1972년까지 오프셋에 초가 있음) | 24 | 0 |
+
+- 기본 INSERT와 여러 행 INSERT는 배열만 달라졌고 이제 같다. SQL 파일 내보내기와 되돌리기 스크립트는 서버의 글을 써서 전부터 맞았다. 전에 맞던 글은 한 글자도 바뀌지 않았다.
+- **한계:**
+  - 결과 표의 형식 글자 `Z`는 오프셋의 초를 보이지 않는다(`1907-06-01 08:27:52.250 +0827`). 그 글을 그대로 다시 입력하면 52초가 밀린다.
+  - 시간대가 있는 1582년 전의 값을 PostgreSQL과 Oracle 사이에서 복사하면 달력의 차이만큼 밀린다(서기 44년은 2일).
+  - Agent의 `copyTable`은 PostgreSQL `timestamptz`를 오프셋 없는 글로 옮겨, 1900년 전의 서울 시각이 32분 밀린다.
+
 ## 데이터베이스가 만드는 열 (2026-12-19, 결함 463)
 
 **증상:** SQL 생성(결과 행의 INSERT·UPDATE·MERGE·중복 키 INSERT, 탐색기 테이블의 INSERT·UPDATE·MERGE·INSERT ON CONFLICT·UPDATE FROM)과
@@ -371,3 +398,5 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
 - 2026-12-27 "키 조건의 문자 값"(작업 856, `chromite/task-856-generated-sql-key`): SQL Server의 `char`·`varchar` 키 조건을 열의 규칙으로 비교하는 글로 씀. Copy As SQL IN과
   저장 미리 보기도 같음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL 생성(결과 행), Copy As SQL IN, 저장 미리 보기, SQL Server의 저장한 행 다시 읽기.
 - 2026-12-27 Oracle TIMESTAMP WITH LOCAL TIME ZONE의 리터럴이 세션 시간대의 시각이 됨(작업 911, [model-fixes.md](model-fixes.md)). 알려진 제한에서 뺐다.
+- 2026-12-27 "PostgreSQL의 옛 timestamp"(작업 935, `chromite/task-935-pg-old-timestamps`): 1908년·1582년 전 `timestamptz`의 SQL 글이 드라이버와 같은 시각이 됨. bulk load가 다른 값을 넣던 것이
+  고쳐짐. 회귀 테스트는 실행하지 않았다.
