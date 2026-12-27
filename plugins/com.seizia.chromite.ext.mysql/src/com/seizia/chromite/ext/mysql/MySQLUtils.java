@@ -50,6 +50,7 @@ import java.util.*;
  *   "MySQL·MariaDB의 역따옴표가 든 데이터베이스 이름")
  * - 2026-12-27 {@link #isOutOfRange}: 정수와 비트 열의 범위. 모델의 열과 Agent의 쓰기 도구가 함께 쓴다 (작업 937,
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 {@link #isAxisOrderSupported}: WKT의 좌표 순서를 받는 서버 (작업 995, docs/chromite/swing-result-generate-sql.md)
  */
 public class MySQLUtils {
     private static final Log log = Log.getLog(MySQLUtils.class);
@@ -178,6 +179,15 @@ public class MySQLUtils {
      */
     public static boolean isColumnSridSupported(@NotNull MySQLDataSource dataSource) {
         // There's no any documentation in which version this feature was added
+        return !dataSource.isMariaDBServer() && dataSource.isServerVersionAtLeast(8, 0);
+    }
+
+    /**
+     * Whether the functions that read WKT take the order of the coordinates ({@code 'axis-order=long-lat'}). Such a server
+     * needs it: it reads the text in the order of the coordinate system, which is latitude first for most geographic ones.
+     * MariaDB and MySQL before 8 always read x first and refuse a third argument.
+     */
+    public static boolean isAxisOrderSupported(@NotNull MySQLDataSource dataSource) {
         return !dataSource.isMariaDBServer() && dataSource.isServerVersionAtLeast(8, 0);
     }
 
