@@ -4105,7 +4105,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 | MySQL·MariaDB `TIME` `100:20:30.5`, `-10:20:30.5` | `04:20:30`, `13:39:29` | 그대로. 하루의 시각만 받는 대상은 거절 |
 | PostgreSQL `time` `24:00:00` | `00:00:00` | 그대로(PostgreSQL·MySQL·MariaDB). 다른 대상은 거절 |
 | MySQL·MariaDB `YEAR` 2007 | `2007-01-01` | 2007 |
-| 빈 글 | NULL | 빈 글. Oracle은 빈 글을 NULL로 저장한다 |
+| 빈 글 | NULL | 빈 글. 이진 열에는 0바이트(SQLite는 빈 글, 작업 1003). Oracle은 빈 글을 NULL로 저장한다 |
 | 글 열에 넣는 0시 | `2024-02-29 00:00:00.0` | `2024-02-29 00:00:00` |
 | PostgreSQL `money` | 천 단위 쉼표가 있으면 오류 | 서버가 쓰는 글 `$1,234.56`. 다른 DB에는 글 열을 만듦 |
 | MySQL·MariaDB에 만드는 시각 열 | `DATETIME`, `TIME`: 소수 초를 버리거나 반올림 | `DATETIME(6)`, `TIME(6)`. 같은 DB에서는 원본의 자릿수 |
@@ -4120,7 +4120,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 확인: 원본 PostgreSQL 22개, SQL Server 15개, MySQL·MariaDB 17개, Oracle 14개, SQLite 7개 형식을 여섯 대상의 새 테이블과 글 열에 넣고 서버에서 읽었다. 120,000바이트의 이진 값, CSV와 JSON 파일.
 - 남은 것:
   - Oracle은 길이가 0인 이진 값을 NULL로 저장한다. SQLite는 `NaN`을 NULL로 저장한다.
-  - 다른 DB의 숫자, 날짜, 참거짓, 이진 열로 가는 빈 글(SQLite의 숫자 열에는 있을 수 있다)은 전처럼 NULL이 된다.
+  - 다른 DB의 숫자, 날짜, 참거짓 열로 가는 빈 글(SQLite의 숫자 열에는 있을 수 있다)은 전처럼 NULL이 된다. `geometry`, `hierarchyid`처럼 드라이버만 이진이라고 하는 열도 같다.
   - Oracle 사이의 `INTERVAL` 열과 SQL Server 사이의 `rowversion` 열은 서버가 거절한다.
 
 ## 이진 열에 주는 글 (작업 989, 2026-12-28)
@@ -4289,6 +4289,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 2026-12-28 작업 983(`chromite/task-983-agent`): 앱의 시간대에 없는 시각을 옮기지 않음(위 "시간대가 있는 시각", [missing-times.md](missing-times.md)). `AgentJson`, `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 962(`chromite/task-962-compare-repeated-keys`): `compareQueryResults`가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음(위 "결과 비교"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `compareQueryResults`(채팅과 MCP)
+- 2026-12-28 작업 1003(`chromite/task-1003-empty-text`): `copyTable`이 빈 글을 이진 열과 SQL Server `sql_variant`에도 넣음. NULL이 되었다. 위 "복사하고 내보내는 값". `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 997(`chromite/task-997-sqlite-mixed-blob`): SQLite의 값을 칸마다 그 형식으로 읽음(위 "SQLite의 섞인 열"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 행을 돌려주는 모든 도구(`sampleRows`, `runReadOnlySql`, `runSql` 등, 채팅과 MCP)
 - 2026-12-28 작업 996(`chromite/task-996-mariadb-uuid`): MariaDB의 `uuid` 열에 값을 넣음(위 "MariaDB의 uuid 열"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
