@@ -18,33 +18,110 @@
 package com.seizia.chromite.ext.oracle.data;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import org.jkiss.utils.BeanUtils;
 
 import java.sql.Connection;
 import java.sql.Timestamp;
-import java.util.Calendar;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+/**
+ * 설계: 드라이버의 시각 객체를 값으로 바꾼다. 드라이버는 이 번들의 의존성이 아니라 이름으로 부른다.
+ * TIMESTAMP WITH LOCAL TIME ZONE은 데이터베이스 시간대로 저장되고, 서버는 세션 시간대의 시각으로 보이고 받는다. 그런데 드라이버의 읽기는 모두
+ * JVM 시간대의 시각을 주고, {@code setTimestamp}로 넣은 시각은 서버가 세션 시간대로 읽는다. 세션 시간대의 시각이 두 시간대에서 같은 순간
+ * 하나를 뜻하면 {@link Timestamp}, 아니면(ALTER SESSION SET TIME_ZONE, 서머타임이 끝날 때 두 번 오는 한 시간) 세션 시간대의
+ * {@link ZonedDateTime}으로 준다: 서버와 같은 시각을 보이면서 다른 데이터베이스로 옮겨도 같은 순간이다. 세션의 시간대를 모르면(Java에 없는
+ * 지역) JVM 시간대의 {@link OffsetDateTime}으로 준다: 세션의 시각이 아니므로 오프셋을 함께 보인다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 TIMESTAMP WITH LOCAL TIME ZONE을 데이터베이스 시간대에서 바꿈. 전에는 JVM 시간대로 저장된 값으로 읽어, 데이터베이스가 UTC이고
+ *   PC가 서울이면 9시간 이르게 보이고 그대로 저장됐다 (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
+ */
 public class OracleTimestampConverter {
     // See  https://docs.oracle.com/en/database/oracle/oracle-database/12.2/jajdb/oracle/sql/TIMESTAMP.html#timestampValue--
     private static final String TO_TIMESTAMP_METHOD_NAME = "timestampValue";
+    private static final String TO_OFFSET_DATE_TIME_METHOD_NAME = "offsetDateTimeValue";
+    private static final String SESSION_TIME_ZONE_METHOD_NAME = "getSessionTimeZone";
+    // The driver writes +09:00 as GMT+9:00 and -03:30 as GMT-3:0-30
+    private static final Pattern OFFSET = Pattern.compile("(?:GMT)?([+-]?\\d{1,2}):0?([+-]?\\d{1,2})");
 
     private OracleTimestampConverter() {
     }
 
-    public static Timestamp toTimestamp(@NotNull Object object, @NotNull Connection connection) throws Exception {
+    /**
+     * @return a Timestamp, or a ZonedDateTime or OffsetDateTime for a TIMESTAMP WITH LOCAL TIME ZONE that the time alone does not tell
+     */
+    @NotNull
+    public static Object toValue(@NotNull Object object, @NotNull Connection connection) throws Exception {
         Class<?> aClass = object.getClass();
         return switch (aClass.getName()) {
         case OracleConstants.TIMESTAMP_CLASS_NAME ->
-            (Timestamp) invokeNativeMethod(object, TO_TIMESTAMP_METHOD_NAME, null, null);
-        case OracleConstants.TIMESTAMPTZ_CLASS_NAME -> (Timestamp) invokeNativeMethod(object, TO_TIMESTAMP_METHOD_NAME,
+            invokeNativeMethod(object, TO_TIMESTAMP_METHOD_NAME, null, null);
+        case OracleConstants.TIMESTAMPTZ_CLASS_NAME -> invokeNativeMethod(object, TO_TIMESTAMP_METHOD_NAME,
                 new Class<?>[] { Connection.class }, new Object[] { connection });
-        case OracleConstants.TIMESTAMPLTZ_CLASS_NAME -> (Timestamp) invokeNativeMethod(object, TO_TIMESTAMP_METHOD_NAME,
-                new Class<?>[] { Connection.class, Calendar.class },
-                new Object[] { connection, Calendar.getInstance() });
+        case OracleConstants.TIMESTAMPLTZ_CLASS_NAME -> toLocalZoneValue(object, connection);
         default -> throw new DBException("Unsupported Oracle TIMESTAMP type: " + aClass.getName());
         };
+    }
+
+    @NotNull
+    private static Object toLocalZoneValue(@NotNull Object object, @NotNull Connection connection) throws Exception {
+        Class<?>[] types = {Connection.class};
+        Object[] args = {connection};
+        Instant instant;
+        try {
+            object.getClass().getMethod(TO_OFFSET_DATE_TIME_METHOD_NAME, types);
+            // Not timestampValue: it keeps the time zone of the first database it met for all others
+            instant = ((OffsetDateTime) invokeNativeMethod(object, TO_OFFSET_DATE_TIME_METHOD_NAME, types, args)).toInstant();
+        } catch (NoSuchMethodException e) {
+            // Drivers before JDBC 4.2
+            instant = ((Timestamp) invokeNativeMethod(object, TO_TIMESTAMP_METHOD_NAME, types, args)).toInstant();
+        }
+        ZoneId localZone = ZoneId.systemDefault();
+        ZoneId sessionZone = parseZone((String) invokeNativeMethod(connection, SESSION_TIME_ZONE_METHOD_NAME, null, null));
+        if (sessionZone == null) {
+            // Shown with its offset: it is not the time the session would show
+            return instant.atZone(localZone).toOffsetDateTime();
+        }
+        ZonedDateTime value = instant.atZone(sessionZone);
+        LocalDateTime dateTime = value.toLocalDateTime();
+        List<ZoneOffset> offset = List.of(value.getOffset());
+        return offset.equals(sessionZone.getRules().getValidOffsets(dateTime)) && offset.equals(localZone.getRules().getValidOffsets(dateTime))
+            ? Timestamp.valueOf(dateTime) : value;
+    }
+
+    /**
+     * Reads what the driver says about the time zone of the session. Not {@link java.util.TimeZone#getTimeZone(String)}: that
+     * takes GMT for what it can't read.
+     *
+     * @return null if the driver does not know it or Java does not have the region
+     */
+    @Nullable
+    private static ZoneId parseZone(@Nullable String zone) {
+        if (zone == null) {
+            return null;
+        }
+        Matcher matcher = OFFSET.matcher(zone);
+        try {
+            if (matcher.matches()) {
+                int minutes = Math.abs(Integer.parseInt(matcher.group(1))) * 60 + Math.abs(Integer.parseInt(matcher.group(2)));
+                return ZoneOffset.ofTotalSeconds((zone.indexOf('-') < 0 ? minutes : -minutes) * 60);
+            }
+            return ZoneId.of(zone, ZoneId.SHORT_IDS);
+        } catch (DateTimeException e) {
+            return null;
+        }
     }
 
     private static Object invokeNativeMethod(Object object, String name, Class<?>[] classes, Object[] args) throws Exception {

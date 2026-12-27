@@ -3847,6 +3847,31 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   `nq'[a';b]'`는 한 문장으로 남고 서버가 `a';b`로 읽는다. 작업 872의 확인을 다시 해 MySQL, MariaDB, SQL Server, SQLite의 결과가 그때와 같다.
   한 줄로 된 100만 글자의 글을 토큰으로 나누는 데 네 방언 모두 0.2초를 넘지 않는다. 화면에서 서식 명령을 눌러 보지는 않았다.
 
+## Oracle TIMESTAMP WITH LOCAL TIME ZONE (2026-12-27, 작업 911)
+
+- 증상: 데이터베이스가 UTC이고 PC가 서울이면 이 형식의 10:00이 표, CSV, Excel에 01:00으로 나왔다. 그 값을 데이터 전송으로 Oracle이나 PostgreSQL에 넣으면 9시간 이른 때가 저장됐고,
+  표에서 만든 리터럴도 9시간 일렀다. 이 열이 가상 키에 들면 저장이 행을 찾지 못했다(바꾼 행 0). 10:00을 입력하면 바르게 저장됐지만 다시 읽은 칸에는 01:00이 보였다.
+- 원인: 드라이버의 `TIMESTAMPLTZ.timestampValue(Connection, Calendar)`에서 `Calendar`는 **데이터베이스의** 시간대인데 PC의 시간대를 넘겼다. 둘이 같을 때만 맞다. DBeaver에서 온 코드다.
+- 고친 것(`OracleTimestampConverter`, `OracleTimestampValueHandler`):
+  - 순간은 드라이버의 `offsetDateTimeValue`로 얻는다. `timestampValue(Connection)`은 처음 만난 데이터베이스의 시간대를 정적 필드에 두고 다른 연결에도 써서 쓰지 않는다.
+  - 보이는 시각은 서버와 같은 세션 시간대의 시각이다. 드라이버가 로그인할 때 세션을 PC의 시간대로 맞추므로 보통 `Timestamp`이고, Excel의 날짜 칸도 그대로다.
+  - 값마다, 세션 시간대의 시각이 세션과 PC에서 같은 순간 하나를 뜻하면 `Timestamp`이다. 세션이 `+09:00`이고 PC가 서울이면(`oracle.jdbc.timezoneAsRegion=false`) 다른 사용자와 똑같이 보인다.
+    아니면(`ALTER SESSION SET TIME_ZONE`, 서머타임이 끝날 때 두 번 오는 한 시간) 시간대가 있는 값이고, 넣을 때와 리터럴에 시간대가 함께 간다. 두 가지가 섞인 열은 순간으로 정렬한다.
+  - 세션 시간대는 드라이버의 `getSessionTimeZone`을 직접 읽는다. 드라이버는 `+09:00`을 `GMT+9:00`으로, `-03:30`을 `GMT-3:0-30`으로 준다. `TimeZone.getTimeZone`은 못 읽은 것을 말없이 GMT로 바꾸므로 쓰지 않는다.
+  - Oracle에는 있고 Java에는 없는 지역(Oracle 23ai의 600개 중 `ROC`, `US/Pacific-New`, `Canada/East-Saskatchewan`)이면 PC 시간대의 시각을 오프셋과 함께 보인다(`10:00:00.000 +09:00`).
+    세션의 시각은 아니지만 순간은 맞고, 넣을 때와 리터럴도 맞다. 값마다 서버에 묻지 않으려고 이렇게 했다.
+- 이 9시간을 따로 고치던 곳은 없다. 되돌리기 스크립트와 데이터 비교는 서버의 `SYS_EXTRACT_UTC` 글을, 데이터 전송의 SQL 파일은 드라이버의 글을 써서 전에도 맞았고 그대로다.
+- 확인(Oracle 23ai, 데이터베이스 시간대 +00:00): PC의 시간대가 서울일 때와 뉴욕일 때, 세션이 PC와 같을 때와 다를 때 각각 겨울, 여름, 서머타임이 바뀌는 때, NULL, 소수 9자리를 표, CSV, Excel, 리터럴,
+  Oracle과 PostgreSQL로의 전송, 다른 열의 편집, 값의 편집, 되돌리기, 데이터 비교에서 보았다. 세션 시간대가 `+09:00`, `-05:00`, `+05:30`, `-03:30`, `-00:30`, `DBTIMEZONE`, `LOCAL`, `ROC`, `US/Pacific-New`, `CST`, `EST`일 때와
+  `timezoneAsRegion=false`일 때는 표, 리터럴, 넣기를 보았고, 전송은 이 가운데 `-00:30`, `CST`, `EST`를 뺀 모두에서 보았다. 정렬과 값으로 필터는 서울과 뉴욕에서 보았다. `TIMESTAMP`와 `TIMESTAMP WITH TIME ZONE`은 전과 같다.
+- 남은 것:
+  - 데이터베이스 시간대가 UTC가 아닌 서버는 시험하지 못했다. 드라이버가 연결마다 두는 값을 -05:00으로 바꾸어, 읽은 순간이 그 값을 따르는 것만 보았다.
+  - 드라이버의 시간대 표와 서버의 표가 다른 옛 날짜는 몇 초 다르게 보인다(서울의 1908년 이전 52초).
+  - 서버의 시간대 표가 Java보다 오래되면 그 지역의 시각이 서버와 다르게 보인다(시험한 서버에서 `America/Asuncion`의 2026년 여름은 한 시간). 1990년의 `America/Cancun`, `Asia/Choibalsan`, `Asia/Manila`도 다르다.
+  - 다른 데이터베이스에서 온, 시간대가 없는 값은 받는 세션의 시각으로 들어간다. PostgreSQL `timestamptz`도 PC 시간대의 시각으로 오므로, 받는 Oracle 세션의 시간대가 PC와 다르면 그 차이만큼 틀리게 저장된다
+    (PC가 뉴욕이고 `timezoneAsRegion=false`이면 여름의 값이 한 시간 늦다). 서머타임이 끝날 때 두 번 오는 한 시간은 앞의 것이 된다. 작업 911 전에도 같았다.
+  - 시간대가 있는 값과 오프셋이 붙은 값은 Excel에 날짜가 아니라 글로 들어간다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4366,3 +4391,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이스케이프 문자가 있는 방언의 SQL 서식, MySQL의 `#` 주석을 지우고 보는 판단.
 - 2026-12-27 "SQL 포맷터와 방언의 문자열"(작업 877, `chromite/task-877-formatter-pg-oracle-literals`): PostgreSQL과 Oracle의 문자열 안을 서식이 고치지 않음.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL 서식(달러 따옴표가 있는 방언 모두), Oracle 스크립트를 문장으로 나누기.
+- 2026-12-27 "Oracle TIMESTAMP WITH LOCAL TIME ZONE"(작업 911, `chromite/task-911-oracle-local-time-zone`): 데이터베이스 시간대와 PC 시간대의 차이만큼 틀리게 보이고 저장되던 값을 고침.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이 형식의 열이 있는 표, 편집, 내보내기, 데이터 전송, 복사.

@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
@@ -38,18 +39,33 @@ import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.time.ExtendedDateFormat;
 
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.text.Format;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAccessor;
+import java.util.Comparator;
 
 /**
  * Object type support
+ *
+ * 변경 이력:
+ * - 2026-12-27 시간대가 있는 값(TIMESTAMP WITH LOCAL TIME ZONE)은 그 시간대와 함께 넣고 리터럴로 씀. 시각만 보내면 서버가 세션 시간대로 읽는다.
+ *   시간대가 있는 값과 없는 값이 섞인 열은 순간으로 정렬함
+ *   (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
     private static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_FORMAT = ThreadLocal.withInitial(() -> new ExtendedDateFormat("'TIMESTAMP '''yyyy-MM-dd HH:mm:ss.ffffff''"));
     private static final ThreadLocal<SimpleDateFormat> DEFAULT_DATE_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("'DATE '''yyyy-MM-dd''"));
     private static final ThreadLocal<SimpleDateFormat> DEFAULT_TIME_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("'TIME '''HH:mm:ss.SSS''"));
+
+    // Oracle expects the offset as TZH:TZM, e.g. +03:00
+    private static final DateTimeFormatter DEFAULT_DATETIME_TZ_FORMAT = DateTimeFormatter.ofPattern("'TIMESTAMP '''yyyy-MM-dd HH:mm:ss.SSSSSSSSS xxx''");
 
     @NotNull
     private DBPDataSource dataSource;
@@ -87,7 +103,7 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
         if (object != null && object.getClass().getName().startsWith(OracleConstants.TIMESTAMP_CLASS_NAME)) {
             try {
-                return OracleTimestampConverter.toTimestamp(object, ((JDBCSession) session).getOriginal());
+                return OracleTimestampConverter.toValue(object, ((JDBCSession) session).getOriginal());
             } catch (Exception e) {
                 throw new DBCException("Error extracting Oracle TIMESTAMP value", e);
             }
@@ -98,6 +114,13 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
     @NotNull
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
+        if (format == DBDDisplayFormat.NATIVE && (value instanceof ZonedDateTime || value instanceof OffsetDateTime)) {
+            return DEFAULT_DATETIME_TZ_FORMAT.format((TemporalAccessor) value);
+        }
+        if (value instanceof OffsetDateTime dateTime) {
+            // Not in the time zone of the session (OracleTimestampConverter)
+            return super.getValueDisplayString(column, value, format) + " " + dateTime.getOffset();
+        }
         if (format == DBDDisplayFormat.NATIVE && value instanceof String) {
             if (!((String) value).startsWith("TIMESTAMP")) {
                 return "TIMESTAMP'" + value + "'";
@@ -160,12 +183,32 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
                 } else {
                     dbStat.setString(index + 1, (String) value);
                 }
+            } else if (type.getTypeID() == OracleConstants.DATA_TYPE_TIMESTAMP_WITH_LOCAL_TIMEZONE
+                && (value instanceof ZonedDateTime || value instanceof OffsetDateTime)) {
+                dbStat.setObject(index + 1, value);
             } else {
                 super.bindValueObject(session, statement, type, index, value);
             }
         } catch (SQLException e) {
             throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
         }
+    }
+
+    /**
+     * A TIMESTAMP WITH LOCAL TIME ZONE column may hold values with and without a time zone: these are compared by their instant.
+     */
+    @NotNull
+    @Override
+    public Comparator<Object> getComparator() {
+        return (value1, value2) -> value1 == null || value2 == null || value1.getClass() == value2.getClass()
+            ? DBUtils.compareDataValues(value1, value2)
+            : DBUtils.compareDataValues(withoutZone(value1), withoutZone(value2));
+    }
+
+    @NotNull
+    private static Object withoutZone(@NotNull Object value) {
+        return value instanceof ZonedDateTime || value instanceof OffsetDateTime
+            ? Timestamp.from(Instant.from((TemporalAccessor) value)) : value;
     }
 
     @NotNull

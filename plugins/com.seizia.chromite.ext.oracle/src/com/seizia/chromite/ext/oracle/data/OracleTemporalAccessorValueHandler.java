@@ -52,7 +52,7 @@ public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValu
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
         if (object != null && object.getClass().getName().startsWith(OracleConstants.TIMESTAMP_CLASS_NAME)) {
             try {
-                return OracleTimestampConverter.toTimestamp(object, ((JDBCSession) session).getOriginal());
+                return OracleTimestampConverter.toValue(object, ((JDBCSession) session).getOriginal());
             } catch (Exception e) {
                 throw new DBCException("Error extracting Oracle TIMESTAMP value", e);
             }
