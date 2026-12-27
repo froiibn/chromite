@@ -94,6 +94,7 @@ import java.util.Set;
  * - 2026-12-27 최초 작성 (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
  * - 2026-12-27 외래 키의 ON DELETE로 함께 지워지거나 바뀌는 행과, 저장이 자기 문장으로 지우는 자식 행("자식 행도 삭제")도 되돌림. 전에는 앞의 것을
  *   알리지 않았고, 자기 참조의 동작과 "자식 행도 삭제"는 거절했다 (작업 768)
+ * - 2026-12-27 서버가 가릴 수 있는 값을 모든 행에서, 저장한 뒤 읽는 새 키까지 확인함({@link SQLUndoValueCheck}) (작업 850)
  * - 2026-12-27 {@link #getNameParts}를 데이터 비교({@link SQLDataCompareSide})도 씀 (작업 833)
  */
 public final class SQLUndoRowChanges {
@@ -374,13 +375,19 @@ public final class SQLUndoRowChanges {
             referrerHidden = !deletedRows.isEmpty() && SQLUndoScript.isReferrerHidden(reader, table, null);
             return;
         }
-        List<String> expressions = new ArrayList<>();
-        SQLUndoScript.addExpressions(expressions, rows.getKeyColumns());
-        if (!expressions.isEmpty()) {
+        if (!rows.getKeyColumns().isEmpty()) {
+            SQLUndoValueCheck check = new SQLUndoValueCheck(table);
+            List<String> expressions = new ArrayList<>();
+            int index = check.addExpression(expressions);
+            SQLUndoScript.addExpressions(expressions, rows.getKeyColumns());
             for (Change change : deletedRows) {
-                read(session, String.join(", ", expressions), getConditions(change.statement),
-                    (readSession, resultSet) -> change.id = rows.addRow(resultSet, 0));
+                read(session, String.join(", ", expressions), getConditions(change.statement), (readSession, resultSet) -> {
+                    check.beginRow(resultSet, 0);
+                    change.id = rows.addRow(resultSet, index, check);
+                    check.endRow();
+                });
             }
+            check.run(reader);
         }
         for (DBDDataStatementInfo statement : childDeletes.reversed()) {
             List<Condition> conditions = getConditions(statement);
@@ -482,10 +489,7 @@ public final class SQLUndoRowChanges {
     public void readRows(@NotNull DBCSession session, @NotNull Collection<String> knownUnsaved) throws DBException {
         List<Column> identity = findKey(Set.of());
         Set<Object> rows = new HashSet<>();
-        Set<Column> checkedColumns = new LinkedHashSet<>();
-        deletedRows.forEach(change -> checkedColumns.addAll(change.columns));
-        updatedRows.forEach(change -> checkedColumns.addAll(change.columns));
-        SQLUndoScript.LiteralCheck check = new SQLUndoScript.LiteralCheck(checkedColumns);
+        SQLUndoValueCheck check = new SQLUndoValueCheck(table);
         double[] size = {0};
         for (List<Change> changes : List.of(deletedRows, updatedRows)) {
             for (Change change : changes) {
@@ -513,18 +517,8 @@ public final class SQLUndoRowChanges {
                 }
             }
         }
-        SQLUndoTable.Reader reader = (text, parameters) -> {
-            List<String[]> result = new ArrayList<>();
-            execute(session, text, parameters.stream().map(name -> new Condition("", null, name)).toList(), (readSession, resultSet) -> {
-                String[] values = new String[resultSet.getMeta().getAttributes().size()];
-                for (int i = 0; i < values.length; i++) {
-                    values[i] = SQLUndoScript.readText(resultSet.getAttributeValue(i));
-                }
-                result.add(values);
-            });
-            return result;
-        };
-        check.run(table, reader);
+        SQLUndoTable.Reader reader = getReader(session);
+        check.run(reader);
         long textSize = 0;
         for (Change change : deletedRows) {
             textSize += change.values == null ? 0
@@ -551,6 +545,22 @@ public final class SQLUndoRowChanges {
         }
     }
 
+    // The rows of a query as texts
+    @NotNull
+    private static SQLUndoTable.Reader getReader(@NotNull DBCSession session) {
+        return (text, parameters) -> {
+            List<String[]> result = new ArrayList<>();
+            execute(session, text, parameters.stream().map(name -> new Condition("", null, name)).toList(), (readSession, resultSet) -> {
+                String[] values = new String[resultSet.getMeta().getAttributes().size()];
+                for (int i = 0; i < values.length; i++) {
+                    values[i] = SQLUndoScript.readText(resultSet.getAttributeValue(i));
+                }
+                result.add(values);
+            });
+            return result;
+        };
+    }
+
     private void checkNewKey(@NotNull DBCSession session, @NotNull List<Condition> conditions) throws DBException {
         read(session, "1", conditions, (readSession, resultSet) -> {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_trigger_key);
@@ -566,14 +576,10 @@ public final class SQLUndoRowChanges {
         @NotNull Change change,
         @NotNull List<Condition> conditions,
         @Nullable List<Column> identity,
-        @NotNull SQLUndoScript.LiteralCheck check
+        @NotNull SQLUndoValueCheck check
     ) throws DBException {
         List<String> expressions = new ArrayList<>();
-        boolean rowExpression = table.getRowExpression() != null;
-        if (rowExpression) {
-            expressions.add(table.getRowExpression());
-        }
-        int start = expressions.size();
+        check.addExpression(expressions);
         List<List<Column>> parts = List.of(identity == null ? List.of() : identity, change.keys, change.columns);
         List<Integer> starts = new ArrayList<>();
         for (List<Column> part : parts) {
@@ -591,15 +597,12 @@ public final class SQLUndoRowChanges {
             if (change.values != null) {
                 throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_grid_key);
             }
-            String rowKey = rowExpression ? SQLUndoScript.readText(resultSet.getAttributeValue(start - 1)) : null;
-            Map<Column, String> identityValues = SQLUndoScript.readLiterals(resultSet, starts.getFirst(), parts.getFirst(), parts.getFirst());
-            Map<Column, String> keyValues = SQLUndoScript.readLiterals(resultSet, starts.get(1), change.keys, change.keys);
-            Map<Column, String> values = SQLUndoScript.readLiterals(resultSet, starts.get(2), change.columns, List.of());
-            values.forEach((column, literal) -> {
-                if (!literal.equals(SQLUndoScript.NULL)) {
-                    check.add(rowKey, column, literal);
-                }
-            });
+            check.beginRow(resultSet, 0);
+            Map<Column, String> identityValues =
+                SQLUndoScript.readLiterals(resultSet, starts.getFirst(), parts.getFirst(), parts.getFirst(), check);
+            Map<Column, String> keyValues = SQLUndoScript.readLiterals(resultSet, starts.get(1), change.keys, change.keys, check);
+            Map<Column, String> values = SQLUndoScript.readLiterals(resultSet, starts.get(2), change.columns, List.of(), check);
+            check.endRow();
             change.keyValues = change.keys.stream().map(keyValues::get).toList();
             change.values = change.columns.stream().map(values::get).toList();
             row[0] = identity == null ? conditions.stream().map(Condition::value).map(String::valueOf).toList() : identityValues;
@@ -634,6 +637,7 @@ public final class SQLUndoRowChanges {
         int[] counts = new int[3];
         // A trigger may give a new row another key than the one it was sent with, which may be that of a changed row now
         Set<List<String>> savedKeys = new HashSet<>();
+        SQLUndoValueCheck check = new SQLUndoValueCheck(table);
         for (Change change : updatedRows.reversed()) {
             long changed = source.getChangedRows(change.statement);
             counted &= changed >= 0;
@@ -641,7 +645,7 @@ public final class SQLUndoRowChanges {
             if (!isUndone(change, changed)) {
                 continue;
             }
-            List<String> keyValues = change.keyChanged ? readKeys(session, change.keys, getNewKey(change)) : change.keyValues;
+            List<String> keyValues = change.keyChanged ? readKeys(session, change.keys, getNewKey(change), check) : change.keyValues;
             if (keyValues == null) {
                 missing.add(describe(change.keys.stream().map(Column::name).toList(), change.keyValues));
             } else {
@@ -660,7 +664,7 @@ public final class SQLUndoRowChanges {
             // The row is read back: no report is needed to know that it is there
             changedRows++;
             List<Condition> conditions = findInsertedRow(insert, source.getGeneratedValues(insert));
-            List<String> keyValues = conditions == null ? null : readKeys(session, insertKeys, conditions);
+            List<String> keyValues = conditions == null ? null : readKeys(session, insertKeys, conditions, check);
             if (keyValues == null || !savedKeys.add(keyValues)) {
                 missing.add(describe(insert));
             } else {
@@ -668,6 +672,7 @@ public final class SQLUndoRowChanges {
                 counts[0]++;
             }
         }
+        check.run(getReader(session));
         List<SQLUndoScript.Row> inserts = new ArrayList<>();
         for (Change change : deletedRows.reversed()) {
             long changed = source.getChangedRows(change.statement);
@@ -921,13 +926,21 @@ public final class SQLUndoRowChanges {
      * The literals of the key of one row, null when it is not found.
      */
     @Nullable
-    private List<String> readKeys(@NotNull DBCSession session, @NotNull List<Column> keys, @NotNull List<Condition> conditions)
-        throws DBException {
+    private List<String> readKeys(
+        @NotNull DBCSession session,
+        @NotNull List<Column> keys,
+        @NotNull List<Condition> conditions,
+        @NotNull SQLUndoValueCheck check
+    ) throws DBException {
         List<String> expressions = new ArrayList<>();
+        int index = check.addExpression(expressions);
         SQLUndoScript.addExpressions(expressions, keys);
         List<Map<Column, String>> rows = new ArrayList<>();
-        read(session, String.join(", ", expressions), conditions,
-            (readSession, resultSet) -> rows.add(SQLUndoScript.readLiterals(resultSet, 0, keys, keys)));
+        read(session, String.join(", ", expressions), conditions, (readSession, resultSet) -> {
+            check.beginRow(resultSet, 0);
+            rows.add(SQLUndoScript.readLiterals(resultSet, index, keys, keys, check));
+            check.endRow();
+        });
         return rows.size() == 1 ? keys.stream().map(rows.getFirst()::get).toList() : null;
     }
 

@@ -88,6 +88,7 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_undo_refused_key_type;
     public static String model_sql_undo_refused_key_changed;
     public static String model_sql_undo_refused_columns;
+    public static String model_sql_undo_refused_other_values;
     public static String model_sql_undo_refused_rows;
     public static String model_sql_undo_refused_size;
     public static String model_sql_undo_refused_identity;

@@ -67,6 +67,8 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 768, docs/chromite/undo-script.md "함께 지워지는 행")
  * - 2026-12-27 행 보안의 거절을 글이 아니라 {@link SQLUndoRefusedException.Reason}으로 앎 (작업 833)
+ * - 2026-12-27 서버가 가릴 수 있는 값은 키까지 읽은 자리에서 확인하고({@link SQLUndoValueCheck}), 다르면 그 테이블과 아래를 읽지 않음. 가린 키로는 다음
+ *   테이블의 행을 찾지 못한다 (작업 850)
  */
 final class SQLUndoChildRows {
 
@@ -180,7 +182,6 @@ final class SQLUndoChildRows {
         final Set<Map<Column, String>> keylessRows = new HashSet<>();
         // Those of them that the caller's own statements delete
         final Set<Map<Column, String>> keylessDeletions = new HashSet<>();
-        final List<SQLUndoScript.LiteralCheck> checks = new ArrayList<>();
         // Null until rows were found, and when it can't be read
         @Nullable
         SQLUndoTable table;
@@ -270,13 +271,14 @@ final class SQLUndoChildRows {
      * Adds a row that the statement itself deletes.
      *
      * @param index where {@link #getKeyColumns} begin
+     * @param check takes their values, in the row that it began
      * @return what tells the row apart ({@link #isCascaded}), null when nothing does
      */
     @Nullable
-    Object addRow(@NotNull DBCResultSet resultSet, int index) throws DBException {
+    Object addRow(@NotNull DBCResultSet resultSet, int index, @NotNull SQLUndoValueCheck check) throws DBException {
         Map<Column, String> keys;
         try {
-            keys = readKeys(resultSet, index, root.keyColumns);
+            keys = readKeys(resultSet, index, root.keyColumns, check);
         } catch (SQLUndoRefusedException e) {
             unreadable = true;
             return null;
@@ -329,8 +331,6 @@ final class SQLUndoChildRows {
         planUpdates();
         closeDependents();
         if (values) {
-            checkValues();
-            closeDependents();
             checkStatements();
             closeDependents();
         }
@@ -483,15 +483,20 @@ final class SQLUndoChildRows {
     }
 
     private boolean isFound(@NotNull Node child, @NotNull Deletion deletion, @NotNull String rows) throws DBException {
+        SQLUndoValueCheck check = new SQLUndoValueCheck(child.table);
         List<String> expressions = new ArrayList<>();
+        int first = check.addExpression(expressions);
         SQLUndoScript.addExpressions(expressions, child.identity);
         List<Object> ids = new ArrayList<>();
         deletion.source.read("SELECT " + String.join(", ", expressions) + rows, resultSet -> {
             while (resultSet.nextRow()) {
-                Map<Column, String> keys = readKeys(resultSet, 0, child.identity);
+                check.beginRow(resultSet, 0);
+                Map<Column, String> keys = readKeys(resultSet, first, child.identity, check);
+                check.endRow();
                 ids.add(child.identity.stream().map(keys::get).toList());
             }
         });
+        check.run(reader);
         deletion.rows = ids.size();
         return child.rows.keySet().containsAll(ids);
     }
@@ -527,27 +532,24 @@ final class SQLUndoChildRows {
         @NotNull List<Map<Column, String>> found,
         @Nullable Deletion deletion
     ) throws DBException {
-        SQLUndoScript.LiteralCheck check = new SQLUndoScript.LiteralCheck(values);
-        child.checks.add(check);
+        SQLUndoValueCheck check = new SQLUndoValueCheck(child.table);
         List<String> expressions = new ArrayList<>();
-        String rowExpression = child.table.getRowExpression();
-        if (rowExpression != null) {
-            expressions.add(rowExpression);
-        }
+        int first = check.addExpression(expressions);
         SQLUndoScript.addExpressions(expressions, values);
         SQLUndoScript.addExpressions(expressions, child.keyColumns);
         if (expressions.isEmpty()) {
             expressions.add("1");
         }
-        int first = rowExpression == null ? 0 : 1;
         long[] read = {0};
         List<Map<Column, String>> keylessRows = new ArrayList<>();
         List<Map<Column, String>> keylessDeletions = new ArrayList<>();
         source.read("SELECT " + String.join(", ", expressions) + rows, resultSet -> {
             while (resultSet.nextRow()) {
                 read[0]++;
-                Map<Column, String> literals = SQLUndoScript.readLiterals(resultSet, first, values, List.of());
-                Map<Column, String> keys = readKeys(resultSet, first + SQLUndoScript.countExpressions(values), child.keyColumns);
+                check.beginRow(resultSet, 0);
+                Map<Column, String> literals = SQLUndoScript.readLiterals(resultSet, first, values, List.of(), check);
+                Map<Column, String> keys = readKeys(resultSet, first + SQLUndoScript.countExpressions(values), child.keyColumns, check);
+                check.endRow();
                 Object id = child.identity == null ? new Object() : child.identity.stream().map(keys::get).toList();
                 if (deletion != null && child.identity == null && !child.keylessDeletions.contains(literals)) {
                     keylessDeletions.add(literals);
@@ -571,16 +573,9 @@ final class SQLUndoChildRows {
                     row.values.putAll(literals);
                 }
                 row.set.addAll(set);
-                if (rowExpression != null) {
-                    String place = SQLUndoScript.readText(resultSet.getAttributeValue(0));
-                    literals.forEach((column, literal) -> {
-                        if (!literal.equals(SQLUndoScript.NULL)) {
-                            check.add(place, column, literal);
-                        }
-                    });
-                }
             }
         });
+        check.run(reader);
         child.keylessRows.addAll(keylessRows);
         if (deletion != null) {
             deletion.rows = child.identity != null ? read[0] : values.isEmpty() ? -1 : keylessDeletions.size();
@@ -593,10 +588,15 @@ final class SQLUndoChildRows {
      * The literals of one row as WHERE compares them, {@link SQLUndoScript#NULL} for NULL.
      */
     @NotNull
-    static Map<Column, String> readKeys(@NotNull DBCResultSet resultSet, int index, @NotNull List<Column> columns) throws DBException {
+    static Map<Column, String> readKeys(
+        @NotNull DBCResultSet resultSet,
+        int index,
+        @NotNull List<Column> columns,
+        @NotNull SQLUndoValueCheck check
+    ) throws DBException {
         Map<Column, String> keys = new HashMap<>();
         for (Column column : columns) {
-            keys.put(column, SQLUndoScript.readLiteral(resultSet, index, column, true));
+            keys.put(column, SQLUndoScript.readLiteral(resultSet, index, column, true, check));
             index += SQLUndoScript.countExpressions(List.of(column));
         }
         return keys;
@@ -725,7 +725,6 @@ final class SQLUndoChildRows {
         node.unsaved = true;
         node.rows.clear();
         node.keylessRows.clear();
-        node.checks.clear();
         if (node.delete) {
             for (ForeignKey key : getReferrers(node)) {
                 if (key.isDeleteAction()) {
@@ -816,20 +815,6 @@ final class SQLUndoChildRows {
                             changed = true;
                         }
                     }
-                }
-            }
-        }
-    }
-
-    private void checkValues() throws DBException {
-        for (Node node : nodes.values()) {
-            if (node.isSaved()) {
-                try {
-                    for (SQLUndoScript.LiteralCheck check : node.checks) {
-                        check.run(node.table, reader);
-                    }
-                } catch (SQLUndoRefusedException e) {
-                    node.unsaved = true;
                 }
             }
         }
