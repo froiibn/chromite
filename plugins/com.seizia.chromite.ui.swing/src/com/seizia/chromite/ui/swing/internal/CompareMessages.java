@@ -44,6 +44,8 @@ public class CompareMessages extends NLS {
     public static String compare_label_database;
     public static String compare_label_schema;
     public static String compare_choose_connection;
+    public static String compare_choose_database;
+    public static String compare_choose_schema;
     public static String compare_none;
     public static String compare_swap;
     public static String compare_swap_tip;
@@ -100,6 +102,7 @@ public class CompareMessages extends NLS {
     public static String compare_failed;
     public static String compare_script_failed;
     public static String compare_read_failed;
+    public static String compare_missing;
 
     // Data Compare (DataComparePanel)
     public static String compare_data_title;
