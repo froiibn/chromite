@@ -638,6 +638,34 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 | Oracle(`/` 블록, 패키지, 트리거, `q'[…]'`), SQL Server(`GO`, `BEGIN … END`, TRY/CATCH), MariaDB(`DELIMITER`, `BEGIN;`, 루틴) 스크립트 | 12·5·13문장 | 문장 목록과 줄마다 고른 문장이 바이트까지 같음 |
 | 다시 연결한 뒤 | — | 같은 나누기 |
 
+### 본문의 CASE … END와 문장 나누기 (2026-12-28)
+
+**결함(작업 963):** `BEGIN … END` 안에 `CASE … END`가 있으면 그 `END`가 `BEGIN`을 닫았다. 그 뒤 첫 `;`에서 문장이 끝나고 본문의 나머지가 따로 실행되는 문장이 됐다.
+
+```sql
+IF 1 = 2
+BEGIN
+  SELECT CASE WHEN 1 = 1 THEN 1 END;
+  DELETE FROM t WHERE id > 1;
+END
+```
+
+첫 조각은 오류 102로 실패한다. "오류가 나면 계속"이면 조건과 관계없이 `DELETE`가 실행됐고, 현재 문장(Ctrl+Enter)은 커서가 `DELETE` 위에 있으면 그것만 실행했다.
+
+**근본 원인:** `END`가 블록 끝 낱말인데 `CASE`는 블록 낱말이 아닌 방언이 많다(`getBlockBoundStrings`에 `BEGIN`/`END`만 있는 SQL Server, Sybase, Firebird, Snowflake와 기본 규칙을 쓰는 방언).
+파서는 `END`마다 블록 하나를 닫는데 연 것 가운데 `CASE`는 세지 않았다.
+
+**고친 것(`SQLScriptParser.parseQueryImpl`):**
+
+- 이런 방언에서만(`isCaseEndedLikeBlock`) 열린 블록이나 괄호 안의 `CASE`를 센다. 그 `END`는 `CASE`를 닫는다. 열린 것이 없으면 닫힐 것도 없으므로 세지 않는다. `CASE`를 블록 낱말로 가진 방언과
+  블록이 없는 방언은 이 길에 닿지 않는다.
+- `WHEN`이 뒤따르지 않은 `CASE`는 이름이다(별칭 `AS case`, `[case]`, 레이블 `case:`). `t.case`와 `END CASE`의 `CASE`도 세지 않는다.
+- 끝나지 않은 `CASE`(입력 중이거나 `END`를 빠뜨림)가 뒤의 문장을 삼키지 않는다. 식에는 `;`가 없으므로 `;`나 닫는 괄호가 오면 센 것을 버린다. 절차 언어의 `CASE` 문(`;`·`BEGIN`·`THEN`·`ELSE`·`DO`·`LOOP` 뒤)만
+  `;`를 넘어 `END CASE`까지 간다.
+- T-SQL에서 `END` 바로 뒤의 `BEGIN`은 새 블록이다(`IF @x = CASE … END BEGIN …`). 전에는 `END CASE`·`END LOOP` 꼴로 보아 블록으로 세지 않아서 그 본문이 첫 `;`에서 나뉘었다.
+- `GO`는 끝나지 않은 블록도 끝내고 그 배치는 그대로 보내 서버가 오류를 말하게 한다. 전에는 `END`가 빠진 블록이 `GO`를 넘어 뒤의 배치까지 삼켰고, 블록으로 시작한 스크립트이면 아무것도 보내지 않으면서
+  오류도 없었다.
+
 ### SQLite 스크립트 나누기: 트리거 본문 (2026-12-27)
 
 **결함(작업 862):** SQLite의 `CREATE TRIGGER … BEGIN …; …; END`가 본문의 `;`마다 나뉘었다. 첫 조각은 `incomplete input`으로 실패하지만 나머지는 따로
@@ -892,3 +920,5 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
   영향받을 수 있는 기능: SQL 스크립트 작업의 직접 실행과 예약 실행
 - 2026-12-27 SQL 스크립트 작업의 실패 글이 포함한 파일과 줄을 말함(작업 928, `chromite/task-928-included-file-in-error`, 위 "`@include`"). 전에는 작업의 스크립트만 있어
   다른 파일에서 문장을 찾게 했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL 스크립트 작업의 실패 글과 로그, 쿼리 창 오류의 줄·열과 Go to Error
+- 2026-12-28 `BEGIN … END` 안의 `CASE … END`가 본문을 나누지 않고, `GO`가 끝나지 않은 블록을 끝냄(작업 963, `chromite/task-963a-case-end`, 위 "본문의 CASE … END와 문장 나누기"). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 블록 규칙이 `BEGIN`/`END`인 방언(SQL Server, Sybase, Firebird, Snowflake, 기본 규칙을 쓰는 방언)의 스크립트 실행, 현재 문장, SQL 스크립트 작업
