@@ -41,6 +41,7 @@ import com.seizia.chromite.model.sql.exec.SQLUndoTable.Key;
 import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
@@ -52,9 +53,12 @@ import org.jkiss.utils.CommonUtils;
 import java.io.IOException;
 import java.io.Writer;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +75,10 @@ import java.util.Set;
  *     {@code JDBCTable}과 같은 글과 바인딩)으로 서버에서 읽는다. 그래야 읽은 행이 저장이 바꿀 행이다.</li>
  *     <li>문장은 저장이 실행한 순서의 거꾸로다. 저장이 지나온 상태는 모두 서버가 받아들인 상태이므로, 행 사이에서 자리를 바꾼 유니크 값도 자기 참조도
  *     따로 순서를 정할 필요가 없다. 그래서 다른 문장의 연쇄 동작이 바꿀 열을 함께 고친 저장은 거절한다: 그 열의 원래 값은 문장 사이에 달라진다.</li>
+ *     <li>지운 행의 INSERT는 맨 뒤다. 함께 지워지거나 저장이 따로 지운 자식 행({@link SQLUndoChildRows})이 있으면 부모부터 넣고, 비워진 참조를 그다음에
+ *     되돌린다. 저장이 고친 행의 테이블에서 다른 행도 지워지거나 비워지면 거절한다: 고친 행의 원래 참조가 부모보다 먼저 돌아올 수 있다.</li>
+ *     <li>스크립트에 넣지 못하는 자식 테이블은 저장 확인이 알린 것만 넘어간다. 저장하면서 새로 알게 되면 저장을 실패시킨다: 사용자가 모르는 채
+ *     빠지면 안 된다.</li>
  *     <li>저장이 바꾸지 않는 키가 있으면 그 키로 행을 찾는다. 없으면 저장한 뒤의 새 키를 서버에서 읽는다. 읽지 못한 행은 스크립트에 넣지 않고
  *     머리글에 적는다.</li>
  *     <li>연쇄 동작이 바꿀 수 있는 열이 든 키는 어느 행에도 쓰지 않는다. 다른 행의 문장을 되돌리는 동안 그 키가 달라진다.</li>
@@ -84,7 +92,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 766, docs/chromite/undo-script.md "결과 표의 저장")
- * - 2026-12-27 자기 참조의 ON DELETE 동작이 있는 테이블의 삭제를 여기서 거절함 (작업 768)
+ * - 2026-12-27 외래 키의 ON DELETE로 함께 지워지거나 바뀌는 행과, 저장이 자기 문장으로 지우는 자식 행("자식 행도 삭제")도 되돌림. 전에는 앞의 것을
+ *   알리지 않았고, 자기 참조의 동작과 "자식 행도 삭제"는 거절했다 (작업 768)
  */
 public final class SQLUndoRowChanges {
 
@@ -121,8 +130,9 @@ public final class SQLUndoRowChanges {
      * @param rows        rows that it brings back; without any there is no file
      * @param changedRows rows that the save changed as far as the database reported, negative when it did not
      * @param missingRows changed rows that are not in the script because their new key could not be read
+     * @param unsavedTables other tables whose rows the script does not bring back
      */
-    public record Saved(long rows, long changedRows, int missingRows) {
+    public record Saved(long rows, long changedRows, int missingRows, @NotNull List<String> unsavedTables) {
     }
 
     /**
@@ -152,6 +162,9 @@ public final class SQLUndoRowChanges {
         @Nullable
         List<String> values;
         List<String> keyValues = List.of();
+        // Tells a deleted row apart (SQLUndoChildRows), null when that is not needed
+        @Nullable
+        Object id;
 
         Change(@NotNull DBDDataStatementInfo statement, @NotNull List<Column> columns, @NotNull List<Column> keys, boolean keyChanged) {
             this.statement = statement;
@@ -170,6 +183,14 @@ public final class SQLUndoRowChanges {
     private SQLUndoTable table;
     private final List<Change> deletedRows = new ArrayList<>();
     private final List<Change> updatedRows = new ArrayList<>();
+    // The save's deletes of child rows, in their order
+    private final List<DBDDataStatementInfo> childDeletes = new ArrayList<>();
+    private DBSEntity entity;
+    // Null when the deletes do nothing to rows of other statements
+    @Nullable
+    private SQLUndoChildRows childRows;
+    private final Map<DBDDataStatementInfo, SQLUndoChildRows.Deletion> deletions = new LinkedHashMap<>();
+    private boolean referrerHidden;
     private List<Column> insertKeys = List.of();
     private int staleRows;
     private int goneRows;
@@ -192,6 +213,7 @@ public final class SQLUndoRowChanges {
      * Reads the catalog in the session of the save, before the save begins its transaction, and decides whether a script can be
      * made. The statements are those of the save, in the order they run: deletes, inserts, updates.
      *
+     * @param findChildRows also read the rows of other tables that go along with the deleted ones, for {@link #getChildRows}
      * @throws SQLUndoRefusedException when it can't
      */
     @NotNull
@@ -201,7 +223,8 @@ public final class SQLUndoRowChanges {
         @NotNull List<? extends DBDDataStatementInfo> deletes,
         @NotNull List<? extends DBDDataStatementInfo> inserts,
         @NotNull List<? extends DBDDataStatementInfo> updates,
-        @NotNull Source source
+        @NotNull Source source,
+        boolean findChildRows
     ) throws DBException {
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
         if (txnManager == null || !txnManager.isSupportsTransactions()) {
@@ -209,7 +232,12 @@ public final class SQLUndoRowChanges {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_no_transactions);
         }
         SQLUndoRowChanges changes = new SQLUndoRowChanges(context.getDataSource(), deletes, inserts, updates, source);
-        SQLAffectedRowsPreview.Result result = SQLAffectedRowsPreview.read(context, monitor, changes::plan);
+        SQLAffectedRowsPreview.Result result = SQLAffectedRowsPreview.read(context, monitor, (session, reader) -> {
+            changes.plan(reader);
+            if (findChildRows) {
+                changes.readChildRows(session, reader, 0, 0);
+            }
+        });
         String refusal = switch (result.status()) {
             case DONE -> null;
             case OPEN_TRANSACTION -> throw refuseOpenTransaction();
@@ -235,13 +263,20 @@ public final class SQLUndoRowChanges {
         return new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_open_transaction);
     }
 
+    /**
+     * What {@link #create} or {@link #readRows} found of the rows that go along with the deleted ones.
+     */
+    @NotNull
+    public SQLUndoScript.ChildRows getChildRows() {
+        return childRows == null ? SQLUndoScript.ChildRows.NONE : childRows.getChildRows();
+    }
+
     private void plan(@NotNull SQLUndoTable.Reader reader) throws DBException {
-        SQLUndoScript.checkCount((long) deletes.size() + inserts.size() + updates.size());
-        DBSEntity entity = null;
         for (List<? extends DBDDataStatementInfo> statements : List.of(deletes, inserts, updates)) {
             for (DBDDataStatementInfo statement : statements) {
                 if (statement.isCascade()) {
-                    throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_child_rows);
+                    childDeletes.add(statement);
+                    continue;
                 }
                 if (entity != null && entity != statement.getEntity()) {
                     throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_tables);
@@ -252,6 +287,7 @@ public final class SQLUndoRowChanges {
         if (entity == null) {
             throw SQLUndoTable.refuseTable();
         }
+        SQLUndoScript.checkCount(countRows());
         SQLDialect dialect = dataSource.getSQLDialect();
         String name = DBUtils.getObjectFullName(entity, DBPEvaluationContext.DML);
         table = SQLUndoTable.read(dialect, reader,
@@ -263,11 +299,11 @@ public final class SQLUndoRowChanges {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_conflict);
         }
         if (!deletes.isEmpty()) {
-            if (table.selfReferences.stream().anyMatch(reference -> SQLUndoTable.isAction(reference.onDelete()))) {
-                throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_cascade);
-            }
             List<Column> columns = checkColumns(table.columns.stream().filter(Column::written).toList());
             for (DBDDataStatementInfo statement : deletes) {
+                if (statement.isCascade()) {
+                    continue;
+                }
                 checkKey(statement);
                 deletedRows.add(new Change(statement, columns, List.of(), false));
             }
@@ -314,6 +350,75 @@ public final class SQLUndoRowChanges {
         if (!inserts.isEmpty()) {
             insertKeys = SQLUndoScript.getKeyColumns(table, followingColumns);
         }
+    }
+
+    // The rows of the result
+    private long countRows() {
+        return (long) deletes.size() - childDeletes.size() + inserts.size() + updates.size();
+    }
+
+    /**
+     * Reads the rows that go along with the deleted ones: by ON DELETE, and by the save's own statements for child rows.
+     *
+     * @param size     the size of the values of the save's rows
+     * @param textSize the size of the INSERTs of its deleted rows
+     */
+    private void readChildRows(@NotNull DBCSession session, @NotNull SQLUndoTable.Reader reader, double size, long textSize)
+        throws DBException {
+        childRows = null;
+        deletions.clear();
+        SQLUndoChildRows rows = deletedRows.isEmpty() ? null
+            : SQLUndoChildRows.create(dataSource, reader, table, !childDeletes.isEmpty());
+        if (rows == null) {
+            referrerHidden = !deletedRows.isEmpty() && SQLUndoScript.isReferrerHidden(reader, table, null);
+            return;
+        }
+        List<String> expressions = new ArrayList<>();
+        SQLUndoScript.addExpressions(expressions, rows.getKeyColumns());
+        if (!expressions.isEmpty()) {
+            for (Change change : deletedRows) {
+                read(session, String.join(", ", expressions), getConditions(change.statement),
+                    (readSession, resultSet) -> change.id = rows.addRow(resultSet, 0));
+            }
+        }
+        for (DBDDataStatementInfo statement : childDeletes.reversed()) {
+            List<Condition> conditions = getConditions(statement);
+            deletions.put(statement, new SQLUndoChildRows.Deletion(getChildParts(statement.getEntity()), getText(conditions),
+                (text, resultReader) -> execute(session, text, conditions, resultReader)));
+        }
+        rows.read((text, resultReader) -> execute(session, text, List.of(), resultReader),
+            countRows(), size, textSize, true, List.copyOf(deletions.values()));
+        if (session.getProgressMonitor().isCanceled()) {
+            // A table that can't be read is left out, which must not hide a cancel
+            throw canceled();
+        }
+        if (!rows.isTransactional()) {
+            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_engine);
+        }
+        if (!updates.isEmpty() && rows.isOwnTableAffected()) {
+            // The original values of a changed row would come back before the row that it refers to
+            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_cascade);
+        }
+        referrerHidden = SQLUndoScript.isReferrerHidden(reader, table, rows);
+        childRows = rows;
+    }
+
+    /**
+     * The name of a child table as the catalog has it.
+     */
+    @NotNull
+    private List<String> getChildParts(@NotNull DBSEntity child) throws DBException {
+        DBSObject container = child.getParentObject();
+        DBSObject tableContainer = entity.getParentObject();
+        List<String> parts = new ArrayList<>(table.parts);
+        parts.set(parts.size() - 1, child.getName());
+        if (container != tableContainer) {
+            if (container == null || tableContainer == null || container.getParentObject() != tableContainer.getParentObject()) {
+                throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_child_rows);
+            }
+            parts.set(parts.size() - 2, container.getName());
+        }
+        return List.copyOf(parts);
     }
 
     @Nullable
@@ -369,8 +474,11 @@ public final class SQLUndoRowChanges {
 
     /**
      * Reads the rows that the save will change or delete.
+     *
+     * @param knownUnsaved the tables that the user was told the script does not bring back
+     *                     ({@link SQLUndoScript.ChildRows#unsaved})
      */
-    public void readRows(@NotNull DBCSession session) throws DBException {
+    public void readRows(@NotNull DBCSession session, @NotNull Collection<String> knownUnsaved) throws DBException {
         List<Column> identity = findKey(Set.of());
         Set<Object> rows = new HashSet<>();
         Set<Column> checkedColumns = new LinkedHashSet<>();
@@ -380,7 +488,7 @@ public final class SQLUndoRowChanges {
         double[] size = {0};
         for (List<Change> changes : List.of(deletedRows, updatedRows)) {
             for (Change change : changes) {
-                List<Condition> conditions = change.statement.getKeyAttributes().stream().map(this::createCondition).toList();
+                List<Condition> conditions = getConditions(change.statement);
                 Set<Column> readColumns = new LinkedHashSet<>(change.keys);
                 readColumns.addAll(change.columns);
                 String sizes = SQLUndoScript.getSizeExpressions(List.copyOf(readColumns));
@@ -404,7 +512,7 @@ public final class SQLUndoRowChanges {
                 }
             }
         }
-        check.run(table, (text, parameters) -> {
+        SQLUndoTable.Reader reader = (text, parameters) -> {
             List<String[]> result = new ArrayList<>();
             execute(session, text, parameters.stream().map(name -> new Condition("", null, name)).toList(), (readSession, resultSet) -> {
                 String[] values = new String[resultSet.getMeta().getAttributes().size()];
@@ -414,7 +522,19 @@ public final class SQLUndoRowChanges {
                 result.add(values);
             });
             return result;
-        });
+        };
+        check.run(table, reader);
+        long textSize = 0;
+        for (Change change : deletedRows) {
+            textSize += change.values == null ? 0
+                : table.getInsert(change.columns, change.values).getBytes(StandardCharsets.UTF_8).length + 2;
+        }
+        readChildRows(session, reader, size[0], textSize);
+        List<String> unsaved = getChildRows().unsaved();
+        if (!knownUnsaved.containsAll(unsaved)) {
+            throw new SQLUndoRefusedException(
+                NLS.bind(ModelSQLMessages.model_sql_undo_refused_unsaved_tables, String.join(", ", unsaved)));
+        }
         if (table.triggers) {
             for (DBDDataStatementInfo insert : inserts) {
                 List<Condition> conditions = findInsertedRow(insert, List.of());
@@ -547,30 +667,90 @@ public final class SQLUndoRowChanges {
                 counts[0]++;
             }
         }
+        List<SQLUndoScript.Row> inserts = new ArrayList<>();
         for (Change change : deletedRows.reversed()) {
             long changed = source.getChangedRows(change.statement);
+            if (changed == 0 && change.id != null && childRows.isCascaded(change.id)) {
+                // It was gone with another row of the save
+                changed = 1;
+            }
             counted &= changed >= 0;
             changedRows += changed;
             if (isUndone(change, changed)) {
-                statements.add(table.getInsert(change.columns, change.values));
+                Map<Column, String> values = new HashMap<>();
+                for (int i = 0; i < change.columns.size(); i++) {
+                    values.put(change.columns.get(i), change.values.get(i));
+                }
+                inserts.add(new SQLUndoScript.Row(table, table.getInsert(change.columns, change.values), SQLUndoScript.getValuesByName(values)));
                 counts[2]++;
+            } else if (change.values != null && childRows != null) {
+                throw refuseChanged();
             }
         }
-        Saved saved = new Saved(statements.size(), counted ? changedRows : -1, missing.size());
-        if (statements.isEmpty()) {
+        checkDeletions();
+        Saved saved = new Saved((long) statements.size() + inserts.size(), counted ? changedRows : -1, missing.size(), getChildRows().unsaved());
+        if (saved.rows() == 0) {
             return saved;
         }
+        boolean parentsFirst = true;
+        if (childRows != null) {
+            List<SQLUndoScript.Row> sorted = new ArrayList<>();
+            for (SQLUndoChildRows.Group group : childRows.getInserts(inserts)) {
+                List<SQLUndoScript.Row> rows = SQLUndoScript.sortParentsFirst(group.rows(), group.links());
+                // The save deleted its own rows one by one in the other direction
+                parentsFirst &= rows != null || inserts.containsAll(group.rows());
+                sorted.addAll(rows != null ? rows : group.rows());
+            }
+            inserts = sorted;
+        }
         try (Writer writer = output.open(table.name, KIND)) {
-            SQLUndoScript.ScriptWriter script = new SQLUndoScript.ScriptWriter(dataSource, table, writer, counts[2] > 0);
-            script.begin(getHeadLines(counts, saved, missing));
+            SQLUndoScript.ScriptWriter script =
+                new SQLUndoScript.ScriptWriter(dataSource, table, writer, childRows == null && counts[2] > 0);
+            script.begin(getHeadLines(counts, saved, missing, parentsFirst));
             for (String statement : statements) {
                 script.addStatement(statement);
+            }
+            for (SQLUndoScript.Row row : inserts) {
+                if (childRows != null) {
+                    script.changeTable(row.table());
+                }
+                script.addStatement(row.statement());
+            }
+            if (childRows != null) {
+                script.changeTable(null);
+                for (SQLUndoScript.Row row : childRows.getUpdates()) {
+                    script.addStatement(row.statement());
+                }
             }
             script.end();
         } catch (IOException e) {
             throw new DBException(CommonUtils.notEmpty(e.getMessage()), e);
         }
         return saved;
+    }
+
+    // The save's own deletes of child rows must have deleted what was read
+    private void checkDeletions() throws DBException {
+        // By table: a row without a key may match several statements, and the first one deletes it
+        Map<List<String>, Long> differences = new HashMap<>();
+        Set<List<String>> unknown = new HashSet<>();
+        for (Map.Entry<DBDDataStatementInfo, SQLUndoChildRows.Deletion> entry : deletions.entrySet()) {
+            long changed = source.getChangedRows(entry.getKey());
+            SQLUndoChildRows.Deletion deletion = entry.getValue();
+            differences.merge(deletion.getParts(), changed - deletion.getRows(), Long::sum);
+            if (changed < 0 || deletion.getRows() < 0 || childRows.hasTriggers(deletion)) {
+                unknown.add(deletion.getParts());
+            }
+        }
+        differences.keySet().removeAll(unknown);
+        if (differences.values().stream().anyMatch(difference -> difference != 0)) {
+            throw refuseChanged();
+        }
+    }
+
+    @NotNull
+    private static SQLUndoRefusedException refuseChanged() {
+        return new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_changed);
     }
 
     private boolean isUndone(@NotNull Change change, long changedRows) {
@@ -590,9 +770,15 @@ public final class SQLUndoRowChanges {
     }
 
     @NotNull
-    private List<String> getHeadLines(@NotNull int[] counts, @NotNull Saved saved, @NotNull List<String> missing) {
+    private List<String> getHeadLines(
+        @NotNull int[] counts,
+        @NotNull Saved saved,
+        @NotNull List<String> missing,
+        boolean parentsFirst
+    ) {
         List<String> lines = SQLUndoScript.getHeadLines(dataSource, table);
         lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_grid, new Object[]{counts[0], counts[1], counts[2]}));
+        SQLUndoScript.addChildLines(lines, getChildRows(), referrerHidden);
         if (!missing.isEmpty()) {
             lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_missing, missing.size()));
             for (String row : missing.subList(0, Math.min(missing.size(), MAX_LISTED_ROWS))) {
@@ -613,7 +799,11 @@ public final class SQLUndoRowChanges {
         } else if (saved.changedRows() != saved.rows() + saved.missingRows()) {
             lines.add(NLS.bind(ModelSQLMessages.model_sql_undo_header_count, saved.rows(), saved.changedRows()));
         }
-        SQLUndoScript.addLimitLines(lines, table.triggers, counts[0] + counts[1] > 0);
+        SQLUndoScript.addLimitLines(lines, table.triggers || childRows != null && childRows.hasTriggers(false),
+            counts[0] + counts[1] > 0 || childRows != null && childRows.hasTriggers(true));
+        if (!parentsFirst) {
+            lines.add(ModelSQLMessages.model_sql_undo_header_order);
+        }
         if (counts[0] > 0) {
             lines.add(ModelSQLMessages.model_sql_undo_header_added);
         }
@@ -702,6 +892,17 @@ public final class SQLUndoRowChanges {
         return null;
     }
 
+    // How the save finds the rows of a statement
+    @NotNull
+    private List<Condition> getConditions(@NotNull DBDDataStatementInfo statement) {
+        return statement.getKeyAttributes().stream().map(this::createCondition).toList();
+    }
+
+    @NotNull
+    private static String getText(@NotNull List<Condition> conditions) {
+        return String.join(" AND ", conditions.stream().map(Condition::text).toList());
+    }
+
     /**
      * A key column as the save compares it (JDBCTable).
      */
@@ -734,8 +935,20 @@ public final class SQLUndoRowChanges {
         @NotNull List<Condition> conditions,
         @NotNull RowReader reader
     ) throws DBException {
-        execute(session, "SELECT " + expressions + " FROM " + table.fullName + " WHERE "
-            + String.join(" AND ", conditions.stream().map(Condition::text).toList()), conditions, reader);
+        execute(session, "SELECT " + expressions + " FROM " + table.fullName + " WHERE " + getText(conditions), conditions, reader);
+    }
+
+    private static void execute(
+        @NotNull DBCSession session,
+        @NotNull String text,
+        @NotNull List<Condition> conditions,
+        @NotNull RowReader reader
+    ) throws DBException {
+        execute(session, text, conditions, resultSet -> {
+            while (resultSet.nextRow()) {
+                reader.read(resultSet.getSession(), resultSet);
+            }
+        });
     }
 
     /**
@@ -745,7 +958,7 @@ public final class SQLUndoRowChanges {
         @NotNull DBCSession session,
         @NotNull String text,
         @NotNull List<Condition> conditions,
-        @NotNull RowReader reader
+        @NotNull SQLAffectedRowsPreview.ResultReader reader
     ) throws DBException {
         DBRProgressMonitor monitor = session.getProgressMonitor();
         if (monitor.isCanceled()) {
@@ -766,8 +979,8 @@ public final class SQLUndoRowChanges {
                 }
                 if (statement.executeStatement()) {
                     try (DBCResultSet resultSet = statement.openResultSet()) {
-                        while (resultSet != null && resultSet.nextRow()) {
-                            reader.read(readSession, resultSet);
+                        if (resultSet != null) {
+                            reader.read(resultSet);
                         }
                     }
                 }

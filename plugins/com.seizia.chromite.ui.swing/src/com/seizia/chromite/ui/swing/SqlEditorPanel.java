@@ -3262,7 +3262,7 @@ final class SqlEditorPanel extends JPanel {
             DefaultObjectNames names = getDefaultNames(session.getExecutionContext());
             List<String> unsavedTables = undoScript.getUnsavedTables();
             String unsaved = unsavedTables.isEmpty() ? "" //$NON-NLS-1$
-                : NLS.bind(EditorMessages.editor_sql_undo_unsaved_tables, String.join(", ", unsavedTables)); //$NON-NLS-1$ //$NON-NLS-2$
+                : SqlConfirmDialog.describeUnsavedTables(unsavedTables);
             if (undoScript.isReported(rows)) {
                 return new UndoOutcome(file, NLS.bind(EditorMessages.editor_sql_undo_saved, undoScript.getRows())
                     + (unsaved.isEmpty() ? "" : ". " + unsaved), false, names); //$NON-NLS-1$ //$NON-NLS-2$

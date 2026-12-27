@@ -44,6 +44,7 @@ import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.sql.SQLQueryContainer;
+import com.seizia.chromite.model.sql.exec.SQLUndoScript;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -266,6 +267,7 @@ import java.util.function.Consumer;
  *   docs/chromite/undo-script.md "결과 표의 저장")
  * - 2026-12-27 저장 트랜잭션이 커밋 전에 끊기면 "앞에 보낸 것은 저장되었을 수 있다"는 글을 붙이지 않음: 커밋하지 않은 것은 저장되지 않는다 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 저장 확인의 확인란 아래에 외래 키로 함께 지워지거나 바뀔 행과, 되돌리기 스크립트에 행이 없는 테이블을 보임 (작업 768)
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1817,12 +1819,25 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
-     * Shows why the last script job found that no undo script can be made, or that one can.
+     * Shows why the last script job found that no undo script can be made, or that one can and what becomes of the rows of
+     * other tables.
      */
     private static void showUndoRefusal(@NotNull ResultSetEditPersister persister, @NotNull UndoScriptRow undoRow) {
         String refusal = persister.getUndoRefusal();
         undoRow.setBox(refusal == null, refusal == null && UndoScripts.isSaving());
-        undoRow.showLine(refusal, false);
+        SQLUndoScript.ChildRows childRows = persister.getUndoChildRows();
+        List<String> texts = new ArrayList<>();
+        if (refusal != null) {
+            texts.add(refusal);
+        }
+        String others = SqlConfirmDialog.describeChildRows(childRows);
+        if (others != null) {
+            texts.add(others);
+        }
+        if (!childRows.unsaved().isEmpty()) {
+            texts.add(SqlConfirmDialog.describeUnsavedTables(childRows.unsaved()));
+        }
+        undoRow.showLine(texts.isEmpty() ? null : String.join(" · ", texts), !childRows.unsaved().isEmpty()); //$NON-NLS-1$
     }
 
     /**

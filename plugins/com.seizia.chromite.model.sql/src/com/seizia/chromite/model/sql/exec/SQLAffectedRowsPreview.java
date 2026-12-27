@@ -232,7 +232,7 @@ public final class SQLAffectedRowsPreview {
      * Reads for changes that are no statement of the user ({@link #read}).
      */
     interface ReadAction {
-        void run(@NotNull SQLUndoTable.Reader reader) throws DBException;
+        void run(@NotNull DBCSession session, @NotNull SQLUndoTable.Reader reader) throws DBException;
     }
 
     private final DBCExecutionContext context;
@@ -316,7 +316,7 @@ public final class SQLAffectedRowsPreview {
     static Result read(@NotNull DBCExecutionContext context, @NotNull DBRProgressMonitor monitor, @NotNull ReadAction action) {
         SQLAffectedRowsPreview preview = new SQLAffectedRowsPreview(context);
         return preview.start(monitor, () -> preview.runInSession(monitor, session -> {
-            action.run(preview.getReader(session));
+            action.run(session, preview.getReader(session));
             return new Result(Status.DONE, null);
         }));
     }

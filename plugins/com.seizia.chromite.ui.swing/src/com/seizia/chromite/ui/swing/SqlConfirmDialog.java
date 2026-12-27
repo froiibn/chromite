@@ -551,8 +551,28 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
     }
 
     @NotNull
-    private static String describeUnsavedTables(@NotNull List<String> tables) {
+    static String describeUnsavedTables(@NotNull List<String> tables) {
         return NLS.bind(EditorMessages.editor_sql_undo_unsaved_tables, String.join(", ", tables)); //$NON-NLS-1$
+    }
+
+    /**
+     * The rows of other tables that go along with the deleted ones, null when there are none.
+     */
+    @Nullable
+    static String describeChildRows(@NotNull SQLUndoScript.ChildRows childRows) {
+        List<String> texts = new ArrayList<>();
+        if (!childRows.deleted().isEmpty()) {
+            texts.add(NLS.bind(EditorMessages.editor_sql_affected_child_deleted, join(childRows.deleted())));
+        }
+        if (!childRows.changed().isEmpty()) {
+            texts.add(NLS.bind(EditorMessages.editor_sql_affected_child_changed, join(childRows.changed())));
+        }
+        return texts.isEmpty() ? null : String.join(" · ", texts); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private static String join(@NotNull List<SQLUndoScript.TableRows> tables) {
+        return String.join(", ", tables.stream().map(SQLUndoScript.TableRows::toString).toList()); //$NON-NLS-1$
     }
 
     @NotNull
@@ -755,26 +775,15 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
             if (saving) {
                 return;
             }
-            List<String> texts = new ArrayList<>();
-            if (!childRows.deleted().isEmpty()) {
-                texts.add(NLS.bind(EditorMessages.editor_sql_affected_child_deleted, join(childRows.deleted())));
-            }
-            if (!childRows.changed().isEmpty()) {
-                texts.add(NLS.bind(EditorMessages.editor_sql_affected_child_changed, join(childRows.changed())));
-            }
-            if (!texts.isEmpty()) {
-                childLine.setText(String.join(" · ", texts)); //$NON-NLS-1$
-                childLine.setToolTipText(childLine.getText());
+            String text = describeChildRows(childRows);
+            if (text != null) {
+                childLine.setText(text);
+                childLine.setToolTipText(text);
                 childLine.setVisible(true);
             }
             unsavedTables = childRows.unsaved();
             showUnsavedTables();
             validateWindow();
-        }
-
-        @NotNull
-        private static String join(@NotNull List<SQLUndoScript.TableRows> tables) {
-            return String.join(", ", tables.stream().map(SQLUndoScript.TableRows::toString).toList()); //$NON-NLS-1$
         }
 
         private void showUnsavedTables() {

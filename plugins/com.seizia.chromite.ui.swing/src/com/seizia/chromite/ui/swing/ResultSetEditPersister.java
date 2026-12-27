@@ -64,6 +64,7 @@ import com.seizia.chromite.model.sql.RowDataReceiver;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLUndoRefusedException;
 import com.seizia.chromite.model.sql.exec.SQLUndoRowChanges;
+import com.seizia.chromite.model.sql.exec.SQLUndoScript;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSDocumentContainer;
@@ -189,6 +190,8 @@ import java.util.function.Consumer;
  *   (작업 798, docs/chromite/swing-grid-editing.md "새 행의 생성된 키와 행 위치", "키가 한 행을 가리키지 않을 때")
  * - 2026-12-27 자동 커밋의 저장이 연결을 잃으면 다음 세션도 자동 커밋으로 열리고 수동 커밋으로 남았다는 글이 나오지 않음.
  *   저장이 잠시 끈 자동 커밋이 꺼진 채 남았다 (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-27 되돌리기 스크립트에 행이 없는 테이블을 미리 보기 Job이 알아내 저장 확인에 넘기고({@link #getUndoChildRows}), 저장한 뒤의 메시지에도 적음
+ *   (작업 768)
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -276,6 +279,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     // Why no undo script can be made, as the last script job found
     @Nullable
     private volatile String undoRefusal;
+    // What the last script job found of the rows of other tables
+    private volatile SQLUndoScript.ChildRows undoChildRows = SQLUndoScript.ChildRows.NONE;
     // Set while a save that makes an undo script runs
     @Nullable
     private SQLUndoRowChanges undoChanges;
@@ -367,6 +372,15 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     }
 
     /**
+     * After a {@link #createScriptJob script job}: the rows of other tables that go along with the deleted ones, as far as an undo
+     * script was asked for. The save makes no script that lacks more tables than these.
+     */
+    @NotNull
+    SQLUndoScript.ChildRows getUndoChildRows() {
+        return undoChildRows;
+    }
+
+    /**
      * Creates the job that makes the statements of the save without running them; {@link #getScript} gives them when
      * it is over. Same settings as {@link #createSaveJob}, so the preview shows what the save runs.
      */
@@ -383,6 +397,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                     return e;
                 }
                 Throwable error = super.executeUpdate(monitor, options);
+                undoChildRows = SQLUndoScript.ChildRows.NONE;
                 undoRefusal = error == null && undoScript ? checkUndoScript(monitor) : null;
                 return error;
             }
@@ -392,7 +407,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     @Nullable
     private String checkUndoScript(@NotNull DBRProgressMonitor monitor) {
         try {
-            createUndoChanges(monitor);
+            undoChildRows = createUndoChanges(monitor, true).getChildRows();
             return null;
         } catch (SQLUndoRefusedException e) {
             return e.getMessage();
@@ -403,9 +418,9 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     }
 
     @NotNull
-    private SQLUndoRowChanges createUndoChanges(@NotNull DBRProgressMonitor monitor) throws DBException {
+    private SQLUndoRowChanges createUndoChanges(@NotNull DBRProgressMonitor monitor, boolean findChildRows) throws DBException {
         return SQLUndoRowChanges.create(monitor, model.getExecutionContext(), deleteStatements, insertStatements, updateStatements,
-            new UndoSource());
+            new UndoSource(), findChildRows);
     }
 
     /**
@@ -564,7 +579,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         }
         session.getProgressMonitor().subTask(EditorMessages.editor_sql_undo_saving);
         try {
-            undoChanges.readRows(session);
+            undoChanges.readRows(session, undoChildRows.unsaved());
         } catch (DBException e) {
             throw wrapUndoError(session, e);
         }
@@ -700,7 +715,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 // Before the save's transaction: the question whether one is open must not find the save's own. With the
                 // connection held: a transaction the user begins after the answer would give the script old values (MySQL)
                 try {
-                    undoChanges = createUndoChanges(monitor);
+                    undoChanges = createUndoChanges(monitor, false);
                 } catch (DBException e) {
                     return e;
                 }
@@ -816,6 +831,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 file.delete();
                 return null;
             }
+            String unsaved = saved.unsavedTables().isEmpty() ? "" //$NON-NLS-1$
+                : SqlConfirmDialog.describeUnsavedTables(saved.unsavedTables());
             String message;
             if (unknown) {
                 file.addNote(EditorMessages.editor_grid_undo_note_unknown);
@@ -828,10 +845,13 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 message = NLS.bind(EditorMessages.editor_grid_undo_different, saved.rows(), saved.changedRows());
             } else {
                 return file.getPath() == null ? null : new SqlEditorPanel.UndoOutcome(file.getPath(),
-                    NLS.bind(EditorMessages.editor_sql_undo_saved, saved.rows()), false, SqlEditorPanel.getDefaultNames(model.getExecutionContext()));
+                    NLS.bind(EditorMessages.editor_sql_undo_saved, saved.rows())
+                        + (unsaved.isEmpty() ? "" : ". " + unsaved), false, //$NON-NLS-1$ //$NON-NLS-2$
+                    SqlEditorPanel.getDefaultNames(model.getExecutionContext()));
             }
             return file.getPath() == null && unknown ? null
-                : new SqlEditorPanel.UndoOutcome(file.getPath(), message, true, SqlEditorPanel.getDefaultNames(model.getExecutionContext()));
+                : new SqlEditorPanel.UndoOutcome(file.getPath(), unsaved.isEmpty() ? message : message + " " + unsaved, true, //$NON-NLS-1$
+                    SqlEditorPanel.getDefaultNames(model.getExecutionContext()));
         }
 
         @Override
