@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
 
@@ -44,6 +45,10 @@ import java.util.regex.Matcher;
 
 /**
  * MySQLUser
+ *
+ * 변경 이력:
+ * - 2026-12-27 {@link #getFullName}이 이름의 작은따옴표와 역슬래시를 문자열로 씀: 그런 계정의 권한을 읽지 못하거나 다른 계정의 권한을 읽었다
+ *   (작업 871, docs/chromite/model-fixes.md "MySQL·MariaDB의 작은따옴표가 든 사용자 이름")
  */
 public class MySQLUser implements DBAUser, DBARole, DBPRefreshableObject, DBPSaveableObject, DBPQualifiedObject
 {
@@ -107,8 +112,11 @@ public class MySQLUser implements DBAUser, DBARole, DBPRefreshableObject, DBPSav
         this.userName = userName;
     }
 
+    /**
+     * The account as statements write it: {@code 'user'@'host'}. {@link #getName} is the one to show.
+     */
     public String getFullName() {
-        return "'" + userName + "'@'" + host + "'";
+        return SQLUtils.quoteString(dataSource, userName) + "@" + SQLUtils.quoteString(dataSource, host);
     }
 
     @Nullable

@@ -3777,6 +3777,17 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   취소하면 utf8mb4_bin이 그대로. 서버의 값이 보이는 값과 같다(목록에 없는 위 MariaDB 정렬 규칙은 빈칸). 속성 창을 눌러 보지는 않았다.
 - 남은 것(코드로만 봄): 테이블과 열의 문자 집합을 속성에서 바꾸고 취소하면 정렬 규칙이 기본값으로 남는다(`MySQLTable`, `MySQLTableColumn`의 `setCharset`).
 
+## MySQL·MariaDB의 작은따옴표가 든 사용자 이름 (2026-12-27, 작업 871)
+
+- 증상: 탐색기에서 이름에 작은따옴표가 든 계정의 권한을 열면 문법 오류(1064)였다. 역슬래시로 끝나는 이름도 같았다. 이름의 나머지가 SQL로 나가므로 다른 계정의 권한이 보일 수도 있었다
+  (이름이 `mysql.sys'@'localhost' -- `이면 `mysql.sys`의 권한을 읽었다).
+- 원인: `MySQLUser.getFullName`이 이름과 호스트를 작은따옴표로 싸기만 했다.
+- 고친 것: `SQLUtils.quoteString`으로 쓴다(작은따옴표와 역슬래시를 두 번). 이 메서드를 쓰는 곳은 `SHOW GRANTS FOR` 하나다. 화면에 보이는 이름은 `getName`이라 바뀌지 않는다.
+- 확인(MySQL 8.4, MariaDB 11.8): 서버에 계정을 만들지 않고, 글자로 만든 행에서 `MySQLUser` 개체를 만들어 권한을 읽었다. `'`, `\`, `\'`, `"`, `` ` ``, `?`, `_%`가 든 이름마다 서버가 "그런 계정이 없다"(1141)고
+  답하면서 그 이름을 그대로 적는다. 있는 계정(`mysql.sys`, `mariadb.sys`)의 권한은 전과 같이 읽힌다.
+- 확인하지 못한 것: 그런 이름의 계정이 실제로 있을 때의 권한 목록. 보안 창은 `information_schema`의 `GRANTEE`를 이름을 그대로 싼 글과 비교하는데(`MySQLSecurityDialect.loadPrincipal`), 서버가 이 열에
+  작은따옴표를 어떻게 쓰는지도 확인하지 못했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4286,3 +4297,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 쿼리 창의 문장 나누기, 실행 확인(WHERE 없음), 읽기 전용 판단.
 - 2026-12-27 "MySQL·MariaDB 데이터베이스의 문자 집합만 바꾸기"(작업 870, `chromite/task-870-mysql-database-charset`): 새 문자 집합의 기본 정렬 규칙을 함께 보냄.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 데이터베이스의 속성, 새 데이터베이스, 새 테이블의 기본 문자 집합과 정렬 규칙.
+- 2026-12-27 "MySQL·MariaDB의 작은따옴표가 든 사용자 이름"(작업 871, `chromite/task-871-mysql-user-name-quote`): SHOW GRANTS의 계정 이름을 문자열로 씀.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 탐색기에서 MySQL·MariaDB 사용자의 권한 목록.
