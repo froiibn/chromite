@@ -53,6 +53,8 @@ public class ServerAdminMessages extends NLS {
     public static String action_disconnect_session;
     public static String action_disconnect_session_tip;
     public static String action_immediate;
+    public static String user_session_no_savepoint;
+    public static String user_session_xact_abort;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, ServerAdminMessages.class);

@@ -35,6 +35,7 @@ import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
@@ -63,7 +64,8 @@ import java.util.function.Function;
  * <ul>
  *     <li>한 번 읽을 때 같은 맵 질의(예: MySQL {@code SHOW GLOBAL STATUS})는 한 번만 실행하고 그 값을 쓰는 차트가 나눠 쓴다(SWT와 같음).</li>
  *     <li>차트 하나의 질의가 실패해도 다른 차트는 계속 읽는다. SWT는 그 차트의 자동 갱신을 끄지만, 여기서는 오류를 결과로 돌려주고
- *     끌지 말지는 화면이 정한다.</li>
+ *     끌지 말지는 화면이 정한다. 사용자의 세션에서 읽는 연결("단일 연결")의 PostgreSQL에서는 실패한 질의가 트랜잭션 전체를 못 쓰게 만들므로
+ *     질의마다 저장점으로 되돌린다({@link SessionStatementGuard}, 읽기라 성공해도 남길 것이 없다).</li>
  *     <li>차분({@code calc="delta"})은 직전 값과의 차이를 두 읽기 사이의 시간(밀리초)으로 나눈 초당 값이다. SWT는 초 단위로 버린 경과 시간으로
  *     나누어 1.9초 간격이 1초로 계산되는 일이 있었다. 반올림 규칙(값 형식이 {@code decimal}이 아니면 정수로)은 SWT와 같다.</li>
  *     <li>읽은 시각은 결과의 {@code STAT_TIMESTAMP} 열이 있으면 그 값, 없으면 읽은 때다(SWT와 같음). 날짜 말고 숫자(1970-01-01 UTC부터의
@@ -89,6 +91,8 @@ import java.util.function.Function;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-27 차트 질의에서 CR로 끝낸 줄 주석이 뒤의 글을 삼키지 않게 함 (작업 860,
  *   docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
+ * - 2026-12-27 트랜잭션 안에서 읽을 때 실패한 차트가 나머지 차트를 막지 않음 (작업 924, docs/chromite/swing-admin-tools.md
+ *   "단일 연결의 읽기")
  */
 public final class DashboardSampler {
 
@@ -138,7 +142,7 @@ public final class DashboardSampler {
                     }
                     MapResult map = mapResults.get(mapQuery);
                     if (map == null) {
-                        try {
+                        try (SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
                             map = readMapQuery(monitor, session, mapQuery);
                         } catch (DBException e) {
                             mapErrors.put(mapQuery, e);
@@ -148,7 +152,9 @@ public final class DashboardSampler {
                     }
                     rows = readMapItem(item, map);
                 } else {
-                    rows = readQueries(monitor, session, item);
+                    try (SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
+                        rows = readQueries(monitor, session, item);
+                    }
                 }
                 sample = calculate(item, rows);
             } catch (Throwable e) {

@@ -153,7 +153,7 @@ public class SQLServerPerformanceDialect extends PerformanceDialect {
         StatementSource[] source = {request.source()};
         List<PerformanceFindings> checks = new ArrayList<>();
         checks.add(checkBlockedSessions(monitor, session, profile));
-        checks.add(check(monitor, PerformanceCheck.STATEMENTS, PerformanceMessages.perf_statements_none, findings -> {
+        checks.add(check(monitor, session, PerformanceCheck.STATEMENTS, PerformanceMessages.perf_statements_none, findings -> {
             databases.addAll(AdminSql.queryStrings(session, DATABASES_SQL));
             if (database[0] == null || !databases.contains(database[0])) {
                 String current = AdminSql.queryString(session, "SELECT DB_NAME()"); //$NON-NLS-1$
