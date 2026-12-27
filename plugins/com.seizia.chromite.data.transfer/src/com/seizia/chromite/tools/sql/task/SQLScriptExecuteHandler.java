@@ -55,8 +55,8 @@ import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLScriptErrorHandling;
 import com.seizia.chromite.model.sql.exec.SQLIncludedScriptException;
+import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.exec.SQLScriptProcessor;
-import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.model.task.*;
@@ -145,6 +145,9 @@ import java.util.WeakHashMap;
  * - 2026-12-27 스크립트 문맥에 스크립트 파일을 넣어({@link ScriptFile}) {@code @include}의 상대 경로가 쿼리 창처럼 그 파일의 폴더에서 시작. 전에는
  *   저장한 스크립트인데도 "needs a saved script"로 실패했다 (작업 923, docs/chromite/swing-query-commands.md "@include")
  * - 2026-12-27 포함한 파일에서 실패하면 그 파일과 줄도 실패 글에 씀 (작업 928, docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-28 SQL Server·Sybase에서 프로시저·함수·트리거의 정의부터 {@code GO} 배치 끝까지 통째로 보내고 {@code GO n}은 n번 되풀이함
+ *   ({@link SQLScriptBatches#extractTaskQueries}). 전에는 {@code ;}마다 보내서, {@code BEGIN} 없는 프로시저가 첫 {@code ;}까지만 저장되고 본문의
+ *   나머지가 스크립트의 문장으로 실행됐는데도 작업은 성공이었다 (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -544,7 +547,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
 
     private void processScript(DBRProgressMonitor monitor, DBTTask task, SQLScriptExecuteSettings settings, DBCExecutionContext executionContext, ScriptFile script, @Nullable String writeHoursRefusal, Log log, PrintStream logStream) throws DBException {
         PrintWriter logWriter = new PrintWriter(logStream, true);
-        List<SQLScriptElement> scriptElements = SQLScriptParser.parseScript(executionContext.getDataSource(), script.text());
+        List<SQLScriptElement> scriptElements = SQLScriptBatches.extractTaskQueries(executionContext.getDataSource(), script.text());
         SQLScriptContext scriptContext = new SQLScriptContext(null, () -> executionContext, script.path(), logWriter, null);
         scriptContext.setVariables(DBTaskUtils.getVariables(task));
         SQLScriptDataReceiver dataReceiver = new SQLScriptDataReceiver();

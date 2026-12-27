@@ -386,7 +386,7 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
   - 커밋·롤백하지 않는다. 거절한 문장은 서버에 가지 않으므로 트랜잭션이 생기지 않는다. 실행 전·후 열린 트랜잭션 질문은 전과 같다.
   - 분류하지 못하는 문장(프로시저 호출, 동적 SQL)은 쿼리 창처럼 서버로 보낸다(사용자 결정 2026-12-02). SQL Server·Oracle에서 쓰는 프로시저는 여전히 실행된다.
     T-SQL·PL/SQL 블록 안에 보이는 쓰는 문장은 쿼리 창과 같은 판단으로 거절한다(아래 "T-SQL 블록과 조건 안의 문장", "PL/SQL 블록 안의 문장").
-  - SQL Server `@include` 파일은 배치로 읽혀(`INSERT; UPDATE; DELETE;`가 한 요소) 배치 안에 바꾸는 문장이 있으면 그 배치 전체를 보내지 않는다(쿼리 창의 배치 판단과 같음).
+  - 작업이 포함한 SQL Server `@include` 파일도 문장마다 거절한다(2026-12-28 작업 963부터, 그 전에는 배치 전체).
 - **번들.** 코드는 `model.sql`(새 판단, 작업의 거절, 글)과 `ui.swing`(판단을 부르도록 줄임, 옛 키 삭제) 둘이다. `registry` `ReadOnlyConnectionGuard`는 주석의 키 이름만,
   시험 `ui.swing.test` `SqlExecutionSafetyTest`(옮긴 `isDrop`을 부름)와 `model.sql.test` `SqlExecutionDangerDetectionTest`(주석)는 옮김에 맞췄다. `data.transfer`는 바뀌지 않았다.
 - **대화상자.** SQL 스크립트 작업 대화상자(`SqlScriptTaskDialog`)는 저장만 하고 실행하지 않는다(저장 / 취소). 실행은 Database Tasks의 실행과 예약 실행이고 둘 다 `TaskRunJob`을 거친다.
