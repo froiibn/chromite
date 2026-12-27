@@ -58,6 +58,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   "항상 허용"이 없으면 실행이 그 명령과 함께 실패한다(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
  * - 2026-11-13 문단({@link #createNote})을 HTML 라벨 대신 {@link WrappingNote}로: Swing 줄 바꿈이 한국어 낱말 가운데서 끊었다
  *   (셸 명령 승인과 {@link ExecutionApprovalDialog}, 앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
+ * - 2026-12-27 질문의 주인이 진행 창이 되지 않게 함: 진행 창이 끝나면 답하기 전에 함께 닫혔다 (작업 843,
+ *   docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
  */
 public class SwingShellCommandsService implements UIServiceShellCommands {
 
@@ -115,7 +117,7 @@ public class SwingShellCommandsService implements UIServiceShellCommands {
             : new Object[]{ShellCommandMessages.shell_cmd_run_once, CoreMessages.common_cancel};
         Runnable task = () -> choice.set(JOptionPane.showOptionDialog(
             // Parent: the focused window, so that the question appears over the dialog that started the connection
-            KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow(),
+            ProgressDialog.getOwnerWindow(),
             createMessage(commandText, workingDirectory, canRemember, approvalContext),
             ShellCommandMessages.shell_cmd_title,
             JOptionPane.DEFAULT_OPTION,

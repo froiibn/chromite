@@ -89,6 +89,8 @@ import java.util.function.Function;
  *   (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  * - 2026-12-27 외래 키로 함께 지워지거나 바뀔 행과, 스크립트가 되돌리지 못할 테이블을 보임. 저장하면서 그런 테이블을 새로 알게 되면 문장을 보내지
  *   않고 이름을 보인 뒤 다시 묻는다 (작업 768, docs/chromite/undo-script.md "함께 지워지는 행")
+ * - 2026-12-27 창의 주인이 진행 창이 되지 않게 함: 진행 창이 끝나면 답하기 전에 함께 닫혔다 (작업 843,
+ *   docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
  */
 final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
 
@@ -889,15 +891,6 @@ final class SqlConfirmDialog extends JDialog implements AffectedRowsDialog {
                 return window;
             }
         }
-        Window activeWindow = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
-        if (activeWindow != null) {
-            return activeWindow;
-        }
-        for (Frame frame : Frame.getFrames()) {
-            if (frame.isVisible()) {
-                return frame;
-            }
-        }
-        return null;
+        return ProgressDialog.getOwnerWindow();
     }
 }

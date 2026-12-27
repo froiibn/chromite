@@ -111,6 +111,8 @@ import java.util.Set;
  *   docs/chromite/production-protection.md "쓰기 허용 시간")
  * - 2026-12-26 읽기 전용 연결 항목은 회사 정책이 아니라 사용자의 값을 바꿈 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 회사가 주는 연결은 지우거나 이름, 읽기 전용을 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-27 연결 끊기 질문의 주인이 진행 창이 되지 않게 함: 진행 창이 끝나면 답하기 전에 함께 닫혔다 (작업 843,
+ *   docs/chromite/cancel-busy-connection.md "창이 일보다 먼저 닫힘")
  */
 final class ConnectionCommands {
 
@@ -452,7 +454,7 @@ final class ConnectionCommands {
             return true;
         }
         // Closing the sessions rolls back their open transactions: ask first (user rule "transaction safety")
-        if (!ExitTransactionCheck.confirmDisconnect(KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow(), dataSource)) {
+        if (!ExitTransactionCheck.confirmDisconnect(ProgressDialog.getOwnerWindow(), dataSource)) {
             return false;
         }
         scheduleDisconnect(dataSource, onFinish);
