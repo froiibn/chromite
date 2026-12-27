@@ -39,7 +39,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
-import java.math.BigDecimal;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -64,7 +63,7 @@ import java.util.StringJoiner;
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 931, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
  * - 2026-12-28 키 열의 이름을 서버에 있는 열의 이름으로 쌈 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
- * - 2026-12-28 정수로 읽어 둔 키 열의 값이 소수이고 처리기가 소수를 자르면 저장하지 않음({@link #isCut}). 소수를 잘라 보내므로 키가 0.5인 행 대신 0인 행이 바뀌었다
+ * - 2026-12-28 정수로 읽어 둔 키 열의 값이 소수이고 처리기가 소수를 자르면 저장하지 않음({@link WholeNumberColumns#isCut}). 소수를 잘라 보내므로 키가 0.5인 행 대신 0인 행이 바뀌었다
  *   (작업 966, 같은 문서 같은 절)
  * - 2026-12-28 반올림되는 열을 읽어 둔 형식으로 정하지 않고 서버에 물음({@link #getRoundedColumns}). 앱이 읽은 뒤 FLOAT으로 바뀐 열의 키로
  *   고치면 똑같이 보이는 다른 행이 바뀌었다 (작업 966, 같은 문서 같은 절)
@@ -104,7 +103,7 @@ public final class StoredRowKey {
     ) throws DBException {
         for (DBDAttributeValue value : key) {
             DBSAttributeBase column = getColumn(value.getAttribute());
-            if (column != null && value.getValue() instanceof Number number && hasFraction(number) && isCut(session, column)) {
+            if (column != null && value.getValue() instanceof Number number && WholeNumberColumns.isCut(session.getDataSource(), column, number)) {
                 throw new DBCException(NLS.bind(DataMessages.controls_resultset_key_no_integer,
                     new Object[]{entity.getName(), column.getName(), column.getTypeName(), number}));
             }
@@ -196,27 +195,6 @@ public final class StoredRowKey {
         return value.getValue() instanceof Double || value.getValue() instanceof Float || isApproximate(getColumn(attribute))
             // The type at the time of the query: the column may have been read before the last ALTER TABLE
             || attribute instanceof DBDAttributeBinding binding && isApproximate(binding.getMetaAttribute());
-    }
-
-    /**
-     * Whether the value handler sends a fraction to the column as a whole number. Not every one does: a column of SQLite holds
-     * 0.5 whatever its type is, and its handler takes and sends any object.
-     */
-    private static boolean isCut(@NotNull DBCSession session, @NotNull DBSAttributeBase column) {
-        return switch (column.getTypeID()) {
-            case Types.BIGINT, Types.INTEGER, Types.SMALLINT, Types.TINYINT, Types.BIT, Types.BOOLEAN -> {
-                Class<?> valueType = DBUtils.findValueHandler(session, column).getValueObjectType(column);
-                yield valueType == Boolean.class || Number.class.isAssignableFrom(valueType);
-            }
-            default -> false;
-        };
-    }
-
-    private static boolean hasFraction(@NotNull Number number) {
-        if (number instanceof BigDecimal decimal) {
-            return decimal.stripTrailingZeros().scale() > 0;
-        }
-        return (number instanceof Double || number instanceof Float) && number.doubleValue() != Math.rint(number.doubleValue());
     }
 
     /**
