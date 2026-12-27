@@ -58,6 +58,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 Float·Double의 범위를 벗어난 수를 거절함: Java는 1e40의 Float을 Infinity로, 1e-50을 0으로 만들고 그 값이 저장되었다
  *   (작업 922, 같은 문서 "실수 칸의 아주 크거나 작은 수")
  * - 2026-12-27 비트 글자를 읽고 쓰는 {@link #parseBitString}·{@link #formatBitString}을 둠 (작업 932, 같은 문서 "비트 칸에 친 값")
+ * - 2026-12-27 열에 들어가지 않는 값을 거절하는 글을 한 곳에 둠({@link #getOutOfRangeError}) (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 public final class DBValueFormatting {
 
@@ -66,6 +67,7 @@ public final class DBValueFormatting {
     // The widest exact numeric of most databases (SQL Server DECIMAL, Oracle NUMBER): beyond it a plain literal's digits
     // are only zeros padding the double, and a database may cut or reject it
     private static final int MAX_NATIVE_INTEGER_DIGITS = 38;
+    private static final int MAX_ERROR_VALUE_LENGTH = 100;
 
     // 101, b'101' or 0b101
     private static final Pattern BIT_STRING = Pattern.compile("(?:0b)?([01]+)|b'([01]+)'", Pattern.CASE_INSENSITIVE);
@@ -266,6 +268,21 @@ public final class DBValueFormatting {
     public static String formatBitString(long bits, int bitCount) {
         String text = Long.toBinaryString(bits);
         return "0".repeat(Math.max(0, bitCount - text.length())) + text;
+    }
+
+    /**
+     * The refusal of a value that its column can't hold.
+     *
+     * @param columnName null when the value is no column's, as the parameter of a query
+     */
+    @NotNull
+    public static DBCException getOutOfRangeError(@NotNull Object value, @Nullable String columnName, @NotNull DBSTypedObject type) {
+        String text = value.toString();
+        if (text.length() > MAX_ERROR_VALUE_LENGTH) {
+            text = text.substring(0, MAX_ERROR_VALUE_LENGTH) + "...";
+        }
+        return new DBCException("Value [" + text + "] is out of the range of " +
+            (columnName == null ? type.getFullTypeName() : "column '" + columnName + "' (" + type.getFullTypeName() + ")"));
     }
 
     /**

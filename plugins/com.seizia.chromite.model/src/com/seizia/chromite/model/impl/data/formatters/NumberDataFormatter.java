@@ -31,9 +31,18 @@ import java.text.*;
 import java.util.Locale;
 import java.util.Map;
 
+/**
+ * Number formatter
+ *
+ * 변경 이력:
+ * - 2026-12-27 바라는 정수 형식에 들어가지 않는 수를 자르지 않고 더 넓은 형식으로 돌려줌({@link #toWholeNumber}): BIT(1) 열에 넣는 글자
+ *   256이 0이, TINYINT 열에 넣는 65541이 5가 되었다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ */
 public class NumberDataFormatter implements DBDDataFormatter {
 
     public static final int MAX_DEFAULT_FRACTIONS_DIGITS = 16;
+    // More than any integer of a server
+    private static final int MAX_WHOLE_DIGITS = 100;
 
     private static final Log log = Log.getLog(NumberDataFormatter.class);
 
@@ -193,30 +202,12 @@ public class NumberDataFormatter implements DBDDataFormatter {
     public Object parseValue(String value, @Nullable Class<?> typeHint) throws ParseException
     {
         synchronized (this) {
-            numberFormat.setParseBigDecimal(typeHint == BigDecimal.class || typeHint == BigInteger.class);
+            boolean isWhole = typeHint == Byte.class || typeHint == Short.class || typeHint == Integer.class || typeHint == Long.class;
+            numberFormat.setParseBigDecimal(isWhole || typeHint == BigDecimal.class || typeHint == BigInteger.class);
             Number number = numberFormat.parse(value);
             if (number != null && typeHint != null) {
-                boolean isFloat = number instanceof Double || number instanceof Float;
-                if (typeHint == Byte.class) {
-                    if (isFloat) {
-                        return number;
-                    }
-                    return number.byteValue();
-                } else if (typeHint == Short.class) {
-                    if (isFloat) {
-                        return number;
-                    }
-                    return number.shortValue();
-                } else if (typeHint == Integer.class) {
-                    if (isFloat) {
-                        return number;
-                    }
-                    return number.intValue();
-                } else if (typeHint == Long.class) {
-                    if (isFloat) {
-                        return number;
-                    }
-                    return number.longValue();
+                if (isWhole) {
+                    return toWholeNumber(number, typeHint);
                 } else if (typeHint == Float.class) {
                     return number.floatValue();
                 } else if (typeHint == Double.class) {
@@ -225,6 +216,33 @@ public class NumberDataFormatter implements DBDDataFormatter {
             }
             return number;
         }
+    }
+
+    /**
+     * @return a number of the type, a wider one when the type can't hold it, a Double when it has a fraction
+     */
+    @NotNull
+    private static Number toWholeNumber(@NotNull Number number, @NotNull Class<?> type) {
+        if (!(number instanceof BigDecimal decimal)) {
+            // NaN and Infinity
+            return number;
+        }
+        if (decimal.stripTrailingZeros().scale() > 0 || decimal.precision() - decimal.scale() > MAX_WHOLE_DIGITS) {
+            return decimal.doubleValue();
+        }
+        BigInteger whole = decimal.toBigInteger();
+        if (whole.bitLength() >= Long.SIZE) {
+            return whole;
+        }
+        long value = whole.longValue();
+        if (type == Byte.class && value == (byte) value) {
+            return (byte) value;
+        } else if (type == Short.class && value == (short) value) {
+            return (short) value;
+        } else if (type == Integer.class && value == (int) value) {
+            return (int) value;
+        }
+        return value;
     }
 
 }

@@ -3993,6 +3993,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 원인: JDBC 형식 `BIT`을 모두 참거짓으로 보고 `1`과 `true`가 아니면 거짓으로 넣었다.
 - 고침(`AgentValues.bindBits`): 정밀도가 1보다 크면 JSON의 수는 수로, 글자는 비트(`101`, `b'101'`, `0b101`)나 읽기 도구가 보여 주는 16진수(`0x05`)로 읽는다. 다른 글자와 너무 긴 비트는 거절한다. `BIT(1)`과 SQL Server `bit`은 전과 같다.
 - `copyTable`은 MySQL·MariaDB에 `BIT(n)`을, 다른 DB에 글자 열을 만든다. 글자는 16진수(`0x05`)다. 데이터 전송과 같은 형식 매핑은 작업 904에서 다룬다.
+- 정수와 참거짓 열(작업 937): `BIGINT UNSIGNED`에 2^63 이상의 수를 넣는다. MySQL·MariaDB의 정수와 비트 열에 들어가지 않는 수는 거절한다: strict 모드가 아니면 서버가 가장 가까운 값을 저장하고 도구는 성공이라고 답했다. 참거짓 열에 주는 수는 0만 거짓이다. 전에는 1만 참이었다. `1`, `t`, `true`, `y`, `yes`가 아닌 글자는 전처럼 거짓이 된다. 까닭은 [swing-data-transfer.md](swing-data-transfer.md) "정수 열에 들어가지 않는 수".
 - 확인(MySQL 8.4, MariaDB 11.8): 위 다섯 도구와 `deleteRows`(`BIT(64)` 키), 최댓값과 NULL, 맨 위 비트, PostgreSQL `bit(8)`에서 `BIT(8)`로.
 - 남은 것: PostgreSQL `bit` 열에 넣는 값은 전처럼 서버가 거절한다. MySQL의 `BOOLEAN`(`TINYINT(1)`)에 JSON `true`를 주면 전처럼 오류이고, 그래서 `BIT(1)` 열이 있는 테이블의 MySQL과 MariaDB 사이 `copyTable`도 실패한다.
 
@@ -4106,6 +4107,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   기능: MySQL·MariaDB의 `getRoutineStats`·`getTopQueries`·`getIndexUsage`·`getUnusedIndexes`).
 - 2026-12-27 MariaDB와 8.0.28 전 MySQL의 `getTopQueries`·`getRoutineStats`가 행 잠금 대기를 0으로 보이지 않음(작업 938, `chromite/task-938-mariadb-lock-wait`, "잠금 대기와 실행 시간").
   전에는 기다린 문장이 느린 문장으로 보였고, `notes`는 기다린 시간을 뺐다고 했다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 작업 937(`chromite/task-937-integer-overflow`): 정수 열에 들어가지 않는 수를 거절하고 `BIGINT UNSIGNED`의 큰 수를 받음("비트 열의 값"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`
 - 2026-12-27 작업 932(`chromite/task-932-mysql-bit-string`): 여러 비트의 열에 값을 비트로 넣음("비트 열의 값"). 전에는 무엇을 주어도 0이 저장되었다
 - 2026-12-27 실패하거나 취소된 `exportData`가 있던 파일을 그대로 두고, 파일을 쓰지 않았다고 말함(작업 905, `chromite/task-905-agent-export-file`, "전송 (`agent.transfer`)"). 전에는 취소가 성공으로
   답해졌다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `exportData`의 CSV·JSON·XLSX 파일과 결과.

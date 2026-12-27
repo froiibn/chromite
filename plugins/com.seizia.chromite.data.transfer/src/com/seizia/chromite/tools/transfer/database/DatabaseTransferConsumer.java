@@ -130,6 +130,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 실패한 실행에서 들어가 남은 행도 수에 더함. 그 실행의 통계가 오류와 함께 사라졌다 (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
  * - 2026-12-27 비트 열(BIT(n), varbit)의 값을 숫자 열에 그 비트의 수로 넣음({@link #getNumberOfBits}). 전에는 비트 글자를 십진수로 읽어
  *   b'101'이 101이 되었다 (작업 933, docs/chromite/swing-data-transfer.md "비트 열")
+ * - 2026-12-27 들어가지 않는 비트를 거절하는 글을 정수와 같은 곳에서 만듦. 큰 수는 값 처리기가 이제 자르지 않으므로 서버가 거절함 (작업 937,
+ *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -200,8 +202,11 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         public IDataTransferAttributeTransformer valueTransformer;
         public Map<String, Object> valueTransformerProperties;
 
+        private final boolean sourceBits;
+
         private ColumnMapping(DBDAttributeBinding sourceAttr) {
             this.sourceAttr = sourceAttr;
+            this.sourceBits = isBitString(sourceAttr);
         }
 
         @Override
@@ -463,7 +468,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             } else {
                 DatabaseMappingAttribute targetAttr = column.targetAttr;
                 DBSTypedObject targetType = targetAttr.getTarget() == null ? targetAttr.getSource() : targetAttr.getTarget();
-                if (attrValue instanceof String bits && isBitString(column.sourceAttr) && !isBitString(targetType)) {
+                if (column.sourceBits && attrValue instanceof String bits && !isBitString(targetType)) {
                     attrValue = getNumberOfBits(bits, targetType, targetAttr.getTargetName());
                 }
                 rowValues[column.targetIndex] = column.targetValueHandler.getValueFromObject(
@@ -539,18 +544,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         }
         BigInteger number = new BigInteger(bits, 2);
         if (truthValue && number.bitLength() > 1) {
-            throw new DBCException("Can't store bits '" + bits + "' in column '" + targetName + "': only 0 and 1 are possible");
+            throw DBValueFormatting.getOutOfRangeError(bits, targetName, targetType);
         }
-        if (number.bitLength() < Long.SIZE) {
-            return number.longValue();
-        }
-        // The value handlers cut the number for the smaller types
-        return switch (targetType.getTypeID()) {
-            case Types.BIGINT, Types.NUMERIC, Types.DECIMAL -> number;
-            case Types.FLOAT, Types.REAL, Types.DOUBLE -> new BigDecimal(number);
-            default -> throw new DBCException(
-                "Can't store bits '" + bits + "' in column '" + targetName + "': out of the range of " + targetType.getFullTypeName());
-        };
+        return number.bitLength() < Long.SIZE ? (Object) number.longValue() : new BigDecimal(number);
     }
 
     private void insertBatch(boolean force) throws DBCException {

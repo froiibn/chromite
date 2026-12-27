@@ -29,6 +29,7 @@ import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
+import com.seizia.chromite.model.struct.DBSAttributeValueGuard;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
@@ -61,6 +62,8 @@ import java.util.Map;
  * - 2026-12-27 Chromite: 바꾼 행의 수를 한 곳({@link #countRows})에서 셈. 드라이버가 답하지 않은 문장을 1행으로 세어, 빠진 행이 들어간
  *   것으로, 여러 행 INSERT가 1행으로 보였다. 실패한 실행에서 이미 실행한 행의 수도 넘겨줌({@link #takeAppliedStatistics}) (작업 921,
  *   docs/chromite/swing-data-transfer.md "넣은 행의 수")
+ * - 2026-12-27 Chromite: 서버가 말없이 다른 값으로 저장할 값을 실행하기 전에 거절함({@link #checkWrittenValues}) (작업 937,
+ *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -257,6 +260,7 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                 }
                 failFrom = rowIndex;
                 failTo = rowIndex + 1;
+                checkWrittenValues(rowValues);
                 if (statement == null || !reuse) {
                     statement = prepareStatement(session, handlers, rowValues, options);
                     statistics.setQueryText(statement.getQueryString());
@@ -321,6 +325,25 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         }
 
         return statistics;
+    }
+
+    /**
+     * @return number of the leading attributes that are written, the others are the criteria of the row
+     */
+    protected int getWrittenAttributeCount() {
+        return attributes.length;
+    }
+
+    /**
+     * Refuses a value the server would store as another one without an error.
+     */
+    protected final void checkWrittenValues(@NotNull Object[] rowValues) throws DBCException {
+        for (int i = 0; i < getWrittenAttributeCount(); i++) {
+            DBSAttributeBase attribute = attributes[i] instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attributes[i];
+            if (attribute instanceof DBSAttributeValueGuard guard) {
+                guard.checkWrittenValue(rowValues[i]);
+            }
+        }
     }
 
     protected int getNextUsedParamIndex(Object[] attributeValues, int paramIndex) {

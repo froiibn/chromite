@@ -31,7 +31,11 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import java.sql.SQLException;
 
 /**
- * JDBC number value handler
+ * JDBC boolean value handler
+ *
+ * 변경 이력:
+ * - 2026-12-27 0이 아닌 수는 모두 참으로 저장함({@link #isTrue}). 전에는 수의 마지막 바이트만 보아 256과 5000000000이 거짓이 되었다
+ *   (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements DBDValueDefaultGenerator {
 
@@ -57,10 +61,17 @@ public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements
         } else if (value instanceof Boolean) {
             statement.setBoolean(paramIndex, (Boolean)value);
         } else if (value instanceof Number) {
-            statement.setBoolean(paramIndex, ((Number)value).byteValue() != 0);
+            statement.setBoolean(paramIndex, isTrue((Number) value));
         } else {
             statement.setBoolean(paramIndex, Boolean.valueOf(value.toString()));
         }
+    }
+
+    /**
+     * As the servers do: PostgreSQL's cast and the bit of SQL Server are true for any number but zero.
+     */
+    private static boolean isTrue(@NotNull Number number) {
+        return number.doubleValue() != 0;
     }
 
     @NotNull
@@ -80,7 +91,7 @@ public class JDBCBooleanValueHandler extends JDBCAbstractValueHandler implements
         } else if (object instanceof String) {
             return Boolean.valueOf((String)object);
         } else if (object instanceof Number) {
-            return ((Number) object).byteValue() != 0;
+            return isTrue((Number) object);
         } else {
             log.warn("Unrecognized type '" + object.getClass().getName() + "' - can't convert to boolean");
             return null;

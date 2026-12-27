@@ -49,6 +49,8 @@ import java.util.Map;
  * - 2026-12-27 Chromite: 문장이 실은 행 수를 넘겨 INSERT 변형이 넣지 않은 행을 셈 (작업 919,
  *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  * - 2026-12-27 Chromite: 실패한 실행의 통계를 남김 (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
+ * - 2026-12-27 Chromite: 서버가 말없이 다른 값으로 저장할 값을 실행하기 전에 거절함 (작업 937,
+ *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
@@ -128,6 +130,9 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
                 if (session.getProgressMonitor().isCanceled()) {
                     break;
                 }
+                failFrom = i;
+                failTo = i + 1;
+                checkWrittenValues(values.get(i));
                 Collections.addAll(multiRowInsertBatchValuesList, values.get(i));
                 // The size is counted from the statement's first row, not from the row index: a statement never holds more
                 // rows than the size, which bounds its parameter count (servers limit it, e.g. SQL Server to 2100)

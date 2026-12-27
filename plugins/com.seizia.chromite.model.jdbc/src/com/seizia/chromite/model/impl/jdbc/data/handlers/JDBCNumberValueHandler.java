@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.jdbc.data.handlers;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPNamedObject;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.exec.DBCException;
@@ -55,12 +56,18 @@ import java.util.Date;
  *   DOUBLE에 친 1.2e300이 1e65로 저장되었다 (작업 922, 같은 문서 "실수 칸의 아주 크거나 작은 수")
  * - 2026-12-27 BIT(n)의 글자를 십진수가 아니라 비트로 읽고, 맨 위 비트가 있는 BIT(64)를 음수로 보이지 않게 함: 테이블 복사가 b'101'을
  *   101(0x65)로 저장했다 (작업 932, 같은 문서 "비트 칸에 친 값")
+ * - 2026-12-27 정수 열의 형식에 들어가지 않는 수를 Java가 자르지 않게 하고 그 수 그대로 보냄({@link #bindWholeNumber}): NUMERIC
+ *   5000000000이 INT에 705032704로 저장되었다. 거절은 서버가 한다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  */
 public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable, DBDValueDefaultGenerator {
 
     private static final Log log = Log.getLog(JDBCNumberValueHandler.class);
 
     private static final int FLOAT_DECIMAL_DIGITS = 7;
+    // A long has 19 digits at most
+    private static final int MAX_LONG_DIGITS = 19;
+    // More than any integer of a server. The digits of 1e999999999 would fill the memory
+    private static final int MAX_INTEGER_DIGITS = 100;
 
     private final DBDFormatSettings formatSettings;
     private int useScientificNotation = -1;
@@ -266,6 +273,8 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                 case Types.BIGINT:
                     if (number instanceof BigInteger) {
                         statement.setBigDecimal(paramIndex, new BigDecimal((BigInteger) number));
+                    } else if (isCut(number, Long.MIN_VALUE, Long.MAX_VALUE)) {
+                        bindWholeNumber(statement, paramIndex, number, paramType);
                     } else {
                         statement.setLong(paramIndex, number.longValue());
                     }
@@ -294,6 +303,8 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                 case Types.INTEGER:
                     if (number instanceof Long) {
                         statement.setLong(paramIndex, number.longValue());
+                    } else if (isCut(number, Integer.MIN_VALUE, Integer.MAX_VALUE)) {
+                        bindWholeNumber(statement, paramIndex, number, paramType);
                     } else {
                         statement.setInt(paramIndex, number.intValue());
                     }
@@ -304,16 +315,24 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                         statement.setInt(paramIndex, number.intValue());
                     } else if (number instanceof Long) {
                         statement.setLong(paramIndex, number.longValue());
+                    } else if (isCut(number, Short.MIN_VALUE, Short.MAX_VALUE)) {
+                        bindWholeNumber(statement, paramIndex, number, paramType);
                     } else {
                         statement.setShort(paramIndex, number.shortValue());
                     }
                     break;
                 case Types.BIT:
                     if (CommonUtils.toInt(paramType.getPrecision()) <= 1) {
-                        statement.setByte(paramIndex, number.byteValue());
-                    } else if (number instanceof BigInteger || number instanceof BigDecimal) {
-                        // An unsigned number above the range of a long is one of 64 bits
-                        statement.setBigDecimal(paramIndex, new BigDecimal(number.toString()).setScale(0, RoundingMode.DOWN));
+                        if (isCut(number, Byte.MIN_VALUE, Byte.MAX_VALUE)) {
+                            bindWholeNumber(statement, paramIndex, number, paramType);
+                        } else if (number.byteValue() == 0 && number.doubleValue() != 0) {
+                            // A fraction is not zero: the bit of SQL Server is 1 for it
+                            statement.setDouble(paramIndex, number.doubleValue());
+                        } else {
+                            statement.setByte(paramIndex, number.byteValue());
+                        }
+                    } else if (isCut(number, Long.MIN_VALUE, Long.MAX_VALUE)) {
+                        bindWholeNumber(statement, paramIndex, number, paramType);
                     } else {
                         statement.setLong(paramIndex, number.longValue());
                     }
@@ -341,6 +360,8 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
                 default:
                     if (CommonUtils.toInt(paramType.getScale()) > 0) {
                         statement.setDouble(paramIndex, number.doubleValue());
+                    } else if (isCut(number, Long.MIN_VALUE, Long.MAX_VALUE)) {
+                        bindWholeNumber(statement, paramIndex, number, paramType);
                     } else {
                         statement.setLong(paramIndex, number.longValue());
                     }
@@ -349,6 +370,61 @@ public class JDBCNumberValueHandler extends JDBCAbstractValueHandler implements 
         } else {
             throw new SQLException("Numeric value type '" + value.getClass().getName() + "' is not supported");
         }
+    }
+
+    /**
+     * Whether Java makes another number of it when it is converted to a whole number of the range. A fraction alone doesn't count.
+     */
+    private static boolean isCut(@NotNull Number number, long min, long max) {
+        if (number instanceof Long || number instanceof Integer || number instanceof Short || number instanceof Byte) {
+            return number.longValue() < min || number.longValue() > max;
+        }
+        BigDecimal decimal = toBigDecimal(number);
+        if (decimal == null || getIntegerDigits(decimal) > MAX_LONG_DIGITS) {
+            return true;
+        }
+        BigInteger whole = getIntegerDigits(decimal) <= 0 ? BigInteger.ZERO : decimal.toBigInteger();
+        return whole.bitLength() >= Long.SIZE || whole.longValue() < min || whole.longValue() > max;
+    }
+
+    /**
+     * Sends a number that the type of the column can't carry as it is, so that the server decides: an unsigned column can hold
+     * it, another one refuses it.
+     */
+    private static void bindWholeNumber(
+        @NotNull JDBCPreparedStatement statement,
+        int paramIndex,
+        @NotNull Number number,
+        @NotNull DBSTypedObject type
+    ) throws SQLException, DBCException {
+        BigDecimal decimal = toBigDecimal(number);
+        if (decimal == null || getIntegerDigits(decimal) > MAX_INTEGER_DIGITS) {
+            throw DBValueFormatting.getOutOfRangeError(number, type instanceof DBPNamedObject named ? named.getName() : null, type);
+        }
+        if (isCut(number, Long.MIN_VALUE, Long.MAX_VALUE)) {
+            statement.setBigDecimal(paramIndex, decimal.setScale(0, RoundingMode.DOWN));
+        } else {
+            statement.setLong(paramIndex, decimal.longValue());
+        }
+    }
+
+    /**
+     * @return null for NaN and Infinity
+     */
+    @Nullable
+    private static BigDecimal toBigDecimal(@NotNull Number number) {
+        if (number instanceof BigDecimal decimal) {
+            return decimal;
+        } else if (number instanceof BigInteger integer) {
+            return new BigDecimal(integer);
+        } else if (number instanceof Double || number instanceof Float) {
+            return Double.isFinite(number.doubleValue()) ? new BigDecimal(number.doubleValue()) : null;
+        }
+        return new BigDecimal(number.toString());
+    }
+
+    private static long getIntegerDigits(@NotNull BigDecimal number) {
+        return (long) number.precision() - number.scale();
     }
 
     @NotNull
