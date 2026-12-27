@@ -43,6 +43,7 @@ import com.seizia.chromite.runtime.DBWorkbench;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -72,6 +73,8 @@ import java.util.List;
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-27 일부만 적용하고 취소되면 적용한 문장과 적용하지 않은 문장을 알리고, 창은 열어 둠 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
+ * - 2026-12-27 열어 둔 창이 이미 적용한 문장을 다시 보내지 않음({@link #withoutApplied}). 실패하면 앞에 적용된 문장도 알림
+ *   (작업 839, docs/chromite/swing-security.md "일부만 적용된 뒤")
  */
 final class SecurityCommands {
 
@@ -178,7 +181,7 @@ final class SecurityCommands {
             return;
         }
         applyScript(owner, NLS.bind(SecurityMessages.security_drop_title_object, object.getName()), dialect,
-            dialect.generateDropScript(principal), queryWindows, owner, null, object);
+            dialect.generateDropScript(principal), new ArrayList<>(), queryWindows, owner, null, object);
     }
 
     static void openObjectPermissions(@NotNull ObjectExplorerPanel owner, @NotNull DBSObject object, @NotNull ObjectExplorerPanel.QueryWindows queryWindows) {
@@ -206,6 +209,9 @@ final class SecurityCommands {
     /**
      * Shows the script with Execute; executes it and reads the changed node again.
      *
+     * @param script          every statement of the change, as compared with the state the window read
+     * @param applied         the statements that stayed from earlier calls of the window: they are not sent again, and the
+     *                        ones that stay from this call are added
      * @param explorer        Object Explorer, which reads the changed folder again
      * @param refreshNode     navigator node to read again after executing (the folder of a new principal), or null
      * @param refreshParentOf an object whose parent node (the Logins, Roles or Users folder) is read again after executing, or null
@@ -215,12 +221,17 @@ final class SecurityCommands {
         @NotNull Component owner,
         @NotNull String title,
         @NotNull SecurityDialect dialect,
-        @NotNull List<SecurityStatement> statements,
+        @NotNull List<SecurityStatement> script,
+        @NotNull List<SecurityStatement> applied,
         @NotNull ObjectExplorerPanel.QueryWindows queryWindows,
         @NotNull ObjectExplorerPanel explorer,
         @Nullable DBNDatabaseNode refreshNode,
         @Nullable DBSObject refreshParentOf
     ) {
+        List<SecurityStatement> statements = withoutApplied(owner, title, script, applied);
+        if (statements == null) {
+            return ApplyResult.NOT_EXECUTED;
+        }
         if (statements.isEmpty()) {
             JOptionPane.showMessageDialog(owner, SecurityMessages.security_no_changes, title, JOptionPane.INFORMATION_MESSAGE);
             return ApplyResult.NOT_EXECUTED;
@@ -230,12 +241,12 @@ final class SecurityCommands {
                 dialect.getDataSource().getContainer().getName()), title, JOptionPane.WARNING_MESSAGE);
             return ApplyResult.NOT_EXECUTED;
         }
-        String script = dialect.formatScript(statements);
+        String text = dialect.formatScript(statements);
         // Cancel is the default button: the script may DROP, GRANT or REVOKE
         ScriptPreviewDialog.Result choice = ScriptPreviewDialog.confirmChange(owner, dialect.getDataSource().getContainer(),
-            NLS.bind(SecurityMessages.security_script_title, title), ToolsMessages.script_preview_execute_question, script);
+            NLS.bind(SecurityMessages.security_script_title, title), ToolsMessages.script_preview_execute_question, text);
         if (choice == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
-            openInQueryWindow(dialect, statements, script, queryWindows);
+            openInQueryWindow(dialect, statements, text, queryWindows);
             return ApplyResult.NOT_EXECUTED;
         }
         if (choice != ScriptPreviewDialog.Result.EXECUTE
@@ -258,11 +269,15 @@ final class SecurityCommands {
             refresh(explorer, node[0]);
             return ApplyResult.EXECUTED;
         } catch (SecurityDialect.ExecutionException e) {
-            DBWorkbench.getPlatformUI().showError(title,
-                NLS.bind(SecurityMessages.security_error_apply, e.getStatement().displaySql()), e);
+            List<SecurityStatement> stayed = statements.subList(0, e.getAppliedCount());
+            DBWorkbench.getPlatformUI().showError(title, stayed.isEmpty()
+                ? NLS.bind(SecurityMessages.security_error_apply, e.getStatement().displaySql())
+                : NLS.bind(ToolsMessages.script_failed_partial, dialect.formatScript(stayed).strip(), e.getStatement().displaySql()), e);
+            applied.addAll(stayed);
         } catch (CanceledChangesException e) {
             ScriptPreviewDialog.showCanceled(owner, title, dialect.formatScript(statements.subList(0, e.getAppliedCount())),
                 dialect.formatScript(statements.subList(e.getAppliedCount(), statements.size())));
+            applied.addAll(statements.subList(0, e.getAppliedCount()));
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(title, SecurityMessages.security_error_apply_generic, e);
         }
@@ -272,22 +287,50 @@ final class SecurityCommands {
     }
 
     /**
-     * Shows the script without Execute ("Script" button).
+     * The statements still to send. The script is always the way from the state the window read to the edited one: when it
+     * begins with the statements that stayed, the rest of it leads on from there. When it does not (the user changed
+     * something that is already applied), no statement of it would undo that, so the window has to be opened again.
+     *
+     * @return null (after telling the user) if the window has to be opened again
+     */
+    @Nullable
+    private static List<SecurityStatement> withoutApplied(
+        @NotNull Component owner,
+        @NotNull String title,
+        @NotNull List<SecurityStatement> script,
+        @NotNull List<SecurityStatement> applied
+    ) {
+        if (script.size() < applied.size() || !script.subList(0, applied.size()).equals(applied)) {
+            JOptionPane.showMessageDialog(owner, SecurityMessages.security_error_already_applied, title, JOptionPane.WARNING_MESSAGE);
+            return null;
+        }
+        return script.subList(applied.size(), script.size());
+    }
+
+    /**
+     * Shows the script that OK would send, without Execute ("Script" button).
+     *
+     * @param applied the statements that stayed from earlier calls of {@link #applyScript}
      */
     static void showScript(
         @NotNull Component owner,
         @NotNull String title,
         @NotNull SecurityDialect dialect,
-        @NotNull List<SecurityStatement> statements,
+        @NotNull List<SecurityStatement> script,
+        @NotNull List<SecurityStatement> applied,
         @NotNull ObjectExplorerPanel.QueryWindows queryWindows
     ) {
+        List<SecurityStatement> statements = withoutApplied(owner, title, script, applied);
+        if (statements == null) {
+            return;
+        }
         if (statements.isEmpty()) {
             JOptionPane.showMessageDialog(owner, SecurityMessages.security_no_changes, title, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        String script = dialect.formatScript(statements);
-        if (ScriptPreviewDialog.show(owner, NLS.bind(SecurityMessages.security_script_title, title), script, null) == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
-            openInQueryWindow(dialect, statements, script, queryWindows);
+        String text = dialect.formatScript(statements);
+        if (ScriptPreviewDialog.show(owner, NLS.bind(SecurityMessages.security_script_title, title), text, null) == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
+            openInQueryWindow(dialect, statements, text, queryWindows);
         }
     }
 
