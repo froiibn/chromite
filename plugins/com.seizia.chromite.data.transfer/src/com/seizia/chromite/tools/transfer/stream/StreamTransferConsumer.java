@@ -96,6 +96,8 @@ import java.util.zip.ZipOutputStream;
  *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  * - 2026-12-28 형식에 넘기지 않은 LOB 값(파일로 뺀 값, 내보내지 않는 열, 실패한 행)을 놓음. 임시 파일이 남았다. 두 열이 같은 값이면 둘째 열은
  *   사본을 씀: 첫 열을 쓰고 놓아서 둘째가 NULL이나 빈 칸이 되었다 (작업 1016, docs/chromite/model-fixes.md "내보내기가 LOB 값을 놓는 때")
+ * - 2026-12-28 JSON과 소스 코드 형식에 가상 열을 한 번만 넣음: 한 객체에 같은 키가 두 번 있었다 (작업 1023,
+ *   docs/chromite/swing-saved-filters-virtual-columns.md "가상 열")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -200,7 +202,8 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
         // Prepare columns
         columnMetas = DBUtils.getAttributeBindings(session, dataContainer, resultSet.getMeta());
         if (processor instanceof IDocumentDataExporter) {
-            columnBindings = DBUtils.injectAndFilterAttributeBindings(session.getDataSource(), dataContainer, columnMetas, true);
+            // These have the virtual columns already
+            columnBindings = dataContainer instanceof DBDAttributeFilter filter ? filter.filterAttributeBindings(columnMetas) : columnMetas;
         } else {
             columnBindings = DTUtils.makeLeafAttributeBindings(session, dataContainer, resultSet);
         }
