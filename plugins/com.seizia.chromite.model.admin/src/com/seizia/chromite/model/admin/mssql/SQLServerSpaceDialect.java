@@ -35,8 +35,11 @@ import org.jkiss.dbeaver.DBException;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * SQL Server 공간 사용량: 데이터베이스마다 데이터·로그 파일의 크기, 사용량, 빈 공간, 자동 증가, 로그 재사용 대기와 큰 테이블.
@@ -51,11 +54,16 @@ import java.util.Set;
  *     <li>테이블 크기는 {@code sp_spaceused}와 같은 계산이다: 예약 = 할당 단위의 total_pages, 데이터 = 힙·클러스터형 인덱스의 in-row data_pages와
  *     LOB·행 오버플로 used_pages, 인덱스 = 사용 − 데이터, 미사용 = 예약 − 사용. {@code sys.dm_db_partition_stats}(VIEW DATABASE STATE 필요) 대신
  *     메타데이터 권한만 필요한 {@code sys.partitions}·{@code sys.allocation_units}를 쓴다.</li>
+ *     <li>행 수는 크기와 따로, 보일 테이블의 것만 읽는다. 함께 더하면 테이블이 많을 때 수십 초가 걸린다.</li>
+ *     <li>페이지 수와 행 수는 커밋하지 않은 DDL이 바꾸는 테이블에서 {@code NOLOCK}으로도 기다린다. 1초 뒤 그만두고, 잠긴 테이블을 찾아 뺀 다음
+ *     다시 읽는다. 그 테이블은 이름만 싣고 안내한다.</li>
  *     <li>Azure SQL Database·Synapse(엔진 에디션 5, 6, 11)는 서버 단위 파일 정보가 없어 지원하지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: 공간 사용량 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-27 다른 세션의 DDL 뒤에서 멈추지 않게 잠긴 테이블을 빼고 읽음, 행 수를 따로 읽음 (작업 900,
+ *   docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
  */
 public class SQLServerSpaceDialect extends ServerSpaceDialect {
 
@@ -80,14 +88,37 @@ public class SQLServerSpaceDialect extends ServerSpaceDialect {
         + "CAST(FILEPROPERTY(f.name, 'SpaceUsed') AS bigint), f.growth, f.is_percent_growth, f.max_size, f.physical_name " //$NON-NLS-1$
         + "FROM sys.database_files f LEFT JOIN sys.filegroups fg ON fg.data_space_id = f.data_space_id ORDER BY f.file_id"; //$NON-NLS-1$
 
+    /**
+     * The table reads wait at most this long for a lock. SET in a dynamic batch lasts for that batch only.
+     */
+    private static final String LOCK_TIMEOUT = "SET LOCK_TIMEOUT 1000; "; //$NON-NLS-1$
+    /**
+     * Error 1222: the lock request time out period was exceeded.
+     */
+    private static final int LOCK_TIMEOUT_ERROR = 1222;
+    /**
+     * With more locked tables than this the list is not read (each takes some queries to find).
+     */
+    private static final int MAX_LOCKED_TABLES = 50;
+
     // As sp_spaceused; heaps (index 0) and clustered indexes (1) hold the data, LOB units (type 2) belong to the partition
-    private static final String TABLES_SQL = "SELECT TOP (@n) s.name, o.name, " //$NON-NLS-1$
-        + "SUM(CASE WHEN p.index_id < 2 AND au.type = 1 THEN p.rows END), " //$NON-NLS-1$
+    private static final String TABLES_SQL = LOCK_TIMEOUT + "SELECT TOP (@n) o.object_id, s.name, o.name, " //$NON-NLS-1$
         + "SUM(au.total_pages), SUM(au.used_pages), " //$NON-NLS-1$
         + "SUM(CASE WHEN au.type = 1 THEN (CASE WHEN p.index_id < 2 THEN au.data_pages ELSE 0 END) ELSE au.used_pages END) " //$NON-NLS-1$
-        + "FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id JOIN sys.partitions p ON p.object_id = o.object_id " //$NON-NLS-1$
-        + "JOIN sys.allocation_units au ON au.container_id = CASE WHEN au.type = 2 THEN p.partition_id ELSE p.hobt_id END " //$NON-NLS-1$
-        + "WHERE o.type IN ('U', 'V') GROUP BY s.name, o.name ORDER BY SUM(au.total_pages) DESC"; //$NON-NLS-1$
+        + "FROM sys.objects o WITH (NOLOCK) JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id " //$NON-NLS-1$
+        + "JOIN sys.partitions p WITH (NOLOCK) ON p.object_id = o.object_id JOIN sys.allocation_units au WITH (NOLOCK) " //$NON-NLS-1$
+        + "ON au.container_id = CASE WHEN au.type = 2 THEN p.partition_id ELSE p.hobt_id END " //$NON-NLS-1$
+        + "WHERE o.type IN ('U', 'V')%s GROUP BY o.object_id, s.name, o.name ORDER BY SUM(au.total_pages) DESC"; //$NON-NLS-1$
+
+    private static final String ROWS_SQL = LOCK_TIMEOUT + "SELECT p.object_id, SUM(p.rows) FROM sys.partitions p WITH (NOLOCK) " //$NON-NLS-1$
+        + "WHERE p.index_id < 2 AND p.object_id IN (%s) GROUP BY p.object_id"; //$NON-NLS-1$
+
+    private static final String TABLE_NAMES_SQL = "SELECT o.object_id, s.name, o.name FROM sys.objects o WITH (NOLOCK) " //$NON-NLS-1$
+        + "JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id WHERE o.type IN ('U', 'V') ORDER BY o.object_id"; //$NON-NLS-1$
+
+    // Fails when a table of the range is locked: only reading the counts waits
+    private static final String LOCKED_SQL = "SET LOCK_TIMEOUT 0; SELECT SUM(p.rows) FROM sys.partitions p WITH (NOLOCK) " //$NON-NLS-1$
+        + "WHERE p.object_id BETWEEN %d AND %d"; //$NON-NLS-1$
 
     @NotNull
     private final SQLServerDataSource dataSource;
@@ -108,6 +139,12 @@ public class SQLServerSpaceDialect extends ServerSpaceDialect {
     }
 
     private record Database(@NotNull String name, String state, String recovery, String logReuseWait, boolean open, Long dataPages, Long logPages) {
+    }
+
+    /**
+     * @param reserved pages, as the next two
+     */
+    private record Table(long id, String schema, String name, long reserved, long used, long data, @Nullable Long rows) {
     }
 
     @NotNull
@@ -210,14 +247,7 @@ public class SQLServerSpaceDialect extends ServerSpaceDialect {
                 : currentDatabase != null && scopes.contains(currentDatabase) ? currentDatabase
                 : scopes.isEmpty() ? null : scopes.get(0);
             if (tableScope != null) {
-                AdminSql.query(session, "EXEC " + quote(tableScope) + ".sys.sp_executesql " + unicodeLiteral(TABLES_SQL) //$NON-NLS-1$ //$NON-NLS-2$
-                    + ", N'@n int', @n = ?", rs -> { //$NON-NLS-1$
-                        long reserved = rs.getLong(4);
-                        long used = rs.getLong(5);
-                        long data = rs.getLong(6);
-                        tables.addRow(rs.getString(1), rs.getString(2), AdminSql.getLong(rs, 3), data * PAGE_BYTES,
-                            Math.max(0, used - data) * PAGE_BYTES, Math.max(0, reserved - used) * PAGE_BYTES, reserved * PAGE_BYTES);
-                    }, tableLimit);
+                readTables(monitor, session, tableScope, tableLimit, tables, notices);
                 // Without VIEW DEFINITION only the tables the login has a permission on are visible
                 if (!"1".equals(AdminSql.queryString(session, "SELECT HAS_PERMS_BY_NAME(?, 'DATABASE', 'VIEW DEFINITION')", tableScope))) { //$NON-NLS-1$ //$NON-NLS-2$
                     notices.add(NLS.bind(SpaceMessages.space_mssql_tables_partial, tableScope));
@@ -227,6 +257,107 @@ public class SQLServerSpaceDialect extends ServerSpaceDialect {
         } catch (SQLException e) {
             throw new DBDatabaseException(e, dataSource);
         }
+    }
+
+    /**
+     * Reads the largest tables. When a table is locked, the reads fail; they are run again without the locked tables, which are listed by
+     * name only.
+     */
+    private static void readTables(@NotNull DBRProgressMonitor monitor, @NotNull JDBCSession session, @NotNull String database, int limit,
+                                   @NotNull SpaceGrid tables, @NotNull List<String> notices) throws SQLException {
+        List<Table> locked = List.of();
+        List<Table> largest = readLargestTables(session, database, limit, locked);
+        if (largest == null) {
+            locked = new ArrayList<>();
+            List<Table> all = new ArrayList<>();
+            AdminSql.query(session, inDatabase(database, TABLE_NAMES_SQL),
+                rs -> all.add(new Table(rs.getLong(1), rs.getString(2), rs.getString(3), 0, 0, 0, null)));
+            findLockedTables(monitor, session, database, all, locked);
+            largest = locked.size() > MAX_LOCKED_TABLES ? null : readLargestTables(session, database, limit, locked);
+        }
+        if (largest == null) {
+            tables.setUnavailable(SpaceMessages.space_locked_unavailable);
+            return;
+        }
+        for (Table table : largest) {
+            tables.addRow(table.schema(), table.name(), table.rows(), table.data() * PAGE_BYTES,
+                Math.max(0, table.used() - table.data()) * PAGE_BYTES, Math.max(0, table.reserved() - table.used()) * PAGE_BYTES,
+                table.reserved() * PAGE_BYTES);
+        }
+        if (!locked.isEmpty()) {
+            for (Table table : locked) {
+                tables.addRow(table.schema(), table.name(), null, null, null, null, null);
+            }
+            notices.add(bindLockedTables(SpaceMessages.space_locked_sizes,
+                locked.stream().map(table -> table.schema() + "." + table.name()).toList())); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * @param except tables to leave out
+     * @return null when another table is locked
+     */
+    @Nullable
+    private static List<Table> readLargestTables(@NotNull JDBCSession session, @NotNull String database, int limit, @NotNull List<Table> except)
+        throws SQLException {
+        List<Table> sizes = new ArrayList<>();
+        Map<Long, Long> counts = new HashMap<>();
+        try {
+            String condition = except.isEmpty() ? "" : " AND o.object_id NOT IN (" + ids(except) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            AdminSql.query(session, inDatabase(database, String.format(TABLES_SQL, condition)) + ", N'@n int', @n = ?", //$NON-NLS-1$
+                rs -> sizes.add(new Table(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getLong(5), rs.getLong(6), null)), limit);
+            if (!sizes.isEmpty()) {
+                AdminSql.query(session, inDatabase(database, String.format(ROWS_SQL, ids(sizes))),
+                    rs -> counts.put(rs.getLong(1), AdminSql.getLong(rs, 2)));
+            }
+        } catch (SQLException e) {
+            if (e.getErrorCode() != LOCK_TIMEOUT_ERROR) {
+                throw e;
+            }
+            return null;
+        }
+        return sizes.stream()
+            .map(t -> new Table(t.id(), t.schema(), t.name(), t.reserved(), t.used(), t.data(), counts.get(t.id())))
+            .toList();
+    }
+
+    /**
+     * Finds the locked tables by halving the list: the server does not say which table a read waited for, and the lock view needs a right
+     * this page does without.
+     *
+     * @param tables sorted by id
+     */
+    private static void findLockedTables(@NotNull DBRProgressMonitor monitor, @NotNull JDBCSession session, @NotNull String database,
+                                         @NotNull List<Table> tables, @NotNull List<Table> locked) throws SQLException {
+        if (tables.isEmpty() || locked.size() > MAX_LOCKED_TABLES || monitor.isCanceled()) {
+            return;
+        }
+        try {
+            // Read, not only run: the server sends the error in place of the row
+            AdminSql.queryString(session, inDatabase(database, String.format(LOCKED_SQL, tables.get(0).id(), tables.get(tables.size() - 1).id())));
+            return;
+        } catch (SQLException e) {
+            if (e.getErrorCode() != LOCK_TIMEOUT_ERROR) {
+                throw e;
+            }
+        }
+        if (tables.size() == 1) {
+            locked.add(tables.get(0));
+            return;
+        }
+        int middle = tables.size() / 2;
+        findLockedTables(monitor, session, database, tables.subList(0, middle), locked);
+        findLockedTables(monitor, session, database, tables.subList(middle, tables.size()), locked);
+    }
+
+    @NotNull
+    private static String ids(@NotNull List<Table> tables) {
+        return tables.stream().map(table -> String.valueOf(table.id())).collect(Collectors.joining(",")); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private static String inDatabase(@NotNull String database, @NotNull String sql) {
+        return "EXEC " + quote(database) + ".sys.sp_executesql " + unicodeLiteral(sql); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static void readFiles(@NotNull JDBCSession session, @NotNull String database, @NotNull SpaceGrid files,

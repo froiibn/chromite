@@ -30,9 +30,12 @@ import com.seizia.chromite.model.admin.oracle.OracleSpaceDialect;
 import com.seizia.chromite.model.admin.postgresql.PostgreSpaceDialect;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+
+import java.util.List;
 
 /**
  * 공간 사용량(Disk Usage) 화면의 DB별 부분: 데이터베이스 크기, 파일·테이블스페이스, 크기가 큰 테이블을 읽는다.
@@ -44,14 +47,18 @@ import org.jkiss.dbeaver.DBException;
  *     <li>권한을 먼저 본다: 읽을 수 없는 뷰는 질의하지 않고 표를 "읽을 수 없음"으로 두며, 무엇을 받아야 하는지 안내한다
  *     ({@link SpaceReport#notices()}).</li>
  *     <li>큰 테이블 표는 범위(SQL Server 데이터베이스, PostgreSQL·MySQL 스키마, Oracle·Altibase 소유자) 하나 또는 전체에서 크기 순으로 위의 몇 개만 읽는다.</li>
+ *     <li>다른 세션의 DDL 잠금을 기다리지 않는다: 잠긴 테이블은 읽지 못한 값을 비우고 이름을 안내한다.</li>
  *     <li>Oracle은 Diagnostics/Tuning Pack이 필요한 AWR 뷰({@code DBA_HIST_*})를 쓰지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: 공간 사용량 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-17 Altibase 계열(Altibase, ShardSphere) 방언 (앱 변경 #139 작업 7)
+ * - 2026-12-27 SQL Server·PostgreSQL이 잠긴 테이블에서 멈추지 않음 (작업 900, docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
  */
 public abstract class ServerSpaceDialect {
+
+    private static final int MAX_LOCKED_NAMES = 5;
 
     /**
      * Space support of a connected data source.
@@ -92,6 +99,17 @@ public abstract class ServerSpaceDialect {
      */
     public boolean supportsAllScopes() {
         return true;
+    }
+
+    /**
+     * The notice about tables that another session is changing.
+     *
+     * @param message {@link SpaceMessages} text with a place for the names
+     */
+    @NotNull
+    protected static String bindLockedTables(@NotNull String message, @NotNull List<String> tables) {
+        String names = String.join(", ", tables.subList(0, Math.min(tables.size(), MAX_LOCKED_NAMES))); //$NON-NLS-1$
+        return NLS.bind(message, tables.size() > MAX_LOCKED_NAMES ? names + ", ... (" + tables.size() + ")" : names); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

@@ -72,6 +72,7 @@ import java.util.Set;
  * - 2026-12-02 명령이 데이터베이스를 바꾸는지 알림({@link MaintenanceCommand#changesDatabase}, DBCC CHECKDB만 아님. 읽기 전용 연결의 거절,
  *   앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-27 리터럴에 넣는 이름의 줄바꿈 앞 역슬래시를 지킴 (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
+ * - 2026-12-27 다른 세션이 바꾸는 테이블의 대화상자가 권한 확인에서 멈추지 않음 (작업 900, docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
  */
 public class SQLServerMaintenanceDialect extends MaintenanceDialect {
 
@@ -112,6 +113,8 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
      * offline rebuild would otherwise hold the read). SET in a dynamic batch lasts for that batch only.
      */
     private static final String LOCK_TIMEOUT = "SET LOCK_TIMEOUT 5000; "; //$NON-NLS-1$
+    // HAS_PERMS_BY_NAME of a table waits too, and then says 0 instead of failing; OBJECT_ID before it fails
+    private static final String RIGHT_LOCK_TIMEOUT = "SET LOCK_TIMEOUT 1000; "; //$NON-NLS-1$
 
     private static final String FRAGMENTATION_SQL = LOCK_TIMEOUT + "SELECT TOP (@n) s.name, o.name, i.name, i.type_desc, " //$NON-NLS-1$
         + "ps.avg_fragmentation_in_percent, ps.page_count, ps.partition_number " //$NON-NLS-1$
@@ -295,8 +298,10 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
                 return plan;
             }
             String table = quote(target.schema()) + "." + quote(target.table()); //$NON-NLS-1$
-            boolean alter = "1".equals(inDatabase(session, database, //$NON-NLS-1$
-                "SELECT HAS_PERMS_BY_NAME(" + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ", ''OBJECT'', ''ALTER'')")); //$NON-NLS-1$ //$NON-NLS-2$
+            // No answer while another session changes the table: not a missing right, and the server decides when the command runs
+            boolean alter = !"0".equals(inDatabase(session, database, RIGHT_LOCK_TIMEOUT + "SELECT CASE WHEN OBJECT_ID(" //$NON-NLS-1$ //$NON-NLS-2$
+                + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ") > 0 THEN HAS_PERMS_BY_NAME(" //$NON-NLS-1$
+                + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ", ''OBJECT'', ''ALTER'') END")); //$NON-NLS-1$
             List<MaintenanceOption> rebuildOptions = new ArrayList<>();
             rebuildOptions.add(onlineAllowed
                 ? MaintenanceOption.flag(OPT_ONLINE, "ONLINE = ON", false, MaintenanceMessages.maint_ms_online_tip) //$NON-NLS-1$

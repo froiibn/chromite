@@ -4038,6 +4038,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   스크립트"). `cancelQuery`와 `stopOnError`의 설명도 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runScript`의 취소와 결과, `cancelQuery`가 답하는 수.
 - 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있음을 결과가 말함(작업 907, `chromite/task-907-agent-cancel-unknown`, "답 없이 끝난 문장"). SQL 도구 작업의 로그도 말함.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runSql`, `runScript`와 DDL 도구의 오류 결과, SQL 도구 작업의 실행 기록.
+- 2026-12-27 진단 도구가 다른 세션의 DDL 잠금 뒤에서 멈추지 않음: 3초 뒤 확인하지 못했다고 답하고, `getBlockingChain`·`listLocks`는 기다리지 않는다(작업 900,
+  `chromite/task-900-locks-behind-ddl`, [swing-admin-tools.md](swing-admin-tools.md) "DDL 잠금 뒤의 읽기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 `getUnusedIndexes`의 비교를 SQL에서 Java로 옮기고 틀린 조언을 없앰(작업 897, `chromite/task-897-index-comparison`, [index-advice.md](index-advice.md)).
   회귀 테스트는 실행하지 않았다.
 - 2026-12-27 진단 도구가 꺼졌거나 이 로그인에 숨긴 원천을 빈 행으로 답하던 것을 고침(작업 893, `chromite/task-893-diagnostics-not-checked`, 위 "확인하지 못한 것을

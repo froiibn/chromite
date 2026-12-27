@@ -1,4 +1,6 @@
 -- listLocks: held and waited locks mapped to objects (current database), grouped; DiagnosticPostProcessor adds a summary
+-- OBJECT_NAME waits for the end of a transaction that changes the object, the very case these tools are called for: the names of the current
+-- database come from the catalog with NOLOCK, and an object of another database that is being changed is given by its id.
 -- @family: sqlserver
 -- @requires: VIEW SERVER STATE
 -- @statement: locks
@@ -9,13 +11,20 @@ SELECT
     DB_NAME(l.resource_database_id) AS database_name,
     l.request_mode,
     l.request_status,
-    CASE WHEN l.resource_type = 'OBJECT'
+    CASE WHEN l.resource_type = 'OBJECT' AND l.resource_database_id = DB_ID()
+            THEN COALESCE((SELECT s.name + '.' + o.name FROM sys.all_objects o WITH (NOLOCK) JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id
+                           WHERE o.object_id = l.resource_associated_entity_id), 'object ' + CAST(l.resource_associated_entity_id AS varchar(20)))
+         WHEN l.resource_type = 'OBJECT' AND EXISTS (SELECT 1 FROM sys.dm_tran_locks x WHERE x.resource_type = 'OBJECT' AND x.request_mode = 'Sch-M'
+                AND x.resource_database_id = l.resource_database_id AND x.resource_associated_entity_id = l.resource_associated_entity_id)
+            THEN 'object ' + CAST(l.resource_associated_entity_id AS varchar(20))
+         WHEN l.resource_type = 'OBJECT'
             THEN OBJECT_SCHEMA_NAME(l.resource_associated_entity_id, l.resource_database_id) + '.' + OBJECT_NAME(l.resource_associated_entity_id, l.resource_database_id)
          WHEN l.resource_database_id = DB_ID() AND l.resource_type IN ('KEY', 'PAGE', 'RID', 'HOBT')
-            THEN (SELECT OBJECT_SCHEMA_NAME(p.object_id) + '.' + OBJECT_NAME(p.object_id) FROM sys.partitions p WHERE p.hobt_id = l.resource_associated_entity_id)
+            THEN (SELECT s.name + '.' + o.name FROM sys.partitions p WITH (NOLOCK) JOIN sys.all_objects o WITH (NOLOCK) ON o.object_id = p.object_id
+                  JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id WHERE p.hobt_id = l.resource_associated_entity_id)
     END AS object_name,
     CASE WHEN l.resource_database_id = DB_ID() AND l.resource_type IN ('KEY', 'PAGE', 'RID', 'HOBT')
-            THEN (SELECT i.name FROM sys.partitions p JOIN sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id
+            THEN (SELECT i.name FROM sys.partitions p WITH (NOLOCK) JOIN sys.indexes i WITH (NOLOCK) ON i.object_id = p.object_id AND i.index_id = p.index_id
                   WHERE p.hobt_id = l.resource_associated_entity_id)
     END AS index_name,
     COUNT(*) AS lock_count

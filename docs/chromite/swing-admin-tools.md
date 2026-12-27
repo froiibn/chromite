@@ -185,7 +185,7 @@ SWT `LockManagerViewer`(`plugins/com.seizia.chromite.ui.editors.locks/.../LockMa
 |---|---|---|---|
 | PostgreSQL | `PostgreBlockingLockManager`(새로 만듦, 9.6+), 그 밖은 `PostgreLockManager`(DBeaver) | `pg_blocking_pids` | `pg_locks`(relation은 `regclass`로 이름) |
 | Oracle | `OracleBlockingLockManager`(새로 만듦, 10g+), 그 전은 `OracleLockManager`(DBeaver) | `V$SESSION.BLOCKING_SESSION` + 요청 중인 `V$LOCK` | `V$LOCK`(TM은 ID1, 대기 중인 TX는 `ROW_WAIT_OBJ#`을 `DBA_OBJECTS`로 이름) |
-| SQL Server | `SQLServerLockManager`(새로 만듦) | `sys.dm_exec_requests.blocking_session_id` | `sys.dm_tran_locks`(OBJECT 잠금은 객체 이름) |
+| SQL Server | `SQLServerLockManager`(새로 만듦) | `sys.dm_exec_requests.blocking_session_id` | `sys.dm_tran_locks`(OBJECT 잠금은 객체 이름, 아래 "DDL 잠금 뒤의 읽기") |
 | MySQL·MariaDB | `MySQLLockManager`(새로 만듦) | `sys.innodb_lock_waits`(sys 스키마 없으면 `INNODB_LOCK_WAITS`) | MariaDB·MySQL 5.7: `INNODB_LOCKS`, MySQL 8: `performance_schema.data_locks` |
 | Altibase | `AltibaseBlockingLockManager`(새로 만듦, 2026-11-08, 아래 "Altibase 잠금") | `V$LOCK_WAIT` + `V$SESSION.TRANS_ID` | `V$LOCK`(테이블은 `SYSTEM_.SYS_TABLES_`, 분할은 `SYS_TABLE_PARTITIONS_`로 이름) |
 
@@ -203,6 +203,31 @@ Agent의 진단 SQL이 같은 식을 쓴다.
 - 서버 운영 체제의 시계가 서머 타임으로 바뀌는 때를 걸친 대기나 트랜잭션은 한 시간 길거나 짧게(음수도) 나온다. 서버가 시작 시각을 현지 시각으로만 주어 가려낼 수 없다.
   운영 체제가 UTC면 해당 없다.
 - 서버 로그 화면은 그대로다. `mysql.slow_log.start_time`과 `performance_schema.error_log.LOGGED`는 `TIMESTAMP`라 `NOW()`와 같이 세션의 시간대로 나온다.
+
+## DDL 잠금 뒤의 읽기 (2026-12-27, 작업 900)
+
+다른 세션이 커밋하지 않은 DDL(ALTER TABLE, TRUNCATE, 인덱스 다시 만들기)로 객체를 잠그고 있을 때가 Activity Monitor를 여는 때다. 그때 서버가 기다리게 하는
+읽기는 쓰지 않는다. 기다리는 읽기는 오류도 없이 그 트랜잭션이 끝날 때까지 멈추고, 같은 연결을 쓰는 다른 탭도 함께 멈춘다.
+
+| 서버 | 기다리는 것 | 대신 |
+|---|---|---|
+| SQL Server | `OBJECT_NAME`, `OBJECT_SCHEMA_NAME`, `OBJECT_ID`, `OBJECTPROPERTY`, `HAS_PERMS_BY_NAME`(객체), `STATS_DATE` | 카탈로그 뷰를 `NOLOCK`으로 이음 |
+| SQL Server | `sys.partitions.rows`, `sys.allocation_units`의 페이지 수, `sys.indexes.filter_definition`(잠긴 테이블의 필터 인덱스), `sys.dm_db_index_usage_stats`, `dm_db_index_operational_stats`, `dm_db_partition_stats`, `dm_db_index_physical_stats`: `NOLOCK`으로도 기다림 | 따로 읽고 `SET LOCK_TIMEOUT`(그 배치 안에서만)으로 끊음 |
+| PostgreSQL | 크기 함수(`pg_table_size`, `pg_indexes_size`, `pg_total_relation_size`), `pg_get_indexdef`, `pg_get_expr` | `ACCESS EXCLUSIVE`로 잠겼거나 그 잠금을 기다리는 테이블(`PostgreLockedRelations`)에는 부르지 않음 |
+
+| 읽기 | 잠겼을 때 |
+|---|---|
+| Locks의 상세 표(SQL Server) | 잠금을 먼저 읽고 이름은 데이터베이스마다 `sys.all_objects`에서 붙인다. 지우는 중이라 이름이 없으면 `object 997578592`처럼 번호 |
+| Disk Usage의 큰 테이블 | 잠긴 테이블은 이름만 싣고 안내 줄에 이름을 5개까지. SQL Server는 1초 뒤 그만두고, 목록을 반씩 나눠 잠긴 테이블을 찾아 뺀 다음 다시 읽는다(50개가 넘으면 표를 비우고 안내) |
+| Maintenance의 조각화·통계(SQL Server) | 표마다 5초 뒤 "테이블이 잠겨 읽을 수 없음" |
+| Maintenance 대화상자 | SQL Server는 권한을 모르면 막지 않고(서버가 실행할 때 정함), PostgreSQL은 크기만 `-` |
+| Agent의 진단 도구(SQL Server, PostgreSQL) | `LockWaitLimit`: 문장마다 3초 뒤 그 부분을 `notChecked`로 알리고 잠금을 쥔 세션을 찾는 도구를 가리킴. `getBlockingChain`과 `listLocks`는 기다리지 않는 이름 읽기를 쓴다 |
+
+개요, Processes, Locks의 대기 목록, Server Logs, Replication, 서버 알림 세 가지는 이런 읽기가 없다.
+
+- 행 수를 따로 읽는 까닭이 하나 더 있다. SQL Server에서 `sys.partitions.rows`를 크기와 함께 더하면 인덱스가 6,000개일 때 10초가 넘고, 따로 읽으면 1초 안팎이다.
+- PostgreSQL에서 `lock_timeout`을 쓰지 않는 까닭: 오류 하나로 질의 전체가 사라지고 세션 설정을 바꿔야 한다.
+- 확인과 읽기 사이에 새로 잠긴 PostgreSQL 테이블은 기다린다.
 
 ## PostgreSQL·Oracle 세션과 잠금 (2026-11-07)
 
@@ -849,3 +874,4 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
   ([server-alerts.md](server-alerts.md))과 같은 확인을 잠금 관리자에 하나만 둔다(작업 823, `chromite/task-823-locks-rights`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 MySQL·MariaDB의 잠금 대기 시간이 세션의 `time_zone`과 서버 운영 체제의 시간대가 다르면 그만큼 틀리던 문제(위 "MySQL·MariaDB의 대기 시간"). MariaDB 11.8과 MySQL 8.4에서
   `time_zone`을 `SYSTEM`, `+05:00`, `-08:00`으로 두고 확인함(작업 834, `chromite/task-834-mysql-wait-time`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 Activity Monitor의 읽기가 다른 세션의 DDL 잠금 뒤에서 멈추지 않음(작업 900, `chromite/task-900-locks-behind-ddl`, "DDL 잠금 뒤의 읽기"). 회귀 테스트는 실행하지 않았다.

@@ -37,12 +37,14 @@ import java.util.Map;
  * 설계:
  * <ul>
  *     <li>{@code pg_get_indexdef}와 {@code pg_get_expr}는 {@code ACCESS EXCLUSIVE} 잠금이 끝날 때까지 기다리므로, 식이나 조건이 있는 인덱스에만,
- *     그 테이블이 그렇게 잠기지 않았을 때만 부른다. 못 읽은 식은 어떤 식과도 같지 않다.</li>
+ *     그 테이블이 그렇게 잠기지 않았을 때만({@link PostgreLockedRelations}) 부른다. 못 읽은 식은 어떤 식과도 같지 않다.
+ *     {@code pg_relation_size}도 잠긴 인덱스에서 기다리므로 그런 인덱스의 크기는 비운다.</li>
  *     <li>파티션 테이블의 인덱스는 부모만 비교한다. 파티션의 인덱스는 따로 지울 수 없고, 읽기는 파티션에서 세어 부모의 카운터는 늘 0이다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 897, docs/chromite/index-advice.md)
+ * - 2026-12-27 잠긴 인덱스의 크기를 읽지 않음 (작업 900, docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
  */
 public final class PostgreIndexCatalog extends IndexCatalog {
 
@@ -59,8 +61,7 @@ public final class PostgreIndexCatalog extends IndexCatalog {
         " JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace"; //$NON-NLS-1$
     private static final String USER_TABLES = " WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'"; //$NON-NLS-1$
     private static final String OF_SCHEMA = " AND n.nspname = ?"; //$NON-NLS-1$
-    private static final String IS_LOCKED = "x.indrelid IN (SELECT relation FROM pg_catalog.pg_locks" + //$NON-NLS-1$
-        " WHERE locktype = 'relation' AND mode = 'AccessExclusiveLock' AND relation IS NOT NULL)"; //$NON-NLS-1$
+    private static final String IS_LOCKED = "x.indrelid IN (SELECT k.relation FROM locked_relations k)"; //$NON-NLS-1$
 
     @NotNull
     private final PostgreDataSource dataSource;
@@ -80,7 +81,7 @@ public final class PostgreIndexCatalog extends IndexCatalog {
 
         // Names, collations and operator classes differ from the usual ones on few columns: only those are named
         Map<String, List<String[]>> columns = new HashMap<>();
-        queries.query("SELECT x.indexrelid, a.attnum," + //$NON-NLS-1$
+        queries.query("WITH " + PostgreLockedRelations.CTE + "SELECT x.indexrelid, a.attnum," + //$NON-NLS-1$ //$NON-NLS-2$
             " CASE WHEN x.indkey[a.attnum - 1] <> 0 THEN ta.attname::text" + //$NON-NLS-1$
             " WHEN " + IS_LOCKED + " THEN NULL ELSE pg_catalog.pg_get_indexdef(x.indexrelid, a.attnum::int, true) END," + //$NON-NLS-1$ //$NON-NLS-2$
             " CASE WHEN co.oid IS NOT NULL AND co.oid <> COALESCE(ta.attcollation, 0) THEN co.collname::text END," + //$NON-NLS-1$
@@ -99,7 +100,7 @@ public final class PostgreIndexCatalog extends IndexCatalog {
             rs -> foreignKeys.add(rs.getString(1), rs.getString(2), rs.getString(3)));
 
         List<IndexDefinition> indexes = new ArrayList<>();
-        queries.query("SELECT x.indexrelid, x.indrelid, n.nspname, t.relname, i.relname, am.amname, x.indisunique," + //$NON-NLS-1$
+        queries.query("WITH " + PostgreLockedRelations.CTE + "SELECT x.indexrelid, x.indrelid, n.nspname, t.relname, i.relname, am.amname, x.indisunique," + //$NON-NLS-1$ //$NON-NLS-2$
             " CASE c.kind WHEN 1 THEN 'PRIMARY KEY' WHEN 2 THEN 'UNIQUE' WHEN 3 THEN 'EXCLUDE' WHEN 4 THEN 'FOREIGN KEY' END," + //$NON-NLS-1$
             " x.indisvalid, i.relkind = 'I', x.indpred IS NOT NULL," + //$NON-NLS-1$
             " CASE WHEN x.indpred IS NOT NULL AND NOT " + IS_LOCKED + " THEN pg_catalog.pg_get_expr(x.indpred, x.indrelid, true) END," + //$NON-NLS-1$ //$NON-NLS-2$
@@ -164,7 +165,8 @@ public final class PostgreIndexCatalog extends IndexCatalog {
     public Map<String, IndexUsage> readUsage(@NotNull Queries queries, @Nullable String schema) throws SQLException {
         boolean lastScan = dataSource.isServerVersionAtLeast(16, 0);
         Map<String, IndexUsage> usage = new HashMap<>();
-        queries.query("SELECT s.indexrelid, s.idx_scan, pg_catalog.pg_relation_size(s.indexrelid)," + //$NON-NLS-1$
+        queries.query("WITH " + PostgreLockedRelations.CTE + "SELECT s.indexrelid, s.idx_scan," + //$NON-NLS-1$ //$NON-NLS-2$
+            " CASE WHEN s.indexrelid NOT IN (SELECT k.relation FROM locked_relations k) THEN pg_catalog.pg_relation_size(s.indexrelid) END," + //$NON-NLS-1$
             (lastScan ? " s.last_idx_scan::text" : " NULL::text") + //$NON-NLS-1$ //$NON-NLS-2$
             " FROM pg_catalog.pg_stat_user_indexes s" + (schema == null ? "" : " WHERE s.schemaname = ?"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             rs -> usage.put(rs.getString(1), new IndexUsage(getLong(rs, 2), null, getLong(rs, 3), rs.getString(4), null)),

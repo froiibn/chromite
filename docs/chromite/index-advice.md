@@ -83,7 +83,8 @@ PostgreSQL과 Oracle의 힙 테이블 인덱스에는 해당이 없다.
   그 열이 있다.
 - **DDL 잠금을 기다리지 않는다.** `OBJECT_NAME`(SQL Server)과 `pg_get_indexdef`·`pg_get_expr`(PostgreSQL)는 다른 세션이 테이블을 바꾸는 동안 멈춘다. 앞의 것은 카탈로그
   뷰를 `NOLOCK`으로 이어 피하고, 뒤의 것은 식이나 조건이 있는 인덱스에만, 그 테이블이 `ACCESS EXCLUSIVE`로 잠기지 않았을 때만 부른다. 못 읽은 식은 어떤 식과도 같지 않다.
-  그래도 기다리는 것이 둘 있다(SQL Server): 잠긴 테이블에 있는 필터 인덱스의 조건, 잠긴 테이블의 읽기 카운터(`sys.dm_db_index_usage_stats`).
+  그래도 기다리는 것이 둘 있어 3초 뒤 그만둔다(SQL Server): 필터 인덱스의 조건(모르는 조건으로 두고 비교를 이어 감)과 읽기 카운터
+  (`sys.dm_db_index_usage_stats`, `unused`만 확인하지 못했다고 답함) ([swing-admin-tools.md](swing-admin-tools.md) "DDL 잠금 뒤의 읽기").
 - **MySQL의 쓰기 수를 보이지 않는다.** 서버는 보조 인덱스를 고친 일을 그 인덱스에 세지 않아 늘 0에 가깝다.
 
 ## 확인하지 못한 것
