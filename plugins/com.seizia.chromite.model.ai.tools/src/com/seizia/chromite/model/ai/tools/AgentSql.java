@@ -47,6 +47,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
@@ -231,6 +232,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-27 쓰는 호출의 확인 질문이 그 호출이 쓸 세션에서 행을 세고 되돌리기 스크립트를 저장함({@link RowChange}). 저장한 뒤에는 그 세션을 쥔 채
  *   실행한다({@link #runChange}). 에이전트 문장은 쿼리 관리자에 없으므로 열린 트랜잭션과 다음 트랜잭션의 설정을 문맥마다 기억해 넘긴다. 세션을
  *   기다리는 동안의 취소는 기다림을 끝낸다 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-27 연결이 끊긴 세션을 풀에서 빼고({@link #discard}) 다음 호출은 새 세션에서 실행함. 전에는 다시 연결할 때까지 모든 호출이 실패했다. 끊긴 호출의
+ *   결과는 아는 것만 말한다({@link #describeLostSession}): 서버가 커밋한 UPDATE를 "열린 트랜잭션에 있고 커밋되지 않음"(MariaDB·SQL Server)이나 "모두
+ *   롤백됨"(PostgreSQL)이라고 했다. 답이 오지 않은 커밋은 실패가 아니라 모른다고 답한다. 롤백이 실패한 호출의 세션은 자동 커밋으로 되돌리지 않고 끊는다
+ *   ({@link #rollbackOwn}) (작업 806, docs/chromite/ai-agent.md "연결이 끊긴 호출")
  */
 public final class AgentSql {
 
@@ -306,6 +311,8 @@ public final class AgentSql {
     private static final class AgentContext {
         final DBCExecutionContext context;
         final boolean isolated;
+        // The pool the context belongs to
+        final List<AgentContext> pool;
         final ReentrantLock lock = new ReentrantLock();
         // The agent left an uncommitted transaction open (manual-commit connection)
         volatile boolean pending;
@@ -317,12 +324,15 @@ public final class AgentSql {
         // Where every call of this session starts; null until the first call is placed. Under the lock
         @Nullable
         Place home;
-        // Closed and taken out of the pool because it could not go home: a call that waited for it takes another. Under the lock
+        // Closed and taken out of the pool (discard): a call that waited for it takes another. Under the lock
         boolean replaced;
+        // A call's own transaction could not be rolled back (rollbackOwn): no later call may use the session. Under the lock
+        boolean rollbackFailed;
 
-        AgentContext(@NotNull DBCExecutionContext context, boolean isolated) {
+        AgentContext(@NotNull DBCExecutionContext context, boolean isolated, @NotNull List<AgentContext> pool) {
             this.context = context;
             this.isolated = isolated;
+            this.pool = pool;
         }
     }
 
@@ -406,6 +416,9 @@ public final class AgentSql {
     // An atomic call whose transaction an error aborted: its work is rolled back, as on any failure of the call
     private static final String ATOMIC_ABORTED_MESSAGE = "Not committed: an error aborted the call's transaction, " + //$NON-NLS-1$
         "so none of its work was kept (rolled back)."; //$NON-NLS-1$
+    private static final String OPEN_TRANSACTION_LOST = "The agent's open transaction ended with its session: the server rolls " + //$NON-NLS-1$
+        "back what was not committed"; //$NON-NLS-1$
+    private static final String NEXT_CALL_NOTE = " The next call runs in a new session."; //$NON-NLS-1$
 
     private static final int MAX_CONTEXTS = 4;
     // How often a call that waits for a session looks whether it was canceled
@@ -695,6 +708,7 @@ public final class AgentSql {
         DbFamily family = DbFamily.of(container);
         // The connection's own commit mode, before a read-only or measuring call changes it
         boolean autoCommit = true;
+        boolean pendingBefore = agentContext.pending;
         T result;
         try {
             if (!agentContext.isolated && (mode == Mode.READ_ONLY || mode == Mode.ROLLBACK)) {
@@ -736,40 +750,83 @@ public final class AgentSql {
                     result = switch (mode) {
                         case READ_ONLY, METADATA -> agentContext.pending
                             ? work.run(connection, runner)
-                            : runReadOnly(connection, family, runner, work);
+                            : runReadOnly(agentContext, connection, family, runner, work);
                         case NATIVE -> work.run(connection, runner);
                         case ATOMIC -> connection.getAutoCommit()
-                            ? runAtomic(dataSource, connection, runner, work)
+                            ? runAtomic(agentContext, dataSource, connection, runner, work)
                             : work.run(connection, runner);
-                        case ROLLBACK -> runRolledBack(connection, runner, work);
+                        case ROLLBACK -> runRolledBack(agentContext, connection, runner, work);
                     };
                 } finally {
                     if (mode == Mode.NATIVE || mode == Mode.ATOMIC) {
                         agentContext.pending = isTransactionOpen(dataSource, connection);
                     }
                 }
-            } catch (DBException e) {
-                throw e;
-            } catch (SQLException e) {
+            } catch (Exception e) {
+                String lostNote = isSessionLost(agentContext)
+                    ? describeLostSession(mode, agentContext.isolated, autoCommit, pendingBefore) : null;
                 if (e instanceof PartialResultException partial) {
                     describeTransaction(partial, family, mode, agentContext.isolated, autoCommit, agentContext.pending,
-                        agentContext.sharedOpen);
-                    if (agentContext.isolated && mode == Mode.NATIVE) {
+                        agentContext.sharedOpen, lostNote);
+                    if (agentContext.isolated && mode == Mode.NATIVE && !isSessionLost(agentContext)) {
                         noteMoved(monitor, agentContext, family, autoCommit, partial.getResult());
                     }
+                } else if (lostNote != null && !(e instanceof CommitUnansweredException)) {
+                    throw new DBException(AIToolExecutor.getMessage(e) + "\n" + lostNote, e); //$NON-NLS-1$
                 }
-                throw new DBException(AIToolExecutor.getMessage(e), e);
-            } catch (Exception e) {
-                throw new DBException(AIToolExecutor.getMessage(e), e);
+                throw e instanceof DBException dbe ? dbe : new DBException(AIToolExecutor.getMessage(e), e);
             }
             if (mode == Mode.NATIVE && result instanceof JsonObject json) {
                 noteMoved(monitor, agentContext, family, autoCommit, json);
             }
             return result;
         } finally {
+            // The shared session of a "single connection" connection is the user's: the application reconnects it
+            if (agentContext.isolated && isSessionLost(agentContext)) {
+                discard(agentContext);
+            }
             lastUse.put(container.getId(), System.currentTimeMillis());
             agentContext.lock.unlock();
         }
+    }
+
+    /**
+     * Whether the session can't be used any more: the driver closed it (a lost connection), or a call's own transaction
+     * could not be rolled back in it.
+     */
+    private static boolean isSessionLost(@NotNull AgentContext agentContext) {
+        return agentContext.rollbackFailed || agentContext.context instanceof JDBCExecutionContext context && context.isSessionGone();
+    }
+
+    /**
+     * Closes an agent session and takes it out of its pool, so that the next call opens another. The caller holds its lock.
+     */
+    private static void discard(@NotNull AgentContext agentContext) {
+        synchronized (agentContext.pool) {
+            agentContext.pool.remove(agentContext);
+        }
+        agentContext.pending = false;
+        agentContext.replaced = true;
+        closeQuietly(agentContext.context);
+    }
+
+    /**
+     * What became of the work of a call whose session was lost, or null when nothing of it could stay: it ran in a
+     * transaction of its own, which the server rolls back.
+     */
+    @Nullable
+    private static String describeLostSession(@NotNull Mode mode, boolean isolated, boolean autoCommit, boolean pendingBefore) {
+        if (pendingBefore) {
+            return OPEN_TRANSACTION_LOST + ", unless the SQL of this call committed. Nothing was sent again." + NEXT_CALL_NOTE; //$NON-NLS-1$
+        }
+        if (mode != Mode.NATIVE && (mode != Mode.ATOMIC || isolated && autoCommit)) {
+            return null;
+        }
+        return (autoCommit
+            ? "The connection was lost before the server answered. Auto-commit: what this call sent may be committed, all or part of it." //$NON-NLS-1$
+            : "The connection was lost before the server answered. What this call did not commit is rolled back with the session, " + //$NON-NLS-1$
+                "unless the SQL committed by itself.") //$NON-NLS-1$
+            + " Nothing was sent again: check the data before running anything again." + (isolated ? NEXT_CALL_NOTE : ""); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -813,6 +870,8 @@ public final class AgentSql {
      * Says in a partial failure's result what became of the statements that ran (transaction safety: the tool never ends
      * a transaction because of the error, docs/chromite/ai-agent.md "배치의 부분 실패"). Called after the call's
      * transaction state was asked from the database ({@code pending}).
+     *
+     * @param lostNote {@link #describeLostSession}, or null
      */
     private static void describeTransaction(
         @NotNull PartialResultException failure,
@@ -821,10 +880,13 @@ public final class AgentSql {
         boolean isolated,
         boolean autoCommit,
         boolean pending,
-        boolean sharedOpen
+        boolean sharedOpen,
+        @Nullable String lostNote
     ) {
         String note;
-        if (!isolated && sharedOpen) {
+        if (lostNote != null) {
+            note = lostNote;
+        } else if (!isolated && sharedOpen) {
             note = SHARED_SESSION_NOTE + (family == DbFamily.POSTGRESQL
                 ? " PostgreSQL aborted that transaction at the error: only a rollback ends it." : "");
         } else if (!isolated && !autoCommit) {
@@ -849,7 +911,7 @@ public final class AgentSql {
         } else {
             note = "No agent transaction is open after the call: nothing that ran is waiting for a commit.";
         }
-        failure.getResult().addProperty("transactionOpen", pending || !isolated && sharedOpen);
+        failure.getResult().addProperty("transactionOpen", lostNote == null && (pending || !isolated && sharedOpen));
         failure.getResult().addProperty("transactionNote", note);
     }
 
@@ -894,6 +956,42 @@ public final class AgentSql {
     }
 
     /**
+     * A commit was sent and its answer never came. The message is for the model; the user is told in the UI language.
+     */
+    public static final class CommitUnansweredException extends DBException {
+        CommitUnansweredException(@NotNull Throwable error) {
+            super("The server did not answer the commit: it is not known whether the changes were saved. " +
+                "Nothing was sent again. Check the data before running anything again.", error);
+        }
+    }
+
+    /**
+     * Rolls back the transaction of a call that ran in one of its own. When that fails, the session is not used again: a
+     * switch back to auto-commit or a later commit would commit what could not be rolled back. It is aborted, not closed:
+     * closing commits on Oracle.
+     *
+     * @return false when the session was given up
+     */
+    private static boolean rollbackOwn(@NotNull AgentContext agentContext, @NotNull Connection connection) {
+        try {
+            connection.rollback();
+            return true;
+        } catch (SQLException e) {
+            if (JDBCUtils.isRollbackWarning(e)) {
+                return true;
+            }
+            log.debug("Rollback of an agent call failed, its session is given up", e);
+        }
+        agentContext.rollbackFailed = true;
+        try {
+            connection.abort(Runnable::run);
+        } catch (SQLException | RuntimeException e) {
+            log.debug("Can't abort the session of an agent call", e);
+        }
+        return false;
+    }
+
+    /**
      * The call continues the agent's open transaction (PostgreSQL): the server would answer {@code pg_stat_activity} and the
      * statistics views from the snapshot taken at their first read in that transaction, so sessions, waits and counters that
      * changed since would not show. Clearing it changes nothing else in the transaction.
@@ -908,6 +1006,7 @@ public final class AgentSql {
     }
 
     private static <T> T runReadOnly(
+        @NotNull AgentContext agentContext,
         @NotNull Connection connection,
         @NotNull DbFamily family,
         @NotNull Runner runner,
@@ -939,18 +1038,15 @@ public final class AgentSql {
             }
             return work.run(connection, runner);
         } finally {
-            try {
-                connection.rollback();
-            } catch (SQLException e) {
-                log.debug("Rollback of a read-only agent transaction failed", e);
-            }
-            try {
-                if (connection.isReadOnly() != readOnly) {
-                    connection.setReadOnly(readOnly);
+            if (rollbackOwn(agentContext, connection)) {
+                try {
+                    if (connection.isReadOnly() != readOnly) {
+                        connection.setReadOnly(readOnly);
+                    }
+                    connection.setAutoCommit(autoCommit);
+                } catch (SQLException e) {
+                    log.debug("Can't restore the agent connection state", e);
                 }
-                connection.setAutoCommit(autoCommit);
-            } catch (SQLException e) {
-                log.debug("Can't restore the agent connection state", e);
             }
         }
     }
@@ -960,8 +1056,12 @@ public final class AgentSql {
      * connection; while it is off the context's record says manual-commit mode too ({@link #recordManualCommit}), and
      * says auto-commit again when the call ends, also after a failure.
      */
-    private static <T> T runRolledBack(@NotNull Connection connection, @NotNull Runner runner, @NotNull Work<T> work)
-        throws Exception {
+    private static <T> T runRolledBack(
+        @NotNull AgentContext agentContext,
+        @NotNull Connection connection,
+        @NotNull Runner runner,
+        @NotNull Work<T> work
+    ) throws Exception {
         boolean autoCommit = connection.getAutoCommit();
         QMMConnectionInfo recorded = null;
         try {
@@ -970,12 +1070,9 @@ public final class AgentSql {
             return work.run(connection, runner);
         } finally {
             try {
-                connection.rollback();
-            } catch (SQLException e) {
-                log.debug("Rollback of a measuring agent transaction failed", e);
-            }
-            try {
-                connection.setAutoCommit(autoCommit);
+                if (rollbackOwn(agentContext, connection)) {
+                    connection.setAutoCommit(autoCommit);
+                }
             } finally {
                 if (recorded != null) {
                     recorded.changeTransactional(false);
@@ -1009,11 +1106,13 @@ public final class AgentSql {
     // Auto-commit context, nothing pending: the call's own statements in one transaction (what auto-commit would keep anyway,
     // without half-applied batches); a failure rolls back only this call's own work
     private static <T> T runAtomic(
+        @NotNull AgentContext agentContext,
         @NotNull DBPDataSource dataSource,
         @NotNull Connection connection,
         @NotNull Runner runner,
         @NotNull Work<T> work
     ) throws Exception {
+        boolean ended = true;
         try {
             connection.setAutoCommit(false);
             T result = work.run(connection, runner);
@@ -1021,17 +1120,22 @@ public final class AgentSql {
                 // PostgreSQL would roll the aborted transaction back and report success: the call must not say it committed
                 throw new SQLException(ATOMIC_ABORTED_MESSAGE);
             }
-            connection.commit();
+            try {
+                connection.commit();
+            } catch (SQLException e) {
+                if (connection.isClosed() || DBExecUtils.isAnswerLost(dataSource, e)) {
+                    throw new CommitUnansweredException(e);
+                }
+                throw e;
+            }
             return result;
         } catch (Exception e) {
-            try {
-                connection.rollback();
-            } catch (SQLException re) {
-                log.debug("Rollback of an agent call failed", re);
-            }
+            ended = rollbackOwn(agentContext, connection);
             throw e;
         } finally {
-            connection.setAutoCommit(true);
+            if (ended) {
+                connection.setAutoCommit(true);
+            }
         }
     }
 
@@ -1039,9 +1143,12 @@ public final class AgentSql {
      * Whether the agent's connection has a transaction that holds something or was begun explicitly, asked from the
      * database with the same rule as the query windows ({@link JDBCTransactionProbe}). Unknown counts as open: a false
      * "closed" could let a later call end the transaction silently. A database without a probe is unknown in manual
-     * commit; in auto-commit mode its statements ended their own transactions.
+     * commit; in auto-commit mode its statements ended their own transactions. A lost session has no transaction.
      */
     static boolean isTransactionOpen(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
+        if (connection.isClosed()) {
+            return false;
+        }
         DBCServerTransaction answer = JDBCTransactionProbe.probe(dataSource, connection);
         if (answer == null) {
             return !connection.getAutoCommit();
@@ -1133,6 +1240,7 @@ public final class AgentSql {
                     continue;
                 }
                 agentContext.lock.lock();
+                boolean commitSent = false;
                 try (JDBCSession session = (JDBCSession) agentContext.context.openSession(
                     monitor, DBCExecutionPurpose.UTIL, CONTEXT_NAME)
                 ) {
@@ -1144,6 +1252,7 @@ public final class AgentSql {
                             // PostgreSQL would roll the aborted transaction back and report success; it stays pending
                             throw JDBCTransactionProbe.abortedCommitError();
                         }
+                        commitSent |= commit && !connection.isClosed();
                         if (connection.getAutoCommit()) {
                             // A transaction begun explicitly (BEGIN TRAN, BEGIN): the drivers refuse commit() in auto-commit mode
                             try (Statement statement = connection.createStatement()) {
@@ -1161,8 +1270,18 @@ public final class AgentSql {
                     agentContext.pending = isStillOpen(dataSource, connection);
                     count++;
                 } catch (SQLException ex) {
-                    throw new DBException((commit ? "Commit" : "Rollback") + " failed: " + AIToolExecutor.getMessage(ex), ex);
+                    if (commitSent && (isSessionLost(agentContext)
+                        || DBExecUtils.isAnswerLost(agentContext.context.getDataSource(), ex))
+                    ) {
+                        throw new CommitUnansweredException(ex);
+                    }
+                    String message = (commit ? "Commit" : "Rollback") + " failed: " + AIToolExecutor.getMessage(ex);
+                    throw new DBException(isSessionLost(agentContext)
+                        ? message + "\n" + OPEN_TRANSACTION_LOST + "." + NEXT_CALL_NOTE : message, ex); //$NON-NLS-1$ //$NON-NLS-2$
                 } finally {
+                    if (isSessionLost(agentContext)) {
+                        discard(agentContext);
+                    }
                     agentContext.lock.unlock();
                 }
             }
@@ -1274,23 +1393,33 @@ public final class AgentSql {
                 placed = true;
                 return chosen;
             } catch (DBException e) {
+                if (chosen.pending && isSessionLost(chosen)) {
+                    discard(chosen);
+                    throw openTransactionLost(e);
+                }
                 if (chosen.home == null || chosen.pending) {
                     throw e;
                 }
                 // The session can't be moved back to where its calls start (MySQL: a session once in a database can't be in
                 // none again) and holds nothing: a new one takes its place
                 log.debug("The agent session can't be moved back, opening another one", e);
-                synchronized (pool) {
-                    pool.remove(chosen);
-                }
-                chosen.replaced = true;
-                closeQuietly(chosen.context);
+                discard(chosen);
             } finally {
                 if (!placed) {
                     chosen.lock.unlock();
                 }
             }
         }
+    }
+
+    /**
+     * The call found the session of the agent's open transaction lost. It is refused, not run in a new session: the model
+     * takes its earlier work for open and would commit only what follows.
+     */
+    @NotNull
+    private static DBException openTransactionLost(@Nullable DBException error) {
+        String message = "Not run. " + OPEN_TRANSACTION_LOST + ". Check the data before going on." + NEXT_CALL_NOTE; //$NON-NLS-1$ //$NON-NLS-2$
+        return error == null ? new DBException(message) : new DBException(message + "\n" + AIToolExecutor.getMessage(error), error); //$NON-NLS-1$
     }
 
     /**
@@ -1315,6 +1444,14 @@ public final class AgentSql {
                     if (agentContext.isolated) {
                         closeQuietly(agentContext.context);
                     }
+                } else if (agentContext.isolated && isSessionLost(agentContext) && agentContext.lock.tryLock()) {
+                    // Lost since its last call
+                    boolean pendingLost = agentContext.pending;
+                    discard(agentContext);
+                    agentContext.lock.unlock();
+                    if (pendingLost) {
+                        throw openTransactionLost(null);
+                    }
                 }
             }
             AgentContext pending = pool.stream().filter(c -> c.pending).findFirst().orElse(null);
@@ -1333,7 +1470,7 @@ public final class AgentSql {
                     }
                 }
                 if (chosen == null && pool.size() < MAX_CONTEXTS) {
-                    chosen = open(monitor, container, dataSource, catalog);
+                    chosen = open(monitor, container, dataSource, catalog, pool);
                     chosen.lock.lock();
                     locked = true;
                     pool.add(chosen);
@@ -1393,13 +1530,14 @@ public final class AgentSql {
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSourceContainer container,
         @NotNull DBPDataSource dataSource,
-        @Nullable DBSCatalog catalog
+        @Nullable DBSCatalog catalog,
+        @NotNull List<AgentContext> pool
     ) throws DBException {
         DBSInstance owner = catalog == null ? null : DBUtils.getObjectOwnerInstance(catalog);
         DBSInstance instance = owner != null ? owner : dataSource.getDefaultInstance();
         return container.isForceUseSingleConnection()
-            ? new AgentContext(DBUtils.getDefaultContext(instance, false), false)
-            : new AgentContext(instance.openIsolatedContext(monitor, CONTEXT_NAME, null), true);
+            ? new AgentContext(DBUtils.getDefaultContext(instance, false), false, pool)
+            : new AgentContext(instance.openIsolatedContext(monitor, CONTEXT_NAME, null), true, pool);
     }
 
     @NotNull
