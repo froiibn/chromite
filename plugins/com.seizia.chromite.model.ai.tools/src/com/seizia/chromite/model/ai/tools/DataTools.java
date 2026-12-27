@@ -96,6 +96,8 @@ import java.util.TreeMap;
  * - 2026-12-28 어느 FLOAT 열이 반올림되는지 그리드와 같은 곳({@link StoredRowKey})에서 묻게 함 (작업 966, 같은 문서 같은 절)
  * - 2026-12-28 SQLite의 이진 열에 글로 저장된 {@code 0x00ff}도 키로 찾음({@link AgentValues#toGivenKey}) (작업 989,
  *   docs/chromite/ai-agent.md "이진 열에 주는 글")
+ * - 2026-12-28 SQLite의 키 {@code 0x00ff}를 바이트와 글로 함께 찾고, 두 행이 모두 맞으면 거절함({@link AgentValues#getShownBytes}). 이진 열이
+ *   아니면 바이트를 찾지 못했고, 둘 다 있으면 다른 행을 고칠 수 있었다 (작업 1006, docs/chromite/ai-agent.md "SQLite의 섞인 열")
  * - 2026-12-28 compareQueryResults가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음({@link #compare}). 키마다 마지막 행만
  *   비교해서, 없어진 행이 있어도 {@code equal: true}였다 (작업 962, docs/chromite/ai-agent.md "결과 비교")
  * - 2026-12-28 드라이버가 정확히 말하지 못하는 시각을 키로 받으면 거절함({@link #checkKeyTimes}): 다른 행의 시각일 수 있다
@@ -637,10 +639,21 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                 StringBuilder where = new StringBuilder(" WHERE ");
                 int firstKeyValue = values.size();
                 boolean first = true;
+                // The columns whose value is looked for as bytes and as the text that shows them
+                Map<String, String> bytesOrText = new LinkedHashMap<>();
                 for (Map.Entry<String, Object> e : storedKey.entrySet()) {
                     where.append(first ? "" : " AND ").append(DBUtils.getQuotedIdentifier(dataSource, e.getKey()));
+                    byte[] shownBytes = AgentValues.getShownBytes(e.getValue(), columns.type(e.getKey()));
                     if (e.getValue() instanceof JsonElement json && json.isJsonNull()) {
                         where.append(" IS NULL");
+                    } else if (shownBytes != null) {
+                        String text = ((JsonElement) e.getValue()).getAsString();
+                        where.append(" IN (?, ?)");
+                        values.add(shownBytes);
+                        values.add(text);
+                        types.add(columns.type(e.getKey()).withShown(true));
+                        types.add(columns.type(e.getKey()).withShown(true));
+                        bytesOrText.put(e.getKey(), text);
                     } else {
                         where.append(" = ?");
                         values.add(e.getValue());
@@ -656,6 +669,17 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     rows = countRows(connection, runner, quoted + where, keyValues, keyTypes);
                 }
                 if (rows > 1) {
+                    for (Map.Entry<String, String> e : bytesOrText.entrySet()) {
+                        String isBytes = " AND typeof(" + DBUtils.getQuotedIdentifier(dataSource, e.getKey()) + ") = 'blob'";
+                        long rowsOfBytes = countRows(connection, runner, quoted + where + isBytes, keyValues, keyTypes);
+                        if (rowsOfBytes > 0 && rowsOfBytes < rows) {
+                            throw new AgentSql.PartialResultException("The key " + key.keySet() +
+                                (keys.size() > 1 ? " (" + keyNumber + " of " + keys.size() + ")" : "") + " matches " + rows + " rows of " +
+                                name.display() + ": " + e.getKey() + " holds the bytes " + e.getValue() + " in one and the text '" +
+                                e.getValue() + "' in another, and both are shown alike; refusing to choose. Use another unique key, or" +
+                                " runSql with typeof(" + e.getKey() + ") = 'blob' or 'text' in the condition.", null, new JsonObject());
+                        }
+                    }
                     Set<String> primaryKey = AgentValues.primaryKey(connection, name);
                     String advice = "Add columns to the key that tell the rows apart; if none does, ask the user.";
                     // SQLite's driver may name a primary key column with its collation, which is no column of the table

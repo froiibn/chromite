@@ -114,6 +114,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/sqlite-type-mapping.md)
  * - 2026-12-28 앱의 시간대에 없는 시각을 오프셋 없이 순간을 담는 열에 주면 거절하고({@link #toOffsetDateTime}), 1582년 10월 5일부터 14일까지를
  *   SQL Server에는 그대로 넣고 Oracle에서는 거절함: 다른 시각이 저장되었고 모델은 그것을 볼 수 없었다 (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 SQLite의 어느 열에서나 {@code 0x00ff}로 보인 키를 바이트와 글로 함께 찾음({@link #getShownBytes}): 이진 열이 아니면 바이트를 찾지
+ *   못했다 (작업 1006, docs/chromite/ai-agent.md "SQLite의 섞인 열")
  * - 2026-12-28 {@code copyTable}의 빈 글을 이진 열과 {@code sql_variant}에도 넣음({@link #takesEmptyText}): NULL이 되었다 (작업 1003,
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
@@ -508,15 +510,36 @@ final class AgentValues {
 
     /**
      * Changes a key that matched no row as a result shows it. It may be written as the model gave it to insertRows, which
-     * stores a date in its own form. In a binary column of SQLite, 0x00FF can be a stored text.
+     * stores a date in its own form.
      */
     static void toGivenKey(@NotNull List<Object> values, @NotNull List<ColumnType> types) {
         for (int i = 0; i < types.size(); i++) {
-            if (!holdsBytes(types.get(i))) {
+            // Bytes and their text (getShownBytes) have no other form
+            if (!holdsBytes(types.get(i)) && values.get(i) instanceof JsonElement) {
                 types.set(i, types.get(i).withShown(false));
-            } else if (values.get(i) instanceof JsonPrimitive primitive && primitive.isString()) {
-                values.set(i, primitive.getAsString());
             }
+        }
+    }
+
+    /**
+     * The bytes that a text of a key may stand for besides the text itself: any column of SQLite can hold both, and a result
+     * shows both as 0x00FF.
+     *
+     * @return null if the key's value is no such text
+     */
+    @Nullable
+    static byte[] getShownBytes(@Nullable Object value, @NotNull ColumnType type) {
+        if (type.sqliteType() == null || !(value instanceof JsonPrimitive primitive) || !primitive.isString()) {
+            return null;
+        }
+        String hex = primitive.getAsString();
+        if (!hex.regionMatches(true, 0, HEX_PREFIX, 0, HEX_PREFIX.length())) {
+            return null;
+        }
+        try {
+            return HexFormat.of().parseHex(hex, HEX_PREFIX.length(), hex.length());
+        } catch (IllegalArgumentException e) {
+            return null;
         }
     }
 

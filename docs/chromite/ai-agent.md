@@ -4136,7 +4136,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
   - Oracle은 `0x` 없는 16진수도 전처럼 받는다: 서버가 이진 열의 글을 언제나 16진수로 읽어 잘못 저장될 값이 없다. 자릿수가 홀수이면 앞에 0을 붙인다(`0ff` → `00FF`).
   - SQL Server의 `hierarchyid`처럼 드라이버만 이진이라고 하는 형식은 서버의 글(`/1/`)도 받는다. 형식의 이름으로 가린다.
   - SQLite의 형식 없는 열은 어떤 글이든 그대로 받는다. 이름에 `BLOB`이나 `BINARY`가 있는 열만 이진 열이다.
-  - SQLite의 이진 열에는 글과 수도 있을 수 있어, 그런 키로도 행을 찾는다. `0x00ff`는 바이트로 먼저 찾고 없으면 글로 찾는다(`toGivenKey`).
+  - SQLite의 이진 열에는 글과 수도 있을 수 있어, 그런 키로도 행을 찾는다. `0x00ff`는 바이트와 글로 함께 찾는다(아래 "SQLite의 섞인 열").
 - `copyTable`은 이 규칙을 쓰지 않는다: 글 열을 이진 열로 옮기면 글자가 그대로 간다.
 - 확인: 여섯 DB의 이진 형식에 글 17가지를 넣고 읽었다. 키로 고치고 지우기, CSV, 잘린 값.
 
@@ -4147,11 +4147,11 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 원인: SQLite의 드라이버는 열의 JDBC 형식을 지금 행의 값으로 말하는데, 첫 행에서 한 번만 물었다.
 - 고침(`AgentJson.readRows`): 행마다 형식을 묻는다. `exportData`와 `copyTable`은 전부터 칸마다 읽었다.
 - `format="arrays"`의 열 목록에 있는 형식 이름은 첫 행의 것이다.
-- 확인: `BLOB`, `TEXT`, `CLOB`, `INTEGER`, `DATE`, `BOOLEAN`, 형식 없는 열에 글, 수, 바이트, 빈 글, 빈 바이트를 넣고 첫 행을 셋으로 바꿔 가며 읽었다. `sampleRows`와 `runReadOnlySql`이 같다. 글과 수는 보인 값으로 행을 찾고,
-  `BLOB` 열에서는 바이트도 찾는다.
-- 남은 것
-  - `BLOB`이 아닌 열에 든 바이트는 키로 찾지 못한다. `updated: 0`이거나 오류다.
-  - 바이트 `x'37'`과 글 `0x37`이 한 키 열에 함께 있으면 둘 다 `0x37`로 보인다. 키로 주면 `BLOB` 열은 바이트의 행, `TEXT` 열은 글의 행이 바뀐다.
+- 확인: `BLOB`, `TEXT`, `CLOB`, `INTEGER`, `DATE`, `BOOLEAN`, 형식 없는 열에 글, 수, 바이트, 빈 글, 빈 바이트를 넣고 첫 행을 셋으로 바꿔 가며 읽었다. `sampleRows`와 `runReadOnlySql`이 같다. 글, 수, 바이트를 보인 값으로 찾는다.
+- 키(작업 1006): 바이트 `x'37'`과 글 `0x37`은 둘 다 `0x37`로 보인다. `updateRows`와 `deleteRows`는 SQLite의 어느 열에서나 `0x37`인 키를 바이트와 글로 함께 찾는다(`IN (바이트, 글)`).
+  - 한 행만 맞으면 그 행을 바꾼다. 전에는 `BLOB`이 아닌 열의 바이트는 0행이거나 오류였다.
+  - 두 행이 모두 맞으면 아무것도 바꾸지 않고 까닭을 말한다. 전에는 `BLOB` 열은 바이트의 행, `TEXT` 열은 글의 행이 바뀌어 다른 행을 고치거나 지울 수 있었다.
+  - 바이트를 64바이트에서 자른 `0x…...`로는 찾지 않는다.
 
 ## MariaDB의 uuid 열 (작업 996, 2026-12-28)
 
@@ -4290,6 +4290,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 2026-12-28 작업 983(`chromite/task-983-agent`): 앱의 시간대에 없는 시각을 옮기지 않음(위 "시간대가 있는 시각", [missing-times.md](missing-times.md)). `AgentJson`, `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 962(`chromite/task-962-compare-repeated-keys`): `compareQueryResults`가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음(위 "결과 비교"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `compareQueryResults`(채팅과 MCP)
+- 2026-12-28 작업 1006(`chromite/task-1006-sqlite-bytes-key`): SQLite의 어느 열에서나 `0x…`로 보인 바이트를 키로 찾고, 같은 글이 있는 행도 맞으면 거절함(위 "SQLite의 섞인 열"). `model.ai.tools`의 `AgentValues`, `DataTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQLite 연결의 `updateRows`, `deleteRows`
 - 2026-12-28 작업 1003(`chromite/task-1003-empty-text`): `copyTable`이 빈 글을 이진 열과 SQL Server `sql_variant`에도 넣음. NULL이 되었다. 위 "복사하고 내보내는 값". `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 997(`chromite/task-997-sqlite-mixed-blob`): SQLite의 값을 칸마다 그 형식으로 읽음(위 "SQLite의 섞인 열"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 행을 돌려주는 모든 도구(`sampleRows`, `runReadOnlySql`, `runSql` 등, 채팅과 MCP)
