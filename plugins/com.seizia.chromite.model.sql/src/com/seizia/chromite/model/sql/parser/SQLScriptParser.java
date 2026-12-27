@@ -55,6 +55,8 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * SQL parser
@@ -110,13 +112,16 @@ import java.util.function.Predicate;
  *   뒤와 명령({@code @include}) 다음 줄에서 앞 문장이어서 {@code delete from t; |select 1}이 DELETE를 실행했고, 다음 문장으로 가기는 같은
  *   문장에 머물렀다
  *   (작업 880, docs/chromite/swing-query-commands.md "한 줄의 여러 문장과 커서")
- * - 2026-12-28 Chromite: 배치 구분자가 있는 방언에서 프로시저·함수·트리거의 정의가 시작하는 곳({@link #findModuleDefinition}). 그 본문은 배치
- *   끝에서만 끝난다 (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
  * - 2026-12-28 Chromite: 블록 끝 낱말이 {@code END}인데 {@code CASE}가 블록 낱말이 아닌 방언에서, 열린 블록이나 괄호 안의 {@code CASE}도 세어 그
  *   {@code END}가 바깥 블록을 닫지 않음({@link #isCaseEndedLikeBlock}). 전에는 {@code BEGIN … END} 본문이 첫 {@code CASE … END;}에서 끝나고 나머지가 따로
  *   실행됐다. {@code WHEN}이 없는 {@code CASE}는 이름이다. {@code GO}는 끝나지 않은 블록도 끝내고, {@code END} 바로 뒤의
  *   {@code BEGIN}은 새 블록이다(T-SQL). 이 길에 닿는 방언: SQL Server, Sybase, Firebird, Snowflake와 기본 블록 규칙을 쓰는 방언
  *   (작업 963, docs/chromite/swing-query-commands.md "본문의 CASE … END와 문장 나누기")
+ * - 2026-12-28 Chromite: 배치 구분자가 있는 방언에서 프로시저·함수·트리거의 정의({@link ModuleDefinitionReader})부터는 배치 구분자나 스크립트 끝만 문장을
+ *   끝냄. 본문의 {@code ;}, 빈 줄, {@code END}, {@code @}로 시작하는 줄은 본문의 글이다. {@link #extractQueryAtPos}는 정의 뒤의 어느 자리에서나
+ *   그 문장을 돌려준다({@link #findModuleAround}). 서버에게 본문의 끝은 배치의 끝뿐인데 {@code BEGIN}이 없는 본문을 {@code ;}마다 나누어 잘린
+ *   프로시저가 저장되고 나머지가 바로 실행됐다. 다른 방언은 이 길에 닿지 않는다
+ *   (작업 963, docs/chromite/swing-query-commands.md "SQL Server 프로시저·함수·트리거의 본문")
  */
 public class SQLScriptParser {
 
@@ -128,7 +133,10 @@ public class SQLScriptParser {
     private static final String KEYWORD_REPLACE = "REPLACE";
     private static final Set<String> BATCH_MODULE_KINDS = Set.of("PROC", "PROCEDURE", "FUNCTION", "TRIGGER");
     // What follows the permission of that name (GRANT CREATE PROCEDURE, CREATE FUNCTION TO ...) where a definition has its name
-    private static final Set<String> AFTER_PERMISSION = Set.of(",", "TO", "FROM", ";");
+    private static final Set<String> AFTER_PERMISSION = Set.of(",", "TO", "ON", "FROM", ";");
+    // Where a definition may start, before its words are read
+    private static final Pattern MODULE_START = Pattern.compile(
+        "(?<![\\w@#$])(?:" + KEYWORD_CREATE + "|" + KEYWORD_ALTER + ")(?![\\w@#$])", Pattern.CASE_INSENSITIVE);
 
     private static final String KEYWORD_WHEN = "WHEN";
     // The words a CASE statement may follow. After them a CASE may also be an expression
@@ -227,6 +235,10 @@ public class SQLScriptParser {
         boolean caseEndsLikeBlock = isCaseEndedLikeBlock(context.getSyntaxManager().getDialect());
         boolean isTransactSql = context.getSyntaxManager().getDialect().getBatchDelimiters().length > 0;
         boolean hasCountedCase = false;
+        // Not in a script whose settings turn the batch delimiters off: nothing would end the body
+        ModuleDefinitionReader moduleReader = context.getSyntaxManager().getBatchDelimiters().length > 0
+            ? new ModuleDefinitionReader() : null;
+        boolean inModule = false;
         // A dialect predicate closed the header block a predicate had opened, with no BEGIN, or ended the statement with no
         // block open: a routine without a body (a call specification, a function implemented by a type). Its rest is not a
         // declaration section, so the next delimiter ends it
@@ -262,6 +274,23 @@ public class SQLScriptParser {
             boolean isControl = false;
             String delimiterText = null;
             try {
+                if (isBatchSeparator && moduleReader != null) {
+                    moduleReader.reset();
+                    inModule = false;
+                } else if (moduleReader != null && !token.isEOF()) {
+                    if (!inModule && moduleReader.accept(document, token, tokenOffset, tokenLength)) {
+                        inModule = true;
+                        curBlock = null;
+                        hasValuableTokens = true;
+                    }
+                    if (inModule) {
+                        if (tokenType == SQLTokenType.T_CONTROL) {
+                            // A parameter or a line of the body, not a command: its text may open a string or a comment
+                            ruleScanner.setRange(document, tokenOffset + 1, endPos - tokenOffset - 1);
+                        }
+                        continue;
+                    }
+                }
                 // A statement prefix (SQLDialect.getStatementPrefixLength) is not the statement: the dialect's block rules
                 // and the first keyword start after it, as for the same statement without the prefix
                 boolean inStatementPrefix = false;
@@ -292,6 +321,11 @@ public class SQLScriptParser {
                     // Check for blank line delimiter
                     if (lastTokenLineFeeds + countLineFeeds(document, tokenOffset, tokenLength) >= 2) {
                         isDelimiter = true;
+                        if (moduleReader != null && moduleReader.isReading()) {
+                            // Between the words of a definition it ends nothing
+                            isDelimiter = !isModuleDefinition(context, moduleReader.getStart());
+                            ruleScanner.setRange(document, tokenEnd, endPos - tokenEnd);
+                        }
                     }
                 }
                 lastTokenLineFeeds = 0;
@@ -759,45 +793,81 @@ public class SQLScriptParser {
     }
 
     /**
-     * Where the first definition of a procedure, a function or a trigger starts in a batch of a dialect with batch
-     * delimiters. The body goes on to the end of the batch, with BEGIN ... END or without: no delimiter in the batch ends it.
-     * The definition is looked for by its words, because the statement before it may have no delimiter.
-     *
-     * @return the offset of CREATE or ALTER, -1 when the batch defines none
+     * Whether CREATE or ALTER at the offset starts the definition of a procedure, a function or a trigger. The scanner of
+     * the context is left inside the text.
      */
-    public static int findModuleDefinition(@NotNull SQLParserContext context, int batchStart, int batchEnd) {
-        if (context.getSyntaxManager().getBatchDelimiters().length == 0) {
+    private static boolean isModuleDefinition(@NotNull SQLParserContext context, int offset) throws BadLocationException {
+        IDocument document = context.getDocument();
+        TPRuleBasedScanner scanner = context.getScanner();
+        scanner.setRange(document, offset, document.getLength() - offset);
+        ModuleDefinitionReader reader = new ModuleDefinitionReader();
+        do {
+            TPToken token = scanner.nextToken();
+            if (token.isEOF() || token instanceof SQLBatchDelimiterToken) {
+                return false;
+            }
+            if (reader.accept(document, token, scanner.getTokenOffset(), scanner.getTokenLength())) {
+                return true;
+            }
+        } while (reader.isReading());
+        return false;
+    }
+
+    /**
+     * The start of the module definition that holds the position: the first one in its batch, as the body goes on to the end
+     * of the batch. -1 if there is none before the position, or if the dialect has no batches.
+     */
+    private static int findModuleAround(
+        @NotNull SQLParserContext context,
+        @Nullable IDocumentPartitioner partitioner,
+        int pos
+    ) throws BadLocationException {
+        String[] batchDelimiters = context.getSyntaxManager().getBatchDelimiters();
+        if (batchDelimiters.length == 0) {
             return -1;
         }
         IDocument document = context.getDocument();
-        TPRuleBasedScanner scanner = context.getScanner();
-        scanner.setRange(document, batchStart, batchEnd - batchStart);
-        int definition = -1;
-        String previous = "";
-        try {
-            for (TPToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
-                if (token.isWhitespace()
-                    || token instanceof TPTokenDefault defaultToken && defaultToken.getData() == SQLTokenType.T_COMMENT) {
-                    continue;
-                }
-                String word = document.get(scanner.getTokenOffset(), scanner.getTokenLength()).toUpperCase(Locale.ENGLISH);
-                if (definition >= 0 && BATCH_MODULE_KINDS.contains(previous) && !AFTER_PERMISSION.contains(word)) {
-                    return definition;
-                }
-                boolean afterOr = definition >= 0 && SQLConstants.KEYWORD_OR.equals(previous);
-                if (KEYWORD_CREATE.equals(word) || KEYWORD_ALTER.equals(word) && !afterOr) {
-                    definition = scanner.getTokenOffset();
-                } else if (!BATCH_MODULE_KINDS.contains(word)
-                    && !(SQLConstants.KEYWORD_OR.equals(word) && KEYWORD_CREATE.equals(previous))
-                    && !(afterOr && (KEYWORD_ALTER.equals(word) || KEYWORD_REPLACE.equals(word)))) {
-                    definition = -1;
-                }
-                previous = word;
+        int batchStart = 0;
+        for (int line = document.getLineOfOffset(pos) - 1; line >= 0 && batchStart == 0; line--) {
+            IRegion region = document.getLineInformation(line);
+            if (isBatchDelimiterLine(context, partitioner, region, batchDelimiters)) {
+                batchStart = region.getOffset() + region.getLength();
             }
-        } catch (BadLocationException e) {
-            log.debug(e);
+        }
+        Matcher matcher = MODULE_START.matcher(document.get());
+        for (int from = batchStart; matcher.find(from) && matcher.start() <= pos; from = matcher.end()) {
+            if (isDefaultPartition(partitioner, matcher.start()) && isModuleDefinition(context, matcher.start())) {
+                return matcher.start();
+            }
         }
         return -1;
+    }
+
+    private static boolean isBatchDelimiterLine(
+        @NotNull SQLParserContext context,
+        @Nullable IDocumentPartitioner partitioner,
+        @NotNull IRegion line,
+        @NotNull String[] batchDelimiters
+    ) throws BadLocationException {
+        IDocument document = context.getDocument();
+        int end = line.getOffset() + line.getLength();
+        int start = line.getOffset();
+        while (start < end && Character.isWhitespace(document.getChar(start))) {
+            start++;
+        }
+        for (String delimiter : batchDelimiters) {
+            if (start + delimiter.length() <= end && delimiter.equalsIgnoreCase(document.get(start, delimiter.length()))
+                && isDefaultPartition(partitioner, start)) {
+                TPRuleBasedScanner scanner = context.getScanner();
+                scanner.setRange(document, line.getOffset(), document.getLength() - line.getOffset());
+                TPToken token = scanner.nextToken();
+                while (token.isWhitespace()) {
+                    token = scanner.nextToken();
+                }
+                return token instanceof SQLBatchDelimiterToken;
+            }
+        }
+        return false;
     }
 
     /**
@@ -921,6 +991,15 @@ public class SQLScriptParser {
         IDocumentPartitioner partitioner = document instanceof IDocumentExtension3
             ? ((IDocumentExtension3) document).getDocumentPartitioner(SQLParserPartitions.SQL_PARTITIONING)
             : null;
+        try {
+            int module = findModuleAround(context, partitioner, currentPos);
+            if (module >= 0) {
+                // Wherever the position is in the module, its statement is the one the definition is in
+                currentPos = module;
+            }
+        } catch (BadLocationException e) {
+            log.debug(e);
+        }
         if (partitioner != null) {
             try {
                 int currLineIndex = document.getLineOfOffset(currentPos);
@@ -1552,6 +1631,88 @@ public class SQLScriptParser {
         return element;
     }
 
+    /**
+     * Reads the words of a script for the definition of a procedure, a function or a trigger in a dialect with batch
+     * delimiters. It is found by its words, not at the start of a statement: the statement before it may have no delimiter.
+     */
+    private static final class ModuleDefinitionReader {
+        private enum State { NONE, CREATE, CREATE_OR, BEFORE_KIND, KIND }
+
+        private State state = State.NONE;
+        private int start = -1;
+
+        /**
+         * @return whether the token is the name of the module, so that a definition is read
+         */
+        boolean accept(@NotNull IDocument document, @NotNull TPToken token, int offset, int length) throws BadLocationException {
+            if (length == 0 || token.isWhitespace()) {
+                return false;
+            }
+            Object type = token instanceof TPTokenDefault defaultToken ? defaultToken.getData() : null;
+            if (type == SQLTokenType.T_COMMENT) {
+                return false;
+            }
+            if (type == SQLTokenType.T_CONTROL) {
+                state = State.NONE;
+                return false;
+            }
+            if (state == State.NONE && length != KEYWORD_CREATE.length() && length != KEYWORD_ALTER.length()) {
+                return false;
+            }
+            String word = document.get(offset, length).toUpperCase(Locale.ENGLISH);
+            if (state == State.KIND) {
+                state = State.NONE;
+                return !AFTER_PERMISSION.contains(word);
+            }
+            if (KEYWORD_CREATE.equals(word)) {
+                state = State.CREATE;
+                start = offset;
+            } else if (KEYWORD_ALTER.equals(word)) {
+                if (state != State.CREATE_OR) {
+                    start = offset;
+                }
+                state = State.BEFORE_KIND;
+            } else if (state == State.CREATE_OR && KEYWORD_REPLACE.equals(word)) {
+                state = State.BEFORE_KIND;
+            } else if (state == State.CREATE && SQLConstants.KEYWORD_OR.equals(word)) {
+                state = State.CREATE_OR;
+            } else if ((state == State.CREATE || state == State.BEFORE_KIND) && BATCH_MODULE_KINDS.contains(word)) {
+                state = State.KIND;
+            } else {
+                state = State.NONE;
+            }
+            return false;
+        }
+
+        /**
+         * A batch ends: no definition goes on after it
+         */
+        void reset() {
+            state = State.NONE;
+        }
+
+        /**
+         * Whether the last word may be a part of a definition that goes on
+         */
+        boolean isReading() {
+            return state != State.NONE;
+        }
+
+        /**
+         * Where the CREATE or ALTER of the last definition starts
+         */
+        int getStart() {
+            return start;
+        }
+    }
+
+    /**
+     * Whether a blank line before the text ends a statement in the smart mode: the text begins with a word that starts one
+     */
+    public static boolean isStatementStart(@NotNull SQLParserContext context, @NotNull String text) {
+        return new ScriptElementContinuationDetector(context).startsStatement(text);
+    }
+
     private static class ScriptElementContinuationDetector {
         private static final Set<Integer> statementStartTokenIds = LSMInspections.prepareOffquerySyntaxInspection().predictedTokenIds();
 
@@ -1612,8 +1773,12 @@ public class SQLScriptParser {
         }
 
         private boolean elementStartsProperly(@NotNull SQLScriptElement element) {
+            return startsStatement(element.getOriginalText());
+        }
+
+        private boolean startsStatement(@NotNull String text) {
             SQLStandardLexer lexer = SQLStandardAnalyzer.createLexer(
-                STMSource.fromString(element.getOriginalText()),
+                STMSource.fromString(text),
                 this.analyzerParameters
             );
             Token token = lexer.nextToken();

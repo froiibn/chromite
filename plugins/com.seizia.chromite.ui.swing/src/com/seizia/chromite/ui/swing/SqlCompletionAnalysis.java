@@ -143,6 +143,8 @@ import java.util.stream.Collectors;
  *   (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  * - 2026-12-27 본문 안의 문장에 보이는 스크립트 변수는 문장 전체의 자리에서 찾음: 안쪽 문장의 자리에서 찾으면 본문의 나머지를 한 번 더 읽어
  *   긴 본문에서 시간이 두 배였다 (작업 888)
+ * - 2026-12-28 배치가 있는 방언(T-SQL)의 모듈에서는 본문 앞쪽의 {@code DECLARE}도 스크립트 변수로 읽고, 커서 앞에 {@code BEGIN}이 없으면 모듈 전체를
+ *   분석하지 않음: 커서 문장이 모듈 전체가 되었는데, 문법은 {@code BEGIN} 없는 본문에서 이름을 읽지 못하고 3,000줄에 20초가 들었다 (작업 963)
  */
 final class SqlCompletionAnalysis {
 
@@ -266,18 +268,24 @@ final class SqlCompletionAnalysis {
         // grammar reads a body with an unfinished statement only partly (SqlProceduralBlockText)
         boolean wholeBlock = parserContext.getDialect().getDialectFeatures().isRoutineCallByNameInBlocks();
         SqlProceduralBlockText.Block block = wholeBlock ? SqlProceduralBlockText.find(parserContext, offset) : null;
-        SQLScriptElement activeQuery = block != null ? block.query()
-            : !wholeBlock && editorQuery instanceof SQLQuery query
-                ? SqlProceduralBlockText.findInnerStatement(parserContext, query, offset) : editorQuery;
-        // The names of the body itself come from the whole statement below: tracking them here reads the body once more
-        SQLScriptElement variablesQuery = wholeBlock ? activeQuery : editorQuery;
+        SqlProceduralBlockText.InnerStatement inner = !wholeBlock && editorQuery instanceof SQLQuery query
+            ? SqlProceduralBlockText.findInnerStatement(parserContext, query, offset) : null;
+        SQLScriptElement activeQuery = block != null ? block.query() : inner != null ? inner.query() : editorQuery;
+        // The names of the body itself come from the whole statement below: tracking them here reads the body once more. Not in
+        // a dialect with batches: a module may have no block, and the grammar reads no name in such a body
+        boolean batches = parserContext.getSyntaxManager().getBatchDelimiters().length > 0;
+        SQLScriptElement variablesQuery = wholeBlock || batches ? activeQuery : editorQuery;
         Result result = analyze(
             monitor, parserContext, completionContext, executionContext, activeQuery, variablesQuery, block, contentType, request);
         if (result == null || wholeBlock || activeQuery == null || activeQuery == editorQuery) {
             return result;
         }
+        if (batches && !inner.inBlock()) {
+            // The whole module would add nothing, and the time to read a body without a block grows with the square of its length
+            return result;
+        }
         Result whole = analyze(
-            monitor, parserContext, completionContext, executionContext, editorQuery, editorQuery, null, contentType, request);
+            monitor, parserContext, completionContext, executionContext, editorQuery, variablesQuery, null, contentType, request);
         if (whole == null) {
             return null;
         }
@@ -690,12 +698,22 @@ final class SqlCompletionAnalysis {
         int length
     ) {
         SQLScriptVariablesTracker tracker = SQLScriptVariablesTracker.create(scope);
+        // A statement inside a T-SQL module: the script around is what stands around the module, and the statements of its body
+        // before this one declare their names as statements of a script do
+        SQLQuery module = parserContext.getSyntaxManager().getBatchDelimiters().length > 0
+            && SQLScriptParser.extractQueryAtPos(parserContext, query.getOffset(), false) instanceof SQLQuery around
+            && around.getOffset() < query.getOffset() ? around : null;
+        int statementStart = module != null ? module.getOffset() : query.getOffset();
+        int scriptLength = module != null && scope != SQLScriptVariableScope.SESSION ? statementStart : length;
         // The same elements the SWT parsing job gives the tracker (batch delimiters included)
         List<SQLScriptElement> relevantElements = new ArrayList<>();
-        for (SQLScriptElement element : SQLScriptParser.extractScriptQueries(parserContext, 0, length, false, false, false, true)) {
-            if (element.getOffset() != query.getOffset() && SQLScriptVariablesTracker.isRelevant(element)) {
+        for (SQLScriptElement element : SQLScriptParser.extractScriptQueries(parserContext, 0, scriptLength, false, false, false, true)) {
+            if (element.getOffset() != statementStart && SQLScriptVariablesTracker.isRelevant(element)) {
                 relevantElements.add(element);
             }
+        }
+        if (module != null) {
+            relevantElements.addAll(SqlProceduralBlockText.findInnerStatement(parserContext, module, query.getOffset()).declarations());
         }
         if (tracker.usesReconciledElements()) {
             // Positional: the tracker recognizes the variable statements itself when asked
