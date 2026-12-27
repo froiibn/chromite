@@ -64,6 +64,8 @@ import java.util.Set;
  *     다른 에디션은 옵션을 끄고 이유를 보인다.</li>
  *     <li>권한: ALTER INDEX·UPDATE STATISTICS는 테이블의 ALTER, DBCC CHECKDB와 sp_updatestats는 sysadmin 또는 db_owner,
  *     조각화·통계 목록은 VIEW DATABASE STATE가 필요하다. 모두 {@code HAS_PERMS_BY_NAME}·{@code IS_MEMBER}로 먼저 본다.</li>
+ *     <li>비활성 인덱스에는 다시 작성만 되고, 다시 작성하면 활성화된다("모든 인덱스 다시 작성"도). 일부러 비활성화한 것일 수 있어 대화상자가 그렇게 말한다.
+ *     클러스터형 인덱스가 비활성이면 그 테이블에는 그 인덱스의 다시 작성만 된다.</li>
  *     <li>DBCC CHECKDB는 오래 걸리는 작업이다. 진행 대화상자의 취소는 JDBC 문장 취소(주의 신호)로 서버의 검사를 멈춘다.</li>
  * </ul>
  *
@@ -73,6 +75,8 @@ import java.util.Set;
  *   앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-27 리터럴에 넣는 이름의 줄바꿈 앞 역슬래시를 지킴 (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
  * - 2026-12-27 다른 세션이 바꾸는 테이블의 대화상자가 권한 확인에서 멈추지 않음 (작업 900, docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
+ * - 2026-12-27 비활성 인덱스가 있는 테이블의 대화상자가 오류 2530으로 열리지 않던 것을 고치고, 비활성 인덱스에 되지 않는 작업을 막음
+ *   (작업 925, docs/chromite/swing-admin-tools.md "SQL Server의 비활성 인덱스")
  */
 public class SQLServerMaintenanceDialect extends MaintenanceDialect {
 
@@ -130,6 +134,8 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
         + "FROM sys.stats st JOIN sys.objects o ON o.object_id = st.object_id JOIN sys.schemas s ON s.schema_id = o.schema_id " //$NON-NLS-1$
         + "CROSS APPLY sys.dm_db_stats_properties(st.object_id, st.stats_id) sp " //$NON-NLS-1$
         + "WHERE o.is_ms_shipped = 0 AND o.type = 'U' AND sp.modification_counter > 0 " //$NON-NLS-1$
+        // Error 1974: nothing of a table can be updated while its clustered index is disabled
+        + "AND NOT EXISTS (SELECT 1 FROM sys.indexes c WHERE c.object_id = o.object_id AND c.index_id = 1 AND c.is_disabled = 1) " //$NON-NLS-1$
         + "ORDER BY sp.modification_counter DESC"; //$NON-NLS-1$
 
     @NotNull
@@ -143,6 +149,14 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
      * @param onlineAllowed the edition allows ONLINE = ON
      */
     private record Data(boolean onlineAllowed) {
+    }
+
+    /**
+     * The disabled indexes of a table. Disabling the clustered index disables the others too.
+     *
+     * @param clustered name of the clustered index if it is disabled
+     */
+    private record DisabledIndexes(@NotNull List<String> names, @Nullable String clustered) {
     }
 
     @Nullable
@@ -302,12 +316,15 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
             boolean alter = !"0".equals(inDatabase(session, database, RIGHT_LOCK_TIMEOUT + "SELECT CASE WHEN OBJECT_ID(" //$NON-NLS-1$ //$NON-NLS-2$
                 + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ") > 0 THEN HAS_PERMS_BY_NAME(" //$NON-NLS-1$
                 + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ", ''OBJECT'', ''ALTER'') END")); //$NON-NLS-1$
-            List<MaintenanceOption> rebuildOptions = new ArrayList<>();
-            rebuildOptions.add(onlineAllowed
-                ? MaintenanceOption.flag(OPT_ONLINE, "ONLINE = ON", false, MaintenanceMessages.maint_ms_online_tip) //$NON-NLS-1$
-                : MaintenanceOption.disabledFlag(OPT_ONLINE, "ONLINE = ON", MaintenanceMessages.maint_ms_online_edition)); //$NON-NLS-1$
-            rebuildOptions.add(MaintenanceOption.flag(OPT_SORT_IN_TEMPDB, "SORT_IN_TEMPDB = ON", false, MaintenanceMessages.maint_ms_sort_tip)); //$NON-NLS-1$
             boolean index = target.kind() == MaintenanceTarget.Kind.INDEX;
+            // Null: locked by another session
+            DisabledIndexes disabled = readDisabledIndexes(session, plan, database, table);
+            List<MaintenanceOption> rebuildOptions = new ArrayList<>();
+            rebuildOptions.add(!onlineAllowed || disabled != null && disabled.clustered() != null
+                ? MaintenanceOption.disabledFlag(OPT_ONLINE, "ONLINE = ON", //$NON-NLS-1$
+                    onlineAllowed ? MaintenanceMessages.maint_ms_online_disabled : MaintenanceMessages.maint_ms_online_edition)
+                : MaintenanceOption.flag(OPT_ONLINE, "ONLINE = ON", false, MaintenanceMessages.maint_ms_online_tip)); //$NON-NLS-1$
+            rebuildOptions.add(MaintenanceOption.flag(OPT_SORT_IN_TEMPDB, "SORT_IN_TEMPDB = ON", false, MaintenanceMessages.maint_ms_sort_tip)); //$NON-NLS-1$
             plan.addOperation(new MaintenanceOperation(OP_REBUILD, index ? MaintenanceMessages.maint_ms_rebuild : MaintenanceMessages.maint_ms_rebuild_all,
                 MaintenanceMessages.maint_ms_rebuild_desc, rebuildOptions));
             plan.addOperation(new MaintenanceOperation(OP_REORGANIZE, index ? MaintenanceMessages.maint_ms_reorganize : MaintenanceMessages.maint_ms_reorganize_all,
@@ -323,17 +340,74 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
                     new MaintenanceOption.Choice("50", "SAMPLE 50 PERCENT"), //$NON-NLS-1$ //$NON-NLS-2$
                     new MaintenanceOption.Choice(SCAN_RESAMPLE, "RESAMPLE")), //$NON-NLS-1$
                     SCAN_DEFAULT, MaintenanceMessages.maint_ms_scan_tip))));
+            boolean readable = disabled != null && addDisabledState(plan, disabled, index ? target.name() : null);
             if (!alter) {
                 String reason = NLS.bind(MaintenanceMessages.maint_ms_denied_alter, target.schema() + "." + target.table()); //$NON-NLS-1$
                 plan.deny(OP_REBUILD, reason);
                 plan.deny(OP_REORGANIZE, reason);
                 plan.deny(OP_UPDATE_STATISTICS, reason);
             }
-            readFragmentation(session, plan, database, table, index ? target.name() : null);
+            if (readable) {
+                readFragmentation(session, plan, database, table, index ? target.name() : null);
+            }
         } catch (SQLException e) {
             throw new DBDatabaseException(e, dataSource);
         }
         return plan;
+    }
+
+    /**
+     * @return null if a lock kept them from being read; the plan says so then
+     */
+    @Nullable
+    private static DisabledIndexes readDisabledIndexes(@NotNull JDBCSession session, @NotNull MaintenancePlan plan, @NotNull String database,
+                                                       @NotNull String table) throws SQLException {
+        List<String> names = new ArrayList<>();
+        String[] clustered = new String[1];
+        try {
+            AdminSql.query(session, "EXEC " + quote(database) + ".sys.sp_executesql N'" + LOCK_TIMEOUT //$NON-NLS-1$ //$NON-NLS-2$
+                + "SELECT index_id, name FROM sys.indexes WHERE object_id = OBJECT_ID(" //$NON-NLS-1$
+                + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ") AND is_disabled = 1 ORDER BY index_id'", rs -> { //$NON-NLS-1$
+                    names.add(rs.getString(2));
+                    if (rs.getInt(1) == 1) {
+                        clustered[0] = rs.getString(2);
+                    }
+                });
+        } catch (SQLException e) {
+            // A long transaction or rebuild locks the table: open the dialog without the current state
+            plan.addFact(lockedReason(e));
+            return null;
+        }
+        return new DisabledIndexes(names, clustered[0]);
+    }
+
+    /**
+     * What the disabled indexes mean for the target: only a rebuild works on a disabled index, and it enables the index.
+     *
+     * @return false if the target has no fragmentation to read
+     */
+    private static boolean addDisabledState(@NotNull MaintenancePlan plan, @NotNull DisabledIndexes disabled, @Nullable String index) {
+        boolean target = index != null && disabled.names().contains(index);
+        if (target) {
+            plan.addFact(MaintenanceMessages.maint_ms_fact_disabled);
+        } else if (index == null && !disabled.names().isEmpty()) {
+            plan.addFact(NLS.bind(MaintenanceMessages.maint_ms_fact_disabled_indexes, String.join(", ", disabled.names()))); //$NON-NLS-1$
+        }
+        if (disabled.clustered() != null) {
+            String reason = NLS.bind(MaintenanceMessages.maint_ms_disabled_clustered, disabled.clustered());
+            plan.deny(OP_REORGANIZE, reason);
+            plan.deny(OP_UPDATE_STATISTICS, reason);
+            if (index != null && !index.equals(disabled.clustered())) {
+                plan.deny(OP_REBUILD, reason);
+            }
+        } else if (target) {
+            plan.deny(OP_REORGANIZE, MaintenanceMessages.maint_ms_disabled_reorganize);
+        }
+        if (target || disabled.clustered() != null) {
+            plan.setSuggestedOperation(OP_REBUILD);
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -350,7 +424,8 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
             + "CONVERT(varchar(19), MIN(STATS_DATE(i.object_id, i.index_id)), 120) " //$NON-NLS-1$
             + "FROM sys.indexes i CROSS APPLY sys.dm_db_index_physical_stats(DB_ID(), i.object_id, i.index_id, NULL, ''LIMITED'') ps " //$NON-NLS-1$
             + "WHERE i.object_id = OBJECT_ID(" + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ") AND i.index_id > 0 " //$NON-NLS-1$ //$NON-NLS-2$
-            + "AND ps.alloc_unit_type_desc = ''IN_ROW_DATA''" //$NON-NLS-1$
+            // Error 2530: the function refuses a disabled index
+            + "AND i.is_disabled = 0 AND ps.alloc_unit_type_desc = ''IN_ROW_DATA''" //$NON-NLS-1$
             + (index != null ? " AND i.name = " + SQLServerUtils.escapeLiteral(quoteLiteral(index)) : ""); //$NON-NLS-1$ //$NON-NLS-2$
         Object[] state = new Object[3];
         try {
