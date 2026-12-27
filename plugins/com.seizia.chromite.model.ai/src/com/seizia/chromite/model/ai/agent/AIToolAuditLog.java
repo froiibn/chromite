@@ -17,9 +17,12 @@
 package com.seizia.chromite.model.ai.agent;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
@@ -39,6 +42,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Audit log of every agent tool call (allowed or not): {@code <workspace>/.metadata/chromite-ai/audit.jsonl}.
@@ -67,6 +73,9 @@ import java.util.Map;
  * - 2026-12-27 호출의 되돌리기 스크립트({@code undoScript}: 파일 이름과 행 수)를 기록함 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 인수의 문장에 적힌 비밀번호를 가림: {@code runSql}의 {@code CREATE USER ... IDENTIFIED BY}가 그대로 남았다 (결함 811,
  *   docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
+ * - 2026-12-27 객체와 목록 안의 비밀 이름도 가림: 채팅과 MCP는 객체와 목록을 JSON 글로 넘기는데 글은 이름을 보지 않아, {@code insertRows}의
+ *   {@code rows}와 {@code updateRows}의 {@code values}에 든 비밀번호가 기록과 확인 창의 인수에 그대로 남았다 (결함 813,
+ *   docs/chromite/ai-agent.md "감사 기록")
  */
 public final class AIToolAuditLog {
 
@@ -79,7 +88,11 @@ public final class AIToolAuditLog {
     private static final String MASK = "***"; //$NON-NLS-1$
     private static final String[] SECRET_NAME_PARTS = {"password", "secret", "token", "key", "credential", "pwd"}; //$NON-NLS-1$
 
+    // "name": in JSON text that cannot be read
+    private static final Pattern JSON_NAME = Pattern.compile("[\"']([^\"'\\\\]{1,200}+)[\"']\\s*+:"); //$NON-NLS-1$
+
     private static final Gson GSON = new Gson();
+    private static final Gson ARGUMENT_GSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
     private static final AIToolAuditLog instance = new AIToolAuditLog();
 
     /**
@@ -253,51 +266,99 @@ public final class AIToolAuditLog {
     @NotNull
     private static Map<String, Object> maskStatements(@NotNull Map<String, Object> arguments) {
         Map<String, Object> result = new LinkedHashMap<>();
-        arguments.forEach((name, value) -> result.put(name, maskStatements(value)));
+        arguments.forEach((name, value) -> result.put(name, maskValue(value, AISecretMask::maskStatements, AISecretMask::maskJson)));
         return result;
     }
 
-    @Nullable
-    private static Object maskStatements(@Nullable Object value) {
-        if (value instanceof String text) {
-            return AISecretMask.maskStatements(text);
-        }
-        if (value instanceof JsonElement json) {
-            return AISecretMask.maskJson(json.deepCopy());
-        }
-        if (value instanceof List<?> list) {
-            List<Object> result = new ArrayList<>(list.size());
-            list.forEach(item -> result.add(maskStatements(item)));
-            return result;
-        }
-        if (value instanceof Map<?, ?> map) {
-            Map<String, Object> result = new LinkedHashMap<>();
-            map.forEach((name, item) -> result.put(String.valueOf(name), maskStatements(item)));
-            return result;
-        }
-        return value;
-    }
-
     /**
-     * A copy of the arguments with secret-looking names masked and long strings cut.
+     * A copy of the arguments with secret-looking names masked, also the ones inside objects and lists, and long strings cut.
      */
     @NotNull
     public static Map<String, Object> maskSecrets(@NotNull Map<String, Object> arguments) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (Map.Entry<String, Object> e : arguments.entrySet()) {
-            Object value = e.getValue();
-            if (isSecretName(e.getKey())) {
-                value = MASK;
-            } else if (value instanceof String text && text.length() > MAX_ARGUMENT_CHARS) {
-                value = text.substring(0, AITextUtils.characterEnd(text, MAX_ARGUMENT_CHARS)) + "... (" + text.length() + " chars)"; //$NON-NLS-1$ //$NON-NLS-2$
-            } else if (value instanceof Map<?, ?> map) {
-                Map<String, Object> nested = new LinkedHashMap<>();
-                map.forEach((k, v) -> nested.put(String.valueOf(k), v));
-                value = maskSecrets(nested);
-            }
-            result.put(e.getKey(), value);
+            Object value = isSecretName(e.getKey()) ? MASK
+                : maskValue(e.getValue(), AIToolAuditLog::maskBrokenJson, AIToolAuditLog::maskNames);
+            result.put(e.getKey(), value instanceof String text ? cut(text) : value);
         }
         return result;
+    }
+
+    /**
+     * An argument with one of the masks applied. The chat and the MCP server hand objects and lists over as JSON text, which is
+     * read for the mask and stays as it was written when there is nothing to mask in it.
+     */
+    @Nullable
+    private static Object maskValue(@Nullable Object value, @NotNull UnaryOperator<String> maskText, @NotNull UnaryOperator<JsonElement> maskJson) {
+        if (value instanceof String text) {
+            JsonElement json = parseJson(text);
+            if (json == null) {
+                return maskText.apply(text);
+            }
+            String before = ARGUMENT_GSON.toJson(json);
+            String masked = ARGUMENT_GSON.toJson(maskJson.apply(json));
+            return masked.equals(before) ? text : masked;
+        }
+        if (value instanceof Map<?, ?> || value instanceof Iterable<?>) {
+            return maskJson.apply(ARGUMENT_GSON.toJsonTree(value));
+        }
+        return value;
+    }
+
+    // An object or a list; null for any other text, and for JSON that cannot be read
+    @Nullable
+    private static JsonElement parseJson(@NotNull String text) {
+        if (!isJsonLike(text)) {
+            return null;
+        }
+        try {
+            return JsonParser.parseString(text);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static boolean isJsonLike(@NotNull String text) {
+        String start = text.stripLeading();
+        return start.startsWith("{") || start.startsWith("["); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @NotNull
+    private static JsonElement maskNames(@NotNull JsonElement value) {
+        if (value.isJsonObject()) {
+            for (Map.Entry<String, JsonElement> member : value.getAsJsonObject().entrySet()) {
+                member.setValue(isSecretName(member.getKey()) ? new JsonPrimitive(MASK) : maskNames(member.getValue()));
+            }
+        } else if (value.isJsonArray()) {
+            JsonArray array = value.getAsJsonArray();
+            for (int i = 0; i < array.size(); i++) {
+                array.set(i, maskNames(array.get(i)));
+            }
+        } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            String text = value.getAsString();
+            return text.length() > MAX_ARGUMENT_CHARS ? new JsonPrimitive(cut(text)) : value;
+        }
+        return value;
+    }
+
+    // JSON the model wrote wrong, which the tool refuses: where the value of a secret name ends is not certain, so the rest goes
+    @NotNull
+    private static String maskBrokenJson(@NotNull String text) {
+        if (isJsonLike(text)) {
+            Matcher name = JSON_NAME.matcher(text);
+            while (name.find()) {
+                if (isSecretName(name.group(1))) {
+                    return text.substring(0, name.end()) + MASK;
+                }
+            }
+        }
+        return text;
+    }
+
+    @NotNull
+    private static String cut(@NotNull String text) {
+        return text.length() <= MAX_ARGUMENT_CHARS ? text
+            : text.substring(0, AITextUtils.characterEnd(text, MAX_ARGUMENT_CHARS)) + "... (" + text.length() + " chars)"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static boolean isSecretName(@NotNull String name) {

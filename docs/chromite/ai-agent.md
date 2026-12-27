@@ -1475,7 +1475,7 @@ SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도
 | `operation` | 합친 도구의 작업(`plugin.xml`의 `operationParameter`: `changeSchema`의 `operation`, `getTopQueries`의 `source`). 2026-11-15부터 |
 | `calledAs` | 옛 ID(별칭)로 부른 호출의 그 ID. 26.1.x의 기록에만 있다(26.2.0에서 별칭과 함께 지움) |
 | `connectionId`, `connectionName` | 연결(없으면 생략) |
-| `arguments` | 인수. 이름에 password·secret·token·key·credential이 들어가면 `***`, 문장에 적힌 비밀번호도 `***`(아래 "문장에 적힌 비밀번호 가리기"), 긴 문자열은 2,000자에서 자름(두 반쪽 문자는 가르지 않음, 위 "모델에 가지 않는 글의 자르기") |
+| `arguments` | 인수. 이름에 password·secret·token·key·credential이 들어가면 `***`(객체와 목록 안의 이름도, 아래 "인수 안의 비밀 이름"), 문장에 적힌 비밀번호도 `***`(아래 "문장에 적힌 비밀번호 가리기"), 긴 문자열은 2,000자에서 자름(두 반쪽 문자는 가르지 않음, 위 "모델에 가지 않는 글의 자르기") |
 | `permission`, `reason` | 정책 판정과 이유 |
 | `outcome` | `SUCCESS`, `ERROR`, `DENIED`, `BLOCKED`, `READ_ONLY`, `CANCELED`, `INVALID` |
 | `durationMs`, `error` | 실행 시간, 오류 문구(부분 실패면 도구 결과의 `error`와 같은 요약, 아래 "배치의 부분 실패") |
@@ -1483,6 +1483,11 @@ SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도
 | `undoScript` | 되돌리기 스크립트를 저장한 호출만: `{"saved": true, "file": 파일 이름, "rows": n}`([undo-script.md](undo-script.md) "Chromite Agent") |
 
 파일이 10 MB를 넘으면 `audit.1.jsonl`로 바꾸고 새로 시작한다(하나만 보관).
+
+**인수 안의 비밀 이름** (2026-12-27, 결함 813): `insertRows`의 `rows`, `updateRows`의 `values`와 `key`, `runLibraryQuery`의 `parameters`처럼 객체나 목록인
+인수는 채팅과 MCP 모두 JSON 글로 도구에 넘긴다. `AIToolAuditLog.maskSecrets`는 그 글을 읽어 안쪽 이름까지 보고 값을 `***`로 바꾼다. 가릴 것이 없으면 쓰인 글
+그대로 둔다. 읽을 수 없는 JSON(도구가 거절하는 호출)은 비밀 이름이 나온 자리에서 나머지를 자른다. 확인 창의 인수 표도 같은 함수를 쓴다. 그 위의 "실행할
+내용"은 사용자가 허락할 값이라 가리지 않는다.
 
 옛 기록(26.1.0 전의 옛 ID, `operation`·`calledAs` 없음)과 26.1.x의 별칭 호출 기록(`calledAs`)은 그대로 읽힌다. Options의 Audit Log는 도구 열에 작업을
 붙여 보이고(`changeSchema (dropTable)`), 글자 거르기는 기록 전체에서 찾는다: 26.1.0 전 기록은 그 옛 ID(`listIndexes`)로, 26.1.x의 별칭 호출 기록은
@@ -3796,6 +3801,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 객체와 목록 안의 비밀 이름도 감사 기록과 확인 창의 인수 표에서 가림(결함 813, `chromite/task-813-mask-lists`, 위 "감사 기록"). 전에는
+  `insertRows`와 `updateRows`가 `password` 열에 넣은 값이 그대로 남았다. 디버그 로그(`chromite-debug.log`)에 적는 도구의 오류에서도 문장의 비밀번호를 가린다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 감사 기록, Audit Log 탭, 확인 창의 인수 표, 도구 오류의 디버그 로그.
 - 2026-12-27 문장에 적힌 비밀번호를 감사 기록, 저장된 대화, AI 제공자와 MCP 클라이언트로 가는 글에서 가림(결함 811,
   `chromite/task-811-secret-mask`, 위 "문장에 적힌 비밀번호 가리기"). 비밀번호 자리에 `***`를 적은 쓰기 호출은 거절한다. 옛 기록은 그대로 둔다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 도구의 결과와 오류 글, 감사 기록, 저장된 대화, "Ask Chromite Agent", `@ai`의 뷰 설명.

@@ -44,7 +44,9 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.io.StringReader;
+import java.io.StringWriter;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.time.LocalTime;
@@ -136,6 +138,7 @@ import java.util.function.Consumer;
  *   파일의 이름과 행 수를 결과와 감사 기록에 담음. 실행하지 않은 호출의 스크립트는 지움 (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 결과와 오류에 든 문장의 비밀번호를 여기서 한 번 가림: 쿼리 기록·쿼리 창·세션·루틴의 문장이 그대로 AI 제공자로 갔다. 가린 글을 받은
  *   모델이 {@code ***}를 비밀번호로 적은 쓰기 호출은 거절함 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
+ * - 2026-12-27 앱의 디버그 로그에 적는 도구의 오류도 가림: 서버가 문장의 비밀번호를 인용하면 그대로 남았다 (결함 813)
  */
 public final class AIToolExecutor {
 
@@ -350,7 +353,7 @@ public final class AIToolExecutor {
                 return finish(audit, access, connection, args, decision, AIToolOutcome.CANCELED,
                     start, "Canceled", null, resolution, getUndoScript(context));
             }
-            log.debug("AI tool " + tool.getId() + " failed", e);
+            log.debug("AI tool " + tool.getId() + " failed\n" + AISecretMask.maskError(getStackTrace(e), getTexts(args)));
             return finish(audit, access, connection, args, decision, AIToolOutcome.ERROR,
                 start, describe(e), null, resolution, getUndoScript(context));
         } finally {
@@ -767,8 +770,7 @@ public final class AIToolExecutor {
         String toolId = audit.tool();
         // A failed connect names the connection URL, which may hold a password the user typed into it, and a server quotes
         // the statement near the error
-        String message = error == null ? null : AISecretMask.maskError(error,
-            args.values().stream().filter(String.class::isInstance).map(String.class::cast).toList());
+        String message = error == null ? null : AISecretMask.maskError(error, getTexts(args));
         String result = text == null ? null : maskResult(text);
         AIToolAuditLog.getInstance().append(AIToolAuditLog.newEntry(
             audit.client(), toolId, audit.operation(), access, connection, args, decision, outcome, duration, message,
@@ -788,6 +790,27 @@ public final class AIToolExecutor {
             addPartialResult(json, result);
         }
         return fit(withResolution(withUndoScript(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(json), undoScript)), resolution));
+    }
+
+    @NotNull
+    private static List<String> getTexts(@NotNull Map<String, Object> args) {
+        return args.values().stream().filter(String.class::isInstance).map(String.class::cast).toList();
+    }
+
+    // As the log writes an exception, with the next ones of a SQLException: as text, so that it can be masked
+    @NotNull
+    private static String getStackTrace(@NotNull Throwable error) {
+        StringWriter text = new StringWriter();
+        PrintWriter writer = new PrintWriter(text);
+        error.printStackTrace(writer);
+        for (Throwable e = error; e != null; e = e.getCause() == e ? null : e.getCause()) {
+            if (e instanceof SQLException sqlError) {
+                for (SQLException next = sqlError.getNextException(); next != null; next = next.getNextException()) {
+                    writer.println("Next: " + next.getMessage());
+                }
+            }
+        }
+        return text.toString();
     }
 
     /**
