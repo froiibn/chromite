@@ -26,19 +26,23 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.model.PostgreCharset;
 import com.seizia.chromite.ext.postgresql.model.PostgreDatabase;
 import com.seizia.chromite.ext.postgresql.model.PostgreRole;
-import com.seizia.chromite.ext.postgresql.model.PostgreSchema;
 import com.seizia.chromite.ext.postgresql.model.PostgreTablespace;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
-import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
-import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectLookupCache;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
+/**
+ * GaussDB database.
+ *
+ * <p>변경 이력:
+ * - 2026-12-28 Chromite: 쓰는 곳이 없던 스키마 캐시를 지움. 스키마는 {@link GaussDBSchemaCache}가 읽는다 (작업 986,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
+ */
 public class GaussDBDatabase extends PostgreDatabase {
 
     private DBRProgressMonitor monitor;
@@ -133,29 +137,6 @@ public class GaussDBDatabase extends PostgreDatabase {
             } catch (SQLException e) {
                 throw new DBCException(e, session.getExecutionContext());
             }
-        }
-    }
-
-    public static class SchemaCache extends JDBCObjectLookupCache<PostgreDatabase, PostgreSchema> {
-        @NotNull
-        @Override
-        public JDBCStatement prepareLookupStatement(@NotNull JDBCSession session, @NotNull PostgreDatabase database,
-            @Nullable PostgreSchema object, @Nullable String objectName) throws SQLException {
-            StringBuilder catalogQuery = new StringBuilder("SELECT n.oid,n.*,d.description FROM pg_catalog.pg_namespace n\n"
-                + "LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=n.oid AND d.objsubid=0 AND d.classoid='pg_namespace'::regclass\n");
-            catalogQuery.append(" ORDER BY nspname");
-            JDBCPreparedStatement dbStat = session.prepareStatement(catalogQuery.toString());
-            return dbStat;
-        }
-
-        @Override
-        protected PostgreSchema fetchObject(@NotNull JDBCSession session, @NotNull PostgreDatabase owner,
-            @NotNull JDBCResultSet resultSet) throws SQLException, DBException {
-            String name = JDBCUtils.safeGetString(resultSet, "nspname");
-            if (name == null) {
-                return null;
-            }
-            return owner.createSchemaImpl(owner, name, resultSet);
         }
     }
 
