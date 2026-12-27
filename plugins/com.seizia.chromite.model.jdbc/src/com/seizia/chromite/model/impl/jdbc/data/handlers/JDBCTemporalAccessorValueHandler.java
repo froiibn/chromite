@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.jdbc.data.handlers;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
@@ -42,6 +43,10 @@ import java.time.temporal.TemporalAccessor;
 
 /**
  * JDBC zoned datetime value handler
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: a value that is no java.time value, as a text that names no date, is refused. No parameter was
+ *   set for it, so a batch stored the value of the row before (task 947, docs/chromite/swing-data-transfer.md "읽지 못한 값이 앞 행의 값이 되던 것").
  */
 public class JDBCTemporalAccessorValueHandler extends TemporalAccessorValueHandler {
 
@@ -93,6 +98,8 @@ public class JDBCTemporalAccessorValueHandler extends TemporalAccessorValueHandl
                 dbStat.setNull(index + 1, type.getTypeID());
             } else if (value instanceof TemporalAccessor) {
                 dbStat.setObject(index + 1, value);
+            } else {
+                throw DBValueFormatting.getNotBoundError(value, type);
             }
         }
         catch (SQLException e) {
