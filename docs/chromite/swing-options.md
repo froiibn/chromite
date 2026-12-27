@@ -1480,6 +1480,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-26 Connection Types의 카드 오른쪽이 잘리던 것을 고침(작업 737, `chromite/task-737-script-task-reason`, 위 "연결 유형 양식의 폭"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 Options > Connection Types: 회사 정책이 정한 옵션을 잠금(작업 738, `chromite/task-738-company-policy`, [company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 카드와 테마 단추의 모서리를 토큰에 맞춤(작업 778, `chromite/task-778-corner-tokens`, [design-spec.md](design-spec.md) "모서리 토큰").
+- 2026-12-27 메시지 대화상자(`SwingPlatformUI.createMessageComponent`)가 열려 있을 때 테마가 바뀌면(시스템 테마를 따를 때) 글의 마지막 줄이 잘리던 문제: 테두리를 null로 두면 룩앤필이 여백이 있는 기본 테두리를 넣는다. 빈 테두리를 둠(작업 831,
+  `chromite/task-831-message-dialog`). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
