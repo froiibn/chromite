@@ -194,6 +194,16 @@ SWT `LockManagerViewer`(`plugins/com.seizia.chromite.ui.editors.locks/.../LockMa
 열 이름은 `OSGI-INF/l10n/bundle.properties`의 `meta.*` 키다(DBeaver 모델 규칙).
 MySQL/MariaDB는 InnoDB 행 잠금만 보인다. 메타데이터 잠금(ALTER TABLE 대기 등)은 세션 목록의 State에서 본다.
 
+**MySQL·MariaDB의 대기 시간:** `INNODB_TRX`의 `trx_started`와 `trx_wait_started`는 서버 운영 체제의 시간대로 적힌 `DATETIME`이고 `NOW()`는 세션의 `time_zone`을 따른다.
+서버의 `time_zone`을 따로 정해 두면(관리형 서비스에서 흔함) 둘을 뺀 값이 시간대만큼 틀린다. `sys.innodb_lock_waits`의 `wait_age_secs`도 안에서 `NOW()`를 쓴다.
+그래서 지금 시각을 `CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')`(`MySQLLockManager.INNODB_NOW`)로 읽고, sys 뷰에서는 `wait_started`로 센다. 잠금 표, 서버 알림,
+Agent의 진단 SQL이 같은 식을 쓴다.
+
+- `SYSTEM`은 서버가 시작할 때 시간대 표를 읽기 전에 등록하므로(`my_tz_init`) 표가 비어 있어도 NULL이 아니다. 이름 있는 시간대만 표가 필요하다.
+- 서버 운영 체제의 시계가 서머 타임으로 바뀌는 때를 걸친 대기나 트랜잭션은 한 시간 길거나 짧게(음수도) 나온다. 서버가 시작 시각을 현지 시각으로만 주어 가려낼 수 없다.
+  운영 체제가 UTC면 해당 없다.
+- 서버 로그 화면은 그대로다. `mysql.slow_log.start_time`과 `performance_schema.error_log.LOGGED`는 `TIMESTAMP`라 `NOW()`와 같이 세션의 시간대로 나온다.
+
 ## PostgreSQL·Oracle 세션과 잠금 (2026-11-07)
 
 DB 관리 기능 축 2(세션·잠금): PostgreSQL과 Oracle을 SQL Server 수준으로 맞췄다. 메뉴(Tools 메뉴, Object Explorer 오른쪽 클릭의
@@ -837,3 +847,5 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
   넘긴 줄만큼 높아져 Search 단추가 잘리지 않는다(`WrapFlowLayout`, 결함 494, 위 "Find Objects"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Find Objects·Find Data 폼 배치).
 - 2026-12-27 "권한 확인"에 SQL Server와 MySQL/MariaDB를 더함: SQL Server에서 VIEW SERVER STATE가 없는 로그인의 Locks 탭이 까닭 없이 비어 있었다. 서버 알림
   ([server-alerts.md](server-alerts.md))과 같은 확인을 잠금 관리자에 하나만 둔다(작업 823, `chromite/task-823-locks-rights`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 MySQL·MariaDB의 잠금 대기 시간이 세션의 `time_zone`과 서버 운영 체제의 시간대가 다르면 그만큼 틀리던 문제(위 "MySQL·MariaDB의 대기 시간"). MariaDB 11.8과 MySQL 8.4에서
+  `time_zone`을 `SYSTEM`, `+05:00`, `-08:00`으로 두고 확인함(작업 834, `chromite/task-834-mysql-wait-time`). 회귀 테스트는 실행하지 않았다.

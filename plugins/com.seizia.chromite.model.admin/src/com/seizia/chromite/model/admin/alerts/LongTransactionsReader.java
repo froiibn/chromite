@@ -52,6 +52,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 MySQL의 지금 시각을 {@link MySQLLockManager#INNODB_NOW}로 함께 씀 (작업 834)
  */
 abstract class LongTransactionsReader {
 
@@ -225,7 +226,7 @@ abstract class LongTransactionsReader {
     private static final class MySQL extends LongTransactionsReader {
 
         private static final String AGE =
-            "TIMESTAMPDIFF(SECOND, t.trx_started, CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM'))"; //$NON-NLS-1$
+            "TIMESTAMPDIFF(SECOND, t.trx_started, " + MySQLLockManager.INNODB_NOW + ")"; //$NON-NLS-1$
         // Thread 0: a prepared transaction that was found after a restart and belongs to no session
         private static final String QUERY =
             "SELECT t.trx_mysql_thread_id, p.USER, t.trx_started, " + AGE + "\n" +

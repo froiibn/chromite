@@ -1,4 +1,5 @@
 -- listOpenTransactions: long-open and idle-in-transaction sessions
+-- INNODB_TRX times are in the zone of the server's operating system, NOW() in the session's: CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM') is now in the former.
 -- @family: sqlserver
 -- @requires: VIEW SERVER STATE
 SELECT
@@ -43,12 +44,12 @@ ORDER BY a.xact_start
 -- @requires: PROCESS
 SELECT t.trx_mysql_thread_id AS session_id, p.USER AS login_name, p.HOST AS host_name, p.DB AS database_name,
        p.COMMAND AS command, t.trx_state AS status, t.trx_started AS tx_begin_time,
-       TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) AS tx_age_sec, t.trx_isolation_level AS isolation,
+       TIMESTAMPDIFF(SECOND, t.trx_started, CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')) AS tx_age_sec, t.trx_isolation_level AS isolation,
        t.trx_rows_locked, t.trx_rows_modified, t.trx_tables_locked, LEFT(COALESCE(t.trx_query, p.INFO), 4000) AS last_sql_text
 FROM information_schema.INNODB_TRX t
 LEFT JOIN information_schema.PROCESSLIST p ON p.ID = t.trx_mysql_thread_id
 WHERE t.trx_mysql_thread_id <> CONNECTION_ID()
-  AND TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) >= ${minSeconds}
+  AND TIMESTAMPDIFF(SECOND, t.trx_started, CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')) >= ${minSeconds}
 ORDER BY t.trx_started
 
 -- @family: oracle

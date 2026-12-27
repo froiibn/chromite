@@ -62,6 +62,7 @@ import java.util.Map;
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 SQL Server와 MySQL/MariaDB의 권한 확인을 잠금 탭과 함께 쓰도록 잠금 관리자로 옮김 (작업 823)
  * - 2026-12-27 Oracle의 RAC 판단과 {@code GRANT} 문을 {@link ServerAlertCheck}로 옮김 (작업 816)
+ * - 2026-12-27 MySQL/MariaDB의 대기 시간이 세션의 time_zone만큼 틀려 알림이 바로 나오거나 나오지 않던 문제 (작업 834)
  */
 abstract class BlockedSessionsReader {
 
@@ -243,7 +244,7 @@ abstract class BlockedSessionsReader {
     private static final class MySQL extends BlockedSessionsReader {
 
         private static final String WAITS_QUERY =
-            "SELECT trx_mysql_thread_id, TIMESTAMPDIFF(SECOND, trx_wait_started, NOW()) * 1000\n" +
+            "SELECT trx_mysql_thread_id, TIMESTAMPDIFF(SECOND, trx_wait_started, " + MySQLLockManager.INNODB_NOW + ") * 1000\n" +
             "FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'"; //$NON-NLS-1$
 
         private final MySQLDataSource dataSource;
