@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 
 import javax.swing.*;
 import java.awt.*;
@@ -64,6 +65,7 @@ import java.util.Locale;
  * - 2026-11-08 최초 작성: 날짜·시각 선택기 (docs/chromite/swing-grid-editing.md "형식별 편집기")
  * - 2026-12-15 ‹·› 단추의 화면 낭독기용 이름은 도구 설명의 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  * - 2026-12-27 ‹·› 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-27 기원전 날짜는 기원전에서 시작하고 달 이름에 시대를 붙임 (작업 912, docs/chromite/bc-dates.md)
  */
 final class ResultSetDateTimePicker extends JDialog {
 
@@ -222,7 +224,8 @@ final class ResultSetDateTimePicker extends JDialog {
             return;
         }
         Locale locale = Locale.getDefault();
-        monthLabel.setText(shownMonth.format(DateTimeFormatter.ofLocalizedPattern("yMMMM").withLocale(locale))); //$NON-NLS-1$
+        String skeleton = shownMonth.getYear() < 1 ? "GyMMMM" : "yMMMM"; //$NON-NLS-1$ //$NON-NLS-2$
+        monthLabel.setText(shownMonth.format(DateTimeFormatter.ofLocalizedPattern(skeleton).withLocale(locale)));
         daysPanel.removeAll();
         DayOfWeek firstDay = WeekFields.of(locale).getFirstDayOfWeek();
         for (int i = 0; i < 7; i++) {
@@ -285,10 +288,10 @@ final class ResultSetDateTimePicker extends JDialog {
     @NotNull
     private static LocalDateTime toLocalDateTime(@NotNull Date date) {
         if (date instanceof Timestamp timestamp) {
-            return timestamp.toLocalDateTime();
+            return DateTimeDataFormatter.toLocalDateTime(timestamp);
         }
         if (date instanceof java.sql.Date sqlDate) {
-            return sqlDate.toLocalDate().atStartOfDay();
+            return DateTimeDataFormatter.toLocalDateTime(sqlDate).toLocalDate().atStartOfDay();
         }
         if (date instanceof Time sqlTime) {
             return LocalDate.now().atTime(sqlTime.toLocalTime());

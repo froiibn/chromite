@@ -21,9 +21,12 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import org.jkiss.utils.BeanUtils;
 
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.DateTimeException;
 import java.time.Instant;
@@ -43,16 +46,20 @@ import java.util.regex.Pattern;
  * 하나를 뜻하면 {@link Timestamp}, 아니면(ALTER SESSION SET TIME_ZONE, 서머타임이 끝날 때 두 번 오는 한 시간) 세션 시간대의
  * {@link ZonedDateTime}으로 준다: 서버와 같은 시각을 보이면서 다른 데이터베이스로 옮겨도 같은 순간이다. 세션의 시간대를 모르면(Java에 없는
  * 지역) JVM 시간대의 {@link OffsetDateTime}으로 준다: 세션의 시각이 아니므로 오프셋을 함께 보인다.
+ * 기원전 날짜의 글은 리터럴이 읽는 형태(기원전 44년은 -0044)로 쓴다. 드라이버의 글은 DATE와 시간대가 있는 형식에서 시대를 잃고(0044),
+ * TIMESTAMP에서는 ISO 연도(-43)라 서버가 다른 해로 읽는다.
  *
  * 변경 이력:
  * - 2026-12-27 TIMESTAMP WITH LOCAL TIME ZONE을 데이터베이스 시간대에서 바꿈. 전에는 JVM 시간대로 저장된 값으로 읽어, 데이터베이스가 UTC이고
  *   PC가 서울이면 9시간 이르게 보이고 그대로 저장됐다 (작업 911, docs/chromite/model-fixes.md "Oracle TIMESTAMP WITH LOCAL TIME ZONE")
+ * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글 (작업 912, docs/chromite/bc-dates.md)
  */
 public class OracleTimestampConverter {
     // See  https://docs.oracle.com/en/database/oracle/oracle-database/12.2/jajdb/oracle/sql/TIMESTAMP.html#timestampValue--
     private static final String TO_TIMESTAMP_METHOD_NAME = "timestampValue";
     private static final String TO_OFFSET_DATE_TIME_METHOD_NAME = "offsetDateTimeValue";
     private static final String SESSION_TIME_ZONE_METHOD_NAME = "getSessionTimeZone";
+    private static final Pattern YEAR = Pattern.compile("^(-?\\d+)(?=-)");
     // The driver writes +09:00 as GMT+9:00 and -03:30 as GMT-3:0-30
     private static final Pattern OFFSET = Pattern.compile("(?:GMT)?([+-]?\\d{1,2}):0?([+-]?\\d{1,2})");
 
@@ -122,6 +129,27 @@ public class OracleTimestampConverter {
         } catch (DateTimeException e) {
             return null;
         }
+    }
+
+    /**
+     * The SQL literal of a value, with the sign of a year BC. Oracle has no year 0: 44 BC is -0044.
+     */
+    @NotNull
+    static String toLiteral(@NotNull String literal, @NotNull Object value) {
+        return DateTimeDataFormatter.isBC(value) ? literal.replaceFirst("'", "'-") : literal;
+    }
+
+    /**
+     * The driver's text of a date or timestamp, a year BC as a literal has it.
+     */
+    @NotNull
+    static String toServerText(@NotNull String text, @NotNull JDBCResultSet resultSet, int column) throws SQLException {
+        Matcher matcher = YEAR.matcher(text);
+        if (!matcher.find() || !DateTimeDataFormatter.isBC(resultSet.getTimestamp(column))) {
+            return text;
+        }
+        int year = Integer.parseInt(matcher.group(1));
+        return String.format("-%04d", year > 0 ? year : 1 - year) + text.substring(matcher.end());
     }
 
     private static Object invokeNativeMethod(Object object, String name, Class<?>[] classes, Object[] args) throws Exception {
