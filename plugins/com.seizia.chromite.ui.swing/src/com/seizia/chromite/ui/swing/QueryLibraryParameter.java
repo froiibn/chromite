@@ -42,7 +42,7 @@ import java.util.Map;
  * 설계: 매개변수 자체는 SQL에서 찾는다(실행할 때는 모델의 파서, {@link QueryParameterBinder}). 정의는 그 이름에 붙는 부가 정보이고
  * 쿼리 파일 머리말({@code -- @param})에 저장한다({@link QueryLibraryFile}). 정의가 없는 매개변수는 형식 {@link Type#TEXT}로 묻는다.
  * 값은 대화상자와 파일에서 모두 문자열이고, 바인딩할 때 {@link #toJdbcValue}로 형식에 맞는 Java 값으로 바꾼다.
- * 날짜는 ISO 형식({@code 2026-11-06}, {@code 2026-11-06 08:30[:00]})만 받는다(지역 형식에 따라 달라지지 않게).
+ * 날짜는 ISO 형식({@code 2026-11-06}, {@code 2026-11-06 08:30[:00[.5]]})만 받는다(지역 형식에 따라 달라지지 않게).
  *
  * 변경 이력:
  * - 2026-11-06 Query Library: 최초 작성 (docs/chromite/swing-query-library.md "매개변수")
@@ -54,6 +54,8 @@ import java.util.Map;
  * - 2026-12-26 숫자 {@code 10.0}을 정수로 바꾸지 않음(소수점이 있으면 소수: {@code :n / 4}가 2가 되던 문제). 이름은 대소문자를 가리지 않고 값을
  *   찾고 바꿈({@link #findValue}, {@link #putValue}) (앱 변경 728, 같은 문서 "찾기", "매개변수 바인딩")
  * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각을 옮기지 않음 (작업 1008, docs/chromite/missing-times.md)
+ * - 2026-12-28 날짜와 시각에 소수 초를 받음: {@code runLibraryQuery}는 받는데 대화상자는 거절했다 (작업 1017,
+ *   docs/chromite/swing-query-library.md "정의 (Parameters…)")
  */
 final class QueryLibraryParameter {
 
@@ -101,12 +103,18 @@ final class QueryLibraryParameter {
     // The smart resolver accepts 24:00 (the next day's 00:00), but also moves a missing day to the month's last one:
     // toJdbcValue checks the date by itself
     private static final DateTimeFormatter DATE_TIME_FORMAT = new DateTimeFormatterBuilder()
-        .appendPattern("yyyy-MM-dd[[ ]['T']HH:mm[:ss]]") //$NON-NLS-1$
+        .appendPattern("yyyy-MM-dd") //$NON-NLS-1$
+        .optionalStart().appendPattern("[ ]['T']HH:mm") //$NON-NLS-1$
+        .optionalStart().appendPattern(":ss").appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true).optionalEnd() //$NON-NLS-1$
+        .optionalEnd()
         .parseDefaulting(ChronoField.HOUR_OF_DAY, 0)
         .parseDefaulting(ChronoField.MINUTE_OF_HOUR, 0)
         .parseDefaulting(ChronoField.SECOND_OF_MINUTE, 0)
         .toFormatter(Locale.ROOT);
-    private static final DateTimeFormatter PICKED_DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT); //$NON-NLS-1$
+    private static final DateTimeFormatter PICKED_DATE_TIME_FORMAT = new DateTimeFormatterBuilder()
+        .appendPattern("yyyy-MM-dd HH:mm:ss") //$NON-NLS-1$
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .toFormatter(Locale.ROOT);
 
     private String name;
     @Nullable
