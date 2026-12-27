@@ -75,6 +75,8 @@ import java.util.Map;
  * - 2026-12-27 모서리를 팝업 토큰(반지름 8)으로, × 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  * - 2026-12-27 열려 있는 알림의 마지막 줄이 테마를 바꾼 뒤 잘리던 문제: 글 상자의 테두리가 null이면 테마를 바꿀 때 여백이 있는 기본 테두리가
  *   들어와 글이 밀렸다. 빈 테두리를 둠 (작업 825, docs/chromite/swing-notifications.md)
+ * - 2026-12-27 대화상자 위의 알림이 처음부터 잘리던 문제: 네이티브 창이 아직 없으면 배치가 되지 않아, 줄을 나누기 전의 어림한 줄 수로 높이를
+ *   정했다. {@link #attach}에서 창을 먼저 만듦 (작업 826, docs/chromite/swing-notifications.md)
  */
 final class NotificationToast extends JPanel {
 
@@ -304,6 +306,8 @@ final class NotificationToast extends JPanel {
             ((JComponent) window.getContentPane()).setOpaque(false);
         }
         window.getContentPane().add(this);
+        // Creates the native window: without it validate() does nothing, and layoutToasts would measure text that is not wrapped yet
+        window.pack();
         dialogListener = new DialogListener(dialog);
         dialog.addHierarchyListener(dialogListener);
         dialog.addComponentListener(dialogListener);
