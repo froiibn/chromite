@@ -1285,7 +1285,9 @@ public final class SQLUtils {
     }
 
     /**
-     * Replaces single \r linefeeds with space (some databases don't like them)
+     * Makes \r\n of every \r that is alone (no \n before or after it, not the last character): in MySQL, MariaDB, Oracle and
+     * SQLite only \n ends a line comment, so the text after {@code -- comment\r} would be part of the comment.
+     * It does so wherever the \r is, in a string too: for a statement use the script parser, which keeps the strings.
      */
     @NotNull
     public static String fixLineFeeds(@NotNull String sql) {
