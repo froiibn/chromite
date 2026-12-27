@@ -4051,12 +4051,25 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 확인(MySQL 8.4, MariaDB 11.8): 위 다섯 도구와 `deleteRows`(`BIT(64)` 키), 최댓값과 NULL, 맨 위 비트, PostgreSQL `bit(8)`에서 `BIT(8)`로.
 - 남은 것: PostgreSQL `bit` 열에 넣는 값은 전처럼 서버가 거절한다. MySQL의 `BOOLEAN`(`TINYINT(1)`)에 JSON `true`를 주면 전처럼 오류이고, 그래서 `BIT(1)` 열이 있는 테이블의 MySQL과 MariaDB 사이 `copyTable`도 실패한다.
 
-## 시간대가 있는 시각 (작업 936, 2026-12-28)
+## 시간대가 있는 시각 (작업 936·957, 2026-12-28)
 
 - 증상: PostgreSQL `timestamptz` 열에 `2026-12-28T10:20:30Z`를 넣으면 세션 시간대의 10:20:30이 저장되었다(서울이면 9시간 이른 순간). 1908년 전의 값은 읽은 글을 키로 주면 0행이고, `copyTable`과 `importCsv`에서 32분 밀렸다.
 - 원인: 드라이버가 `timestamp`와 `timestamptz`의 JDBC 형식을 같다고 하여(`TIMESTAMP`), 오프셋을 버리고 시간대 없는 시각을 보냈다.
-- 고침(`AgentValues.parseOffsetDateTime`): 형식 이름으로 `timestamptz`를 가려 순간으로 묶는다. 오프셋이 없는 글은 앱의 시간대로 읽는다. 읽기 도구가 이 열을 앱의 시간대로 보이기 때문이다. `SET TIME ZONE`으로 세션의 시간대를 바꾼 연결에서도 같다.
-- 시간대가 없는 열(`timestamp`, MySQL `DATETIME`, Oracle `DATE`)에 주는 오프셋은 전처럼 버리고 벽시계 시각을 넣는다. MySQL·MariaDB의 `TIMESTAMP`도 같다.
+- 고침(`AgentValues.toOffsetDateTime`): 형식 이름으로 `timestamptz`를 가려 순간으로 묶는다. 오프셋이 없는 글은 앱의 시간대로 읽는다. 읽기 도구가 이 열을 앱의 시간대로 보이기 때문이다. `SET TIME ZONE`으로 세션의 시간대를 바꾼 연결에서도 같다.
+- **MySQL·MariaDB `TIMESTAMP`**(작업 957)도 순간을 저장한다. 오프셋이 있는 글은 세션 시간대의 벽시계 시각으로 바꿔 넣는다(`toSessionTime`). 전에는 `10:20:30+02:00`이 세션 시간대의 10:20:30이 되었다.
+  세션 시간대는 서버만 안다(`SYSTEM`일 수 있고 드라이버가 바꿀 수도 있다). 그래서 같은 연결에서 `FROM_UNIXTIME`으로 묻는다. 형식의 범위(1970년부터) 밖의 순간은 거절한다.
+  서머타임이 끝나며 두 번 있는 시각은 서버가 앞의 것을 저장하므로, 뒤의 순간을 주면 거절한다. 오프셋이 없는 글은 세션 시간대의 시각이다.
+- **Oracle `TIMESTAMP WITH (LOCAL) TIME ZONE`**(작업 957, `bindOracleInstant`)은 읽기 도구가 보인 글(`2026-12-28 10:20:30.0 +9:00`, `… Asia/Seoul`)과 ISO 8601을 받는다. 전에는 서버가 글을 세션의
+  형식으로 읽어 거의 모두 거절했고 `importCsv`와 `copyTable`이 실패했다. `WITH TIME ZONE`은 지역 이름을 지킨다.
+  지역에 두 번 있는 시각은 읽기 도구가 오프셋으로 보인다(`01:30:00.0 -04:00`). 지역 이름으로는 두 순간이 같은 글이라, 지역 이름으로 준 그런 시각은 거절한다. 그래서 그 값은 옮긴 뒤 순간은 같고 지역 이름은 오프셋이 된다.
+- **PostgreSQL의 무한대**(작업 957)는 `infinity`와 `-infinity`로 보이고 같은 글을 받는다. 전에는 `8994-08-17` 같은 날짜로 보였다. 다른 DB의 열은 거절한다. 9999년 뒤의 `date`도 연도를 자르지 않는다(`5874897-12-31`).
+- **`DATE` 열**(작업 957)은 날짜 뒤에 0시인 시각까지만 받는다(`2024-02-29 00:00:00.0`). 다른 시각과 뒤에 붙은 글(`2024-02-29abc`)은 거절한다. 전에는 앞 10자만 읽고 나머지를 버렸다. `copyTable`이 시각이 있는 값을 `DATE` 열에 넣을 때도 같다.
+- MySQL·MariaDB와 SQL Server는 기원전 날짜를 거절한다(작업 957). 드라이버가 서기 날짜로 넣었다.
+- 시간대가 없는 열(`timestamp`, MySQL `DATETIME`, Oracle `DATE`)에 주는 오프셋은 버리고 벽시계 시각을 넣는다.
+- 남은 것:
+  - PostgreSQL `timestamptz`의 글에는 오프셋이 없다. 앱의 시간대에 서머타임이 있으면 두 번 있는 시각의 두 순간이 같은 글로 보인다.
+  - MySQL 연결의 드라이버 속성 `preserveInstants`를 켜면 읽은 `TIMESTAMP`의 글이 앱의 시간대라서, 그 글을 키로 주면 행을 찾지 못한다. 오프셋이 있는 글은 이 설정에서도 맞는 순간을 저장한다.
+  - Oracle 세션의 시간대가 앱의 시간대와 다르면 1908년 전의 `WITH LOCAL TIME ZONE` 값은 글로 옮길 때 지방 평균시만큼 밀린다.
 
 ## 설계 결정과 이유
 
@@ -4167,6 +4180,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `updateRows`·`deleteRows`(채팅과 MCP)
 - 2026-12-28 작업 942(`chromite/task-942-agent-trigger-rows`): SQL Server의 트리거가 낸 답을 끝까지 읽음("트리거가 있는 테이블의 행 도구"). 트리거가 롤백한 변경을 성공이라고 답했다. `model.ai.tools`의 `DataTools`,
   `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`(채팅과 MCP)
+- 2026-12-28 작업 957(`chromite/task-957-agent-date-rest`): MySQL·MariaDB `TIMESTAMP`에 글이 말하는 순간을 넣고, Oracle의 시간대가 있는 시각과 PostgreSQL의 무한대를 읽은 글로 다시 받고, `DATE` 열에 날짜 뒤의 글과 시각을 주면 거절함("시간대가 있는 시각"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜와 시각 열을 읽고 쓰는 Agent 도구(`sampleRows`, `insertRows`, `updateRows`, `deleteRows`, `exportData`, `importCsv`, `copyTable`, 조회 도구).
 - 2026-12-28 작업 936(`chromite/task-936-agent-bc-dates`): PostgreSQL `timestamptz` 열에 글이 말하는 순간을 넣음("시간대가 있는 시각"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `timestamptz` 열에 쓰는
   `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`.
 - 2026-12-28 작업 936(`chromite/task-936-agent-bc-dates`): 기원전 날짜를 ` BC`와 함께 읽고 씀. Oracle의 날짜 키가 행을 찾고, 내보낸 파일에 Oracle의 시간대가 있는 시각이 글로 나감

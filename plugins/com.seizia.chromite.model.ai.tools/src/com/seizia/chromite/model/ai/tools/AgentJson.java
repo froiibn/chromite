@@ -39,6 +39,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.SQLXML;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
@@ -88,13 +89,20 @@ import java.util.regex.Pattern;
  * - 2026-12-28 기원전 날짜를 앱의 표처럼 {@code 0044-03-15 BC}로 씀({@link #dateText}): 서기 44년과 같은 글이라 모델이 그 값을 키로 돌려주면
  *   서기 행이 바뀌었다. Oracle의 연도는 네 자리로 쓰고, 시간대가 있는 시각을 {@link #readObject}가 글로 읽음: 내보낸 파일에 드라이버 객체
  *   이름이 나갔다 (작업 936, docs/chromite/bc-dates.md "Agent 도구")
+ * - 2026-12-28 PostgreSQL의 무한대를 {@code infinity}로 쓰고, 9999년 뒤의 {@code date}의 연도를 자르지 않음: {@code 8994-08-17} 같은 다른
+ *   날짜가 나갔다. Oracle의 지역 시간대에 두 번 있는 시각은 오프셋으로 씀 (작업 957, docs/chromite/ai-agent.md "시간대가 있는 시각")
  */
 public final class AgentJson {
 
     public static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
     // oracle.jdbc.OracleTypes.TIMESTAMPTZ / TIMESTAMPLTZ (the driver is not a dependency of this bundle)
-    private static final int ORACLE_TIMESTAMPTZ = -101;
-    private static final int ORACLE_TIMESTAMPLTZ = -102;
+    static final int ORACLE_TIMESTAMPTZ = -101;
+    static final int ORACLE_TIMESTAMPLTZ = -102;
+    // org.postgresql.PGStatement.DATE_POSITIVE_INFINITY / DATE_NEGATIVE_INFINITY, the milliseconds of an infinite date or timestamp
+    private static final long POSTGRESQL_INFINITY = 9223372036825200000L;
+    private static final long POSTGRESQL_NEGATIVE_INFINITY = -9223372036832400000L;
+    // The start of the year 10000 in the first time zone to reach it, or some hours before
+    private static final long YEAR_10000 = 253_402_214_400_000L;
     // The driver's object of a TIMESTAMP, whose text has no leading zeros of the year and an ISO year for the years BC (-43)
     private static final String ORACLE_TIMESTAMP_CLASS = "oracle.sql.TIMESTAMP";
     private static final Pattern YEAR = Pattern.compile("^-?\\d+(?=-)");
@@ -580,7 +588,11 @@ public final class AgentJson {
             }
             case ORACLE_TIMESTAMPTZ, ORACLE_TIMESTAMPLTZ -> {
                 String text = rs.getString(index);
-                return text == null ? null : withEra(text, DateTimeDataFormatter.isBC(rs.getTimestamp(index)));
+                if (text == null) {
+                    return null;
+                }
+                Timestamp instant = rs.getTimestamp(index);
+                return AgentValues.withOffsetIfTwice(withEra(text, DateTimeDataFormatter.isBC(instant)), instant);
             }
             default -> {
                 Object value = rs.getObject(index);
@@ -595,6 +607,19 @@ public final class AgentJson {
      */
     @NotNull
     static String dateText(@NotNull Object value) {
+        if (value instanceof Date date) {
+            if (date.getTime() == POSTGRESQL_INFINITY) {
+                return AgentValues.INFINITY;
+            }
+            if (date.getTime() == POSTGRESQL_NEGATIVE_INFINITY) {
+                return AgentValues.NEGATIVE_INFINITY;
+            }
+            if (value instanceof java.sql.Date && date.getTime() >= YEAR_10000) {
+                // Its text has only the last four digits of the year; java.time writes a sign before a longer one
+                String text = DateTimeDataFormatter.toLocalDateTime(date).toLocalDate().toString();
+                return text.startsWith("+") ? text.substring(1) : text;
+            }
+        }
         return DateTimeDataFormatter.isBC(value) ? withEra(value.toString(), value instanceof Date) : value.toString();
     }
 

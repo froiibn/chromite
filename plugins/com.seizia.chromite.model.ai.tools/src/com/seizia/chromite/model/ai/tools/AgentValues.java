@@ -22,6 +22,7 @@ import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.DBValueFormatting;
@@ -31,6 +32,7 @@ import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
@@ -46,7 +48,9 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.Month;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -82,21 +86,38 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@code 0044-03-15 BC}를 기원전 날짜로 읽고 다른 모양의 기원전 연도는 거절함({@link #toIsoDate}): 날짜 열에서는 BC를 버려
  *   서기 행을 고치고 지웠다. Oracle의 날짜 키가 행을 찾음({@link #bindTimestamp}): 언제나 0행이었다 (작업 936,
  *   docs/chromite/bc-dates.md "Agent 도구")
- * - 2026-12-28 PostgreSQL {@code timestamptz}에 글이 말하는 순간을 넣음({@link #parseOffsetDateTime}). 드라이버가 시간대 없는 형식이라고
+ * - 2026-12-28 PostgreSQL {@code timestamptz}에 글이 말하는 순간을 넣음({@link #toOffsetDateTime}). 드라이버가 시간대 없는 형식이라고
  *   하여 {@code 10:20:30Z}가 세션 시간대의 10:20:30이 되었다 (작업 936, docs/chromite/ai-agent.md "시간대가 있는 시각")
+ * - 2026-12-28 MySQL·MariaDB {@code TIMESTAMP}에도 글이 말하는 순간을 넣고({@link #toSessionTime}), Oracle의 시간대가 있는 시각이 읽은 글을
+ *   받고({@link #bindOracleInstant}), PostgreSQL이 {@code infinity}를 받음. {@code DATE}는 날짜 뒤의 글과 0시가 아닌 시각을 거절함: 앞 10자만
+ *   읽었다. MySQL·MariaDB·SQL Server는 기원전 날짜를 거절함: 드라이버가 서기 날짜로 넣었다 (작업 957, 같은 절)
  */
 final class AgentValues {
 
+    private static final Log log = Log.getLog(AgentValues.class);
+
+    static final String INFINITY = "infinity";
+    static final String NEGATIVE_INFINITY = "-infinity";
+    private static final String MYSQL_TIMESTAMP = "TIMESTAMP";
+    private static final int MYSQL_FRACTION_DIGITS = 6;
     private static final Pattern BC_YEAR = Pattern.compile("(?!0000)\\d{4}-");
     // BC in another place or form (B.C., BCE), which the parts read after a date would lose
-    private static final Pattern ERA = Pattern.compile("(?i)B\\.?C");
+    private static final Pattern ERA = Pattern.compile("(?i)(?<![a-z])B\\.?C");
 
     /**
-     * @param precision number of bits of a BIT column
-     * @param mysqlType name of the type on MySQL and MariaDB, which may store another number than the given one; null elsewhere
-     * @param oracle    a column of Oracle, whose driver sends a LocalDateTime that equals no stored value
+     * @param precision  number of bits of a BIT column
+     * @param mysqlType  name of the type on MySQL and MariaDB, which may store another number than the given one; null elsewhere
+     * @param oracle     a column of Oracle, whose driver sends a LocalDateTime that equals no stored value
+     * @param postgresql a column of PostgreSQL, whose dates can be infinite
+     * @param bc         whether the database can have dates before the year 1. The drivers of those that can't drop the era
      */
-    record ColumnType(int jdbcType, int precision, @Nullable String mysqlType, boolean oracle) {
+    record ColumnType(int jdbcType, int precision, @Nullable String mysqlType, boolean oracle, boolean postgresql, boolean bc) {
+    }
+
+    /**
+     * @param zone an offset or a region (Asia/Seoul), null if the text has none
+     */
+    private record ZonedTime(@NotNull LocalDateTime local, @Nullable ZoneId zone) {
     }
 
     /**
@@ -121,7 +142,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, false));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, false, false, true));
         }
     }
 
@@ -134,6 +155,8 @@ final class AgentValues {
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
         boolean mysql = product.contains("mysql") || product.contains("mariadb");
         boolean oracle = product.contains("oracle");
+        boolean postgresql = product.contains("postgresql");
+        boolean bc = !mysql && !product.contains("microsoft sql server");
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
@@ -143,7 +166,9 @@ final class AgentValues {
                     PostgreConstants.TYPE_TIMESTAMPTZ.equals(meta.getColumnTypeName(i)) ? Types.TIMESTAMP_WITH_TIMEZONE : meta.getColumnType(i),
                     meta.getPrecision(i),
                     mysql ? meta.getColumnTypeName(i) : null,
-                    oracle
+                    oracle,
+                    postgresql,
+                    bc
                 ));
             }
         }
@@ -164,6 +189,11 @@ final class AgentValues {
         try {
             if (sqlType == Types.BIT && type.precision() > 1) {
                 bindBits(statement, index, text.trim(), number, type);
+                return;
+            }
+            if (type.postgresql() && isInfinity(text.trim()) &&
+                (sqlType == Types.DATE || sqlType == Types.TIMESTAMP || sqlType == Types.TIMESTAMP_WITH_TIMEZONE)) {
+                statement.setObject(index, text.trim(), Types.OTHER);
                 return;
             }
             switch (sqlType) {
@@ -193,13 +223,20 @@ final class AgentValues {
                     }
                 }
                 case Types.DATE -> {
-                    String date = toIsoDate(text.trim());
-                    int length = date.startsWith("-") ? 11 : 10;
-                    statement.setObject(index, LocalDate.parse(date.substring(0, AITextUtils.characterEnd(date, Math.min(length, date.length())))));
+                    LocalDateTime time = parseTime(text, type).local();
+                    if (!time.toLocalTime().equals(LocalTime.MIDNIGHT)) {
+                        throw new DateTimeException("The column holds a date without a time");
+                    }
+                    statement.setObject(index, time.toLocalDate());
                 }
                 case Types.TIME -> statement.setObject(index, LocalTime.parse(text.trim()));
-                case Types.TIMESTAMP -> bindTimestamp(statement, index, parseTimestamp(toIsoDate(text.trim())), type);
-                case Types.TIMESTAMP_WITH_TIMEZONE -> statement.setObject(index, parseOffsetDateTime(toIsoDate(text.trim())));
+                case Types.TIMESTAMP -> {
+                    ZonedTime time = parseTime(text, type);
+                    boolean instant = time.zone() != null && MYSQL_TIMESTAMP.equalsIgnoreCase(type.mysqlType());
+                    bindTimestamp(statement, index, instant ? toSessionTime(statement.getConnection(), toOffsetDateTime(time)) : time.local(), type);
+                }
+                case Types.TIMESTAMP_WITH_TIMEZONE -> statement.setObject(index, toOffsetDateTime(parseTime(text, type)));
+                case AgentJson.ORACLE_TIMESTAMPTZ, AgentJson.ORACLE_TIMESTAMPLTZ -> bindOracleInstant(statement, index, parseTime(text, type), sqlType);
                 case Types.OTHER -> statement.setObject(index, text, Types.OTHER);
                 default -> statement.setString(index, text);
             }
@@ -263,10 +300,7 @@ final class AgentValues {
         @NotNull ColumnType type
     ) throws SQLException {
         if (type.oracle()) {
-            // Oracle counts other years BC as leap years (4 BC, not 5 BC), and its driver would store a day that is no date
-            if (DateTimeDataFormatter.isBC(time) && time.getMonth() == Month.FEBRUARY && time.getDayOfMonth() == 29) {
-                throw new DateTimeException("Oracle has no February 29 in the year " + (1 - time.getYear()) + " BC");
-            }
+            checkOracleDate(time);
             statement.setTimestamp(
                 index,
                 DateTimeDataFormatter.toTimestamp(time.atOffset(ZoneOffset.UTC)),
@@ -274,6 +308,58 @@ final class AgentValues {
         } else {
             statement.setObject(index, time);
         }
+    }
+
+    // Oracle counts other years BC as leap years (4 BC, not 5 BC), and its driver would store a day that is no date
+    private static void checkOracleDate(@NotNull LocalDateTime time) {
+        if (DateTimeDataFormatter.isBC(time) && time.getMonth() == Month.FEBRUARY && time.getDayOfMonth() == 29) {
+            throw new DateTimeException("Oracle has no February 29 in the year " + (1 - time.getYear()) + " BC");
+        }
+    }
+
+    /**
+     * TIMESTAMP WITH TIME ZONE keeps the region of the text, WITH LOCAL TIME ZONE only the instant. The driver takes the types
+     * of java.time only without their JDBC type: with it, it drops the zone for the second one.
+     */
+    private static void bindOracleInstant(
+        @NotNull PreparedStatement statement,
+        int index,
+        @NotNull ZonedTime time,
+        int sqlType
+    ) throws SQLException {
+        checkOracleDate(time.local());
+        if (sqlType == AgentJson.ORACLE_TIMESTAMPTZ && time.zone() != null && !(time.zone() instanceof ZoneOffset)) {
+            statement.setObject(index, ZonedDateTime.ofInstant(toRegionOffset(time).toInstant(), time.zone()));
+        } else {
+            statement.setObject(index, DateTimeDataFormatter.toWholeMinuteOffset(toOffsetDateTime(time)));
+        }
+    }
+
+    /**
+     * The wall time of an instant in the session's time zone, in which MySQL reads the values of a TIMESTAMP. Only the server
+     * knows that zone: it can be SYSTEM, and the driver can have set it.
+     */
+    @NotNull
+    private static LocalDateTime toSessionTime(@NotNull Connection connection, @NotNull OffsetDateTime time) throws SQLException {
+        BigDecimal seconds = BigDecimal.valueOf(time.toEpochSecond())
+            .add(BigDecimal.valueOf(time.getNano(), 9))
+            .setScale(MYSQL_FRACTION_DIGITS, RoundingMode.HALF_UP);
+        String local = "FROM_UNIXTIME(" + seconds.toPlainString() + ")";
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT CAST(" + local + " AS CHAR), UNIX_TIMESTAMP(" + local + ")")) {
+            String text = rs.next() ? rs.getString(1) : null;
+            if (text == null) {
+                throw new DateTimeException("Out of the range of " + MYSQL_TIMESTAMP);
+            }
+            if (rs.getBigDecimal(2).compareTo(seconds) != 0) {
+                throw new DateTimeException("The session's time zone has the local time " + text + " twice, and the server takes the other one");
+            }
+            return parseTime(text).local();
+        }
+    }
+
+    private static boolean isInfinity(@NotNull String text) {
+        return text.equalsIgnoreCase(INFINITY) || text.equalsIgnoreCase(NEGATIVE_INFINITY);
     }
 
     /**
@@ -285,7 +371,8 @@ final class AgentValues {
         int end = text.length() - DateTimeDataFormatter.BC_SUFFIX.length();
         boolean bc = text.regionMatches(true, end, DateTimeDataFormatter.BC_SUFFIX, 0, DateTimeDataFormatter.BC_SUFFIX.length());
         String date = bc ? text.substring(0, end).stripTrailing() : text;
-        if (date.startsWith("-") || ERA.matcher(date).find() || bc && !BC_YEAR.matcher(date).lookingAt()) {
+        boolean signed = date.length() > 1 && date.charAt(0) == '-' && Character.isDigit(date.charAt(1));
+        if (signed || ERA.matcher(date).find() || bc && !BC_YEAR.matcher(date).lookingAt()) {
             throw new DateTimeParseException("A year BC is written as 0044-03-15 BC", text, 0);
         }
         if (!bc) {
@@ -296,26 +383,88 @@ final class AgentValues {
     }
 
     @NotNull
-    private static LocalDateTime parseTimestamp(@NotNull String text) {
-        String t = text.replace(' ', 'T');
-        if (t.length() == (t.startsWith("-") ? 11 : 10)) {
-            return LocalDate.parse(t).atStartOfDay();
+    private static ZonedTime parseTime(@NotNull String value, @NotNull ColumnType type) {
+        ZonedTime time = parseTime(value);
+        if (!type.bc() && DateTimeDataFormatter.isBC(time.local())) {
+            throw new DateTimeException("This database has no years BC");
         }
-        return hasOffset(t) ? OffsetDateTime.parse(t).toLocalDateTime() : LocalDateTime.parse(t);
+        return time;
     }
 
     /**
-     * A time without an offset is one of the JVM's zone, in which the read tools show the values of these columns.
+     * Reads a date, or a date and time with or without a zone, in ISO 8601 or as the read tools show it: 2026-12-28 10:20:30.0,
+     * 2026-12-28 10:20:30.0 +9:00, 2026-12-28 10:20:30.0 Asia/Seoul, 0044-03-15 BC.
      */
     @NotNull
-    private static OffsetDateTime parseOffsetDateTime(@NotNull String text) {
-        String t = text.replace(' ', 'T');
-        return hasOffset(t) ? OffsetDateTime.parse(t)
-            : DateTimeDataFormatter.toOffsetDateTime(Timestamp.valueOf(parseTimestamp(text)));
+    private static ZonedTime parseTime(@NotNull String value) {
+        String text = toIsoDate(value.trim());
+        int dateEnd = 0;
+        while (dateEnd < text.length() && text.charAt(dateEnd) != ' ' && text.charAt(dateEnd) != 'T') {
+            dateEnd++;
+        }
+        // java.time wants a sign before a year of more than four digits
+        LocalDate date = LocalDate.parse((text.indexOf('-') > 4 && Character.isDigit(text.charAt(0)) ? "+" : "") + text.substring(0, dateEnd));
+        if (dateEnd == text.length()) {
+            return new ZonedTime(date.atStartOfDay(), null);
+        }
+        int timeEnd = dateEnd + 1;
+        while (timeEnd < text.length() && (Character.isDigit(text.charAt(timeEnd)) || text.charAt(timeEnd) == ':' || text.charAt(timeEnd) == '.')) {
+            timeEnd++;
+        }
+        LocalDateTime local = date.atTime(LocalTime.parse(text.substring(dateEnd + 1, timeEnd)));
+        String zone = text.substring(timeEnd).strip();
+        if (zone.isEmpty()) {
+            return new ZonedTime(local, null);
+        }
+        // Oracle's driver writes +9:00
+        boolean shortHour = zone.length() > 2 && zone.charAt(2) == ':';
+        return new ZonedTime(local, ZoneId.of(shortHour ? zone.charAt(0) + "0" + zone.substring(1) : zone));
     }
 
-    private static boolean hasOffset(@NotNull String text) {
-        return text.endsWith("Z") || text.matches(".*[+-]\\d\\d:\\d\\d$");
+    /**
+     * A time without a zone is one of the JVM's zone, in which the read tools show the values of columns with a time zone.
+     */
+    @NotNull
+    private static OffsetDateTime toOffsetDateTime(@NotNull ZonedTime time) {
+        if (time.zone() instanceof ZoneOffset offset) {
+            return time.local().atOffset(offset);
+        }
+        if (time.zone() != null) {
+            OffsetDateTime dateTime = toRegionOffset(time);
+            if (!time.zone().equals(ZoneId.systemDefault())) {
+                return dateTime;
+            }
+        }
+        return DateTimeDataFormatter.toOffsetDateTime(Timestamp.valueOf(time.local()));
+    }
+
+    /**
+     * Oracle's offsets have no seconds: the local mean time of Seoul is +08:27 there, not +08:27:52.
+     */
+    @NotNull
+    private static OffsetDateTime toRegionOffset(@NotNull ZonedTime time) {
+        List<ZoneOffset> offsets = time.zone().getRules().getValidOffsets(time.local());
+        if (offsets.size() != 1) {
+            throw new DateTimeException(time.zone() + " has this local time " + (offsets.isEmpty() ? "not at all" : "twice") + "; give an offset instead");
+        }
+        return time.local().atOffset(ZoneOffset.ofTotalSeconds(offsets.getFirst().getTotalSeconds() / 60 * 60));
+    }
+
+    /**
+     * The text of an instant of Oracle with the offset in place of the region when the region has the local time twice.
+     */
+    @NotNull
+    static String withOffsetIfTwice(@NotNull String text, @NotNull Timestamp instant) {
+        int zoneStart = text.lastIndexOf(' ');
+        try {
+            ZonedTime time = parseTime(text);
+            if (time.zone() != null && time.zone().getRules().getValidOffsets(time.local()).size() > 1) {
+                return text.substring(0, zoneStart + 1) + time.zone().getRules().getOffset(instant.toInstant());
+            }
+        } catch (DateTimeException e) {
+            log.debug("Time zone of '" + text + "' is unknown", e);
+        }
+        return text;
     }
 
     /**
