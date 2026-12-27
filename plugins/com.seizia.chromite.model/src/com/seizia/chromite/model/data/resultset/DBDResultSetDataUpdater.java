@@ -101,6 +101,8 @@ import java.util.StringJoiner;
  * - 2026-12-27 기본 키가 아닌 고유 키로 고치거나 지우기 전에 그 키의 행 수를 세고 여럿이면 저장을 실패로 끝냄({@link #checkKey}). 테이블
  *   일부에만 고유한 인덱스(부분 인덱스, 열과 콜레이션이 다른 인덱스)도 키로 쓰여, 한 행을 고치면 다른 행까지 바뀌었다. 문장이 바꾼 행 수로
  *   보지 않는 것은 SQL Server가 트리거가 바꾼 행 수를 먼저 돌려주기 때문이다 (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-27 상속하는 테이블이 있는 테이블({@link DBSDataManipulator#FEATURE_DATA_INHERITED_ROWS})은 기본 키의 행 수도 셈. PostgreSQL의 기본 키는
+ *   INHERITS로 상속하는 테이블의 행에 걸리지 않아, 한 행을 고치거나 지우면 같은 키 값의 상속 행까지 바뀌었다 (작업 820, 같은 문서)
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -352,13 +354,18 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     }
 
     /**
-     * A unique index or constraint of the database other than the primary key. The columns of a virtual key are the
-     * user's choice, and several rows may share them.
+     * A unique index or constraint of the database other than the primary key, or also the primary key when statements on
+     * the table reach rows it does not cover. The columns of a virtual key are the user's choice, and several rows may
+     * share them.
      */
     private static boolean isKeyChecked(@NotNull DBDRowIdentifier rowIdentifier) {
         DBSEntityConstraint key = rowIdentifier.getUniqueKey();
-        return key instanceof DBSEntityReferrer && !(key instanceof DBVEntityConstraint) && !(key instanceof DBDPseudoReferrer)
-            && key.getConstraintType() != DBSEntityConstraintType.PRIMARY_KEY && !(key instanceof DBSTableIndex index && index.isPrimary());
+        if (!(key instanceof DBSEntityReferrer) || key instanceof DBVEntityConstraint || key instanceof DBDPseudoReferrer) {
+            return false;
+        }
+        boolean primary = key.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY || key instanceof DBSTableIndex index && index.isPrimary();
+        return !primary || rowIdentifier.getEntity() instanceof DBSDataManipulator manipulator
+            && manipulator.isFeatureSupported(DBSDataManipulator.FEATURE_DATA_INHERITED_ROWS);
     }
 
     /**
@@ -755,7 +762,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
 
     /**
      * Fails when the key of the row to change matches several rows. The index may be unique only for a part of the rows
-     * (a partial index), or by other rules than the comparison in WHERE (another collation, NULL values).
+     * (a partial index), or by other rules than the comparison in WHERE (another collation, NULL values). A primary key
+     * does not cover the rows of tables that inherit from the table.
      */
     private void checkKey(@NotNull DBCSession session, @NotNull DBDDataStatementInfo statement) throws DBException {
         if (!(statement.getEntity() instanceof DBSDataContainer container)

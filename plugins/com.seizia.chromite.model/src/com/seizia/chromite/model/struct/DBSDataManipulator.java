@@ -43,6 +43,8 @@ import java.util.Map;
  * - 2026-11-12 Chromite: {@link ExecuteBatch#getRowCount}, {@link ExecuteBatch#getAppliedRowCount}, {@link ExecuteBatch#getFailedRowCount}.
  *   자동 커밋 넣기에서 실패한 실행의 어느 행이 결과를 모르는지(이미 썼을 수도 있는지) 호출자가 알아야 다시 보내지 않고 알릴 수 있다
  *   (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
+ * - 2026-12-27 Chromite: {@link #FEATURE_DATA_INHERITED_ROWS}. 기본 키가 가리키는 행이 하나가 아닐 수 있는 테이블을 저장 엔진이 문장 없이
+ *   알아야 한다 (작업 820, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 public interface DBSDataManipulator extends DBSDataContainer {
 
@@ -52,6 +54,8 @@ public interface DBSDataManipulator extends DBSDataContainer {
     String FEATURE_DATA_TRUNCATE = "data.truncate";
     /** Saving a row can change other rows (for example, spreadsheet formulas). Reload the full result after saving. */
     String FEATURE_DATA_REFRESH_AFTER_UPDATE = "data.refresh.after.update";
+    /** Statements on the table also reach rows of tables that inherit from it, which its primary key does not cover (PostgreSQL INHERITS). */
+    String FEATURE_DATA_INHERITED_ROWS = "data.inherited.rows";
 
     String INSERT_NONE_METHOD = "<None>";
 
