@@ -42,7 +42,6 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
-import java.time.Year;
 import java.time.ZoneOffset;
 import java.time.chrono.IsoEra;
 import java.time.format.DateTimeFormatter;
@@ -50,10 +49,7 @@ import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
-import java.util.Calendar;
 import java.util.Date;
-import java.util.GregorianCalendar;
-import java.util.TimeZone;
 
 /**
  * PostgreDateTimeValueHandler.
@@ -63,7 +59,7 @@ import java.util.TimeZone;
  * an array element, a typed value) is read the same way with all its fraction digits: the display format parses only
  * what it shows (HH:mm:ss, milliseconds). A value with a finer fraction than that format is written as SQL and bound
  * with all its digits; a java.sql.Time (setTime) has none. The SQL text of a timestamptz carries its offset. Texts of a
- * timestamp are written and read in the calendar and with the offsets of java.util.Date ({@link #toOffsetDateTime}), as the
+ * timestamp are written and read in the calendar and with the offsets of java.util.Date ({@link DateTimeDataFormatter#toOffsetDateTime}), as the
  * driver binds it and the display format shows it: java.time differs before 1900 and before 1582. The server's
  * text of a value ({@link #getServerText}) is the edit text of array elements and composite members, which is read back
  * here to the same value.
@@ -157,7 +153,7 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             Object value = super.getValueFromObject(session, type, object, copy, validateValue);
             if (object instanceof String && value instanceof OffsetDateTime dateTime && type.getTypeID() == Types.TIMESTAMP) {
                 // Typed in a pattern with a zone
-                return toTimestamp(dateTime);
+                return DateTimeDataFormatter.toTimestamp(dateTime);
             }
             return value;
         }
@@ -211,7 +207,7 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                         LocalTime.parse(text.substring(space + 1, offset < 0 ? text.length() : offset).trim()));
                     return offset < 0 ?
                         Timestamp.valueOf(local) :
-                        toTimestamp(OffsetDateTime.of(local, ZoneOffset.of(text.substring(offset))));
+                        DateTimeDataFormatter.toTimestamp(OffsetDateTime.of(local, ZoneOffset.of(text.substring(offset))));
                 }
                 default -> {
                     return null;
@@ -241,39 +237,6 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     @NotNull
     private static String withEra(@NotNull String text, @NotNull Object value) {
         return DateTimeDataFormatter.isBC(value) ? text + DateTimeDataFormatter.BC_SUFFIX : text;
-    }
-
-    /**
-     * The wall time and offset of a timestamp in the JVM's zone as java.util.Date has them: the Julian calendar before
-     * 1582, and before 1900 the zone's offset, not its local mean time. The server has no leap day that only the Julian
-     * calendar has (1500-02-29): such a time is told in the nearest offset where it is another day.
-     */
-    @NotNull
-    private static OffsetDateTime toOffsetDateTime(@NotNull Timestamp timestamp) {
-        int offset = TimeZone.getDefault().getOffset(timestamp.getTime());
-        Calendar wall = new GregorianCalendar(TimeZone.getTimeZone(ZoneOffset.UTC));
-        wall.setTimeInMillis(timestamp.getTime() + offset);
-        if (!Year.isLeap(getIsoYear(wall)) && wall.get(Calendar.MONTH) == Calendar.FEBRUARY && wall.get(Calendar.DAY_OF_MONTH) == 29) {
-            int hour = wall.get(Calendar.HOUR_OF_DAY);
-            int dayBefore = offset - (hour + 1) * 3_600_000;
-            int dayAfter = offset + (24 - hour) * 3_600_000;
-            offset = Math.abs(dayBefore) < Math.abs(dayAfter) ? dayBefore : dayAfter;
-            wall.setTimeInMillis(timestamp.getTime() + offset);
-        }
-        return OffsetDateTime.of(
-            getIsoYear(wall),
-            wall.get(Calendar.MONTH) + 1,
-            wall.get(Calendar.DAY_OF_MONTH),
-            wall.get(Calendar.HOUR_OF_DAY),
-            wall.get(Calendar.MINUTE),
-            wall.get(Calendar.SECOND),
-            timestamp.getNanos(),
-            ZoneOffset.ofTotalSeconds(offset / 1000));
-    }
-
-    private static int getIsoYear(@NotNull Calendar calendar) {
-        int year = calendar.get(Calendar.YEAR);
-        return calendar.get(Calendar.ERA) == GregorianCalendar.BC ? 1 - year : year;
     }
 
     // A time of day has no sign: a '+' or '-' after the start (the date of a timestamp) starts the offset
@@ -306,7 +269,7 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             return SERVER_OFFSET_TIME_FORMAT.format(offsetTime);
         } else if (value instanceof Timestamp timestamp) {
             if (isTimestampWithTimeZone(type)) {
-                OffsetDateTime dateTime = toOffsetDateTime(timestamp);
+                OffsetDateTime dateTime = DateTimeDataFormatter.toOffsetDateTime(timestamp);
                 return withEra(SERVER_TIMESTAMP_TZ_FORMAT.format(dateTime), dateTime);
             }
             try {
@@ -436,7 +399,7 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                         TemporalAccessor dateTime;
                         DateTimeFormatter nativeFormat;
                         if (zoned) {
-                            OffsetDateTime zonedTime = toOffsetDateTime(timestamp);
+                            OffsetDateTime zonedTime = DateTimeDataFormatter.toOffsetDateTime(timestamp);
                             dateTime = zonedTime;
                             nativeFormat = zonedTime.getOffset().getTotalSeconds() % 60 == 0 ?
                                 NATIVE_TIMESTAMP_TZ_FORMAT : NATIVE_TIMESTAMP_TZ_SECONDS_FORMAT;

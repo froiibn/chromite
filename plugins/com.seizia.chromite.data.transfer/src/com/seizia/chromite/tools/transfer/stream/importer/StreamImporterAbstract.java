@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.tools.transfer.IDataTransferConsumer;
@@ -33,7 +34,6 @@ import com.seizia.chromite.tools.transfer.stream.StreamTransferResultSet;
 import org.jkiss.utils.CommonUtils;
 
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Map;
 
 /**
@@ -71,13 +71,13 @@ public abstract class StreamImporterAbstract implements IStreamDataImporter {
     }
 
     @Nullable
-    protected DateTimeFormatter getTimeStampFormat(Map<String, Object> properties, String formatPropName) {
-        DateTimeFormatter tsFormat = null;
+    protected DateTimePattern getTimeStampFormat(Map<String, Object> properties, String formatPropName) {
+        DateTimePattern tsFormat = null;
 
         String tsFormatPattern = CommonUtils.toString(properties.get(formatPropName));
         if (!CommonUtils.isEmpty(tsFormatPattern)) {
             try {
-                tsFormat = DateTimeFormatter.ofPattern(tsFormatPattern);
+                tsFormat = new DateTimePattern(tsFormatPattern);
             } catch (Exception e) {
                 log.error("Wrong timestamp format: " + tsFormatPattern, e);
             }
@@ -86,7 +86,7 @@ public abstract class StreamImporterAbstract implements IStreamDataImporter {
     }
 
     protected void applyTransformHints(StreamTransferResultSet resultSet, IDataTransferConsumer consumer, Map<String, Object> properties, String formatPropName, String zoneIdPropName) throws DBException {
-        DateTimeFormatter tsFormat = formatPropName == null ? null : getTimeStampFormat(properties, formatPropName);
+        DateTimePattern tsFormat = formatPropName == null ? null : getTimeStampFormat(properties, formatPropName);
         ZoneId tsZoneId = null;
         if (zoneIdPropName != null) {
             String zoneId = CommonUtils.toString(properties.get(zoneIdPropName));

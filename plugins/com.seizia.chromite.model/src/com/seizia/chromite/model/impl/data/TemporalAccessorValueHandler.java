@@ -49,6 +49,8 @@ import java.util.Date;
  * - 2026-11-07 Chromite: accept java.util.Date values (Copy Tables PostgreSQL timestamptz to Oracle
  *   TIMESTAMP WITH TIME ZONE failed with "Bad temporal accessor value").
  * - 2026-12-27 Chromite: a java.util.Date before the year 1 keeps its era (task 912, docs/chromite/bc-dates.md).
+ * - 2026-12-28 Chromite: a java.util.Date before 1582 keeps its date in a zoned type; the other calendar moved it by days
+ *   (task 939, docs/chromite/offset-seconds.md).
  */
 public abstract class TemporalAccessorValueHandler extends BaseValueHandler implements DBDValueHandlerConfigurable {
 
@@ -95,7 +97,9 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
             }
         } else if (object instanceof Date date) {
             Timestamp timestamp = date instanceof Timestamp ts ? ts : new Timestamp(date.getTime());
-            return isZonedType(type) ? timestamp.toInstant().atZone(ZoneId.systemDefault()) : DateTimeDataFormatter.toLocalDateTime(timestamp);
+            return isZonedType(type) ?
+                DateTimeDataFormatter.toOffsetDateTime(timestamp).atZoneSameInstant(ZoneId.systemDefault()) :
+                DateTimeDataFormatter.toLocalDateTime(timestamp);
         } else {
             throw new DBCException("Bad temporal accessor value: " + object);
         }

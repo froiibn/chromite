@@ -95,6 +95,7 @@ public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValu
             }
         }
         if (format == DBDDisplayFormat.NATIVE && value != null) {
+            value = OracleTimestampConverter.toLiteralValue(value);
             return OracleTimestampConverter.toLiteral(super.getValueDisplayString(column, value, format), value);
         }
         return super.getValueDisplayString(column, value, format);

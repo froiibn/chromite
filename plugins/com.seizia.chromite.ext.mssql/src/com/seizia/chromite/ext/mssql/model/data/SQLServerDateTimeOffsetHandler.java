@@ -26,6 +26,7 @@ import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -35,7 +36,6 @@ import org.jkiss.utils.BeanUtils;
 import java.sql.Timestamp;
 import java.text.ParseException;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -54,6 +54,8 @@ import java.time.format.DateTimeFormatter;
  * - 2026-11-07 Chromite: edited text is no longer turned into NULL when the client formatter can't parse it: native
  *   date/time text is kept as it is, other unparsable text is passed to the server
  *   (docs/chromite/swing-followup-fixes.md "날짜/시간 소수 초").
+ * - 2026-12-28 Chromite: an offset with seconds is written in whole minutes, the same instant. The server refused it. A
+ *   Timestamp before 1582 keeps its date: the other calendar moved it by days (task 939, docs/chromite/offset-seconds.md).
  */
 public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
     private static final Log log = Log.getLog(JDBCStringValueHandler.class);
@@ -117,7 +119,7 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
         if (format == DBDDisplayFormat.NATIVE && value instanceof OffsetDateTime offsetDateTime) {
-            return SQLUtils.quoteString(column, DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(offsetDateTime));
+            return SQLUtils.quoteString(column, toServerText(offsetDateTime));
         }
         return super.getValueDisplayString(column, value, format);
     }
@@ -145,13 +147,20 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
         if (value instanceof ZonedDateTime zonedDateTime) {
             value = zonedDateTime.toOffsetDateTime();
         } else if (value instanceof Timestamp timestamp) {
-            value = timestamp.toInstant().atZone(ZoneId.systemDefault()).toOffsetDateTime();
+            value = DateTimeDataFormatter.toOffsetDateTime(timestamp);
         }
         if (value instanceof OffsetDateTime) {
-            String s = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(((OffsetDateTime) value));
-            super.bindValueObject(session, statement, type, index, s);
+            super.bindValueObject(session, statement, type, index, toServerText((OffsetDateTime) value));
             return;
         }
         super.bindValueObject(session, statement, type, index, value);
+    }
+
+    /**
+     * The offset of a datetimeoffset has no seconds, and the server refuses a text that has them.
+     */
+    @NotNull
+    private static String toServerText(@NotNull OffsetDateTime dateTime) {
+        return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(DateTimeDataFormatter.toWholeMinuteOffset(dateTime));
     }
 }

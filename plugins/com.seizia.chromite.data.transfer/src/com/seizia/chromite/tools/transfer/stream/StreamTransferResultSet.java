@@ -24,6 +24,8 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDValueMeta;
 import com.seizia.chromite.model.exec.*;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.impl.local.LocalResultSetColumn;
 import com.seizia.chromite.model.impl.local.LocalResultSetMeta;
 import org.jkiss.utils.CommonUtils;
@@ -34,7 +36,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalQueries;
@@ -44,6 +45,10 @@ import java.util.stream.Collectors;
 
 /**
  * Stream producer result set
+ *
+ * 변경 이력:
+ * - 2026-12-27 날짜를 결과 표와 같은 형식 클래스로 읽음. 우리가 내보낸 CSV의 오프셋 초와 1582년 전 날짜가 다른 시각으로 들어갔다
+ *   (작업 939, docs/chromite/offset-seconds.md)
  */
 public class StreamTransferResultSet implements DBCResultSet {
 
@@ -56,7 +61,7 @@ public class StreamTransferResultSet implements DBCResultSet {
     // Stream row: values in source attributes order
     private Object[] streamRow;
     private final List<StreamDataImporterColumnInfo> attributeMappings;
-    private DateTimeFormatter dateTimeFormat;
+    private DateTimePattern dateTimeFormat;
     private ZoneId dateTimeZoneId;
 
     public StreamTransferResultSet(@NotNull DBCSession session, @NotNull DBCStatement statement, @NotNull StreamEntityMapping entityMapping) {
@@ -101,7 +106,7 @@ public class StreamTransferResultSet implements DBCResultSet {
                 if (CommonUtils.isEmptyTrimmed(strValue)) {
                     return null;
                 }
-                TemporalAccessor ta = dateTimeFormat.parse(strValue);
+                TemporalAccessor ta = dateTimeFormat.parse(strValue, false, temporal -> temporal);
                 Date zonedDate = toZonedDate(ta);
                 value = zonedDate != null ? zonedDate : toLocalTimestamp(ta);
             } catch (Exception e) {
@@ -125,7 +130,7 @@ public class StreamTransferResultSet implements DBCResultSet {
             return null;
         }
         try {
-            return Date.from(ZonedDateTime.from(ta).toInstant());
+            return new Date(DateTimeDataFormatter.toTimestamp(ZonedDateTime.from(ta).toOffsetDateTime()).getTime());
         } catch (DateTimeException | IllegalArgumentException e) {
             return null;
         }
@@ -194,11 +199,7 @@ public class StreamTransferResultSet implements DBCResultSet {
 
     }
 
-    public DateTimeFormatter getDateTimeFormat() {
-        return dateTimeFormat;
-    }
-
-    public void setDateTimeFormat(DateTimeFormatter dateTimeFormat, ZoneId dateTimeZoneId) {
+    public void setDateTimeFormat(DateTimePattern dateTimeFormat, ZoneId dateTimeZoneId) {
         this.dateTimeFormat = dateTimeFormat;
         this.dateTimeZoneId = dateTimeZoneId;
         if (this.dateTimeFormat != null && this.dateTimeZoneId != null) {
