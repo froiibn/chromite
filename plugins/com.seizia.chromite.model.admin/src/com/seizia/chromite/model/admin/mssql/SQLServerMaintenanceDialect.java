@@ -18,6 +18,7 @@ package com.seizia.chromite.model.admin.mssql;
 
 import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.ext.mssql.model.SQLServerDatabase;
 import com.seizia.chromite.ext.mssql.model.SQLServerTable;
@@ -70,6 +71,7 @@ import java.util.Set;
  * - 2026-11-07 최초 작성: DB 관리 축 4 유지 관리 (docs/chromite/swing-admin-tools.md)
  * - 2026-12-02 명령이 데이터베이스를 바꾸는지 알림({@link MaintenanceCommand#changesDatabase}, DBCC CHECKDB만 아님. 읽기 전용 연결의 거절,
  *   앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-27 리터럴에 넣는 이름의 줄바꿈 앞 역슬래시를 지킴 (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
  */
 public class SQLServerMaintenanceDialect extends MaintenanceDialect {
 
@@ -294,7 +296,7 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
             }
             String table = quote(target.schema()) + "." + quote(target.table()); //$NON-NLS-1$
             boolean alter = "1".equals(inDatabase(session, database, //$NON-NLS-1$
-                "SELECT HAS_PERMS_BY_NAME(" + quoteLiteral(table).replace("'", "''") + ", ''OBJECT'', ''ALTER'')")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "SELECT HAS_PERMS_BY_NAME(" + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ", ''OBJECT'', ''ALTER'')")); //$NON-NLS-1$ //$NON-NLS-2$
             List<MaintenanceOption> rebuildOptions = new ArrayList<>();
             rebuildOptions.add(onlineAllowed
                 ? MaintenanceOption.flag(OPT_ONLINE, "ONLINE = ON", false, MaintenanceMessages.maint_ms_online_tip) //$NON-NLS-1$
@@ -342,9 +344,9 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
         String sql = LOCK_TIMEOUT + "SELECT MAX(ps.avg_fragmentation_in_percent), SUM(ps.page_count), " //$NON-NLS-1$
             + "CONVERT(varchar(19), MIN(STATS_DATE(i.object_id, i.index_id)), 120) " //$NON-NLS-1$
             + "FROM sys.indexes i CROSS APPLY sys.dm_db_index_physical_stats(DB_ID(), i.object_id, i.index_id, NULL, ''LIMITED'') ps " //$NON-NLS-1$
-            + "WHERE i.object_id = OBJECT_ID(" + quoteLiteral(table).replace("'", "''") + ") AND i.index_id > 0 " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            + "WHERE i.object_id = OBJECT_ID(" + SQLServerUtils.escapeLiteral(quoteLiteral(table)) + ") AND i.index_id > 0 " //$NON-NLS-1$ //$NON-NLS-2$
             + "AND ps.alloc_unit_type_desc = ''IN_ROW_DATA''" //$NON-NLS-1$
-            + (index != null ? " AND i.name = " + quoteLiteral(index).replace("'", "''") : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            + (index != null ? " AND i.name = " + SQLServerUtils.escapeLiteral(quoteLiteral(index)) : ""); //$NON-NLS-1$ //$NON-NLS-2$
         Object[] state = new Object[3];
         try {
             AdminSql.query(session, "EXEC " + quote(database) + ".sys.sp_executesql N'" + sql + "'", rs -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -371,7 +373,7 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
 
     /**
      * Runs a one-value query inside a database without changing the session's database. The query is put into an N'' literal:
-     * single quotes in it must already be doubled.
+     * it must already be escaped for that ({@link SQLServerUtils#escapeLiteral}).
      */
     @Nullable
     private static String inDatabase(@NotNull JDBCSession session, @NotNull String database, @NotNull String quotedQuery) {
@@ -466,7 +468,7 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
      */
     @NotNull
     private static String quoteLiteral(@Nullable String value) {
-        return "N'" + (value == null ? "" : value.replace("'", "''")) + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        return "N'" + (value == null ? "" : SQLServerUtils.escapeLiteral(value)) + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @NotNull

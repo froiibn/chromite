@@ -93,6 +93,8 @@ import java.util.regex.Pattern;
  * - 2026-12-25 Chromite: 정의가 없으면 카탈로그로 까닭을 가림({@link #explainMissingDefinition}): 없는 개체는 오류, 암호화·권한 없음·T-SQL 원본이
  *   없는 개체(CLR, 확장 프로시저)는 저마다의 주석, 시스템 모듈은 그 정의. 전에는 지운 개체도 "암호화되었거나 권한이 없음" 주석이 DDL로
  *   보였다 (결함 707, docs/chromite/schema-compare.md "읽을 수 없는 정의")
+ * - 2026-12-27 Chromite: 문자열 리터럴 안에 쓸 글 {@link #escapeLiteral}. 서버가 줄 이음으로 지우는 줄바꿈 앞 역슬래시를 지킨다. 방언과,
+ *   방언 없이 T-SQL을 쓰는 에이전트·백업·로그·유지 관리가 쓴다 (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
  */
 public class SQLServerUtils {
 
@@ -105,6 +107,21 @@ public class SQLServerUtils {
 
     private static final Pattern TEMPDB_TABLE_NAME_PATTERN =
         Pattern.compile("^(#.*?)_*[0-9A-Z]{12}$");
+
+    private static final Pattern LINE_CONTINUATION_PATTERN =
+        Pattern.compile("\\\\(?:(\r\n|\n)|(\r))");
+
+    /**
+     * The text between the quotes of a T-SQL literal that gives the value back.
+     * <p>
+     * In a literal the server removes a backslash together with the line break (LF or CRLF) after it, and only the backslash
+     * before a lone CR. A second backslash and a second break are written, so the pair that is removed is the added one.
+     * The value stays in one literal: parts joined with {@code +} are cut at 8,000 bytes.
+     */
+    @NotNull
+    public static String escapeLiteral(@NotNull String text) {
+        return LINE_CONTINUATION_PATTERN.matcher(text.replace("'", "''")).replaceAll("\\\\\\\\$1$1$2");
+    }
 
     public static boolean isDriverSqlServer(DBPDriver driver) {
         return driver.getSampleURL().contains(":sqlserver");

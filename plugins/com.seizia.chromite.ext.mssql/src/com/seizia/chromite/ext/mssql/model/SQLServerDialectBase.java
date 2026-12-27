@@ -72,6 +72,8 @@ import java.util.*;
  * - 2026-12-26 Chromite: {@code ]]}를 되돌리던 {@code getUnquotedIdentifier}를 지움. 공통 방언이 모든 따옴표에서 되돌리고, 이 메서드는 대괄호가
  *   없는 이름의 {@code ]]}까지 줄였다 (결함 732, docs/chromite/model-fixes.md "따옴표가 든 이름 벗기기")
  * - 2026-12-26 Chromite: T-SQL의 저장점 문장(작업 751, docs/chromite/transactions.md "자동 커밋에서 BEGIN으로 연 트랜잭션과 기능")
+ * - 2026-12-27 Chromite: {@link #escapeString}이 줄바꿈 앞 역슬래시를 지킴. 서버가 둘을 줄 이음으로 지워, 만든 SQL의 값이 말없이 달랐다
+ *   (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -128,6 +130,7 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
 
     private JDBCDataSource dataSource;
     private boolean isSqlServer;
+    private boolean lineContinuation;
 
     protected SQLServerDialectBase(String name, String id) {
         super(name, id);
@@ -138,6 +141,8 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
         super.addSQLKeywords(Arrays.asList(SQLSERVER_EXTRA_KEYWORDS));
         this.dataSource = dataSource;
         this.isSqlServer = SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver());
+        // Babelfish keeps the backslash and the break as characters of the literal
+        this.lineContinuation = isSqlServer && !SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver());
 
         addFunctions(Arrays.asList(SQLSERVER_FUNCTIONS_DATETIME));
         addFunctions(Collections.singleton("SQL_VARIANT"));
@@ -482,6 +487,12 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
     @Override
     public String getQuotedString(@NotNull String string) {
         return 'N' + super.getQuotedString(string);
+    }
+
+    @NotNull
+    @Override
+    public String escapeString(@NotNull String string) {
+        return lineContinuation ? SQLServerUtils.escapeLiteral(string) : super.escapeString(string);
     }
 
     @NotNull
