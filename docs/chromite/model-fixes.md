@@ -3830,6 +3830,23 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   보통 문자열과 이름은 전과 같다. 서버 없이 방언만으로 ClickHouse, BigQuery, Hive, Snowflake, TiDB의 서식과 주석 지우기를 보았다. 작업 866의 확인도 다시 해서 같다.
 - 확인하지 못한 것: Databricks, Hive, Impala, Spark의 역따옴표 이름. 전과 같이 둔다. Hive의 문서는 역따옴표를 두 번 쓰는 것 말고는 글자 그대로라고 적고, Impala와 Databricks의 문서는 역슬래시를 말하지 않는다.
 
+## SQL 포맷터와 방언의 문자열 (2026-12-27, 작업 877)
+
+- 증상: SQL 서식이 PostgreSQL의 `E'a\'b'`와 달러 따옴표(`$$it's from$$`, `$t$..$t$`), Oracle의 `q'[it's from]'`를 문자열로 읽지 못해 그 안과 뒤의
+  문자열에 줄바꿈과 공백을 넣었다. 실행하면 다른 값이 된다.
+- 원인: 서식의 `SQLTokensParser`는 따옴표 하나의 문법만 안다. 이 문자열들은 방언의 규칙(`TPRuleProvider`)에 있고 스크립트 파서만 썼다.
+- 고친 것:
+  - 서식도 방언의 규칙으로 읽어, 규칙이 문자열이라고 답한 글을 한 토큰으로 둔다. 닫히지 않은 것은 전과 같다.
+  - Oracle의 규칙이 `nq'[..]'`도 읽는다. 스크립트 파서도 이것을 몰라 `SELECT nq'[a';b]' FROM dual`을 `;`에서 두 문장으로 나눴다.
+- 달러 따옴표로 싼 함수 본문: 서버에게는 문자열이지만 사용자에게는 코드다. `AS`나 `DO` 뒤의 본문은 전처럼 서식한다. 달라지는 것은 둘이다.
+  - `LANGUAGE`의 이름에 `sql`이 없으면(PL/Python, PL/Perl, JavaScript) 본문을 고치지 않는다. 전에는 쉼표 뒤에 줄바꿈을 넣어 Python 코드가 달라졌다.
+  - 본문 안의 `E'..'`와 달러 따옴표는 문자열로 두고 고치지 않는다.
+- 다른 방언: 같은 방식의 규칙이 있는 DuckDB, Snowflake, Vertica, Denodo의 달러 따옴표, Altibase의 `q'[..]'`, Exasol의 `[[..]]`에도 해당한다.
+  스크립트 파서가 이미 쓰는 규칙이지만 이 방언들의 서식은 시험하지 못했다.
+- 확인(PostgreSQL과 Oracle 연결의 방언): 문장 23개를 서식해 닫힌 문자열이 모두 그대로이고, SQL과 PL/pgSQL 본문의 모양은 위의 둘을 빼면 전과 같다.
+  `nq'[a';b]'`는 한 문장으로 남고 서버가 `a';b`로 읽는다. 작업 872의 확인을 다시 해 MySQL, MariaDB, SQL Server, SQLite의 결과가 그때와 같다.
+  한 줄로 된 100만 글자의 글을 토큰으로 나누는 데 네 방언 모두 0.2초를 넘지 않는다. 화면에서 서식 명령을 눌러 보지는 않았다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4347,3 +4364,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 문자 집합과 정렬 규칙 목록, 열을 고치는 문장, 테이블 복사.
 - 2026-12-27 "SQL 포맷터와 역슬래시"(작업 872, `chromite/task-872-formatter-backtick`): 역슬래시로 끝나는 문자열과 이름 뒤에서 서식이 글자를 고치지 않음.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이스케이프 문자가 있는 방언의 SQL 서식, MySQL의 `#` 주석을 지우고 보는 판단.
+- 2026-12-27 "SQL 포맷터와 방언의 문자열"(작업 877, `chromite/task-877-formatter-pg-oracle-literals`): PostgreSQL과 Oracle의 문자열 안을 서식이 고치지 않음.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL 서식(달러 따옴표가 있는 방언 모두), Oracle 스크립트를 문장으로 나누기.

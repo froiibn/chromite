@@ -30,6 +30,8 @@ import com.seizia.chromite.model.text.parser.*;
 * 변경 이력:
 * - 2026-11-11 Chromite: SQL*Plus 명령 줄과 {@code /}만 있는 줄({@link OracleSqlPlusRule}) (앱 변경 #46, docs/chromite/oracle-sqlplus-commands.md)
 * - 2026-11-12 Chromite: {@code /}만 있는 줄은 Altibase와 함께 쓰는 {@link SQLSlashLineRule}로 (앱 변경 #80)
+* - 2026-12-27 Chromite: {@code nq'[..]'}도 문자열로 읽음. 그 안의 따옴표 뒤 {@code ;}에서 문장이 나뉘었다 (작업 877, docs/chromite/model-fixes.md
+*   "SQL 포맷터와 방언의 문자열")
 */
 public class OracleDialectRules implements TPRuleProvider {
 
@@ -56,6 +58,10 @@ public class OracleDialectRules implements TPRuleProvider {
 
         private TPToken doEvaluate(TPCharacterScanner scanner, boolean resume) {
             int c = resume ? 'q' : scanner.read();
+            boolean national = !resume && (c == 'N' || c == 'n');
+            if (national) {
+                c = scanner.read();
+            }
             if (c == 'Q' || c == 'q') {
                 c = resume ? '\'' : scanner.read();
                 if (c == '\'') {
@@ -89,6 +95,9 @@ public class OracleDialectRules implements TPRuleProvider {
                 }
             }
             if (!resume) {
+                scanner.unread();
+            }
+            if (national) {
                 scanner.unread();
             }
             return TPTokenAbstract.UNDEFINED;
