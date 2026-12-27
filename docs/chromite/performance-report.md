@@ -75,11 +75,18 @@ PostgreSQL 계열은 지원하지 않는다고 알린다.
 
 - **계획 캐시가 먼저다.** 서버 전체를 보이고 켜 둘 것이 없다. 로그인에 서버 권한이 없을 때만 저절로 Query Store로 가고, 그랬다고 적는다. 도구 막대에서 직접 고르면
   다른 원천으로 넘어가지 않는다.
-- **실행 시간과 잠금 대기를 나눈다.** 다른 세션을 기다린 `UPDATE`가 "가장 느린 쿼리"로 보이면 문장을 고치려 하게 된다. MySQL, Oracle, Query Store(2017+)는 잠금
-  대기를 따로 센다. MariaDB의 "잠금 대기"에는 InnoDB의 행 잠금을 기다린 시간이 들지 않는다. 서버가 그 시간을 `SUM_LOCK_TIME`에 넣지 않아 합계에만 보인다. 계획 캐시는 까닭을 나누지 않아 "대기"(합계 − CPU)로, PostgreSQL은 나눌 수 없어 설명으로 알린다.
+- **실행 시간과 잠금 대기를 나눈다.** 다른 세션을 기다린 `UPDATE`가 "가장 느린 쿼리"로 보이면 문장을 고치려 하게 된다. MySQL 8.0.28+, Oracle, Query Store(2017+)는
+  잠금 대기를 따로 센다. 계획 캐시는 까닭을 나누지 않아 "대기"(합계 − CPU)로, PostgreSQL과 MariaDB, 8.0.28 전 MySQL은 나눌 수 없어 "시간에 잠금 대기가 들어
+  있습니다."로 알린다.
+- **MariaDB에는 "잠금 대기" 열이 없다.** `SUM_LOCK_TIME`은 테이블을 잠글 때 정해져, 그 뒤 InnoDB의 행 잠금을 기다린 시간이 들지 않는다(아래 표). 0에 가까운 값은
+  "기다리지 않았다"로 읽힌다. 문장별로 셀 다른 원천도 없다. 까닭은 "MariaDB의 행 잠금 대기"에 있다. 8.0.28 전 MySQL도 소스가 같은 방식이라 같이 다룬다
+  (`MySQLDataSource.countsRowLockWaits`).
 - **값만 다른 문장은 한 줄이다.** SQL Server는 `query_hash`, Oracle은 `FORCE_MATCHING_SIGNATURE`로 묶는다(다른 서버는 스스로 묶는다). 데이터베이스 여러 곳에서 실행한 같은
   문장도 SQL Server에서는 한 줄이고, 시간이 가장 많이 든 것의 글과 데이터베이스를 보인다.
-- **보고가 보낸 질의는 뺀다.** 문장에 든 시스템 뷰의 이름으로 가린다(`getOwnMarks`). 같은 모양으로 그 뷰를 읽는 사용자의 문장도 함께 빠진다.
+- **보고가 보낸 질의는 뺀다.** 문장에 든 시스템 뷰의 이름으로 가린다(`getOwnMarks`). 같은 모양으로 그 뷰를 읽는 사용자의 문장도 함께 빠진다. MySQL·MariaDB의 이 보고만
+  쓰는 질의에는 별칭 `chromite_report`를 붙여 그것으로 가린다. 서버가 값을 지운 글에는 주석이 남지 않고 별칭은 남는다. 별칭을 붙일 수 없거나 앱의 다른 곳도 보내는
+  작은 문장(`SHOW GLOBAL STATUS LIKE ?`, `SELECT SCHEMA ( )`, `SELECT CONNECTION_ID ( )`, `INNODB_TRX`와 `COLUMNS` 읽기)은 목록에 남는다. 글이 사용자의 것과 같아,
+  가리면 사용자의 문장이 사라진다.
 - **문장 앞의 매개 변수 목록은 열에 보이지 않는다.** Query Store는 `(@P0 int,@P1 nvarchar(4000))SELECT …`처럼 적어 좁은 열에 매개 변수만 보인다. 괄호와 따옴표를
   세어 목록의 끝을 찾고, 상세와 쿼리 창에는 글 전체를 둔다.
 - **제안 인덱스에 기존 인덱스를 함께 보인다.** 서버는 있는 인덱스와 비교하지 않고 제안하고, 제안끼리도 겹친다. 기존 인덱스에 열 하나를 더하면 되는 일이 많다.
@@ -94,7 +101,32 @@ PostgreSQL 계열은 지원하지 않는다고 알린다.
 - **사용자의 트랜잭션을 남기지도 끝내지도 않는다.** 연결이 "단일 연결"이면 다른 탭과 같은 규칙으로 읽는다([swing-admin-tools.md](swing-admin-tools.md) "단일 연결의 읽기").
   확인마다 저장점이 따로 있어, PostgreSQL의 트랜잭션 안에서 `pg_stat_statements`를 읽지 못해도 나머지 확인과 사용자의 트랜잭션은 그대로다.
 
+## MariaDB의 행 잠금 대기
+
+한 세션이 잠근 것을 다른 세션이 3초 기다리게 하고 문장 요약(`events_statements_summary_by_digest`)을 읽은 값(ms):
+
+| 기다린 것 | MariaDB 11.8 합계 | MariaDB 11.8 `SUM_LOCK_TIME` | MySQL 8.4 합계 | MySQL 8.4 `SUM_LOCK_TIME` |
+|---|---|---|---|---|
+| 행 잠금(`UPDATE`) | 3002.4 | 0.3 | 2921.1 | 2919.9 |
+| 메타데이터 잠금(`ALTER TABLE`) | 2985.9 | 2979.6 | 2944.2 | 0.0 |
+
+그래서 MySQL의 목록에는 "잠금 대기에는 메타데이터 잠금을 기다린 시간이 들지 않습니다."를 적는다. MySQL에서 기다린 문장이 프로시저 안에 있으면 `CALL`의 `SUM_LOCK_TIME`도 0이고,
+안의 문장에만 들어간다.
+
+MariaDB에서 살펴본 다른 원천:
+
+| 원천 | 쓰지 못하는 까닭 |
+|---|---|
+| `events_statements_current`·`_history`의 `LOCK_TIME` | 요약과 같은 값이고, 소비자가 기본으로 꺼져 있다 |
+| `events_waits_*` | InnoDB의 행 잠금을 기다리는 일을 재는 계측이 없다 |
+| `information_schema.INNODB_TRX`, `sys.innodb_lock_waits` | 지금 기다리는 것만 있다. 끝난 대기는 남지 않는다(막힌 세션 목록이 이것을 읽는다) |
+| `Innodb_row_lock_time` | 값은 맞지만 서버 전체의 합이고, 세션 상태로 물어도 같은 값이다 |
+| 느린 쿼리 로그의 `Lock_time` | 행 잠금이 들어가는 유일한 값이지만 로그가 기본으로 꺼져 있고 파일에 적힌다. 기다린 시간은 `long_query_time`에서 빠져, 기다리기만 한 문장은 적히지 않는다 |
+| `userstat`의 통계 | 문장별이 아니고, 잠금을 기다린 시간의 열이 없다 |
+
 ## 확인하지 못한 것
+
+- 8.0.28 전 MySQL의 잠금 대기: 시험 서버가 없어 MySQL 5.7.44와 8.0.27의 공개된 소스로 정했다. MariaDB는 11.8에서 쟀고 10.6, 10.11, 11.4, 12.1은 소스로 같음을 보았다.
 
 - `statements_digest`를 끈 MySQL과 MariaDB, `pg_stat_statements` 1.11이 아닌 판.
 - Oracle 12.2 전 판, 소문자가 든 이름의 Oracle 스키마.
@@ -108,3 +140,5 @@ PostgreSQL 계열은 지원하지 않는다고 알린다.
 - 2026-12-27 제안·중복·안 쓰는 인덱스와 전체 읽기, 데이터베이스·스키마 고르기, 문장 열에서 매개 변수 목록을 뺌(작업 898, `chromite/task-898-index-findings`). 회귀 테스트는
   실행하지 않았다(영향받을 수 있는 기능: `OracleIndexCatalog`와 `SQLServerIndexCatalog`를 함께 쓰는 Agent의 `getUnusedIndexes`).
 - 2026-12-27 Agent가 같은 보고를 읽음: 도구 `getPerformanceReport`, "성능 점검"(작업 899, `chromite/task-899-agent-performance`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-27 MariaDB와 8.0.28 전 MySQL에서 "잠금 대기" 열을 빼고 시간에 들어 있다고 적음, MySQL·MariaDB에서 보고가 보낸 작은 질의를 목록에서 뺌(작업 938,
+  `chromite/task-938-mariadb-lock-wait`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Agent의 `getTopQueries`·`getRoutineStats`, MySQL 8.0의 뷰 관리자).

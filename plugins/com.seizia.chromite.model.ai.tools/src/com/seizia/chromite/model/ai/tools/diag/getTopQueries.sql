@@ -52,11 +52,12 @@ LIMIT ${limit}
 -- @source: performance_schema digests
 -- @limit: 20
 -- @requires: SELECT on performance_schema, which must be enabled
--- @note: total_lock_wait_ms is the time the statements waited for locks, total_run_ms the duration without it. The server keeps no CPU time here: sortBy=cpu sorts by total_run_ms, sortBy=duration by the duration with the lock waits.
+-- @note: total_lock_wait_ms is the time the statements waited for row locks, total_run_ms the duration without it. Waits for metadata locks (behind ALTER TABLE or LOCK TABLES), and in a CALL those of the statements inside, are only in the duration. No such columns: the server (MariaDB, MySQL before 8.0.28) does not count row lock waits apart, they are inside the duration, and a blocked statement looks like a slow one. The server keeps no CPU time here: sortBy=cpu sorts by total_run_ms (without it by the duration), sortBy=duration by the duration with the lock waits.
+-- MariaDB and MySQL before 8.0.28 skip the comments with that version
 SELECT DIGEST AS query_hash, SCHEMA_NAME AS database_name, COUNT_STAR AS execution_count,
        ROUND(SUM_TIMER_WAIT / 1000000000, 1) AS total_duration_ms, ROUND(AVG_TIMER_WAIT / 1000000000, 2) AS avg_duration_ms,
-       ROUND(SUM_LOCK_TIME / 1000000000, 1) AS total_lock_wait_ms,
-       ROUND((SUM_TIMER_WAIT - LEAST(SUM_LOCK_TIME, SUM_TIMER_WAIT)) / 1000000000, 1) AS total_run_ms,
+       /*!80028 ROUND(SUM_LOCK_TIME / 1000000000, 1) AS total_lock_wait_ms,
+       ROUND((SUM_TIMER_WAIT - LEAST(SUM_LOCK_TIME, SUM_TIMER_WAIT)) / 1000000000, 1) AS total_run_ms, */
        SUM_ROWS_EXAMINED AS rows_examined, SUM_ROWS_SENT AS rows_sent, SUM_NO_INDEX_USED AS no_index_used,
        SUM_CREATED_TMP_DISK_TABLES AS tmp_disk_tables, LAST_SEEN, LEFT(DIGEST_TEXT, 4000) AS sql_text
 FROM performance_schema.events_statements_summary_by_digest
@@ -64,7 +65,7 @@ ORDER BY CASE ${sortBy}
     WHEN 'io' THEN SUM_ROWS_EXAMINED
     WHEN 'executions' THEN COUNT_STAR
     WHEN 'duration' THEN SUM_TIMER_WAIT
-    ELSE SUM_TIMER_WAIT - LEAST(SUM_LOCK_TIME, SUM_TIMER_WAIT) END DESC
+    ELSE SUM_TIMER_WAIT /*!80028 - LEAST(SUM_LOCK_TIME, SUM_TIMER_WAIT) */ END DESC
 LIMIT ${limit}
 
 -- @family: oracle
