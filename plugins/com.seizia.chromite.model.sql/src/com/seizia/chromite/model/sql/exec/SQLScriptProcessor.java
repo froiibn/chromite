@@ -81,6 +81,8 @@ import java.util.Set;
  *   문장은 무시한 오류로 세지 않음 (작업 852, docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
  * - 2026-12-27 취소된 문장이 이미 적용되었을 수 있으면 로그에 씀({@link SQLUncommittedChanges#mayHaveBeenDone})
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-27 값이 없는 매개변수가 있는 문장은 보내지 않고 작업을 실패로 끝냄. 전에는 NULL로 바꿔 실행했다
+ *   (작업 895, docs/chromite/swing-database-tasks.md "값이 없는 매개변수")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -102,7 +104,7 @@ public class SQLScriptProcessor {
     // What refuses the writing statements: the script's task began outside the write hours of the connection's type
     @Nullable
     private String writeHoursRefusal;
-    // The refusals of the statements not sent (getRefusal), each text once
+    // Why statements were not sent (getRefusal, fillParameters), each text once
     private final Set<String> refusals = new LinkedHashSet<>();
     // Created when the first statement is checked
     private SQLSyntaxManager readOnlySyntaxManager;
@@ -332,8 +334,7 @@ public class SQLScriptProcessor {
             log.debug(STAT_LOG_PREFIX + "Not executed (" + refusal + ")\n" + sqlQuery.getText());
             refusals.add(refusal);
             lastError = new DBCException(refusal);
-        } else {
-            scriptContext.fillQueryParameters(sqlQuery, () -> dataReceiver, true);
+        } else if (fillParameters(sqlQuery)) {
             lastError = null;
             statementErrors.clear();
 
@@ -365,6 +366,20 @@ public class SQLScriptProcessor {
         }
 
         return lastError == null || errorHandling == SQLScriptErrorHandling.IGNORE;
+    }
+
+    /**
+     * @return false when a parameter has no value: the statement is not sent, and the script fails also when it ignores errors
+     */
+    private boolean fillParameters(@NotNull SQLQuery query) {
+        try {
+            scriptContext.fillQueryParameters(query, () -> dataReceiver, true);
+            return true;
+        } catch (DBException e) {
+            refusals.add(e.getMessage());
+            lastError = e;
+            return false;
+        }
     }
 
     /**

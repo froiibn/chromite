@@ -166,7 +166,7 @@ public class FireBirdStatementProducerTest extends ChromiteUnitTest {
     }
 
     @Test
-    public void cancelDoesNotDiscardParameters() {
+    public void cancelDoesNotDiscardParameters() throws Exception {
         FireBirdDataSource dataSource = mockDataSource();
         SQLParametersProvider cancel = (scriptContext, query, parameters, receiver, useDefaults) -> false;
         SQLScriptContext context = new SQLScriptContext(null, () -> null, null, new StringWriter(), cancel);

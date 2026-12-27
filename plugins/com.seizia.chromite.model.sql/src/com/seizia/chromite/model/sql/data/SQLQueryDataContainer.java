@@ -92,6 +92,8 @@ import java.util.Map;
  *   옮긴 곳의 같은 이름 테이블을 읽었다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  * - 2026-12-27 {@link #readData}: 저장한 내보내기 작업의 쿼리와 필터 조건에서 CR로 끝낸 줄 주석이 뒤의 글을 삼키지 않게 함
  *   (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
+ * - 2026-12-27 {@link #getParameterValues}: 이 쿼리가 도는 매개변수 값. 내보내기를 작업으로 저장할 때 함께 저장한다
+ *   (작업 895, docs/chromite/swing-database-tasks.md "작업 변수")
  */
 public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContainer, DBPContextProvider, DBPImageProvider {
 
@@ -109,6 +111,12 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
         SQLQuery prepareQuery(@NotNull SQLQuery query) throws DBException;
 
         void bindParameters(@NotNull DBCStatement statement, @NotNull SQLQuery query) throws DBCException;
+
+        /**
+         * The bound value of a parameter as SQL text, empty for NULL, or null when the parameter has no value.
+         */
+        @Nullable
+        String getParameterSql(@NotNull DBPDataSource dataSource, @NotNull SQLQueryParameter parameter);
     }
 
     private final DBPContextProvider contextProvider;
@@ -183,19 +191,8 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
         sqlQuery = new SQLQuery(dataSource, SQLScriptParser.fixLineFeeds(dataSource, queryText), sqlQuery);
 
         if (scriptContext != null) {
-            SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
-            syntaxManager.init(dataSource.getSQLDialect(), dataSource.getContainer().getPreferenceStore());
-            SQLRuleManager ruleManager = new SQLRuleManager(syntaxManager);
-            ruleManager.loadRules(dataSource, false);
             // parse sql text when the filters are applied, because filters may change the parameters positions
-            SQLParserContext parserContext = new SQLParserContext(
-                getDataSource(),
-                syntaxManager,
-                ruleManager,
-                new Document(sqlQuery.getText())
-            );
-            // parse parameters from the final query text
-            sqlQuery.setParameters(SQLScriptParser.parseParametersAndVariables(parserContext, 0, sqlQuery.getText().length()));
+            sqlQuery.setParameters(parseParameters(dataSource, sqlQuery.getText()));
             if (parameterBinder != null) {
                 sqlQuery = parameterBinder.prepareQuery(sqlQuery);
             } else if (!scriptContext.fillQueryParameters(sqlQuery, () -> dataReceiver, CommonUtils.isBitSet(flags, DBSDataContainer.FLAG_REFRESH))) {
@@ -285,6 +282,45 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
         }
 
         return statistics;
+    }
+
+    @Nullable
+    private static List<SQLQueryParameter> parseParameters(@NotNull DBPDataSource dataSource, @NotNull String text) {
+        SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
+        syntaxManager.init(dataSource.getSQLDialect(), dataSource.getContainer().getPreferenceStore());
+        SQLRuleManager ruleManager = new SQLRuleManager(syntaxManager);
+        ruleManager.loadRules(dataSource, false);
+        SQLParserContext parserContext = new SQLParserContext(dataSource, syntaxManager, ruleManager, new Document(text));
+        return SQLScriptParser.parseParametersAndVariables(parserContext, 0, text.length());
+    }
+
+    /**
+     * The values the parameters of the query have here, as SQL text by name (empty: NULL), for a saved task: it keeps the
+     * original text and its run has no window to ask in. A parameter without a value is left out.
+     */
+    @NotNull
+    public Map<String, String> getParameterValues() {
+        Map<String, String> values = new LinkedHashMap<>();
+        DBPDataSource dataSource = getDataSource();
+        if (dataSource == null || scriptContext == null) {
+            return values;
+        }
+        String text = query.getOriginalText();
+        for (SQLQueryParameter parameter : CommonUtils.safeList(parseParameters(dataSource, text))) {
+            String value;
+            if (parameterBinder != null) {
+                value = parameterBinder.getParameterSql(dataSource, parameter);
+            } else if (scriptContext.isIgnoreParameters()) {
+                // The user said that it is no parameter: the run writes the same text
+                value = text.substring(parameter.getTokenOffset(), parameter.getTokenOffset() + parameter.getTokenLength());
+            } else {
+                value = scriptContext.getScriptValue(parameter.getName());
+            }
+            if (value != null) {
+                values.putIfAbsent(parameter.getName(), value);
+            }
+        }
+        return values;
     }
 
     /**

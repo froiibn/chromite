@@ -27,6 +27,7 @@ import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.MonitorRunnableContext;
+import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskManager;
 import com.seizia.chromite.model.task.DBTTaskType;
@@ -42,6 +43,7 @@ import com.seizia.chromite.tools.transfer.IDataTransferNode;
 import com.seizia.chromite.tools.transfer.IDataTransferSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseMappingType;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
+import com.seizia.chromite.tools.transfer.database.DatabaseTransferProducer;
 import com.seizia.chromite.tools.transfer.registry.DataTransferNodeDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferProcessorDescriptor;
 import org.jkiss.utils.CommonUtils;
@@ -74,6 +76,8 @@ import java.util.Map;
  *   (앱 변경 355, docs/chromite/swing-database-tasks.md "작업 변수")
  * - 2026-12-26 {@link #isScriptInMainSession}, {@link #hasOpenScriptTransaction}: 스크립트 작업이 자기 세션에서 돌아, 예약 실행이 보는 트랜잭션도 그
  *   세션의 것 (작업 742, 같은 문서 "스크립트가 도는 세션과 DB")
+ * - 2026-12-27 쿼리를 내보내는 작업에 매개변수의 값도 작업 변수로 저장. 전에는 쿼리의 원문만 남아 실행이 NULL로 읽었다
+ *   (작업 895, 같은 문서 "작업 변수")
  */
 public final class DTSavedTasks {
 
@@ -157,7 +161,28 @@ public final class DTSavedTasks {
         DataTransferSettings.saveNodesLocation(context, task, state, producers, PROP_PRODUCERS);
         DataTransferSettings.saveNodesLocation(context, task, state, consumers, PROP_CONSUMERS);
         state.put(PROP_CONFIGURATION, saveConfiguration(settings));
+        DBTaskUtils.setVariables(state, collectVariables(producers, existing));
         return storeTask(taskManager, task, name, existing, state);
+    }
+
+    /**
+     * The variables of an existing task, which the user may have changed, and for the other parameters of the exported queries
+     * the values they have now.
+     */
+    @NotNull
+    private static Map<String, Object> collectVariables(@NotNull List<IDataTransferNode<?>> producers, @Nullable DBTTask existing) {
+        Map<String, Object> variables = existing == null ? new LinkedHashMap<>() : new LinkedHashMap<>(DBTaskUtils.getVariables(existing));
+        for (IDataTransferNode<?> node : producers) {
+            if (node instanceof DatabaseTransferProducer producer && producer.getDatabaseObject() instanceof SQLQueryDataContainer container) {
+                container.getParameterValues().forEach((name, value) -> {
+                    // The run finds a variable whatever its case (SQLScriptContext)
+                    if (variables.keySet().stream().noneMatch(name::equalsIgnoreCase)) {
+                        variables.put(name, value);
+                    }
+                });
+            }
+        }
+        return variables;
     }
 
     /**
