@@ -17,7 +17,6 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
-import com.formdev.flatlaf.ui.FlatLineBorder;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -77,6 +76,8 @@ import java.util.Map;
  *   들어와 글이 밀렸다. 빈 테두리를 둠 (작업 825, docs/chromite/swing-notifications.md)
  * - 2026-12-27 대화상자 위의 알림이 처음부터 잘리던 문제: 네이티브 창이 아직 없으면 배치가 되지 않아, 줄을 나누기 전의 어림한 줄 수로 높이를
  *   정했다. {@link #attach}에서 창을 먼저 만듦 (작업 826, docs/chromite/swing-notifications.md)
+ * - 2026-12-27 열려 있는 알림의 윤곽선이 테마를 바꾼 뒤에도 옛 색이던 문제: 색을 만들 때 한 번 읽었다. Agent의 카드처럼 FlatLaf 스타일로 둠
+ *   (작업 827, docs/chromite/swing-notifications.md)
  */
 final class NotificationToast extends JPanel {
 
@@ -135,11 +136,8 @@ final class NotificationToast extends JPanel {
         this.persistent = persistent;
         // radius.popup is a radius, FlatLaf's arc a diameter
         int arc = UIManager.getInt("Popup.borderCornerRadius") * 2; //$NON-NLS-1$
-        setBorder(BorderFactory.createCompoundBorder(
-            new FlatLineBorder(new Insets(0, 0, 0, 0), UIManager.getColor("Component.borderColor"), 1, arc), //$NON-NLS-1$
-            BorderFactory.createEmptyBorder(10, 12, 10, 8)));
-        // Rounded background matching the rounded border (FlatLaf panel style)
-        putClientProperty(FlatClientProperties.STYLE, "arc: " + arc); //$NON-NLS-1$
+        // Rounded background matching the rounded border. As a style, FlatLaf reads the color again when the theme changes
+        putClientProperty(FlatClientProperties.STYLE, "arc: " + arc + "; border: 10,12,10,8,$Component.borderColor,1," + arc); //$NON-NLS-1$ //$NON-NLS-2$
 
         JLabel titleLabel = new JLabel(title);
         titleLabel.putClientProperty(FlatClientProperties.STYLE_CLASS, "semibold"); //$NON-NLS-1$
