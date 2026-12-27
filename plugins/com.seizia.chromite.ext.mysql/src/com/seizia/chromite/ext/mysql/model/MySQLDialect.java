@@ -96,6 +96,8 @@ import java.util.regex.Pattern;
  *   SQL 생성·Copy As SQL의 문장이 1054(알 수 없는 열)로 실패했다(결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값").
  * - 2026-12-27 Chromite: 이름을 문자열처럼 이스케이프하던 {@code quoteIdentifier}를 지웠다. 역따옴표 안의 역슬래시는 보통 글자라서
  *   이름 {@code b\s}가 다른 이름 {@code b\\s}로 나갔다(작업 854, docs/chromite/model-fixes.md "MySQL·MariaDB의 역슬래시가 든 이름").
+ * - 2026-12-27 Chromite: {@link #escapeString}: 물음표 앞의 역슬래시도 두 번 쓴다. 서버가 지워 값 {@code a\?b}가 {@code a?b}로 저장되고 그런 키를
+ *   찾지 못했다(작업 864, docs/chromite/model-fixes.md "MySQL·MariaDB 문자열의 물음표 앞 역슬래시").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -587,7 +589,8 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     @NotNull
     @Override
     public String escapeString(@NotNull String string) {
-        return super.escapeString(string).replaceAll("\\\\(?![_%?])", "\\\\\\\\");
+        // In a literal the server keeps \_ and \% as they are and reads a backslash before any other character as an escape
+        return super.escapeString(string).replaceAll("\\\\(?![_%])", "\\\\\\\\");
     }
 
     @NotNull
