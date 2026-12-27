@@ -25,6 +25,7 @@ import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.OwnStatementTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.plan.*;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlanSerializer;
@@ -44,6 +45,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-15 저장한 JSON 계획의 노드에 저장된 형식({@code type})을 넘김: 불러온 계획의 연산 열이 비었다
  *   (앱 변경 410, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
+ * - 2026-12-27 EXPLAIN이 연 트랜잭션을 끝냄. 수동 커밋의 손대지 않은 창에 열린 트랜잭션이 남아 그 표의 {@code ALTER TABLE}을 막았다
+ *   (작업 783, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  */
 public class MySQLPlanAnalyser extends AbstractExecutionPlanSerializer implements DBCQueryPlanner {
 
@@ -77,7 +80,9 @@ public class MySQLPlanAnalyser extends AbstractExecutionPlanSerializer implement
     @NotNull
     @Override
     public DBCPlan planQueryExecution(@NotNull DBCSession session, @NotNull String query, @NotNull DBCQueryPlannerConfiguration configuration) throws DBCException {
-        return explain((JDBCSession) session, query);
+        try (OwnStatementTransaction transaction = OwnStatementTransaction.begin(session)) {
+            return explain((JDBCSession) session, query);
+        }
     }
 
     @NotNull
