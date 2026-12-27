@@ -119,6 +119,8 @@ import java.util.StringJoiner;
  *   값을 저장된 것으로 보였다 (작업 930, 같은 문서 "행을 바꾸지 못한 저장")
  * - 2026-12-28 반올림되어 보이는 키는 첫 문장 앞에서 저장된 값으로 바꿈({@link #findStoredKeys}). MySQL·MariaDB의 FLOAT 키로 고치거나 지우면
  *   똑같이 보이는 다른 행이 바뀌거나 지워졌다 (작업 931, 같은 문서 "FLOAT 키로 찾는 행")
+ * - 2026-12-28 처리기가 소수를 잘라 보낼 값은 저장하지 않음({@link #checkWrittenValues}). 정수 열에 넣은 2.7이 알림 없이 2로 저장되었다
+ *   (작업 981, 같은 문서 "정수 열에 넣은 소수")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -223,12 +225,29 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 prepareInsertStatements(monitor);
             }
             prepareUpdateStatements(monitor);
+            checkWrittenValues();
         } catch (DBException | RuntimeException e) {
             releasePreparedStatements();
             throw e;
         }
     }
 
+    /**
+     * Before the transaction is touched and before anything is asked. The cells the user did not change are not written, and
+     * neither is the old key of a row.
+     */
+    private void checkWrittenValues() throws DBCException {
+        for (T statement : insertStatements) {
+            for (DBDAttributeValue value : statement.getKeyAttributes()) {
+                WholeNumberColumns.checkWrittenValue(statement.getEntity(), value);
+            }
+        }
+        for (T statement : updateStatements) {
+            for (DBDAttributeValue value : statement.getUpdateAttributes()) {
+                WholeNumberColumns.checkWrittenValue(statement.getEntity(), value);
+            }
+        }
+    }
 
     @NotNull
     protected abstract T getDataStatementInfo(

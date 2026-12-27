@@ -1562,7 +1562,7 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
   - SQLite의 정수 열: 64비트를 넘는 정수는 실수로 저장된다. 그 실수가 같은 수가 아니면 거절한다.
 - 참거짓 열: 0은 거짓, 다른 수는 모두 참이다. PostgreSQL의 형 변환과 SQL Server `bit`가 그렇게 한다. MySQL·MariaDB `BIT(1)`은 0과 1만 받는다.
 - 거절하는 글은 한 곳(`DBValueFormatting.getOutOfRangeError`)에서 만든다: `Value [5000000000] is out of the range of column 'v' (int)`.
-- 소수 자리는 전과 같다: MySQL·MariaDB·PostgreSQL·SQL Server의 정수 열에 2.7은 2로 들어가고 알림이 없다. Oracle은 서버가 3으로 반올림한다.
+- 소수 자리는 전과 같다: MySQL·MariaDB·PostgreSQL·SQL Server의 정수 열에 2.7은 2로 들어가고 알림이 없다. Oracle은 서버가 3으로 반올림한다. 결과 표의 편집은 거절한다([swing-grid-editing.md](swing-grid-editing.md) "정수 열에 넣은 소수", 작업 981).
 - 확인(MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server 2022, Oracle, SQLite. MySQL과 MariaDB는 strict 모드와 `sql_mode=''` 모두):
   - 정수 열마다 경계 안팎의 수를 `NUMERIC`·정수·실수·글자로 넣고 다시 읽음. 바르게 저장되거나 거절된다.
   - 데이터 전송(한 행씩 묶음, 여러 행 INSERT, 값을 글자로 쓰기, 대량 적재, `INSERT IGNORE`), CSV 가져오기, 그리드의 칸 편집과 새 행, 필터 값 5000000000, 실행 취소 스크립트, Agent의 `insertRows`·`updateRows`·`importCsv`.
