@@ -199,6 +199,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/transactions.md "입력한 BEGIN이 끝난 뒤의 수동 커밋")
  * - 2026-12-28 커밋 방식을 말하지 못하는 드라이버는, 전환이 성공했으면 요청한 방식으로 봄. 전에는 연결할 때 늘 수동 커밋으로 보이고 전환은 된 뒤에
  *   오류로 끝나, 창은 수동 커밋인데 드라이버는 자동 커밋이었다 (작업 994, docs/chromite/transactions.md "커밋 방식을 말하지 못하는 드라이버")
+ * - 2026-12-28 {@link #takeTypedCommitMode}: 입력한 {@code SET autocommit}이 바꾼 커밋 방식을 이 문맥이 따름. 전에는 창이 앞의 방식을 계속
+ *   보였다: 수동 커밋을 켠 H2에서 커밋하지 않은 변경이 있는데 열린 트랜잭션이 보이지 않아 묻지 않고 닫혔고, 자동 커밋을 켜면 이미 커밋된 변경을
+ *   Roll Back할 수 있는 것처럼 보였다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -224,7 +227,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // Longest wait of the UI thread for the connection another session holds, whose work may need this thread
     private static final int UI_HOLD_WAIT_SECONDS = 5;
     private static final String SAVEPOINT_WORD = "SAVEPOINT"; //$NON-NLS-1$
-    private static final Pattern AUTO_COMMIT_WORD = Pattern.compile("AUTOCOMMIT", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    // SET [SESSION | @@]autocommit = 0, SET AUTOCOMMIT FALSE, ALTER SESSION SET AUTOCOMMIT = FALSE
+    private static final Pattern SET_AUTO_COMMIT = Pattern.compile(
+        "\\bSET\\b[^;]{0,200}?\\bAUTOCOMMIT\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
     private volatile Connection connection;
     // The server's number of the session of this connection (JDBCServerSessionIdReader), read once when it opens
@@ -233,6 +238,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private volatile Boolean autoCommit;
     // Whether the driver last said manual commit (isManualCommitTaken). False too for a driver that can't say its mode
     private volatile boolean driverManualCommit;
+    // Of the statement that is executing, for takeTypedCommitMode
+    @Nullable
+    private volatile ModeBefore modeBefore;
     private volatile Integer transactionIsolationLevel;
     private transient volatile boolean txnIsolationLevelReadInProgress;
     private final List<DBCTransactionListener> transactionListeners = new CopyOnWriteArrayList<>();
@@ -1658,6 +1666,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private record ExecutingStatement(@NotNull Object statement, @NotNull DBCSession session, @NotNull Thread thread) {
     }
 
+    // The driver's commit mode when a text that may set it was sent
+    private record ModeBefore(@NotNull Object statement, @NotNull DBCSession session, boolean autoCommit) {
+    }
+
     private record PendingEnd(@NotNull DBCSession session, boolean commit) {
     }
 
@@ -1768,6 +1780,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             removeExecutingStatement(stmt);
             throw new SQLException(ModelMessages.model_jdbc_exception_manual_commit_lost);
         }
+        rememberDriverMode(stmt, session);
         if (session.getPurpose().isUser()) {
             try {
                 receiveOpenResults(session);
@@ -1776,6 +1789,14 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 throw e;
             }
         }
+    }
+
+    // The text of the agent's raw statements is not known here
+    private void rememberDriverMode(@NotNull Object stmt, @NotNull DBCSession session) {
+        Connection dbCon = this.connection;
+        Boolean driverMode = dbCon != null && (!(stmt instanceof DBCStatement statement) || maySetAutoCommit(statement.getQueryString()))
+            ? readDriverMode(dbCon) : null;
+        modeBefore = driverMode == null ? null : new ModeBefore(stmt, session, driverMode);
     }
 
     /**
@@ -2601,6 +2622,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         @Nullable String query,
         @Nullable Throwable error
     ) {
+        takeTypedCommitMode(stmt, query, error);
         JDBCTransactionRestore.End end = readEndedTransaction(stmt, query, error);
         if (end != null && !(dataSource.getSQLDialect() instanceof JDBCTransactionRestore)) {
             // Before another session may take the connection (statementExecuteStarted drops it then)
@@ -2696,10 +2718,51 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
+     * After a text that may set the commit mode: when the driver's commit mode is another one than before it
+     * ({@code SET autocommit = 0}), the context takes the driver's mode, so that the window shows what the session really
+     * does. The app never pushes its own mode onto the session here: the text is the user's choice. A failed text counts too,
+     * a statement of it may have switched the mode before the error. Reading the driver's mode is no request to the server.
+     * <p>
+     * Compared with the driver's mode before the text, not with the context's: H2 is in manual commit inside a transaction
+     * that a typed BEGIN began, and a session may have switched the driver alone for its own work
+     * ({@link #switchDriverCommitMode}).
+     * <p>
+     * Called while the statement still counts as executing, so no other session's statement runs in between: by the statement
+     * layer, and by the Chromite Agent for its raw statements in the session it shares with the query windows only. In its own
+     * sessions the agent switches the driver without this context.
+     *
+     * @return the driver's new mode (true for auto-commit), or null when the text did not change it
+     */
+    @Nullable
+    public Boolean takeTypedCommitMode(@NotNull Object stmt, @Nullable String query, @Nullable Throwable error) {
+        ModeBefore before = modeBefore;
+        Connection dbCon = this.connection;
+        if (before == null || before.statement() != stmt) {
+            return null;
+        }
+        modeBefore = null;
+        Boolean driverMode = dbCon != null && maySetAutoCommit(query) ? readDriverMode(dbCon) : null;
+        if (driverMode == null || driverMode == before.autoCommit()) {
+            return null;
+        }
+        driverManualCommit = !driverMode;
+        if (!driverMode.equals(autoCommit)) {
+            commitModeSwitched(dbCon, driverMode);
+        } else if (driverMode && error == null) {
+            // It ended the transaction that a typed BEGIN began in auto-commit (H2)
+            recordTransactionEnd(before.session(), before.session().isLoggingEnabled(), true);
+        }
+        return driverMode;
+    }
+
+    private static boolean maySetAutoCommit(@Nullable String query) {
+        return query != null && SET_AUTO_COMMIT.matcher(query).find();
+    }
+
+    /**
      * Looks at the driver's mode after a statement. When it left manual commit and the statement ended the transaction
      * (a COMMIT or ROLLBACK in its text, an error, or a text that is not known), manual commit is taken back, now or, while a
-     * result is still open, before the next statement ({@link #statementExecuteStarted}). A text that sets the mode itself
-     * is the user's own choice and is not undone.
+     * result is still open, before the next statement ({@link #statementExecuteStarted}).
      */
     private void manualCommitChecked(
         @NotNull Connection dbCon,
@@ -2723,9 +2786,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             // The result of a metadata call, wrapped as a statement: an earlier statement took the mode
             return;
         }
-        if (query != null && (AUTO_COMMIT_WORD.matcher(query).find()
-            || error == null && !SQLTransactionEnds.read(dataSource, query).mayEnd())
-        ) {
+        if (query != null && error == null && !SQLTransactionEnds.read(dataSource, query).mayEnd()) {
             driverManualCommit = false;
             return;
         }
