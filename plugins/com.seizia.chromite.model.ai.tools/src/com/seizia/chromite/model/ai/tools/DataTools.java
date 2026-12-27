@@ -33,15 +33,25 @@ import com.seizia.chromite.model.ai.agent.AIToolConnections;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
+import com.seizia.chromite.model.data.DBDAttributeValue;
+import com.seizia.chromite.model.data.resultset.StoredRowKey;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.SessionSavepoints;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
+import com.seizia.chromite.model.struct.DBSAttributeRounded;
+import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
+import com.seizia.chromite.model.struct.DBSObjectContainer;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Savepoint;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -78,6 +88,8 @@ import java.util.Set;
  *   (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  * - 2026-12-28 SQL Server에서 트리거가 낸 답을 끝까지 읽음({@link #executeRowChange}). 트리거가 {@code SELECT}하면 도구가 실패했고, 행을 고친 뒤
  *   {@code SELECT}하고 오류를 내면 서버가 롤백한 변경을 성공이라고 답했다 (작업 942, docs/chromite/ai-agent.md "트리거가 있는 테이블의 행 도구")
+ * - 2026-12-28 updateRows·deleteRows가 MySQL·MariaDB의 FLOAT 키를 저장된 값으로 바꿔 행을 찾음({@link #findStoredKey}). 결과에 보인 값으로 찾으면
+ *   똑같이 보이는 다른 행을 고치거나 지웠다 (작업 956, docs/chromite/ai-agent.md "FLOAT 키로 찾는 행")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -521,6 +533,11 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                     throw new AIToolArgumentException("The key " + key.keySet() + " does not cover a primary key or unique index of " +
                         name.display() + " (unique keys: " + uniqueKeys + "); refusing to change possibly many rows");
                 }
+                Map<String, Object> storedKey = findStoredKey(connection, runner, dataSource, name, key, columns);
+                if (storedKey == null) {
+                    // No row shows the key. The statement must not run: the number of the key may be the stored one of another row
+                    continue;
+                }
                 StringBuilder sql = new StringBuilder(delete ? "DELETE FROM " : "UPDATE ").append(quoted);
                 List<Object> values = new ArrayList<>();
                 List<AgentValues.ColumnType> types = new ArrayList<>();
@@ -538,9 +555,9 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                 StringBuilder where = new StringBuilder(" WHERE ");
                 int firstKeyValue = values.size();
                 boolean first = true;
-                for (Map.Entry<String, JsonElement> e : key.entrySet()) {
+                for (Map.Entry<String, Object> e : storedKey.entrySet()) {
                     where.append(first ? "" : " AND ").append(DBUtils.getQuotedIdentifier(dataSource, e.getKey()));
-                    if (e.getValue().isJsonNull()) {
+                    if (e.getValue() instanceof JsonElement json && json.isJsonNull()) {
                         where.append(" IS NULL");
                     } else {
                         where.append(" = ?");
@@ -587,6 +604,137 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         json.addProperty(delete ? "deleted" : "updated", changed);
         QueryTools.addTransactionState(container, json);
         return json;
+    }
+
+    /**
+     * Replaces the values of the FLOAT columns of a MySQL or MariaDB key with the stored ones. The model knows them from a result,
+     * where the server rounds them to six digits, and so the value may find no row or another one ({@link StoredRowKey}).
+     * FLOAT(M,D) comes with all it stores and keeps its value.
+     *
+     * @return the key's values by column, or null when no row shows the key
+     */
+    @Nullable
+    private static Map<String, Object> findStoredKey(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName name,
+        @NotNull Map<String, JsonElement> key,
+        @NotNull AgentValues.TableColumns columns
+    ) throws DBException, SQLException {
+        Map<String, Object> result = new LinkedHashMap<>(key);
+        if (key.keySet().stream().noneMatch(column -> isMySQLFloat(columns.type(column)))) {
+            return result;
+        }
+        Set<String> rounded = findRoundedColumns(connection, name);
+        List<String> floats = key.keySet().stream().filter(column -> rounded.contains(column) && !key.get(column).isJsonNull()).toList();
+        if (floats.isEmpty()) {
+            return result;
+        }
+        DBSEntity table = findTable(connection, runner, dataSource, name, key.keySet(), floats);
+        List<DBDAttributeValue> values = new ArrayList<>();
+        for (Map.Entry<String, JsonElement> e : key.entrySet()) {
+            DBSEntityAttribute attribute = table.getAttribute(runner.getMonitor(), e.getKey());
+            if (floats.contains(e.getKey())) {
+                try {
+                    values.add(new DBDAttributeValue(attribute, Double.parseDouble(e.getValue().getAsString().trim())));
+                } catch (NumberFormatException | IllegalStateException | UnsupportedOperationException ex) {
+                    throw new AIToolArgumentException("The key's value of the FLOAT column " + e.getKey() + " must be a number");
+                }
+            } else if (e.getValue().isJsonNull()) {
+                values.add(new DBDAttributeValue(attribute, null));
+            } else if (isPlainValue(columns.type(e.getKey())) && e.getValue().isJsonPrimitive()) {
+                values.add(new DBDAttributeValue(attribute, e.getValue().getAsString()));
+            }
+            // Another column is left out: a wrong literal would find no row, and without the column at worst the key is refused
+        }
+        List<DBDAttributeValue> stored = StoredRowKey.find(runner.getSession(), table, values);
+        if (stored == null) {
+            // With the state of the transaction: an earlier key of the call may have changed its row
+            throw new AgentSql.PartialResultException("Several rows of " + name.display() + " show the key's value in the FLOAT column " +
+                String.join(", ", floats) + ": the server rounds FLOAT to six digits in results, so the key does not tell which row is " +
+                "meant. Nothing was changed for this key. Use another unique key of the table. If there is none, read the exact " +
+                "values with SELECT " + floats.getFirst() + " + 0e0 and use runSql with the exact value in WHERE.",
+                null, new JsonObject());
+        }
+        for (int i = 0; i < values.size(); i++) {
+            String column = values.get(i).getAttribute().getName();
+            if (floats.contains(column)) {
+                // Each of these columns was looked up (findTable), so an unchanged value means that no row was found
+                if (stored.get(i) == values.get(i)) {
+                    return null;
+                }
+                result.put(column, stored.get(i).getValue());
+            }
+        }
+        return result;
+    }
+
+    /**
+     * The FLOAT columns without a fixed number of decimals. The server is asked, as the connection's model may be older than the
+     * last ALTER TABLE.
+     */
+    @NotNull
+    private static Set<String> findRoundedColumns(@NotNull Connection connection, @NotNull AgentNames.QName name) throws SQLException {
+        Set<String> result = new HashSet<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? " +
+                "AND DATA_TYPE = 'float' AND COALESCE(NUMERIC_SCALE, 0) = 0")) {
+            statement.setString(1, name.catalog() != null ? name.catalog() : connection.getCatalog());
+            statement.setString(2, name.name());
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    result.add(rs.getString(1));
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * The table in the connection's model, read again when the model does not have the FLOAT columns as the server does.
+     */
+    @NotNull
+    private static DBSEntity findTable(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull DBPDataSource dataSource,
+        @NotNull AgentNames.QName name,
+        @NotNull Set<String> columns,
+        @NotNull List<String> floats
+    ) throws DBException, SQLException {
+        DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
+        DBCExecutionContext context = runner.getSession().getExecutionContext();
+        String catalog = name.catalog() != null ? name.catalog() : connection.getCatalog();
+        DBSEntity table = root == null ? null : AgentModelLookup.find(runner.getMonitor(), dataSource, catalog, null, () -> {
+            if (!(DBUtils.getObjectByPath(runner.getMonitor(), context, root, catalog, null, name.name()) instanceof DBSEntity entity)) {
+                return null;
+            }
+            for (String column : columns) {
+                DBSEntityAttribute attribute = entity.getAttribute(runner.getMonitor(), column);
+                if (attribute == null || !attribute.getName().equals(column) || floats.contains(column)
+                    && !(attribute instanceof DBSAttributeRounded floatColumn && floatColumn.isRoundedInResults())) {
+                    return null;
+                }
+            }
+            return entity;
+        });
+        if (table == null) {
+            throw new DBException("Can't read the columns of " + name.display() + " to find the stored values of its FLOAT key");
+        }
+        return table;
+    }
+
+    private static boolean isMySQLFloat(@NotNull AgentValues.ColumnType type) {
+        return type.mysqlType() != null && type.mysqlType().toLowerCase(Locale.ROOT).startsWith("float");
+    }
+
+    // Written in a statement as the model gives it
+    private static boolean isPlainValue(@NotNull AgentValues.ColumnType type) {
+        return switch (type.jdbcType()) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT, Types.DECIMAL, Types.CHAR, Types.VARCHAR -> true;
+            default -> false;
+        };
     }
 
     private static long countRows(
