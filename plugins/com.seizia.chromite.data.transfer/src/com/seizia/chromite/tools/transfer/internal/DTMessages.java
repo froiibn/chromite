@@ -40,6 +40,8 @@ import org.eclipse.osgi.util.NLS;
  *   (sql_script_task_not_run, _single_session) 추가 (작업 742, docs/chromite/swing-database-tasks.md "스크립트가 도는 세션과 DB")
  * - 2026-12-27 실패한 내보내기가 사용자의 문장을 함께 되돌렸을 때의 문구(database_transfer_producer_user_work_undone) 추가
  *   (작업 769, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-27 대상 테이블을 만들다 취소했을 때의 문구(database_transfer_consumer_target_canceled) 추가
+ *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -143,6 +145,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_rolled_back_rows;
     public static String database_transfer_consumer_rollback_failed;
     public static String database_transfer_consumer_in_doubt;
+    public static String database_transfer_consumer_target_canceled;
     public static String database_transfer_consumer_in_doubt_lost;
     public static String database_transfer_consumer_in_doubt_batch;
     public static String database_transfer_consumer_in_doubt_truncate;

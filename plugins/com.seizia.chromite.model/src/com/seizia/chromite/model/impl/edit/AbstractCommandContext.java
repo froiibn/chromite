@@ -27,6 +27,8 @@ import com.seizia.chromite.model.edit.*;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
@@ -50,6 +52,9 @@ import java.util.*;
  *   못한 문장이 커밋된다 (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  * - 2026-12-27 롤백이 실패해 세션이 수동 커밋으로 남으면 오류가 그것을 말함({@code ModelMessages.error_save_manual_commit}) (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 저장을 취소하면 {@link DBInterruptedException}으로 끝나고 실행하지 않은 명령이 남음. 전에는 반만 실행한 명령을 커밋하고 나머지를
+ *   버린 뒤 다 저장한 것처럼 돌아갔다. DDL을 스스로 커밋하는 DB에서 반만 실행된 명령의 문장도 {@link #getAppliedActions}가 알림
+ *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -101,14 +106,19 @@ public abstract class AbstractCommandContext implements DBECommandContext {
 
     /**
      * The statements {@link #saveChanges} applied to the database since the last save that completed (or the last reset).
-     * After a save that failed partway, also one retried by the error recovery, these are the changes that stay in the
-     * database although the save failed.
+     * After a save that failed or was canceled partway, also one retried by the error recovery, these are the changes that
+     * stay in the database although the save did not complete. The statements that only set up the session and put it back
+     * (initializers, finalizers) are not among those of a command that ran in part.
      */
     @NotNull
     public List<DBEPersistAction> getAppliedActions() {
         return List.copyOf(appliedActions);
     }
 
+    /**
+     * Saves the pending changes. A cancel is noticed between two statements and ends the save as a failure there does, with
+     * {@link DBInterruptedException}: what was not run stays pending. A cancel after the last statement changes nothing.
+     */
     @Override
     public void saveChanges(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         if (!executionContext.isConnected()) {
@@ -186,6 +196,8 @@ public abstract class AbstractCommandContext implements DBECommandContext {
 
     private void executeCommands(DBRProgressMonitor monitor, Map<String, Object> options, DBCTransactionManager txnManager) throws DBException {
         List<CommandQueue> commandQueues = getCommandQueues();
+        // MySQL and Oracle commit each DDL statement, also in a transaction
+        boolean ddlCommits = txnManager != null && txnManager.isDdlCommitting();
 
         // Execute commands
         List<CommandInfo> executedCommands = new ArrayList<>();
@@ -193,10 +205,6 @@ public abstract class AbstractCommandContext implements DBECommandContext {
             for (CommandQueue queue : commandQueues) {
                 // Make list of not-executed commands
                 for (int i = 0; i < queue.commands.size(); i++) {
-                    if (monitor.isCanceled()) {
-                        break;
-                    }
-
                     CommandInfo cmd = queue.commands.get(i);
                     while (cmd.mergedBy != null) {
                         cmd = cmd.mergedBy;
@@ -204,7 +212,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                     if (!cmd.executed) {
                         // Persist changes
                         //if (CommonUtils.isEmpty(cmd.persistActions)) {
-                            DBEPersistAction[] persistActions = cmd.command.getPersistActions(monitor, executionContext, options);
+                            DBEPersistAction[] persistActions = readPersistActions(monitor, cmd.command, options);
                             if (!ArrayUtils.isEmpty(persistActions)) {
                                 cmd.persistActions = new ArrayList<>(persistActions.length);
                                 for (DBEPersistAction action : persistActions) {
@@ -225,8 +233,10 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                     if (persistInfo.executed && actionType == DBEPersistAction.ActionType.NORMAL) {
                                         continue;
                                     }
-                                    if (monitor.isCanceled()) {
-                                        break;
+                                    if (error == null && actionType != DBEPersistAction.ActionType.FINALIZER && monitor.isCanceled()) {
+                                        // The command ran in part: as after a failed statement, only the finalizers still run.
+                                        // They put the session the whole connection shares back (Oracle's current schema)
+                                        error = createCancelError();
                                     }
                                     try {
                                         if (error == null || actionType == DBEPersistAction.ActionType.FINALIZER) {
@@ -251,10 +261,15 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                 }
                                 boolean inTransaction = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
                                 if (error != null) {
-                                    if (!inTransaction) {
-                                        // Without a transaction the statements before the failed one stay; in one, the
-                                        // save rolls them back
-                                        appliedActions.addAll(commandApplied);
+                                    if (!inTransaction || ddlCommits) {
+                                        // The statements before the failed one or the cancel stay; in a transaction that
+                                        // holds DDL, the save rolls them back
+                                        for (DBEPersistAction action : commandApplied) {
+                                            if (action.getType() != DBEPersistAction.ActionType.INITIALIZER
+                                                && action.getType() != DBEPersistAction.ActionType.FINALIZER) {
+                                                appliedActions.add(action);
+                                            }
+                                        }
                                     }
                                     throw error;
                                 }
@@ -293,7 +308,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
             // If everything went well then there should be nothing to do else.
             // But some commands may still remain in queue if they merged each other
             // (e.g. create + delete of the same entity produce 2 commands and zero actions).
-            // There were no exceptions during save so we assume that everything went well
+            // There were no exceptions during save (a cancel is one) so we assume that everything went well
             commands.clear();
             userParams.clear();
             appliedActions.clear();
@@ -339,6 +354,41 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                 listener.onSave();
             }
         }
+    }
+
+    /**
+     * The statements of a command that is about to run. After a cancel nothing may run any more: they are read only to know
+     * whether the command has any (some commands only make up others, and leave nothing undone), with a monitor of its own,
+     * because a read with the canceled one may be cut short.
+     *
+     * @throws DBInterruptedException the save was canceled before this command
+     */
+    @Nullable
+    private DBEPersistAction[] readPersistActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBECommand<?> command,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        if (!monitor.isCanceled()) {
+            DBEPersistAction[] persistActions = command.getPersistActions(monitor, executionContext, options);
+            if (!monitor.isCanceled()) {
+                return persistActions;
+            }
+        }
+        DBEPersistAction[] persistActions = command.getPersistActions(new VoidProgressMonitor(), executionContext, options);
+        if (persistActions != null) {
+            for (DBEPersistAction action : persistActions) {
+                if (action.getType() != DBEPersistAction.ActionType.COMMENT) {
+                    throw createCancelError();
+                }
+            }
+        }
+        return persistActions;
+    }
+
+    @NotNull
+    private static DBInterruptedException createCancelError() {
+        return new DBInterruptedException("The save was canceled");
     }
 
     @Override

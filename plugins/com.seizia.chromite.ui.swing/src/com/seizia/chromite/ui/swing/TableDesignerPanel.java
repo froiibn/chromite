@@ -122,6 +122,8 @@ import java.util.Set;
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 상태와 추가 단추의 도움말이 정책을 말함 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-27 연결이 끊긴 저장의 글을 가름 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 일부만 적용하고 취소된 저장을 {@link ScriptPreviewDialog#showCanceled}로 알림. 테이블은 알린 뒤에 다시 읽음 (작업 837,
+ *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -617,9 +619,15 @@ final class TableDesignerPanel extends JPanel {
      * Reads the grids again.
      */
     void reload() {
+        reload(monitor -> {});
+    }
+
+    private void reload(@NotNull DesignTask before) {
         try {
-            apply(ProgressDialog.runTask(NLS.bind(ToolsMessages.designer_progress_read, session.getTable().getName()),
-                monitor -> readSnapshot(monitor, session)));
+            apply(ProgressDialog.runTask(NLS.bind(ToolsMessages.designer_progress_read, session.getTable().getName()), monitor -> {
+                before.run(monitor);
+                return readSnapshot(monitor, session);
+            }));
         } catch (DBInterruptedException e) {
             // Canceled: keep what is shown
         } catch (DBException e) {
@@ -891,18 +899,30 @@ final class TableDesignerPanel extends JPanel {
         try {
             apply(ProgressDialog.runTask(NLS.bind(ToolsMessages.designer_progress_save, session.getTable().getName()), monitor -> {
                 session.save(monitor);
-                return readSnapshot(monitor, session);
+                Snapshot snapshot = readSnapshot(monitor, session);
+                TableDesignSession.checkReadCanceled(monitor);
+                return snapshot;
             }));
             return true;
         } catch (DBInterruptedException e) {
-            reload();
-            return false;
+            if (session.isDirty()) {
+                // Canceled before a statement was applied: the changes stay pending
+                reload();
+                return false;
+            }
+            // Everything was saved, and the cancel came while the table was read again
+            reload(session::readSaved);
+            return true;
         } catch (TableDesignSession.PartialSaveException e) {
-            // Part of the script is in the database: say which part, the grids now show the table read again
-            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(
-                e.isAnswerLost() ? ToolsMessages.designer_error_save_partial_lost : ToolsMessages.designer_error_save_partial,
-                new Object[]{session.getTable().getName(), e.getAppliedScript().strip(), e.getNotAppliedScript().strip()}), e.getCause());
-            reload();
+            // Part of the script is in the database: say which part, then show the table as the database has it
+            if (ErrorText.isUserCancel(e.getCause())) {
+                ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, e.getAppliedScript(), e.getNotAppliedScript());
+            } else {
+                DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(
+                    e.isAnswerLost() ? ToolsMessages.designer_error_save_partial_lost : ToolsMessages.designer_error_save_partial,
+                    new Object[]{session.getTable().getName(), e.getAppliedScript().strip(), e.getNotAppliedScript().strip()}), e.getCause());
+            }
+            reload(session::readSaved);
             return false;
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(ToolsMessages.designer_error_save, session.getTable().getName()), e);

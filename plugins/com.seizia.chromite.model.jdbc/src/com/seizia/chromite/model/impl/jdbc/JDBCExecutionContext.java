@@ -190,6 +190,7 @@ import java.util.function.Predicate;
  *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@link #setSavepoint}이 저장점을 쿼리 관리자에 알림: 그 저장점까지의 롤백만 알려져, 쿼리 기록이 어느 문장부터 롤백됐는지 알 수 없었다
  *   (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
+ * - 2026-12-27 {@link #isDdlCommitting} (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -1492,6 +1493,16 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         } catch (Throwable e) {
             log.debug("Error determining DDL transaction behavior", e);
             return DBCDDLTransactionBehavior.TRANSACTIONAL;
+        }
+    }
+
+    @Override
+    public boolean isDdlCommitting() {
+        try {
+            return this.getConnection().getMetaData().dataDefinitionCausesTransactionCommit();
+        } catch (Throwable e) {
+            log.debug("Error determining whether DDL commits", e);
+            return false;
         }
     }
 

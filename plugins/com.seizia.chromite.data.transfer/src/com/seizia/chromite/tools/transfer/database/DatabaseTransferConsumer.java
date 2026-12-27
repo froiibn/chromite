@@ -46,6 +46,7 @@ import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import com.seizia.chromite.model.task.DBTTask;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import com.seizia.chromite.runtime.ui.DBPPlatformUI;
@@ -58,6 +59,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -108,6 +110,7 @@ import java.util.Map;
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
  * - 2026-12-27 {@code stopWhenOutcomeUnknown}: 시간이 다 된 커밋도 답이 오지 않은 커밋으로 보고, 행이 없는 커밋(테이블 비우기만)도 롤백했다고 알리지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 대상 테이블을 만들다 취소하면 만든 문장과 하지 않은 문장을 알림 (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -1227,11 +1230,21 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     private void executeDDLWithScript(
-        @NotNull DBCSession session, @NotNull DBEPersistAction[] actions, @NotNull String messagePrefix) throws DBCException {
+        @NotNull DBCSession session, @NotNull DBEPersistAction[] actions, @NotNull String messagePrefix) throws DBException {
+        int applied;
         try {
-            DatabaseTransferUtils.executeDDL(session, actions);
+            applied = DatabaseTransferUtils.executeDDL(session, actions);
         } catch (DBException e) {
             throw new DBCException(messagePrefix + "\n" + SQLUtils.generateScript(session.getDataSource(), actions, false), e);
+        }
+        if (applied < actions.length) {
+            if (applied == 0) {
+                throw new DBInterruptedException("Canceled before the target table was created or updated");
+            }
+            // An unfinished target table stays in the database: a cancel that does not say so would hide it
+            throw new DBCException(NLS.bind(DTMessages.database_transfer_consumer_target_canceled,
+                SQLUtils.generateScript(session.getDataSource(), Arrays.copyOf(actions, applied), false).strip(),
+                SQLUtils.generateScript(session.getDataSource(), Arrays.copyOfRange(actions, applied, actions.length), false).strip()));
         }
     }
 
