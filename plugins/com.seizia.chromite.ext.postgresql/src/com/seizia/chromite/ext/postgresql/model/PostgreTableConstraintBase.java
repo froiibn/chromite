@@ -32,6 +32,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -53,6 +54,8 @@ import java.util.Map;
  *   보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
  * - 2026-12-19 Chromite: OID로 정의를 찾지 못하면 오류. 서버가 준 NULL이 글 "null"이 되어 DDL 탭과 테이블 DDL에 {@code CONSTRAINT 이름 null}이
  *   나왔다 (결함 503, docs/chromite/postgresql-ddl-after-rename.md)
+ * - 2026-12-27 Chromite: 여러 행에 맞을 수 있는지는 키의 인덱스가 답함({@link #canMatchSeveralRows}). 유효하지 않은 것은 인덱스에만 적혀 있다
+ *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableConstraintColumn> extends JDBCTableConstraint<PostgreTableBase, COLUMN>
         implements PostgreObject, PostgreScriptObject, DBPInheritedObject, DBPNamedObject2 {
@@ -167,6 +170,19 @@ public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableCons
     //@Property(viewable = true, order = 12)
     public PostgreIndex getIndex(DBRProgressMonitor monitor) throws DBException {
         return indexId == 0 ? null : getTable().getSchema().getIndex(monitor, indexId);
+    }
+
+    /**
+     * The indexes of the table, not of the schema ({@link #getIndex}): those are read when the row key is chosen.
+     */
+    @Override
+    public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) throws DBException {
+        for (DBSTableIndex index : CommonUtils.safeCollection(getTable().getIndexes(monitor))) {
+            if (index instanceof PostgreIndex keyIndex && keyIndex.getObjectId() == indexId) {
+                return keyIndex.canMatchSeveralRows(monitor);
+            }
+        }
+        return false;
     }
 
     @Override

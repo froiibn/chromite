@@ -49,6 +49,8 @@ import java.util.List;
  *   테이블 디자이너가 열을 바꾸며 다시 만든 키의 내림차순 열이 오름차순으로 만들어졌다 (결함 609, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  * - 2026-12-20 Chromite: 키의 인덱스를 모델 훅 {@link #getKeyIndex}로도 알림. 스키마 비교가 키의 클러스터형을 비교하고 키를 이 드라이버의 선언으로
  *   쓴다 (결함 613, docs/chromite/schema-compare.md "키의 클러스터형")
+ * - 2026-12-27 Chromite: 여러 행에 맞을 수 있는지는 키의 인덱스가 답함({@link #canMatchSeveralRows}). 인덱스를 꺼도 키의 카탈로그
+ *   ({@code sys.key_constraints.is_enforced})는 켜진 채다 (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableBase, DBSTableConstraintColumn> {
     private final SQLServerTableIndex index;
@@ -77,6 +79,11 @@ public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableB
     @Override
     public SQLServerTableIndex getKeyIndex() {
         return index;
+    }
+
+    @Override
+    public boolean canMatchSeveralRows(@NotNull DBRProgressMonitor monitor) {
+        return index != null && index.canMatchSeveralRows(monitor);
     }
 
     /**

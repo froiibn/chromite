@@ -114,6 +114,9 @@ import java.util.TreeSet;
  *   (작업 783, docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
  * - 2026-12-27 파티션과 INHERITS의 상속 연결을 열이 없는 외래 키로 보아 실패하던 것을 고침. 파티션마다 있는 같은 키는 한 번만 따르고,
  *   상속하는 테이블이 있으면 거절함 (작업 819, docs/chromite/swing-grid-editing.md "파티션과 상속하는 테이블")
+ * - 2026-12-27 자식 행은 기본 키로 찾고({@link #getIdentity}), 기본 키가 한 행을 보장하지 않거나 값이 NULL이거나 다른 키로 찾았으면 문을
+ *   표시함({@link #isOneRowKey}). 기본 키가 있어도 다른 고유 인덱스(부분 인덱스일 수 있음)로 찾고 세지 않았고, 꺼진 기본 키도 세지 않아 다른
+ *   부모의 자식 행까지 지울 수 있었다 (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  */
 final class DeleteCascadePlanner {
 
@@ -126,7 +129,7 @@ final class DeleteCascadePlanner {
      * @param rootRow   for a child row: the index of the deleted result row it was found under
      * @param entity    the table of a child row
      * @param keys      the WHERE columns and values of a child row's statement
-     * @param keyChecked the keys are a unique key of the child table other than its primary key
+     * @param keyChecked the keys are a unique key of the child table that may match several rows
      * @param comment   comment line before the statement in a script, or null
      */
     record PlannedDelete(
@@ -481,7 +484,7 @@ final class DeleteCascadePlanner {
                 }
                 lastGroup = group;
                 // Only a child row found by its unique key has the values that were read
-                boolean keyChecked = node.rootIndex < 0 && !node.values.isEmpty() && !hasPrimaryKey(monitor, node.entity);
+                boolean keyChecked = node.rootIndex < 0 && !node.values.isEmpty() && !isOneRowKey(monitor, node);
                 result.add(new PlannedDelete(
                     node.rootIndex, node.rootRow, node.rootIndex >= 0 ? null : node.entity, node.keys, keyChecked, comment));
                 for (Node parent : node.parents) {
@@ -564,19 +567,51 @@ final class DeleteCascadePlanner {
         String table = getTableName(entity);
         List<DBSEntityAttribute> identity = identities.get(table);
         if (identity == null) {
-            identity = new ArrayList<>(DBUtils.getBestTableIdentifier(monitor, entity));
+            // The best identifier may be another unique index than the primary key's, and hold for a part of the rows only
+            DBSEntityReferrer primaryKey = getPrimaryKey(monitor, entity);
+            identity = new ArrayList<>(primaryKey != null
+                ? DBUtils.getEntityAttributes(monitor, primaryKey)
+                : DBUtils.getBestTableIdentifier(monitor, entity));
             identities.put(table, identity);
         }
         return identity;
     }
 
     /**
-     * The table's identity ({@link #getIdentity}) is its primary key.
+     * The keys of a child row are the primary key of its table, the database holds that key for one row, and no value is
+     * NULL. The rows of the result's own table are found by the result's key, which may be another unique key.
      */
-    private static boolean hasPrimaryKey(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) throws DBException {
+    private static boolean isOneRowKey(@NotNull DBRProgressMonitor monitor, @NotNull Node node) throws DBException {
+        DBSEntityReferrer primaryKey = getPrimaryKey(monitor, node.entity);
+        if (primaryKey == null || node.keys.stream().anyMatch(key -> DBUtils.isNullValue(key.getValue()))) {
+            return false;
+        }
+        Set<String> keyColumns = new TreeSet<>();
+        for (DBDAttributeValue key : node.keys) {
+            keyColumns.add(key.getAttribute().getName());
+        }
+        Set<String> primaryColumns = new TreeSet<>();
+        for (DBSEntityAttribute attribute : DBUtils.getEntityAttributes(monitor, primaryKey)) {
+            primaryColumns.add(attribute.getName());
+        }
+        return primaryColumns.equals(keyColumns) && !primaryKey.canMatchSeveralRows(monitor);
+    }
+
+    /**
+     * The primary key of the table if it names its rows, or null.
+     */
+    @Nullable
+    private static DBSEntityReferrer getPrimaryKey(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) throws DBException {
         Collection<? extends DBSEntityConstraint> constraints = entity.getConstraints(monitor);
-        return constraints != null
-            && constraints.stream().anyMatch(constraint -> constraint.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY);
+        if (constraints != null) {
+            for (DBSEntityConstraint constraint : constraints) {
+                if (constraint.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY && constraint instanceof DBSEntityReferrer primaryKey
+                    && DBUtils.isIdentifierConstraint(monitor, constraint)) {
+                    return primaryKey;
+                }
+            }
+        }
+        return null;
     }
 
     /**

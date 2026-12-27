@@ -103,6 +103,9 @@ import java.util.StringJoiner;
  *   보지 않는 것은 SQL Server가 트리거가 바꾼 행 수를 먼저 돌려주기 때문이다 (작업 798, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-27 상속하는 테이블이 있는 테이블({@link DBSDataManipulator#FEATURE_DATA_INHERITED_ROWS})은 기본 키의 행 수도 셈. PostgreSQL의 기본 키는
  *   INHERITS로 상속하는 테이블의 행에 걸리지 않아, 한 행을 고치거나 지우면 같은 키 값의 상속 행까지 바뀌었다 (작업 820, 같은 문서)
+ * - 2026-12-27 기본 키라도 값이 NULL이거나 DB가 한 행을 보장하지 않으면({@link DBSEntityConstraint#canMatchSeveralRows}) 행 수를 셈. 꺼진
+ *   제약 조건, 유효하지 않은 인덱스, 비교가 더 느슨한 콜레이션의 기본 키로 고치거나 지우면 다른 행까지 바뀌었다. 첫 문장 앞의 일(되돌리기
+ *   스크립트의 읽기)이 그런 키 때문에 실패하면 그 오류 대신 키의 오류를 알림({@link #findKeyError}) (작업 828, 같은 문서)
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -229,7 +232,6 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
 
                 DBSEntity table = rowIdentifier.getEntity();
                 T statement = getDataStatementInfo(DBSManipulationType.UPDATE, row, table);
-                statement.setKeyChecked(isKeyChecked(rowIdentifier));
 
                 for (DBDAttributeBinding changedAttr : changedAttrsForTable) {
                     if (!isVirtualColumn(changedAttr)) {
@@ -257,6 +259,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                     }
                     statement.getKeyAttributes().add(new DBDAttributeValue(metaColumn, keyValue));
                 }
+                statement.setKeyChecked(isKeyChecked(monitor, rowIdentifier, statement.getKeyAttributes()));
                 updateStatements.add(statement);
             }
         }
@@ -337,11 +340,11 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         for (R row : deletedRows) {
             loadFinalRowValues(row);
             T statement = getDataStatementInfo(DBSManipulationType.DELETE, row, rowIdentifier.getEntity());
-            statement.setKeyChecked(isKeyChecked(rowIdentifier));
             List<DBDAttributeBinding> keyColumns = rowIdentifier.getAttributes();
             for (DBDAttributeBinding binding : keyColumns) {
                 statement.getKeyAttributes().add(getDeleteKeyAttributeValue(binding, row));
             }
+            statement.setKeyChecked(isKeyChecked(monitor, rowIdentifier, statement.getKeyAttributes()));
             deleteStatements.add(statement);
         }
 
@@ -355,17 +358,25 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
 
     /**
      * A unique index or constraint of the database other than the primary key, or also the primary key when statements on
-     * the table reach rows it does not cover. The columns of a virtual key are the user's choice, and several rows may
-     * share them.
+     * the table reach rows it does not cover, when it does not hold for one row ({@link DBSEntityConstraint#canMatchSeveralRows})
+     * or when a value of it is NULL (SQLite takes several NULLs in a primary key). The columns of a virtual key are the user's
+     * choice, and several rows may share them.
      */
-    private static boolean isKeyChecked(@NotNull DBDRowIdentifier rowIdentifier) {
+    private static boolean isKeyChecked(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBDRowIdentifier rowIdentifier,
+        @NotNull List<DBDAttributeValue> keyValues
+    ) throws DBException {
         DBSEntityConstraint key = rowIdentifier.getUniqueKey();
         if (!(key instanceof DBSEntityReferrer) || key instanceof DBVEntityConstraint || key instanceof DBDPseudoReferrer) {
             return false;
         }
         boolean primary = key.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY || key instanceof DBSTableIndex index && index.isPrimary();
-        return !primary || rowIdentifier.getEntity() instanceof DBSDataManipulator manipulator
-            && manipulator.isFeatureSupported(DBSDataManipulator.FEATURE_DATA_INHERITED_ROWS);
+        return !primary
+            || rowIdentifier.getEntity() instanceof DBSDataManipulator manipulator
+                && manipulator.isFeatureSupported(DBSDataManipulator.FEATURE_DATA_INHERITED_ROWS)
+            || key.canMatchSeveralRows(monitor)
+            || keyValues.stream().anyMatch(keyValue -> DBUtils.isNullValue(keyValue.getValue()));
     }
 
     /**
@@ -555,8 +566,9 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 try {
                     beforeStatements(session);
                 } catch (DBException | RuntimeException e) {
+                    DBException keyError = findKeyError(session);
                     rollbackChanges(session, false);
-                    return e;
+                    return keyError == null ? e : keyError;
                 }
             }
             for (DBDDataStatementInfo statement : deleteStatements) {
@@ -739,7 +751,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         boolean generateScript
     ) throws DBException {
         if (!generateScript && statement.isKeyChecked()) {
-            checkKey(session, statement);
+            DBException keyError = checkKey(session, statement);
+            if (keyError != null) {
+                throw keyError;
+            }
         }
         for (int i = 0; i < statement.getKeyAttributes().size(); i++) {
             if (DBUtils.isNullValue(statement.getKeyAttributes().get(i).getValue())) {
@@ -761,14 +776,40 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     }
 
     /**
-     * Fails when the key of the row to change matches several rows. The index may be unique only for a part of the rows
-     * (a partial index), or by other rules than the comparison in WHERE (another collation, NULL values). A primary key
-     * does not cover the rows of tables that inherit from the table.
+     * The error of the first statement whose key matches several rows, or null. The work before the statements (the undo
+     * script reads the rows by the same keys) fails on such a key too, without telling the rows it matches.
      */
-    private void checkKey(@NotNull DBCSession session, @NotNull DBDDataStatementInfo statement) throws DBException {
+    @Nullable
+    private DBException findKeyError(@NotNull DBCSession session) {
+        try {
+            for (List<T> statements : List.of(deleteStatements, updateStatements)) {
+                for (T statement : statements) {
+                    if (session.getProgressMonitor().isCanceled()) {
+                        return null;
+                    }
+                    DBException keyError = statement.isKeyChecked() ? checkKey(session, statement) : null;
+                    if (keyError != null) {
+                        return keyError;
+                    }
+                }
+            }
+        } catch (DBException e) {
+            // The error of the work before the statements may have ended the transaction (PostgreSQL): that one is told
+            log.debug("Can't check the keys of the rows to change", e);
+        }
+        return null;
+    }
+
+    /**
+     * The error when the key of the row to change matches several rows, null when it matches one. The index may be unique only for a part of the rows
+     * (a partial index), or by other rules than the comparison in WHERE (another collation, NULL values). A primary key
+     * does not cover the rows of tables that inherit from the table, and may not be held by the database (disabled).
+     */
+    @Nullable
+    private DBException checkKey(@NotNull DBCSession session, @NotNull DBDDataStatementInfo statement) throws DBException {
         if (!(statement.getEntity() instanceof DBSDataContainer container)
             || !container.isFeatureSupported(DBSDataContainer.FEATURE_DATA_COUNT)) {
-            return;
+            return null;
         }
         List<DBDAttributeConstraint> constraints = new ArrayList<>();
         StringJoiner keyColumns = new StringJoiner(", ");
@@ -793,9 +834,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 countSession, new DBDDataFilter(constraints), DBSDataContainer.FLAG_NONE);
         }
         if (count > 1) {
-            throw new DBCException(NLS.bind(DataMessages.controls_resultset_key_not_unique,
+            return new DBCException(NLS.bind(DataMessages.controls_resultset_key_not_unique,
                 new Object[]{count, statement.getEntity().getName(), keyColumns}));
         }
+        return null;
     }
 
     private void processStatementChanges(@NotNull DBDDataStatementInfo statement) {
