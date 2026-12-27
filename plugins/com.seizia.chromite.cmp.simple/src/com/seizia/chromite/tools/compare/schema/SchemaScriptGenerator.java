@@ -25,6 +25,7 @@ import com.seizia.chromite.ext.generic.model.GenericTableForeignKeyColumnTable;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPNamedObject;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.DBPScriptObject;
@@ -47,6 +48,8 @@ import com.seizia.chromite.model.impl.sql.edit.struct.SQLCreateTableKeys;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSAttributeCollation;
+import com.seizia.chromite.model.struct.DBSCollationProvider;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAssociation;
@@ -174,6 +177,10 @@ import java.util.regex.Pattern;
  *     <li>새 테이블이 놓이는 곳: 같은 종류 DB에서는 원본 테이블을 {@code SQLTableManager.OPTION_STORAGE_SOURCE}로 대상 관리자에 넘겨, 관리자가
  *     원본이 놓인 곳(SQL Server 파티션 구성표와 분할 열, 파일 그룹, {@code TEXTIMAGE_ON})에 만든다. 이름은 데이터베이스의 것이라 대상 DB에 같은
  *     이름이 있어야 한다. 파티션 함수·구성표·파일 그룹은 만들지 않는다(없으면 서버가 그 이름으로 거부한다, 1921).</li>
+ *     <li>열의 정렬 규칙({@link DBSAttributeCollation}: MySQL·MariaDB는 문자 집합까지, SQL Server): 같은 종류 DB의 새 열에 원본의 것을 넣는다.
+ *     대상의 기본값을 말해 주는 드라이버(SQL Server)에서는 그것과 다를 때만 쓴다. 대상에 없으면 드라이버가 고른 것과 원본의 이름을 주석으로
+ *     남긴다. 이미 있는 열은 MySQL·MariaDB만 바꾼다. SQL Server는 열에 걸린 제약 조건과 인덱스가 바꾸기를 막아 주석만 남긴다.
+ *     다른 종류 DB에서는 이름이 통하지 않아 대상의 기본값을 쓰고 테이블마다 주석 하나를 남긴다.</li>
  *     <li>다른 종류 DB의 기본값은 리터럴(숫자, 문자열)만 옮긴다. 함수식({@code now()} 등)은 대상 DB에 없을 수 있어 주석을 남긴다.</li>
  *     <li>설명({@link #changeDescription}): 대상 객체의 설명 속성({@link SchemaComparer#DESCRIPTION_PROPERTIES})을 같은 방법으로 원본 값(없으면
  *     빈 값)으로 바꿔 관리자가 DB의 문장을 쓰게 한다(SQL Server {@code sp_add/update/dropextendedproperty}, PostgreSQL·Oracle
@@ -253,6 +260,8 @@ import java.util.regex.Pattern;
  *   테이블이 두 번 나와 {@code DROP TABLE}이 두 번 쓰였다(작업 744, docs/chromite/schema-compare.md "모델을 바꾸지 않는 스크립트 만들기")
  * - 2026-12-27 MySQL·MariaDB의 생성 열을 새로 만들 때 종류와 식을 옮김. 전에는 보통 열로 만들었다
  *   (작업 845, docs/chromite/mysql-generated-columns.md)
+ * - 2026-12-27 열의 문자 집합과 정렬 규칙을 옮김({@link #defineCollation}, {@link #changeCollation}). 전에는 알리지 않고 대상의 기본값으로 만들어,
+ *   SQL Server에서는 한글이 오류 없이 {@code ?}로 저장되었다 (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  */
 public final class SchemaScriptGenerator {
 
@@ -265,6 +274,13 @@ public final class SchemaScriptGenerator {
     private static final String PROP_PRECISION = "precision"; //$NON-NLS-1$
     private static final String PROP_SCALE = "scale"; //$NON-NLS-1$
     private static final String PROP_REQUIRED = "required"; //$NON-NLS-1$
+    // The collation of a MySQL column (an object), which its MODIFY COLUMN writes with the character set
+    private static final String PROP_COLLATION = "collation"; //$NON-NLS-1$
+    private static final String PROP_CHARSET = "charset"; //$NON-NLS-1$
+    // The character sets of MySQL and MariaDB that have every character of the others
+    private static final Set<String> FULL_CHARSETS = Set.of("utf8mb4", "utf16", "utf16le", "utf32", "gb18030"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    // The collation of a SQL Server column (its name)
+    private static final String PROP_COLLATION_NAME = "collationName"; //$NON-NLS-1$
     private static final String PROP_DEFAULT_VALUE = "defaultValue"; //$NON-NLS-1$
     private static final String CLAUSE_PRIMARY_KEY = "PRIMARY KEY"; //$NON-NLS-1$
     private static final String CLAUSE_UNIQUE = "UNIQUE"; //$NON-NLS-1$
@@ -438,6 +454,10 @@ public final class SchemaScriptGenerator {
      */
     private final Map<String, Boolean> targetTypes = new HashMap<>();
     /**
+     * The tables with a note that their text columns get the target's default collation.
+     */
+    private final Set<DBSEntity> tablesOfDefaultCollation = Collections.newSetFromMap(new IdentityHashMap<>());
+    /**
      * The target tables whose columns or primary key the selected items drop or change, or that they drop
      * ({@link #getTablesChanged}): a view that reads one can't stay in place while the script changes it.
      */
@@ -517,6 +537,25 @@ public final class SchemaScriptGenerator {
             }
         }
         return tables;
+    }
+
+    /**
+     * Whether the script has a statement for a column's collation ({@link #changeCollation}): not when it is the same, not on SQL Server, and not
+     * when the column has already what the target has in its place.
+     */
+    private boolean isCollationChanged(@NotNull SchemaCompareItem item) throws DBException {
+        if (item.getDifferences().stream().noneMatch(d -> d.property() == SchemaCompareItem.Property.COLLATION)) {
+            return false;
+        }
+        DBSEntityAttribute targetColumn = (DBSEntityAttribute) item.getTarget();
+        PropertySourceEditable properties = new PropertySourceEditable(newContext(), targetColumn, targetColumn);
+        DBSEntityAttribute lookup = getEditableProperty(properties, targetColumn, PROP_COLLATION) == null
+            ? null : createColumn(targetColumn.getParentObject());
+        if (lookup == null) {
+            return false;
+        }
+        defineCollation(lookup, targetColumn.getParentObject(), (DBSEntityAttribute) item.getSource(), new ArrayList<>());
+        return !String.valueOf(SchemaComparer.getCollationName(targetColumn)).equalsIgnoreCase(SchemaComparer.getCollationName(lookup));
     }
 
     private static boolean changesTable(@NotNull SchemaCompareItem child) {
@@ -1308,6 +1347,7 @@ public final class SchemaScriptGenerator {
             }
             typed2.setRequired(sourceColumn.isRequired());
         }
+        defineCollation(column, table, sourceColumn, notes);
         String defaultValue = getTargetDefault(table, sourceColumn, notes);
         if (defaultValue != null) {
             setProperty(new PropertySourceEditable(context, column, column), column, PROP_DEFAULT_VALUE, defaultValue);
@@ -1320,6 +1360,44 @@ public final class SchemaScriptGenerator {
         }
         defineAutoGeneration(context, column, table, sourceColumn, notes, pending);
         return true;
+    }
+
+    /**
+     * Gives a new column the source column's collation. A note when the target doesn't have it, and one for each table
+     * between database types: their collations have other names, so its text columns keep the target's default.
+     */
+    private void defineCollation(
+        @NotNull DBSEntityAttribute column,
+        @NotNull DBSEntity table,
+        @NotNull DBSEntityAttribute sourceColumn,
+        @NotNull List<DBEPersistAction> notes
+    ) {
+        if (!result.isSameDialect()) {
+            if (sourceColumn.getDataKind() == DBPDataKind.STRING && tablesOfDefaultCollation.add(table)) {
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_collation_target_default, table.getName())));
+            }
+            return;
+        }
+        String collation = SchemaComparer.getCollationName(sourceColumn);
+        if (collation == null || !(column instanceof DBSAttributeCollation collated)) {
+            return;
+        }
+        DBSCollationProvider provider = result.getTarget() instanceof DBSCollationProvider container
+            ? container : DBUtils.getParentOfType(DBSCollationProvider.class, result.getTarget());
+        if (provider != null && collation.equalsIgnoreCase(provider.getDefaultCollation())) {
+            return;
+        }
+        if (provider == null || provider.isCollationSupported(monitor, collation)) {
+            collated.setCollationName(collation);
+        }
+        String found = collated.getCollationName();
+        if (collation.equalsIgnoreCase(found)) {
+            return;
+        }
+        String name = table.getName() + "." + sourceColumn.getName(); //$NON-NLS-1$
+        notes.add(comment(found == null
+            ? NLS.bind(SchemaCompareMessages.script_collation_not_found_default, name, collation)
+            : NLS.bind(SchemaCompareMessages.script_collation_not_found, new Object[] {name, collation, found})));
     }
 
     /**
@@ -1523,6 +1601,7 @@ public final class SchemaScriptGenerator {
         for (SchemaCompareItem.Difference difference : item.getDifferences()) {
             switch (difference.property()) {
                 case TYPE -> {
+                    boolean text = targetColumn.getDataKind() == DBPDataKind.STRING;
                     // A user type is looked up on a new column of the target table, set as a new column's type is
                     String schemaType = getTargetSchemaType(sourceColumn);
                     DBSEntityAttribute lookup = schemaType == null ? null : createColumn(targetColumn.getParentObject());
@@ -1532,8 +1611,12 @@ public final class SchemaScriptGenerator {
                     } else if ((schemaType != null && lookup == null) || !setColumnType(properties, sourceColumn, targetColumn,
                         lookup == null ? null : ((DBSTypedObjectEx) lookup).getDataType())) {
                         notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_type, getNoteName(targetColumn))));
+                    } else if (SchemaComparer.getCollationName(targetColumn) == null && (result.isSameDialect() || !text)) {
+                        // A column that becomes text
+                        setCollation(properties, sourceColumn, targetColumn, List.of(PROP_COLLATION, PROP_COLLATION_NAME), notes);
                     }
                 }
+                case COLLATION -> changeCollation(properties, sourceColumn, targetColumn, notes);
                 case NULLABLE -> {
                     setProperty(properties, targetColumn, PROP_REQUIRED, sourceColumn.isRequired());
                     changedClauses.add(CLAUSE_NOT_NULL);
@@ -1569,6 +1652,65 @@ public final class SchemaScriptGenerator {
             changeAutoGeneration(sourceColumn, targetColumn, notes);
         }
         columns.addAll(notes);
+    }
+
+    /**
+     * Changes the collation of a column that has one, on MySQL and MariaDB with its character set. SQL Server gets a note: it
+     * refuses the change while a key, an index or a constraint uses the column.
+     */
+    private void changeCollation(
+        @NotNull PropertySourceEditable properties,
+        @NotNull DBSEntityAttribute sourceColumn,
+        @NotNull DBSEntityAttribute targetColumn,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        String name = targetColumn.getParentObject().getName() + "." + targetColumn.getName(); //$NON-NLS-1$
+        if (getEditableProperty(properties, targetColumn, PROP_COLLATION) == null) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_collation, new Object[] {name,
+                SchemaComparer.getCollationName(targetColumn), SchemaComparer.getCollationName(sourceColumn)})));
+            return;
+        }
+        String oldCharset = getCharsetName(targetColumn);
+        setCollation(properties, sourceColumn, targetColumn, List.of(PROP_COLLATION), notes);
+        String newCharset = getCharsetName(targetColumn);
+        if (newCharset != null && !newCharset.equals(oldCharset)) {
+            notes.add(comment(NLS.bind(FULL_CHARSETS.contains(newCharset) ? SchemaCompareMessages.script_charset_widened
+                : SchemaCompareMessages.script_charset_narrowed, new Object[] {name, oldCharset, newCharset})));
+        }
+    }
+
+    @Nullable
+    private String getCharsetName(@NotNull DBSEntityAttribute column) {
+        return SchemaComparer.readProperty(monitor, column, List.of(PROP_CHARSET)) instanceof DBPNamedObject charset ? charset.getName() : null;
+    }
+
+    /**
+     * Sets an existing column's collation to what a new column of the table would get ({@link #defineCollation}).
+     *
+     * @param ids the driver's property is one of these
+     */
+    private void setCollation(
+        @NotNull PropertySourceEditable properties,
+        @NotNull DBSEntityAttribute sourceColumn,
+        @NotNull DBSEntityAttribute targetColumn,
+        @NotNull List<String> ids,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        DBSEntityAttribute lookup = createColumn(targetColumn.getParentObject());
+        if (lookup == null) {
+            return;
+        }
+        defineCollation(lookup, targetColumn.getParentObject(), sourceColumn, notes);
+        String collation = SchemaComparer.getCollationName(lookup);
+        if (collation == null || collation.equalsIgnoreCase(SchemaComparer.getCollationName(targetColumn))) {
+            return;
+        }
+        Object value = SchemaComparer.readProperty(monitor, lookup, ids);
+        for (String id : ids) {
+            if (setProperty(properties, targetColumn, id, value)) {
+                return;
+            }
+        }
     }
 
     /**
@@ -2020,8 +2162,10 @@ public final class SchemaScriptGenerator {
                         }
                     }
                     case COLUMN -> {
-                        // A column the script drops, or whose type it changes; a nullability change passes under a foreign key
-                        if (kept && child.getDifferences().stream().noneMatch(d -> d.property() == SchemaCompareItem.Property.TYPE)) {
+                        // A column the script drops, or whose type or collation it changes; a nullability change passes under a
+                        // foreign key
+                        if (kept && child.getDifferences().stream().noneMatch(d -> d.property() == SchemaCompareItem.Property.TYPE)
+                            && !isCollationChanged(child)) {
                             continue;
                         }
                         String column = child.getTarget().getName().toLowerCase(Locale.ROOT);

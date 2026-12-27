@@ -69,13 +69,19 @@ import java.util.Map;
  *   정렬 규칙이 바뀌었다 (작업 873, docs/chromite/model-fixes.md "MySQL·MariaDB 열의 문자 집합 바꾸기를 취소하기")
  * - 2026-12-27 앱의 목록에 없는 정렬 규칙도 서버가 알려 준 이름으로 가짐({@link #readCollation}): 열을 고치는 문장에서 빠지면 서버가 열을 테이블의
  *   문자 집합으로 바꾼다 (작업 876, docs/chromite/model-fixes.md "MariaDB의 uca1400 정렬 규칙")
+ * - 2026-12-27 다른 서버에서 온 정렬 규칙의 이름을 받음({@link #setCollationName}): 스키마 비교가 새 열에 넣지 않아 대상의 문자 집합으로
+ *   만들어졌다 (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
     implements DBSTableColumn, DBPScriptObject, DBSTypedObjectExt3, DBPNamedObject2, DBPOrderedObject, GisAttribute, DBSDescriptionEditable,
-    DBSAttributeGenerated
+    DBSAttributeGenerated, DBSAttributeCollation
 {
     private static final Log log = Log.getLog(MySQLTableColumn.class);
+
+    // Two names of one character set: servers before MySQL 8.0.29 and MariaDB 10.6 give their collations with the old one
+    private static final String CHARSET_UTF8 = "utf8"; //$NON-NLS-1$
+    private static final String CHARSET_UTF8MB3 = "utf8mb3"; //$NON-NLS-1$
 
     public enum KeyType implements JDBCColumnKeyType {
         PRI,
@@ -471,6 +477,52 @@ public class MySQLTableColumn
     public void setCollation(MySQLCollation collation)
     {
         this.collation = collation;
+    }
+
+    /**
+     * The name every server version understands as the same: {@code utf8mb3_general_ci}, also from one that says
+     * {@code utf8_general_ci}.
+     */
+    @Nullable
+    @Override
+    public String getCollationName() {
+        String name = collation == null ? null : collation.getName();
+        return name != null && name.startsWith(CHARSET_UTF8 + "_") ? renameCharset(name, CHARSET_UTF8MB3) : name; //$NON-NLS-1$
+    }
+
+    /**
+     * Takes a collation of another server. MySQL and MariaDB have some the other one lacks: then the default collation of
+     * the same character set, so that the column can hold the same text. None when this server lacks the character set too.
+     */
+    @Override
+    public void setCollationName(@Nullable String collationName) {
+        MySQLCollation found = null;
+        if (!CommonUtils.isEmpty(collationName)) {
+            MySQLDataSource dataSource = getDataSource();
+            // A collation's name starts with its character set
+            String charsetName = collationName.split("_", 2)[0]; //$NON-NLS-1$
+            String otherCharsetName = switch (charsetName) {
+                case CHARSET_UTF8 -> CHARSET_UTF8MB3;
+                case CHARSET_UTF8MB3 -> CHARSET_UTF8;
+                default -> charsetName;
+            };
+            found = dataSource.getCollation(collationName);
+            if (found == null) {
+                found = dataSource.getCollation(renameCharset(collationName, otherCharsetName));
+            }
+            if (found == null) {
+                MySQLCharset charset = dataSource.getCharset(charsetName);
+                charset = charset == null ? dataSource.getCharset(otherCharsetName) : charset;
+                found = charset == null ? null : charset.getDefaultCollation();
+            }
+        }
+        this.collation = found;
+    }
+
+    @NotNull
+    private static String renameCharset(@NotNull String collationName, @NotNull String charsetName) {
+        int end = collationName.indexOf('_');
+        return end == -1 ? collationName : charsetName + collationName.substring(end);
     }
 
     @Property(viewable = true, editable = true, updatable = true, length = PropertyLength.MULTILINE, order = 100)
