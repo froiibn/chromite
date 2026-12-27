@@ -240,6 +240,32 @@ ResultSetViewerPanel (결과 하나)
   바깥으로 옮긴다(아래 "정렬과 쿼리의 ORDER BY").
 - ~~정렬 관찰(바꾸지 않음): 원래 쿼리에 ORDER BY가 있으면 머리글 정렬은 그 뒤에 덧붙는다.~~ 2026-11-08 고침: 머리글 정렬이 쿼리의 ORDER BY를 바꾼다(아래).
 
+### 별칭이 있는 열 (2026-12-28, 작업 967)
+
+- 증상: 테이블에 자기 열 `b`가 있는데 쿼리가 `SELECT id, a AS b`처럼 다른 열에 그 이름을 주면, 필터가 오류 없이 다른 행을 보였다. 원인은 다섯이고 모두 한 열의
+  이름을 자리마다 따로 정한 것이다.
+
+  | 자리 | 전 | 지금 |
+  |---|---|---|
+  | 값 여럿이나 값과 NULL을 고른 조건의 둘째 항(PostgreSQL, SQL Server, 값 여럿의 `=`는 MySQL·MariaDB도) | `a IS NULL OR f.b IN (10)` | `a IS NULL OR a IN (10)` |
+  | 감싼 쿼리의 조건과 정렬(MySQL, MariaDB) | `SELECT * FROM (… a AS b …) z_q WHERE a = 10`(드라이버가 주는 테이블 열 이름) | `WHERE b = 10` |
+  | `WITH`가 있는 쿼리(모든 DB) | 바깥 SELECT에 `WHERE b = 10`을 넣음: `b`는 `WITH` 쿼리의 열 b | 이름이 결과와 같은 열을 가리킬 때만 넣고, 아니면 `WITH … SELECT * FROM (SELECT …) z_q WHERE b = 10` |
+  | 다시 읽은 결과가 필터를 이어받기 | 테이블 열 이름만 견줌: `a+0 AS b, b AS x`에서 x의 필터를 잃어 새로 고치면 모든 행이 보임 | 이름과 별칭을 견주고, 없으면 이름만 |
+  | 저장한 필터·최근 필터 | 저장은 테이블 열 이름, 찾기는 결과 열 이름: `a AS b`의 조건이 빠지고, `a AS b, b AS a`에서는 다른 열에 붙음 | 같은 이름끼리 견주고 별칭도 저장함([swing-saved-filters-virtual-columns.md](swing-saved-filters-virtual-columns.md) "저장 형식") |
+
+- 규칙: 한 조건의 모든 항은 첫 항의 이름(형 변환 포함)을 그대로 쓴다. `getConstraintCondition`이 테이블 이름 대신 그 이름을 받는다. 감싼 쿼리의 바깥에는 결과 열의
+  이름만 있으므로 드라이버가 준 이름이 아니라 별칭을 쓴다.
+- `WITH`를 앞에 둔 채 그 뒤의 SELECT만 감싸는 까닭: SQL Server는 파생 테이블 안의 `WITH`를 받지 않는다.
+- 확인: 여섯 DB(PostgreSQL, SQL Server, MariaDB, MySQL, Oracle, SQLite)에서 열 `id, b, a`인 표로, 조건 아홉 가지(IN, 값과 NULL, 값 여럿의 `=`, `=`, `<>`, IS NULL,
+  IS NOT NULL, BETWEEN, 글자는 LIKE도)와 정렬을 넣은 쿼리와 감싼 쿼리로 실행해 고른 열의 값으로 셈한 행과 견줌. 값 목록과 행 수 세기, 다시 읽기, 최근 필터도 같은 DB에서 확인.
+- 남은 것:
+  - 조인한 두 테이블에 같은 이름의 열이 있으면 조건은 "열이 모호함" 오류로 거절된다(Oracle은 감싸서 됨). 오류가 보이고 결과는 그대로다. 첫 테이블의 이름을 붙이면
+    자기 조인에서 말없이 다른 쪽을 고르므로 붙이지 않았다.
+  - `WITH` 쿼리가 읽는 테이블과 이름이 같고 열 이름을 서로 바꾸는 경우(`WITH t AS (SELECT a AS b, b AS a FROM t) SELECT b FROM t`)는 확인하지 않았다.
+  - SQL Server에서 `WITH`가 있는 결과의 "행 수 세기"는 전처럼 실패한다(전체를 감쌈).
+  - `WITH q AS (SELECT id, a AS c …) SELECT id, c AS b FROM q`처럼 `WITH` 쿼리의 열에 다른 이름을 주면 그 열의 값 목록은 전처럼 "열 b가 없음" 오류로 거절된다(MariaDB와 MySQL은
+    됨). 필터는 된다.
+
 ## 정렬과 쿼리의 ORDER BY (2026-11-08)
 
 후속 과제 #73(SQL Server 별칭·계산 열 필터)과 #75(머리글 정렬이 ORDER BY 뒤에 붙어 순서가 그대로)다.
@@ -809,3 +835,5 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
   저장한 필터·최근 필터의 이진 값 읽기, 데이터 가져오기로 글자를 이진 열에 넣기)
 - 2026-12-27 수동 커밋의 값 읽기가 연결을 쥠(작업 799, `chromite/task-799-own-savepoint-statement`): 실패한 읽기의 되돌리기가 그 사이 사용자가 실행한 문장을 말없이 되돌렸다. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: 열 필터의 값 목록, 같은 연결을 쓰는 다른 문장의 기다림
+- 2026-12-28 별칭이 있는 열의 필터가 말없이 다른 행을 보이던 것을 고침(작업 967, `chromite/task-967-filter-names`, "별칭이 있는 열"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: 열 필터 팝업과 Filter by Value, 머리글 정렬, 값 목록과 그룹 패널, 행 수 세기, 외래 키 이동의 조건, 저장한 필터·최근 필터, 필터가 걸린 결과의 내보내기

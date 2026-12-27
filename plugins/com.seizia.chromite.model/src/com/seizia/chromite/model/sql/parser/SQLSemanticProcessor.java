@@ -56,6 +56,7 @@ import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.concurrent.*;
+import java.util.stream.Collectors;
 
 /**
  * Semantic SQL processor
@@ -77,6 +78,8 @@ import java.util.concurrent.*;
  * - 2026-12-26 {@link #isSelectQuery}가 글 전체를 봄({@link SQLSelectProof}). 첫 문장의 종류만 보고 WITH 안을 보지 않아, 운영 연결의 실행
  *   확인이 {@code SELECT …; DELETE …} 배치와 {@code WITH x AS (INSERT … RETURNING …) SELECT …}를 묻지 않고 보냈다
  *   (작업 724, docs/chromite/swing-sql-exec-safety.md "읽기만 하는 글의 증명")
+ * - 2026-12-28 WITH가 있는 쿼리의 필터를 이름이 결과와 같을 때만 바깥 SELECT에 넣고({@link #isNamedAsInResult}), 아니면 WITH를 앞에 둔 채
+ *   그 SELECT를 감쌈. {@code a AS b}의 조건이 말없이 b 열에 걸렸다 (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  */
 public class SQLSemanticProcessor {
 
@@ -254,6 +257,13 @@ public class SQLSemanticProcessor {
                 if (patchSelectQuery(monitor, dataSource, plainSelect, dataFilter)) {
                     return statement.toString();
                 } else if (plainSelect.getWithItemsList() != null && !plainSelect.getWithItemsList().isEmpty()) {
+                    if (!isNamedAsInResult(dataSource, plainSelect, dataFilter)) {
+                        // Only the main SELECT is wrapped: SQL Server takes no WITH in a derived table
+                        String with = plainSelect.getWithItemsList().stream().map(WithItem::toString).collect(Collectors.joining(", "));
+                        plainSelect.setWithItemsList(null);
+                        return "WITH " + with + " " + dataSource.getSQLDialect().getQueryGenerator().getWrappedFilterQuery(
+                            dataSource, statement.toString(), dataFilter);
+                    }
                     addWhereCondition(dataSource, plainSelect, dataFilter);
                     if (dataFilter.hasOrdering()) {
                         addOrderByClause(monitor, dataSource, plainSelect, dataFilter);
@@ -265,6 +275,36 @@ public class SQLSemanticProcessor {
             throw new DBException("Error parsing SQL query", e);
         }
         throw new DBException("Can't inject filters to a query that is not a plain SELECT statement");
+    }
+
+    /**
+     * Whether the filter's columns have the same names in the query as in its result. A condition stands before the
+     * select list: {@code b} is there the source's column b, also when the query gives another column or an expression
+     * that name.
+     */
+    private static boolean isNamedAsInResult(
+        @NotNull DBPDataSource dataSource,
+        @NotNull PlainSelect select,
+        @NotNull DBDDataFilter filter
+    ) {
+        for (DBDAttributeConstraint co : filter.getConstraints()) {
+            String name = co.getAttributeName();
+            if ((co.hasCondition() || co.getOrderPosition() > 0) && !name.equals(co.getAttributeLabel())) {
+                return false;
+            }
+            if (co.hasCondition()) {
+                for (SelectItem<?> item : select.getSelectItems()) {
+                    if (item.getAlias() != null
+                        && name.equalsIgnoreCase(DBUtils.getUnQuotedIdentifier(dataSource, item.getAlias().getName()))
+                        && !(item.getExpression() instanceof Column column
+                        && name.equalsIgnoreCase(DBUtils.getUnQuotedIdentifier(dataSource, column.getColumnName())))
+                    ) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     private static boolean patchSelectQuery(

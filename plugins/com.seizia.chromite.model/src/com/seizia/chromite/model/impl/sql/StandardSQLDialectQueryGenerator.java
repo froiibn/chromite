@@ -47,6 +47,8 @@ import java.util.regex.Pattern;
  * 설계(Chromite): 결과 정렬(머리글 정렬)은 쿼리가 돌려주는 행을 바꾸지 않고 그 순서만 정한다. 그래서 쿼리의 ORDER BY는 정렬이 있으면 바뀌고
  * (뒤에 덧붙이면 보이는 순서가 그대로였다), ORDER BY가 행을 고르는 쿼리(TOP·LIMIT·FETCH 등)는 쿼리를 감싸 그 바깥에서 정렬한다.
  * 쿼리를 감쌀 때는 쿼리의 ORDER BY를 바깥으로 옮긴다(SQL Server는 파생 테이블 안의 ORDER BY를 거부한다).
+ * 한 조건의 모든 항은 첫 항에 쓴 열 이름을 그대로 쓴다. 항마다 이름을 따로 정하면 {@code a AS b}에서 한 항은 {@code a}, 다른 항은 테이블의 다른
+ * 열 {@code b}를 가리킨다. 감싼 쿼리의 바깥에는 결과 열의 이름(별칭)만 있으므로 그것을 쓴다.
  *
  * 변경 이력:
  * - 2026-11-08 Chromite: 감싼 필터 쿼리의 ORDER BY를 바깥으로 옮김(SQL Server 별칭·계산 열 필터 실패), 행을 고르는 ORDER BY가 있는
@@ -59,6 +61,8 @@ import java.util.regex.Pattern;
  *   (작업 848, docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값")
  * - 2026-12-28 Chromite: 결과 열의 이름은 서버의 이름이라 {@code getQuotedObjectName}으로 쌈. 이름이 {@code "v"}인 열의 필터가 열 {@code v}를
  *   골랐다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-28 Chromite: 여러 값이나 NULL이 든 조건의 둘째 항이 첫 항과 같은 이름을 씀. 감싼 쿼리의 조건과 정렬은 별칭을 씀(MySQL, MariaDB).
+ *   {@code a AS b}의 필터가 말없이 다른 행을 보였다 (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  */
 public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
     private static final Log log = Log.getLog(StandardSQLDialectQueryGenerator.class);
@@ -191,7 +195,7 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
                 query
                     .append(attrName)
                     .append(' ')
-                    .append(getConstraintCondition(dataSource, constraint, conditionTable, inlineCriteria));
+                    .append(getConstraintCondition(dataSource, constraint, attrName, inlineCriteria));
                 if (constraints.size() > 1) {
                     query.append(')');
                 }
@@ -327,7 +331,8 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
                         );
                     } else {
                         // It is a simple column.
-                        orderString = co.getFullAttributeName();
+                        orderString = subQuery && isRenamedInResult(co)
+                            ? dataSource.getSQLDialect().getQuotedObjectName(co.getAttributeLabel()) : co.getFullAttributeName();
                         if (conditionTable != null) {
                             orderString = conditionTable + '.' + orderString;
                         }
@@ -376,7 +381,7 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
     public String getConstraintCondition(
         @NotNull DBPDataSource dataSource,
         @NotNull DBDAttributeConstraint constraint,
-        @Nullable String conditionTable,
+        @NotNull String attributeName,
         boolean inlineCriteria
     ) {
         String criteria = constraint.getCriteria();
@@ -416,13 +421,7 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
                     // Generate series of ORed conditions
                     for (int i = 0; i < array.length; i++) {
                         if (i > 0) {
-                            conString.append(" OR ");
-                            conString.append(dataSource.getSQLDialect().getQuotedObjectName(
-                                CommonUtils.isEmpty(constraint.getAttributeLabel()) ?
-                                    constraint.getAttributeName() :
-                                    constraint.getAttributeLabel()
-                            ));
-                            conString.append(' ');
+                            conString.append(" OR ").append(attributeName).append(' ');
                         }
                         conString.append(operator.getExpression());
                         String strValue = getStringValue(dataSource, constraint, inlineCriteria, array[i]);
@@ -455,25 +454,7 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
                     return "IS NULL";
                 }
                 if (hasNull) {
-                    conString.append("IS NULL OR ");
-                    DBSAttributeBase attr = constraint.getAttribute();
-                    if (attr instanceof DBDAttributeBinding attrBinding
-                        && attrBinding.getEntityAttribute() instanceof DBSContextBoundAttribute entityAttribute
-                    ) {
-                        conString.append(entityAttribute.formatMemberReference(
-                            true, conditionTable, DBPAttributeReferencePurpose.DATA_SELECTION
-                        ));
-                    } else {
-                        if (constraint.getEntityAlias() != null) {
-                            conString.append(constraint.getEntityAlias()).append('.');
-                        } else if (conditionTable != null) {
-                            conString.append(conditionTable).append('.');
-                        }
-                        conString.append(DBUtils.getObjectFullName(
-                            dataSource, constraint.getAttribute(), DBPEvaluationContext.DML, DBPAttributeReferencePurpose.DATA_SELECTION
-                        ));
-                    }
-                    conString.append(" ");
+                    conString.append("IS NULL OR ").append(attributeName).append(' ');
                 }
 
                 Pair<String, String> brackets = dataSource.getSQLDialect().getInClauseParentheses();
@@ -543,6 +524,9 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
         // Attribute name could be an expression. So check if this is a real attribute
         // and generate full/quoted name for it.
         DBSAttributeBase cAttr = constraint.getAttribute();
+        if (subQuery && isRenamedInResult(constraint)) {
+            return dataSource.getSQLDialect().getQuotedObjectName(constraint.getAttributeLabel());
+        }
         if (cAttr instanceof DBDAttributeBinding binding) {
             if (binding.getEntityAttribute() != null &&
                 binding.getMetaAttribute() != null &&
@@ -584,6 +568,15 @@ public class StandardSQLDialectQueryGenerator implements SQLQueryGenerator {
         } else {
             return DBUtils.getQuotedIdentifier(dataSource, constraint.getAttributeName());
         }
+    }
+
+    /**
+     * Whether the query gives the column another name and the driver reports the table column's own name for it (MySQL,
+     * MariaDB). Around the query only the name given there exists.
+     */
+    private static boolean isRenamedInResult(@NotNull DBDAttributeConstraint constraint) {
+        return constraint.getAttribute() instanceof DBDAttributeBindingMeta binding
+            && !CommonUtils.isEmpty(binding.getLabel()) && !binding.getLabel().equals(binding.getName());
     }
 
     protected StandardSQLDialectQueryGenerator() {

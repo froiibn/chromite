@@ -76,6 +76,8 @@ import java.util.regex.Pattern;
  *   못 지워 WHERE 없는 DELETE를 묻지 않았다 (작업 866, docs/chromite/model-fixes.md "MySQL·MariaDB의 역슬래시로 끝나는 이름 읽기")
  * - 2026-12-27 Chromite: 그것을 방언에 물음({@link SQLDialect#isBackslashPlainInBackticks}) (작업 872, docs/chromite/model-fixes.md
  *   "SQL 포맷터와 역슬래시")
+ * - 2026-12-28 Chromite: 부르는 곳이 없던 {@code getConstraintCondition}을 지움. 조건은 앞에 쓴 열 이름을 알아야 한다 (작업 967,
+ *   docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  */
 public final class SQLUtils {
 
@@ -961,20 +963,6 @@ public final class SQLUtils {
         dataSource.getSQLDialect()
             .getQueryGenerator()
             .appendOrderString(filter, dataSource, conditionTable, subQuery, query);
-    }
-
-    @Nullable
-    public static String getConstraintCondition(
-        @NotNull DBPDataSource dataSource,
-        @NotNull DBDAttributeConstraint constraint,
-        @Nullable String conditionTable,
-        boolean inlineCriteria
-    ) {
-        return dataSource.getSQLDialect().getQueryGenerator().getConstraintCondition(
-            dataSource, constraint,
-            conditionTable,
-            inlineCriteria
-        );
     }
 
     @NotNull

@@ -29,6 +29,10 @@ import java.util.List;
 
 /**
  * Contains methods used for query generation
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: {@link #getConstraintCondition}이 테이블 이름 대신 조건 앞에 쓴 열 이름을 받음. 조건의 모든 항이 같은 이름을 쓰게
+ *   하기 위해서다 (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  */
 public interface SQLQueryGenerator {
 
@@ -172,13 +176,13 @@ public interface SQLQueryGenerator {
      *
      * @param dataSource database
      * @param constraint attribute constraint
-     * @param conditionTable name of table
+     * @param attributeName  the name before the condition, as SQL; the further terms of the condition repeat it
      * @param inlineCriteria does query has inlineCriteria
      * @return string with the constraint condition
      */
     @Nullable
     String getConstraintCondition(@NotNull DBPDataSource dataSource,
         @NotNull DBDAttributeConstraint constraint,
-        @Nullable String conditionTable,
+        @NotNull String attributeName,
         boolean inlineCriteria);
 }
