@@ -78,6 +78,7 @@ import java.util.stream.Collectors;
  *   (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 오래 열린 트랜잭션 알림({@code alert-long-transactions}, {@code long-transactions-minutes})과 세션 한도 알림
  *   ({@code alert-session-limit}, {@code session-limit-percent})도 같은 방식 (작업 816)
+ * - 2026-12-28 디스크 공간 알림({@code alert-disk-space}, {@code disk-space-percent})도 같은 방식 (작업 816)
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
@@ -253,6 +254,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                             JSONUtils.field(jsonWriter, "long-transactions-minutes", ct.getLongTransactionsMinutes());
                             JSONUtils.field(jsonWriter, "alert-session-limit", ct.isAlertSessionLimit());
                             JSONUtils.field(jsonWriter, "session-limit-percent", ct.getSessionLimitPercent());
+                            JSONUtils.field(jsonWriter, "alert-disk-space", ct.isAlertDiskSpace());
+                            JSONUtils.field(jsonWriter, "disk-space-percent", ct.getDiskSpacePercent());
                             JSONUtils.field(jsonWriter, "auto-close-connections", ct.isAutoCloseConnections());
                             JSONUtils.field(jsonWriter, "close-connections-period", ct.getCloseIdleConnectionPeriod());
                             serializeModifyPermissions(jsonWriter, ct, true);
@@ -527,6 +530,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     Object longTransactionsMinutes = JSONUtils.getObjectProperty(ctConfig, "long-transactions-minutes");
                     Boolean alertSessionLimit = JSONUtils.getObjectProperty(ctConfig, "alert-session-limit");
                     Object sessionLimitPercent = JSONUtils.getObjectProperty(ctConfig, "session-limit-percent");
+                    Boolean alertDiskSpace = JSONUtils.getObjectProperty(ctConfig, "alert-disk-space");
+                    Object diskSpacePercent = JSONUtils.getObjectProperty(ctConfig, "disk-space-percent");
                     Boolean autoCloseConnections = JSONUtils.getObjectProperty(ctConfig, "auto-close-connections");
                     Object closeConnectionsPeriod = JSONUtils.getObjectProperty(ctConfig, "close-connections-period");
                     DBPConnectionType ct = new DBPConnectionType(
@@ -555,6 +560,8 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                     ct.setLongTransactionsMinutes(CommonUtils.toInt(longTransactionsMinutes, DBPConnectionType.DEFAULT_LONG_TRANSACTIONS_MINUTES));
                     ct.setAlertSessionLimit(CommonUtils.toBoolean(alertSessionLimit));
                     ct.setSessionLimitPercent(CommonUtils.toInt(sessionLimitPercent, DBPConnectionType.DEFAULT_SESSION_LIMIT_PERCENT));
+                    ct.setAlertDiskSpace(CommonUtils.toBoolean(alertDiskSpace));
+                    ct.setDiskSpacePercent(CommonUtils.toInt(diskSpacePercent, DBPConnectionType.DEFAULT_DISK_SPACE_PERCENT));
                     providerRegistry.addConnectionType(ct);
                     deserializeModifyPermissions(ctConfig, ct);
                 }

@@ -52,6 +52,7 @@ import java.awt.*;
  * - 2026-12-27 {@link #expireLocks}, {@link #expireProcesses}: 서버 알림에서 온 사용자가 그 전에 읽은 목록을 보지 않게 함
  *   (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 Performance 탭을 더함(작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-28 {@link #expireDiskUsage}: 디스크 공간 알림에서 올 때도 같음 (작업 816)
  */
 final class ActivityMonitorPanel extends JPanel implements ToolDocument {
 
@@ -131,6 +132,13 @@ final class ActivityMonitorPanel extends JPanel implements ToolDocument {
     void expireProcesses() {
         loaded[PROCESSES_TAB] = false;
         sessionPanel.showIdleSessions();
+    }
+
+    /**
+     * The Disk Usage tab reads the server again when it is shown next.
+     */
+    void expireDiskUsage() {
+        loaded[DISK_USAGE_TAB] = false;
     }
 
     private void loadSelectedTab() {

@@ -463,6 +463,7 @@ import java.util.stream.Collectors;
  *   (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 차단된 세션 알림이 잠금 탭을 새로 읽어 엶({@link #showCurrentLocks}). 오래 열린 트랜잭션 알림은 프로세스 탭 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 데이터 비교 항목({@link DataComparePanel}) (작업 833, docs/chromite/data-compare.md)
+ * - 2026-12-28 디스크 공간 알림이 공간 사용량 탭을 새로 읽어 엶({@link #showCurrentDiskUsage}) (작업 816, docs/chromite/server-alerts.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1668,6 +1669,13 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      */
     void showCurrentProcesses(@NotNull DBPDataSourceContainer dataSource) {
         openActivityMonitor(dataSource, ActivityMonitorPanel.PROCESSES_TAB, ActivityMonitorPanel::expireProcesses);
+    }
+
+    /**
+     * Opens the Disk Usage tab of the Activity Monitor with the sizes of now.
+     */
+    void showCurrentDiskUsage(@NotNull DBPDataSourceContainer dataSource) {
+        openActivityMonitor(dataSource, ActivityMonitorPanel.DISK_USAGE_TAB, ActivityMonitorPanel::expireDiskUsage);
     }
 
     @Override

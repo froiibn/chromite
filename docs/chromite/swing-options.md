@@ -145,6 +145,7 @@ SWT `PrefPageConnectionTypes`의 Swing판이다. 지금까지 연결 유형은 �
 | 세션이 차단되면 알림(기본 꺼짐), 차단 시간(초) | `alertBlockedSessions`, `blockedSessionsSeconds` | `BlockedSessionsCheck` ([server-alerts.md](server-alerts.md)) |
 | 다른 세션의 트랜잭션이 오래 열려 있으면 알림(기본 꺼짐), 열려 있는 시간(분) | `alertLongTransactions`, `longTransactionsMinutes` | `LongTransactionsCheck` ([server-alerts.md](server-alerts.md)) |
 | 서버의 세션이 한도에 가까우면 알림(기본 꺼짐), 한도의 비율(%) | `alertSessionLimit`, `sessionLimitPercent` | `SessionLimitCheck` ([server-alerts.md](server-alerts.md)) |
+| 서버의 디스크 공간이 부족하면 알림(기본 꺼짐), 찬 비율(%) | `alertDiskSpace`, `diskSpacePercent` | `DiskSpaceCheck` ([server-alerts.md](server-alerts.md)) |
 | 제한(데이터 편집, 구조 편집, 스크립트 실행, 데이터 가져오기) | `modifyPermission` | `hasModifyPermission`(DBExecUtils, 데이터 전송, `SqlExecutionSafety`) |
 | 편집 제한 해제(2026-11-28, VOC 191) | 저장 값 없음: `confirmDataChange`와 `modifyPermission`의 데이터 편집·구조 편집·데이터 가져오기를 바꾸고 그 값에서 상태를 읽음 | 위 두 줄과 같음. 아래 "운영 연결의 편집 제한" |
 | 쓰기 전에 연결 이름 입력(2026-12-26, 기본 꺼짐) | `typeNameBeforeWrites`(Chromite가 더함) | `ConnectionNameRow`, `SQLQueryExecuteJob`, Chromite Agent 도구 정책([production-protection.md](production-protection.md)). 편집 제한 해제는 이 값을 바꾸지 않음 |

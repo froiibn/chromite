@@ -9,20 +9,21 @@
 - 알림은 알리기만 한다. 세션이나 트랜잭션을 끝내지 않는다.
 - 새 감시 화면은 만들지 않는다. 자세한 것은 Activity Monitor에 있다.
 
-지금 있는 알림: 차단된 세션, 오래 열린 트랜잭션, 세션 수 한도(2026-12-27). 앞으로: 디스크([roadmap-post-1.0.md](roadmap-post-1.0.md) 11번).
+알림: 차단된 세션, 오래 열린 트랜잭션, 세션 수 한도, 디스크 공간([roadmap-post-1.0.md](roadmap-post-1.0.md) 11번).
 
 ## 구조
 
 | 무엇 | 번들 | 클래스 |
 |---|---|---|
-| 옵션 값 | `com.seizia.chromite.model` | `DBPConnectionType`(`alertBlockedSessions`, `blockedSessionsSeconds`, `alertLongTransactions`, `longTransactionsMinutes`, `alertSessionLimit`, `sessionLimitPercent`) |
-| 옵션 저장 | `com.seizia.chromite.registry` | `DataSourceProviderRegistry`(모델과 같은 이름), `DataSourceSerializerModern`(`alert-blocked-sessions`, `blocked-sessions-seconds`, `alert-long-transactions`, `long-transactions-minutes`, `alert-session-limit`, `session-limit-percent`) |
+| 옵션 값 | `com.seizia.chromite.model` | `DBPConnectionType`(`alertBlockedSessions`, `blockedSessionsSeconds`, `alertLongTransactions`, `longTransactionsMinutes`, `alertSessionLimit`, `sessionLimitPercent`, `alertDiskSpace`, `diskSpacePercent`) |
+| 옵션 저장 | `com.seizia.chromite.registry` | `DataSourceProviderRegistry`(모델과 같은 이름), `DataSourceSerializerModern`(`alert-blocked-sessions`, `blocked-sessions-seconds`, `alert-long-transactions`, `long-transactions-minutes`, `alert-session-limit`, `session-limit-percent`, `alert-disk-space`, `disk-space-percent`) |
 | 부르는 곳 | `com.seizia.chromite.model` | `DataSourceMonitorJob`(3초마다) → 서비스 `DBServiceServerAlerts` |
 | 연결마다의 감시: 알림 세션, 시간 제한, 실패, 쉼 | `com.seizia.chromite.model.admin` | `alerts.ServerAlertsService`, `alerts.ServerAlertWatch` |
 | 확인 하나의 틀(자기 간격을 가짐) | `com.seizia.chromite.model.admin` | `alerts.ServerAlertCheck` |
 | 차단된 세션: 언제 알리는가 / 서버에서 읽기 | `com.seizia.chromite.model.admin` | `alerts.BlockedSessionsCheck` / `alerts.BlockedSessionsReader` |
 | 오래 열린 트랜잭션: 언제 알리는가 / 서버에서 읽기 | `com.seizia.chromite.model.admin` | `alerts.LongTransactionsCheck` / `alerts.LongTransactionsReader` |
 | 세션 수 한도: 언제 알리는가 / 서버에서 읽기 | `com.seizia.chromite.model.admin` | `alerts.SessionLimitCheck` / `alerts.SessionLimitReader` |
+| 디스크 공간: 언제 알리는가 / 서버에서 읽기 | `com.seizia.chromite.model.admin` | `alerts.DiskSpaceCheck` / `alerts.DiskSpaceReader` |
 | 화면이 구현하는 서비스 | `com.seizia.chromite.model.admin` | `alerts.UIServiceServerAlerts` |
 | 알림 창 | `com.seizia.chromite.ui.swing` | `SwingServerAlertsService`, 문구 `ServerAlertMessages` |
 | 옵션 화면 | `com.seizia.chromite.ui.swing` | `ConnectionTypesPage`(연결 절) |
@@ -136,12 +137,43 @@ MySQL과 MariaDB의 `trx_started`는 서버 운영 체제의 시간대로, `NOW(
 - 같은 서버의 연결이 여럿이면 하나만 알린다. 알린 연결을 끊으면 다음 확인에서 다른 연결이 알린다.
 - 단추 "프로세스 보기"는 오래 열린 트랜잭션과 같다.
 
+## 디스크 공간
+
+옵션: Options > Connection Types > 연결 절의 "서버의 디스크 공간이 부족하면 알림"과 "찬 비율"(기본 90%, 10~100%).
+
+공간이 없으면 서버가 더 쓰지 못한다. 천천히 차므로 5분마다 곳마다의 크기와 빈 공간만 읽는다.
+
+| DB | 곳 | 읽는 뷰 | 권한 |
+|---|---|---|---|
+| SQL Server 2012 이상(Azure SQL Database 등은 제외) | 데이터베이스 파일이 있는 볼륨 | `sys.dm_io_virtual_file_stats`, `sys.dm_os_volume_stats` | `VIEW SERVER STATE`(2022는 `VIEW SERVER PERFORMANCE STATE`로도 됨) |
+| Oracle 11g 이상 | 영구 테이블스페이스 | `DBA_TABLESPACE_USAGE_METRICS`, `DBA_TABLESPACES` | `SELECT_CATALOG_ROLE` |
+
+- **SQL Server**: 볼륨 하나에 파일이 여럿이어도 한 곳이다. 읽기 전용 볼륨은 뺀다. Linux의 서버는 볼륨의 이름을 비워 주므로 전체 크기가 같으면 한 볼륨으로 보고 파일이 있는
+  폴더로 부른다. 파일의 최대 크기(`max_size`)와 파일 안이 얼마나 찼는지는 보지 않는다. 데이터베이스마다 들어가 물어야 한다. 그래서
+  자동 증가를 끈 파일이 차거나 Express의 데이터베이스 크기 한도(10GB)에 이르는 것은 알리지 않는다.
+- **Oracle**: 지금 크기가 아니라 자동 확장으로 닿을 수 있는 최대와 견준다. 자동 확장을 끈 테이블스페이스는 지금 크기가 최대다. 서버가 셈한 최대
+  (`TABLESPACE_SIZE`)를 쓰므로 디스크의 빈 공간이나 `MAX_PDB_STORAGE`가 먼저 다하면 거기까지다. 파일의 `MAXBYTES`만 더하면 bigfile의 최대 32TB와 견주게 되어
+  200GB 디스크가 다 차도 알리지 못한다. 테이블스페이스마다 자기가 쓴 양으로 세므로, 작은 테이블스페이스만 있는 디스크는 거의 차도 비율에 이르지 않을 수 있다.
+  지운 행의 자리는 쓴 양에 남고 휴지통에 있는 것은 빈 공간으로 센다. 공간 사용량 탭의 최대 대비 비율은 디스크를 보지 않고 자동 확장의 최대만으로 세므로 알림의 비율과 다를 수 있다.
+  언두와 임시 테이블스페이스는 서버가 스스로 다시 쓰므로 빼고, 읽기 전용과 오프라인은 이 뷰에 나오지 않는다. 이 뷰는 Oracle의 라이선스 문서가 Diagnostics Pack에 드는
+  것으로 적은 목록에 없다.
+- **PostgreSQL, MySQL, MariaDB에는 두지 않는다**: 서버가 디스크의 빈 공간을 SQL로 알려 주지 않는다. 옵션을 켜도 아무 일도 하지 않는다.
+- 볼륨과 테이블스페이스의 이름은 서버가 준 글이다. 알림에 그대로 보이기만 하고 문장에 넣지 않으므로 따옴표를 붙일 일이 없다.
+
+### 알리는 때
+
+- 곳마다 비율에 이를 때 한 번이다. 비율보다 5포인트 아래로 내려가면 끝난 것으로 보고, 그 뒤에 다시 이르면 다시 알린다.
+- 연결마다 알림 하나다. 새로 비율에 이른 곳 가운데 가장 찬 곳을 말하고 나머지는 수로 적는다. 말한 곳에 공간이 생기면 아직 찬 다른 곳으로 바꾸고, 없으면 말없이 닫는다.
+- 같은 서버의 연결이 여럿이면 한 곳을 하나만 알린다. 알린 연결을 끊으면 다음 확인에서 다른 연결이 알린다.
+- 단추 "공간 사용량 보기"는 Activity Monitor의 공간 사용량 탭을 새로 읽어 연다.
+
 ## 권한이 없을 때
 
 연결마다 처음 확인할 때 권한을 본다. SQL Server는 권한이 없으면 오류 없이 자기 세션만 보여 주므로 `HAS_PERMS_BY_NAME`으로 묻는다. 권한이 없으면 확인을
 그만두고, DBA에게 줄 수 있는 `GRANT` 문을 한 번 알린다. 다시 연결하거나 옵션을 껐다 켜면 다시 본다.
 켜진 알림 가운데 권한이 없는 것이 여럿이면 알림 하나에 모아 어느 것을 확인하지 않는지와 필요한 문을 적는다. 권한이 되는 알림은 그대로 확인한다.
 PostgreSQL도 오류 없이 다른 세션의 시작 시각을 비워 보이므로 역할을 먼저 묻는다.
+디스크 공간은 서버가 오류로 거절하므로 읽어 보고, 권한 때문에 거절했을 때만 필요한 문을 찾는다.
 SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLServerLockManager.findMissingGrant`, `MySQLLockManager.findMissingGrant`).
 
 ## 설계 결정과 이유
@@ -172,12 +204,24 @@ SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLS
   열지 않음. 일반 로그인: PostgreSQL과 MariaDB는 그대로 확인하고 Oracle은 권한 알림.
 - Oracle의 `V$PROCESS` 수는 루트에서 `V$RESOURCE_LIMIT`의 `processes`와 같음(세 번 견줌).
 
+디스크 공간(2026-12-28, 작업 816, 이 브랜치 빌드, 앱 안 시험 에이전트, OS 입력 없음):
+
+- SQL Server 2022(Linux): 비율을 20%로 낮춰 볼륨 하나로 알림. Oracle 26ai: 시험용 테이블스페이스 셋(10MB 고정 둘, 최대 100MB까지 자동 확장 하나)에서 찬 둘만 알림 하나로
+  나오고, 자동 확장으로 더 쓸 수 있는 것은 나오지 않음.
+- 말한 테이블스페이스를 비우면 남은 찬 것으로 바뀌고, 그것도 비우면 닫히고, 다시 채우면 나옴. 닫은 알림은 다시 나오지 않음.
+- 같은 서버의 연결 둘 가운데 하나만 알리고, 끊으면 5분 간격의 다음 확인에서 다른 연결이 이어받음.
+- 옵션 끔(기본): 세션 없음. 켜고 끄기, 저장하고 다시 시작. PostgreSQL, MariaDB, MySQL: 켜도 세션을 열지 않음.
+- 일반 로그인: SQL Server와 Oracle에서 켜진 알림의 이름을 모두 적은 권한 알림 하나.
+- "공간 사용량 보기"가 그 서버의 공간 사용량 탭을 엶.
+- Oracle에서 읽기 전용과 오프라인으로 바꾼 테이블스페이스가 뷰에 나오지 않음. 행을 지워도 쓴 양이 그대로이고, 테이블을 휴지통으로 보내면 줄어듦.
+
 ## 확인하지 못한 것
 
 - MySQL 드라이버로 연결한 MySQL(시험 환경에 드라이버가 없음). 쓰는 문장 두 개는 MySQL 8.4에서 따로 실행해 확인했다.
 - Azure SQL Managed Instance, Oracle RAC, PostgreSQL 13 이하.
 - 오래 열린 트랜잭션에서 MySQL 복제 스레드를 빼는 조건(시험 서버에 복제가 없음).
 - 세션 수 한도: 실제로 한도가 찬 서버, PostgreSQL 16 미만, Oracle 11g~23ai, 한도가 없는 MySQL 계열 서버(TiDB의 0).
+- 디스크 공간: Windows의 SQL Server(볼륨 이름), 볼륨이 여럿인 서버, 읽기 전용 볼륨, `VIEW SERVER PERFORMANCE STATE`만 있는 로그인, Oracle 11g~23ai, `MAX_PDB_STORAGE`.
 - MySQL과 Oracle의 `GRANT` 문을 실행한 뒤의 동작(시험 서버의 권한을 바꾸지 않았다).
 
 ## 변경 이력
@@ -189,3 +233,4 @@ SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLS
   `chromite/task-834-mysql-wait-time`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 세션 수 한도(작업 816, `chromite/task-816-alerts-sessions`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 MariaDB 드라이버로 연결한 MySQL 8의 차단된 세션을 읽음(작업 824, [mysql-server-kind.md](mysql-server-kind.md)).
+- 2026-12-28 디스크 공간(작업 816, `chromite/task-816-disk-alerts`). 권한 알림의 문구가 모든 알림에 맞게 바뀜. 회귀 테스트는 실행하지 않았다.
