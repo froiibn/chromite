@@ -97,6 +97,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 시각의 소수부와 오프셋, XML, PostgreSQL {@code money}, MySQL의 JSON과 {@code YEAR}, Oracle BLOB을 값 그대로 읽음
  *   ({@link #readObject}): 드라이버 객체의 이름이나 다른 값이 나갔다. JSON 파일의 이진 값을 자르지 않고, 긴 글이 있는 테이블도 씀 (작업 972,
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
+ * - 2026-12-28 SQLite의 값을 칸마다 그 형식으로 읽음({@link #readRows}): 열의 첫 값이 이진이면 다른 행의 글과 수도 바이트로 나가, 그 값으로 행을
+ *   찾지 못했다 (작업 997, docs/chromite/ai-agent.md "SQLite의 섞인 열")
  */
 public final class AgentJson {
 
@@ -182,12 +184,10 @@ public final class AgentJson {
         ResultSetMetaData meta = rs.getMetaData();
         int count = meta.getColumnCount();
         String[] names = new String[count];
-        int[] types = new int[count];
         JsonArray columns = new JsonArray();
         for (int i = 0; i < count; i++) {
             String label = meta.getColumnLabel(i + 1);
             names[i] = label == null || label.isEmpty() ? "col" + (i + 1) : label;
-            types[i] = meta.getColumnType(i + 1);
             if (objects) {
                 columns.add(names[i]);
             } else {
@@ -203,13 +203,15 @@ public final class AgentJson {
                 rows.hasMore = true;
                 break;
             }
+            // The type is asked for every row: a column of SQLite holds values of several types, and its driver tells that of the
+            // current row
             JsonElement row;
             int cutCells = 0;
             boolean[] cellCuts = new boolean[count];
             if (objects) {
                 JsonObject object = new JsonObject();
                 for (int i = 0; i < count; i++) {
-                    Value value = readValue(rs, i + 1, types[i], limits.maxCellChars());
+                    Value value = readValue(rs, i + 1, meta.getColumnType(i + 1), limits.maxCellChars());
                     cutCells += value.cut ? 1 : 0;
                     cellCuts[i] = value.cut;
                     // Duplicate labels (two "name" columns) would overwrite each other
@@ -220,7 +222,7 @@ public final class AgentJson {
             } else {
                 JsonArray array = new JsonArray();
                 for (int i = 0; i < count; i++) {
-                    Value value = readValue(rs, i + 1, types[i], limits.maxCellChars());
+                    Value value = readValue(rs, i + 1, meta.getColumnType(i + 1), limits.maxCellChars());
                     cutCells += value.cut ? 1 : 0;
                     cellCuts[i] = value.cut;
                     array.add(value.json);

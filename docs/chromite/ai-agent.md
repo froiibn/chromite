@@ -4138,7 +4138,19 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
   - SQLite의 이진 열에는 글과 수도 있을 수 있어, 그런 키로도 행을 찾는다. `0x00ff`는 바이트로 먼저 찾고 없으면 글로 찾는다(`toGivenKey`).
 - `copyTable`은 이 규칙을 쓰지 않는다: 글 열을 이진 열로 옮기면 글자가 그대로 간다.
 - 확인: 여섯 DB의 이진 형식에 글 17가지를 넣고 읽었다. 키로 고치고 지우기, CSV, 잘린 값.
-- 남은 것: SQLite의 이진 열에 글과 바이트가 섞여 있고 첫 행이 바이트이면, 읽기 도구는 글 `abc`도 그 바이트 `0x616263`으로 보인다. 그 값으로는 행을 찾지 못한다.
+
+## SQLite의 섞인 열 (작업 997, 2026-12-28)
+
+- SQLite의 열에는 형식이 다른 값이 섞여 있을 수 있다. 전에는 결과의 첫 행이 바이트이면 그 열의 다른 행도 바이트로 보였다: 글 `abc`는 `0x616263`, 수 `7`은 `0x37`. 그 값을 키로 주면 행을 찾지 못했다.
+  `BLOB` 열만이 아니라 `TEXT`, `INTEGER`, 형식 없는 열도 같았다. `CLOB` 열은 첫 행이 글이면 바이트가 깨진 글로 보였다.
+- 원인: SQLite의 드라이버는 열의 JDBC 형식을 지금 행의 값으로 말하는데, 첫 행에서 한 번만 물었다.
+- 고침(`AgentJson.readRows`): 행마다 형식을 묻는다. `exportData`와 `copyTable`은 전부터 칸마다 읽었다.
+- `format="arrays"`의 열 목록에 있는 형식 이름은 첫 행의 것이다.
+- 확인: `BLOB`, `TEXT`, `CLOB`, `INTEGER`, `DATE`, `BOOLEAN`, 형식 없는 열에 글, 수, 바이트, 빈 글, 빈 바이트를 넣고 첫 행을 셋으로 바꿔 가며 읽었다. `sampleRows`와 `runReadOnlySql`이 같다. 글과 수는 보인 값으로 행을 찾고,
+  `BLOB` 열에서는 바이트도 찾는다.
+- 남은 것
+  - `BLOB`이 아닌 열에 든 바이트는 키로 찾지 못한다. `updated: 0`이거나 오류다.
+  - 바이트 `x'37'`과 글 `0x37`이 한 키 열에 함께 있으면 둘 다 `0x37`로 보인다. 키로 주면 `BLOB` 열은 바이트의 행, `TEXT` 열은 글의 행이 바뀐다.
 
 ## MariaDB의 uuid 열 (작업 996, 2026-12-28)
 
@@ -4274,6 +4286,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 ## 변경 이력
 - 2026-12-28 작업 962(`chromite/task-962-compare-repeated-keys`): `compareQueryResults`가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음(위 "결과 비교"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `compareQueryResults`(채팅과 MCP)
+- 2026-12-28 작업 997(`chromite/task-997-sqlite-mixed-blob`): SQLite의 값을 칸마다 그 형식으로 읽음(위 "SQLite의 섞인 열"). `model.ai.tools`의 `AgentJson`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 행을 돌려주는 모든 도구(`sampleRows`, `runReadOnlySql`, `runSql` 등, 채팅과 MCP)
 - 2026-12-28 작업 996(`chromite/task-996-mariadb-uuid`): MariaDB의 `uuid` 열에 값을 넣음(위 "MariaDB의 uuid 열"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`(채팅과 MCP)
 - 2026-12-28 작업 989(`chromite/task-989-binary-text`): 이진 열에 주는 글을 바이트로 읽음(위 "이진 열에 주는 글"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
