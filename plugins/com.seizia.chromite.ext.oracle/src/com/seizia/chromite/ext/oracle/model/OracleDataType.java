@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.oracle.data.OracleLongValueHandler;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.edit.DBEPersistAction;
@@ -59,6 +60,8 @@ import java.util.Map;
  * - 2026-11-08 Chromite: 형식 컴파일 동작의 개체 종류를 VIEW에서 TYPE으로 고침(evening #31, docs/chromite/model-fixes.md "후속 수정 3")
  * - 2026-12-20 Chromite: 새로 읽기 옵션이면 서버에서 읽은 명세·본문을 다시 읽음, 본문을 스키마를 붙인 {@code CREATE OR REPLACE TYPE BODY}로
  *   (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기", "Oracle 형식 본문")
+ * - 2026-12-28 Chromite: LONG을 이진이 아니라 글로 봄: 화면에서 고치거나 전송으로 넣은 글이 16진수로 저장되고, 다른 DB에는 이진 열이
+ *   만들어졌다. LONG과 LONG RAW에는 비교 조건을 주지 않음 (작업 976, docs/chromite/oracle-long.md)
  */
 public class OracleDataType extends OracleObject<DBSObject>
     implements DBSDataType, DBSEntity, DBPQualifiedObject, OracleSourceObject, DBPScriptObjectExt, DBPImageProvider {
@@ -149,9 +152,9 @@ public class OracleDataType extends OracleObject<DBSObject>
 
         PREDEFINED_TYPES.put("VARRAY", new TypeDesc(DBPDataKind.ARRAY, Types.ARRAY, 0, 0, 0));
         PREDEFINED_TYPES.put("ROWID", new TypeDesc(DBPDataKind.ROWID, Types.ROWID, 0, 0, 0));
-        PREDEFINED_TYPES.put("LONG", new TypeDesc(DBPDataKind.BINARY, Types.LONGVARBINARY, 0, 0, 0));
+        PREDEFINED_TYPES.put(OracleConstants.TYPE_LONG, new TypeDesc(DBPDataKind.STRING, Types.LONGVARCHAR, 0, 0, 0));
         PREDEFINED_TYPES.put("RAW", new TypeDesc(DBPDataKind.BINARY, Types.VARBINARY, 0, 0, 0));
-        PREDEFINED_TYPES.put("LONG RAW", new TypeDesc(DBPDataKind.BINARY, Types.LONGVARBINARY, 0, 0, 0));
+        PREDEFINED_TYPES.put(OracleConstants.TYPE_LONG_RAW, new TypeDesc(DBPDataKind.BINARY, Types.LONGVARBINARY, 0, 0, 0));
         PREDEFINED_TYPES.put("NVARCHAR2", new TypeDesc(DBPDataKind.STRING, Types.NVARCHAR, 0, 0, 0));
         PREDEFINED_TYPES.put("NCHAR", new TypeDesc(DBPDataKind.STRING, Types.NCHAR, 0, 0, 0));
         PREDEFINED_TYPES.put("NCLOB", new TypeDesc(DBPDataKind.CONTENT, Types.NCLOB, 0, 0, 0));
@@ -409,6 +412,9 @@ public class OracleDataType extends OracleObject<DBSObject>
     @NotNull
     @Override
     public DBCLogicalOperator[] getSupportedOperators(@NotNull DBSTypedObject attribute) {
+        if (OracleConstants.TYPE_LONG.equals(name) || OracleConstants.TYPE_LONG_RAW.equals(name)) {
+            return OracleLongValueHandler.OPERATORS.clone();
+        }
         return DBUtils.getDefaultOperators(this);
     }
 
