@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -37,17 +38,24 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.Month;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
+import java.util.regex.Pattern;
 
 /**
  * Binds JSON values from the model to the column types of a table (row editing, CSV import, table copy).
@@ -69,14 +77,22 @@ import java.util.Set;
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 참거짓 열에 주는 글자를 앱의 다른 곳처럼 읽고({@link DBValueFormatting#parseBoolean}) 다른 글자는 거절함: 거짓으로 넣었다.
  *   MySQL·MariaDB의 BIT(1)에 0과 1이 아닌 수도 거절함 (작업 946, docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
+ * - 2026-12-28 {@code 0044-03-15 BC}를 기원전 날짜로 읽고 다른 모양의 기원전 연도는 거절함({@link #toIsoDate}): 날짜 열에서는 BC를 버려
+ *   서기 행을 고치고 지웠다. Oracle의 날짜 키가 행을 찾음({@link #bindTimestamp}): 언제나 0행이었다 (작업 936,
+ *   docs/chromite/bc-dates.md "Agent 도구")
  */
 final class AgentValues {
+
+    private static final Pattern BC_YEAR = Pattern.compile("(?!0000)\\d{4}-");
+    // BC in another place or form (B.C., BCE), which the parts read after a date would lose
+    private static final Pattern ERA = Pattern.compile("(?i)B\\.?C");
 
     /**
      * @param precision number of bits of a BIT column
      * @param mysqlType name of the type on MySQL and MariaDB, which may store another number than the given one; null elsewhere
+     * @param oracle    a column of Oracle, whose driver sends a LocalDateTime that equals no stored value
      */
-    record ColumnType(int jdbcType, int precision, @Nullable String mysqlType) {
+    record ColumnType(int jdbcType, int precision, @Nullable String mysqlType, boolean oracle) {
     }
 
     /**
@@ -101,7 +117,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, false));
         }
     }
 
@@ -113,6 +129,7 @@ final class AgentValues {
         Map<String, ColumnType> types = new LinkedHashMap<>();
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
         boolean mysql = product.contains("mysql") || product.contains("mariadb");
+        boolean oracle = product.contains("oracle");
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
@@ -120,7 +137,8 @@ final class AgentValues {
                 types.put(meta.getColumnName(i), new ColumnType(
                     meta.getColumnType(i),
                     meta.getPrecision(i),
-                    mysql ? meta.getColumnTypeName(i) : null
+                    mysql ? meta.getColumnTypeName(i) : null,
+                    oracle
                 ));
             }
         }
@@ -170,16 +188,17 @@ final class AgentValues {
                     }
                 }
                 case Types.DATE -> {
-                    String date = text.trim();
-                    statement.setObject(index, LocalDate.parse(date.substring(0, AITextUtils.characterEnd(date, Math.min(10, date.length())))));
+                    String date = toIsoDate(text.trim());
+                    int length = date.startsWith("-") ? 11 : 10;
+                    statement.setObject(index, LocalDate.parse(date.substring(0, AITextUtils.characterEnd(date, Math.min(length, date.length())))));
                 }
                 case Types.TIME -> statement.setObject(index, LocalTime.parse(text.trim()));
-                case Types.TIMESTAMP -> statement.setObject(index, parseTimestamp(text.trim()));
-                case Types.TIMESTAMP_WITH_TIMEZONE -> statement.setObject(index, OffsetDateTime.parse(text.trim()));
+                case Types.TIMESTAMP -> bindTimestamp(statement, index, parseTimestamp(toIsoDate(text.trim())), type);
+                case Types.TIMESTAMP_WITH_TIMEZONE -> statement.setObject(index, OffsetDateTime.parse(toIsoDate(text.trim())));
                 case Types.OTHER -> statement.setObject(index, text, Types.OTHER);
                 default -> statement.setString(index, text);
             }
-        } catch (NumberFormatException | ArithmeticException | java.time.format.DateTimeParseException e) {
+        } catch (NumberFormatException | ArithmeticException | DateTimeException e) {
             throw new SQLException("Value '" + (text.length() > 100 ? text.substring(0, AITextUtils.characterEnd(text, 100)) : text) + "' does not fit column type " +
                 sqlType + (e.getMessage() == null ? "" : ": " + e.getMessage()), e);
         }
@@ -228,10 +247,53 @@ final class AgentValues {
         }
     }
 
+    /**
+     * The Oracle driver sends a LocalDateTime with a fraction of zero, which the server keeps apart from the same time without
+     * one: a key found no row. The calendar in UTC keeps the times that the summer time of the JVM's zone skips.
+     */
+    private static void bindTimestamp(
+        @NotNull PreparedStatement statement,
+        int index,
+        @NotNull LocalDateTime time,
+        @NotNull ColumnType type
+    ) throws SQLException {
+        if (type.oracle()) {
+            // Oracle counts other years BC as leap years (4 BC, not 5 BC), and its driver would store a day that is no date
+            if (DateTimeDataFormatter.isBC(time) && time.getMonth() == Month.FEBRUARY && time.getDayOfMonth() == 29) {
+                throw new DateTimeException("Oracle has no February 29 in the year " + (1 - time.getYear()) + " BC");
+            }
+            statement.setTimestamp(
+                index,
+                DateTimeDataFormatter.toTimestamp(time.atOffset(ZoneOffset.UTC)),
+                Calendar.getInstance(TimeZone.getTimeZone(ZoneOffset.UTC)));
+        } else {
+            statement.setObject(index, time);
+        }
+    }
+
+    /**
+     * A year BC as java.time has it: 0044-03-15 BC, as {@link AgentJson#dateText} writes it, becomes -0043-03-15. Other forms
+     * of such a year are refused: a year with a sign is 44 BC in an Oracle literal (-0044) and 45 BC in ISO 8601.
+     */
+    @NotNull
+    private static String toIsoDate(@NotNull String text) {
+        int end = text.length() - DateTimeDataFormatter.BC_SUFFIX.length();
+        boolean bc = text.regionMatches(true, end, DateTimeDataFormatter.BC_SUFFIX, 0, DateTimeDataFormatter.BC_SUFFIX.length());
+        String date = bc ? text.substring(0, end).stripTrailing() : text;
+        if (date.startsWith("-") || ERA.matcher(date).find() || bc && !BC_YEAR.matcher(date).lookingAt()) {
+            throw new DateTimeParseException("A year BC is written as 0044-03-15 BC", text, 0);
+        }
+        if (!bc) {
+            return text;
+        }
+        int year = 1 - Integer.parseInt(date.substring(0, 4));
+        return (year == 0 ? "0000" : String.format("%05d", year)) + date.substring(4);
+    }
+
     @NotNull
     private static LocalDateTime parseTimestamp(@NotNull String text) {
         String t = text.replace(' ', 'T');
-        if (t.length() == 10) {
+        if (t.length() == (t.startsWith("-") ? 11 : 10)) {
             return LocalDate.parse(t).atStartOfDay();
         }
         if (t.endsWith("Z") || t.matches(".*[+-]\\d\\d:\\d\\d$")) {
