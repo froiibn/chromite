@@ -1568,7 +1568,22 @@ XLSX로 내보낸 파일을 열어 바로 읽고, 거르고, 인쇄할 수 있�
   - 속도(4000행): `long`만, `NUMERIC`만, 섞인 값의 차이는 PostgreSQL에 없다(`reWriteBatchedInserts`를 켜도 같다). MariaDB는 한 묶음에서 형식이 행마다 바뀌면 0.05초가 3.5초로, SQL Server는 10초가 57초로 늘었다. 형식이 바뀌는 것은 `NUMERIC`에서 `INT UNSIGNED`로 2^31 이상과 미만이 섞여 갈 때처럼 전에는 거절되던 값이 있을 때다.
 - 남은 것
   - strict 모드가 아닌 MySQL·MariaDB는 `DECIMAL`의 범위, 긴 글자, 잘못된 날짜도 말없이 바꾼다. 앱은 정수와 비트 열만 확인한다.
-  - PostgreSQL `boolean` 열에 넣는 글자는 `true`만 참이다. CSV의 `1`, `t`, `yes`, `on`은 알림 없이 거짓이 된다.
+
+## 참거짓 열에 넣는 글자 (2026-12-28, 작업 946)
+
+- 증상: PostgreSQL과 Oracle의 `boolean` 열에 넣는 글자는 `true`(대소문자 무관)만 참이고 나머지는 알림 없이 거짓이 되었다. CSV의 `1`, `t`, `yes`, `on`과 글자 열에서 옮긴 값이 거짓으로 저장되었다. 필터에 `yes`를 넣으면 거짓인 행이 나왔다. Oracle `CLOB`에서 옮긴 값은 NULL이 되었다.
+- 원인: 참거짓 처리기(`JDBCBooleanValueHandler`)가 `Boolean.valueOf`로 글자를 읽었다. PostgreSQL 배열의 원소(`PostgreValueParser`)는 첫 글자가 `t`인지만 보았다.
+- 고침: 글자를 `DBValueFormatting.parseBoolean` 한 곳에서 읽는다. PostgreSQL이 받는 것과 같다: `true`, `false`, `yes`, `no`, `on`, `off`, `1`, `0`과 다른 말과 겹치지 않는 앞부분(`t`, `fal`, `y`, `of`). 대소문자와 앞뒤 공백은 가리지 않는다.
+- 다른 글자는 거절한다: `Value [abc] is neither true nor false for column 'v' (bool)`. 배열의 원소는 글자 그대로 보내 서버가 거절한다(정수 배열과 같다).
+- 글자 `2`는 거절한다. PostgreSQL과 Oracle이 글자 `2`를 거절한다. 수 2는 참이다("정수 열에 들어가지 않는 수"). SQL Server `bit`은 숫자 처리기를 쓰므로 그대로다: 글자 `256`은 1이 된다.
+- 빈 글자는 전처럼 거짓이다. CSV의 빈 칸이 빈 글자로 온다. 가져오기 옵션으로 빈 글자를 NULL로 바꾸면 NULL이 된다.
+- Oracle은 앞부분 가운데 한 글자(`t`, `f`, `y`, `n`)만 받는다. 앱이 참거짓으로 바꾸어 보내므로 `tr`도 저장된다.
+- 달라지는 곳: 이 처리기를 쓰는 모든 DB(`BOOLEAN`으로 알려진 열, ClickHouse `Bool`)의 데이터 전송과 저장한 전송 작업, CSV 가져오기, 그리드에 붙여 넣기, 필터, 배열 편집. 전에 거짓으로 저장되던 `abc` 같은 값이 있으면 이제 전송이 멈추고 알린다.
+- 확인(PostgreSQL, Oracle 26ai)
+  - 글자 32가지를 서버에 직접 물은 답과 앱이 저장한 값을 비교함. PostgreSQL과 모두 같다. Oracle은 위의 앞부분만 다르다.
+  - PostgreSQL로 데이터 전송: PostgreSQL `text`(한 행씩 묶음, 여러 행 INSERT, 값을 글자로 쓰기, 대량 적재), MySQL `varchar`·`TEXT`, SQL Server `varchar(max)`, Oracle `CLOB`. 글자 배열을 `boolean[]`로.
+  - PostgreSQL의 CSV 가져오기, 그리드에 붙여 넣기와 필터, 배열 편집. Agent의 `insertRows`는 PostgreSQL, MySQL, MariaDB, SQL Server.
+- 남은 것: Oracle `CLOB`을 숫자 열로 옮기면 알림 없이 NULL이 된다(작업 949).
 
 ## upstream 대비 변경점
 
@@ -1927,3 +1942,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   PostgreSQL `bit(n)`·`varbit`에서 숫자·참거짓 열로 가는 데이터 전송, 비트 열이 있는 다른 DB(Altibase는 확인하지 못함)
 - 2026-12-27 정수 열에 들어가지 않는 수를 자르지 않음. `NUMERIC` 5000000000이 `INT`에 705032704로 들어갔다(작업 937, `chromite/task-937-integer-overflow`), 위 "정수 열에 들어가지 않는 수". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든
   DB의 정수·참거짓 열에 쓰는 데이터 전송, CSV 가져오기, 결과 그리드 저장, 필터 값, Agent의 행 쓰기 도구
+- 2026-12-28 참거짓 열에 넣는 글자를 서버처럼 읽고 다른 글자는 거절함. CSV의 `1`, `t`, `yes`가 거짓으로 저장되었다(작업 946, `chromite/task-946-boolean-text`), 위 "참거짓 열에 넣는 글자". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: `BOOLEAN` 열이 있는 모든 DB의 데이터 전송, CSV 가져오기, 결과 그리드 편집과 필터, PostgreSQL 배열과 복합 값, Agent의 행 쓰기 도구

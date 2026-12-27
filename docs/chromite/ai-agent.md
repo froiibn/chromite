@@ -3993,7 +3993,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - 원인: JDBC 형식 `BIT`을 모두 참거짓으로 보고 `1`과 `true`가 아니면 거짓으로 넣었다.
 - 고침(`AgentValues.bindBits`): 정밀도가 1보다 크면 JSON의 수는 수로, 글자는 비트(`101`, `b'101'`, `0b101`)나 읽기 도구가 보여 주는 16진수(`0x05`)로 읽는다. 다른 글자와 너무 긴 비트는 거절한다. `BIT(1)`과 SQL Server `bit`은 전과 같다.
 - `copyTable`은 MySQL·MariaDB에 `BIT(n)`을, 다른 DB에 글자 열을 만든다. 글자는 16진수(`0x05`)다. 데이터 전송과 같은 형식 매핑은 작업 904에서 다룬다.
-- 정수와 참거짓 열(작업 937): `BIGINT UNSIGNED`에 2^63 이상의 수를 넣는다. MySQL·MariaDB의 정수와 비트 열에 들어가지 않는 수는 거절한다: strict 모드가 아니면 서버가 가장 가까운 값을 저장하고 도구는 성공이라고 답했다. 참거짓 열에 주는 수는 0만 거짓이다. 전에는 1만 참이었다. `1`, `t`, `true`, `y`, `yes`가 아닌 글자는 전처럼 거짓이 된다. 까닭은 [swing-data-transfer.md](swing-data-transfer.md) "정수 열에 들어가지 않는 수".
+- 정수와 참거짓 열(작업 937): `BIGINT UNSIGNED`에 2^63 이상의 수를 넣는다. MySQL·MariaDB의 정수와 비트 열에 들어가지 않는 수는 거절한다: strict 모드가 아니면 서버가 가장 가까운 값을 저장하고 도구는 성공이라고 답했다. PostgreSQL `boolean`과 SQL Server `bit`에 주는 수는 0만 거짓이다. 전에는 1만 참이었다. MySQL·MariaDB의 `BIT(1)`은 0과 1만 받는다(작업 946). 참거짓 열에 주는 글자는 `true`, `false`, `yes`, `no`, `on`, `off`, `1`, `0`과 그 앞부분만 받고 나머지는 거절한다(작업 946). 전에는 `1`, `t`, `true`, `y`, `yes`가 아니면 거짓이 되었다. 까닭은 [swing-data-transfer.md](swing-data-transfer.md) "정수 열에 들어가지 않는 수".
 - 확인(MySQL 8.4, MariaDB 11.8): 위 다섯 도구와 `deleteRows`(`BIT(64)` 키), 최댓값과 NULL, 맨 위 비트, PostgreSQL `bit(8)`에서 `BIT(8)`로.
 - 남은 것: PostgreSQL `bit` 열에 넣는 값은 전처럼 서버가 거절한다. MySQL의 `BOOLEAN`(`TINYINT(1)`)에 JSON `true`를 주면 전처럼 오류이고, 그래서 `BIT(1)` 열이 있는 테이블의 MySQL과 MariaDB 사이 `copyTable`도 실패한다.
 
@@ -4102,6 +4102,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 946(`chromite/task-946-boolean-text`): 참거짓 열에 주는 글자를 서버처럼 읽고 다른 글자와 MySQL·MariaDB `BIT(1)`에 들어가지 않는 수를 거절함("비트 열의 값"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`
 - 2026-12-27 MariaDB의 `getRoutineStats`가 세지 않은 값을 0으로 보이지 않음, 계측에서 빠진 데이터베이스의 인덱스를 안 쓰인다고 하지 않음(작업 940,
   `chromite/task-940-mariadb-routine-zeros`, "꺼진 소비자·계측과 0"). 안의 문장의 합은 `routine`에서 `statement_totals`로 나뉘었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는
   기능: MySQL·MariaDB의 `getRoutineStats`·`getTopQueries`·`getIndexUsage`·`getUnusedIndexes`).
