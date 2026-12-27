@@ -197,6 +197,28 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
   - 시간대가 있는 1582년 전의 값을 Oracle에서 PostgreSQL로 복사하면 달력의 차이만큼 밀린다(서기 44년은 2일, [offset-seconds.md](offset-seconds.md)).
   - Agent의 `copyTable`은 PostgreSQL `timestamptz`를 오프셋 없는 글로 옮겨, 1900년 전의 서울 시각이 32분 밀린다.
 
+## SQLite의 이진 값 (2026-12-28, 작업 990)
+
+SQLite의 이진 값을 SQL 글에 `0x0102`로 썼다. SQLite에서 `0x…`는 이진 값이 아니라 정수다. 내보낸 INSERT를 실행하면 8바이트까지는 오류 없이 정수가 저장되고
+(`0x0102030405060708` → 72623859790382856), 9바이트부터와 빈 값(`0x`)은 오류였다. BLOB 조건은 맞는 행을 찾지 못했다.
+
+- **원인:** `SQLiteSQLDialect`가 일반 형식(`BinaryFormatterHexNative`)을 물려받았다.
+- **고침:** `SQLiteSQLDialect.getNativeBinaryFormatter`가 `BinaryFormatterHexString`(`x'0102'`, 빈 값은 `x''`)을 준다.
+- **같은 글을 쓰는 곳:** SQL 내보내기, SQL 생성, Copy As SQL, 값으로 필터, 리터럴로 넣는 데이터 전송(여러 행 INSERT).
+- **함께 바뀌는 글:** 내보내기의 이진 인코딩에서 "네이티브"를 고르면 CSV 등에도 `x'0102'`가 쓰인다. 전에는 `0x0102`였다. 기본값(이진)으로 내보낸 CSV와 JSON, 결과 표의 글은 그대로다.
+- **되돌리기 스크립트**는 전부터 `X'…'`를 따로 써서 맞았다. 바꾸지 않았다.
+
+확인: 1, 8, 9, 0바이트와 NULL을 담은 테이블을 앱에서 다루고, 저장된 값을 `typeof`와 `hex`로 읽었다.
+
+| 경로 | 전 | 후 |
+|---|---|---|
+| 내보낸 SQL 실행 | 9바이트와 빈 값이 있으면 거절, 1·8바이트만 있으면 정수로 저장 | 다섯 행 모두 원본과 같음 |
+| 리터럴로 넣는 데이터 전송 | 거절(9바이트) | 다섯 행 모두 원본과 같음 |
+| BLOB 칸의 값으로 필터 | 1·8바이트 0행, 9바이트와 빈 값은 조건이 걸리지 않음 | 모두 그 행만 |
+| BLOB 키의 `WHERE k=…` | 0행 | 맞는 행 |
+
+기본 전송과 한 행씩 넣는 전송은 값을 바인드하므로 전부터 맞았다. LibSQL과 Cloudflare D1도 이 방언을 쓰지만 확인하지 못했다.
+
 ## 데이터베이스가 만드는 열 (2026-12-19, 결함 463)
 
 **증상:** SQL 생성(결과 행의 INSERT·UPDATE·MERGE·중복 키 INSERT, 탐색기 테이블의 INSERT·UPDATE·MERGE·INSERT ON CONFLICT·UPDATE FROM)과
@@ -355,6 +377,8 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
     Oracle은 방언의 TIMESTAMP 리터럴이라 그대로다.
   - Oracle BINARY_DOUBLE의 큰 값(1.5E300)은 NUMBER 리터럴의 범위를 넘어 `ORA-01426`이다(`1.5E300D`가 필요).
   - Oracle은 빈 문자열이 NULL이라 빈 CLOB·BLOB은 `''`로 써도 NULL이 된다(`EMPTY_CLOB()`·`EMPTY_BLOB()`가 필요).  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
+- SQLite의 형식 없는 열(작업 990에서 확인): SQL 생성과 Copy As SQL이 이진 값을 글자 `'x''0102'''`로, 숫자 7을 `'7'`로 쓴다. 이 열은 넣은 값을 그대로 두므로 형식이 달라진다.
+  SQL 내보내기는 첫 행의 형식을 모든 행에 쓴다: 첫 행이 이진 값이면 숫자 7이 `x'37'`, 글자면 `'7'`이 된다.
 
 ## 변경 이력
 
@@ -399,3 +423,5 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
 - 2026-12-27 Oracle TIMESTAMP WITH LOCAL TIME ZONE의 리터럴이 세션 시간대의 시각이 됨(작업 911, [model-fixes.md](model-fixes.md)). 알려진 제한에서 뺐다.
 - 2026-12-27 "PostgreSQL의 옛 timestamp"(작업 935, `chromite/task-935-pg-old-timestamps`): 1908년·1582년 전 `timestamptz`의 SQL 글이 드라이버와 같은 시각이 됨. bulk load가 다른 값을 넣던 것이
   고쳐짐. 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 "SQLite의 이진 값"(작업 990, `chromite/task-990-sqlite-blob-literals`): SQLite의 이진 값을 정수로 읽히는 `0x…` 대신 `x'…'`로 씀. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQLite·LibSQL·Cloudflare D1의 SQL 내보내기, SQL 생성, Copy As SQL, 이진 값의 필터, 리터럴로 넣는 데이터 전송.
