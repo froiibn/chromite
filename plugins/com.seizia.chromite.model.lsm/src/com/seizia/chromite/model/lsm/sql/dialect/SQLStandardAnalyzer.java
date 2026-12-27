@@ -25,13 +25,22 @@ import org.antlr.v4.runtime.tree.TerminalNode;
 import org.jkiss.code.NotNull;
 import com.seizia.chromite.model.lsm.LSMAnalyzerImpl;
 import com.seizia.chromite.model.lsm.LSMAnalyzerParameters;
+import com.seizia.chromite.model.lsm.LSMPredictionCache;
 import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardLexer;
 import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
 import com.seizia.chromite.model.stm.*;
 import org.jkiss.utils.Pair;
 
 
+/**
+ * 설계: 문법은 모든 방언에 하나이므로 예측 결과({@link LSMPredictionCache})도 하나를 함께 쓴다. 한도가 연결마다가 아니라 앱 전체에 걸린다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 생성된 파서의 정적 캐시 대신 한도가 있는 {@link LSMPredictionCache} (작업 913, docs/chromite/sql-parser-memory.md)
+ */
 public class SQLStandardAnalyzer extends LSMAnalyzerImpl<SQLStandardLexer, SQLStandardParser> {
+
+    private static final LSMPredictionCache PREDICTION_CACHE = new LSMPredictionCache();
 
     public SQLStandardAnalyzer(LSMAnalyzerParameters parameters) {
         super(parameters);
@@ -42,6 +51,7 @@ public class SQLStandardAnalyzer extends LSMAnalyzerImpl<SQLStandardLexer, SQLSt
     protected Pair<SQLStandardLexer, SQLStandardParser> createParser(@NotNull STMSource source, @NotNull LSMAnalyzerParameters parameters) {
         SQLStandardLexer lexer = createLexer(source, parameters);
         SQLStandardParser parser =  new SQLStandardParser(new CommonTokenStream(lexer), parameters);
+        parser.setInterpreter(PREDICTION_CACHE.createSimulator(parser));
         return new Pair<>(lexer, parser);
     }
     
