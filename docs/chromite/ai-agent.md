@@ -1624,6 +1624,31 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 남은 것: 단일 연결 설정이고 자동 커밋이면 호출은 사용자의 세션에서 문장마다 커밋된다. 둘째 키에서 거부해도 첫 키의 변경은 남고, `transactionNote`가 이미 커밋됐다고
 알린다. 다른 실패도 같다.
 
+### FLOAT 키로 찾는 행 (2026-12-28, 작업 956)
+
+**문제.** MySQL·MariaDB는 `FLOAT`을 여섯 자리로 반올림해 내준다. 모델이 결과에서 본 키 `1234570`은 `1234567`인 행의 것일 수도 있다. `updateRows`·`deleteRows`는 그 수로 행을 찾아, 똑같이 보이는 다른 행을
+고치거나 지우고 성공이라고 답했다. 키가 `0.1`인 행은 찾지 못해 `updated: 0`이었다. 표의 저장에 있던 것과 같은 원인이다([swing-grid-editing.md](swing-grid-editing.md) "FLOAT 키로 찾는 행").
+
+**고친 것.** 키에 `FLOAT` 열이 있으면 도구가 문장 앞에서 저장된 값을 읽어 키의 값을 바꾼다(`DataTools.findStoredKey`, 표의 저장과 같은 `StoredRowKey`). 같은 세션과 트랜잭션에서 읽는다.
+
+| 키의 값으로 보이는 행 | 답 |
+|---|---|
+| 하나 | 그 행을 저장된 값으로 찾아 고치거나 지운다 |
+| 여럿 | 거부: `Several rows of … show the key's value in the FLOAT column f: the server rounds FLOAT to six digits in results …`. 다른 고유 키를 쓰거나, `SELECT f + 0e0`으로 정확한 값을 읽어 `runSql`로 고치라고 알린다 |
+| 없음 | `updated: 0`. 문장을 보내지 않는다: 키의 수가 다른 행의 저장된 값일 수 있다 |
+
+- 모델이 정확한 값(`1234567`)을 주면 저장된 값과 같은 행을 찾는다.
+- 거부한 뒤의 트랜잭션은 다른 거부와 같다("키 하나는 한 행").
+- 소수 자리를 정한 `FLOAT(M,D)`는 저장된 대로 오므로 모델이 준 값을 그대로 쓴다. 어느 열이 반올림되는지는 서버에 묻는다(`information_schema`의 소수 자리). 연결의 테이블 정보가 그와 다르면(연결한 뒤 만들거나 바꾼
+  테이블) 한 번 새로 읽는다(`AgentModelLookup`).
+- 키의 다른 열은 정수·`DECIMAL`·글자 열만 조회의 조건에 넣는다. 날짜 등의 글은 도구가 스스로 읽어 보내므로 리터럴로 쓰면 다른 값이 될 수 있다. 그런 열은 조건에서 빠져, 다른 날짜에 똑같이 보이는
+  `FLOAT`이 있으면 거부한다. 다른 행을 바꾸는 일은 없다.
+
+확인: MySQL 8.4, MariaDB 11.8에서 한 열 키, 두·세 열 키, `FLOAT(10,2)`(혼자, `FLOAT`과 함께), `FLOAT UNSIGNED`, 여러 키, 열린 트랜잭션, 연결의 정보를 읽은 뒤
+`FLOAT`·`FLOAT(10,2)`·`DOUBLE` 사이에서 바꾼 열. 회귀 테스트는 실행하지 않았다.
+
+**남은 것:** `compareQueryResults`의 `keyColumns`는 결과에 보인 값으로 행을 짝짓는다. 키가 똑같이 보이는 행이 여럿이면 뒤의 행만 비교한다. `FLOAT`이 아니어도 고유하지 않은 키면 같다.
+
 ### 트리거가 있는 테이블의 행 도구 (2026-12-28, 작업 942)
 
 **문제.** SQL Server는 트리거의 답(행 수, 결과, 오류)을 문장 자신의 행 수보다 먼저 보낸다. 행 도구는 `executeUpdate`를 썼고, 이것은 결과가 있으면 실패하고 첫 행 수에서 멈춘다.
@@ -4138,6 +4163,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 956(`chromite/task-956-agent-float-key`): MySQL·MariaDB의 `FLOAT` 키를 저장된 값으로 바꿔 행을 찾음("FLOAT 키로 찾는 행"). 똑같이 보이는 다른 행을 고치거나 지웠다. `model.ai.tools`의 `DataTools`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `updateRows`·`deleteRows`(채팅과 MCP)
 - 2026-12-28 작업 942(`chromite/task-942-agent-trigger-rows`): SQL Server의 트리거가 낸 답을 끝까지 읽음("트리거가 있는 테이블의 행 도구"). 트리거가 롤백한 변경을 성공이라고 답했다. `model.ai.tools`의 `DataTools`,
   `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`(채팅과 MCP)
 - 2026-12-28 작업 936(`chromite/task-936-agent-bc-dates`): PostgreSQL `timestamptz` 열에 글이 말하는 순간을 넣음("시간대가 있는 시각"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `timestamptz` 열에 쓰는
