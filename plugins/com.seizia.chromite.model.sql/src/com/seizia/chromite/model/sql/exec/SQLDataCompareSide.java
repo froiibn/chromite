@@ -69,6 +69,7 @@ import java.util.concurrent.TimeUnit;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
  * - 2026-12-27 연결과 문장 실행을 스크립트({@link SQLDataCompareKeyReader})와 함께 씀
+ * - 2026-12-27 여러 테이블이 차례로 같은 연결을 씀({@link Connections}): 테이블마다 새로 열면 작은 테이블에서는 여는 시간이 대부분이다 (작업 833)
  */
 final class SQLDataCompareSide {
 
@@ -79,6 +80,60 @@ final class SQLDataCompareSide {
     private static final int BATCH_ROWS = 500;
     private static final int BATCH_TEXT = 1_000_000;
     private static final int POLL_MS = 100;
+
+    /**
+     * The sessions that the tables of one run take one after the other, opened when they are needed. Each table leaves its
+     * session without a transaction. Closed after a failure, the next table gets a new one.
+     */
+    static final class Connections implements AutoCloseable {
+        private final Connection source = new Connection();
+        private final Connection target = new Connection();
+
+        @Override
+        public void close() {
+            source.close();
+            target.close();
+        }
+    }
+
+    private static final class Connection {
+        @Nullable
+        private DBSInstance instance;
+        @Nullable
+        private DBCExecutionContext context;
+
+        /**
+         * @param settings run once, they last as long as the session
+         */
+        @NotNull
+        DBCExecutionContext open(@NotNull DBRProgressMonitor monitor, @NotNull DBSInstance instance, @NotNull List<String> settings)
+            throws DBException {
+            if (context == null || this.instance != instance) {
+                close();
+                context = instance.openIsolatedContext(monitor, SESSION_NAME, null);
+                this.instance = instance;
+                try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, SESSION_NAME)) {
+                    SQLDataCompareDialect.setAutoCommit(session, true);
+                    SQLUndoTable.Reader reader = getReader(session);
+                    for (String setting : settings) {
+                        reader.read(setting);
+                    }
+                }
+            }
+            return context;
+        }
+
+        void close() {
+            if (context != null) {
+                try {
+                    context.close();
+                } catch (DBException e) {
+                    log.debug("The session of a comparison was not closed", e);
+                }
+                context = null;
+            }
+        }
+    }
 
     private record Batch(@NotNull List<Value[]> rows, boolean last) {
     }
@@ -91,6 +146,8 @@ final class SQLDataCompareSide {
     // Columns whose values turned out to be masked
     final Set<String> masked = new HashSet<>();
 
+    private final Connection connection;
+    // Null before the session is open
     @Nullable
     private DBCExecutionContext context;
     private List<Column> columns = List.of();
@@ -105,8 +162,13 @@ final class SQLDataCompareSide {
     private Value[] last;
     long rowCount;
 
-    SQLDataCompareSide(@NotNull DBSEntity entity, @NotNull String label) throws DBException {
+    /**
+     * @param source the side, for messages and for its session
+     */
+    SQLDataCompareSide(@NotNull DBSEntity entity, boolean source, @NotNull Connections connections) throws DBException {
+        String label = source ? ModelSQLMessages.model_sql_data_compare_source : ModelSQLMessages.model_sql_data_compare_target;
         this.entity = entity;
+        this.connection = source ? connections.source : connections.target;
         this.label = NLS.bind(label, DBUtils.getObjectFullName(entity, DBPEvaluationContext.UI));
         this.dataSource = entity.getDataSource();
         if (dataSource.getContainer().isForceUseSingleConnection()) {
@@ -117,20 +179,18 @@ final class SQLDataCompareSide {
     }
 
     /**
-     * Opens the session and reads the table's definition.
+     * Opens the session, unless a table before had it open, and reads the table's definition.
      */
     void open(@NotNull DBRProgressMonitor monitor, @NotNull Collection<String> notes) throws DBException {
         DBSInstance instance = DBUtils.getObjectOwnerInstance(entity);
         if (instance == null) {
             throw new DBException("Not connected");
         }
-        context = instance.openIsolatedContext(monitor, SESSION_NAME, null);
+        context = connection.open(monitor, instance, dialect.getSessionSettings());
         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, SESSION_NAME)) {
             SQLDataCompareDialect.setAutoCommit(session, true);
             SQLUndoTable.Reader reader = getReader(session);
-            for (String setting : dialect.getSessionSettings()) {
-                reader.read(setting);
-            }
+            dialect.beginCatalog(reader);
             String name = DBUtils.getObjectFullName(entity, DBPEvaluationContext.DML);
             try {
                 dialect.table = SQLUndoTable.read(dataSource.getSQLDialect(), reader,
@@ -260,17 +320,6 @@ final class SQLDataCompareSide {
         }
         if (interrupted) {
             Thread.currentThread().interrupt();
-        }
-    }
-
-    void close() {
-        if (context != null) {
-            try {
-                context.close();
-            } catch (DBException e) {
-                log.debug("The session of a comparison was not closed", e);
-            }
-            context = null;
         }
     }
 

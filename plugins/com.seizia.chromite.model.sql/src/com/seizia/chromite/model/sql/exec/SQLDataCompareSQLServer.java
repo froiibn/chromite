@@ -49,6 +49,7 @@ import java.util.function.Predicate;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
  * - 2026-12-27 스크립트({@link SQLDataCompareScript}): 형식마다 받는 값, 쓸 수 있는 열
+ * - 2026-12-27 테이블마다 정의를 읽기 전에 격리 수준을 되돌림: 여러 테이블이 한 세션을 쓰고, 앞 테이블의 행은 SNAPSHOT으로 읽었을 수 있다 (작업 833)
  */
 final class SQLDataCompareSQLServer extends SQLDataCompareDialect {
 
@@ -70,9 +71,13 @@ final class SQLDataCompareSQLServer extends SQLDataCompareDialect {
     @NotNull
     @Override
     List<String> getSessionSettings() {
-        return List.of("SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
-            // The statement of another session goes on when the two wait for each other
-            "SET DEADLOCK_PRIORITY LOW");
+        // The statement of another session goes on when the two wait for each other
+        return List.of("SET DEADLOCK_PRIORITY LOW");
+    }
+
+    @Override
+    void beginCatalog(@NotNull Reader reader) throws DBException {
+        reader.read("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     }
 
     @Override

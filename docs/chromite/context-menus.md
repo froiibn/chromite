@@ -488,3 +488,5 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
 - 2026-12-19 결과 그리드에 Replace…(Find… 다음, Ctrl+H). 읽기 전용 결과에서도 보이고 바꾸지 못한 칸은 찾기 줄이 이유와 함께 센다(앱 변경 458,
   `chromite/port-grid-find-replace`, [swing-grid-navigation.md](swing-grid-navigation.md) "결과 안 찾기와 바꾸기").
 - 2026-12-27 Compare Data… 항목([data-compare.md](data-compare.md))(`chromite/task-833-data-compare`).
+- 2026-12-27 Compare Data…를 같은 부모의 테이블 여러 개, 스키마(스키마가 없는 DB는 데이터베이스), 테이블 폴더에도 보임. Search Data와 같은 자리이고 뷰와 뷰 폴더는 뺀다
+  (`chromite/task-833c-data-compare-tables`).

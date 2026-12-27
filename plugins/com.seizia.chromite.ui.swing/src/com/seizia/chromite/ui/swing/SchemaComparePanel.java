@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -108,6 +109,8 @@ import java.util.Objects;
  *   (작업 875, docs/chromite/schema-compare.md "화면")
  * - 2026-12-27 좁은 창에서 고르는 칸을 두 줄로, 단추를 그 아래로 옮김: 창 밖으로 잘려 비교를 누를 수 없었다
  *   (작업 874, docs/chromite/schema-compare.md "화면")
+ * - 2026-12-27 데이터베이스도 스키마도 없는 연결(SQLite)에서 열면 원본이 비어 있던 것을 고침: 연결 노드의 개체는 데이터 소스가 아니라
+ *   연결 정보인데 데이터 소스인지 물었다 (작업 833, docs/chromite/schema-compare.md "화면")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -240,7 +243,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
     }
 
     /**
-     * The database or schema of the node or of its nearest ancestor that is one.
+     * The database or schema of the node or of its nearest ancestor that is one, else its connection when that is open.
      */
     @Nullable
     static DBSObjectContainer findContainer(@Nullable DBNNode node) {
@@ -248,8 +251,8 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             if (current instanceof DBSWrapper wrapper && (wrapper.getObject() instanceof DBSSchema || wrapper.getObject() instanceof DBSCatalog)) {
                 return (DBSObjectContainer) wrapper.getObject();
             }
-            if (current instanceof DBSWrapper wrapper && wrapper.getObject() instanceof DBPDataSource dataSource
-                && dataSource instanceof DBSObjectContainer container) {
+            if (current instanceof DBNDataSource connection
+                && connection.getDataSource() instanceof DBSObjectContainer container) {
                 return container;
             }
         }

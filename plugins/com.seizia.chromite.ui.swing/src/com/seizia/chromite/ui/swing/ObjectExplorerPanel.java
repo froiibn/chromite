@@ -368,7 +368,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-explorer-productivity.md "DDL 탭의 쿼리 창에서 열기")
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 읽기 전용 항목을 끔 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 회사가 주는 연결은 이름 바꾸기, 삭제, 읽기 전용 항목을 끔 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
- * - 2026-12-27 데이터 비교 항목({@link DataComparePanel}) (작업 833, docs/chromite/data-compare.md)
+ * - 2026-12-27 데이터 비교 항목({@link DataComparePanel}). 한 테이블, 한 부모의 여러 테이블, 스키마와 테이블 폴더에 보임 (작업 833,
+ *   docs/chromite/data-compare.md)
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -826,7 +827,8 @@ final class ObjectExplorerPanel extends JPanel {
         searchDataAction.putValue(Action.SHORT_DESCRIPTION, DataSearchMessages.datasearch_command_tip);
         compareSchemasAction = createAction(CompareMessages.compare_command, () -> SchemaComparePanel.open(queryWindows, getSelectedNavigatorNode()));
         compareSchemasAction.putValue(Action.SHORT_DESCRIPTION, CompareMessages.compare_command_tip);
-        compareDataAction = createAction(CompareMessages.compare_data_command, () -> DataComparePanel.open(queryWindows, getSelectedNavigatorNode()));
+        compareDataAction = createAction(CompareMessages.compare_data_command,
+            () -> DataComparePanel.open(queryWindows, getSelectedNavigatorNodes()));
         compareDataAction.putValue(Action.SHORT_DESCRIPTION, CompareMessages.compare_data_command_tip);
         designAction = createAction(CoreMessages.explorer_design, () -> {
             if (getSelectedObject() instanceof DBSEntity table) {
@@ -1690,7 +1692,7 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.set(searchDataAction, DataSearchPanel.findScope(getSelectedNavigatorNodes()) != null, true);
         ContextMenus.setApplies(compareSchemasAction, projectPlace || scopeNode);
         compareSchemasAction.setEnabled(project);
-        ContextMenus.set(compareDataAction, selectedNodes.size() == 1 && CompareSidePicker.isTable(object), true);
+        ContextMenus.set(compareDataAction, DataComparePanel.findTables(selectedNodes) != null, true);
         ContextMenus.set(editConnectionAction, connectionNode, true);
         boolean policyConnection = connectionNode && dataSource != null && DBPCompanyPolicy.isPolicyConnection(dataSource);
         boolean policyReadOnly = policyConnection || connectionNode && dataSource != null && DBPCompanyPolicy.isReadOnly(dataSource);
@@ -2406,7 +2408,7 @@ final class ObjectExplorerPanel extends JPanel {
      * that a command runs on ({@link #runFor}).
      */
     @NotNull
-    private List<DBNNode> getSelectedNavigatorNodes() {
+    List<DBNNode> getSelectedNavigatorNodes() {
         if (outsideNodes != null) {
             return new ArrayList<>(outsideNodes);
         }

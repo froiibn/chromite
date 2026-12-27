@@ -58,6 +58,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 결과 표의 저장이 쓸 자동 증가 열, 롤백되지 않는 엔진, 시간대를 정한 DELETE (작업 766)
  * - 2026-12-27 테이블을 가리키는 외래 키를 읽음 (작업 768)
  * - 2026-12-27 {@link #writeText}를 데이터 비교({@link SQLDataCompareMySQL})도 씀 (작업 833)
+ * - 2026-12-27 {@code foreign_key_checks}가 꺼진 세션인지를 외래 키를 읽는 것과 나눔 (작업 833)
  */
 final class SQLUndoTableMySQL extends SQLUndoTable {
 
@@ -319,7 +320,11 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
         return quoteName(name);
     }
 
-    // Without foreign_key_checks no action runs
+    @Override
+    boolean isForeignKeyChecked(@NotNull Reader reader) throws DBException {
+        return isTrue(readRow(reader, "SELECT @@foreign_key_checks")[0]);
+    }
+
     @NotNull
     @Override
     List<String[]> readReferrerRows(@NotNull Reader reader, @NotNull List<String> parts) throws DBException {
@@ -329,7 +334,7 @@ final class SQLUndoTableMySQL extends SQLUndoTable {
             + " k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE, 1"
             + " FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r"
             + " ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME"
-            + " WHERE @@foreign_key_checks = 1 AND k.REFERENCED_TABLE_SCHEMA = " + schema + " AND k.REFERENCED_TABLE_NAME = " + table
+            + " WHERE k.REFERENCED_TABLE_SCHEMA = " + schema + " AND k.REFERENCED_TABLE_NAME = " + table
             + " AND (@@lower_case_table_names <> 0 OR BINARY k.REFERENCED_TABLE_SCHEMA = BINARY " + schema
             + " AND BINARY k.REFERENCED_TABLE_NAME = BINARY " + table + ")"
             + " ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION");

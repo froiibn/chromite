@@ -53,6 +53,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
  * - 2026-12-27 스크립트({@link SQLDataCompareScript})가 다시 읽을 키를 갈래마다 남김
+ * - 2026-12-27 남기는 행과 키의 한도를 여러 테이블의 비교({@link SQLDataCompareTables}) 전체에 하나로 둠({@link Limits})
  */
 public final class SQLDataCompare {
 
@@ -71,7 +72,7 @@ public final class SQLDataCompare {
     /**
      * Told in the thread of the comparison, a few times a second.
      */
-    public interface Progress {
+    interface Progress {
         void rowsRead(long sourceRows, long targetRows);
     }
 
@@ -122,7 +123,8 @@ public final class SQLDataCompare {
     /**
      * @param count all rows of the group
      * @param rows  the first of them
-     * @param keys  those of all rows, empty when there are more than a script takes
+     * @param keys  those of all rows, empty when there are more than a script takes or than are kept of all tables of a run,
+     *              and for rows that no script can be made for
      */
     public record Group(long count, @NotNull List<Row> rows, @NotNull List<Value[]> keys) {
     }
@@ -151,22 +153,56 @@ public final class SQLDataCompare {
     ) {
     }
 
+    /**
+     * What may be kept of the tables of one run, so that many tables take no more memory than one. The rows are shared out
+     * evenly: every table shows some. The keys go to whoever needs them, most tables have few differences.
+     */
+    static final class Limits {
+        // Of each group of a table
+        private final int rows;
+        private final long text;
+        // Of all tables that are still to be compared
+        private int keys = 3 * SQLDataCompareScript.MAX_ROWS;
+
+        Limits(int tables) {
+            rows = Math.max(1, MAX_ROWS / tables);
+            text = Math.max(1, MAX_TEXT / tables);
+        }
+    }
+
     private static final class GroupBuilder {
+        private final Limits limits;
         private long count;
         private long size;
+        private boolean keysKept;
         private final List<Row> rows = new ArrayList<>();
         private final List<Value[]> keys = new ArrayList<>();
 
+        /**
+         * @param keysKept a script can be made of the rows
+         */
+        GroupBuilder(@NotNull Limits limits, boolean keysKept) {
+            this.limits = limits;
+            this.keysKept = keysKept;
+        }
+
         void count(@NotNull Value[] row, int keySize) {
-            if (++count <= SQLDataCompareScript.MAX_ROWS) {
+            count++;
+            if (!keysKept) {
+                return;
+            }
+            if (count <= SQLDataCompareScript.MAX_ROWS && limits.keys > 0) {
                 keys.add(Arrays.copyOf(row, keySize));
+                limits.keys--;
             } else {
+                limits.keys += keys.size();
                 keys.clear();
+                keysKept = false;
             }
         }
 
         boolean isOpen() {
-            return rows.size() < MAX_ROWS && size < MAX_TEXT;
+            return rows.size() < limits.rows && size < limits.text;
         }
 
         void add(@NotNull Row row) {
@@ -206,22 +242,42 @@ public final class SQLDataCompare {
     final SQLDataCompareSide target;
     private final Set<String> notes = new LinkedHashSet<>();
 
-    SQLDataCompare(@NotNull DBSEntity source, @NotNull DBSEntity target) throws DBException {
-        this.source = new SQLDataCompareSide(source, ModelSQLMessages.model_sql_data_compare_source);
-        this.target = new SQLDataCompareSide(target, ModelSQLMessages.model_sql_data_compare_target);
+    SQLDataCompare(@NotNull DBSEntity source, @NotNull DBSEntity target, @NotNull SQLDataCompareSide.Connections connections)
+        throws DBException {
+        this.source = new SQLDataCompareSide(source, true, connections);
+        this.target = new SQLDataCompareSide(target, false, connections);
     }
 
     /**
-     * Compares two tables in sessions of its own. Runs in a job, whose cancel stops it.
+     * Compares two tables.
      *
      * @throws SQLDataCompareRefusedException when they can't be compared
      */
     @NotNull
-    public static Result compare(
+    static Result compare(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSEntity source,
         @NotNull DBSEntity target,
-        @NotNull Progress progress
+        @NotNull Progress progress,
+        @NotNull Limits limits,
+        @NotNull SQLDataCompareSide.Connections connections
+    ) throws DBException {
+        SQLDataCompare compare = create(source, target, connections);
+        try {
+            return compare.run(monitor, progress, limits);
+        } finally {
+            compare.close();
+        }
+    }
+
+    /**
+     * Refuses what the two connections and objects tell without asking the servers.
+     */
+    @NotNull
+    static SQLDataCompare create(
+        @NotNull DBSEntity source,
+        @NotNull DBSEntity target,
+        @NotNull SQLDataCompareSide.Connections connections
     ) throws DBException {
         if (source == target) {
             throw refuse(ModelSQLMessages.model_sql_data_compare_refused_same);
@@ -229,12 +285,7 @@ public final class SQLDataCompare {
         if (!source.getDataSource().getSQLDialect().getDialectId().equals(target.getDataSource().getSQLDialect().getDialectId())) {
             throw refuse(ModelSQLMessages.model_sql_data_compare_refused_types);
         }
-        SQLDataCompare compare = new SQLDataCompare(source, target);
-        try {
-            return compare.run(monitor, progress);
-        } finally {
-            compare.close();
-        }
+        return new SQLDataCompare(source, target, connections);
     }
 
     void open(@NotNull DBRProgressMonitor monitor) throws DBException {
@@ -242,18 +293,19 @@ public final class SQLDataCompare {
         target.open(monitor, notes);
     }
 
+    /**
+     * Stops the reading. The sessions stay open for the next table.
+     */
     void close() {
         // Both first: each waits for its own statement
         source.cancel();
         target.cancel();
         source.await();
         target.await();
-        source.close();
-        target.close();
     }
 
     @NotNull
-    private Result run(@NotNull DBRProgressMonitor monitor, @NotNull Progress progress) throws DBException {
+    private Result run(@NotNull DBRProgressMonitor monitor, @NotNull Progress progress, @NotNull Limits limits) throws DBException {
         open(monitor);
         if (source.isSameTable(target)) {
             throw refuse(ModelSQLMessages.model_sql_data_compare_refused_same);
@@ -261,11 +313,21 @@ public final class SQLDataCompare {
         while (true) {
             Plan plan = createPlan();
             int masked = source.masked.size() + target.masked.size();
-            Result result = merge(monitor, plan, progress);
-            source.await();
-            target.await();
-            if (source.masked.size() + target.masked.size() == masked) {
-                return result;
+            int keys = limits.keys;
+            Result result = null;
+            try {
+                Result read = merge(monitor, plan, progress, limits);
+                source.await();
+                target.await();
+                if (source.masked.size() + target.masked.size() == masked) {
+                    result = read;
+                    return result;
+                }
+            } finally {
+                if (result == null) {
+                    // Nothing of it is kept
+                    limits.keys = keys;
+                }
             }
         }
     }
@@ -411,11 +473,12 @@ public final class SQLDataCompare {
     // Rows
 
     @NotNull
-    private Result merge(@NotNull DBRProgressMonitor monitor, @NotNull Plan plan, @NotNull Progress progress) throws DBException {
-        GroupBuilder onlySource = new GroupBuilder();
-        GroupBuilder onlyTarget = new GroupBuilder();
-        GroupBuilder different = new GroupBuilder();
-        GroupBuilder notCompared = new GroupBuilder();
+    private Result merge(@NotNull DBRProgressMonitor monitor, @NotNull Plan plan, @NotNull Progress progress, @NotNull Limits limits)
+        throws DBException {
+        GroupBuilder onlySource = new GroupBuilder(limits, true);
+        GroupBuilder onlyTarget = new GroupBuilder(limits, true);
+        GroupBuilder different = new GroupBuilder(limits, true);
+        GroupBuilder notCompared = new GroupBuilder(limits, false);
         long equal = 0;
         long told = 0;
         source.start(plan.source(), plan.sourceOrders());

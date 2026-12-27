@@ -172,10 +172,13 @@ public class ModelSQLMessages extends NLS {
     public static String model_sql_data_compare_script_triggers;
     public static String model_sql_data_compare_script_children;
     public static String model_sql_data_compare_script_order;
+    public static String model_sql_data_compare_script_circle;
+    public static String model_sql_data_compare_script_left_out;
     public static String model_sql_data_compare_script_unique;
     public static String model_sql_data_compare_script_progress;
     public static String model_sql_data_compare_script_refused_rows;
     public static String model_sql_data_compare_script_refused_size;
+    public static String model_sql_data_compare_script_refused_keys;
     public static String model_sql_data_compare_script_refused_conflict;
     public static String model_sql_data_compare_script_refused_required;
     public static String model_sql_data_compare_script_refused_identity;
