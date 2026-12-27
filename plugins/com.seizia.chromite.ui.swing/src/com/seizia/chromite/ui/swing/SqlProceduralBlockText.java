@@ -29,6 +29,7 @@ import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.parser.SQLParserContext;
 import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
+import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.model.stm.STMTreeNode;
 import com.seizia.chromite.model.stm.STMTreeTermErrorNode;
 
@@ -76,7 +77,8 @@ import java.util.Set;
  *     블록과 목록이 달랐다. 붙인 낱말은 문서에 없으므로 문장의 범위(위치·길이)는 문서의 것 그대로다.</li>
  *     <li>다른 방언은 문장 맨 앞의 이름으로 루틴을 부르지 않아 블록의 구조가 필요 없고, 문법은 입력 중인 문장이 든 본문을 잘 읽지 못한다
  *     ({@code SELECT l.| FROM t l}, {@code DELETE FROM t WHERE |}에 열이 없음). 그래서 {@link #findInnerStatement}는 커서 앞뒤의
- *     {@code ;}(본문의 첫 문장은 {@code BEGIN}) 사이만 떼어, 밖에 쓴 문장과 같은 제안을 얻는다. 실행은 문장 전체를 보낸다.</li>
+ *     {@code ;}(본문의 첫 문장은 {@code BEGIN}) 사이만 떼어, 밖에 쓴 문장과 같은 제안을 얻는다. 배치가 있는 방언(SQL Server, Sybase)에서는 빈 줄도
+ *     그 경계다: T-SQL 본문은 {@code ;} 없이 빈 줄로 문장을 나누는 일이 흔하고, 파서는 본문의 빈 줄에서 끊지 않는다. 실행은 문장 전체를 보낸다.</li>
  *     <li>커서가 블록 밖이면 아무것도 하지 않는다(일반 SQL과 다른 방언은 전과 같음). 알 수 없는 구조(복합 트리거)도 전과 같이 둔다.</li>
  * </ul>
  *
@@ -86,6 +88,8 @@ import java.util.Set;
  * - 2026-12-27 스크립트 파서가 닫힌 블록 안의 {@code ;} 뒤를 시작으로 보지 않게 되어 위 설명을 고침 (작업 862)
  * - 2026-12-27 {@link #findInnerStatement}: 다른 방언의 본문에서는 커서의 안쪽 문장만 분석. 커서 문장이 본문 전체가 되면서 SQLite 트리거와
  *   한 줄 본문에서 열 제안이 사라졌다 (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-28 {@link #findInnerStatement}: 배치가 있는 방언에서는 빈 줄에서도 끊고, 본문의 첫 문장은 머리와 함께 뗌. 커서 문장이 언제나 모듈 전체가
+ *   되면서 {@code ;} 없이 빈 줄로 나눈 본문에서 제안이 사라졌다 (작업 963, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlProceduralBlockText {
 
@@ -213,25 +217,55 @@ final class SqlProceduralBlockText {
     }
 
     /**
-     * The statement holding the caret inside the body of a routine, trigger or block: from the ";" or BEGIN before the caret
-     * to the ";" after it. The statement itself when it has no body before the caret; null when nothing is written at the
-     * caret between two statements of the body.
+     * A statement inside a body.
+     *
+     * @param query        null when nothing is written at the caret between two statements of the body
+     * @param inBlock      whether a BEGIN stands before it: only then does the grammar read the names declared around it
+     * @param declarations in a dialect with batches, the statements of the body before it that hold a DECLARE, from that word on
      */
-    @Nullable
-    static SQLQuery findInnerStatement(@NotNull SQLParserContext context, @NotNull SQLQuery statement, int caret) {
+    record InnerStatement(@Nullable SQLQuery query, boolean inBlock, @NotNull List<SQLQuery> declarations) {
+    }
+
+    /**
+     * The statement holding the caret inside the body of a routine, trigger or block: from the ";" or BEGIN before the caret
+     * to the ";" after it. The statement itself when it has no body before the caret. In a dialect with batches the parser's
+     * statement is the whole module, and its body often has no ";": where the settings let a blank line end a statement, it
+     * bounds the inner one too.
+     */
+    @NotNull
+    static InnerStatement findInnerStatement(@NotNull SQLParserContext context, @NotNull SQLQuery statement, int caret) {
         IDocument document = context.getDocument();
         String text = document.get();
-        int statementEnd = Math.min(text.length(), statement.getOffset() + statement.getLength());
+        // The length also counts a GO after the statement, its text does not
+        int statementEnd = Math.min(
+            text.length(), statement.getOffset() + Math.min(statement.getLength(), statement.getOriginalText().length()));
         if (statementEnd > statement.getOffset() && text.charAt(statementEnd - 1) == ';') {
             // The statement's own end
             statementEnd--;
         }
+        InnerStatement itself = new InnerStatement(statement, false, List.of());
+        boolean batches = context.getSyntaxManager().getBatchDelimiters().length > 0;
+        boolean blankLines = batches && context.getSyntaxManager().getStatementDelimiterMode().useBlankLine;
+        boolean ended = false;
         if (caret > statementEnd) {
-            return statement;
+            if (!batches) {
+                return itself;
+            }
+            // Behind the last statement of a module: that one goes on unless something ended it
+            String behind = text.substring(statementEnd, Math.min(caret, text.length()));
+            ended = behind.startsWith(";") || blankLines && behind.indexOf('\n') != behind.lastIndexOf('\n');
+            caret = statementEnd;
         }
         int start = -1;
         int end = -1;
+        boolean closed = false;
         boolean afterBegin = false;
+        boolean smart = context.getSyntaxManager().getStatementDelimiterMode().useSmart;
+        int brackets = 0;
+        boolean inBlock = false;
+        // The first DECLARE of the part being read: in front of it may stand the heading of the module
+        int declareStart = -1;
+        List<SQLQuery> declarations = new ArrayList<>();
         try {
             int offset = statement.getOffset();
             while (offset < statementEnd && end < 0) {
@@ -243,52 +277,128 @@ final class SqlProceduralBlockText {
                 // Strings, comments and quoted names hold no word and no ";" of the statement
                 for (int i = IDocument.DEFAULT_CONTENT_TYPE.equals(region.getType()) ? offset : regionEnd; i < regionEnd; i++) {
                     char c = text.charAt(i);
+                    int newStart = -1;
                     if (c == ';') {
                         if (i >= caret) {
                             end = i;
+                            closed = true;
                             break;
                         }
-                        start = i + 1;
+                        newStart = i + 1;
                         afterBegin = false;
+                    } else if (c == '(') {
+                        brackets++;
+                    } else if (c == ')') {
+                        brackets = Math.max(0, brackets - 1);
+                    } else if (blankLines && c == '\n' && isBlankLineBefore(text, i)
+                        && (!smart || isStatementStart(context, text, i + 1, statementEnd))) {
+                        if (i < caret) {
+                            newStart = i + 1;
+                            afterBegin = false;
+                        } else if (brackets == 0) {
+                            end = text.lastIndexOf('\n', i - 1);
+                            break;
+                        }
                     } else if (Scan.isWordPart(c)) {
                         int wordStart = i;
                         while (i + 1 < regionEnd && Scan.isWordPart(text.charAt(i + 1))) {
                             i++;
                         }
-                        // The word at the caret is being typed. BEGIN as the first word may start a transaction.
-                        if (i + 1 < caret && wordStart > statement.getOffset()) {
+                        // The word at the caret is being typed
+                        if (i + 1 < caret) {
                             String word = text.substring(wordStart, i + 1).toUpperCase(Locale.ENGLISH);
                             boolean begin = word.equals(SQLConstants.BLOCK_BEGIN);
+                            inBlock |= begin;
+                            // BEGIN as the first word may start a transaction
+                            begin &= wordStart > statement.getOffset();
                             if (begin || afterBegin && BEGIN_SUFFIXES.contains(word)) {
-                                start = i + 1;
+                                newStart = i + 1;
                             }
                             afterBegin = begin;
+                            if (batches && declareStart < 0 && word.equals(SQLConstants.KEYWORD_DECLARE)) {
+                                declareStart = wordStart;
+                            }
                         }
+                    }
+                    if (newStart >= 0) {
+                        if (declareStart >= 0) {
+                            SQLQuery declaration = new SQLQuery(
+                                context.getDataSource(), text.substring(declareStart, newStart), declareStart, newStart - declareStart);
+                            declaration.setHasVariableKeyword(true);
+                            declarations.add(declaration);
+                        }
+                        start = newStart;
+                        declareStart = -1;
+                        brackets = 0;
                     }
                 }
                 offset = regionEnd;
             }
         } catch (BadLocationException e) {
             log.debug(e);
-            return statement;
+            return itself;
         }
         if (start < 0) {
-            return statement;
+            if (!batches || end < 0) {
+                return itself;
+            }
+            // The heading of a module with the first statement of its body
+            start = statement.getOffset();
         }
-        boolean closed = end >= 0;
-        if (!closed) {
+        if (end < 0) {
             end = statementEnd;
         }
         while (start < end && Character.isWhitespace(text.charAt(start))) {
             start++;
         }
-        if (start == end || start > caret) {
-            return null;
+        if (ended || start >= end || start > caret) {
+            return new InnerStatement(null, inBlock, declarations);
         }
         // As the script parser gives it: the length counts the ";", the text does not hold it
         SQLQuery query = new SQLQuery(context.getDataSource(), text.substring(start, end), start, end - start + (closed ? 1 : 0));
         query.setEndsWithDelimiter(closed);
-        return query;
+        return new InnerStatement(query, inBlock, declarations);
+    }
+
+    /**
+     * Whether the first word from the offset on, after blanks and comments, starts a statement, as the smart mode of blank
+     * lines asks
+     */
+    private static boolean isStatementStart(@NotNull SQLParserContext context, @NotNull String text, int from, int end)
+        throws BadLocationException {
+        int offset = from;
+        while (offset < end) {
+            ITypedRegion region = TextUtilities.getPartition(context.getDocument(), SQLParserPartitions.SQL_PARTITIONING, offset, false);
+            int regionEnd = Math.min(end, region.getOffset() + region.getLength());
+            if (IDocument.DEFAULT_CONTENT_TYPE.equals(region.getType())) {
+                while (offset < regionEnd && Character.isWhitespace(text.charAt(offset))) {
+                    offset++;
+                }
+                if (offset < regionEnd) {
+                    int wordEnd = offset + 1;
+                    while (wordEnd < regionEnd && Scan.isWordPart(text.charAt(offset)) && Scan.isWordPart(text.charAt(wordEnd))) {
+                        wordEnd++;
+                    }
+                    return SQLScriptParser.isStatementStart(context, text.substring(offset, wordEnd));
+                }
+            } else if (!SQLParserPartitions.CONTENT_TYPE_SQL_COMMENT.equals(region.getType())
+                && !SQLParserPartitions.CONTENT_TYPE_SQL_MULTILINE_COMMENT.equals(region.getType())) {
+                return false;
+            }
+            offset = Math.max(regionEnd, offset + 1);
+        }
+        return false;
+    }
+
+    /**
+     * Whether the line that ends at the line feed is blank and is not the first line
+     */
+    private static boolean isBlankLineBefore(@NotNull String text, int lineFeed) {
+        int i = lineFeed - 1;
+        while (i >= 0 && text.charAt(i) != '\n' && Character.isWhitespace(text.charAt(i))) {
+            i--;
+        }
+        return i >= 0 && text.charAt(i) == '\n';
     }
 
     private static final class Scan {

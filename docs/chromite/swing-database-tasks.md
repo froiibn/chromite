@@ -616,8 +616,7 @@ SQL 스크립트 작업은 문장마다 보낸다. "첫 오류에서 멈춤", �
 (`SQLScriptBatches.extractTaskQueries`).
 
 - **프로시저·함수·트리거의 정의부터 `GO` 배치 끝까지는 통째로 보낸다.** T-SQL에서 그 본문은 배치 끝에서만 끝난다. 정의 앞의 문장은 따로 보내므로 `DROP PROCEDURE p; CREATE PROCEDURE p AS …`도 된다.
-  정의는 배치의 낱말로 찾는다(`SQLScriptParser.findModuleDefinition`): `CREATE`·`ALTER`·`CREATE OR ALTER`(Sybase는 `CREATE OR REPLACE`) 바로 뒤에 `PROC`·`PROCEDURE`·`FUNCTION`·`TRIGGER`와 이름이 온다.
-  문자열, 주석, 따옴표로 감싼 이름과 권한(`GRANT CREATE PROCEDURE TO …`)은 정의가 아니다.
+  쿼리 창과 같은 파서의 규칙이다([swing-query-commands.md](swing-query-commands.md) "SQL Server 프로시저·함수·트리거의 본문"): 정의를 찾는 법, 본문의 `@set`·`@include` 줄이 명령이 아닌 것도 거기에 있다.
 - **정의 앞의 문장에 `;`가 없으면** 그 문장부터 배치 끝까지 한 덩어리로 보낸다. 서버가 오류 111로 통째로 거절해 본문이 실행되지 않는다. `CREATE`에서 나누지 않으므로 사이에 `;`나 `GO`를 넣어야 한다.
 - **`GO n`은 배치를 n번 되풀이한다.** 문장으로 나뉜 배치는 문장 순서대로 되풀이하고, 첫 오류에서 멈추는 작업은 거기서 멈춘다. 되풀이할 때마다 매개변수 값을 원래 글에 다시 넣는다
   (`SQLScriptProcessor.fillParameters`).
@@ -777,3 +776,5 @@ SQL 스크립트 작업의 끝내기 질문에서 고른 커밋이 실패해도 
 - 2026-12-28 작업 963(`chromite/task-963b-script-task-batches`): SQL Server 스크립트 작업이 프로시저·함수·트리거의 정의부터 배치 끝까지 통째로 보내고 `GO n`을 되풀이함("SQL Server
   스크립트의 배치"). 전에는 `;`마다 보내 `BEGIN` 없는 프로시저가 잘린 채 저장되고 본문의 나머지가 실행됐다. 작업이 포함한 파일은 문장마다 보내 첫 오류에서 멈춘다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server·Sybase의 SQL 스크립트 작업(손 실행과 예약 실행)과 그 작업의 `@include`.
+- 2026-12-28 작업 963(`chromite/task-963c-module-batch`): 본문을 통째로 두는 규칙을 스크립트 파서로 옮겨 쿼리 창과 같아짐("SQL Server 스크립트의 배치"). 본문의 `@set`·`@include` 줄이
+  본문을 나누지 않는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Sybase의 SQL 스크립트 작업.

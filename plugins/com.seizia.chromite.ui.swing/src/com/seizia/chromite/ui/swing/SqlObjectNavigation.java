@@ -117,6 +117,8 @@ import java.util.function.Consumer;
  *   전에는 색만 보고 이름이 아니라고 해 아무것도 하지 않았다(앱 변경 274, docs/chromite/swing-sql-editor-ergonomics.md)
  * - 2026-12-27 본문 전체에서 이름을 찾지 못하면 본문 안의 문장 하나에서 다시 찾음({@link #getStatementsAt}). Oracle 패키지 본문은 문법이 읽지
  *   못한다 (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-28 {@code BEGIN} 없는 T-SQL 모듈은 안쪽 문장에서만 찾음: 커서 문장이 모듈 전체가 되었는데, 문법은 그런 본문에서 이름을 읽지 못하고 긴
+ *   본문에는 몇십 초가 든다 (작업 963)
  */
 final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
 
@@ -478,15 +480,20 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
 
     /**
      * The statements to look in: the whole one at the position, which declares the names of its body, then the inner one of
-     * the body alone, for a body the grammar can't read.
+     * the body alone, for a body the grammar can't read. A module without a block (T-SQL) is not read whole: the grammar
+     * finds no name in such a body, and its time grows with the square of the length.
      */
     @NotNull
     private static List<SQLQuery> getStatementsAt(@NotNull SQLParserContext parserContext, int offset) {
         if (!(SQLScriptParser.extractQueryAtPos(parserContext, offset, false) instanceof SQLQuery query)) {
             return List.of();
         }
-        SQLQuery inner = SqlProceduralBlockText.findInnerStatement(parserContext, query, offset);
-        return inner == null || inner == query ? List.of(query) : List.of(query, inner);
+        SqlProceduralBlockText.InnerStatement inner = SqlProceduralBlockText.findInnerStatement(parserContext, query, offset);
+        if (inner.query() == null || inner.query() == query) {
+            return List.of(query);
+        }
+        return parserContext.getSyntaxManager().getBatchDelimiters().length > 0 && !inner.inBlock()
+            ? List.of(inner.query()) : List.of(query, inner.query());
     }
 
     /**

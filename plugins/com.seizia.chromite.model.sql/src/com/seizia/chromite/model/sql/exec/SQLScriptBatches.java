@@ -62,8 +62,8 @@ import java.util.regex.Pattern;
  *   (docs/chromite/swing-frontend.md "구현 현황 — F단계")
  * - 2026-12-26 연결되지 않은 연결의 글도 그 드라이버의 방언으로 나눔({@link #extractQueries(DBPDataSourceContainer, String)}): Query Library의
  *   매개변수 찾기가 실행과 같은 파서를 씀 (앱 변경 728, docs/chromite/swing-query-library.md "찾기")
- * - 2026-12-28 SQL 스크립트 작업의 나누기({@link #extractTaskQueries}): 문장마다 보내되 프로시저·함수·트리거의 정의부터 배치 끝까지는 통째로. 작업은
- *   보는 사람 없이 돌아 "첫 오류에서 멈춤"과 거절이 문장마다여야 하므로 쿼리 창처럼 모든 배치를 묶지 않는다
+ * - 2026-12-28 SQL 스크립트 작업의 나누기({@link #extractTaskQueries}): 파서의 문장마다 보내고 {@code GO n}을 되풀이함. 작업은 보는 사람 없이 돌아
+ *   "첫 오류에서 멈춤"과 거절이 문장마다여야 하므로 쿼리 창처럼 모든 배치를 묶지 않는다
  *   (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
  */
 public final class SQLScriptBatches {
@@ -123,8 +123,7 @@ public final class SQLScriptBatches {
 
     /**
      * What an SQL script task sends, one element after the other: the statements, so that an error stops the ones after it
-     * and each is checked on its own. Only the definition of a procedure, a function or a trigger is one element with all
-     * that follows it in its batch, because its body has no other end. {@code GO n} repeats the elements of its batch.
+     * and each is checked on its own. {@code GO n} repeats the elements of its batch.
      */
     @NotNull
     public static List<SQLScriptElement> extractTaskQueries(@NotNull DBPDataSource dataSource, @NotNull String text) {
@@ -132,8 +131,24 @@ public final class SQLScriptBatches {
         if (context.getSyntaxManager().getBatchDelimiters().length == 0) {
             return extractQueries(context, 0, text.length());
         }
-        return groupBatches(
-            context, SQLScriptParser.extractScriptQueries(context, 0, text.length(), true, false, true, true), true);
+        List<SQLScriptElement> result = new ArrayList<>();
+        int batchStart = 0;
+        for (SQLScriptElement element : SQLScriptParser.extractScriptQueries(context, 0, text.length(), true, false, true, true)) {
+            if (element instanceof SQLBatchDelimiterElement delimiter) {
+                List<SQLScriptElement> batch = List.copyOf(result.subList(batchStart, result.size()));
+                for (int i = getRepeatCount(delimiter); i > 1; i--) {
+                    result.addAll(batch);
+                }
+                batchStart = result.size();
+            } else {
+                result.add(element);
+                if (!(element instanceof SQLQuery)) {
+                    // Control command: runs once, between the batches before and after it
+                    batchStart = result.size();
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -145,32 +160,20 @@ public final class SQLScriptBatches {
      */
     @NotNull
     public static List<SQLScriptElement> groupBatches(@NotNull SQLParserContext context, @NotNull List<SQLScriptElement> elements) {
-        return groupBatches(context, elements, false);
-    }
-
-    /**
-     * @param modulesOnly merge only from the definition of a module on; the queries before it stay on their own
-     */
-    @NotNull
-    private static List<SQLScriptElement> groupBatches(
-        @NotNull SQLParserContext context,
-        @NotNull List<SQLScriptElement> elements,
-        boolean modulesOnly
-    ) {
         List<SQLScriptElement> result = new ArrayList<>();
         List<SQLQuery> batch = new ArrayList<>();
         for (SQLScriptElement element : elements) {
             if (element instanceof SQLBatchDelimiterElement delimiter) {
-                addBatch(context, batch, getRepeatCount(delimiter), modulesOnly, result);
+                addBatch(context, batch, getRepeatCount(delimiter), result);
             } else if (element instanceof SQLQuery query) {
                 batch.add(query);
             } else {
                 // Control command: runs on its own, between the batches before and after it
-                addBatch(context, batch, 1, modulesOnly, result);
+                addBatch(context, batch, 1, result);
                 result.add(element);
             }
         }
-        addBatch(context, batch, 1, modulesOnly, result);
+        addBatch(context, batch, 1, result);
         return result;
     }
 
@@ -178,40 +181,16 @@ public final class SQLScriptBatches {
         @NotNull SQLParserContext context,
         @NotNull List<SQLQuery> batch,
         int repeatCount,
-        boolean modulesOnly,
         @NotNull List<SQLScriptElement> result
     ) {
         if (batch.isEmpty()) {
             return;
         }
-        int mergeFrom = modulesOnly ? findModuleQuery(context, batch) : 0;
-        List<SQLQuery> queries = new ArrayList<>(batch.subList(0, mergeFrom));
-        if (mergeFrom < batch.size()) {
-            queries.add(mergeQueries(context, batch.subList(mergeFrom, batch.size())));
-        }
+        SQLQuery query = mergeQueries(context, batch);
         for (int i = 0; i < repeatCount; i++) {
-            result.addAll(queries);
+            result.add(query);
         }
         batch.clear();
-    }
-
-    /**
-     * The index of the query in which a module definition starts, the size of the batch if there is none. The definition may
-     * stand inside the query, after a statement written without a delimiter: they stay together, so that the server refuses
-     * both instead of running the body.
-     */
-    private static int findModuleQuery(@NotNull SQLParserContext context, @NotNull List<SQLQuery> batch) {
-        SQLQuery last = batch.getLast();
-        int definition = SQLScriptParser.findModuleDefinition(
-            context, batch.getFirst().getOffset(), last.getOffset() + last.getLength());
-        if (definition < 0) {
-            return batch.size();
-        }
-        int index = batch.size() - 1;
-        while (index > 0 && batch.get(index).getOffset() > definition) {
-            index--;
-        }
-        return index;
     }
 
     @NotNull
