@@ -78,6 +78,7 @@ import java.util.function.Predicate;
  *   결과에 가져온·바꾼 연결 ID(가져오기를 되돌릴 때 씀) (docs/chromite/settings-transfer.md)
  * - 2026-12-26 회사 정책의 연결은 내보내지 않고, 가져온 연결로 바꾸지 않음 (작업 740, docs/chromite/company-policy.md)
  * - 2026-12-28 파일에 URL이 없는 연결은 호스트·포트·데이터베이스로 만듦 (작업 945)
+ * - 2026-12-28 새로 만드는 그룹에 파일의 설명을 넣음. 이미 있는 그룹은 그대로 둔다 (작업 950)
  */
 public final class ConnectionTransfer {
 
@@ -819,8 +820,17 @@ public final class ConnectionTransfer {
             // Folders of the file (chosen at export, possibly empty)
             JsonObject foldersJson = getObject(configuration, CFG_FOLDERS);
             if (foldersJson != null) {
+                // Read before any folder is created: creating a nested folder creates its parents too
+                Set<String> existingPaths = new HashSet<>();
+                for (DBPDataSourceFolder folder : registry.getAllFolders()) {
+                    existingPaths.add(folder.getFolderPath());
+                }
                 for (String folderPath : foldersJson.keySet()) {
-                    registry.getFolder(folderPath);
+                    DataSourceFolder folder = registry.findFolderByPath(folderPath, true, null);
+                    JsonObject folderJson = getObject(foldersJson, folderPath);
+                    if (folderJson != null && !existingPaths.contains(folderPath)) {
+                        folder.setDescription(getString(folderJson, RegistryConstants.ATTR_DESCRIPTION));
+                    }
                 }
             }
 
