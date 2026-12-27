@@ -333,7 +333,7 @@
         </function>
         <function id="compareQueryResults" name="%tool.compareQueryResults.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.data" class="com.seizia.chromite.model.ai.tools.DataTools"
-            description="Runs two read-only SELECTs (same or different connections and databases) and compares the rows by key columns or as whole rows: counts and samples of rows only in A, only in B and different. Use to check that a copy, migration or rewrite returns the same data. To compare plans use comparePlans.">
+            description="Runs two read-only SELECTs (same or different connections and databases) and compares the rows by key columns or as whole rows: counts and samples of rows only in A, only in B and different. Rows that share a key are compared as a group (repeatedKeys counts such keys). When rows or long values that were not compared leave it open whether the results are equal, 'equal' is missing and notCompared says why: never report that as equal. Use to check that a copy, migration or rewrite returns the same data. To compare plans use comparePlans.">
             <parameter name="connection" type="string" description="Connection of sqlA"/>
             <parameter name="database" type="string" description="Database of sqlA"/>
             <parameter name="sqlA" type="string" required="true" description="First SELECT"/>

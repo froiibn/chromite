@@ -168,7 +168,7 @@ ai-agent.md "도구 선택 점검"에 적는다.
 | `sampleRows` | 데이터 | R | Reads rows of one table or view without writing SQL: optional where and orderBy fragments, limit (default 20) and offset; read-only | `table`\*, `where`, `orderBy`, `limit`, `offset`, `rowFormat` | — |
 | `countRows` | 데이터 | R | Exact row count of a table or view, optionally with a where condition | `table`\*, `where` | — |
 | `profileColumns` | 데이터 | R | Data profile per column: total and non-null rows, distinct values, min, max and the most frequent values | `table`\*, `columns`, `topN` | — |
-| `compareQueryResults` | 데이터 | R | Runs two read-only SELECTs (same or different connections and databases) and compares the rows by key columns or as whole rows: counts and samples of rows only in A, only in B and different | `sqlA`\*, `sqlB`\*, `connectionB`, `databaseB`, `keyColumns`, `limit` | — |
+| `compareQueryResults` | 데이터 | R | Runs two read-only SELECTs (same or different connections and databases) and compares the rows by key columns or as whole rows: counts and samples of rows only in A, only in B and different; rows that share a key as a group; no `equal` when that is not known | `sqlA`\*, `sqlB`\*, `connectionB`, `databaseB`, `keyColumns`, `limit` | — |
 | `insertRows` | 데이터 | W | Inserts rows given as JSON objects into a table; values are converted to the column types | `table`\*, `rows`\* | — |
 | `updateRows` | 데이터 | W | Updates rows identified by key values that cover the primary key or a unique index (other keys are refused), setting the given column values | `table`\*, `key`\*, `values`\* | — |
 | `deleteRows` | 데이터 | W | Deletes rows identified by key values that cover the primary key or a unique index (other keys are refused) | `table`\*, `key`\* | — |

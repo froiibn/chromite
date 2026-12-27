@@ -1647,7 +1647,45 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 확인: MySQL 8.4, MariaDB 11.8에서 한 열 키, 두·세 열 키, `FLOAT(10,2)`(혼자, `FLOAT`과 함께), `FLOAT UNSIGNED`, 여러 키, 열린 트랜잭션, 연결의 정보를 읽은 뒤
 `FLOAT`·`FLOAT(10,2)`·`DOUBLE` 사이에서 바꾼 열. 회귀 테스트는 실행하지 않았다.
 
-**남은 것:** `compareQueryResults`의 `keyColumns`는 결과에 보인 값으로 행을 짝짓는다. 키가 똑같이 보이는 행이 여럿이면 뒤의 행만 비교한다. `FLOAT`이 아니어도 고유하지 않은 키면 같다.
+`compareQueryResults`의 `keyColumns`는 결과에 보인 값으로 행을 짝짓는다. 키가 똑같이 보이는 행이 여럿인 경우는 아래 "결과 비교"에 적었다.
+
+### 결과 비교 (2026-12-28, 작업 962)
+
+**문제.** `compareQueryResults`가 다른 결과를 `equal: true`라고 답했다.
+
+- `keyColumns`를 주면 키마다 마지막 행만 남겨 비교했다. 같은 키의 앞 행이 다르거나 없어져도 같다고 했고, 순서만 다르면 다르다고 했다.
+- 칸은 2,000자까지, 행은 `limit`까지만 읽는데, 그 뒤가 다른지 모르면서 같다고 했다. 키 없이 비교할 때도 같았다.
+- 이름이 대소문자만 다른 두 열(`V`와 `v`)은 한 열로 비교했다.
+- 키 `1`과 `1.0`은 값으로는 같다고 하면서 키로는 다르다고 했다.
+
+**방법.**
+
+- 같은 키의 행은 묶음으로 비교한다. 똑같은 행끼리 하나씩 지우고, 남은 행을 차례로 짝지어 `different`로, 짝이 없는 행을 `onlyInA`·`onlyInB`로 낸다. 어느 한쪽에 행이 둘 이상인 키의 수를 `repeatedKeys`로 알린다(0이면 없음). 그런 키의 짝은 차례로
+  지은 것이라 원래 같은 행이라는 뜻이 아니다. 거절하지 않는 까닭: 맞는 답에 필요한 행을 이미 읽었고, 고객이나 날짜처럼 고유하지 않은 키로 비교하는 것도 흔하다.
+- **`equal`은 정해진 것만 말한다.** 다른 것을 보았으면 `false`, 모두 비교했고 같으면 `true`다. 비교하지 못한 것 때문에 알 수 없으면 `equal`을 뺀다. 보지 못한 차이를 `false`라고 하지 않는다. 도구 설명에도 `equal`이 없으면 같다고 하지 말라고 적었다.
+- `notCompared`가 비교하지 못한 것을 말한다: `limit` 뒤의 행, 2,000자를 넘어 잘린 값의 수.
+- 양쪽 모두 `limit`에 걸리면 한쪽에만 있는 행의 짝이 뒤에 있을 수 있다. 그래서 되풀이되지 않는 키의 다른 값만 차이로 본다. 한쪽만 걸리면 행 수가 다르므로 `false`다.
+- 키도 값처럼 비교한다. `1`, `1.0`, `1E0`은 한 키이고 글자 `'1'`은 다른 키다.
+- 칸 한도는 늘리지 않았다. 양쪽 10,000행이면 메모리가 GB 단위로 든다. 긴 값은 SQL에서 해시로 비교할 수 있다.
+
+키가 고유하고 `limit`과 잘린 값이 없으면 답은 전과 글자까지 같다(양쪽 숫자 키의 모양이 다른 경우만 빼고).
+
+**확인**(PostgreSQL 17):
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| 키 1이 두 행, 첫 행만 다름 | `equal: true` | `false`, `differentCount` 1 |
+| 키 1이 A에 두 행, B에 한 행 | `equal: true` | `false`, `onlyInACount` 1 |
+| 키 1이 두 행, 순서만 다름 | `equal: false` | `true` |
+| 키 1이 A에만 두 행 | `onlyInACount` 1 | 2 |
+| 2,000자 뒤가 다른 값이나 키 | `equal: true` | `equal` 없음, `notCompared` |
+| 양쪽이 `limit`에 걸림, 읽은 행은 같음 | `equal: true` | `equal` 없음, `notCompared` |
+| 양쪽이 `limit`에 걸림, 순서만 다름 | `equal: false` | `equal` 없음, `notCompared` |
+| 읽은 행은 같고 A에만 행이 더 있음 | `equal: true` | `false`, `notCompared` |
+| 열 `V`만 다르고 열 `v`는 같음 | `equal: true` | `false` |
+| 키 `1.00`과 `1` | 서로 한쪽에만 있음 | 같은 키 |
+
+모든 행이 한 키인 양쪽 10,000행은 고유한 키 10,000개와 비슷한 시간에 끝난다.
 
 ### 트리거가 있는 테이블의 행 도구 (2026-12-28, 작업 942)
 
@@ -4234,6 +4272,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 962(`chromite/task-962-compare-repeated-keys`): `compareQueryResults`가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음(위 "결과 비교"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `compareQueryResults`(채팅과 MCP)
 - 2026-12-28 작업 996(`chromite/task-996-mariadb-uuid`): MariaDB의 `uuid` 열에 값을 넣음(위 "MariaDB의 uuid 열"). `model.ai.tools`의 `AgentValues`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB의 `insertRows`·`updateRows`·`deleteRows`·`importCsv`·`copyTable`(채팅과 MCP)
 - 2026-12-28 작업 989(`chromite/task-989-binary-text`): 이진 열에 주는 글을 바이트로 읽음(위 "이진 열에 주는 글"). `model.ai.tools`의 `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
