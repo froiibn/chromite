@@ -25,6 +25,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.exec.DBCStatistics;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.ProxyProgressMonitor;
@@ -41,6 +42,8 @@ import java.io.PrintStream;
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 진행 글의 원본·대상 이름(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-27 Chromite: 취소를 누른 전송도 그 취소가 아닌 오류(끊긴 연결, 답이 오지 않은 커밋)로 끝났으면 그 오류로 끝남. 전에는 모두 취소였다
+ *   (작업 883, docs/chromite/swing-data-transfer.md "취소한 전송의 오류")
  */
 public class DataTransferJob extends AbstractJob {
 
@@ -117,7 +120,7 @@ public class DataTransferJob extends AbstractJob {
             } catch (DBInterruptedException e) {
                 return Status.CANCEL_STATUS;
             } catch (Exception e) {
-                if (monitor.isCanceled()) {
+                if (DBExecUtils.isCanceledByUser(monitor, null, e)) {
                     return Status.CANCEL_STATUS;
                 }
                 // Report as an OK status to avoid showing the error in the UI (it's handled by the caller)

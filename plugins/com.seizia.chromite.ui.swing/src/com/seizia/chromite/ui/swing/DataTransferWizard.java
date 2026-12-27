@@ -111,6 +111,8 @@ import java.util.Map;
  *   대상에 넣은 수를 먼저 씀: Skip으로 건너뛴 행이 있어도 읽은 수(200000)를 보였다(넣은 것은 199999) (앱 변경 411 검토)
  * - 2026-12-27 보내지 못한 취소를 오류 칸에 알리고 취소를 다시 누를 수 있게 함 (작업 787,
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-27 오류 없이 끝난 전송은 취소를 눌렀어도 성공. 다 넣은 뒤의 취소가 "취소됨"으로 보였다 (작업 883,
+ *   docs/chromite/swing-data-transfer.md "취소한 전송의 오류")
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -745,9 +747,6 @@ abstract class DataTransferWizard extends JDialog {
                     if (result[0] == null) {
                         result[0] = e;
                     }
-                }
-                if (result[0] == null && monitor.isCanceled()) {
-                    result[0] = new DBInterruptedException("Data transfer was canceled");
                 }
                 return Status.OK_STATUS;
             }
