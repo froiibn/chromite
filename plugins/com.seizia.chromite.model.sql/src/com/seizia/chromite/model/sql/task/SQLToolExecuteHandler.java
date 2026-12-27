@@ -30,6 +30,8 @@ import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.runtime.PrintStreamProgressMonitor;
+import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.exec.SQLUncommittedChanges;
 import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.task.*;
@@ -70,6 +72,7 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-sql-exec-safety.md "SQL 도구 작업의 취소")
  * - 2026-12-27 Chromite: 취소로 멈춘 실행은 오류로 끝나고, 취소가 그 전의 오류를 덮지 않음 (작업 852,
  *   docs/chromite/swing-database-tasks.md "실행을 취소했을 때의 결과")
+ * - 2026-12-27 Chromite: 멈춘 문장이 적용되었을 수 있으면 실행 기록이 말함 (작업 907, docs/chromite/transactions.md "드라이버가 만든 취소")
  */
 public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTINGS extends SQLToolExecuteSettings<OBJECT_TYPE>>
     implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
@@ -233,6 +236,9 @@ public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTI
                             lastError = chooseError(monitor, lastError, e);
                             log.debug("Error executing query", e);
                             outLog.println("Error executing query\n" + e.getMessage());
+                            if (SQLUncommittedChanges.mayHaveBeenDone(context, new SQLQuery(session.getDataSource(), action.getScript()), e)) {
+                                outLog.println("The statement may have been done: check the data");
+                            }
                             if(listener instanceof SQLToolRunListener) {
                                 SQLToolStatisticsSimple errorStat = new SQLToolStatisticsSimple(object, true);
                                 errorStat.setStatusMessage(e.getMessage());

@@ -57,6 +57,7 @@ import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
 import com.seizia.chromite.model.sql.exec.SQLBatchErrors;
+import com.seizia.chromite.model.sql.exec.SQLUncommittedChanges;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBSInstance;
@@ -250,6 +251,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   (작업 830, docs/chromite/ai-agent.md "배치의 부분 실패")
  * - 2026-12-27 공유 세션의 쓰는 호출 뒤 세션의 DB·스키마를 다시 읽음: {@code USE}가 옮긴 것을 모델이 몰라 탐색기가 다른 DB의 개체를 삭제했다
  *   (작업 855, docs/chromite/ai-agent.md "공유 세션의 DB·스키마")
+ * - 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있으면 결과가 말함({@link Runner#checkAnswer}): SQL Server의 드라이버는 끝난 문장에도 취소
+ *   오류를 내는데 그 문장에 대해서는 아무 말도 없었다 (작업 907, docs/chromite/ai-agent.md "답 없이 끝난 문장")
  */
 public final class AgentSql {
 
@@ -734,6 +737,7 @@ public final class AgentSql {
         // transaction that was begun with a statement: what it leaves is what it leaves in manual commit
         boolean autoCommit = true;
         boolean pendingBefore = agentContext.pending;
+        Runner runner = null;
         T result;
         try {
             if (!agentContext.isolated && (mode == Mode.READ_ONLY || mode == Mode.ROLLBACK)) {
@@ -746,7 +750,7 @@ public final class AgentSql {
                 Connection connection = session.getOriginal();
                 // Whether what the call runs may stay (no rollback of its own): then even a lone error says what became of it
                 boolean keepsChanges = !agentContext.isolated || mode == Mode.NATIVE || mode == Mode.ATOMIC || agentContext.pending;
-                Runner runner = new Runner(monitor, container, session, agentContext, keepsChanges, rowChange);
+                runner = new Runner(monitor, container, session, agentContext, keepsChanges, rowChange);
                 if (!agentContext.isolated) {
                     // The user's query windows share the connection: wait here, where a cancel ends the call, rather than in
                     // the driver behind a window's statement
@@ -807,7 +811,7 @@ public final class AgentSql {
                     ? describeLostSession(mode, agentContext.isolated, autoCommit, pendingBefore) : null;
                 if (e instanceof PartialResultException partial) {
                     describeTransaction(partial, family, mode, agentContext.isolated, autoCommit, pendingBefore, agentContext.pending,
-                        agentContext.sharedOpen, lostNote);
+                        agentContext.sharedOpen, runner != null && runner.unanswered, lostNote);
                     if (agentContext.isolated && mode == Mode.NATIVE && !isSessionLost(agentContext)) {
                         noteMoved(monitor, agentContext, family, autoCommit, partial.getResult());
                     }
@@ -911,7 +915,8 @@ public final class AgentSql {
      * a transaction because of the error, docs/chromite/ai-agent.md "배치의 부분 실패"). Called after the call's
      * transaction state was asked from the database ({@code pending}).
      *
-     * @param lostNote {@link #describeLostSession}, or null
+     * @param unanswered a statement that may change data ended without the server's answer ({@link Runner#checkAnswer})
+     * @param lostNote   {@link #describeLostSession}, or null
      */
     private static void describeTransaction(
         @NotNull PartialResultException failure,
@@ -922,6 +927,7 @@ public final class AgentSql {
         boolean pendingBefore,
         boolean pending,
         boolean sharedOpen,
+        boolean unanswered,
         @Nullable String lostNote
     ) {
         String note;
@@ -961,7 +967,10 @@ public final class AgentSql {
             note = "Auto-commit: PostgreSQL ran the statements of this call as one transaction, so the error rolled all of them " +
                 "back, unless the SQL committed by itself. Check the data before running anything again.";
         } else if (autoCommit) {
-            note = "Auto-commit: statements that ran before or after the error are already committed; a failed procedure call " +
+            note = "Auto-commit: " + (unanswered
+                ? "the statement that was canceled or timed out ended without the server's answer, so it may have been done and committed; "
+                : "") +
+                "statements that ran before or after the error are already committed; a failed procedure call " +
                 "may have committed part of its work. Check the data before running anything again.";
         } else {
             note = "No agent transaction is open after the call: nothing that ran is waiting for a commit.";
@@ -2106,6 +2115,8 @@ public final class AgentSql {
         private int endedStarted;
         private int endedReads;
         private long endedTime;
+        // A statement of the call that may change data ended without the server's answer (checkAnswer)
+        private boolean unanswered;
         // The parameters are values of a saved query (matchParameterTypes)
         private boolean matchTypes;
 
@@ -2229,6 +2240,8 @@ public final class AgentSql {
                 }
             }
             if (!report.errors.isEmpty()) {
+                // The reading stops at the error of a cancel, so it is the last one
+                checkAnswer(sql, report.errors.getLast());
                 if (report.errors.size() == 1 && report.results.isEmpty() && report.updateCounts.isEmpty()) {
                     SQLException error = report.errors.getFirst();
                     if (!keepsChanges) {
@@ -2470,6 +2483,7 @@ public final class AgentSql {
                     return statement.executeUpdate();
                 } catch (Throwable e) {
                     thrown = e;
+                    checkAnswer(sql, e);
                     throw e;
                 } finally {
                     endTracking(statement, sql, thrown);
@@ -2569,6 +2583,17 @@ public final class AgentSql {
                 throw e;
             }
             this.started++;
+        }
+
+        /**
+         * Notes a statement that may have been done although it failed: the driver ended it without the server's answer, as
+         * SQL Server's does at a cancel and a timeout, and its text does not show that it changes nothing.
+         */
+        private void checkAnswer(@NotNull String sql, @NotNull Throwable error) {
+            DBPDataSource dataSource = context.getDataSource();
+            if (DBExecUtils.isStatementAnswerLost(dataSource, error) && SQLUncommittedChanges.mayChange(dataSource, new SQLQuery(dataSource, sql))) {
+                unanswered = true;
+            }
         }
 
         /**

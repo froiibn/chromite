@@ -472,6 +472,7 @@ MySQL Connector/J의 시간 초과와 Oracle의 세션 종료는 확인하지 �
 - 쿼리 창은 "사용자가 쿼리를 취소했습니다." 아래에 "문장이 실행되었을 수 있습니다. 데이터를 확인하십시오."를 쓴다(`SQLUncommittedChanges.mayHaveBeenDone`). 자동 커밋이고, 열린 트랜잭션이 있다고 알려지지 않았고,
   글이 읽기만 한다는 것이 보이지 않을 때다. 배치는 문장마다 본다. 프로시저 호출은 무엇을 하는지 보이지 않으므로 쓴다. 스마트 커밋이 수동 커밋으로 바꿔 실행한 문장에는 쓰지 않는다.
 - 스크립트 작업의 상태는 "취소됨" 그대로이고, 같은 조건이면 작업 로그에 "The statement may have been done: check the data"를 쓴다.
+  SQL 도구 작업(인덱스 다시 만들기 등)의 로그도 같다(작업 907). Chromite Agent의 결과는 [ai-agent.md](ai-agent.md) "답 없이 끝난 문장".
 - MySQL과 Oracle의 작업 스케줄러 창은 서버가 취소를 알리므로 그대로다.
 
 확인(SQL Server, Microsoft 13.4. 시험용 중계가 답을 3~4초 늦추고 0.9초 뒤에 취소. 값은 다른 연결로 읽음):

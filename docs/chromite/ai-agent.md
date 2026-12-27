@@ -1494,6 +1494,16 @@ SQLite 연결이 있는 대화의 요청에서 잰 크기. 셈법은 아래 "도
 
 바꾸지 않은 것: 연결은 살아 있는데 오류가 난 경우의 설명("배치의 부분 실패")과 열린 트랜잭션의 판단.
 
+#### 답 없이 끝난 문장 (2026-12-27, 작업 907)
+
+- 문제: SQL Server의 드라이버는 취소와 시간 초과를 스스로 오류로 만들어, 서버가 끝낸 문장에도 같은 오류를 낸다([transactions.md](transactions.md) "드라이버가 만든 취소").
+  자동 커밋에서 취소된 `runSql`의 결과는 오류 앞뒤의 문장만 말하고, 취소된 문장 자체가 적용되었을 수 있다는 것은 말하지 않았다. 모델이 그 문장을 다시 실행할 수 있다.
+- 판단은 쿼리 창과 같다(`Runner.checkAnswer`): 서버의 답이 없는 오류(`DBExecUtils.isStatementAnswerLost`)이고, 글에서 아무것도 바꾸지 않는다는 것이 보이지 않을 때
+  (`SQLUncommittedChanges.mayChange`). 트랜잭션은 쿼리 관리자가 아니라 이 호출이 아는 상태로 본다: 에이전트의 세션은 기록하지 않는다.
+- 자동 커밋이고 열린 트랜잭션이 없을 때만 `transactionNote`에 "the statement that was canceled or timed out ended without the server's answer, so it may have been done and
+  committed"를 넣는다. 열린 트랜잭션, 스스로 롤백한 호출, 끊긴 연결의 안내는 그대로다.
+- 백업처럼 도구가 `Runner.track`으로 직접 실행하는 문장은 오류만 답한다. 적용되지 않았다고 말하지는 않는다.
+
 ### BEGIN으로 연 트랜잭션 안의 호출 (2026-12-27, 작업 815)
 
 자동 커밋 연결에서도 모델은 `runSql`로 `BEGIN`(`BEGIN TRAN`, `START TRANSACTION`)을 보내 트랜잭션을 연다. 그 상태에서 `updateRows` 같은 `ATOMIC` 호출이 오면 전에는
@@ -3947,6 +3957,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있음을 결과가 말함(작업 907, `chromite/task-907-agent-cancel-unknown`, "답 없이 끝난 문장"). SQL 도구 작업의 로그도 말함.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runSql`, `runScript`와 DDL 도구의 오류 결과, SQL 도구 작업의 실행 기록.
 - 2026-12-27 `listPrincipals`가 MySQL 8의 역할 소속(`memberships`)을 줌(작업 859, `chromite/task-859-mysql-role-memberships`). 전에는 MariaDB만 주었다. 회귀 테스트는 실행하지 않았다.
   - `mysql.role_edges`에서 읽고 열 이름은 MariaDB와 같다. MySQL의 역할은 호스트까지가 이름이라 `role_host`를 더했다. `FROM`이 역할, `TO`가 그 역할을 받은 계정이다. MySQL 설명서의 글은
     반대로 적었지만, 서버의 뷰 `information_schema.APPLICABLE_ROLES`(MySQL 8.4의 `SHOW CREATE VIEW`)가 `TO_USER`를 지금 사용자와 비교하고 `FROM_USER`를 역할로 준다.
