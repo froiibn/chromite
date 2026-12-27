@@ -1,8 +1,8 @@
-# SQLite 외래 키와 인덱스 읽기 (2026-12-26, 작업 744)
+# SQLite 기본 키, 외래 키와 인덱스 읽기 (2026-12-26, 작업 744)
 
 ## 목적
 
-SQLite 테이블의 외래 키와 인덱스를 파일에 적힌 대로 보여 준다. 전에는 다음이 틀렸다.
+SQLite 테이블의 기본 키, 외래 키와 인덱스를 파일에 적힌 대로 보여 준다. 전에는 다음이 틀렸다.
 
 | 파일의 정의 | 전에 읽은 것 | 지금 |
 |---|---|---|
@@ -10,6 +10,9 @@ SQLite 테이블의 외래 키와 인덱스를 파일에 적힌 대로 보여 �
 | 이름이 있는 외래 키 여러 개 | 이름이 다른 외래 키에 붙거나 `FK_<테이블>_<참조 테이블>` | 정의의 이름 |
 | 이름 없는 두 열 외래 키 `(b, a) → p(b, a)` | 한 열짜리 외래 키 둘 | 두 열 외래 키 하나 |
 | `CREATE INDEX ix ON ch (c DESC, i)` | `(c, i)`. 비교할 때마다 인덱스를 지우고 다시 만듦 | `(c DESC, i)` |
+| `PRIMARY KEY (id, "a,b")` | `(id)`. 그리드에서 한 행을 고치면 `id`가 같은 다른 행도 말없이 바뀜 | `(id, "a,b")` |
+| 이름이 `"v"`인 열(따옴표도 이름)의 기본 키 | 열 `v`가 있으면 `v`가 키. 고치면 `v`가 같은 다른 행도 바뀜 | `"v"` |
+| `PRIMARY KEY ("a)b", id)` | 열이 없는 키. 결과가 읽기 전용 | `("a)b", id)` |
 
 ## 원인
 
@@ -17,12 +20,16 @@ SQLite 테이블의 외래 키와 인덱스를 파일에 적힌 대로 보여 �
   키를 찾아 쓰고, 그 키에 없는 열은 버렸다.
 - 같은 메서드는 외래 키의 이름을 선언 순서로 맞추지 못하고, 이름 없는 복합 외래 키의 열을 따로 이름 짓는다.
 - `getIndexInfo`는 `ASC_OR_DESC`를 언제나 NULL로 준다.
+- `getPrimaryKeys`는 저장된 `CREATE TABLE`의 글을 괄호와 쉼표에서 잘라 열을 만든다. 이름에 쉼표, 괄호, 따옴표나 앞뒤 공백이 있으면 열이 빠지거나 다른 이름이 된다. 게다가
+  Generic 모델은 받은 열 이름의 따옴표와 대괄호를 벗겼다.
 
 ## 구조
 
 | 자리 | 하는 일 |
 |---|---|
 | `SQLiteMetaModel.prepareIndexesLoadStatement` | `pragma_index_list`와 `pragma_index_xinfo`로 읽음(`desc` 열). 식 인덱스의 식은 전처럼 열로 나오지 않음 |
+| `SQLiteMetaModel.prepareUniqueConstraintsLoadStatement` | 기본 키의 열과 순서를 `pragma_table_xinfo`로 읽음. 키의 이름은 pragma에 없어 전처럼 드라이버가 준 것 |
+| `SQLiteMetaModel.createConstraintColumnsImpl` | 기본 키의 열 이름을 그대로 씀(따옴표를 벗기지 않음) |
 | `SQLiteMetaModel.prepareForeignKeysLoadStatement` | `pragma_foreign_key_list`로 읽음. 참조 테이블과 열은 저장된 이름으로 바꿈(`REFERENCES P(ID)`처럼 대소문자가 달라도 찾음), 열을 적지 않은 `REFERENCES p`는 기본 키의 열 |
 | `SQLiteMetaModel.readForeignKeyNames` | pragma에는 이름이 없어 저장된 `CREATE TABLE`에서 읽음(`SQLiteTableDefinition.getForeignKeys`). 수·참조 테이블·열이 맞을 때만 쓰고, 아니면 전과 같은 `FK_<테이블>_<참조 테이블>` |
 | `ForeignKeysCache`(ext.generic) | 외래 키의 열은 찾은 키에 없어도 참조 테이블에서 읽고, 참조 열과 정확히 같은 열의 고유 키·고유 인덱스가 있으면 그것을 참조 키로 씀(`setReferencedKey`) |
@@ -50,9 +57,13 @@ DDL은 저장된 글이라 전에도 맞았다. 테이블 복사는 새 테이�
 ## 남은 것
 
 - 고유 키가 없는 열을 가리키는 외래 키에는 전처럼 `ForeignKeysCache`가 가짜 기본 키를 만든다(이름이 비어 있던 것이 `primary_key`가 됨).
+- 이름의 앞뒤에 공백이 있는 열(`" s "`)이 기본 키에 들면 결과가 읽기 전용이다. 결과의 열이 테이블의 열과 이어지지 않는다. 전에는 그 열이 빠진 키로 다른 행도 바뀌었다.
 - `DEFERRABLE`은 드라이버처럼 모든 외래 키에 INITIALLY DEFERRED로 나온다. 식 인덱스의 식은 모델에 없다.
 
 ## 변경 이력
 
 - 2026-12-26 작업 744(`chromite/task-744-sqlite-reads`): 처음 만듦. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL의 탐색기 키·인덱스 폴더, 스키마 비교, ER
   다이어그램, JOIN 제안, 외래 키 지우기(테이블 다시 만들기), 그리고 Generic 드라이버 전체의 외래 키 읽기
+- 2026-12-28 작업 964(`chromite/task-964-sqlite-key-columns`): 기본 키의 열을 pragma로 읽음. 쉼표, 괄호, 따옴표가 든 이름, `WITHOUT ROWID`, 이름 있는 키, 다른 대소문자, `INTEGER PRIMARY
+  KEY`, NULL이 든 키, 키 없는 테이블, 뷰, 가상 테이블의 키를 읽고 그리드에서 한 행을 고쳐 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·LibSQL의 그리드 편집, 데이터
+  비교, 되돌리기 스크립트, 스키마 비교, 테이블 다시 만들기
