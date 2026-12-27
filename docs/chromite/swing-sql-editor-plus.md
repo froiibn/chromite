@@ -34,6 +34,7 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
 | `plugins/com.seizia.chromite.ext.oracle/.../plan/OracleExecutionPlan.java` | `DBMS_XPLAN.DISPLAY` 글자를 계획 원문으로 남김 |
 | `.../SqlPlanExplainer.java` | 계획기로 문장들의 예상 계획을 구하는 Job |
 | `.../ActualPlanReceiver.java` | 실행 중 계획 결과 집합을 계획으로, 나머지는 결과 표로 보내는 수신기 |
+| `.../QueryHistoryExport.java`, `QueryHistoryDateRange.java`, `QueryHistoryReads.java` | 기록 내보내기, 기간의 날짜 고르기, "Changes only"의 읽기 판정 |
 | `.../QueryHistory.java`, `QueryHistoryDialog.java` | 쿼리 기록 저장소(작업 공간 `.metadata/chromite-query-history.jsonl`)와 Query History 창 |
 | `.../SqlEditCommands.java` | Format SQL, 대소문자, 주석, 들여쓰기, Edit > Advanced 메뉴, 서식 설정 |
 | `.../SqlTemplates.java`, `SqlTemplatesPage.java` | 템플릿 저장소·넣기와 Options의 Templates 탭 |
@@ -568,8 +569,53 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 - 저장은 작업 공간 `.metadata/chromite-query-history.jsonl`에 기록마다 JSON 한 줄 덧붙이기다. 실행할 때마다 파일 전체를 다시 쓰지 않고,
   비정상 종료되어도 그때까지 남는다. 처음 읽을 때 보관 기간이 지난 기록과 깨진 줄을 빼고 다시 쓴다. 최대 20,000개.
 - 보관 기간: Tools > Options > General > Query History "Keep history" (일, 기본 30, 0이면 기록하지 않음). 이 번들의 설정 저장소 키 `sqlEditor.history.retentionDays`.
-- Query History 창: 모달이 아닌 창 하나. 찾기(문장·연결·DB, 대소문자 무시), 연결, 기간(Today, Last 7 days, Last 30 days, All)으로 거르고,
+- Query History 창: 모달이 아닌 창 하나. 찾기(문장·연결·DB, 대소문자 무시), 연결, 기간(Today, Last 7 days, Last 30 days, All, Choose dates…), Changes only로 거르고,
   두 번 누르기·Enter·Open in Editor는 기록의 연결로 새 쿼리 창에 문장을 넣고, Execute는 넣고 실행한다. 연결을 지웠으면 연결 없이 연다.
+
+#### 기록 내보내기 (2026-12-27, 작업 810)
+
+Query History 창의 **Export…**가 목록에 보이는 기록을 CSV나 엑셀 파일로 저장한다. 언제 어떤 연결에서 무엇을 실행했는지 남에게 건네는 용도다. 앱은 파일을 이 컴퓨터에
+쓰기만 하고 어디로도 보내지 않는다.
+
+- **무엇을 내보내나.** 찾기, 연결, 기간, Changes only로 거른 그대로다. 열은 시각(시간대 차이를 붙임), 연결, 데이터베이스, 문장, 바인딩 값, 행, 상태, 오류다.
+- **기간의 "Choose dates…".** 시작일과 종료일을 고른다(두 날 모두 포함, 이 컴퓨터의 시간대). 고른 날짜는 닫힌 목록에 보인다.
+- **비밀번호는 가린다.** 문장과 오류는 `AISecretMask`([ai-agent.md](ai-agent.md))로, 이름이 비밀번호인 바인딩 값(`:new_password`)은 값 전체를 `***`로 쓴다. 오류가 그 값을 되풀이하면
+  거기서도 가린다. 창의 목록과 기록 파일은 그대로다: 다시 실행하려면 원래 글자가 있어야 한다. `WHERE password = 'x'`처럼 데이터로 쓴 값은 가리지 않는다.
+- **긴 문장.** 엑셀 칸은 32,767자까지라 더 긴 글은 자르고 끝에 `… [cut, 40030 characters in total]`처럼 적는다. CSV는 자르지 않는다. CSV의 "Escape formulas"가 켜져 있으면(기본) `--`로
+  시작하는 문장 앞에 `'`가 붙는다(결과 표 내보내기와 같은 선택).
+- 저장 대화상자, CSV·XLSX 쓰기는 결과 표의 것을 함께 쓴다(`ResultSetExport`). 가리기와 쓰기는 파일을 고른 뒤 진행 대화상자의 작업 스레드에서 한다.
+
+**Changes only**는 읽기라고 확실한 문장만 감춘다(`QueryHistoryReads`). 감사에 쓸 목록에서 변경이 빠지는 것이 조회가 섞이는 것보다 나쁘기 때문이다.
+
+| 글 | Changes only |
+|---|---|
+| `SELECT`, `WITH … SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`이고 아는 내장 함수만 부름 | 감춤 |
+| 이름을 모르는 함수를 부르는 조회(`SELECT archive_orders(7)`), `SELECT … INTO`, `FOR UPDATE`, `NEXTVAL` | 남음 |
+| 프로시저 호출, 블록, `SET`·`USE`, 여러 문장 중 하나라도 위의 조회가 아닌 글 | 남음 |
+| 어디까지가 문자열인지 DB마다 다르게 읽는 글(역슬래시, `$$`, `q'`)에 바꾸는 낱말이 있음 | 남음 |
+
+- 실행 때의 읽기 전용 판정(`SQLReadOnlyCheck`)을 쓰지 않는다. 연결된 데이터 소스가 있어야 하는데 기록에는 끊긴 연결과 지운 연결의 문장도 있고, 그 판정은 함수 호출처럼 알 수 없는 문장에
+  "쓰기 아님"으로 답한다.
+- 판정은 작업 스레드에서 문장마다 한 번만 한다. 끝나기 전의 문장은 목록에 보인다.
+- Oracle은 인수 없는 함수를 괄호 없이 부를 수 있어(`SELECT f FROM dual`) 열 이름과 구별되지 않는다. 이런 조회는 감춰진다.
+
+**파일에 없는 것.** 쿼리 창 밖에서 한 변경(결과 표의 저장, 개체 편집, 작업, 도구, Chromite Agent)은 기록에 없다. 저장 대화상자가 "Changes made outside query windows are not included."라고
+말한다. 로그인, 컴퓨터, 트랜잭션이 커밋되었는지도 없다. 프로시저나 트리거가 안에서 바꾼 것과 다른 프로그램에서 한 일은 알 수 없다. 기록 파일은 사용자가 고칠 수 있는 파일이라 위조를 막지
+못한다. 보관 기간(기본 30일)이 지난 기록은 지워지고, 창의 개수 글이 그 기간을 보인다.
+
+확인(실제 앱, 만들어 넣은 기록):
+
+| 확인한 것 | 결과 |
+|---|---|
+| 기록 10개를 CSV와 엑셀로, 비밀번호 3개가 문장·바인딩 값·오류에 있음 | 두 파일 어디에도 없음(`***`). 창의 목록에는 그대로 |
+| 40,030자 문장 | CSV는 전부. 엑셀은 32,767자이고 끝에 잘렸다는 표시와 전체 길이 |
+| 줄바꿈, 큰따옴표, 쉼표, `=`로 시작하는 글 | CSV를 다시 읽으면 같은 글(`=`와 `--` 앞에는 `'`). 엑셀에서는 수식이 아닌 글자 칸 |
+| Changes only, 지운 연결의 기록 포함 | 조회 2개만 감춤. `SELECT archive_orders(7)`, `EXEC`는 남음 |
+| 날짜 고르기 | 두 날을 포함해 거름. 없는 날짜나 앞뒤가 바뀐 날짜는 OK가 꺼짐. 취소하면 전의 기간 |
+| 기록 19,991개 | 체크한 뒤 0.2초 안에 5,003개로 거름, 그 5,003개의 내보내기는 0.5초 안 |
+| 결과 표의 CSV·엑셀 내보내기 | 전과 같은 파일 이름 제안과 내용 |
+
+회귀 테스트는 실행하지 않았다(사용자 요청 없음).
 
 #### 기록의 DB에서 다시 실행 (2026-12-26, 작업 735)
 
@@ -926,3 +972,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   첫 실행·예상 계획, DB 선택, 다시 시작 복원, `USE`가 든 배치와 실패한 문장 뒤의 DB 선택 표시.
 - 2026-12-26 `chromite/task-741-result-place`(작업 741): "결과가 나온 DB에서만 다시 읽기". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 결과의 필터·정렬·새로 고침·다음 페이지·
   행 수·값 목록·내보내기, 저장 뒤 새로 고침.
+- 2026-12-27 `chromite/task-810-history-export`(작업 810): "기록 내보내기", 기간의 날짜 고르기, Changes only. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Query History 창의
+  거르기, 결과 표의 CSV·엑셀 내보내기와 Excel에서 열기(쓰기 코드를 함께 씀).
