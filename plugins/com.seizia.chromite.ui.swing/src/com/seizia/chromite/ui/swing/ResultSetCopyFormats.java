@@ -84,6 +84,8 @@ import java.util.function.Supplier;
  *   따옴표 친 표시 글자로 복사되어 실행하면 ORA-00932 등으로 실패했다 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  * - 2026-12-19 SQL INSERT 형식이 데이터베이스가 늘 값을 만드는 열을 빼고 씀. 그 열을 고르면 복사한 글이 PostgreSQL 428C9, Oracle ORA-32795,
  *   SQL Server 271로 실패했다 (결함 466, docs/chromite/swing-grid-editing.md "고급 복사와 복사 형식")
+ * - 2026-12-27 SQL IN 형식의 값을 SQL 만들기의 키 조건과 같이 방언의 {@code getRowKeyOperand}로 씀. SQL Server의 {@code varchar} 열에서
+ *   {@code (N'ss')}를 조건에 붙이면 {@code ß} 행도 맞았다 (작업 856, docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
  */
 final class ResultSetCopyFormats {
 
@@ -446,8 +448,8 @@ final class ResultSetCopyFormats {
 
     /**
      * A cell as an SQL literal: NULL; its statement value as Generate SQL writes it ({@link SQLUtils#convertValueToSQL},
-     * {@code inCondition} for an IN list); a comment for content only the database has; without a value object, its
-     * number or text (a quoted string).
+     * {@code inCondition} for an IN list, whose values the column is compared with); a comment for content only the
+     * database has; without a value object, its number or text (a quoted string).
      */
     @NotNull
     private static String sqlValue(
@@ -470,8 +472,9 @@ final class ResultSetCopyFormats {
         // A value object holding no value under a cell that is not NULL (a geometry the driver did not give) has no literal
         if (value != null && !DBUtils.isNullValue(value)) {
             DBSTypedObject attribute = binding.getAttribute() != null ? binding.getAttribute() : binding;
-            return SQLUtils.convertValueToSQL(dataSource, attribute, DBUtils.findValueHandler(dataSource, attribute), value,
+            String literal = SQLUtils.convertValueToSQL(dataSource, attribute, DBUtils.findValueHandler(dataSource, attribute), value,
                 DBDDisplayFormat.NATIVE, inCondition);
+            return inCondition ? dataSource.getSQLDialect().getRowKeyOperand(binding, literal, value) : literal;
         }
         Object[] kept = data.values().get(row);
         if (data.numeric()[column] && kept != null && kept[column] instanceof Number number) {

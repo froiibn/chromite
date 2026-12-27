@@ -429,7 +429,8 @@ public interface SQLDialect {
 
     /**
      * What a key column is compared with ({@code =}) to find one row again: the rows to change, their count, the row read
-     * back after a save. Two values that the key of the table holds apart must not be equal in that comparison.
+     * back after a save, the statements made of rows. Two values that the key of the table holds apart must not be equal in
+     * that comparison.
      *
      * @param attribute  the key column
      * @param expression the value in SQL: a parameter or a literal

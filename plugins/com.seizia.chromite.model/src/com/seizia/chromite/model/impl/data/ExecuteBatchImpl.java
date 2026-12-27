@@ -26,6 +26,7 @@ import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
@@ -52,6 +53,9 @@ import java.util.Map;
  *   {@link #getFailedRowCount}). 자동 커밋 넣기는 연결이 끊긴 묶음의 어느 원본 행이 결과를 모르는지 알려야 한다. 여러 행 INSERT
  *   ({@code ExecuteBatchWithMultipleInsert})도 같은 기록을 남기도록 {@link #finishExecution}으로 뺌
  *   (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
+ * - 2026-12-27 Chromite: 스크립트의 키 값을 방언의 {@code getRowKeyOperand}가 리터럴에 정한 글로 씀. SQL Server의 {@code varchar} 키가
+ *   {@code CAST(N'ss' AS varchar(8000))} 대신 {@code 'ss'}로 보인다. 실행하는 문장은 그대로다 (작업 856,
+ *   docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -333,13 +337,25 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                         log.error("Parameter index out of range (" + paramIndex + " > " + handlers.length + ")");
                         continue;
                     }
-                    Object paramValue = SQLUtils.convertValueToSQL(
+                    String paramValue = SQLUtils.convertValueToSQL(
                         session.getDataSource(),
                         attributes[paramIndex],
                         handlers[paramIndex],
                         rowValues[paramIndex],
                         DBDDisplayFormat.NATIVE,
                         false);
+                    if (!DBUtils.isNullValue(rowValues[paramIndex])) {
+                        // A key is compared by the rules of its column (CAST(? AS varchar(8000))). The dialect may have a
+                        // shorter form for a literal
+                        SQLDialect dialect = session.getDataSource().getSQLDialect();
+                        String operand = dialect.getRowKeyOperand(attributes[paramIndex], "?", rowValues[paramIndex]);
+                        int prefix = operand.indexOf('?');
+                        if (operand.length() > 1 && queryString.startsWith(operand, i - prefix)) {
+                            formatted.setLength(formatted.length() - prefix);
+                            paramValue = dialect.getRowKeyOperand(attributes[paramIndex], paramValue, rowValues[paramIndex]);
+                            i += operand.length() - prefix - 1;
+                        }
+                    }
                     formatted.append(paramValue);
                     continue;
                 }

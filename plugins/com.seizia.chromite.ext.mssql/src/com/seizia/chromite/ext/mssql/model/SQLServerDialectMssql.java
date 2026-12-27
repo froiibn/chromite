@@ -75,6 +75,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션").
  * - 2026-12-27 Chromite: {@link #getRowKeyOperand}: the keys of varchar columns are compared as varchar (task 848,
  *   docs/chromite/swing-grid-editing.md "한 행을 찾는 조건의 문자 값").
+ * - 2026-12-27 Chromite: {@link #getRowKeyOperand} writes an ASCII literal without the N instead of a CAST (task 856,
+ *   docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -126,6 +128,10 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
      * The generic model does not know the collation of a column. A value of ASCII characters is the same in every code page,
      * any other is compared byte for byte, which reads the whole index. It serves SQL Server 2000 too, which has only the
      * older of the two binary collations; they find the same values equal.
+     * <p>
+     * A literal of ASCII characters is written without the N, which makes it varchar. Any other keeps the N: without it the
+     * server reads the literal in the code page of the current database, not of the column, and a character that is not
+     * there becomes {@code ?}.
      */
     @NotNull
     @Override
@@ -149,11 +155,16 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
         } else {
             return expression;
         }
-        if (!(value instanceof String text)
+        boolean literal = isQuotedString(expression);
+        String text = literal ? expression : value instanceof String string ? string : null;
+        if (text == null
             || !SQLServerConstants.TYPE_CHAR.equals(typeName) && !SQLServerConstants.TYPE_VARCHAR.equals(typeName)) {
             return expression;
         }
         boolean ascii = StandardCharsets.US_ASCII.newEncoder().canEncode(text);
+        if (ascii && literal) {
+            return expression.substring(expression.indexOf('\''));
+        }
         if (!ascii && (collation == null || !isInCodePage(collation, text))) {
             return expression + " COLLATE Latin1_General_BIN" + (collation == null ? "" : "2");
         }
