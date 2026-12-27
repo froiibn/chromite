@@ -27,6 +27,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
+import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -64,6 +66,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
@@ -125,6 +128,8 @@ import java.util.Map;
  * - 2026-12-28 {@code copyTable}이 SQLite 사이에서 값을 읽은 그대로 넣음 (작업 969, docs/chromite/sqlite-date-text.md)
  * - 2026-12-28 {@code copyTable}이 SQLite 사이에서 선언된 형식을 씀: 형식 없는 열이 첫 행의 값의 형식이 되었다. Oracle의 BINARY_FLOAT과
  *   BINARY_DOUBLE이 글 열이 되지 않게 함 (작업 971, docs/chromite/sqlite-type-mapping.md)
+ * - 2026-12-28 {@code copyTable}이 이진 값과 참거짓을 그 형식으로, 빈 글을 빈 글로 넘기고, 만드는 열이 소수 초와 길이를 지킴({@link #targetType}).
+ *   이진 값은 글 {@code 0x00ff}가 되고 빈 글은 NULL이 되었다 (작업 972, docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -135,6 +140,8 @@ public class TransferTools extends AgentTool
     private static final int XLSX_MAX_CELL_CHARACTERS = 32767;
     // firstCutColumn and the note: a label can be as long as a cell text (a SQLite expression column is named by its text)
     private static final int RESULT_MAX_COLUMN_NAME = 100;
+    private static final String ZERO_FRACTION = ".0";
+    private static final String MYSQL_BIGINT_UNSIGNED = "BIGINT UNSIGNED";
 
     @NotNull
     @Override
@@ -337,7 +344,7 @@ public class TransferTools extends AgentTool
                 writer.beginObject();
                 for (int i = 1; i <= count; i++) {
                     writer.name(meta.getColumnLabel(i));
-                    AgentJson.GSON.toJson(AgentJson.readValue(rs, i, meta.getColumnType(i), Integer.MAX_VALUE / 4).json(), writer);
+                    AgentJson.GSON.toJson(AgentJson.readValue(rs, i, meta.getColumnType(i), AgentJson.WHOLE_VALUE).json(), writer);
                 }
                 writer.endObject();
             }
@@ -431,7 +438,7 @@ public class TransferTools extends AgentTool
             return clob.getSubString(1, (int) Math.min(clob.length(), Integer.MAX_VALUE / 4));
         }
         if (value instanceof byte[] bytes) {
-            return "0x" + java.util.HexFormat.of().formatHex(bytes);
+            return AgentJson.hexText(bytes);
         }
         if (value instanceof Date || value instanceof TemporalAccessor) {
             return AgentJson.dateText(value);
@@ -480,7 +487,7 @@ public class TransferTools extends AgentTool
                 for (String h : header) {
                     targetColumns.add(columns.column(h.trim()));
                 }
-                return insertBatch(connection, runner, dataSource, quoted, columns, targetColumns, data);
+                return insertBatch(connection, runner, dataSource, quoted, columns, targetColumns, data, true);
             });
         JsonObject json = new JsonObject();
         json.addProperty("inserted", inserted);
@@ -496,7 +503,8 @@ public class TransferTools extends AgentTool
         @NotNull String quotedTable,
         @NotNull AgentValues.TableColumns columns,
         @NotNull List<String> targetColumns,
-        @NotNull List<? extends List<?>> rows
+        @NotNull List<? extends List<?>> rows,
+        boolean emptyIsNull
     ) throws SQLException {
         StringBuilder sql = new StringBuilder("INSERT INTO ").append(quotedTable).append(" (");
         for (int i = 0; i < targetColumns.size(); i++) {
@@ -517,10 +525,11 @@ public class TransferTools extends AgentTool
                     }
                     for (int i = 0; i < targetColumns.size(); i++) {
                         Object value = i < row.size() ? row.get(i) : null;
-                        if (value instanceof String s && s.isEmpty()) {
+                        AgentValues.ColumnType type = columns.type(targetColumns.get(i));
+                        if (value instanceof String s && s.isEmpty() && (emptyIsNull || !AgentValues.takesEmptyText(type))) {
                             value = null;
                         }
-                        AgentValues.bind(statement, i + 1, value, columns.type(targetColumns.get(i)));
+                        AgentValues.bind(statement, i + 1, value, type);
                     }
                     if (single) {
                         DataTools.RowChange change = DataTools.executeRowChange(dataSource, statement);
@@ -599,7 +608,9 @@ public class TransferTools extends AgentTool
                         List<Object> row = new ArrayList<>(columnNames.size());
                         for (int i = 1; i <= columnNames.size(); i++) {
                             Object value = AgentJson.readObject(rs, i, meta.getColumnType(i));
-                            row.add(value == null || value instanceof Number ? value : text(value));
+                            boolean plain = value == null || value instanceof Number || value instanceof Boolean || value instanceof byte[];
+                            row.add(plain ? value : value instanceof Timestamp || sourceFamily == DbFamily.ORACLE && isTimestamp(meta.getColumnType(i))
+                                ? trimZeroFraction(text(value)) : text(value));
                         }
                         rows.add(row);
                     }
@@ -640,7 +651,7 @@ public class TransferTools extends AgentTool
                 for (String column : columnNames) {
                     targetColumns.add(columns.column(column));
                 }
-                return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, quoted, columns, targetColumns, rows);
+                return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, quoted, columns, targetColumns, rows, false);
             });
         } catch (DBException e) {
             throw createdTable[0] == null ? e : describeCreatedTable(e, createdTable[0], createUnanswered[0], targetFamily);
@@ -702,6 +713,18 @@ public class TransferTools extends AgentTool
         return new DBException(message, new AgentSql.PartialResultException(message, cause, result, false));
     }
 
+    private static boolean isTimestamp(int sqlType) {
+        return sqlType == Types.TIMESTAMP || sqlType == AgentJson.ORACLE_TIMESTAMPTZ || sqlType == AgentJson.ORACLE_TIMESTAMPLTZ;
+    }
+
+    // The drivers write 00:00:00.0, which only a column of texts would keep
+    @NotNull
+    private static String trimZeroFraction(@NotNull String time) {
+        int end = time.indexOf(ZERO_FRACTION);
+        boolean zero = end > 0 && (end + ZERO_FRACTION.length() == time.length() || time.charAt(end + ZERO_FRACTION.length()) == ' ');
+        return zero ? time.substring(0, end) + time.substring(end + ZERO_FRACTION.length()) : time;
+    }
+
     // Same family: the source type name with its length; otherwise a portable type for the JDBC type
     @NotNull
     private static String targetType(@NotNull ResultSetMetaData meta, int column, @NotNull DbFamily source, @NotNull DbFamily target)
@@ -709,24 +732,47 @@ public class TransferTools extends AgentTool
         int type = meta.getColumnType(column);
         int precision = meta.getPrecision(column);
         int scale = meta.getScale(column);
+        String name = meta.getColumnTypeName(column);
+        boolean mysql = target == DbFamily.MYSQL || target == DbFamily.MARIADB;
         if (source == target) {
-            String name = meta.getColumnTypeName(column);
-            boolean sized = type == Types.VARCHAR || type == Types.NVARCHAR || type == Types.CHAR || type == Types.NCHAR ||
-                type == Types.VARBINARY || type == Types.BINARY || type == Types.BIT && precision > 1;
-            if (sized && precision > 0 && precision < 100_000) {
+            // The driver tells a length for others too: uniqueidentifier, rowversion, money
+            String upperName = name.toUpperCase(Locale.ENGLISH);
+            boolean string = type != Types.ARRAY && (upperName.contains("CHAR") || upperName.contains("BINARY"));
+            boolean bits = type == Types.BIT || source == DbFamily.POSTGRESQL && name.equals(PostgreConstants.TYPE_VARBIT);
+            if ((string || bits) && precision > (type == Types.BIT ? 1 : 0) && precision < 100_000) {
                 return name + "(" + precision + ")";
             }
-            if ((type == Types.DECIMAL || type == Types.NUMERIC) && precision > 0) {
+            if (string && precision > 0 && source == DbFamily.SQLSERVER) {
+                return name + "(MAX)";
+            }
+            if (upperName.equals("RAW")) {
+                return name + "(" + meta.getColumnDisplaySize(column) + ")";
+            }
+            if (mysql && (type == Types.TIME || type == Types.TIMESTAMP) && scale > 0) {
+                return name + "(" + scale + ")";
+            }
+            if ((type == Types.DECIMAL || type == Types.NUMERIC) && precision > 0 && !upperName.contains("MONEY")) {
                 return name + "(" + precision + "," + scale + ")";
             }
             return name.replace(" identity", "");
         }
         boolean oracle = target == DbFamily.ORACLE;
         boolean sqlServer = target == DbFamily.SQLSERVER;
+        String anyText = sqlServer ? "NVARCHAR(MAX)" : oracle ? "CLOB" : "TEXT";
         if (type == Types.BIT && precision > 1) {
             // Several bits are no truth value: elsewhere they are kept as text
-            return precision <= Long.SIZE && (target == DbFamily.MYSQL || target == DbFamily.MARIADB) ? "BIT(" + precision + ")"
-                : sqlServer ? "NVARCHAR(MAX)" : oracle ? "CLOB" : "TEXT";
+            return precision <= Long.SIZE && mysql ? "BIT(" + precision + ")" : anyText;
+        }
+        if (source == DbFamily.POSTGRESQL && (name.equals(PostgreConstants.TYPE_MONEY) || name.equals(PostgreConstants.TYPE_TIMETZ))) {
+            // The amount as the server writes it with its currency, and a time with its offset
+            return anyText;
+        }
+        if (type == Types.DATE && name.equalsIgnoreCase(MySQLConstants.TYPE_YEAR)) {
+            type = Types.SMALLINT;
+        }
+        // Not in SQLite, whose decimals are rounded: a number too large for its integers is refused
+        if (type == Types.BIGINT && name.equalsIgnoreCase(MYSQL_BIGINT_UNSIGNED) && target != DbFamily.OTHER) {
+            return mysql ? name : oracle ? "NUMBER(20)" : "DECIMAL(20)";
         }
         return switch (type) {
             case Types.TINYINT, Types.SMALLINT -> oracle ? "NUMBER(5)" : "SMALLINT";
@@ -737,14 +783,14 @@ public class TransferTools extends AgentTool
             case Types.DOUBLE, AgentJson.ORACLE_BINARY_DOUBLE -> oracle ? "BINARY_DOUBLE" : sqlServer ? "FLOAT" : "DOUBLE PRECISION";
             case Types.BIT, Types.BOOLEAN -> sqlServer ? "BIT" : oracle ? "NUMBER(1)" : "BOOLEAN";
             case Types.DATE -> "DATE";
-            case Types.TIME -> oracle ? "VARCHAR2(20)" : "TIME";
-            case Types.TIMESTAMP -> sqlServer ? "DATETIME2" : oracle ? "TIMESTAMP" : target == DbFamily.POSTGRESQL ? "TIMESTAMP" : "DATETIME";
+            case Types.TIME -> oracle ? "VARCHAR2(20)" : mysql ? "TIME(6)" : "TIME";
+            case Types.TIMESTAMP -> sqlServer ? "DATETIME2" : oracle || target == DbFamily.POSTGRESQL ? "TIMESTAMP" : mysql ? "DATETIME(6)" : "DATETIME";
             case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB ->
                 sqlServer ? "VARBINARY(MAX)" : oracle ? "BLOB" : target == DbFamily.POSTGRESQL ? "BYTEA" : "LONGBLOB";
             case Types.CHAR, Types.NCHAR, Types.VARCHAR, Types.NVARCHAR -> precision > 0 && precision <= 4000
                 ? (sqlServer ? "NVARCHAR(" : oracle ? "VARCHAR2(" : "VARCHAR(") + precision + ")"
-                : sqlServer ? "NVARCHAR(MAX)" : oracle ? "CLOB" : "TEXT";
-            default -> sqlServer ? "NVARCHAR(MAX)" : oracle ? "CLOB" : "TEXT";
+                : anyText;
+            default -> anyText;
         };
     }
 

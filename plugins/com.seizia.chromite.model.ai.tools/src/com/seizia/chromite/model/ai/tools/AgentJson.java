@@ -23,6 +23,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
@@ -39,6 +41,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.SQLXML;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.temporal.TemporalAccessor;
@@ -91,6 +94,9 @@ import java.util.regex.Pattern;
  *   이름이 나갔다 (작업 936, docs/chromite/bc-dates.md "Agent 도구")
  * - 2026-12-28 PostgreSQL의 무한대를 {@code infinity}로 쓰고, 9999년 뒤의 {@code date}의 연도를 자르지 않음: {@code 8994-08-17} 같은 다른
  *   날짜가 나갔다. Oracle의 지역 시간대에 두 번 있는 시각은 오프셋으로 씀 (작업 957, docs/chromite/ai-agent.md "시간대가 있는 시각")
+ * - 2026-12-28 시각의 소수부와 오프셋, XML, PostgreSQL {@code money}, MySQL의 JSON과 {@code YEAR}, Oracle BLOB을 값 그대로 읽음
+ *   ({@link #readObject}): 드라이버 객체의 이름이나 다른 값이 나갔다. JSON 파일의 이진 값을 자르지 않고, 긴 글이 있는 테이블도 씀 (작업 972,
+ *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
 public final class AgentJson {
 
@@ -109,6 +115,9 @@ public final class AgentJson {
     private static final String ORACLE_TIMESTAMP_CLASS = "oracle.sql.TIMESTAMP";
     private static final Pattern YEAR = Pattern.compile("^-?\\d+(?=-)");
     private static final int BINARY_PREVIEW_BYTES = 64;
+    private static final int READ_BUFFER_CHARACTERS = 8192;
+    // A cell limit for values that are written whole, binary ones too
+    static final int WHOLE_VALUE = Integer.MAX_VALUE / 4;
 
     private AgentJson() {
     }
@@ -543,19 +552,23 @@ public final class AgentJson {
         Object value;
         switch (sqlType) {
             case Types.CLOB, Types.NCLOB, Types.LONGVARCHAR, Types.LONGNVARCHAR -> {
+                if (sqlType == Types.LONGVARCHAR && MySQLConstants.TYPE_JSON.equalsIgnoreCase(rs.getMetaData().getColumnTypeName(index))) {
+                    // The MariaDB driver has no reader for MySQL's JSON
+                    return text(rs.getString(index), maxChars);
+                }
                 Reader reader = rs.getCharacterStream(index);
                 if (reader == null) {
                     return new Value(JsonNull.INSTANCE, false);
                 }
                 try (reader) {
-                    char[] buffer = new char[maxChars + 1];
-                    int read = 0;
+                    char[] buffer = new char[Math.min(maxChars + 1, READ_BUFFER_CHARACTERS)];
+                    StringBuilder text = new StringBuilder();
                     int n;
-                    while (read < buffer.length && (n = reader.read(buffer, read, buffer.length - read)) > 0) {
-                        read += n;
-                    }
                     // The character after the limit is read too, so the cut can tell a character of two halves
-                    return text(new String(buffer, 0, read), maxChars);
+                    while (text.length() <= maxChars && (n = reader.read(buffer, 0, Math.min(buffer.length, maxChars + 1 - text.length()))) > 0) {
+                        text.append(buffer, 0, n);
+                    }
+                    return text(text.toString(), maxChars);
                 } catch (java.io.IOException e) {
                     throw new SQLException("Can't read a text value", e);
                 }
@@ -565,7 +578,7 @@ public final class AgentJson {
                 if (bytes == null) {
                     return new Value(JsonNull.INSTANCE, false);
                 }
-                return binary(bytes);
+                return binary(bytes, maxChars);
             }
             case Types.TIMESTAMP_WITH_TIMEZONE -> value = rs.getString(index);
             default -> value = readObject(rs, index, sqlType);
@@ -579,8 +592,13 @@ public final class AgentJson {
      *     <li>a PostgreSQL refcursor as the cursor's name: the driver would read all rows of the cursor and close it, and a
      *     later FETCH of the same call would fail;</li>
      *     <li>the Oracle timestamps, whose objects are of the driver: the one with a time zone has no text of the value, and
-     *     the driver's text of it does not tell the years BC.</li>
+     *     the driver's text of it does not tell the years BC;</li>
+     *     <li>a time: java.sql.Time has no fraction, no offset and no more than a day (MySQL's 100:20:30 became 04:20:30);</li>
+     *     <li>XML, whose object has no text of the value, and PostgreSQL's money, which its driver can't read as a number;</li>
+     *     <li>MySQL's JSON, which the driver gives as bytes.</li>
      * </ul>
+     * A BLOB is read into its bytes, MySQL's YEAR as the number it is, not as a January 1, and one bit of PostgreSQL as the bit
+     * string it is, like several bits. SQL Server's type of the same name is a truth value.
      */
     @Nullable
     static Object readObject(@NotNull ResultSet rs, int index, int sqlType) throws SQLException {
@@ -597,10 +615,49 @@ public final class AgentJson {
                 return AgentValues.withOffsetIfTwice(withEra(text, DateTimeDataFormatter.isBC(instant)), instant);
             }
             default -> {
+                if (sqlType == Types.DOUBLE && PostgreConstants.TYPE_MONEY.equals(rs.getMetaData().getColumnTypeName(index))) {
+                    return rs.getString(index);
+                }
                 Object value = rs.getObject(index);
+                if (value instanceof Time) {
+                    return timeText(rs.getString(index));
+                }
+                if (value instanceof SQLXML || value instanceof byte[] && sqlType == Types.LONGVARCHAR) {
+                    return rs.getString(index);
+                }
+                if (value instanceof Blob blob) {
+                    return blob.getBytes(1, (int) blob.length());
+                }
+                if (value instanceof java.sql.Date && MySQLConstants.TYPE_YEAR.equalsIgnoreCase(rs.getMetaData().getColumnTypeName(index))) {
+                    return rs.getInt(index);
+                }
+                if (value instanceof Boolean && PostgreConstants.TYPE_BIT.equals(rs.getMetaData().getColumnTypeName(index)) &&
+                    AgentValues.isPostgreSQL(rs.getStatement().getConnection())) {
+                    return rs.getString(index);
+                }
                 return value != null && value.getClass().getName().equals(ORACLE_TIMESTAMP_CLASS) ? withEra(value.toString(), false) : value;
             }
         }
+    }
+
+    /**
+     * The driver's text of a time without the zeros at the end of its fraction, which some drivers fill up to the column's scale.
+     */
+    @NotNull
+    private static String timeText(@NotNull String text) {
+        int point = text.indexOf('.');
+        if (point < 0) {
+            return text;
+        }
+        int end = point + 1;
+        while (end < text.length() && Character.isDigit(text.charAt(end))) {
+            end++;
+        }
+        int last = end;
+        while (text.charAt(last - 1) == '0') {
+            last--;
+        }
+        return text.substring(0, last - 1 == point ? point : last) + text.substring(end);
     }
 
     /**
@@ -658,14 +715,15 @@ public final class AgentJson {
             return f.isNaN() || f.isInfinite() ? new Value(new JsonPrimitive(f.toString()), false) : new Value(new JsonPrimitive(f), false);
         }
         if (value instanceof byte[] bytes) {
-            return binary(bytes);
+            return binary(bytes, maxChars);
         }
         if (value instanceof Clob clob) {
             // One character past the limit, as for a stream
             return text(clob.getSubString(1, (int) Math.min(clob.length(), maxChars + 1L)), maxChars);
         }
         if (value instanceof Blob blob) {
-            return binary(blob.getBytes(1, (int) Math.min(blob.length(), BINARY_PREVIEW_BYTES + 1)));
+            long length = maxChars == WHOLE_VALUE ? blob.length() : Math.min(blob.length(), BINARY_PREVIEW_BYTES + 1);
+            return binary(blob.getBytes(1, (int) length), maxChars);
         }
         if (value instanceof SQLXML xml) {
             return text(xml.getString(), maxChars);
@@ -699,10 +757,18 @@ public final class AgentJson {
     }
 
     @NotNull
-    private static Value binary(@NotNull byte[] bytes) {
-        boolean cut = bytes.length > BINARY_PREVIEW_BYTES;
+    private static Value binary(@NotNull byte[] bytes, int maxChars) {
+        boolean cut = bytes.length > BINARY_PREVIEW_BYTES && maxChars != WHOLE_VALUE;
         byte[] shown = cut ? java.util.Arrays.copyOf(bytes, BINARY_PREVIEW_BYTES) : bytes;
         return new Value(new JsonPrimitive("0x" + HexFormat.of().formatHex(shown).toUpperCase() + (cut ? "..." : "")), cut);
+    }
+
+    /**
+     * All bytes of a value as text.
+     */
+    @NotNull
+    static String hexText(@NotNull byte[] bytes) {
+        return "0x" + HexFormat.of().formatHex(bytes);
     }
 
     /**

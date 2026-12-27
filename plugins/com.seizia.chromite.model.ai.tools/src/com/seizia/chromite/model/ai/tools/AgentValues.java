@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.sqlite.SQLiteUtils;
@@ -100,6 +101,9 @@ import java.util.regex.Pattern;
  *   읽었다. MySQL·MariaDB·SQL Server는 기원전 날짜를 거절함: 드라이버가 서기 날짜로 넣었다 (작업 957, 같은 절)
  * - 2026-12-28 SQLite의 날짜와 시각을 앱의 다른 곳과 같은 글로 쓰고, 읽은 값을 그대로 키로 받음({@link #bindSQLite}): 날짜에 {@code T}를 넣어
  *   앱이 쓴 행을 찾지 못했고, TIME 열과 형식 없는 열은 글을 모두 거절했다 (작업 969, docs/chromite/sqlite-date-text.md)
+ * - 2026-12-28 {@code copyTable}의 이진 값, 참거짓을 그 형식으로 넣음: 이진 열에 {@code 0x00ff}라는 글이 저장되었다. PostgreSQL의 money, timetz,
+ *   xml, bit, 배열과 MySQL의 {@code YEAR}, 하루를 넘는 {@code TIME}에 글을 넣을 수 있게 하고, SQLite의 정수 열은 2^63 이상을 거절함 (작업 972,
+ *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  * - 2026-12-28 STRICT 테이블의 ANY 열도 형식 없는 열로 봄({@link #readSQLiteTypes}): 값을 바꾸지 않는다 (작업 971,
  *   docs/chromite/sqlite-type-mapping.md)
  */
@@ -111,6 +115,11 @@ final class AgentValues {
     static final String NEGATIVE_INFINITY = "-infinity";
     private static final String MYSQL_TIMESTAMP = "TIMESTAMP";
     private static final int MYSQL_FRACTION_DIGITS = 6;
+    // The times of MySQL that are no time of a day: negative ones and those from 24 hours up to the limit of the type
+    private static final Pattern MYSQL_LONG_TIME = Pattern.compile("(-\\d{1,2}|-?([1-7]\\d\\d|8[0-2]\\d|83[0-8])|2[4-9]|[3-9]\\d):[0-5]\\d:[0-5]\\d(\\.\\d{1,6})?");
+    private static final String POSTGRESQL_DAY_END = "24:00:00";
+    // microsoft.sql.Types.SQL_VARIANT (the driver is not a dependency of this bundle)
+    static final int SQLSERVER_SQL_VARIANT = -156;
     private static final String SQLITE_TIME = "TIME";
     private static final String SQLITE_ANY = "ANY";
     private static final String SQLITE_MAIN = "main";
@@ -129,7 +138,7 @@ final class AgentValues {
      *                   several forms of the same date)
      * @param oracle     a column of Oracle, whose driver sends a LocalDateTime that equals no stored value
      * @param postgresql a column of PostgreSQL, whose dates can be infinite
-     * @param bc         whether the database can have dates before the year 1. The drivers of those that can't drop the era
+     * @param sqlServer  a column of SQL Server, whose driver rounds a time
      */
     record ColumnType(
         int jdbcType,
@@ -140,11 +149,18 @@ final class AgentValues {
         boolean shown,
         boolean oracle,
         boolean postgresql,
-        boolean bc
+        boolean sqlServer
     ) {
+        /**
+         * Whether the database can have dates before the year 1. The drivers of those that can't drop the era.
+         */
+        boolean bc() {
+            return mysqlType == null && !sqlServer;
+        }
+
         @NotNull
         ColumnType withShown(boolean shown) {
-            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, bc);
+            return sqliteType == null ? this : new ColumnType(jdbcType, precision, mysqlType, sqliteType, driverDate, shown, oracle, postgresql, sqlServer);
         }
     }
 
@@ -176,7 +192,7 @@ final class AgentValues {
 
         @NotNull
         ColumnType type(@NotNull String column) {
-            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, true));
+            return types.getOrDefault(column, new ColumnType(Types.VARCHAR, 0, null, null, false, false, false, false, false));
         }
     }
 
@@ -206,17 +222,17 @@ final class AgentValues {
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
         boolean mysql = product.contains("mysql") || product.contains("mariadb");
         boolean oracle = product.contains("oracle");
-        boolean postgresql = product.contains("postgresql");
-        boolean bc = !mysql && !product.contains("microsoft sql server");
+        boolean postgresql = isPostgreSQL(connection);
+        boolean sqlServer = product.contains("microsoft sql server");
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT * FROM " + quotedTable + " WHERE 1 = 0")) { //$NON-NLS-1$ //$NON-NLS-2$
             ResultSetMetaData meta = rs.getMetaData();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
                 String sqliteType = !sqlite ? null
                     : "".equals(declared.get(meta.getColumnName(i))) ? "" : CommonUtils.notEmpty(meta.getColumnTypeName(i));
-                // The PostgreSQL driver tells timestamp and timestamptz apart by the name only
                 types.put(meta.getColumnName(i), new ColumnType(
-                    PostgreConstants.TYPE_TIMESTAMPTZ.equals(meta.getColumnTypeName(i)) ? Types.TIMESTAMP_WITH_TIMEZONE : meta.getColumnType(i),
+                    postgresql ? getPostgreType(meta, i)
+                        : mysql && MySQLConstants.TYPE_YEAR.equalsIgnoreCase(meta.getColumnTypeName(i)) ? Types.INTEGER : meta.getColumnType(i),
                     meta.getPrecision(i),
                     mysql ? meta.getColumnTypeName(i) : null,
                     sqliteType,
@@ -225,11 +241,30 @@ final class AgentValues {
                     false,
                     oracle,
                     postgresql,
-                    bc
+                    sqlServer
                 ));
             }
         }
         return new TableColumns(types);
+    }
+
+    static boolean isPostgreSQL(@NotNull Connection connection) throws SQLException {
+        return connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT).contains("postgresql");
+    }
+
+    /**
+     * The driver tells timestamptz, timetz and money from other types by the name only, and names bool a BIT as it does bit.
+     * BIT here: bit strings. OTHER: the server reads the text, which it does not for a parameter of a text type.
+     */
+    private static int getPostgreType(@NotNull ResultSetMetaData meta, int column) throws SQLException {
+        int type = meta.getColumnType(column);
+        return switch (meta.getColumnTypeName(column)) {
+            case PostgreConstants.TYPE_TIMESTAMPTZ -> Types.TIMESTAMP_WITH_TIMEZONE;
+            case PostgreConstants.TYPE_TIMETZ, PostgreConstants.TYPE_MONEY -> Types.OTHER;
+            case PostgreConstants.TYPE_BIT, PostgreConstants.TYPE_VARBIT -> Types.BIT;
+            case PostgreConstants.TYPE_BOOL -> Types.BOOLEAN;
+            default -> type == Types.SQLXML || type == Types.ARRAY ? Types.OTHER : type;
+        };
     }
 
     /**
@@ -269,20 +304,48 @@ final class AgentValues {
         return types;
     }
 
+    /**
+     * @param value JSON of the model, or a value read from another table: a text, a number, a truth value or bytes
+     */
     static void bind(@NotNull PreparedStatement statement, int index, @Nullable Object value, @NotNull ColumnType type) throws SQLException {
         int sqlType = type.jdbcType();
+        if (value instanceof byte[] bytes) {
+            if (takesBytes(type)) {
+                statement.setBytes(index, bytes);
+                return;
+            }
+            value = AgentJson.hexText(bytes);
+        } else if (sqlType == SQLSERVER_SQL_VARIANT && value instanceof Number) {
+            statement.setObject(index, value);
+            return;
+        } else if (value instanceof Boolean bool && isNumber(sqlType)) {
+            // MySQL and Oracle keep truth values in columns of numbers
+            value = bool ? 1 : 0;
+        }
         boolean number = value instanceof Number || value instanceof JsonPrimitive primitive && primitive.isNumber();
         boolean truth = value instanceof JsonPrimitive primitive && primitive.isBoolean();
+        boolean bits = type.postgresql() && sqlType == Types.BIT;
+        if (bits && (truth || value instanceof Boolean)) {
+            value = Boolean.parseBoolean(value instanceof JsonPrimitive primitive ? primitive.getAsString() : value.toString()) ? "1" : "0";
+        }
         if (value instanceof JsonElement json) {
             value = json.isJsonNull() ? null : json.isJsonPrimitive() ? json.getAsJsonPrimitive().getAsString() : json.toString();
         }
         if (value == null) {
-            statement.setNull(index, sqlType == Types.OTHER ? Types.OTHER : sqlType);
+            statement.setNull(index, bits ? Types.OTHER : sqlType);
             return;
         }
         String text = value.toString();
         try {
             if (type.sqliteType() != null && !truth && bindSQLite(statement, index, text, number, type)) {
+                return;
+            }
+            if (bits) {
+                if (number && !text.equals("0") && !text.equals("1")) {
+                    // 10 could be the number or two bits
+                    throw new NumberFormatException("Bits are given as a text of 0 and 1");
+                }
+                statement.setObject(index, text, Types.OTHER);
                 return;
             }
             if (sqlType == Types.BIT && type.precision() > 1) {
@@ -298,8 +361,9 @@ final class AgentValues {
                 case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT -> {
                     BigDecimal decimal = new BigDecimal(text.trim());
                     checkRange(decimal, type);
-                    if (sqlType == Types.BIGINT && decimal.scale() == 0 && decimal.toBigInteger().bitLength() == Long.SIZE) {
-                        // BIGINT UNSIGNED holds it, another column refuses it
+                    if (sqlType == Types.BIGINT && decimal.scale() == 0 && decimal.toBigInteger().bitLength() == Long.SIZE &&
+                        type.sqliteType() == null) {
+                        // BIGINT UNSIGNED holds it, another column refuses it. SQLite would round it
                         statement.setBigDecimal(index, decimal);
                     } else {
                         statement.setLong(index, decimal.longValueExact());
@@ -327,7 +391,22 @@ final class AgentValues {
                     }
                     statement.setObject(index, time.toLocalDate());
                 }
-                case Types.TIME -> statement.setObject(index, LocalTime.parse(text.trim()));
+                case Types.TIME -> {
+                    String time = text.trim();
+                    if (type.postgresql() && time.equals(POSTGRESQL_DAY_END)) {
+                        statement.setObject(index, time, Types.OTHER);
+                    } else if (type.mysqlType() != null && MYSQL_LONG_TIME.matcher(time).matches()) {
+                        statement.setString(index, time);
+                    } else {
+                        LocalTime parsed = LocalTime.parse(time);
+                        if (type.sqlServer()) {
+                            // The driver sends a time as a datetime, in steps of 1/300 second
+                            statement.setString(index, parsed.toString());
+                        } else {
+                            statement.setObject(index, parsed);
+                        }
+                    }
+                }
                 case Types.TIMESTAMP -> {
                     ZonedTime time = parseTime(text, type);
                     boolean instant = time.zone() != null && MYSQL_TIMESTAMP.equalsIgnoreCase(type.mysqlType());
@@ -342,6 +421,43 @@ final class AgentValues {
             throw new SQLException("Value '" + (text.length() > 100 ? text.substring(0, AITextUtils.characterEnd(text, 100)) : text) + "' does not fit column type " +
                 sqlType + (e.getMessage() == null ? "" : ": " + e.getMessage()), e);
         }
+    }
+
+    /**
+     * Whether the column holds bytes as such. A column of texts gets them as the read tools show them (0x00FF).
+     */
+    private static boolean takesBytes(@NotNull ColumnType type) {
+        return switch (type.jdbcType()) {
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB, SQLSERVER_SQL_VARIANT -> true;
+            default -> keepsAnyValue(type);
+        };
+    }
+
+    private static boolean isNumber(int sqlType) {
+        return switch (sqlType) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT, Types.DECIMAL, Types.NUMERIC, Types.REAL, Types.FLOAT,
+                Types.DOUBLE -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Whether an empty text is a value of the column.
+     */
+    static boolean takesEmptyText(@NotNull ColumnType type) {
+        return keepsAnyValue(type) || !isNumber(type.jdbcType()) && !takesBytes(type) && switch (type.jdbcType()) {
+            // A bit varying of PostgreSQL can have no bits
+            case Types.BIT -> type.postgresql();
+            case Types.BOOLEAN, Types.DATE, Types.TIME, Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE,
+                AgentJson.ORACLE_TIMESTAMPTZ, AgentJson.ORACLE_TIMESTAMPLTZ -> false;
+            default -> true;
+        };
+    }
+
+    // Any column of SQLite for a value read from SQLite, else one whose type its driver does not know (none, LONGBLOB, JSON)
+    private static boolean keepsAnyValue(@NotNull ColumnType type) {
+        return type.sqliteType() != null && (type.shown() || type.jdbcType() == Types.NUMERIC &&
+            !isSQLiteDate(type.jdbcType(), type.sqliteType()) && !SQLITE_NUMERIC.matcher(type.sqliteType()).find());
     }
 
     /**
@@ -365,7 +481,7 @@ final class AgentValues {
                 statement.setObject(index, SQLiteUtils.getStoredDate(toSQLiteDate(text, type), type.driverDate()));
                 return true;
             }
-            if (type.jdbcType() != Types.NUMERIC || SQLITE_NUMERIC.matcher(type.sqliteType()).find()) {
+            if (!keepsAnyValue(type)) {
                 return false;
             }
         }
