@@ -19,10 +19,13 @@ package com.seizia.chromite.ext.sqlite.edit;
 
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.edit.GenericTableColumnManager;
 import com.seizia.chromite.ext.generic.model.GenericTableColumn;
 import com.seizia.chromite.ext.sqlite.internal.SQLiteMessages;
+import com.seizia.chromite.ext.sqlite.model.SQLiteAffinity;
+import com.seizia.chromite.ext.sqlite.model.SQLiteTable;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
@@ -30,6 +33,7 @@ import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
@@ -43,10 +47,15 @@ import java.util.Map;
  * 정의가 그대로 남는다. 그 열을 인덱스, 키, 외래 키, CHECK, 생성 열, 트리거, 뷰가 쓰면 SQLite가 이유와 함께 거절하고 아무것도
  * 바꾸지 않는다. 3.35.0보다 낮은 SQLite에는 문장을 만들지 않고 거절한다.
  * <p>
+ * 형식 없는 열은 모델에서 ANY로 보이지만, STRICT가 아닌 테이블에서 SQLite의 {@code ANY}는 숫자로 보이는 글을 숫자로 바꾼다. 그래서 값을 그대로
+ * 두는 열({@link SQLiteTableColumn#isKeepingValues})을 본뜬 새 열은 형식 없이 쓴다. 본뜬 열이 없으면 고른 형식을 그대로 쓴다.
+ * <p>
  * 변경 이력:
  * - 2026-12-16 열 삭제를 테이블 다시 만들기(모델의 DDL로, CHECK·COLLATE·인덱스·트리거 등을 잃음) 대신 ALTER TABLE … DROP COLUMN으로 함
  *   (결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
  * - 2026-12-28 새 열의 COLLATE를 씀 (작업 884, docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
+ * - 2026-12-28 형식 없는 열을 형식 없이 쓰고 그 기본값인 수를 따옴표 없이 씀: {@code '007'}이 7로 저장되었다 (작업 960,
+ *   docs/chromite/sqlite-untyped-columns.md)
  */
 public class SQLiteTableColumnManager extends GenericTableColumnManager implements DBEObjectRenamer<GenericTableColumn> {
 
@@ -61,9 +70,17 @@ public class SQLiteTableColumnManager extends GenericTableColumnManager implemen
         GenericTableColumn column, Map<String, Object> options
     ) {
         return new ColumnModifier[]{
-            DataTypeModifier, sqliteDefaultModifier, NotNullModifier, sqliteCollateModifier
+            sqliteDataTypeModifier, sqliteDefaultModifier, NotNullModifier, sqliteCollateModifier
         };
     }
+
+    private final ColumnModifier<GenericTableColumn> sqliteDataTypeModifier = (monitor, column, sql, command) -> {
+        boolean untyped = isAnyType(column) && column instanceof SQLiteTableColumn sqliteColumn && sqliteColumn.isKeepingValues()
+            && !(column.getTable() instanceof SQLiteTable table && table.isHasStrictTyping());
+        if (!untyped) {
+            DataTypeModifier.appendModifier(monitor, column, sql, command);
+        }
+    };
 
     protected SQLiteDefaultModifier sqliteDefaultModifier = new SQLiteDefaultModifier();
 
@@ -73,6 +90,25 @@ public class SQLiteTableColumnManager extends GenericTableColumnManager implemen
             sql.append(" COLLATE ").append(DBUtils.getQuotedIdentifier(column.getDataSource(), collation));
         }
     };
+
+    @Override
+    protected GenericTableColumn createDatabaseObject(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBECommandContext context,
+        @NotNull Object container,
+        @Nullable Object copyFrom,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        GenericTableColumn column = super.createDatabaseObject(monitor, context, container, copyFrom, options);
+        if (column instanceof SQLiteTableColumn sqliteColumn && options.get(OPTION_SOURCE_COLUMN) instanceof SQLiteTableColumn source) {
+            sqliteColumn.setKeepingValues(isAnyType(source) && source.isKeepingValues());
+        }
+        return column;
+    }
+
+    private static boolean isAnyType(@NotNull GenericTableColumn column) {
+        return SQLiteAffinity.ANY.name().equalsIgnoreCase(column.getTypeName());
+    }
 
     @Override
     public boolean canDeleteObject(@NotNull GenericTableColumn object) {
@@ -106,6 +142,23 @@ public class SQLiteTableColumnManager extends GenericTableColumnManager implemen
     }
 
     private class SQLiteDefaultModifier extends BaseDefaultModifier {
+        @Override
+        public void appendModifier(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull GenericTableColumn column,
+            @NotNull StringBuilder sql,
+            @NotNull DBECommandAbstract<GenericTableColumn> command
+        ) {
+            String defaultValue = column.getDefaultValue();
+            if (isAnyType(column) && SQLiteTableColumn.isNumericText(defaultValue)) {
+                // A quoted number would be a text there
+                sql.append(" DEFAULT "); //$NON-NLS-1$
+                appendDefaultValue(sql, defaultValue, false);
+            } else {
+                super.appendModifier(monitor, column, sql, command);
+            }
+        }
+
         @Override
         protected void appendDefaultValue(@NotNull StringBuilder sql, @NotNull String defaultValue, boolean useQuotes) {
             sql.append("(");

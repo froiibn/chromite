@@ -20,8 +20,10 @@ package com.seizia.chromite.ext.sqlite.model.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.sqlite.model.SQLiteAffinity;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBValueFormatting;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
@@ -34,6 +36,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.formatters.DefaultDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCAbstractValueHandler;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.utils.ContentUtils;
 
 import java.sql.SQLException;
 import java.sql.Types;
@@ -43,6 +46,10 @@ import java.util.Locale;
 
 /**
  * SQLiteValueHandler
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 형식 없는 열에 주는 이진 값을 이진 값으로 저장함: 데이터 옮기기가 글로 저장했다 (작업 960,
+ *   docs/chromite/sqlite-untyped-columns.md)
  */
 public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable {
 
@@ -95,6 +102,11 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
                 default:
                     break;
             }
+        }
+
+        if (object instanceof DBDContent content && SQLiteAffinity.ANY.name().equalsIgnoreCase(type.getTypeName()) &&
+            !ContentUtils.isTextContent(content)) {
+            return content.isNull() ? null : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
         }
 
         return object;

@@ -1484,3 +1484,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류 DB 사이의 스키마 비교, 데이터 옮기기·테이블 복사·새 테이블로 가져오기의 대상 형식.
 - 2026-12-28 작업 884(`chromite/task-884-compare-column-collation`): PostgreSQL과 SQLite 열의 정렬 규칙을 옮기고 비교함(위 "PostgreSQL과 SQLite의 열 정렬 규칙").
   `ext.postgresql`·`ext.sqlite`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 DB의 스키마 비교, 데이터 전송이 만드는 테이블, PostgreSQL 열의 형식 변경과 테이블 DDL.
+- 2026-12-28 작업 960(`chromite/task-960a-sqlite-untyped`): SQLite의 형식 없는 열을 형식 없이 만듦([sqlite-untyped-columns.md](sqlite-untyped-columns.md)). 회귀 테스트는 실행하지 않았다.

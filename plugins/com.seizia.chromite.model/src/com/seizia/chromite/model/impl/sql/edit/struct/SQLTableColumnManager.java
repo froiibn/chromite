@@ -51,6 +51,8 @@ import java.util.*;
  * Change history:
  * - 2026-12-11 getNewColumnName declares the cancel of the name search (app change 278,
  *   docs/chromite/model-fixes.md "새 개체 이름 고르기의 취소")
+ * - 2026-12-28 {@link #OPTION_SOURCE_COLUMN}: the name of a type does not say everything about it on SQLite (task 960,
+ *   docs/chromite/sqlite-untyped-columns.md)
  */
 public abstract class SQLTableColumnManager<OBJECT_TYPE extends DBSEntityAttribute, TABLE_TYPE extends DBSEntity>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE> implements DBEObjectWithDependencies
@@ -60,6 +62,12 @@ public abstract class SQLTableColumnManager<OBJECT_TYPE extends DBSEntityAttribu
     public static final long FEATURE_ALTER_TABLE_ADD_COLUMN = 4;
 
     public static final String QUOTE = "'";
+
+    /**
+     * Option of a new column: the column it is made like, which can be of another database type. Set by tools that make a table
+     * like another (Schema Compare, data transfer), besides the name of the type.
+     */
+    public static final String OPTION_SOURCE_COLUMN = "column.source"; //$NON-NLS-1$
 
     protected interface ColumnModifier<OBJECT_TYPE extends DBPObject> {
         void appendModifier(DBRProgressMonitor monitor, OBJECT_TYPE column, StringBuilder sql, DBECommandAbstract<OBJECT_TYPE> command);
