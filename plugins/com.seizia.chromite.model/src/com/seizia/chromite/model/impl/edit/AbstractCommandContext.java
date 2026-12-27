@@ -55,6 +55,8 @@ import java.util.*;
  * - 2026-12-27 저장을 취소하면 {@link DBInterruptedException}으로 끝나고 실행하지 않은 명령이 남음. 전에는 반만 실행한 명령을 커밋하고 나머지를
  *   버린 뒤 다 저장한 것처럼 돌아갔다. DDL을 스스로 커밋하는 DB에서 반만 실행된 명령의 문장도 {@link #getAppliedActions}가 알림
  *   (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-27 세션을 되돌리는 문장이 실패해도 먼저 난 오류를 알리고, 세션이 실제로 있는 곳을 다시 읽음. 전에는 모델이 떠난 곳을 기본으로 알아
+ *   다음 명령이 다른 DB에서 돌 수 있었다 (작업 842, docs/chromite/swing-table-designer.md "세션을 되돌리는 문장")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -224,6 +226,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                             List<DBEPersistAction> commandApplied = new ArrayList<>();
                             try (DBCSession session = openCommandPersistContext(monitor, cmd.command)) {
                                 DBException error = null;
+                                boolean sent = false;
                                 for (PersistInfo persistInfo : cmd.persistActions) {
                                     DBEPersistAction.ActionType actionType = persistInfo.action.getType();
                                     if (actionType == DBEPersistAction.ActionType.COMMENT) {
@@ -235,11 +238,12 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                     }
                                     if (error == null && actionType != DBEPersistAction.ActionType.FINALIZER && monitor.isCanceled()) {
                                         // The command ran in part: as after a failed statement, only the finalizers still run.
-                                        // They put the session the whole connection shares back (Oracle's current schema)
+                                        // They put the session the whole connection shares back (SQL Server's current database)
                                         error = createCancelError();
                                     }
                                     try {
-                                        if (error == null || actionType == DBEPersistAction.ActionType.FINALIZER) {
+                                        if (error == null || sent && actionType == DBEPersistAction.ActionType.FINALIZER) {
+                                            sent = true;
                                             boolean disableSessionLogging = session.isLoggingEnabled() && cmd.command.isDisableSessionLogging();
                                             if (disableSessionLogging) {
                                                 session.enableLogging(false);
@@ -254,7 +258,15 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                     } catch (DBException e) {
                                         persistInfo.error = e;
                                         persistInfo.executed = false;
-                                        if (actionType != DBEPersistAction.ActionType.OPTIONAL) {
+                                        if (actionType == DBEPersistAction.ActionType.FINALIZER) {
+                                            // The session stays where the command took it: the next command has to know
+                                            log.warn("Error putting the session back", e);
+                                            DBCExecutionContextDefaults<?, ?> contextDefaults = executionContext.getContextDefaults();
+                                            if (contextDefaults != null) {
+                                                DBUtils.refreshContextDefaultsAndReflect(monitor, contextDefaults, executionContext);
+                                            }
+                                        }
+                                        if (error == null && actionType != DBEPersistAction.ActionType.OPTIONAL) {
                                             error = e;
                                         }
                                     }

@@ -42,6 +42,8 @@ import java.util.Map;
  * - 2026-12-02 Chromite: 옵션을 받지 않는 {@code addDatabaseSwitchAction2}를 지우고 옵션을 받는 것 하나로 합침. 지우기 동작도 옵션을 넘긴다.
  *   전에는 프로시저·동의어 지우기가 옵션 없는 것을 불러 Schema Compare 글 가운데에 {@code USE <기본 DB>}가 남았고, 그 뒤의 만들기가 기본 DB에서 돌았다
  *   (docs/chromite/schema-compare.md "SQL Server: 지우기 뒤의 USE")
+ * - 2026-12-27 Chromite: {@code USE} 쌍을 준비 문장과 마무리 문장으로. 가운데 문장이 실패하거나 취소돼도 함께 쓰는 세션이 기본 DB로 돌아옴
+ *   (작업 842, docs/chromite/swing-table-designer.md "세션을 되돌리는 문장")
  */
 public abstract class SQLServerObjectManager<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
     extends SQLObjectEditor<OBJECT_TYPE, CONTAINER_TYPE> {
@@ -49,7 +51,7 @@ public abstract class SQLServerObjectManager<OBJECT_TYPE extends DBSObject, CONT
     protected void addDatabaseSwitchAction1(DBCExecutionContext executionContext, List<DBEPersistAction> actions, SQLServerDatabase objDatabase) {
         SQLServerDatabase defaultDatabase = ((SQLServerExecutionContext) executionContext).getDefaultCatalog();
         if (defaultDatabase != null && defaultDatabase != objDatabase) {
-            actions.add(new SQLDatabasePersistAction("Set current database", "USE " + DBUtils.getQuotedIdentifier(objDatabase), false)); //$NON-NLS-2$
+            actions.add(new SQLDatabasePersistAction("Set current database", "USE " + DBUtils.getQuotedIdentifier(objDatabase), DBEPersistAction.ActionType.INITIALIZER)); //$NON-NLS-2$
         }
     }
 
@@ -67,7 +69,7 @@ public abstract class SQLServerObjectManager<OBJECT_TYPE extends DBSObject, CONT
     ) {
         SQLServerDatabase defaultDatabase = ((SQLServerExecutionContext) executionContext).getDefaultCatalog();
         if (defaultDatabase != null && defaultDatabase != objDatabase && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
-            actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(defaultDatabase), false)); //$NON-NLS-2$
+            actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(defaultDatabase), DBEPersistAction.ActionType.FINALIZER)); //$NON-NLS-2$
         }
     }
 

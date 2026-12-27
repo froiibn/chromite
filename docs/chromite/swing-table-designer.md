@@ -199,8 +199,7 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
 - **DDL을 스스로 커밋하는 DB의 반만 실행된 명령**은 실패했을 때도 `getAppliedActions`에 없었다. 저장이 수동 커밋으로 돌아서 롤백되는 줄 알았기 때문이다. 디자이너는 모두 대기로
   보였고 다음 저장이 이미 적용한 문장을 다시 보내 실패했다. 이제 `DBCTransactionManager.isDdlCommitting`(드라이버의 `dataDefinitionCausesTransactionCommit`)으로 안다.
   `getDDLTransactionBehavior`는 DDL이 다른 세션에 언제 보이는지를 답하므로 쓰지 않는다.
-- **마무리 문장(`FINALIZER`)은 취소 뒤에도 실행한다.** 쓰는 곳은 Oracle 소스 개체의 `ALTER SESSION SET CURRENT_SCHEMA=<기본 스키마>`(`OracleUtils.addSchemaChangeActions`)와 저장 작업
-  MySQL 잘라내기의 `SET FOREIGN_KEY_CHECKS = 1`이다. 모두 세션을 되돌리는 문장이다. 저장은 연결이 함께 쓰는 세션에서 돌므로, 건너뛰면 다음 문장이 다른 스키마에서 돈다.
+- **마무리 문장(`FINALIZER`)은 취소 뒤에도 실행한다.** 저장은 연결이 함께 쓰는 세션에서 돌므로, 건너뛰면 다음 문장이 다른 스키마나 DB에서 돈다(아래 "세션을 되돌리는 문장").
   준비 문장과 마무리 문장은 변경이 아니므로 반만 실행된 명령의 적용한 문장으로 세지 않는다.
 - **화면:** 적용한 문장이 없으면 알림 없이 변경이 대기로 남는다. 있으면 "변경 중 일부를 적용한 뒤 취소했습니다."와 적용한 문장·적용하지 않은 문장을 보이고
   (`ScriptPreviewDialog.showCanceled`, [swing-security.md](swing-security.md) "실행 중 취소"와 같은 창), 그 뒤에 테이블을 다시 읽는다. 남은 변경을 버리는 까닭은 실패했을 때와 같다.
@@ -211,6 +210,20 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
   (실패했을 때와 같음). 앱의 호출자는 그렇게 하지 않는다: 디자이너와 개체 탐색기는 적용한 문장이 있으면 남은 명령을 버린다.
 - **같은 코드를 쓰는 곳:** 개체 탐색기의 삭제·이름 바꾸기·이동·새 개체·속성([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "실행 중 취소"),
   데이터 전송의 대상 테이블([swing-data-transfer.md](swing-data-transfer.md) "대상 테이블을 만들다 취소하면").
+
+### 세션을 되돌리는 문장
+
+(2026-12-27, 작업 842) 세션의 DB·스키마·설정을 바꿨다가 되돌리는 명령은 앞 문장을 `INITIALIZER`, 되돌리는 문장을 `FINALIZER`로 만든다. 실패하거나 취소하면 저장은 남은 문장을 건너뛰고
+마무리 문장만 실행한다.
+
+- **전의 잘못:** SQL Server의 `USE <개체의 DB>` … `USE <기본 DB>`는 모두 보통 문장이었다. 가운데가 실패하거나 취소되면 함께 쓰는 세션이 개체의 DB에 남았는데, 모델은 기본 DB에 있다고 알았다.
+  그 뒤 기본 DB의 뷰를 지우면 `USE` 없이 `DROP VIEW dbo.v`만 보내므로 **앞서 간 DB의 같은 이름 뷰가 지워졌고**, 화면은 성공이라고 했다. 세션을 함께 쓰는 쿼리 창도 그 DB에서 돈다.
+- **쓰는 곳:** SQL Server의 프로시저·함수·동의어(`SQLServerObjectManager`), 트리거, 뷰, 일반 모델의 `SQLServerGenericDatabaseSwitch`. Oracle 소스 개체의
+  `ALTER SESSION SET CURRENT_SCHEMA`(`OracleUtils.addSchemaChangeActions`). MariaDB 패키지의 `sql_mode`(`MySQLPackageManager`, 지금은 글로만 쓰이고 저장하는 화면은 없다).
+  MySQL 잘라내기의 `SET FOREIGN_KEY_CHECKS`는 자기 세션에서 돌고 그 세션을 닫는다.
+- 명령의 문장을 하나도 보내지 않았으면 마무리 문장도 보내지 않는다. 되돌릴 것이 없고, 저장한 값이 없는 `SET sql_mode = @chromite_sql_mode`는 실패한다.
+- **되돌리는 문장이 실패하면**(기본 DB가 없어짐, 권한을 잃음) 먼저 난 오류를 알리고, 그 실패는 로그에 남긴다. 먼저 난 오류가 없으면 그 실패가 저장의 오류다. 그리고 세션이 실제로 있는 곳을 서버에서
+  다시 읽는다(`DBUtils.refreshContextDefaultsAndReflect`). 그래서 다음 명령이 알맞은 `USE`를 쓰고, 기본값으로 다시 고르면 세션이 움직인다. 전에는 뒤의 오류가 앞의 오류를 가렸다.
 
 ### 기본값 제약 조건 이름
 
@@ -755,3 +768,5 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
 - 2026-12-27 일부를 적용한 뒤 연결이 끊긴 저장이 나머지를 "적용하지 못함"이라고 단정하지 않음(작업 803, `chromite/task-803-unanswered-commit-model`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 연결이 끊긴 디자이너 저장의 오류 창
 - 2026-12-27 저장을 취소하면 반만 실행한 명령을 커밋하지 않고, 실행하지 않은 변경을 버리지 않으며, 다 저장한 것처럼 끝나지 않음(작업 837, `chromite/task-837-designer-cancel`),
   위 "저장을 취소할 때". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 디자이너 저장, 개체 탐색기의 삭제·이름 바꾸기·이동·새 개체·속성, 데이터 가져오기와 복사의 대상 테이블.
+- 2026-12-27 실패하거나 취소한 명령이 세션을 다른 DB에 남기던 것(작업 842, `chromite/task-842-session-put-back`), 위 "세션을 되돌리는 문장". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server의 프로시저·함수·뷰·트리거·동의어·시퀀스의 지우기와 바꾸기, Oracle 소스 개체의 저장, 데이터 전송의 대상 테이블, 모든 개체 저장의 실패와 취소.

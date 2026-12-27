@@ -47,6 +47,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 396, docs/chromite/swing-source-editor.md "MariaDB 패키지")
+ * - 2026-12-27 {@code sql_mode}를 저장하고 바꾸고 돌려놓는 문장을 준비 문장과 마무리 문장으로 (작업 842,
+ *   docs/chromite/swing-table-designer.md "세션을 되돌리는 문장")
  */
 public class MySQLPackageManager extends SQLObjectEditor<MySQLPackage, MySQLCatalog> {
 
@@ -128,12 +130,13 @@ public class MySQLPackageManager extends SQLObjectEditor<MySQLPackage, MySQLCata
         if (body != null) {
             units.add(body);
         }
-        actions.add(new SQLDatabasePersistAction("Save sql_mode", MySQLPackage.SQL_MODE_SAVE)); //$NON-NLS-1$
+        actions.add(new SQLDatabasePersistAction("Save sql_mode", MySQLPackage.SQL_MODE_SAVE, DBEPersistAction.ActionType.INITIALIZER)); //$NON-NLS-1$
         String mode = null;
         for (MySQLPackage.Source unit : units) {
             if (!unit.sqlMode().equals(mode)) {
                 mode = unit.sqlMode();
-                actions.add(new SQLDatabasePersistAction("Set sql_mode", MySQLPackage.getSqlModeStatement(pack.getDataSource(), mode))); //$NON-NLS-1$
+                actions.add(new SQLDatabasePersistAction("Set sql_mode", MySQLPackage.getSqlModeStatement(pack.getDataSource(), mode),
+                    DBEPersistAction.ActionType.INITIALIZER)); //$NON-NLS-1$
             }
             if (dropFirst) {
                 actions.add(new SQLDatabasePersistAction("Drop package", //$NON-NLS-1$
@@ -143,6 +146,6 @@ public class MySQLPackageManager extends SQLObjectEditor<MySQLPackage, MySQLCata
             actions.add(new SQLDatabasePersistAction(unit == body ? "Create package body" : "Create package", //$NON-NLS-1$ //$NON-NLS-2$
                 unit.createStatement(), true));
         }
-        actions.add(new SQLDatabasePersistAction("Restore sql_mode", MySQLPackage.SQL_MODE_RESTORE)); //$NON-NLS-1$
+        actions.add(new SQLDatabasePersistAction("Restore sql_mode", MySQLPackage.SQL_MODE_RESTORE, DBEPersistAction.ActionType.FINALIZER)); //$NON-NLS-1$
     }
 }

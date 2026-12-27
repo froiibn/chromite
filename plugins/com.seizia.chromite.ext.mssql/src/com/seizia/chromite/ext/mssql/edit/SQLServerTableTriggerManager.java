@@ -48,6 +48,8 @@ import java.util.Map;
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
  * - 2026-12-02 Chromite: 지우기도 같은 옵션을 따름. Schema Compare 글에서 지우기 뒤의 {@code USE <기본 DB>}가 창의 세션을 옮겨
  *   다음 {@code CREATE TRIGGER}가 기본 DB에서 돌았다 (docs/chromite/schema-compare.md "SQL Server: 지우기 뒤의 USE")
+ * - 2026-12-27 Chromite: {@code USE} 쌍을 준비 문장과 마무리 문장으로. 가운데 문장이 실패하거나 취소돼도 함께 쓰는 세션이 기본 DB로 돌아옴
+ *   (작업 842, docs/chromite/swing-table-designer.md "세션을 되돌리는 문장")
  */
 public class SQLServerTableTriggerManager extends SQLTriggerManager<SQLServerTableTrigger, SQLServerTableBase> {
     @Nullable
@@ -94,7 +96,7 @@ public class SQLServerTableTriggerManager extends SQLTriggerManager<SQLServerTab
         SQLServerTableBase table = trigger.getTable();
         if (defaultDatabase != table.getDatabase()) {
             actions.add(new SQLDatabasePersistAction("Set current database", "USE " + //$NON-NLS-2$
-                DBUtils.getQuotedIdentifier(table.getDatabase()), false));
+                DBUtils.getQuotedIdentifier(table.getDatabase()), DBEPersistAction.ActionType.INITIALIZER));
         }
 
         if (create) {
@@ -107,7 +109,7 @@ public class SQLServerTableTriggerManager extends SQLTriggerManager<SQLServerTab
         if (defaultDatabase != table.getDatabase() && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
             String defaultCatalogName = getDefaultCatalogName((SQLServerExecutionContext) executionContext, defaultDatabase, table);
             actions.add(new SQLDatabasePersistAction("Set current database ", //$NON-NLS-1$
-                "USE " + defaultCatalogName, false)); //$NON-NLS-1$
+                "USE " + defaultCatalogName, DBEPersistAction.ActionType.FINALIZER)); //$NON-NLS-1$
         }
     }
 
@@ -118,7 +120,7 @@ public class SQLServerTableTriggerManager extends SQLTriggerManager<SQLServerTab
         SQLServerTableBase table = trigger.getTable();
         if (defaultDatabase != table.getDatabase()) {
             actions.add(new SQLDatabasePersistAction("Set current database", "USE " + //$NON-NLS-2$
-                DBUtils.getQuotedIdentifier(table.getDatabase()), false));
+                DBUtils.getQuotedIdentifier(table.getDatabase()), DBEPersistAction.ActionType.INITIALIZER));
         }
 
         super.addObjectDeleteActions(monitor, executionContext, actions, command, options);
@@ -126,7 +128,7 @@ public class SQLServerTableTriggerManager extends SQLTriggerManager<SQLServerTab
         if (defaultDatabase != table.getDatabase() && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
             String defaultCatalogName = getDefaultCatalogName((SQLServerExecutionContext) executionContext, defaultDatabase, table);
             actions.add(new SQLDatabasePersistAction("Set current database ",
-                "USE " + defaultCatalogName, false)); //$NON-NLS-1$
+                "USE " + defaultCatalogName, DBEPersistAction.ActionType.FINALIZER)); //$NON-NLS-1$
         }
     }
 

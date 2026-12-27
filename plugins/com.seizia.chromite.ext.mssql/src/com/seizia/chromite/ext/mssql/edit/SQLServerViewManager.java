@@ -74,6 +74,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 인덱스된 뷰의 {@code ALTER VIEW} 뒤에 그 인덱스(와 설명)를 다시 만듦, 스키마 바인딩이 없는 새 정의는 경고 주석.
  *   전에는 수정이 알리지 않고 뷰의 인덱스와 그 설명을 모두 잃었고, {@code NOEXPAND}로 읽는 뷰가 8171로 실패했다
  *   (결함 596, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰의 수정")
+ * - 2026-12-27 Chromite: {@code USE} 쌍을 준비 문장과 마무리 문장으로. 가운데 문장이 실패하거나 취소돼도 함께 쓰는 세션이 기본 DB로 돌아옴
+ *   (작업 842, docs/chromite/swing-table-designer.md "세션을 되돌리는 문장")
  */
 public class SQLServerViewManager extends SQLServerBaseTableManager<SQLServerView> implements DBEObjectWithDependencies {
 
@@ -171,13 +173,13 @@ public class SQLServerViewManager extends SQLServerBaseTableManager<SQLServerVie
         SQLServerDatabase defaultDatabase = ((SQLServerExecutionContext)executionContext).getDefaultCatalog();
         boolean addUse = defaultDatabase != null && procDatabase != null && defaultDatabase != procDatabase;
         if (addUse) {
-            actions.add(new SQLDatabasePersistAction("Set current database", "USE " + DBUtils.getQuotedIdentifier(procDatabase), false)); //$NON-NLS-2$
+            actions.add(new SQLDatabasePersistAction("Set current database", "USE " + DBUtils.getQuotedIdentifier(procDatabase), DBEPersistAction.ActionType.INITIALIZER)); //$NON-NLS-2$
         }
 
         actions.addAll(statements);
 
         if (addUse && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
-            actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(defaultDatabase), false)); //$NON-NLS-2$
+            actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(defaultDatabase), DBEPersistAction.ActionType.FINALIZER)); //$NON-NLS-2$
         }
     }
 
