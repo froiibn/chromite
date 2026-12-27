@@ -40,6 +40,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * Turns native execution plans into one structured JSON shape the model can compare across databases.
@@ -61,10 +62,14 @@ import java.util.Map;
  * - 2026-11-07 최초 작성
  * - 2026-11-08 Oracle 계획 행 해석({@link #parseOracle}): 예상 계획(PlanTools에서 옮김)과 실제 계획(last_* 실행 통계), 전체 테이블 스캔 소견
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
+ * - 2026-12-27 캐시된 계획이 인용하는 문장의 글을 바꾸는 {@link #parseSqlServer(String, UnaryOperator)} (작업 899)
  */
 public final class PlanParser {
 
     private static final int HOTSPOTS = 10;
+    // The attributes of a showplan that quote the statement or its parameter values
+    private static final List<String> STATEMENT_ATTRIBUTES = List.of(
+        "StatementText", "ScalarString", "Expression", "ConstValue", "ParameterCompiledValue", "ParameterRuntimeValue");
 
     private PlanParser() {
     }
@@ -77,7 +82,29 @@ public final class PlanParser {
      */
     @NotNull
     public static JsonObject parseSqlServer(@NotNull String xml) throws DBException {
+        return parseSqlServer(parseXml(xml));
+    }
+
+    /**
+     * As {@link #parseSqlServer(String)}, with everything the plan quotes of its statement changed first: findings and warnings
+     * quote it again.
+     */
+    @NotNull
+    static JsonObject parseSqlServer(@NotNull String xml, @NotNull UnaryOperator<String> statementTexts) throws DBException {
         Document document = parseXml(xml);
+        for (Element element : descendants(document.getDocumentElement(), "*")) {
+            for (String name : STATEMENT_ATTRIBUTES) {
+                String value = attr(element, name);
+                if (value != null) {
+                    element.setAttribute(name, statementTexts.apply(value));
+                }
+            }
+        }
+        return parseSqlServer(document);
+    }
+
+    @NotNull
+    private static JsonObject parseSqlServer(@NotNull Document document) {
         JsonArray statements = new JsonArray();
         List<JsonObject> nodes = new ArrayList<>();
         JsonArray findings = new JsonArray();

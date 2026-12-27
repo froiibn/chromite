@@ -17,6 +17,7 @@
 package com.seizia.chromite.model.admin.performance;
 
 import com.seizia.chromite.model.admin.AdminGrid;
+import com.seizia.chromite.model.admin.space.SpaceColumn;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -32,6 +33,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 898, docs/chromite/performance-report.md)
+ * - 2026-12-27 {@link #holdsRecordedSql}: Agent가 값을 가릴 열 (작업 899)
  */
 public record PerformanceReport(
     @NotNull List<AdminGrid> grids,
@@ -56,5 +58,13 @@ public record PerformanceReport(
      * @param database database (Oracle: schema) the statement ran in, or null if unknown
      */
     public record Statement(@Nullable String database, @NotNull String text) {
+    }
+
+    /**
+     * Whether a column holds SQL that the server recorded, whose literals are values of the user's data.
+     */
+    public static boolean holdsRecordedSql(@NotNull SpaceColumn column) {
+        return column.label().equals(PerformanceMessages.perf_col_statement)
+            || column.label().equals(PerformanceMessages.perf_col_filter_predicate);
     }
 }

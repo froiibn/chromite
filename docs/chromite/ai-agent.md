@@ -1218,6 +1218,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
+| `getPerformanceReport` | Activity Monitor의 Performance 탭과 같은 보고: 막힌 세션, 느린 쿼리, 제안·중복·안 쓰는 인덱스, 전체 읽기. 확인마다 원천, 언제부터 센 값인지, 확인하지 못한 이유([performance-report.md](performance-report.md)) | R | `connection`, `database`(OR: 스키마), `source`(MS: `planCache`/`queryStore`), `sortBy`, `limit` | `checks[]`, `slowQueries`, `suggestedIndexes`, `duplicateIndexes`, `unusedIndexes`, `fullScans` | MS PG MY OR | 작업 899 |
 | `getTableStatistics` | 행 수, 테이블·인덱스 크기, 통계 마지막 갱신, 표본 행, 갱신 후 변경 수, 데드 튜플·자동 분석 시각 | R | `connection`, `table` 또는 `schema` | `tables[]`, `statistics[]` | MS PG MY OR | 1 |
 | `getIndexUsage` | 인덱스 사용 통계(탐색·스캔·조회·갱신), 잠금 에스컬레이션 시도 | R | `connection`, `table` 또는 `schema` | `indexes[]` | MS PG MY OR | 1 |
 | `getMissingIndexes` | 누락 인덱스 제안(MS DMV, PG: 순차 스캔이 많은 큰 테이블, OR: 캐시된 계획에서 1만 행 넘는 테이블의 전체 스캔과 그 필터 조건) | R | `connection`, `database` | `rows[]` | MS PG OR | 1 (OR 1b, MY 미룸) |
@@ -1674,7 +1675,7 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 | 도구 | `tools/list`는 카탈로그 전체(`inputSchema`, `annotations.readOnlyHint` = READ, `destructiveHint` = DANGEROUS, `title`). 호출마다 분류하는 도구는
 가장 높은 분류(`AIToolAccessClassifier.getHighestAccess`)로 정한다(2026-11-15): `changeSchema`, `runSql`, `runScript`, `getActualPlan`, `runLibraryQuery`는
 `destructiveHint: true`, `readOnlyHint: false`. `explainQuery`·`comparePlans`는 WRITE까지라 `readOnlyHint: false`(2026-12-15, 위 "MariaDB·MySQL 데이터 변경의 예상 계획"). 26.1.0 도구 정리의 옛 ID는 목록에 없고, `tools/call`에서도 26.2.0부터 "Unknown tool"이다(아래 "별칭"). `tools/call`은 실행기(`AIToolClient.MCP`)를 거쳐 정책·확인·감사가 채팅과 같다. 결과는 `content[0].text`(JSON 텍스트)와 `structuredContent`(같은 JSON 객체), 실패는 `isError: true` |
-| 프롬프트 | 아래 플레이북 6개를 MCP 프롬프트로 낸다(`prompts/get`의 인수: `connection`, 시나리오별 `sql`·`object`·`folder`) |
+| 프롬프트 | 아래 플레이북 7개를 MCP 프롬프트로 낸다(`prompts/get`의 인수: `connection`, 시나리오별 `sql`·`object`·`folder`) |
 
 ### Claude Code 연결
 
@@ -1780,6 +1781,38 @@ claude mcp add --transport http chromite http://127.0.0.1:47821/mcp --header "Au
   - 사용자가 채팅이나 `@ai`에 직접 적은 글과 모델의 답. 실행 중인 대화는 모델이 스스로 만든 도구 호출을 그 제공자에게 그대로 돌려준다.
   - 이름 없이 순서로만 적는 비밀번호(ClickHouse `MySQL('host', 'db', 'table', 'user', 'password')`), 작업 명령의 `sqlcmd -P`, SQLite `PRAGMA key`.
 - 이미 저장된 감사 기록과 대화는 고치지 않는다. 옛 기록에는 비밀번호가 남아 있을 수 있다.
+
+### 서버가 모아 둔 문장의 값 가리기 (2026-12-27, 작업 899)
+
+느린 쿼리, 세션의 마지막 문장, 교착 상태, 캐시된 계획에는 다른 사람이 실행한 문장이 값까지 들어 있다(`WHERE ssn = '…'`). 사용자가 Agent에게 준 글이 아니므로 값을 바꿔서
+AI 제공자와 MCP 클라이언트로 보낸다. 문자열은 `'?'`, 숫자는 `?`가 된다. 사용자의 화면(Activity Monitor)에는 전체가 보인다.
+
+| 도구 | 가리는 것 |
+|---|---|
+| `getPerformanceReport` | 문장, 거르는 조건 |
+| `getTopQueries`, `getRoutineStats`, `getQueryStoreRegressions`, `getQueryStoreForcedPlans`, `getMissingIndexes`(Oracle) | 문장, 거르는 조건 |
+| `listSessions`, `getLongRunningQueries`, `getBlockingChain`, `listOpenTransactions` | 지금 문장과 마지막 문장, 그것을 인용하는 소견. MariaDB는 잠근 행의 키 값도(`listLocks` 포함) |
+| `getCachedPlans` | 문장, 연산자의 조건, 매개변수의 컴파일 값, 그것을 인용하는 소견 |
+| `getDeadlocks` | SQL Server는 프레임과 입력 버퍼, MySQL·MariaDB는 두 트랜잭션의 문장과 잠근 행의 값, Oracle은 추적 파일의 문장 |
+
+- **쿼리 창과 같은 스캐너로 찾는다**(`StatementLiterals`, `SQLPartitionScanner`). 무엇이 문자열이고 이름이고 주석인지는 방언마다 다르다: `q'[…]'`, `$$…$$`, `E'…'`, MySQL의 `"…"`.
+  정규식을 따로 두지 않는다. 그 사이의 숫자만 직접 읽는다. 이름의 숫자(`t1`, `[a 5]`)와 매개변수(`@P1`, `$1`, `:1`)는 남는다.
+- **문자열과 숫자를 다르게 적는다.** 글자 열을 숫자나 `N'…'`과 비교해 인덱스를 못 쓰는 것이 보여야 한다. `TOP`, `LIMIT`, 형식의 길이도 숫자라 바뀐다.
+- **주석은 남기고 그 안의 값을 가린다.** 힌트와 앱이 붙인 이름이 원인을 말해 준다.
+- **잘린 문장은 끝까지 값으로 본다.** 서버는 긴 문장의 뒤를 자른다.
+- **가렸으면 답의 `notes`에 적는다.** 모델이 값을 지어내지 않고, 필요하면 사용자에게 묻게 한다.
+- **그래서 못 하는 것:** 값에 따라 느린 것(매개변수 스니핑)을 이 도구들의 답만으로는 알 수 없다. 사용자가 준 문장의 `getActualPlan`에는 값이 있다.
+- 따옴표의 뜻을 세션 설정이 바꾸는 경우는 방언의 기본값으로 읽는다: SQL Server의 `QUOTED_IDENTIFIER OFF`에서 `"…"`는 이름으로 보여 남는다. MySQL의
+  `NO_BACKSLASH_ESCAPES`와 PostgreSQL의 `standard_conforming_strings = off`에서는 문자열의 끝을 다르게 볼 수 있다. 스캐너가 `]]`를 모르므로, 이름에 `]`와 `'`가 함께 든
+  SQL Server 개체(`[a]]'b]`)가 있는 문장도 그렇다.
+
+**여전히 컴퓨터를 떠나는 것:**
+
+- 개체·열·인덱스 이름과 정의, 필터 인덱스의 조건, 루틴·뷰·트리거의 본문, 로그인·호스트·프로그램 이름, 서버 설정.
+- `getErrorLog`의 글(PostgreSQL은 `STATEMENT:`와 `DETAIL:` 줄에 값이 든 문장을 적는다), 에이전트 작업의 명령(`getJobHistory`, `listAgentJobs`).
+- 사용자가 준 글: 쿼리 창과 쿼리 기록(`getQueryWindowText`, `getEditorHistory`), 라이브러리의 쿼리, 그 문장의 계획(`explainQuery`, `getActualPlan`은 조건과 매개변수의 값까지).
+- 모델이 실행한 읽기의 결과(`runReadOnlySql`, `sampleRows`). 모델이 시스템 뷰를 직접 읽으면 거기에 든 문장도 결과라서 값이 그대로다. 이것을 막는 것은 도구 정책이다.
+- 비밀번호는 위 절의 방법으로 어디서나 가린다.
 
 ## 엔진
 
@@ -1901,7 +1934,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 
 1. 1번 플레이북의 1~4단계(쓰기 없이). 실제 계획은 읽기 전용일 때만. MariaDB·MySQL 데이터 변경의 `explainQuery`는 사용자에게 묻는다고 알리고 사용자가 정한다.
 2. 실행 중이면 `getLongRunningQueries`, `getBlockingChain`, `listLocks`로 블로킹·대기 확인.
-3. 매개변수 스니핑: 계획의 매개변수 컴파일 값 vs 실행 값(`explainQuery`/`getCachedPlans`의 `parameters`). SQL Server는 `getQueryStoreRegressions`로 새 계획과 함께 느려졌는지 본다.
+3. 매개변수 스니핑: 계획의 매개변수 컴파일 값 vs 실행 값(`getActualPlan`의 `parameters`). `getCachedPlans`는 값을 가린다. SQL Server는 `getQueryStoreRegressions`로 새 계획과 함께 느려졌는지 본다.
 4. 원인을 **순위 목록**으로: 원인, 근거(연산자·수치), 확신도, 고치는 방법(텍스트만).
 
 ### 4. "시스템 상태 어때?" (Query Library 모니터링)
@@ -1915,7 +1948,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 1. `getServerInfo`, `checkDiagnosticAccess`.
 2. `getBlockingChain`: 머리 블로커, 대기자 트리, 머리 블로커의 마지막 SQL·트랜잭션 나이·격리 수준·열린 트랜잭션 수, 소견.
 3. `listLocks`(머리 블로커 세션): 잡은 잠금 → 개체·인덱스, 잠금 수(에스컬레이션).
-4. 필요하면 머리 블로커 문장의 `explainQuery`(스캔이면 잠금 범위가 넓다), 관련 테이블 `describeTable`(인덱스).
+4. 필요하면 머리 블로커 문장의 `explainQuery`(가려진 값 자리에는 고른 값. 스캔이면 잠금 범위가 넓다), 관련 테이블 `describeTable`(인덱스).
 5. `listOpenTransactions`(idle in transaction), `getDeadlocks`(최근 교착 상태 그래프).
 6. 답: **왜** 막히는지(예: "앱 X(host Y)의 세션 57이 10:02부터 트랜잭션을 연 채 sleeping, `UPDATE dbo.Orders …`가 잡은 키 잠금에 세션 61·64가 대기"),
    해결 제안(인덱스, 트랜잭션 짧게, 격리 수준 RCSI, 앱 수정). **멈춤**: 세션 끝내기는 `killSession`(DANGEROUS, 확인)이고 마지막 수단이라고 밝힌다.
@@ -1924,10 +1957,20 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 
 1. `getRoutineSource`(줄 번호 원문, 매개변수), 트리거면 `listTriggers`로 대상 테이블과 이벤트.
 2. `getObjectDependencies`(depth 2): 부르는 루틴, 쓰는 테이블. 필요한 루틴·테이블 원문·구조를 이어서 읽는다.
-3. `getRoutineStats`(문장별 실행 수·CPU·읽기·줄 번호), `getCachedPlans`(문장별 계획, 매개변수 컴파일 값).
+3. `getRoutineStats`(문장별 실행 수·CPU·읽기·줄 번호), `getCachedPlans`(문장별 계획).
 4. 검토 항목: 커서·행 단위 처리, 비SARG 조건, 암시적 변환, 트랜잭션·오류 처리(TRY/CATCH, XACT_ABORT, 롤백 경로), 매개변수 스니핑 위험,
    동적 SQL 주입 위험, 쓰이지 않는 변수·죽은 분기, 한 행만 가정한 트리거(`inserted`/`NEW`를 변수에 받는 것).
 5. 답: 문제마다 줄 번호, 근거, 심각도, 고친 코드(텍스트). **멈춤**: 적용은 `runScript`(WRITE, DDL 전체 미리 보기, 확인).
+
+### 7. "성능 점검" (변경 없음)
+
+1. `getServerInfo`, `getPerformanceReport`(확인마다 원천과 센 기간).
+2. 막힌 세션이 있으면 `getBlockingChain`. `getLongRunningQueries`, `getWaitStats`.
+3. 가장 느린 문장 셋: 싼 실행이 많은지, 비싼 실행이 적은지, 잠금을 기다린 것인지. 계획은 SQL Server면 `getCachedPlans`(가려진 값이 없는 부분을 `contains`로), 그 밖에는 고른
+   값을 넣은 읽기의 `explainQuery`. 값을 골랐다고 밝힌다.
+4. 제안 인덱스를 옆에 적힌 비슷한 인덱스와 견주고, 전체 읽기에 도움이 될 조건을 찾는다(`describeTable`).
+5. 중복·안 쓰는 인덱스에서 큰 것을 말하되 지우라고 하지 않는다. 사용자가 확인할 것을 말한다.
+6. 답: 근거(수치, 원천, 센 기간)와 비용을 붙인 순위 목록, 그다음 확인하지 못한 것과 이유. 사용자가 원하는 인덱스는 `openInEditor`로 열기만 한다.
 
 ## Query Library 기준값
 
@@ -2133,7 +2176,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
   처음에는 HTML 라벨 옆(BorderLayout 동쪽)에 [Chromite Agent 설정] 글자 단추가 있어 단추가 폭을 가져가고 글이 좁은 칸으로 접혀 잘렸다(Mac 1024px 캡처 "provi", "to sta",
   Windows 100%에서도 좁게 접힘, #71 f). 도구 없음 안내(`toolsOffNotice`)도 같은 HTML 라벨이라 `WrappingNote`로 바꿨다. 확인: 패널 폭 101(최소 카드 폭)·227·296·707,
   한국어·영어 × 100%·150% × 밝은 새로 시작·어두운 전환 뒤, 촘촘한 모드, 마우스 올림과 도구 설명, 누르면 Options의 Chromite Agent 페이지.
-- 플레이북 6개: 이 쿼리 튜닝, DB 상태 점검, 이 쿼리가 느린 이유, 시스템 점검(쿼리 라이브러리), 블로킹 분석, 프로시저 검토. `AIAgentPlaybooks.getText`의 글에
+- 플레이북 7개: 이 쿼리 튜닝, DB 상태 점검, 성능 점검, 이 쿼리가 느린 이유, 시스템 점검(쿼리 라이브러리), 블로킹 분석, 프로시저 검토. `AIAgentPlaybooks.getText`의 글에
   `{connection}`(연결 이름), `{sql}`(활성 쿼리 창의 선택 또는 커서의 문장), `{folder}`(묻기, 기본 "Monitoring"), `{object}`(묻기)를 채워 보낸다. 대화에는 짧은 이름만 보이고
   전체 글은 도구 설명에 있다.
 - 쿼리 창 편집기의 오른쪽 클릭 메뉴 "Ask Chromite Agent About This Query"/"이 쿼리에 대해 Chromite Agent에게 묻기": 선택한 글, 없으면 커서의 문장(자동완성과 같은
@@ -4049,6 +4092,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   스크립트"). `cancelQuery`와 `stopOnError`의 설명도 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runScript`의 취소와 결과, `cancelQuery`가 답하는 수.
 - 2026-12-27 자동 커밋에서 취소된 문장이 적용되었을 수 있음을 결과가 말함(작업 907, `chromite/task-907-agent-cancel-unknown`, "답 없이 끝난 문장"). SQL 도구 작업의 로그도 말함.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runSql`, `runScript`와 DDL 도구의 오류 결과, SQL 도구 작업의 실행 기록.
+- 2026-12-27 `getPerformanceReport` 도구와 "성능 점검" 플레이북, 서버가 모아 둔 문장의 값 가리기(작업 899, `chromite/task-899-agent-performance`, 위 "서버가 모아 둔 문장의 값
+  가리기"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 문장을 돌려주는 진단 도구 모두, `getCachedPlans`의 매개변수 값을 쓰던 플레이북 3번과 6번.
 - 2026-12-27 진단 도구가 다른 세션의 DDL 잠금 뒤에서 멈추지 않음: 3초 뒤 확인하지 못했다고 답하고, `getBlockingChain`·`listLocks`는 기다리지 않는다(작업 900,
   `chromite/task-900-locks-behind-ddl`, [swing-admin-tools.md](swing-admin-tools.md) "DDL 잠금 뒤의 읽기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 `getUnusedIndexes`의 비교를 SQL에서 Java로 옮기고 틀린 조언을 없앰(작업 897, `chromite/task-897-index-comparison`, [index-advice.md](index-advice.md)).

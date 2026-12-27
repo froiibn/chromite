@@ -66,6 +66,7 @@ import java.util.Set;
  * - 2026-12-27 Query Store 상태를 {@link DiagnosticReport}에 적음, 보이지 않는 세션이 있으면 "블로킹 없음"이라고 하지 않음, 의존 관계를 끝까지
  *   따라가지 못한 객체와 원문이 없는 객체를 말함 (작업 893, docs/chromite/ai-agent.md "확인하지 못한 것을 말하기")
  * - 2026-12-27 루틴 원문의 비밀번호를 줄 번호를 붙이기 전에 가림 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
+ * - 2026-12-27 서버가 모아 둔 문장, 교착 상태와 캐시된 계획의 값을 가림 (작업 899, docs/chromite/ai-agent.md "서버가 모아 둔 문장의 값 가리기")
  */
 final class DiagnosticPostProcessor {
 
@@ -73,6 +74,10 @@ final class DiagnosticPostProcessor {
     // Lines of one Oracle deadlock section: header, graph and the waiting sessions are about 60 lines
     private static final int ORACLE_DEADLOCK_LINES = 150;
     private static final int ORACLE_DEADLOCK_CHARS = 12000;
+    // The columns of the diagnostic SQL with statements the server recorded, or parts of them
+    private static final Set<String> STATEMENT_COLUMNS = Set.of("sql_text", "last_sql_text", "filter_predicates");
+    // InnoDB: a field of a locked row, " 0: len 4; hex 80000001; asc     ;;"
+    private static final String ROW_FIELD_VALUE = "; hex ";
 
     private DiagnosticPostProcessor() {
     }
@@ -104,8 +109,10 @@ final class DiagnosticPostProcessor {
         @NotNull DbFamily family,
         @NotNull Map<String, Object> args,
         @NotNull JsonObject result,
-        @NotNull DiagnosticReport report
+        @NotNull DiagnosticReport report,
+        @NotNull StatementLiterals literals
     ) throws DBException {
+        replaceLiterals(result, family, literals);
         switch (toolId) {
             case "getRoutineSource" -> {
                 numberSources(result);
@@ -113,8 +120,8 @@ final class DiagnosticPostProcessor {
             }
             case "getBlockingChain" -> blockingChain(result, family, report);
             case "listLocks" -> lockSummary(result);
-            case "getDeadlocks" -> deadlocks(result, family);
-            case "getCachedPlans" -> cachedPlans(result);
+            case "getDeadlocks" -> deadlocks(result, family, literals);
+            case "getCachedPlans" -> cachedPlans(result, literals);
             case "checkDiagnosticAccess" -> PermissionProbe.summarize(result, family);
             case "getErrorLog" -> errorLogTail(result, args);
             case "getQueryStoreTopQueries", "getQueryStoreRegressions", "getQueryStoreForcedPlans" -> queryStoreState(result, report);
@@ -122,6 +129,112 @@ final class DiagnosticPostProcessor {
                 // rows as they are
             }
         }
+    }
+
+    // ------------------------------------------------------------------ literal values
+
+    private static void replaceLiterals(@NotNull JsonObject result, @NotNull DbFamily family, @NotNull StatementLiterals literals) {
+        for (Map.Entry<String, JsonElement> e : result.entrySet()) {
+            JsonArray rows = rows(e.getValue());
+            if (rows == null) {
+                continue;
+            }
+            for (JsonElement r : rows) {
+                JsonObject row = r.getAsJsonObject();
+                for (String column : STATEMENT_COLUMNS) {
+                    String text = str(row, column);
+                    if (text != null) {
+                        row.addProperty(column, literals.replace(text));
+                    }
+                }
+                // The key values of the locked row; the other servers give a hash or a number there
+                String key = family == DbFamily.MARIADB ? str(row, "sample_resource") : null;
+                if (key != null) {
+                    row.addProperty("sample_resource", literals.replace(key));
+                }
+            }
+        }
+    }
+
+    /**
+     * The InnoDB deadlock section: the statement of a transaction stands between the line of its thread and the next line with
+     * {@code ***}. The dump of a locked row shows its key values, which are those of the statement.
+     */
+    @NotNull
+    private static String replaceInnoDbLiterals(@NotNull String section, @NotNull StatementLiterals literals) {
+        StringBuilder result = new StringBuilder(section.length());
+        StringBuilder statement = null;
+        for (String line : section.split("\n", -1)) {
+            if (statement != null && !line.startsWith("*** ")) {
+                statement.append(line).append('\n');
+                continue;
+            }
+            if (statement != null) {
+                appendStatement(result, statement, literals);
+                statement = null;
+            }
+            int value = line.indexOf(ROW_FIELD_VALUE);
+            result.append(value < 0 ? line : line.substring(0, value) + "; ?").append('\n');
+            if (line.startsWith("MySQL thread id ") || line.startsWith("MariaDB thread id ")) {
+                statement = new StringBuilder();
+            }
+        }
+        if (statement != null) {
+            appendStatement(result, statement, literals);
+        }
+        // Every line got a line break, the last one too
+        result.setLength(result.length() - 1);
+        return result.toString();
+    }
+
+    /**
+     * The Oracle deadlock graph: a statement follows its heading and ends at the next session or section.
+     */
+    @NotNull
+    private static String replaceOracleLiterals(@NotNull String graph, @NotNull StatementLiterals literals) {
+        StringBuilder result = new StringBuilder(graph.length());
+        StringBuilder statement = null;
+        for (String line : graph.split("\n", -1)) {
+            String text = line.strip();
+            boolean heading = isOracleStatementHeading(text);
+            if (statement != null && !heading && !text.startsWith("-----") && !isOracleSession(text)) {
+                statement.append(line).append('\n');
+                continue;
+            }
+            if (statement != null) {
+                appendStatement(result, statement, literals);
+            }
+            result.append(line).append('\n');
+            statement = heading ? new StringBuilder() : null;
+        }
+        if (statement != null) {
+            appendStatement(result, statement, literals);
+        }
+        result.setLength(result.length() - 1);
+        return result.toString();
+    }
+
+    // Keeps the line break behind the statement, which a string that the server cut takes with it
+    private static void appendStatement(
+        @NotNull StringBuilder result,
+        @NotNull StringBuilder statement,
+        @NotNull StatementLiterals literals
+    ) {
+        result.append(literals.replace(statement.toString()));
+        if (!statement.isEmpty() && result.charAt(result.length() - 1) != '\n') {
+            result.append('\n');
+        }
+    }
+
+    // "current SQL (id: 6051391683548533366):", "----- Current SQL Statement for this session (sql_id=...) -----"
+    private static boolean isOracleStatementHeading(@NotNull String line) {
+        String text = line.toLowerCase(Locale.ROOT);
+        return (text.startsWith("current sql") || text.startsWith("----- current sql")) && (text.endsWith(":") || text.endsWith("-----"));
+    }
+
+    // "Session 45:"
+    private static boolean isOracleSession(@NotNull String line) {
+        return line.startsWith("Session ") && line.endsWith(":");
     }
 
     // ------------------------------------------------------------------ routine source
@@ -398,7 +511,8 @@ final class DiagnosticPostProcessor {
 
     // ------------------------------------------------------------------ deadlocks
 
-    private static void deadlocks(@NotNull JsonObject result, @NotNull DbFamily family) throws DBException {
+    private static void deadlocks(@NotNull JsonObject result, @NotNull DbFamily family, @NotNull StatementLiterals literals)
+        throws DBException {
         if (family == DbFamily.SQLSERVER) {
             JsonArray rows = rows(result.get("rows"));
             if (rows == null) {
@@ -411,7 +525,7 @@ final class DiagnosticPostProcessor {
                 if (xml == null) {
                     continue;
                 }
-                JsonObject deadlock = parseSqlServerDeadlock(xml);
+                JsonObject deadlock = parseSqlServerDeadlock(xml, literals);
                 deadlock.add("time", row.get("event_time"));
                 parsed.add(deadlock);
             }
@@ -434,7 +548,14 @@ final class DiagnosticPostProcessor {
             }
             int end = status.indexOf("------------\nTRANSACTIONS", start);
             int cut = end > start ? end : AITextUtils.characterEnd(status, Math.min(status.length(), start + 20000));
-            result.addProperty("latestDeadlock", status.substring(start, cut));
+            result.addProperty("latestDeadlock", replaceInnoDbLiterals(status.substring(start, cut), literals));
+        } else if (family == DbFamily.ORACLE && result.get("deadlocks") instanceof JsonArray entries) {
+            for (JsonElement entry : entries) {
+                String graph = str(entry.getAsJsonObject(), "graph");
+                if (graph != null) {
+                    entry.getAsJsonObject().addProperty("graph", replaceOracleLiterals(graph, literals));
+                }
+            }
         }
     }
 
@@ -511,12 +632,12 @@ final class DiagnosticPostProcessor {
     }
 
     @NotNull
-    static JsonObject parseSqlServerDeadlock(@NotNull String xml) throws DBException {
+    private static JsonObject parseSqlServerDeadlock(@NotNull String xml, @NotNull StatementLiterals literals) throws DBException {
         Document document = PlanParser.parseXml(xml);
         JsonObject result = new JsonObject();
         List<Element> deadlocks = PlanParser.descendants(document.getDocumentElement(), "deadlock");
         if (deadlocks.isEmpty()) {
-            result.addProperty("raw", truncate(xml, 4000));
+            result.addProperty("raw", truncate(literals.replace(xml), 4000));
             return result;
         }
         Element deadlock = deadlocks.getFirst();
@@ -544,7 +665,7 @@ final class DiagnosticPostProcessor {
                 JsonObject f = new JsonObject();
                 f.addProperty("procname", frame.getAttribute("procname"));
                 f.addProperty("line", frame.getAttribute("line"));
-                f.addProperty("sql", truncate(frame.getTextContent().strip(), 1000));
+                f.addProperty("sql", truncate(literals.replace(frame.getTextContent().strip()), 1000));
                 frames.add(f);
             }
             if (!frames.isEmpty()) {
@@ -552,7 +673,7 @@ final class DiagnosticPostProcessor {
             }
             Element input = PlanParser.child(process, "inputbuf");
             if (input != null) {
-                p.addProperty("inputbuf", truncate(input.getTextContent().strip(), 2000));
+                p.addProperty("inputbuf", truncate(literals.replace(input.getTextContent().strip()), 2000));
             }
             processes.add(p);
         }
@@ -587,7 +708,7 @@ final class DiagnosticPostProcessor {
 
     // ------------------------------------------------------------------ cached plans
 
-    private static void cachedPlans(@NotNull JsonObject result) {
+    private static void cachedPlans(@NotNull JsonObject result, @NotNull StatementLiterals literals) {
         JsonArray rows = rows(result.get("rows"));
         if (rows == null) {
             return;
@@ -604,7 +725,7 @@ final class DiagnosticPostProcessor {
                 continue;
             }
             try {
-                row.add("plan", PlanParser.parseSqlServer(text));
+                row.add("plan", PlanParser.parseSqlServer(text, literals::replace));
             } catch (DBException e) {
                 row.addProperty("planError", AIToolExecutor.getMessage(e));
             }
@@ -863,7 +984,7 @@ final class DiagnosticPostProcessor {
     }
 
     @NotNull
-    private static String truncate(@Nullable String text, int max) {
+    static String truncate(@Nullable String text, int max) {
         if (text == null) {
             return "";
         }

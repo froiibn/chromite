@@ -22,6 +22,7 @@ import com.google.gson.JsonObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.admin.indexes.IndexCatalog;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
@@ -56,6 +57,7 @@ import java.util.stream.Collectors;
  *     <li>빈 행은 "없다"는 뜻일 때만 준다. 원천이 꺼졌거나 이 로그인에 숨기면 서버는 오류 없이 빈 행을 주므로, 문장 전에 원천을 확인한다
  *     ({@code diag/sourceChecks.sql}, 스크립트의 {@code source}). 확인에서 막힌 문장은 돌리지 않고, 일부만 보이면 돌리되, 둘 다 이유를
  *     {@link DiagnosticReport}에 적는다. 실패한 문장도 거기에 적는다. 확인 자체가 실패하면(권한 없음) 행이 다가 아닐 수 있다고 적는다.</li>
+ *     <li>서버가 모아 둔 문장의 값은 해석하기 전에 가린다({@link StatementLiterals}). 소견의 글이 문장을 다시 인용하기 때문이다.</li>
  *     <li>해석이 필요한 결과(블로킹 트리, 교착 상태 XML, 계획 XML, 줄 번호)는 {@link DiagnosticPostProcessor}가 다듬는다.</li>
  *     <li>SQL 자원은 도구 ID의 파일이다. 합친 도구는 인수로 자원을 고른다: {@code getTopQueries}의 {@code source=queryStore}는
  *     {@code getQueryStoreTopQueries.sql}(26.1.0 전에는 따로 있던 도구). SQL Server 에이전트 작업 기록은 {@code getAgentJobHistory}가 맡아
@@ -77,6 +79,7 @@ import java.util.stream.Collectors;
  * - 2026-12-27 SQL 대신 모델이 행을 만드는 문장({@link IndexFindingRows}, getUnusedIndexes) (작업 897, docs/chromite/index-advice.md)
  * - 2026-12-27 다른 세션의 DDL 잠금을 끝없이 기다리지 않음({@link LockWaitLimit}) (작업 900, docs/chromite/swing-admin-tools.md
  *   "DDL 잠금 뒤의 읽기")
+ * - 2026-12-27 서버가 모아 둔 문장의 값을 가림 (작업 899, docs/chromite/ai-agent.md "서버가 모아 둔 문장의 값 가리기")
  */
 public class DiagnosticSqlTool extends AgentTool {
 
@@ -115,7 +118,7 @@ public class DiagnosticSqlTool extends AgentTool {
         @NotNull Map<String, Object> args
     ) throws DBException {
         DBPDataSourceContainer container = requireConnection(context);
-        AgentSql.connect(context.getMonitor(), container);
+        DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         DbFamily family = DbFamily.of(container);
         String scriptName = scriptName(toolId, args);
         DiagnosticScript script = DiagnosticScript.load(scriptName);
@@ -133,6 +136,7 @@ public class DiagnosticSqlTool extends AgentTool {
         AgentLimits limits = AgentLimits.of(args);
         String database = AgentArgs.getString(args, PARAM_DATABASE);
         DiagnosticReport report = new DiagnosticReport();
+        StatementLiterals literals = new StatementLiterals(dataSource, family);
         JsonObject result = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY,
             (connection, runner) -> {
                 try (LockWaitLimit ignored = LockWaitLimit.set(connection, family)) {
@@ -148,12 +152,15 @@ public class DiagnosticSqlTool extends AgentTool {
         for (Map.Entry<String, JsonElement> e : result.entrySet()) {
             output.add(e.getKey(), e.getValue());
         }
-        if (!block.notes().isEmpty()) {
-            JsonArray notes = new JsonArray();
-            block.notes().forEach(notes::add);
+        DiagnosticPostProcessor.process(scriptName, family, args, output, report, literals);
+        JsonArray notes = new JsonArray();
+        block.notes().forEach(notes::add);
+        if (literals.isReplaced()) {
+            notes.add(StatementLiterals.NOTE);
+        }
+        if (!notes.isEmpty()) {
             output.add("notes", notes);
         }
-        DiagnosticPostProcessor.process(scriptName, family, args, output, report);
         report.finish(output);
         return output;
     }

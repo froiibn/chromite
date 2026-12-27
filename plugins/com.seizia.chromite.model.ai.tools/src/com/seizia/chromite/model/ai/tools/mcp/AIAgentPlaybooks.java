@@ -39,6 +39,7 @@ import java.util.Map;
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): 지시문과 플레이북이 새 도구 ID를 부름
  * - 2026-12-27 지시문에 확인하지 못한 것을 전하라는 말 (작업 893, docs/chromite/ai-agent.md "확인하지 못한 것을 말하기")
  * - 2026-12-27 지시문에 데이터를 바꾸는 순서 (작업 807, docs/chromite/ai-agent.md "데이터 변경")
+ * - 2026-12-27 performance-check 추가 (작업 899, docs/chromite/performance-report.md "Agent")
  */
 public final class AIAgentPlaybooks {
 
@@ -67,6 +68,9 @@ public final class AIAgentPlaybooks {
             List.of("connection", "sql")),
         new Playbook("database-health", "Database health check",
             "Check sessions, blocking, waits, long queries, space, backups, job failures, error log and configuration",
+            List.of("connection")),
+        new Playbook("performance-check", "Performance check",
+            "Find what makes a server slow: blocking, slow statements, missing, needless and unread indexes; ranked findings with evidence",
             List.of("connection")),
         new Playbook("slow-query-root-cause", "Root cause of a slow query",
             "Find why a query is slow without changing anything; ranked causes with evidence",

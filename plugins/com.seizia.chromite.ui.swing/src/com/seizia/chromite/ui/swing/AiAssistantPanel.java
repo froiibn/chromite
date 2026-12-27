@@ -151,6 +151,7 @@ import java.util.Set;
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
  * - 2026-12-27 도구 카드의 되돌리기 스크립트 링크({@link Host#openUndoScript}) (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 쿼리 창의 문장을 묻는 글에서 그 문장의 비밀번호를 가림 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
+ * - 2026-12-27 플레이북 "성능 점검" (작업 899, docs/chromite/performance-report.md "Agent")
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -1757,6 +1758,7 @@ final class AiAssistantPanel extends JPanel {
         return List.of(
             new Playbook("tune-slow-query", AiMessages.ai_playbook_tune, true), //$NON-NLS-1$
             new Playbook("database-health", AiMessages.ai_playbook_health, false), //$NON-NLS-1$
+            new Playbook("performance-check", AiMessages.ai_playbook_performance, false), //$NON-NLS-1$
             new Playbook("slow-query-root-cause", AiMessages.ai_playbook_why_slow, true), //$NON-NLS-1$
             new Playbook("library-monitoring", AiMessages.ai_playbook_system_check, false), //$NON-NLS-1$
             new Playbook("blocking-root-cause", AiMessages.ai_playbook_blocking, false), //$NON-NLS-1$
