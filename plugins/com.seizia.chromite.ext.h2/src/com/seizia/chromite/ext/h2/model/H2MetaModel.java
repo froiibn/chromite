@@ -67,6 +67,8 @@ import java.util.Optional;
  *   (결함 541, docs/chromite/table-ddl-read-errors.md "H2 뷰").
  * - 2026-12-20 Chromite: 뷰를 {@link H2View}로 만듦, 인덱스가 제약이 만든 것인지 읽음({@link #isConstraintIndex})
  *   (결함 542, docs/chromite/table-ddl-read-errors.md "H2 뷰", "H2 표의 제약 인덱스").
+ * - 2026-12-28 Chromite: H2 1.x에서 키의 열을 다 찾지 못하면 찾은 열만으로 키를 만들지 않음({@code ConstraintKeysCache}, 작업 964,
+ *   docs/chromite/generic-keys.md)
  */
 public class H2MetaModel extends GenericMetaModel {
     public H2MetaModel() {
@@ -277,6 +279,10 @@ public class H2MetaModel extends GenericMetaModel {
                     String[] strings = columnList.split(",");
                     for (String columnName : strings) {
                         findConstraintColumns(object, dataSource, constraintColumns, columnName, attributes);
+                    }
+                    if (constraintColumns.size() != strings.length && object.getConstraintType().isUnique()) {
+                        // Not all found (a name can have a comma)
+                        return null;
                     }
                 } else {
                     // It can be only one key column

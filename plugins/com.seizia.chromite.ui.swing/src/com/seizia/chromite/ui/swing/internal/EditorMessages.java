@@ -533,6 +533,7 @@ public class EditorMessages extends NLS {
     public static String editor_grid_reason_several_tables;
     public static String editor_grid_reason_no_table_columns;
     public static String editor_grid_reason_no_unique_key;
+    public static String editor_grid_reason_key_columns;
     public static String editor_grid_reason_key_unreadable;
     public static String editor_grid_reason_no_data_changes;
     public static String editor_grid_reason_no_editable_columns;

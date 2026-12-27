@@ -1,4 +1,4 @@
-# Generic 드라이버의 키 읽기 (2026-12-28, 작업 973)
+# Generic 드라이버의 키 읽기 (2026-12-28, 작업 973·964)
 
 ## 목적
 
@@ -34,6 +34,25 @@ Generic 모델로 연결하는 DB(`com.seizia.chromite.ext.generic`과 이를 �
 외래 키를 읽지 않게 한 드라이버(`supports-references` = false: ClickHouse, Databend, Doris, Hive, Manticore, TiDB Lake, Timeplus와 `ext.generic`의 CSV, Spark, Kyuubi, Drill, Impala,
 DolphinDB, Presto, Calcite Avatica, Kylin, Jennifer, Athena, Open Distro)는 해당하지 않는다.
 
+## 키의 열을 다 읽지 못할 때
+
+두 열 키 `(a, c)`에서 `c`를 테이블의 열 목록에서 찾지 못하면, 전에는 찾은 열만 든 키 `(a)`가 되었다. 기본 키로 저장할 때는 해당하는 행을 미리 세지 않으므로 `a`가 같은 행이 말없이 모두
+바뀌었다. 이제 기본 키와 UNIQUE 제약은 열을 하나라도 찾지 못하면 **열이 없는 키**로 둔다. 열을 모두 찾은 키와 CHECK 제약은 그대로다.
+
+- 결과 그리드: 다른 키나 고유 인덱스로 편집한다. 없으면 읽기 전용이고 상태 표시줄에 까닭이 나온다: "읽기 전용: 고유 키 없음(키 K의 열을 읽지 못함)". 가상 키 단추가 함께 나온다.
+- 테이블 DDL: 틀린 키를 쓰지 않고 "Can't read the columns of K" 오류로 멈춘다.
+- 로그에 키와 테이블의 이름을 남긴다.
+
+열을 찾지 못하는 경우는 드라이버가 준 이름이 열 목록의 이름과 다를 때, 목록을 읽은 뒤 열이 생겼을 때다(새로 고치면 읽는다).
+
+### 이름이 따옴표째인 열
+
+드라이버가 준 키 열 이름이 `"v"`나 `[v]`이면 전에는 언제나 따옴표를 벗겼다. 그래서 이름이 따옴표째 `"v"`인 열이 키일 때 열 `v`가 있으면 그 열이 키가 되고, 없으면 키에서 빠졌다. 이제 준 이름
+그대로 먼저 찾고, 없을 때만 벗겨 찾는다.
+
+Generic 방언은 `"v"`를 이미 따옴표로 싼 이름으로 보아 SQL에 그대로 쓴다([model-fixes.md](model-fixes.md) "따옴표로 싸인 것처럼 보이는 이름"은 다섯 DB만 고쳤다). 열 `v`도 있으면 키 `"v"`의
+조건이 `v`를 비교해 다른 행을 바꾸므로, 그런 키도 읽지 못한 키로 둔다. 열 `v`가 없으면 서버가 오류로 거절한다.
+
 ## 구조
 
 | 자리 | 하는 일 |
@@ -41,6 +60,11 @@ DolphinDB, Presto, Calcite Avatica, Kylin, Jennifer, Athena, Open Distro)는 해
 | `ForeignKeysCache.fetchObject` | 테이블의 외래 키를 읽음. 가리킬 키를 찾지 못하면 그 외래 키의 키를 만듦 |
 | `ForeignKeysCache.setReferencedKey` | 행을 다 읽은 뒤 열이 똑같은 실제 키나 고유 인덱스로 바꿈. 없으면 만든 키에 나머지 열을 넣음 |
 | `GenericTableBase.loadReferences` | 이 테이블을 가리키는 외래 키를 읽음. 상대 테이블에서 외래 키를 찾지 못할 때만 외래 키와 키를 만듦 |
+| `ConstraintKeysCache.fetchObjectRow` | 드라이버의 모델이 열을 찾지 못한 행을 버리지 않고 열 없는 행으로 남김 |
+| `ConstraintKeysCache.cacheChildren` | 그런 행이 있거나 SQL에 다른 열로 쓰일 열이 있으면 키의 열을 비움 |
+| `GenericMetaModel.createConstraintColumnsImpl` | 이름 그대로 먼저 찾고, 없으면 따옴표를 벗겨 찾음 |
+| `DerbyMetaModel`, `H2MetaModel`(1.x) | 한 행에 여러 열을 받는 모델: 다 찾지 못하면 열을 돌려주지 않음 |
+| `ResultSetEditModel.findUnreadKey` | 읽기 전용인 까닭에 열을 읽지 못한 키의 이름을 넣음 |
 
 ## 설계 결정
 
@@ -48,6 +72,7 @@ DolphinDB, Presto, Calcite Avatica, Kylin, Jennifer, Athena, Open Distro)는 해
 |---|---|
 | 만든 키를 표시해 두고 쓰는 곳마다 거르지 않고, 테이블에 넣지 않음 | 키를 묻는 곳은 모두 테이블의 제약 목록에서 시작한다. 목록에 없으면 거를 곳을 빠뜨릴 수 없다. MySQL 모델(`MySQLTable`)도 이렇게 한다 |
 | 키를 만들지 않고 외래 키의 참조 키를 비우는 방법은 쓰지 않음 | 참조 테이블과 열을 참조 키에서 읽는 곳(선언, 비교, 다이어그램, 참조로 이동)이 모두 외래 키를 잃는다 |
+| 열을 읽지 못한 키를 목록에서 빼지 않고 열 없이 둠 | 키가 없다고 하면 사용자가 까닭을 알 수 없다. 열 없는 키를 행을 가리키는 데 쓰지 않는 것과 DDL에서 오류로 멈추는 것은 이미 있던 동작이다 |
 
 ## 확인
 
@@ -55,9 +80,16 @@ DolphinDB, Presto, Calcite Avatica, Kylin, Jennifer, Athena, Open Distro)는 해
   SQL, 테이블 DDL, 테이블 복사, 데이터 비교, 행을 고치는 Agent 도구, 스키마 비교(SQLite·PostgreSQL·MySQL·SQL Server로 만드는 스크립트)에 만든 키가 나오지 않고 외래 키의 `REFERENCES`는 그대로다.
 - 외래 키 지우기, 두 테이블 중 하나만 새로 고침: 외래 키와 참조가 맞게 남는다.
 - Generic PostgreSQL 드라이버: 기본 키와 UNIQUE 제약을 가리키는 외래 키는 전과 같이 실제 키와 고유 인덱스를 가리킨다.
+- Generic PostgreSQL, 키 열 읽기: 이름이 `"v"`, `[v]`인 열의 한 열 키와 두 열 키(`v`가 따로 있는 테이블 포함), 모델이 아직 모르는 열이 든 키. 고친 행만 바뀌거나 저장이 거절되고 다른 행은
+  그대로다. 새로 고치면 키를 바로 읽는다.
+- 확인하지 못한 것: Derby, H2 1.x, CUBRID의 키 열 읽기(드라이버가 없음).
+- 남은 것: Generic PostgreSQL에서 PostgreSQL 드라이버는 고유 인덱스의 열 `"v"`를 `v`로 알려 준다. 고유 인덱스로 저장할 때는 해당하는 행을 세므로 여러 행이면 거절된다. 이름이 `"v"`인 열의 셀을 고치면
+  `v`에 저장되는 것(다섯 DB 밖의 방언)도 그대로다.
 - 확인하지 못한 것: 그 밖의 Generic 드라이버(서버가 없음), `loadReferences`가 외래 키까지 만드는 경우(상대 테이블에서 외래 키를 찾지 못하는 드라이버).
 
 ## 변경 이력
 
+- 2026-12-28 작업 964(`chromite/task-964-incomplete-keys`): 열을 다 읽지 못한 키를 쓰지 않음, 키 열을 이름 그대로 먼저 찾음, 읽기 전용인 까닭. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: Generic 드라이버 전체의 기본 키·UNIQUE 제약 읽기, 결과 그리드 편집, 테이블 DDL
 - 2026-12-28 작업 973(`chromite/task-973-invented-keys`): 처음 만듦. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Generic 드라이버 전체의 외래 키·참조 읽기, 결과 그리드 편집, 테이블
   DDL, 스키마 비교, ER 다이어그램

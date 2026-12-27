@@ -270,6 +270,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 저장 확인의 확인란 아래에 외래 키로 함께 지워지거나 바뀔 행과, 되돌리기 스크립트에 행이 없는 테이블을 보임 (작업 768)
  * - 2026-12-27 저장이 오류 없이 끝났어도 서버에 없는 행은 저장 실패처럼 보류로 남기고 알림({@link #reportPendingRows}). 전에는 저장된 것으로 보이고
  *   메시지 탭에만 경고가 남았다 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
+ * - 2026-12-28 키의 열을 읽지 못한 테이블에도 가상 키 단추를 보임. 키 이름이 든 까닭은 길 수 있어 단추 뒤에 둠 (작업 964,
+ *   docs/chromite/generic-keys.md)
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1050,15 +1052,19 @@ final class ResultSetGrid extends JPanel {
             statusLabel.setToolTipText(statusLabel.getText());
         }
         // No unique key: a virtual key makes the table editable (SWT ValidateUniqueKeyUsageDialog)
-        Runnable defineKey = editModel == null && EditorMessages.editor_grid_reason_no_unique_key.equals(readOnlyReason)
+        Runnable defineKey = editModel == null && ResultSetEditModel.isNoKeyReason(readOnlyReason)
             ? host.defineVirtualKey() : null;
+        // The short fixed text: the button follows it. With the name of a key it can be long: the button is first then
+        boolean statusFirst = defineKey != null && EditorMessages.editor_grid_reason_no_unique_key.equals(readOnlyReason);
+        if (statusFirst) {
+            buttons.add(statusLabel);
+        }
         if (defineKey != null) {
-            // The reason is the short fixed text here: the button follows it
             Action defineKeyAction = createAction(GridNavMessages.gridnav_vkey_define, null, defineKey);
             defineKeyAction.putValue(Action.SHORT_DESCRIPTION, GridNavMessages.gridnav_vkey_define_tip);
-            buttons.add(statusLabel);
             buttons.add(createStripButton(defineKeyAction));
-        } else {
+        }
+        if (!statusFirst) {
             // The status takes the room that is left and is cut with "…" there (the full text is its tool tip): a
             // flow row would wrap a long error to a second line that its height does not show
             if (buttons.getComponentCount() == 0) {

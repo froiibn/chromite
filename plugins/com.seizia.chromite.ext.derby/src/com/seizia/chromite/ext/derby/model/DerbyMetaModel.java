@@ -48,6 +48,10 @@ import java.util.regex.Pattern;
 
 /**
  * DerbyMetaModel
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 키의 열을 다 찾지 못하면 찾은 열만으로 키를 만들지 않음({@code ConstraintKeysCache}, 작업 964,
+ *   docs/chromite/generic-keys.md)
  */
 public class DerbyMetaModel extends GenericMetaModel
 {
@@ -195,6 +199,10 @@ public class DerbyMetaModel extends GenericMetaModel
                             }
                         }
                     }
+                }
+                if (derbyConstraintColumns.size() != columnPositions.length) {
+                    log.warn("Can't find all columns of key '" + object.getName() + "' in table '" + parent.getName() + "'");
+                    return null;
                 }
                 return ArrayUtils.toArray(GenericTableConstraintColumn.class, derbyConstraintColumns);
             }
