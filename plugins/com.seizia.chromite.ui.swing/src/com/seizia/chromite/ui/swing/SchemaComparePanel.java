@@ -106,6 +106,8 @@ import java.util.Objects;
  * - 2026-12-27 고르기를 데이터 비교와 함께 쓰는 {@link CompareSidePicker}로 옮김 (작업 833, docs/chromite/data-compare.md)
  * - 2026-12-27 시스템 스키마에서 열면 목록의 첫 스키마가 원본이 되던 것을 고침: 연 스키마가 원본이고, 찾지 못하면 비워 두고 상태 줄이 알림
  *   (작업 875, docs/chromite/schema-compare.md "화면")
+ * - 2026-12-27 좁은 창에서 고르는 칸을 두 줄로, 단추를 그 아래로 옮김: 창 밖으로 잘려 비교를 누를 수 없었다
+ *   (작업 874, docs/chromite/schema-compare.md "화면")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -114,6 +116,10 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
      * The characters of a free-text difference value (a description) the tree shows.
      */
     private static final int MAX_TEXT_VALUE = 80;
+    /**
+     * Narrower, the names in three combo boxes and the buttons beside each other can't be read any more.
+     */
+    private static final int MIN_WIDE_FORM = 800;
 
     private static int documentCounter;
 
@@ -156,23 +162,12 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         JPanel form = new JPanel(new GridBagLayout());
         form.setOpaque(false);
         form.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(10), UIScale.scale(12), UIScale.scale(6), UIScale.scale(12)));
-        sourcePicker.addRow(form, 0, CompareMessages.compare_label_source);
-        targetPicker.addRow(form, 1, CompareMessages.compare_label_target);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, UIScale.scale(6), 0));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         buttons.setOpaque(false);
         buttons.add(compareButton);
+        buttons.add(Box.createHorizontalStrut(UIScale.scale(6)));
         buttons.add(swapButton);
-        GridBagConstraints buttonConstraints = new GridBagConstraints();
-        buttonConstraints.gridx = 7;
-        buttonConstraints.gridy = 0;
-        buttonConstraints.gridheight = 2;
-        buttonConstraints.anchor = GridBagConstraints.WEST;
-        buttonConstraints.insets = new Insets(0, UIScale.scale(12), 0, 0);
-        form.add(buttons, buttonConstraints);
-        GridBagConstraints filler = new GridBagConstraints();
-        filler.gridx = 8;
-        filler.weightx = 1;
-        form.add(Box.createHorizontalGlue(), filler);
+        CompareSidePicker.foldWhenNarrow(this, MIN_WIDE_FORM, folded -> fillForm(form, buttons, folded));
 
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
@@ -226,6 +221,22 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         if (initial != null) {
             SwingUtilities.invokeLater(() -> sourcePicker.select(initial, null));
         }
+    }
+
+    private void fillForm(@NotNull JPanel form, @NotNull JPanel buttons, boolean folded) {
+        form.removeAll();
+        sourcePicker.addRow(form, 0, CompareMessages.compare_label_source, folded);
+        targetPicker.addRow(form, 2, CompareMessages.compare_label_target, folded);
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.gridx = folded ? 1 : 7;
+        constraints.gridy = folded ? 4 : 0;
+        constraints.gridwidth = GridBagConstraints.REMAINDER;
+        constraints.gridheight = folded ? 1 : 3;
+        constraints.anchor = GridBagConstraints.WEST;
+        constraints.insets = folded ? new Insets(UIScale.scale(4), 0, 0, 0) : new Insets(0, UIScale.scale(12), 0, 0);
+        form.add(buttons, constraints);
+        form.revalidate();
+        form.repaint();
     }
 
     /**

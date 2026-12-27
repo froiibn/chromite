@@ -54,8 +54,6 @@ import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import java.awt.*;
 import java.awt.event.ActionEvent;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -214,18 +212,7 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         buttons.add(compareButton);
         buttons.add(Box.createHorizontalStrut(UIScale.scale(6)));
         buttons.add(swapButton);
-        fillForm(form, buttons, false);
-        addComponentListener(new ComponentAdapter() {
-            private boolean folded;
-
-            @Override
-            public void componentResized(ComponentEvent e) {
-                if (folded != getWidth() < UIScale.scale(MIN_WIDE_FORM)) {
-                    folded = !folded;
-                    fillForm(form, buttons, folded);
-                }
-            }
-        });
+        CompareSidePicker.foldWhenNarrow(this, MIN_WIDE_FORM, folded -> fillForm(form, buttons, folded));
 
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
