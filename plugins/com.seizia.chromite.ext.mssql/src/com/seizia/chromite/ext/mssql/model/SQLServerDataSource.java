@@ -56,6 +56,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLState;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.parser.SQLSemanticProcessor;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -110,6 +111,8 @@ import java.util.regex.Pattern;
  *   실행되지 않게 함 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  * - 2026-12-27 Chromite: {@link #discoverErrorType}: 고유 키 위반은 오류 번호로 앎. SQLSTATE 23000은 다른 제약 위반에도 온다
  *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-27 Chromite: {@link #getErrorPosition}: 배치가 실행한 프로시저·함수·트리거 안의 오류와 배치에 없는 줄은 자리로 알리지 않음. 모듈 안의 줄을 배치의
+ *   줄로 더해 스크립트에 없는 줄을 알렸다 (작업 929, docs/chromite/sql-batch-errors.md "오류의 줄")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -759,6 +762,12 @@ public class SQLServerDataSource
         return super.getAdapter(adapter);
     }
 
+    /**
+     * The line the server gives counts from the start of the batch, but in an error of a procedure, a function or a trigger
+     * that the batch ran it counts in that module, and in dynamic SQL in the dynamic text. There is no position then, and the
+     * callers show where the batch starts. The server says nothing about dynamic SQL, so its line is only recognised when the
+     * batch has no such line.
+     */
     @Override
     public ErrorPosition[] getErrorPosition(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context, @NotNull String query, @NotNull Throwable error) {
         Throwable rootCause = CommonUtils.getRootCause(error);
@@ -768,9 +777,11 @@ public class SQLServerDataSource
                 Object serverError = rootCause.getClass().getMethod("getSQLServerError").invoke(rootCause);
                 if (serverError != null) {
                     Object serverErrorLine = BeanUtils.readObjectProperty(serverError, "lineNumber");
-                    if (serverErrorLine instanceof Number) {
+                    String module = CommonUtils.toString(BeanUtils.readObjectProperty(serverError, "procedureName"));
+                    if (serverErrorLine instanceof Number number && number.longValue() <= query.chars().filter(c -> c == '\n').count() + 1
+                        && (module.isEmpty() || isModuleDefinedIn(query, module))) {
                         ErrorPosition pos = new ErrorPosition();
-                        pos.line = ((Number) serverErrorLine).intValue() - 1;
+                        pos.line = number.intValue() - 1;
                         return new ErrorPosition[] {pos};
                     }
                 }
@@ -780,6 +791,18 @@ public class SQLServerDataSource
         }
 
         return super.getErrorPosition(monitor, context, query, error);
+    }
+
+    /**
+     * Whether the batch creates or alters the module an error names: the server compiles it as a part of the batch and does not
+     * run it. It names such a module as the definition does, without the schema, and a procedure or function that ran with it.
+     */
+    private boolean isModuleDefinedIn(@NotNull String query, @NotNull String module) {
+        String name = "(?:" + Pattern.quote("[" + module.replace("]", "]]") + "]") + "|"
+            + Pattern.quote("\"" + module.replace("\"", "\"\"") + "\"") + "|" + Pattern.quote(module) + ")(?![\\w@$#.])";
+        return Pattern.compile("\\b(?:CREATE|ALTER)\\s+(?:PROC|PROCEDURE|FUNCTION|TRIGGER|VIEW)\\s+"
+                + "(?:(?:\\[(?:[^]]|]])*]|\"[^\"]*\"|[^\\s.\\[\"]+)\\s*\\.\\s*)*" + name, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
+            .matcher(SQLUtils.stripComments(getSQLDialect(), query)).find();
     }
 
     @Override
