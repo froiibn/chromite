@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.data.gis.handlers.WKGUtils;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
@@ -36,6 +37,7 @@ import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.gis.GisConstants;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCAbstractValueHandler;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.utils.CommonUtils;
@@ -177,6 +179,21 @@ public class SQLiteGeometryValueHandler extends JDBCAbstractValueHandler {
         } else {
             statement.setObject(paramIndex, value);
         }
+    }
+
+    /**
+     * As the value is stored: as bytes, or as its text.
+     */
+    @Nullable
+    @Override
+    public String getValueLiteral(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type, @NotNull Object value) {
+        if (!(value instanceof DBGeometry geometry)) {
+            return null;
+        }
+        byte[] bytes = getGeoPackageBytes(geometry);
+        SQLDialect dialect = dataSource.getSQLDialect();
+        return bytes != null ? dialect.getNativeBinaryFormatter().toString(bytes, 0, bytes.length) :
+            dialect.getQuotedString(CommonUtils.notEmpty(geometry.getString()));
     }
 
     /**

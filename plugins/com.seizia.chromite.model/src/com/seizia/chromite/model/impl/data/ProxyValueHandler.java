@@ -19,6 +19,7 @@ package com.seizia.chromite.model.impl.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.*;
@@ -26,6 +27,9 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 
 /**
  * Proxy value handler
+ * <p>
+ * 변경 이력:
+ * - 2026-12-28 Chromite: {@link #getValueLiteral}도 넘김 (작업 980, docs/chromite/swing-data-transfer.md "기하 값")
  */
 public class ProxyValueHandler implements DBDValueHandler {
 
@@ -78,6 +82,12 @@ public class ProxyValueHandler implements DBDValueHandler {
     @Override
     public DBCLogicalOperator[] getSupportedOperators(@NotNull DBSTypedObject attribute) {
         return target.getSupportedOperators(attribute);
+    }
+
+    @Nullable
+    @Override
+    public String getValueLiteral(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type, @NotNull Object value) {
+        return target.getValueLiteral(dataSource, type, value);
     }
 
     @NotNull

@@ -78,6 +78,8 @@ import java.util.regex.Pattern;
  *   "SQL 포맷터와 역슬래시")
  * - 2026-12-28 Chromite: 부르는 곳이 없던 {@code getConstraintCondition}을 지움. 조건은 앞에 쓴 열 이름을 알아야 한다 (작업 967,
  *   docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
+ * - 2026-12-28 Chromite: 처리기가 주는 리터럴({@link DBDValueHandler#getValueLiteral})을 그대로 씀 (작업 980,
+ *   docs/chromite/swing-data-transfer.md "기하 값")
  */
 public final class SQLUtils {
 
@@ -1040,6 +1042,10 @@ public final class SQLUtils {
             // Bytes a handler gave as the value (a SQL Server geometry): the dialect's binary literal, as content bytes.
             // Their display text is hex digits without the literal's prefix, which is no literal
             return sqlDialect.getNativeBinaryFormatter().toString(bytes, 0, bytes.length);
+        }
+        String literal = valueHandler.getValueLiteral(dataSource, attribute, value);
+        if (literal != null) {
+            return literal;
         }
 
         String strValue;
