@@ -101,6 +101,10 @@ import java.util.*;
  *   문장 전체를 바꾸어, 스크립트에 적힌 값과 다른 값이 말없이 저장됐다(앱 변경 858, docs/chromite/model-fixes.md "문자열 안의 홀로 있는 CR")
  * - 2026-12-27 Chromite: 파서의 문장이 아니라 원문을 보내는 길도 그 일을 하도록 {@link #fixLineFeeds(DBPDataSource, String)}를 공개함
  *   (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
+ * - 2026-12-27 Chromite: {@link #extractQueryAtPos}가 커서 줄의 구분자 뒤를, 그 구분자가 문장을 끝낼 때만 문장의 시작으로 봄
+ *   ({@link #isInsideStatement}). 방언이 알리면 본문 안의 빈 줄도 시작이 아니다({@link #findStatementAroundBlankLine}). 전에는 본문의
+ *   ';' 뒤 조각이 따로 실행됐고, SQLite 트리거의 마지막 END는 COMMIT이었다
+ *   (작업 862, docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
  */
 public class SQLScriptParser {
 
@@ -594,6 +598,7 @@ public class SQLScriptParser {
                         );
                         query.setEndsWithDelimiter(tokenType == SQLTokenType.T_DELIMITER);
                         query.setHasVariableKeyword(hasVariableKeyword);
+                        query.setHasOpenBlock(curBlock != null);
                         return query;
                     }
                 }
@@ -834,10 +839,12 @@ public class SQLScriptParser {
             if (!lineFeedIsDelimiter) {
                 int lineOffset = document.getLineOffset(currentLine);
                 int firstLine = currentLine;
+                int blockStart = -1;
                 while (firstLine > 0) {
                     if (useBlankLines) {
                         if (TextUtils.isEmptyLine(document, firstLine) &&
                             isDefaultPartition(partitioner, document.getLineOffset(firstLine))) {
+                            blockStart = findStatementAroundBlankLine(context, document.getLineOffset(firstLine));
                             break;
                         }
                     }
@@ -872,8 +879,11 @@ public class SQLScriptParser {
                     }
                     firstLine--;
                 }
-                if (startPos == 0) {
-                    startPos = document.getLineOffset(firstLine);
+                if (blockStart < 0) {
+                    blockStart = document.getLineOffset(firstLine);
+                }
+                if (startPos == 0 || isInsideStatement(context, blockStart, startPos)) {
+                    startPos = blockStart;
                 }
             }
 
@@ -916,6 +926,36 @@ public class SQLScriptParser {
         return parseQueryImpl(
             context, startPos, document.getLength(), currentPos, false, false, forceExtractComments, false
         );
+    }
+
+    /**
+     * The start of the statement that has the blank line inside its body, if the dialect keeps such a statement whole; -1
+     * otherwise.
+     */
+    private static int findStatementAroundBlankLine(@NotNull SQLParserContext context, int blankLinePos) {
+        if (!context.getDialect().isStatementKeptAtBlankLines()) {
+            return -1;
+        }
+        return findStatementAround(context, 0, blankLinePos, blankLinePos);
+    }
+
+    /**
+     * The start of the statement that begins before and ends after the range; -1 if there is none, or if a block or a
+     * bracket of it has no end.
+     */
+    private static int findStatementAround(@NotNull SQLParserContext context, int startPos, int rangeStart, int rangeEnd) {
+        SQLScriptElement element = parseQueryImpl(
+            context, startPos, context.getDocument().getLength(), rangeStart, false, false, false, false);
+        return element != null && !(element instanceof SQLQuery query && query.hasOpenBlock())
+            && element.getOffset() < rangeStart && element.getOffset() + element.getLength() > rangeEnd ? element.getOffset() : -1;
+    }
+
+    /**
+     * Whether the delimiter that ends at the offset ends no statement: it is in the body of a routine or trigger, a string,
+     * a comment or brackets. The text after it is a part of that statement, not a statement of its own.
+     */
+    private static boolean isInsideStatement(@NotNull SQLParserContext context, int startPos, int delimiterEnd) {
+        return findStatementAround(context, startPos, delimiterEnd - 1, delimiterEnd) >= 0;
     }
 
     private static boolean isDefaultPartition(@Nullable IDocumentPartitioner partitioner, int currentPos) {

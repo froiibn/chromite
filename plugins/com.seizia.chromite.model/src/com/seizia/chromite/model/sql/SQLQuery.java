@@ -88,6 +88,8 @@ import java.util.stream.Collectors;
  * - 2026-12-26 {@link #getDeleteUpdateWithoutWhere}: 확인 질문이 주 문장(SELECT)이 아니라 WHERE 없는 문장의 종류를 적도록 (작업 733)
  * - 2026-12-27 {@link #getDeleteUpdateWithoutWhere}: 파서가 읽지 못하는 글은 토큰으로 봄({@link SQLMissingWhereFinder}). 조인한 T-SQL
  *   {@code DELETE FROM a FROM …} 등이 확인 없이 모든 짝의 행을 지웠다 (작업 775, docs/chromite/swing-sql-exec-safety.md)
+ * - 2026-12-27 {@link #hasOpenBlock}: 스크립트가 끝날 때까지 블록이나 괄호가 닫히지 않은 문장 (작업 862,
+ *   docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
  */
 public class SQLQuery implements SQLScriptElement {
 
@@ -108,6 +110,7 @@ public class SQLQuery implements SQLScriptElement {
     private int offset;
     private int length;
     private boolean hasVariableKeyword;
+    private boolean hasOpenBlock;
     private Object data;
     private int resultsOffset = -1;
     private int resultsMaxRows = -1;
@@ -156,6 +159,7 @@ public class SQLQuery implements SQLScriptElement {
         this.data = sourceQuery.data;
         this.isEndsWithDelimiter = sourceQuery.isEndsWithDelimiter;
         this.hasVariableKeyword = sourceQuery.hasVariableKeyword;
+        this.hasOpenBlock = sourceQuery.hasOpenBlock;
     }
 
     public SQLQuery(@Nullable DBPDataSource dataSource, @NotNull String text, int offset, int length) {
@@ -742,6 +746,17 @@ public class SQLQuery implements SQLScriptElement {
 
     public void setHasVariableKeyword(boolean hasVariableKeyword) {
         this.hasVariableKeyword = hasVariableKeyword;
+    }
+
+    /**
+     * Whether the script ended before a block or a bracket of the statement did: the statement may hold the ones after it.
+     */
+    public boolean hasOpenBlock() {
+        return this.hasOpenBlock;
+    }
+
+    public void setHasOpenBlock(boolean hasOpenBlock) {
+        this.hasOpenBlock = hasOpenBlock;
     }
 
     /**
