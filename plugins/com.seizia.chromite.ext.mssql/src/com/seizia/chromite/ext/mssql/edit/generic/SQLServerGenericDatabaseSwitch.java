@@ -57,6 +57,8 @@ import java.util.Map;
  *   (결함 576, docs/chromite/model-fixes.md "일반 SQL Server 모델의 다른 DB 개체")
  * - 2026-12-20 뷰·트리거 Modify(ALTER)도 씀. 오류 글을 지우기만이 아닌 문장으로 바꿈 (결함 582, docs/chromite/model-fixes.md
  *   "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
+ * - 2026-12-27 {@code USE} 쌍을 준비 문장과 마무리 문장으로. 가운데 문장이 실패하거나 취소돼도 함께 쓰는 세션이 기본 DB로 돌아옴
+ *   (작업 842, docs/chromite/swing-table-designer.md "세션을 되돌리는 문장")
  */
 final class SQLServerGenericDatabaseSwitch {
 
@@ -86,11 +88,11 @@ final class SQLServerGenericDatabaseSwitch {
         }
         boolean switchDatabase = database != null && sessionDatabase != database;
         if (switchDatabase) {
-            actions.add(new SQLDatabasePersistAction("Set current database", "USE " + DBUtils.getQuotedIdentifier(database), false)); //$NON-NLS-2$
+            actions.add(new SQLDatabasePersistAction("Set current database", "USE " + DBUtils.getQuotedIdentifier(database), DBEPersistAction.ActionType.INITIALIZER)); //$NON-NLS-2$
         }
         statements.add();
         if (switchDatabase && !keepDatabase) {
-            actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(sessionDatabase), false)); //$NON-NLS-2$
+            actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(sessionDatabase), DBEPersistAction.ActionType.FINALIZER)); //$NON-NLS-2$
         }
     }
 
