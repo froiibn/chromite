@@ -17,10 +17,12 @@
  */
 package com.seizia.chromite.model.lsm;
 
+import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.ConsoleErrorListener;
 import org.antlr.v4.runtime.Lexer;
 import org.antlr.v4.runtime.RecognitionException;
 import org.antlr.v4.runtime.atn.PredictionMode;
+import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
@@ -31,6 +33,16 @@ import com.seizia.chromite.model.stm.STMSource;
 import com.seizia.chromite.model.stm.STMTreeRuleNode;
 import org.jkiss.utils.Pair;
 
+import java.util.function.BooleanSupplier;
+
+/**
+ * 설계: 취소는 토큰 흐름({@link CancelableTokenStream})에서 확인한다. 생성된 파서는 예외로만 멈추고, 문법의 예측 한 번이 글 끝까지 읽을 수
+ * 있어 규칙에 들어갈 때만 확인하면 긴 본문에서 늦게 멈춘다.
+ *
+ * 변경 이력:
+ * - 2026-12-27 취소를 확인하는 {@code parseSqlQueryTree}: 긴 본문에서 입력을 계속하면 취소된 자동 완성 분석이 끝까지 돌며 쌓였다
+ *   (작업 888, docs/chromite/swing-sql-completion.md "긴 본문의 응답 시간")
+ */
 public abstract class LSMAnalyzerImpl<TLexer extends Lexer, TParser extends STMParserOverrides> implements LSMAnalyzer {
 
     private static final Log log = Log.getLog(LSMAnalyzerImpl.class);
@@ -48,10 +60,15 @@ public abstract class LSMAnalyzerImpl<TLexer extends Lexer, TParser extends STMP
     protected abstract STMTreeRuleNode parseSqlQueryImpl(@NotNull TParser parser);
 
     @NotNull
-    protected TParser prepareParser(@NotNull STMSource source, @Nullable STMErrorListener errorListener) {
+    protected TParser prepareParser(
+        @NotNull STMSource source,
+        @Nullable STMErrorListener errorListener,
+        @NotNull BooleanSupplier canceled
+    ) {
         Pair<TLexer, TParser> pair = this.createParser(source, this.parameters);
         TLexer lexer = pair.getFirst();
         TParser parser = pair.getSecond();
+        parser.setTokenStream(new CancelableTokenStream(lexer, canceled));
         
         if (errorListener != null) {
             lexer.removeErrorListener(ConsoleErrorListener.INSTANCE);
@@ -67,15 +84,45 @@ public abstract class LSMAnalyzerImpl<TLexer extends Lexer, TParser extends STMP
 
     @Nullable
     @Override
-    public STMTreeRuleNode parseSqlQueryTree(@NotNull STMSource source, @Nullable STMErrorListener errorListener) {
+    public STMTreeRuleNode parseSqlQueryTree(
+        @NotNull STMSource source,
+        @Nullable STMErrorListener errorListener,
+        @NotNull BooleanSupplier canceled
+    ) {
         try {
-            TParser parser = prepareParser(source, errorListener);
+            TParser parser = prepareParser(source, errorListener, canceled);
             STMTreeRuleNode result = parseSqlQueryImpl(parser);
             result.fixup(parser);
             return result;
         } catch (RecognitionException e) {
             log.debug("Recognition exception occurred while trying to parse the query", e);
             return null;
+        } catch (ParseCancellationException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Ends the parse with an exception, the only way out of the generated parser. Asks here and not at the rules: a single
+     * prediction can read the text to its end.
+     */
+    private static class CancelableTokenStream extends CommonTokenStream {
+        // Some tens of milliseconds of parsing
+        private static final int CHECK_INTERVAL = 100;
+
+        private final BooleanSupplier canceled;
+
+        CancelableTokenStream(@NotNull Lexer lexer, @NotNull BooleanSupplier canceled) {
+            super(lexer);
+            this.canceled = canceled;
+        }
+
+        @Override
+        public void consume() {
+            if (index() % CHECK_INTERVAL == 0 && canceled.getAsBoolean()) {
+                throw new ParseCancellationException();
+            }
+            super.consume();
         }
     }
 }
