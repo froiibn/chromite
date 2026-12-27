@@ -141,6 +141,8 @@ import java.util.stream.Collectors;
  * - 2026-12-27 다른 방언에서는 루틴·트리거 본문 안의 문장 하나를 분석하고({@link SqlProceduralBlockText#findInnerStatement}), 그 밖에서
  *   선언한 매개변수와 변수는 문장 전체의 분석에서 더함
  *   (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-27 본문 안의 문장에 보이는 스크립트 변수는 문장 전체의 자리에서 찾음: 안쪽 문장의 자리에서 찾으면 본문의 나머지를 한 번 더 읽어
+ *   긴 본문에서 시간이 두 배였다 (작업 888)
  */
 final class SqlCompletionAnalysis {
 
@@ -267,11 +269,15 @@ final class SqlCompletionAnalysis {
         SQLScriptElement activeQuery = block != null ? block.query()
             : !wholeBlock && editorQuery instanceof SQLQuery query
                 ? SqlProceduralBlockText.findInnerStatement(parserContext, query, offset) : editorQuery;
-        Result result = analyze(monitor, parserContext, completionContext, executionContext, activeQuery, block, contentType, request);
+        // The names of the body itself come from the whole statement below: tracking them here reads the body once more
+        SQLScriptElement variablesQuery = wholeBlock ? activeQuery : editorQuery;
+        Result result = analyze(
+            monitor, parserContext, completionContext, executionContext, activeQuery, variablesQuery, block, contentType, request);
         if (result == null || wholeBlock || activeQuery == null || activeQuery == editorQuery) {
             return result;
         }
-        Result whole = analyze(monitor, parserContext, completionContext, executionContext, editorQuery, null, contentType, request);
+        Result whole = analyze(
+            monitor, parserContext, completionContext, executionContext, editorQuery, editorQuery, null, contentType, request);
         if (whole == null) {
             return null;
         }
@@ -293,7 +299,10 @@ final class SqlCompletionAnalysis {
         return result.proposals().stream().allMatch(p -> p.getItemKind() == SQLQueryCompletionItemKind.RESERVED);
     }
 
-    /** The engine's proposals with {@code activeQuery} as the statement at the caret; null when canceled. */
+    /**
+     * The engine's proposals with {@code activeQuery} as the statement at the caret and the script variables visible at
+     * {@code variablesQuery}; null when canceled.
+     */
     @Nullable
     private static Result analyze(
         @NotNull DBRProgressMonitor monitor,
@@ -301,6 +310,7 @@ final class SqlCompletionAnalysis {
         @NotNull SwingCompletionContext completionContext,
         @NotNull DBCExecutionContext executionContext,
         @Nullable SQLScriptElement activeQuery,
+        @Nullable SQLScriptElement variablesQuery,
         @Nullable SqlProceduralBlockText.Block block,
         @NotNull String contentType,
         @NotNull Request request
@@ -312,7 +322,7 @@ final class SqlCompletionAnalysis {
         completionRequest.setContentType(contentType);
 
         Analyzer analyzer = new Analyzer(
-            m -> obtainCompletionContext(m, parserContext, executionContext, activeQuery, block, offset, request),
+            m -> obtainCompletionContext(m, parserContext, executionContext, activeQuery, variablesQuery, block, offset, request),
             completionRequest,
             () -> offset);
         DBExecUtils.tryExecuteRecover(monitor, parserContext.getDataSource(), analyzer);
@@ -481,6 +491,7 @@ final class SqlCompletionAnalysis {
         @NotNull SQLParserContext parserContext,
         @NotNull DBCExecutionContext executionContext,
         @Nullable SQLScriptElement activeQuery,
+        @Nullable SQLScriptElement variablesQuery,
         @Nullable SqlProceduralBlockText.Block block,
         int offset,
         @NotNull Request request
@@ -491,13 +502,14 @@ final class SqlCompletionAnalysis {
                 ? SQLQueryCompletionContext.prepareOffquery(0, offset)
                 : SQLQueryCompletionContext.prepareEmpty(0, offset);
         }
-        SQLDocumentSyntaxContext syntaxContext = recognizeStatement(monitor, parserContext, executionContext, query, request);
+        SQLQuery outerQuery = variablesQuery instanceof SQLQuery outer ? outer : query;
+        SQLDocumentSyntaxContext syntaxContext = recognizeStatement(monitor, parserContext, executionContext, query, outerQuery, request);
         if (block != null && block.withoutDeclarations() != null && !monitor.isCanceled() && !isBlockRead(syntaxContext, block, offset)) {
             // A declaration the grammar does not know broke the block: again without the declarations away from the caret
             // (their names are then not known, as they were not in the broken block). Kept only when the grammar reads that
             // one, so a caret in a declaration the grammar cannot read either completes as before.
             SQLDocumentSyntaxContext withoutDeclarations = recognizeStatement(
-                monitor, parserContext, executionContext, block.withoutDeclarations(), request);
+                monitor, parserContext, executionContext, block.withoutDeclarations(), block.withoutDeclarations(), request);
             if (isBlockRead(withoutDeclarations, block, offset)) {
                 syntaxContext = withoutDeclarations;
             }
@@ -538,12 +550,12 @@ final class SqlCompletionAnalysis {
         @NotNull DBCExecutionContext executionContext,
         @NotNull SQLQuery query
     ) {
-        return recognizeStatement(monitor, parserContext, executionContext, query, null);
+        return recognizeStatement(monitor, parserContext, executionContext, query, query, null);
     }
 
     /**
      * Same as {@link #recognizeStatement(DBRProgressMonitor, SQLParserContext, DBCExecutionContext, SQLQuery)}, with the
-     * script variables visible at the statement for a completion request ({@link #getVisibleScriptVariables}).
+     * script variables visible at {@code variablesQuery} for a completion request ({@link #getVisibleScriptVariables}).
      */
     @Nullable
     private static SQLDocumentSyntaxContext recognizeStatement(
@@ -551,6 +563,7 @@ final class SqlCompletionAnalysis {
         @NotNull SQLParserContext parserContext,
         @NotNull DBCExecutionContext executionContext,
         @NotNull SQLQuery query,
+        @NotNull SQLQuery variablesQuery,
         @Nullable Request request
     ) {
         // SWT defaults: READ_METADATA_FOR_SEMANTIC_ANALYSIS = true, VALIDATE_FUNCTIONS = false (the SWT preference
@@ -563,7 +576,7 @@ final class SqlCompletionAnalysis {
             monitor, executionContext, useRealMetadata, validateFunctions, parserContext.getSyntaxManager(), dialect);
         SQLQueryVariablesSubset variables = SQLQueryVariablesSubset.EMPTY;
         if (request != null) {
-            variables = getVisibleScriptVariables(recognitionContext, parserContext, query, request);
+            variables = getVisibleScriptVariables(recognitionContext, parserContext, variablesQuery, request);
             if (monitor.isCanceled()) {
                 return null;
             }
