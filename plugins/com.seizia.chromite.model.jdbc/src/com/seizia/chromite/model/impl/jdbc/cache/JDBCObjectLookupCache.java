@@ -42,11 +42,14 @@ import java.util.Set;
  * <p>
  * 설계: {@link #refreshObject} keeps the cached instance (other objects and navigator nodes hold it) and copies the object
  * read again into it. An object the server no longer has is removed from the cache and the refresh gives null, which
- * callers take as "gone" ({@code DBPRefreshableObject.refreshObject}: the navigator removes the object's nodes).
+ * callers take as "gone" ({@code DBPRefreshableObject.refreshObject}: the navigator removes the object's nodes). An object that
+ * was read before the cache was cleared is no longer in it: the list is read then, and the object of that name is given.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: a refresh that finds the object gone gives null; it gave the removed instance back, so the navigator
  *   kept the node of an object dropped by another connection (defect 512, docs/chromite/navigator-refresh-dropped-object.md).
+ * - 2026-12-28 Chromite: a refresh reads the object again also when the list was never read as a whole. It read the list, and
+ *   the merge kept the cached object as it was, so the first refresh changed nothing (task 982, the same document).
  */
 public abstract class JDBCObjectLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject>
     extends JDBCObjectCache<OWNER, OBJECT> implements JDBCObjectLookup<OWNER, OBJECT>
@@ -90,20 +93,24 @@ public abstract class JDBCObjectLookupCache<OWNER extends DBSObject, OBJECT exte
         throws DBException
     {
         String objectName = oldObject.getName();
-        if (!isFullyCached()) {
+        OBJECT object = oldObject;
+        if (!isFullyCached() && !isCached(oldObject)) {
+            // The cache was cleared since the object was read
+            OBJECT cachedObject = getCachedObject(objectName);
             this.loadObjects(monitor, owner);
-        } else {
-            OBJECT newObject = this.reloadObject(monitor, owner, oldObject, null);
-            if (newObject != null) {
-                deepCopyCachedObject(newObject, oldObject);
-                //cacheObject(newObject);
-            } else {
-                removeObject(oldObject, false);
-                return null;
+            object = getCachedObject(objectName);
+            if (object == null || object != cachedObject) {
+                return object;
             }
-            return oldObject;
         }
-        return getCachedObject(objectName);
+        OBJECT newObject = this.reloadObject(monitor, owner, object, null);
+        if (newObject != null) {
+            deepCopyCachedObject(newObject, object);
+        } else {
+            removeObject(object, false);
+            return null;
+        }
+        return object;
     }
 
     protected OBJECT reloadObject(@NotNull DBRProgressMonitor monitor, @NotNull OWNER owner, @Nullable OBJECT object, @Nullable String objectName)

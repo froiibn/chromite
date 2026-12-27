@@ -105,6 +105,8 @@ import java.util.stream.Collectors;
  *   보였다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
  * - 2026-12-27 제약 조건 목록이 {@code VALIDATED}와 {@code DEFERRABLE}도 읽음({@link OracleTableConstraint#canMatchSeveralRows}). 문장은 늘지 않는다
  *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-28 패키지 캐시만의 새로 고침을 지움: 일반 캐시가 목록을 다 읽지 않았을 때에도 한 개체를 다시 읽는다 (작업 982,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -2033,31 +2035,6 @@ public class OracleSchema extends OracleGlobalObject implements
                 dbStat.setString(2, object != null ? object.getName() : objectName);
             }
             return dbStat;
-        }
-
-        /**
-         * Always reload a single package row and copy into the existing instance.
-         * {@link JDBCObjectLookupCache#refreshObject} falls back to {@code loadObjects()} when the
-         * cache is not fully loaded; that merge keeps the old instance and drops freshly fetched
-         * DDL timestamps (common for packages obtained via findObject/getChild).
-         * A package the server no longer has is removed from the cache and gives null, as in the generic cache:
-         * the navigator removes its nodes (docs/chromite/navigator-refresh-dropped-object.md).
-         */
-        @Nullable
-        @Override
-        public OraclePackage refreshObject(
-            @NotNull DBRProgressMonitor monitor,
-            @NotNull OracleSchema owner,
-            @NotNull OraclePackage oldObject
-        ) throws DBException {
-            OraclePackage reloaded = reloadObject(monitor, owner, oldObject, null);
-            if (reloaded != null) {
-                deepCopyCachedObject(reloaded, oldObject);
-            } else {
-                removeObject(oldObject, false);
-                return null;
-            }
-            return oldObject;
         }
 
         @Override

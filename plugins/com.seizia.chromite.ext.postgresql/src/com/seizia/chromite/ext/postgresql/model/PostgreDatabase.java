@@ -42,6 +42,7 @@ import com.seizia.chromite.model.meta.*;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLState;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -71,6 +72,8 @@ import java.util.*;
  *   docs/chromite/postgresql-foreign-options.md)
  * - 2026-12-28 이름으로 정렬 규칙을 찾음({@link #getCollation(DBRProgressMonitor, String, PostgreSchema)}) (작업 884,
  *   docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
+ * - 2026-12-28 스키마 하나를 이름 그대로 찾음: LIKE여서 app_1을 새로 고치면 app21이 될 수 있었다 (작업 982,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class PostgreDatabase extends JDBCRemoteInstance
     implements
@@ -1451,18 +1454,21 @@ public class PostgreDatabase extends JDBCRemoteInstance
                 "SELECT n.oid,n.*,d.description FROM pg_catalog.pg_namespace n\n" +
                 "LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=n.oid AND d.objsubid=0 AND d.classoid='pg_namespace'::regclass\n");
             boolean extraConditionAdded = addExtraCondition(session, catalogQuery);
+            if (object != null || objectName != null) {
+                // Not a filter: that is a pattern, and the _ in app_1 would also find app21, which is the first row then
+                SQLUtils.appendFirstClause(catalogQuery, !extraConditionAdded);
+                catalogQuery.append("nspname=?");
+                JDBCPreparedStatement dbStat = session.prepareStatement(catalogQuery.toString());
+                dbStat.setString(1, object != null ? object.getName() : objectName);
+                return dbStat;
+            }
             DBSObjectFilter catalogFilters = database.getDataSource().getContainer().getObjectFilter(PostgreSchema.class, database, false);
-            if ((catalogFilters != null && !catalogFilters.isNotApplicable()) || object != null || objectName != null) {
-                if (object != null || objectName != null) {
-                    catalogFilters = new DBSObjectFilter();
-                    catalogFilters.addInclude(object != null ? object.getName() : objectName);
-                } else {
-                    catalogFilters = new DBSObjectFilter(catalogFilters);
-                    // Always read catalog schema
-                    List<String> includeFilters = catalogFilters.getInclude();
-                    if (!CommonUtils.isEmpty(includeFilters) && !includeFilters.contains(PostgreConstants.CATALOG_SCHEMA_NAME)) {
-                        catalogFilters.addInclude(PostgreConstants.CATALOG_SCHEMA_NAME);
-                    }
+            if (catalogFilters != null && !catalogFilters.isNotApplicable()) {
+                catalogFilters = new DBSObjectFilter(catalogFilters);
+                // Always read catalog schema
+                List<String> includeFilters = catalogFilters.getInclude();
+                if (!CommonUtils.isEmpty(includeFilters) && !includeFilters.contains(PostgreConstants.CATALOG_SCHEMA_NAME)) {
+                    catalogFilters.addInclude(PostgreConstants.CATALOG_SCHEMA_NAME);
                 }
                 JDBCUtils.appendFilterClause(
                     catalogQuery,

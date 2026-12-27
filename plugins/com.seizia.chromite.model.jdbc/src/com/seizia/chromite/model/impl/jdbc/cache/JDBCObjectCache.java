@@ -52,6 +52,8 @@ import java.util.List;
  * - 2026-11-12 Chromite: {@link #getObjectReadingNew}는 아직 읽지 않은 목록을 처음 읽지 않음. 메타데이터 세션이 서버 버전을 읽기 전에
  *   열리며 SQL Server DB 목록을 읽어 현재 DB의 스키마 ID가 0이 되었고, 새로 고침 전까지 그 스키마의 테이블을 찾지 못했다
  *   (앱 변경 #107, 같은 문서 "서버 버전을 읽기 전의 목록")
+ * - 2026-12-28 Chromite: {@link #isCached}: 새로 고칠 개체가 캐시에 있는 그것인지 앎 (작업 982,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
  */
 public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DBSObject> extends AbstractObjectCache<OWNER, OBJECT>
 {
@@ -232,6 +234,18 @@ public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DB
 
     public void afterCacheLoading(@NotNull JDBCSession session, OWNER owner) throws DBException {
         // Do nothing
+    }
+
+    /**
+     * Whether the cache holds this very object, not another one of its name.
+     */
+    protected boolean isCached(@NotNull OBJECT object) {
+        for (OBJECT cachedObject : getCachedObjects()) {
+            if (cachedObject == object) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @NotNull

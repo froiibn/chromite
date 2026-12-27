@@ -11,11 +11,10 @@
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `model` | `DBPRefreshableObject.refreshObject` | 약속: 다시 읽은 자기 자신이나 같은 종류의 새 객체를 준다. null은 개체가 없어졌다는 뜻 |
-| `model.jdbc` | `JDBCObjectLookupCache.refreshObject`, `JDBCStructLookupCache.refreshObject` | 캐시가 다 읽힌 상태면 그 개체 하나를 다시 읽어(`reloadObject`) 캐시의 객체에 복사한다(`deepCopyCachedObject`). 서버에 없으면 캐시에서 빼고 null을 준다. 다 읽히지 않은 상태면 목록을 다시 읽고 이름으로 찾은 것(없으면 null)을 준다 |
+| `model.jdbc` | `JDBCObjectLookupCache.refreshObject`, `JDBCStructLookupCache.refreshObject` | 그 개체 하나를 다시 읽어(`reloadObject`) 캐시의 객체에 복사한다(`deepCopyCachedObject`). 서버에 없으면 캐시에서 빼고 null을 준다. 목록이 다 읽히지 않았고 그 개체도 캐시에 없으면(캐시를 비우기 전에 얻은 개체) 목록을 읽고 이름으로 찾은 것(없으면 null)을 준다 |
 | `model` | `DBNDatabaseNode.refreshNode` | 개체의 `refreshObject`가 null이면 `DBNModel.removeObjectNodes`로 그 개체와 딸린 개체의 노드를 모두 빼고 null을 준다 |
 | `model` | `DBNModel.removeObjectNodes` | 그 개체를 보이는 노드 전부와, 부모를 따라 올라가면 그 개체가 나오는 개체의 노드를 각자의 부모에서 뺀다(노드마다 제거 사건). 아무것도 읽지 않는다 |
 | `ui.swing` | `ObjectExplorerPanel` | 제거 사건에 행을 뺀다(`databaseNodeRemoved`). 트리의 Refresh가 새로 고친 노드가 null이면 그 행도 뺀다(`loadChildren` → `removeNode`) |
-| `ext.oracle` | `OracleSchema.PackageCache.refreshObject` | 캐시가 다 읽혔든 아니든 패키지 행 하나를 다시 읽어 복사한다. 서버에 없으면 캐시에서 빼고 null을 준다 |
 | `ext.oracle` | `OracleSchema.JavaCache`, `OracleSchema.SchedulerJobCache` | 한 개체를 읽는 캐시(`JDBCObjectLookupCache`). Java 클래스와 스케줄러 작업의 `refreshObject`가 이 캐시의 `refreshObject`를 부른다 |
 | `ext.oracle` | `OracleTablePartition.refreshObject`, `OracleTablePhysical.refreshPartition` | 파티션은 테이블의 파티션 캐시로 다시 읽는다. 하위 파티션은 파티션의 하위 파티션 목록을 다시 읽어 같은 이름의 것(없으면 null)을 준다 |
 | `model.jdbc` | `JDBCStructLookupCache.reloadObject` | 한 개체를 읽을 때 이름이 같은 행을 고른다. 방언이 대소문자 무시 찾기면 이름이 대소문자만 다른 행도 받는다. 그 밖의 행은 받지 않는다 |
@@ -39,8 +38,15 @@
 - **노드는 모두 뺀다.** 전에는 새로 고친 노드의 부모 폴더에서 같은 객체를 보이는 첫 자식 하나만 뺐다. 한 개체를 여러 폴더가 보이고(MySQL·MariaDB의
   데이터베이스 Triggers 폴더와 테이블의 Triggers 폴더), 지운 테이블의 인덱스는 스키마의 가상 Indexes 폴더에 남는다. 삭제 명령의 제거 사건과
   같은 `DBNModel.removeObjectNodes`를 써서 같은 결과가 되게 했다(앱 변경 386).
-- **드라이버의 덮어쓰기도 같은 약속을 지킨다.** Oracle 패키지 캐시는 다 읽히지 않은 캐시의 목록 병합이 옛 객체를 그대로 두어 새 DDL 시각을
-  잃지 않도록 일반 캐시를 덮어써 늘 행 하나를 다시 읽는다. 이 덮어쓰기가 서버에 없는 패키지에도 옛 객체를 주어 노드가 남았다(결함 515).
+- **목록이 다 읽히지 않았어도 그 개체를 다시 읽는다(작업 982).** 테이블 하나만 이름으로 읽은 캐시(쿼리 창의 결과, Agent, 저장된 작업)에서는
+  일반 캐시가 목록을 읽었는데, 목록 병합(`mergeCache`)은 같은 이름의 옛 객체를 그대로 둔다. 그래서 첫 새로 고침이 열, 주석, 형식을 바꾸지 않았고
+  두 번째에야 바뀌었다. 이제 캐시에 있는 개체는 목록과 관계없이 그 개체만 다시 읽는다. 목록 전체를 읽지 않으므로 큰 스키마에서 더 빠르다.
+  병합이 옛 객체에 새 상태를 복사하게 하는 방법은 쓰지 않았다: 새로 고침이 아닌 첫 목록 읽기가 열린 편집기의 객체를 바꾼다.
+- **PostgreSQL 스키마 하나는 이름 그대로 찾는다(작업 982).** 전에는 개체 필터와 같은 길로 찾아 이름의 `_`가 LIKE의 아무 글자였고, 일반 캐시는
+  첫 행을 받는다. 그래서 `app21`이 있는 데이터베이스에서 스키마 `app_1`을 새로 고치면 그 노드의 이름과 OID가 `app21`의 것이 되었고, 그 뒤의
+  명령은 다른 스키마에 갔다. 목록을 다 읽은 뒤에는 전에도 그랬고, 위의 변경으로 다 읽지 않은 때에도 그렇게 될 것이어서 함께 고쳤다.
+- **드라이버의 덮어쓰기도 같은 약속을 지킨다.** Oracle 패키지 캐시는 위의 문제를 피하려고 일반 캐시를 덮어써 늘 행 하나를 다시 읽었고, 이
+  덮어쓰기가 서버에 없는 패키지에도 옛 객체를 주어 노드가 남았다(결함 515). 작업 982 뒤로는 일반 캐시가 같은 일을 하므로 지웠다.
   Java 클래스와 스케줄러 작업은 캐시를 비우거나 캐시에서 빼기만 하고 자기 자신을 주어, 지운 개체의 노드가 남고 다시 만든 작업은 옛 정의를
   보였다. 두 캐시를 한 개체를 읽는 캐시로 바꿔 일반 캐시의 새로 고침을 쓰게 했다. Java 클래스의 행에서 읽는 필드는 `final`을 뗐다(복사가
   `final` 필드를 건너뛰어 다시 만든 클래스의 속성이 옛 값으로 남기 때문이다).
@@ -71,9 +77,11 @@
 ## upstream 대비 변경점
 
 - `JDBCObjectLookupCache.refreshObject`, `JDBCStructLookupCache.refreshObject`: 서버에 없는 개체에 null을 준다(upstream은 옛 객체).
+  목록이 다 읽히지 않았어도 그 개체를 다시 읽는다(upstream은 목록을 읽고 옛 객체를 그대로 둔다).
+- PostgreSQL: 스키마 하나를 이름 그대로 찾는다(upstream은 LIKE).
 - `DBNDatabaseNode.refreshNode`: null이면 `DBNModel.removeObjectNodes`(Chromite에서 만든 것)로 노드를 모두 뺀다. upstream의
   `removeChildItem`(부모의 첫 자식 하나)은 지웠다.
-- Oracle: 패키지 캐시의 새로 고침이 서버에 없는 패키지에 null을 준다(upstream은 옛 객체). Java·스케줄러 작업 캐시가 한 개체를 읽는 캐시이고 두
+- Oracle: 패키지 캐시가 일반 캐시의 새로 고침을 쓴다(upstream은 덮어씀). Java·스케줄러 작업 캐시가 한 개체를 읽는 캐시이고 두
   개체의 새로 고침이 그 캐시를 거친다(upstream은 자기 자신을 줌). 파티션의 새로 고침이 파티션 캐시·하위 파티션 목록을 읽는다(upstream은 테이블 캐시).
 - MySQL·MariaDB, HANA, CUBRID: 파티션의 새로 고침이 테이블의 파티션 캐시를 읽는다(upstream은 테이블 캐시). MariaDB 패키지의 새로 고침이 패키지
   캐시를 거친다(upstream은 자기 자신을 줌).
@@ -92,7 +100,7 @@
 
 - `JDBCObjectLookupCache.refreshObject`(`model.jdbc`): 캐시가 다 읽혔으면 `reloadObject`가 조회문(`prepareLookupStatement`)의 **첫 행을 이름 확인 없이**
   가져와 캐시의 객체에 복사한다. 조회문이 이름으로 거르지 않으면 다른 개체의 행이 복사된다. 다 읽히지 않았으면 목록을 다시 읽고
-  `getCachedObject(getName())`으로 찾는다. 캐시 키는 고유 이름(`DBPUniqueObject.getUniqueName()`)이라 이름과 키가 다르면 있는 개체도 null이다.
+  `getCachedObject(getName())`으로 찾는다(작업 982 뒤로는 캐시에 없는 개체만). 캐시 키는 고유 이름(`DBPUniqueObject.getUniqueName()`)이라 이름과 키가 다르면 있는 개체도 null이다.
 - `JDBCStructLookupCache.reloadObject`(`model.jdbc`): 행 가운데 이름이 같은 것을 고른다. 없으면 방언이 대소문자 무시 찾기
   (`useCaseInsensitiveNameLookup`, MySQL·MariaDB의 `lower_case_table_names`≠0)일 때 이름이 대소문자만 다른 첫 행을 준다(고침: 전에는 이름이
   다른 아무 행, `JDBCStructLookupCache.java:157`).
@@ -119,7 +127,7 @@
 | `PostgreTrigger.refreshObject` | `ext.postgresql` | 테이블 트리거 캐시 | 맞음 | `PostgreTrigger.java:370`, 조회 `PostgreTableReal.java:258`(`tgrelid`, `tgname`) |
 | `PostgreEventTrigger.refreshObject` | `ext.postgresql` | 데이터베이스 이벤트 트리거 캐시 | 맞음 | `PostgreEventTrigger.java:250` |
 | `PostgreDataType.refreshObject` | `ext.postgresql` | 데이터 형식 캐시(자체 `refreshObject`) | 맞음 | `PostgreDataType.java:727`, `PostgreDataTypeCache.java:241` |
-| `PostgreSchema.refreshObject` | `ext.postgresql` | 데이터베이스 스키마 캐시 | 맞음(이름에 `_`가 있으면 LIKE라 다른 스키마 행이 올 수 있음) | `PostgreSchema.java:519`, 조회 `PostgreDatabase.java:1408` |
+| `PostgreSchema.refreshObject` | `ext.postgresql` | 데이터베이스 스키마 캐시 | 맞음(**고침**, 작업 982, 전에는 이름에 `_`가 있으면 다른 행) | `PostgreSchema.java:519`, 조회 `PostgreDatabase.java:1408` |
 | `RedshiftExternalTable.refreshObject` | `ext.postgresql` | 외부 테이블 캐시 | 맞음 | `RedshiftExternalTable.java:241` |
 | `PostgreJob`, `PostgreJobStep`, `PostgreJobSchedule` | `ext.postgresql` | pgAgent 캐시 | ID | `PostgreJob.java:229`, `PostgreJobStep.java:197`, `PostgreJobSchedule.java:187` |
 | `PostgreDatabase`, `PostgreRole`, `PostgreCronScheduler` | `ext.postgresql` | 없음(`return this`) | 남음 | `PostgreDatabase.java:928`, `PostgreRole.java:842`, `PostgreCronScheduler.java:289` |
@@ -185,13 +193,10 @@
   자신을 준다. 다른 연결이 지운 사용자·역할·스키마의 노드는 새로 고쳐도 남는다. 이들의 캐시(`OracleDataSource`의 `UserCache`, `RoleCache`,
   `SchemaCache`)는 한 개체를 읽지 못하고, 스키마 목록은 연결 설정(한 스키마만 보기, 빈 스키마 숨기기, 필터)에 따라 달라진다. 시험 서버에서
   로그인·역할을 바꾸지 않는 규칙 때문에 확인할 수도 없어 결함 515에서 고치지 않았다.
-- Oracle Java·스케줄러 작업 캐시가 다 읽히지 않은 상태의 새로 고침은 일반 캐시처럼 목록 병합이 옛 객체를 그대로 두어 옛 속성이 남을 수 있다
-  (Java 클래스의 소스는 새로 고침 때 비워 다시 읽는다). 탐색기의 노드는 폴더를 펼쳐 다 읽힌 캐시에서 나오므로 탐색기에서는 일어나지 않는다.
 - GaussDB·Kingbase 루틴 캐시(`ext.gaussdb`, `ext.kingbase`)는 PostgreSQL 루틴 객체를 물려받지만 자기 캐시라 매개변수 받기(`setParametersFrom`)가
   없어, 새로 고친 루틴의 매개변수가 처음 읽은 것으로 남는다(코드로만 확인, 서버 없음). 범위 밖으로 보고했다.
-- 일반 캐시가 다 읽히지 않은 상태의 새로 고침은 목록을 다시 읽은 뒤 `getCachedObject(이름)`으로 찾는다. 캐시 키가 고유 이름(`DBPUniqueObject`:
-  PostgreSQL 계열 루틴의 `f(int4)`, SQL Server 확장 속성의 `이름:번호:번호`)인 개체는 이름만으로 찾지 못해 있는 개체도 null이 된다. 폴더를
-  펼친 뒤(다 읽힌 상태)의 새로 고침에서는 일어나지 않는다. 범위 밖으로 보고했다.
+- 캐시를 비우기 전에 얻은 개체의 새로 고침은 목록을 읽은 뒤 `getCachedObject(이름)`으로 찾는다. 캐시 키가 고유 이름(`DBPUniqueObject`:
+  PostgreSQL 계열 루틴의 `f(int4)`, SQL Server 확장 속성의 `이름:번호:번호`)인 개체는 이름만으로 찾지 못해 있는 개체도 null이 된다.
 - 감사 표에서 "남음"인 개체(자기 자신을 주는 데이터베이스·스키마·사용자·역할, DB2·Exasol·Altibase·Generic·Vertica·Mimer·Dameng의 루틴 등)는
   다른 연결이 지운 뒤 새로 고쳐도 노드가 남는다. 대부분 한 개체를 읽는 캐시가 없어 캐시를 새로 만들어야 하고 시험 서버가 없어 결함 518에서 고치지
   않았다. ExasolGrantee는 지운 개체에 null 대신 오류를 낸다.
@@ -199,8 +204,6 @@
   고치면 다시 나온다).
 - MySQL·MariaDB 테이블의 새로 고침은 파티션 캐시를 비우지 않는다. 테이블만 새로 고친 뒤 Partitions 폴더는 그 캐시를 그대로 보인다(앱에서는 폴더를
   다시 펼칠 때 서버와 같은 목록이었다, 결함 518 확인).
-- PostgreSQL 스키마 한 개 조회(`PostgreDatabase.SchemaCache`)는 이름에 `_`가 있으면 LIKE로 걸러 이름이 다른 스키마 행이 먼저 올 수 있다.
-  `JDBCObjectLookupCache`는 첫 행을 받으므로 그 스키마가 복사될 수 있다(코드로만 확인).
 
 ## 확인 (2026-12-19, 결함 512)
 
@@ -303,3 +306,7 @@ MariaDB 11.8, MySQL 8.4(개발 빌드에 MySQL 드라이버 파일이 없어 Mar
   새로 고침과 이름으로 한 속성 찾기, MySQL·MariaDB(`lower_case_table_names`≠0)와 데이터 전송 스트림 모델의 이름으로 한 개체 읽기
 - 2026-12-21 감사 표에서 지운 `VerticaUDF`를 뺌(쓰는 곳이 없어 지움, 작업 667, `chromite/cleanup-667-dead-code-found-in-passing`,
   [model-fixes.md](model-fixes.md) "작업 중 찾은 죽은 코드와 틀린 주석")
+- 2026-12-28 작업 982(`chromite/task-982-refresh-one-object`): 목록을 다 읽지 않은 캐시에서 한 개체의 새로 고침이 처음에는 아무것도 바꾸지 않던 것을
+  고침. `JDBCObjectLookupCache`, `JDBCStructLookupCache`, `JDBCObjectCache.isCached`. Oracle 패키지 캐시의 덮어쓰기를 지움.
+  이름에 `_`가 있는 PostgreSQL 스키마의 새로 고침이 다른 스키마를 가져오던 것을 고침(`PostgreDatabase.SchemaCache`). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: 모든 드라이버에서 테이블·뷰·루틴·트리거·스키마 하나의 새로 고침, Oracle 패키지 새로 고침
