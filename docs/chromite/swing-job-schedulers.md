@@ -126,7 +126,7 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
   사용자 편집기 세션에서 실행하면 그 세션의 진행 중인 트랜잭션까지 커밋된다. pg_cron 문은 그 연결에서 자동 커밋을 끄고 한 트랜잭션으로 실행한다(실패하면 모두 롤백).
   끝난 뒤 자동 커밋으로 되돌리지 않고 닫는다. 롤백이 실패한 뒤 되돌리면 드라이버가 남은 변경을 커밋한다(작업 814). 커밋의 답이 오지 않으면 저장되었는지 알 수 없다고 알린다
   ([transactions.md](transactions.md) "답이 오지 않은 커밋").
-  Oracle·MySQL은 한 트랜잭션으로 되돌릴 수 없어 실패한 문을 알리고 앞의 문은 적용된 채 둔다(Oracle 속성 바꾸기는 한 PL/SQL 블록이라 대개 문이 하나다).
+  Oracle·MySQL은 한 트랜잭션으로 되돌릴 수 없어 실패한 문을 알리고 앞의 문은 적용된 채 둔다(취소는 아래 "실행 중 취소").
   읽기는 탐색기와 같은 메타 세션에서 한다(SELECT만).
 - **지금 실행.** 기본은 `RUN_JOB(use_current_session => FALSE)`(스케줄러 작업 세션, 바로 돌아옴)이고, "끝날 때까지 기다림"을 고르면 `TRUE`로 이 도구의 격리된
   연결에서 실행해 작업의 오류를 바로 보인다. job_queue_processes가 0이면 스케줄러가 작업을 시작하지 않으므로 기다리기만 고를 수 있다.
@@ -156,6 +156,26 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
   Oracle·MySQL일 때만 명령을 보인다(트리 항목은 Oracle `plugin.xml`에만 더했다).
 - **화면 문구.** 기능 묶음 `SchedulerMessages`(영어 기본 + `_ko`), 모델 값은 각 ext의 `*Messages`. 한국어 용어는 기존 번역(스케줄러, 작업, 프로그램, 일정, 이벤트,
   간격, 완료 시)과 SQL Server 에이전트 화면(사용, 사용 안 함, 기록 보기, 작업 중지)에 맞췄다. 서버 값(SUCCEEDED, FAILED, ENABLED…)은 그대로 보인다.
+
+## 실행 중 취소 (2026-12-27, 작업 838)
+
+바꾸는 문의 실행(`PostgreCronManager`·`SQLServerAgentManager`·`OracleSchedulerManager`·`MySQLEventScheduler`의 `execute`)은 취소하면 다음 문 앞에서 멈추고 정상으로 돌아갔다.
+그래서 pg_cron과 SQL Server 에이전트에서 롤백한 뒤에도 메뉴는 "사용으로 바꿨습니다"라고 알리고, Chromite Agent의 작업 도구는 `completed: true`를 돌려줬다.
+
+| DB | 취소하면 | 화면 |
+|---|---|---|
+| pg_cron, SQL Server 에이전트 | 롤백하고 `DBInterruptedException` | 메뉴는 알림 없이 끝난다. 창은 "취소됨"으로 열린 채 남는다. Agent 도구는 취소 오류를 돌려준다 |
+| Oracle, 앞의 문이 있음 | 앞의 문은 남는다(호출마다 커밋). `CanceledChangesException` | 창이 "변경 중 일부를 적용한 뒤 취소했습니다."와 적용한 문·적용하지 않은 문을 보이고(`ScriptPreviewDialog.showCanceled`) 노드를 다시 읽는다 |
+| Oracle, MySQL, 적용한 문이 없음 | `DBInterruptedException` | 위 첫 줄과 같음 |
+| 모든 문이 끝난 뒤, 또는 커밋하는 중 | 성공 | 창이 닫히고 노드를 다시 읽는다. 전에는 적용했는데도 "취소됨"이었다(`DatabaseTaskDialog.isCancelReported`) |
+
+- **Oracle 작업 속성은 호출마다 블록 하나다.** 전에는 `SET_ATTRIBUTE`들을 한 블록에 모았다. 호출마다 커밋하므로 둘째 호출이 실패하면 첫 호출은 남는데, 창은 블록 전체를 "실패한 문"으로
+  보였다. 이제 실패한 호출만 보이고, 취소하면 적용한 호출과 하지 않은 호출을 가를 수 있다. 다시 실행해도 `SET_ATTRIBUTE`는 같은 값을 다시 넣을 뿐이다.
+- **MySQL 이벤트의 `SET`은 변경으로 세지 않는다.** 일정이 바뀌면 `ALTER EVENT` 앞뒤에 시간대를 바꾸고 되돌리는 `SET`이 붙는데, 닫을 연결에만 닿는다. `ALTER EVENT` 앞에서 멈추면
+  적용한 것이 없고, 뒤에서 멈추면 다 적용한 것이다.
+- 문이 도는 중의 취소는 드라이버가 오류로 끝낸다. Oracle·MySQL에서 앞의 문이 있으면 위와 같이 알린다. 드라이버가 취소라고 한 오류일 때만 그렇다(연결이 끊긴 문은 됐는지 알 수 없다).
+- `CanceledChangesException`은 `model.admin`에서 `model`의 `model.exec`로 옮겼다. 드라이버 번들이 `model.admin`에 의존할 수 없다.
+- 네이티브 백업·복원 도구는 취소해도 정상으로 돌아오므로 `isCancelReported`를 켜지 않는다.
 
 ## DB별 지원
 
@@ -234,3 +254,5 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
   있는 기능: pgAgent 작업·단계·일정의 New와 속성 편집.
 - 2026-12-27 pg_cron 문의 실행이 자동 커밋으로 되돌리지 않음(작업 814, `chromite/task-814-cron-rollback`): 취소의 롤백이 실패하면 이미 실행한 문이 커밋되던 것. 답이 오지 않은 커밋도 그렇게
   알린다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: pg_cron 작업의 만들기·바꾸기·사용·사용 안 함·삭제.
+- 2026-12-27 취소한 실행이 정상으로 돌아가 "사용으로 바꿨습니다"·`completed: true`라고 하던 것, Oracle 작업 속성을 호출마다 한 블록으로(작업 838, `chromite/task-838-job-cancel`), 위 "실행 중 취소".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 작업·이벤트·경고·운영자의 저장, 사용·사용 안 함·실행·중지·삭제, Chromite Agent의 작업 도구, 백업·복원 창의 끝 표시.

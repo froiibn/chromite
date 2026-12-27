@@ -16,11 +16,11 @@
  */
 package com.seizia.chromite.ui.swing;
 
-import com.seizia.chromite.model.admin.CanceledChangesException;
 import com.seizia.chromite.model.admin.security.Securable;
 import com.seizia.chromite.model.admin.security.SecurityDialect;
 import com.seizia.chromite.model.admin.security.SecurityPrincipal;
 import com.seizia.chromite.model.admin.security.SecurityStatement;
+import com.seizia.chromite.model.exec.CanceledChangesException;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.NavigatorMessages;
 import com.seizia.chromite.ui.swing.internal.SecurityMessages;

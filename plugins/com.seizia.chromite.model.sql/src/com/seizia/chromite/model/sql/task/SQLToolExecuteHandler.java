@@ -64,6 +64,8 @@ import java.util.stream.Collectors;
  *   (앱 변경 233, docs/chromite/swing-sql-exec-safety.md "저장된 SQL 도구 작업의 읽기 전용 연결")
  * - 2026-12-02 Chromite: 도구 문장을 이 실행만의 격리된 자동 커밋 문맥에서 실행({@code isRunInAutoCommit} 삭제). 주 세션의 열린 트랜잭션을
  *   커밋하거나 그 안에 섞이던 것을 막음(앱 변경 235, docs/chromite/swing-sql-exec-safety.md "SQL 도구 작업의 실행 문맥")
+ * - 2026-12-27 Chromite: 취소한 뒤의 개체를 처리했다고("Process [...]") 실행 기록에 적지 않음(작업 838,
+ *   docs/chromite/swing-sql-exec-safety.md "SQL 도구 작업의 취소")
  */
 public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTINGS extends SQLToolExecuteSettings<OBJECT_TYPE>>
     implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
@@ -145,6 +147,10 @@ public abstract class SQLToolExecuteHandler<OBJECT_TYPE extends DBSObject, SETTI
                 throw new DBCException("Tool execution error: " + throwable.getMessage(), throwable);
             }
             for (OBJECT_TYPE object : objectList) {
+                if (monitor.isCanceled()) {
+                    // The log names only the objects whose statements were sent
+                    break;
+                }
                 monitor.subTask("Process [" + DBUtils.getObjectFullName(object, DBPEvaluationContext.UI) + "]");
                 DBCExecutionContext context = openToolContext(monitor, contexts, object);
                 try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Execute " + task.getType().getName())) {

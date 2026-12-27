@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.seizia.chromite.model.admin;
+package com.seizia.chromite.model.exec;
 
 import org.jkiss.dbeaver.DBException;
 
@@ -29,6 +29,8 @@ import org.jkiss.dbeaver.DBException;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 836, docs/chromite/swing-security.md "실행 중 취소")
+ * - 2026-12-27 {@code model.admin}에서 옮김: 작업 스케줄러의 실행(드라이버 번들)도 던지는데 그 번들은 {@code model.admin}에 의존할 수 없다
+ *   (작업 838, docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 public final class CanceledChangesException extends DBException {
     private final int appliedCount;

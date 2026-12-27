@@ -288,7 +288,7 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
 - 문장이 도는 중에 취소하면 드라이버가 그 문장을 오류로 끝낸다. 이것은 전과 같이 실패한 문장으로 알린다(`ExecutionException`).
 - DDL을 스스로 커밋하는지는 드라이버의 `dataDefinitionCausesTransactionCommit`으로 안다(유지 관리 명령의 미리 보기와 같은 판단, `ObjectMaintenanceActions.isDdlCommitting`).
 - 롤백이 실패해도 커밋되지 않는다: 격리 연결을 닫을 때 끝난다([transactions.md](transactions.md)).
-- `CanceledChangesException`은 적용된 문장의 수만 담는다. 보이는 글은 미리 보기와 같은 `formatScript`가 만들어 암호가 가려진다.
+- `CanceledChangesException`(`model.exec`)은 적용된 문장의 수만 담는다. 보이는 글은 미리 보기와 같은 `formatScript`가 만들어 암호가 가려진다.
 - 취소 여부는 커밋 직전에 한 번만 읽는다. 커밋하는 중에 온 취소는 되돌리지 않고 성공으로 끝난다.
 - 개체 탐색기의 유지 관리 명령(`ObjectMaintenanceActions.execute`)도 같은 코드였고 같이 고쳤다. PostgreSQL에서 여러 데이터베이스의 개체를 함께 골랐으면
   데이터베이스마다 트랜잭션이 따로이므로, 이미 끝난 데이터베이스의 문장은 적용한 문장으로 알린다.

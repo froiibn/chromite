@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.seizia.chromite.model.exec.CanceledChangesException;
 import com.seizia.chromite.ui.swing.internal.BackupRestoreMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
@@ -76,6 +77,8 @@ import java.util.List;
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  * - 2026-12-27 보내지 못한 취소를 메시지에 알리고 취소를 다시 누를 수 있게 함 (작업 787,
  *   docs/chromite/cancel-busy-connection.md "보내지 못한 취소")
+ * - 2026-12-27 일부 문장이 남은 취소를 하위 클래스가 알리고({@link #canceledInPart}), 마지막 문장 뒤에 온 취소는 성공으로 끝낼 수 있음
+ *   ({@link #isCancelReported}) (작업 838, docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 abstract class DatabaseTaskDialog extends JDialog {
 
@@ -291,6 +294,22 @@ abstract class DatabaseTaskDialog extends JDialog {
     }
 
     /**
+     * Whether the work ends with an error when a cancel stopped it. A run that returned normally is then complete, also when
+     * the user pressed Cancel during its last statement. The native tools return normally from a cancel.
+     */
+    protected boolean isCancelReported() {
+        return false;
+    }
+
+    /**
+     * Called on the EDT after the user canceled a run whose first statements stay applied.
+     *
+     * @param appliedCount how many statements, from the start of the list
+     */
+    protected void canceledInPart(int appliedCount) {
+    }
+
+    /**
      * Items of the Script button menu.
      */
     @NotNull
@@ -497,7 +516,7 @@ abstract class DatabaseTaskDialog extends JDialog {
     private void finished(@Nullable Throwable error, boolean canceled) {
         runningJob = null;
         progressBar.setIndeterminate(false);
-        if (error == null && !canceled) {
+        if (error == null && (!canceled || isCancelReported())) {
             succeeded = true;
             progressBar.setValue(100);
             statusLabel.setText(BackupRestoreMessages.task_status_completed);
@@ -521,6 +540,9 @@ abstract class DatabaseTaskDialog extends JDialog {
             okButton.setEnabled(true);
             scriptButton.setEnabled(true);
             cancelButton.setEnabled(true);
+            if (error instanceof CanceledChangesException partial) {
+                canceledInPart(partial.getAppliedCount());
+            }
         }
     }
 

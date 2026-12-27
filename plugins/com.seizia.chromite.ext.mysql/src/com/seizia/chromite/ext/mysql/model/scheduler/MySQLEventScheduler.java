@@ -21,13 +21,16 @@ import com.seizia.chromite.ext.mysql.model.MySQLCatalog;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.ext.mysql.model.MySQLEvent;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.CanceledChangesException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -57,6 +60,8 @@ import java.util.function.Consumer;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-27 {@link #execute}가 취소를 정상 종료로 돌려주지 않고, 앞의 문장이 남으면 몇 개인지 알림 (작업 838,
+ *   docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 public final class MySQLEventScheduler {
 
@@ -187,10 +192,13 @@ public final class MySQLEventScheduler {
     }
 
     /**
-     * Runs statements in an isolated connection, one after the other; stops at the first failure (event statements
-     * commit on their own, so earlier ones stay applied).
+     * Runs statements in an isolated connection, one after the other; stops at the first failure or a cancel (event
+     * statements commit on their own, so earlier ones stay applied). A SET only concerns the connection, which is closed
+     * at the end: it does not count as a change that stays or is missing.
      *
      * @param messages receives the server's warnings, or null
+     * @throws CanceledChangesException canceled, and the statements before stay
+     * @throws DBInterruptedException   canceled, and nothing was applied
      */
     public static void execute(
         @NotNull DBRProgressMonitor monitor,
@@ -201,9 +209,16 @@ public final class MySQLEventScheduler {
         DBCExecutionContext context = dataSource.getDefaultInstance().openIsolatedContext(monitor, "MySQL event changes", null); //$NON-NLS-1$
         try (JDBCSession session = (JDBCSession) context.openSession(monitor, DBCExecutionPurpose.UTIL, "Apply MySQL event changes")) { //$NON-NLS-1$
             monitor.beginTask("Apply MySQL event changes", statements.size()); //$NON-NLS-1$
+            int executed = 0;
             for (String statement : statements) {
+                boolean changed = !isSessionOnly(statements.subList(0, executed));
                 if (monitor.isCanceled()) {
-                    break;
+                    if (!changed) {
+                        throw new DBInterruptedException("Canceled by the user"); //$NON-NLS-1$
+                    } else if (isSessionOnly(statements.subList(executed, statements.size()))) {
+                        break;
+                    }
+                    throw new CanceledChangesException(executed);
                 }
                 monitor.subTask(statement);
                 try (JDBCStatement dbStatement = session.createStatement()) {
@@ -214,13 +229,25 @@ public final class MySQLEventScheduler {
                         }
                     }
                 } catch (SQLException e) {
+                    if (changed && monitor.isCanceled() && DBExecUtils.isExecutionCanceled(dataSource, e)) {
+                        // The cancel stopped this statement: only the ones before it stay
+                        throw new CanceledChangesException(executed);
+                    }
                     throw MySQLEventSchedulerException.wrap(e, dataSource, statement);
                 }
+                executed++;
                 monitor.worked(1);
             }
         } finally {
             monitor.done();
             context.close();
         }
+    }
+
+    /**
+     * Whether the statements only set variables of their session.
+     */
+    private static boolean isSessionOnly(@NotNull List<String> statements) {
+        return statements.stream().allMatch(statement -> statement.startsWith("SET ")); //$NON-NLS-1$
     }
 }

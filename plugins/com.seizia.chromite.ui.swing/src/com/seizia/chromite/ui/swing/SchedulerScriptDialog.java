@@ -25,6 +25,7 @@ import org.jkiss.code.Nullable;
 import javax.swing.*;
 import java.awt.*;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Common part of the job scheduler dialogs (Oracle Scheduler job, pg_cron job, MySQL event): OK shows the script, then
@@ -39,6 +40,7 @@ import java.util.List;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
  * - 2026-11-28 스크립트를 여는 쿼리 창이 실행과 같은 DB에서 돈다({@code Backend.location}) (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-27 일부만 적용하고 취소되면 적용한 문과 하지 않은 문을 알림 (작업 838, docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
 
@@ -115,6 +117,20 @@ abstract class SchedulerScriptDialog extends DatabaseTaskDialog {
     protected TaskRun prepareRun() {
         List<String> run = statements == null ? buildStatements() : statements;
         return monitor -> backend.execute(monitor, run, this::appendMessage);
+    }
+
+    @Override
+    protected boolean isCancelReported() {
+        return true;
+    }
+
+    @Override
+    protected void canceledInPart(int appliedCount) {
+        List<String> run = Objects.requireNonNull(statements);
+        ScriptPreviewDialog.showCanceled(this, getTitle(), backend.formatScript(run.subList(0, appliedCount)),
+            backend.formatScript(run.subList(appliedCount, run.size())));
+        backend.changed();
+        SchedulerCommands.refreshNode(refreshNode);
     }
 
     @NotNull

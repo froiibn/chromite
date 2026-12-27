@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -53,6 +54,8 @@ import java.util.function.Consumer;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
  * - 2026-12-27 {@link #execute}: COMMIT의 답이 오지 않으면 실패가 아니라 저장되었는지 알 수 없다고 알림 (작업 818,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-27 {@link #execute}가 취소의 롤백 뒤에 정상으로 돌아가지 않고 취소로 끝남 (작업 838,
+ *   docs/chromite/swing-job-schedulers.md "실행 중 취소")
  */
 public final class SQLServerAgentManager {
 
@@ -298,11 +301,12 @@ public final class SQLServerAgentManager {
     }
 
     /**
-     * Runs statements in an isolated connection, in one transaction (rolled back if one fails).
+     * Runs statements in an isolated connection, in one transaction (rolled back if one fails or the user cancels).
      *
      * @param messages receives the server's informational messages, or null
      * @throws SQLServerAgentException with the failed statement
      * @throws DBCUnansweredCommitException the commit was sent and its answer never came
+     * @throws DBInterruptedException canceled, and nothing was applied
      */
     public static void execute(
         @NotNull DBRProgressMonitor monitor,
@@ -319,9 +323,10 @@ public final class SQLServerAgentManager {
     }
 
     /**
-     * Runs statements in a session, in one transaction (rolled back if one fails).
+     * Runs statements in a session, in one transaction (rolled back if one fails or the user cancels).
      *
      * @throws DBCUnansweredCommitException the commit was sent and its answer never came
+     * @throws DBInterruptedException canceled, and nothing was applied
      */
     public static void execute(
         @NotNull DBRProgressMonitor monitor,
@@ -349,6 +354,9 @@ public final class SQLServerAgentManager {
             current = null;
             committing = !monitor.isCanceled();
             JDBCUtils.executeStatement(session, committing ? "COMMIT TRANSACTION" : "ROLLBACK TRANSACTION"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (!committing) {
+                throw new DBInterruptedException("Canceled by the user"); //$NON-NLS-1$
+            }
         } catch (SQLException e) {
             try {
                 JDBCUtils.executeStatement(session, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"); //$NON-NLS-1$
