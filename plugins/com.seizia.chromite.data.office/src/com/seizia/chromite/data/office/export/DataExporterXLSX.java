@@ -26,7 +26,6 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.*;
@@ -46,14 +45,14 @@ import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
-import java.awt.*;
 import java.awt.Color;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.text.SimpleDateFormat;
+import java.sql.Time;
 import java.util.*;
 
 /**
@@ -70,6 +69,18 @@ import java.util.*;
  *     그래서 내보내기 마법사, 저장된 작업, 결과 표의 Excel 내보내기·Excel에서 열기가 모두 같은 알림을 낸다. 실패·취소한 내보내기는 footer를
  *     쓰지 않으므로 알리지 않는다. SQL 시트는 알림 뒤({@link #dispose})에 쓰므로 footer에서 같은 글({@link #getSqlSheetTexts})로 미리 센다.
  *     알림은 로그에도 한 줄로 남으므로 칸마다 쓰던 로그는 두지 않는다.</li>
+ *     <li>새 시트는 열자마자 읽을 수 있게 꾸민다: 머리글 행 고정·필터·인쇄할 때 반복, 열 너비, 인쇄 너비를 한 쪽에 맞춤. 머리글이 이미 있는
+ *     시트에 덧붙일 때는 그 시트의 모양을 건드리지 않고 필터 범위만 늘린다. 열 너비는 시트마다 앞 {@value Worksheet#WIDTH_SAMPLE_ROWS}행의 글자 수로
+ *     어림한다({@link Worksheet#fitCell}): POI의 자동 너비는 모든 칸을 글꼴로 재서 20만 행에서 1분 가까이 더 걸리고 글꼴이 없는 환경에서는
+ *     쓸 수 없다. 날짜와 긴 수의 칸만은 끝까지 본다. 엑셀은 좁은 칸의 글은 자르고 "일반" 형식의 수는 줄여 보이지만, 형식을 정한 칸은
+ *     {@code ####}로 보이기 때문이다.</li>
+ *     <li>날짜 형식 {@value #DATE_FORMAT_BY_TYPE}(기본)은 값의 종류대로 날짜, 날짜와 시각, 시각을 나눠 쓴다. 형식 하나로는 시각이 사라지거나
+ *     TIME이 1970년 날짜로 보인다. 저장된 작업에 남은 형식은 그대로 쓰되, 날짜가 든 형식은 TIME에 쓰지 않는다. 엑셀에 없는 1900년 전 날짜는
+ *     결과 표나 CSV와 같은 글로 쓴다({@link #getValueDisplayString}): 두 자리 연도 형식으로 쓰면 1753년과 1953년이 같은 글이 된다.</li>
+ *     <li>엑셀은 수를 {@value #EXCEL_DIGITS}자리까지만 보이고 뒤를 0으로 채운다: 16자리 카드 번호가 정확해 보이는 틀린 수가 된다. 그래서 자릿수가 더 많은
+ *     정수와 소수, NaN·무한대는 글로 쓰고({@link #setNumber}) 나머지는 합계를 낼 수 있게 수로 둔다. 평균이나 나눗셈처럼 자릿수를 선언하지 않은
+ *     소수는 끝자리만 잃으므로 수다. 12자리부터는 "일반" 형식이 {@code 1.23457E+12}로 보이므로 모든 자리를 보이는 형식을 준다
+ *     ({@link #setNumberValue}).</li>
  * </ul>
  *
  * 변경 이력:
@@ -80,12 +91,11 @@ import java.util.*;
  *   docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
  * - 2026-12-27 Chromite: SQL 시트를 쓰다 난 오류를 로그로만 남기지 않고 내보내기의 오류로 냄. 통합 문서를 쓰지 못해도 POI의 임시 파일을 지움
  *   (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ * - 2026-12-27 Chromite: 머리글 고정·필터·열 너비·인쇄 설정, 종류별 날짜 형식, 15자리가 넘는 정수·소수와 1900년 전 날짜를 글로 씀. 행이 없는
+ *   결과에 빈 행을 쓰지 않고, 그때 열 설명 머리글이 오류를 내지 않음. 시트 하나인 파일의 시트에 덧붙일 때 footer가 없는 시트를 찾다 내던 오류를
+ *   없앰(작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
-
-    private static final Log log = Log.getLog(DataExporterXLSX.class);
-
-    private static final boolean HEADLESS_MODE = !fontsAvailable();
 
     private static final String PROP_HEADER = "header";
     private static final String PROP_NULL_STRING = "nullString";
@@ -118,16 +128,27 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     private static final int EXCEL_MAX_CELL_CHARACTERS = 32767; // Total number of characters that a cell can contain - 32,767 characters
     // Column name in the cut-cells notice: a label can be as long as a cell text (a SQLite expression column is named by its text)
     private static final int NOTICE_MAX_COLUMN_NAME = 100;
-    private static final int MINIMUM_LENGTH = 256 * 10;
 
     enum FontStyleProp {NONE, BOLD, ITALIC, STRIKEOUT, UNDERLINE}
 
     private static final int ROW_WINDOW = 100;
     private static final Date EXCEL_MIN_DATE = new GregorianCalendar(1900, Calendar.JANUARY, 1).getTime();
-    private static final String DEFAULT_DATE_FORMAT = "MM/dd/yy";
+
+    // Value of the date format property: the format of each value's type, instead of one for all
+    private static final String DATE_FORMAT_BY_TYPE = "by column type";
+    private static final String FORMAT_DATE = "yyyy-mm-dd";
+    private static final String FORMAT_DATE_TIME = "yyyy-mm-dd hh:mm:ss";
+    private static final String FORMAT_TIME = "hh:mm:ss";
+
+    // Excel shows this many digits of a number and zeros for the rest
+    private static final int EXCEL_DIGITS = 15;
+    private static final long MAX_EXCEL_INTEGER = 999_999_999_999_999L;
+    // A computed value below this one keeps its whole part and at least 6 decimals within the digits of Excel
+    private static final BigDecimal MAX_COMPUTED_NUMBER = BigDecimal.valueOf(1_000_000_000);
+    // Excel's General format shows 11 digits: from here on it has an exponent
+    private static final double MIN_LONG_NUMBER = 1E11;
 
     private String nullString;
-    private String dateFormatString;
 
     private DBDAttributeBinding[] columns;
     private DBDAttributeDecorator decorator;
@@ -159,6 +180,10 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
     private XSSFCellStyle style;
     private XSSFCellStyle styleDate;
+    private XSSFCellStyle styleDateTime;
+    private XSSFCellStyle styleTime;
+    // Styles of long numbers, by their number of decimals
+    private final Map<Integer, XSSFCellStyle> longNumberStyles = new HashMap<>();
     private XSSFCellStyle styleHeader;
 
     private HashMap<Object, Worksheet> worksheets;
@@ -177,7 +202,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         properties.put(DataExporterXLSX.PROP_SPLIT_SQLTEXT, false);
         properties.put(DataExporterXLSX.PROP_SPLIT_BYROWCOUNT, EXCEL2007MAXROWS);
         properties.put(DataExporterXLSX.PROP_SPLIT_BYCOL, 0);
-        properties.put(DataExporterXLSX.PROP_DATE_FORMAT, "");
+        properties.put(DataExporterXLSX.PROP_DATE_FORMAT, DATE_FORMAT_BY_TYPE);
         properties.put(DataExporterXLSX.PROP_APPEND_STRATEGY, AppendStrategy.CREATE_NEW_SHEETS.value);
         properties.put(DataExporterXLSX.PROP_USE_DEFAULT_SPREADSHEET_NAMES, true);
         properties.put(DataExporterXLSX.PROP_SHEET_NAME_PATTERN, "");
@@ -253,21 +278,37 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         style.setBorderLeft(border);
         style.setBorderRight(border);
 
-        styleDate = (XSSFCellStyle) wb.createCellStyle();
-        styleDate.setBorderTop(border);
-        styleDate.setBorderBottom(border);
-        styleDate.setBorderLeft(border);
-        styleDate.setBorderRight(border);
+        longNumberStyles.clear();
+
+        String dateFormat = CommonUtils.toString(properties.get(PROP_DATE_FORMAT));
+        if (dateFormat.isBlank() || DATE_FORMAT_BY_TYPE.equals(dateFormat)) {
+            styleDate = createDataStyle(FORMAT_DATE);
+            styleDateTime = createDataStyle(FORMAT_DATE_TIME);
+            styleTime = createDataStyle(FORMAT_TIME);
+        } else {
+            styleDate = createDataStyle(dateFormat);
+            styleDateTime = styleDate;
+            // A time has no date: a format with a day or a year would show 1900
+            styleTime = dateFormat.matches("(?s).*[dDyY].*") ? createDataStyle(FORMAT_TIME) : styleDate;
+        }
 
         this.rowCount = 0;
         this.sheetIndex = 0;
         this.cutCells = 0;
         this.cutHeaderCells = 0;
 
-        this.dateFormatString = CommonUtils.toString(properties.get(PROP_DATE_FORMAT), DEFAULT_DATE_FORMAT);
-        styleDate.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat(dateFormatString));
-
         super.init(site);
+    }
+
+    /**
+     * The style of data cells with a date or number format.
+     */
+    @NotNull
+    private XSSFCellStyle createDataStyle(@NotNull String format) {
+        XSSFCellStyle dataStyle = (XSSFCellStyle) wb.createCellStyle();
+        dataStyle.cloneStyleFrom(style);
+        dataStyle.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat(format));
+        return dataStyle;
     }
 
     @Override
@@ -334,7 +375,8 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                     break;
                 }
             }
-            if (bindingsOk) {
+            // Without rows there is no result set, and exportHeader has bound the columns to the source
+            if (bindingsOk && resultSet != null) {
                 final DBSEntity sourceEntity = GeneralUtils.adapt(getSite().getSource(), DBSEntity.class);
                 if (sourceEntity != null) {
                     DBExecUtils.bindAttributes(resultSet.getSession(), sourceEntity, resultSet, bindings, null);
@@ -353,10 +395,6 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
             return;
         }
 
-        if (!HEADLESS_MODE) {
-            sh.trackAllColumnsForAutoSizing();
-        }
-
         int startCol = rowNumber ? 1 : 0;
 
         if (headerFormat.hasLabel()) {
@@ -371,6 +409,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                 Cell cell = row.createCell(i + startCol, CellType.STRING);
                 cell.setCellValue(cutHeaderText(colName));
                 cell.setCellStyle(styleHeader);
+                wsh.fitHeader(i + startCol, colName);
             }
             wsh.incRow();
         }
@@ -382,22 +421,16 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                 String description = columns[i].getDescription();
                 descCell.setCellValue(cutHeaderText(CommonUtils.notEmpty(description)));
                 descCell.setCellStyle(styleHeader);
-
-                if (CommonUtils.isNotEmpty(description) && !HEADLESS_MODE) {
-                    sh.autoSizeColumn(i);
-                }
+                wsh.fitHeader(i + startCol, description);
             }
             wsh.incRow();
         }
+        wsh.setHeader(startCol + columns.length);
 
         try {
             sh.flushRows();
         } catch (IOException e) {
             throw new DBException("Error processing header", e);
-        }
-
-        if (!HEADLESS_MODE) {
-            sh.untrackAllColumnsForAutoSizing();
         }
     }
 
@@ -423,7 +456,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         final Worksheet worksheet;
         if (appendStrategy == AppendStrategy.USE_EXISTING_SHEETS && sheetIndex < wb.getNumberOfSheets()) {
             sheet = wb.getSheetAt(sheetIndex++);
-            worksheet = new Worksheet(sheet, colValue, getPhysicalNumberOfRows(sheet));
+            worksheet = new Worksheet(sheet, getXssfSheet(sheet), colValue, getPhysicalNumberOfRows(sheet));
         } else {
             if (CommonUtils.isNotEmpty(sheetNamePattern)) {
                 sheet = wb.createSheet(resolveSheetName());
@@ -433,7 +466,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                 sheet = wb.createSheet(WorksheetUtils.makeUniqueSheetName(wb, exportTableName));
             }
 
-            worksheet = new Worksheet(sheet, colValue, 0);
+            worksheet = new Worksheet(sheet, getXssfSheet(sheet), colValue, 0);
         }
         printHeader(resultSet, worksheet);
         return worksheet;
@@ -461,6 +494,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
             worksheets.put(w.getColumnVal(), w);
         } else {
             if (w.getCurrentRow() >= splitByRowCount) {
+                w.finish();
                 w = createSheet(resultSet, colValue);
                 worksheets.put(w.getColumnVal(), w);
             }
@@ -482,6 +516,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
             Cell cell = rowX.createCell(startCol, CellType.NUMERIC);
             cell.setCellStyle(style);
             cell.setCellValue(String.valueOf(wsh.getCurrentRow()));
+            wsh.fitCell(cell);
             startCol++;
         }
 
@@ -520,26 +555,92 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
             } else if (row[i] instanceof Number) {
 
-                cell.setCellValue(((Number) row[i]).doubleValue());
+                setNumber(wsh, cell, (Number) row[i], column);
 
             } else if (row[i] instanceof Date dateVal) {
                 if (dateVal.before(EXCEL_MIN_DATE)) {
-                    SimpleDateFormat fmt = new SimpleDateFormat(dateFormatString);
-                    String text = fmt.format(dateVal);
-                    cell.setCellValue(cutDataText(text, column));
+                    cell.setCellValue(cutDataText(super.getValueDisplayString(column, dateVal), column));
+                } else if (dateVal instanceof Time) {
+                    // The fraction of a day, without the day
+                    cell.setCellValue(DateUtil.getExcelDate(dateVal) % 1);
+                    cell.setCellStyle(styleTime);
+                    wsh.fitFormatted(cell, cell.getCellStyle().getDataFormatString().length());
                 } else {
                     cell.setCellValue(dateVal);
-                    cell.setCellStyle(styleDate);
+                    cell.setCellStyle(dateVal instanceof java.sql.Date ? styleDate : styleDateTime);
+                    wsh.fitFormatted(cell, cell.getCellStyle().getDataFormatString().length());
                 }
 
             } else {
                 String stringValue = super.getValueDisplayString(column, row[i]);
                 cell.setCellValue(getPreparedString(stringValue, column));
             }
-
+            wsh.fitCell(cell);
         }
         wsh.incRow();
         rowCount++;
+    }
+
+    /**
+     * A number as a number if Excel shows all its digits, otherwise as text. A real or double is always a number. So is a
+     * value with more decimals than its column declares: a computed one (AVG, a division), where only the tail is lost.
+     */
+    private void setNumber(
+        @NotNull Worksheet wsh,
+        @NotNull Cell cell,
+        @NotNull Number number,
+        @NotNull DBDAttributeBinding column
+    ) {
+        if (number instanceof Double d && Double.isFinite(d)
+            || number instanceof Integer || number instanceof Short || number instanceof Byte
+            || number instanceof Long l && l >= -MAX_EXCEL_INTEGER && l <= MAX_EXCEL_INTEGER) {
+            setNumberValue(wsh, cell, number.doubleValue());
+            return;
+        }
+        // Through the text, not doubleValue(): a float 0.1 is 0.1 and not 0.10000000149011612
+        String text = number.toString();
+        try {
+            BigDecimal exact = new BigDecimal(text);
+            double value = exact.doubleValue();
+            if (isExcelNumber(exact, value, column)) {
+                setNumberValue(wsh, cell, value);
+                return;
+            }
+            text = exact.toPlainString();
+        } catch (NumberFormatException e) {
+            // NaN and infinity: Excel has no such numbers
+        }
+        cell.setCellValue(cutDataText(text, column));
+    }
+
+    private static boolean isExcelNumber(@NotNull BigDecimal exact, double value, @NotNull DBDAttributeBinding column) {
+        BigDecimal digits = exact.stripTrailingZeros();
+        if (digits.precision() <= EXCEL_DIGITS) {
+            // Beyond the range of a double it is infinite or zero
+            return Double.isFinite(value) && new BigDecimal(Double.toString(value)).compareTo(exact) == 0;
+        }
+        // Drivers report "no scale" as 0 (PostgreSQL, Oracle) or as a negative scale (Oracle)
+        int declaredDecimals = Math.max(0, CommonUtils.toInt(column.getScale()));
+        return digits.scale() > declaredDecimals && digits.abs().compareTo(MAX_COMPUTED_NUMBER) < 0;
+    }
+
+    /**
+     * Writes a number, a long one with a format that shows its digits instead of an exponent. A number too long for the
+     * widest column stays in the General format, which shortens it.
+     */
+    private void setNumberValue(@NotNull Worksheet wsh, @NotNull Cell cell, double value) {
+        cell.setCellValue(value);
+        if (Math.abs(value) < MIN_LONG_NUMBER) {
+            return;
+        }
+        BigDecimal digits = new BigDecimal(Double.toString(value)).stripTrailingZeros();
+        String text = digits.toPlainString();
+        if (text.length() <= Worksheet.WIDTH_MAX) {
+            cell.setCellStyle(longNumberStyles.computeIfAbsent(
+                Math.max(0, digits.scale()),
+                decimals -> createDataStyle(decimals == 0 ? "0" : "0." + "0".repeat(decimals))));
+            wsh.fitFormatted(cell, text.length());
+        }
     }
 
     private CellType getCellType(DBDAttributeBinding column) {
@@ -559,27 +660,13 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     public void exportFooter(DBRProgressMonitor monitor) throws DBException, IOException {
         if (wb != null && sheetIndex > 0) { // if any sheets are present, then sheetIndex > 0
             // Do it here because we can have a few sheets
-            SXSSFSheet sheet = wb.getSheetAt(sheetIndex);
             HSSFFormulaEvaluator.evaluateAllFormulaCells(wb);
-            if (!HEADLESS_MODE) {
-                sheet.trackAllColumnsForAutoSizing();
-            }
-            for (int i = 0; i < columns.length; i++) {
-                if (!HEADLESS_MODE) {
-                    sheet.autoSizeColumn(i);
-                }
-                if (sheet.getColumnWidth(i) < MINIMUM_LENGTH) {
-                    // Auto-size failed, use default minimum column width
-                    sheet.setColumnWidth(i, MINIMUM_LENGTH);
-                }
-            }
-            if (!HEADLESS_MODE) {
-                sheet.untrackAllColumnsForAutoSizing();
-            }
         }
         if (rowCount == 0) {
-            exportRow(null, null, new Object[columns.length]);
+            // The sheet with its header, without rows
+            worksheets.put("", createSheet(null, ""));
         }
+        worksheets.values().forEach(Worksheet::finish);
         int cutSqlCells = 0;
         if (exportSql && wb != null) {
             // The SQL text sheet is written by dispose(), after this notice
@@ -636,7 +723,12 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     }
 
     private int getPhysicalNumberOfRows(@NotNull Sheet sheet) {
-        return wb.getXSSFWorkbook().getSheetAt(wb.getSheetIndex(sheet)).getPhysicalNumberOfRows();
+        return getXssfSheet(sheet).getPhysicalNumberOfRows();
+    }
+
+    @NotNull
+    private XSSFSheet getXssfSheet(@NotNull Sheet sheet) {
+        return wb.getXSSFWorkbook().getSheetAt(wb.getSheetIndex(sheet));
     }
 
     private String getPreparedString(@Nullable String cellValue, @NotNull DBDAttributeBinding column) {
@@ -760,17 +852,6 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
         public boolean hasDescription() {
             return this == DESCRIPTION || this == BOTH;
-        }
-    }
-
-    public static boolean fontsAvailable() {
-        try {
-            String[] fonts = GraphicsEnvironment.getLocalGraphicsEnvironment()
-                .getAvailableFontFamilyNames();
-            return fonts != null && fonts.length > 0;
-        } catch (Throwable e) {
-            log.error("Error checking available fonts", e);
-            return false;
         }
     }
 }
