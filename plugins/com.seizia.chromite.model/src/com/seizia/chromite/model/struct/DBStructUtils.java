@@ -98,6 +98,10 @@ import java.util.stream.Stream;
  * - 2026-12-20 Chromite: {@link #addBatchDelimiter} is public for the DDL of other selections (Generate SQL's generator), and
  *   {@link #addDDLLine} writes no statement delimiter in a dialect with batch delimiters: each object is a batch of its own,
  *   and the delimiter after a module's body (a view without one) was stored in the module (task 590).
+ * - 2026-12-27 Chromite: {@link #mapTargetDataType} asks the type provider it has found for the default type, not the target
+ *   container. A schema (Schema Compare) is no provider, so the first type of the target's list was taken: MySQL ENUM became
+ *   PostgreSQL oidvector, datetime Oracle TIME WITH TZ. The first type of the list is no longer taken at all, PostgreSQL inet
+ *   became SQL Server geometry in the data transfer too (task 887, docs/chromite/schema-compare.md "대상에 없는 형식").
  */
 public final class DBStructUtils {
 
@@ -782,14 +786,14 @@ public final class DBStructUtils {
                     }
                 }
                 if (targetType == null) {
-                    typeName = DBUtils.getDefaultDataTypeName(objectContainer, dataKind);
+                    // Of the provider: the container can be a schema, which has no default types. The default stays when it
+                    // isn't among the types of the source's kind (varchar for PostgreSQL inet): another type of that kind
+                    // (geometry) doesn't hold the value.
+                    typeName = dataTypeProvider.getDefaultDataTypeName(dataKind);
                     typeNameLower = typeName.toLowerCase(Locale.ENGLISH);
                     if (!possibleTypes.isEmpty()) {
                         targetType = possibleTypes.get(typeNameLower);
                     }
-                }
-                if (targetType == null && !possibleTypes.isEmpty()) {
-                    targetType = possibleTypes.values().iterator().next();
                 }
                 if (targetType != null) {
                     typeName = targetType.getTypeName();
