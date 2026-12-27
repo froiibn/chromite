@@ -16,23 +16,16 @@
  */
 package com.seizia.chromite.model.admin.alerts;
 
-import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.admin.BlockingSessionLock;
 import com.seizia.chromite.model.admin.ServerAdminProfile;
-import com.seizia.chromite.model.app.DBPProject;
-import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
-import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
-import com.seizia.chromite.model.net.DBWHandlerConfiguration;
-import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -40,7 +33,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -63,6 +55,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 같은 서버인지와 자기 세션 찾기를 {@link ServerAlertCheck}로 옮겨 오래 열린 트랜잭션과 함께 씀 (작업 816)
  */
 final class BlockedSessionsCheck extends ServerAlertCheck {
 
@@ -73,9 +66,7 @@ final class BlockedSessionsCheck extends ServerAlertCheck {
     // The checks that told about something, to not tell the same twice
     private static final Set<BlockedSessionsCheck> TELLING = ConcurrentHashMap.newKeySet();
 
-    private final DBPDataSourceContainer container;
     private final BlockedSessionsReader reader;
-    private final String serverKey;
 
     // Guarded by this. The sessions of the chains at the last check, blocking and waiting; empty when nothing was told
     private volatile Set<Long> chain = Set.of();
@@ -105,9 +96,8 @@ final class BlockedSessionsCheck extends ServerAlertCheck {
         @NotNull DBPDataSource dataSource,
         @NotNull BlockedSessionsReader reader
     ) {
-        this.container = container;
+        super(container, dataSource);
         this.reader = reader;
-        this.serverKey = getServerKey(container, dataSource instanceof OracleDataSource);
     }
 
     /**
@@ -119,26 +109,10 @@ final class BlockedSessionsCheck extends ServerAlertCheck {
         return reader == null ? null : new BlockedSessionsCheck(container, dataSource, reader);
     }
 
-    /**
-     * Two connections with the same key are to the same server, so their session numbers mean the same.
-     *
-     * @param withDatabase the address alone does not name the server: an Oracle listener serves several databases
-     */
     @NotNull
-    private static String getServerKey(@NotNull DBPDataSourceContainer container, boolean withDatabase) {
-        DBPConnectionConfiguration configuration = container.getConnectionConfiguration();
-        boolean forwarded = false;
-        for (DBWHandlerConfiguration handler : configuration.getHandlers()) {
-            forwarded |= handler.isEnabled();
-        }
-        if (forwarded || CommonUtils.isEmpty(configuration.getHostName())) {
-            return container.getId();
-        }
-        return String.join("|", container.getDriver().getProviderId(), //$NON-NLS-1$
-            configuration.getHostName().toLowerCase(Locale.ROOT),
-            CommonUtils.notEmpty(configuration.getHostPort()),
-            CommonUtils.notEmpty(configuration.getServerName()),
-            withDatabase ? CommonUtils.notEmpty(configuration.getDatabaseName()) : ""); //$NON-NLS-1$
+    @Override
+    ServerAlertKind getKind() {
+        return ServerAlertKind.BLOCKED_SESSIONS;
     }
 
     @Override
@@ -171,7 +145,7 @@ final class BlockedSessionsCheck extends ServerAlertCheck {
         List<Blocker> blockers = findBlockers(sessions, waits);
         if (!blockers.isEmpty()) {
             // None: the locks were released between the two reads. The next check sees whether that is so
-            blocked(blockers, sessions.keySet(), !reader.isMultiInstance(profile));
+            blocked(blockers, sessions.keySet(), !isMultiInstance(profile));
         }
     }
 
@@ -281,37 +255,10 @@ final class BlockedSessionsCheck extends ServerAlertCheck {
     private boolean isToldByOther(long blocker) {
         for (BlockedSessionsCheck other : TELLING) {
             // Without its lock, which the other one may hold while it asks this one: the set is replaced, never changed
-            if (other != this && other.serverKey.equals(serverKey) && other.chain.contains(blocker)) {
+            if (other != this && other.isSameServer(this) && other.chain.contains(blocker)) {
                 return true;
             }
         }
         return false;
-    }
-
-    /**
-     * The session of this Chromite with the server's number: of this connection or of another one to the same server.
-     */
-    @Nullable
-    private DBCExecutionContext findOwnSession(@NotNull String sessionId) {
-        for (DBPProject project : DBWorkbench.getPlatform().getWorkspace().getProjects()) {
-            if (!project.isOpen() || !project.isRegistryLoaded()) {
-                continue;
-            }
-            for (DBPDataSourceContainer other : project.getDataSourceRegistry().getDataSources()) {
-                DBPDataSource source = other.isConnected() ? other.getDataSource() : null;
-                if (source == null
-                    || other != container && !getServerKey(other, source instanceof OracleDataSource).equals(serverKey)) {
-                    continue;
-                }
-                for (DBSInstance instance : source.getAvailableInstances()) {
-                    for (DBCExecutionContext context : instance.getAllContexts()) {
-                        if (sessionId.equals(context.getServerSessionId())) {
-                            return context;
-                        }
-                    }
-                }
-            }
-        }
-        return null;
     }
 }

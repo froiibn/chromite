@@ -461,7 +461,7 @@ import java.util.stream.Collectors;
  * - 2026-12-26 회사 정책이 Chromite Agent를 끄면 도구 창을 보이지 않고 그 명령을 끔 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-27 Chromite Agent의 호출이 저장한 되돌리기 스크립트를 카드의 링크와 MCP 호출의 알림({@link #reportUndoScript})에서 엶
  *   (작업 767, docs/chromite/undo-script.md "Chromite Agent")
- * - 2026-12-27 차단된 세션 알림이 잠금 탭을 새로 읽어 엶({@link #showCurrentLocks}) (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 차단된 세션 알림이 잠금 탭을 새로 읽어 엶({@link #showCurrentLocks}). 오래 열린 트랜잭션 알림은 프로세스 탭 (작업 816, docs/chromite/server-alerts.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1630,14 +1630,27 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
     @Override
     public void openActivityMonitor(@NotNull DBPDataSourceContainer dataSource, int tab) {
+        openActivityMonitor(dataSource, tab, monitor -> { });
+    }
+
+    /**
+     * @param prepare called before the tab is shown and, if it has not been read yet, read
+     */
+    private void openActivityMonitor(
+        @NotNull DBPDataSourceContainer dataSource,
+        int tab,
+        @NotNull Consumer<ActivityMonitorPanel> prepare
+    ) {
         for (int i = 0; i < documentTabs.getTabCount(); i++) {
             if (documentTabs.getComponentAt(i) instanceof ActivityMonitorPanel monitor && monitor.getContainer() == dataSource) {
+                prepare.accept(monitor);
                 showDocumentTab(i);
                 monitor.showTab(tab);
                 return;
             }
         }
         ActivityMonitorPanel monitor = new ActivityMonitorPanel(dataSource, this);
+        prepare.accept(monitor);
         addToolDocument(monitor);
         monitor.showTab(tab);
     }
@@ -1646,12 +1659,14 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      * Opens the Locks tab of the Activity Monitor with the locks of now, also when an open one has read them before.
      */
     void showCurrentLocks(@NotNull DBPDataSourceContainer dataSource) {
-        for (Component document : documentTabs.getComponents()) {
-            if (document instanceof ActivityMonitorPanel monitor && monitor.getContainer() == dataSource) {
-                monitor.expireLocks();
-            }
-        }
-        openActivityMonitor(dataSource, ActivityMonitorPanel.LOCKS_TAB);
+        openActivityMonitor(dataSource, ActivityMonitorPanel.LOCKS_TAB, ActivityMonitorPanel::expireLocks);
+    }
+
+    /**
+     * Opens the Processes tab of the Activity Monitor with the sessions of now, the idle ones too.
+     */
+    void showCurrentProcesses(@NotNull DBPDataSourceContainer dataSource) {
+        openActivityMonitor(dataSource, ActivityMonitorPanel.PROCESSES_TAB, ActivityMonitorPanel::expireProcesses);
     }
 
     @Override

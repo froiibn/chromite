@@ -9,18 +9,19 @@
 - 알림은 알리기만 한다. 세션이나 트랜잭션을 끝내지 않는다.
 - 새 감시 화면은 만들지 않는다. 자세한 것은 Activity Monitor에 있다.
 
-지금 있는 알림: 차단된 세션(2026-12-27). 앞으로: 오래 열린 트랜잭션, 세션 수 한도, 디스크([roadmap-post-1.0.md](roadmap-post-1.0.md) 11번).
+지금 있는 알림: 차단된 세션, 오래 열린 트랜잭션(2026-12-27). 앞으로: 세션 수 한도, 디스크([roadmap-post-1.0.md](roadmap-post-1.0.md) 11번).
 
 ## 구조
 
 | 무엇 | 번들 | 클래스 |
 |---|---|---|
-| 옵션 값 | `com.seizia.chromite.model` | `DBPConnectionType`(`alertBlockedSessions`, `blockedSessionsSeconds`) |
-| 옵션 저장 | `com.seizia.chromite.registry` | `DataSourceProviderRegistry`(`alertBlockedSessions`, `blockedSessionsSeconds`), `DataSourceSerializerModern`(`alert-blocked-sessions`, `blocked-sessions-seconds`) |
+| 옵션 값 | `com.seizia.chromite.model` | `DBPConnectionType`(`alertBlockedSessions`, `blockedSessionsSeconds`, `alertLongTransactions`, `longTransactionsMinutes`) |
+| 옵션 저장 | `com.seizia.chromite.registry` | `DataSourceProviderRegistry`(모델과 같은 이름), `DataSourceSerializerModern`(`alert-blocked-sessions`, `blocked-sessions-seconds`, `alert-long-transactions`, `long-transactions-minutes`) |
 | 부르는 곳 | `com.seizia.chromite.model` | `DataSourceMonitorJob`(3초마다) → 서비스 `DBServiceServerAlerts` |
 | 연결마다의 감시: 알림 세션, 시간 제한, 실패, 쉼 | `com.seizia.chromite.model.admin` | `alerts.ServerAlertsService`, `alerts.ServerAlertWatch` |
 | 확인 하나의 틀(자기 간격을 가짐) | `com.seizia.chromite.model.admin` | `alerts.ServerAlertCheck` |
 | 차단된 세션: 언제 알리는가 / 서버에서 읽기 | `com.seizia.chromite.model.admin` | `alerts.BlockedSessionsCheck` / `alerts.BlockedSessionsReader` |
+| 오래 열린 트랜잭션: 언제 알리는가 / 서버에서 읽기 | `com.seizia.chromite.model.admin` | `alerts.LongTransactionsCheck` / `alerts.LongTransactionsReader` |
 | 화면이 구현하는 서비스 | `com.seizia.chromite.model.admin` | `alerts.UIServiceServerAlerts` |
 | 알림 창 | `com.seizia.chromite.ui.swing` | `SwingServerAlertsService`, 문구 `ServerAlertMessages` |
 | 옵션 화면 | `com.seizia.chromite.ui.swing` | `ConnectionTypesPage`(연결 절) |
@@ -78,10 +79,39 @@ Oracle은 Diagnostics Pack이나 Tuning Pack이 필요한 뷰를 읽지 않는�
 - 단추는 하나다. "잠금 보기"는 잠금 탭을 새로 읽어 연다. 막는 것이 이 Chromite의 쿼리 창이고 트랜잭션이 열려 있으면 "쿼리 창으로 이동"이다.
 - 알림에는 문장의 글을 넣지 않는다.
 
-### 권한이 없을 때
+## 오래 열린 트랜잭션
+
+옵션: Options > Connection Types > 연결 절의 "다른 세션의 트랜잭션이 오래 열려 있으면 알림"과 "열려 있는 시간"(기본 30분, 최소 1분).
+
+1분마다 서버 전체에서 이 시간을 넘긴 트랜잭션의 세션, 로그인, 시작 시각만 읽는다. 경과 시간은 서버가 센다.
+
+| DB | 트랜잭션 | 권한 |
+|---|---|---|
+| SQL Server(Azure SQL Database 등은 제외) | `sys.dm_tran_session_transactions`와 `sys.dm_tran_database_transactions`. 데이터를 바꾼 것만, 처음 바꾼 때부터 셈(`#임시 테이블`도 듦) | `VIEW SERVER STATE`(2022는 `VIEW SERVER PERFORMANCE STATE`로도 됨) |
+| PostgreSQL 10 이상 | `pg_stat_activity.xact_start`(클라이언트 세션만). 조회만 한 것도 VACUUM을 막으므로 봄 | `pg_read_all_stats` |
+| Oracle 11g 이상 | `V$TRANSACTION.START_DATE`(RAC는 `GV$TRANSACTION`) | `SELECT_CATALOG_ROLE` |
+| MySQL, MariaDB | `information_schema.INNODB_TRX.trx_started`(복제 스레드 제외). 조회만 한 것도 봄 | `PROCESS` |
+
+MySQL과 MariaDB의 `trx_started`는 서버 운영 체제의 시간대로, `NOW()`는 세션의 `time_zone`으로 나온다. 둘이 다르면 `NOW()`로 뺀 값이 시간대만큼 틀리므로
+`CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'SYSTEM')`으로 뺀다.
+
+### 알리는 때
+
+- 트랜잭션마다 한 번만 알린다. 오래 도는 배치 작업은 잘못이 아니므로 다시 알리지 않는다. 다시 연결하면 처음부터 본다.
+- 연결마다 알림 하나다. 새로 시간을 넘긴 트랜잭션을 말하고 나머지는 수로 적는다. 말한 트랜잭션이 끝나면 아직 열려 있는 다른 것으로 바꾸고, 없으면 말없이
+  닫는다.
+- 이 Chromite의 세션은 뺀다. 자기 트랜잭션은 유휴 트랜잭션 알림이 다룬다. Oracle RAC에서는 세션 번호가 인스턴스마다 겹쳐 자기 세션을 가려내지 못하므로
+  빼지 않는다.
+- 같은 서버의 연결이 여럿이면 하나만 알린다(견주는 방법은 차단된 세션과 같다).
+- 단추 "프로세스 보기"는 Activity Monitor의 프로세스 탭을 새로 읽어 연다. 트랜잭션을 열어 둔 세션은 대개 쉬고 있는데 Oracle은 처음에 쉬는 세션을 숨기므로,
+  쉬는 세션이 보이게 필터를 바꾸어 읽는다. 저장된 필터 값은 바꾸지 않는다.
+
+## 권한이 없을 때
 
 연결마다 처음 확인할 때 권한을 본다. SQL Server는 권한이 없으면 오류 없이 자기 세션만 보여 주므로 `HAS_PERMS_BY_NAME`으로 묻는다. 권한이 없으면 확인을
 그만두고, DBA에게 줄 수 있는 `GRANT` 문을 한 번 알린다. 다시 연결하거나 옵션을 껐다 켜면 다시 본다.
+켜진 알림 가운데 권한이 없는 것이 여럿이면 알림 하나에 모아 어느 것을 확인하지 않는지와 필요한 문을 적는다. 권한이 되는 알림은 그대로 확인한다.
+PostgreSQL도 오류 없이 다른 세션의 시작 시각을 비워 보이므로 역할을 먼저 묻는다.
 SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLServerLockManager.findMissingGrant`, `MySQLLockManager.findMissingGrant`).
 
 ## 설계 결정과 이유
@@ -101,15 +131,22 @@ SQL Server와 MySQL/MariaDB의 확인은 Activity Monitor와 함께 쓴다(`SQLS
 - 프록시로 답을 막음: 약 70초 뒤 한 번 알리고, 그동안 사용자의 다시 연결(1.4초)과 연결 끊기(3초)가 막히지 않음. 연결을 끊고 거절함: 다시 열려고 하지 않고, 새 쿼리
   창이 열리면 이어서 확인함.
 - 일반 로그인: SQL Server, Oracle, MariaDB, MySQL에서 권한 알림. PostgreSQL은 그대로 확인함.
+- 오래 열린 트랜잭션(1분으로 줄여 확인): 위 서버와 MySQL 8.4에서 다른 프로그램의 트랜잭션 둘이 알림 하나로 나오고, 자기 쿼리 창의 트랜잭션과 SQL Server에서 조회만 한
+  트랜잭션은 나오지 않음. 같은 서버의 연결 둘 가운데 하나만 알림. 닫으면 다시 나오지 않고, 새 트랜잭션은 나옴. 끝나면 남은 것으로 바뀌거나 닫힘. 옵션 끔, 연결 끊기.
+  "프로세스 보기"가 Oracle에서 쉬는 세션까지 보임. 일반 로그인은 PostgreSQL까지 다섯 DB 모두 권한 알림.
+- 차단된 세션의 확인만 실패할 때(MySQL 8에 MariaDB 드라이버) 오래 열린 트랜잭션은 이어서 확인하고, 실패 알림이 남아 있음.
+- MariaDB와 MySQL에서 세션의 `time_zone`을 바꾸면 `NOW()`로 센 시간은 5시간 틀리고 위의 식은 맞음.
 
 ## 확인하지 못한 것
 
 - MySQL 드라이버로 연결한 MySQL(시험 환경에 드라이버가 없음). 쓰는 문장 두 개는 MySQL 8.4에서 따로 실행해 확인했다. MySQL 8 서버에 MariaDB 드라이버로 연결하면
   잠금 탭과 같은 까닭으로(서버가 아니라 드라이버로 MariaDB인지 판단) 사슬을 읽지 못하고, 확인이 실패한다고 알린다.
 - Azure SQL Managed Instance, Oracle RAC, PostgreSQL 13 이하.
+- 오래 열린 트랜잭션에서 MySQL 복제 스레드를 빼는 조건(시험 서버에 복제가 없음).
 - MySQL과 Oracle의 `GRANT` 문을 실행한 뒤의 동작(시험 서버의 권한을 바꾸지 않았다).
 
 ## 변경 이력
 
 - 2026-12-27 처음 작성. 공통 부분과 차단된 세션(작업 816, `chromite/task-816-alerts-blocking`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 권한 확인을 Activity Monitor의 잠금 관리자로 옮겨 함께 씀(작업 823).
+- 2026-12-27 오래 열린 트랜잭션. 권한과 실패의 알림에 어느 알림인지 적고, 권한 알림을 하나로 모음(작업 816, `chromite/task-816-alerts-transactions`). 회귀 테스트는 실행하지 않았다.

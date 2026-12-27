@@ -63,6 +63,7 @@ import java.util.*;
  *   {@link #withoutPolicy()}를 거친다 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-27 {@link #isAlertBlockedSessions()}와 {@link #getBlockedSessionsSeconds()}: 차단된 세션 알림. 모든 기본 유형에서 꺼짐, 같은 까닭으로
  *   속성. 회사 정책의 옵션은 아니다: 보호가 아니라 사용자가 받는 알림이다 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 {@link #isAlertLongTransactions()}와 {@link #getLongTransactionsMinutes()}: 다른 세션의 오래 열린 트랜잭션 알림. 같은 방식 (작업 816)
  */
 public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
@@ -81,6 +82,7 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
      * Below the 50 seconds after which MySQL and MariaDB end a row lock wait themselves (innodb_lock_wait_timeout).
      */
     public static final int DEFAULT_BLOCKED_SESSIONS_SECONDS = 30;
+    public static final int DEFAULT_LONG_TRANSACTIONS_MINUTES = 30;
 
     private static final Log log = Log.getLog(DBPConnectionType.class);
 
@@ -206,6 +208,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     private boolean newConnectionsReadOnly;
     private boolean alertBlockedSessions;
     private int blockedSessionsSeconds = DEFAULT_BLOCKED_SESSIONS_SECONDS;
+    private boolean alertLongTransactions;
+    private int longTransactionsMinutes = DEFAULT_LONG_TRANSACTIONS_MINUTES;
     private final String colorConstant;
     // The getters give the user's own values, see withoutPolicy
     private boolean withoutPolicy;
@@ -239,6 +243,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
         this.newConnectionsReadOnly = source.newConnectionsReadOnly;
         this.alertBlockedSessions = source.alertBlockedSessions;
         this.blockedSessionsSeconds = source.blockedSessionsSeconds;
+        this.alertLongTransactions = source.alertLongTransactions;
+        this.longTransactionsMinutes = source.longTransactionsMinutes;
     }
 
     public DBPConnectionType(
@@ -574,6 +580,26 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     }
 
     /**
+     * Whether Chromite tells about transactions of other sessions of the server that stay open for longer than
+     * {@link #getLongTransactionsMinutes()}. Off, nothing is asked of the server.
+     */
+    public boolean isAlertLongTransactions() {
+        return alertLongTransactions;
+    }
+
+    public void setAlertLongTransactions(boolean alertLongTransactions) {
+        this.alertLongTransactions = alertLongTransactions;
+    }
+
+    public int getLongTransactionsMinutes() {
+        return longTransactionsMinutes;
+    }
+
+    public void setLongTransactionsMinutes(int longTransactionsMinutes) {
+        this.longTransactionsMinutes = Math.max(1, longTransactionsMinutes);
+    }
+
+    /**
      * Whether the company policy restricts it on the type's connections, whatever the type or the connection says.
      */
     public boolean isRestrictedByPolicy(@NotNull DBPDataSourcePermission permission) {
@@ -661,6 +687,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
                 newConnectionsReadOnly == ct.newConnectionsReadOnly &&
                 alertBlockedSessions == ct.alertBlockedSessions &&
                 blockedSessionsSeconds == ct.blockedSessionsSeconds &&
+                alertLongTransactions == ct.alertLongTransactions &&
+                longTransactionsMinutes == ct.longTransactionsMinutes &&
                 predefined == ct.predefined &&
                 CommonUtils.equalObjects(connectionModifyRestrictions, ct.connectionModifyRestrictions);
         }

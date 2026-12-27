@@ -92,6 +92,8 @@ import java.util.Map;
  * - 2026-12-02 세션의 쿼리(서버가 받은 글 그대로)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-26 확인 질문에 연결 이름을 입력하는 줄({@link ConnectionNameRow}, 그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-27 {@link #showIdleSessions}: 오래 열린 트랜잭션 알림에서 온 사용자에게 그 세션이 보이게 함. Oracle은 처음에 쉬는 세션을 숨긴다
+ *   (작업 816, docs/chromite/server-alerts.md)
  */
 final class SessionManagerPanel extends JPanel {
 
@@ -123,6 +125,9 @@ final class SessionManagerPanel extends JPanel {
     private final JTextField searchField = new JTextField(16);
     private final List<JButton> actionButtons = new ArrayList<>();
     private final List<ServerAdminProfile.SessionAction> actions = new ArrayList<>();
+    private final Map<ServerAdminProfile.FilterOption, JCheckBox> filterChecks = new LinkedHashMap<>();
+    // List idle sessions whatever the saved filters say, until the user changes that filter
+    private boolean idleShown;
     @Nullable
     private ServerAdminProfile profile;
     private boolean loading;
@@ -256,6 +261,14 @@ final class SessionManagerPanel extends JPanel {
         });
     }
 
+    /**
+     * Lists idle sessions from the next read on. The saved filters stay: the user has not changed them.
+     */
+    void showIdleSessions() {
+        idleShown = true;
+        filterChecks.forEach((option, check) -> check.setSelected(getFilterValue(option)));
+    }
+
     void dispose() {
         autoRefresh.dispose();
     }
@@ -303,8 +316,12 @@ final class SessionManagerPanel extends JPanel {
                 DBPPreferenceStore preferences = ChromiteSwingActivator.getInstance().getPreferences();
                 preferences.setValue(getFilterPreference(option), check.isSelected());
                 PrefUtils.savePreferenceStore(preferences);
+                if (option.idleValue() != null) {
+                    idleShown = false;
+                }
                 refresh();
             });
+            filterChecks.put(option, check);
             filterBar.add(check);
         }
         if (profile.supportsUserFilter()) {
@@ -358,6 +375,9 @@ final class SessionManagerPanel extends JPanel {
     }
 
     private boolean getFilterValue(@NotNull ServerAdminProfile.FilterOption option) {
+        if (idleShown && option.idleValue() != null) {
+            return option.idleValue();
+        }
         DBPPreferenceStore preferences = ChromiteSwingActivator.getInstance().getPreferences();
         String key = getFilterPreference(option);
         return preferences.contains(key) ? preferences.getBoolean(key) : option.defaultValue();
