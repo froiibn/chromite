@@ -40,7 +40,7 @@
 | SQL Server | 계획 캐시 `sys.dm_exec_query_stats` | VIEW SERVER STATE(2022부터 VIEW SERVER PERFORMANCE STATE) | 서버를 켠 때. 캐시에서 나간 문장은 빠진다 | 권한이 없으면 Query Store로 |
 | SQL Server 2016+ | 고른 데이터베이스의 Query Store, 지난 24시간 | VIEW DATABASE STATE(2022부터 VIEW DATABASE PERFORMANCE STATE) | 읽은 첫 구간의 시작 | Query Store가 꺼짐·오류, 권한 없음 |
 | PostgreSQL 9.6+ | 확장 `pg_stat_statements` | 다른 사용자의 글은 pg_read_all_stats | 통계를 지운 때(확장 1.9부터, 그 전은 "알 수 없음") | 확장이 없음, 서버가 켜질 때 올리지 않음, `track`이 none |
-| MySQL·MariaDB | `performance_schema`의 문장 요약 | `performance_schema`의 SELECT | 남은 문장을 처음 센 때 | `performance_schema`가 꺼짐(MariaDB 기본값), `statements_digest`가 꺼짐 |
+| MySQL·MariaDB | `performance_schema`의 문장 요약 | `performance_schema`의 SELECT | 남은 문장을 처음 센 때 | `performance_schema`가 꺼짐(MariaDB 기본값), `global_instrumentation`이나 `statements_digest`가 꺼짐. 문장 계측 일부가 꺼졌거나 시간을 재지 않으면 몇 종류인지 적는다 |
 | Oracle 10g+ | `V$SQLAREA`, `V$SQLSTATS` | SELECT_CATALOG_ROLE | 인스턴스를 켠 때. 공유 풀에서 나간 문장과 SYS의 문장은 빠진다 | 권한 없음 |
 
 ### 인덱스와 전체 읽기의 원천
@@ -51,7 +51,7 @@
 |---|---|---|---|
 | SQL Server | `sys.dm_db_missing_index_*`, `sys.dm_db_index_usage_stats`(VIEW SERVER STATE, 2022부터 VIEW SERVER PERFORMANCE STATE) | 서버를 켠 때 | 권한 없음 |
 | PostgreSQL | `pg_stat_user_indexes`, `pg_stat_user_tables` | 통계를 지운 때. 지운 적이 없으면 "알 수 없음" | `track_counts`가 꺼짐 |
-| MySQL·MariaDB | `performance_schema.table_io_waits_summary_by_index_usage` | 서버를 켠 때 | `performance_schema`, `global_instrumentation`, `wait/io/table/sql/handler` 가운데 하나가 꺼짐 |
+| MySQL·MariaDB | `performance_schema.table_io_waits_summary_by_index_usage` | 서버를 켠 때 | `performance_schema`, `global_instrumentation`, `wait/io/table/sql/handler` 가운데 하나가 꺼짐, `setup_objects`가 그 데이터베이스를 뺌 |
 | Oracle | 안 쓰임: `DBA_INDEX_USAGE`(12.2+), `V$SQL_PLAN`. 전체 읽기: `V$SQL_PLAN`, `V$SQL`(SELECT_CATALOG_ROLE) | 안 쓰임은 "알 수 없음", 전체 읽기는 인스턴스를 켠 때 | 12.2 전, 사용 추적이 꺼짐, 권한 없음 |
 
 - MySQL·MariaDB의 전체 읽기는 횟수가 아니라 읽은 행 수다. 서버가 횟수를 세지 않는다. 행 수를 볼 수 없는 테이블(권한 없음)은 빠진다.
@@ -128,7 +128,7 @@ MariaDB에서 살펴본 다른 원천:
 
 - 8.0.28 전 MySQL의 잠금 대기: 시험 서버가 없어 MySQL 5.7.44와 8.0.27의 공개된 소스로 정했다. MariaDB는 11.8에서 쟀고 10.6, 10.11, 11.4, 12.1은 소스로 같음을 보았다.
 
-- `statements_digest`를 끈 MySQL과 MariaDB, `pg_stat_statements` 1.11이 아닌 판.
+- 소비자·계측을 끈 MySQL과 MariaDB(조건을 뒤집은 질의로만 보았다), `pg_stat_statements` 1.11이 아닌 판.
 - Oracle 12.2 전 판, 소문자가 든 이름의 Oracle 스키마.
 - SQL Server 2022가 아닌 판, 읽기 전용·오류 상태의 Query Store, Oracle RAC(인스턴스 하나의 문장만 읽는다).
 
@@ -142,3 +142,5 @@ MariaDB에서 살펴본 다른 원천:
 - 2026-12-27 Agent가 같은 보고를 읽음: 도구 `getPerformanceReport`, "성능 점검"(작업 899, `chromite/task-899-agent-performance`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 MariaDB와 8.0.28 전 MySQL에서 "잠금 대기" 열을 빼고 시간에 들어 있다고 적음, MySQL·MariaDB에서 보고가 보낸 작은 질의를 목록에서 뺌(작업 938,
   `chromite/task-938-mariadb-lock-wait`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Agent의 `getTopQueries`·`getRoutineStats`, MySQL 8.0의 뷰 관리자).
+- 2026-12-27 MySQL·MariaDB에서 꺼진 문장 계측을 적고, `setup_objects`가 뺀 데이터베이스는 확인하지 못했다고 함(작업 940, `chromite/task-940-mariadb-routine-zeros`,
+  [ai-agent.md](ai-agent.md) "꺼진 소비자·계측과 0"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: MySQL·MariaDB의 느린 쿼리·안 쓰는 인덱스·전체 읽기).

@@ -168,6 +168,39 @@ UNION ALL
 SELECT 'incomplete', CONCAT(COUNT_STAR, ' executions belong to statements that no longer fitted the table (performance_schema_digests_size) and are not told apart')
 FROM performance_schema.events_statements_summary_by_digest
 WHERE DIGEST IS NULL AND COUNT_STAR > 0
+UNION ALL
+SELECT 'incomplete', CONCAT(COUNT(*), ' statement instruments are off or not timed, so their statements are missing or have times of 0: ',
+       LEFT(GROUP_CONCAT(NAME ORDER BY NAME SEPARATOR ', '), 300))
+FROM performance_schema.setup_instruments
+WHERE NAME LIKE 'statement/%' AND (NAME NOT LIKE 'statement/sp/%' OR NAME = 'statement/sp/stmt') AND (ENABLED = 'NO' OR TIMED = 'NO')
+HAVING COUNT(*) > 0
+-- @statement: routines
+SELECT 'notChecked' AS result, 'The performance_schema consumer global_instrumentation is off: nothing is recorded' AS reason
+FROM performance_schema.setup_consumers
+WHERE NAME = 'global_instrumentation' AND ENABLED = 'NO'
+UNION ALL
+SELECT 'notChecked', CONCAT('performance_schema.setup_objects leaves out this ', LOWER(p.OBJECT_TYPE), ': its runs are not counted')
+FROM performance_schema.events_statements_summary_by_program p
+WHERE p.OBJECT_NAME = SUBSTRING_INDEX(${object}, '.', -1)
+  AND p.OBJECT_SCHEMA = IF(LOCATE('.', ${object}) > 0, SUBSTRING_INDEX(${object}, '.', 1), DATABASE())
+  AND COALESCE((SELECT o.ENABLED FROM performance_schema.setup_objects o
+                WHERE o.OBJECT_TYPE = p.OBJECT_TYPE
+                  AND ((o.OBJECT_SCHEMA = p.OBJECT_SCHEMA AND o.OBJECT_NAME IN (p.OBJECT_NAME, '%')) OR (o.OBJECT_SCHEMA = '%' AND o.OBJECT_NAME = '%'))
+                ORDER BY o.OBJECT_SCHEMA = '%', o.OBJECT_NAME = '%' LIMIT 1), 'NO') = 'NO'
+-- @statement: routine_statements
+-- The server adds a statement to its routine only while it keeps the current statement of the thread; otherwise the sums stay 0
+SELECT 'notChecked' AS result, 'The performance_schema consumer events_statements_current is off (the default of MariaDB): the server does not add up what the statements of a routine do' AS reason
+FROM performance_schema.setup_consumers
+WHERE NAME = 'events_statements_current' AND ENABLED = 'NO'
+UNION ALL
+SELECT 'notChecked', 'The performance_schema consumer thread_instrumentation is off: the server does not add up what the statements of a routine do'
+FROM performance_schema.setup_consumers
+WHERE NAME = 'thread_instrumentation' AND ENABLED = 'NO'
+UNION ALL
+SELECT IF(ENABLED = 'NO', 'notChecked', 'incomplete'),
+       CONCAT('The performance_schema instrument statement/sp/stmt is ', IF(ENABLED = 'NO', 'off: the statements of a routine are not counted', 'not timed: statements_duration_ms is too low'))
+FROM performance_schema.setup_instruments
+WHERE NAME = 'statement/sp/stmt' AND (ENABLED = 'NO' OR TIMED = 'NO')
 -- @statement: waits
 SELECT 'incomplete' AS result, CONCAT(COUNT(*), ' wait instruments are off, so their waits are not counted: ',
        GROUP_CONCAT(DISTINCT SUBSTRING_INDEX(NAME, '/', 3) ORDER BY NAME SEPARATOR ', ')) AS reason
@@ -186,6 +219,15 @@ UNION ALL
 SELECT 'notChecked', 'The performance_schema consumer global_instrumentation is off: nothing is recorded'
 FROM performance_schema.setup_consumers
 WHERE NAME = 'global_instrumentation' AND ENABLED = 'NO'
+UNION ALL
+SELECT 'notChecked', CONCAT('performance_schema.setup_objects leaves out ', COALESCE(${table}, ${schema}, DATABASE()), ': index use is not counted')
+FROM DUAL
+WHERE COALESCE((SELECT o.ENABLED FROM performance_schema.setup_objects o
+                WHERE o.OBJECT_TYPE = 'TABLE'
+                  AND ((o.OBJECT_SCHEMA = COALESCE(${schema}, IF(LOCATE('.', COALESCE(${table}, '')) > 0, SUBSTRING_INDEX(${table}, '.', 1), DATABASE()))
+                        AND o.OBJECT_NAME IN (SUBSTRING_INDEX(COALESCE(${table}, '%'), '.', -1), '%'))
+                       OR (o.OBJECT_SCHEMA = '%' AND o.OBJECT_NAME = '%'))
+                ORDER BY o.OBJECT_SCHEMA = '%', o.OBJECT_NAME = '%' LIMIT 1), 'NO') = 'NO'
 -- @statement: metadata_locks
 SELECT 'notChecked' AS result, 'The performance_schema instrument wait/lock/metadata/sql/mdl is off: metadata locks are not recorded' AS reason
 FROM performance_schema.setup_instruments
