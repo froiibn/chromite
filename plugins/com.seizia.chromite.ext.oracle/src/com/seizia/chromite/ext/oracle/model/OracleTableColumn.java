@@ -20,7 +20,9 @@ package com.seizia.chromite.ext.oracle.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.oracle.data.OracleTimestampConverter;
 import com.seizia.chromite.model.*;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
@@ -66,10 +68,12 @@ import java.util.regex.Pattern;
  *   "데이터베이스가 만드는 열").
  * - 2026-12-26 Chromite: the columns of the primary key get the key icon ({@link #isInUniqueKey}, task 757,
  *   docs/chromite/column-key-icons.md).
+ * - 2026-12-28 Chromite: a date that Oracle does not have or counts as another day is refused ({@link #checkWrittenValue}). The
+ *   driver stored bytes that are no date, or another day (task 968, docs/chromite/bc-dates.md "다른 달력의 날짜").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
-    DBSAttributeGenerated, JDBCColumnKeyType
+    DBSAttributeGenerated, DBSAttributeValueGuard, JDBCColumnKeyType
 {
 
     // Length qualifier of VARCHAR2(n CHAR) and CHAR(n CHAR)
@@ -284,6 +288,13 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @Override
     public boolean isGeneratedAlways() {
         return virtual || identity == OracleTableColumnIdentity.GENERATED_ALWAYS;
+    }
+
+    @Override
+    public void checkWrittenValue(@Nullable Object value) throws DBCException {
+        if (value != null && getDataKind() == DBPDataKind.DATETIME && !OracleTimestampConverter.isOracleDate(value, getTypeID())) {
+            throw DBValueFormatting.getOtherCalendarError(value, this);
+        }
     }
 
     public static class CommentLoadValidator implements IPropertyCacheValidator<OracleTableColumn> {

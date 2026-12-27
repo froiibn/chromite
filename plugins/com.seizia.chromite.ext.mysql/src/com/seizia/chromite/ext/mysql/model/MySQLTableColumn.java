@@ -31,6 +31,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.gis.GisAttribute;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
@@ -80,6 +81,7 @@ import java.util.Map;
  * - 2026-12-28 숫자 열에 넣는 숫자가 아닌 글자도 거절함: 그런 서버는 앞의 숫자만 저장한다 (작업 952, 같은 문서 "숫자 뒤에 남는 글자")
  * - 2026-12-28 FLOAT이 반올림되어 온다는 것과 저장된 값을 읽는 글을 알려 줌({@link DBSAttributeRounded}) (작업 931,
  *   docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
+ * - 2026-12-28 기원전 날짜를 거절함: 서기 날짜로 저장되었다 (작업 968, docs/chromite/bc-dates.md "다른 달력의 날짜")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
@@ -290,6 +292,9 @@ public class MySQLTableColumn
             (getTypeID() != Types.BIT || CommonUtils.toInt(getPrecision(), 1) <= 1)
         ) {
             throw DBValueFormatting.getNotBoundError(value, this);
+        }
+        if (value != null && getTypeID() != Types.TIME && getDataKind() == DBPDataKind.DATETIME && !DateTimeDataFormatter.isGregorianDay(value)) {
+            throw DBValueFormatting.getOtherCalendarError(value, this);
         }
     }
 

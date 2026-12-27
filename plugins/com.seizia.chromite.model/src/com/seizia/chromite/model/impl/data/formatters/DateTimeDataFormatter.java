@@ -65,6 +65,8 @@ import java.util.TimeZone;
  * - 2026-12-28 Chromite: a text that names no date is not read. 30 February became the 28th, and a text after the date was
  *   ignored. A text shown in the zone of the options is read in it ({@link #toInstantInZone}), a day before 1582 is shown in it
  *   (task 941, docs/chromite/date-input.md).
+ * - 2026-12-28 Chromite: what the columns of a database need to refuse a day that its calendar does not have
+ *   (task 968, docs/chromite/bc-dates.md "다른 달력의 날짜").
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -78,6 +80,8 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
 
     // Some days into the year 1 in every time zone: a quick test before the calendar's
     private static final long YEAR_ONE = -62_135_000_000_000L;
+    // Later than 15 October 1582 in every time zone: java.util.Date has the Gregorian calendar from there on
+    private static final long GREGORIAN = -12_219_000_000_000L;
 
     private String pattern;
     private Locale locale;
@@ -116,6 +120,41 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
             return date.getTime() < YEAR_ONE && toCalendar(date).get(Calendar.ERA) == GregorianCalendar.BC;
         }
         return value instanceof TemporalAccessor temporal && temporal.isSupported(ChronoField.YEAR) && temporal.get(ChronoField.YEAR) < 1;
+    }
+
+    /**
+     * Whether a date is 29 February. java.util.Date has more of them than java.time: it has the Julian calendar before 1582.
+     */
+    public static boolean isLeapDay(@Nullable Object value) {
+        if (value instanceof Date date) {
+            Calendar calendar = toCalendar(date);
+            return calendar.get(Calendar.MONTH) == Calendar.FEBRUARY && calendar.get(Calendar.DAY_OF_MONTH) == 29;
+        }
+        return value instanceof TemporalAccessor temporal && temporal.isSupported(ChronoField.EPOCH_DAY)
+            && temporal.get(ChronoField.MONTH_OF_YEAR) == 2 && temporal.get(ChronoField.DAY_OF_MONTH) == 29;
+    }
+
+    /**
+     * Whether a server that counts all days from the year 1 on in the Gregorian calendar has the day of a value, in a column
+     * without an offset. True for what is no date.
+     */
+    public static boolean isGregorianDay(@Nullable Object value) {
+        Object local = toLocalValue(value);
+        if (local instanceof Date date && date.getTime() > GREGORIAN) {
+            return true;
+        }
+        return !isBC(local) && !(local instanceof Date date && isLeapDay(date) && !Year.isLeap(toCalendar(date).get(Calendar.YEAR)));
+    }
+
+    /**
+     * The value that a column without an offset gets: the wall time in the JVM's zone for a value with an offset.
+     */
+    @Nullable
+    public static Object toLocalValue(@Nullable Object value) {
+        if (value instanceof ZonedDateTime zoned) {
+            return toTimestamp(zoned.toOffsetDateTime());
+        }
+        return value instanceof OffsetDateTime dateTime ? toTimestamp(dateTime) : value;
     }
 
     /**
