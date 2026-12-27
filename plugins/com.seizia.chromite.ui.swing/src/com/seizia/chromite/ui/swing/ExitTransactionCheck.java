@@ -131,6 +131,8 @@ import java.util.function.Function;
  *   docs/chromite/ai-agent.md "연결이 끊긴 호출")
  * - 2026-12-27 고른 커밋이나 롤백이 실패한 까닭을 오류 창의 첫 줄 아래에 보임({@link SwingIdleTransactionService#describeFailedEnd}). 에이전트의
  *   트랜잭션은 드라이버의 오류만 보임: 그 예외의 글은 모델이 읽는 영어다 (작업 901, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
+ * - 2026-12-27 커밋하다 연결이 끊긴 세션의 버리기 질문이 커밋을 보내기 전의 줄을 보임. 그때는 기록이 끝나 있어, 데이터 변경이 있던 트랜잭션을
+ *   "잠금 유지 또는 명시적으로 시작함"이라고 했다 (작업 902, docs/chromite/transactions.md "답이 오지 않은 커밋")
  */
 final class ExitTransactionCheck {
 
@@ -304,7 +306,7 @@ final class ExitTransactionCheck {
         List<DBCExecutionContext> live = new ArrayList<>(active);
         live.removeAll(lost);
         if (live.isEmpty() && agentActive.isEmpty()) {
-            return confirmDiscard(parent, lost, ConnectionMessages.lost_txn_message);
+            return confirmDiscard(parent, lost, describe(lost), ConnectionMessages.lost_txn_message);
         }
         Set<String> names = new LinkedHashSet<>(describe(live));
         for (DBPDataSourceContainer container : agentActive) {
@@ -322,6 +324,8 @@ final class ExitTransactionCheck {
         }
         boolean commit = answer == 0;
         for (DBCExecutionContext context : live) {
+            // Read before it ends: when the connection is lost meanwhile, the query manager has no open transaction any more
+            List<String> described = describe(List.of(context));
             try {
                 ProgressDialog.runTask(UpdateMessages.exit_txn_progress, monitor -> {
                     try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "End active transaction")) { //$NON-NLS-1$
@@ -333,7 +337,9 @@ final class ExitTransactionCheck {
                 if (DBExecUtils.isConnectionLost(context.getDataSource(), e)) {
                     // The session was lost although the check did not tell (no answer in time, or lost since)
                     log.debug("The session of " + context.getDataSource().getContainer().getName() + " was lost: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
-                    if (!confirmDiscard(parent, List.of(context), commit ? ConnectionMessages.lost_txn_commit_message : ConnectionMessages.lost_txn_message)) {
+                    if (!confirmDiscard(parent, List.of(context), described,
+                        commit ? ConnectionMessages.lost_txn_commit_message : ConnectionMessages.lost_txn_message)
+                    ) {
                         return false;
                     }
                     continue;
@@ -380,13 +386,19 @@ final class ExitTransactionCheck {
     /**
      * Asks Discard / Cancel for sessions whose connection was lost, and on Discard records that their transactions ended.
      *
-     * @param message {@code {0}} = the list of the sessions
+     * @param described the sessions as {@link #describe} lists them
+     * @param message   {@code {0}} = that list
      * @return true when they were discarded
      */
-    private static boolean confirmDiscard(@Nullable Component parent, @NotNull List<DBCExecutionContext> lost, @NotNull String message) {
+    private static boolean confirmDiscard(
+        @Nullable Component parent,
+        @NotNull List<DBCExecutionContext> lost,
+        @NotNull List<String> described,
+        @NotNull String message
+    ) {
         String[] options = {ConnectionMessages.lost_txn_discard, CoreMessages.common_cancel};
         int answer = JOptionPane.showOptionDialog(parent,
-            NLS.bind(message, String.join("\n", describe(lost))), //$NON-NLS-1$
+            NLS.bind(message, String.join("\n", described)), //$NON-NLS-1$
             UpdateMessages.exit_txn_title, JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]);
         if (answer != 0) {
             return false;
