@@ -75,17 +75,23 @@ import java.util.Map;
  *   만들어졌다 (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  * - 2026-12-27 정수와 비트 열에 들어가지 않는 수를 거절함({@link #checkWrittenValue}). 서버는 strict 모드가 아니거나 INSERT IGNORE이면 가장
  *   가까운 값을 말없이 저장한다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 FLOAT이 반올림되어 온다는 것과 저장된 값을 읽는 글을 알려 줌({@link DBSAttributeRounded}) (작업 931,
+ *   docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
     implements DBSTableColumn, DBPScriptObject, DBSTypedObjectExt3, DBPNamedObject2, DBPOrderedObject, GisAttribute, DBSDescriptionEditable,
-    DBSAttributeGenerated, DBSAttributeCollation, DBSAttributeValueGuard
+    DBSAttributeGenerated, DBSAttributeCollation, DBSAttributeRounded, DBSAttributeValueGuard
 {
     private static final Log log = Log.getLog(MySQLTableColumn.class);
 
     // Two names of one character set: servers before MySQL 8.0.29 and MariaDB 10.6 give their collations with the old one
     private static final String CHARSET_UTF8 = "utf8"; //$NON-NLS-1$
     private static final String CHARSET_UTF8MB3 = "utf8mb3"; //$NON-NLS-1$
+
+    private static final String TYPE_FLOAT = "float"; //$NON-NLS-1$
+    // More than the half of the sixth digit that a FLOAT is rounded by when it is sent
+    private static final double FLOAT_ROUNDING = 1e-5;
 
     public enum KeyType implements JDBCColumnKeyType {
         PRI,
@@ -276,6 +282,29 @@ public class MySQLTableColumn
         ) {
             throw DBValueFormatting.getOutOfRangeError(value, getName(), this);
         }
+    }
+
+    /**
+     * The server sends a FLOAT with six digits: 1234567 and 1234570 look the same. FLOAT(M,D) comes with all it stores.
+     */
+    @Override
+    public boolean isRoundedInResults() {
+        return TYPE_FLOAT.equalsIgnoreCase(getTypeName()) && CommonUtils.toInt(getScale()) == 0;
+    }
+
+    // A range, so that the index is used. MySQL finds nothing up to a bound that no FLOAT can be
+    @NotNull
+    @Override
+    public String getRoundedCondition(@NotNull Number value) {
+        double margin = Math.abs(value.doubleValue()) * FLOAT_ROUNDING + Float.MIN_VALUE;
+        return "BETWEEN " + Math.max(value.doubleValue() - margin, -Float.MAX_VALUE)
+            + " AND " + Math.min(value.doubleValue() + margin, Float.MAX_VALUE);
+    }
+
+    @NotNull
+    @Override
+    public String getStoredValueExpression(@NotNull String columnName) {
+        return columnName + " + 0e0";
     }
 
     /**

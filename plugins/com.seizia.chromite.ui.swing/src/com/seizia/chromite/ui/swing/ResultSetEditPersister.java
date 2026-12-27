@@ -42,6 +42,7 @@ import com.seizia.chromite.model.data.resultset.DBDDataStatementInfo;
 import com.seizia.chromite.model.data.resultset.DBDResultSetDataUpdater;
 import com.seizia.chromite.model.data.resultset.DataUpdaterJob;
 import com.seizia.chromite.model.data.resultset.ResultSetSaveSettings;
+import com.seizia.chromite.model.data.resultset.StoredRowKey;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.DBCException;
@@ -201,6 +202,8 @@ import java.util.stream.Stream;
  *   (작업 819, docs/chromite/swing-grid-editing.md "파티션과 상속하는 테이블")
  * - 2026-12-27 저장되지 않은 행과 저장되었는지 알 수 없는 행을 저장된 행과 나누어 넘김({@link Outcome#notSaved}). 그런 행이 있으면 저장하고 커밋의
  *   커밋을 하지 않는다 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
+ * - 2026-12-28 저장한 행을 다시 읽을 때 반올림되어 보이는 키를 저장된 값으로 바꿈({@link StoredRowKey}). 똑같이 보이는 다른 행의 값이 표에
+ *   들어왔다 (작업 931, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -1148,24 +1151,20 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         DBDAttributeBinding[] bindings = model.getAttributes();
         // Key values are read in the EDT, where the rows live
         List<ResultSetEditModel.Row> keyedRows = new ArrayList<>();
-        List<DBDDataFilter> filters = new ArrayList<>();
+        List<List<DBDAttributeValue>> keys = new ArrayList<>();
         for (ResultSetEditModel.Row row : rows) {
-            List<DBDAttributeConstraint> constraints = new ArrayList<>();
+            List<DBDAttributeValue> key = new ArrayList<>();
             for (DBDAttributeBinding keyAttribute : identifier.getAttributes()) {
                 Object keyValue = model.getCellValue(keyAttribute, row);
                 if (DBUtils.isNullValue(keyValue)) {
-                    constraints = null;
+                    key = null;
                     break;
                 }
-                DBDAttributeConstraint constraint = new DBDAttributeConstraint(keyAttribute);
-                constraint.setOperator(DBCLogicalOperator.EQUALS);
-                constraint.setValue(keyValue);
-                constraint.setRowKey(true);
-                constraints.add(constraint);
+                key.add(new DBDAttributeValue(keyAttribute, keyValue));
             }
-            if (constraints != null) {
+            if (key != null) {
                 keyedRows.add(row);
-                filters.add(new DBDDataFilter(constraints));
+                keys.add(key);
             }
         }
         if (keyedRows.isEmpty()) {
@@ -1180,8 +1179,22 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                      SessionStatementGuard guard = SessionStatementGuard.begin(session)) {
                     AbstractExecutionSource source = new AbstractExecutionSource(dataContainer, context, model);
                     for (int i = 0; i < keyedRows.size(); i++) {
+                        List<DBDAttributeValue> key = StoredRowKey.find(session, entity, keys.get(i));
+                        if (key == null) {
+                            // Another row looks the same
+                            continue;
+                        }
+                        List<DBDAttributeConstraint> constraints = new ArrayList<>();
+                        for (DBDAttributeValue value : key) {
+                            DBDAttributeConstraint constraint = new DBDAttributeConstraint((DBDAttributeBinding) value.getAttribute());
+                            constraint.setOperator(DBCLogicalOperator.EQUALS);
+                            constraint.setValue(value.getValue());
+                            constraint.setRowKey(true);
+                            constraints.add(constraint);
+                        }
                         DisplayRowReceiver receiver = new DisplayRowReceiver(bindings);
-                        dataContainer.readData(source, session, receiver, filters.get(i), 0, 0, DBSDataContainer.FLAG_REFRESH, 0);
+                        dataContainer.readData(
+                            source, session, receiver, new DBDDataFilter(constraints), 0, 0, DBSDataContainer.FLAG_REFRESH, 0);
                         // Several rows: the key does not identify the row (or a join repeats it), so none is known to be it
                         if (receiver.rowCount == 1) {
                             refreshed.put(keyedRows.get(i), new Object[][]{receiver.getRowValues(), receiver.display});

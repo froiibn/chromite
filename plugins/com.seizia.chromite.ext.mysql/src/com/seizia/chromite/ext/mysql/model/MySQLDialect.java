@@ -42,6 +42,7 @@ import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateFact
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateNode;
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateSet;
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicatesCondition;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
@@ -100,6 +101,8 @@ import java.util.regex.Pattern;
  *   찾지 못했다(작업 864, docs/chromite/model-fixes.md "MySQL·MariaDB 문자열의 물음표 앞 역슬래시").
  * - 2026-12-27 Chromite: {@link #isBackslashPlainInBackticks}: 역따옴표 이름의 역슬래시는 보통 글자(작업 872, docs/chromite/model-fixes.md
  *   "SQL 포맷터와 역슬래시").
+ * - 2026-12-28 Chromite: {@link #getRowKeyOperand}: FLOAT 키의 리터럴을 저장된 수의 자릿수로 씀(작업 931, docs/chromite/swing-grid-editing.md
+ *   "FLOAT 키로 찾는 행").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -716,6 +719,24 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         } else {
             return super.getTypeCastClause(attribute, expression, isInCondition, exprIsAttrRef);
         }
+    }
+
+    /**
+     * The server compares a FLOAT as a double, and 0.1 as one is another number than the 0.1 of a FLOAT. The literal gets the
+     * digits of the stored number (a parameter: {@code MySQLNumberValueHandler}).
+     */
+    @NotNull
+    @Override
+    public String getRowKeyOperand(@NotNull DBSAttributeBase attribute, @NotNull String expression, @NotNull Object value) {
+        if (attribute.getTypeID() == Types.REAL && CommonUtils.toInt(attribute.getScale()) == 0
+            && value instanceof Number number && !expression.contains("?")
+        ) {
+            double stored = number.floatValue();
+            if (stored != number.doubleValue() || value instanceof Float) {
+                return String.valueOf(stored);
+            }
+        }
+        return super.getRowKeyOperand(attribute, expression, value);
     }
 
     @NotNull

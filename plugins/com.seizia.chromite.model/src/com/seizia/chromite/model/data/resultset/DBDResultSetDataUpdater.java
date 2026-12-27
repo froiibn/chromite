@@ -117,6 +117,8 @@ import java.util.StringJoiner;
  *   스크립트의 읽기)이 그런 키 때문에 실패하면 그 오류 대신 키의 오류를 알림({@link #findKeyError}) (작업 828, 같은 문서)
  * - 2026-12-27 오류 없이 끝난 문장의 행이 저장되었는지 확인함({@link SavedRowCheck}). 0행을 바꾼 문장도 저장된 것으로 넘겨, 화면이 서버에 없는
  *   값을 저장된 것으로 보였다 (작업 930, 같은 문서 "행을 바꾸지 못한 저장")
+ * - 2026-12-28 반올림되어 보이는 키는 첫 문장 앞에서 저장된 값으로 바꿈({@link #findStoredKeys}). MySQL·MariaDB의 FLOAT 키로 고치거나 지우면
+ *   똑같이 보이는 다른 행이 바뀌거나 지워졌다 (작업 931, 같은 문서 "FLOAT 키로 찾는 행")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -633,6 +635,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         try {
             if (!generateScript) {
                 try {
+                    findStoredKeys(session);
+                    if (monitor.isCanceled()) {
+                        return cancelStatements(session, false);
+                    }
                     beforeStatements(session);
                 } catch (DBException | RuntimeException e) {
                     DBException keyError = findKeyError(session);
@@ -906,6 +912,32 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         // Notify rsv container about statement execute
         this.notifyContainer(bs);
         return bs;
+    }
+
+    /**
+     * Replaces the key values that the result set shows rounded with the stored ones, before the first statement: a row that the
+     * save changes or adds must not be taken for the row of a later one.
+     */
+    private void findStoredKeys(@NotNull DBCSession session) throws DBException {
+        for (List<T> statements : List.of(deleteStatements, updateStatements)) {
+            for (T statement : statements) {
+                if (session.getProgressMonitor().isCanceled()) {
+                    return;
+                }
+                if (statement.isCascade()) {
+                    // Read by the planner with its row
+                    continue;
+                }
+                List<DBDAttributeValue> key = statement.getKeyAttributes();
+                List<DBDAttributeValue> stored = StoredRowKey.find(session, statement.getEntity(), key);
+                if (stored == null) {
+                    throw StoredRowKey.refuse(statement.getEntity(), key);
+                }
+                for (int i = 0; i < key.size(); i++) {
+                    key.set(i, stored.get(i));
+                }
+            }
+        }
     }
 
     /**

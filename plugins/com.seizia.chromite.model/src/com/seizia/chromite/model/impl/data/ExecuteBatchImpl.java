@@ -67,6 +67,8 @@ import java.util.Map;
  * - 2026-12-27 Chromite: 한 행씩 실행할 때 문장 자신의 행 수를 문장에게 물음({@link DBCStatement#readOwnUpdateCount}). SQL Server는 트리거의 행 수를
  *   먼저 알려 그 수가 문장의 것으로 쓰였고, 그 뒤에 온 트리거의 오류는 아무도 읽지 않아 되돌려진 행이 저장된 것으로 보였다 (작업 930,
  *   docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
+ * - 2026-12-28 Chromite: 스크립트의 키 리터럴은 방언이 매개 변수를 그대로 둘 때도 방언에 물음. MySQL의 FLOAT 키는 리터럴만 바뀐다 (작업 931,
+ *   docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -391,13 +393,13 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                         rowValues[paramIndex],
                         DBDDisplayFormat.NATIVE,
                         false);
-                    if (!DBUtils.isNullValue(rowValues[paramIndex])) {
+                    if (paramIndex >= getWrittenAttributeCount() && !DBUtils.isNullValue(rowValues[paramIndex])) {
                         // A key is compared by the rules of its column (CAST(? AS varchar(8000))). The dialect may have a
                         // shorter form for a literal
                         SQLDialect dialect = session.getDataSource().getSQLDialect();
                         String operand = dialect.getRowKeyOperand(attributes[paramIndex], "?", rowValues[paramIndex]);
                         int prefix = operand.indexOf('?');
-                        if (operand.length() > 1 && queryString.startsWith(operand, i - prefix)) {
+                        if (prefix >= 0 && queryString.startsWith(operand, i - prefix)) {
                             formatted.setLength(formatted.length() - prefix);
                             paramValue = dialect.getRowKeyOperand(attributes[paramIndex], paramValue, rowValues[paramIndex]);
                             i += operand.length() - prefix - 1;
