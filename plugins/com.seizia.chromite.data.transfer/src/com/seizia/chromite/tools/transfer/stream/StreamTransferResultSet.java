@@ -53,6 +53,8 @@ import java.util.stream.Collectors;
  * - 2026-12-28 일이나 월이 먼저인 형식으로 읽지 못한 숫자 날짜는 서버에 보내지 않고 거절함. 서버가 일과 월을 바꿔 읽을 수 있다. 시각이 없는 날짜는
  *   시간대를 바꾸지 않음
  *   (작업 941, docs/chromite/date-input.md)
+ * - 2026-12-28 java.util.Date에 없는 시각(서머타임이 건너뛴 02:30)을 LocalDateTime으로 넘김. 한 시간 뒤의 시각으로 들어갔다
+ *   (작업 983, docs/chromite/missing-times.md)
  */
 public class StreamTransferResultSet implements DBCResultSet {
 
@@ -143,12 +145,15 @@ public class StreamTransferResultSet implements DBCResultSet {
         }
     }
 
+    /**
+     * @return a Timestamp, or a LocalDateTime for a time that java.util.Date does not have
+     */
     @NotNull
-    private Timestamp toLocalTimestamp(@NotNull TemporalAccessor ta) {
+    private Object toLocalTimestamp(@NotNull TemporalAccessor ta) {
         if (!ta.isSupported(ChronoField.NANO_OF_SECOND)) {
             log.debug("No time present in datetime string, defaulting to the start of the day");
             // In every zone the same day: moved to another zone it could become the day before
-            return Timestamp.valueOf(LocalDate.from(ta).atStartOfDay());
+            return toTimestamp(LocalDate.from(ta).atStartOfDay());
         }
         LocalDateTime localDT = LocalDateTime.from(ta);
         if (dateTimeZoneId != null) {
@@ -161,7 +166,12 @@ public class StreamTransferResultSet implements DBCResultSet {
         }
         // We use java.sql.Timestamp.valueOf because classic date/time conversion turns "pre-historic" Gregorian
         // dates into incorrect SQL timestamps (in Julian calendar). E.g. 0001-01-01->0001-01-03
-        return Timestamp.valueOf(localDT);
+        return toTimestamp(localDT);
+    }
+
+    @NotNull
+    private static Object toTimestamp(@NotNull LocalDateTime dateTime) {
+        return DateTimeDataFormatter.isInJavaCalendar(dateTime) ? Timestamp.valueOf(dateTime) : dateTime;
     }
 
     @Override

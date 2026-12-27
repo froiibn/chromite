@@ -26,6 +26,7 @@ import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
@@ -47,6 +48,10 @@ import java.util.Locale;
  * DbUnit is a framework for populating a database with test data before
  * running an integration test. This export uses the format used by FlatXmlDataSet/ReplacementDataSet
  * described at http://dbunit.sourceforge.net/components.html
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: java.util.Date에 없는 시각을 화면의 형식이 아니라 다른 시각과 같은 형식으로 씀
+ *   (작업 983, docs/chromite/missing-times.md)
  */
 public class DataExporterDbUnit extends StreamExporterAbstract {
 
@@ -147,6 +152,8 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
                 } catch (Exception e) {
                     out.write(columnValue.toString());
                 }
+            } else if (isMissingTime(columnValue)) {
+                out.write(DateTimeDataFormatter.toText(columnValue));
             } else if (columnValue instanceof DBDContent) {
                 // Content
                 // Inline textual content and handle binaries in some special way
