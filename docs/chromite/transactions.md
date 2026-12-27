@@ -2659,6 +2659,8 @@ SQL Server 전용이고 Oracle의 첫 DML 실패를 못 다룬다.
 - 예외(영어): "Not committed: an earlier error aborted the transaction, and the database would roll it back instead of committing it. Nothing was sent.
   Only a rollback ends an aborted transaction." 거절 뒤의 상태는 말하지 않는다: 개체 편집기 저장(`AbstractCommandContext`)은 실패하면 스스로 롤백한다(앱 변경
   #230의 결정).
+  화면에서는 `ErrorText`가 이 글을 화면 언어로 바꾼다(`error_commit_aborted`, 2026-12-27 작업 891). 한국어: "커밋하지 않았습니다. 앞선 오류로 트랜잭션이 중단되어, 커밋을 보내면
+  DB가 롤백합니다. 그래서 아무것도 보내지 않았습니다. 중단된 트랜잭션은 롤백해야만 끝납니다." 로그, 작업 기록 파일, Chromite Agent의 답은 영어 그대로다.
 - Chromite Agent 원자 호출(영어): "Not committed: an error aborted the call's transaction, so none of its work was kept (rolled back)."
 - 문장 출력(`ModelMessages.model_jdbc_aborted_transaction_rolled_back`): "An earlier error had aborted the transaction: the database rolled it back. Nothing was
   committed." / "앞선 오류로 중단된 트랜잭션이라 DB가 롤백했습니다. 커밋된 것은 없습니다."
@@ -3099,3 +3101,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 에이전트의 바꾸기, 커밋 중 연결이 끊긴 때의 오류 창
 - 2026-12-27 서버가 멈춘 문장을 끊긴 연결로 읽지 않음(작업 879, `chromite/task-879-mariadb-timeout-not-lost`, "답이 오지 않은 커밋"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 일부만 적용된 디자이너 저장·개체 변경·유지 관리 명령의 오류 창, 쿼리 기록의 트랜잭션 표시, Chromite Agent의 테이블 복사
+- 2026-12-27 보내지 않은 커밋의 까닭을 화면 언어로 보임(작업 891, `chromite/task-891-aborted-commit-text`, "기록과 서버가 다를 때"의 새 글). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 오류 창, 쿼리 메시지, 데이터베이스 작업의 마지막 결과
