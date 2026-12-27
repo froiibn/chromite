@@ -22,12 +22,8 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBPSystemObject;
 import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.edit.DBEPersistAction;
-import com.seizia.chromite.model.exec.DBCExecutionContext;
-import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -68,7 +64,6 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
@@ -81,10 +76,7 @@ import java.util.Objects;
  *     <li>CE에는 스키마 비교가 없다(SWT {@code cmp.simple.ui}의 "Simple compare"는 객체 속성 보고서일 뿐 스크립트가 없음).
  *     비교와 스크립트는 모델 번들 {@code cmp.simple}의 {@link SchemaComparer}, {@link SchemaScriptGenerator}가 하고(UI 없음),
  *     이 화면은 고르기·결과·DDL 보기만 한다. 배치는 SSMS·DataGrip의 비교 창처럼 위에 원본·대상, 가운데 차이 트리, 아래 두 DDL이다.</li>
- *     <li>고르기: 연결 → 데이터베이스 → 스키마. 모델 계층 구조({@link DBSObjectContainer#getPrimaryChildType})로 단계를 정하므로
- *     카탈로그만 있는 DB(MySQL), 스키마만 있는 DB(Oracle), 둘 다 있는 DB(SQL Server, PostgreSQL), 둘 다 없는 DB(SQLite)를 같은 코드로 다룬다.
- *     연결되지 않은 연결은 고를 때 연결한다(모달 진행 대화상자, 비밀번호 질문 가능). 처음 값은 Object Explorer에서 고른 노드의
- *     연결·데이터베이스·스키마, 없으면 연결의 기본값이다.</li>
+ *     <li>고르기({@link CompareSidePicker}): 처음 값은 Object Explorer에서 고른 노드의 연결·데이터베이스·스키마, 없으면 연결의 기본값이다.</li>
  *     <li>결과 트리: 원본에만, 대상에만, 다름 세 묶음. 확인란을 누르거나 Space로 스크립트에 넣을 항목을 고른다. 대상에만 있는 항목(DROP)은
  *     처음에 꺼져 있다({@link SchemaCompareItem}). 항목을 고르면 그 객체(열·키는 그 테이블)의 원본·대상 DDL을 나란히 보이고 다른 줄을
  *     칠한다(텍스트 비교와 함께 쓰는 {@link TextDiffView}, 줄 앞뒤 공백 무시). 같은 종류 DB면 원본 DDL의 스키마 이름을 대상 이름으로 바꿔 보인다(비교와 같은 기준).</li>
@@ -111,6 +103,7 @@ import java.util.Objects;
  * - 2026-12-20 설명 차이: 값을 따옴표 안에 한 줄로(줄바꿈은 공백, 긴 설명은 잘라) 보임. 자식이 있는 항목의 자기 차이(테이블의 설명)도
  *   확인란이 고르는 것에 넣음({@link #isFullySelected}) (작업 607, docs/chromite/schema-compare.md "설명")
  * - 2026-12-21 차이 값의 긴 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-27 고르기를 데이터 비교와 함께 쓰는 {@link CompareSidePicker}로 옮김 (작업 833, docs/chromite/data-compare.md)
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -122,19 +115,9 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
 
     private static int documentCounter;
 
-    /**
-     * A database or schema in a picker.
-     */
-    private record Choice(@NotNull DBSObjectContainer container) {
-        @Override
-        public String toString() {
-            return container.getName();
-        }
-    }
-
     private final ObjectExplorerPanel.QueryWindows host;
-    private final SidePicker sourcePicker = new SidePicker();
-    private final SidePicker targetPicker = new SidePicker();
+    private final CompareSidePicker sourcePicker = new CompareSidePicker(false, this::clearResult, this::showError);
+    private final CompareSidePicker targetPicker = new CompareSidePicker(false, this::clearResult, this::showError);
     private final JButton generateButton = new JButton(CompareMessages.compare_generate);
     private final JLabel statusLabel = new JLabel(CompareMessages.compare_hint);
     private final DefaultMutableTreeNode treeRoot = new DefaultMutableTreeNode();
@@ -239,7 +222,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         add(statusBar, BorderLayout.SOUTH);
 
         if (initial != null) {
-            SwingUtilities.invokeLater(() -> sourcePicker.select(initial));
+            SwingUtilities.invokeLater(() -> sourcePicker.select(initial, null));
         }
     }
 
@@ -247,7 +230,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
      * The database or schema of the node or of its nearest ancestor that is one.
      */
     @Nullable
-    private static DBSObjectContainer findContainer(@Nullable DBNNode node) {
+    static DBSObjectContainer findContainer(@Nullable DBNNode node) {
         for (DBNNode current = node; current != null; current = current.getParentNode()) {
             if (current instanceof DBSWrapper wrapper && (wrapper.getObject() instanceof DBSSchema || wrapper.getObject() instanceof DBSCatalog)) {
                 return (DBSObjectContainer) wrapper.getObject();
@@ -260,246 +243,14 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         return null;
     }
 
-    //////////////////////////////////////////////////////////
-    // Pickers
-
-    /**
-     * Connection, database and schema of one side.
-     */
-    private final class SidePicker {
-        private final JComboBox<DBPDataSourceContainer> connectionCombo = new JComboBox<>();
-        private final JComboBox<Choice> databaseCombo = new JComboBox<>();
-        private final JComboBox<Choice> schemaCombo = new JComboBox<>();
-        @Nullable
-        private DBSObjectContainer root;
-        private boolean updating;
-
-        SidePicker() {
-            connectionCombo.addItem(null);
-            DBPProject project = DBWorkbench.getPlatform().getWorkspace().getActiveProject();
-            if (project != null) {
-                for (DBPDataSourceContainer container : project.getDataSourceRegistry().getDataSources()) {
-                    connectionCombo.addItem(container);
-                }
-            }
-            connectionCombo.setRenderer(new DefaultListCellRenderer() {
-                @Override
-                public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
-                    super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-                    setText(value instanceof DBPDataSourceContainer container ? container.getName() : CompareMessages.compare_choose_connection);
-                    return this;
-                }
-            });
-            for (JComboBox<?> combo : List.of(connectionCombo, databaseCombo, schemaCombo)) {
-                combo.setPreferredSize(new Dimension(UIScale.scale(200), combo.getPreferredSize().height));
-            }
-            databaseCombo.setEnabled(false);
-            schemaCombo.setEnabled(false);
-            connectionCombo.addActionListener(e -> {
-                if (!updating) {
-                    loadConnection((DBPDataSourceContainer) connectionCombo.getSelectedItem(), null);
-                }
-            });
-            databaseCombo.addActionListener(e -> {
-                if (!updating && databaseCombo.getSelectedItem() instanceof Choice choice) {
-                    loadSchemas(choice.container(), null);
-                }
-            });
-            schemaCombo.addActionListener(e -> clearResult());
-        }
-
-        void addRow(@NotNull JPanel form, int row, @NotNull String label) {
-            GridBagConstraints constraints = new GridBagConstraints();
-            constraints.gridy = row;
-            constraints.anchor = GridBagConstraints.WEST;
-            constraints.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), UIScale.scale(8));
-            constraints.gridx = 0;
-            form.add(new JLabel(label), constraints);
-            constraints.gridx = 1;
-            form.add(connectionCombo, constraints);
-            constraints.gridx = 2;
-            form.add(new JLabel(CompareMessages.compare_label_database), constraints);
-            constraints.gridx = 3;
-            form.add(databaseCombo, constraints);
-            constraints.gridx = 4;
-            form.add(new JLabel(CompareMessages.compare_label_schema), constraints);
-            constraints.gridx = 5;
-            form.add(schemaCombo, constraints);
-        }
-
-        /**
-         * The chosen container: the schema, else the database, else the connection when it has neither.
-         */
-        @Nullable
-        DBSObjectContainer getContainer() {
-            if (schemaCombo.isEnabled()) {
-                return schemaCombo.getSelectedItem() instanceof Choice choice ? choice.container() : null;
-            }
-            if (databaseCombo.isEnabled()) {
-                return databaseCombo.getSelectedItem() instanceof Choice choice ? choice.container() : null;
-            }
-            return root;
-        }
-
-        /**
-         * Chooses a container (Object Explorer selection, Swap): its connection, then its database and schema.
-         */
-        void select(@NotNull DBSObjectContainer container) {
-            DBPDataSource dataSource = container.getDataSource();
-            if (dataSource == null) {
-                return;
-            }
-            updating = true;
-            try {
-                connectionCombo.setSelectedItem(dataSource.getContainer());
-            } finally {
-                updating = false;
-            }
-            loadConnection(dataSource.getContainer(), container);
-        }
-
-        /**
-         * Connects if needed and lists the connection's databases (or schemas).
-         *
-         * @param preferred container to choose, or null for the connection's defaults
-         */
-        private void loadConnection(@Nullable DBPDataSourceContainer connection, @Nullable DBSObjectContainer preferred) {
-            clearResult();
-            root = null;
-            setChoices(databaseCombo, List.of(), null);
-            setChoices(schemaCombo, List.of(), null);
-            if (connection == null) {
-                return;
-            }
-            Level level;
-            try {
-                level = ProgressDialog.runTask(CompareMessages.compare_progress_read, monitor -> readRoot(monitor, connection));
-            } catch (DBException e) {
-                showError(NLS.bind(CompareMessages.compare_read_failed, connection.getName()), e);
-                return;
-            }
-            root = level.parent();
-            if (level.choices() == null) {
-                return;
-            }
-            DBSObjectContainer preferredCatalog = getSelfOrParent(DBSCatalog.class, preferred);
-            DBSObjectContainer preferredSchema = getSelfOrParent(DBSSchema.class, preferred);
-            if (level.catalogs()) {
-                Choice chosen = setChoices(databaseCombo, level.choices(), preferredCatalog != null ? preferredCatalog.getName() : level.defaultName());
-                if (chosen != null) {
-                    loadSchemas(chosen.container(), preferredSchema);
-                }
-            } else {
-                setChoices(schemaCombo, level.choices(), preferredSchema != null ? preferredSchema.getName() : level.defaultName());
-            }
-        }
-
-        private void loadSchemas(@NotNull DBSObjectContainer database, @Nullable DBSObjectContainer preferred) {
-            clearResult();
-            setChoices(schemaCombo, List.of(), null);
-            Level level;
-            try {
-                level = ProgressDialog.runTask(CompareMessages.compare_progress_read, monitor -> readLevel(monitor, database));
-            } catch (DBException e) {
-                showError(NLS.bind(CompareMessages.compare_read_failed, database.getName()), e);
-                return;
-            }
-            if (level.choices() != null) {
-                setChoices(schemaCombo, level.choices(), preferred != null ? preferred.getName() : level.defaultName());
-            }
-        }
-
-        /**
-         * Fills a combo and selects the choice with the name (else the first); a combo without choices is disabled.
-         */
-        @Nullable
-        private Choice setChoices(@NotNull JComboBox<Choice> combo, @NotNull List<Choice> choices, @Nullable String selectName) {
-            updating = true;
-            try {
-                combo.removeAllItems();
-                Choice selected = null;
-                for (Choice choice : choices) {
-                    combo.addItem(choice);
-                    if (selected == null && choice.container().getName().equals(selectName)) {
-                        selected = choice;
-                    }
-                }
-                if (selected == null && !choices.isEmpty()) {
-                    selected = choices.getFirst();
-                }
-                combo.setSelectedItem(selected);
-                combo.setEnabled(!choices.isEmpty());
-                return selected;
-            } finally {
-                updating = false;
-            }
-        }
-    }
-
-    /**
-     * The children of a container that are databases or schemas.
-     *
-     * @param choices     null when the container holds objects itself (no databases or schemas below it)
-     * @param catalogs    the choices are databases (catalogs)
-     * @param defaultName the connection's default database or schema at this level, or null
-     */
-    private record Level(@NotNull DBSObjectContainer parent, @Nullable List<Choice> choices, boolean catalogs, @Nullable String defaultName) {
-    }
-
-    @NotNull
-    private static Level readRoot(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSourceContainer connection) throws DBException {
-        if (!connection.isConnected()) {
-            DBUtils.initDataSource(monitor, connection, null);
-        }
-        DBPDataSource dataSource = connection.getDataSource();
-        if (!connection.isConnected() || !(dataSource instanceof DBSObjectContainer container)) {
-            throw new DBException(NLS.bind(CompareMessages.compare_read_failed, connection.getName()));
-        }
-        return readLevel(monitor, container);
-    }
-
-    @NotNull
-    private static Level readLevel(@NotNull DBRProgressMonitor monitor, @NotNull DBSObjectContainer parent) throws DBException {
-        Class<? extends DBSObject> childType = parent.getPrimaryChildType(monitor);
-        boolean catalogs = childType != null && DBSCatalog.class.isAssignableFrom(childType);
-        if (childType == null || !catalogs && !DBSSchema.class.isAssignableFrom(childType)) {
-            return new Level(parent, null, false, null);
-        }
-        List<Choice> choices = new ArrayList<>();
-        Collection<? extends DBSObject> children = parent.getChildren(monitor);
-        for (DBSObject child : CommonUtils.safeCollection(children)) {
-            if (child instanceof DBSObjectContainer container && (child instanceof DBSCatalog || child instanceof DBSSchema)
-                && !DBUtils.isHiddenObject(child) && !(child instanceof DBPSystemObject system && system.isSystem())) {
-                choices.add(new Choice(container));
-            }
-        }
-        String defaultName = null;
-        DBPDataSource dataSource = parent.getDataSource();
-        DBCExecutionContext context = dataSource == null ? null : DBUtils.getDefaultContext(dataSource, true);
-        DBCExecutionContextDefaults<?, ?> defaults = context == null ? null : context.getContextDefaults();
-        if (defaults != null) {
-            DBSObject current = catalogs ? defaults.getDefaultCatalog() : defaults.getDefaultSchema();
-            defaultName = current == null ? null : current.getName();
-        }
-        return new Level(parent, choices, catalogs, defaultName);
-    }
-
-    @Nullable
-    private static DBSObjectContainer getSelfOrParent(@NotNull Class<? extends DBSObjectContainer> type, @Nullable DBSObject object) {
-        if (object == null) {
-            return null;
-        }
-        return type.isInstance(object) ? type.cast(object) : DBUtils.getParentOfType(type, object);
-    }
-
     private void swap() {
         DBSObjectContainer source = sourcePicker.getContainer();
         DBSObjectContainer target = targetPicker.getContainer();
         if (target != null) {
-            sourcePicker.select(target);
+            sourcePicker.select(target, null);
         }
         if (source != null) {
-            targetPicker.select(source);
+            targetPicker.select(source, null);
         }
     }
 

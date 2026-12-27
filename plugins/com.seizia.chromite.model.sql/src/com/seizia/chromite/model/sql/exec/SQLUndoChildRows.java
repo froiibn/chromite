@@ -66,6 +66,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 768, docs/chromite/undo-script.md "함께 지워지는 행")
+ * - 2026-12-27 행 보안의 거절을 글이 아니라 {@link SQLUndoRefusedException.Reason}으로 앎 (작업 833)
  */
 final class SQLUndoChildRows {
 
@@ -624,7 +625,7 @@ final class SQLUndoChildRows {
             table = node.delete && node.parts.equals(root.parts) ? root.table
                 : root.table.readTable(dataSource.getSQLDialect(), reader, node.parts, !node.delete);
         } catch (SQLUndoRefusedException e) {
-            if (ModelSQLMessages.model_sql_undo_refused_row_security.equals(e.getMessage())) {
+            if (e.getReason() == SQLUndoRefusedException.Reason.ROW_SECURITY) {
                 throw e;
             }
             node.refused = true;

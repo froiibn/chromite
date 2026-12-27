@@ -57,6 +57,7 @@ import java.util.Set;
  *   ({@link #transactional}), 중복을 말없이 처리하는지({@link #conflictActions}) (작업 766)
  * - 2026-12-27 테이블을 가리키는 외래 키({@link #readReferrers})와 자기 참조의 ON DELETE 동작을 읽음. 그런 테이블의 DELETE를 거절하던 것은
  *   {@link SQLUndoChildRows}가 대신함 (작업 768)
+ * - 2026-12-27 거절의 이유를 {@link SQLUndoRefusedException.Reason}으로도 알림. 글은 그대로다 (작업 833)
  */
 abstract class SQLUndoTable {
 
@@ -537,17 +538,24 @@ abstract class SQLUndoTable {
 
     @NotNull
     static SQLUndoRefusedException refuseTable() {
-        return new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_table);
+        return new SQLUndoRefusedException(SQLUndoRefusedException.Reason.TABLE, ModelSQLMessages.model_sql_undo_refused_table, null);
     }
 
     @NotNull
     static SQLUndoRefusedException refuseDatabase() {
-        return new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_database);
+        return new SQLUndoRefusedException(SQLUndoRefusedException.Reason.DATABASE, ModelSQLMessages.model_sql_undo_refused_database, null);
     }
 
     @NotNull
     static SQLUndoRefusedException refuseSession(@NotNull String setting) {
-        return new SQLUndoRefusedException(NLS.bind(ModelSQLMessages.model_sql_undo_refused_session, setting));
+        return new SQLUndoRefusedException(SQLUndoRefusedException.Reason.SESSION,
+            NLS.bind(ModelSQLMessages.model_sql_undo_refused_session, setting), setting);
+    }
+
+    @NotNull
+    static SQLUndoRefusedException refuseRowSecurity() {
+        return new SQLUndoRefusedException(SQLUndoRefusedException.Reason.ROW_SECURITY,
+            ModelSQLMessages.model_sql_undo_refused_row_security, null);
     }
 
     @NotNull

@@ -462,6 +462,7 @@ import java.util.stream.Collectors;
  * - 2026-12-27 Chromite Agent의 호출이 저장한 되돌리기 스크립트를 카드의 링크와 MCP 호출의 알림({@link #reportUndoScript})에서 엶
  *   (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 차단된 세션 알림이 잠금 탭을 새로 읽어 엶({@link #showCurrentLocks}). 오래 열린 트랜잭션 알림은 프로세스 탭 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-27 데이터 비교 항목({@link DataComparePanel}) (작업 833, docs/chromite/data-compare.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -3719,6 +3720,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         JMenuItem compareSchemasItem = new JMenuItem(CompareMessages.compare_command);
         compareSchemasItem.setToolTipText(CompareMessages.compare_command_tip);
         compareSchemasItem.addActionListener(e -> SchemaComparePanel.open(this, explorerPanel.getSelectedNode()));
+        JMenuItem compareDataItem = new JMenuItem(CompareMessages.compare_data_command);
+        compareDataItem.setToolTipText(CompareMessages.compare_data_command_tip);
+        compareDataItem.addActionListener(e -> DataComparePanel.open(this, explorerPanel.getSelectedNode()));
         JMenuItem driverManagerItem = new JMenuItem(DriverManagerMessages.drivermgr_menu);
         driverManagerItem.setToolTipText(DriverManagerMessages.drivermgr_menu_tip);
         driverManagerItem.addActionListener(e -> DriverManagerDialog.open(this));
@@ -3738,6 +3742,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         toolsMenu.addSeparator();
         toolsMenu.add(findObjectsItem);
         toolsMenu.add(compareSchemasItem);
+        toolsMenu.add(compareDataItem);
         // SWT's Database > Tasks had the recent tasks; Database Tasks itself is in View
         JMenu recentTasksMenu = new JMenu(DatabaseTasksMessages.tasks_recent);
         toolsMenu.add(recentTasksMenu);

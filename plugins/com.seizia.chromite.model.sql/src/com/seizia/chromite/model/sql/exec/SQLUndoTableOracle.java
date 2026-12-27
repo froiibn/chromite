@@ -52,6 +52,7 @@ import java.util.regex.Pattern;
  * - 2026-12-26 {@code ROW ARCHIVAL} 테이블은 만들지 않음: 숨긴 상태 열이 스크립트에 없어 보관한 행이 보통 행으로 돌아왔고, 스크립트를 실행하는
  *   세션에는 보관한 행이 보이지 않아 UPDATE가 찾지 못한다
  * - 2026-12-27 테이블을 가리키는 외래 키를 읽음. 카탈로그 질의에 이름을 매개변수로 넘김 (작업 768)
+ * - 2026-12-27 거절의 이유를 {@link SQLUndoRefusedException.Reason}으로도 알림. 글은 그대로다 (작업 833)
  */
 final class SQLUndoTableOracle extends SQLUndoTable {
 
@@ -112,7 +113,7 @@ final class SQLUndoTableOracle extends SQLUndoTable {
             throw refuseTable();
         }
         if (!"0".equals(table[4])) {
-            throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_row_security);
+            throw refuseRowSecurity();
         }
         if (!target.update() && !"0".equals(table[6])) {
             throw new SQLUndoRefusedException(ModelSQLMessages.model_sql_undo_refused_identity);

@@ -81,6 +81,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [generic-refresh.md](generic-refresh.md) | Generic·MySQL 연결의 새로 고침: 다 읽은 뒤 구조를 한 번에 바꾸는 까닭, 다른 데이터 소스의 같은 틈 |
 | [sqlite-metadata.md](sqlite-metadata.md) | SQLite 외래 키와 인덱스 읽기: 드라이버 대신 pragma로 읽는 까닭, UNIQUE 열을 가리키는 외래 키, 외래 키 이름, 인덱스 열의 DESC |
 | [schema-compare.md](schema-compare.md) | 스키마 비교(Tools > Compare Schemas…): 같은·다른 연결의 두 스키마 비교(테이블·열·키·인덱스·뷰·루틴·트리거·시퀀스), 결과 트리와 DDL 나란히 보기, 대상 드라이버의 객체 관리자로 만드는 마이그레이션 스크립트(실행하지 않음, DROP은 처음에 꺼짐) |
+| [data-compare.md](data-compare.md) | 데이터 비교(Tools > Compare Data…): 같은·다른 연결의 두 테이블을 키로 맞추어 행의 차이를 보임. 키의 순서, 같은 값의 기준, 가려진 값과 숨은 행, 잠금, 중지, 거절하는 경우 |
 | [procedure-debugger.md](procedure-debugger.md) | 프로시저 디버거: PostgreSQL pldbgapi(중단점, 단계 실행, 변수·호출 스택, attach 모드), Oracle DBMS_DEBUG(디버그 컴파일 질문, 프로시저 나가기, 권한 안내), 복원한 디버그 모델, 끝낼 때 트랜잭션 질문, SQL Server·MySQL·Altibase 가능성과 추정 |
 | [sqlserver-execution-trace.md](sqlserver-execution-trace.md) | SQL Server 실행 추적(Trace Execution…): 프로시저를 인수와 함께 실행하고 확장 이벤트로 문장마다 줄·시간·행·읽기를 기록, 원본 옆 타임라인·줄별 표와 실행된 줄 표시, 권한 안내(GRANT), XE 세션 정리, 끝날 때 트랜잭션 질문 |
 | [swing-source-editor.md](swing-source-editor.md) | Swing 개체 정의 편집: Modify·Script as ALTER(SWT 소스 탭 저장과 같은 객체 관리자 스크립트), New View/Procedure/Function 템플릿, 실행 뒤 노드 다시 읽기 |
