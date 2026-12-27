@@ -4176,6 +4176,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 969(`chromite/task-969-sqlite-date-text`): SQLite의 날짜와 시각을 앱의 다른 곳과 같은 글로 쓰고 읽은 값 그대로를 키로 받음. `TIME` 열과 형식 없는 열이 글을 받음([sqlite-date-text.md](sqlite-date-text.md)).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite에 쓰는 행 도구, `importCsv`, `copyTable`(채팅과 MCP)
 - 2026-12-28 작업 956(`chromite/task-956-agent-float-key`): MySQL·MariaDB의 `FLOAT` 키를 저장된 값으로 바꿔 행을 찾음("FLOAT 키로 찾는 행"). 똑같이 보이는 다른 행을 고치거나 지웠다. `model.ai.tools`의 `DataTools`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `updateRows`·`deleteRows`(채팅과 MCP)
 - 2026-12-28 작업 942(`chromite/task-942-agent-trigger-rows`): SQL Server의 트리거가 낸 답을 끝까지 읽음("트리거가 있는 테이블의 행 도구"). 트리거가 롤백한 변경을 성공이라고 답했다. `model.ai.tools`의 `DataTools`,

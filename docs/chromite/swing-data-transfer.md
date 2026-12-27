@@ -2013,3 +2013,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-28 PostgreSQL과 SQLite의 새 열도 원본의 정렬 규칙을 가짐(작업 884, `chromite/task-884-compare-column-collation`), 위 "새 열의 문자 집합과 정렬 규칙". 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL끼리, SQLite끼리의 테이블 복사
 - 2026-12-28 SQLite의 형식 없는 열을 형식 없이 만들고 그 열의 이진 값을 바이트로 넣음(작업 960, [sqlite-untyped-columns.md](sqlite-untyped-columns.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 SQLite로 보내는 날짜와 시각을 밀리초 대신 글로 씀(작업 969, [sqlite-date-text.md](sqlite-date-text.md)). 회귀 테스트는 실행하지 않았다.

@@ -29,18 +29,36 @@ import com.seizia.chromite.ext.generic.model.GenericTableForeignKey;
 import com.seizia.chromite.ext.sqlite.model.SQLiteObjectType;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTable;
 import com.seizia.chromite.ext.sqlite.edit.SQLiteTableManager;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
+import java.util.Date;
+import java.util.Locale;
 
 /**
  * SQLiteUtils
@@ -55,13 +73,25 @@ import java.sql.SQLException;
  *   함께 넘김(결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
  * - 2026-12-20 {@link #readMasterDefinition}: 읽기 오류를 올리고, 이름으로 찾은 개체의 행이 없으면 "definition not found" 오류
  *   (결함 541, docs/chromite/table-ddl-read-errors.md "SQLite 정의")
+ * - 2026-12-28 {@link #getStoredDate}: 날짜와 시각을 SQLite의 글로, 밀리초가 든 열에는 밀리초로 씀 (작업 969, docs/chromite/sqlite-date-text.md)
  */
 public class SQLiteUtils {
 
     public static final CompositeObjectId DRIVER_REFERENCE = new CompositeObjectId("sqlite", "sqlite_jdbc");
     // SQLite reserves names with this prefix (any letter case) for its own objects
     private static final String INTERNAL_NAME_PREFIX = "sqlite_";
-
+    // Whether the driver writes dates as numbers or texts
+    private static final String PROP_DATE_CLASS = "date_class";
+    // Rows read to find how a column stores its dates: a column of many NULLs must not cost a scan of a large table
+    private static final int DATE_SAMPLE_ROWS = 100_000;
+    private static final DateTimeFormatter DATE_TIME_FORMAT = new DateTimeFormatterBuilder()
+        .append(DateTimeFormatter.ISO_LOCAL_DATE)
+        .appendLiteral(' ')
+        .append(DateTimeFormatter.ISO_LOCAL_TIME)
+        .optionalStart()
+        // Not Z: MySQL refuses it when this text is the source of a transfer
+        .appendOffset("+HH:MM:ss", "+00:00")
+        .toFormatter(Locale.ROOT);
 
     /**
      * Reads the SQL text SQLite keeps for objects of the table in {@code sqlite_master} (and {@code sqlite_temp_master}).
@@ -123,6 +153,88 @@ public class SQLiteUtils {
         } catch (SQLException e) {
             throw new DBDatabaseException(e, sourceObject.getDataSource());
         }
+    }
+
+    /**
+     * A date, a time or both as SQLite's own functions and CURRENT_TIMESTAMP write them (2026-12-28 10:20:30), with the
+     * fraction and the offset if the value has them. SQLite has no type for dates and compares their texts character by
+     * character, so one form is written everywhere. A year BC is written as the app shows it.
+     *
+     * @return null if the value is no date or time
+     */
+    @Nullable
+    private static String getDateTimeText(@Nullable Object value) {
+        Object time = value;
+        if (value instanceof Date date) {
+            LocalDateTime local;
+            try {
+                local = DateTimeDataFormatter.toLocalDateTime(date);
+            } catch (DateTimeException e) {
+                // A leap day that only the Julian calendar has
+                return date.toString();
+            }
+            time = value instanceof java.sql.Date ? local.toLocalDate() : value instanceof java.sql.Time ? local.toLocalTime() : local;
+        }
+        String text = switch (time) {
+            case LocalDate date -> date.toString();
+            case LocalTime localTime -> DateTimeFormatter.ISO_LOCAL_TIME.format(localTime);
+            case LocalDateTime dateTime -> DATE_TIME_FORMAT.format(dateTime);
+            case OffsetDateTime dateTime -> DATE_TIME_FORMAT.format(dateTime);
+            case ZonedDateTime dateTime -> DATE_TIME_FORMAT.format(dateTime);
+            case null, default -> null;
+        };
+        if (text != null && DateTimeDataFormatter.isBC(time)) {
+            int year = ((TemporalAccessor) time).get(ChronoField.YEAR);
+            return String.format("%04d", 1 - year) + text.substring(text.indexOf('-', 1)) + DateTimeDataFormatter.BC_SUFFIX;
+        }
+        // java.time writes a sign before a year of more than four digits
+        return text != null && text.startsWith("+") ? text.substring(1) : text;
+    }
+
+    /**
+     * Whether new dates of a column go to the driver, which stores them as milliseconds since 1970: the column has such numbers
+     * (written by a Java program, or by the app before it wrote texts), and texts among them would break sorting, BETWEEN and
+     * unique keys. Also when the user has set the driver's own property for it.
+     */
+    public static boolean isDateLeftToDriver(
+        @NotNull DBPDataSource dataSource,
+        @NotNull Connection connection,
+        @NotNull String quotedTable,
+        @NotNull String quotedColumn
+    ) throws SQLException {
+        if (dataSource.getContainer().getConnectionConfiguration().getProperty(PROP_DATE_CLASS) != null) {
+            return true;
+        }
+        try (Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery("SELECT DISTINCT typeof(c) FROM (SELECT " + quotedColumn + " AS c FROM " + quotedTable
+                 + " LIMIT " + DATE_SAMPLE_ROWS + ") WHERE typeof(c) IN ('integer', 'real')")) {
+            return resultSet.next();
+        }
+    }
+
+    /**
+     * What to give the driver for a date or time.
+     *
+     * @param leftToDriver see {@link #isDateLeftToDriver}
+     * @return a text or a {@link Date}, the value itself if it is no date or time
+     */
+    @Nullable
+    public static Object getStoredDate(@Nullable Object value, boolean leftToDriver) {
+        if (!leftToDriver) {
+            String text = getDateTimeText(value);
+            return text == null ? value : text;
+        }
+        // The driver knows no java.time
+        LocalDateTime local = switch (value) {
+            case LocalDate date -> date.atStartOfDay();
+            case LocalTime time -> time.atDate(LocalDate.EPOCH);
+            case LocalDateTime dateTime -> dateTime;
+            case null, default -> null;
+        };
+        OffsetDateTime time = local != null ? local.atZone(ZoneId.systemDefault()).toOffsetDateTime()
+            : value instanceof ZonedDateTime zoned ? zoned.toOffsetDateTime()
+            : value instanceof OffsetDateTime offset ? offset : null;
+        return time == null ? value : DateTimeDataFormatter.toTimestamp(time);
     }
 
     /**
