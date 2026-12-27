@@ -121,6 +121,7 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 - 데이터베이스 삭제의 "기존 연결 닫기"(`SQLServerDatabaseManager`)도 같은 원인이었다. `SET SINGLE_USER`는 준비 문장, 전의 접근 모드로 되돌리는
   `IF DB_ID(…) IS NOT NULL ALTER DATABASE … SET …`은 마무리 문장이다. 마무리 문장은 삭제가 실패하거나 취소돼도 실행되고, 미리 보기에도 보인다.
   이 문장들은 트랜잭션 안에서 거절되므로(226) 데이터베이스 삭제는 자동 커밋으로 저장한다(`OPTION_AVOID_TRANSACTIONS`).
+  복원 중(`RESTORING`)인 데이터베이스에는 두 문장을 넣지 않는다. 그 상태에서는 접근 모드를 바꿀 수 없어(5052) 삭제까지 가지 못했고, 연결된 세션도 있을 수 없다.
 - 스크립트를 쿼리 창에서 실행하면 창은 실패한 RESTORE에서 멈추므로 `SET MULTI_USER`를 사용자가 이어서 실행해야 한다. SSMS가 만드는 스크립트와 같은 모양이라 바꾸지 않았다.
 - Chromite Agent의 복원 도구는 연결을 닫지 않으므로 단일 사용자 모드를 만들지 않는다.
 
@@ -411,3 +412,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   영향받을 수 있는 기능: 백업·복원·스크립트 실행 창과 저장된 네이티브 도구 작업의 취소, 작업·이벤트·경고·운영자 창의 끝, Chromite Agent의 SQL Server 백업·복원.
 - 2026-12-27 실패하거나 취소된 복원·삭제가 데이터베이스를 단일 사용자 모드로 남기던 것, 단일 연결의 복원이 주 세션을 `master`에 남기던 것(작업 851, `chromite/task-851-restore-single-user`), 위 "끝내지 못한 복원".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 복원과 백업의 실행·취소, Chromite Agent의 SQL Server 백업·복원, 탐색기의 SQL Server 데이터베이스 삭제.
+- 2026-12-27 복원 중인 데이터베이스를 "기존 연결 닫기"를 켜고 삭제할 수 없던 것(작업 851, `chromite/task-855-session-move-search`), 위 "끝내지 못한 복원". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server 데이터베이스 삭제.
