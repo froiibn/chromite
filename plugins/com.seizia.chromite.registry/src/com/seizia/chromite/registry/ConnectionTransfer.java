@@ -23,6 +23,7 @@ import com.google.gson.JsonParser;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceConfigurationStorage;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
@@ -76,8 +77,11 @@ import java.util.function.Predicate;
  * - 2026-11-08 설정 내보내기·가져오기가 쓰도록 파일 내용(바이트)으로 내보내기·읽기({@link #exportConnectionsData}, {@link #readData}),
  *   결과에 가져온·바꾼 연결 ID(가져오기를 되돌릴 때 씀) (docs/chromite/settings-transfer.md)
  * - 2026-12-26 회사 정책의 연결은 내보내지 않고, 가져온 연결로 바꾸지 않음 (작업 740, docs/chromite/company-policy.md)
+ * - 2026-12-28 파일에 URL이 없는 연결은 호스트·포트·데이터베이스로 만듦 (작업 945)
  */
 public final class ConnectionTransfer {
+
+    private static final Log log = Log.getLog(ConnectionTransfer.class);
 
     private static final String PAYLOAD_CREATED = "created"; //$NON-NLS-1$
     private static final String PAYLOAD_SECRETS = "secrets"; //$NON-NLS-1$
@@ -829,6 +833,7 @@ public final class ConnectionTransfer {
                 monitor.subTask(source.getName());
                 // Cross-registry copy: the default storage and the folder of the target registry
                 DataSourceDescriptor copy = new DataSourceDescriptor(source, registry, true);
+                createMissingUrl(copy);
                 if (action == ConflictAction.REPLACE && entry != null && entry.existing != null) {
                     // Keep the existing ID so that scripts bound to the connection still find it
                     String existingId = entry.existing.getId();
@@ -867,6 +872,24 @@ public final class ConnectionTransfer {
             monitor.done();
         }
         return result;
+    }
+
+    /**
+     * Makes the URL from the host, port and database when the file has none, as the connection dialog does when it saves.
+     */
+    private static void createMissingUrl(@NotNull DataSourceDescriptor dataSource) {
+        DBPConnectionConfiguration configuration = dataSource.getConnectionConfiguration();
+        if (!CommonUtils.isEmpty(configuration.getUrl())
+            || CommonUtils.isEmpty(configuration.getHostName()) && CommonUtils.isEmpty(configuration.getServerName())
+            && CommonUtils.isEmpty(configuration.getDatabaseName())) {
+            return;
+        }
+        try {
+            configuration.setUrl(dataSource.getDriver().getConnectionURL(configuration));
+        } catch (DBException e) {
+            // Made again when connecting, which shows the error
+            log.debug("No URL for the imported connection " + dataSource.getId(), e); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -949,7 +972,8 @@ public final class ConnectionTransfer {
     private static String getAddress(@NotNull JsonObject cfgJson) {
         String host = getString(cfgJson, RegistryConstants.ATTR_HOST);
         if (CommonUtils.isEmpty(host)) {
-            return CommonUtils.notEmpty(getString(cfgJson, RegistryConstants.ATTR_URL));
+            String url = getString(cfgJson, RegistryConstants.ATTR_URL);
+            return CommonUtils.notEmpty(CommonUtils.isEmpty(url) ? getString(cfgJson, RegistryConstants.ATTR_DATABASE) : url);
         }
         String port = getString(cfgJson, RegistryConstants.ATTR_PORT);
         return CommonUtils.isEmpty(port) ? host : host + ":" + port; //$NON-NLS-1$

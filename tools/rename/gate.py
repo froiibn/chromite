@@ -26,7 +26,7 @@ copy-pasted snippet) can bring the old names back. The gates read every tracked 
 
 Allowed places for old names: http(s) URLs to upstream, this tool, docs/chromite/internal-rename.md (the mapping),
 CLAUDE.md (the rule), NOTICE and LICENSE.md, deps/, and the files in rules.EXCLUDE_FILES (LegacyNameMigration.java
-reads user data written under the old names).
+and LegacyNames.java read user data written under the old names).
 """
 import argparse
 import collections
