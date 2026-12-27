@@ -21,8 +21,8 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import org.jkiss.code.NotNull;
 
 /**
- * Watches connected servers for the user (blocked sessions, long-open transactions, the session limit) as the options
- * of the connection types say.
+ * Watches connected servers for the user (blocked sessions, long-open transactions, the session limit, disk space)
+ * as the options of the connection types say.
  *
  * 설계: 서버를 확인하는 때는 이미 도는 3초 점검({@code DataSourceMonitorJob})이 준다. 그 작업은 모델 번들에 있고, 무엇을 어떻게 묻는지는 DB별
  * 잠금 조회가 있는 위 번들({@code com.seizia.chromite.model.admin})에 있다. 모델이 위 번들을 알 수 없으므로 {@link DBServiceUnrecordedSessions}처럼

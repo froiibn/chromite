@@ -65,6 +65,7 @@ import java.util.*;
  *   속성. 회사 정책의 옵션은 아니다: 보호가 아니라 사용자가 받는 알림이다 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-27 {@link #isAlertLongTransactions()}와 {@link #getLongTransactionsMinutes()}: 다른 세션의 오래 열린 트랜잭션 알림. 같은 방식 (작업 816)
  * - 2026-12-27 {@link #isAlertSessionLimit()}와 {@link #getSessionLimitPercent()}: 세션 한도 알림. 같은 방식 (작업 816)
+ * - 2026-12-28 {@link #isAlertDiskSpace()}와 {@link #getDiskSpacePercent()}: 디스크 공간 알림. 같은 방식 (작업 816)
  */
 public class DBPConnectionType implements DBPDataSourcePermissionOwner {
 
@@ -86,6 +87,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     public static final int DEFAULT_LONG_TRANSACTIONS_MINUTES = 30;
     public static final int DEFAULT_SESSION_LIMIT_PERCENT = 90;
     public static final int MIN_SESSION_LIMIT_PERCENT = 10;
+    public static final int DEFAULT_DISK_SPACE_PERCENT = 90;
+    public static final int MIN_DISK_SPACE_PERCENT = 10;
 
     private static final Log log = Log.getLog(DBPConnectionType.class);
 
@@ -215,6 +218,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     private int longTransactionsMinutes = DEFAULT_LONG_TRANSACTIONS_MINUTES;
     private boolean alertSessionLimit;
     private int sessionLimitPercent = DEFAULT_SESSION_LIMIT_PERCENT;
+    private boolean alertDiskSpace;
+    private int diskSpacePercent = DEFAULT_DISK_SPACE_PERCENT;
     private final String colorConstant;
     // The getters give the user's own values, see withoutPolicy
     private boolean withoutPolicy;
@@ -252,6 +257,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
         this.longTransactionsMinutes = source.longTransactionsMinutes;
         this.alertSessionLimit = source.alertSessionLimit;
         this.sessionLimitPercent = source.sessionLimitPercent;
+        this.alertDiskSpace = source.alertDiskSpace;
+        this.diskSpacePercent = source.diskSpacePercent;
     }
 
     public DBPConnectionType(
@@ -627,6 +634,26 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
     }
 
     /**
+     * Whether Chromite tells when a volume or tablespace of the server is {@link #getDiskSpacePercent()} full.
+     * Off, nothing is asked of the server.
+     */
+    public boolean isAlertDiskSpace() {
+        return alertDiskSpace;
+    }
+
+    public void setAlertDiskSpace(boolean alertDiskSpace) {
+        this.alertDiskSpace = alertDiskSpace;
+    }
+
+    public int getDiskSpacePercent() {
+        return diskSpacePercent;
+    }
+
+    public void setDiskSpacePercent(int diskSpacePercent) {
+        this.diskSpacePercent = Math.clamp(diskSpacePercent, MIN_DISK_SPACE_PERCENT, 100);
+    }
+
+    /**
      * Whether the company policy restricts it on the type's connections, whatever the type or the connection says.
      */
     public boolean isRestrictedByPolicy(@NotNull DBPDataSourcePermission permission) {
@@ -718,6 +745,8 @@ public class DBPConnectionType implements DBPDataSourcePermissionOwner {
                 longTransactionsMinutes == ct.longTransactionsMinutes &&
                 alertSessionLimit == ct.alertSessionLimit &&
                 sessionLimitPercent == ct.sessionLimitPercent &&
+                alertDiskSpace == ct.alertDiskSpace &&
+                diskSpacePercent == ct.diskSpacePercent &&
                 predefined == ct.predefined &&
                 CommonUtils.equalObjects(connectionModifyRestrictions, ct.connectionModifyRestrictions);
         }

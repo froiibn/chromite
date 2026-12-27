@@ -28,6 +28,7 @@ package com.seizia.chromite.registry;
  * - 2026-12-26 연결 유형의 쓰기 전에 연결 이름 입력 속성 이름 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-26 연결 유형의 쓰기 허용 시간과 새 연결 읽기 전용 속성 이름 (작업 722, docs/chromite/production-protection.md)
  * - 2026-12-27 연결 유형의 차단된 세션, 오래 열린 트랜잭션, 세션 한도 알림 속성 이름 (작업 816, docs/chromite/server-alerts.md)
+ * - 2026-12-28 연결 유형의 디스크 공간 알림 속성 이름 (작업 816)
  */
 public class RegistryConstants {
 
@@ -144,6 +145,8 @@ public class RegistryConstants {
     public static final String ATTR_LONG_TRANSACTIONS_MINUTES = "longTransactionsMinutes"; //$NON-NLS-1$
     public static final String ATTR_ALERT_SESSION_LIMIT = "alertSessionLimit"; //$NON-NLS-1$
     public static final String ATTR_SESSION_LIMIT_PERCENT = "sessionLimitPercent"; //$NON-NLS-1$
+    public static final String ATTR_ALERT_DISK_SPACE = "alertDiskSpace"; //$NON-NLS-1$
+    public static final String ATTR_DISK_SPACE_PERCENT = "diskSpacePercent"; //$NON-NLS-1$
     public static final String ATTR_AUTO_CLOSE_CONNECTIONS = "autoCloseConnections"; //$NON-NLS-1$
     public static final String ATTR_CLOSE_CONNECTIONS_PERIOD = "closeConnectionsPeriod"; //$NON-NLS-1$
     public static final String ATTR_PARENT = "parent"; //$NON-NLS-1$
