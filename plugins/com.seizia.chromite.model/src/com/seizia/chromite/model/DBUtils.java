@@ -95,6 +95,8 @@ import java.util.*;
  * - 2026-12-28 compareDataValues: 두 형식의 하루 중 시각을 소수 초의 모든 자리로 비교함 (작업 1001, docs/chromite/exact-times.md)
  * - 2026-12-29 getFullTypeName: 자릿수가 이름 안에 있는 형식의 이름을 방언에 물음 (작업 1150, docs/chromite/swing-data-transfer.md
  *   "Oracle 쿼리 결과의 형식")
+ * - 2026-12-29 {@link #getReferencedAttributes}: 외래 키의 열마다 그것이 가리키는 열. getReferenceAttribute가 참조 키의 열을 순서로 짝지어, 키와 다른
+ *   순서로 가리키는 외래 키에서 다른 열을 주었다 (작업 1172, docs/chromite/generic-keys.md "외래 키의 참조 열")
  */
 public final class DBUtils {
 
@@ -1612,8 +1614,37 @@ public final class DBUtils {
     }
 
     /**
+     * The columns an association (a foreign key) refers to, one for each of its own columns and in their order. Not the columns
+     * of the referenced key by position: a foreign key may name them in another order, and MySQL's only the first ones. A
+     * driver that doesn't give the referenced column of each own column gets the columns of the referenced key, in the order
+     * of that key; their number may then be another one.
+     */
+    @NotNull
+    public static List<DBSEntityAttribute> getReferencedAttributes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntityAssociation association
+    ) throws DBException {
+        final List<DBSEntityAttribute> referenced = new ArrayList<>();
+        if (association instanceof DBSEntityReferrer referrer) {
+            for (DBSEntityAttributeRef ownAttr : CommonUtils.safeCollection(referrer.getAttributeReferences(monitor))) {
+                final DBSEntityAttribute attribute = ownAttr instanceof DBSTableForeignKeyColumn column ? column.getReferencedColumn() : null;
+                if (attribute == null) {
+                    referenced.clear();
+                    break;
+                }
+                referenced.add(attribute);
+            }
+        }
+        if (referenced.isEmpty() && association.getReferencedConstraint() instanceof DBSEntityReferrer key) {
+            for (DBSEntityAttributeRef keyAttr : CommonUtils.safeCollection(key.getAttributeReferences(monitor))) {
+                referenced.add(keyAttr.getAttribute());
+            }
+        }
+        return referenced;
+    }
+
+    /**
      * Return reference column of referrer association (FK).
-     * Assumes that columns in both constraints are in the same order.
      */
     @Nullable
     public static DBSEntityAttribute getReferenceAttribute(
@@ -1622,24 +1653,23 @@ public final class DBUtils {
         @NotNull DBSEntityAttribute tableColumn,
         boolean reference
     ) throws DBException {
-        final DBSEntityConstraint refConstr = association.getReferencedConstraint();
-        if (association instanceof DBSEntityReferrer eRef && refConstr instanceof DBSEntityReferrer rRef) {
+        if (association instanceof DBSEntityReferrer eRef) {
             final Collection<? extends DBSEntityAttributeRef> ownAttrs = eRef.getAttributeReferences(monitor);
-            final Collection<? extends DBSEntityAttributeRef> refAttrs = rRef.getAttributeReferences(monitor);
-            if (ownAttrs == null || refAttrs == null || ownAttrs.size() != refAttrs.size()) {
+            final List<DBSEntityAttribute> refAttrs = getReferencedAttributes(monitor, association);
+            if (ownAttrs == null || ownAttrs.size() != refAttrs.size()) {
                 log.error("Invalid internal state of referrer association");
                 return null;
             }
             final Iterator<? extends DBSEntityAttributeRef> ownIterator = ownAttrs.iterator();
-            final Iterator<? extends DBSEntityAttributeRef> refIterator = refAttrs.iterator();
+            final Iterator<DBSEntityAttribute> refIterator = refAttrs.iterator();
             while (ownIterator.hasNext()) {
                 DBSEntityAttributeRef ownAttr = ownIterator.next();
                 if (reference) {
                     if (ownAttr instanceof DBSTableForeignKeyColumn fkc && fkc.getReferencedColumn() == tableColumn) {
-                        return refIterator.next().getAttribute();
+                        return refIterator.next();
                     }
                 } else if (ownAttr.getAttribute() == tableColumn) {
-                    return refIterator.next().getAttribute();
+                    return refIterator.next();
                 }
                 refIterator.next();
             }

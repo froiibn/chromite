@@ -117,6 +117,8 @@ import java.util.stream.Stream;
  *   903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
  * - 2026-12-29 Chromite: {@link #mapTargetDataType} asks the dialect for the type of a query result's column whose digits stand
  *   inside the name (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
+ * - 2026-12-29 Chromite: {@link #readReferences} asks for the columns the foreign key refers to, not for all of the referenced key
+ *   (task 1172, docs/chromite/generic-keys.md "외래 키의 참조 열").
  */
 public final class DBStructUtils {
 
@@ -1377,20 +1379,17 @@ public final class DBStructUtils {
                 }
                 monitor.subTask("Check references " + ref.getName());
                 boolean allMatch = true;
-                DBSEntityConstraint ownConstraint = ref.getReferencedConstraint();
-                if (ownConstraint instanceof DBSEntityReferrer) {
-                    List<? extends DBSEntityAttributeRef> attributeReferences = ((DBSEntityReferrer) ownConstraint).getAttributeReferences(
-                        monitor);
-                    if (attributeReferences != null) {
-                        for (DBSEntityAttributeRef ownAttrRef : attributeReferences) {
-                            if (attributeBindingFunction.apply(ownAttrRef.getAttribute()) == null) {
-                                // Attribute is not in the list - skip this association
-                                allMatch = false;
-                                break;
-                            }
-                        }
-                    } else {
+                if (ref.getReferencedConstraint() instanceof DBSEntityReferrer) {
+                    List<DBSEntityAttribute> referencedAttributes = DBUtils.getReferencedAttributes(monitor, ref);
+                    if (referencedAttributes.isEmpty()) {
                         allMatch = false;
+                    }
+                    for (DBSEntityAttribute attribute : referencedAttributes) {
+                        if (attributeBindingFunction.apply(attribute) == null) {
+                            // Attribute is not in the list - skip this association
+                            allMatch = false;
+                            break;
+                        }
                     }
                 }
                 if (allMatch) {

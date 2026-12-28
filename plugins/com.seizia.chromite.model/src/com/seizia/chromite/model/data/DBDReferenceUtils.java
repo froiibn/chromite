@@ -34,6 +34,13 @@ import java.util.List;
 
 /**
  * Utilities for resolving result set association navigation
+ *
+ * 설계: the pairs of columns are the foreign key's own ({@link DBUtils#getReferencedAttributes}), not the columns of both keys by
+ * position: a foreign key may name the columns of the key in another order, or only some of them.
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: the pairs are the foreign key's. By position they led to other rows (task 1172,
+ *   docs/chromite/generic-keys.md "외래 키의 참조 열")
  */
 public final class DBDReferenceUtils {
 
@@ -75,8 +82,7 @@ public final class DBDReferenceUtils {
         // Set conditions
         List<? extends DBSEntityAttributeRef> ownAttrs = CommonUtils.safeList(((DBSEntityReferrer) association).getAttributeReferences(
             monitor));
-        List<? extends DBSEntityAttributeRef> refAttrs = CommonUtils.safeList(((DBSEntityReferrer) refConstraint).getAttributeReferences(
-            monitor));
+        List<DBSEntityAttribute> refAttrs = DBUtils.getReferencedAttributes(monitor, association);
         if (ownAttrs.size() != refAttrs.size()) {
             throw new DBException(
                 "Entity [" + DBUtils.getObjectFullName(targetEntity, DBPEvaluationContext.UI) + "] association [" + association.getName() +
@@ -87,13 +93,12 @@ public final class DBDReferenceUtils {
         // Add association constraints
         for (int i = 0; i < ownAttrs.size(); i++) {
             DBSEntityAttributeRef ownAttr = ownAttrs.get(i);
-            DBSEntityAttributeRef refAttr = refAttrs.get(i);
             DBDAttributeBinding ownBinding = DBUtils.findBinding(sourceModel.getAttributes(), ownAttr.getAttribute());
             if (ownBinding == null) {
                 throw new DBException("Attribute " + ownAttr.getAttribute() + " is missing in result set");
             }
 
-            DBSEntityAttribute attribute = refAttr.getAttribute();
+            DBSEntityAttribute attribute = refAttrs.get(i);
             if (attribute != null) {
                 DBDAttributeConstraint constraint = new DBDAttributeConstraint(attribute, DBDAttributeConstraint.NULL_VISUAL_POSITION);
                 constraint.setVisible(true);
@@ -131,7 +136,7 @@ public final class DBDReferenceUtils {
                 (association.getAssociatedEntity() == null ? "???" : DBUtils.getQuotedIdentifier(association.getAssociatedEntity())) + ")");
         }
         List<? extends DBSEntityAttributeRef> ownAttrs = CommonUtils.safeList(((DBSEntityReferrer) association).getAttributeReferences(monitor));
-        List<? extends DBSEntityAttributeRef> refAttrs = CommonUtils.safeList(((DBSEntityReferrer) refConstraint).getAttributeReferences(monitor));
+        List<DBSEntityAttribute> refAttrs = DBUtils.getReferencedAttributes(monitor, association);
         if (ownAttrs.size() != refAttrs.size()) {
             throw new DBException(
                 "Entity [" + DBUtils.getObjectFullName(targetEntity, DBPEvaluationContext.UI) + "] association [" + association.getName() +
@@ -143,11 +148,11 @@ public final class DBDReferenceUtils {
         boolean useDisjunctiveNormalForm = ownAttrs.size() > 1 && rows.size() > 1;
         // Add association constraints
         for (int i = 0; i < refAttrs.size(); i++) {
-            DBSEntityAttributeRef refAttr = refAttrs.get(i);
+            DBSEntityAttribute refAttr = refAttrs.get(i);
 
-            DBDAttributeBinding attrBinding = DBUtils.findBinding(sourceModel.getAttributes(), refAttr.getAttribute());
+            DBDAttributeBinding attrBinding = DBUtils.findBinding(sourceModel.getAttributes(), refAttr);
             if (attrBinding == null) {
-                log.error("Can't find attribute binding for ref attribute '" + refAttr.getAttribute().getName() + "'");
+                log.error("Can't find attribute binding for ref attribute '" + refAttr.getName() + "'");
             } else {
                 // Constrain use corresponding own attr
                 DBSEntityAttributeRef ownAttr = ownAttrs.get(i);

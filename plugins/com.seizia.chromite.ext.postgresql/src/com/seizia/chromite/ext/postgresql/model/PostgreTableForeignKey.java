@@ -29,10 +29,14 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.IPropertyValueListProvider;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKeyEditable;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -47,6 +51,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-29 Chromite: 목록을 읽은 뒤에 만든 참조 테이블을 서버에서 읽고, 그래도 없으면 키를 둠 (작업 1146,
  *   docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
+ * - 2026-12-29 Chromite: 키의 열을 다른 순서로 가리켜도 참조 키를 찾음. 키가 없어 결과 표에 따라갈 링크와 값 고르기가 없었다 (작업 1172,
+ *   docs/chromite/generic-keys.md "외래 키의 참조 열")
  */
 public class PostgreTableForeignKey extends PostgreTableConstraintBase<PostgreTableForeignKeyColumn> implements DBSTableForeignKeyEditable
 {
@@ -216,12 +222,41 @@ public class PostgreTableForeignKey extends PostgreTableConstraintBase<PostgreTa
         }
         try {
             refConstraint = DBUtils.findEntityConstraint(monitor, refTable, lst);
+            if (refConstraint == null) {
+                refConstraint = findReorderedKey(monitor, refTable, lst);
+            }
         } catch (DBException e) {
             log.error("Error finding reference constraint", e);
         }
         if (refConstraint == null) {
             log.warn("Can't find reference constraint for foreign key '" + getFullyQualifiedName(DBPEvaluationContext.DDL) + "'");
         }
+    }
+
+    /**
+     * The key or unique index of exactly these columns in another order, which PostgreSQL lets a foreign key refer to.
+     */
+    @Nullable
+    private static DBSEntityConstraint findReorderedKey(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull PostgreTableBase table,
+        @NotNull List<PostgreAttribute> columns
+    ) throws DBException {
+        List<DBSEntityConstraint> keys = new ArrayList<>(CommonUtils.safeCollection(table.getConstraints(monitor)));
+        keys.removeIf(key -> !key.getConstraintType().isUnique());
+        for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+            if (index.isUnique()) {
+                keys.add(index);
+            }
+        }
+        List<String> names = columns.stream().map(DBSEntityAttribute::getName).sorted().toList();
+        for (DBSEntityConstraint key : keys) {
+            if (key instanceof DBSEntityReferrer referrer
+                && DBUtils.getEntityAttributes(monitor, referrer).stream().map(DBSEntityAttribute::getName).sorted().toList().equals(names)) {
+                return key;
+            }
+        }
+        return null;
     }
 
     public void addColumn(PostgreTableForeignKeyColumn column) {
