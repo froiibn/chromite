@@ -72,6 +72,8 @@ import java.util.Set;
  * - 2026-12-29 Chromite: 다른 DB의 uuid를 UUID로 만듦: INTERVAL YEAR, CHARACTER(16), 거절되는 UUID(36)이 되었다 (작업 903,
  *   docs/chromite/swing-data-transfer.md "도메인과 uuid")
  * - 2026-12-29 Chromite: {@link #getJoinKinds}: RIGHT JOIN이 있고 FULL JOIN이 없음 (docs/chromite/query-designer.md)
+ * - 2026-12-29 Chromite: 정밀도 없는 수(PostgreSQL numeric, Oracle NUMBER)를 DECFLOAT으로 만듦. DOUBLE이 17자리부터의 값을 말없이 바꿨다
+ *   (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -168,6 +170,10 @@ public class H2SQLDialect extends GenericSQLDialect {
         @Nullable DBPDataTypeProvider targetTypeProvider
     ) {
         String converted = super.convertExternalDataType(sourceDialect, sourceTypedObject, targetTypeProvider);
+        if (converted == null && targetTypeProvider != null && DBStructUtils.isDecimalWithoutPrecision(sourceTypedObject)) {
+            // Keeps every digit. H2 1.x has no such type
+            converted = getLocalTypeName(targetTypeProvider, "DECFLOAT");
+        }
         if (converted != null || sourceDialect instanceof H2SQLDialect || targetTypeProvider == null) {
             return converted;
         }

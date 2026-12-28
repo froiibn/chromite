@@ -38,7 +38,7 @@ SQLite는 아무 이름이나 형식으로 받고, 이름에 든 글자로 열�
 | 그 밖의 글, 행 주소, 이진이 아닌 긴 값(CLOB, XML, JSON) | `TEXT` |
 | 종류는 수나 날짜인데 값이 글이고 소수 자릿수가 없음(비트열, `money`, `interval`) | `TEXT` |
 | 날짜, 시각, 날짜와 시각 | `DATE`, `TIME`, `TIMESTAMP`. 저장되는 글은 [sqlite-date-text.md](sqlite-date-text.md) |
-| 정밀도가 없는 십진수 | `NUMERIC` |
+| 정밀도가 없는 십진수(H2 `DECFLOAT`도) | `NUMERIC` |
 | 값이 글인 십진수(SQL Server `money`) | `NUMERIC(19,4)` |
 | MySQL·MariaDB `BIT(n)` | `INTEGER`. 앱의 그리드가 이 열을 수로 보이고, 다시 읽어도 같은 수다. 2^63 이상은 전송이 거절한다 |
 | MySQL·MariaDB `YEAR` | `INTEGER` |
@@ -77,7 +77,6 @@ SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 �
 
 - **달라지는 점**: 새 기하 열은 결과 그리드에서 다른 기하 열처럼 읽기 전용이다. 전에는 `POINT` 등이 글자 열이라 글로 고칠 수 있었다. 글로 두려면 매핑에서 `TEXT`를 고른다(SRID는 남지 않는다).
 - 전에 만든 테이블은 바뀌지 않는다. 스키마 비교는 `TEXT | VARCHAR(100)`처럼 다르다고 보인다.
-- MySQL 8의 `GEOMETRYCOLLECTION`은 `TEXT` 열에 글로 남는다. 서버가 알려 주는 이름 `geomcollection`을 앱의 MySQL 쪽이 기하로 알지 못한다. SRID를 잃는다.
 - H2 `JSON`의 값은 `TEXT` 열에도 UTF-8 바이트(blob)로 저장된다. H2의 `ROW` 값은 글이 아니라 Java 객체 이름이 저장된다. 둘 다 전에도 같았다. H2에서 그 열을 `CAST(… AS VARCHAR)`로 바꾼 쿼리 결과를 복사한다.
 
 ## 변경 이력

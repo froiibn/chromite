@@ -123,6 +123,8 @@ import java.util.stream.Stream;
  *   name of a domain says nothing: numbers became floats, money a BIGINT and dates timestamps (task 903,
  *   docs/chromite/swing-data-transfer.md "도메인과 uuid").
  * - 2026-12-29 Chromite: {@link #copyDigits} is the one place that gives a new column the digits of its source (task 914).
+ * - 2026-12-29 Chromite: DECFLOAT is a decimal without precision ({@link #isDecimalWithoutPrecision}): H2 tells its digits with a
+ *   scale of 0, so new columns were integers and 12.34 became 12 (task 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수").
  */
 public final class DBStructUtils {
 
@@ -153,6 +155,7 @@ public final class DBStructUtils {
     private static final String[] INTEGER_TYPE_NAMES = {"tinyint", "smallint", "int2", "integer", "int", "int4", "bigint", "int8"};
     private static final String[] FLOAT_TYPE_NAMES = {"double precision", "double", "float8", "binary_double", "float4", "real", "binary_float", "float"};
     private static final String[] DECIMAL_TYPE_NAMES = {"numeric", "decimal", "number"};
+    private static final String TYPE_NAME_DECFLOAT = "decfloat";
 
     private static final String INT_DATA_TYPE = "int";
     private static final String INTEGER_DATA_TYPE = "integer";
@@ -756,7 +759,9 @@ public final class DBStructUtils {
                 // target type containing "int" (MySQL TINYINT for PostgreSQL int4/int8) or "float" (single precision
                 // FLOAT for float8), and an equal name may be narrower in the target (SQL Server float -> MySQL FLOAT).
                 int sourceRank = getNumericRank(srcTypedObject.getTypeID(), srcTypedObject.getPrecision(), srcTypedObject.getFullTypeName(), false);
-                if (dataType != null && (isNarrowerNumericType(dataType, sourceRank) || isDecimalWithoutPrecision(srcTypedObject))) {
+                if (dataType != null && !isDecimalFloat(dataType) &&
+                    (isNarrowerNumericType(dataType, sourceRank) || isDecimalWithoutPrecision(srcTypedObject))
+                ) {
                     // A decimal without precision holds any scale; the target type of the same name without
                     // modifiers has a fixed default (SQL Server numeric(18,0), MySQL DECIMAL(10,0)) and cut the values
                     dataType = null;
@@ -1018,8 +1023,20 @@ public final class DBStructUtils {
         return rank;
     }
 
-    private static boolean isDecimalWithoutPrecision(@NotNull DBSTypedObject type) {
-        return (type.getTypeID() == Types.NUMERIC || type.getTypeID() == Types.DECIMAL) && CommonUtils.toInt(type.getPrecision()) <= 0;
+    /**
+     * Whether each value of a decimal type has its own number of decimals: Oracle NUMBER, PostgreSQL numeric, DECFLOAT.
+     */
+    public static boolean isDecimalWithoutPrecision(@NotNull DBSTypedObject type) {
+        return isDecimalFloat(type) ||
+            (type.getTypeID() == Types.NUMERIC || type.getTypeID() == Types.DECIMAL) && CommonUtils.toInt(type.getPrecision()) <= 0;
+    }
+
+    /**
+     * Whether the type is DECFLOAT. Its precision, DECFLOAT(20) too, limits the digits of a value but not where the decimal point
+     * is, and the scale 0 that drivers give says nothing.
+     */
+    public static boolean isDecimalFloat(@NotNull DBSTypedObject type) {
+        return TYPE_NAME_DECFLOAT.equalsIgnoreCase(SQLUtils.stripColumnTypeModifiers(type.getTypeName()));
     }
 
     /**
@@ -1028,9 +1045,10 @@ public final class DBStructUtils {
      * @param maxLength the length of the source as the mapping has it
      */
     public static void copyDigits(@NotNull DBSTypedObject source, long maxLength, @NotNull DBSTypedObjectExt2 newColumn) {
-        newColumn.setMaxLength(maxLength);
-        newColumn.setPrecision(source.getPrecision());
-        newColumn.setScale(source.getScale());
+        boolean noDigits = isDecimalFloat(source);
+        newColumn.setMaxLength(noDigits ? 0 : maxLength);
+        newColumn.setPrecision(noDigits ? null : source.getPrecision());
+        newColumn.setScale(noDigits ? null : source.getScale());
     }
 
     private static boolean isSameRankGroup(int rank1, int rank2) {
@@ -1055,25 +1073,23 @@ public final class DBStructUtils {
         @NotNull DBSTypedObject source,
         int sourceRank
     ) {
-        if (sourceRank == RANK_NONE) {
+        if (isDecimalWithoutPrecision(source)) {
+            // A decimal without precision (Oracle NUMBER, PostgreSQL numeric) holds any scale: a fixed-scale type
+            // or an integer (the name search picked int) would cut the fraction, double precision keeps the value
+            // approximately
+            sourceRank = RANK_DOUBLE;
+        } else if (sourceRank == RANK_NONE) {
             int typeID = source.getTypeID();
             if (typeID != Types.NUMERIC && typeID != Types.DECIMAL) {
                 return null;
             }
-            if (isDecimalWithoutPrecision(source)) {
-                // A decimal without precision (Oracle NUMBER, PostgreSQL numeric) holds any scale: a fixed-scale type
-                // or an integer (the name search picked int) would cut the fraction, double precision keeps the value
-                // approximately
-                sourceRank = RANK_DOUBLE;
-            } else {
-                for (String name : DECIMAL_TYPE_NAMES) {
-                    DBSDataType type = dataTypeProvider.getLocalDataType(name);
-                    if (type != null && type.getDataKind() == DBPDataKind.NUMERIC) {
-                        return type;
-                    }
+            for (String name : DECIMAL_TYPE_NAMES) {
+                DBSDataType type = dataTypeProvider.getLocalDataType(name);
+                if (type != null && type.getDataKind() == DBPDataKind.NUMERIC) {
+                    return type;
                 }
-                return null;
             }
+            return null;
         }
         DBSDataType bestType = null;
         int bestRank = Integer.MAX_VALUE;

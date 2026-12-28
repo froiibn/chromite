@@ -87,6 +87,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "최대 형식 길이")
  * - 2026-12-29 {@link #convertExternalDataType}: 다른 DB에만 있는 형식(배열, uuid, inet, JSON 등)은 VARCHAR(100)이 아니라 TEXT, MySQL의 YEAR는
  *   DATE가 아니라 INTEGER, 기하는 GEOMETRY (작업 903, docs/chromite/sqlite-type-mapping.md)
+ * - 2026-12-29 DECFLOAT은 NUMERIC(100000,0)이 아니라 NUMERIC (작업 914, docs/chromite/swing-data-transfer.md "정밀도 없는 수")
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
 
@@ -176,8 +177,7 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
                     yield SQLiteAffinity.NUMERIC.name() + "(" + sourceTypedObject.getPrecision() + "," + sourceTypedObject.getScale() + ")";
                 }
                 // Without a precision the generic mapping takes REAL, which rounds large integers
-                yield (typeID == Types.NUMERIC || typeID == Types.DECIMAL) && CommonUtils.toInt(sourceTypedObject.getPrecision()) <= 0
-                    ? SQLiteAffinity.NUMERIC.name() : null;
+                yield DBStructUtils.isDecimalWithoutPrecision(sourceTypedObject) ? SQLiteAffinity.NUMERIC.name() : null;
             }
             case BINARY -> isReadAs(sourceTypedObject, UUID.class) ? SQLiteAffinity.TEXT.name() : null;
             case BOOLEAN -> null;
