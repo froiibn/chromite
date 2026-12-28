@@ -85,6 +85,7 @@ import java.util.function.Predicate;
  * - 2026-12-29 그룹 안으로 가져오기: 파일의 그룹이 그 그룹의 하위 그룹이 된다 (작업 1159)
  * - 2026-12-29 연결을 골라 가져오기, 들어갈 자리와 파일의 그룹 쓰는 방법({@link #setPlacement}), 파일 안에서 겹치는 이름, 고른 연결의
  *   네트워크 프로필만. 한 기존 연결을 두 연결이 바꾸면 앞의 것을 덮어쓰던 것을 고침 (작업 1162)
+ * - 2026-12-29 가져온 연결을 끝에 한 번 저장({@link DataSourceRegistry#saveTogether}) (작업 1173)
  */
 public final class ConnectionTransfer {
 
@@ -1078,7 +1079,7 @@ public final class ConnectionTransfer {
             manager.setData(null);
         }
 
-        try {
+        try (DataSourceRegistry<?>.CombinedSave ignored = registry.saveTogether()) {
             // Network profiles first, so the connections that use them are saved together with them
             for (DBWNetworkProfile profile : scratch.getNetworkProfiles().getProfiles()) {
                 if (registry.getNetworkProfiles().getProfile(null, profile.getProfileName()) != null) {
@@ -1167,13 +1168,13 @@ public final class ConnectionTransfer {
             if (newConnectionTypes) {
                 DataSourceProviderRegistry.getInstance().saveConnectionTypes();
             }
-            registry.flushConfig();
         } finally {
             for (DBPDataSourceContainer parsed : parseResults.addedDataSources) {
                 parsed.dispose();
             }
             monitor.done();
         }
+        registry.flushConfig();
         return result;
     }
 
@@ -1331,7 +1332,7 @@ public final class ConnectionTransfer {
     // Helpers
 
     @NotNull
-    private static DataSourceRegistry<?> getRegistry(@NotNull DBPDataSourceRegistry registry) throws DBException {
+    static DataSourceRegistry<?> getRegistry(@NotNull DBPDataSourceRegistry registry) throws DBException {
         if (registry instanceof DataSourceRegistry<?> dataSourceRegistry) {
             return dataSourceRegistry;
         }

@@ -73,6 +73,7 @@ import java.util.zip.ZipOutputStream;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/settings-transfer.md)
+ * - 2026-12-29 가져온 연결을 지우고 끝에 한 번 저장({@link DataSourceRegistry#saveTogether}) (작업 1173)
  */
 public final class SettingsBackup {
 
@@ -587,19 +588,21 @@ public final class SettingsBackup {
         boolean changed = false;
         JsonArray imported = record.getAsJsonArray(KEY_IMPORTED);
         if (imported != null) {
-            for (JsonElement id : imported) {
-                DBPDataSourceContainer container = registry.getDataSource(id.getAsString());
-                if (container == null) {
-                    continue;
+            try (DataSourceRegistry<?>.CombinedSave ignored = ConnectionTransfer.getRegistry(registry).saveTogether()) {
+                for (JsonElement id : imported) {
+                    DBPDataSourceContainer container = registry.getDataSource(id.getAsString());
+                    if (container == null) {
+                        continue;
+                    }
+                    // A connected connection is not removed: its sessions are not touched
+                    if (container.isConnected() || container.isConnecting()) {
+                        result.keptConnected.add(container.getName());
+                        continue;
+                    }
+                    registry.removeDataSource(container);
+                    changed = true;
+                    result.restored++;
                 }
-                // A connected connection is not removed: its sessions are not touched
-                if (container.isConnected() || container.isConnecting()) {
-                    result.keptConnected.add(container.getName());
-                    continue;
-                }
-                registry.removeDataSource(container);
-                changed = true;
-                result.restored++;
             }
         }
         if (replacedConnections != null) {
