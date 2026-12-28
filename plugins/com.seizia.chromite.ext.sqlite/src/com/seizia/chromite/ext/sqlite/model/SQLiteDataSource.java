@@ -29,6 +29,7 @@ import com.seizia.chromite.ext.sqlite.SQLiteExtensionLoading;
 import com.seizia.chromite.ext.sqlite.SQLiteExtensionLoadingException;
 import com.seizia.chromite.ext.sqlite.SQLiteExtensionPermissionStore;
 import com.seizia.chromite.ext.sqlite.SQLiteExtensionSettings;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceInfo;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
@@ -77,6 +78,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #getDateSetting}: 드라이버가 날짜를 쓰는 방법을 사용자가 정했는지 (작업 1017, docs/chromite/sqlite-date-text.md)
  * - 2026-12-28 {@link #isRefusedDuringRead}: 열린 결과가 있으면 SQLite가 거절하는 문장은 앱의 읽기를 기다림 (작업 999, docs/chromite/transactions.md
  *   "앱의 읽기를 기다리는 문장")
+ * - 2026-12-28 {@link #getDataSourceFeature}: 글자의 최대 길이를 알림 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
  */
 public class SQLiteDataSource extends GenericDataSource {
 
@@ -113,6 +115,9 @@ public class SQLiteDataSource extends GenericDataSource {
     public static final String SETTING_DATE_CLASS = "date_class";
     public static final String SETTING_DATE_PRECISION = "date_precision";
     public static final String SETTING_DATE_STRING_FORMAT = "date_string_format";
+
+    /** The default SQLITE_MAX_LENGTH (https://www.sqlite.org/limits.html) */
+    static final int MAX_TEXT_LENGTH = 1_000_000_000;
 
     private SQLiteExtensionLoading extensionLoading;
     // No initial value: it would replace the one of the first connection, which the superclass constructor opens
@@ -153,6 +158,11 @@ public class SQLiteDataSource extends GenericDataSource {
                 }
             }
         };
+    }
+
+    @Override
+    public Object getDataSourceFeature(String featureId) {
+        return DBPDataSource.FEATURE_MAX_STRING_LENGTH.equals(featureId) ? MAX_TEXT_LENGTH : super.getDataSourceFeature(featureId);
     }
 
     @NotNull
