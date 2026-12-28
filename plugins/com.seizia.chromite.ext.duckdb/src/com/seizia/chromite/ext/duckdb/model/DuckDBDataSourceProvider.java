@@ -27,6 +27,13 @@ import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
+/**
+ * 설계: MotherDuck은 DuckDB의 드라이버를 쓰고 드라이버의 ID로만 구별된다.
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 복사한 MotherDuck 드라이버의 설정 목록도 서버에 연결하지 않고 읽음
+ *   (작업 954, docs/chromite/driver-copies.md)
+ */
 public class DuckDBDataSourceProvider extends GenericDataSourceProvider<DuckDBDataSource> {
     public DuckDBDataSourceProvider() {
         super(DuckDBDataSource.class);
@@ -40,7 +47,7 @@ public class DuckDBDataSourceProvider extends GenericDataSourceProvider<DuckDBDa
         @Nullable DBPDataSourceContainer dataSourceContainer,
         @NotNull DBPConnectionConfiguration connectionInfo
     ) throws DBException {
-        if (DuckDBConstants.DRIVER_MOTHER_DUCK_ID.equals(driver.getId())) {
+        if (driver.matchesId(DuckDBConstants.DRIVER_MOTHER_DUCK_ID)) {
             // The driver lists its settings by opening a real connection, which for MotherDuck means logging in
             // without the token. Read the same DuckDB settings from an in-memory database instead.
             DBPConnectionConfiguration localInfo = new DBPConnectionConfiguration();
