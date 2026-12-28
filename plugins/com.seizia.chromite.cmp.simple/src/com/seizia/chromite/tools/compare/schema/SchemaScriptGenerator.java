@@ -311,6 +311,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블: 비교할 수 없는 것은 문장 대신 주석, 열을 읽지 못한 새 테이블은 만들지 않음 (작업 1083,
  *   docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 저장된 값이 바뀌는 열을 볼 때 도메인을 바탕 형식으로 봄({@link #keepStoredValues}) (작업 903, docs/chromite/swing-data-transfer.md
+ *   "도메인과 uuid")
  */
 public final class SchemaScriptGenerator {
 
@@ -2186,7 +2188,7 @@ public final class SchemaScriptGenerator {
                 DBSEntityAttribute sourceColumn = (DBSEntityAttribute) requireSource(child);
                 DBSEntityAttribute targetColumn = (DBSEntityAttribute) requireTarget(child);
                 String typeAfter = getTargetType(sourceColumn);
-                String message = getValueChange(sourceColumn, targetColumn, typeAfter);
+                String message = getValueChange(DBStructUtils.resolveDomain(sourceColumn, targetDataSource), targetColumn, typeAfter);
                 if (message != null) {
                     keptColumns.put(targetColumn, comment(NLS.bind(message, new Object[] {
                         targetColumn.getParentObject().getName() + "." + targetColumn.getName(), targetColumn.getFullTypeName(), typeAfter}))); //$NON-NLS-1$

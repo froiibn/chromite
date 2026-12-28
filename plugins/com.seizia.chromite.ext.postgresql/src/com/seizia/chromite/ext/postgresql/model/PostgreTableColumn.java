@@ -30,6 +30,7 @@ import com.seizia.chromite.model.impl.jdbc.struct.JDBCColumnKeyType;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeCollation;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
@@ -49,6 +50,8 @@ import java.util.Set;
  *   ({@link PostgreTable#readAttributeKeys}, 작업 755, docs/chromite/column-key-icons.md)
  * - 2026-12-28 정렬 규칙을 이름으로 주고받음({@link DBSAttributeCollation}): 스키마 비교와 데이터 전송이 새 열에서 말없이 빼서 정렬과 비교가
  *   달라졌다 (작업 884, docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
+ * - 2026-12-29 {@link #getDomainBaseColumn}: 도메인 열이 다른 종류의 DB에서 바탕 형식의 열처럼 만들어짐 (작업 903,
+ *   docs/chromite/swing-data-transfer.md "도메인과 uuid")
  */
 public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
     implements PostgrePrivilegeOwner, PostgreScriptObject, GisAttribute, JDBCColumnKeyType, DBSAttributeCollation {
@@ -101,6 +104,25 @@ public class PostgreTableColumn extends PostgreAttribute<PostgreTableBase>
     @Override
     public String getAttributeGeometryType(DBRProgressMonitor monitor) {
         return PostgreGeometryTypeHandler.getGeometryType(getTypeMod());
+    }
+
+    @Nullable
+    @Override
+    public DBSEntityAttribute getDomainBaseColumn() {
+        PostgreDataType domain = PostgreUtils.getDomainOverBaseType(this);
+        PostgreDataType baseType = PostgreUtils.getDomainBaseType(this);
+        if (domain == null || baseType == null) {
+            return null;
+        }
+        try {
+            PostgreTableColumn column = new PostgreTableColumn(new VoidProgressMonitor(), getTable(), this);
+            // PostgreSQL keeps the length with the domain: the column has none
+            column.setDomainBaseType(baseType, domain.getTypeMod());
+            return column;
+        } catch (DBException e) {
+            log.debug("Can't read the base type of column " + getName(), e);
+            return null;
+        }
     }
 
     @Nullable

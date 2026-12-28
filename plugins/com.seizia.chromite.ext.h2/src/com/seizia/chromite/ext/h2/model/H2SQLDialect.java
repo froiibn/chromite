@@ -67,6 +67,8 @@ import java.util.regex.Pattern;
  *   "H2의 자릿수가 이름 안에 있는 형식")
  * - 2026-12-29 Chromite: 기하 값을 이진 값으로 씀({@link #escapeScriptValue}). 따옴표 없는 글이라 H2가 거절했고, H2GIS의 글에는 SRID가 없었음
  *   (작업 1196, docs/chromite/swing-result-generate-sql.md "H2의 기하 값")
+ * - 2026-12-29 Chromite: 다른 DB의 uuid를 UUID로 만듦: INTERVAL YEAR, CHARACTER(16), 거절되는 UUID(36)이 되었다 (작업 903,
+ *   docs/chromite/swing-data-transfer.md "도메인과 uuid")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -77,6 +79,7 @@ public class H2SQLDialect extends GenericSQLDialect {
     private static final String TYPE_TIME = "TIME";
     private static final String TYPE_TIMESTAMP = "TIMESTAMP";
     private static final String TYPE_ARRAY = "ARRAY";
+    private static final String TYPE_UUID = "UUID";
     private static final int TIMESTAMP_DEFAULT_DIGITS = 6;
     private static final int MAX_FRACTION_DIGITS = 9;
     private static final int INTERVAL_DEFAULT_LEADING_DIGITS = 2;
@@ -213,6 +216,9 @@ public class H2SQLDialect extends GenericSQLDialect {
             // MySQL reads YEAR as a number. SQL Server's tinyint goes up to 255
             return getLocalTypeName(targetTypeProvider, "SMALLINT");
         }
+        if (typeName.equals("uuid") || typeName.equals("uniqueidentifier")) {
+            return getLocalTypeName(targetTypeProvider, TYPE_UUID);
+        }
         // Of the databases here Oracle has up to 9 digits and SQL Server 7, the others 6
         int digits = CommonUtils.toInt(source.getScale());
         boolean moreDigits = digits > TIMESTAMP_DEFAULT_DIGITS && digits <= MAX_FRACTION_DIGITS;
@@ -331,6 +337,10 @@ public class H2SQLDialect extends GenericSQLDialect {
     ) {
         if (typeName.indexOf('(') > 0 || ARRAY_PATTERN.matcher(typeName).matches()) {
             // The digits are in the name
+            return null;
+        }
+        if (typeName.equalsIgnoreCase(TYPE_UUID)) {
+            // A new column has the length of its source, 36 from MariaDB
             return null;
         }
         if (typeName.equalsIgnoreCase(TYPE_TIME)) {

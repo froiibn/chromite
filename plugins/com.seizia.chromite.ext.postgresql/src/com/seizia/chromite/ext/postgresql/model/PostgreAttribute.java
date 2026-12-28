@@ -77,6 +77,7 @@ import java.util.function.Function;
  *   docs/chromite/postgresql-schema-ddl.md)
  * - 2026-12-28 속성에 친 char와 char(5)는 character({@link #getCatalogTypeName}): 1바이트 형식 "char"로 읽어 값의 첫 글자만 남거나 문법
  *   오류가 났다 (작업 1070, docs/chromite/postgresql-column-type-change.md)
+ * - 2026-12-29 {@link #setDomainBaseType} (작업 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
@@ -459,6 +460,15 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
 
     public void setTypeMod(int typeMod) {
         this.typeMod = typeMod;
+    }
+
+    /**
+     * Gives the column the base type of its domain, with the length and the digits the domain has.
+     */
+    protected void setDomainBaseType(@NotNull PostgreDataType baseType, int baseTypeMod) {
+        setDataType(baseType);
+        this.typeId = baseType.getObjectId();
+        this.typeMod = baseTypeMod;
     }
 
     @Nullable
