@@ -4260,6 +4260,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 | MySQL·MariaDB에 만드는 시각 열 | `DATETIME`, `TIME`: 소수 초를 버리거나 반올림 | `DATETIME(6)`, `TIME(6)`. 같은 DB에서는 원본의 자릿수 |
 | `BIGINT UNSIGNED` 2^63 이상 | SQLite에서 가까운 실수, 다른 DB는 오류 | 다른 DB에 `DECIMAL(20)`(Oracle `NUMBER(20)`)을 만듦. SQLite는 거절 |
 | PostgreSQL `bit(1)` | 글 열과 CSV에 `true` | `1`. 읽기 도구도 `bit(4)`처럼 비트의 글로 보인다 |
+| 여러 비트의 열(PostgreSQL `bit(n)`·`varbit`, MySQL·MariaDB `BIT(n)`)을 숫자 열로(작업 1115) | PostgreSQL의 비트 `1010`이 수 1010, MySQL·MariaDB의 비트는 오류 | 비트가 뜻하는 수 10. 숫자 열보다 크면 거절. 빈 `varbit`는 NULL. Oracle의 `BINARY_FLOAT`, `BINARY_DOUBLE`도 숫자 열 |
 | SQL Server `time(7)`에 넣는 `10:20:30.1234567` | `10:20:30.1233333`: 드라이버가 `datetime`으로 보냄 | 그대로 |
 | SQL Server `sql_variant` 안의 수와 이진 값 | 글이 됨 | 같은 형식 |
 
@@ -4817,6 +4818,8 @@ Oracle은 인자가 없는 함수를 괄호 없이 부르고(`f`, `pkg.f`, `sche
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL이나 조건을 받는 Agent의 읽기 도구, `runSql`·`runScript`·`runLibraryQuery`·`explainQuery`·`comparePlans`의 확인 요청.
 - 2026-12-28 작업 1120(`chromite/task-1120-path-after-answer`): `backupDatabase`와 `restoreDatabase`가 확인을 묻기 전에 모델이 쓴 경로를 열어 보지 않음(위 "묻기 전에 보지 않는 경로").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 도구의 확인 요청과 실행(PostgreSQL, MySQL, MariaDB, SQL Server).
+- 2026-12-28 작업 1115(`chromite/task-1115-agent-bits`): `copyTable`이 여러 비트의 열을 숫자 열에 비트가 뜻하는 수로 넣음(위 "복사하고 내보내는 값"). `model.ai.tools`의 `AgentValues`, `TransferTools`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`(채팅과 MCP).
 - 2026-12-28 작업 977(`chromite/task-977-agent`): `datetimeoffset`에 주는 오프셋 없는 글을 앱의 시간대로 읽고, 두 번 있는 시각을 앞의 순간으로 읽음(위 "시간대가 있는 시각"). `model.ai.tools`의 `AgentValues`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`.
 - 2026-12-28 작업 1110(`chromite/task-1110-refuse-before-asking`): `exportData`, `importCsv`, `insertRows`, `updateRows`, `deleteRows`가 틀린 인자를 묻기 전에 거절함(위 "묻기 전에 거절하는 인자").
