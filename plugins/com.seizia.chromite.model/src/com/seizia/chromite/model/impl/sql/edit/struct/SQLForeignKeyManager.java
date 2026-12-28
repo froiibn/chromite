@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.impl.sql.edit.struct;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -37,9 +38,11 @@ import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
+import com.seizia.chromite.model.struct.rdb.DBSTableForeignKeyColumn;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -51,13 +54,17 @@ import java.util.Map;
  * 설계: a foreign key whose own or referenced columns can't be read (an error), or a foreign key read from the database
  * that has none of them, stops the DDL with {@link ColumnsReadException} instead of writing an empty column list
  * ({@code FOREIGN KEY () REFERENCES <?>()}), which fails when it is run. A new foreign key in an editor keeps the empty
- * list until its columns are chosen.
+ * list until its columns are chosen. The referenced table and columns are the foreign key's own, not those of the key the
+ * driver found for it: a foreign key may name the columns of the key in another order (then the PostgreSQL model has no key
+ * for it), and MySQL's only the first ones of them.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: the columns that can't be read stop the DDL; the error was only logged and the column list left empty
  *   (defect 514, docs/chromite/table-ddl-read-errors.md)
  * - 2026-12-28 Chromite: the declaration of a saved foreign key quotes its name as the server's (task 869, docs/chromite/model-fixes.md
  *   "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: the referenced columns in the order of the foreign key's columns, in place of the referenced key's
+ *   order, which gave the columns other partners (task 1167, docs/chromite/generic-keys.md "키 열의 순서")
  */
 public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableConstraint & DBSTableForeignKey, TABLE_TYPE extends AbstractTable>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE>
@@ -146,28 +153,24 @@ public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableCons
             throw ColumnsReadException.carry(ColumnsReadException.COLUMNS, foreignKey, null);
         }
         final DBSEntityConstraint refConstraint = foreignKey.getReferencedConstraint();
+        final DBSEntity refTable = refConstraint == null ? foreignKey.getAssociatedEntity() : refConstraint.getParentObject();
 
-        final String refTableName =
-            refConstraint == null ? "<?>" : DBUtils.getEntityScriptName(refConstraint.getParentObject(), options);
+        final String refTableName = refTable == null ? "<?>" : DBUtils.getEntityScriptName(refTable, options);
 
         decl.append(") REFERENCES ").append(refTableName).append("("); //$NON-NLS-1$ //$NON-NLS-2$
         firstColumn = true;
-        if (refConstraint instanceof DBSEntityReferrer) {
-            try {
-                List<? extends DBSEntityAttributeRef> columns = ((DBSEntityReferrer) refConstraint).getAttributeReferences(new VoidProgressMonitor());
-                for (DBSEntityAttributeRef constraintColumn : CommonUtils.safeCollection(columns)) {
-                    if (!firstColumn) decl.append(","); //$NON-NLS-1$
-                    firstColumn = false;
-                    final DBSEntityAttribute attribute = constraintColumn.getAttribute();
-                    if (attribute != null) {
-                        decl.append(DBUtils.getQuotedIdentifier(attribute));
-                    }
+        try {
+            for (DBSEntityAttribute attribute : getReferencedColumns(foreignKey, refConstraint)) {
+                if (!firstColumn) decl.append(","); //$NON-NLS-1$
+                firstColumn = false;
+                if (attribute != null) {
+                    decl.append(DBUtils.getQuotedIdentifier(attribute));
                 }
-            } catch (DBException e) {
-                throw ColumnsReadException.carry(ColumnsReadException.REFERENCED_COLUMNS, foreignKey, e);
             }
+        } catch (DBException e) {
+            throw ColumnsReadException.carry(ColumnsReadException.REFERENCED_COLUMNS, foreignKey, e);
         }
-        // Also when the referenced key is not known ("<?>"), which only a new foreign key in an editor may lack
+        // Also when the referenced table is not known ("<?>"), which only a new foreign key in an editor may lack
         if (firstColumn && foreignKey.isPersisted()) {
             throw ColumnsReadException.carry(ColumnsReadException.REFERENCED_COLUMNS, foreignKey, null);
         }
@@ -178,6 +181,33 @@ public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableCons
             decl.append(" CONSTRAINT ").append(constraintName); //$NON-NLS-1$
         }
         return decl;
+    }
+
+    /**
+     * The columns the foreign key refers to, in the order of its own columns. A driver that doesn't give the referenced column
+     * of each of them gets the columns of the referenced key, in the order of that key.
+     */
+    @NotNull
+    private List<DBSEntityAttribute> getReferencedColumns(
+        @NotNull OBJECT_TYPE foreignKey,
+        @Nullable DBSEntityConstraint refConstraint
+    ) throws DBException {
+        final List<DBSEntityAttribute> referenced = new ArrayList<>();
+        final Collection<? extends DBSEntityAttributeRef> ownColumns = foreignKey.getAttributeReferences(new VoidProgressMonitor());
+        for (DBSEntityAttributeRef ownColumn : CommonUtils.safeCollection(ownColumns)) {
+            final DBSEntityAttribute column = ownColumn instanceof DBSTableForeignKeyColumn keyColumn ? keyColumn.getReferencedColumn() : null;
+            if (column == null) {
+                referenced.clear();
+                break;
+            }
+            referenced.add(column);
+        }
+        if (referenced.isEmpty() && refConstraint instanceof DBSEntityReferrer refKey) {
+            for (DBSEntityAttributeRef keyColumn : CommonUtils.safeCollection(refKey.getAttributeReferences(new VoidProgressMonitor()))) {
+                referenced.add(keyColumn.getAttribute());
+            }
+        }
+        return referenced;
     }
 
     protected void appendUpdateDeleteRule(OBJECT_TYPE foreignKey, StringBuilder decl) {
