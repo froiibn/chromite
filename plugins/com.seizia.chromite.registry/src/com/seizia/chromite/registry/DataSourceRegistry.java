@@ -55,6 +55,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -66,6 +67,8 @@ import java.util.stream.Collectors;
  * - 2026-11-07 옛 XML 연결 설정({@code .chromite-data-sources*.xml}) 읽기를 지움. 내부 이름 변경(#59)으로 찾는 이름이
  *   어떤 빌드도 쓰지 않는 이름이 됐다(docs/chromite/internal-rename.md "사용자 데이터 이전")
  * - 2026-12-26 회사 정책의 연결({@link CompanyPolicyConnections})과 그 연결만 있는 그룹 (작업 740, docs/chromite/company-policy.md)
+ * - 2026-12-29 여러 연결을 한꺼번에 바꿀 때 끝에 한 번 저장({@link #saveTogether}): 저장마다 모든 연결과 비밀번호를 다시 써서 서버 500개를
+ *   가져오는 데 10초가 넘었다 (작업 1173, docs/chromite/connection-transfer.md)
  */
 public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDataSourceRegistry,
     DataSourcePersistentRegistry, DBPDataSourceRegistryCache {
@@ -91,6 +94,7 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     private final List<DBPEvent> dataSourceEvents = new ArrayList<>();
     private final EventProcessJob eventsJob = new EventProcessJob();
     private volatile boolean saveInProgress = false;
+    private final AtomicReference<CombinedSave> combinedSave = new AtomicReference<>();
 
     private final DBVModel.ModelChangeListener modelChangeListener = new DBVModel.ModelChangeListener();
     private volatile ConfigSaver configSaver;
@@ -643,15 +647,37 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
     }
 
     protected void persistDataSourceUpdates(@NotNull List<? extends DBPDataSourceContainer> containers) {
-        saveDataSources();
+        saveChange();
     }
 
     protected void persistDataFolderDelete(@NotNull String folderPath, boolean dropContents) {
-        saveDataSources();
+        saveChange();
     }
 
     protected void persistDataSourceDelete(@NotNull DBPDataSourceContainer container) {
-        saveDataSources();
+        saveChange();
+    }
+
+    private void saveChange() {
+        CombinedSave combined = combinedSave.get();
+        if (combined != null && combined.thread == Thread.currentThread()) {
+            combined.changed = true;
+        } else {
+            saveDataSources();
+        }
+    }
+
+    /**
+     * Saves the changes this thread makes until the result is closed once, when it is closed. Every save writes all
+     * connections and their passwords, so hundreds of changes would take many seconds. Use it with try-with-resources: then
+     * what was changed before an error is saved too.
+     */
+    @NotNull
+    CombinedSave saveTogether() {
+        CombinedSave combined = new CombinedSave();
+        // While another one is open, this one does nothing: the changes are saved by that one, or one by one in another thread
+        combinedSave.compareAndSet(null, combined);
+        return combined;
     }
 
     @Override
@@ -669,13 +695,13 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
 
     @Override
     public void refreshConfig() {
-        if (!saveInProgress) {
+        if (!isSaving()) {
             this.loadDataSources(true);
         }
     }
 
     public void refreshConfig(@Nullable Collection<String> dataSourceIds) {
-        if (saveInProgress) {
+        if (isSaving()) {
             return;
         }
         loadDataSources(
@@ -684,6 +710,13 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
             dataSourceIds,
             true,
             false);
+    }
+
+    /**
+     * Reading the file again now would remove the connections that are not saved yet.
+     */
+    private boolean isSaving() {
+        return saveInProgress || combinedSave.get() != null;
     }
 
     @Nullable
@@ -1137,6 +1170,28 @@ public class DataSourceRegistry<T extends DataSourceDescriptor> implements DBPDa
                 }
             } finally {
                 monitor.done();
+            }
+        }
+    }
+
+    final class CombinedSave implements AutoCloseable {
+        private final Thread thread = Thread.currentThread();
+        private boolean changed;
+
+        private CombinedSave() {
+        }
+
+        @Override
+        public void close() {
+            if (combinedSave.get() != this) {
+                return;
+            }
+            try {
+                if (changed) {
+                    saveDataSources();
+                }
+            } finally {
+                combinedSave.set(null);
             }
         }
     }

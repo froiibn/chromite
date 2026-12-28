@@ -221,3 +221,4 @@
 - 2026-11-08 최초 작성: File > Export Settings / Import Settings / Undo Settings Import, 파일 형식 버전 1, 미리 보기와 충돌, 백업과 되돌리기(감사 A-C14)
 - 2026-11-12 `databaseTasks.schedule.active.*`(저장된 작업 일정을 이 PC에서 돌릴지)를 이 PC의 상태 키에 더함(앱 변경 #104, [task-scheduling.md](task-scheduling.md)).
 - 2026-12-26 `<도구 창>.comesBack`(회사 정책이 끈 도구 창을 되돌릴지, [company-policy.md](company-policy.md))을 이 PC의 상태 키에 더함(작업 739). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 되돌리기가 가져온 연결을 모두 지운 뒤 한 번 저장(작업 1173, [connection-transfer.md](connection-transfer.md) "가져오기와 충돌"). 회귀 테스트는 실행하지 않았다.
