@@ -40,6 +40,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-28 Chromite: {@link #matchesId}가 복사한 드라이버의 원본에도 맞음(작업 954, docs/chromite/driver-copies.md)
+ * - 2026-12-28 Chromite: 회사 정책이 복사한 드라이버의 원본을 물음({@link #getSourceDriverId}, 작업 1131, docs/chromite/company-policy.md)
  */
 public interface DBPDriver extends DBPNamedObject, DBPDriverLibraryProvider {
 
@@ -268,6 +269,13 @@ public interface DBPDriver extends DBPNamedObject, DBPDriverLibraryProvider {
      * Compare driverId to this driver, its replacements and, for a copy, the driver it was copied from
      */
     boolean matchesId(@NotNull String driverId);
+
+    /**
+     * The ID of the built-in driver this one was copied from, also through other copies. Null for a built-in driver, empty for
+     * one the user made that is no copy or whose original is not known (an older version wrote it).
+     */
+    @Nullable
+    String getSourceDriverId();
 
     /**
      * Returns true if the driver supports virtual keys.

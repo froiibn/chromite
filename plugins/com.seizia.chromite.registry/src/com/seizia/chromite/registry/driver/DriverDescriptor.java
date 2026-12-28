@@ -310,11 +310,8 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
         this.stub = source.stub;
     }
 
-    /**
-     * The ID of the built-in driver this one was copied from, also through other copies. Empty if it was not copied, null if
-     * drivers.xml does not say it: an older version wrote the driver.
-     */
     @Nullable
+    @Override
     public String getSourceDriverId() {
         return sourceDriverId;
     }

@@ -59,6 +59,7 @@ import java.util.regex.Pattern;
  *   사용자가 등록한 것처럼 어느 포트에나 맞게 함 (작업 754)
  * - 2026-12-26 Chromite Agent 도구의 상한 (작업 739)
  * - 2026-12-27 {@code *}가 여럿인 글과 콜론이 많은 IPv6 주소가 긴 이름에서 몇 초씩 걸리지 않게 함. 맞는 것은 같다 (작업 740)
+ * - 2026-12-28 드라이버를 적은 규칙이 그 드라이버를 복사한 드라이버에도 맞음: 복사하면 규칙을 피할 수 있었다 (작업 1131)
  *
  * @param host     pattern of {@link #pattern}, null for any
  * @param port     null for any
@@ -303,7 +304,21 @@ record DBPCompanyPolicyRule(
                 }
             }
             combinePorts();
-            return new Target(addresses, databases, Set.of(driver.getId(), driver.getFullId()));
+            return new Target(addresses, databases, getDriverIds());
+        }
+
+        /**
+         * A copy the user made goes by the ID of its original too: else copying a driver would be a way around its rules.
+         */
+        @NotNull
+        private Set<String> getDriverIds() {
+            Set<String> ids = new HashSet<>(Set.of(driver.getId(), driver.getFullId()));
+            String sourceId = driver.getSourceDriverId();
+            if (!CommonUtils.isEmpty(sourceId)) {
+                ids.add(sourceId);
+                ids.add(driver.getProviderId() + ":" + sourceId); //$NON-NLS-1$
+            }
+            return ids;
         }
 
         private void addProperty(@NotNull List<String[]> properties, @NotNull String name, @Nullable String value) {
