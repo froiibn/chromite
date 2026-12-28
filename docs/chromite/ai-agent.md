@@ -4453,7 +4453,31 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 확인: SQL Server 2022, MySQL 8.4, MariaDB 11.8, PostgreSQL, Oracle 26ai에서 열의 카탈로그 정보를 실행 전후로 비교했다. 확인하지 못한 것: Always Encrypted, Oracle 열의 정렬 규칙과 암호화.
 - 남은 것: 위 네 종류가 아닌 DB는 형식만 적은 문장을 그대로 보낸다.
 
+## 한 글에 든 여러 문장 (작업 1109, 2026-12-28)
+
+- 증상: SQLite에서 `runSql`에 `INSERT …; INSERT …; INSERT …`를 보내면 첫 문장만 실행하고 `SUCCESS`, `updateCounts: [1]`로 답했다. 나머지 두 문장이 빠진 것을 알 수 없었다.
+- 원인: 도구는 글을 그대로 드라이버에 넘긴다. 여러 문장을 받은 드라이버가 하는 일은 서로 다르다.
+
+  | DB | `INSERT` 세 개 | 드라이버의 `supportsMultipleResultSets` | 지금 |
+  | --- | --- | --- | --- |
+  | PostgreSQL, SQL Server | 모두 실행, `updateCounts: [1,1,1]` | 예 | 그대로 |
+  | MySQL, MariaDB | 구문 오류, 0행 | 예 | 그대로 |
+  | Oracle | ORA-03405, 0행 | 아니요(Chromite의 데이터 소스 정보는 예) | 그대로 |
+  | SQLite | 첫 문장만 실행 | 아니요 | 거절 |
+  | H2 | 모두 실행하지만 첫 문장의 행 수만 답함 | 아니요 | 거절 |
+
+- 고침: `AgentSql.refuseSeveralStatements`. 데이터 소스 정보와 드라이버가 모두 여러 결과를 지원하지 않는다고 하면, 문장이 둘 이상인 글을 묻기 전에 거절한다. DB 이름으로 정하지 않는다.
+  데이터 소스 정보만으로는 정할 수 없다. 아무도 적지 않은 DB도 "아니요"이기 때문이다.
+  답: `The text holds 3 statements, and the driver of this database answers for the first one only. None of them was executed: send them one at a time, or all together with runScript`.
+- 문장 수는 쿼리 창과 같은 파서가 센다. 트리거의 본문, 끝의 `;`, 끝의 주석은 문장을 늘리지 않는다. `BEGIN; …; COMMIT`은 세 문장이다.
+- `runLibraryQuery`도 같다. `runScript`는 전부터 문장을 하나씩 보내므로 그대로 쓸 수 있다.
+- 다른 도구는 전부터 두 번째 문장을 거절한다: `runReadOnlySql`, `explainQuery`, `getActualPlan`, `comparePlans`, `whatIfIndex`, `exportData`, `sampleRows`, `countRows`, `compareQueryResults`, `changeSchema`.
+- 확인: 위 표의 여섯 DB는 빌드한 앱에서 실행기로 불렀다(자동 커밋). SQLite는 수동 커밋과 끊긴 연결에서도 불렀다. H2는 드라이버만 따로 불러 확인했고 앱에서는 확인하지 못했다.
+- 남은 것: `exportData`와 `changeSchema`는 두 번째 문장을 확인 질문 뒤에 거절한다. `validateSql`은 여러 문장이 든 글에 그렇다고 말하지 않는다.
+
 ## 변경 이력
+- 2026-12-28 작업 1109(`chromite/task-1109-agent-one-statement`): 드라이버가 첫 문장의 결과만 주는 DB에서 여러 문장이 든 `runSql`·`runLibraryQuery`를 거절함(위 "한 글에 든 여러 문장").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite, H2 등 여러 결과를 지원하지 않는 드라이버에서 `runSql`과 `runLibraryQuery`.
 - 2026-12-28 작업 1077(`chromite/task-1077-agent-alter-type`): `alterColumnType`이 호출에 없는 열의 성질을 지키거나 거절함(위 "열 형식 바꾸기"). Oracle 길이의 단위를
   형식에 적을 수 있음(`VARCHAR2(40 CHAR)`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1067(`chromite/task-1067-silent-changes`): 행을 쓰는 도구가 서버가 말없이 바꿔 저장한 값을 성공이라고 답하지 않고 거절하고 되돌림(위 "서버가 바꿔 저장한 값"). `model.ai.tools`의 `MySQLWriteCheck`(새 클래스), `AgentSql`, `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지

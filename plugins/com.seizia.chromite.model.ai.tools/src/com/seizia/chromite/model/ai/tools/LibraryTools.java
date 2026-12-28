@@ -106,6 +106,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 "단일 연결" 연결에서 {@code runLibraryQuery}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  * - 2026-12-28 {@link #isTransactionAtRisk} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-28 {@code runLibraryQuery}도 여러 문장이 든 쿼리를 SQLite와 H2에서 거절함 (작업 1109, docs/chromite/ai-agent.md
+ *   "한 글에 든 여러 문장")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -592,6 +594,7 @@ public class LibraryTools extends AgentTool
         Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
         String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, bound.sql());
         if (!AgentSqlClassifier.classify(dataSource, sql).readOnly()) {
+            AgentSql.refuseSeveralStatements(context.getMonitor(), dataSource, sql);
             SharedSessionRules.refuse(context.getMonitor(), target(context, item), item.database(), List.of(sql));
             return AgentSqlClassifier.access(dataSource, sql);
         }
