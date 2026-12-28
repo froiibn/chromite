@@ -34,6 +34,7 @@ import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.sql.SQLUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -70,6 +71,8 @@ import java.util.Map;
  * - 2026-12-04 설계 주석: 옛 ID 별칭은 26.2.0에서 지웠다 (docs/chromite/ai-agent.md "별칭")
  * - 2026-12-22 DDL 만들기(previewDdl·changeSchema의 이름 찾기)가 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692). 드라이버 메타데이터만
  *   읽으므로 "단일 연결" 연결에서도 그대로 동작한다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-28 "단일 연결" 연결에서 {@code changeSchema}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
+ *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  */
 public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -95,6 +98,7 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         }
         JsonObject result = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.NATIVE,
             (connection, runner) -> {
+                runner.refuseInSharedSession(statements);
                 JsonObject r = new JsonObject();
                 for (String statement : statements) {
                     r = runner.execute(connection, statement, null, AgentLimits.of(Map.of(), 20), true);
@@ -345,15 +349,23 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
      */
     @NotNull
     @Override
-    public AIToolAccess classify(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+    public AIToolAccess classify(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         if (context.getTool().getId().equals(PREVIEW)) {
             return AIToolAccess.READ;
         }
-        String operation = AgentArgs.getString(arguments, PARAM_OPERATION);
-        return switch (operation == null ? "" : operation.trim()) {
-            case "createTable", "alterTable", "createView", "createIndex" -> AIToolAccess.WRITE;
-            default -> AIToolAccess.DANGEROUS;
+        String operation = CommonUtils.notEmpty(AgentArgs.getString(arguments, PARAM_OPERATION)).trim();
+        // The statement's first word, which decides whether the server commits at it
+        String verb = switch (operation) {
+            case "createTable", "createView", "createIndex" -> "CREATE";
+            case "alterTable" -> "ALTER";
+            case "dropTable", "dropView", "dropIndex" -> "DROP";
+            default -> null;
         };
+        DBPDataSourceContainer container = context.getConnection();
+        if (verb != null && container != null) {
+            SharedSessionRules.refuse(context.getMonitor(), container, AgentArgs.getString(arguments, "database"), List.of(verb));
+        }
+        return "CREATE".equals(verb) || "ALTER".equals(verb) ? AIToolAccess.WRITE : AIToolAccess.DANGEROUS;
     }
 
     @NotNull

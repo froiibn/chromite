@@ -133,6 +133,8 @@ import java.util.Map;
  * - 2026-12-27 취소된 {@code runScript}는 {@code stopOnError=false}여도 거기서 끝나고, 어느 문장에서 취소됐고 무엇을 실행하지 않았는지 말함.
  *   {@code cancelQuery}는 문장만 멈춰 스크립트가 다음 문장으로 갔고, 문장 사이의 취소는 성공으로 답했다 (작업 910,
  *   docs/chromite/ai-agent.md "취소된 스크립트")
+ * - 2026-12-28 "단일 연결" 연결에서 {@code runSql}·{@code runScript}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
+ *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -203,7 +205,10 @@ public class QueryTools extends AgentTool
         AgentLimits limits = AgentLimits.of(args);
         Long expectedRows = AgentArgs.getCount(args, EXPECTED_ROWS);
         JsonObject result = AgentSql.runChange(context, container, AgentArgs.getString(args, "database"),
-            (connection, runner) -> runner.execute(connection, sql, null, limits, true));
+            (connection, runner) -> {
+                runner.refuseInSharedSession(List.of(sql));
+                return runner.execute(connection, sql, null, limits, true);
+            });
         addExpectedRows(result, expectedRows);
         addTransactionState(container, result);
         return result;
@@ -227,6 +232,7 @@ public class QueryTools extends AgentTool
         AgentLimits limits = AgentLimits.of(args, SCRIPT_RESULT_ROWS);
         JsonObject result = AgentSql.runScript(context, container, AgentArgs.getString(args, "database"),
             (connection, runner) -> {
+                runner.refuseInSharedSession(sentTexts(units));
                 JsonArray list = new JsonArray();
                 int failed = 0;
                 int skipped = 0;
@@ -423,6 +429,12 @@ public class QueryTools extends AgentTool
             }
         }
         return units;
+    }
+
+    // Without the query window's own commands, which are not sent
+    @NotNull
+    private static List<String> sentTexts(@NotNull List<SQLScriptElement> units) {
+        return units.stream().filter(element -> !(element instanceof SQLControlCommand)).map(SQLScriptElement::getText).toList();
     }
 
     @NotNull
@@ -632,6 +644,13 @@ public class QueryTools extends AgentTool
             AgentArgs.getCount(arguments, EXPECTED_ROWS);
         }
         DBPDataSource dataSource = context.getDataSource();
+        if (container != null && dataSource != null && AgentSql.isSharedSession(container)) {
+            String text = AgentArgs.getString(arguments, toolId.equals("runScript") ? "script" : "sql");
+            if (text != null) {
+                SharedSessionRules.refuse(context.getMonitor(), container, AgentArgs.getString(arguments, "database"),
+                    toolId.equals("runScript") ? sentTexts(scriptUnits(dataSource, text)) : List.of(text));
+            }
+        }
         AIToolAccess access = AIToolAccess.WRITE;
         for (String statement : statements(context, arguments, dataSource)) {
             access = access.max(AgentSqlClassifier.access(dataSource, statement));

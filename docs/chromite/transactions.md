@@ -2035,7 +2035,8 @@ PostgreSQL, MariaDB, SQL Server, Oracle, SQLite의 수동 커밋 창에서 `inse
 - **이 세션만 바뀐다.** 연결 유형과 연결의 설정은 그대로고, 다시 연결하면 설정한 방식이다.
 - **작업.** `SET`이 남긴 열린 트랜잭션은 입력한 `BEGIN`이 남긴 것처럼 끝에서 커밋 / 롤백 / 열어 두기를 묻는다. 작업의 "자동 커밋"은 앞 스크립트가 남긴 열린 트랜잭션이 있으면 다음 스크립트 앞에서 세션을 자동
   커밋으로 바꾸지 않는다. 바꾸면 묻지 않고 커밋된다(`SQLScriptExecuteHandler.processScript`).
-- **Agent.** "단일 연결"의 공유 세션에서 Agent가 보낸 `SET autocommit`도 창이 따른다(`AgentSql`). Agent 자신의 세션은 사용자의 창이 쓰지 않으므로 그대로다.
+- **Agent.** "단일 연결"의 공유 세션에서는 Agent의 `SET autocommit`을 실행하지 않고 거절한다([ai-agent.md](ai-agent.md) "공유 세션의 트랜잭션을 끝내는 글"). 글로 알 수 없어 실행된 것(`EXECUTE IMMEDIATE`)은 창이
+  따른다(`AgentSql`). Agent 자신의 세션은 사용자의 창이 쓰지 않으므로 그대로다.
 
 #### 확인한 결과
 
@@ -3321,3 +3322,4 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   영향받을 수 있는 기능: 쿼리 창의 커밋 방식과 열린 트랜잭션, 창 닫기·연결 끊기의 질문, SQL 스크립트 작업의 끝 질문과 "자동 커밋", Agent의 공유 세션, 스마트 커밋.
 - 2026-12-28 Agent나 같은 세션의 다른 창이 바꾼 트랜잭션이 쿼리 창에 곧바로 보임(작업 993, `chromite/task-993-transaction-state-at-once`, "다른 곳의 작업이 곧바로 보임"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 상태 줄의 열린 트랜잭션과 커밋 방식, Commit·Roll Back 단추, "단일 연결"의 Agent, 데이터 적재, 읽기만 한 트랜잭션 자동 끝내기의 알림.
+- 2026-12-28 "단일 연결"의 Agent가 사용자의 열린 트랜잭션을 커밋·롤백하거나 커밋 방식을 바꾸는 글을 거절함(작업 1010, `chromite/task-1010-agent-shared-transaction`, [ai-agent.md](ai-agent.md) "공유 세션의 트랜잭션을 끝내는 글"). 회귀 테스트는 실행하지 않았다.

@@ -134,6 +134,8 @@ import java.util.Map;
  *   이진 값은 글 {@code 0x00ff}가 되고 빈 글은 NULL이 되었다 (작업 972, docs/chromite/ai-agent.md "복사하고 내보내는 값")
  * - 2026-12-28 {@code copyTable}이 앱의 시간대에 없는 시각을 옮기지 않음({@link AgentJson#readObject})
  *   (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 "단일 연결" 연결에서 {@code copyTable}의 {@code createTarget}이 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
+ *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -638,6 +640,7 @@ public class TransferTools extends AgentTool
                 AgentNames.QName name = AgentNames.resolve(connection, targetFamily, targetTable);
                 String quoted = name.quoted(targetDs);
                 if (createTarget) {
+                    runner.refuseInSharedSession(List.of("CREATE"));
                     boolean committedAtOnce = connection.getMetaData().dataDefinitionCausesTransactionCommit();
                     try (Statement statement = connection.createStatement()) {
                         statement.execute("CREATE TABLE " + quoted + " (\n    " + String.join(",\n    ", createColumns) + "\n)");
@@ -824,7 +827,7 @@ public class TransferTools extends AgentTool
         return Math.max(1, Math.min(MAX_ROWS, AgentArgs.getInt(args, AgentLimits.PARAM_LIMIT, DEFAULT_MAX_ROWS)));
     }
 
-    // The class is the tool's: the classifier only refuses a read on a shared session before the question (classify)
+    // The class is the tool's: the classifier only refuses what a shared session does not take, before the question (classify)
     @NotNull
     @Override
     public AIToolAccess getHighestAccess(@NotNull AIFunctionDescriptor tool) {
@@ -845,6 +848,10 @@ public class TransferTools extends AgentTool
         if (source != null) {
             // The user would allow a call that AgentSql.run then refuses: the read side is refused before the question
             AgentSql.refuseSharedSessionRead(context, source);
+        }
+        DBPDataSourceContainer target = context.getConnection();
+        if (target != null && isTargetCreated(context, arguments)) {
+            SharedSessionRules.refuse(context.getMonitor(), target, AgentArgs.getString(arguments, "database"), List.of("CREATE"));
         }
         return context.getTool().getAccess();
     }
@@ -878,9 +885,12 @@ public class TransferTools extends AgentTool
         @NotNull AIToolCallContext context,
         @NotNull Map<String, Object> arguments
     ) {
-        boolean creates = context.getTool().getId().equals("copyTable") && AgentArgs.getBoolean(arguments, "createTarget", false);
-        // The CREATE TABLE of copyTable goes to 'connection', the target; the source is only read
-        return creates ? QueryTools.implicitCommitRisk(context, List.of("CREATE")) : List.of();
+        return isTargetCreated(context, arguments) ? QueryTools.implicitCommitRisk(context, List.of("CREATE")) : List.of();
+    }
+
+    // The CREATE TABLE of copyTable goes to 'connection', the target; the source is only read
+    private static boolean isTargetCreated(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+        return context.getTool().getId().equals("copyTable") && AgentArgs.getBoolean(arguments, "createTarget", false);
     }
 
     @Override

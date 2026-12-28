@@ -38,10 +38,12 @@ import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.tools.internal.AIToolsMessages;
 import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
+import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
@@ -262,6 +264,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *   보이는데 세션은 수동 커밋이어서, 사용자의 다음 변경이 커밋되지 않은 채 보이지 않았다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
  * - 2026-12-28 Query Library의 날짜 매개변수를 {@link AgentValues#bindDate}로 묶고, {@code java.sql}에 없는 날짜를 옮기지 않음
  *   (작업 1008, docs/chromite/missing-times.md)
+ * - 2026-12-28 공유 세션에서 사용자의 열린 트랜잭션을 끝내거나 커밋 방식을 바꾸는 글을 실행 전에 거절함({@link SharedSessionRules},
+ *   {@link Runner#refuseInSharedSession}). 허용 규칙에서는 묻지도 않고 사용자의 변경을 커밋하거나 롤백했다 (작업 1010, docs/chromite/ai-agent.md
+ *   "공유 세션의 트랜잭션을 끝내는 글")
  */
 public final class AgentSql {
 
@@ -796,8 +801,11 @@ public final class AgentSql {
                     try {
                         return mode == Mode.ATOMIC ? runWithoutOwnTransaction(connection, runner, work) : work.run(connection, runner);
                     } finally {
-                        // A SET autocommit of the call switched the session: the mode it left counts
-                        if (runner.typedAutoCommit == null ? !autoCommit : !runner.typedAutoCommit) {
+                        if (runner.hold != null) {
+                            runner.hold.close();
+                        }
+                        // A SET autocommit of the call switched the session: the mode it left counts. A refused call ran nothing
+                        if (!runner.refused && (runner.typedAutoCommit == null ? !autoCommit : !runner.typedAutoCommit)) {
                             recordSharedWork(agentContext.context, runner, mode, start);
                         }
                         DBCExecutionContextDefaults<?, ?> defaults = agentContext.context.getContextDefaults();
@@ -1681,11 +1689,41 @@ public final class AgentSql {
         @Nullable DBSCatalog catalog,
         @NotNull List<AgentContext> pool
     ) throws DBException {
-        DBSInstance owner = catalog == null ? null : DBUtils.getObjectOwnerInstance(catalog);
-        DBSInstance instance = owner != null ? owner : dataSource.getDefaultInstance();
+        DBSInstance instance = getInstance(dataSource, catalog);
         return container.isForceUseSingleConnection()
             ? new AgentContext(DBUtils.getDefaultContext(instance, false), false, pool)
             : new AgentContext(instance.openIsolatedContext(monitor, CONTEXT_NAME, null), true, pool);
+    }
+
+    @NotNull
+    private static DBSInstance getInstance(@NotNull DBPDataSource dataSource, @Nullable DBSCatalog catalog) {
+        DBSInstance owner = catalog == null ? null : DBUtils.getObjectOwnerInstance(catalog);
+        return owner != null ? owner : dataSource.getDefaultInstance();
+    }
+
+    /**
+     * The session that a call would run in on a connection whose agent calls run in the shared session
+     * ({@link #isSharedSession}), or null when there is no such database: the call itself says that.
+     *
+     * @param database the call's database argument
+     */
+    @Nullable
+    static DBCExecutionContext findSharedContext(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull DBPDataSource dataSource,
+        @Nullable String database
+    ) throws DBException {
+        String name = CallPlace.of(container, database).database();
+        DBSCatalog catalog = null;
+        if (name != null) {
+            try {
+                catalog = findDatabase(monitor, container, dataSource, name);
+            } catch (AIToolArgumentException e) {
+                return null;
+            }
+        }
+        return DBUtils.getDefaultContext(getInstance(dataSource, catalog), false);
     }
 
     @NotNull
@@ -2136,6 +2174,11 @@ public final class AgentSql {
      * Runs statements with cancellation, parameters and result reading.
      */
     public static final class Runner {
+        @FunctionalInterface
+        private interface Wait {
+            void run() throws DBCException, SQLException;
+        }
+
         private final DBRProgressMonitor monitor;
         private final DBPDataSourceContainer container;
         // The call's session: on a "single connection" connection its context is the query windows' one too
@@ -2168,6 +2211,11 @@ public final class AgentSql {
         private SQLException lastError;
         // The parameters are values of a saved query (matchParameterTypes)
         private boolean matchTypes;
+        // Kept until the call's work is done (refuseInSharedSession)
+        @Nullable
+        private DBCTransactionManager.ConnectionHold hold;
+        // The call was refused before it ran anything
+        private boolean refused;
 
         Runner(
             @NotNull DBRProgressMonitor monitor,
@@ -2639,12 +2687,37 @@ public final class AgentSql {
          * Returns at once when no other session's statement runs (always in an isolated context).
          */
         void awaitConnection() throws SQLException {
+            await(() -> context.awaitConnection(session));
+        }
+
+        /**
+         * Before the call runs anything: refuses the texts it is about to send when they would end the user's open transaction
+         * or change how the session commits ({@link SharedSessionRules}). For a text that ends a transaction the connection
+         * stays the call's until its work is done, so that no statement of the user's gets into what the text ends.
+         *
+         * @param texts as {@link SharedSessionRules#find} takes them
+         */
+        void refuseInSharedSession(@NotNull List<String> texts) throws DBException, SQLException {
+            SharedSessionRules.Finding finding = agentContext.isolated ? null
+                : SharedSessionRules.find(context, DbFamily.of(container), texts);
+            if (finding == null) {
+                return;
+            }
+            refused = true;
+            await(() -> hold = context.holdConnection(session));
+            SharedSessionRules.refuse(context, finding);
+            refused = false;
+        }
+
+        private void await(@NotNull Wait wait) throws SQLException {
             Set<StatementBlock> statements = running.computeIfAbsent(container.getId(), id -> ConcurrentHashMap.newKeySet());
             StatementBlock block = new StatementBlock(session, null);
             statements.add(block);
             monitor.startBlock(block, "Agent call"); //$NON-NLS-1$
             try {
-                context.awaitConnection(session);
+                wait.run();
+            } catch (DBCException e) {
+                throw new SQLException(e.getMessage(), e);
             } finally {
                 statements.remove(block);
                 monitor.endBlock();

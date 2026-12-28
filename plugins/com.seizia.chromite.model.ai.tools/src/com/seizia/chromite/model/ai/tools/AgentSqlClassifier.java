@@ -123,6 +123,8 @@ import java.util.regex.Pattern;
  *   것을 옮김 (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  * - 2026-12-27 {@link #stripTrailingDelimiter}: CR로 끝낸 줄 주석이 보낼 때 뒤의 글을 삼키지 않게 함. 판정한 WHERE를 서버가 주석으로 읽어
  *   MariaDB·Oracle·SQLite에서 모든 행이 바뀌었다 (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
+ * - 2026-12-28 {@link #scan}이 낱말 앞의 구분자({@link Word#separator})도 알림: {@link SharedSessionRules}가 한 글 안의 문장 시작을 찾음
+ *   (작업 1010, docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  */
 public final class AgentSqlClassifier {
 
@@ -148,7 +150,7 @@ public final class AgentSqlClassifier {
      * ({@code SELECT 1 DELETE FROM t COMMIT} is "SELECT 1 AS DELETE FROM t AS COMMIT"), so a bare one anywhere after the
      * first word means the text may hold another statement. Not REPLACE or COMMENT (common function and column names).
      */
-    private static final Set<String> STATEMENT_WORDS = Set.of(
+    static final Set<String> STATEMENT_WORDS = Set.of(
         "INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "TRUNCATE", "DROP", "CREATE", "ALTER", "RENAME", "GRANT", "REVOKE",
         "DENY", "EXEC", "EXECUTE", "CALL", "COMMIT", "ROLLBACK", "SAVE", "BEGIN", "SET", "USE", "DBCC", "KILL", "BACKUP",
         "RESTORE", "SHUTDOWN", "INTO", "DECLARE", "WAITFOR", "RECONFIGURE", "CHECKPOINT", "DISABLE", "ENABLE", "OPENROWSET",
@@ -190,7 +192,7 @@ public final class AgentSqlClassifier {
     private static final Set<String> MYSQL_COMMITTING_COMMANDS = Set.of("START", "STOP", "CHECK", "OPTIMIZE", "REPAIR", "FLUSH", "CACHE",
         "RESET", "CHANGE");
 
-    private static final Pattern WORD_OR_PARENTHESIS = Pattern.compile("[\\p{L}\\p{N}_@#$]+|[()]");
+    private static final Pattern WORD_OR_SIGN = Pattern.compile("[\\p{L}\\p{N}_@#$]+|[(),;]");
 
     private AgentSqlClassifier() {
     }
@@ -209,9 +211,10 @@ public final class AgentSqlClassifier {
     }
 
     /**
-     * A bare word with the depth of the parentheses it stands in, and whether a closing parenthesis comes right before it.
+     * A bare word with the depth of the parentheses it stands in, whether a closing parenthesis comes right before it, and
+     * the delimiter since the word before it: ';', else ',', else 0.
      */
-    private record Word(@NotNull String text, int depth, boolean afterClose) {
+    record Word(@NotNull String text, int depth, boolean afterClose, char separator) {
     }
 
     /**
@@ -219,7 +222,7 @@ public final class AgentSqlClassifier {
      * comments) don't count, so a parenthesis inside them does not either.
      */
     @NotNull
-    private static List<Word> scan(@Nullable DBPDataSource dataSource, @NotNull String text) {
+    static List<Word> scan(@Nullable DBPDataSource dataSource, @NotNull String text) {
         SQLParserContext context = dataSource != null
             ? SQLScriptBatches.createParserContext(dataSource, text)
             : SQLScriptParser.prepareSqlParserContext(null, BasicSQLDialect.INSTANCE,
@@ -229,6 +232,7 @@ public final class AgentSqlClassifier {
         List<Word> words = new ArrayList<>();
         int depth = 0;
         boolean afterClose = false;
+        char separator = 0;
         for (TPToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
             if (token.isWhitespace()) {
                 continue;
@@ -243,8 +247,8 @@ public final class AgentSqlClassifier {
                 continue;
             }
             // A token may hold more than one word (rules that read up to a delimiter): the runs of word characters, and the
-            // parentheses between them
-            Matcher matcher = WORD_OR_PARENTHESIS.matcher(text.substring(start, end));
+            // parentheses and delimiters between them
+            Matcher matcher = WORD_OR_SIGN.matcher(text.substring(start, end));
             while (matcher.find()) {
                 String piece = matcher.group();
                 if (piece.equals("(")) {
@@ -254,9 +258,14 @@ public final class AgentSqlClassifier {
                     // A stray ')' does not take the words after it out of the statement's own level
                     depth = Math.max(0, depth - 1);
                     afterClose = true;
+                } else if (piece.equals(";") || piece.equals(",")) {
+                    if (separator != ';') {
+                        separator = piece.charAt(0);
+                    }
                 } else {
-                    words.add(new Word(piece.toUpperCase(Locale.ROOT), depth, afterClose));
+                    words.add(new Word(piece.toUpperCase(Locale.ROOT), depth, afterClose, separator));
                     afterClose = false;
+                    separator = 0;
                 }
             }
         }
@@ -447,7 +456,7 @@ public final class AgentSqlClassifier {
     }
 
     // CREATE|ALTER [OR ALTER] PROC|PROCEDURE|FUNCTION|TRIGGER|VIEW at the start of the text
-    private static boolean isRoutineDefinition(@NotNull List<Word> words) {
+    static boolean isRoutineDefinition(@NotNull List<Word> words) {
         if (words.isEmpty() || !words.getFirst().text().equals("CREATE") && !words.getFirst().text().equals("ALTER")) {
             return false;
         }
@@ -512,7 +521,22 @@ public final class AgentSqlClassifier {
      */
     @NotNull
     static ImplicitCommit implicitCommit(@NotNull DBPDataSource dataSource, @NotNull DbFamily family, @NotNull String statement) {
-        List<String> words = words(dataSource, withoutPrefix(dataSource, SQLUtils.getExecutedText(dataSource.getSQLDialect(), statement)));
+        return implicitCommit(family, scanExecuted(dataSource, statement).stream().map(Word::text).toList());
+    }
+
+    /**
+     * {@link #scan} of the statement as the server reads it: without its prefix, with the content of a comment the server runs.
+     */
+    @NotNull
+    static List<Word> scanExecuted(@NotNull DBPDataSource dataSource, @NotNull String statement) {
+        return scan(dataSource, withoutPrefix(dataSource, SQLUtils.getExecutedText(dataSource.getSQLDialect(), statement)));
+    }
+
+    /**
+     * {@link #implicitCommit(DBPDataSource, DbFamily, String)} of the words of one statement.
+     */
+    @NotNull
+    static ImplicitCommit implicitCommit(@NotNull DbFamily family, @NotNull List<String> words) {
         if (words.size() > 1 && words.getFirst().equals("SET") && words.get(1).equals("STATEMENT")) {
             // MariaDB SET STATEMENT variable = value FOR statement
             words = words.subList(words.indexOf("FOR") + 1, words.size());
