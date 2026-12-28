@@ -39,6 +39,7 @@ import java.util.*;
  *   docs/chromite/model-fixes.md "PostgreSQL TEXT 계획의 노드 이름")
  * - 2026-12-21 속성 줄을 XML 이름으로 둠. 전에는 "Index Cond", "Hash Cond"처럼 빈칸 든 이름 그대로라 XML 이름("Index-Cond")을 찾는
  *   Condition 열에 Filter만 나왔다(결함 642, docs/chromite/model-fixes.md "PostgreSQL TEXT 계획의 나무 다음 줄과 속성 이름")
+ * - 2026-12-28 {@link #getXmlPropertyName}을 패키지에 엶: JSON 계획도 같은 이름을 씀 (작업 1130)
  */
 public class PostgrePlanNodeText extends PostgrePlanNodeBase<PostgrePlanNodeText> {
 
@@ -383,7 +384,7 @@ public class PostgrePlanNodeText extends PostgrePlanNodeBase<PostgrePlanNodeText
      * letter, a digit, '-', '_' and '.' becomes '-' ("Index Cond" is Index-Cond, "Rows Removed by Filter" is
      * Rows-Removed-by-Filter). The TEXT and XML formats write a property under the same label.
      */
-    private static String getXmlPropertyName(String label) {
+    static String getXmlPropertyName(String label) {
         StringBuilder name = new StringBuilder(label.length());
         for (int i = 0; i < label.length(); i++) {
             char c = label.charAt(i);

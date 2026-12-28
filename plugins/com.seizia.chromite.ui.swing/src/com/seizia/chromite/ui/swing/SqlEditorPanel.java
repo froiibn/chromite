@@ -22,6 +22,7 @@ import com.seizia.chromite.model.sql.exec.SQLActualPlanSupport;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
 import com.seizia.chromite.model.sql.exec.SQLCommandStatementConfirmation;
 import com.seizia.chromite.model.sql.exec.SQLErrorPosition;
+import com.seizia.chromite.model.sql.exec.SQLPlanResultReader;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteHandler;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteJob;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
@@ -517,6 +518,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 에이전트나 같은 세션의 다른 창이 바꾼 트랜잭션을 1초 시계를 기다리지 않고 보임({@link #transactionStateChanged}). 전에는 그동안
  *   Commit·Roll Back이 꺼져 있었다 (작업 993, docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
  * - 2026-12-28 지금 문장의 번호({@link #getStatementNumber})를 문장마다 스크립트의 모든 문장을 훑어 세지 않음 (작업 1052)
+ * - 2026-12-28 직접 친 EXPLAIN의 결과에 든 계획을 Execution plan 탭에도 보임({@link ExplainResultReceiver}) (작업 1130,
+ *   docs/chromite/swing-sql-editor-plus.md "직접 친 EXPLAIN의 계획")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3112,6 +3115,19 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
+     * Shows the plans of a finished EXPLAIN that the user typed, next to its result: the tab in front stays, the Execution
+     * plan tab gets a dot. The first ones of a run replace what the tab had; a run without any leaves it.
+     */
+    private void showExplainPlans(@NotNull Execution run, @NotNull List<ExecutionPlanView.Entry> plans) {
+        if (!run.explainPlansShown) {
+            run.explainPlansShown = true;
+            planView.clear(""); //$NON-NLS-1$
+        }
+        plans.forEach(planView::addEntry);
+        resultsView.markPlanUnread(true);
+    }
+
+    /**
      * Output of one finished query: what the server printed (PRINT, NOTICE, DBMS_OUTPUT) to the Server Output tab, and
      * warnings, rows affected, then the time, or every error (one per failed statement of a batch) with its position in
      * the editor to the Messages tab.
@@ -3131,6 +3147,12 @@ final class SqlEditorPanel extends JPanel {
             // The unit exists but is invalid: the run reports errors and brings the Messages tab to the front
             run.hasErrors = true;
         }
+        if (errors.isEmpty() && !run.cancelRequested && !run.explainPlans.isEmpty()) {
+            // An error or a cancel may have cut the rows
+            List<ExecutionPlanView.Entry> plans = List.copyOf(run.explainPlans);
+            post(run, () -> showExplainPlans(run, plans));
+        }
+        run.explainPlans.clear();
         // Counts also before errors: the statements of a batch before (and after) a failed one ran
         boolean anyCount = false;
         List<ActualPlanReceiver> planReceivers = run.planReceivers.getOrDefault(result.getStatement(), List.of());
@@ -3664,6 +3686,10 @@ final class SqlEditorPanel extends JPanel {
         final AtomicBoolean actualPlanFinished = new AtomicBoolean();
         // Receivers of each query's result sets in fetch order (job thread only): plan result sets are not counted as rows
         final Map<SQLQuery, List<ActualPlanReceiver>> planReceivers = new IdentityHashMap<>();
+        // The plans in the result of the EXPLAIN that runs now (job thread only), shown when it ends without an error
+        final List<ExecutionPlanView.Entry> explainPlans = new ArrayList<>();
+        // The plan tab holds plans of this run's EXPLAIN statements (EDT only)
+        boolean explainPlansShown;
         // Set in the EDT before the jobs start
         SqlParameterBinding binding = SqlParameterBinding.NONE;
         boolean terminal;
@@ -3749,7 +3775,10 @@ final class SqlEditorPanel extends JPanel {
                 run.planReceivers.computeIfAbsent(query, q -> new ArrayList<>()).add(receiver);
                 return receiver;
             }
-            return createGridReceiver(query);
+            DBDDataReceiver gridReceiver = createGridReceiver(query);
+            SQLPlanResultReader planReader = DBUtils.getAdapter(SQLPlanResultReader.class, context.getDataSource());
+            return planReader == null ? gridReceiver
+                : new ExplainResultReceiver(gridReceiver, planReader, query.getText(), run.explainPlans::add);
         }
 
         @NotNull

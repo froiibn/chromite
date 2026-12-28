@@ -33,6 +33,9 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
 | `.../internal/PlanMessages*.properties` | 세 보기의 화면 문구(영어, 한국어) |
 | `plugins/com.seizia.chromite.ext.oracle/.../plan/OracleExecutionPlan.java` | `DBMS_XPLAN.DISPLAY` 글자를 계획 원문으로 남김 |
 | `.../SqlPlanExplainer.java` | 계획기로 문장들의 예상 계획을 구하는 Job |
+| `plugins/com.seizia.chromite.model.sql/.../exec/SQLPlanResultReader.java` | 직접 친 EXPLAIN의 결과에서 계획을 읽는 어댑터. 세션을 받지 않아 서버에 아무것도 보내지 못함 |
+| `plugins/com.seizia.chromite.ext.postgresql/.../plan/PostgreExplainResultReader.java`, `PostgrePlanNodeJSON.java` | PostgreSQL의 그 어댑터(TEXT·JSON·XML)와 JSON 계획의 노드 |
+| `.../ExplainResultReceiver.java` | 결과 표 수신기를 감싸 계획 결과의 첫 열을 따로 모으는 수신기 |
 | `.../ActualPlanReceiver.java` | 실행 중 계획 결과 집합을 계획으로, 나머지는 결과 표로 보내는 수신기 |
 | `.../QueryHistoryExport.java`, `QueryHistoryDateRange.java`, `QueryHistoryReads.java` | 기록 내보내기, 기간의 날짜 고르기, "Changes only"의 읽기 판정 |
 | `.../QueryHistoryRecorder.java`, `QueryHistoryTransactions.java`, `QueryHistoryAgent.java` | 쿼리 창 밖의 변경: 기록하는 처리기, 문장마다 트랜잭션이 어떻게 끝났는지, 에이전트 감사 기록의 변경 |
@@ -484,7 +487,7 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 #### 원인 3: 계획이 와도 결과 탭이 앞에 남아 보이지 않음
 
 - #226(두 단계 탭) 뒤 계획은 위 탭 줄의 실행 계획 탭에 쓰이지만, 실행이 끝나면 Grid(오류면 Messages)가 앞에 오고 계획 탭에는 아무 표시가 없었다.
-- 고침: 실제 계획을 켠 실행이 끝나면 실행 계획 탭이 앞에 없을 때 점을 붙인다(`QueryResultsView.markPlanUnread`). 계획이 왔으면 초록 점("방금 실행의 실제 실행 계획"),
+- 고침: 실제 계획을 켠 실행이 끝나면 실행 계획 탭이 앞에 없을 때 점을 붙인다(`QueryResultsView.markPlanUnread`). 계획이 왔으면 초록 점("방금 실행의 실행 계획"),
   계획 대신 이유만 있으면(권한·지원 안 함·계획 없음) 노란 점("방금 실행의 실제 실행 계획 없음: 이유는 탭에 있습니다"). 탭을 보면 점이 없어지고, 다음 실행이 지운다.
   탭을 앞으로 가져오지 않는 것은 SSMS와 같다(결과가 앞).
 
@@ -559,6 +562,53 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 | 서버 없는 창 | 켜짐. 켜 둔 채 PostgreSQL을 고르면 꺼짐·눌리지 않음, SQL Server를 고르면 켜짐. 켜 둔 채 F5 → 실행 중 PostgreSQL 고름: 결과 1행, 계획 없음 |
 
 꺼진 단추는 FlatLaf의 꺼진 아이콘·글자 색이고, 이 변경 전 연결 뒤 꺼질 때와 같은 모양이다. 회귀 테스트는 실행하지 않았다(사용자 요청 없음).
+
+### 직접 친 EXPLAIN의 계획 (2026-12-28, 작업 1130)
+
+- **목적:** PostgreSQL 쿼리 창에서 사용자가 친 `EXPLAIN`·`EXPLAIN ANALYZE`의 결과를 실행 계획 탭의 그래픽·트리·원본으로도 본다. 앱은 받은 결과를 읽을 뿐 문장을
+  다시 실행하지 않는다. 결과 표는 그대로 앞에 있고 계획 탭에는 초록 점이 붙는다.
+- **실제와 예상:** 뿌리 노드에 실행 수치(Actual Rows)가 있으면 실제 계획, 없으면 예상 계획이다. 한 스크립트에 둘 다 있으면 머리말이 따로 센다
+  ("실제 실행 계획 - 문 1개, 예상 실행 계획 - 문 1개").
+- **구조:** 연결이 `SQLPlanResultReader` 어댑터를 주면 쿼리 창이 결과 표 수신기를 `ExplainResultReceiver`로 감싼다. `SQLActualPlanProvider`와 따로 둔 것은 그 어댑터가
+  실제 계획 토글을 켜기 때문이다. 어댑터는 주석을 뺀 문장이 EXPLAIN으로 시작하고 결과의 열이 `QUERY PLAN` 하나일 때만 계획 결과로 본다. 그 밖의 결과는 아무것도 베끼지 않는다.
+- **실행을 건드리지 않음:** 모든 호출을 결과 표 수신기에 먼저 넘기고, 계획을 읽다 난 오류는 디버그 로그에만 남긴다. 문장이 오류로 끝났거나 실행을 취소했으면 계획을 보이지 않는다.
+- **한도:** 첫 열은 10,000행, 2,000,000자까지만 모은다. 넘거나 결과가 최대 행 수에 닿으면(뒤가 잘렸을 수 있음) 계획도 오류도 없다.
+- **확실하지 않은 나무는 보이지 않는다.** 원문이 결과 표에 있으므로 틀린 그림보다 그림이 없는 편이 낫다.
+  - TEXT는 `explain.c`가 쓰는 자리에 꼭 맞는 줄만 읽는다. 따옴표가 줄 끝에서 닫히지 않는 줄(줄바꿈이 든 이름이나 글), 모르는 줄, 수치가 일부 노드에만 있는 계획은 거절한다.
+  - CTE 이름은 서버가 따옴표 없이 쓰므로, `CTE` 줄이 있는 계획은 문장에 노드처럼 보이는 줄이나 `U&"`가 있으면 거절한다.
+  - 규칙으로 문장 하나가 계획 여러 개가 되면 TEXT는 거절하고, JSON·XML은 뿌리 여러 개로 보인다.
+  - 100노드보다 깊은 계획은 거절한다. XML은 JDK의 요소 깊이 한도(100) 때문에 50노드 깊이부터 거절된다. XML 읽기는 DOCTYPE을 거절하고 아무것도 불러오지 않는다.
+  - YAML은 읽지 않는다. 결과 표만 나온다.
+
+| 실행 | 계획 탭 |
+|---|---|
+| 스크립트(F5), 선택, 커서부터 | EXPLAIN 문장마다 하나씩 차례로 더함. 실행의 첫 계획이 전에 있던 내용을 지움 |
+| 문장 하나(Ctrl+Enter), 선택을 한 문장으로 | 같음. 여러 문장을 한 문장으로 보내면 글이 EXPLAIN으로 시작할 때만 읽음 |
+| EXPLAIN이 없는 실행, 계획을 읽지 못한 실행 | 전에 있던 계획이 그대로 있고 점은 없음 |
+| SQL 터미널을 켠 창 | 같음 |
+| 결과 표의 다음 행, 필터, 다시 읽기 | EXPLAIN 결과는 SELECT가 아니라 표에서 다시 읽을 수 없다(전과 같음). 계획 탭도 그대로 |
+| 예약 쿼리, SQL 스크립트 작업, Chromite Agent의 `runSql` | 계획 탭이 없음. 이 창의 실행만 수신기를 감쌈 |
+
+- `EXPLAIN ANALYZE`는 전과 같이 문장을 실제로 실행한다. UPDATE면 데이터가 바뀌고 트랜잭션도 같다. 위험한 문장 확인과 읽기 전용 연결의 거절은 바꾸지 않았다.
+- 이 계획은 실제 계획처럼 원문만 저장한다(계획 파일 없음). TEXT 계획은 디스크 정렬 경고를 그림에 보이지 않는다(그 속성이 JSON·XML에만 있음).
+- 남은 불확실함: 서버가 따옴표 없이 쓰는 다른 글(파일을 읽는 외부 테이블의 경로, 확장의 이름, `EXPLAIN EXECUTE`가 부르는 문장의 CTE 이름)에 노드 모양의 줄바꿈이 들면
+  가려내지 못한다.
+
+#### 확인 (2026-12-28, PostgreSQL 17.12)
+
+시험 코드와 시험용 EDT 에이전트(제품에 넣지 않음, OS 입력 없음)로 확인했다. 시험 스키마는 끝에 지웠다.
+
+| 항목 | 결과 |
+|---|---|
+| 같은 문장의 TEXT를 JSON과 비교: 문장 약 65개 × 옵션 6가지 × 계획기 설정 3가지(병렬, JIT 포함), 계획 1,230개 | 1,161개 같음(노드 3,838개의 종류·깊이·수치), 69개 거절, 다른 것 0개. 13개는 두 실행의 병렬 작업자가 달라 다시 비교해 같음. XML도 JSON과 같음 |
+| 거절한 69개 | 이름·조건·열·트리거 이름에 줄바꿈이 든 것 |
+| 실행 시간까지 비교 | 63개, 다른 것 0개 |
+| JSON을 2,563곳, XML을 3,486곳에서 자름 | 보인 것 0개 |
+| DOCTYPE, 외부 엔티티, 엔티티 폭탄 | 거절, 읽는 동안 나간 요청 0개 |
+| 9,901행 계획 / 10,051행 계획 / 300만 자 한 줄 | 보임 / 계획 없음 / 계획 없음. 셋 다 결과 표는 그대로 |
+| 고치기 전 빌드와 같은 27가지 실행 비교(스크립트, 선택, 커서부터, 오류, 취소, 최대 행 수, UPDATE·DELETE, BEGIN·ROLLBACK, 읽기 전용) | 질문, 결과, 메시지, 행 수, 트랜잭션 상태가 같고 계획 탭만 다름 |
+
+확인하지 못한 것: Greenplum, Redshift, CockroachDB와 PostgreSQL의 다른 버전. 회귀 테스트는 실행하지 않았다(사용자 요청 없음).
 
 ### 쿼리 기록
 
@@ -908,6 +958,7 @@ read it again." 결과 표의 행은 그대로 남고, DB 선택에서 A로 돌�
 - 문장 머리말의 누락 인덱스 줄을 눌러 CREATE 문을 편집기로 여는 동작(SQL Server 도구에는 있음): 요청 범위 밖.
 - PostgreSQL·MySQL/MariaDB 등의 실제 계획: `EXPLAIN ANALYZE`(MariaDB `ANALYZE FORMAT=JSON`)는 결과를 보이려면 문장을 한 번 더 실행해야 해서
   토글을 끈다(2026-11-08 사용자 결정). 하지 않기로 했다([roadmap-post-1.0.md](roadmap-post-1.0.md) 13번).
+  PostgreSQL에서 사용자가 직접 친 `EXPLAIN ANALYZE`의 계획은 보인다(위 "직접 친 EXPLAIN의 계획").
 - ~~템플릿 변수의 같은 이름 동시 편집(linked mode)~~: 2026-11-28 더함(VOC V190, 위 "템플릿"). 문맥 값 제안(테이블·열 이름 목록)은 2026-12-15 더함(앱 변경 412).
 - 매개변수 대화상자의 Cancel은 그 문장을 실행하지 않고 끝내지만, 엔진이 이를 오류나 취소로 알리지 않아 상태 줄은 "Query executed successfully"로 남는다(실행 엔진 `SQLQueryExecuteJob`의 결과 보고를 바꿔야 함).
 
@@ -1058,3 +1109,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   영향받을 수 있는 기능: SQL Server 예상 계획과 실제 계획, 계획을 켜는 동안의 Stop.
 - 2026-12-28 쿼리 기록의 파일을 기록 사이에 열어 두고(연 지 1초가 지나면 다음 기록이 다시 엶), 쓰다 만 줄을 지움(작업 1107, `chromite/task-1107a-history-file`), "쿼리 기록". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 쿼리 기록의 저장, 한도와 Clear History, Chromite Agent의 `getEditorHistory`.
+- 2026-12-28 PostgreSQL에서 직접 친 EXPLAIN의 계획을 실행 계획 탭에도 보임(작업 1130, `chromite/task-1130-typed-explain-analyze`), 위 "직접 친 EXPLAIN의 계획". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL 쿼리 창의 결과 받기, 실행 계획 탭의 머리말과 점(SQL Server·Oracle·Altibase 실제 계획 포함).

@@ -45,6 +45,7 @@ import java.util.*;
  *   "Oracle·PostgreSQL 계획 노드의 종류")
  * - 2026-12-21 Join-Type, Operation, CTE-Name, Actual-Total-Time 이름을 패키지에 엶: TEXT 계획을 읽는 {@link PostgrePlanNodeText}가
  *   XML 계획과 같은 속성 이름으로 둔다(결함 639, docs/chromite/model-fixes.md "PostgreSQL TEXT 계획의 노드 이름")
+ * - 2026-12-28 서버가 쓴 노드 형식을 패키지에 엶: {@link PostgreExplainResultReader}가 노드 형식이 없는 것을 가림 (작업 1130)
  */
 public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> extends AbstractExecutionPlanNode implements DBCPlanCostNode, DBPPropertySource {
 
@@ -76,7 +77,7 @@ public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> e
 
     protected String nodeType;
     // The node type as the server wrote it, without the "Parallel " of the displayed type
-    private String serverNodeType;
+    String serverNodeType;
     private String entity;
     private String cost;
     protected Map<String, String> attributes = Collections.emptyMap();
