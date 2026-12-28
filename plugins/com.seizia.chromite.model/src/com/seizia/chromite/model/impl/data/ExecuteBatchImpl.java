@@ -77,6 +77,8 @@ import java.util.Map;
  * - 2026-12-28 Chromite: 대상 열보다 긴 글자를 거절함 (작업 1060, docs/chromite/sqlite-text-length.md)
  * - 2026-12-28 Chromite: 데이터 옮기기가 거절한 값({@link RefusedValue})의 오류를 냄: 긴 글자와 파일의 이진 값 (작업 1007,
  *   docs/chromite/swing-data-transfer.md "가져온 이진 값")
+ * - 2026-12-28 Chromite: 값을 거절하는 열에 쓰는 세션과 문장의 꼴을 실행마다 알려 줌({@link DBSAttributeValueGuard#getSessionGuard}) (작업 1091,
+ *   docs/chromite/swing-data-transfer.md "sql_mode에 달린 값")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -93,6 +95,8 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
     private int failedTo;
     // What the failed execution counted for the rows it executed, null when it executed none
     private DBCStatistics appliedStatistics;
+    // Of the written attributes, null for one whose server refuses by itself. Asked anew for each execution
+    private DBSAttributeValueGuard[] guards;
 
     /**
      * Constructs new batch
@@ -120,13 +124,27 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
     @NotNull
     @Override
     public DBCStatistics execute(@NotNull DBCSession session, @NotNull Map<String, Object> options) throws DBException {
+        guards = getGuards(session);
         return processBatch(session, null, options);
     }
 
     @NotNull
     @Override
     public void generatePersistActions(@NotNull DBCSession session, @NotNull List<DBEPersistAction> actions, @NotNull Map<String, Object> options) throws DBException {
+        guards = getGuards(session);
         processBatch(session, actions, options);
+    }
+
+    @NotNull
+    private DBSAttributeValueGuard[] getGuards(@NotNull DBCSession session) {
+        DBSAttributeValueGuard[] result = new DBSAttributeValueGuard[attributes.length];
+        for (int i = 0; i < getWrittenAttributeCount(); i++) {
+            DBSAttributeBase attribute = attributes[i] instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attributes[i];
+            if (attribute instanceof DBSAttributeValueGuard guard) {
+                result[i] = guard.getSessionGuard(session, getNullUse());
+            }
+        }
+        return result;
     }
 
     @Override
@@ -353,6 +371,11 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
         return attributes.length;
     }
 
+    @NotNull
+    protected DBSAttributeValueGuard.NullUse getNullUse() {
+        return DBSAttributeValueGuard.NullUse.UPDATED;
+    }
+
     /**
      * Refuses a value the server would store as another one without an error, and a key that may name another row.
      */
@@ -369,9 +392,8 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                 DBDUncertainTime.checkKeyValue(attributes[i], rowValues[i]);
                 continue;
             }
-            DBSAttributeBase attribute = attributes[i] instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : attributes[i];
-            if (attribute instanceof DBSAttributeValueGuard guard) {
-                guard.checkWrittenValue(rowValues[i]);
+            if (guards[i] != null) {
+                guards[i].checkWrittenValue(rowValues[i]);
             }
         }
     }

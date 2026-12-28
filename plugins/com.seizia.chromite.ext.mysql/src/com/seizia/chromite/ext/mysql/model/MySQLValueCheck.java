@@ -31,6 +31,7 @@ import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -42,16 +43,21 @@ import java.util.regex.Pattern;
  * What a column of MySQL and MariaDB can't hold, by the text of its type. Without the strict sql_mode, and for INSERT IGNORE in any
  * mode, the server stores something else and only warns.
  *
- * 설계: 세션의 sql_mode를 모르므로 어느 모드에서도 그대로 저장되지 않는 값만 거절하고, 확실하지 않은 것은 서버에 맡긴다. 그래서 strict 모드의
+ * 설계: 어느 sql_mode에서도 그대로 저장되지 않는 값만 거절하고, 확실하지 않은 것은 서버에 맡긴다. 세션의 sql_mode에 달린 값은
+ * {@link MySQLSessionValueCheck}가 본다. 그래서 strict 모드의
  * 서버가 받는 값은 거절하지 않는다. 길이와 허용 값은 형식의 글에서만 읽는다: 열의 형식을 고친 뒤 다시 읽기 전에는 모델의 다른 값이 옛것이다.
  *
  * 변경 이력:
  * - 2026-12-28 만듦 (작업 1081, docs/chromite/swing-data-transfer.md "MySQL·MariaDB가 바꿔 저장하는 값")
+ * - 2026-12-28 sql_mode에 달린 날짜의 규칙을 더함({@link #isDateChanged}) (작업 1091, 같은 문서 "sql_mode에 달린 값")
  */
 final class MySQLValueCheck {
 
     // MariaDB and MySQL list it even when it is turned off, other servers with MySQL's protocol don't
     static final String SERVER_ENGINE = "PERFORMANCE_SCHEMA"; //$NON-NLS-1$
+
+    static final String MODE_NO_ZERO_IN_DATE = "NO_ZERO_IN_DATE"; //$NON-NLS-1$
+    private static final String MODE_ALLOW_INVALID_DATES = "ALLOW_INVALID_DATES"; //$NON-NLS-1$
 
     static final Pattern TYPE = Pattern.compile("([a-z]+)(?:\\s*\\(\\s*(\\d+)\\s*(?:,\\s*(\\d+)\\s*)?\\))?.*", Pattern.DOTALL); //$NON-NLS-1$
     private static final Pattern DATE = Pattern.compile(
@@ -298,7 +304,7 @@ final class MySQLValueCheck {
     }
 
     /**
-     * The 31st of a shorter month and a zero month or day are left to the server: they depend on the sql_mode.
+     * The 31st of a shorter month and a zero month or day depend on the sql_mode: {@link #isDateChanged}.
      */
     @Nullable
     private DBCException checkDate(@NotNull MySQLTableColumn column, @NotNull Object value) {
@@ -325,6 +331,40 @@ final class MySQLValueCheck {
             return null;
         }
         return DBValueFormatting.getOutOfRangeError(value, column.getName(), column);
+    }
+
+    /**
+     * Whether a server without the strict sql_mode stores another date than this one, which is no day of the calendar.
+     *
+     * @param modes the parts of the session's sql_mode
+     */
+    boolean isDateChanged(@NotNull Object value, @NotNull Collection<String> modes) {
+        if (!typeName.equals("date") && !typeName.equals("datetime") && !typeName.equals("timestamp") || !(value instanceof String text)) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return false;
+        }
+        Matcher matcher = DATE.matcher(text.trim());
+        if (!matcher.matches()) {
+            return false;
+        }
+        int year = Integer.parseInt(matcher.group(1));
+        int month = Integer.parseInt(matcher.group(2));
+        int day = Integer.parseInt(matcher.group(3));
+        if (month > 12) {
+            return false;
+        }
+        boolean zero = month == 0 || day == 0;
+        // The year 0 has 29 days in February for Java only
+        boolean wrongDay = month > 0 && day > (year == 0 && month == 2 ? 28 : YearMonth.of(year, month).lengthOfMonth());
+        if (year == 0 && month == 0 && day == 0) {
+            boolean midnight = matcher.group(4) == null ||
+                Integer.parseInt(matcher.group(4)) + Integer.parseInt(matcher.group(5)) + Integer.parseInt(matcher.group(6)) == 0;
+            // A DATE leaves out the time of every value
+            return !midnight && !typeName.equals("date") && (typeName.equals("timestamp") || modes.contains(MODE_NO_ZERO_IN_DATE)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (typeName.equals("timestamp")) { //$NON-NLS-1$
+            return zero || wrongDay || year == 0;
+        }
+        return wrongDay ? !modes.contains(MODE_ALLOW_INVALID_DATES) : zero && modes.contains(MODE_NO_ZERO_IN_DATE);
     }
 
     /**
