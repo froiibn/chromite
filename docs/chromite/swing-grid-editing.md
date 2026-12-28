@@ -440,7 +440,7 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
   | Oracle 기본 키가 `DISABLE`, `NOVALIDATE`, `DEFERRABLE` | 제약 조건 목록의 `STATUS`, `VALIDATED`, `DEFERRABLE` |
   | SQL Server 기본 키의 인덱스가 꺼짐(`ALTER INDEX … DISABLE`). `sys.key_constraints.is_enforced`는 켜진 채다 | 인덱스 목록의 `is_disabled` |
   | PostgreSQL 기본 키의 인덱스가 유효하지 않음(파티션 테이블의 `ALTER TABLE ONLY … ADD PRIMARY KEY`)이거나 `DEFERRABLE` | 인덱스 목록의 `indisvalid`, `indimmediate` |
-  | 기본 키를 선언만 받고 지키지 않는 DB: Redshift, Yellowbrick(작업 849) | 드라이버의 매개변수 `primary-keys-enforced="false"`(`plugin.xml`) |
+  | 기본 키를 선언만 받고 지키지 않는 DB: 아래 "기본 키를 지키지 않는 DB"(작업 849) | 드라이버의 매개변수 `primary-keys-enforced="false"`(`plugin.xml`) |
   | 지킬지를 키마다 정하는 DB: Vertica(기본이 꺼짐), Exasol의 `DISABLE`, Db2의 `NOT ENFORCED`(작업 849) | 키와 함께 읽던 `is_enabled`, `CONSTRAINT_ENABLED`, `ENFORCED` |
   | SQL Server 계열의 `NOT ENFORCED` 기본 키(Fabric, Synapse)(작업 849) | 키 목록의 `sys.key_constraints.is_enforced`. 그 열이 없는 서버의 키는 지키는 것으로 봄 |
 
@@ -451,8 +451,29 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
   - 세는 문장은 저장과 같은 연결, 같은 트랜잭션에서 바꾸는 문장 바로 앞에 간다. 바꾸거나 지우는 행마다 한 번이고(한 행의 셀 여럿은 한 번), 넣는 행은 세지 않는다. 세는 문장이 실패하면
     바꾸는 문장을 보내지 않고, 실패한 문장처럼 이 저장이 한 일만 되돌린다.
   - 값은 행마다 왕복 한 번이다. 원격 PostgreSQL에서 100행을 고칠 때 세는 문장 하나가 43~54 ms(UPDATE 하나는 42~56 ms)여서, 첫 문장부터 마지막 문장까지 5.0초가 8.5~11.0초가 됐다.
-  - 제조사 문서에 기본 키를 지키지 않는다고 적혔지만 드라이버에 매개변수가 없는 DB는 전처럼 세지 않는다: Snowflake, BigQuery, Databricks, Hive, Impala, Netezza, Dremio, ClickHouse, Doris,
-    StarRocks, Ocient, Denodo.
+  - **기본 키를 지키지 않는 DB**(제조사 문서, 2026-12-28에 읽음):
+
+    | DB | 문서 |
+    |---|---|
+    | Redshift | [CREATE TABLE](https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_TABLE_NEW.html) |
+    | Yellowbrick | [CREATE TABLE](https://docs.yellowbrick.com/6.6.0/ybd_sqlref/create_table.html) |
+    | Snowflake(하이브리드 테이블은 지킴) | [Constraints](https://docs.snowflake.com/en/sql-reference/constraints-overview) |
+    | BigQuery | [Primary and foreign keys](https://docs.cloud.google.com/bigquery/docs/primary-foreign-keys) |
+    | Databricks | [Constraints](https://docs.databricks.com/aws/en/tables/constraints) |
+    | Apache Hive | [Hive constraints](https://docs.cloudera.com/runtime/7.3.5/using-hiveql/topics/hive_constraints.html) |
+    | Apache Spark | [PrimaryKey](https://spark.apache.org/docs/latest/api/java/org/apache/spark/sql/connector/catalog/constraints/PrimaryKey.html) |
+    | Impala(Kudu 테이블은 Kudu가 지킴) | [CREATE TABLE](https://impala.apache.org/docs/build/plain-html/topics/impala_create_table.html) |
+    | Netezza | [CREATE INDEX](https://www.ibm.com/support/pages/how-and-when-use-create-index) |
+    | Dremio | [ALTER TABLE](https://docs.dremio.com/current/reference/sql/commands/apache-iceberg-tables/apache-iceberg-alter/) |
+    | ClickHouse | [MergeTree](https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree) |
+    | Doris(Duplicate Key 테이블) | [Data model](https://doris.apache.org/docs/3.x/table-design/data-model/overview/) |
+    | StarRocks(Duplicate Key 테이블) | [Table types](https://docs.starrocks.io/docs/table_design/table_types/) |
+    | Ocient | [Informational referential integrity](https://docs.ocient.com/informational-referential-integrity.md) |
+    | Denodo | [Primary keys of views](https://community.denodo.com/docs/html/accessible/9.1/vdp/administration/restful_architecture/primary_keys_of_views/primary_keys_of_views.html) |
+
+    - 매개변수는 드라이버 전체의 답이다. 키를 지키는 종류의 테이블(Snowflake의 하이브리드, Kudu, Doris의 Unique Key, StarRocks의 Primary Key)에서도 센다. 그런 DB에서는 바꾸거나 지우는 행마다 조회 하나가 더 가고, 조회에 요금이 붙는 DB에서는 그만큼 든다.
+    - **문서가 분명히 말하지 않아 매개변수를 넣지 않은 DB: Apache Kyuubi**(문서에 기본 키 이야기가 없음. 뒤의 엔진이 정함), **Timeplus**(mutable stream은 키마다 한 행이라고 적혔고 다른 스트림은 말하지 않음).
+      전처럼 세지 않는다.
   - 답은 테이블과 함께 읽은 메타데이터에서 온다. 문장이 늘지 않지만 그만큼 오래된 것일 수 있다: 메타데이터를 읽은 뒤 다른 세션이나 쿼리 창에서 제약을 끄면 테이블이나 연결을 새로 고치고 결과를 다시 읽을 때까지
     알지 못한다. 저장할 때마다 서버에 물으면 보통 테이블의 저장에도 문장이 하나 늘어 묻지 않는다.
   - 거절된 행을 바꾸는 길: 쿼리 창에서 다른 열을 더한 조건으로 바꾼다.
@@ -1692,3 +1713,5 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
   영향받을 수 있는 기능: 파일에서 불러오기, 외부 편집기, `.sql` 파일 열기와 Query Library(읽는 코드를 나눔)
 - 2026-12-28 저장하고 커밋이 중첩 `BEGIN TRAN`을 끝까지 커밋하고, SQL Server에서는 서버의 답으로만 커밋했다고 함(`chromite/nested-commit`, [transactions.md](transactions.md) "중첩 트랜잭션의 커밋"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 수동 커밋과 열린 트랜잭션에서의 저장하고 커밋
+- 2026-12-28 작업 849 둘째 부분(`chromite/task-849b-unenforced-drivers`): 드라이버의 매개변수 `primary-keys-enforced`를 Snowflake, BigQuery, Databricks, Hive, Spark, Impala, Netezza, Dremio, ClickHouse, Doris,
+  StarRocks, Ocient, Denodo에도 넣음("기본 키를 지키지 않는 DB"). 그 DB들의 서버가 없어 서버에서는 확인하지 못했고 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 DB들의 결과 표 저장, 자식 행과 함께 지우기.

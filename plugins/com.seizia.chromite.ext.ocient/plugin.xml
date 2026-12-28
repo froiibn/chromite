@@ -37,6 +37,7 @@
                         categories="sql,analytic">
                     <file type="jar" path="maven:/com.ocient:ocient-jdbc4:RELEASE"/>
                     <file type="license" path="licenses/external/asl-2.0.txt"/>
+                    <parameter name="primary-keys-enforced" value="false"/>
                 </driver>
              </drivers>
         </datasource>

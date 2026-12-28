@@ -54,6 +54,7 @@
 
                     <parameter name="supports-indexes" value="false"/>
                     <parameter name="supports-multi-insert" value="true"/>
+                    <parameter name="primary-keys-enforced" value="false"/>
                     <property name="@chromite-default-resultset.maxrows.sql" value="true"/>
                     <property name="EnableComplexDatatypeSupport" value="1"/>
                     <property name="EnableGeoSpatialSupport" value="1"/>
