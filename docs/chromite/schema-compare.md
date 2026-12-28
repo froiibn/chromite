@@ -911,7 +911,7 @@ DROP INDEX ucx_drop ON dbo.v_drop
 - **쓰지 못하는 곳은 주석.** 관리자가 설명을 바꾸지 못하는 개체(SQL Server 인덱스·트리거·키, PostgreSQL 인덱스)는
   `-- <개체>: the driver can't change the description here. Change it by hand if needed.`.
   스크립트가 지우고 다시 만드는 개체(키·인덱스의 다른 변경, 지우고 다시 만드는 뷰·루틴)는 원본의 설명이 있으면
-  `-- <개체>: it is made again without the source's description, which the script doesn't set here. Set it by hand if needed.`.
+  `-- <개체>: it is made without the source's description, which the script doesn't set here. Set it by hand if needed.`.
 - **선택.** 테이블의 설명은 테이블 자신의 차이다. 테이블의 확인란은 전처럼 자신과 아래 항목을 모두 켜고 끄며, 체크 표시는 자신이나 아래 항목 하나라도
   골라져 있으면 켜진다(`SchemaCompareItem.isOwnSelected`, `isSelected`). 테이블을 끈 뒤 열만 켜면 열만 바뀌고 테이블의 설명은 바뀌지 않는다.
 - **PostgreSQL 외래 키.** `PostgreForeignKeyManager`는 속성이 하나라도 바뀌면 외래 키를 지우고 다시 만들었다. 설명만 바뀐 외래 키는 이제
@@ -1597,6 +1597,17 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 고침: 다른 종류의 DB끼리는 원본의 기본값 `NULL`을 기본값이 없는 것으로 본다. 주석을 쓰지 않고, 대상에만 있는 기본값은 차이로 나오며 스크립트가 지운다.
 - 확인: MariaDB, MySQL, SQL Server에서 PostgreSQL로, PostgreSQL에서 MariaDB로 스크립트를 실행하고 다시 비교했다.
 
+### 새 개체의 설명 (2026-12-29, 작업 1145)
+
+- 증상(26.4.4까지): 원본에만 있는 테이블과 열을 만드는 스크립트가 설명을 말없이 빠뜨렸다. 다시 비교해야 차이로 나왔다.
+- 고침(같은 종류의 DB): 새 테이블과 새 열에 원본의 설명을 쓴다. 문장은 있는 개체의 설명을 바꿀 때와 같고(`SchemaScriptGenerator.describeNew`) 스크립트의 맨 끝에 온다.
+  MySQL과 MariaDB의 열은 `CREATE TABLE`과 `ADD` 안에 `COMMENT`로 쓴다.
+- 새 키, 외래 키, 인덱스, 뷰, 트리거, 루틴은 스크립트가 문장만 만들고 대상의 개체가 없어서 설명을 쓰지 못한다. 원본에 설명이 있으면 개체마다
+  `-- <개체>: it is made without the source's description, …` 주석을 쓴다. MySQL 루틴처럼 정의에 설명이 들어 있으면 쓰지 않는다.
+- 다른 종류의 DB로는 전처럼 설명을 옮기지 않는다. 새 개체의 원본에 설명이 하나라도 있으면 스크립트 끝에 주석을 한 줄만 쓴다.
+- 확인: PostgreSQL 17, SQL Server 2022, MariaDB 11.8, MySQL 8.4에서 스크립트를 실행하고 다시 비교했다. 새 테이블과 새 열의 설명은 차이로 나오지 않았다.
+  따옴표, 줄바꿈, `--`, `;`, `\`가 든 설명도 그대로 옮겨졌고, 스크립트가 문장으로 바르게 나뉘었다. Oracle은 확인하지 않았다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1970,3 +1981,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스키마 비교에서 열의 기본값.
 - 2026-12-29 작업 1144(`chromite/task-1144-default-null`): 다른 종류의 DB와 비교할 때 원본의 기본값 `NULL`을 기본값이 없는 것으로 봄(위 "기본값 NULL"). `cmp.simple`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB끼리 하는 스키마 비교에서 열의 기본값.
+- 2026-12-29 작업 1145(`chromite/task-1145-new-descriptions`): 새 테이블과 새 열에 원본의 설명을 쓰고, 그 밖의 새 개체에는 주석을 씀(위 "새 개체의 설명"). `cmp.simple`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교 스크립트가 만드는 모든 새 개체.
