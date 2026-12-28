@@ -920,7 +920,7 @@ public final class DBStructUtils {
      * The type of the target for texts of any length, null if none is known by its name.
      */
     @Nullable
-    private static DBSDataType findLongTextType(@NotNull DBPDataTypeProvider dataTypeProvider) {
+    public static DBSDataType findLongTextType(@NotNull DBPDataTypeProvider dataTypeProvider) {
         Map<String, DBSDataType> types = new LinkedHashMap<>();
         for (DBSDataType type : dataTypeProvider.getLocalDataTypes()) {
             if (type.getDataKind() == DBPDataKind.STRING || type.getDataKind() == DBPDataKind.CONTENT) {

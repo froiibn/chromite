@@ -24,12 +24,9 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
-import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.*;
-import com.seizia.chromite.tools.transfer.DTConstants;
-import com.seizia.chromite.tools.transfer.internal.DTActivator;
 import com.seizia.chromite.tools.transfer.registry.DataTransferAttributeTransformerDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
 import com.seizia.chromite.tools.transfer.stream.StreamDataImporterColumnInfo;
@@ -50,6 +47,7 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-12-27 Chromite: 정렬 규칙을 고르게 하는 대상({@link DBSCollationProvider})이 아니어도 원본과 같은 종류면 원본의 것을 새 열에 줌
  *   ({@link #getSameTypeCollation}, 작업 885, docs/chromite/swing-data-transfer.md "새 열의 문자 집합과 정렬 규칙")
+ * - 2026-12-28 Chromite: "최대 형식 길이" 설정을 원본 열의 모델에 쓰지 않음 ({@link MappedSourceColumn}, 작업 1088)
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -341,32 +339,14 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
             return targetTypeWithModifiers;
         }
 
-        if (targetDataSource != null) {
-            changeDataTypeLength(targetDataSource);
-        }
         if (source == null) {
             // Internal error?
             return DBConstants.DEFAULT_DATATYPE_NAMES[0];
         } else {
-            return DBStructUtils.mapTargetDataType(targetDataSource, source, addModifiers);
-        }
-    }
-
-    private void changeDataTypeLength(@NotNull DBPDataSource targetDataSource) {
-        if (source instanceof DBSTypedObjectExt2 sourceExt) {
-            DBPPreferenceStore preferenceStore = targetDataSource.getContainer().getPreferenceStore();
-            DBPPreferenceStore store = DTActivator.getDefault().getPreferences();
-            if (preferenceStore.contains(DTConstants.PREF_MAX_TYPE_LENGTH) || store.contains(DTConstants.PREF_MAX_TYPE_LENGTH)) {
-                int maxDataTypeLength = preferenceStore.contains(DTConstants.PREF_MAX_TYPE_LENGTH) ?
-                    preferenceStore.getInt(DTConstants.PREF_MAX_TYPE_LENGTH) : store.getInt(DTConstants.PREF_MAX_TYPE_LENGTH);
-                if (source.getDataKind() == DBPDataKind.NUMERIC &&
-                    source.getPrecision() != null && source.getPrecision() > maxDataTypeLength
-                ) {
-                    sourceExt.setPrecision(maxDataTypeLength);
-                } else if (source.getMaxLength() > maxDataTypeLength) {
-                    sourceExt.setMaxLength(maxDataTypeLength);
-                }
-            }
+            return DBStructUtils.mapTargetDataType(
+                targetDataSource,
+                targetDataSource == null ? source : MappedSourceColumn.of(source, targetDataSource),
+                addModifiers);
         }
     }
 

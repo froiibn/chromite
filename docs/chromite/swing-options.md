@@ -520,7 +520,7 @@ SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과
 
 | 페이지 | 항목 | 키 | 읽는 곳 |
 |---|---|---|---|
-| Data Transfer(`DataTransferOptionsPage`) | 새 테이블·열 이름의 대소문자, 공백 처리, 최대 형식 길이 | `nameCaseMapping`, `replaceMapping`, `maxTypeLengthMapping` | `DatabaseTransferUtils.getTransformedName`(데이터베이스 복사 매핑 `DatabaseCopyMappings`), `DatabaseMappingAttribute`, `StreamDataImporterColumnInfo` |
+| Data Transfer(`DataTransferOptionsPage`) | 새 테이블·열 이름의 대소문자, 공백 처리, 최대 형식 길이(32767은 제한 없음) | `nameCaseMapping`, `replaceMapping`, `maxTypeLengthMapping` | `DatabaseTransferUtils.getTransformedName`(데이터베이스 복사 매핑 `DatabaseCopyMappings`), `MappedSourceColumn`, `StreamDataImporterColumnInfo` |
 | Data Transfer(전역만) | 대체 출력 폴더(비우면 임시 폴더, 직접 내보낼 때만) | `fallbackOutputDirectory` | `StreamTransferConsumer.getFallbackOutputFolder`(번들 저장소만 읽어 연결별 값이 없음, [swing-data-transfer.md](swing-data-transfer.md) "대체 출력 폴더") |
 | Code Completion(`CodeCompletionOptionsPage`) | 테이블 별칭(넣지 않음 / `my_table mt` / `my_table AS mt`), 스키마 없이 이름, 항상 전체 이름 | `sql.proposals.insert.table.alias`, `SQLEditor.ContentAssistant.proposals.short.name`, `…proposals.long.name` | `SQLQueryCompletionTextProvider`(쿼리 창 자동 완성 엔진), `SqlCompletionAnalysis`의 완성 문맥 |
 
@@ -1485,6 +1485,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-27 카드와 테마 단추의 모서리를 토큰에 맞춤(작업 778, `chromite/task-778-corner-tokens`, [design-spec.md](design-spec.md) "모서리 토큰").
 - 2026-12-27 메시지 대화상자(`SwingPlatformUI.createMessageComponent`)가 열려 있을 때 테마가 바뀌면(시스템 테마를 따를 때) 글의 마지막 줄이 잘리던 문제: 테두리를 null로 두면 룩앤필이 여백이 있는 기본 테두리를 넣는다. 빈 테두리를 둠(작업 831,
   `chromite/task-831-message-dialog`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 Data Transfer의 최대 형식 길이: 기본값 32767은 제한 없음(작업 1088, [swing-data-transfer.md](swing-data-transfer.md) "최대 형식 길이"). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
