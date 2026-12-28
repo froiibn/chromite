@@ -37,20 +37,29 @@ import java.sql.Types;
  * 변경 이력:
  * - 2026-12-28 Chromite: NULL을 빈 글로 바꾸지 않음. 대량 로드가 varbit의 NULL을 빈 비트열로 저장하고 bit(n)과 배열은 거절되었다
  *   (작업 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글")
+ * - 2026-12-28 Chromite: 읽거나 복사한 빈 비트열을 {@link #EMPTY}로 가려 그대로 저장함. 친 빈 글처럼 NULL이 되었다
+ *   (작업 1095, docs/chromite/swing-data-transfer.md "varbit의 빈 비트열")
  */
 public class PostgreBitStringValueHandler extends JDBCAbstractValueHandler {
 
     public static final PostgreBitStringValueHandler INSTANCE = new PostgreBitStringValueHandler();
 
+    /**
+     * The value of no bits, told from an empty text that was typed, which means NULL. Compared by identity: it stays a text for
+     * all other code.
+     */
+    @SuppressWarnings("StringOperationCanBeSimplified")
+    private static final String EMPTY = new String("");
+
     @Override
     protected String fetchColumnValue(@NotNull DBCSession session, @NotNull JDBCResultSet resultSet, @NotNull DBSTypedObject type, int index) throws SQLException {
-        return resultSet.getString(index);
+        return markEmpty(resultSet.getString(index));
     }
 
     @Override
     protected void bindParameter(@NotNull JDBCSession session, @NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject paramType, int paramIndex, Object value) throws DBCException, SQLException {
         String strValue = CommonUtils.toString(value);
-        if (strValue.isEmpty()) {
+        if (strValue.isEmpty() && value != EMPTY) {
             statement.setNull(paramIndex, Types.OTHER);
         } else {
             statement.setObject(paramIndex, strValue, Types.OTHER);
@@ -67,6 +76,13 @@ public class PostgreBitStringValueHandler extends JDBCAbstractValueHandler {
     @Override
     public String getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException
     {
-        return object == null ? null : object.toString();
+        String text = object == null ? null : object.toString();
+        // Typed texts are validated, and a copy within the grid keeps what the cell has
+        return copy || validateValue ? text : markEmpty(text);
+    }
+
+    @Nullable
+    private static String markEmpty(@Nullable String text) {
+        return text != null && text.isEmpty() ? EMPTY : text;
     }
 }

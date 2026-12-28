@@ -156,6 +156,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 대량 로드는 모든 행을 넣거나 하나도 넣지 않음. 어떤 오류든 그 앞의 행을 커밋했다. 비운 테이블이 그대로면 오류가 말함
  *   (작업 1096, docs/chromite/swing-data-transfer.md "대량 로드의 오류")
  * - 2026-12-28 대량 로드의 롤백 알림은 전에 커밋한 행이 남아 있다고 하지 않음. 그런 행이 없다 (작업 1096, 같은 절)
+ * - 2026-12-28 파일의 빈 칸은 비트 열에서 언제나 NULL. 대량 로드는 varbit에 빈 비트열을 넣었다
+ *   (작업 1095, docs/chromite/swing-data-transfer.md "varbit의 빈 비트열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -526,6 +528,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 attrValue = checkDateText(column, targetType, attrValue);
                 if (!(session.getDataSource() instanceof StreamDataSource)) {
                     attrValue = getTextBytes(column, targetType, attrValue);
+                } else if (targetType.getDataKind() == DBPDataKind.NUMERIC && "".equals(attrValue)) { //$NON-NLS-1$
+                    // An empty cell of a file has no value. Bit strings are numeric to the model, and one of no bits is a value
+                    attrValue = null;
                 }
                 rowValues[column.targetIndex] = column.targetValueHandler.getValueFromObject(
                     targetSession,
