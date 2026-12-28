@@ -168,6 +168,7 @@ public class AiMessages extends NLS {
     public static String ai_reason_default;
     public static String ai_reason_default_edit;
     public static String ai_reason_transaction;
+    public static String ai_reason_transaction_risk;
     public static String ai_options_tab;
     public static String ai_options_providers;
     public static String ai_options_policy;

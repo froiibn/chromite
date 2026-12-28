@@ -30,8 +30,10 @@ import com.seizia.chromite.model.ai.AIFunctionResult;
 import com.seizia.chromite.model.ai.AIFunctionType;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
+import com.seizia.chromite.model.ai.agent.AIToolTransactionRisk;
 import com.seizia.chromite.model.ai.agent.AIToolWrites;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -53,8 +55,10 @@ import java.util.Map;
  * - 2026-12-20 호출의 시작과 끝을 {@link AgentModelLookup}에 알림: 모델에 없는 이름을 찾을 때의 새로 고침은 호출 하나에 연결마다 한 번
  *   (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
  * - 2026-12-26 {@link #getWrites}: 채팅의 도구 고르기에 있던 것을 권한 정책 표와 getAgentToolPolicy도 씀 (작업 762, docs/chromite/ai-agent.md "설정과 판정 순서")
+ * - 2026-12-28 {@link #isTransactionAtRisk}: 공유 세션에서 실패하면 사용자의 트랜잭션이 취소될 수 있는 호출은 허용 규칙이어도 물음 (작업 1010,
+ *   docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  */
-public abstract class AgentTool implements AIFunction {
+public abstract class AgentTool implements AIFunction, AIToolTransactionRisk {
 
     @NotNull
     @Override
@@ -93,6 +97,21 @@ public abstract class AgentTool implements AIFunction {
         @NotNull String toolId,
         @NotNull Map<String, Object> args
     ) throws DBException;
+
+    @Override
+    public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+        DBPDataSourceContainer connection = context.getConnection();
+        return connection != null && SharedSessionRules.isTransactionAtRisk(
+            context.getMonitor(), connection, AgentArgs.getString(arguments, "database"), getSentTexts(context, arguments));
+    }
+
+    /**
+     * The caller's SQL that the call sends, as {@link SharedSessionRules#find} takes it; empty for a tool that writes its own.
+     */
+    @NotNull
+    protected List<String> getSentTexts(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+        return List.of();
+    }
 
     /**
      * Whether the tool works on connections of this database family. Tools that work on any connection (the model layer or

@@ -135,6 +135,7 @@ import java.util.Map;
  *   docs/chromite/ai-agent.md "취소된 스크립트")
  * - 2026-12-28 "단일 연결" 연결에서 {@code runSql}·{@code runScript}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
+ * - 2026-12-28 {@link #getSentTexts} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -431,6 +432,18 @@ public class QueryTools extends AgentTool
         return units;
     }
 
+    @NotNull
+    @Override
+    protected List<String> getSentTexts(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+        boolean script = context.getTool().getId().equals("runScript");
+        String text = AgentArgs.getString(arguments, script ? "script" : "sql");
+        DBPDataSource dataSource = context.getDataSource();
+        if (text == null || dataSource == null) {
+            return List.of();
+        }
+        return script ? sentTexts(scriptUnits(dataSource, text)) : List.of(text);
+    }
+
     // Without the query window's own commands, which are not sent
     @NotNull
     private static List<String> sentTexts(@NotNull List<SQLScriptElement> units) {
@@ -644,12 +657,9 @@ public class QueryTools extends AgentTool
             AgentArgs.getCount(arguments, EXPECTED_ROWS);
         }
         DBPDataSource dataSource = context.getDataSource();
-        if (container != null && dataSource != null && AgentSql.isSharedSession(container)) {
-            String text = AgentArgs.getString(arguments, toolId.equals("runScript") ? "script" : "sql");
-            if (text != null) {
-                SharedSessionRules.refuse(context.getMonitor(), container, AgentArgs.getString(arguments, "database"),
-                    toolId.equals("runScript") ? sentTexts(scriptUnits(dataSource, text)) : List.of(text));
-            }
+        if (container != null) {
+            SharedSessionRules.refuse(context.getMonitor(), container, AgentArgs.getString(arguments, "database"),
+                getSentTexts(context, arguments));
         }
         AIToolAccess access = AIToolAccess.WRITE;
         for (String statement : statements(context, arguments, dataSource)) {

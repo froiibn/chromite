@@ -33,6 +33,7 @@ import com.seizia.chromite.model.ai.agent.AIToolPermission;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolPolicy;
 import com.seizia.chromite.model.ai.agent.AIToolRowChange;
+import com.seizia.chromite.model.ai.agent.AIToolTransactionRisk;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -107,6 +108,7 @@ import java.util.function.Supplier;
  * - 2026-12-27 높이가 모자라면 행 표, 인수 표, SQL의 차례로 줄고({@link QuestionBody}) 화면보다 커지지 않음: 행 10개가 보이면 SQL이 반 줄만
  *   남았고, 긴 한 줄 SQL이 대화상자를 화면보다 넓혔다 (작업 808, docs/chromite/swing-sql-exec-safety.md "확인 대화상자의 크기")
  * - 2026-12-27 센 행 수가 모델의 예상과 다르면 예상 수도 보임 (작업 807, docs/chromite/ai-agent.md "데이터 변경")
+ * - 2026-12-28 문장이 실패하면 사용자의 열린 트랜잭션이 취소될 수 있음을 이유 아래에 보임 (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  */
 final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
 
@@ -350,6 +352,8 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
         // The rules live in the settings (Chromite Agent > Tool Policy): a link opens that page
         JPanel rule = new JPanel(new BorderLayout(6, 0));
         if (!transaction && request.access() == AIToolAccess.WRITE && request.connection() != null && !request.typeConnectionName()
+            // Allowed already: only the open transaction asks, which it does every time
+            && !request.reason().equals(AIToolTransactionRisk.REASON)
             && AIToolPolicy.getCompanyLimit(request.connection(), request.toolId(), request.access()) == null) {
             alwaysAllowBox = new JCheckBox(NLS.bind(AiMessages.ai_confirm_always_allow, request.toolName(), request.connection().getName()));
             alwaysAllowBox.setToolTipText(AiMessages.ai_confirm_always_allow_tip);
@@ -420,7 +424,10 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
             request.client() == AIToolClient.MCP ? AiMessages.ai_confirm_client_mcp : AiMessages.ai_confirm_client_chat));
         JLabel reason = new JLabel(describeReason(request.reason(), request.previewKind()));
         reason.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
-        addFact(facts, row, AiMessages.ai_confirm_reason, reason);
+        row = addFact(facts, row, AiMessages.ai_confirm_reason, reason);
+        if (request.transactionAtRisk() && !request.reason().equals(AIToolTransactionRisk.REASON)) {
+            addFact(facts, row, "", new JLabel(AiMessages.ai_reason_transaction_risk)); //$NON-NLS-1$
+        }
         return facts;
     }
 
@@ -451,6 +458,8 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
             return AiMessages.ai_reason_global_rule;
         } else if (reason.startsWith("default for")) { //$NON-NLS-1$
             return previewKind == AIToolPreviewProvider.Kind.TEXT_CHANGE ? AiMessages.ai_reason_default_edit : AiMessages.ai_reason_default;
+        } else if (reason.equals(AIToolTransactionRisk.REASON)) {
+            return AiMessages.ai_reason_transaction_risk;
         } else if (reason.contains("uncommitted transaction")) { //$NON-NLS-1$
             return AiMessages.ai_reason_transaction;
         } else if (reason.startsWith("company policy")) { //$NON-NLS-1$

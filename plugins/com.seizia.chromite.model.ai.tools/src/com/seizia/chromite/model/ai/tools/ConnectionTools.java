@@ -425,6 +425,12 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
 
     // ------------------------------------------------------------------ transaction safety
 
+    // Commit and rollback of the agent's own sessions: nothing runs in the shared one
+    @Override
+    public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+        return false;
+    }
+
     @NotNull
     @Override
     public List<AIPendingTransaction> findPendingTransactions(

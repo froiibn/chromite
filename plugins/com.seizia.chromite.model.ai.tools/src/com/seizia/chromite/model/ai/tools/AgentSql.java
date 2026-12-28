@@ -45,6 +45,7 @@ import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
@@ -267,6 +268,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-28 공유 세션에서 사용자의 열린 트랜잭션을 끝내거나 커밋 방식을 바꾸는 글을 실행 전에 거절함({@link SharedSessionRules},
  *   {@link Runner#refuseInSharedSession}). 허용 규칙에서는 묻지도 않고 사용자의 변경을 커밋하거나 롤백했다 (작업 1010, docs/chromite/ai-agent.md
  *   "공유 세션의 트랜잭션을 끝내는 글")
+ * - 2026-12-28 공유 세션에서 실패한 문장이 PostgreSQL의 열린 트랜잭션을 중단시키지 않게 저장점으로 지킴({@link Runner#runGuarded}). 없는 열 이름
+ *   하나로 사용자의 커밋하지 않은 변경을 잃었다 (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  */
 public final class AgentSql {
 
@@ -774,6 +777,7 @@ public final class AgentSql {
         // transaction that was begun with a statement: what it leaves is what it leaves in manual commit
         boolean autoCommit = true;
         boolean pendingBefore = agentContext.pending;
+        SharedError sharedError = SharedError.NONE;
         Runner runner = null;
         T result;
         try {
@@ -799,7 +803,16 @@ public final class AgentSql {
                     refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, databaseNamed, source);
                     long start = System.currentTimeMillis();
                     try {
-                        return mode == Mode.ATOMIC ? runWithoutOwnTransaction(connection, runner, work) : work.run(connection, runner);
+                        if (mode == Mode.ATOMIC) {
+                            Runner callRunner = runner;
+                            return runner.runGuarded(() -> runWithoutOwnTransaction(connection, callRunner, work));
+                        }
+                        if (mode == Mode.METADATA && QMUtils.getTransactionState(agentContext.context).isOpen()) {
+                            // Without a transaction the savepoint would begin one
+                            Runner callRunner = runner;
+                            return runner.runGuarded(() -> work.run(connection, callRunner));
+                        }
+                        return work.run(connection, runner);
                     } finally {
                         if (runner.hold != null) {
                             runner.hold.close();
@@ -818,6 +831,9 @@ public final class AgentSql {
                         // Asked from the database with the query windows' rule and recorded for them, so that their status
                         // line, Query menu and getTransactionStatus show what the agent left in the shared session
                         agentContext.sharedOpen = QMUtils.refreshTransactionState(agentContext.context).isOpen();
+                        sharedError = JDBCTransactionProbe.isAborted(dataSource, connection) ? SharedError.ABORTED
+                            : !dataSource.getSQLDialect().isTransactionAbortedByError(agentContext.context) ? SharedError.NONE
+                            : mode == Mode.ATOMIC ? SharedError.CALL_UNDONE : SharedError.STATEMENT_UNDONE;
                     }
                 }
                 if (mode == Mode.ATOMIC && autoCommit && isTransactionOpen(dataSource, connection)) {
@@ -852,7 +868,7 @@ public final class AgentSql {
                     ? describeLostSession(mode, agentContext.isolated, autoCommit, pendingBefore) : null;
                 if (e instanceof PartialResultException partial) {
                     describeTransaction(partial, family, mode, agentContext.isolated, autoCommit, pendingBefore, agentContext.pending,
-                        agentContext.sharedOpen, runner != null && runner.unanswered, lostNote);
+                        agentContext.sharedOpen, sharedError, runner != null && runner.unanswered, lostNote);
                     if (agentContext.isolated && mode == Mode.NATIVE && !isSessionLost(agentContext)) {
                         noteMoved(monitor, agentContext, family, autoCommit, partial.getResult());
                     }
@@ -956,6 +972,7 @@ public final class AgentSql {
      * a transaction because of the error, docs/chromite/ai-agent.md "배치의 부분 실패"). Called after the call's
      * transaction state was asked from the database ({@code pending}).
      *
+     * @param sharedError what an error did to the transaction of the shared session
      * @param unanswered a statement that may change data ended without the server's answer ({@link Runner#checkAnswer})
      * @param lostNote   {@link #describeLostSession}, or null
      */
@@ -968,6 +985,7 @@ public final class AgentSql {
         boolean pendingBefore,
         boolean pending,
         boolean sharedOpen,
+        @NotNull SharedError sharedError,
         boolean unanswered,
         @Nullable String lostNote
     ) {
@@ -980,8 +998,14 @@ public final class AgentSql {
                 " has ended: the server rolled it back at the error (as at a deadlock, or with SQL Server XACT_ABORT), " +
                 "or the SQL ended it (a procedure, for one). Its uncommitted changes are lost unless the SQL committed them. Check the data before running anything again.";
         } else if (!isolated && sharedOpen) {
-            note = SHARED_SESSION_NOTE + (family == DbFamily.POSTGRESQL && !failure.refusal
-                ? " PostgreSQL aborted that transaction at the error: only a rollback ends it." : "");
+            note = sharedError == SharedError.CALL_UNDONE
+                ? "Nothing this call did was kept: the application undid it at the error. The transaction that is open in the shared " +
+                    "session, which the user's query windows also use, is otherwise as it was."
+                : SHARED_SESSION_NOTE + (failure.refusal ? "" : switch (sharedError) {
+                    case ABORTED -> " PostgreSQL aborted that transaction at the error: only a rollback ends it.";
+                    case STATEMENT_UNDONE -> " The error undid only what was sent with the failed statement; the rest of that transaction stays.";
+                    default -> "";
+                });
         } else if (!isolated && !autoCommit) {
             note = "No transaction is open in the connection's shared session after the call: nothing that ran is waiting for a commit.";
         } else if (pending && family == DbFamily.POSTGRESQL && !failure.refusal) {
@@ -1222,9 +1246,23 @@ public final class AgentSql {
     }
 
     /**
+     * What an error of a call did to the open transaction of the shared session.
+     */
+    private enum SharedError {
+        /** Nothing that the application knows of: the server undid the failed statement, or the whole transaction (SQL Server) */
+        NONE,
+        /** The transaction can only be rolled back any more (PostgreSQL) */
+        ABORTED,
+        /** The application undid what was sent with the failed statement ({@link Runner#runGuarded}) */
+        STATEMENT_UNDONE,
+        /** The application undid the whole call */
+        CALL_UNDONE
+    }
+
+    /**
      * An {@link Mode#ATOMIC} call in the agent's open transaction or in the shared session of a "single connection" connection:
-     * an error rolls nothing back, so what ran before it stays. The failure carries a result, to which {@link #run} adds the
-     * state of the transaction as for a {@link Mode#NATIVE} call.
+     * an error rolls nothing back here, so what ran before it stays, unless {@link Runner#runGuarded} undoes the call. The
+     * failure carries a result, to which {@link #run} adds the state of the transaction as for a {@link Mode#NATIVE} call.
      */
     private static <T> T runWithoutOwnTransaction(
         @NotNull Connection connection,
@@ -2179,6 +2217,11 @@ public final class AgentSql {
             void run() throws DBCException, SQLException;
         }
 
+        @FunctionalInterface
+        private interface GuardedWork<T, E extends Exception> {
+            T run() throws E;
+        }
+
         private final DBRProgressMonitor monitor;
         private final DBPDataSourceContainer container;
         // The call's session: on a "single connection" connection its context is the query windows' one too
@@ -2216,6 +2259,8 @@ public final class AgentSql {
         private DBCTransactionManager.ConnectionHold hold;
         // The call was refused before it ran anything
         private boolean refused;
+        // The whole call runs in runGuarded
+        private boolean guarded;
 
         Runner(
             @NotNull DBRProgressMonitor monitor,
@@ -2294,11 +2339,24 @@ public final class AgentSql {
             @NotNull AgentLimits limits,
             boolean objects
         ) throws SQLException {
-            BatchReport report = new BatchReport();
-            List<String> messages = new ArrayList<>();
             startedBefore = started;
             lastError = null;
             awaitConnection();
+            return agentContext.isolated || guarded || !SharedSessionRules.isGuardable(context, DbFamily.of(container), List.of(sql))
+                ? executeStatement(connection, sql, parameters, limits, objects)
+                : runGuarded(() -> executeStatement(connection, sql, parameters, limits, objects));
+        }
+
+        @NotNull
+        private JsonObject executeStatement(
+            @NotNull Connection connection,
+            @NotNull String sql,
+            @Nullable List<Object> parameters,
+            @NotNull AgentLimits limits,
+            boolean objects
+        ) throws SQLException {
+            BatchReport report = new BatchReport();
+            List<String> messages = new ArrayList<>();
             boolean ended = false;
             try (Statement statement = parameters == null ? connection.createStatement() : prepare(connection, sql, parameters)) {
                 startTracking(statement);
@@ -2707,6 +2765,23 @@ public final class AgentSql {
             await(() -> hold = context.holdConnection(session));
             SharedSessionRules.refuse(context, finding);
             refused = false;
+        }
+
+        /**
+         * Runs work in the shared session so that an error of it leaves the user's open transaction usable
+         * ({@link SessionStatementGuard}): where an error would abort that transaction, only the work is undone.
+         */
+        private <T, E extends Exception> T runGuarded(@NotNull GuardedWork<T, E> work) throws E, SQLException {
+            SessionStatementGuard[] begun = new SessionStatementGuard[1];
+            await(() -> begun[0] = SessionStatementGuard.begin(session));
+            guarded = true;
+            try (SessionStatementGuard guard = begun[0]) {
+                T result = work.run();
+                guard.succeeded();
+                return result;
+            } finally {
+                guarded = false;
+            }
         }
 
         private void await(@NotNull Wait wait) throws SQLException {

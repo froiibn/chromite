@@ -37,6 +37,7 @@ import java.util.Map;
  * @param reason     policy rule that asked for confirmation
  * @param pendingTransactions uncommitted transactions the call would end (ask Commit / Roll back / Cancel), usually empty
  * @param typeConnectionName the user types the connection's name to let the call run
+ * @param transactionAtRisk an error of the call can undo the transaction that the user has open in the session it runs in
  * @param rowChange  the one UPDATE or DELETE that the call runs, to show its rows and offer an undo script, or null
  *
  * 변경 이력:
@@ -44,6 +45,7 @@ import java.util.Map;
  * - 2026-11-08 미리 보기 종류(previewKind): 쿼리 창 글 고치기는 실행할 내용이 아니라 바뀌는 글을 보인다 (docs/chromite/ai-agent.md "편집기 도구")
  * - 2026-12-26 쓰기 전 연결 이름 입력(typeConnectionName) (작업 721, docs/chromite/ai-agent.md "운영 연결")
  * - 2026-12-27 바뀔 행과 되돌리기 스크립트(rowChange) (작업 767, docs/chromite/undo-script.md "Chromite Agent")
+ * - 2026-12-28 사용자의 트랜잭션이 취소될 수 있음(transactionAtRisk) (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  */
 public record AIToolConfirmationRequest(
     @NotNull AIToolClient client,
@@ -57,6 +59,7 @@ public record AIToolConfirmationRequest(
     @NotNull String reason,
     @NotNull List<AIPendingTransaction> pendingTransactions,
     boolean typeConnectionName,
+    boolean transactionAtRisk,
     @Nullable AIToolRowChange rowChange
 ) {
 }

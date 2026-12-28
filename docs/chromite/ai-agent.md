@@ -4030,6 +4030,45 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 - MariaDB 복합문 안의 열이나 별칭이 따옴표 없는 `commit`이면 문장으로 본다.
 - 읽는 도구는 이 연결에서 실행되지 않는다(아래 "단일 연결 연결의 읽기 도구").
 
+## 공유 세션에서 실패한 문장 (작업 1010, 2026-12-28)
+
+"단일 연결" 연결에서 에이전트의 문장이 실패하면 사용자의 열린 트랜잭션까지 잃을 수 있었다. PostgreSQL은 없는 열 이름 하나로 트랜잭션을 중단시켜 뒤의 `COMMIT`이 롤백이 되고, SQL Server는 `XACT_ABORT`가 꺼져 있어도 형 변환
+오류(`SELECT CAST('a' AS int)`)에서 트랜잭션을 통째로 롤백한다. 허용 규칙(AUTO)에서는 묻지 않아 사용자가 알 수 없었다.
+
+### PostgreSQL: 저장점으로 지킴
+
+- 공유 세션에서 실행하는 글을 `SessionStatementGuard`로 감싼다(`AgentSql.Runner.runGuarded`, [transactions.md](transactions.md) "앱이 보낸 문장의 실패"). 실패하면 그 글이 한 일만 되돌리고 트랜잭션은 그대로 쓸 수 있다. 저장점을 둔 동안 연결을 쥐므로
+  사용자의 문장이 함께 되돌아가지 않는다.
+- `runSql`, `runLibraryQuery`는 글 전체, `runScript`와 `changeSchema`는 문장마다 지킨다. 그래서 `stopOnError=false`인 스크립트는 실패한 문장 뒤를 이어서 실행한다. `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`은 호출 전체를
+  지켜, 실패하면 앞의 행도 남지 않는다.
+- 메타데이터 도구는 트랜잭션이 열려 있을 때만 지킨다. 없을 때 저장점을 두면 드라이버가 트랜잭션을 시작한다.
+- 결과의 `transactionNote`는 실패가 무엇을 되돌렸는지 말한다.
+- **지키지 않는 글**: `SAVEPOINT`, `RELEASE`, `ROLLBACK TO`(앱의 저장점을 놓으면 그 안의 저장점도 없어진다), `SET TRANSACTION`, `transaction_*` 설정, 옵션이 있는 `BEGIN`·`START TRANSACTION`(서버가 저장점 안에서 거절한다), 트랜잭션을 끝내는 글.
+
+### 지킬 수 없으면 허용 규칙이어도 물음
+
+- 세 가지가 모두 맞을 때 묻는다: 공유 세션이고, 트랜잭션이 열려 있거나 알 수 없고, 저장점으로 지킬 수 없다. SQL Server의 데이터베이스를 바꾸는 도구 전부, PostgreSQL의 "지키지 않는 글", 저장점을 두지 않는 PostgreSQL 계열의 다른 서버가 여기에 든다
+  (`SharedSessionRules.isTransactionAtRisk`).
+- 실행기는 도구가 `AIToolTransactionRisk`로 알리면 평소의 허용 질문을 띄우고 한 줄을 보인다: "이 연결에 열린 트랜잭션이 있습니다. 이 문장이 실패하면 커밋하지 않은 변경이 사라질 수 있습니다." 확인 규칙의 질문에도 같은 줄이 붙는다.
+- 규칙이 이미 허용이면 "항상 허용" 확인란을 보이지 않는다. 확인 규칙의 질문에서 "항상 허용"을 골라도, 트랜잭션이 열려 있는 동안은 다음 호출도 묻는다.
+- 로컬 MCP 서버를 거친 호출도 같다. 답할 화면이 없으면 이유와 함께 거절한다.
+- SQL Server의 저장점은 도움이 되지 않는다: 트랜잭션을 롤백하는 오류는 저장점도 없앤다.
+
+### 확인한 결과
+
+- PostgreSQL, 수동 커밋: 사용자의 `INSERT` 뒤에 없는 열, 없는 테이블, 중복 키, `DO` 블록의 0 나누기, `VACUUM`, 두 번째 행이 틀린 `insertRows`와 `importCsv`, 시작한 뒤 0–1.5초의 `cancelQuery`를 실행. 매번 상태는 열린 트랜잭션, 문장 1개 그대로이고, `COMMIT`이 사용자의 행과 성공한 문장의 행을 저장했다. 커서와
+  `SET LOCAL`은 다음 문장에서도 남는다. 자동 커밋에서 `BEGIN`으로 연 트랜잭션도 같다.
+- PostgreSQL, 사용자의 트랜잭션이 없을 때: 실패한 문장, `SELECT`, `describeTable` 뒤에도 열린 트랜잭션이 보이지 않고 문장 수는 0이다.
+- SQL Server, `XACT_ABORT OFF`에서 잰 오류: 형 변환 오류(245)와 이미 있는 이름으로 만드는 `CREATE TABLE`(2714)은 사용자의 트랜잭션을 롤백했다. 없는 열·테이블·프로시저, 중복 키, NULL, 0 나누기, 넘침, `RAISERROR`, `THROW`는 남겼다. 어느 오류가 날지 글로 알 수 없어 모두 묻는다.
+- MariaDB: 오류가 난 문장만 취소되어 묻지 않는다.
+
+### 한계
+
+- MySQL·MariaDB는 교착 상태에서 트랜잭션 전체를 롤백한다. 문장의 잘못이 아니라서 묻지 않는다.
+- 묻는 동안이나 물은 뒤에 사용자가 연 트랜잭션은 그 질문에 들지 않는다.
+- SQL Server에서 에이전트의 `BEGIN TRAN`은 사용자의 트랜잭션 안에 한 단계를 더한다. 앱의 Commit과 Roll Back은 두 단계를 모두 끝낸다. 사용자가 직접 입력한 `COMMIT`은 한 단계만 끝내고, 창은 트랜잭션이 아직 열려 있다고 보인다.
+- PostgreSQL 계열의 다른 서버는 확인하지 못했다(서버 없음).
+
 ## 단일 연결 연결의 읽기 도구 (작업 692, 2026-12-22)
 
 ### 목적
@@ -4345,6 +4384,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 1010(`chromite/task-1010-agent-statement-guard`): 공유 세션에서 실패한 에이전트의 문장이 사용자의 트랜잭션을 잃게 하지 않음(위 "공유 세션에서 실패한 문장"). PostgreSQL은 저장점으로 지키고, 지킬 수 없으면 허용
+  규칙이어도 묻는다. `model.ai`의 `AIToolTransactionRisk`(새 인터페이스), `AIToolExecutor`, `AIToolConfirmationRequest`, `model.ai.tools`의 `AgentSql`, `AgentTool`, `SharedSessionRules`, `ui.swing`의 `AiConfirmationDialog`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: "단일 연결" 연결의 쓰기 도구와 메타데이터 도구, 도구 확인 대화상자, MCP의 확인
 - 2026-12-28 작업 1010(`chromite/task-1010-agent-shared-transaction`): "단일 연결" 연결에서 사용자의 열린 트랜잭션을 끝내거나 커밋 방식을 바꾸는 에이전트의 글을 실행 전에 거절함(위 "공유 세션의
   트랜잭션을 끝내는 글"). `model.ai.tools`의 `SharedSessionRules`(새 클래스), `AgentSql`, `AgentSqlClassifier`, `QueryTools`, `DdlTools`, `LibraryTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: "단일 연결" 연결의 `runSql`, `runScript`, `runLibraryQuery`, `changeSchema`, `copyTable`(채팅과 MCP)
