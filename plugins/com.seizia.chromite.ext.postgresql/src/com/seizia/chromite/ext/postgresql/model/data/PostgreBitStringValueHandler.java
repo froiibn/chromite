@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.postgresql.model.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.data.DBDBitStringValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -39,8 +40,9 @@ import java.sql.Types;
  *   (작업 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글")
  * - 2026-12-28 Chromite: 읽거나 복사한 빈 비트열을 {@link #EMPTY}로 가려 그대로 저장함. 친 빈 글처럼 NULL이 되었다
  *   (작업 1095, docs/chromite/swing-data-transfer.md "varbit의 빈 비트열")
+ * - 2026-12-28 Chromite: 비트열의 처리기라고 말함({@link DBDBitStringValueHandler}) (작업 1105, 같은 문서 "비트 형식이 바탕인 도메인")
  */
-public class PostgreBitStringValueHandler extends JDBCAbstractValueHandler {
+public class PostgreBitStringValueHandler extends JDBCAbstractValueHandler implements DBDBitStringValueHandler {
 
     public static final PostgreBitStringValueHandler INSTANCE = new PostgreBitStringValueHandler();
 

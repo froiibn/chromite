@@ -25,6 +25,7 @@ import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
+import com.seizia.chromite.model.data.DBDBitStringValueHandler;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentValueHandler;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
@@ -161,6 +162,8 @@ import java.util.regex.Pattern;
  *   (작업 1095, docs/chromite/swing-data-transfer.md "varbit의 빈 비트열")
  * - 2026-12-28 파일의 글을 이진 열에 넣을 때 가져오기 설정과 16진수 표시로 바이트를 정함({@link #getFileBytes}). 같은 파일이 DB마다 다른
  *   값이 되었다 (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
+ * - 2026-12-28 비트 형식이 바탕인 도메인도 비트 열로 봄({@link #isBitString}). '1010'이 '10'이 되었다 (작업 1105,
+ *   docs/chromite/swing-data-transfer.md "비트 형식이 바탕인 도메인")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -243,7 +246,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
         private ColumnMapping(DBDAttributeBinding sourceAttr) {
             this.sourceAttr = sourceAttr;
-            this.sourceBits = isBitString(sourceAttr);
+            this.sourceBits = isBitString(sourceAttr, sourceAttr.getValueHandler());
         }
 
         @Override
@@ -518,7 +521,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             } else {
                 DatabaseMappingAttribute targetAttr = column.targetAttr;
                 DBSTypedObject targetType = targetAttr.getTarget() == null ? targetAttr.getSource() : targetAttr.getTarget();
-                if (column.sourceBits && attrValue instanceof String bits && !isBitString(targetType)) {
+                if (column.sourceBits && attrValue instanceof String bits && !isBitString(targetType, column.targetValueHandler)) {
                     attrValue = getNumberOfBits(bits, targetType, targetAttr.getTargetName());
                 } else if (attrValue instanceof DBDContent content && isPlainValue(targetType)) {
                     try {
@@ -761,9 +764,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
-     * PostgreSQL reports its bit strings as NUMERIC, only their names tell. A single bit is a number, except PostgreSQL's.
+     * PostgreSQL reports its bit strings as NUMERIC. Its value handler tells them, also for a domain, which has a name of its
+     * own. A single bit is a number, except PostgreSQL's.
      */
-    private static boolean isBitString(@NotNull DBSTypedObject type) {
+    private static boolean isBitString(@NotNull DBSTypedObject type, @NotNull DBDValueHandler handler) {
+        if (handler instanceof DBDBitStringValueHandler) {
+            return true;
+        }
         if (type.getTypeID() == Types.BIT) {
             return CommonUtils.toInt(type.getPrecision()) != 1;
         }

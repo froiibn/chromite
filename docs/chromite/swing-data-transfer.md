@@ -1859,6 +1859,41 @@ NULL 300행, 열 200개 300행, 열 1,020개 70행, 자동 생성 열 옮기기(
   - 파일의 빈 칸: 언제나 NULL. **동작이 바뀐 곳이다.** 전에는 대량 로드와 값을 글자로 쓰는 INSERT가 `varbit`에 빈 비트열을 넣었고, `bit(n)`에서는 대량 로드가 실패했다.
   - 격자에 친 빈 글: NULL
 
+### 비트 형식이 바탕인 도메인
+
+- 증상: `varbit`이나 `bit`가 바탕인 도메인 열로 복사하면 알림 없이 다른 비트가 저장되었다. 도메인 열에서 숫자 열로 복사하면 비트의 글을 십진수로 읽었다.
+
+  | 원본 | 대상 | 전 | 이제 |
+  |---|---|---|---|
+  | `varbit` `0001` | `varbit` 도메인 | `1` | `0001` |
+  | `varbit` `1010` | `varbit` 도메인 | `10` | `1010` |
+  | `varbit` `101` | `varbit` 도메인 | 서버가 거절 | `101` |
+  | `bit(4)` `0001` | `bit(4)` 도메인 | 서버가 거절 | `0001` |
+  | `varbit` 도메인 `1010` | `int` | `1010` | `10` |
+
+- 원인: 데이터 옮기기가 비트 열을 형식의 이름(`bit`, `varbit`)으로만 알아보았다. 도메인은 자기 이름을 가지므로 대상을 숫자 열로 보고 비트를 수로 바꾸었다(`1010` → 10).
+- 고침: 값 처리기가 비트열을 다룬다고 말한다(`DBDBitStringValueHandler`). PostgreSQL은 도메인을 바탕 형식까지 풀어서 처리기를 고르므로 도메인의 도메인도 같다.
+- 넣는 방식(한 행씩, 여러 행, 값을 글자로 쓰는 INSERT, 대량 로드)과 원본 DB(MySQL의 `bit(n)`도 같은 길이다)에 관계없이 같다.
+- 전부터 맞던 것: 도메인의 배열과 도메인이 든 복합 형식, 글자 열로 복사, SQL 내보내기, Agent의 `copyTable`에서 비트 열로 복사.
+- **이미 저장된 값 찾기.** 잘못된 값은 26.4.3까지의 버전으로 도메인 열에 복사한 비트열에만 있고, 0과 1만으로 된 십진수(`0`, `1`, `10`, `11`, `100` …)다. 앞의 0이 없다.
+  1. 비트 형식이 바탕인 도메인 열을 찾는다.
+
+     ```sql
+     WITH RECURSIVE d AS (
+       SELECT oid, typbasetype FROM pg_type WHERE typtype = 'd'
+       UNION ALL
+       SELECT d.oid, t.typbasetype FROM d JOIN pg_type t ON t.oid = d.typbasetype WHERE t.typtype = 'd')
+     SELECT a.attrelid::regclass, a.attname
+     FROM d JOIN pg_attribute a ON a.atttypid = d.oid JOIN pg_class c ON c.oid = a.attrelid
+     WHERE d.typbasetype IN ('bit'::regtype, 'varbit'::regtype) AND c.relkind IN ('r', 'p') AND NOT a.attisdropped;
+     ```
+
+  2. 복사한 원본과 키로 견준다. 고칠 값은 원본에 있다. 저장된 값만으로는 원본을 되살릴 수 없다(`10`은 `1010`일 수도 `001010`일 수도 있다).
+
+     ```sql
+     SELECT t.id, s.v, t.v FROM target t JOIN source s USING (id) WHERE t.v::varbit IS DISTINCT FROM s.v::varbit;
+     ```
+
 ### 대량 로드의 열
 
 - 증상
@@ -2571,3 +2606,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   영향받을 수 있는 기능: PostgreSQL 비트 열의 복사, CSV 가져오기, 격자 저장
 - 2026-12-28 CSV 가져오기가 이진 열의 값을 파일이 쓴 형식으로 읽음: 16진수 표시와 새 설정 "이진 값"(작업 1007, `chromite/task-1007-binary-import`), 위 "가져온 이진 값". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 이진 열로 가는 CSV 가져오기, 긴 글자를 거절하는 데이터 옮기기(`RefusedValue`)
+- 2026-12-28 비트 형식이 바탕인 도메인을 비트 열로 봄. `1010`이 알림 없이 `10`이 되었다(작업 1105, `chromite/task-1105-domain-bits`), 위 "비트 형식이 바탕인 도메인". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL 비트 열과 그 도메인의 데이터 복사
