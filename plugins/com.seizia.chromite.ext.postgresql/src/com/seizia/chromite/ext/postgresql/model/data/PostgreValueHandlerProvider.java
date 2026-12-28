@@ -20,7 +20,9 @@ package com.seizia.chromite.ext.postgresql.model.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
+import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
+import com.seizia.chromite.ext.postgresql.model.PostgreDataType;
 import com.seizia.chromite.ext.postgresql.model.impls.redshift.PostgreServerRedshift;
 import com.seizia.chromite.ext.postgresql.model.impls.redshift.RedshiftGeometryValueHandler;
 import com.seizia.chromite.model.DBPDataKind;
@@ -37,6 +39,12 @@ import java.sql.Types;
 
 /**
  * PostgreValueHandlerProvider
+ *
+ * 설계: 도메인의 값은 바탕 형식의 값이다. 드라이버도 결과 집합의 도메인 열을 바탕 형식의 이름으로 알린다. 그래서 처리기를 바탕 형식으로 고른다.
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 도메인의 처리기를 바탕 형식으로 고름. bytea 도메인에 넣는 바이트가 글로 바뀌어 다른 값이 저장되고, bit 도메인은
+ *   거절되었다 (작업 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글")
  */
 public class PostgreValueHandlerProvider extends JDBCStandardValueHandlerProvider {
     @Nullable
@@ -51,6 +59,10 @@ public class PostgreValueHandlerProvider extends JDBCStandardValueHandlerProvide
 //        if (dataType instanceof PostgreDataType && ((PostgreDataType) dataType).getTypeCategory() == PostgreTypeCategory.E) {
 //            return PostgreEnumValueHandler.INSTANCE;
 //        }
+        PostgreDataType baseType = PostgreUtils.getDomainBaseType(typedObject);
+        if (baseType != null) {
+            return getValueHandler(dataSource, preferences, baseType);
+        }
         int typeID = typedObject.getTypeID();
         String typeName = typedObject.getTypeName();
         if (typeName == null) {

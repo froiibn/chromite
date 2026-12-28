@@ -137,8 +137,7 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
                 statement.setNull(paramIndex, Types.STRUCT);
             } else if (struct instanceof JDBCComposite) {
                 // The composite's text as Generate SQL writes it: each attribute in its own type's form
-                final String string = getValueDisplayString(paramType, struct, DBDDisplayFormat.NATIVE);
-                statement.setObject(paramIndex, string, Types.OTHER);
+                statement.setObject(paramIndex, PostgreArrayValueHandler.getServerText(paramType, this, struct), Types.OTHER);
             } else {
                 throw DBValueFormatting.getNotBoundError(value, paramType);
             }

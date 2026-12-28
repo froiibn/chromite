@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.postgresql.model.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
+import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.exec.DBCException;
@@ -48,6 +49,7 @@ import java.time.chrono.IsoEra;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.ResolverStyle;
+import java.time.format.SignStyle;
 import java.time.temporal.ChronoField;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAccessor;
@@ -89,6 +91,9 @@ import java.util.Date;
  *   docs/chromite/exact-times.md).
  * - 2026-12-28 Chromite: 24:00:00 is bound as its text. It was stored as 23:59:59, and a change of its row was written to the
  *   row at 23:59:59 (task 1018, docs/chromite/exact-times.md).
+ * - 2026-12-28 Chromite: the texts of a year after 9999 have no plus sign, which the server refuses, and a domain
+ *   over timestamptz has the offset of its base type (task 1063,
+ *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -111,9 +116,15 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
         .append(SERVER_TIME_FORMAT)
         .appendOffset("+HH:MM:ss", "+00:00")
         .toFormatter();
+    // The server's text of a date. The era of a year BC follows the whole text (withEra). "yyyy" writes +12026, which the server refuses
+    private static final DateTimeFormatter SERVER_DATE_FORMAT = new DateTimeFormatterBuilder()
+        .appendValue(ChronoField.YEAR_OF_ERA, 4, 19, SignStyle.NOT_NEGATIVE)
+        .appendPattern("-MM-dd")
+        .toFormatter();
     // The default SQL text of a timestamp ('yyyy-MM-dd HH:mm:ss.SSS[ Z]') with the digits past milliseconds
     private static final DateTimeFormatter NATIVE_TIMESTAMP_FORMAT = new DateTimeFormatterBuilder()
-        .appendPattern("yyyy-MM-dd HH:mm:ss")
+        .append(SERVER_DATE_FORMAT)
+        .appendPattern(" HH:mm:ss")
         .appendFraction(ChronoField.NANO_OF_SECOND, 3, 9, true)
         .toFormatter();
     private static final DateTimeFormatter NATIVE_TIMESTAMP_TZ_FORMAT = new DateTimeFormatterBuilder()
@@ -127,8 +138,7 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
         .appendLiteral(' ')
         .appendOffset("+HH:MM:ss", "+0000")
         .toFormatter();
-    // The server's text of a date, a timestamp and its offset. The era of a year BC follows the whole text (withEra)
-    private static final DateTimeFormatter SERVER_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    // The server's text of a timestamp and its offset
     private static final DateTimeFormatter SERVER_BC_DATE_FORMAT = new DateTimeFormatterBuilder()
         .append(SERVER_DATE_FORMAT)
         .parseDefaulting(ChronoField.ERA, IsoEra.BCE.getValue())
@@ -322,7 +332,8 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
     // The driver reports timestamptz as Types.TIMESTAMP
     private static boolean isTimestampWithTimeZone(@NotNull DBSTypedObject type) {
-        return type.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE || PostgreConstants.TYPE_TIMESTAMPTZ.equals(type.getTypeName());
+        return type.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE
+            || PostgreConstants.TYPE_TIMESTAMPTZ.equals(PostgreUtils.getValueTypeName(type));
     }
 
     @Override
@@ -469,7 +480,7 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     @NotNull
     @Override
     protected String getFormatterId(DBSTypedObject column) {
-        switch (column.getTypeName()) {
+        switch (PostgreUtils.getValueTypeName(column)) {
             case PostgreConstants.TYPE_TIMETZ:
                 return DBDDataFormatter.TYPE_NAME_TIME_TZ;
             case PostgreConstants.TYPE_TIMESTAMPTZ:

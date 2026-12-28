@@ -92,6 +92,9 @@ import java.util.*;
  *   base type's as the value's text, {@link #getDefaultValueInSQL}), and ALIGNMENT, STORAGE and CATEGORY are written as
  *   CREATE TYPE takes them; the bare text, the byte count, the property names and the bare letter made the DDL fail or change
  *   the default and category (defect 525, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-28 Chromite: a domain has the data kind of its base type, as it has its type ID, also when it is not read with
+ *   the list of its schema and through another domain. A domain over bytea was no binary type (task 1063,
+ *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -345,10 +348,13 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
             if (baseType == null) {
                 log.debug("Can't find type '" + getFullTypeName() + "' base type " + baseTypeId);
             } else {
+                // The base type can be a domain that has not been resolved yet
+                baseType.resolveValueTypeFromBaseType(monitor);
                 if (getTypeID() != baseType.getTypeID()) {
                     //log.debug(getFullTypeName() + " type ID resolved to " + baseType.getTypeID());
                     setTypeID(baseType.getTypeID());
                 }
+                dataKind = baseType.getDataKind();
             }
         }
     }

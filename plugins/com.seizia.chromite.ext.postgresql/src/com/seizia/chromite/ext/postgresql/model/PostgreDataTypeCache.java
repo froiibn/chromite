@@ -51,6 +51,8 @@ import java.util.*;
  *   its row, so a type another connection created again kept the old OID (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
  * - 2026-12-20 Chromite: the lookup by name reads the relation kind as the other reads do: a type tells a table's row type from a
  *   standalone composite type by it (defect 521, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-28 Chromite: a domain read again has the type ID and kind of its base type, as when the list is read (task 1063,
+ *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  */
 public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, PostgreDataType>
 {
@@ -264,6 +266,7 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
         }
         long oldId = type.getObjectId();
         deepCopyCachedObject(newType, type);
+        type.resolveValueTypeFromBaseType(monitor);
         if (type.getObjectId() != oldId) {
             dataTypeMap.remove(oldId);
             dataTypeMap.put(type.getObjectId(), type);

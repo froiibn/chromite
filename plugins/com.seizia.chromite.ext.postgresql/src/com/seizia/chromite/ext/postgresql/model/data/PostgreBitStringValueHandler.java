@@ -33,6 +33,10 @@ import java.sql.Types;
 
 /**
  * PostgreBitStringValueHandler
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: NULL을 빈 글로 바꾸지 않음. 대량 로드가 varbit의 NULL을 빈 비트열로 저장하고 bit(n)과 배열은 거절되었다
+ *   (작업 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글")
  */
 public class PostgreBitStringValueHandler extends JDBCAbstractValueHandler {
 
@@ -59,9 +63,10 @@ public class PostgreBitStringValueHandler extends JDBCAbstractValueHandler {
         return String.class;
     }
 
+    @Nullable
     @Override
     public String getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException
     {
-        return CommonUtils.toString(object);
+        return object == null ? null : object.toString();
     }
 }

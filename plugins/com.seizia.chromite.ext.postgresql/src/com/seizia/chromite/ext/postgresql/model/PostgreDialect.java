@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
+import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages;
 import com.seizia.chromite.ext.postgresql.model.data.PostgreBinaryFormatter;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
@@ -116,6 +117,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: {@link #isObjectNamePlain} on PostgreSQL itself: a DROP of the table "x", quotes included, dropped
  *   the table x. The other servers of this dialect were not checked (task 869, docs/chromite/model-fixes.md "따옴표로 싸인
  *   것처럼 보이는 이름").
+ * - 2026-12-28 Chromite: {@link #escapeScriptValue} quotes the bits of a domain like those of its base type; they were a number,
+ *   which the server refuses (task 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1401,10 +1404,11 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
     @Override
     public String escapeScriptValue(DBSTypedObject attribute, @NotNull Object value, @NotNull String strValue) {
         boolean isPgObject = serverExtension != null && serverExtension.isPGObject(value);
+        String typeName = PostgreUtils.getValueTypeName(attribute);
         if (isPgObject
-            || PostgreConstants.TYPE_BIT.equals(attribute.getTypeName())
-            || PostgreConstants.TYPE_VARBIT.equals(attribute.getTypeName())
-            || PostgreConstants.TYPE_INTERVAL.equals(attribute.getTypeName())
+            || PostgreConstants.TYPE_BIT.equals(typeName)
+            || PostgreConstants.TYPE_VARBIT.equals(typeName)
+            || PostgreConstants.TYPE_INTERVAL.equals(typeName)
             || attribute.getTypeID() == Types.OTHER
             || attribute.getTypeID() == Types.ARRAY
             || attribute.getTypeID() == Types.STRUCT) {
