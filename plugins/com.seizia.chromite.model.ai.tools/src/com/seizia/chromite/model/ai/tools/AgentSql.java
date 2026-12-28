@@ -84,10 +84,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.Temporal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -295,6 +297,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-29 읽기 호출이 에이전트의 열린 트랜잭션을 중단시키거나 그 안에 쓰지 않음({@link #runUndone}). 트랜잭션이 오류로 없어졌으면 결과가 말하고
  *   다음 쓰기를 한 번 거절함({@link #refuseAfterLostTransaction}). 전에는 그 쓰기가 앞 변경 없이 바로 커밋되었다
  *   (작업 1116, docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
+ * - 2026-12-29 기본 데이터베이스나 기본 스키마를 이름으로 정한 호출도 정하지 않은 호출과 같은 세션을 씀({@link #createKey}). 전에는 다른
+ *   세션이라 열린 트랜잭션 밖에서 바로 커밋되었다. {@link #isCallTransactionOpen}은 그 호출이 쓴 세션만 답함
+ *   (작업 1158, docs/chromite/ai-agent.md "호출이 쓰는 세션")
  */
 public final class AgentSql {
 
@@ -343,10 +348,13 @@ public final class AgentSql {
     }
 
     /**
+     * The place of a call. One place has one key, however the call names it ({@link #createKey}): the agent's open
+     * transaction belongs to a session, and a call that goes on in the same place must get that session.
+     *
      * @param database the database the call asked for, as the model names it ({@link #findDatabase}); empty for the
-     *                 connection's default
-     * @param schema   the schema the call asked for, empty for the session's own. A session moved to a schema keeps it, so a
-     *                 call that asks for none never gets such a session
+     *                 connection's default, also when the call names it
+     * @param schema   the schema the call asked for, as the model names it; empty for the session's own, also when the call
+     *                 names it. A session moved to a schema keeps it, so a call that asks for none never gets such a session
      */
     private record ContextKey(@NotNull String containerId, @NotNull String database, @NotNull String schema) {
     }
@@ -372,6 +380,26 @@ public final class AgentSql {
         }
     }
 
+    /**
+     * Where the new sessions of an instance start, before a call moves them.
+     *
+     * @param schemaChange whether a session can go to another schema there. If not, a schema a call names is only checked
+     */
+    private record Start(@NotNull Place place, boolean schemaChange) {
+        @NotNull
+        static Start of(@NotNull DBCExecutionContext context) {
+            DBCExecutionContextDefaults<?, ?> contextDefaults = context.getContextDefaults();
+            return contextDefaults == null ? new Start(new Place(null, null, null), true)
+                : new Start(Place.of(contextDefaults, null), contextDefaults.supportsSchemaChange());
+        }
+    }
+
+    /**
+     * Whether the session of a call's writes holds an open transaction of the agent after the call.
+     */
+    private record CallTransaction(@NotNull String containerId, boolean open) {
+    }
+
     private static final class AgentContext {
         final DBCExecutionContext context;
         final boolean isolated;
@@ -391,6 +419,9 @@ public final class AgentSql {
         // A call's own transaction could not be rolled back (rollbackOwn): no later call may use the session. Under the lock
         boolean rollbackFailed;
         final ContextKey key;
+        // Where the session started, null for the shared session
+        @Nullable
+        final Start start;
 
         AgentContext(
             @NotNull DBCExecutionContext context,
@@ -402,6 +433,7 @@ public final class AgentSql {
             this.isolated = isolated;
             this.pool = pool;
             this.key = key;
+            this.start = isolated ? Start.of(context) : null;
         }
     }
 
@@ -554,6 +586,10 @@ public final class AgentSql {
     // (refuseAfterLostTransaction). Of the place, not the session: a lost session is closed, and the next write goes to
     // whichever session is there. True: the SQL of the call may have committed it out of sight (a procedure)
     private static final Map<ContextKey, Boolean> lostTransactions = new ConcurrentHashMap<>();
+    // Per connected data source and instance (PostgreSQL: a database): where new sessions start (findKey)
+    private static final Map<DBPDataSource, Map<String, Start>> starts = Collections.synchronizedMap(new WeakHashMap<>());
+    // Per thread: the session the running tool call wrote in (isCallTransactionOpen)
+    private static final ThreadLocal<CallTransaction> callTransaction = new ThreadLocal<>();
     // Per thread: what the running tool call has to say about the open transaction (takeTransactionNote)
     private static final ThreadLocal<String> transactionNote = new ThreadLocal<>();
     // setCurrentDatabase: per connection, {database, schema}
@@ -997,6 +1033,9 @@ public final class AgentSql {
             if (agentContext.isolated && isSessionLost(agentContext)) {
                 discard(agentContext);
             }
+            if (mode == Mode.NATIVE || mode == Mode.ATOMIC) {
+                callTransaction.set(new CallTransaction(container.getId(), agentContext.pending));
+            }
             lastUse.put(container.getId(), System.currentTimeMillis());
             agentContext.lock.unlock();
         }
@@ -1054,7 +1093,8 @@ public final class AgentSql {
                 return;
             }
         }
-        refuseAfterLostTransaction(createKey(container, catalog, schema != null ? schema : place.schema()), container);
+        refuseAfterLostTransaction(
+            findKey(monitor, container, dataSource, catalog, schema != null ? schema : place.schema()), container);
     }
 
     private static void refuseAfterLostTransaction(@NotNull ContextKey key, @NotNull DBPDataSourceContainer container)
@@ -1105,6 +1145,7 @@ public final class AgentSql {
      */
     static void beginCall() {
         transactionNote.remove();
+        callTransaction.remove();
     }
 
     /**
@@ -1916,6 +1957,15 @@ public final class AgentSql {
     }
 
     /**
+     * Whether the agent's transaction is open in the session that the running tool call wrote in. Another session of the agent
+     * on the connection can hold one that the call is not part of ({@link #hasPendingTransaction}).
+     */
+    static boolean isCallTransactionOpen(@NotNull DBPDataSourceContainer container) {
+        CallTransaction call = callTransaction.get();
+        return call != null && call.containerId().equals(container.getId()) && call.open();
+    }
+
+    /**
      * Whether the shared session a call ran in ({@link #isSharedSession}) holds a transaction now, by the same rule as the
      * query windows. Also when that can't be told: "not open" is only said when it is known.
      *
@@ -1991,7 +2041,7 @@ public final class AgentSql {
         @NotNull Mode mode
     ) throws DBException {
         DBSCatalog catalog = database == null ? null : findDatabase(monitor, container, dataSource, database);
-        ContextKey key = createKey(container, catalog, schema);
+        ContextKey key = findKey(monitor, container, dataSource, catalog, schema);
         List<AgentContext> pool = pools.computeIfAbsent(key, k -> new ArrayList<>());
         while (true) {
             AgentContext chosen = pick(monitor, container, dataSource, catalog, pool, key, mode);
@@ -2005,6 +2055,16 @@ public final class AgentSql {
                 if (mode == Mode.ROLLBACK && chosen.pending) {
                     throw new DBException("The agent has an uncommitted transaction on this connection; " +
                         "commit or roll it back first (commitTransaction / rollbackTransaction)");
+                }
+                if (chosen.start != null && chosen.home == null
+                    && !chosen.start.equals(getStarts(dataSource).put(getInstance(dataSource, catalog).getName(), chosen.start))
+                ) {
+                    // The server or the connection's settings gave the session another place than the ones before it: the key
+                    // was made for that one
+                    discard(chosen);
+                    key = findKey(monitor, container, dataSource, catalog, schema);
+                    pool = pools.computeIfAbsent(key, k -> new ArrayList<>());
+                    continue;
                 }
                 if (chosen.isolated) {
                     if (!chosen.pending && mode != Mode.NATIVE && mode != Mode.ATOMIC && chosen.context instanceof PostgreExecutionContext) {
@@ -2036,9 +2096,83 @@ public final class AgentSql {
         }
     }
 
+    /**
+     * {@link #createKey} after it is known where sessions start. The first call on an instance opens a session to learn it;
+     * that session goes to the call's pool.
+     */
     @NotNull
-    private static ContextKey createKey(@NotNull DBPDataSourceContainer container, @Nullable DBSCatalog catalog, @Nullable String schema) {
-        return new ContextKey(container.getId(), catalog == null ? "" : catalog.getName(), CommonUtils.notEmpty(schema)); //$NON-NLS-1$
+    private static ContextKey findKey(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull DBPDataSource dataSource,
+        @Nullable DBSCatalog catalog,
+        @Nullable String schema
+    ) throws DBException {
+        DBSInstance instance = getInstance(dataSource, catalog);
+        if (container.isForceUseSingleConnection() || getStarts(dataSource).containsKey(instance.getName())) {
+            return createKey(monitor, container, dataSource, catalog, schema);
+        }
+        DBCExecutionContext first = instance.openIsolatedContext(monitor, CONTEXT_NAME, null);
+        getStarts(dataSource).put(instance.getName(), Start.of(first));
+        ContextKey key = createKey(monitor, container, dataSource, catalog, schema);
+        List<AgentContext> pool = pools.computeIfAbsent(key, k -> new ArrayList<>());
+        synchronized (pool) {
+            pool.add(new AgentContext(first, true, pool, key));
+        }
+        return key;
+    }
+
+    @NotNull
+    private static Map<String, Start> getStarts(@NotNull DBPDataSource dataSource) {
+        return starts.computeIfAbsent(dataSource, d -> new ConcurrentHashMap<>());
+    }
+
+    /**
+     * The key of a call's place. The connection's default database and the schema that sessions start in are the default place
+     * also when the call names them. The shared session is the user's: its place is not the agent's to compare.
+     */
+    @NotNull
+    private static ContextKey createKey(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @NotNull DBPDataSource dataSource,
+        @Nullable DBSCatalog catalog,
+        @Nullable String schema
+    ) {
+        String database = catalog == null ? "" : catalog.getName(); //$NON-NLS-1$
+        String schemaName = CommonUtils.notEmpty(schema);
+        DBSInstance instance = getInstance(dataSource, catalog);
+        Start start = getStarts(dataSource).get(instance.getName());
+        if (container.isForceUseSingleConnection() || start == null) {
+            return new ContextKey(container.getId(), database, schemaName);
+        }
+        String startDatabase = start.place().database();
+        DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
+        boolean defaultInstance = instance == dataSource.getDefaultInstance();
+        try {
+            if (catalog != null && defaultInstance && startDatabase != null && isSame(monitor, root, startDatabase, database)) {
+                database = ""; //$NON-NLS-1$
+            }
+            if (!schemaName.isEmpty() && !start.schemaChange()) {
+                schemaName = ""; //$NON-NLS-1$
+            } else if (!schemaName.isEmpty()) {
+                DBSObject parent = catalog;
+                if (catalog == null && root != null && startDatabase != null) {
+                    parent = root.getChild(monitor, startDatabase);
+                }
+                DBSObjectContainer schemas = parent instanceof DBSObjectContainer schemaContainer ? schemaContainer : root;
+                if (schemas != null && DBExecUtils.findDefaultObject(monitor, schemas, schemaName) instanceof DBSSchema found) {
+                    schemaName = found.getName();
+                }
+                if ((database.isEmpty() || !defaultInstance) && schemaName.equals(start.place().schema())) {
+                    schemaName = ""; //$NON-NLS-1$
+                }
+            }
+        } catch (DBException e) {
+            // The call itself reads the list again and says what is wrong
+            log.debug("Can't compare the place of the call with where the sessions start", e);
+        }
+        return new ContextKey(container.getId(), database, schemaName);
     }
 
     /**
@@ -2281,6 +2415,14 @@ public final class AgentSql {
             : (database == null || database.equals(now.database())) && (schema == null || schema.equals(now.schema()))) {
             if (home == null) {
                 agentContext.home = now;
+                return;
+            }
+            // The key says that the call's place is where the session is (createKey): asked of the session itself
+            if (database != null && now.database() != null) {
+                checkDatabase(monitor, context, root, database, now.database(), schema, source);
+            }
+            if (schema != null) {
+                checkSchema(monitor, context, contextDefaults, root, now, database, schema, databaseNamed, source);
             }
             return;
         }

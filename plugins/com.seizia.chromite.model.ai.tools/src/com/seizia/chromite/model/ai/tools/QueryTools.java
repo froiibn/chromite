@@ -153,6 +153,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@code getEditorHistory}: 깨진 바이트는 그 줄에서만 잃음. 전에는 글자 하나가 깨지면 호출이 실패했다
  *   (작업 1133, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
  * - 2026-12-28 다섯 서버의 조회가 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
+ * - 2026-12-29 {@code transactionOpen}은 그 호출이 쓴 세션의 트랜잭션이고, 다른 세션에 열린 것은 따로 말함. 전에는 바로 커밋된 쓰기도
+ *   커밋되지 않았다고 답했다 (작업 1158, docs/chromite/ai-agent.md "호출이 쓰는 세션")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -417,6 +419,8 @@ public class QueryTools extends AgentTool
     }
 
     /**
+     * Says whether the call's own session holds the agent's open transaction now, and whether another one does.
+     *
      * @param database the database argument the call ran with
      */
     static void addTransactionState(
@@ -425,7 +429,7 @@ public class QueryTools extends AgentTool
         @Nullable String database,
         @NotNull JsonObject result
     ) {
-        boolean open = AgentSql.hasPendingTransaction(container);
+        boolean open = AgentSql.isCallTransactionOpen(container);
         // A "single connection" connection: the work is in the shared session's transaction, not in one of the agent's own
         boolean shared = !open && AgentSql.isSharedSessionTransactionOpen(monitor, container, database);
         result.addProperty("transactionOpen", open || shared);
@@ -434,6 +438,13 @@ public class QueryTools extends AgentTool
                 "Ask the user, then call commitTransaction or rollbackTransaction (both ask the user to confirm).");
         } else if (shared) {
             result.addProperty(AgentSql.TRANSACTION_NOTE, AgentSql.SHARED_SESSION_NOTE);
+        } else if (AgentSql.hasPendingTransaction(container)) {
+            String note = "This call ran outside the agent's open transaction (" + //$NON-NLS-1$
+                String.join(", ", AgentSql.getPendingTransactions(container)) + "), in another session: rollbackTransaction does " + //$NON-NLS-1$ //$NON-NLS-2$
+                "not undo what it changed. That transaction is still open and not committed: ask the user, then call " + //$NON-NLS-1$
+                "commitTransaction or rollbackTransaction (both ask the user to confirm)."; //$NON-NLS-1$
+            result.addProperty(AgentSql.TRANSACTION_NOTE, result.has(AgentSql.TRANSACTION_NOTE)
+                ? result.get(AgentSql.TRANSACTION_NOTE).getAsString() + " " + note : note); //$NON-NLS-1$
         }
     }
 
