@@ -513,7 +513,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         });
         JsonObject json = new JsonObject();
         json.addProperty("inserted", inserted);
-        QueryTools.addTransactionState(container, json);
+        QueryTools.addTransactionState(context.getMonitor(), container, database, json);
         return json;
     }
 
@@ -716,7 +716,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         });
         JsonObject json = new JsonObject();
         json.addProperty(delete ? "deleted" : "updated", changed);
-        QueryTools.addTransactionState(container, json);
+        QueryTools.addTransactionState(context.getMonitor(), container, database, json);
         return json;
     }
 

@@ -3956,7 +3956,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 
 - **알림**: 수동 커밋 세션이면 호출이 끝날 때(실패·취소·끊김 포함) `AgentSql.recordSharedWork`가 실행한 문장 수와 그중 변경 문장 수를
   `QMUtils.handleUnloggedWork`로 알린다. 이벤트, 쿼리 관리자 행, 트랜잭션 로그 줄은 만들지 않는다(기록을 끈 세션의 규칙, #494와 같음). 그 뒤
-  `refreshTransactionState`가 상태를 다시 읽으므로 `sharedOpen`, 결과의 `transactionOpen`·`transactionNote`도 같은 상태를 따른다.
+  `refreshTransactionState`가 상태를 다시 읽으므로 결과의 `transactionOpen`·`transactionNote`도 같은 상태를 따른다.
 - **세는 법**: 쿼리 창의 사용자 문장과 같은 기준이다. `Runner`의 문장 중 결과 집합만 돌려준 읽기는 읽기(사용자 SELECT처럼 "확인할 수 없는
   트랜잭션"), 변경 문장·행 수·오류는 변경("열린 트랜잭션 (변경)"). 도구가 스스로 실행한 문장(`Runner.track`)은 변경으로 센다. 쓰기 호출이 추적하지
   않는 문장만 실행했으면 변경 하나로 센다. 공유 세션에서 실행되는 읽기는 `METADATA` 호출뿐이고(아래 "단일 연결 연결의 읽기 도구") 그 메타데이터
@@ -3968,7 +3968,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
   끝을 문장의 글대로 커밋·롤백으로 기록한다. SQLite는 끝냈을 수 있는 문장(`COMMIT`·`END`·`ROLLBACK`, 주석 뒤 포함, 트랜잭션을 롤백하는 실패) 뒤에
   트랜잭션을 다시 시작하고 기록한다(앱 변경 315·352). DB에 물을 수 없는 다른 연결(Altibase 등)은 글이 `COMMIT`이나 `ROLLBACK` 문장 하나이고
   성공했을 때만 기록한다(앱 변경 352). DB에 물을 수 있는 연결은 DB의 답대로다. 알림은 그 호출의 마지막 끝 뒤 문장만 센다. 그래서 `runSql` `COMMIT`
-  하나 뒤에는 기록이 "없음", `sharedOpen`과 결과의 `transactionOpen`이 false이고, `runScript` `UPDATE; COMMIT; UPDATE` 뒤에는 마지막 `UPDATE` 하나만
+  하나 뒤에는 기록이 "없음", 결과의 `transactionOpen`이 false이고, `runScript` `UPDATE; COMMIT; UPDATE` 뒤에는 마지막 `UPDATE` 하나만
   열림이다. 그 `COMMIT`·`ROLLBACK`은 사용자가 쿼리 창에서 한 작업도 끝낸다(같은 트랜잭션, 바꾸지 않음). 도구가 스스로 만든 문장(`Runner.track`)은
   글이 없어 SQLite에서 끝이 있으면 롤백으로 기록된다. 측정은 [transactions.md](transactions.md) "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN"과
   "보낸 텍스트 안의 끝".
@@ -4054,9 +4054,17 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 - 로컬 MCP 서버를 거친 호출도 같다. 답할 화면이 없으면 이유와 함께 거절한다.
 - SQL Server의 저장점은 도움이 되지 않는다: 트랜잭션을 롤백하는 오류는 저장점도 없앤다.
 
+### 결과가 말하는 트랜잭션 (작업 1062)
+
+- `transactionOpen`은 그 호출이 실행된 세션의 지금 상태다(`AgentSql.isSharedSessionTransactionOpen`, 창의 상태 줄과 같은 `QMUtils.getTransactionState`). PostgreSQL은 DB마다 공유 세션이 따로라 호출의 `database`로 세션을 찾는다. 상태를 알 수 없으면
+  true다. 세션을 찾지 못하면 그 연결에서 에이전트가 쓴 공유 세션 가운데 하나라도 열려 있을 때 true다. 호출마다 표시를 적어 두지 않는다: 표시는 사용자가 커밋해도 남아 틀린 답이 된다.
+- 호출을 시작할 때 열려 있던 사용자의 트랜잭션이 오류 뒤에 없으면, 서버가 롤백했거나 SQL이 끝냈고 커밋하지 않은 변경은 SQL이 커밋하지 않은 한 사라졌다고 말하고, 사용자에게 알리라고 한다. 성공한 호출(커밋하는 프로시저) 뒤에 없으면 호출 중에 끝났다고만 말한다.
+  창에는 알리지 않는다([transactions.md](transactions.md) "기록과 서버가 다를 때"의 결정).
+- 호출 중에 끝난 뒤 새 트랜잭션이 열렸으면 열려 있다고만 말한다.
+
 ### 확인한 결과
 
-- PostgreSQL, 수동 커밋: 사용자의 `INSERT` 뒤에 없는 열, 없는 테이블, 중복 키, `DO` 블록의 0 나누기, `VACUUM`, 두 번째 행이 틀린 `insertRows`와 `importCsv`, 시작한 뒤 0–1.5초의 `cancelQuery`를 실행. 매번 상태는 열린 트랜잭션, 문장 1개 그대로이고, `COMMIT`이 사용자의 행과 성공한 문장의 행을 저장했다. 커서와
+- PostgreSQL, 수동 커밋: 사용자의 `INSERT` 뒤에 없는 열, 없는 테이블, 중복 키, `DO` 블록의 0 나누기, `VACUUM`, 두 번째 행이 틀린 `insertRows`, `updateRows`, `deleteRows`, `importCsv`, 실패하는 `runLibraryQuery`, 시작한 뒤 0–1.5초의 `cancelQuery`를 실행. 매번 상태는 열린 트랜잭션, 문장 1개 그대로이고, `COMMIT`이 사용자의 행과 성공한 문장의 행을 저장했다. 커서와
   `SET LOCAL`은 다음 문장에서도 남는다. 자동 커밋에서 `BEGIN`으로 연 트랜잭션도 같다.
 - PostgreSQL, 사용자의 트랜잭션이 없을 때: 실패한 문장, `SELECT`, `describeTable` 뒤에도 열린 트랜잭션이 보이지 않고 문장 수는 0이다.
 - SQL Server, `XACT_ABORT OFF`에서 잰 오류: 형 변환 오류(245)와 이미 있는 이름으로 만드는 `CREATE TABLE`(2714)은 사용자의 트랜잭션을 롤백했다. 없는 열·테이블·프로시저, 중복 키, NULL, 0 나누기, 넘침, `RAISERROR`, `THROW`는 남겼다. 어느 오류가 날지 글로 알 수 없어 모두 묻는다.
@@ -4384,6 +4392,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 1062(`chromite/task-1062-shared-transaction-state`): 공유 세션의 `transactionOpen`이 호출마다 적은 표시 대신 그 호출의 세션 상태를 읽음. 전에는 사용자가 커밋한 뒤에도 다른 `database`로 부른 호출이 열린 트랜잭션이 있다고 답했다. 사용자의 트랜잭션이 호출
+  중에 끝났으면 결과가 말함(위 "결과가 말하는 트랜잭션"). `model.ai.tools`의 `AgentSql`, `QueryTools`, `DataTools`, `DdlTools`, `LibraryTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: "단일 연결" 연결의 쓰기 도구가 돌려주는 결과
 - 2026-12-28 작업 1010(`chromite/task-1010-agent-statement-guard`): 공유 세션에서 실패한 에이전트의 문장이 사용자의 트랜잭션을 잃게 하지 않음(위 "공유 세션에서 실패한 문장"). PostgreSQL은 저장점으로 지키고, 지킬 수 없으면 허용
   규칙이어도 묻는다. `model.ai`의 `AIToolTransactionRisk`(새 인터페이스), `AIToolExecutor`, `AIToolConfirmationRequest`, `model.ai.tools`의 `AgentSql`, `AgentTool`, `SharedSessionRules`, `ui.swing`의 `AiConfirmationDialog`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: "단일 연결" 연결의 쓰기 도구와 메타데이터 도구, 도구 확인 대화상자, MCP의 확인

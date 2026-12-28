@@ -39,6 +39,7 @@ import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLControlCommand;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
@@ -211,7 +212,7 @@ public class QueryTools extends AgentTool
                 return runner.execute(connection, sql, null, limits, true);
             });
         addExpectedRows(result, expectedRows);
-        addTransactionState(container, result);
+        addTransactionState(context.getMonitor(), container, AgentArgs.getString(args, "database"), result);
         return result;
     }
 
@@ -339,7 +340,7 @@ public class QueryTools extends AgentTool
                 }
                 return json;
             });
-        addTransactionState(container, result);
+        addTransactionState(context.getMonitor(), container, AgentArgs.getString(args, "database"), result);
         return result;
     }
 
@@ -389,16 +390,24 @@ public class QueryTools extends AgentTool
             : new AgentSql.PartialResultException(message, error, json, false);
     }
 
-    static void addTransactionState(@NotNull DBPDataSourceContainer container, @NotNull JsonObject result) {
+    /**
+     * @param database the database argument the call ran with
+     */
+    static void addTransactionState(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @NotNull JsonObject result
+    ) {
         boolean open = AgentSql.hasPendingTransaction(container);
         // A "single connection" connection: the work is in the shared session's transaction, not in one of the agent's own
-        boolean shared = !open && AgentSql.isSharedSessionTransactionOpen(container);
+        boolean shared = !open && AgentSql.isSharedSessionTransactionOpen(monitor, container, database);
         result.addProperty("transactionOpen", open || shared);
         if (open) {
-            result.addProperty("transactionNote", "The agent's transaction is open: its changes or locks are not committed. " +
+            result.addProperty(AgentSql.TRANSACTION_NOTE, "The agent's transaction is open: its changes or locks are not committed. " +
                 "Ask the user, then call commitTransaction or rollbackTransaction (both ask the user to confirm).");
         } else if (shared) {
-            result.addProperty("transactionNote", AgentSql.SHARED_SESSION_NOTE);
+            result.addProperty(AgentSql.TRANSACTION_NOTE, AgentSql.SHARED_SESSION_NOTE);
         }
     }
 

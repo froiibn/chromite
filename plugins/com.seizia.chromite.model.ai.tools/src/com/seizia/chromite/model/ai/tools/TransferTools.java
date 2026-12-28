@@ -500,7 +500,7 @@ public class TransferTools extends AgentTool
         JsonObject json = new JsonObject();
         json.addProperty("inserted", inserted);
         json.addProperty("truncated", records.size() - 1 > maxRows);
-        QueryTools.addTransactionState(container, json);
+        QueryTools.addTransactionState(context.getMonitor(), container, AgentArgs.getString(args, "database"), json);
         return json;
     }
 
@@ -678,7 +678,7 @@ public class TransferTools extends AgentTool
         json.addProperty("created", createTarget);
         json.addProperty("copied", inserted);
         json.addProperty("truncated", truncated[0]);
-        QueryTools.addTransactionState(target, json);
+        QueryTools.addTransactionState(context.getMonitor(), target, AgentArgs.getString(args, "database"), json);
         return json;
     }
 
