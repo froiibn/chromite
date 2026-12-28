@@ -56,6 +56,48 @@
     <p>버전 번호는 <code>연도.차례.수정</code> 형식입니다(0.1.4까지는 <code>주.부.개발</code>). 각 버전의 앵커(예: <code>#v26.0.5</code>)는 앱의 업데이트 알림에서 링크합니다.</p>
   </div>
 
+  <section class="sect release" id="v26.5.0">
+    <h2>26.5.0</h2>
+    <div class="body">
+      <p>쿼리 결과 여러 개를 엑셀 파일 하나로 내보내고, 받은 연결 파일에서 필요한 서버만 골라 가져올 수 있습니다. Chromite Agent, 스키마 비교, 테이블 디자이너, 데이터 전송이 값이나 대상을 잘못 다루던 경우도 많이 고쳤습니다. 이전 버전에서 저장한 데이터를 확인해야 하는 경우는 ‘확인할 것’으로 적었습니다.</p>
+      <ul>
+        <li>추가 · 연결 가져오기: 파일에 든 서버를 체크로 골라 가져오고, 가져올 위치(새 그룹도 가능)와 파일의 그룹을 쓸지를 정합니다. ‘등록된 서버’의 서버와 그룹 메뉴에서도 시작할 수 있습니다. 연결 수백 개를 가져올 때 창이 멈추던 시간도 없앴습니다.</li>
+        <li>추가 · 엑셀 내보내기: 쿼리 창의 결과 여러 개를 결과마다 시트 하나로 한 번에 내보냅니다. ‘제목’을 넣을 수 있고, ‘SQL 추출’을 켜면 내보낸 시각, 연결 이름, 행 수도 SQL 시트에 적습니다.</li>
+        <li>추가 · 상대 날짜: 쿼리 라이브러리의 날짜 매개변수에 <code>yesterday</code>, <code>7 days ago</code>, <code>first day of last month</code> 같은 말을 쓸 수 있습니다. 예약 실행과 저장한 내보내기 작업은 실행할 때마다 그날의 날짜로 바꿉니다. 저장한 작업의 변수에 <code>{today}</code> 같은 글이 이미 있으면 이제 날짜로 읽습니다.</li>
+        <li>추가 · PostgreSQL 쿼리 창에 직접 친 <code>EXPLAIN</code>과 <code>EXPLAIN ANALYZE</code>의 계획을 ‘실행 계획’ 탭에서도 봅니다.</li>
+        <li>안전 · Chromite Agent의 조회: PostgreSQL, MySQL, MariaDB, Oracle, SQL Server에서도 조회가 부르는 함수를 확인합니다. 사용자가 만든 함수를 부르는 조회는 읽기 도구가 거절하고, SQL 실행과 내보내기는 실행하기 전에 묻습니다.</li>
+        <li>안전 · Chromite Agent의 트랜잭션: 트랜잭션을 연 뒤 기본 데이터베이스의 이름을 적어서 쓰면 그 쓰기만 바로 커밋되고 “커밋되지 않았다”고 답하던 문제를 고쳤습니다. 읽기 도구는 열린 트랜잭션을 건드리지 않습니다. 확인할 것: 26.4.4까지 Chromite Agent로 롤백한 데이터.</li>
+        <li>안전 · Chromite Agent의 확인 창: 블록 안에 있는 <code>WHERE</code> 없는 <code>DELETE</code>와 <code>UPDATE</code>도 위험한 문장으로 알립니다. 모델이 쓴 줄 바꿈이 안내 줄처럼 보이지 않게 했고, 눈에 보이지 않는 문자가 있으면 그 자리를 알려 줍니다.</li>
+        <li>안전 · 화면의 글: 데이터베이스, 파일, AI 모델에서 온 글을 언제나 글자 그대로 보여 줍니다. 전에는 HTML로 보일 수 있었습니다.</li>
+        <li>안전 · 테이블 디자이너: 열 이름을 서로 바꾸거나 지운 이름을 다시 쓸 때 다른 열이 바뀌던 문제를 고쳤습니다. 이름을 바꾼 뒤 열려 있던 결과 표에서 저장하면 다른 열이나 행에 쓰던 문제도 고쳤습니다. 테이블의 열이 달라졌으면 저장하지 않고 결과를 새로 고치라고 알립니다.</li>
+        <li>안전 · 개체 탐색기: MySQL, MariaDB, SQLite에서도 읽은 뒤 다른 테이블로 바뀐 것을 지우거나 이름을 바꾸지 않고, 새로 고치라고 알립니다.</li>
+        <li>변경 · 시차가 없는 시각: SQL Server <code>datetimeoffset</code>처럼 시간대를 담는 열에 시차 없이 입력하거나 파일에서 가져온 시각은 <code>+00:00</code>이 아니라 앱의 시간대로 읽습니다. 가져오기 설정 ‘파일의 시간대’로 정할 수 있습니다. 확인할 것: 시간대를 정해 둔 저장된 가져오기 작업과 26.4.4까지 이렇게 입력한 값.</li>
+        <li>변경 · CSV의 이진 값: 이진 열에 가져올 글이 16진수라고 표시되어 있지 않고 ‘이진 값’ 설정도 고르지 않았으면 시작할 때 멈춥니다. 저장한 작업도 같습니다. PostgreSQL, MySQL, MariaDB, SQLite, Oracle <code>RAW</code>에서 전과 같은 값을 원하면 <code>text</code>를, SQL Server와 Oracle <code>BLOB</code>에서는 <code>hex</code>를 고르세요.</li>
+        <li>변경 · 다른 종류의 데이터베이스로 복사할 때 새 테이블의 열: 비트, 시간대가 있는 시각, 배열, <code>YEAR</code>, <code>INTERVAL</code>, 부호 없는 수 등이 값을 그대로 담는 형식이 됩니다. 배열처럼 긴 글이 되는 열이 키이면 매핑에서 길이가 있는 형식을 고르세요. 확인할 것: 26.4.4까지 이렇게 만든 테이블.</li>
+        <li>변경 · 가져온 행을 SQL로 내보낼 때 가상 열과 서버가 값을 만드는 열을 뺍니다. 전에는 서버가 <code>INSERT</code>를 거절할 수 있었습니다. 자동으로 늘어나는 키도 넣으려면 ‘생성된 열 포함’을 켜세요.</li>
+        <li>변경 · SQL 스크립트 작업: 변수를 선언한 T-SQL 배치를 통째로 보내므로 다음 문장에서도 그 변수를 쓸 수 있습니다. 이런 배치에서는 오류가 난 뒤의 문장도 서버가 실행할 수 있습니다. 막으려면 <code>SET XACT_ABORT ON</code>을 넣으세요.</li>
+        <li>변경 · Snowflake, BigQuery, Databricks 등 기본 키를 지키지 않는 데이터베이스의 드라이버 16개: 결과 표에서 저장하기 전에 같은 키의 행이 여럿인지 세고, 여럿이면 저장하지 않습니다. 이 서버들에서 직접 확인하지는 못했습니다.</li>
+        <li>수정 · 새 테이블의 숫자와 시각: H2의 <code>DECIMAL</code>과 테이블 디자이너로 만든 Oracle <code>NUMBER</code>가 소수를 잃던 문제, Oracle과 MySQL·MariaDB의 쿼리 결과를 복사할 때 자릿수나 소수 초가 사라지던 문제를 고쳤습니다. 확인할 것: 26.4.4까지 이렇게 만든 테이블. 잃은 소수는 원본에서 다시 복사해야 합니다.</li>
+        <li>수정 · MySQL과 MariaDB의 열 바꾸기: 열의 설명만 고쳐도 기본값이 사라지거나 바뀌던 문제와, MariaDB에서 열에 붙은 <code>CHECK</code>가 사라지던 문제를 고쳤습니다. 확인할 것: 26.4.4까지 고친 열의 기본값과 <code>CHECK</code>.</li>
+        <li>수정 · 테이블 디자이너: 열, 인덱스, 키를 고친 뒤 저장하지 않고 지우면 성공했다고 하고 지우지 않던 문제를 고쳤습니다.</li>
+        <li>수정 · 스키마 비교: 읽지 못한 외래 키를 지우는 문장을 쓰던 문제를 고쳤습니다. PostgreSQL에서는 읽지 못한 열, 키, 인덱스도 지우지 않고 주석으로 알립니다. 기본값, 테이블과 열의 설명, MySQL과 MariaDB의 <code>ON UPDATE</code>와 <code>INVISIBLE</code>, Oracle의 <code>XMLTYPE</code> 같은 형식, H2의 키 순서도 바르게 옮깁니다. 옮기지 않는 <code>CHECK</code>는 스크립트에 주석으로 적습니다.</li>
+        <li>수정 · 외래 키: 외래 키가 열을 다른 순서로 가리킬 때 다른 행이 열리거나 값 고르기 창이 다른 열의 값을 넣던 문제를 고쳤습니다. 키가 <code>NULL</code>인 행에서는 관계없는 행을 보이지 않습니다.</li>
+        <li>수정 · 쿼리 창: 본문 안의 <code>END IF</code>와 <code>END LOOP</code> 뒤가 따로 실행되던 문제를 고쳤고, MariaDB의 <code>BEGIN NOT ATOMIC</code> 블록을 한 문장으로 실행합니다. ‘SQL 생성’의 조인이 실행되지 않거나 관계없는 열을 짝짓던 문제도 고쳤습니다.</li>
+        <li>수정 · 데이터 전송: MySQL과 MariaDB에서 파일의 처음 행이 거절되면 ‘모두 건너뛰기’가 멈추던 문제를 고쳤습니다. 새 테이블을 만들다 멈추면 빈 채로 남은 테이블을 알려 줍니다.</li>
+        <li>수정 · 쿼리 기록과 예약 실행 기록: 쓰는 중에 앱이 끝나거나 파일의 글자 하나가 깨져도 다른 기록을 잃지 않습니다.</li>
+        <li>수정 · 연결 설정의 변수: 자기 자신을 가리키는 변수가 있으면 연결이 끝나지 않던 문제를 고쳤습니다.</li>
+        <li>수정 · 속도: SQL Server의 긴 프로시저에서 자동 완성이 몇 초씩 걸리던 문제와, 단계가 아주 많은 실행 계획을 읽지 못하던 문제를 고쳤습니다. 긴 프로시저에서는 매개변수도 제안합니다.</li>
+        <li>알려진 문제: 테이블을 복사하거나 파일을 가져올 때, 원본 값이 <code>NULL</code>이고 대상 열에 기본값이 있으면 <code>NULL</code> 대신 기본값이 저장됩니다. 안내는 나오지 않습니다. <code>NULL</code>이 그대로 있어야 하면 복사하기 전에 대상 열의 기본값을 없애거나, SQL Server, PostgreSQL, MySQL, MariaDB에서는 ‘여러 행 INSERT 문 사용’을 켜세요.</li>
+        <li>알려진 문제: 수동 커밋 창에서 MySQL이나 MariaDB의 <code>START TRANSACTION</code>, Oracle의 <code>CREATE</code>와 <code>ALTER</code> 같은 문장을 실행하면 서버가 앞의 변경을 커밋합니다. 그 뒤에도 창은 앞의 변경이 커밋되지 않은 것으로 보일 수 있습니다. 이런 문장을 실행하기 전에 커밋하거나 롤백하세요.</li>
+        <li>알려진 문제: MySQL에서 <code>SET autocommit</code>을 직접 실행하면 창에는 전의 커밋 방식이 그대로 보입니다. 수동 커밋 창에서 <code>SET autocommit=1</code>을 실행하면 ‘수동 커밋’으로 보여도 그 뒤의 변경은 바로 커밋되어 롤백할 수 없습니다. 커밋 방식은 도구 모음에서 바꾸세요.</li>
+        <li>알려진 문제: PostgreSQL의 <code>REPEATABLE READ</code>와 <code>SERIALIZABLE</code> 트랜잭션은 첫 조회가 아니라 <code>BEGIN</code> 때의 데이터를 봅니다. <code>BEGIN</code> 뒤의 <code>SET TRANSACTION ISOLATION LEVEL</code>은 오류가 됩니다. 격리 수준은 <code>BEGIN ISOLATION LEVEL …</code>로 정하고, 다른 연결의 변경이 보여야 하면 트랜잭션을 새로 시작하세요.</li>
+        <li>알려진 문제: PostgreSQL에서 열의 형식(<code>ENUM</code>, 도메인, 복합 형식)이 있는 스키마가 개체 탐색기의 목록에 없으면 그 열을 <code>varchar</code>로 읽습니다. 스키마 필터로 숨겼거나 연결한 뒤에 만든 스키마가 그렇습니다. 이때 스키마 비교의 스크립트는 이미 있는 열도 <code>varchar</code>로 바꿀 수 있고, 결과 표의 배열 값은 <code>NULL</code>로 보이며, 그런 배열이 있는 테이블의 내보내기와 데이터 전송은 오류로 멈춥니다. 데이터 전송이 새로 만드는 테이블의 열도 <code>varchar</code>가 됩니다. 이런 작업을 하기 전에 필터를 풀고 연결을 새로 고치세요.</li>
+        <li>알려진 문제: PostgreSQL의 도메인 열을 다른 종류의 DB로 복사하면 새 테이블의 열이 바탕 형식과 다른 형식이 됩니다. <code>numeric</code>에 바탕을 둔 도메인은 MySQL에서 <code>DOUBLE</code>이 되어 큰 수나 소수가 안내 없이 반올림될 수 있습니다. 대상 테이블을 먼저 만든 뒤 그 테이블로 복사하세요.</li>
+        <li>알려진 문제: 결과 표의 가져온 행을 SQL로 내보내면 표가 읽지 않은 큰 값 자리에 <code>[XML]</code>이나 <code>[BLOB]</code> 같은 글자가 들어갑니다. PostgreSQL의 <code>xml</code>에서는 이 INSERT가 오류 없이 실행되어 그 글자가 값으로 저장됩니다. 이런 열이 있으면 쿼리를 다시 실행하는 방식으로 내보내세요.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.4.4">
     <h2>26.4.4</h2>
     <div class="body">
