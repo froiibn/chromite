@@ -2436,6 +2436,30 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 다른 종류의 DB에서 H2로 만드는 열은 `NUMERIC(p,s)`라 그대로고, Agent의 `copyTable`과 `createTable`은 형식의 글을 그대로 쓰므로 자릿수를 잃지 않았다.
 - 자기 열의 형식을 형식 목록에 넣지 않는 다른 일반(generic) 드라이버도 같은 방식으로 자릿수를 잃을 수 있다. 서버가 없어서 확인하지 못했다.
 
+### H2의 자릿수가 이름 안에 있는 형식
+
+- 증상(2026-12-29, 작업 1161): 26.4.4까지의 앱도 자릿수를 쓰지 않았다(그 버전의 코드로 확인). 거기서는 `TIME(9)`도 0자리가 되었다.
+  - H2에서 H2로 복사하면 `TIMESTAMP(9)`와 `TIMESTAMP(9) WITH TIME ZONE`이 6자리, `TIME(3) WITH TIME ZONE`이 0자리가 되었다. 서버는 나머지를 오류 없이 반올림했다. 스키마 비교의
+    `CREATE TABLE`과 쿼리 결과의 복사도 같았다.
+  - Oracle의 `TIMESTAMP(9)`와 SQL Server의 `datetime2(7)`, `datetimeoffset(7)`도 6자리 열이 되었다.
+  - 테이블 디자이너에 적은 `TIMESTAMP(9) WITH TIME ZONE`은 시간대 없는 `TIMESTAMP`, `VARCHAR(5) ARRAY`는 배열이 아닌 `VARCHAR(5)`, `INTERVAL DAY(5) TO SECOND(9)`는
+    `INTERVAL DAY`가 되었다.
+  - `ENUM('a', 'b')`, `ROW(…)`, `INTEGER ARRAY[5]`가 있는 테이블은 복사와 스키마 비교의 `CREATE TABLE`이 거절되었고, `GEOMETRY(POINT, 4326)`은 조건 없는 `GEOMETRY`가 되었다.
+- 원인: 드라이버는 이 자릿수를 이름과 따로 말하는데 앱은 쓰지 않았다. 새 열의 형식 글은 공통 코드가 첫 괄호에서 잘랐다.
+- 고침
+  - 저장된 열과 결과의 열은 `H2SQLDialect.getTypeNameWithDigits`가 자릿수를 붙인 이름을 만든다. H2의 기본값(`TIMESTAMP`는 6, `TIME`은 0, `INTERVAL`은 2와 6)이면 H2의 `SCRIPT`처럼
+    쓰지 않는다.
+  - 새 열(`H2TableColumn`)은 적은 글을 그대로 쓴다.
+  - 다른 DB의 시각은 소수가 7~9자리일 때만 그 자릿수로 만든다. 6자리 이하는 전처럼 `TIMESTAMP`와 `TIME(6)`이다.
+- 화면에서 바뀐 것은 H2 열의 형식 글이다(`TIMESTAMP` 대신 `TIMESTAMP(9)`). 값을 읽는 방법은 드라이버의 이름으로 정해지므로 그대로다.
+- **26.4.4까지 만든 복사본은 자릿수를 이미 잃었다.** 스키마 비교는 그런 열을 `TIMESTAMP(9) | TIMESTAMP`로 보여 준다. 그 버전에서는 테이블을 먼저 만들고 그 테이블로 복사한다.
+- 그대로 둔 것
+  - H2의 `INTERVAL`과 `ENUM` 열에 값을 넣는 복사는 전처럼 메시지와 함께 멈춘다("binding not supported").
+  - `TIME(9)` 열은 만들어지지만 앱이 `TIME` 값을 밀리초까지만 읽는다(작업 909).
+  - `DECFLOAT(10)`은 더 넓은 `DECFLOAT`가 되고 값은 그대로다. H2의 저장된 열은 앱이 형식을 바꾸지 못한다.
+  - H2 1.x는 서버가 없어 확인하지 못했다. 드라이버가 말하는 소수 자릿수가 9보다 크면 쓰지 않는다.
+  - 새 `TIMESTAMP` 열의 소수 자릿수 칸은 쓰이지 않는다. 형식에 `TIMESTAMP(9)`로 적는다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -2884,3 +2908,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   TiDB 사이의 테이블 복사와 스키마 비교
 - 2026-12-29 작업 1205(`chromite/fix-grid-excel-export`): 결과 표의 Excel로 내보내기와 Excel에서 열기, 쿼리 기록의 Excel로 내보내기가 26.5.0에서 늘
   실패하던 것을 고침. SQL 시트에 쓸 연결 이름을 세션에서 읽었는데 이 세 내보내기에는 세션이 없다. 이제 열의 데이터 소스에서 읽고, 데이터 소스가 없으면(쿼리 기록) 비운다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 Excel 내보내기
+- 2026-12-29 H2의 `TIMESTAMP(9)`, 시간대가 있는 시각, `INTERVAL`, 배열, `ENUM`, `ROW`를 자릿수와 함께 만들고, 다른 DB의 7~9자리 시각을 H2에 그 자릿수로 만듦(작업 1161,
+  `chromite/task-1161-h2-digits`, 위 "H2의 자릿수가 이름 안에 있는 형식"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2 열의 형식 표시와 테이블 디자이너, H2를 대상으로 하는 복사와
+  스키마 비교
