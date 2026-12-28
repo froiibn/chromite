@@ -83,6 +83,7 @@ public class TransferOptionsMessages extends NLS {
     public static String columns_select_none;
     public static String columns_error_none;
     public static String columns_progress;
+    public static String load_multi_row_unsupported;
     public static String load_on_duplicate;
     public static String load_on_duplicate_none;
     public static String load_on_duplicate_note;

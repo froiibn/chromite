@@ -22,6 +22,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPSystemObject;
@@ -36,6 +37,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.LocalCacheProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataContainer;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSFolder;
@@ -87,6 +89,8 @@ import java.util.Map;
  * - 2026-11-22 비울 수 있는 대상인지({@link #acceptsEmptying}), 구조를 바꿀 수 있는 대상인지({@link #isStructureEditable}): 행만 받는
  *   객체(서버 확장이 스키마의 개체 목록에 더한 객체)에 "대상 비우기", 다시 만들기, 새 열을 내지 않음
  *   (앱 변경 #163, docs/chromite/swing-data-transfer.md "구조를 바꿀 수 없는 대상")
+ * - 2026-12-29 대상이 여러 행 INSERT를 쓰는지({@link #acceptsMultiRowInsert}) (작업 1075, docs/chromite/swing-data-transfer.md "여러 행 INSERT를 쓰지
+ *   않는 대상")
  */
 final class DataTransferObjects {
 
@@ -155,6 +159,14 @@ final class DataTransferObjects {
     static boolean acceptsEmptying(@Nullable DBSObject object) {
         return object instanceof DBSDataManipulator manipulator && (manipulator.isFeatureSupported(DBSDataManipulator.FEATURE_DATA_TRUNCATE)
             || manipulator.isFeatureSupported(DBSDataManipulator.FEATURE_DATA_DELETE));
+    }
+
+    /**
+     * Whether a load can write several rows with one INSERT there; otherwise it writes them one by one whatever its settings say.
+     */
+    static boolean acceptsMultiRowInsert(@Nullable DBPDataSource dataSource) {
+        return dataSource != null
+            && dataSource.getSQLDialect().getDefaultMultiValueInsertMode() == SQLDialect.MultiValueInsertMode.GROUP_ROWS;
     }
 
     /**
