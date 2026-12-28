@@ -89,6 +89,8 @@ import java.util.List;
  * - 2026-12-28 Chromite: {@link #isObjectNamePlain}과 {@link #getQuotedObjectName}을 추가. 서버의 이름이 따옴표로 시작하고 끝나도 그 따옴표가
  *   이름의 글자인 서버를 방언이 알린다. 기본은 끔이라 다른 데이터베이스는 그대로다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인
  *   것처럼 보이는 이름")
+ * - 2026-12-29 Chromite: {@link #getTypeNameWithDigits}를 추가. 자릿수가 이름 안에 있는 형식의 이름을 방언이 만든다. 기본은 null이라 다른
+ *   데이터베이스는 그대로다 (작업 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식")
  */
 public interface SQLDialect {
 
@@ -724,6 +726,19 @@ public interface SQLDialect {
      */
     @Nullable
     String getColumnTypeModifiers(DBPDataSource dataSource, @NotNull DBSTypedObject column, @NotNull String typeName, @NotNull DBPDataKind dataKind);
+
+    /**
+     * The whole name of a type that has its digits inside the name, as {@code TIMESTAMP(9) WITH TIME ZONE}.
+     * {@link #getColumnTypeModifiers} can only add to the end.
+     *
+     * @param newColumn true for the type of a new column that takes the values of a query result's column. What the driver doesn't
+     *                  tell about the source is then chosen to hold every value, which is not said of the source itself
+     * @return null for a type whose name is made with {@link #getColumnTypeModifiers}
+     */
+    @Nullable
+    default String getTypeNameWithDigits(@NotNull DBSTypedObject typedObject, boolean newColumn) {
+        return null;
+    }
 
     /**
      * Formats stored procedure call. By default returns @sqlText.

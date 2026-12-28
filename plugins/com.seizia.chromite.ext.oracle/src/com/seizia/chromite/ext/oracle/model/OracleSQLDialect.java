@@ -131,6 +131,8 @@ import java.util.Set;
  *   (ORA-03077) (task 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
  * - 2026-12-29 Chromite: a type of a schema gets no length ({@link #getColumnTypeModifiers}). SYS.XMLTYPE(2000) and
  *   SYS.ANYDATA(3752) were refused, ORA-03060 (task 1152, docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식").
+ * - 2026-12-29 Chromite: {@link #getTypeNameWithDigits} for columns of tables and query results, and a new
+ *   column for a text of a query result counts its length in characters (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -755,6 +757,24 @@ public class OracleSQLDialect extends JDBCSQLDialect
                 return "";
         }
         return super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
+    }
+
+    @Nullable
+    @Override
+    public String getTypeNameWithDigits(@NotNull DBSTypedObject typedObject, boolean newColumn) {
+        if (typedObject instanceof OracleTableColumn column) {
+            return column.getTypeWithDigits();
+        }
+        if (!(typedObject instanceof OracleColumnMetaData column)) {
+            return null;
+        }
+        String typeName = column.getTypeName();
+        int length = CommonUtils.toInt(column.getPrecision());
+        if (newColumn && length > 0 && (typeName.equals(OracleConstants.TYPE_NAME_VARCHAR2) || typeName.equals(TYPE_NAME_CHAR))) {
+            // The driver doesn't tell whether the length counts bytes or characters, and characters hold every value of as many bytes
+            return typeName + "(" + length + " " + OracleTableColumn.CHAR_LENGTH_SEMANTICS + ")";
+        }
+        return column.getTypeWithDigits();
     }
 
     @Override

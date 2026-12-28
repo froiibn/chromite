@@ -115,6 +115,8 @@ import java.util.stream.Stream;
  * - 2026-12-28 Chromite: {@link #getForeignTextLength} also for the types that became varchar(100) or a date the target refused
  *   values in: PostgreSQL interval, inet, xid, ranges and geometric types, sql_variant, VECTOR. PostgreSQL oid is a bigint (task
  *   903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
+ * - 2026-12-29 Chromite: {@link #mapTargetDataType} asks the dialect for the type of a query result's column whose digits stand
+ *   inside the name (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
  */
 public final class DBStructUtils {
 
@@ -659,6 +661,15 @@ public final class DBStructUtils {
         if (srcTypedObject instanceof DBDAttributeBinding attributeBinding) {
             if (attributeBinding.getEntityAttribute() != null) {
                 isBindingWithEntityAttr = true;
+            } else if (addModifiers && objectContainer != null && attributeBinding.getMetaAttribute() != null &&
+                attributeBinding.getDataSource().getClass() == objectContainer.getDataSource().getClass()
+            ) {
+                // A column of a query result into the same product, also over another connection
+                String nameWithDigits = objectContainer.getDataSource().getSQLDialect()
+                    .getTypeNameWithDigits(attributeBinding.getMetaAttribute(), true);
+                if (nameWithDigits != null) {
+                    return nameWithDigits;
+                }
             }
         }
         if (objectContainer != null && (srcTypedObject instanceof DBSEntityAttribute || isBindingWithEntityAttr || (
