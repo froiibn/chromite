@@ -27,6 +27,13 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * The SELECT of the chosen tables, each joined to an earlier one with JOIN … ON.
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: JOIN 뒤의 테이블 이름도 FROM의 이름처럼 이름 옵션을 따름. 전에는 늘 정규화된 이름이었다
+ *   (작업 1171, docs/chromite/swing-explorer-object-actions.md "조인 생성")
+ */
 public class SQLGeneratorInnerJoin extends SQLGenerator<DBSEntity> {
     @Override
     public void run(DBRProgressMonitor monitor) throws InvocationTargetException {
@@ -50,7 +57,7 @@ public class SQLGeneratorInnerJoin extends SQLGenerator<DBSEntity> {
                     String tableJoin = SQLUtils.generateTableJoin(
                         monitor, objects.get(k), aliases.get(k), objects.get(i), aliases.get(i));
                     if (tableJoin != null) {
-                        sql.append(getLineSeparator()).append("\tJOIN ").append(objects.get(i)).append(" ")
+                        sql.append(getLineSeparator()).append("\tJOIN ").append(getEntityName(objects.get(i))).append(" ")
                             .append(aliases.get(i)).append(" ON ");
                         sql.append(tableJoin);
                         foundJoin = true;
@@ -58,7 +65,7 @@ public class SQLGeneratorInnerJoin extends SQLGenerator<DBSEntity> {
                     }
                 }
                 if (!foundJoin) {
-                    sql.append("\n-- Can't determine condition to join table ").append(DBUtils.getQuotedIdentifier(objects.get(i)));
+                    appendCommentLine(sql, "Can't determine condition to join table " + DBUtils.getQuotedIdentifier(objects.get(i)));
                 }
             }
         } catch (Exception e) {

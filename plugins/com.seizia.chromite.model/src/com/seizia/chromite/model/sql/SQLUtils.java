@@ -80,6 +80,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  * - 2026-12-28 Chromite: 처리기가 주는 리터럴({@link DBDValueHandler#getValueLiteral})을 그대로 씀 (작업 980,
  *   docs/chromite/swing-data-transfer.md "기하 값")
+ * - 2026-12-29 Chromite: 외래 키 없이 이름으로 짝지은 복합 키의 조인 조건({@link #generateTableJoin})을 AND로 이음. 전에는 붙여 써서 문장이
+ *   실행되지 않았다. 양쪽이 모두 테이블의 키 전체인 열 하나는 이름으로 짝짓지 않음. 저마다 {@code id}를 가진 두 테이블이 {@code id = id}로 이어져
+ *   실행은 되지만 틀린 행을 보였다 (작업 1171, docs/chromite/swing-explorer-object-actions.md "조인 생성")
  */
 public final class SQLUtils {
 
@@ -1583,8 +1586,15 @@ public final class SQLUtils {
             if (leftIdentifier.size() != rightAttributes.size()) {
                 return null;
             }
+            // Two tables numbered on their own ("id" in both): equal keys say nothing about their rows
+            if (rightAttributes.size() == 1 && isTableKey(monitor, rightTable, rightAttributes.getFirst())) {
+                return null;
+            }
             StringBuilder joinSQL = new StringBuilder();
             for (int i = 0; i < leftIdentifier.size(); i++) {
+                if (i > 0) {
+                    joinSQL.append(" AND ");
+                }
                 joinSQL
                     .append(leftAlias).append(".").append(DBUtils.getQuotedIdentifier(leftIdentifier.get(i))).append(" = ")
                     .append(rightAlias).append(".").append(DBUtils.getQuotedIdentifier(rightAttributes.get(i)));
@@ -1592,6 +1602,24 @@ public final class SQLUtils {
             return joinSQL.toString();
         }
         return null;
+    }
+
+    /**
+     * Whether a column alone is the primary key of a table, or the key the table is identified by.
+     */
+    private static boolean isTableKey(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntity table,
+        @NotNull DBSEntityAttribute column
+    ) throws DBException {
+        // The best identifier may be another unique index although the table has a primary key
+        for (DBSEntityConstraint constraint : CommonUtils.safeCollection(table.getConstraints(monitor))) {
+            if (constraint.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY && constraint instanceof DBSEntityReferrer key
+                && DBUtils.getEntityAttributes(monitor, key).equals(List.of(column))) {
+                return true;
+            }
+        }
+        return DBUtils.getBestTableIdentifier(monitor, table).equals(List.of(column));
     }
 
     @Nullable
