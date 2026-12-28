@@ -800,6 +800,9 @@ Outline과 코드 접기는 연결 없이도 되는 자기 나누기(`SqlFoldPar
 **실행 전 판단.** 복합문은 글 전체와 그 안의 문장마다 판단한다(`SQLQuery.isCompound`, `SQLReadOnlyCheck.addCompoundStatements`): 읽기 전용 거절, 쓰기 허용 시간, WHERE 없는 `UPDATE`·`DELETE`와
 `DROP`·`TRUNCATE` 질문. 이름표와 `HANDLER FOR …` 뒤의 문장도 본다.
 
+**안에서 끝나는 트랜잭션.** 복합문 안의 `COMMIT`은 돌았는지 글로 알 수 없으므로 창의 트랜잭션 상태는 서버의 답을 따른다. Chromite Agent는 사용자의 트랜잭션을 끝낼 수 있는 복합문을 거절하고
+([ai-agent.md](ai-agent.md) "공유 세션의 트랜잭션을 끝내는 글"), 예약 실행은 안의 커밋을 저장했다는 증거로 보지 않는다([swing-query-library.md](swing-query-library.md) "커밋하지 않은 변경").
+
 **확인 (2026-12-29, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, 시험 서버 MariaDB 11):**
 
 | MariaDB 쿼리 창 | 전 | 지금 |
@@ -810,15 +813,17 @@ Outline과 코드 접기는 연결 없이도 되는 자기 나누기(`SqlFoldPar
 | `IF 1 = 1 THEN INSERT …; SELECT 5;`(`END IF` 없음) | `INSERT`까지 한 조각, `SELECT`가 따로 | 1064, 저장된 것 없음 |
 | 수동 커밋에서 `IF … INSERT …; END IF;` | 1064 | 열린 트랜잭션으로 보이고 롤백됨 |
 | 읽기 전용 연결에서 `BEGIN NOT ATOMIC SELECT 1; INSERT …; END;` | 1064 | 보내지 않고 거절 |
+| 수동 커밋과 스마트 커밋에서 `INSERT` 뒤 복합문 안의 `COMMIT`·`ROLLBACK`·DDL·`SET autocommit`, 돌지 않은 `COMMIT` | — | 상태 줄의 열림·닫힘과 커밋 방식이 서버와 같음 |
+| `BEGIN NOT ATOMIC l1:LOOP SELECT :p; … END LOOP l1; END` | — | `p`만 묻고 이름표 뒤의 낱말은 묻지 않음 |
 
 - 실행 전 질문의 판단: MariaDB 26개, Oracle 22개, SQL Server 104개, PostgreSQL 27개 글이 모두 기대와 같다.
 - 방언 44개에 3,293개 글을 나누어 전과 비교: 달라진 글은 모두 `END`와 위 낱말이 든 본문이고, 문장이 늘어난 글은 없다. SQL Server, Sybase, PostgreSQL 계열, SQLite, BigQuery는 같다.
-- 연결한 채 커서를 327,932자리에 두고 비교: SQL Server와 SQLite는 같다. Oracle은 PL/SQL에 없는 문법이 든 글에서만, MariaDB는 복합문의 낱말로 시작하는 글에서만 달라졌다.
+- 연결한 채 커서를 327,932자리에 두고 비교: SQL Server, PostgreSQL, SQLite는 같다. Oracle은 PL/SQL에 없는 문법이 든 글에서만, MariaDB는 복합문의 낱말로 시작하는 글에서만 달라졌다.
 
 **확인하지 못한 것:** DB2, SAP HANA, Mimer, Altibase, Vertica, Dameng, Snowflake, Firebird 등은 서버가 없어 나누기만 비교했다. MariaDB의 `sql_mode=ORACLE`에서 쓰는 블록(`BEGIN … END;`, `DECLARE …`)은
 한 문장으로 읽지 않는다. 회귀 테스트는 실행하지 않았다.
 
-**남은 것:** 방언이 블록으로 세는 낱말이 다른 뜻으로 쓰이면 뒤의 문장까지 한 글로 보낸다: `DROP TABLE IF EXISTS t;`(SAP HANA, Mimer), 함수 `IF(…)`(SAP HANA, Mimer, Dameng, Snowflake, BigQuery),
+**남은 것:** 이름표의 콜론을 앞에서만 띄우면(`l1 :LOOP`) `LOOP`를 매개변수로 묻는다. 가장 바깥의 이름표(`l1: LOOP …`)는 MariaDB가 받지 않는 문법이라 전처럼 `;`마다 나뉜다. 방언이 블록으로 세는 낱말이 다른 뜻으로 쓰이면 뒤의 문장까지 한 글로 보낸다: `DROP TABLE IF EXISTS t;`(SAP HANA, Mimer), 함수 `IF(…)`(SAP HANA, Mimer, Dameng, Snowflake, BigQuery),
 이름이 `loop`인 열(Oracle, Altibase, Vertica, YashanDB, Dameng, BigQuery).
 
 ### SQLite 스크립트 나누기: 트리거 본문 (2026-12-27)

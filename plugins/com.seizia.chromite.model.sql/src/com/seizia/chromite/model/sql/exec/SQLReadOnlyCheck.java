@@ -435,8 +435,13 @@ public final class SQLReadOnlyCheck {
 
     /**
      * A statement and its offset in the text the elements were split from.
+     *
+     * @param inner whether it stands in a block of the statement before it ({@link SQLQuery#isCompound}), which may not run it
      */
-    public record Statement(@NotNull SQLQuery query, int offset) {
+    public record Statement(@NotNull SQLQuery query, int offset, boolean inner) {
+        Statement(@NotNull SQLQuery query, int offset) {
+            this(query, offset, false);
+        }
     }
 
     /**
@@ -2868,7 +2873,7 @@ public final class SQLReadOnlyCheck {
         String text = query.getText();
         for (SQLScriptParser.TextRange part : SQLScriptParser.getCompoundStatements(
             SQLScriptParser.prepareSqlParserContext(dataSource, dataSource.getSQLDialect(), new ServerSeparatorStore(), text))) {
-            statements.add(new Statement(new SQLQuery(dataSource, text.substring(part.start(), part.end())), offset + part.start()));
+            statements.add(new Statement(new SQLQuery(dataSource, text.substring(part.start(), part.end())), offset + part.start(), true));
         }
     }
 

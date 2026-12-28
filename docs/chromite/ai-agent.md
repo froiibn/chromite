@@ -1567,7 +1567,7 @@ MySQL·MariaDB·Oracle은 DDL을 받으면 열린 트랜잭션을 커밋한다. 
 - **문장을 보내는 도구는 모두 같은 검사를 쓴다**(`QueryTools.implicitCommitRisk`): `runSql`, `runScript`, `runLibraryQuery`, `changeSchema`, `copyTable`(`createTarget`).
   `copyTable`의 `CREATE TABLE`은 대상 연결(`connection`)에서 돈다. 원본 연결은 읽기만 하므로 묻지 않는다.
 - **서버가 읽는 첫 낱말로 정한다**(`AgentSqlClassifier.implicitCommit`): 주석, 문장 접두어, MariaDB `SET STATEMENT … FOR`는 건너뛰고, 서버가 실행하는 주석(`/*! … */`)은 내용을 읽는다.
-  글 하나에 문장이 여럿이면 문장마다 본다.
+  글 하나에 문장이 여럿이면 문장마다 본다. MariaDB의 복합문(`BEGIN NOT ATOMIC … END`, `IF … END IF`)은 그 안의 문장도 본다(`withInnerStatements`, 2026-12-29).
 - **커밋하는 문장**은 서버 설명서의 목록이고, 아래 표의 것은 서버에서 확인했다. 커밋하지 않는 임시 테이블 문장과 Oracle `ALTER SESSION`은 이제 묻지 않는다.
 - 질문은 전과 같다. 이유 "DDL 전에 암시적으로 커밋됨"은 DDL일 때만 붙이고, 그 밖의 문장은 `disconnect`처럼 커밋하지 않은 작업만 적는다.
 
@@ -1588,7 +1588,7 @@ MySQL·MariaDB·Oracle은 DDL을 받으면 열린 트랜잭션을 커밋한다. 
 
 "단일 연결" 연결의 공유 세션에서는 묻지 않고 거절한다(아래 "공유 세션의 트랜잭션을 끝내는 글").
 
-남은 것: 프로시저, PL/SQL 블록, MariaDB 복합문, `EXECUTE`가 안에서 실행하는 DDL은 글로 알 수 없어 묻지 못한다. 결과의 `transactionOpen: false`로만 보인다.
+남은 것: 프로시저, PL/SQL 블록, `EXECUTE`가 안에서 실행하는 DDL은 글로 알 수 없어 묻지 못한다. 결과의 `transactionOpen: false`로만 보인다.
 에이전트가 자기 세션에서 보내는 다른 문장(행 쓰기, `KILL`, 계획, 메타데이터)은 커밋하지 않는다. 백업·복원과 SQL Server 작업은 에이전트의 트랜잭션이 없는 자기 세션이나 프로그램에서 돈다.
 
 ### 키 하나는 한 행 (2026-12-27, 작업 822)
@@ -4071,7 +4071,8 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 
 - **T-SQL**은 문장 사이에 `;`이 없어도 되므로 배치의 어느 자리에서나 본다(`SELECT 1 a COMMIT`). 프로시저·함수·트리거·뷰의 정의는 실행이 아니므로 그 안을 보지 않는다. 짝이 맞는
   `BEGIN TRAN … COMMIT`도 거절한다: 실행 때 짝이 맞는지는 글로 알 수 없다.
-- **PL/SQL 블록과 MariaDB `BEGIN NOT ATOMIC`** 안의 `COMMIT`·`ROLLBACK`을 본다. MariaDB의 복합문에서는 안에서 시작하는 DDL과 `SET autocommit`도 본다.
+- **PL/SQL 블록과 MariaDB의 복합문** 안의 `COMMIT`·`ROLLBACK`을 본다. MariaDB의 복합문에서는 안에서 시작하는 DDL과 `SET autocommit`도 본다. 오류 처리기(`DECLARE … HANDLER FOR …`)가
+  실행하는 문장도 같다(2026-12-29, 전에는 처리기의 DDL이 사용자의 트랜잭션을 확정했다).
 - 그 밖에는 문장의 첫 낱말로 정한다.
 
 ### 확인한 결과
@@ -4084,6 +4085,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 | `ROLLBACK` | 사용자의 행이 사라짐 | 거절, 행은 그대로 |
 | `SELECT 1 a COMMIT` (SQL Server), 블록 안의 `COMMIT` (Oracle, MariaDB) | 확정됨 | 거절 |
 | `CREATE TABLE`, `changeSchema` (MariaDB, Oracle) | 확정됨 | 거절 |
+| MariaDB 복합문(`IF`, `FOR`, `CASE`, `LOOP`, 이름표, 처리기) 안의 `COMMIT`, `ROLLBACK`, `START TRANSACTION`, DDL, `SET autocommit` | 처리기의 DDL과 `SET`은 확정됨 | 모두 거절 |
 | 같은 DDL (PostgreSQL, SQL Server, SQLite) | 트랜잭션 안에서 실행됨 | 같음 |
 | `SET autocommit = 1` (MariaDB) | 확정되고 창이 자동 커밋이 됨 | 거절 |
 | `COMMIT`인 라이브러리 쿼리, 다른 연결에서 테이블을 만들며 복사(MariaDB) | 재지 않음 | 거절 |
@@ -4866,6 +4868,8 @@ Oracle은 인자가 없는 함수를 괄호 없이 부르고(`f`, `pkg.f`, `sche
 - 2026-12-29 작업 1116(`chromite/task-1116-agent-reads-in-transaction`): 읽기 도구가 에이전트의 열린 트랜잭션을 중단시키거나 그 안에 쓰지 않음. 트랜잭션이 없어졌으면 결과가 말하고 다음 쓰기와 커밋을 거절함(위 "열린 트랜잭션 안의 읽기").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션이 열려 있을 때의 읽기 도구 모두, 쓰기 도구, 라이브러리 쿼리, `commitTransaction`, `rollbackTransaction`, `getTransactionStatus`.
 - 2026-12-28 작업 1104(`chromite/task-1104-agent-narrowed-column`): MySQL·MariaDB에서 `alterColumnType`이 값이 바뀔 행이 있으면 거절함(위 "열 형식 바꾸기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 978(`chromite/task-978b-block-ends`): MariaDB 복합문 안에서 서버가 커밋하는 문장도 에이전트의 트랜잭션에서는 묻고 공유 세션에서는 거절함, 위 "암묵적 커밋 앞의 질문"과
+  "공유 세션의 트랜잭션을 끝내는 글". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB·MySQL 연결에서 SQL을 보내는 도구.
 - 2026-12-29 작업 1155(`chromite/task-1155-agent-block-rating`): 블록 안의 WHERE 없는 `DELETE`·`UPDATE`를 DANGEROUS로 분류함, 위 "블록 안의 위험한 문장". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `runSql`, `runScript`, `runLibraryQuery`, `getActualPlan`의 확인 요청과 정책.
 - 2026-12-28 작업 1136(`chromite/task-1136-history-files`): 감사 기록의 잘린 줄 뒤에서 새 줄로 시작함, 위 "감사 기록". 회귀 테스트는 실행하지 않았다.
