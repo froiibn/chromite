@@ -175,7 +175,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
   같은 검사로 실행하지 않고 오류로 기록한다.
 - **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음, 사용자 결정 2026-12-02).** 위 판단에 걸리지 않는 문장(프로시저 호출 `EXEC`·`CALL`,
-  PostgreSQL `DO`·MariaDB `BEGIN NOT ATOMIC` 블록, `DECLARE`·`SET`·`USE`·`SHOW`·읽는 `DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
+  PostgreSQL `DO` 블록, `DECLARE`·`SET`·`USE`·`SHOW`·읽는 `DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
   **읽기 전용 설정은 불린 프로시저나 블록이 하는 일을 막지 못한다**: SQL Server·Oracle에서는 쓰는 프로시저의 호출, 블록 안의 쓰기가 실행된다.
   PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안). 구분자 없이 이어 쓴 T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`)은
   앱 변경 320부터 판단한다(아래 "구분자 없이 이어 쓴 T-SQL 문장"). T-SQL 블록·조건 안의 쓰기는 2026-12-12부터 판단한다(아래 "T-SQL 블록과 조건
@@ -1180,8 +1180,9 @@ MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰�
 - **그대로 보내는 것.** 세션 설정(SET, USE, `ALTER SESSION`, `SET ROLE`, `EXECUTE AS`·`REVERT`·`SETUSER`, `OPEN`·`CLOSE MASTER KEY`·`SYMMETRIC KEY`),
   잠금(LOCK, `LOCK INSTANCE FOR BACKUP`, HANDLER, `SELECT … FOR UPDATE`), 통계·계획(ANALYZE, EXPLAIN, `EXPLAIN PLAN`, `UPDATE STATISTICS`), 진단(SHOW, HELP,
   CHECKSUM TABLE, `CHECK TABLE`, 읽는 DBCC, `RESTORE HEADERONLY`), `WAITFOR`, `GET CONVERSATION GROUP`, `LISTEN`·`UNLISTEN`, PostgreSQL `LOAD '라이브러리'`·`PREPARE`,
-  프로시저 호출과 동적 SQL(EXEC, CALL, `EXEC('…')`), 다른 방언의 블록(DO, `BEGIN NOT ATOMIC`; T-SQL 블록 안의 문장은 아래 "T-SQL 블록과 조건 안의 문장",
-  PL/SQL 블록 안의 문장은 아래 "PL/SQL 블록 안의 문장"),
+  프로시저 호출과 동적 SQL(EXEC, CALL, `EXEC('…')`), 다른 방언의 블록(DO; T-SQL 블록 안의 문장은 아래 "T-SQL 블록과 조건 안의 문장",
+  PL/SQL 블록 안의 문장은 아래 "PL/SQL 블록 안의 문장", MariaDB `BEGIN NOT ATOMIC` 등의 안은
+  [swing-query-commands.md](swing-query-commands.md) "본문 안의 END IF와 MariaDB의 단독 복합문"),
   읽기 전용이 아닌 연결의 모든 문장.
 - **다른 판단 사용처.** 쿼리 창의 위험한 문 확인(`SqlExecutionSafety.confirmDangerousStatements`)은 `isDrop`과 `SQLQuery`만 써서 바뀌지 않는다.
   Chromite Agent 도구의 분류(`model.ai.tools`)는 `SQLReadOnlyCheck`를 부르지 않아 바뀌지 않는다. 바뀌는 것은 읽기 전용 거절(`getRefusal`)을 부르는 모든 길이다
@@ -1268,8 +1269,8 @@ SQL Server에는 앱이 기댈 읽기 전용 세션이 없다. 사용자 결정(
   - 열 이름으로 시작하는 `RECEIVE 열 FROM 큐`: 별칭 `receive` 뒤에 예약어가 아닌 낱말로 시작하는 문장이 올 수 있어
     (`SELECT * FROM t receive THROW 50000, 'x', 1`) 글로 가를 수 없다.
 - **다른 방언(이 훑기를 쓰지 않음).** Oracle 익명 PL/SQL 블록(`BEGIN INSERT …; END;`, `DECLARE … BEGIN … END;`)은 이 훑기가 아니라 아래 "PL/SQL 블록
-  안의 문장"의 판단으로 거절한다(2026-12-14). PostgreSQL `DO $$ … $$`는 앱이 보내고 서버가 거절한다(25006). MariaDB `BEGIN NOT ATOMIC … END`는 쿼리 창이 `;`에서 나눠 서버가 구문 오류(1064)를 내고,
-  `DELIMITER`로 한 문장으로 보내면 서버가 거절한다(1792). MySQL은 익명 블록이 없다(1064). PostgreSQL PL/pgSQL·Oracle `SELECT … INTO 변수`,
+  안의 문장"의 판단으로 거절한다(2026-12-14). PostgreSQL `DO $$ … $$`는 앱이 보내고 서버가 거절한다(25006). MariaDB `BEGIN NOT ATOMIC … END`는 그 안의
+  문장마다 판단해 거절한다([swing-query-commands.md](swing-query-commands.md) "본문 안의 END IF와 MariaDB의 단독 복합문"). MySQL은 익명 블록이 없다(1064). PostgreSQL PL/pgSQL·Oracle `SELECT … INTO 변수`,
   MySQL·MariaDB `SELECT … INTO @v`·`INTO OUTFILE`의 판단도 그대로다.
 - **쓰는 곳.** `getRefusal`을 부르는 모든 길(쿼리 창, 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트).
   Sybase·Azure SQL은 같은 방언 속성(배치 구분자)을 따른다(문서로만, 서버 없음).
@@ -1636,7 +1637,7 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
     `OPEN c FOR '…'`, FORALL의 `EXECUTE IMMEDIATE`.
   - 블록 밖에서 보내는 문장은 블록 안에서도 보낸다: `LOCK TABLE`, `SELECT … FOR UPDATE`, COMMIT·ROLLBACK·SAVEPOINT·`ROLLBACK TO`,
     `SET TRANSACTION READ ONLY`, `ALTER SESSION`.
-  - PostgreSQL `DO $$ … $$`와 MariaDB `BEGIN NOT ATOMIC`은 바꾸지 않았다(그 방언에는 이 값이 없음). T-SQL 블록은 위 "T-SQL 블록과 조건 안의 문장"의 판단이다.
+  - PostgreSQL `DO $$ … $$`는 바꾸지 않았다(그 방언에는 이 값이 없음). T-SQL 블록은 위 "T-SQL 블록과 조건 안의 문장"의 판단이다.
 - **두 가지로 읽히는 꼴(분명한 쪽만 판단).**
   - 쓰는 낱말 이름의 프로시저 호출(`kill(1);`, `purge;`, `rename(1, 2);`, `merge;`): PL/SQL은 호출로 읽어 보낸다. 블록 밖의 같은 글은 머리로 거절된다.
   - `WITH FUNCTION … BEGIN … END; SELECT …`: 스크립트 파서가 세미콜론에서 조각으로 나눈다. BEGIN으로 시작하는 조각에 쓰기가 보이면 거절된다.
@@ -2445,7 +2446,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 묻지 않는 것:
 
 - 동적 SQL(`EXEC('…')`, `EXECUTE IMMEDIATE '…'`), 부르는 프로시저의 본문, MERGE의 `DELETE`·`UPDATE` 동작.
-- PostgreSQL의 `DO E'…'`와 plpgsql이 아닌 `DO`. MariaDB·MySQL, SAP HANA, DB2, Snowflake의 블록.
+- PostgreSQL의 `DO E'…'`와 plpgsql이 아닌 `DO`. SAP HANA, DB2, Snowflake의 블록. MariaDB의 복합문은 묻는다([swing-query-commands.md](swing-query-commands.md) "본문 안의 END IF와
+  MariaDB의 단독 복합문").
 
 세션에만 있어도 묻는 것: 대상이 `#t`를 읽는 CTE인 문장(`WITH c AS (SELECT * FROM #t) DELETE FROM c`), `DROP INDEX i ON #t`.
 
@@ -2538,8 +2540,7 @@ SQL Server는 수 바로 뒤에서 문장을 새로 시작한다. `SELECT 1eDELE
   SET STATEMENT"). 서버가 건너뛰는 주석(`/*!99999 INSERT … */`, MariaDB의 `/*!80000 …`, MySQL의 `/*M! …`)도 읽기 전용 연결에서 거절된다.
 - **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
   `DELETE`를 묻지 않는다. DROP은 읽기 전용 판단과 같은 `SQLReadOnlyCheck.isDrop`이라 실행 주석 안도 묻는다.
-- **판단하지 않는 바꾸는 문장(앱 변경 320 셋째 뒤).** `EXEC('…')`·`sp_executesql`·`EXECUTE IMMEDIATE` 안의 쓰기, 다른 방언의 블록(PostgreSQL `DO`,
-  MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
+- **판단하지 않는 바꾸는 문장(앱 변경 320 셋째 뒤).** `EXEC('…')`·`sp_executesql`·`EXECUTE IMMEDIATE` 안의 쓰기, 다른 방언의 블록(PostgreSQL `DO`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
   `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는 것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
 - **`EXPLAIN ANALYZE` 안의 WHERE 없는 DELETE·UPDATE.** PostgreSQL `EXPLAIN ANALYZE DELETE FROM t`는 위험한 문 확인이 묻지 않는다. 실행 확인이 켜진 연결은
@@ -2746,3 +2747,5 @@ SQL Server는 수 바로 뒤에서 문장을 새로 시작한다. `SELECT 1eDELE
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창과 작업의 스크립트 실행, 위험한 문 확인, 읽기 전용 검사, Chromite Agent의 문장 분류와 `validateSql`.
 - 2026-12-28 SQL Server의 세션 임시 표만 지우거나 비우는 문장은 묻지 않음(작업 1132, 사용자 결정, `chromite/task-1132-temp-tables`), 위 "임시 표만 지우거나 비우는 문장".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Sybase 쿼리 창과 `@include`의 위험한 문 확인.
+- 2026-12-29 MariaDB의 루틴 밖 복합문(`BEGIN NOT ATOMIC` 등) 안의 문장도 읽기 전용, 쓰기 허용 시간, 위험한 문 확인에서 판단(작업 978, `chromite/task-978b-block-ends`),
+  [swing-query-commands.md](swing-query-commands.md) "본문 안의 END IF와 MariaDB의 단독 복합문". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB 쿼리 창과 작업의 실행.

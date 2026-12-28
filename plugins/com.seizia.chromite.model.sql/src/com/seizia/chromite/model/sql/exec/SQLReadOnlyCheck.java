@@ -65,9 +65,9 @@ import java.util.regex.Pattern;
  * <ul>
  *     <li>판단은 앱 변경 213에서 쿼리 창에 둔 것 그대로다: {@link SQLQuery#isMutatingStatement()}, {@link SQLQuery#isTruncate()}, DROP
  *     ({@link #isDrop}), LSM 파서가 객체 작업으로 읽는 문장({@link SQLObjectOperationRecognizer#recognizeAll}), GRANT·REVOKE·DENY. 그 밖의 문장
- *     (프로시저 호출, 동적 SQL, PostgreSQL {@code DO}·MariaDB {@code BEGIN NOT ATOMIC} 블록 등)은 서버로 보낸다: 불린 프로시저가 하는 일은
+ *     (프로시저 호출, 동적 SQL, PostgreSQL {@code DO} 블록 등)은 서버로 보낸다: 불린 프로시저가 하는 일은
  *     읽기 전용 설정이 막을 수 없다(사용자 결정 2026-12-02). T-SQL 블록과 조건 안의 문장은 아래 T-SQL 판단으로, PL/SQL 익명 블록 안의 문장은
- *     아래 PL/SQL 판단으로 본다.</li>
+ *     아래 PL/SQL 판단으로, 루틴 밖의 복합문(MariaDB {@code BEGIN NOT ATOMIC})은 그 안의 문장마다({@link #addCompoundStatements}) 본다.</li>
  *     <li>ui.swing에 있던 판단을 모델로 옮겼다(앱 변경 234). SQL 스크립트 작업(data.transfer {@code scriptExecute})은 모델의
  *     {@link SQLScriptProcessor}로 문장을 보내므로 ui.swing의 검사를 부를 수 없었고, 그래서 읽기 전용 연결에서도 문장을 그대로 보냈다.
  *     한 곳에 두어 쿼리 창과 작업의 판단이 갈라지지 않게 한다. 거절 글({@link #getRefusedMessage})도 하나다.</li>
@@ -86,8 +86,8 @@ import java.util.regex.Pattern;
  *     같은 훑기 하나다. 그 머리 판단에는 첫 문장이 아닌 자리의 {@code SELECT … INTO}({@link #selectIntoTarget}), 모든 INTO의 대상
  *     ({@code OUTPUT … INTO}), 괄호 안의 쓰는 문장({@code INSERT … SELECT … FROM (DELETE … OUTPUT …) d}), Service Broker 문장
  *     ({@link #isServiceBrokerStatement})도 든다. 문자열은 보지 않으므로 {@code EXEC('…')}, {@code sp_executesql}, 프로시저 호출은 블록 안에서도
- *     보낸다(결정 2026-12-02). 다른 방언은 구분자가 있어야 해 이 훑기를 쓰지 않는다. PL/SQL 블록은 아래 판단으로 보고, {@code DO},
- *     {@code BEGIN NOT ATOMIC}은 그대로 보낸다.</li>
+ *     보낸다(결정 2026-12-02). 다른 방언은 구분자가 있어야 해 이 훑기를 쓰지 않는다. PL/SQL 블록은 아래 판단으로 보고,
+ *     {@code DO}는 그대로 보낸다.</li>
  *     <li>PL/SQL 계열(Oracle, Altibase와 그 위의 방언: 하위 프로그램의 선언을 AS·IS로 여는 방언, {@link SQLDialect#getInnerBlockPrefixes})의
  *     익명 블록({@code BEGIN …}, {@code DECLARE …}, 레이블 {@code <<l>>}로 시작) 안의 문장은 블록 밖의 같은 문장과 같이 판단한다
  *     ({@link #getBlockStatements}, 사용자 결정 2026-12-14). 블록은 스크립트 파서의 한 문장이고 JSQLParser가 형식을 주지 않아 그 안은 판단되지
@@ -231,6 +231,8 @@ import java.util.regex.Pattern;
  *   ({@link SQLQuestionedStatements})이 같은 눈으로 블록 안과 이어 쓴 문장을 찾는다. 이 판단은 같다 (작업 987)
  * - 2026-12-28 T-SQL의 수 바로 뒤에 붙여 쓴 문장도 찾음({@link #numberEnd}): {@code SELECT 1eDELETE FROM t}를 한 낱말로 보아 읽기 전용 SQL Server
  *   연결과 쓰기 허용 시간 밖에서 실행했다 (작업 1129, docs/chromite/swing-sql-exec-safety.md "수에 붙여 쓴 문장")
+ * - 2026-12-28 루틴 밖의 복합문(MariaDB)은 그 안의 문장도 판단({@link #addCompoundStatements}): 파서가 이제 한 문장으로 보낸다
+ *   (작업 978, docs/chromite/swing-query-commands.md "본문 안의 END IF와 MariaDB의 단독 복합문")
  */
 public final class SQLReadOnlyCheck {
 
@@ -732,7 +734,7 @@ public final class SQLReadOnlyCheck {
      * that writes only objects of the session ({@link #writesOnlySessionLocal}) is not a change, wherever it stands, unless
      * it advances a sequence or calls such a function. In the PL/SQL family a statement inside an anonymous block counts as
      * it does outside ({@link #getBlockStatements}). Statements none of these classify (procedure calls, dynamic SQL, the
-     * blocks of PostgreSQL {@code DO} and MariaDB {@code BEGIN NOT ATOMIC}, statements of other kinds) go to the server,
+     * blocks of PostgreSQL {@code DO}, statements of other kinds) go to the server,
      * which then decides by the driver's read-only setting: what a called procedure does cannot be seen here.
      */
     public static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
@@ -1952,8 +1954,8 @@ public final class SQLReadOnlyCheck {
      * gives such texts no type, reads them as an {@code IfElseStatement} or {@code Block} whose statements no check looks
      * into, or reads the next statement into the first ({@code SELECT 1 DELETE FROM t} is a SELECT with the alias DELETE),
      * and the server runs them all. The judgement does not depend on the type the parser gave. Other dialects need a
-     * separator and are not judged here: PL/SQL blocks are read by {@link #getBlockStatements}, {@code DO} and
-     * {@code BEGIN NOT ATOMIC} are still sent.
+     * separator and are not judged here: PL/SQL blocks are read by {@link #getBlockStatements}, and
+     * {@code DO} is still sent.
      */
     private static boolean hasWritingNextStatement(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         SQLDialect dialect = dataSource.getSQLDialect();
@@ -2782,7 +2784,7 @@ public final class SQLReadOnlyCheck {
      * it may be several statements the server runs from one text (PostgreSQL), when the text was selected and run as one
      * statement or the delimiter of the settings is another one. A repeated batch ({@code GO 2}) is the same element
      * several times and is checked once. A statement whose block or bracket has no end comes whole and also in its parts
-     * ({@link #addOpenBlockStatements}).
+     * ({@link #addOpenBlockStatements}), and so does a block outside of any routine ({@link SQLQuery#isCompound}).
      */
     @NotNull
     public static List<Statement> getStatements(
@@ -2823,6 +2825,7 @@ public final class SQLReadOnlyCheck {
     ) {
         String text = query.getText();
         boolean openBlock = query.hasOpenBlock();
+        boolean compound = query.isCompound();
         int separator = text.indexOf(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
         if (separator >= 0 && !text.substring(separator + 1).isBlank() && !TRIGGER_DEFINITION.matcher(text).lookingAt()) {
             List<SQLScriptElement> parts = SQLScriptParser.extractScriptQueries(
@@ -2834,17 +2837,38 @@ public final class SQLReadOnlyCheck {
                     SQLQuery statement = part instanceof SQLQuery partQuery ? partQuery
                         : new SQLQuery(dataSource, part.getText(), part.getOffset(), part.getLength());
                     statements.add(new Statement(statement, query.getOffset() + statement.getOffset()));
-                    if (statement.hasOpenBlock()) {
+                    if (statement.isCompound()) {
+                        addCompoundStatements(dataSource, statement, query.getOffset() + statement.getOffset(), statements);
+                    } else if (statement.hasOpenBlock()) {
                         addOpenBlockStatements(dataSource, syntaxManager, statement, query.getOffset() + statement.getOffset(), statements);
                     }
                 }
                 return;
             }
-            openBlock |= parts.size() == 1 && parts.getFirst() instanceof SQLQuery part && part.hasOpenBlock();
+            if (parts.size() == 1 && parts.getFirst() instanceof SQLQuery part) {
+                openBlock |= part.hasOpenBlock();
+                compound |= part.isCompound();
+            }
         }
         statements.add(new Statement(query, query.getOffset()));
-        if (openBlock) {
+        if (compound) {
+            addCompoundStatements(dataSource, query, query.getOffset(), statements);
+        } else if (openBlock) {
             addOpenBlockStatements(dataSource, syntaxManager, query, query.getOffset(), statements);
+        }
+    }
+
+    // Adds the statements in a block outside of any routine: its first word doesn't tell what it changes
+    private static void addCompoundStatements(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLQuery query,
+        int offset,
+        @NotNull List<Statement> statements
+    ) {
+        String text = query.getText();
+        for (SQLScriptParser.TextRange part : SQLScriptParser.getCompoundStatements(
+            SQLScriptParser.prepareSqlParserContext(dataSource, dataSource.getSQLDialect(), new ServerSeparatorStore(), text))) {
+            statements.add(new Statement(new SQLQuery(dataSource, text.substring(part.start(), part.end())), offset + part.start()));
         }
     }
 

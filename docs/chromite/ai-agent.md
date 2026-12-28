@@ -353,7 +353,7 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   같은 판단을 불러 `comparePlans`(actual=true)도 같은 글로 거절한다. 연결하지 않은 MySQL·MariaDB 드라이버 연결은 서로의 서버일 수 있어, 데이터 소스가 생기기
   전에는 두 서버 모두 측정하지 않는 문장만 거절한다(연결한 뒤 실행기가 다시 분류한다, 위 "권한 분류를 정하는 때").
 - **두 문장 글도 묻기 전에.** 스크립트 파서가 둘 이상으로 나누는 글은 `plan`이 실행 전에 "Pass exactly one statement"로 거절하는데, 그 판단이 분류에
-  없어 WRITE로 물은 뒤 거절했다(MariaDB `BEGIN NOT ATOMIC …; END`). 분류도 데이터 소스가 있으면 같은 판단으로 먼저 거절한다. 연결하기 전에는 나눌 수 없어,
+  없어 WRITE로 물은 뒤 거절했다. 분류도 데이터 소스가 있으면 같은 판단으로 먼저 거절한다. 연결하기 전에는 나눌 수 없어,
   연결하지 않은 연결의 첫 판정은 전처럼 묻고 연결 뒤 다시 분류할 때 거절한다.
 - **왜 첫 단어로.** 측정 문장의 문법이 받는 문장을 첫 키워드로 정한다(PostgreSQL `CREATE`만 뒤를 더 본다: `TABLE … AS` 다음이 쿼리
   (`SELECT`·`WITH`·`VALUES`·`TABLE`·`EXECUTE`)이면 측정). 단어는 쿼리 창의 토크나이저로 읽어(`AgentSqlClassifier.words`) 주석·문자열·괄호를 건너뛴다.

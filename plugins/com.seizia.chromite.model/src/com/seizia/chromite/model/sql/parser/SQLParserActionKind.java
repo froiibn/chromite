@@ -30,6 +30,8 @@ package com.seizia.chromite.model.sql.parser;
  * - 2026-11-25 Chromite: {@link #NESTED_BLOCK_HEADER} in a DECLARE section too, and the heading ends at the dialect's inner
  *   block prefix (AS / IS) rather than at a {@link #BLOCK_HEADER} match, which a DECLARE section has none of
  *   (Oracle, docs/chromite/swing-query-commands.md "Oracle 스크립트 나누기 3").
+ * - 2026-12-28 Chromite: {@link #COMPOUND_STATEMENT} (MariaDB, docs/chromite/swing-query-commands.md "본문 안의 END IF와 MariaDB의
+ *   단독 복합문"). Not {@link #BEGIN_BLOCK}: a condition sees a few words only, and IF or REPEAT is also a function there.
  */
 public enum SQLParserActionKind {
     SKIP_SUFFIX_TERM,
@@ -43,5 +45,10 @@ public enum SQLParserActionKind {
      * prefix) turns it into a declaration section that its BEGIN or a call specification ({@link #END_BLOCK}) closes, and a
      * delimiter before any AS / IS ends it (a forward declaration).
      */
-    NESTED_BLOCK_HEADER
+    NESTED_BLOCK_HEADER,
+    /**
+     * The words before this one start a statement that is a block outside of any routine (MariaDB {@code BEGIN NOT ATOMIC},
+     * {@code IF}, {@code WHILE}). The parser reads it from its first word to its own END.
+     */
+    COMPOUND_STATEMENT
 }
