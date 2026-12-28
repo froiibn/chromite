@@ -39,6 +39,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 {@link #getCount}: 틀린 값을 기본값으로 바꾸지 않고 인수 오류로 답함 (작업 807)
  * - 2026-12-28 {@link #isNetworkPath}: 다른 컴퓨터로 갈 수 있는 경로, {@link #requireLine}: 확인 요청에 줄을 더할 수 없는 값
  *   (작업 1120, docs/chromite/ai-agent.md "묻기 전에 보지 않는 경로")
+ * - 2026-12-29 {@link #getLine}, {@link #toLine}: 있어도 되고 없어도 되는 값과, 거절하지 않고 한 줄로 보이는 글 (작업 1124, docs/chromite/ai-agent.md
+ *   "확인 요청의 줄")
  */
 public final class AgentArgs {
 
@@ -79,16 +81,34 @@ public final class AgentArgs {
     }
 
     /**
-     * {@link #require} for a value that the question to the user shows on a line of its own: a line break in it would let
+     * {@link #getString} for a value that the question to the user shows as part of a line: a line break in it would let
      * the model write further lines of the question.
      */
-    @NotNull
-    public static String requireLine(@NotNull Map<String, Object> args, @NotNull String name) throws AIToolArgumentException {
-        String value = require(args, name);
-        if (CONTROL_CHARACTER.matcher(value).find()) {
+    @Nullable
+    public static String getLine(@NotNull Map<String, Object> args, @NotNull String name) throws AIToolArgumentException {
+        String value = getString(args, name);
+        if (value != null && CONTROL_CHARACTER.matcher(value).find()) {
             throw new AIToolArgumentException("Argument '" + name + "' holds a line break or control character");
         }
         return value;
+    }
+
+    /**
+     * {@link #getLine} for a required argument.
+     */
+    @NotNull
+    public static String requireLine(@NotNull Map<String, Object> args, @NotNull String name) throws AIToolArgumentException {
+        require(args, name);
+        return getLine(args, name);
+    }
+
+    /**
+     * The text for a line of the question, with the characters that {@link #getLine} refuses written as in JSON: for values
+     * that may hold them. The text of a JSON value stays the same value.
+     */
+    @NotNull
+    public static String toLine(@NotNull String text) {
+        return CONTROL_CHARACTER.matcher(text).replaceAll(match -> String.format("\\\\u%04x", (int) match.group().charAt(0)));
     }
 
     public static int getInt(@NotNull Map<String, Object> args, @NotNull String name, int defaultValue) {

@@ -62,6 +62,7 @@ import java.util.Map;
  *   (결함 652, docs/chromite/ai-agent.md "편집기 도구")
  * - 2026-12-21 두 반쪽 문자를 가르지 않는 자르기를 모든 도구가 쓰는 {@link AITextUtils#characterEnd}로 옮김
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-29 확인 요청에서 창의 제목을 한 줄로 보임 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
  */
 public class EditorTools extends AgentTool implements AIToolPreviewProvider {
 
@@ -266,7 +267,8 @@ public class EditorTools extends AgentTool implements AIToolPreviewProvider {
         AIEditorBridge.QueryWindowEdit edit = requireBridge().editQueryWindow(
             AgentArgs.getString(arguments, "window"), mode, getText(arguments, mode), false);
         DBPDataSourceContainer connection = edit.window().connection();
-        return "@@ " + edit.window().title() + (connection == null ? "" : " - " + connection.getName()) + "\n" + //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "@@ " + AgentArgs.toLine(edit.window().title()) + //$NON-NLS-1$
+            (connection == null ? "" : " - " + connection.getName()) + "\n" + //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             describeChange(edit.before(), edit.after());
     }
 

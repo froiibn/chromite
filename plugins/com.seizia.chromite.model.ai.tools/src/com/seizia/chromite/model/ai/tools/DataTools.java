@@ -110,6 +110,7 @@ import java.util.TreeMap;
  * - 2026-12-28 profileColumns도 테이블 이름이 파일로 읽히는지 봄
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  * - 2026-12-28 다섯 서버의 조회와 조건이 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
+ * - 2026-12-29 확인 요청의 값을 실제로 읽는 JSON으로 한 줄에 보이고, 테이블 이름에 줄 바꿈이 있으면 거절함 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -981,20 +982,24 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
     public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         String toolId = context.getTool().getId();
         // Arguments that the call would refuse are refused before the question
-        if (toolId.equals("insertRows")) {
-            rowsArgument(arguments);
-        } else if (toolId.equals("updateRows") || toolId.equals("deleteRows")) {
-            keysArgument(arguments);
-            if (toolId.equals("updateRows")) {
-                valuesArgument(arguments);
-            }
-        }
-        String table = AgentArgs.getString(arguments, "table");
         return switch (toolId) {
-            case "insertRows" -> "INSERT INTO " + table + " rows: " + arguments.get("rows");
-            case "updateRows" -> "UPDATE " + table + " SET " + arguments.get("values") + " WHERE key = " + arguments.get("key");
-            case "deleteRows" -> "DELETE FROM " + table + " WHERE key = " + arguments.get("key");
+            case "insertRows" -> "INSERT INTO " + AgentArgs.requireLine(arguments, "table") + " rows: " + line(rowsArgument(arguments));
+            case "updateRows" -> "UPDATE " + AgentArgs.requireLine(arguments, "table") + " SET " + line(valuesArgument(arguments)) +
+                " WHERE key = " + keyLine(arguments);
+            case "deleteRows" -> "DELETE FROM " + AgentArgs.requireLine(arguments, "table") + " WHERE key = " + keyLine(arguments);
             default -> null;
         };
+    }
+
+    @NotNull
+    private static String keyLine(@NotNull Map<String, Object> arguments) throws AIToolArgumentException {
+        JsonArray keys = keysArgument(arguments);
+        return line(keys.size() == 1 ? keys.get(0) : keys);
+    }
+
+    // What the call reads, not the text the model wrote: that may have line breaks between the values
+    @NotNull
+    private static String line(@NotNull JsonElement json) {
+        return AgentArgs.toLine(json.toString());
     }
 }
