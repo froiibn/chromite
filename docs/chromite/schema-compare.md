@@ -1405,8 +1405,8 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   - 외래 키는 자기 열이나 참조하는 열이 그런 형식이면 뺀다. 참조할 키가 없기 때문이다.
   - 대상에 있던 키나 인덱스를 바꾸려던 것이면 대상의 것을 지우지 않고 그대로 둔다.
   - MySQL과 MariaDB는 키의 첫 열에만 `AUTO_INCREMENT`를 받는다. 그 키를 뺐으면 `AUTO_INCREMENT`도 빼고 알린다.
-- 형식은 스크립트를 실행한 뒤 대상 열의 형식으로 본다. 대상 열이 이미 `nvarchar(100)`이고 형식을 바꾸지 않으면 전처럼 만든다. Oracle은 다른 형식의 열을 LOB으로 바꾸지 않으므로(ORA-22858)
-  이미 있는 열은 지금 형식으로 본다. 인덱스의 포함 열은 보지 않는다. SQL Server는 `nvarchar(MAX)`도 포함 열로 받는다.
+- 형식은 스크립트를 실행한 뒤 대상 열의 형식으로 본다. 대상 열이 이미 `nvarchar(100)`이고 형식을 바꾸지 않으면 전처럼 만든다. 서버가 거부해 형식을 바꾸지 않는 열도(아래 "언제나 거부되는 형식 변경")
+  지금 형식으로 본다. 인덱스의 포함 열은 보지 않는다. SQL Server는 `nvarchar(MAX)`도 포함 열로 받는다.
 - 같은 종류의 DB 사이에는 적용하지 않는다. 원본에 있는 것은 대상도 받는다.
 
 | 대상 | 키와 인덱스를 만들지 않는 형식 (서버에서 확인) |
@@ -1418,9 +1418,25 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 | PostgreSQL | `json`, `xml`, `point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle`, `xid`, `jsonpath` |
 
 - 남은 것: 키의 길이 제한은 보지 않는다. 서버의 오류가 그대로 나온다. MySQL과 MariaDB는 3072바이트이고, MariaDB에서 `LONGTEXT`를 다른 열과 함께 쓰는 인덱스가 여기에 걸린다.
-- 남은 것: 이미 인덱스가 있는 MySQL 열을 `LONGTEXT`로 바꾸는 문장과, Oracle 열을 `CLOB`으로 바꾸는 문장은 그대로 나오고 서버가 거부한다.
 - 확인: SQLite, PostgreSQL, MySQL, SQL Server, Oracle에서 서로와 MariaDB로 새 테이블을 만들고 다시 비교했다. SQLite 원본으로는 짧은 형식의 열이 이미 있는 대상, 그 형식을 바꾸는 경우,
   키 열이 다른 경우, 외래 키의 규칙만 다른 경우도 실행했다. SQL Server의 `json`과 `vector`는 확인하지 못했다(서버에 그 형식이 없다).
+
+### 언제나 거부되는 형식 변경 (2026-12-29, 작업 1057)
+
+- 증상: Oracle 열을 `CLOB`으로, 인덱스가 있는 MySQL 열을 `LONGTEXT`로 바꾸는 문장이 26.5.0까지 스크립트에 나왔다. 서버가 언제나 거부하므로 스크립트가 거기서 멈췄다.
+- 고침: 이런 변경은 문장 대신 열, 새 형식, 이유를 쓴 주석 한 줄(`script_column_change_refused`)을 쓰고 열의 형식과 NULL 여부를 그대로 둔다(`RefusedTypeChange`, `SchemaScriptGenerator.keepRefusedType`). 같은 종류의 DB
+  사이에도 적용한다. 비교할 때마다 다른 것으로 남는다.
+- MySQL과 MariaDB는 스크립트를 실행한 뒤에도 남는 인덱스만 본다. 스크립트가 지우는 인덱스는 열을 바꾸기 전에 지워지므로 이유가 되지 않는다.
+
+| 대상 | 문장을 쓰지 않는 변경 (서버에서 확인) |
+|---|---|
+| Oracle | `CLOB`, `NCLOB`, `BLOB`, `BFILE`, `JSON`, `XMLTYPE`, `SDO_GEOMETRY`로 바꾸거나 이 형식을 다른 것으로 바꾸는 것(ORA-22858, 22859). `LONG`을 `CLOB`·`NCLOB`으로, `LONG RAW`를 `BLOB`으로 바꾸는 것은 받는다 |
+| MySQL | 열 전체를 쓰는 인덱스나 키가 있을 때 `text`와 `blob` 계열, `json`, 공간 형식으로 바꾸는 것. 앞부분만 쓰는 인덱스는 `json`과 공간 형식만 거부한다. 식 인덱스는 막지 않는다 |
+| MariaDB | 기본 키는 MySQL과 같다. 유니크 키와 열 하나인 인덱스는 막지 않는다. 여러 열의 보통 인덱스는 `tinytext`·`tinyblob`만 받는다 |
+| MySQL, MariaDB | `FULLTEXT` 인덱스는 글자 형식(MariaDB는 `json`도), `SPATIAL` 인덱스는 공간 형식으로만 바꿀 수 있다 |
+
+- 저장된 값에 달린 거부(짧은 길이, 숫자가 아닌 글)와 가장 긴 키(3072바이트)는 보지 않는다. 서버의 오류가 그대로 나온다.
+- 확인: Oracle의 13개 형식 사이의 변경은 규칙과 서버의 답이 모두 같다. MySQL과 MariaDB는 인덱스가 다른 열 10개를 `longtext`, `json`(MariaDB는 `tinytext`도)으로 바꾸는 스크립트가 오류 없이 끝나고, 다시 비교하면 주석으로 남긴 열만 다르다. 인덱스를 지우기로 고르면 열이 바뀐다. PostgreSQL의 `text` 열을 Oracle의 `VARCHAR2` 열과 비교한 스크립트도 끝까지 실행된다.
 
 ### 인덱스가 있는 열 바꾸기 (2026-12-28, 작업 1040)
 
@@ -2109,3 +2125,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-29 작업 1083(`chromite/task-1083-unread-parts-3`): 속성이나 키의 열을 읽다 난 오류를 "없음"으로 보지 않음. 연결 오류는 비교를 멈추고, 서버가 읽지 못하게 한 객체는 보류함([unread-table-parts.md](unread-table-parts.md) "비교하다 난 읽기 오류").
 - 2026-12-29 작업 1187(`chromite/task-1187-unlisted-column-types`): 매개변수 형식을 읽지 못한 루틴과 이름이 같은 루틴은 문장 대신 주석을 씀([postgresql-unlisted-types.md](postgresql-unlisted-types.md)).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교의 루틴.
+- 2026-12-29 작업 1057(`chromite/task-1057-refused-type-changes`): Oracle, MySQL, MariaDB가 언제나 거부하는 형식 변경에 문장 대신 주석을 씀(위 "언제나 거부되는 형식 변경"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle, MySQL, MariaDB가 대상인 스키마 비교의 열 변경, 그 열의 키와 인덱스.
