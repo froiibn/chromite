@@ -67,6 +67,8 @@ import java.util.*;
  * - 2026-12-27 CHECK 제약을 읽는 문장을 드라이버가 아니라 서버로 정함 (작업 824, docs/chromite/mysql-server-kind.md)
  * - 2026-12-27 문자 집합만 바꾸면 정렬 규칙은 새 문자 집합의 기본값({@link AdditionalInfo#getDefaultCollation}). 전의 정렬 규칙을 함께
  *   보내 서버가 거절했다 (작업 870, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스의 문자 집합만 바꾸기")
+ * - 2026-12-28 {@link TableCache}: 테이블 하나를 이름으로 찾을 때 이름을 그대로 견줌. 이름을 {@code LIKE}의 패턴으로 보내 역슬래시가 든 테이블을
+ *   새로 고치면 없어진 것으로 보였다 (작업 1117, docs/chromite/model-fixes.md "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -610,16 +612,19 @@ public class MySQLCatalog implements
                 sql.append("FULL ");
             }
             sql.append("TABLES FROM ").append(DBUtils.getQuotedIdentifier(owner));
+            String tableName = object != null ? object.getName() : objectName;
             if (!session.getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_USE_SERVER_SIDE_FILTERS)) {
                 // Client side filter
-                if (object != null || objectName != null) {
-                    appendTableNameCondition(session, object, objectName, sql, true);
+                if (tableName != null) {
+                    // Any character in place of a backslash: how to escape one in a pattern depends on the sql_mode.
+                    // The caller takes the table with the very name
+                    tableName = tableName.replace('\\', '_');
+                    sql.append(" LIKE ?");
                 }
             } else {
                 String tableNameCol = DBUtils.getQuotedIdentifier(dataSource, "Tables_in_" + owner.getName());
-                if (object != null || objectName != null) {
-                    sql.append(" WHERE ").append(tableNameCol);
-                    appendTableNameCondition(session, object, objectName, sql, false);
+                if (tableName != null) {
+                    sql.append(" WHERE ").append(tableNameCol).append(" = ?");
                     if (dataSource.supportsSequences()) {
                         sql.append(" AND Table_type <> 'SEQUENCE'");
                     }
@@ -656,16 +661,11 @@ public class MySQLCatalog implements
                 }
             }
 
-            return session.prepareStatement(sql.toString());
-        }
-
-        private static void appendTableNameCondition(@NotNull JDBCSession session, @Nullable MySQLTableBase object, @Nullable String objectName, StringBuilder sql, boolean forceUseLike) {
-            if (forceUseLike || objectName != null && SQLUtils.isLikePattern(objectName)) {
-                sql.append(" LIKE ");
-            } else {
-                sql.append(" = ");
+            JDBCPreparedStatement dbStat = session.prepareStatement(sql.toString());
+            if (tableName != null) {
+                dbStat.setString(1, tableName);
             }
-            sql.append(SQLUtils.quoteString(session.getDataSource(), object != null ? object.getName() : objectName));
+            return dbStat;
         }
 
         @Override

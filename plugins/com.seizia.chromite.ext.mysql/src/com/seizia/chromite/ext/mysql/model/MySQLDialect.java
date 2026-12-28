@@ -116,6 +116,8 @@ import java.util.regex.Pattern;
  *   0.10000000149011612가 되어, 저장 뒤 그 행을 다시 읽으면 다른 행의 값이 보였다(작업 966, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행").
  * - 2026-12-28 Chromite: {@link #convertExternalDataType}: SQLite 테이블의 글자 열을 길이대로 만들면 한 행의 한도(65535바이트)를 넘을 때는 키와
  *   인덱스의 열만 길이대로, 나머지는 LONGTEXT로 만든다. 서버가 테이블을 만들지 않는다(작업 1060, docs/chromite/sqlite-text-length.md).
+ * - 2026-12-28 Chromite: {@link #getSchemaExistQuery}: 이름을 패턴이 아니라 그대로 견준다(작업 1117, docs/chromite/model-fixes.md
+ *   "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -770,7 +772,7 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     @NotNull
     @Override
     public String getSchemaExistQuery(@NotNull String schemaName) {
-        return "SHOW DATABASES LIKE " + getQuotedString(schemaName);
+        return "SHOW DATABASES WHERE `Database` = " + getQuotedString(schemaName);
     }
 
     @NotNull

@@ -3964,6 +3964,22 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   - LibSQL과 Cloudflare D1은 드라이버가 달라 앱의 문장은 그대로다.
 - 확인: 위 문장들을 행을 바꾼 뒤에 실행해 모두 0행이고, `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, `WITH … INSERT`, 주석 뒤의 `DELETE`는 맞는 수였다. 쿼리 창(문장 하나와 스크립트), 스크립트 작업, `runSql`에서 보았다.
 
+## MySQL·MariaDB의 패턴으로 읽히는 테이블 이름 (2026-12-28, 작업 1117)
+
+- 증상: 테이블 `a_b`의 속성이 같은 데이터베이스에 있는 `a1b`의 엔진, 문자 집합, 콜레이션, 설명, 행 수를 보였다. 이름에 작은따옴표가 있으면 속성을 읽다가 1064 오류가 났고, 역슬래시가 있으면 속성이
+  비었다. 역슬래시가 든 테이블은 새로 고치면 없어진 것으로 보일 때도 있었다.
+- 원인: `SHOW TABLE STATUS`와 `SHOW TABLES`에 이름을 `LIKE`의 패턴으로 보냈다. `_`와 `%`는 다른 이름에도 맞고 첫 행을 썼다.
+- 데이터베이스의 모든 테이블 상태를 한꺼번에 읽은 뒤에는 이름으로 찾으므로 맞았다. 테이블 하나의 상태를 먼저 읽은 곳이 틀렸다: 속성, 테이블 디자이너, Schema Compare, 새 외래 키의 엔진 확인,
+  "되돌릴 수 있는 행인가"(`canRollBackRows`). 뒤의 것이 틀리면 MyISAM 테이블의 행을 InnoDB처럼 롤백된다고 보거나 그 반대였다.
+- 고침
+  - `MySQLTable.loadAdditionalInfo`: `WHERE Name = ?`로 묻고 이름이 같은 행만 쓴다. 서버는 대소문자와 악센트를 가리지 않고 견주므로 `Cd`와 `cd`, `é`와 `e`가 함께 온다. 대소문자만 다른 이름은
+    서버가 이름의 대소문자를 가리지 않을 때(`lower_case_table_names` 1, 2)만 같은 이름이다.
+  - `MySQLCatalog.TableCache`: 테이블 하나를 찾을 때 `= ?`로 묻는다. "서버 쪽 개체 필터"를 끈 연결은 전처럼 `LIKE`를 쓰되 역슬래시 자리에 `_`를 보내고 이름이 같은 행을 고른다.
+  - 이름은 매개변수로 넘긴다. 드라이버가 세션의 `sql_mode`(`NO_BACKSLASH_ESCAPES`)에 맞게 역슬래시를 쓴다.
+  - `MySQLDialect.getSchemaExistQuery`: `SHOW DATABASES WHERE`로 이름을 그대로 견준다. 앱에서 부르는 곳은 없다.
+- 비용은 같다. 테이블 2,000개인 데이터베이스에서 테이블 하나의 상태를 읽는 시간은 두 방법 모두 MySQL 약 60ms, MariaDB 약 40ms다.
+- 그대로인 것: 검색(`MySQLStructureAssistant`)의 `LIKE`는 사용자가 친 패턴이다. 개체 필터의 `_`는 서버와 앱이 모두 한 글자로 읽는다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4499,3 +4515,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   있는 기능: MySQL, MariaDB, PostgreSQL, SQL Server, SQLite에서 객체 이름이 든 모든 문장, 따옴표로 싸서 친 이름으로 만들기와 이름 바꾸기
 - 2026-12-28 "SQLite의 행 수"(작업 1090, `chromite/task-1090-sqlite-counts`): 행을 바꾸지 않는 문장이 앞 문장의 행 수를 말하지 않게 함. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQLite에서 쿼리 창의 메시지, 스크립트 작업의 로그, 쿼리 기록과 트랜잭션 기록의 행 수, Agent의 `updateCounts`
+- 2026-12-28 "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름"(작업 1117, `chromite/task-1117-mysql-table-status`): 테이블 하나의 상태와 목록을 이름이 같은 행에서만 읽음. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL·MariaDB·TiDB·OceanBase의 테이블 속성, 테이블 새로 고침, 테이블 디자이너, Schema Compare, 그리드 저장의 롤백 안내

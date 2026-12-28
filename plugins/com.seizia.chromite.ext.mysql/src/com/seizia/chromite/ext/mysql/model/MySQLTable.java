@@ -59,6 +59,8 @@ import java.util.*;
  *   가리키는 외래 키들이 한 키를 나눠 가졌다 (결함 618, docs/chromite/schema-compare.md "외래 키의 참조 열")
  * - 2026-12-28 트랜잭션이 없는 엔진(MyISAM, Aria, MEMORY)과 모르는 엔진의 행은 롤백되지 않는다고 알림({@link #canRollBackRows}) (작업 1032,
  *   docs/chromite/swing-grid-editing.md "여러 행을 바꾼 저장")
+ * - 2026-12-28 {@link #loadAdditionalInfo}: 테이블의 상태를 이름이 같은 행에서만 읽음. 이름을 {@code LIKE}의 패턴으로 보내 {@code a_b}가 {@code a1b}의
+ *   엔진, 문자 집합, 설명을 보였다 (작업 1117, docs/chromite/model-fixes.md "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름")
  */
 public class MySQLTable extends MySQLTableBase
     implements DBPObjectStatistics, DBPReferentialIntegrityController, DBSPartitionContainer, DBSEntityConstrainable, DBSDescriptionEditable
@@ -446,11 +448,19 @@ public class MySQLTable extends MySQLTableBase
             return;
         }
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load table status")) {
+            // As a parameter: the driver writes a backslash the way the sql_mode of the session reads it
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SHOW TABLE STATUS FROM " + DBUtils.getQuotedIdentifier(getContainer()) + " LIKE '" + getName() + "'")) {
+                "SHOW TABLE STATUS FROM " + DBUtils.getQuotedIdentifier(getContainer()) + " WHERE Name = ?")) {
+                dbStat.setString(1, getName());
+                boolean ignoreCase = getDataSource().getSQLDialect().useCaseInsensitiveNameLookup();
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                    if (dbResult.next()) {
-                        fetchAdditionalInfo(dbResult);
+                    while (dbResult.next()) {
+                        // The server compares without case and accents, also where these are two tables
+                        String tableName = JDBCUtils.safeGetString(dbResult, "Name");
+                        if (getName().equals(tableName) || ignoreCase && getName().equalsIgnoreCase(tableName)) {
+                            fetchAdditionalInfo(dbResult);
+                            break;
+                        }
                     }
                     additionalInfo.loaded = true;
                 }
