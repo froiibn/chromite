@@ -74,7 +74,9 @@ import java.util.Map;
  *   docs/chromite/date-input.md)
  * - 2026-12-28 Chromite: 행에 있는지 알 수 없는 시각({@link DBDUncertainTime})이 키인 문장을 거절함 (작업 983,
  *   docs/chromite/missing-times.md)
- * - 2026-12-28 Chromite: 대상 열보다 긴 글자({@link TooLongText})를 거절함 (작업 1060, docs/chromite/sqlite-text-length.md)
+ * - 2026-12-28 Chromite: 대상 열보다 긴 글자를 거절함 (작업 1060, docs/chromite/sqlite-text-length.md)
+ * - 2026-12-28 Chromite: 데이터 옮기기가 거절한 값({@link RefusedValue})의 오류를 냄: 긴 글자와 파일의 이진 값 (작업 1007,
+ *   docs/chromite/swing-data-transfer.md "가져온 이진 값")
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -360,8 +362,8 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
                 // Binding refuses it too, but a statement with literals binds nothing
                 throw DBValueFormatting.getNotBoundError(refused, attributes[i]);
             }
-            if (rowValues[i] instanceof TooLongText refused) {
-                throw DBValueFormatting.getTooLongError(refused.text(), attributes[i]);
+            if (rowValues[i] instanceof RefusedValue refused) {
+                throw refused.error();
             }
             if (i >= getWrittenAttributeCount()) {
                 DBDUncertainTime.checkKeyValue(attributes[i], rowValues[i]);
