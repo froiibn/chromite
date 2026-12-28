@@ -2445,7 +2445,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - 소수 초는 대상의 여섯 자리까지다. SQL Server `datetime2(7)`·`time(7)`의 일곱째 자리와 Oracle `TIMESTAMP(9)`의 뒤 세 자리는 말없이 잘리거나 반올림된다. 받는 형식이 더
     긴 자릿수를 가질 때는(Oracle `TIMESTAMP(9)`, H2 `TIMESTAMP(9)`, SQL Server `datetime2(7)`) 매핑에서 그 형식을 고른다.
   - H2 `TIME WITH TIME ZONE`의 값은 앱이 이 PC의 시간대로 바꾼 시각으로 읽어, 글에 시간대가 없다(`23:59:59+09:30`이 `23:29:59`). 전에도 같았다.
-  - 도메인, `uuid`, SQLite 대상은 같은 작업의 다음 변경에서 다룬다.
+  - 도메인과 `uuid`는 아래 "도메인과 uuid", SQLite 대상은 [sqlite-type-mapping.md](sqlite-type-mapping.md)에 있다.
 
 ### 대상이 거절하던 형식
 

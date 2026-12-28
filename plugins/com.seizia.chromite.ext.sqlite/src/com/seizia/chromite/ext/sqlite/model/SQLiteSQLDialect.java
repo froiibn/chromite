@@ -31,6 +31,7 @@ import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
+import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.formatters.BinaryFormatterHexString;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.qm.QMUtils;
@@ -53,6 +54,7 @@ import java.sql.Types;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -83,6 +85,8 @@ import java.util.regex.Pattern;
  *   내보낸 INSERT가 258을 저장했다 (작업 990, docs/chromite/swing-result-generate-sql.md "SQLite의 이진 값")
  * - 2026-12-28 {@link #getColumnTypeModifiers}: SQLite의 글보다 긴 길이는 쓰지 않음(MySQL LONGTEXT의 4294967295, 작업 1088,
  *   docs/chromite/swing-data-transfer.md "최대 형식 길이")
+ * - 2026-12-29 {@link #convertExternalDataType}: 다른 DB에만 있는 형식(배열, uuid, inet, JSON 등)은 VARCHAR(100)이 아니라 TEXT, MySQL의 YEAR는
+ *   DATE가 아니라 INTEGER, 기하는 GEOMETRY (작업 903, docs/chromite/sqlite-type-mapping.md)
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
 
@@ -100,7 +104,12 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
     private static final String TYPE_DATE = "DATE";
     private static final String TYPE_TIME = "TIME";
     private static final String TYPE_TIMESTAMP = "TIMESTAMP";
-    private static final Set<String> TYPES_WITHOUT_LENGTH = Set.of(SQLiteAffinity.TEXT.name(), TYPE_DATE, TYPE_TIME, TYPE_TIMESTAMP);
+    // Its columns are read and written as geometries (SQLiteGeometryValueHandler)
+    private static final String TYPE_GEOMETRY = "GEOMETRY";
+    private static final Set<String> TYPES_WITHOUT_LENGTH =
+        Set.of(SQLiteAffinity.TEXT.name(), TYPE_DATE, TYPE_TIME, TYPE_TIMESTAMP, TYPE_GEOMETRY);
+    // MySQL's driver calls it a date, but its values are numbers
+    private static final String MYSQL_TYPE_YEAR = "YEAR";
 
     private static final String[][] SQLITE_QUOTE_STRINGS = {
         {"\"", "\""},
@@ -136,6 +145,9 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
         if (converted != null || sourceDialect instanceof SQLiteSQLDialect) {
             return converted;
         }
+        if (isReadAs(sourceTypedObject, DBGeometry.class)) {
+            return TYPE_GEOMETRY;
+        }
         int typeID = sourceTypedObject.getTypeID();
         return switch (sourceTypedObject.getDataKind()) {
             case STRING -> isTextTypeName(sourceTypedObject.getTypeName()) ? null : SQLiteAffinity.TEXT.name();
@@ -144,13 +156,14 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
             case CONTENT -> typeID == Types.BLOB || typeID == Types.BINARY || typeID == Types.VARBINARY || typeID == Types.LONGVARBINARY
                 ? null : SQLiteAffinity.TEXT.name();
             case DATETIME -> switch (typeID) {
-                case Types.DATE -> TYPE_DATE;
+                case Types.DATE -> MYSQL_TYPE_YEAR.equalsIgnoreCase(sourceTypedObject.getTypeName())
+                    ? SQLiteAffinity.INTEGER.name() : TYPE_DATE;
                 case Types.TIME, Types.TIME_WITH_TIMEZONE -> TYPE_TIME;
                 default -> DBStructUtils.isTimestamp(sourceTypedObject) ? TYPE_TIMESTAMP
-                    : isReadAsText(sourceTypedObject) ? SQLiteAffinity.TEXT.name() : null;
+                    : isReadAs(sourceTypedObject, String.class) ? SQLiteAffinity.TEXT.name() : null;
             };
             case NUMERIC -> {
-                boolean text = isReadAsText(sourceTypedObject);
+                boolean text = isReadAs(sourceTypedObject, String.class);
                 if (text && CommonUtils.toInt(sourceTypedObject.getScale()) == 0) {
                     // Bit strings, whose leading zeros count, and amounts with their currency
                     yield SQLiteAffinity.TEXT.name();
@@ -166,7 +179,10 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
                 yield (typeID == Types.NUMERIC || typeID == Types.DECIMAL) && CommonUtils.toInt(sourceTypedObject.getPrecision()) <= 0
                     ? SQLiteAffinity.NUMERIC.name() : null;
             }
-            default -> null;
+            case BINARY -> isReadAs(sourceTypedObject, UUID.class) ? SQLiteAffinity.TEXT.name() : null;
+            case BOOLEAN -> null;
+            // Arrays, network addresses, ranges and others that only the source has: their texts, of any length
+            default -> SQLiteAffinity.TEXT.name();
         };
     }
 
@@ -200,9 +216,9 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
             && (name.contains("CHAR") || name.contains("CLOB") || name.contains("TEXT"));
     }
 
-    private static boolean isReadAsText(@NotNull DBSTypedObject type) {
+    private static boolean isReadAs(@NotNull DBSTypedObject type, @NotNull Class<?> valueType) {
         return type instanceof DBSObject object && object.getDataSource() != null
-            && DBUtils.findValueHandler(object.getDataSource(), type).getValueObjectType(type) == String.class;
+            && DBUtils.findValueHandler(object.getDataSource(), type).getValueObjectType(type) == valueType;
     }
 
     /**

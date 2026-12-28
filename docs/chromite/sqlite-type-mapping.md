@@ -17,6 +17,15 @@ SQLite는 아무 이름이나 형식으로 받고, 이름에 든 글자로 열�
 | MySQL·MariaDB `SET`, SQL Server 별칭 형식(`dbo.phone`) | 원본의 이름 | 문법 오류로 테이블을 만들지 못함 |
 | PostgreSQL `money` | `INTEGER` | `$1,234.56`을 읽지 못해 전송이 멈춤 |
 
+작업 903에서 고친 것(26.5.0까지). 값은 들어갔지만 형식이 틀렸다.
+
+| 원본 | 만든 열 | 결과 |
+|---|---|---|
+| 배열, 행 형식, PostgreSQL `uuid`·`inet`·범위·기하 형식·`tsvector`, MySQL `JSON`, MariaDB `INET4`·`INET6`, SQL Server `sql_variant`, Oracle `VECTOR`·`SDO_GEOMETRY`, H2 `JSON`·`INTERVAL`·`ENUM` | `VARCHAR(100)` | SQLite는 길이를 보지 않아 긴 값도 담지만, 그 테이블을 다른 DB로 다시 옮기면 100자 열이 되어 긴 값이 거절됨 |
+| H2 `UUID` | `BLOB` | 36자의 글이 든 이진 열 |
+| MySQL·MariaDB `YEAR` | `DATE` | 수 2024가 든 날짜 열 |
+| MySQL·MariaDB `GEOMETRY`, `POINT` 등 | `BLOB`, `VARCHAR(100)` | 글(WKT)만 남고 좌표계 번호(SRID)를 잃음 |
+
 이미 있는 `TEXT` 열로 보낼 때도 Oracle `CLOB`은 `[CLOB]`, PostgreSQL `xml`은 `[XML]`이라는 글이 값 대신 저장되었다.
 
 ## 규칙
@@ -32,11 +41,14 @@ SQLite는 아무 이름이나 형식으로 받고, 이름에 든 글자로 열�
 | 정밀도가 없는 십진수 | `NUMERIC` |
 | 값이 글인 십진수(SQL Server `money`) | `NUMERIC(19,4)` |
 | MySQL·MariaDB `BIT(n)` | `INTEGER`. 앱의 그리드가 이 열을 수로 보이고, 다시 읽어도 같은 수다. 2^63 이상은 전송이 거절한다 |
-| 나머지(정수, 실수, 이진, 배열, `inet` 등) | 전과 같음 |
+| MySQL·MariaDB `YEAR` | `INTEGER` |
+| 값이 기하(`DBGeometry`)인 열 | `GEOMETRY`. 값은 SRID를 담는 GeoPackage 값으로 저장된다([swing-data-transfer.md](swing-data-transfer.md) "기하 값") |
+| 배열, 행 형식, `inet`, `uuid`, JSON 등 원본에만 있는 형식 | `TEXT`. 길이는 쓰지 않는다 |
+| 나머지(정수, 실수, 참거짓, 이진) | 전과 같음 |
 
 - 스키마 비교가 다른 DB의 테이블을 SQLite에 만들 때도 이 규칙을 쓴다.
 - 이미 있는 테이블의 열과 매핑에서 사용자가 고른 형식은 바꾸지 않는다.
-- `TEXT`·`DATE`·`TIME`·`TIMESTAMP`에는 길이를 쓰지 않는다. SQLite에서 뜻이 없고, 원본의 길이는 다른 것의 길이일 수 있다(`uniqueidentifier`는 16바이트, 글은 36자).
+- `TEXT`·`DATE`·`TIME`·`TIMESTAMP`·`GEOMETRY`에는 길이를 쓰지 않는다. SQLite에서 뜻이 없고, 원본의 길이는 다른 것의 길이일 수 있다(`uniqueidentifier`는 16바이트, 글은 36자).
 
 긴 글은 `SQLiteValueHandler`가 글로 읽어 저장한다. 읽은 뒤 `DatabaseTransferConsumer`가 원본의 값을 놓는다: 큰 값은 임시 파일에 있다.
 
@@ -58,12 +70,19 @@ SQLite에는 정확한 십진수가 없다. `NUMERIC` 열은 정수가 아닌 �
 - 매핑에서 `TEXT`나 `VARCHAR(50)`을 고른 십진수는 38자리와 소수점 아래 0까지 그대로다. enum에 `NUMERIC`을 고르면 고른 대로 만들고 `'007'`은 7이 된다.
 - 빈칸이 든 긴 글(CLOB 12,000자, `json`·`xml`·`nvarchar(max)` 36,000자)이 그대로다.
 - 확인하지 못한 것: LibSQL과 Cloudflare D1(같은 방언을 쓴다).
+- 작업 903: MySQL(MariaDB 드라이버와 Connector/J 8.2), MariaDB, SQL Server, PostgreSQL, Oracle, H2의 형식 50여 개를 테이블과 쿼리 결과로 옮겨 만든 열과 `typeof`, 값을 전과 비교했다. 바뀐 값은 기하뿐이다. 스키마
+  비교로 만든 테이블은 다시 비교하면 차이가 없다. MySQL의 기하와 PostgreSQL의 `uuid`·`inet`·범위는 SQLite에서 새 테이블로 되돌려 보내도 글이 같다. PostGIS와 H2GIS는 서버가 없어 확인하지 못했다.
 
 ## 남은 것
 
-- MySQL·MariaDB `YEAR`는 `DATE` 열이 된다. 값은 수 2007 그대로다. 드라이버가 이 형식을 날짜라고 한다.
+- **달라지는 점**: 새 기하 열은 결과 그리드에서 다른 기하 열처럼 읽기 전용이다. 전에는 `POINT` 등이 글자 열이라 글로 고칠 수 있었다. 글로 두려면 매핑에서 `TEXT`를 고른다(SRID는 남지 않는다).
+- 전에 만든 테이블은 바뀌지 않는다. 스키마 비교는 `TEXT | VARCHAR(100)`처럼 다르다고 보인다.
+- MySQL 8의 `GEOMETRYCOLLECTION`은 `TEXT` 열에 글로 남는다. 서버가 알려 주는 이름 `geomcollection`을 앱의 MySQL 쪽이 기하로 알지 못한다. SRID를 잃는다.
+- H2 `JSON`의 값은 `TEXT` 열에도 UTF-8 바이트(blob)로 저장된다. H2의 `ROW` 값은 글이 아니라 Java 객체 이름이 저장된다. 둘 다 전에도 같았다. H2에서 그 열을 `CAST(… AS VARCHAR)`로 바꾼 쿼리 결과를 복사한다.
 
 ## 변경 이력
 
+- 2026-12-29 작업 903(`chromite/task-903-4-sqlite`): 원본에만 있는 형식은 `TEXT`, `YEAR`는 `INTEGER`, 기하는 `GEOMETRY`. `ext.sqlite`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 DB에서
+  SQLite·LibSQL·Cloudflare D1로 새 테이블을 만드는 데이터 전송과 스키마 비교. Agent의 `copyTable`은 자기 표를 써서 그대로다(작업 904)
 - 2026-12-28 작업 971(`chromite/task-971-sqlite-affinity`): 처음 만듦. `ext.sqlite`·`data.transfer`·`model.ai.tools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 DB에서 SQLite·LibSQL·Cloudflare D1로
   보내는 데이터 전송과 스키마 비교, 이 DB들에 저장하는 CLOB·XML, Agent의 `copyTable`
