@@ -27,6 +27,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.exec.DBCResultSet;
@@ -104,6 +105,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: 시트의 제목과, SQL 시트의 내보낸 시각·연결·행 수(로드맵 8, docs/chromite/swing-data-transfer.md
  *   "읽기 좋은 Excel 파일")
  * - 2026-12-28 Chromite: 사용자가 원본에 준 이름을 시트 이름으로 씀(로드맵 8, docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
+ * - 2026-12-29 Chromite: 결과 표와 쿼리 기록의 Excel 내보내기는 세션 없이 써서 늘 실패함: 연결 이름을 세션이 아니라 열의 데이터 소스에서 읽음
+ *   (앱 변경 1205, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -402,7 +405,6 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     @Override
     public void exportHeader(DBCSession session) throws DBException {
 
-        connectionName = session.getDataSource().getContainer().getName();
         columns = getSite().getAttributes();
         if (headerFormat.hasDescription()) {
             DBSEntity srcEntity = DBUtils.getAdapter(DBSEntity.class, getSite().getSource());
@@ -411,7 +413,10 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         decorator = GeneralUtils.adapt(getSite().getSource(), DBDAttributeDecorator.class);
 
         if (columns != null && columns.length > 0) {
-            exportTableName = DTUtils.getTableName(columns[0].getDataSource(), getSite().getSource(), true,
+            DBPDataSource dataSource = columns[0].getDataSource();
+            // Not from the session: the result grid and the query history export without one, the history without a data source too
+            connectionName = dataSource == null ? null : dataSource.getContainer().getName();
+            exportTableName = DTUtils.getTableName(dataSource, getSite().getSource(), true,
                 WorksheetUtils.DEFAULT_SHEET_NAME);
         }
         targetName = getSite().getTargetName();

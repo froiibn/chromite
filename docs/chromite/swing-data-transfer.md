@@ -2882,3 +2882,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-29 MySQL·MariaDB 쿼리 결과를 새 테이블로 복사할 때와 MySQL과 TiDB 사이의 테이블 복사에서 소수 초 자릿수를 지킴(작업 1160,
   `chromite/task-1160-mysql-fractions`, 위 "MySQL 쿼리 결과의 소수 초"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL 계열 쿼리 결과의 복사와 형식 표시, MySQL과
   TiDB 사이의 테이블 복사와 스키마 비교
+- 2026-12-29 작업 1205(`chromite/fix-grid-excel-export`): 결과 표의 Excel로 내보내기와 Excel에서 열기, 쿼리 기록의 Excel로 내보내기가 26.5.0에서 늘
+  실패하던 것을 고침. SQL 시트에 쓸 연결 이름을 세션에서 읽었는데 이 세 내보내기에는 세션이 없다. 이제 열의 데이터 소스에서 읽고, 데이터 소스가 없으면(쿼리 기록) 비운다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 Excel 내보내기
