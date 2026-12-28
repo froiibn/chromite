@@ -436,7 +436,15 @@ final class ResultSetGrid extends JPanel {
          * @param fetched the grid's rows and selection, or null when the query is not a query container
          */
         default void exportData(@NotNull Component parent, @NotNull DBSDataContainer query, @Nullable ResultSetFetchedRows fetched) {
-            DataExportWizard.openForQuery(parent, query, null, null, fetched);
+            DataExportWizard.openForQuery(parent, new DataExportWizard.ResultSource("", query, null, null), fetched, List.of()); //$NON-NLS-1$
+        }
+
+        /**
+         * The results shown beside this one that their queries can read again, this one among them: "Export Data…" lists them.
+         */
+        @NotNull
+        default List<DataExportWizard.ResultSource> getExportResults() {
+            return List.of();
         }
 
         /**

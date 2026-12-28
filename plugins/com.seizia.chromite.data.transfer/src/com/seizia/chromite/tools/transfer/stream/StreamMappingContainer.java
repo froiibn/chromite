@@ -38,6 +38,8 @@ import java.util.Map;
 public class StreamMappingContainer implements DBPNamedObject, DBPImageProvider {
     private final DBSDataContainer source;
     private final List<StreamMappingAttribute> attributes;
+    @Nullable
+    private String targetName;
 
     public StreamMappingContainer(@NotNull DBSDataContainer source) {
         this.source = source;
@@ -46,6 +48,7 @@ public class StreamMappingContainer implements DBPNamedObject, DBPImageProvider 
 
     public StreamMappingContainer(@NotNull StreamMappingContainer other) {
         this.source = other.source;
+        this.targetName = other.targetName;
         this.attributes = new ArrayList<>();
         for (StreamMappingAttribute attribute : other.attributes) {
             this.attributes.add(new StreamMappingAttribute(this, attribute));
@@ -83,6 +86,18 @@ public class StreamMappingContainer implements DBPNamedObject, DBPImageProvider 
     @NotNull
     public DBSDataContainer getSource() {
         return source;
+    }
+
+    /**
+     * The name the user gave the source in the export (the sheet, or the table in the file's name), or null for its own.
+     */
+    @Nullable
+    public String getTargetName() {
+        return targetName;
+    }
+
+    public void setTargetName(@Nullable String targetName) {
+        this.targetName = targetName;
     }
 
     @Nullable
@@ -138,7 +153,12 @@ public class StreamMappingContainer implements DBPNamedObject, DBPImageProvider 
     }
 
     public void loadSettings(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> containerSettings) {
+        targetName = JSONUtils.getString(containerSettings, "targetName");
         final Map<String, Object> attributes = JSONUtils.getObject(containerSettings, "attributes");
+        if (attributes.isEmpty()) {
+            // Only a name: the columns are not chosen, so the source need not be read
+            return;
+        }
         for (StreamMappingAttribute attribute : getAttributes(monitor)) {
             final Map<String, Object> attributeSettings = JSONUtils.getObjectOrNull(attributes, attribute.getName());
             if (attributeSettings != null) {
@@ -155,6 +175,9 @@ public class StreamMappingContainer implements DBPNamedObject, DBPImageProvider 
             attributesSettings.put(attribute.getName(), attributeSettings);
         }
         containerSettings.put("attributes", attributesSettings);
+        if (targetName != null) {
+            containerSettings.put("targetName", targetName);
+        }
     }
 }
 

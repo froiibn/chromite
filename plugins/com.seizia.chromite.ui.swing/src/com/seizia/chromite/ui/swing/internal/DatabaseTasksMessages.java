@@ -97,6 +97,7 @@ public class DatabaseTasksMessages extends NLS {
     public static String tasks_save_tip;
     public static String tasks_save_title;
     public static String tasks_save_filter;
+    public static String tasks_save_parameter;
     public static String tasks_name;
     public static String tasks_saving;
     public static String tasks_saved;

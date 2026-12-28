@@ -40,10 +40,20 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-21 Chromite: writeBinaryText 추가. TXT 내보내기가 이진 LOB 열의 너비를 바이트 수가 아니라 LOB 인코딩으로 쓴 글의 길이로 잼
  *   (결함 673, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB 열 너비와 LOB 글의 역슬래시")
+ * - 2026-12-28 Chromite: getTargetName 추가: 여러 결과를 한 통합 문서에 쓸 때의 시트 이름 (로드맵 8,
+ *   docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  */
 public interface IStreamDataExporterSite {
 
     DBPNamedObject getSource();
+
+    /**
+     * The name the user gave the source in this export, or null.
+     */
+    @Nullable
+    default String getTargetName() {
+        return null;
+    }
 
     DBDDisplayFormat getExportFormat();
 

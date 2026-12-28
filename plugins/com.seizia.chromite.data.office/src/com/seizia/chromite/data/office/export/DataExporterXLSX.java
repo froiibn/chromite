@@ -103,6 +103,7 @@ import java.util.*;
  *   "내보내기가 LOB 값을 놓는 때")
  * - 2026-12-28 Chromite: 시트의 제목과, SQL 시트의 내보낸 시각·연결·행 수(로드맵 8, docs/chromite/swing-data-transfer.md
  *   "읽기 좋은 Excel 파일")
+ * - 2026-12-28 Chromite: 사용자가 원본에 준 이름을 시트 이름으로 씀(로드맵 8, docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -180,6 +181,9 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     private AppendStrategy appendStrategy = AppendStrategy.CREATE_NEW_SHEETS;
     private String exportTableName = WorksheetUtils.DEFAULT_SHEET_NAME;
     private String sheetNamePattern;
+    // The user's name of the source: the sheet gets it instead of a default name
+    @Nullable
+    private String targetName;
     private String title;
     private LocalDateTime exportTime;
     private String connectionName;
@@ -410,6 +414,10 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
             exportTableName = DTUtils.getTableName(columns[0].getDataSource(), getSite().getSource(), true,
                 WorksheetUtils.DEFAULT_SHEET_NAME);
         }
+        targetName = getSite().getTargetName();
+        if (targetName != null) {
+            exportTableName = targetName;
+        }
     }
 
     private void printHeader(DBCResultSet resultSet, Worksheet wsh) throws DBException {
@@ -524,7 +532,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         } else {
             if (CommonUtils.isNotEmpty(sheetNamePattern)) {
                 sheet = wb.createSheet(resolveSheetName());
-            } else if (CommonUtils.toBoolean(getSite().getProperties().get(PROP_USE_DEFAULT_SPREADSHEET_NAMES), true)) {
+            } else if (targetName == null && CommonUtils.toBoolean(getSite().getProperties().get(PROP_USE_DEFAULT_SPREADSHEET_NAMES), true)) {
                 sheet = wb.createSheet();
             } else {
                 sheet = wb.createSheet(WorksheetUtils.makeUniqueSheetName(wb, exportTableName));

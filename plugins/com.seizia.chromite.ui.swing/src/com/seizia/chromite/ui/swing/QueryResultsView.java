@@ -135,6 +135,8 @@ import java.util.function.IntConsumer;
  * - 2026-12-28 Messages에 밀린 글을 한 번에 넣음({@link TextPaneAppender}): 문장이 많은 스크립트에서 화면이 멈췄다 (작업 1052,
  *   docs/chromite/swing-frontend.md "Results / Messages")
  * - 2026-12-28 {@link #markPlanUnread}의 점을 직접 친 EXPLAIN의 계획에도 씀. 예상 계획일 수 있어 도구 설명에서 "실제"를 뺌 (작업 1130)
+ * - 2026-12-28 "Export Data…"에 이 창의 다시 읽을 수 있는 결과를 탭 이름과 함께 넘김 (로드맵 8,
+ *   docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  */
 final class QueryResultsView {
 
@@ -328,6 +330,21 @@ final class QueryResultsView {
         @Override
         public void readFinished(@NotNull AbstractJob job, boolean failed, boolean canceled) {
             listener.resultReadFinished(job, failed, canceled);
+        }
+
+        @NotNull
+        @Override
+        public List<DataExportWizard.ResultSource> getExportResults() {
+            List<DataExportWizard.ResultSource> results = new ArrayList<>();
+            for (List<ResultTab> list : List.of(currentTabs, pinnedTabs)) {
+                for (ResultTab tab : list) {
+                    DataExportWizard.ResultSource source = tab.viewer.getExportSource(getTitle(tab));
+                    if (source != null) {
+                        results.add(source);
+                    }
+                }
+            }
+            return results;
         }
 
         @Override
