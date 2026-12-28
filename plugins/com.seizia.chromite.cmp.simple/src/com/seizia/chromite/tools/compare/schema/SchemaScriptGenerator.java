@@ -2954,7 +2954,7 @@ public final class SchemaScriptGenerator {
     @NotNull
     private String getTargetType(@NotNull DBSEntityAttribute sourceColumn) throws DBException {
         if (!result.isSameDialect()) {
-            return DBStructUtils.mapTargetDataType(result.getTarget(), sourceColumn, true);
+            return SchemaComparer.mapType(monitor, result.getTarget(), sourceColumn);
         }
         if (SchemaComparer.isMariaDBJson(monitor, sourceColumn)) {
             return SchemaComparer.TYPE_JSON;
