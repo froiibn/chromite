@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -63,6 +64,7 @@ import java.util.Date;
  *   docs/chromite/mysql-zero-dates.md).
  * - 2026-12-28 옵션에 타임스탬프의 시간대가 있으면 TIMESTAMP에 입력한 {@code 2026-06-01T10:20:30}도 그 시간대의 시각으로 읽음
  *   ({@link #getTypedZone}, 작업 977, docs/chromite/date-input.md "순간을 담는 열").
+ * - 2026-12-28 파일과 글 열의 글도 그렇게 읽음({@link #getTextZone}, 같은 작업). 그 시간대로 내보낸 파일이 다른 시각으로 들어갔다.
  */
 public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
@@ -169,6 +171,15 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
     protected ZoneId getTypedZone(@NotNull DBSTypedObject type) {
         return MySQLConstants.TYPE_TIMESTAMP.equalsIgnoreCase(type.getTypeName())
             && getFormatter(type) instanceof DateTimeDataFormatter formatter ? formatter.getZone() : null;
+    }
+
+    @Nullable
+    @Override
+    public ZoneId getTextZone(@NotNull DBSTypedObject type, @Nullable ZoneId fileZone) {
+        if (!MySQLConstants.TYPE_TIMESTAMP.equalsIgnoreCase(type.getTypeName())) {
+            return null;
+        }
+        return fileZone == null ? InstantReader.getOptionsZone(formatSettings) : fileZone;
     }
 
     @Override

@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
@@ -38,6 +39,12 @@ import java.util.Map;
 
 /**
  * Abstract stream importer
+ *
+ * 설계: 대상 열을 알아야 파일의 글을 읽을 수 있으므로, 가져오기가 시작할 때 소비자의 짝지은 열을 보고 읽는 방법을 정한다.
+ *
+ * 변경 이력:
+ * - 2026-12-28 파일의 시간대를 고르지 않았으면 순간을 담는 열의 시간대는 소비자가 정함 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
+ * - 2026-12-28 고른 시간대는 파일에 적힌 시각의 시간대이고, 앱의 시간대와 다르면 작업 로그에 한 번 적음 (같은 작업, "파일의 시간대")
  */
 public abstract class StreamImporterAbstract implements IStreamDataImporter {
 
@@ -94,17 +101,21 @@ public abstract class StreamImporterAbstract implements IStreamDataImporter {
                 tsZoneId = ZoneId.of(zoneId);
             }
         }
-        if (tsFormat != null) {
-            resultSet.setDateTimeFormat(tsFormat, tsZoneId);
-        }
+        resultSet.setDateTimeFormat(tsFormat, tsZoneId);
 
         // Try to find source/target attributes
         // Modify source data type and data kind for timestamps and numerics
         // Do it only for valid String mappings
         if (consumer instanceof DatabaseTransferConsumer) {
+            boolean hasTimes = false;
             for (DatabaseTransferConsumer.ColumnMapping cm : ((DatabaseTransferConsumer) consumer).getColumnMappings()) {
                 if (cm == null) {
                     continue;
+                }
+                if (tsZoneId != null && cm.targetValueHandler instanceof DBDInstantValueHandler handler) {
+                    // The settings name the zone of the times in the file
+                    cm.textZone = handler.getTextZone(
+                        cm.targetAttr.getTarget() == null ? cm.targetAttr.getSource() : cm.targetAttr.getTarget(), tsZoneId);
                 }
                 for (StreamDataImporterColumnInfo attributeMapping : resultSet.getAttributeMappings()) {
                     if (cm.targetAttr.getMappingType().isValid()) {
@@ -114,15 +125,26 @@ public abstract class StreamImporterAbstract implements IStreamDataImporter {
                             if (targetAttr != null) {
                                 switch (targetAttr.getDataKind()) {
                                     case DATETIME:
+                                        hasTimes = true;
+                                        attributeMapping.setDataKind(targetAttr.getDataKind());
+                                        break;
                                     case NUMERIC:
                                     case BOOLEAN:
                                         attributeMapping.setDataKind(targetAttr.getDataKind());
                                         break;
                                 }
+                                if (cm.textZone != null) {
+                                    resultSet.setWallTimeColumn(attributeMapping);
+                                }
                             }
                         }
                     }
                 }
+            }
+            if (hasTimes && tsZoneId != null && !tsZoneId.equals(ZoneId.systemDefault())) {
+                // A saved task may count on the result of before
+                log.info("The times without an offset in the file are read in the time zone " + tsZoneId
+                    + ". Versions up to 26.4.4 moved them from the time zone of the application to this one");
             }
             Object targetObject = consumer.getTargetObject();
             if (targetObject instanceof DBSEntity) {

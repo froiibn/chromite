@@ -54,14 +54,9 @@ class StreamTransferResultSetTest extends ChromiteUnitTest {
     }
 
     @Test
-    void localDateTimeIsShiftedToTargetZone() throws Exception {
-        ZoneId targetZone = ZoneId.of("UTC");
-        Object value = convert(DEFAULT_FORMAT, targetZone, "2024-03-05 10:15:30");
-        LocalDateTime expected = LocalDateTime.of(2024, 3, 5, 10, 15, 30)
-            .atZone(ZoneId.systemDefault())
-            .withZoneSameInstant(targetZone)
-            .toLocalDateTime();
-        Assertions.assertEquals(Timestamp.valueOf(expected), value);
+    void localDateTimeIsReadInTheZoneOfTheFile() throws Exception {
+        Object value = convert(DEFAULT_FORMAT, ZoneId.of("UTC"), "2024-03-05 10:15:30");
+        Assertions.assertEquals(Timestamp.from(Instant.parse("2024-03-05T10:15:30Z")), value);
     }
 
     @Test

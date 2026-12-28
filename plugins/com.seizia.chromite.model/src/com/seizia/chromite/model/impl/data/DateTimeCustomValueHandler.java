@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandlerConfigurable;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -58,7 +59,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: 순간을 담는 열에 입력한 시간대 없는 글을 앱이 정한 시간대로 읽음. 서버마다 다른 순간이 되었다 (작업 977, 같은 문서
  *   "순간을 담는 열")
  */
-public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable {
+public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable, DBDInstantValueHandler {
 
     // Hours and minutes, maybe seconds, a fraction, AM or PM and an offset. Possessive, so that thousands of blanks are read once
     private static final Pattern TIME_OF_DAY = Pattern.compile(
@@ -135,6 +136,7 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
      * the OffsetDateTime of a driver: java.util.Date has others before 1900.
      */
     @Nullable
+    @Override
     public OffsetDateTime toInstant(@NotNull LocalDateTime wallTime, @NotNull ZoneId zone) {
         return InstantReader.toInstant(wallTime, zone) == null ? null : wallTime.atZone(zone).toOffsetDateTime();
     }
@@ -148,6 +150,16 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
     @Nullable
     protected ZoneId getTypedZone(@NotNull DBSTypedObject type) {
         return isInstant(type) ? InstantReader.getShownZone(getFormatter(type)) : null;
+    }
+
+    @Nullable
+    @Override
+    public ZoneId getTextZone(@NotNull DBSTypedObject type, @Nullable ZoneId fileZone) {
+        if (!isInstant(type)) {
+            return null;
+        }
+        ZoneId zone = fileZone == null ? InstantReader.getOptionsZone(formatSettings) : fileZone;
+        return zone == null ? ZoneId.systemDefault() : zone;
     }
 
     /**
