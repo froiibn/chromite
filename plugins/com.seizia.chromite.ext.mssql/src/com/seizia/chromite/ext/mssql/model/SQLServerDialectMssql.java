@@ -81,6 +81,8 @@ import java.util.regex.Pattern;
  *   server. No driver matched the check for Fabric (task 954, docs/chromite/sqlserver-server-kind.md).
  * - 2026-12-28 Chromite: {@link #readServerSessionId}: the first session asks what the server is before it reads the number
  *   (task 1038, docs/chromite/sqlserver-server-kind.md).
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: a CHAR(5) of SQLite, which pads nothing, becomes nvarchar(5)
+ *   (task 1060, docs/chromite/sqlite-text-length.md).
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -330,9 +332,9 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
             return SQLServerConstants.TYPE_VARBINARY + MAX_LENGTH_MODIFIER;
         }
         if (sourceTypedObject.getDataKind() == DBPDataKind.STRING) {
-            boolean fixedLength = typeID == Types.CHAR || typeID == Types.NCHAR
-                || typeName.equals(SQLServerConstants.TYPE_CHAR) || typeName.equals(SQLServerConstants.TYPE_NCHAR)
-                || typeName.equals("bpchar") || typeName.equals("character");
+            boolean fixedLength = typeID == Types.CHAR || typeID == Types.NCHAR || typeID != Types.VARCHAR
+                && (typeName.equals(SQLServerConstants.TYPE_CHAR) || typeName.equals(SQLServerConstants.TYPE_NCHAR)
+                || typeName.equals("bpchar") || typeName.equals("character"));
             long maxLength = sourceTypedObject.getMaxLength();
             if (maxLength > 0 && maxLength <= MAX_NCHAR_LENGTH) {
                 return (fixedLength ? SQLServerConstants.TYPE_NCHAR : SQLServerConstants.TYPE_NVARCHAR) + "(" + maxLength + ")";

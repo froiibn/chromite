@@ -122,12 +122,17 @@ import java.util.Set;
  *   primary key, under a view and marks the view INVALID; {@code CREATE OR REPLACE VIEW} makes it VALID again (checked on
  *   23.26). Schema Compare dropped such a view before the table change and lost the target's grants on it
  *   (defect 604, docs/chromite/schema-compare.md "뷰 바꾸기").
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: a text of SQLite becomes VARCHAR2 only when any text of its length
+ *   fits the bytes of VARCHAR2 (task 1060, docs/chromite/sqlite-text-length.md).
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
     private static final Log log = Log.getLog(OracleSQLDialect.class);
 
+    private static final String SQLITE_DIALECT_ID = "sqlite"; //$NON-NLS-1$
+    // In AL32UTF8
+    private static final int MAX_CHARACTER_BYTES = 4;
     // A PL/SQL call: a SELECT of the function would itself begin a transaction in a SERIALIZABLE session
     private static final String TRANSACTION_PROBE = "BEGIN ? := DBMS_TRANSACTION.LOCAL_TRANSACTION_ID; END;"; //$NON-NLS-1$
     // A PL/SQL call for the same reason (SELECT … FROM dual began one in a SERIALIZABLE session on the test server)
@@ -798,7 +803,9 @@ public class OracleSQLDialect extends JDBCSQLDialect
         }
         if (localDataType == null && sourceTypedObject.getDataKind() == DBPDataKind.STRING) {
             long maxLength = sourceTypedObject.getMaxLength();
-            if (maxLength <= 0 || maxLength > maxVarchar2Length) {
+            // VARCHAR2(4000 CHAR) still holds 4000 bytes at most. The columns of the servers keep VARCHAR2, for its indexes
+            long neededLength = SQLITE_DIALECT_ID.equals(sourceDialect.getDialectId()) ? maxLength * MAX_CHARACTER_BYTES : maxLength;
+            if (maxLength <= 0 || neededLength > maxVarchar2Length) {
                 localDataType = OracleConstants.TYPE_CLOB;
             } else {
                 // Lengths of other databases count characters, VARCHAR2(n) counts bytes with the default

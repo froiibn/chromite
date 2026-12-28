@@ -50,6 +50,8 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-12-27 Chromite: 정렬 규칙을 고르게 하는 대상({@link DBSCollationProvider})이 아니어도 원본과 같은 종류면 원본의 것을 새 열에 줌
  *   ({@link #getSameTypeCollation}, 작업 885, docs/chromite/swing-data-transfer.md "새 열의 문자 집합과 정렬 규칙")
+ * - 2026-12-28 Chromite: 새 열의 형식을 대응을 정할 때 한 번 구함({@link #updateMappingType}): 넓은 SQLite 테이블의 키를 화면 스레드에서 읽지 않음
+ *   (작업 1060, docs/chromite/sqlite-text-length.md)
  */
 public class DatabaseMappingAttribute implements DatabaseMappingObject {
 
@@ -264,6 +266,9 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
                     targetDataSource,
                     targetName,
                     DBUtils.isQuotedIdentifier(targetDataSource, targetName) || isSkipNameTransformation());
+                // The type may depend on the keys of the source table. They are read and kept here, not on the UI thread, where
+                // the wizards show the type
+                getTargetType(targetDataSource, true);
             }
         } else if (mappingType == DatabaseMappingType.unspecified && source != null && targetName != null) {
             String sourceLabelOrName = getSourceLabelOrName(source, false, updateAttributesNames);
