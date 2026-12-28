@@ -4475,7 +4475,24 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 확인: 위 표의 여섯 DB는 빌드한 앱에서 실행기로 불렀다(자동 커밋). SQLite는 수동 커밋과 끊긴 연결에서도 불렀다. H2는 드라이버만 따로 불러 확인했고 앱에서는 확인하지 못했다.
 - 남은 것: `exportData`와 `changeSchema`는 두 번째 문장을 확인 질문 뒤에 거절한다. `validateSql`은 여러 문장이 든 글에 그렇다고 말하지 않는다.
 
+## SQL Server의 기하 열 (작업 1108, 2026-12-28)
+
+- 증상: `geometry`나 `geography` 열에 `insertRows`로 `null`이나 바이트(`0x…`)를 넣으면 실패했다("The conversion from OBJECT to GEOMETRY is unsupported", "The label 0x… is not valid"). `copyTable`은 이 열에 NULL이 있으면
+  실패했다. WKT 글은 전에도 되었다.
+- 원인: 드라이버는 이 두 형식에 자기 번호(-157, -158)를 말하면서 그 번호로는 NULL을 받지 않는다. Agent는 그 번호로 NULL을 묶고, 이진 형식이 아니라고 보아 바이트를 16진수 글로 보냈다.
+- 고침(`AgentValues`): 두 형식을 `hierarchyid`처럼 다룬다. NULL과 바이트는 이진 값으로, 글은 글로 보낸다. SQL Server끼리의 복사는 SRID, Z와 M, 곡선을 지킨다.
+- MySQL과 MariaDB의 기하는 바이트의 형식이 달라 `copyTable`이 WKT로 바꾼다. SRID가 바뀔 값은 데이터 전송과 같은 규칙으로 거절한다(`SQLServerSpatialValueHandler.checkSRID`, [swing-data-transfer.md](swing-data-transfer.md)
+  "SQL Server의 기하 열"). 한 행이라도 거절하면 아무 행도 쓰지 않는다: `Row 2: Value [POINT (1 2)] of the SRID 4269 can't be stored in column 'g' (geography): it would get the SRID 4326. No row was written.`
+- `hierarchyid` 열에 빈 글을 넣으면 루트(`/`)로 저장되었다. 이제 서버가 거절한다.
+- 확인: SQL Server 2022에서 `insertRows`, `updateRows`, `importCsv`, `copyTable`(있는 테이블, 새 테이블). 원본은 SQL Server, MariaDB(SRID 0, 4326, 4269), MySQL(SRID 4326, `point`와 `geometrycollection` 열).
+- 남은 것
+  - `copyTable`의 `createTarget`은 MySQL과 MariaDB의 기하 열을 SQL Server에 `VARBINARY(MAX)`로 만든다. 기하로 옮기려면 테이블을 먼저 만든다.
+  - MySQL과 MariaDB의 기하 열에 `insertRows`로 WKT를 넣으면 서버가 거절한다. `runSql`에서 `ST_GeomFromText`를 쓴다.
+  - 열의 `REF_SYSTEM_ID`나 `SRID`는 보지 않고 값의 SRID만 본다.
+
 ## 변경 이력
+- 2026-12-28 작업 1108(`chromite/task-1108-agent-geometry`): SQL Server의 `geometry`·`geography` 열에 NULL과 바이트를 넣고, MySQL과 MariaDB의 기하를 옮김(위 "SQL Server의 기하 열").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, `hierarchyid` 열의 빈 글.
 - 2026-12-28 작업 1109(`chromite/task-1109-agent-one-statement`): 드라이버가 첫 문장의 결과만 주는 DB에서 여러 문장이 든 `runSql`·`runLibraryQuery`를 거절함(위 "한 글에 든 여러 문장").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite, H2 등 여러 결과를 지원하지 않는 드라이버에서 `runSql`과 `runLibraryQuery`.
 - 2026-12-28 작업 1077(`chromite/task-1077-agent-alter-type`): `alterColumnType`이 호출에 없는 열의 성질을 지키거나 거절함(위 "열 형식 바꾸기"). Oracle 길이의 단위를

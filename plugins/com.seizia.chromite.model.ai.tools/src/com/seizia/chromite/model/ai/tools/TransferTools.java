@@ -28,6 +28,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
@@ -48,6 +49,7 @@ import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
+import org.jkiss.utils.CommonUtils;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -143,6 +145,8 @@ import java.util.Set;
  * - 2026-12-28 {@code importCsv}와 {@code copyTable}이 서버가 말없이 바꿔 저장한 값을 거절함({@link #insertChecked},
  *   {@link AgentValues#checkTextLength}): strict가 아닌 MySQL·MariaDB에서 잘린 글과 999.99가 된 수를 성공이라고 답했다 (작업 1067,
  *   docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
+ * - 2026-12-28 {@code copyTable}이 MySQL과 MariaDB의 기하를 SQL Server의 {@code geometry}·{@code geography} 열로 옮김 (작업 1108, docs/chromite/ai-agent.md
+ *   "SQL Server의 기하 열")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -685,6 +689,8 @@ public class TransferTools extends AgentTool
         List<List<Object>> rows = new ArrayList<>();
         // The columns whose texts the source fills up with spaces
         Set<Integer> paddedColumns = new HashSet<>();
+        // The geometries of MySQL and MariaDB
+        Set<Integer> spatialColumns = new HashSet<>();
         boolean[] truncated = new boolean[1];
         AgentSql.run(context.getMonitor(), source, AgentArgs.getString(args, "sourceDatabase"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName sourceQName = AgentNames.resolve(connection, sourceFamily, sourceTable);
@@ -704,6 +710,10 @@ public class TransferTools extends AgentTool
                         int type = meta.getColumnType(i);
                         if ((type == Types.CHAR || type == Types.NCHAR) && !(sourceDs instanceof SQLiteDataSource)) {
                             paddedColumns.add(i - 1);
+                        }
+                        if ((sourceFamily == DbFamily.MYSQL || sourceFamily == DbFamily.MARIADB)
+                            && MySQLUtils.isSpatialDataType(CommonUtils.notEmpty(meta.getColumnTypeName(i)))) {
+                            spatialColumns.add(i - 1);
                         }
                         createColumns.add(DBUtils.getQuotedIdentifier(targetDs, meta.getColumnName(i)) + " " +
                             (declaredType != null ? declaredType : targetType(meta, i, sourceFamily, targetFamily)) +
@@ -762,6 +772,15 @@ public class TransferTools extends AgentTool
                 List<String> targetColumns = new ArrayList<>();
                 for (String column : columnNames) {
                     targetColumns.add(columns.column(column));
+                }
+                for (int i : spatialColumns) {
+                    String column = targetColumns.get(i);
+                    String spatial = columns.type(column).spatial();
+                    for (int r = 0; spatial != null && r < rows.size(); r++) {
+                        if (rows.get(r).get(i) instanceof byte[] bytes) {
+                            rows.get(r).set(i, AgentValues.getSpatialText(bytes, column, spatial, r + 1));
+                        }
+                    }
                 }
                 return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, name, columns, targetColumns, rows, paddedColumns, false);
             });
