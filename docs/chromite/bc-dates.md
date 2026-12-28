@@ -64,6 +64,22 @@ PostgreSQL과 Oracle에 숫자가 같은 기원전과 서기 행(44년, 1년)을
 | `0044-03-15 BC`를 `insertRows` | PostgreSQL `date`: 서기, 그 밖: 오류 | 기원전 |
 | `exportData`와 `importCsv`, `copyTable` | 서기나 오류 | 원본과 같음 |
 
+## 쿼리 매개변수
+
+Query Library와 기록에서 연 실행의 Date, Date and time 매개변수도 기원전 날짜를 `0044-03-15 BC`, `0044-03-15 10:20 BC`로 쓰고 읽는다. 전에는 Date가 ISO의 `-0043-03-15`를 받았고(Date and time은 기원전을 받지 않음), 달력 단추와 SQL 글자, 많은 드라이버가 그것을 서기 44년으로 바꿨다.
+
+| `-0043-03-15`, 이제 `0044-03-15 BC`를 준 곳 | 전 | 후 |
+|---|---|---|
+| 달력 단추를 열고 확인 | `0044-03-15` | `0044-03-15 BC` |
+| PostgreSQL에 묶은 값 | `date`를 기대하는 자리만 기원전, `:d + 1`과 `date_trunc('month', :d)`는 서기 | 기원전 |
+| 저장된 내보내기 작업의 SQL 글자 | 서기(SQLite만 기원전) | PostgreSQL `DATE '0044-03-15 BC'`, Oracle `DATE '-0044-03-15'` |
+| MySQL, MariaDB, SQL Server에 묶은 값 | 서기(SQL Server는 하루 전인 3월 14일) | 거절 |
+
+- **읽는 규칙은 하나다:** `DateTimeDataFormatter.toIsoText`를 매개변수(`QueryLibraryParameter`), `runLibraryQuery`(`LibraryTools`), 행을 쓰는 Agent 도구(`AgentValues`)가 함께 쓴다. 부호가 있는 연도와 0년은 거절한다. `-0044`는 Oracle 리터럴에서 기원전 44년, ISO 8601에서 45년이고 0년은 ISO에만 있다. 저장된 기본값, 마지막 값, 예약, 기록에 그런 글이 있으면 실행할 때 고쳐 쓰라는 오류가 된다.
+- **기원전 날짜는 PostgreSQL, Oracle, SQLite에만 보낸다**(`QueryParameterBinder.isUsableBC`, `AgentValues.bindDate`). 열이 없는 값이라 `DBSAttributeValueGuard`가 막지 못하고, 드라이버는 대개 시대를 버린다. H2처럼 기원전이 있는 다른 DB도 확인하지 않았으므로 거절한다. 스크립트의 첫 문장을 보내기 전에 거절한다.
+- Oracle에 없는 윤일(기원전 5년 2월 29일)도 거절한다. Oracle에만 있는 기원전 4년 2월 29일은 `java.time`에 없는 날이라 쓸 수 없다.
+- 평범한 쿼리 창의 `:name`은 사용자가 쓴 SQL 글자라 바뀌지 않는다.
+
 ## 결정
 
 - **시대는 형식 뒤에 붙인다.** 사용자가 정한 형식을 바꾸지 않아도 되고, 시간대나 오전·오후로 끝나는 형식에서도 같다. PostgreSQL이 쓰는 모양이기도 하다.
@@ -121,6 +137,7 @@ ISO 형식 옵션(기본으로 켜짐)은 날짜와 시각을 UTC의 순간으�
 
 ## 변경 이력
 
+- 2026-12-28: 쿼리 매개변수의 기원전 날짜가 서기 날짜가 되지 않음(작업 1035, "쿼리 매개변수"). 0년은 Agent 도구에서도 거절한다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜 매개변수가 있는 Query Library 실행·예약·기록 실행, 저장된 내보내기 작업, `runLibraryQuery`, 날짜 열에 쓰는 Agent 도구.
 - 2026-12-28: JSON과 소스 코드 내보내기의 ISO 형식이 1582년 전의 날짜와 기원전 연도를 맞게 씀(작업 1033, "JSON과 소스 코드의 ISO 형식"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 옛 날짜가 있는 결과의 JSON·소스 코드 내보내기, Agent의 `exportData`.
 - 2026-12-28: Oracle의 모든 날짜 열이 1582년 10월 5~14일을 거절함(작업 983, "다른 달력의 날짜"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28: 대상의 달력이 다르게 세는 날짜를 거절함(작업 968, "다른 달력의 날짜"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL, MariaDB, SQL Server, Oracle의 날짜 열에 쓰는 칸 편집, 테이블 복사, CSV 가져오기.

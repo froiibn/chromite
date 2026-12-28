@@ -42,7 +42,8 @@ import java.util.Map;
  * 설계: 매개변수 자체는 SQL에서 찾는다(실행할 때는 모델의 파서, {@link QueryParameterBinder}). 정의는 그 이름에 붙는 부가 정보이고
  * 쿼리 파일 머리말({@code -- @param})에 저장한다({@link QueryLibraryFile}). 정의가 없는 매개변수는 형식 {@link Type#TEXT}로 묻는다.
  * 값은 대화상자와 파일에서 모두 문자열이고, 바인딩할 때 {@link #toJdbcValue}로 형식에 맞는 Java 값으로 바꾼다.
- * 날짜는 ISO 형식({@code 2026-11-06}, {@code 2026-11-06 08:30[:00[.5]]})만 받는다(지역 형식에 따라 달라지지 않게).
+ * 날짜는 ISO 형식({@code 2026-11-06}, {@code 2026-11-06 08:30[:00[.5]]})만 받는다(지역 형식에 따라 달라지지 않게). 기원전 연도는 앱의 다른
+ * 곳처럼 {@code 0044-03-15 BC}로 쓰고 읽는다: 부호가 있는 연도는 ISO와 Oracle에서 다른 해라 거절한다.
  *
  * 변경 이력:
  * - 2026-11-06 Query Library: 최초 작성 (docs/chromite/swing-query-library.md "매개변수")
@@ -56,6 +57,8 @@ import java.util.Map;
  * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각을 옮기지 않음 (작업 1008, docs/chromite/missing-times.md)
  * - 2026-12-28 날짜와 시각에 소수 초를 받음: {@code runLibraryQuery}는 받는데 대화상자는 거절했다 (작업 1017,
  *   docs/chromite/swing-query-library.md "정의 (Parameters…)")
+ * - 2026-12-28 기원전 날짜를 {@code 0044-03-15 BC}로 쓰고 읽음: {@code -0043-03-15}를 받아 달력과 SQL 글자가 서기 44년으로 바꿨다
+ *   (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  */
 final class QueryLibraryParameter {
 
@@ -103,7 +106,7 @@ final class QueryLibraryParameter {
     // The smart resolver accepts 24:00 (the next day's 00:00), but also moves a missing day to the month's last one:
     // toJdbcValue checks the date by itself
     private static final DateTimeFormatter DATE_TIME_FORMAT = new DateTimeFormatterBuilder()
-        .appendPattern("yyyy-MM-dd") //$NON-NLS-1$
+        .appendPattern("uuuu-MM-dd") //$NON-NLS-1$
         .optionalStart().appendPattern("[ ]['T']HH:mm") //$NON-NLS-1$
         .optionalStart().appendPattern(":ss").appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true).optionalEnd() //$NON-NLS-1$
         .optionalEnd()
@@ -111,6 +114,8 @@ final class QueryLibraryParameter {
         .parseDefaulting(ChronoField.MINUTE_OF_HOUR, 0)
         .parseDefaulting(ChronoField.SECOND_OF_MINUTE, 0)
         .toFormatter(Locale.ROOT);
+    // The letter y is the year of the era
+    private static final DateTimeFormatter PICKED_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT); //$NON-NLS-1$
     private static final DateTimeFormatter PICKED_DATE_TIME_FORMAT = new DateTimeFormatterBuilder()
         .appendPattern("yyyy-MM-dd HH:mm:ss") //$NON-NLS-1$
         .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
@@ -294,7 +299,7 @@ final class QueryLibraryParameter {
             }
             case DATE -> {
                 try {
-                    LocalDate date = LocalDate.parse(text);
+                    LocalDate date = LocalDate.parse(toIsoText(text));
                     yield DateTimeDataFormatter.isInJavaCalendar(date) ? java.sql.Date.valueOf(date) : date;
                 } catch (DateTimeParseException e) {
                     throw new IllegalArgumentException(NLS.bind(ToolsMessages.param_error_date, value));
@@ -303,8 +308,9 @@ final class QueryLibraryParameter {
             case DATETIME -> {
                 try {
                     // The leading date, as strict as the DATE type
-                    DateTimeFormatter.ISO_LOCAL_DATE.parse(text, new ParsePosition(0));
-                    LocalDateTime dateTime = LocalDateTime.parse(text, DATE_TIME_FORMAT);
+                    String isoText = toIsoText(text);
+                    DateTimeFormatter.ISO_LOCAL_DATE.parse(isoText, new ParsePosition(0));
+                    LocalDateTime dateTime = LocalDateTime.parse(isoText, DATE_TIME_FORMAT);
                     yield DateTimeDataFormatter.isInJavaCalendar(dateTime) ? java.sql.Timestamp.valueOf(dateTime) : dateTime;
                 } catch (DateTimeParseException e) {
                     throw new IllegalArgumentException(NLS.bind(ToolsMessages.param_error_datetime, value));
@@ -319,14 +325,27 @@ final class QueryLibraryParameter {
         };
     }
 
+    @NotNull
+    private static String toIsoText(@NotNull String text) {
+        try {
+            return DateTimeDataFormatter.toIsoText(text);
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException(NLS.bind(ToolsMessages.param_error_era, text));
+        }
+    }
+
     /**
-     * The text of a picked date ({@link java.sql.Date}) or date and time ({@link java.sql.Timestamp}) that
-     * {@link #toJdbcValue} reads.
+     * The text of a date that {@link #toJdbcValue} reads: of a value of it, or of a picked one ({@link java.sql.Date},
+     * {@link java.sql.Timestamp}).
      */
     @NotNull
     static String formatDate(@NotNull Object date) {
-        return date instanceof java.sql.Timestamp timestamp ? timestamp.toLocalDateTime().format(PICKED_DATE_TIME_FORMAT)
-            : date instanceof LocalDateTime dateTime ? dateTime.format(PICKED_DATE_TIME_FORMAT)
-            : date instanceof java.sql.Date day ? day.toLocalDate().toString() : date.toString();
+        String text = switch (date) {
+            case java.sql.Timestamp timestamp -> DateTimeDataFormatter.toLocalDateTime(timestamp).format(PICKED_DATE_TIME_FORMAT);
+            case LocalDateTime dateTime -> dateTime.format(PICKED_DATE_TIME_FORMAT);
+            case java.sql.Date day -> DateTimeDataFormatter.toLocalDateTime(day).format(PICKED_DATE_FORMAT);
+            default -> ((LocalDate) date).format(PICKED_DATE_FORMAT);
+        };
+        return DateTimeDataFormatter.isBC(date) ? text + DateTimeDataFormatter.BC_SUFFIX : text;
     }
 }

@@ -22,6 +22,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.oracle.data.OracleTimestampConverter;
+import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreParameterTypes;
 import com.seizia.chromite.ext.sqlite.SQLiteUtils;
@@ -38,6 +40,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.impl.SimpleTypedObject;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCPreparedStatementImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLParametersProviderBase;
@@ -144,6 +147,8 @@ import java.util.function.Supplier;
  *   리터럴로 저장함 (작업 895, docs/chromite/swing-database-tasks.md "작업 변수")
  * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각을 옮기지 않음 (작업 1008, docs/chromite/missing-times.md)
  * - 2026-12-28 SQLite에 날짜를 밀리초 대신 SQLite의 글로 보냄: 글로 담긴 날짜를 찾지 못했다 (작업 1017, docs/chromite/sqlite-date-text.md)
+ * - 2026-12-28 기원전 날짜의 SQL 글자가 서기 날짜가 되지 않고, 시대를 지킨다고 확인한 DB에만 보냄
+ *   (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -402,6 +407,10 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     @NotNull
     private static String toDateSql(@NotNull String dialect, @NotNull Object date, boolean withTime) {
         String text = QueryLibraryParameter.formatDate(date);
+        if (dialect.equals("oracle") && DateTimeDataFormatter.isBC(date)) { //$NON-NLS-1$
+            // Its literals have a sign and no year 0: 44 BC is -0044
+            text = "-" + text.substring(0, text.length() - DateTimeDataFormatter.BC_SUFFIX.length()); //$NON-NLS-1$
+        }
         return switch (dialect) {
             // It has no date literal; the T makes the text mean the same under every DATEFORMAT
             case "sqlserver" -> "CAST('" + text.replace(' ', 'T') + "' AS " + (withTime ? "datetime2" : "date") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
@@ -447,6 +456,12 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
                 } catch (IllegalArgumentException e) {
                     throw new DBException(NLS.bind(ToolsMessages.param_error_value, marker.text(), ErrorText.describeLine(e)));
                 }
+                if (boundValue != null && DateTimeDataFormatter.isBC(boundValue) && !isUsableBC(query.getDataSource(), boundValue)) {
+                    throw new DBException(NLS.bind(
+                        ToolsMessages.param_error_value,
+                        marker.text(),
+                        NLS.bind(ToolsMessages.param_error_date_database, value)));
+                }
                 boundValues.add(boundValue);
                 boundTypes.add(type);
                 newText.append('?');
@@ -462,6 +477,15 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
             rewritten.setData(new BoundValues(boundValues, boundTypes, namedText.toString(), List.copyOf(boundParameters.values())));
         }
         return rewritten;
+    }
+
+    /**
+     * Whether a date BC stays the same day on its way to the server. Most drivers drop the era or have no such years, so only the
+     * databases that are known to keep it get one.
+     */
+    private static boolean isUsableBC(@Nullable DBPDataSource dataSource, @NotNull Object value) {
+        return dataSource instanceof PostgreDataSource || dataSource instanceof SQLiteDataSource
+            || dataSource instanceof OracleDataSource && OracleTimestampConverter.isOracleDate(value, Types.TIMESTAMP);
     }
 
     /**

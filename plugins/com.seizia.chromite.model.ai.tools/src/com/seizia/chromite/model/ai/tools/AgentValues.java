@@ -60,7 +60,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.time.format.DateTimeParseException;
 import java.time.temporal.Temporal;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
@@ -96,8 +95,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 참거짓 열에 주는 글자를 앱의 다른 곳처럼 읽고({@link DBValueFormatting#parseBoolean}) 다른 글자는 거절함: 거짓으로 넣었다.
  *   MySQL·MariaDB의 BIT(1)에 0과 1이 아닌 수도 거절함 (작업 946, docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자")
- * - 2026-12-28 {@code 0044-03-15 BC}를 기원전 날짜로 읽고 다른 모양의 기원전 연도는 거절함({@link #toIsoDate}): 날짜 열에서는 BC를 버려
- *   서기 행을 고치고 지웠다. Oracle의 날짜 키가 행을 찾음({@link #bindTimestamp}): 언제나 0행이었다 (작업 936,
+ * - 2026-12-28 {@code 0044-03-15 BC}를 기원전 날짜로 읽고 다른 모양의 기원전 연도는 거절함({@link DateTimeDataFormatter#toIsoText}): 날짜 열에서는
+ *   BC를 버려 서기 행을 고치고 지웠다. Oracle의 날짜 키가 행을 찾음({@link #bindTimestamp}): 언제나 0행이었다 (작업 936,
  *   docs/chromite/bc-dates.md "Agent 도구")
  * - 2026-12-28 PostgreSQL {@code timestamptz}에 글이 말하는 순간을 넣음({@link #toOffsetDateTime}). 드라이버가 시간대 없는 형식이라고
  *   하여 {@code 10:20:30Z}가 세션 시간대의 10:20:30이 되었다 (작업 936, docs/chromite/ai-agent.md "시간대가 있는 시각")
@@ -127,6 +126,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/sqlite-date-text.md "쿼리의 날짜 매개변수")
  * - 2026-12-28 SQL Server {@code datetimeoffset}의 1582년 10월도 다른 행의 값일 수 있는 키로 봄({@link #mayBeMoved}) (작업 1028,
  *   docs/chromite/offset-seconds.md)
+ * - 2026-12-28 {@link #bindDate}가 기원전 날짜를 PostgreSQL, Oracle, SQLite에만 보냄: 다른 드라이버는 시대를 버린다. 기원전 연도를 읽는 곳을
+ *   {@link DateTimeDataFormatter#toIsoText}로 옮기고 0년도 거절함 (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  */
 final class AgentValues {
 
@@ -148,9 +149,6 @@ final class AgentValues {
     private static final String HEX_PREFIX = "0x";
     private static final String SQLITE_MAIN = "main";
     private static final Pattern SQLITE_NUMERIC = Pattern.compile("(?i)^(num|dec)");
-    private static final Pattern BC_YEAR = Pattern.compile("(?!0000)\\d{4}-");
-    // BC in another place or form (B.C., BCE), which the parts read after a date would lose
-    private static final Pattern ERA = Pattern.compile("(?i)(?<![a-z])B\\.?C");
 
     /**
      * @param precision  number of bits of a BIT column
@@ -728,7 +726,8 @@ final class AgentValues {
     }
 
     /**
-     * Binds a date of a statement that names no column for it.
+     * Binds a date of a statement that names no column for it. A date BC is refused where it is not known to stay one: many
+     * drivers drop the era.
      *
      * @param value a LocalDate or a LocalDateTime
      */
@@ -749,6 +748,8 @@ final class AgentValues {
             } else {
                 bindOracleTime(statement, index, (LocalDateTime) value);
             }
+        } else if (DateTimeDataFormatter.isBC(value) && family != DbFamily.POSTGRESQL) {
+            throw new DateTimeException("Dates BC can't be used on this database");
         } else if (family == DbFamily.SQLSERVER) {
             SQLServerDateTimeValueHandler.bindWallTime(statement, index, value);
         } else {
@@ -848,26 +849,6 @@ final class AgentValues {
         return text.equalsIgnoreCase(INFINITY) || text.equalsIgnoreCase(NEGATIVE_INFINITY);
     }
 
-    /**
-     * A year BC as java.time has it: 0044-03-15 BC, as {@link AgentJson#dateText} writes it, becomes -0043-03-15. Other forms
-     * of such a year are refused: a year with a sign is 44 BC in an Oracle literal (-0044) and 45 BC in ISO 8601.
-     */
-    @NotNull
-    private static String toIsoDate(@NotNull String text) {
-        int end = text.length() - DateTimeDataFormatter.BC_SUFFIX.length();
-        boolean bc = text.regionMatches(true, end, DateTimeDataFormatter.BC_SUFFIX, 0, DateTimeDataFormatter.BC_SUFFIX.length());
-        String date = bc ? text.substring(0, end).stripTrailing() : text;
-        boolean signed = date.length() > 1 && date.charAt(0) == '-' && Character.isDigit(date.charAt(1));
-        if (signed || ERA.matcher(date).find() || bc && !BC_YEAR.matcher(date).lookingAt()) {
-            throw new DateTimeParseException("A year BC is written as 0044-03-15 BC", text, 0);
-        }
-        if (!bc) {
-            return text;
-        }
-        int year = 1 - Integer.parseInt(date.substring(0, 4));
-        return (year == 0 ? "0000" : String.format("%05d", year)) + date.substring(4);
-    }
-
     @NotNull
     private static ZonedTime parseTime(@NotNull String value, @NotNull ColumnType type) {
         ZonedTime time = parseTime(value);
@@ -883,7 +864,7 @@ final class AgentValues {
      */
     @NotNull
     private static ZonedTime parseTime(@NotNull String value) {
-        String text = toIsoDate(value.trim());
+        String text = DateTimeDataFormatter.toIsoText(value.trim());
         int dateEnd = 0;
         while (dateEnd < text.length() && text.charAt(dateEnd) != ' ' && text.charAt(dateEnd) != 'T') {
             dateEnd++;
