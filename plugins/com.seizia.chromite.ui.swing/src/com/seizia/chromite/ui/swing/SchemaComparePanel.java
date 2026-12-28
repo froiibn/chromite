@@ -113,6 +113,8 @@ import java.util.Objects;
  *   연결 정보인데 데이터 소스인지 물었다 (작업 833, docs/chromite/schema-compare.md "화면")
  * - 2026-12-28 생성 식, CHECK, 테이블 옵션 차이의 이름 (작업 960, docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
  * - 2026-12-28 인덱스 조건 차이의 이름 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
+ * - 2026-12-28 필터나 "테이블과 뷰만 표시" 때문에 비교하지 않은 것을 상태 줄에 알림 (작업 1073, docs/chromite/schema-compare.md
+ *   "읽지 못한 것과 없는 것")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -347,11 +349,26 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         if (compared.getNotComparedCount() > 0) {
             summary = NLS.bind(CompareMessages.compare_summary_not_compared, summary, compared.getNotComparedCount());
         }
+        SchemaCompareResult.LeftOut leftOut = compared.getLeftOut();
+        if (leftOut.filtered() > 0) {
+            summary = NLS.bind(CompareMessages.compare_summary_filtered,
+                new Object[]{summary, leftOut.filtered(), getSideName(leftOut.filteredBySource(), leftOut.filteredByTarget())});
+        }
+        if (leftOut.onlyTablesSource() || leftOut.onlyTablesTarget()) {
+            summary = NLS.bind(CompareMessages.compare_summary_only_tables, summary,
+                getSideName(leftOut.onlyTablesSource(), leftOut.onlyTablesTarget()));
+        }
         statusLabel.setText(summary);
         generateButton.setEnabled(differences > 0);
         if (treeRoot.getChildCount() > 0) {
             tree.setSelectionRow(0);
         }
+    }
+
+    @NotNull
+    private static String getSideName(boolean source, boolean target) {
+        return source && target ? CompareMessages.compare_side_both
+            : source ? CompareMessages.compare_side_source : CompareMessages.compare_side_target;
     }
 
     /**

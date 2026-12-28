@@ -24,6 +24,7 @@ import org.jkiss.code.Nullable;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The result of {@link SchemaComparer#compare}: the differences and what the script generator needs to name target objects.
@@ -33,17 +34,32 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
+ * - 2026-12-28 연결의 설정 때문에 비교하지 않은 것({@link LeftOut}) (작업 1073, docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
  */
 public final class SchemaCompareResult {
+
+    /**
+     * What the settings of the connections left out of the comparison, on both sides.
+     *
+     * @param filtered         objects hidden by a filter
+     * @param filteredBySource whether a filter of the source hid one of them
+     * @param filteredByTarget whether a filter of the target hid one of them
+     * @param onlyTablesSource the source's connection lists only tables and views, so routines and sequences weren't compared
+     * @param onlyTablesTarget the same of the target's connection
+     */
+    public record LeftOut(int filtered, boolean filteredBySource, boolean filteredByTarget, boolean onlyTablesSource, boolean onlyTablesTarget) {
+    }
 
     private final DBSObjectContainer source;
     private final DBSObjectContainer target;
     private final boolean sameDialect;
     private final List<SchemaCompareItem> items;
     private final Map<DBSEntity, DBSEntity> tablePairs;
+    private final Set<DBSEntity> filteredTables;
     private final SchemaNameMapper nameMapper;
     private final int identical;
     private final int notCompared;
+    private final LeftOut leftOut;
 
     SchemaCompareResult(
         @NotNull DBSObjectContainer source,
@@ -51,18 +67,22 @@ public final class SchemaCompareResult {
         boolean sameDialect,
         @NotNull List<SchemaCompareItem> items,
         @NotNull Map<DBSEntity, DBSEntity> tablePairs,
+        @NotNull Set<DBSEntity> filteredTables,
         @NotNull SchemaNameMapper nameMapper,
         int identical,
-        int notCompared
+        int notCompared,
+        @NotNull LeftOut leftOut
     ) {
         this.source = source;
         this.target = target;
         this.sameDialect = sameDialect;
         this.items = items;
         this.tablePairs = tablePairs;
+        this.filteredTables = filteredTables;
         this.nameMapper = nameMapper;
         this.identical = identical;
         this.notCompared = notCompared;
+        this.leftOut = leftOut;
     }
 
     @NotNull
@@ -100,6 +120,13 @@ public final class SchemaCompareResult {
     }
 
     /**
+     * Whether a filter left the table out and the other side isn't known to have it.
+     */
+    boolean isFilteredTable(@NotNull DBSEntity table) {
+        return filteredTables.contains(table);
+    }
+
+    /**
      * Rewrites source definitions for the target (schema and database names).
      */
     @NotNull
@@ -120,5 +147,10 @@ public final class SchemaCompareResult {
      */
     public int getNotComparedCount() {
         return notCompared;
+    }
+
+    @NotNull
+    public LeftOut getLeftOut() {
+        return leftOut;
     }
 }

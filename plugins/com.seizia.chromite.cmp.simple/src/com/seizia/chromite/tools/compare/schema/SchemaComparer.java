@@ -32,8 +32,7 @@ import com.seizia.chromite.model.DBPSystemObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
-import com.seizia.chromite.model.navigator.DBNModel;
-import com.seizia.chromite.model.navigator.DBNNode;
+import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
 import com.seizia.chromite.model.preferences.DBPPropertySource;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
@@ -65,7 +64,6 @@ import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexOrdering;
 import com.seizia.chromite.model.struct.rdb.DBSTrigger;
 import com.seizia.chromite.model.struct.rdb.DBSView;
-import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.ObjectAttributeDescriptor;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
 import com.seizia.chromite.runtime.properties.PropertyCollector;
@@ -227,6 +225,9 @@ import java.util.regex.Pattern;
  * - 2026-12-28 인덱스를 지웠다가 정의로 다시 만들 때 잃는 것과 열 변경을 막는 것을 드라이버에게 물음({@link #getRemakeObstacles},
  *   {@link #getAlterObstacles}) (작업 1040,
  *   docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
+ * - 2026-12-28 컨테이너를 이름으로 다시 찾고({@link SchemaCompareSide}), 어느 한쪽에서 가려진 객체는 비교하지 않음({@link #isLeftOut}). 전에는
+ *   원본에서 읽지 못한 객체가 "대상에만"으로 나와 스크립트가 대상의 것을 지웠다 (작업 1073, docs/chromite/schema-compare.md
+ *   "읽지 못한 것과 없는 것")
  */
 public final class SchemaComparer {
 
@@ -338,6 +339,8 @@ public final class SchemaComparer {
     private final DBRProgressMonitor monitor;
     // The driver properties by class and id: finding them walks all methods of a class, too slow for each column
     private final Map<Class<?>, Map<String, ObjectPropertyDescriptor>> classProperties = new HashMap<>();
+    private final SchemaCompareSide sourceSide;
+    private final SchemaCompareSide targetSide;
     private final DBSObjectContainer source;
     private final DBSObjectContainer target;
     private final boolean sameDialect;
@@ -348,13 +351,22 @@ public final class SchemaComparer {
      * keys: name and input argument types ({@link #readRoutineKeys}).
      */
     private final Map<DBSObject, String> routineKeys = new IdentityHashMap<>();
+    /**
+     * Tables that aren't compared and have no known counterpart ({@link #isLeftOut}).
+     */
+    private final Set<DBSEntity> filteredTables = Collections.newSetFromMap(new IdentityHashMap<>());
+    private boolean filteredBySource;
+    private boolean filteredByTarget;
+    private int filtered;
     private int identical;
     private int notCompared;
 
-    private SchemaComparer(@NotNull DBRProgressMonitor monitor, @NotNull DBSObjectContainer source, @NotNull DBSObjectContainer target) {
+    private SchemaComparer(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareSide sourceSide, @NotNull SchemaCompareSide targetSide) {
         this.monitor = monitor;
-        this.source = source;
-        this.target = target;
+        this.sourceSide = sourceSide;
+        this.targetSide = targetSide;
+        this.source = sourceSide.getContainer();
+        this.target = targetSide.getContainer();
         DBPDataSource sourceDataSource = source.getDataSource();
         DBPDataSource targetDataSource = target.getDataSource();
         this.sameDialect = sourceDataSource != null && targetDataSource != null && sourceDataSource.getClass() == targetDataSource.getClass();
@@ -362,7 +374,9 @@ public final class SchemaComparer {
     }
 
     /**
-     * Reads both containers again from the database and compares them.
+     * Finds both containers by their names, reads them again from the database and compares them.
+     *
+     * @throws DBException also when a container isn't found or can't be read: its objects are never taken as missing
      */
     @NotNull
     public static SchemaCompareResult compare(
@@ -370,56 +384,45 @@ public final class SchemaComparer {
         @NotNull DBSObjectContainer source,
         @NotNull DBSObjectContainer target
     ) throws DBException {
-        DBSObjectContainer refreshedSource = refresh(monitor, source);
-        DBSObjectContainer refreshedTarget = refresh(monitor, target);
-        return new SchemaComparer(monitor, refreshedSource, refreshedTarget).run();
-    }
-
-    /**
-     * Refreshes the container's navigator node (the metadata caches below it), as F5 in Object Explorer; the refreshed
-     * node may hold a new object.
-     */
-    @NotNull
-    private static DBSObjectContainer refresh(@NotNull DBRProgressMonitor monitor, @NotNull DBSObjectContainer container) throws DBException {
-        DBNDatabaseNode node = getNavigatorModel().getNodeByObject(monitor, container, true);
-        if (node == null) {
-            return container;
+        List<SchemaCompareSide> sides = SchemaCompareSide.open(monitor, List.of(source, target));
+        try {
+            return new SchemaComparer(monitor, sides.get(0), sides.get(1)).run();
+        } finally {
+            sides.forEach(SchemaCompareSide::close);
         }
-        DBNNode refreshed = node.refreshNode(monitor, SchemaComparer.class);
-        if (refreshed instanceof DBNDatabaseNode databaseNode && databaseNode.getObject() instanceof DBSObjectContainer refreshedContainer) {
-            return refreshedContainer;
-        }
-        return container;
-    }
-
-    @NotNull
-    private static DBNModel getNavigatorModel() {
-        return DBWorkbench.getPlatform().getNavigatorModel();
     }
 
     @NotNull
     private SchemaCompareResult run() throws DBException {
         monitor.beginTask("Compare schemas", 3);
         monitor.subTask("Read " + source.getName());
-        Map<SchemaCompareItem.Kind, List<DBSObject>> sourceObjects = readObjects(source);
+        Map<SchemaCompareItem.Kind, List<DBSObject>> sourceObjects = readObjects(sourceSide);
+        sourceSide.checkExists(monitor);
         monitor.worked(1);
         monitor.subTask("Read " + target.getName());
-        Map<SchemaCompareItem.Kind, List<DBSObject>> targetObjects = readObjects(target);
+        Map<SchemaCompareItem.Kind, List<DBSObject>> targetObjects = readObjects(targetSide);
         readRoutineKeys(sourceObjects.get(SchemaCompareItem.Kind.ROUTINE));
         readRoutineKeys(targetObjects.get(SchemaCompareItem.Kind.ROUTINE));
         monitor.worked(1);
 
         List<SchemaCompareItem> items = new ArrayList<>();
-        for (SchemaCompareItem.Kind kind : List.of(SchemaCompareItem.Kind.TABLE, SchemaCompareItem.Kind.VIEW,
-            SchemaCompareItem.Kind.ROUTINE, SchemaCompareItem.Kind.SEQUENCE)) {
+        boolean onlyTables = sourceSide.isOnlyTables() || targetSide.isOnlyTables();
+        for (SchemaCompareItem.Kind kind : onlyTables ? List.of(SchemaCompareItem.Kind.TABLE, SchemaCompareItem.Kind.VIEW)
+            : List.of(SchemaCompareItem.Kind.TABLE, SchemaCompareItem.Kind.VIEW, SchemaCompareItem.Kind.ROUTINE, SchemaCompareItem.Kind.SEQUENCE)) {
             Set<DBSObject> sources = Collections.newSetFromMap(new IdentityHashMap<>());
             sources.addAll(sourceObjects.get(kind));
             Function<DBSObject, String> key = o -> getMatchKey(o, sources.contains(o));
             List<Pair<DBSObject>> pairs = match(sourceObjects.get(kind), targetObjects.get(kind),
                 List.of(key, o -> key.apply(o).toLowerCase(Locale.ROOT), o -> stripQuotes(key.apply(o).toLowerCase(Locale.ROOT))));
+            if (kind == SchemaCompareItem.Kind.TABLE) {
+                // Before the tables are compared: a foreign key can refer to any of them
+                pairs.stream().filter(pair -> isLeftOut(kind, pair)).forEach(this::addFilteredTable);
+            }
             for (Pair<DBSObject> pair : pairs) {
-                if (monitor.isCanceled()) {
-                    break;
+                SchemaCompareSide.checkCanceled(monitor);
+                if (isLeftOut(kind, pair)) {
+                    filtered++;
+                    continue;
                 }
                 SchemaCompareItem item = compareObjects(kind, pair.source(), pair.target());
                 if (item != null) {
@@ -427,30 +430,50 @@ public final class SchemaComparer {
                 }
             }
         }
+        SchemaCompareSide.checkCanceled(monitor);
         monitor.worked(1);
         monitor.done();
-        return new SchemaCompareResult(source, target, sameDialect, items, tablePairs, nameMapper, identical, notCompared);
+        return new SchemaCompareResult(source, target, sameDialect, items, tablePairs, filteredTables, nameMapper, identical, notCompared,
+            new SchemaCompareResult.LeftOut(filtered, filteredBySource, filteredByTarget, sourceSide.isOnlyTables(), targetSide.isOnlyTables()));
+    }
+
+    /**
+     * Whether a filter of either side hides a pair. What one side hides is compared on neither: an object that only the other
+     * side shows isn't known to be missing.
+     */
+    private boolean isLeftOut(@NotNull SchemaCompareItem.Kind kind, @NotNull Pair<DBSObject> pair) {
+        boolean bySource = pair.source() == null ? sourceSide.hides(kind, Objects.requireNonNull(pair.target())) : sourceSide.isHidden(pair.source());
+        boolean byTarget = pair.target() == null ? targetSide.hides(kind, Objects.requireNonNull(pair.source())) : targetSide.isHidden(pair.target());
+        filteredBySource |= bySource;
+        filteredByTarget |= byTarget;
+        return bySource || byTarget;
+    }
+
+    private void addFilteredTable(@NotNull Pair<DBSObject> pair) {
+        if (pair.source() != null && pair.target() != null) {
+            // Both are there: a new foreign key can refer to it
+            tablePairs.put((DBSEntity) pair.source(), (DBSEntity) pair.target());
+        } else {
+            filteredTables.add((DBSEntity) (pair.source() != null ? pair.source() : pair.target()));
+        }
     }
 
     //////////////////////////////////////////////////////////
     // Reading
 
     @NotNull
-    private Map<SchemaCompareItem.Kind, List<DBSObject>> readObjects(@NotNull DBSObjectContainer container) throws DBException {
-        Map<SchemaCompareItem.Kind, List<DBSObject>> objects = new EnumMap<>(SchemaCompareItem.Kind.class);
-        for (SchemaCompareItem.Kind kind : SchemaCompareItem.Kind.values()) {
-            objects.put(kind, new ArrayList<>());
-        }
+    private Map<SchemaCompareItem.Kind, List<DBSObject>> readObjects(@NotNull SchemaCompareSide side) throws DBException {
+        Map<SchemaCompareItem.Kind, List<DBSObject>> objects = side.getObjects();
         Set<DBSObject> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        DBNDatabaseNode node = getNavigatorModel().getNodeByObject(monitor, container, true);
-        if (node != null) {
-            collect(node, objects, seen, 0);
-        } else {
-            // No navigator node (should not happen for a container picked in Object Explorer): its direct children
-            for (DBSObject child : CommonUtils.safeCollection(container.getChildren(monitor))) {
-                addObject(child, objects, seen);
+        collect(side.getNode(), objects, seen, 0);
+        for (DBXTreeItem item : side.readFilters()) {
+            for (Object object : side.getNode().readItemObjects(monitor, item)) {
+                if (object instanceof DBSObject hidden && addObject(hidden, objects, seen)) {
+                    side.addHidden(hidden);
+                }
             }
         }
+        SchemaCompareSide.checkCanceled(monitor);
         return objects;
     }
 
@@ -465,9 +488,7 @@ public final class SchemaComparer {
             return;
         }
         for (DBNDatabaseNode child : children) {
-            if (monitor.isCanceled()) {
-                return;
-            }
+            SchemaCompareSide.checkCanceled(monitor);
             if (child instanceof DBNDatabaseFolder) {
                 if (depth < MAX_FOLDER_DEPTH) {
                     collect(child, objects, seen, depth + 1);
@@ -479,7 +500,7 @@ public final class SchemaComparer {
         }
     }
 
-    private void addObject(
+    private boolean addObject(
         @Nullable DBSObject object,
         @NotNull Map<SchemaCompareItem.Kind, List<DBSObject>> objects,
         @NotNull Set<DBSObject> seen
@@ -487,11 +508,12 @@ public final class SchemaComparer {
         SchemaCompareItem.Kind kind = classify(object);
         // The internal tables of a virtual table (SQLite) are made and dropped with it: dropping one alone breaks it
         if (kind == SchemaCompareItem.Kind.TABLE && Boolean.TRUE.equals(readHiddenProperty(object, PROP_SHADOW_TABLE))) {
-            return;
+            return false;
         }
         if (kind != null && !isHidden(object) && !(kind == SchemaCompareItem.Kind.SEQUENCE && isColumnSequence(object)) && seen.add(object)) {
-            objects.get(kind).add(object);
+            return objects.get(kind).add(object);
         }
+        return false;
     }
 
     /**
@@ -1814,6 +1836,11 @@ public final class SchemaComparer {
         for (Pair<DBSEntityAssociation> pair : pairs) {
             DBSEntityAssociation sourceKey = pair.source();
             DBSEntityAssociation targetKey = pair.target();
+            if (sourceKey == null && isToFilteredTable(targetSide, Objects.requireNonNull(targetKey))) {
+                // The source's key may not have been read, as its table is hidden there: the target keeps its own
+                filtered++;
+                continue;
+            }
             if (targetKey == null) {
                 item.addChild(new SchemaCompareItem(SchemaCompareItem.Kind.FOREIGN_KEY, Objects.requireNonNull(sourceKey).getName(),
                     SchemaCompareItem.Status.ONLY_IN_SOURCE, sourceKey, null));
@@ -1828,7 +1855,8 @@ public final class SchemaComparer {
                 SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
             String sourceSignature = getForeignKeySignature(sourceKey);
             String targetSignature = getForeignKeySignature(targetKey);
-            if (!sourceSignature.equals(targetSignature)) {
+            if (!sourceSignature.equals(targetSignature)
+                && !isToFilteredTable(sourceSide, sourceKey) && !isToFilteredTable(targetSide, targetKey)) {
                 child.addDifference(SchemaCompareItem.Property.REFERENCE, sourceSignature, targetSignature);
             }
             if (sourceKey instanceof DBSTableForeignKey sourceFk && targetKey instanceof DBSTableForeignKey targetFk) {
@@ -1842,6 +1870,15 @@ public final class SchemaComparer {
                 item.addChild(child);
             }
         }
+    }
+
+    /**
+     * Whether the key refers to a table that isn't compared. A driver that leaves the hidden tables out of the model reads such
+     * a key without its table.
+     */
+    private boolean isToFilteredTable(@NotNull SchemaCompareSide side, @NotNull DBSEntityAssociation key) {
+        DBSEntity referenced = key.getAssociatedEntity();
+        return referenced == null ? side.isFiltered(SchemaCompareItem.Kind.TABLE) : filteredTables.contains(referenced);
     }
 
     /**
