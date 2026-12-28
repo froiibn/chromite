@@ -1232,7 +1232,7 @@ final class ResultSetViewerPanel extends JPanel {
             String name = table.getColumnName(column);
             names.add(new ExplorerObjectCommands.DragName(dataSource == null ? name : DBUtils.getQuotedIdentifier(dataSource, name), null, null, null));
         }
-        return new ExplorerObjectCommands.DragNames(names);
+        return new ExplorerObjectCommands.DragNames(names, List.of());
     }
 
     /**

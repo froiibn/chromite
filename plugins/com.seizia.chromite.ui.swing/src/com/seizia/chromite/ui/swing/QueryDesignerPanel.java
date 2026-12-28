@@ -20,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ErdMessages;
+import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
 import com.seizia.chromite.ui.swing.internal.QueryDesignerMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.core.runtime.IStatus;
@@ -34,21 +35,35 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.DBRRunnableWithReturn;
 import com.seizia.chromite.model.sql.SQLJoinKind;
 import com.seizia.chromite.model.sql.builder.SQLSelectBuilder;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBWorkbench;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.UnsupportedFlavorException;
+import java.awt.dnd.DropTargetAdapter;
+import java.awt.dnd.DropTargetDropEvent;
+import java.awt.dnd.DropTargetEvent;
+import java.awt.dnd.DropTargetListener;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.awt.geom.Point2D;
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.TooManyListenersException;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 쿼리 디자이너 문서 탭: 고른 테이블의 상자에서 열과 조인을 고르고 열 표에서 조건·정렬·그룹을 정하면 아래에 SELECT가 나온다.
@@ -58,7 +73,8 @@ import java.util.stream.Collectors;
  *     <li>그림은 ER 다이어그램의 캔버스와 그리기를 그대로 쓰고({@link ErdCanvas}, {@link ErdRenderer.Marks}), 확대와 단축키도 같다.</li>
  *     <li>SQL은 보기만 한다. 고칠 수 있으면 그림과 어긋나고, 고친 SQL을 그림으로 되돌리려면 버리는 부분이 생긴다. 고치고 실행하는 곳은 새 쿼리
  *     창이고, 이 화면은 아무것도 실행하지 않는다.</li>
- *     <li>열과 외래 키는 작업 스레드에서 한 번 읽고 탭을 닫으면 취소한다. 탐색기가 읽는 모델 API를 쓰므로 세션을 따로 열지 않는다.</li>
+ *     <li>열과 외래 키는 테이블을 넣을 때 작업 스레드에서 한 번 읽고 탭을 닫으면 취소한다. 탐색기가 읽는 모델 API를 쓰므로 세션을 따로 열지 않는다.
+ *     한 번에 한 읽기만 한다: 읽는 동안에는 테이블을 놓을 수 없다.</li>
  *     <li>앞의 바깥 조인이 남긴 행을 버리는 조인은 경고 색으로 보인다. SQL은 돌고 맞아 보여서 행이 빠진 것을 알기 어렵다. 사용자가 뜻한 것일 수
  *     있으므로 막거나 고치지 않는다.</li>
  *     <li>탭을 닫을 때 묻지 않는다(ER 다이어그램과 같음). 저장할 것이 없고, 고른 것은 다시 고를 수 있다.</li>
@@ -68,6 +84,7 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-12-29 최초 작성 (docs/chromite/query-designer.md)
  * - 2026-12-29 열 표({@link QueryDesignerGrid}), DISTINCT, 최대 행 수 (docs/chromite/query-designer.md "열 표")
+ * - 2026-12-29 탐색기에서 테이블 끌어 놓기({@link TableDropHandler}), 열에서 열로 선 긋기 (docs/chromite/query-designer.md)
  */
 final class QueryDesignerPanel extends JPanel implements ToolDocument {
 
@@ -102,7 +119,11 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
     private final Action zoomActualAction;
     private final Action fitAction;
     private final Action layoutAction;
-    private final AbstractJob loadJob;
+    /**
+     * Reads the tables; null when nothing is read.
+     */
+    @Nullable
+    private AbstractJob readJob;
     @Nullable
     private QueryDesignerModel model;
     private boolean disposed;
@@ -230,20 +251,51 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         }
         canvas.getActionMap().put("menu", menuAction); //$NON-NLS-1$
 
-        loadJob = new AbstractJob("Load tables of the query designer") { //$NON-NLS-1$
+        TableDropHandler dropHandler = new TableDropHandler();
+        canvas.setTransferHandler(dropHandler);
+        try {
+            canvas.getDropTarget().addDropTargetListener(dropHandler.getEndListener());
+        } catch (TooManyListenersException e) {
+            // Swing's drop target takes any number
+            throw new IllegalStateException(e);
+        }
+
+        DBSEntity root = this.tables.getFirst();
+        read(monitor -> new QueryDesignerModel(root, QueryDesignerModel.read(monitor, List.of(), this.tables)), this::loaded,
+            () -> messageLabel.setText(QueryDesignerMessages.qd_load_failed));
+    }
+
+    /**
+     * Reads tables in a job.
+     *
+     * @param failed called before the error is shown
+     */
+    private <T> void read(@NotNull DBRRunnableWithReturn<T> reader, @NotNull Consumer<T> done, @NotNull Runnable failed) {
+        readJob = new AbstractJob("Read tables of the query designer") { //$NON-NLS-1$
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 try {
-                    QueryDesignerModel read = QueryDesignerModel.load(monitor, QueryDesignerPanel.this.tables);
-                    SwingUtilities.invokeLater(() -> loaded(read));
+                    T read = reader.runTask(monitor);
+                    SwingUtilities.invokeLater(() -> finished(() -> done.accept(read)));
                 } catch (Throwable e) {
-                    SwingUtilities.invokeLater(() -> loadFailed(e));
+                    SwingUtilities.invokeLater(() -> finished(() -> {
+                        log.error("Error reading the tables of the query designer", e);
+                        failed.run();
+                        DBWorkbench.getPlatformUI().showError(QueryDesignerMessages.qd_title, QueryDesignerMessages.qd_load_failed, e);
+                    }));
                 }
                 return Status.OK_STATUS;
             }
+
+            private void finished(@NotNull Runnable command) {
+                readJob = null;
+                if (!disposed) {
+                    command.run();
+                }
+            }
         };
-        loadJob.schedule();
+        readJob.schedule();
     }
 
     //////////////////////////////////////////////////////////
@@ -272,7 +324,9 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
     @Override
     public void dispose() {
         disposed = true;
-        loadJob.cancel();
+        if (readJob != null) {
+            readJob.cancel();
+        }
     }
 
     @NotNull
@@ -284,9 +338,6 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
     // Content
 
     private void loaded(@NotNull QueryDesignerModel read) {
-        if (disposed) {
-            return;
-        }
         model = read;
         renderer.marks = new ErdRenderer.Marks() {
             @Override
@@ -303,7 +354,7 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
 
             @Override
             public boolean isWarning(@NotNull ErdDiagramModel.Link link) {
-                return !read.getLostRows(link).isEmpty();
+                return !read.getLostRows(link).isEmpty() || read.isOfDifferentKinds(link);
             }
         };
         renderer.measure(read.getDiagram().entities);
@@ -319,15 +370,6 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         cards.show(center, CARD_DESIGNER);
         // After the scroll pane got its size
         SwingUtilities.invokeLater(canvas::zoomToFit);
-    }
-
-    private void loadFailed(@NotNull Throwable error) {
-        if (disposed) {
-            return;
-        }
-        log.error("Error loading the tables of the query designer", error);
-        messageLabel.setText(QueryDesignerMessages.qd_load_failed);
-        DBWorkbench.getPlatformUI().showError(QueryDesignerMessages.qd_title, QueryDesignerMessages.qd_load_failed, error);
     }
 
     /**
@@ -408,6 +450,117 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         diagramChanged();
     }
 
+    /**
+     * @param place where they were dropped, in diagram coordinates
+     */
+    private void addTables(@NotNull List<DBSEntity> objects, @NotNull Point2D place) {
+        List<QueryDesignerModel.Table> shown = model.getTables();
+        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        read(monitor -> QueryDesignerModel.read(monitor, shown, objects), read -> {
+            setCursor(null);
+            grid.finishEditing();
+            List<ErdDiagramModel.Entity> added = model.add(read);
+            renderer.measure(added);
+            ErdLayout.placeNew(model.getDiagram().entities, added, place.getX(), place.getY());
+            diagramChanged();
+            canvas.scrollToVisible(added);
+        }, () -> setCursor(null));
+    }
+
+    /**
+     * Takes tables dragged from Object Explorer. Files go to the main window, as from the places around the canvas
+     * ({@link FileDropHandler}).
+     */
+    private final class TableDropHandler extends TransferHandler {
+        @Override
+        public boolean canImport(@NotNull TransferSupport support) {
+            if (FileDropHandler.isFileDrop(support)) {
+                return FileDropHandler.acceptsFiles(support);
+            }
+            List<DBSObject> objects = support.isDrop() ? getObjects(support) : null;
+            if (objects == null) {
+                return false;
+            }
+            String refusal = describeRefusal(objects);
+            canvas.showToolTip(refusal, support.getDropLocation().getDropPoint());
+            return refusal == null;
+        }
+
+        /**
+         * Why tables can't be dropped now, or null.
+         */
+        @Nullable
+        private String describeRefusal(@NotNull List<DBSObject> objects) {
+            DBSEntity root = tables.getFirst();
+            DBPDataSourceContainer container = getContainer();
+            if (readJob != null) {
+                return ErdMessages.erd_loading;
+            }
+            if (objects.isEmpty() || !objects.stream().allMatch(ObjectScripts::canSelect)) {
+                return QueryDesignerMessages.qd_drop_tables_only;
+            }
+            if (objects.stream().anyMatch(object -> object.getDataSource() == null || object.getDataSource().getContainer() != container)) {
+                return NLS.bind(QueryDesignerMessages.qd_drop_other_connection, container.getName());
+            }
+            if (!container.isConnected()) {
+                return NLS.bind(ObjectExplorerMessages.oe_details_not_connected, container.getName());
+            }
+            if (!QueryDesignerModel.canDesign(Stream.concat(Stream.of(root), objects.stream()).toList())) {
+                return NLS.bind(QueryDesignerMessages.qd_drop_other_database, QueryDesignerModel.getCatalogName(root));
+            }
+            return model.getDiagram().entities.size() + objects.size() > QueryDesignerModel.MAX_TABLES
+                ? NLS.bind(QueryDesignerMessages.qd_too_many_tables, QueryDesignerModel.MAX_TABLES) : null;
+        }
+
+        /**
+         * Hides the reason when the drag leaves or ends.
+         */
+        @NotNull
+        private DropTargetListener getEndListener() {
+            return new DropTargetAdapter() {
+                @Override
+                public void dragExit(DropTargetEvent event) {
+                    canvas.showToolTip(null, new Point());
+                }
+
+                @Override
+                public void drop(DropTargetDropEvent event) {
+                    canvas.showToolTip(null, new Point());
+                }
+            };
+        }
+
+        @Override
+        public boolean importData(@NotNull TransferSupport support) {
+            if (FileDropHandler.isFileDrop(support)) {
+                return FileDropHandler.importFiles(support);
+            }
+            List<DBSObject> objects = canImport(support) ? getObjects(support) : null;
+            if (objects == null) {
+                return false;
+            }
+            addTables(objects.stream().map(DBSEntity.class::cast).toList(), canvas.toDiagram(support.getDropLocation().getDropPoint()));
+            return true;
+        }
+
+        /**
+         * The dragged objects, or null when something else is dragged (a text).
+         */
+        @Nullable
+        private static List<DBSObject> getObjects(@NotNull TransferSupport support) {
+            DataFlavor flavor = ExplorerObjectCommands.DRAG_FLAVOR;
+            if (flavor == null || !support.isDataFlavorSupported(flavor)) {
+                return null;
+            }
+            try {
+                return ((ExplorerObjectCommands.DragNames) support.getTransferable().getTransferData(flavor)).getObjects();
+            } catch (UnsupportedFlavorException | IOException e) {
+                log.debug("Can't read the dragged objects", e);
+                return null;
+            }
+        }
+    }
+
     private final class CanvasListener implements ErdCanvas.Listener {
         @Override
         public void entityOpened(@NotNull ErdDiagramModel.Entity entity) {
@@ -425,9 +578,11 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
                 menu.add(createJoinMenu(entity));
                 menu.addSeparator();
                 Action addAgain = createAction(QueryDesignerMessages.qd_add_again, () -> addAgain(entity));
-                if (model.isFull()) {
+                // The boxes of the tables being read count too
+                if (readJob != null || model.isFull()) {
                     addAgain.setEnabled(false);
-                    addAgain.putValue(Action.SHORT_DESCRIPTION, NLS.bind(QueryDesignerMessages.qd_too_many_tables, QueryDesignerModel.MAX_TABLES));
+                    addAgain.putValue(Action.SHORT_DESCRIPTION, readJob != null ? ErdMessages.erd_loading
+                        : NLS.bind(QueryDesignerMessages.qd_too_many_tables, QueryDesignerModel.MAX_TABLES));
                 }
                 menu.add(addAgain);
                 menu.add(createAction(QueryDesignerMessages.qd_remove, () -> {
@@ -460,9 +615,16 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
         @Nullable
         @Override
         public String getJoinToolTip(@NotNull ErdDiagramModel.Link link) {
+            List<String> warnings = new ArrayList<>();
             List<SQLSelectBuilder.LostRows> lostRows = model.getLostRows(link);
             if (!lostRows.isEmpty()) {
-                return describeLostRows(lostRows);
+                warnings.add(describeLostRows(lostRows));
+            }
+            if (model.isOfDifferentKinds(link)) {
+                warnings.add(describeKinds(link.source(), link.sourceColumns().getFirst(), link.target(), link.targetColumns().getFirst()));
+            }
+            if (!warnings.isEmpty()) {
+                return String.join("; ", warnings); //$NON-NLS-1$
             }
             SQLJoinKind kind = model.getJoinKind(link);
             List<String> kept = kind != null ? model.getKeptTables(link, kind) : List.of();
@@ -493,6 +655,47 @@ final class QueryDesignerPanel extends JPanel implements ToolDocument {
             if (model.getJoinKind(link) == null) {
                 setJoined(link, true);
             }
+        }
+
+        @Override
+        public boolean drawsLines() {
+            return true;
+        }
+
+        @NotNull
+        @Override
+        public ErdCanvas.LineCheck checkLine(@NotNull ErdDiagramModel.Entity source, @NotNull ErdDiagramModel.Column sourceColumn,
+                                             @NotNull ErdDiagramModel.Entity target, @NotNull ErdDiagramModel.Column targetColumn) {
+            boolean comparable = model.canCompare(source, sourceColumn);
+            if (!comparable || !model.canCompare(target, targetColumn)) {
+                return new ErdCanvas.LineCheck(false, NLS.bind(QueryDesignerMessages.qd_line_not_comparable,
+                    comparable ? describe(target, targetColumn.name()) : describe(source, sourceColumn.name())));
+            }
+            return new ErdCanvas.LineCheck(true, model.isSameKind(source, sourceColumn.name(), target, targetColumn.name()) ? null
+                : describeKinds(source, sourceColumn.name(), target, targetColumn.name()));
+        }
+
+        @Override
+        public void lineDrawn(@NotNull ErdDiagramModel.Entity source, @NotNull ErdDiagramModel.Column sourceColumn,
+                              @NotNull ErdDiagramModel.Entity target, @NotNull ErdDiagramModel.Column targetColumn) {
+            model.draw(source, sourceColumn, target, targetColumn);
+            diagramChanged();
+        }
+
+        @NotNull
+        private String describeKinds(@NotNull ErdDiagramModel.Entity source, @NotNull String sourceColumn,
+                                     @NotNull ErdDiagramModel.Entity target, @NotNull String targetColumn) {
+            return NLS.bind(QueryDesignerMessages.qd_line_different_kinds, describe(source, sourceColumn), describe(target, targetColumn));
+        }
+
+        /**
+         * A column with its type.
+         */
+        @NotNull
+        private String describe(@NotNull ErdDiagramModel.Entity entity, @NotNull String column) {
+            String type = entity.columns.stream().filter(item -> item.name().equals(column)).map(ErdDiagramModel.Column::type)
+                .findFirst().orElse(""); //$NON-NLS-1$
+            return model.getAlias(entity) + '.' + column + " (" + type + ')'; //$NON-NLS-1$
         }
 
         @Override

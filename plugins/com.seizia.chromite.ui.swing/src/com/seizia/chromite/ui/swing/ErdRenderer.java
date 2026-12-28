@@ -51,6 +51,7 @@ import java.util.Set;
  * - 2026-11-06 최초 작성 (docs/chromite/swing-erd.md)
  * - 2026-12-29 쿼리 디자이너의 표시({@link Marks}): 열과 머리글의 확인란, 까마귀발 대신 조인 종류, 고르지 않은 외래 키는 점선
  *   (docs/chromite/query-designer.md)
+ * - 2026-12-29 긋고 있는 선({@link #paintDrawnLine}) (docs/chromite/query-designer.md "선 긋기")
  */
 final class ErdRenderer {
 
@@ -615,11 +616,43 @@ final class ErdRenderer {
         if (marks == null || x < entity.x || x >= entity.x + PAD_X + CHECK_WIDTH) {
             return NO_ROW;
         }
-        if (y < entity.y + HEADER_HEIGHT) {
-            return HEADER_ROW;
-        }
+        return y < entity.y + HEADER_HEIGHT ? HEADER_ROW : rowAt(entity, y);
+    }
+
+    private int rowAt(@NotNull ErdDiagramModel.Entity entity, double y) {
         int row = (int) Math.floor((y - rowTop(entity, 0)) / ROW_HEIGHT);
         return row >= 0 && row < visibleColumns(entity).size() ? row : NO_ROW;
+    }
+
+    /**
+     * The column of a box at a height, or null.
+     */
+    @Nullable
+    ErdDiagramModel.Column columnAt(@NotNull ErdDiagramModel.Entity entity, double y) {
+        int row = rowAt(entity, y);
+        return row != NO_ROW ? visibleColumns(entity).get(row) : null;
+    }
+
+    /**
+     * Paints a line that is being drawn: from a column to the mouse, or to the column under it, which is framed.
+     *
+     * @param target       the box under the mouse, or null when the line can't end there
+     * @param targetColumn its column (with {@code target})
+     * @param refused      the line can't join the two columns
+     */
+    void paintDrawnLine(@NotNull ErdPainter painter, @NotNull Palette palette, @NotNull ErdDiagramModel.Entity source,
+                        @NotNull ErdDiagramModel.Column sourceColumn, @NotNull Point2D end, @Nullable ErdDiagramModel.Entity target,
+                        @Nullable ErdDiagramModel.Column targetColumn, boolean refused) {
+        Color color = refused ? palette.warning() : palette.accent();
+        double endX = end.getX();
+        double endY = end.getY();
+        if (target != null && targetColumn != null) {
+            endX = source.centerX() < target.centerX() ? target.x : target.x + target.width;
+            endY = anchorY(target, List.of(targetColumn.name()));
+            painter.stroke(new RoundRectangle2D.Double(target.x, endY - ROW_HEIGHT / 2.0, target.width, ROW_HEIGHT, ARC, ARC), color, 2f);
+        }
+        double startX = endX < source.centerX() ? source.x : source.x + source.width;
+        painter.stroke(new Line2D.Double(startX, anchorY(source, List.of(sourceColumn.name())), endX, endY), color, 2f);
     }
 
     /**

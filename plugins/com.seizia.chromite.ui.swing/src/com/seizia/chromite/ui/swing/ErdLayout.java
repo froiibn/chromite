@@ -37,6 +37,7 @@ import java.util.*;
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-erd.md)
+ * - 2026-12-29 새 상자를 놓은 자리에 둠({@link #placeNew(List, List, double, double)}): 쿼리 디자이너가 씀 (docs/chromite/query-designer.md)
  */
 final class ErdLayout {
 
@@ -141,6 +142,26 @@ final class ErdLayout {
                 entity.placed = true;
                 y += entity.height + NODE_GAP;
             }
+        }
+    }
+
+    /**
+     * Places new boxes side by side at a point, or as {@link #placeNew(List)} does when they would cover a box there.
+     *
+     * @param entities all boxes, the new ones included
+     */
+    static void placeNew(@NotNull List<ErdDiagramModel.Entity> entities, @NotNull List<ErdDiagramModel.Entity> added, double x, double y) {
+        double left = Math.round(x);
+        for (ErdDiagramModel.Entity entity : added) {
+            entity.x = left;
+            entity.y = Math.round(y);
+            entity.placed = true;
+            left += entity.width + LAYER_GAP;
+        }
+        if (entities.stream().filter(entity -> !added.contains(entity)).anyMatch(entity -> added.stream().anyMatch(box ->
+            box.x < entity.x + entity.width && entity.x < box.x + box.width && box.y < entity.y + entity.height && entity.y < box.y + box.height))) {
+            added.forEach(entity -> entity.placed = false);
+            placeNew(entities);
         }
     }
 

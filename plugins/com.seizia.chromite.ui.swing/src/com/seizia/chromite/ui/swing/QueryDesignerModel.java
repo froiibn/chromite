@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.ui.swing.internal.GridFilterMessages;
+import com.seizia.chromite.ui.swing.internal.QueryDesignerMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -37,28 +38,37 @@ import com.seizia.chromite.model.sql.builder.SQLSelectBuilder;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
+import javax.swing.Action;
 import java.math.BigDecimal;
 import java.sql.Types;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * The tables of a query designer: the boxes and lines of the diagram and the SELECT they make.
  *
  * 설계:
  * <ul>
- *     <li>테이블의 열과 외래 키는 열 때 한 번 읽고({@link #load}, 작업 스레드), 그때 SQL에 쓸 이름까지 만들어 둔다. 그 뒤에는 메타데이터를 읽지
+ *     <li>테이블의 열과 외래 키는 넣을 때 한 번 읽고({@link #read}, 작업 스레드), 그때 SQL에 쓸 이름까지 만들어 둔다. 그 뒤에는 메타데이터를 읽지
  *     않으므로 상자를 옮기거나 열을 골라도 서버에 가는 것이 없고, 연결이 닫혀도 화면이 그대로다.</li>
  *     <li>선은 두 상자 사이에 쓸 수 있는 외래 키다. 두 테이블 사이에 외래 키가 하나뿐이면 처음부터 잇고, 여럿이면 어느 것인지 짐작하지 않고
  *     점선으로 둔다. 같은 테이블을 한 번 더 넣으면 새 상자는 언제나 점선이다.</li>
+ *     <li>외래 키가 없으면 사용자가 열에서 열로 선을 긋는다. 이름이 같은 열을 찾아 잇지 않는다. 그은 선은 이은 동안만 있다.</li>
  *     <li>조건은 결과 그리드의 열 필터와 같은 연산자와 값 처리로 쓴다({@link ColumnCondition}). 값을 친 때 한 번 SQL로 바꾸어 둔다.</li>
  *     <li>행 수 제한은 "상위 1000개 행 선택"과 같은 문법이다. 작은 문장에 걸어 보고 글과 자리만 가져온다({@link #readLimitForm}): 변환기가 문장을
  *     다시 쓰면(TOP) 줄 나눔이 없어지고, 값이나 이름에 LIMIT 같은 낱말이 있으면 제한이 빠진다.</li>
@@ -67,6 +77,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-29 최초 작성 (docs/chromite/query-designer.md)
  * - 2026-12-29 별칭, 조건, 정렬, 그룹, DISTINCT, 행 수 제한 (docs/chromite/query-designer.md "열 표")
+ * - 2026-12-29 열린 디자이너에 테이블 넣기({@link #add}), 그은 선({@link #draw}) (docs/chromite/query-designer.md)
  */
 final class QueryDesignerModel {
 
@@ -94,8 +105,17 @@ final class QueryDesignerModel {
      * @param columns    the names in SQL by the names shown
      * @param attributes the columns by the names shown: their types, for conditions
      */
-    private record Table(@NotNull ErdDiagramModel.Entity entity, @NotNull String name, @NotNull Map<String, String> columns,
-                         @NotNull Map<String, DBSEntityAttribute> attributes) {
+    record Table(@NotNull ErdDiagramModel.Entity entity, @NotNull String name, @NotNull Map<String, String> columns,
+                 @NotNull Map<String, DBSEntityAttribute> attributes) {
+    }
+
+    /**
+     * Tables read to be added.
+     *
+     * @param tables in the order of the selection; one that is shown already is the same {@link Table}
+     * @param keys   the foreign keys of the tables that are not shown yet, among them and with the shown ones
+     */
+    record Read(@NotNull List<Table> tables, @NotNull List<ErdDiagramModel.Link> keys) {
     }
 
     /**
@@ -168,13 +188,13 @@ final class QueryDesignerModel {
     /**
      * The foreign keys between the tables as read (their boxes are not shown).
      */
-    private final List<ErdDiagramModel.Link> keys;
+    private final List<ErdDiagramModel.Link> keys = new ArrayList<>();
     private final Map<ErdDiagramModel.Entity, Table> tables = new IdentityHashMap<>();
     private final Map<ErdDiagramModel.Entity, SQLSelectBuilder.Source> sources = new IdentityHashMap<>();
     /**
      * The joined lines; a line of the diagram that is not here is only offered.
      */
-    private final Map<ErdDiagramModel.Link, SQLSelectBuilder.Join> joins = new HashMap<>();
+    private final Map<ErdDiagramModel.Link, SQLSelectBuilder.Join> joins = new LinkedHashMap<>();
     /**
      * The lines of the column grid, in the order of the output.
      */
@@ -184,68 +204,133 @@ final class QueryDesignerModel {
     private ErdDiagramModel diagram;
     private SQLSelectBuilder.Result result;
 
-    private QueryDesignerModel(@NotNull DBPDataSource dataSource, @NotNull DBSObject root, @NotNull List<Table> tables,
-                               @NotNull List<ErdDiagramModel.Link> keys) {
+    /**
+     * @param root a table of the connection and database
+     */
+    QueryDesignerModel(@NotNull DBSObject root, @NotNull Read read) {
+        DBPDataSource dataSource = root.getDataSource();
         this.dataSource = dataSource.getContainer();
         this.builder = new SQLSelectBuilder(dataSource.getSQLDialect().getJoinKinds());
-        this.keys = keys;
         this.limitForm = readLimitForm(dataSource);
         this.diagram = new ErdDiagramModel(root, new ArrayList<>(), List.of(), List.of(), null);
-        for (Table table : tables) {
-            addBox(table);
-        }
-        updateLinks();
-        for (ErdDiagramModel.Link link : diagram.links) {
-            if (diagram.links.stream().filter(other -> isBetween(other, link.source(), link.target())).count() == 1) {
-                join(link);
-            }
-        }
-        update();
+        add(read);
     }
 
     /**
      * Whether a query can be made of the selected objects: tables or views of one connection, and of one database unless a
-     * statement can name another one (PostgreSQL can't). EDT: reads no metadata.
+     * statement can name another one. PostgreSQL can't: its dialect says it can, but each database has its own sessions, which
+     * makes it an instance. EDT: reads no metadata.
      */
-    static boolean canDesign(@NotNull List<DBSObject> objects) {
+    static boolean canDesign(@NotNull List<? extends DBSObject> objects) {
         if (objects.isEmpty() || !objects.stream().allMatch(ObjectScripts::canSelect)) {
             return false;
         }
         DBPDataSource dataSource = objects.getFirst().getDataSource();
-        if (dataSource == null || objects.stream().anyMatch(object -> object.getDataSource() != dataSource)) {
+        // The objects of an open designer may be older than a reconnect: the connection and the database's name are compared
+        if (dataSource == null || objects.stream().anyMatch(object ->
+            object.getDataSource() == null || object.getDataSource().getContainer() != dataSource.getContainer())) {
             return false;
         }
-        DBSCatalog catalog = DBUtils.getParentOfType(DBSCatalog.class, objects.getFirst());
-        return (dataSource.getSQLDialect().getCatalogUsage() & SQLDialect.USAGE_DML) != 0
-            || objects.stream().allMatch(object -> DBUtils.getParentOfType(DBSCatalog.class, object) == catalog);
+        String catalog = getCatalogName(objects.getFirst());
+        return objects.stream().allMatch(object -> Objects.equals(getCatalogName(object), catalog))
+            || (dataSource.getSQLDialect().getCatalogUsage() & SQLDialect.USAGE_DML) != 0
+            && !(DBUtils.getObjectOwnerInstance(objects.getFirst()) instanceof DBSCatalog);
+    }
+
+    @Nullable
+    static String getCatalogName(@NotNull DBSObject object) {
+        DBSCatalog catalog = DBUtils.getParentOfType(DBSCatalog.class, object);
+        return catalog != null ? catalog.getName() : null;
     }
 
     /**
-     * Reads the tables' columns and foreign keys: call in a job.
+     * Shows a command that opens a query designer where one can be made of the objects, and disables it for too many.
+     */
+    static void updateAction(@NotNull Action action, @NotNull List<? extends DBSObject> objects) {
+        boolean few = objects.size() <= MAX_TABLES;
+        ContextMenus.set(action, canDesign(objects), few);
+        action.putValue(Action.SHORT_DESCRIPTION, few ? null : NLS.bind(QueryDesignerMessages.qd_too_many_tables, MAX_TABLES));
+    }
+
+    /**
+     * Reads the columns and foreign keys of tables: call in a job.
+     *
+     * @param shown the tables of the designer ({@link #getTables}): they are not read again, but keys with them are found
      */
     @NotNull
-    static QueryDesignerModel load(@NotNull DBRProgressMonitor monitor, @NotNull List<DBSEntity> objects) throws DBException {
-        ErdDiagramModel read = ErdDiagramModel.loadTables(monitor, objects);
+    static Read read(@NotNull DBRProgressMonitor monitor, @NotNull List<Table> shown, @NotNull List<DBSEntity> selected) throws DBException {
+        DBPDataSourceContainer container = selected.getFirst().getDataSource().getContainer();
+        checkConnected(container);
+        List<DBSEntity> objects = new ArrayList<>();
+        for (DBSEntity object : selected) {
+            objects.add(findCurrent(monitor, object));
+        }
+        Map<DBSEntity, Table> tables = new LinkedHashMap<>();
+        for (Table table : shown) {
+            tables.put(findCurrent(monitor, table.entity.object), table);
+        }
+        if (tables.keySet().containsAll(objects)) {
+            return new Read(objects.stream().map(tables::get).toList(), List.of());
+        }
+        ErdDiagramModel read = ErdDiagramModel.loadTables(monitor,
+            Stream.concat(tables.keySet().stream(), objects.stream()).distinct().toList());
         for (String error : read.errors) {
             log.warn("Query designer: " + error);
         }
-        List<Table> tables = new ArrayList<>();
+        Set<ErdDiagramModel.Entity> added = new HashSet<>();
         for (ErdDiagramModel.Entity entity : read.entities) {
+            if (tables.containsKey(entity.object)) {
+                continue;
+            }
             Map<String, String> columns = new HashMap<>();
             Map<String, DBSEntityAttribute> attributes = new HashMap<>();
             for (DBSEntityAttribute attribute : CommonUtils.safeCollection(entity.object.getAttributes(monitor))) {
                 columns.put(attribute.getName(), DBUtils.getQuotedIdentifier(attribute));
                 attributes.put(attribute.getName(), attribute);
             }
-            tables.add(new Table(entity, DBUtils.getObjectFullName(entity.object, DBPEvaluationContext.DML), columns, attributes));
+            tables.put(entity.object, new Table(entity, DBUtils.getObjectFullName(entity.object, DBPEvaluationContext.DML), columns, attributes));
+            added.add(entity);
         }
-        // The FROM clause has the order of the selection, not of the names
-        tables.sort(Comparator.comparingInt(table -> objects.indexOf(table.entity.object)));
         List<ErdDiagramModel.Link> keys = read.links.stream()
+            .filter(link -> added.contains(link.source()) || added.contains(link.target()))
             // A key whose referenced columns could not be read joins nothing
             .filter(link -> !link.sourceColumns().isEmpty() && link.sourceColumns().size() == link.targetColumns().size())
+            .map(link -> new ErdDiagramModel.Link(tables.get(link.source().object).entity, tables.get(link.target().object).entity,
+                link.name(), link.qualifiedName(), link.typeId(), link.sourceColumns(), link.targetColumns(), link.sourceEnd(), link.targetEnd()))
             .toList();
-        return new QueryDesignerModel(objects.getFirst().getDataSource(), objects.getFirst(), tables, keys);
+        checkConnected(container);
+        // The FROM clause has the order of the selection, not of the names
+        return new Read(objects.stream().map(tables::get).filter(Objects::nonNull).toList(), keys);
+    }
+
+    /**
+     * Foreign keys that can't be read are left out, but not because the connection was closed meanwhile.
+     */
+    private static void checkConnected(@NotNull DBPDataSourceContainer container) throws DBException {
+        if (!container.isConnected()) {
+            throw new DBException("Connection '" + container.getName() + "' is closed");
+        }
+    }
+
+    /**
+     * The model's object of a table now: a refresh or a new connection makes another one, and foreign keys lead to it.
+     */
+    @NotNull
+    private static DBSEntity findCurrent(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity object) throws DBException {
+        return find(monitor, object) instanceof DBSEntity current ? current : object;
+    }
+
+    @Nullable
+    private static DBSObject find(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
+        if (object instanceof DBPDataSource dataSource) {
+            return dataSource.getContainer().getDataSource();
+        }
+        // The parent of the schemas on some servers
+        if (object instanceof DBPDataSourceContainer container) {
+            return container.getDataSource();
+        }
+        DBSObject parent = object.getParentObject() != null ? find(monitor, object.getParentObject()) : null;
+        return parent instanceof DBSObjectContainer container ? container.getChild(monitor, object.getName()) : null;
     }
 
     @NotNull
@@ -273,6 +358,32 @@ final class QueryDesignerModel {
 
     //////////////////////////////////////////////////////////
     // Tables
+
+    @NotNull
+    List<Table> getTables() {
+        return tables.values().stream().distinct().toList();
+    }
+
+    /**
+     * Adds a box for each table. A box is joined by the only foreign key between two tables that have one box each.
+     *
+     * @return the new boxes
+     */
+    @NotNull
+    List<ErdDiagramModel.Entity> add(@NotNull Read read) {
+        keys.addAll(read.keys);
+        List<ErdDiagramModel.Entity> added = read.tables.stream().map(this::addBox).toList();
+        updateLinks();
+        for (ErdDiagramModel.Link link : diagram.links) {
+            if ((added.contains(link.source()) || added.contains(link.target()))
+                && getBoxes(tables.get(link.source()).entity).size() == 1 && getBoxes(tables.get(link.target()).entity).size() == 1
+                && diagram.links.stream().filter(other -> isBetween(other, link.source(), link.target())).count() == 1) {
+                join(link);
+            }
+        }
+        update();
+        return added;
+    }
 
     /**
      * A second box of the same table, with an alias of its own.
@@ -590,7 +701,12 @@ final class QueryDesignerModel {
 
     @NotNull
     private DBSEntityAttribute getAttribute(@NotNull Line line) {
-        return tables.get(line.entity).attributes.get(line.column.name());
+        return getAttribute(line.entity, line.column.name());
+    }
+
+    @NotNull
+    private DBSEntityAttribute getAttribute(@NotNull ErdDiagramModel.Entity entity, @NotNull String column) {
+        return tables.get(entity).attributes.get(column);
     }
 
     @NotNull
@@ -753,6 +869,72 @@ final class QueryDesignerModel {
         update();
     }
 
+    /**
+     * Whether a server can compare a column at all, as the column filter knows it.
+     */
+    boolean canCompare(@NotNull ErdDiagramModel.Entity entity, @NotNull ErdDiagramModel.Column column) {
+        return createCondition(getAttribute(entity, column.name())).getOperators().contains(ColumnCondition.Op.EQUALS);
+    }
+
+    /**
+     * Whether two columns hold values of one kind. Those of different kinds are compared after a conversion on some servers and
+     * refused by others.
+     */
+    boolean isSameKind(@NotNull ErdDiagramModel.Entity one, @NotNull String column, @NotNull ErdDiagramModel.Entity other,
+                       @NotNull String otherColumn) {
+        DBSEntityAttribute first = getAttribute(one, column);
+        DBSEntityAttribute second = getAttribute(other, otherColumn);
+        return first.getDataKind() == second.getDataKind() && switch (first.getDataKind()) {
+            case BOOLEAN, NUMERIC, STRING, BINARY -> true;
+            case DATETIME -> isTime(first) == isTime(second) && isInterval(first) == isInterval(second);
+            default -> first.getTypeName().equalsIgnoreCase(second.getTypeName());
+        };
+    }
+
+    private static boolean isTime(@NotNull DBSEntityAttribute attribute) {
+        return attribute.getTypeID() == Types.TIME || attribute.getTypeID() == Types.TIME_WITH_TIMEZONE;
+    }
+
+    /**
+     * Not a point of time, but the model takes it for one.
+     */
+    private static boolean isInterval(@NotNull DBSEntityAttribute attribute) {
+        return attribute.getTypeName().toLowerCase(Locale.ENGLISH).startsWith("interval"); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether a joined line that the user drew is between columns of different kinds.
+     */
+    boolean isOfDifferentKinds(@NotNull ErdDiagramModel.Link link) {
+        return !link.isForeignKey() && !link.sourceColumns().isEmpty()
+            && !isSameKind(link.source(), link.sourceColumns().getFirst(), link.target(), link.targetColumns().getFirst());
+    }
+
+    /**
+     * Joins two tables by a line the user drew between two columns. It is a foreign key's line when there is one of just
+     * these columns, and nothing changes when the tables are joined by them already.
+     */
+    void draw(@NotNull ErdDiagramModel.Entity source, @NotNull ErdDiagramModel.Column sourceColumn,
+              @NotNull ErdDiagramModel.Entity target, @NotNull ErdDiagramModel.Column targetColumn) {
+        List<ErdDiagramModel.Link> same = diagram.links.stream()
+            .filter(link -> hasPair(link, source, sourceColumn, target, targetColumn) || hasPair(link, target, targetColumn, source, sourceColumn))
+            .toList();
+        if (same.stream().anyMatch(joins::containsKey)) {
+            return;
+        }
+        setJoined(same.stream().filter(link -> link.sourceColumns().size() == 1).findFirst().orElseGet(() ->
+            new ErdDiagramModel.Link(source, target, "", null, "", List.of(sourceColumn.name()), List.of(targetColumn.name()), //$NON-NLS-1$ //$NON-NLS-2$
+                ErdDiagramModel.End.ZERO_OR_MANY, ErdDiagramModel.End.ZERO_OR_MANY)), true);
+        updateLinks();
+    }
+
+    private static boolean hasPair(@NotNull ErdDiagramModel.Link link, @NotNull ErdDiagramModel.Entity source,
+                                   @NotNull ErdDiagramModel.Column sourceColumn, @NotNull ErdDiagramModel.Entity target,
+                                   @NotNull ErdDiagramModel.Column targetColumn) {
+        return link.source() == source && link.target() == target && IntStream.range(0, link.sourceColumns().size())
+            .anyMatch(i -> link.sourceColumns().get(i).equals(sourceColumn.name()) && link.targetColumns().get(i).equals(targetColumn.name()));
+    }
+
     private void unjoin(@NotNull ErdDiagramModel.Link link) {
         builder.removeJoin(joins.remove(link));
         updateLinks();
@@ -772,7 +954,8 @@ final class QueryDesignerModel {
     }
 
     /**
-     * The lines between the boxes there are now: each foreign key between each two boxes of its tables, and the cross joins.
+     * The lines between the boxes there are now: each foreign key between each two boxes of its tables, the lines the user drew
+     * and the cross joins.
      */
     private void updateLinks() {
         List<ErdDiagramModel.Link> links = new ArrayList<>();
@@ -787,7 +970,7 @@ final class QueryDesignerModel {
                 }
             }
         }
-        joins.keySet().stream().filter(link -> link.sourceColumns().isEmpty()).forEach(links::add);
+        joins.keySet().stream().filter(link -> !link.isForeignKey()).forEach(links::add);
         diagram = new ErdDiagramModel(diagram.root, diagram.entities, links, List.of(), null);
     }
 

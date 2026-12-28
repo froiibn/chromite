@@ -26,6 +26,8 @@ import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
@@ -45,6 +47,8 @@ import java.util.List;
  *     옮긴 상자는 맨 위에 그린다(그리는 순서만 바꾸고 모델의 순서는 두어 자동 배치가 늘 같게).</li>
  *     <li>관계선 위에 마우스를 올리면 그 선을 강조하고 도구 설명에 외래 키 이름과 열을 보인다.</li>
  *     <li>두 번 클릭, 오른쪽 클릭, 상자 이동은 {@link Listener}로 문서 탭에 알린다(Object Explorer 연결, 메뉴, 저장 표시).</li>
+ *     <li>선을 긋는 화면에서는 열을 끌면 선이 나오고 머리글을 끌면 상자가 움직인다. 이을 수 있는지는 {@link Listener}가 정하고, 까닭은 도구 설명으로
+ *     보인다. 끄는 동안에는 Swing이 도구 설명을 띄우지 않으므로 여기서 띄운다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -53,6 +57,7 @@ import java.util.List;
  * - 2026-12-15 접근성 역할(캔버스)과 이름("ER 다이어그램"): 없던 접근성 정보(앱 변경 415, P27, docs/chromite/swing-frontend.md
  *   "아이콘 단추의 접근성 이름")
  * - 2026-12-29 확인란과 관계선을 누르는 것을 {@link Listener}로 알림: 쿼리 디자이너가 씀 (docs/chromite/query-designer.md)
+ * - 2026-12-29 열에서 열로 선 긋기({@link Listener#drawsLines}): 쿼리 디자이너가 씀 (docs/chromite/query-designer.md "선 긋기")
  */
 final class ErdCanvas extends JComponent implements Scrollable, Accessible {
 
@@ -60,6 +65,10 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
     static final double MAX_ZOOM = 3.0;
     private static final double ZOOM_STEP = 1.2;
     private static final double HIT_TOLERANCE = 5;
+    /**
+     * Distance of a tool tip below the mouse, as Swing's own.
+     */
+    private static final int TOOL_TIP_GAP = 20;
 
     interface Listener {
         void entityOpened(@NotNull ErdDiagramModel.Entity entity);
@@ -96,6 +105,66 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
         default String getJoinToolTip(@NotNull ErdDiagramModel.Link link) {
             return null;
         }
+
+        /**
+         * Whether dragging a column draws a line from it. Otherwise it moves the box, as dragging its header does.
+         */
+        default boolean drawsLines() {
+            return false;
+        }
+
+        /**
+         * Asked while a line is drawn, for the column of another box under the mouse.
+         */
+        @NotNull
+        default LineCheck checkLine(@NotNull ErdDiagramModel.Entity source, @NotNull ErdDiagramModel.Column sourceColumn,
+                                    @NotNull ErdDiagramModel.Entity target, @NotNull ErdDiagramModel.Column targetColumn) {
+            return new LineCheck(true, null);
+        }
+
+        /**
+         * A line that {@link #checkLine} allows was drawn.
+         */
+        default void lineDrawn(@NotNull ErdDiagramModel.Entity source, @NotNull ErdDiagramModel.Column sourceColumn,
+                               @NotNull ErdDiagramModel.Entity target, @NotNull ErdDiagramModel.Column targetColumn) {
+        }
+    }
+
+    /**
+     * @param toolTip what to know about a line between two columns, or why there can't be one
+     */
+    record LineCheck(boolean allowed, @Nullable String toolTip) {
+    }
+
+    /**
+     * A line being drawn from a column.
+     */
+    private static final class DrawnLine {
+        private final ErdDiagramModel.Entity source;
+        private final ErdDiagramModel.Column sourceColumn;
+        /**
+         * Where the mouse is; null until it is dragged.
+         */
+        @Nullable
+        private Point2D end;
+        @Nullable
+        private ErdDiagramModel.Entity target;
+        @Nullable
+        private ErdDiagramModel.Column targetColumn;
+        /**
+         * With a target only.
+         */
+        @Nullable
+        private LineCheck check;
+        /**
+         * Given up with the mouse button still down: nothing happens until it is released.
+         */
+        private boolean canceled;
+
+        private DrawnLine(@NotNull ErdDiagramModel.Entity source, @NotNull ErdDiagramModel.Column sourceColumn) {
+            this.source = source;
+            this.sourceColumn = sourceColumn;
+        }
     }
 
     private final ErdRenderer renderer;
@@ -113,6 +182,15 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
     private Point dragStart;
     private final Map<ErdDiagramModel.Entity, Point2D> dragOrigins = new IdentityHashMap<>();
     private boolean dragMoved;
+    @Nullable
+    private DrawnLine drawnLine;
+    /**
+     * The tool tip of {@link #showToolTip}.
+     */
+    @Nullable
+    private Popup toolTip;
+    @Nullable
+    private String toolTipText;
     @Nullable
     private Point panStart;
     @Nullable
@@ -171,6 +249,20 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
         addMouseListener(mouse);
         addMouseMotionListener(mouse);
         addMouseWheelListener(mouse);
+
+        getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "cancelLine"); //$NON-NLS-1$
+        getActionMap().put("cancelLine", new AbstractAction() { //$NON-NLS-1$
+            @Override
+            public boolean isEnabled() {
+                // Otherwise the key is for the components around the canvas
+                return drawnLine != null && !drawnLine.canceled;
+            }
+
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                cancelLine();
+            }
+        });
     }
 
     void setModel(@Nullable ErdDiagramModel model) {
@@ -178,6 +270,7 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
         order.clear();
         selected.clear();
         hoverLink = null;
+        cancelLine();
         if (model != null) {
             order.addAll(model.entities);
         }
@@ -277,6 +370,12 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
         listener.zoomChanged();
     }
 
+    void scrollToVisible(@NotNull List<ErdDiagramModel.Entity> entities) {
+        entities.stream().map(entity -> new Rectangle2D.Double(entity.x, entity.y, entity.width, entity.height))
+            .map(Rectangle2D.class::cast).reduce(Rectangle2D::createUnion).ifPresent(bounds -> scrollRectToVisible(
+                new Rectangle2D.Double(bounds.getX() * zoom, bounds.getY() * zoom, bounds.getWidth() * zoom, bounds.getHeight() * zoom).getBounds()));
+    }
+
     @Nullable
     private JViewport getViewport() {
         return getParent() instanceof JViewport viewport ? viewport : null;
@@ -329,7 +428,12 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
             }
             g2.scale(zoom, zoom);
             Rectangle2D diagramClip = new Rectangle2D.Double(clip.x / zoom, clip.y / zoom, clip.width / zoom, clip.height / zoom);
-            renderer.paint(new ErdPainter.Java2D(g2), palette, order, model.links, selected, hoverLink, diagramClip, true);
+            ErdPainter painter = new ErdPainter.Java2D(g2);
+            renderer.paint(painter, palette, order, model.links, selected, hoverLink, diagramClip, true);
+            if (drawnLine != null && drawnLine.end != null && !drawnLine.canceled) {
+                renderer.paintDrawnLine(painter, palette, drawnLine.source, drawnLine.sourceColumn, drawnLine.end,
+                    drawnLine.target, drawnLine.targetColumn, drawnLine.check != null && !drawnLine.check.allowed());
+            }
         } finally {
             g2.dispose();
         }
@@ -339,7 +443,7 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
     // Mouse
 
     @NotNull
-    private Point2D toDiagram(@NotNull Point p) {
+    Point2D toDiagram(@NotNull Point p) {
         return new Point2D.Double(p.x / zoom, p.y / zoom);
     }
 
@@ -351,6 +455,11 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
 
     private void onPressed(@NotNull MouseEvent e) {
         requestFocusInWindow();
+        if (drawnLine != null) {
+            // Another button while a line is drawn
+            cancelLine();
+            return;
+        }
         ErdDiagramModel.Entity entity = entityAt(e.getPoint());
         if (e.isPopupTrigger()) {
             popup(e, entity);
@@ -375,6 +484,12 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
             }
             order.remove(entity);
             order.add(entity);
+            ErdDiagramModel.Column column = toggle || !listener.drawsLines() ? null : renderer.columnAt(entity, d.getY());
+            if (column != null) {
+                drawnLine = new DrawnLine(entity, column);
+                repaint();
+                return;
+            }
             dragStart = e.getPoint();
             dragOrigins.clear();
             for (ErdDiagramModel.Entity s : selected) {
@@ -401,7 +516,9 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
     }
 
     private void onDragged(@NotNull MouseEvent e) {
-        if (dragStart != null && !dragOrigins.isEmpty()) {
+        if (drawnLine != null) {
+            drawLine(drawnLine, e);
+        } else if (dragStart != null && !dragOrigins.isEmpty()) {
             double dx = (e.getX() - dragStart.x) / zoom;
             double dy = (e.getY() - dragStart.y) / zoom;
             // Keep the boxes in the positive quadrant (the scrollable area starts at 0, 0)
@@ -432,6 +549,18 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
     }
 
     private void onReleased(@NotNull MouseEvent e) {
+        if (drawnLine != null) {
+            if (SwingUtilities.isLeftMouseButton(e)) {
+                DrawnLine line = drawnLine;
+                boolean canceled = line.canceled;
+                cancelLine();
+                drawnLine = null;
+                if (!canceled && line.target != null && line.targetColumn != null && line.check != null && line.check.allowed()) {
+                    listener.lineDrawn(line.source, line.sourceColumn, line.target, line.targetColumn);
+                }
+            }
+            return;
+        }
         if (e.isPopupTrigger()) {
             popup(e, entityAt(e.getPoint()));
         }
@@ -446,6 +575,65 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
             panViewStart = null;
             setCursor(Cursor.getDefaultCursor());
         }
+    }
+
+    private void drawLine(@NotNull DrawnLine line, @NotNull MouseEvent e) {
+        if (line.canceled) {
+            return;
+        }
+        line.end = toDiagram(e.getPoint());
+        // Outside of the scroll pane there may be a box that is not seen
+        ErdDiagramModel.Entity target = getVisibleRect().contains(e.getPoint()) ? entityAt(e.getPoint()) : null;
+        ErdDiagramModel.Column column = target != null && target != line.source ? renderer.columnAt(target, line.end.getY()) : null;
+        if (column == null) {
+            target = null;
+        }
+        if (target != line.target || column != line.targetColumn) {
+            line.target = target;
+            line.targetColumn = column;
+            line.check = target != null ? listener.checkLine(line.source, line.sourceColumn, target, column) : null;
+            showToolTip(line.check != null ? line.check.toolTip() : null, e.getPoint());
+        }
+        scrollRectToVisible(new Rectangle(e.getX() - 10, e.getY() - 10, 20, 20));
+        repaint();
+    }
+
+    private void cancelLine() {
+        if (drawnLine != null) {
+            drawnLine.canceled = true;
+            showToolTip(null, new Point());
+            repaint();
+        }
+    }
+
+    /**
+     * Shows a tool tip while something is dragged, when Swing shows none.
+     *
+     * @param text null to hide it
+     */
+    void showToolTip(@Nullable String text, @NotNull Point place) {
+        if (Objects.equals(text, toolTipText)) {
+            return;
+        }
+        if (toolTip != null) {
+            toolTip.hide();
+            toolTip = null;
+        }
+        toolTipText = text;
+        if (text != null) {
+            JToolTip content = createToolTip();
+            content.setTipText(text);
+            Point screen = new Point(place);
+            SwingUtilities.convertPointToScreen(screen, this);
+            toolTip = PopupFactory.getSharedInstance().getPopup(this, content, screen.x, screen.y + TOOL_TIP_GAP);
+            toolTip.show();
+        }
+    }
+
+    @Override
+    public void removeNotify() {
+        showToolTip(null, new Point());
+        super.removeNotify();
     }
 
     private void popup(@NotNull MouseEvent e, @Nullable ErdDiagramModel.Entity entity) {
@@ -484,7 +672,15 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
     }
 
     private void updateHover(@NotNull Point p) {
-        ErdDiagramModel.Link link = entityAt(p) == null ? linkAt(p) : null;
+        ErdDiagramModel.Entity entity = entityAt(p);
+        if (listener.drawsLines()) {
+            Point2D d = toDiagram(p);
+            boolean column = entity != null && renderer.checkBoxAt(entity, d.getX(), d.getY()) == ErdRenderer.NO_ROW
+                && renderer.columnAt(entity, d.getY()) != null;
+            // Null: the cursor of the document tab, which shows when it is busy
+            setCursor(column ? Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR) : null);
+        }
+        ErdDiagramModel.Link link = entity == null ? linkAt(p) : null;
         if (link != hoverLink) {
             hoverLink = link;
             repaint();
@@ -510,10 +706,10 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
         if (link == null || link.sourceColumns().isEmpty()) {
             return null;
         }
-        return NLS.bind(ErdMessages.erd_link_tooltip, new Object[]{
-            link.name(),
-            link.source().title + "(" + String.join(", ", link.sourceColumns()) + ")", //$NON-NLS-1$ //$NON-NLS-2$
-            link.target().title + "(" + String.join(", ", link.targetColumns()) + ")"}); //$NON-NLS-1$ //$NON-NLS-2$
+        String source = link.source().title + "(" + String.join(", ", link.sourceColumns()) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String target = link.target().title + "(" + String.join(", ", link.targetColumns()) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return link.isForeignKey() ? NLS.bind(ErdMessages.erd_link_tooltip, new Object[]{link.name(), source, target})
+            : source + " = " + target; //$NON-NLS-1$
     }
 
     /**

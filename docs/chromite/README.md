@@ -79,7 +79,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [task-scheduling.md](task-scheduling.md) | 저장된 작업의 예약 실행(앱 변경 #104): 쿼리 예약과 스케줄러 하나, 작업과 함께 저장, 일정 대화상자, 켤 때 한 번 받는 확인과 동의 지문, 무인 실행(묻지도 대신 답하지도 않음), 놓친 실행·겹침·서머타임, OS 스케줄러를 쓴다면 |
 | [swing-query-library.md](swing-query-library.md) | Swing Query Library: 자주 쓰는 쿼리 트리(파일 하나 = 쿼리 하나, 여러 루트), 실행, 매개변수 매핑(안전한 바인딩), 예약 실행, 공유(공유 폴더 자동 새로 고침, Git, 내보내기·가져오기, 저장 충돌) |
 | [swing-erd.md](swing-erd.md) | Swing ER 다이어그램(View Diagram): 스키마·테이블의 관계도, 자동 배치, 확대·이동, PNG·SVG·.erd 내보내기, SWT와 같은 곳에 배치 저장 |
-| [query-designer.md](query-designer.md) | 쿼리 디자이너: 고른 테이블의 열, 조인, 조건, 정렬, 그룹으로 SELECT 만들기, 서버에 있는 조인 |
+| [query-designer.md](query-designer.md) | 쿼리 디자이너: 고르거나 끌어 놓은 테이블의 열, 조인, 조건, 정렬, 그룹으로 SELECT 만들기, 선 긋기, 서버에 있는 조인 |
 | [text-compare.md](text-compare.md) | 텍스트 비교(앱 변경 #105): SQL Editor 도구 막대·Query 메뉴의 비교 단추, 열린 두 창(쿼리 창, Modify 창, DDL 탭) 고르기, 나란히 비교하는 문서 탭(줄·낱말 칠하기, 이전/다음 차이, 좌우 바꾸기, 새로 고침, 공백·대소문자·빈 줄 무시), 스키마 비교와 함께 쓰는 보기, Myers 줄 비교와 크기 제한 |
 | [generic-refresh.md](generic-refresh.md) | Generic·MySQL 연결의 새로 고침: 다 읽은 뒤 구조를 한 번에 바꾸는 까닭, 다른 데이터 소스의 같은 틈 |
 | [sqlite-metadata.md](sqlite-metadata.md) | SQLite 기본 키, 외래 키와 인덱스 읽기: 드라이버 대신 pragma로 읽는 까닭, UNIQUE 열을 가리키는 외래 키, 외래 키 이름, 인덱스 열의 DESC |

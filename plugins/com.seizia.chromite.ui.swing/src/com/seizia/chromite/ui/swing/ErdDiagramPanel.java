@@ -21,6 +21,7 @@ import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ErdMessages;
 import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
+import com.seizia.chromite.ui.swing.internal.QueryDesignerMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
@@ -65,9 +66,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -116,6 +119,7 @@ import java.util.function.Consumer;
  *   이름을 바꾼 테이블의 상자도 자리를 지킴({@link #keepPlaces}), 저장한 배치가 옛 이름이 되면 변경됨으로 둠, 앞선 읽기의 늦은 결과를 버림.
  *   전에는 이름을 바꿔도 상자와 탭이 새로 고침 전까지 옛 이름이었고, 새로 고침은 이름을 바꾼 상자를 새 테이블처럼 오른쪽에 놓았다
  *   (결함 595, docs/chromite/swing-erd.md "이름을 바꾸면")
+ * - 2026-12-29 메뉴에 쿼리 디자이너: 고른 테이블로, 고른 것이 없으면 모든 테이블로 엶 (docs/chromite/query-designer.md)
  */
 final class ErdDiagramPanel extends JPanel implements ToolDocument {
 
@@ -761,16 +765,32 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
                 () -> selectTop(entity.object));
             ContextMenus.set(select, ObjectScripts.canSelect(entity.object), true);
             menu.add(select);
-            ContextMenus.tidy(menu);
+            menu.add(createDesignQueryAction());
         } else {
             menu.add(layoutAction);
             menu.add(fitAction);
+            menu.addSeparator();
+            menu.add(createDesignQueryAction());
             menu.addSeparator();
             menu.add(exportPngAction);
             menu.add(exportSvgAction);
             menu.add(exportErdAction);
         }
+        ContextMenus.tidy(menu);
         menu.show(event.getComponent(), event.getX(), event.getY());
+    }
+
+    /**
+     * A query designer with the selected tables, or with all when none is selected.
+     */
+    @NotNull
+    private Action createDesignQueryAction() {
+        ErdDiagramModel model = canvas.getModel();
+        Collection<ErdDiagramModel.Entity> chosen = model != null && canvas.getSelection().isEmpty() ? model.entities : canvas.getSelection();
+        List<DBSEntity> tables = chosen.stream().map(entity -> entity.object).toList();
+        Action action = createAction(QueryDesignerMessages.qd_title, () -> queryWindows.designQuery(tables));
+        QueryDesignerModel.updateAction(action, tables);
+        return action;
     }
 
     @NotNull
