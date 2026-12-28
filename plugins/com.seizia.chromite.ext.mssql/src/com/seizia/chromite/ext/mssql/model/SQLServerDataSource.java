@@ -68,6 +68,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collection;
 import java.util.List;
@@ -121,6 +122,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
  * - 2026-12-28 Chromite: 서버의 종류(Babelfish, Azure SQL Database, Fabric)를 드라이버가 아니라 서버에 물음({@link #readServerProperties}). 버전과
  *   엔진 에디션을 따로 읽던 두 쿼리를 하나로 해 첫 세션에서 읽음 (작업 954, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-28 Chromite: {@link #isAzureDatabaseServer}: 드라이버를 빼고 서버의 답만. {@link #readServerProperties}는 첫 세션의 번호를 읽기 전에 물음
+ *   (작업 1038, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -316,8 +319,16 @@ public class SQLServerDataSource
      * database is refused by the server, and otherwise nothing tells that it stays in the current one.
      */
     public boolean isAzureDatabase() {
-        return engineEdition == EDITION_AZURE_DATABASE || engineEdition == EDITION_FABRIC_DATABASE
-            || SQLServerUtils.isDriverAzure(getContainer().getDriver());
+        return isAzureDatabaseServer() || SQLServerUtils.isDriverAzure(getContainer().getDriver());
+    }
+
+    /**
+     * Whether the server itself says that it is Azure SQL Database or a SQL database in Microsoft Fabric. For what an Azure
+     * SQL Managed Instance has and they do not (SQL Server Agent, the error log, {@code sys.master_files}, event sessions of
+     * the server): the Azure drivers connect to it too.
+     */
+    public boolean isAzureDatabaseServer() {
+        return engineEdition == EDITION_AZURE_DATABASE || engineEdition == EDITION_FABRIC_DATABASE;
     }
 
     public boolean isSynapseDatabase() {
@@ -370,13 +381,13 @@ public class SQLServerDataSource
      * Asks the server once what it is, on the first session of the connection: the dialect and the queries after it depend on
      * the answer. A server that does not answer is taken for SQL Server, unless the driver says otherwise.
      */
-    void readServerProperties(@NotNull JDBCSession session) {
+    void readServerProperties(@NotNull Connection connection) {
         if (serverVersion != null) {
             return;
         }
         String version = null;
-        try (JDBCStatement dbStat = session.createStatement();
-             JDBCResultSet dbResult = dbStat.executeQuery(SERVER_PROPERTIES_QUERY)) {
+        try (java.sql.Statement dbStat = connection.createStatement();
+             ResultSet dbResult = dbStat.executeQuery(SERVER_PROPERTIES_QUERY)) {
             if (dbResult.next()) {
                 version = dbResult.getString(1);
                 engineEdition = dbResult.getInt(2);

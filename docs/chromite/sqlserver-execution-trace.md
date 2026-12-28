@@ -7,7 +7,7 @@ SQL Server에는 JDBC로 쓸 수 있는 서버 디버그 API가 없어 단계 �
 "다른 데이터베이스"). 그 문서가 더 작은 대안으로 적은 "실행 추적"(확장 이벤트 `sp_statement_completed`)을 2026-11-08에 만들었다.
 어느 줄이 몇 번 실행됐고 어디서 시간이 걸렸는지, 호출된 프로시저·트리거·동적 SQL까지 한 화면에서 본다.
 
-지원 범위: SQL Server 2012 이상과 Azure SQL Managed Instance의 저장 프로시저. Azure SQL Database(서버 범위 XE 없음), Babelfish,
+지원 범위: SQL Server 2012 이상과 Azure SQL Managed Instance의 저장 프로시저. Azure SQL Database와 Fabric의 SQL database(서버 범위 XE 없음), Babelfish,
 Synapse, Sybase는 대상이 아니다. 함수는 메뉴가 꺼진다(아래 "제한").
 
 ## 사용법

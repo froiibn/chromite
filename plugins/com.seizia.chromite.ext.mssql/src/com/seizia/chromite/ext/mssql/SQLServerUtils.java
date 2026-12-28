@@ -97,6 +97,7 @@ import java.util.regex.Pattern;
  *   방언 없이 T-SQL을 쓰는 에이전트·백업·로그·유지 관리가 쓴다 (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
  * - 2026-12-28 Chromite: Babelfish인지는 서버의 답으로({@link #isBabelfish}). 드라이버로 묻는 것은 복사한 드라이버도 알아봄. 맞는 드라이버가 없던
  *   Fabric 확인은 지움 (작업 954, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-28 Chromite: 부르는 곳이 없던 {@code isDriverGeneric}을 지움 (작업 1038)
  */
 public class SQLServerUtils {
 
@@ -127,10 +128,6 @@ public class SQLServerUtils {
 
     public static boolean isDriverSqlServer(DBPDriver driver) {
         return driver.getSampleURL().contains(":sqlserver");
-    }
-
-    public static boolean isDriverGeneric(DBPDriver driver) {
-        return driver.getId().contains("generic");
     }
 
     /**
