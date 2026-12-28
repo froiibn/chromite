@@ -29,16 +29,22 @@ import com.seizia.chromite.model.exec.DBCCachedContextDefaults;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
+import com.seizia.chromite.model.qm.QMTransactionState;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 
 /**
  * SQLServerExecutionContext
@@ -57,14 +63,27 @@ import java.sql.SQLException;
  *   목록을 쥔 채 그 잠금을 기다리는 스레드와 서로 기다릴 수 있다(#165·#350과 같은 모양)
  * - 2026-12-28 Chromite: {@link #refreshDefaults}: 첫 세션에서 서버의 종류를 먼저 묻고, Babelfish의 쿼리는 그 답으로 고름
  *   (작업 954, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-28 Chromite: {@link #statementExecuteStarted}: 연결의 다른 세션에 열린 트랜잭션이 있는 동안 메타데이터 읽기는 잠금을 {@value #OWN_LOCK_TIMEOUT_MS}ms만
+ *   기다림. 수동 커밋 창에서 ALTER TABLE 뒤의 SELECT가 창 자신의 트랜잭션을 끝없이 기다렸고, 그동안 롤백도 할 수 없었다
+ *   (작업 1126, docs/chromite/transactions.md "자기 트랜잭션을 기다리는 읽기")
  */
 public class SQLServerExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<SQLServerDatabase, SQLServerSchema> {
     private static final Log log = Log.getLog(SQLServerExecutionContext.class);
+
+    private static final int OWN_LOCK_TIMEOUT_MS = 1000;
 
     //private SQLServerDatabase activeDatabase;
     private String activeDatabaseName;
     private String activeSchemaName;
     private String currentUser;
+    // The server session of the next two fields
+    @Nullable
+    private volatile Connection lockWaitConnection;
+    // Whether it waits for a lock only for a short time (statementExecuteStarted)
+    private volatile boolean lockWaitLimited;
+    // Its LOCK_TIMEOUT before the first change
+    @Nullable
+    private volatile Integer usualLockTimeout;
 
     SQLServerExecutionContext(@NotNull JDBCRemoteInstance instance, String purpose) {
         super(instance, purpose);
@@ -74,6 +93,67 @@ public class SQLServerExecutionContext extends JDBCExecutionContext implements D
     @Override
     public SQLServerDataSource getDataSource() {
         return (SQLServerDataSource) super.getDataSource();
+    }
+
+    /**
+     * A read of the catalog waits for DDL that is not committed. When a query window holds that transaction and waits for the
+     * read, neither ends, and the server sees no deadlock. So the metadata session waits only for a short time while another
+     * session of this connection has an open transaction. Without one, the lock is somebody else's and will end by itself.
+     * <p>
+     * Asked for every statement, not when the session opens: the window may run its DDL between two reads of one session. The
+     * started statement keeps the other sessions of this connection waiting, so the setting can't change before it runs.
+     */
+    @Override
+    public void statementExecuteStarted(@NotNull Object stmt, @NotNull DBCSession session) throws SQLException {
+        super.statementExecuteStarted(stmt, session);
+        Connection connection = getConnectionOrNull();
+        if (TYPE_METADATA.equals(getContextName()) && connection != null && connection == lockWaitConnection) {
+            boolean limit = hasOtherOpenTransaction();
+            if (limit != lockWaitLimited) {
+                limitLockWait(connection, limit);
+            }
+        }
+    }
+
+    private boolean hasOtherOpenTransaction() {
+        for (JDBCExecutionContext context : getOwnerInstance().getAllContexts()) {
+            if (context != this) {
+                QMTransactionState state = QMUtils.getTransactionState(context);
+                // The DDL that runs now has its locks already
+                if (state.isOpen() || state.isTransactionMode() && state.isExecuting()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void limitLockWait(@NotNull Connection connection, boolean limit) {
+        // Past the statement layer: this is part of the start of a statement
+        try (Statement dbStat = connection.createStatement()) {
+            if (usualLockTimeout == null) {
+                // A bootstrap query of the user may have set it
+                try (ResultSet dbResult = dbStat.executeQuery("SELECT @@LOCK_TIMEOUT")) {
+                    usualLockTimeout = dbResult.next() ? dbResult.getInt(1) : -1;
+                }
+            }
+            int usual = usualLockTimeout;
+            int timeout = !limit ? usual : usual < 0 ? OWN_LOCK_TIMEOUT_MS : Math.min(usual, OWN_LOCK_TIMEOUT_MS);
+            dbStat.execute("SET LOCK_TIMEOUT " + timeout);
+        } catch (SQLException e) {
+            log.debug("Can't set the lock timeout of the metadata session", e);
+        }
+        // Also after an error: not tried for every statement where the server doesn't know it (Azure Synapse)
+        lockWaitLimited = limit;
+    }
+
+    /**
+     * The context has a new server session, and its bootstrap queries ran.
+     */
+    void resetLockWait() {
+        lockWaitLimited = false;
+        usualLockTimeout = null;
+        lockWaitConnection = getConnectionOrNull();
     }
 
     @NotNull

@@ -664,6 +664,7 @@ public class SQLServerDataSource
         @Nullable JDBCExecutionContext initFrom
     ) throws DBException {
         super.initializeContextState(monitor, context, initFrom);
+        ((SQLServerExecutionContext) context).resetLockWait();
         if (initFrom != null) {
             if (!isDataWarehouseServer(monitor)) {
                 SQLServerExecutionContext ssContext = (SQLServerExecutionContext) initFrom;
