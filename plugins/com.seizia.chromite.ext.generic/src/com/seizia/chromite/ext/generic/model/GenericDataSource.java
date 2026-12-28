@@ -29,6 +29,7 @@ import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
+import com.seizia.chromite.model.connection.DataSourceVariableResolver;
 import com.seizia.chromite.model.data.DBDValueHandlerProvider;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
@@ -69,6 +70,8 @@ import java.util.Properties;
  *   자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  * - 2026-12-26 Chromite: 카탈로그·스키마·테이블 목록을 한 묶음({@link Structure})으로 두고 새로 고침이 다 읽은 뒤 한 번에 바꿈. 전에는 먼저 비워서
  *   그동안 모델을 읽는 다른 스레드가 NullPointerException을 만나거나 빈 목록을 받았다 (작업 749, docs/chromite/generic-refresh.md)
+ * - 2026-12-29 Chromite: 저장한 URL과 다르다는 경고에서 비밀번호를 가림 (작업 1200, docs/chromite/connection-lifecycle.md
+ *   "URL의 비밀번호 가리기")
  */
 public class GenericDataSource extends JDBCDataSource implements DBPTermProvider, GenericStructContainer {
     private static final Log log = Log.getLog(GenericDataSource.class);
@@ -156,7 +159,9 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
         // Driver settings and URL template may have change since connection creation
         String connectionURL = getContainer().getDriver().getConnectionURL(connectionInfo);
         if (!getContainer().getDriver().isSampleURLApplicable() && connectionInfo.getUrl() != null && !CommonUtils.equalObjects(connectionURL, connectionInfo.getUrl())) {
-            log.warn("Actual connection URL (" + connectionURL + ") differs from previously saved (" + connectionInfo.getUrl() + "). " +
+            DataSourceVariableResolver resolver = new DataSourceVariableResolver(getContainer(), connectionInfo);
+            log.warn("Actual connection URL (" + resolver.maskUrlForLog(CommonUtils.notEmpty(connectionURL)) + ") differs from previously saved (" +
+                resolver.maskUrlForLog(connectionInfo.getUrl()) + "). " +
                 "Probably driver properties were changed. Please go to the connection '" + getContainer().getName() + "' editor.");
             connectionInfo.setUrl(connectionURL);
         }

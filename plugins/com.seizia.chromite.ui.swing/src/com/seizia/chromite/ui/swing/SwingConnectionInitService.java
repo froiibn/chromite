@@ -48,7 +48,7 @@ import java.util.Map;
  *     {@value #APPROVALS_FILE_NAME}에 기록한다. SQL이나 URL이 하나라도 바뀌면 지문이 달라져 다시 묻는다. URL에 비밀번호가 있을 수 있어
  *     지문은 보안 저장소의 키로 만든다({@link ApprovalFingerprint}). 보안 저장소를 쓸 수 없으면 기억하지 않고 매번 묻는다.
  *     키 없이 만든 예전 항목은 더 쓰지 않으므로 처음 확인할 때 모두 지운다.</li>
- *     <li>URL의 비밀번호는 가려서 보인다({@link ApprovalUrl}). SQL은 무엇을 허용하는지 알아야 하므로 비밀번호가 있어도 그대로 보인다.
+ *     <li>URL의 비밀번호는 가려서 보인다({@link DataSourceVariableResolver#maskUrl}). SQL은 무엇을 허용하는지 알아야 하므로 비밀번호가 있어도 그대로 보인다.
  *     지문은 가리지 않은 URL로 만들므로 비밀번호가 바뀌면 다시 묻는다.</li>
  *     <li>취소하면 거짓을 돌려주고 모델이 연결을 멈춘다("not approved. Connection cancelled"). 아무것도 실행되지 않는다.</li>
  *     <li>헤드리스 모드에서는 묻지 않고 거부한다(SWT와 같음).</li>
@@ -61,6 +61,7 @@ import java.util.Map;
  * - 2026-12-29 기록하는 지문을 보안 저장소의 키로 만듦. 예전 항목은 지우고 한 번 다시 묻는다
  *   (작업 1185, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  * - 2026-12-29 보이는 URL의 비밀번호를 가림 (작업 1192, 같은 절)
+ * - 2026-12-29 예약 실행이 거절한 기록에 SQL 대신 초기화 SQL이 있다는 것만 적음: SQL에 비밀번호가 있을 수 있다 (작업 1200, 같은 절)
  */
 public class SwingConnectionInitService implements UIServiceConnectionInit {
 
@@ -95,13 +96,12 @@ public class SwingConnectionInitService implements UIServiceConnectionInit {
             log.error("Cannot read connection initialization approvals", e);
             return false;
         }
-        UnattendedRuns.refuseQuestion(container.getName(), String.join("; ", approvedScripts)); //$NON-NLS-1$
+        UnattendedRuns.refuseQuestion(container.getName(), LifecycleMessages.sqlite_ext_queries);
         Map<String, String> context = new LinkedHashMap<>();
         context.put(LifecycleMessages.approval_connection, container.getName());
         List<String> notes = new ArrayList<>();
         if (url != null) {
-            String shownUrl = ApprovalUrl.mask(
-                new DataSourceVariableResolver(container, container.getActualConnectionConfiguration()).maskUrl(url));
+            String shownUrl = new DataSourceVariableResolver(container, container.getActualConnectionConfiguration()).maskUrl(url);
             context.put(LifecycleMessages.approval_url, shownUrl);
             if (!shownUrl.equals(url)) {
                 notes.add(ShellCommandMessages.shell_cmd_masked_note);

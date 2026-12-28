@@ -19,7 +19,6 @@ package com.seizia.chromite.ext.denodo;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.denodo.model.DenodoDataSource;
 import com.seizia.chromite.ext.denodo.model.DenodoMetaModel;
 import com.seizia.chromite.ext.generic.GenericDataSourceProvider;
@@ -29,9 +28,11 @@ import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 만든 URL을 디버그 로그에 적던 줄을 지움 (작업 1200, docs/chromite/connection-lifecycle.md "URL의 비밀번호 가리기")
+ */
 public class DenodoDataSourceProvider extends GenericDataSourceProvider<DenodoDataSource> {
-
-    private static final Log log = Log.getLog(DenodoDataSourceProvider.class);
 
     public DenodoDataSourceProvider() {
         super(DenodoDataSource.class);
@@ -58,8 +59,6 @@ public class DenodoDataSourceProvider extends GenericDataSourceProvider<DenodoDa
         url.append("/");
 
         url.append(connectionInfo.getDatabaseName());
-
-        log.debug("getConnectionURL" + url.toString());
 
         return url.toString();
     }
