@@ -958,7 +958,7 @@ public final class SchemaScriptGenerator {
 
     private boolean isKeyColumn(@NotNull DBSEntityAttribute column) throws DBException {
         DBSEntity table = column.getParentObject();
-        List<DBSEntityConstraint> keys = new ArrayList<>(SchemaComparer.getUniqueKeys(monitor, table, true));
+        List<DBSEntityConstraint> keys = new ArrayList<>(SchemaComparer.getUniqueKeys(monitor, table));
         DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, table);
         if (primaryKey != null) {
             keys.add(primaryKey);
@@ -1105,7 +1105,7 @@ public final class SchemaScriptGenerator {
         if (primaryKey != null) {
             getKeyPhase(primaryKey).add(addKey(qualifiedName, sourceTable, primaryKey, CLAUSE_PRIMARY_KEY));
         }
-        for (DBSEntityConstraint uniqueKey : SchemaComparer.getUniqueKeys(monitor, sourceTable, false)) {
+        for (DBSEntityConstraint uniqueKey : SchemaComparer.getUniqueKeys(monitor, sourceTable)) {
             getKeyPhase(uniqueKey).add(addKey(qualifiedName, sourceTable, uniqueKey, CLAUSE_UNIQUE));
         }
         setAutoGenerationLater(table, pending);
@@ -1120,7 +1120,7 @@ public final class SchemaScriptGenerator {
      */
     private void createTableObjects(@NotNull DBSEntity sourceTable, @NotNull String qualifiedName) throws DBException {
         if (sourceTable instanceof DBSTable sourceRdb) {
-            for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb, keysInCreateTable)) {
+            for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb)) {
                 addTableIndex(qualifiedName, sourceTable, index);
             }
             for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, sourceRdb)) {
@@ -1142,7 +1142,7 @@ public final class SchemaScriptGenerator {
         if (primaryKey != null) {
             keys.add(primaryKey);
         }
-        keys.addAll(SchemaComparer.getUniqueKeys(monitor, newTable.sourceTable(), true));
+        keys.addAll(SchemaComparer.getUniqueKeys(monitor, newTable.sourceTable()));
         SQLObjectEditor<DBSEntityConstraint, ?> keyManager = getChildManager(newTable.table(), DBSEntityConstraint.class);
         boolean canCreate = keyManager != null && keyManager.canCreateObject(newTable.table());
         Set<String> usedNames = new HashSet<>();
