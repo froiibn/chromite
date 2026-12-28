@@ -65,6 +65,7 @@ Swing 쿼리 창에 같은 기능을 쿼리 창마다 켜고 끄는 **Query > SQ
 - **NULL은 `NULL`.** SWT 글자 결과의 기본은 빈칸(`RESULT_TEXT_SHOW_NULLS` 기본 false)이지만, Swing 결과 표가 `NULL`로 보이므로(SSMS와 같음) 맞췄다.
 - **전각 문자는 두 칸.** 한글·한자·전각 기호를 두 칸으로 세어 고정폭 글꼴에서 세로줄이 맞게 한다(한국어 데이터가 흔하다).
 - **쌓되 상한.** 명령줄처럼 앞 실행과 비교할 수 있게 실행마다 지우지 않는다. 200만 자를 넘으면 앞의 오래된 줄부터 줄 단위로 지운다(메모리).
+  글은 Messages 탭과 같이 `TextPaneAppender`가 모아서 넣고([swing-frontend.md](swing-frontend.md) "Results / Messages"), 넣은 뒤에 한 번 지우고 끝으로 내린다.
 - **탭은 켰을 때만.** 결과 탭은 활성 쿼리 창의 내용을 끼우는 공용 탭이다. 터미널은 창마다 켜므로 탭이 늘 있으면 꺼진 창에서 빈 탭이 된다.
 - **실행 중 끄기.** 실행은 시작할 때의 선택을 따른다(`Execution.terminal`). 실행 중에 끄면 남은 출력은 숨은 터미널에 쓰이고, 결과는 Results 탭이 보인다.
 - **바인딩한 값은 주석 줄로(2026-11-08, evening #28).** 바인딩한 실행의 문장은 `:name`이 남은 글자(`getHistoryText`)라, 전에는 터미널에 값이 보이지 않았다.
@@ -110,3 +111,4 @@ Query Library 쿼리 `SELECT id, name, price FROM dbo.fu3_items WHERE price > :m
 - 2026-11-08 최초 작성: Query > SQL Terminal(Ctrl+T), 창마다 켜는 Terminal 탭, 글자 표, 아이콘
 - 2026-11-08 바인딩한 실행의 값을 문장 아래 `-- :name = 값` 줄로 씀(evening #28, `chromite/followups-3`)
 - 2026-11-08 결과 탭(앱 변경 #7): Terminal 탭은 쿼리 창마다의 탭 줄 끝에 붙고, 끄면 결과 탭(없으면 Messages)이 앞으로 옴
+- 2026-12-28 밀린 글을 한 번에 넣음(작업 1052, `chromite/task-1052-messages`)

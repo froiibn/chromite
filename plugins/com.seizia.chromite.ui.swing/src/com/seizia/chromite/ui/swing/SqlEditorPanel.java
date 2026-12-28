@@ -516,6 +516,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-query-commands.md "@include")
  * - 2026-12-28 에이전트나 같은 세션의 다른 창이 바꾼 트랜잭션을 1초 시계를 기다리지 않고 보임({@link #transactionStateChanged}). 전에는 그동안
  *   Commit·Roll Back이 꺼져 있었다 (작업 993, docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
+ * - 2026-12-28 지금 문장의 번호({@link #getStatementNumber})를 문장마다 스크립트의 모든 문장을 훑어 세지 않음 (작업 1052)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -2804,6 +2805,7 @@ final class SqlEditorPanel extends JPanel {
                 return;
             }
             run.elements = List.copyOf(elements);
+            run.elementOffsets = elements.stream().mapToInt(SQLScriptElement::getOffset).sorted().toArray();
             // A read-only connection refuses writing statements here: some drivers take setReadOnly only as a hint
             // (SQL Server, Oracle). Like the question below, it needs the statements split with the connection's dialect
             String readOnlyRefusal = SqlExecutionSafety.checkReadOnly(dataSource, elements);
@@ -3695,6 +3697,8 @@ final class SqlEditorPanel extends JPanel {
         DBCCachedContextDefaults statementPlace;
         // The statements of the run (set in the preparation job), and the one that runs now (1-based, 0 before the first)
         volatile List<SQLScriptElement> elements = List.of();
+        // Their offsets in ascending order
+        volatile int[] elementOffsets = {};
         volatile int statementNumber;
         // State text while preparing (connecting) or canceling, null while executing (EDT only)
         @Nullable
@@ -4021,10 +4025,16 @@ final class SqlEditorPanel extends JPanel {
      * {@code GO n} keeps its number.
      */
     private static int getStatementNumber(@NotNull Execution run, int offset) {
+        // Asked before each statement: halves the range instead of walking over all statements of a long script
+        int[] offsets = run.elementOffsets;
         int number = 0;
-        for (SQLScriptElement element : run.elements) {
-            if (element.getOffset() <= offset) {
-                number++;
+        int end = offsets.length;
+        while (number < end) {
+            int middle = (number + end) >>> 1;
+            if (offsets[middle] <= offset) {
+                number = middle + 1;
+            } else {
+                end = middle;
             }
         }
         return Math.max(number, 1);

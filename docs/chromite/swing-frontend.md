@@ -689,6 +689,9 @@ C단계의 목표는 SSMS식 SQL 편집기와 결과 창이다: 편집기 탭을
 - **Messages:** 쿼리마다 경고(JDBC `SQLWarning` — SQL Server `PRINT`, PostgreSQL `NOTICE` 등), `(N rows affected)`(결과 집합은 읽은 행 수, 최대 행 수에 닿으면 그 사실도),
   `Execution time: N ms`를 쓴다. 오류는 빨간색으로 `Msg <오류 코드>, State <SQLSTATE>, Line L, Column C`와 예외 메시지를 쓴다.
   위치는 방언의 `DBPErrorAssistant.getErrorPosition`이 찾으면 그 위치(편집기 기준 줄·열), 못 찾으면 쿼리 시작 줄이다. 끝에 `Completion time`.
+  글은 `TextPaneAppender`가 모아서 넣는다(2026-12-28, 작업 1052). 글 칸은 글을 한 번 넣을 때마다 그때까지의 모든 줄을 다시 배치하므로, 문장마다 넣으면 문장이 많은
+  스크립트에서 화면이 멈춘다. EDT에 이미 줄 서 있던 일이 끝난 다음 모인 글을 한 번에 넣는다. 화면이 따라가는 동안에는 문장마다 보이고, 밀리면 밀린 만큼 한 번에 넣는다.
+  타이머는 없다. 넣는 일이 EDT의 줄에 있어서 실행이 멈추거나 끝날 때, 그리고 오류·매개변수·커밋 질문이 떠 있는 동안에도 앞 문장의 메시지가 보인다.
 - **탭 전환:** 오류가 있거나 결과 표가 하나도 없으면 SSMS처럼 Messages 탭을, 아니면 Results 탭을 보여 주고, Results 도구 창이 숨어 있으면 다시 보인다.
   편집기마다 마지막으로 본 탭을 기억해 편집기 탭을 바꾸면 그 탭을 다시 보여 준다. 2026-11-08부터의 규칙은 "결과 탭"(2026-11-12 두 단계 탭에서도 같음).
 - **상태 줄(쿼리 창 아래):** "Executing query…" / "Query executed successfully." / "Query completed with errors." / "Query was canceled.", 경과 시간(`hh:mm:ss.SSS`), 읽은 행 수.
@@ -4817,3 +4820,5 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   `chromite/task-985-go-repeat-variables`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 매개변수가 있는 문장의 실행(쿼리 창, Query Library 예약 실행).
 - 2026-12-28 "결과 그리드의 테이블 묶기": 열의 테이블을 드라이버의 이름이 아니라 쿼리 글로 정함(작업 1021, `chromite/task-1021-unproven-columns`,
   [swing-grid-editing.md](swing-grid-editing.md) "결과 열이 어느 테이블의 열인지"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 쿼리 결과 편집.
+- 2026-12-28 "Results / Messages": 메시지를 모아 한 번에 넣고, 상태 칸의 문장 번호를 문장마다 스크립트 전체를 훑어 세지 않음(작업 1052, `chromite/task-1052-messages`).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 Messages와 Terminal, 실행 중 문장 번호.

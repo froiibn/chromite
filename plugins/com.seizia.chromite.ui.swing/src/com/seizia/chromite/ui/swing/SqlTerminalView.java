@@ -50,6 +50,7 @@ import java.awt.*;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: SWT SQL 터미널을 쿼리 창마다 켜고 끄는 Terminal 탭으로 옮김 (docs/chromite/swing-sql-terminal.md)
+ * - 2026-12-28 밀린 글을 한 번에 넣음({@link TextPaneAppender}, 작업 1052)
  */
 final class SqlTerminalView {
 
@@ -65,6 +66,7 @@ final class SqlTerminalView {
     private static final String ELLIPSIS = "…"; //$NON-NLS-1$
 
     private final JTextPane textPane = new JTextPane();
+    private final TextPaneAppender appender = new TextPaneAppender(textPane, this::trimAndFollow);
     private final JScrollPane component;
 
     SqlTerminalView() {
@@ -102,7 +104,7 @@ final class SqlTerminalView {
     }
 
     void clear() {
-        textPane.setText("");
+        appender.clear();
     }
 
     void append(@NotNull String text) {
@@ -117,9 +119,12 @@ final class SqlTerminalView {
     }
 
     private void append(@NotNull String text, @Nullable SimpleAttributeSet attributes) {
+        appender.append(text.endsWith("\n") ? text : text + "\n", attributes);
+    }
+
+    private void trimAndFollow() {
         StyledDocument document = textPane.getStyledDocument();
         try {
-            document.insertString(document.getLength(), text.endsWith("\n") ? text : text + "\n", attributes);
             int excess = document.getLength() - MAX_LENGTH;
             if (excess > 0) {
                 // Whole lines only, so that the first line kept is not cut in the middle of a table row

@@ -31,10 +31,8 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.utils.GeneralUtils;
 
 import javax.swing.*;
-import javax.swing.text.BadLocationException;
 import javax.swing.text.SimpleAttributeSet;
 import javax.swing.text.StyleConstants;
-import javax.swing.text.StyledDocument;
 import java.awt.*;
 import java.awt.dnd.DragSource;
 import java.awt.event.MouseAdapter;
@@ -134,6 +132,8 @@ import java.util.function.IntConsumer;
  * - 2026-12-26 {@link #appendMessage(String, boolean, ErrorAction)}: 되돌리기 스크립트의 알림과 여는 링크. 오류 수에 넣지 않음
  *   (docs/chromite/undo-script.md)
  * - 2026-12-27 결과 표를 저장한 뒤의 되돌리기 스크립트도 같은 링크로 알림 (작업 766)
+ * - 2026-12-28 Messages에 밀린 글을 한 번에 넣음({@link TextPaneAppender}): 문장이 많은 스크립트에서 화면이 멈췄다 (작업 1052,
+ *   docs/chromite/swing-frontend.md "Results / Messages")
  */
 final class QueryResultsView {
 
@@ -270,6 +270,7 @@ final class QueryResultsView {
     private final JTextArea textArea = new JTextArea();
     private final JScrollPane textComponent;
     private final JTextPane messagesPane = new JTextPane();
+    private final TextPaneAppender messagesAppender = new TextPaneAppender(messagesPane, null);
     private final JScrollPane messagesComponent;
     private final JTextArea outputArea = new JTextArea();
     private final JScrollPane outputComponent;
@@ -450,7 +451,7 @@ final class QueryResultsView {
             removeTab(tab);
         }
         currentTabs.clear();
-        messagesPane.setText("");
+        messagesAppender.clear();
         errorCount = 0;
         updateMessagesTab();
         outputArea.setText("");
@@ -1106,12 +1107,7 @@ final class QueryResultsView {
             append(text, attributes);
             return;
         }
-        StyledDocument document = messagesPane.getStyledDocument();
-        try {
-            document.insertString(document.getLength(), text + ' ', attributes);
-        } catch (BadLocationException e) {
-            throw new IllegalStateException(e);
-        }
+        messagesAppender.append(text + ' ', attributes);
         appendLink(action);
     }
 
@@ -1161,13 +1157,8 @@ final class QueryResultsView {
         // Put into the document: insertComponent refuses a read-only pane
         SimpleAttributeSet attributes = new SimpleAttributeSet();
         StyleConstants.setComponent(attributes, link);
-        StyledDocument document = messagesPane.getStyledDocument();
-        try {
-            document.insertString(document.getLength(), " ", attributes); //$NON-NLS-1$
-            document.insertString(document.getLength(), "\n", null); //$NON-NLS-1$
-        } catch (BadLocationException e) {
-            throw new IllegalStateException(e);
-        }
+        messagesAppender.append(" ", attributes); //$NON-NLS-1$
+        messagesAppender.append("\n", null); //$NON-NLS-1$
     }
 
     /**
@@ -1263,12 +1254,7 @@ final class QueryResultsView {
     }
 
     private void append(@NotNull String text, @Nullable SimpleAttributeSet attributes) {
-        StyledDocument document = messagesPane.getStyledDocument();
-        try {
-            document.insertString(document.getLength(), text.endsWith("\n") ? text : text + "\n", attributes);
-        } catch (BadLocationException e) {
-            throw new IllegalStateException(e);
-        }
+        messagesAppender.append(text.endsWith("\n") ? text : text + "\n", attributes);
     }
 
     /**
