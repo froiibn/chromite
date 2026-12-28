@@ -44,6 +44,8 @@ import org.jkiss.dbeaver.DBException;
  * - 2026-12-27 {@link #restoreAutoCommit}, {@link #restoreLostSessionMode}: 앱이 자기 일을 위해 바꾼 커밋 방식을 되돌릴 때 세션이 이미 없으면
  *   다음에 여는 세션이 되돌릴 방식을 받게 함. 결과 표 저장이 연결을 잃으면 자동 커밋 사용자의 세션이 수동 커밋으로 다시 열렸다
  *   (작업 802, docs/chromite/transactions.md "연결이 끊긴 세션의 커밋 방식")
+ * - 2026-12-28 {@link #isStatementEndReported}: 트랜잭션이 열린 채 입력한 문장이 자동 커밋을 켰으면, 그 트랜잭션을 끝낸 문장도 알림
+ *   (작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  * - 2026-12-27 {@link #isDdlCommitting}: 반만 실행된 저장이 롤백되는지 앎 (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
  */
 public interface DBCTransactionManager {
@@ -179,9 +181,18 @@ public interface DBCTransactionManager {
     }
 
     /**
-     * A COMMIT or ROLLBACK statement of the session ran without an error in manual commit mode and ended the transaction in
-     * the database. Ends it in this manager too, as committed or rolled back, so that the Query Manager, the transaction
-     * listeners and the transaction tracker see it ended. The default ends it with {@link #commit} or {@link #rollback}.
+     * Whether {@link #transactionEndedByStatement} must follow a COMMIT or ROLLBACK statement: in manual commit mode, and
+     * while a transaction begun there is still open after a statement set auto-commit (SQL Server).
+     */
+    default boolean isStatementEndReported() throws DBCException {
+        return !isAutoCommit();
+    }
+
+    /**
+     * A COMMIT or ROLLBACK statement of the session ran without an error ({@link #isStatementEndReported}) and ended the
+     * transaction in the database. Ends it in this manager too, as committed or rolled back, so that the Query Manager, the
+     * transaction listeners and the transaction tracker see it ended. The default ends it with {@link #commit} or
+     * {@link #rollback}.
      *
      * @param commit true after a COMMIT statement, false after a ROLLBACK statement
      */

@@ -26,6 +26,7 @@ import org.jkiss.code.Nullable;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 
 /**
  * A SQL dialect that can ask its database, on a session's own JDBC connection, what the session's transaction holds.
@@ -49,6 +50,8 @@ import java.sql.SQLException;
  *   docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-28 {@link #commitMayLeaveTransaction}, {@link #isOpenAfterCommit}: 커밋이 중첩 트랜잭션의 안쪽만 끝냈는지 물음
  *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
+ * - 2026-12-28 {@link #maySetCommitMode}, {@link #readCommitMode}, {@link #enterManualCommit}: 드라이버가 모르게 문장이 바꾸는 커밋 방식(SQL Server
+ *   {@code IMPLICIT_TRANSACTIONS})을 서버에 물음 (작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  */
 public interface JDBCTransactionProbe {
 
@@ -61,6 +64,40 @@ public interface JDBCTransactionProbe {
      */
     @Nullable
     DBCServerTransaction probeTransaction(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException;
+
+    /**
+     * The commit mode the server has for the session.
+     *
+     * @param driverMayFollow whether the driver can be switched to this mode now without ending a transaction
+     */
+    record CommitMode(boolean autoCommit, boolean driverMayFollow) {
+    }
+
+    /**
+     * Whether a statement may set the commit mode on the server without the driver noticing. Then the server is asked
+     * ({@link #readCommitMode}): the text alone doesn't tell which mode the session has after it.
+     */
+    default boolean maySetCommitMode(@NotNull String query) {
+        return false;
+    }
+
+    /**
+     * Asks the server for the session's commit mode. Must not start a transaction.
+     *
+     * @return the mode, or null when this server can't be asked
+     */
+    @Nullable
+    default CommitMode readCommitMode(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
+        return null;
+    }
+
+    /**
+     * Switches the server to manual commit for a driver that says manual commit already and so would send nothing. An open
+     * transaction stays open.
+     */
+    default void enterManualCommit(@NotNull Connection connection) throws SQLException {
+        throw new SQLFeatureNotSupportedException();
+    }
 
     /**
      * What the driver already knows about the session's transaction, without a round trip and without starting one.

@@ -128,6 +128,8 @@ import java.util.Map;
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  * - 2026-12-28 Chromite: 매개변수를 채우기 전에 문장을 원문으로 되돌림. {@code GO n}은 같은 문장 객체를 되풀이해, 두 번째부터 이미 채운 글에 값을 다시
  *   넣어 오류가 나거나 틀린 값을 보냈다 (작업 985, docs/chromite/swing-frontend.md "GO 배치")
+ * - 2026-12-28 Chromite: 자동 커밋으로 바뀐 뒤에도 열려 있던 트랜잭션을 끝낸 COMMIT·ROLLBACK 문장도 트랜잭션 관리자에 알림
+ *   ({@link DBCTransactionManager#isStatementEndReported}, 작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -844,7 +846,7 @@ public class SQLQueryExecuteJob extends DataSourceJob {
             }, false);
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
             if (txnManager != null && txnManager.isSupportsTransactions()
-                && !txnManager.isAutoCommit() && commitType != SQLScriptCommitType.AUTOCOMMIT
+                && txnManager.isStatementEndReported() && commitType != SQLScriptCommitType.AUTOCOMMIT
             ) {
                 handleTransactionStatements(txnManager, session, sqlQuery);
             }

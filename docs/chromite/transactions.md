@@ -2101,11 +2101,70 @@ H2의 SQL 스크립트 작업 `INSERT 1; SET AUTOCOMMIT FALSE; INSERT 2`는 전�
 
 #### 한계
 
-- **SQL Server의 `SET IMPLICIT_TRANSACTIONS`는 다루지 않는다.** 드라이버가 이 설정을 모른다.
+- SQL Server의 `SET IMPLICIT_TRANSACTIONS`는 드라이버가 모른다. 아래 "입력한 IMPLICIT_TRANSACTIONS"가 다룬다.
 - **글에 `SET … AUTOCOMMIT`이 없는 전환은 보지 않는다**(프로시저 안의 `SET` 등).
 - **H2의 자동 커밋 창에서 `BEGIN` 안에 `SET AUTOCOMMIT FALSE`를 실행하면 수동 커밋이 남지 않는다.** 드라이버는 `BEGIN` 때부터 수동 커밋이라고 답해 바뀐 것이 보이지 않는다. 열린 트랜잭션은 보이고, 끝나면 창과 세션이 모두 자동 커밋이다.
 - **물어볼 수 없는 DB에 여러 문장을 한 글로 보내면**(`SET AUTOCOMMIT FALSE; INSERT …`) 그 글의 변경은 열린 트랜잭션으로 보이지 않을 수 있다. 창과 스크립트는 문장마다 따로 보낸다.
 - 드라이버가 `BEGIN`을 자동 커밋으로 답하고 서버에 물어볼 수도 없는 DB에서, `BEGIN` 뒤에 수동 커밋을 켰을 때 열린 트랜잭션이 계속 보이는지는 확인하지 못했다(서버 없음).
+
+### 입력한 IMPLICIT_TRANSACTIONS (2026-12-28, 작업 998, `chromite/task-998-implicit-transactions`)
+
+#### 문제와 원인
+
+SQL Server의 수동 커밋은 세션 옵션 `IMPLICIT_TRANSACTIONS`다. 드라이버는 `setAutoCommit`으로 이 옵션을 보내고 자기가 보낸 값만 기억한다. 사용자가
+`SET IMPLICIT_TRANSACTIONS`나 이것을 포함하는 `SET ANSI_DEFAULTS`를 입력하면 `getAutoCommit()`은 전과 같은 답을 하므로, 위의 "입력한 SET autocommit"으로는 알 수 없다.
+
+- **끄기가 위험했다.** 수동 커밋 창에서 끄면 창, 문맥, 드라이버는 계속 "Manual commit"인데 서버는 변경마다 바로 커밋했다. Roll Back이 되돌릴 것이 없었다.
+- **"단일 연결"에서는 다음 작업까지 이어졌다.** 창이나 작업이 끈 세션에서 뒤에 실행한 SQL 스크립트 작업은 수동 커밋으로 보고 시작했지만 첫 문장부터 커밋돼, 끝에서 물을 것이 없었다.
+- 켜면 열린 트랜잭션은 보였지만(서버에 묻는다) 창은 "Auto-commit"이었다.
+
+#### 규칙
+
+- **서버에 묻고 따른다. 앱이 스스로 세션의 옵션을 바꾸지 않는다.** 두 옵션의 이름이 든 글이 끝나면 `SELECT @@OPTIONS & 2, @@TRANCOUNT`를 한 번 보낸다
+  (`JDBCExecutionContext.followServerCommitMode`, `SQLServerDialectMssql.readCommitMode`). 테이블을 읽지 않는 `SELECT`는 트랜잭션을 시작하지 않는다. 다른 글 뒤에는 묻지 않는다.
+  글만 보고 정하지 않으므로 문자열이나 주석에 든 이름은 아무것도 바꾸지 않고, 한 글에 여러 `SET`이 있어도 마지막 상태가 보인다.
+- **문장이 끝나기 전에 묻는다.** 다음 문장과 다음 작업은 이미 맞는 방식을 읽는다.
+- **드라이버는 트랜잭션을 끝내지 않을 때만 따라간다.** 드라이버도 맞아야 Commit과 Roll Back이 듣는다. 답을 받은 그 자리에서, 다른 문장이 끼어들 수 없을 때 `setAutoCommit`을 부른다.
+  - 자동으로: 드라이버가 `IF @@TRANCOUNT > 0 COMMIT TRAN`을 함께 보낸다. 같은 답에서 `@@TRANCOUNT`가 0일 때만 부른다.
+  - 수동으로: Microsoft 드라이버는 `set implicit_transactions on`만 보내, 열린 트랜잭션과 `@@TRANCOUNT`(1과 2)가 그대로였다(13.4.0). 이 드라이버에서는 트랜잭션이 열려 있어도 부른다.
+    JDBC 규격은 이때 커밋해도 된다고 하므로 다른 드라이버는 `@@TRANCOUNT`가 0일 때만 부른다.
+- **열린 트랜잭션이 있을 때 끄면 창은 바로 "Auto-commit"이고, 드라이버는 그 트랜잭션이 끝난 뒤 따라간다**(`driverModeBehind`).
+  - 그동안 문장은 여전히 그 트랜잭션에 들어간다. 상태 줄과 트랜잭션 로그가 열린 트랜잭션과 그 문장을 그대로 보이고, 창 닫기와 연결 끊기가 묻는다. 쿼리 관리자는 방식이 바뀌면 그 앞의 트랜잭션을 커밋된 것으로
+    기록하므로, 전환은 트랜잭션이 끝난 뒤에 알린다.
+  - 조회만 한 트랜잭션도 끈 뒤에는 열린 트랜잭션으로 보인다. 그 뒤의 변경이 그 안에 들어가기 때문이다.
+  - Query > Commit·Roll Back과 입력한 `COMMIT`·`ROLLBACK`이 모두 끝낼 수 있고, 끝낸 대로 기록된다(`DBCTransactionManager.isStatementEndReported`).
+  - 그 전에 다시 켜거나 Query > Auto-Commit으로 수동을 고르면 같은 트랜잭션이 이어진다. 드라이버는 이미 수동이라 아무것도 보내지 않으므로 방언이 옵션을 보낸다(`enterManualCommit`).
+- **답이 없으면 아무것도 바꾸지 않고**, 트랜잭션 상태를 다음에 물을 때 함께 다시 묻는다.
+- **이 세션만 바뀐다.** 다시 연결하면 연결에 설정한 방식이다.
+
+#### 확인한 결과
+
+| SQL Server | 전 | 지금 |
+|---|---|---|
+| 수동 커밋 창에서 끄고 `INSERT` | "Manual commit", 바로 커밋됨 | "Auto-commit", 바로 커밋됨 |
+| 자동 커밋 창에서 켜고 `INSERT` | "Auto-commit", 열린 트랜잭션 | "Manual commit", 열린 트랜잭션 |
+| `BEGIN TRAN`(한 번과 두 번), `INSERT` 뒤 켜기 | "Auto-commit" | "Manual commit", `@@TRANCOUNT` 그대로, 끊을 때 물음 |
+| `INSERT` 뒤 끄기 | "Manual commit" | "Auto-commit", 열린 트랜잭션, 닫을 때와 끊을 때 물음 |
+| 그 뒤 커밋이나 롤백(메뉴, 입력) | 끝남, 다음 `INSERT`는 "Manual commit"인데 커밋됨 | 끝남, 다음 `INSERT`는 "Auto-commit"이고 커밋됨 |
+
+"단일 연결"의 세션을 함께 쓰는 SQL 스크립트 작업은 앞에 남은 방식을 그대로 받는다. 작업의 로그에는 커밋 방식을 쓰지 않는다.
+
+| 작업 전 세션 | 작업(`INSERT` 두 파일) | 전 | 지금 |
+|---|---|---|---|
+| 수동 커밋, 창이나 앞 작업이 끔 | "자동 커밋" 꺼짐 | 커밋되고 묻지 않음, 창은 "Manual commit" | 커밋되고 묻지 않음, 창은 "Auto-commit" |
+| 자동 커밋, 창이나 앞 작업이 켬 | "자동 커밋" 꺼짐 | 재지 않음 | 끝에서 물음, 고른 대로 저장되거나 되돌아감 |
+| 자동 커밋, 창이 켬 | "자동 커밋" 켜짐 | 재지 않음 | 커밋됨, 끝나면 세션은 다시 수동 커밋 |
+| 자동 커밋, 창이 켰지만 서버가 답하지 않음 | "자동 커밋" 꺼짐 | 재지 않음 | 끝에서 물음, 첫 문장 뒤의 답으로 창도 "Manual commit" |
+
+보통 연결의 작업은 자기 세션을 새로 열어 앞의 방식을 받지 않는다. 스크립트 안에서 `INSERT` 뒤에 끄면 뒤의 문장과 파일도 그 트랜잭션에 들어가고, 끝에서 한 번 묻는다.
+회귀 테스트는 실행하지 않았다.
+
+#### 한계
+
+- 서버가 답하지 않는 동안에는 창이 전의 방식을 보인다. 끈 뒤라면 "Manual commit"인데 커밋될 수 있다. 다음 답이 바로잡는다.
+- 프로시저나 `EXEC('…')` 안의 `SET`은 그것이 끝나면 서버가 되돌리므로 볼 것이 없다.
+- Babelfish와 Fabric 계열에는 묻지 않는다. 전과 같다(시험할 서버가 없음).
+- jTDS와 13.4.0보다 오래된 Microsoft 드라이버(사용자가 드라이버를 바꾸면 sqljdbc4까지)는 확인하지 못했다.
 
 ### 다른 곳의 작업이 곧바로 보임 (2026-12-28, 작업 993, `chromite/task-993-transaction-state-at-once`)
 
@@ -3449,3 +3508,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   영향받을 수 있는 기능: 작업·일정·경고·운영자의 저장, 작업 시작·중지·사용 전환, Chromite Agent의 작업 도구.
 - 2026-12-28 SQLite의 테이블 지우기가 앱의 짧은 읽기를 기다림(작업 999, `chromite/task-999-short-reads`, "앱의 읽기를 기다리는 문장"): 앱이 목록을 읽는 동안 지우기가 "database table is locked"로 실패하던 것. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQLite의 `DROP`·`VACUUM`·`PRAGMA`와 여러 문장이 든 글, 그 중지, 모든 DB의 메타데이터 호출(`DatabaseMetaData`), 단일 연결의 Agent.
+- 2026-12-28 창이 SQL Server에 입력한 `SET IMPLICIT_TRANSACTIONS`와 `SET ANSI_DEFAULTS`가 바꾼 커밋 방식을 따름(작업 998, `chromite/task-998-implicit-transactions`, "입력한 IMPLICIT_TRANSACTIONS"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server 쿼리 창의 커밋 방식과 열린 트랜잭션, 입력한 `COMMIT`·`ROLLBACK`, 창 닫기·연결 끊기의 질문, 트랜잭션 로그, "단일 연결"의 SQL 스크립트 작업.
