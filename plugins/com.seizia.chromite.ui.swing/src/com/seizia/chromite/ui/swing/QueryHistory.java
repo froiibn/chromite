@@ -34,6 +34,7 @@ import org.jkiss.utils.IOUtils;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
@@ -87,6 +88,8 @@ import javax.swing.SwingUtilities;
  *   파일을 쓰지 않음 (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  * - 2026-12-28 기록마다 파일을 열고 닫지 않고 열어 두며, 연 지 1초가 지났으면 다음 기록이 다시 엶: 문장이 많은 스크립트에서 기록 시간의 대부분이 열기였다. 쓰다 만 줄은
  *   지움 (작업 1107, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
+ * - 2026-12-28 깨진 바이트는 그 줄에서만 잃음. 전에는 글자 하나가 잘려도 기록 전체가 비어 보였고, 다음에 파일을 다시 쓸 때 모두 사라졌다.
+ *   다 읽지 못한 파일은 다시 쓰지 않음 (작업 1133, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
  */
 final class QueryHistory {
 
@@ -230,6 +233,8 @@ final class QueryHistory {
     // Oldest first; null until the file was read
     @Nullable
     private static List<Entry> entries;
+    // The file has entries that could not be read: only Clear may replace it in this run
+    private static boolean unreadable;
     // The file, kept open between entries: opening it took most of the time of an entry, and a script adds thousands. No buffer:
     // the Agent reads the file itself, and a crash must not lose entries
     @Nullable
@@ -322,6 +327,7 @@ final class QueryHistory {
             List<Entry> list = load();
             list.clear();
             characters = 0;
+            unreadable = false;
             rewrite(list);
         });
     }
@@ -429,7 +435,8 @@ final class QueryHistory {
             Map<String, Integer> open = new HashMap<>();
             // Every entry has the same few names
             Map<String, String> names = new HashMap<>();
-            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            // Not Files.newBufferedReader: it ends at the first damaged byte, and the entries after it would be lost
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
                 for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                     if (line.isBlank()) {
                         continue;
@@ -462,9 +469,7 @@ final class QueryHistory {
                 }
             } catch (IOException e) {
                 log.warn("Can't read the query history", e);
-                // Not written again below: the rest of the file would be lost
-                list.clear();
-                dirty = false;
+                unreadable = true;
             }
         }
         dirty |= prune(list);
@@ -585,6 +590,10 @@ final class QueryHistory {
     }
 
     private static void rewrite(@NotNull List<Entry> list) {
+        if (unreadable) {
+            // The rest of the file would be lost
+            return;
+        }
         // Windows doesn't replace a file that is open
         closeWriter();
         Path file = getFile();

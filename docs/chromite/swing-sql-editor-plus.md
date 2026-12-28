@@ -626,6 +626,8 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 - 파일은 기록마다 열고 닫지 않고 열어 둔다(작업 1107). 연 지 1초가 지났으면 다음 기록이 닫고 다시 연다. 다음 기록이 없으면 앱을 끝낼 때까지 열려 있다. 여는 데 드는 시간이 기록 하나의 거의 전부였다(잰 값: 기록 하나에 152~272 µs에서 22~45 µs, SQLite 연결, 2,000개씩 네 번). 줄마다 바로 쓰므로 Agent의 `getEditorHistory`는 방금 끝난 문장도 읽고,
   앱이 비정상 종료되어도 잃는 줄이 없다. 열려 있는 동안에도 다른 프로그램이 지우거나 이름을 바꿀 수 있다. 그 뒤 1초까지의 기록은 지운(옮긴) 파일로 가고, 그 다음부터 새 파일에 쓴다. 파일을 다시 쓰기 전(한도, Clear, 보관 기간)과 앱을 끝낼 때 닫는다.
   쓰지 못하면(디스크 가득 참) 로그에 적고 쓰다 만 줄을 지운다. 문장의 실행은 그대로고, 다음 기록이 다시 연다. 작업 공간은 한 프로세스만 열 수 있으므로 두 Chromite가 같은 파일에 쓰지 않는다.
+- 깨진 바이트는 그 줄에서만 잃는다(작업 1133). 글자 하나가 잘린 파일도 끝까지 읽는다: 깨진 자리는 `�`가 되고, JSON이 아니게 된 줄만 빠진다. Agent의 `getEditorHistory`도 같다.
+  파일을 끝까지 읽지 못했으면(입출력 오류, 권한 없음) 읽은 데까지만 보이고, 그 실행 동안 파일을 다시 쓰지 않는다: 다시 쓰면 읽지 못한 기록이 사라진다. 새 기록은 덧붙이고, Clear History는 비운다.
 - 보관 기간: Tools > Options > General > Query History "Keep history" (일, 기본 30, 0이면 기록하지 않음). 이 번들의 설정 저장소 키 `sqlEditor.history.retentionDays`.
 - Query History 창: 모달이 아닌 창 하나. 찾기(문장·연결·DB, 대소문자 무시), 연결, 기간(Today, Last 7 days, Last 30 days, All, Choose dates…), Changes only로 거르고,
   두 번 누르기·Enter·Open in Editor는 기록의 연결로 새 쿼리 창에 문장을 넣고, Execute는 넣고 실행한다. 연결을 지웠으면 연결 없이 연다.
@@ -1111,3 +1113,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   영향받을 수 있는 기능: 쿼리 기록의 저장, 한도와 Clear History, Chromite Agent의 `getEditorHistory`.
 - 2026-12-28 PostgreSQL에서 직접 친 EXPLAIN의 계획을 실행 계획 탭에도 보임(작업 1130, `chromite/task-1130-typed-explain-analyze`), 위 "직접 친 EXPLAIN의 계획". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 쿼리 창의 결과 받기, 실행 계획 탭의 머리말과 점(SQL Server·Oracle·Altibase 실제 계획 포함).
+- 2026-12-28 쿼리 기록의 깨진 바이트는 그 줄에서만 잃고, 다 읽지 못한 파일은 다시 쓰지 않음(작업 1133, `chromite/task-1133-damaged-history`), "쿼리 기록". 전에는 글자 하나가 잘려도 기록
+  전체가 비어 보였고, 한도나 보관 기간으로 파일을 다시 쓸 때 모두 사라졌다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 기록의 읽기, 한도, 보관 기간, Clear History, `getEditorHistory`.

@@ -24,7 +24,9 @@ import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.PrefUtils;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,6 +52,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-06 Query Library ③: 최초 작성 (docs/chromite/swing-query-library.md "예약 실행")
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
+ * - 2026-12-28 깨진 바이트는 그 줄에서만 잃고, 읽지 못한 파일에는 덧붙이기만 함. 전에는 글자 하나가 깨지면 다음 실행의 기록이 나머지를 지웠다
+ *   (작업 1133, docs/chromite/swing-query-library.md "예약 실행")
  */
 final class QueryLibraryHistory {
 
@@ -137,7 +141,15 @@ final class QueryLibraryHistory {
         Path file = getFile(queryKey);
         try {
             Files.createDirectories(file.getParent());
-            List<Run> runs = new ArrayList<>(read(file));
+            List<Run> runs;
+            try {
+                runs = read(file);
+            } catch (IOException e) {
+                log.warn("Can't read query history " + file, e);
+                // Written again, the file would lose the runs that could not be read
+                Files.writeString(file, format(run) + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND); //$NON-NLS-1$
+                return;
+            }
             runs.add(run);
             LocalDateTime oldest = LocalDateTime.now().minusDays(getMaxDays());
             runs.removeIf(r -> r.time().isBefore(oldest));
@@ -160,24 +172,29 @@ final class QueryLibraryHistory {
      */
     @NotNull
     static synchronized List<Run> getRuns(@NotNull String queryKey) {
-        return read(getFile(queryKey));
+        Path file = getFile(queryKey);
+        try {
+            return read(file);
+        } catch (IOException e) {
+            log.warn("Can't read query history " + file, e);
+            return List.of();
+        }
     }
 
     @NotNull
-    private static List<Run> read(@NotNull Path file) {
+    private static List<Run> read(@NotNull Path file) throws IOException {
         List<Run> runs = new ArrayList<>();
         if (!Files.isRegularFile(file)) {
             return runs;
         }
-        try {
-            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+        // Not Files.readAllLines: it fails for a damaged byte, and every run would be lost
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                 Run run = parse(line);
                 if (run != null) {
                     runs.add(run);
                 }
             }
-        } catch (IOException e) {
-            log.warn("Can't read query history " + file, e);
         }
         return runs;
     }
