@@ -733,7 +733,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
 
     /**
      * Whether a LOB column holds text (JSON, XML, CLOB…) rather than bytes, by its type: values are made from strings
-     * then, and files are read and written as UTF-8.
+     * then, and files are read and written as text.
      */
     boolean isTextContentColumn(int column) {
         return isTextContentColumn(bindings[column]);

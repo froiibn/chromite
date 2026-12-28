@@ -31,6 +31,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-07 저장하고 커밋의 커밋이 실패한 뒤 DB가 트랜잭션을 롤백한 때와 확인하지 못한 때의 문구 (앱 변경 300,
  *   docs/chromite/swing-grid-editing.md "커밋이 실패한 저장하고 커밋")
  * - 2026-12-19 변경 미리 보기의 "자식 행도 삭제" 옵션 (P41, docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기")
+ * - 2026-12-28 글자 칸에 넣는 파일에 NUL 문자가 있을 때의 문구 (작업 1061, docs/chromite/swing-grid-editing.md "글 파일의 문자 집합")
  */
 public class GridEditMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.GridEditMessages"; //$NON-NLS-1$
@@ -98,6 +99,7 @@ public class GridEditMessages extends NLS {
     public static String gridedit_lob_save_tip;
     public static String gridedit_lob_cant_load;
     public static String gridedit_lob_cant_save;
+    public static String gridedit_lob_nul;
 
     // Copy As and Advanced Copy (ResultSetCopyFormats)
     public static String gridedit_copy_html;

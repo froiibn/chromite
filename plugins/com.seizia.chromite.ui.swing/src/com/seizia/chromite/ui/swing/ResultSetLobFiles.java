@@ -43,7 +43,6 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -53,7 +52,9 @@ import java.util.Locale;
  * <ul>
  *     <li>파일 대화상자는 사용자가 마지막으로 고른 폴더에서 연다. 그 폴더는 Swing 설정 저장소({@link #PREF_FOLDER})에 남겨 다음 실행에도 쓴다.
  *     처음에는 JDK가 정하는 사용자의 기본 폴더(Windows: 문서)다. C: 같은 고정 경로를 쓰지 않는다.</li>
- *     <li>글자 LOB(JSON, XML, CLOB)는 UTF-8로 읽고 쓴다(SWT와 같음). 읽을 때 UTF-8 BOM은 뗀다. 이진 LOB는 바이트 그대로다.</li>
+ *     <li>글자 LOB(JSON, XML, CLOB)는 UTF-8로 쓴다(SWT와 같음). 읽을 때는 .sql 파일과 같은 규칙이다({@link SqlFileContent#decode}): BOM, UTF-8, 시스템 문자
+ *     집합 차례로 엄격하게 읽고, 맞지 않으면 거절한다. 대체 문자(U+FFFD)로 읽으면 사용자가 모르게 망가진 글이 저장된다. BOM은 떼고 줄바꿈은 그대로 둔다.
+ *     이진 LOB는 바이트 그대로다.</li>
  *     <li>불러온 파일은 메모리로 읽어 열의 값 처리기가 값을 만든다({@link ResultSetGrid#setCellObject}). SWT는 파일을 저장할 때까지 열어 두는 저장소를
  *     썼지만, 그러면 저장 전에 파일이 바뀌거나 지워질 때 저장 값이 달라진다. 크기 제한은 두지 않았다(JDBC 바이트 값도 메모리에 올라감).</li>
  *     <li>저장은 칸 값 전체를 쓴다. 값 패널이 잘라 읽은(1,000,000자) LOB도 DB 값에서 끝까지 읽는다({@link ResultSetCellContent#writeTo}).
@@ -65,6 +66,8 @@ import java.util.Locale;
  * - 2026-11-08 최초 작성: LOB 파일 불러오기·저장 (docs/chromite/swing-grid-editing.md "LOB 파일")
  * - 2026-12-28 글과 바이트를 다 받는 칸(형식 없는 SQLite 열)에는 UTF-8이 아닌 파일을 바이트로 줌({@link #readTextOrBytes}): 글자로 풀려 다른
  *   바이트로 저장되었다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
+ * - 2026-12-28 UTF-8이 아닌 글 파일을 대체 문자로 읽지 않고 .sql 파일과 같은 규칙으로 읽거나 거절함
+ *   (작업 1061, docs/chromite/swing-grid-editing.md "글 파일의 문자 집합")
  */
 final class ResultSetLobFiles {
 
@@ -72,7 +75,6 @@ final class ResultSetLobFiles {
      * The folder of the last LOB file chosen (Swing preference store).
      */
     static final String PREF_FOLDER = "resultset.lob.lastFolder"; //$NON-NLS-1$
-    private static final byte[] UTF8_BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
 
     private ResultSetLobFiles() {
     }
@@ -149,7 +151,9 @@ final class ResultSetLobFiles {
     }
 
     /**
-     * Reads a file to load into a cell: text (UTF-8, without a byte order mark) or bytes.
+     * Reads a file to load into a cell: text (without a byte order mark) or bytes.
+     *
+     * @throws DBException also when the file is not text in an encoding the app knows
      */
     @NotNull
     static Object read(@NotNull DBRProgressMonitor monitor, @NotNull Path file, boolean text) throws DBException {
@@ -160,7 +164,15 @@ final class ResultSetLobFiles {
         } catch (IOException e) {
             throw new DBException(NLS.bind(GridEditMessages.gridedit_lob_cant_load, file), e);
         }
-        return text ? decodeText(bytes) : bytes;
+        if (!text) {
+            return bytes;
+        }
+        SqlFileContent.Decoded decoded = decode(bytes);
+        if (!decoded.bom() && decoded.text().indexOf('\0') >= 0) {
+            // UTF-16 without a byte order mark: its Latin letters are valid UTF-8, and Windows-1252 takes almost any byte
+            throw new DBException(GridEditMessages.gridedit_lob_nul);
+        }
+        return decoded.text();
     }
 
     /**
@@ -175,14 +187,17 @@ final class ResultSetLobFiles {
         } catch (CharacterCodingException e) {
             return bytes;
         }
-        return decodeText(bytes);
+        return decode(bytes).text();
     }
 
     @NotNull
-    private static String decodeText(@NotNull byte[] bytes) {
-        int start = bytes.length >= UTF8_BOM.length && Arrays.equals(bytes, 0, UTF8_BOM.length, UTF8_BOM, 0, UTF8_BOM.length)
-            ? UTF8_BOM.length : 0;
-        return new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
+    private static SqlFileContent.Decoded decode(@NotNull byte[] bytes) throws DBException {
+        try {
+            return SqlFileContent.decode(bytes);
+        } catch (IOException e) {
+            // Without the cause: it would add only "Input length = 1" to the message
+            throw new DBException(e.getMessage());
+        }
     }
 
     /**
