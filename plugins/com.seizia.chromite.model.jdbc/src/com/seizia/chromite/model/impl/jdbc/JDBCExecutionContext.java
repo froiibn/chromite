@@ -210,6 +210,8 @@ import java.util.stream.Stream;
  * - 2026-12-28 {@link #followServerCommitMode}: SQL Server에서 입력한 {@code SET IMPLICIT_TRANSACTIONS}가 바꾼 커밋 방식을 서버에 물어 이 문맥과
  *   드라이버가 따름. 드라이버는 그 문장을 모르므로, 끈 뒤에도 창은 수동 커밋이라고 하는데 INSERT마다 바로 커밋됐다 (작업 998,
  *   docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
+ * - 2026-12-28 기다림을 포기하기 전에 상대가 아직 읽는지(쥐는지) 다시 봄({@link #awaitOtherSessions}). 이미 끝난 읽기를 두고 문장을 거절했다 (작업 1089,
+ *   docs/chromite/transactions.md "목록을 읽는 두 스레드")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -2057,7 +2059,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 } catch (InterruptedException e) {
                     interrupted = true;
                 }
-                if (isBlockedHere(reader != null ? reader : holder.thread())) {
+                // isBlockedHere releases the lock: the reader or holder may be done since, and only then wait for a lock of this
+                // thread. The connection is free then, so this wait goes on to its end
+                if (isBlockedHere(reader != null ? reader : holder.thread())
+                    && (reader != null ? findExclusiveReader(session) == reader : executingStatements.contains(holder))
+                ) {
                     if (holder != null && !isWork(session)) {
                         // The holder is between its statements, and its rollback takes nothing from a metadata read
                         passed.add(holder.statement());
@@ -2119,7 +2125,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 if (read.firstAwaited == null) {
                     read.firstAwaited = System.nanoTime();
                 }
-                if (isBlockedHere(read.thread)) {
+                if (isBlockedHere(read.thread) && (openResults.contains(read) || metadataCalls.contains(read))) {
+                    // Only while it still reads, as in awaitOtherSessions
                     break;
                 }
                 try {

@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCObjectSupplier;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -92,6 +93,7 @@ import java.util.List;
  * - 2026-12-27 답이 오지 않은 COMMIT 문장을 롤백으로 기록하지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-28 {@link #close}: 문장이 바꾼 커밋 방식을 서버에 물음 (작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
+ * - 2026-12-28 앱의 목록을 한 번에 받는 DB에서는 메타데이터 읽기의 페치 크기를 두지 않음({@link #setFetchSize}) (작업 1089, docs/chromite/transactions.md)
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -1006,6 +1008,10 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
     @Override
     public void setFetchSize(int rows) throws SQLException {
+        // Integer.MIN_VALUE, which asks Connector/J to stream, is the caller's explicit wish
+        if (rows > 0 && connection.getPurpose() == DBCExecutionPurpose.META && connection.getDataSource().isMetadataReadWhole()) {
+            return;
+        }
         getOriginal().setFetchSize(rows);
     }
 

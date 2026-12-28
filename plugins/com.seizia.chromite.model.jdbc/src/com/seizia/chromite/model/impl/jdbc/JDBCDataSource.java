@@ -94,6 +94,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   DB는 자기 오류 번호로 답한다 (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-28 {@link #isRefusedDuringRead}: 열린 결과 옆에서 거절될 수 있는 문장인지 데이터 원본이 답함 (작업 999, docs/chromite/transactions.md
  *   "앱의 읽기를 기다리는 문장")
+ * - 2026-12-28 {@link #isMetadataReadWhole}: 앱의 목록을 조금씩 받지 않는 DB (작업 1089, docs/chromite/transactions.md)
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -1034,6 +1035,16 @@ public abstract class JDBCDataSource extends AbstractDataSource
     @NotNull
     public JDBCResultReading getResultReading(@Nullable Statement statement) throws SQLException {
         return JDBCResultReading.SHARED;
+    }
+
+    /**
+     * Whether the reads of the app's lists ({@link DBCExecutionPurpose#META}) go without a fetch size, so that the driver
+     * receives the whole list in execute. For a driver whose read in parts keeps the connection's other sessions out
+     * ({@link JDBCResultReading#EXCLUSIVE}): such a read may need the lock of another list for its rows, and the thread that
+     * holds that lock may wait for the connection. One of the two would have to fail.
+     */
+    public boolean isMetadataReadWhole() {
+        return false;
     }
 
     /**
