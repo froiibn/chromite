@@ -37,6 +37,7 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectLookupCache;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCStructLookupCache;
 import com.seizia.chromite.model.meta.*;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
@@ -53,6 +54,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * MySQLCatalog
@@ -69,6 +71,8 @@ import java.util.*;
  *   보내 서버가 거절했다 (작업 870, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스의 문자 집합만 바꾸기")
  * - 2026-12-28 {@link TableCache}: 테이블 하나를 이름으로 찾을 때 이름을 그대로 견줌. 이름을 {@code LIKE}의 패턴으로 보내 역슬래시가 든 테이블을
  *   새로 고치면 없어진 것으로 보였다 (작업 1117, docs/chromite/model-fixes.md "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름")
+ * - 2026-12-29 외래 키가 가리키는데 목록에 없는 테이블을 서버에서 읽음({@link TableCache#readReferencedTable}). 다른 데이터베이스의 새 테이블을 가리키는 키가 참조
+ *   테이블 없이 남아 Schema Compare가 대상의 키를 지웠다 (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -593,9 +597,43 @@ public class MySQLCatalog implements
 
     public static class TableCache extends JDBCStructLookupCache<MySQLCatalog, MySQLTableBase, MySQLTableColumn> {
 
+        // The names of referenced tables that the server was asked for in vain since the list was read. The user may have no
+        // right to see such a table: a foreign key must not cost a query each time it is read
+        private final Set<String> unreadReferences = ConcurrentHashMap.newKeySet();
+
         public TableCache()
         {
             super(JDBCConstants.TABLE_NAME);
+        }
+
+        /**
+         * Reads a table that a foreign key references and the list doesn't have: another connection may have created it since.
+         * It is added to the list, whose objects stay. Without success the name isn't asked for again until the next refresh.
+         *
+         * @return the table of that name in the list
+         */
+        @Nullable
+        MySQLTableBase readReferencedTable(@NotNull DBRProgressMonitor monitor, @NotNull MySQLCatalog owner, @NotNull String tableName)
+            throws DBException {
+            if (monitor.isForceCacheUsage() || unreadReferences.contains(tableName)) {
+                return null;
+            }
+            DBSObjectFilter filter = owner.getDataSource().getContainer().getObjectFilter(MySQLTable.class, owner, true);
+            if (filter != null && !filter.isNotApplicable() && !filter.matches(tableName)) {
+                // Not in the list since the filter hides it, not since it is new
+                return null;
+            }
+            MySQLTableBase table = getObject(new MissingObjectReadMonitor(monitor), owner, tableName);
+            if (table == null && !monitor.isCanceled()) {
+                unreadReferences.add(tableName);
+            }
+            return table;
+        }
+
+        @Override
+        public void clearCache() {
+            super.clearCache();
+            unreadReferences.clear();
         }
 
         @NotNull

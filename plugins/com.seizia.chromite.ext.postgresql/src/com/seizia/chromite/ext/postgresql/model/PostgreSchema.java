@@ -44,6 +44,7 @@ import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.runtime.SubTaskProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
@@ -56,6 +57,7 @@ import java.lang.reflect.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -95,6 +97,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/postgresql-schema-ddl.md)
  * - 2026-12-28 Chromite: 인덱스의 포함 열을 구별해 읽음({@link PostgreIndexColumn#isIncluded}). 포함 열이 있으면 키 열의 DESC를 잃었다 (작업 1053,
  *   docs/chromite/schema-compare.md "인덱스의 포함 열")
+ * - 2026-12-29 Chromite: 이름으로 테이블을 찾되 번호가 같을 때만 줌({@link #findTable}). 목록을 읽은 뒤에 만든 테이블을 가리키는 외래 키를 위해 (작업 1146,
+ *   docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -340,6 +344,20 @@ public class PostgreSchema implements
         }
 
         return null;
+    }
+
+    /**
+     * The table with an id, also one created since the list was read ({@link TableCache#readReferencedTable}).
+     *
+     * @return null if the list has another table of that name, or the table can't be read
+     */
+    @Nullable
+    PostgreTableBase findTable(@NotNull DBRProgressMonitor monitor, long tableId, @Nullable String tableName) throws DBException {
+        PostgreTableBase table = getTable(monitor, tableId);
+        if (table == null && tableName != null) {
+            table = getTableCache().readReferencedTable(monitor, this, tableName);
+        }
+        return table != null && table.getObjectId() == tableId ? table : null;
     }
 
     public PostgreTableBase getTable(DBRProgressMonitor monitor, String tableName) throws DBException {
@@ -1065,9 +1083,38 @@ public class PostgreSchema implements
 
     public class TableCache extends JDBCStructLookupCache<PostgreTableContainer, PostgreTableBase, PostgreTableColumn> {
 
+        // The names of referenced tables that the server was asked for in vain since the list was read. The user may have no
+        // right to see such a table: a foreign key must not cost a query each time it is read
+        private final Set<String> unreadReferences = ConcurrentHashMap.newKeySet();
+
         protected TableCache() {
             super("relname");
             setListOrderComparator(DBUtils.nameComparator());
+        }
+
+        /**
+         * Reads a table that a foreign key references and the list doesn't have: another connection may have created it since.
+         * It is added to the list, whose objects stay. Without success the name isn't asked for again until the next refresh.
+         *
+         * @return the table of that name in the list
+         */
+        @Nullable
+        PostgreTableBase readReferencedTable(@NotNull DBRProgressMonitor monitor, @NotNull PostgreTableContainer owner, @NotNull String tableName)
+            throws DBException {
+            if (monitor.isForceCacheUsage() || unreadReferences.contains(tableName)) {
+                return null;
+            }
+            PostgreTableBase table = getObject(new MissingObjectReadMonitor(monitor), owner, tableName);
+            if (table == null && !monitor.isCanceled()) {
+                unreadReferences.add(tableName);
+            }
+            return table;
+        }
+
+        @Override
+        public void clearCache() {
+            super.clearCache();
+            unreadReferences.clear();
         }
 
         @NotNull
@@ -1242,7 +1289,7 @@ public class PostgreSchema implements
             @Nullable PostgreTableBase forParent
         ) throws SQLException {
             StringBuilder sql = new StringBuilder(
-                "SELECT c.oid,c.*,t.relname as tabrelname,rt.relnamespace as refnamespace,d.description" +
+                "SELECT c.oid,c.*,t.relname as tabrelname,rt.relnamespace as refnamespace,rt.relname as reftabrelname,d.description" +
                     (!getDataSource().getServerType().supportsPGConstraintExpressionColumn() ? ", null as consrc_copy" :
                         ", case when c.contype='c' then \"substring\"(pg_get_constraintdef(c.oid), 7) else null end consrc_copy") +
                     "\nFROM pg_catalog.pg_constraint c" +
@@ -1337,6 +1384,7 @@ public class PostgreSchema implements
             if (constraint instanceof PostgreTableForeignKey foreignKey) {
                 final PostgreTableBase refTable = foreignKey.getAssociatedEntity();
                 if (refTable == null) {
+                    // Its columns can't refer to anything: the foreign key has none, which the DDL and Schema Compare tell
                     log.warn("Unresolved reference table of '" + foreignKey.getName() + "'");
                     return null;
                 }

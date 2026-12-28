@@ -918,14 +918,15 @@ public class PostgreDatabase extends JDBCRemoteInstance
         return new PostgreSchema(owner, name, postgreRole);
     }
 
-    PostgreTableBase findTable(DBRProgressMonitor monitor, long schemaId, long tableId)
+    @Nullable
+    PostgreTableBase findTable(@NotNull DBRProgressMonitor monitor, long schemaId, long tableId, @Nullable String tableName)
         throws DBException {
         PostgreSchema schema = getSchema(monitor, schemaId);
         if (schema == null) {
             log.error("Catalog " + schemaId + " not found");
             return null;
         }
-        return schema.getTable(monitor, tableId);
+        return schema.findTable(monitor, tableId, tableName);
     }
 
     @Nullable

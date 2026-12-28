@@ -1528,7 +1528,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 남은 것: MySQL과 MariaDB는 외래 키의 인덱스가 "대상에만 있음"으로 나온다. 골라도 외래 키가 남아 있으면 서버가 `DROP INDEX`를 거절한다.
 - 남은 것: 연결이 모든 스키마를 표시하지 않으면 SQL Server의 빈 스키마는 모델의 목록에 없어 고를 수 없다. 고른 뒤 비워지고 데이터베이스를 새로 고친 스키마도 찾지 못한다.
 - 남은 것: 비교하는 스키마의 테이블을 연 테이블 디자이너는 저장하지 않은 변경을 저장하지 못한다. 그 스키마에서 F5를 누른 것과 같다.
-- 남은 것: 드라이버가 스스로 오류를 삼키면 비교는 알지 못한다. PostgreSQL의 열과 제약 조건 한 행(`PostgreSchema`), 일반 모델의 함수 목록(`GenericMetaModel.loadProcedures`)이 그렇다.
+- 남은 것: 드라이버가 스스로 오류를 삼키면 비교는 알지 못한다. PostgreSQL의 열 한 행(`PostgreSchema`), 일반 모델의 함수 목록(`GenericMetaModel.loadProcedures`)이 그렇다.
 
 ### MySQL과 MariaDB의 기본값 (2026-12-28, 작업 1138)
 
@@ -1629,6 +1629,34 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 다른 종류의 DB로 가는 새 열에는 `-- <열>: INVISIBLE not copied. SELECT * returns the column in the target.` 주석을 쓴다.
 - 확인: MariaDB 11.8과 MySQL 8.4의 네 방향으로 새 테이블, 새 열, 바꾸는 열(생성 열과 `ON UPDATE`가 있는 열 포함)을 실행하고 다시 비교했다.
 - 남은 것: MariaDB는 기본값이 없는 `NOT NULL` 열의 `INVISIBLE`을 거절한다("Invisible column must have a default value"). MySQL은 받으므로, MySQL에서 오는 그런 열은 문장이 거절된다.
+
+### 다른 스키마의 테이블을 가리키는 외래 키 (2026-12-29, 작업 1146)
+
+- 증상(26.4.4까지): 원본과 대상에 똑같이 있는 외래 키가 차이로 나오고, 스크립트가 대상의 키를 지웠다.
+  - 다른 스키마를 이미 읽은 연결에서, 그 뒤에 만든 테이블을 가리키는 키가 그랬다. 비교는 고른 스키마만 새로 고치므로 다른 스키마의 목록은 낡은 채였다.
+  - SQL Server는 참조 테이블도 열도 없는 키가 "다름"으로 나왔다. 처음부터 켜져 있는 항목이라 `DROP CONSTRAINT`와 "만들 수 없습니다" 주석이 나왔다.
+  - MySQL, MariaDB, Oracle은 키의 제 열은 있지만 참조 테이블이 없어 역시 "다름"이 된다(26.4.4에서는 실행하지 않고 코드로 확인).
+  - PostgreSQL은 그 키를 모델에서 뺐다. 대상의 키가 "대상에만 있음"으로 나왔고, 켜면 `DROP CONSTRAINT`가 나왔다. DDL과 키 목록에서도 말없이 빠졌다.
+- 읽기(`PostgreSchema.findTable`, `SQLServerSchema.findTable`, `MySQLDataSource.findTable`): 참조 테이블이 목록에 없으면 그 이름 하나를 서버에서 읽어 목록에 넣는다([swing-grid-editing.md](swing-grid-editing.md)
+  "다른 연결이 만든 테이블의 결과"의 길). 이미 있는 테이블 객체는 바꾸지 않는다. 읽지 못한 이름은 그 스키마를 새로 고칠 때까지
+  다시 묻지 않는다(`TableCache.readReferencedTable`). 볼 권한이 없는 테이블의 키마다, 비교할 때마다 질의가 나가지 않게 하려는 것이다. 같은 세션에 열린 트랜잭션이 있어 묻지 못한 이름도 그렇다.
+  - 그 이름의 다른 테이블이 목록에 있으면(지우고 다시 만든 테이블) 읽지 못한 것으로 둔다. 목록의 객체를 바꾸면 그것을 쓰는 디자이너나 결과 표가 다른 테이블에 저장할 수 있다.
+  - SQL Server, MySQL, MariaDB에서 필터가 가린 테이블은 묻지 않는다.
+- PostgreSQL도 참조 테이블을 읽지 못한 키를 SQL Server처럼 열 없이 둔다. 키 목록에 보이고, DDL은 빠뜨리지 않고 오류로 알린다.
+- 비교(`SchemaCompareItem.isUnread`): 참조 테이블이 없는 키는 읽지 못한 것이다. 그 키의 짝, 그리고 짝이 없으면 다른 쪽의 짝 없는 외래 키(이름만 다를 수 있다)는 모두 골라도
+  지우거나 만들지 않고 주석이 된다: "t.fr: 바꾸지 않습니다. 한쪽에서 외래 키가 참조하는 테이블을 읽지 못해 비교할 수 없습니다. 두 연결을 새로 고친 뒤 다시 비교하거나 직접 확인하세요."
+  - 드라이버와 상관없는 규칙이다. 참조 테이블 없이 키를 주는 Oracle의 모델에도 적용된다.
+  - 같은 테이블의 다른 변경이 그 키를 지워야 하면(열의 형식) 대상의 키를 지웠다가 대상의 정의로 다시 만든다. 읽지 못한 쪽이 대상이면 다시 만들 수 없으므로 키를 그대로 두고 그 이유를 주석 하나로 쓴다. 그 열의 변경은 서버가 거부할 수 있다.
+- 확인(SQL Server 2022, PostgreSQL 17, MySQL 8.4, MariaDB 11.8. 두 연결은 같은 서버의 두 데이터베이스, MySQL과 MariaDB는 서로를 비교함):
+  - 다른 스키마를 읽은 뒤 만든 참조 테이블: 원본이 낡아도 대상이 낡아도 SQL Server와 PostgreSQL은 "같음"이고, MySQL과 MariaDB는 외래 키 차이가 없다. 목록에 있던 테이블 객체는 그대로다.
+    고치기 전에 대상이 낡았으면 PostgreSQL은 이미 있는 키의 `ADD CONSTRAINT`(서버가 거부), SQL Server는 같은 키의 `DROP`과 `ADD`였다.
+  - 같은 연결의 두 스키마: 네 DB 모두 "같음".
+  - 지우고 다시 만든 참조 테이블(SQL Server, PostgreSQL), 이름만 다른 키: 주석만 나온다. 연결을 새로 고치면 "같음"이다.
+  - 서버에 없는 테이블을 가리키는 MySQL의 키(`FOREIGN_KEY_CHECKS=0`): 첫 비교에서 한 번 묻고, 1분 뒤의 비교 두 번에서는 묻지 않는다.
+  - SQL Server, MySQL, MariaDB의 테이블 필터는 전과 같다.
+- 확인하지 못한 것: Oracle(두 번째 사용자가 필요하다). 코드로는 같은 길이다. 목록에 없는 참조 테이블을 다시 묻지 않고 열 없는 키를 주므로, 비교는 주석을 쓴다. 볼 권한이 없는 테이블과 GaussDB의 키도 실행하지 않았다.
+  GaussDB는 제약 조건을 따로 읽어 참조 테이블의 이름을 모르므로 이름으로 읽지 않는다.
+- 남은 것: 비교하는 연결이 모르는 새 스키마의 테이블을 가리키는 키는 읽지 못한 키로 나온다. 연결을 새로 고치면 맞다.
 
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
@@ -2012,3 +2040,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-29 작업 1149(`chromite/task-1149-column-check`): 대상 MariaDB 열의 `MODIFY COLUMN`이 열의 CHECK를 지키게 함([mariadb-column-check.md](mariadb-column-check.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1147(`chromite/task-1147-mariadb-json`): MariaDB의 JSON 열을 `json`으로 비교하고 만듦(위 "MariaDB의 JSON 열"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL과 MariaDB의 스키마 비교(형식의 차이, 새 테이블과 열, `MODIFY COLUMN`).
+- 2026-12-29 작업 1146(`chromite/task-1146-other-schema-keys`): 다른 스키마의 새 테이블을 가리키는 외래 키를 읽고, 읽지 못한 키는 지우지 않음(위 "다른 스키마의 테이블을 가리키는 외래 키"). `cmp.simple`, `ext.postgresql`,
+  `ext.mssql`, `ext.mysql`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교, 네 DB의 외래 키 목록, PostgreSQL 테이블의 DDL.

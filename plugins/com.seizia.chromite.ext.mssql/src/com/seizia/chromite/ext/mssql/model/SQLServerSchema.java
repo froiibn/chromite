@@ -40,6 +40,7 @@ import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
@@ -60,6 +61,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
 * SQL Server schema
@@ -107,6 +109,8 @@ import java.util.Set;
 *   필터 인덱스가 있는 테이블이 마지막 행(한 파티션·인덱스)의 값을 받지 않는다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의
 *   테이블 통계")
 * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
+* - 2026-12-29 외래 키의 참조 테이블이 읽어 둔 목록에 없으면 그 이름을 서버에서 읽음({@link #findTable}). 다른 스키마의 새 테이블을 가리키는 키가 열 없이 남아
+*   Schema Compare가 대상의 키를 지웠다 (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -309,6 +313,21 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         }
         log.debug("Table '" + tableId + "' not found in schema " + getName());
         return null;
+    }
+
+    /**
+     * The table with an id, also one created since the list was read ({@link TableCache#readReferencedTable}).
+     *
+     * @return null if the list has another table of that name, or the table can't be read
+     */
+    @Nullable
+    SQLServerTable findTable(@NotNull DBRProgressMonitor monitor, long tableId, @Nullable String tableName) throws DBException {
+        SQLServerTable table = getTable(monitor, tableId);
+        if (table != null || tableName == null) {
+            return table;
+        }
+        return tableCache.readReferencedTable(monitor, this, tableName) instanceof SQLServerTable newTable
+            && newTable.getObjectId() == tableId ? newTable : null;
     }
 
     @Association
@@ -748,10 +767,44 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
 
     public static class TableCache extends JDBCStructLookupCache<SQLServerSchema, SQLServerTableBase, SQLServerTableColumn> {
 
+        // The names of referenced tables that the server was asked for in vain since the list was read. The user may have no
+        // right to see such a table: a foreign key must not cost a query each time it is read
+        private final Set<String> unreadReferences = ConcurrentHashMap.newKeySet();
+
         TableCache()
         {
             super("table_name");
             setListOrderComparator(DBUtils.nameComparator());
+        }
+
+        /**
+         * Reads a table that a foreign key references and the list doesn't have: another connection may have created it since.
+         * It is added to the list, whose objects stay. Without success the name isn't asked for again until the next refresh.
+         *
+         * @return the table of that name in the list
+         */
+        @Nullable
+        SQLServerTableBase readReferencedTable(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerSchema owner, @NotNull String tableName)
+            throws DBException {
+            if (monitor.isForceCacheUsage() || unreadReferences.contains(tableName)) {
+                return null;
+            }
+            DBSObjectFilter filter = owner.getDataSource().getContainer().getObjectFilter(SQLServerTableBase.class, owner, false);
+            if (filter != null && !filter.isNotApplicable() && !filter.matches(tableName)) {
+                // Not in the list since the filter hides it, not since it is new
+                return null;
+            }
+            SQLServerTableBase table = getObject(new MissingObjectReadMonitor(monitor), owner, tableName);
+            if (table == null && !monitor.isCanceled()) {
+                unreadReferences.add(tableName);
+            }
+            return table;
+        }
+
+        @Override
+        public void clearCache() {
+            super.clearCache();
+            unreadReferences.clear();
         }
 
         @NotNull
@@ -1118,7 +1171,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             StringBuilder sql = new StringBuilder(500);
             // The description of each foreign key (the MS_Description extended property, as tables and routines read theirs)
             sql.append("SELECT t.name as table_name,fk.name,fk.key_index_id,fk.is_disabled,fk.delete_referential_action,fk.update_referential_action," +
-                "fkc.*,tr.schema_id referenced_schema_id,ep.value as description\nFROM ")
+                "fkc.*,tr.schema_id referenced_schema_id,tr.name referenced_table_name,ep.value as description\nFROM ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" t,")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "foreign_keys")).append(" fk")
                 .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase()))
@@ -1150,7 +1203,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         JDBCResultSet dbResult)
             throws SQLException, DBException
         {
-            // What is not found was created after its list was read: the foreign key is kept without its referenced key
+            // What is not found was created after its list was read and can't be read now: the foreign key is kept without its referenced key
             DBSEntityConstraint refConstraint = findReferencedKey(session.getProgressMonitor(), owner, dbResult);
 
             String fkName = JDBCUtils.safeGetString(dbResult, "name");
@@ -1172,7 +1225,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 return null;
             }
             long refTableId = JDBCUtils.safeGetLong(dbResult, "referenced_object_id");
-            SQLServerTable refTable = refSchema.getTable(monitor, refTableId);
+            SQLServerTable refTable = refSchema.findTable(monitor, refTableId, JDBCUtils.safeGetString(dbResult, "referenced_table_name"));
             if (refTable == null) {
                 log.debug("Ref table " + refTableId + " not found in schema " + refSchema.getName());
                 return null;

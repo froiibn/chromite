@@ -548,7 +548,9 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
             log.error("Catalog " + catalogName + " not found");
             return null;
         }
-        return catalog.getTable(monitor, tableName);
+        MySQLTable table = catalog.getTable(monitor, tableName);
+        return table != null || tableName == null ? table
+            : catalog.getTableCache().readReferencedTable(monitor, catalog, tableName) instanceof MySQLTable newTable ? newTable : null;
     }
 
     @Override
