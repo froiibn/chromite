@@ -125,6 +125,7 @@ import java.util.Set;
  * - 2026-12-26 회사 정책으로 읽기 전용인 연결은 읽기 전용 항목을 끔 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 회사가 주는 연결과 그 그룹은 옮기기, 이름 바꾸기, 삭제, 내보내기를 끔 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  * - 2026-12-29 서버와 그룹의 메뉴에 연결 가져오기: 그 그룹 안으로 가져오고, 가져온 연결의 그룹을 펼침 (작업 1159, docs/chromite/connection-transfer.md)
+ * - 2026-12-29 File 메뉴에서 가져온 연결도 보임({@link #showImported}). 메뉴의 그룹은 가져오기 미리 보기의 처음 위치가 됨 (작업 1162)
  */
 final class RegisteredServersPanel extends JPanel {
 
@@ -491,14 +492,21 @@ final class RegisteredServersPanel extends JPanel {
     }
 
     /**
-     * @param folder the group that takes the connections of the file; null puts them where the file has them
+     * @param folder the group that the preview offers first as the place of the connections; null offers the top level
      */
     private void importConnections(@Nullable DBPDataSourceFolder folder) {
+        showImported(ConnectionTransferCommands.importConnections(this, folder));
+    }
+
+    /**
+     * Expands the groups of imported connections and selects the first one.
+     */
+    void showImported(@NotNull List<String> ids) {
         if (registry == null) {
             return;
         }
         DBPDataSourceContainer first = null;
-        for (String id : ConnectionTransferCommands.importConnections(this, folder)) {
+        for (String id : ids) {
             DBPDataSourceContainer container = registry.getDataSource(id);
             if (container == null) {
                 continue;
