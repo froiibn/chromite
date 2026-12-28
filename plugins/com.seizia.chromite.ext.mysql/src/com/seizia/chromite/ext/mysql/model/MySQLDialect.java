@@ -130,6 +130,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: {@link #getTypeNameWithDigits}: 쿼리 결과의 식(NOW(6) 등)을 새 열로 만들 때 DATETIME, TIMESTAMP, TIME의 소수 초 자릿수를
  *   쓴다. 자릿수 없는 형식은 초까지만 담는다. MySQL과 TiDB 사이의 복사는 테이블 열의 자릿수도 잃었다({@link #convertExternalDataType})
  *   (작업 1160, docs/chromite/swing-data-transfer.md "MySQL 쿼리 결과의 소수 초").
+ * - 2026-12-29 Chromite: {@link #isQuotedNameText}: 큰따옴표의 이름은 {@code ANSI_QUOTES}가 없는 세션에서 글이다(작업 1047,
+ *   docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -557,6 +559,14 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     @Override
     public String[][] getIdentifierQuoteStrings() {
         return MYSQL_QUOTE_STRINGS;
+    }
+
+    /**
+     * A name in double quotes is one only with the sql_mode ANSI_QUOTES, which each session can change.
+     */
+    @Override
+    public boolean isQuotedNameText(@NotNull String quotedName) {
+        return quotedName.startsWith("\"");
     }
 
     @NotNull
