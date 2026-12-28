@@ -23,11 +23,16 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.impl.struct.AbstractAttribute;
-import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
-import com.seizia.chromite.tools.transfer.DTConstants;
-import com.seizia.chromite.tools.transfer.internal.DTActivator;
+import com.seizia.chromite.tools.transfer.database.MappedSourceColumn;
 
+/**
+ * A column of an imported file
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: {@link #updateMaxLength}가 사용자가 정한 한계만 봄. 전에는 기본값을 넘은 길이가 다음 행에서 도로 줄어, 어느 행이
+ *   마지막인지에 따라 새 열이 짧았다 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
+ */
 public class StreamDataImporterColumnInfo extends AbstractAttribute implements DBSEntityAttribute {
 
     private final StreamEntityMapping entityMapping;
@@ -52,24 +57,10 @@ public class StreamDataImporterColumnInfo extends AbstractAttribute implements D
      */
     public void updateMaxLength(@Nullable DBPDataSource dataSource, long maxLengthFromData) {
         long maxLength = getMaxLength();
-        DBPPreferenceStore globalPreferenceStore = DTActivator.getDefault().getPreferences();
-        if (dataSource != null) {
-            // First check data source settings for max data type length
-            DBPPreferenceStore dataSourcePreferenceStore = dataSource.getContainer().getPreferenceStore();
-            int maxTypeLengthFromPref = dataSourcePreferenceStore.getInt(DTConstants.PREF_MAX_TYPE_LENGTH);
-            if (dataSourcePreferenceStore.contains(DTConstants.PREF_MAX_TYPE_LENGTH) && maxLength > maxTypeLengthFromPref) {
-                setMaxLength(maxTypeLengthFromPref);
-                return;
-            }
+        if (maxLength < maxLengthFromData) {
+            maxLength = roundToNextPowerOf2(maxLengthFromData);
         }
-        if (globalPreferenceStore.contains(DTConstants.PREF_MAX_TYPE_LENGTH) &&
-            maxLength > globalPreferenceStore.getInt(DTConstants.PREF_MAX_TYPE_LENGTH)
-        ) {
-            // Also change if global settings have max data type value
-            setMaxLength(globalPreferenceStore.getInt(DTConstants.PREF_MAX_TYPE_LENGTH));
-        } else if (maxLength < maxLengthFromData) {
-            setMaxLength(roundToNextPowerOf2(maxLengthFromData));
-        }
+        setMaxLength(Math.min(maxLength, MappedSourceColumn.getUserLimit(dataSource)));
     }
 
     public void updateType(@NotNull DBPDataKind newKind, @NotNull String newName) {

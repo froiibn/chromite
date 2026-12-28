@@ -72,6 +72,7 @@ import java.util.*;
 *   바뀌던 것 (작업 885, docs/chromite/swing-data-transfer.md "새 열의 문자 집합과 정렬 규칙")
 * - 2026-12-28 Chromite: 새 열을 만들 때 원본의 열을 관리자에게 줌({@code SQLTableColumnManager.OPTION_SOURCE_COLUMN}). SQLite의 형식 없는 열과
 *   ANY로 선언한 열은 형식 이름이 같다 (작업 960, docs/chromite/sqlite-untyped-columns.md)
+ * - 2026-12-28 Chromite: 길이를 매핑이 정한 것으로 받음({@link MappedSourceColumn}). 전에는 원본 열이 이미 짧아져 있었다 (작업 1088)
 */
 public class DatabaseTransferUtils {
 
@@ -546,7 +547,7 @@ public class DatabaseTransferUtils {
                         if (!typeModifiersSet) {
                             DBSAttributeBase sourceAttr = attributeMapping.getSource();
                             if (sourceAttr != null) {
-                                typedAttr.setMaxLength(sourceAttr.getMaxLength());
+                                typedAttr.setMaxLength(MappedSourceColumn.of(sourceAttr, executionContext.getDataSource()).getMaxLength());
                                 typedAttr.setPrecision(sourceAttr.getPrecision());
                                 typedAttr.setScale(sourceAttr.getScale());
                                 typedAttr.setRequired(sourceAttr.isRequired());
