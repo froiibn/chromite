@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.oracle.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -26,6 +27,7 @@ import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCTemporalAccessorValueHandler;
@@ -40,6 +42,7 @@ import java.time.format.DateTimeFormatter;
  *
  * 변경 이력:
  * - 2026-12-27 기원전 날짜의 리터럴과 드라이버의 글에 시대를 씀. 같은 해의 서기 날짜로 읽혔다 (작업 912, docs/chromite/bc-dates.md)
+ * - 2026-12-28 드라이버가 만들지 못하거나 다른 날로 주는 1582년 전의 시각을 읽음 ({@link OracleTimestampConverter#readZonedTime}, 작업 1034)
  */
 public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValueHandler {
 
@@ -61,6 +64,15 @@ public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValu
         @NotNull DBSTypedObject type,
         int index
     ) throws DBCException {
+        if (isZonedType(type) && !session.isUseNativeDateTimeFormat() && resultSet instanceof JDBCResultSet dbResults) {
+            try {
+                return OracleTimestampConverter.readZonedTime(dbResults, index + 1);
+            } catch (SQLException e) {
+                throw new DBCException(e, session.getExecutionContext());
+            } catch (DBException e) {
+                throw new DBCException("Error extracting Oracle TIMESTAMP value", e);
+            }
+        }
         Object value = super.fetchValueObject(session, resultSet, type, index);
         if (value instanceof String text && resultSet instanceof JDBCResultSet dbResults) {
             try {
@@ -70,6 +82,20 @@ public class OracleTemporalAccessorValueHandler extends JDBCTemporalAccessorValu
             }
         }
         return value;
+    }
+
+    @Override
+    public void bindValueObject(
+        @NotNull DBCSession session,
+        @NotNull DBCStatement statement,
+        @NotNull DBSTypedObject type,
+        int index,
+        @Nullable Object value
+    ) throws DBCException {
+        if (value != null) {
+            OracleTimestampConverter.checkSentValue(value, type);
+        }
+        super.bindValueObject(session, statement, type, index, value);
     }
 
     @Override

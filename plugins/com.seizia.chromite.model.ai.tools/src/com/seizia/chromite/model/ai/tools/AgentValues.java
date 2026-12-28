@@ -60,6 +60,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoField;
 import java.time.temporal.Temporal;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
@@ -124,6 +125,8 @@ import java.util.regex.Pattern;
  *   같은 시각과 다른 값으로 가서 {@code runLibraryQuery}가 행을 찾지 못했다 (작업 1008, docs/chromite/missing-times.md)
  * - 2026-12-28 {@link #bindDate}가 SQLite에 {@code T} 대신 빈칸이 든 글을 보냄: 앱과 SQLite가 쓴 시각을 찾지 못했다 (작업 1017,
  *   docs/chromite/sqlite-date-text.md "쿼리의 날짜 매개변수")
+ * - 2026-12-28 Oracle에만 있는 윤일(1500-02-29)을 사이에 둔 시각을 거절함({@link #checkOracleLeapDay}): {@code 1500-03-01 05:00 +09:00}을 키로 주면
+ *   2월 29일의 행이 지워졌다 (작업 1034, docs/chromite/bc-dates.md "드라이버가 읽지 못하는 날짜")
  * - 2026-12-28 SQL Server {@code datetimeoffset}의 1582년 10월도 다른 행의 값일 수 있는 키로 봄({@link #mayBeMoved}) (작업 1028,
  *   docs/chromite/offset-seconds.md)
  * - 2026-12-28 {@link #bindDate}가 기원전 날짜를 PostgreSQL, Oracle, SQLite에만 보냄: 다른 드라이버는 시대를 버린다. 기원전 연도를 읽는 곳을
@@ -765,6 +768,20 @@ final class AgentValues {
             Calendar.getInstance(TimeZone.getTimeZone(ZoneOffset.UTC)));
     }
 
+    /**
+     * The driver makes the UTC time in the calendar of java.time, which has no February 29 between the two days: it would send
+     * the time of another row.
+     */
+    private static void checkOracleLeapDay(@NotNull LocalDate day, @NotNull LocalDate utcDay) {
+        LocalDate first = day.isBefore(utcDay) ? day : utcDay;
+        if (!day.equals(utcDay) && first.getMonth() == Month.FEBRUARY && first.getDayOfMonth() == 28 && !first.isLeapYear()
+            && first.getYear() < 1582 && first.get(ChronoField.YEAR_OF_ERA) % 4 == 0
+        ) {
+            throw new DateTimeException("Oracle has a February 29 in the year " + first.getYear() + ", and its driver would send " +
+                "this time as another day; write it in SQL and use runSql");
+        }
+    }
+
     // Oracle counts other years BC as leap years (4 BC, not 5 BC), and its driver would store a day that is no date
     private static void checkOracleDate(@NotNull LocalDateTime time) {
         if (DateTimeDataFormatter.isBC(time) && time.getMonth() == Month.FEBRUARY && time.getDayOfMonth() == 29) {
@@ -788,7 +805,9 @@ final class AgentValues {
         checkOracleDate(time.local());
         OffsetDateTime dateTime = toOffsetDateTime(time);
         // The driver sends the UTC time too, and the server makes the wall time of it
-        checkOracleDate(dateTime.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime());
+        LocalDateTime utcTime = dateTime.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        checkOracleDate(utcTime);
+        checkOracleLeapDay(dateTime.toLocalDate(), utcTime.toLocalDate());
         if (sqlType == AgentJson.ORACLE_TIMESTAMPTZ && time.zone() != null && !(time.zone() instanceof ZoneOffset)) {
             statement.setObject(index, ZonedDateTime.ofInstant(toRegionOffset(time).toInstant(), time.zone()));
         } else {

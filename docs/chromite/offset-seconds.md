@@ -73,9 +73,8 @@ SQL Server의 값을 PostgreSQL, MariaDB, MySQL로 복사한 것은 두 오류�
   오프셋을 더한 날짜가 아니라 UTC의 날짜로 정해진다: `1582-10-04 23:30 -01:00`(UTC로 10월 5일)은 `1582-10-14 23:30 -01:00`으로 보인다.
   그래서 키가 이 열인 행은 값의 UTC 날짜가 1582년 10월 15일부터 24일까지면 고치거나 지우지 못한다: 10일 앞의 행일 수 있다. 저장, 행으로 만드는 SQL, Agent의 `updateRows`와 `deleteRows`가 이유와 함께 거절한다
   (`DBDUncertainTime.checkKeyValue`, `DataTools.checkKeyTimes`). 진짜 그 날짜의 행도 마찬가지이므로 다른 키를 쓰거나 열을 글로 바꿔 비교하는 SQL을 쓴다. 복사와 내보내기는 보이는 날짜로 나간다.
-- Oracle의 같은 날짜는 SQL Server로는 그대로 가고, PostgreSQL, MariaDB, MySQL로는 10일 뒤가 된다. Oracle로는 거절한다([bc-dates.md](bc-dates.md)). Oracle은 1582-10-15의 이른 시각도 UTC로 14일이면 10월 5일로 주므로
-  그 값도 거절된다.
-- 율리우스력에만 있는 윤일(1500-02-29)이 되는 시각은 가까운 다른 오프셋으로 보인다(Oracle의 `1500-03-01 05:00 +09:00`은 `1500-02-28 23:00 +03:00`). 같은 순간이다. 앱의 시간대에서 그 윤일이면 PostgreSQL, MariaDB,
+- Oracle의 같은 날짜는 SQL Server로는 그대로 가고, PostgreSQL, MariaDB, MySQL로는 10일 뒤가 된다. Oracle로는 거절한다([bc-dates.md](bc-dates.md)).
+- 율리우스력에만 있는 윤일(1500-02-29)이 되는 시각은 가까운 다른 오프셋으로 보인다(Oracle의 `1500-02-29 05:00 +09:00`은 `1500-02-28 23:00 +03:00`). 같은 순간이다. 앱의 시간대에서 그 윤일이면 PostgreSQL, MariaDB,
   MySQL이 거절한다.
 
 ## 변경 이력
