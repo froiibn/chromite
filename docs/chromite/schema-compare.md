@@ -1983,3 +1983,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB끼리 하는 스키마 비교에서 열의 기본값.
 - 2026-12-29 작업 1145(`chromite/task-1145-new-descriptions`): 새 테이블과 새 열에 원본의 설명을 쓰고, 그 밖의 새 개체에는 주석을 씀(위 "새 개체의 설명"). `cmp.simple`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교 스크립트가 만드는 모든 새 개체.
+- 2026-12-29 Oracle `TIMESTAMP(n)`, `INTERVAL`의 자릿수 차이를 보고 스크립트에 씀(작업 1143, [swing-data-transfer.md](swing-data-transfer.md) "Oracle의 자릿수가 이름
+  안에 있는 형식"). 전에는 새 테이블의 열이 `TIMESTAMP(6)`, `INTERVAL DAY TO SECOND(0)`이 되었다. 회귀 테스트는 실행하지 않았다.

@@ -38,6 +38,7 @@ import java.sql.ResultSet;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -74,6 +75,9 @@ import java.util.regex.Pattern;
  *   databases (task 1030, docs/chromite/schema-compare.md "생성 열과 다른 종류의 DB").
  * - 2026-12-28 Chromite: XMLTYPE and nested table columns are not virtual. Oracle marks them so, and they were read-only and left out
  *   of every INSERT without a word (task 1055, docs/chromite/swing-grid-editing.md "Oracle의 XMLTYPE과 중첩 테이블").
+ * - 2026-12-29 Chromite: the full type name has the digits of TIMESTAMP(n) and of both INTERVAL types, and is read with them
+ *   ({@link #getTypeWithDigits}). They stand inside the name, so a copy got TIMESTAMP(6) and INTERVAL DAY TO SECOND(0) and lost
+ *   the rest of the fraction without a word (task 1143, docs/chromite/swing-data-transfer.md "Oracle의 자릿수가 이름 안에 있는 형식").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -86,6 +90,12 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     // "(100 CHAR)" or "(100 BYTE)" of a full type name
     private static final Pattern LENGTH_SEMANTICS_PATTERN = Pattern.compile(
         "\\(\\s*(\\d+)\\s+(" + CHAR_LENGTH_SEMANTICS + "|" + BYTE_LENGTH_SEMANTICS + ")\\s*\\)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TIMESTAMP_PATTERN = Pattern.compile(
+        "\\s*TIMESTAMP\\s*(?:\\(\\s*(\\d+)\\s*\\))?((?:\\s+WITH(?:\\s+LOCAL)?\\s+(?:TIME\\s+ZONE|TZ))?)\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern INTERVAL_YEAR_PATTERN = Pattern.compile(
+        "\\s*INTERVAL\\s+YEAR\\s*(?:\\(\\s*(\\d+)\\s*\\))?\\s*TO\\s+MONTH\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern INTERVAL_DAY_PATTERN = Pattern.compile(
+        "\\s*INTERVAL\\s+DAY\\s*(?:\\(\\s*(\\d+)\\s*\\))?\\s*TO\\s+SECOND\\s*(?:\\(\\s*(\\d+)\\s*\\))?\\s*", Pattern.CASE_INSENSITIVE);
 
     private OracleDataType type;
     private OracleDataTypeModifier typeMod;
@@ -94,6 +104,9 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     // Oracle computes the column (VIRTUAL_COLUMN of ALL_TAB_COLS; ALL_TAB_COLUMNS, read when the former is not available, has none)
     private boolean virtual;
     private boolean charLengthSemantics;
+    // Precision and scale came with a type that has its digits inside the name. Those of a source column of another database, which a
+    // transfer sets when the type is given without digits, are not digits of this type
+    private boolean digitsInName;
     @Nullable
     private OracleTableColumnIdentity identity;
 
@@ -141,6 +154,9 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         }
         setScale(scale);
         setPrecision(JDBCUtils.safeGetInteger(dbResult, "DATA_PRECISION"));
+        // DATA_TYPE is as TIMESTAMP(6) WITH TIME ZONE. Digits of an INTERVAL are in the columns above also if it comes without them
+        String declaredType = CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, "DATA_TYPE"));
+        this.digitsInName = declaredType.indexOf('(') > 0 || declaredType.startsWith("INTERVAL");
         this.hidden = JDBCUtils.safeGetBoolean(dbResult, "HIDDEN_COLUMN", OracleConstants.YES);
         // Oracle marks XMLTYPE and nested table columns too, since a hidden column holds their values. A virtual column can't have
         // a type with an owner (ORA-54003, ORA-54004)
@@ -169,11 +185,64 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @Property(viewable = true, editable = true, updatable = true, order = 20, listProvider = ColumnTypeNameListProvider.class)
     @Override
     public String getFullTypeName() {
-        return DBUtils.getFullTypeName(this);
+        String typeWithDigits = getTypeWithDigits();
+        return typeWithDigits != null ? typeWithDigits : DBUtils.getFullTypeName(this);
+    }
+
+    /**
+     * The declaration of a type that has its digits inside the name, null for another type and for digits that are not known.
+     * TIMESTAMP(6), INTERVAL DAY(2) and INTERVAL YEAR(2) are Oracle's defaults and stay without digits.
+     */
+    @Nullable
+    public String getTypeWithDigits() {
+        String name = getTypeName();
+        if (!digitsInName || name == null) {
+            return null;
+        }
+        Integer precision = getPrecision();
+        Integer scale = getScale();
+        String leading = precision == null || precision == OracleConstants.INTERVAL_DEFAULT_YEAR_DAY_PRECISION ? "" : "(" + precision + ")";
+        if (name.equals(OracleConstants.TYPE_INTERVAL_YEAR_MONTH)) {
+            return "INTERVAL YEAR" + leading + " TO MONTH";
+        } else if (name.equals(OracleConstants.TYPE_INTERVAL_DAY_SECOND)) {
+            return "INTERVAL DAY" + leading + " TO SECOND" + (scale == null ? "" : "(" + scale + ")");
+        } else if (TIMESTAMP_PATTERN.matcher(name).matches()) {
+            return scale == null || scale == OracleConstants.TIMESTAMP_DEFAULT_PRECISION ? name :
+                OracleConstants.TYPE_NAME_TIMESTAMP + "(" + scale + ")" + name.substring(OracleConstants.TYPE_NAME_TIMESTAMP.length());
+        }
+        return null;
+    }
+
+    /**
+     * @return false if the type doesn't have its digits inside the name
+     */
+    private boolean setTypeWithDigits(@NotNull String fullTypeName) throws DBException {
+        Matcher year = INTERVAL_YEAR_PATTERN.matcher(fullTypeName);
+        Matcher day = INTERVAL_DAY_PATTERN.matcher(fullTypeName);
+        Matcher timestamp = TIMESTAMP_PATTERN.matcher(fullTypeName);
+        if (year.matches()) {
+            super.setFullTypeName(OracleConstants.TYPE_INTERVAL_YEAR_MONTH);
+            setPrecision(CommonUtils.toInt(year.group(1), OracleConstants.INTERVAL_DEFAULT_YEAR_DAY_PRECISION));
+        } else if (day.matches()) {
+            super.setFullTypeName(OracleConstants.TYPE_INTERVAL_DAY_SECOND);
+            setPrecision(CommonUtils.toInt(day.group(1), OracleConstants.INTERVAL_DEFAULT_YEAR_DAY_PRECISION));
+            setScale(CommonUtils.toInt(day.group(2), OracleConstants.INTERVAL_DEFAULT_SECONDS_PRECISION));
+        } else if (timestamp.matches()) {
+            super.setFullTypeName(OracleConstants.TYPE_NAME_TIMESTAMP + timestamp.group(2).toUpperCase(Locale.ENGLISH));
+            setScale(CommonUtils.toInt(timestamp.group(1), OracleConstants.TIMESTAMP_DEFAULT_PRECISION));
+        } else {
+            digitsInName = false;
+            return false;
+        }
+        digitsInName = isPersisted() || fullTypeName.indexOf('(') > 0;
+        return true;
     }
 
     @Override
     public void setFullTypeName(@NotNull String fullTypeName) throws DBException {
+        if (setTypeWithDigits(fullTypeName)) {
+            return;
+        }
         Matcher matcher = LENGTH_SEMANTICS_PATTERN.matcher(fullTypeName);
         if (matcher.find()) {
             // The generic parser reads only numbers, "100 CHAR" became no length
@@ -184,6 +253,13 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
             charLengthSemantics = false;
         }
         super.setFullTypeName(fullTypeName);
+    }
+
+    /**
+     * Gives a copy of a column the digits of its type too, which were set as its precision and scale.
+     */
+    public void copyDigitsInName(@NotNull OracleTableColumn source) {
+        this.digitsInName = source.digitsInName;
     }
 
     /**

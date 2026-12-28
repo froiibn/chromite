@@ -2271,7 +2271,7 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - MySQL 8.4: 17자리가 넘는 수는 배정밀도로 줄고(`12345678901234567890.123456789` → `1.2345678901234567e19`), 되풀이된 키는 마지막 것만 남는다. `1e400`과 100단계가
     넘는 깊이는 거절한다.
   - Oracle: 50자리 수는 39자리쯤으로 줄고 `1e400`은 글 `"Inf"`가 된다. 되풀이된 키는 거절한다.
-- 저장한 전송 작업은 저장할 때의 형식을 그대로 쓴다. Agent의 `copyTable`이 만드는 테이블은 자기 표(`TransferTools.targetType`)를 써서 그대로다(작업 904).
+- 저장한 전송 작업은 사용자가 매핑에서 고른 형식만 저장한다. 고르지 않은 열은 실행할 때 정하므로 새 형식이 된다. Agent의 `copyTable`이 만드는 테이블은 자기 표(`TransferTools.targetType`)를 써서 그대로다(작업 904).
 - 스키마 비교도 같은 형식을 쓴다. 전에 만든 테이블은 형식이 다르다고 나온다. 그 열의 값은 이미 바뀌어 있으므로, 형식만 고치는 스크립트로는 돌아오지 않는다. 다시 옮긴다.
   - 저장된 값을 서버가 말없이 바꿀 열은 스크립트가 바꾸지 않고 주석으로 알린다([schema-compare.md](schema-compare.md) "저장된 값이 바뀌는 열"). Oracle은 값이 있는 열을 거절하고
     (ORA-01439, ORA-22858), H2는 드라이버가 열 형식을 바꾸지 못해 주석만 쓴다.
@@ -2309,6 +2309,23 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - **달라지는 점**: 범위 형식과 `sql_variant`가 키인 테이블은 MySQL·MariaDB, SQL Server, Oracle, H2에서 키가 만들어지지 않는다. 까닭과 방법은 위의 배열과 같다.
 - MySQL·MariaDB의 공간 형식은 그대로다. 앱이 읽는 글에는 SRID가 없고 좌표의 순서도 저장된 것과 다를 수 있어서(`POINT(1 2)`, SRID 4326이 `POINT (2 1)`), 긴 글 열을 만들지 않는다.
 - 새 열은 맞지만 앱이 아직 값을 넣지 못하는 것: H2 `JSON`을 MySQL `JSON`(3144)과 PostgreSQL `jsonb`(42804)에. 매핑에서 `LONGTEXT`, `text`를 고른다.
+
+### Oracle의 자릿수가 이름 안에 있는 형식
+
+- 증상(2026-12-29, 작업 1143): Oracle에서 Oracle로 테이블을 복사하면 `TIMESTAMP(9)`가 `TIMESTAMP(6)`이, `INTERVAL DAY(9) TO SECOND(3)`이
+  `INTERVAL DAY(2) TO SECOND(0)`이 되었다. `INTERVAL DAY TO SECOND(6)`도 `SECOND(0)`이 되었다. 줄어든 초의 소수는 오류 없이 잘렸고, 큰 날과 해는 ORA-01873으로 거절되었다.
+- 원인: 앱은 형식의 자릿수를 이름 뒤의 괄호로만 쓰고 읽었다. 이 형식들은 자릿수가 이름 안에 있다(`TIMESTAMP(9) WITH TIME ZONE`, `INTERVAL DAY(9) TO SECOND(3)`,
+  `INTERVAL YEAR(9) TO MONTH`). 읽을 때는 첫 괄호 뒤를 버려서, 매핑에 `TIMESTAMP(9) WITH TIME ZONE`을 적으면 시간대도 빠졌다.
+- 고침: `OracleTableColumn.getFullTypeName`이 자릿수를 제자리에 쓰고(`getTypeWithDigits`), `setFullTypeName`이 같은 꼴을 읽는다. 열의 DDL(`OracleTableColumnManager`)도
+  같은 글을 쓴다. 그래서 복사, 스키마 비교, 테이블 디자이너가 함께 바뀐다.
+- `TIMESTAMP(6)`과 `INTERVAL YEAR(2)`, `DAY(2)`는 Oracle의 기본값이라 자릿수 없이 보인다. 다른 종류의 DB에서 오는 열은 전처럼 `TIMESTAMP`이고, 비교할 때 차이로 나오지 않는다.
+- 스키마 비교는 전에 `TIMESTAMP(3)`과 `TIMESTAMP(9)`의 차이를 보지 못했다. 이제 차이로 나온다. 전에 앱이 만든 복사본도 그렇다. 다른 종류의 DB와 비교할 때도 대상이
+  `TIMESTAMP(6)`이 아니면 나온다. 값이 있는 열의 자릿수를 줄이는 `MODIFY`는 서버가 거절한다(ORA-30082).
+- 디자이너: `TIMESTAMP(9)` 열의 다른 속성을 바꾸면 `MODIFY … TIMESTAMP`가 되어 자릿수가 바뀌는 문장이었다. 이제 자릿수를 지킨다. 형식 칸에 `TIMESTAMP(3)`을 적거나 Scale을
+  바꿀 수 있다.
+- 저장된 작업은 사용자가 매핑에서 고른 형식만 저장한다. 고르지 않은 열은 실행할 때마다 원본에서 정하므로, 테이블을 만들거나 다시 만들 때 새 자릿수를 쓴다.
+- 남은 것: 쿼리 결과를 새 테이블로 복사할 때 `TIMESTAMP(9)`는 아직 `TIMESTAMP(6)`이 된다(드라이버가 이름을 자릿수 없이 준다). `INTERVAL` 열이 있는 결과는 형식 이름
+  (`INTERVALDS`)을 몰라 오류로 멈춘다. `FLOAT(20)`은 더 넓은 `FLOAT`가 되고 값은 그대로다.
 
 ## upstream 대비 변경점
 
@@ -2732,8 +2749,10 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-28 MySQL·MariaDB에서 세션의 `sql_mode`에 달린 값을 거절함(작업 1091, `chromite/task-1091-sql-mode-values`, 위 "sql_mode에 달린 값"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB로 보내는 데이터 전송과 저장된 작업, CSV 가져오기, 그리드 편집. 묶음 실행(`ExecuteBatchImpl`)은 모든 DB가 쓴다
 - 2026-12-28 다른 종류의 DB에 만드는 새 열이 원본의 값을 알림 없이 바꾸지 않음(작업 903, `chromite/task-903-1-silent`, 위 "원본에만 있는 형식"). 회귀 테스트는 실행하지 않았다.
-  영향받을 수 있는 기능: 다른 종류 DB 사이의 데이터 전송(새 테이블)과 스키마 비교. 저장한 작업은 저장할 때의 형식을 쓴다
+  영향받을 수 있는 기능: 다른 종류 DB 사이의 데이터 전송(새 테이블)과 스키마 비교. 저장한 작업은 사용자가 고른 형식만 저장하고, 나머지는 실행할 때 정한다
 - 2026-12-28 다른 종류의 DB에 만드는 새 열이 원본의 값을 거절하지 않음(작업 903, `chromite/task-903-2-refused`, 위 "대상이 거절하던 형식"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 앞 항목과 같고, Oracle `JSON` 열의 형식 표시(길이 `(8200)`이 없어짐)와 그 열이 있는 테이블의 복사·비교
 - 2026-12-28 대상 테이블을 만들다 오류로 멈추면 적용한 문장과 빈 채로 남은 테이블들을 말함(작업 1128, `chromite/task-1128-tables-left`, 위 "대상 테이블을 만들다 취소하면").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 새 테이블을 만드는 데이터 전송과 저장된 작업
+- 2026-12-29 Oracle `TIMESTAMP(n)`과 `INTERVAL`의 자릿수를 새 열과 비교, 디자이너가 지킴(작업 1143, `chromite/task-1143-oracle-digits`, 위 "Oracle의 자릿수가 이름 안에 있는 형식").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle과 YashanDB 열의 형식 표시, Oracle이 대상인 데이터 전송과 스키마 비교, 테이블 디자이너

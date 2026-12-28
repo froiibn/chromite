@@ -20,7 +20,6 @@ package com.seizia.chromite.ext.oracle.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.ext.oracle.model.OracleDataType;
 import com.seizia.chromite.ext.oracle.model.OracleTableBase;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
@@ -55,35 +54,19 @@ import java.util.Map;
  * - 2026-12-06 새 IDENTITY 열은 NOT NULL 체크와 관계없이 NOT NULL로 적고, 저장된 IDENTITY 열의 MODIFY에는 NULL 절을 적지 않음
  *   ({@code OracleNullNotNullModifier}). 테이블 디자이너에서 NOT NULL을 체크하지 않은 새 IDENTITY 열이 {@code … AS IDENTITY NULL}로
  *   적혀 ORA-30670·ORA-30665로 실패했다 (docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
+ * - 2026-12-29 자릿수가 이름 안에 있는 형식(TIMESTAMP(n), INTERVAL)은 열이 만든 선언을 씀({@link OracleTableColumn#getTypeWithDigits}).
+ *   전에는 저장된 INTERVAL 열만 자릿수를 썼다 (작업 1143, docs/chromite/swing-data-transfer.md "Oracle의 자릿수가 이름 안에 있는 형식")
  */
 public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableColumn, OracleTableBase>
     implements DBEObjectRenamer<OracleTableColumn> {
 
     protected final ColumnModifier<OracleTableColumn> OracleDataTypeModifier = (monitor, column, sql, command) -> {
-        OracleDataType dataType = column.getDataType();
-        if (dataType != null) {
-            String typeName = dataType.getTypeName();
-            if (dataType.getDataKind() == DBPDataKind.STRING && column.isPersisted() &&
-                (OracleConstants.TYPE_INTERVAL_DAY_SECOND.equals(typeName) || OracleConstants.TYPE_INTERVAL_YEAR_MONTH.equals(typeName))) {
-                // These types have precision inside type name
-                Integer precision = column.getPrecision();
-                if (OracleConstants.TYPE_INTERVAL_YEAR_MONTH.equals(typeName) && precision != null) {
-                    if (precision != OracleConstants.INTERVAL_DEFAULT_YEAR_DAY_PRECISION) {
-                        String patchedName = " INTERVAL YEAR(" + precision + ") TO MONTH";
-                        sql.append(patchedName);
-                        return;
-                    }
-                } else {
-                    Integer scale = column.getScale(); // fractional seconds precision
-                    if (scale != null) {
-                        String patchedName = " INTERVAL DAY(" + precision + ") TO SECOND(" + scale + ")";
-                        sql.append(patchedName);
-                        return;
-                    }
-                }
-            }
+        String typeWithDigits = column.getTypeWithDigits();
+        if (typeWithDigits != null) {
+            sql.append(' ').append(typeWithDigits);
+        } else {
+            DataTypeModifier.appendModifier(monitor, column, sql, command);
         }
-        DataTypeModifier.appendModifier(monitor, column, sql, command);
     };
 
     // After the data type, in place of DEFAULT (an identity column has none, OracleTableColumn)
@@ -179,6 +162,7 @@ public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableC
         column.setCharLengthSemantics(source.isCharLengthSemantics());
         column.setPrecision(source.getPrecision());
         column.setScale(source.getScale());
+        column.copyDigitsInName(source);
         column.setValueType(source.getTypeID());
         column.setRequired(source.isRequired());
         // An identity column has no default: its generation is the identity
