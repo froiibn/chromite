@@ -227,6 +227,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-sql-exec-safety.md "WITH 목록의 SEARCH·CYCLE 절")
  * - 2026-12-28 블록이나 괄호가 닫히지 않은 문장은 그 안의 문장도 판단({@link #getStatements}). 그런 글이 한 문장으로 서버에 가는데 첫 낱말만 보아
  *   그 안의 쓰기와 WHERE 없는 DELETE를 몰랐다 (작업 978, docs/chromite/swing-query-commands.md "닫히지 않은 블록과 트랜잭션의 BEGIN")
+ * - 2026-12-28 블록의 문장에 글 안의 자리를 더하고({@link BlockStatement}) 글을 읽는 도우미를 패키지 안에 엶: 실행 전 질문
+ *   ({@link SQLQuestionedStatements})이 같은 눈으로 블록 안과 이어 쓴 문장을 찾는다. 이 판단은 같다 (작업 987)
  */
 public final class SQLReadOnlyCheck {
 
@@ -443,6 +445,13 @@ public final class SQLReadOnlyCheck {
     record CodeToken(@NotNull String text, boolean name, boolean quoted, int start, int end) {
     }
 
+    /**
+     * A statement of a block ({@link #getBlockStatements}) and its place in the text of the block. The text of a query is
+     * without its INTO clause.
+     */
+    record BlockStatement(@NotNull String text, int start, int end) {
+    }
+
     private SQLReadOnlyCheck() {
     }
 
@@ -509,8 +518,8 @@ public final class SQLReadOnlyCheck {
             if (isReadWriteSwitch(text, dataSource.getSQLDialect().getStatementPrefixLength(text))) {
                 return true;
             }
-            for (String blockStatement : getBlockStatements(dataSource, syntaxManager, text)) {
-                if (isReadWriteSwitch(blockStatement, 0)) {
+            for (BlockStatement blockStatement : getBlockStatements(dataSource, syntaxManager, text)) {
+                if (isReadWriteSwitch(blockStatement.text(), 0)) {
                     return true;
                 }
             }
@@ -742,8 +751,8 @@ public final class SQLReadOnlyCheck {
         @NotNull SQLSyntaxManager syntaxManager,
         @NotNull String text
     ) {
-        for (String statement : getBlockStatements(dataSource, syntaxManager, text)) {
-            if (isWriting(dataSource, syntaxManager, new SQLQuery(dataSource, statement))) {
+        for (BlockStatement statement : getBlockStatements(dataSource, syntaxManager, text)) {
+            if (isWriting(dataSource, syntaxManager, new SQLQuery(dataSource, statement.text()))) {
                 return true;
             }
         }
@@ -786,22 +795,45 @@ public final class SQLReadOnlyCheck {
      * the judgement of it does not read a block again.
      */
     @NotNull
-    private static List<String> getBlockStatements(
+    static List<BlockStatement> getBlockStatements(
         @NotNull DBPDataSource dataSource,
         @NotNull SQLSyntaxManager syntaxManager,
         @NotNull String text
     ) {
         SQLDialect dialect = syntaxManager.getDialect();
-        if (dialect.getInnerBlockPrefixes() == null) {
-            return List.of();
-        }
-        int start = skipSpaceAndComments(text, dialect.getStatementPrefixLength(text));
+        return dialect.getInnerBlockPrefixes() == null ? List.of()
+            : readBlock(dataSource, syntaxManager, text, dialect.getStatementPrefixLength(text), false);
+    }
+
+    /**
+     * The SQL statements of the body of a PostgreSQL {@code DO}, which PL/pgSQL builds like a PL/SQL block. Besides, ELSEIF is
+     * ELSIF there, FOREACH is a loop, and a FOR runs over the rows a statement returns:
+     * {@code FOR r IN DELETE FROM t RETURNING * LOOP}.
+     */
+    @NotNull
+    static List<BlockStatement> getDoBlockStatements(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull String body
+    ) {
+        return readBlock(dataSource, syntaxManager, body, 0, true);
+    }
+
+    @NotNull
+    private static List<BlockStatement> readBlock(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull String text,
+        int from,
+        boolean plpgsql
+    ) {
+        int start = skipSpaceAndComments(text, from);
         String head = text.substring(start, wordEnd(text, start)).toUpperCase(Locale.ENGLISH);
         if (!head.equals("BEGIN") && !head.equals("DECLARE") && !text.startsWith("<<", start)) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return List.of();
         }
         List<CodeToken> tokens = getCodeTokens(dataSource, syntaxManager, text);
-        List<String> statements = new ArrayList<>();
+        List<BlockStatement> statements = new ArrayList<>();
         // Per open block or subprogram: whether its declarations are being read (true) or its statements (false)
         Deque<Boolean> sections = new ArrayDeque<>();
         int count = tokens.size();
@@ -845,6 +877,13 @@ public final class SQLReadOnlyCheck {
                 continue;
             }
             String word = token.text().toUpperCase(Locale.ENGLISH);
+            if (plpgsql) {
+                word = word.equals("ELSEIF") ? "ELSIF" : word.equals("FOREACH") ? "WHILE" : word; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                int rows = word.equals("FOR") ? skipTo(tokens, k + 1, "IN", "LOOP") : count; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                if (rows + 1 < count && isKeyword(tokens.get(rows), "IN")) { //$NON-NLS-1$
+                    addBlockStatement(text, tokens, rows + 1, skipTo(tokens, rows + 1, "LOOP"), statements); //$NON-NLS-1$
+                }
+            }
             switch (word) {
                 case "BEGIN" -> { //$NON-NLS-1$
                     sections.push(false);
@@ -899,7 +938,7 @@ public final class SQLReadOnlyCheck {
         @NotNull List<CodeToken> tokens,
         int from,
         int end,
-        @NotNull List<String> statements
+        @NotNull List<BlockStatement> statements
     ) {
         CodeToken first = tokens.get(from);
         if (!first.name() || first.quoted() || isDot(tokens, from - 1) || from + 1 >= end) {
@@ -929,7 +968,7 @@ public final class SQLReadOnlyCheck {
                 }
             }
         }
-        statements.add(statement);
+        statements.add(new BlockStatement(statement, first.start(), statementEnd));
     }
 
     /**
@@ -1838,7 +1877,7 @@ public final class SQLReadOnlyCheck {
         return word.equalsIgnoreCase("ANALYZE") || word.equalsIgnoreCase("ANALYSE"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private static char charAt(@NotNull String text, int index) {
+    static char charAt(@NotNull String text, int index) {
         return index < text.length() ? text.charAt(index) : ' ';
     }
 
@@ -1878,7 +1917,7 @@ public final class SQLReadOnlyCheck {
      * skipped. Returns where the statement after the list starts, or -1 when the list is not closed by one; the start of the
      * statement of each item read until then goes to {@code bodies}.
      */
-    private static int getCteStatementStart(@NotNull String text, int from, @Nullable List<Integer> bodies) {
+    static int getCteStatementStart(@NotNull String text, int from, @Nullable List<Integer> bodies) {
         SQLWithListReader list = new SQLWithListReader();
         int depth = 0;
         int i = skipSpaceAndComments(text, from);
@@ -2045,7 +2084,7 @@ public final class SQLReadOnlyCheck {
      * ({@code INNER MERGE JOIN}, {@code OPTION (MERGE JOIN)}, {@code OPTION (MERGE UNION)}; JOIN and UNION are reserved, so
      * they are never the target of a MERGE).
      */
-    private static boolean isMergeStatement(@NotNull String text, int end) {
+    static boolean isMergeStatement(@NotNull String text, int end) {
         String next = nextWord(text, end);
         return !next.equals("JOIN") && !next.equals("UNION"); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -2056,7 +2095,7 @@ public final class SQLReadOnlyCheck {
      * end), {@code INSERT (…)}, {@code INSERT VALUES …}, {@code INSERT DEFAULT VALUES}. The T-SQL dialects have no other
      * statement after THEN (IF has none; CASE takes expressions), so any other word there is judged like any other head.
      */
-    private static boolean isMergeAction(@NotNull String text, @NotNull String word, int end) {
+    static boolean isMergeAction(@NotNull String text, @NotNull String word, int end) {
         int next = skipSpaceAndComments(text, end);
         String nextWord = nextWord(text, end);
         return switch (word) {
@@ -2179,7 +2218,7 @@ public final class SQLReadOnlyCheck {
      * ({@code INSERT INTO #t SELECT NEXT VALUE FOR s}) is still a change: {@link #isWriting} asks {@link #advancesSequence}
      * besides.
      */
-    private static boolean writesOnlySessionLocal(@NotNull String text, int from, int nesting, @NotNull Set<String> redefined) {
+    static boolean writesOnlySessionLocal(@NotNull String text, int from, int nesting, @NotNull Set<String> redefined) {
         int start = skipSpaceAndComments(text, from);
         int end = wordEnd(text, start);
         if (end == start || nesting > MAX_WITH_NESTING) {
@@ -2242,7 +2281,7 @@ public final class SQLReadOnlyCheck {
      * {@code [@t]} and a name with {@code #} inside ({@code t#1}) are tables other sessions see, and a name of four parts is
      * refused by the server. A {@code #} name the text also defines as an alias or a CTE ({@code redefined}) is not one.
      */
-    private static int sessionLocalNameEnd(@NotNull String text, int from, @NotNull Set<String> redefined) {
+    static int sessionLocalNameEnd(@NotNull String text, int from, @NotNull Set<String> redefined) {
         int i = skipSpaceAndComments(text, from);
         int parts = 0;
         while (true) {
@@ -2288,7 +2327,7 @@ public final class SQLReadOnlyCheck {
      * Table variables cannot be either (the server refuses an alias or a CTE named {@code @…}).
      */
     @NotNull
-    private static Set<String> getRedefinedNames(@NotNull String text) {
+    static Set<String> getRedefinedNames(@NotNull String text) {
         Set<String> names = new HashSet<>();
         // Whether a name at the current position refers to a table (isTableReferencePosition)
         boolean reference = false;
@@ -2377,7 +2416,7 @@ public final class SQLReadOnlyCheck {
     /**
      * Whether {@code [(columns)] AS (} follows the name ending at {@code end}: the name of a CTE.
      */
-    private static boolean isFollowedByCteBody(@NotNull String text, int end) {
+    static boolean isFollowedByCteBody(@NotNull String text, int end) {
         int next = skipSpaceAndComments(text, end);
         if (charAt(text, next) == '(') {
             next = parenthesesEnd(text, next);
@@ -2429,7 +2468,7 @@ public final class SQLReadOnlyCheck {
      * The end of the name of one to any number of parts (plain or quoted, an empty part allowed after the first) starting
      * at {@code from} after spaces and comments; -1 when no name starts there.
      */
-    private static int qualifiedNameEnd(@NotNull String text, int from) {
+    static int qualifiedNameEnd(@NotNull String text, int from) {
         int i = skipSpaceAndComments(text, from);
         boolean first = true;
         while (true) {
@@ -2457,7 +2496,7 @@ public final class SQLReadOnlyCheck {
      * The offset after TOP (n) [PERCENT] of a statement that writes rows when it follows from {@code from} on (the
      * parentheses are required there); {@code from} itself otherwise.
      */
-    private static int afterTop(@NotNull String text, int from) {
+    static int afterTop(@NotNull String text, int from) {
         if (!nextWord(text, from).equals("TOP")) { //$NON-NLS-1$
             return from;
         }
@@ -2471,7 +2510,7 @@ public final class SQLReadOnlyCheck {
     /**
      * The offset after {@code word} when it is the next word from {@code from} on; {@code from} itself otherwise.
      */
-    private static int afterOptionalWord(@NotNull String text, int from, @NotNull String word) {
+    static int afterOptionalWord(@NotNull String text, int from, @NotNull String word) {
         return nextWord(text, from).equals(word) ? wordEnd(text, skipSpaceAndComments(text, from)) : from;
     }
 
@@ -2508,7 +2547,7 @@ public final class SQLReadOnlyCheck {
     /**
      * Whether the word from {@code start} to {@code end} is a part of a qualified name (a dot right before or after it).
      */
-    private static boolean isNamePart(@NotNull String text, int start, int end) {
+    static boolean isNamePart(@NotNull String text, int start, int end) {
         return start > 0 && text.charAt(start - 1) == '.' || end < text.length() && text.charAt(end) == '.';
     }
 
@@ -2552,7 +2591,7 @@ public final class SQLReadOnlyCheck {
      * The upper-case word after spaces and comments from {@code from} on, or an empty string.
      */
     @NotNull
-    private static String nextWord(@NotNull String text, int from) {
+    static String nextWord(@NotNull String text, int from) {
         int start = skipSpaceAndComments(text, from);
         return text.substring(start, wordEnd(text, start)).toUpperCase(Locale.ENGLISH);
     }
@@ -2561,7 +2600,7 @@ public final class SQLReadOnlyCheck {
      * The offset after a string or quoted name starting at {@code from} (', ", `, or [ … ]); a doubled closing quote stays
      * inside. An unclosed one ends the text.
      */
-    private static int quotedEnd(@NotNull String text, int from) {
+    static int quotedEnd(@NotNull String text, int from) {
         char close = text.charAt(from) == '[' ? ']' : text.charAt(from);
         int i = from + 1;
         while (i < text.length()) {
@@ -2577,14 +2616,14 @@ public final class SQLReadOnlyCheck {
         return text.length();
     }
 
-    private static boolean isWordStart(char c) {
+    static boolean isWordStart(char c) {
         return Character.isLetter(c) || c == '_' || c == '@' || c == '#' || c == '$';
     }
 
     /**
      * The end of the name or keyword starting at {@code from}: letters (any language), digits and {@code _ $ # @}.
      */
-    private static int wordEnd(@NotNull String text, int from) {
+    static int wordEnd(@NotNull String text, int from) {
         int i = from;
         if (i < text.length() && !isWordStart(text.charAt(i))) {
             return i;
@@ -2646,7 +2685,7 @@ public final class SQLReadOnlyCheck {
      * closed block comment. One pass with no backtracking, so a long run of spaces or comments costs linear time. An
      * unclosed block comment is not skipped (the text then does not start with a word).
      */
-    private static int skipSpaceAndComments(@NotNull String text, int from) {
+    static int skipSpaceAndComments(@NotNull String text, int from) {
         int i = from;
         int length = text.length();
         while (i < length) {
