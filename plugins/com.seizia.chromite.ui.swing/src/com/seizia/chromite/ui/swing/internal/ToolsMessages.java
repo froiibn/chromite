@@ -424,6 +424,8 @@ public class ToolsMessages extends NLS {
     public static String param_error_number;
     public static String param_error_date;
     public static String param_error_datetime;
+    public static String param_error_era;
+    public static String param_error_date_database;
     public static String param_error_boolean;
 
     public static String history_status_ok;

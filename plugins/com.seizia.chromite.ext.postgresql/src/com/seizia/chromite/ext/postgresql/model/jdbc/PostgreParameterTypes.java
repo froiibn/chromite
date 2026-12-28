@@ -23,6 +23,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.SessionSavepoints;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.code.NotNull;
@@ -74,6 +75,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 묻는 동안 연결을 쥠. 거절된 해석을 되돌리면 그 사이 같은 세션에서 실행된 사용자의 문장도 말없이 되돌아갔다
  *   (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각도 받음({@link #bindDate}) (작업 1008, docs/chromite/missing-times.md)
+ * - 2026-12-28 형식을 붙여 다시 묶는 기원전 날짜가 서기 날짜가 되지 않음 (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  */
 public final class PostgreParameterTypes {
 
@@ -346,8 +348,11 @@ public final class PostgreParameterTypes {
                     boolean date = kinds.get(index) == Kind.DATE;
                     statement.setNull(index + 1, date ? Types.DATE : Types.TIMESTAMP, date ? "date" : "timestamp"); //$NON-NLS-1$ //$NON-NLS-2$
                 } else {
-                    statement.setObject(index + 1, value instanceof java.sql.Timestamp timestamp ? timestamp.toLocalDateTime()
-                        : value instanceof java.sql.Date date ? date.toLocalDate() : value);
+                    statement.setObject(index + 1, switch (value) {
+                        case java.sql.Timestamp timestamp -> DateTimeDataFormatter.toLocalDateTime(timestamp);
+                        case java.sql.Date date -> DateTimeDataFormatter.toLocalDateTime(date).toLocalDate();
+                        default -> value;
+                    });
                 }
             }
         }

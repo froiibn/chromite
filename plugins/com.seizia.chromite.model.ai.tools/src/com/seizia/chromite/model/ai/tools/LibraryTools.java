@@ -39,6 +39,7 @@ import com.seizia.chromite.model.ai.agent.AIToolOtherConnections;
 import com.seizia.chromite.model.ai.agent.AIToolPolicy;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryParameter;
 import com.seizia.chromite.model.sql.SQLScriptElement;
@@ -49,6 +50,7 @@ import java.math.BigDecimal;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -99,12 +101,11 @@ import java.util.regex.Pattern;
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  * - 2026-12-27 {@code runLibraryQuery}의 DDL이 MySQL/MariaDB·Oracle에서 열린 에이전트 트랜잭션을 커밋하기 전에 물음
  *   ({@link #findPendingTransactions}) (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-28 날짜 매개변수가 {@code 0044-03-15 BC}를 받고 부호가 있는 연도와 0년을 거절함 (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
 
-    // yyyy-MM-dd
-    private static final int DATE_LENGTH = 10;
     private static final Pattern BATCH_END = Pattern.compile("[\\s;]*GO(\\s+\\d+)?[\\s;]*", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
     @NotNull
@@ -521,11 +522,18 @@ public class LibraryTools extends AgentTool
             };
         }
         String trimmed = text.trim();
+        if (type.equals("date") || type.equals("datetime")) {
+            try {
+                trimmed = DateTimeDataFormatter.toIsoText(trimmed);
+            } catch (DateTimeParseException e) {
+                throw new AIToolArgumentException("Parameter '" + name + "': " + e.getMessage() + ", not " + text);
+            }
+        }
         try {
             return switch (type) {
                 case "number" -> toNumber(new BigDecimal(trimmed));
                 case "date" -> LocalDate.parse(trimmed);
-                case "datetime" -> trimmed.length() == DATE_LENGTH
+                case "datetime" -> trimmed.indexOf(':') < 0
                     ? LocalDate.parse(trimmed).atStartOfDay()
                     : LocalDateTime.parse(trimmed.replace(' ', 'T'));
                 case "boolean" -> switch (trimmed.toLowerCase(Locale.ROOT)) {

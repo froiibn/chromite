@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.regex.Pattern;
 
 /**
  * Date and time formatter.
@@ -75,6 +76,8 @@ import java.util.TimeZone;
  * - 2026-12-28 Chromite: {@link #toLocalDateTime} keeps all digits of a time of day (task 1001, docs/chromite/exact-times.md).
  * - 2026-12-28 Chromite: {@link #toTimestamp} takes a day that java.util.Date does not have in UTC. It became another instant
  *   (task 1028, docs/chromite/offset-seconds.md).
+ * - 2026-12-28 Chromite: reads a typed year BC for all that use java.time ({@link #toIsoText}, from the Agent tools); a year 0 is
+ *   refused as one with a sign (task 1035, docs/chromite/bc-dates.md).
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -86,6 +89,10 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
      */
     public static final String BC_SUFFIX = " BC";
 
+    private static final Pattern ERA_YEAR = Pattern.compile("(?!0000)\\d{4}-");
+    private static final String YEAR_ZERO = "0000-";
+    // BC in another place or form (B.C., BCE), which the parts read after a date would lose
+    private static final Pattern OTHER_ERA = Pattern.compile("(?i)(?<![a-z])B\\.?C");
     // Some days into the year 1 in every time zone: a quick test before the calendar's
     private static final long YEAR_ONE = -62_135_000_000_000L;
     // Later than 15 October 1582 in every time zone: java.util.Date has the Gregorian calendar from there on
@@ -169,6 +176,26 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
             return toTimestamp(zoned.toOffsetDateTime());
         }
         return value instanceof OffsetDateTime dateTime ? toTimestamp(dateTime) : value;
+    }
+
+    /**
+     * The text of a typed date as ISO 8601 has it, for java.time: 0044-03-15 BC becomes -0043-03-15. Other forms of such a year are
+     * refused: a year with a sign is 44 BC in an Oracle literal (-0044) and 45 BC in ISO 8601, and only ISO 8601 has a year 0.
+     */
+    @NotNull
+    public static String toIsoText(@NotNull String text) {
+        int end = text.length() - BC_SUFFIX.length();
+        boolean bc = text.regionMatches(true, end, BC_SUFFIX, 0, BC_SUFFIX.length());
+        String date = bc ? text.substring(0, end).stripTrailing() : text;
+        boolean signed = date.length() > 1 && date.charAt(0) == '-' && Character.isDigit(date.charAt(1));
+        if (signed || date.startsWith(YEAR_ZERO) || OTHER_ERA.matcher(date).find() || bc && !ERA_YEAR.matcher(date).lookingAt()) {
+            throw new DateTimeParseException("A year BC is written as 0044-03-15 BC", text, 0);
+        }
+        if (!bc) {
+            return text;
+        }
+        int year = 1 - Integer.parseInt(date.substring(0, 4));
+        return (year == 0 ? "0000" : String.format("%05d", year)) + date.substring(4);
     }
 
     /**
