@@ -73,11 +73,10 @@ SQLite는 날짜를 글로 담으므로 모든 시각이 그대로 간다. CSV�
 |---|---|---|
 | 조회와 `exportData` | 그대로 | 그대로 |
 | 시간대 없는 열에 넣기와 고치기, 키(`insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`) | 그대로 | 그대로, Oracle은 거절 |
-| 오프셋 없는 글을 PostgreSQL `timestamptz`, Oracle 시간대가 있는 `TIMESTAMP`에 | 거절하고 오프셋을 달라고 함 | 거절 |
+| 오프셋 없는 글을 PostgreSQL `timestamptz`, SQL Server `datetimeoffset`, Oracle 시간대가 있는 `TIMESTAMP`에 | 거절하고 오프셋을 달라고 함 | 거절 |
 | 오프셋이 있는 글을 같은 열에 | 그 순간 | 그 순간, Oracle은 거절 |
 
 - `copyTable`과 `importCsv`는 거절할 행이 하나라도 있으면 아무 행도 넣지 않는다.
-- SQL Server `datetimeoffset`에 오프셋 없는 글을 주면 서버가 `+00:00`으로 읽는다. 앱의 시간대를 쓰지 않으므로 02:30이 옮겨지지 않고, 거절하지도 않는다.
 - 드라이버가 모르는 시각(`DBDUncertainTime`)을 `updateRows`와 `deleteRows`의 키로 주면 거절한다(`DataTools.checkKeyTimes`). 모델은 글만 돌려주므로 그 행의 키 열을 다시 읽어야 알 수 있다.
   키가 건너뛴 시간의 바로 뒤이거나 1582년 10월 15~24일일 때만 읽는다.
 

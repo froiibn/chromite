@@ -4316,6 +4316,9 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 - **MySQL·MariaDB `TIMESTAMP`**(작업 957)도 순간을 저장한다. 오프셋이 있는 글은 세션 시간대의 벽시계 시각으로 바꿔 넣는다(`toSessionTime`). 전에는 `10:20:30+02:00`이 세션 시간대의 10:20:30이 되었다.
   세션 시간대는 서버만 안다(`SYSTEM`일 수 있고 드라이버가 바꿀 수도 있다). 그래서 같은 연결에서 `FROM_UNIXTIME`으로 묻는다. 형식의 범위(1970년부터) 밖의 순간은 거절한다.
   서머타임이 끝나며 두 번 있는 시각은 서버가 앞의 것을 저장하므로, 뒤의 순간을 주면 거절한다. 오프셋이 없는 글은 세션 시간대의 시각이다.
+- **SQL Server `datetimeoffset`**(작업 977)의 오프셋 없는 글도 앱의 시간대로 읽고 그 오프셋을 붙여 보낸다. 전에는 서버가 `+00:00`으로 읽었다.
+- 오프셋이 없는 글은 옵션에 정한 타임스탬프의 시간대가 아니라 언제나 앱의 시간대다(작업 977). 읽기 도구가 그 시간대로 보이고, 도구에 준 글의 뜻이 화면 설정에 달리지 않게 한다. 두 번 있는 시각은
+  칸과 파일처럼 앞의 순간이다([date-input.md](date-input.md) "순간을 담는 열").
 - **Oracle `TIMESTAMP WITH (LOCAL) TIME ZONE`**(작업 957, `bindOracleInstant`)은 읽기 도구가 보인 글(`2026-12-28 10:20:30.0 +9:00`, `… Asia/Seoul`)과 ISO 8601을 받는다. 전에는 서버가 글을 세션의
   형식으로 읽어 거의 모두 거절했고 `importCsv`와 `copyTable`이 실패했다. `WITH TIME ZONE`은 지역 이름을 지킨다.
   지역에 두 번 있는 시각은 읽기 도구가 오프셋으로 보인다(`01:30:00.0 -04:00`). 지역 이름으로는 두 순간이 같은 글이라, 지역 이름으로 준 그런 시각은 거절한다. 그래서 그 값은 옮긴 뒤 순간은 같고 지역 이름은 오프셋이 된다.
@@ -4790,6 +4793,8 @@ Oracle은 인자가 없는 함수를 괄호 없이 부르고(`f`, `pkg.f`, `sche
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL이나 조건을 받는 Agent의 읽기 도구, `runSql`·`runScript`·`runLibraryQuery`·`explainQuery`·`comparePlans`의 확인 요청.
 - 2026-12-28 작업 1120(`chromite/task-1120-path-after-answer`): `backupDatabase`와 `restoreDatabase`가 확인을 묻기 전에 모델이 쓴 경로를 열어 보지 않음(위 "묻기 전에 보지 않는 경로").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 두 도구의 확인 요청과 실행(PostgreSQL, MySQL, MariaDB, SQL Server).
+- 2026-12-28 작업 977(`chromite/task-977-agent`): `datetimeoffset`에 주는 오프셋 없는 글을 앱의 시간대로 읽고, 두 번 있는 시각을 앞의 순간으로 읽음(위 "시간대가 있는 시각"). `model.ai.tools`의 `AgentValues`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`.
 - 2026-12-28 작업 1110(`chromite/task-1110-refuse-before-asking`): `exportData`, `importCsv`, `insertRows`, `updateRows`, `deleteRows`가 틀린 인자를 묻기 전에 거절함(위 "묻기 전에 거절하는 인자").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 다섯 도구의 확인 질문.
 - 2026-12-28 작업 1114(`chromite/task-1114-validate-runs-nothing`): `validateSql`이 PostgreSQL에서 둘째 문장부터 실행하고 커밋하던 것을 고침(위 "validateSql이 실행하던 문장").
