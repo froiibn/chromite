@@ -274,7 +274,7 @@ public final class AgentSqlClassifier {
 
     /**
      * For a statement that may write but must stay one statement (the plan tools measure it in a transaction they roll
-     * back, validateSql compiles it under NOEXEC/EXPLAIN): the first word after the first that can't belong to that one
+     * back, validateSql compiles it under NOEXEC/PREPARE): the first word after the first that can't belong to that one
      * statement, or null. A COMMIT, a SET NOEXEC/SHOWPLAN/IMPLICIT_TRANSACTIONS OFF or a second DML statement glued on
      * without ';' would otherwise run, or keep what the rollback should undo.
      * <p>

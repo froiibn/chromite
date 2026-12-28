@@ -38,6 +38,7 @@ import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolRowChange;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLControlCommand;
@@ -54,12 +55,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Query tools: read-only SQL (with paging), any SQL and scripts (WRITE), cancel, validate, the query windows' history.
@@ -140,11 +143,14 @@ import java.util.Map;
  * - 2026-12-28 {@code runSql}이 여러 문장이 든 글을 SQLite와 H2에서 묻기 전에 거절함({@link AgentSql#refuseSeveralStatements}). SQLite는 첫 문장만
  *   실행하고 "SUCCESS"로 답했다 (작업 1109, docs/chromite/ai-agent.md
  *   "한 글에 든 여러 문장")
+ * - 2026-12-28 {@code validateSql}이 PostgreSQL·MySQL·MariaDB에서 여러 문장이 든 글을 거절하고 {@code EXPLAIN} 대신 {@code PREPARE}로 확인함({@link #serverCheck}): PostgreSQL에서
+ *   둘째 문장부터 실행했고, {@code END}가 있으면 읽기 전용 트랜잭션 밖에서 쓰고 커밋했다 (작업 1114, docs/chromite/ai-agent.md "validateSql이 실행하던 문장")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
 
     private static final String HISTORY_FILE = "chromite-query-history.jsonl"; //$NON-NLS-1$
+    private static final Pattern NOEXEC_SETTING = Pattern.compile("(?i)NOEXEC|PARSEONLY"); //$NON-NLS-1$
     private static final String EXPECTED_ROWS = "expectedRows"; //$NON-NLS-1$
     private static final int SCRIPT_RESULT_ROWS = 20;
     private static final String HISTORY_SIZE_NOTE =
@@ -427,6 +433,16 @@ public class QueryTools extends AgentTool
     }
 
     /**
+     * The statements of {@link #splitScript} without the comments that some dialects split off after the last delimiter.
+     */
+    @NotNull
+    static List<String> findStatements(@NotNull DBPDataSource dataSource, @NotNull String text) {
+        return splitScript(dataSource, text).stream()
+            .filter(statement -> !SQLUtils.stripComments(dataSource.getSQLDialect(), statement).isBlank())
+            .toList();
+    }
+
+    /**
      * What runScript sends, unit by unit: the elements the query window executes ({@link SQLScriptBatches#extractQueries}).
      * For a dialect with a batch delimiter (SQL Server, Sybase: {@code GO}) a unit is the whole batch between delimiters, so
      * its variables, temporary objects, SET options and error handling stay together as on the server; otherwise one statement.
@@ -476,6 +492,14 @@ public class QueryTools extends AgentTool
         DBPDataSourceContainer container = requireConnection(context);
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "sql"));
+        DbFamily family = DbFamily.of(container);
+        int statements = findStatements(dataSource, sql).size();
+        // This tool never asks the user, and PREPARE covers one statement: the PostgreSQL driver runs what follows it. SQL
+        // Server compiles the whole text as one batch, and the other databases are sent nothing
+        if (statements > 1 && (family == DbFamily.POSTGRESQL || family == DbFamily.MYSQL || family == DbFamily.MARIADB)) {
+            throw new AIToolArgumentException("validateSql checks one statement, and the text holds " + statements +
+                ". Nothing was sent to the server: validate them one at a time");
+        }
         SQLQuery query = new SQLQuery(dataSource, sql);
         JsonObject json = new JsonObject();
         SQLQueryType type = query.getType();
@@ -485,29 +509,35 @@ public class QueryTools extends AgentTool
         if (parseError != null) {
             json.addProperty("parseError", AIToolExecutor.getMessage(parseError));
         }
+        if (statements > 1) {
+            json.addProperty("note", "The text holds " + statements + " statements: type and parsed are those of the first one");
+        }
         AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, sql);
         json.addProperty("readOnly", verdict.readOnly());
         json.addProperty("access", AgentSqlClassifier.access(dataSource, sql).name());
         // Server-side check without running the statement
-        DbFamily family = DbFamily.of(container);
         String check = switch (family) {
             case SQLSERVER -> "NOEXEC";
             case POSTGRESQL, MYSQL, MARIADB -> type == SQLQueryType.SELECT || type == SQLQueryType.INSERT ||
-                type == SQLQueryType.UPDATE || type == SQLQueryType.DELETE ? "EXPLAIN" : null;
+                type == SQLQueryType.UPDATE || type == SQLQueryType.DELETE ? "PREPARE" : null;
             default -> null;
         };
-        // PostgreSQL and MySQL EXPLAIN covers the first statement only, and the ones after it run: the read-only transaction
-        // stops them, and the check never runs in a shared session (below). SQL Server applies SET NOEXEC OFF while it parses
-        // the batch, so the statements after it would run, and a COMMIT would keep them even in the read-only call's
-        // transaction (app change #93)
+        // SQL Server applies SET NOEXEC OFF while it parses the batch, so the statements after it would run, and a COMMIT would
+        // keep them even in the read-only call's transaction (app change #93)
         boolean unsafe = check != null && AgentSqlClassifier.foreignStatementWord(dataSource, sql) != null;
         if (unsafe) {
             json.addProperty("serverNote", "Not checked on the server: the text holds a word (COMMIT, ROLLBACK, BEGIN, SAVE, " +
                 "EXEC, NOEXEC, PARSEONLY) with which the check itself could run or keep statements. Validate one plain statement " +
                 "at a time.");
         }
-        // The check runs only in the read-only transaction, where these servers refuse to plan the statement: its refusal
-        // would say nothing about the statement, and planning it elsewhere is explainQuery's call, which the user confirms
+        if (check != null && !unsafe && mayHoldAnother(family, sql)) {
+            unsafe = true;
+            json.addProperty("serverNote", "Not checked on the server: the text holds " +
+                (family == DbFamily.SQLSERVER ? "NOEXEC or PARSEONLY" : "a semicolon") + " in a string, a name or a comment. If the " +
+                "server read it otherwise, the check could run a statement.");
+        }
+        // The check runs only in the read-only transaction, where these servers refuse to prepare the statement: its refusal
+        // would say nothing about the statement
         boolean server = check != null && !unsafe && AgentArgs.getBoolean(args, "server", true);
         if (server && AgentSql.isSharedSession(container)) {
             // The check is a read of the agent's (AgentSql.sharedSessionReadRefusal): the parser's answer stays
@@ -523,37 +553,118 @@ public class QueryTools extends AgentTool
                 "rolled back, after the user confirms.");
         }
         if (server) {
-            String serverError = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"),
-                AgentSql.Mode.READ_ONLY, (connection, runner) -> serverCheck(connection, runner, check, sql));
-            json.addProperty("serverChecked", check);
-            json.addProperty("serverValid", serverError == null);
-            if (serverError != null) {
-                json.addProperty("serverError", serverError);
-            }
+            JsonObject result = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"),
+                AgentSql.Mode.READ_ONLY, (connection, runner) -> serverCheck(connection, runner, dataSource, check, sql));
+            result.entrySet().forEach(e -> json.add(e.getKey(), e.getValue()));
         }
         return json;
     }
 
-    // NOEXEC compiles and resolves names without executing; EXPLAIN plans without executing. Returns the error or null.
-    @Nullable
-    private static String serverCheck(@NotNull Connection connection, @NotNull AgentSql.Runner runner, @NotNull String check, @NotNull String sql)
-        throws SQLException {
+    /**
+     * Whether the text could hold a second statement for a server that reads its strings and comments otherwise than the
+     * dialect does. The PostgreSQL driver runs whatever follows a semicolon; MySQL and MariaDB prepare one statement only.
+     */
+    private static boolean mayHoldAnother(@NotNull DbFamily family, @NotNull String sql) {
+        return switch (family) {
+            case POSTGRESQL -> sql.indexOf(';') >= 0;
+            case SQLSERVER -> NOEXEC_SETTING.matcher(sql).find();
+            default -> false;
+        };
+    }
+
+    /**
+     * Compiles the text and resolves its names without running anything of it: SQL Server under NOEXEC, the others with
+     * PREPARE. Not EXPLAIN: to plan a statement, PostgreSQL runs its IMMUTABLE functions, and MySQL and MariaDB run derived
+     * tables.
+     */
+    @NotNull
+    private static JsonObject serverCheck(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull DBPDataSource dataSource,
+        @NotNull String check,
+        @NotNull String sql
+    ) throws SQLException {
+        JsonObject json = new JsonObject();
+        DbFamily family = DbFamily.of(dataSource.getContainer());
+        if (family != DbFamily.SQLSERVER) {
+            try {
+                prepare(connection, runner, family, "SELECT 1"); //$NON-NLS-1$
+            } catch (SQLException e) {
+                if (DBExecUtils.isExecutionCanceled(dataSource, e)) {
+                    throw e;
+                }
+                // A server of the family without PREPARE, or a transaction that an error has ended
+                json.addProperty("serverNote", "Not checked on the server: it prepares no statement now (" +
+                    AIToolExecutor.getMessage(e) + ")");
+                return json;
+            }
+        }
+        json.addProperty("serverChecked", check);
+        String error = null;
+        try {
+            if (family == DbFamily.SQLSERVER) {
+                compile(connection, runner, sql);
+            } else {
+                prepare(connection, runner, family, sql);
+            }
+        } catch (SQLException e) {
+            if (DBExecUtils.isExecutionCanceled(dataSource, e)) {
+                throw e;
+            }
+            error = AIToolExecutor.getMessage(e);
+        }
+        json.addProperty("serverValid", error == null);
+        if (error != null) {
+            json.addProperty("serverError", error);
+        }
+        return json;
+    }
+
+    private static void compile(@NotNull Connection connection, @NotNull AgentSql.Runner runner, @NotNull String sql) throws SQLException {
+        try (Statement setting = connection.createStatement()) {
+            setting.execute("SET NOEXEC ON"); //$NON-NLS-1$
+            try {
+                executeTracked(connection, runner, sql);
+            } finally {
+                // Not tracked, so that no cancel reaches it: the session would compile the agent's next statements only
+                setting.execute("SET NOEXEC OFF"); //$NON-NLS-1$
+            }
+        }
+    }
+
+    // Prepares the statement in the session and forgets it again
+    private static void prepare(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull DbFamily family,
+        @NotNull String sql
+    ) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            if (family == DbFamily.POSTGRESQL) {
+                executeTracked(connection, runner, "PREPARE chromite_check AS " + sql); //$NON-NLS-1$
+                statement.execute("DEALLOCATE chromite_check"); //$NON-NLS-1$
+                return;
+            }
+            // The text goes as a value, so no driver splits it
+            try (PreparedStatement variable = connection.prepareStatement("SET @chromite_check = ?")) { //$NON-NLS-1$
+                variable.setString(1, sql);
+                variable.execute();
+            }
+            try {
+                executeTracked(connection, runner, "PREPARE chromite_check FROM @chromite_check"); //$NON-NLS-1$
+                statement.execute("DEALLOCATE PREPARE chromite_check"); //$NON-NLS-1$
+            } finally {
+                statement.execute("SET @chromite_check = NULL"); //$NON-NLS-1$
+            }
+        }
+    }
+
+    private static void executeTracked(@NotNull Connection connection, @NotNull AgentSql.Runner runner, @NotNull String sql) throws SQLException {
         try (Statement statement = connection.createStatement()) {
             runner.track(statement, true);
             try {
-                if (check.equals("NOEXEC")) {
-                    statement.execute("SET NOEXEC ON"); //$NON-NLS-1$
-                    try {
-                        statement.execute(sql);
-                        return null;
-                    } finally {
-                        statement.execute("SET NOEXEC OFF"); //$NON-NLS-1$
-                    }
-                }
-                statement.execute("EXPLAIN " + sql); //$NON-NLS-1$
-                return null;
-            } catch (SQLException e) {
-                return AIToolExecutor.getMessage(e);
+                statement.execute(sql);
             } finally {
                 runner.track(statement, false);
             }

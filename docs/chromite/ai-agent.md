@@ -211,7 +211,8 @@ PostgreSQL 연결 둘(읽기 전용, 쓰기 가능)을 보통 연결과 "단일 
 | `getActualPlan` | 분류기(읽기면 읽기 전용, 아니면 롤백 모드) | 위와 같음 | 같음 | 보통: READ_ONLY. 단일: INVALID(롤백에 기댐), 0행 |
 | `comparePlans`(`actual=true`) | 분류기 → `requireReadOnly` | 위와 같음 | 같음 | INVALID, 0행 |
 | `runLibraryQuery`(저장된 쿼리) | 분류기(읽기면 읽기 전용, 아니면 쓰기) | 위와 같음 | 같음 | READ_ONLY, 0행 |
-| `explainQuery`, `validateSql`(서버 확인) | 분류기(EXPLAIN만 보냄) | 위와 같음 | 실행하지 않음, 0행 | 같음 |
+| `explainQuery` | 분류기(EXPLAIN만 보냄) | 위와 같음 | 실행하지 않음, 0행 | 같음 |
+| `validateSql`(서버 확인) | PREPARE(한 문장)나 NOEXEC(한 배치)만 보냄(작업 1114) | 위와 같음 | 실행하지 않음, 0행 | 같음 |
 | `runSql`, `runScript` | 실행기 `READ_ONLY` | - | READ_ONLY, 0행 | 같음 |
 
 - 단일 연결의 전: 전환을 보낸 읽기 도구 8개(`runReadOnlySql`, `sampleRows`, `countRows`, `compareQueryResults`, `exportData`, `getActualPlan`,
@@ -4473,7 +4474,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - `runLibraryQuery`도 같다. `runScript`는 전부터 문장을 하나씩 보내므로 그대로 쓸 수 있다.
 - 다른 도구는 전부터 두 번째 문장을 거절한다: `runReadOnlySql`, `explainQuery`, `getActualPlan`, `comparePlans`, `whatIfIndex`, `exportData`, `sampleRows`, `countRows`, `compareQueryResults`, `changeSchema`.
 - 확인: 위 표의 여섯 DB는 빌드한 앱에서 실행기로 불렀다(자동 커밋). SQLite는 수동 커밋과 끊긴 연결에서도 불렀다. H2는 드라이버만 따로 불러 확인했고 앱에서는 확인하지 못했다.
-- 남은 것: `exportData`와 `changeSchema`는 두 번째 문장을 확인 질문 뒤에 거절한다. `validateSql`은 여러 문장이 든 글에 그렇다고 말하지 않는다.
+- 남은 것: `exportData`와 `changeSchema`는 두 번째 문장을 확인 질문 뒤에 거절한다. `validateSql`은 작업 1114에서 거절하거나 문장 수를 알리게 했다(아래 "validateSql이 실행하던 문장").
 
 ## SQL Server의 기하 열 (작업 1108, 2026-12-28)
 
@@ -4490,7 +4491,43 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   - MySQL과 MariaDB의 기하 열에 `insertRows`로 WKT를 넣으면 서버가 거절한다. `runSql`에서 `ST_GeomFromText`를 쓴다.
   - 열의 `REF_SYSTEM_ID`나 `SRID`는 보지 않고 값의 SRID만 본다.
 
+## validateSql이 실행하던 문장 (작업 1114, 2026-12-28)
+
+`validateSql`은 묻지 않는 읽기 도구이고 문장을 실행하지 않는다고 말한다. 그런데 PostgreSQL에서 문장을 실행했다.
+
+- 증상(26.4.3까지, PostgreSQL): `SELECT 1; END; SELECT f()`를 보내면 데이터를 바꾸는 함수 `f`가 돌고 커밋되었다. 도구는 `serverValid: true`로 답했다.
+  - 자동 커밋, 수동 커밋, 읽기 전용 연결, 쓰기 시간 밖에서 모두 그랬다. 읽기로 분류하는 도구라 이 규칙들이 막지 않는다.
+  - Agent의 열린 트랜잭션 안에서는 그 트랜잭션도 커밋했다. 사용자가 확인하지 않은 `runSql`의 변경이 남는다.
+  - 두 번째 문장이 `DELETE`, `CREATE`, `COMMIT`, `DO $$ BEGIN …`이면 보내지 않았다(앱 변경 #93의 단어 검사). `END`, `ABORT`, 함수를 부르는 `SELECT`는 그 검사에 없었다. 그 검사는 26.0.5부터 있다.
+- 원인: 도구는 `EXPLAIN ` 뒤에 글을 붙여 보냈다. `EXPLAIN`은 첫 문장만 설명하고 드라이버가 나머지를 실행한다. `END`가 읽기 전용 트랜잭션을 끝내므로 그 뒤의 문장은 쓸 수 있다.
+- `EXPLAIN`은 한 문장이어도 일부를 실행했다. PostgreSQL은 `IMMUTABLE` 함수를, MySQL과 MariaDB는 파생 테이블(`SELECT * FROM (SELECT SLEEP(2) x) t`)을 실행한다. MySQL은 `/*! ANALYZE */ SELECT …`도 실행했다.
+  읽기 전용 트랜잭션에서는 쓰지 못하지만, Agent의 열린 트랜잭션 안에서는 썼다.
+
+고침(`QueryTools.validate`, `serverCheck`)
+
+- PostgreSQL, MySQL, MariaDB는 문장이 둘 이상이면 아무것도 보내지 않고 거절한다. 세는 법은 위 "한 글에 든 여러 문장"과 같다(`QueryTools.findStatements`).
+  `validateSql checks one statement, and the text holds 3. Nothing was sent to the server: validate them one at a time`
+- `EXPLAIN` 대신 `PREPARE`로 확인하고 바로 지운다. 문법과 이름만 보고 계획하지 않으므로 함수나 파생 테이블이 돌지 않는다. MySQL과 MariaDB에는 글을 값으로 넘기고, 서버는 한 문장만 받는다.
+- 서버가 글을 다르게 읽을 수 있으면 보내지 않고 `serverNote`로 알린다. PostgreSQL은 문자열, 이름, 주석 안에 `;`가 있는 글, SQL Server는 거기에 `NOEXEC`나 `PARSEONLY`가 있는 글이다.
+- SQL Server는 글 전체가 한 배치라 전처럼 `NOEXEC`로 확인한다(`DECLARE @a int = 1; SELECT @a`). 그 밖의 DB에는 전처럼 보내지 않는다. 두 경우 모두 문장이 여럿이면
+  `note`로 알린다: `The text holds 2 statements: type and parsed are those of the first one`
+- `SET NOEXEC OFF`와 `DEALLOCATE`는 취소가 닿지 않게 따로 보낸다. 취소되면 세션이 `NOEXEC ON`으로 남아 Agent의 다음 문장이 실행되지 않을 수 있었다. 취소된 확인은 문장이 틀렸다고 하지 않고 취소로 끝난다.
+- `PREPARE`가 되지 않는 서버나 오류로 끝난 트랜잭션에서는 문장이 틀렸다고 하지 않고 확인하지 못했다고 답한다.
+
+| 서버 | 확인 | 26.4.3까지 둘째 문장 |
+| --- | --- | --- |
+| PostgreSQL | `PREPARE` | 실행함 |
+| MySQL, MariaDB | `PREPARE` | 구문 오류 |
+| SQL Server | `SET NOEXEC ON` | 컴파일만 함 |
+| Oracle, SQLite, 그 밖 | 서버에 보내지 않음 | 보내지 않음 |
+
+- 다른 읽기 도구(`runReadOnlySql`, `explainQuery`, `getActualPlan`, `sampleRows`, `countRows`)는 같은 글을 전부터 거절한다.
+- 달라진 것: `EXPLAIN`이 알리던 테이블 권한 오류는 `PREPARE`가 알리지 않는다.
+- 남은 것: PostgreSQL에서 Agent의 트랜잭션이 열려 있을 때 틀린 문장을 확인하면, 서버가 그 트랜잭션을 오류 상태로 만든다(전과 같다). `explainQuery`는 `EXPLAIN`을 쓰므로 위의 파생 테이블과 `IMMUTABLE` 함수가 돈다.
+
 ## 변경 이력
+- 2026-12-28 작업 1114(`chromite/task-1114-validate-runs-nothing`): `validateSql`이 PostgreSQL에서 둘째 문장부터 실행하고 커밋하던 것을 고침(위 "validateSql이 실행하던 문장").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `validateSql`, `runSql`과 `runLibraryQuery`의 문장 수 검사(코드만 옮김).
 - 2026-12-28 작업 1108(`chromite/task-1108-agent-geometry`): SQL Server의 `geometry`·`geography` 열에 NULL과 바이트를 넣고, MySQL과 MariaDB의 기하를 옮김(위 "SQL Server의 기하 열").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server에 쓰는 `insertRows`, `updateRows`, `importCsv`, `copyTable`, `hierarchyid` 열의 빈 글.
 - 2026-12-28 작업 1109(`chromite/task-1109-agent-one-statement`): 드라이버가 첫 문장의 결과만 주는 DB에서 여러 문장이 든 `runSql`·`runLibraryQuery`를 거절함(위 "한 글에 든 여러 문장").
