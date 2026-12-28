@@ -103,6 +103,8 @@ import java.util.TreeMap;
  * - 2026-12-27 {@code @ai}가 만든 UPDATE·DELETE의 질문({@link #confirmCommandStatement}) (작업 767, docs/chromite/undo-script.md "@ai")
  * - 2026-12-28 블록 안의 위험한 문과 구분자 없이 이어 쓴 T-SQL의 위험한 문도 물음({@link SQLQuestionedStatements}). 전에는 묻지 않고
  *   실행되었다 (작업 987, docs/chromite/swing-sql-exec-safety.md "블록 안의 문장과 이어 쓴 T-SQL 문장")
+ * - 2026-12-28 SQL Server의 세션 임시 테이블({@code #t})만 지우거나 비우는 문장은 묻지 않음(사용자 결정, 같은 문서
+ *   "임시 표만 지우거나 비우는 문장")
  */
 final class SqlExecutionSafety {
 
@@ -189,6 +191,9 @@ final class SqlExecutionSafety {
         SQLQuery updateOrDelete = null;
         for (SQLQuestionedStatements.Candidate statement : statements) {
             SQLQuery query = statement.query();
+            if (SQLQuestionedStatements.losesOnlyTemporaryTables(syntaxManager.getDialect(), query.getText())) {
+                continue;
+            }
             String kind;
             if (drop && SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, query)) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_drop, lines.getLine(statement.offset()));

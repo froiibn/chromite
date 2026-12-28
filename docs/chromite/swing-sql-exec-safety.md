@@ -1369,8 +1369,7 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   전처럼 앱이 거절한다. PostgreSQL `SELECT … INTO TEMP`는 앱이 보내고 서버가 거절한다(25006). Sybase·Azure SQL은 같은 방언 속성(배치 구분자)을
   따른다(문서로만, 서버 없음).
 - **쓰는 곳.** `getRefusal`을 부르는 모든 길(쿼리 창, 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트).
-  쿼리 창의 위험한 문 확인(`isDrop`, WHERE 없는 UPDATE·DELETE)은 바뀌지 않는다. `DROP TABLE #t`와 WHERE 없는 `UPDATE #t`는 읽기·쓰기 연결에서처럼
-  읽기 전용 연결에서도 확인을 묻는다.
+  쿼리 창의 위험한 문 확인은 따로 정한다(아래 "임시 표만 지우거나 비우는 문장"). WHERE 없는 `UPDATE #t`는 읽기·쓰기 연결에서처럼 읽기 전용 연결에서도 확인을 묻는다.
 
 ### 확인 (앱 변경 334, 2026-12-13)
 
@@ -2438,7 +2437,7 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   머리가 아닌 자리는 뺀다: `UPDATE STATISTICS`, `IF UPDATE(열)`, `FOR UPDATE`, `ON DELETE CASCADE`, MERGE의 `THEN DELETE`, `GRANT DELETE ON`, `ALTER TABLE … DROP COLUMN`.
 - **세션에만 있는 개체는 묻지 않는다.** 블록 안이나 첫 문장 뒤에서 `#t`, `@t`만 지우거나 바꾸는 문장은 묻지 않는다(`IF OBJECT_ID('tempdb..#x') IS NOT NULL DROP TABLE #x`).
   대상이 그 별칭이어도 같다(`UPDATE a SET … FROM #x a`). `#x`를 조인만 하고 대상이 테이블이면 묻는다(`DELETE t FROM t JOIN #x …`).
-  **혼자 쓴 문장과, 파서가 읽어 전부터 묻던 첫 문장은 `#x`여도 전처럼 묻는다**(`DROP TABLE #x`). 있던 질문은 없애지 않았다.
+  혼자 쓴 문장과 파서가 읽는 첫 문장의 규칙은 아래 "임시 표만 지우거나 비우는 문장"이다.
 - **바뀔 행은 혼자 쓴 문장에서만 센다.** 블록 안의 문장은 조건이나 변수에 따라 실행되지 않을 수도 있어 행 수가 거짓이 된다.
 - **도움이지 보호가 아니다.** 읽지 못하는 글(닫히지 않은 괄호나 CASE)은 전처럼 이 질문 없이 실행한다. 읽기 전용 연결의 거절(`SQLReadOnlyCheck`)은 따로 판단하며 바뀌지 않았다.
 - SQL 스크립트 작업, 예약 실행, Chromite Agent는 이 질문을 쓰지 않는다. 전처럼 실행되고, Agent의 규칙도 같다.
@@ -2453,6 +2452,26 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 확인: 네 DB의 글 158개(SQL Server 104, PostgreSQL 27, Oracle 22, MariaDB 5)에서 물을 문장의 종류와 차례가 기대와 같고, 보이는 글이 스크립트의 그 자리와 같다.
 SQL Server·PostgreSQL·Oracle의 쿼리 창에서 취소하면 행이 그대로이고, SQL Server·PostgreSQL에서 실행하면 지워진다. 5 MB INSERT 스크립트를 판단하는 시간은 전과 후의 차이가
 잴 때마다의 차이보다 작다. 회귀 테스트는 실행하지 않았다.
+
+### 임시 표만 지우거나 비우는 문장 (2026-12-28, 사용자 결정)
+
+SQL Server의 세션 임시 표(`#x`)만 지우거나 비우는 문장은 묻지 않는다. 그 세션이 만들었고 세션과 함께 사라지는 표라, 스크립트마다 있는 `DROP TABLE #x`를 묻는 것은 다른 질문을 읽지 않게 만든다.
+
+| 문장 | 질문 |
+|---|---|
+| `DROP TABLE [IF EXISTS] #a[, #b]`, `TRUNCATE TABLE #a`, `DELETE [FROM] #a`, `DELETE a FROM #x a`, `WITH … DELETE FROM #a` | 묻지 않음 |
+| `DROP TABLE #a, t`, `##a`, `[##a]`, `t#1`, `[@a]` | 물음 |
+| `DELETE #x FROM t #x`, `WITH #x AS (…) DELETE FROM #x`(이름 `#x`가 별칭이나 CTE), `DELETE t FROM t JOIN #x …` | 물음(표 `t`의 행이 지워진다) |
+| `DROP INDEX i ON #a`, WHERE 없는 `UPDATE #a`, 혼자 쓴 `DELETE @t` | 전처럼 물음(결정에 없다) |
+
+- 이름을 읽는 규칙은 읽기 전용 판단과 하나다("세션에만 있는 개체", `SQLReadOnlyCheck.sessionLocalNameEnd`): `[#a]`, `"#a"`, `tempdb..#a`, `dbo.#a`도 임시 표다.
+- 구분자 없이 이어 쓴 글은 문장마다 정한다. `DROP TABLE #a DROP TABLE t`는 뒤의 문장만 묻는다.
+- SQL Server와 Sybase의 방언만이다. 다른 DB는 이름으로 임시 표를 알 수 없다. 연결 유형이 문장마다 묻는 확인과 Chromite Agent의 확인은 바뀌지 않는다.
+- 코드: `SQLQuestionedStatements.losesOnlyTemporaryTables`, 쓰는 곳은 `SqlExecutionSafety.confirmDangerousStatements` 하나다.
+
+확인: SQL Server에서 글 48개의 판단(위 표의 모양, 주석과 WITH, 따옴표와 `tempdb..` 이름, 이어 쓴 문장)과 앞 작업의 글 104개가 모두 맞다. 104개 중 셋만 답이 바뀌었고 모두 `#x`만 비우거나 지우는 문장이다. PostgreSQL과 MariaDB의
+`DROP`·`DELETE`·`TRUNCATE`는 그대로 묻는다. 쿼리 창에서 `#x`의 `DELETE`, `TRUNCATE`, `DELETE a FROM #x a`, `DROP`은 묻지 않고 실행되었고, `UPDATE #x`, `##x`의 세 문장, 일반 표가 섞인 `DROP`은 물었다.
+Sybase는 서버가 없어 확인하지 못했다. 회귀 테스트는 실행하지 않았다.
 
 ## 수에 붙여 쓴 문장 (2026-12-28, 작업 1129)
 
@@ -2725,3 +2744,5 @@ SQL Server는 수 바로 뒤에서 문장을 새로 시작한다. `SELECT 1eDELE
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 계열 연결의 읽기 전용 거절, 쓰기 허용 시간, 위험한 문 확인.
 - 2026-12-28 작업 1107(`chromite/task-1107b-plain-change-scan`): 흔한 모양의 INSERT·UPDATE·DELETE는 종류와 위험 판단에 파서를 돌리지 않음(`SQLPlainChangeScan`), 위 "파서 없이 종류를 아는 문장".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창과 작업의 스크립트 실행, 위험한 문 확인, 읽기 전용 검사, Chromite Agent의 문장 분류와 `validateSql`.
+- 2026-12-28 SQL Server의 세션 임시 표만 지우거나 비우는 문장은 묻지 않음(작업 1132, 사용자 결정, `chromite/task-1132-temp-tables`), 위 "임시 표만 지우거나 비우는 문장".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Sybase 쿼리 창과 `@include`의 위험한 문 확인.
