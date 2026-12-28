@@ -62,8 +62,24 @@ Generic 방언은 `"v"`를 이미 따옴표로 싼 이름으로 보아 SQL에 �
 - 원인: H2 2.x의 키 열을 순서가 없는 `CONSTRAINT_COLUMN_USAGE`에서 읽었다.
 - 고침: 키의 열은 `KEY_COLUMN_USAGE`에서 `ORDINAL_POSITION`과 함께 읽는다. CHECK의 열은 그 보기에 없어 전처럼 읽는다. 둘을 `UNION ALL`로 나누어, 테이블 500개의 스키마를 읽는 시간은 약 3초에서 2초로 줄었다.
 - H2 1.x와 Derby: 드라이버의 목록은 키의 순서인데 열의 번호를 테이블에서의 자리로 주어, 번호로 늘어놓는 키 캐시(`JDBCCompositeCache`)가 테이블의 순서로 바꾸었다. 이제 키에서의 자리를 준다.
-- 남은 것: 외래 키가 키의 열을 키와 다른 순서로 가리키면(`(X, Y, Z) REFERENCES K2 (A, B, C)`) DDL 탭은 참조 열을 키의 순서로 써서 짝이 틀린다. 스키마 비교의 스크립트는 맞는다.
 - 이미 만든 키는 바뀌지 않는다. H2에서 만든 스크립트로 다른 DB에 생긴 키는 다시 비교하면 "다름"으로 나온다.
+
+## 외래 키의 참조 열 (2026-12-29, 작업 1167)
+
+- 증상(26.4.4까지): 외래 키가 키의 열을 키와 다른 순서로 가리키거나 키의 일부만 가리키면, 앱이 만드는 외래 키 문장이 틀렸다. 키가 `K2 (B, C, A)`이고 외래 키가 `(X, Y, Z) REFERENCES K2 (A, B, C)`일 때:
+  - H2, Generic 드라이버(PostgreSQL과 MariaDB로 확인): DDL 탭에 `REFERENCES K2(B,C,A)`. 형식이 같으면 서버가 받아들여 다른 열끼리 묶인 외래 키가 된다.
+  - PostgreSQL: DDL 탭이 `Can't read the referenced columns of …`로 테이블의 글을 전혀 보이지 않았다. 모델이 열의 순서가 같은 키만 찾아 참조 키가 비어 있었다.
+  - MariaDB의 Generic 드라이버: 키의 앞 열만 가리키는 `(X) REFERENCES K2 (B)`가 `REFERENCES K2(B,C,A)`.
+- 원인: `SQLForeignKeyManager`가 참조 열을 외래 키가 아니라 참조 키에서 가져왔다.
+- 고침: 외래 키의 열마다 드라이버가 준 참조 열(`DBSTableForeignKeyColumn.getReferencedColumn`)을 외래 키 열의 순서로 쓴다. 참조 키가 없으면 테이블은 `getAssociatedEntity`에서 온다. 외래 키 문장을 따로 쓰는
+  드라이버는 `getNestedDeclaration`에서 이 글을 고쳐 쓰므로(Generic, PostgreSQL) 함께 맞는다.
+- 드라이버가 열 하나라도 참조 열을 주지 않으면 전처럼 참조 키의 열을 키의 순서로 쓴다. 지금 그런 드라이버는 없다. Oracle과 DB2는 참조 열을 키의 같은 자리에서 가져오므로 결과가 전과 같다. Oracle은
+  외래 키의 열을 키의 순서로 바꾸어 저장해 맞는다.
+- 전부터 맞던 것: MySQL·MariaDB(`SHOW CREATE TABLE`), Oracle(`DBMS_METADATA`), SQLite(저장된 글)의 DDL 탭, 스키마 비교. SQL Server는 키와 순서가 다른 외래 키를 받지 않는다.
+- 테이블 디자이너의 화면은 키의 열을 키의 순서로 늘어놓고 짝을 고르게 하므로, 새 외래 키는 전에도 맞았다.
+- 남은 것:
+  - Exasol의 외래 키 DDL(`ExasolUtils.getFKDdl`)은 글을 따로 만들며 참조 키의 순서를 쓴다.
+  - 결과 표에서 외래 키를 따라가는 것(`DBDReferenceUtils`)과 외래 키 값 고르기(`DBUtils.getReferenceAttribute`)도 참조 키의 순서로 짝을 지어, 같은 외래 키에서 다른 행과 다른 열의 값이 나온다.
 
 ## 구조
 
@@ -103,6 +119,8 @@ Generic 방언은 `"v"`를 이미 따옴표로 싼 이름으로 보아 SQL에 �
 
 ## 변경 이력
 
+- 2026-12-29 작업 1167(`chromite/task-1167-fk-referenced-columns`): 외래 키 문장의 참조 열을 외래 키의 것으로 씀(위 "외래 키의 참조 열"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: DDL
+  탭과 테이블 디자이너의 외래 키(MySQL, SQL Server, Oracle, PostgreSQL, DB2, Exasol, Generic 드라이버)
 - 2026-12-29 작업 1153(`chromite/task-1153-h2-key-order`): H2와 Derby의 여러 열 키를 적힌 순서로 읽음(위 "키 열의 순서"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2와 Derby의 DDL
   탭, 테이블 디자이너, 스키마 비교, 제약 조건 목록
 - 2026-12-28 작업 964(`chromite/task-964-incomplete-keys`): 열을 다 읽지 못한 키를 쓰지 않음, 키 열을 이름 그대로 먼저 찾음, 읽기 전용인 까닭. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
