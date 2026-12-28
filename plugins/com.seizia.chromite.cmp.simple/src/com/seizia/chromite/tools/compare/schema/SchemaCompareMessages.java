@@ -87,6 +87,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_cannot_change_description;
     public static String script_description_not_set;
     public static String script_foreign_key_not_remade;
+    public static String script_foreign_key_rule_lost;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, SchemaCompareMessages.class);
