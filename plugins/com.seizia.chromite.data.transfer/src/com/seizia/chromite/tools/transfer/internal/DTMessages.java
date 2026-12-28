@@ -50,6 +50,8 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-28 가져올 파일의 인코딩 오류(stream_import_*), 원본을 읽지 못한 작업, 오류 뒤 테이블에 남은 행의 문구 추가
  *   (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
+ * - 2026-12-28 대상 테이블을 만들다 오류로 멈췄을 때의 문구(database_transfer_consumer_target_failed)와 빈 채로 남은 테이블
+ *   (data_transfer_task_handler_empty_tables_left) 추가 (작업 1128, 같은 문서 "대상 테이블을 만들다 취소하면")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -120,6 +122,7 @@ public class DTMessages extends NLS {
 
     public static String data_transfer_task_handler_source_not_read;
     public static String data_transfer_task_handler_source_not_found;
+    public static String data_transfer_task_handler_empty_tables_left;
     public static String data_transfer_task_handler_unexpected_error_title;
     public static String data_transfer_task_handler_unexpected_error_message;
     public static String data_transfer_task_handler_resoring_referential_integrity_unexpected_error_title;
@@ -174,6 +177,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_rollback_failed;
     public static String database_transfer_consumer_in_doubt;
     public static String database_transfer_consumer_target_canceled;
+    public static String database_transfer_consumer_target_failed;
     public static String database_transfer_consumer_in_doubt_lost;
     public static String database_transfer_consumer_in_doubt_canceled_title;
     public static String database_transfer_consumer_in_doubt_batch;

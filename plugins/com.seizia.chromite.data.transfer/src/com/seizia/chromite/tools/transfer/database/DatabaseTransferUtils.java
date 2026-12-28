@@ -73,6 +73,8 @@ import java.util.*;
 * - 2026-12-28 Chromite: 새 열을 만들 때 원본의 열을 관리자에게 줌({@code SQLTableColumnManager.OPTION_SOURCE_COLUMN}). SQLite의 형식 없는 열과
 *   ANY로 선언한 열은 형식 이름이 같다 (작업 960, docs/chromite/sqlite-untyped-columns.md)
  * - 2026-12-28 Chromite: 길이를 매핑이 정한 것으로 받음({@link MappedSourceColumn}). 전에는 원본 열이 이미 짧아져 있었다 (작업 1088)
+ * - 2026-12-28 Chromite: {@link #executeDDL}은 오류 때도 실행한 문장의 수를 돌려주고, 수동 커밋이면 롤백함. 전에는 그 트랜잭션이 열린 채
+ *   남았다 (작업 1128, docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
 */
 public class DatabaseTransferUtils {
 
@@ -778,29 +780,54 @@ public class DatabaseTransferUtils {
     }
 
     /**
-     * Runs the DDL of a target and commits it. After a cancel with statements left, those that ran are rolled back where the
-     * session is in a transaction that holds DDL (the caller ended the user's own before, so it has only these statements).
-     *
-     * @return how many of the actions are applied: all of them, or after a cancel the first ones that stay in the database
+     * @param applied how many of the actions are applied: all of them, or after a cancel or an error the first ones that stay in
+     *     the database
+     * @param error the error of the next action, null after a cancel
      */
-    public static int executeDDL(@NotNull DBCSession session, @NotNull DBEPersistAction[] actions) throws DBException {
+    public record DDLResult(int applied, @Nullable DBException error) {
+    }
+
+    /**
+     * Runs the DDL of a target and commits it. After a cancel or an error, the statements that ran are rolled back where the
+     * session is in a transaction that holds DDL (the caller ended the user's own before, so it has only these statements).
+     */
+    @NotNull
+    public static DDLResult executeDDL(@NotNull DBCSession session, @NotNull DBEPersistAction[] actions) throws DBException {
         if (actions.length == 0) {
-            return 0;
+            return new DDLResult(0, null);
         }
         ensureHasEditMetadataPermission(session.getDataSource().getContainer());
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
         boolean inTransaction = txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit();
         // Process actions
-        int applied = DBExecUtils.executePersistActions(session, actions);
+        int applied = 0;
+        DBException error = null;
+        try {
+            // One by one: an error doesn't tell how many ran before it
+            while (applied < actions.length && DBExecUtils.executePersistActions(session, new DBEPersistAction[]{actions[applied]}) > 0) {
+                applied++;
+            }
+        } catch (DBException e) {
+            error = e;
+        }
         if (inTransaction) {
             if (applied < actions.length && !txnManager.isDdlCommitting()) {
-                txnManager.rollback(session, null);
-                return 0;
+                try {
+                    txnManager.rollback(session, null);
+                } catch (DBException e) {
+                    if (error == null) {
+                        throw e;
+                    }
+                    error.addSuppressed(e);
+                }
+                return new DDLResult(0, error);
             }
-            // Commit DDL changes
-            txnManager.commit(session);
+            if (error == null) {
+                // Commit DDL changes
+                txnManager.commit(session);
+            }
         }
-        return applied;
+        return new DDLResult(applied, error);
     }
 
     @Nullable

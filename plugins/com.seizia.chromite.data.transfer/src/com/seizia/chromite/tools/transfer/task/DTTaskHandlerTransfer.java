@@ -55,6 +55,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * DTTaskHandlerTransfer
@@ -76,6 +78,8 @@ import java.util.Map;
  *   실패했다 (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  * - 2026-12-27 행이 하나도 없던 전송의 결과 글이 읽은 행 0을 말함 (작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  * - 2026-12-28 계산하지 못해 NULL로 쓴 칸의 수도 말함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-28 대상 테이블을 만들다 오류로 멈추면 이미 만들어져 빈 채로 남은 테이블들을 말함({@link #addCreatedTables}) (작업 1128,
+ *   docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
@@ -225,6 +229,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         @Nullable DBTTask task
     ) throws InvocationTargetException, InterruptedException, DBException {
         int[] indexOfLastPipeWithDisabledReferentialIntegrity = new int[]{-1};
+        int[] startedPipes = {0};
         DBException[] dbException = {null};
         List<DataTransferPipe> dataPipes = settings.getDataPipes();
 
@@ -238,6 +243,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                 for (int i = 0; i < dataPipes.size(); i++) {
                     DataTransferPipe pipe = dataPipes.get(i);
                     pipe.initPipe(settings, i, dataPipes.size());
+                    startedPipes[0]++;
                     IDataTransferConsumer<?, ?> consumer = pipe.getConsumer();
                     consumer.setRuntimeParameters(consumerRuntimeParameters);
                     try {
@@ -252,7 +258,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                     monitor.worked(1);
                 }
             } catch (DBException e) {
-                dbException[0] = e;
+                dbException[0] = addCreatedTables(e, dataPipes.subList(0, startedPipes[0]));
             } finally {
                 monitor.done();
             }
@@ -262,6 +268,31 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         }
 
         return indexOfLastPipeWithDisabledReferentialIntegrity[0];
+    }
+
+    /**
+     * All tables are created before the first row is loaded, so an error at one of them leaves those before it empty.
+     */
+    @NotNull
+    private static DBException addCreatedTables(@NotNull DBException error, @NotNull List<DataTransferPipe> pipes) {
+        String tables = pipes.stream()
+            .map(DataTransferPipe::getConsumer)
+            .filter(DatabaseTransferConsumer.class::isInstance)
+            .map(consumer -> ((DatabaseTransferConsumer) consumer).getCreatedTableName())
+            .filter(Objects::nonNull)
+            .collect(Collectors.joining(", ")); //$NON-NLS-1$
+        if (tables.isEmpty()) {
+            return error;
+        }
+        String message = NLS.bind(DTMessages.data_transfer_task_handler_empty_tables_left, tables)
+            + "\n\n" + error.getMessage(); //$NON-NLS-1$
+        // The history of a saved task keeps only the text of this error, so the server's own message goes into it
+        Throwable cause = error.getCause();
+        if (cause != null && !CommonUtils.isEmpty(cause.getMessage())) {
+            message += "\n\n" + cause.getMessage(); //$NON-NLS-1$
+        }
+        // A cancel is an error here: the tables it leaves would be hidden behind "canceled"
+        return new DBException(message, cause);
     }
 
     @Nullable
