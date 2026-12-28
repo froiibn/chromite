@@ -39,6 +39,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-26 Chromite: {@link #isSameObject}: a cache that holds two objects of one name tells which of them a row read again is
  *   (task 758, docs/chromite/oracle-materialized-view-names.md).
+ * - 2026-12-28 Chromite: {@link #insertObject} puts one object into a list read before (task 1011,
+ *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과").
  */
 public abstract class AbstractObjectCache<OWNER extends DBSObject, OBJECT extends DBSObject>
     implements DBSObjectCache<OWNER, OBJECT> {
@@ -119,6 +121,38 @@ public abstract class AbstractObjectCache<OWNER extends DBSObject, OBJECT extend
                     this.objectMap.put(name, object);
                 }
             }
+        }
+    }
+
+    /**
+     * Puts an object read by its name into the list at its place, unless the list has one of that name. The list is
+     * replaced by a longer one: others may be going through it ({@link #getCachedObjects}).
+     *
+     * @return the object of that name in the list
+     */
+    @NotNull
+    protected OBJECT insertObject(@NotNull OBJECT object) {
+        synchronized (cacheSync) {
+            if (objectList == null) {
+                cacheObject(object);
+                return object;
+            }
+            detectCaseSensitivity(object);
+            OBJECT cachedObject = getObjectMap().get(getObjectName(object));
+            if (cachedObject != null) {
+                return cachedObject;
+            }
+            // A list without an order of its own is in that of the server, which is by name
+            Comparator<? super OBJECT> order = listOrderComparator != null ? listOrderComparator : DBUtils.nameComparatorIgnoreCase();
+            List<OBJECT> objects = new ArrayList<>(objectList);
+            int index = 0;
+            while (index < objects.size() && order.compare(objects.get(index), object) <= 0) {
+                index++;
+            }
+            objects.add(index, object);
+            objectList = objects;
+            objectMap.put(getObjectName(object), object);
+            return object;
         }
     }
 

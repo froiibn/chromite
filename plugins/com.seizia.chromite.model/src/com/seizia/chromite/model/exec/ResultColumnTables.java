@@ -21,11 +21,13 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.parser.SQLResultColumnOrigins;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSObjectContainer;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.Arrays;
@@ -52,6 +54,8 @@ import java.util.function.UnaryOperator;
  * 변경 이력:
  * - 2026-12-28 최초 작성. 전에는 드라이버의 테이블 이름과 결과 열의 이름만 맞으면 이었다 (작업 1021,
  *   docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ * - 2026-12-28 다른 연결이 목록을 읽은 뒤에 만든 테이블은 그 이름 하나를 서버에서 읽음({@link MissingObjectReadMonitor}). 전에는 다시 연결할
+ *   때까지 결과를 편집할 수 없었다 (작업 1011, 같은 문서 "다른 연결이 만든 테이블의 결과")
  */
 final class ResultColumnTables {
 
@@ -65,11 +69,13 @@ final class ResultColumnTables {
     }
 
     private final DBRProgressMonitor monitor;
+    // Also reads tables that the lists of the model don't have yet
+    private final DBRProgressMonitor readingMonitor;
     private final DBCExecutionContext context;
     private final SQLResultColumnOrigins origins;
     private final List<SQLResultColumnOrigins.Source> sources;
     private final DBSEntity[] tables;
-    private final Map<List<String>, DBSEntity> foundTables = new HashMap<>();
+    private final Map<List<Object>, DBSEntity> foundTables = new HashMap<>();
 
     private ResultColumnTables(
         @NotNull DBRProgressMonitor monitor,
@@ -77,14 +83,15 @@ final class ResultColumnTables {
         @NotNull SQLResultColumnOrigins origins
     ) throws DBException {
         this.monitor = monitor;
+        this.readingMonitor = monitor.isForceCacheUsage() ? monitor : new MissingObjectReadMonitor(monitor);
         this.context = context;
         this.origins = origins;
         this.sources = origins.getSources();
         this.tables = new DBSEntity[sources.size()];
         for (int i = 0; i < tables.length; i++) {
             // A name without quotes is first read as the server reads it: next to T a table "t" can exist
-            DBSEntity table = findTable(sources.get(i), origins::getServerName);
-            tables[i] = table != null ? table : findTable(sources.get(i), origins::getPlainName);
+            DBSEntity table = findTable(sources.get(i), origins::getServerName, true);
+            tables[i] = table != null ? table : findTable(sources.get(i), origins::getPlainName, false);
         }
     }
 
@@ -166,7 +173,7 @@ final class ResultColumnTables {
     private SourceTable getTable(int source, @NotNull DBCEntityMetaData reported) throws DBException {
         DBSEntity table = tables[source];
         if (isNamed(reported, sources.get(source).getNamePart(0)) && hasContainer(reported)) {
-            DBSEntity reportedTable = findTable(reported.getCatalogName(), reported.getSchemaName(), reported.getEntityName());
+            DBSEntity reportedTable = findTable(reported.getCatalogName(), reported.getSchemaName(), reported.getEntityName(), true);
             if (reportedTable != null || !isIn(table, reported)) {
                 table = reportedTable;
             }
@@ -249,7 +256,11 @@ final class ResultColumnTables {
     }
 
     @Nullable
-    private DBSEntity findTable(@NotNull SQLResultColumnOrigins.Source source, @NotNull UnaryOperator<String> reader) throws DBException {
+    private DBSEntity findTable(
+        @NotNull SQLResultColumnOrigins.Source source,
+        @NotNull UnaryOperator<String> reader,
+        boolean serverNames
+    ) throws DBException {
         String[] names = new String[3];
         for (int i = 0; i < names.length; i++) {
             String part = source.getNamePart(i);
@@ -258,16 +269,34 @@ final class ResultColumnTables {
         if (names[0] == null) {
             return null;
         }
-        DBSEntity table = findTable(names[2], names[1], names[0]);
+        DBSEntity table = findTable(names[2], names[1], names[0], serverNames);
         // The name before the table is its database where there are no schemas (MySQL)
-        return table == null && names[2] == null && names[1] != null ? findTable(names[1], null, names[0]) : table;
+        return table == null && names[2] == null && names[1] != null ? findTable(names[1], null, names[0], serverNames) : table;
     }
 
+    /**
+     * @param serverNames whether the names are as the server has them: only then a table that is not in the lists of the model
+     *                    is read. The server is not asked for names that are only tried
+     */
     @Nullable
-    private DBSEntity findTable(@Nullable String catalogName, @Nullable String schemaName, @NotNull String tableName) throws DBException {
-        List<String> key = Arrays.asList(catalogName, schemaName, tableName);
+    private DBSEntity findTable(
+        @Nullable String catalogName,
+        @Nullable String schemaName,
+        @NotNull String tableName,
+        boolean serverNames
+    ) throws DBException {
+        List<Object> key = Arrays.asList(catalogName, schemaName, tableName, serverNames);
         if (!foundTables.containsKey(key)) {
-            foundTables.put(key, DBUtils.getEntityFromMetaData(monitor, context, new TableName(catalogName, schemaName, tableName)));
+            DBSObjectContainer container = DBUtils.getAdapter(DBSObjectContainer.class, context.getDataSource());
+            DBSEntity table = null;
+            if (container != null) {
+                TableName name = new TableName(catalogName, schemaName, tableName);
+                table = DBUtils.getEntityFromMetaData(serverNames ? readingMonitor : monitor, context, container, name, false);
+                if (table == null) {
+                    table = DBUtils.getEntityFromMetaData(monitor, context, container, name, true);
+                }
+            }
+            foundTables.put(key, table);
         }
         return foundTables.get(key);
     }
