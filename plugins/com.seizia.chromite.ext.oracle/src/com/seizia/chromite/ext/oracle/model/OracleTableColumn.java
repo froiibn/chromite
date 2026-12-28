@@ -81,6 +81,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: {@link #setTypeName} sets the data type of a schema's type too. A new column had its name only, and Schema
  *   Compare left out tables with XMLTYPE, SDO_GEOMETRY or an object type as "type not in the target" (task 1152,
  *   docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식").
+ * - 2026-12-29 Chromite: the digits inside the name are asked by the dialect ({@link OracleSQLDialect#getTypeNameWithDigits}), which
+ *   does the same for the columns of a query result (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -188,8 +190,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @Property(viewable = true, editable = true, updatable = true, order = 20, listProvider = ColumnTypeNameListProvider.class)
     @Override
     public String getFullTypeName() {
-        String typeWithDigits = getTypeWithDigits();
-        return typeWithDigits != null ? typeWithDigits : DBUtils.getFullTypeName(this);
+        return DBUtils.getFullTypeName(this);
     }
 
     /**
@@ -199,11 +200,11 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @Nullable
     public String getTypeWithDigits() {
         String name = getTypeName();
-        if (!digitsInName || name == null) {
-            return null;
-        }
-        Integer precision = getPrecision();
-        Integer scale = getScale();
+        return !digitsInName || name == null ? null : getTypeWithDigits(name, getPrecision(), getScale());
+    }
+
+    @Nullable
+    static String getTypeWithDigits(@NotNull String name, @Nullable Integer precision, @Nullable Integer scale) {
         String leading = precision == null || precision == OracleConstants.INTERVAL_DEFAULT_YEAR_DAY_PRECISION ? "" : "(" + precision + ")";
         if (name.equals(OracleConstants.TYPE_INTERVAL_YEAR_MONTH)) {
             return "INTERVAL YEAR" + leading + " TO MONTH";

@@ -2382,8 +2382,30 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 디자이너: `TIMESTAMP(9)` 열의 다른 속성을 바꾸면 `MODIFY … TIMESTAMP`가 되어 자릿수가 바뀌는 문장이었다. 이제 자릿수를 지킨다. 형식 칸에 `TIMESTAMP(3)`을 적거나 Scale을
   바꿀 수 있다.
 - 저장된 작업은 사용자가 매핑에서 고른 형식만 저장한다. 고르지 않은 열은 실행할 때마다 원본에서 정하므로, 테이블을 만들거나 다시 만들 때 새 자릿수를 쓴다.
-- 남은 것: 쿼리 결과를 새 테이블로 복사할 때 `TIMESTAMP(9)`는 아직 `TIMESTAMP(6)`이 된다(드라이버가 이름을 자릿수 없이 준다). `INTERVAL` 열이 있는 결과는 형식 이름
-  (`INTERVALDS`)을 몰라 오류로 멈춘다. `FLOAT(20)`은 더 넓은 `FLOAT`가 되고 값은 그대로다.
+- 쿼리 결과를 새 테이블로 복사할 때의 자릿수는 아래 "Oracle 쿼리 결과의 형식"(작업 1150). 테이블의 `FLOAT(20)`은 더 넓은 `FLOAT`가 되고 값은 그대로다.
+
+### Oracle 쿼리 결과의 형식
+
+- 증상(2026-12-29, 작업 1150): Oracle의 쿼리 결과를 새 테이블로 복사하면 값이 오류 없이 줄었다. 26.4.4까지의 앱도 같은 코드다.
+  - `NN+1` 같은 식은 `NUMBER(38,0)`이 되어 2.25가 2가 되었다.
+  - `TIMESTAMP(9)`는 `TIMESTAMP(6)`이 되어 초의 소수가 6자리로 줄었다.
+  - `FLOAT(20)`은 MySQL과 MariaDB에서 `DECIMAL(10,0)`이 되어 소수를 잃었다.
+  - 정밀도 없는 `NUMBER` 열과 `SUM`은 `NUMBER(38,-127)`, `INTERVAL`은 `INTERVALDS`가 되어 거절되었다. 바이트로 센 `VARCHAR2`보다 긴 한글도 거절되었다.
+- 원인: Oracle 드라이버는 결과의 자릿수를 모를 때 null이 아니라 수로 말한다. `NUMBER` 열과 집계는 (0, -127), 식은 (0, 0), `FLOAT(p)`는 (이진 자릿수 p, -127)이다. 자릿수가 이름 안에
+  있는 형식은 이름을 자릿수 없이 주고, 앱은 그 자리를 채우지 않았다.
+- 고침
+  - 결과의 열은 `OracleColumnMetaData`(`OracleJdbcFactory`가 만든다)이고, 모르는 정밀도와 소수 자릿수를 테이블의 열처럼 null로 말한다. 그래서 어느 DB로 옮기든 정밀도 없는 수의 형식이
+    된다. 진짜 `NUMBER(38,0)`은 그대로다.
+  - 자릿수가 이름 안에 있는 형식은 방언이 이름을 만든다(`SQLDialect.getTypeNameWithDigits`). 기본은 null이라 다른 데이터베이스는 바뀌지 않는다. 테이블의 열도 이 길로 이름을 얻는다.
+  - 형식 이름(`INTERVALDS`)은 드라이버가 말한 대로 둔다. 값을 읽고 보이는 방법이 이름으로 정해지기 때문이다. SQL의 이름은 전체 이름에만 쓴다.
+- 길이 단위: 드라이버는 `VARCHAR2`와 `CHAR`의 길이가 바이트인지 글자인지 말하지 않는다. 앱이 새로 만드는 열에만 `CHAR`를 적는다(`getTypeNameWithDigits`의 `newColumn`,
+  `DBStructUtils.mapTargetDataType`). 글자로 센 길이는 같은 수의 바이트를 모두 담는다. 결과의 형식을 보이는 곳(메타데이터 패널 등)은 아는 것만 말해야 하므로 단위 없이 `VARCHAR2(9)`다.
+  `NVARCHAR2`와 `NCHAR`는 늘 글자로 세므로 단위가 없다. `CHAR(27)` 열은 27글자까지 공백으로 채워진다.
+- 화면에서 바뀐 것은 결과 열의 형식 글뿐이다(메타데이터 패널, 머리글 도움말, 열 필터). `NUMBER(38,-127)` 대신 `NUMBER`, `TIMESTAMP` 대신 `TIMESTAMP(9)`, `INTERVALDS` 대신
+  `INTERVAL DAY(9) TO SECOND(9)`이다. 셀의 값, 복사, CSV 내보내기는 같다.
+- 테이블의 열을 그대로 고른 결과(`SELECT * FROM 테이블`)는 전처럼 테이블 열의 형식을 쓴다.
+- 그대로 둔 것: 정밀도 없는 `NUMBER`는 MySQL, MariaDB, SQL Server, H2에서 `DOUBLE`이나 `float`이다(작업 914). `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server와
+  PostgreSQL이 받지 않아 메시지와 함께 멈춘다. SQL Server는 테이블 복사도 같다. YashanDB는 드라이버가 무엇을 말하는지 확인하지 못해서 전과 같다.
 
 ### H2의 DECIMAL
 
@@ -2837,3 +2859,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   실행하지 않았다.
 - 2026-12-29 작업 1085(`chromite/task-1085-fetched-rows-sql`): 가져온 행의 SQL 내보내기가 가상 열과 서버가 만드는 열을 INSERT에서 뺌("가져온 행 내보내기"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 가져온 행과 선택한 행·열의 SQL 내보내기(serial·`AUTO_INCREMENT` 키가 기본으로 빠진다), 가져온 행의 다른 형식.
+- 2026-12-29 Oracle 쿼리 결과를 새 테이블로 복사할 때 소수와 자릿수를 지킴(작업 1150, `chromite/task-1150-oracle-query-types`, 위 "Oracle 쿼리 결과의 형식"). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: Oracle 쿼리 결과의 복사(대상은 모든 DB), 결과 열의 형식 표시, Oracle 테이블 열의 형식 이름

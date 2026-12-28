@@ -117,6 +117,8 @@ import java.util.regex.Pattern;
  *   for the other constraints too (task 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기").
  * - 2026-12-29 Chromite: {@link #resolveDataType} takes a quoted type name, as a column with such a type says it
  *   (task 1152, docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식").
+ * - 2026-12-29 Chromite: {@link #createJdbcFactory}: the columns of a query result are {@link OracleColumnMetaData}
+ *   (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
  */
 public class OracleDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector, DBPAdaptable, DBDPseudoAttributeContainer {
     private static final Log log = Log.getLog(OracleDataSource.class);
@@ -787,6 +789,13 @@ public class OracleDataSource extends JDBCDataSource implements DBPObjectStatist
 
     private boolean driverSupportsQueryCancel() {
         return true;
+    }
+
+    @NotNull
+    @Override
+    protected JDBCFactory createJdbcFactory() {
+        // What the driver of a data source made from this one (YashanDB) says about a number is not known
+        return getClass() == OracleDataSource.class ? new OracleJdbcFactory() : super.createJdbcFactory();
     }
 
     @NotNull

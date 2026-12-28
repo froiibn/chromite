@@ -93,6 +93,8 @@ import java.util.*;
  *   쌈. 이름이 {@code "x"}인 테이블의 삭제가 테이블 {@code x}로 갔다(작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-28 compareDataValues: java.util.Date에 없는 시각의 LocalDateTime과 Timestamp를 시각으로 비교함 (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 compareDataValues: 두 형식의 하루 중 시각을 소수 초의 모든 자리로 비교함 (작업 1001, docs/chromite/exact-times.md)
+ * - 2026-12-29 getFullTypeName: 자릿수가 이름 안에 있는 형식의 이름을 방언에 물음 (작업 1150, docs/chromite/swing-data-transfer.md
+ *   "Oracle 쿼리 결과의 형식")
  */
 public final class DBUtils {
 
@@ -2052,6 +2054,10 @@ public final class DBUtils {
         if (CommonUtils.isEmpty(typeName)) {
             // No answer from the driver side
             return "<" + ModelMessages.dbutils_type_name_unknown + ">";
+        }
+        String nameWithDigits = dataSource == null ? null : dataSource.getSQLDialect().getTypeNameWithDigits(typedObject, false);
+        if (nameWithDigits != null) {
+            return nameWithDigits;
         }
         String typeModifiers = SQLUtils.getColumnTypeModifiers(dataSource, typedObject, typeName, typedObject.getDataKind());
         return typeModifiers == null ? typeName : (typeName + typeModifiers);
