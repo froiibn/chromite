@@ -1574,6 +1574,26 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: MySQL 8.4, MariaDB 11.8, SQL Server 2022, PostgreSQL, Oracle 26ai의 18방향에서 형식마다 두 길의 답이 같다(571개). 첫 네 DB에서 만든 테이블을 14방향으로
   비교해 스크립트를 실행하면 거부되는 문장이 없다. 달라진 형식의 값을 같은 형식의 열로 옮겨 읽었고, 위에 적은 것 말고는 원본과 같다. `cid`·`xid`·`tid`는 값을 옮겨 보지 않았다.
 
+### 바꾸는 열의 크기 (2026-12-28, 작업 903)
+
+- 증상: 다른 종류의 DB와 비교하면 목록과 스크립트의 `ALTER COLUMN`이 다른 크기를 말했다. MySQL `JSON`은 목록에서 `nvarchar(MAX)`인데 스크립트는 `nvarchar`(한 글자),
+  Oracle `NCLOB`은 `nvarchar(4000)`, 글자 열을 바꾸는 `time(6)`은 `time(0)`이었다. 자릿수가 줄어든 열은 소수 초를 말없이 잃었고, 다음 비교에 같은 차이가 또 나왔다.
+- 원인: `SchemaScriptGenerator.setColumnType`이 형식의 괄호를 원본 열의 종류로 읽어, 글이나 이진이 아닌 원본에서는 원본 열의 길이가 남았다. `(MAX)`와 `datetime2(3)`의 3은
+  읽지 못했다. SQL Server의 카탈로그는 자릿수가 없는 형식에도 자릿수 0을 준다. 속성은 그 0을 빈칸으로 보여 "빈칸으로 바꾸기"가 바뀐 것 없음으로 건너뛰어지고, 새 형식이
+  0을 물려받았다.
+- 고침
+  - 새 열과 같은 방법으로 드라이버가 형식의 글에서 크기를 읽는다(`setFullTypeName`). 어느 숫자가 길이이고 어느 숫자가 소수 자릿수인지는 드라이버만 안다.
+    괄호가 없는 형식에는 원본 열의 자릿수를 넣지 않는다.
+  - `SQLServerTableColumn.setDataType`이 자릿수가 없는 옛 형식의 0을 버린다. `decimal(10,0)`과 `datetime2(0)`의 0, 사용자가 넣은 0은 그대로다.
+- 테이블 디자이너도 같은 속성으로 형식을 바꾼다. `varchar` 열을 `datetime2`로 바꾸면 이제 `datetime2(0)`이 아니라 `datetime2`다. 자릿수를 비운 채 글자 열을
+  `decimal`로 바꾸면 전과 같이 `decimal(38,0)`이고, 서버가 `1.5`를 말없이 2로 만든다. 자릿수를 함께 넣어야 한다.
+- 대상의 `varchar(MAX)` 열이 목록의 `varchar(100)`보다 긴 값을 가지면 서버가 `ALTER COLUMN`을 거절하고(2628) 값은 그대로다. 목록은 두 형식을 나란히 보일 뿐
+  줄어든다고 따로 알리지 않는다.
+- 다른 드라이버: MySQL, MariaDB, PostgreSQL, Oracle은 형식의 글을 통째로 바꾸고, H2의 열 형식은 드라이버가 바꾸지 못해 주석만 쓴다. DB2, Exasol, CUBRID, Dameng, Firebird,
+  GBase 8s, Vertica는 코드로는 같은 길을 쓸 수 있으나 서버가 없어 확인하지 못했다. 같은 종류 DB 사이의 비교는 크기를 원본에서 읽는 것이 그대로다.
+- 확인: MySQL, MariaDB, PostgreSQL, Oracle, H2의 열 133개를 SQL Server의 있는 열과 비교해 스크립트를 실행하고 다시 비교했다. 목록에 다시 나오는 것은 SQL Server가 거절하는
+  MySQL `bit(8)`, `bit(64)`와 PostgreSQL 도메인 셋이고, 둘 다 형식의 매핑이 원인이라 작업 903의 다음 변경에서 다룬다.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -1866,3 +1886,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   전에 `text`나 `LONGTEXT`로 만든 테이블은 형식의 차이로 나온다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1138(`chromite/task-1138-mysql-expression-default`): MariaDB의 식 기본값을 MySQL에 괄호로 감싸 쓰고, 두 서버가 다르게 적은 같은 기본값을 같게 봄(위 "MySQL과 MariaDB의 기본값").
   `cmp.simple`, `ext.mysql`(`YEAR`의 기본값에 따옴표를 붙이지 않음). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 스키마 비교, MySQL `YEAR` 열의 속성.
+- 2026-12-28 다른 종류의 DB와 비교해 바꾸는 열이 목록과 같은 크기로 쓰임(작업 903, `chromite/task-903-0-compare-length`, 위 "바꾸는 열의 크기"). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: SQL Server가 대상인 스키마 비교, 테이블 디자이너의 SQL Server 열 형식 바꾸기.

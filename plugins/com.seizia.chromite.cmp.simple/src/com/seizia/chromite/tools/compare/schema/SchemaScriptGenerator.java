@@ -62,6 +62,7 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.DBSTypedObjectExt2;
@@ -96,7 +97,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -290,6 +290,8 @@ import java.util.regex.Pattern;
  *   "읽지 못한 것과 없는 것")
  * - 2026-12-28 MariaDB의 식 기본값을 MySQL에 괄호로 감싸 씀({@link #getMySQLDefault}): MySQL은 괄호가 없으면 거절한다 (작업 1138,
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 기본값")
+ * - 2026-12-28 다른 종류의 DB와 비교해 바꾸는 열의 길이와 자릿수를 새 열처럼 드라이버가 형식의 글에서 읽음. 원본 열의 종류로 골라
+ *   {@code nvarchar(24)}가 될 열이 {@code nvarchar(21)}로 쓰였다 (작업 903, docs/chromite/schema-compare.md "바꾸는 열의 크기")
  */
 public final class SchemaScriptGenerator {
 
@@ -377,7 +379,6 @@ public final class SchemaScriptGenerator {
 
     private static final Pattern REPLACING_CREATE = Pattern.compile("^(\\s*--[^\\n]*\\n)*\\s*CREATE\\s+OR\\s+(REPLACE|ALTER)\\b", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE);
-    private static final Pattern TYPE_MODIFIERS = Pattern.compile("\\(\\s*(\\d+)\\s*(?:,\\s*(\\d+)\\s*)?\\)"); //$NON-NLS-1$
     /**
      * An auto-generation the target property can't take (see getAutoGenerationValue).
      */
@@ -2423,17 +2424,18 @@ public final class SchemaScriptGenerator {
         Long maxLength = sourceColumn.getMaxLength();
         Integer precision = sourceColumn.getPrecision();
         Integer scale = sourceColumn.getScale();
-        Matcher modifiers = TYPE_MODIFIERS.matcher(fullType);
-        if (!result.isSameDialect() && modifiers.find()) {
-            // The mapped type says the size in the target's terms (e.g. varchar(max) has none)
-            int first = Integer.parseInt(modifiers.group(1));
-            DBPDataKind kind = sourceColumn.getDataKind();
-            if (kind == DBPDataKind.STRING || kind == DBPDataKind.BINARY) {
-                maxLength = (long) first;
-            } else {
-                precision = first;
-                scale = modifiers.group(2) == null ? null : Integer.parseInt(modifiers.group(2));
-            }
+        if (!result.isSameDialect() && !fullType.contains("(")) { //$NON-NLS-1$
+            // The mapped type has no digits: those of the source column would make another type of it
+            precision = null;
+            scale = null;
+        } else if (!result.isSameDialect()
+            && createColumn(targetColumn.getParentObject()) instanceof DBSTypedObjectExt3 typed3 && typed3 instanceof DBSTypedObject sized) {
+            // The mapped type has the size in the target's terms. The driver reads it, as for a new column: only it knows
+            // which property the 3 of datetime2(3) and the MAX of nvarchar(MAX) belong to
+            typed3.setFullTypeName(fullType);
+            maxLength = sized.getMaxLength();
+            precision = sized.getPrecision();
+            scale = sized.getScale();
         }
         setProperty(properties, targetColumn, PROP_MAX_LENGTH, maxLength);
         setProperty(properties, targetColumn, PROP_PRECISION, precision);
