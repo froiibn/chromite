@@ -151,6 +151,11 @@ import java.util.regex.Pattern;
  *   잘렸다 (작업 1060, docs/chromite/sqlite-text-length.md)
  * - 2026-12-28 SQL Server의 {@code geometry} 열로 가는 글자를 바이트로 바꾸지 않음({@link #FORMED_BINARY_TYPES}) (작업 1056,
  *   docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
+ * - 2026-12-28 원본 파일을 끝까지 읽지 못하면 남은 행을 넣지 않음({@link #stopLoad}). 읽은 행을 말없이 커밋했다
+ *   (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
+ * - 2026-12-28 대량 로드는 모든 행을 넣거나 하나도 넣지 않음. 어떤 오류든 그 앞의 행을 커밋했다. 비운 테이블이 그대로면 오류가 말함
+ *   (작업 1096, docs/chromite/swing-data-transfer.md "대량 로드의 오류")
+ * - 2026-12-28 대량 로드의 롤백 알림은 전에 커밋한 행이 남아 있다고 하지 않음. 그런 행이 없다 (작업 1096, 같은 절)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -184,6 +189,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private Boolean oldAutoCommit;
     // What the load transaction holds that is not committed yet (manual commit): told to the user when it is rolled back
     private boolean truncateUncommitted;
+    private boolean truncated;
     private long rowsCommitted;
     // Rows inserted in the load transaction by earlier executions (manual commit): lost if the database ends the transaction
     private boolean executedUncommitted;
@@ -322,6 +328,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             try {
                 targetObject.truncateData(targetSession, executionSource);
                 truncateUncommitted = true;
+                truncated = true;
             } catch (DBCFeatureNotSupportedException e) {
                 log.warn("Table '" + targetObject.getName() + "' doesn't support truncate operation");
             }
@@ -455,7 +462,19 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         if (isTransferCanceled(session)) {
             return;
         }
+        if (bulkLoadManager == null) {
+            writeRow(session, resultSet);
+            return;
+        }
+        try {
+            writeRow(session, resultSet);
+        } catch (DBCException | RuntimeException e) {
+            // A bulk load sends all rows at the end or none
+            throw stopLoad(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+        }
+    }
 
+    private void writeRow(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBCException {
         final Object document;
 
         if (session.getDataSource().getInfo().isDynamicMetadata()) {
@@ -1066,22 +1085,34 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
-     * Stops the load after a source that could not be read to its end: the rows held are not inserted any more, and those not
-     * committed yet are rolled back when the consumer closes, as after a failed insert.
+     * Whether the rows are kept by a bulk loader, to be sent when the read ends ({@link #fetchEnd}).
+     */
+    boolean isBulkLoad() {
+        return bulkLoadManager != null;
+    }
+
+    /**
+     * Stops the load after a source that could not be read to its end, or after any error of a bulk load: the rows held are not
+     * inserted any more, and those not committed yet are rolled back when the consumer closes, as after a failed insert.
      *
-     * @param message what is wrong with the source
-     * @return the error, saying which rows of this run stay in the table
+     * @param message what went wrong
+     * @return the error, saying which rows of this run stay in the table and whether it stays emptied
      */
     @NotNull
-    public DBCException stopAfterSourceError(@NotNull String message, @NotNull Throwable error) throws DBCException {
+    public DBCException stopLoad(@NotNull String message, @NotNull Throwable error) throws DBCException {
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(targetSession.getExecutionContext());
-        boolean writtenAtOnce = bulkLoadManager == null && (txnManager == null || !txnManager.isSupportsTransactions() || txnManager.isAutoCommit());
+        boolean committedAtOnce = txnManager == null || !txnManager.isSupportsTransactions() || txnManager.isAutoCommit();
+        boolean writtenAtOnce = bulkLoadManager == null && committedAtOnce;
         long lastRow = writtenAtOnce ? rowsExported - executeBatch.getRowCount() : rowsCommitted;
         long rowsKept = lastRow - (writtenAtOnce ? rowsSkipped : rowsSkippedCommitted);
         insertStopped = true;
-        return stopException(message + " " + (rowsKept == 0
+        String kept = rowsKept == 0
             ? NLS.bind(DTMessages.database_transfer_consumer_no_rows_kept, getTargetName())
-            : NLS.bind(DTMessages.database_transfer_consumer_rows_kept, new Object[]{rowsKept, getTargetName(), lastRow})), error);
+            : NLS.bind(DTMessages.database_transfer_consumer_rows_kept, new Object[]{rowsKept, getTargetName(), lastRow});
+        if (truncated && (committedAtOnce || !truncateUncommitted)) {
+            kept += " " + DTMessages.database_transfer_consumer_truncate_kept; //$NON-NLS-1$
+        }
+        return stopException((message.endsWith(".") ? message : message + ".") + " " + kept, error); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -1186,7 +1217,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     public void fetchEnd(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBCException {
         boolean canceled = isTransferCanceled(session);
         try {
-            if (!canceled && !insertStopped && rowsExported > 0) {
+            if (!canceled && !insertStopped && bulkLoadManager == null && rowsExported > 0) {
                 insertBatch(true);
             }
             if (!canceled && !insertStopped && bulkLoadManager != null) {
@@ -1196,7 +1227,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 } catch (DBCException e) {
                     // The loader sends all rows at once and commits them: cut off, it may or may not have done it
                     stopWhenOutcomeUnknown(e, rowsCommitted + 1, rowsSkippedCommitted);
-                    throw e;
+                    throw stopLoad(e.getMessage(), e);
                 }
                 resetUncommitted();
             } else if (executeBatch != null) {
@@ -1366,9 +1397,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                             throw e;
                         }
                         if (uncommitted != null) {
+                            // A bulk load commits once, at its end
+                            String message = bulkLoadManager != null && rowsCommitted == 0
+                                ? DTMessages.database_transfer_consumer_rolled_back_all
+                                : DTMessages.database_transfer_consumer_rolled_back;
                             resetUncommitted();
                             DBWorkbench.getPlatformUI().showWarningNotification(DTMessages.database_transfer_consumer_rolled_back_title,
-                                NLS.bind(DTMessages.database_transfer_consumer_rolled_back, new Object[]{getTargetName(), connection, uncommitted}));
+                                NLS.bind(message, new Object[]{getTargetName(), connection, uncommitted}));
                         }
                     }
                     txnManager.restoreAutoCommit(targetSession.getProgressMonitor(), oldAutoCommit);

@@ -21,6 +21,7 @@ package com.seizia.chromite.tools.transfer.stream;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBIcon;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -172,6 +173,10 @@ public class StreamTransferProducer implements IDataTransferProducer<StreamProdu
             importer.runImport(monitor, entityMapping.getDataSource(), is, consumer);
         } catch (Exception e) {
             if (e instanceof DBException dbe) {
+                throw dbe;
+            }
+            if (e instanceof DBRuntimeException && e.getCause() instanceof DBException dbe) {
+                // The end of the load, which runs when the read closes (DBDDataReceiver.startFetchWorkflow)
                 throw dbe;
             }
             throw new DBException("IO error", e);

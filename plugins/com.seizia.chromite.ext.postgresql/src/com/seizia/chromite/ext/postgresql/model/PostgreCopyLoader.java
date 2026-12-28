@@ -70,6 +70,8 @@ import java.util.stream.Collectors;
  *   "PostgreSQL 값의 글")
  * - 2026-12-28 Chromite: 짝지은 열만 이름으로 보내고, 테이블이 가진 열 목록을 바꾸지 않음. 일부 열만 짝지으면 실패했고, 테이블이 시스템
  *   열을 잃었다 (작업 1063, docs/chromite/swing-data-transfer.md "대량 로드의 열")
+ * - 2026-12-28 Chromite: 임시 파일을 끝까지 쓰지 못하면 COPY를 보내지 않고 오류로 끝냄. 파일은 실패하거나 취소해도 닫고 지움
+ *   (작업 1096, docs/chromite/swing-data-transfer.md "대량 로드의 오류")
  */
 public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.BulkLoadManager {
 
@@ -147,6 +149,7 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
                 }
             }
         } catch (Exception e) {
+            close();
             throw new DBCException("Can't instantiate CopyManager", e);
         }
         return this;
@@ -175,8 +178,17 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
         try {
             csvWriter.write(line.toString());
         } catch (IOException e) {
-            throw new DBCException("Error writing CSV line", e);
+            throw stopLoad(e);
         }
+    }
+
+    /**
+     * After this nothing can be added to the file or sent: it is closed and deleted.
+     */
+    @NotNull
+    private DBCException stopLoad(@NotNull IOException error) {
+        close();
+        return new DBCException("Can't write the temporary file of the bulk load " + csvFile + ": " + error.getMessage(), error);
     }
 
     @NotNull
@@ -192,19 +204,18 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
         try {
             csvWriter.flush();
         } catch (IOException e) {
-            throw new DBCException("Error saving CSV data", e);
+            throw stopLoad(e);
         }
     }
 
     @Override
     public void finishBulkLoad(@NotNull DBCSession session) throws DBCException {
         try {
-            csvWriter.flush();
             csvWriter.close();
         } catch (IOException e) {
-            log.debug(e);
+            // The server can't tell that rows are missing at the end of the file
+            throw stopLoad(e);
         }
-        csvWriter = null;
 
         String tableFQN = table.getFullyQualifiedName(DBPEvaluationContext.DML);
 
@@ -231,13 +242,21 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
             if (e instanceof InvocationTargetException) {
                 e = ((InvocationTargetException) e).getTargetException();
             }
-            throw new DBCException("Error copying dataset on remote server", e);
+            throw new DBCException("Error copying dataset on remote server: " + e.getMessage(), e);
         }
     }
 
     @Override
 
     public void close() {
+        if (csvWriter != null) {
+            try {
+                csvWriter.close();
+            } catch (IOException e) {
+                // After a failed or canceled load. The file is not read any more
+                log.debug("Error closing CSV file " + csvFile, e);
+            }
+        }
         if (csvFile != null && Files.exists(csvFile)) {
             try {
                 Files.delete(csvFile);
