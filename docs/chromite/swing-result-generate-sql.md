@@ -380,6 +380,23 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
 
 **남은 것:** 결과를 SQL 파일로 내보내기(`DataExporterSQL`)는 드라이버가 준 결과 열의 이름을 쓴다(MySQL·MariaDB는 테이블 열의 이름, 나머지는 별칭). `data.transfer` 번들이라 이 변경에 넣지 않았다.
 
+## Oracle의 긴 글과 XML (2026-12-28, 작업 1055)
+
+Oracle의 글자 리터럴 하나는 4,000**바이트**까지다(ORA-01704). `XMLTYPE` 열은 짧은 글자 리터럴을 그대로 받지만 `TO_CLOB(…)`은 받지 않는다(ORA-00932).
+
+| 글 | 전 | 후 |
+|---|---|---|
+| 긴 `CLOB`, SQL 생성과 Copy As SQL INSERT | 리터럴 하나, ORA-01704 | `TO_CLOB('…')\|\|TO_CLOB('…')` |
+| 긴 `CLOB`, SQL 내보내기 | 2,000자씩 나눔. 한글은 6,000바이트가 되어 ORA-01704 | 4,000바이트씩 나눔 |
+| 빈 `CLOB`, SQL 내보내기 | 값 자리가 비어 ORA-00936 | `EMPTY_CLOB()` |
+| 긴 `XMLTYPE` | 열이 빠짐 | `XMLTYPE(TO_CLOB('…')\|\|TO_CLOB('…'))` |
+| 4,000바이트까지의 글 | `'…'` | 같음(SQL 내보내기는 `TO_CLOB('…')`, `XMLTYPE(TO_CLOB('…'))`) |
+
+- 바이트는 DB의 문자 집합으로 센다. 앱은 어느 문자 집합에서도 모자라지 않게 가장 큰 수로 센다(한글 3, 그림 문자 6). 두 단위로 된 글자를 조각 사이에서 자르지 않는다.
+- 나누는 일은 `OracleCLOBValueHandler` 한 곳이 한다. SQL 생성과 복사는 `getValueLiteral`, 내보내기는 `writeStreamValue`로 온다.
+- **남은 점.** SQL 내보내기의 기본은 INSERT 하나에 10행이다. 여러 행의 `VALUES`는 Oracle 23ai부터 되지만, `XMLTYPE` 열이 있으면 26ai도 거절한다(ORA-01465, ORA-12899. `XMLTYPE(…)`, `XMLPARSE(…)`, 보통 글자 모두).
+  서버의 한계라 값을 다르게 써서 풀 수 없다. "문장당 행 수"를 1로 하거나 INSERT 키워드를 `INSERT ALL`로 고르면 그대로 실행된다.
+
 ## upstream 대비 변경점
 
 - 모델: `SQLDialect.supportsMergeStatement`, `SQLGeneratorMergeFromData`·`SQLGeneratorInsertReplaceFromData`(새), `SQLGeneratorResultSet.isUniqueKeyRequired`·`getTableColumns`,
@@ -432,7 +449,7 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
     문장은 생성자로 써도 그런 형식에서는 실행되지 않는다.
 - 결과 칸의 SQL 값(결함 431)에서 확인했지만 고치지 않은 것(같은 변환이라 SQL 생성도 같다):
   - Oracle BINARY_DOUBLE의 큰 값(1.5E300)은 NUMBER 리터럴의 범위를 넘어 `ORA-01426`이다(`1.5E300D`가 필요).
-  - Oracle은 빈 문자열이 NULL이라 빈 CLOB·BLOB은 `''`로 써도 NULL이 된다(`EMPTY_CLOB()`·`EMPTY_BLOB()`가 필요).  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
+  - Oracle은 빈 문자열이 NULL이라 빈 CLOB·BLOB은 `''`로 써도 NULL이 된다(`EMPTY_CLOB()`·`EMPTY_BLOB()`가 필요). SQL 내보내기의 빈 CLOB은 작업 1055부터 `EMPTY_CLOB()`이다.  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
 
 ## 변경 이력
 
@@ -489,3 +506,5 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
   [sqlite-untyped-columns.md](sqlite-untyped-columns.md) "값의 저장 종류").
 - 2026-12-28 결과로 만든 문장과 Copy As SQL INSERT가 별칭 대신 테이블 열의 이름을 씀(작업 1021, `chromite/task-1021-unproven-columns`, "열의 이름"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL 생성(결과 행), Copy As SQL INSERT
+- 2026-12-28 Oracle의 긴 글을 4,000바이트씩 나누고 `XMLTYPE`을 씀(작업 1055, `chromite/task-1055-oracle-xmltype`, "Oracle의 긴 글과 XML"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle의 SQL 생성, Copy As SQL INSERT, SQL 내보내기

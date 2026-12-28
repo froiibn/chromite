@@ -92,7 +92,7 @@ Chromite Agent와 `@ai`가 실행하는 UPDATE·DELETE에도 같다([roadmap-pos
 | 모두 | NUL이나 깨진 문자가 든 문자열 |
 | SQL Server | `sql_variant`, 스키마가 있는 `xml`, FILESTREAM, 암호화한 열, 가린 열(`UNMASK` 권한이 없을 때) |
 | PostgreSQL | `money`, 복합 형식, 확장이 만든 형식, 고칠 수 없는 `GENERATED ALWAYS` 식별 열의 UPDATE |
-| Oracle | `LONG`, `BFILE`, `XMLTYPE`, `JSON`, 개체 형식, 2,000바이트가 넘는 `BLOB`, 500,000자가 넘는 `CLOB` |
+| Oracle | `LONG`, `BFILE`, `XMLTYPE`, `JSON`, 개체 형식, 중첩 테이블, 2,000바이트가 넘는 `BLOB`, 500,000자가 넘는 `CLOB` |
 | MariaDB·MySQL | `FLOAT(M,D)`, 0이 든 날짜, `ENUM`의 잘못된 값, 자동 증가 열의 0 |
 
 ### 가린 값
@@ -556,3 +556,5 @@ SQL Server의 `SET IDENTITY_INSERT`는 테이블이 바뀔 때마다 켜고 끈�
   가린 모습과 같으면 나머지 행의 가린 값이 스크립트에 들어가, 실행하면 원래 값을 덮어썼다. 네 길(쿼리 창, 결과 표의 저장, 함께 지워지는 행, Chromite Agent)이 모두 그랬다.
   인덱스로 구성한 테이블(IOT)은 ROWID를 글로 바꾸지 못해 ORA-01410으로 거절되던 것도 만들게 됐다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle의 되돌리기 스크립트 전부, Oracle의 데이터 비교(같은 형식 정의를 씀)
+- 2026-12-28 작업 1055(`chromite/task-1055-oracle-xmltype`): Oracle의 `XMLTYPE`과 중첩 테이블 열이 있는 행의 DELETE를 거절함. 전에는 이 열을 가상 열로 보고 스크립트에서 말없이 빼서, 되돌린 행의 값이 NULL이었다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle의 되돌리기 스크립트

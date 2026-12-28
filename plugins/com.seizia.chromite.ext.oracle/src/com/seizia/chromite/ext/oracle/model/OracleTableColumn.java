@@ -72,6 +72,8 @@ import java.util.regex.Pattern;
  *   driver stored bytes that are no date, or another day (task 968, docs/chromite/bc-dates.md "다른 달력의 날짜").
  * - 2026-12-28 Chromite: the expression of a virtual column ({@link #getVirtualExpression}), which was copied as a default to other
  *   databases (task 1030, docs/chromite/schema-compare.md "생성 열과 다른 종류의 DB").
+ * - 2026-12-28 Chromite: XMLTYPE and nested table columns are not virtual. Oracle marks them so, and they were read-only and left out
+ *   of every INSERT without a word (task 1055, docs/chromite/swing-grid-editing.md "Oracle의 XMLTYPE과 중첩 테이블").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -89,7 +91,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     private OracleDataTypeModifier typeMod;
     private String comment;
     private boolean hidden;
-    // A virtual column (VIRTUAL_COLUMN of ALL_TAB_COLS; ALL_TAB_COLUMNS, read when the former is not available, has none)
+    // Oracle computes the column (VIRTUAL_COLUMN of ALL_TAB_COLS; ALL_TAB_COLUMNS, read when the former is not available, has none)
     private boolean virtual;
     private boolean charLengthSemantics;
     @Nullable
@@ -140,7 +142,10 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         setScale(scale);
         setPrecision(JDBCUtils.safeGetInteger(dbResult, "DATA_PRECISION"));
         this.hidden = JDBCUtils.safeGetBoolean(dbResult, "HIDDEN_COLUMN", OracleConstants.YES);
-        this.virtual = JDBCUtils.safeGetBoolean(dbResult, "VIRTUAL_COLUMN", OracleConstants.YES);
+        // Oracle marks XMLTYPE and nested table columns too, since a hidden column holds their values. A virtual column can't have
+        // a type with an owner (ORA-54003, ORA-54004)
+        this.virtual = JDBCUtils.safeGetBoolean(dbResult, "VIRTUAL_COLUMN", OracleConstants.YES)
+            && CommonUtils.isEmpty(JDBCUtils.safeGetString(dbResult, "DATA_TYPE_OWNER"));
         if (JDBCUtils.safeGetBoolean(dbResult, OracleConstants.COLUMN_IDENTITY_COLUMN, OracleConstants.YES)) {
             this.identity = OracleTableColumnIdentity.fromCatalog(
                 JDBCUtils.safeGetString(dbResult, OracleConstants.COLUMN_IDENTITY_GENERATION),

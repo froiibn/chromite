@@ -18,6 +18,7 @@
 package com.seizia.chromite.ext.oracle.data;
 
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -25,15 +26,19 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentXML;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.registry.driver.DriverUtils;
+import com.seizia.chromite.utils.ContentUtils;
+import org.jkiss.code.NotNull;
 import org.jkiss.utils.BeanUtils;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.sql.SQLException;
 import java.sql.SQLXML;
 
 /**
  * XML content
+ * <p>
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 바인딩을 {@link #bindXml} 하나로 모으고 바이트가 아니라 글로 XMLType을 만듦
+ *   (작업 1055, docs/chromite/swing-grid-editing.md "Oracle의 XMLTYPE과 중첩 테이블")
  */
 public class OracleContentXML extends JDBCContentXML {
     OracleContentXML(DBCExecutionContext executionContext, SQLXML xml)
@@ -56,38 +61,43 @@ public class OracleContentXML extends JDBCContentXML {
         throws DBCException
     {
         try {
-            if (storage != null) {
-                try (InputStream streamReader = storage.getContentStream()) {
-                    final Object xmlObject = createXmlObject(session, streamReader);
-
-                    preparedStatement.setObject(
-                        paramIndex,
-                        xmlObject);
-                }
-            } else if (xml != null) {
-                preparedStatement.setObject(
-                    paramIndex,
-                    xml);
-            } else {
-                preparedStatement.setNull(paramIndex, java.sql.Types.SQLXML, columnType.getTypeName());
-            }
+            bindXml(session, preparedStatement, columnType, paramIndex, this);
         }
         catch (SQLException e) {
             throw new DBCException(e, session.getExecutionContext());
         }
-        catch (IOException e) {
-            throw new DBCException("IO error while reading XML", e);
+    }
+
+    /**
+     * Binds the text of a value as a new XMLType of the statement's connection. The one a row was read with belongs to its own
+     * connection, and the driver doesn't take the wrapper around it (ORA-17004).
+     */
+    static void bindXml(
+        @NotNull JDBCSession session,
+        @NotNull JDBCPreparedStatement statement,
+        @NotNull DBSTypedObject columnType,
+        int paramIndex,
+        @NotNull DBDContent content
+    ) throws DBCException, SQLException {
+        String text = ContentUtils.getContentStringValue(session.getProgressMonitor(), content);
+        if (text == null) {
+            statement.setNull(paramIndex, java.sql.Types.SQLXML, columnType.getTypeName());
+        } else {
+            statement.setObject(paramIndex, createXmlObject(session, text));
         }
     }
 
-    static Object createXmlObject(JDBCSession session, InputStream stream) throws DBCException
+    /**
+     * Takes the text, not its bytes: they would be read in the encoding the XML declaration names.
+     */
+    static Object createXmlObject(@NotNull JDBCSession session, @NotNull String text) throws DBCException
     {
         try {
             return BeanUtils.invokeStaticMethod(
                 DriverUtils.getDriverClass(session.getExecutionContext().getDataSource(), OracleConstants.XMLTYPE_CLASS_NAME),
                 "createXML",
-                new Class[] {java.sql.Connection.class, java.io.InputStream.class},
-                new Object[] {session.getOriginal(), stream});
+                new Class[] {java.sql.Connection.class, String.class},
+                new Object[] {session.getOriginal(), text});
         } catch (SQLException e) {
             throw new DBCException(e, session.getExecutionContext());
         } catch (Throwable e) {
