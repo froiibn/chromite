@@ -53,7 +53,10 @@ public class GridEditMessages extends NLS {
     public static String gridedit_no_default;
     public static String gridedit_reset_cell;
     public static String gridedit_duplicate_row;
-    public static String gridedit_duplicate_lob_skipped;
+    public static String gridedit_duplicate_skipped;
+    public static String gridedit_copy_skipped;
+    public static String gridedit_not_copied;
+    public static String gridedit_not_copied_columns;
     public static String gridedit_copy_from_above;
     public static String gridedit_copy_from_below;
     public static String gridedit_cant_copy_values;

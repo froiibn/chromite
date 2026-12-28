@@ -33,6 +33,7 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.resultset.DBDResultSetDataUpdater;
 import com.seizia.chromite.model.data.resultset.DataUpdaterJob;
@@ -40,6 +41,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCUnansweredCommitException;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCContentChars;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
@@ -81,8 +83,10 @@ import java.util.EventObject;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 
 /**
  * 결과 집합 하나를 보여 주는 표(SSMS 결과 그리드 하나). 단일 테이블 결과는 편집하고 저장할 수 있다(SSMS "Edit Top 200 Rows").
@@ -272,6 +276,8 @@ import java.util.function.Consumer;
  *   메시지 탭에만 경고가 남았다 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  * - 2026-12-28 키의 열을 읽지 못한 테이블에도 가상 키 단추를 보임. 키 이름이 든 까닭은 길 수 있어 단추 뒤에 둠 (작업 964,
  *   docs/chromite/generic-keys.md)
+ * - 2026-12-28 행 복제와 위·아래 행 값 복사가 메모리에 다 있는 LOB와 기하도 복사하고, 복사하지 못한 칸은 경고 색으로 보이며 값 없이 저장하는
+ *   열을 저장 확인이나 저장 뒤 메시지에 적음 (작업 975, docs/chromite/swing-grid-editing.md "복사하지 못한 값")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -560,6 +566,10 @@ final class ResultSetGrid extends JPanel {
     private ChoiceCellEditor choiceEditor;
     @Nullable
     private String transientStatus;
+    /**
+     * Whether the save asked first: its question named the columns that lack a value in copied rows.
+     */
+    private boolean saveConfirmed;
     /**
      * Why the open cell editor did not take its text. It is true only while that editor is open: the strip shows it
      * until the editor is removed (Enter with a valid value, Esc, focus moving away, the table changing under it).
@@ -922,7 +932,11 @@ final class ResultSetGrid extends JPanel {
      */
     @Nullable
     Data getCopyData() {
-        Map<Long, String> texts = readFullTexts(getSelectedPartialContents());
+        int[] rows = table.getSelectedRows();
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = table.convertRowIndexToModel(rows[i]);
+        }
+        Map<Long, String> texts = readFullTexts(getPartialContents(rows, getSelectedModelColumns()));
         if (texts == null) {
             return null;
         }
@@ -930,26 +944,25 @@ final class ResultSetGrid extends JPanel {
         if (texts.isEmpty()) {
             return current;
         }
-        List<Object[]> rows = new ArrayList<>(current.rows());
+        List<Object[]> copied = new ArrayList<>(current.rows());
         for (Map.Entry<Long, String> text : texts.entrySet()) {
             int row = (int) (text.getKey() >>> 32);
-            if (rows.get(row) == current.rows().get(row)) {
-                rows.set(row, rows.get(row).clone());
+            if (copied.get(row) == current.rows().get(row)) {
+                copied.set(row, copied.get(row).clone());
             }
-            rows.get(row)[(int) (long) text.getKey()] = text.getValue();
+            copied.get(row)[(int) (long) text.getKey()] = text.getValue();
         }
-        return new Data(current.columns(), current.numeric(), rows, current.values(), current.bindings(), current.truncated());
+        return new Data(current.columns(), current.numeric(), copied, current.values(), current.bindings(), current.truncated());
     }
 
     /**
-     * The LOB contents of the selected cells that show only part of their value, by {@link #cellKey}.
+     * The LOB contents of the cells that show only part of their value, by {@link #cellKey}.
      */
     @NotNull
-    private Map<Long, ResultSetCellContent> getSelectedPartialContents() {
+    private Map<Long, ResultSetCellContent> getPartialContents(@NotNull int[] rows, @NotNull int[] columns) {
         Map<Long, ResultSetCellContent> contents = new HashMap<>();
-        for (int viewRow : table.getSelectedRows()) {
-            int row = table.convertRowIndexToModel(viewRow);
-            for (int column : getSelectedModelColumns()) {
+        for (int row : rows) {
+            for (int column : columns) {
                 ResultSetCellContent content = host.getPartialContent(row, column);
                 if (content != null) {
                     contents.put(cellKey(row, column), content);
@@ -965,16 +978,7 @@ final class ResultSetGrid extends JPanel {
      */
     @NotNull
     Map<Long, ResultSetCellContent> getPartialContents() {
-        Map<Long, ResultSetCellContent> contents = new HashMap<>();
-        for (int row = 0; row < gridModel.getRowCount(); row++) {
-            for (int column = 0; column < data.columns().length; column++) {
-                ResultSetCellContent content = host.getPartialContent(row, column);
-                if (content != null) {
-                    contents.put(cellKey(row, column), content);
-                }
-            }
-        }
-        return contents;
+        return getPartialContents(IntStream.range(0, gridModel.getRowCount()).toArray(), IntStream.range(0, data.columns().length).toArray());
     }
 
     /**
@@ -1446,10 +1450,14 @@ final class ResultSetGrid extends JPanel {
         if (selected.length == 0) {
             return;
         }
+        ResultSetEditModel.ReceivedValues received = readReceivedValues(selected, IntStream.range(0, data.columns().length).toArray());
+        if (received == null) {
+            return;
+        }
         int position = table.getSelectionModel().getMaxSelectionIndex() + 1;
         int skipped;
         try {
-            skipped = editModel.duplicateRows(selected, position);
+            skipped = editModel.duplicateRows(selected, position, received);
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(GridEditMessages.gridedit_duplicate_row, EditorMessages.editor_grid_cant_add_row, e);
             return;
@@ -1460,8 +1468,31 @@ final class ResultSetGrid extends JPanel {
         table.changeSelection(position + selected.length - 1, column, false, true);
         table.requestFocusInWindow();
         if (skipped > 0) {
-            setTransientStatus(NLS.bind(GridEditMessages.gridedit_duplicate_lob_skipped, skipped));
+            setTransientStatus(NLS.bind(GridEditMessages.gridedit_duplicate_skipped, skipped));
         }
+    }
+
+    /**
+     * The values of cells whose value the edit model does not hold, from what the result viewer has without the database: a
+     * LOB read whole, also into a local file, and a geometry. Null when the user canceled reading the local files.
+     */
+    @Nullable
+    private ResultSetEditModel.ReceivedValues readReceivedValues(@NotNull int[] rows, @NotNull int[] columns) {
+        Map<Long, String> texts = readFullTexts(getPartialContents(rows, columns));
+        if (texts == null) {
+            return null;
+        }
+        return (row, column) -> {
+            Object value = host.getCellValue(row, column);
+            if (!(value instanceof ResultSetCellContent content)) {
+                return value;
+            }
+            String wholeText = content.isPartial() ? texts.get(cellKey(row, column)) : String.valueOf(editModel.getRow(row).display[column]);
+            DBDContent copy = content.toCopyValue(editModel.getExecutionContext(), wholeText);
+            // As the value panel's text: the handler makes the column's own kind of content of a string (XML, JSON). In a
+            // binary column it would read the string as the hexadecimal digits of bytes
+            return copy instanceof JDBCContentChars && editModel.isTextContentColumn(column) ? copy.getRawValue() : copy;
+        };
     }
 
     /**
@@ -1471,9 +1502,18 @@ final class ResultSetGrid extends JPanel {
         if (editModel == null || !stopEditing()) {
             return;
         }
+        int[] selected = table.getSelectedRows();
+        int[] columns = getSelectedModelColumns();
+        int[] sources = Arrays.stream(selected).map(row -> fromAbove ? row - 1 : row + 1)
+            .filter(row -> row >= 0 && row < editModel.getRowCount()).toArray();
+        ResultSetEditModel.ReceivedValues received = readReceivedValues(sources, columns);
+        if (received == null) {
+            return;
+        }
+        int skipped = 0;
         editModel.beginStep();
         try {
-            editModel.copyFromAdjacent(table.getSelectedRows(), getSelectedModelColumns(), fromAbove);
+            skipped = editModel.copyFromAdjacent(selected, columns, fromAbove, received);
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(fromAbove ? GridEditMessages.gridedit_copy_from_above : GridEditMessages.gridedit_copy_from_below,
                 GridEditMessages.gridedit_cant_copy_values, e);
@@ -1481,6 +1521,9 @@ final class ResultSetGrid extends JPanel {
             editModel.endStep();
         }
         repaintKeepingSelection();
+        if (skipped > 0) {
+            setTransientStatus(NLS.bind(GridEditMessages.gridedit_copy_skipped, skipped));
+        }
     }
 
     private void undo() {
@@ -1731,7 +1774,8 @@ final class ResultSetGrid extends JPanel {
             reportSaveError(tableName, e, ResultSetEditPersister.TransactionMode.NONE, DBDResultSetDataUpdater.FailedSaveRollback.NONE, false);
             return false;
         }
-        if ((preview || isSavePreviewRequired()) && !confirmSave(persister, tableName)) {
+        saveConfirmed = preview || isSavePreviewRequired();
+        if (saveConfirmed && !confirmSave(persister, tableName)) {
             return false;
         }
         long startTime = System.currentTimeMillis();
@@ -1806,6 +1850,10 @@ final class ResultSetGrid extends JPanel {
         String header = NLS.bind(EditorMessages.editor_grid_preview_header, new Object[]{
             container.getName(),
             persister.getInsertCount(), persister.getUpdateCount(), persister.getDeleteCount()});
+        Set<String> notCopied = editModel.getNotCopiedColumns(editModel.getAllRows());
+        if (!notCopied.isEmpty()) {
+            header += "\n" + NLS.bind(GridEditMessages.gridedit_not_copied_columns, String.join(", ", notCopied)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         UndoScriptRow[] undoRow = new UndoScriptRow[1];
         undoRow[0] = new UndoScriptRow(() -> {
             persister.setUndoScript(undoRow[0].isUndoSelected());
@@ -1891,6 +1939,7 @@ final class ResultSetGrid extends JPanel {
             return;
         }
         editModel.setSaving(false);
+        Set<String> notCopied = editModel.getNotCopiedColumns(outcome.executedRows());
         List<ResultSetEditModel.Row> refreshRows = acceptExecuted(outcome);
         Throwable commitError = outcome.commitError();
         SwingIdleTransactionService.FailedCommit failedCommit = outcome.failedCommit();
@@ -1907,6 +1956,7 @@ final class ResultSetGrid extends JPanel {
             if (anySaved) {
                 host.appendMessage(NLS.bind(EditorMessages.editor_grid_saved,
                     new Object[]{tableName, outcome.inserted(), outcome.updated(), outcome.deleted()}));
+                reportNotCopied(notCopied);
             }
             if (outcome.zeroRowChanges() > 0) {
                 host.appendMessage(NLS.bind(EditorMessages.editor_grid_zero_rows, outcome.zeroRowChanges()));
@@ -1936,6 +1986,7 @@ final class ResultSetGrid extends JPanel {
             }
         } else {
             reportSaveError(tableName, error, outcome.transaction(), outcome.rollback(), !outcome.executedRows().isEmpty());
+            reportNotCopied(notCopied);
             reportUndoScript(outcome);
         }
         if (outcome.manualCommit()) {
@@ -1967,6 +2018,15 @@ final class ResultSetGrid extends JPanel {
         host.showMessages();
         transientStatus = NLS.bind(status, getChangeCount());
         updateState();
+    }
+
+    /**
+     * Names the columns that copied rows were saved without, unless the question before the save did.
+     */
+    private void reportNotCopied(@NotNull Set<String> columns) {
+        if (!saveConfirmed && !columns.isEmpty()) {
+            host.appendMessage(NLS.bind(GridEditMessages.gridedit_not_copied_columns, String.join(", ", columns))); //$NON-NLS-1$
+        }
     }
 
     private void reportUndoScript(@NotNull ResultSetEditPersister.Outcome outcome) {
@@ -2046,8 +2106,10 @@ final class ResultSetGrid extends JPanel {
         @NotNull Throwable error
     ) {
         editModel.setSaving(false);
+        Set<String> notCopied = editModel.getNotCopiedColumns(outcome.executedRows());
         acceptExecuted(outcome);
         reportSaveError(tableName, error, outcome.transaction(), outcome.rollback(), !outcome.executedRows().isEmpty());
+        reportNotCopied(notCopied);
     }
 
     /**
@@ -3195,10 +3257,13 @@ final class ResultSetGrid extends JPanel {
                 font = font.deriveFont(Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON));
             }
             setFont(font);
+            boolean notCopied = editRow != null && editRow.isNotCopied(modelColumn);
+            setToolTipText(notCopied ? GridEditMessages.gridedit_not_copied : null);
             if (!isSelected) {
                 // setForeground/setBackground also become the renderer's defaults, so every cell sets them. A LOB cell
                 // that does not show its whole value is a link (the app's link color, as the status line's links)
-                setForeground(isNull ? UIManager.getColor("Chromite.secondaryForeground") //$NON-NLS-1$
+                setForeground(notCopied ? UIManager.getColor("Chromite.status.warningForeground") //$NON-NLS-1$
+                    : isNull ? UIManager.getColor("Chromite.secondaryForeground") //$NON-NLS-1$
                     : isContentLink(row, column) ? UIManager.getColor("Component.linkColor") : table.getForeground()); //$NON-NLS-1$
                 Color changeColor = editRow == null ? null : getChangeColor(editRow, modelColumn);
                 setBackground(getRowBackground(table, row, changeColor));

@@ -77,6 +77,7 @@ import java.nio.file.Path;
  * - 2026-12-17 복사한 문장의 값({@link #toCopyValue}): Copy As SQL이 LOB·이진 칸을 SQL 만들기와 같은 리터럴로 쓰되 DB를 읽지 않음.
  *   DB만 가진 LOB는 null (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  * - 2026-12-21 값 패널이 읽는 LOB 글({@link #MAX_LOAD_SIZE}자)과 칸의 앞부분({@link #readPreview})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음: 자른 곳 뒤 한 자를 더 읽어 정함(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-28 {@link #toCopyValue}를 행 복제와 위·아래 행 값 복사도 씀 (작업 975, docs/chromite/swing-grid-editing.md "복사하지 못한 값")
  */
 final class ResultSetCellContent {
 
@@ -379,7 +380,8 @@ final class ResultSetCellContent {
     }
 
     /**
-     * The content as a value of a copied statement (Copy As SQL INSERT, SQL IN, EDT), made without the database: the
+     * The content as a value of a copied statement (Copy As SQL INSERT, SQL IN, EDT) or a copied cell (Duplicate Row, Copy
+     * from Row Above), an object of its own made without the database: the
      * text or bytes read already (by the driver, the model or the value panel), or for text {@code wholeText}, the
      * cell's copied text when it is the whole value. Null when only the database has the content (a LOB not read, or
      * read in part): reading it would use the user's session for a copy.
