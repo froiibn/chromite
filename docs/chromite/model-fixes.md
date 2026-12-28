@@ -4028,6 +4028,16 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 남은 것
   - `sql_mode`에 `NO_BACKSLASH_ESCAPES`가 있으면 역슬래시가 든 기본값이 달라질 수 있다. 생성 열은 저장하기 전에 거절하지만 기본값은 확인하지 않는다.
 
+## MySQL·MariaDB 데이터베이스의 문자 집합이 비는 문제 (2026-12-29, 작업 1179)
+
+- 증상: 데이터베이스의 테이블을 한꺼번에 읽은 뒤(테이블 복사의 원본, 스키마 비교 등) 그 데이터베이스의 문자 집합과 정렬 규칙이 빈 칸으로 보였다. 앱이 만드는 새 테이블의 문장에서도
+  `DEFAULT CHARSET=… COLLATE=…`이 빠졌다. 다시 연결하면 돌아왔다. 26.5.0까지의 앱에 있다.
+- 새 테이블이 잘못 만들어지지는 않았다. 절이 없으면 서버가 데이터베이스의 기본값을 쓰고, 빠진 절도 그 값이다.
+- 원인: `MySQLCatalog.cacheTablesAdditionalInfo`는 `SHOW TABLE STATUS`로 테이블들의 정보를 읽는데, 끝나면 데이터베이스의 정보(`additionalInfo`)를 읽은 것으로 표시했다.
+  데이터베이스의 정보는 그 문장에 없어서 비어 있었고, 표시 때문에 다시 읽지 않았다.
+- 고침: 그 표시를 지웠다. 테이블마다의 표시는 `MySQLTable.fetchAdditionalInfo`가 따로 한다.
+- 확인: MySQL 8.4와 MariaDB 11.8에서, 데이터베이스를 원본으로 복사한 뒤의 문자 집합과 새 테이블의 문장을 고치기 전과 뒤에 봤다(뒤는 MySQL).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4570,3 +4580,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 2026-12-28 "MySQL·MariaDB 열의 기본값"(작업 1102, `chromite/task-1102-not-null-default`): MariaDB에서 기본값이 없는 열을 NOT NULL로 바꿀 수 있음. 열의 다른 속성을
   고쳐도 글자 `'NULL'`과 식 기본값이 그대로임. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB 열의 속성, 테이블 디자이너, 열 만들기와 이름 바꾸기, 스키마 비교의 결과와 스크립트
+- 2026-12-29 데이터베이스의 테이블을 한꺼번에 읽은 뒤에도 MySQL·MariaDB 데이터베이스의 문자 집합과 정렬 규칙을 읽음(작업 1179, `chromite/task-1179-mysql-family-types`, 위 "MySQL·MariaDB
+  데이터베이스의 문자 집합이 비는 문제"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL 계열 데이터베이스의 속성, 새 테이블의 문장

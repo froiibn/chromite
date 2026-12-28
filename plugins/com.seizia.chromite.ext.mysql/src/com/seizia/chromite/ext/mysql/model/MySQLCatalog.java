@@ -75,6 +75,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   테이블 없이 남아 Schema Compare가 대상의 키를 지웠다 (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  * - 2026-12-28 {@link TableCache}: 목록과 함께 테이블마다 만든 시각({@code CREATE_TIME})을 읽음. 객체 번호가 없어, 이름을 넘겨받은 다른 테이블을
  *   삭제할 수 있었다 (작업 1112, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
+ * - 2026-12-29 {@link #cacheTablesAdditionalInfo}: 테이블의 상태를 읽고 데이터베이스의 정보까지 읽은 것으로 표시하지 않음. 그 뒤로 데이터베이스의 문자 집합과
+ *   정렬 규칙이 빈 칸으로 보였다 (작업 1179, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스의 문자 집합이 비는 문제")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -493,7 +495,6 @@ public class MySQLCatalog implements
                             t.fetchAdditionalInfo(dbResult);
                         }
                     }
-                    additionalInfo.loaded = true;
                 }
             } catch (SQLException e) {
                 throw new DBCException(e, session.getExecutionContext());
