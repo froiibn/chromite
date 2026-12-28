@@ -138,13 +138,51 @@ SWT 명령과 단축키(`ui.editors.data/plugin.xml`, 기준 커밋 `263b8ddb45`
 
 | 명령 | 단축키 | 동작 |
 |---|---|---|
-| 행 복제 | Ctrl+Alt+Insert | 고른 행의 사본을 아래에 새 행으로 더함. 값은 값 처리기로 복사(`getValueFromObject(…, copy=true)`), 의사·자동 생성 열은 새 행 값. 읽지 않은 LOB는 비워 두고 몇 개인지 상태 줄에 알림 |
-| 위 행 값 복사 / 아래 행 값 복사 | Ctrl+D / Ctrl+Alt+D (macOS ⌘D / ⇧⌘D) | SWT `copyRowValues`와 같은 규칙: 한 행이면 이웃 행, 이어진 여러 행이면 그 묶음의 첫(위)·마지막(아래) 행의 값. 고른 열만 |
+| 행 복제 | Ctrl+Alt+Insert | 고른 행의 사본을 아래에 새 행으로 더함. 값은 값 처리기로 복사(`getValueFromObject(…, copy=true)`), 의사·자동 생성 열은 새 행 값. 앱이 다 가지고 있지 않은 값은 비워 두고 표시한다(아래 "복사하지 못한 값") |
+| 위 행 값 복사 / 아래 행 값 복사 | Ctrl+D / Ctrl+Alt+D (macOS ⌘D / ⇧⌘D) | SWT `copyRowValues`와 같은 규칙: 한 행이면 이웃 행, 이어진 여러 행이면 그 묶음의 첫(위)·마지막(아래) 행의 값. 고른 열만. 건너뛴 칸 수를 상태 줄에 알림 |
 | 기본값으로 설정 | Ctrl+Backspace | 값 처리기의 기본값(`DBDValueDefaultGenerator`: 날짜는 지금, 숫자 0, 불리언 false, 문자열 빈 값). DB의 DEFAULT가 아니다(SWT와 같음) |
 | 셀 되돌리기 | (메뉴만) | DB에서 읽은 값으로. SWT의 Esc는 표에서 셀 편집 취소 키라 쓰지 않았다 |
 | 실행 취소 / 다시 실행 | Ctrl+Z / Ctrl+Y (macOS ⌘Z / ⇧⌘Z) | 셀 값 변경만(SWT `ResultSetUndoRedoManager`와 같음). 한 동작(붙여넣기, NULL로, 위 행 값 복사…)은 한 번에. 기록 200단계(SWT 기본). 저장·취소하면 기록을 지움 |
 
 - 행 추가·삭제는 실행 취소 대상이 아니다(SWT와 같음). 지운 새 행이나 삭제 표시된 행의 변경은 되돌릴 때 건너뛴다.
+
+### 복사하지 못한 값 (2026-12-28, 작업 975)
+
+**문제.** 행을 복제하면 `json`, `jsonb`, `xml`, `bytea`, `BLOB`, `VARBINARY`, `RAW`, 기하 값의 칸이 사본에서 NULL이 되었다. 저장은 "저장했습니다"로 끝나고, 그 열에 값이 없다는 글은
+복제할 때 상태 줄에 잠깐 보인 것뿐이었다. 위·아래 행 값 복사는 그런 칸을 말없이 건너뛰었다.
+
+**원인.** 수신기는 LOB·이진·기하 값을 표시 글자로 바꾸고 값 객체를 놓아 주므로, 편집 모델의 행에는 값이 없다("읽지 않은 값"). 복제는 행의 값만 보았다. 그러나 그 값의 대부분은 결과 뷰어가
+다 가지고 있다: 드라이버가 통째로 준 바이트와 글자, 모델이 로컬 임시 파일에 읽은 LOB, 값 패널이 읽은 내용, 기하 값.
+
+**규칙.**
+
+- 앱이 값 전체를 가지고 있으면 그것으로 **새 값 객체**를 만들어 복사한다(`ResultSetGrid.readReceivedValues`, `ResultSetCellContent.toCopyValue`). 원래 행을 고치거나 새로 고치거나 지워도 사본은 바뀌지
+  않는다. 서버에서 다시 읽지 않는다.
+- 읽기 한도에서 잘린 값과 서버만 가진 값(읽지 않은 `[BLOB]`, `[CLOB]`, `[XML]`)은 복사하지 않는다. 사본의 그 칸은 NULL이고, 글자를 경고 색으로 그리며 "복사하지 않은 값"이라는 도구 설명이 붙는다.
+  값 패널에서 그 값을 먼저 읽었으면 복사된다.
+- 표시는 사용자가 그 칸에 값을 넣으면 사라진다. 사용자가 친 NULL도 값이다. 실행 취소와 셀 되돌리기는 표시를 되살리고, 표시가 있는 행을 다시 복제하면 표시도 따라간다.
+- 저장 확인 창이 뜨면 그 창에 열 이름을 적고, 확인 없이 저장하면 저장 뒤의 메시지에 적는다. 새로 묻지 않는다. INSERT는 값이 없는 열을 빼므로 그 열에는 DB의 기본값이나 NULL이 들어간다.
+  그래서 "NULL로 저장"이 아니라 "값이 없는 열"이라고 쓴다.
+- 앱이 계산하는 가상 열과 DB가 만드는 열(생성 열, 자동 증가)은 세지 않는다. 복사하지 않아도 잃는 것이 없다.
+- 위·아래 행 값 복사는 복사하지 못한 칸과 고칠 수 없는 칸(기하 값)을 건너뛰고 몇 개인지 상태 줄에 쓴다. 대상 칸의 값은 그대로다.
+- 글자 내용은 글자로, 이진 내용은 바이트로 값 처리기에 넘긴다. 이진 열의 처리기는 글자를 16진수로 읽기 때문이다. SQLite의 `BLOB` 열에 든 글자와 수도 저장된 형식 그대로 복사된다.
+- 저장한 새 행은 모든 값을 앱이 보냈으므로 "아는 값"이 된다. 저장한 사본을 곧바로 다시 복제해도 값이 남는다.
+
+| 열 | 전 | 후 |
+|---|---|---|
+| PostgreSQL `json`, `jsonb`, `bytea` | NULL | 복사 |
+| PostgreSQL `xml` | NULL, 저장 뒤 알림 없음 | 값 패널에서 읽었으면 복사, 아니면 표시하고 열 이름을 알림 |
+| MySQL·MariaDB `json`, `BLOB`, `VARBINARY`, `GEOMETRY` | NULL | 복사(SRID도 같음) |
+| SQL Server `varbinary`, `varbinary(max)`, `xml`, `hierarchyid`, `image` | NULL | 복사 |
+| Oracle `RAW`, `CLOB`(임시 파일에 읽은 40,000자 포함) | NULL | 복사 |
+| Oracle `BLOB`, 120만 자 `CLOB` | NULL, 저장 뒤 알림 없음 | `BLOB`은 값 패널에서 읽었으면 복사. 아니면 표시하고 열 이름을 알림 |
+| SQLite 기하 값 | NULL | 복사 |
+| SQLite `BLOB`(이진 값, 수, 글자) | 재지 않음 | 복사(저장된 형식도 같음) |
+
+**남은 점.**
+
+- SQL Server `geometry`·`geography`가 든 새 행은 전과 같이 저장되지 않는다("binding not supported", 저장 전체를 롤백). 드라이버에 넘기는 방식의 문제로, 복제와 관계없다.
+- Oracle `XMLTYPE` 열은 데이터 사전이 가상 열이라고 답해서 앱이 생성 열로 다룬다. 그래서 고칠 수 없고 INSERT에도 들어가지 않으며, 여기서도 세지 않는다. 복제한 행의 그 칸은 알림 없이 비어 있다.
 
 ### 붙여넣기 (B-R16)
 
@@ -1498,3 +1536,6 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
   `SQLResultColumnOrigins`, `ResultColumnTables`(새로 만듦), `DBExecUtils.bindAttributes`, `DBDAttributeBinding`, `DBDRowIdentifier`. 쓰는 곳이 없던 `SQLSelectItem`과
   `SQLQuery.getSelectItem*`을 지움. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 쿼리 결과 편집·삭제·행 복제, 되돌리기 스크립트, SQL 생성, Copy As SQL INSERT,
   결과 표의 필터와 정렬, 참조된 행 열기, 쿼리 결과의 데이터 전송(새 테이블의 열 형식)
+- 2026-12-28 작업 975(`chromite/task-975-duplicate-values`): 행 복제와 위·아래 행 값 복사가 앱이 다 가지고 있는 LOB·이진·기하 값을 복사하고, 복사하지 못한 칸을 표시해 저장할 때 열 이름을 알림
+  ("복사하지 못한 값"). `ResultSetEditModel`, `ResultSetGrid`, `ResultSetCellContent`, `GridEditMessages`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 행 복제, 위·아래 행 값 복사,
+  새 행의 저장과 저장 뒤 새로 고침, 저장 확인 창
