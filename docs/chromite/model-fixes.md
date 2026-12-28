@@ -2980,6 +2980,22 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   TXT도 되었다: 그 드라이버의 값은 행을 읽을 때 메모리에 있다.
 - 확인: 마법사와 저장된 작업이 함께 쓰는 `DTTaskHandlerTransfer`로 4행과 250행(120,000바이트 값, NULL 포함)을 새 연결과 있던 연결로 내보냈다.
 
+## 내보내기가 LOB 값을 놓는 때 (2026-12-28, 작업 1016)
+
+- 증상: `content.memory.maxsize`(10,000바이트) 이상인 LOB 값마다 임시 파일이 하나씩 남았다. 앱을 끝낼 때까지 디스크를 차지한다.
+  - LOB을 "파일로 저장"할 때의 이진 값.
+  - 내보내지 않기로 한 `CLOB` 열. 글 LOB은 행을 읽을 때 미리 읽는다(`content.cache.clob`, 기본 켜짐).
+  - 행을 쓰다 실패하거나 파일로 저장하다 취소한 내보내기.
+- 증상: 다른 열의 LOB 값을 그대로 쓰는 가상 열은 알림 없이 NULL이나 빈 칸으로 나갔다. 형식은 칸을 쓰고 그 값을 놓는데, 두 열의 값이 같은 객체다. 메모리에 있는 값(PostgreSQL `bytea`, SQLite)은 놓아도 남아서 맞게 나갔다.
+- 원인: 값을 놓는 것은 형식(`DataExporter…`)뿐이었고, `StreamTransferConsumer`가 형식에 넘기지 않은 값은 아무도 놓지 않았다.
+- 고침:
+  - `StreamTransferConsumer.fetchRow`는 행에서 읽은 LOB 값을 모아 두고, 형식에 넘기지 않은 값을 행을 쓴 뒤에 놓는다. 행이 실패하면 모두 놓는다. 넘긴 값은 전처럼 형식이 놓는다: TXT는 여러 행을 모아 나중에 쓴다.
+  - 한 행의 두 열이 같은 값이면 둘째 열에는 사본(`cloneValue`)을 넘긴다.
+  - SQL 형식은 쓰지 않는 열(생성된 열, 가상 열)의 값도 놓는다.
+- 결과 표의 값: 로컬 결과 집합(`DBCResultSet.FEATURE_NAME_LOCAL`)의 값은 그것을 채운 쪽의 것이라 놓지 않는다(`DTUtils.closeContents`). TXT 형식만 놓고 있어서 함께 고쳤다. "가져온 행 내보내기"는 DB에서
+  읽어야 하는 LOB 값 객체를 넘기지 않으므로(`ResultSetFetchedRows`) 앱에서 드러난 적은 없다.
+- 확인: Oracle(`BLOB`, `CLOB`)과, 값이 메모리에 있는 PostgreSQL, SQLite.
+
 ## Informix 루틴의 종류 (2026-12-21, 결함 675)
 
 결함 671 검토에서 코드로 본 것(`chromite/defect-675-informix-routine-kind`). Informix 루틴 지우기는 결함 657부터 `sysprocedures` 행의 인수 형식
@@ -4461,6 +4477,8 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   못함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Exasol 실행 계획, Altibase 계열의 예상 계획과 실제 계획.
 - 2026-12-27 "취소되거나 실패한 계획의 세션 설정"에 Oracle을 더함(작업 927, `chromite/task-927-oracle-statistics-level`): `statistics_level`을 켜기가 실패해도 되돌림. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: Oracle 실제 계획.
+- 2026-12-28 "내보내기가 LOB 값을 놓는 때"(작업 1016, `chromite/task-1016-lob-temp-files`): 파일 내보내기가 큰 LOB 값의 임시 파일을 남기지 않고, 다른 열의 LOB 값을 쓰는 가상 열이 비지 않음.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: LOB 열이 있는 파일 내보내기(모든 형식)
 - 2026-12-28 "TXT 내보내기의 이진 LOB을 읽는 때"(작업 1005, `chromite/task-1005-txt-lob`): Oracle `BLOB`이 있는 테이블의 TXT 내보내기가 실패하지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: TXT 내보내기
 - 2026-12-28 PostgreSQL 기존 열의 정렬 규칙을 바꾸는 문장을 만들고, 형식을 바꿀 때 정렬 규칙을 지킴(작업 884, `chromite/task-884-compare-column-collation`). "남긴 것"에서
   지움. 회귀 테스트는 실행하지 않았다.

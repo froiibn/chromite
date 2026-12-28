@@ -61,6 +61,7 @@ import java.util.Map;
  *   설정의 내보내기가 ORA-54013으로 실패했다. 옵션을 켜면 전과 같음 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
  * - 2026-12-27 Chromite: LOB 값을 쓰다 난 오류를 로그로만 남기지 않고 내보내기의 오류로 냄. 값이 빠진 INSERT 문장이 성공한 파일에 남았다
  *   (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ * - 2026-12-28 Chromite: 쓰지 않는 열의 LOB 값도 놓음 (작업 1016, docs/chromite/model-fixes.md "내보내기가 LOB 값을 놓는 때")
  */
 public class DataExporterSQL extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -315,6 +316,9 @@ public class DataExporterSQL extends StreamExporterAbstract implements IAppendab
         for (int i = 0; i < columnsSize; i++) {
             DBDAttributeBinding column = columns[i];
             if (isSkipColumn(column)) {
+                if (row[i] instanceof DBDContent content) {
+                    DTUtils.closeContents(resultSet, content);
+                }
                 continue;
             }
 

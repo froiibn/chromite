@@ -58,6 +58,7 @@ import com.seizia.chromite.tools.transfer.stream.StreamConsumerSettings.DataFile
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
+import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.Base64;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
@@ -93,6 +94,8 @@ import java.util.zip.ZipOutputStream;
  *   값(NULL로 씀), 결과 집합이 없는 문장이 성공으로 끝났고, 실패한 덮어쓰기가 있던 파일을 없앴다. 저장된 작업은 폴더에 쓸 수 없으면 대체
  *   폴더에 쓰지 않고 실패함. 같은 내보내기의 다른 원본이 쓰는 이름은 쓰지 않음 (작업 892,
  *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ * - 2026-12-28 형식에 넘기지 않은 LOB 값(파일로 뺀 값, 내보내지 않는 열, 실패한 행)을 놓음. 임시 파일이 남았다. 두 열이 같은 값이면 둘째 열은
+ *   사본을 씀: 첫 열을 쓰고 놓아서 둘째가 NULL이나 빈 칸이 되었다 (작업 1016, docs/chromite/model-fixes.md "내보내기가 LOB 값을 놓는 때")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -226,6 +229,9 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
     @Override
     public void fetchRow(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBCException {
         fetchedRows++;
+        Object[] targetRow = new Object[columnBindings.length];
+        List<DBDContent> contents = new ArrayList<>();
+        boolean exported = false;
         try {
             if (statStream != null) {
                 // The writer hides write errors: stop at the first one, not after the last row
@@ -244,15 +250,15 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
             }
 
             // Get values
-            Object[] srcRow = fetchRow(session, resultSet, columnMetas);
-            Object[] targetRow;
-            targetRow = new Object[columnBindings.length];
+            Object[] srcRow = fetchRow(session, resultSet, columnMetas, contents);
             for (int i = 0; i < columnBindings.length; i++) {
                 DBDAttributeBinding column = columnBindings[i];
                 Object value = DBUtils.getAttributeValue(column, columnMetas, srcRow);
-                if (value instanceof DBDContent) {
+                if (value instanceof DBDContent content) {
+                    // It can also be a part of a structure
+                    contents.add(content);
                     // Check for binary type export
-                    if (!ContentUtils.isTextContent((DBDContent) value)) {
+                    if (!ContentUtils.isTextContent(content)) {
                         switch (settings.getLobExtractType()) {
                             case SKIP:
                                 // Set it it null
@@ -264,16 +270,24 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                             case FILES:
                                 if (!settings.isOutputClipboard()) {
                                     // Save content to file and pass file reference to exporter
-                                    value = saveContentToFile(session.getProgressMonitor(), (DBDContent) value);
+                                    value = saveContentToFile(session.getProgressMonitor(), content);
                                 }
                                 break;
                         }
+                    }
+                    if (value == content && ArrayUtils.containsRef(targetRow, content) && DTUtils.ownsContents(resultSet)
+                        && content instanceof DBDValueCloneable cloneable
+                    ) {
+                        // A virtual column can have the value of another column. The exporter releases each value it has written
+                        value = cloneable.cloneValue(session.getProgressMonitor());
+                        contents.add((DBDContent) value);
                     }
                 }
                 targetRow[i] = value;
             }
             // Export row
             processor.exportRow(session, resultSet, targetRow);
+            exported = true;
             firstRow = false;
         } catch (DBCException e) {
             throw e;
@@ -284,6 +298,13 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
             throw new DBCException("IO error", e);
         } catch (Throwable e) {
             throw new DBCException("Error while exporting table row", e);
+        } finally {
+            for (DBDContent content : contents) {
+                // The exporter releases what it got, maybe later (it can write several rows at once)
+                if (!exported || !ArrayUtils.containsRef(targetRow, content)) {
+                    DTUtils.closeContents(resultSet, content);
+                }
+            }
         }
     }
 
@@ -1167,7 +1188,8 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
     private Object[] fetchRow(
         @NotNull DBCSession session,
         @NotNull DBCResultSet resultSet,
-        @NotNull DBDAttributeBinding[] attributes
+        @NotNull DBDAttributeBinding[] attributes,
+        @NotNull List<DBDContent> contents
     ) throws DBCException {
         int columnCount = attributes.length; // Column count without virtual columns
 
@@ -1182,6 +1204,9 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                 row[i] = attribute.getValueHandler().fetchValueObject(session, resultSet, metaAttr, attribute.getOrdinalPosition());
             } catch (Exception e) {
                 throw createReadError(session, metaAttr, e);
+            }
+            if (row[i] instanceof DBDContent content) {
+                contents.add(content);
             }
         }
         return row;

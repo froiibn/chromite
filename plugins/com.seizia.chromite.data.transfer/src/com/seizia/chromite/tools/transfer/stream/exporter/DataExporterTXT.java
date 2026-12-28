@@ -29,6 +29,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.stream.IAppendableDataExporter;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
 import com.seizia.chromite.utils.ContentUtils;
@@ -76,6 +77,8 @@ import java.util.Map;
  *   (결함 673, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB 열 너비와 LOB 글의 역슬래시")
  * - 2026-12-28 Chromite: 이진 LOB을 행을 받을 때 읽음. 마지막 묶음은 연결을 닫은 뒤에 쓰여 Oracle BLOB이 있는 테이블의 내보내기가 ORA-17008로
  *   실패했다. 쓰지 못한 행의 내용도 놓음({@link #dispose}) (작업 1005, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB을 읽는 때")
+ * - 2026-12-28 Chromite: 결과 표가 가진 값(로컬 결과 집합)은 다른 형식처럼 놓지 않음 (작업 1016, docs/chromite/model-fixes.md
+ *   "내보내기가 LOB 값을 놓는 때")
  */
 public class DataExporterTXT extends StreamExporterAbstract implements IAppendableDataExporter {
     
@@ -124,17 +127,13 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
             if (cs == null) {
                 return this.append(cutToMaxColumnSize(getNullString()));
             } else {
-                try {
-                    this.append(RAW_BLOB_OPEN);
-                    // flush the buffered row to the writer before the binary text, which goes to the writer directly
-                    this.flush();
-                    TextLengthWriter binaryText = new TextLengthWriter(writer);
-                    getSite().writeBinaryText(cs, binaryText);
-                    this.append(RAW_BLOB_CLOSE);
-                    return getRawBlobLength(binaryText.length);
-                } finally {
-                    cs.release();
-                }
+                this.append(RAW_BLOB_OPEN);
+                // flush the buffered row to the writer before the binary text, which goes to the writer directly
+                this.flush();
+                TextLengthWriter binaryText = new TextLengthWriter(writer);
+                getSite().writeBinaryText(cs, binaryText);
+                this.append(RAW_BLOB_CLOSE);
+                return getRawBlobLength(binaryText.length);
             }
         }
     }
@@ -165,10 +164,18 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
     }
     
     private class CellContentValue implements CellValue {
-        public final DBDContent content;
+        private final DBDContent content;
+        private final boolean owned;
 
-        public CellContentValue(DBDContent content) {
+        public CellContentValue(DBDContent content, boolean owned) {
             this.content = content;
+            this.owned = owned;
+        }
+
+        private void release() {
+            if (owned) {
+                content.release();
+            }
         }
         
         /**
@@ -192,7 +199,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
             try {
                 return target.append(content);
             } finally {
-                content.release();
+                release();
             }
         }
     }
@@ -325,7 +332,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                 DBDContent content = (DBDContent) row[index];
                 if (DBUtils.isNullValue(content)) {
                     // Checked before the contents are read: a null LOB may still give empty contents
-                    content.release();
+                    DTUtils.closeContents(resultSet, content);
                     values[index] = new CellTextValue(cutToMaxColumnSize(getNullString()));
                 } else if (ContentUtils.isTextContent(content)) {
                     try {
@@ -333,13 +340,13 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                         String cell = cs == null ? getNullString() : stringifyContent(cs.getContentReader());
                         values[index] = new CellTextValue(cutToMaxColumnSize(cell));
                     } finally {
-                        content.release();
+                        DTUtils.closeContents(resultSet, content);
                     }
                 } else {
                     // Read while the row is current: the batch is written after later rows were read or the connection was
                     // closed, when a driver no longer gives the contents of a LOB (Oracle)
                     content.getContents(session.getProgressMonitor());
-                    values[index] = new CellContentValue(content);
+                    values[index] = new CellContentValue(content, DTUtils.ownsContents(resultSet));
                 }
             } else {
                 values[index] = new CellTextValue(cutToMaxColumnSize(getCellString(columns[index], row[index])));
@@ -432,7 +439,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
             for (CellValue[] row : batchQueue) {
                 for (CellValue value : row) {
                     if (value instanceof CellContentValue contentValue) {
-                        contentValue.content.release();
+                        contentValue.release();
                     }
                 }
             }
