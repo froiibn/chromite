@@ -1484,7 +1484,7 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
   (SELECT … FOR UPDATE의 잠금, PostgreSQL·MySQL SELECT의 테이블 잠금은 묻고, SQL Server의 쥔 것 없는 SELECT는 묻지 않는다, [idle-transactions.md](idle-transactions.md) "트랜잭션 상태").
 3. 창이 세션을 함께 쓰면(쿼리 창마다 별도 연결이 꺼졌거나 "단일 연결") "PG test의 쿼리 창들이 한 세션을 함께 씁니다(SQLQuery1.sql, SQLQuery2.sql). 커밋 방식이 그 창 모두에서 바뀝니다"를 알린다. 열린 트랜잭션 질문이 있으면 그 질문에 넣고, 없으면 **…으로 바꾸기 / 취소**(취소 기본)로 묻는다. 자기 세션이면 자동 → 수동은 묻지 않는다.
 4. 진행 대화상자(`ProgressDialog.runTask`)의 작업 스레드에서 다시 확인한다: 그 세션에서 문장이나 `DataSourceJob`이 돌고 있으면 아무것도 하지 않고 "세션에서 문장이 실행 중입니다…"를 알린다. 질문 뒤 트랜잭션이 바뀌었거나(시작 시각) 묻지 않았는데 트랜잭션이 생겼으면(함께 쓰는 다른 창) "질문한 뒤 세션의 트랜잭션이 바뀌었습니다… 커밋, 롤백, 전환 모두 하지 않았습니다"를 알린다.
-5. 답에 따라 UTIL 세션으로 `commit`/`rollback`을 먼저 하고 `DBCTransactionManager.setAutoCommit`을 부른다. 실패하면 오류 대화상자(창과 연결 이름, 원인). 끝나면 창이 실제 방식을 다시 읽는다. 함께 쓰는 다른 창은 1초마다의 쿼리 관리자 상태 읽기가 방식 변화를 보고 다시 읽는다(`refreshOpenTransaction`).
+5. 답에 따라 UTIL 세션으로 `IdleTransactionMonitor.commitOrRollback`을 먼저 하고 `DBCTransactionManager.setAutoCommit`을 부른다. 실패하면 오류 대화상자(창과 연결 이름, 원인). 끝나면 창이 실제 방식을 다시 읽는다. 함께 쓰는 다른 창은 1초마다의 쿼리 관리자 상태 읽기가 방식 변화를 보고 다시 읽는다(`refreshOpenTransaction`).
 
 ### 실패한 전환 (2026-12-26, 작업 748)
 
@@ -1741,12 +1741,58 @@ Oracle은 3초에 취소 요청을 받았지만 `DBMS_SESSION.SLEEP`이 끝날 �
 - 자동 커밋으로 되돌릴 때의 트랜잭션 끝 한 행(`setAutoCommit`)은 전후 같다.
 - 실패하거나 중지한 COMMIT/ROLLBACK 문장 뒤의 끝내기가 없어진 것은 코드로만 확인했다(실행해 보지 않음).
 
-### 같은 원인, 남은 것 (보고만)
+### 중첩 트랜잭션의 커밋 (2026-12-28, `chromite/nested-commit`)
 
-SQL Server에서 `INSERT`, `BEGIN TRAN`(`@@TRANCOUNT` 2), `INSERT` 뒤 입력한 `COMMIT`은 서버에서 안쪽 하나를 끝내고, 트랜잭션 관리자의 JDBC `commit()`
-(드라이버의 `IF @@TRANCOUNT > 0 COMMIT TRAN`)이 바깥까지 커밋한다(`@@TRANCOUNT` 0, 두 행 모두 커밋). 고친 뒤에도 JDBC 호출 하나가 남으므로 같다. 끝내기는
-아래 "드라이버가 뒤따르는 커밋·롤백을 거절할 때"부터 문장이 끝냈다는 알림(`transactionEndedByStatement`)으로 하지만, 받아들이는 드라이버에는 전과 같은
-JDBC `commit()`을 보내므로 이것도 같다.
+SQL Server의 `COMMIT`은 `@@TRANCOUNT`를 하나만 줄인다. 트랜잭션 안에서 `BEGIN TRAN`을 하면(수동 커밋에서는 처음의 `BEGIN TRAN`도) 2가 되고, 한 번의
+`COMMIT` 뒤에 바깥 트랜잭션이 남는다. 앱이 이것을 놓친 곳:
+
+- **메뉴로 고른 커밋이 하나만 끝냄.** 수동 커밋의 저장하고 커밋과, "커밋하고 바꾸기"(커밋 방식, 격리 수준)가 트랜잭션 관리자의 커밋을 한 번만 불렀다.
+  격자는 "변경 내용을 커밋했습니다"라고 했지만 행은 바깥 트랜잭션에 남아, 뒤의 Roll Back이 되돌렸다. 자동 커밋에서 입력한 `BEGIN TRAN` 뒤에 격리 수준을
+  바꾸며 커밋을 고르면 아무것도 커밋되지 않았다. 자동 커밋에서는 드라이버의 `commit()`이 아무것도 보내지 않는다.
+- **입력한 커밋이 둘을 끝냄.** 수동 커밋에서 `COMMIT` 문장 뒤에 앱이 드라이버의 `commit()`(`IF @@TRANCOUNT > 0 COMMIT TRAN`)을 더 불러, 사용자가 커밋하지 않은
+  바깥 트랜잭션까지 묻지 않고 커밋했다.
+- **SQL Server Agent의 변경이 사라짐.** 작업·일정·경고의 저장(`SQLServerAgentManager.execute`)은 자기 세션에서 `BEGIN TRANSACTION`과 `COMMIT TRANSACTION`을 보낸다.
+  기본이 수동 커밋인 연결에서는 그 `BEGIN TRANSACTION`이 둘째 단계라, 적용했다고 알린 변경이 세션을 닫을 때 롤백됐다.
+
+규칙:
+
+| 커밋 | 끝내는 것 | 코드 |
+|---|---|---|
+| 앱의 명령으로 고른 커밋 | 트랜잭션 전체 | `IdleTransactionMonitor.commitOrRollback`: SQL Server에서는 트랜잭션이 없다고 답할 때까지 되풀이 |
+| SQL Server Agent의 변경 | 트랜잭션 전체(그 세션에는 앱의 문장만 있음) | `WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION` |
+| 입력한 `COMMIT` | 그 문장이 끝낸 단계 하나 | `JDBCExecutionContext.transactionEndedByStatement`: 드라이버의 커밋을 보내지 않고 서버에 물음 |
+
+- 커밋 뒤에 트랜잭션이 남을 수 있는 DB인지는 한곳(`JDBCTransactionProbe.commitMayLeaveTransaction`)에서 정하고 위의 두 커밋이 함께 쓴다. SQL Server만 그렇다.
+  - 다른 DB는 오류 없는 커밋이 트랜잭션 전체를 끝낸다. 되풀이하지 않고 답도 기다리지 않는다. 확인 질의가 늘 실패하는 서버(Oracle에서 `DBMS_TRANSACTION`의
+    실행 권한이 없을 때 등)에서도 저장하고 커밋은 커밋했다고 한다. 창들이 세션을 함께 쓰면 커밋과 확인 사이에 다른 창의 문장이 새 트랜잭션을 시작할 수 있다. 되풀이하면
+    그것까지 묻지 않고 커밋한다.
+  - SQL Server에서는 `commitOrRollback`이 트랜잭션이 끝났다고 답했는지 돌려준다. 저장하고 커밋은 그때만 커밋했다고 한다. 답이 없으면 한 번 더 묻고, 그래도 모르면
+    "커밋이 실패한 저장하고 커밋"과 같은 글로 알린다(swing-grid-editing.md).
+- 입력한 `COMMIT` 뒤의 질문은 `JDBCTransactionProbe.isOpenAfterCommit`(`SELECT @@TRANCOUNT`)이다. 다른 DB에는 묻지 않고, 보내는 것도 그대로다.
+  - 0이면 커밋으로 기록한다. 서버에 끝낼 것이 없으므로 드라이버의 커밋은 보내지 않는다. 그래서 왕복 수가 전과 같고, 세션을 함께 쓰는 다른 창이 그 사이에 시작한
+    트랜잭션을 커밋하지 않는다.
+  - 0보다 크면 기록을 끝내지 않는다. 상태 줄, 트랜잭션 로그, 창 닫기·연결 끊기의 질문이 문장을 그대로 보인다.
+  - 답이 없으면 열린 것으로 본다. 묻지 않은 커밋보다 필요 없는 질문이 낫다. 다음 문장이나 Query > Commit 뒤의 답이 바로잡는다.
+  - Babelfish와 Fabric 계열에는 묻지 않는다. 트랜잭션 상태도 묻지 않는 서버라 틀린 답을 바로잡을 다음 답이 없다. 이 서버들에서는 전과 같다(시험할 서버가 없음).
+- 창 없이 실행하는 것 가운데 이 알림을 쓰는 것은 예약 쿼리뿐이다. 수동 커밋 연결에서 `BEGIN TRAN` / `INSERT` / `COMMIT`을 `GO`로 나눈 예약 쿼리는 전에는 저장됐지만, 이제
+  "변경한 내용이 저장되지 않았습니다…" 오류로 끝난다. 한 배치로 쓴 같은 쿼리는 전에도 그랬다. `COMMIT`을 하나 더 쓰거나 연결을 자동 커밋으로 쓰면 저장된다. SQL 스크립트
+  작업, Chromite Agent의 스크립트, 접속 때 쿼리는 이 알림을 쓰지 않아 달라지지 않는다.
+
+| SQL Server, `@@TRANCOUNT` 2 (따로 표시한 것은 다름) | 전 | 후 |
+|---|---|---|
+| 수동 커밋, 저장하고 커밋 → Roll Back | 1 남음, 값이 되돌아감 | 끝남, 값이 남음 |
+| 수동 커밋(3), 격리 수준을 바꾸며 커밋 | 2 남음, 행 잠김 | 끝남, 행 저장 |
+| 자동 커밋의 `BEGIN TRAN` 두 번, 격리 수준을 바꾸며 커밋 | 2 남음, 문장 기록은 지워짐 | 끝남, 행 저장 |
+| 수동 커밋, 입력한 `COMMIT` | 0, 바깥까지 커밋 | 1, 열린 트랜잭션으로 보이고 닫을 때 물음 |
+| 수동 커밋(3), 입력한 `COMMIT` 세 번 | 셋째가 오류 3902 | 셋째에서 끝남 |
+| 수동 커밋(1), `INSERT` → `COMMIT` | 커밋 | 같음 |
+| `COMMIT; BEGIN TRAN` 한 글 → `INSERT` → `COMMIT` | 0, 둘 다 커밋 | 1, 앞의 행만 커밋 |
+| 수동 커밋, 입력한 `ROLLBACK` | 0 | 같음 |
+| 기본이 수동 커밋인 연결, SQL Server Agent의 변경 | 적용했다고 알리고 사라짐 | 저장 |
+
+시간(SSH 터널 너머의 SQL Server, 스크립트의 `INSERT`와 `COMMIT` 500쌍, 번갈아 세 번): 드라이버의 커밋을 보내는 길 90.6 / 82.0 / 101.4초, 서버에 묻는 길 89.0 / 87.9 / 90.2초.
+앞의 것은 같은 앱에서 이 질문과 트랜잭션 상태 질문을 함께 끄고 쟀으므로, 고치기 전보다 느리게 잡힌 값이 아니다.
+회귀 테스트는 실행하지 않았다.
 
 ### 여러 문장인 글의 COMMIT과 ROLLBACK (2026-12-26, 작업 733, `chromite/task-733-typed-rollback`)
 
@@ -1800,7 +1846,7 @@ stays open."으로 끝났다. 다시 연결할 때까지 그대로였다. 같은
 고르지 않은 방법:
 
 - 드라이버를 부르지 않고 기록만 끝내기: SQLite는 드라이버의 커밋·롤백이 다음 트랜잭션을 시작하는 유일한 길이라, 기록만 끝내면 뒤 문장이 모르게 커밋된다.
-  받아들이는 DB에서도 보내는 것이 바뀐다(SQL Server의 중첩 `BEGIN TRAN`이 위 "같은 원인, 남은 것"과 달라짐).
+  받아들이는 DB에서도 보내는 것이 바뀐다(SQL Server는 위 "중첩 트랜잭션의 커밋"부터 드라이버를 부르지 않고 서버에 물음).
 - SQLite 방언에서 `BEGIN`을 보내기: `ext.sqlite` 번들을 고쳐야 하고, 다른 드라이버가 같은 방식이면 다시 고쳐야 한다. JDBC의 자동 커밋 바꾸기는 드라이버마다의
   SQL 없이 같은 일을 한다.
 - 거절 문구로 판단하기: 드라이버마다 다르고 SQL 상태가 없다(SQLite는 오류 코드 1).
@@ -3329,3 +3375,9 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   영향받을 수 있는 기능: 상태 줄의 열린 트랜잭션과 커밋 방식, Commit·Roll Back 단추, "단일 연결"의 Agent, 데이터 적재, 읽기만 한 트랜잭션 자동 끝내기의 알림.
 - 2026-12-28 "단일 연결"의 Agent가 사용자의 열린 트랜잭션을 커밋·롤백하거나 커밋 방식을 바꾸는 글을 거절함(작업 1010, `chromite/task-1010-agent-shared-transaction`, [ai-agent.md](ai-agent.md) "공유 세션의 트랜잭션을 끝내는 글"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 "단일 연결"의 Agent 문장이 실패해도 사용자의 트랜잭션이 남게 함(작업 1010, `chromite/task-1010-agent-statement-guard`, [ai-agent.md](ai-agent.md) "공유 세션에서 실패한 문장"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 중첩 `BEGIN TRAN`에서 저장하고 커밋과 "커밋하고 바꾸기"가 트랜잭션 전체를 커밋함(`chromite/nested-commit`, "중첩 트랜잭션의 커밋"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 격자의 저장하고 커밋, 커밋 방식과 격리 수준 바꾸기.
+- 2026-12-28 SQL Server에 입력한 `COMMIT`은 중첩 트랜잭션의 한 단계만 끝냄(`chromite/nested-commit`, "중첩 트랜잭션의 커밋"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 수동 커밋 쿼리 창에 입력한 `COMMIT`, 수동 커밋 연결의 예약 쿼리.
+- 2026-12-28 기본이 수동 커밋인 연결에서 SQL Server Agent의 변경이 사라지지 않음(`chromite/nested-commit`, "중첩 트랜잭션의 커밋"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 작업·일정·경고·운영자의 저장, 작업 시작·중지·사용 전환, Chromite Agent의 작업 도구.

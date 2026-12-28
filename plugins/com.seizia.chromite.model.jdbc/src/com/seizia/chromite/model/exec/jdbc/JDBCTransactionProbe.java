@@ -47,6 +47,8 @@ import java.sql.SQLException;
  *   아는 트랜잭션 상태(PostgreSQL 프로토콜 상태). 앱이 보내는 커밋은 중단된 트랜잭션에 보내지 않고, 직접 입력한 COMMIT·END가 중단된
  *   트랜잭션을 끝냈으면 롤백으로 기록한다. 판단을 한곳(방언)에 두어 문맥·세션·Chromite Agent가 같은 규칙을 쓴다 (앱 변경 287,
  *   docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-28 {@link #commitMayLeaveTransaction}, {@link #isOpenAfterCommit}: 커밋이 중첩 트랜잭션의 안쪽만 끝냈는지 물음
+ *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  */
 public interface JDBCTransactionProbe {
 
@@ -71,6 +73,22 @@ public interface JDBCTransactionProbe {
     @Nullable
     default DBCServerTransaction readDriverTransaction(@NotNull DBPDataSource dataSource, @NotNull Connection connection) {
         return null;
+    }
+
+    /**
+     * Whether a COMMIT ends only the innermost of nested transactions here, and the server can be asked what is left
+     * ({@link #isOpenAfterCommit}). No round trip.
+     */
+    default boolean commitMayLeaveTransaction(@NotNull DBPDataSource dataSource) {
+        return false;
+    }
+
+    /**
+     * Whether the session still has a transaction after a COMMIT statement of the user. Asked only where
+     * {@link #commitMayLeaveTransaction}. Must not start a transaction.
+     */
+    default boolean isOpenAfterCommit(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
+        return false;
     }
 
     /**

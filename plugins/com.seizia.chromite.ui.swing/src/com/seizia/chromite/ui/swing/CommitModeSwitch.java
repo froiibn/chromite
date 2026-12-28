@@ -26,6 +26,7 @@ import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import org.eclipse.core.runtime.jobs.Job;
@@ -81,6 +82,8 @@ import java.awt.*;
  *   "답이 오지 않은 커밋")
  * - 2026-12-27 답이 오지 않은 커밋의 글은 커밋의 오류가 스스로 말함 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-28 커밋하고 바꾸기가 중첩 BEGIN TRAN을 끝까지 커밋함. 한 번만 커밋해 격리 수준을 바꾼 뒤 바깥 트랜잭션이 남았다
+ *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  */
 final class CommitModeSwitch {
 
@@ -213,11 +216,7 @@ final class CommitModeSwitch {
                 if (openNow) {
                     try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL,
                         endTransaction ? "Commit before " + texts.logName() : "Roll back before " + texts.logName())) { //$NON-NLS-1$ //$NON-NLS-2$
-                        if (endTransaction) {
-                            txnManager.commit(session);
-                        } else {
-                            txnManager.rollback(session, null);
-                        }
+                        IdleTransactionMonitor.commitOrRollback(session, endTransaction);
                     }
                 }
                 sessionChange.apply(monitor, txnManager);

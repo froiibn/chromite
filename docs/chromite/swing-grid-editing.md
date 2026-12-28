@@ -59,7 +59,8 @@ SWT: `ResultSetHandlerMain` `CMD_APPLY_AND_COMMIT_CHANGES`(저장 뒤 `Connectio
 - 커밋은 트랜잭션 전체에 적용된다. 그래서 트랜잭션에 그 전 데이터 변경(같은 쿼리 창의 다른 문장, 이전 저장)이 있으면
   "열린 트랜잭션에 이 세션에서 먼저 한 변경 N개가 있습니다… 함께 커밋됩니다"를 먼저 묻는다. 기본 단추는 취소다. 그 전 변경이 없으면 묻지 않는다(명령 자체가 답).
 - **같은 Job에서 커밋한다.** 저장 Job(`DataUpdaterJob`, 문맥의 `DataSourceJob`)이 끝나기 전에 Query > Commit 경로(`IdleTransactionMonitor.endTransaction`)를 부르면
-  "문맥에서 Job이 실행 중"이라 아무것도 하지 않는다. 그래서 저장 문장이 모두 성공한 뒤 같은 Job에서 `DBCTransactionManager.commit`을 부른다.
+  "문맥에서 Job이 실행 중"이라 아무것도 하지 않는다. 그래서 저장 문장이 모두 성공한 뒤 같은 Job에서 `IdleTransactionMonitor.commitOrRollback`을 부른다.
+  SQL Server의 중첩 `BEGIN TRAN`도 끝까지 커밋하고, SQL Server가 트랜잭션이 끝났다고 답할 때만 커밋했다고 쓴다([transactions.md](transactions.md) "중첩 트랜잭션의 커밋").
   저장 문장이 실패하면 저장 앞에 잡은 저장점까지만 롤백하고 커밋하지 않는다(아래 "실패한 저장의 롤백". 2026-12-06 전에는 저장점이 없어 열린 트랜잭션 전체를 롤백했다.
   저장점을 만들 수 없는 드라이버는 2026-12-07부터 롤백하지 않고 롤백 / 유지를 묻는다).
 - **커밋이 실패하면** 같은 Job에서 DB에 트랜잭션이 남았는지 묻는다(아래 "커밋이 실패한 저장하고 커밋", 2026-12-07 앱 변경 300). 남았으면 저장 문장은 열린
@@ -1662,3 +1663,5 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-28 작업 1061(`chromite/task-1061-cell-file-encoding`): 글자 칸에 넣는 파일을 `.sql` 파일과 같은 규칙으로 읽고, 맞는 문자 집합이 없으면 거절함("글 파일의 문자 집합").
   외부 편집기에서 고치지 않고 저장하면 칸을 바꾸지 않음([swing-value-editors.md](swing-value-editors.md) "외부 편집기"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 파일에서 불러오기, 외부 편집기, `.sql` 파일 열기와 Query Library(읽는 코드를 나눔)
+- 2026-12-28 저장하고 커밋이 중첩 `BEGIN TRAN`을 끝까지 커밋하고, SQL Server에서는 서버의 답으로만 커밋했다고 함(`chromite/nested-commit`, [transactions.md](transactions.md) "중첩 트랜잭션의 커밋"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 수동 커밋과 열린 트랜잭션에서의 저장하고 커밋

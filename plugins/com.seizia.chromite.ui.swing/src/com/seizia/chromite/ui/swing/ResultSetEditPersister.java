@@ -59,6 +59,7 @@ import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.SessionStatementGuard;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.RowDataReceiver;
@@ -207,6 +208,8 @@ import java.util.stream.Stream;
  * - 2026-12-28 저장 뒤 다시 읽은 값의 글자를 {@link ResultSetEditModel#toDisplay}로 만듦: 형식 없는 SQLite 열의 바이트가 다른 글자로 바뀌어 보였다
  *   (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
  * - 2026-12-28 저장 뒤 다시 읽은 행의 가상 열을 메모리에 있는 글과 기하로도 계산 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-28 저장하고 커밋이 중첩 BEGIN TRAN을 끝까지 커밋하고, 그런 DB에서는 트랜잭션이 끝났다고 답할 때만 커밋했다고 함. 수동 커밋에서는 한 번만
+ *   커밋해, 커밋했다는 변경이 뒤의 Roll Back으로 사라졌다 (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -773,21 +776,31 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             } else if (error == null && commit && transaction == TransactionMode.OPEN_TRANSACTION && isEverythingSaved()) {
                 // Save and Commit: the user's command commits the open transaction, the saved statements with it
                 try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Commit results save")) {
-                    if (txnManager.isAutoCommit()) {
-                        IdleTransactionMonitor.commitOrRollback(session, true);
-                    } else {
-                        txnManager.commit(session);
-                    }
-                    committed = true;
+                    committed = IdleTransactionMonitor.commitOrRollback(session, true);
                 } catch (Throwable e) {
                     commitError = e;
                 }
                 if (commitError != null) {
                     // The database may have ended the transaction at the failed commit (a deferred constraint): ask it
                     failedCommit = SwingIdleTransactionService.checkFailedCommit(monitor, context, commitError);
+                } else if (!committed) {
+                    checkUnconfirmedCommit(context);
                 }
             }
             return error;
+        }
+
+        // The commit ran without an error, but a database with nested transactions still had one or did not tell. Asked
+        // again: only a transaction that is gone was committed
+        private void checkUnconfirmedCommit(@NotNull DBCExecutionContext context) {
+            QMTransactionState state = QMUtils.refreshTransactionState(context);
+            if (state.isServerChecked() && state.getStatus() == QMTransactionState.Status.NONE) {
+                committed = true;
+                return;
+            }
+            commitError = new DBCException("The database did not confirm the end of the transaction after the commit");
+            failedCommit = state.isServerChecked() && state.isOpen()
+                ? SwingIdleTransactionService.FailedCommit.OPEN : SwingIdleTransactionService.FailedCommit.UNKNOWN;
         }
 
         @Nullable

@@ -31,6 +31,8 @@ import org.jkiss.code.Nullable;
  *   트랜잭션에 보내지 않는다. 자동 커밋 모드의 COMMIT 문장(유휴 트랜잭션 끝내기)도 모델 계층에서 같은 판단을 쓰려고 여기에 둠.
  *   PostgreSQL은 중단된 트랜잭션의 커밋을 오류 없이 롤백으로 끝내, 앱이 커밋했다고 기록하고 보였다 (앱 변경 287,
  *   docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-28 {@link #commitMayLeaveTransaction}: 커밋 뒤에도 트랜잭션이 남을 수 있는 DB인지. 그런 DB에서만 답을 기다리고 커밋을 되풀이한다
+ *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  */
 public interface DBCTransactionProbe {
 
@@ -56,6 +58,15 @@ public interface DBCTransactionProbe {
      * would end it with a rollback. False when the driver cannot tell. Does not throw.
      */
     default boolean isTransactionAborted() {
+        return false;
+    }
+
+    /**
+     * Whether a commit without an error may still leave the session in a transaction, because it ends only the innermost of
+     * nested ones: only {@link #probeTransaction} tells then. False where a commit always ends the whole transaction, and
+     * where the server can't be asked. No round trip.
+     */
+    default boolean commitMayLeaveTransaction() {
         return false;
     }
 }

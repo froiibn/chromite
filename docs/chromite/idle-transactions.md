@@ -356,8 +356,9 @@ Oracle은 쥔 것을 알려 주지 않으므로 도구 설명의 쥔 것은 문�
   - 수동 커밋: 다른 기능과 같은 트랜잭션 관리자 호출(`DBCTransactionManager.commit` / `rollback`).
   - 자동 커밋(사용자가 `BEGIN TRAN`·`BEGIN`·`START TRANSACTION`으로 연 트랜잭션): `COMMIT` / `ROLLBACK` 문장. 드라이버는 자동 커밋 모드에서 `commit()`을 거절한다
     (mssql-jdbc "AutoCommit 모드가 true로 설정된 경우 롤백 작업을 호출할 수 없습니다", 2026-11-08 확인).
-  - 커밋은 DB가 아직 트랜잭션이 있다고 답하는 동안 되풀이한다(최대 32번). SQL Server의 `COMMIT`은 중첩 `BEGIN TRAN`의 안쪽 하나만 끝내므로, 한 번으로 그치면
+  - SQL Server의 커밋은 서버가 아직 트랜잭션이 있다고 답하는 동안 되풀이한다(최대 32번). SQL Server의 `COMMIT`은 중첩 `BEGIN TRAN`의 안쪽 하나만 끝내므로, 한 번으로 그치면
     사용자가 커밋을 골랐는데 나중에 세션을 닫을 때 나머지가 롤백된다. 롤백은 한 번으로 모두 끝난다.
+    다른 DB의 커밋은 한 번이고 되풀이하지 않는다([transactions.md](transactions.md) "중첩 트랜잭션의 커밋").
 - Swing 쪽은 작업 스레드에서 하고(`SwingIdleTransactionService.endTransaction`), 실패하면 오류 대화상자를 띄운다.
 
 ### 조회만 한 트랜잭션 끝내기 (2026-11-09, 앱 변경 #31)
@@ -870,3 +871,4 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
   [transactions.md](transactions.md) "앱이 통째로 롤백해도 되는 트랜잭션"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 상태 줄의 열린 트랜잭션 칸, 조회만 한 트랜잭션 끝내기와 자동으로 끝내기, 유휴 알림
 - 2026-12-27 "앱의 내부 읽기가 연 트랜잭션"에서 MariaDB와 Oracle의 실행 계획이 창에 트랜잭션을 남기는 것을 그대로 둔다던 설명을 고침: 이제 계획기가 끝낸다(작업 783,
   `chromite/task-783-plan-leftover-transaction`, [transactions.md](transactions.md) "앱이 통째로 롤백해도 되는 트랜잭션"). 회귀 테스트는 실행하지 않았다
+- 2026-12-28 `commitOrRollback`이 SQL Server에서만 커밋을 되풀이함(`chromite/nested-commit`, [transactions.md](transactions.md) "중첩 트랜잭션의 커밋"). 함께 쓰는 세션에서 다른 창이 막 시작한 트랜잭션을 커밋할 수 있었다. 회귀 테스트는 실행하지 않았다.

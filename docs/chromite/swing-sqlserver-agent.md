@@ -85,6 +85,7 @@ DBeaver CE에는 이 기능이 없었다. 모델 코드는 Swing에 의존하지
 - **바꾸는 문은 문마다 독립된 `EXEC msdb.dbo.…`.** SSMS "Script Job as"의 한 배치(`@jobId` 변수와 `GOTO QuitWithRollback`)는 쿼리 창이 문 단위로 나눠 실행하면 변수가 사라진다.
   그래서 새 작업은 이름, 기존 작업은 `@job_id`로 가리키고, 미리 보기·쿼리 창·실행에 같은 글을 쓴다. 실행은 격리된 연결에서
   `BEGIN TRANSACTION … COMMIT`(실패하면 롤백)이라 반쯤 만들어진 작업이 남지 않는다. 사용자 세션의 트랜잭션은 건드리지 않는다(트랜잭션 안전 규칙).
+  기본이 수동 커밋인 연결에서도 끝까지 커밋한다([transactions.md](transactions.md) "중첩 트랜잭션의 커밋").
   커밋의 답이 오기 전에 연결이 끊기면 저장되었는지 알 수 없다고 알린다([transactions.md](transactions.md) "답이 오지 않은 커밋").
 - **작업 바꾸기.** 일반·알림은 바뀐 인자만 `sp_update_job`, 단계는 하나라도 바뀌면 모두 지우고(`sp_delete_jobstep @step_id = 0`, msdb 소스 확인) 다시 만든 뒤 시작 단계를 정한다.
   단계 번호가 위치라 끼워 넣기·옮기기·지우기를 하나씩 맞추면 "단계로 이동" 번호가 엇갈리기 쉽다. 작업 기록은 단계를 지워도 남는다. 창은 단계를 넣거나 옮기거나 지울 때
@@ -162,4 +163,6 @@ DBeaver CE에는 이 기능이 없었다. 모델 코드는 Swing에 의존하지
 - 2026-12-27 바꾸는 문의 커밋에 답이 오지 않으면 저장되었는지 알 수 없다고 알림(작업 818, `chromite/task-818-commit-text-and-close`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   작업·경고·운영자의 저장, 작업 시작·중지·사용 전환, Chromite Agent의 작업 도구
 - 2026-12-27 취소해 롤백한 실행이 성공으로 알려지지 않음(작업 838, `chromite/task-838-job-cancel`, [swing-job-schedulers.md](swing-job-schedulers.md) "실행 중 취소"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 
+  작업·경고·운영자의 저장, 작업 시작·중지·사용 전환, Chromite Agent의 작업 도구
+- 2026-12-28 기본이 수동 커밋인 연결에서 적용했다고 알린 변경이 사라지지 않음(`chromite/nested-commit`, [transactions.md](transactions.md) "중첩 트랜잭션의 커밋"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   작업·경고·운영자의 저장, 작업 시작·중지·사용 전환, Chromite Agent의 작업 도구
