@@ -59,6 +59,7 @@
                     <parameter name="query-get-active-db" value="SELECT CURRENT_DATABASE()"/>
                     <parameter name="query-set-active-db" value="USE ?"/>
                     <parameter name="supports-read-only-mode" value="false"/>
+                    <parameter name="primary-keys-enforced" value="false"/>
                 </driver>
 
                 <driver
@@ -85,6 +86,7 @@
                     <parameter name="query-get-active-db" value="SELECT CURRENT_DATABASE()"/>
                     <parameter name="query-set-active-db" value="USE ?"/>
                     <parameter name="supports-read-only-mode" value="false"/>
+                    <parameter name="primary-keys-enforced" value="false"/>
                 </driver>
             </drivers>
         </datasource>

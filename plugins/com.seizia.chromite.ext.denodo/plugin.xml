@@ -40,6 +40,7 @@
                         webURL="https://community.denodo.com/docs/html/browse/latest/vdp/developer/access_through_jdbc/access_through_jdbc"
                         categories="sql,analytic">
                     <file type="jar" path="https://community.denodo.com/drivers/jdbc/9/denodo-vdp-jdbcdriver"/>
+                    <parameter name="primary-keys-enforced" value="false"/>
                 </driver>
             </drivers>
         </datasource>
