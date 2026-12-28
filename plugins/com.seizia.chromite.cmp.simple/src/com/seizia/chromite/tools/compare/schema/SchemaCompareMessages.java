@@ -52,7 +52,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-29 {@code script_invisible_not_copied} (작업 1145, 같은 문서)
  * - 2026-12-29 {@code script_foreign_key_unread}, {@code script_foreign_key_held} (작업 1146, 같은 문서)
  * - 2026-12-29 {@code script_check_not_copied} (작업 1154, 같은 문서)
- * - 2026-12-29 {@code script_table_*unread}, {@code script_object_held} (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 {@code script_table_*unread}, {@code script_object_held}, {@code script_object_unread}, {@code script_description_unread}
+ *   (작업 1083, docs/chromite/unread-table-parts.md)
  * - 2026-12-29 {@code script_routine_unread} (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  */
 public class SchemaCompareMessages extends NLS {
@@ -122,6 +123,8 @@ public class SchemaCompareMessages extends NLS {
     public static String script_table_not_created_unread;
     public static String script_table_created_unread;
     public static String script_object_held;
+    public static String script_object_unread;
+    public static String script_description_unread;
     public static String error_not_connected;
     public static String error_container_missing;
     public static String error_container_filtered;

@@ -429,7 +429,7 @@ public class GenericMetaModel {
                         }
                     }
                 } catch (Throwable e) {
-                    log.debug("Can't read generic functions", e);
+                    log.warn("Can't read generic functions", e);
                 }
             }
 

@@ -205,7 +205,7 @@ public interface PostgreServerExtension {
         @NotNull PostgreTableBase tableBase,
         boolean alter,
         @NotNull String delimiter
-    );
+    ) throws DBException;
 
     // Initializes SSL config if SSL wasn't enabled explicitly. By default disables SSL explicitly.
     void initDefaultSSLConfig(@NotNull DBPConnectionConfiguration connectionInfo, @NotNull Map<String, String> props);

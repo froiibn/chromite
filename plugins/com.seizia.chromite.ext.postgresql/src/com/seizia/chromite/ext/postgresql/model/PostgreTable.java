@@ -65,6 +65,8 @@ import java.util.stream.Collectors;
  *   읽는다 (작업 755, docs/chromite/column-key-icons.md)
  * - 2026-12-27 {@link #getSupportedFeatures}가 INHERITS로 상속하는 테이블이 있음을 알림. 테이블 목록을 읽을 때 받은 값이라 문장을 더 보내지 않는다
  *   (작업 820, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-29 찾지 못한 상위 테이블을 적음({@link #isSuperTableMissing}): DDL이 INHERITS를 말없이 빼지 않는다 (작업 1083,
+ *   docs/chromite/table-ddl-read-errors.md)
  */
 public abstract class PostgreTable extends PostgreTableReal
     implements PostgreTableContainer, DBDPseudoAttributeContainer, DBSEntityConstrainable, DBSAttributeKeyReader
@@ -79,6 +81,8 @@ public abstract class PostgreTable extends PostgreTableReal
     private boolean hasOids;
     private long tablespaceId;
     private List<PostgreTableInheritance> superTables;
+    // A parent is left out of the list above, as it was not found
+    private boolean superTableMissing;
     private List<PostgreTableInheritance> subTables;
     private boolean hasSubClasses;
 
@@ -380,6 +384,18 @@ public abstract class PostgreTable extends PostgreTableReal
         return superTables == null || superTables.isEmpty() ? null : superTables;
     }
 
+    /**
+     * Whether the table inherits from one that {@link #getSuperInheritance} doesn't have. The lists show the others; a DDL
+     * without it would make the table without the columns it inherits.
+     */
+    public boolean isSuperTableMissing() {
+        return superTableMissing;
+    }
+
+    void setSuperTableMissing() {
+        superTableMissing = true;
+    }
+
     void addSuperTableInheritance(PostgreTableBase superTable, int seqNum) {
         PostgreTableInheritance inheritance = new PostgreTableInheritance(this, superTable, seqNum, true);
         if (superTables == null) {
@@ -396,13 +412,14 @@ public abstract class PostgreTable extends PostgreTableReal
 
     void resetSuperInheritance() {
         superTables = null;
+        superTableMissing = false;
     }
 
     private List<PostgreTableInheritance> initSuperTables(DBRProgressMonitor monitor) throws DBException {
         List<PostgreTableInheritance> inheritanceList = new ArrayList<>();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load table inheritance info")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT i.*,c.relnamespace " +
+                "SELECT i.*,c.relnamespace,c.relname " +
                 "FROM pg_catalog.pg_inherits i,pg_catalog.pg_class c " +
                 "WHERE i.inhrelid=? AND c.oid=i.inhparent " +
                 "ORDER BY i.inhseqno")) {
@@ -411,14 +428,11 @@ public abstract class PostgreTable extends PostgreTableReal
                     while (dbResult.next()) {
                         final long parentSchemaId = JDBCUtils.safeGetLong(dbResult, "relnamespace");
                         final long parentTableId = JDBCUtils.safeGetLong(dbResult, "inhparent");
-                        PostgreSchema schema = getDatabase().getSchema(monitor, parentSchemaId);
-                        if (schema == null) {
-                            log.warn("Can't find parent table's schema '" + parentSchemaId + "'");
-                            continue;
-                        }
-                        PostgreTableBase parentTable = schema.getTable(monitor, parentTableId);
+                        PostgreTableBase parentTable = getDatabase().findSuperTable(
+                            monitor, parentSchemaId, parentTableId, JDBCUtils.safeGetString(dbResult, "relname"));
                         if (parentTable == null) {
-                            log.warn("Can't find parent table '" + parentTableId + "' in '" + schema.getName() + "'");
+                            log.warn("Can't find parent table '" + parentTableId + "' in schema '" + parentSchemaId + "'");
+                            superTableMissing = true;
                             continue;
                         }
                         inheritanceList.add(
@@ -544,7 +558,7 @@ public abstract class PostgreTable extends PostgreTableReal
 
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
-        superTables = null;
+        resetSuperInheritance();
         subTables = null;
         primaryKeyColumns = null;
         policyCache.clearCache();

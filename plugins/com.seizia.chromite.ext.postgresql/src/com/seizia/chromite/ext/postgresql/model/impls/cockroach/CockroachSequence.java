@@ -17,17 +17,21 @@
  */
 package com.seizia.chromite.ext.postgresql.model.impls.cockroach;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreSchema;
 import com.seizia.chromite.ext.postgresql.model.PostgreSequence;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+
+import java.sql.SQLException;
 
 public class CockroachSequence extends PostgreSequence {
 
@@ -49,7 +53,7 @@ public class CockroachSequence extends PostgreSequence {
     }
 
     @Override
-    public void loadAdditionalInfo(DBRProgressMonitor monitor) {
+    protected void loadAdditionalInfo(@NotNull DBRProgressMonitor monitor) throws DBCException {
         // Cache and cycle options not supported correctly yet (Cockroach 22.1.2)
         AdditionalInfo additionalInfo = getAdditionalInfo();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load sequence additional info")) {
@@ -66,8 +70,8 @@ public class CockroachSequence extends PostgreSequence {
                     }
                 }
             }
-        } catch (Exception e) {
-            log.warn("Error reading sequence values", e);
+        } catch (SQLException e) {
+            throw new DBCException("Error reading the values of sequence " + getFullyQualifiedName(DBPEvaluationContext.UI), e);
         }
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load sequence last value")) {
             try (JDBCPreparedStatement dbSeqStat = session.prepareStatement(

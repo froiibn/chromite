@@ -47,6 +47,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-08 ALTER TABLE … PARTITION BY를 지움: PostgreSQL에 없는 문장이고 Partition by는 이제 저장된 테이블에서 고칠 수 없음
  *   (docs/chromite/model-fixes.md "PostgreSQL Partition by")
+ * - 2026-12-29 상위 테이블, 테이블스페이스, 외부 서버를 읽지 못하면 문장 대신 오류 (작업 1083, docs/chromite/table-ddl-read-errors.md)
  */
 public class PostgreTableManager extends PostgreTableManagerBase implements DBEObjectRenamer<PostgreTableBase> {
 
@@ -100,12 +101,11 @@ public class PostgreTableManager extends PostgreTableManagerBase implements DBEO
         if (table.isPartition() && table instanceof PostgreTable postgreTable) {
             List<PostgreTableBase> superTables = postgreTable.getSuperTables(monitor);
             if (superTables == null || superTables.size() != 1) {
-                log.error("Cant't read partition parent table name for table " + table.getFullyQualifiedName(DBPEvaluationContext.DDL));
-            } else {
-                String parent = superTables.get(0).getFullyQualifiedName(DBPEvaluationContext.DDL);
-                String range = postgreTable.getPartitionRange(monitor);
-                return statement + tableName + " PARTITION OF " + parent + " " + range; //$NON-NLS-1$ //$NON-NLS-2$
+                throw new DBException("Can't read the parent table of partition " + table.getFullyQualifiedName(DBPEvaluationContext.DDL));
             }
+            String parent = superTables.get(0).getFullyQualifiedName(DBPEvaluationContext.DDL);
+            String range = postgreTable.getPartitionRange(monitor);
+            return statement + tableName + " PARTITION OF " + parent + " " + range; //$NON-NLS-1$ //$NON-NLS-2$
         }
         boolean isCompact = Boolean.TRUE.equals(options.get(DBPScriptObject.OPTION_SCRIPT_FORMAT_COMPACT));
         return statement + tableName + " (" + (isCompact ? "" : GeneralUtils.getDefaultLineSeparator()); //$NON-NLS-1$
@@ -166,14 +166,11 @@ public class PostgreTableManager extends PostgreTableManagerBase implements DBEO
 
     @Override
     protected void addObjectModifyActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actionList, @NotNull ObjectChangeCommand command, @NotNull Map<String, Object> options)
+        throws DBException
     {
         if (command.getProperties().size() > 1 || command.getProperty(DBConstants.PROP_ID_DESCRIPTION) == null) {
             if (command.getObject() instanceof PostgreTable) {
-                try {
-                    generateAlterActions(monitor, actionList, command);
-                } catch (DBException e) {
-                    log.error(e);
-                }
+                generateAlterActions(monitor, actionList, command);
             }
         }
     }
@@ -203,8 +200,8 @@ public class PostgreTableManager extends PostgreTableManagerBase implements DBEO
         @NotNull NestedObjectCommand tableProps,
         @NotNull StringBuilder ddl,
         boolean alter,
-        @NotNull Map<String, Object> options) {
-
+        @NotNull Map<String, Object> options
+    ) throws DBException {
         ddl.append(tableBase.getDataSource().getServerType().getTableModifiers(monitor, tableBase, alter, getDelimiter(options)));
     }
 

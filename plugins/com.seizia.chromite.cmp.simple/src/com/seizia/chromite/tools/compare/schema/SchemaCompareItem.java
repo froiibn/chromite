@@ -48,6 +48,7 @@ import java.util.List;
  * - 2026-12-29 MySQL과 MariaDB의 INVISIBLE 차이(VISIBILITY)를 추가했다 (작업 1145, 같은 문서)
  * - 2026-12-29 읽지 못해 비교할 수 없는 외래 키({@link #isUnread}) (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  * - 2026-12-29 테이블의 일부를 읽지 못함(UNREAD). {@link #isUnread}는 그 테이블의 열·키·인덱스에도 씀 (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 서버가 읽기를 거절한 객체와 설명({@link #getUnreadReason}, {@link #getUnreadDescriptionReason}) (작업 1083, 같은 문서)
  */
 public final class SchemaCompareItem {
 
@@ -118,6 +119,7 @@ public final class SchemaCompareItem {
         DESCRIPTION,
         /**
          * The names of the table's columns, keys and indexes that could not be read on a side: it may differ in more than is known.
+         * Without values the server refused to read the whole object ({@link SchemaCompareItem#getUnreadReason}) or its description.
          */
         UNREAD
     }
@@ -142,6 +144,10 @@ public final class SchemaCompareItem {
     private final List<Difference> differences = new ArrayList<>();
     private boolean selected;
     private boolean unread;
+    @Nullable
+    private String unreadReason;
+    @Nullable
+    private String unreadDescriptionReason;
 
     SchemaCompareItem(@NotNull Kind kind, @NotNull String name, @NotNull Status status, @Nullable DBSObject source, @Nullable DBSObject target) {
         this.kind = kind;
@@ -224,7 +230,8 @@ public final class SchemaCompareItem {
      * True for an item that can't be compared: the script leaves the target's object as it is and says so. A foreign key when
      * one of the sides has it, or another key of the table that may be the same, without the table it references; a column, key
      * or index when one of the sides could not read all that this one could be the same as or depends on ({@link Property#UNREAD});
-     * a routine when the parameters of one of its name could not be read.
+     * a routine when the parameters of one of its name could not be read; any object whose own read the server refused
+     * ({@link #getUnreadReason}).
      */
     public boolean isUnread() {
         return unread;
@@ -232,6 +239,38 @@ public final class SchemaCompareItem {
 
     void setUnread() {
         unread = true;
+    }
+
+    /**
+     * Holds the item because the server refused to read one of its objects: what was found until then may be half of it.
+     */
+    void setUnread(@NotNull String reason) {
+        unread = true;
+        unreadReason = reason;
+        children.clear();
+        differences.clear();
+        addDifference(Property.UNREAD, null, null);
+    }
+
+    /**
+     * Why the server refused to read the object, null when it didn't.
+     */
+    @Nullable
+    String getUnreadReason() {
+        return unreadReason;
+    }
+
+    /**
+     * Leaves the description out of the comparison: the rest of the object is compared.
+     */
+    void setDescriptionUnread(@NotNull String reason) {
+        unreadDescriptionReason = reason;
+        addDifference(Property.UNREAD, null, null);
+    }
+
+    @Nullable
+    String getUnreadDescriptionReason() {
+        return unreadDescriptionReason;
     }
 
     void addChild(@NotNull SchemaCompareItem child) {
