@@ -39,7 +39,7 @@ DBeaver CE에는 이 기능이 없었다. 모델 코드는 Swing에 의존하지
 
 - **에이전트가 멈춰 있으면** 시작·중지 메뉴와 단추가 꺼지고 도구 설명이 "SQL Server 에이전트가 실행 중이 아닙니다."를 알린다. 정의를 바꾸는 명령은 쓸 수 있다(msdb만 바꿈).
 - **에이전트가 없는 에디션(Express, Azure SQL Edge)**은 노드가 "사용할 수 없음"으로 남고 바꾸는 명령이 모두 꺼진다(도구 설명으로 이유). 보기 명령(기록, 로그, 활동)은 남는다.
-- **에이전트가 아예 없는 서버(Azure SQL Database, Synapse, Babelfish)**에는 노드가 없다.
+- **에이전트가 아예 없는 서버(Azure SQL Database, Fabric의 SQL database, Synapse, Babelfish)**에는 노드가 없다.
 - **권한:** msdb 권한·에이전트 역할이 모자라 서버가 229(EXECUTE 거부), 916(msdb 접근 불가), 15003(sysadmin만) 같은 오류를 내면
   "SQL Server 에이전트를 사용할 권한이 없습니다. … SQLAgentUserRole, SQLAgentReaderRole, SQLAgentOperatorRole …" 문구를 먼저 보이고
   서버 메시지는 그 아래 줄에 둔다(스택 추적은 오류 창의 "자세히"에만). 22022·15281(에이전트 멈춤)은 "실행 중이 아닙니다" 문구다.
@@ -81,7 +81,7 @@ DBeaver CE에는 이 기능이 없었다. 모델 코드는 Swing에 의존하지
 - **서비스 상태.** `sys.dm_server_services`의 에이전트 행(VIEW SERVER STATE 권한)으로 판단한다. Linux에서도 이 뷰에 "SQL Server Agent (MSSQLSERVER)" 행이 있다(확인).
   그 권한이 없으면 "Agent XPs" 구성 값이 꺼져 있을 때만 "중지됨"(에이전트가 시작할 때 켬, 에이전트 로그에서 확인)이고 켜져 있으면 "알 수 없음"이다.
   에이전트를 멈춘 뒤에도 Agent XPs가 켜진 채 남았기 때문이다(2026-11-07 확인). "알 수 없음"이면 시작·중지를 막지 않고 서버 응답(22022 → "실행 중이 아닙니다")에 맡긴다. `SERVERPROPERTY('EngineEdition')` 4(Express)·9(Edge)는 "사용할 수 없음",
-  5·6·11(Azure SQL Database, Synapse)은 노드를 만들지 않는다.
+  5·12(Azure SQL Database, Fabric의 SQL database), 6·11(Synapse)은 노드를 만들지 않는다([sqlserver-server-kind.md](sqlserver-server-kind.md)).
 - **바꾸는 문은 문마다 독립된 `EXEC msdb.dbo.…`.** SSMS "Script Job as"의 한 배치(`@jobId` 변수와 `GOTO QuitWithRollback`)는 쿼리 창이 문 단위로 나눠 실행하면 변수가 사라진다.
   그래서 새 작업은 이름, 기존 작업은 `@job_id`로 가리키고, 미리 보기·쿼리 창·실행에 같은 글을 쓴다. 실행은 격리된 연결에서
   `BEGIN TRANSACTION … COMMIT`(실패하면 롤백)이라 반쯤 만들어진 작업이 남지 않는다. 사용자 세션의 트랜잭션은 건드리지 않는다(트랜잭션 안전 규칙).

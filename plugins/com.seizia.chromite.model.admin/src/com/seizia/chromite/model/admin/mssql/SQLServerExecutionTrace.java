@@ -85,7 +85,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     <li>호출 일괄 처리: 인수는 사용자가 쓴 T-SQL 식이다. {@code EXEC}는 식을 인수로 받지 않으므로 매개 변수 형식의 변수에 넣고 넘긴다.
  *     값이 빈 입력 매개 변수는 빼서 서버 기본값을 쓰고, OUTPUT 매개 변수는 변수로 받아 반환 값과 함께 마지막 SELECT로 돌려준다.
  *     사용자 정의 형식은 그 데이터베이스에서만 선언할 수 있어 실행 세션은 먼저 {@code USE}로 루틴의 데이터베이스로 간다.</li>
- *     <li>대상: SQL Server 드라이버의 프로시저만(Babelfish, Synapse, Sybase 제외). Azure SQL Database(EngineEdition 5)는 서버 범위 XE가 없어
+ *     <li>대상: SQL Server 드라이버의 프로시저만(Babelfish, Synapse, Sybase 제외). Azure SQL Database와 Fabric의 SQL database는 서버 범위 XE가 없어
  *     실행 전에 알린다.</li>
  * </ul>
  *
@@ -93,6 +93,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-11-08 최초 작성 (docs/chromite/sqlserver-execution-trace.md)
  * - 2026-12-21 Chromite: 첫 행 값(4000자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-28 Chromite: 서버 범위 이벤트 세션이 없는 Fabric의 SQL database도 실행하기 전에 거절 (작업 1038, docs/chromite/sqlserver-server-kind.md)
  */
 public final class SQLServerExecutionTrace {
 
@@ -110,7 +111,6 @@ public final class SQLServerExecutionTrace {
     private static final long MARKER_WAIT_MS = 10000;
     private static final long POLL_INTERVAL_MS = 250;
     private static final int MAX_OUTPUT_LENGTH = 4000;
-    private static final int ENGINE_AZURE_SQL_DATABASE = 5;
 
     private static final String CALL_RETURN_VARIABLE = "@chromite_return"; //$NON-NLS-1$
     private static final String CALL_VARIABLE_PREFIX = "@chromite_p"; //$NON-NLS-1$
@@ -394,7 +394,10 @@ public final class SQLServerExecutionTrace {
             sessionName = SESSION_PREFIX + spid + "_" + marker.substring(marker.length() - 12); //$NON-NLS-1$
             try (JDBCSession session = control.openSession(monitor, DBCExecutionPurpose.UTIL, "Create trace session")) { //$NON-NLS-1$
                 Connection connection = session.getOriginal();
-                checkEdition(connection);
+                if (dataSource.isAzureDatabaseServer()) {
+                    throw new DBException("Azure SQL Database and SQL database in Fabric have no server-scoped Extended Events sessions; "
+                        + "execution trace needs SQL Server or Azure SQL Managed Instance");
+                }
                 monitor.subTask("Create the Extended Events session"); //$NON-NLS-1$
                 startEventSession(connection, sessionName, spid);
             }
@@ -500,15 +503,6 @@ public final class SQLServerExecutionTrace {
 
     //////////////////////////////////////////////////////////
     // Event session
-
-    private void checkEdition(@NotNull Connection connection) throws SQLException, DBException {
-        try (Statement statement = connection.createStatement();
-             ResultSet resultSet = statement.executeQuery("SELECT CAST(SERVERPROPERTY('EngineEdition') AS INT)")) { //$NON-NLS-1$
-            if (resultSet.next() && resultSet.getInt(1) == ENGINE_AZURE_SQL_DATABASE) {
-                throw new DBException("Azure SQL Database has no server-scoped Extended Events sessions; execution trace needs SQL Server or Azure SQL Managed Instance");
-            }
-        }
-    }
 
     /**
      * Creates and starts the session, then reads its buffer once, before the call runs: a missing permission stops the

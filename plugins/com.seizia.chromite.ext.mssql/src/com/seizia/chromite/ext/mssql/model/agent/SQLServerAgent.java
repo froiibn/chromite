@@ -52,11 +52,13 @@ import java.util.List;
  * 꺼져 있을 때만 "중지됨"이고(에이전트가 시작할 때 켬), 켜져 있으면 "알 수 없음"이다: 에이전트가 멈춘 뒤에도 켜진 채 남기 때문이다
  * (2026-11-07 Linux SQL Server 2022에서 확인). 알 수 없을 때는 시작·중지를 막지 않고 서버의 응답에 맡긴다({@link #canRunJobs}).
  * Express 에디션과 Azure SQL Edge에는 에이전트가 없어 노드는 "사용할 수 없음"으로 남고,
- * 에이전트가 없는 Azure SQL Database·Synapse·Babelfish에는 노드를 만들지 않는다({@link #isAvailable}).
+ * 에이전트가 없는 Azure SQL Database·Fabric의 SQL database·Synapse·Babelfish에는 노드를 만들지 않는다({@link #isAvailable}).
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-28 Chromite: Fabric의 SQL database에도 노드를 만들지 않음. 서버의 종류는 {@link SQLServerDataSource}에 물음
+ *   (작업 1038, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerAgent implements DBSObject, DBPRefreshableObject, DBPStatefulObject {
 
@@ -64,10 +66,7 @@ public class SQLServerAgent implements DBSObject, DBPRefreshableObject, DBPState
 
     /** SERVERPROPERTY('EngineEdition') values */
     private static final int EDITION_EXPRESS = 4;
-    private static final int EDITION_AZURE_DATABASE = 5;
-    private static final int EDITION_SYNAPSE = 6;
     private static final int EDITION_AZURE_EDGE = 9;
-    private static final int EDITION_SYNAPSE_SERVERLESS = 11;
 
     public enum ServiceState {
         RUNNING,
@@ -89,7 +88,6 @@ public class SQLServerAgent implements DBSObject, DBPRefreshableObject, DBPState
 
     private final SQLServerDataSource dataSource;
     private volatile ServiceState state = ServiceState.UNKNOWN;
-    private volatile int engineEdition = -1;
     @Nullable
     private List<SQLServerAgentJob> jobs;
     @Nullable
@@ -107,13 +105,11 @@ public class SQLServerAgent implements DBSObject, DBPRefreshableObject, DBPState
     }
 
     /**
-     * False for servers without SQL Server Agent at all (Azure SQL Database, Synapse, Babelfish): no node is shown.
+     * False for servers without SQL Server Agent at all (Azure SQL Database, SQL database in Fabric, Synapse, Babelfish): no
+     * node is shown.
      */
     public boolean isAvailable() {
-        if (dataSource.isBabelfish() || dataSource.isSynapseDatabase()) {
-            return false;
-        }
-        return engineEdition != EDITION_AZURE_DATABASE && engineEdition != EDITION_SYNAPSE && engineEdition != EDITION_SYNAPSE_SERVERLESS;
+        return !dataSource.isBabelfish() && !dataSource.isSynapseDatabase() && !dataSource.isAzureDatabaseServer();
     }
 
     /**
@@ -125,6 +121,7 @@ public class SQLServerAgent implements DBSObject, DBPRefreshableObject, DBPState
             return;
         }
         try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Read SQL Server Agent state")) { //$NON-NLS-1$
+            int engineEdition = -1;
             int agentXps = -1;
             try (JDBCStatement statement = session.createStatement();
                  JDBCResultSet resultSet = statement.executeQuery(

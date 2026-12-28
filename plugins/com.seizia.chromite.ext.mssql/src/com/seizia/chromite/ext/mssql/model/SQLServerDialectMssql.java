@@ -79,6 +79,8 @@ import java.util.regex.Pattern;
  *   (task 976, docs/chromite/oracle-long.md).
  * - 2026-12-28 Chromite: {@link #probeTransaction}, {@link #readServerSessionId}: Babelfish and Fabric by the answer of the
  *   server. No driver matched the check for Fabric (task 954, docs/chromite/sqlserver-server-kind.md).
+ * - 2026-12-28 Chromite: {@link #readServerSessionId}: the first session asks what the server is before it reads the number
+ *   (task 1038, docs/chromite/sqlserver-server-kind.md).
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -185,12 +187,17 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
 
     /**
      * {@code SELECT @@SPID}: a SELECT that reads no table does not start a transaction under IMPLICIT_TRANSACTIONS (manual
-     * commit). The same servers as {@link #probeTransaction}.
+     * commit). The same servers as {@link #probeTransaction}. The first session of a connection asks here what the server
+     * is: nothing was sent on it before.
      */
     @Nullable
     @Override
     public String readServerSessionId(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
-        if (!(dataSource instanceof SQLServerDataSource sqlServer) || sqlServer.isBabelfish() || sqlServer.isServerlessOrFabric()) {
+        if (!(dataSource instanceof SQLServerDataSource sqlServer)) {
+            return null;
+        }
+        sqlServer.readServerProperties(connection);
+        if (sqlServer.isBabelfish() || sqlServer.isServerlessOrFabric()) {
             return null;
         }
         try (Statement statement = connection.createStatement()) {

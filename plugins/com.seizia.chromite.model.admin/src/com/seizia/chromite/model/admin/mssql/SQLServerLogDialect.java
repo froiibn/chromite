@@ -40,7 +40,6 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /**
  * SQL Server 서버 로그: 오류 로그(보관본 번호를 고름)와 SQL Server 에이전트 로그.
@@ -62,6 +61,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-07 최초 작성: 서버 로그 (docs/chromite/swing-admin-tools.md)
  * - 2026-12-27 찾을 글자의 줄바꿈 앞 역슬래시를 지킴 (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
+ * - 2026-12-28 Chromite: Fabric의 SQL database에도 오류 로그가 없다고 알림 (작업 1038, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerLogDialect extends ServerLogDialect {
 
@@ -69,7 +69,6 @@ public class SQLServerLogDialect extends ServerLogDialect {
     private static final String AGENT_LOG = "agent"; //$NON-NLS-1$
     private static final int TYPE_ERROR_LOG = 1;
     private static final int TYPE_AGENT_LOG = 2;
-    private static final Set<Integer> UNSUPPORTED_EDITIONS = Set.of(5, 6, 11);
     // Agent log ErrorLevel
     private static final String LEVEL_ERROR = "1"; //$NON-NLS-1$
     private static final String LEVEL_WARNING = "2"; //$NON-NLS-1$
@@ -85,13 +84,8 @@ public class SQLServerLogDialect extends ServerLogDialect {
     @NotNull
     @Override
     public List<ServerLogSource> listSources(@NotNull DBRProgressMonitor monitor, @NotNull JDBCSession session) throws DBException {
-        try {
-            String edition = AdminSql.queryString(session, "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)"); //$NON-NLS-1$
-            if (edition != null && UNSUPPORTED_EDITIONS.contains(Integer.parseInt(edition))) {
-                return List.of(ServerLogSource.unavailable(ERROR_LOG, LogMessages.log_mssql_error_log, LogMessages.log_mssql_edition));
-            }
-        } catch (SQLException e) {
-            throw new DBDatabaseException(e, dataSource);
+        if (dataSource.isAzureDatabaseServer() || dataSource.isSynapseDatabase()) {
+            return List.of(ServerLogSource.unavailable(ERROR_LOG, LogMessages.log_mssql_error_log, LogMessages.log_mssql_edition));
         }
         List<ServerLogSource.Option> archives = new ArrayList<>();
         try {

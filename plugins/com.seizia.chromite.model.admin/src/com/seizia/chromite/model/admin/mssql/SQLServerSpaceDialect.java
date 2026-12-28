@@ -38,7 +38,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -64,6 +63,7 @@ import java.util.stream.Collectors;
  * - 2026-11-07 최초 작성: 공간 사용량 (docs/chromite/swing-admin-tools.md)
  * - 2026-12-27 다른 세션의 DDL 뒤에서 멈추지 않게 잠긴 테이블을 빼고 읽음, 행 수를 따로 읽음 (작업 900,
  *   docs/chromite/swing-admin-tools.md "DDL 잠금 뒤의 읽기")
+ * - 2026-12-28 Chromite: {@code sys.master_files}가 없는 Fabric의 SQL database도 볼 수 없다고 알림 (작업 1038, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerSpaceDialect extends ServerSpaceDialect {
 
@@ -71,8 +71,6 @@ public class SQLServerSpaceDialect extends ServerSpaceDialect {
 
     private static final long PAGE_BYTES = 8192;
     private static final int MAX_DATABASES = 500;
-    // SERVERPROPERTY('EngineEdition'): Azure SQL Database, Azure Synapse, Synapse serverless
-    private static final Set<Integer> UNSUPPORTED_EDITIONS = Set.of(5, 6, 11);
     // sys.database_files.type
     private static final int TYPE_ROWS = 0;
     private static final int TYPE_LOG = 1;
@@ -186,8 +184,8 @@ public class SQLServerSpaceDialect extends ServerSpaceDialect {
         List<String> notices = new ArrayList<>();
         List<String> scopes = new ArrayList<>();
         try {
-            String edition = AdminSql.queryString(session, "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)"); //$NON-NLS-1$
-            if (edition != null && UNSUPPORTED_EDITIONS.contains(Integer.parseInt(edition))) {
+            // No sys.master_files
+            if (dataSource.isAzureDatabaseServer() || dataSource.isSynapseDatabase()) {
                 databases.setUnavailable(SpaceMessages.space_mssql_edition);
                 files.setUnavailable(SpaceMessages.space_mssql_edition);
                 tables.setUnavailable(SpaceMessages.space_mssql_edition);
