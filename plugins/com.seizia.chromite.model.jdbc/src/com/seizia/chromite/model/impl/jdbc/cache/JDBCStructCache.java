@@ -24,17 +24,21 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPObjectWithOrdinalPosition;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.impl.jdbc.struct.JDBCTable;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSPartiallyRead;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.cache.DBSStructCache;
 import com.seizia.chromite.model.struct.cache.SimpleObjectCache;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.*;
@@ -51,6 +55,8 @@ import java.util.*;
  *   새로 고침 뒤 열 지우기를 되돌리면 테이블에 그 열 하나만 보였다(작업 744, docs/chromite/schema-compare.md)
  * - 2026-12-26 Chromite: 모든 객체의 자식을 한 번에 읽을 때 이름이 같은 다른 객체에 행을 준 객체는 빈 목록으로 두지 않고 스스로 읽게 함.
  *   Oracle의 구체화된 뷰에 열이 없었다(작업 758, docs/chromite/oracle-materialized-view-names.md)
+ * - 2026-12-29 Chromite: 목록을 읽은 뒤 생긴 자식을 더함({@link #readNewChildren}). 읽지 못한 자식은 테이블에 적음
+ *   ({@link #noteUnreadChild}) (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCObjectCache<OWNER, OBJECT>
@@ -60,6 +66,8 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
     private final Object objectNameColumn;
     private volatile boolean childrenCached = false;
     private final Map<OBJECT, SimpleObjectCache<OBJECT, CHILD>> childrenCache = new IdentityHashMap<>();
+    // The objects whose children were read once more since their list was read (readNewChildren), and whether there were new ones
+    private final Map<OBJECT, Boolean> readAgain = new IdentityHashMap<>();
 
     abstract protected JDBCStatement prepareChildrenStatement(@NotNull JDBCSession session, @NotNull OWNER owner, @Nullable OBJECT forObject)
         throws SQLException;
@@ -92,6 +100,11 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
             // We have to reuse them because there could be some references in cached model
             //clearChildrenCache(null);
             super.loadObjects(monitor, owner);
+        }
+        for (OBJECT object : forObject != null ? List.of(forObject) : getCachedObjects()) {
+            if (object instanceof JDBCTable<?, ?> table && !isChildrenCached(object)) {
+                table.clearUnreadParts(this);
+            }
         }
 
         DBPDataSource dataSource = owner.getDataSource();
@@ -189,6 +202,68 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
         }
     }
 
+    /**
+     * Reads the children of an object once more and adds those that are new, when a key or an index refers to one that the list
+     * doesn't have: another connection may have added it since. The children of the list stay as they are, since an open editor
+     * may hold them with unsaved changes. A child in the place of another one of the list is no new one. At most once until
+     * the list is cleared, so that a child that stays unknown isn't asked for each time. An error leaves the list as it is.
+     *
+     * @return whether children were added, by this call or by an earlier one that the caller may not know of
+     */
+    public synchronized boolean readNewChildren(@NotNull JDBCSession session, @NotNull OWNER owner, @NotNull OBJECT object) {
+        synchronized (childrenCache) {
+            if (!isChildrenCached(object)) {
+                return false;
+            }
+            Boolean added = readAgain.putIfAbsent(object, false);
+            if (added != null) {
+                return added;
+            }
+        }
+        List<CHILD> children = new ArrayList<>(getChildrenCache(object).getCachedObjects());
+        int oldCount = children.size();
+        try (JDBCStatement dbStat = prepareChildrenStatement(session, owner, object)) {
+            dbStat.executeStatement();
+            try (JDBCResultSet dbResult = dbStat.getResultSet()) {
+                while (dbResult != null && dbResult.next()) {
+                    CHILD child = fetchChild(session, owner, object, dbResult);
+                    if (child != null && children.stream().noneMatch(old -> isSameChild(old, child))) {
+                        children.add(child);
+                    }
+                }
+            }
+        } catch (SQLException | DBException e) {
+            log.debug("Can't read the new children of " + object.getName(), e);
+            return false;
+        }
+        if (children.size() == oldCount) {
+            return false;
+        }
+        cacheChildren(object, children);
+        synchronized (childrenCache) {
+            readAgain.put(object, true);
+        }
+        return true;
+    }
+
+    private boolean isSameChild(@NotNull CHILD child, @NotNull CHILD other) {
+        return (caseSensitive ? child.getName().equals(other.getName()) : child.getName().equalsIgnoreCase(other.getName()))
+            || child instanceof DBPObjectWithOrdinalPosition position && other instanceof DBPObjectWithOrdinalPosition otherPosition
+            && position.getOrdinalPosition() == otherPosition.getOrdinalPosition();
+    }
+
+    /**
+     * Notes a child that {@link #fetchChild} leaves out because it can't be read. The others are still listed.
+     */
+    protected final void noteUnreadChild(@NotNull OBJECT object, @Nullable String childName, @NotNull DBException error) {
+        if (object instanceof JDBCTable<?, ?> table) {
+            table.addUnreadPart(this, new DBSPartiallyRead.UnreadPart(
+                DBSPartiallyRead.Part.COLUMN,
+                CommonUtils.notEmpty(childName),
+                CommonUtils.notEmpty(error.getMessage())));
+        }
+    }
+
     @Override
     public void removeObject(@NotNull OBJECT object, boolean resetFullCache) {
         super.removeObject(object, resetFullCache);
@@ -249,8 +324,10 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
         synchronized (childrenCache) {
             if (forParent != null) {
                 this.childrenCache.remove(forParent);
+                this.readAgain.remove(forParent);
             } else {
                 this.childrenCache.clear();
+                this.readAgain.clear();
             }
             childrenCached = false;
         }

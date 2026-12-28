@@ -47,6 +47,7 @@ import java.util.List;
  * - 2026-12-28 MySQL과 MariaDB의 ON UPDATE 차이(ON_UPDATE)를 추가했다 (작업 1140, 같은 문서)
  * - 2026-12-29 MySQL과 MariaDB의 INVISIBLE 차이(VISIBILITY)를 추가했다 (작업 1145, 같은 문서)
  * - 2026-12-29 읽지 못해 비교할 수 없는 외래 키({@link #isUnread}) (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
+ * - 2026-12-29 테이블의 일부를 읽지 못함(UNREAD). {@link #isUnread}는 그 테이블의 열·키·인덱스에도 씀 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public final class SchemaCompareItem {
 
@@ -114,7 +115,11 @@ public final class SchemaCompareItem {
         /**
          * The object's description (comment); its values are the descriptions, null for none.
          */
-        DESCRIPTION
+        DESCRIPTION,
+        /**
+         * The names of the table's columns, keys and indexes that could not be read on a side: it may differ in more than is known.
+         */
+        UNREAD
     }
 
     /**
@@ -216,8 +221,9 @@ public final class SchemaCompareItem {
     }
 
     /**
-     * True for a foreign key that can't be compared, since one of the sides has it, or another key of the table that may be
-     * the same, without the table it references: the script leaves the target's keys as they are and says so.
+     * True for an item that can't be compared: the script leaves the target's object as it is and says so. A foreign key when
+     * one of the sides has it, or another key of the table that may be the same, without the table it references; a column, key
+     * or index when one of the sides could not read all that this one could be the same as or depends on ({@link Property#UNREAD}).
      */
     public boolean isUnread() {
         return unread;

@@ -59,6 +59,8 @@ import java.util.*;
  * - 2026-12-20 Chromite: {@link #OPTION_STORAGE_SOURCE}, the saved table whose storage a new table takes. Schema Compare made a
  *   SQL Server table of a partitioned table without its partition scheme (defect 614, docs/chromite/schema-compare.md
  *   "새 테이블이 놓이는 곳").
+ * - 2026-12-29 Chromite: a comment for each column, key and index that the table knows it is missing ({@link DBSPartiallyRead})
+ *   (task 1083, docs/chromite/unread-table-parts.md).
  */
 public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_TYPE extends DBSObjectContainer>
     extends SQLStructEditor<OBJECT_TYPE, CONTAINER_TYPE>
@@ -293,7 +295,8 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                 try {
                     for (DBSEntityAssociation foreignKey : CommonUtils.safeCollection(table.getAssociations(monitor))) {
                         if (!(foreignKey instanceof DBSTableForeignKey) ||
-                            skipObject(foreignKey)) {
+                            skipObject(foreignKey) ||
+                            DBSPartiallyRead.isUnread(table, DBSPartiallyRead.Part.FOREIGN_KEY, foreignKey)) {
                             continue;
                         }
                         try {
@@ -312,6 +315,7 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                 } catch (DBException e) {
                     addReadError(actions, table, PART_FOREIGN_KEYS, e);
                 }
+                addUnreadParts(actions, table, Set.of(DBSPartiallyRead.Part.FOREIGN_KEY));
             }
             return actions.toArray(new DBEPersistAction[0]);
         }
@@ -350,7 +354,8 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
         if (pkm != null && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_UNIQUE_KEYS)) {
             try {
                 for (DBSEntityConstraint constraint : CommonUtils.safeCollection(table.getConstraints(monitor))) {
-                    if (!isIncludeConstraintInDDL(monitor, constraint)) {
+                    if (!isIncludeConstraintInDDL(monitor, constraint)
+                        || DBSPartiallyRead.isUnread(table, DBSPartiallyRead.Part.CONSTRAINT, constraint)) {
                         continue;
                     }
                     command.aggregateCommand(pkm.makeCreateCommand(constraint, options));
@@ -376,7 +381,8 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
         if (fkm != null && !CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS)) {
             try {
                 for (DBSEntityAssociation foreignKey : CommonUtils.safeCollection(table.getAssociations(monitor))) {
-                    if (!(foreignKey instanceof DBSTableForeignKey) || skipObject(foreignKey)) {
+                    if (!(foreignKey instanceof DBSTableForeignKey) || skipObject(foreignKey)
+                        || DBSPartiallyRead.isUnread(table, DBSPartiallyRead.Part.FOREIGN_KEY, foreignKey)) {
                         continue;
                     }
                     command.aggregateCommand(fkm.makeCreateCommand((DBSTableForeignKey) foreignKey, options));
@@ -390,7 +396,8 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                 for (DBSTableIndex index : CommonUtils.safeCollection(((DBSTable)table).getIndexes(monitor))) {
                     // Deciding whether an index is in the DDL may read the server (its key constraints): only that index is missing
                     try {
-                        if (!isIncludeIndexInDDL(monitor, index)) {
+                        if (!isIncludeIndexInDDL(monitor, index)
+                            || DBSPartiallyRead.isUnread(table, DBSPartiallyRead.Part.INDEX, index)) {
                             continue;
                         }
                     } catch (DBException e) {
@@ -403,6 +410,17 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                 addReadError(actions, table, PART_INDEXES, e);
             }
         }
+        Set<DBSPartiallyRead.Part> parts = EnumSet.allOf(DBSPartiallyRead.Part.class);
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_UNIQUE_KEYS)) {
+            parts.remove(DBSPartiallyRead.Part.CONSTRAINT);
+        }
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS)) {
+            parts.remove(DBSPartiallyRead.Part.FOREIGN_KEY);
+        }
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_INDEXES)) {
+            parts.remove(DBSPartiallyRead.Part.INDEX);
+        }
+        addUnreadParts(actions, table, parts);
         addExtraDDLCommands(monitor, table, options, command);
         Collections.addAll(actions, command.getPersistActions(monitor, executionContext, options));
 
@@ -417,6 +435,21 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
     ) {
         log.debug("Can't read " + part + " of the table DDL", error);
         actions.add(SQLDatabasePersistActionComment.makeReadErrorComment(table.getDataSource(), part, error));
+    }
+
+    /**
+     * Comments for the parts that the lists just read leave out, or have without all their columns: those have no statement.
+     */
+    private static void addUnreadParts(
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull DBSEntity table,
+        @NotNull Set<DBSPartiallyRead.Part> parts
+    ) {
+        for (DBSPartiallyRead.UnreadPart part : DBSPartiallyRead.of(table)) {
+            if (parts.contains(part.part())) {
+                addReadError(actions, table, part.part().getLabel() + " " + part.name(), new DBException(part.reason()));
+            }
+        }
     }
 
     private boolean skipObject(Object object) {

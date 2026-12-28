@@ -40,6 +40,7 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  * - 2026-12-27 {@code transfer_duplicates_skipped}(작업 915)를 지움: 모델의 글을 함께 씀 (작업 919,
  *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-29 {@code designer_notice_unread} (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class ToolsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ToolsMessages"; //$NON-NLS-1$
@@ -258,6 +259,7 @@ public class ToolsMessages extends NLS {
     public static String designer_error_save_name_kept;
     public static String designer_error_table_replaced;
     public static String designer_changes_connection_closed;
+    public static String designer_notice_unread;
     public static String designer_confirm_revert;
     public static String designer_confirm_close;
     public static String designer_progress_discard;

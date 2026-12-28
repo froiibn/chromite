@@ -89,16 +89,21 @@ import java.util.stream.Collectors;
  * - 2026-12-28 {@link #findNotSameOnServer}: 저장할 이름 바꾸기가 없는 여러 테이블을 이미 읽은 열로 물음 (작업 1093,
  *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  * - 2026-12-28 {@link #findChangedOnServer}: 객체 번호가 없는 DB에서 읽은 뒤 바뀐 테이블을 찾음 (작업 1112, 같은 문서)
+ * - 2026-12-29 읽지 못한 열·키·인덱스({@link #getUnreadParts})와, 목록보다 새로운 열({@link #readNewColumns}) (작업 1083,
+ *   docs/chromite/unread-table-parts.md)
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
-    implements DBSDictionary, DBSDataManipulator, DBPSaveableObject, SQLQueryGeneratorUpdate
+    implements DBSDictionary, DBSDataManipulator, DBPSaveableObject, SQLQueryGeneratorUpdate, DBSPartiallyRead
 {
     private static final Log log = Log.getLog(JDBCTable.class);
 
     private static final String DEFAULT_TABLE_ALIAS = "x";
 
     private boolean persisted;
+    // By the cache that read the list. Null for nearly all tables
+    @Nullable
+    private Map<Object, List<UnreadPart>> unreadParts;
 
     protected JDBCTable(@NotNull CONTAINER container, boolean persisted) {
         super(container);
@@ -203,6 +208,50 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         if (getCache() instanceof JDBCStructLookupCache<?, ?, ?> cache) {
             ((JDBCStructLookupCache<CONTAINER, DBSEntity, ?>) cache).refreshSign(monitor, getContainer(), this);
         }
+    }
+
+    @NotNull
+    @Override
+    public synchronized List<UnreadPart> getUnreadParts() {
+        return unreadParts == null ? List.of() : unreadParts.values().stream().flatMap(List::stream).toList();
+    }
+
+    /**
+     * Notes a part of the table that the server listed and {@code cache} could not read, until the cache reads its list again.
+     */
+    public synchronized void addUnreadPart(@NotNull Object cache, @NotNull UnreadPart part) {
+        if (unreadParts == null) {
+            unreadParts = new IdentityHashMap<>();
+        }
+        List<UnreadPart> parts = unreadParts.computeIfAbsent(cache, key -> new ArrayList<>());
+        if (!parts.contains(part)) {
+            parts.add(part);
+        }
+    }
+
+    public synchronized void clearUnreadParts(@NotNull Object cache) {
+        if (unreadParts != null) {
+            unreadParts.remove(cache);
+        }
+    }
+
+    /**
+     * Notes that a key or an index refers to a column that the list doesn't have, also when the reason is not known.
+     */
+    public synchronized void addMissingColumn(@NotNull String name) {
+        if (getUnreadParts().stream().noneMatch(part -> part.part() == Part.COLUMN)) {
+            addUnreadPart(getCache(), new UnreadPart(Part.COLUMN, name, "a key or an index uses it, but the list of columns doesn't have it"));
+        }
+    }
+
+    /**
+     * Reads the columns that were added since the list was read ({@link JDBCStructCache#readNewChildren}).
+     *
+     * @return whether there are any, also if an earlier call has read them
+     */
+    @SuppressWarnings("unchecked")
+    public boolean readNewColumns(@NotNull JDBCSession session) {
+        return ((JDBCStructCache<CONTAINER, DBSEntity, ?>) getCache()).readNewChildren(session, getContainer(), this);
     }
 
     @NotNull

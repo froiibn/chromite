@@ -34,6 +34,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-27 정렬 규칙 차이 이름 {@code compare_property_collation} (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  * - 2026-12-28 스키마 비교에서 연결의 설정 때문에 빠진 것 {@code compare_summary_filtered}, {@code compare_summary_only_tables}
  *   (작업 1073, docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
+ * - 2026-12-29 {@code compare_property_unread} (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class CompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CompareMessages"; //$NON-NLS-1$
@@ -105,6 +106,7 @@ public class CompareMessages extends NLS {
     public static String compare_property_min_value;
     public static String compare_property_max_value;
     public static String compare_property_description;
+    public static String compare_property_unread;
     public static String compare_difference;
     public static String compare_empty_value;
     public static String compare_drop_tip;

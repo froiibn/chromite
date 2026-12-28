@@ -50,6 +50,7 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.model.struct.DBSPartiallyRead;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSCheckConstraintContainer;
@@ -86,6 +87,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -253,6 +255,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  * - 2026-12-29 H2가 제약으로 만든 인덱스를 인덱스로 보지 않음({@link #getConstraintIndexNames}): 끝까지 "대상에만 있음"으로 남았다 (작업 1097,
  *   docs/chromite/schema-compare.md "H2가 제약 조건으로 만든 인덱스")
+ * - 2026-12-29 한쪽이 읽지 못한 열·키·인덱스를 없는 것으로 보지 않음({@link #holdUnread}). 대상의 것을 지우는 문장이 나왔다 (작업 1083,
+ *   docs/chromite/unread-table-parts.md)
  */
 public final class SchemaComparer {
 
@@ -482,6 +486,14 @@ public final class SchemaComparer {
             if (kind == SchemaCompareItem.Kind.TABLE) {
                 // Before the tables are compared: a foreign key can refer to any of them
                 pairs.stream().filter(pair -> isLeftOut(kind, pair)).forEach(this::addFilteredTable);
+                // Also before that: a key or an index can bring a new column into the list of its table or of the referenced one
+                for (Pair<DBSObject> pair : pairs) {
+                    SchemaCompareSide.checkCanceled(monitor);
+                    if (pair.source() != null && pair.target() != null && !isLeftOut(kind, pair)) {
+                        readUnreadParts(monitor, (DBSEntity) pair.source());
+                        readUnreadParts(monitor, (DBSEntity) pair.target());
+                    }
+                }
             }
             for (Pair<DBSObject> pair : pairs) {
                 SchemaCompareSide.checkCanceled(monitor);
@@ -1019,9 +1031,77 @@ public final class SchemaComparer {
             compareIndexes(item, sourceTable, targetTable, sourceRdb, targetRdb);
             compareTriggers(item, sourceRdb, targetRdb);
         }
+        holdUnread(item, sourceTable, targetTable);
         if (item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
             identical++;
         }
+    }
+
+    /**
+     * What a side could not read of the table is not missing there: neither a DROP nor a CREATE may come of it. Of the columns
+     * those on one side only are held; of the keys and indexes all, since an index without its key looks like one of its own. When
+     * columns are unread, the keys and indexes are only made, never dropped or made again.
+     */
+    private void holdUnread(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
+        List<DBSPartiallyRead.UnreadPart> sourceParts = readUnreadParts(monitor, sourceTable);
+        List<DBSPartiallyRead.UnreadPart> targetParts = readUnreadParts(monitor, targetTable);
+        if (sourceParts.isEmpty() && targetParts.isEmpty()) {
+            return;
+        }
+        Set<DBSPartiallyRead.Part> sourceUnread = getParts(sourceParts);
+        Set<DBSPartiallyRead.Part> targetUnread = getParts(targetParts);
+        Set<DBSPartiallyRead.Part> unread = EnumSet.copyOf(sourceUnread);
+        unread.addAll(targetUnread);
+        for (SchemaCompareItem child : item.getChildren()) {
+            boolean held = switch (child.getKind()) {
+                case COLUMN -> switch (child.getStatus()) {
+                    case ONLY_IN_TARGET -> sourceUnread.contains(DBSPartiallyRead.Part.COLUMN);
+                    case ONLY_IN_SOURCE -> targetUnread.contains(DBSPartiallyRead.Part.COLUMN);
+                    case DIFFERENT -> false;
+                };
+                case PRIMARY_KEY, UNIQUE_KEY, INDEX -> unread.contains(DBSPartiallyRead.Part.CONSTRAINT)
+                    || unread.contains(DBSPartiallyRead.Part.INDEX) || isHeldByColumns(child, unread);
+                case FOREIGN_KEY -> unread.contains(DBSPartiallyRead.Part.FOREIGN_KEY) || isHeldByColumns(child, unread);
+                default -> false;
+            };
+            if (held) {
+                child.setUnread();
+            }
+        }
+        item.addDifference(SchemaCompareItem.Property.UNREAD, getNames(sourceParts), getNames(targetParts));
+    }
+
+    private static boolean isHeldByColumns(@NotNull SchemaCompareItem item, @NotNull Set<DBSPartiallyRead.Part> unread) {
+        return unread.contains(DBSPartiallyRead.Part.COLUMN) && item.getStatus() != SchemaCompareItem.Status.ONLY_IN_SOURCE;
+    }
+
+    @NotNull
+    private static Set<DBSPartiallyRead.Part> getParts(@NotNull List<DBSPartiallyRead.UnreadPart> parts) {
+        Set<DBSPartiallyRead.Part> result = EnumSet.noneOf(DBSPartiallyRead.Part.class);
+        parts.forEach(part -> result.add(part.part()));
+        return result;
+    }
+
+    @Nullable
+    static String getNames(@NotNull List<DBSPartiallyRead.UnreadPart> parts) {
+        return parts.isEmpty() ? null : String.join(", ", parts.stream().map(DBSPartiallyRead.UnreadPart::name).distinct().toList()); //$NON-NLS-1$
+    }
+
+    /**
+     * Reads all parts of a table and returns those that could not be read.
+     */
+    @NotNull
+    static List<DBSPartiallyRead.UnreadPart> readUnreadParts(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        if (!(table instanceof DBSPartiallyRead)) {
+            return List.of();
+        }
+        table.getAttributes(monitor);
+        table.getConstraints(monitor);
+        table.getAssociations(monitor);
+        if (table instanceof DBSTable rdbTable) {
+            rdbTable.getIndexes(monitor);
+        }
+        return DBSPartiallyRead.of(table);
     }
 
     @NotNull
@@ -2393,7 +2473,8 @@ public final class SchemaComparer {
         List<String> columns = new ArrayList<>();
         for (DBSTableIndexColumn column : CommonUtils.safeCollection(index.getAttributeReferences(monitor))) {
             DBSEntityAttribute attribute = column.getAttribute();
-            String name = attribute != null ? attribute.getName() : column.getName();
+            // No name: a column that could not be read
+            String name = attribute != null ? attribute.getName() : CommonUtils.toString(column.getName(), "?"); //$NON-NLS-1$
             columns.add(column.isAscending() ? name : name + " DESC"); //$NON-NLS-1$
         }
         return columns;
