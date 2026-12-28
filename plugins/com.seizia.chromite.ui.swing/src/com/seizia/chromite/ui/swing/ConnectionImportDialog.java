@@ -28,6 +28,8 @@ import com.seizia.chromite.registry.ConnectionTransfer.FolderMode;
 import com.seizia.chromite.registry.ConnectionTransfer.ImportEntry;
 import com.seizia.chromite.ui.swing.internal.ConnectionTransferMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
+import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -77,6 +79,8 @@ import java.util.function.Function;
  *     모르게 바꾸지 않기 위해). "모든 충돌에" 한 번에 정할 수도 있다. 충돌이 없는 연결은 그대로 가져온다.</li>
  *     <li>기존 연결이 연결 중이면 "바꾸기"를 고를 수 없다(세션과 트랜잭션을 건드리지 않음). 모델도 가져오는 순간 다시 확인한다.</li>
  *     <li>이 PC에 없는 드라이버는 드라이버 열에 "설치 안 됨"으로 표시하고 표 아래에 알린다.</li>
+ *     <li>연결할 때나 끊을 때 이 PC에서 명령을 실행하거나 DB에서 SQL을 실행하는 연결은 이름 앞에 경고 아이콘을 두고, 도구 설명에 그 글을 보인다.
+ *     알리기만 한다: 명령은 실행하기 전에 따로 승인을 묻고, 초기화 SQL은 연결 속성에서 고친다. 설정 가져오기에서도 같다.</li>
  *     <li>다른 도구에서 가져온 연결 중 DB 종류를 알아보지 못한 것은 드라이버 열에 원본 종류와 "Generic JDBC"를 보이고 표 아래에
  *     드라이버 관리자에서 설정해야 한다고 알린다.</li>
  * </ul>
@@ -91,6 +95,7 @@ import java.util.function.Function;
  * - 2026-12-26 회사가 주는 연결은 가져온 연결로 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
  * - 2026-12-29 가져올 연결과 그룹을 체크로 고름, 검색, 가져올 위치, 파일의 그룹 쓰는 방법 (작업 1162, docs/chromite/connection-transfer.md
  *   "고르기와 자리")
+ * - 2026-12-29 연결이 실행하는 명령과 초기화 SQL의 표시 (작업 1174, 같은 문서 "연결할 때 실행하는 것")
  */
 final class ConnectionImportDialog extends JDialog {
 
@@ -105,6 +110,8 @@ final class ConnectionImportDialog extends JDialog {
 
     private static final ConflictAction[] ALL_ACTIONS = {ConflictAction.SKIP, ConflictAction.REPLACE, ConflictAction.COPY};
     private static final ConflictAction[] KEPT_ACTIONS = {ConflictAction.SKIP, ConflictAction.COPY};
+    private static final int MAX_TIP_LINES = 30;
+    private static final int MAX_TIP_COLUMNS = 120;
     /**
      * The item of {@link #placeCombo} for the top level; the other items are group paths.
      */
@@ -161,6 +168,13 @@ final class ConnectionImportDialog extends JDialog {
             return false;
         }
 
+        /**
+         * A server that runs commands or SQL when it is connected.
+         */
+        boolean runs() {
+            return entry != null && !(entry.getCommands().isEmpty() && entry.getInitQueries().isEmpty());
+        }
+
         int getDepth() {
             return parent == null ? 0 : parent.getDepth() + 1;
         }
@@ -205,6 +219,9 @@ final class ConnectionImportDialog extends JDialog {
         public String getToolTipText(@NotNull MouseEvent event) {
             int row = rowAtPoint(event.getPoint());
             int column = columnAtPoint(event.getPoint());
+            if (row >= 0 && column >= 0 && getValueAt(row, column) instanceof Row item && item.runs()) {
+                return getRunText(item.entry);
+            }
             if (row >= 0 && column >= 0 && prepareRenderer(getCellRenderer(row, column), row, column) instanceof JLabel label) {
                 String text = String.valueOf(getValueAt(row, column));
                 if (!text.equals(label.getText()) || label.getPreferredSize().width > getCellRect(row, column, false).width) {
@@ -405,6 +422,7 @@ final class ConnectionImportDialog extends JDialog {
         table.getColumnModel().getColumn(COLUMN_ACTION).setPreferredWidth(UIScale.scale(130));
         table.getColumnModel().getColumn(COLUMN_ACTION).setCellEditor(new ActionEditor());
         if (registry == null) {
+            table.getColumnModel().getColumn(COLUMN_NAME).setCellRenderer(new MarkRenderer());
             table.removeColumn(table.getColumnModel().getColumn(COLUMN_CHECK));
             return;
         }
@@ -885,6 +903,34 @@ final class ConnectionImportDialog extends JDialog {
         }
     }
 
+    /**
+     * What a server runs, under the name (which may be cut off in the table).
+     */
+    @NotNull
+    private static String getRunText(@NotNull ImportEntry entry) {
+        List<String> lines = new ArrayList<>();
+        lines.add(entry.getName());
+        entry.getCommands().forEach((event, command) -> addText(lines, event, command));
+        entry.getInitQueries().forEach(query -> addText(lines, LifecycleMessages.sqlite_ext_queries, query));
+        if (lines.size() > MAX_TIP_LINES) {
+            lines.subList(MAX_TIP_LINES, lines.size()).clear();
+            lines.add("…"); //$NON-NLS-1$
+        }
+        return String.join("\n", lines); //$NON-NLS-1$
+    }
+
+    private static void addText(@NotNull List<String> lines, @NotNull String title, @NotNull String text) {
+        for (String line : (title + ": " + HiddenCharacters.escape(text)).split("\\R")) { //$NON-NLS-1$ //$NON-NLS-2$
+            int start = 0;
+            while (line.length() - start > MAX_TIP_COLUMNS) {
+                int end = GeneralUtils.characterEnd(line, start + MAX_TIP_COLUMNS);
+                lines.add(line.substring(start, end));
+                start = end;
+            }
+            lines.add(line.substring(start));
+        }
+    }
+
     @NotNull
     private static String getPathText(@NotNull String path) {
         return path.replace("/", " / "); //$NON-NLS-1$ //$NON-NLS-2$
@@ -909,15 +955,50 @@ final class ConnectionImportDialog extends JDialog {
     }
 
     /**
+     * Name with a warning icon for a server that runs something.
+     */
+    private static class MarkRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+            super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            setIcon(value instanceof Row item && item.runs() ? NodeIcons.getIcon(DBIcon.STATUS_WARNING) : null);
+            return this;
+        }
+    }
+
+    /**
+     * Two icons side by side.
+     */
+    private record IconPair(@NotNull Icon first, @NotNull Icon second) implements Icon {
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            first.paintIcon(c, g, x, y + (getIconHeight() - first.getIconHeight()) / 2);
+            second.paintIcon(c, g, x + getIconWidth() - second.getIconWidth(), y + (getIconHeight() - second.getIconHeight()) / 2);
+        }
+
+        @Override
+        public int getIconWidth() {
+            return first.getIconWidth() + UIScale.scale(4) + second.getIconWidth();
+        }
+
+        @Override
+        public int getIconHeight() {
+            return Math.max(first.getIconHeight(), second.getIconHeight());
+        }
+    }
+
+    /**
      * Name with the group or driver icon, indented by depth. When a name and its new one don't fit, the first one is cut off.
      */
-    private static final class NameRenderer extends DefaultTableCellRenderer {
+    private static final class NameRenderer extends MarkRenderer {
         @Override
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
             super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
             if (value instanceof Row item) {
-                setIcon(item.entry == null ? UiIcons.get("folder") //$NON-NLS-1$
-                    : NodeIcons.getIcon(item.entry.getDriver() == null ? DBIcon.DATABASE_DEFAULT : item.entry.getDriver().getIcon()));
+                Icon mark = getIcon();
+                Icon icon = item.entry == null ? UiIcons.get("folder") //$NON-NLS-1$
+                    : NodeIcons.getIcon(item.entry.getDriver() == null ? DBIcon.DATABASE_DEFAULT : item.entry.getDriver().getIcon());
+                setIcon(mark == null ? icon : new IconPair(icon, mark));
                 setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(4 + 16 * item.getDepth()), 0, 0));
                 if (item.entry != null && !item.entry.getTargetName().equals(item.entry.getName())) {
                     int width = table.getColumnModel().getColumn(column).getWidth() - table.getColumnModel().getColumnMargin()

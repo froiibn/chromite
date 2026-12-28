@@ -30,8 +30,13 @@ import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.connection.DBPCompanyPolicy;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.model.connection.DBPConnectionEventType;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.connection.DBPDriver;
+import com.seizia.chromite.model.data.json.JSONUtils;
+import com.seizia.chromite.model.impl.auth.AuthModelDatabaseShellCommand;
+import com.seizia.chromite.model.impl.auth.AuthModelDatabaseShellCommandCredentials;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.net.DBWNetworkProfile;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -86,6 +91,8 @@ import java.util.function.Predicate;
  * - 2026-12-29 연결을 골라 가져오기, 들어갈 자리와 파일의 그룹 쓰는 방법({@link #setPlacement}), 파일 안에서 겹치는 이름, 고른 연결의
  *   네트워크 프로필만. 한 기존 연결을 두 연결이 바꾸면 앞의 것을 덮어쓰던 것을 고침 (작업 1162)
  * - 2026-12-29 가져온 연결을 끝에 한 번 저장({@link DataSourceRegistry#saveTogether}) (작업 1173)
+ * - 2026-12-29 연결이 실행하는 명령과 초기화 SQL({@link ImportEntry#getCommands}, {@link ImportEntry#getInitQueries}): 저장 파일을 읽을 때와 같은
+ *   규칙으로 읽는다 (작업 1174, docs/chromite/connection-transfer.md "연결할 때 실행하는 것")
  */
 public final class ConnectionTransfer {
 
@@ -190,6 +197,10 @@ public final class ConnectionTransfer {
         private final boolean hasPassword;
         @Nullable
         private final String unrecognizedType;
+        @NotNull
+        private final Map<String, String> commands;
+        @NotNull
+        private final List<String> initQueries;
         private boolean chosen = true;
         @Nullable
         private String folderPath;
@@ -209,7 +220,9 @@ public final class ConnectionTransfer {
             @Nullable DBPDriver driver,
             @Nullable String folderPath,
             boolean hasPassword,
-            @Nullable String unrecognizedType
+            @Nullable String unrecognizedType,
+            @NotNull Map<String, String> commands,
+            @NotNull List<String> initQueries
         ) {
             this.id = id;
             this.name = name;
@@ -222,6 +235,8 @@ public final class ConnectionTransfer {
             this.targetName = name;
             this.hasPassword = hasPassword;
             this.unrecognizedType = unrecognizedType;
+            this.commands = commands;
+            this.initQueries = initQueries;
         }
 
         @NotNull
@@ -301,6 +316,23 @@ public final class ConnectionTransfer {
         @Nullable
         public String getUnrecognizedType() {
             return unrecognizedType;
+        }
+
+        /**
+         * The commands the connection runs on this computer, by the title of the time they run at: as they are in the file,
+         * with their variables. Not those that are switched off.
+         */
+        @NotNull
+        public Map<String, String> getCommands() {
+            return commands;
+        }
+
+        /**
+         * The SQL that every connect runs in the database.
+         */
+        @NotNull
+        public List<String> getInitQueries() {
+            return initQueries;
         }
 
         /**
@@ -840,7 +872,9 @@ public final class ConnectionTransfer {
                 driverMissing ? null : driver,
                 CommonUtils.nullIfEmpty(getString(connectionJson, RegistryConstants.ATTR_FOLDER)),
                 cfgJson != null && hasPassword(cfgJson),
-                unrecognizedTypes.get(id));
+                unrecognizedTypes.get(id),
+                cfgJson == null ? Map.of() : getCommands(cfgJson),
+                cfgJson == null ? List.of() : getInitQueries(cfgJson));
             entries.add(entry);
         }
         ImportFile importFile = new ImportFile(secrets, configuration, entries, pendingDrivers, target);
@@ -1326,6 +1360,58 @@ public final class ConnectionTransfer {
     private static boolean hasCredentialPassword(@NotNull JsonObject target) {
         JsonObject credentialsJson = getObject(target, CFG_CREDENTIALS);
         return credentialsJson != null && !CommonUtils.isEmpty(getString(credentialsJson, RegistryConstants.ATTR_PASSWORD));
+    }
+
+    /**
+     * Read as {@link DataSourceSerializerModern} reads them, so that nothing runs that is not told.
+     */
+    @NotNull
+    private static Map<String, String> getCommands(@NotNull JsonObject cfgJson) {
+        Map<String, String> commands = new LinkedHashMap<>();
+        if (AuthModelDatabaseShellCommand.ID.equals(getString(cfgJson, RegistryConstants.ATTR_AUTH_MODEL))) {
+            JsonObject authJson = getObject(cfgJson,
+                cfgJson.has(RegistryConstants.TAG_AUTH_PROPERTIES) ? RegistryConstants.TAG_AUTH_PROPERTIES : CFG_CREDENTIALS);
+            String command = authJson == null ? null
+                : JSONUtils.getString(toMap(authJson), AuthModelDatabaseShellCommandCredentials.PROP_COMMAND);
+            if (!CommonUtils.isEmptyTrimmed(command)) {
+                commands.put(ModelMessages.model_shell_command_event_password, command);
+            }
+        }
+        JsonObject eventsJson = getObject(cfgJson, RegistryConstants.TAG_EVENTS);
+        if (eventsJson == null) {
+            return commands;
+        }
+        // One command for an event: the last one, also when it is switched off
+        Map<DBPConnectionEventType, String> events = new EnumMap<>(DBPConnectionEventType.class);
+        for (String name : eventsJson.keySet()) {
+            JsonObject eventJson = getObject(eventsJson, name);
+            if (eventJson != null) {
+                Map<String, Object> event = toMap(eventJson);
+                events.put(
+                    CommonUtils.valueOf(DBPConnectionEventType.class, name, DBPConnectionEventType.BEFORE_CONNECT),
+                    JSONUtils.getBoolean(event, RegistryConstants.ATTR_ENABLED)
+                        ? CommonUtils.notEmpty(JSONUtils.getString(event, RegistryConstants.ATTR_COMMAND)) : ""); //$NON-NLS-1$
+            }
+        }
+        events.forEach((event, command) -> {
+            if (!command.isBlank()) {
+                commands.put(event.getTitle(), command);
+            }
+        });
+        return commands;
+    }
+
+    @NotNull
+    private static List<String> getInitQueries(@NotNull JsonObject cfgJson) {
+        JsonObject bootstrapJson = getObject(cfgJson, RegistryConstants.TAG_BOOTSTRAP);
+        return bootstrapJson == null ? List.of() : JSONUtils.deserializeStringList(toMap(bootstrapJson), RegistryConstants.TAG_QUERY).stream()
+            .filter(query -> !query.isBlank())
+            .toList();
+    }
+
+    @NotNull
+    private static Map<String, Object> toMap(@NotNull JsonObject object) {
+        return JSONUtils.GSON.fromJson(object, JSONUtils.MAP_TYPE_TOKEN);
     }
 
     //////////////////////////////////////////////////////////
