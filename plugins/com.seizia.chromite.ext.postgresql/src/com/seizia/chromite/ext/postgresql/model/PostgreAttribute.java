@@ -80,6 +80,8 @@ import java.util.function.Function;
  * - 2026-12-29 {@link #setDomainBaseType} (작업 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
  * - 2026-12-29 찾지 못한 형식 대신 varchar를 쓰지 않음({@link PostgreDatabase#readDataType}): DDL과 비교 스크립트가 열을 varchar로 만들거나 바꿨다
  *   (작업 1187, docs/chromite/postgresql-unlisted-types.md)
+ * - 2026-12-29 NOT NULL 도메인의 열은 NULL 허용을 모른다고 알림({@link #isNullabilityKnown}): 데이터 전송이 NULL을 보내면 도메인이 거절한다. 열의
+ *   NOT NULL은 그대로다 (작업 1191, docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL")
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
@@ -371,6 +373,12 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
     public boolean isRequired()
     {
         return super.isRequired();
+    }
+
+    @Override
+    public boolean isNullabilityKnown() {
+        // The column has no NOT NULL of its own, so isRequired must not say so: it would get into the DDL
+        return dataType != null && !dataType.mayRefuseNull();
     }
 
     @Override

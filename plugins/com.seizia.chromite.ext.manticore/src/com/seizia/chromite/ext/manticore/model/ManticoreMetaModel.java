@@ -45,6 +45,10 @@ import java.sql.Types;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * 변경 이력:
+ * - 2026-12-29 열이 NULL을 받는지 모른다고 표시함 (작업 1191, docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL")
+ */
 public class ManticoreMetaModel extends GenericMetaModel {
 
     @NotNull
@@ -174,7 +178,7 @@ public class ManticoreMetaModel extends GenericMetaModel {
             ordinalPos = dbResult.getRow();
         } catch (SQLException ignored) {
         }
-        return createTableColumnImpl(
+        GenericTableColumn column = createTableColumnImpl(
             session.getProgressMonitor(),
             dbResult,
             table,
@@ -194,6 +198,9 @@ public class ManticoreMetaModel extends GenericMetaModel {
             false,
             false
         );
+        // DESCRIBE doesn't tell
+        column.setNullabilityKnown(false);
+        return column;
     }
 
     @Override

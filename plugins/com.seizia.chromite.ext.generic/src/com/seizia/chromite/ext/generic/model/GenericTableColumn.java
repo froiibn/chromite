@@ -39,6 +39,8 @@ import java.util.Collection;
  * 변경 이력:
  * - 2026-12-26 {@link #isInUniqueKey} counts only primary and unique keys. The cache also holds the check constraints of the
  *   models that read them (H2), and their columns got the key icon (task 755, docs/chromite/column-key-icons.md).
+ * - 2026-12-29 {@link #isNullabilityKnown}: a driver may answer that it doesn't know (task 1191, docs/chromite/swing-data-transfer.md
+ *   "기본값이 있는 열의 NULL").
  */
 public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implements DBSTableColumn, DBPNamedObject2, JDBCColumnKeyType, DBPOrderedObject, DBSDescriptionEditable {
     private int radix;
@@ -46,6 +48,7 @@ public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implem
     private int sourceType;
     private long charLength;
     private boolean autoIncrement;
+    private boolean nullabilityKnown = true;
 
     public GenericTableColumn(GenericTableBase table)
     {
@@ -129,6 +132,15 @@ public class GenericTableColumn extends JDBCTableColumn<GenericTableBase> implem
 
     public void setAutoIncrement(boolean autoIncrement) {
         this.autoIncrement = autoIncrement;
+    }
+
+    @Override
+    public boolean isNullabilityKnown() {
+        return nullabilityKnown;
+    }
+
+    public void setNullabilityKnown(boolean nullabilityKnown) {
+        this.nullabilityKnown = nullabilityKnown;
     }
 
     @Override

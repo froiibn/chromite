@@ -537,7 +537,8 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
 
     /**
      * Inserts data row.
-     * Note: if column value is NULL then it will be skipped (to let default value to be applied)
+     * Note: if column value is NULL then it will be skipped (to let default value to be applied), unless the execution has
+     * {@link DBSDataManipulator#OPTION_WRITE_NULLS}
      * If ALL columns are null then explicit NULL values will be used for all of them (to let INSERT to execute - it won't work with empty column list)
      */
     @NotNull

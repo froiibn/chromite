@@ -52,6 +52,8 @@ import java.util.Map;
  *   행 수로 보아도 되는지와 되돌릴 수 있는지를 알아야 한다 (작업 1032, docs/chromite/swing-grid-editing.md "여러 행을 바꾼 저장")
  * - 2026-12-28 Chromite: 넘기는 곳이 없던 {@code OPTION_USE_CURRENT_DIALECT_SETTINGS}를 지움. SQL 내보내기가 늘 방언에 묻는다
  *   (작업 1065, docs/chromite/swing-data-transfer.md "SQL 내보내기의 문장당 행 수")
+ * - 2026-12-29 Chromite: {@link #OPTION_WRITE_NULLS}. 데이터 옮기기의 NULL은 원본의 값인데 INSERT에서 빠져 대상 열의 기본값이 저장되었다
+ *   (작업 1191, docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL")
  */
 public interface DBSDataManipulator extends DBSDataContainer {
 
@@ -71,6 +73,11 @@ public interface DBSDataManipulator extends DBSDataContainer {
     String OPTION_SKIP_BIND_VALUES = "data.manipulate.skipBindValues";//$NON-NLS-1$
     String OPTION_DISABLE_BATCHES = "data.manipulate.disableBatches";//$NON-NLS-1$
     String OPTION_INSERT_REPLACE_METHOD = "data.manipulate.insertReplaceMethod";//$NON-NLS-1$
+    /**
+     * Boolean option of {@link ExecuteBatch#execute} for inserted rows: NULL is a value to store. Without it, an INSERT leaves
+     * out the columns that are NULL and the server puts their defaults there.
+     */
+    String OPTION_WRITE_NULLS = "data.manipulate.writeNulls";//$NON-NLS-1$
 
     interface ExecuteBatch extends AutoCloseable {
         @NotNull

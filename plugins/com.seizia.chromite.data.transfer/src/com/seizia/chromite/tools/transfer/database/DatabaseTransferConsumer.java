@@ -180,6 +180,8 @@ import java.util.regex.Pattern;
  *   모두 건너뛰기가 넣기를 멈췄다. 스스로 커밋하는 TRUNCATE도 되돌렸다고 하지 않음({@link #hasNoTransaction}) (작업 1123,
  *   docs/chromite/swing-data-transfer.md "오류가 트랜잭션을 끝내는 DB의 건너뛰기")
  * - 2026-12-28 트랜잭션이 없는 테이블(MyISAM)은 트랜잭션 없이 넣음({@link #canRollBackRows}). 묶음의 첫 실행이 실패하면 앞의 행이 두 번 들어갔다 (같은 작업)
+ * - 2026-12-29 행의 NULL을 값으로 넣음({@link DBSDataManipulator#OPTION_WRITE_NULLS}). 한 행씩 넣으면 대상 열의 기본값이 저장되었다 (작업 1191,
+ *   docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -919,6 +921,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 Map<String, Object> options = new HashMap<>();
                 options.put(DBSDataManipulator.OPTION_DISABLE_BATCHES, disableUsingBatches);
                 options.put(DBSDataManipulator.OPTION_MULTI_INSERT_BATCH_SIZE, settings.getMultiRowInsertBatch());
+                options.put(DBSDataManipulator.OPTION_WRITE_NULLS, true);
                 options.put(DBSDataManipulator.OPTION_SKIP_BIND_VALUES, settings.isSkipBindValues());
 
                 boolean onDuplicateKeyCaseOn = settings.getOnDuplicateKeyInsertMethodId() != null &&

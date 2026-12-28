@@ -97,6 +97,8 @@ import java.util.*;
  *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  * - 2026-12-29 Chromite: the caller gives the schema of the type that is read, which the list of schemas need not have (task 1187,
  *   docs/chromite/postgresql-unlisted-types.md).
+ * - 2026-12-29 Chromite: {@link #mayRefuseNull}: a NOT NULL domain refuses NULL in a column that takes it (task 1191,
+ *   docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL").
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -605,6 +607,21 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
     @Property(category = CAT_MODIFIERS)
     public boolean isNotNull() {
         return isNotNull;
+    }
+
+    /**
+     * Whether a NULL of this type may be refused: by a domain that is NOT NULL or is based on such a domain. A type without an
+     * OID was not read, so it may be one. A CHECK of a domain is not looked at.
+     */
+    boolean mayRefuseNull() {
+        PostgreDataType type = this;
+        while (type != null && type.typeId > 0 && !type.isNotNull) {
+            if (type.baseTypeId <= 0) {
+                return false;
+            }
+            type = type.getBaseType(new VoidProgressMonitor());
+        }
+        return true;
     }
 
     @Property(category = CAT_MODIFIERS)

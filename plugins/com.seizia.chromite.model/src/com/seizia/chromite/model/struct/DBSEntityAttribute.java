@@ -25,6 +25,7 @@ import org.jkiss.code.Nullable;
  * Change history:
  * - 2026-12-29 Chromite: {@link #getDomainBaseColumn} (task 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
  * - 2026-12-29 Chromite: {@link #getImpliedPrecision} (task 1206, docs/chromite/swing-data-transfer.md "Oracle의 INTEGER")
+ * - 2026-12-29 Chromite: {@link #isNullabilityKnown} (작업 1191, docs/chromite/swing-data-transfer.md "기본값이 있는 열의 NULL")
  */
 public interface DBSEntityAttribute extends DBSEntityElement, DBSAttributeBase {
 
@@ -50,6 +51,13 @@ public interface DBSEntityAttribute extends DBSEntityElement, DBSAttributeBase {
     @Nullable
     default Integer getImpliedPrecision() {
         return null;
+    }
+
+    /**
+     * @return false when the server didn't tell whether the column accepts NULL: {@link #isRequired} is false then too
+     */
+    default boolean isNullabilityKnown() {
+        return true;
     }
 
 }
