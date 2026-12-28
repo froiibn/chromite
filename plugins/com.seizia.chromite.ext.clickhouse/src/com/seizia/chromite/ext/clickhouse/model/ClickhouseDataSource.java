@@ -72,6 +72,7 @@ import java.util.*;
  *   {@link #fallbackForServerID}: 드라이버가 쿼리 ID를 주지 않으면 오류 (작업 786, docs/chromite/model-fixes.md "ClickHouse의 취소 오류")
  * - 2026-12-27 {@link #openConnection}: 읽기 전용으로 만들지 못한 세션을 로그만 남기고 열지 않음 (작업 788, docs/chromite/model-fixes.md
  *   "ClickHouse의 읽기 전용 연결")
+ * - 2026-12-28 {@link #initSSL}: 복사한 드라이버도 원본처럼 클라이언트 인증서와 키를 보냄 (작업 954, docs/chromite/driver-copies.md)
  */
 public class ClickhouseDataSource extends GenericDataSource {
 
@@ -155,7 +156,7 @@ public class ClickhouseDataSource extends GenericDataSource {
         monitor.subTask("Initialising SSL configuration");
         properties.put(ClickhouseConstants.SSL_PARAM, "true");
         try {
-            if ("com_clickhouse".equals(getContainer().getDriver().getId())) {
+            if (getContainer().getDriver().matchesId("com_clickhouse")) {
                 if (DBWorkbench.isDistributed() || DBWorkbench.getPlatform().getApplication().isMultiuser()) {
                     String clientCertProp =
                         sslConfig.getSecureProperty(SSLHandlerTrustStoreImpl.PROP_SSL_CLIENT_CERT_VALUE);

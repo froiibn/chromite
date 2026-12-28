@@ -19,6 +19,20 @@ Driver Manager에서 복사한 드라이버(**Copy…**)는 새 ID(GUID)를 받�
 | `DriverDescriptor.restoreFromSource` | `plugin.xml`에만 있는 설정을 원본에서 받는다. 드라이버를 모두 읽고 대체(`<replace>`)와 공급자 속성을 정한 뒤에 부른다(`DataSourceProviderRegistry.readDriversConfig`). 설정 가져오기도 부른다(`SettingsTransfer.loadDriver`) |
 | `DBPDriver.matchesId` | 원본의 ID와 원본이 대체한 옛 ID에도 맞다. 인증 방법처럼 확장 포인트의 `<datasource driver="…">`가 이것으로 드라이버를 고른다 |
 
+## 코드가 드라이버를 가리는 곳
+
+드라이버의 ID를 직접 비교하던 곳은 `matchesId`로 묻는다. 복사본은 원본과 같은 URL, 속성, 화면을 쓴다.
+
+| 드라이버 | 복사본에서 달랐던 것 |
+|---|---|
+| ClickHouse | SSL의 클라이언트 인증서와 키를 보내지 않음, `sslmode`를 소문자로 보냄 |
+| Athena(이전 드라이버) | 버전 3의 이름으로 지역과 결과 위치(`Region`, `OutputLocation`)를 보냄 |
+| MotherDuck | 드라이버 속성 목록을 읽을 때 토큰 없이 서버에 연결함 |
+| Firebird Embedded | 라이브러리 폴더 칸이 없음 |
+| SQL Server의 Azure, Babelfish | [sqlserver-server-kind.md](sqlserver-server-kind.md) |
+
+`matchesId`는 드라이버가 대체한 옛 ID에도 맞다. 그래서 Spanner의 이전 드라이버를 가리는 곳은 ID를 직접 비교하는 대로 둔다. 공식 드라이버가 이전 드라이버를 대체해 이전 드라이버는 드라이버 관리자에 없고 복사할 수 없다.
+
 ## 결정
 
 - **파일에 있는 것이 이긴다.** `drivers.xml`은 사용자가 바꿀 수 있는 설정을 모두 저장하므로, 원본에서는 파일에 없는 것만 받는다. 이름, 클래스, URL, 포트, 기본 데이터베이스와 사용자, 체크 상자, 라이브러리와 버전, 매개 변수는
@@ -62,9 +76,12 @@ Driver Manager에서 복사한 드라이버(**Copy…**)는 새 ID(GUID)를 받�
 
 ## 한계
 
-- SQL Server의 Babelfish와 Azure는 복사본도 원본처럼 움직인다([sqlserver-server-kind.md](sqlserver-server-kind.md)). ClickHouse의 SSL, Spanner의 URL처럼 복사본에서 코드가 드라이버의 ID를 직접 비교하는 곳은 아직 원본과 다르게 움직인다.
-- ClickHouse, Snowflake, Spanner, Athena, MotherDuck, libSQL은 서버가 없어 설정만 비교했다.
+- ClickHouse, Snowflake, Spanner, Athena, MotherDuck, libSQL은 서버가 없어 설정과 드라이버에 넘기는 URL·속성만 비교했다.
+- 이전 버전에서 저장한 연결에는 복사본의 잘못된 URL이 들어 있을 수 있다(Athena). 연결을 편집하면 새로 만든다.
+- ID를 직접 보는 곳 둘은 효과가 없어 그대로 두었다: PostgreSQL의 외부 데이터 래퍼 고르기(`FDWConfigDescriptor.matches`)는 부르는 곳이 없고, Agent의 `DbFamily`가 MariaDB를 ID로 가리는 것은 연결하기 전뿐이다(연결하면 서버에 묻는다).
+- 이름이나 화면 설정을 드라이버마다 기억하는 곳(서버 기록, 대시보드 배치, 세션 관리자의 필터)은 복사본의 것을 따로 둔다.
 
 ## 변경 이력
 
+- 2026-12-28: 복사한 ClickHouse, Athena, MotherDuck, Firebird Embedded 드라이버가 원본처럼 움직임(작업 954, "코드가 드라이버를 가리는 곳"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이 네 DB의 연결과 연결 창.
 - 2026-12-28: 처음 작성. 복사한 드라이버가 원본을 기억하고 원본의 설정을 다시 받음(작업 954). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 사용자 드라이버의 저장과 읽기, 복사한 드라이버를 쓰는 연결, 드라이버 설정 가져오기.

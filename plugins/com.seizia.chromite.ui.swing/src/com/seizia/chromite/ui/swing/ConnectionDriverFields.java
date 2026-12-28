@@ -104,6 +104,7 @@ import java.util.Set;
  * - 2026-11-16 TNS는 저장할 때 숨은 주소 줄의 자리 값을 쓰지 않음(호스트·포트를 비움, 앱 변경 #135,
  *   docs/chromite/swing-conn-advanced.md "Oracle TNS 연결")
  * - 2026-11-16 HANA 인스턴스 번호 칸이 숫자만 받음({@link NumberInputFilter}, 앱 변경 #142, docs/chromite/swing-create-objects.md "숫자 칸")
+ * - 2026-12-28 복사한 Firebird Embedded 드라이버에도 라이브러리 폴더 칸이 보임 (작업 954, docs/chromite/driver-copies.md)
  */
 abstract class ConnectionDriverFields {
 
@@ -144,8 +145,8 @@ abstract class ConnectionDriverFields {
         if (PROVIDER_HANA.equals(driver.getProviderId())) {
             return new HanaFields(changeListener, driver.getDefaultPort());
         }
-        if (PROVIDER_FIREBIRD.equals(driver.getProviderId()) && DRIVER_FIREBIRD_EMBEDDED.equals(driver.getId())) {
-            // FireBirdConnectionPage shows the native library page for the embedded driver only
+        if (PROVIDER_FIREBIRD.equals(driver.getProviderId()) && driver.matchesId(DRIVER_FIREBIRD_EMBEDDED)) {
+            // FireBirdConnectionPage shows the native library page for the embedded driver (and copies of it) only
             return new FirebirdEmbeddedFields(changeListener);
         }
         return null;
