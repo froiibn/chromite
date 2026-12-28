@@ -35,11 +35,25 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Properties;
 
+/**
+ * What a connection loads: the user allows it, and the approval is bound to it.
+ *
+ * 설계: 지문과 비교는 비밀번호가 든 {@code url}로 한다. 비밀번호만 바뀌어도 다시 물어야 하기 때문이다. 사람이 보거나 기록에 남는 곳은
+ * {@code shownUrl}을 쓴다. 어떤 비밀이 변수로 URL에 들어왔는지는 연결을 아는 여기서만 알 수 있다.
+ *
+ * 변경 이력:
+ * - 2026-12-29 {@code shownUrl}과 URL을 적지 않는 {@link #toString}
+ *   (작업 1192, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ *
+ * @param url      with the values of the variables, also the secret ones: not to be shown or logged
+ * @param shownUrl the same with the secrets masked that variables brought into it; its password parameters are as they are
+ */
 public record SQLiteExtensionSettings(
     @NotNull String connectionKey,
     @NotNull String fingerprint,
     @NotNull String connectionName,
     @NotNull String url,
+    @NotNull String shownUrl,
     @NotNull List<String> libraries,
     @NotNull List<String> initQueries,
     boolean enabled,
@@ -141,8 +155,17 @@ public record SQLiteExtensionSettings(
             digest(libraries),
             digest(queries)
         ));
-        return new SQLiteExtensionSettings(key, fingerprint, container.getName(), connectionUrl, libraries, queries,
-            enabled, container.isTemporary(), temporaryKey);
+        return new SQLiteExtensionSettings(key, fingerprint, container.getName(), connectionUrl, resolver.maskUrl(connectionUrl),
+            libraries, queries, enabled, container.isTemporary(), temporaryKey);
+    }
+
+    /**
+     * Without the URL and the SQL: they can have passwords, and this text can get into a log.
+     */
+    @NotNull
+    @Override
+    public String toString() {
+        return "SQLiteExtensionSettings[" + connectionName + ", enabled=" + enabled + ", temporary=" + temporary + "]";
     }
 
     @NotNull

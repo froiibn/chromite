@@ -20,9 +20,12 @@ import com.seizia.chromite.ext.sqlite.SQLiteExtensionConfirmation;
 import com.seizia.chromite.ext.sqlite.SQLiteExtensionSettings;
 import com.seizia.chromite.model.preferences.ApprovalFingerprint;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
+import com.seizia.chromite.ui.swing.internal.ShellCommandMessages;
 import org.jkiss.code.NotNull;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -45,15 +48,17 @@ import java.util.Map;
  * - 2026-11-08 최초 작성 (docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  * - 2026-11-12 예약 실행({@link UnattendedRuns})에서는 묻지 않고 실행이 실패한다(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
  * - 2026-12-29 보안 저장소를 쓸 수 없으면 기억한다는 안내를 뺌(작업 1185, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-29 보이는 URL과 예약 실행의 기록에서 비밀번호를 가림({@link ApprovalUrl}) (작업 1192, 같은 절)
  */
 public class SwingSqliteExtensionConfirmation implements SQLiteExtensionConfirmation {
 
     @Override
     public boolean confirmExtensionLoading(@NotNull SQLiteExtensionSettings settings, boolean connecting) {
-        UnattendedRuns.refuseQuestion(settings.connectionName(), settings.url());
+        String shownUrl = ApprovalUrl.mask(settings.shownUrl());
+        UnattendedRuns.refuseQuestion(settings.connectionName(), shownUrl);
         Map<String, String> context = new LinkedHashMap<>();
         context.put(LifecycleMessages.approval_connection, settings.connectionName());
-        context.put(LifecycleMessages.approval_url, settings.url());
+        context.put(LifecycleMessages.approval_url, shownUrl);
         Map<String, String> execution = new LinkedHashMap<>();
         if (!settings.libraries().isEmpty()) {
             execution.put(LifecycleMessages.sqlite_ext_libraries, String.join("\n", settings.libraries())); //$NON-NLS-1$
@@ -61,15 +66,21 @@ public class SwingSqliteExtensionConfirmation implements SQLiteExtensionConfirma
         if (!settings.initQueries().isEmpty()) {
             execution.put(LifecycleMessages.sqlite_ext_queries, String.join(";\n", settings.initQueries())); //$NON-NLS-1$
         }
+        List<String> notes = new ArrayList<>();
+        if (!shownUrl.equals(settings.url())) {
+            notes.add(ShellCommandMessages.shell_cmd_masked_note);
+        }
+        // The approval of a test connection is kept in memory only
+        if (settings.temporary() || ApprovalFingerprint.isAvailable()) {
+            notes.add(LifecycleMessages.sqlite_ext_remember_note);
+        }
+        notes.add(LifecycleMessages.approval_cancel_note);
         return ExecutionApprovalDialog.ask(
             LifecycleMessages.sqlite_ext_title,
             LifecycleMessages.sqlite_ext_message,
             connecting ? LifecycleMessages.approval_allow_connect : LifecycleMessages.approval_allow,
             context,
             execution,
-            // The approval of a test connection is kept in memory only
-            settings.temporary() || ApprovalFingerprint.isAvailable()
-                ? new String[]{LifecycleMessages.sqlite_ext_remember_note, LifecycleMessages.approval_cancel_note}
-                : new String[]{LifecycleMessages.approval_cancel_note});
+            notes.toArray(String[]::new));
     }
 }
