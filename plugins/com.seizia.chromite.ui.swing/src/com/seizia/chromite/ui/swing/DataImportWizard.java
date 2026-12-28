@@ -55,6 +55,7 @@ import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
 import com.seizia.chromite.tools.transfer.stream.StreamEntityMapping;
 import com.seizia.chromite.tools.transfer.stream.StreamProducerSettings;
 import com.seizia.chromite.tools.transfer.stream.StreamTransferProducer;
+import com.seizia.chromite.tools.transfer.stream.importer.ImportFileReader;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -63,7 +64,7 @@ import javax.swing.table.AbstractTableModel;
 import java.awt.*;
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.nio.charset.Charset;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -118,6 +119,8 @@ import java.util.Set;
  * - 2026-11-22 DDL 미리 보기에서 사용자의 취소({@link ErrorText#isUserCancel})는 "DDL 오류" 대신 중립 문구: 취소를 실패로 보였다
  *   (앱 변경 #168, docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 비우지 않는 가져오기도 실행 전에 물음 (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-28 미리 보기를 가져오기와 같은 {@link ImportFileReader}로 읽어, 인코딩이 맞지 않으면 같은 오류를 보임 (작업 1078,
+ *   docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  */
 final class DataImportWizard extends DataTransferWizard {
 
@@ -686,8 +689,8 @@ final class DataImportWizard extends DataTransferWizard {
             }
             String encoding = CommonUtils.toString(importerProperties.getPropertiesWithDefaults().get(PROP_ENCODING), "UTF-8"); //$NON-NLS-1$
             StringBuilder text = new StringBuilder();
-            try (BufferedReader reader = Files.newBufferedReader(Path.of(path),
-                Charset.isSupported(encoding) ? Charset.forName(encoding) : Charset.defaultCharset())) {
+            Path file = Path.of(path);
+            try (InputStream in = Files.newInputStream(file); BufferedReader reader = new BufferedReader(new ImportFileReader(in, file, encoding))) {
                 String line;
                 for (int i = 0; i < PREVIEW_LINES && (line = reader.readLine()) != null; i++) {
                     text.append(line).append('\n');

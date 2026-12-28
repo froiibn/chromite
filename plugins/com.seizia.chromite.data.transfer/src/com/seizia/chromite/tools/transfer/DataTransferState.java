@@ -17,15 +17,23 @@
  */
 package com.seizia.chromite.tools.transfer;
 
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * DataTransferState
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 원본을 읽지 못한 오류를 따로 물을 수 있게 함({@link #getSourceError}). 저장된 작업은 원본을 읽지 못하면 끝나지만,
+ *   그 밖의 읽기 오류는 전처럼 알리기만 한다 (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  */
 public class DataTransferState {
 
     private List<Throwable> loadErrors = new ArrayList<>();
+    private Throwable sourceError;
 
     public List<Throwable> getLoadErrors() {
         return loadErrors;
@@ -33,6 +41,24 @@ public class DataTransferState {
 
     public void addError(Throwable error) {
         loadErrors.add(error);
+    }
+
+    /**
+     * Adds an error that leaves a source of the transfer unknown or its columns unread.
+     */
+    public void addSourceError(@NotNull Throwable error) {
+        addError(error);
+        if (sourceError == null) {
+            sourceError = error;
+        }
+    }
+
+    /**
+     * @return the first error of a source, or null
+     */
+    @Nullable
+    public Throwable getSourceError() {
+        return sourceError;
     }
 
     public boolean hasErrors() {

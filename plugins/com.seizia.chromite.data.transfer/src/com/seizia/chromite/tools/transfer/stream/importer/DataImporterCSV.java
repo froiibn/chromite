@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.local.LocalStatement;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.tools.transfer.IDataTransferConsumer;
+import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferUtils;
 import com.seizia.chromite.tools.transfer.stream.*;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -38,16 +39,20 @@ import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.Pair;
 import org.jkiss.utils.csv.CSVParser;
 import org.jkiss.utils.csv.CSVReader;
-import org.jkiss.utils.io.BOMInputStream;
 
-import java.io.*;
-import java.nio.charset.Charset;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Reader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 /**
  * CSV importer
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 고른 인코딩의 글이 아닌 파일은 오류로 끝남({@link ImportFileReader}). 읽지 못한 바이트가 U+FFFD로 저장되었다
+ *   (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  */
 public class DataImporterCSV extends StreamImporterAbstract {
     private static final Log log = Log.getLog(DataImporterCSV.class);
@@ -61,7 +66,6 @@ public class DataImporterCSV extends StreamImporterAbstract {
     private static final String PROP_ESCAPE_CHAR = "escapeChar";
     private static final String PROP_STRICT_QUOTES = "strictQuotes";
     private static final String PROP_TRIM_WHITESPACES = "trimWhitespaces";
-    public static final int READ_BUFFER_SIZE = 255 * 1024;
 
     public enum HeaderPosition {
         none,
@@ -83,7 +87,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
         final int columnMinimalLength = Math.max(CommonUtils.toInt(processorProperties.get(PROP_COLUMN_TYPE_LENGTH), 1), 1);
         final boolean columnIsByteLength = CommonUtils.getBoolean(processorProperties.get(PROP_COLUMN_IS_BYTE_LENGTH), false);
 
-        try (Reader reader = openStreamReader(inputStream, processorProperties, true)) {
+        try (Reader reader = openFileReader(inputStream, entityMapping, processorProperties)) {
             try (CSVReader csvReader = openCSVReader(reader, processorProperties)) {
                 String[] header = getNextLine(csvReader);
                 if (header == null) {
@@ -149,6 +153,8 @@ public class DataImporterCSV extends StreamImporterAbstract {
                     }
                 }
             }
+        } catch (ImportFileReader.FormatException e) {
+            throw new DBException(e.getMessage(), e);
         } catch (IOException e) {
             throw new DBException("IO error reading CSV", e);
         }
@@ -174,18 +180,14 @@ public class DataImporterCSV extends StreamImporterAbstract {
         return new CSVReader(reader, delimiter, quoteChar, escapeChar, 0, strictQuotes);
     }
 
-    private Reader openStreamReader(InputStream inputStream, Map<String, Object> processorProperties, boolean useBufferedStream) throws UnsupportedEncodingException {
-        final String encoding = CommonUtils.toString(processorProperties.get(PROP_ENCODING), GeneralUtils.UTF8_ENCODING);
-        final Charset charset = Charset.forName(encoding);
-        if (useBufferedStream) {
-            inputStream = new BufferedInputStream(inputStream, READ_BUFFER_SIZE);
-        }
-        try {
-            inputStream = new BOMInputStream(inputStream, charset);
-        } catch (IllegalArgumentException ignored) {
-            // This charset does not have BOM, suppress and continue
-        }
-        return new InputStreamReader(inputStream, charset);
+    @NotNull
+    private static Reader openFileReader(
+        @NotNull InputStream inputStream,
+        @NotNull StreamEntityMapping entityMapping,
+        @NotNull Map<String, Object> processorProperties
+    ) throws IOException {
+        String encoding = CommonUtils.toString(processorProperties.get(PROP_ENCODING), GeneralUtils.UTF8_ENCODING);
+        return new ImportFileReader(inputStream, entityMapping.getInputFile(), encoding);
     }
 
     private String[] getNextLine(CSVReader csvReader) throws IOException {
@@ -224,7 +226,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
 
                     applyTransformHints(resultSet, consumer, properties, PROP_TIMESTAMP_FORMAT, PROP_TIMESTAMP_ZONE);
 
-                    try (Reader reader = openStreamReader(inputStream, properties, true)) {
+                    try (Reader reader = openFileReader(inputStream, entityMapping, properties)) {
                         try (CSVReader csvReader = openCSVReader(reader, properties)) {
 
                             long maxRows = site.getSettings().getMaxRows();
@@ -294,7 +296,12 @@ public class DataImporterCSV extends StreamImporterAbstract {
                             }
                         }
                     } catch (IOException e) {
-                        throw new DBException("IO error reading CSV", e);
+                        String message = e instanceof ImportFileReader.FormatException
+                            ? e.getMessage()
+                            : "IO error reading CSV: " + e.getMessage();
+                        throw consumer instanceof DatabaseTransferConsumer target
+                            ? target.stopAfterSourceError(message, e)
+                            : new DBException(message, e);
                     }
                 }
             }

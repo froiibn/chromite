@@ -46,6 +46,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * DataTransferSettings
@@ -768,6 +769,7 @@ public class DataTransferSettings implements DBTTaskSettings {
         Object nodeList = config.get(nodeType);
 
         SerializerContext serializeContext = new SerializerContext();
+        Consumer<Throwable> errors = IDataTransferProducer.class.isAssignableFrom(nodeClass) ? state::addSourceError : state::addError;
 
         if (nodeList instanceof Collection) {
             MonitorRunnableContext runnableContext = new MonitorRunnableContext(monitor);
@@ -784,11 +786,11 @@ public class DataTransferSettings implements DBTTaskSettings {
                             result.add(nodeClass.cast(node));
                         }
                     } catch (Exception e) {
-                        state.addError(e);
+                        errors.accept(e);
                         taskLog.error(e);
                     } finally {
                         for (Throwable e : serializeContext.resetErrors()) {
-                            state.addError(e);
+                            errors.accept(e);
                             taskLog.error(e);
                         }
                     }
