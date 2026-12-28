@@ -306,6 +306,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "MariaDB의 JSON 열")
  * - 2026-12-29 읽지 못한 외래 키는 문장 대신 주석({@link SchemaCompareItem#isUnread}) (작업 1146, docs/chromite/schema-compare.md
  *   "다른 스키마의 테이블을 가리키는 외래 키")
+ * - 2026-12-29 새 테이블과 새 열이 받지 않는 CHECK를 주석으로 알림({@link #noteChecks}): 말없이 빠졌다 (작업 1154,
+ *   docs/chromite/schema-compare.md "CHECK 제약 조건")
  */
 public final class SchemaScriptGenerator {
 
@@ -352,7 +354,7 @@ public final class SchemaScriptGenerator {
      * MySQL and MariaDB.
      */
     static final String DIALECT_MYSQL = "mysql"; //$NON-NLS-1$
-    private static final String DIALECT_ORACLE = "oracle"; //$NON-NLS-1$
+    static final String DIALECT_ORACLE = "oracle"; //$NON-NLS-1$
     static final String DIALECT_SQLSERVER = "sqlserver"; //$NON-NLS-1$
     /**
      * The types whose stored values a server writes with fewer digits or in another form when their column becomes text, by SQL
@@ -1335,6 +1337,7 @@ public final class SchemaScriptGenerator {
             }
             newColumns.put(sourceColumn.getName(), column);
         }
+        noteChecks(sourceTable, null, tableName, notes);
         if (!missingTypes.isEmpty()) {
             // Without the column, or with another type in it, the table would not be the source's
             createTables.addAll(missingTypes);
@@ -1364,6 +1367,24 @@ public final class SchemaScriptGenerator {
         createTableObjects(sourceTable, qualifiedName);
         for (DBSEntityAssociation foreignKey : SchemaComparer.getForeignKeys(monitor, sourceTable)) {
             addNew(foreignKey, addForeignKeys, addForeignKey(qualifiedName, sourceTable, foreignKey));
+        }
+    }
+
+    /**
+     * Says which CHECK constraints a new table or column doesn't get. Between SQLite files it gets them.
+     */
+    private void noteChecks(
+        @NotNull DBSEntity sourceTable,
+        @Nullable DBSEntityAttribute sourceColumn,
+        @NotNull String name,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        if (result.isSameDialect() && isSQLite()) {
+            return;
+        }
+        List<String> checks = SchemaComparer.describeChecks(monitor, sourceTable, sourceColumn);
+        if (!checks.isEmpty()) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_check_not_copied, name, String.join(", ", checks)))); //$NON-NLS-1$
         }
     }
 
@@ -1617,6 +1638,7 @@ public final class SchemaScriptGenerator {
                 targetTable.getName() + "." + sourceColumn.getName(), getTargetSchemaType(sourceColumn)))); //$NON-NLS-1$
             return;
         }
+        noteChecks(sourceColumn.getParentObject(), sourceColumn, targetTable.getName() + "." + column.getName(), notes); //$NON-NLS-1$
         render(context, options, columns);
         columns.addAll(notes);
         describeNew(targetTable, column, sourceColumn);
