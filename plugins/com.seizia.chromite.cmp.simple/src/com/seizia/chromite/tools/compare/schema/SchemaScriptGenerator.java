@@ -285,6 +285,8 @@ import java.util.regex.Pattern;
  *   MySQL의 AUTO_INCREMENT도 쓰지 않음: 서버가 거절했다 (작업 1040, docs/chromite/schema-compare.md "인덱스를 만들 수 없는 형식")
  * - 2026-12-28 SQL Server에서 인덱스가 쓰는 열은 인덱스를 지우고 바꾼 뒤 다시 만듦({@link #planColumnChanges}). 그대로 다시 만들 수 없는 인덱스나
  *   서버가 변경을 거절하는 다른 이유가 있으면 열을 바꾸지 않고 주석을 씀: ALTER COLUMN이 5074로 실패했다 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
+ * - 2026-12-28 필터가 가려 비교하지 않은 테이블을 참조하는 새 외래 키는 만들지 않고 주석을 씀 (작업 1073, docs/chromite/schema-compare.md
+ *   "읽지 못한 것과 없는 것")
  */
 public final class SchemaScriptGenerator {
 
@@ -321,9 +323,9 @@ public final class SchemaScriptGenerator {
     /**
      * MySQL and MariaDB.
      */
-    private static final String DIALECT_MYSQL = "mysql"; //$NON-NLS-1$
+    static final String DIALECT_MYSQL = "mysql"; //$NON-NLS-1$
     private static final String DIALECT_ORACLE = "oracle"; //$NON-NLS-1$
-    private static final String DIALECT_SQLSERVER = "sqlserver"; //$NON-NLS-1$
+    static final String DIALECT_SQLSERVER = "sqlserver"; //$NON-NLS-1$
     /**
      * The types whose columns a database refuses in every key and index, as its servers answered, by SQL dialect. A type that
      * only a special index takes (XML, spatial) is one: the script makes ordinary indexes between database types. The
@@ -2834,6 +2836,9 @@ public final class SchemaScriptGenerator {
         DBSEntity referenced = key.getAssociatedEntity();
         if (referenced == null) {
             return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(key)));
+        }
+        if (result.isFilteredTable(referenced)) {
+            return comment(NLS.bind(SchemaCompareMessages.script_foreign_key_filtered, getNoteName(key), referenced.getName()));
         }
         StringBuilder sql = new StringBuilder("ALTER TABLE ").append(tableName).append(" ADD "); //$NON-NLS-1$ //$NON-NLS-2$
         appendConstraintName(sql, sourceTable, key);

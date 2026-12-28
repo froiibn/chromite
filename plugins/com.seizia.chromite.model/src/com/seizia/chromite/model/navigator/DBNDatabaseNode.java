@@ -74,6 +74,9 @@ import java.util.function.Function;
  *   그 사이 자식이 지워진(연결 닫힘) 읽기와 새로 고침도 목록을 두지 않고 만든 노드를 버림 (결함 591, docs/chromite/navigator-children-read.md)
  * - 2026-12-26 열 목록을 읽은 뒤 열 아이콘이 쓰는 키도 읽음(readAttributeKeys, {@link DBSAttributeKeyReader}). 아이콘은 그릴 때 캐시만 보아서,
  *   키를 읽는 다른 일이 있기 전에는 기본 키 열에 열쇠가 없었다 (작업 755, docs/chromite/column-key-icons.md)
+ * - 2026-12-28 {@link #readItemObjects}: 필터가 가린 객체까지 읽음. {@link #createDetachedNode}: 트리에 없는 객체(테이블을 합쳐 보이는 연결의
+ *   스키마)의 노드. 스키마 비교가 가려진 것과 없는 것을 가른다 (작업 1073,
+ *   docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
  */
 public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DBSWrapper, DBPContextProvider, DBPDataSourceContainerProvider {
 
@@ -1164,6 +1167,23 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
             log.debug("Can't read cached items of '" + getNodeDisplayName() + "'", e);
             return false;
         }
+    }
+
+    /**
+     * A node for an object that the tree leaves out by a setting of the connection (a schema when the tables of all schemas
+     * are shown together). It is not a child of this node and no view shows it; the caller disposes it.
+     */
+    @NotNull
+    public DBNDatabaseNode createDetachedNode(@NotNull DBXTreeItem meta, @NotNull DBSObject object) {
+        return new DBNDatabaseItem(this, meta, object);
+    }
+
+    /**
+     * The objects an item of this node lists, also the ones the node leaves out: hidden by a filter, or system objects.
+     */
+    @NotNull
+    public Collection<?> readItemObjects(@NotNull DBRProgressMonitor monitor, @NotNull DBXTreeItem meta) throws DBException {
+        return extractPropertyValue(monitor, getValueObject(), meta) instanceof Collection<?> objects ? objects : List.of();
     }
 
     ////////////////////////////////////////////////////////////////////////////////////

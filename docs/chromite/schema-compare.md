@@ -26,6 +26,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | `cmp.simple` (모델, UI 없음) | `SchemaComparer` | 두 컨테이너를 새로 읽고 객체를 짝지어 비교, `SchemaCompareResult`를 만든다 |
 | | `SchemaCompareItem` | 차이 하나: 종류(테이블·뷰·루틴·시퀀스, 테이블의 열·기본 키·UNIQUE·외래 키·인덱스·트리거), 상태(원본에만·대상에만·다름), 다른 속성(설명 포함), 선택(자기 차이의 선택 `isOwnSelected`) |
 | | `SchemaCompareResult` | 결과: 항목, 같은 객체 수, 비교하지 않은 객체 수, 원본→대상 테이블 짝, 이름 바꾸기 |
+| | `SchemaCompareSide` | 비교의 한쪽: 이름으로 다시 찾은 컨테이너, 그 객체, 탐색기 필터가 가린 이름(아래 "읽지 못한 것과 없는 것") |
 | | `SchemaNameMapper` | 원본 정의의 스키마·DB 이름을 대상 이름으로, 비교용으로 대상 한정자 걷어 내기(`unqualify`), 다른 종류 DB에서 새 객체의 이름 대소문자, 대상 컨테이너의 정규화된 이름 |
 | | `SchemaScriptGenerator` | 고른 항목의 스크립트(실행 동작 목록)와 머리말 주석 |
 | | `SchemaCompareMessages` | 스크립트 주석 문구(영어, `_ko` 한국어) |
@@ -43,7 +44,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | `ext.oracle` | `OracleView` | `OPTION_OBJECT_ALTER`면 DDL 글 그대로(`CREATE OR REPLACE VIEW`와 뷰의 트리거·권한·주석). `CREATE OR REPLACE`로 시작하지 않는 글은 빈 글(아래 "뷰 바꾸기") |
 | | `OracleSchema.TableTriggerCache` | 스키마 전체를 읽을 때 뷰의 트리거도 읽어, 뷰의 DDL에 그 `INSTEAD OF` 트리거가 빠지지 않는다(아래 "뷰 바꾸기") |
 | | `OracleSQLDialect` | `isTableChangeUnderViewAllowed()` 참: 스크립트가 읽는 테이블을 바꾸는 뷰도 지우지 않고 그 자리에서 바꾼다(아래 "뷰 바꾸기") |
-| `model` | `SQLDialect.isViewReplaceKeepingColumns()` | 방언의 뷰 바꾸기 문장이 열을 유지해야 하는지(기본 거짓) |
+| `model` | `DBNDatabaseNode.readItemObjects`, `createDetachedNode` | 탐색기 노드의 항목이 주는 객체를 필터가 가린 것까지 읽음, 트리에 없는 스키마의 노드(아래 "읽지 못한 것과 없는 것") |
+| | `SQLDialect.isViewReplaceKeepingColumns()` | 방언의 뷰 바꾸기 문장이 열을 유지해야 하는지(기본 거짓) |
 | | `SQLDialect.isTableChangeUnderViewAllowed()` | 뷰를 둔 채 그 뷰가 읽는 테이블을 바꿀 수 있는지(기본 거짓) |
 | | `DBSView.getViewIndexes(monitor)` | 비교할 뷰의 인덱스(기본 빈 목록, SQL Server 인덱스된 뷰만 돌려줌, 아래 "뷰의 인덱스") |
 | | `DBSTableIndex.getBaseIndex(monitor)` | 인덱스가 그 위에 만들어지는 같은 테이블의 인덱스(기본 null, SQL Server 보조 XML 인덱스만 돌려줌, 아래 "인덱스의 순서") |
@@ -76,16 +78,16 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   같은 종류 DB면 원본 DDL의 스키마 이름을 대상 이름으로 바꿔 보인다(머리글에 표시). 보기는 텍스트 비교와 함께 쓰는 `TextDiffView`다([text-compare.md](text-compare.md)):
   줄 앞뒤 공백을 무시한 Myers 줄 비교(EDT 밖), 좌우를 맞춘 빈 행, 바뀐 낱말의 진한 표시, 스크롤 맞춤, 오른쪽 개요 띠. 2026-11-12 전에는 줄 단위 최장 공통 부분열(LCS)이었고
   줄 수의 곱이 4백만을 넘으면 같은 위치끼리 비교했다.
-- 아래 상태 줄: `차이 n개, 같은 객체 m개`(다른 종류 DB면 비교하지 않은 정의 수도), 오른쪽 **Generate Script(스크립트 만들기)**.
+- 아래 상태 줄: `차이 n개, 같은 객체 m개`(다른 종류 DB면 비교하지 않은 정의 수도, 필터나 "테이블과 뷰만 표시" 설정으로 뺀 것이 있으면 그것과 어느 쪽인지도), 오른쪽 **Generate Script(스크립트 만들기)**.
 
 ## 비교 (`SchemaComparer`)
 
-- 읽기 전에 두 컨테이너의 탐색기 노드를 새로 고친다(Object Explorer의 F5와 같다). 캐시된 옛 메타데이터와 비교하지 않기 위해서다.
+- 읽기 전에 두 컨테이너를 이름으로 다시 찾고 새로 고친다(Object Explorer의 F5와 같다, 아래 "읽지 못한 것과 없는 것"). 캐시된 옛 메타데이터와 비교하지 않기 위해서다.
 - 객체 모으기: 컨테이너의 탐색기 노드 아래 폴더를 세 단계까지 내려가며 항목을 모으고 모델 인터페이스로 나눈다
   (`DBSSequence` → 시퀀스, `DBSView` 또는 `DBSTable.isView()` → 뷰, `DBSTable` → 테이블, `DBSProcedure` → 루틴). 시스템·숨은 객체는 뺀다.
   시퀀스를 먼저 본다. PostgreSQL 시퀀스는 테이블이기도 하다(`PostgreSequence extends PostgreTableBase`).
   - 이유: 시퀀스·루틴을 돌려주는 메서드는 드라이버마다 이름이 다르고 공통 인터페이스가 없다. 탐색기 구조는 모든 드라이버가 `plugin.xml`로 갖고 있어
-    같은 코드로 100개가 넘는 드라이버를 다룬다. 탐색기 필터(연결의 객체 필터)도 Object Explorer와 같이 적용된다.
+    같은 코드로 100개가 넘는 드라이버를 다룬다. 탐색기 필터(연결의 객체 필터)는 양쪽의 이름에 함께 적용된다.
   - 테이블의 열·키·외래 키·인덱스·트리거는 모델 API(`getAttributes`, `getConstraints`, `getAssociations`, `getIndexes`, `getTriggers`)로 읽는다(테이블 디자이너와 같다).
 - 짝짓기: 같은 이름, 남은 것끼리 대소문자 무시. 오버로드된 루틴은 인자 형식을 붙인 이름(`DBPOverloadedObject`, PostgreSQL `fn_total(int4)`).
   일반 모델의 루틴은 메타 모델이 겹쳐 쓴 이름을 말할 때(`supportsOverloadedProcedureNames`) 입력 인자 형식을 붙인 이름이다(`fn_total(integer)`,
@@ -1489,6 +1491,45 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   바꾸는 저장과 다른 열이 쓰던 이름으로 바꾸는 저장도 실행했다. 함수를 읽지 못하는 계정은 시험하지 않았다.
 - 남은 것: `CREATE TABLE`과 DDL 탭은 이 성질들을 쓰지 않는다.
 
+### 읽지 못한 것과 없는 것 (2026-12-28, 작업 1073)
+
+- 증상: 원본에 있는 객체가 "대상에만 있음"으로 나오고, 골라서 만든 스크립트가 대상의 것을 지웠다. 원본에서 읽지 못한 것을 없는 것으로 보았기 때문이다.
+
+  | 경우 | 전 | 지금 |
+  | --- | --- | --- |
+  | 스키마를 고른 뒤 연결을 새로 고치거나 다시 연결함 | 테이블과 뷰만 읽었다. 한쪽만 낡으면 대상의 루틴과 시퀀스에 DROP | 이름으로 다시 찾아 모두 읽음 |
+  | 한쪽의 탐색기 필터가 객체를 가림 | 대상의 같은 테이블에 DROP | 양쪽에서 비교하지 않고 상태 줄이 알림 |
+  | 한쪽 연결이 "스키마, 테이블, 뷰만 표시" | 다른 쪽의 루틴과 시퀀스가 "대상에만 있음" | 루틴과 시퀀스를 비교하지 않고 상태 줄이 알림 |
+  | 스키마가 서버에서 지워짐 | 빈 스키마로 보아 대상의 모든 객체에 DROP | 오류(찾지 못함) |
+  | 필터가 스키마 자체를 가림 | 가린 뒤 목록을 다시 읽었는지에 따라 다름 | 새로 읽은 목록에 없으면 필터가 가렸다는 오류 |
+  | 목록을 읽지 못함, 취소 | 읽은 것만 비교 | 이유를 알리고 결과 없음 |
+
+- 컨테이너 찾기(`SchemaCompareSide.open`): 연결의 데이터 소스에서 데이터베이스와 스키마를 이름으로 찾는다. 닫힌 연결은 고를 때와 같은 방법으로 연결한다(비밀번호 질문 가능).
+  세션의 기본 데이터베이스나 스키마는 바꾸지 않는다.
+  - 비교하는 컨테이너만 새로 고친다. 데이터베이스까지 새로 고치면 다른 스키마의 테이블 객체도 바뀌어, 저장하지 않은 변경이 있는 테이블 디자이너가 테이블을 다시
+    열라고 한다(데이터베이스에서 F5를 누른 것과 같다).
+  - 이름이 목록에 없으면 필터가 가렸는지 보고, 아니면 서버의 목록(JDBC `getCatalogs`, `getSchemas`)에 있을 때만 위의 노드를 새로 고쳐 한 번 더 찾는다. 스키마가 생기기 전이나
+    필터가 가릴 때 읽은 목록일 수 있다. 탐색기의 트리가 모델보다 낡아 노드가 없을 때도 위의 노드를 새로 고친다.
+  - SQL Server는 스키마의 번호를 서버에 묻는다(`isReplaced`). 객체를 번호로 읽고 스키마의 새로 고침이 번호를 확인하지 않아서, 지우고 같은 이름으로 다시 만든 스키마가 비어 보인다.
+  - 원본에서 아무 객체도 읽히지 않으면 서버의 목록에 이름이 있는지 본다(`checkExists`). Oracle은 지워진 스키마를 빈 스키마로 읽는다. 대상에는 묻지 않는다. 빈 대상은 새 스키마를
+    채우는 흔한 경우이고, 드라이버의 목록이 모델과 다른 이름을 줄 수 있다. 지워진 대상이면 서버가 CREATE를 거절한다.
+  - 드라이버가 목록을 주지 않거나 지원하지 않으면(`SQLFeatureNotSupportedException`) 이름이 있는 것으로 본다.
+  - 모든 스키마의 테이블을 합쳐 보이는 연결("스키마 합치기")에는 스키마의 노드가 없다. 그 스키마의 노드를 트리 밖에 만들어 같은 항목을 읽고, 비교가 끝나면 버린다
+    (`DBNDatabaseNode.createDetachedNode`). 탐색기에는 보이지 않는다.
+- 필터(`SchemaCompareSide.hides`): 한쪽 필터가 가리는 이름은 양쪽에서 나오지 않고, 만들지도 지우지도 않는다. 두 DB의 이름은 대소문자 없이 짝짓기도 하므로 필터에도 대소문자 없이 묻는다.
+  - MySQL, MariaDB와 일반 모델의 드라이버(SQLite 등)는 테이블 필터를 서버에 보내는 문장에 넣을 수 있고, 그 문장이 뷰도 읽는다. 그래서 이 DB들에서는 테이블 필터가 뷰에도 적용된다.
+  - 가려진 테이블을 참조하는 외래 키: 양쪽에 그 테이블이 있는 것을 알면 그대로 비교하고 만든다. 모르면 대상의 키는 지우지 않고, 원본의 키는 만들지 않는다는 주석이 된다.
+- 결과를 얻은 뒤 연결을 닫거나 다시 연결하면 스크립트 만들기가 오류로 끝난다. 새로 고친 뒤에는 같은 스크립트가 나온다.
+- 확인: PostgreSQL, SQL Server, MySQL, MariaDB, SQLite에서 표의 경우를 전후로 비교했다. Oracle은 다시 연결, 필터, 지워진 스키마를 확인했다. 지워진 Oracle 스키마는 서버에 없는 이름을
+  모델의 목록에 넣어 흉내 냈다. 스키마 합치기는 PostgreSQL에 일반 드라이버로 연결해 확인했다. PostgreSQL, SQL Server, MySQL에서 다른 스키마의 테이블 디자이너에 저장하지 않은
+  변경을 두고 비교한 뒤 저장했다.
+- 남은 것: 비교하는 동안 다른 세션이 서버를 바꾸면 읽은 때가 다른 객체들을 비교한다.
+- 남은 것: 가려진 테이블을 읽는 원본의 뷰는 그대로 만든다. 대상에 그 테이블이 없으면 서버가 거절한다.
+- 남은 것: MySQL과 MariaDB는 외래 키의 인덱스가 "대상에만 있음"으로 나온다. 골라도 외래 키가 남아 있으면 서버가 `DROP INDEX`를 거절한다.
+- 남은 것: 연결이 모든 스키마를 표시하지 않으면 SQL Server의 빈 스키마는 모델의 목록에 없어 고를 수 없다. 고른 뒤 비워지고 데이터베이스를 새로 고친 스키마도 찾지 못한다.
+- 남은 것: 비교하는 스키마의 테이블을 연 테이블 디자이너는 저장하지 않은 변경을 저장하지 못한다. 그 스키마에서 F5를 누른 것과 같다.
+- 남은 것: 드라이버가 스스로 오류를 삼키면 비교는 알지 못한다. PostgreSQL의 열과 제약 조건 한 행(`PostgreSchema`), 일반 모델의 함수 목록(`GenericMetaModel.loadProcedures`)이 그렇다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1795,3 +1836,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 SQL Server인 스키마 비교(열, 인덱스, 외래 키).
 - 2026-12-28 작업 1072(`chromite/task-1072-keep-column-attributes`): SQL Server 열을 바꾸는 문장이 `MASKED`, `SPARSE`, XML 스키마 컬렉션을 지킴(위 "SQL Server 열이 지키는 성질"). `ext.mssql`, `cmp.simple`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 열의 속성과 테이블 디자이너의 저장, 대상이 SQL Server인 스키마 비교.
+- 2026-12-28 작업 1073(`chromite/task-1073-stale-container`): 원본에서 읽지 못했거나 가려진 객체를 없는 것으로 보지 않음(위 "읽지 못한 것과 없는 것"). `cmp.simple`, `ui.swing`, `model`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교의 모든 대상, 필터를 쓰는 연결의 스키마 비교.
