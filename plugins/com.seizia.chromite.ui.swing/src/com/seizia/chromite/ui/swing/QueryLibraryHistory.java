@@ -30,6 +30,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
@@ -54,6 +55,8 @@ import java.util.List;
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
  * - 2026-12-28 깨진 바이트는 그 줄에서만 잃고, 읽지 못한 파일에는 덧붙이기만 함. 전에는 글자 하나가 깨지면 다음 실행의 기록이 나머지를 지웠다
  *   (작업 1133, docs/chromite/swing-query-library.md "예약 실행")
+ * - 2026-12-28 임시 파일에 쓴 뒤 바꿔 넣음. 전에는 파일을 비우고 써서, 그때 디스크가 차거나 앱이 죽으면 모든 실행을 잃었다. 바꾸지 못하면 새 실행만
+ *   덧붙이고, 잘린 줄 뒤에는 새 줄에서 시작함 (작업 1136, docs/chromite/swing-query-library.md "예약 실행")
  */
 final class QueryLibraryHistory {
 
@@ -147,7 +150,7 @@ final class QueryLibraryHistory {
             } catch (IOException e) {
                 log.warn("Can't read query history " + file, e);
                 // Written again, the file would lose the runs that could not be read
-                Files.writeString(file, format(run) + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND); //$NON-NLS-1$
+                appendLine(file, format(run));
                 return;
             }
             runs.add(run);
@@ -161,10 +164,28 @@ final class QueryLibraryHistory {
             for (Run r : runs) {
                 text.append(format(r)).append('\n');
             }
-            Files.writeString(file, text, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            Path temp = file.resolveSibling(file.getFileName() + ".tmp"); //$NON-NLS-1$
+            try {
+                Files.writeString(temp, text, StandardCharsets.UTF_8);
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException e) {
+                // Windows doesn't replace a file that another program has open, but adds to it
+                log.warn("Can't replace query history " + file + ": the run is added to it", e);
+                try {
+                    // First: the disk may be full
+                    Files.deleteIfExists(temp);
+                } finally {
+                    appendLine(file, format(run));
+                }
+            }
         } catch (IOException e) {
             log.warn("Can't write query history " + file, e);
         }
+    }
+
+    // On a line of its own also when a crash cut the last one. The empty line it leaves otherwise is dropped when read
+    private static void appendLine(@NotNull Path file, @NotNull String line) throws IOException {
+        Files.writeString(file, "\n" + line + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
