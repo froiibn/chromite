@@ -49,6 +49,7 @@ import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.text.BadLocationException;
 import java.awt.*;
@@ -109,6 +110,8 @@ import java.util.function.Supplier;
  *   남았고, 긴 한 줄 SQL이 대화상자를 화면보다 넓혔다 (작업 808, docs/chromite/swing-sql-exec-safety.md "확인 대화상자의 크기")
  * - 2026-12-27 센 행 수가 모델의 예상과 다르면 예상 수도 보임 (작업 807, docs/chromite/ai-agent.md "데이터 변경")
  * - 2026-12-28 문장이 실패하면 사용자의 열린 트랜잭션이 취소될 수 있음을 이유 아래에 보임 (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-29 숨은 문자({@link HiddenCharacters})를 알림: SQL 아래에 자리를 한 줄로, 인수·연결 이름·열린 트랜잭션에는 이스케이프로
+ *   (작업 1148, docs/chromite/ai-agent.md "숨은 문자")
  */
 final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
 
@@ -355,7 +358,8 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
             // Allowed already: only the open transaction asks, which it does every time
             && !request.reason().equals(AIToolTransactionRisk.REASON)
             && AIToolPolicy.getCompanyLimit(request.connection(), request.toolId(), request.access()) == null) {
-            alwaysAllowBox = new JCheckBox(NLS.bind(AiMessages.ai_confirm_always_allow, request.toolName(), request.connection().getName()));
+            alwaysAllowBox = new JCheckBox(NLS.bind(AiMessages.ai_confirm_always_allow, request.toolName(),
+                HiddenCharacters.escape(request.connection().getName())));
             alwaysAllowBox.setToolTipText(AiMessages.ai_confirm_always_allow_tip);
             rule.add(alwaysAllowBox, BorderLayout.CENTER);
         } else if (!transaction && request.access() == AIToolAccess.DANGEROUS) {
@@ -414,7 +418,7 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
         DBPDataSourceContainer connection = request.connection();
         if (connection != null) {
             JPanel target = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-            target.add(new JLabel(connection.getName() + "  ")); //$NON-NLS-1$
+            target.add(new JLabel(HiddenCharacters.escape(connection.getName()) + "  ")); //$NON-NLS-1$
             if (AIToolPolicy.isProduction(connection)) {
                 target.add(AiToolCard.createBadge(AiMessages.ai_badge_production, "Chromite.status.error")); //$NON-NLS-1$
             }
@@ -476,6 +480,12 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
                 + (pending.canCommit() ? "" : "  " + AiMessages.ai_confirm_tx_no_commit)); //$NON-NLS-1$ //$NON-NLS-2$
         }
         JList<String> list = new JList<>(model);
+        list.setCellRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focused) {
+                return super.getListCellRendererComponent(list, HiddenCharacters.escape((String) value), index, selected, focused);
+            }
+        });
         list.setVisibleRowCount(Math.min(4, model.size()));
         JPanel panel = new JPanel(new BorderLayout(0, 4));
         panel.add(new JLabel(AiMessages.ai_confirm_tx_question), BorderLayout.NORTH);
@@ -497,13 +507,14 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
 
     /**
      * The preview in a read-only SQL editor. A text change marks its removed ("- ") and added ("+ ") lines with the
-     * result grid's removed and added row colors.
+     * result grid's removed and added row colors. Characters that are not seen but change how the text looks get a line below it.
      */
     @NotNull
     private static JComponent createPreview(@NotNull String sql, boolean textChange) {
         SqlEditorPanel.SqlTextArea textArea = new SqlEditorPanel.SqlTextArea();
         // A tool's SQL may come with CRLF line breaks; the document holds "\n" only (the line indexes below stay the same)
-        textArea.setText(SqlFileContent.toEditorText(sql));
+        String text = SqlFileContent.toEditorText(sql);
+        textArea.setText(text);
         textArea.setCaretPosition(0);
         textArea.setEditable(false);
         textArea.discardAllEdits();
@@ -525,7 +536,20 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
                 }
             }
         }
-        return scrollPane;
+        HiddenCharacters.Found hidden = HiddenCharacters.find(text);
+        if (hidden == null) {
+            return scrollPane;
+        }
+        JLabel note = new JLabel(hidden.count() == 1
+            ? NLS.bind(AiMessages.ai_confirm_hidden_character, new Object[]{hidden.codePointName(), hidden.line(), hidden.character()})
+            : NLS.bind(AiMessages.ai_confirm_hidden_characters,
+                new Object[]{hidden.codePointName(), hidden.line(), hidden.character(), hidden.count() - 1}));
+        note.setIcon(UiIcons.get("warning")); //$NON-NLS-1$
+        note.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.status.warningForeground"); //$NON-NLS-1$
+        JPanel panel = new JPanel(new BorderLayout(0, 4));
+        panel.add(scrollPane, BorderLayout.CENTER);
+        panel.add(note, BorderLayout.SOUTH);
+        return panel;
     }
 
     @NotNull
@@ -542,9 +566,15 @@ final class AiConfirmationDialog extends JDialog implements AffectedRowsDialog {
             if (text.length() > MAX_VALUE_CHARS) {
                 text = text.substring(0, AITextUtils.characterEnd(text, MAX_VALUE_CHARS)) + "..."; //$NON-NLS-1$
             }
-            model.addRow(new Object[]{e.getKey(), text.replace('\n', ' ')});
+            model.addRow(new Object[]{e.getKey(), text.replace("\r\n", " ").replace('\n', ' ')}); //$NON-NLS-1$ //$NON-NLS-2$
         }
         JTable table = new JTable(model);
+        table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+            @Override
+            protected void setValue(Object value) {
+                super.setValue(value instanceof String s ? HiddenCharacters.escape(s) : value);
+            }
+        });
         table.setFillsViewportHeight(true);
         table.getColumnModel().getColumn(0).setPreferredWidth(120);
         table.getColumnModel().getColumn(1).setPreferredWidth(480);
