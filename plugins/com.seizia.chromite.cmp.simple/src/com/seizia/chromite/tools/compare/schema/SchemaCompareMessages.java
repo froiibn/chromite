@@ -49,6 +49,7 @@ import org.eclipse.osgi.util.NLS;
  *   주석 (작업 1073, docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
  * - 2026-12-28 {@code script_on_update_not_copied} (작업 1140, 같은 문서)
  * - 2026-12-29 {@code script_descriptions_not_copied} (작업 1145, 같은 문서)
+ * - 2026-12-29 {@code script_invisible_not_copied} (작업 1145, 같은 문서)
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -84,6 +85,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_other_database;
     public static String script_no_definition;
     public static String script_default_not_copied;
+    public static String script_invisible_not_copied;
     public static String script_on_update_not_copied;
     public static String script_auto_generated_not_set;
     public static String script_auto_increment_no_key;

@@ -99,6 +99,7 @@ public class CompareMessages extends NLS {
     public static String compare_property_reference;
     public static String compare_property_delete_rule;
     public static String compare_property_update_rule;
+    public static String compare_property_visibility;
     public static String compare_property_definition;
     public static String compare_property_increment;
     public static String compare_property_min_value;
