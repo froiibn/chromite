@@ -122,6 +122,8 @@ import java.util.Set;
  * - 2026-12-28 미리 보기를 가져오기와 같은 {@link ImportFileReader}로 읽어, 인코딩이 맞지 않으면 같은 오류를 보임 (작업 1078,
  *   docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  * - 2026-12-28 저장된 작업을 고친 파일 설정이 새 가져오기의 기본값이 되지 않음 (작업 1069, docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
+ * - 2026-12-28 저장된 작업을 열면 첫 화면의 설정 표가 작업의 값을 보임({@link #openForTask}). 기본값이 보이고, "다음"을 누르기 전에 고친 값은
+ *   버려졌다 (작업 1106, docs/chromite/swing-database-tasks.md)
  */
 final class DataImportWizard extends DataTransferWizard {
 
@@ -363,6 +365,8 @@ final class DataImportWizard extends DataTransferWizard {
         }
         wizard.importerProperties = new PropertySourceCustom(importer.getProperties(),
             DataTransferObjects.convertProcessorProperties(importer, loaded.getProcessorProperties()));
+        // The first page was shown by the constructor, with the options of a new import
+        wizard.propertiesTable.setSource(wizard.importerProperties, null);
         if (wizard.targetPage != null && loadedMapping != null) {
             wizard.targetPage.presetNewTable(CommonUtils.notEmpty(loadedMapping.getTargetName()));
         }
