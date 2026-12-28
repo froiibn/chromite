@@ -57,6 +57,8 @@ import java.util.Map;
  * - 2026-12-26 {@link #getWrites}: 채팅의 도구 고르기에 있던 것을 권한 정책 표와 getAgentToolPolicy도 씀 (작업 762, docs/chromite/ai-agent.md "설정과 판정 순서")
  * - 2026-12-28 {@link #isTransactionAtRisk}: 공유 세션에서 실패하면 사용자의 트랜잭션이 취소될 수 있는 호출은 허용 규칙이어도 물음 (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-29 읽기 중에 에이전트의 열린 트랜잭션이 없어졌으면 어느 도구의 답이든 말하고, 다음 쓰기를 묻기 전에 거절함 (작업 1116,
+ *   docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
  */
 public abstract class AgentTool implements AIFunction, AIToolTransactionRisk {
 
@@ -73,19 +75,33 @@ public abstract class AgentTool implements AIFunction, AIToolTransactionRisk {
         JsonElement result;
         // The model is read again at most once per call and connection when a name is not in it
         AgentModelLookup.beginCall();
+        AgentSql.beginCall();
         try {
             result = call(toolContext, toolContext.getTool().getId(), parameters);
+            addTransactionNote(result);
         } catch (DBException e) {
             // A failure after the call had done something: an error result that still shows everything it did
             JsonObject partial = AgentSql.getPartialResult(e);
-            if (partial == null) {
+            JsonObject json = partial == null ? new JsonObject() : partial;
+            if (!addTransactionNote(json) && partial == null) {
                 throw e;
             }
-            return new AIFunctionResult(type, AgentJson.toText(partial), null, e);
+            return new AIFunctionResult(type, AgentJson.toText(json), null, e);
         } finally {
             AgentModelLookup.endCall();
         }
         return new AIFunctionResult(type, AgentJson.toText(result));
+    }
+
+    // A read whose own answer does not say that the agent's open transaction ended during it
+    private static boolean addTransactionNote(@NotNull JsonElement result) {
+        String note = AgentSql.takeTransactionNote();
+        if (note == null || !(result instanceof JsonObject json) || json.has(AgentSql.TRANSACTION_NOTE)) {
+            return false;
+        }
+        json.addProperty("transactionOpen", false);
+        json.addProperty(AgentSql.TRANSACTION_NOTE, note);
+        return true;
     }
 
     /**
@@ -101,8 +117,13 @@ public abstract class AgentTool implements AIFunction, AIToolTransactionRisk {
     @Override
     public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         DBPDataSourceContainer connection = context.getConnection();
-        return connection != null && SharedSessionRules.isTransactionAtRisk(
-            context.getMonitor(), connection, AgentArgs.getString(arguments, "database"), getSentTexts(context, arguments));
+        if (connection == null) {
+            return false;
+        }
+        String database = AgentArgs.getString(arguments, "database");
+        // Here because the executor asks this of every write before its question
+        AgentSql.refuseAfterLostTransaction(context.getMonitor(), connection, database, null);
+        return SharedSessionRules.isTransactionAtRisk(context.getMonitor(), connection, database, getSentTexts(context, arguments));
     }
 
     /**

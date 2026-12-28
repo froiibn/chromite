@@ -35,6 +35,7 @@ import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
 import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
+import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolCatalog;
 import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
@@ -103,6 +104,8 @@ import java.util.Map;
  *   (작업 762, docs/chromite/ai-agent.md "설정과 판정 순서")
  * - 2026-12-27 disconnect의 답으로 보낸 커밋의 답이 오지 않으면 모델에 저장되었는지 알 수 없다고 영어로 답함 (작업 806,
  *   docs/chromite/ai-agent.md "연결이 끊긴 호출")
+ * - 2026-12-29 이미 없어진 트랜잭션을 commitTransaction은 거절하고 rollbackTransaction은 되돌릴 것이 없었다고 답함. getTransactionStatus는
+ *   PostgreSQL이 중단한 트랜잭션과 없어진 트랜잭션을 말함 (작업 1116, docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
  */
 public class ConnectionTools extends AgentTool implements AIToolTransactionGuard {
 
@@ -289,6 +292,15 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
         JsonArray agentList = new JsonArray();
         agent.forEach(agentList::add);
         json.add("agentTransactions", agentList);
+        List<String> aborted = AgentSql.getAbortedTransactions(container);
+        String lost = AgentSql.describeLostTransactions(container, false);
+        if (!aborted.isEmpty()) {
+            json.addProperty(AgentSql.TRANSACTION_NOTE, "PostgreSQL aborted the agent's transaction (" + String.join(", ", aborted) +
+                ") at an error: every later call in it fails, and nothing in it can be committed any more. Ask the user, then call " +
+                "rollbackTransaction (it asks the user to confirm)." + (lost == null ? "" : " Also, " + lost));
+        } else if (lost != null) {
+            json.addProperty(AgentSql.TRANSACTION_NOTE, "Lost: " + lost);
+        }
         json.addProperty("defaultAutoCommit", container.isDefaultAutoCommit());
         // Same rule as the query window's status line: the database holds something for it or it was begun explicitly;
         // "unverified" when the database could not be asked (treated as open)
@@ -315,8 +327,14 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
      */
     @NotNull
     private static JsonElement endTransaction(@NotNull AIToolCallContext context, boolean commit) throws DBException {
-        JsonObject status = transactionStatus(context);
         DBPDataSourceContainer container = requireConnection(context);
+        String lost = AgentSql.describeLostTransactions(container, true);
+        JsonObject status = transactionStatus(context);
+        if (lost != null) {
+            status.addProperty(AgentSql.TRANSACTION_NOTE, commit
+                ? "There was nothing left to commit: " + lost
+                : "There was nothing left to roll back: " + lost);
+        }
         if (!status.get("agentTransactionOpen").getAsBoolean() && AgentSql.isSharedSession(container)) {
             // The status line's state of the shared session (the query manager's record, refreshed after every agent call)
             List<String> shared = new ArrayList<>();
@@ -425,9 +443,15 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
 
     // ------------------------------------------------------------------ transaction safety
 
-    // Commit and rollback of the agent's own sessions: nothing runs in the shared one
+    // Commit and rollback of the agent's own sessions: nothing runs in the shared one. Called when none has a transaction open
     @Override
-    public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+    public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+        if (context.getTool().getId().equals("commitTransaction") && context.getConnection() != null) {
+            String lost = AgentSql.describeLostTransactions(context.getConnection(), true);
+            if (lost != null) {
+                throw new AIToolArgumentException("This call committed nothing: " + lost + " Check the data and tell the user.");
+            }
+        }
         return false;
     }
 

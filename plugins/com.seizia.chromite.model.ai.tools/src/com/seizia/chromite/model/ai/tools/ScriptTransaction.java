@@ -40,6 +40,8 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 830)
  * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
+ * - 2026-12-29 {@link #mayCommit}: 실패한 한 문장이 트랜잭션을 스스로 커밋했을 수 있는지도 같은 규칙으로 답함 (작업 1116,
+ *   docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
  */
 final class ScriptTransaction {
 
@@ -73,7 +75,7 @@ final class ScriptTransaction {
      */
     void ran(@NotNull String statement, @NotNull JsonObject result) {
         List<String> words = AgentSqlClassifier.words(dataSource, statement);
-        if (begins(words) || ends(words) || commitsImplicitly(statement)
+        if (begins(words) || ends(words) || commitsImplicitly(dataSource, family, statement)
             || !autoCommit && !open && words.stream().anyMatch(DDL_WORDS::contains)
             || AgentSqlClassifier.hiddenStatement(dataSource, statement) != null
         ) {
@@ -92,17 +94,33 @@ final class ScriptTransaction {
      */
     boolean endedAtError(@NotNull String statement, @NotNull JsonObject result) {
         List<String> words = AgentSqlClassifier.words(dataSource, statement);
-        boolean commits = words.contains("COMMIT") || commitsImplicitly(statement)
-            || AgentSqlClassifier.hiddenStatement(dataSource, statement) != null;
-        // With a ROLLBACK beside the COMMIT it is the usual CATCH block, which rolls back at the error
-        boolean openBefore = open ? !commits || words.contains("ROLLBACK")
-            : !commits && (begins(words) || !autoCommit && changedRows(result));
+        boolean openBefore = open ? !mayCommit(dataSource, family, statement)
+            : !commits(dataSource, family, statement, words) && (begins(words) || !autoCommit && changedRows(result));
         if (openBefore && !isOpenNow()) {
             open = false;
             return true;
         }
         ran(statement, result);
         return false;
+    }
+
+    /**
+     * Whether a statement that failed may have committed the open transaction by its own text.
+     */
+    static boolean mayCommit(@NotNull DBPDataSource dataSource, @NotNull DbFamily family, @NotNull String statement) {
+        List<String> words = AgentSqlClassifier.words(dataSource, statement);
+        // With a ROLLBACK beside the COMMIT it is the usual CATCH block, which rolls back at the error
+        return commits(dataSource, family, statement, words) && !words.contains("ROLLBACK");
+    }
+
+    private static boolean commits(
+        @NotNull DBPDataSource dataSource,
+        @NotNull DbFamily family,
+        @NotNull String statement,
+        @NotNull List<String> words
+    ) {
+        return words.contains("COMMIT") || commitsImplicitly(dataSource, family, statement)
+            || AgentSqlClassifier.hiddenStatement(dataSource, statement) != null;
     }
 
     // Unknown counts as open, as in isTransactionOpen. Not thrown: the results of what ran would be lost with it
@@ -134,7 +152,7 @@ final class ScriptTransaction {
             || !words.isEmpty() && (words.getFirst().equals("END") || words.getFirst().equals("ABORT"));
     }
 
-    private boolean commitsImplicitly(@NotNull String statement) {
+    private static boolean commitsImplicitly(@NotNull DBPDataSource dataSource, @NotNull DbFamily family, @NotNull String statement) {
         return (family == DbFamily.MYSQL || family == DbFamily.MARIADB || family == DbFamily.ORACLE)
             && AgentSqlClassifier.implicitCommit(dataSource, family, statement) != AgentSqlClassifier.ImplicitCommit.NONE;
     }

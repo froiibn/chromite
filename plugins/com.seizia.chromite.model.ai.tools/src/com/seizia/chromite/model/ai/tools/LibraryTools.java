@@ -112,6 +112,7 @@ import java.util.regex.Pattern;
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  * - 2026-12-28 다섯 서버의 조회가 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  * - 2026-12-29 확인 요청에서 머리말의 값과 매개변수를 한 줄로 보임 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
+ * - 2026-12-29 에이전트의 트랜잭션이 없어진 뒤의 첫 쓰기를 거절함 (작업 1116, docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -629,6 +630,7 @@ public class LibraryTools extends AgentTool
         LibraryReader.Item item = judgedItem(context, arguments);
         DBPDataSourceContainer target = target(context, item);
         Bound bound = bind(target, item, AgentArgs.getJson(arguments, "parameters"));
+        AgentSql.refuseAfterLostTransaction(context.getMonitor(), target, item.database(), item.schema());
         return SharedSessionRules.isTransactionAtRisk(context.getMonitor(), target, item.database(), List.of(bound.sql()));
     }
 
