@@ -73,6 +73,8 @@ import java.util.Map;
  *   읽으므로 "단일 연결" 연결에서도 그대로 동작한다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-28 "단일 연결" 연결에서 {@code changeSchema}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
+ * - 2026-12-28 {@code alterColumnType}이 호출에 없는 열의 성질을 지키거나 거절함({@link ColumnTypeChange}): 가림, 정렬 규칙, NOT NULL, DEFAULT,
+ *   AUTO_INCREMENT, 설명 등을 서버가 말없이 지웠다 (작업 1077, docs/chromite/ai-agent.md "열 형식 바꾸기")
  */
 public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -99,6 +101,9 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         JsonObject result = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.NATIVE,
             (connection, runner) -> {
                 runner.refuseInSharedSession(statements);
+                if ("alterColumnType".equals(AgentArgs.getString(args, "action"))) {
+                    ColumnTypeChange.checkSession(connection, DbFamily.of(container), statements);
+                }
                 JsonObject r = new JsonObject();
                 for (String statement : statements) {
                     r = runner.execute(connection, statement, null, AgentLimits.of(Map.of(), 20), true);
@@ -248,14 +253,7 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
             case "alterColumnType" -> {
                 String type = AgentNames.checkType(AgentArgs.require(args, "columnType"));
                 Boolean nullable = args.get("nullable") == null ? null : AgentArgs.getBoolean(args, "nullable", true);
-                String nullText = nullable == null ? "" : nullable ? " NULL" : " NOT NULL";
-                return switch (family) {
-                    case SQLSERVER -> "ALTER TABLE " + quotedTable + " ALTER COLUMN " + quotedColumn + " " + type + nullText;
-                    case MYSQL, MARIADB -> "ALTER TABLE " + quotedTable + " MODIFY COLUMN " + quotedColumn + " " + type + nullText;
-                    case ORACLE -> "ALTER TABLE " + quotedTable + " MODIFY (" + quotedColumn + " " + type + nullText + ")";
-                    default -> "ALTER TABLE " + quotedTable + " ALTER COLUMN " + quotedColumn + " TYPE " + type +
-                        (nullable == null ? "" : ", ALTER COLUMN " + quotedColumn + (nullable ? " DROP NOT NULL" : " SET NOT NULL"));
-                };
+                return ColumnTypeChange.generate(connection, dataSource, family, table, column, type, nullable);
             }
             default -> throw new AIToolArgumentException("Unknown action '" + action + "' (addColumn, dropColumn, renameColumn, alterColumnType)");
         }

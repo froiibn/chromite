@@ -43,7 +43,7 @@ import java.util.regex.Pattern;
 public final class AgentNames {
 
     private static final Pattern SAFE_TYPE = Pattern.compile(
-        "(?i)[a-z][a-z0-9_ ]{0,60}(\\(\\s*(\\d+|max)\\s*(,\\s*\\d+\\s*)?\\))?(\\s*\\[\\])?( (unsigned|zerofill|with(out)? time zone|varying|character set \\w+|collate \\w+))*");
+        "(?i)[a-z][a-z0-9_ ]{0,60}(\\(\\s*(\\d+( (char|byte))?|max)\\s*(,\\s*\\d+\\s*)?\\))?(\\s*\\[\\])?( (unsigned|zerofill|with(out)? time zone|varying|character set \\w+|collate \\w+))*");
 
     /**
      * A resolved name; catalog/schema may be null.
