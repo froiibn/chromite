@@ -115,10 +115,13 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link CatalogCache}: 기본 데이터베이스만 보이는 연결이 그 이름 그대로 찾음. LIKE여서 app_1이 app21도 보였다 (작업 986,
  *   docs/chromite/navigator-refresh-dropped-object.md)
  * - 2026-12-28 {@link #isMetadataReadWhole}: 앱의 목록을 실행할 때 한 번에 받음 (작업 1089, docs/chromite/transactions.md)
+ * - 2026-12-28 {@link #isDefaultWrittenAsSql}: 열의 기본값을 어떤 글로 알려 주는 서버인지 (작업 1102, docs/chromite/model-fixes.md
+ *   "MySQL·MariaDB 열의 기본값")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
-    private static final Pattern VERSION_PATTERN = Pattern.compile("([0-9]+\\.[0-9]+\\.[0-9]+).*");
+    // MariaDB before 11 puts 5.5.5- in front of its version for old clients, and only its own driver takes it away
+    private static final Pattern VERSION_PATTERN = Pattern.compile("(?:5\\.5\\.5-)?([0-9]+\\.[0-9]+\\.[0-9]+).*");
 
     private final JDBCBasicDataTypeCache<MySQLDataSource, JDBCDataType> dataTypeCache;
     // The lists read by initialize are replaced when they are complete: other threads read them during a refresh
@@ -1201,6 +1204,18 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         }
         Version serverVersion = getVersion();
         return serverVersion != null ? serverVersion.compareTo(new Version(8, 0, 13)) >= 0 : isServerVersionAtLeast(8, 1);
+    }
+
+    /**
+     * Whether COLUMN_DEFAULT is the text that follows DEFAULT in a definition ({@code 'a'}, {@code uuid()}): MariaDB 10.2.7
+     * and later. The others give the value of a literal without quotes, so it can look like NULL or like a function.
+     */
+    boolean isDefaultWrittenAsSql() {
+        if (!isMariaDBServer()) {
+            return false;
+        }
+        Version serverVersion = getVersion();
+        return serverVersion != null ? serverVersion.compareTo(new Version(10, 2, 7)) >= 0 : isServerVersionAtLeast(10, 3);
     }
 
     /**

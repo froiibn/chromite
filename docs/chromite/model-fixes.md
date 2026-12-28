@@ -4006,6 +4006,29 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 원인: MariaDB는 기본값이 없는 NULL 허용 열의 기본값을 `NULL`이라는 글로 알려 준다. 앱이 그 글을 새 정의에 그대로 써서 `DEFAULT NULL NOT NULL`이 되었다. MySQL은 아무것도 알려 주지 않는다.
 - 고침: `MySQLTableColumnManager`가 MariaDB에서 `NOT NULL`인 열에는 기본값 `NULL`을 쓰지 않는다. NULL을 허용하는 열의 문장은 그대로다.
 
+### 글자로 바뀌거나 사라지던 기본값
+
+열의 정의는 `MODIFY COLUMN`으로 통째로 다시 쓴다. 그래서 기본값을 잘못 읽으면 주석만 고쳐도 기본값이 바뀐다. 26.4.4까지 다음과 같았다.
+
+| 서버 | 기본값 | 주석만 고친 뒤 | 지금 |
+|---|---|---|---|
+| MySQL | 글자 `'NULL'`(`VARCHAR`, `ENUM`) | 말없이 사라짐. `NOT NULL`로 바꾸면 거절(1067) | 그대로 |
+| MySQL | 따옴표까지가 값인 `'''x'''` | 말없이 `x` | 그대로 |
+| MySQL | 글자 열의 `(uuid())`, `(concat('a','b'))` | 말없이 글자 `'uuid()'` 등 | 그대로 |
+| MySQL | `(curdate())`, `(json_array())`, `TEXT`의 식, 한글이나 역슬래시가 든 식 | 거절(1064, 1067, 1101) | 그대로 |
+| MariaDB | 글자 열의 `uuid()`, `concat('a','b')`, `json_array()` | 말없이 글자 `'uuid()'` 등 | 그대로 |
+
+- 원인: 서버마다 `information_schema.COLUMNS.COLUMN_DEFAULT`의 글이 다른데 앱은 글의 모양으로 짐작했다.
+  - MariaDB 10.2.7 이상은 정의에 쓰는 글을 준다(`'a'`, `uuid()`, `NULL`).
+  - MySQL과 그 전 MariaDB는 리터럴의 값을 따옴표 없이 준다. 그래서 `NULL`이나 `uuid()`라는 글자도 값이다. MySQL의 식은 `EXTRA`에 `DEFAULT_GENERATED`가 있고, 글에 역슬래시가 붙어 있다.
+- 고침: `MySQLTableColumn.getDefaultText`가 서버(`MySQLDataSource.isDefaultWrittenAsSql`)와 `EXTRA`로 가른다. MySQL의 식은 생성 열과 같은 `MySQLGenerationExpression.restore`로 되돌리고 괄호로 감싼다. `CURRENT_TIMESTAMP`만 괄호 없이 쓴다.
+- 속성 창의 기본값도 서버에 쓰는 글로 보인다: MySQL의 식은 `(uuid())`, MariaDB는 `uuid()`.
+- MariaDB 11 전의 서버는 버전 앞에 `5.5.5-`를 붙인다. MySQL 드라이버로 연결해도 진짜 버전을 읽도록 `MySQLDataSource`가 떼어 낸다.
+- 확인(MariaDB 11.8, MySQL 8.4): 기본값 25가지와 식·함수처럼 생긴 글자 14가지에 주석과 `NOT NULL`을 바꾸고 `information_schema`와 새 행의 값을 견주었다. 스키마 비교는 네 방향으로 실행했다.
+- 남은 것
+  - 스키마 비교로 MariaDB의 함수 기본값(`uuid()`)을 MySQL에 옮기면 MySQL이 거절한다(1064). MySQL은 괄호가 있어야 받는다. 그 전에는 글자 `'uuid()'`로 저장되었다.
+  - `sql_mode`에 `NO_BACKSLASH_ESCAPES`가 있으면 역슬래시가 든 기본값이 달라질 수 있다. 생성 열은 저장하기 전에 거절하지만 기본값은 확인하지 않는다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4545,5 +4568,6 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   영향받을 수 있는 기능: MySQL·MariaDB·TiDB·OceanBase의 테이블 속성, 테이블 새로 고침, 테이블 디자이너, Schema Compare, 그리드 저장의 롤백 안내
 - 2026-12-28 "깊은 XML 계획"(작업 1135, `chromite/task-1135-plan-depth`): PostgreSQL과 SQL Server의 깊은 계획을 읽고, 더 깊으면 알아볼 수 있는 글로 알림. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 예상 계획과 직접 친 `EXPLAIN (FORMAT XML)`, SQL Server 예상·실제 계획, Agent의 SQL Server 계획 도구
-- 2026-12-28 "MySQL·MariaDB 열의 기본값"(작업 1102, `chromite/task-1102-not-null-default`): MariaDB에서 기본값이 없는 열을 NOT NULL로 바꿀 수 있음. 회귀 테스트는 실행하지 않았다.
-  영향받을 수 있는 기능: MariaDB 열의 속성, 테이블 디자이너, 스키마 비교의 스크립트
+- 2026-12-28 "MySQL·MariaDB 열의 기본값"(작업 1102, `chromite/task-1102-not-null-default`): MariaDB에서 기본값이 없는 열을 NOT NULL로 바꿀 수 있음. 열의 다른 속성을
+  고쳐도 글자 `'NULL'`과 식 기본값이 그대로임. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL·MariaDB 열의 속성, 테이블 디자이너, 열 만들기와 이름 바꾸기, 스키마 비교의 결과와 스크립트
