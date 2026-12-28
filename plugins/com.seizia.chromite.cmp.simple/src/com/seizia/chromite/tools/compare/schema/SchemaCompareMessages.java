@@ -71,6 +71,9 @@ public class SchemaCompareMessages extends NLS {
     public static String script_column_change_refused;
     public static String script_column_index_kept;
     public static String script_column_index_unfit;
+    public static String script_column_values_shortened;
+    public static String script_column_values_bytes;
+    public static String script_column_values_bits;
     public static String script_table_definition_differs;
     public static String script_table_name_internal;
     public static String script_cannot_change_key;
