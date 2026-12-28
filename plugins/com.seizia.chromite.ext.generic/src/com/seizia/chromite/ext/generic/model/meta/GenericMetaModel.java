@@ -93,6 +93,7 @@ import java.util.*;
  *   {@code v}가 키가 되거나 그 열이 빠졌다 (작업 964, docs/chromite/generic-keys.md)
  * - 2026-12-29 Chromite: {@link #getConstraintIndexNames} 추가: 제약이 만든 인덱스를 Schema Compare가 인덱스로 보지 않게 함 (작업 1097,
  *   docs/chromite/schema-compare.md "H2가 제약 조건으로 만든 인덱스")
+ * - 2026-12-29 테이블이 바뀐 것을 알아볼 값({@link #prepareTableSignStatement}) (작업 1112, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  */
 public class GenericMetaModel {
 
@@ -854,6 +855,28 @@ public class GenericMetaModel {
 
     //////////////////////////////////////////////////////
     // Tables
+
+    /**
+     * Whether {@link #prepareTableSignStatement} gives the tables a sign: for a database without numbers of its objects.
+     */
+    public boolean isTableSignRead() {
+        return false;
+    }
+
+    /**
+     * The names of the tables and a text of each that differs once another table has the name
+     * ({@code JDBCStructLookupCache.isSignRead}).
+     *
+     * @param tableName null for all tables
+     */
+    @NotNull
+    public JDBCStatement prepareTableSignStatement(
+        @NotNull JDBCSession session,
+        @NotNull GenericStructContainer owner,
+        @Nullable String tableName
+    ) throws SQLException {
+        throw new SQLException("Signs of the tables are not supported");
+    }
 
     /**
      * Prepares statement which returns results with following columns (the same as in JDBC spec).

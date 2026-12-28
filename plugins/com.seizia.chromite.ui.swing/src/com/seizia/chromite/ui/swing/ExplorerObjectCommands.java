@@ -236,6 +236,8 @@ import java.util.function.Supplier;
  * - 2026-12-28 {@link #runChange}가 문장을 보내기 전에 테이블이 서버에서도 그 테이블인지 물음({@link #checkTablesOnServer}). 다른 곳에서 이름을
  *   바꾼 테이블을 옛 이름으로 지우면 그 이름의 다른 테이블이 지워졌다 (작업 1093, docs/chromite/swing-explorer-object-actions.md
  *   "바꿀 테이블을 서버에 묻기")
+ * - 2026-12-29 삭제와 이름 바꾸기는 읽은 뒤 바뀐 테이블을 거절함({@link #checkTablesOnServer}). MySQL, MariaDB, SQLite에는 객체 번호가 없어, 열을 읽지 않은
+ *   테이블의 이름을 넘겨받은 다른 테이블이 지워졌다 (작업 1112, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  */
 final class ExplorerObjectCommands {
 
@@ -1326,7 +1328,7 @@ final class ExplorerObjectCommands {
         int[] saved = new int[1];
         try {
             ProgressDialog.runTask(NavigatorMessages.navigator_change_execute_progress, monitor -> {
-                checkTablesOnServer(monitor, prepared.changes(), current);
+                List<DBSEntity> changedElsewhere = checkTablesOnServer(monitor, prepared.changes(), current);
                 for (Change change : prepared.changes()) {
                     current[0] = change.object();
                     DBPDataSource dataSource = change.context().getExecutionContext().getDataSource();
@@ -1344,6 +1346,11 @@ final class ExplorerObjectCommands {
                         }
                     }
                     saved[0]++;
+                    // Our own change must not look like another program's at the next one. What another program did stays seen
+                    JDBCTable<?, ?> table = getSavedTable(change.object());
+                    if (table != null && !changedElsewhere.contains(table)) {
+                        table.refreshServerSign(monitor);
+                    }
                 }
                 return null;
             });
@@ -1376,8 +1383,10 @@ final class ExplorerObjectCommands {
      * nothing is changed when one is refused.
      *
      * @param current gets the object of the refused change, for the error
+     * @return the tables that differ from what was read but may still be the same: they were altered elsewhere or replaced
      */
-    private static void checkTablesOnServer(
+    @NotNull
+    private static List<DBSEntity> checkTablesOnServer(
         @NotNull DBRProgressMonitor monitor,
         @NotNull List<Change> changes,
         @NotNull DBSObject[] current
@@ -1391,7 +1400,7 @@ final class ExplorerObjectCommands {
             }
         }
         if (objects.isEmpty()) {
-            return;
+            return List.of();
         }
         DBSEntity[] notSame = new DBSEntity[1];
         // Only reads: after a lost connection it asks again
@@ -1406,6 +1415,24 @@ final class ExplorerObjectCommands {
             current[0] = objects.get(notSame[0]);
             throw new DBException(NLS.bind(NavigatorMessages.navigator_change_table_not_same, notSame[0].getName()));
         }
+        // A table that was only altered differs too, so only what takes the whole table away is refused
+        List<DBSEntity> changed = JDBCTable.findChangedOnServer(monitor, objects.keySet());
+        for (Change change : changes) {
+            if (change.object() instanceof DBSEntity table && changed.contains(table) && isDeletedOrRenamed(change)) {
+                current[0] = table;
+                throw new DBException(NLS.bind(NavigatorMessages.navigator_change_table_changed, table.getName()));
+            }
+        }
+        return changed;
+    }
+
+    private static boolean isDeletedOrRenamed(@NotNull Change change) {
+        for (DBECommand<?> command : change.context().getFinalCommands()) {
+            if (command.getObject() == change.object() && (command instanceof DBECommandDeleteObject<?> || command instanceof DBECommandRename)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

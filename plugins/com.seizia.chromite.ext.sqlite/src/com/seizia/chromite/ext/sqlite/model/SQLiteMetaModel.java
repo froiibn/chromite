@@ -80,6 +80,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 인덱스를 {@link SQLiteTableIndex}로 만듦: 저장된 글의 조건과 식 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  * - 2026-12-28 글자 열의 선언한 길이를 읽음({@link #hasDeclaredLength}): VARCHAR(5)가 길이 없는 열로 다른 DB에 갔다 (작업 1060,
  *   docs/chromite/sqlite-text-length.md)
+ * - 2026-12-28 테이블이 바뀐 것을 알아볼 값으로 저장된 글과 첫 페이지 번호를 줌({@link #prepareTableSignStatement}). SQLite에는 객체 번호가 없다
+ *   (작업 1112, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  */
 public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(SQLiteMetaModel.class);
@@ -179,6 +181,27 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
             dbStat.setString(1, (object != null ? object.getName() : objectName));
         }
 
+        return dbStat;
+    }
+
+    @Override
+    public boolean isTableSignRead() {
+        return true;
+    }
+
+    @NotNull
+    @Override
+    public JDBCStatement prepareTableSignStatement(
+        @NotNull JDBCSession session,
+        @NotNull GenericStructContainer owner,
+        @Nullable String tableName
+    ) throws SQLException {
+        String select = "SELECT name, rootpage || ' ' || sql FROM %s WHERE type IN ('table', 'view')" + (tableName == null ? "" : " AND name = ?1");
+        JDBCPreparedStatement dbStat = session.prepareStatement(select.formatted(getFullyQualifiedName(owner, "sqlite_master"))
+            + " UNION ALL " + select.formatted("sqlite_temp_master"));
+        if (tableName != null) {
+            dbStat.setString(1, tableName);
+        }
         return dbStat;
     }
 
