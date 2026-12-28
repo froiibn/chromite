@@ -2407,6 +2407,24 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 그대로 둔 것: 정밀도 없는 `NUMBER`는 MySQL, MariaDB, SQL Server, H2에서 `DOUBLE`이나 `float`이다(작업 914). `NUMBER(5,-2)`처럼 소수 자릿수가 음수인 열은 SQL Server와
   PostgreSQL이 받지 않아 메시지와 함께 멈춘다. SQL Server는 테이블 복사도 같다. YashanDB는 드라이버가 무엇을 말하는지 확인하지 못해서 전과 같다.
 
+### MySQL 쿼리 결과의 소수 초
+
+- 증상(2026-12-29, 작업 1160): MySQL과 MariaDB의 쿼리 결과를 새 테이블로 복사하면 식(`NOW(6)`, `d6 + INTERVAL 1 DAY`, `CAST(… AS TIME(6))`, `IFNULL(s6, s6)`)의 열이
+  자릿수 없는 `DATETIME`, `TIMESTAMP`, `TIME`이 되었다. 서버는 초 아래를 오류 없이 버렸다(1.5초가 MySQL에서는 반올림되어 2초, MariaDB에서는 1초). MariaDB에서
+  서브쿼리를 감싼 결과는 테이블의 열도 식으로 와서 같았다. 26.4.4까지의 앱도 같은 코드다.
+- MySQL과 TiDB 사이의 복사는 테이블의 `datetime(6)` 열도 `DATETIME`으로 만들었다. 형식의 이름이 같아서 바꿀 것이 없다고 보고 이름만 썼다.
+- 고침(`MySQLDialect`)
+  - 결과의 열은 `getTypeNameWithDigits`가 자릿수를 쓴다. 0이거나 모르면 쓰지 않고, 6보다 크면 6이다. 테이블의 열은 전처럼 자기 형식의 글을 쓴다.
+  - 드라이버마다 자릿수를 말하는 곳이 다르다. MariaDB 드라이버는 scale이고, MySQL Connector/J는 `DECIMAL`이 아니면 scale이 늘 0이라 길이(`DATETIME` 19, `DATETIME(6)` 26)로
+    안다. MariaDB 드라이버로 MySQL 서버에 연결하면 길이가 바이트(76)라서, 맞지 않는 길이는 모르는 것으로 본다.
+  - MySQL과 TiDB 사이는 `convertExternalDataType`이 원본의 형식 글을 그대로 쓴다.
+- 화면에서 바뀐 것은 결과 열의 형식 글뿐이다(`DATETIME` 대신 `DATETIME(6)`). 셀의 값과 복사는 같다.
+- 자릿수를 적은 형식의 새 열은 식이 NOT NULL이어도 NULL을 받는다. 자릿수가 있는 다른 형식도 전부터 그렇다.
+- MySQL에서 TiDB로 만드는 `ENUM`, `SET`, `MEDIUMTEXT`, `YEAR` 열은 그대로 두었다. 문장이나 행이 메시지와 함께 거절된다.
+- Oracle, SQL Server, PostgreSQL, H2에서 오는 시각은 전부터 `DATETIME(6)`과 `TIME(6)`이다(작업 903). 7~9자리 값은 6자리가 된다.
+- **26.4.4까지 만든 복사본은 소수 초를 이미 잃었다.** 그 버전에서는 테이블 복사(MySQL과 MariaDB 사이)를 쓰거나, 매핑에서 형식을 `DATETIME(6)`으로 적거나, 테이블을 먼저 만든다.
+- 확인: MySQL 8.4와 MariaDB 11.8을 MariaDB 드라이버와 Connector/J 8.2로. TiDB는 서버가 없어 TiDB 드라이버로 MySQL 서버에 연결해 문장과 값을 봤다. OceanBase는 확인하지 못했다.
+
 ### H2의 DECIMAL
 
 - 증상(2026-12-29, 작업 1151): H2에서 H2로 테이블을 복사하면 `DECIMAL(12,2)` 열이 자릿수 없는 `DECIMAL`이 되었다. H2 2.x는 그것을 `DECIMAL(100000,0)`으로 읽어서
@@ -2861,3 +2879,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   영향받을 수 있는 기능: 가져온 행과 선택한 행·열의 SQL 내보내기(serial·`AUTO_INCREMENT` 키가 기본으로 빠진다), 가져온 행의 다른 형식.
 - 2026-12-29 Oracle 쿼리 결과를 새 테이블로 복사할 때 소수와 자릿수를 지킴(작업 1150, `chromite/task-1150-oracle-query-types`, 위 "Oracle 쿼리 결과의 형식"). 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: Oracle 쿼리 결과의 복사(대상은 모든 DB), 결과 열의 형식 표시, Oracle 테이블 열의 형식 이름
+- 2026-12-29 MySQL·MariaDB 쿼리 결과를 새 테이블로 복사할 때와 MySQL과 TiDB 사이의 테이블 복사에서 소수 초 자릿수를 지킴(작업 1160,
+  `chromite/task-1160-mysql-fractions`, 위 "MySQL 쿼리 결과의 소수 초"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL 계열 쿼리 결과의 복사와 형식 표시, MySQL과
+  TiDB 사이의 테이블 복사와 스키마 비교

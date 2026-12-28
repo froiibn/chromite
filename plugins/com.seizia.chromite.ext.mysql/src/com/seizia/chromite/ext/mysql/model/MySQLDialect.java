@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBPIdentifierCase;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
+import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
@@ -126,6 +127,9 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: {@link #makeDialectSkipTokenPredicatesImpl}: MariaDB의 루틴 밖 복합문({@code BEGIN NOT ATOMIC}, {@code IF},
  *   {@code WHILE} 등)도 한 문장이다. 본문의 {@code ;}마다 나뉘어 1064로 실패했고, 오류 뒤에도 계속하면 본문의 문장이 조건 없이 따로
  *   실행되었다(작업 978, docs/chromite/swing-query-commands.md "본문 안의 END IF와 MariaDB의 단독 복합문").
+ * - 2026-12-29 Chromite: {@link #getTypeNameWithDigits}: 쿼리 결과의 식(NOW(6) 등)을 새 열로 만들 때 DATETIME, TIMESTAMP, TIME의 소수 초 자릿수를
+ *   쓴다. 자릿수 없는 형식은 초까지만 담는다. MySQL과 TiDB 사이의 복사는 테이블 열의 자릿수도 잃었다({@link #convertExternalDataType})
+ *   (작업 1160, docs/chromite/swing-data-transfer.md "MySQL 쿼리 결과의 소수 초").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -176,6 +180,10 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     private static final int SERVER_STATUS_IN_TRANS = 1;
     // The server gives a FLOAT without a fixed number of decimals this one
     private static final int DECIMALS_NOT_FIXED = 31;
+    private static final int MAX_FRACTION_DIGITS = 6;
+    // Characters before the fraction, with its point: 2024-01-02 03:04:05. and -838:59:59.
+    private static final int DATETIME_LENGTH_BEFORE_FRACTION = 20;
+    private static final int TIME_LENGTH_BEFORE_FRACTION = 11;
 
     // InnoDB fills INNODB_TRX from a cache refreshed when it is read and older than 0.1 s; a read this much later is current
     private static final long INNODB_TRX_REFRESH_MILLIS = 110;
@@ -869,6 +877,42 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         return false;
     }
 
+    /**
+     * The digits of the fraction of a second for a column of a query result. A column of a table has them in its own full name.
+     */
+    @Nullable
+    @Override
+    public String getTypeNameWithDigits(@NotNull DBSTypedObject typedObject, boolean newColumn) {
+        if (!(typedObject instanceof DBCAttributeMetaData)) {
+            return null;
+        }
+        int lengthBeforeFraction = getLengthBeforeFraction(typedObject);
+        if (lengthBeforeFraction == 0) {
+            return null;
+        }
+        int digits = CommonUtils.toInt(typedObject.getScale());
+        if (digits <= 0) {
+            // Connector/J says the scale of a DECIMAL only, but its length counts the digits. MariaDB's driver gives a MySQL server's
+            // length in bytes (76 for a DATETIME without digits), so a length that doesn't fit says nothing.
+            digits = CommonUtils.toInt(typedObject.getPrecision()) - lengthBeforeFraction;
+            if (digits > MAX_FRACTION_DIGITS) {
+                return null;
+            }
+        }
+        return digits <= 0 ? null : typedObject.getTypeName() + "(" + Math.min(digits, MAX_FRACTION_DIGITS) + ")";
+    }
+
+    /**
+     * 0 for a type that has no fraction of a second.
+     */
+    private static int getLengthBeforeFraction(@NotNull DBSTypedObject typedObject) {
+        return switch (typedObject.getTypeName().toUpperCase(Locale.ENGLISH)) {
+            case "DATETIME", "TIMESTAMP" -> DATETIME_LENGTH_BEFORE_FRACTION;
+            case "TIME" -> TIME_LENGTH_BEFORE_FRACTION;
+            default -> 0;
+        };
+    }
+
     @Nullable
     @Override
     public String convertExternalDataType(
@@ -877,8 +921,12 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         @Nullable DBPDataTypeProvider targetTypeProvider
     ) {
         String converted = super.convertExternalDataType(sourceDialect, sourceTypedObject, targetTypeProvider);
-        if (converted != null || sourceDialect instanceof MySQLDialect) {
+        if (converted != null) {
             return converted;
+        }
+        if (sourceDialect instanceof MySQLDialect) {
+            // Between MySQL and TiDB, whose types have the same names: the name alone would leave the digits out
+            return getLengthBeforeFraction(sourceTypedObject) > 0 ? sourceTypedObject.getFullTypeName() : null;
         }
         String typeName = SQLUtils.stripColumnTypeModifiers(CommonUtils.notEmpty(sourceTypedObject.getTypeName())).toLowerCase(Locale.ENGLISH);
         int typeID = sourceTypedObject.getTypeID();
