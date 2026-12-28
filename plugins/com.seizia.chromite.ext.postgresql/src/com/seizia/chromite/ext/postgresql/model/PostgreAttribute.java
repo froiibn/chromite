@@ -75,6 +75,8 @@ import java.util.function.Function;
  *   모양만 보아 소유하지 않거나 다른 열이 소유한 시퀀스를 쓰는 열도 serial로 써서 둘째 시퀀스({@code …_seq1})가 생겼고, 옵션이 다른
  *   시퀀스는 옵션을 잃었다. 카탈로그가 같다고 알려진 서버 형식에서만, 다른 서버 형식은 전의 규칙 그대로 (결함 567,
  *   docs/chromite/postgresql-schema-ddl.md)
+ * - 2026-12-28 속성에 친 char와 char(5)는 character({@link #getCatalogTypeName}): 1바이트 형식 "char"로 읽어 값의 첫 글자만 남거나 문법
+ *   오류가 났다 (작업 1070, docs/chromite/postgresql-column-type-change.md)
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
@@ -539,7 +541,7 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
     @Override
     public void setFullTypeName(@NotNull String fullTypeName) throws DBException {
         final Pair<String, String[]> type = DBUtils.getTypeModifiers(fullTypeName);
-        final String typeName = type.getFirst();
+        final String typeName = getCatalogTypeName(type.getFirst());
         final String[] typeMods = type.getSecond();
 
         final PostgreDataType dataType = resolveOrCreateArrayOrDataType(typeName);
@@ -561,6 +563,17 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
         } else {
             super.setFullTypeName(fullTypeName);
         }
+    }
+
+    /**
+     * A typed char is SQL's character, whose catalog name is bpchar. The catalog's own char is the one-byte type written
+     * {@code "char"}, which keeps the first character of a text.
+     */
+    @NotNull
+    private static String getCatalogTypeName(@NotNull String typeName) {
+        final String elementName = removeArraySuffix(typeName);
+        return PostgreConstants.TYPE_CHAR.equalsIgnoreCase(elementName)
+            ? PostgreConstants.TYPE_BPCHAR + typeName.trim().substring(elementName.length()) : typeName;
     }
 
     /**

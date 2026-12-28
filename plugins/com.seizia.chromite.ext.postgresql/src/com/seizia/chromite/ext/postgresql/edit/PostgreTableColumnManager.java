@@ -55,6 +55,8 @@ import java.util.Map;
  * - 2026-12-28 있는 열의 형식을 바꾸는 문장에 COLLATE를 쓰고({@link #getCollateClause}) 정렬 규칙만의 변경에도 그 문장을 씀. 서버는 COLLATE가
  *   없으면 열의 정렬 규칙을 형식의 기본값으로 바꾼다. pg_catalog 밖의 정렬 규칙은 스키마와 함께 씀 (작업 884,
  *   docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
+ * - 2026-12-28 형식을 바꾸는 문장의 USING이 새 길이보다 긴 값을 말없이 자르지 않음({@link #getTypeCast}): 길이 없는 형식으로 바꾸고, 길이는
+ *   서버가 확인해 거절한다 (작업 1070, docs/chromite/postgresql-column-type-change.md)
  */
 public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTableColumn, PostgreTableBase>
         implements DBEObjectRenamer<PostgreTableColumn>, DBPScriptObjectExt2 {
@@ -272,8 +274,8 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
         if (!(table instanceof PostgreTableForeign)
             && column.getDataSource().getServerType().supportsAlterTableColumnWithUSING()) {
             typeClause += " USING ";
-            typeClause += column.getDataSource().getSQLDialect().getTypeCastClause(column, DBUtils.getQuotedIdentifier(column), true);
-            typeClause += "::" + fullTypeName;
+            typeClause += getTypeCast(
+                monitor, column, column.getDataSource().getSQLDialect().getTypeCastClause(column, DBUtils.getQuotedIdentifier(column), true));
         }
         if (command.hasProperty("fullTypeName") || command.hasProperty("maxLength") || command.hasProperty("precision") || command.hasProperty("scale")
             || command.hasProperty("collation")) {
@@ -296,6 +298,44 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
         if (command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)) {
             addColumnCommentAction(actionList, column);
         }
+    }
+
+    /**
+     * An explicit cast to a type with a length cuts a longer value without a word, while the conversion to the column that
+     * follows it refuses one. So the cast names the type without its length: bpchar and varbit, since a bare char or bit has
+     * the length 1. A shorter bit string still gets its zeros, which only the explicit cast adds.
+     */
+    @NotNull
+    private static String getTypeCast(@NotNull DBRProgressMonitor monitor, @NotNull PostgreAttribute<?> column, @NotNull String expression) {
+        PostgreDataType type = column.getDataType();
+        int typeMod = column.getTypeMod();
+        boolean isArray = false;
+        while (type != null) {
+            final PostgreDataType elementType = type.getArrayElementType();
+            if (elementType != null) {
+                isArray = true;
+                type = elementType;
+            } else if (type.getTypeType() == PostgreTypeType.d) {
+                typeMod = type.getTypeMod();
+                type = type.getBaseType(monitor);
+            } else {
+                break;
+            }
+        }
+        if (type != null && typeMod >= 0) {
+            final long typeId = type.getObjectId();
+            final String typeWithoutLength =
+                typeId == PostgreOid.VARCHAR ? PostgreConstants.TYPE_VARCHAR :
+                typeId == PostgreOid.BPCHAR ? PostgreConstants.TYPE_BPCHAR :
+                typeId == PostgreOid.BIT || typeId == PostgreOid.VARBIT ? PostgreConstants.TYPE_VARBIT : null;
+            if (typeWithoutLength != null) {
+                final String openCast = expression + "::" + typeWithoutLength + (isArray ? "[]" : "");
+                return typeId != PostgreOid.BIT || isArray ? openCast :
+                    "CASE WHEN length(" + openCast + ") <= " + typeMod + " THEN " + expression + "::" + column.getFullTypeName() +
+                        " ELSE " + openCast + " END";
+            }
+        }
+        return expression + "::" + column.getFullTypeName();
     }
 
     /**

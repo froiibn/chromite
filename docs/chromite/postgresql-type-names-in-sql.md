@@ -133,3 +133,4 @@ PostgreSQL 17 시험용 데이터베이스에 `varchar(5)[]`, `bit(2)[]`, `numer
   더한 603개 이름의 따옴표가 쿼리 창을 연 뒤, 연결을 새로 고친 뒤, 다시 연결한 뒤에도 같고, 고치기 전의 연결 직후와는 위 예약어 일곱 개만 다르다. 예약어
   (R, T)는 모두 따옴표가 붙는다. 그 603개를 열로 둔 테이블의 DDL을 실행하면 같은 열의 테이블이 된다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: PostgreSQL 계열(GaussDB, KingbaseES, Greenplum, Redshift 포함)의 DDL, SQL 생성, 자동완성, Schema Compare 스크립트의 이름
+- 2026-12-28 속성에 친 `char`와 `char(5)`를 `character`로 읽고, ALTER COLUMN … TYPE의 USING에 길이를 쓰지 않음(작업 1070, [postgresql-column-type-change.md](postgresql-column-type-change.md)).
