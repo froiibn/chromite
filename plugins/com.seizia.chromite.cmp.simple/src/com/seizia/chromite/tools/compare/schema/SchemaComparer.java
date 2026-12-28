@@ -218,6 +218,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 다른 종류의 DB와 비교할 때 생성 열을 자동 생성(identity)으로 보지 않음({@link #readComputedExpression}) (작업 1030, docs/chromite/schema-compare.md "생성 열과 다른 종류의 DB")
  * - 2026-12-28 DB가 키로 만든 인덱스({@link #isKeyIndex})를 대상이 무엇이든 그 키로 읽음: SQLite에서 다른 DB로 가는 스크립트가 sqlite_autoindex_…를
  *   따로 만들거나, 정의가 없다는 오류로 끝났다 (작업 1039, docs/chromite/schema-compare.md "SQLite가 키로 만든 인덱스")
+ * - 2026-12-28 다른 종류의 DB와 비교할 때 기본 키 열을 NOT NULL로 봄({@link #isPrimaryKeyColumn}): SQLite는 INTEGER PRIMARY KEY를 NULL이라고 알려 줌
+ *   (작업 1044, docs/chromite/schema-compare.md "SQLite의 NULL을 받는 키 열")
  */
 public final class SchemaComparer {
 
@@ -982,8 +984,11 @@ public final class SchemaComparer {
             if (sourceCollation != null && targetCollation != null && !sourceCollation.equalsIgnoreCase(targetCollation)) {
                 child.addDifference(SchemaCompareItem.Property.COLLATION, sourceCollation, targetCollation);
             }
-            if (sourceColumn.isRequired() != targetColumn.isRequired()) {
-                child.addDifference(SchemaCompareItem.Property.NULLABLE, nullability(sourceColumn), nullability(targetColumn));
+            boolean sourceRequired = sourceColumn.isRequired() || !sameDialect && isPrimaryKeyColumn(monitor, sourceColumn);
+            boolean targetRequired = targetColumn.isRequired()
+                || !sameDialect && isPrimaryKeyColumn(monitor, targetColumn) && !isNullInKey(monitor, targetColumn);
+            if (sourceRequired != targetRequired) {
+                child.addDifference(SchemaCompareItem.Property.NULLABLE, nullability(sourceRequired), nullability(targetRequired));
             }
             String sourceDefault = sourceColumn.getDefaultValue();
             // Between database types, a sequence default and IDENTITY mean the same (auto-generated values), and an
@@ -1413,8 +1418,8 @@ public final class SchemaComparer {
     }
 
     @NotNull
-    private static String nullability(@NotNull DBSEntityAttribute column) {
-        return column.isRequired() ? "NOT NULL" : "NULL"; //$NON-NLS-1$ //$NON-NLS-2$
+    private static String nullability(boolean required) {
+        return required ? "NOT NULL" : "NULL"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -1548,6 +1553,33 @@ public final class SchemaComparer {
             }
         }
         return null;
+    }
+
+    /**
+     * Whether the column is one of its table's primary key. Other databases than SQLite have such a column NOT NULL only,
+     * so it is NOT NULL for them, whatever SQLite says about it.
+     */
+    static boolean isPrimaryKeyColumn(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
+        return getColumnNames(monitor, getPrimaryKey(monitor, column.getParentObject())).contains(column.getName());
+    }
+
+    /**
+     * Whether a column of the primary key takes NULL. SQLite allows it in a key with an index of its own; the key that is
+     * the rowid (INTEGER PRIMARY KEY) has none and never holds NULL, though SQLite lists both as nullable.
+     */
+    static boolean isNullInKey(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
+        if (column.isRequired() || !(column.getParentObject() instanceof DBSTable table)) {
+            return false;
+        }
+        List<String> keyColumns = getColumnNames(monitor, getPrimaryKey(monitor, table));
+        if (keyColumns.contains(column.getName())) {
+            for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+                if (isKeyIndex(index) && getColumnNames(monitor, index).equals(keyColumns)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
