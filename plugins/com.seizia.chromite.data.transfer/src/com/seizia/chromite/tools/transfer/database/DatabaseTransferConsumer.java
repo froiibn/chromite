@@ -33,7 +33,7 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
-import com.seizia.chromite.model.impl.data.TooLongText;
+import com.seizia.chromite.model.impl.data.RefusedValue;
 import com.seizia.chromite.model.impl.struct.AbstractAttribute;
 import com.seizia.chromite.model.meta.DBSerializable;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -58,6 +58,7 @@ import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.registry.DataTransferEventProcessorDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
+import com.seizia.chromite.tools.transfer.stream.importer.BinaryTextFormat;
 import com.seizia.chromite.tools.transfer.stream.model.StreamDataSource;
 import com.seizia.chromite.utils.ContentUtils;
 import org.eclipse.osgi.util.NLS;
@@ -158,6 +159,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 대량 로드의 롤백 알림은 전에 커밋한 행이 남아 있다고 하지 않음. 그런 행이 없다 (작업 1096, 같은 절)
  * - 2026-12-28 파일의 빈 칸은 비트 열에서 언제나 NULL. 대량 로드는 varbit에 빈 비트열을 넣었다
  *   (작업 1095, docs/chromite/swing-data-transfer.md "varbit의 빈 비트열")
+ * - 2026-12-28 파일의 글을 이진 열에 넣을 때 가져오기 설정과 16진수 표시로 바이트를 정함({@link #getFileBytes}). 같은 파일이 DB마다 다른
+ *   값이 되었다 (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -183,6 +186,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private DBSDataManipulator.ExecuteBatch executeBatch;
     private boolean useDirectTarget;
     private DBSDataBulkLoader.BulkLoadManager bulkLoadManager;
+    @Nullable
+    private BinaryTextFormat binaryTextFormat;
     private long rowsExported = 0;
     private boolean ignoreErrors = false;
 
@@ -531,6 +536,13 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                 } else if (targetType.getDataKind() == DBPDataKind.NUMERIC && "".equals(attrValue)) { //$NON-NLS-1$
                     // An empty cell of a file has no value. Bit strings are numeric to the model, and one of no bits is a value
                     attrValue = null;
+                } else if (attrValue instanceof String text && takesTextBytes(column, targetType)) {
+                    attrValue = getFileBytes(targetType, text);
+                }
+                if (attrValue instanceof RefusedValue) {
+                    // For the batch, which can skip the row
+                    rowValues[column.targetIndex] = attrValue;
+                    continue;
                 }
                 rowValues[column.targetIndex] = column.targetValueHandler.getValueFromObject(
                     targetSession,
@@ -610,7 +622,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         if (bulkLoadManager != null) {
             throw DBValueFormatting.getTooLongError(text, target);
         }
-        return new TooLongText(text);
+        return new RefusedValue(text, DBValueFormatting.getTooLongError(text, target));
     }
 
     /**
@@ -644,9 +656,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      */
     @Nullable
     private Object getTextBytes(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType, @Nullable Object value) throws DBCException {
-        if (!isBinary(targetType) || isBinary(column.sourceAttr)
-            || !(column.targetValueHandler instanceof DBDContentValueHandler)
-            || FORMED_BINARY_TYPES.contains(CommonUtils.notEmpty(targetType.getTypeName()).toLowerCase(Locale.ENGLISH))) {
+        if (!takesTextBytes(column, targetType)) {
             return value;
         }
         if (value instanceof String text) {
@@ -665,6 +675,46 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             return bytes;
         }
         return value;
+    }
+
+    /**
+     * A binary column whose bytes the value handler takes as they are. The types of FORMED_BINARY_TYPES have a form of their own.
+     */
+    private static boolean takesTextBytes(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType) {
+        return isBinary(targetType) && !isBinary(column.sourceAttr)
+            && column.targetValueHandler instanceof DBDContentValueHandler
+            && !FORMED_BINARY_TYPES.contains(CommonUtils.notEmpty(targetType.getTypeName()).toLowerCase(Locale.ENGLISH));
+    }
+
+    /**
+     * @return the bytes, or the text itself when nothing tells what bytes it means: the value handler of the target decides
+     */
+    @NotNull
+    private Object getFileBytes(@NotNull DBSTypedObject targetType, @NotNull String text) throws DBCException {
+        BinaryTextFormat format = binaryTextFormat != null || BinaryTextFormat.getMarkedDigits(text) == null
+            ? binaryTextFormat
+            : BinaryTextFormat.HEX;
+        if (format == null) {
+            return text;
+        }
+        try {
+            return format.toBytes(text);
+        } catch (IllegalArgumentException e) {
+            DBCException error = new DBCException(DBValueFormatting.getNotBoundError(text, targetType).getMessage() + ". " + //$NON-NLS-1$
+                NLS.bind(DTMessages.database_transfer_consumer_binary_text_refused, format.getId(), e.getMessage()), e);
+            if (bulkLoadManager != null) {
+                // A bulk load binds nothing
+                throw error;
+            }
+            return new RefusedValue(text, error);
+        }
+    }
+
+    /**
+     * How the source file writes binary values; null when its settings don't say it.
+     */
+    public void setBinaryTextFormat(@Nullable BinaryTextFormat binaryTextFormat) {
+        this.binaryTextFormat = binaryTextFormat;
     }
 
     /**

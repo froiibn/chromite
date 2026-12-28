@@ -71,6 +71,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
     private static final String PROP_ESCAPE_CHAR = "escapeChar";
     private static final String PROP_STRICT_QUOTES = "strictQuotes";
     private static final String PROP_TRIM_WHITESPACES = "trimWhitespaces";
+    private static final String PROP_BINARY_VALUES = "binaryValues";
 
     public enum HeaderPosition {
         none,
@@ -248,6 +249,9 @@ public class DataImporterCSV extends StreamImporterAbstract {
                     DBDDataReceiver.startFetchWorkflow(consumer, producerSession, resultSet, -1, -1);
 
                     applyTransformHints(resultSet, consumer, properties, PROP_TIMESTAMP_FORMAT, PROP_TIMESTAMP_ZONE);
+                    if (consumer instanceof DatabaseTransferConsumer target) {
+                        target.setBinaryTextFormat(BinaryTextFormat.fromId(CommonUtils.toString(properties.get(PROP_BINARY_VALUES))));
+                    }
 
                     try (Reader reader = openFileReader(inputStream, entityMapping, properties)) {
                         try (CSVReader csvReader = openCSVReader(reader, properties)) {

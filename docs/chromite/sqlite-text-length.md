@@ -49,8 +49,8 @@ SQLite의 `VARCHAR(5)`는 다른 DB로 갈 때 길이를 잃었다. 새 열이 P
 | `abcdefgh` | 거절 | 거절 | **5자로 잘림** | 거절 | 거절 |
 | `abcde` 뒤에 공백 3개 | **잘림** | **잘림** | **잘림** | **잘림** | 거절 |
 
-- 데이터 옮기기(`DatabaseTransferConsumer.refuseTooLongText`)가 먼저 거절한다: `Value [abcdefgh] of 8 characters is too long for column 'a' (varchar(5))`. 행을 넣을 때 거절하므로 건너뛸지 묻는다.
-  PostgreSQL의 대량 적재(`COPY`)는 묻지 않고 거기서 끝나며, 앞의 행은 남는다.
+- 데이터 옮기기(`DatabaseTransferConsumer.refuseTooLongText`, `RefusedValue`)가 먼저 거절한다: `Value [abcdefgh] of 8 characters is too long for column 'a' (varchar(5))`. 행을 넣을 때 거절하므로 건너뛸지 묻는다.
+  PostgreSQL의 대량 적재(`COPY`)는 묻지 않고 거기서 끝나며, 이번 실행의 행은 남지 않는다.
 - 원본 열이 선언한 길이와 대상 열의 길이를 둘 다 넘는 값만이다. 다른 DB는 자기 열보다 긴 값을 담지 않으므로 그 DB의 복사는 전과 같다. `CHAR(10)`이 채운 공백을 `VARCHAR(5)`에 넣는 것은 SQL 표준대로
   서버가 정한다.
 - 대상 열이 길이를 갖는 글자 형식일 때만이다(`DBStructUtils.isTextWithLength`: `char`, `varchar`, `nvarchar`, `varchar2`, `bpchar` 등 이름으로 가린다). 모델이 다른 형식에 주는 길이는 글자 수가 아니다. SQL Server
@@ -76,7 +76,7 @@ SQLite의 `VARCHAR(5)`는 다른 DB로 갈 때 길이를 잃었다. 새 열이 P
 
 ## 변경 이력
 
-- 2026-12-28 처음 만듦(작업 1060, `chromite/task-1060-sqlite-length`). `model`(`DBStructUtils`, `DBValueFormatting`, `ExecuteBatchImpl`, `TooLongText`), `data.transfer`, `ext.sqlite`, `ext.mysql`, `ext.mssql`, `ext.oracle`.
+- 2026-12-28 처음 만듦(작업 1060, `chromite/task-1060-sqlite-length`). `model`(`DBStructUtils`, `DBValueFormatting`, `ExecuteBatchImpl`, `RefusedValue`), `data.transfer`, `ext.sqlite`, `ext.mysql`, `ext.mssql`, `ext.oracle`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite에서 다른 DB로 가는 데이터 옮기기와 스키마 비교, SQLite의 열 속성과 DDL, 다른 DB에서 H2로 만드는 글자 열
 - 2026-12-28 읽지 못한 키를 형식마다 다시 읽지 않음(작업 1098, `chromite/task-1098-unread-keys`). `data.transfer`(`DatabaseMappingContainer`, `DatabaseMappingAttribute`, `MappedSourceColumn`).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 잠긴 SQLite 파일에서 다른 DB의 새 테이블로 옮기기

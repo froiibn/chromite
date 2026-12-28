@@ -185,6 +185,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_rows_kept;
     public static String database_transfer_consumer_no_rows_kept;
     public static String database_transfer_consumer_truncate_kept;
+    public static String database_transfer_consumer_binary_text_refused;
     public static String database_transfer_producer_user_work_undone;
 
     public static String data_exporter_xlsx_cells_cut_title;
