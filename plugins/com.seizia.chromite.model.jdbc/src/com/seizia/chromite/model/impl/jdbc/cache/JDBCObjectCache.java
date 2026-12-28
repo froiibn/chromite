@@ -62,6 +62,8 @@ import java.util.concurrent.TimeUnit;
  *   docs/chromite/navigator-refresh-dropped-object.md)
  * - 2026-12-28 Chromite: {@link #readMissingObject}: 다른 연결이 목록을 읽은 뒤에 만든 개체를 이름으로 읽어 목록에 넣음. 그 테이블의 쿼리 결과를
  *   편집할 수 없었다 (작업 1011, docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
+ * - 2026-12-29 Chromite: {@link #isReadAgainForMissingObject}: 이름 하나를 읽을 줄 모르는 짧은 목록(데이터베이스, 스키마)은 그때 목록을 다시
+ *   읽음. 새 데이터베이스의 테이블은 여전히 편집할 수 없었다 (작업 1183, 같은 문서)
  */
 public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DBSObject> extends AbstractObjectCache<OWNER, OBJECT>
 {
@@ -79,6 +81,7 @@ public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DB
     private volatile String missingAfterReading;
     // The names readMissingObject asked for in vain, with the time
     private final Map<String, Long> unreadNames = new ConcurrentHashMap<>();
+    private final Object readAgainSync = new Object();
 
     protected JDBCObjectCache() {
     }
@@ -113,7 +116,46 @@ public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DB
         if (!isFullyCached() && !monitor.isForceCacheUsage()) {
             this.loadObjects(monitor, owner);
         }
-        return getCachedObject(name);
+        OBJECT object = getCachedObject(name);
+        if (object != null || !isReadAgainForMissingObject() || !monitor.isMissingObjectReadAllowed()) {
+            return object;
+        }
+        // Two windows that ask for one name at the same time read the list once
+        synchronized (readAgainSync) {
+            object = getCachedObject(name);
+            return object != null ? object : readMissingObject(monitor, owner, name, limited -> readFromList(limited, owner, name));
+        }
+    }
+
+    /**
+     * Whether the list is read again for an object that it doesn't have, see {@link #readMissingObject}. For short lists that
+     * can't read one object by its name ({@link JDBCObjectLookupCache} can).
+     */
+    protected boolean isReadAgainForMissingObject() {
+        return false;
+    }
+
+    @Nullable
+    private OBJECT readFromList(@NotNull DBRProgressMonitor monitor, @NotNull OWNER owner, @NotNull String name) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Load object '" + name + "' from " + owner.getName());
+             JDBCStatement dbStat = prepareObjectsStatement(session, owner)
+        ) {
+            JDBCLimitedReadMonitor.limit(monitor, dbStat);
+            dbStat.executeStatement();
+            try (JDBCResultSet dbResult = dbStat.getResultSet()) {
+                while (dbResult != null && dbResult.next()) {
+                    OBJECT object = fetchObject(session, owner, dbResult);
+                    if (object != null && isValidObject(monitor, owner, object)
+                        && (caseSensitive ? object.getName().equals(name) : object.getName().equalsIgnoreCase(name))
+                    ) {
+                        return object;
+                    }
+                }
+            }
+            return null;
+        } catch (SQLException ex) {
+            throw new DBDatabaseException(ex, owner.getDataSource());
+        }
     }
 
     /**

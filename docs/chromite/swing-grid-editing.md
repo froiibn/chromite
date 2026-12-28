@@ -595,7 +595,16 @@ SQLite는 INSERT가 `ON CONFLICT IGNORE`로 무시되어도 그 전에 넣은 �
 **느는 문장:** 새 테이블마다 처음 한 번, 테이블을 읽는 1개와 열·키를 읽는 몇 개(PostgreSQL 5~6, SQL Server 5, MariaDB 6, Oracle 5)다. 그 뒤의 실행에는 늘지 않는다. 찾지 못한 이름은 1분에 1개,
 Oracle은 2개(테이블, 패키지)다.
 
-**남은 것:** 이름 하나를 읽지 못하는 목록에서는 전과 같다. 다른 연결이 새로 만든 데이터베이스(MariaDB, MySQL)나 스키마(SQL Server)의 테이블, Oracle의 새 동의어, Exasol의 테이블이다. PostgreSQL의 새 스키마는 찾는다.
+**새 데이터베이스와 스키마 (2026-12-29, 작업 1183):** 이름 하나를 읽을 줄 모르는 짧은 목록(`JDBCObjectCache.isReadAgainForMissingObject`)은 같은 조건에서 목록을 한 번 다시 읽고 없던 이름 하나만 넣는다. MariaDB와 MySQL의 데이터베이스,
+SQL Server의 데이터베이스와 스키마다. 26.5.0까지는 그 테이블의 결과가 읽기 전용이었고, SQL 내보내기가 서버가 만드는 열까지 써서 서버가 거절했다. 탐색기의 필터나 연결 설정이 숨긴 데이터베이스는 목록에 없으므로 전과 같다.
+
+- 위의 규칙이 그대로 든다: 메타데이터 세션이 읽고, "단일 연결"의 열린 트랜잭션에서는 읽지 않고, 2초까지만 기다리고, 없는 이름은 1분에 한 번만 읽는다.
+- 같은 이름을 동시에 묻는 창이 여럿이어도 한 번 읽는다(`readAgainSync`). 뒤의 창은 앞의 답을 쓴다.
+- 느는 문장: 새 데이터베이스마다 목록 읽기 1개. SQL Server에는 새 데이터베이스의 스키마 목록을 처음 읽는 1개가 더 있다. 찾지 못한 이름은 1분에 1개다.
+- 창의 트랜잭션이 만들고 커밋하지 않은 SQL Server의 스키마에서는 이 읽기가 잠금을 1초 기다리다 그만둔다(1분에 한 번).
+
+**남은 것:** 목록에서 이름 하나를 찾지 않는 것은 전과 같다: Oracle의 새 스키마와 동의어, Exasol의 테이블, SQL Server와 MariaDB·MySQL이 아닌 DB의 새 데이터베이스와 스키마. PostgreSQL의 새 스키마는 찾는다.
+지우고 같은 이름으로 다시 만든 데이터베이스는 새로 고칠 때까지 옛것으로 안다.
 
 ### 읽은 뒤 바뀐 열 (2026-12-28, 작업 1127)
 
@@ -1739,3 +1748,6 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
   StarRocks, Ocient, Denodo에도 넣음("기본 키를 지키지 않는 DB"). 그 DB들의 서버가 없어 서버에서는 확인하지 못했고 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 DB들의 결과 표 저장, 자식 행과 함께 지우기.
 - 2026-12-28 작업 1127(`chromite/task-1127-pending-column-names`): 행을 읽은 뒤 테이블의 열이 바뀌었으면 저장을 거절함("읽은 뒤 바뀐 열"). 저장하지 않은 이름 바꾸기는 표에 영향이 없음
   ([swing-table-designer.md](swing-table-designer.md) "열·키·인덱스의 새 이름도 저장까지 디자이너에만"). `ResultSetEditPersister`, `SQLObjectEditor`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 표의 저장과 미리 보기
+- 2026-12-29 작업 1183(`chromite/task-1183-new-databases`): 목록을 읽은 뒤에 다른 연결이 만든 데이터베이스(MariaDB, MySQL, SQL Server)와 스키마(SQL Server)의 테이블도 결과에서 편집되게 함
+  ("새 데이터베이스와 스키마"). `JDBCObjectCache`, `SQLServerDataSource`, `SQLServerDatabase`, `MySQLDataSource`. SQL Server와 MariaDB에서 확인했고 MySQL에서는 실행하지 않았다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 쿼리 결과의 편집, 결과에서 하는 SQL 내보내기, 데이터베이스와 스키마 목록

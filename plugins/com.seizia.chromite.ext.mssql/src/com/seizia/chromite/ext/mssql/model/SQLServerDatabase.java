@@ -80,6 +80,8 @@ import java.util.TreeSet;
 * - 2026-12-20 파일 그룹·파일 목록이 설명(MS_Description, class 20·22)을 함께 읽음({@link #getFilegroupQuery}, {@link #getDatabaseFileQuery})
 *   (작업 593, docs/chromite/mssql-storage.md)
 * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
+* - 2026-12-29 다른 연결이 만든 스키마의 테이블도 결과에서 편집되게 함: 없는 이름이면 목록을 다시 읽음 (작업 1183,
+*   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
 */
 public class SQLServerDatabase
     implements
@@ -670,6 +672,11 @@ public class SQLServerDatabase
     static class SchemaCache extends JDBCObjectCache<SQLServerDatabase, SQLServerSchema> {
         SchemaCache() {
             setListOrderComparator(DBUtils.nameComparatorIgnoreCase());
+        }
+
+        @Override
+        protected boolean isReadAgainForMissingObject() {
+            return true;
         }
 
         @NotNull

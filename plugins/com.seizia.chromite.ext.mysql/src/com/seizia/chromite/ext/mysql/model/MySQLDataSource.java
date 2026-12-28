@@ -117,6 +117,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #isMetadataReadWhole}: 앱의 목록을 실행할 때 한 번에 받음 (작업 1089, docs/chromite/transactions.md)
  * - 2026-12-28 {@link #isDefaultWrittenAsSql}: 열의 기본값을 어떤 글로 알려 주는 서버인지 (작업 1102, docs/chromite/model-fixes.md
  *   "MySQL·MariaDB 열의 기본값")
+ * - 2026-12-29 다른 연결이 만든 데이터베이스의 테이블도 결과에서 편집되게 함: 없는 이름이면 목록을 다시 읽음 (작업 1183,
+ *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -559,8 +561,8 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     }
 
     @Override
-    public MySQLCatalog getChild(@NotNull DBRProgressMonitor monitor, @NotNull String childName) {
-        return getCatalog(childName);
+    public MySQLCatalog getChild(@NotNull DBRProgressMonitor monitor, @NotNull String childName) throws DBException {
+        return monitor.isMissingObjectReadAllowed() ? catalogCache.getObject(monitor, this, childName) : getCatalog(childName);
     }
 
     @NotNull
@@ -968,6 +970,11 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
         @Override
         protected void detectCaseSensitivity(DBSObject object) {
             setCaseSensitive(!getDataSource().getSQLDialect().useCaseInsensitiveNameLookup());
+        }
+
+        @Override
+        protected boolean isReadAgainForMissingObject() {
+            return true;
         }
 
         @NotNull
