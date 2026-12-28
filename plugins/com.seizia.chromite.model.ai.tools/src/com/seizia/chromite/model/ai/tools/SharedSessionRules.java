@@ -47,8 +47,13 @@ import java.util.Set;
  * 저장점까지의 롤백은 막지 않는다. 짝이 맞는 BEGIN TRAN … COMMIT도 막는다: 짝이 실행 때 맞는지는 글로 알 수 없다. 프로시저가 안에서 하는 커밋과
  * 동적 SQL은 글에 없어 알지 못한다. 트랜잭션이 열렸는지는 DB에 묻고, 알 수 없으면 열린 것으로 본다.
  *
+ * 실패한 문장({@link #isTransactionAtRisk}, {@link #isGuardable}): PostgreSQL은 오류 하나로 트랜잭션을 중단시키고 SQL Server는 XACT_ABORT가 꺼져
+ * 있어도 형 변환 오류에서 트랜잭션을 통째로 롤백한다. PostgreSQL은 앱의 저장점으로 지킬 수 있지만({@link AgentSql.Runner#execute}), 저장점이나
+ * 트랜잭션의 성질을 스스로 다루는 글은 그 안에서 달라지거나 실패하므로 지키지 않는다. 지킬 수 없는 호출은 허용 규칙이어도 묻는다.
+ *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1010, docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
+ * - 2026-12-28 {@link #isTransactionAtRisk}, {@link #isGuardable} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  */
 final class SharedSessionRules {
 
@@ -105,6 +110,64 @@ final class SharedSessionRules {
         if (context != null) {
             refuse(context, find(context, DbFamily.of(container), texts));
         }
+    }
+
+    /**
+     * Whether an error of the call can undo the user's transaction, which is open in the shared session or may be: SQL Server
+     * rolls the whole transaction back at some errors, a conversion error for one, and no savepoint prevents it.
+     *
+     * @param database the call's database argument
+     * @param texts    as in {@link #refuse}
+     */
+    static boolean isTransactionAtRisk(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
+        @NotNull List<String> texts
+    ) throws DBException {
+        DBPDataSource dataSource = container.getDataSource();
+        DbFamily family = DbFamily.of(container);
+        if (dataSource == null || !AgentSql.isSharedSession(container)
+            || family != DbFamily.SQLSERVER && family != DbFamily.POSTGRESQL
+        ) {
+            return false;
+        }
+        DBCExecutionContext context = AgentSql.findSharedContext(monitor, container, dataSource, database);
+        // Another server of the PostgreSQL family: SessionStatementGuard sets no savepoint there
+        return context != null
+            && (family == DbFamily.SQLSERVER || !dataSource.getSQLDialect().isTransactionAbortedByError(context)
+                || !isGuardable(context, family, texts))
+            && QMUtils.refreshTransactionState(context).isOpen();
+    }
+
+    /**
+     * Whether the texts can run inside a savepoint of the application (PostgreSQL). Not when they end the transaction, set or
+     * release savepoints, which a release of the application's would remove with it, or set the transaction's
+     * characteristics, which the server refuses in a savepoint.
+     */
+    static boolean isGuardable(@NotNull DBCExecutionContext context, @NotNull DbFamily family, @NotNull List<String> texts) {
+        if (family != DbFamily.POSTGRESQL) {
+            return true;
+        }
+        DBPDataSource dataSource = context.getDataSource();
+        for (String text : texts) {
+            for (String part : QueryTools.splitScript(dataSource, text)) {
+                List<Word> words = AgentSqlClassifier.scanExecuted(dataSource, part);
+                boolean guardable = switch (word(words, 0)) {
+                    case "COMMIT", "ROLLBACK", "END", "ABORT", "SAVEPOINT", "RELEASE" -> false;
+                    case "PREPARE" -> !word(words, 1).equals("TRANSACTION");
+                    // With options they set the characteristics
+                    case "BEGIN", "START" -> words.size() == 1 || words.size() == 2
+                        && (word(words, 1).equals("WORK") || word(words, 1).equals("TRANSACTION"));
+                    case "SET", "RESET" -> words.stream().noneMatch(w -> w.text().startsWith("TRANSACTION"));
+                    default -> true;
+                };
+                if (!guardable) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**

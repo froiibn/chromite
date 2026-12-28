@@ -141,6 +141,8 @@ import java.util.function.Consumer;
  * - 2026-12-27 앱의 디버그 로그에 적는 도구의 오류도 가림: 서버가 문장의 비밀번호를 인용하면 그대로 남았다 (결함 813)
  * - 2026-12-27 {@link #isRunning}: 쿼리 기록이 도구가 실행한 문장을 감사 기록과 두 번 남기지 않게 (작업 810,
  *   docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
+ * - 2026-12-28 실패하면 사용자의 열린 트랜잭션이 취소될 수 있는 호출({@link AIToolTransactionRisk})은 허용 규칙이어도 물음 (작업 1010,
+ *   docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  */
 public final class AIToolExecutor {
 
@@ -326,9 +328,13 @@ public final class AIToolExecutor {
                 List<AIPendingTransaction> pending = instance instanceof AIToolTransactionGuard guard
                     ? guard.findPendingTransactions(context, args)
                     : List.of();
-                if (!pending.isEmpty() || decision.permission() == AIToolPermission.CONFIRM) {
+                // Every time, also after "always allow": the user's transaction is not the rule's to risk
+                boolean transactionAtRisk = pending.isEmpty() && access.isWrite() && writes == AIToolWrites.DATABASE
+                    && instance instanceof AIToolTransactionRisk risk && risk.isTransactionAtRisk(context, args);
+                if (!pending.isEmpty() || transactionAtRisk || decision.permission() == AIToolPermission.CONFIRM) {
                     boolean typeName = !nameTyped && AIToolPolicy.isConnectionNameRequired(connection, tool, access, writes);
-                    Confirmation confirmation = confirm(monitor, context, tool, access, connection, args, decision, instance, pending, typeName);
+                    Confirmation confirmation = confirm(monitor, context, tool, access, connection, args, decision, instance, pending,
+                        transactionAtRisk, typeName);
                     if (confirmation.denial() != null) {
                         return finish(audit, access, connection, args, decision, AIToolOutcome.DENIED, start,
                             confirmation.denial(), null, resolution);
@@ -675,11 +681,13 @@ public final class AIToolExecutor {
         @NotNull AIToolDecision decision,
         @NotNull AIFunction instance,
         @NotNull List<AIPendingTransaction> pending,
+        boolean transactionAtRisk,
         boolean typeName
     ) throws DBException {
-        String reason = pending.isEmpty()
-            ? decision.reason()
-            : "the call would end " + pending.size() + " uncommitted transaction(s): commit, roll back or cancel";
+        String reason = !pending.isEmpty()
+            ? "the call would end " + pending.size() + " uncommitted transaction(s): commit, roll back or cancel"
+            : transactionAtRisk && decision.permission() != AIToolPermission.CONFIRM ? AIToolTransactionRisk.REASON
+            : decision.reason();
         AIToolConfirmationHandler handler = AIAgentServices.getConfirmationHandler();
         if (handler == null) {
             return new Confirmation("Denied: this call needs the user's confirmation (" + reason +
@@ -706,6 +714,7 @@ public final class AIToolExecutor {
             reason,
             List.copyOf(pending),
             typeName,
+            transactionAtRisk,
             rowChange
         );
         AIToolConfirmationAnswer answer = handler.confirm(monitor, request);

@@ -105,6 +105,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 날짜 매개변수가 {@code 12026-01-01}도 받음 (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
  * - 2026-12-28 "단일 연결" 연결에서 {@code runLibraryQuery}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
+ * - 2026-12-28 {@link #isTransactionAtRisk} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -597,6 +598,14 @@ public class LibraryTools extends AgentTool
             AgentSql.refuseSharedSessionRead(context, container);
         }
         return AIToolAccess.READ;
+    }
+
+    @Override
+    public boolean isTransactionAtRisk(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+        LibraryReader.Item item = judgedItem(context, arguments);
+        DBPDataSourceContainer target = target(context, item);
+        Bound bound = bind(target, item, AgentArgs.getJson(arguments, "parameters"));
+        return SharedSessionRules.isTransactionAtRisk(context.getMonitor(), target, item.database(), List.of(bound.sql()));
     }
 
     // runMonitoringChecks skips the queries of a limited connection one by one (run)
