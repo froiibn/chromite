@@ -115,6 +115,8 @@ import java.util.regex.Pattern;
  *   committed the user's open transaction (task 805, docs/chromite/transactions.md "Oracle 계획 테이블 만들기").
  * - 2026-12-27 Chromite: {@link #discoverErrorType} knows a unique key violation by its number, ORA-00001. SQLSTATE 23000 stands
  *   for the other constraints too (task 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기").
+ * - 2026-12-29 Chromite: {@link #resolveDataType} takes a quoted type name, as a column with such a type says it
+ *   (task 1152, docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식").
  */
 public class OracleDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector, DBPAdaptable, DBDPseudoAttributeContainer {
     private static final Log log = Log.getLog(OracleDataSource.class);
@@ -827,8 +829,8 @@ public class OracleDataSource extends JDBCDataSource implements DBPObjectStatist
             // Simple type name
             return getLocalDataType(typeFullName);
         } else {
-            String schemaName = typeFullName.substring(0, divPos);
-            String typeName = typeFullName.substring(divPos + 1);
+            String schemaName = DBUtils.getUnQuotedIdentifier(this, typeFullName.substring(0, divPos));
+            String typeName = DBUtils.getUnQuotedIdentifier(this, typeFullName.substring(divPos + 1));
             OracleSchema schema = getSchema(monitor, schemaName);
             if (schema == null) {
                 return null;
