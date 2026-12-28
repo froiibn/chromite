@@ -20,8 +20,8 @@ import org.eclipse.core.runtime.IAdapterFactory;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.ext.mssql.model.SQLServerObjectType;
 import com.seizia.chromite.ext.mssql.model.SQLServerTable;
+import com.seizia.chromite.ext.mssql.model.SQLServerTableBase;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableCheckConstraint;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableColumn;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableForeignKey;
@@ -31,12 +31,10 @@ import com.seizia.chromite.ext.mssql.model.SQLServerTableIndexColumn;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
-import com.seizia.chromite.model.struct.DBSObjectType;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 
@@ -52,6 +50,7 @@ import java.util.List;
  * - 2026-11-06 테이블 디자이너: 최초 작성 (docs/chromite/swing-table-designer.md)
  * - 2026-12-28 스키마의 다른 개체(뷰, 저장 프로그램, 제약, 트리거 등)도 테이블과 이름을 나눔 (작업 1101, docs/chromite/swing-table-designer.md
  *   "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-29 스키마의 모든 개체를 서버에 한 번 물음: 이름 찾기는 시퀀스를 몰랐다 (작업 1122, 같은 문서)
  */
 public final class SQLServerTableDesignerDriver implements TableDesignerDriver, IAdapterFactory {
 
@@ -76,10 +75,13 @@ public final class SQLServerTableDesignerDriver implements TableDesignerDriver, 
         ((SQLServerTableCheckConstraint) constraint).setCheckConstraintDefinition(expression);
     }
 
-    @NotNull
     @Override
-    public DBSObjectType[] getTableNamespaceTypes() {
-        return Arrays.stream(SQLServerObjectType.values()).filter(type -> type != SQLServerObjectType.SCHEMA).toArray(DBSObjectType[]::new);
+    public boolean isTableNameUsedOnServer(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntity table,
+        @NotNull String newName
+    ) throws DBException {
+        return table instanceof SQLServerTableBase serverTable && serverTable.getSchema().isObjectNameUsed(monitor, serverTable, newName);
     }
 
     @Override

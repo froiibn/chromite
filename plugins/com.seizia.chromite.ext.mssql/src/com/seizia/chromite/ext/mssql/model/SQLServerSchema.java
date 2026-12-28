@@ -111,6 +111,7 @@ import java.util.concurrent.ConcurrentHashMap;
 * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
 * - 2026-12-29 외래 키의 참조 테이블이 읽어 둔 목록에 없으면 그 이름을 서버에서 읽음({@link #findTable}). 다른 스키마의 새 테이블을 가리키는 키가 열 없이 남아
 *   Schema Compare가 대상의 키를 지웠다 (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
+* - 2026-12-29 {@link #isObjectNameUsed} (작업 1122, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -595,6 +596,23 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             ? new DBDatabaseException(sqlError, getDataSource())
             : error;
         return SQLDatabasePersistActionComment.makeReadErrorComment(getDataSource(), part, reason).getScript();
+    }
+
+    /**
+     * Asks the server whether another object of the schema has the name: tables share theirs with views, routines, sequences,
+     * constraints and triggers. The collation of the database decides which names are the same.
+     */
+    public boolean isObjectNameUsed(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerTableBase table, @NotNull String name) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Look for object " + name)) {
+            return JDBCUtils.queryString(
+                session,
+                "SELECT name FROM " + SQLServerUtils.getSystemTableName(database, "all_objects") + " WHERE schema_id=? AND name=? AND object_id<>?",
+                schemaId,
+                name,
+                table.getObjectId()) != null;
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
     }
 
     /**

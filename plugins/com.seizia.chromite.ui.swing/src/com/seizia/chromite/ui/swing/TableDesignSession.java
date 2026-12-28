@@ -510,11 +510,7 @@ final class TableDesignSession {
                     }
                 }
             }
-            for (DBSObject object : driver.readTableNamespace(monitor, table, newName)) {
-                if (driver.isTableNameTaken(table, object.getName(), newName)) {
-                    return true;
-                }
-            }
+            return driver.isTableNameUsedOnServer(monitor, table, newName);
         } catch (DBException e) {
             log.debug("Can't find out whether the name " + newName + " is free", e);
         }

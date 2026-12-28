@@ -38,6 +38,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -86,6 +87,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #readIndexDefinitions} (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  * - 2026-12-28 {@link #getChangedRows}: 행을 바꾸지 않는 문장은 0행. 드라이버는 앞 문장의 수를 준다 (작업 1090, docs/chromite/model-fixes.md
  *   "SQLite의 행 수")
+ * - 2026-12-29 {@link #isIndexNameUsed} (작업 1122, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
  */
 public class SQLiteUtils {
 
@@ -195,6 +197,21 @@ public class SQLiteUtils {
                 }
                 return definitions;
             }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, table.getDataSource());
+        }
+    }
+
+    /**
+     * Asks SQLite whether an index in the table's schema has the name: tables and indexes share their names, whose case it ignores.
+     */
+    public static boolean isIndexNameUsed(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableBase table, @NotNull String name) throws DBException {
+        String schema = table.getSchema() == null ? "" : DBUtils.getQuotedIdentifier(table.getSchema()) + ".";
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Look for index " + name)) {
+            return JDBCUtils.queryString(
+                session,
+                "SELECT name FROM " + schema + "sqlite_master WHERE type='index' AND name=? COLLATE NOCASE",
+                name) != null;
         } catch (SQLException e) {
             throw new DBDatabaseException(e, table.getDataSource());
         }

@@ -24,7 +24,6 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
-import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectType;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
@@ -54,8 +53,9 @@ import java.util.List;
  * - 2026-11-06 테이블 디자이너: 최초 작성 (docs/chromite/swing-table-designer.md)
  * - 2026-12-15 {@link #isNewTableOnly}: 저장된 테이블에 키·외래 키를 더하거나 지우는 것을 테이블 다시 만들기로 흉내 내는 관리자가
  *   있어, 그 변경을 새 테이블에서만 내주게 함(앱 변경 395, P07)
- * - 2026-12-28 테이블과 이름을 나누는 개체({@link #getTableNamespaceTypes}, {@link #readTableNamespace}, {@link #isTableNameTaken}): 테이블의
+ * - 2026-12-28 테이블과 이름을 나누는 개체({@link #getTableNamespaceTypes}, {@link #isTableNameTaken}): 테이블의
  *   새 이름이 비었는지 저장의 첫 문장 전에 봄 (작업 1101, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-29 {@link #isTableNameUsedOnServer}: 이름 찾기가 모르는 개체(인덱스, 시퀀스)를 서버에 물음 (작업 1122, 같은 문서)
  */
 public interface TableDesignerDriver {
 
@@ -124,16 +124,15 @@ public interface TableDesignerDriver {
     }
 
     /**
-     * Such objects of the table's schema with the new name that the search by name doesn't find. Only what the server has now:
-     * a list read earlier may refuse a name that is free by now.
+     * Asks the server whether an object of the table's schema that the search by name doesn't find has the new name. Not a
+     * list read earlier: it may refuse a name that is free by now.
      */
-    @NotNull
-    default Collection<? extends DBSObject> readTableNamespace(
+    default boolean isTableNameUsedOnServer(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSEntity table,
         @NotNull String newName
     ) throws DBException {
-        return List.of();
+        return false;
     }
 
     /**

@@ -23,7 +23,9 @@ import com.seizia.chromite.ext.generic.model.GenericTableForeignKeyColumnTable;
 import com.seizia.chromite.ext.generic.model.GenericTableIndex;
 import com.seizia.chromite.ext.generic.model.GenericTableIndexColumn;
 import com.seizia.chromite.ext.generic.model.GenericUniqueKey;
+import com.seizia.chromite.ext.sqlite.SQLiteUtils;
 import com.seizia.chromite.ext.sqlite.model.SQLiteSQLDialect;
+import com.seizia.chromite.ext.sqlite.model.SQLiteTable;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
@@ -73,6 +75,7 @@ import java.util.List;
  *   "Generic 계열 CHECK 제약")
  * - 2026-12-28 SQLite는 테이블 이름의 대소문자를 가리지 않음 (작업 1101, docs/chromite/swing-table-designer.md
  *   "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-29 SQLite의 인덱스 이름을 서버에 물음 (작업 1122, 같은 문서)
  */
 public final class GenericTableDesignerDriver implements TableDesignerDriver, IAdapterFactory {
 
@@ -102,6 +105,15 @@ public final class GenericTableDesignerDriver implements TableDesignerDriver, IA
         }
         key.setConstraintType(DBSEntityConstraintType.CHECK);
         checkConstraint.setCheckConstraintDefinition(expression);
+    }
+
+    @Override
+    public boolean isTableNameUsedOnServer(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSEntity table,
+        @NotNull String newName
+    ) throws DBException {
+        return table instanceof SQLiteTable sqliteTable && SQLiteUtils.isIndexNameUsed(monitor, sqliteTable, newName);
     }
 
     @Override
