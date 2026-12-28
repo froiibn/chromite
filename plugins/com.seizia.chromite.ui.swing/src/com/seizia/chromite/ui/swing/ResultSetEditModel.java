@@ -28,6 +28,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDComplexValue;
 import com.seizia.chromite.model.data.DBDContent;
@@ -133,6 +134,8 @@ import java.util.Set;
  * - 2026-12-28 행 복제와 위·아래 행 값 복사가 메모리에 다 있는 LOB와 기하도 복사함({@link ReceivedValues}). 복사하지 못한 칸은 값을 넣을 때까지
  *   표시해 두고({@link Row#isNotCopied}) 저장할 때 알림. 그 칸이 말없이 값 없이 저장되었다 (작업 975, docs/chromite/swing-grid-editing.md
  *   "복사하지 못한 값")
+ * - 2026-12-28 {@link #toDisplay}: 이진 값으로 읽은 열의 바이트를 저장하거나 복제한 뒤에도 처음 읽을 때처럼 보임. 형식 없는 SQLite 열의 0xFF가
+ *   다른 글자로 바뀌어 보였다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -661,10 +664,6 @@ final class ResultSetEditModel implements DBDResultSetModel {
     }
 
     /**
-     * An editable cell that is edited in the grid (text, boolean or ENUM combo, date picker); LOB cells are edited in
-     * the value panel or from a file.
-     */
-    /**
      * LOBs ({@link DBPDataKind#CONTENT}: JSON, XML, CLOB, BLOB), binary values ({@link DBPDataKind#BINARY}: bytea,
      * varbinary) and string columns that the driver delivered as LOB values (MySQL/MariaDB {@code LONGTEXT}, which is
      * also MariaDB's {@code JSON}; after binding, the table column's handler may be a string handler): edited as a whole
@@ -673,12 +672,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
      * @param lob the fetched values of the column were LOB value objects
      */
     static boolean isWholeValueColumn(@NotNull DBDAttributeBinding binding, boolean lob) {
-        Class<?> valueType;
-        try {
-            valueType = binding.getValueHandler().getValueObjectType(binding);
-        } catch (Exception e) {
-            valueType = Object.class;
-        }
+        Class<?> valueType = getValueType(binding);
         if (DBGeometry.class.isAssignableFrom(valueType)) {
             // Geometries (some drivers report binary columns) stay read-only: the spatial view shows them
             return false;
@@ -687,6 +681,29 @@ final class ResultSetEditModel implements DBDResultSetModel {
         return lob || dataKind == DBPDataKind.CONTENT || dataKind == DBPDataKind.BINARY || DBDContent.class.isAssignableFrom(valueType);
     }
 
+    /**
+     * The class of the column's values, Object when the column (SQLite) or its handler takes values of any class.
+     */
+    @NotNull
+    private static Class<?> getValueType(@NotNull DBDAttributeBinding binding) {
+        try {
+            return binding.getValueHandler().getValueObjectType(binding);
+        } catch (Exception e) {
+            return Object.class;
+        }
+    }
+
+    /**
+     * Whether the column takes text and bytes alike (a SQLite column without a type).
+     */
+    boolean isAnyValueColumn(int column) {
+        return getValueType(bindings[column]) == Object.class;
+    }
+
+    /**
+     * An editable cell that is edited in the grid (text, boolean or ENUM combo, date picker); LOB cells are edited in
+     * the value panel or from a file.
+     */
     boolean isInlineEditable(int rowIndex, int column) {
         return isCellEditable(rowIndex, column) && !contentColumns[column] && !dialogOnlyColumns[column];
     }
@@ -1005,12 +1022,19 @@ final class ResultSetEditModel implements DBDResultSetModel {
         openStep = null;
     }
 
+    /**
+     * The text of a value set, copied or read again. Where the column was read as contents and its table column's handler gives
+     * the bytes themselves (a SQLite column without a type), they show as the contents did: that handler would decode them.
+     */
     @NotNull
     Object toDisplay(int column, @Nullable Object value) {
         if (DBUtils.isNullValue(value)) {
             return ResultSetGrid.NULL_VALUE;
         }
         DBDAttributeBinding binding = bindings[column];
+        if (lobColumns[column] && value instanceof byte[] bytes) {
+            return DBValueFormatting.formatBinaryString(binding.getDataSource(), bytes, DBDDisplayFormat.UI);
+        }
         return binding.getValueRenderer().getValueDisplayString(binding, value, DBDDisplayFormat.UI);
     }
 

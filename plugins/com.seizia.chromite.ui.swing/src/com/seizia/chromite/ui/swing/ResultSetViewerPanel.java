@@ -269,6 +269,8 @@ import java.util.function.Consumer;
  *   걸렸다 (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
  * - 2026-12-28 이진 열의 숫자 칸(SQLite)에서 16진수 편집을 끄고 외부 편집기에 그 글자를 줌: 둘 다 빈 값으로 열린다
  *   (작업 992, docs/chromite/sqlite-untyped-columns.md "값의 저장 종류")
+ * - 2026-12-28 16진수로 편집과 파일로 저장을 이진 값이 든 칸이면 어느 열에서나 쓰고, 그 칸에는 파일을 바이트로 불러옴: 형식 없는
+ *   SQLite 열에는 16진수로 편집이 없었고 불러온 이진 파일이 글자로 풀려 저장되었다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -1472,8 +1474,11 @@ final class ResultSetViewerPanel extends JPanel {
         menu.removeAll();
         int column = table.getSelectedColumn();
         DBDAttributeBinding binding = column >= 0 ? fetched.data().bindings()[table.convertColumnIndexToModel(column)] : null;
+        int[] cell = getSelectedCell();
         boolean applies = binding != null && (binding.getDataKind() == DBPDataKind.BINARY
-            || binding.getDataKind() == DBPDataKind.CONTENT && !ResultSetEditModel.isTextContentColumn(binding));
+            || binding.getDataKind() == DBPDataKind.CONTENT && !ResultSetEditModel.isTextContentColumn(binding)
+            // Bytes of other columns don't show in this format
+            || cell != null && isLobColumn(cell[1], false) && isBinaryValue(getCellValue(cell[0], cell[1])));
         ContextMenus.set(menu, applies, !reading);
         if (!applies) {
             return;
@@ -1656,7 +1661,8 @@ final class ResultSetViewerPanel extends JPanel {
      * Load from File and Save to File apply to the selected LOB cell (load: an editable one).
      * <p>
      * Each command applies to a kind of column (shown in the cell menu): Load from File to an editable LOB or binary
-     * column, Save to File to a LOB or binary column, Edit as Hex to a binary one; the value, the editing state and a
+     * column, Save to File to a LOB or binary column, Edit as Hex to a binary one, and the last two to a cell of any other
+     * column that holds bytes (SQLite keeps them in every column); the value, the editing state and a
      * read in progress decide whether it is enabled. With no cell selected they apply when the result has such a column.
      */
     private void updateFileActions() {
@@ -1668,12 +1674,11 @@ final class ResultSetViewerPanel extends JPanel {
         boolean save = value instanceof ResultSetCellContent || value instanceof byte[]
             || value instanceof DBDContent content && !DBUtils.isNullValue(content);
         ContextMenus.set(loadFileAction, appliesLoadFromFile(selectedColumn), load && !reading);
-        ContextMenus.set(saveFileAction, isLobColumn(selectedColumn, false), save);
         // Hex: a binary value, or an editable binary LOB cell (also NULL: new bytes are typed). A number has no bytes (SQLite
         // keeps one in a BLOB column)
-        boolean binary = value instanceof byte[] || (value instanceof ResultSetCellContent content && !content.isText())
-            || (value instanceof DBDContent content && !DBUtils.isNullValue(content) && !ResultSetLobFiles.isText(content));
-        ContextMenus.set(hexAction, isLobColumn(selectedColumn, true),
+        boolean binary = isBinaryValue(value);
+        ContextMenus.set(saveFileAction, binary || isLobColumn(selectedColumn, false), save);
+        ContextMenus.set(hexAction, binary || isLobColumn(selectedColumn, true),
             cell != null && (binary || load && !(value instanceof Number) && !editModel.isTextContentColumn(cell[1])) && !reading);
         // External editor: a value to open, or an editable cell to fill. It applies to every cell (any text opens), so
         // it stays in the menu and only its state follows the cell
@@ -1681,6 +1686,14 @@ final class ResultSetViewerPanel extends JPanel {
             || getDisplayValue(cell[0], cell[1]) instanceof String) && !reading);
         // View Value: a cursor's rows, or a structure the grid's Edit Value does not change
         ContextMenus.set(viewValueAction, cell != null && isViewedValue(cell[0], cell[1], value), true);
+    }
+
+    /**
+     * Whether a cell holds bytes, whatever its column's type says.
+     */
+    private static boolean isBinaryValue(@Nullable Object value) {
+        return value instanceof byte[] || (value instanceof ResultSetCellContent content && !content.isText())
+            || (value instanceof DBDContent content && !DBUtils.isNullValue(content) && !ResultSetLobFiles.isText(content));
     }
 
     /**
@@ -1762,7 +1775,8 @@ final class ResultSetViewerPanel extends JPanel {
 
     /**
      * Edit as Hex… (SWT hex editor of binary values): the whole value, up to what the value panel reads, in the hex
-     * dialog; an editable binary LOB cell gets the edited bytes through the column's handler (as Load from File).
+     * dialog; an editable cell of a LOB column or with bytes gets the edited bytes through the column's handler (as Load from
+     * File).
      */
     private void editCellAsHex() {
         int[] cell = getSelectedCell();
@@ -1770,9 +1784,11 @@ final class ResultSetViewerPanel extends JPanel {
             return;
         }
         ResultSetEditModel editModel = fetched.editModel();
-        boolean editable = editModel != null && editModel.isContentColumn(cell[1]) && isCellEditable(cell[0], cell[1]);
         Object value = getCellValue(cell[0], cell[1]);
-        String columnName = fetched.data().bindings()[cell[1]].getName();
+        DBDAttributeBinding binding = fetched.data().bindings()[cell[1]];
+        // The bytes of an object (SQL Server geometry) are shown only: its handler doesn't write them
+        boolean editable = editModel != null && isCellEditable(cell[0], cell[1])
+            && (editModel.isContentColumn(cell[1]) || value instanceof byte[] && binding.getDataKind() != DBPDataKind.OBJECT);
         ResultSetCellContent.Loaded loaded;
         try {
             loaded = ProgressDialog.runTask(ValueEditMessages.valueedit_hex_read_title, monitor -> loadBytes(monitor, value));
@@ -1787,7 +1803,7 @@ final class ResultSetViewerPanel extends JPanel {
             return;
         }
         byte[] bytes = loaded.bytes() != null ? loaded.bytes() : CommonUtils.notEmpty(loaded.text()).getBytes(StandardCharsets.UTF_8);
-        byte[] edited = ResultSetHexEditor.edit(this, columnName, bytes, editable);
+        byte[] edited = ResultSetHexEditor.edit(this, binding.getName(), bytes, editable);
         if (edited == null || grid == null) {
             return;
         }
@@ -1876,7 +1892,7 @@ final class ResultSetViewerPanel extends JPanel {
     }
 
     /**
-     * Load from File (SWT {@code ContentValueManager.loadFromFile}): the file's bytes, or its text for a text LOB,
+     * Load from File (SWT {@code ContentValueManager.loadFromFile}): the file's bytes, or its text for a text LOB cell,
      * become the cell's value.
      */
     private void loadCellFromFile() {
@@ -1889,10 +1905,13 @@ final class ResultSetViewerPanel extends JPanel {
         if (file == null) {
             return;
         }
-        boolean text = editModel.isTextContentColumn(cell[1]);
+        // A cell with bytes takes bytes, also in a column whose type says nothing (SQLite): decoded as text they would change
+        boolean text = editModel.isTextContentColumn(cell[1]) && !isBinaryValue(getCellValue(cell[0], cell[1]));
+        boolean anyValue = editModel.isAnyValueColumn(cell[1]);
         Object input;
         try {
-            input = ProgressDialog.runTask(GridEditMessages.gridedit_lob_load_title, monitor -> ResultSetLobFiles.read(monitor, file, text));
+            input = ProgressDialog.runTask(GridEditMessages.gridedit_lob_load_title, monitor -> text && anyValue
+                ? ResultSetLobFiles.readTextOrBytes(monitor, file) : ResultSetLobFiles.read(monitor, file, text));
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(GridEditMessages.gridedit_lob_load_title, NLS.bind(GridEditMessages.gridedit_lob_cant_load, file), e);
             return;
