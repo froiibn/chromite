@@ -1708,7 +1708,7 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
 - 남은 것
   - WKT 글자가 든 열이나 CSV를 두 형식의 열로 옮기면 전처럼 거절한다("Invalid hexadecimal digit"). 글을 16진수로 읽기 때문이다.
   - SRID를 가진 채 저장하기는 작업 1100이다. 바이트를 앱에서 만들면 안 된다. 그 안에 도형이 올바른지가 적혀 있고 서버만 확인한다.
-  - Chromite Agent의 `insertRows`와 `copyTable`은 `geometry` 열이 있으면 전처럼 실패한다("The conversion from OBJECT to GEOMETRY is unsupported"). Agent는 자기 바인딩을 쓴다.
+  - Chromite Agent의 `insertRows`와 `copyTable`은 자기 바인딩을 쓴다. 같은 규칙을 작업 1108에서 넣었다([ai-agent.md](ai-agent.md) "SQL Server의 기하 열").
   - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다), SQL Server 2025의 `json`과 `vector`, 사용자 CLR 형식.
 
 ## 트리거가 결과를 내는 테이블 (2026-12-28, 작업 959)

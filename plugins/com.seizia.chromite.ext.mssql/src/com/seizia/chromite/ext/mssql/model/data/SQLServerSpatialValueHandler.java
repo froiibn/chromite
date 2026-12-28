@@ -40,6 +40,7 @@ import org.jkiss.utils.CommonUtils;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1056, docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
+ * - 2026-12-28 {@link #checkSRID}: Agent도 같은 규칙을 씀 (작업 1108, docs/chromite/ai-agent.md "SQL Server의 기하 열")
  */
 public class SQLServerSpatialValueHandler extends JDBCContentValueHandler {
 
@@ -59,17 +60,26 @@ public class SQLServerSpatialValueHandler extends JDBCContentValueHandler {
         boolean validateValue
     ) throws DBCException {
         if (object instanceof DBGeometry geometry && !geometry.isNull()) {
-            int srid = SQLServerConstants.TYPE_GEOGRAPHY.equals(type.getTypeName()) ? GEOGRAPHY_SRID : GEOMETRY_SRID;
-            // 0 stands for a value that knows none
-            if (geometry.getSRID() != 0 && geometry.getSRID() != srid) {
-                String target = type instanceof DBSAttributeBase column
-                    ? "column '" + column.getName() + "' (" + type.getFullTypeName() + ")"
-                    : type.getFullTypeName();
-                throw new DBCException("Value [" + CommonUtils.truncateString(geometry.toString(), MAX_ERROR_VALUE_LENGTH) + "] of the SRID " +
-                    geometry.getSRID() + " can't be stored in " + target + ": it would get the SRID " + srid);
-            }
+            checkSRID(geometry, type.getTypeName(), type instanceof DBSAttributeBase column
+                ? "column '" + column.getName() + "' (" + type.getFullTypeName() + ")"
+                : type.getFullTypeName());
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
+    }
+
+    /**
+     * Refuses a value that goes to the server as WKT, which has no SRID, if the server would give it another one.
+     *
+     * @param typeName geometry or geography
+     * @param target   what the message calls the place of the value
+     */
+    public static void checkSRID(@NotNull DBGeometry geometry, @NotNull String typeName, @NotNull String target) throws DBCException {
+        int srid = SQLServerConstants.TYPE_GEOGRAPHY.equals(typeName) ? GEOGRAPHY_SRID : GEOMETRY_SRID;
+        // 0 stands for a value that knows none
+        if (geometry.getSRID() != 0 && geometry.getSRID() != srid) {
+            throw new DBCException("Value [" + CommonUtils.truncateString(geometry.toString(), MAX_ERROR_VALUE_LENGTH) + "] of the SRID " +
+                geometry.getSRID() + " can't be stored in " + target + ": it would get the SRID " + srid);
+        }
     }
 
     @Nullable
