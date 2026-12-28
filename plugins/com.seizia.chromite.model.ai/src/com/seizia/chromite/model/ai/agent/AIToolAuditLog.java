@@ -31,8 +31,10 @@ import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AITextUtils;
 
 import java.io.BufferedReader;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -82,6 +84,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 {@link #readChanges}: 쿼리 기록의 목록과 내보내기가 에이전트의 변경을 읽음 (작업 810, docs/chromite/ai-agent.md "감사 기록")
  * - 2026-12-28 깨진 바이트는 그 줄에서만 잃음. 전에는 글자 하나가 깨지면 {@link #readRecent}는 비고 {@link #readChanges}는 그 뒤를 잃었다
  *   (작업 1133, docs/chromite/ai-agent.md "감사 기록")
+ * - 2026-12-28 앞서 죽은 앱이 자른 줄 뒤에는 새 줄에서 시작함({@link #lineEndKnown}). 전에는 첫 호출이 잘린 줄에 붙어 둘 다 목록에서 빠졌다
+ *   (작업 1136, docs/chromite/ai-agent.md "감사 기록")
  */
 public final class AIToolAuditLog {
 
@@ -182,6 +186,9 @@ public final class AIToolAuditLog {
     ) {
     }
 
+    // Whether the file is known to end with a whole line: looked at for the first call of the run, and again after a failed write
+    private boolean lineEndKnown;
+
     private AIToolAuditLog() {
     }
 
@@ -249,10 +256,28 @@ public final class AIToolAuditLog {
             if (Files.exists(file) && Files.size(file) > MAX_FILE_SIZE) {
                 Files.move(file, file.resolveSibling(OLD_FILE_NAME), StandardCopyOption.REPLACE_EXISTING);
             }
-            Files.writeString(file, GSON.toJson(entry.toJson()) + "\n", StandardCharsets.UTF_8, //$NON-NLS-1$
+            String start = lineEndKnown || !endsInsideLine(file) ? "" : "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            lineEndKnown = false;
+            Files.writeString(file, start + GSON.toJson(entry.toJson()) + "\n", StandardCharsets.UTF_8, //$NON-NLS-1$
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            lineEndKnown = true;
         } catch (IOException e) {
             log.warn("Can't write the AI tool audit log " + file, e);
+        }
+    }
+
+    // A crash or a full disk may have cut the last line. True also when the end can't be read: an empty line does no harm
+    private static boolean endsInsideLine(@NotNull Path file) {
+        try (RandomAccessFile access = new RandomAccessFile(file.toFile(), "r")) { //$NON-NLS-1$
+            if (access.length() == 0) {
+                return false;
+            }
+            access.seek(access.length() - 1);
+            return access.read() != '\n';
+        } catch (FileNotFoundException e) {
+            return Files.exists(file);
+        } catch (IOException e) {
+            return true;
         }
     }
 
