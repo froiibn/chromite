@@ -324,8 +324,11 @@ public class LibraryTools extends AgentTool
         json.add("result", result);
         json.add("evaluation", ThresholdEvaluator.evaluate(item.thresholds(), result.getAsJsonArray("rows")));
         json.addProperty("status", json.getAsJsonObject("evaluation").get("status").getAsString());
+        if (answer.has(AgentSql.TRANSACTION_NOTE)) {
+            json.add(AgentSql.TRANSACTION_NOTE, answer.get(AgentSql.TRANSACTION_NOTE));
+        }
         if (!readOnly) {
-            QueryTools.addTransactionState(container, json);
+            QueryTools.addTransactionState(context.getMonitor(), container, item.database(), json);
         }
         return json;
     }

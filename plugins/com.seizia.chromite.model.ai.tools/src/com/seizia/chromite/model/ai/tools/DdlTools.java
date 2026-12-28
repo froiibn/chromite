@@ -109,7 +109,10 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         if (result.has("messages")) {
             json.add("messages", result.get("messages"));
         }
-        QueryTools.addTransactionState(container, json);
+        if (result.has(AgentSql.TRANSACTION_NOTE)) {
+            json.add(AgentSql.TRANSACTION_NOTE, result.get(AgentSql.TRANSACTION_NOTE));
+        }
+        QueryTools.addTransactionState(context.getMonitor(), container, AgentArgs.getString(args, "database"), json);
         return json;
     }
 

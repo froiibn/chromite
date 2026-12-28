@@ -52,6 +52,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
@@ -270,6 +271,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *   "공유 세션의 트랜잭션을 끝내는 글")
  * - 2026-12-28 공유 세션에서 실패한 문장이 PostgreSQL의 열린 트랜잭션을 중단시키지 않게 저장점으로 지킴({@link Runner#runGuarded}). 없는 열 이름
  *   하나로 사용자의 커밋하지 않은 변경을 잃었다 (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-28 {@link #isSharedSessionTransactionOpen}이 호출마다 적어 두던 표시 대신 그 호출의 세션 상태를 읽음. 표시는 DB 이름마다 따로 남아,
+ *   사용자가 커밋한 뒤 다른 이름으로 부른 호출이 계속 열린 트랜잭션이 있다고 답했다 (작업 1062, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-28 공유 세션에서 사용자의 열린 트랜잭션이 호출 중에 끝났으면 결과가 말함. 전에는 SQL Server가 오류에서 롤백한 뒤에도 "커밋을 기다리는
+ *   것이 없다"고만 답해 사용자의 변경을 잃은 것을 알 수 없었다 (작업 1062)
  */
 public final class AgentSql {
 
@@ -353,11 +358,9 @@ public final class AgentSql {
         // The pool the context belongs to
         final List<AgentContext> pool;
         final ReentrantLock lock = new ReentrantLock();
-        // The agent left an uncommitted transaction open (manual-commit connection)
+        // The agent left an uncommitted transaction open (manual-commit connection). Never in the shared session: that
+        // transaction is the user's too, so commitTransaction/rollbackTransaction leave it to the user
         volatile boolean pending;
-        // Not isolated ("single connection"): the shared session holds a transaction after the last call. Never pending:
-        // that transaction is the user's session's too, so commitTransaction/rollbackTransaction leave it to the user
-        volatile boolean sharedOpen;
         // A statement of the agent may have left settings for the session's next transaction. Under the lock
         boolean settingsPending;
         // Where every call of this session starts; null until the first call is placed. Under the lock
@@ -379,6 +382,10 @@ public final class AgentSql {
      * In a script's result: the number of the statement at whose error the open transaction ended ({@link ScriptTransaction}).
      */
     static final String TRANSACTION_ENDED_AT = "transactionEndedAt"; //$NON-NLS-1$
+    /**
+     * In a result: what the call did to an open transaction, or what is to be done about it.
+     */
+    static final String TRANSACTION_NOTE = "transactionNote"; //$NON-NLS-1$
 
     /**
      * What the model is told when the agent's work is in the open transaction of a "single connection" connection's shared
@@ -777,6 +784,9 @@ public final class AgentSql {
         // transaction that was begun with a statement: what it leaves is what it leaves in manual commit
         boolean autoCommit = true;
         boolean pendingBefore = agentContext.pending;
+        boolean sharedOpen = !agentContext.isolated && QMUtils.getTransactionState(agentContext.context).isOpen();
+        // The user's transaction was open when the call began to run and is gone after it
+        boolean sharedEnded = false;
         SharedError sharedError = SharedError.NONE;
         Runner runner = null;
         T result;
@@ -802,17 +812,17 @@ public final class AgentSql {
                     // The user's own context: never touch its transaction mode, its database or its schema
                     refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, databaseNamed, source);
                     long start = System.currentTimeMillis();
+                    QMTransactionState before = QMUtils.getTransactionState(agentContext.context);
                     try {
+                        Runner callRunner = runner;
                         if (mode == Mode.ATOMIC) {
-                            Runner callRunner = runner;
-                            return runner.runGuarded(() -> runWithoutOwnTransaction(connection, callRunner, work));
-                        }
-                        if (mode == Mode.METADATA && QMUtils.getTransactionState(agentContext.context).isOpen()) {
+                            result = runner.runGuarded(() -> runWithoutOwnTransaction(connection, callRunner, work));
+                        } else if (mode == Mode.METADATA && before.isOpen()) {
                             // Without a transaction the savepoint would begin one
-                            Runner callRunner = runner;
-                            return runner.runGuarded(() -> work.run(connection, callRunner));
+                            result = runner.runGuarded(() -> work.run(connection, callRunner));
+                        } else {
+                            result = work.run(connection, runner);
                         }
-                        return work.run(connection, runner);
                     } finally {
                         if (runner.hold != null) {
                             runner.hold.close();
@@ -830,11 +840,18 @@ public final class AgentSql {
                         }
                         // Asked from the database with the query windows' rule and recorded for them, so that their status
                         // line, Query menu and getTransactionStatus show what the agent left in the shared session
-                        agentContext.sharedOpen = QMUtils.refreshTransactionState(agentContext.context).isOpen();
+                        sharedOpen = QMUtils.refreshTransactionState(agentContext.context).isOpen();
+                        sharedEnded = before.getStatus() == QMTransactionState.Status.OPEN && !sharedOpen;
                         sharedError = JDBCTransactionProbe.isAborted(dataSource, connection) ? SharedError.ABORTED
                             : !dataSource.getSQLDialect().isTransactionAbortedByError(agentContext.context) ? SharedError.NONE
                             : mode == Mode.ATOMIC ? SharedError.CALL_UNDONE : SharedError.STATEMENT_UNDONE;
                     }
+                    if (sharedEnded && mode == Mode.NATIVE && result instanceof JsonObject json) {
+                        // A procedure that commits, for one: why it ended is not known without an error
+                        json.addProperty(TRANSACTION_NOTE, "The transaction that was open in the user's session (the shared session " +
+                            "of this connection, which the query windows also use) ended during this call. Tell the user.");
+                    }
+                    return result;
                 }
                 if (mode == Mode.ATOMIC && autoCommit && isTransactionOpen(dataSource, connection)) {
                     // The driver would take the open transaction over when auto-commit goes off, and the call's own commit or
@@ -868,7 +885,7 @@ public final class AgentSql {
                     ? describeLostSession(mode, agentContext.isolated, autoCommit, pendingBefore) : null;
                 if (e instanceof PartialResultException partial) {
                     describeTransaction(partial, family, mode, agentContext.isolated, autoCommit, pendingBefore, agentContext.pending,
-                        agentContext.sharedOpen, sharedError, runner != null && runner.unanswered, lostNote);
+                        sharedOpen, sharedEnded, sharedError, runner != null && runner.unanswered, lostNote);
                     if (agentContext.isolated && mode == Mode.NATIVE && !isSessionLost(agentContext)) {
                         noteMoved(monitor, agentContext, family, autoCommit, partial.getResult());
                     }
@@ -972,6 +989,7 @@ public final class AgentSql {
      * a transaction because of the error, docs/chromite/ai-agent.md "배치의 부분 실패"). Called after the call's
      * transaction state was asked from the database ({@code pending}).
      *
+     * @param sharedEnded the user's transaction, open in the shared session before the call, is gone after it
      * @param sharedError what an error did to the transaction of the shared session
      * @param unanswered a statement that may change data ended without the server's answer ({@link Runner#checkAnswer})
      * @param lostNote   {@link #describeLostSession}, or null
@@ -985,6 +1003,7 @@ public final class AgentSql {
         boolean pendingBefore,
         boolean pending,
         boolean sharedOpen,
+        boolean sharedEnded,
         @NotNull SharedError sharedError,
         boolean unanswered,
         @Nullable String lostNote
@@ -996,7 +1015,12 @@ public final class AgentSql {
             // As at pendingBefore below, but the script stopped there: nothing ran after the end
             note = "The transaction that was open before the error of statement " + failure.getResult().get(TRANSACTION_ENDED_AT) +
                 " has ended: the server rolled it back at the error (as at a deadlock, or with SQL Server XACT_ABORT), " +
-                "or the SQL ended it (a procedure, for one). Its uncommitted changes are lost unless the SQL committed them. Check the data before running anything again.";
+                "or the SQL ended it (a procedure, for one). Its uncommitted changes are lost unless the SQL committed them. Check the data before running anything again." +
+                (sharedEnded ? " It was the user's transaction, in the shared session that the query windows also use: tell the user." : "");
+        } else if (sharedEnded) {
+            note = "The transaction that was open in the user's session (the shared session of this connection, which the query windows " +
+                "also use) has ended at this call's error: the server rolled it back, or the SQL ended it. The user's uncommitted " +
+                "changes are lost unless the SQL committed them. Tell the user, and check the data before running anything again.";
         } else if (!isolated && sharedOpen) {
             note = sharedError == SharedError.CALL_UNDONE
                 ? "Nothing this call did was kept: the application undid it at the error. The transaction that is open in the shared " +
@@ -1041,7 +1065,7 @@ public final class AgentSql {
             note = "No agent transaction is open after the call: nothing that ran is waiting for a commit.";
         }
         failure.getResult().addProperty("transactionOpen", lostNote == null && (pending || !isolated && sharedOpen));
-        failure.getResult().addProperty("transactionNote", note);
+        failure.getResult().addProperty(TRANSACTION_NOTE, note);
     }
 
     /**
@@ -1505,16 +1529,35 @@ public final class AgentSql {
     }
 
     /**
-     * Whether the agent's last call on a "single connection" connection left the shared session (the one the query windows
-     * use) holding a transaction, as the database answered right after that call.
+     * Whether the shared session a call ran in ({@link #isSharedSession}) holds a transaction now, by the same rule as the
+     * query windows. Also when that can't be told: "not open" is only said when it is known.
+     *
+     * @param database the call's database argument: each PostgreSQL database has its own shared session
      */
-    public static boolean isSharedSessionTransactionOpen(@NotNull DBPDataSourceContainer container) {
+    static boolean isSharedSessionTransactionOpen(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database
+    ) {
+        DBPDataSource dataSource = container.getDataSource();
+        if (dataSource == null || !isSharedSession(container)) {
+            return false;
+        }
+        try {
+            DBCExecutionContext context = findSharedContext(monitor, container, dataSource, database);
+            if (context != null) {
+                return QMUtils.getTransactionState(context).isOpen();
+            }
+        } catch (DBException e) {
+            log.debug("Can't find the shared session of the call", e); //$NON-NLS-1$
+        }
+        // The call is done and must not fail here: any shared session of the connection the agent used
         for (Map.Entry<ContextKey, List<AgentContext>> e : pools.entrySet()) {
             if (!e.getKey().containerId().equals(container.getId())) {
                 continue;
             }
             for (AgentContext agentContext : snapshot(e.getValue())) {
-                if (!agentContext.isolated && agentContext.sharedOpen) {
+                if (!agentContext.isolated && QMUtils.getTransactionState(agentContext.context).isOpen()) {
                     return true;
                 }
             }
