@@ -294,6 +294,19 @@ mvn -B -fae verify -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing *>
 명령은 위 "실행"의 명령에 `-Dmaven.test.failure.ignore=true`를 더한 것이다. 모든 테스트 플러그인이 `com.seizia.chromite.test.platform`에 의존하므로,
 이 옵션이 없으면 그 플러그인의 실패 하나로 나머지 테스트 플러그인이 모두 SKIPPED가 된다(첫 실행에서 확인).
 
+### 2026-12-28 오래된 테스트를 고친 실행 (작업 953)
+
+고치기 전에 2,561개 중 34개가 실패했다. 모두 테스트가 뒤에 바뀐 제품 동작을 따라가지 못한 것이라 테스트만 고쳤다. 지운 단언과 끈 테스트는 없다.
+고친 뒤 결과: `BUILD SUCCESS`, 2,561개 중 실패 0, 건너뜀 25(고치기 전과 같은 것).
+
+| 테스트 클래스 | 실패 | 뒤에 바뀐 제품 동작 | 고친 것 |
+|---|---|---|---|
+| `PostgreTableBaseTest`(10), `PostgreTableColumnManagerTest`(2), `OracleBaseTableTest`(7), `GenericBaseTableDDLTest`(3) | 22 | 저장된 객체의 열 캐시는 달라고만 해서는 "읽었고 비었다"가 되지 않는다. 그래서 읽기 전의 `getCachedAttributes()`는 바꿀 수 없는 빈 목록이다(작업 744, #938, [schema-compare.md](schema-compare.md) "모델을 바꾸지 않는 스크립트 만들기") | 시험용 열을 그 목록이 아니라 캐시에 넣음(`cacheObject`): `PostgreTestUtils`, `OracleTestUtils`, `GenericBaseTableDDLTest.addColumn` |
+| `PostgreStructValueHandlerTest` | 8 | 이름 없는 레코드의 열을 묻기 전에, 사용자가 연 트랜잭션을 지킬지 세션의 실행 컨텍스트에 묻는다(작업 759, #965, [transactions.md](transactions.md) "앱이 보낸 문장의 실패") | 모의 세션에 실행 컨텍스트를 줌 |
+| `DataTransferJobTest` | 2 | 취소를 누른 전송은 연결이 취소라고 하는 오류일 때만 취소로 끝난다(작업 883, #1093, [swing-data-transfer.md](swing-data-transfer.md) "취소한 전송의 오류") | 원본이 내는 오류를 연결이 없는 `DBException`에서, 연결이 SQLState 57014로 취소라고 하는 데이터베이스 오류로 바꿈 |
+| `DTTaskHandlerTransferTest` | 1 | 성공한 전송 작업은 "가져온 행: 0"을 적을지 정하려고 원본의 읽은 행 수를 본다(작업 896, #1136, [swing-data-transfer.md](swing-data-transfer.md) "행이 없는 결과") | 모의 원본이 읽은 행 수를 줌 |
+| `CloudflareD1RegistrationTest` | 1 | `GenericDataSource`는 읽은 구조를 한 객체로 들고, 생성자가 "아직 읽지 않음"을 넣는다(#945, [generic-refresh.md](generic-refresh.md)). 생성자를 거치지 않는 모의 객체에는 그것이 없다 | 읽기 전의 카탈로그 목록(없음)을 모의 객체에 정해 줌 |
+
 ### 2026-11-08 둘째 실행 (결함 수정 뒤, devel cac9ad967a 병합)
 
 결과 `BUILD SUCCESS`, 실패 0.
@@ -347,3 +360,4 @@ Docker 시험 DB가 필요한 테스트는 없다.
   기본값 꺼짐(앱 변경 #48), PostgreSQL 레코드의 표 글자(결함 457)·의존 항목 Type(결함 525)·현재 스키마 목록(앱 변경 #79, #170)·시그니처의
   인수 형식(결함 468), AI HTTP 클라이언트 닫기가 진행 중인 응답을 모두 끝냄(2026-11-08), 자동완성 시험 연결의 드라이버(앱 변경 246).
   결과: 테스트 플러그인 2387개 중 실패 0, 건너뜀 25
+- 2026-12-28 오래된 테스트 34개를 고침(작업 953). 위 "2026-12-28 오래된 테스트를 고친 실행"
