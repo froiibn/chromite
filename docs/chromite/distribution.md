@@ -1566,3 +1566,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-28 26.4.2 릴리스 기록(하네스 `record`): 26.4.1 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
 - 2026-12-28 비교 페이지 `database-tool-alternatives.html`(ko·en)의 연결 옮기기를 바뀐 동작에 맞춤(작업 951, `chromite/task-951-site-import-sources`): SQL Server Management Studio, HeidiSQL, DBeaver의
   연결 파일을 읽는다(작업 944·945)는 것과 파일을 얻는 방법, 출처. 이 가져오기가 들어 있는 앱 버전과 함께 배포해야 하고, 쪽에 적은 Chromite 확인 버전은 그 버전을 준비할 때 고친다.
+- 2026-12-28 26.4.3 준비(`chromite/release-26-4-3`): 결과 표·전송·Agent·스키마 비교·디자이너가 다른 행이나 열을 바꾸거나 값을 다르게 저장하던 결함, 커밋 방식 표시, CSV 인코딩, SSMS·HeidiSQL·DBeaver 연결 가져오기, 디스크 공간 알림
