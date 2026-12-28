@@ -1361,6 +1361,32 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: PostgreSQL과 SQL Server에서 서로와 MySQL·Oracle·SQLite로, 새 테이블, 전 스크립트가 만든 인덱스가 있는 대상, 거기에 `id`가 겹치는 행까지 있는 대상을 실행하고 다시 비교했다. 겹치는 행이 있으면
   모든 대상에서 유니크 인덱스만 원본에만 있는 것으로 남는다. 만든 유니크 인덱스는 겹치는 `id`를 거부한다(SQLite에는 넣어 보지 않았다). PostgreSQL끼리, SQL Server끼리의 스크립트는 전과 같다.
 
+### 인덱스를 만들 수 없는 형식 (2026-12-28, 작업 1040)
+
+- 증상: 길이가 없는 `text`나 `VARCHAR`는 다른 종류의 DB에서 `nvarchar(MAX)`·`LONGTEXT`·`CLOB`이 된다. 그 열의 키와 인덱스는 서버가 거부해 스크립트가 거기서 멈췄다.
+- 고침: 거부될 키, 인덱스, 외래 키는 만들지 않고 주석으로 이름, 열, 대상 형식을 알린다. 비교할 때마다 원본에만 있는 것으로 남는다. 길이나 앞부분 길이를 지어내지 않는다.
+  잘못 고른 길이는 값을 거부하거나, 유니크 키가 다른 값을 같다고 보게 한다.
+  - 기본 키를 빼면 테이블에 기본 키가 없다고 같은 주석이 알린다.
+  - 외래 키는 자기 열이나 참조하는 열이 그런 형식이면 뺀다. 참조할 키가 없기 때문이다.
+  - 대상에 있던 키나 인덱스를 바꾸려던 것이면 대상의 것을 지우지 않고 그대로 둔다.
+  - MySQL과 MariaDB는 키의 첫 열에만 `AUTO_INCREMENT`를 받는다. 그 키를 뺐으면 `AUTO_INCREMENT`도 빼고 알린다.
+- 형식은 스크립트를 실행한 뒤 대상 열의 형식으로 본다. 대상 열이 이미 `nvarchar(100)`이고 형식을 바꾸지 않으면 전처럼 만든다. Oracle은 다른 형식의 열을 LOB으로 바꾸지 않으므로(ORA-22858)
+  이미 있는 열은 지금 형식으로 본다. 인덱스의 포함 열은 보지 않는다. SQL Server는 `nvarchar(MAX)`도 포함 열로 받는다.
+- 같은 종류의 DB 사이에는 적용하지 않는다. 원본에 있는 것은 대상도 받는다.
+
+| 대상 | 키와 인덱스를 만들지 않는 형식 (서버에서 확인) |
+|---|---|
+| SQL Server | `(MAX)` 형식, `text`, `ntext`, `image`, `xml`, `geography`, `geometry` |
+| MySQL | `text`와 `blob` 계열, `json` |
+| MariaDB | MySQL과 같지만 기본 키와 외래 키만. 인덱스와 유니크 키는 서버가 만든다 |
+| Oracle | `CLOB`, `NCLOB`, `BLOB`, `BFILE`, `LONG`, `LONG RAW`, `JSON`, `XMLTYPE`, `SDO_GEOMETRY` |
+| PostgreSQL | `json`, `xml`, `point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle`, `xid`, `jsonpath` |
+
+- 남은 것: 키의 길이 제한은 보지 않는다. 서버의 오류가 그대로 나온다. MySQL과 MariaDB는 3072바이트이고, MariaDB에서 `LONGTEXT`를 다른 열과 함께 쓰는 인덱스가 여기에 걸린다.
+- 남은 것: 이미 인덱스가 있는 MySQL 열을 `LONGTEXT`로 바꾸는 문장과, Oracle 열을 `CLOB`으로 바꾸는 문장은 그대로 나오고 서버가 거부한다.
+- 확인: SQLite, PostgreSQL, MySQL, SQL Server, Oracle에서 서로와 MariaDB로 새 테이블을 만들고 다시 비교했다. SQLite 원본으로는 짧은 형식의 열이 이미 있는 대상, 그 형식을 바꾸는 경우,
+  키 열이 다른 경우, 외래 키의 규칙만 다른 경우도 실행했다. SQL Server의 `json`과 `vector`는 확인하지 못했다(서버에 그 형식이 없다).
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1659,3 +1685,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(외래 키).
 - 2026-12-28 작업 1053(`chromite/task-1053-include-columns`): 인덱스의 포함 열을 키 열로 쓰지 않고 따로 쓰고 비교함(위 "인덱스의 포함 열"). `cmp.simple`, `ext.postgresql`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교(인덱스).
+- 2026-12-28 작업 1040(`chromite/task-1040-unindexable-keys`): 다른 종류의 DB가 키나 인덱스로 받지 않는 형식의 열이면 키와 인덱스를 만들지 않고 알림(위 "인덱스를 만들 수 없는 형식"). `cmp.simple`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(키, 인덱스, 외래 키).
