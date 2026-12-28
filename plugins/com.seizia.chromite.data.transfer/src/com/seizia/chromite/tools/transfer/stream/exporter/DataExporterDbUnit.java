@@ -52,6 +52,7 @@ import java.util.Locale;
  * 변경 이력:
  * - 2026-12-28 Chromite: java.util.Date에 없는 시각을 화면의 형식이 아니라 다른 시각과 같은 형식으로 씀
  *   (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 Chromite: 소수 초의 앞자리 0을 씀. 10:20:30.05가 10:20:30.50000000이 되었다 (작업 974, docs/chromite/date-input.md)
  */
 public class DataExporterDbUnit extends StreamExporterAbstract {
 
@@ -134,12 +135,8 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
             } else if (columnValue instanceof Number) {
                 out.write(columnValue.toString());
             } else if (columnValue instanceof Timestamp) {
-                try {
-                    int nanoseconds = ((Timestamp) columnValue).getNanos();
-                    out.write(String.format(Locale.ROOT, "%1$tY-%1$tm-%1$td %1$tH:%1$tM:%1$tS.%2$d", columnValue, nanoseconds));
-                } catch (Exception e) {
-                    out.write(columnValue.toString());
-                }
+                // The form that DbUnit reads
+                out.write(columnValue.toString());
             } else if (columnValue instanceof Time) {
                 try {
                     out.write(String.format(Locale.ROOT, "%1$tH:%1$tM:%1$tS", columnValue));

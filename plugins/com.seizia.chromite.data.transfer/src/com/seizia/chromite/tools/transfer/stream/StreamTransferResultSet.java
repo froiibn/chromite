@@ -55,6 +55,7 @@ import java.util.stream.Collectors;
  *   (작업 941, docs/chromite/date-input.md)
  * - 2026-12-28 java.util.Date에 없는 시각(서머타임이 건너뛴 02:30)을 LocalDateTime으로 넘김. 한 시간 뒤의 시각으로 들어갔다
  *   (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 시간대가 있는 형식으로 읽은 시각의 소수 자리를 모두 넘김. 밀리초 아래가 버려졌다 (작업 974, docs/chromite/date-input.md)
  */
 public class StreamTransferResultSet implements DBCResultSet {
 
@@ -113,8 +114,8 @@ public class StreamTransferResultSet implements DBCResultSet {
             }
             try {
                 TemporalAccessor ta = dateTimeFormat.parse(strValue, temporal -> temporal);
-                Date zonedDate = toZonedDate(ta);
-                value = zonedDate != null ? zonedDate : toLocalTimestamp(ta);
+                Timestamp zonedTimestamp = toZonedTimestamp(ta);
+                value = zonedTimestamp != null ? zonedTimestamp : toLocalTimestamp(ta);
             } catch (Exception e) {
                 if (dateTimeFormat.isConfusable(strValue)) {
                     return new DateTimeCustomValueHandler.RefusedText(strValue);
@@ -133,13 +134,13 @@ public class StreamTransferResultSet implements DBCResultSet {
     }
 
     @Nullable
-    private static Date toZonedDate(@NotNull TemporalAccessor ta) {
+    private static Timestamp toZonedTimestamp(@NotNull TemporalAccessor ta) {
         // ZonedDateTime.from() throws when no zone was parsed, so check first to avoid an exception for every value
         if (ta.query(TemporalQueries.zone()) == null) {
             return null;
         }
         try {
-            return new Date(DateTimeDataFormatter.toTimestamp(ZonedDateTime.from(ta).toOffsetDateTime()).getTime());
+            return DateTimeDataFormatter.toTimestamp(ZonedDateTime.from(ta).toOffsetDateTime());
         } catch (DateTimeException | IllegalArgumentException e) {
             return null;
         }
