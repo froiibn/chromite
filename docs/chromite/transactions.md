@@ -2102,10 +2102,62 @@ H2의 SQL 스크립트 작업 `INSERT 1; SET AUTOCOMMIT FALSE; INSERT 2`는 전�
 #### 한계
 
 - SQL Server의 `SET IMPLICIT_TRANSACTIONS`는 드라이버가 모른다. 아래 "입력한 IMPLICIT_TRANSACTIONS"가 다룬다.
-- **글에 `SET … AUTOCOMMIT`이 없는 전환은 보지 않는다**(프로시저 안의 `SET` 등).
+- **글에 `SET … AUTOCOMMIT`이 없는 전환은 보지 않는다**(프로시저 안의 `SET` 등). MySQL과 MariaDB는 본다(아래 "MySQL이 알리는 커밋 방식").
 - **H2의 자동 커밋 창에서 `BEGIN` 안에 `SET AUTOCOMMIT FALSE`를 실행하면 수동 커밋이 남지 않는다.** 드라이버는 `BEGIN` 때부터 수동 커밋이라고 답해 바뀐 것이 보이지 않는다. 열린 트랜잭션은 보이고, 끝나면 창과 세션이 모두 자동 커밋이다.
 - **물어볼 수 없는 DB에 여러 문장을 한 글로 보내면**(`SET AUTOCOMMIT FALSE; INSERT …`) 그 글의 변경은 열린 트랜잭션으로 보이지 않을 수 있다. 창과 스크립트는 문장마다 따로 보낸다.
 - 드라이버가 `BEGIN`을 자동 커밋으로 답하고 서버에 물어볼 수도 없는 DB에서, `BEGIN` 뒤에 수동 커밋을 켰을 때 열린 트랜잭션이 계속 보이는지는 확인하지 못했다(서버 없음).
+
+### MySQL이 알리는 커밋 방식 (2026-12-29, 작업 1188, `chromite/task-1188-mysql-commit-mode`)
+
+#### 문제와 원인
+
+26.5.0까지 MySQL에서는 입력한 `SET autocommit`이 창에 보이지 않았다. MySQL Connector/J의 `getAutoCommit()`은 `setAutoCommit()`으로 마지막에 준 값(`ServerSession.isAutoCommit()`)을 그대로
+돌려준다. 입력한 문장은 이 값을 바꾸지 않으므로 앞과 뒤가 같다. MariaDB의 드라이버는 서버의 상태 비트를 읽어 입력한 `SET`은 보였지만, 글에 `SET … AUTOCOMMIT`이 없는 `CALL`과 블록은 어느 쪽에서도 보지 않았다.
+
+- **켜기가 위험했다.** 수동 커밋 창에서 `SET autocommit = 1` 뒤에도 "Manual commit"인데 `INSERT`마다 바로 커밋됐다. Roll Back이 되돌릴 것이 없고, 닫을 때 묻지 않았다.
+- 끄면 창은 "Auto-commit"이었지만 열린 트랜잭션은 보였고(서버에 묻는다) 닫기와 끊기가 물었다.
+
+#### 규칙
+
+- **서버가 답마다 알리는 값을 본다.** MySQL 프로토콜의 답은 세션의 커밋 방식을 상태 비트(`SERVER_STATUS_AUTOCOMMIT`)로 싣고 드라이버가 마지막 것을 기억한다(`MySQLDialect.readReportedCommitMode`). 드라이버 호출이 끝날 때마다
+  이 값을 본다(`JDBCExecutionContext.noticeReportedMode`). 글을 읽지 않으므로 여러 값을 정하는 `SET`, 프로시저, 블록, `EXECUTE`, 여러 문장이 든 글, 연결의 초기 SQL이 모두 같다.
+  `SET GLOBAL autocommit`과 사용자 변수 `@autocommit`은 세션의 비트를 바꾸지 않는다.
+- **호출 하나의 앞과 뒤를 비교한다.** 앱도 이 문맥 모르게 드라이버만 바꾼다. Chromite Agent는 자기 세션의 읽기, 되돌리는 호출, 한 트랜잭션으로 하는 호출에서 드라이버를 수동 커밋으로 바꿨다가 되돌린다.
+  문맥의 방식과만 비교하면 그 사이에 끝난 메타데이터 읽기 하나가 이 전환을 서버의 것으로 여겨, 호출이 끝난 뒤에도 문맥이 수동 커밋으로 남는다. 앱의 전환은 문장의 드라이버 호출과 호출 사이에 있으므로,
+  실행, 다음 결과, 닫기, 커밋 같은 호출 하나가 도는 동안 바뀐 것만 서버가 바꾼 것으로 본다. 결과를 아직 읽는 문장이 있어도 문장끼리 섞이지 않는다.
+- **Agent의 문장은 끝나자마자 따른다.** Agent의 문장은 문장 계층을 거치지 않아 닫을 때 볼 것이 없다(`statementExecuteEnded`). 자기 세션에서 `SET autocommit`을 실행하면 그 세션의 문맥, 드라이버, 서버가 함께 바뀌고 다음 호출은 그 방식에서 시작한다.
+- **보통 문장 뒤에는 서버에 더 묻지 않는다.** 다를 때만 `SELECT @@SESSION.autocommit`으로 확인하고, 드라이버에 그 값을 `setAutoCommit()`으로 준다(`followServerCommitMode`). 드라이버도 맞아야 Commit과 Roll Back이 듣는다.
+  이미 그 방식인 세션에 다시 보내는 `SET autocommit`은 MySQL 8.4와 MariaDB에서 열린 트랜잭션을 커밋하지 않았다. 같은 드라이버를 쓰는 다른 서버에서는 열린 트랜잭션이 없을 때만 준다.
+- **오류의 답에는 이 비트가 없다.** `SET` 뒤에 실패한 프로시저는 다음 답으로 안다. 대개 문장 뒤에 트랜잭션 상태를 묻는 답이고(`probeTransaction`), 아니면 다음 문장의 답이다.
+  이 비교도 물음의 앞과 뒤로 한다. 그 사이에 앱이 드라이버의 방식을 바꾸면 서버의 방식도 새로 정해지므로 따를 것이 없다.
+  Agent의 문장이 실패하면 그 자리에서 서버에 한 번 묻는다. 뒤이은 Agent의 트랜잭션 물음은 문장의 호출 밖이어서, 그 답에 온 방식은 앱의 전환과 가를 수 없다.
+- **비트를 믿을 수 있는지 본다.** 앱이 방식을 바꿀 때마다 서버가 그 값을 알리는지 확인하고, 다르면 그 세션에서는 쓰지 않는다(`serverModeReported`). 프로토콜만 같은 서버가 늘 같은 값을 알리면 창이 사용자가 고른 방식을 되돌리게 된다.
+  그때와 드라이버가 비트를 주지 않을 때(MySQL 5용 드라이버)는 글에 `SET … AUTOCOMMIT`이 든 문장 뒤에만 서버에 묻는다.
+- **커밋 방식 단추는 서버의 값이 다르면 늘 보낸다.** 문맥이 이미 그 방식이라고 알아도, 다른 문장이 도는 중이라 아직 따르지 못했어도 그렇다(`setAutoCommit`).
+- 프로시저가 정한 수동 커밋도 입력한 것처럼 다룬다. 스마트 커밋이 되돌리지 않는다. 스마트 커밋이 그 `CALL` 앞에서 이미 수동 커밋으로 바꿨으면 달라진 것이 없어 되돌린다.
+
+#### 확인한 결과
+
+MySQL 8.4(Connector/J 9.7), MariaDB(MariaDB 드라이버), MySQL 드라이버로 연결한 MariaDB에서 재었다. 둘째 연결로 행이 커밋됐는지 보았다.
+
+| 상황 | 전 | 지금 |
+|---|---|---|
+| 수동 커밋 창에서 `SET autocommit = 1`(`@@`, `SESSION`, `LOCAL`, `ON`, `DEFAULT`, 여러 값을 정하는 `SET`) 뒤 `INSERT` | MySQL: "Manual commit", 바로 커밋됨 | "Auto-commit", 바로 커밋됨 |
+| 자동 커밋 창에서 `SET autocommit = 0` 뒤 `INSERT` | MySQL: "Auto-commit", 열린 트랜잭션 | "Manual commit", 열린 트랜잭션, 닫을 때 물음 |
+| 프로시저, 준비된 문장, MariaDB의 `BEGIN NOT ATOMIC` 안의 `SET autocommit` | 보지 않음 | 같은 문장이 끝나면 창이 따름 |
+| `SET` 뒤에 오류로 끝난 프로시저 | 보지 않음 | 창이 따름 |
+| `SET autocommit = 1; START TRANSACTION; INSERT …`를 한 글로 | MySQL: "Manual commit" | "Auto-commit", 열린 트랜잭션이 남고 Roll Back이 되돌림 |
+| `START TRANSACTION`, `INSERT` 뒤 `SET autocommit = 1`(자동 커밋 창) | 열린 트랜잭션 | 같음 |
+| 연결의 초기 SQL이 정한 수동 커밋 | MySQL: "Auto-commit" | "Manual commit" |
+| `SET` 뒤 커밋 방식 단추 | - | 창, 드라이버, 서버가 같은 방식 |
+| Agent의 자기 세션에서 읽기, 메타데이터, 되돌리는 호출, 한 트랜잭션으로 하는 호출(오류 있는 것과 없는 것, 그 안의 메타데이터 읽기 포함) | 같음 | 호출 뒤에 문맥, 드라이버, 서버가 같은 방식 |
+| 단일 연결에서 `SET autocommit = 0` 뒤 Agent 호출 | MySQL: "Auto-commit" | "Manual commit"이 그대로이고 열린 트랜잭션이 보임 |
+
+#### 한계
+
+- MySQL 5용 드라이버는 상태 비트를 주지 않아, 프로시저 안의 `SET autocommit`은 보이지 않는다. 이 드라이버로는 확인하지 못했다.
+- TiDB, OceanBase, Doris, StarRocks는 확인하지 못했다(서버 없음).
+- 드라이버가 결과를 다 읽기 전에는 그 뒤 문장의 상태 비트가 오지 않는다. 결과를 닫을 때 본다.
 
 ### 입력한 IMPLICIT_TRANSACTIONS (2026-12-28, 작업 998, `chromite/task-998-implicit-transactions`)
 
@@ -3627,3 +3679,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   영향받을 수 있는 기능: MySQL·MariaDB·TiDB·OceanBase(MySQL 모드)의 개체 목록 읽기와 그 취소, 단일 연결에서 다른 창이 결과를 읽는 동안의 문장(모든 DB).
 - 2026-12-28 SQL Server에서 창이 자기 트랜잭션의 DDL을 기다리는 앱의 읽기 때문에 끝없이 멈추던 것을 고침(작업 1126, `chromite/task-1126-own-transaction-wait`, "자기 트랜잭션을 기다리는 읽기"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server에서 트랜잭션이 열려 있는 동안의 Object Explorer·개체 창·자동완성 읽기, 결과의 편집, 테이블 복사와 가져오기의 대상 만들기.
+- 2026-12-29 MySQL과 MariaDB에서 문장, 프로시저, 초기 SQL이 바꾼 커밋 방식을 창이 따름(작업 1188, `chromite/task-1188-mysql-commit-mode`, "MySQL이 알리는 커밋 방식"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL·MariaDB와 같은 드라이버를 쓰는 DB의 커밋 방식 표시와 전환, 트랜잭션 상태와 닫기·끊기의 질문, 스마트 커밋, SQL 스크립트 작업, Chromite Agent의 호출.

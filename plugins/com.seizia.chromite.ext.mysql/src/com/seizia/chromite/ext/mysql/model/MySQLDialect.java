@@ -140,6 +140,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: {@link #getImplicitCommit}: START TRANSACTION, LOCK TABLES, DDL은 열려 있던 것을 커밋한다.
  *   {@link #probeTransaction}은 INNODB_TRX에 없는 열린 트랜잭션에 변경이 없다고 답한다. 이미 커밋된 INSERT가 "변경 있음"으로
  *   보였다(작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장").
+ * - 2026-12-29 Chromite: {@link #readReportedCommitMode}, {@link #readCommitMode}: 문장이나 프로시저가 바꾼 커밋 방식을 서버의 상태 비트로 안다.
+ *   MySQL에서 {@code SET autocommit = 1} 뒤에도 창이 수동 커밋으로 보였다(작업 1188, docs/chromite/transactions.md "MySQL이 알리는 커밋 방식").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -188,8 +190,10 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             return EMPTY_BINARY_LITERAL.equalsIgnoreCase(string) ? new byte[0] : super.toBytes(string);
         }
     };
-    // SERVER_STATUS_IN_TRANS of the client protocol's status flags
+    // The client protocol's status flags, which come with every answer but an error
     private static final int SERVER_STATUS_IN_TRANS = 1;
+    private static final int SERVER_STATUS_AUTOCOMMIT = 2;
+    private static final String MARIADB_DRIVER_PACKAGE = "org.mariadb."; //$NON-NLS-1$
     // The server gives a FLOAT without a fixed number of decimals this one
     private static final int DECIMALS_NOT_FIXED = 31;
     private static final int MAX_FRACTION_DIGITS = 6;
@@ -264,7 +268,7 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         try (Statement statement = connection.createStatement()) {
             statement.setQueryTimeout(TIMEOUT_SECONDS);
             statement.execute("DO 0"); //$NON-NLS-1$
-            inTransaction = getDriverTransactionFlag(connection);
+            inTransaction = readServerStatus(connection, SERVER_STATUS_IN_TRANS);
             if (inTransaction == null) {
                 try (ResultSet rs = statement.executeQuery("SELECT @@in_transaction")) { //$NON-NLS-1$
                     inTransaction = rs.next() ? rs.getInt(1) != 0 : null;
@@ -364,20 +368,57 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         }
     }
 
-    // MySQL Connector/J: getSession().getServerSession().inTransactionOnServer(); MariaDB Connector/J: getContext().getServerStatus()
+    /**
+     * From the server status flags. {@code getAutoCommit()} of MySQL Connector/J is only the mode it was given last, so a
+     * {@code SET autocommit} of a statement or a procedure shows nowhere else; MariaDB's driver reads the same flag for it.
+     */
     @Nullable
-    private static Boolean getDriverTransactionFlag(@NotNull Connection connection) {
-        try {
-            Object session = connection.getClass().getMethod("getSession").invoke(connection); //$NON-NLS-1$
-            Object serverSession = session.getClass().getMethod("getServerSession").invoke(session); //$NON-NLS-1$
-            return (Boolean) serverSession.getClass().getMethod("inTransactionOnServer").invoke(serverSession); //$NON-NLS-1$
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            // Not Connector/J
+    @Override
+    public Boolean readReportedCommitMode(@NotNull Connection connection) {
+        return readServerStatus(connection, SERVER_STATUS_AUTOCOMMIT);
+    }
+
+    /**
+     * Asked only after a statement that changed the mode. It reads no table, so it starts no transaction. {@code SET
+     * autocommit} to the mode that the session has already commits nothing on MySQL and MariaDB; of other servers behind the
+     * same drivers that is not known, so there the driver follows only without an open transaction.
+     */
+    @Nullable
+    @Override
+    public CommitMode readCommitMode(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.setQueryTimeout(TIMEOUT_SECONDS);
+            try (ResultSet rs = statement.executeQuery("SELECT @@SESSION.autocommit")) { //$NON-NLS-1$
+                if (!rs.next()) {
+                    return null;
+                }
+                return new CommitMode(rs.getInt(1) != 0,
+                    runsMySQLCode(dataSource) || Boolean.FALSE.equals(readServerStatus(connection, SERVER_STATUS_IN_TRANS)));
+            }
         }
+    }
+
+    @Override
+    public void enterManualCommit(@NotNull Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("SET autocommit = 0"); //$NON-NLS-1$
+        }
+    }
+
+    // MySQL Connector/J: getSession().getServerSession().getStatusFlags(); MariaDB Connector/J: getContext().getServerStatus()
+    @Nullable
+    private static Boolean readServerStatus(@NotNull Connection connection, int flag) {
         try {
-            Object context = connection.getClass().getMethod("getContext").invoke(connection); //$NON-NLS-1$
-            Object status = context.getClass().getMethod("getServerStatus").invoke(context); //$NON-NLS-1$
-            return (((Number) status).intValue() & SERVER_STATUS_IN_TRANS) != 0;
+            Object status;
+            if (connection.getClass().getName().startsWith(MARIADB_DRIVER_PACKAGE)) {
+                Object context = connection.getClass().getMethod("getContext").invoke(connection); //$NON-NLS-1$
+                status = context.getClass().getMethod("getServerStatus").invoke(context); //$NON-NLS-1$
+            } else {
+                Object session = connection.getClass().getMethod("getSession").invoke(connection); //$NON-NLS-1$
+                Object serverSession = session.getClass().getMethod("getServerSession").invoke(session); //$NON-NLS-1$
+                status = serverSession.getClass().getMethod("getStatusFlags").invoke(serverSession); //$NON-NLS-1$
+            }
+            return (((Number) status).intValue() & flag) != 0;
         } catch (ReflectiveOperationException | RuntimeException e) {
             return null;
         }
