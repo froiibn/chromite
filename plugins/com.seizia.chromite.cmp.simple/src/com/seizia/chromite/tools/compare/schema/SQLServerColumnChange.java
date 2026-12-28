@@ -20,6 +20,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +37,8 @@ import java.util.regex.Pattern;
  * <p>
  * 변경 이력:
  * - 2026-12-28 새로 만듦 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
+ * - 2026-12-28 ALTER COLUMN에 다시 쓰는 SPARSE와 MASKED를 새 형식이 받는지 답함 (작업 1072, docs/chromite/schema-compare.md
+ *   "SQL Server 열이 지키는 성질")
  *
  * @param typeBefore      the column's full type name
  * @param typeAfter       the same as before when only the nullability changes
@@ -79,6 +82,10 @@ record SQLServerColumnChange(
     private static final Set<String> NOT_INCLUDABLE = Set.of("text", "ntext", "image"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     private static final Set<Group> NOT_KEYS = Set.of(Group.OLD_TEXT, Group.IMAGE, Group.XML, Group.CLR);
     private static final Set<Group> NOT_COLUMN_STORE = Set.of(Group.OLD_TEXT, Group.IMAGE, Group.XML, Group.CLR, Group.VARIANT, Group.ROW_VERSION);
+    private static final Set<Group> NOT_SPARSE = Set.of(Group.OLD_TEXT, Group.IMAGE, Group.ROW_VERSION);
+    private static final Set<String> NOT_SPARSE_TYPES = Set.of("geography", "geometry"); //$NON-NLS-1$ //$NON-NLS-2$
+    private static final Pattern MASK = Pattern.compile("(\\w+)\\((.*)\\)"); //$NON-NLS-1$
+    private static final Pattern INTEGER = Pattern.compile("-?\\d+"); //$NON-NLS-1$
     private static final Set<String> IDENTITY_TYPES = Set.of("tinyint", "smallint", "int", "bigint", "numeric"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
 
     /**
@@ -185,8 +192,10 @@ record SQLServerColumnChange(
     /**
      * Whether the server refuses the change for something else that uses the column or that the column is. The names are the
      * driver's ({@code SQLServerTableColumn.getAlterObstacles}); for one that is not known here, always.
+     *
+     * @param name the name of what uses the column, or the function of its mask; null when the kind says all
      */
-    boolean isRefusedBy(@NotNull String obstacle) {
+    boolean isRefusedBy(@NotNull String obstacle, @Nullable String name) {
         Type before = Type.parse(typeBefore);
         Type after = Type.parse(typeAfter);
         return switch (obstacle) {
@@ -198,8 +207,95 @@ record SQLServerColumnChange(
             // Its rows can't be written again
             case "LEDGER" -> isTypeChanged() //$NON-NLS-1$
                 && (userType || before == null || after == null || !before.name.equals(after.name) || !VARIABLE_LENGTHS.contains(after.name));
+            case "SPARSE" -> becomesRequired || isTypeChanged() //$NON-NLS-1$
+                && (userType || Group.of(after) == null || NOT_SPARSE.contains(Group.of(after)) || NOT_SPARSE_TYPES.contains(after.name));
+            case "MASKED" -> isTypeChanged() && (name == null || isMaskRefused(name)); //$NON-NLS-1$
             default -> true;
         };
+    }
+
+    /**
+     * Whether the new type can't have the mask the column has. The function's name and arguments as the server keeps them, such
+     * as {@code partial(1, "x", 1)}, {@code random(1, 5)} and {@code datetime("Y")}.
+     */
+    private boolean isMaskRefused(@NotNull String function) {
+        Matcher mask = MASK.matcher(function.strip());
+        Type after = Type.parse(typeAfter);
+        if (!mask.matches()) {
+            return true;
+        }
+        String arguments = mask.group(2);
+        Group group = userType ? null : Group.of(after);
+        return switch (mask.group(1).toLowerCase(Locale.ROOT)) {
+            case "default" -> false; //$NON-NLS-1$
+            case "email", "partial" -> group != Group.TEXT && group != Group.OLD_TEXT; //$NON-NLS-1$ //$NON-NLS-2$
+            case "random" -> group != Group.NUMBER || !isMaskRangeIn(after, arguments); //$NON-NLS-1$
+            case "datetime" -> group != Group.DATE && group != Group.OLD_DATE //$NON-NLS-1$
+                // The part of the value that is shown as it is: a time has no date and a date no time
+                || !("date".equals(after.name) ? "\"Y\" \"M\" \"D\"" : "time".equals(after.name) ? "\"h\" \"m\" \"s\"" : arguments) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    .contains(arguments.strip());
+            default -> true;
+        };
+    }
+
+    /**
+     * Whether both ends of a random mask are values of the number type. An integer type takes them only without a decimal point.
+     */
+    private static boolean isMaskRangeIn(@NotNull Type type, @NotNull String range) {
+        BigDecimal min;
+        BigDecimal max;
+        switch (type.name) {
+            case "tinyint" -> { //$NON-NLS-1$
+                min = BigDecimal.ZERO;
+                max = BigDecimal.valueOf(255);
+            }
+            case "smallint" -> { //$NON-NLS-1$
+                min = BigDecimal.valueOf(Short.MIN_VALUE);
+                max = BigDecimal.valueOf(Short.MAX_VALUE);
+            }
+            case "int" -> { //$NON-NLS-1$
+                min = BigDecimal.valueOf(Integer.MIN_VALUE);
+                max = BigDecimal.valueOf(Integer.MAX_VALUE);
+            }
+            case "bigint" -> { //$NON-NLS-1$
+                min = BigDecimal.valueOf(Long.MIN_VALUE);
+                max = BigDecimal.valueOf(Long.MAX_VALUE);
+            }
+            case "numeric" -> { //$NON-NLS-1$
+                // The largest whole number: the server rounds the ends to the scale. Without a precision it is 18
+                max = BigDecimal.TEN.pow(CommonUtils.toInt(type.length, 18) - CommonUtils.toInt(type.scale)).subtract(BigDecimal.ONE);
+                min = max.negate();
+            }
+            case "smallmoney" -> { //$NON-NLS-1$
+                max = BigDecimal.valueOf(214748);
+                min = max.negate();
+            }
+            case "money" -> { //$NON-NLS-1$
+                max = BigDecimal.valueOf(922337203685477L);
+                min = max.negate();
+            }
+            case "float", "real" -> { //$NON-NLS-1$ //$NON-NLS-2$
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+        for (String end : range.split(",")) { //$NON-NLS-1$
+            String text = end.strip();
+            if (INTEGERS.contains(type.name) && !INTEGER.matcher(text).matches()) {
+                return false;
+            }
+            try {
+                BigDecimal value = new BigDecimal(text);
+                if (value.compareTo(min) < 0 || value.compareTo(max) > 0) {
+                    return false;
+                }
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

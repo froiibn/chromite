@@ -2070,14 +2070,11 @@ public final class SchemaScriptGenerator {
             return reasons;
         }
         for (Map.Entry<String, List<String>> obstacle : obstacles.entrySet()) {
-            if (!change.isRefusedBy(obstacle.getKey())) {
-                continue;
-            }
-            if (obstacle.getValue().isEmpty()) {
+            if (obstacle.getValue().isEmpty() && change.isRefusedBy(obstacle.getKey(), null)) {
                 reasons.add(obstacle.getKey());
             }
             for (String name : obstacle.getValue()) {
-                if (!isDroppedBefore(tableItem, obstacle.getKey(), name)) {
+                if (change.isRefusedBy(obstacle.getKey(), name) && !isDroppedBefore(tableItem, obstacle.getKey(), name)) {
                     reasons.add(obstacle.getKey() + " " + name); //$NON-NLS-1$
                 }
             }
@@ -2181,7 +2178,7 @@ public final class SchemaScriptGenerator {
      */
     @Nullable
     private String getUnfitForeignKey(@NotNull ColumnChange change, @NotNull Map<String, String> typesAfter) throws DBException {
-        if (!change.change.isRefusedBy(OBSTACLE_FOREIGN_KEY)) {
+        if (!change.change.isRefusedBy(OBSTACLE_FOREIGN_KEY, null)) {
             return null;
         }
         List<DBSEntityAssociation> keys = new ArrayList<>(SchemaComparer.getForeignKeys(monitor, change.table));

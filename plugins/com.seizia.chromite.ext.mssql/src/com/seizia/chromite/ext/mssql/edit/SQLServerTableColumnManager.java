@@ -20,12 +20,14 @@ package com.seizia.chromite.ext.mssql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.*;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.edit.*;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
@@ -67,11 +69,15 @@ import java.util.Map;
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-28 Chromite: IDENTITY 열의 ALTER COLUMN에 IDENTITY를 쓰지 않음. 서버가 문법 오류로 거절했다 (작업 1040,
  *   docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
+ * - 2026-12-28 Chromite: ALTER COLUMN에 열의 SPARSE, MASKED, XML 스키마 컬렉션을 다시 씀({@link #XmlSchemaModifier}, {@link #AttributesModifier}).
+ *   쓰지 않으면 서버가 말없이 지워서 가린 값이 보였다. 읽지 못하면 문장을 만들지 않는다 (작업 1072, docs/chromite/schema-compare.md
+ *   "SQL Server 열이 지키는 성질")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
     // What can't be read, in the error that stops the declaration (SQLObjectEditor.ColumnsReadException)
     private static final String IDENTITY = "identity"; //$NON-NLS-1$
+    private static final String ATTRIBUTES = "SPARSE, MASKED and XML schema attributes"; //$NON-NLS-1$
 
     protected final ColumnModifier<SQLServerTableColumn> IdentityModifier = (monitor, column, sql, command) -> {
         // ALTER COLUMN takes no IDENTITY: the column keeps its own. One set on a saved column is written, so that the server refuses it
@@ -93,6 +99,55 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
             sql.append(" COLLATE ").append(collationName); //$NON-NLS-1$
         }
     };
+
+    /**
+     * The XML schema collection, which belongs to the type: {@code xml(DOCUMENT [dbo].[orders])}.
+     */
+    protected final ColumnModifier<SQLServerTableColumn> XmlSchemaModifier = (monitor, column, sql, command) -> {
+        if (isSavedColumnChanged(column, command) && SQLServerConstants.TYPE_XML.equalsIgnoreCase(column.getTypeName())) {
+            String xmlSchema = readRepeatedAttributes(monitor, column).xmlSchema();
+            if (xmlSchema != null) {
+                sql.append("(").append(xmlSchema).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+    };
+
+    /**
+     * SPARSE and the data mask of a saved column: ALTER COLUMN removes them when they aren't written. Between COLLATE and NULL,
+     * in this order, or it is a syntax error.
+     */
+    protected final ColumnModifier<SQLServerTableColumn> AttributesModifier = (monitor, column, sql, command) -> {
+        if (isSavedColumnChanged(column, command)) {
+            SQLServerTableColumn.RepeatedAttributes attributes = readRepeatedAttributes(monitor, column);
+            if (attributes.sparse()) {
+                sql.append(" SPARSE"); //$NON-NLS-1$
+            }
+            if (attributes.maskingFunction() != null) {
+                // Its quotes are doubled already
+                sql.append(" MASKED WITH (FUNCTION = '").append(attributes.maskingFunction()).append("')"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+    };
+
+    /**
+     * A new column has nothing on the server to repeat.
+     */
+    private static boolean isSavedColumnChanged(@NotNull SQLServerTableColumn column, @Nullable DBECommandAbstract<SQLServerTableColumn> command) {
+        return column.isPersisted() && command instanceof SQLObjectEditor.ObjectChangeCommand;
+    }
+
+    @NotNull
+    private static SQLServerTableColumn.RepeatedAttributes readRepeatedAttributes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLServerTableColumn column
+    ) {
+        try {
+            return column.readRepeatedAttributes(monitor);
+        } catch (DBException e) {
+            // The column would lose them: the statement is not made
+            throw SQLObjectEditor.ColumnsReadException.carry(ATTRIBUTES, column, e);
+        }
+    }
 
     protected final ColumnModifier<SQLServerTableColumn> SQLServerDefaultModifier = (monitor, column, sql, command) -> {
         boolean ddlSource = false;
@@ -152,7 +207,8 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         if (CommonUtils.isNotEmpty(column.getComputedDefinition())) {
             return new ColumnModifier[]{ComputedModifier, NotNullModifier};
         }
-        return new ColumnModifier[] {DataTypeModifier, IdentityModifier, CollateModifier, SQLServerDefaultModifier, NullNotNullModifier};
+        return new ColumnModifier[] {DataTypeModifier, XmlSchemaModifier, IdentityModifier, CollateModifier, AttributesModifier,
+            SQLServerDefaultModifier, NullNotNullModifier};
     }
 
     @Override
