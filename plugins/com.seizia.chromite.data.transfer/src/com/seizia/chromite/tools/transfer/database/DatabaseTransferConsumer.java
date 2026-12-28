@@ -149,6 +149,8 @@ import java.util.regex.Pattern;
  *   (작업 1012, docs/chromite/swing-data-transfer.md "이진 열에 넣는 글")
  * - 2026-12-28 원본 열이 선언한 길이보다 긴 글자(SQLite)가 대상 열에도 들어가지 않으면 거절함({@link #refuseTooLongText}). 서버에 따라 말없이
  *   잘렸다 (작업 1060, docs/chromite/sqlite-text-length.md)
+ * - 2026-12-28 SQL Server의 {@code geometry} 열로 가는 글자를 바이트로 바꾸지 않음({@link #FORMED_BINARY_TYPES}) (작업 1056,
+ *   docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -159,7 +161,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private static final Set<String> BIT_STRING_TYPES = Set.of("bit", "varbit", "bit varying");
     private static final Pattern BIT_STRING = Pattern.compile("[01]+");
     // Binary types of SQL Server whose bytes have a form of their own. It stores other bytes in a hierarchyid and can't read them
-    private static final Set<String> FORMED_BINARY_TYPES = Set.of("hierarchyid", "geography");
+    private static final Set<String> FORMED_BINARY_TYPES = Set.of("hierarchyid", "geography", "geometry");
     // Well above the longest number a column can be declared for (PostgreSQL's numeric: 1000 digits). Drivers and servers
     // put the whole text into their error
     private static final int MAX_LONG_TEXT_LENGTH = 2000;

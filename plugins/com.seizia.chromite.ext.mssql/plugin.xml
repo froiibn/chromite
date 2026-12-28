@@ -651,6 +651,8 @@
             <type name="MONEY"/>
             <type name="SMALLMONEY"/>
             <type name="SQL_VARIANT"/>
+            <type name="GEOMETRY"/>
+            <type name="GEOGRAPHY"/>
             <type name="DATETIMEOFFSET"/>
             <type standard="FLOAT"/>
             <type standard="TIMESTAMP"/>

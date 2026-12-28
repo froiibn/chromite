@@ -182,7 +182,7 @@ SWT 명령과 단축키(`ui.editors.data/plugin.xml`, 기준 커밋 `263b8ddb45`
 
 **남은 점.**
 
-- SQL Server `geometry`·`geography`가 든 새 행은 전과 같이 저장되지 않는다("binding not supported", 저장 전체를 롤백). 드라이버에 넘기는 방식의 문제로, 복제와 관계없다.
+- SQL Server `geometry`가 든 새 행은 저장되지 않았다("binding not supported", 저장 전체를 롤백). 작업 1056부터 저장된다([swing-data-transfer.md](swing-data-transfer.md) "SQL Server의 기하 열").
 - Oracle `XMLTYPE`과 중첩 테이블 열은 앱이 생성 열로 잘못 다뤄, 복제한 행의 그 칸이 알림 없이 비어 있었다. 작업 1055부터 다른 열과 같다: 읽지 않은 `XMLTYPE`은 표시하고 열 이름을 알린다
   (아래 "Oracle의 XMLTYPE과 중첩 테이블").
 

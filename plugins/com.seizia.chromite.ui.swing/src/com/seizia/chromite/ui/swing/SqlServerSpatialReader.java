@@ -34,8 +34,8 @@ import java.util.List;
 /**
  * SQL Server {@code geometry}/{@code geography} 값의 바이트(CLR 직렬화 형식, [MS-SSCLRT] 2.1)를 JTS 기하로 읽는다. 결과 표의 공간 보기만 쓴다.
  *
- * 설계: Microsoft JDBC 드라이버는 두 형식을 바이트 배열로 넘기고, 모델 계층에는 SQL Server 공간 값 처리기가 없다(PostGIS·MySQL 등은
- * {@code data.gis}의 {@code DBGeometry}로 받는다). 모델에 값 처리기를 더하면 표의 표시·편집·저장·내보내기가 함께 바뀌므로, 이미 읽은 바이트를
+ * 설계: Microsoft JDBC 드라이버는 두 형식을 바이트 배열로 넘기고, 모델 계층의 값 처리기도 바이트로 다룬다(PostGIS·MySQL 등은
+ * {@code data.gis}의 {@code DBGeometry}로 받는다). 표의 표시·편집·저장·내보내기는 바이트를 바꾸지 않아야 하므로, 이미 읽은 바이트를
  * 공간 보기에서만 해석한다. 드라이버의 {@code com.microsoft.sqlserver.jdbc.Geometry}는 드라이버 클래스 로더에 있어 Swing 번들에서 부를 수 없다.
  * <ul>
  *     <li>머리: SRID(4바이트), 버전(1 또는 2), 속성 바이트(Z, M, 단일 점, 단일 선분). 그 뒤 점 배열, Z·M 배열, 도형(figure) 배열,
@@ -48,6 +48,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-result-charts-spatial.md)
+ * - 2026-12-28 설계를 지금의 값 처리기에 맞게 고침. 동작은 같다 (작업 1056)
  */
 final class SqlServerSpatialReader {
 

@@ -1671,10 +1671,45 @@ SQLite의 기하 열은 글자(WKT)나 GeoPackage의 이진 값(머리말, 좌�
 - 남은 것
   - MySQL·MariaDB의 기하 열을 SQLite의 새 테이블로 옮기면 열이 `BLOB`이 되고 값은 WKT 글자다. SRID가 없어진다.
   - MySQL·MariaDB의 기하 열을 새 테이블로 옮기면 SQL Server, PostgreSQL, Oracle은 형식이 맞지 않는다고 거절한다. 대상의 열을 글자로 만들어 두면 WKT로 들어간다.
+    SQL Server는 열을 `geometry`나 `geography`로 만들어 두어도 된다(아래 "SQL Server의 기하 열").
   - Agent의 `insertRows`는 준 글자를 그대로 넣어, GeoPackage 열에도 WKT 글자가 저장된다.
   - WKT 글자는 좌표의 열일곱째 유효 숫자를 잃을 수 있다. GeoPackage 값끼리는 바이트라서 해당하지 않는다.
   - 그리드에서 기하 칸은 고칠 수 없다. 전과 같다.
   - 확인하지 못한 것: LibSQL과 Cloudflare D1, SQL Server의 기하를 SQLite의 기하 열로 옮기기, 글자로 나타낼 수 없는 값의 거절(앱에서 이 거절에 닿은 복사가 없었다).
+
+## SQL Server의 기하 열 (2026-12-28, 작업 1056)
+
+- 증상
+  - `geometry` 열이 든 행은 복제해서 저장할 수 없고 테이블 복사, 16진수가 든 CSV 가져오기도 실패했다("binding not supported", "Can't copy object value"). `geography`는 되었다.
+  - `geography`는 다른 좌표계의 값을 말없이 바꿨다. MariaDB의 SRID 4269인 점을 옮기면 SRID 4326인 점이 되고 전송은 "성공"으로 끝났다. 좌표는 같지만 가리키는 자리가 다르다.
+- 원인
+  - 드라이버는 두 형식을 똑같이 바이트로 주고받는데, 모델은 `geography`만 이진 값으로, `geometry`는 객체로 다뤘다. 객체 처리기는 바이트를 복사하지 못한다.
+  - 다른 DB의 기하는 WKT 글로 보낸다. 글에는 SRID가 없고, 서버는 글로 받은 값에 정해진 SRID를 준다: `geography`는 4326, `geometry`는 0.
+- 고침
+  - `geometry`도 이진 값이다(`SQLServerDataType`). SQL Server끼리는 서버의 바이트가 그대로 가므로 SRID, Z와 M, 곡선이 남는다.
+  - 다른 DB의 값은 SRID가 바뀔 때 거절한다(`SQLServerSpatialValueHandler`): `Value [POINT (1 2)] of the SRID 4269 can't be stored in column 'g' (geography): it would get the SRID 4326`.
+  - 값을 글자로 쓰는 전송은 WKT에 따옴표를 붙인다. 전에는 구문 오류로 실패했다.
+
+| 원본 값의 SRID | `geography` 열 | `geometry` 열 |
+|---|---|---|
+| 4326 | 저장(4326) | 거절. 0이 되기 때문이다 |
+| 0 또는 모름 | 저장. 전처럼 4326이 된다 | 저장(0) |
+| 그 밖의 값 | 거절. 전에는 4326으로 저장했다 | 거절 |
+
+- **달라지는 곳:** 다른 SRID의 기하를 `geography` 열로 옮기던 저장된 전송 작업은 이제 멈추고 알린다. 4326으로 바꿔도 되는 값이면 원본 쿼리에서 바꾼다(MySQL 8 `ST_Transform(g, 4326)`).
+- **26.4.3까지 옮긴 테이블 확인:** 원본에서 `SELECT ST_SRID(g), COUNT(*) FROM t GROUP BY ST_SRID(g)`, 대상에서 `SELECT g.STSrid, COUNT(*) FROM t GROUP BY g.STSrid`를 실행해 비교한다. 원본에
+  4326과 0이 아닌 SRID가 있는데 대상이 모두 4326이면 그 행이 잘못 저장된 것이다. 앱이 자동으로 고치지는 않는다.
+- PostgreSQL과 MariaDB의 새 테이블로 옮기면 열이 `bytea`와 `LONGBLOB`이 되고 값은 SQL Server의 형식이다. 거기서 기하로 쓸 수 없다. MariaDB의 `GEOMETRY` 열로 옮기는 것은 전처럼 거절한다.
+- 확인(SQL Server 2022)
+  - MariaDB와 MySQL의 점(SRID 4326, 0, 4269), 선, NULL을 두 형식의 열로. 첫 행이 NULL일 때와 아닐 때.
+  - SQL Server끼리: NULL, SRID가 다른 점과 다각형, Z와 M이 있는 점, 호. 이미 있는 테이블과 새 테이블.
+  - 위의 전송은 묶음, 한 행씩, 값을 글자로 쓰기, 여러 행 INSERT로 실행했다. 새 테이블은 묶음으로, MySQL은 묶음으로만 실행했다.
+  - 격자의 행 복제, 칸 고치기, 행 지우기와 그 실행 취소 스크립트, 16진수로 편집, 공간 보기, SQL 생성, Copy As SQL, 데이터 비교(SRID만 다른 값도 다르다고 나온다)와 그 스크립트.
+- 남은 것
+  - WKT 글자가 든 열이나 CSV를 두 형식의 열로 옮기면 전처럼 거절한다("Invalid hexadecimal digit"). 글을 16진수로 읽기 때문이다.
+  - SRID를 가진 채 저장하기는 작업 1100이다. 바이트를 앱에서 만들면 안 된다. 그 안에 도형이 올바른지가 적혀 있고 서버만 확인한다.
+  - Chromite Agent의 `insertRows`와 `copyTable`은 `geometry` 열이 있으면 전처럼 실패한다("The conversion from OBJECT to GEOMETRY is unsupported"). Agent는 자기 바인딩을 쓴다.
+  - 확인하지 못한 것: PostGIS(시험 서버에 확장이 없다), SQL Server 2025의 `json`과 `vector`, 사용자 CLR 형식.
 
 ## 트리거가 결과를 내는 테이블 (2026-12-28, 작업 959)
 
@@ -2437,3 +2472,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   영향받을 수 있는 기능: 데이터 전송과 저장된 작업이 만드는 새 테이블과 열, CSV를 새 테이블로 가져오기
 - 2026-12-28 CSV 가져오기가 고른 인코딩의 글이 아닌 바이트에서 오류로 끝나고, 원본을 읽지 못한 작업은 대상을 바꾸기 전에 끝남. 전에는 글이 U+FFFD로 바뀌어 저장되었다. 파일 읽기 오류 뒤에는 커밋하지 않은 행을 롤백함(작업 1078,
   `chromite/task-1078-import-encoding`), 위 "가져올 파일의 인코딩". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CSV 가져오기, 저장된 데이터 전송 작업, 가져오기 마법사의 미리 보기
+- 2026-12-28 "SQL Server의 기하 열"(작업 1056, `chromite/task-1056-geometry-save`): `geometry` 열이 든 행을 저장하고 옮김. 다른 DB의 기하는 SRID가 바뀌면 거절함. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server `geometry`·`geography` 열의 데이터 전송과 저장된 전송 작업, CSV 가져오기, 격자 편집과 행 복제, SQL 생성, 공간 보기.

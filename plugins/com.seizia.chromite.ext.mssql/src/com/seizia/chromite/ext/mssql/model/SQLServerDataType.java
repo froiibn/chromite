@@ -77,6 +77,8 @@ import java.util.Map;
  *   docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-26 Chromite: 테이블 형식의 열 목록을 보일 때 그 기본 키도 읽음({@link #readAttributeKeys}, 작업 757,
  *   docs/chromite/column-key-icons.md)
+ * - 2026-12-28 {@code geometry}도 이진 값. 행 복제와 테이블 복사가 "Can't copy object value"로 실패했다 (작업 1056,
+ *   docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral, DBSAttributeKeyReader {
@@ -518,11 +520,11 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
             case SQLServerConstants.TYPE_UNIQUEIDENTIFIER:
                 return DBPDataKind.STRING;
 
+            case SQLServerConstants.TYPE_GEOMETRY:
             case SQLServerConstants.TYPE_GEOGRAPHY:
             case SQLServerConstants.TYPE_HIERARCHYID:
                 return DBPDataKind.BINARY;
 
-            case SQLServerConstants.TYPE_GEOMETRY:
             case SQLServerConstants.TYPE_SQL_VARIANT:
                 return DBPDataKind.OBJECT;
 
