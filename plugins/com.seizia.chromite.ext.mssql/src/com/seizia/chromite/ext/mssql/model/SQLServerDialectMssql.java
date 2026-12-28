@@ -87,6 +87,10 @@ import java.util.regex.Pattern;
  *   (task 1060, docs/chromite/sqlite-text-length.md).
  * - 2026-12-28 Chromite: {@link #readCommitMode}: a typed SET IMPLICIT_TRANSACTIONS or ANSI_DEFAULTS sets the commit mode of
  *   the window (task 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS").
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: types only the source has no longer change their values without a
+ *   message: arrays and rows were varchar(100), which made '?' of Korean text, bit strings float, timetz a date, Oracle XMLTYPE
+ *   garbled varbinary, and MySQL ENUM and SET nchar, which added spaces (task 903, docs/chromite/swing-data-transfer.md
+ *   "원본에만 있는 형식").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -381,6 +385,22 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
             case "blob":
                 // Oracle reports the LOB locator length (4000) as the BLOB length
                 return SQLServerConstants.TYPE_VARBINARY + MAX_LENGTH_MODIFIER;
+            case "xmltype":
+            case "sys.xmltype":
+                return SQLServerConstants.TYPE_XML;
+        }
+        String moneyModifiers = DBStructUtils.getMoneyModifiers(sourceTypedObject);
+        if (moneyModifiers != null) {
+            // PostgreSQL money holds a hundred times as much as the type of the same name here
+            return SQLServerConstants.TYPE_DECIMAL + moneyModifiers;
+        }
+        Integer textLength = DBStructUtils.getForeignTextLength(sourceTypedObject, targetTypeProvider);
+        if (textLength != null) {
+            // Digits only, but an array can hold any character
+            boolean bits = typeName.equals("bit") || typeName.equals("varbit");
+            return bits
+                ? SQLServerConstants.TYPE_VARCHAR + (textLength > 0 && textLength <= MAX_CHAR_LENGTH ? "(" + textLength + ")" : MAX_LENGTH_MODIFIER)
+                : SQLServerConstants.TYPE_NVARCHAR + (textLength > 0 && textLength <= MAX_NCHAR_LENGTH ? "(" + textLength + ")" : MAX_LENGTH_MODIFIER);
         }
         if (typeID == Types.CLOB || typeID == Types.NCLOB) {
             return SQLServerConstants.TYPE_NVARCHAR + MAX_LENGTH_MODIFIER;
@@ -402,9 +422,10 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
             return SQLServerConstants.TYPE_VARBINARY + MAX_LENGTH_MODIFIER;
         }
         if (sourceTypedObject.getDataKind() == DBPDataKind.STRING) {
-            boolean fixedLength = typeID == Types.CHAR || typeID == Types.NCHAR || typeID != Types.VARCHAR
+            boolean fixedLength = !DBStructUtils.isEnumOrSet(sourceTypedObject) && (
+                typeID == Types.CHAR || typeID == Types.NCHAR || typeID != Types.VARCHAR
                 && (typeName.equals(SQLServerConstants.TYPE_CHAR) || typeName.equals(SQLServerConstants.TYPE_NCHAR)
-                || typeName.equals("bpchar") || typeName.equals("character"));
+                || typeName.equals("bpchar") || typeName.equals("character")));
             long maxLength = sourceTypedObject.getMaxLength();
             if (maxLength > 0 && maxLength <= MAX_NCHAR_LENGTH) {
                 return (fixedLength ? SQLServerConstants.TYPE_NCHAR : SQLServerConstants.TYPE_NVARCHAR) + "(" + maxLength + ")";

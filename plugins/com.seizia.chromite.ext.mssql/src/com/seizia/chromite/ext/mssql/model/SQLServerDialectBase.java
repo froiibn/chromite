@@ -77,6 +77,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: {@link #isObjectNamePlain}: SQL Server의 이름은 대괄호나 큰따옴표로 시작하고 끝나도 그것이 이름의 글자다. Sybase,
  *   Babelfish와 예전 일반 드라이버의 연결은 확인하지 못해 그대로다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-28 Chromite: {@link #getColumnTypeModifiers}가 {@code xml}에 길이를 쓰지 않음. Oracle XMLTYPE 열을 옮길 때 원본의 길이가 붙은
+ *   {@code xml(2000)}을 서버가 거절했다 (작업 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -108,6 +110,7 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
         SQLServerConstants.TYPE_GEOMETRY,
         SQLServerConstants.TYPE_TIMESTAMP,
         SQLServerConstants.TYPE_IMAGE,
+        SQLServerConstants.TYPE_XML,
     };
 
     private static final String[] SQLSERVER_FUNCTIONS_DATETIME = new String[] {

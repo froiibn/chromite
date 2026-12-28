@@ -124,6 +124,9 @@ import java.util.Set;
  *   (defect 604, docs/chromite/schema-compare.md "뷰 바꾸기").
  * - 2026-12-28 Chromite: {@link #convertExternalDataType}: a text of SQLite becomes VARCHAR2 only when any text of its length
  *   fits the bytes of VARCHAR2 (task 1060, docs/chromite/sqlite-text-length.md).
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: types only the source has no longer change their values without a
+ *   message: SQL Server money was REAL, bit strings a number, timetz a date, H2 CLOB a BLOB, and MySQL ENUM and SET CHAR, which
+ *   added spaces (task 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -782,6 +785,19 @@ public class OracleSQLDialect extends JDBCSQLDialect
                 dataTypeModifies = String.valueOf(UUID_TEXT_LENGTH);
                 break;
         }
+        if (localDataType == null && !(sourceDialect instanceof OracleSQLDialect)) {
+            String moneyModifiers = DBStructUtils.getMoneyModifiers(sourceTypedObject);
+            Integer textLength = DBStructUtils.getForeignTextLength(sourceTypedObject, targetTypeProvider);
+            if (moneyModifiers != null) {
+                localDataType = OracleConstants.TYPE_NUMBER;
+                dataTypeModifies = moneyModifiers.substring(1, moneyModifiers.length() - 1);
+            } else if (textLength != null && textLength > 0 && textLength <= maxVarchar2Length) {
+                localDataType = OracleConstants.TYPE_NAME_VARCHAR2;
+                dataTypeModifies = textLength + " " + OracleTableColumn.CHAR_LENGTH_SEMANTICS;
+            } else if (textLength != null || sourceTypedObject.getTypeID() == Types.CLOB) {
+                localDataType = OracleConstants.TYPE_CLOB;
+            }
+        }
         if (localDataType == null && DBStructUtils.isTimestampWithTimeZone(sourceTypedObject)) {
             // timestamptz, datetimeoffset: TIMESTAMP would drop the offset
             localDataType = TYPE_NAME_TIMESTAMP_WITH_TIME_ZONE;
@@ -812,7 +828,8 @@ public class OracleSQLDialect extends JDBCSQLDialect
                 // NLS_LENGTH_SEMANTICS = BYTE (100 Korean characters need 300 bytes in AL32UTF8, ORA-12899).
                 // VARCHAR2 rather than VARCHAR, which Oracle does not recommend.
                 int typeID = sourceTypedObject.getTypeID();
-                localDataType = typeID == Types.CHAR || typeID == Types.NCHAR ? TYPE_NAME_CHAR : OracleConstants.TYPE_NAME_VARCHAR2;
+                localDataType = (typeID == Types.CHAR || typeID == Types.NCHAR) && !DBStructUtils.isEnumOrSet(sourceTypedObject)
+                    ? TYPE_NAME_CHAR : OracleConstants.TYPE_NAME_VARCHAR2;
                 dataTypeModifies = maxLength + " " + OracleTableColumn.CHAR_LENGTH_SEMANTICS;
             }
         }

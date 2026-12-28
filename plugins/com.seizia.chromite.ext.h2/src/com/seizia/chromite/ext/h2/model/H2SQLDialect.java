@@ -20,6 +20,8 @@ package com.seizia.chromite.ext.h2.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.generic.model.GenericSQLDialect;
+import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
@@ -30,8 +32,11 @@ import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLScriptVariableScope;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.model.struct.DBStructUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.Types;
+import java.util.Locale;
 
 /**
  * H2 dialect
@@ -41,11 +46,17 @@ import java.sql.Types;
  *   (작업 991, docs/chromite/swing-result-generate-sql.md "H2의 이진 값")
  * - 2026-12-28 Chromite: 다른 DB의 긴 글자·이진 열(MySQL MEDIUMTEXT, LONGBLOB 등)을 CLOB·BLOB으로 만듦. {@code VARCHAR(4294967295)}처럼
  *   H2가 받지 않는 길이가 되었다 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
+ * - 2026-12-28 Chromite: 다른 DB에만 있는 형식의 값이 말없이 바뀌지 않게 함. Oracle DATE는 시각을, TIME은 소수 초를, timestamptz는 시간대를
+ *   잃고, 비트열은 수가 되고, ENUM과 SET에는 빈칸이 붙었다. XML과 JSON은 이진 열이 되었다 (작업 903, docs/chromite/swing-data-transfer.md
+ *   "원본에만 있는 형식")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
     // The longest VARCHAR and VARBINARY of every H2 2.x (https://www.h2database.com/html/datatypes.html); they are kept in memory
     private static final long MAX_VARYING_LENGTH = 1048576;
+    // More characters than a value of any other database here has
+    private static final int MAX_TEXT_LENGTH = 1073741823;
+    private static final String TYPE_TIME = "TIME";
 
     @NotNull
     @Override
@@ -80,9 +91,13 @@ public class H2SQLDialect extends GenericSQLDialect {
         @Nullable DBPDataTypeProvider targetTypeProvider
     ) {
         String converted = super.convertExternalDataType(sourceDialect, sourceTypedObject, targetTypeProvider);
-        long maxLength = sourceTypedObject.getMaxLength();
-        if (converted != null || sourceDialect instanceof H2SQLDialect || targetTypeProvider == null || maxLength <= MAX_VARYING_LENGTH) {
+        if (converted != null || sourceDialect instanceof H2SQLDialect || targetTypeProvider == null) {
             return converted;
+        }
+        String foreignType = getTypeOfForeignType(sourceTypedObject, targetTypeProvider);
+        long maxLength = sourceTypedObject.getMaxLength();
+        if (foreignType != null || maxLength <= MAX_VARYING_LENGTH) {
+            return foreignType;
         }
         String typeName = switch (sourceTypedObject.getDataKind()) {
             case STRING -> getLocalTypeName(targetTypeProvider, "CHARACTER LARGE OBJECT", "CLOB");
@@ -98,6 +113,72 @@ public class H2SQLDialect extends GenericSQLDialect {
         };
         // With the length the table's own statement writes: Schema Compare would show the new column as different otherwise
         return typeName == null || maxLength >= Integer.MAX_VALUE ? typeName : typeName + "(" + maxLength + ")";
+    }
+
+    /**
+     * The type for a type whose values the type of the same name or kind would change without a message.
+     */
+    @Nullable
+    private static String getTypeOfForeignType(@NotNull DBSTypedObject source, @NotNull DBPDataTypeProvider targetTypeProvider) {
+        String moneyModifiers = DBStructUtils.getMoneyModifiers(source);
+        if (moneyModifiers != null) {
+            return addModifiers(getLocalTypeName(targetTypeProvider, "NUMERIC", "DECIMAL"), moneyModifiers);
+        }
+        Integer textLength = DBStructUtils.getForeignTextLength(source, targetTypeProvider);
+        if (textLength != null) {
+            return textLength > 0 && textLength <= MAX_VARYING_LENGTH
+                ? addModifiers(getLocalTypeName(targetTypeProvider, "CHARACTER VARYING", "VARCHAR"), "(" + textLength + ")")
+                : getLongTextType(source, targetTypeProvider);
+        }
+        if (DBStructUtils.isEnumOrSet(source) && source.getMaxLength() > 0) {
+            return addModifiers(getLocalTypeName(targetTypeProvider, "CHARACTER VARYING", "VARCHAR"), "(" + source.getMaxLength() + ")");
+        }
+        String typeName = CommonUtils.notEmpty(source.getTypeName()).toLowerCase(Locale.ENGLISH);
+        if (source.getDataKind() == DBPDataKind.CONTENT && source.getMaxLength() <= MAX_VARYING_LENGTH && (
+            source.getTypeID() == Types.CLOB || source.getTypeID() == Types.NCLOB || source.getTypeID() == Types.SQLXML ||
+            typeName.equals("json") || typeName.equals("jsonb"))
+        ) {
+            return getLongTextType(source, targetTypeProvider);
+        }
+        if (source.getTypeID() == Types.TIME) {
+            // TIME without a precision rounds to seconds
+            return addModifiers(getLocalTypeName(targetTypeProvider, TYPE_TIME), "(6)");
+        }
+        if (typeName.equals("date") && source.getTypeID() == Types.TIMESTAMP) {
+            // Oracle DATE has a time
+            return getLocalTypeName(targetTypeProvider, "TIMESTAMP");
+        }
+        return DBStructUtils.isTimestampWithTimeZone(source) ? getLocalTypeName(targetTypeProvider, "TIMESTAMP WITH TIME ZONE") : null;
+    }
+
+    /**
+     * A CLOB for every value of the source. The statement for a new table adds the length of the source's column to a type
+     * without one, and that isn't the length of the text: 8200 for an Oracle JSON, 1 for an object type.
+     */
+    @Nullable
+    private static String getLongTextType(@NotNull DBSTypedObject source, @NotNull DBPDataTypeProvider targetTypeProvider) {
+        String typeName = getLocalTypeName(targetTypeProvider, "CHARACTER LARGE OBJECT", "CLOB");
+        return source.getMaxLength() > 0 ? addModifiers(typeName, "(" + MAX_TEXT_LENGTH + ")") : typeName;
+    }
+
+    @Override
+    public String getColumnTypeModifiers(
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBSTypedObject column,
+        @NotNull String typeName,
+        @NotNull DBPDataKind dataKind
+    ) {
+        if (typeName.equalsIgnoreCase(TYPE_TIME)) {
+            // H2 gives the digits of a column's seconds as its scale, a type text TIME(6) sets the precision only
+            int digits = CommonUtils.toInt(column.getScale() == null ? column.getPrecision() : column.getScale());
+            return digits > 0 ? "(" + digits + ")" : null;
+        }
+        return super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
+    }
+
+    @Nullable
+    private static String addModifiers(@Nullable String typeName, @NotNull String modifiers) {
+        return typeName == null ? null : typeName + modifiers;
     }
 
     /**
