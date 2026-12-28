@@ -156,6 +156,8 @@ import java.util.Set;
  *   ({@link #checkExport}) (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  * - 2026-12-29 확인 요청의 이름과 경로에 줄 바꿈이 있으면 거절하고, {@code exportData}의 파일을 SQL 위에 적음 (작업 1124, docs/chromite/ai-agent.md
  *   "확인 요청의 줄")
+ * - 2026-12-28 {@code copyTable}이 여러 비트의 열을 숫자 열에 그 비트의 수로 넣음: 1010이 십진수 1010이 되었다 (작업 1115,
+ *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -773,6 +775,8 @@ public class TransferTools extends AgentTool
         Set<Integer> paddedColumns = new HashSet<>();
         // The geometries of MySQL and MariaDB
         Set<Integer> spatialColumns = new HashSet<>();
+        // The columns whose texts are bits: only the source tells them from digits
+        Set<Integer> bitColumns = new HashSet<>();
         boolean[] truncated = new boolean[1];
         AgentSql.run(context.getMonitor(), source, AgentArgs.getString(args, "sourceDatabase"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName sourceQName = AgentNames.resolve(connection, sourceFamily, sourceTable);
@@ -796,6 +800,9 @@ public class TransferTools extends AgentTool
                         if ((sourceFamily == DbFamily.MYSQL || sourceFamily == DbFamily.MARIADB)
                             && MySQLUtils.isSpatialDataType(CommonUtils.notEmpty(meta.getColumnTypeName(i)))) {
                             spatialColumns.add(i - 1);
+                        }
+                        if (AgentValues.isBitString(meta, i, sourceFamily)) {
+                            bitColumns.add(i - 1);
                         }
                         createColumns.add(DBUtils.getQuotedIdentifier(targetDs, meta.getColumnName(i)) + " " +
                             (declaredType != null ? declaredType : targetType(meta, i, sourceFamily, targetFamily)) +
@@ -862,6 +869,11 @@ public class TransferTools extends AgentTool
                         if (rows.get(r).get(i) instanceof byte[] bytes) {
                             rows.get(r).set(i, AgentValues.getSpatialText(bytes, column, spatial, r + 1));
                         }
+                    }
+                }
+                for (int column : bitColumns) {
+                    if (AgentValues.isNumber(columns.type(targetColumns.get(column)).jdbcType())) {
+                        rows.forEach(row -> row.set(column, AgentValues.getNumberOfBits(row.get(column))));
                     }
                 }
                 return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, name, columns, targetColumns, rows, paddedColumns, false);

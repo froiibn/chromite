@@ -158,6 +158,8 @@ import java.util.regex.Pattern;
  *   {@link MySQLWriteCheck}가 거절한다 (작업 1113, docs/chromite/mysql-zero-dates.md)
  * - 2026-12-28 SQL Server {@code datetimeoffset}에 주는 오프셋 없는 글도 앱의 시간대로 읽음: 서버가 +00:00으로 읽었다. 두 번 있는 시각은
  *   앞의 순간 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
+ * - 2026-12-28 {@code copyTable}이 숫자 열에 넣을 비트의 수({@link #getNumberOfBits}). Oracle의 {@code BINARY_FLOAT},
+ *   {@code BINARY_DOUBLE}도 숫자 열로 봄 (작업 1115, docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
 final class AgentValues {
 
@@ -748,12 +750,34 @@ final class AgentValues {
         };
     }
 
-    private static boolean isNumber(int sqlType) {
+    static boolean isNumber(int sqlType) {
         return switch (sqlType) {
             case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT, Types.DECIMAL, Types.NUMERIC, Types.REAL, Types.FLOAT,
-                Types.DOUBLE -> true;
+                Types.DOUBLE, AgentJson.ORACLE_BINARY_FLOAT, AgentJson.ORACLE_BINARY_DOUBLE -> true;
             default -> false;
         };
+    }
+
+    /**
+     * Whether a column of a result holds several bits, or one of PostgreSQL. The server names a domain by its base type here.
+     */
+    static boolean isBitString(@NotNull ResultSetMetaData meta, int column, @NotNull DbFamily family) throws SQLException {
+        return family == DbFamily.POSTGRESQL
+            ? getPostgreType(meta, column) == Types.BIT
+            : meta.getColumnType(column) == Types.BIT && meta.getPrecision(column) > 1;
+    }
+
+    /**
+     * The unsigned number that the bits of a column are, for a column of numbers. As a text, 1010 would be a decimal number.
+     *
+     * @param bits as {@link AgentJson#readObject} gives them: a text of 0 and 1, or bytes
+     */
+    @Nullable
+    static Object getNumberOfBits(@Nullable Object bits) {
+        if (bits instanceof byte[] bytes) {
+            return new BigDecimal(new BigInteger(1, bytes));
+        }
+        return bits instanceof String text && !text.isEmpty() ? new BigDecimal(new BigInteger(text, 2)) : bits;
     }
 
     /**
