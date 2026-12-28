@@ -69,7 +69,7 @@ import java.util.stream.Collectors;
  * ({@link SQLiteTableColumnManager}).
  * <p>
  * 다른 SQLite DB의 테이블을 본뜬 새 테이블({@link #OPTION_STORAGE_SOURCE}, 스키마 비교)도 같은 까닭으로 그 테이블의 저장된 글로 만든다. 그 DB에
- * 만들 수 없는 외래 키와 정렬 규칙만 글에서 뺀다. 가상 테이블은 모듈이 있어야 하고 그 내부 테이블은 가상 테이블이 만들므로 문장 대신 주석을 쓴다.
+ * 만들 수 없는 외래 키와 정렬 규칙만 글에서 뺀다. 가상 테이블은 모듈이 있어야 하므로 문장 대신 주석을 쓴다.
  * <p>
  * 변경 이력:
  * - 2026-12-16 테이블 다시 만들기를 모델의 DDL 대신 저장된 CREATE TABLE 글로 하고 인덱스·트리거·AUTOINCREMENT 값을 다시 만듦, 외래 키 검사가
@@ -81,9 +81,6 @@ import java.util.stream.Collectors;
 public class SQLiteTableManager extends GenericTableManager implements DBEObjectRenamer<GenericTableBase> {
 
     private static final Log log = Log.getLog(SQLiteTableManager.class);
-
-    // The type of the internal tables of a virtual table in pragma_table_list, which SQLite has since 3.37
-    private static final String TABLE_TYPE_SHADOW = "shadow";
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
         SQLiteTableColumn.class,
@@ -126,17 +123,10 @@ public class SQLiteTableManager extends GenericTableManager implements DBEObject
         }
         GenericTableBase table = command.getObject();
         String definition = null;
-        boolean shadow = false;
         try {
             definition = readStoredDefinition(monitor, source);
-            shadow = isShadowTable(monitor, source);
         } catch (DBException e) {
             log.debug("Can't read the stored definition of " + source.getName(), e);
-        }
-        if (shadow) {
-            actions.add(new SQLDatabasePersistActionComment(table.getDataSource(),
-                NLS.bind(SQLiteMessages.table_shadow_not_created, table.getName())));
-            return;
         }
         if (definition != null && SQLiteTableDefinition.isVirtualTable(definition)) {
             actions.add(new SQLDatabasePersistActionComment(table.getDataSource(),
@@ -213,7 +203,7 @@ public class SQLiteTableManager extends GenericTableManager implements DBEObject
     }
 
     /**
-     * The internal tables of a virtual table go with it, which may have been dropped before in the same script.
+     * The internal tables of a virtual table go with it, which may have been deleted before in the same step.
      */
     @Override
     protected void addObjectDeleteActions(
@@ -223,13 +213,7 @@ public class SQLiteTableManager extends GenericTableManager implements DBEObject
         @NotNull ObjectDeleteCommand command,
         @NotNull Map<String, Object> options
     ) {
-        boolean shadow = false;
-        try {
-            shadow = command.getObject() instanceof SQLiteTable table && isShadowTable(monitor, table);
-        } catch (DBException e) {
-            log.debug("Can't read the type of " + command.getObject().getName(), e);
-        }
-        if (shadow) {
+        if (command.getObject() instanceof SQLiteTable table && table.isShadowTable()) {
             actions.add(new SQLDatabasePersistAction(ModelMessages.model_jdbc_drop_table,
                 "DROP TABLE IF EXISTS " + DBUtils.getEntityScriptName(command.getObject(), options)));
         } else {
@@ -248,17 +232,6 @@ public class SQLiteTableManager extends GenericTableManager implements DBEObject
             String definition = JDBCUtils.queryString(session, "SELECT sql FROM " + schema + "sqlite_master" + condition, table.getName());
             return definition != null ? definition
                 : JDBCUtils.queryString(session, "SELECT sql FROM sqlite_temp_master" + condition, table.getName());
-        } catch (SQLException e) {
-            throw new DBDatabaseException(e, table.getDataSource());
-        }
-    }
-
-    private static boolean isShadowTable(@NotNull DBRProgressMonitor monitor, @NotNull SQLiteTable table) throws DBException {
-        if (!table.getDataSource().isServerVersionAtLeast(3, 37)) {
-            return false;
-        }
-        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read SQLite table type")) {
-            return TABLE_TYPE_SHADOW.equals(JDBCUtils.queryString(session, "SELECT type FROM pragma_table_list WHERE name = ?", table.getName()));
         } catch (SQLException e) {
             throw new DBDatabaseException(e, table.getDataSource());
         }

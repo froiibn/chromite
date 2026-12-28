@@ -1220,7 +1220,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 | 있는 테이블에 더하는 열 | 원본의 글에서 그 열의 정의. 키(PRIMARY KEY, UNIQUE, REFERENCES)는 빼고 전처럼 주석을 남긴다 |
 | 더하는 STORED 생성 열 | 주석. SQLite는 VIRTUAL 생성 열만 더한다 |
 | 가상 테이블(fts5, rtree 등) | 원본의 문장을 주석으로. 대상 연결에 모듈이 없을 수 있다 |
-| 가상 테이블의 내부 테이블 | 만들 때는 주석. 지울 때는 `DROP TABLE IF EXISTS`: 가상 테이블을 지우면 함께 없어진다 |
+| 가상 테이블의 내부 테이블 | 비교하지 않는다(아래 "SQLite 가상 테이블의 내부 테이블") |
 | 글을 읽을 수 없는 테이블·열 | 모델로 만들고 "저장된 정의를 읽을 수 없습니다" 주석 |
 
 - 구조: `SchemaScriptGenerator`가 원본을 `SQLTableManager.OPTION_STORAGE_SOURCE`(테이블)와 `SQLTableColumnManager.OPTION_SOURCE_COLUMN`(열)으로 준다. 글을 읽고 고치는 것은
@@ -1258,6 +1258,19 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 남은 것: `ON CONFLICT`, `DEFERRABLE`, 기본 키의 `DESC`, 가상 테이블의 인자만 다른 것은 나오지 않는다.
 - 확인: SQLite 3.54.1의 두 파일. 위의 것이 다른 테이블 9개가 모두 나오고, 쓴 모양만 다른 테이블 7개(따옴표 안의 괄호와 공백, 이름만 다른 CHECK, 열과 테이블로 자리만 다른 CHECK, 한글 이름)는 같다고
   나온다. PostgreSQL과 SQLite의 비교에는 이 차이가 없다.
+
+### SQLite 가상 테이블의 내부 테이블 (2026-12-28, 작업 1031)
+
+- 증상: 원본의 fts5 테이블이 `content = '…'`로 만들어져 `fx_content`가 없으면, 대상의 `fx_content`가 "대상에만 있음"으로 나왔다. 그것을 골라 스크립트를 실행하면 남아 있는 가상 테이블
+  `fx`를 읽을 수 없게 되고 그 데이터가 사라졌다.
+- 고침: 가상 테이블의 내부 테이블을 비교하지 않는다. SQLite가 가상 테이블과 함께 만들고 지우는 것이라 따로 옮길 것이 없다. 다른 종류의 DB와 비교할 때도 같다.
+- 내부 테이블인지는 SQLite가 답한다: `pragma_table_list`의 종류가 `shadow`다. 테이블 목록을 읽는 질의에서 함께 읽는다(`SQLiteTable.isShadowTable`). 이름만 비슷한 보통 테이블은 `shadow`가 아니므로 비교한다.
+- 모르는 경우: SQLite 3.37보다 앞의 버전에는 이 pragma가 없고, 가상 테이블의 모듈이 없는 연결은 `table`이라고 답한다. 그때는 내부 테이블도 보통 테이블처럼 나온다.
+- 탐색기에서 지울 때는 `DROP TABLE IF EXISTS`를 쓴다. 가상 테이블과 함께 골라 지우면 가상 테이블이 먼저 지워지며 함께 없어지기 때문이다.
+- 한쪽의 내부 테이블과 이름이 같은 보통 테이블이 다른 쪽에 있으면 그 테이블은 한쪽에만 있는 것으로 나온다. 원본에만 있으면 대상에서 그 이름을 쓸 수 없으므로 만들지 않고 주석을 쓴다.
+- 확인: SQLite 3.54.1의 두 파일. 원본의 `fx`가 `content = 'src'`이고 대상의 `fx`는 아닐 때 내부 테이블이 나오지 않고, 나온 스크립트를 실행한 뒤에도 `fx`가 읽힌다. fts5와 rtree의 내부 테이블이
+  나오지 않고, 이름이 `my_content`·`my_data`·`my_docsize`인 보통 테이블은 나온다. 모듈이 없는 가상 테이블 `v`의 `v_content`는 보통 테이블로 나온다. 가상 테이블과 내부 테이블을 함께 지우는
+  문장이 모두 실행된다. 3.37보다 앞의 버전은 실행해 보지 못했다(번들 드라이버의 SQLite가 3.54.1이다).
 
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
@@ -1543,3 +1556,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `ext.sqlite`·`cmp.simple`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·Cloudflare D1의 스키마 비교, SQLite 가상 테이블의 내부 테이블 지우기.
 - 2026-12-28 작업 960(`chromite/task-960c-sqlite-compare-notes`): 두 SQLite 테이블의 형식 길이, 생성 식, CHECK, STRICT·WITHOUT ROWID 차이를 보이고 주석으로 알림
   (위 "SQLite에서 알리기만 하는 차이"). `ext.sqlite`·`cmp.simple`·`ui.swing`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·Cloudflare D1의 스키마 비교.
+- 2026-12-28 작업 1031(`chromite/task-1031-sqlite-internal-tables`): SQLite 가상 테이블의 내부 테이블을 비교하지 않음(위 "SQLite 가상 테이블의 내부 테이블"). `ext.sqlite`·`cmp.simple`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·Cloudflare D1의 스키마 비교.

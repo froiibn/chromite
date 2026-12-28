@@ -269,6 +269,8 @@ import java.util.regex.Pattern;
  *   "직접 설정하세요" 주석을 쓰지 않음 (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
  * - 2026-12-28 CHECK, 테이블 옵션, 생성 식의 차이는 주석으로만 씀: SQLite의 ALTER TABLE로 바꾸지 않는다 (작업 960,
  *   docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
+ * - 2026-12-28 대상에서 가상 테이블의 내부 테이블이 쓰는 이름의 테이블은 주석만 씀: 비교가 내부 테이블을 빼므로 원본에만 있는 것으로 나온다
+ *   (작업 1031, docs/chromite/schema-compare.md "SQLite 가상 테이블의 내부 테이블")
  */
 public final class SchemaScriptGenerator {
 
@@ -1026,6 +1028,12 @@ public final class SchemaScriptGenerator {
     private void createTable(@NotNull DBSEntity sourceTable) throws DBException {
         DBSObjectContainer target = result.getTarget();
         String tableName = names.getTargetName(sourceTable.getName());
+        DBSObject existing = target.getChild(monitor, tableName);
+        if (existing != null && SchemaComparer.isShadowTable(monitor, existing)) {
+            // The compare leaves it out, so the source's table looks missing
+            createTables.add(comment(NLS.bind(SchemaCompareMessages.script_table_name_internal, getFullName(sourceTable))));
+            return;
+        }
         Class<? extends DBSObject> tableClass = target.getPrimaryChildType(monitor);
         SQLObjectEditor<DBSEntity, DBSObject> tableManager = tableClass == null ? null : getManager(tableClass, SQLObjectEditor.class);
         SQLObjectEditor<DBSEntityAttribute, DBSEntity> columnManager = tableClass == null ? null : getColumnManager(tableClass);
