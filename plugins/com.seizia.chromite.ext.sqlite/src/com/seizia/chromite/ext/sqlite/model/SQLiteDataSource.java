@@ -73,6 +73,7 @@ import java.util.Set;
  *   docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  * - 2026-12-27 {@link #discoverErrorType}: 고유 키 위반은 확장 오류 코드로 앎. 오류 번호 19는 CHECK, NOT NULL, 외래 키 위반에도 온다
  *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-28 {@link #getDateSetting}: 드라이버가 날짜를 쓰는 방법을 사용자가 정했는지 (작업 1017, docs/chromite/sqlite-date-text.md)
  */
 public class SQLiteDataSource extends GenericDataSource {
 
@@ -94,7 +95,14 @@ public class SQLiteDataSource extends GenericDataSource {
         "SQLITE_CONSTRAINT_UNIQUE"
     );
 
+    /** How the driver writes dates: its settings that the user may set */
+    public static final String SETTING_DATE_CLASS = "date_class";
+    public static final String SETTING_DATE_PRECISION = "date_precision";
+    public static final String SETTING_DATE_STRING_FORMAT = "date_string_format";
+
     private SQLiteExtensionLoading extensionLoading;
+    // No initial value: it would replace the one of the first connection, which the superclass constructor opens
+    private volatile Map<String, String> dateSettings;
 
     public SQLiteDataSource(
         @NotNull DBRProgressMonitor monitor,
@@ -221,6 +229,11 @@ public class SQLiteDataSource extends GenericDataSource {
         @Nullable String url,
         @NotNull Properties connectProps
     ) throws DBCException {
+        Map<String, String> dates = new HashMap<>();
+        for (String name : new String[]{SETTING_DATE_CLASS, SETTING_DATE_PRECISION, SETTING_DATE_STRING_FORMAT}) {
+            dates.put(name, SQLiteExtensionLoading.getDriverSetting(url, connectProps, name));
+        }
+        dateSettings = dates;
         SQLiteExtensionSettings settings = SQLiteExtensionSettings.capture(getContainer(), url, connectProps);
         var application = DBWorkbench.getPlatform().getApplication();
         if (settings.enabled() && (application.isHeadlessMode() || application.isMultiuser())) {
@@ -230,6 +243,16 @@ public class SQLiteDataSource extends GenericDataSource {
             SQLiteExtensionConfirmation confirmation = DBWorkbench.getService(SQLiteExtensionConfirmation.class);
             return confirmation != null && confirmation.confirmExtensionLoading(settings, true);
         });
+    }
+
+    /**
+     * One of the driver's date settings of the last connection, null if the user did not set it: in the connection, in the driver
+     * or in the URL.
+     */
+    @Nullable
+    public String getDateSetting(@NotNull String name) {
+        Map<String, String> settings = dateSettings;
+        return settings == null ? null : settings.get(name);
     }
 
     @NotNull

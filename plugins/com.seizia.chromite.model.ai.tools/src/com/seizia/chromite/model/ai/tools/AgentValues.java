@@ -30,6 +30,7 @@ import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.sqlite.SQLiteUtils;
 import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
@@ -121,6 +122,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  * - 2026-12-28 열이 정해지지 않은 날짜 매개변수를 묶음({@link #bindDate}): Oracle에 {@code LocalDate}는 정오로, {@code LocalDateTime}은
  *   같은 시각과 다른 값으로 가서 {@code runLibraryQuery}가 행을 찾지 못했다 (작업 1008, docs/chromite/missing-times.md)
+ * - 2026-12-28 {@link #bindDate}가 SQLite에 {@code T} 대신 빈칸이 든 글을 보냄: 앱과 SQLite가 쓴 시각을 찾지 못했다 (작업 1017,
+ *   docs/chromite/sqlite-date-text.md "쿼리의 날짜 매개변수")
  */
 final class AgentValues {
 
@@ -730,9 +733,12 @@ final class AgentValues {
         @NotNull PreparedStatement statement,
         int index,
         @NotNull Temporal value,
-        @NotNull DbFamily family
+        @NotNull DBPDataSourceContainer container
     ) throws SQLException {
-        if (family == DbFamily.ORACLE) {
+        DbFamily family = DbFamily.of(container);
+        if (container.getDataSource() instanceof SQLiteDataSource sqlite) {
+            statement.setObject(index, SQLiteUtils.getParameterValue(sqlite, value));
+        } else if (family == DbFamily.ORACLE) {
             if (value instanceof LocalDate date) {
                 // The driver sends a LocalDate as noon of its day
                 checkOracleDate(date.atStartOfDay());

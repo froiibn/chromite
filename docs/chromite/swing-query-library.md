@@ -901,3 +901,4 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
 - 2026-12-26 작업 742(`chromite/task-742-script-task-database`): 세션을 머리말 DB로 옮기고 확인하는 코드를 `SessionPlace`로 옮겨 SQL 스크립트 작업과 함께 씀. 동작은 같다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 세이브포인트가 없는 서버의 열린 트랜잭션에서는 매개변수의 형식을 묻지 않음(작업 764, `chromite/task-764-no-savepoint-servers`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 앱의 시간대에 없는 시각과 1582년에 건너뛴 날짜를 옮기지 않고 바인딩함(작업 1008, [missing-times.md](missing-times.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 SQLite의 날짜 매개변수를 밀리초 대신 글로 보냄(작업 1017, [sqlite-date-text.md](sqlite-date-text.md) "쿼리의 날짜 매개변수"). 회귀 테스트는 실행하지 않았다.

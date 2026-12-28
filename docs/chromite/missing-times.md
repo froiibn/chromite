@@ -98,7 +98,7 @@ SQLite는 날짜를 글로 담으므로 모든 시각이 그대로 간다. CSV�
 | Oracle 시간대가 있는 `TIMESTAMP` | 서버가 거절(ORA-01878) | 거절 |
 
 - SQL Server에는 1582년 10월을 글로 보내므로, 그 값을 `DATEADD`에 바로 넣거나 `datetime` 열과 비교하면 서버가 오류를 낸다. `CAST(:ts AS datetime2)`로 쓰면 된다.
-- SQLite에는 날짜 형식이 없다. 앱은 모든 날짜를 밀리초로 보내므로 02:30은 03:30과 같은 순간이다.
+- SQLite에는 글로 보내므로 그대로다. 드라이버 속성 `date_class`를 정한 연결에서는 03:30과 `10-20`이 된다([sqlite-date-text.md](sqlite-date-text.md)).
 - Oracle 드라이버는 `LocalDate`를 그날 정오로 보내고, `LocalDateTime`은 소수 초가 없어도 같은 시각과 다르게 비교되는 값으로 보낸다. 그래서 Agent는 Oracle에 `setDate`와 UTC 달력의 `setTimestamp`를 쓴다.
 
 ## 파일로 내보내기

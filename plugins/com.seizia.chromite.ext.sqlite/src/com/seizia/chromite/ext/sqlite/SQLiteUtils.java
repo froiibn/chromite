@@ -26,6 +26,7 @@ import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
 import com.seizia.chromite.ext.generic.model.GenericTableForeignKey;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.ext.sqlite.model.SQLiteObjectType;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTable;
 import com.seizia.chromite.ext.sqlite.edit.SQLiteTableManager;
@@ -46,12 +47,13 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
+import java.text.SimpleDateFormat;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
@@ -59,6 +61,8 @@ import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.util.Date;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * SQLiteUtils
@@ -74,14 +78,18 @@ import java.util.Locale;
  * - 2026-12-20 {@link #readMasterDefinition}: 읽기 오류를 올리고, 이름으로 찾은 개체의 행이 없으면 "definition not found" 오류
  *   (결함 541, docs/chromite/table-ddl-read-errors.md "SQLite 정의")
  * - 2026-12-28 {@link #getStoredDate}: 날짜와 시각을 SQLite의 글로, 밀리초가 든 열에는 밀리초로 씀 (작업 969, docs/chromite/sqlite-date-text.md)
+ * - 2026-12-28 {@link #getParameterValue}, {@link #getDateLiteral}: 쿼리의 날짜 매개변수. 드라이버의 날짜 설정은 드라이버 자체의 속성과 URL에
+ *   적은 것도 봄. 드라이버에 맡기는 {@code java.time}의 시각은 그 시각 그대로 줌: 옛 날짜가 지방시의 차이만큼 옮겨졌다
+ *   (작업 1017, 같은 문서 "쿼리의 날짜 매개변수")
  */
 public class SQLiteUtils {
 
     public static final CompositeObjectId DRIVER_REFERENCE = new CompositeObjectId("sqlite", "sqlite_jdbc");
     // SQLite reserves names with this prefix (any letter case) for its own objects
     private static final String INTERNAL_NAME_PREFIX = "sqlite_";
-    // Whether the driver writes dates as numbers or texts
-    private static final String PROP_DATE_CLASS = "date_class";
+    private static final String DEFAULT_DATE_STRING_FORMAT = "yyyy-MM-dd HH:mm:ss.SSS";
+    // Quoted text, and the letters that the driver's formatter writes in another way than SimpleDateFormat
+    private static final Pattern DRIVER_DATE_LETTERS = Pattern.compile("'[^']*'|(?<!y)(?:y|yyy)(?!y)|Z{2,}");
     // Rows read to find how a column stores its dates: a column of many NULLs must not cost a scan of a large table
     private static final int DATE_SAMPLE_ROWS = 100_000;
     private static final DateTimeFormatter DATE_TIME_FORMAT = new DateTimeFormatterBuilder()
@@ -202,7 +210,7 @@ public class SQLiteUtils {
         @NotNull String quotedTable,
         @NotNull String quotedColumn
     ) throws SQLException {
-        if (dataSource.getContainer().getConnectionConfiguration().getProperty(PROP_DATE_CLASS) != null) {
+        if (dataSource instanceof SQLiteDataSource sqlite && isDateClassSet(sqlite)) {
             return true;
         }
         try (Statement statement = connection.createStatement();
@@ -231,10 +239,60 @@ public class SQLiteUtils {
             case LocalDateTime dateTime -> dateTime;
             case null, default -> null;
         };
-        OffsetDateTime time = local != null ? local.atZone(ZoneId.systemDefault()).toOffsetDateTime()
-            : value instanceof ZonedDateTime zoned ? zoned.toOffsetDateTime()
+        if (local != null) {
+            return Timestamp.valueOf(local);
+        }
+        OffsetDateTime time = value instanceof ZonedDateTime zoned ? zoned.toOffsetDateTime()
             : value instanceof OffsetDateTime offset ? offset : null;
         return time == null ? value : DateTimeDataFormatter.toTimestamp(time);
+    }
+
+    /**
+     * What to give the driver for a date parameter of a query. A parameter names no column, so nothing says how its dates are
+     * stored: it is the text of SQLite's own functions, unless the user has set how the driver writes dates.
+     *
+     * @return the value itself if it is no date or time
+     */
+    @Nullable
+    public static Object getParameterValue(@NotNull SQLiteDataSource dataSource, @Nullable Object value) {
+        return getStoredDate(value, isDateClassSet(dataSource));
+    }
+
+    /**
+     * The value that the driver binds for {@link #getParameterValue}, as SQL.
+     */
+    @NotNull
+    public static String getDateLiteral(@NotNull SQLiteDataSource dataSource, @NotNull Object date) {
+        Object value = getParameterValue(dataSource, date);
+        if (!(value instanceof Date driverDate)) {
+            return "'" + value + "'";
+        }
+        long millis = driverDate.getTime();
+        return switch (CommonUtils.notEmpty(dataSource.getDateSetting(SQLiteDataSource.SETTING_DATE_CLASS)).toUpperCase(Locale.ROOT)) {
+            case "TEXT" -> {
+                String pattern = dataSource.getDateSetting(SQLiteDataSource.SETTING_DATE_STRING_FORMAT);
+                yield "'" + formatDriverDate(pattern == null ? DEFAULT_DATE_STRING_FORMAT : pattern, driverDate).replace("'", "''") + "'";
+            }
+            // The driver's own sum: a number of fifteen digits could be another one
+            case "REAL" -> "(" + millis + " / 86400000.0 + 2440587.5)";
+            default -> "(" + (
+                "SECONDS".equalsIgnoreCase(dataSource.getDateSetting(SQLiteDataSource.SETTING_DATE_PRECISION)) ? millis / 1000 : millis) + ")";
+        };
+    }
+
+    @NotNull
+    private static String formatDriverDate(@NotNull String pattern, @NotNull Date date) {
+        String javaPattern = DRIVER_DATE_LETTERS.matcher(pattern).replaceAll(match -> switch (match.group().charAt(0)) {
+            case 'y' -> "yyyy";
+            // XXX writes Z for UTC
+            case 'Z' -> new SimpleDateFormat("XXX").format(date).replace("Z", "+00:00");
+            default -> Matcher.quoteReplacement(match.group());
+        });
+        return new SimpleDateFormat(javaPattern).format(date);
+    }
+
+    private static boolean isDateClassSet(@NotNull SQLiteDataSource dataSource) {
+        return dataSource.getDateSetting(SQLiteDataSource.SETTING_DATE_CLASS) != null;
     }
 
     /**
