@@ -35,9 +35,11 @@ import com.seizia.chromite.model.stm.STMTreeTermErrorNode;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -79,6 +81,10 @@ import java.util.Set;
  *     ({@code SELECT l.| FROM t l}, {@code DELETE FROM t WHERE |}에 열이 없음). 그래서 {@link #findInnerStatement}는 커서 앞뒤의
  *     {@code ;}(본문의 첫 문장은 {@code BEGIN}) 사이만 떼어, 밖에 쓴 문장과 같은 제안을 얻는다. 배치가 있는 방언(SQL Server, Sybase)에서는 빈 줄도
  *     그 경계다: T-SQL 본문은 {@code ;} 없이 빈 줄로 문장을 나누는 일이 흔하고, 파서는 본문의 빈 줄에서 끊지 않는다. 실행은 문장 전체를 보낸다.</li>
+ *     <li>T-SQL 모듈은 이름을 얻으려고 전체를 읽지 않는다: 문법이 긴 본문을 읽는 데 몇 초가 들고, {@code BEGIN} 없는 본문에서는 이름을 읽지도
+ *     못한다. 매개변수는 머리에서({@link #findHeading}), 변수는 앞의 {@code DECLARE}에서 얻어 둘 다 스크립트의 {@code DECLARE}처럼 읽게 한다.
+ *     {@code ;} 없이 이어 쓴 문장과 {@code FROM} 뒤의 테이블 변수는 문법이 블록 안에서만 읽으므로 앞의 {@code DECLARE}와 떼어 낸 문장을 블록으로
+ *     만들어 한 번 더 읽는다({@link #asBlock}).</li>
  *     <li>커서가 블록 밖이면 아무것도 하지 않는다(일반 SQL과 다른 방언은 전과 같음). 알 수 없는 구조(복합 트리거)도 전과 같이 둔다.</li>
  * </ul>
  *
@@ -90,6 +96,9 @@ import java.util.Set;
  *   한 줄 본문에서 열 제안이 사라졌다 (작업 878, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  * - 2026-12-28 {@link #findInnerStatement}: 배치가 있는 방언에서는 빈 줄에서도 끊고, 본문의 첫 문장은 머리와 함께 뗌. 커서 문장이 언제나 모듈 전체가
  *   되면서 {@code ;} 없이 빈 줄로 나눈 본문에서 제안이 사라졌다 (작업 963, docs/chromite/swing-sql-completion.md "본문 안의 문장")
+ * - 2026-12-29 {@link #findHeading}, {@link #asBlock}: 2,000줄 T-SQL 본문의 완성에 4~8초가 들어, 모듈 전체 대신 머리와 {@code DECLARE}와
+ *   커서의 문장만 읽게 함. 본문의 첫 문장은 머리 뒤에서 시작한다. MariaDB의 {@code BEGIN NOT ATOMIC} 뒤도 본문의 시작이다
+ *   (작업 984, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlProceduralBlockText {
 
@@ -144,6 +153,21 @@ final class SqlProceduralBlockText {
     private static final String CLOSE_DECLARATIONS = "BEGIN NULL; END;";
     // The words after BEGIN that belong to it, not to the first statement of the body
     private static final Set<String> BEGIN_SUFFIXES = Set.of("ATOMIC", "TRY", "CATCH", "TRAN", "TRANSACTION");
+    private static final String WORD_NOT = "NOT";
+    // The words after a BEGIN that END does not close (T-SQL)
+    private static final Set<String> BEGIN_WITHOUT_END = Set.of("TRAN", "TRANSACTION", "DISTRIBUTED", "CONVERSATION", "DIALOG");
+    private static final Set<String> BLOCK_END_SUFFIXES = Set.of("TRY", "CATCH");
+    private static final String WORD_ELSE = "ELSE";
+    // The heading of a T-SQL module: CREATE, ALTER or CREATE OR ALTER, and what is defined
+    private static final Set<String> WORDS_DEFINE = Set.of(WORD_CREATE, "OR", "ALTER");
+    private static final Set<String> WORDS_ROUTINE = Set.of("PROC", SQLConstants.KEYWORD_PROCEDURE, SQLConstants.KEYWORD_FUNCTION);
+    private static final String WORD_TRIGGER = "TRIGGER";
+    private static final String WORD_RETURN = "RETURN";
+    // Before the AS of EXECUTE AS, which does not end a heading
+    private static final Set<String> WORDS_EXECUTE = Set.of("EXEC", "EXECUTE");
+    // What follows the type of a parameter
+    private static final Set<String> AFTER_PARAMETER_TYPE = Set.of(
+        "=", "NOT", "NULL", "VARYING", "OUT", "OUTPUT", "READONLY", "WITH", "FOR", SQLConstants.KEYWORD_AS);
     // The longest word read (NONEDITIONABLE): longer words are names, skipped without a copy
     private static final int MAX_KEYWORD_LENGTH = 14;
 
@@ -230,7 +254,7 @@ final class SqlProceduralBlockText {
      * The statement holding the caret inside the body of a routine, trigger or block: from the ";" or BEGIN before the caret
      * to the ";" after it. The statement itself when it has no body before the caret. In a dialect with batches the parser's
      * statement is the whole module, and its body often has no ";": where the settings let a blank line end a statement, it
-     * bounds the inner one too.
+     * bounds the inner one too, and the body's first statement starts after the heading.
      */
     @NotNull
     static InnerStatement findInnerStatement(@NotNull SQLParserContext context, @NotNull SQLQuery statement, int caret) {
@@ -256,7 +280,9 @@ final class SqlProceduralBlockText {
             ended = behind.startsWith(";") || blankLines && behind.indexOf('\n') != behind.lastIndexOf('\n');
             caret = statementEnd;
         }
-        int start = -1;
+        int headingEnd = batches ? findHeading(context, statement).end() : -1;
+        // With the caret in the heading, the statement is the heading with the first one of the body
+        int start = headingEnd <= caret ? headingEnd : -1;
         int end = -1;
         boolean closed = false;
         boolean afterBegin = false;
@@ -267,7 +293,7 @@ final class SqlProceduralBlockText {
         int declareStart = -1;
         List<SQLQuery> declarations = new ArrayList<>();
         try {
-            int offset = statement.getOffset();
+            int offset = Math.max(statement.getOffset(), start);
             while (offset < statementEnd && end < 0) {
                 ITypedRegion region = TextUtilities.getPartition(document, SQLParserPartitions.SQL_PARTITIONING, offset, false);
                 int regionEnd = Math.min(statementEnd, region.getOffset() + region.getLength());
@@ -310,11 +336,12 @@ final class SqlProceduralBlockText {
                             boolean begin = word.equals(SQLConstants.BLOCK_BEGIN);
                             inBlock |= begin;
                             // BEGIN as the first word may start a transaction
-                            begin &= wordStart > statement.getOffset();
+                            begin &= wordStart > statement.getOffset() || statement.isCompound();
                             if (begin || afterBegin && BEGIN_SUFFIXES.contains(word)) {
                                 newStart = i + 1;
                             }
-                            afterBegin = begin;
+                            // BEGIN NOT ATOMIC
+                            afterBegin = begin || afterBegin && word.equals(WORD_NOT);
                             if (batches && declareStart < 0 && word.equals(SQLConstants.KEYWORD_DECLARE)) {
                                 declareStart = wordStart;
                             }
@@ -358,6 +385,228 @@ final class SqlProceduralBlockText {
         SQLQuery query = new SQLQuery(context.getDataSource(), text.substring(start, end), start, end - start + (closed ? 1 : 0));
         query.setEndsWithDelimiter(closed);
         return new InnerStatement(query, inBlock, declarations);
+    }
+
+    /**
+     * The inner statement of a T-SQL block behind the statements that declare names before it, in a block of its own: only in
+     * a block does the grammar read statements without a ";" between them, and the whole module takes seconds for a long body.
+     * Each stands at its own offset with blanks between them. An END whose BEGIN is not in the text gets one in front, and the
+     * block stays open where more than its END follows.
+     */
+    @NotNull
+    static SQLQuery asBlock(@NotNull SQLParserContext context, @NotNull InnerStatement inner) {
+        SQLQuery query = Objects.requireNonNull(inner.query());
+        List<SQLQuery> parts = new ArrayList<>(inner.declarations());
+        parts.add(query);
+        int start = parts.getFirst().getOffset();
+        char[] chars = new char[query.getOffset() + query.getText().length() - start];
+        Arrays.fill(chars, ' ');
+        int blocks = 0;
+        int open = 0;
+        boolean closed = false;
+        String previous = "";
+        try {
+            for (SQLQuery part : parts) {
+                int partStart = part.getOffset() - start;
+                String text = part.getText();
+                text.getChars(0, text.length(), chars, partStart);
+                // Where an ELSE belongs to an IF before the text
+                boolean elseAhead = true;
+                Tokens tokens = new Tokens(context.getDocument(), part.getOffset(), part.getOffset() + text.length());
+                while (tokens.next()) {
+                    String word = tokens.word;
+                    closed = false;
+                    if (word.equals(SQLConstants.BLOCK_END)) {
+                        elseAhead = open == 0;
+                        if (open > 0) {
+                            open--;
+                        } else {
+                            blocks++;
+                            closed = true;
+                        }
+                    } else if (word.equals(SQLConstants.BLOCK_BEGIN) || word.equals(SQLConstants.KEYWORD_CASE)) {
+                        open++;
+                        elseAhead = false;
+                    } else if (elseAhead && word.equals(WORD_ELSE)) {
+                        Arrays.fill(chars, tokens.start - start, tokens.end - start, ' ');
+                        elseAhead = false;
+                    } else {
+                        if (previous.equals(SQLConstants.BLOCK_BEGIN) && BEGIN_WITHOUT_END.contains(word)) {
+                            open--;
+                        }
+                        elseAhead &= previous.equals(SQLConstants.BLOCK_END) && BLOCK_END_SUFFIXES.contains(word);
+                    }
+                    previous = word;
+                }
+            }
+        } catch (BadLocationException e) {
+            log.debug(e);
+        }
+        if (!closed) {
+            blocks++;
+        }
+        String begin = SQLConstants.BLOCK_BEGIN + ' ';
+        String before = begin.repeat(Math.min(blocks, start / begin.length()));
+        int blockStart = start - before.length();
+        SQLQuery block = new SQLQuery(
+            context.getDataSource(), before + new String(chars), blockStart, query.getOffset() + query.getLength() - blockStart);
+        block.setEndsWithDelimiter(query.isEndsWithDelimiter());
+        return block;
+    }
+
+    /**
+     * The heading of a T-SQL module.
+     *
+     * @param end        where the body starts: after the AS, and after the RETURN of a function without a block; -1 when the
+     *                   statement is no module or its heading has no AS
+     * @param parameters the parameters as the script's DECLARE would have them, at their own offsets; null without any
+     */
+    record Heading(int end, @Nullable SQLQuery parameters) {
+    }
+
+    /**
+     * Reads the heading of a T-SQL procedure, function or trigger. Of a parameter only the name and the type are taken: a
+     * default value, OUTPUT and READONLY are nothing a DECLARE has.
+     */
+    @NotNull
+    static Heading findHeading(@NotNull SQLParserContext context, @NotNull SQLQuery statement) {
+        int start = statement.getOffset();
+        IDocument document = context.getDocument();
+        int length = Math.min(statement.getLength(), statement.getOriginalText().length());
+        Tokens tokens = new Tokens(document, start, Math.min(document.getLength(), start + length));
+        StringBuilder declare = new StringBuilder(SQLConstants.KEYWORD_DECLARE);
+        int end = -1;
+        try {
+            boolean defines = false;
+            while (tokens.next() && WORDS_DEFINE.contains(tokens.word)) {
+                defines = true;
+            }
+            boolean trigger = tokens.word.equals(WORD_TRIGGER);
+            if (!defines || !trigger && !WORDS_ROUTINE.contains(tokens.word)) {
+                return new Heading(-1, null);
+            }
+            boolean function = tokens.word.equals(SQLConstants.KEYWORD_FUNCTION);
+            int brackets = 0;
+            // The brackets the parameters are in: a procedure may have none; -1 behind the parameters
+            int list = trigger ? -1 : 0;
+            boolean nameAhead = true;
+            boolean inType = false;
+            String previous = "";
+            while (end < 0 && tokens.next()) {
+                String word = tokens.word;
+                boolean ofParameter = word.charAt(0) == '@' && nameAhead && brackets == list;
+                if (ofParameter) {
+                    if (declare.length() > SQLConstants.KEYWORD_DECLARE.length()) {
+                        declare.append(',');
+                    }
+                    nameAhead = false;
+                    inType = true;
+                } else if (word.equals("(")) {
+                    brackets++;
+                    if (list == 0 && nameAhead) {
+                        list = brackets;
+                    }
+                } else if (word.equals(")")) {
+                    brackets--;
+                    if (brackets < list) {
+                        list = -1;
+                        inType = false;
+                    }
+                } else if (word.equals(",") && brackets == list) {
+                    nameAhead = true;
+                    inType = false;
+                } else if (AFTER_PARAMETER_TYPE.contains(word)) {
+                    if (!word.equals(SQLConstants.KEYWORD_AS)) {
+                        inType = false;
+                    } else if (previous.startsWith("@")) {
+                        // @p AS int
+                        previous = word;
+                        continue;
+                    } else if (brackets == 0 && !WORDS_EXECUTE.contains(previous)) {
+                        end = tokens.end;
+                        inType = false;
+                    }
+                }
+                if (inType) {
+                    declare.append(" ".repeat(Math.max(0, tokens.start - start - declare.length())));
+                    declare.append(document.get(), tokens.start, tokens.end);
+                }
+                previous = word;
+            }
+            if (function && end >= 0 && tokens.next() && tokens.word.equals(WORD_RETURN)) {
+                end = tokens.end;
+            }
+        } catch (BadLocationException e) {
+            log.debug(e);
+            return new Heading(-1, null);
+        }
+        if (declare.length() == SQLConstants.KEYWORD_DECLARE.length()) {
+            return new Heading(end, null);
+        }
+        SQLQuery parameters = new SQLQuery(context.getDataSource(), declare.toString(), start, declare.length());
+        parameters.setHasVariableKeyword(true);
+        return new Heading(end, parameters);
+    }
+
+    /**
+     * The words, names and single characters of a part of a script, without blanks, comments and strings
+     */
+    private static final class Tokens {
+        private final IDocument document;
+        private final String text;
+        private final int limit;
+        private int offset;
+        private int regionEnd;
+        // The token read last: in upper case, with the @ of a variable and the quotes of a name
+        private String word = "";
+        private int start;
+        private int end;
+
+        Tokens(@NotNull IDocument document, int offset, int limit) {
+            this.document = document;
+            this.text = document.get();
+            this.offset = offset;
+            this.regionEnd = offset;
+            this.limit = limit;
+        }
+
+        boolean next() throws BadLocationException {
+            while (offset < limit) {
+                start = offset;
+                if (offset >= regionEnd) {
+                    ITypedRegion region = TextUtilities.getPartition(document, SQLParserPartitions.SQL_PARTITIONING, offset, false);
+                    regionEnd = Math.min(limit, Math.max(offset + 1, region.getOffset() + region.getLength()));
+                    if (!IDocument.DEFAULT_CONTENT_TYPE.equals(region.getType())) {
+                        offset = regionEnd;
+                        if (SQLParserPartitions.CONTENT_TYPE_SQL_QUOTED.equals(region.getType())) {
+                            return read();
+                        }
+                        continue;
+                    }
+                }
+                offset++;
+                if (isNamePart(text.charAt(start))) {
+                    while (offset < regionEnd && isNamePart(text.charAt(offset))) {
+                        offset++;
+                    }
+                }
+                if (!Character.isWhitespace(text.charAt(start))) {
+                    return read();
+                }
+            }
+            word = "";
+            return false;
+        }
+
+        private boolean read() {
+            end = offset;
+            word = text.substring(start, end).toUpperCase(Locale.ENGLISH);
+            return true;
+        }
+
+        private static boolean isNamePart(char c) {
+            return c == '@' || Scan.isWordPart(c);
+        }
     }
 
     /**
