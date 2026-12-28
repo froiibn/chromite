@@ -68,6 +68,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 외래 키 따라가기, 참조 패널 (docs/chromite/swing-grid-navigation.md)
+ * - 2026-12-29 resolve: 고른 행의 키에 모두 NULL이 있으면 대상이 없음 (작업 1178, 같은 문서 "NULL이 있는 키")
  */
 final class ResultSetReferences {
 
@@ -150,9 +151,10 @@ final class ResultSetReferences {
     }
 
     /**
-     * The table and the filter of the rows a link leads to from the given rows (job thread).
+     * The table and the filter of the rows a link leads to from the given rows (job thread), null if every row has NULL in
+     * the key.
      */
-    @NotNull
+    @Nullable
     static DBDReferenceNavigation resolve(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSEntityAssociation association,

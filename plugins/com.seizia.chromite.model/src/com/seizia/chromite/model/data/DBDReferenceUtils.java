@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.data;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -41,6 +42,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-29 Chromite: the pairs are the foreign key's. By position they led to other rows (task 1172,
  *   docs/chromite/generic-keys.md "외래 키의 참조 열")
+ * - 2026-12-29 Chromite: a row with NULL in the key refers to nothing. The filter asked for NULL and found rows without a
+ *   relation, and also among several rows (task 1178, docs/chromite/swing-grid-navigation.md "NULL이 있는 키")
  */
 public final class DBDReferenceUtils {
 
@@ -49,7 +52,10 @@ public final class DBDReferenceUtils {
     private DBDReferenceUtils() {
     }
 
-    @NotNull
+    /**
+     * @return null if every given row has NULL in the foreign key: they refer to nothing
+     */
+    @Nullable
     public static DBDReferenceNavigation resolveAssociationNavigation(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBDResultSetModel sourceModel,
@@ -89,7 +95,11 @@ public final class DBDReferenceUtils {
                     "] columns differs from referenced constraint [" + refConstraint.getName() + "] (" + ownAttrs.size() + "<>"
                     + refAttrs.size() + ")");
         }
-        boolean useDisjunctiveNormalForm = ownAttrs.size() > 1 && rows.size() > 1;
+        List<DBDValueRow> keyRows = getRowsWithKey(sourceModel, rows, ownAttrs.stream().map(DBSEntityAttributeRef::getAttribute).toList());
+        if (keyRows.isEmpty()) {
+            return null;
+        }
+        boolean useDisjunctiveNormalForm = ownAttrs.size() > 1 && keyRows.size() > 1;
         // Add association constraints
         for (int i = 0; i < ownAttrs.size(); i++) {
             DBSEntityAttributeRef ownAttr = ownAttrs.get(i);
@@ -103,7 +113,7 @@ public final class DBDReferenceUtils {
                 DBDAttributeConstraint constraint = new DBDAttributeConstraint(attribute, DBDAttributeConstraint.NULL_VISUAL_POSITION);
                 constraint.setVisible(true);
                 constraints.add(constraint);
-                createFilterConstraint(sourceModel, rows, ownBinding, constraint, useDisjunctiveNormalForm);
+                createFilterConstraint(sourceModel, keyRows, ownBinding, constraint, useDisjunctiveNormalForm);
             }
 
         }
@@ -112,7 +122,10 @@ public final class DBDReferenceUtils {
         return new DBDReferenceNavigation(targetEntity, filter);
     }
 
-    @NotNull
+    /**
+     * @return null if every given row has NULL in the referenced columns: nothing refers to them
+     */
+    @Nullable
     public static DBDReferenceNavigation resolveReferenceNavigation(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBDResultSetModel sourceModel,
@@ -145,7 +158,11 @@ public final class DBDReferenceUtils {
         if (ownAttrs.isEmpty()) {
             throw new DBException("Association '" + DBUtils.getQuotedIdentifier(association) + "' has empty column list");
         }
-        boolean useDisjunctiveNormalForm = ownAttrs.size() > 1 && rows.size() > 1;
+        List<DBDValueRow> keyRows = getRowsWithKey(sourceModel, rows, refAttrs);
+        if (keyRows.isEmpty()) {
+            return null;
+        }
+        boolean useDisjunctiveNormalForm = ownAttrs.size() > 1 && keyRows.size() > 1;
         // Add association constraints
         for (int i = 0; i < refAttrs.size(); i++) {
             DBSEntityAttribute refAttr = refAttrs.get(i);
@@ -160,13 +177,40 @@ public final class DBDReferenceUtils {
                 constraint.setVisible(true);
                 constraints.add(constraint);
 
-                createFilterConstraint(sourceModel, rows, attrBinding, constraint, useDisjunctiveNormalForm);
+                createFilterConstraint(sourceModel, keyRows, attrBinding, constraint, useDisjunctiveNormalForm);
 
             }
         }
         DBDDataFilter filter = new DBDDataFilter(constraints);
         filter.setUseDisjunctiveNormalForm(useDisjunctiveNormalForm);
         return new DBDReferenceNavigation(targetEntity, filter);
+    }
+
+    /**
+     * The rows with a value in every column of the key. A foreign key relates no other rows: with NULL in one of several
+     * columns it isn't checked at all (MATCH SIMPLE), and MATCH FULL allows NULL only in all of them.
+     */
+    @NotNull
+    private static List<DBDValueRow> getRowsWithKey(
+        @NotNull DBDResultSetModel sourceModel,
+        @NotNull List<? extends DBDValueRow> rows,
+        @NotNull List<DBSEntityAttribute> keyAttributes
+    ) throws DBException {
+        List<DBDValueRow> keyRows = new ArrayList<>();
+        for (DBDValueRow row : rows) {
+            boolean hasKey = true;
+            for (DBSEntityAttribute attribute : keyAttributes) {
+                DBDAttributeBinding binding = DBUtils.findBinding(sourceModel.getAttributes(), attribute);
+                if (binding != null && DBUtils.isNullValue(sourceModel.getCellValue(binding, row))) {
+                    hasKey = false;
+                    break;
+                }
+            }
+            if (hasKey) {
+                keyRows.add(row);
+            }
+        }
+        return keyRows;
     }
 
     private static void createFilterConstraint(
