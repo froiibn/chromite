@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.oracle.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.oracle.data.OracleFloatValueHandler;
 import com.seizia.chromite.ext.oracle.data.OracleTimestampConverter;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCException;
@@ -39,6 +40,7 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -83,6 +85,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식").
  * - 2026-12-29 Chromite: the digits inside the name are asked by the dialect ({@link OracleSQLDialect#getTypeNameWithDigits}), which
  *   does the same for the columns of a query result (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
+ * - 2026-12-29 Chromite: a number gets the digits typed with its name and no others ({@link #setNumberType}). NUMBER in a new column was
+ *   NUMBER(38,0) and rounded later values without a word, NUMBER in place of NUMBER(10,2) changed nothing, and NUMBER(5,-1) was
+ *   NUMBER(5) (task 1168, docs/chromite/swing-table-designer.md "Oracle의 NUMBER").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -101,6 +106,11 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         "\\s*INTERVAL\\s+YEAR\\s*(?:\\(\\s*(\\d+)\\s*\\))?\\s*TO\\s+MONTH\\s*", Pattern.CASE_INSENSITIVE);
     private static final Pattern INTERVAL_DAY_PATTERN = Pattern.compile(
         "\\s*INTERVAL\\s+DAY\\s*(?:\\(\\s*(\\d+)\\s*\\))?\\s*TO\\s+SECOND\\s*(?:\\(\\s*(\\d+)\\s*\\))?\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NUMBER_PATTERN = Pattern.compile(
+        "\\s*(NUMBER|DECIMAL|FLOAT)\\s*(?:\\(\\s*(\\*|\\d{1,4})\\s*(?:,\\s*(-?\\d{1,4})\\s*)?\\))?\\s*", Pattern.CASE_INSENSITIVE);
+    private static final String ANY_PRECISION = "*";
+    // AbstractAttribute keeps it for a scale that is not known
+    private static final int SCALE_TENS = -1;
 
     private OracleDataType type;
     private OracleDataTypeModifier typeMod;
@@ -112,6 +122,11 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     // Precision and scale came with a type that has its digits inside the name. Those of a source column of another database, which a
     // transfer sets when the type is given without digits, are not digits of this type
     private boolean digitsInName;
+    // The digits typed with a number's name when precision and scale can't tell them: (*,2), which holds more than (38,2), and FLOAT(20),
+    // whose saved columns are shown as FLOAT
+    @Nullable
+    private String typedDigits;
+    private boolean scaleTens;
     @Nullable
     private OracleTableColumnIdentity identity;
 
@@ -242,9 +257,40 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         return true;
     }
 
+    /**
+     * What the name doesn't tell is not known: NUMBER keeps every decimal, NUMBER(10) none.
+     *
+     * @return false if the type is not a number
+     */
+    private boolean setNumberType(@NotNull String fullTypeName) throws DBException {
+        Matcher number = NUMBER_PATTERN.matcher(fullTypeName);
+        if (!number.matches()) {
+            return false;
+        }
+        String precision = number.group(2);
+        String scale = number.group(3);
+        super.setFullTypeName(number.group(1));
+        boolean anyPrecision = precision == null || precision.equals(ANY_PRECISION);
+        boolean binaryDigits = number.group(1).equalsIgnoreCase(OracleFloatValueHandler.TYPE_NAME_FLOAT);
+        setPrecision(anyPrecision ? null : Integer.valueOf(precision));
+        setScale(scale != null ? Integer.valueOf(scale) : anyPrecision || binaryDigits ? null : 0);
+        if (precision != null && (binaryDigits || anyPrecision && scale != null)) {
+            typedDigits = "(" + precision + (scale == null ? "" : "," + scale) + ")";
+        }
+        return true;
+    }
+
+    /**
+     * The digits of a number to declare in place of precision and scale, null if these tell all.
+     */
+    @Nullable
+    String getTypedDigits() {
+        return typedDigits;
+    }
+
     @Override
     public void setFullTypeName(@NotNull String fullTypeName) throws DBException {
-        if (setTypeWithDigits(fullTypeName)) {
+        if (setTypeWithDigits(fullTypeName) || setNumberType(fullTypeName)) {
             return;
         }
         Matcher matcher = LENGTH_SEMANTICS_PATTERN.matcher(fullTypeName);
@@ -287,6 +333,7 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
     @Override
     public void setTypeName(@NotNull String typeName) throws DBException {
         super.setTypeName(typeName);
+        this.typedDigits = null;
         // The generic code knows the built-in types only
         this.type = getDataSource().resolveDataType(new VoidProgressMonitor(), typeName);
     }
@@ -333,12 +380,31 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         return super.getPrecision();
     }
 
+    @Override
+    public void setPrecision(@Nullable Integer precision) {
+        super.setPrecision(precision);
+        typedDigits = null;
+        if (precision != null && type != null && type.getDataKind() == DBPDataKind.NUMERIC && OracleConstants.TYPE_NUMBER.equals(getTypeName()) &&
+            Objects.equals(getScale(), type.getMinScale())
+        ) {
+            // A saved NUMBER has the scale of the type, and NUMBER(10,127) would hold next to nothing
+            setScale(null);
+        }
+    }
+
     @Nullable
     @Override
     @Property(viewable = false, editableExpr = "!object.table.view", updatableExpr = "!object.table.view", order = 42)
     public Integer getScale()
     {
-        return super.getScale();
+        return scaleTens ? Integer.valueOf(SCALE_TENS) : super.getScale();
+    }
+
+    @Override
+    public void setScale(@Nullable Integer scale) {
+        super.setScale(scale);
+        scaleTens = scale != null && scale == SCALE_TENS;
+        typedDigits = null;
     }
 
     @Property(viewable = true, editableExpr = "!object.table.view", updatableExpr = "!object.table.view", order = 50)
