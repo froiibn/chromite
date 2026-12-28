@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLImplicitCommit;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
@@ -41,6 +42,7 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.dbeaver.DBException;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -145,6 +147,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "블록 안의 위험한 문장")
  * - 2026-12-29 {@link #implicitCommit}이 MariaDB 복합문 안의 문장도 봄({@link #withInnerStatements}). 안의 DDL이 에이전트의 커밋하지 않은
  *   변경을 묻지 않고 확정했다 (작업 978, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
+ * - 2026-12-29 {@link #implicitCommit}이 방언의 답({@code SQLDialect.getImplicitCommit})도 봄. Oracle의 {@code CREATE PRIVATE TEMPORARY TABLE …
+ *   ON COMMIT PRESERVE DEFINITION}은 커밋하는데 묻지 않았고, {@code DROP PREPARE}와 MariaDB의 {@code LOAD INDEX}는 커밋하지 않는데 물었다
+ *   (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 public final class AgentSqlClassifier {
 
@@ -198,7 +203,9 @@ public final class AgentSqlClassifier {
 
     /**
      * The first words of the DDL statements that commit the open transaction: of Oracle (its DDL list), and of MySQL and
-     * MariaDB (their lists of implicit commits).
+     * MariaDB (their lists of implicit commits). Wider than what the dialect answers ({@code SQLDialect.getImplicitCommit}) and
+     * not to be merged with it: these words only lead to a question, so a doubtful one belongs here. The query manager forgets
+     * the statements before one that the dialect names, so there a doubtful one must be missing.
      */
     private static final Set<String> ORACLE_COMMITTING_DDL = Set.of("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE",
         "COMMENT", "ANALYZE", "PURGE", "FLASHBACK", "AUDIT", "NOAUDIT", "ASSOCIATE", "DISASSOCIATE");
@@ -595,7 +602,8 @@ public final class AgentSqlClassifier {
     /**
      * Whether the server commits the open transaction at the statement or at one inside it ({@link #withInnerStatements}), told
      * from its first words as the server reads them: comments and a statement prefix are skipped, the content of a comment the
-     * server runs is read. What a procedure, a PL/SQL block or dynamic SQL does is not looked into.
+     * server runs is read. A statement that only the dialect knows counts too. What a procedure, a PL/SQL block or dynamic SQL
+     * does is not looked into.
      *
      * @param family MySQL, MariaDB or Oracle
      */
@@ -604,6 +612,9 @@ public final class AgentSqlClassifier {
         ImplicitCommit result = ImplicitCommit.NONE;
         for (String part : withInnerStatements(dataSource, statement)) {
             ImplicitCommit commit = implicitCommit(family, scanExecuted(dataSource, part).stream().map(Word::text).toList());
+            if (commit == ImplicitCommit.NONE && dataSource.getSQLDialect().getImplicitCommit(dataSource, part) != SQLImplicitCommit.NONE) {
+                commit = ImplicitCommit.COMMAND;
+            }
             if (commit.compareTo(result) > 0) {
                 result = commit;
             }
@@ -650,13 +661,17 @@ public final class AgentSqlClassifier {
         String first = words.getFirst();
         String second = words.size() > 1 ? words.get(1) : "";
         if (family == DbFamily.ORACLE) {
-            boolean session = first.equals("ALTER") && second.equals("SESSION") || first.equals("CREATE") && second.equals("PRIVATE");
+            // A private temporary table: only one that outlives the transaction commits
+            boolean session = first.equals("ALTER") && second.equals("SESSION") || first.equals("CREATE") && second.equals("PRIVATE")
+                && Collections.indexOfSubList(words, List.of("ON", "COMMIT", "PRESERVE")) < 0;
             return ORACLE_COMMITTING_DDL.contains(first) && !session ? ImplicitCommit.DDL : ImplicitCommit.NONE;
         }
         if (MYSQL_COMMITTING_DDL.contains(first)) {
             boolean temporary = second.equals("TEMPORARY")
                 || second.equals("OR") && words.size() > 3 && words.get(2).equals("REPLACE") && words.get(3).equals("TEMPORARY");
-            return temporary ? ImplicitCommit.NONE : ImplicitCommit.DDL;
+            // DROP PREPARE name is DEALLOCATE PREPARE
+            boolean prepared = first.equals("DROP") && second.equals("PREPARE");
+            return temporary || prepared ? ImplicitCommit.NONE : ImplicitCommit.DDL;
         }
         boolean commits = MYSQL_COMMITTING_COMMANDS.contains(first) || switch (first) {
             // MariaDB BEGIN NOT ATOMIC starts a compound statement
@@ -664,7 +679,8 @@ public final class AgentSqlClassifier {
             case "LOCK" -> second.equals("TABLE") || second.equals("TABLES");
             // Not MariaDB ANALYZE SELECT, which runs the query for its plan
             case "ANALYZE" -> second.equals("TABLE") || second.equals("LOCAL") || second.equals("NO_WRITE_TO_BINLOG");
-            case "LOAD" -> second.equals("INDEX");
+            // MariaDB keeps the transaction
+            case "LOAD" -> second.equals("INDEX") && family == DbFamily.MYSQL;
             case "SET" -> second.equals("PASSWORD") || turnsAutoCommitOn(words);
             default -> false;
         };

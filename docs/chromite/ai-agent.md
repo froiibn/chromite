@@ -1569,13 +1569,15 @@ MySQL·MariaDB·Oracle은 DDL을 받으면 열린 트랜잭션을 커밋한다. 
   `copyTable`의 `CREATE TABLE`은 대상 연결(`connection`)에서 돈다. 원본 연결은 읽기만 하므로 묻지 않는다.
 - **서버가 읽는 첫 낱말로 정한다**(`AgentSqlClassifier.implicitCommit`): 주석, 문장 접두어, MariaDB `SET STATEMENT … FOR`는 건너뛰고, 서버가 실행하는 주석(`/*! … */`)은 내용을 읽는다.
   글 하나에 문장이 여럿이면 문장마다 본다. MariaDB의 복합문(`BEGIN NOT ATOMIC … END`, `IF … END IF`)은 그 안의 문장도 본다(`withInnerStatements`, 2026-12-29).
+- **목록이 둘이다. 합치지 않는다**(작업 1175). 방언의 답(`SQLDialect.getImplicitCommit`)은 사실로 기록된다: 쿼리 관리자가 그 앞의 문장을 열린 트랜잭션에서 잊으므로, 확실하지 않은 문장이 들어가면 열린 변경이
+  보이지 않게 된다. Agent의 낱말 목록은 묻기만 하므로, 확실하지 않은 문장이 빠지면 변경이 묻지 않고 커밋된다. 그래서 방언의 목록은 좁고 Agent의 목록은 넓다. Agent는 둘 가운데 하나라도 커밋이라고 하면 묻는다.
 - **커밋하는 문장**은 서버 설명서의 목록이고, 아래 표의 것은 서버에서 확인했다. 커밋하지 않는 임시 테이블 문장과 Oracle `ALTER SESSION`은 이제 묻지 않는다.
 - 질문은 전과 같다. 이유 "DDL 전에 암시적으로 커밋됨"은 DDL일 때만 붙이고, 그 밖의 문장은 `disconnect`처럼 커밋하지 않은 작업만 적는다.
 
 | DB | 커밋함(확인) | 커밋하지 않음(확인) |
 |---|---|---|
-| MySQL 8.4, MariaDB 11 | `CREATE`, `DROP`, `RENAME`, `TRUNCATE`, `START TRANSACTION`, `BEGIN`, `SET autocommit = 1`, `LOCK TABLES`, `ANALYZE`·`CHECK`·`OPTIMIZE`·`REPAIR TABLE`, `FLUSH TABLES`. MySQL만: `CACHE INDEX`, `LOAD INDEX` | `CREATE`·`DROP TEMPORARY TABLE`, `SET autocommit = 0`, `CHECKSUM TABLE`, `UNLOCK TABLES`, `SAVEPOINT`, MariaDB `BEGIN NOT ATOMIC` |
-| Oracle 26ai | `CREATE`, `ALTER TABLE`, `DROP`, `RENAME`, `TRUNCATE`, `COMMENT`, `ANALYZE`, `PURGE`, `FLASHBACK` | `ALTER SESSION`, `CREATE PRIVATE TEMPORARY TABLE`, `LOCK TABLE`, `SET ROLE`, `EXPLAIN PLAN` |
+| MySQL 8.4, MariaDB 11 | `CREATE`, `DROP`, `RENAME`, `TRUNCATE`, `START TRANSACTION`, `BEGIN`, `SET autocommit = 1`, `LOCK TABLES`, `ANALYZE`·`CHECK`·`OPTIMIZE`·`REPAIR TABLE`, `FLUSH TABLES`. MySQL만: `CACHE INDEX`, `LOAD INDEX` | `CREATE`·`DROP TEMPORARY TABLE`, `DROP PREPARE`, `SET autocommit = 0`, `CHECKSUM TABLE`, `UNLOCK TABLES`, `SAVEPOINT`, MariaDB `BEGIN NOT ATOMIC` |
+| Oracle 26ai | `CREATE`, `ALTER TABLE`, `DROP`, `RENAME`, `TRUNCATE`, `COMMENT`, `ANALYZE`, `PURGE`, `FLASHBACK`, `NOAUDIT`, `CREATE PRIVATE TEMPORARY TABLE … ON COMMIT PRESERVE DEFINITION` | `ALTER SESSION`, 그 밖의 `CREATE PRIVATE TEMPORARY TABLE`, `LOCK TABLE`, `SET ROLE`, `EXPLAIN PLAN` |
 
 서버 전체에 걸리는 문장(`RESET`, `INSTALL PLUGIN`, `START REPLICA`)과 권한 문장(`GRANT`, `SET PASSWORD`, `AUDIT`)은 실행하지 않고 설명서를 따랐다.
 
@@ -4957,6 +4959,8 @@ MySQL 드라이버로 연결한 MySQL과 MariaDB가 그렇다. MariaDB 드라이
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션이 열려 있을 때의 읽기 도구 모두, 쓰기 도구, 라이브러리 쿼리, `commitTransaction`, `rollbackTransaction`, `getTransactionStatus`.
 - 2026-12-29 작업 1148(`chromite/task-1148-hidden-characters`): 확인 요청에서 보이지 않는 문자를 알림(위 "숨은 문자"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 확인 요청의 미리 보기와 인수.
 - 2026-12-28 작업 1104(`chromite/task-1104-agent-narrowed-column`): MySQL·MariaDB에서 `alterColumnType`이 값이 바뀔 행이 있으면 거절함(위 "열 형식 바꾸기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1175(`chromite/task-1175-implicit-commit`): 암묵적 커밋을 방언의 답과 Agent의 낱말 목록 둘 다로 앎. Oracle `CREATE PRIVATE TEMPORARY TABLE … ON COMMIT PRESERVE DEFINITION`은 이제 묻고,
+  `DROP PREPARE`와 MariaDB의 `LOAD INDEX`는 묻지 않음, 위 "암묵적 커밋 앞의 질문". 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 978(`chromite/task-978b-block-ends`): MariaDB 복합문 안에서 서버가 커밋하는 문장도 에이전트의 트랜잭션에서는 묻고 공유 세션에서는 거절함, 위 "암묵적 커밋 앞의 질문"과
   "공유 세션의 트랜잭션을 끝내는 글". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB·MySQL 연결에서 SQL을 보내는 도구.
 - 2026-12-29 작업 1155(`chromite/task-1155-agent-block-rating`): 블록 안의 WHERE 없는 `DELETE`·`UPDATE`를 DANGEROUS로 분류함, 위 "블록 안의 위험한 문장". 회귀 테스트는 실행하지 않았다.
