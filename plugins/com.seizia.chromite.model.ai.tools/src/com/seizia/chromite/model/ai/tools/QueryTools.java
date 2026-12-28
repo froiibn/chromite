@@ -50,7 +50,9 @@ import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.utils.GeneralUtils;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -148,6 +150,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 runSql·runScript의 확인 요청이 조회를 묻는 까닭을 첫 줄에 적음({@link AgentSqlClassifier#askedBecause})
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
+ * - 2026-12-28 {@code getEditorHistory}: 깨진 바이트는 그 줄에서만 잃음. 전에는 글자 하나가 깨지면 호출이 실패했다
+ *   (작업 1133, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -690,9 +694,12 @@ public class QueryTools extends AgentTool
         JsonArray entries = new JsonArray();
         boolean full = false;
         if (Files.exists(file)) {
-            List<String> lines;
-            try {
-                lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+            List<String> lines = new ArrayList<>();
+            // Not Files.readAllLines: it fails for a damaged byte, which spoils only its own line here
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
+                for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                    lines.add(line);
+                }
             } catch (IOException e) {
                 throw new DBException("Can't read the query history", e);
             }

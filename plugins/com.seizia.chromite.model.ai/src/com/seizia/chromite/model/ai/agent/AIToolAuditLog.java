@@ -32,6 +32,7 @@ import com.seizia.chromite.model.ai.AITextUtils;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -79,6 +80,8 @@ import java.util.regex.Pattern;
  *   {@code rows}와 {@code updateRows}의 {@code values}에 든 비밀번호가 기록과 확인 창의 인수에 그대로 남았다 (결함 813,
  *   docs/chromite/ai-agent.md "감사 기록")
  * - 2026-12-27 {@link #readChanges}: 쿼리 기록의 목록과 내보내기가 에이전트의 변경을 읽음 (작업 810, docs/chromite/ai-agent.md "감사 기록")
+ * - 2026-12-28 깨진 바이트는 그 줄에서만 잃음. 전에는 글자 하나가 깨지면 {@link #readRecent}는 비고 {@link #readChanges}는 그 뒤를 잃었다
+ *   (작업 1133, docs/chromite/ai-agent.md "감사 기록")
  */
 public final class AIToolAuditLog {
 
@@ -263,8 +266,11 @@ public final class AIToolAuditLog {
         if (!Files.exists(file)) {
             return result;
         }
-        try {
-            List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        try (BufferedReader reader = newReader(file)) {
+            List<String> lines = new ArrayList<>();
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                lines.add(line);
+            }
             for (int i = lines.size() - 1; i >= 0 && result.size() < limit; i--) {
                 String line = lines.get(i).trim();
                 if (line.isEmpty()) {
@@ -298,7 +304,7 @@ public final class AIToolAuditLog {
             if (!Files.exists(part)) {
                 continue;
             }
-            try (BufferedReader reader = Files.newBufferedReader(part, StandardCharsets.UTF_8)) {
+            try (BufferedReader reader = newReader(part)) {
                 for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                     try {
                         Change change = readChange(line);
@@ -315,6 +321,12 @@ public final class AIToolAuditLog {
             }
         }
         return result;
+    }
+
+    // Not Files.newBufferedReader: it ends at the first damaged byte, and the calls after it would be missing
+    @NotNull
+    private static BufferedReader newReader(@NotNull Path file) throws IOException {
+        return new BufferedReader(new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8));
     }
 
     @Nullable
