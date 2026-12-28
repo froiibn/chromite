@@ -1577,6 +1577,19 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: MySQL 8.4 → MariaDB 11.8과 MySQL 8.4끼리 `JSON` 열 세 가지(NULL, 식 기본값, `NOT NULL`)를 `LONGTEXT`와 `VARCHAR` 열에, 두 서버의 디자이너에서 형식 19가지를 실행했다.
 - 남은 것: MariaDB의 `JSON`은 `LONGTEXT`와 `CHECK (json_valid(…))`이다. 그래서 스크립트를 실행한 뒤에도 형식이 `json`과 `longtext`로 다르다고 나온다. 다시 실행해도 열은 그대로다.
 
+### 기본값의 글자 (2026-12-29, 작업 1142)
+
+- 증상(26.4.4까지): 기본값 `'Y'`와 `'y'`, `'a  b'`와 `'a b'`, `'a::b'`와 `'a::c'`가 같다고 나왔다. 또 `'a::b'`를 다른 종류의 DB로 옮기면 `'a'`가 됐다.
+- 원인: 서버마다 다른 표기를 맞추느라 기본값 전체를 소문자로 바꾸고, 공백을 줄이고, PostgreSQL의 형 변환(`::형식`)을 지웠다. 따옴표 안의 글까지 바뀌었다.
+- 고침: `SchemaComparer.simplifyDefault`가 따옴표 안의 글과 이름을 먼저 떼어 두고 나머지만 고친 뒤 되돌린다. 비교(`normalizeDefault`)와 다른 DB로 옮기는 상수(`toLiteral`)가 함께 쓴다.
+  MySQL과 MariaDB가 `\'`로 쓰는 따옴표는 비교하기 전에 `''`로 바꾼다.
+- 따옴표 밖은 전처럼 대소문자를 가리지 않는다: `getdate()`와 `GETDATE()`, `((1))`과 `1`, `N'Y'`와 `'Y'`는 같다.
+- 확인: PostgreSQL 17, SQL Server 2022, MariaDB 11.8, MySQL 8.4, Oracle에서 표기만 다른 기본값 58개는 같고, 글이 다른 기본값 30개는 모두 다르다고 나왔다.
+- 남은 것
+  - 따옴표 안의 대소문자가 뜻을 바꾸지 않는 식도 다르다고 나온다: Oracle의 `HEXTORAW('4E')`와 `HEXTORAW('4e')`, 날짜 서식 `'YYYY'`와 `'yyyy'`.
+  - 괄호 안의 빈칸(`lower('A')`와 `LOWER( 'A' )`)과 같은 뜻의 다른 함수(MariaDB `current_timestamp()`와 `localtimestamp()`)는 전처럼 다르다고 나온다.
+  - Oracle의 `q'[…]'` 글에 따옴표가 들어 있으면 그 뒤의 글자는 전처럼 소문자로 비교한다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1946,3 +1959,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB가 원본이나 대상인 스키마 비교, MariaDB의 열 저장.
 - 2026-12-28 작업 1141(`chromite/task-1141-json-charset`): MariaDB의 열을 `JSON` 등으로 바꿀 때 문자 집합을 쓰지 않음(위 "MySQL의 JSON 열을 MariaDB로"). `ext.mysql`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 열 만들기와 바꾸기.
+- 2026-12-29 작업 1142(`chromite/task-1142-default-letters`): 기본값의 따옴표 안의 글을 그대로 비교하고 옮김(위 "기본값의 글자"). `cmp.simple`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스키마 비교에서 열의 기본값.

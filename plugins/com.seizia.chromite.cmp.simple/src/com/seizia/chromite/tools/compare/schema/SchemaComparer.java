@@ -233,6 +233,8 @@ import java.util.regex.Pattern;
  *   (작업 1138, docs/chromite/schema-compare.md "MySQL과 MariaDB의 기본값")
  * - 2026-12-28 MySQL과 MariaDB 열의 ON UPDATE CURRENT_TIMESTAMP를 비교함({@link #readOnUpdate}): 사라져도 같다고 나왔다 (작업 1140,
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 ON UPDATE")
+ * - 2026-12-29 기본값에서 따옴표 안의 글은 그대로 비교함({@link #normalizeDefault}): 'Y'와 'y'가 같다고 나왔다. 따옴표 안의 {@code ::}도 형 변환으로
+ *   읽지 않음({@link #toLiteral}): 'a::b'가 다른 종류의 DB에 'a'로 갔다 (작업 1142, docs/chromite/schema-compare.md "기본값의 글자")
  */
 public final class SchemaComparer {
 
@@ -256,6 +258,12 @@ public final class SchemaComparer {
     private static final Pattern MYSQL_DEFAULT_PART = Pattern.compile(
         "\\b_utf8mb4(?=')|\\bx'(?<bytes>[0-9a-f]*)'|\\b(?:now(?=\\()|current_timestamp\\b)(?:\\((?<digits>\\d*)\\))?|'[^'\\\\]*+(?:(?:\\\\.|'')[^'\\\\]*+)*+'", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern ESCAPED = Pattern.compile("\\\\.", Pattern.DOTALL); //$NON-NLS-1$
+    /**
+     * What is in quotes in a default, a text or a name. The quoted name of a type stays for {@link #CAST}.
+     */
+    private static final Pattern QUOTED = Pattern.compile("'[^']*+(?:''[^']*+)*+'|(?<!::)\"[^\"]*+(?:\"\"[^\"]*+)*+\""); //$NON-NLS-1$
+    private static final Pattern QUOTED_PLACE = Pattern.compile("\0(\\d+)\0"); //$NON-NLS-1$
     private static final Pattern LITERAL = Pattern.compile("-?\\d+(\\.\\d+)?|'([^']|'')*'"); //$NON-NLS-1$
     /**
      * Column properties of the drivers that say a column's auto-generation, the specific one first: SQL Server and
@@ -1518,14 +1526,34 @@ public final class SchemaComparer {
      */
     @Nullable
     static String toLiteral(@NotNull String value) {
-        String text = CAST.matcher(value.strip()).replaceAll("").strip(); //$NON-NLS-1$
+        List<String> quoted = new ArrayList<>();
+        String text = restoreQuoted(simplifyDefault(value, quoted), quoted);
+        return LITERAL.matcher(text).matches() ? text : null;
+    }
+
+    /**
+     * A default without the parts databases add around the same value: outer parentheses (SQL Server {@code ((0))}),
+     * PostgreSQL casts, a national string prefix ({@code N'a'}) and spaces.
+     *
+     * @param quoted gets what is in quotes. A place of it stays in the result ({@link #restoreQuoted}): nothing in quotes is SQL
+     */
+    @NotNull
+    private static String simplifyDefault(@NotNull String value, @NotNull List<String> quoted) {
+        String text = QUOTED.matcher(value).replaceAll(part -> {
+            quoted.add(part.group());
+            return "\0" + (quoted.size() - 1) + "\0"; //$NON-NLS-1$ //$NON-NLS-2$
+        });
+        text = CAST.matcher(text).replaceAll(""); //$NON-NLS-1$
+        text = WHITESPACE.matcher(text).replaceAll(" ").strip(); //$NON-NLS-1$
         while (text.length() >= 2 && text.charAt(0) == '(' && text.charAt(text.length() - 1) == ')' && isWrapped(text)) {
             text = text.substring(1, text.length() - 1).strip();
         }
-        if (text.length() > 1 && (text.charAt(0) == 'N' || text.charAt(0) == 'n') && text.charAt(1) == '\'') {
-            text = text.substring(1);
-        }
-        return LITERAL.matcher(text).matches() ? text : null;
+        return text.length() > 1 && (text.charAt(0) == 'N' || text.charAt(0) == 'n') && text.charAt(1) == '\0' ? text.substring(1) : text;
+    }
+
+    @NotNull
+    private static String restoreQuoted(@NotNull String text, @NotNull List<String> quoted) {
+        return QUOTED_PLACE.matcher(text).replaceAll(place -> Matcher.quoteReplacement(quoted.get(Integer.parseInt(place.group(1)))));
     }
 
     @Nullable
@@ -1538,32 +1566,26 @@ public final class SchemaComparer {
             if (part.group("bytes") != null) { //$NON-NLS-1$
                 return "0x" + part.group("bytes"); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            return text.charAt(0) == '\'' ? Matcher.quoteReplacement(text)
+            // The server writes a quote in a text as \', which would end it for normalizeDefault
+            return text.charAt(0) == '\'' ? Matcher.quoteReplacement(ESCAPED.matcher(text).replaceAll(e -> e.group().equals("\\'") ? "''" : Matcher.quoteReplacement(e.group()))) //$NON-NLS-1$ //$NON-NLS-2$
                 : "current_timestamp(" + CommonUtils.notEmpty(part.group("digits")) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         });
     }
 
     /**
-     * A default without the parts databases add around the same value: outer parentheses (SQL Server {@code ((0))}),
-     * PostgreSQL casts, a national string prefix ({@code N'a'}), spaces and letter case.
+     * A default for comparing: without what databases add ({@link #simplifyDefault}) and the letter case outside quotes.
      */
     @NotNull
     static String normalizeDefault(@Nullable String value) {
         if (value == null) {
             return ""; //$NON-NLS-1$
         }
-        String text = CAST.matcher(value.strip()).replaceAll(""); //$NON-NLS-1$
-        text = WHITESPACE.matcher(text).replaceAll(" ").strip(); //$NON-NLS-1$
-        while (text.length() >= 2 && text.charAt(0) == '(' && text.charAt(text.length() - 1) == ')' && isWrapped(text)) {
-            text = text.substring(1, text.length() - 1).strip();
-        }
-        if (text.length() > 1 && (text.charAt(0) == 'N' || text.charAt(0) == 'n') && text.charAt(1) == '\'') {
-            text = text.substring(1);
-        }
+        List<String> quoted = new ArrayList<>();
+        String text = simplifyDefault(value, quoted);
         if (text.equalsIgnoreCase("NULL")) { //$NON-NLS-1$
             return ""; //$NON-NLS-1$
         }
-        return text.toLowerCase(Locale.ROOT);
+        return restoreQuoted(text.toLowerCase(Locale.ROOT), quoted);
     }
 
     /**
