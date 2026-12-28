@@ -91,6 +91,7 @@ import java.util.function.Supplier;
  *   {@code (N'ss')}를 조건에 붙이면 {@code ß} 행도 맞았다 (작업 856, docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값")
  * - 2026-12-28 SQL INSERT 형식이 별칭 대신 테이블 열의 이름을 씀. {@code SELECT u AS i}를 복사해 실행하면 {@code u}의 값이 열 {@code i}에
  *   들어갔다 (작업 1021, docs/chromite/swing-result-generate-sql.md "열의 이름")
+ * - 2026-12-28 격자 밖의 표(레코드 보기)도 오류를 보이는 칸을 NULL로 복사 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetCopyFormats {
 
@@ -319,7 +320,7 @@ final class ResultSetCopyFormats {
      * Ctrl+C and Edit > Copy of a table that shows result values outside the grid (record view, aggregates, the items of
      * a value dialog, the reference picker): its selected cells as the grid copies them ({@link #selection}), in place of
      * Swing's table copy. As Swing's, it copies every row (column) when the table does not select rows (columns), and a
-     * null cell is empty.
+     * null cell is empty. A cell that shows an error is copied as NULL, as from the grid.
      */
     static class TableCopyHandler extends TransferHandler {
         @Override
@@ -337,7 +338,7 @@ final class ResultSetCopyFormats {
             int[] columns = table.getColumnSelectionAllowed() ? table.getSelectedColumns() : allIndexes(table.getColumnCount());
             return selection(rows, columns, table::getColumnName, (row, column) -> {
                 Object value = table.getValueAt(row, column);
-                return value == null ? "" : value; //$NON-NLS-1$
+                return value == null ? "" : value instanceof ResultSetGrid.ErrorCell ? ResultSetGrid.NULL_VALUE : value; //$NON-NLS-1$
             }, false);
         }
 

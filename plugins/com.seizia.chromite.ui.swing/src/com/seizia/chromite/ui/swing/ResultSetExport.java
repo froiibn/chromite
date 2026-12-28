@@ -32,6 +32,7 @@ import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
 
@@ -50,6 +51,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -103,6 +105,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  * - 2026-12-27 XLSX의 날짜 형식을 따로 정하지 않고 엔진의 종류별 형식을 씀. 전에는 날짜에 00:00:00이, TIME에 1970-01-01이 붙었다
  *   (작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
+ * - 2026-12-28 오류를 보이는 칸을 NULL로 쓰고 끝난 뒤 그 수를 알림. 오류 글이 값으로 파일에 쓰였다
+ *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetExport {
 
@@ -208,10 +212,11 @@ final class ResultSetExport {
         CsvOptions csvOptions = new CsvOptions(lastIncludeHeaders, DELIMITERS[lastDelimiter], lastBom, lastEscapeFormulas);
         Path target = file;
         try {
-            ProgressDialog.runTask(EditorMessages.editor_export_csv_title, monitor -> {
-                writeCsv(monitor, target, reader.read(monitor), csvOptions, fullTexts);
-                return null;
-            });
+            reportErrorCells(EditorMessages.editor_export_csv_title, ProgressDialog.runTask(EditorMessages.editor_export_csv_title, monitor -> {
+                ResultSetGrid.Data data = reader.read(monitor);
+                writeCsv(monitor, target, data, csvOptions, fullTexts);
+                return data;
+            }));
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
         } catch (DBException e) {
@@ -318,14 +323,33 @@ final class ResultSetExport {
         lastXlsxHeaders = headersCheck.isSelected();
         boolean headers = lastXlsxHeaders;
         try {
-            ProgressDialog.runTask(EditorMessages.editor_export_xlsx_title, monitor -> {
-                writeXlsx(monitor, file, reader.read(monitor), headers);
-                return null;
-            });
+            reportErrorCells(EditorMessages.editor_export_xlsx_title, ProgressDialog.runTask(EditorMessages.editor_export_xlsx_title, monitor -> {
+                ResultSetGrid.Data data = reader.read(monitor);
+                writeXlsx(monitor, file, data, headers);
+                return data;
+            }));
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(EditorMessages.editor_export_xlsx_title, NLS.bind(EditorMessages.editor_export_cant_export, file), e);
+        }
+    }
+
+    /**
+     * Tells which cells of the file are NULL because the grid shows an error there.
+     */
+    private static void reportErrorCells(@NotNull String title, @NotNull ResultSetGrid.Data data) {
+        Map<String, Long> errorCells = new LinkedHashMap<>();
+        for (Object[] row : data.rows()) {
+            for (int i = 0; i < row.length; i++) {
+                if (row[i] instanceof ResultSetGrid.ErrorCell) {
+                    errorCells.merge(data.columns()[i], 1L, Long::sum);
+                }
+            }
+        }
+        String text = DTUtils.describeErrorCells(errorCells);
+        if (text != null) {
+            DBWorkbench.getPlatformUI().showWarningNotification(title, text);
         }
     }
 
@@ -361,6 +385,7 @@ final class ResultSetExport {
             DBWorkbench.getPlatformUI().showError(EditorMessages.editor_grid_open_xlsx, null, e);
             return;
         }
+        reportErrorCells(EditorMessages.editor_grid_open_xlsx, data);
         file.toFile().deleteOnExit();
         Thread thread = new Thread(() -> {
             try {
@@ -454,7 +479,7 @@ final class ResultSetExport {
 
     /**
      * Values of one row for the XLSX exporter: the kept original value (number, boolean, date) where there is one,
-     * null for NULL, otherwise the display string of the grid.
+     * null for NULL and errors, otherwise the display string of the grid.
      */
     @NotNull
     private static Object[] getExportValues(@NotNull ResultSetGrid.Data data, int rowIndex) {
@@ -465,11 +490,15 @@ final class ResultSetExport {
             Object display = displayRow[i];
             if (kept != null && kept[i] != null) {
                 values[i] = kept[i];
-            } else if (display != null && display != ResultSetGrid.NULL_VALUE) {
+            } else if (hasValue(display)) {
                 values[i] = display.toString();
             }
         }
         return values;
+    }
+
+    private static boolean hasValue(@Nullable Object display) {
+        return display != null && display != ResultSetGrid.NULL_VALUE && !(display instanceof ResultSetGrid.ErrorCell);
     }
 
     /**
@@ -628,7 +657,7 @@ final class ResultSetExport {
                     writer.write(options.delimiter());
                 }
                 Object value = row[i];
-                if (value == null || value == ResultSetGrid.NULL_VALUE) {
+                if (!hasValue(value)) {
                     continue;
                 }
                 String text = getFullText(fullTexts.get(ResultSetGrid.cellKey(rowIndex, i)));

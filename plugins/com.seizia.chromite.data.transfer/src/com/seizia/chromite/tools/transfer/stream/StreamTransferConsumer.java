@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.fs.DBFUtils;
+import com.seizia.chromite.model.impl.data.DBDValueError;
 import com.seizia.chromite.model.meta.DBSerializable;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -98,6 +99,8 @@ import java.util.zip.ZipOutputStream;
  *   사본을 씀: 첫 열을 쓰고 놓아서 둘째가 NULL이나 빈 칸이 되었다 (작업 1016, docs/chromite/model-fixes.md "내보내기가 LOB 값을 놓는 때")
  * - 2026-12-28 JSON과 소스 코드 형식에 가상 열을 한 번만 넣음: 한 객체에 같은 키가 두 번 있었다 (작업 1023,
  *   docs/chromite/swing-saved-filters-virtual-columns.md "가상 열")
+ * - 2026-12-28 계산하지 못한 가상 열의 칸을 NULL로 쓰고 열마다 셈({@link #getErrorCells}). 오류 글이 값으로 파일에 쓰였다
+ *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -178,6 +181,8 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
     private boolean initialized = false;
     private boolean firstRow = true;
     private long fetchedRows;
+    // By column name, in the order they were met
+    private final Map<String, Long> errorCells = new LinkedHashMap<>();
     private TransferParameters parameters;
 
     private final List<Path> outputFiles = new ArrayList<>();
@@ -257,6 +262,13 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
             for (int i = 0; i < columnBindings.length; i++) {
                 DBDAttributeBinding column = columnBindings[i];
                 Object value = DBUtils.getAttributeValue(column, columnMetas, srcRow);
+                if (value instanceof DBDValueError error) {
+                    // Not an error of the export: a virtual column can't be left out of a table's export
+                    if (processor.isColumnWritten(column) && errorCells.merge(column.getLabel(), 1L, Long::sum) == 1) {
+                        log.warn("Values of column '" + column.getLabel() + "' are written as NULL: " + error.getErrorTitle());
+                    }
+                    value = null;
+                }
                 if (value instanceof DBDContent content) {
                     // It can also be a part of a structure
                     contents.add(content);
@@ -309,6 +321,14 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                 }
             }
         }
+    }
+
+    /**
+     * The cells written as NULL because their values are errors, by column name.
+     */
+    @NotNull
+    public Map<String, Long> getErrorCells() {
+        return Collections.unmodifiableMap(errorCells);
     }
 
     private void checkWritten() throws DBCException {

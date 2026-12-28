@@ -71,13 +71,14 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 INSERT 변형이 넣지 않은 행의 수도 말함 (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  * - 2026-12-27 행이 하나도 없던 전송의 결과 글이 읽은 행 0을 말함 (작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
+ * - 2026-12-28 계산하지 못해 NULL로 쓴 칸의 수도 말함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollector, DBTTaskImportTransformer {
     private static final Log log = Log.getLog(DTTaskHandlerTransfer.class);
 
     private final DBCStatistics totalStatistics = new DBCStatistics();
-    // What the load left out without asking
-    private String rowsLeftOut;
+    // What the transfer did not carry over, without asking
+    private String losses;
     // The transfer succeeded and no source had a row
     private boolean noRows;
 
@@ -126,9 +127,9 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
             String noRowsText = NLS.bind(ModelMessages.task_rows_fetched_message_part, 0);
             status.setResultMessage(status.getResultMessage() == null ? noRowsText : noRowsText + ", " + status.getResultMessage()); //$NON-NLS-1$
         }
-        if (rowsLeftOut != null) {
+        if (losses != null) {
             // First, as the ignored errors of a script task: the Database Tasks table cuts the end of the text
-            status.setResultMessage(status.getResultMessage() == null ? rowsLeftOut : rowsLeftOut + ", " + status.getResultMessage()); //$NON-NLS-1$
+            status.setResultMessage(status.getResultMessage() == null ? losses : losses + ", " + status.getResultMessage()); //$NON-NLS-1$
         }
         return status;
     }
@@ -459,7 +460,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                     return;
                 }
 
-                rowsLeftOut = DatabaseTransferConsumer.describeRowsLeftOut(dataPipes);
+                losses = DTUtils.describeLosses(dataPipes);
                 noRows = error == null && dataPipes.stream().allMatch(
                     pipe -> pipe.getProducer() != null && pipe.getProducer().getStatistics().getRowsFetched() == 0);
 

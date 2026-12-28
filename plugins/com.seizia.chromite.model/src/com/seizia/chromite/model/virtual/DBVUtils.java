@@ -17,7 +17,9 @@
  */
 package com.seizia.chromite.model.virtual;
 
+import org.apache.commons.jexl3.JexlArithmetic;
 import org.apache.commons.jexl3.JexlBuilder;
+import org.apache.commons.jexl3.JexlException;
 import org.apache.commons.jexl3.JexlExpression;
 import org.apache.commons.jexl3.introspection.JexlPermissions;
 import org.eclipse.core.runtime.IAdaptable;
@@ -34,6 +36,7 @@ import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.impl.data.DBDValueError;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -46,13 +49,20 @@ import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * Virtual model serialize
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 식의 오류를 글이 아니라 {@link DBDValueError}로 돌려주고, NULL인 열로 계산할 수 없는 식은 NULL로 함. 오류 글이 값으로
+ *   복사되고 파일에 쓰였다 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 public abstract class DBVUtils {
 
     private static final Log log = Log.getLog(DBVUtils.class);
+
+    private static final Pattern NULL_ARGUMENT = Pattern.compile("[(,] ?Object[,)]");
 
     // Entities for unmapped attributes (custom queries, pseudo attributes, etc)
     private static final Map<String, DBVEntity> orphanVirtualEntities = new HashMap<>();
@@ -433,12 +443,38 @@ public abstract class DBVUtils {
         return dataSource == null ? null : dataSource.getContainer().getVirtualModel().findObject(source, create);
     }
 
-    public static Object executeExpression(DBVEntityAttribute attribute, DBDAttributeBinding[] allAttributes, Object[] row) {
+    /**
+     * The value of a virtual column in a row: see {@link #evaluateDataExpression}.
+     */
+    @Nullable
+    public static Object executeExpression(
+        @NotNull DBVEntityAttribute attribute,
+        @NotNull DBDAttributeBinding[] allAttributes,
+        @NotNull Object[] row
+    ) {
+        return executeExpression(attribute, allAttributes, row, Set.of());
+    }
+
+    /**
+     * @param calculated names of the virtual columns whose values are being calculated from this one, in order
+     */
+    @Nullable
+    static Object executeExpression(
+        @NotNull DBVEntityAttribute attribute,
+        @NotNull DBDAttributeBinding[] allAttributes,
+        @NotNull Object[] row,
+        @NotNull Set<String> calculated
+    ) {
         String exprString = attribute.getExpression();
         if (CommonUtils.isEmpty(exprString)) {
             return null;
         }
-        JexlExpression expression = attribute.getParsedExpression();
+        JexlExpression expression;
+        try {
+            expression = attribute.getParsedExpression();
+        } catch (JexlException e) {
+            return createExpressionError(e);
+        }
         if (expression == null) {
             return null;
         }
@@ -454,9 +490,19 @@ public abstract class DBVUtils {
             dataContainer = entity;
         }
 
-        return evaluateDataExpression(dataContainer, allAttributes, row, expression, attribute.getName());
+        Set<String> names = new LinkedHashSet<>(calculated);
+        names.add(attribute.getName());
+        return evaluate(expression, DBVDataContext.forVirtualColumn(dataContainer, allAttributes, row, names));
     }
 
+    /**
+     * Calculates an expression over the columns of a row. An error is never given as a value or a text: what reads the value would
+     * take it for one.
+     *
+     * @return the value; null when a column that is NULL makes the result NULL, as in SQL; or a {@link DBDValueError}: an unknown
+     *     name, a division by zero, a column that is an error itself
+     */
+    @Nullable
     public static Object evaluateDataExpression(
         @NotNull DBSObject dataContainer,
         @NotNull DBDAttributeBinding[] allAttributes,
@@ -464,11 +510,33 @@ public abstract class DBVUtils {
         @NotNull JexlExpression expression,
         @Nullable String attributeName
     ) {
+        return evaluate(expression, new DBVDataContext(dataContainer, allAttributes, row, attributeName));
+    }
+
+    @Nullable
+    private static Object evaluate(@NotNull JexlExpression expression, @NotNull DBVDataContext context) {
         try {
-            return expression.evaluate(new DBVDataContext(dataContainer, allAttributes, row, attributeName));
+            return expression.evaluate(context);
+        } catch (DBVDataContext.ColumnErrorException e) {
+            return e.getError();
         } catch (Exception e) {
-            return GeneralUtils.getExpressionParseMessage(e);
+            return isNullOperand(e) ? null : createExpressionError(e);
         }
+    }
+
+    /**
+     * JEXL refuses to calculate with null: with a variable, with the result of a part of the expression, and with an argument of a
+     * function that takes numbers ({@code math:abs(a)}), whose error names the type of a null argument Object.
+     */
+    private static boolean isNullOperand(@NotNull Exception e) {
+        return e instanceof JexlException.Variable variable && !variable.isUndefined()
+            || e.getCause() instanceof JexlArithmetic.NullOperand
+            || e instanceof JexlException.Method function && NULL_ARGUMENT.matcher(function.getMethodSignature()).find();
+    }
+
+    @NotNull
+    private static DBDValueError createExpressionError(@NotNull Exception e) {
+        return new DBDValueError(new DBException(GeneralUtils.getExpressionParseMessage(e), e));
     }
 
     @NotNull

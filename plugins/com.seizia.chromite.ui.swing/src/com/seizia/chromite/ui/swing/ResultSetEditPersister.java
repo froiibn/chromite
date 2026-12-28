@@ -29,6 +29,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
 import com.seizia.chromite.model.data.DBDAttributeValue;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.data.DBDPseudoAttribute;
@@ -205,6 +206,7 @@ import java.util.stream.Stream;
  *   들어왔다 (작업 931, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
  * - 2026-12-28 저장 뒤 다시 읽은 값의 글자를 {@link ResultSetEditModel#toDisplay}로 만듦: 형식 없는 SQLite 열의 바이트가 다른 글자로 바뀌어 보였다
  *   (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
+ * - 2026-12-28 저장 뒤 다시 읽은 행의 가상 열을 메모리에 있는 글과 기하로도 계산 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -1237,10 +1239,13 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             super.fetchRowValues(session, resultSet);
             rowCount++;
             display = new Object[curAttributes.length];
+            // For the virtual columns only
+            Object[] cells = new Object[allBindings.length];
             for (int i = 0; i < curAttributes.length; i++) {
                 Object value = rowValues[i];
                 DBDAttributeBinding binding = curAttributes[i];
                 display[i] = model.toDisplay(i, value);
+                cells[i] = value instanceof DBDContent content && !DBUtils.isNullValue(content) ? ResultSetCellContent.capture(content) : value;
                 // Arrays and composites stay: the grid edits them (as ResultSetGridReceiver keeps them)
                 if ((value instanceof DBDValue && !ResultSetGridReceiver.isComplexValue(value)) || binding.getDataKind() == DBPDataKind.CONTENT) {
                     DBUtils.releaseValue(value);
@@ -1250,7 +1255,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             if (allBindings.length > curAttributes.length) {
                 rowValues = Arrays.copyOf(rowValues, allBindings.length);
                 display = Arrays.copyOf(display, allBindings.length);
-                ResultSetVirtualColumns.computeRow(allBindings, rowValues, display, null);
+                ResultSetVirtualColumns.computeRow(allBindings, rowValues, display, cells);
             }
         }
     }

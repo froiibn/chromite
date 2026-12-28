@@ -278,6 +278,8 @@ import java.util.stream.IntStream;
  *   docs/chromite/generic-keys.md)
  * - 2026-12-28 행 복제와 위·아래 행 값 복사가 메모리에 다 있는 LOB와 기하도 복사하고, 복사하지 못한 칸은 경고 색으로 보이며 값 없이 저장하는
  *   열을 저장 확인이나 저장 뒤 메시지에 적음 (작업 975, docs/chromite/swing-grid-editing.md "복사하지 못한 값")
+ * - 2026-12-28 오류를 보이는 칸을 값과 구별되는 {@link ErrorCell}로 두고 복사할 때 NULL로 바꿈. 오류 글이 값으로 복사되었다
+ *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -292,6 +294,17 @@ final class ResultSetGrid extends JPanel {
             return "NULL"; //$NON-NLS-1$
         }
     };
+
+    /**
+     * A cell of {@link Data#rows()} whose value can't be read or calculated: the grid shows the error, and what takes values from
+     * the grid takes NULL.
+     */
+    record ErrorCell(@NotNull String error) {
+        @Override
+        public String toString() {
+            return NLS.bind(EditorMessages.editor_grid_cell_error, error);
+        }
+    }
 
     private static final int MIN_COLUMN_WIDTH = 40;
     private static final int MAX_COLUMN_WIDTH = 320;
@@ -320,7 +333,7 @@ final class ResultSetGrid extends JPanel {
      *
      * @param columns   column labels
      * @param numeric   whether a column holds numbers (right-aligned by default, {@link ResultSetDisplayOptions})
-     * @param rows      display strings or {@link #NULL_VALUE}
+     * @param rows      display strings, {@link #NULL_VALUE} or {@link ErrorCell}s
      * @param values    per row, the original numbers, booleans and dates by column (null elsewhere), or null when the
      *                  row has none; used by the XLSX export for typed cells
      * @param bindings  column bindings of the result set (labels, data kinds, value handlers for the export)
@@ -928,7 +941,8 @@ final class ResultSetGrid extends JPanel {
     /**
      * The rows for copying the selection (Copy, Copy with Headers, Copy As, Advanced Copy): {@link #getCurrentData} with the
      * whole text of the selected LOB cells that show only part of it, when the text is available without the database
-     * ({@link ResultSetCellContent#readFullText}); or null when the user canceled reading it.
+     * ({@link ResultSetCellContent#readFullText}), and NULL for the selected cells that show an error; or null when the user
+     * canceled reading the texts.
      */
     @Nullable
     Data getCopyData() {
@@ -936,21 +950,30 @@ final class ResultSetGrid extends JPanel {
         for (int i = 0; i < rows.length; i++) {
             rows[i] = table.convertRowIndexToModel(rows[i]);
         }
-        Map<Long, String> texts = readFullTexts(getPartialContents(rows, getSelectedModelColumns()));
+        int[] columns = getSelectedModelColumns();
+        Map<Long, String> texts = readFullTexts(getPartialContents(rows, columns));
         if (texts == null) {
             return null;
         }
         Data current = getCurrentData();
-        if (texts.isEmpty()) {
+        Map<Long, Object> replaced = new HashMap<>(texts);
+        for (int row : rows) {
+            for (int column : columns) {
+                if (current.rows().get(row)[column] instanceof ErrorCell) {
+                    replaced.put(cellKey(row, column), NULL_VALUE);
+                }
+            }
+        }
+        if (replaced.isEmpty()) {
             return current;
         }
         List<Object[]> copied = new ArrayList<>(current.rows());
-        for (Map.Entry<Long, String> text : texts.entrySet()) {
-            int row = (int) (text.getKey() >>> 32);
+        for (Map.Entry<Long, Object> cell : replaced.entrySet()) {
+            int row = (int) (cell.getKey() >>> 32);
             if (copied.get(row) == current.rows().get(row)) {
                 copied.set(row, copied.get(row).clone());
             }
-            copied.get(row)[(int) (long) text.getKey()] = text.getValue();
+            copied.get(row)[(int) (long) cell.getKey()] = cell.getValue();
         }
         return new Data(current.columns(), current.numeric(), copied, current.values(), current.bindings(), current.truncated());
     }

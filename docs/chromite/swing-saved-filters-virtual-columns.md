@@ -116,17 +116,15 @@ SWT: `VirtualAttributeAddAction`, `VirtualAttributeEditAction`, `VirtualAttribut
   (`ResultSetModel.getVirtualEntity`), 다시 그릴 때는 데이터 컨테이너 기준으로 붙였다(`ResultSetViewer.refreshMetaData`). Chromite는 테이블 하나로 정하고,
   수신기가 열을 테이블에 묶은 뒤(`bindAttributes`) 단일 원본 테이블의 가상 열을 붙인다(`ResultSetVirtualColumns.appendTableColumns`).
 - **값 계산:** 결과 집합에 없는 열이라 읽지 않고, 행을 읽은 뒤 모델 `DBUtils.getAttributeValue`(`DBVUtils.executeExpression`, JEXL `DBVDataContext`)로 계산한다.
-  식 오류는 그 칸에 문구로, 서로를 가리키는 식(스택 넘침)은 오류 칸이 된다. LOB처럼 읽은 뒤 놓아 주는 값은 식에서 NULL이다.
-  - **NULL:** 모델 문맥(`DBVAbstractContext.has`)은 값이 NULL인 열을 정의되지 않은 변수로 보아 JEXL이 "variable 'category' is undefined" 오류를 낸다
-    (2026-11-08 SQL Server에서 확인). 그래서 도움말에 `category ?? ''`(JEXL의 NULL 대체)를 적었다. 확인: `name + ' / ' + (category ?? '-')`가 NULL 행에 `Item 299 / -`.
+  결과는 값, NULL, 오류 가운데 하나다(아래 "식의 결과").
   - **이름이 식별자가 아닌 열:** 식의 변수는 열 레이블로 찾으므로 공백·기호가 든 이름은 쓸 수 없다. 문맥의 `row` 객체(`row['unit price']`)도 모델의
     JEXL 권한(`DBVUtils.parseExpression`: 식 이름공간 클래스만 허용)이 막아 "undefined property"다(2026-11-08 확인). 그래서 열 넣기 목록에서 뺐다.
     모델 권한을 넓히는 것은 보안 경계를 바꾸므로 하지 않았다(아래 "남긴 것").
   - 다음 페이지 행도, 저장 뒤 다시 읽은 행도 다시 계산한다. 칸을 고치는 동안에는 저장해야 다시 계산된다.
 - **고칠 수 없음:** 바인딩에 행 식별자가 없어 편집 모델이 읽기 전용 열로 두고(값 패널에서도), 새 행 INSERT와 UPDATE에서 빠진다
   (`ResultSetEditPersister.shouldInsertAttribute`, 모델 `DBDResultSetDataUpdater.isVirtualColumn`). 결과의 다른 열 편집은 그대로다.
-- **파일 내보내기:** 원본이 테이블이면 모든 형식이 가상 열을 테이블의 열 뒤에 한 번씩 쓴다. SQL 형식은 쓰지 않는다(서버에 없는 열). 식 오류는 표처럼 그 문구가 값으로
-  나간다(NULL인 열을 쓰는 식은 위 "NULL"). 마법사의 열 고르기는 테이블의 열만 보이므로 테이블의 가상 열은 뺄 수 없다.
+- **파일 내보내기:** 원본이 테이블이면 모든 형식이 가상 열을 테이블의 열 뒤에 한 번씩 쓴다. SQL 형식은 쓰지 않는다(서버에 없는 열). 오류인 칸은 NULL로 쓰고
+  결과에 알린다(아래 "식의 결과"). 마법사의 열 고르기는 테이블의 열만 보이므로 테이블의 가상 열은 뺄 수 없다.
 - **필터·정렬:** DB에 없는 열이라 머리글 깔때기를 끄고 이유를 보이며, 오른쪽 클릭 "Filter by Value"는 그 칸에서 보이지 않는다(2026-11-16, 그 전에는
   꺼진 채 이유를 보임). 정렬은 읽은 행 안에서(표 안 정렬) 하고, 서버에서 다시 읽는 필터
   (다른 열 필터, 다음 페이지, 값 목록)에서는 가상 열의 정렬을 뺀다(`withoutVirtualColumns`). 그래서 다시 읽으면 가상 열 정렬은 풀린다.
@@ -135,12 +133,50 @@ SWT: `VirtualAttributeAddAction`, `VirtualAttributeEditAction`, `VirtualAttribut
   (`fetchValueObject(…, ordinal ≥ 열 수)`) SWT에서 만든 가상 열이 있는 테이블은 그 칸마다 오류였다. 또 다음 페이지가 결과 집합 열 수와 바인딩 수를 비교해
   "열이 바뀌었다"로 실패했고, 저장 뒤 행 다시 읽기(`RowDataReceiver`)는 열 수가 달라 건너뛰었다. 세 곳 모두 가상 열을 뺀 수로 맞췄다.
 
+### 식의 결과 (작업 1026)
+
+전에는 NULL인 열이 없는 변수였고 오류의 글이 값이었다. `price * 2`의 `price`가 NULL이면 칸이 "variable 'price' is undefined"가 되고, 그 글이 파일에 값으로 나갔다.
+지금 결과는 셋 가운데 하나다(`DBVUtils.executeExpression`).
+
+| 결과 | 언제 | 표 | 복사, 내보내기 |
+|---|---|---|---|
+| 값 | 계산됨 | 값 | 값 |
+| NULL | NULL로 계산함 | NULL | NULL |
+| 오류(`DBDValueError`) | 없는 이름, 0으로 나눔, 잘못된 식, 서로를 가리키는 식, 오류인 열을 쓰는 식 | `[error: …]` | NULL. 내보내기는 결과에 알림 |
+
+**NULL로 계산하면 NULL이다.** JEXL은 비교에서도 멈추므로 조건 안의 비교가 NULL이면 식 전체가 NULL이다. SQL의 `CASE`는 이때 `ELSE`로 간다. 아래는 `a`, `b`, `s`, `f`가 NULL일 때 잰 값이다.
+
+| 식 | 결과 | SQL과 |
+|---|---|---|
+| `a * 2`, `-a`, `b + '!'`, `'' + a + '-' + b` | NULL | 같음 |
+| `a > 5` | NULL | 같음 |
+| `a > 5 ? 'x' : 'y'` | NULL | 다름: `CASE WHEN a > 5 THEN 'x' ELSE 'y' END`는 `y` |
+| `a == 10 ? 'x' : 'y'` | `y` | `CASE`와 같음. `==`와 `!=`는 NULL도 견준다 |
+| `a == null`, `a != null && a > 5` | true, false | |
+| `f ? 'yes' : 'no'` | `no` | `CASE`와 같음. 열 하나인 조건은 NULL을 거짓으로 본다 |
+| `a \|\| true` | NULL | 다름: SQL은 TRUE |
+| `a ?? 0`, `empty(b)`, `size(b)` | 0, true, 0 | |
+| `s.length()`, `math.abs(a)`, `math:abs(a)` | NULL | 같음 |
+
+NULL을 다른 값으로 보려면 `(a ?? 0) > 5 ? 'x' : 'y'`처럼 쓴다. 도움말에 이 방법이 있다.
+
+- **없는 함수:** 점으로 부른 없는 함수(`math.nosuch(a)`)는 JEXL이 조용히 NULL로 한다. 전과 같다. 콜론으로 부르면(`math:nosuch(a)`) 오류다.
+- **서로를 가리키는 식:** 계산 중인 열의 이름을 들고 다니다가 되돌아오면 멈춘다. `[error: The expression refers to itself: r1 > r2 > r1]`. 전에는 스택이 넘칠 때까지 돌았다.
+- **표가 갖고 있지 않은 값:** 표는 이진 값, XML, 커서, 표가 읽는 한도보다 긴 글을 갖고 있지 않다. 이런 값을 쓰는 식은 표에서 "값을 불러오지 않음" 오류다.
+  NULL로 치면 `bin ?? 'none'`이 있는 값을 없다고 답한다. 메모리에 다 있는 짧은 글과 기하는 계산한다(`ResultSetVirtualColumns.getExpressionValue`).
+- **테이블을 다시 읽는 내보내기**는 모든 값을 읽으므로 이런 식도 계산한다. 글인 LOB은 그 글로 계산한다. 전에는 긴 CLOB이 `[CLOB]`이라는 글로 계산됐다.
+- **복사:** 오류인 칸은 NULL인 칸과 똑같이 복사된다. 일반 복사에서는 표의 NULL 글자, CSV와 TSV에서는 빈 칸이다.
+- **내보내기의 알림:** "오류라 NULL로 쓴 칸: v3 (2), v4 (2)". 마법사의 진행 표, 빠른 내보내기의 알림, 저장한 작업과 예약 실행의 결과에 나온다. 멈추지 않고 결과는 성공이다.
+  NULL을 어떻게 쓰는지는 형식의 NULL 설정을 따른다. 가상 열을 쓰지 않는 SQL 형식은 알리지 않는다. 로그에는 열마다 한 줄만 남긴다.
+- **색 규칙은 바뀌지 않는다.** 모델의 색 규칙(`DBVColorOverride`)은 식을 쓰지 않고, 앱에서 그것을 쓰는 곳도 없다. 이 계산을 쓰는 곳은 가상 열과 그 미리 보기뿐이다.
+  표 복사 마법사의 식 변환(`DataTransferTransformerExpression`)은 문맥이 따로 있고 그대로다.
+
 ## upstream 대비 변경점
 
 - 저장한 필터는 SWT의 작업 공간 파일(테이블마다 기본 필터 하나) 대신 연결의 가상 모델에 이름별로 여러 개를 둔다. 열 때 자동 적용하지 않는다.
 - 필터 기록은 SWT의 쿼리 글자별 메모리 기록 대신 테이블별로 연결 설정에 남는다(조건만).
 - 가상 열은 쿼리 결과에도 단일 원본 테이블 기준으로 붙는다. 정렬은 표 안에서만 하고 필터는 걸 수 없다.
-- 모델 파일은 바꾸지 않았다.
+- 식의 결과는 모델에서 바꿨다(`DBVUtils`, `DBVDataContext`, 위 "식의 결과"). 그 밖의 모델 파일은 그대로다.
 
 ## 확인 (2026-11-08)
 
@@ -196,3 +232,5 @@ SWT: `VirtualAttributeAddAction`, `VirtualAttributeEditAction`, `VirtualAttribut
 - 2026-12-28 별칭이 있는 열의 조건을 테이블 열 이름과 별칭으로 찾음(작업 967, [swing-grid-column-filters.md](swing-grid-column-filters.md) "별칭이 있는 열"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 JSON과 소스 코드 형식이 가상 열을 한 번만 씀(작업 1023, `chromite/task-1023-virtual-columns-twice`). 전에는 한 객체에 같은 키가 두 번 있었다: 문서를 그대로 내보내는 두 형식만
   가상 열이 이미 든 열 목록(`DBUtils.getAttributeBindings`)에 가상 열을 다시 붙였다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: JSON, 소스 코드 내보내기
+- 2026-12-28 식에서 NULL로 계산하면 NULL이고, 오류의 글을 값으로 두지 않음(작업 1026, 위 "식의 결과"). 복사와 내보내기는 오류인 칸을 NULL로 쓰고 내보내기는 결과에 알린다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 가상 열이 있는 결과의 표시·복사·내보내기·저장 뒤 다시 읽기, 저장한 내보내기 작업의 결과 글.
