@@ -24,6 +24,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.data.DBDExactTime;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
@@ -46,6 +47,7 @@ import java.util.*;
  * - 2026-12-19 DataDam 토큰만 읽던 {@code parseJwtClaims()}를 지움(작업 507, docs/chromite/datadam-removal.md)
  * - 2026-12-28 {@link #formatDate}: 하루 중 시각을 UTC의 순간이 아니라 그 시각 그대로 씀(작업 1009, docs/chromite/exact-times.md)
  * - 2026-12-28 {@link #formatDate}: 밀리초보다 작은 자리도 씀(작업 1025, docs/chromite/exact-times.md)
+ * - 2026-12-28 {@link #formatDate}: 1582년 전의 날짜가 며칠 밀리지 않고, 기원전 연도를 ISO 8601로 씀(작업 1033, docs/chromite/bc-dates.md)
  */
 public class JSONUtils {
 
@@ -55,7 +57,7 @@ public class JSONUtils {
 
     // Always milliseconds, the digits below them only when there are some
     private static final DateTimeFormatter DATE_TIME_FORMATTER = new DateTimeFormatterBuilder()
-        .appendPattern("yyyy-MM-dd['T'HH:mm:ss")
+        .appendPattern("uuuu-MM-dd['T'HH:mm:ss")
         .optionalStart().appendFraction(ChronoField.NANO_OF_SECOND, 3, 9, true).optionalEnd()
         .appendPattern("['Z']")
         .optionalEnd()
@@ -73,9 +75,11 @@ public class JSONUtils {
                 // A time of day is no instant: it has no time zone to convert from
                 return DateTimeFormatter.ISO_LOCAL_TIME.format(DBDExactTime.toLocalTime(time));
             } else if (date instanceof java.sql.Date) {
-                return DateTimeFormatter.ISO_DATE.format(((java.sql.Date) date).toLocalDate());
+                return DateTimeFormatter.ISO_DATE.format(DateTimeDataFormatter.toLocalDateTime(date).toLocalDate());
             } else {
-                return LocalDateTime.ofInstant(date.toInstant(), ZoneId.of("UTC")).format(DATE_TIME_FORMATTER);
+                // Not date.toInstant(): java.util.Date has the Julian calendar before 1582, ISO 8601 has none
+                Timestamp timestamp = date instanceof Timestamp ts ? ts : new Timestamp(date.getTime());
+                return DateTimeDataFormatter.toOffsetDateTime(timestamp).withOffsetSameInstant(ZoneOffset.UTC).format(DATE_TIME_FORMATTER);
             }
         } catch (Exception ex) {
             log.warn("Error formatting date to ISO-8601. Falling back to default string representation of " + date.getClass().getName(), ex);
