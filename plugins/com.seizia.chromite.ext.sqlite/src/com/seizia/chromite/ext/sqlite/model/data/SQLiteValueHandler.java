@@ -24,14 +24,17 @@ import com.seizia.chromite.ext.sqlite.SQLiteUtils;
 import com.seizia.chromite.ext.sqlite.model.SQLiteAffinity;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTableColumn;
 import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.data.DBDValueHandlerConfigurable;
+import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -39,14 +42,17 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.formatters.DefaultDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCAbstractValueHandler;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.ContentUtils;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.temporal.TemporalAccessor;
 import java.util.Date;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 
 /**
@@ -59,10 +65,17 @@ import java.util.Locale;
  *   없었다. 이미 밀리초가 든 열에는 밀리초를 씀 (작업 969, docs/chromite/sqlite-date-text.md)
  * - 2026-12-28 Chromite: 다른 DB의 CLOB과 XML을 글로 저장함. 값 대신 {@code [CLOB]}, {@code [XML]}이 저장되었다 (작업 971,
  *   docs/chromite/sqlite-type-mapping.md)
+ * - 2026-12-28 Chromite: 형식 없는 열의 값을 저장된 종류의 리터럴로 씀({@link #getValueLiteral}). 열의 종류로 써서 숫자 7이 글자 {@code '7'}이,
+ *   이진 값이 그 리터럴의 글자가 되었다 (작업 992, docs/chromite/sqlite-untyped-columns.md "값의 저장 종류")
+ * - 2026-12-28 Chromite: 이진 값을 어느 열에나 이진 값으로 저장함. 글자 열에는 그리드에 보이는 글자가, 긴 값은 앞부분만 저장되었다 (작업 992, 같은 문서)
  */
 public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDValueHandlerConfigurable {
 
     private static final Log log = Log.getLog(SQLiteValueHandler.class);
+
+    // An infinite number has no name in SQL; a number beyond the range is read as one
+    private static final String INFINITY_LITERAL = "9e999";
+    private static final Pattern NUMBER_LITERAL = Pattern.compile("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?");
 
     private final DBDFormatSettings formatSettings;
     private final DBSTypedObject type;
@@ -116,17 +129,43 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
             }
         }
 
+        if (validateValue && object instanceof String text && type.getDataKind() == DBPDataKind.NUMERIC && isAnyStorage(type)) {
+            // Typed for a filter on an expression, whose texts are written as texts. It is a number only if the number gives this text
+            // back. A cell is of a table's column: an untyped one is of the kind ANY and keeps the text as typed
+            Number number = getWrittenNumber(text);
+            if (number != null) {
+                return number;
+            }
+        }
+
         if (object instanceof DBDContent content) {
             if (ContentUtils.isTextContent(content)) {
                 // The driver would write the text the grid shows for it, [CLOB] or [XML]
                 return ContentUtils.getContentStringValue(session.getProgressMonitor(), content);
             }
-            if (SQLiteAffinity.ANY.name().equalsIgnoreCase(type.getTypeName())) {
-                return content.isNull() ? null : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
-            }
+            // Any column takes a blob as it is. The driver would write the text the grid shows for it, cut after some bytes
+            return content.isNull() ? null : ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
         }
 
         return toStoredValue(session, type, object);
+    }
+
+    /**
+     * The number whose text this is, or null: 007, 1.50, 1e3 and numbers with more digits than SQLite keeps are other texts.
+     */
+    @Nullable
+    private static Number getWrittenNumber(@NotNull String text) {
+        if (!NUMBER_LITERAL.matcher(text).matches()) {
+            return null;
+        }
+        try {
+            Long number = Long.valueOf(text);
+            return number.toString().equals(text) ? number : null;
+        } catch (NumberFormatException e) {
+            double number = Double.parseDouble(text);
+            String written = Double.toString(number);
+            return !Double.isInfinite(number) && (text.equals(written) || text.equals(new BigDecimal(written).toPlainString())) ? number : null;
+        }
     }
 
     /**
@@ -191,6 +230,64 @@ public class SQLiteValueHandler extends JDBCAbstractValueHandler implements DBDV
             return new String((byte[]) value);
         }
         return super.getValueDisplayString(column, value, format);
+    }
+
+    /**
+     * A column whose type doesn't tell what its values are is written by the value. In the others the type converts the number or
+     * text written as before.
+     */
+    @Nullable
+    @Override
+    public String getValueLiteral(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type, @NotNull Object value) {
+        if (isAnyStorage(type)
+            || value instanceof DBDContent
+            || value instanceof String text && text.indexOf('\0') >= 0
+            || value instanceof Double number && number.isInfinite() && type.getDataKind() == DBPDataKind.NUMERIC
+        ) {
+            return getStoredLiteral(dataSource, value);
+        }
+        return null;
+    }
+
+    /**
+     * Whether any value is kept as it is: a column without a type, and a result column that is not known to be a column of a table.
+     * The driver names the latter after the value of the first row.
+     */
+    private static boolean isAnyStorage(@NotNull DBSTypedObject type) {
+        if (type instanceof DBDAttributeBinding binding && binding.getEntityAttribute() == null || type instanceof DBCAttributeMetaData) {
+            return true;
+        }
+        return SQLiteAffinity.ANY.name().equalsIgnoreCase(type.getTypeName());
+    }
+
+    /**
+     * The literal of a value as SQLite stores it, by its storage class; null for a value that the driver doesn't give.
+     */
+    @Nullable
+    static String getStoredLiteral(@NotNull DBPDataSource dataSource, @NotNull Object value) {
+        if (value instanceof Double || value instanceof Float) {
+            double number = ((Number) value).doubleValue();
+            if (Double.isInfinite(number)) {
+                return number > 0 ? INFINITY_LITERAL : "-" + INFINITY_LITERAL;
+            }
+            // 1.0 stays a REAL with its fraction. The driver stores a NaN as NULL, here it has no literal
+            return Double.isNaN(number) ? null : Double.toString(number);
+        } else if (SQLiteBinaryValueHandler.isStoredNumber(value)) {
+            return value.toString();
+        } else if (value instanceof DBDContent content) {
+            String text = SQLUtils.convertStreamToSQL(content, dataSource);
+            return text != null && ContentUtils.isTextContent(content) ? getTextLiteral(dataSource, text) : text;
+        } else if (value instanceof String text) {
+            return getTextLiteral(dataSource, text);
+        }
+        return null;
+    }
+
+    @NotNull
+    static String getTextLiteral(@NotNull DBPDataSource dataSource, @NotNull String text) {
+        String literal = dataSource.getSQLDialect().getQuotedString(text);
+        // SQLite reads the text of a statement up to the first NUL
+        return text.indexOf('\0') < 0 ? literal : "(" + literal.replace("\0", "'||char(0)||'") + ")";
     }
 
     @Override
