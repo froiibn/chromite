@@ -32,6 +32,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 원본 도구 DataGrip, DbVisualizer, pgAdmin과 그 파일 거르기 문구 (앱 변경 405, docs/chromite/connection-transfer.md)
  * - 2026-12-15 원본 도구 Navicat, SQuirreL SQL, MySQL Workbench와 그 파일 거르기 문구 (앱 변경 409, docs/chromite/connection-transfer.md)
  * - 2026-12-26 회사 정책이 주는 연결과 같은 연결 (작업 740, docs/chromite/company-policy.md)
+ * - 2026-12-29 가져올 위치, 파일의 그룹, 검색, 고른 수 (작업 1162, docs/chromite/connection-transfer.md)
  */
 public class ConnectionTransferMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ConnectionTransferMessages"; //$NON-NLS-1$
@@ -75,6 +76,15 @@ public class ConnectionTransferMessages extends NLS {
     public static String transfer_import_file;
     public static String transfer_import_with_passwords;
     public static String transfer_import_without_passwords;
+    public static String transfer_import_target;
+    public static String transfer_import_new_group;
+    public static String transfer_import_folders;
+    public static String transfer_import_folders_keep;
+    public static String transfer_import_folders_chosen;
+    public static String transfer_import_folders_none;
+    public static String transfer_import_search;
+    public static String transfer_import_selected;
+    public static String transfer_import_selected_hidden;
     public static String transfer_import_column_name;
     public static String transfer_import_column_host;
     public static String transfer_import_column_driver;

@@ -62,7 +62,7 @@ Object Explorer는 SSMS처럼 사용자가 연 서버만 평평한 목록으로 
   - Properties…: 기존 연결 대화상자(편집).
 - 그룹 메뉴: New Server Registration…(그 그룹을 고른 연결 대화상자), New Subgroup…(그 그룹 안), New Top-Level Group…(최상위) | Expand All, Collapse All(그 그룹 아래) | Move To ▸ | Rename(F2), Delete(Delete) | Import Connections…, Export Connections….
 - 빈 곳 메뉴: New Server Registration…, New Server Group…(최상위) | Expand All, Collapse All | Import Connections…, Export Connections….
-- Import Connections…는 서버의 그룹이나 고른 그룹 안으로, 빈 곳에서는 파일의 그룹 그대로 가져온다([connection-transfer.md](connection-transfer.md) "그룹 안으로 가져오기").
+- Import Connections…의 가져올 위치는 처음에 서버의 그룹이나 고른 그룹, 빈 곳에서는 최상위다. 미리 보기에서 바꿀 수 있다([connection-transfer.md](connection-transfer.md) "고르기와 자리").
 - 빈 곳을 누르면(왼쪽·오른쪽 단추 모두) 선택이 풀린다. 그 뒤 도구 막대의 두 New 명령은 최상위에 만든다(아래 "최상위 그룹 만들기").
 - 끌어 놓기: 서버와 그룹을 그룹 위, 그룹 안 서버 위(그 그룹), 빈 곳(최상위)으로 옮긴다. 그룹을 자기 자신이나 하위 그룹으로는 놓을 수 없다
   (`DBPDataSourceFolder.canMoveTo`). 같은 상위 그룹에 같은 이름의 그룹이 있으면 옮기지 않고 알린다(경로가 겹쳐 폴더가 합쳐지는 것을 막음).
@@ -219,3 +219,4 @@ QMS SQL Server(SQL Server, Development), QMS PostgreSQL(Test), QMS MariaDB(Produ
 - 2026-11-11 펼치기 단추(앱 변경 #51): Registered Servers Expand All, Object Explorer 읽은 항목 펼치기, `expand-all` 아이콘
 - 2026-12-26 회사 정책이 주는 연결과 그 그룹의 메뉴를 잠금(작업 740, `chromite/task-740-company-policy-connections`, [company-policy.md](company-policy.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 서버와 그룹의 메뉴에 연결 가져오기(작업 1159, `chromite/task-1159-registered-servers-import`, [connection-transfer.md](connection-transfer.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 가져오기의 위치를 미리 보기에서 바꾸고, File 메뉴에서 가져온 연결도 이 창에 펼쳐 보임(작업 1162, `chromite/task-1162-import-selection`, [connection-transfer.md](connection-transfer.md)). 회귀 테스트는 실행하지 않았다.

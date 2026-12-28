@@ -67,6 +67,9 @@ import java.util.function.Predicate;
  *     <li>드라이버는 ID로만 참조한다(드라이버 정의와 jar는 담지 않는다). 없는 드라이버는 미리 보기에서 알리고, 연결은 저장 파일을
  *     읽을 때와 같이 "없는 드라이버"로 들어온다.</li>
  *     <li>연결된 연결은 바꾸지 않는다(세션과 트랜잭션을 건드리지 않기 위해). "바꾸기"를 고른 연결이 연결 중이면 건너뛰고 결과에 적는다.</li>
+ *     <li>고른 것과 들어갈 자리({@link Placement})는 가져오기 파일의 상태로 두고 고를 때마다 다시 정한다. 파일의 JSON은 가져올 때 만드는 사본만
+ *     고친다. 그래서 미리 보기에서 자리를 몇 번이든 바꿀 수 있고, 미리 보기와 가져오기가 같은 계산을 쓴다. 자리를 정하지 않은 파일(설정 가져오기,
+ *     되돌리기)은 모든 연결을 파일의 그룹 그대로 가져온다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -79,7 +82,9 @@ import java.util.function.Predicate;
  * - 2026-12-26 회사 정책의 연결은 내보내지 않고, 가져온 연결로 바꾸지 않음 (작업 740, docs/chromite/company-policy.md)
  * - 2026-12-28 파일에 URL이 없는 연결은 호스트·포트·데이터베이스로 만듦 (작업 945)
  * - 2026-12-28 새로 만드는 그룹에 파일의 설명을 넣음. 이미 있는 그룹은 그대로 둔다 (작업 950)
- * - 2026-12-29 그룹 안으로 가져오기({@link #setTargetFolder}): 파일의 그룹이 그 그룹의 하위 그룹이 된다 (작업 1159)
+ * - 2026-12-29 그룹 안으로 가져오기: 파일의 그룹이 그 그룹의 하위 그룹이 된다 (작업 1159)
+ * - 2026-12-29 연결을 골라 가져오기, 들어갈 자리와 파일의 그룹 쓰는 방법({@link #setPlacement}), 파일 안에서 겹치는 이름, 고른 연결의
+ *   네트워크 프로필만. 한 기존 연결을 두 연결이 바꾸면 앞의 것을 덮어쓰던 것을 고침 (작업 1162)
  */
 public final class ConnectionTransfer {
 
@@ -129,6 +134,42 @@ public final class ConnectionTransfer {
     }
 
     /**
+     * What becomes of the folders of the file.
+     */
+    public enum FolderMode {
+        /**
+         * The connections keep their folders.
+         */
+        KEEP,
+        /**
+         * The paths start at the deepest folder that has everything chosen in it; the folders above it are left out.
+         */
+        FROM_CHOSEN,
+        /**
+         * The connections go directly into the target folder.
+         */
+        NONE
+    }
+
+    /**
+     * What of a file is imported, and where to.
+     *
+     * @param connectionIds    the chosen connections; when several get the same name in a folder, the first one keeps it
+     * @param emptyFolderPaths the chosen folders that have nothing in them, by their path in the file
+     * @param targetPath       the folder that takes them (the import creates it when it does not exist), null for the top level
+     */
+    public record Placement(
+        @NotNull SequencedSet<String> connectionIds,
+        @NotNull Set<String> emptyFolderPaths,
+        @Nullable String targetPath,
+        @NotNull FolderMode folderMode
+    ) {
+    }
+
+    private record NameInFolder(@Nullable String folderPath, @NotNull String name) {
+    }
+
+    /**
      * One connection of an import file, for the preview.
      */
     public static final class ImportEntry {
@@ -142,10 +183,17 @@ public final class ConnectionTransfer {
         private final String driverName;
         private final boolean driverMissing;
         @Nullable
-        private String folderPath;
+        private final DBPDriver driver;
+        @Nullable
+        private final String sourceFolderPath;
         private final boolean hasPassword;
         @Nullable
         private final String unrecognizedType;
+        private boolean chosen = true;
+        @Nullable
+        private String folderPath;
+        @NotNull
+        private String targetName;
         @NotNull
         private ConflictKind conflict = ConflictKind.NONE;
         @Nullable
@@ -157,6 +205,7 @@ public final class ConnectionTransfer {
             @NotNull String address,
             @NotNull String driverName,
             boolean driverMissing,
+            @Nullable DBPDriver driver,
             @Nullable String folderPath,
             boolean hasPassword,
             @Nullable String unrecognizedType
@@ -166,7 +215,10 @@ public final class ConnectionTransfer {
             this.address = address;
             this.driverName = driverName;
             this.driverMissing = driverMissing;
+            this.driver = driver;
+            this.sourceFolderPath = folderPath;
             this.folderPath = folderPath;
+            this.targetName = name;
             this.hasPassword = hasPassword;
             this.unrecognizedType = unrecognizedType;
         }
@@ -179,6 +231,15 @@ public final class ConnectionTransfer {
         @NotNull
         public String getName() {
             return name;
+        }
+
+        /**
+         * The name the connection gets: another one than in the file when a chosen connection before it has the same name in
+         * the same folder.
+         */
+        @NotNull
+        public String getTargetName() {
+            return targetName;
         }
 
         /**
@@ -199,6 +260,22 @@ public final class ConnectionTransfer {
          */
         public boolean isDriverMissing() {
             return driverMissing;
+        }
+
+        /**
+         * The driver, or null when it is not installed here.
+         */
+        @Nullable
+        public DBPDriver getDriver() {
+            return driver;
+        }
+
+        /**
+         * Path of the folder the connection has in the file ("a/b"), or null at the top level.
+         */
+        @Nullable
+        public String getSourceFolderPath() {
+            return sourceFolderPath;
         }
 
         /**
@@ -225,6 +302,9 @@ public final class ConnectionTransfer {
             return unrecognizedType;
         }
 
+        /**
+         * A connection that is not chosen has no place, so only {@link ConflictKind#SAME_ID} is told for it.
+         */
         @NotNull
         public ConflictKind getConflict() {
             return conflict;
@@ -267,21 +347,36 @@ public final class ConnectionTransfer {
          */
         @NotNull
         private final Map<String, DriverDescriptor> pendingDrivers;
+        @NotNull
+        private final DataSourceRegistry<?> target;
         /**
-         * The folders of the file are put into another one ({@link #setTargetFolder}).
+         * Null: everything goes where the file has it.
          */
-        private boolean intoFolder;
+        @Nullable
+        private Placement placement;
+        /**
+         * The folder of the file that each folder to create comes from, by its new path.
+         */
+        @NotNull
+        private Map<String, String> folderSources = Map.of();
+        /**
+         * New paths of the chosen folders that have no connection in the file.
+         */
+        @NotNull
+        private Set<String> emptyFolders = Set.of();
 
         private ImportFile(
             boolean secrets,
             @NotNull JsonObject configuration,
             @NotNull List<ImportEntry> entries,
-            @NotNull Map<String, DriverDescriptor> pendingDrivers
+            @NotNull Map<String, DriverDescriptor> pendingDrivers,
+            @NotNull DataSourceRegistry<?> target
         ) {
             this.secrets = secrets;
             this.configuration = configuration;
             this.entries = entries;
             this.pendingDrivers = pendingDrivers;
+            this.target = target;
         }
 
         /**
@@ -294,6 +389,20 @@ public final class ConnectionTransfer {
         @NotNull
         public List<ImportEntry> getEntries() {
             return entries;
+        }
+
+        /**
+         * Paths of all folders of the file, the empty ones and the upper ones too.
+         */
+        @NotNull
+        public Set<String> getFolderPaths() {
+            Set<String> paths = new LinkedHashSet<>();
+            JsonObject foldersJson = getObject(configuration, CFG_FOLDERS);
+            if (foldersJson != null) {
+                foldersJson.keySet().forEach(path -> addWithParents(path, paths));
+            }
+            entries.forEach(entry -> addWithParents(entry.sourceFolderPath, paths));
+            return paths;
         }
     }
 
@@ -727,43 +836,170 @@ public final class ConnectionTransfer {
                 cfgJson == null ? "" : getAddress(cfgJson),
                 driverMissing ? driverId : driver.getName(),
                 driverMissing,
+                driverMissing ? null : driver,
                 CommonUtils.nullIfEmpty(getString(connectionJson, RegistryConstants.ATTR_FOLDER)),
                 cfgJson != null && hasPassword(cfgJson),
                 unrecognizedTypes.get(id));
             entries.add(entry);
         }
-        ImportFile importFile = new ImportFile(secrets, configuration, entries, pendingDrivers);
+        ImportFile importFile = new ImportFile(secrets, configuration, entries, pendingDrivers, target);
         updateConflicts(target, importFile);
         return importFile;
     }
 
     /**
-     * Puts everything in the file into a folder: the folders of the file become its subfolders, connections without a folder
-     * go directly into it. Conflicts are checked again for the new places. Nothing is changed in the registry.
+     * Sets what is imported and where to, in place of an earlier placement: the folder, the name and the conflict of every
+     * connection are worked out again. Nothing is changed in the registry.
      */
-    public static void setTargetFolder(@NotNull ImportFile importFile, @NotNull DBPDataSourceFolder folder) throws DBException {
-        String targetPath = folder.getFolderPath();
-        JsonObject connectionsJson = Objects.requireNonNull(getObject(importFile.configuration, CFG_CONNECTIONS));
+    public static void setPlacement(@NotNull ImportFile importFile, @NotNull Placement placement) {
+        Map<String, ImportEntry> entriesById = new HashMap<>();
         for (ImportEntry entry : importFile.entries) {
-            entry.folderPath = entry.folderPath == null ? targetPath : targetPath + "/" + entry.folderPath; //$NON-NLS-1$
-            Objects.requireNonNull(getObject(connectionsJson, entry.id)).addProperty(RegistryConstants.ATTR_FOLDER, entry.folderPath);
+            entry.chosen = false;
+            entry.folderPath = null;
+            entry.targetName = entry.name;
+            entriesById.put(entry.id, entry);
         }
-        JsonObject foldersJson = getObject(importFile.configuration, CFG_FOLDERS);
-        if (foldersJson != null) {
-            JsonObject movedJson = new JsonObject();
-            for (String folderPath : foldersJson.keySet()) {
-                movedJson.add(targetPath + "/" + folderPath, foldersJson.get(folderPath)); //$NON-NLS-1$
+        List<ImportEntry> chosen = new ArrayList<>();
+        for (String id : placement.connectionIds()) {
+            ImportEntry entry = entriesById.get(id);
+            if (entry != null) {
+                entry.chosen = true;
+                chosen.add(entry);
             }
-            importFile.configuration.add(CFG_FOLDERS, movedJson);
         }
-        importFile.intoFolder = true;
-        updateConflicts(getRegistry(folder.getDataSourceRegistry()), importFile);
+
+        importFile.placement = placement;
+        importFile.folderSources = new HashMap<>();
+        importFile.emptyFolders = new LinkedHashSet<>();
+        String prefix = placement.targetPath() == null ? "" : placement.targetPath() + "/"; //$NON-NLS-1$ //$NON-NLS-2$
+        int start = getPathStart(chosen, placement);
+        for (ImportEntry entry : chosen) {
+            if (entry.sourceFolderPath == null || placement.folderMode() == FolderMode.NONE) {
+                entry.folderPath = placement.targetPath();
+            } else {
+                entry.folderPath = prefix + entry.sourceFolderPath.substring(start);
+                addFolderSources(importFile, entry.sourceFolderPath, start, prefix);
+            }
+        }
+        if (placement.folderMode() != FolderMode.NONE) {
+            for (String folderPath : placement.emptyFolderPaths()) {
+                importFile.emptyFolders.add(prefix + folderPath.substring(start));
+                addFolderSources(importFile, folderPath, start, prefix);
+            }
+        }
+        setTargetNames(chosen);
+        updateConflicts(importFile.target, importFile);
     }
 
     /**
-     * Imports the connections of a file. Connections without a conflict are always imported; for a conflict the action
-     * comes from {@code actions} (by entry ID; missing means skip). Conflicts are checked again here, so a connection
-     * added or connected since the preview is handled safely.
+     * The number of characters left out at the start of every folder path. One number for all paths, so different folders of
+     * the file never become one.
+     */
+    private static int getPathStart(@NotNull List<ImportEntry> chosen, @NotNull Placement placement) {
+        if (placement.folderMode() != FolderMode.FROM_CHOSEN) {
+            return 0;
+        }
+        Set<String> folderPaths = new HashSet<>(placement.emptyFolderPaths());
+        for (ImportEntry entry : chosen) {
+            if (entry.sourceFolderPath != null) {
+                folderPaths.add(entry.sourceFolderPath);
+            }
+        }
+        // The folders on the way to every one of them; the longest path is the deepest
+        Set<String> commonPaths = null;
+        for (String folderPath : folderPaths) {
+            Set<String> paths = new HashSet<>();
+            addWithParents(folderPath, paths);
+            if (commonPaths == null) {
+                commonPaths = paths;
+            } else {
+                commonPaths.retainAll(paths);
+            }
+        }
+        String common = commonPaths == null ? null : commonPaths.stream().max(Comparator.comparingInt(String::length)).orElse(null);
+        return common == null ? 0 : common.lastIndexOf('/') + 1;
+    }
+
+    /**
+     * Remembers which folder of the file each folder to create comes from (for its description).
+     */
+    private static void addFolderSources(@NotNull ImportFile importFile, @NotNull String folderPath, int start, @NotNull String prefix) {
+        for (String path = folderPath; path != null && path.length() > start; path = getParentPath(path)) {
+            importFile.folderSources.put(prefix + path.substring(start), path);
+        }
+    }
+
+    /**
+     * Connections with the same name in the same folder: the first one keeps it, the next ones are named like copies. The
+     * names in the registry don't matter here: they are conflicts, which the user decides.
+     */
+    private static void setTargetNames(@NotNull List<ImportEntry> entries) {
+        Set<NameInFolder> names = new HashSet<>();
+        entries.forEach(entry -> names.add(new NameInFolder(entry.folderPath, entry.name)));
+        Set<NameInFolder> usedNames = new HashSet<>();
+        for (ImportEntry entry : entries) {
+            if (!usedNames.add(new NameInFolder(entry.folderPath, entry.name))) {
+                entry.targetName = getUniqueName(entry.name, name -> names.contains(new NameInFolder(entry.folderPath, name)));
+                names.add(new NameInFolder(entry.folderPath, entry.targetName));
+            }
+        }
+    }
+
+    /**
+     * Writes the placement into a configuration that has only the connections to import: their folders and names, the folders
+     * they and the chosen empty folders need, and the network profiles they use.
+     */
+    private static void applyPlacement(@NotNull ImportFile importFile, @NotNull JsonObject configuration) {
+        JsonObject connectionsJson = Objects.requireNonNull(getObject(configuration, CFG_CONNECTIONS));
+        Set<String> folderPaths = new LinkedHashSet<>();
+        Set<String> profileNames = new HashSet<>();
+        for (ImportEntry entry : importFile.entries) {
+            JsonObject connectionJson = getObject(connectionsJson, entry.id);
+            if (connectionJson == null) {
+                continue;
+            }
+            connectionJson.addProperty(RegistryConstants.ATTR_NAME, entry.targetName);
+            if (entry.folderPath == null) {
+                connectionJson.remove(RegistryConstants.ATTR_FOLDER);
+            } else {
+                connectionJson.addProperty(RegistryConstants.ATTR_FOLDER, entry.folderPath);
+                addWithParents(entry.folderPath, folderPaths);
+            }
+            JsonObject cfgJson = getObject(connectionJson, CFG_CONFIGURATION);
+            String profileName = cfgJson == null ? null : getString(cfgJson, CFG_CONFIG_PROFILE);
+            if (profileName != null && CommonUtils.isEmpty(getString(cfgJson, CFG_CONFIG_PROFILE_SOURCE))) {
+                profileNames.add(profileName);
+            }
+        }
+        importFile.emptyFolders.forEach(folderPath -> addWithParents(folderPath, folderPaths));
+
+        JsonObject foldersJson = getObject(configuration, CFG_FOLDERS);
+        JsonObject placedJson = new JsonObject();
+        for (String folderPath : folderPaths) {
+            String source = importFile.folderSources.get(folderPath);
+            JsonObject folderJson = foldersJson == null || source == null ? null : getObject(foldersJson, source);
+            placedJson.add(folderPath, folderJson == null ? new JsonObject() : folderJson);
+        }
+        configuration.add(CFG_FOLDERS, placedJson);
+        retainKeys(getObject(configuration, CFG_NETWORK_PROFILES), profileNames::contains);
+    }
+
+    @Nullable
+    private static String getParentPath(@NotNull String folderPath) {
+        int separator = folderPath.lastIndexOf('/');
+        return separator < 0 ? null : folderPath.substring(0, separator);
+    }
+
+    private static void addWithParents(@Nullable String folderPath, @NotNull Set<String> paths) {
+        for (String path = folderPath; path != null; path = getParentPath(path)) {
+            paths.add(path);
+        }
+    }
+
+    /**
+     * Imports the connections of a file, or the chosen ones ({@link #setPlacement}). Connections without a conflict are always
+     * imported; for a conflict the action comes from {@code actions} (by entry ID; missing means skip). Conflicts are checked
+     * again here, so a connection added or connected since the preview is handled safely.
      */
     @NotNull
     public static ImportResult importConnections(
@@ -778,6 +1014,9 @@ public final class ConnectionTransfer {
 
         Map<String, ConflictAction> plan = new LinkedHashMap<>();
         for (ImportEntry entry : importFile.entries) {
+            if (!entry.chosen) {
+                continue;
+            }
             if (entry.conflict == ConflictKind.NONE) {
                 plan.put(entry.id, null);
                 continue;
@@ -800,6 +1039,9 @@ public final class ConnectionTransfer {
         JsonObject configuration = importFile.configuration.deepCopy();
         JsonObject connectionsJson = Objects.requireNonNull(getObject(configuration, CFG_CONNECTIONS));
         retainKeys(connectionsJson, plan::containsKey);
+        if (importFile.placement != null) {
+            applyPlacement(importFile, configuration);
+        }
         Set<String> usedTypes = new HashSet<>();
         for (String id : connectionsJson.keySet()) {
             JsonObject cfgJson = getObject(Objects.requireNonNull(getObject(connectionsJson, id)), CFG_CONFIGURATION);
@@ -854,10 +1096,6 @@ public final class ConnectionTransfer {
                     existingPaths.add(folder.getFolderPath());
                 }
                 for (String folderPath : foldersJson.keySet()) {
-                    if (importFile.intoFolder && hasOnlySkipped(importFile, folderPath, plan.keySet())) {
-                        // Its connections stay where they are; here it would be an empty copy of their folder
-                        continue;
-                    }
                     DataSourceFolder folder = registry.findFolderByPath(folderPath, true, null);
                     JsonObject folderJson = getObject(foldersJson, folderPath);
                     if (folderJson != null && !existingPaths.contains(folderPath)) {
@@ -866,7 +1104,21 @@ public final class ConnectionTransfer {
                 }
             }
 
-            for (DBPDataSourceContainer parsed : parseResults.addedDataSources) {
+            // Names that the connections of this import get: a copy takes another one
+            Set<NameInFolder> newNames = new HashSet<>();
+            for (ImportEntry entry : importFile.entries) {
+                if (plan.containsKey(entry.id)) {
+                    newNames.add(new NameInFolder(entry.folderPath, entry.targetName));
+                }
+            }
+            // Two entries can replace one existing connection: one has its ID, the other its name. The one with the ID goes
+            // first and replaces it, the other one is added
+            List<DBPDataSourceContainer> ordered = new ArrayList<>(parseResults.addedDataSources);
+            ordered.sort(Comparator.comparing(parsed -> {
+                ImportEntry entry = findEntry(importFile, parsed.getId());
+                return entry == null || entry.conflict != ConflictKind.SAME_ID;
+            }));
+            for (DBPDataSourceContainer parsed : ordered) {
                 if (!(parsed instanceof DataSourceDescriptor source) || !plan.containsKey(source.getId())) {
                     continue;
                 }
@@ -876,7 +1128,8 @@ public final class ConnectionTransfer {
                 // Cross-registry copy: the default storage and the folder of the target registry
                 DataSourceDescriptor copy = new DataSourceDescriptor(source, registry, true);
                 createMissingUrl(copy);
-                if (action == ConflictAction.REPLACE && entry != null && entry.existing != null) {
+                if (action == ConflictAction.REPLACE && entry != null && entry.existing != null
+                    && !result.replacedIds.contains(entry.existing.getId())) {
                     // Keep the existing ID so that scripts bound to the connection still find it
                     String existingId = entry.existing.getId();
                     registry.removeDataSource(entry.existing);
@@ -886,11 +1139,19 @@ public final class ConnectionTransfer {
                     result.replacedIds.add(existingId);
                 } else if (action == ConflictAction.COPY) {
                     copy.setId(DataSourceDescriptor.generateNewId(copy.getDriver()));
-                    copy.setName(getUniqueName(registry, copy.getName(), entry == null ? null : entry.folderPath));
+                    if (entry != null) {
+                        newNames.remove(new NameInFolder(entry.folderPath, entry.targetName));
+                        copy.setName(getUniqueName(registry, entry, newNames));
+                        newNames.add(new NameInFolder(entry.folderPath, copy.getName()));
+                    }
                     registry.addDataSource(copy);
                     result.copied++;
                     result.importedIds.add(copy.getId());
                 } else {
+                    if (action == ConflictAction.REPLACE && entry != null
+                        && findByName(registry, copy.getName(), entry.folderPath) != null) {
+                        copy.setName(getUniqueName(registry, entry, newNames));
+                    }
                     registry.addDataSource(copy);
                     result.added++;
                     result.importedIds.add(copy.getId());
@@ -959,6 +1220,11 @@ public final class ConnectionTransfer {
     }
 
     private static void updateConflicts(@NotNull DataSourceRegistry<?> registry, @NotNull ImportFile importFile) {
+        // Looked up once: the preview checks again on every change, with hundreds of connections on both sides
+        Map<NameInFolder, DBPDataSourceContainer> containersByName = new HashMap<>();
+        for (DBPDataSourceContainer container : registry.getDataSources()) {
+            containersByName.putIfAbsent(new NameInFolder(getFolderPath(container), container.getName()), container);
+        }
         for (ImportEntry entry : importFile.entries) {
             DBPDataSourceContainer byId = registry.getDataSource(entry.id);
             if (byId != null) {
@@ -966,26 +1232,11 @@ public final class ConnectionTransfer {
                 entry.existing = byId;
                 continue;
             }
-            DBPDataSourceContainer byName = findByName(registry, entry.name, entry.folderPath);
+            DBPDataSourceContainer byName = !entry.chosen ? null
+                : containersByName.get(new NameInFolder(entry.folderPath, entry.targetName));
             entry.conflict = byName == null ? ConflictKind.NONE : ConflictKind.SAME_NAME;
             entry.existing = byName;
         }
-    }
-
-    /**
-     * True if the file has connections in the folder or its subfolders and none of them is imported.
-     */
-    private static boolean hasOnlySkipped(@NotNull ImportFile importFile, @NotNull String folderPath, @NotNull Set<String> importedIds) {
-        boolean skipped = false;
-        for (ImportEntry entry : importFile.entries) {
-            if (entry.folderPath != null && (entry.folderPath + "/").startsWith(folderPath + "/")) { //$NON-NLS-1$ //$NON-NLS-2$
-                if (importedIds.contains(entry.id)) {
-                    return false;
-                }
-                skipped = true;
-            }
-        }
-        return skipped;
     }
 
     @Nullable
@@ -995,22 +1246,40 @@ public final class ConnectionTransfer {
         @Nullable String folderPath
     ) {
         for (DBPDataSourceContainer container : registry.getDataSources()) {
-            DBPDataSourceFolder folder = container.getFolder();
-            if (name.equals(container.getName()) && Objects.equals(folderPath, folder == null ? null : folder.getFolderPath())) {
+            if (name.equals(container.getName()) && Objects.equals(folderPath, getFolderPath(container))) {
                 return container;
             }
         }
         return null;
     }
 
+    @Nullable
+    private static String getFolderPath(@NotNull DBPDataSourceContainer container) {
+        DBPDataSourceFolder folder = container.getFolder();
+        return folder == null ? null : folder.getFolderPath();
+    }
+
     /**
-     * "Name (2)", "Name (3)", … : the first one not used in the folder.
+     * A name for a copy: neither used in the folder nor given to another connection of the import.
      */
     @NotNull
-    private static String getUniqueName(@NotNull DataSourceRegistry<?> registry, @NotNull String name, @Nullable String folderPath) {
+    private static String getUniqueName(
+        @NotNull DataSourceRegistry<?> registry,
+        @NotNull ImportEntry entry,
+        @NotNull Set<NameInFolder> newNames
+    ) {
+        return getUniqueName(entry.name, name -> newNames.contains(new NameInFolder(entry.folderPath, name))
+            || findByName(registry, name, entry.folderPath) != null);
+    }
+
+    /**
+     * "Name (2)", "Name (3)", … : the first one not used.
+     */
+    @NotNull
+    private static String getUniqueName(@NotNull String name, @NotNull Predicate<String> used) {
         for (int i = 2; ; i++) {
             String candidate = name + " (" + i + ")"; //$NON-NLS-1$ //$NON-NLS-2$
-            if (findByName(registry, candidate, folderPath) == null) {
+            if (!used.test(candidate)) {
                 return candidate;
             }
         }

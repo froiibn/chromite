@@ -98,6 +98,7 @@ import java.util.Map;
  * - 2026-12-28 SQL Server Management Studio와 HeidiSQL을 원본 도구 목록에 더함. 내보낸 파일이라 정해진 폴더가 없다 (작업 944)
  * - 2026-12-28 {@code data-sources.json}을 목록에 더함. 제품 이름을 쓰지 않고 시작 폴더도 정하지 않는다 (작업 945)
  * - 2026-12-29 Chromite 파일을 고른 그룹 안으로 가져오고, 가져온 연결의 ID를 돌려줌 (작업 1159)
+ * - 2026-12-29 들어갈 그룹은 미리 보기의 처음 값이 되고 거기서 바꿈. 다른 도구에서 가져오기도 가져온 연결의 ID를 돌려줌 (작업 1162)
  */
 final class ConnectionTransferCommands {
 
@@ -143,7 +144,7 @@ final class ConnectionTransferCommands {
     /**
      * Import Connections: the file, its passphrase, the preview, then the import.
      *
-     * @param folder the group that takes the connections and groups of the file; null puts them where the file has them
+     * @param folder the group that the preview offers first as the place of the connections; null offers the top level
      * @return the IDs of the connections that were added or replaced
      */
     @NotNull
@@ -160,39 +161,28 @@ final class ConnectionTransferCommands {
         if (importFile == null) {
             return List.of();
         }
-        if (folder != null) {
-            try {
-                ConnectionTransfer.setTargetFolder(importFile, folder);
-            } catch (DBException e) {
-                showReadProblem(parent, e);
-                return List.of();
-            }
-        }
         if (importFile.getEntries().isEmpty()) {
             JOptionPane.showMessageDialog(getWindow(parent), ConnectionTransferMessages.transfer_import_empty,
                 ConnectionTransferMessages.transfer_import_title, JOptionPane.INFORMATION_MESSAGE);
             return List.of();
         }
-        ConnectionTransfer.ImportResult result = previewAndImport(parent, registry, file, importFile);
-        if (result == null) {
-            return List.of();
-        }
-        List<String> ids = new ArrayList<>(result.getImportedIds());
-        ids.addAll(result.getReplacedIds());
-        return ids;
+        return previewAndImport(parent, registry, file, importFile, folder);
     }
 
     /**
      * Import Connections > From Another Tool: the source tool, its file, then the same preview and import as a Chromite file.
+     *
+     * @return the IDs of the connections that were added or replaced
      */
-    static void importFromOtherTool(@NotNull Component parent) {
+    @NotNull
+    static List<String> importFromOtherTool(@NotNull Component parent) {
         DBPDataSourceRegistry registry = getRegistry(parent, ConnectionTransferMessages.transfer_other_title);
         if (registry == null) {
-            return;
+            return List.of();
         }
         ForeignSource source = chooseForeignSource(parent);
         if (source == null) {
-            return;
+            return List.of();
         }
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle(ConnectionTransferMessages.transfer_other_open_title);
@@ -204,7 +194,7 @@ final class ConnectionTransferCommands {
             chooser.setCurrentDirectory(startFolder);
         }
         if (chooser.showOpenDialog(getWindow(parent)) != JFileChooser.APPROVE_OPTION) {
-            return;
+            return List.of();
         }
         Path file = chooser.getSelectedFile().toPath();
         ConnectionTransfer.ImportFile importFile;
@@ -213,42 +203,48 @@ final class ConnectionTransferCommands {
                 monitor -> source.read(monitor, file, registry));
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_other_title, ConnectionTransferMessages.transfer_other_failed, e);
-            return;
+            return List.of();
         }
         if (importFile.getEntries().isEmpty()) {
             JOptionPane.showMessageDialog(getWindow(parent), ConnectionTransferMessages.transfer_other_empty,
                 ConnectionTransferMessages.transfer_other_title, JOptionPane.INFORMATION_MESSAGE);
-            return;
+            return List.of();
         }
-        previewAndImport(parent, registry, file, importFile);
+        return previewAndImport(parent, registry, file, importFile, null);
     }
 
     /**
-     * The preview (conflicts and their actions), the import, then what it did; null when canceled or failed.
+     * The preview (what is imported, where to, conflicts and their actions), the import, then what it did.
+     *
+     * @return the IDs of the connections that were added or replaced
      */
-    @Nullable
-    private static ConnectionTransfer.ImportResult previewAndImport(
+    @NotNull
+    private static List<String> previewAndImport(
         @NotNull Component parent,
         @NotNull DBPDataSourceRegistry registry,
         @NotNull Path file,
-        @NotNull ConnectionTransfer.ImportFile importFile
+        @NotNull ConnectionTransfer.ImportFile importFile,
+        @Nullable DBPDataSourceFolder folder
     ) {
-        Map<String, ConnectionTransfer.ConflictAction> actions = ConnectionImportDialog.open(parent, file.getFileName().toString(), importFile);
+        Map<String, ConnectionTransfer.ConflictAction> actions = ConnectionImportDialog.open(
+            parent, file.getFileName().toString(), importFile, registry, folder);
         if (actions == null) {
-            return null;
+            return List.of();
         }
         ConnectionTransfer.ImportResult result;
         try {
             result = ConnectionTransfer.importConnections(new VoidProgressMonitor(), registry, importFile, actions);
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
-            return null;
+            return List.of();
         } finally {
             // New folders appear in the navigator and Registered Servers
             RegisteredServerCommands.updateConfig(registry);
         }
         showImportResult(parent, registry, result);
-        return result;
+        List<String> ids = new ArrayList<>(result.getImportedIds());
+        ids.addAll(result.getReplacedIds());
+        return ids;
     }
 
     /**

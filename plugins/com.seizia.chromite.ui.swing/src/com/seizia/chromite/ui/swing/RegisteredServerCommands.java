@@ -41,8 +41,11 @@ import javax.swing.event.AncestorEvent;
 import javax.swing.event.AncestorListener;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -75,6 +78,8 @@ import java.util.Objects;
  * - 2026-11-11 새 그룹 대화상자에서 위치(최상위 / 고른 그룹 안)를 고름: 트리는 늘 무언가가 골라져 있어 최상위 그룹을 만들 길이 없었다
  *   (앱 변경 #47, docs/chromite/swing-registered-servers.md "최상위 그룹 만들기")
  * - 2026-12-26 회사가 주는 연결이 있는 그룹은 옮기거나 지우거나 이름을 바꾸지 않음 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-29 새 그룹의 이름과 위치만 묻는 {@link #askNewGroup}과 경로를 트리 순서로 놓는 {@link #sortPaths}: 연결 가져오기가 아직 없는 그룹을
+ *   고르고, 그룹은 가져올 때 만든다. 이름 확인은 그룹 객체 대신 경로로 한다 (작업 1162, docs/chromite/connection-transfer.md)
  */
 final class RegisteredServerCommands {
 
@@ -141,20 +146,86 @@ final class RegisteredServerCommands {
         @Nullable DBPDataSourceFolder parentGroup,
         boolean chooseLocation
     ) {
-        DBPDataSourceFolder[] location = {parentGroup};
-        String name;
-        if (chooseLocation && parentGroup != null) {
-            name = askNewGroup(parent, registry, parentGroup, location);
-        } else {
-            name = askGroupName(parent, CoreMessages.servers_new_group_title,
-                parentGroup == null ? CoreMessages.servers_group_name : NLS.bind(CoreMessages.servers_group_name_in, parentGroup.getName()), "", registry, parentGroup);
-        }
-        if (name == null) {
+        String path = askNewGroup(parent, getGroupPaths(registry), parentGroup == null ? null : parentGroup.getFolderPath(), chooseLocation);
+        if (path == null) {
             return null;
         }
-        DBPDataSourceFolder folder = registry.addFolder(location[0], name);
+        DBPDataSourceFolder folder = registry.addFolder(getParentPath(path) == null ? null : parentGroup, getGroupName(path));
         updateConfig(registry);
         return folder;
+    }
+
+    /**
+     * The New Server Group dialog without making the group.
+     *
+     * @param groupPaths the groups there are
+     * @param parentPath the group to create it in (null: the top level); see {@link #newGroup} for {@code chooseLocation}
+     * @return the path of the new group, or null if canceled
+     */
+    @Nullable
+    static String askNewGroup(
+        @NotNull Component parent,
+        @NotNull Collection<String> groupPaths,
+        @Nullable String parentPath,
+        boolean chooseLocation
+    ) {
+        if (chooseLocation && parentPath != null) {
+            return askNewGroupAndLocation(parent, groupPaths, parentPath);
+        }
+        String name = askGroupName(parent, CoreMessages.servers_new_group_title,
+            parentPath == null ? CoreMessages.servers_group_name : NLS.bind(CoreMessages.servers_group_name_in, getGroupName(parentPath)),
+            "", groupPaths, parentPath);
+        return name == null ? null : getPath(parentPath, name);
+    }
+
+    @NotNull
+    static List<String> getGroupPaths(@NotNull DBPDataSourceRegistry registry) {
+        List<String> paths = new ArrayList<>();
+        for (DBPDataSourceFolder folder : registry.getAllFolders()) {
+            paths.add(folder.getFolderPath());
+        }
+        return paths;
+    }
+
+    /**
+     * Group paths in the order of the tree: each group before its subgroups, the groups of one level in name order.
+     *
+     * @param paths with the path of every upper group
+     */
+    @NotNull
+    static List<String> sortPaths(@NotNull Collection<String> paths) {
+        Map<String, List<String>> children = new HashMap<>();
+        for (String path : paths) {
+            children.computeIfAbsent(getParentPath(path), key -> new ArrayList<>()).add(path);
+        }
+        List<String> result = new ArrayList<>();
+        addSubgroups(null, children, result);
+        return result;
+    }
+
+    private static void addSubgroups(@Nullable String parentPath, @NotNull Map<String, List<String>> children, @NotNull List<String> result) {
+        List<String> paths = children.getOrDefault(parentPath, new ArrayList<>());
+        paths.sort(Comparator.comparing(RegisteredServerCommands::getGroupName, NAME_ORDER));
+        for (String path : paths) {
+            result.add(path);
+            addSubgroups(path, children, result);
+        }
+    }
+
+    @NotNull
+    static String getGroupName(@NotNull String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    @Nullable
+    static String getParentPath(@NotNull String path) {
+        int separator = path.lastIndexOf('/');
+        return separator < 0 ? null : path.substring(0, separator);
+    }
+
+    @NotNull
+    private static String getPath(@Nullable String parentPath, @NotNull String name) {
+        return parentPath == null ? name : parentPath + "/" + name; //$NON-NLS-1$
     }
 
     static void renameGroup(@NotNull Component parent, @NotNull DBPDataSourceFolder folder) {
@@ -162,7 +233,8 @@ final class RegisteredServerCommands {
             return;
         }
         DBPDataSourceRegistry registry = folder.getDataSourceRegistry();
-        String name = askGroupName(parent, CoreMessages.servers_rename_group_title, CoreMessages.servers_new_name, folder.getName(), registry, folder.getParent());
+        String name = askGroupName(parent, CoreMessages.servers_rename_group_title, CoreMessages.servers_new_name, folder.getName(), getGroupPaths(registry),
+            folder.getParent() == null ? null : folder.getParent().getFolderPath());
         if (name == null || name.equals(folder.getName())) {
             return;
         }
@@ -367,22 +439,20 @@ final class RegisteredServerCommands {
     }
 
     /**
-     * New Server Group with a location: the name and either the top level or {@code parentGroup}, asked until the name
+     * New Server Group with a location: the name and either the top level or {@code parentPath}, asked until the name
      * is valid and not used at the chosen location.
      *
-     * @param location receives the chosen parent group (null: the top level)
-     * @return the name, or null if canceled
+     * @return the path of the new group, or null if canceled
      */
     @Nullable
-    private static String askNewGroup(
+    private static String askNewGroupAndLocation(
         @NotNull Component parent,
-        @NotNull DBPDataSourceRegistry registry,
-        @NotNull DBPDataSourceFolder parentGroup,
-        @NotNull DBPDataSourceFolder[] location
+        @NotNull Collection<String> groupPaths,
+        @NotNull String parentPath
     ) {
         JTextField nameField = new JTextField(24);
         JRadioButton topLevelRadio = new JRadioButton(CoreMessages.servers_location_top);
-        JRadioButton inGroupRadio = new JRadioButton(NLS.bind(CoreMessages.servers_location_in, parentGroup.getName()), true);
+        JRadioButton inGroupRadio = new JRadioButton(NLS.bind(CoreMessages.servers_location_in, getGroupName(parentPath)), true);
         ButtonGroup locationGroup = new ButtonGroup();
         locationGroup.add(topLevelRadio);
         locationGroup.add(inGroupRadio);
@@ -412,12 +482,11 @@ final class RegisteredServerCommands {
                 JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
                 return null;
             }
-            DBPDataSourceFolder target = topLevelRadio.isSelected() ? null : parentGroup;
+            String target = topLevelRadio.isSelected() ? null : parentPath;
             String value = nameField.getText().trim();
-            String problem = validateGroupName(registry, target, value, "");
+            String problem = validateGroupName(groupPaths, target, value, "");
             if (problem == null) {
-                location[0] = target;
-                return value;
+                return getPath(target, value);
             }
             JOptionPane.showMessageDialog(getWindow(parent), problem, CoreMessages.servers_new_group_title, JOptionPane.WARNING_MESSAGE);
         }
@@ -434,8 +503,8 @@ final class RegisteredServerCommands {
         @NotNull String title,
         @NotNull String prompt,
         @NotNull String initial,
-        @NotNull DBPDataSourceRegistry registry,
-        @Nullable DBPDataSourceFolder parentGroup
+        @NotNull Collection<String> groupPaths,
+        @Nullable String parentPath
     ) {
         String value = initial;
         while (true) {
@@ -444,7 +513,7 @@ final class RegisteredServerCommands {
                 return null;
             }
             value = input.toString().trim();
-            String problem = validateGroupName(registry, parentGroup, value, initial);
+            String problem = validateGroupName(groupPaths, parentPath, value, initial);
             if (problem == null) {
                 return value;
             }
@@ -458,8 +527,8 @@ final class RegisteredServerCommands {
      */
     @Nullable
     private static String validateGroupName(
-        @NotNull DBPDataSourceRegistry registry,
-        @Nullable DBPDataSourceFolder parentGroup,
+        @NotNull Collection<String> groupPaths,
+        @Nullable String parentPath,
         @NotNull String value,
         @NotNull String initial
     ) {
@@ -471,9 +540,11 @@ final class RegisteredServerCommands {
         } catch (DBException e) {
             return ErrorText.describe(e);
         }
-        DBPDataSourceFolder existing = findGroup(registry, parentGroup, value);
-        if (existing != null && !Objects.equals(existing.getName(), initial)) {
-            return NLS.bind(CoreMessages.servers_group_exists, existing.getName());
+        for (String path : groupPaths) {
+            String name = getGroupName(path);
+            if (Objects.equals(getParentPath(path), parentPath) && name.equalsIgnoreCase(value) && !name.equals(initial)) {
+                return NLS.bind(CoreMessages.servers_group_exists, name);
+            }
         }
         return null;
     }
