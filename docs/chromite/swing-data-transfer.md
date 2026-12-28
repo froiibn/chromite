@@ -1847,6 +1847,20 @@ Oracle 26ai에서 100,000행(열 4개)의 파일을 한 세션에서 실행해 �
 
 가까운 서버에서는 재지 않았다. 큰 테이블을 먼 서버로 옮길 때는 파일보다 테이블 복사가 낫다.
 
+## DbUnit 내보내기의 소수 (2026-12-28, 작업 1050)
+
+소수를 결과 메타데이터의 소수 자릿수로 반올림해 썼고, 자릿수를 모르거나 0이면 한 자리만 썼다. 값이 말없이 바뀐 파일이 성공으로 끝났다.
+지금은 값 그대로를 지수 없이 쓴다(`DataExporterDbUnit`).
+
+| 열 | 값 | 전 | 지금 |
+|---|---|---|---|
+| Oracle `NUMBER`, PostgreSQL `numeric` | 1.2345 | `1.2` | `1.2345` |
+| Oracle `BINARY_DOUBLE`, SQL Server `float` | 2.71828 | `2.7` | `2.71828` |
+| Oracle `NUMBER`인 정수 | 1 | `1.0` | `1` |
+| PostgreSQL `float8` | 2.71828 | `2.71828000000000000` | `2.71828` |
+| PostgreSQL `numeric(10,3)` | 1.500 | `1.500` | 같음 |
+| 소수인 가상 열 | 1.5 | 내보내기 실패(NullPointerException) | `1.5` |
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -2236,3 +2250,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이진 열이 있는 CSV 내보내기, 이진 열이 있는 새 파일 내보내기
 - 2026-12-28 SQL 내보내기가 여러 행을 `INSERT ALL`로 넣는 원본(Oracle, YashanDB)에는 행마다 INSERT 하나를 씀(작업 1065, `chromite/task-1065-sql-export-rows`, "SQL 내보내기의 문장당 행 수"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL 내보내기(마법사, 저장된 작업, Chromite Agent)
+- 2026-12-28 DbUnit 내보내기가 소수를 값 그대로 씀(작업 1050, 위 "DbUnit 내보내기의 소수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: DbUnit 내보내기

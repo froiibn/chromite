@@ -53,6 +53,8 @@ import java.util.Locale;
  * - 2026-12-28 Chromite: java.util.Date에 없는 시각을 화면의 형식이 아니라 다른 시각과 같은 형식으로 씀
  *   (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 Chromite: 소수 초의 앞자리 0을 씀. 10:20:30.05가 10:20:30.50000000이 되었다 (작업 974, docs/chromite/date-input.md)
+ * - 2026-12-28 Chromite: 소수를 열의 소수 자릿수로 반올림하지 않고 값 그대로 씀. 자릿수를 모르는 열에서 1.2345가 1.2가 되었고, 소수인 가상 열은
+ *   내보내기를 실패하게 했다 (작업 1050, docs/chromite/swing-data-transfer.md "DbUnit 내보내기의 소수")
  */
 public class DataExporterDbUnit extends StreamExporterAbstract {
 
@@ -123,13 +125,12 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
             Object columnValue = row[i];
             if (DBUtils.isNullValue(columnValue)) {
                 writeTextCell("" + getSite().getProperties().get(PROP_NULL_VALUE_STRING));
-            } else if (columnValue instanceof Float || columnValue instanceof Double || columnValue instanceof BigDecimal) {
-                int scale = column.getMetaAttribute().getScale() != null && column.getMetaAttribute().getScale() > 0 ? column.getMetaAttribute().getScale() : 1;
-                try {
-                    out.write(String.format(Locale.ROOT, "%." + scale + "f", columnValue));
-                } catch (Exception e) {
-                    out.write(columnValue.toString());
-                }
+            } else if (columnValue instanceof BigDecimal number) {
+                out.write(number.toPlainString());
+            } else if (columnValue instanceof Double number && Double.isFinite(number)
+                || columnValue instanceof Float real && Float.isFinite(real)
+            ) {
+                out.write(new BigDecimal(columnValue.toString()).toPlainString());
             } else if (columnValue instanceof Boolean) {
                 out.write(columnValue.toString());
             } else if (columnValue instanceof Number) {
@@ -138,6 +139,7 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
                 // The form that DbUnit reads
                 out.write(columnValue.toString());
             } else if (columnValue instanceof Time) {
+                // Without a fraction: DbUnit reads a TIME with Time.valueOf, which refuses one
                 try {
                     out.write(String.format(Locale.ROOT, "%1$tH:%1$tM:%1$tS", columnValue));
                 } catch (Exception e) {
