@@ -173,6 +173,8 @@ import java.util.Set;
  * - 2026-12-27 출력 페이지의 "내보내기에 실패하면 파일 삭제"를 뺌: 실패한 내보내기는 이제 파일을 남기지 않음. {@code @export}의 그 옵션은 받기만
  *   함 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  * - 2026-12-28 이진 값의 인코딩은 16진수가 먼저 골라져 있음 (작업 1007, docs/chromite/swing-data-transfer.md "내보낸 이진 값")
+ * - 2026-12-28 저장된 작업이나 {@code @export}에서 형식을 바꿔도 그 설정이 새 내보내기의 기본값이 되지 않음 (작업 1069,
+ *   docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
  */
 final class DataExportWizard extends DataTransferWizard {
 
@@ -236,6 +238,11 @@ final class DataExportWizard extends DataTransferWizard {
      * Format properties edited in this session, by processor id (the SWT wizard keeps them in its dialog settings).
      */
     private static final Map<String, Map<String, Object>> processorPropertiesHistory = new HashMap<>();
+    /**
+     * Those this wizard reads and writes: a copy when it edits a saved task or an @export command, whose options do not
+     * become the defaults of a new export.
+     */
+    private Map<String, Map<String, Object>> editedProperties = processorPropertiesHistory;
 
     private static final String[] VARIABLES = {
         StreamTransferConsumer.VARIABLE_TABLE, StreamTransferConsumer.VARIABLE_TIMESTAMP, StreamTransferConsumer.VARIABLE_DATE,
@@ -399,6 +406,7 @@ final class DataExportWizard extends DataTransferWizard {
         if (exportCommand != null) {
             // The command's format with its properties over the format's defaults (not the ones edited in this session)
             processor = exportCommand.processor();
+            editedProperties = new HashMap<>(processorPropertiesHistory);
             processorProperties = new PropertySourceCustom(processor.getProperties(), exportCommand.processorProperties());
         }
         if (query != null) {
@@ -670,6 +678,7 @@ final class DataExportWizard extends DataTransferWizard {
             }
             // A file task's source options come with the preset; a copy task's are put into the source settings page here
             wizard.extractPage.applyCommandOptions(getSourceOptions(loaded));
+            wizard.editedProperties = new HashMap<>(processorPropertiesHistory);
         } else if (loaded.getNodeSettings(consumer) instanceof StreamConsumerSettings output) {
             wizard.applyTaskCommand(output);
             wizard.selectProfile(output.getFormatterProfile());
@@ -912,10 +921,7 @@ final class DataExportWizard extends DataTransferWizard {
         settings.selectConsumer(consumerNode, processor, true);
         Map<String, Object> properties = processorProperties.getPropertiesWithDefaults();
         settings.setProcessorProperties(properties);
-        // An @export command's options belong to its script: they do not become the defaults of Export Data…
-        if (exportCommand == null) {
-            processorPropertiesHistory.put(processor.getId(), new HashMap<>(processorProperties.getPropertyValues()));
-        }
+        editedProperties.put(processor.getId(), new HashMap<>(processorProperties.getPropertyValues()));
 
         if (!(settings.getNodeSettings(consumerNode) instanceof StreamConsumerSettings output)) {
             return null;
@@ -1439,7 +1445,7 @@ final class DataExportWizard extends DataTransferWizard {
     private void setProcessor(@NotNull DataTransferProcessorDescriptor descriptor) {
         if (processor != null && processorProperties != null) {
             propertiesTable.stopEditing();
-            processorPropertiesHistory.put(processor.getId(), new HashMap<>(processorProperties.getPropertyValues()));
+            editedProperties.put(processor.getId(), new HashMap<>(processorProperties.getPropertyValues()));
         }
         processor = descriptor;
         processorProperties = null;
@@ -1449,7 +1455,7 @@ final class DataExportWizard extends DataTransferWizard {
     private PropertySourceCustom getProcessorProperties() {
         if (processorProperties == null && processor != null) {
             processorProperties = new PropertySourceCustom(processor.getProperties(),
-                processorPropertiesHistory.getOrDefault(processor.getId(), Map.of()));
+                editedProperties.getOrDefault(processor.getId(), Map.of()));
         }
         return processorProperties == null ? new PropertySourceCustom() : processorProperties;
     }
