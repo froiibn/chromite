@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.model.sql.exec.SQLQuestionedStatements;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
@@ -36,8 +37,9 @@ import com.seizia.chromite.registry.confirmation.ConfirmationConstants;
 
 import javax.swing.*;
 import java.awt.*;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * 쿼리 창(F5)의 실행 전 안전 확인: 연결의 "스크립트 실행 제한", 읽기 전용 연결의 변경 문 거절과 데이터를 잃을 수 있는 문(WHERE 없는 UPDATE/DELETE, TRUNCATE, DROP)의 확인.
@@ -99,6 +101,8 @@ import java.util.List;
  * - 2026-12-26 목록 줄이 주 문장이 아니라 WHERE 없는 문장의 종류를 적음: WITH 안의 DELETE를 "WHERE 절이 없는 SELECT"로 적었다 (작업 733,
  *   docs/chromite/swing-sql-exec-safety.md "WITH 안의 WHERE 없는 문장")
  * - 2026-12-27 {@code @ai}가 만든 UPDATE·DELETE의 질문({@link #confirmCommandStatement}) (작업 767, docs/chromite/undo-script.md "@ai")
+ * - 2026-12-28 블록 안의 위험한 문과 구분자 없이 이어 쓴 T-SQL의 위험한 문도 물음({@link SQLQuestionedStatements}). 전에는 묻지 않고
+ *   실행되었다 (작업 987, docs/chromite/swing-sql-exec-safety.md "블록 안의 문장과 이어 쓴 T-SQL 문장")
  */
 final class SqlExecutionSafety {
 
@@ -177,12 +181,12 @@ final class SqlExecutionSafety {
         if (!deleteUpdate && !drop) {
             return SqlConfirmDialog.Answer.EXECUTE;
         }
-        List<String> findings = new ArrayList<>();
-        StringBuilder sql = new StringBuilder();
         SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
-        List<SQLReadOnlyCheck.Statement> statements = SQLReadOnlyCheck.getStatements(dataSource, syntaxManager, elements);
+        List<SQLQuestionedStatements.Candidate> statements = SQLQuestionedStatements.getCandidates(dataSource, syntaxManager, elements);
+        // In the order of the text; a statement of the run comes before the same one cut out of it
+        Map<Integer, Finding> findings = new TreeMap<>();
         SQLQuery updateOrDelete = null;
-        for (SQLReadOnlyCheck.Statement statement : statements) {
+        for (SQLQuestionedStatements.Candidate statement : statements) {
             SQLQuery query = statement.query();
             String kind;
             if (drop && SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, query)) {
@@ -190,7 +194,7 @@ final class SqlExecutionSafety {
             } else if (deleteUpdate && query.isDeleteUpdateDangerous()) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_no_where, lineOf(text, statement.offset()),
                     query.getDeleteUpdateWithoutWhere().name());
-                updateOrDelete = query;
+                updateOrDelete = statement.inner() ? updateOrDelete : query;
             } else if (deleteUpdate && query.isTruncate()) {
                 kind = NLS.bind(EditorMessages.editor_sql_danger_truncate, lineOf(text, statement.offset()));
             } else {
@@ -199,19 +203,23 @@ final class SqlExecutionSafety {
             if (fileName != null) {
                 kind = NLS.bind(QueryCommandMessages.query_include_location, fileName, kind);
             }
-            findings.add(kind);
-            if (!sql.isEmpty()) {
-                sql.append("\n\n"); //$NON-NLS-1$
-            }
-            sql.append("-- ").append(kind).append('\n').append(query.getText().strip()); //$NON-NLS-1$
+            findings.putIfAbsent(statement.getHeadOffset(), new Finding(kind, statement.offset(), statement.text()));
         }
         if (findings.isEmpty()) {
             return SqlConfirmDialog.Answer.EXECUTE;
         }
+        StringBuilder sql = new StringBuilder();
+        Finding previous = null;
+        for (Finding finding : findings.values()) {
+            appendFinding(sql, previous, finding);
+            previous = finding;
+        }
+        appendFinding(sql, previous, null);
         String message = findings.size() == 1 ? EditorMessages.editor_sql_danger_message_one
             : NLS.bind(EditorMessages.editor_sql_danger_message_many, findings.size());
         // Other elements of the run (GO 5 repeats the batch) would run before it or run it again
-        if (updateOrDelete != null && statements.size() == 1 && elements.size() == 1 && context != null && monitor != null) {
+        if (updateOrDelete != null && findings.size() == 1 && statements.stream().filter(statement -> !statement.inner()).count() == 1
+            && elements.size() == 1 && context != null && monitor != null) {
             // On a connection type that confirms every statement or has the connection's name typed the engine asks again right
             // before the statement, and saves then
             return SqlConfirmDialog.confirmWithRows(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(),
@@ -220,6 +228,29 @@ final class SqlExecutionSafety {
         }
         return SqlConfirmDialog.confirm(parent, EditorMessages.editor_sql_danger_title, message, sql.toString(), true)
             ? SqlConfirmDialog.Answer.EXECUTE : SqlConfirmDialog.Answer.CANCEL;
+    }
+
+    /**
+     * A line of the question.
+     *
+     * @param offset where the text starts in the script
+     */
+    private record Finding(@NotNull String kind, int offset, @NotNull String text) {
+    }
+
+    // The text of a T-SQL statement can go on with the next one, which has its own line
+    private static void appendFinding(@NotNull StringBuilder sql, @Nullable Finding finding, @Nullable Finding next) {
+        if (finding == null) {
+            return;
+        }
+        String text = finding.text();
+        if (next != null && next.offset() > finding.offset() && next.offset() - finding.offset() < text.length()) {
+            text = text.substring(0, next.offset() - finding.offset());
+        }
+        if (!sql.isEmpty()) {
+            sql.append("\n\n"); //$NON-NLS-1$
+        }
+        sql.append("-- ").append(finding.kind()).append('\n').append(text.strip()); //$NON-NLS-1$
     }
 
     /**

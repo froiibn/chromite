@@ -32,6 +32,7 @@ UPDATE·DELETE 질문의 바뀔 행 수와 처음 몇 행(작업 717, 아래 "�
 | `ui.swing/SqlExecutionSafety.java` (새 파일) | 실행 제한 검사, 위험한 문 찾기와 확인, 확인 설정 읽기·쓰기 |
 | `ui.swing/SqlConfirmDialog.java` (새 파일) | 질문 문구 + 읽기 전용 SQL(편집기와 같은 구문 강조) + 실행/취소. 기본 단추와 Esc는 취소 |
 | `ui.swing/SwingSqlService.java` (새 파일) | `UIServiceSQL`의 Swing 구현. `confirmQueryExecution`만 구현 |
+| `model.sql/exec/SQLQuestionedStatements.java` (새 파일) | 위험한 문 확인이 볼 문장: 실행의 문장과 그 안의 문장(2026-12-28, 아래 "블록 안의 문장과 이어 쓴 T-SQL 문장") |
 | `ui.swing/plugin.xml` | `com.seizia.chromite.service` 확장에 `UIServiceSQL` → `SwingSqlService` 등록 |
 | `ui.swing/SqlEditorPanel.java` | `execute()`에서 실행 제한 검사, 준비 Job(`prepareAndSchedule`)에서 문장을 나눈 뒤 읽기 전용 연결 검사와 위험한 문 확인 |
 | `ui.swing/QueryScheduler.java` | Query Library 예약 실행에도 읽기 전용 연결 검사(2026-12-02) |
@@ -72,7 +73,8 @@ UPDATE·DELETE 질문의 바뀔 행 수와 처음 몇 행(작업 717, 아래 "�
 - **판단은 모델의 파서만 쓴다.** 새 파서를 만들지 않았다. `isDropDangerous`는 JSQLParser의 `Drop`과 객체 작업(DROP)을,
   `isDeleteUpdateDangerous`는 WHERE 없는 `Delete`/`Update`를, `isTruncate`는 `Truncate`를 본다. JSQLParser가 읽지 못한 문장은
   LSM 파서가 DROP 문으로 읽는지 보고(`SQLObjectOperationRecognizer.isDropStatement`, 아래 "DROP 판단의 근본 원인"), WHERE 없는 DELETE·UPDATE인지는
-  JSQLParser의 토큰으로 본다(아래 "파서가 읽지 못하는 DELETE·UPDATE"). SWT 편집기도 두 파서를 함께 썼다.
+  JSQLParser의 토큰으로 본다(아래 "파서가 읽지 못하는 DELETE·UPDATE"). SWT 편집기도 두 파서를 함께 썼다. 파서가 읽지 못하는 글에서 그 문장을 잘라 내는 것만
+  따로 한다(아래 "블록 안의 문장과 이어 쓴 T-SQL 문장").
 - **TRUNCATE도 묻는다(2026-11-07, SWT와 다름).** SWT는 TRUNCATE를 묻지 않았다(`getDropQueries`, `isDeleteUpdateDangerous` 모두 `Truncate`를 보지 않음).
   그러나 TRUNCATE는 WHERE 없는 DELETE처럼 표의 모든 행을 지우고, MySQL·MariaDB·Oracle에서는 암시적으로 커밋되어 롤백할 수도 없다.
   Chromite Agent의 분류(`AgentSqlClassifier`)도 이미 위험으로 본다. 그래서 같은 설정("위험한 SQL", `confirm.dangerous_sql`)으로 묻는다.
@@ -2415,14 +2417,46 @@ DROP 판단 고침 뒤 확인(2026-11-07, 이 브랜치의 빌드, 같은 방식
 
 AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.config/ai-configuration.json`에 Ollama 프로필(127.0.0.1의 가짜 서버)을 두었다.
 
+## 블록 안의 문장과 이어 쓴 T-SQL 문장 (2026-12-28, 작업 987)
+
+질문은 파서가 읽은 문장만 봤다. 그래서 블록이나 `IF` 안의 문장과, 구분자 없이 이어 쓴 T-SQL의 다음 문장은 묻지 않고 실행되어 모든 행을 지웠다.
+이제 `SQLQuestionedStatements`(model.sql)가 그런 문장을 잘라 내고, 혼자 쓴 문장과 같은 판단(`isDrop`, `isDeleteUpdateDangerous`, `isTruncate`)에 넘긴다.
+
+| 글 | DB | 전 | 후 |
+|---|---|---|---|
+| `BEGIN … DELETE FROM t … END`, `IF … TRUNCATE TABLE t`, `WHILE … DELETE TOP (100) FROM t`, `BEGIN TRY DROP TABLE t …` | SQL Server | 묻지 않음 | 물음 |
+| `BEGIN TRAN` 다음 줄 `DELETE FROM t`, `SET NOCOUNT ON DELETE FROM t` | SQL Server | 묻지 않음 | 물음 |
+| 첫 문장 뒤의 `WITH c AS (SELECT … WHERE …) DELETE FROM c`, `UPDATE t SET a = (SELECT … WHERE …)` | SQL Server | 묻지 않음 | 물음(목록이나 하위 쿼리의 WHERE는 세지 않음) |
+| 익명 블록 `BEGIN … END;`, `DECLARE … BEGIN …`, 블록이 선언한 프로시저의 본문 | Oracle | 묻지 않음 | 물음 |
+| `DO $$ … $$`, `DO '…'`(plpgsql) | PostgreSQL | 묻지 않음 | 물음 |
+| `CREATE`·`ALTER` `PROCEDURE`·`FUNCTION`·`TRIGGER`의 본문 | 모두 | 묻지 않음 | 같음(실행해도 행이 바뀌지 않는다) |
+
+- **질문은 실행마다 하나다.** 문장마다 한 줄이고, 줄 번호는 그 문장이 있는 줄이다. 같은 문장이 두 번 나오지 않는다.
+- **T-SQL은 예약된 낱말로 자른다.** 괄호, 이름, 문자열, 주석 밖의 예약된 낱말이 문장의 머리다. 파서는 이어 쓴 글을 읽지 못하고, 긴 스크립트에서도 글자를 한 번만 훑어야 한다.
+  머리가 아닌 자리는 뺀다: `UPDATE STATISTICS`, `IF UPDATE(열)`, `FOR UPDATE`, `ON DELETE CASCADE`, MERGE의 `THEN DELETE`, `GRANT DELETE ON`, `ALTER TABLE … DROP COLUMN`.
+- **세션에만 있는 개체는 묻지 않는다.** 블록 안이나 첫 문장 뒤에서 `#t`, `@t`만 지우거나 바꾸는 문장은 묻지 않는다(`IF OBJECT_ID('tempdb..#x') IS NOT NULL DROP TABLE #x`).
+  대상이 그 별칭이어도 같다(`UPDATE a SET … FROM #x a`). `#x`를 조인만 하고 대상이 테이블이면 묻는다(`DELETE t FROM t JOIN #x …`).
+  **혼자 쓴 문장과, 파서가 읽어 전부터 묻던 첫 문장은 `#x`여도 전처럼 묻는다**(`DROP TABLE #x`). 있던 질문은 없애지 않았다.
+- **바뀔 행은 혼자 쓴 문장에서만 센다.** 블록 안의 문장은 조건이나 변수에 따라 실행되지 않을 수도 있어 행 수가 거짓이 된다.
+- **도움이지 보호가 아니다.** 읽지 못하는 글(닫히지 않은 괄호나 CASE)은 전처럼 이 질문 없이 실행한다. 읽기 전용 연결의 거절(`SQLReadOnlyCheck`)은 따로 판단하며 바뀌지 않았다.
+- SQL 스크립트 작업, 예약 실행, Chromite Agent는 이 질문을 쓰지 않는다. 전처럼 실행되고, Agent의 규칙도 같다.
+
+묻지 않는 것:
+
+- 동적 SQL(`EXEC('…')`, `EXECUTE IMMEDIATE '…'`), 부르는 프로시저의 본문, MERGE의 `DELETE`·`UPDATE` 동작.
+- PostgreSQL의 `DO E'…'`와 plpgsql이 아닌 `DO`. MariaDB·MySQL, SAP HANA, DB2, Snowflake의 블록.
+
+세션에만 있어도 묻는 것: 대상이 `#t`를 읽는 CTE인 문장(`WITH c AS (SELECT * FROM #t) DELETE FROM c`), `DROP INDEX i ON #t`.
+
+확인: 네 DB의 글 158개(SQL Server 104, PostgreSQL 27, Oracle 22, MariaDB 5)에서 물을 문장의 종류와 차례가 기대와 같고, 보이는 글이 스크립트의 그 자리와 같다.
+SQL Server·PostgreSQL·Oracle의 쿼리 창에서 취소하면 행이 그대로이고, SQL Server·PostgreSQL에서 실행하면 지워진다. 5 MB INSERT 스크립트를 판단하는 시간은 전과 후의 차이가
+잴 때마다의 차이보다 작다. 회귀 테스트는 실행하지 않았다.
+
 ## 남은 것
 
 - **두 파서가 모두 DROP으로 읽지 못하는 문장.** 파서 확인에서 DROP으로 시작하는 문장은 모두 찾았지만(위 표), 앞에 다른 키워드가 붙는 방언 문법
   (예: 문장 앞 레이블, `EXEC('DROP …')` 같은 동적 SQL)은 찾지 못한다. 동적 SQL은 SWT도 찾지 못했다. Oracle·Altibase는 앱 안에서 실행해 보지 않았다(파서 확인만).
 - **`ALTER TABLE … DROP COLUMN`은 묻지 않는다.** 열의 데이터를 잃지만 SWT도 묻지 않았고 이 작업 범위(문장 단위 DROP) 밖이다.
-- **구분자 없는 T-SQL 여러 문장.** `SELECT 1` 다음 줄에 `DELETE FROM t`처럼 `;` 없이 이어 쓴 문장은 위험한 문을 찾지 못한다. 첫 문장만 본다
-  (SWT도 같은 파서를 썼다). 문장 하나만 있거나 `;`로 나눈 경우는 찾는다. 새 파서를 만들지 않는다는 결정에 따라 남겼다. 읽기 전용 연결의 거절 판단은
-  앱 변경 320부터 이런 글의 다음 문장 머리도 본다(위 "구분자 없이 이어 쓴 T-SQL 문장"). 위험한 문 확인은 그대로다.
 - **`@ai` 확인을 취소하면** 엔진이 명령 실패(`SQLControlResult.failure()`, `SQLQueryExecuteJob.java:467`)를 오류 없이 멈춤으로 처리해 상태 줄이
   "쿼리를 실행했습니다."로 끝나고 취소 메시지가 없다. 데이터는 바뀌지 않는다.
 - **`@ai`의 트랜잭션 문장 중 첫 낱말로도 잡지 못하는 것.** COMMIT·END·ROLLBACK으로 시작하는 문장은 늘 묻는다(위 "트랜잭션 문장", 앱 변경 397).
@@ -2445,8 +2479,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
   `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는 것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
-- **다른 문장 안의 WHERE 없는 DELETE·UPDATE.** PostgreSQL `EXPLAIN ANALYZE DELETE FROM t`, T-SQL `IF … DELETE FROM t`는 위험한 문
-  확인이 묻지 않는다. 실행 확인이 켜진 연결은 읽기의 증명이 없어 묻는다.
+- **`EXPLAIN ANALYZE` 안의 WHERE 없는 DELETE·UPDATE.** PostgreSQL `EXPLAIN ANALYZE DELETE FROM t`는 위험한 문 확인이 묻지 않는다. 실행 확인이 켜진 연결은
+  읽기의 증명이 없어 묻는다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -2641,3 +2675,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   실행하지 않았다. 영향받을 수 있는 기능: 두 실행 확인 질문, `@ai`와 에이전트의 확인 질문
 - 2026-12-27 취소한 SQL 도구 작업의 기록이 실행하지 않은 개체를 처리했다고 적지 않음(작업 838, `chromite/task-838-job-cancel`), 위 "SQL 도구 작업의 취소". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 
   저장된 SQL 도구 작업(TRUNCATE, 통계, VACUUM 등)의 실행과 취소.
+- 2026-12-28 작업 987(`chromite/task-987-dangerous-in-blocks`): 블록 안의 문장과 구분자 없이 이어 쓴 T-SQL의 다음 문장도 위험한 문이면 물음(`SQLQuestionedStatements`), 위 "블록 안의 문장과 이어 쓴 T-SQL 문장".
+  전에는 묻지 않고 실행되었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 실행과 `@include`의 위험한 문 확인, 바뀔 행 미리 보기
