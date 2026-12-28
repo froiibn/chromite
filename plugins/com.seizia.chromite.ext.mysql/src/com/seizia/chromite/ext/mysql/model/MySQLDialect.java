@@ -123,6 +123,9 @@ import java.util.regex.Pattern;
  *   잃었다(작업 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
  * - 2026-12-28 Chromite: 255바이트가 넘는 고정 길이 이진 형식은 VARBINARY로 만들고, 이진 열을 모두 합쳐 한 행에 들어가지 않으면 긴 것은
  *   LONGBLOB으로 만든다. 서버가 CREATE TABLE을 거절했다(작업 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
+ * - 2026-12-28 Chromite: {@link #makeDialectSkipTokenPredicatesImpl}: MariaDB의 루틴 밖 복합문({@code BEGIN NOT ATOMIC}, {@code IF},
+ *   {@code WHILE} 등)도 한 문장이다. 본문의 {@code ;}마다 나뉘어 1064로 실패했고, 오류 뒤에도 계속하면 본문의 문장이 조건 없이 따로
+ *   실행되었다(작업 978, docs/chromite/swing-query-commands.md "본문 안의 END IF와 MariaDB의 단독 복합문").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -598,6 +601,9 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
      * words are functions or clauses ({@code IF(…)}, {@code IF EXISTS}); their {@code END IF}, {@code END LOOP} … close the
      * enclosing block with {@code END} and reopen it with the next word. {@code END CASE} closes the {@code CASE} block. The
      * statement ends at the delimiter after the last {@code END}; a script with {@code DELIMITER} works as before.
+     * MariaDB also runs these statements outside of a stored program, a block only as {@code BEGIN NOT ATOMIC}. No other
+     * statement of MariaDB or MySQL starts with one of the words, and the script parser reads such a one to its {@code END}
+     * itself ({@link SQLParserActionKind#COMPOUND_STATEMENT}). MySQL refuses it whole.
      */
     @NotNull
     @Override
@@ -616,7 +622,9 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             new TokenPredicatesCondition(SQLParserActionKind.BEGIN_BLOCK, storedProgram, tt.sequence(tt.not("END"), "CASE")),
             new TokenPredicatesCondition(SQLParserActionKind.END_BLOCK, storedProgram, tt.token("END")),
             new TokenPredicatesCondition(SQLParserActionKind.BEGIN_BLOCK, storedProgram,
-                tt.sequence("END", tt.alternative("IF", "LOOP", "WHILE", "REPEAT", "FOR")))
+                tt.sequence("END", tt.alternative("IF", "LOOP", "WHILE", "REPEAT", "FOR"))),
+            new TokenPredicatesCondition(SQLParserActionKind.COMPOUND_STATEMENT,
+                tt.alternative(tt.sequence("BEGIN", "NOT", "ATOMIC"), "IF", "CASE", "LOOP", "WHILE", "REPEAT", "FOR"), tt.sequence())
         );
     }
 

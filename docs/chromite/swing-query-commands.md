@@ -569,7 +569,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   그 `USE`가 공유 세션을 옮겨 그 세션을 쓰는 창이 모두 따라갔기 때문이다. 그런 창은 그 DB로 연 자기 세션에서 돌고, 글의 `USE`는 그대로 둔다
   ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
 - **남은 것:** Ctrl+Enter(현재 문장)는 커서 위의 빈 줄부터 문장을 찾으므로(`extractQueryAtPos`, upstream) 본문의 빈 줄 뒤에 커서를 두면 본문 조각을 실행한다.
-  Oracle 본문과 같은 동작이다. MariaDB의 이름 없는 블록(`BEGIN NOT ATOMIC … END`)은 저장 프로그램이 아니라 전처럼 나뉜다.
+  Oracle 본문과 같은 동작이다. MariaDB의 이름 없는 블록(`BEGIN NOT ATOMIC … END`)은 아래 "본문 안의 END IF와 MariaDB의 단독 복합문".
   Generate SQL DDL에서 SQL Server 개체 여러 개를 고르면 개체 사이에 `GO`가 있고 개체 글 뒤에 `;`가 없다([table-list-ddl.md](table-list-ddl.md) "배치 구분자").
 
 **확인 (2026-11-25, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, GCP 시험 VM):**
@@ -774,6 +774,52 @@ Outline과 코드 접기는 연결 없이도 되는 자기 나누기(`SqlFoldPar
 
 **확인하지 못한 것:** Altibase와 YashanDB(PL/SQL의 규칙을 씀), BigQuery(트랜잭션의 규칙을 씀), GaussDB, Kingbase, Sybase, Snowflake는 서버가 없어 나누기만 비교했다. DuckDB는 드라이버가 없어 확인하지
 못했다. 회귀 테스트는 실행하지 않았다.
+
+### 본문 안의 END IF와 MariaDB의 단독 복합문 (2026-12-28)
+
+**결함(작업 978, 26.4.4까지):** 절차 언어의 본문이 안쪽 문장의 `END`에서 끝나고 나머지가 따로 실행됐다.
+
+- DB2와 기본 블록 규칙을 쓰는 방언(H2, HSQLDB, Derby 등)에서 `CREATE PROCEDURE … BEGIN IF … END IF; DELETE FROM t; END;`가 `END IF`에서 끊겼다. 서버는 앞 조각을 거절하지만, 오류 뒤에도 계속하는
+  스크립트는 `DELETE FROM t`를 실행했다. Oracle은 연결하기 전에만 그랬다(연결한 뒤에는 방언의 `IF` 규칙이 있음).
+- SAP HANA에서는 `WHILE … DO`나 `FOR … DO`가 있는 본문이 끝나지 않아 뒤의 문장까지 한 글로 갔다.
+- MariaDB에서 루틴 밖에 쓴 `BEGIN NOT ATOMIC … END`, `IF … END IF`, `WHILE … END WHILE` 등이 `;`마다 나뉘어 1064로 실패했다. 오류 뒤에도 계속하면 `IF 1 = 0 THEN …`의 둘째 문장부터
+  조건 없이 실행됐다.
+
+**근본 원인:** 여는 쪽은 방언이 블록으로 정한 낱말만 세고(대부분 `BEGIN`뿐) 닫는 쪽은 모든 `END`를 셌다. SAP HANA는 반복문의 `DO`를 이름 없는 블록의 머리 `DO`로 읽었다. MariaDB 방언은 저장
+프로그램의 본문만 블록으로 알았다.
+
+**고친 것(`SQLScriptParser`):**
+
+- **`END` 뒤의 `IF`, `LOOP`, `WHILE`, `FOR`, `REPEAT`가 블록으로 세지 않는 낱말이면** 바깥 블록을 닫지 않는다(`endsUncountedStatement`). 그 낱말이나 그 뒤 이름표 하나 다음에 구분자가 있을 때만이다.
+  Firebird는 구분자 없이 `END IF (a = 1) THEN`처럼 새 문장을 잇기 때문이다. T-SQL에는 `END IF`가 없으므로 쓰지 않는다.
+- **열린 블록 안의 `DO`는 머리가 아니다**(SAP HANA).
+- **MariaDB의 복합문은 첫 낱말부터 자기 `END`까지 한 문장이다**(`SQLParserActionKind.COMPOUND_STATEMENT`, `findCompoundEnd`). 규칙은 `MySQLDialect`가 준다. MariaDB와 MySQL에서 이 낱말로 시작하는
+  다른 문장은 없다. 낱말 몇 개만 보는 방언 규칙으로는 안쪽 `IF`를 셀 수 없어(`IF`, `REPEAT`는 함수이기도 함) 파서가 문장이 시작되는 자리에서만 여는 낱말로 읽는다. 끝이 없으면 스크립트 끝까지 한 글로
+  가고 서버가 거절한다. MySQL 서버는 복합문을 글 전체로 거절한다.
+
+**실행 전 판단.** 복합문은 글 전체와 그 안의 문장마다 판단한다(`SQLQuery.isCompound`, `SQLReadOnlyCheck.addCompoundStatements`): 읽기 전용 거절, 쓰기 허용 시간, WHERE 없는 `UPDATE`·`DELETE`와
+`DROP`·`TRUNCATE` 질문. 이름표와 `HANDLER FOR …` 뒤의 문장도 본다.
+
+**확인 (2026-12-29, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, 시험 서버 MariaDB 11):**
+
+| MariaDB 쿼리 창 | 전 | 지금 |
+|---|---|---|
+| `BEGIN NOT ATOMIC DECLARE i …; WHILE … INSERT …; END WHILE; END;`(본문에 빈 줄) | 1064 | 세 행 저장 |
+| `IF 1 = 0 THEN DELETE FROM t; END IF;` | 1064 | WHERE 없는 DELETE를 묻고, 실행하면 0행 |
+| `DELIMITER //`와 복합문, `CREATE PROCEDURE`, `CALL`, `FOR i IN 1..2 DO … END FOR;` | — | 모두 실행 |
+| `IF 1 = 1 THEN INSERT …; SELECT 5;`(`END IF` 없음) | `INSERT`까지 한 조각, `SELECT`가 따로 | 1064, 저장된 것 없음 |
+| 수동 커밋에서 `IF … INSERT …; END IF;` | 1064 | 열린 트랜잭션으로 보이고 롤백됨 |
+| 읽기 전용 연결에서 `BEGIN NOT ATOMIC SELECT 1; INSERT …; END;` | 1064 | 보내지 않고 거절 |
+
+- 실행 전 질문의 판단: MariaDB 26개, Oracle 22개, SQL Server 104개, PostgreSQL 27개 글이 모두 기대와 같다.
+- 방언 44개에 3,293개 글을 나누어 전과 비교: 달라진 글은 모두 `END`와 위 낱말이 든 본문이고, 문장이 늘어난 글은 없다. SQL Server, Sybase, PostgreSQL 계열, SQLite, BigQuery는 같다.
+- 연결한 채 커서를 327,932자리에 두고 비교: SQL Server와 SQLite는 같다. Oracle은 PL/SQL에 없는 문법이 든 글에서만, MariaDB는 복합문의 낱말로 시작하는 글에서만 달라졌다.
+
+**확인하지 못한 것:** DB2, SAP HANA, Mimer, Altibase, Vertica, Dameng, Snowflake, Firebird 등은 서버가 없어 나누기만 비교했다. MariaDB의 `sql_mode=ORACLE`에서 쓰는 블록(`BEGIN … END;`, `DECLARE …`)은
+한 문장으로 읽지 않는다. 회귀 테스트는 실행하지 않았다.
+
+**남은 것:** 방언이 블록으로 세는 낱말이 다른 뜻으로 쓰이면 뒤의 문장까지 한 글로 보낸다: `DROP TABLE IF EXISTS t;`(SAP HANA, Mimer), 함수 `IF(…)`(SAP HANA, Mimer, Dameng, Snowflake, BigQuery),
+이름이 `loop`인 열(Oracle, Altibase, Vertica, YashanDB, Dameng, BigQuery).
 
 ### SQLite 스크립트 나누기: 트리거 본문 (2026-12-27)
 
@@ -1035,4 +1081,6 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
   본문 뒤에 쓴 `@set`·`@include`는 이제 오류 102다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Sybase의 스크립트 실행, 현재 문장(실행, 복사, 행 수, 식), 커서부터,
   이전·다음 문장, 자동 완성, 이름 이동, 위험한 문 질문, 읽기 전용 판단, SQL 스크립트 작업, Agent
 - 2026-12-28 닫히지 않은 블록을 버리지 않고, 트랜잭션을 시작하는 `BEGIN`을 한 문장으로 읽음(작업 978, `chromite/task-978a-open-blocks`, "닫히지 않은 블록과 트랜잭션의 BEGIN"). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, 쓰기 허용 시간, SQL 스크립트 작업, Agent
+- 2026-12-29 본문 안의 `END IF` 등이 바깥 블록을 닫지 않고, MariaDB의 루틴 밖 복합문을 한 문장으로 읽음(작업 978, `chromite/task-978b-block-ends`, "본문 안의 END IF와 MariaDB의 단독 복합문"). 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, 쓰기 허용 시간, SQL 스크립트 작업, Agent

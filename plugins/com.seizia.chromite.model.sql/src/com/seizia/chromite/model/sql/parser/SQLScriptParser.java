@@ -128,6 +128,11 @@ import java.util.regex.Pattern;
  *   (작업 978, docs/chromite/swing-query-commands.md "닫히지 않은 블록과 트랜잭션의 BEGIN")
  * - 2026-12-28 Chromite: {@link #hasModuleDefinition}: 정의가 있는 배치는 스크립트 작업이 묶어 보내면 안 되므로, 정의를 아는 규칙을 한 곳에 둔 채 묻게 함
  *   (작업 970, docs/chromite/swing-database-tasks.md "변수를 선언한 배치")
+ * - 2026-12-28 Chromite: {@code END IF}, {@code END LOOP}, {@code END WHILE}, {@code END FOR}, {@code END REPEAT}는 그 낱말을 블록으로 세지 않는
+ *   방언에서 바깥 블록을 닫지 않음({@link #endsUncountedStatement}). 전에는 본문이 첫 {@code END IF;}에서 끝나고 나머지가 따로 실행됐다. 열린 블록
+ *   안의 {@code DO}는 머리가 아니다(SAP HANA). 전에는 반복문이 있는 본문이 뒤의 문장까지 삼켰다. 루틴 밖의 복합문은
+ *   {@link #findCompoundEnd}가 끝까지 읽는다(MariaDB)
+ *   (작업 978, docs/chromite/swing-query-commands.md "본문 안의 END IF와 MariaDB의 단독 복합문")
  */
 public class SQLScriptParser {
 
@@ -150,6 +155,11 @@ public class SQLScriptParser {
     private static final String KEYWORD_WHEN = "WHEN";
     // The words a CASE statement may follow. After them a CASE may also be an expression
     private static final Set<String> BEFORE_STATEMENT = Set.of("THEN", "ELSE", "DO", "LOOP");
+
+    // The statements of a procedural language that end with END and the same word
+    private static final Set<String> STATEMENTS_WITH_END = Set.of("IF", "LOOP", "WHILE", "FOR", "REPEAT");
+    // The header word of an anonymous block of SAP HANA, and the word before the body of WHILE and FOR
+    private static final String KEYWORD_DO = "DO";
 
     // The text read from a statement's start to find its prefix: a prefix with its leading comments is short
     private static final int STATEMENT_PREFIX_WINDOW = 1024;
@@ -252,6 +262,7 @@ public class SQLScriptParser {
         // block open: a routine without a body (a call specification, a function implemented by a type). Its rest is not a
         // declaration section, so the next delimiter ends it
         boolean bodilessRoutine = false;
+        boolean isCompound = false;
         // Tokens of the statement given to the predicate evaluator
         int capturedTokens = 0;
         // The statement start the prefix end was read for, and the end of that statement's prefix
@@ -354,6 +365,14 @@ public class SQLScriptParser {
                         curBlock = null;
                     }
                 }
+                if (tokenType == SQLTokenType.T_BLOCK_END && !isTransactSql && curBlock != null && curBlock.beginToken != null
+                    && isWord(document, tokenOffset, tokenLength, SQLConstants.BLOCK_END)) {
+                    if (endsUncountedStatement(ruleScanner, document, tokenEnd, endPos)) {
+                        // The block around the statement goes on
+                        tokenType = SQLTokenType.T_KEYWORD;
+                    }
+                    ruleScanner.setRange(document, tokenEnd, endPos - tokenEnd);
+                }
                 if (caseEndsLikeBlock && curBlock != null) {
                     if (tokenType == SQLTokenType.T_DELIMITER) {
                         curBlock = leaveCase(curBlock, block -> block.isCaseWithoutWhen || block.isCaseExpression);
@@ -409,6 +428,11 @@ public class SQLScriptParser {
                 if (dialect.isStripCommentsBeforeBlocks() && tokenType == SQLTokenType.T_BLOCK_HEADER
                     && prevNotEmptyTokenType == SQLTokenType.T_COMMENT) {
                     statementStart = tokenOffset;
+                }
+                if (tokenType == SQLTokenType.T_BLOCK_HEADER && curBlock != null
+                    && isWord(document, tokenOffset, tokenLength, KEYWORD_DO)) {
+                    // WHILE … DO, FOR … DO in a block: no BEGIN of its own follows, which would close a header
+                    tokenType = SQLTokenType.T_KEYWORD;
                 }
                 if (tokenType == SQLTokenType.T_BLOCK_HEADER) {
                     curBlock = new ScriptBlockInfo(curBlock, true);
@@ -521,6 +545,18 @@ public class SQLScriptParser {
                 if (isPredicateEvaluationEnabled && !token.isEOF() && newTokenCaptured) {
                     newTokenCaptured = false;
                     SQLParserActionKind actionKind = predicateEvaluator.evaluatePredicates();
+                    if (actionKind == SQLParserActionKind.COMPOUND_STATEMENT && !isDelimiter) {
+                        int end = findCompoundEnd(ruleScanner, document, statementStart, endPos, null);
+                        // Without an end it goes to the end of the script, as any block
+                        curBlock = end < 0 ? new ScriptBlockInfo(null, false) : null;
+                        end = end < 0 ? endPos : end;
+                        ruleScanner.setRange(document, end, endPos - end);
+                        isCompound = true;
+                        hasBlocks = true;
+                        hasValuableTokens = true;
+                        hasVariableKeyword |= isVariablesTrackingEnabled;
+                        continue;
+                    }
                     if (actionKind == SQLParserActionKind.BEGIN_BLOCK) {
                         ScriptBlockInfo openedOver = curBlock;
                         // header blocks seems optional and we are in the block either way
@@ -714,6 +750,7 @@ public class SQLScriptParser {
                         query.setEndsWithDelimiter(tokenType == SQLTokenType.T_DELIMITER);
                         query.setHasVariableKeyword(hasVariableKeyword);
                         query.setHasOpenBlock(curBlock != null);
+                        query.setCompound(isCompound);
                         return query;
                     }
                 }
@@ -725,6 +762,7 @@ public class SQLScriptParser {
                         firstKeyword = null;
                         predicateEvaluator.reset();
                         bodilessRoutine = false;
+                        isCompound = false;
                         capturedTokens = 0;
                         isControl = false;
                         hasBlocks = false;
@@ -959,20 +997,197 @@ public class SQLScriptParser {
     }
 
     /**
+     * Whether the END before the offset ends a statement (END IF; or END LOOP label;) whose start opened no block, as the
+     * dialect has no such block word. Only with a delimiter after it: in Firebird the word may start the next statement
+     * (END IF (a = 1) THEN). The scanner is left after the words read
+     */
+    private static boolean endsUncountedStatement(
+        @NotNull TPRuleBasedScanner scanner,
+        @NotNull IDocument document,
+        int offset,
+        int endPos
+    ) throws BadLocationException {
+        scanner.setRange(document, offset, endPos - offset);
+        TPToken token = nextCodeToken(scanner);
+        // By the token: without a data source the context's dialect is not the one the words are read by
+        if (token instanceof TPTokenDefault defaultToken && defaultToken.getData() == SQLTokenType.T_BLOCK_BEGIN
+            || !STATEMENTS_WITH_END.contains(tokenWord(token, scanner, document))) {
+            return false;
+        }
+        return isDelimiterWord(nextWord(scanner, document)) || isDelimiterWord(nextWord(scanner, document));
+    }
+
+    // A script with another delimiter has the ';' of a body as a character
+    private static boolean isDelimiterWord(@NotNull String word) {
+        return word.equals(END_OF_STATEMENT) || word.equals(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
+    }
+
+    /**
+     * The statements in the text of a block outside of any routine ({@link SQLQuery#isCompound}), each up to the next one, so
+     * an IF only with its condition.
+     */
+    @NotNull
+    public static List<TextRange> getCompoundStatements(@NotNull SQLParserContext context) {
+        List<TextRange> statements = new ArrayList<>();
+        try {
+            findCompoundEnd(context.getScanner(), context.getDocument(), 0, context.getDocument().getLength(), statements);
+        } catch (BadLocationException e) {
+            log.warn("Error reading a block", e);
+        }
+        return statements;
+    }
+
+    private static void addRange(@Nullable List<TextRange> ranges, int start, int end) {
+        if (ranges != null && start >= 0) {
+            ranges.add(new TextRange(start, end));
+        }
+    }
+
+    /**
+     * The end of a block outside of any routine ({@link SQLParserActionKind#COMPOUND_STATEMENT}) that starts at the offset, after
+     * its END and the word that belongs to it; -1 if it has none. Reads where a statement starts, as only there IF and REPEAT
+     * are no functions, and BEGIN and END, which MariaDB doesn't reserve, no names. Adds the statements to the list, if given.
+     */
+    private static int findCompoundEnd(
+        @NotNull TPRuleBasedScanner scanner,
+        @NotNull IDocument document,
+        int start,
+        int endPos,
+        @Nullable List<TextRange> statements
+    ) throws BadLocationException {
+        int statementStart = -1;
+        // The first words of the open statements; an expression's CASE is an empty one
+        Deque<String> open = new ArrayDeque<>();
+        boolean atStatement = true;
+        String first = "";
+        boolean afterName = false;
+        // After DECLARE … HANDLER FOR come conditions with commas between them, then a statement
+        boolean handler = false;
+        boolean inConditions = false;
+        boolean conditionRead = false;
+        scanner.setRange(document, start, endPos - start);
+        while (true) {
+            TPToken token = scanner.nextToken();
+            if (token.isEOF()) {
+                addRange(statements, statementStart, endPos);
+                return -1;
+            }
+            Object type = token instanceof TPTokenDefault defaultToken ? defaultToken.getData() : null;
+            int offset = scanner.getTokenOffset();
+            int length = scanner.getTokenLength();
+            if (token.isWhitespace() || type == SQLTokenType.T_COMMENT || length <= 0) {
+                continue;
+            }
+            char c = document.getChar(offset);
+            if (length > 1 && (type == SQLTokenType.T_CONTROL || c == ':')) {
+                // A user variable at the start of a line is no command, and the word after a label's colon no parameter
+                length = 1;
+                scanner.setRange(document, offset + 1, endPos - offset - 1);
+            }
+            String word = document.get(offset, length).toUpperCase(Locale.ENGLISH);
+            if (type == SQLTokenType.T_DELIMITER || word.equals(SQLConstants.DEFAULT_STATEMENT_DELIMITER)) {
+                addRange(statements, statementStart, offset);
+                statementStart = -1;
+                atStatement = true;
+                handler = false;
+                inConditions = false;
+                continue;
+            }
+            if (inConditions) {
+                if (!conditionRead || c == ',') {
+                    // NOT FOUND, SQLSTATE [VALUE] '…'; the others are one word
+                    conditionRead = c != ',' && !Set.of("NOT", "SQLSTATE", "VALUE").contains(word);
+                    continue;
+                }
+                inConditions = false;
+                atStatement = true;
+            }
+            String inner = open.peek();
+            boolean startsHere = atStatement;
+            atStatement = false;
+            boolean label = afterName && c == ':';
+            afterName = false;
+            if (startsHere) {
+                addRange(statements, statementStart, offset);
+                statementStart = offset;
+            }
+            if (word.equals(SQLConstants.BLOCK_END) && inner != null
+                && (startsHere || inner.isEmpty() || inner.equals("REPEAT") && first.equals("UNTIL"))) {
+                open.pop();
+                int end = offset + length;
+                if (!inner.isEmpty() && !inner.equals(SQLConstants.BLOCK_BEGIN) && nextWord(scanner, document).equals(inner)) {
+                    end = scanner.getTokenOffset() + scanner.getTokenLength();
+                }
+                if (open.isEmpty()) {
+                    return end;
+                }
+                scanner.setRange(document, end, endPos - end);
+            } else if (startsHere) {
+                first = word;
+                switch (word) {
+                    case "IF", "WHILE", "FOR", SQLConstants.KEYWORD_CASE -> open.push(word);
+                    case "LOOP", "REPEAT", SQLConstants.BLOCK_BEGIN -> {
+                        open.push(word);
+                        atStatement = true;
+                    }
+                    // Of BEGIN NOT ATOMIC, and the words between the parts of an IF or a CASE
+                    case "NOT", "ATOMIC", "ELSE" -> atStatement = true;
+                    default -> afterName = true;
+                }
+            } else if (label) {
+                atStatement = true;
+            } else if (word.equals(SQLConstants.KEYWORD_CASE)) {
+                open.push("");
+            } else if (word.equals("THEN") || word.equals("ELSE")) {
+                atStatement = inner != null && !inner.isEmpty();
+            } else if (word.equals(KEYWORD_DO)) {
+                atStatement = inner != null && inner.equals(first);
+            } else if (word.equals("HANDLER")) {
+                handler = first.equals(SQLConstants.KEYWORD_DECLARE);
+            } else if (handler && word.equals("FOR")) {
+                handler = false;
+                inConditions = true;
+                conditionRead = false;
+            }
+            if (startsHere && (atStatement || word.equals(SQLConstants.BLOCK_END))) {
+                // BEGIN, ELSE or END: nothing of its own to run
+                statementStart = -1;
+            }
+        }
+    }
+
+    /**
      * The next token in upper case, without spaces and comments; empty at a delimiter and at the end of the text
      */
     @NotNull
     private static String nextWord(@NotNull TPRuleBasedScanner scanner, @NotNull IDocument document) throws BadLocationException {
+        return tokenWord(nextCodeToken(scanner), scanner, document);
+    }
+
+    // The next token that is no space and no comment
+    @NotNull
+    private static TPToken nextCodeToken(@NotNull TPRuleBasedScanner scanner) {
         while (true) {
             TPToken token = scanner.nextToken();
-            Object type = token instanceof TPTokenDefault defaultToken ? defaultToken.getData() : null;
-            if (token.isEOF() || type == SQLTokenType.T_DELIMITER) {
-                return END_OF_STATEMENT;
-            }
-            if (!token.isWhitespace() && type != SQLTokenType.T_COMMENT && scanner.getTokenLength() > 0) {
-                return document.get(scanner.getTokenOffset(), scanner.getTokenLength()).toUpperCase(Locale.ENGLISH);
+            if (token.isEOF() || token instanceof TPTokenDefault defaultToken && defaultToken.getData() == SQLTokenType.T_DELIMITER
+                || !token.isWhitespace() && scanner.getTokenLength() > 0
+                && !(token instanceof TPTokenDefault commentToken && commentToken.getData() == SQLTokenType.T_COMMENT)) {
+                return token;
             }
         }
+    }
+
+    // The word of the token just read
+    @NotNull
+    private static String tokenWord(
+        @NotNull TPToken token,
+        @NotNull TPRuleBasedScanner scanner,
+        @NotNull IDocument document
+    ) throws BadLocationException {
+        if (token.isEOF() || token instanceof TPTokenDefault defaultToken && defaultToken.getData() == SQLTokenType.T_DELIMITER) {
+            return END_OF_STATEMENT;
+        }
+        return document.get(scanner.getTokenOffset(), scanner.getTokenLength()).toUpperCase(Locale.ENGLISH);
     }
 
     /**
@@ -1666,6 +1881,12 @@ public class SQLScriptParser {
         SQLParserContext parserContext = new SQLParserContext(dataSource, syntaxManager, ruleManager, sqlDocument);
         parserContext.setPreferenceStore(preferenceStore);
         return parserContext;
+    }
+
+    /**
+     * A part of a text
+     */
+    public record TextRange(int start, int end) {
     }
 
     private static class ScriptBlockInfo {

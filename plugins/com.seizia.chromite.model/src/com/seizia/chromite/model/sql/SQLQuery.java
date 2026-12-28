@@ -91,6 +91,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
  * - 2026-12-28 {@link #isPlainChange}: 흔한 모양의 INSERT·UPDATE·DELETE는 종류와 위험 판단에 파서를 돌리지 않음. 긴 스크립트에서 문장마다
  *   파서를 돌리는 시간이 컸다 (작업 1107, docs/chromite/swing-sql-exec-safety.md "파서 없이 종류를 아는 문장")
+ * - 2026-12-28 {@link #isCompound}: 루틴 밖의 복합문(MariaDB). 실행 전 판단이 그 안의 문장을 보아야 한다 (작업 978,
+ *   docs/chromite/swing-query-commands.md "본문 안의 END IF와 MariaDB의 단독 복합문")
  */
 public class SQLQuery implements SQLScriptElement {
 
@@ -112,6 +114,7 @@ public class SQLQuery implements SQLScriptElement {
     private int length;
     private boolean hasVariableKeyword;
     private boolean hasOpenBlock;
+    private boolean compound;
     private Object data;
     private int resultsOffset = -1;
     private int resultsMaxRows = -1;
@@ -163,6 +166,7 @@ public class SQLQuery implements SQLScriptElement {
         this.isEndsWithDelimiter = sourceQuery.isEndsWithDelimiter;
         this.hasVariableKeyword = sourceQuery.hasVariableKeyword;
         this.hasOpenBlock = sourceQuery.hasOpenBlock;
+        this.compound = sourceQuery.compound;
     }
 
     public SQLQuery(@Nullable DBPDataSource dataSource, @NotNull String text, int offset, int length) {
@@ -703,6 +707,18 @@ public class SQLQuery implements SQLScriptElement {
 
     public void setHasOpenBlock(boolean hasOpenBlock) {
         this.hasOpenBlock = hasOpenBlock;
+    }
+
+    /**
+     * Whether the script parser read the statement as a block outside of any routine, which runs the statements in it
+     * (MariaDB {@code BEGIN NOT ATOMIC … END}, {@code IF … END IF}).
+     */
+    public boolean isCompound() {
+        return this.compound;
+    }
+
+    public void setCompound(boolean compound) {
+        this.compound = compound;
     }
 
     /**
