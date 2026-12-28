@@ -92,6 +92,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/sqlserver-execution-trace.md)
  * - 2026-12-21 Chromite: 첫 행 값(4000자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public final class SQLServerExecutionTrace {
 
@@ -282,7 +283,7 @@ public final class SQLServerExecutionTrace {
         }
         SQLServerDataSource dataSource = procedure.getDataSource();
         return SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver())
-            && !SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver())
+            && !dataSource.isBabelfish()
             && !dataSource.isSynapseDatabase();
     }
 

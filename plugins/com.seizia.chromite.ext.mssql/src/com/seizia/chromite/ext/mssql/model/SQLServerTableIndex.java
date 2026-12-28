@@ -80,6 +80,7 @@ import java.util.TreeMap;
  *   보조 XML 인덱스가 6333으로 실패했다 (결함 614, docs/chromite/schema-compare.md "인덱스의 순서")
  * - 2026-12-27 Chromite: 꺼진 인덱스는 여러 행에 맞을 수 있는 키라고 알림({@link #canMatchSeveralRows})
  *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
+ * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -271,7 +272,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
-        if (!isPersisted() || SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver())) {
+        if (!isPersisted() || getDataSource().isBabelfish()) {
             return null;
         }
         if (ddl == null) {

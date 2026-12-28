@@ -119,6 +119,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  * - 2026-12-28 Chromite: {@link #createJdbcFactory}: 매개 변수가 없는 문장도 트리거의 답을 끝까지 읽음({@link SQLServerStatement}) (작업 959,
  *   docs/chromite/swing-data-transfer.md "트리거가 결과를 내는 테이블")
+ * - 2026-12-28 Chromite: 서버의 종류(Babelfish, Azure SQL Database, Fabric)를 드라이버가 아니라 서버에 물음({@link #readServerProperties}). 버전과
+ *   엔진 에디션을 따로 읽던 두 쿼리를 하나로 해 첫 세션에서 읽음 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -147,18 +149,25 @@ public class SQLServerDataSource
     private volatile Boolean supportsIsExternalColumn;
 
     private volatile transient boolean hasStatistics;
-    private final boolean isBabelfish;
-    private boolean isSynapseDatabase;
-    // SERVERPROPERTY('EngineEdition'), -1 if not read; editions 1-4 are SQL Server itself (supportsDatabaseFiles)
-    private int engineEdition = -1;
+    // SERVERPROPERTY('BabelfishVersion') is not NULL. No initializer here nor for the edition and the version: the main session
+    // opens, and they are read, inside the constructor of the superclass
+    private boolean babelfishServer;
+    // SERVERPROPERTY('EngineEdition'), 0 if not read; editions 1-4 are SQL Server itself (supportsDatabaseFiles)
+    private int engineEdition;
     private static final int MIN_FILE_EDITION = 1;
     private static final int MAX_FILE_EDITION = 4;
+    private static final int EDITION_AZURE_DATABASE = 5;
+    private static final int EDITION_SYNAPSE = 6;
+    // A Synapse serverless pool, or a warehouse or SQL analytics endpoint of Microsoft Fabric
+    private static final int EDITION_SERVERLESS_OR_FABRIC = 11;
+    private static final int EDITION_FABRIC_DATABASE = 12;
+    private static final String SERVER_PROPERTIES_QUERY =
+        "SELECT @@VERSION, CAST(SERVERPROPERTY('EngineEdition') AS int), CAST(SERVERPROPERTY('BabelfishVersion') AS varchar(128))"; //$NON-NLS-1$
 
     public SQLServerDataSource(DBRProgressMonitor monitor, DBPDataSourceContainer container)
         throws DBException
     {
         super(monitor, container, new SQLServerDialectMssql());
-        isBabelfish = SQLServerUtils.isDriverBabelfish(getContainer().getDriver());
     }
 
     public boolean supportsColumnProperty() {
@@ -187,7 +196,7 @@ public class SQLServerDataSource
         if (supportsIsExternalColumn != null) {
             return supportsIsExternalColumn;
         }
-        if (isBabelfish) {
+        if (isBabelfish()) {
             supportsIsExternalColumn = false;
             return false;
         }
@@ -281,19 +290,53 @@ public class SQLServerDataSource
     }
 
     public boolean supportsTriggers() {
-        return !isBabelfish && !isSynapseDatabase;
+        return !isBabelfish() && !isSynapseDatabase();
     }
 
     public boolean supportsSynonyms() {
-        return !isBabelfish;
+        return !isBabelfish();
     }
 
     public boolean supportsSequences() {
-        return !isBabelfish && !isSynapseDatabase;
+        return !isBabelfish() && !isSynapseDatabase();
+    }
+
+    /**
+     * Whether the server is Babelfish: it says so, whichever driver connected, or the driver is the Babelfish one (a server
+     * that does not know the property).
+     */
+    public boolean isBabelfish() {
+        return babelfishServer || SQLServerUtils.isDriverBabelfish(getContainer().getDriver());
+    }
+
+    /**
+     * Whether the server is Azure SQL Database or a SQL database in Microsoft Fabric (the same engine), or the driver is an
+     * Azure one. Only for what such a server does not have. Whether a session changes its database goes by the driver
+     * ({@link SQLServerExecutionContext#supportsCatalogChange}): while it may, a query window that belongs to another
+     * database is refused by the server, and otherwise nothing tells that it stays in the current one.
+     */
+    public boolean isAzureDatabase() {
+        return engineEdition == EDITION_AZURE_DATABASE || engineEdition == EDITION_FABRIC_DATABASE
+            || SQLServerUtils.isDriverAzure(getContainer().getDriver());
     }
 
     public boolean isSynapseDatabase() {
-        return isSynapseDatabase;
+        return engineEdition == EDITION_SYNAPSE || isServerlessOrFabric();
+    }
+
+    /**
+     * Whether the server is a warehouse or a SQL analytics endpoint of Microsoft Fabric, or a Synapse serverless pool: they
+     * give the same edition.
+     */
+    public boolean isServerlessOrFabric() {
+        return engineEdition == EDITION_SERVERLESS_OR_FABRIC;
+    }
+
+    /**
+     * Whether the server has {@code BACKUP DATABASE} and {@code RESTORE DATABASE}.
+     */
+    public boolean supportsBackup() {
+        return !isBabelfish() && !isAzureDatabase() && !isSynapseDatabase();
     }
 
     /**
@@ -304,7 +347,7 @@ public class SQLServerDataSource
      * be read. Shows the Object Explorer Storage folder of a database (docs/chromite/mssql-storage.md).
      */
     public boolean supportsDatabaseFiles() {
-        return !isBabelfish && engineEdition >= MIN_FILE_EDITION && engineEdition <= MAX_FILE_EDITION;
+        return !isBabelfish() && engineEdition >= MIN_FILE_EDITION && engineEdition <= MAX_FILE_EDITION;
     }
 
     public boolean isAtLeastV16() {
@@ -314,13 +357,35 @@ public class SQLServerDataSource
     private String getServerVersion(DBRProgressMonitor monitor) {
         if (serverVersion == null) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read server version")) {
-                serverVersion = JDBCUtils.queryString(session, "SELECT @@VERSION");
+                readServerProperties(session);
             } catch (Exception e) {
                 log.debug("Error reading SQL Server version: " + e.getMessage());
                 serverVersion = "";
             }
         }
         return serverVersion;
+    }
+
+    /**
+     * Asks the server once what it is, on the first session of the connection: the dialect and the queries after it depend on
+     * the answer. A server that does not answer is taken for SQL Server, unless the driver says otherwise.
+     */
+    void readServerProperties(@NotNull JDBCSession session) {
+        if (serverVersion != null) {
+            return;
+        }
+        String version = null;
+        try (JDBCStatement dbStat = session.createStatement();
+             JDBCResultSet dbResult = dbStat.executeQuery(SERVER_PROPERTIES_QUERY)) {
+            if (dbResult.next()) {
+                version = dbResult.getString(1);
+                engineEdition = dbResult.getInt(2);
+                babelfishServer = dbResult.getString(3) != null;
+            }
+        } catch (SQLException e) {
+            log.debug("Error reading SQL Server properties: " + e.getMessage());
+        }
+        serverVersion = CommonUtils.notEmpty(version);
     }
 
     public DatabaseCache getDatabaseCache() {
@@ -628,18 +693,6 @@ public class SQLServerDataSource
             } catch (Exception e) {
                 this.supportsColumnProperty = false;
             }
-
-            // Read Database Engine edition of the instance of SQL Server installed on the server.
-            try {
-                String result = JDBCUtils.queryString(session, "SELECT SERVERPROPERTY('EngineEdition')");
-                engineEdition = CommonUtils.toInt(result, -1);
-                if ("6".equals(result) || "11".equals(result)) {
-                    // SERVERPROPERTY returns int 6 or 11 if it is Azure Synapse
-                    isSynapseDatabase = true;
-                }
-            } catch (SQLException e) {
-                log.debug("Can't read Database Engine edition info", e);
-            }
         } catch (Throwable e) {
             log.error("Error during connection initialization", e);
         }
@@ -789,7 +842,7 @@ public class SQLServerDataSource
         } else if (adapter == DBAUserPasswordManager.class) {
             return adapter.cast(new SQLServerLoginPasswordManager(this));
         } else if ((adapter == DBCQueryPlanner.class || adapter == SQLActualPlanProvider.class)
-            && SQLServerQueryPlanner.isSupported(getContainer().getDriver())) {
+            && SQLServerQueryPlanner.isSupported(getContainer().getDriver()) && !isBabelfish()) {
             // Chromite: the provider answers the same before connecting (SQLServerDataSourceProvider)
             return adapter.cast(new SQLServerQueryPlanner(this));
         }
@@ -849,7 +902,7 @@ public class SQLServerDataSource
         if (hasStatistics && !forceRefresh) {
             return;
         }
-        if (SQLServerUtils.isDriverAzure(getContainer().getDriver()) || SQLServerUtils.isDriverBabelfish(getContainer().getDriver()) || isDataWarehouseServer(monitor)) {
+        if (isAzureDatabase() || isBabelfish() || isDataWarehouseServer(monitor)) {
             hasStatistics = true;
             return;
         }
@@ -949,7 +1002,7 @@ public class SQLServerDataSource
             // By default we will show all databases only for SQL Server
             // And for other databases if "Show All databases" setting is enabled
             boolean showSpecifiedDatabase = property != null && !CommonUtils.getBoolean(property) ||
-                (property == null && (owner.isBabelfish || SQLServerUtils.isDriverAzure(owner.getContainer().getDriver())));
+                (property == null && (SQLServerUtils.isDriverBabelfish(container.getDriver()) || SQLServerUtils.isDriverAzure(container.getDriver())));
             String databaseName = configuration.getDatabaseName();
             boolean useCurrentDatabaseName = showSpecifiedDatabase && CommonUtils.isEmpty(databaseName);
             if (useCurrentDatabaseName) {

@@ -62,6 +62,8 @@ import java.util.List;
  *   ({@code SQLServerDataSourceProvider})이 같은 조건을 쓴다(앱 변경 #70)
  * - 2026-12-27 켜는 문장이 취소돼도 끔: 서버는 이미 켜서, 예상 계획 뒤에는 그 세션의 모든 문장이 실행되지 않고 계획만 돌려줬다
  *   (작업 855, docs/chromite/swing-sql-editor-plus.md)
+ * - 2026-12-28 Chromite: {@link #isSupported}는 연결하기 전의 답이고, 연결한 뒤에는 묻는 쪽이 서버가 Babelfish인지도 봄
+ *   (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerQueryPlanner implements DBCQueryPlanner, SQLActualPlanProvider {
 

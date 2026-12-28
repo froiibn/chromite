@@ -81,7 +81,7 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
   파일은 서버가 쓰므로 이 컴퓨터의 파일 대화상자를 두지 않고 "경로는 데이터베이스 서버의 경로" 안내를 보인다.
 - 단순 복구 모델이면 트랜잭션 로그 항목을 흐리게 하고 고르지 못하게 한다(서버가 거부한다). 압축을 지원하지 않는 에디션(`EngineEdition` 2·3·8만 지원,
   Express 4는 아님)이면 압축 칸을 서버 기본값으로 고정한다. 파일로 백업할 수 없는 서버(Azure SQL Database 5, Synapse 6·11)는 열 때 안내만 한다.
-  Azure·Fabric·Babelfish 드라이버와 Synapse는 메뉴부터 끈다.
+  Azure SQL Database, Fabric, Synapse, Babelfish는 메뉴부터 끈다. 드라이버가 아니라 서버의 답으로 안다([sqlserver-server-kind.md](sqlserver-server-kind.md)).
 - 백업 세트 이름은 사용자가 고치기 전까지 백업 유형을 따라 기본 이름(`<db>-Full Database Backup` 등, 한국어 화면은 한국어)으로 바뀐다.
 
 ### SQL Server 복원

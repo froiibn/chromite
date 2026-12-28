@@ -110,6 +110,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md) | 쿼리 편집기 편의: 코드 접기, Outline, 같은 이름 강조, 마우스 올림 설명·Ctrl+클릭 이동, 자동완성 설명 창, 블록 주석 토글·글자 도구, 결과 고정, 결과 배치(옆에 놓기·최대화) |
 | [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) | 쿼리 창 세션 표시와 실행 중 표시: USE·SET search_path 뒤 DB 선택·상태 줄 따라가기(#33), 다시 연결 뒤 DB 지키기, 다른 곳(수정·프로시저 실행)에서 바뀐 세션의 DB 따라가기, 개체에서 연 창의 DB, 회전 스피너·문장 n/m·실행 중 문장 강조(#44), 자동완성 창 바깥 누름으로 닫기(#40), 도구 설명에 단축키(#50), 닫기 단추 ×(#57) |
 | [swing-sql-column-selection.md](swing-sql-column-selection.md) | 쿼리 편집기 열(사각형) 선택(#49): Alt+끌기(macOS Option+끌기), Shift+Alt+방향키, 모든 줄에 입력·Backspace·Delete, 세로 캐럿, 줄마다 복사·붙여넣기, 되돌리기 한 번, 탭·한글 폭, 접힌 줄 |
+| [sqlserver-server-kind.md](sqlserver-server-kind.md) | SQL Server 계열에서 드라이버와 서버를 따로 묻기: Babelfish, Azure SQL Database, Fabric을 서버의 답으로 알아봄. 복사한 드라이버 |
 | [mysql-server-kind.md](mysql-server-kind.md) | MySQL 계열에서 드라이버와 서버를 따로 묻기: MariaDB 드라이버로 연결한 MySQL 8을 MySQL로 봄. 서버를 알아보는 방법, 프로토콜만 맞춘 서버, 만료된 암호 |
 | [mysql-generated-columns.md](mysql-generated-columns.md) | MySQL·MariaDB 생성 열의 선언: VIRTUAL·STORED의 식을 읽고 다시 씀, MySQL이 바꿔 적은 식 되돌리기, 옮기기, Schema Compare |
 | [mysql-zero-dates.md](mysql-zero-dates.md) | MySQL·MariaDB의 0이 든 날짜(`0000-00-00`, `2026-00-10`): 서버가 준 글자 그대로 읽고 쓰기, 다른 DB로 옮길 때, 드라이버 속성 |

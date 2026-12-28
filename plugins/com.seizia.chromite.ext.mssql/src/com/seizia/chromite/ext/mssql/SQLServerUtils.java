@@ -95,6 +95,8 @@ import java.util.regex.Pattern;
  *   보였다 (결함 707, docs/chromite/schema-compare.md "읽을 수 없는 정의")
  * - 2026-12-27 Chromite: 문자열 리터럴 안에 쓸 글 {@link #escapeLiteral}. 서버가 줄 이음으로 지우는 줄바꿈 앞 역슬래시를 지킨다. 방언과,
  *   방언 없이 T-SQL을 쓰는 에이전트·백업·로그·유지 관리가 쓴다 (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
+ * - 2026-12-28 Chromite: Babelfish인지는 서버의 답으로({@link #isBabelfish}). 드라이버로 묻는 것은 복사한 드라이버도 알아봄. 맞는 드라이버가 없던
+ *   Fabric 확인은 지움 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerUtils {
 
@@ -131,16 +133,25 @@ public class SQLServerUtils {
         return driver.getId().contains("generic");
     }
 
-    public static boolean isDriverAzure(DBPDriver driver) {
-        return driver.getId().contains("azure");
+    /**
+     * The Azure SQL drivers and copies of them. What the server is, {@link SQLServerDataSource#isAzureDatabase} answers.
+     */
+    public static boolean isDriverAzure(@NotNull DBPDriver driver) {
+        return driver.matchesId(SQLServerConstants.DRIVER_AZURE) || driver.matchesId(SQLServerConstants.DRIVER_AZURE_GENERIC);
     }
 
-    public static boolean isDriverFabric(@NotNull DBPDriver driver) {
-        return driver.getId().contains("fabric");
+    /**
+     * The Babelfish driver and copies of it: for a connection that is not open. An open one is asked with {@link #isBabelfish}.
+     */
+    public static boolean isDriverBabelfish(@NotNull DBPDriver driver) {
+        return driver.matchesId(SQLServerConstants.DRIVER_BABELFISH);
     }
 
-    public static boolean isDriverBabelfish(DBPDriver driver) {
-        return driver.getId().contains("babelfish");
+    /**
+     * Whether the server is Babelfish, whichever driver connected to it.
+     */
+    public static boolean isBabelfish(@Nullable DBPDataSource dataSource) {
+        return dataSource instanceof SQLServerDataSource sqlServer && sqlServer.isBabelfish();
     }
 
     public static boolean isDriverJtds(DBPDriver driver) {
@@ -194,7 +205,7 @@ public class SQLServerUtils {
 
     public static boolean isShowAllSchemas(DBPDataSource dataSource) {
         final DBPDataSourceContainer container = dataSource.getContainer();
-        if (isDriverBabelfish(container.getDriver()))
+        if (isBabelfish(dataSource))
             return true;
         return CommonUtils.toBoolean(container.getConnectionConfiguration().getProviderProperty(SQLServerConstants.PROP_SHOW_ALL_SCHEMAS));
     }
@@ -222,7 +233,7 @@ public class SQLServerUtils {
 
     public static boolean supportsCrossDatabaseQueries(JDBCDataSource dataSource) {
         final DBPDriver driver = dataSource.getContainer().getDriver();
-        if (isDriverBabelfish(driver)) {
+        if (isBabelfish(dataSource)) {
             return false;
         }
         boolean isSqlServer = isDriverSqlServer(driver);
@@ -248,7 +259,7 @@ public class SQLServerUtils {
 
     public static String getSystemTableName(SQLServerDatabase database, String tableName) {
         final SQLServerDataSource dataSource = database.getDataSource();
-        if (isDriverBabelfish(dataSource.getContainer().getDriver())) {
+        if (dataSource.isBabelfish()) {
             switch (tableName) {
                 case "default_constraints":
                     return "(SELECT CAST(CONCAT('DF_',  o.relname, '_', d.oid) AS VARCHAR(20)) AS name, d.oid AS object_id, CAST(NULL AS INT) AS principal_id, o.relnamespace AS schema_id, d.adrelid AS parent_object_id, CAST('D' AS CHAR(2)) AS type, CAST('DEFAULT_CONSTRAINT' AS VARCHAR(60)) AS type_desc, CAST(NULL AS sys.datetime) AS create_date, CAST(NULL AS sys.datetime) AS modified_date, CAST(0 AS sys.bit) AS is_ms_shipped, CAST(0 AS sys.bit) AS is_published, d.adnum AS parent_column_id, pg_get_expr( d.adbin, d.adrelid ) AS definition, d.adbin, CAST(1 AS sys.bit) AS is_system_named FROM pg_catalog.pg_attrdef AS d INNER JOIN pg_catalog.pg_class AS o ON d.adrelid = o.oid) AS";
