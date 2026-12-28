@@ -98,6 +98,10 @@ public class ToolsMessages extends NLS {
     public static String export_source_tables_description;
     public static String export_source_error_none;
     public static String export_source_column_source;
+    public static String export_source_column_name;
+    public static String export_source_results_title;
+    public static String export_source_results_description;
+    public static String export_source_error_no_result;
     public static String export_source_column_type;
     public static String export_format_title;
     public static String export_format_description;

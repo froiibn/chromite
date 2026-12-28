@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages;
 import com.seizia.chromite.ui.swing.internal.DbCopyMessages;
+import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import com.seizia.chromite.ui.swing.internal.TransferOptionsMessages;
 import org.eclipse.osgi.util.NLS;
@@ -80,14 +81,18 @@ import java.nio.file.Path;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Export Data 마법사: 테이블·뷰(여러 개) 또는 결과 표의 쿼리를 모델이 등록한 파일 형식(CSV, XLSX, JSON, XML, HTML, Markdown, SQL INSERT, TXT 등)으로 내보낸다.
@@ -173,6 +178,8 @@ import java.util.Set;
  * - 2026-12-27 출력 페이지의 "내보내기에 실패하면 파일 삭제"를 뺌: 실패한 내보내기는 이제 파일을 남기지 않음. {@code @export}의 그 옵션은 받기만
  *   함 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  * - 2026-12-28 이진 값의 인코딩은 16진수가 먼저 골라져 있음 (작업 1007, docs/chromite/swing-data-transfer.md "내보낸 이진 값")
+ * - 2026-12-28 쿼리 창의 다른 결과도 함께 내보냄({@link ResultSource}, 로드맵 8): 전에는 결과마다 마법사를 열어 파일을 따로 만들었다
+ *   (docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  * - 2026-12-28 저장된 작업이나 {@code @export}에서 형식을 바꿔도 그 설정이 새 내보내기의 기본값이 되지 않음 (작업 1069,
  *   docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
  */
@@ -239,6 +246,10 @@ final class DataExportWizard extends DataTransferWizard {
      */
     private static final Map<String, Map<String, Object>> processorPropertiesHistory = new HashMap<>();
     /**
+     * The format property with the title of one report (XLSX): no wizard offers the title of an earlier export.
+     */
+    private static final String PROPERTY_TITLE = "title"; //$NON-NLS-1$
+    /**
      * Those this wizard reads and writes: a copy when it edits a saved task or an @export command, whose options do not
      * become the defaults of a new export.
      */
@@ -249,7 +260,48 @@ final class DataExportWizard extends DataTransferWizard {
         StreamTransferConsumer.VARIABLE_SCHEMA, StreamTransferConsumer.VARIABLE_DATASOURCE, StreamTransferConsumer.VARIABLE_INDEX
     };
 
-    private record SourceItem(@NotNull DBSDataContainer container, boolean[] selected) {
+    /**
+     * A result of a query window that its query can read again.
+     *
+     * @param name      its tab's title, with the pin time of a pinned one: two runs can have results of the same name
+     * @param filter    its grid's filter and server-side sort, applied to the query when it runs again, or null
+     * @param orderNote why the exported rows are not in the grid's order (a sort done in the grid only), or null
+     */
+    record ResultSource(
+        @NotNull String name,
+        @NotNull DBSDataContainer container,
+        @Nullable DBDDataFilter filter,
+        @Nullable String orderNote
+    ) {
+    }
+
+    /**
+     * What only a result of a query has: its name in the export, and the catalog and schema its query runs in.
+     */
+    private static final class ResultOptions {
+        @Nullable
+        private final DBDDataFilter filter;
+        @Nullable
+        private final String orderNote;
+        private String name;
+        // The user gave the name here: it is used for a single result too
+        private boolean named;
+        @Nullable
+        private String catalog;
+        @Nullable
+        private String schema;
+
+        ResultOptions(@NotNull ResultSource source) {
+            this.name = source.name();
+            this.filter = source.filter() != null && source.filter().hasFilters() ? new DBDDataFilter(source.filter()) : null;
+            this.orderNote = source.orderNote();
+        }
+    }
+
+    /**
+     * @param result null for a table or view
+     */
+    private record SourceItem(@NotNull DBSDataContainer container, boolean[] selected, @Nullable ResultOptions result) {
     }
 
     /**
@@ -288,28 +340,16 @@ final class DataExportWizard extends DataTransferWizard {
     @Nullable
     private final DatabaseCopyPages copy;
     private boolean toDatabase;
-    @Nullable
-    private final SQLQueryContainer query;
     /**
-     * The grid's filter and server-side sort, applied to the query when it runs again (null: the query as it is).
+     * The sources are queries, not tables and views.
      */
-    @Nullable
-    private final DBDDataFilter queryFilter;
-    /**
-     * Why the exported rows are not in the grid's order (a sort done in the grid only), or null.
-     */
-    @Nullable
-    private final String orderNote;
+    private final boolean fromQueries;
     private final DataTransferNodeDescriptor consumerNode;
     private final List<DataTransferProcessorDescriptor> processors;
     @Nullable
     private DataTransferProcessorDescriptor processor;
     @Nullable
     private PropertySourceCustom processorProperties;
-    @Nullable
-    private String sourceCatalog;
-    @Nullable
-    private String sourceSchema;
 
     // Format settings
     private final ConnectionPropertiesTable propertiesTable = new ConnectionPropertiesTable(false);
@@ -358,9 +398,7 @@ final class DataExportWizard extends DataTransferWizard {
         @Nullable Window owner,
         @NotNull List<DBSDataContainer> containers,
         @NotNull Set<DBSDataContainer> selected,
-        @Nullable SQLQueryContainer query,
-        @Nullable DBDDataFilter queryFilter,
-        @Nullable String orderNote,
+        @Nullable List<ResultSource> results,
         boolean copyOnly,
         @Nullable ObjectExplorerPanel.QueryWindows queryWindows,
         @Nullable List<DataTransferObjects.SchemaTables> schemas,
@@ -368,14 +406,18 @@ final class DataExportWizard extends DataTransferWizard {
         @Nullable ResultSetFetchedRows fetchedRows
     ) {
         super(owner, copyOnly ? DbCopyMessages.copy_title : ToolsMessages.export_title);
-        this.query = query;
+        this.fromQueries = results != null;
         this.exportCommand = exportCommand;
-        this.queryFilter = queryFilter;
-        this.orderNote = orderNote;
         this.copyOnly = copyOnly;
+        processorPropertiesHistory.values().forEach(properties -> properties.remove(PROPERTY_TITLE));
         Map<DBSDataContainer, SourceItem> items = new HashMap<>();
-        for (DBSDataContainer container : containers) {
-            SourceItem item = new SourceItem(container, new boolean[]{selected.contains(container)});
+        for (int i = 0; i < containers.size(); i++) {
+            DBSDataContainer container = containers.get(i);
+            ResultOptions result = results == null ? null : new ResultOptions(results.get(i));
+            if (result != null && container instanceof SQLQueryContainer query) {
+                readContextDefaults(query, result);
+            }
+            SourceItem item = new SourceItem(container, new boolean[]{selected.contains(container)}, result);
             sources.add(item);
             items.put(container, item);
         }
@@ -409,17 +451,14 @@ final class DataExportWizard extends DataTransferWizard {
             editedProperties = new HashMap<>(processorPropertiesHistory);
             processorProperties = new PropertySourceCustom(processor.getProperties(), exportCommand.processorProperties());
         }
-        if (query != null) {
-            readContextDefaults(query);
-        }
-        DataTransferNodeDescriptor databaseNode = query == null ? DatabaseCopyPages.findConsumerNode(containers) : null;
+        DataTransferNodeDescriptor databaseNode = !fromQueries ? DatabaseCopyPages.findConsumerNode(containers) : null;
         DBPDataSource sourceDataSource = containers.isEmpty() ? null : containers.getFirst().getDataSource();
         copy = databaseNode == null ? null : new DatabaseCopyPages(this, databaseNode, this::getSelectedSources, () -> toDatabase,
             queryWindows, sourceDataSource == null ? null : sourceDataSource.getContainer());
         toDatabase = copyOnly && copy != null;
         // A copy reads tables at once only when it also writes them with their own connections
         extractPage = new DataTransferExtractPage(this::getSelectedCount, () -> !toDatabase || copy == null || copy.isNewTargetConnection(),
-            fetchedRows, this::refreshSteps);
+            fetchedRows, () -> fetchedRows != null && isOnlySelected(fetchedRows.getQueryContainer()), this::refreshSteps);
         List<Page> pages = new ArrayList<>(List.of(new SourcePage(), new FormatPage(), extractPage));
         if (copy != null) {
             pages.addAll(copy.createPages());
@@ -500,7 +539,7 @@ final class DataExportWizard extends DataTransferWizard {
                 JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        new DataExportWizard(SwingUtilities.getWindowAncestor(parent), containers, selected, null, null, null, copyOnly, queryWindows, null, null,
+        new DataExportWizard(SwingUtilities.getWindowAncestor(parent), containers, selected, null, copyOnly, queryWindows, null, null,
             null).open();
     }
 
@@ -536,7 +575,7 @@ final class DataExportWizard extends DataTransferWizard {
                 JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        new DataExportWizard(SwingUtilities.getWindowAncestor(parent), containers, Set.of(), null, null, null, copyOnly, queryWindows, schemas, null,
+        new DataExportWizard(SwingUtilities.getWindowAncestor(parent), containers, Set.of(), null, copyOnly, queryWindows, schemas, null,
             null).open();
     }
 
@@ -579,23 +618,27 @@ final class DataExportWizard extends DataTransferWizard {
      * Opens the wizard for the query of a result grid; the query runs again to export all rows, unless the user chooses
      * to export the grid's fetched rows.
      *
-     * @param filter      the grid's filter and server-side sort, applied to the query as when the grid read it again
-     *                    (SWT exports a result with its model's data filter), or null
-     * @param orderNote   shown when the grid's order can't be reproduced by the export (sorted in the grid only), or null
+     * @param source      the grid's result; its filter is applied to the query as when the grid read it again
+     *                    (SWT exports a result with its model's data filter)
      * @param fetchedRows the grid's rows and selection, offered on the source settings page, or null
+     * @param others      the results of its query window, among them this one: they are listed, this one is checked
      */
     static void openForQuery(
         @NotNull Component parent,
-        @NotNull DBSDataContainer container,
-        @Nullable DBDDataFilter filter,
-        @Nullable String orderNote,
-        @Nullable ResultSetFetchedRows fetchedRows
+        @NotNull ResultSource source,
+        @Nullable ResultSetFetchedRows fetchedRows,
+        @NotNull List<ResultSource> others
     ) {
-        if (!canExportQuery(container)) {
+        if (!canExportQuery(source.container())) {
             return;
         }
-        new DataExportWizard(SwingUtilities.getWindowAncestor(parent), List.of(container), Set.of(container), (SQLQueryContainer) container,
-            filter != null && filter.hasFilters() ? new DBDDataFilter(filter) : null, orderNote, false, null, null, null, fetchedRows).open();
+        // A result in a window of its own is not one of the query window's tabs
+        List<ResultSource> results = others.stream().anyMatch(other -> other.container() == source.container()) ? others : List.of(source);
+        // Containers of the same SQL text are equal, and a pinned result and the next run's have the same text
+        Set<DBSDataContainer> checked = Collections.newSetFromMap(new IdentityHashMap<>());
+        checked.add(source.container());
+        new DataExportWizard(SwingUtilities.getWindowAncestor(parent), results.stream().map(ResultSource::container).toList(),
+            checked, results, false, null, null, null, fetchedRows).open();
     }
 
     /**
@@ -607,7 +650,7 @@ final class DataExportWizard extends DataTransferWizard {
             return;
         }
         Window owner = parent == null ? null : parent instanceof Window window ? window : SwingUtilities.getWindowAncestor(parent);
-        new DataExportWizard(owner, List.of(container), Set.of(container), (SQLQueryContainer) container, null, null, false, null, null,
+        new DataExportWizard(owner, List.of(container), Set.of(container), createTaskResults(List.of(container), null), false, null, null,
             command, null).open();
     }
 
@@ -616,7 +659,7 @@ final class DataExportWizard extends DataTransferWizard {
      * ({@link DataTransferWizard#loadTaskSettings}). Save updates the task; Finish runs it.
      * <ul>
      *     <li>Tables and views: listed with the other tables and views of their schema (as Export Data… on a table), the task's
-     *     ones checked. A query: the query page.</li>
+     *     ones checked. Queries: the page of a query window's results, with the names the task has for them.</li>
      *     <li>Files: the task's format, format properties and output options go into the fields as the options of an
      *     {@code @export} command do ({@link ExportCommand}); its data format profile, exported columns and command after
      *     the export too.</li>
@@ -633,20 +676,18 @@ final class DataExportWizard extends DataTransferWizard {
         @Nullable ObjectExplorerPanel.QueryWindows queryWindows
     ) {
         List<DBSDataContainer> taskSources = new ArrayList<>();
-        DatabaseTransferProducer firstProducer = null;
+        List<DatabaseTransferProducer> producers = new ArrayList<>();
         for (DataTransferPipe pipe : loaded.getDataPipes()) {
             if (!(pipe.getProducer() instanceof DatabaseTransferProducer producer) || !(producer.getDatabaseObject() instanceof DBSDataContainer source)) {
                 return false;
             }
-            if (firstProducer == null) {
-                firstProducer = producer;
-            }
+            producers.add(producer);
             taskSources.add(source);
         }
         DataTransferNodeDescriptor consumer = loaded.getConsumer();
         boolean toDatabase = consumer != null && consumer.getNodeClass() == DatabaseTransferConsumer.class;
         boolean toFiles = consumer != null && consumer.getNodeClass() == StreamTransferConsumer.class;
-        if (firstProducer == null || !toDatabase && !toFiles) {
+        if (producers.isEmpty() || !toDatabase && !toFiles) {
             return false;
         }
         Window owner = SwingUtilities.getWindowAncestor(parent);
@@ -655,20 +696,28 @@ final class DataExportWizard extends DataTransferWizard {
             return false;
         }
         DataExportWizard wizard;
-        if (taskSources.getFirst() instanceof SQLQueryContainer query) {
-            if (toDatabase || taskSources.size() != 1 || !canExportQuery(taskSources.getFirst())) {
+        if (taskSources.getFirst() instanceof SQLQueryContainer) {
+            if (toDatabase || !taskSources.stream().allMatch(DataExportWizard::canExportQuery)) {
                 return false;
             }
-            wizard = new DataExportWizard(owner, taskSources, Set.copyOf(taskSources), query, null, null, false, null, null, preset, null);
-            // The query runs in the catalog and schema it was saved with
-            wizard.sourceCatalog = firstProducer.getDefaultCatalog();
-            wizard.sourceSchema = firstProducer.getDefaultSchema();
+            StreamConsumerSettings output = loaded.getNodeSettings(consumer) instanceof StreamConsumerSettings settings ? settings : null;
+            wizard = new DataExportWizard(owner, taskSources, new LinkedHashSet<>(taskSources), createTaskResults(taskSources, output), false,
+                null, null, preset, null);
+            for (int i = 0; i < producers.size(); i++) {
+                ResultOptions result = wizard.sources.get(i).result();
+                if (result != null) {
+                    // The query runs in the catalog and schema it was saved with
+                    result.catalog = producers.get(i).getDefaultCatalog();
+                    result.schema = producers.get(i).getDefaultSchema();
+                    result.named = getTaskName(output, taskSources.get(i)) != null;
+                }
+            }
         } else {
             List<DBSDataContainer> containers = listTaskSources(parent, taskSources);
             if (containers == null) {
                 return true;
             }
-            wizard = new DataExportWizard(owner, containers, new LinkedHashSet<>(taskSources), null, null, null, toDatabase, queryWindows, null, preset,
+            wizard = new DataExportWizard(owner, containers, new LinkedHashSet<>(taskSources), null, toDatabase, queryWindows, null, preset,
                 null);
         }
         if (toDatabase) {
@@ -682,12 +731,35 @@ final class DataExportWizard extends DataTransferWizard {
         } else if (loaded.getNodeSettings(consumer) instanceof StreamConsumerSettings output) {
             wizard.applyTaskCommand(output);
             wizard.selectProfile(output.getFormatterProfile());
-            wizard.columnMappings.putAll(output.getDataMappings());
+            output.getDataMappings().forEach((source, mapping) -> {
+                if (mapping.getTargetName() == null || mapping.isComplete()) {
+                    wizard.columnMappings.put(source, mapping);
+                }
+            });
         }
         wizard.extractPage.setJobCount(loaded.getMaxJobCount());
         wizard.setSavedTask(task);
         wizard.open();
         return true;
+    }
+
+    /**
+     * The queries of a saved task or of an {@code @export} command, with the names the task has for them.
+     */
+    @NotNull
+    private static List<ResultSource> createTaskResults(@NotNull List<DBSDataContainer> queries, @Nullable StreamConsumerSettings output) {
+        List<ResultSource> results = new ArrayList<>();
+        for (DBSDataContainer query : queries) {
+            String name = getTaskName(output, query);
+            results.add(new ResultSource(name != null ? name : NLS.bind(EditorMessages.editor_results_tab, results.size() + 1), query, null, null));
+        }
+        return results;
+    }
+
+    @Nullable
+    private static String getTaskName(@Nullable StreamConsumerSettings output, @NotNull DBSDataContainer query) {
+        StreamMappingContainer mapping = output == null ? null : output.getDataMapping(query);
+        return mapping == null ? null : mapping.getTargetName();
     }
 
     /**
@@ -836,9 +908,10 @@ final class DataExportWizard extends DataTransferWizard {
      * The grid's filter and sort applied to the exported query, as SQL ("WHERE …", "ORDER BY …"); empty without one.
      */
     @NotNull
-    private List<String> describeQueryFilter() {
+    private static List<String> describeQueryFilter(@NotNull SourceItem item) {
         List<String> lines = new ArrayList<>();
-        DBPDataSource dataSource = sources.isEmpty() ? null : sources.getFirst().container().getDataSource();
+        DBDDataFilter queryFilter = item.result() == null ? null : item.result().filter;
+        DBPDataSource dataSource = item.container().getDataSource();
         if (queryFilter == null || dataSource == null) {
             return lines;
         }
@@ -863,18 +936,18 @@ final class DataExportWizard extends DataTransferWizard {
      * The new connection of the export starts where the statement of the result ran: the editor's session may have moved
      * since. A query without a result (not run in the editor) starts in the editor's default catalog and schema.
      */
-    private void readContextDefaults(@NotNull SQLQueryContainer queryContainer) {
+    private static void readContextDefaults(@NotNull SQLQueryContainer queryContainer, @NotNull ResultOptions result) {
         DBCCachedContextDefaults place = queryContainer instanceof SQLQueryDataContainer container ? container.getResultPlace() : null;
         if (place != null) {
-            sourceCatalog = place.catalogName();
-            sourceSchema = place.schemaName();
+            result.catalog = place.catalogName();
+            result.schema = place.schemaName();
             return;
         }
         DBCExecutionContext context = queryContainer instanceof DBPContextProvider provider ? provider.getExecutionContext() : null;
         DBCExecutionContextDefaults<?, ?> defaults = context == null ? null : context.getContextDefaults();
         if (defaults != null) {
-            sourceCatalog = defaults.getDefaultCatalog() == null ? null : defaults.getDefaultCatalog().getName();
-            sourceSchema = defaults.getDefaultSchema() == null ? null : defaults.getDefaultSchema().getName();
+            result.catalog = defaults.getDefaultCatalog() == null ? null : defaults.getDefaultCatalog().getName();
+            result.schema = defaults.getDefaultSchema() == null ? null : defaults.getDefaultSchema().getName();
         }
     }
 
@@ -908,13 +981,27 @@ final class DataExportWizard extends DataTransferWizard {
         // The grid's fetched rows: the query is not run again, so its filter is not passed either
         ResultSetFetchedRows fetchedRows = extractPage.getFetchedRows();
         List<DatabaseTransferProducer> producers = new ArrayList<>();
+        Map<DBSDataContainer, StreamMappingContainer> mappings = new LinkedHashMap<>();
         for (SourceItem item : sources) {
             if (item.selected()[0]) {
-                DatabaseTransferProducer producer = fetchedRows != null ? new DatabaseTransferProducer(fetchedRows, null)
-                    : new DatabaseTransferProducer(item.container(), queryFilter);
-                producer.setDefaultCatalog(sourceCatalog);
-                producer.setDefaultSchema(sourceSchema);
+                ResultOptions result = item.result();
+                DBSDataContainer source = fetchedRows != null ? fetchedRows : item.container();
+                DatabaseTransferProducer producer = new DatabaseTransferProducer(source,
+                    fetchedRows != null || result == null ? null : result.filter);
+                if (result != null) {
+                    producer.setDefaultCatalog(result.catalog);
+                    producer.setDefaultSchema(result.schema);
+                }
                 producers.add(producer);
+                // The columns chosen for the query are also those of its grid's rows (the export looks them up by its source)
+                StreamMappingContainer mapping = columnMappings.get(item.container());
+                if (result != null && (result.named || getSelectedCount() > 1)) {
+                    mapping = mapping == null ? new StreamMappingContainer(item.container()) : new StreamMappingContainer(mapping);
+                    mapping.setTargetName(result.name);
+                }
+                if (mapping != null) {
+                    mappings.put(source, mapping);
+                }
             }
         }
         DataTransferSettings settings = createSettings(producers, null, true);
@@ -942,21 +1029,7 @@ final class DataExportWizard extends DataTransferWizard {
         output.setSplitOutFiles(splitCheck.isSelected() && splitCheck.isEnabled());
         output.setMaxOutFileSize(getMaxFileSize());
         output.setFormatterProfile((DBDDataFormatterProfile) profileCombo.getSelectedItem());
-        for (DatabaseTransferProducer producer : producers) {
-            DBSDataContainer source = producer.getDatabaseObject();
-            if (source instanceof ResultSetFetchedRows rows) {
-                // The columns chosen for the query, for the rows of its grid (the export looks them up by its source)
-                StreamMappingContainer mapping = columnMappings.get(rows.getQueryContainer());
-                if (mapping != null) {
-                    output.getDataMappings().put(rows, mapping);
-                }
-                continue;
-            }
-            StreamMappingContainer mapping = columnMappings.get(source);
-            if (mapping != null) {
-                output.addDataMapping(mapping);
-            }
-        }
+        output.getDataMappings().putAll(mappings);
         if (openFolderCheck.isSelected() && !isClipboardOutput()) {
             output.getEventProcessorSettings(ShowInExplorerEventProcessor.ID);
         }
@@ -984,7 +1057,32 @@ final class DataExportWizard extends DataTransferWizard {
             return extractProblem;
         }
         // The model saves a producer's filter but does not read it back (DatabaseTransferProducer.ObjectSerializer)
-        return queryFilter != null ? DatabaseTasksMessages.tasks_save_filter : null;
+        boolean filtered = extractPage != null
+            && sources.stream().anyMatch(item -> item.selected()[0] && item.result() != null && item.result().filter != null);
+        if (filtered) {
+            return DatabaseTasksMessages.tasks_save_filter;
+        }
+        String parameter = findParameterWithTwoValues();
+        return parameter != null ? NLS.bind(DatabaseTasksMessages.tasks_save_parameter, parameter) : null;
+    }
+
+    /**
+     * The name of a parameter that two of the chosen queries have with different values: a task keeps one value by name.
+     */
+    @Nullable
+    private String findParameterWithTwoValues() {
+        Map<String, String> values = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (SourceItem item : sources) {
+            if (item.selected()[0] && item.container() instanceof SQLQueryDataContainer query) {
+                for (Map.Entry<String, String> parameter : query.getParameterValues().entrySet()) {
+                    String other = values.putIfAbsent(parameter.getKey(), parameter.getValue());
+                    if (other != null && !other.equals(parameter.getValue())) {
+                        return parameter.getKey();
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     @NotNull
@@ -1057,6 +1155,14 @@ final class DataExportWizard extends DataTransferWizard {
         return count;
     }
 
+    /**
+     * Whether the export has this very source and no other one.
+     */
+    private boolean isOnlySelected(@NotNull DBSDataContainer source) {
+        List<DBSDataContainer> selected = getSelectedSources();
+        return selected.size() == 1 && selected.getFirst() == source;
+    }
+
     @NotNull
     private List<DBSDataContainer> getSelectedSources() {
         List<DBSDataContainer> selected = new ArrayList<>();
@@ -1090,33 +1196,17 @@ final class DataExportWizard extends DataTransferWizard {
     // Pages
 
     /**
-     * Source tables and views with check boxes (SSMS "Select Source Tables and Views"), or the query of a grid.
+     * Source tables and views with check boxes (SSMS "Select Source Tables and Views"), or the query of a grid: with other
+     * results in its query window, a list of them above the query of the selected one.
      */
     private final class SourcePage implements Page {
         private final JPanel panel = new JPanel(new BorderLayout(0, 8));
         private final SourceTableModel model = new SourceTableModel();
 
         SourcePage() {
-            if (query != null) {
-                JTextArea text = new JTextArea(CommonUtils.notEmpty(query.getQuery() == null ? null : query.getQuery().getText()));
-                text.setEditable(false);
-                text.setLineWrap(true);
-                text.putClientProperty(FlatClientProperties.STYLE_CLASS, "monospaced"); //$NON-NLS-1$
-                JTextArea note = DataTransferObjects.createNote(
-                    ToolsMessages.export_source_query_note);
-                panel.add(note, BorderLayout.NORTH);
-                panel.add(new JScrollPane(text), BorderLayout.CENTER);
-                List<String> filterLines = describeQueryFilter();
-                if (!filterLines.isEmpty() || orderNote != null) {
-                    JPanel notes = new JPanel(new GridLayout(0, 1, 0, 4));
-                    if (!filterLines.isEmpty()) {
-                        notes.add(DataTransferObjects.createNote(NLS.bind(ToolsMessages.export_source_filter_note, String.join(" ", filterLines))));
-                    }
-                    if (orderNote != null) {
-                        notes.add(DataTransferObjects.createNote(orderNote));
-                    }
-                    panel.add(notes, BorderLayout.SOUTH);
-                }
+            if (fromQueries) {
+                panel.add(DataTransferObjects.createNote(ToolsMessages.export_source_query_note), BorderLayout.NORTH);
+                panel.add(sources.size() == 1 ? createQueryPanel(sources.getFirst()) : createResultsPanel(), BorderLayout.CENTER);
                 return;
             }
             JTable table = new JTable(model);
@@ -1151,16 +1241,73 @@ final class DataExportWizard extends DataTransferWizard {
             panel.add(buttons, BorderLayout.SOUTH);
         }
 
+        /**
+         * The query of a result, with the filter and the order of its grid.
+         */
+        @NotNull
+        private static JPanel createQueryPanel(@NotNull SourceItem item) {
+            JPanel queryPanel = new JPanel(new BorderLayout(0, 8));
+            SQLScriptElement element = item.container() instanceof SQLQueryContainer query ? query.getQuery() : null;
+            JTextArea text = new JTextArea(CommonUtils.notEmpty(element == null ? null : element.getText()));
+            text.setEditable(false);
+            text.setLineWrap(true);
+            text.putClientProperty(FlatClientProperties.STYLE_CLASS, "monospaced"); //$NON-NLS-1$
+            queryPanel.add(new JScrollPane(text), BorderLayout.CENTER);
+            List<String> filterLines = describeQueryFilter(item);
+            String orderNote = item.result() == null ? null : item.result().orderNote;
+            if (!filterLines.isEmpty() || orderNote != null) {
+                JPanel notes = new JPanel(new GridLayout(0, 1, 0, 4));
+                if (!filterLines.isEmpty()) {
+                    notes.add(DataTransferObjects.createNote(NLS.bind(ToolsMessages.export_source_filter_note, String.join(" ", filterLines))));
+                }
+                if (orderNote != null) {
+                    notes.add(DataTransferObjects.createNote(orderNote));
+                }
+                queryPanel.add(notes, BorderLayout.SOUTH);
+            }
+            return queryPanel;
+        }
+
+        @NotNull
+        private JComponent createResultsPanel() {
+            JTable table = new JTable(new ResultTableModel());
+            table.setFillsViewportHeight(true);
+            table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            table.putClientProperty("terminateEditOnFocusLost", true); //$NON-NLS-1$
+            table.getTableHeader().setReorderingAllowed(false);
+            table.getColumnModel().getColumn(0).setMaxWidth(40);
+            table.getColumnModel().getColumn(1).setPreferredWidth(160);
+            table.getColumnModel().getColumn(2).setPreferredWidth(400);
+            JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(table), new JPanel());
+            split.setResizeWeight(0.5);
+            table.getSelectionModel().addListSelectionListener(e -> {
+                if (!e.getValueIsAdjusting() && table.getSelectedRow() >= 0) {
+                    int divider = split.getDividerLocation();
+                    split.setBottomComponent(createQueryPanel(sources.get(table.getSelectedRow())));
+                    split.setDividerLocation(divider);
+                }
+            });
+            for (int i = 0; i < sources.size(); i++) {
+                if (sources.get(i).selected()[0]) {
+                    table.setRowSelectionInterval(i, i);
+                    break;
+                }
+            }
+            return split;
+        }
+
         @NotNull
         @Override
         public String getTitle() {
-            return query != null ? ToolsMessages.export_source_query_title : ToolsMessages.export_source_tables_title;
+            return !fromQueries ? ToolsMessages.export_source_tables_title
+                : sources.size() == 1 ? ToolsMessages.export_source_query_title : ToolsMessages.export_source_results_title;
         }
 
         @NotNull
         @Override
         public String getDescription() {
-            return query != null ? ToolsMessages.export_source_query_description
+            return fromQueries && sources.size() > 1 ? ToolsMessages.export_source_results_description
+                : fromQueries ? ToolsMessages.export_source_query_description
                 : copyOnly ? DbCopyMessages.copy_source_description : ToolsMessages.export_source_tables_description;
         }
 
@@ -1173,7 +1320,66 @@ final class DataExportWizard extends DataTransferWizard {
         @Nullable
         @Override
         public String leave() {
-            return getSelectedCount() == 0 ? ToolsMessages.export_source_error_none : null;
+            return getSelectedCount() > 0 ? null
+                : fromQueries ? ToolsMessages.export_source_error_no_result : ToolsMessages.export_source_error_none;
+        }
+    }
+
+    /**
+     * The results of a query window: checked or not, the name (of the sheet or file), the statement.
+     */
+    private final class ResultTableModel extends AbstractTableModel {
+        private final String[] columns = {"", ToolsMessages.export_source_column_name, ToolsMessages.export_source_column_source};
+
+        @Override
+        public int getRowCount() {
+            return sources.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return columns.length;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return columns[column];
+        }
+
+        @Override
+        public Class<?> getColumnClass(int columnIndex) {
+            return columnIndex == 0 ? Boolean.class : String.class;
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) {
+            return columnIndex < 2;
+        }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            SourceItem item = sources.get(rowIndex);
+            return switch (columnIndex) {
+                case 0 -> item.selected()[0];
+                case 1 -> item.result() == null ? "" : item.result().name;
+                default -> GeneralUtils.truncateText(item.container().getName().strip().replaceAll("\\s+", " "), 200);
+            };
+        }
+
+        @Override
+        public void setValueAt(Object value, int rowIndex, int columnIndex) {
+            SourceItem item = sources.get(rowIndex);
+            if (columnIndex == 0) {
+                item.selected()[0] = Boolean.TRUE.equals(value);
+                // A result with a filter can't be saved in a task
+                refreshSteps();
+            } else if (item.result() != null) {
+                String name = CommonUtils.toString(value).strip();
+                if (!name.isEmpty() && !name.equals(item.result().name)) {
+                    item.result().name = name;
+                    item.result().named = true;
+                }
+            }
         }
     }
 
@@ -1218,7 +1424,7 @@ final class DataExportWizard extends DataTransferWizard {
             for (int i = 0; i < unread.size(); i++) {
                 List<SourceItem> items = new ArrayList<>();
                 for (DBSDataContainer table : tables.get(i)) {
-                    SourceItem item = new SourceItem(table, new boolean[]{false});
+                    SourceItem item = new SourceItem(table, new boolean[]{false}, null);
                     sources.add(item);
                     items.add(item);
                 }
@@ -1855,17 +2061,23 @@ final class DataExportWizard extends DataTransferWizard {
             summary.append(ToolsMessages.export_summary_source).append('\n');
             for (SourceItem item : sources) {
                 if (item.selected()[0]) {
-                    summary.append("    ").append(GeneralUtils.truncateText(DBUtils.getObjectFullName(item.container(), DBPEvaluationContext.UI), 300)).append('\n');
+                    summary.append("    ");
+                    if (item.result() != null && sources.size() > 1) {
+                        summary.append(item.result().name).append(": ");
+                    }
+                    summary.append(GeneralUtils.truncateText(DBUtils.getObjectFullName(item.container(), DBPEvaluationContext.UI), 300)).append('\n');
+                    if (item.result() != null && !extractPage.isFetchedRows()) {
+                        for (String line : describeQueryFilter(item)) {
+                            summary.append("    ").append(line).append('\n');
+                        }
+                        if (item.result().orderNote != null) {
+                            summary.append("    ").append(item.result().orderNote).append('\n');
+                        }
+                    }
                 }
             }
-            if (query != null && !extractPage.isFetchedRows()) {
+            if (fromQueries && !extractPage.isFetchedRows()) {
                 summary.append("    ").append(ToolsMessages.export_summary_query_rerun).append('\n');
-                for (String line : describeQueryFilter()) {
-                    summary.append("    ").append(line).append('\n');
-                }
-                if (orderNote != null) {
-                    summary.append("    ").append(orderNote).append('\n');
-                }
             }
             summary.append('\n');
             extractPage.appendSummary(summary);

@@ -504,12 +504,7 @@ final class ResultSetViewerPanel extends JPanel {
 
             @Override
             public void exportData(@NotNull Component parent, @NotNull DBSDataContainer query, @Nullable ResultSetFetchedRows fetched) {
-                // The rows as the server read them (SWT ResultSetHandlerMain passes the model's data filter); a sort done in
-                // the grid only can't be passed on
-                String orderNote = clientOrdered && dataFilter.hasOrdering()
-                    ? EditorMessages.editor_viewer_order_note
-                    : null;
-                DataExportWizard.openForQuery(parent, query, serverFilter, orderNote, fetched);
+                DataExportWizard.openForQuery(parent, createExportSource("", query), fetched, host.getExportResults()); //$NON-NLS-1$
             }
 
             @Nullable
@@ -661,6 +656,27 @@ final class ResultSetViewerPanel extends JPanel {
     @NotNull
     ResultSetGrid getGrid() {
         return grid;
+    }
+
+    /**
+     * This result for the export wizard, or null when its query can't be run again.
+     *
+     * @param name its tab's title
+     */
+    @Nullable
+    DataExportWizard.ResultSource getExportSource(@NotNull String name) {
+        DBSDataContainer query = fetched.exportQuery();
+        return query == null || !DataExportWizard.canExportQuery(query) ? null : createExportSource(name, query);
+    }
+
+    /**
+     * With the rows as the server read them (SWT ResultSetHandlerMain passes the model's data filter); a sort done in the
+     * grid only can't be passed on.
+     */
+    @NotNull
+    private DataExportWizard.ResultSource createExportSource(@NotNull String name, @NotNull DBSDataContainer query) {
+        return new DataExportWizard.ResultSource(name, query, serverFilter,
+            clientOrdered && dataFilter.hasOrdering() ? EditorMessages.editor_viewer_order_note : null);
     }
 
     /**

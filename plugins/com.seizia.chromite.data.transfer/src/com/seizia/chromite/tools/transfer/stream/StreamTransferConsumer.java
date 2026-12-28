@@ -101,6 +101,8 @@ import java.util.zip.ZipOutputStream;
  *   docs/chromite/swing-saved-filters-virtual-columns.md "가상 열")
  * - 2026-12-28 계산하지 못한 가상 열의 칸을 NULL로 쓰고 열마다 셈({@link #getErrorCells}). 오류 글이 값으로 파일에 쓰였다
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-28 원본에 준 이름을 파일 이름의 {@code ${table}}과 시트 이름에 씀 (로드맵 8,
+ *   docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -1053,6 +1055,12 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
         return dir;
     }
 
+    @Nullable
+    private String getTargetName() {
+        StreamMappingContainer mapping = settings.getDataMapping(dataContainer);
+        return mapping == null ? null : mapping.getTargetName();
+    }
+
     @NotNull
     public String translatePattern(@NotNull String pattern) {
         final Date ts;
@@ -1097,7 +1105,10 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                     if (dataContainer == null) {
                         return null;
                     }
-                    String tableName;
+                    String tableName = getTargetName();
+                    if (tableName != null) {
+                        return stripObjectName(tableName);
+                    }
                     if (dataContainer instanceof SQLQueryContainer) {
                         tableName = DTUtils.getTableNameFromQueryContainer(dataContainer.getDataSource(), (SQLQueryContainer) dataContainer);
                         if (CommonUtils.isEmpty(tableName)) {
@@ -1277,6 +1288,12 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
         @Override
         public DBPNamedObject getSource() {
             return dataContainer;
+        }
+
+        @Nullable
+        @Override
+        public String getTargetName() {
+            return StreamTransferConsumer.this.getTargetName();
         }
 
         @Override

@@ -53,6 +53,7 @@ import java.util.Map;
  *   보이지 않음")
  * - 2026-12-28 Chromite: 새 내보내기의 이진 값 인코딩을 16진수로 함: 글로 쓰면 글이 아닌 바이트를 잃는다. 값이 없는 저장된 작업은 전처럼 글
  *   (작업 1007, docs/chromite/swing-data-transfer.md "내보낸 이진 값")
+ * - 2026-12-29 Chromite: 같은 쿼리가 둘이면 둘째부터 번호를 붙여 저장: 원본의 이름과 열이 하나로 합쳐졌다 (로드맵 8, 같은 문서 "여러 결과 내보내기")
  */
 public class StreamConsumerSettings implements IDataTransferConsumerSettings {
 
@@ -399,6 +400,7 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
         if (mappings != null && !mappings.isEmpty()) {
             try {
                 runnableContext.run(true, true, monitor -> {
+                    final Map<String, Integer> usedIds = new HashMap<>();
                     final List<DataTransferPipe> pipes = dataTransferSettings.getDataPipes();
                     for (DataTransferPipe pipe : pipes) {
                         final IDataTransferProducer<?> producer = pipe.getProducer();
@@ -406,7 +408,7 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
                             final DBSObject object = producer.getDatabaseObject();
                             if (object instanceof DBSDataContainer) {
                                 final DBSDataContainer container = (DBSDataContainer) object;
-                                final Map<String, Object> containerSettings = JSONUtils.getObjectOrNull(mappings, DBUtils.getObjectFullId(container));
+                                final Map<String, Object> containerSettings = JSONUtils.getObjectOrNull(mappings, getMappingKey(container, usedIds));
                                 if (containerSettings != null) {
                                     final StreamMappingContainer mappingContainer = new StreamMappingContainer(container);
                                     mappingContainer.loadSettings(monitor, containerSettings);
@@ -479,10 +481,11 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
 
         if (!dataMappings.isEmpty()) {
             final Map<String, Object> mappings = new LinkedHashMap<>();
+            final Map<String, Integer> usedIds = new HashMap<>();
             for (StreamMappingContainer container : dataMappings.values()) {
                 final Map<String, Object> containerSettings = new LinkedHashMap<>();
                 container.saveSettings(containerSettings);
-                mappings.put(DBUtils.getObjectFullId(container.getSource()), containerSettings);
+                mappings.put(getMappingKey(container.getSource(), usedIds), containerSettings);
             }
             settings.put("mappings", mappings);
         }
@@ -490,6 +493,17 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
         if (!eventProcessors.isEmpty()) {
             settings.put("eventProcessors", eventProcessors);
         }
+    }
+
+    /**
+     * The key of a source in the saved settings: its ID, with a number from the second source of the same one. The ID of a
+     * query is its text, and an export can have the same query twice, each with a name of its own.
+     */
+    @NotNull
+    private static String getMappingKey(@NotNull DBSDataContainer source, @NotNull Map<String, Integer> usedIds) {
+        final String id = DBUtils.getObjectFullId(source);
+        final int number = usedIds.merge(id, 1, Integer::sum);
+        return number == 1 ? id : id + "#" + number;
     }
 
     @NotNull

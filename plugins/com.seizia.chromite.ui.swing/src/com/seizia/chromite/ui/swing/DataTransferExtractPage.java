@@ -65,6 +65,8 @@ import java.util.function.IntSupplier;
  * - 2026-12-16 가져온 행 체크 상자도 좁은 줄에서 글이 줄을 바꿈({@link DataTransferObjects#createCheckBoxRow}, 행 수는 글 뒤):
  *   한 줄 패널이라 작은 마법사에서 잘렸다. 페이지가 출력 페이지처럼 보기 폭을 따라 스크롤됨({@link OptionsDialog.PageView}): 가져온 행이
  *   있으면 최소 크기에서 아래 안내가 잘렸다 (결함 419, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
+ * - 2026-12-28 가져온 행은 마법사를 연 결과만 내보낼 때 고를 수 있음: 다른 결과의 행은 모른다 (로드맵 8,
+ *   docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  */
 final class DataTransferExtractPage implements DataTransferWizard.Page {
 
@@ -94,22 +96,26 @@ final class DataTransferExtractPage implements DataTransferWizard.Page {
     private final BooleanSupplier parallelAllowed;
     @Nullable
     private final ResultSetFetchedRows fetchedRows;
+    private final BooleanSupplier fetchedRowsAllowed;
 
     /**
      * @param sourceCount     the number of checked sources (one source is not read in parallel)
      * @param parallelAllowed whether the destination allows tables to be read at once (a copy: its own connections)
      * @param fetchedRows     the rows of the result grid the wizard was opened from, or null
+     * @param fetchedRowsAllowed whether that result is the only checked one
      * @param changed         called when the choice of the fetched rows changes (a saved task can't have them)
      */
     DataTransferExtractPage(
         @NotNull IntSupplier sourceCount,
         @NotNull BooleanSupplier parallelAllowed,
         @Nullable ResultSetFetchedRows fetchedRows,
+        @NotNull BooleanSupplier fetchedRowsAllowed,
         @NotNull Runnable changed
     ) {
         this.sourceCount = sourceCount;
         this.parallelAllowed = parallelAllowed;
         this.fetchedRows = fetchedRows;
+        this.fetchedRowsAllowed = fetchedRowsAllowed;
         DatabaseProducerSettings defaults = new DatabaseProducerSettings();
         newConnectionCheck.setSelected(defaults.isOpenNewConnections());
         rowCountCheck.setSelected(defaults.isQueryRowCount());
@@ -156,6 +162,11 @@ final class DataTransferExtractPage implements DataTransferWizard.Page {
     private void updateEnablement() {
         boolean query = !isFetchedRows();
         boolean selection = !query && fetchedRows.hasSelection();
+        fetchedRowsCheck.setEnabled(fetchedRowsAllowed.getAsBoolean());
+        if (!fetchedRowsCheck.isEnabled()) {
+            // Not checked and disabled: the page would seem to export them
+            fetchedRowsCheck.setSelected(false);
+        }
         selectedRowsCheck.setEnabled(selection);
         selectedColumnsCheck.setEnabled(selection);
         newConnectionCheck.setEnabled(query);
@@ -170,7 +181,7 @@ final class DataTransferExtractPage implements DataTransferWizard.Page {
      * Whether the grid's fetched rows are exported instead of running the query again.
      */
     boolean isFetchedRows() {
-        return fetchedRows != null && fetchedRowsCheck.isSelected();
+        return fetchedRows != null && fetchedRowsCheck.isSelected() && fetchedRowsAllowed.getAsBoolean();
     }
 
     /**
