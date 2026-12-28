@@ -172,6 +172,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "비트 형식이 바탕인 도메인")
  * - 2026-12-28 파일과 글 열의 시간대 없는 시각을 순간을 담는 열에 넣을 때 앱이 순간을 정함({@link #getInstant}). SQL Server는 +00:00으로
  *   읽었다 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
+ * - 2026-12-28 대상 테이블을 만들다 오류가 나면 적용한 문장과 남은 문장을 말함. 빈 테이블이 말없이 남았다 (작업 1128,
+ *   docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -181,6 +183,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     public static final String NODE_ID = "databaseTransferConsumer";
     private static final Set<String> BIT_STRING_TYPES = Set.of("bit", "varbit", "bit varying");
     private static final Pattern BIT_STRING = Pattern.compile("[01]+");
+    // Also with words between, as CREATE COLUMN TABLE of SAP HANA
+    private static final Pattern CREATE_TABLE_PATTERN = Pattern.compile("\\s*CREATE\\s+(\\w+\\s+){0,3}TABLE\\s", Pattern.CASE_INSENSITIVE);
     // Binary types of SQL Server whose bytes have a form of their own. It stores other bytes in a hierarchyid and can't read them
     private static final Set<String> FORMED_BINARY_TYPES = Set.of("hierarchyid", "geography", "geometry");
     // Well above the longest number a column can be declared for (PostgreSQL's numeric: 1000 digits). Drivers and servers
@@ -196,6 +200,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     private DBCSession targetSession;
     private DBSDataManipulator.ExecuteBatch executeBatch;
     private boolean useDirectTarget;
+    private boolean targetTableCreated;
     private DBSDataBulkLoader.BulkLoadManager bulkLoadManager;
     @Nullable
     private BinaryTextFormat binaryTextFormat;
@@ -1674,22 +1679,34 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         }
     }
 
+    /**
+     * The table that {@link #startTransfer} created and that has no rows before the transfer of the data starts.
+     */
+    @Nullable
+    public String getCreatedTableName() {
+        return targetTableCreated ? containerMapping.getTargetFullName() : null;
+    }
+
     private void executeDDLWithScript(
         @NotNull DBCSession session, @NotNull DBEPersistAction[] actions, @NotNull String messagePrefix) throws DBException {
-        int applied;
-        try {
-            applied = DatabaseTransferUtils.executeDDL(session, actions);
-        } catch (DBException e) {
-            throw new DBCException(messagePrefix + "\n" + SQLUtils.generateScript(session.getDataSource(), actions, false), e);
-        }
+        DatabaseTransferUtils.DDLResult result = DatabaseTransferUtils.executeDDL(session, actions);
+        int applied = result.applied();
+        DBException error = result.error();
+        targetTableCreated = Arrays.stream(actions, 0, applied)
+            .anyMatch(action -> CREATE_TABLE_PATTERN.matcher(CommonUtils.notEmpty(action.getScript())).lookingAt());
         if (applied < actions.length) {
             if (applied == 0) {
+                if (error != null) {
+                    throw new DBCException(messagePrefix + "\n" + SQLUtils.generateScript(session.getDataSource(), actions, false), error);
+                }
                 throw new DBInterruptedException("Canceled before the target table was created or updated");
             }
-            // An unfinished target table stays in the database: a cancel that does not say so would hide it
-            throw new DBCException(NLS.bind(DTMessages.database_transfer_consumer_target_canceled,
+            // An unfinished target table stays in the database: a cancel or an error that does not say so would hide it
+            String message = NLS.bind(
+                error == null ? DTMessages.database_transfer_consumer_target_canceled : DTMessages.database_transfer_consumer_target_failed,
                 SQLUtils.generateScript(session.getDataSource(), Arrays.copyOf(actions, applied), false).strip(),
-                SQLUtils.generateScript(session.getDataSource(), Arrays.copyOfRange(actions, applied, actions.length), false).strip()));
+                SQLUtils.generateScript(session.getDataSource(), Arrays.copyOfRange(actions, applied, actions.length), false).strip());
+            throw error == null ? new DBCException(message) : new DBCException(message, error);
         }
     }
 
