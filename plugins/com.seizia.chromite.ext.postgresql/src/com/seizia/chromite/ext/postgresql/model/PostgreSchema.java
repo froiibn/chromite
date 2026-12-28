@@ -99,6 +99,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/schema-compare.md "인덱스의 포함 열")
  * - 2026-12-29 Chromite: 이름으로 테이블을 찾되 번호가 같을 때만 줌({@link #findTable}). 목록을 읽은 뒤에 만든 테이블을 가리키는 외래 키를 위해 (작업 1146,
  *   docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
+ * - 2026-12-29 Chromite: {@link #isRelationNameUsed} (작업 1122, docs/chromite/swing-table-designer.md
+ *   "테이블의 새 이름은 저장까지 디자이너에만")
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -344,6 +346,21 @@ public class PostgreSchema implements
         }
 
         return null;
+    }
+
+    /**
+     * Asks the server whether a relation of the schema has the name: a table, view, sequence or index share their names.
+     */
+    public boolean isRelationNameUsed(@NotNull DBRProgressMonitor monitor, @NotNull String name) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Look for relation " + name)) {
+            return JDBCUtils.queryString(
+                session,
+                "SELECT relname FROM pg_catalog.pg_class WHERE relnamespace=? AND relname=?",
+                getObjectId(),
+                name) != null;
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
     }
 
     /**

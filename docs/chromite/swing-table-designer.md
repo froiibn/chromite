@@ -755,15 +755,16 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
   - 화면(탭 제목, 이름 칸, Table 탭, 대화상자, 새 키와 인덱스의 제안 이름)은 새 이름을 보인다(`TableDesignSession.getName`).
   - 새 이름은 명령 문맥에서 읽으므로 되돌리기와 저장하지 않고 닫기가 아무것도 남기지 않는다. 같은 테이블을 연 다른 창은 서버의 이름을 보인다.
 - 새 이름이 비었는지 저장의 첫 문장 전에 본다(`TableDesignSession.checkNewName`). 이름 바꾸기가 마지막이라, 보지 않으면 다른 문장이 모두 적용된 뒤에 거절된다.
-  - 스키마 안의 이름을 서버에 묻는다(`DBSStructureAssistant`). 테이블과 이름을 나누는 개체는 드라이버가 정한다(`TableDesignerDriver.getTableNamespaceTypes`, `readTableNamespace`).
-    Oracle은 뷰·시퀀스·시노님·저장 프로그램·형식, PostgreSQL은 뷰·구체화된 뷰·시퀀스·형식, SQL Server는 시퀀스를 뺀 스키마의 모든 개체(제약과 트리거도), 나머지는 테이블과 뷰(MariaDB는 시퀀스도)다.
-  - 이미 읽어 둔 목록만 보고 거절하지 않는다. 그 목록에는 그사이 지운 개체가 남아 있을 수 있다. PostgreSQL의 시퀀스는 목록에서 찾은 뒤 서버에 있는지 다시 묻는다.
+  - 스키마 안의 이름을 서버에 묻는다(`DBSStructureAssistant`). 테이블과 이름을 나누는 개체의 종류는 드라이버가 정한다(`TableDesignerDriver.getTableNamespaceTypes`).
+    Oracle은 뷰·시퀀스·시노님·저장 프로그램·형식, PostgreSQL은 뷰·구체화된 뷰·형식, 나머지는 테이블과 뷰(MariaDB는 시퀀스도)다.
+  - 이름 찾기가 모르는 개체는 그 이름 하나를 서버에 바로 묻는다(`TableDesignerDriver.isTableNameUsedOnServer`, 작업 1122). PostgreSQL은 `pg_class` 전체(시퀀스와 인덱스도), SQL Server는 스키마의 모든
+    개체(`sys.all_objects`: 뷰, 저장 프로그램, 시퀀스, 제약, 트리거), SQLite는 인덱스다.
+  - 이미 읽어 둔 목록은 보지 않는다. 그 목록에는 그사이 지운 개체가 남아 있을 수 있다.
   - 대소문자만 바꾸는 이름은 자기 자신으로 본다. SQLite만 거절한다(서버가 받지 않는다). 같은 저장이 바꾸거나 지우는 키와 인덱스의 이름이면 묻지 않는다.
   - 답이 없거나 읽지 못하면 거절하지 않고 저장을 계속한다. 이름이 겹치면 서버가 마지막 문장을 거절한다.
 - 저장이 중간에 실패하면 모델은 서버의 이름을 지키고, 새 이름은 저장하지 않은 변경으로 남는다(`KeptName`, `readSaved`). 다른 변경은 전처럼 버린다. 마지막 문장의 응답을 잃어 이름이 바뀌었는지 모르면 남기지 않는다.
 - 이름을 정하지 않은 개체에는 서버가 옛 테이블 이름으로 이름을 짓는다. 이름 바꾸기가 뒤에 나가기 때문이다(PostgreSQL `serial` 열의 시퀀스 `t_c_seq`, SQL Server 기본값 제약 `DF__t__…`). 이미 있던 것과 같다: 서버는
   테이블의 이름을 바꿀 때 이 이름들을 바꾸지 않는다. 디자이너가 제안하는 키와 인덱스의 이름은 새 이름을 쓴다.
-- 남은 것: PostgreSQL과 SQLite의 인덱스, SQL Server의 시퀀스가 새 이름을 쓰고 있으면 저장 전에 알지 못한다. 다른 변경이 적용된 뒤 서버가 이름 바꾸기를 거절하고, 새 이름은 저장하지 않은 변경으로 남는다.
 - 확인: SQL Server 2022, PostgreSQL, MySQL 8.4, MariaDB 11.8, Oracle, SQLite에서 새 이름의 테이블이 있을 때와 없을 때 이름을 바꾼 채 행 수, DDL, 탐색기, 새로 고침이 원래 테이블을 읽는지(결과 표의 거르기와 정렬, Generate SQL, 내보내기, Agent는 PostgreSQL과 MySQL),
   열·키·외래 키·인덱스의 변경과 함께 저장한 결과, 중간에 실패한 저장, 이미 쓰는 이름을 확인했다. 대소문자를 가리지 않게 설정한 MySQL 서버(`lower_case_table_names` 1, 2)에서는 확인하지 않았다.
 
@@ -904,3 +905,5 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
   형식"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 MariaDB 열을 바꿀 때 열의 CHECK를 지킴(작업 1149, [mariadb-column-check.md](mariadb-column-check.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1103(`chromite/task-1103-edit-then-delete`): 고친 뒤 지운 저장된 개체의 삭제가 나감(위 "고친 열을 지우기"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 저장과 스크립트.
+- 2026-12-29 작업 1122(`chromite/task-1122-ask-for-name`): 테이블의 새 이름을 인덱스(PostgreSQL, SQLite)나 시퀀스(SQL Server)가 쓰고 있으면 저장 전에 알림(위 "테이블의 새 이름은 저장까지 디자이너에만").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너에서 이름을 바꾼 저장.
