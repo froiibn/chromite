@@ -107,6 +107,7 @@ import java.util.stream.Stream;
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  * - 2026-12-28 확인 요청 전에는 파일을 보지 않음. 모델이 쓴 {@code \\host\share} 경로를 보면 Windows가 그 컴퓨터에 로그인한다
  *   (작업 1120, docs/chromite/ai-agent.md "묻기 전에 보지 않는 경로")
+ * - 2026-12-29 확인 요청에서 명령을 한 줄로 보임 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
  */
 final class NativeBackupTools {
 
@@ -347,7 +348,8 @@ final class NativeBackupTools {
         }
         settings.setClientHome(client);
         try {
-            return NativeBackupRestore.getCommandLine(settings);
+            // The names of schemas and tables are in it
+            return AgentArgs.toLine(NativeBackupRestore.getCommandLine(settings));
         } catch (IOException e) {
             throw new DBException(NativeBackupRestore.getToolNames(postgres, restore) + " was not found in the local client folder " +
                 client.getPath().getAbsolutePath() + " of connection '" + container.getName() + "' (" + AIToolExecutor.getMessage(e) + ")");

@@ -111,6 +111,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 runLibraryQuery의 확인 요청이 조회를 묻는 까닭을 첫 줄에 적음
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  * - 2026-12-28 다섯 서버의 조회가 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
+ * - 2026-12-29 확인 요청에서 머리말의 값과 매개변수를 한 줄로 보임 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -650,19 +651,20 @@ public class LibraryTools extends AgentTool
         DBPDataSourceContainer target = target(context, item);
         StringBuilder preview = new StringBuilder(
             AgentSqlClassifier.askedBecause(target.getDataSource(), List.of(item.sql()), getCatalog(context, target, item)))
-            .append("-- ").append(item.name()).append('\n');
+            .append("-- ").append(AgentArgs.toLine(item.name())).append('\n');
         if (item.database() != null) {
-            preview.append("-- database: ").append(item.database()).append('\n');
+            preview.append("-- database: ").append(AgentArgs.toLine(item.database())).append('\n');
         }
         if (item.schema() != null) {
-            preview.append("-- schema: ").append(item.schema()).append('\n');
+            preview.append("-- schema: ").append(AgentArgs.toLine(item.schema())).append('\n');
         }
         preview.append(item.sql());
         Bound bound = bind(target, item, AgentArgs.getJson(arguments, "parameters"));
         // The values that are bound, also the defaults the call does not name; text in quotes on one line
-        bound.parameters().forEach((name, value) -> preview.append("\n-- ").append(name).append(" = ").append(
+        bound.parameters().forEach((name, value) -> preview.append("\n-- ").append(AgentArgs.toLine(name)).append(" = ").append(
             value == null || value instanceof AgentSql.NullValue ? "NULL"
-                : value instanceof Number || value instanceof Boolean ? value : new JsonPrimitive(value.toString())));
+                : value instanceof Number || value instanceof Boolean ? value
+                : AgentArgs.toLine(new JsonPrimitive(value.toString()).toString())));
         return preview.toString();
     }
 

@@ -154,6 +154,8 @@ import java.util.Set;
  *   "묻기 전에 거절하는 인자")
  * - 2026-12-28 {@code exportData}가 다섯 서버의 조회가 부르는 함수도 봄. 목록에 없는 함수를 부르면 규칙이 있어도 까닭을 말하고 물음
  *   ({@link #checkExport}) (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
+ * - 2026-12-29 확인 요청의 이름과 경로에 줄 바꿈이 있으면 거절하고, {@code exportData}의 파일을 SQL 위에 적음 (작업 1124, docs/chromite/ai-agent.md
+ *   "확인 요청의 줄")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -1104,16 +1106,27 @@ public class TransferTools extends AgentTool
 
     @Nullable
     @Override
-    public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+    public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         return switch (context.getTool().getId()) {
-            case "exportData" -> (context.getJudgedSource() instanceof AgentSqlClassifier.Verdict verdict ? verdict.askedBecause() : "") +
-                "Export " + (arguments.get("sql") != null ? arguments.get("sql") : arguments.get("table")) +
-                " to " + arguments.get("file");
-            case "importCsv" -> "Import " + arguments.get("file") + " into " + arguments.get("table");
-            case "copyTable" -> "Copy " + arguments.get("table") + " from " +
-                (arguments.get("sourceConnection") == null ? "the same connection" : arguments.get("sourceConnection")) +
-                " into " + (arguments.get("targetTable") == null ? arguments.get("table") : arguments.get("targetTable")) +
-                (AgentArgs.getBoolean(arguments, "createTarget", false) ? " (creates the table)" : "");
+            case "exportData" -> {
+                String file = AgentArgs.requireLine(arguments, "file");
+                String sql = AgentArgs.getString(arguments, "sql");
+                if (sql == null) {
+                    yield "Export " + AgentArgs.requireLine(arguments, "table") + " to " + file;
+                }
+                // Above the SQL: what stands after it could be the SQL's own text
+                yield (context.getJudgedSource() instanceof AgentSqlClassifier.Verdict verdict ? verdict.askedBecause() : "") +
+                    "-- Export to " + file + "\n" + sql;
+            }
+            case "importCsv" -> "Import " + AgentArgs.requireLine(arguments, "file") + " into " + AgentArgs.requireLine(arguments, "table");
+            case "copyTable" -> {
+                String table = AgentArgs.requireLine(arguments, "table");
+                String source = AgentArgs.getLine(arguments, "sourceConnection");
+                String target = AgentArgs.getLine(arguments, "targetTable");
+                yield "Copy " + table + " from " + (source == null ? "the same connection" : source) +
+                    " into " + (target == null ? table : target) +
+                    (AgentArgs.getBoolean(arguments, "createTarget", false) ? " (creates the table)" : "");
+            }
             default -> null;
         };
     }
