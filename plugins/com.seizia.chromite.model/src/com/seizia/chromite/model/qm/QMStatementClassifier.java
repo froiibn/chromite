@@ -16,8 +16,12 @@
  */
 package com.seizia.chromite.model.qm;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -34,8 +38,10 @@ import java.util.regex.Pattern;
  * - 2026-11-08 최초 작성 (docs/chromite/idle-transactions.md "문장 분류")
  * - 2026-12-27 {@link #isSetting}: 롤백하면 되돌아가는 SET을 서버가 알려 주지 않는 DB(PostgreSQL) (작업 769,
  *   docs/chromite/transactions.md "앱이 통째로 롤백해도 되는 트랜잭션")
+ * - 2026-12-28 {@link #classify}: 문장 하나의 분류를 한 번에. 기록된 문장이 결과를 기억한다({@code QMMStatementExecuteInfo.getTextTraits},
+ *   작업 1099, docs/chromite/idle-transactions.md "문장 분류")
  */
-final class QMStatementClassifier {
+public final class QMStatementClassifier {
 
     private static final Pattern LEADING_COMMENTS = Pattern.compile("^(\\s+|--[^\\n]*(\\n|$)|/\\*.*?\\*/)+", Pattern.DOTALL);
     // BEGIN alone (PostgreSQL, MySQL, SQLite), BEGIN TRAN[SACTION]/WORK and the PostgreSQL and SQLite options, START TRANSACTION
@@ -61,7 +67,31 @@ final class QMStatementClassifier {
     // Not SET TRANSACTION: it describes the transaction itself, and nothing of it outlives the transaction
     private static final Pattern SETTING = Pattern.compile("^SET\\s+(?!TRANSACTION\\b)", Pattern.CASE_INSENSITIVE);
 
+    // Few combinations exist: every statement refers to a shared one
+    private static final Map<Traits, Traits> KNOWN_TRAITS = new ConcurrentHashMap<>();
+
+    /**
+     * What a statement's text says.
+     *
+     * @param transactionControl as {@link #getTransactionControl}
+     * @param sessionStatement   as {@link #isSessionStatement}
+     * @param setting            as {@link #isSetting}
+     * @param lockingRead        as {@link #isLockingRead}
+     */
+    public record Traits(@Nullable Boolean transactionControl, boolean sessionStatement, boolean setting, boolean lockingRead) {
+    }
+
     private QMStatementClassifier() {
+    }
+
+    /**
+     * Everything the text says. It depends on the text only, not on the database, so the answer can be kept with it.
+     */
+    @NotNull
+    public static Traits classify(@Nullable String text) {
+        return KNOWN_TRAITS.computeIfAbsent(
+            new Traits(getTransactionControl(text), isSessionStatement(text), isSetting(text), isLockingRead(text)),
+            Function.identity());
     }
 
     /**

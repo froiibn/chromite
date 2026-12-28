@@ -726,4 +726,4 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 - 2026-12-27 "롤백이 실패한 연결 닫기"(작업 818, `chromite/task-818-commit-text-and-close`): 롤백이 실패하면 닫기 전에 끊음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: 모든 JDBC 세션 닫기(연결 끊기, 다시 연결, 창 닫기, 끝내기) 중 롤백이 실패한 경우
 - 2026-12-28 "스마트 커밋": 문장 전의 커밋 방식을 기록에서 바로 읽음(작업 1052, `chromite/task-1052-messages`). 오류 복구가 문장마다 읽는
-  트랜잭션 상태(`TransactionRecoveryGuard.Attempt`)는 그대로라 수동 커밋의 긴 스크립트는 아직 느리다(작업 1099). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스마트 커밋
+  트랜잭션 상태(`TransactionRecoveryGuard.Attempt`)는 작업 1099가 빠르게 함([idle-transactions.md](idle-transactions.md) "문장 분류"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스마트 커밋
