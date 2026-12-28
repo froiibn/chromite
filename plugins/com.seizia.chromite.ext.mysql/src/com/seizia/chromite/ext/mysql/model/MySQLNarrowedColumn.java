@@ -35,11 +35,14 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * A changed column of MySQL or MariaDB that can hold less than it does now. Without the strict sql_mode the server stores something
@@ -51,6 +54,8 @@ import java.util.regex.Matcher;
  *
  * 변경 이력:
  * - 2026-12-28 만듦 (작업 1071, docs/chromite/mysql-narrowed-columns.md)
+ * - 2026-12-28 모델 객체 없이도 물음({@link #read(JDBCSession, boolean, String, String, String, String, String, boolean)}): 에이전트의 문장은 모델에서
+ *   나오지 않는다. 두 낱말로 된 형식 이름({@code character varying})도 읽음 (작업 1104, 같은 문서)
  */
 public final class MySQLNarrowedColumn {
 
@@ -81,6 +86,19 @@ public final class MySQLNarrowedColumn {
         Map.entry("nchar", "char"), //$NON-NLS-1$ //$NON-NLS-2$
         Map.entry("nvarchar", "varchar")); //$NON-NLS-1$ //$NON-NLS-2$
 
+    // Names of several words or with a digit, before the length
+    private static final Map<Pattern, String> LONG_SYNONYMS = Map.of(
+        Pattern.compile("^(?:national\\s+)?(?:n?char(?:acter)?\\s+varying|varchar(?:acter|2)?)\\b"), "varchar", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^national\\s+char(?:acter)?\\b(?!\\s+varying)"), "char", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^double\\s+precision\\b"), "double", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^long\\s+varbinary\\b"), "mediumblob", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^long(?:\\s+varchar(?:acter)?)?\\b(?!\\s+varbinary)"), "mediumtext", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^int1\\b"), "tinyint", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^int2\\b"), "smallint", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^int3\\b"), "mediumint", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^int8\\b"), "bigint", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.compile("^float8\\b"), "double"); //$NON-NLS-1$ //$NON-NLS-2$
+
     /**
      * @param reason    a message with {0} for the type (or the character set) and {1} for an example
      * @param argument  the text for {0}
@@ -95,7 +113,36 @@ public final class MySQLNarrowedColumn {
     private record Range(@Nullable BigDecimal min, @Nullable BigDecimal max, int scale) {
     }
 
-    private final MySQLTableColumn column;
+    /**
+     * The column as it is on the server now.
+     *
+     * @param extra without the mark of a default, which has the word of a generated column in it
+     */
+    private record Present(
+        @NotNull Type type,
+        @Nullable String charset,
+        boolean nullable,
+        @NotNull String extra,
+        @NotNull String tableCharset
+    ) {
+        boolean isGenerated() {
+            return extra.contains("GENERATED") || extra.contains("VIRTUAL") || extra.contains("PERSISTENT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    /**
+     * @param lateTimestamp  whether a TIMESTAMP goes on after 2038
+     * @param characterBytes the most bytes of a character of a character set, null for an unknown one
+     */
+    private record Server(boolean mariaDB, boolean lateTimestamp, @NotNull Function<String, Integer> characterBytes) {
+    }
+
+    private record LosingRow(@NotNull Loss loss, @NotNull String example) {
+    }
+
+    private final Server server;
+    // As the messages name the column
+    private final String title;
     private final String tableName;
     // As they are on the server now
     private final String columnName;
@@ -103,28 +150,35 @@ public final class MySQLNarrowedColumn {
     private final String oldCharset;
     private final Type newType;
     private final String newCharset;
+    @Nullable
+    private final String newCollation;
     private final List<Loss> losses = new ArrayList<>();
     private boolean nullsRefusedInAnyMode;
     private boolean unknown;
 
     private MySQLNarrowedColumn(
-        @NotNull MySQLTableColumn column,
+        @NotNull Server server,
+        @NotNull String title,
+        @NotNull String schemaName,
         @NotNull String tableName,
         @NotNull String columnName,
-        @NotNull Type oldType,
-        @Nullable String oldCharset,
-        @NotNull String newCharset,
-        @NotNull Type newType,
-        boolean nullable
+        @NotNull Present present,
+        @NotNull String newType,
+        @Nullable String newCharset,
+        @Nullable String newCollation,
+        boolean refusesNull
     ) {
-        this.column = column;
-        this.tableName = MySQLUtils.quoteName(column.getTable().getContainer().getName()) + "." + MySQLUtils.quoteName(tableName); //$NON-NLS-1$
+        this.server = server;
+        this.title = title;
+        this.tableName = MySQLUtils.quoteName(schemaName) + "." + MySQLUtils.quoteName(tableName); //$NON-NLS-1$
         this.columnName = MySQLUtils.quoteName(columnName);
-        this.oldType = oldType;
-        this.oldCharset = oldCharset;
-        this.newType = newType;
-        this.newCharset = newCharset;
-        findLosses(nullable);
+        this.oldType = present.type();
+        this.oldCharset = present.charset();
+        this.newType = new Type(newType);
+        // Without a character set the statement takes the one of the table
+        this.newCharset = newCharset != null ? newCharset : present.tableCharset();
+        this.newCollation = newCollation;
+        findLosses(present.nullable() && refusesNull);
     }
 
     /**
@@ -150,36 +204,104 @@ public final class MySQLNarrowedColumn {
         @NotNull String columnName,
         @NotNull String newType
     ) throws SQLException {
+        String schemaName = column.getTable().getContainer().getName();
+        Present present = column.isGeneratedAlways() ? null : readPresent(session, schemaName, tableName, columnName);
+        if (present == null || present.isGenerated()) {
+            return null;
+        }
+        MySQLDataSource dataSource = column.getDataSource();
+        boolean numbered = column.isAutoGenerated() ||
+            CommonUtils.notEmpty(column.getExtraInfo()).toLowerCase(Locale.ENGLISH).contains(MySQLConstants.EXTRA_AUTO_INCREMENT);
+        return new MySQLNarrowedColumn(
+            new Server(dataSource.isMariaDBServer(), dataSource.isServerVersionAtLeast(11, 5), name -> {
+                MySQLCharset charset = dataSource.getCharset(name);
+                return charset == null ? null : charset.getMaxLength();
+            }),
+            column.getName(),
+            schemaName,
+            tableName,
+            columnName,
+            present,
+            newType,
+            column.getCharset() == null ? null : column.getCharset().getName(),
+            column.getCollation() == null ? null : column.getCollation().getName(),
+            column.isRequired() && !numbered);
+    }
+
+    /**
+     * The same for a statement that is not made from the model, by what the server tells alone.
+     *
+     * @param mariaDB  whether the server is MariaDB
+     * @param charset  the character set the column will have, null for the one of the table
+     * @param required whether the statement makes the column NOT NULL
+     * @return null also for a server whose behavior is not known, as in {@link #isSupported}
+     */
+    @Nullable
+    public static MySQLNarrowedColumn read(
+        @NotNull JDBCSession session,
+        boolean mariaDB,
+        @NotNull String schemaName,
+        @NotNull String tableName,
+        @NotNull String columnName,
+        @NotNull String newType,
+        @Nullable String charset,
+        boolean required
+    ) throws SQLException {
+        if (JDBCUtils.queryString(session, "SELECT ENGINE FROM information_schema.ENGINES WHERE ENGINE=?", MySQLValueCheck.SERVER_ENGINE) == null) { //$NON-NLS-1$
+            return null;
+        }
+        Present present = readPresent(session, schemaName, tableName, columnName);
+        if (present == null || present.isGenerated()) {
+            return null;
+        }
+        Map<String, Integer> characterBytes = new HashMap<>();
+        try (JDBCPreparedStatement statement = session.prepareStatement(
+            "SELECT CHARACTER_SET_NAME, MAXLEN FROM information_schema.CHARACTER_SETS"); //$NON-NLS-1$
+             JDBCResultSet result = statement.executeQuery()) {
+            while (result.next()) {
+                characterBytes.put(result.getString(1), result.getInt(2));
+            }
+        }
+        int major = session.getMetaData().getDatabaseMajorVersion();
+        return new MySQLNarrowedColumn(
+            new Server(mariaDB, major > 11 || major == 11 && session.getMetaData().getDatabaseMinorVersion() >= 5, characterBytes::get),
+            columnName,
+            schemaName,
+            tableName,
+            columnName,
+            present,
+            newType,
+            charset,
+            null,
+            required && !present.extra().contains(MySQLConstants.EXTRA_AUTO_INCREMENT.toUpperCase(Locale.ENGLISH)));
+    }
+
+    @Nullable
+    private static Present readPresent(
+        @NotNull JDBCSession session,
+        @NotNull String schemaName,
+        @NotNull String tableName,
+        @NotNull String columnName
+    ) throws SQLException {
         try (JDBCPreparedStatement statement = session.prepareStatement(
             "SELECT c.COLUMN_TYPE, c.CHARACTER_SET_NAME, c.IS_NULLABLE, c.EXTRA, t.TABLE_COLLATION " + //$NON-NLS-1$
                 "FROM information_schema.COLUMNS c JOIN information_schema.TABLES t " + //$NON-NLS-1$
                 "ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME " + //$NON-NLS-1$
                 "WHERE c.TABLE_SCHEMA=? AND c.TABLE_NAME=? AND c.COLUMN_NAME=?")) { //$NON-NLS-1$
-            statement.setString(1, column.getTable().getContainer().getName());
+            statement.setString(1, schemaName);
             statement.setString(2, tableName);
             statement.setString(3, columnName);
             try (JDBCResultSet result = statement.executeQuery()) {
                 if (!result.next()) {
                     return null;
                 }
-                String extra = CommonUtils.notEmpty(JDBCUtils.safeGetString(result, 4)).toUpperCase(Locale.ENGLISH)
-                    .replace(MySQLConstants.EXTRA_INFO_DEFAULT_GENERATED, ""); //$NON-NLS-1$
-                if (column.isGeneratedAlways() || extra.contains("GENERATED") || extra.contains("VIRTUAL") || extra.contains("PERSISTENT")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    return null;
-                }
-                // Without a character set the statement takes the one of the table
-                String charset = column.getCharset() != null
-                    ? column.getCharset().getName()
-                    : CommonUtils.notEmpty(JDBCUtils.safeGetString(result, 5)).split("_")[0]; //$NON-NLS-1$
-                return new MySQLNarrowedColumn(
-                    column,
-                    tableName,
-                    columnName,
+                return new Present(
                     new Type(CommonUtils.notEmpty(JDBCUtils.safeGetString(result, 1))),
                     JDBCUtils.safeGetString(result, 2),
-                    charset,
-                    new Type(newType),
-                    "YES".equals(JDBCUtils.safeGetString(result, 3))); //$NON-NLS-1$
+                    "YES".equals(JDBCUtils.safeGetString(result, 3)), //$NON-NLS-1$
+                    CommonUtils.notEmpty(JDBCUtils.safeGetString(result, 4)).toUpperCase(Locale.ENGLISH)
+                        .replace(MySQLConstants.EXTRA_INFO_DEFAULT_GENERATED, ""), //$NON-NLS-1$
+                    CommonUtils.notEmpty(JDBCUtils.safeGetString(result, 5)).split("_")[0]); //$NON-NLS-1$
             }
         }
     }
@@ -197,16 +319,31 @@ public final class MySQLNarrowedColumn {
      * @throws DBException there is one
      */
     public void checkRows(@NotNull JDBCSession session) throws DBException, SQLException {
+        LosingRow row = findRow(session);
+        if (row != null) {
+            throw new LossException(getMessage(row.loss(), row.example()), getMessage(row.loss(), "?")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Whether there is a row as {@link #checkRows} looks for, for a caller that must not tell the value.
+     */
+    public boolean hasLosingRow(@NotNull JDBCSession session) throws SQLException {
+        return findRow(session) != null;
+    }
+
+    @Nullable
+    private LosingRow findRow(@NotNull JDBCSession session) throws SQLException {
         if (losses.isEmpty()) {
-            return;
+            return null;
         }
         String mode = CommonUtils.notEmpty(JDBCUtils.queryString(session, "SELECT @@sql_mode")); //$NON-NLS-1$
         boolean strict = mode.contains("STRICT_TRANS_TABLES") || mode.contains("STRICT_ALL_TABLES"); //$NON-NLS-1$ //$NON-NLS-2$
         List<Loss> checked = !strict ? losses : nullsRefusedInAnyMode ? losses.subList(0, 1) : List.of();
         if (checked.isEmpty()) {
-            return;
+            return null;
         }
-        session.getProgressMonitor().subTask(NLS.bind(MySQLMessages.narrowed_column_progress, column.getName()));
+        session.getProgressMonitor().subTask(NLS.bind(MySQLMessages.narrowed_column_progress, title));
         StringBuilder query = new StringBuilder("SELECT CASE"); //$NON-NLS-1$
         for (int i = 0; i < checked.size(); i++) {
             query.append(" WHEN ").append(checked.get(i).condition()).append(" THEN ").append(i); //$NON-NLS-1$ //$NON-NLS-2$
@@ -218,20 +355,21 @@ public final class MySQLNarrowedColumn {
         query.append(" LIMIT 1"); //$NON-NLS-1$
         try (JDBCPreparedStatement statement = session.prepareStatement(query.toString()); JDBCResultSet result = statement.executeQuery()) {
             if (!result.next()) {
-                return;
+                return null;
             }
             Loss loss = checked.get(result.getInt(1));
             String example = CommonUtils.notEmpty(result.getString(2));
             if (example.length() > EXAMPLE_LENGTH) {
                 example = example.substring(0, EXAMPLE_LENGTH) + "..."; //$NON-NLS-1$
             }
-            throw new LossException(getMessage(loss, example), getMessage(loss, "?")); //$NON-NLS-1$
+            return new LosingRow(loss, example);
         } catch (SQLException e) {
             if (e.getErrorCode() != ERROR_TABLE_ACCESS_DENIED && e.getErrorCode() != ERROR_COLUMN_ACCESS_DENIED) {
                 throw e;
             }
             // Who may change a table need not be allowed to read it
             log.warn("The rows of " + tableName + " can't be checked for the new type of " + columnName + ": no SELECT right");
+            return null;
         }
     }
 
@@ -240,7 +378,7 @@ public final class MySQLNarrowedColumn {
         return NLS.bind(
             nullsRefusedInAnyMode && loss == losses.getFirst()
                 ? MySQLMessages.narrowed_column_refused_any_mode : MySQLMessages.narrowed_column_refused,
-            column.getName(),
+            title,
             NLS.bind(loss.reason(), loss.argument(), example));
     }
 
@@ -252,12 +390,10 @@ public final class MySQLNarrowedColumn {
                 " USING utf8mb4), " + (EXAMPLE_LENGTH + 1) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private void findLosses(boolean nullable) {
-        boolean numbered = column.isAutoGenerated() ||
-            CommonUtils.notEmpty(column.getExtraInfo()).toLowerCase(Locale.ENGLISH).contains(MySQLConstants.EXTRA_AUTO_INCREMENT);
-        if (nullable && column.isRequired() && !numbered) {
+    private void findLosses(boolean nullsLost) {
+        if (nullsLost) {
             // MariaDB stores the present time for a NULL in a TIMESTAMP, whatever the sql_mode
-            nullsRefusedInAnyMode = newType.name.equals("timestamp") && column.getDataSource().isMariaDBServer(); //$NON-NLS-1$
+            nullsRefusedInAnyMode = newType.name.equals("timestamp") && server.mariaDB(); //$NON-NLS-1$
             losses.add(new Loss(MySQLMessages.narrowed_column_null, "", "(" + columnName + " IS NULL)")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         Range newRange = newType.getRange();
@@ -309,7 +445,7 @@ public final class MySQLNarrowedColumn {
         if (oldType.isLabeled() && newType.members.containsAll(oldType.members) && (oldType.name.equals("enum") || newType.name.equals("set"))) { //$NON-NLS-1$ //$NON-NLS-2$
             return;
         }
-        String collate = column.getCollation() == null ? "" : " COLLATE " + column.getCollation().getName(); //$NON-NLS-1$ //$NON-NLS-2$
+        String collate = newCollation == null ? "" : " COLLATE " + newCollation; //$NON-NLS-1$ //$NON-NLS-2$
         String value = "TRIM(TRAILING ' ' FROM CONVERT(" + columnName + " USING " + newCharset + "))" + collate; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         List<String> labels = new ArrayList<>();
         for (String member : newType.members) {
@@ -384,8 +520,7 @@ public final class MySQLNarrowedColumn {
         if (!oldType.isTemporal()) {
             unknown = true;
         } else if (newType.name.equals("timestamp") && (oldType.name.equals("date") || oldType.name.equals("datetime"))) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            MySQLDataSource dataSource = column.getDataSource();
-            boolean longer = dataSource.isMariaDBServer() && dataSource.isServerVersionAtLeast(11, 5);
+            boolean longer = server.mariaDB() && server.lateTimestamp();
             // As local times of the session, as the server compares them
             addRangeLoss(columnName + " <> 0 AND (" + columnName + " < FROM_UNIXTIME(1) OR " + columnName + " >= FROM_UNIXTIME(" + //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 (longer ? 0xFFFFFFFFL : Integer.MAX_VALUE) + ") + INTERVAL 1 SECOND)"); //$NON-NLS-1$
@@ -393,8 +528,8 @@ public final class MySQLNarrowedColumn {
     }
 
     private int getCharacterBytes(@Nullable String charsetName) {
-        MySQLCharset charset = charsetName == null ? null : column.getDataSource().getCharset(charsetName);
-        return charset == null || charset.getMaxLength() <= 0 ? MAX_CHARACTER_BYTES : charset.getMaxLength();
+        Integer bytes = charsetName == null ? null : server.characterBytes().apply(charsetName);
+        return bytes == null || bytes <= 0 ? MAX_CHARACTER_BYTES : bytes;
     }
 
     /**
@@ -425,6 +560,9 @@ public final class MySQLNarrowedColumn {
         Type(@NotNull String text) {
             this.text = text.trim();
             String lower = this.text.toLowerCase(Locale.ENGLISH);
+            for (Map.Entry<Pattern, String> synonym : LONG_SYNONYMS.entrySet()) {
+                lower = synonym.getKey().matcher(lower).replaceFirst(synonym.getValue());
+            }
             Matcher matcher = MySQLValueCheck.TYPE.matcher(lower);
             boolean matches = matcher.matches();
             String typeName = matches ? matcher.group(1) : ""; //$NON-NLS-1$

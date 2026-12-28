@@ -4454,6 +4454,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - `CURRENT_TIMESTAMP`의 자릿수는 새 형식의 것으로 바꾼다. 서버가 형식과 다른 자릿수를 거절한다.
 - MySQL과 MariaDB의 `sql_mode`: 필드 옵션을 숨기는 모드(`NO_FIELD_OPTIONS` 등)에서는 거절한다. 문장은 메타데이터 세션에서 만들고 다른 세션에서 실행하므로, 두 세션이 다르게 읽을 글
   (`NO_BACKSLASH_ESCAPES`의 역슬래시, `ANSI_QUOTES`의 큰따옴표)이 있으면 거절한다.
+- MySQL과 MariaDB에서 strict 모드가 아니면 새 형식에 맞지 않는 값을 서버가 바꿔 저장하고 경고만 한다. 그런 행이 있으면 실행 전에 거절하고, 값은 모델에 알리지 않는다(작업 1104,
+  [mysql-narrowed-columns.md](mysql-narrowed-columns.md) "Agent의 열 형식 바꾸기").
 - SQL Server의 계산 열이나 `DEFAULT` 제약이 있는 열처럼 서버가 스스로 거절하는 것은 그대로 서버의 오류가 답이다. 이때 지워지는 것은 없다.
 - 확인: SQL Server 2022, MySQL 8.4, MariaDB 11.8, PostgreSQL, Oracle 26ai에서 열의 카탈로그 정보를 실행 전후로 비교했다. 확인하지 못한 것: Always Encrypted, Oracle 열의 정렬 규칙과 암호화.
 - 남은 것: 위 네 종류가 아닌 DB는 형식만 적은 문장을 그대로 보낸다.
@@ -4681,6 +4683,7 @@ SQL Server의 수는 26.1.0의 코드에서도 같은 방법으로 읽는다(그
 - `query_to_xml`처럼 받은 글을 실행하는 함수 안의 문장은 문자열이라 보이지 않는다. 함수의 목록은 다음 단계다.
 
 ## 변경 이력
+- 2026-12-28 작업 1104(`chromite/task-1104-agent-narrowed-column`): MySQL·MariaDB에서 `alterColumnType`이 값이 바뀔 행이 있으면 거절함(위 "열 형식 바꾸기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1136(`chromite/task-1136-history-files`): 감사 기록의 잘린 줄 뒤에서 새 줄로 시작함, 위 "감사 기록". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 감사 기록 쓰기.
 - 2026-12-28 작업 1133(`chromite/task-1133-damaged-history`): 감사 기록과 `getEditorHistory`가 깨진 바이트에서 멈추지 않고 그 줄만 뺌, 위 "감사 기록".

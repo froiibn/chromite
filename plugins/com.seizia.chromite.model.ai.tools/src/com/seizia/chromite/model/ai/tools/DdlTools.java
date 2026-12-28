@@ -75,6 +75,7 @@ import java.util.Map;
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  * - 2026-12-28 {@code alterColumnType}이 호출에 없는 열의 성질을 지키거나 거절함({@link ColumnTypeChange}): 가림, 정렬 규칙, NOT NULL, DEFAULT,
  *   AUTO_INCREMENT, 설명 등을 서버가 말없이 지웠다 (작업 1077, docs/chromite/ai-agent.md "열 형식 바꾸기")
+ * - 2026-12-28 {@code alterColumnType}이 MySQL과 MariaDB에서 값이 바뀔 행이 있으면 거절함({@link ColumnTypeChange#checkRows}) (작업 1104, 같은 문서)
  */
 public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -101,8 +102,11 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         JsonObject result = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.NATIVE,
             (connection, runner) -> {
                 runner.refuseInSharedSession(statements);
-                if ("alterColumnType".equals(AgentArgs.getString(args, "action"))) {
-                    ColumnTypeChange.checkSession(connection, DbFamily.of(container), statements);
+                if (operation.equals("alterTable") && "alterColumnType".equals(AgentArgs.getString(args, "action"))) {
+                    DbFamily family = DbFamily.of(container);
+                    ColumnTypeChange.checkSession(connection, family, statements);
+                    ColumnTypeChange.checkRows(runner, connection, AgentSql.connect(context.getMonitor(), container), family,
+                        name(connection, family, args, "table"), AgentArgs.require(args, "column"), getColumnType(args), getNullable(args));
                 }
                 JsonObject r = new JsonObject();
                 for (String statement : statements) {
@@ -251,12 +255,20 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
                 return "ALTER TABLE " + quotedTable + " RENAME COLUMN " + quotedColumn + " TO " + DBUtils.getQuotedIdentifier(dataSource, newName);
             }
             case "alterColumnType" -> {
-                String type = AgentNames.checkType(AgentArgs.require(args, "columnType"));
-                Boolean nullable = args.get("nullable") == null ? null : AgentArgs.getBoolean(args, "nullable", true);
-                return ColumnTypeChange.generate(connection, dataSource, family, table, column, type, nullable);
+                return ColumnTypeChange.generate(connection, dataSource, family, table, column, getColumnType(args), getNullable(args));
             }
             default -> throw new AIToolArgumentException("Unknown action '" + action + "' (addColumn, dropColumn, renameColumn, alterColumnType)");
         }
+    }
+
+    @NotNull
+    private static String getColumnType(@NotNull Map<String, Object> args) throws AIToolArgumentException {
+        return AgentNames.checkType(AgentArgs.require(args, "columnType"));
+    }
+
+    @Nullable
+    private static Boolean getNullable(@NotNull Map<String, Object> args) throws AIToolArgumentException {
+        return args.get("nullable") == null ? null : AgentArgs.getBoolean(args, "nullable", true);
     }
 
     @NotNull
