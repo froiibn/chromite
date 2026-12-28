@@ -13,7 +13,21 @@
   - `JDBCStructCache.noteUnreadChild`: 드라이버가 읽지 못해 뺀 열.
   - `JDBCCompositeCache.noteUnread`: 드라이버가 읽지 못해 뺀 제약, 외래 키, 인덱스.
   - `JDBCCompositeCache.noteMissingColumn`: 모델에 없는 열을 쓰는 키나 인덱스.
-- 지금 적는 드라이버: PostgreSQL 계열(`PostgreSchema`). 다른 드라이버는 아직 전처럼 말없이 뺀다.
+- 적는 드라이버: PostgreSQL 계열, MySQL·MariaDB, SQL Server, Oracle, SQLite를 포함한 generic. 나머지는 전처럼 말없이 뺀다.
+
+드라이버마다 다른 점:
+
+- MySQL·MariaDB의 외래 키는 공용 캐시가 아니라 `MySQLTable.loadForeignKeys`가 읽는다. 여기서도 새 열을 한 번 읽고, 그래도 열이 없으면 적는다.
+- Oracle은 외래 키가 가리키는데 목록에 없는 테이블을 이름으로 읽는다(`OracleSchema.TableCache.readReferencedTable`, 다른 드라이버와 같은 방법). 테이블은 있는데 그 키가 없으면 드라이버가 열 없는
+  키를 대신 만들므로, 그 외래 키를 읽지 못한 것으로 적는다.
+- Oracle의 두 가지는 적지 않는다. 뷰의 `WITH CHECK OPTION` 제약은 뷰에 없는 열을 이름으로 줄 수 있고, 중첩 테이블의 행을 부모와 잇는 `NESTED_TABLE_ID`는 Oracle이 만들고 열 목록에 보이지 않게 한다.
+- Oracle의 객체 열 속성에 만든 인덱스와 키(`("ADDR"."CITY")`)는 읽지 못한 것이다. 모델에는 테이블의 열만 있어 그 속성이 빠진다. 새로 고쳐도 그대로이므로 Schema Compare는 그 테이블의 키와 인덱스를 언제나
+  주석으로 남긴다. 전에는 속성이 빠진 인덱스를 비교했다.
+- SQL Server의 기본 키와 고유 키는 그 인덱스로 열을 안다. 인덱스가 목록에 없거나 그 인덱스의 열을 다 읽지 못했으면 키를 읽지 못한 것으로 적는다.
+- generic은 참조하는 테이블이나 열이 없는 외래 키를 목록에서 뺀다. 뺀 외래 키를 적는다. 인덱스의 열 이름이 테이블에 없으면 그 인덱스만 적고 열 목록은 적지 않는다. 드라이버에 따라 그 자리에
+  식이 온다.
+- SQLite는 없는 테이블을 가리키는 외래 키를 받는다. 이런 키도 읽지 못한 것이다. 새로 고쳐도 그대로이므로 Schema Compare는 그 키가 양쪽에 있어도 그 테이블을 "읽지 못함"으로 보인다. 전에는 한쪽에만 있어도 같다고 했다.
+- 식 인덱스의 식은 읽지 못한 열이 아니다. MySQL과 SQLite는 열 이름을 주지 않고, Oracle은 식의 숨은 열(`SYS_NC…$`)이 열 목록에 있다.
 
 ### 목록보다 새로운 열
 
@@ -57,6 +71,9 @@
   있던 열 객체는 그대로이고, 열 조회는 테이블마다 한 번이다. 중단된 트랜잭션에서 다시 읽기가 실패해도 목록은 보인다.
 - Schema Compare: 열·키·외래 키·인덱스를 원본과 대상에서 하나씩 빼고 비교했다. 지우거나 다시 만드는 문장이 나오지 않는다. 비교하는 동안 열과 키를 더하면 스크립트에 그
   열이 있고, 실행한 뒤의 비교는 같다.
+- 다른 드라이버: MySQL 8.4, MariaDB 11.8, SQL Server 2022, Oracle, SQLite에서 같은 일을 했다. 새 열이 더해지고, 다시 읽기를 이미 쓴 뒤에는 빠진 것이 적힌다. Oracle은 목록을 읽은 뒤 만든 식 인덱스도 온전하다.
+- 읽지 못한 것이 있는 테이블: MySQL 서버 전체 958개와 SQL Server `master`의 724개에서 0개. MariaDB는 시스템 데이터베이스 셋과 작은 하나의 226개에서 0개(외래 키는 작은 하나에서만 읽음). Oracle은 일곱 스키마
+  (`SYS`는 빼고) 854개에서 5개이고, 모두 객체 열의 속성에 만든 인덱스다.
 - 회귀 테스트는 실행하지 않았다.
 
 ## upstream 대비 변경점
@@ -65,5 +82,7 @@ DBeaver는 읽지 못한 행을 로그에만 남긴다. `DBSPartiallyRead`와 �
 
 ## 변경 이력
 
+- 2026-12-29 PostgreSQL 밖의 드라이버도 적음, Oracle이 목록에 없는 참조 테이블을 읽음 (작업 1083, `chromite/task-1083-unread-parts-2`).
+  영향받을 수 있는 기능: 그 드라이버들의 키·인덱스 목록, Schema Compare, 테이블 DDL.
 - 2026-12-29 최초 작성 (작업 1083, `chromite/task-1083-unread-parts`): 공용 캐시, PostgreSQL, Schema Compare, 테이블 DDL, 테이블 디자이너.
   영향받을 수 있는 기능: JDBC 드라이버의 키·인덱스 목록, Schema Compare, 테이블 DDL.

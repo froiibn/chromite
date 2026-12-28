@@ -1675,7 +1675,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   - SQL Server는 참조 테이블도 열도 없는 키가 "다름"으로 나왔다. 처음부터 켜져 있는 항목이라 `DROP CONSTRAINT`와 "만들 수 없습니다" 주석이 나왔다.
   - MySQL, MariaDB, Oracle은 키의 제 열은 있지만 참조 테이블이 없어 역시 "다름"이 된다(26.4.4에서는 실행하지 않고 코드로 확인).
   - PostgreSQL은 그 키를 모델에서 뺐다. 대상의 키가 "대상에만 있음"으로 나왔고, 켜면 `DROP CONSTRAINT`가 나왔다. DDL과 키 목록에서도 말없이 빠졌다.
-- 읽기(`PostgreSchema.findTable`, `SQLServerSchema.findTable`, `MySQLDataSource.findTable`): 참조 테이블이 목록에 없으면 그 이름 하나를 서버에서 읽어 목록에 넣는다([swing-grid-editing.md](swing-grid-editing.md)
+- 읽기(`PostgreSchema.findTable`, `SQLServerSchema.findTable`, `MySQLDataSource.findTable`, `OracleTableBase.findTable`): 참조 테이블이 목록에 없으면 그 이름 하나를 서버에서 읽어 목록에 넣는다([swing-grid-editing.md](swing-grid-editing.md)
   "다른 연결이 만든 테이블의 결과"의 길). 이미 있는 테이블 객체는 바꾸지 않는다. 읽지 못한 이름은 그 스키마를 새로 고칠 때까지
   다시 묻지 않는다(`TableCache.readReferencedTable`). 볼 권한이 없는 테이블의 키마다, 비교할 때마다 질의가 나가지 않게 하려는 것이다. 같은 세션에 열린 트랜잭션이 있어 묻지 못한 이름도 그렇다.
   - 그 이름의 다른 테이블이 목록에 있으면(지우고 다시 만든 테이블) 읽지 못한 것으로 둔다. 목록의 객체를 바꾸면 그것을 쓰는 디자이너나 결과 표가 다른 테이블에 저장할 수 있다.
@@ -1692,7 +1692,8 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   - 지우고 다시 만든 참조 테이블(SQL Server, PostgreSQL), 이름만 다른 키: 주석만 나온다. 연결을 새로 고치면 "같음"이다.
   - 서버에 없는 테이블을 가리키는 MySQL의 키(`FOREIGN_KEY_CHECKS=0`): 첫 비교에서 한 번 묻고, 1분 뒤의 비교 두 번에서는 묻지 않는다.
   - SQL Server, MySQL, MariaDB의 테이블 필터는 전과 같다.
-- 확인하지 못한 것: Oracle(두 번째 사용자가 필요하다). 코드로는 같은 길이다. 목록에 없는 참조 테이블을 다시 묻지 않고 열 없는 키를 주므로, 비교는 주석을 쓴다. 볼 권한이 없는 테이블과 GaussDB의 키도 실행하지 않았다.
+- Oracle은 한 스키마에서 확인했다: 목록을 읽은 뒤 다른 연결이 만든 테이블을 가리키는 키가 그 테이블을 찾는다(작업 1083). 다른 스키마의 테이블은 두 번째 사용자가 필요해 확인하지 못했다. 코드로는 같은 길이다.
+- 확인하지 못한 것: 볼 권한이 없는 테이블과 GaussDB의 키.
   GaussDB는 제약 조건을 따로 읽어 참조 테이블의 이름을 모르므로 이름으로 읽지 않는다.
 - 남은 것: 비교하는 연결이 모르는 새 스키마의 테이블을 가리키는 키는 읽지 못한 키로 나온다. 연결을 새로 고치면 맞다.
 

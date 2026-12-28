@@ -47,6 +47,7 @@ import java.util.Locale;
  *
  * 변경 이력:
  * - 2026-12-28 찾은 열만으로 키를 만들지 않음. 다른 행까지 말없이 바뀌었다 (작업 964, docs/chromite/generic-keys.md)
+ * - 2026-12-29 모델에 없는 열을 쓰는 키를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class ConstraintKeysCache
     extends JDBCCompositeCache<GenericStructContainer, GenericTableBase, GenericUniqueKey, GenericTableConstraintColumn> {
@@ -122,6 +123,7 @@ public class ConstraintKeysCache
             .createConstraintColumnsImpl(session, parent, object, pkObject, dbResult);
         if ((columns == null || columns.length == 0) && object.getConstraintType().isUnique()) {
             // A column that was not found: cacheChildren must know of it
+            noteMissingColumn(object, parent, GenericUtils.safeGetString(pkObject, dbResult, JDBCConstants.COLUMN_NAME));
             return new GenericTableConstraintColumn[] { new GenericTableConstraintColumn(object, null, 0) };
         }
         return columns;

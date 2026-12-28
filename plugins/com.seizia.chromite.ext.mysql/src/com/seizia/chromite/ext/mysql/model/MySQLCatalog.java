@@ -80,6 +80,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   정렬 규칙이 빈 칸으로 보였다 (작업 1179, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스의 문자 집합이 비는 문제")
  * - 2026-12-29 {@link #refreshObject}: 새로 고치면 문자 집합과 정렬 규칙도 다시 읽음. 밖에서 바꾼 뒤에도 앱이 만드는 테이블이 전의 문자 집합을 가졌다
  *   (작업 1201, docs/chromite/model-fixes.md "MySQL·MariaDB 데이터베이스를 새로 고칠 때의 문자 집합")
+ * - 2026-12-29 모델에 없는 열을 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -875,6 +876,9 @@ public class MySQLCatalog implements
             MySQLTableColumn tableColumn = columnName == null ? null : parent.getAttribute(session.getProgressMonitor(), columnName);
             if (tableColumn == null) {
                 log.debug("Column '" + columnName + "' not found in table '" + parent.getName() + "' for index '" + object.getName() + "'");
+                if (columnName != null) {
+                    noteMissingColumn(object, parent, columnName);
+                }
                 return null;
             }
 
@@ -953,6 +957,7 @@ public class MySQLCatalog implements
             MySQLTableColumn column = parent.getAttribute(session.getProgressMonitor(), columnName);
             if (column == null) {
                 log.warn("Column '" + columnName + "' not found in table '" + parent.getFullyQualifiedName(DBPEvaluationContext.DDL) + "'");
+                noteMissingColumn(object, parent, columnName);
                 return null;
             }
             int ordinalPosition = JDBCUtils.safeGetInt(dbResult, MySQLConstants.COL_ORDINAL_POSITION);

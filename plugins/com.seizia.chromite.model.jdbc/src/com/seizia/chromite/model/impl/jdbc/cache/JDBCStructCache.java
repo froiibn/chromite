@@ -249,7 +249,8 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
     private boolean isSameChild(@NotNull CHILD child, @NotNull CHILD other) {
         return (caseSensitive ? child.getName().equals(other.getName()) : child.getName().equalsIgnoreCase(other.getName()))
             || child instanceof DBPObjectWithOrdinalPosition position && other instanceof DBPObjectWithOrdinalPosition otherPosition
-            && position.getOrdinalPosition() == otherPosition.getOrdinalPosition();
+            // Hidden columns have none (Oracle)
+            && position.getOrdinalPosition() > 0 && position.getOrdinalPosition() == otherPosition.getOrdinalPosition();
     }
 
     /**

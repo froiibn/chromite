@@ -38,10 +38,12 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCStructLookupCache;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.MissingObjectReadMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.model.struct.DBSPartiallyRead;
 import com.seizia.chromite.model.struct.DBSVisibilityScopeProvider;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureContainer;
@@ -54,6 +56,7 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -93,7 +96,7 @@ import java.util.stream.Collectors;
  * - 2026-12-20 테이블 트리거 캐시가 스키마 전체를 읽을 때 뷰의 트리거도 읽음. 테이블 트리거만 읽고 모든 테이블·뷰에 목록을 주어, 그 뒤 뷰의
  *   INSTEAD OF 트리거가 뷰의 트리거 목록과 DDL에서 빠졌다. 스키마의 Table triggers 폴더({@link #getTableTriggers})는 전처럼 테이블의
  *   트리거만 (결함 603, docs/chromite/schema-compare.md "뷰 바꾸기")
- * - 2026-12-26 내림차순 인덱스 열을 숨은 열({@code SYS_NC…$}) 대신 그 열로 읽음({@link IndexCache#getDescendingColumn}). 비교 스크립트가
+ * - 2026-12-26 내림차순 인덱스 열을 숨은 열({@code SYS_NC…$}) 대신 그 열로 읽음({@link IndexCache#getDescendingColumnName}). 비교 스크립트가
  *   숨은 열로 인덱스를 만들었다 (작업 744, docs/chromite/oracle-index-columns.md)
  * - 2026-12-26 테이블 하나의 외래 키를 읽을 때 UNIQUE 키를 가리키는 외래 키의 참조 테이블도 읽음. 기본 키만 찾아서 외래 키가 참조 테이블 없이
  *   읽혔다 (작업 749, docs/chromite/oracle-unique-foreign-keys.md)
@@ -109,6 +112,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/navigator-refresh-dropped-object.md)
  * - 2026-12-28 테이블 캐시가 {@code OBJECT_ID}를 "서버에서도 그 테이블인가" 검사에 줌({@link TableCache#getServerId}) (작업 1111,
  *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
+ * - 2026-12-29 외래 키가 가리키는데 목록에 없는 테이블을 서버에서 읽고({@link TableCache#readReferencedTable}), 모델에 없는 열이나 키를 쓰는
+ *   키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -667,6 +672,15 @@ public class OracleSchema extends OracleGlobalObject implements
         return tableColumn;
     }
 
+    /**
+     * The name to note for a column of a key or an index that the model doesn't have, null for an attribute of an object
+     * column ({@code "ADDR"."CITY"}), which is no column of the table's list. The hidden column of an expression is one.
+     */
+    @Nullable
+    protected static String toMissingColumn(@NotNull String columnName) {
+        return columnName.indexOf('"') >= 0 ? null : columnName;
+    }
+
     ///////////////////////////////////
     // Statistics
 
@@ -1123,10 +1137,39 @@ public class OracleSchema extends OracleGlobalObject implements
      */
     public class TableCache extends JDBCStructLookupCache<OracleSchema, OracleTableBase, OracleTableColumn> {
 
+        // The names of referenced tables that the server was asked for in vain since the list was read. The user may have no
+        // right to see such a table: a foreign key must not cost a query each time it is read
+        private final Set<String> unreadReferences = ConcurrentHashMap.newKeySet();
+
         protected TableCache()
         {
             super(OracleConstants.COLUMN_OBJECT_NAME);
             setListOrderComparator(DBUtils.nameComparator());
+        }
+
+        /**
+         * Reads a table that a foreign key references and the list doesn't have: another connection may have created it since.
+         * It is added to the list, whose objects stay. Without success the name isn't asked for again until the next refresh.
+         *
+         * @return the table of that name in the list
+         */
+        @Nullable
+        OracleTableBase readReferencedTable(@NotNull DBRProgressMonitor monitor, @NotNull OracleSchema owner, @NotNull String tableName)
+            throws DBException {
+            if (monitor.isForceCacheUsage() || unreadReferences.contains(tableName)) {
+                return null;
+            }
+            OracleTableBase table = getObject(new MissingObjectReadMonitor(monitor), owner, tableName);
+            if (table == null && !monitor.isCanceled()) {
+                unreadReferences.add(tableName);
+            }
+            return table;
+        }
+
+        @Override
+        public void clearCache() {
+            super.clearCache();
+            unreadReferences.clear();
         }
 
         @Override
@@ -1515,6 +1558,7 @@ public class OracleSchema extends OracleGlobalObject implements
                     final OracleTableColumn column = getTableColumn(session, parent, dbResult,positions.get(idx).getColumn());
                     
                     if (column == null) {
+                        noteMissingConstraintColumn(object, parent, positions.get(idx).getColumn());
                         continue;
                     }
                     
@@ -1529,11 +1573,26 @@ public class OracleSchema extends OracleGlobalObject implements
                 
             } else {
                 
-                final OracleTableColumn tableColumn = getTableColumn(session, parent, dbResult, JDBCUtils.safeGetStringTrimmed(dbResult, "COLUMN_NAME"));
+                final String columnName = JDBCUtils.safeGetStringTrimmed(dbResult, "COLUMN_NAME");
+                final OracleTableColumn tableColumn = getTableColumn(session, parent, dbResult, columnName);
+                if (tableColumn == null && columnName != null) {
+                    noteMissingConstraintColumn(object, parent, columnName);
+                }
                 return tableColumn == null ? null : new OracleTableConstraintColumn[] { new OracleTableConstraintColumn(
                     object,
                     tableColumn,
                     JDBCUtils.safeGetInt(dbResult, "POSITION")) };
+            }
+        }
+
+        private void noteMissingConstraintColumn(
+            @NotNull OracleTableConstraint constraint,
+            @NotNull OracleTableBase table,
+            @NotNull String columnName
+        ) {
+            // The columns of a WITH CHECK OPTION are those of its view's condition, which the view need not have
+            if (constraint.getConstraintType() != OracleConstants.CONSTRAINT_WITH_CHECK_OPTION) {
+                noteMissingColumn(constraint, table, toMissingColumn(columnName));
             }
         }
 
@@ -1721,7 +1780,14 @@ public class OracleSchema extends OracleGlobalObject implements
         JDBCResultSet dbResult)
             throws SQLException, DBException
         {
-            return new OracleTableForeignKey(session.getProgressMonitor(), parent, dbResult);
+            OracleTableForeignKey foreignKey = new OracleTableForeignKey(session.getProgressMonitor(), parent, dbResult);
+            OracleTableConstraint referencedKey = foreignKey.getReferencedConstraint();
+            if (referencedKey != null && referencedKey.getStatus() == OracleObjectStatus.ERROR) {
+                // Made in place of one that the referenced table's list doesn't have: it has no columns
+                noteUnread(parent, DBSPartiallyRead.Part.FOREIGN_KEY, foreignKey.getName(),
+                    "the referenced key " + referencedKey.getName() + " was not found");
+            }
+            return foreignKey;
         }
 
         @Nullable
@@ -1744,6 +1810,7 @@ public class OracleSchema extends OracleGlobalObject implements
                     OracleTableColumn column = getTableColumn(session, parent, dbResult,positions.get(idx).getColumn());
                     
                     if (column == null) {
+                        noteMissingColumn(object, parent, toMissingColumn(positions.get(idx).getColumn()));
                         continue;
                     }
                     
@@ -1758,9 +1825,13 @@ public class OracleSchema extends OracleGlobalObject implements
                 
             } else {
                 
-                OracleTableColumn column = getTableColumn(session, parent, dbResult, JDBCUtils.safeGetStringTrimmed(dbResult, "COLUMN_NAME"));
+                String columnName = JDBCUtils.safeGetStringTrimmed(dbResult, "COLUMN_NAME");
+                OracleTableColumn column = getTableColumn(session, parent, dbResult, columnName);
                 
                 if (column == null) {
+                    if (columnName != null) {
+                        noteMissingColumn(object, parent, toMissingColumn(columnName));
+                    }
                     return null;
                 }
                 
@@ -1861,7 +1932,9 @@ public class OracleSchema extends OracleGlobalObject implements
             boolean isAscending = "ASC".equals(JDBCUtils.safeGetStringTrimmed(dbResult, "DESCEND"));
             String columnExpression = JDBCUtils.safeGetStringTrimmed(dbResult, "COLUMN_EXPRESSION");
 
-            OracleTableColumn tableColumn = getDescendingColumn(session, parent, columnExpression);
+            String descendingColumnName = getDescendingColumnName(columnExpression);
+            OracleTableColumn tableColumn = descendingColumnName == null ? null
+                : parent.getAttribute(session.getProgressMonitor(), descendingColumnName);
             if (tableColumn != null) {
                 columnExpression = null;
             } else if (columnName != null) {
@@ -1869,6 +1942,11 @@ public class OracleSchema extends OracleGlobalObject implements
             }
             if (tableColumn == null) {
                 log.debug("Column '" + columnName + "' not found in table '" + parent.getName() + "' for index '" + object.getName() + "'");
+                if (descendingColumnName != null) {
+                    noteMissingColumn(object, parent, descendingColumnName);
+                } else if (columnName != null && !isNestedTableId(parent, columnName)) {
+                    noteMissingColumn(object, parent, toMissingColumn(columnName));
+                }
                 return null;
             }
 
@@ -1881,21 +1959,25 @@ public class OracleSchema extends OracleGlobalObject implements
         }
 
         /**
+         * Whether the column is the one that ties the rows of a nested table to their parent rows. Oracle makes it and its
+         * index, and doesn't list it among the columns of the storage table.
+         */
+        private static boolean isNestedTableId(@NotNull OracleTableBase table, @NotNull String columnName) {
+            return OracleConstants.COLUMN_NESTED_TABLE_ID.equals(columnName) && table instanceof OracleTable storage && storage.isNested();
+        }
+
+        /**
          * Oracle keeps a DESC column of an index as an expression, the quoted name of the column, over a hidden column
          * SYS_NC…$ that no statement can name. Null for an ordinary column and for another expression.
          */
         @Nullable
-        private OracleTableColumn getDescendingColumn(
-            @NotNull JDBCSession session,
-            @NotNull OracleTableBase parent,
-            @Nullable String expression
-        ) throws DBException {
+        private static String getDescendingColumnName(@Nullable String expression) {
             // An Oracle name has no quotes in it
             if (expression == null || expression.length() < 3 || expression.indexOf('"', 1) != expression.length() - 1
                 || expression.charAt(0) != '"') {
                 return null;
             }
-            return parent.getAttribute(session.getProgressMonitor(), expression.substring(1, expression.length() - 1));
+            return expression.substring(1, expression.length() - 1);
         }
 
         @Override

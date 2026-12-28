@@ -37,6 +37,7 @@ import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
+import com.seizia.chromite.model.struct.DBSPartiallyRead;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyDeferability;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
@@ -59,6 +60,7 @@ import java.util.*;
  *   (작업 744, docs/chromite/sqlite-metadata.md)
  * - 2026-12-28 만든 키를 테이블에 넣지 않고, 외래 키마다 따로 모든 열로 만듦. 외래 키를 읽고 나면 키가 없는 테이블을 고칠 수 있었고 같은 값의 다른
  *   행까지 바뀌었다 (작업 973, docs/chromite/generic-keys.md)
+ * - 2026-12-29 참조하는 테이블이나 열을 찾지 못한 외래 키를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class ForeignKeysCache
     extends JDBCCompositeCache<GenericStructContainer, GenericTableBase, GenericTableForeignKey, GenericTableForeignKeyColumnTable> {
@@ -141,6 +143,7 @@ public class ForeignKeysCache
 
         if (CommonUtils.isEmpty(pkTableName)) {
             log.debug("Null PK table name");
+            noteUnread(parent, DBSPartiallyRead.Part.FOREIGN_KEY, fkName, "the driver gives no referenced table");
             return null;
         }
         String pkTableFullName = DBUtils.getSimpleQualifiedName(pkTableCatalog, pkTableSchema, pkTableName);
@@ -151,6 +154,7 @@ public class ForeignKeysCache
             pkTable = parent.getDataSource().findTable(session.getProgressMonitor(), fkTableCatalog, fkTableSchema, pkTableName);
             if (pkTable == null) {
                 log.warn("Can't find PK table " + pkTableName);
+                noteUnread(parent, DBSPartiallyRead.Part.FOREIGN_KEY, fkName, "the referenced table " + pkTableFullName + " was not found");
                 return null;
             } else {
                 log.debug("PK table " + pkTableFullName + " was taken from FK container.");
@@ -171,8 +175,13 @@ public class ForeignKeysCache
                 GenericUtils.safeGetStringTrimmed(foreignKeyObject, dbResult, JDBCConstants.PKCOLUMN_NAME)
                 : GenericUtils.safeGetString(foreignKeyObject, dbResult, JDBCConstants.PKCOLUMN_NAME);
             GenericTableColumn pkColumn = pkTable.getAttribute(session.getProgressMonitor(), pkColumnName);
+            if (pkColumn == null && pkTable.readNewColumns(session)) {
+                pkColumn = pkTable.getAttribute(session.getProgressMonitor(), pkColumnName);
+            }
             if (pkColumn == null) {
                 log.warn("Can't find PK table " + pkTable.getFullyQualifiedName(DBPEvaluationContext.DDL) + " column " + pkColumnName);
+                pkTable.addMissingColumn(CommonUtils.notEmpty(pkColumnName));
+                noteUnread(parent, DBSPartiallyRead.Part.FOREIGN_KEY, fkName, "the referenced column " + pkColumnName + " was not found");
                 return null;
             }
 
@@ -250,6 +259,9 @@ public class ForeignKeysCache
         if (pkColumn == null) {
             log.warn("Can't find PK table " + DBUtils.getObjectFullName(referencedConstraint.getParentObject(), DBPEvaluationContext.DML)
                 + " column " + pkColumnName);
+            if (referencedConstraint.getParentObject() instanceof GenericTableBase pkTable) {
+                noteMissingColumn(foreignKey, pkTable, pkColumnName);
+            }
             return null;
         }
         int keySeq = GenericUtils.safeGetInt(foreignKeyObject, dbResult, JDBCConstants.KEY_SEQ);
@@ -266,6 +278,7 @@ public class ForeignKeysCache
         if (fkColumn == null) {
             log.warn(
                 "Can't find FK table " + foreignKey.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " column " + fkColumnName);
+            noteMissingColumn(foreignKey, foreignKey.getTable(), fkColumnName);
             return null;
         }
 

@@ -61,6 +61,7 @@ import java.util.*;
  *   docs/chromite/swing-grid-editing.md "여러 행을 바꾼 저장")
  * - 2026-12-28 {@link #loadAdditionalInfo}: 테이블의 상태를 이름이 같은 행에서만 읽음. 이름을 {@code LIKE}의 패턴으로 보내 {@code a_b}가 {@code a1b}의
  *   엔진, 문자 집합, 설명을 보였다 (작업 1117, docs/chromite/model-fixes.md "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름")
+ * - 2026-12-29 외래 키의 열이 목록에 없으면 새 열을 한 번 읽고, 그래도 없으면 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class MySQLTable extends MySQLTableBase
     implements DBPObjectStatistics, DBPReferentialIntegrityController, DBSPartitionContainer, DBSEntityConstrainable, DBSDescriptionEditable
@@ -380,6 +381,7 @@ public class MySQLTable extends MySQLTableBase
         throws DBException
     {
         if (!foreignKeys.isFullyCached() && getDataSource().getInfo().supportsReferentialIntegrity() && !monitor.isForceCacheUsage()) {
+            clearUnreadParts(foreignKeys);
             List<MySQLTableForeignKey> fkList = loadForeignKeys(monitor, false);
             foreignKeys.setCache(fkList);
         }
@@ -562,7 +564,7 @@ public class MySQLTable extends MySQLTableBase
                             String pkName = JDBCUtils.safeGetString(dbResult, "pk_name");
 
                             processRow(
-                                monitor,
+                                session,
                                 references,
                                 updateRule,
                                 deleteRule,
@@ -601,7 +603,7 @@ public class MySQLTable extends MySQLTableBase
                         String pkName = JDBCUtils.safeGetString(dbResult, JDBCConstants.PK_NAME);
 
                         processRow(
-                            monitor,
+                            session,
                             references,
                             updateRule,
                             deleteRule,
@@ -629,7 +631,7 @@ public class MySQLTable extends MySQLTableBase
     }
 
     private void processRow(
-        @NotNull DBRProgressMonitor monitor,
+        @NotNull JDBCSession session,
         boolean references,
         int updateRule,
         int deleteRule,
@@ -646,6 +648,7 @@ public class MySQLTable extends MySQLTableBase
         List<MySQLTableForeignKey> fkList,
         Map<String, MySQLTableForeignKey> fkMap
     ) throws DBException {
+        DBRProgressMonitor monitor = session.getProgressMonitor();
         MySQLTable pkTable = getDataSource().findTable(monitor, pkTableCatalog, pkTableName);
         if (pkTable == null) {
             log.debug("Can't find PK table " + pkTableName);
@@ -660,17 +663,21 @@ public class MySQLTable extends MySQLTableBase
                 return;
             }
         }
-        MySQLTableColumn pkColumn = pkTable == null ? null : pkTable.getAttribute(monitor, pkColumnName);
+        MySQLTableColumn pkColumn = pkTable == null ? null : findColumn(session, pkTable, pkColumnName);
         if (pkColumn == null) {
             log.debug("Can't find PK table " + pkTableName + " column " + pkColumnName);
             if (references) {
                 return;
             }
+            if (pkTable != null) {
+                addUnreadForeignKey(fkName, pkColumnName);
+            }
         }
-        MySQLTableColumn fkColumn = fkTable == null ? null : fkTable.getAttribute(monitor, fkColumnName);
+        MySQLTableColumn fkColumn = fkTable == null ? null : findColumn(session, fkTable, fkColumnName);
         if (fkColumn == null) {
             log.debug("Can't find FK table " + fkTableName + " column " + fkColumnName);
             if (!references) {
+                addUnreadForeignKey(fkName, fkColumnName);
                 return;
             }
         }
@@ -751,6 +758,26 @@ public class MySQLTable extends MySQLTableBase
                 fk.addColumn(fkColumnInfo);
             }
         }
+    }
+
+    /**
+     * A column of a foreign key. One that is not in the list may have been added since: the new columns are read once
+     * ({@link #readNewColumns}).
+     */
+    @Nullable
+    private static MySQLTableColumn findColumn(@NotNull JDBCSession session, @NotNull MySQLTable table, @NotNull String name) throws DBException {
+        MySQLTableColumn column = table.getAttribute(session.getProgressMonitor(), name);
+        if (column == null && table.readNewColumns(session)) {
+            column = table.getAttribute(session.getProgressMonitor(), name);
+        }
+        if (column == null) {
+            table.addMissingColumn(name);
+        }
+        return column;
+    }
+
+    private void addUnreadForeignKey(@NotNull String name, @NotNull String columnName) {
+        addUnreadPart(foreignKeys, new UnreadPart(Part.FOREIGN_KEY, name, "column " + columnName + " was not found"));
     }
 
     private int convertRuleToNum(String rule) {
