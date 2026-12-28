@@ -426,14 +426,22 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
      */
     @Nullable
     String getSameTypeCollation(@NotNull DBPDataSource targetDataSource, @NotNull DBSEntityAttribute targetAttribute) {
-        DBSEntityAttribute sourceAttr = source instanceof DBDAttributeBinding binding ? binding.getEntityAttribute()
-            : source instanceof DBSEntityAttribute attribute ? attribute : null;
+        DBSEntityAttribute sourceAttr = getSourceTableColumn();
         if (sourceAttr == null || sourceAttr.getDataSource() == null || getTargetCollationProvider() != null
             || sourceAttr.getDataSource().getClass() != targetDataSource.getClass()
             || !CHARSET_TYPES.contains(targetAttribute.getTypeName().toLowerCase(Locale.ENGLISH))) {
             return null;
         }
         return getSourceCollation();
+    }
+
+    /**
+     * @return the column of a table or view behind the source, null for an expression
+     */
+    @Nullable
+    DBSEntityAttribute getSourceTableColumn() {
+        return source instanceof DBDAttributeBinding binding ? binding.getEntityAttribute()
+            : source instanceof DBSEntityAttribute attribute ? attribute : null;
     }
 
     public void setTargetCollation(@Nullable String targetCollation) {

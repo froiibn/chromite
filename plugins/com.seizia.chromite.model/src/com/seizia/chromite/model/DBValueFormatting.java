@@ -358,6 +358,15 @@ public final class DBValueFormatting {
             ": the calendar of the database does not have it or counts it as another day");
     }
 
+    /**
+     * The refusal of a text that the server would cut, or refuse with a message of its own.
+     */
+    @NotNull
+    public static DBCException getTooLongError(@NotNull String text, @NotNull DBSAttributeBase column) {
+        return new DBCException("Value [" + cutErrorValue(text) + "] of " + text.codePointCount(0, text.length()) +
+            " characters is too long for " + describeColumn(column.getName(), column));
+    }
+
     @NotNull
     private static String cutErrorValue(@NotNull Object value) {
         String text = value.toString();

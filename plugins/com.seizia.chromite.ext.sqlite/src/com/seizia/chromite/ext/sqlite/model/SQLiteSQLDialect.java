@@ -246,7 +246,7 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
         setObjectNamePlain(dataSource.getClass() == SQLiteDataSource.class);
     }
 
-    private static boolean isXerialDriver(@NotNull DBPDataSource dataSource) {
+    static boolean isXerialDriver(@NotNull DBPDataSource dataSource) {
         return XERIAL_DRIVER_CLASS.equals(dataSource.getContainer().getDriver().getDriverClassName());
     }
 

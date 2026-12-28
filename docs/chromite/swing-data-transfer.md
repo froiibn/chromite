@@ -2251,3 +2251,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-28 SQL 내보내기가 여러 행을 `INSERT ALL`로 넣는 원본(Oracle, YashanDB)에는 행마다 INSERT 하나를 씀(작업 1065, `chromite/task-1065-sql-export-rows`, "SQL 내보내기의 문장당 행 수"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL 내보내기(마법사, 저장된 작업, Chromite Agent)
 - 2026-12-28 DbUnit 내보내기가 소수를 값 그대로 씀(작업 1050, 위 "DbUnit 내보내기의 소수"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: DbUnit 내보내기
+- 2026-12-28 SQLite 글자 열이 선언한 길이의 열로 만들어지고, 선언보다 긴 값은 대상 열에 들어가지 않으면 열 이름과 함께 거절됨(작업 1060, `chromite/task-1060-sqlite-length`,
+  [sqlite-text-length.md](sqlite-text-length.md)). 회귀 테스트는 실행하지 않았다.
