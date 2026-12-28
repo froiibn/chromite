@@ -76,6 +76,7 @@ import java.util.regex.Pattern;
  *   (작업 799, docs/chromite/transactions.md "앱의 저장점과 그 사이의 문장")
  * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각도 받음({@link #bindDate}) (작업 1008, docs/chromite/missing-times.md)
  * - 2026-12-28 형식을 붙여 다시 묶는 기원전 날짜가 서기 날짜가 되지 않음 (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
+ * - 2026-12-28 {@link #bindDate}가 9999년 뒤의 연도를 서버가 읽는 글로 보냄 (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
  */
 public final class PostgreParameterTypes {
 
@@ -183,7 +184,9 @@ public final class PostgreParameterTypes {
      * @param index index of the parameter, from 0
      */
     public static void bindDate(@NotNull PreparedStatement statement, int index, @NotNull Temporal value) throws SQLException {
-        statement.setObject(index + 1, value.toString(), Types.OTHER);
+        String text = value.toString();
+        // The server takes the plus of a year after 9999 for the start of an offset
+        statement.setObject(index + 1, text.startsWith("+") ? text.substring(1) : text, Types.OTHER); //$NON-NLS-1$
     }
 
     private static void adjustHeld(

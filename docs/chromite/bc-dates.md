@@ -19,7 +19,7 @@ PostgreSQL과 Oracle은 기원전 날짜를 저장한다. 날짜 형식의 글�
 - **PostgreSQL:** `PostgreDateTimeValueHandler`가 SQL 글(bulk load, SQL 생성, 값으로 필터, 저장 미리 보기)과 배열·복합 형식 요소의 글을 ` BC`로 쓰고 읽는다.
 - **Oracle:** `OracleTimestampConverter.toLiteral`이 리터럴의 연도에 부호를 붙인다. Oracle에는 0년이 없어서 기원전 44년은 `-0044`다. SQL 파일 내보내기가 쓰는 드라이버의 글은
   `toServerText`가 고친다: 드라이버는 `DATE`와 시간대가 있는 형식에서 시대를 버리고(`0044`), `TIMESTAMP`에서는 ISO 연도(`-43`)를 써서 서버가 기원전 43년으로 읽는다.
-- **Agent 도구:** `AgentJson.dateText`가 읽은 값을 쓰고 `AgentValues.toIsoDate`가 모델이 준 값을 읽는다(아래 "Agent 도구").
+- **Agent 도구:** `AgentJson.dateText`가 읽은 값을 쓰고 `DateTimeDataFormatter.toIsoText`가 모델이 준 값을 읽는다(아래 "Agent 도구").
 - **달력 단추:** `ResultSetDateTimePicker`가 기원전에서 시작하고 달 이름에 시대를 붙인다(`BC 44년 3월`).
 
 ## 드라이버가 읽지 못하는 날짜
@@ -95,9 +95,33 @@ Query Library와 기록에서 연 실행의 Date, Date and time 매개변수도 
 | MySQL, MariaDB, SQL Server에 묶은 값 | 서기(SQL Server는 하루 전인 3월 14일) | 거절 |
 
 - **읽는 규칙은 하나다:** `DateTimeDataFormatter.toIsoText`를 매개변수(`QueryLibraryParameter`), `runLibraryQuery`(`LibraryTools`), 행을 쓰는 Agent 도구(`AgentValues`)가 함께 쓴다. 부호가 있는 연도와 0년은 거절한다. `-0044`는 Oracle 리터럴에서 기원전 44년, ISO 8601에서 45년이고 0년은 ISO에만 있다. 저장된 기본값, 마지막 값, 예약, 기록에 그런 글이 있으면 실행할 때 고쳐 쓰라는 오류가 된다.
-- **기원전 날짜는 PostgreSQL, Oracle, SQLite에만 보낸다**(`QueryParameterBinder.isUsableBC`, `AgentValues.bindDate`). 열이 없는 값이라 `DBSAttributeValueGuard`가 막지 못하고, 드라이버는 대개 시대를 버린다. H2처럼 기원전이 있는 다른 DB도 확인하지 않았으므로 거절한다. 스크립트의 첫 문장을 보내기 전에 거절한다.
+- **기원전 날짜는 PostgreSQL, Oracle, SQLite에만 보낸다**(`QueryParameterBinder.isUsableDate`, `AgentValues.bindDate`). 열이 없는 값이라 `DBSAttributeValueGuard`가 막지 못하고, 드라이버는 대개 시대를 버린다. H2처럼 기원전이 있는 다른 DB도 확인하지 않았으므로 거절한다. 스크립트의 첫 문장을 보내기 전에 거절한다.
 - Oracle에 없는 윤일(기원전 5년 2월 29일)도 거절한다. Oracle에만 있는 기원전 4년 2월 29일은 `java.time`에 없는 날이라 쓸 수 없다.
 - 평범한 쿼리 창의 `:name`은 사용자가 쓴 SQL 글자라 바뀌지 않는다.
+
+### 9999년 뒤의 연도
+
+PostgreSQL이 보이는 대로 `12026-01-01`로 쓰고 읽는다. `java.time`은 네 자리가 넘는 연도에 `+`를 요구하고 붙여 쓰는데, 서버는 그 글을 읽지 못한다(PostgreSQL은 `+`를 오프셋으로 본다).
+
+| | 전 | 후 |
+|---|---|---|
+| `12026-01-01` | 날짜가 아니라고 거절(`+12026-01-01`만 받음) | 받음(`+`가 있어도) |
+| 달력 단추를 열고 확인 | `12026-01-01`은 오늘로 열리고 `+12026-01-01`은 그대로 남음 | `12026-01-01` |
+| 저장된 내보내기 작업의 SQL 글자(PostgreSQL) | `DATE '+12026-01-01'`, 서버가 거절 | `DATE '12026-01-01'` |
+| MySQL, MariaDB에 묶은 값 | NULL로 읽힘 | 보내기 전에 거절 |
+| SQL Server, Oracle에 묶은 값 | 서버나 드라이버의 오류 | 보내기 전에 거절 |
+
+서버가 정한 마지막 해에 맞춘다(서버에 물어 확인함).
+
+| DB | 마지막 해 | 매개변수 |
+|---|---|---|
+| PostgreSQL | `date` 5874897년, `timestamp` 294276년 | 보냄. 더 뒤의 해는 서버가 거절한다. |
+| MySQL, MariaDB, SQL Server, Oracle | 9999년 | 거절 |
+| SQLite | 글이라 끝이 없음 | 보냄. 앱이 열에 쓰는 글과 같아 그 행을 찾는다. |
+| 그 밖의 DB | 확인하지 않음 | 거절(기원전 날짜와 같음) |
+
+- 읽는 곳은 기원전 날짜와 같은 `DateTimeDataFormatter.toIsoText`이고, 보낼 수 있는지는 `QueryParameterBinder.isUsableDate`와 `AgentValues.bindDate`가 본다.
+- 날짜 열에 쓰는 Agent 도구도 MySQL, MariaDB, SQL Server, Oracle에는 보내지 않는다. MySQL은 strict `sql_mode`가 아니면 `0000-00-00`을 저장한다.
 
 ## 결정
 
@@ -149,6 +173,7 @@ ISO 형식 옵션(기본으로 켜짐)은 날짜와 시각을 UTC의 순간으�
   연결)에서는 표에 ` BC`가 보이지만 리터럴은 서기로 읽힌다.
 - 초가 있는 오프셋(1908년 전 서울)의 값을 SQL Server와 Oracle에 넣으면 같은 순간이 분 단위 오프셋으로 저장되어 벽시계 시각이 다르게 보인다(`08:27:52 +08:27:52`가 `08:27:00 +08:27`로). 두 서버의 오프셋에는
   초가 없고, 열은 순간으로 비교한다([offset-seconds.md](offset-seconds.md)).
+- SQLite의 날짜 함수는 9999년까지라 `date('12026-01-01')`은 NULL이고, 글로 비교하면 `12026-01-01`이 `2026-01-01`보다 앞이다. 매개변수로도 같은 값인 행만 찾을 수 있다.
 - 두 자리 연도 형식(`yy`)은 서기에서도 연도를 잃으므로 기원전 날짜도 다시 읽지 못한다.
 - Oracle은 기원전 4년처럼 부호 있는 연도가 4의 배수인 해를 윤년으로 세고 Java는 기원전 5년을 윤년으로 센다. Oracle의 기원전 4년 2월 29일은 드라이버가 3월 1일로 준다.
 - Oracle `TIMESTAMP WITH LOCAL TIME ZONE`의 1908년 전 서울 시각은 지방 평균시 때문에 32분 밀린다. 서기 날짜도 같다.
@@ -156,6 +181,7 @@ ISO 형식 옵션(기본으로 켜짐)은 날짜와 시각을 UTC의 순간으�
 
 ## 변경 이력
 
+- 2026-12-28: 날짜 매개변수가 9999년 뒤의 연도를 `12026-01-01`로 쓰고 읽으며, 그런 해가 없는 DB에는 보내지 않음(작업 1042, "9999년 뒤의 연도"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜 매개변수가 있는 Query Library 실행·예약·기록 실행, 저장된 내보내기 작업, `runLibraryQuery`, 날짜 열에 쓰는 Agent 도구.
 - 2026-12-28: Oracle의 시간대가 있는 형식에서 UTC로 1500-02-29인 시각을 읽고, 시간대를 더해 다른 날로 보이던 값을 바르게 읽음(작업 1034, "드라이버가 읽지 못하는 날짜"). 드라이버가 다른 날로 보내는 키를 거절함. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: Oracle의 시간대가 있는 1582년 전 시각의 표, 저장, 내보내기, 복사, Agent 도구.
 - 2026-12-28: 쿼리 매개변수의 기원전 날짜가 서기 날짜가 되지 않음(작업 1035, "쿼리 매개변수"). 0년은 Agent 도구에서도 거절한다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜 매개변수가 있는 Query Library 실행·예약·기록 실행, 저장된 내보내기 작업, `runLibraryQuery`, 날짜 열에 쓰는 Agent 도구.

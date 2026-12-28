@@ -131,6 +131,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/offset-seconds.md)
  * - 2026-12-28 {@link #bindDate}가 기원전 날짜를 PostgreSQL, Oracle, SQLite에만 보냄: 다른 드라이버는 시대를 버린다. 기원전 연도를 읽는 곳을
  *   {@link DateTimeDataFormatter#toIsoText}로 옮기고 0년도 거절함 (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
+ * - 2026-12-28 9999년 뒤의 연도를 읽는 곳을 {@link DateTimeDataFormatter#toIsoText}로 옮기고, 그런 해가 없는 DB에 보내지 않음({@link #bindDate}
+ *   와 MySQL·MariaDB·SQL Server·Oracle의 날짜 열): {@code runLibraryQuery}의 비교가 NULL이 되었다 (작업 1042, docs/chromite/bc-dates.md
+ *   "9999년 뒤의 연도")
  */
 final class AgentValues {
 
@@ -180,10 +183,11 @@ final class AgentValues {
         boolean ownText
     ) {
         /**
-         * Whether the database can have dates before the year 1. The drivers of those that can't drop the era.
+         * Whether the database has only the years 1 to 9999. The drivers of those drop the era of a date BC, and MySQL without the
+         * strict sql_mode stores a zero date for a later year.
          */
-        boolean bc() {
-            return mysqlType == null && !sqlServer;
+        boolean commonYears() {
+            return mysqlType != null || sqlServer;
         }
 
         @NotNull
@@ -730,7 +734,7 @@ final class AgentValues {
 
     /**
      * Binds a date of a statement that names no column for it. A date BC is refused where it is not known to stay one: many
-     * drivers drop the era.
+     * drivers drop the era. So is one after the year 9999, the last one of most servers: MySQL makes NULL of it.
      *
      * @param value a LocalDate or a LocalDateTime
      */
@@ -753,6 +757,8 @@ final class AgentValues {
             }
         } else if (DateTimeDataFormatter.isBC(value) && family != DbFamily.POSTGRESQL) {
             throw new DateTimeException("Dates BC can't be used on this database");
+        } else if (DateTimeDataFormatter.isAfterYear9999(value) && family != DbFamily.POSTGRESQL) {
+            throw new DateTimeException("Years after 9999 can't be used on this database");
         } else if (family == DbFamily.SQLSERVER) {
             SQLServerDateTimeValueHandler.bindWallTime(statement, index, value);
         } else {
@@ -786,6 +792,9 @@ final class AgentValues {
     private static void checkOracleDate(@NotNull LocalDateTime time) {
         if (DateTimeDataFormatter.isBC(time) && time.getMonth() == Month.FEBRUARY && time.getDayOfMonth() == 29) {
             throw new DateTimeException("Oracle has no February 29 in the year " + (1 - time.getYear()) + " BC");
+        }
+        if (DateTimeDataFormatter.isAfterYear9999(time)) {
+            throw new DateTimeException("Oracle has no years after 9999");
         }
         if (time.getYear() == 1582 && !DateTimeDataFormatter.isInJavaCalendar(time.toLocalDate())) {
             throw new DateTimeException("Oracle has no October 5 to 14 in the year 1582");
@@ -871,8 +880,11 @@ final class AgentValues {
     @NotNull
     private static ZonedTime parseTime(@NotNull String value, @NotNull ColumnType type) {
         ZonedTime time = parseTime(value);
-        if (!type.bc() && DateTimeDataFormatter.isBC(time.local())) {
+        if (type.commonYears() && DateTimeDataFormatter.isBC(time.local())) {
             throw new DateTimeException("This database has no years BC");
+        }
+        if (type.commonYears() && DateTimeDataFormatter.isAfterYear9999(time.local())) {
+            throw new DateTimeException("This database has no years after 9999");
         }
         return time;
     }
@@ -888,8 +900,7 @@ final class AgentValues {
         while (dateEnd < text.length() && text.charAt(dateEnd) != ' ' && text.charAt(dateEnd) != 'T') {
             dateEnd++;
         }
-        // java.time wants a sign before a year of more than four digits
-        LocalDate date = LocalDate.parse((text.indexOf('-') > 4 && Character.isDigit(text.charAt(0)) ? "+" : "") + text.substring(0, dateEnd));
+        LocalDate date = LocalDate.parse(text.substring(0, dateEnd));
         if (dateEnd == text.length()) {
             return new ZonedTime(date.atStartOfDay(), null);
         }

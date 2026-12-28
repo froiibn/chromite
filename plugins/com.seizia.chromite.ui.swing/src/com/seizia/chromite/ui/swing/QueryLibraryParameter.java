@@ -30,6 +30,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.format.SignStyle;
 import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,7 +44,8 @@ import java.util.Map;
  * 쿼리 파일 머리말({@code -- @param})에 저장한다({@link QueryLibraryFile}). 정의가 없는 매개변수는 형식 {@link Type#TEXT}로 묻는다.
  * 값은 대화상자와 파일에서 모두 문자열이고, 바인딩할 때 {@link #toJdbcValue}로 형식에 맞는 Java 값으로 바꾼다.
  * 날짜는 ISO 형식({@code 2026-11-06}, {@code 2026-11-06 08:30[:00[.5]]})만 받는다(지역 형식에 따라 달라지지 않게). 기원전 연도는 앱의 다른
- * 곳처럼 {@code 0044-03-15 BC}로 쓰고 읽는다: 부호가 있는 연도는 ISO와 Oracle에서 다른 해라 거절한다.
+ * 곳처럼 {@code 0044-03-15 BC}로 쓰고 읽는다: 부호가 있는 연도는 ISO와 Oracle에서 다른 해라 거절한다. 9999년 뒤의 연도는 PostgreSQL처럼 부호 없이
+ * {@code 12026-01-01}로 쓴다(ISO의 {@code +12026-01-01}도 읽는다).
  *
  * 변경 이력:
  * - 2026-11-06 Query Library: 최초 작성 (docs/chromite/swing-query-library.md "매개변수")
@@ -59,6 +61,8 @@ import java.util.Map;
  *   docs/chromite/swing-query-library.md "정의 (Parameters…)")
  * - 2026-12-28 기원전 날짜를 {@code 0044-03-15 BC}로 쓰고 읽음: {@code -0043-03-15}를 받아 달력과 SQL 글자가 서기 44년으로 바꿨다
  *   (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
+ * - 2026-12-28 9999년 뒤의 연도를 부호 없이 쓰고 읽음: {@code 12026-01-01}을 날짜가 아니라고 했고, 달력과 SQL 글자가 서버가 읽지 못하는
+ *   {@code +12026-01-01}을 썼다 (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
  */
 final class QueryLibraryParameter {
 
@@ -114,10 +118,14 @@ final class QueryLibraryParameter {
         .parseDefaulting(ChronoField.MINUTE_OF_HOUR, 0)
         .parseDefaulting(ChronoField.SECOND_OF_MINUTE, 0)
         .toFormatter(Locale.ROOT);
-    // The letter y is the year of the era
-    private static final DateTimeFormatter PICKED_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT); //$NON-NLS-1$
+    // The year of the era. The letters yyyy would write a plus before a year after 9999, which no server reads
+    private static final DateTimeFormatter PICKED_DATE_FORMAT = new DateTimeFormatterBuilder()
+        .appendValue(ChronoField.YEAR_OF_ERA, 4, 10, SignStyle.NORMAL)
+        .appendPattern("-MM-dd") //$NON-NLS-1$
+        .toFormatter(Locale.ROOT);
     private static final DateTimeFormatter PICKED_DATE_TIME_FORMAT = new DateTimeFormatterBuilder()
-        .appendPattern("yyyy-MM-dd HH:mm:ss") //$NON-NLS-1$
+        .append(PICKED_DATE_FORMAT)
+        .appendPattern(" HH:mm:ss") //$NON-NLS-1$
         .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
         .toFormatter(Locale.ROOT);
 
