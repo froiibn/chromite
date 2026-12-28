@@ -1480,6 +1480,38 @@ PostgreSQL 15 이상·SQL Server·Oracle·DB2·H2·HSQLDB·Firebird·Altibase·S
   - 이미 바뀐 테이블의 하위 개체를 앱에서 바꾼 뒤에도 그 테이블의 삭제는 거절한다.
   - 값의 질의는 목록을 읽을 때 한 번이고, 다시 펼칠 때는 없다. 그 질의가 실패해도 목록은 그대로다. 추가 메타데이터 읽기를 끄면 질의가 없고 동작은 전과 같다.
 
+## 조인 생성 (작업 1171, 2026-12-29)
+
+테이블을 둘 이상 고르고 "SQL 생성" ▸ INNER JOIN(`SQLGeneratorInnerJoin`)이나 SIMPLE JOIN(`SQLGeneratorSimpleJoin`)을 고르면 두 테이블씩
+`SQLUtils.generateTableJoin`이 조건을 찾는다. 먼저 맞는 것을 쓴다.
+
+1. 앞 테이블에서 뒤 테이블로 가는 외래 키, 없으면 뒤에서 앞으로 가는 외래 키. 여럿이면 서버가 준 목록의 첫 번째다.
+2. 외래 키가 없으면 한 테이블의 키(기본 키, 없으면 고유 키) 열과 이름이 같은 다른 테이블의 열. 키의 모든 열이 있어야 한다. 키가 열 하나이고 그
+   열이 다른 테이블에서도 키 전체이면 짝짓지 않는다.
+3. 둘 다 없으면 조건 대신 `-- Can't determine condition to join table …` 줄을 쓴다. INNER JOIN의 글은 조건을 써야 실행된다.
+
+**결함(26.4.4까지):**
+
+| 경우 | 26.4.4까지 | 지금 |
+| --- | --- | --- |
+| 외래 키 없이 이름으로 짝지은 복합 키 | `ON cc.a = cc2.acc.b = cc2.b` (구문 오류) | `ON cc.a = cc2.a AND cc.b = cc2.b` |
+| INNER JOIN, "정규화된 이름 사용" 옵션을 끔 | `FROM t1 … JOIN public.t2` | `FROM t1 … JOIN t2` |
+| 외래 키 없이 저마다 기본 키 `id`를 가진 두 테이블 | `ON cu.id = co.id` (실행되지만 틀린 행) | 조건을 정하지 못했다는 주석 |
+| "간단한 SQL" 옵션, 조건을 정하지 못한 테이블 뒤에 다른 테이블 | 주석 줄에 이어 써서 다음 조인이 주석이 됨 | 주석 뒤에서 줄을 바꿈 |
+
+- 외래 키로 짝지은 복합 키는 전에도 AND로 이었다. 이름으로 짝지은 쪽만 잇는 글자가 없었다.
+- JOIN 뒤의 테이블 이름은 객체의 `toString()`(늘 정규화된 이름)이었다. FROM의 이름과 같은 `getEntityName`을 쓴다. SIMPLE JOIN은 전에도 그랬다.
+
+- 저마다 번호를 매긴 두 테이블에서 `id`가 같다는 것은 두 행이 이어진다는 뜻이 아니다. 실행되는 틀린 조인보다 비어 있는 조건이 낫다. **대신** 외래 키 없이
+  기본 키를 함께 쓰는 1:1 테이블(`emp.emp_id`, `emp_detail.emp_id`)도 주석이 된다. 두 경우는 구조가 같고 이름만 다르다. 흔한 이름의 목록으로 가르지 않는다.
+  `ord.order_id`와 `item.order_id`처럼 한쪽만 키인 열과 복합 키는 전처럼 짝짓는다.
+- 외래 키가 참조하는 열은 외래 키의 열마다 드라이버가 준 것을 쓴다(`DBSTableForeignKeyColumn.getReferencedColumn`). 키가 `(b, c, a)`이고 외래 키가
+  `(x, y, z) REFERENCES (a, b, c)`여도, 키의 앞 열만 가리켜도(MariaDB) 짝이 맞는다.
+- SIMPLE JOIN에서 테이블이 셋 이상이고 하나의 조건을 정하지 못하면 글은 실행되고, 그 테이블은 모든 행과 짝지어진다. 주석이 유일한 표시다.
+
+PostgreSQL, SQL Server, Oracle, MariaDB, MySQL, SQLite에서 만든 글을 실행해 확인했다. MariaDB와 MySQL에서 정규화된 이름을 끈 글은 테이블의
+데이터베이스가 지금 데이터베이스여야 실행된다.
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -1592,3 +1624,5 @@ PostgreSQL 15 이상·SQL Server·Oracle·DB2·H2·HSQLDB·Firebird·Altibase·S
   기능: Oracle의 개체 탐색기 삭제·이름 바꾸기·새 개체·속성, 테이블 디자이너의 저장.
 - 2026-12-29 MySQL, MariaDB, SQLite에서 읽은 뒤 바뀐 테이블의 삭제와 이름 바꾸기를 거절함(작업 1112, `chromite/task-1112-table-sign`), 위 "객체 번호가 없는 DB의 삭제와 이름 바꾸기".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 개체 탐색기의 테이블 목록, 삭제, 이름 바꾸기.
+- 2026-12-29 INNER JOIN·SIMPLE JOIN 생성: 이름으로 짝지은 복합 키의 조건을 AND로 잇고, INNER JOIN의 테이블 이름이 이름 옵션을 따름(작업 1171,
+  `chromite/task-1171-join-generators`, 위 "조인 생성"). 양쪽이 모두 키 전체인 열 하나는 짝짓지 않고, 간단한 SQL에서 주석 뒤에 줄을 바꿈. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 개체 탐색기의 SQL 생성 ▸ INNER JOIN, SIMPLE JOIN.

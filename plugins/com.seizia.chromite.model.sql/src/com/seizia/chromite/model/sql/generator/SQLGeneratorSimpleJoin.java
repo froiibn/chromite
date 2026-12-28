@@ -64,7 +64,7 @@ public class SQLGeneratorSimpleJoin extends SQLGenerator<DBSEntity> {
                     }
                 }
                 if (!foundJoin) {
-                    sql.append("\n-- Can't determine condition to join table ").append(DBUtils.getQuotedIdentifier(objects.get(i)));
+                    appendCommentLine(sql, "Can't determine condition to join table " + DBUtils.getQuotedIdentifier(objects.get(i)));
                 }
             }
         } catch (Exception e) {

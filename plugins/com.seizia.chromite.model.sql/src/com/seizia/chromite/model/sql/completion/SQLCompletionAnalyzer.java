@@ -61,6 +61,10 @@ import java.util.Map.Entry;
 
 /**
  * Completion analyzer
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 두 테이블의 조인 조건을 정하지 못하면 조건을 제안하지 않음. 전에는 NullPointerException이 났다 (작업 1171,
+ *   docs/chromite/swing-explorer-object-actions.md "조인 생성")
  */
 public class SQLCompletionAnalyzer implements DBRRunnableParametrized<DBRProgressMonitor> {
 
@@ -784,8 +788,10 @@ public class SQLCompletionAnalyzer implements DBRRunnableParametrized<DBRProgres
             if (rightTable instanceof DBSEntity) {
                 try {
                     String joinCriteria = SQLUtils.generateTableJoin(monitor, leftTable, DBUtils.getQuotedIdentifier(leftTable), (DBSEntity) rightTable, DBUtils.getQuotedIdentifier(rightTable));
-                    proposals.add(createCompletionProposal(request, joinCriteria, joinCriteria, DBPKeywordType.OTHER, "Join condition"));
-                    return true;
+                    if (joinCriteria != null) {
+                        proposals.add(createCompletionProposal(request, joinCriteria, joinCriteria, DBPKeywordType.OTHER, "Join condition"));
+                        return true;
+                    }
                 } catch (DBException e) {
                     log.error("Error generating join condition", e);
                 }

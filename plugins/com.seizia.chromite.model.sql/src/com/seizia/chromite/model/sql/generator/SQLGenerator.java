@@ -33,6 +33,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Base of the SQL generators (SQL Generate menus): the objects, the options and the running of a generator.
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: {@link #appendCommentLine} 추가. 간단한 SQL에서 주석 뒤에 이어 쓴 조인이 주석이 되었다 (작업 1171,
+ *   docs/chromite/swing-explorer-object-actions.md "조인 생성")
+ */
 public abstract class SQLGenerator<OBJECT> extends DBRRunnableWithResult<String> {
     protected List<OBJECT> objects;
     private boolean fullyQualifiedNames = true;
@@ -192,6 +199,17 @@ public abstract class SQLGenerator<OBJECT> extends DBRRunnableWithResult<String>
 
     protected String getLineSeparator() {
         return compactSQL ? " " : "\n";
+    }
+
+    /**
+     * Appends a comment as a line of its own. In compact SQL nothing else would end the line: the next clause would be part
+     * of the comment.
+     */
+    protected void appendCommentLine(@NotNull StringBuilder sql, @NotNull String comment) {
+        sql.append("\n-- ").append(comment);
+        if (compactSQL) {
+            sql.append("\n");
+        }
     }
 
     protected String getEntityName(DBSEntity entity) {
