@@ -40,6 +40,7 @@ import org.jkiss.utils.CommonUtils;
  * 변경 이력:
  * - 2026-11-12 연결 전에 실제 계획 여부를 답함({@link SQLActualPlanSupport}, 데이터 소스 어댑터와 같은
  *   {@link SQLServerQueryPlanner#isSupported}): 실제 계획이 없는 드라이버는 Actual Plan 토글이 처음부터 꺼짐(앱 변경 #70)
+ * - 2026-12-28 Chromite: {@link #isActualPlanSupported}: 연결한 뒤에는 Babelfish인지 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerDataSourceProvider extends JDBCDataSourceProvider<SQLServerDataSource> implements SQLActualPlanSupport {
 
@@ -58,7 +59,7 @@ public class SQLServerDataSourceProvider extends JDBCDataSourceProvider<SQLServe
 
     @Override
     public boolean isActualPlanSupported(@NotNull DBPDataSourceContainer container) {
-        return SQLServerQueryPlanner.isSupported(container.getDriver());
+        return SQLServerQueryPlanner.isSupported(container.getDriver()) && !SQLServerUtils.isBabelfish(container.getDataSource());
     }
 
     @NotNull

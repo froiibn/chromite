@@ -20,12 +20,10 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
-import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericTableColumn;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
-import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
@@ -79,6 +77,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-result-generate-sql.md "키 조건의 문자 값").
  * - 2026-12-28 Chromite: {@link #convertExternalDataType}: a binary type without a length becomes varbinary(max), not one byte
  *   (task 976, docs/chromite/oracle-long.md).
+ * - 2026-12-28 Chromite: {@link #probeTransaction}, {@link #readServerSessionId}: Babelfish and Fabric by the answer of the
+ *   server. No driver matched the check for Fabric (task 954, docs/chromite/sqlserver-server-kind.md).
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -190,8 +190,7 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
     @Nullable
     @Override
     public String readServerSessionId(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
-        DBPDriver driver = dataSource.getContainer().getDriver();
-        if (!(dataSource instanceof SQLServerDataSource) || SQLServerUtils.isDriverBabelfish(driver) || SQLServerUtils.isDriverFabric(driver)) {
+        if (!(dataSource instanceof SQLServerDataSource sqlServer) || sqlServer.isBabelfish() || sqlServer.isServerlessOrFabric()) {
             return null;
         }
         try (Statement statement = connection.createStatement()) {
@@ -212,8 +211,7 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
     @Nullable
     @Override
     public DBCServerTransaction probeTransaction(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
-        DBPDriver driver = dataSource.getContainer().getDriver();
-        if (!(dataSource instanceof SQLServerDataSource) || SQLServerUtils.isDriverBabelfish(driver) || SQLServerUtils.isDriverFabric(driver)) {
+        if (!(dataSource instanceof SQLServerDataSource sqlServer) || sqlServer.isBabelfish() || sqlServer.isServerlessOrFabric()) {
             // Sybase, Babelfish (a PostgreSQL server) and Fabric do not have these functions and views
             return null;
         }

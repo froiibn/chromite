@@ -62,7 +62,7 @@ Driver Manager에서 복사한 드라이버(**Copy…**)는 새 ID(GUID)를 받�
 
 ## 한계
 
-- 복사본에서 SQL Server의 Babelfish와 Azure, ClickHouse의 SSL, Spanner의 URL처럼 코드가 드라이버의 ID를 직접 비교하는 곳은 아직 원본과 다르게 움직인다.
+- SQL Server의 Babelfish와 Azure는 복사본도 원본처럼 움직인다([sqlserver-server-kind.md](sqlserver-server-kind.md)). ClickHouse의 SSL, Spanner의 URL처럼 복사본에서 코드가 드라이버의 ID를 직접 비교하는 곳은 아직 원본과 다르게 움직인다.
 - ClickHouse, Snowflake, Spanner, Athena, MotherDuck, libSQL은 서버가 없어 설정만 비교했다.
 
 ## 변경 이력

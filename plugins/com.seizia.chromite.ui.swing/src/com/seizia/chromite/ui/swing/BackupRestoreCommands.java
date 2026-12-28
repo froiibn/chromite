@@ -19,7 +19,6 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.ui.swing.internal.BackupRestoreMessages;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerDatabase;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
@@ -27,7 +26,6 @@ import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.admin.nativetool.NativeBackupRestore;
-import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.struct.DBSObject;
@@ -56,6 +54,7 @@ import java.nio.file.Path;
  * - 2026-11-08 Run Script with Native Client…(Object Explorer, 쿼리 창) (docs/chromite/swing-database-tasks.md)
  * - 2026-11-16 연결 노드에서 그 종류에 해당하는지({@link #appliesRunScript}): 메뉴에 보임, DB를 아직 읽지 않았으면 꺼짐
  *   (앱 변경 #137, docs/chromite/context-menus.md)
+ * - 2026-12-28 Chromite: {@link #canBackUp}: SQL Server의 백업은 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 final class BackupRestoreCommands {
 
@@ -147,9 +146,7 @@ final class BackupRestoreCommands {
      */
     static boolean canBackUp(@Nullable DBSObject object) {
         if (object instanceof SQLServerDatabase database) {
-            DBPDriver driver = database.getDataSource().getContainer().getDriver();
-            return !SQLServerUtils.isDriverAzure(driver) && !SQLServerUtils.isDriverFabric(driver)
-                && !SQLServerUtils.isDriverBabelfish(driver) && !database.getDataSource().isSynapseDatabase();
+            return database.getDataSource().supportsBackup();
         }
         return NativeBackupRestore.isSupported(object);
     }

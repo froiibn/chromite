@@ -106,6 +106,7 @@ import java.util.Set;
 * - 2026-12-20 테이블 통계를 스키마 이름으로 읽음(일반 SQL Server 모델과 같은 문장). 문장이 테이블마다 한 행을 돌려주어 파티션된 테이블과
 *   필터 인덱스가 있는 테이블이 마지막 행(한 파티션·인덱스)의 값을 받지 않는다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의
 *   테이블 통계")
+* - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -683,7 +684,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
      * the same range, so there no schema counts as one.
      */
     private boolean isCreatedWithDatabase() {
-        if (SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver())) {
+        if (getDataSource().isBabelfish()) {
             return false;
         }
         return (schemaId > 0 && schemaId <= SQLServerConstants.LAST_BUILT_IN_SCHEMA_ID) ||
@@ -709,7 +710,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         if (hasTableStatistics && !forceRefresh) {
             return;
         }
-        if (SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver())) {
+        if (getDataSource().isBabelfish()) {
             hasTableStatistics = true;
             return;
         }
@@ -913,7 +914,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             sql.append("SELECT i.*,ic.index_column_id,ic.column_id,ic.key_ordinal,ic.is_descending_key,ic.is_included_column,t.name as table_name,ep.value as description");
             // The primary XML index of a secondary XML index, which the table DDL writes before it. Babelfish and Synapse have
             // no XML indexes (and no sys.xml_indexes to read)
-            if (SQLServerUtils.isDriverBabelfish(owner.getDataSource().getContainer().getDriver()) || owner.getDataSource().isSynapseDatabase()) {
+            if (owner.getDataSource().isBabelfish() || owner.getDataSource().isSynapseDatabase()) {
                 sql.append(",NULL AS using_xml_index_id");
             } else {
                 sql.append(",(SELECT xi.using_xml_index_id FROM ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "xml_indexes"))
@@ -1442,7 +1443,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             final SQLServerDataSource dataSource = schema.getDataSource();
             StringBuilder sql = new StringBuilder(500);
             sql.append("SELECT ");
-            if (SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver())) {
+            if (dataSource.isBabelfish()) {
                 sql.append("t.*, ''");
             }
             else if (dataSource.isServerVersionAtLeast(14, 0)) {

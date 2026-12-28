@@ -76,6 +76,7 @@ import java.util.*;
  *   (작업 857, docs/chromite/model-fixes.md "SQL Server 문자열의 줄 이음")
  * - 2026-12-28 Chromite: {@link #isObjectNamePlain}: SQL Server의 이름은 대괄호나 큰따옴표로 시작하고 끝나도 그것이 이름의 글자다. Sybase,
  *   Babelfish와 예전 일반 드라이버의 연결은 확인하지 못해 그대로다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -144,9 +145,9 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
         this.dataSource = dataSource;
         this.isSqlServer = SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver());
         // Babelfish keeps the backslash and the break as characters of the literal
-        this.lineContinuation = isSqlServer && !SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver());
+        this.lineContinuation = isSqlServer && !SQLServerUtils.isBabelfish(dataSource);
         setObjectNamePlain(dataSource instanceof SQLServerDataSource
-            && !SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver()));
+            && !SQLServerUtils.isBabelfish(dataSource));
 
         addFunctions(Arrays.asList(SQLSERVER_FUNCTIONS_DATETIME));
         addFunctions(Collections.singleton("SQL_VARIANT"));

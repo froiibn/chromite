@@ -38,6 +38,7 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  *   카탈로그에 있다 (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
  * - 2026-12-27 Chromite: 고유 키 위반의 오류 번호 2627, 2601 (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-28 Chromite: {@link #PROP_SEND_TIME_AS_DATETIME}, {@link #TIME_DIGITS} (작업 1001, docs/chromite/exact-times.md)
+ * - 2026-12-28 Chromite: Azure와 Babelfish 드라이버의 ID (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerConstants {
 
@@ -59,6 +60,9 @@ public class SQLServerConstants {
     public static final String PROVIDER_GENERIC = "mssql";
 
     public static final String DRIVER_JTDS = "mssql_jdbc_jtds";
+    public static final String DRIVER_AZURE = "azure";
+    public static final String DRIVER_AZURE_GENERIC = "mssql_jdbc_azure";
+    public static final String DRIVER_BABELFISH = "babelfish";
     public static final String DRIVER_MS = "mssql_jdbc_ms";
 
     public static final String HANDLER_SSL = "mssql_ssl";

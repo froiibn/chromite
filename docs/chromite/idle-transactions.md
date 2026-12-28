@@ -139,7 +139,7 @@ DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 
   `sys.dm_exec_sessions` 행은 보이지만(트랜잭션 수, 격리 수준) 잠금 힌트를 알 수 없다. 그래서 트랜잭션 수·명시적·중단만 DB가 답하고, 수동 커밋의 암시적
   트랜잭션(수 1)은 "권한 없음"으로 답해 문장 분류로 간다(DML·잠금 힌트 → 열림, 일반 SELECT → 확인할 수 없음). 확인할 수 없음을 없애려면 로그인에
   `GRANT VIEW SERVER STATE`(2022: `VIEW SERVER PERFORMANCE STATE`)를 준다.
-- Sybase·Babelfish·Fabric(같은 방언 계열)은 이 함수·뷰가 없어 묻지 않는다(문장 분류).
+- Sybase·Babelfish·Fabric(같은 방언 계열)은 이 함수·뷰가 없어 묻지 않는다(문장 분류). Babelfish와 Fabric은 서버의 답으로 안다([sqlserver-server-kind.md](sqlserver-server-kind.md)).
 
 #### PostgreSQL
 

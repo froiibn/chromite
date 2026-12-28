@@ -20,7 +20,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
-import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.DBPStatefulObject;
@@ -57,6 +56,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
+ * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerAgent implements DBSObject, DBPRefreshableObject, DBPStatefulObject {
 
@@ -110,7 +110,7 @@ public class SQLServerAgent implements DBSObject, DBPRefreshableObject, DBPState
      * False for servers without SQL Server Agent at all (Azure SQL Database, Synapse, Babelfish): no node is shown.
      */
     public boolean isAvailable() {
-        if (SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver()) || dataSource.isSynapseDatabase()) {
+        if (dataSource.isBabelfish() || dataSource.isSynapseDatabase()) {
             return false;
         }
         return engineEdition != EDITION_AZURE_DATABASE && engineEdition != EDITION_SYNAPSE && engineEdition != EDITION_SYNAPSE_SERVERLESS;
@@ -120,7 +120,7 @@ public class SQLServerAgent implements DBSObject, DBPRefreshableObject, DBPState
      * Reads the engine edition and the agent service state.
      */
     public void readState(@NotNull DBRProgressMonitor monitor) {
-        if (SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver())) {
+        if (dataSource.isBabelfish()) {
             state = ServiceState.NOT_SUPPORTED;
             return;
         }

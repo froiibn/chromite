@@ -25,7 +25,6 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
-import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectLookupCache;
 
 import java.sql.SQLException;
@@ -39,6 +38,7 @@ import java.sql.SQLException;
  * 변경 이력:
  * - 2026-12-20 한 속성 조회를 이름으로 거름(새로 고친 속성이 첫 속성의 이름·값으로 바뀌던 것, 결함 518,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-28 Chromite: 맞을 수 없던 Babelfish 확인을 지움(그 드라이버의 데이터 소스는 늘 {@link SQLServerDataSource}다) (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerExtendedPropertyCache extends JDBCObjectLookupCache<SQLServerExtendedPropertyOwner, SQLServerExtendedProperty> {
     @NotNull
@@ -77,10 +77,7 @@ public class SQLServerExtendedPropertyCache extends JDBCObjectLookupCache<SQLSer
     }
 
     private boolean isSupportVariantProperty(@NotNull JDBCSession session) {
-        JDBCDataSource dataSource = session.getDataSource();
-        if (dataSource instanceof SQLServerDataSource sqlServerDataSource) {
-            return !sqlServerDataSource.isDataWarehouseServer(session.getProgressMonitor());
-        }
-        return !SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver());
+        return !(session.getDataSource() instanceof SQLServerDataSource dataSource)
+            || !dataSource.isDataWarehouseServer(session.getProgressMonitor());
     }
 }

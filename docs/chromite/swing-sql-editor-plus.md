@@ -428,7 +428,8 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
   ("실제 실행 계획은 SQL Server, Oracle, Altibase 연결에서 쓸 수 있습니다. 이 연결에서는 계획을 보려면 문장을 한 번 더 실행해야 합니다.").
   2026-11-12부터 연결 전에 드라이버로 판단해 처음부터 꺼진다(아래 "실제 계획이 없는 DB는 토글을 처음부터 끔"). 전에는 연결된 뒤에야 알아 연결 전에 켤 수 있었다.
   어댑터가 없는 서버의 창은 토글이 켜져 있었어도 실행할 때 계획을 구하지 않는다.
-- SQL Server 연결이라도 Babelfish는 어댑터가 없다(`SQLServerQueryPlanner.isSupported`, 2026-11-12에 `SQLServerDataSource.getAdapter`에서 옮김).
+- SQL Server 연결이라도 Babelfish는 어댑터가 없다(`SQLServerQueryPlanner.isSupported`, 2026-11-12에 `SQLServerDataSource.getAdapter`에서 옮김). 연결한 뒤에는
+  서버의 답도 본다([sqlserver-server-kind.md](sqlserver-server-kind.md)).
 
 #### 확인 (2026-11-08)
 

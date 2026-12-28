@@ -57,6 +57,7 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 통계를 스키마·테이블 이름으로 읽음(일반 SQL Server 모델과 같은 문장). 문장이 테이블마다 한 행을 돌려주어 파티션된
  *   테이블과 필터 인덱스가 있는 테이블의 행 수·크기가 한 파티션·인덱스의 값이 아니라 테이블 전체다 (결함 620, docs/chromite/model-fixes.md
  *   "일반 SQL Server 모델의 테이블 통계")
+ * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerTable extends SQLServerTableBase
         implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable {
@@ -213,7 +214,7 @@ public class SQLServerTable extends SQLServerTableBase
         if (result != null) {
             return result;
         }
-        if (SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver()) || getDataSource().isSynapseDatabase()) {
+        if (getDataSource().isBabelfish() || getDataSource().isSynapseDatabase()) {
             result = Map.of();
             dataSpaces = result;
             return result;
@@ -267,7 +268,7 @@ public class SQLServerTable extends SQLServerTableBase
             return lobDataSpace;
         }
         DataSpace result = null;
-        if (!SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver()) && !getDataSource().isSynapseDatabase()) {
+        if (!getDataSource().isBabelfish() && !getDataSource().isSynapseDatabase()) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read table LOB data space")) {
                 try (JDBCPreparedStatement dbStat = session.prepareStatement(
                     "SELECT ds.type, QUOTENAME(ds.name) AS clause\n" +
@@ -333,7 +334,7 @@ public class SQLServerTable extends SQLServerTableBase
         if (monitor == null || monitor.isForceCacheUsage() || hasStatistics()) {
             return;
         }
-        if (SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver())) {
+        if (getDataSource().isBabelfish()) {
             setDefaultTableStats();
             return;
         }

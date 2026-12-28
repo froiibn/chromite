@@ -79,6 +79,7 @@ import java.util.TreeSet;
 *   docs/chromite/mssql-schema-ddl.md "설명")
 * - 2026-12-20 파일 그룹·파일 목록이 설명(MS_Description, class 20·22)을 함께 읽음({@link #getFilegroupQuery}, {@link #getDatabaseFileQuery})
 *   (작업 593, docs/chromite/mssql-storage.md)
+* - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
 */
 public class SQLServerDatabase
     implements
@@ -684,7 +685,7 @@ public class SQLServerDatabase
                 sql.append("DISTINCT ");
             }
             sql.append("s.*,ep.value as description FROM ");
-            if (SQLServerUtils.isDriverBabelfish(dataSource.getContainer().getDriver())) {
+            if (dataSource.isBabelfish()) {
                 sql.append("(SELECT CAST(ext.orig_name AS sysname) AS name, base.oid AS schema_id, base.nspowner AS principal_id FROM pg_namespace base JOIN babelfish_namespace_ext ext ON base.nspname = ext.nspname JOIN babelfish_sysdatabases dbs ON dbs.dbid = ext.dbid WHERE dbs.name = '" + SQLUtils.escapeString(dataSource, owner.getName()) + "') AS s");
             }
             else {

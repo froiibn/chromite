@@ -55,6 +55,8 @@ import java.sql.SQLException;
  *   (docs/chromite/swing-sql-editor-session-ui.md "다시 연결 뒤의 DB")
  * - 2026-11-25 대체 읽기는 이름만 읽고 DB 목록을 다시 읽지 않음. 세션을 다시 여는 길은 인스턴스의 배타 잠금 아래라 목록 읽기가
  *   목록을 쥔 채 그 잠금을 기다리는 스레드와 서로 기다릴 수 있다(#165·#350과 같은 모양)
+ * - 2026-12-28 Chromite: {@link #refreshDefaults}: 첫 세션에서 서버의 종류를 먼저 묻고, Babelfish의 쿼리는 그 답으로 고름
+ *   (작업 954, docs/chromite/sqlserver-server-kind.md)
  */
 public class SQLServerExecutionContext extends JDBCExecutionContext implements DBCExecutionContextDefaults<SQLServerDatabase, SQLServerSchema> {
     private static final Log log = Log.getLog(SQLServerExecutionContext.class);
@@ -242,10 +244,11 @@ public class SQLServerExecutionContext extends JDBCExecutionContext implements D
         try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Query active schema and database")) {
             String currentDatabase = null;
             String currentSchema = null;
+            getDataSource().readServerProperties(session);
             try {
                 try (JDBCStatement dbStat = session.createStatement()) {
                     String query = "SELECT db_name(), schema_name(), original_login()";
-                    if (SQLServerUtils.isDriverBabelfish(session.getDataSource().getContainer().getDriver())) {
+                    if (getDataSource().isBabelfish()) {
                         query = "SELECT db_name(), s.name AS schema_name, session_user AS original_login FROM sys.schemas s";
                     } else if (SQLServerUtils.isDriverAzure(session.getDataSource().getContainer().getDriver())) {
                         query = "SELECT db_name(), schema_name(), CURRENT_USER AS original_login";
