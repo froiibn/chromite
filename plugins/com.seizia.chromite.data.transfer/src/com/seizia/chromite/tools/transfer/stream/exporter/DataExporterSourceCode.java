@@ -40,6 +40,7 @@ import java.io.PrintWriter;
 import java.io.Reader;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAccessor;
 import java.util.Date;
 import java.util.Map;
 
@@ -47,6 +48,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-28 Chromite: java.util.Date에 없는 시각도 ISO 형식으로 씀 (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 Chromite: LocalTime(PostgreSQL time)도 소수 초의 모든 자리를 ISO 형식으로 씀 (작업 1009, docs/chromite/exact-times.md)
+ * - 2026-12-28 Chromite: 오프셋이 있는 시각도 소수 초의 모든 자리를 씀 (작업 1025, docs/chromite/exact-times.md)
  */
 public class DataExporterSourceCode extends StreamExporterAbstract implements IDocumentDataExporter {
 
@@ -168,6 +170,8 @@ public class DataExporterSourceCode extends StreamExporterAbstract implements ID
                     writeTextCell(DateTimeFormatter.ISO_LOCAL_TIME.format(time));
                 } else if (formatDateISO && isMissingTime(cellValue)) {
                     writeTextCell(formatMissingTime(cellValue));
+                } else if (formatDateISO && cellValue instanceof TemporalAccessor time) {
+                    writeTextCell(getExactDisplayString(column, time));
                 } else {
                     writeTextCell(super.getValueDisplayString(column, cellValue));
                 }
