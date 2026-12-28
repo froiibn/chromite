@@ -161,7 +161,7 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
   같은 빈틈이 모든 드라이버(PostgreSQL·MySQL/MariaDB·Oracle 열 관리자도 `DBEObjectRenamer`)와 키·인덱스·테이블 이름에 있었다.
 - **고친 것(`TableDesignSession`):** 저장된 객체의 이름 속성이고 관리자가 `DBEObjectRenamer`이며 `canRenameObject`이면 편집할 수 있고(`isEditable`),
   값은 `renameObject`로 같은 명령 묶음에 넣는다(`setValue`, 새 객체 이름과 같은 대소문자 변환기를 거침). 스크립트는 드라이버의 이름 바꾸기 문장이다:
-  SQL Server `sp_rename … 'COLUMN'`/`'OBJECT'`, PostgreSQL `RENAME COLUMN`, MariaDB `CHANGE`.
+  SQL Server `sp_rename … 'COLUMN'`/`'OBJECT'`, PostgreSQL과 MariaDB(10.5부터) `RENAME COLUMN`, MySQL `CHANGE`.
 - **모델 결함 1(`SQLObjectEditor.ObjectRenameCommand.merge`):** 명령 대기열을 다시 만들 때 합친 이름 바꾸기 명령을 새로 만들면서 옛 이름을 객체에서 읽었는데,
   객체는 명령을 넣을 때 이미 새 이름으로 바뀌어 있어 옛 이름 = 새 이름이 되어 문장이 빠졌다(다른 칸을 고친 뒤의 스크립트·저장). 첫 명령의 옛 이름을 이어받게 고쳤다.
   탐색기 Rename처럼 바로 저장하는 경로는 대기열을 한 번만 만들어 드러나지 않았다.
@@ -891,3 +891,4 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
   디자이너에만"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 저장과 스크립트, 탐색기의 Rename, 결과 표의 저장.
 - 2026-12-29 Oracle `TIMESTAMP(n)` 열의 다른 속성을 바꿀 때 자릿수를 지킴(작업 1143, [swing-data-transfer.md](swing-data-transfer.md) "Oracle의 자릿수가 이름 안에 있는
   형식"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 MariaDB 열을 바꿀 때 열의 CHECK를 지킴(작업 1149, [mariadb-column-check.md](mariadb-column-check.md)). 회귀 테스트는 실행하지 않았다.
