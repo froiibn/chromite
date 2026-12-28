@@ -48,6 +48,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 public class AIChatSessionSaveTest extends ChromiteUnitTest {
+    // Only for steps that must come. Nearly all of the longest one goes into making the static mock of DBWorkbench, and while
+    // other builds ran it has taken more than 5 seconds
+    private static final long WAIT_SECONDS = 60;
+
     @Test
     public void serializesSavesAndTakesTheLatestMessageSnapshot() throws Exception {
         AIChatStorage storage = Mockito.mock(AIChatStorage.class);
@@ -61,7 +65,7 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
             histories.add(invocation.getArgument(1));
             if (histories.size() == 1) {
                 firstSaveEntered.countDown();
-                Assertions.assertTrue(releaseFirstSave.await(5, TimeUnit.SECONDS));
+                Assertions.assertTrue(releaseFirstSave.await(WAIT_SECONDS, TimeUnit.SECONDS));
             }
             return null;
         }).when(storage).saveConversation(Mockito.eq("session"), Mockito.any());
@@ -72,18 +76,18 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
         Thread secondThread = new Thread(secondSave);
         firstThread.start();
         try {
-            Assertions.assertTrue(firstSaveEntered.await(5, TimeUnit.SECONDS));
+            Assertions.assertTrue(firstSaveEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
             secondThread.start();
             awaitBlockedOrCompleted(secondThread, secondSave);
             Assertions.assertFalse(secondSave.isDone(), "The second save must wait for the first storage write");
             conversation.addMessage(AIMessage.userMessage("Second"));
         } finally {
             releaseFirstSave.countDown();
-            firstThread.join(5000);
-            secondThread.join(5000);
+            firstThread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+            secondThread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
         }
-        firstSave.get(5, TimeUnit.SECONDS);
-        secondSave.get(5, TimeUnit.SECONDS);
+        firstSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        secondSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
         Assertions.assertEquals(List.of(1, 2), histories.stream().map(history -> history.getMessages().size()).toList());
         Assertions.assertEquals(List.of(0, 1), histories.getLast().getMessages().stream().map(message -> message.id()).toList());
     }
@@ -120,7 +124,7 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
         Mockito.when(conversation.getPromptGenerator().configureDatabaseContext(Mockito.any(AIDatabaseContext.Builder.class)))
             .thenAnswer(invocation -> {
                 contextPrepared.countDown();
-                Assertions.assertTrue(releaseContext.await(5, TimeUnit.SECONDS));
+                Assertions.assertTrue(releaseContext.await(WAIT_SECONDS, TimeUnit.SECONDS));
                 return invocation.getArgument(0);
             });
 
@@ -131,7 +135,7 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
             histories.add(invocation.getArgument(1));
             if (histories.size() == 1) {
                 settingsSaveEntered.countDown();
-                Assertions.assertTrue(releaseSettingsSave.await(5, TimeUnit.SECONDS));
+                Assertions.assertTrue(releaseSettingsSave.await(WAIT_SECONDS, TimeUnit.SECONDS));
             }
             return null;
         }).when(storage).saveConversation(Mockito.eq("session"), Mockito.any());
@@ -151,13 +155,13 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
         completionThread.start();
         try {
             // pause completion after its image-loading lock so the test reaches the separate context-save path
-            boolean prepared = contextPrepared.await(5, TimeUnit.SECONDS);
+            boolean prepared = contextPrepared.await(WAIT_SECONDS, TimeUnit.SECONDS);
             if (!prepared && completion.isDone()) {
-                completion.get(5, TimeUnit.SECONDS);
+                completion.get(WAIT_SECONDS, TimeUnit.SECONDS);
             }
             Assertions.assertTrue(prepared, "Completion must prepare its database context");
             settingsThread.start();
-            Assertions.assertTrue(settingsSaveEntered.await(5, TimeUnit.SECONDS));
+            Assertions.assertTrue(settingsSaveEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
             conversation.addMessage(AIMessage.userMessage("Second"));
             releaseContext.countDown();
             Assertions.assertThrows(TimeoutException.class, () -> completion.get(1, TimeUnit.SECONDS));
@@ -165,11 +169,11 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
         } finally {
             releaseContext.countDown();
             releaseSettingsSave.countDown();
-            completionThread.join(5000);
-            settingsThread.join(5000);
+            completionThread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+            settingsThread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
         }
-        settingsSave.get(5, TimeUnit.SECONDS);
-        completion.get(5, TimeUnit.SECONDS);
+        settingsSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        completion.get(WAIT_SECONDS, TimeUnit.SECONDS);
         Assertions.assertEquals(List.of(1, 2), histories.stream().map(history -> history.getMessages().size()).toList());
         Assertions.assertEquals(1, histories.getLast().getContext().getObjects().size());
         Mockito.verify(assistant).generateTextStream(Mockito.any(), Mockito.eq(session), Mockito.eq(conversation),
@@ -188,10 +192,10 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
             // cloudbeaver waits for the save job while holding the conversation monitor
             synchronized (conversation) {
                 saveThread.start();
-                save.get(2, TimeUnit.SECONDS);
+                save.get(WAIT_SECONDS, TimeUnit.SECONDS);
             }
         } finally {
-            saveThread.join(5000);
+            saveThread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
         }
         Mockito.verify(storage).saveConversation(Mockito.eq("session"), Mockito.any());
     }
@@ -208,7 +212,7 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
             QMAIConversationHistory history = invocation.getArgument(1);
             if (history.getId().equals(first.getId().toString())) {
                 firstSaveEntered.countDown();
-                Assertions.assertTrue(releaseFirstSave.await(5, TimeUnit.SECONDS));
+                Assertions.assertTrue(releaseFirstSave.await(WAIT_SECONDS, TimeUnit.SECONDS));
             }
             return null;
         }).when(storage).saveConversation(Mockito.eq("session"), Mockito.any());
@@ -219,16 +223,16 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
         Thread secondThread = new Thread(secondSave);
         firstThread.start();
         try {
-            Assertions.assertTrue(firstSaveEntered.await(5, TimeUnit.SECONDS));
+            Assertions.assertTrue(firstSaveEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
             secondThread.start();
-            secondSave.get(5, TimeUnit.SECONDS);
+            secondSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
             Assertions.assertFalse(firstSave.isDone());
         } finally {
             releaseFirstSave.countDown();
-            firstThread.join(5000);
-            secondThread.join(5000);
+            firstThread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+            secondThread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
         }
-        firstSave.get(5, TimeUnit.SECONDS);
+        firstSave.get(WAIT_SECONDS, TimeUnit.SECONDS);
     }
 
     @Test
@@ -246,7 +250,7 @@ public class AIChatSessionSaveTest extends ChromiteUnitTest {
     }
 
     private static void awaitBlockedOrCompleted(@NotNull Thread thread, @NotNull FutureTask<Void> task) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         while (thread.getState() != Thread.State.BLOCKED && !task.isDone()) {
             Assertions.assertTrue(System.nanoTime() < deadline, "The second save did not reach storage");
             Thread.sleep(1);
