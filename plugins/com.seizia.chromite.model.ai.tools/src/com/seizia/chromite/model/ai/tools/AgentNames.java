@@ -24,7 +24,9 @@ import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -34,11 +36,13 @@ import java.util.regex.Pattern;
  * Object names given by the model: splitting {@code db.schema.table}, case of unquoted names, quoting for SQL.
  *
  * 설계: 이름 부분의 뜻은 DB마다 다르다. 두 부분이면 MySQL/MariaDB는 {@code db.table}(카탈로그), 나머지는 {@code schema.table}.
- * 한 부분이면 연결의 현재 스키마(MySQL은 현재 DB)를 쓴다. 따옴표 없는 이름은 드라이버가 알려 준 저장 규칙(대문자: Oracle, 소문자: PostgreSQL)으로
+ * 한 부분이면 세션의 현재 스키마(MySQL은 현재 DB)를 쓴다. MySQL·MariaDB의 현재 DB는 드라이버가 아니라 서버에 묻는다({@link #currentDatabase}). 따옴표 없는 이름은 드라이버가 알려 준 저장 규칙(대문자: Oracle, 소문자: PostgreSQL)으로
  * 바꾼다. SQL에 넣을 때는 드라이버 방언으로 따옴표를 붙여({@link DBUtils#getQuotedIdentifier}) 주입을 막는다.
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
+ * - 2026-12-29 MySQL·MariaDB의 현재 DB를 서버에 물음. MySQL 드라이버가 기억하던 DB의 테이블을 쓰고 지웠다. DB를 정할 수 없는 이름은 거절함
+ *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  */
 public final class AgentNames {
 
@@ -74,7 +78,9 @@ public final class AgentNames {
     }
 
     /**
-     * Splits a name and fills the default schema (or MySQL database) of the connection.
+     * Splits a name and fills the current schema (or MySQL database) of the session.
+     *
+     * @throws AIToolArgumentException also when the name needs a database and the session is in none
      */
     @NotNull
     public static QName resolve(@NotNull Connection connection, @NotNull DbFamily family, @NotNull String text)
@@ -88,7 +94,7 @@ public final class AgentNames {
         for (String part : parts) {
             normalized.add(normalize(meta, part));
         }
-        boolean catalogNames = family == DbFamily.MYSQL || family == DbFamily.MARIADB;
+        boolean catalogNames = isMySQL(family);
         String name = normalized.getLast();
         String catalog = null;
         String schema = null;
@@ -102,11 +108,46 @@ public final class AgentNames {
                 schema = normalized.get(0);
             }
         } else if (catalogNames) {
-            catalog = connection.getCatalog();
+            catalog = requireDatabase(connection, family);
         } else {
             schema = currentSchema(connection);
         }
         return new QName(catalog, schema, name);
+    }
+
+    /**
+     * Whether a name's qualifier is a database there: the server has no schemas.
+     */
+    static boolean isMySQL(@NotNull DbFamily family) {
+        return family == DbFamily.MYSQL || family == DbFamily.MARIADB;
+    }
+
+    /**
+     * The database the session is in, or null for none. MySQL and MariaDB are asked: Connector/J answers with the database it
+     * was told, and it does not notice a {@code USE} sent as a statement, which is how the model and the user's scripts
+     * change it.
+     */
+    @Nullable
+    static String currentDatabase(@NotNull Connection connection, @NotNull DbFamily family) throws SQLException {
+        if (!isMySQL(family)) {
+            return connection.getCatalog();
+        }
+        try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SELECT DATABASE()")) {
+            return rs.next() ? rs.getString(1) : null;
+        }
+    }
+
+    /**
+     * {@link #currentDatabase} for a call that can't work without one: on MySQL and MariaDB a session can be in none.
+     */
+    @Nullable
+    static String requireDatabase(@NotNull Connection connection, @NotNull DbFamily family) throws SQLException, AIToolArgumentException {
+        String database = currentDatabase(connection, family);
+        if (database == null && isMySQL(family)) {
+            throw new AIToolArgumentException("Refused, nothing ran: the call names no database and the connection has no default one. " +
+                "Pass the database argument, or call setCurrentDatabase.");
+        }
+        return database;
     }
 
     @Nullable

@@ -132,7 +132,7 @@ final class MySQLWriteCheck implements AutoCloseable {
                 "LEFT JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ? " +
                 "LEFT JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE")
         ) {
-            statement.setString(1, table.catalog() != null ? table.catalog() : connection.getCatalog());
+            statement.setString(1, table.catalog());
             statement.setString(2, table.name());
             try (ResultSet rs = statement.executeQuery()) {
                 rs.next();

@@ -3946,7 +3946,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 ### 원인
 
 - DB: `AgentSql.open`(고치기 전 809–823행)은 공유 세션이면 그 인스턴스의 기본 문맥을 쓰고, DB를 바꾸는 것은 격리 문맥일 때만이다. SQL Server·MySQL처럼
-  인스턴스가 하나인 연결에서 `database`는 문맥을 고르는 데 쓰이지 않아 지금 DB에서 실행됐다. 메타데이터 도구도 `connection.getCatalog()`(지금 DB)를 읽는다.
+  인스턴스가 하나인 연결에서 `database`는 문맥을 고르는 데 쓰이지 않아 지금 DB에서 실행됐다. 메타데이터 도구도 지금 DB를 읽는다.
 - 스키마: `AgentSql.acquire`(고치기 전 778행)가 문맥과 상관없이 `applySchema`를 불러, 스키마를 바꿀 수 있는 DB(PostgreSQL)에서는 공유 세션의 기본 스키마를
   `DBExecUtils.setExecutionContextDefaults`로 바꿨다. 스키마를 바꿀 수 없는 DB(SQL Server, MySQL)에서는 조용히 건너뛰었다.
 - `setCurrentDatabase`는 값을 저장하고 `getCurrentDatabase`를 돌려줄 뿐 그 값이 쓰이는지 보지 않았다.
@@ -3964,7 +3964,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 ### 고친 것
 
 규칙은 모든 도구가 지나는 `AgentSql.run` 한 곳에 있다. 공유 세션이면 작업 전에 `refuseSharedSessionSwitch`가 그 호출이 쓸 DB(호출의 `database`, 없으면
-저장된 에이전트 기본값)와 스키마(에이전트 기본값)를 세션의 지금 값과 비교한다. 지금 값은 드라이버에 묻는다(`Connection.getCatalog()`·`getSchema()`, 못 하면 문맥이 마지막에
+저장된 에이전트 기본값)와 스키마(에이전트 기본값)를 세션의 지금 값과 비교한다. MySQL·MariaDB의 지금 DB는 서버에 묻는다(아래 "호출의 DB와 드라이버"). 그 밖의 값은 드라이버에 묻는다(`Connection.getCatalog()`·`getSchema()`, 못 하면 문맥이 마지막에
 읽은 값). DB 이름은 똑같으면 통과하고, 대소문자만 다르면 격리 경로와 같은 찾기(`DBExecUtils.findDefaultObject`)로 찾은 DB의 이름이
 세션의 지금 DB와 똑같을 때만 통과한다(`isSessionDatabase`, 검토 후속). 이름이 대소문자를 가리는 서버(MySQL `lower_case_table_names=0`, 대소문자를 가리는 SQL Server
 데이터 정렬, 따옴표 친 PostgreSQL 이름)에서 `Sales`와 `sales`는 다른 DB라, 전처럼 대소문자를 무시하면 다른 DB에서 실행하고 그 DB인 것처럼 답했다. 스키마도 같은 규칙으로
@@ -4914,7 +4914,37 @@ Oracle은 인자가 없는 함수를 괄호 없이 부르고(`f`, `pkg.f`, `sche
 - MySQL·MariaDB·Oracle의 암묵적 커밋 질문(위 "트랜잭션 안전")은 다른 세션의 트랜잭션도 목록에 넣는다. 다른 DB를 정한 DDL은 그것을 커밋하지 않지만, 덜 묻는 것보다 낫다고 보아 그대로 둔다.
 - 단일 연결은 전과 같다. 세션이 하나뿐이다.
 
+## 호출의 DB와 드라이버 (작업 1216, 2026-12-29)
+
+MySQL 드라이버(Connector/J)의 `Connection.getCatalog()`는 드라이버가 기억하는 DB다. 문장으로 보낸 `USE`는 모른다. Chromite는 세션의 DB를 `USE` 문장으로 바꾸고, 사용자의 스크립트도 그렇게 한다.
+26.5.0까지 도구는 DB 없이 적은 이름을 드라이버가 기억하는 DB로 채웠다. 그래서 세션은 부탁받은 DB에 있는데 문장은 연결의 기본 DB를 가리켰고, 도구는 성공이라고 답했다.
+MySQL 드라이버로 연결한 MySQL과 MariaDB가 그렇다. MariaDB 드라이버는 `USE`를 알아채서 맞았다.
+
+기본 DB가 A인 연결에서 `database`(또는 `setCurrentDatabase`)로 B를 정한 호출:
+
+| 도구 | 26.5.0까지 | 지금 |
+| --- | --- | --- |
+| `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`(원본과 대상) | A의 테이블을 읽고 씀 | B |
+| `changeSchema`(`dropTable`도), `previewDdl` | A의 객체를 만들고 바꾸고 지움. 확인 요청에도 A로 보임 | B |
+| `sampleRows`, `countRows`, `profileColumns`, `describeTable`, `getObjectDdl`, `listTables`, `listSchemas`, `listRoutines`, `searchObjects`, `exportData`의 `table` | A를 읽음 | B |
+| 문장을 그대로 보내는 도구(`runSql`, `runReadOnlySql`, `runScript`, `explainQuery` 등) | B | B |
+| 공유 세션에서 사용자가 `USE B`를 한 뒤 A를 정한 호출 | 통과. `runSql`은 B에 씀 | 거절. 세션이 B에 있다고 말함 |
+| 같은 때 B를 정한 호출 | 세션이 A에 있다며 거절 | B |
+| 기본 DB가 없는 연결, DB를 정하지 않은 호출 | 문법 오류나 빈 목록 | 실행하기 전에 거절 |
+
+- **한 자리에서 정한다**(`AgentNames.currentDatabase`): MySQL·MariaDB는 `SELECT DATABASE()`로 서버에 묻고, 나머지는 드라이버에 묻는다. 이름을 채우는 `AgentNames.resolve`와 목록 도구가 모두 이것을 쓴다.
+  값 검사(`MySQLWriteCheck`), FLOAT 키 찾기, 열 형식 바꾸기의 행 검사는 채운 이름을 그대로 받으므로 쓰는 테이블과 같은 테이블을 본다. DB를 적은 이름은 묻지 않는다.
+- **서버의 답이 이긴다**(`AgentSql.checkDatabase`): 전에는 서버의 답이 다르더라도 드라이버의 답이 같으면 통과했다. 그 갈래는 일반 드라이버를 위한 것이었다. 세션을 문장으로 물어보는 일반 연결은 스키마 이름을 DB 이름으로
+  알리거나 DB를 모를 수 있다. 그래서 이제 드라이버에는 모델이 DB를 모르거나 모델의 이름이 세션의 스키마일 때만 묻는다.
+- 대소문자만 다른 이름은 전처럼 모델이 같은 DB로 찾을 때만 같다(`isSame`, `isSessionDatabase`).
+- **답을 받지 못하면 거절한다.** 기억한 이름으로 짐작하지 않는다.
+- 사용자의 세션은 바꾸지 않는다. 드라이버의 기억을 맞추려고 `setCatalog`를 부르는 방법은 쓰지 않았다. 공유 세션에서 `USE`를 보내게 된다.
+- 비용: DB 없이 적은 이름마다 서버에 한 번 더 묻는다. 테이블을 읽지 않는 문장이다.
+- 확인하지 못함(서버 없음): Netezza, Cloudflare D1과 일반 드라이버의 다른 제품. 이 제품들의 지금 DB는 전처럼 드라이버가 말한다.
+
 ## 변경 이력
+- 2026-12-29 작업 1216(`chromite/task-1216-agent-database`): MySQL 드라이버에서 도구가 호출이 정한 DB가 아니라 드라이버가 기억하던 DB의 테이블을 쓰고 지우던 것을 고침(위 "호출의 DB와 드라이버"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 이름을 받는 에이전트 도구 모두, `setCurrentDatabase`, `getCurrentDatabase`, 단일 연결 연결의 에이전트 호출.
 - 2026-12-29 작업 1158(`chromite/task-1158-call-session`): 기본 DB나 기본 스키마를 이름으로 정한 호출도 같은 세션을 쓰고, 결과는 그 호출이 쓴 세션의 트랜잭션을 말함(위 "호출이 쓰는 세션"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 에이전트 도구가 세션을 고르는 모든 호출.
 - 2026-12-29 작업 1116(`chromite/task-1116-agent-reads-in-transaction`): 읽기 도구가 에이전트의 열린 트랜잭션을 중단시키거나 그 안에 쓰지 않음. 트랜잭션이 없어졌으면 결과가 말하고 다음 쓰기와 커밋을 거절함(위 "열린 트랜잭션 안의 읽기").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션이 열려 있을 때의 읽기 도구 모두, 쓰기 도구, 라이브러리 쿼리, `commitTransaction`, `rollbackTransaction`, `getTransactionStatus`.

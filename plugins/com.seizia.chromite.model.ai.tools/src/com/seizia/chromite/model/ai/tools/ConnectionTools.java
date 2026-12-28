@@ -106,6 +106,8 @@ import java.util.Map;
  *   docs/chromite/ai-agent.md "연결이 끊긴 호출")
  * - 2026-12-29 이미 없어진 트랜잭션을 commitTransaction은 거절하고 rollbackTransaction은 되돌릴 것이 없었다고 답함. getTransactionStatus는
  *   PostgreSQL이 중단한 트랜잭션과 없어진 트랜잭션을 말함 (작업 1116, docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
+ * - 2026-12-29 getCurrentDatabase가 에이전트 세션의 DB를 {@link AgentNames#currentDatabase}로 물음
+ *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  */
 public class ConnectionTools extends AgentTool implements AIToolTransactionGuard {
 
@@ -233,7 +235,7 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         JsonObject json = new JsonObject();
         String[] agent = AgentSql.run(context.getMonitor(), container, null, AgentSql.Mode.METADATA, (connection, runner) ->
-            new String[] {connection.getCatalog(), safeSchema(connection)});
+            new String[] {AgentNames.currentDatabase(connection, DbFamily.of(container)), safeSchema(connection)});
         json.addProperty("agentDatabase", agent[0]);
         json.addProperty("agentSchema", agent[1]);
         DBCExecutionContext main = DBUtils.getDefaultContext(dataSource.getDefaultInstance(), false);
