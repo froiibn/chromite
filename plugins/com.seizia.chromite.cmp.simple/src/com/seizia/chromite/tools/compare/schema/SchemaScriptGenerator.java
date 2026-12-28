@@ -281,6 +281,8 @@ import java.util.regex.Pattern;
  *   (작업 1048, docs/chromite/schema-compare.md "대상에 없는 외래 키 규칙")
  * - 2026-12-28 다른 종류의 DB로 가는 인덱스에서 포함 열을 키 열로 쓰지 않음: 유니크 인덱스가 원본이 거절하는 행을 받았다 (작업 1053,
  *   docs/chromite/schema-compare.md "인덱스의 포함 열")
+ * - 2026-12-28 다른 종류의 DB가 인덱스를 만들 수 없는 형식({@link #TYPES_NOT_INDEXABLE})의 키와 인덱스는 만들지 않고 주석을 씀. 키가 없는 열에는
+ *   MySQL의 AUTO_INCREMENT도 쓰지 않음: 서버가 거절했다 (작업 1040, docs/chromite/schema-compare.md "인덱스를 만들 수 없는 형식")
  */
 public final class SchemaScriptGenerator {
 
@@ -314,10 +316,31 @@ public final class SchemaScriptGenerator {
      * to an empty table.
      */
     static final String DIALECT_SQLITE = "sqlite"; //$NON-NLS-1$
+    /**
+     * MySQL and MariaDB.
+     */
+    private static final String DIALECT_MYSQL = "mysql"; //$NON-NLS-1$
+    private static final String DIALECT_ORACLE = "oracle"; //$NON-NLS-1$
+    /**
+     * The types whose columns a database refuses in every key and index, as its servers answered, by SQL dialect. A type that
+     * only a special index takes (XML, spatial) is one: the script makes ordinary indexes between database types. The
+     * largest key a server takes (MySQL 3072 bytes) is not checked.
+     */
+    private static final Map<String, Set<String>> TYPES_NOT_INDEXABLE = Map.of(
+        "sqlserver", Set.of("text", "ntext", "image", "xml", "geography", "geometry"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        DIALECT_MYSQL, Set.of("tinytext", "text", "mediumtext", "longtext", "tinyblob", "blob", "mediumblob", "longblob", "json"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+        DIALECT_ORACLE, Set.of("clob", "nclob", "blob", "bfile", "long", "long raw", "json", "xmltype", "sdo_geometry"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+        "postgresql", Set.of("json", "xml", "point", "line", "lseg", "box", "path", "polygon", "circle", "xid", "jsonpath")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
+    /**
+     * The end of SQL Server's types without a length: {@code nvarchar(MAX)}.
+     */
+    private static final String MODIFIER_MAX = "(max)"; //$NON-NLS-1$
     private static final String SUFFIX_PRIMARY_KEY = "_pk"; //$NON-NLS-1$
     private static final String SUFFIX_UNIQUE_KEY = "_uk"; //$NON-NLS-1$
     private static final String SUFFIX_FOREIGN_KEY = "_fk"; //$NON-NLS-1$
     private static final String CLAUSE_NOT_NULL = "NOT NULL"; //$NON-NLS-1$
+    private static final String CLAUSE_FOREIGN_KEY = "FOREIGN KEY"; //$NON-NLS-1$
+    private static final String CLAUSE_INDEX = "INDEX"; //$NON-NLS-1$
     private static final String CLAUSE_ON_DELETE = " ON DELETE "; //$NON-NLS-1$
     private static final String CLAUSE_ON_UPDATE = " ON UPDATE "; //$NON-NLS-1$
     private static final String CLAUSE_DEFAULT = "DEFAULT"; //$NON-NLS-1$
@@ -496,6 +519,12 @@ public final class SchemaScriptGenerator {
     @Nullable
     private DBSEntity lookupTable;
     private boolean lookupTableMade;
+    /**
+     * The target columns whose type the script changes, with the type they have before, made when first asked for
+     * ({@link #getTypeInTarget}).
+     */
+    @Nullable
+    private Map<DBSObject, String> columnsOfChangedType;
 
     private SchemaScriptGenerator(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         this.monitor = monitor;
@@ -735,21 +764,33 @@ public final class SchemaScriptGenerator {
             case SEQUENCE -> alterSequence((DBSSequence) source, (DBSSequence) target, item);
             case COLUMN -> modifyColumn((DBSEntityAttribute) source, (DBSEntityAttribute) target, item);
             case PRIMARY_KEY -> {
+                if (keepTargetKey(item, noteKeyNotIndexable(getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY, true), addKeys)) {
+                    return;
+                }
                 drop(item.getKind(), target);
                 changeDescription(item, recreated(getKeyPhase((DBSEntityConstraint) source),
                     addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY)));
             }
             case UNIQUE_KEY -> {
+                if (keepTargetKey(item, noteKeyNotIndexable(getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE, true), addKeys)) {
+                    return;
+                }
                 drop(item.getKind(), target);
                 changeDescription(item, recreated(getKeyPhase((DBSEntityConstraint) source),
                     addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE)));
             }
             case FOREIGN_KEY -> {
+                if (keepTargetKey(item, noteForeignKeyNotIndexable(getSourceTable(item), (DBSEntityAssociation) source, true), addForeignKeys)) {
+                    return;
+                }
                 drop(item.getKind(), target);
                 changeDescription(item, recreated(addForeignKeys,
                     addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source)));
             }
             case INDEX -> {
+                if (keepTargetKey(item, noteIndexNotIndexable(getSourceTable(item), (DBSTableIndex) source, true), addIndexes)) {
+                    return;
+                }
                 DBEPersistAction action = addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
                 if (action.getType() == DBEPersistAction.ActionType.COMMENT) {
                     // The target's index stays: without it the table would be left with neither
@@ -762,6 +803,25 @@ public final class SchemaScriptGenerator {
             }
             default -> throw new IllegalStateException("Unexpected item " + item);
         }
+    }
+
+    /**
+     * Leaves the target's key or index as it is when the target can't have the source's: without it the table would be left
+     * with neither.
+     *
+     * @param note says so, null when the target can have the source's
+     */
+    private boolean keepTargetKey(
+        @NotNull SchemaCompareItem item,
+        @Nullable DBEPersistAction note,
+        @NotNull List<DBEPersistAction> phase
+    ) throws DBException {
+        if (note == null) {
+            return false;
+        }
+        phase.add(note);
+        changeDescription(item, null);
+        return true;
     }
 
     /**
@@ -1528,6 +1588,10 @@ public final class SchemaScriptGenerator {
             return;
         }
         if (isUpdatable(property, column)) {
+            if (lacksAutoIncrementKey(sourceColumn, null)) {
+                notes.add(comment(NLS.bind(SchemaCompareMessages.script_auto_increment_no_key, table.getName() + "." + sourceColumn.getName()))); //$NON-NLS-1$
+                return;
+            }
             pending.add(new PendingGeneration(column, property.getId(), value));
         } else {
             properties.setPropertyValue(monitor, column, property, value);
@@ -1691,8 +1755,55 @@ public final class SchemaScriptGenerator {
                 targetColumn.getParentObject().getName() + "." + targetColumn.getName()))); //$NON-NLS-1$
             return;
         }
+        if (Boolean.TRUE.equals(value) && lacksAutoIncrementKey(sourceColumn, targetColumn)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_auto_increment_no_key,
+                targetColumn.getParentObject().getName() + "." + targetColumn.getName()))); //$NON-NLS-1$
+            return;
+        }
         properties.setPropertyValue(monitor, targetColumn, property, value);
         render(context, new HashMap<>(), autoGeneration);
+    }
+
+    /**
+     * Whether MySQL would refuse AUTO_INCREMENT on the column (1075): no key starts with it. Asked for a source of another
+     * database type, which may have an identity without a key, or a key that the script leaves out
+     * ({@link #noteNotIndexable}). The script makes other indexes only after it.
+     *
+     * @param targetColumn the column of an existing table, whose own keys and indexes count too
+     */
+    private boolean lacksAutoIncrementKey(@NotNull DBSEntityAttribute sourceColumn, @Nullable DBSEntityAttribute targetColumn) throws DBException {
+        if (result.isSameDialect() || !DIALECT_MYSQL.equals(targetDataSource.getSQLDialect().getDialectId())) {
+            return false;
+        }
+        DBSEntity sourceTable = sourceColumn.getParentObject();
+        DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, sourceTable);
+        if (primaryKey != null && startsWith(SchemaComparer.getColumnNames(monitor, primaryKey), sourceColumn)
+            && noteKeyNotIndexable(sourceTable, primaryKey, CLAUSE_PRIMARY_KEY, false) == null) {
+            return false;
+        }
+        for (DBSEntityConstraint key : SchemaComparer.getUniqueKeys(monitor, sourceTable)) {
+            if (startsWith(SchemaComparer.getColumnNames(monitor, key), sourceColumn) && noteKeyNotIndexable(sourceTable, key, CLAUSE_UNIQUE, false) == null) {
+                return false;
+            }
+        }
+        if (targetColumn != null) {
+            DBSEntity targetTable = targetColumn.getParentObject();
+            if (startsWith(SchemaComparer.getColumnNames(monitor, SchemaComparer.getPrimaryKey(monitor, targetTable)), targetColumn)) {
+                return false;
+            }
+            if (targetTable instanceof DBSTable table) {
+                for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+                    if (startsWith(SchemaComparer.getColumnNames(monitor, index), targetColumn)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean startsWith(@NotNull List<String> columnNames, @NotNull DBSEntityAttribute column) {
+        return !columnNames.isEmpty() && columnNames.get(0).equals(column.getName());
     }
 
     private void modifyColumn(@NotNull DBSEntityAttribute sourceColumn, @NotNull DBSEntityAttribute targetColumn, @NotNull SchemaCompareItem item) throws DBException {
@@ -1976,28 +2087,163 @@ public final class SchemaScriptGenerator {
      */
     @NotNull
     private String getTargetColumnList(@NotNull DBSEntity sourceTable, @NotNull List<String> sourceColumnNames) throws DBException {
-        DBSEntity targetTable = result.getTargetTable(sourceTable);
-        List<DBSEntityAttribute> targetColumns = targetTable == null ? List.of() : SchemaComparer.getColumns(monitor, targetTable);
         List<String> quoted = new ArrayList<>();
         for (String sourceName : sourceColumnNames) {
-            String name = null;
-            for (DBSEntityAttribute column : targetColumns) {
-                if (column.getName().equals(sourceName)) {
-                    name = column.getName();
-                    break;
-                }
+            DBSEntityAttribute column = getTargetColumn(sourceTable, sourceName);
+            quoted.add(DBUtils.getQuotedIdentifier(targetDataSource, column != null ? column.getName() : names.getTargetName(sourceName)));
+        }
+        return String.join(", ", quoted); //$NON-NLS-1$
+    }
+
+    /**
+     * The column of the matched target table that a source column's name means, or null (a new table, a new column).
+     */
+    @Nullable
+    private DBSEntityAttribute getTargetColumn(@NotNull DBSEntity sourceTable, @NotNull String sourceName) throws DBException {
+        DBSEntity targetTable = result.getTargetTable(sourceTable);
+        if (targetTable == null) {
+            return null;
+        }
+        DBSEntityAttribute found = null;
+        for (DBSEntityAttribute column : SchemaComparer.getColumns(monitor, targetTable)) {
+            if (column.getName().equals(sourceName)) {
+                return column;
             }
-            if (name == null) {
-                for (DBSEntityAttribute column : targetColumns) {
-                    if (column.getName().equalsIgnoreCase(sourceName)) {
-                        name = column.getName();
-                        break;
+            if (found == null && column.getName().equalsIgnoreCase(sourceName)) {
+                found = column;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The comment for a key the target can't have, null for one it can ({@link #noteNotIndexable}).
+     *
+     * @param kept the target's own key stays in its place
+     */
+    @Nullable
+    private DBEPersistAction noteKeyNotIndexable(
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSEntityConstraint key,
+        @NotNull String clause,
+        boolean kept
+    ) throws DBException {
+        List<String> columnNames = SchemaComparer.getColumnNames(monitor, key);
+        boolean primary = CLAUSE_PRIMARY_KEY.equals(clause);
+        return noteNotIndexable(sourceTable, clause, columnNames, getNotIndexableColumns(sourceTable, columnNames, "", !primary), //$NON-NLS-1$
+            kept ? SchemaCompareMessages.script_key_not_indexable_kept
+                : primary ? SchemaCompareMessages.script_primary_key_not_indexable : SchemaCompareMessages.script_key_not_indexable);
+    }
+
+    /**
+     * {@link #noteKeyNotIndexable} for a foreign key: its columns and the referenced ones, as the script leaves out a key of those.
+     */
+    @Nullable
+    private DBEPersistAction noteForeignKeyNotIndexable(@NotNull DBSEntity sourceTable, @NotNull DBSEntityAssociation key, boolean kept) throws DBException {
+        List<String> columnNames = SchemaComparer.getColumnNames(monitor, key);
+        List<String> columns = new ArrayList<>(getNotIndexableColumns(sourceTable, columnNames, "", false)); //$NON-NLS-1$
+        DBSEntity referenced = key.getAssociatedEntity();
+        // A table of another schema stays as it is, and its columns are not compared
+        if (referenced != null && referenced.getParentObject() == result.getSource()) {
+            columns.addAll(getNotIndexableColumns(referenced, SchemaComparer.getReferencedColumnNames(monitor, key), referenced.getName() + ".", false)); //$NON-NLS-1$
+        }
+        return noteNotIndexable(sourceTable, CLAUSE_FOREIGN_KEY, columnNames, columns,
+            kept ? SchemaCompareMessages.script_key_not_indexable_kept : SchemaCompareMessages.script_key_not_indexable);
+    }
+
+    /**
+     * {@link #noteKeyNotIndexable} for an index. Its included columns can have any type.
+     */
+    @Nullable
+    private DBEPersistAction noteIndexNotIndexable(@NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index, boolean kept) throws DBException {
+        List<String> columnNames = getIndexKeys(index);
+        return noteNotIndexable(sourceTable, (index.isUnique() ? CLAUSE_UNIQUE + " " : "") + CLAUSE_INDEX + " " + index.getName(), columnNames, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            getNotIndexableColumns(sourceTable, columnNames, "", true), //$NON-NLS-1$
+            kept ? SchemaCompareMessages.script_key_not_indexable_kept : SchemaCompareMessages.script_key_not_indexable);
+    }
+
+    @Nullable
+    private DBEPersistAction noteNotIndexable(
+        @NotNull DBSEntity sourceTable,
+        @NotNull String clause,
+        @NotNull List<String> columnNames,
+        @NotNull List<String> notIndexable,
+        @NotNull String message
+    ) {
+        return notIndexable.isEmpty() ? null : comment(NLS.bind(message, new Object[] {sourceTable.getName(),
+            clause + " (" + String.join(", ", columnNames) + ")", String.join(", ", notIndexable)})); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /**
+     * The source columns, with their types in the target, that the target can't have in a key or index. None in the same database
+     * type, where the source has them.
+     *
+     * @param prefix goes before each name
+     * @param index  an index or unique key, which MariaDB makes on a text or binary column too, unlike a primary or foreign key
+     */
+    @NotNull
+    private List<String> getNotIndexableColumns(
+        @NotNull DBSEntity sourceTable,
+        @NotNull List<String> columnNames,
+        @NotNull String prefix,
+        boolean index
+    ) throws DBException {
+        Set<String> types = TYPES_NOT_INDEXABLE.get(targetDataSource.getSQLDialect().getDialectId());
+        if (result.isSameDialect() || types == null || index && isMariaDB()) {
+            return List.of();
+        }
+        List<String> found = new ArrayList<>();
+        for (DBSEntityAttribute column : SchemaComparer.getColumns(monitor, sourceTable)) {
+            if (!columnNames.contains(column.getName())) {
+                continue;
+            }
+            String type = getTypeInTarget(sourceTable, column);
+            String name = SQLUtils.stripColumnTypeModifiers(type).toLowerCase(Locale.ROOT);
+            if (types.contains(name.substring(name.lastIndexOf('.') + 1)) || type.toLowerCase(Locale.ROOT).endsWith(MODIFIER_MAX)) {
+                found.add(prefix + column.getName() + " " + type); //$NON-NLS-1$
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The type a source column has in the target after the script: the target column's, when the script doesn't change it or
+     * Oracle refuses the change: it makes no LOB, XML or JSON column of another one (ORA-22858).
+     */
+    @NotNull
+    private String getTypeInTarget(@NotNull DBSEntity sourceTable, @NotNull DBSEntityAttribute sourceColumn) throws DBException {
+        DBSEntityAttribute targetColumn = getTargetColumn(sourceTable, sourceColumn.getName());
+        if (targetColumn == null) {
+            return getTargetType(sourceColumn);
+        }
+        if (columnsOfChangedType == null) {
+            columnsOfChangedType = new IdentityHashMap<>();
+            for (SchemaCompareItem item : result.getItems()) {
+                for (SchemaCompareItem child : item.getChildren()) {
+                    if (child.getKind() != SchemaCompareItem.Kind.COLUMN || !child.isSelected() || child.getTarget() == null) {
+                        continue;
+                    }
+                    for (SchemaCompareItem.Difference difference : child.getDifferences()) {
+                        if (difference.property() == SchemaCompareItem.Property.TYPE) {
+                            columnsOfChangedType.put(child.getTarget(), difference.targetValue());
+                        }
                     }
                 }
             }
-            quoted.add(DBUtils.getQuotedIdentifier(targetDataSource, name != null ? name : names.getTargetName(sourceName)));
         }
-        return String.join(", ", quoted); //$NON-NLS-1$
+        String typeBefore = columnsOfChangedType.get(targetColumn);
+        if (typeBefore == null) {
+            return targetColumn.getFullTypeName();
+        }
+        return DIALECT_ORACLE.equals(targetDataSource.getSQLDialect().getDialectId()) ? typeBefore : getTargetType(sourceColumn);
+    }
+
+    /**
+     * Whether the MySQL driver's server is MariaDB: they share the dialect.
+     */
+    private boolean isMariaDB() {
+        String version = targetDataSource.getInfo().getDatabaseProductVersion();
+        return version != null && version.toLowerCase(Locale.ROOT).contains("mariadb"); //$NON-NLS-1$
     }
 
     /**
@@ -2037,6 +2283,10 @@ public final class SchemaScriptGenerator {
         @NotNull DBSEntityConstraint key,
         @NotNull String clause
     ) throws DBException {
+        DBEPersistAction note = noteKeyNotIndexable(sourceTable, key, clause, false);
+        if (note != null) {
+            return note;
+        }
         String declaration = getKeyDeclaration(sourceTable, key);
         if (declaration != null) {
             return new SQLDatabasePersistAction("Add " + clause, "ALTER TABLE " + tableName + " ADD " + declaration); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -2128,6 +2378,10 @@ public final class SchemaScriptGenerator {
 
     @NotNull
     private DBEPersistAction addForeignKey(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSEntityAssociation key) throws DBException {
+        DBEPersistAction note = noteForeignKeyNotIndexable(sourceTable, key, false);
+        if (note != null) {
+            return note;
+        }
         DBSEntity referenced = key.getAssociatedEntity();
         if (referenced == null) {
             return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(key)));
@@ -2335,9 +2589,12 @@ public final class SchemaScriptGenerator {
             DBEPersistAction action = null;
             if (keysInCreateTable) {
                 dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_not_remade, getNoteName(key))));
-            } else if (keyItem != null && keyItem.getSource() instanceof DBSEntityAssociation sourceKey) {
+            } else if (keyItem != null && keyItem.getSource() instanceof DBSEntityAssociation sourceKey
+                && noteForeignKeyNotIndexable(getSourceTable(keyItem), sourceKey, false) == null) {
                 action = addForeignKey(getTargetTableName(keyItem), getSourceTable(keyItem), sourceKey);
-            } else if (remade.get(entry.getKey()) || keyItem == null && !onlyInTarget && isInTarget(key.getParentObject())) {
+            } else if (remade.get(entry.getKey()) || keyItem == null && !onlyInTarget && isInTarget(key.getParentObject())
+                || keyItem != null && keyItem.getSource() != null) {
+                // The last one: the target can't have the source's key (noteNotIndexable), and its own stays
                 action = addOwnForeignKey(key);
             } else {
                 dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_not_remade, getFullName(key))));
@@ -2507,6 +2764,10 @@ public final class SchemaScriptGenerator {
             // Without it the index takes other rows, and a unique one refuses rows of the source
             return comment(NLS.bind(index.isUnique() ? SchemaCompareMessages.script_unique_index_condition : SchemaCompareMessages.script_index_condition,
                 getFullName(index), condition.replaceAll("\\s+", " "))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        DBEPersistAction note = noteIndexNotIndexable(sourceTable, index, false);
+        if (note != null) {
+            return note;
         }
         if (SchemaComparer.hasUnknownParts(monitor, index)) {
             return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(index)));
