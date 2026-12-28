@@ -47,9 +47,12 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 /**
  * SQLServerTableIndex
@@ -83,6 +86,8 @@ import java.util.TreeMap;
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
  * - 2026-12-28 Chromite: 필터된 인덱스의 조건을 숨은 속성으로 알려 줌({@link #getPredicateExpression}): 스키마 비교가 조건만 다른 인덱스를
  *   같다고 하고, 다른 종류의 DB에는 조건 없이 만들었다 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
+ * - 2026-12-28 Chromite: 정의로 다시 만들면 잃는 것을 숨은 속성으로 알려 줌({@link #getRemakeObstacles}): 스키마 비교가 열을 바꾸는 동안 인덱스를
+ *   지웠다가 정의로 다시 만든다 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -201,6 +206,70 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     @Property(hidden = true)
     public String getPredicateExpression() {
         return filterDefinition;
+    }
+
+    /**
+     * Why the index is not the same after a {@code DROP INDEX} and its definition ({@link #getObjectDefinitionText}), as SQL
+     * Server names it: it belongs to a constraint, is no ordinary nonclustered index, or has an option that the definition
+     * lacks. Empty when it is the same. Schema Compare reads it by this name.
+     */
+    @NotNull
+    @Property(hidden = true)
+    public List<String> getRemakeObstacles(@NotNull DBRProgressMonitor monitor) throws DBException {
+        Set<String> obstacles = new LinkedHashSet<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read SQL Server index options")) {
+            // All columns: the options of later server versions are not there in an earlier one
+            readObstacles(session, "SELECT * FROM " + getSystemTableName("indexes") + " WHERE object_id = ? AND index_id = ?", row -> {
+                if (JDBCUtils.safeGetBoolean(row, "is_primary_key")) {
+                    obstacles.add("PRIMARY KEY");
+                } else if (JDBCUtils.safeGetBoolean(row, "is_unique_constraint")) {
+                    obstacles.add("UNIQUE");
+                } else if (serverIndexType != SQLServerSchema.IndexCache.INDEX_TYPE_NONCLUSTERED_ROWSTORE) {
+                    obstacles.add(JDBCUtils.safeGetString(row, "type_desc"));
+                }
+                addObstacle(obstacles, row, "is_disabled", "DISABLE");
+                addObstacle(obstacles, row, "is_hypothetical", "HYPOTHETICAL");
+                addObstacle(obstacles, row, "auto_created", "AUTO_CREATED");
+                addObstacle(obstacles, row, "optimize_for_sequential_key", "OPTIMIZE_FOR_SEQUENTIAL_KEY = ON");
+                addObstacle(obstacles, row, "suppress_dup_key_messages", "SUPPRESS_MESSAGES = ON");
+            });
+            readObstacles(session, "SELECT * FROM " + getSystemTableName("partitions") + " WHERE object_id = ? AND index_id = ?", row -> {
+                // Any other is a columnstore index's own
+                String compression = JDBCUtils.safeGetString(row, "data_compression_desc");
+                if ("ROW".equals(compression) || "PAGE".equals(compression)) {
+                    obstacles.add("DATA_COMPRESSION = " + compression);
+                }
+                addObstacle(obstacles, row, "xml_compression", "XML_COMPRESSION = ON");
+            });
+            readObstacles(session, "SELECT * FROM " + getSystemTableName("stats") + " WHERE object_id = ? AND stats_id = ?", row -> {
+                addObstacle(obstacles, row, "is_incremental", "STATISTICS_INCREMENTAL = ON");
+                addObstacle(obstacles, row, "has_persisted_sample", "PERSIST_SAMPLE_PERCENT = ON");
+            });
+            // Class 7: an index
+            readObstacles(session, "SELECT name FROM " + getSystemTableName("extended_properties") + " WHERE class = 7 AND major_id = ? AND minor_id = ?",
+                row -> obstacles.add("EXTENDED PROPERTY " + JDBCUtils.safeGetString(row, "name")));
+            readObstacles(session, "SELECT * FROM " + getSystemTableName("fulltext_indexes") + " WHERE object_id = ? AND unique_index_id = ?",
+                row -> obstacles.add("FULLTEXT INDEX"));
+            readObstacles(session, "SELECT T.* FROM " + getSystemTableName("tables") + " T WHERE T.object_id = ? AND ? > 0",
+                row -> addObstacle(obstacles, row, "is_memory_optimized", "MEMORY_OPTIMIZED = ON"));
+        } catch (SQLException e) {
+            throw new DBCException("Error reading index options", e);
+        }
+        return new ArrayList<>(obstacles);
+    }
+
+    private void readObstacles(@NotNull JDBCSession session, @NotNull String sql, @NotNull Consumer<ResultSet> reader) throws SQLException {
+        try (JDBCPreparedStatement dbStat = prepareIndexStatement(session, sql); JDBCResultSet dbResult = dbStat.executeQuery()) {
+            while (dbResult.next()) {
+                reader.accept(dbResult);
+            }
+        }
+    }
+
+    private static void addObstacle(@NotNull Set<String> obstacles, @NotNull ResultSet row, @NotNull String column, @NotNull String obstacle) {
+        if (JDBCUtils.safeGetBoolean(row, column)) {
+            obstacles.add(obstacle);
+        }
     }
 
     /**

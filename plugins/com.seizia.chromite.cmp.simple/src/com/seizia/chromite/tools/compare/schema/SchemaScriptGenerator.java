@@ -283,6 +283,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "인덱스의 포함 열")
  * - 2026-12-28 다른 종류의 DB가 인덱스를 만들 수 없는 형식({@link #TYPES_NOT_INDEXABLE})의 키와 인덱스는 만들지 않고 주석을 씀. 키가 없는 열에는
  *   MySQL의 AUTO_INCREMENT도 쓰지 않음: 서버가 거절했다 (작업 1040, docs/chromite/schema-compare.md "인덱스를 만들 수 없는 형식")
+ * - 2026-12-28 SQL Server에서 인덱스가 쓰는 열은 인덱스를 지우고 바꾼 뒤 다시 만듦({@link #planColumnChanges}). 그대로 다시 만들 수 없는 인덱스나
+ *   서버가 변경을 거절하는 다른 이유가 있으면 열을 바꾸지 않고 주석을 씀: ALTER COLUMN이 5074로 실패했다 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
  */
 public final class SchemaScriptGenerator {
 
@@ -321,13 +323,14 @@ public final class SchemaScriptGenerator {
      */
     private static final String DIALECT_MYSQL = "mysql"; //$NON-NLS-1$
     private static final String DIALECT_ORACLE = "oracle"; //$NON-NLS-1$
+    private static final String DIALECT_SQLSERVER = "sqlserver"; //$NON-NLS-1$
     /**
      * The types whose columns a database refuses in every key and index, as its servers answered, by SQL dialect. A type that
      * only a special index takes (XML, spatial) is one: the script makes ordinary indexes between database types. The
      * largest key a server takes (MySQL 3072 bytes) is not checked.
      */
     private static final Map<String, Set<String>> TYPES_NOT_INDEXABLE = Map.of(
-        "sqlserver", Set.of("text", "ntext", "image", "xml", "geography", "geometry"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        DIALECT_SQLSERVER, Set.of("text", "ntext", "image", "xml", "geography", "geometry"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         DIALECT_MYSQL, Set.of("tinytext", "text", "mediumtext", "longtext", "tinyblob", "blob", "mediumblob", "longblob", "json"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
         DIALECT_ORACLE, Set.of("clob", "nclob", "blob", "bfile", "long", "long raw", "json", "xmltype", "sdo_geometry"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
         "postgresql", Set.of("json", "xml", "point", "line", "lseg", "box", "path", "polygon", "circle", "xid", "jsonpath")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
@@ -339,6 +342,10 @@ public final class SchemaScriptGenerator {
     private static final String SUFFIX_UNIQUE_KEY = "_uk"; //$NON-NLS-1$
     private static final String SUFFIX_FOREIGN_KEY = "_fk"; //$NON-NLS-1$
     private static final String CLAUSE_NOT_NULL = "NOT NULL"; //$NON-NLS-1$
+    /**
+     * SQL Server's property of a columnstore index.
+     */
+    private static final String PROP_COLUMN_STORE = "columnStore"; //$NON-NLS-1$
     private static final String CLAUSE_FOREIGN_KEY = "FOREIGN KEY"; //$NON-NLS-1$
     private static final String CLAUSE_INDEX = "INDEX"; //$NON-NLS-1$
     private static final String CLAUSE_ON_DELETE = " ON DELETE "; //$NON-NLS-1$
@@ -346,6 +353,13 @@ public final class SchemaScriptGenerator {
     private static final String CLAUSE_DEFAULT = "DEFAULT"; //$NON-NLS-1$
     private static final String CLAUSE_GENERATED = "GENERATED ALWAYS AS"; //$NON-NLS-1$
     private static final String CLAUSE_CHECK = "CHECK"; //$NON-NLS-1$
+    /**
+     * What the SQL Server driver calls the things that can keep a column from changing and that the script may drop before it.
+     */
+    private static final String OBSTACLE_FOREIGN_KEY = "FOREIGN KEY"; //$NON-NLS-1$
+    private static final String OBSTACLE_COMPUTED_COLUMN = "COMPUTED COLUMN"; //$NON-NLS-1$
+    private static final String OBSTACLE_VIEW = "VIEW"; //$NON-NLS-1$
+    private static final String OBSTACLE_FUNCTION = "FUNCTION"; //$NON-NLS-1$
 
     private static final Pattern REPLACING_CREATE = Pattern.compile("^(\\s*--[^\\n]*\\n)*\\s*CREATE\\s+OR\\s+(REPLACE|ALTER)\\b", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE);
@@ -521,10 +535,16 @@ public final class SchemaScriptGenerator {
     private boolean lookupTableMade;
     /**
      * The target columns whose type the script changes, with the type they have before, made when first asked for
-     * ({@link #getTypeInTarget}).
+     * ({@link #getTypesBefore}).
      */
     @Nullable
     private Map<DBSObject, String> columnsOfChangedType;
+    /**
+     * The target columns whose type and nullability the script leaves as they are, with the comment that says so, and by target
+     * table the indexes it drops and makes again around the column changes, with their definitions ({@link #planColumnChanges}).
+     */
+    private final Map<DBSObject, DBEPersistAction> keptColumns = new IdentityHashMap<>();
+    private final Map<DBSObject, Map<DBSTableIndex, String>> remadeIndexes = new IdentityHashMap<>();
 
     private SchemaScriptGenerator(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         this.monitor = monitor;
@@ -627,6 +647,7 @@ public final class SchemaScriptGenerator {
     public static List<DBEPersistAction> generate(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         SchemaScriptGenerator generator = new SchemaScriptGenerator(monitor, result);
         try {
+            generator.planColumnChanges();
             generator.addDependentForeignKeys();
             for (SchemaCompareItem item : result.getItems()) {
                 if (monitor.isCanceled()) {
@@ -729,11 +750,13 @@ public final class SchemaScriptGenerator {
 
     private void change(@NotNull SchemaCompareItem item) throws DBException {
         if (item.getKind() == SchemaCompareItem.Kind.TABLE) {
+            int firstColumnChange = columns.size();
             for (SchemaCompareItem child : item.getChildren()) {
                 if (child.isSelected()) {
                     addItem(child);
                 }
             }
+            remakeIndexes(requireTarget(item), columns.subList(firstColumnChange, columns.size()));
             if (item.isOwnSelected()) {
                 noteTableDifferences(item);
             }
@@ -1007,6 +1030,11 @@ public final class SchemaScriptGenerator {
             droppedForeignKeys.computeIfAbsent(object.getParentObject(), table -> new ArrayList<>()).add(object);
             return;
         }
+        delete(maker, object, phase);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void delete(@NotNull DBEObjectMaker maker, @NotNull DBSObject object, @NotNull List<DBEPersistAction> phase) throws DBException {
         DBECommandContext context = newContext();
         Map<String, Object> options = new HashMap<>();
         maker.deleteObject(context, object, options);
@@ -1814,7 +1842,14 @@ public final class SchemaScriptGenerator {
         // The changes the driver may write no statement for: its managers then leave them out without a word
         List<String> changedClauses = new ArrayList<>();
         boolean autoGenerated = false;
+        DBEPersistAction keptNote = keptColumns.get(targetColumn);
+        if (keptNote != null) {
+            notes.add(keptNote);
+        }
         for (SchemaCompareItem.Difference difference : item.getDifferences()) {
+            if (keptNote != null && isColumnAltered(difference)) {
+                continue;
+            }
             switch (difference.property()) {
                 case TYPE -> {
                     boolean text = targetColumn.getDataKind() == DBPDataKind.STRING;
@@ -1871,6 +1906,418 @@ public final class SchemaScriptGenerator {
             changeAutoGeneration(sourceColumn, targetColumn, notes);
         }
         columns.addAll(notes);
+    }
+
+    /**
+     * Whether SQL Server changes this with an {@code ALTER COLUMN}. A collation gets a comment ({@link #changeCollation}).
+     */
+    private static boolean isColumnAltered(@NotNull SchemaCompareItem.Difference difference) {
+        return difference.property() == SchemaCompareItem.Property.TYPE || difference.property() == SchemaCompareItem.Property.NULLABLE;
+    }
+
+    /**
+     * A change of a SQL Server column's type or nullability, and the indexes to make again after it with their definitions.
+     */
+    private record ColumnChange(
+        @NotNull DBSTable table,
+        @NotNull DBSEntityAttribute column,
+        @NotNull SQLServerColumnChange change,
+        @NotNull String typeAfter,
+        @NotNull Map<DBSTableIndex, String> remade
+    ) {
+    }
+
+    /**
+     * SQL Server refuses {@code ALTER COLUMN} while an index uses the column (5074, {@link SQLServerColumnChange#isRefused}).
+     * Finds the indexes the script drops before the changes of their table's columns and makes again right after them. A lost
+     * index is worse than a column that is not changed: where one can't be made again as it was, or its new form might be
+     * refused, the column stays and a comment names what is in the way. So does a column that the server refuses to change
+     * for another reason ({@link #getAlterObstacles}): the script would stop with the indexes dropped. Before all
+     * statements, as their making changes the model.
+     */
+    private void planColumnChanges() throws DBException {
+        if (!DIALECT_SQLSERVER.equals(targetDataSource.getSQLDialect().getDialectId())) {
+            return;
+        }
+        List<ColumnChange> changes = new ArrayList<>();
+        for (SchemaCompareItem item : result.getItems()) {
+            if (!item.isSelected() || item.getKind() != SchemaCompareItem.Kind.TABLE
+                || item.getStatus() != SchemaCompareItem.Status.DIFFERENT || !(item.getTarget() instanceof DBSTable table)) {
+                continue;
+            }
+            Set<DBSObject> dropped = null;
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (!child.isSelected() || child.getKind() != SchemaCompareItem.Kind.COLUMN || child.getStatus() != SchemaCompareItem.Status.DIFFERENT
+                    || child.getDifferences().stream().noneMatch(SchemaScriptGenerator::isColumnAltered)) {
+                    continue;
+                }
+                dropped = dropped != null ? dropped : getDroppedIndexes(item);
+                ColumnChange change = planColumnChange(table, item, child, dropped);
+                if (change != null) {
+                    changes.add(change);
+                }
+            }
+        }
+        keepReferencedTypes(changes);
+        for (ColumnChange change : changes) {
+            if (!change.remade.isEmpty()) {
+                remadeIndexes.computeIfAbsent(change.table, t -> new LinkedHashMap<>()).putAll(change.remade);
+            }
+        }
+        // The keys and indexes the script makes meet the type the column keeps
+        getTypesBefore().keySet().removeAll(keptColumns.keySet());
+    }
+
+    /**
+     * The change of a column, or null when the column stays ({@link #keptColumns}).
+     */
+    @Nullable
+    private ColumnChange planColumnChange(
+        @NotNull DBSTable table,
+        @NotNull SchemaCompareItem tableItem,
+        @NotNull SchemaCompareItem item,
+        @NotNull Set<DBSObject> dropped
+    ) throws DBException {
+        DBSEntityAttribute sourceColumn = (DBSEntityAttribute) requireSource(item);
+        DBSEntityAttribute targetColumn = (DBSEntityAttribute) requireTarget(item);
+        boolean typeChanged = item.getDifferences().stream().anyMatch(d -> d.property() == SchemaCompareItem.Property.TYPE);
+        boolean required = isRequired(sourceColumn);
+        String type = typeChanged ? getTargetType(sourceColumn) : targetColumn.getFullTypeName();
+        SQLServerColumnChange change = new SQLServerColumnChange(targetColumn.getFullTypeName(), type,
+            typeChanged && getTargetSchemaType(sourceColumn) != null, required && !targetColumn.isRequired(), !required && targetColumn.isRequired());
+        Map<DBSTableIndex, String> remade = new LinkedHashMap<>();
+        List<String> refused = getAlterObstacles(tableItem, targetColumn, change);
+        List<String> fixed = new ArrayList<>();
+        List<String> unfit = new ArrayList<>();
+        for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+            SQLServerColumnChange.Use use = dropped.contains(index) ? null : getUse(index, targetColumn);
+            // A clustered columnstore index holds all columns and lets them change
+            if (use != null && SchemaComparer.isClustered(index)
+                && Boolean.TRUE.equals(SchemaComparer.readProperty(monitor, index, List.of(PROP_COLUMN_STORE)))) {
+                if (change.isRefusedByColumnStore()) {
+                    refused.add("COLUMNSTORE INDEX " + index.getName()); //$NON-NLS-1$
+                }
+                continue;
+            }
+            if (use == null || !change.isRefused(use)) {
+                continue;
+            }
+            String definition = null;
+            List<String> obstacles;
+            try {
+                obstacles = SchemaComparer.getRemakeObstacles(monitor, index);
+                definition = SchemaComparer.readDefinition(monitor, index);
+            } catch (DBException e) {
+                obstacles = List.of(getErrorText(e));
+            }
+            if (!obstacles.isEmpty() || definition == null) {
+                fixed.add(index.getName() + (obstacles.isEmpty() ? "" : " (" + String.join(", ", obstacles) + ")")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            } else if (!change.canBeRemade(use, index.isUnique()) || use == SQLServerColumnChange.Use.KEY && !fitsIndexKey(table, index, targetColumn, change)) {
+                unfit.add(index.getName());
+            } else {
+                remade.put(index, definition.strip());
+            }
+        }
+        String typeAfter = type + " " + (required ? CLAUSE_NOT_NULL : "NULL"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!refused.isEmpty()) {
+            refused.addAll(fixed);
+            keepColumn(table, targetColumn, typeAfter, SchemaCompareMessages.script_column_change_refused, refused);
+        } else if (!fixed.isEmpty()) {
+            keepColumn(table, targetColumn, typeAfter, SchemaCompareMessages.script_column_index_kept, fixed);
+        } else if (!unfit.isEmpty()) {
+            keepColumn(table, targetColumn, typeAfter, SchemaCompareMessages.script_column_index_unfit, unfit);
+        } else {
+            return new ColumnChange(table, targetColumn, change, typeAfter, remade);
+        }
+        return null;
+    }
+
+    private void keepColumn(
+        @NotNull DBSTable table,
+        @NotNull DBSEntityAttribute column,
+        @NotNull String typeAfter,
+        @NotNull String message,
+        @NotNull List<String> reasons
+    ) {
+        keptColumns.put(column, comment(NLS.bind(message,
+            new Object[] {table.getName() + "." + column.getName(), typeAfter, String.join(", ", reasons)}))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @NotNull
+    private static String getErrorText(@NotNull DBException e) {
+        return String.valueOf(e.getMessage()).replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Why the server refuses the change of a column, indexes aside: the types, or what uses the column and is still there when
+     * the columns change. The reason why the catalog can't be read is one too: nobody knows then what is in the way.
+     */
+    @NotNull
+    private List<String> getAlterObstacles(
+        @NotNull SchemaCompareItem tableItem,
+        @NotNull DBSEntityAttribute column,
+        @NotNull SQLServerColumnChange change
+    ) throws DBException {
+        List<String> reasons = new ArrayList<>();
+        if (change.isConversionRefused()) {
+            reasons.add(change.typeBefore() + " -> " + change.typeAfter()); //$NON-NLS-1$
+        }
+        Map<String, List<String>> obstacles;
+        try {
+            obstacles = SchemaComparer.getAlterObstacles(monitor, column);
+        } catch (DBException e) {
+            reasons.add(getErrorText(e));
+            return reasons;
+        }
+        for (Map.Entry<String, List<String>> obstacle : obstacles.entrySet()) {
+            if (!change.isRefusedBy(obstacle.getKey())) {
+                continue;
+            }
+            if (obstacle.getValue().isEmpty()) {
+                reasons.add(obstacle.getKey());
+            }
+            for (String name : obstacle.getValue()) {
+                if (!isDroppedBefore(tableItem, obstacle.getKey(), name)) {
+                    reasons.add(obstacle.getKey() + " " + name); //$NON-NLS-1$
+                }
+            }
+        }
+        return reasons;
+    }
+
+    /**
+     * Whether the script drops something that uses a column of the table before the columns change.
+     */
+    private boolean isDroppedBefore(@NotNull SchemaCompareItem tableItem, @NotNull String obstacle, @NotNull String name) throws DBException {
+        switch (obstacle) {
+            case OBSTACLE_FOREIGN_KEY -> {
+                DBSEntity table = (DBSEntity) requireTarget(tableItem);
+                List<DBSEntityAssociation> keys = new ArrayList<>(SchemaComparer.getForeignKeys(monitor, table));
+                keys.addAll(getReferencingKeys(table));
+                for (DBSEntityAssociation key : keys) {
+                    DBSEntity owner = key.getParentObject();
+                    if (owner != null && owner.getParentObject() != null
+                        && name.equalsIgnoreCase(owner.getParentObject().getName() + "." + owner.getName() + "." + key.getName())) { //$NON-NLS-1$ //$NON-NLS-2$
+                        // The script drops and makes it again (addDependentForeignKeys), unless its item changes its description alone
+                        SchemaCompareItem item = findForeignKeyItem(key);
+                        return item == null || !item.isSelected() || item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET
+                            || item.getDifferences().stream().anyMatch(d -> d.property() != SchemaCompareItem.Property.DESCRIPTION);
+                    }
+                }
+                return false;
+            }
+            case OBSTACLE_COMPUTED_COLUMN -> {
+                return tableItem.getChildren().stream().anyMatch(child -> child.isSelected() && child.getKind() == SchemaCompareItem.Kind.COLUMN
+                    && child.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET && requireTarget(child).getName().equalsIgnoreCase(name));
+            }
+            case OBSTACLE_VIEW, OBSTACLE_FUNCTION -> {
+                for (SchemaCompareItem item : result.getItems()) {
+                    if (item.isSelected() && item.getTarget() != null
+                        && (item.getKind() == SchemaCompareItem.Kind.VIEW || item.getKind() == SchemaCompareItem.Kind.ROUTINE)
+                        && name.equalsIgnoreCase(result.getTarget().getName() + "." + item.getTarget().getName())) { //$NON-NLS-1$
+                        return isDroppedBefore(item);
+                    }
+                }
+                return false;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * Whether the item's view or routine, which uses a table that changes, is dropped ({@link #replaceDefinition}).
+     */
+    private boolean isDroppedBefore(@NotNull SchemaCompareItem item) throws DBException {
+        if (item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {
+            return true;
+        }
+        DBSObject source = requireSource(item);
+        String definition = readScriptDefinition(source);
+        return definition != null && getMissingType(source) == null
+            && (item.getKind() == SchemaCompareItem.Kind.VIEW || !REPLACING_CREATE.matcher(names.remap(definition)).find());
+    }
+
+    @Nullable
+    private SchemaCompareItem findForeignKeyItem(@NotNull DBSEntityAssociation key) {
+        for (SchemaCompareItem item : result.getItems()) {
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (child.getKind() == SchemaCompareItem.Kind.FOREIGN_KEY && child.getTarget() instanceof DBSEntityAssociation target
+                    && getForeignKeyId(target).equals(getForeignKeyId(key))) {
+                    return child;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Leaves a column as it is when a foreign key connects it with a column of another type or length after the script, as one
+     * that stays: the key, dropped for the change, could not be made again.
+     */
+    private void keepReferencedTypes(@NotNull List<ColumnChange> changes) throws DBException {
+        boolean kept;
+        do {
+            Map<String, String> types = new HashMap<>();
+            for (ColumnChange change : changes) {
+                types.put(getColumnId(change.table, change.column.getName()), change.change.typeAfter());
+            }
+            kept = changes.removeIf(change -> keptColumns.containsKey(change.column));
+            for (ColumnChange change : changes) {
+                String foreignKey = getUnfitForeignKey(change, types);
+                if (foreignKey != null) {
+                    keepColumn(change.table, change.column, change.typeAfter, SchemaCompareMessages.script_column_change_refused,
+                        List.of(OBSTACLE_FOREIGN_KEY + " " + foreignKey)); //$NON-NLS-1$
+                    kept = true;
+                    break;
+                }
+            }
+        } while (kept);
+    }
+
+    /**
+     * The foreign key that can't connect the changed column with the type its other column has then, or null.
+     */
+    @Nullable
+    private String getUnfitForeignKey(@NotNull ColumnChange change, @NotNull Map<String, String> typesAfter) throws DBException {
+        if (!change.change.isRefusedBy(OBSTACLE_FOREIGN_KEY)) {
+            return null;
+        }
+        List<DBSEntityAssociation> keys = new ArrayList<>(SchemaComparer.getForeignKeys(monitor, change.table));
+        keys.addAll(getReferencingKeys(change.table));
+        for (DBSEntityAssociation key : keys) {
+            SchemaCompareItem item = findForeignKeyItem(key);
+            DBSEntity owner = key.getParentObject();
+            DBSEntity referenced = key.getAssociatedEntity();
+            if (owner == null || referenced == null || item != null && item.isSelected() && item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {
+                continue;
+            }
+            List<String> columns = SchemaComparer.getColumnNames(monitor, key);
+            List<String> referencedColumns = SchemaComparer.getReferencedColumnNames(monitor, key);
+            for (int i = 0; i < Math.min(columns.size(), referencedColumns.size()); i++) {
+                String type = getTypeAfter(owner, columns.get(i), typesAfter);
+                String referencedType = getTypeAfter(referenced, referencedColumns.get(i), typesAfter);
+                String id = getColumnId(change.table, change.column.getName());
+                if ((id.equals(getColumnId(owner, columns.get(i))) || id.equals(getColumnId(referenced, referencedColumns.get(i))))
+                    && type != null && referencedType != null
+                    && !SchemaComparer.normalizeType(type).equals(SchemaComparer.normalizeType(referencedType))) {
+                    return owner.getName() + "." + key.getName(); //$NON-NLS-1$
+                }
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private String getTypeAfter(@NotNull DBSEntity table, @NotNull String column, @NotNull Map<String, String> typesAfter) throws DBException {
+        String type = typesAfter.get(getColumnId(table, column));
+        if (type != null) {
+            return type;
+        }
+        for (DBSEntityAttribute attribute : SchemaComparer.getColumns(monitor, table)) {
+            if (attribute.getName().equalsIgnoreCase(column)) {
+                return attribute.getFullTypeName();
+            }
+        }
+        return null;
+    }
+
+    @NotNull
+    private static String getColumnId(@NotNull DBSEntity table, @NotNull String column) {
+        return getTableId(table) + ' ' + column.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * The indexes of the target table that the script drops for their own items, alone or with their key: they are gone when
+     * the columns change.
+     */
+    @NotNull
+    private Set<DBSObject> getDroppedIndexes(@NotNull SchemaCompareItem item) throws DBException {
+        Set<DBSObject> dropped = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (SchemaCompareItem child : item.getChildren()) {
+            if (!child.isSelected() || child.getTarget() == null) {
+                continue;
+            }
+            boolean changed = child.getStatus() == SchemaCompareItem.Status.DIFFERENT;
+            if (changed && child.getDifferences().stream().allMatch(d -> d.property() == SchemaCompareItem.Property.DESCRIPTION)) {
+                continue;
+            }
+            // One that the target can't have in its new form stays (keepTargetKey)
+            switch (child.getKind()) {
+                case PRIMARY_KEY, UNIQUE_KEY -> {
+                    DBSTableIndex index = SchemaComparer.getKeyIndex((DBSEntityConstraint) child.getTarget());
+                    if (index != null && (!changed || noteKeyNotIndexable(getSourceTable(child), (DBSEntityConstraint) requireSource(child),
+                        child.getKind() == SchemaCompareItem.Kind.PRIMARY_KEY ? CLAUSE_PRIMARY_KEY : CLAUSE_UNIQUE, true) == null)) {
+                        dropped.add(index);
+                    }
+                }
+                case INDEX -> {
+                    if (!changed || createIndex(getTargetTableName(child), getSourceTable(child), (DBSTableIndex) requireSource(child)).getType()
+                        != DBEPersistAction.ActionType.COMMENT) {
+                        dropped.add(child.getTarget());
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        return dropped;
+    }
+
+    /**
+     * What an index has the column for, null when it doesn't use it.
+     */
+    @Nullable
+    private SQLServerColumnChange.Use getUse(@NotNull DBSTableIndex index, @NotNull DBSEntityAttribute column) throws DBException {
+        String condition = SchemaComparer.getIndexCondition(monitor, index);
+        // The server writes a condition's columns in brackets
+        if (condition != null && condition.toLowerCase(Locale.ROOT)
+            .contains("[" + column.getName().toLowerCase(Locale.ROOT).replace("]", "]]") + "]")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            return SQLServerColumnChange.Use.CONDITION;
+        }
+        if (getIndexKeys(index).contains(column.getName())) {
+            return SQLServerColumnChange.Use.KEY;
+        }
+        return SchemaComparer.getColumnNames(monitor, index).contains(column.getName()) ? SQLServerColumnChange.Use.INCLUDED : null;
+    }
+
+    /**
+     * Whether the index's rows fit the server's largest key after the change: a row that doesn't makes CREATE INDEX fail.
+     */
+    private boolean fitsIndexKey(
+        @NotNull DBSTable table,
+        @NotNull DBSTableIndex index,
+        @NotNull DBSEntityAttribute changedColumn,
+        @NotNull SQLServerColumnChange change
+    ) throws DBException {
+        List<String> keys = getIndexKeys(index);
+        int others = 0;
+        for (DBSEntityAttribute column : SchemaComparer.getColumns(monitor, table)) {
+            if (column != changedColumn && keys.contains(column.getName())) {
+                others += SQLServerColumnChange.getKeyBytes(column.getFullTypeName());
+            }
+        }
+        return change.fitsKey(others);
+    }
+
+    /**
+     * Puts the drops and creates of a table's indexes ({@link #planColumnChanges}) right around the changes of its columns: a script
+     * that stops leaves as little as possible without its indexes.
+     */
+    private void remakeIndexes(@NotNull DBSObject table, @NotNull List<DBEPersistAction> columnChanges) throws DBException {
+        Map<DBSTableIndex, String> indexes = remadeIndexes.get(table);
+        if (indexes == null) {
+            return;
+        }
+        List<DBEPersistAction> drops = new ArrayList<>();
+        drops.add(comment(NLS.bind(SchemaCompareMessages.script_column_indexes_remade, table.getName(),
+            String.join(", ", indexes.keySet().stream().map(DBSObject::getName).toList())))); //$NON-NLS-1$
+        for (Map.Entry<DBSTableIndex, String> index : indexes.entrySet()) {
+            delete(getManager(index.getKey().getClass(), DBEObjectMaker.class), index.getKey(), drops);
+            columnChanges.add(new SQLDatabasePersistAction("Create index", index.getValue())); //$NON-NLS-1$
+        }
+        columnChanges.addAll(0, drops);
     }
 
     /**
@@ -2216,6 +2663,15 @@ public final class SchemaScriptGenerator {
         if (targetColumn == null) {
             return getTargetType(sourceColumn);
         }
+        String typeBefore = getTypesBefore().get(targetColumn);
+        if (typeBefore == null) {
+            return targetColumn.getFullTypeName();
+        }
+        return DIALECT_ORACLE.equals(targetDataSource.getSQLDialect().getDialectId()) ? typeBefore : getTargetType(sourceColumn);
+    }
+
+    @NotNull
+    private Map<DBSObject, String> getTypesBefore() {
         if (columnsOfChangedType == null) {
             columnsOfChangedType = new IdentityHashMap<>();
             for (SchemaCompareItem item : result.getItems()) {
@@ -2231,11 +2687,7 @@ public final class SchemaScriptGenerator {
                 }
             }
         }
-        String typeBefore = columnsOfChangedType.get(targetColumn);
-        if (typeBefore == null) {
-            return targetColumn.getFullTypeName();
-        }
-        return DIALECT_ORACLE.equals(targetDataSource.getSQLDialect().getDialectId()) ? typeBefore : getTargetType(sourceColumn);
+        return columnsOfChangedType;
     }
 
     /**
@@ -2524,8 +2976,18 @@ public final class SchemaScriptGenerator {
                 continue;
             }
             List<DBSEntityAssociation> references = null;
+            for (DBSTableIndex index : remadeIndexes.getOrDefault(table, Map.of()).keySet()) {
+                references = references != null ? references : getReferencingKeys(table);
+                for (DBSEntityAssociation key : references) {
+                    if (key.getReferencedConstraint() == index
+                        || toLowerCase(SchemaComparer.getReferencedColumnNames(monitor, key)).equals(toLowerCase(getIndexKeys(index)))) {
+                        addDependent(dependent, remade, key, true);
+                    }
+                }
+            }
             for (SchemaCompareItem child : item.getChildren()) {
-                if (!child.isSelected() || child.getTarget() == null || child.getStatus() == SchemaCompareItem.Status.ONLY_IN_SOURCE) {
+                if (!child.isSelected() || child.getTarget() == null || child.getStatus() == SchemaCompareItem.Status.ONLY_IN_SOURCE
+                    || keptColumns.containsKey(child.getTarget())) {
                     continue;
                 }
                 boolean kept = child.getStatus() == SchemaCompareItem.Status.DIFFERENT;

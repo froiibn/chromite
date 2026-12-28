@@ -50,7 +50,9 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -75,6 +77,8 @@ import java.util.Set;
  *   없었다 (작업 757, docs/chromite/column-key-icons.md)
  * - 2026-12-28 Chromite: 기원전 날짜와 율리우스력에만 있는 윤일을 거절함({@link #checkWrittenValue}). 드라이버가 서기 날짜나 다음 날로 보냈다
  *   (작업 968, docs/chromite/bc-dates.md "다른 달력의 날짜")
+ * - 2026-12-28 Chromite: 서버가 열 변경을 거절하게 만드는 것을 숨은 속성으로 알려 줌({@link #getAlterObstacles}): 스키마 비교가 거절될 열을
+ *   바꾸지 않고 인덱스를 남긴다 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -571,6 +575,125 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
             }
         }
         return identityInfo;
+    }
+
+    /**
+     * What can make the server refuse an {@code ALTER COLUMN} of this column, indexes aside, by kind with the names: what uses
+     * the column, and what the column or its table is (without names). Whether it does depends on the change; the DEFAULT
+     * constraint isn't here, as the column's own statements drop and make it again. A change also reaches the history table of
+     * a system-versioned table, so what uses the column there counts too, its indexes included. Schema Compare reads it by
+     * this name. {@code sql_dependencies} rather than its successor, which only db_owner can read by default.
+     */
+    @NotNull
+    @Property(hidden = true)
+    public Map<String, List<String>> getAlterObstacles(@NotNull DBRProgressMonitor monitor) throws DBException {
+        Map<String, List<String>> obstacles = new LinkedHashMap<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read what uses the column")) {
+            long tableId = getTable().getObjectId();
+            // All columns: those of later server versions are not there in an earlier one
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT * FROM " + getSystemTableName("columns") + " WHERE object_id = ? AND name = ?")) {
+                dbStat.setLong(1, tableId);
+                dbStat.setString(2, getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        addObstacle(obstacles, JDBCUtils.safeGetBoolean(dbResult, "is_identity"), "IDENTITY");
+                        addObstacle(obstacles, JDBCUtils.safeGetBoolean(dbResult, "is_rowguidcol"), "ROWGUIDCOL");
+                        addObstacle(obstacles, JDBCUtils.safeGetBoolean(dbResult, "is_computed"), "COMPUTED");
+                        addObstacle(obstacles, JDBCUtils.safeGetBoolean(dbResult, "is_column_set"), "COLUMN_SET");
+                        addObstacle(obstacles, JDBCUtils.safeGetBoolean(dbResult, "is_filestream"), "FILESTREAM");
+                        addObstacle(obstacles, JDBCUtils.safeGetInt(dbResult, "generated_always_type") != 0, "GENERATED ALWAYS");
+                        addObstacle(obstacles, JDBCUtils.safeGetInt(dbResult, "encryption_type") != 0, "ENCRYPTED");
+                    }
+                }
+            }
+            long historyTableId = 0;
+            try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT * FROM " + getSystemTableName("tables") + " WHERE object_id = ?")) {
+                dbStat.setLong(1, tableId);
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        historyTableId = JDBCUtils.safeGetLong(dbResult, "history_table_id");
+                        // 1: the history table of another
+                        addObstacle(obstacles, JDBCUtils.safeGetInt(dbResult, "temporal_type") == 1, "HISTORY TABLE");
+                        addObstacle(obstacles, JDBCUtils.safeGetInt(dbResult, "ledger_type") != 0, "LEDGER");
+                    }
+                }
+            }
+            readColumnUses(session, tableId, false, obstacles);
+            if (historyTableId != 0) {
+                readColumnUses(session, historyTableId, true, obstacles);
+            }
+        } catch (SQLException e) {
+            throw new DBCException("Error reading what uses the column", e);
+        }
+        return obstacles;
+    }
+
+    private void readColumnUses(
+        @NotNull JDBCSession session,
+        long tableId,
+        boolean historyTable,
+        @NotNull Map<String, List<String>> obstacles
+    ) throws SQLException {
+        String owner = historyTable ? "c.table_name + '.' + " : "";
+        String filtered = " AND CHARINDEX(QUOTENAME(c.name), %s.filter_definition) > 0";
+        List<String> queries = new ArrayList<>(List.of(
+            "SELECT 'STATISTICS', " + owner + "s.name FROM c JOIN " + getSystemTableName("stats_columns") + " sc ON sc.object_id = c.object_id AND sc.column_id = c.column_id"
+                + " JOIN " + getSystemTableName("stats") + " s ON s.object_id = sc.object_id AND s.stats_id = sc.stats_id WHERE s.user_created = 1",
+            "SELECT 'FILTERED STATISTICS', " + owner + "s.name FROM c JOIN " + getSystemTableName("stats") + " s ON s.object_id = c.object_id"
+                + " WHERE s.user_created = 1" + String.format(filtered, "s"),
+            // Class 1: from an object bound to the schema
+            "SELECT CASE WHEN d.object_id = d.referenced_major_id THEN 'COMPUTED COLUMN' WHEN o.type = 'C' THEN 'CHECK' WHEN o.type = 'V' THEN 'VIEW'"
+                + " WHEN o.type = 'SP' THEN 'SECURITY POLICY' WHEN o.type IN ('FN', 'IF', 'TF') THEN 'FUNCTION' ELSE 'OBJECT' END,"
+                + " CASE WHEN d.object_id = d.referenced_major_id THEN cc.name WHEN o.type = 'C' THEN o.name ELSE os.name + '.' + o.name END"
+                + " FROM c JOIN " + getSystemTableName("sql_dependencies") + " d ON d.class = 1 AND d.referenced_major_id = c.object_id"
+                + " AND d.referenced_minor_id = c.column_id JOIN " + getSystemTableName("objects") + " o ON o.object_id = d.object_id"
+                + " JOIN " + getSystemTableName("schemas") + " os ON os.schema_id = o.schema_id"
+                + " LEFT JOIN " + getSystemTableName("columns") + " cc ON cc.object_id = d.object_id AND cc.column_id = d.column_id",
+            "SELECT 'FOREIGN KEY', fs.name + '.' + ft.name + '.' + f.name FROM c JOIN " + getSystemTableName("foreign_key_columns") + " fc"
+                + " ON fc.parent_object_id = c.object_id AND fc.parent_column_id = c.column_id"
+                + " OR fc.referenced_object_id = c.object_id AND fc.referenced_column_id = c.column_id"
+                + " JOIN " + getSystemTableName("foreign_keys") + " f ON f.object_id = fc.constraint_object_id"
+                + " JOIN " + getSystemTableName("tables") + " ft ON ft.object_id = f.parent_object_id"
+                + " JOIN " + getSystemTableName("schemas") + " fs ON fs.schema_id = ft.schema_id",
+            // A default made with CREATE DEFAULT and bound to the column has no parent
+            "SELECT 'DEFAULT', " + owner + "o.name FROM c JOIN " + getSystemTableName("objects") + " o ON o.object_id = c.default_object_id"
+                + (historyTable ? "" : " WHERE o.parent_object_id = 0"),
+            "SELECT 'PARTITION', ds.name FROM c JOIN " + getSystemTableName("index_columns") + " ic ON ic.object_id = c.object_id"
+                + " AND ic.column_id = c.column_id AND ic.partition_ordinal > 0 AND ic.index_id IN (0, 1)"
+                + " JOIN " + getSystemTableName("indexes") + " i ON i.object_id = ic.object_id AND i.index_id = ic.index_id"
+                + " JOIN " + getSystemTableName("data_spaces") + " ds ON ds.data_space_id = i.data_space_id",
+            "SELECT 'FULLTEXT INDEX', c.name FROM c JOIN " + getSystemTableName("fulltext_index_columns") + " fi ON fi.object_id = c.object_id"
+                + " AND (fi.column_id = c.column_id OR fi.type_column_id = c.column_id)"));
+        if (historyTable) {
+            queries.add("SELECT 'INDEX', " + owner + "i.name FROM c JOIN " + getSystemTableName("index_columns") + " ic ON ic.object_id = c.object_id"
+                + " AND ic.column_id = c.column_id JOIN " + getSystemTableName("indexes") + " i ON i.object_id = ic.object_id AND i.index_id = ic.index_id"
+                + " WHERE i.type IN (1, 2)");
+            queries.add("SELECT 'FILTERED INDEX', " + owner + "i.name FROM c JOIN " + getSystemTableName("indexes") + " i ON i.object_id = c.object_id"
+                + " WHERE i.has_filter = 1" + String.format(filtered, "i"));
+        }
+        String sql = "WITH c AS (SELECT cs.object_id, cs.column_id, cs.name, cs.default_object_id, t.name AS table_name FROM " + getSystemTableName("columns")
+            + " cs JOIN " + getSystemTableName("tables") + " t ON t.object_id = cs.object_id WHERE cs.object_id = ? AND cs.name = ?)\n" + String.join("\nUNION\n", queries);
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(sql)) {
+            dbStat.setLong(1, tableId);
+            dbStat.setString(2, getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    obstacles.computeIfAbsent(dbResult.getString(1), kind -> new ArrayList<>()).add(dbResult.getString(2));
+                }
+            }
+        }
+    }
+
+    private static void addObstacle(@NotNull Map<String, List<String>> obstacles, boolean present, @NotNull String kind) {
+        if (present) {
+            obstacles.put(kind, new ArrayList<>());
+        }
+    }
+
+    @NotNull
+    private String getSystemTableName(@NotNull String name) {
+        return SQLServerUtils.getSystemTableName(getTable().getDatabase(), name);
     }
 
     private void loadIdentityInfo(DBRProgressMonitor monitor) throws DBCException {

@@ -1407,6 +1407,54 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: SQLite, PostgreSQL, MySQL, SQL Server, Oracle에서 서로와 MariaDB로 새 테이블을 만들고 다시 비교했다. SQLite 원본으로는 짧은 형식의 열이 이미 있는 대상, 그 형식을 바꾸는 경우,
   키 열이 다른 경우, 외래 키의 규칙만 다른 경우도 실행했다. SQL Server의 `json`과 `vector`는 확인하지 못했다(서버에 그 형식이 없다).
 
+### 인덱스가 있는 열 바꾸기 (2026-12-28, 작업 1040)
+
+- 증상: SQL Server는 인덱스가 쓰는 열의 `ALTER COLUMN`을 거부한다("The index … is dependent on column", 5074). 스크립트가 거기서 멈췄다. PostgreSQL, MySQL, MariaDB, Oracle은 인덱스가 있어도 받는다.
+- 고침: 대상이 SQL Server이면 보통 인덱스(비클러스터형. 유니크, 포함 열, 필터도)를 지우고, 열을 바꾸고, 대상 인덱스의 정의로 다시 만든다.
+  - 테이블마다 `DROP INDEX`, 그 테이블의 모든 열 변경, `CREATE INDEX`를 이어서 쓴다. 스크립트가 멈춰도 인덱스가 없는 테이블이 하나뿐이다. 두 열이 바뀌어도 인덱스는 한 번만 다시 만든다.
+  - 앞의 주석이 인덱스 이름, 오래 걸릴 수 있다는 것, ALTER가 실패해도 `CREATE INDEX`를 실행해야 한다는 것을 알린다.
+  - 스크립트가 다른 이유로 지우거나 바꾸는 인덱스와 키는 이미 없으므로 여기서 다시 만들지 않는다.
+  - 다시 만드는 유니크 인덱스를 참조하는 외래 키는 지웠다가 다시 만든다. 외래 키가 있으면 `DROP INDEX`가 거부된다.
+- 인덱스를 잃는 것이 열을 바꾸지 않는 것보다 나쁘다. 그래서 다음은 열을 바꾸지 않고 주석으로 막는 것의 이름과 이유를 알린다. 형식과 NULL 허용만 그대로 두고 기본값과 설명은 바꾼다.
+  - 정의로 다시 만들면 달라지는 인덱스: 기본 키, `UNIQUE` 제약 조건, 클러스터형, columnstore, XML, 공간 인덱스와, 정의에 없는 옵션이 있는 인덱스. 드라이버가 숨은 속성
+    `SQLServerTableIndex.getRemakeObstacles`로 답한다. 옵션은 꺼진 인덱스, `DATA_COMPRESSION`, `XML_COMPRESSION`, `OPTIMIZE_FOR_SEQUENTIAL_KEY`, `SUPPRESS_MESSAGES`,
+    `STATISTICS_INCREMENTAL`, `PERSIST_SAMPLE_PERCENT`, 확장 속성(설명도), 전체 텍스트 인덱스의 키, 메모리 최적화 테이블, 자동으로 만든 인덱스다.
+  - 새 형식으로 만들지 못할 수 있는 인덱스(`SQLServerColumnChange.canBeRemade`): 키가 될 수 없는 형식, 1700바이트를 넘을 수 있게 길어진 키, 다른 값이 같아질 수 있는 변환의 유니크 인덱스
+    (`decimal(9,2)` → `decimal(9,1)`), 조건이 쓰는 열이 다른 종류의 형식이 되는 필터 인덱스, 사용자 정의 형식.
+- 서버가 다른 이유로 거부할 변경도 미리 알면 열을 바꾸지 않고 인덱스를 남긴 채 이유를 주석으로 알린다. 인덱스를 지운 뒤 ALTER가 거부되면 인덱스를 잃는다. 인덱스가 없는 열도 같다.
+  - 열을 쓰는 것은 드라이버가 숨은 속성 `SQLServerTableColumn.getAlterObstacles`로 카탈로그에서 읽어 답하고, 변경마다 거부되는지는 `SQLServerColumnChange.isRefusedBy`가 정한다(아래 표).
+  - 스크립트가 열을 바꾸기 전에 지우는 것(외래 키, 대상에만 있는 계산 열, 지우거나 다시 만드는 뷰와 함수)은 세지 않는다. 카탈로그를 읽지 못하면 그 오류를 이유로 열을 바꾸지 않는다.
+  - 변환이 없는 형식(`int` → `date` 등)은 `SQLServerColumnChange.isConversionRefused`가 답한다.
+  - 외래 키의 두 열 가운데 하나를 바꾸지 않으면 다른 열도 바꾸지 않는다. 형식이 달라져 외래 키를 다시 만들 수 없다.
+- `IDENTITY` 열의 `ALTER COLUMN`에는 `IDENTITY(1,1)`을 쓰지 않는다. 문법 오류로 늘 거부되었다. 열은 IDENTITY로 남는다.
+
+| 열을 쓰는 것, 열의 성질 (`getAlterObstacles`의 이름) | 서버가 받는 변경 (서버에서 확인) |
+|---|---|
+| 통계(`CREATE STATISTICS`), 파티션 열, 이력 테이블의 인덱스 | 인덱스의 키와 같음 |
+| `CHECK`, `sp_bindefault`로 연결한 기본값 | NULL 허용, 같은 형식의 길이와 자릿수(`(MAX)`로 바꾸는 것은 아님) |
+| 외래 키의 양쪽 열 | NULL 허용 |
+| 필터 통계의 조건, 계산 열, `SCHEMABINDING` 뷰와 함수, 보안 정책 | 없음 |
+| `ROWGUIDCOL`, `rowversion`, 기간 열(`GENERATED ALWAYS`), 이력 테이블, 열 집합, 암호화된 열 | 없음 |
+| `IDENTITY` | 정수 형식과 소수 자릿수가 0인 `numeric`. NULL 허용은 안 됨 |
+| 원장(ledger) 테이블 | NULL 허용, `varchar`·`nvarchar`·`varbinary`의 길이 |
+
+  기본값 제약 조건은 열을 바꾸는 문장이 지웠다가 다시 만들고, 자동으로 만든 통계, 트리거, 프로시저, `SCHEMABINDING`이 없는 뷰, 규칙(`sp_bindrule`)은 막지 않는다. 시스템 버전 테이블은 변경이 이력 테이블에도
+  적용되므로 이력 테이블에서 열을 쓰는 것도 본다.
+
+| 인덱스가 열을 쓰는 곳 | 서버가 인덱스를 둔 채 받는 변경 (서버에서 확인) |
+|---|---|
+| 키, 포함 열 | `varchar`·`nvarchar`·`varbinary`의 길이 늘리기(`(MAX)`는 아님), `NOT NULL` → `NULL` |
+| 필터 조건 | 없음 |
+| 클러스터형 columnstore | `int` → `bigint`, 길이 늘리기 |
+
+- ALTER가 데이터 때문에 실패하면(값이 새 길이보다 길 때): 쿼리 창은 기본 설정에서 그 문장에서 멈추고 뒤의 `CREATE INDEX`를 실행하지 않는다. 옵션이 "건너뛰고 계속"이면 끝까지 실행되어 인덱스가 다시 생긴다.
+  멈춘 뒤 다시 비교하면 원본에도 있는 인덱스는 "원본에만 있음"으로 나와 스크립트가 만들지만, 대상에만 있던 인덱스는 나오지 않는다. 그래서 주석이 `CREATE INDEX`를 실행하라고 한다.
+- 다시 만든 인덱스는 `sys.indexes`와 `sys.index_columns`에서 전과 같다. `fill_factor`만 0(지정 안 함)이 100이 되고, 서버는 둘을 같게 다룬다.
+- 남은 것: `ALTER COLUMN`에 `SPARSE`와 `MASKED`를 쓰지 않아, 형식이나 NULL 허용을 바꾸면 열이 그 성질을 잃는다. 서버는 거부하지 않는다.
+- 확인: SQL Server 2022에서 테이블 11개의 인덱스로 필터, 포함 열, 내림차순, 채우기 비율, `IGNORE_DUP_KEY`, 파일 그룹, 파티션 구성표, 잠금 옵션, 특수 문자 이름, 외래 키가 참조하는 인덱스를 다시 만들고 카탈로그를
+  전후로 비교했다. PostgreSQL을 원본으로도 실행했다. 표의 이유마다 열을 바꾸는
+  문장을 실행하고, 스크립트가 열과 인덱스를 남기는 것을 확인했다. 전체 텍스트 인덱스와 `FILESTREAM` 열은 시험 서버에 없어 늘 거부된다고 본다. 메모리 최적화 테이블과 사용자 정의 형식은 실행하지 않았다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1709,3 +1757,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(키, 인덱스, 외래 키).
 - 2026-12-28 길이 없는 문자 열(SQL Server `varchar(MAX)`)을 PostgreSQL `varchar(100)`으로 만들지 않음(작업 1054, `chromite/task-1054-invented-length`, 위 "길이 없는 문자 형식").
   `DBStructUtils`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB와의 스키마 비교, 다른 종류의 DB로 새 테이블이나 열을 만드는 데이터 옮기기
+- 2026-12-28 작업 1040(`chromite/task-1040-remake-indexes`): SQL Server에서 인덱스가 쓰는 열은 인덱스를 지우고 바꾼 뒤 다시 만들고, 그럴 수 없으면 열을 바꾸지 않고 알림(위 "인덱스가 있는 열 바꾸기"). `cmp.simple`, `ext.mssql`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 SQL Server인 스키마 비교(열, 인덱스, 외래 키).

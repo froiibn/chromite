@@ -65,6 +65,8 @@ import java.util.Map;
  *   docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-28 Chromite: sp_rename의 새 이름을 대괄호로 싸서 치면 벗겨서 넘김. 대괄호까지 이름이 되어 모델의 이름과 달랐다 (작업 869,
  *   docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-28 Chromite: IDENTITY 열의 ALTER COLUMN에 IDENTITY를 쓰지 않음. 서버가 문법 오류로 거절했다 (작업 1040,
+ *   docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -72,7 +74,8 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
     private static final String IDENTITY = "identity"; //$NON-NLS-1$
 
     protected final ColumnModifier<SQLServerTableColumn> IdentityModifier = (monitor, column, sql, command) -> {
-        if (column.isIdentity() && !column.isTimestamp()) {
+        // ALTER COLUMN takes no IDENTITY: the column keeps its own. One set on a saved column is written, so that the server refuses it
+        if (column.isIdentity() && !column.isTimestamp() && !(command instanceof SQLObjectEditor.ObjectChangeCommand change && !change.hasProperty(IDENTITY))) {
             try {
                 // As read or set: a seed of 0 and a negative increment are valid (a new column starts with 1, 1)
                 SQLServerTableColumn.IdentityInfo identityInfo = column.getIdentityInfo(monitor);
