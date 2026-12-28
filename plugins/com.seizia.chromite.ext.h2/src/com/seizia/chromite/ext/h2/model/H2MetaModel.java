@@ -43,9 +43,11 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * H2MetaModel
@@ -69,6 +71,8 @@ import java.util.Optional;
  *   (결함 542, docs/chromite/table-ddl-read-errors.md "H2 뷰", "H2 표의 제약 인덱스").
  * - 2026-12-28 Chromite: H2 1.x에서 키의 열을 다 찾지 못하면 찾은 열만으로 키를 만들지 않음({@code ConstraintKeysCache}, 작업 964,
  *   docs/chromite/generic-keys.md)
+ * - 2026-12-29 Chromite: 제약이 만든 인덱스의 이름을 테이블마다 한 번에 읽음({@link #getConstraintIndexNames}): Schema Compare가 그 인덱스를
+ *   "대상에만 있음"으로 보였다 (작업 1097, docs/chromite/schema-compare.md "H2가 제약 조건으로 만든 인덱스")
  */
 public class H2MetaModel extends GenericMetaModel {
     public H2MetaModel() {
@@ -194,21 +198,36 @@ public class H2MetaModel extends GenericMetaModel {
      * these indexes out. An index without a row (dropped since the list was read) is not one.
      */
     public static boolean isConstraintIndex(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableIndex index) throws DBException {
-        GenericTableBase table = index.getTable();
+        return readConstraintIndexNames(monitor, index.getTable()).contains(index.getName());
+    }
+
+    @NotNull
+    @Override
+    public Set<String> getConstraintIndexNames(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableBase table) throws DBException {
+        return readConstraintIndexNames(monitor, table);
+    }
+
+    @NotNull
+    private static Set<String> readConstraintIndexNames(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableBase table) throws DBException {
+        Set<String> names = new HashSet<>();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read H2 index origin")) {
             // H2 1.x has a row per index column, all with the same IS_GENERATED
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT IS_GENERATED FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND INDEX_NAME=?")) {
+                "SELECT INDEX_NAME, IS_GENERATED FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?")) {
                 dbStat.setString(1, table.getContainer().getName());
                 dbStat.setString(2, table.getName());
-                dbStat.setString(3, index.getName());
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                    return dbResult.nextRow() && dbResult.getBoolean(1);
+                    while (dbResult.next()) {
+                        if (dbResult.getBoolean(2)) {
+                            names.add(dbResult.getString(1));
+                        }
+                    }
                 }
             }
         } catch (SQLException e) {
             throw new DBDatabaseException(e, table.getDataSource());
         }
+        return names;
     }
 
     @Override
