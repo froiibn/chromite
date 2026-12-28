@@ -66,6 +66,7 @@ import com.seizia.chromite.model.sql.exec.SQLUncommittedChanges;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBSInstance;
+import com.seizia.chromite.model.struct.DBSInstanceLazy;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import org.jkiss.utils.CommonUtils;
@@ -275,6 +276,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   사용자가 커밋한 뒤 다른 이름으로 부른 호출이 계속 열린 트랜잭션이 있다고 답했다 (작업 1062, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  * - 2026-12-28 공유 세션에서 사용자의 열린 트랜잭션이 호출 중에 끝났으면 결과가 말함. 전에는 SQL Server가 오류에서 롤백한 뒤에도 "커밋을 기다리는
  *   것이 없다"고만 답해 사용자의 변경을 잃은 것을 알 수 없었다 (작업 1062)
+ * - 2026-12-28 "단일 연결" 연결에서 세션이 아직 없는 PostgreSQL DB를 부르면 그 DB의 세션을 먼저 엶({@link #open}). 전에는 빈 문맥이 풀에 남아,
+ *   앱을 다시 시작할 때까지 그 DB의 모든 호출이 실패했다 (작업 1068, docs/chromite/ai-agent.md "공유 세션의 DB·스키마")
  */
 public final class AgentSql {
 
@@ -1760,7 +1763,8 @@ public final class AgentSql {
     }
 
     /**
-     * Opens a session on the database's own instance (PostgreSQL) or the connection's; {@link #applyPlace} moves it.
+     * Opens a session on the database's own instance (PostgreSQL) or the connection's; {@link #applyPlace} moves it. On a
+     * connection whose calls run in the shared session, that session.
      */
     @NotNull
     private static AgentContext open(
@@ -1771,9 +1775,19 @@ public final class AgentSql {
         @NotNull List<AgentContext> pool
     ) throws DBException {
         DBSInstance instance = getInstance(dataSource, catalog);
-        return container.isForceUseSingleConnection()
-            ? new AgentContext(DBUtils.getDefaultContext(instance, false), false, pool)
-            : new AgentContext(instance.openIsolatedContext(monitor, CONTEXT_NAME, null), true, pool);
+        if (!container.isForceUseSingleConnection()) {
+            return new AgentContext(instance.openIsolatedContext(monitor, CONTEXT_NAME, null), true, pool);
+        }
+        if (instance instanceof DBSInstanceLazy lazy) {
+            // A database without a session yet: opened as Object Explorer and a query window open it, and shared with them
+            lazy.checkInstanceConnection(monitor);
+        }
+        DBCExecutionContext context = DBUtils.getDefaultContext(instance, false);
+        if (context == null) {
+            // A connection that is being opened again has none for a moment. In the pool it would fail every later call
+            throw new DBException("Not run: connection '" + container.getName() + "' has no open session at the moment. Try again.");
+        }
+        return new AgentContext(context, false, pool);
     }
 
     @NotNull
@@ -1784,7 +1798,8 @@ public final class AgentSql {
 
     /**
      * The session that a call would run in on a connection whose agent calls run in the shared session
-     * ({@link #isSharedSession}), or null when there is no such database: the call itself says that.
+     * ({@link #isSharedSession}). Null when there is no such database, which the call itself says, and when the database has
+     * no session yet: the user has no transaction there, and only the call opens the session ({@link #open}).
      *
      * @param database the call's database argument
      */
