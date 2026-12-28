@@ -1727,6 +1727,29 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   바꾸지 않은 `MODIFY`에는 이 형식들을 적지 않는다(`OracleTableColumnManager`). 디자이너와 스키마 비교가 이 문장을 함께 쓴다.
 - 사용자가 만든 형식은 다른 스키마에 있으면 전처럼 대상 스키마의 같은 이름으로 바꿔 쓴다. 대상에 없으면 전처럼 테이블을 빼고 알린다.
 
+### 서버가 바꿔 저장하는 형식 이름 (2026-12-29, 작업 1134)
+
+- 증상: 26.5.0까지는 스크립트를 실행한 뒤 다시 비교해도 같은 형식 차이가 나왔다. MySQL의 테이블을 Oracle과 비교하면 정수와 소수 열이 모두 `INTEGER | NUMBER(38,0)`처럼 나왔고,
+  스크립트는 같은 문장을 끝없이 다시 썼다. MariaDB와 MySQL 사이는 `int(11) | int`가 정수 열마다 나왔다.
+- 원인: 서버는 받은 형식을 자기 이름으로 바꿔 저장하는데 비교는 글을 본다. 이름만 다르면 형식 목록에서 찾아 같게 보았지만, 괄호 안이 다르면 다른 형식이었다.
+- 고침: `StoredTypeNames`가 대상 서버의 이름으로 바꿔 비교한다. 어느 방향으로든 값을 잃지 않는 쌍만 같게 본다.
+
+| 대상 | 같게 보는 것 |
+|---|---|
+| Oracle | `INTEGER`, `SMALLINT` = `NUMBER(38,0)`. `DECIMAL(p,s)` = `NUMBER(p,s)`. `NUMBER(p)` = `NUMBER(p,0)` |
+| PostgreSQL | `numeric(p,0)` = `numeric(p)` |
+| MySQL, MariaDB, TiDB | `BOOLEAN` = `tinyint(1)`, `BIT` = `bit(1)`, `INTEGER` = `int`. 표시 너비가 한쪽에만 있는 정수(`int` = `int(11)`)와 `year` = `year(4)` |
+| SQLite | `NUMERIC(p,s)` = `NUMERIC`. SQLite는 이 자릿수로 값을 제한하지 않는다 |
+| SQL Server | `datetime2`, `datetimeoffset`, `time`에서 한쪽에만 자릿수가 있고, 대상의 자릿수가 원본 열의 것 이상일 때 |
+
+- 너비는 클라이언트가 수를 채워 보이는 폭이고 담는 값과 관계없다. MySQL 8은 저장하지 않는다. 같은 종류 DB 사이(MySQL과 MariaDB)에도 이 줄은 적용된다. 그대로 다르게 보는 것:
+  - `tinyint(1)`과 `tinyint`: 드라이버가 앞의 것만 참·거짓으로 읽는다.
+  - `ZEROFILL`이 있는 열, 너비가 양쪽에 있고 서로 다른 열(`int(4) | int(11)`).
+  - MariaDB의 `tinyint(1) unsigned`: MySQL 8은 이 너비를 저장하지 않아 차이가 계속 나온다.
+- SQL Server에서 대상의 자릿수가 원본보다 적거나, 원본의 자릿수를 모르면 전처럼 다르다고 한다.
+- 알려진 한계: MySQL과 MariaDB는 외래 키를 만들 때 그 열의 인덱스를 스스로 만든다. 다른 종류의 원본에는 없으므로 다시 비교하면 `INDEX P`가 "대상에만 있음"으로 나온다. 서버가
+  외래 키에 쓰는 것이라 그대로 둔다. 대상에만 있는 것은 고르지 않는 한 스크립트에 들어가지 않는다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -2127,3 +2150,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교의 루틴.
 - 2026-12-29 작업 1057(`chromite/task-1057-refused-type-changes`): Oracle, MySQL, MariaDB가 언제나 거부하는 형식 변경에 문장 대신 주석을 씀(위 "언제나 거부되는 형식 변경"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle, MySQL, MariaDB가 대상인 스키마 비교의 열 변경, 그 열의 키와 인덱스.
+- 2026-12-29 작업 1134(`chromite/task-1134-type-names`): 서버가 다른 이름으로 저장하는 형식을 같게 봄(위 "서버가 바꿔 저장하는 형식 이름"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 스키마 비교의 열 형식 차이.
