@@ -64,6 +64,7 @@ import java.util.*;
  * - 2026-12-28 Chromite: 전송의 결과에 적는, 옮기지 못한 것의 글({@link #describeLosses})에 오류라 NULL로 쓴 칸을 더함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 Chromite: {@link #makeLeafAttributeBindings}가 드라이버가 테이블을 알리지 않는 열도 이을 수 있음 (작업 1169, docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
  * - 2026-12-29 Chromite: {@link #describeLosses}에 결과 표가 읽지 않은 값을 더함 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 Chromite: 그 글({@link #describeUnreadCells})을 표 메뉴의 CSV·Excel 내보내기도 씀 (작업 1197, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 public class DTUtils {
 
@@ -492,7 +493,7 @@ public class DTUtils {
         for (String loss : new String[]{
             DatabaseTransferConsumer.describeRowsLeftOut(pipes),
             describeErrorCells(errorCells),
-            describeCells(DTMessages.stream_transfer_consumer_unread_cells, unreadCells)
+            describeUnreadCells(unreadCells)
         }) {
             if (loss != null) {
                 losses.add(loss);
@@ -508,6 +509,15 @@ public class DTUtils {
     @Nullable
     public static String describeErrorCells(@NotNull Map<String, Long> errorCells) {
         return describeCells(DTMessages.stream_transfer_consumer_error_cells, errorCells);
+    }
+
+    /**
+     * @param unreadCells the numbers of the cells by column name
+     * @return null when there are none
+     */
+    @Nullable
+    public static String describeUnreadCells(@NotNull Map<String, Long> unreadCells) {
+        return describeCells(DTMessages.stream_transfer_consumer_unread_cells, unreadCells);
     }
 
     @Nullable
