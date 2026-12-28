@@ -17,6 +17,7 @@
  */
 package com.seizia.chromite.tools.transfer.stream.exporter;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPNamedObject;
@@ -24,6 +25,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentStorage;
+import com.seizia.chromite.model.data.DBDOffsetEndOfDayValue;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
@@ -40,6 +42,10 @@ import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetTime;
+import java.time.ZoneId;
 import java.util.Locale;
 
 /**
@@ -55,6 +61,8 @@ import java.util.Locale;
  * - 2026-12-28 Chromite: 소수 초의 앞자리 0을 씀. 10:20:30.05가 10:20:30.50000000이 되었다 (작업 974, docs/chromite/date-input.md)
  * - 2026-12-28 Chromite: 소수를 열의 소수 자릿수로 반올림하지 않고 값 그대로 씀. 자릿수를 모르는 열에서 1.2345가 1.2가 되었고, 소수인 가상 열은
  *   내보내기를 실패하게 했다 (작업 1050, docs/chromite/swing-data-transfer.md "DbUnit 내보내기의 소수")
+ * - 2026-12-29 Chromite: 시간대가 있는 시각을 시간대 없이 씀. DbUnit이 "10:20:30 +0900"을 읽지 못했다
+ *   (작업 1086, docs/chromite/swing-data-transfer.md "DbUnit 내보내기의 시간대가 있는 시각")
  */
 public class DataExporterDbUnit extends StreamExporterAbstract {
 
@@ -145,6 +153,10 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
                 } catch (Exception e) {
                     out.write(columnValue.toString());
                 }
+            } else if (columnValue instanceof OffsetTime time) {
+                out.write(toLocalTime(time));
+            } else if (columnValue instanceof DBDOffsetEndOfDayValue endOfDay) {
+                out.write(toLocalTime(OffsetTime.of(LocalTime.MIDNIGHT, endOfDay.getOffset())));
             } else if (columnValue instanceof Date) {
                 try {
                     out.write(String.format(Locale.ROOT, "%1$tY-%1$tm-%1$td", columnValue));
@@ -185,6 +197,17 @@ public class DataExporterDbUnit extends StreamExporterAbstract {
     @Override
     public void exportFooter(DBRProgressMonitor monitor) {
         getWriter().write("</dataset>\n");
+    }
+
+    /**
+     * The time in the zone of this computer, as DbUnit's own export has it: DbUnit reads and writes a TIME as java.sql.Time,
+     * which has no zone, and the driver takes that of the computer. Timestamps are written the same way.
+     */
+    @NotNull
+    private static String toLocalTime(@NotNull OffsetTime time) {
+        // The day for which java.sql.Time has its offset
+        return String.format(
+            Locale.ROOT, "%1$tH:%1$tM:%1$tS", time.atDate(LocalDate.EPOCH).atZoneSameInstant(ZoneId.systemDefault()));
     }
 
     private void writeTextCell(@Nullable String value) throws IOException {
