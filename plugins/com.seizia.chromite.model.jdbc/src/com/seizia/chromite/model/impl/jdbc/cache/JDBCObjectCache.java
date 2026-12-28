@@ -25,10 +25,13 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.messages.ModelMessages;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.AbstractObjectCache;
@@ -39,6 +42,9 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Various objects cache.
@@ -54,10 +60,14 @@ import java.util.List;
  *   (앱 변경 #107, 같은 문서 "서버 버전을 읽기 전의 목록")
  * - 2026-12-28 Chromite: {@link #isCached}: 새로 고칠 개체가 캐시에 있는 그것인지 앎 (작업 982,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-28 Chromite: {@link #readMissingObject}: 다른 연결이 목록을 읽은 뒤에 만든 개체를 이름으로 읽어 목록에 넣음. 그 테이블의 쿼리 결과를
+ *   편집할 수 없었다 (작업 1011, docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과")
  */
 public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DBSObject> extends AbstractObjectCache<OWNER, OBJECT>
 {
     private static final int DEFAULT_MAX_CACHE_SIZE = 1000000;
+
+    private static final long READ_AGAIN_AFTER_NANOS = TimeUnit.MINUTES.toNanos(1);
 
     private static final Log log = Log.getLog(JDBCObjectCache.class);
 
@@ -67,6 +77,8 @@ public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DB
     // or another name is asked for (the query windows ask after every run)
     @Nullable
     private volatile String missingAfterReading;
+    // The names readMissingObject asked for in vain, with the time
+    private final Map<String, Long> unreadNames = new ConcurrentHashMap<>();
 
     protected JDBCObjectCache() {
     }
@@ -145,10 +157,81 @@ public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DB
         return object;
     }
 
+    /**
+     * Reads an object that the list doesn't have although it was read, or that was looked for before in vain: another
+     * connection may have created it since. Only for a caller that allows it ({@link DBRProgressMonitor#isMissingObjectReadAllowed}).
+     * <p>
+     * The object is a convenience for that caller, so an error is logged and counts as "not found". A name read in vain is not
+     * read again for a minute: the same query is often run many times, and a table of a transaction that is still open is there
+     * later. Nothing is read in the session of the user ("single connection") while a transaction is or may be open there:
+     * PostgreSQL aborts it when a statement fails.
+     *
+     * @param reader reads the object of the name with the given monitor
+     */
+    @Nullable
+    protected OBJECT readMissingObject(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OWNER owner,
+        @NotNull String name,
+        @NotNull ObjectReader<OBJECT> reader
+    ) {
+        if (!monitor.isMissingObjectReadAllowed() || monitor.isCanceled()) {
+            return null;
+        }
+        Long unread = unreadNames.get(name);
+        if (unread != null && System.nanoTime() - unread < READ_AGAIN_AFTER_NANOS) {
+            return null;
+        }
+        try {
+            if (!isReadingHarmless(owner)) {
+                return null;
+            }
+            OBJECT object = reader.read(new JDBCLimitedReadMonitor(monitor));
+            if (object != null && (caseSensitive ? object.getName().equals(name) : object.getName().equalsIgnoreCase(name))) {
+                return insertObject(object);
+            }
+        } catch (Exception e) {
+            log.warn("Can't read '" + name + "', which is not in the list of " + getCacheName(), e);
+        }
+        if (!monitor.isCanceled()) {
+            setObjectMissing(monitor, name);
+        }
+        return null;
+    }
+
+    /**
+     * Remembers that the server was asked for a name in vain on another way than {@link #readMissingObject}, for a caller of it.
+     */
+    protected void setObjectMissing(@NotNull DBRProgressMonitor monitor, @NotNull String name) {
+        if (monitor.isMissingObjectReadAllowed()) {
+            unreadNames.put(name, System.nanoTime());
+        }
+    }
+
+    private boolean isReadingHarmless(@NotNull OWNER owner) throws DBException {
+        DBCExecutionContext context = DBUtils.getDefaultContext(owner, true);
+        if (context == null) {
+            return false;
+        }
+        if (context != DBUtils.getDefaultContext(owner, false)) {
+            return true;
+        }
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        return txnManager == null || !txnManager.isSupportsTransactions()
+            || txnManager.isAutoCommit() && !QMUtils.isAutoCommitTransactionOpen(context);
+    }
+
     @Override
     public void clearCache() {
         super.clearCache();
         missingAfterReading = null;
+        unreadNames.clear();
+    }
+
+    @Override
+    public void setCache(@NotNull List<OBJECT> objects) {
+        super.setCache(objects);
+        unreadNames.clear();
     }
 
     protected synchronized void loadObjects(DBRProgressMonitor monitor, OWNER owner)
@@ -251,6 +334,15 @@ public abstract class JDBCObjectCache<OWNER extends DBSObject, OBJECT extends DB
     @NotNull
     protected String getCacheName() {
         return getClass().getSimpleName();
+    }
+
+    /**
+     * Reads one object.
+     */
+    @FunctionalInterface
+    protected interface ObjectReader<OBJECT> {
+        @Nullable
+        OBJECT read(@NotNull DBRProgressMonitor monitor) throws DBException;
     }
 
     // Can be implemented to provide custom cache error handler

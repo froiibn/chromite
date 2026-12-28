@@ -58,4 +58,12 @@ public interface DBRProgressMonitor {
         return false;
     }
 
+    /**
+     * Whether an object that is not in a list read before may be read from the server by its name
+     * ({@link MissingObjectReadMonitor}).
+     */
+    default boolean isMissingObjectReadAllowed() {
+        return false;
+    }
+
 }

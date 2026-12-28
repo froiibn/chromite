@@ -69,6 +69,8 @@ import java.util.Set;
  * - 2026-12-28 Chromite: {@link #isSameOnServer} doesn't take a driver that can't find an object by its name for a missing
  *   object: it looks in the whole list too, and an object of another list can't be asked for. Otherwise every change of such an
  *   object would be refused (task 1093, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기").
+ * - 2026-12-28 Chromite: a name that is not in the list is read if the caller allows it ({@link #readMissingObject}; task 1011,
+ *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과").
  * - 2026-12-28 Chromite: {@link #getServerId}: a driver can give the number of its objects to {@link #isSameOnServer} only
  *   (Oracle, task 1111, the same document).
  */
@@ -95,8 +97,11 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         if (cachedObject != null || monitor.isForceCacheUsage()) {
             return cachedObject;
         }
-        if (isFullyCached() || owner.getDataSource() == null || !owner.getDataSource().getContainer().isConnected() || missingNames.contains(name)) {
+        if (owner.getDataSource() == null || !owner.getDataSource().getContainer().isConnected()) {
             return null;
+        }
+        if (isFullyCached() || missingNames.contains(name)) {
+            return readMissingObject(monitor, owner, name, limited -> reloadObject(limited, owner, null, name));
         }
         // Now cache just one object
         OBJECT object = reloadObject(monitor, owner, null, name);
@@ -105,6 +110,7 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         } else {
             // Not found!
             missingNames.add(name);
+            setObjectMissing(monitor, name);
         }
         return object;
     }
@@ -298,6 +304,7 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
             beforeCacheLoading(session, owner);
             try (JDBCStatement dbStat = prepareLookupStatement(session, owner, object, objectName)) {
                 dbStat.setFetchSize(1);
+                JDBCLimitedReadMonitor.limit(monitor, dbStat);
                 dbStat.executeStatement();
                 JDBCResultSet dbResult = dbStat.getResultSet();
                 if (dbResult != null) {
@@ -315,7 +322,9 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
                                 }
                             }
                         }
-                        return dataSource.getSQLDialect().useCaseInsensitiveNameLookup() ? firstFoundObject : null;
+                        // The server itself found the name in another case where the list ignores the case (SQL Server)
+                        return dataSource.getSQLDialect().useCaseInsensitiveNameLookup()
+                            || !caseSensitive && monitor instanceof JDBCLimitedReadMonitor ? firstFoundObject : null;
                     } finally {
                         dbResult.close();
                     }

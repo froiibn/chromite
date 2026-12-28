@@ -52,6 +52,8 @@ import java.util.Set;
  *   the merge kept the cached object as it was, so the first refresh changed nothing (task 982, the same document).
  * - 2026-12-28 Chromite: an object from before the cache was cleared is found by its unique name, which is the key of the cache.
  *   By its name alone a PostgreSQL routine looked like a dropped one (task 986, the same document).
+ * - 2026-12-28 Chromite: a name that is not in the list is read if the caller allows it ({@link #readMissingObject}; task 1011,
+ *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과").
  */
 public abstract class JDBCObjectLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject>
     extends JDBCObjectCache<OWNER, OBJECT> implements JDBCObjectLookup<OWNER, OBJECT>
@@ -71,8 +73,11 @@ public abstract class JDBCObjectLookupCache<OWNER extends DBSObject, OBJECT exte
         if (cachedObject != null) {
             return cachedObject;
         }
-        if (isFullyCached() || missingNames.contains(name) || monitor == null) {
+        if (monitor == null) {
             return null;
+        }
+        if (isFullyCached() || missingNames.contains(name)) {
+            return readMissingObject(monitor, owner, name, limited -> reloadObject(limited, owner, null, name));
         }
         // Now cache just one object
         OBJECT object = reloadObject(monitor, owner, null, name);
@@ -81,6 +86,7 @@ public abstract class JDBCObjectLookupCache<OWNER extends DBSObject, OBJECT exte
         } else {
             // Not found!
             missingNames.add(name);
+            setObjectMissing(monitor, name);
         }
         return object;
     }
@@ -134,6 +140,7 @@ public abstract class JDBCObjectLookupCache<OWNER extends DBSObject, OBJECT exte
         {
             try (JDBCStatement dbStat = prepareLookupStatement(session, owner, object, objectName)) {
                 dbStat.setFetchSize(1);
+                JDBCLimitedReadMonitor.limit(monitor, dbStat);
                 dbStat.executeStatement();
                 JDBCResultSet dbResult = dbStat.getResultSet();
                 if (dbResult != null) {
