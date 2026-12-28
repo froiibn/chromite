@@ -210,6 +210,8 @@ import java.util.stream.Stream;
  * - 2026-12-28 저장 뒤 다시 읽은 행의 가상 열을 메모리에 있는 글과 기하로도 계산 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-28 저장하고 커밋이 중첩 BEGIN TRAN을 끝까지 커밋하고, 그런 DB에서는 트랜잭션이 끝났다고 답할 때만 커밋했다고 함. 수동 커밋에서는 한 번만
  *   커밋해, 커밋했다는 변경이 뒤의 Roll Back으로 사라졌다 (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
+ * - 2026-12-28 되돌리기 스크립트를 만들 수 없어 멈춘 저장이 그렇다고 말하고, 끌 확인란의 이름을 알림. 이유만 보여 문장이 거절된 것으로 읽혔고,
+ *   다시 저장해도 같은 자리에서 멈췄다 (작업 1118, docs/chromite/undo-script.md "저장의 결과와 파일")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -606,13 +608,13 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         }
         if (inTransaction && savepoint == null && !ownTransaction) {
             // Without a savepoint a failed save would stay in the user's transaction, and so would a failed read
-            throw SQLUndoRowChanges.refuseOpenTransaction();
+            throw wrapUndoError(session.getProgressMonitor(), SQLUndoRowChanges.refuseOpenTransaction());
         }
         session.getProgressMonitor().subTask(EditorMessages.editor_sql_undo_saving);
         try {
             undoChanges.readRows(session, undoChildRows.unsaved());
         } catch (DBException e) {
-            throw wrapUndoError(session, e);
+            throw wrapUndoError(session.getProgressMonitor(), e);
         }
     }
 
@@ -629,9 +631,9 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             undoRows = saved;
             undoFile = file;
         } catch (IOException e) {
-            throw wrapUndoError(session, e);
+            throw wrapUndoError(session.getProgressMonitor(), e);
         } catch (DBException e) {
-            throw wrapUndoError(session, e);
+            throw wrapUndoError(session.getProgressMonitor(), e);
         } finally {
             if (undoFile == null) {
                 file.delete();
@@ -639,11 +641,13 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         }
     }
 
-    // The save fails with it: the user must see that the undo script stopped it, not a statement of the save
+    // The save fails with it: the user must see that the undo script stopped it, not a statement of the save, and that the save
+    // goes through without the script. Its box was shown: only the question before the save switches the script on
     @NotNull
-    private static DBException wrapUndoError(@NotNull DBCSession session, @NotNull Exception error) {
-        return error instanceof DBException e && (e instanceof SQLUndoRefusedException || session.getProgressMonitor().isCanceled()) ? e
-            : new DBException(NLS.bind(EditorMessages.editor_sql_undo_not_saved, ErrorText.describeLine(error)), error);
+    private static DBException wrapUndoError(@NotNull DBRProgressMonitor monitor, @NotNull Exception error) {
+        return error instanceof DBException e && monitor.isCanceled() ? e
+            : new DBException(NLS.bind(EditorMessages.editor_sql_undo_not_saved, ErrorText.describeLine(error)) + "\n" //$NON-NLS-1$
+                + NLS.bind(EditorMessages.editor_grid_undo_untick, EditorMessages.editor_sql_undo_save), error);
     }
 
     /**
@@ -742,7 +746,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 try {
                     undoChanges = createUndoChanges(monitor, false);
                 } catch (DBException e) {
-                    return e;
+                    return wrapUndoError(monitor, e);
                 }
             }
             boolean switchedAutoCommit = false;

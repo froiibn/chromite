@@ -543,6 +543,7 @@ public class EditorMessages extends NLS {
     public static String editor_grid_undo_no_count;
     public static String editor_grid_undo_note_unknown;
     public static String editor_grid_undo_unknown;
+    public static String editor_grid_undo_untick;
 
     // Result source (ResultSetSource)
     public static String editor_source_no_filters;
