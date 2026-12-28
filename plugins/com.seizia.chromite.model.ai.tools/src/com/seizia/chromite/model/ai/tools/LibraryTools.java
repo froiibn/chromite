@@ -116,6 +116,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 에이전트의 트랜잭션이 없어진 뒤의 첫 쓰기를 거절함 (작업 1116, docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
  * - 2026-12-29 날짜 매개변수가 앱처럼 {@code yesterday}, {@code first day of last month}도 받음: 정의의 기본값일 수 있다
  *   (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
+ * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -681,7 +682,14 @@ public class LibraryTools extends AgentTool
     ) throws DBException {
         // runMonitoringChecks runs reads only
         return context.getTool().getId().equals("runLibraryQuery")
-            ? QueryTools.implicitCommitRisk(context, List.of(judgedItem(context, arguments).sql())) : List.of();
+            ? implicitCommitRisk(context, judgedItem(context, arguments)) : List.of();
+    }
+
+    @NotNull
+    private static List<AIPendingTransaction> implicitCommitRisk(@NotNull AIToolCallContext context, @NotNull LibraryReader.Item item)
+        throws DBException {
+        return context.getDataSource() == null ? List.of() : QueryTools.implicitCommitRisk(context, List.of(item.sql()),
+            AgentSql.getNamedDatabase(context.getMonitor(), requireConnection(context), item.database()), item.schema());
     }
 
     @Override
@@ -690,6 +698,10 @@ public class LibraryTools extends AgentTool
         @NotNull Map<String, Object> arguments,
         @NotNull AIToolConfirmationAnswer answer
     ) throws DBException {
-        AgentSql.endTransaction(context.getMonitor(), requireConnection(context), answer == AIToolConfirmationAnswer.COMMIT);
+        LibraryReader.Item item = judgedItem(context, arguments);
+        DBPDataSourceContainer container = requireConnection(context);
+        AgentSql.endCallTransaction(context.getMonitor(), container,
+            AgentSql.getNamedDatabase(context.getMonitor(), container, item.database()), item.schema(),
+            answer == AIToolConfirmationAnswer.COMMIT);
     }
 }

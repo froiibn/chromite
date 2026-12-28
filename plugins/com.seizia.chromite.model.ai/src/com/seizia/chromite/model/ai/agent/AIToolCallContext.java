@@ -182,8 +182,9 @@ public class AIToolCallContext extends AIFunctionContext {
     }
 
     /**
-     * Shows how far a long-running tool is (for example the bytes a backup wrote so far) while it runs. Called on the tool's
-     * thread; the text replaces the previous one. Does nothing when the caller shows no progress.
+     * Shows how far a long-running tool is (for example the bytes a backup wrote so far) while it runs. The text replaces the
+     * previous one. Does nothing when the caller shows no progress. May be called from another thread than the tool's, and a
+     * text can still arrive just after the call ended: the listener must be ready for both.
      */
     public void reportProgress(@NotNull String text) {
         if (progressListener != null) {

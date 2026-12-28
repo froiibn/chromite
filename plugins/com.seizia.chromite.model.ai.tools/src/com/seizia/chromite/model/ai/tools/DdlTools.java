@@ -78,6 +78,7 @@ import java.util.Map;
  * - 2026-12-28 {@code alterColumnType}이 MySQL과 MariaDB에서 값이 바뀔 행이 있으면 거절함({@link ColumnTypeChange#checkRows}) (작업 1104, 같은 문서)
  * - 2026-12-28 createView의 조회는 부르는 함수를 보지 않음: 실행하지 않고 사용자가 뷰를 확인한다
  *   (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
+ * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -402,12 +403,12 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
     public List<AIPendingTransaction> findPendingTransactions(
         @NotNull AIToolCallContext context,
         @NotNull Map<String, Object> arguments
-    ) {
+    ) throws DBException {
         if (context.getTool().getId().equals(PREVIEW)) {
             return List.of();
         }
         // Every operation here is DDL; the first word is what implicitCommitRisk looks at
-        return QueryTools.implicitCommitRisk(context, List.of("CREATE"));
+        return QueryTools.implicitCommitRisk(context, List.of("CREATE"), AgentArgs.getString(arguments, "database"), null);
     }
 
     @Override
@@ -416,6 +417,7 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
         @NotNull Map<String, Object> arguments,
         @NotNull AIToolConfirmationAnswer answer
     ) throws DBException {
-        AgentSql.endTransaction(context.getMonitor(), requireConnection(context), answer == AIToolConfirmationAnswer.COMMIT);
+        AgentSql.endCallTransaction(context.getMonitor(), requireConnection(context),
+            AgentArgs.getString(arguments, "database"), null, answer == AIToolConfirmationAnswer.COMMIT);
     }
 }

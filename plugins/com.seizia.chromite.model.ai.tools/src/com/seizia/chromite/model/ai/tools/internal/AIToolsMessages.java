@@ -30,6 +30,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 {@code chat_request_too_large}: 요청이 모델의 컨텍스트에 들어가지 않을 때 채팅에 보이는 글(앱 변경 #64)
  * - 2026-12-27 {@code chat_tool_policy_path}, {@code chat_read_only_setting}: 시스템 프롬프트가 모델에 알려 주는 화면의 이름. 모델이 사용자에게
  *   그대로 말하므로 화면 언어를 따른다 (작업 773)
+ * - 2026-12-29 {@code progress_lock_wait}: 오래 걸리는 호출이 에이전트의 다른 트랜잭션을 기다리는 중일 수 있음 (작업 1175)
  */
 public class AIToolsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.model.ai.tools.internal.AIToolsMessages"; //$NON-NLS-1$
@@ -45,6 +46,8 @@ public class AIToolsMessages extends NLS {
     public static String pending_server_session_work;
     public static String progress_native_dump;
     public static String progress_native_restore;
+    public static String progress_lock_wait;
+    public static String progress_lock_wait_default;
     public static String chat_request_too_large;
     public static String chat_tool_policy_path;
     public static String chat_read_only_setting;

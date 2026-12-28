@@ -160,6 +160,7 @@ import java.util.Set;
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
  * - 2026-12-29 {@code exportData}, {@code importCsv}, {@code copyTable}의 확인 요청이 테이블을 문장이 쓸 이름으로, DB와 함께 보임({@link AgentNames#describeTable})
  *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
+ * - 2026-12-29 암묵적 커밋 앞의 질문이 호출이 쓰는 세션의 트랜잭션만 끝냄 (작업 1175, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -1159,11 +1160,12 @@ public class TransferTools extends AgentTool
     public List<AIPendingTransaction> findPendingTransactions(
         @NotNull AIToolCallContext context,
         @NotNull Map<String, Object> arguments
-    ) {
-        return isTargetCreated(context, arguments) ? QueryTools.implicitCommitRisk(context, List.of("CREATE")) : List.of();
+    ) throws DBException {
+        return isTargetCreated(context, arguments)
+            ? QueryTools.implicitCommitRisk(context, List.of("CREATE"), AgentArgs.getString(arguments, "database"), null) : List.of();
     }
 
-    // The CREATE TABLE of copyTable goes to 'connection', the target; the source is only read
+    // The CREATE TABLE of copyTable goes to 'connection' and 'database', the target; the source is only read
     private static boolean isTargetCreated(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
         return context.getTool().getId().equals("copyTable") && AgentArgs.getBoolean(arguments, "createTarget", false);
     }
@@ -1174,7 +1176,8 @@ public class TransferTools extends AgentTool
         @NotNull Map<String, Object> arguments,
         @NotNull AIToolConfirmationAnswer answer
     ) throws DBException {
-        AgentSql.endTransaction(context.getMonitor(), requireConnection(context), answer == AIToolConfirmationAnswer.COMMIT);
+        AgentSql.endCallTransaction(context.getMonitor(), requireConnection(context),
+            AgentArgs.getString(arguments, "database"), null, answer == AIToolConfirmationAnswer.COMMIT);
     }
 
     /**
