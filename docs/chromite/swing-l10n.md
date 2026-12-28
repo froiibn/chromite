@@ -487,3 +487,5 @@ XML, XLSX, BOM, host:port 같은 기술 토큰은 번역하지 않는다. 한국
   (앱 변경 #67, "한글 굵은 글꼴").
 - 2026-11-12 문서가 인용한 한국어 화면 이름의 끝 말줄임표 정리(B11, `chromite/small-fixes-r2`, "한국어 문구 끝의 말줄임표").
 - 2026-11-12 런처 이름 `Chromite`(앱 변경 #65, `chromite/launcher-rename`, [launcher-name.md](launcher-name.md))를 반영. 지난 확인 기록의 옛 이름(`chromite-swing`)은 그때의 결과라 그대로 둠.
+- 2026-12-28 한국어 문구 두 곳의 "Object Explorer"를 "개체 탐색기"로(작업 1094, `chromite/task-1094-object-explorer-name`): 연결 설정의 "설명" 도구 설명,
+  Altibase 복제 화면의 안내. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 없음(문구만).
