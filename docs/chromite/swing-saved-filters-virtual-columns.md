@@ -125,6 +125,8 @@ SWT: `VirtualAttributeAddAction`, `VirtualAttributeEditAction`, `VirtualAttribut
   - 다음 페이지 행도, 저장 뒤 다시 읽은 행도 다시 계산한다. 칸을 고치는 동안에는 저장해야 다시 계산된다.
 - **고칠 수 없음:** 바인딩에 행 식별자가 없어 편집 모델이 읽기 전용 열로 두고(값 패널에서도), 새 행 INSERT와 UPDATE에서 빠진다
   (`ResultSetEditPersister.shouldInsertAttribute`, 모델 `DBDResultSetDataUpdater.isVirtualColumn`). 결과의 다른 열 편집은 그대로다.
+- **파일 내보내기:** 원본이 테이블이면 모든 형식이 가상 열을 테이블의 열 뒤에 한 번씩 쓴다. SQL 형식은 쓰지 않는다(서버에 없는 열). 식 오류는 표처럼 그 문구가 값으로
+  나간다(NULL인 열을 쓰는 식은 위 "NULL"). 마법사의 열 고르기는 테이블의 열만 보이므로 테이블의 가상 열은 뺄 수 없다.
 - **필터·정렬:** DB에 없는 열이라 머리글 깔때기를 끄고 이유를 보이며, 오른쪽 클릭 "Filter by Value"는 그 칸에서 보이지 않는다(2026-11-16, 그 전에는
   꺼진 채 이유를 보임). 정렬은 읽은 행 안에서(표 안 정렬) 하고, 서버에서 다시 읽는 필터
   (다른 열 필터, 다음 페이지, 값 목록)에서는 가상 열의 정렬을 뺀다(`withoutVirtualColumns`). 그래서 다시 읽으면 가상 열 정렬은 풀린다.
@@ -192,3 +194,5 @@ SWT: `VirtualAttributeAddAction`, `VirtualAttributeEditAction`, `VirtualAttribut
   [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "사용자가 쓴 SQL을 보내는 다른 길". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 읽기 전용 연결에서 필터를 건 테이블 데이터 읽기·행 수 세기(필터 없는 읽기는 판단하지 않음).
 - 2026-12-28 별칭이 있는 열의 조건을 테이블 열 이름과 별칭으로 찾음(작업 967, [swing-grid-column-filters.md](swing-grid-column-filters.md) "별칭이 있는 열"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 JSON과 소스 코드 형식이 가상 열을 한 번만 씀(작업 1023, `chromite/task-1023-virtual-columns-twice`). 전에는 한 객체에 같은 키가 두 번 있었다: 문서를 그대로 내보내는 두 형식만
+  가상 열이 이미 든 열 목록(`DBUtils.getAttributeBindings`)에 가상 열을 다시 붙였다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: JSON, 소스 코드 내보내기
