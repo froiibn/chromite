@@ -718,7 +718,7 @@ public class OracleSQLDialect extends JDBCSQLDialect
                 break;
             case OracleConstants.TYPE_INTERVAL_DAY_SECOND:
                 // This interval type has fractional seconds precision. In bounds from 0 to 9. We can show this parameter.
-                // FIXME: This type has day precision inside type name. Like INTERVAL DAY(2) TO SECOND(6). So far we can't show it (But we do it in Column Manager)
+                // The day precision stands inside the type name, as INTERVAL DAY(2) TO SECOND(6): OracleTableColumn.getFullTypeName
                 scale = column.getScale();
                 if (scale == null) {
                     return "";

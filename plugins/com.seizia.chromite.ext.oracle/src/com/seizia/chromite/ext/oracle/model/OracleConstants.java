@@ -272,6 +272,7 @@ public class OracleConstants {
     /** DBMS_METADATA: object not found or not readable by the account (no ownership, no SELECT_CATALOG_ROLE). */
     public static final int EC_METADATA_OBJECT_NOT_FOUND = 31603;
     public static final int NUMERIC_MAX_PRECISION = 38;
+    public static final int TIMESTAMP_DEFAULT_PRECISION = 6;
     public static final int INTERVAL_DEFAULT_SECONDS_PRECISION = 6;
     public static final int INTERVAL_DEFAULT_YEAR_DAY_PRECISION = 2;
 
