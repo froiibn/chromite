@@ -85,6 +85,8 @@ import java.util.regex.Pattern;
  *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋").
  * - 2026-12-28 Chromite: {@link #convertExternalDataType}: a CHAR(5) of SQLite, which pads nothing, becomes nvarchar(5)
  *   (task 1060, docs/chromite/sqlite-text-length.md).
+ * - 2026-12-28 Chromite: {@link #readCommitMode}: a typed SET IMPLICIT_TRANSACTIONS or ANSI_DEFAULTS sets the commit mode of
+ *   the window (task 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -119,6 +121,11 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
             + " (SELECT transaction_is_snapshot FROM sys.dm_tran_current_transaction)," //$NON-NLS-1$
             + " CASE WHEN @@OPTIONS & 4 = 4 THEN (SELECT COUNT(*) FROM sys.dm_exec_cursors(@@SPID)" //$NON-NLS-1$
             + " WHERE is_open = 1 AND properties LIKE 'TSQL%') ELSE 0 END"; //$NON-NLS-1$
+
+    // The options that set the commit mode; ANSI_DEFAULTS includes IMPLICIT_TRANSACTIONS
+    private static final Pattern COMMIT_MODE_OPTION =
+        Pattern.compile("\\b(IMPLICIT_TRANSACTIONS|ANSI_DEFAULTS)\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    private static final String MICROSOFT_DRIVER_PACKAGE = "com.microsoft.sqlserver.jdbc."; //$NON-NLS-1$
 
     public SQLServerDialectMssql() {
         super("SQLServer", "sqlserver");
@@ -286,6 +293,45 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
             try (ResultSet rs = statement.executeQuery("SELECT @@TRANCOUNT")) { //$NON-NLS-1$
                 return !rs.next() || rs.getInt(1) > 0;
             }
+        }
+    }
+
+    @Override
+    public boolean maySetCommitMode(@NotNull String query) {
+        return COMMIT_MODE_OPTION.matcher(query).find();
+    }
+
+    /**
+     * A SELECT that reads no table starts no transaction. The driver's switch to auto-commit sends a COMMIT, so it may follow
+     * only without a transaction. Its switch to manual commit sends {@code set implicit_transactions on} alone in the
+     * Microsoft driver (read in 13.4.0, and measured: an open transaction and its {@code @@TRANCOUNT} stay; older versions
+     * that a user may configure, down to sqljdbc4, are not checked). JDBC lets a driver commit there too, so any other driver
+     * (jTDS, not checked) may follow only without a transaction as well.
+     */
+    @Nullable
+    @Override
+    public CommitMode readCommitMode(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
+        if (!(dataSource instanceof SQLServerDataSource sqlServer) || sqlServer.isBabelfish() || sqlServer.isServerlessOrFabric()) {
+            return null;
+        }
+        try (Statement statement = connection.createStatement()) {
+            statement.setQueryTimeout(TIMEOUT_SECONDS);
+            try (ResultSet rs = statement.executeQuery("SELECT @@OPTIONS & 2, @@TRANCOUNT")) { //$NON-NLS-1$
+                if (!rs.next()) {
+                    return null;
+                }
+                boolean autoCommit = rs.getInt(1) == 0;
+                boolean transactionOpen = rs.getInt(2) != 0;
+                return new CommitMode(autoCommit, !transactionOpen
+                    || !autoCommit && connection.getClass().getName().startsWith(MICROSOFT_DRIVER_PACKAGE));
+            }
+        }
+    }
+
+    @Override
+    public void enterManualCommit(@NotNull Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("SET IMPLICIT_TRANSACTIONS ON"); //$NON-NLS-1$
         }
     }
 

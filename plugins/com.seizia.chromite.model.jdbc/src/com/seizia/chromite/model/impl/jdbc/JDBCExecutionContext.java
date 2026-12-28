@@ -207,6 +207,9 @@ import java.util.stream.Stream;
  *   드라이버의 커밋이 중첩 BEGIN TRAN의 바깥 트랜잭션까지 묻지 않고 커밋했다 (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  * - 2026-12-28 {@link #awaitAppReads}: 열린 결과가 있으면 데이터베이스가 거절하는 문장(SQLite의 DROP TABLE)이 앱의 짧은 읽기를 기다림. 개체 창이
  *   목록을 읽는 동안 테이블 지우기가 "database table is locked"로 실패했다 (작업 999, docs/chromite/transactions.md "앱의 읽기를 기다리는 문장")
+ * - 2026-12-28 {@link #followServerCommitMode}: SQL Server에서 입력한 {@code SET IMPLICIT_TRANSACTIONS}가 바꾼 커밋 방식을 서버에 물어 이 문맥과
+ *   드라이버가 따름. 드라이버는 그 문장을 모르므로, 끈 뒤에도 창은 수동 커밋이라고 하는데 INSERT마다 바로 커밋됐다 (작업 998,
+ *   docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -250,6 +253,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // Of the statement that is executing, for takeTypedCommitMode
     @Nullable
     private volatile ModeBefore modeBefore;
+    // A text may have set the commit mode on the server, and the server could not be asked yet (followServerCommitMode)
+    private volatile boolean serverModeUnread;
+    // The server has another commit mode than the driver says, because a transaction is open that the driver's switch could end
+    private volatile boolean driverModeBehind;
     private volatile Integer transactionIsolationLevel;
     private transient volatile boolean txnIsolationLevelReadInProgress;
     private final List<DBCTransactionListener> transactionListeners = new CopyOnWriteArrayList<>();
@@ -404,6 +411,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 Boolean driverMode = readDriverMode(connection);
                 this.autoCommit = driverMode != null ? driverMode : switched && autoCommit;
                 driverManualCommit = Boolean.FALSE.equals(driverMode);
+                serverModeUnread = false;
+                driverModeBehind = false;
             }
             boolean reportedOpen = reopenInQueryManager;
             if (reportedOpen) {
@@ -927,7 +936,15 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             if (restore != null && !autoCommit && dbCon.getAutoCommit() && restore.isTransactionOpen(dataSource, dbCon)) {
                 throw new SQLException(ModelMessages.model_jdbc_exception_manual_commit_transaction_open);
             }
-            dbCon.setAutoCommit(autoCommit);
+            if (driverModeBehind && !autoCommit && !dbCon.getAutoCommit()
+                && dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe
+            ) {
+                // The driver says manual commit already and would send nothing
+                probe.enterManualCommit(dbCon);
+            } else {
+                dbCon.setAutoCommit(autoCommit);
+            }
+            driverModeBehind = false;
             // A session may switch the driver only (JDBCConnectionImpl.setAutoCommit), without the mode of this context
             driverManualCommit = !autoCommit && Boolean.FALSE.equals(readDriverMode(dbCon));
             forgetWork();
@@ -955,7 +972,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         } else {
             transactionIsolationLevel = null;
         }
-        QMUtils.getDefaultHandler().handleTransactionAutocommit(this, autoCommit);
+        if (!driverModeBehind) {
+            // Later while a transaction is still open: the query manager records it as committed at the switch
+            QMUtils.getDefaultHandler().handleTransactionAutocommit(this, autoCommit);
+        }
         notifyTransactionListeners(listener -> listener.autoCommitChanged(autoCommit));
     }
 
@@ -1024,6 +1044,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     public void commit(@NotNull DBCSession session)
         throws DBCException {
         commit(session, false);
+    }
+
+    @Override
+    public boolean isStatementEndReported() throws DBCException {
+        // Behind, the driver still says manual commit where the server and this context are in auto-commit already
+        Connection dbCon = this.connection;
+        return !isAutoCommit() || driverModeBehind && dbCon != null && Boolean.FALSE.equals(readDriverMode(dbCon));
     }
 
     /**
@@ -1626,9 +1653,68 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 calls = transactionCallCount.get();
                 answer = JDBCTransactionProbe.probe(dataSource, dbCon);
             } while (transactionCallCount.get() != calls && retries-- > 0);
+            if (serverModeUnread || driverModeBehind && answer != null && answer.kind() == DBCServerTransaction.Kind.NONE) {
+                readServerCommitMode(dbCon);
+            }
             return answer;
         } finally {
             endDirectCall();
+        }
+    }
+
+    /**
+     * After a statement whose text may have set the commit mode on the server without the driver noticing (SQL Server
+     * {@code SET IMPLICIT_TRANSACTIONS}): asks the server, and the context and the driver take its mode. Without it the window
+     * says manual commit while every change is final.
+     * <p>
+     * The driver is switched only right after the answer, while no other statement can start, and only when that ends no
+     * transaction ({@link JDBCTransactionProbe.CommitMode#driverMayFollow}). Otherwise it follows when the server says that the
+     * transaction has ended ({@link #probeTransaction}). Until then the context says auto-commit, and the driver still ends
+     * the transaction, and the query manager keeps its statements as those of an open transaction. Without an answer nothing
+     * changes, and the server is asked again with the next question about the transaction.
+     */
+    public void followServerCommitMode(@Nullable String query) {
+        if (query == null || !(dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe) || !probe.maySetCommitMode(query)) {
+            return;
+        }
+        serverModeUnread = true;
+        Connection dbCon = this.connection;
+        if (dbCon == null || !startDirectCall(true)) {
+            return;
+        }
+        try {
+            readServerCommitMode(dbCon);
+        } finally {
+            endDirectCall();
+        }
+    }
+
+    // Inside a direct call: no statement starts between the answer and the switch
+    private void readServerCommitMode(@NotNull Connection dbCon) {
+        if (!(dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe)) {
+            return;
+        }
+        try {
+            JDBCTransactionProbe.CommitMode mode = probe.readCommitMode(dataSource, dbCon);
+            Boolean driverMode = readDriverMode(dbCon);
+            if (mode == null || driverMode == null) {
+                serverModeUnread = false;
+                return;
+            }
+            if (driverMode != mode.autoCommit() && mode.driverMayFollow()) {
+                dbCon.setAutoCommit(mode.autoCommit());
+                driverMode = mode.autoCommit();
+            }
+            serverModeUnread = false;
+            boolean wasBehind = driverModeBehind;
+            driverModeBehind = driverMode != mode.autoCommit();
+            // Manual commit only together with the driver: one that says auto-commit does not end a transaction
+            boolean newMode = mode.autoCommit() || driverMode;
+            if (!Boolean.valueOf(newMode).equals(autoCommit) || wasBehind && !driverModeBehind) {
+                commitModeSwitched(dbCon, newMode);
+            }
+        } catch (Throwable e) {
+            log.debug("Can't read the commit mode of the session: " + e.getMessage());
         }
     }
 

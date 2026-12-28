@@ -91,6 +91,7 @@ import java.util.List;
  *   읽는 동안의 취소는 그 읽기를 멈출 수 있어 문맥이 미룬다 (작업 746, docs/chromite/transactions.md "다른 세션이 결과를 읽는 동안")
  * - 2026-12-27 답이 오지 않은 COMMIT 문장을 롤백으로 기록하지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-28 {@link #close}: 문장이 바꾼 커밋 방식을 서버에 물음 (작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -817,6 +818,8 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
         this.closed = true;
         getConnection().getExecutionContext().unlockStatementExecution(this);
+        // Now that the whole batch has run: the driver would keep the rest of its results in memory for a question before
+        connection.getExecutionContext().followServerCommitMode(getQueryString());
 
         try {
             super.close();
