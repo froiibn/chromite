@@ -29,10 +29,13 @@ import com.seizia.chromite.utils.PrefUtils;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.jkiss.utils.CommonUtils;
+import org.jkiss.utils.IOUtils;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -82,6 +85,8 @@ import javax.swing.SwingUtilities;
  *   다른 DB의 같은 이름 표를 바꿨다 (작업 735, docs/chromite/swing-sql-editor-plus.md "기록의 DB에서 다시 실행")
  * - 2026-12-27 쿼리 창 밖의 변경과 함께 남기는 항목({@link Entry#source}부터), 트랜잭션 결과 줄, 변경을 더 오래 남기는 한도, UI 스레드에서
  *   파일을 쓰지 않음 (작업 810, docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
+ * - 2026-12-28 기록마다 파일을 열고 닫지 않고 열어 두며, 연 지 1초가 지났으면 다음 기록이 다시 엶: 문장이 많은 스크립트에서 기록 시간의 대부분이 열기였다. 쓰다 만 줄은
+ *   지움 (작업 1107, docs/chromite/swing-sql-editor-plus.md "쿼리 기록")
  */
 final class QueryHistory {
 
@@ -225,6 +230,15 @@ final class QueryHistory {
     // Oldest first; null until the file was read
     @Nullable
     private static List<Entry> entries;
+    // The file, kept open between entries: opening it took most of the time of an entry, and a script adds thousands. No buffer:
+    // the Agent reads the file itself, and a crash must not lose entries
+    @Nullable
+    private static OutputStream writer;
+    private static long writerOpened;
+    // An entry after this time opens the file again: another program may have deleted or moved it
+    private static final long REOPEN_NANOS = 1_000_000_000L;
+    // The length of the file up to the last whole line, while writer is open
+    private static long writtenLength;
     // The number of entries at which the next ones are dropped
     private static int trimAt = MAX_ENTRIES * 11 / 10;
     private static long characters;
@@ -514,17 +528,65 @@ final class QueryHistory {
     }
 
     private static void append(@NotNull String line) {
+        Path file = getFile();
         try {
-            Path file = getFile();
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, line + "\n", StandardCharsets.UTF_8, //$NON-NLS-1$
-                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            if (writer != null && System.nanoTime() - writerOpened > REOPEN_NANOS) {
+                closeWriter();
+            }
+            if (writer == null) {
+                Files.createDirectories(file.getParent());
+                // Before it is open: an old length must not cut the file after an error
+                writtenLength = Files.exists(file) ? Files.size(file) : 0;
+                writer = Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                writerOpened = System.nanoTime();
+            }
+            byte[] bytes = (line + "\n").getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
+            writer.write(bytes);
+            writtenLength += bytes.length;
         } catch (IOException e) {
             log.warn("Can't write the query history", e);
+            // The next entry tries again
+            boolean opened = writer != null;
+            closeWriter();
+            if (opened) {
+                removePartOfLine(file);
+            }
+        }
+    }
+
+    /**
+     * A full disk may take a part of a line. A file cut inside a character can't be read at all, and the next entry would be
+     * on the same line.
+     */
+    private static void removePartOfLine(@NotNull Path file) {
+        try (RandomAccessFile access = new RandomAccessFile(file.toFile(), "rw")) { //$NON-NLS-1$
+            if (access.length() > writtenLength) {
+                access.setLength(writtenLength);
+            }
+        } catch (IOException e) {
+            log.warn("Can't remove a part of a line from the query history", e);
+        }
+    }
+
+    private static void closeWriter() {
+        if (writer != null) {
+            IOUtils.close(writer);
+            writer = null;
+        }
+    }
+
+    /**
+     * Closes the file at the end of the application. An entry that comes later opens it again.
+     */
+    static void close() {
+        synchronized (lock) {
+            closeWriter();
         }
     }
 
     private static void rewrite(@NotNull List<Entry> list) {
+        // Windows doesn't replace a file that is open
+        closeWriter();
         Path file = getFile();
         try {
             Files.createDirectories(file.getParent());
