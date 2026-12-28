@@ -93,6 +93,8 @@ import java.util.stream.Collectors;
  *   열을 serial로 읽는 판단({@link PostgreAttribute#getSerialSequenceId})이 기본값의 이름 모양만 보았다. 카탈로그가 같다고 알려진 서버
  *   형식({@code supportsSerialSequenceCatalog})에서만 읽고, 다른 서버 형식의 열 질의는 그대로다(결함 567,
  *   docs/chromite/postgresql-schema-ddl.md)
+ * - 2026-12-28 Chromite: 인덱스의 포함 열을 구별해 읽음({@link PostgreIndexColumn#isIncluded}). 포함 열이 있으면 키 열의 DESC를 잃었다 (작업 1053,
+ *   docs/chromite/schema-compare.md "인덱스의 포함 열")
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -1500,6 +1502,9 @@ public class PostgreSchema implements
             assert attributes != null;
             PostgreAccessMethod accessMethod = object.getAccessMethod(session.getProgressMonitor());
 
+            // The included columns come after the keys
+            int keyCount = getDataSource().isServerVersionAtLeast(11, 0) ? JDBCUtils.safeGetInt(dbResult, "indnkeyatts") : keyNumbers.length;
+
             PostgreIndexColumn[] result = new PostgreIndexColumn[keyNumbers.length];
             for (int i = 0; i < keyNumbers.length; i++) {
                 long colNumber = keyNumbers[i];
@@ -1513,8 +1518,9 @@ public class PostgreSchema implements
                         log.warn("Bad index attribute index: " + colNumber);
                     }
                 }
-                int options = keyOptions == null || keyOptions.length < keyNumbers.length ? 0 : keyOptions[i];
-                long colOpClass = indColClasses == null || indColClasses.length < keyNumbers.length ? 0 : indColClasses[i];
+                // The included columns have neither options nor an operator class
+                int options = keyOptions == null || i >= keyOptions.length ? 0 : keyOptions[i];
+                long colOpClass = indColClasses == null || i >= indColClasses.length ? 0 : indColClasses[i];
 
                 // https://stackoverflow.com/questions/18121103/how-to-get-the-index-column-orderasc-desc-nulls-first-from-postgresql
                 // We can't rely on pg_am flags anymore because they awere removed in 9.6+
@@ -1527,7 +1533,8 @@ public class PostgreSchema implements
                     i,
                     isAscending,
                     colOpClass,
-                    false);
+                    false,
+                    i >= keyCount);
                 result[i] = col;
             }
             return result;

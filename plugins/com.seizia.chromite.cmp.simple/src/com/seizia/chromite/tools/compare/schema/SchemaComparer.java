@@ -222,6 +222,8 @@ import java.util.regex.Pattern;
  *   (작업 1044, docs/chromite/schema-compare.md "SQLite의 NULL을 받는 키 열")
  * - 2026-12-28 다른 종류의 DB가 갖지 못하는 외래 키 규칙은 NO ACTION으로 봄({@link #getTargetRule}) (작업 1048,
  *   docs/chromite/schema-compare.md "대상에 없는 외래 키 규칙")
+ * - 2026-12-28 인덱스의 포함 열을 키 열과 따로 비교함({@link #getIncludedColumns}). 키 열로 보여, 포함 열이 키 열이 된 유니크 인덱스가 같다고 나왔다
+ *   (작업 1053, docs/chromite/schema-compare.md "인덱스의 포함 열")
  */
 public final class SchemaComparer {
 
@@ -266,6 +268,7 @@ public final class SchemaComparer {
     private static final String PROP_INDEX_CONDITION = "predicateExpression"; //$NON-NLS-1$
     private static final String PROP_INDEX_PARTS = "keyParts"; //$NON-NLS-1$
     private static final String PROP_INDEX_EXPRESSIONS = "keyExpressions"; //$NON-NLS-1$
+    private static final String PROP_INDEX_COLUMN_INCLUDED = "included"; //$NON-NLS-1$
     /**
      * Hidden table property of the drivers that says a table is an internal one of another table (SQLite).
      */
@@ -1955,6 +1958,37 @@ public final class SchemaComparer {
     }
 
     /**
+     * The columns the index stores without being its keys (SQL Server, PostgreSQL {@code INCLUDE}). None for an index of
+     * included columns alone (a SQL Server columnstore index): they are what it indexes.
+     */
+    @NotNull
+    static List<DBSTableIndexColumn> getIncludedColumns(@NotNull DBRProgressMonitor monitor, @NotNull DBSTableIndex index) throws DBException {
+        Collection<? extends DBSTableIndexColumn> columns = CommonUtils.safeCollection(index.getAttributeReferences(monitor));
+        List<DBSTableIndexColumn> included = new ArrayList<>();
+        ObjectPropertyDescriptor property = columns.isEmpty() ? null
+            : findHiddenProperty(null, columns.iterator().next(), PROP_INDEX_COLUMN_INCLUDED);
+        if (property != null) {
+            for (DBSTableIndexColumn column : columns) {
+                if (Boolean.TRUE.equals(readHiddenValue(monitor, column, property))) {
+                    included.add(column);
+                }
+            }
+        }
+        return included.size() == columns.size() ? List.of() : included;
+    }
+
+    /**
+     * Whether the database's indexes can have included columns ({@link #getIncludedColumns}).
+     */
+    static boolean hasIncludedColumns(@NotNull DBPDataSource dataSource) {
+        return switch (dataSource.getSQLDialect().getDialectId()) {
+            case "sqlserver" -> true; //$NON-NLS-1$
+            case "postgresql" -> dataSource.getInfo().getDatabaseVersion().getMajor() >= 11; //$NON-NLS-1$
+            default -> false;
+        };
+    }
+
+    /**
      * The condition of a partial index ({@link #PROP_INDEX_CONDITION}), null for an index of all rows.
      */
     @Nullable
@@ -1978,12 +2012,29 @@ public final class SchemaComparer {
     }
 
     /**
-     * The columns of an index as they are shown: with its expressions and collations if {@link #usesIndexParts}.
+     * The columns of an index as they are shown: with its expressions and collations if {@link #usesIndexParts}, and the
+     * included columns apart. Between database types these count only when the target's indexes can have them.
      */
     @NotNull
     private List<String> getIndexParts(@NotNull DBSTableIndex index) throws DBException {
-        return usesIndexParts(index) && readHiddenProperty(index, PROP_INDEX_PARTS) instanceof List<?> parts
-            ? parts.stream().map(String::valueOf).toList() : getIndexColumns(monitor, index);
+        if (usesIndexParts(index) && readHiddenProperty(index, PROP_INDEX_PARTS) instanceof List<?> parts) {
+            return parts.stream().map(String::valueOf).toList();
+        }
+        List<String> columns = getIndexColumns(monitor, index);
+        List<DBSTableIndexColumn> includedColumns = getIncludedColumns(monitor, index);
+        if (includedColumns.isEmpty()) {
+            return columns;
+        }
+        List<String> keys = new ArrayList<>();
+        List<String> included = new ArrayList<>();
+        int i = 0;
+        for (DBSTableIndexColumn column : CommonUtils.safeCollection(index.getAttributeReferences(monitor))) {
+            (includedColumns.contains(column) ? included : keys).add(columns.get(i++));
+        }
+        if (sameDialect || hasIncludedColumns(target.getDataSource())) {
+            keys.add("INCLUDE (" + String.join(", ", included) + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        return keys;
     }
 
     /**
