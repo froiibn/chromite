@@ -3740,7 +3740,33 @@ DELETE를 커밋하는 것도 확인했다(2행 → 0행).
   그 밖의 자리의 문장 단어와 어디서든 GO, NOEXEC, PARSEONLY, SHOWPLAN_*, IMPLICIT_TRANSACTIONS는 거절한다. `PlanTools.requireOneStatement`가
   호출별 분류(확인 전)와 `plan`에서, `QueryTools.validate`가 서버 검사 전에 쓴다.
 - **위험 판정**(`AgentSqlClassifier.access`): 파서가 나눈 모든 문장을 판정해 가장 위험한 것이 정한다. 한 부분 안에서도 DROP, TRUNCATE, SHUTDOWN, KILL, RESTORE가
-  어디에 있든, 또는 첫 단어 뒤의 DELETE/UPDATE(FOR·ON·THEN 바로 뒤 제외: WHERE를 알 수 없음)는 DANGEROUS다. `runSql`·`runScript`의 확인이 이것을 묻는다.
+  어디에 있든, 또는 첫 단어 뒤의 DELETE/UPDATE(FOR·ON·KEY·THEN·DO 바로 뒤 제외: WHERE를 알 수 없음)는 DANGEROUS다. 블록 안의 문장은 아래 "블록 안의 위험한 문장"처럼
+  본다. `runSql`·`runScript`의 확인이 이것을 묻는다.
+
+### 블록 안의 위험한 문장 (작업 1155, 2026-12-29)
+
+**결함(26.4.4까지):** `THEN`이나 `DO` 바로 뒤의 `DELETE`·`UPDATE`는 MERGE(`WHEN MATCHED THEN DELETE`)와 업서트(`ON CONFLICT … DO UPDATE`)의 절로 보고 건너뛰었다. 블록 안에서는 그 자리가 문장의
+시작이다. 그래서 Oracle의 `BEGIN IF … THEN DELETE FROM t; END IF; END;`는 WHERE가 없어도 WRITE였고, `runSql`에 허용 규칙(AUTO)을 둔 연결에서는 묻지 않고 실행됐다. 쿼리 창은 같은 글을
+묻는다. PostgreSQL의 `DO`도 같았다.
+
+**규칙:** 낱말로는 절과 문장을 가를 수 없으므로 그 자리는 전처럼 건너뛰고, 쿼리 창의 질문이 찾는 문장(`SQLQuestionedStatements`)을 창과 같은 기준(WHERE 없는 `DELETE`·`UPDATE`, `TRUNCATE`,
+`DROP`)으로 함께 판정한다(`AgentSqlClassifier.hasDangerousInnerStatement`). 창이 묻는 문장은 Agent에서도 DANGEROUS다. 전에 DANGEROUS였던 글은 그대로다.
+
+| 글 | 전 | 지금 | 쿼리 창 |
+|---|---|---|---|
+| Oracle: `IF`·`CASE`·`EXCEPTION WHEN …`의 `THEN` 뒤 WHERE 없는 `DELETE`·`UPDATE` | WRITE | DANGEROUS | 물음 |
+| 같은 자리의 WHERE 있는 `DELETE` | WRITE | WRITE | 묻지 않음 |
+| PostgreSQL: `DO $$ … THEN DELETE FROM t; … $$`, 문자열로 쓴 `DO 'BEGIN DELETE FROM t; END'` | WRITE | DANGEROUS | 물음 |
+| MariaDB 복합문: `THEN`·`DO` 뒤 WHERE 없는 `DELETE`·`UPDATE` | WRITE | DANGEROUS | 물음 |
+| `BEGIN DELETE FROM t WHERE …; END;`, T-SQL `IF … DELETE FROM t WHERE …` | DANGEROUS | DANGEROUS | 묻지 않음 |
+| MERGE의 `THEN UPDATE`·`THEN DELETE`, `ON CONFLICT … DO UPDATE`, `ON DUPLICATE KEY UPDATE` | WRITE | WRITE | 묻지 않음 |
+| `CREATE PROCEDURE`·`FUNCTION`·`TRIGGER`의 본문, `THEN` 뒤의 `DELETE` | WRITE | WRITE | 묻지 않음 |
+
+정의의 본문은 만들 때 실행되지 않으므로 더하지 않았다. 다만 본문에서 `THEN`·`DO` 뒤가 아닌 `DELETE`·`UPDATE`, `DROP`은 전처럼 DANGEROUS다. 데이터 소스가 없을 때(연결하기 전)는 블록 안을 보지
+않고, 연결한 뒤 다시 분류한다(위 "권한 분류를 정하는 때").
+
+확인(시험 서버 MariaDB 11, Oracle, PostgreSQL, SQL Server와 SQLite, 앱 안 시험 에이전트): 글 53개의 등급을 쿼리 창의 질문과 나란히 재었다. 전에는 14개가 창보다 약했고 지금은 없다. MariaDB에서
+`runSql` AUTO 규칙으로 `IF 1=1 THEN DELETE FROM t; END IF`를 부르면 전에는 묻지 않고 지웠고 지금은 묻는다. 회귀 테스트는 실행하지 않았다.
 
 ### 적용되는 도구
 
@@ -4840,6 +4866,8 @@ Oracle은 인자가 없는 함수를 괄호 없이 부르고(`f`, `pkg.f`, `sche
 - 2026-12-29 작업 1116(`chromite/task-1116-agent-reads-in-transaction`): 읽기 도구가 에이전트의 열린 트랜잭션을 중단시키거나 그 안에 쓰지 않음. 트랜잭션이 없어졌으면 결과가 말하고 다음 쓰기와 커밋을 거절함(위 "열린 트랜잭션 안의 읽기").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션이 열려 있을 때의 읽기 도구 모두, 쓰기 도구, 라이브러리 쿼리, `commitTransaction`, `rollbackTransaction`, `getTransactionStatus`.
 - 2026-12-28 작업 1104(`chromite/task-1104-agent-narrowed-column`): MySQL·MariaDB에서 `alterColumnType`이 값이 바뀔 행이 있으면 거절함(위 "열 형식 바꾸기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1155(`chromite/task-1155-agent-block-rating`): 블록 안의 WHERE 없는 `DELETE`·`UPDATE`를 DANGEROUS로 분류함, 위 "블록 안의 위험한 문장". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: `runSql`, `runScript`, `runLibraryQuery`, `getActualPlan`의 확인 요청과 정책.
 - 2026-12-28 작업 1136(`chromite/task-1136-history-files`): 감사 기록의 잘린 줄 뒤에서 새 줄로 시작함, 위 "감사 기록". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 감사 기록 쓰기.
 - 2026-12-28 작업 1133(`chromite/task-1133-damaged-history`): 감사 기록과 `getEditorHistory`가 깨진 바이트에서 멈추지 않고 그 줄만 뺌, 위 "감사 기록".

@@ -26,7 +26,9 @@ import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
+import com.seizia.chromite.model.sql.SQLSyntaxManager;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.exec.SQLQuestionedStatements;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.parser.SQLParserContext;
@@ -85,7 +87,9 @@ import java.util.regex.Pattern;
  *     <li>위험 분류: {@code DROP}, {@code TRUNCATE}, WHERE 없는 {@code DELETE}/{@code UPDATE}({@link SQLQuery#isDropDangerous()},
  *     {@link SQLQuery#isDeleteUpdateDangerous()}), 그리고 되돌릴 수 없는 서버 명령({@code SHUTDOWN}, {@code KILL}, {@code RESTORE} 등).
  *     글의 모든 문장(파서가 나눈 것)을 판정해 가장 위험한 것이 정한다. 한 부분 안에서도 위험 단어가 어디에 있든, 또는 첫 단어 뒤의
- *     DELETE/UPDATE(FOR·ON·THEN 뒤 제외, WHERE를 알 수 없음)는 DANGEROUS다.</li>
+ *     DELETE/UPDATE(FOR·ON·KEY·THEN·DO 뒤 제외, WHERE를 알 수 없음)는 DANGEROUS다. THEN과 DO 뒤는 MERGE와 업서트의 절일 수도, 블록 안의
+ *     문장일 수도 있어 낱말로 정하지 않고, 쿼리 창의 질문이 찾는 블록 안의 문장({@link SQLQuestionedStatements})을 같은 기준으로 판정한다.
+ *     그래서 창이 묻는 문장은 여기서도 DANGEROUS다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -136,6 +140,9 @@ import java.util.regex.Pattern;
  *   PostgreSQL set_config는 읽기가 아님 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  * - 2026-12-28 다섯 서버에서도 목록에 있는 함수만 부르는 조회가 읽기({@link #classify}). 괄호 없이 부르는 함수는 {@link BareCalls}가 서버에
  *   물음. 뷰가 될 조회는 {@link #classifyQuery}로 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
+ * - 2026-12-29 위험 판정이 블록 안의 문장도 봄({@link #hasDangerousInnerStatement}). THEN이나 DO 바로 뒤의 WHERE 없는
+ *   DELETE·UPDATE와 문자열로 쓴 PostgreSQL {@code DO '…'} 안의 문장이 WRITE여서 허용 규칙에서 묻지 않고 실행됐다 (작업 1155,
+ *   docs/chromite/ai-agent.md "블록 안의 위험한 문장")
  */
 public final class AgentSqlClassifier {
 
@@ -843,8 +850,8 @@ public final class AgentSqlClassifier {
      * The permission class of a statement for {@code runSql}: DANGEROUS for drops, truncates and unbounded deletes/updates,
      * READ for provably read-only statements, WRITE otherwise. Every statement of the text is rated and the most dangerous
      * one decides: the parts the script parser finds, and inside a part (T-SQL needs no ';') a dangerous word anywhere, or
-     * a DELETE/UPDATE after the first word whose WHERE can't be told. So is every statement of the text's other readings
-     * ({@link #readings}).
+     * a DELETE/UPDATE after the first word whose WHERE can't be told, or a statement in a block that the query window asks
+     * about. So is every statement of the text's other readings ({@link #readings}).
      */
     @NotNull
     static AIToolAccess access(@Nullable DBPDataSource dataSource, @NotNull String sql, @Nullable BareCalls.Catalog catalog)
@@ -881,14 +888,31 @@ public final class AgentSqlClassifier {
                 return true;
             }
             // Not FOR UPDATE, ON UPDATE/DELETE (foreign keys), MERGE ... THEN UPDATE/DELETE, the upserts DO UPDATE and
-            // ON DUPLICATE KEY UPDATE
+            // ON DUPLICATE KEY UPDATE. After THEN and DO a statement of a block may stand too: hasDangerousInnerStatement
             if (i > 0 && (word.equals("DELETE") || word.equals("UPDATE")) && !previous.equals("FOR") && !previous.equals("ON")
                 && !previous.equals("THEN") && !previous.equals("DO") && !previous.equals("KEY")) {
                 return true;
             }
         }
         SQLQuery query = new SQLQuery(dataSource, text);
-        return query.isDropDangerous() || query.isDeleteUpdateDangerous();
+        return query.isDropDangerous() || query.isDeleteUpdateDangerous()
+            || dataSource != null && hasDangerousInnerStatement(dataSource, text);
+    }
+
+    /**
+     * Whether the server runs a statement from inside the text (IF … THEN DELETE FROM t; END IF, PostgreSQL DO) that the query
+     * window asks about before it runs.
+     */
+    private static boolean hasDangerousInnerStatement(@NotNull DBPDataSource dataSource, @NotNull String text) {
+        SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
+        for (SQLQuestionedStatements.Candidate candidate : SQLQuestionedStatements.getCandidates(
+            dataSource, syntaxManager, SQLScriptParser.parseScript(dataSource, text))) {
+            SQLQuery query = candidate.query();
+            if (query.isDeleteUpdateDangerous() || query.isTruncate() || SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, query)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
