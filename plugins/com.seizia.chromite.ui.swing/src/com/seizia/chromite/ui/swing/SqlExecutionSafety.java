@@ -185,18 +185,19 @@ final class SqlExecutionSafety {
         List<SQLQuestionedStatements.Candidate> statements = SQLQuestionedStatements.getCandidates(dataSource, syntaxManager, elements);
         // In the order of the text; a statement of the run comes before the same one cut out of it
         Map<Integer, Finding> findings = new TreeMap<>();
+        LineCounter lines = new LineCounter(text);
         SQLQuery updateOrDelete = null;
         for (SQLQuestionedStatements.Candidate statement : statements) {
             SQLQuery query = statement.query();
             String kind;
             if (drop && SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, query)) {
-                kind = NLS.bind(EditorMessages.editor_sql_danger_drop, lineOf(text, statement.offset()));
+                kind = NLS.bind(EditorMessages.editor_sql_danger_drop, lines.getLine(statement.offset()));
             } else if (deleteUpdate && query.isDeleteUpdateDangerous()) {
-                kind = NLS.bind(EditorMessages.editor_sql_danger_no_where, lineOf(text, statement.offset()),
+                kind = NLS.bind(EditorMessages.editor_sql_danger_no_where, lines.getLine(statement.offset()),
                     query.getDeleteUpdateWithoutWhere().name());
                 updateOrDelete = statement.inner() ? updateOrDelete : query;
             } else if (deleteUpdate && query.isTruncate()) {
-                kind = NLS.bind(EditorMessages.editor_sql_danger_truncate, lineOf(text, statement.offset()));
+                kind = NLS.bind(EditorMessages.editor_sql_danger_truncate, lines.getLine(statement.offset()));
             } else {
                 continue;
             }
@@ -343,14 +344,30 @@ final class SqlExecutionSafety {
         return SqlConfirmDialog.confirm(parent, title, message, text, true, script, typeNameOf);
     }
 
-    private static int lineOf(@NotNull String text, int offset) {
-        int line = 1;
-        int end = Math.min(Math.max(offset, 0), text.length());
-        for (int i = 0; i < end; i++) {
-            if (text.charAt(i) == '\n') {
-                line++;
-            }
+    /**
+     * Counts from the place asked before: the statements come nearly in the order of the text, and a script can have
+     * thousands to ask about.
+     */
+    private static final class LineCounter {
+        private final String text;
+        private int offset;
+        private int line = 1;
+
+        private LineCounter(@NotNull String text) {
+            this.text = text;
         }
-        return line;
+
+        private int getLine(int wanted) {
+            if (wanted < offset) {
+                offset = 0;
+                line = 1;
+            }
+            for (int end = Math.min(wanted, text.length()); offset < end; offset++) {
+                if (text.charAt(offset) == '\n') {
+                    line++;
+                }
+            }
+            return line;
+        }
     }
 }
