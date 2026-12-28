@@ -103,6 +103,8 @@ import java.util.regex.Pattern;
  *   ({@link #findPendingTransactions}) (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  * - 2026-12-28 날짜 매개변수가 {@code 0044-03-15 BC}를 받고 부호가 있는 연도와 0년을 거절함 (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  * - 2026-12-28 날짜 매개변수가 {@code 12026-01-01}도 받음 (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
+ * - 2026-12-28 "단일 연결" 연결에서 {@code runLibraryQuery}가 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
+ *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -301,6 +303,7 @@ public class LibraryTools extends AgentTool
         String sql = AgentSqlClassifier.trimTrailingDelimiter(dataSource, bound.sql());
         JsonObject answer = AgentSql.runInPlace(context.getMonitor(), container, item.database(), item.schema(),
             "the @database and @schema of the library query", readOnly ? AgentSql.Mode.READ_ONLY : AgentSql.Mode.NATIVE, (connection, runner) -> {
+                runner.refuseInSharedSession(List.of(sql));
                 runner.matchParameterTypes();
                 return runner.execute(connection, sql, bound.values(), limits, true);
             });
@@ -585,6 +588,7 @@ public class LibraryTools extends AgentTool
         Bound bound = bind(target(context, item), item, AgentArgs.getJson(arguments, "parameters"));
         String sql = AgentSqlClassifier.stripTrailingDelimiter(dataSource, bound.sql());
         if (!AgentSqlClassifier.classify(dataSource, sql).readOnly()) {
+            SharedSessionRules.refuse(context.getMonitor(), target(context, item), item.database(), List.of(sql));
             return AgentSqlClassifier.access(dataSource, sql);
         }
         DBPDataSourceContainer container = context.getConnection();

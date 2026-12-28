@@ -1584,6 +1584,8 @@ MySQL·MariaDB·Oracle은 DDL을 받으면 열린 트랜잭션을 커밋한다. 
 | `runSql`·`runScript`의 주석 뒤 DDL, `START TRANSACTION`, `ANALYZE TABLE`, Oracle `COMMENT` | 묻지 않고 커밋됨 | 물음 |
 | `CREATE TEMPORARY TABLE`, `ALTER SESSION` | 물음 | 묻지 않고 실행, 트랜잭션은 열린 채 |
 
+"단일 연결" 연결의 공유 세션에서는 묻지 않고 거절한다(아래 "공유 세션의 트랜잭션을 끝내는 글").
+
 남은 것: 프로시저, PL/SQL 블록, MariaDB 복합문, `EXECUTE`가 안에서 실행하는 DDL은 글로 알 수 없어 묻지 못한다. 결과의 `transactionOpen: false`로만 보인다.
 에이전트가 자기 세션에서 보내는 다른 문장(행 쓰기, `KILL`, 계획, 메타데이터)은 커밋하지 않는다. 백업·복원과 SQL Server 작업은 에이전트의 트랜잭션이 없는 자기 세션이나 프로그램에서 돈다.
 
@@ -3974,6 +3976,60 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
   없어 기록이 열린 채다(숨기지 않고 한 번 더 묻는 쪽). 자동 커밋 세션에서 에이전트가 직접 연 트랜잭션(`BEGIN`)은 DB에 물을 수 없으면 보이지 않는다.
   측정과 대조는 [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록".
 
+## 공유 세션의 트랜잭션을 끝내는 글 (작업 1010, 2026-12-28)
+
+"단일 연결" 연결에서 에이전트의 글은 사용자의 쿼리 창과 같은 세션에서 돈다. 전에는 `COMMIT`이 사용자의 커밋하지 않은 변경을 확정했고 `ROLLBACK`이 지웠다. 허용 규칙(AUTO)이면 묻지도
+않았고, 확인 규칙이면 질문이 사용자의 트랜잭션을 말하지 않았다. MariaDB·MySQL·Oracle에서는 `CREATE TABLE` 하나로도 확정됐다. `SET autocommit`은 사용자 세션의 커밋 방식을 바꿨다.
+
+### 규칙
+
+판단은 `SharedSessionRules`에 있다. 묻기 전에 분류기가 거절하고(`refuse`), 묻는 동안 사용자가 트랜잭션을 열었을 수 있으므로 실행 직전에 다시 본다(`AgentSql.Runner.refuseInSharedSession`).
+
+- **커밋 방식을 바꾸는 글은 늘 거절한다**: 세션의 `SET … AUTOCOMMIT`, SQL Server의 `SET IMPLICIT_TRANSACTIONS`·`ANSI_DEFAULTS`·`XACT_ABORT`. 트랜잭션이 없어도 거절한다. 사용자의
+  세션은 사용자만 바꾼다. 서버 전체의 값(`SET GLOBAL autocommit`)과 사용자 변수(`@autocommit`)는 해당하지 않는다.
+- **사용자의 트랜잭션이 열려 있으면 그것을 끝내는 글을 거절한다**: `COMMIT`, `ROLLBACK`, PostgreSQL·SQLite의 `END`, PostgreSQL의 `ABORT`와 `PREPARE TRANSACTION`, 서버가 스스로 커밋하는
+  문장(위 "암묵적 커밋 앞의 질문"의 목록, 그 밖의 DB는 드라이버가 DDL이 커밋한다고 답할 때의 DDL). 에이전트가 앞서 남긴 변경이 든 트랜잭션도 사용자의 세션에 있으므로 같다.
+- **열렸는지는 DB에 묻는다**(상태 줄과 같은 규칙). 알 수 없으면 열린 것으로 본다. 끝낼 것이 글에 없으면 묻지 않는다.
+- **열린 트랜잭션이 없으면 막지 않는다.** `INSERT …; COMMIT;` 스크립트는 전처럼 돈다. 시작할 때 연결을 쥐고(`holdConnection`) 끝날 때까지 놓지 않아, 그 사이 사용자가 실행한 문장이 스크립트의
+  커밋에 섞이지 않는다. 사용자의 문장은 기다렸다가 돈다.
+- **자기가 둔 저장점까지의 롤백은 막지 않는다.** 같은 호출의 글이 그 저장점을 두었을 때만이다. 다른 저장점은 사용자의 것일 수 있어 거절한다.
+- **거절하는 글은 이유와 할 일을 말한다**: 어느 문장 때문인지, 사용자의 세션에 트랜잭션이 열려 있다는 것, 쿼리 창에서 Commit이나 Roll Back으로 끝낸 뒤 다시 부르라는 것.
+- `runSql`, `runScript`, `runLibraryQuery`, `changeSchema`, `createTarget`을 준 `copyTable`(대상 연결)이 같은 규칙을 쓴다.
+
+### 글을 읽는 법
+
+스크립트 분할기와 쿼리 창의 토큰으로 읽는다. 문자열·주석·따옴표 이름 속의 낱말은 세지 않고, 서버가 실행하는 주석(`/*! COMMIT */`)은 읽는다.
+
+- **T-SQL**은 문장 사이에 `;`이 없어도 되므로 배치의 어느 자리에서나 본다(`SELECT 1 a COMMIT`). 프로시저·함수·트리거·뷰의 정의는 실행이 아니므로 그 안을 보지 않는다. 짝이 맞는
+  `BEGIN TRAN … COMMIT`도 거절한다: 실행 때 짝이 맞는지는 글로 알 수 없다.
+- **PL/SQL 블록과 MariaDB `BEGIN NOT ATOMIC`** 안의 `COMMIT`·`ROLLBACK`을 본다. MariaDB의 복합문에서는 안에서 시작하는 DDL과 `SET autocommit`도 본다.
+- 그 밖에는 문장의 첫 낱말로 정한다.
+
+### 확인한 결과
+
+시험 서버 넷과 SQLite·H2, "단일 연결"의 수동 커밋 창에서 `INSERT` 하나를 커밋하지 않은 채 도구를 부르고(확인 질문에는 허용), 다른 연결에서 행을 셌다.
+
+| 에이전트의 글 | 전 | 지금 |
+|---|---|---|
+| `COMMIT` | 사용자의 행이 확정됨 | 거절, 행은 커밋되지 않은 채 |
+| `ROLLBACK` | 사용자의 행이 사라짐 | 거절, 행은 그대로 |
+| `SELECT 1 a COMMIT` (SQL Server), 블록 안의 `COMMIT` (Oracle, MariaDB) | 확정됨 | 거절 |
+| `CREATE TABLE`, `changeSchema` (MariaDB, Oracle) | 확정됨 | 거절 |
+| 같은 DDL (PostgreSQL, SQL Server, SQLite) | 트랜잭션 안에서 실행됨 | 같음 |
+| `SET autocommit = 1` (MariaDB) | 확정되고 창이 자동 커밋이 됨 | 거절 |
+| `COMMIT`인 라이브러리 쿼리, 다른 연결에서 테이블을 만들며 복사(MariaDB) | 재지 않음 | 거절 |
+| 문자열·주석·따옴표 이름의 `COMMIT`, 자기 저장점까지의 롤백, 임시 테이블 | 실행됨 | 같음 |
+| 열린 트랜잭션이 없을 때 `INSERT …; COMMIT;` | 실행됨 | 같음 |
+
+허용 규칙에서도 묻지 않고 거절했다.
+
+### 한계
+
+- 글에 없는 것은 알지 못한다: 안에서 커밋하는 프로시저, 동적 SQL(`EXECUTE IMMEDIATE`, `sp_executesql`, `PREPARE`)과 그 안의 `SET`.
+- 저장점의 이름이 따옴표나 대괄호로 싸였으면 자기 저장점까지의 롤백도 거절한다.
+- MariaDB 복합문 안의 열이나 별칭이 따옴표 없는 `commit`이면 문장으로 본다.
+- 읽는 도구는 이 연결에서 실행되지 않는다(아래 "단일 연결 연결의 읽기 도구").
+
 ## 단일 연결 연결의 읽기 도구 (작업 692, 2026-12-22)
 
 ### 목적
@@ -4288,6 +4344,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 1010(`chromite/task-1010-agent-shared-transaction`): "단일 연결" 연결에서 사용자의 열린 트랜잭션을 끝내거나 커밋 방식을 바꾸는 에이전트의 글을 실행 전에 거절함(위 "공유 세션의
+  트랜잭션을 끝내는 글"). `model.ai.tools`의 `SharedSessionRules`(새 클래스), `AgentSql`, `AgentSqlClassifier`, `QueryTools`, `DdlTools`, `LibraryTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: "단일 연결" 연결의 `runSql`, `runScript`, `runLibraryQuery`, `changeSchema`, `copyTable`(채팅과 MCP)
 - 2026-12-28 작업 1042(`chromite/task-1042-years-after-9999`): `runLibraryQuery`의 날짜 매개변수가 `12026-01-01`을 받고, 9999년 뒤가 없는 DB의 매개변수와 날짜 열에는 보내지 않음([bc-dates.md](bc-dates.md) "9999년 뒤의 연도"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runLibraryQuery`, 날짜 열에 쓰는 도구
 - 2026-12-28 작업 1035(`chromite/task-1035-bc-parameters`): `runLibraryQuery`의 날짜 매개변수가 기원전 연도를 ` BC`로 받고, 날짜 열에 쓰는 도구가 0년도 거절함([bc-dates.md](bc-dates.md) "쿼리 매개변수"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1008(`chromite/task-1008-parameters`): `runLibraryQuery`의 날짜 매개변수가 Oracle에서 행을 찾고, 앱의 시간대에 없는 시각을 옮기지 않음([missing-times.md](missing-times.md)
