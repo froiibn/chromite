@@ -19,6 +19,7 @@ package com.seizia.chromite.model.qm.meta;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.exec.*;
@@ -42,6 +43,8 @@ import org.jkiss.utils.CommonUtils;
  *   docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
  * - 2026-12-27 {@link #commitUnanswered}: 답이 오지 않은 커밋을 롤백으로 기록하지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
+ * - 2026-12-29 {@link #endExecution}: 오류 없이 끝난 문장이 앞의 트랜잭션을 커밋했는지 방언에 물어 그 실행에 둠 (작업 1165,
+ *   docs/chromite/idle-transactions.md "커밋하는 다른 문장")
  */
 public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
 
@@ -311,6 +314,10 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
             exec.close(rowCount, error);
             if (isExecutionCanceled(statement, exec, error)) {
                 markExecutionCanceled(statement, exec, error);
+            }
+            if (!exec.hasError() && !exec.isCanceledByApplication() && exec.getQueryString() != null) {
+                DBPDataSource dataSource = statement.getSession().getDataSource();
+                exec.setImplicitCommit(dataSource.getSQLDialect().getImplicitCommit(dataSource, exec.getQueryString()));
             }
         }
         return exec;

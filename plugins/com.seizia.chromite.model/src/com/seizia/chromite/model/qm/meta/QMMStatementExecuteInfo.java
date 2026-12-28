@@ -23,6 +23,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.qm.QMStatementClassifier;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLImplicitCommit;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -41,6 +42,8 @@ import java.sql.SQLException;
 *   (앱 변경 286, docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
 * - 2026-12-28 {@link #getTextTraits}: 글의 분류를 한 번만 함. 트랜잭션 상태를 읽을 때마다 열린 트랜잭션의 모든 문장을 다시 분류해 수동 커밋의
 *   긴 스크립트가 느렸다 (작업 1099, docs/chromite/idle-transactions.md "문장 분류")
+* - 2026-12-29 {@link #getImplicitCommit}: 앞의 트랜잭션을 커밋한 문장(MySQL의 START TRANSACTION 등)
+*   (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
 */
 public class QMMStatementExecuteInfo extends QMMObject {
 
@@ -50,6 +53,7 @@ public class QMMStatementExecuteInfo extends QMMObject {
     // Null until asked for the first time. No lock: threads that ask together get the same immutable object
     @Nullable
     private transient QMStatementClassifier.Traits textTraits;
+    private transient volatile SQLImplicitCommit implicitCommit = SQLImplicitCommit.NONE;
 
     private long fetchRowCount;
     private long updateRowCount = -1;
@@ -224,6 +228,19 @@ public class QMMStatementExecuteInfo extends QMMObject {
             textTraits = traits;
         }
         return traits;
+    }
+
+    /**
+     * What the statement did to the transaction that was open before it. {@link SQLImplicitCommit#NONE} while it runs and when
+     * it failed: the server may have refused it before it committed.
+     */
+    @NotNull
+    public SQLImplicitCommit getImplicitCommit() {
+        return implicitCommit;
+    }
+
+    void setImplicitCommit(@NotNull SQLImplicitCommit implicitCommit) {
+        this.implicitCommit = implicitCommit;
     }
 
     public long getFetchRowCount() {

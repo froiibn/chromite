@@ -61,6 +61,7 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Oracle SQL dialect
@@ -137,6 +138,9 @@ import java.util.Set;
  *   docs/chromite/swing-table-designer.md "Oracle의 NUMBER").
  * - 2026-12-29 Chromite: {@link #escapeScriptValue} quotes both INTERVAL types in statements made from data. They were
  *   {@code 1 2:3:4.0}, which Oracle can't read (task 1181, docs/chromite/swing-data-transfer.md "Oracle SQL 내보내기의 BLOB과 INTERVAL").
+ * - 2026-12-29 Chromite: {@link #getImplicitCommit}: DDL commits what was open. The answer of the server says only that there is
+ *   a transaction, so a row lock after {@code INSERT; DROP TABLE} was shown as uncommitted changes (task 1165,
+ *   docs/chromite/idle-transactions.md "커밋하는 다른 문장").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -183,6 +187,26 @@ public class OracleSQLDialect extends JDBCSQLDialect
             return call.getString(1) == null ? DBCServerTransaction.NONE
                 : new DBCServerTransaction(DBCServerTransaction.Kind.HOLDING, Set.of());
         }
+    }
+
+    // Measured on 23.26. Left out because they keep the transaction, always or in one of their forms: ALTER SESSION, CREATE
+    // PRIVATE TEMPORARY TABLE (commits only with ON COMMIT PRESERVE DEFINITION), LOCK TABLE, SET ROLE, EXPLAIN PLAN. Left out
+    // because nothing was measured: ALTER of kinds that are not listed, ALTER SYSTEM, AUDIT. A block may run a DDL unseen.
+    private static final Pattern COMMITTING_DDL = Pattern.compile(
+        "(?:\\s+|--[^\\n]*(?:\\n|$)|/\\*.*?\\*/)*+(?:CREATE\\s+(?!PRIVATE\\b)[A-Z]|DROP\\s|TRUNCATE\\s|RENAME\\s|COMMENT\\s+ON\\s|GRANT\\s|REVOKE\\s" //$NON-NLS-1$
+            + "|ANALYZE\\s|PURGE\\s" //$NON-NLS-1$
+            + "|ALTER\\s+(?:TABLE|INDEX|(?:MATERIALIZED\\s+)?VIEW|SEQUENCE|TRIGGER|PROCEDURE|FUNCTION|PACKAGE|TYPE)\\s).*", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    /**
+     * A DDL statement commits before and after it runs. Only for Oracle itself: servers that merely speak its dialect
+     * (YashanDB) were not measured.
+     */
+    @NotNull
+    @Override
+    public SQLImplicitCommit getImplicitCommit(@NotNull DBPDataSource dataSource, @NotNull String statement) {
+        return "Oracle".equalsIgnoreCase(dataSource.getInfo().getDatabaseProductName()) //$NON-NLS-1$
+            && COMMITTING_DDL.matcher(statement).matches() ? SQLImplicitCommit.ENDS : SQLImplicitCommit.NONE;
     }
 
     // Text form of a UUID (8-4-4-4-12 hex digits)

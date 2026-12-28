@@ -29,6 +29,7 @@ import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
 import com.seizia.chromite.model.qm.meta.QMMStatementExecuteInfo;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLImplicitCommit;
 import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -113,6 +114,8 @@ import java.util.function.Consumer;
  *   "에이전트의 공유 세션 작업과 기록")
  * - 2026-12-28 상태가 바뀌면 알림({@link #addStateListener}): 같은 세션의 다른 창이나 에이전트가 남긴 변경이 1초까지 보이지 않아 그동안
  *   Commit·Roll Back이 꺼져 있던 것 (작업 993, docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
+ * - 2026-12-29 {@link #handleStatementExecuteEnd}: COMMIT이 아닌데 앞의 트랜잭션을 확실히 커밋한 문장 뒤에는 그 전의 답과 시작 시각을 버림.
+ *   서버에는 작업이 끝날 때 전과 같이 한 번만 묻는다 (작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장")
  */
 public class QMTransactionTracker extends DefaultExecutionHandler {
 
@@ -307,6 +310,34 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
             if (tracked.since == 0) {
                 tracked.since = start;
             }
+        }
+    }
+
+    /**
+     * A statement that certainly committed what was open before it ({@link SQLImplicitCommit}): the last answer and the
+     * start time are those of the ended transaction. Assumed "none" as after a commit in a script; the question at the end
+     * of the work, already due since the statement began, replaces it.
+     */
+    @Override
+    public void handleStatementExecuteEnd(@NotNull DBCStatement statement, long rows, @Nullable Throwable error) {
+        DBCExecutionContext context = statement.getSession().getExecutionContext();
+        // The query manager closed the execution just before this handler (it was registered first)
+        QMMConnectionInfo connectionInfo = error != null ? null : QMUtils.getCurrentConnection(context);
+        QMMStatementExecuteInfo exec = connectionInfo == null ? null : connectionInfo.getExecution(statement);
+        if (exec == null || exec.getImplicitCommit() == SQLImplicitCommit.NONE) {
+            return;
+        }
+        synchronized (contexts) {
+            Tracked tracked = contexts.get(context);
+            if (tracked == null || !tracked.pending) {
+                // Nothing would ask the database after it
+                return;
+            }
+            if (tracked.server != null) {
+                tracked.server = DBCServerTransaction.NONE;
+            }
+            tracked.since = exec.getImplicitCommit() == SQLImplicitCommit.BEGINS ? exec.getOpenTime() : 0;
+            tracked.unlogged = null;
         }
     }
 
