@@ -56,6 +56,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * SQLite data source.
@@ -74,6 +75,8 @@ import java.util.Set;
  * - 2026-12-27 {@link #discoverErrorType}: 고유 키 위반은 확장 오류 코드로 앎. 오류 번호 19는 CHECK, NOT NULL, 외래 키 위반에도 온다
  *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-28 {@link #getDateSetting}: 드라이버가 날짜를 쓰는 방법을 사용자가 정했는지 (작업 1017, docs/chromite/sqlite-date-text.md)
+ * - 2026-12-28 {@link #isRefusedDuringRead}: 열린 결과가 있으면 SQLite가 거절하는 문장은 앱의 읽기를 기다림 (작업 999, docs/chromite/transactions.md
+ *   "앱의 읽기를 기다리는 문장")
  */
 public class SQLiteDataSource extends GenericDataSource {
 
@@ -93,6 +96,17 @@ public class SQLiteDataSource extends GenericDataSource {
         "SQLITE_CONSTRAINT_PRIMARYKEY",
         "SQLITE_CONSTRAINT_ROWID",
         "SQLITE_CONSTRAINT_UNIQUE"
+    );
+
+    /**
+     * A single statement that runs beside an open result of the connection, whatever that reads (measured with the bundled
+     * driver). Everything else counts as refused.
+     */
+    private static final Pattern RUNS_DURING_READ = Pattern.compile(
+        "(?:\\s++|--[^\\n]*+\\n|/\\*.*?\\*/)*+" + //$NON-NLS-1$
+        "(?:SELECT|VALUES|WITH|INSERT|REPLACE|UPDATE|DELETE|CREATE|ALTER|EXPLAIN|ANALYZE|REINDEX|" + //$NON-NLS-1$
+        "BEGIN|SAVEPOINT|RELEASE|COMMIT|END|ROLLBACK)\\b[^;]*+(?:;\\s*+)?", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     /** How the driver writes dates: its settings that the user may set */
@@ -155,6 +169,16 @@ public class SQLiteDataSource extends GenericDataSource {
     @Override
     public JDBCResultReading getResultReading(@Nullable Statement statement) {
         return JDBCResultReading.ENDED_BY_CANCEL;
+    }
+
+    /**
+     * SQLite refuses to drop a table or an index and to vacuum while any result of the connection is open, whatever it reads.
+     * LibSQL and Cloudflare D1 share this class, but their drivers ask a server.
+     */
+    @Override
+    protected boolean isRefusedDuringRead(@Nullable String query) {
+        return SQLiteSQLDialect.isXerialDriver(this)
+            && (query == null || !RUNS_DURING_READ.matcher(query).matches());
     }
 
     @Override

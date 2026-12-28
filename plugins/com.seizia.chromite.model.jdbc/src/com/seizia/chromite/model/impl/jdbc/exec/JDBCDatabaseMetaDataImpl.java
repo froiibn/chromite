@@ -32,6 +32,10 @@ import java.util.Arrays;
 
 /**
  * JDBC database metadata manageable
+ * <p>
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 결과를 주는 호출의 시작과 끝을 실행 문맥에 알림. 드라이버가 호출 안에서 읽는 동안에도 SQLite는 테이블 지우기를 거절한다
+ *   (작업 999, docs/chromite/transactions.md "앱의 읽기를 기다리는 문장")
  */
 public class JDBCDatabaseMetaDataImpl implements JDBCDatabaseMetaData {
 
@@ -72,15 +76,20 @@ public class JDBCDatabaseMetaDataImpl implements JDBCDatabaseMetaData {
         fakeStatement.afterExecute();
 
         ResultSet originalRS = null;
+        connection.getExecutionContext().metadataCallStarted(fakeStatement, connection);
         try {
-            originalRS = resultSet.get();
-        } catch (SQLException e) {
-            fakeStatement.close();
-            throw e;
-        }
+            try {
+                originalRS = resultSet.get();
+            } catch (SQLException e) {
+                fakeStatement.close();
+                throw e;
+            }
 
-        // We need to create a fake statement for such a result sets
-        return JDBCResultSetImpl.makeResultSet(connection, fakeStatement, originalRS, false);
+            // We need to create a fake statement for such a result sets
+            return JDBCResultSetImpl.makeResultSet(connection, fakeStatement, originalRS, false);
+        } finally {
+            connection.getExecutionContext().metadataCallEnded(fakeStatement);
+        }
     }
 
     @Override
