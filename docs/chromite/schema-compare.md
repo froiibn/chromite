@@ -1308,6 +1308,26 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 남은 것: 이 속성이 없는 드라이버의 생성 열은 전과 같다.
 - 확인: SQLite·PostgreSQL·MySQL·SQL Server·Oracle을 원본으로, 이 다섯을 대상으로(Oracle 대상은 SQLite에서 오는 것만) 새 테이블의 스크립트를 실행하고 다시 비교했다. 더하는 열과 이미 있는 보통 열은 SQLite → PostgreSQL로 봤다.
 
+### 길이 없는 문자 형식 (2026-12-28, 작업 1054)
+
+- 증상: SQL Server의 `varchar(MAX)`가 PostgreSQL에서 `varchar(100)`이 되었다(테이블 복사와 스키마 비교 모두). 100자가 넘는 값은 서버가 거절해(22001) 복사가 멈췄다. 끝의 공백만 넘치는 값은 PostgreSQL이
+  말없이 자른다. `nvarchar(MAX)`는 길이 없는 `varchar`가 되어 문제가 없었다.
+- 원인: 대상에 같은 이름의 `varchar`가 있고 원본의 길이를 모르면 `DBStructUtils.mapTargetDataType`이 정해 둔 길이 100을 붙였다. 다른 방언은 그 전에 긴 글 형식을 고르는데(`JDBCSQLDialect.convertExternalDataType`)
+  PostgreSQL 방언은 그 규칙을 부르지 않는다. 같은 이름의 `character`는 길이 없이 쓰여 한 글자 열이 되었다.
+- 고침: 길이가 없는 문자 열은 길이가 있어야 하는 형식 대신 대상의 긴 글 형식(`text`, 없으면 `CLOB` 같은 이름)이 된다. 그런 형식이 없으면 길이를 붙이지 않는다.
+- 달라지는 것:
+
+  | 원본 | 대상 | 전 | 지금 |
+  |---|---|---|---|
+  | SQL Server `varchar(MAX)`, SQLite `VARCHAR` | PostgreSQL | `varchar(100)` | `text` |
+  | SQLite `CHARACTER` | PostgreSQL | `character`(한 글자) | `text` |
+  | H2 `VARCHAR_IGNORECASE` | PostgreSQL | `varchar(100)` | `text` |
+  | 길이 없는 문자 열 | H2 | `CHARACTER`(한 글자) | `CHARACTER LARGE OBJECT` |
+
+  MySQL, MariaDB, SQL Server, Oracle, SQLite 대상은 전부터 길이를 지어내지 않았다(`LONGTEXT`, `nvarchar(MAX)`, `CLOB`, `TEXT`).
+- 이미 `varchar(100)`으로 만든 테이블을 원본과 다시 비교하면 이제 형식의 차이로 나온다.
+- 남은 것: 문자 형식이 아닌 원본(배열, `inet`, `sql_variant`)의 `varchar(100)`(위 "대상에 없는 형식"). Redshift의 `text`는 서버가 `varchar(256)`으로 만든다.
+
 ### SQLite가 키로 만든 인덱스 (2026-12-28, 작업 1039)
 
 - 증상: SQLite에서 다른 종류의 DB로 가는 스크립트가 기본 키와 따로 `CREATE UNIQUE INDEX sqlite_autoindex_…`를 만들었고, 원본의 UNIQUE 제약은 그 인덱스로만 나왔다. 정의 글이 없는 이 인덱스 때문에
@@ -1687,3 +1707,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교(인덱스).
 - 2026-12-28 작업 1040(`chromite/task-1040-unindexable-keys`): 다른 종류의 DB가 키나 인덱스로 받지 않는 형식의 열이면 키와 인덱스를 만들지 않고 알림(위 "인덱스를 만들 수 없는 형식"). `cmp.simple`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(키, 인덱스, 외래 키).
+- 2026-12-28 길이 없는 문자 열(SQL Server `varchar(MAX)`)을 PostgreSQL `varchar(100)`으로 만들지 않음(작업 1054, `chromite/task-1054-invented-length`, 위 "길이 없는 문자 형식").
+  `DBStructUtils`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB와의 스키마 비교, 다른 종류의 DB로 새 테이블이나 열을 만드는 데이터 옮기기

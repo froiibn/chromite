@@ -102,6 +102,9 @@ import java.util.stream.Stream;
  *   container. A schema (Schema Compare) is no provider, so the first type of the target's list was taken: MySQL ENUM became
  *   PostgreSQL oidvector, datetime Oracle TIME WITH TZ. The first type of the list is no longer taken at all, PostgreSQL inet
  *   became SQL Server geometry in the data transfer too (task 887, docs/chromite/schema-compare.md "대상에 없는 형식").
+ * - 2026-12-28 Chromite: {@link #mapTargetDataType} gives a text without a length (SQL Server varchar(MAX)) the target's text
+ *   type instead of varchar(100) or character, which refused longer values (task 1054, docs/chromite/schema-compare.md
+ *   "길이 없는 문자 형식").
  */
 public final class DBStructUtils {
 
@@ -137,6 +140,10 @@ public final class DBStructUtils {
     private static final String VARCHAR_DATA_TYPE = "varchar";
     private static final String VARCHAR2_DATA_TYPE = "varchar2";
     private static final int DEFAULT_VARCHAR_LENGTH = 100;
+    // Without a length these hold one character, or the server refuses the column
+    private static final Set<String> TEXT_TYPES_WITH_LENGTH = Set.of("char", "character", "nchar", VARCHAR_DATA_TYPE, VARCHAR2_DATA_TYPE);
+    // Where no type is named "text"
+    private static final List<String> LONG_TEXT_TYPES = List.of("clob", "character large object", "long varchar", "longvarchar");
 
     @Nullable
     public static DBSEntityReferrer getEnumerableConstraint(@NotNull DBRProgressMonitor monitor, @NotNull DBDAttributeBinding attribute) throws DBException {
@@ -806,6 +813,14 @@ public final class DBStructUtils {
                     typeName = dataType.getTypeName();
                 }
             }
+            if (addModifiers && isTextWithoutLength(srcTypedObject) && TEXT_TYPES_WITH_LENGTH.contains(typeName.toLowerCase(Locale.ENGLISH))) {
+                DBSDataType textType = findLongTextType(dataTypeProvider);
+                if (textType != null) {
+                    typeName = textType.getTypeName();
+                    typeNameLower = typeName.toLowerCase(Locale.ENGLISH);
+                    dataKind = textType.getDataKind();
+                }
+            }
         }
 
         // Get type modifiers from target datasource
@@ -815,13 +830,41 @@ public final class DBStructUtils {
             String modifiers = dialect.getColumnTypeModifiers(dataSource, srcTypedObject, typeName, dataKind);
             if (modifiers != null) {
                 typeName += modifiers;
-            } else if (VARCHAR_DATA_TYPE.equals(typeNameLower) || VARCHAR2_DATA_TYPE.equals(typeNameLower)) {
+            } else if (!isTextWithoutLength(srcTypedObject) &&
+                (VARCHAR_DATA_TYPE.equals(typeNameLower) || VARCHAR2_DATA_TYPE.equals(typeNameLower))
+            ) {
                 // Default max length value for varchar column, because many databases do not support varchar without modifiers.
+                // Not for a text without a length: a made up one refuses its longer values.
                 // VARCHAR2 - is a special Oracle and Oracle-based databases case.
                 typeName += "(" + DEFAULT_VARCHAR_LENGTH + ")";
             }
         }
         return typeName;
+    }
+
+    private static boolean isTextWithoutLength(@NotNull DBSTypedObject type) {
+        long maxLength = type.getMaxLength();
+        return type.getDataKind() == DBPDataKind.STRING && (maxLength <= 0 || maxLength == Integer.MAX_VALUE || maxLength == Long.MAX_VALUE);
+    }
+
+    /**
+     * The type of the target for texts of any length, null if none is known by its name.
+     */
+    @Nullable
+    private static DBSDataType findLongTextType(@NotNull DBPDataTypeProvider dataTypeProvider) {
+        Map<String, DBSDataType> types = new LinkedHashMap<>();
+        for (DBSDataType type : dataTypeProvider.getLocalDataTypes()) {
+            if (type.getDataKind() == DBPDataKind.STRING || type.getDataKind() == DBPDataKind.CONTENT) {
+                types.put(type.getTypeName().toLowerCase(Locale.ENGLISH), type);
+            }
+        }
+        return Stream.concat(
+                Stream.of(TEXT_DATA_TYPE),
+                Stream.concat(types.keySet().stream().filter(name -> name.endsWith(TEXT_DATA_TYPE)), LONG_TEXT_TYPES.stream()))
+            .map(types::get)
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
     }
 
     /**

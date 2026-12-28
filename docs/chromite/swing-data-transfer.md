@@ -2179,3 +2179,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-28 위 "가져온 행"의 한계를 고쳐 씀: PostgreSQL `timestamp`·`timestamptz`는 결함 434부터 소수 초와 오프셋을 다 쓴다(작업 1009). 코드는 바꾸지 않았다.
 - 2026-12-28 다른 DB의 글을 모든 대상의 이진 열에 그 글의 바이트로 넣고, PostgreSQL 대량 로드가 `bytea`에 바이트를 넣음(작업 1012, `chromite/task-1012-text-into-binary`), 위 "다른 DB의 글은 글의 바이트".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 글자 열을 이진 열로 옮기는 데이터 전송. 특히 SQL Server와 Oracle `BLOB` 대상, PostgreSQL 대량 로드
+- 2026-12-28 길이 없는 문자 열(SQL Server `varchar(MAX)`)의 새 열이 PostgreSQL에서 `varchar(100)`이 아니라 `text`(작업 1054, `chromite/task-1054-invented-length`,
+  [schema-compare.md](schema-compare.md) "길이 없는 문자 형식"). 회귀 테스트는 실행하지 않았다.
