@@ -1593,6 +1593,31 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: MySQL, MariaDB, PostgreSQL, Oracle, H2의 열 133개를 SQL Server의 있는 열과 비교해 스크립트를 실행하고 다시 비교했다. 목록에 다시 나오는 것은 SQL Server가 거절하는
   MySQL `bit(8)`, `bit(64)`와 PostgreSQL 도메인 셋이고, 둘 다 형식의 매핑이 원인이라 작업 903의 다음 변경에서 다룬다.
 
+### 저장된 값이 바뀌는 열 (2026-12-28, 작업 903)
+
+- 증상: 다른 종류의 DB와 비교해 열을 글로 바꾸는 `ALTER`가 저장된 값을 오류 없이 바꾸었다. SQL Server는 실수 `123456789`를 `1.23457e+008`로 썼다.
+- 고침: 서버가 저장된 값을 말없이 바꾸는 형식이면 `ALTER`를 쓰지 않고 주석을 쓴다(`SchemaScriptGenerator.keepStoredValues`). 새 열이나 새 테이블에 다시 옮기라고 알린다. 서버가 값을
+  그대로 두거나 거절하는 형식은 전과 같이 `ALTER`를 쓴다. 차이 목록은 그대로다. 열의 형식과 함께 NULL 허용도 바꾸지 않고, 그 열 때문에 인덱스나 외래 키를 지우지 않는다.
+
+| 대상 | 바꾸지 않는 열의 형식 | 서버가 하는 일 |
+|---|---|---|
+| SQL Server | `float`, `real` | 여섯 자리로 줄임 |
+| | `datetime`, `smalldatetime` | `Feb 29 2024  1:14PM`: 초를 버림 |
+| | `money`, `smallmoney` | 소수 둘째 자리까지 |
+| | `binary`, `varbinary` | 바이트를 글자로 읽음 |
+| MySQL·MariaDB | `float` | 여섯 자리로 줄임(`1234567.8` → `1234570`) |
+| | `bit`, 공간 형식, `vector` | 바이트를 글자로 읽음 |
+| | `binary`, `varbinary`, `blob` 종류. 테이블의 문자 집합이 UTF-8이 아닐 때만 | `latin1`에서 `가`가 `ê°€`로 읽힘 |
+| PostgreSQL | `bytea` | `\x3132`라는 글 |
+| | `money` | `$1,234.50`: 서버 지역의 꼴 |
+| SQL Server, MySQL·MariaDB | 원본이 PostgreSQL 비트열인 숫자 열. 한 비트는 뺌 | `129`가 남는다. 새로 옮긴 행은 `10000001` |
+
+- 값을 그대로 두어 `ALTER`를 쓰는 형식(측정함): SQL Server `date`, `time`, `datetime2`, `datetimeoffset`, 정수, `decimal`, `uniqueidentifier`, `bit`, `xml`(`nvarchar`로).
+  MySQL·MariaDB `double`, `decimal`, 정수, `year`, `time(6)`, `datetime(6)`, `date`, `enum`, `json`, MariaDB `uuid`·`inet4`·`inet6`. PostgreSQL의 다른 형식.
+- 서버가 거절하는 형식: SQL Server `sql_variant`, `hierarchyid`, `image`, `rowversion`, `geometry`. MySQL·MariaDB의 UTF-8 테이블에서 UTF-8이 아닌 바이트(1366). Oracle은 값이 있는 열.
+- 빈 테이블도 같다. 값이 있는지 묻지 않으므로 주석이 나온다. H2의 열 형식은 드라이버가 바꾸지 못한다. DB2 등 다른 드라이버는 서버가 없어 재지 못했고 전과 같다.
+- 글이 아닌 형식으로 바꾸는 열과 같은 종류 DB 사이의 비교는 다루지 않는다.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -1889,3 +1914,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   않았다. 영향받을 수 있는 기능: SQL Server가 대상인 스키마 비교, 테이블 디자이너의 SQL Server 열 형식 바꾸기.
 - 2026-12-28 다른 종류의 DB에 만드는 열이 원본의 값을 모두 담는 형식이 됨(작업 903, `chromite/task-903-1-silent`, [swing-data-transfer.md](swing-data-transfer.md) "원본에만 있는
   형식"). 전에 만든 테이블은 형식의 차이로 나온다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 다른 종류의 DB와 비교해 글로 바꾸는 열의 저장된 값을 서버가 말없이 바꾸면 `ALTER` 대신 주석을 씀(작업 903, `chromite/task-903-1b-kept-values`, 위 "저장된 값이
+  바뀌는 열"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류 DB 사이의 스키마 비교 스크립트.

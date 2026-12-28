@@ -292,6 +292,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 기본값")
  * - 2026-12-28 다른 종류의 DB와 비교해 바꾸는 열의 길이와 자릿수를 새 열처럼 드라이버가 형식의 글에서 읽음. 원본 열의 종류로 골라
  *   {@code nvarchar(24)}가 될 열이 {@code nvarchar(21)}로 쓰였다 (작업 903, docs/chromite/schema-compare.md "바꾸는 열의 크기")
+ * - 2026-12-28 다른 종류의 DB와 비교해 글로 바꾸는 열의 저장된 값을 서버가 말없이 바꾸면 열을 바꾸지 않고 주석을 씀({@link #keepStoredValues}):
+ *   SQL Server가 실수 123456789를 1.23457e+008로 썼다 (작업 903, docs/chromite/schema-compare.md "저장된 값이 바뀌는 열")
  */
 public final class SchemaScriptGenerator {
 
@@ -340,6 +342,29 @@ public final class SchemaScriptGenerator {
     static final String DIALECT_MYSQL = "mysql"; //$NON-NLS-1$
     private static final String DIALECT_ORACLE = "oracle"; //$NON-NLS-1$
     static final String DIALECT_SQLSERVER = "sqlserver"; //$NON-NLS-1$
+    /**
+     * The types whose stored values a server writes with fewer digits or in another form when their column becomes text, by SQL
+     * dialect, measured with ALTER statements. The dialects that aren't here refuse such changes (Oracle), can't be written
+     * (H2) or weren't measured.
+     */
+    private static final Map<String, Set<String>> TYPES_SHORTENED_AS_TEXT = Map.of(
+        DIALECT_SQLSERVER, Set.of("float", "real", "datetime", "smalldatetime", "money", "smallmoney"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        DIALECT_MYSQL, Set.of("float"), //$NON-NLS-1$
+        "postgresql", Set.of("money")); //$NON-NLS-1$ //$NON-NLS-2$
+    /**
+     * The types of the same dialects whose bytes the server takes for characters, or writes as digits (PostgreSQL).
+     */
+    private static final Map<String, Set<String>> TYPES_OF_OTHER_BYTES = Map.of(
+        DIALECT_SQLSERVER, Set.of("binary", "varbinary"), //$NON-NLS-1$ //$NON-NLS-2$
+        DIALECT_MYSQL, Set.of("bit", "vector", "geometry", "point", "linestring", "polygon", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            "multipoint", "multilinestring", "multipolygon", "geometrycollection", "geomcollection"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        "postgresql", Set.of("bytea")); //$NON-NLS-1$ //$NON-NLS-2$
+    // Their bytes stay in the text of MySQL, which reads them in the character set of the new column (isTextInUtf8)
+    private static final Set<String> MYSQL_BYTE_TYPES = Set.of("binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+    private static final Set<String> UTF8_CHARSETS = Set.of("utf8mb4", "utf8mb3", "utf8"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final Set<String> TEXT_TYPES = Set.of("char", "varchar", "nchar", "nvarchar", "character", "character varying", "bpchar", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        "text", "ntext", "tinytext", "mediumtext", "longtext"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    private static final Set<String> BIT_STRING_TYPES = Set.of("bit", "varbit"); //$NON-NLS-1$ //$NON-NLS-2$
     /**
      * The types whose columns a database refuses in every key and index, as its servers answered, by SQL dialect. A type that
      * only a special index takes (XML, spatial) is one: the script makes ordinary indexes between database types. The
@@ -555,8 +580,9 @@ public final class SchemaScriptGenerator {
     @Nullable
     private Map<DBSObject, String> columnsOfChangedType;
     /**
-     * The target columns whose type and nullability the script leaves as they are, with the comment that says so, and by target
-     * table the indexes it drops and makes again around the column changes, with their definitions ({@link #planColumnChanges}).
+     * The target columns whose type and nullability the script leaves as they are, with the comment that says so
+     * ({@link #keepStoredValues}, {@link #planColumnChanges}), and by target table the indexes it drops and makes again around the
+     * column changes, with their definitions.
      */
     private final Map<DBSObject, DBEPersistAction> keptColumns = new IdentityHashMap<>();
     private final Map<DBSObject, Map<DBSTableIndex, String>> remadeIndexes = new IdentityHashMap<>();
@@ -662,6 +688,7 @@ public final class SchemaScriptGenerator {
     public static List<DBEPersistAction> generate(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         SchemaScriptGenerator generator = new SchemaScriptGenerator(monitor, result);
         try {
+            generator.keepStoredValues();
             generator.planColumnChanges();
             generator.addDependentForeignKeys();
             for (SchemaCompareItem item : result.getItems()) {
@@ -1924,6 +1951,77 @@ public final class SchemaScriptGenerator {
     }
 
     /**
+     * Between database types, leaves a column as it is that becomes text and whose stored values the server would change without
+     * an error: the values would be neither the old ones nor the source's. Where the server keeps the values or refuses the
+     * change, the script has the statement. Before {@link #planColumnChanges}: no index is dropped for a column that stays.
+     */
+    private void keepStoredValues() throws DBException {
+        if (result.isSameDialect()) {
+            return;
+        }
+        for (SchemaCompareItem item : result.getItems()) {
+            if (!item.isSelected() || item.getKind() != SchemaCompareItem.Kind.TABLE) {
+                continue;
+            }
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (!child.isSelected() || child.getKind() != SchemaCompareItem.Kind.COLUMN
+                    || child.getStatus() != SchemaCompareItem.Status.DIFFERENT
+                    || child.getDifferences().stream().noneMatch(d -> d.property() == SchemaCompareItem.Property.TYPE)) {
+                    continue;
+                }
+                DBSEntityAttribute sourceColumn = (DBSEntityAttribute) requireSource(child);
+                DBSEntityAttribute targetColumn = (DBSEntityAttribute) requireTarget(child);
+                String typeAfter = getTargetType(sourceColumn);
+                String message = getValueChange(sourceColumn, targetColumn, typeAfter);
+                if (message != null) {
+                    keptColumns.put(targetColumn, comment(NLS.bind(message, new Object[] {
+                        targetColumn.getParentObject().getName() + "." + targetColumn.getName(), targetColumn.getFullTypeName(), typeAfter}))); //$NON-NLS-1$
+                }
+            }
+        }
+        // The keys and indexes the script makes meet the type the column keeps
+        getTypesBefore().keySet().removeAll(keptColumns.keySet());
+    }
+
+    /**
+     * The message about what the server does to the stored values of a column that becomes text, or null when they stay as they
+     * are or the server refuses the change.
+     */
+    @Nullable
+    private String getValueChange(@NotNull DBSEntityAttribute sourceColumn, @NotNull DBSEntityAttribute targetColumn, @NotNull String typeAfter) {
+        String dialect = targetDataSource.getSQLDialect().getDialectId();
+        if (!TYPES_SHORTENED_AS_TEXT.containsKey(dialect) || !TEXT_TYPES.contains(getPlainTypeName(typeAfter))) {
+            return null;
+        }
+        String typeBefore = getPlainTypeName(targetColumn.getTypeName());
+        if (TYPES_OF_OTHER_BYTES.get(dialect).contains(typeBefore)
+            || DIALECT_MYSQL.equals(dialect) && MYSQL_BYTE_TYPES.contains(typeBefore) && !isTextInUtf8(targetColumn.getParentObject())) {
+            return SchemaCompareMessages.script_column_values_bytes;
+        }
+        if (targetColumn.getDataKind() == DBPDataKind.NUMERIC && sourceColumn.getMaxLength() != 1
+            && BIT_STRING_TYPES.contains(getPlainTypeName(sourceColumn.getTypeName()))
+            && DBStructUtils.getForeignTextLength(sourceColumn, null) != null) {
+            return SchemaCompareMessages.script_column_values_bits;
+        }
+        return TYPES_SHORTENED_AS_TEXT.get(dialect).contains(typeBefore) ? SchemaCompareMessages.script_column_values_shortened : null;
+    }
+
+    @NotNull
+    private static String getPlainTypeName(@NotNull String type) {
+        String name = SQLUtils.stripColumnTypeModifiers(type).toLowerCase(Locale.ROOT);
+        return name.substring(name.lastIndexOf('.') + 1);
+    }
+
+    /**
+     * Whether MySQL gives a column that becomes text, which takes the default character set of its table, the one that the app
+     * writes text as bytes in. The bytes then read as the same text, and others are refused (1366).
+     */
+    private boolean isTextInUtf8(@NotNull DBSEntity table) {
+        return SchemaComparer.readProperty(monitor, table, List.of(PROP_CHARSET)) instanceof DBPNamedObject charset
+            && UTF8_CHARSETS.contains(charset.getName());
+    }
+
+    /**
      * Whether SQL Server changes this with an {@code ALTER COLUMN}. A collation gets a comment ({@link #changeCollation}).
      */
     private static boolean isColumnAltered(@NotNull SchemaCompareItem.Difference difference) {
@@ -1963,7 +2061,8 @@ public final class SchemaScriptGenerator {
             Set<DBSObject> dropped = null;
             for (SchemaCompareItem child : item.getChildren()) {
                 if (!child.isSelected() || child.getKind() != SchemaCompareItem.Kind.COLUMN || child.getStatus() != SchemaCompareItem.Status.DIFFERENT
-                    || child.getDifferences().stream().noneMatch(SchemaScriptGenerator::isColumnAltered)) {
+                    || child.getDifferences().stream().noneMatch(SchemaScriptGenerator::isColumnAltered)
+                    || keptColumns.containsKey(child.getTarget())) {
                     continue;
                 }
                 dropped = dropped != null ? dropped : getDroppedIndexes(item);
