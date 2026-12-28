@@ -22,10 +22,11 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.WholeFileWriter;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
+import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
@@ -36,6 +37,8 @@ import java.util.Properties;
  * Change history:
  * - 2026-12-19 The comment line written at the top of the file names Chromite instead of the upstream product. The file is read
  *   only through Properties.load, which skips comments (docs/chromite/branding.md).
+ * - 2026-12-29 The file is written with {@link WholeFileWriter}, so an interrupted write leaves the old or the new file whole
+ *   (docs/chromite/settings-files.md).
  */
 public class GlobalSettings {
 
@@ -78,6 +81,7 @@ public class GlobalSettings {
         properties = new Properties();
 
         final Path file = getPropertiesFile();
+        WholeFileWriter.deleteLeftover(file);
 
         try {
             if (Files.exists(file)) {
@@ -104,9 +108,9 @@ public class GlobalSettings {
             // Ensure the config directory exists
             Files.createDirectories(file.getParent());
 
-            try (Writer writer = Files.newBufferedWriter(file)) {
-                properties.store(writer, "Chromite configuration");
-            }
+            StringWriter writer = new StringWriter();
+            properties.store(writer, "Chromite configuration");
+            WholeFileWriter.writeString(file, writer.toString());
         } catch (IOException e) {
             log.error("Error saving global properties", e);
         }

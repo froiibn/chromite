@@ -25,11 +25,18 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.WholeFileWriter;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
+/**
+ * The features of the product that were switched on or off.
+ *
+ * 변경 이력:
+ * - 2026-12-29 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
+ */
 public final class ProductConfigRegistry {
     private static final Log log = Log.getLog(ProductConfigRegistry.class);
     private static final String EXTENSION_ID = "com.seizia.chromite.app.config";
@@ -161,6 +168,7 @@ public final class ProductConfigRegistry {
     @NotNull
     private static State loadState() {
         var path = getConfigFilePath();
+        WholeFileWriter.deleteLeftover(path);
         if (Files.exists(path)) {
             try (var reader = Files.newBufferedReader(path)) {
                 return JSONUtils.GSON.fromJson(reader, State.class);
@@ -175,9 +183,7 @@ public final class ProductConfigRegistry {
         var path = getConfigFilePath();
         try {
             Files.createDirectories(path.getParent());
-            try (var writer = Files.newBufferedWriter(path)) {
-                JSONUtils.GSON.toJson(state, writer);
-            }
+            WholeFileWriter.writeString(path, JSONUtils.GSON.toJson(state));
         } catch (Exception e) {
             log.error("Error saving product configuration state to " + path, e);
         }

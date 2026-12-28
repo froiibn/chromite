@@ -23,12 +23,11 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.data.json.JSONUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -38,6 +37,7 @@ import java.util.function.Predicate;
  *
  * 변경 이력:
  * - 2026-12-29 {@link #removeIf}: 더 쓰지 않는 예전 형식의 항목을 지움(작업 1185, docs/chromite/connection-lifecycle.md)
+ * - 2026-12-29 자기 임시 파일 대신 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  */
 public final class ConfirmedActionsStore {
     private static final Log log = Log.getLog(ConfirmedActionsStore.class);
@@ -81,6 +81,7 @@ public final class ConfirmedActionsStore {
 
     @NotNull
     private Set<String> load() throws DBException {
+        WholeFileWriter.deleteLeftover(path);
         if (!Files.exists(path)) {
             return new HashSet<>();
         }
@@ -103,19 +104,7 @@ public final class ConfirmedActionsStore {
     private void save(@NotNull Set<String> actions) throws DBException {
         try {
             Files.createDirectories(path.getParent());
-            Path temporary = Files.createTempFile(path.getParent(), path.getFileName().toString(), ".tmp");
-            try {
-                try (var writer = Files.newBufferedWriter(temporary)) {
-                    JSONUtils.PRETTY_GSON.toJson(actions, writer);
-                }
-                try {
-                    Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException exception) {
-                    Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
+            WholeFileWriter.writeString(path, JSONUtils.PRETTY_GSON.toJson(actions));
         } catch (IOException exception) {
             throw new DBException("Cannot save local action approvals: " + path, exception);
         }

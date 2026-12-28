@@ -29,10 +29,10 @@ import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.task.*;
 import com.seizia.chromite.utils.GeneralUtils;
+import com.seizia.chromite.utils.WholeFileWriter;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -45,6 +45,7 @@ import java.util.stream.Stream;
  *
  * 변경 이력(Chromite):
  * - 2026-11-12 앱 안 예약({@link #getSchedule}, tasks.json의 {@code schedule}) (앱 변경 #104, docs/chromite/task-scheduling.md "저장")
+ * - 2026-12-29 실행 기록을 쓰다가 끊겨도 옛 파일이나 새 파일이 온전하게 {@link WholeFileWriter}로 씀 (작업 1207, docs/chromite/settings-files.md)
  */
 public class TaskImpl implements DBTTask, DBPNamedObject2 {
     public static String META_FILE_NAME = "meta.json";
@@ -363,7 +364,9 @@ public class TaskImpl implements DBTTask, DBPNamedObject2 {
                 return List.of();
             }
         } else {
-            result = new ArrayList<>(TaskUtils.loadRunStatistics(getTaskStatsFolder(false).resolve(META_FILE_NAME), gson));
+            Path metaFile = getTaskStatsFolder(false).resolve(META_FILE_NAME);
+            WholeFileWriter.deleteLeftover(metaFile);
+            result = new ArrayList<>(TaskUtils.loadRunStatistics(metaFile, gson));
         }
         result.sort(Comparator.comparing(DBTTaskRun::getStartTime).thenComparing(DBTTaskRun::getId));
         return result;
@@ -379,12 +382,12 @@ public class TaskImpl implements DBTTask, DBPNamedObject2 {
 
     private void writeRunStatistics(@NotNull List<? extends DBTTaskRun> runs) {
         Path metaFile = getTaskStatsFolder(true).resolve(META_FILE_NAME);
-        try (Writer writer = Files.newBufferedWriter(metaFile)) {
+        try {
             final List<TaskRunImpl> filteredRuns = runs.stream()
                 .filter(run -> run instanceof TaskRunImpl)
                 .map(run -> (TaskRunImpl) run)
                 .collect(Collectors.toList());
-            writer.write(gson.toJson(new RunStatistics(filteredRuns)));
+            WholeFileWriter.writeString(metaFile, gson.toJson(new RunStatistics(filteredRuns)));
         } catch (IOException e) {
             log.error("Error writing task run statistics", e);
         }

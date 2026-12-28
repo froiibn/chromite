@@ -260,6 +260,8 @@ public class ModelMessages extends NLS {
     public static String fs_folder;
     public static String fs_file;
 
+    public static String file_not_replaced_error;
+
     public static String struct_utils_object_ddl_source;
     public static String struct_utils_object_ddl_definition;
     public static String struct_utils_object_ddl_foreign_keys;

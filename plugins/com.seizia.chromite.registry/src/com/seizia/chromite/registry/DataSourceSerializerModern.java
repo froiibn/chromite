@@ -86,6 +86,8 @@ import java.util.stream.Collectors;
  * - 2026-12-28 디스크 공간 알림({@code alert-disk-space}, {@code disk-space-percent})도 같은 방식 (작업 816)
  * - 2026-12-29 읽을 수 없는 연결은 건너뛰어 다른 연결을 막지 않고({@link DamagedConnection}), 저장할 때 파일에 다시 넣음. 파일을 읽지 못하면
  *   빈 목록으로 보지 않고 오류를 냄 (작업 1203, docs/chromite/connection-files.md)
+ * - 2026-12-29 쓸 내용을 만들다 난 오류를 로그에만 남기고 덜 만든 내용을 쓰던 것을 저장 실패로 냄
+ *   (작업 1207, docs/chromite/settings-files.md)
  */
 public class DataSourceSerializerModern<T extends DataSourceDescriptor> implements DataSourceSerializer<T> {
 
@@ -309,8 +311,6 @@ public class DataSourceSerializerModern<T extends DataSourceDescriptor> implemen
                 jsonWriter.endObject();
                 jsonWriter.flush();
             }
-        } catch (IOException e) {
-            log.error("IO error while saving datasources configuration", e);
         }
 
         String jsonString = dsConfigBuffer.toString(StandardCharsets.UTF_8);
