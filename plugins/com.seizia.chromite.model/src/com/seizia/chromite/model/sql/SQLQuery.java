@@ -18,7 +18,6 @@
 
 package com.seizia.chromite.model.sql;
 
-import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.schema.Database;
 import net.sf.jsqlparser.schema.Table;
@@ -68,7 +67,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * SQLQuery
@@ -127,7 +125,6 @@ public class SQLQuery implements SQLScriptElement {
     private int statementPrefixLength;
     private SQLObjectOperation objectOperation;
     private SingleTableMeta singleTableMeta, rawSingleTableMetadata;
-    private List<SQLSelectItem> selectItems;
     private String queryTitle;
     private String extraErrorMessage;
     private final List<String> allSelectEntitiesNames = new ArrayList<>();
@@ -228,14 +225,6 @@ public class SQLQuery implements SQLScriptElement {
                     }
                     if (!CommonUtils.isEmpty(plainSelect.getJoins()) && fromItem instanceof Table) {
                         createTargetName(plainSelect, (Table) fromItem);
-                    }
-                    // Extract select items info
-                    final List<SQLSelectItem> items = CommonUtils.safeList(plainSelect.getSelectItems()).stream()
-                        .filter(this::isValidSelectItem)
-                        .map(item -> new SQLSelectItem(this, item))
-                        .collect(Collectors.toList());
-                    if (!items.isEmpty()) {
-                        selectItems = items;
                     }
                 }
             } else if (statement instanceof Insert insert) {
@@ -377,30 +366,10 @@ public class SQLQuery implements SQLScriptElement {
         statement = null;
         singleTableMeta = null;
         rawSingleTableMetadata = null;
-        selectItems = null;
         allSelectEntitiesNames.clear();
         if (type == SQLQueryType.COMMIT || type == SQLQueryType.ROLLBACK) {
             type = SQLQueryType.UNKNOWN;
         }
-    }
-
-    private boolean isValidSelectItem(@NotNull SelectItem<?> item) {
-        // Workaround for JSQLParser not respecting the `#` comment in MySQL and treating them as valid values
-        if (dataSource != null) {
-            final Expression expr = item.getExpression();
-            if (expr instanceof Column) {
-                final String name = CommonUtils.trim(((Column) expr).getColumnName());
-                if (CommonUtils.isNotEmpty(name)) {
-                    for (String comment : dataSource.getSQLDialect().getSingleLineComments()) {
-                        if (name.startsWith(comment)) {
-                            return false;
-                        }
-                    }
-                }
-            }
-        }
-
-        return true;
     }
 
     private boolean isPotentiallySingleSourceSelect(PlainSelect plainSelect) {
@@ -584,38 +553,6 @@ public class SQLQuery implements SQLScriptElement {
                 plainSelect.getForMode() == null;
         }
         return false;
-    }
-
-    public SQLSelectItem getSelectItem(String name) {
-        if (selectItems == null) {
-            return null;
-        }
-        for (SQLSelectItem item : selectItems) {
-            if (item.getName().equals(name)) {
-                return item;
-            }
-        }
-        return null;
-    }
-
-    public int getSelectItemCount() {
-        return selectItems == null ? 0 : selectItems.size();
-    }
-
-    public SQLSelectItem getSelectItem(int index) {
-        return selectItems == null || selectItems.size() <= index ? null : selectItems.get(index);
-    }
-
-    public int getSelectItemAsteriskIndex() {
-        if (selectItems != null) {
-            for (int i = 0; i < selectItems.size(); i++) {
-                SQLSelectItem item = selectItems.get(i);
-                if (item.getName().contains("*")) {
-                    return i;
-                }
-            }
-        }
-        return -1;
     }
 
     /**
@@ -1003,7 +940,6 @@ public class SQLQuery implements SQLScriptElement {
         objectOperation = null;
         singleTableMeta = null;
         rawSingleTableMetadata = null;
-        selectItems = null;
         allSelectEntitiesNames.clear();
     }
 

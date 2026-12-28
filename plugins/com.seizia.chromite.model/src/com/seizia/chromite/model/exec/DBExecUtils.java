@@ -35,7 +35,6 @@ import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.impl.AbstractExecutionContext;
-import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -49,7 +48,6 @@ import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.*;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQuery;
-import com.seizia.chromite.model.sql.SQLSelectItem;
 import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
@@ -131,6 +129,9 @@ import java.util.function.UnaryOperator;
  *   (작업 879, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@link #isStatementAnswerLost}, {@link #isAnswerLost}: 드라이버가 스스로 만든 취소 오류(SQL Server)도 답이 오지 않은 것.
  *   적용된 문장을 "적용하지 않음"이라고 했다 (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-28 {@link #bindAttributes}: 쿼리의 결과 열은 {@link ResultColumnTables}가 증명한 테이블 열에만 잇는다. 드라이버의 테이블
+ *   이름과 결과 열의 이름만 맞으면 이어서, 하위 쿼리·CTE·자기 조인에서 별칭이 가린 다른 열이나 다른 행을 고치고 지웠다
+ *   (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  */
 public class DBExecUtils {
 
@@ -1166,10 +1167,6 @@ public class DBExecUtils {
         }
     }
 
-    private static boolean hasContainerName(@NotNull DBCEntityMetaData entityMeta) {
-        return !CommonUtils.isEmpty(entityMeta.getCatalogName()) || !CommonUtils.isEmpty(entityMeta.getSchemaName());
-    }
-
     public static void bindAttributes(
         @NotNull DBCSession session,
         @Nullable DBSEntity sourceEntity,
@@ -1190,8 +1187,8 @@ public class DBExecUtils {
      *                    batch) returns a result set per statement, but its text is parsed as its first statement only:
      *                    the caller that knows which result set this is gives that result set's own statement, or null
      *                    when it is not known. A query of one statement describes all its result sets (the later
-     *                    result sets of CALL or EXEC) and is given as it is. Without a query the columns are bound only
-     *                    by the table names the driver reports for them.
+     *                    result sets of CALL or EXEC) and is given as it is. Without a query no column is bound: the
+     *                    table names the driver reports are no proof ({@link ResultColumnTables}).
      */
     public static void bindAttributes(
         @NotNull DBCSession session,
@@ -1207,17 +1204,12 @@ public class DBExecUtils {
         DBRProgressMonitor mdMonitor = container.isExtraMetadataReadEnabled() ?
             monitor : new LocalCacheProgressMonitor(monitor);
 
-        final Map<DBCEntityMetaData, DBSEntity> entityBindingMap = new IdentityHashMap<>();
-
         monitor.beginTask("Discover resultset metadata", 3);
         try {
             SQLQuery sqlQuery = null;
             DBSEntity entity = null;
-            int queryEntityMetaScore = -1;
-            // The query text qualified its single source table with a schema or catalog that the model did not resolve
-            // (SQLite: temp.t, an attached database's t). A column table name without container is then not re-read as a
-            // name of the default container: it would be another table that only shares the name (#125).
-            boolean queryQualifiedUnresolved = false;
+            // The table columns that the result columns of a query are, as far as that is proven
+            ResultColumnTables.TableColumn[] tableColumns = null;
             if (sourceEntity != null) {
                 entity = sourceEntity;
             } else if (resultSet != null) {
@@ -1229,25 +1221,24 @@ public class DBExecUtils {
                     DBSDataContainer dataContainer = executionSource.getDataContainer();
                     if (dataContainer instanceof DBSEntity entity1) {
                         entity = entity1;
-                    }
-                    DBCEntityMetaData entityMeta = null;
-                    if (entity == null) {
-                        // Discover from entity metadata
-                        Object sourceDescriptor = executionSource.getSourceDescriptor();
-                        if (sourceDescriptor instanceof SQLQuery query) {
-                            // The text of a batch describes its first result set only (#408)
-                            sqlQuery = resultQuery.apply(query);
-                            if (sqlQuery != null) {
-                                entityMeta = sqlQuery.getEntityMetadata(false);
-                            }
+                    } else if (executionSource.getSourceDescriptor() instanceof SQLQuery query) {
+                        // The text of a batch describes its first result set only (#408)
+                        sqlQuery = resultQuery.apply(query);
+                        if (sqlQuery != null) {
+                            tableColumns = ResultColumnTables.find(
+                                mdMonitor, session.getExecutionContext(), sqlQuery, resultSet.getMeta().getAttributes());
                         }
-                        if (entityMeta != null) {
-                            entity = DBUtils.getEntityFromMetaData(mdMonitor, session.getExecutionContext(), entityMeta);
-                            if (entity != null) {
-                                queryEntityMetaScore = entityMeta.getCompleteScore();
-                                entityBindingMap.put(entityMeta, entity);
-                            } else {
-                                queryQualifiedUnresolved = hasContainerName(entityMeta);
+                    } else if (!CommonUtils.isEmpty(sourceStatement.getQueryString())) {
+                        // A data transfer reads a query without telling it. Only columns with a table of the driver: a new
+                        // table takes over what the table column has beyond its type (identity)
+                        List<? extends DBCAttributeMetaData> columns = resultSet.getMeta().getAttributes();
+                        if (columns.stream().anyMatch(column -> column.getEntityMetaData() != null)) {
+                            tableColumns = ResultColumnTables.find(
+                                mdMonitor, session.getExecutionContext(), new SQLQuery(dataSource, sourceStatement.getQueryString()), columns);
+                            for (int i = 0; i < tableColumns.length; i++) {
+                                if (columns.get(i).getEntityMetaData() == null) {
+                                    tableColumns[i] = null;
+                                }
                             }
                         }
                     }
@@ -1264,85 +1255,17 @@ public class DBExecUtils {
                     continue;
                 }
 
-                SQLSelectItem selectItem = sqlQuery == null ? null : sqlQuery.getSelectItem(attrMeta.getOrdinalPosition());
-                // We got table name and column name
-                // To be editable we need this resultset contain set of columns from the same table
-                // which construct any unique key
-                DBSEntity attrEntity = null;
-                if (sourceEntity == null) {
-                    DBCEntityMetaData attrEntityMeta = attrMeta.getEntityMetaData();
-                    if (attrEntityMeta == null && sqlQuery != null) {
-                        if (selectItem != null && selectItem.isPlainColumn()) {
-                            attrEntityMeta = selectItem.getEntityMetaData();
-                        }
-                    }
-                    if (attrEntityMeta != null) {
-                        attrEntity = entityBindingMap.get(attrEntityMeta);
-                        if (attrEntity == null) {
-                            if (entity != null &&
-                                (queryEntityMetaScore > attrEntityMeta.getCompleteScore() || DBUtils.isView(entity)))
-                            {
-                                // If query entity score is greater than database provided entity meta score then use base entity (from SQL query)
-
-                                // If this is a view then don't try to detect entity for each attribute
-                                // MySQL returns source table name instead of view name. That's crazy.
-                                attrEntity = entity;
-                            } else if (queryQualifiedUnresolved && !hasContainerName(attrEntityMeta)) {
-                                // See queryQualifiedUnresolved: leave the column unbound
-                                attrEntity = null;
-                            } else {
-                                attrEntity = DBUtils.getEntityFromMetaData(mdMonitor, session.getExecutionContext(), attrEntityMeta);
-
-                                if (attrEntity == null && !mdMonitor.isForceCacheUsage()) {
-                                    log.debug("Table '" + DBUtils.getSimpleQualifiedName(attrEntityMeta.getCatalogName(), attrEntityMeta.getSchemaName(), attrEntityMeta.getEntityName()) + "' not found in metadata catalog");
-                                }
-                            }
-                        }
-                        if (attrEntity != null) {
-                            entityBindingMap.put(attrEntityMeta, attrEntity);
-                        }
-                    }
-                }
-                if (attrEntity == null) {
-                    attrEntity = entity;
-                }
-                if (attrEntity != null && binding instanceof DBDAttributeBindingMeta bindingMeta) {
-                    // Table column can be found from results metadata or from SQL query parser
-                    // If datasource supports table names in result metadata then table name must present in results metadata.
-                    // Otherwise it is an expression.
-
-                    // It is a real table columns if:
-                    //  - We use some explicit entity (e.g. table data editor)
-                    //  - Table metadata was specified for column
-                    //  - Database doesn't support column name collisions (default)
+                // The columns of an explicit entity (e.g. table data editor) have its column names
+                ResultColumnTables.TableColumn sourceColumn = entity != null ? new ResultColumnTables.TableColumn(entity, attrMeta.getName())
+                    : tableColumns != null ? tableColumns[attrMeta.getOrdinalPosition()] : null;
+                if (sourceColumn != null && binding instanceof DBDAttributeBindingMeta bindingMeta) {
+                    DBSEntity attrEntity = sourceColumn.table();
+                    String columnName = sourceColumn.columnName();
+                    // If datasource supports table names in result metadata then table name must present in results metadata
+                    // for the table column to replace the type and the value handler of the result column
                     boolean updateColumnMeta = sourceEntity != null ||
                         bindingMeta.getMetaAttribute().getEntityMetaData() != null ||
                         !needsTableMetaForColumnResolution;
-
-                    // Fix of #11194. If column name and alias are equals we could try to get real column name
-                    // from parsed query because driver doesn't return it.
-                    String columnName = attrMeta.getName();
-                    if (sqlQuery != null &&
-                        updateColumnMeta &&
-                        CommonUtils.equalObjects(columnName, attrMeta.getLabel()))
-                    {
-                        int asteriskIndex = sqlQuery.getSelectItemAsteriskIndex();
-                        if ((asteriskIndex < 0 || asteriskIndex > attrMeta.getOrdinalPosition()) &&
-                            attrMeta.getOrdinalPosition() < sqlQuery.getSelectItemCount())
-                        {
-                            if (selectItem != null && selectItem.isPlainColumn()) {
-                                String realColumnName = selectItem.getName();
-                                if (!realColumnName.equalsIgnoreCase(columnName)) {
-                                    if (DBUtils.isQuotedIdentifier(dataSource, realColumnName)) {
-                                        columnName = DBUtils.getUnQuotedIdentifier(dataSource, realColumnName);
-                                    } else {
-                                        // #12008
-                                        columnName = DBObjectNameCaseTransformer.transformName(dataSource, realColumnName);
-                                    }
-                                }
-                            }
-                        }
-                    }
 
                     // Test pseudo attributes
                     DBDPseudoAttribute pseudoAttribute = DBUtils.getPseudoAttribute(attrEntity, columnName);
@@ -1353,18 +1276,14 @@ public class DBExecUtils {
                     DBSEntityAttribute tableColumn = null;
                     if (bindingMeta.getPseudoAttribute() != null) {
                         tableColumn = bindingMeta.getPseudoAttribute().createFakeAttribute(attrEntity, attrMeta);
-                    } else if (columnName != null) {
-                        boolean isAllColumns = sqlQuery != null && sqlQuery.getSelectItemAsteriskIndex() != -1;
-                        boolean isPlainOrAsterisk = selectItem != null && (selectItem.isPlainColumn() || selectItem.getName().equals("*"));
-                        if (sqlQuery == null || isAllColumns || isPlainOrAsterisk) {
-                            // Ensure all attributes are cached.
-                            // Some implementations of DBSEntity use struct caches that provide granular
-                            // caching for children (attributes), which is good in some cases, but awful
-                            // here, since we might end up querying one attribute at a time
-                            attrEntity.getAttributes(monitor);
+                    } else {
+                        // Ensure all attributes are cached.
+                        // Some implementations of DBSEntity use struct caches that provide granular
+                        // caching for children (attributes), which is good in some cases, but awful
+                        // here, since we might end up querying one attribute at a time
+                        attrEntity.getAttributes(monitor);
 
-                            tableColumn = attrEntity.getAttribute(mdMonitor, columnName);
-                        }
+                        tableColumn = attrEntity.getAttribute(mdMonitor, columnName);
                     }
 
                     if (tableColumn != null) {
@@ -1402,6 +1321,13 @@ public class DBExecUtils {
             // Init row identifiers
             monitor.subTask("Detect unique identifiers");
             final Map<DBSEntity, DBDRowIdentifier> locatorMap = bindUniqueIdentifiers(bindings, mdMonitor);
+            if (sqlQuery != null && sqlQuery.getParseError() != null) {
+                for (DBDAttributeBinding binding : bindings) {
+                    if (binding instanceof DBDAttributeBindingMeta bindingMeta && binding.getEntityAttribute() == null) {
+                        bindingMeta.setRowIdentifierStatus(ModelMessages.result_query_not_analyzed);
+                    }
+                }
+            }
             monitor.worked(1);
 
             if (rows != null && !mdMonitor.isForceCacheUsage()) {

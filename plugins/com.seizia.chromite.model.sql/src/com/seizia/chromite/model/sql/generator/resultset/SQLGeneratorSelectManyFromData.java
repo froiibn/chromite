@@ -19,8 +19,6 @@ package com.seizia.chromite.model.sql.generator.resultset;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDResultSetDataProvider;
 import com.seizia.chromite.model.data.DBDValueRow;
@@ -55,7 +53,7 @@ public class SQLGeneratorSelectManyFromData extends SQLGeneratorResultSet {
         boolean hasAttr = false;
         for (DBSAttributeBase attr : getAllAttributes(monitor, dataProvider)) {
             if (hasAttr) sql.append(", ");
-            sql.append(DBUtils.getObjectFullName(attr, DBPEvaluationContext.DML));
+            sql.append(getColumnName(attr));
             hasAttr = true;
         }
         sql.append(getLineSeparator()).append("FROM ").append(getEntityName(dataProvider.getSingleSource()));
@@ -66,7 +64,7 @@ public class SQLGeneratorSelectManyFromData extends SQLGeneratorResultSet {
         hasAttr = false;
         for (DBDAttributeBinding binding : keyAttributes) {
             if (hasAttr) sql.append(",");
-            sql.append(DBUtils.getObjectFullName(binding.getAttribute(), DBPEvaluationContext.DML));
+            sql.append(getColumnName(binding));
             hasAttr = true;
         }
         if (multiKey) sql.append(")");

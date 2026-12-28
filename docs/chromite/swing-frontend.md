@@ -1325,13 +1325,12 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
   - `getEntityFromMetaData`: 메타데이터에 스키마가 없고 모델에 단계가 없는 카탈로그만 있으면(Altibase는 파생 테이블·WITH 열에 데이터베이스 이름 `mydb`만 줌) 테이블을 찾지 않는다.
     `getObjectByPath`는 그 카탈로그를 버리고 기본 스키마에서 찾기 때문이다. AI 도구는 한정하지 않은 이름에 연결의 카탈로그를 붙여 `getObjectByPath`를 직접 부르므로(`MetadataTools.objectDdl`) 그 경로는 그대로 둔다.
   - `SQLQuery`([SQLQuery.java](../../plugins/com.seizia.chromite.model/src/com/seizia/chromite/model/sql/SQLQuery.java) `isWithQueryName`): FROM의 한정하지 않은 이름이 WITH 절 쿼리 이름이면(대소문자·따옴표 무시) 단일 원본이 없다.
-  - `DBExecUtils.bindAttributes`(앱 변경 #125, [DBExecUtils.java](../../plugins/com.seizia.chromite.model/src/com/seizia/chromite/model/exec/DBExecUtils.java)
-    `queryQualifiedUnresolved`): 쿼리 글의 단일 원본 테이블이 스키마나 카탈로그로 한정됐는데 모델에서 엔터티로 풀리지 않았으면, 컨테이너(카탈로그·스키마)가 없는
-    열의 테이블 이름(드라이버 메타데이터 또는 쿼리 글의 열)을 찾지 않는다. 쿼리가 한정한 이름을 기본 컨테이너의 한정하지 않은 이름으로 다시 읽지 않는다는 뜻이다.
-    드라이버가 컨테이너를 주는 엔진(PostgreSQL, MySQL, MariaDB, Altibase)과 메타데이터가 없는 엔진(SQL Server, Oracle)에는 해당하지 않는다.
-  - SQLite 모델(`SQLiteDataSource.getChild`): 같은 이름의 테이블이 없으면 `main`(대소문자 무시, 따옴표는 파서가 벗김)은 데이터 원본 자신이다. 그래서 `main.t`는 쿼리 글로 풀려 위 규칙에
-    걸리지 않고, `temp.t`와 `ATTACH`한 데이터베이스의 `t`는 풀리지 않아 읽기 전용이다. 루트의 자식이 테이블일 때만이다(Cloudflare D1은 자식이 데이터베이스(카탈로그)라 바뀌지 않음).
-  - 결과: 드라이버 이름을 풀지 못하면 쿼리 글의 테이블(별칭이 아니라 실제 이름)을 쓰고, 그것도 없으면 읽기 전용이다. 추측한 테이블에 묶지 않는다.
+  - `DBExecUtils.bindAttributes`(2026-12-28, 작업 1021, [ResultColumnTables.java](../../plugins/com.seizia.chromite.model/src/com/seizia/chromite/model/exec/ResultColumnTables.java)):
+    열의 테이블은 쿼리 글이 말하는 FROM의 테이블이다. 드라이버의 이름은 그것을 확인하고 조인의 `*`를 나누는 데만 쓴다([swing-grid-editing.md](swing-grid-editing.md)
+    "결과 열이 어느 테이블의 열인지"). 쿼리가 스키마나 카탈로그로 한정한 테이블이 모델에서 풀리지 않으면(앱 변경 #125) 컨테이너가 없는 드라이버의 이름으로 다시 찾지 않는다.
+  - SQLite 모델(`SQLiteDataSource.getChild`): 같은 이름의 테이블이 없으면 `main`(대소문자 무시, 따옴표는 파서가 벗김)은 데이터 원본 자신이다. 그래서 `main.t`는 쿼리 글로
+    풀리고, `temp.t`와 `ATTACH`한 데이터베이스의 `t`는 풀리지 않아 읽기 전용이다. 루트의 자식이 테이블일 때만이다(Cloudflare D1은 자식이 데이터베이스(카탈로그)라 바뀌지 않음).
+  - 결과: 쿼리 글의 테이블(별칭이 아니라 실제 이름)을 쓰고, 글이 증명하지 못하면 읽기 전용이다. 추측한 테이블에 묶지 않는다.
 - **드라이버 메타데이터(측정, `ResultSetMetaData` 그대로):**
 
 | 엔진(드라이버) | 열의 카탈로그·스키마·테이블 | 별칭 `other.t2 u` | 파생 테이블·WITH | 뷰 |
@@ -1375,7 +1374,7 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 
 | 호출처 | 넘기는 이름 | 변화 |
 |---|---|---|
-| `DBExecUtils.bindAttributes`(`DBExecUtils.java:896`, `:940`) → `getEntityFromMetaData` | 쿼리 글의 단일 원본, 열마다 드라이버 메타데이터 | 위 전후 표 |
+| `ResultColumnTables.findTable`(2026-12-28부터, 전에는 `DBExecUtils.bindAttributes`) → `getEntityFromMetaData` | 쿼리 글의 FROM에 있는 테이블, 드라이버 메타데이터의 테이블 | 위 전후 표 |
 | `SQLSemanticProcessor.isValidTableColumn`(`:369`, 결과 필터·정렬을 쿼리에 넣을 때) | 열의 드라이버 메타데이터 | 별칭 열(MariaDB 파생 테이블, Altibase 별칭)은 테이블 열이 아니라고 보고 필터를 바깥 쿼리로 감쌈. 전에는 엉뚱한 테이블의 열로 판단 |
 | `DTUtils`(`:411`, 문서형 열), `PostgreUtils.findDataType`(`:408`), `JDBCCollection.makeCollectionFromArray`(`:225`) | 열의 드라이버 메타데이터 | 별칭·파생 이름이 기본 스키마의 같은 이름 테이블 열의 자료형을 빌려 쓰지 않음. PostgreSQL 드라이버는 기반 테이블을 주므로 PostgreSQL은 변화 없음 |
 | `MetadataTools.objectDdl`(`:494`, `:498`, `:503`, AI 도구) | (연결 카탈로그, 스키마, 이름), 새로 고칠 부모는 (카탈로그, null, 스키마) | 한정한 이름이 그 스키마에 없으면 null("not found"). 부모 찾기 (카탈로그, null, 스키마)는 이제 스키마를 돌려줌(전: 기본 스키마에서 스키마 이름을 찾아 null) |
@@ -1410,8 +1409,8 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
   첫 문장이 UPDATE면 단일 원본은 있어도 선택 항목이 없어 아무 열도 묶이지 않았다.
 - **고침:** 쿼리 창의 결과 수신기(`ResultSetGridReceiver.forQueryResult`, `SqlEditorPanel.QueryHandler.createGridReceiver`)가 결과를 만든 문장(배치 다시 읽기와 같은
   `SQLQueryDataContainer.restrictToResultSet`, [sql-batch-reread.md](sql-batch-reread.md))을 `bindAttributes`의 새 인자 `resultQuery`로 넘긴다. 실행한 쿼리가
-  여러 문장 배치면 그 문장의 글로 묶고, 문장을 정하지 못한 결과(배치 안 EXEC 뒤, SET·DECLARE 뒤 결과)는 쿼리 글 없이 드라이버가 알려 준 테이블로만 묶는다.
-  정하지 못하면 SQL Server·Oracle은 묶이는 열이 없어 기존 이유 "읽기 전용: 테이블 열 없음"이다. 문장 하나인 쿼리(따로 실행한 `CALL`·`EXEC`, 블록)는 결과가
+  여러 문장 배치면 그 문장의 글로 묶고, 문장을 정하지 못한 결과(배치 안 EXEC 뒤, SET·DECLARE 뒤 결과)는 묶지 않는다(2026-12-28 작업 1021, 전에는 드라이버가 알려 준 테이블로 묶음).
+  정하지 못하면 묶이는 열이 없어 기존 이유 "읽기 전용: 테이블 열 없음"이다. 문장 하나인 쿼리(따로 실행한 `CALL`·`EXEC`, 블록)는 결과가
   여럿이어도 모든 결과를 전처럼 그 쿼리 글로 묶는다. 문장 하나인지는 `restrictToResultSet`과 같은 방법으로 정한다(`SQLBatchResultStatement.find`가 첫 결과의
   문장으로 쿼리 자신을 돌려주면 문장 하나): 스크립트 파서가 문장 하나로 꺼낸 쿼리(`representsOneStatement`, 문장 하나인 SQL Server 배치 포함)와, 선택해서
   Ctrl+Enter로 실행해 그 표시가 없지만 방언의 분리기로 문장 하나인 쿼리가 여기에 든다. 다시 읽기(필터, 정렬, 새로 고침)는 이미 그 문장만 실행하므로 그대로다.
@@ -4816,3 +4815,5 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   쿼리 기록의 취소 표시.
 - 2026-12-28 "GO 배치": 매개변수가 있는 배치의 `GO n`이 두 번째부터 이미 값을 넣은 글에 값을 다시 넣던 것을 고침. 값이 `${n}`보다 짧으면 범위 오류, 길면 틀린 값이 오류 없이 들어갔다(작업 985,
   `chromite/task-985-go-repeat-variables`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 매개변수가 있는 문장의 실행(쿼리 창, Query Library 예약 실행).
+- 2026-12-28 "결과 그리드의 테이블 묶기": 열의 테이블을 드라이버의 이름이 아니라 쿼리 글로 정함(작업 1021, `chromite/task-1021-unproven-columns`,
+  [swing-grid-editing.md](swing-grid-editing.md) "결과 열이 어느 테이블의 열인지"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 쿼리 결과 편집.

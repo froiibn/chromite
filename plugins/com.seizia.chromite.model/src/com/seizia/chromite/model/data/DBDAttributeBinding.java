@@ -42,6 +42,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-28 Chromite: 결과 열의 이름은 서버의 이름이라 {@link com.seizia.chromite.model.sql.SQLDialect#getQuotedObjectName}으로 쌈. 이름이
  *   {@code "v"}인 열의 수정이 열 {@code v}로 갔다 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-28 Chromite: {@link #matches}는 테이블 열을 결과 열이 이어진 테이블 열로만 찾음. 결과 열의 이름으로 찾아, 별칭이 키 열의 이름인 다른 열이
+ *   키가 되었다 (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  */
 public abstract class DBDAttributeBinding implements DBSObject, DBSAttributeBase, DBSTypedObjectEx, DBPQualifiedObject {
 
@@ -214,11 +216,11 @@ public abstract class DBDAttributeBinding implements DBSObject, DBSAttributeBase
     }
 
     private boolean matchesAttributes(@NotNull DBSAttributeBase attr) {
-        if (attr instanceof DBSObject attrObj && this.getEntityAttribute() != null &&  attrObj.getParentObject() != null) {
-            return attrObj.getParentObject().equals(this.getEntityAttribute().getParentObject()) && SQLUtils.compareAliases(
-                attr.getName(),
-                this.getName()
-            );
+        if (attr instanceof DBSEntityAttribute column) {
+            // The name of the result column can be an alias that hides another column of the table
+            DBSEntityAttribute ownColumn = getEntityAttribute();
+            return ownColumn != null && column.getParentObject().equals(ownColumn.getParentObject())
+                && SQLUtils.compareAliases(column.getName(), ownColumn.getName());
         }
         return SQLUtils.compareAliases(attr.getName(), this.getName());
     }

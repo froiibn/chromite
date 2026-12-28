@@ -136,6 +136,8 @@ import java.util.function.UnaryOperator;
  *   (작업 763, docs/chromite/swing-value-editors.md "PostgreSQL 커서")
  * - 2026-12-28 앱의 시간대에 없는 시각(서머타임이 건너뛴 02:30)도 원래 값을 남김({@link #isKeptValue}): XLSX에서 그 칸만 날짜가 아니라 글이었다
  *   (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 만든 문장을 정하지 못한 배치 결과는 열을 묶지 않음({@code DBExecUtils.bindAttributes}가 드라이버의 테이블 이름만으로는
+ *   묶지 않는다) (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  */
 final class ResultSetGridReceiver implements DBDDataReceiver {
 
@@ -196,8 +198,8 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
      * statement that produced the result set ({@link SQLQueryDataContainer#restrictToResultSet}). The columns are bound
      * by that statement's text instead of the query's: the text of a batch of several statements is parsed as its first
      * statement, which describes the first result set only. When the statement of a result of such a batch is not known
-     * (a result after EXEC, SET or DECLARE in the batch), the columns are bound only by the table names the driver
-     * reports. A query of one statement keeps its own text for all its result sets (the later results of CALL or EXEC
+     * (a result after EXEC, SET or DECLARE in the batch), no column is bound: the table names the driver reports are no
+     * proof. A query of one statement keeps its own text for all its result sets (the later results of CALL or EXEC
      * stay bound as before): its text describes no other statement. T-SQL statements written without semicolons are one
      * statement to the splitter too; their text gives no table because the parser can't read it past the first statement
      * (all their results are read-only on SQL Server, app change 408). If the parser started to read such a text as its

@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.sql.generator.resultset;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
@@ -51,6 +52,8 @@ import java.util.List;
  *   "키 조건의 문자 값")
  * - 2026-12-28 Chromite: 행에 있는지 알 수 없는 시각({@link DBDUncertainTime})이 키인 문장은 만들지 않음 (작업 983,
  *   docs/chromite/missing-times.md)
+ * - 2026-12-28 Chromite: 문장에는 결과가 이어진 테이블 열만({@link #selectTableColumns}), 그 열의 이름으로 씀. {@code SELECT u AS i}의
+ *   UPDATE·INSERT·SELECT가 별칭 {@code i}를 써서 실행하면 다른 열이 바뀌었다 (작업 1021, docs/chromite/swing-result-generate-sql.md "열의 이름")
  */
 public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSetDataProvider> {
 
@@ -68,21 +71,40 @@ public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSe
     }
 
     /**
-     * The result columns that are columns of the table: an expression or a column of another table has no place in a
-     * statement on the table.
+     * The visible result columns that a statement can write to the table.
      */
     @NotNull
     protected List<DBDAttributeBinding> getTableColumns(@NotNull DBDResultSetDataProvider dataProvider, @NotNull DBSEntity table)
         throws DBException {
+        List<DBDAttributeBinding> columns = selectTableColumns(dataProvider.getVisibleAttributes(), table);
+        columns.removeIf(column -> DBUtils.isPseudoAttribute(column.getEntityAttribute()) || DBUtils.isHiddenObject(column.getEntityAttribute()));
+        return columns;
+    }
+
+    /**
+     * The result columns that are columns of the table: an expression or a column of another table has no place in a
+     * statement on the table. A column that the result shows twice is taken once.
+     */
+    @NotNull
+    static List<DBDAttributeBinding> selectTableColumns(@NotNull List<DBDAttributeBinding> bindings, @Nullable DBSEntity table) {
         List<DBDAttributeBinding> columns = new ArrayList<>();
-        for (DBDAttributeBinding binding : dataProvider.getVisibleAttributes()) {
+        for (DBDAttributeBinding binding : bindings) {
             DBSEntityAttribute attribute = binding.getEntityAttribute();
             if (attribute != null && attribute.getParentObject() == table
-                && !DBUtils.isPseudoAttribute(attribute) && !DBUtils.isHiddenObject(attribute)) {
+                && columns.stream().noneMatch(column -> column.getEntityAttribute() == attribute)) {
                 columns.add(binding);
             }
         }
         return columns;
+    }
+
+    /**
+     * The name of the column in the table: the result may show it under an alias.
+     */
+    @NotNull
+    static String getColumnName(@NotNull DBSAttributeBase attribute) {
+        return DBUtils.getObjectFullName(
+            attribute instanceof DBDAttributeBinding binding ? binding.getAttribute() : attribute, DBPEvaluationContext.DML);
     }
 
     protected abstract void generateSQL(
@@ -96,7 +118,7 @@ public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSe
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBDResultSetDataProvider dataProvider
     ) throws DBException {
-        return dataProvider.getVisibleAttributes();
+        return selectTableColumns(dataProvider.getVisibleAttributes(), dataProvider.getSingleSource());
     }
 
     void appendKeyConditions(
@@ -147,7 +169,7 @@ public abstract class SQLGeneratorResultSet extends SQLGeneratorBase<DBDResultSe
         @NotNull DBDValueRow firstRow
     ) throws DBException {
         Object value = dataProvider.getCellValue(binding, firstRow);
-        sql.append(DBUtils.getObjectFullName(binding.getAttribute(), DBPEvaluationContext.DML));
+        sql.append(getColumnName(binding));
         if (DBUtils.isNullValue(value)) {
             sql.append(" IS NULL");
         } else {

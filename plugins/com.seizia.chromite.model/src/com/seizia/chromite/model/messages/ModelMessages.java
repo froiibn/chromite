@@ -236,6 +236,7 @@ public class ModelMessages extends NLS {
     public static String jdbc_content_view_error_message_hint;
 
     public static String no_corresponding_table_column_text;
+    public static String result_query_not_analyzed;
 
     public static String result_set_read_only_no_connection;
     public static String result_set_read_only_connection;

@@ -46,6 +46,7 @@ import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.ResultSetHintContext;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStructValueHandler;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
@@ -125,6 +126,8 @@ import java.util.Objects;
  * - 2026-12-26 테이블이 데이터 변경을 받는지를 고유 키보다 먼저 봄. 키가 없고 변경도 받지 않는 테이블(집계한 Oracle 구체화된 뷰)에
  *   가상 키를 정하라고 했다 (작업 760, docs/chromite/oracle-materialized-view-names.md)
  * - 2026-12-28 키는 있지만 그 열을 읽지 못해 읽기 전용이면 그 키의 이름을 까닭에 적음 (작업 964, docs/chromite/generic-keys.md)
+ * - 2026-12-28 {@link #getReadOnlyReason}: 앱이 읽지 못한 쿼리의 결과는 읽기 전용인 이유를 그렇게 말함. "테이블 열 없음"이라고 했다
+ *   (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -379,6 +382,9 @@ final class ResultSetEditModel implements DBDResultSetModel {
             for (DBDAttributeBinding binding : bindings) {
                 if (binding.getRowIdentifier() != null) {
                     return EditorMessages.editor_grid_reason_several_tables;
+                }
+                if (ModelMessages.result_query_not_analyzed.equals(binding.getRowIdentifierStatus())) {
+                    return ModelMessages.result_query_not_analyzed;
                 }
             }
             return EditorMessages.editor_grid_reason_no_table_columns;
