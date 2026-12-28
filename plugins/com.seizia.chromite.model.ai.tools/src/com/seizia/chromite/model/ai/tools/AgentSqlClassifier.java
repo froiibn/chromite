@@ -38,6 +38,7 @@ import com.seizia.chromite.model.text.parser.TPTokenDefault;
 import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -129,6 +130,9 @@ import java.util.regex.Pattern;
  * - 2026-12-28 읽기로 증명한 조회도, 읽기 전용 트랜잭션이 없는 DB에서 목록 밖의 함수({@link ReadFunctions})를 부르거나 파일을 읽으면, MySQL·MariaDB에서
  *   서버가 실행하는 주석이 있으면 읽기가 아님({@link #askedBecause}). H2에서 읽기 도구가 묻지 않고 파일을 쓰고 덮어썼다
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
+ * - 2026-12-28 다섯 서버에서 서버가 읽을 수 있는 방법을 모두 봄({@link #readings}): SQL Server가 {@code 1eDELETE}를 수와 문장으로,
+ *   standard_conforming_strings나 NO_BACKSLASH_ESCAPES가 바뀐 세션이 따옴표를 달리 읽어, 읽기로 판정한 글 안의 문장이 실행되고 커밋됐다.
+ *   PostgreSQL set_config는 읽기가 아님 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  */
 public final class AgentSqlClassifier {
 
@@ -411,6 +415,66 @@ public final class AgentSqlClassifier {
         return null;
     }
 
+    /**
+     * Why the server may find another statement in a text in which {@link #foreignStatementWord} finds none, as the end of a
+     * sentence about the text, or null.
+     */
+    @Nullable
+    static String hiddenStatement(@Nullable DBPDataSource dataSource, @NotNull String text) {
+        SqlReadings readings = serverReadings(dataSource, text);
+        if (readings == null || readings.refusal() != null) {
+            return readings == null ? null : readings.refusal();
+        }
+        for (String reading : readings.plain()) {
+            if (QueryTools.splitScript(dataSource, reading).size() > 1 || foreignStatementWord(dataSource, reading) != null) {
+                return FunctionCalls.HIDDEN_STATEMENT_REASON;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The text as the server may read it, which is not always as the dialect does: the setting of the session decides what a
+     * backslash means, and SQL Server reads {@code 1eDELETE} as a number and a statement. Null where the database is none of
+     * the five ({@link DbFamily}): there {@link #classify} asks about everything that is no plain read.
+     */
+    @Nullable
+    private static SqlReadings serverReadings(@Nullable DBPDataSource dataSource, @NotNull String text) {
+        return dataSource == null || DbFamily.of(dataSource.getContainer()) == DbFamily.OTHER ? null
+            : SqlReadings.of(SqlReadings.Server.of(dataSource), text);
+    }
+
+    /**
+     * The other readings of a text ({@link #serverReadings}), each as a text that the dialect reads in the same way.
+     */
+    @NotNull
+    static List<String> otherReadings(@Nullable DBPDataSource dataSource, @NotNull String text) {
+        SqlReadings readings = serverReadings(dataSource, text);
+        return readings == null ? List.of() : readings.plain();
+    }
+
+    /**
+     * The statements of a text in every reading, the dialect's first. A text of several statements is read as one, as it may be
+     * sent, and statement by statement, as a script is.
+     */
+    @NotNull
+    static List<List<String>> readings(@NotNull DBPDataSource dataSource, @NotNull String text) {
+        List<String> statements = QueryTools.splitScript(dataSource, text);
+        List<List<String>> result = new ArrayList<>();
+        result.add(statements);
+        for (String reading : otherReadings(dataSource, text)) {
+            result.add(QueryTools.splitScript(dataSource, reading));
+        }
+        if (statements.size() > 1) {
+            for (String statement : statements) {
+                for (String reading : otherReadings(dataSource, statement)) {
+                    result.add(QueryTools.splitScript(dataSource, reading));
+                }
+            }
+        }
+        return result;
+    }
+
     private static boolean isFamily(@Nullable DbFamily family, @NotNull DbFamily wanted) {
         return family == null || family == wanted;
     }
@@ -617,12 +681,22 @@ public final class AgentSqlClassifier {
                 "advances or sets a sequence (NEXT VALUE FOR, nextval, setval, name.NEXTVAL), which no rollback undoes; a sequence's " +
                 "current value or the catalog reads it");
         }
-        String reason = null;
-        if (DbFamily.of(dataSource.getContainer()) == DbFamily.OTHER) {
+        String reason;
+        SqlReadings readings = serverReadings(dataSource, text);
+        if (readings == null) {
             // No read-only transaction stops anything here, and a rollback undoes no file and no other connection
             reason = FunctionCalls.findUnlisted(ReadFunctions.of(dataSource), text);
+        } else if (readings.refusal() != null) {
+            reason = readings.refusal();
+        } else if (FunctionCalls.hidesStatement(readings)) {
+            reason = FunctionCalls.HIDDEN_STATEMENT_REASON;
+        } else if (DbFamily.of(dataSource.getContainer()) == DbFamily.POSTGRESQL && FunctionCalls.calls(readings, "set_config")) {
+            // It outlasts the call in a session with an open transaction, and changes how the server reads the next text
+            reason = "it calls set_config, which changes a setting of the session";
         } else if (dataSource.getSQLDialect().getExecutableCommentPrefixes().length > 0 && FunctionCalls.hasExecutedComment(text)) {
             reason = FunctionCalls.EXECUTED_COMMENT_REASON;
+        } else {
+            reason = null;
         }
         return reason == null ? verdict : new Verdict(false, verdict.type(), reason, true);
     }
@@ -706,43 +780,51 @@ public final class AgentSqlClassifier {
      * The permission class of a statement for {@code runSql}: DANGEROUS for drops, truncates and unbounded deletes/updates,
      * READ for provably read-only statements, WRITE otherwise. Every statement of the text is rated and the most dangerous
      * one decides: the parts the script parser finds, and inside a part (T-SQL needs no ';') a dangerous word anywhere, or
-     * a DELETE/UPDATE after the first word whose WHERE can't be told.
+     * a DELETE/UPDATE after the first word whose WHERE can't be told. So is every statement of the text's other readings
+     * ({@link #readings}).
      */
     @NotNull
     public static AIToolAccess access(@Nullable DBPDataSource dataSource, @NotNull String sql) {
         String text = stripTrailingDelimiter(dataSource, sql);
-        List<String> parts = dataSource == null ? List.of(text) : QueryTools.splitScript(dataSource, text);
-        if (parts.size() > 1) {
-            AIToolAccess access = AIToolAccess.WRITE;
-            for (String part : parts) {
-                access = access.max(access(dataSource, part));
-            }
-            return access;
+        if (isDangerous(dataSource, text)) {
+            return AIToolAccess.DANGEROUS;
         }
+        if (dataSource != null) {
+            Set<String> judged = new HashSet<>(Set.of(text));
+            for (List<String> statements : readings(dataSource, text)) {
+                for (String statement : statements) {
+                    String part = stripTrailingDelimiter(dataSource, statement);
+                    if (judged.add(part) && isDangerous(dataSource, part)) {
+                        return AIToolAccess.DANGEROUS;
+                    }
+                }
+            }
+        }
+        return classify(dataSource, text).readOnly() ? AIToolAccess.READ : AIToolAccess.WRITE;
+    }
+
+    private static boolean isDangerous(@Nullable DBPDataSource dataSource, @NotNull String text) {
         // The statement proper decides, after a statement prefix: the prefix's words are not statements
         String body = withoutPrefix(dataSource, text);
         if (DANGEROUS_COMMAND.matcher(body).matches()) {
-            return AIToolAccess.DANGEROUS;
+            return true;
         }
         List<String> words = words(dataSource, body);
         for (int i = 0; i < words.size(); i++) {
             String word = words.get(i);
             String previous = i == 0 ? "" : words.get(i - 1);
             if (DANGEROUS_WORDS.contains(word)) {
-                return AIToolAccess.DANGEROUS;
+                return true;
             }
             // Not FOR UPDATE, ON UPDATE/DELETE (foreign keys), MERGE ... THEN UPDATE/DELETE, the upserts DO UPDATE and
             // ON DUPLICATE KEY UPDATE
             if (i > 0 && (word.equals("DELETE") || word.equals("UPDATE")) && !previous.equals("FOR") && !previous.equals("ON")
                 && !previous.equals("THEN") && !previous.equals("DO") && !previous.equals("KEY")) {
-                return AIToolAccess.DANGEROUS;
+                return true;
             }
         }
         SQLQuery query = new SQLQuery(dataSource, text);
-        if (query.isDropDangerous() || query.isDeleteUpdateDangerous()) {
-            return AIToolAccess.DANGEROUS;
-        }
-        return classify(dataSource, text).readOnly() ? AIToolAccess.READ : AIToolAccess.WRITE;
+        return query.isDropDangerous() || query.isDeleteUpdateDangerous();
     }
 
     /**

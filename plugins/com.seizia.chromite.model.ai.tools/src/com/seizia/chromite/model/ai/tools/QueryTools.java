@@ -147,6 +147,7 @@ import java.util.regex.Pattern;
  *   둘째 문장부터 실행했고, {@code END}가 있으면 읽기 전용 트랜잭션 밖에서 쓰고 커밋했다 (작업 1114, docs/chromite/ai-agent.md "validateSql이 실행하던 문장")
  * - 2026-12-28 runSql·runScript의 확인 요청이 조회를 묻는 까닭을 첫 줄에 적음({@link AgentSqlClassifier#askedBecause})
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
+ * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -527,7 +528,8 @@ public class QueryTools extends AgentTool
         };
         // SQL Server applies SET NOEXEC OFF while it parses the batch, so the statements after it would run, and a COMMIT would
         // keep them even in the read-only call's transaction (app change #93)
-        boolean unsafe = check != null && AgentSqlClassifier.foreignStatementWord(dataSource, sql) != null;
+        boolean unsafe = check != null && (AgentSqlClassifier.foreignStatementWord(dataSource, sql) != null
+            || AgentSqlClassifier.hiddenStatement(dataSource, sql) != null);
         if (unsafe) {
             json.addProperty("serverNote", "Not checked on the server: the text holds a second statement or a word (COMMIT, " +
                 "ROLLBACK, BEGIN, SAVE, EXEC, NOEXEC, PARSEONLY) with which the check itself could run or keep statements. " +
@@ -880,10 +882,12 @@ public class QueryTools extends AgentTool
         }
         AgentSqlClassifier.ImplicitCommit commit = AgentSqlClassifier.ImplicitCommit.NONE;
         for (String text : statements) {
-            for (String statement : splitScript(dataSource, text)) {
-                AgentSqlClassifier.ImplicitCommit found = AgentSqlClassifier.implicitCommit(dataSource, family, statement);
-                if (found.compareTo(commit) > 0) {
-                    commit = found;
+            for (List<String> reading : AgentSqlClassifier.readings(dataSource, text)) {
+                for (String statement : reading) {
+                    AgentSqlClassifier.ImplicitCommit found = AgentSqlClassifier.implicitCommit(dataSource, family, statement);
+                    if (found.compareTo(commit) > 0) {
+                        commit = found;
+                    }
                 }
             }
         }

@@ -140,6 +140,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 {@link #unmeasured}: 연결하기 전의 MariaDB 드라이버 연결은 MySQL 서버일 수 있어 두 서버 모두 측정하지 않는 문장만 거절함 (작업 824)
  * - 2026-12-28 드라이버 계획기로 묻는 확인 요청이 조회를 묻는 까닭도 적음
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
+ * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -976,6 +977,11 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             throw new AIToolArgumentException("Pass exactly one statement: the bare word " + word + " after its first word may " +
                 "start another statement (SQL Server needs no ';'), which would not be measured or rolled back. If it is a column " +
                 "or alias name, quote the identifier; otherwise run the statements with runSql");
+        }
+        String hidden = AgentSqlClassifier.hiddenStatement(dataSource, sql);
+        if (hidden != null) {
+            throw new AIToolArgumentException("Pass exactly one statement that every server reads alike: " + hidden + ". Write it " +
+                "without that, or run it with runSql");
         }
     }
 
