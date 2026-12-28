@@ -41,6 +41,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.QueryTransformerLimit;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
+import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyDeferability;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import org.jkiss.utils.CommonUtils;
@@ -75,6 +76,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: ANY로 선언한 열을 형식 없는 열과 구별해 읽음 (작업 960, docs/chromite/sqlite-untyped-columns.md)
  * - 2026-12-28 Chromite: 기본 키({@link #prepareUniqueConstraintsLoadStatement})의 열도 pragma로 읽음. {@code PRIMARY KEY (id, "a,b")}가
  *   {@code (id)}로 읽혀 한 행을 고치면 id가 같은 다른 행도 바뀌었다 (작업 964, docs/chromite/sqlite-metadata.md)
+ * - 2026-12-28 인덱스를 {@link SQLiteTableIndex}로 만듦: 저장된 글의 조건과 식 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  */
 public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(SQLiteMetaModel.class);
@@ -493,6 +495,20 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
             }
         }
         return names;
+    }
+
+    @NotNull
+    @Override
+    public GenericTableIndex createIndexImpl(
+        @NotNull GenericTableBase table,
+        boolean nonUnique,
+        @Nullable String qualifier,
+        long cardinality,
+        @Nullable String indexName,
+        @NotNull DBSIndexType indexType,
+        boolean persisted
+    ) {
+        return new SQLiteTableIndex(table, nonUnique, qualifier, cardinality, indexName, indexType, persisted);
     }
 
     @Override

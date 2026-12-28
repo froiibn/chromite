@@ -85,6 +85,7 @@ public class CompareMessages extends NLS {
     public static String compare_property_auto_generated;
     public static String compare_property_expression;
     public static String compare_property_check;
+    public static String compare_property_condition;
     public static String compare_property_options;
     public static String compare_property_columns;
     public static String compare_property_unique;

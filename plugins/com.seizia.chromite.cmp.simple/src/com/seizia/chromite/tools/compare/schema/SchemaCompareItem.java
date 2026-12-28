@@ -43,6 +43,7 @@ import java.util.List;
  *   (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  * - 2026-12-28 생성 열의 식(EXPRESSION), CHECK, 테이블 옵션(OPTIONS) 차이를 추가했다: SQLite의 저장된 정의에서 읽고, 스크립트는
  *   주석만 쓴다 (작업 960, docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
+ * - 2026-12-28 부분 인덱스의 조건(CONDITION) 차이를 추가했다 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  */
 public final class SchemaCompareItem {
 
@@ -82,6 +83,10 @@ public final class SchemaCompareItem {
          * The conditions of a table's CHECK constraints that the other table does not have.
          */
         CHECK,
+        /**
+         * The condition of a partial index.
+         */
+        CONDITION,
         /**
          * Table options (SQLite STRICT, WITHOUT ROWID).
          */

@@ -50,6 +50,7 @@ import java.util.Map;
  *   {@link #getAddedColumn}) (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
  * - 2026-12-28 pragma가 알려 주지 않는 것을 읽음({@link #getOptions}, {@link #getChecks}, {@link #getDeclaredType},
  *   {@link #getGenerationExpression}): 스키마 비교가 있는 테이블의 차이를 보인다 (작업 960, 같은 문서 "SQLite에서 알리기만 하는 차이")
+ * - 2026-12-28 CREATE INDEX의 열과 식, 조건을 읽음({@link #parseIndex}) (작업 1029, 같은 문서 "인덱스의 조건")
  */
 public final class SQLiteTableDefinition {
 
@@ -76,6 +77,16 @@ public final class SQLiteTableDefinition {
     public record ForeignKey(@Nullable String name, @NotNull List<String> columns, @NotNull String refTable) {
     }
 
+    /**
+     * What a CREATE INDEX statement indexes.
+     *
+     * @param parts       a column's name or the text of an expression, with the collation and DESC that are written
+     * @param expressions for each part whether it is an expression: a column can be named {@code a - b}
+     * @param condition   the condition of a partial index
+     */
+    public record Index(@NotNull List<String> parts, @NotNull List<Boolean> expressions, @Nullable String condition) {
+    }
+
     private final String text;
     // Significant tokens only (no white space, no comments)
     private final List<Token> tokens = new ArrayList<>();
@@ -94,6 +105,53 @@ public final class SQLiteTableDefinition {
         SQLiteTableDefinition definition = new SQLiteTableDefinition(text);
         definition.addTokens();
         return definition.splitItems() ? definition : null;
+    }
+
+    /**
+     * @return null if the text is not a {@code CREATE INDEX … (…)} statement
+     */
+    @Nullable
+    public static Index parseIndex(@NotNull String text) {
+        SQLiteTableDefinition definition = new SQLiteTableDefinition(text);
+        definition.addTokens();
+        int open = 0;
+        while (open < definition.tokens.size() && !definition.isPunct(open, '(')) {
+            open++;
+        }
+        int close = definition.matchingClose(open);
+        if (close < 0) {
+            return null;
+        }
+        List<String> parts = new ArrayList<>();
+        List<Boolean> expressions = new ArrayList<>();
+        int first = open + 1;
+        for (int i = first; i <= close; i++) {
+            if (i == close || definition.isPunct(i, ',')) {
+                definition.addIndexPart(first, i - 1, parts, expressions);
+                first = i + 1;
+            } else if (definition.isPunct(i, '(')) {
+                i = definition.matchingClose(i);
+            }
+        }
+        String condition = definition.isWord(close + 1, "WHERE") ? definition.getLine(close + 2, definition.tokens.size() - 1) : null;
+        return new Index(parts, expressions, condition);
+    }
+
+    private void addIndexPart(int first, int last, @NotNull List<String> parts, @NotNull List<Boolean> expressions) {
+        int end = last;
+        String suffix = "";
+        if (isWord(end, "DESC")) {
+            suffix = " DESC";
+            end--;
+        } else if (isWord(end, "ASC")) {
+            end--;
+        }
+        if (end - 2 >= first && isWord(end - 1, "COLLATE")) {
+            suffix = " COLLATE " + identifier(end).toUpperCase(Locale.ENGLISH) + suffix;
+            end -= 2;
+        }
+        parts.add((first == end ? identifier(first) : getLine(first, end)) + suffix);
+        expressions.add(first != end);
     }
 
     @NotNull

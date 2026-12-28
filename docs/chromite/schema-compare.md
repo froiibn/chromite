@@ -1228,7 +1228,6 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - `sqlite_sequence`의 행은 시퀀스로 비교하지 않는다. AUTOINCREMENT 열의 값이고 테이블과 함께 생기고 없어진다. 전에는 스크립트가 SQLite에 없는 `DROP SEQUENCE`를 썼다.
 - 데이터 전송이 만드는 테이블은 모델로 만든다. 열을 빼거나 형식을 바꿀 수 있어서 원본의 글을 쓸 수 없다. 위의 것들은 전송에서 빠진다.
 - 남은 것
-  - 부분 인덱스는 `WHERE` 없이 만들어진다. 식 인덱스는 주석이다.
   - 더하는 열의 CHECK나 식이 뒤에 더하는 열을 쓰면 SQLite가 거부한다.
 - 확인: SQLite 3.54.1의 두 파일. 새 테이블 15개와 더하는 열 11개의 스크립트를 실행해 저장된 글을 원본과 맞추고, 넣은 값이 CHECK·STRICT·AUTOINCREMENT·생성 열을 따르는지 봤다. 빈칸·예약어·한글
   이름, 이름을 바꾼 테이블, `CREATE TABLE … AS`, 서로 참조하는 테이블, 정렬 규칙 `KOREAN`, fts5와 rtree를 넣었다. SQLite와 PostgreSQL 사이의 스크립트는 저장된 글을 쓰지 않는다.
@@ -1271,6 +1270,31 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: SQLite 3.54.1의 두 파일. 원본의 `fx`가 `content = 'src'`이고 대상의 `fx`는 아닐 때 내부 테이블이 나오지 않고, 나온 스크립트를 실행한 뒤에도 `fx`가 읽힌다. fts5와 rtree의 내부 테이블이
   나오지 않고, 이름이 `my_content`·`my_data`·`my_docsize`인 보통 테이블은 나온다. 모듈이 없는 가상 테이블 `v`의 `v_content`는 보통 테이블로 나온다. 가상 테이블과 내부 테이블을 함께 지우는
   문장이 모두 실행된다. 3.37보다 앞의 버전은 실행해 보지 못했다(번들 드라이버의 SQLite가 3.54.1이다).
+
+### 인덱스의 조건 (2026-12-28, 작업 1029)
+
+부분 인덱스(PostgreSQL·SQLite의 `WHERE`, SQL Server의 필터된 인덱스)와 SQLite의 식 인덱스다.
+
+- 증상: 조건만 다른 인덱스가 "같음"이었다. 스크립트는 SQLite끼리와 다른 종류의 DB 사이에서 인덱스를 조건 없이 만들었고, 고유 인덱스면 원본에 있는 행을 대상이 거부했다. SQLite의 식은 빠져
+  `(a, lower(b))`가 `(a)`로, `(lower(b))`가 `()`로 나갔다. PostgreSQL끼리와 SQL Server끼리의 스크립트는 서버의 글을 써서 맞았다.
+- 비교: 두 서버가 저장한 글을 견준다. 공백과 바깥 괄호만 다르면 같다. 차이는 "조건"으로 나온다. SQL Server는 조건을 자기 모양(`([a]>(1))`)으로 바꿔 저장하므로 친 모양이 달라도 같다.
+  다른 종류의 DB 사이에서는 글을 견줄 수 없어, 한쪽에만 조건이 있을 때 다르다고 한다.
+- 이름이 다른 인덱스를 정의로 짝지을 때도 같은 종류의 DB면 조건을 본다.
+- SQLite 인덱스의 열은 저장된 글에서 읽어 식, 정렬 규칙, 방향까지 견준다. 다른 종류의 DB와 비교할 때는 모델에 없는 식이 있을 때만 글을 쓴다.
+  공백과 바깥 괄호는 식에서만 뺀다. 열 이름은 대소문자만 빼고 그대로 견준다: `a - b`라는 이름의 열과 식 `a-b`는 다른 인덱스다.
+
+| 스크립트 | 문장 |
+|---|---|
+| 같은 종류의 DB | 원본의 `CREATE INDEX` 글 |
+| 다른 종류의 DB, 조건이 있는 인덱스 | 인덱스와 조건을 알리는 주석. 고유 인덱스면 조건 없이 만들 때 원본의 행을 거부할 수 있다고 쓴다 |
+| 다른 종류의 DB, 식이 있는 인덱스 | 만들 수 없다는 주석 |
+| 대상에 이미 있는 인덱스를 위의 주석으로 바꿀 때 | 대상의 인덱스를 지우지 않는다 |
+
+- 구조: 조건은 드라이버 속성 `predicateExpression`을 이름으로 읽는다. PostgreSQL에는 전부터 있고(`PostgreIndex`), SQL Server는 목록을 읽는 질의에 이미 있는 `filter_definition`을,
+  SQLite는 저장된 글에서 읽은 조건을 숨은 속성으로 내놓는다. SQLite의 열과 식은 `keyParts`이고, 어느 것이 식인지는 `keyExpressions`다(`SQLiteTableIndex`, `SQLiteTableDefinition.parseIndex`).
+- SQLite 인덱스에 글이 생겨 탐색기에서 인덱스의 CREATE 문을 만들 수 있다. 키 때문에 SQLite가 만든 인덱스에는 글이 없어 그렇다는 주석이 나온다.
+- 확인: PostgreSQL, SQL Server, SQLite의 스키마 둘씩. 조건만 다른 인덱스 4개가 나오고, 모양만 다르게 친 인덱스는 나오지 않고, 스크립트를 실행하면 같아진다. 부분 고유 인덱스가 있는 새 테이블이 원본이 받는
+  행을 모두 받는다. PostgreSQL → SQLite·MySQL, SQL Server → SQLite, SQLite → PostgreSQL·SQL Server에서 조건이 있는 인덱스는 만들지 않고 주석이 나오며 대상의 인덱스가 남는다.
 
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
@@ -1558,3 +1582,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   (위 "SQLite에서 알리기만 하는 차이"). `ext.sqlite`·`cmp.simple`·`ui.swing`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·Cloudflare D1의 스키마 비교.
 - 2026-12-28 작업 1031(`chromite/task-1031-sqlite-internal-tables`): SQLite 가상 테이블의 내부 테이블을 비교하지 않음(위 "SQLite 가상 테이블의 내부 테이블"). `ext.sqlite`·`cmp.simple`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite·Cloudflare D1의 스키마 비교.
+- 2026-12-28 작업 1029(`chromite/task-1029-sqlite-index-conditions`): 부분 인덱스의 조건과 SQLite 인덱스의 식을 비교하고, 다른 종류의 DB에 조건 없이 만들지 않음(위 "인덱스의 조건").
+  `ext.sqlite`·`ext.mssql`·`cmp.simple`·`ui.swing`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 인덱스가 있는 테이블의 스키마 비교(모든 DB), SQLite 인덱스 만들기·지우기와 CREATE 문.

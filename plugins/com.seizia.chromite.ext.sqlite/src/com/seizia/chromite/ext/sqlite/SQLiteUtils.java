@@ -60,7 +60,9 @@ import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -81,6 +83,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #getParameterValue}, {@link #getDateLiteral}: 쿼리의 날짜 매개변수. 드라이버의 날짜 설정은 드라이버 자체의 속성과 URL에
  *   적은 것도 봄. 드라이버에 맡기는 {@code java.time}의 시각은 그 시각 그대로 줌: 옛 날짜가 지방시의 차이만큼 옮겨졌다
  *   (작업 1017, 같은 문서 "쿼리의 날짜 매개변수")
+ * - 2026-12-28 {@link #readIndexDefinitions} (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  */
 public class SQLiteUtils {
 
@@ -160,6 +163,32 @@ public class SQLiteUtils {
             }
         } catch (SQLException e) {
             throw new DBDatabaseException(e, sourceObject.getDataSource());
+        }
+    }
+
+    /**
+     * The texts of the CREATE INDEX statements that SQLite stored for the table, by the index's name; empty for an index that
+     * SQLite made for a key.
+     */
+    @NotNull
+    public static Map<String, String> readIndexDefinitions(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableBase table) throws DBException {
+        String schema = table.getSchema() == null ? "" : DBUtils.getQuotedIdentifier(table.getSchema()) + ".";
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Load SQLite index definitions")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT name, sql FROM " + schema + "sqlite_master WHERE type='index' AND tbl_name=?1\n"
+                    + "UNION ALL\nSELECT name, sql FROM sqlite_temp_master WHERE type='index' AND tbl_name=?1"))
+            {
+                dbStat.setString(1, table.getName());
+                Map<String, String> definitions = new HashMap<>();
+                try (JDBCResultSet resultSet = dbStat.executeQuery()) {
+                    while (resultSet.next()) {
+                        definitions.put(resultSet.getString(1), CommonUtils.notEmpty(resultSet.getString(2)));
+                    }
+                }
+                return definitions;
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, table.getDataSource());
         }
     }
 
