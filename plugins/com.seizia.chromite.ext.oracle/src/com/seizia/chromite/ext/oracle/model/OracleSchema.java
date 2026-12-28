@@ -107,6 +107,8 @@ import java.util.stream.Collectors;
  *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-28 패키지 캐시만의 새로 고침을 지움: 일반 캐시가 목록을 다 읽지 않았을 때에도 한 개체를 다시 읽는다 (작업 982,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-28 테이블 캐시가 {@code OBJECT_ID}를 "서버에서도 그 테이블인가" 검사에 줌({@link TableCache#getServerId}) (작업 1111,
+ *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1125,6 +1127,11 @@ public class OracleSchema extends OracleGlobalObject implements
         {
             super(OracleConstants.COLUMN_OBJECT_NAME);
             setListOrderComparator(DBUtils.nameComparator());
+        }
+
+        @Override
+        protected long getServerId(@NotNull OracleTableBase object) {
+            return object.getObjectId();
         }
 
         @Override

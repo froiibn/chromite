@@ -196,6 +196,7 @@ public class OracleConstants {
     public static final String COL_CONSTRAINT_TYPE = "CONSTRAINT_TYPE";
 
     static final String COLUMN_CREATED = "CREATED";
+    static final String COLUMN_OBJECT_ID = "OBJECT_ID";
     static final String COLUMN_LAST_DDL_TIME = "LAST_DDL_TIME";
     static final String COLUMN_BODY_LAST_DDL_TIME = "BODY_LAST_DDL_TIME";
     static final String COLUMN_OBJECT_NAME = "OBJECT_NAME";
