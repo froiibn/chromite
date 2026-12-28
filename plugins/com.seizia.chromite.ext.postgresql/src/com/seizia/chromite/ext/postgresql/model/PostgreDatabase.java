@@ -74,6 +74,8 @@ import java.util.*;
  *   docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
  * - 2026-12-28 스키마 하나를 이름 그대로 찾음: LIKE여서 app_1을 새로 고치면 app21이 될 수 있었다 (작업 982,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-28 {@link #cacheDataTypes}와 {@link #getDataType}이 읽은 도메인도 스키마의 목록으로 읽을 때처럼 바탕 형식의 번호와 종류를
+ *   가짐 (작업 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글")
  */
 public class PostgreDatabase extends JDBCRemoteInstance
     implements
@@ -794,6 +796,7 @@ public class PostgreDatabase extends JDBCRemoteInstance
             PostgreDataSource postgreDataSource = getDataSource();
             boolean readAllTypes = postgreDataSource.supportReadingAllDataTypes();
 
+            List<PostgreDataType> loadedDataTypes = new ArrayList<>();
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read data types")) {
                 StringBuilder sql = new StringBuilder(256);
                 boolean supportsSysTypColumn = supportsSysTypCategoryColumn(session); // Do not read all array and table types, unless the user has decided otherwise
@@ -812,7 +815,6 @@ public class PostgreDatabase extends JDBCRemoteInstance
                     }
                 }
 
-                List<PostgreDataType> loadedDataTypes = new ArrayList<>();
                 try (JDBCPreparedStatement dbStat = session.prepareStatement(sql.toString())) {
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                         Set<PostgreSchema> schemaList = new HashSet<>();
@@ -843,6 +845,9 @@ public class PostgreDatabase extends JDBCRemoteInstance
                 }
             } catch (SQLException e) {
                 throw new DBDatabaseException(e, postgreDataSource);
+            }
+            for (PostgreDataType dataType : loadedDataTypes) {
+                dataType.resolveValueTypeFromBaseType(monitor);
             }
             initEnumTypesCache(monitor);
         }
@@ -1049,6 +1054,7 @@ public class PostgreDatabase extends JDBCRemoteInstance
         // Type not found. Let's resolve it
         try {
             dataType = PostgreDataTypeCache.resolveDataType(monitor, this, typeId);
+            dataType.resolveValueTypeFromBaseType(monitor);
             dataType.getParentObject().getDataTypeCache().cacheObject(dataType);
             synchronized (dataTypeCache) {
                 dataTypeCache.put(dataType.getObjectId(), dataType);
@@ -1113,6 +1119,7 @@ public class PostgreDatabase extends JDBCRemoteInstance
         // Type not found. Let's resolve it
         try {
             PostgreDataType dataType = PostgreDataTypeCache.resolveDataType(monitor, this, typeName);
+            dataType.resolveValueTypeFromBaseType(monitor);
             dataType.getParentObject().getDataTypeCache().cacheObject(dataType);
             synchronized (dataTypeCache) {
                 dataTypeCache.put(dataType.getObjectId(), dataType);

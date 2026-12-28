@@ -23,10 +23,15 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.PostgreValueParser;
+import com.seizia.chromite.ext.postgresql.model.PostgreCopyLoader;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataType;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDCollection;
+import com.seizia.chromite.model.data.DBDComposite;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
@@ -35,12 +40,17 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCollection;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCComposite;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCArrayValueHandler;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.utils.ContentUtils;
 
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.HexFormat;
 import java.util.StringJoiner;
 
 /**
@@ -59,6 +69,11 @@ import java.util.StringJoiner;
  *   (23:59:59.5 as 23:59:59) and a timetz/timestamptz element in the display format's offset. An element holding a tab or
  *   line break is quoted (only a space was), or it lost that character when the text was read back (defect 459,
  *   docs/chromite/swing-value-editors.md).
+ * - 2026-12-28 Chromite: an element of bytes, XML or JSON has the text the server reads, in the grid and its edit text too; a
+ *   transfer and a save stored the characters of {@code decode('…','hex')} and of "[XML]" in bytea[] and xml[] columns and in
+ *   composites. A money element is quoted: {"$1,234.56"} became two elements. Dates and times in the SQL text have no quotes of
+ *   their own. An array whose first number is not 1 ({@link PostgreBoundedCollection}) was one element of text[] with the whole
+ *   text of the array. {@link #getServerText} for COPY (task 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  */
 public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
     public static final PostgreArrayValueHandler INSTANCE = new PostgreArrayValueHandler();
@@ -135,15 +150,19 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
         @Nullable Object value
     ) throws DBCException, SQLException {
         if (value instanceof DBDCollection collection && !collection.isNull()) {
-            statement.setObject(paramIndex, convertArrayToString(paramType, collection, DBDDisplayFormat.NATIVE, true), Types.OTHER);
+            statement.setObject(paramIndex, getServerText(paramType, this, value), Types.OTHER);
         } else {
             super.bindParameter(session, statement, paramType, paramIndex, value);
         }
     }
 
     private JDBCCollection convertStringArrayToCollection(@NotNull DBCSession session, @NotNull PostgreDataType arrayType, @NotNull PostgreDataType itemType, @NotNull String strValue) throws DBCException {
-        Object parsedArray = PostgreValueParser.convertStringToValue(session, arrayType, strValue);
-        if (parsedArray instanceof Object[]){
+        int boundsLength = PostgreBoundedCollection.getBoundsLength(strValue);
+        Object parsedArray = PostgreValueParser.convertStringToValue(session, arrayType, strValue.substring(boundsLength));
+        if (parsedArray instanceof Object[] items && boundsLength > 0) {
+            return new PostgreBoundedCollection(session.getProgressMonitor(), itemType, DBUtils.findValueHandler(session, itemType),
+                items, PostgreBoundedCollection.parseLowerBounds(strValue.substring(0, boundsLength)));
+        } else if (parsedArray instanceof Object[]) {
             return new JDBCCollection(session.getProgressMonitor(), itemType, DBUtils.findValueHandler(session, itemType), (Object[]) parsedArray);
         } else {
             log.error("Can't parse array");
@@ -186,7 +205,7 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
             output.add(member);
         }
 
-        return output.toString();
+        return collection instanceof PostgreBoundedCollection bounded ? bounded.getBounds() + output : output.toString();
     }
 
     @NotNull
@@ -211,6 +230,28 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
     }
 
     /**
+     * The text of a non-NULL value as the server reads it, not in SQL: a parameter, or a cell of COPY ({@link PostgreCopyLoader}).
+     *
+     * @throws DBCException the value has no such text; any other text would be stored as the value
+     */
+    @NotNull
+    public static String getServerText(@NotNull DBSTypedObject type, @NotNull DBDValueHandler handler, @NotNull Object value)
+        throws DBCException {
+        if (value instanceof DBDComposite && !(value instanceof JDBCComposite)
+            || value instanceof DBDCollection collection && !(collection.getComponentType() instanceof PostgreDataType)
+        ) {
+            // Of another database
+            throw DBValueFormatting.getNotBoundError(value, type);
+        }
+        try {
+            return getElementText(type, handler, value, DBDDisplayFormat.NATIVE);
+        } catch (IllegalStateException e) {
+            String column = type instanceof DBSAttributeBase attribute ? "column '" + attribute.getName() + "'" : type.getFullTypeName();
+            throw new DBCException("Can't write the value of " + column + ": " + e.getMessage(), e);
+        }
+    }
+
+    /**
      * The text of a non-NULL element of an array or composite (also {@link PostgreStructValueHandler}) shown in
      * {@code format}, before the container quotes it.
      * <p>
@@ -218,8 +259,10 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
      * element ({@link PostgreValueParser}) when the text is applied, also the elements nobody changed: a date or time
      * is written in the server's form ({@link PostgreDateTimeValueHandler#getServerText}), which is read back with every
      * fraction digit and offset; its display format shows only part of it ('23:59:59' for 23:59:59.5). Other elements
-     * have their edit text, which their handler reads back. The display text (UI) and the SQL text (NATIVE) have the text
-     * {@link #getElementFormat} gives.
+     * have their edit text, which their handler reads back. The SQL text (NATIVE) is that text in quotes, so its dates and
+     * times are in the server's form too. The display text (UI) has the text {@link #getElementFormat} gives. Bytes, XML and
+     * JSON are written as the server reads them in every format: their own texts call a function, are the characters of the
+     * bytes, or only name the type.
      */
     @NotNull
     static String getElementText(
@@ -228,22 +271,46 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
         @NotNull Object value,
         @NotNull DBDDisplayFormat format
     ) {
-        if (format == DBDDisplayFormat.EDIT && handler instanceof PostgreDateTimeValueHandler dateTimeHandler) {
+        if (format != DBDDisplayFormat.UI && handler instanceof PostgreDateTimeValueHandler dateTimeHandler) {
             return dateTimeHandler.getServerText(type, value);
         }
+        if (value instanceof DBDContent content) {
+            try {
+                return getContentText(content);
+            } catch (DBCException e) {
+                if (format != DBDDisplayFormat.UI) {
+                    throw new IllegalStateException(e.getMessage(), e);
+                }
+                log.debug("Error reading the contents of a value", e);
+            }
+        }
         return handler.getValueDisplayString(type, value, getElementFormat(format, value));
+    }
+
+    @NotNull
+    private static String getContentText(@NotNull DBDContent content) throws DBCException {
+        // The contents of a value of PostgreSQL are in memory or in a local file
+        VoidProgressMonitor monitor = new VoidProgressMonitor();
+        if (ContentUtils.isTextContent(content)) {
+            String text = ContentUtils.getContentStringValue(monitor, content);
+            if (text != null) {
+                return text;
+            }
+        } else {
+            byte[] bytes = ContentUtils.getContentBinaryValue(monitor, content);
+            if (bytes != null) {
+                return PostgreConstants.BYTEA_HEX_PREFIX + HexFormat.of().formatHex(bytes);
+            }
+        }
+        throw new DBCException("The contents can't be read");
     }
 
     /**
      * @see <a href="https://www.postgresql.org/docs/current/arrays.html#ARRAYS-IO">8.15.6. Array Input and Output Syntax</a>
      */
     private static boolean isQuotingRequired(@NotNull DBSTypedObject type, @NotNull String value) {
-        switch (type.getDataKind()) {
-            case ARRAY:
-            case NUMERIC:
-                return false;
-            default:
-                break;
+        if (type.getDataKind() == DBPDataKind.ARRAY) {
+            return false;
         }
 
         if (value.isEmpty() || value.equalsIgnoreCase(SQLConstants.NULL_VALUE)) {

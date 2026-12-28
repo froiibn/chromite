@@ -137,6 +137,8 @@ public class PostgreConstants {
     public static final String TYPE_XML = "xml";
     public static final String TYPE_BOOLEAN = "boolean";
     public static final String TYPE_BYTEA = "bytea";
+    // The server's text of bytes: \x00ff
+    public static final String BYTEA_HEX_PREFIX = "\\x";
 
     public static final String OPERATION_ALTER = "alter";
 

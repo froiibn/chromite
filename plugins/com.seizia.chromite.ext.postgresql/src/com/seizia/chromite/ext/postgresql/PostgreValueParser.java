@@ -18,11 +18,13 @@
 package com.seizia.chromite.ext.postgresql;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataType;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataTypeAttribute;
 import com.seizia.chromite.ext.postgresql.model.PostgreTypeType;
+import com.seizia.chromite.ext.postgresql.model.data.PostgreBitStringValueHandler;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
@@ -38,10 +40,13 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import org.jkiss.utils.CommonUtils;
 
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.Struct;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -66,6 +71,10 @@ import java.util.function.IntFunction;
  * - 2026-12-28 Chromite: a boolean is read as the server reads it, and a text that is none stays a text for the server to
  *   refuse, as with the numbers. Every text without a "t" at its start was false, so the item "yes" of an array was stored as
  *   false (task 946, docs/chromite/swing-data-transfer.md "참거짓 열에 넣는 글자").
+ * - 2026-12-28 Chromite: a bit string stays a text. Its type counts as numeric, so 000 in an array or composite became 0, which
+ *   the server refuses for bit(3) and takes as another value for varbit. The text of bytes is read as the server reads it
+ *   ({@link #parseBytes}): \x00ff became the characters of that text (task 1063, docs/chromite/swing-data-transfer.md
+ *   "PostgreSQL 값의 글").
  */
 public class PostgreValueParser {
 
@@ -86,7 +95,7 @@ public class PostgreValueParser {
                 return string;
             }
         }
-        if (CommonUtils.isEmpty(string)) {
+        if (CommonUtils.isEmpty(string) || DBUtils.findValueHandler(session, arrayType) instanceof PostgreBitStringValueHandler) {
             return convertStringToSimpleValue(session, arrayType, string);
         }
         try {
@@ -110,6 +119,9 @@ public class PostgreValueParser {
                 case Types.NUMERIC:
                 case Types.DECIMAL:
                     return parseNumeric(string);
+                case Types.BINARY:
+                    byte[] bytes = parseBytes(string);
+                    return bytes == null ? string : convertStringToSimpleValue(session, arrayType, bytes);
                 default: {
                     return convertStringToSimpleValue(session, arrayType, string);
                 }
@@ -131,6 +143,40 @@ public class PostgreValueParser {
             // Other text fails here too and is kept as text by the caller
             return Double.parseDouble(string);
         }
+    }
+
+    /**
+     * The bytes of a bytea text: {@code \x} and hexadecimal digits, or the escape format, in which a backslash is doubled and
+     * any other byte can be its three octal digits. The format does not depend on how the grid shows binary values.
+     *
+     * @return null for a text that the server refuses
+     * @see <a href="https://www.postgresql.org/docs/current/datatype-binary.html">8.4. Binary Data Types</a>
+     */
+    @Nullable
+    private static byte[] parseBytes(@NotNull String string) {
+        if (string.startsWith(PostgreConstants.BYTEA_HEX_PREFIX)) {
+            try {
+                return HexFormat.of().parseHex(string, PostgreConstants.BYTEA_HEX_PREFIX.length(), string.length());
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(string.length());
+        int start = 0;
+        for (int i = string.indexOf('\\'); i >= 0; i = string.indexOf('\\', start)) {
+            bytes.writeBytes(string.substring(start, i).getBytes(StandardCharsets.UTF_8));
+            if (string.startsWith("\\", i + 1)) {
+                bytes.write('\\');
+                start = i + 2;
+            } else if (string.length() >= i + 4 && string.substring(i + 1, i + 4).matches("[0-3][0-7][0-7]")) {
+                bytes.write(Integer.parseInt(string.substring(i + 1, i + 4), 8));
+                start = i + 4;
+            } else {
+                return null;
+            }
+        }
+        bytes.writeBytes(string.substring(start).getBytes(StandardCharsets.UTF_8));
+        return bytes.toByteArray();
     }
 
     private static Object prepareToParseArray(DBCSession session, DBSTypedObject arrayType, String string) throws DBCException {
@@ -252,12 +298,12 @@ public class PostgreValueParser {
         return new JDBCCompositeStatic(session, itemType, contents);
     }
 
-    private static Object convertStringToSimpleValue(DBCSession session, DBSTypedObject itemType, String string) throws DBCException {
+    private static Object convertStringToSimpleValue(DBCSession session, DBSTypedObject itemType, Object value) throws DBCException {
         DBDValueHandler valueHandler = DBUtils.findValueHandler(session, itemType);
         if (valueHandler != null) {
-            return valueHandler.getValueFromObject(session, itemType, string, false, false);
+            return valueHandler.getValueFromObject(session, itemType, value, false, false);
         } else {
-            return string;
+            return value;
         }
     }
 

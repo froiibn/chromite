@@ -53,6 +53,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.cache.AbstractObjectCache;
@@ -94,6 +95,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/table-ddl-read-errors.md).
  * - 2026-12-25 Chromite: {@link #getOptionsString} quotes the option names and values as SQL; a value with a quote or a name
  *   that is not a plain identifier gave DDL that does not run (defect 704, docs/chromite/postgresql-foreign-options.md).
+ * - 2026-12-28 Chromite: {@link #getDomainBaseType}, {@link #getValueTypeName}: the value of a domain is one of its base
+ *   type (task 1063,
+ *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
  */
 public class PostgreUtils {
 
@@ -421,6 +425,31 @@ public class PostgreUtils {
             default:
                 return UNKNOWN_LENGTH;
         }
+    }
+
+    /**
+     * @return the type that a domain is made of, through every domain in between; null for a type that is no domain
+     */
+    @Nullable
+    public static PostgreDataType getDomainBaseType(@NotNull DBSTypedObject typedObject) {
+        // A column of a result is bound to the column of its table
+        DBSTypedObject valueType = typedObject instanceof DBSTypedObjectEx typedObjectEx ? typedObjectEx.getDataType() : typedObject;
+        PostgreDataType dataType = valueType instanceof PostgreDataType type ? type : null;
+        PostgreDataType baseType = null;
+        while (dataType != null && dataType.getTypeType() == PostgreTypeType.d) {
+            // Read already, with the domain (PostgreDataType.resolveValueTypeFromBaseType)
+            dataType = baseType = dataType.getBaseType(new VoidProgressMonitor());
+        }
+        return baseType;
+    }
+
+    /**
+     * @return the name of the type whose values an object has: of the base type for a domain
+     */
+    @Nullable
+    public static String getValueTypeName(@NotNull DBSTypedObject typedObject) {
+        PostgreDataType baseType = getDomainBaseType(typedObject);
+        return baseType == null ? typedObject.getTypeName() : baseType.getTypeName();
     }
 
     public static PostgreDataType findDataType(
