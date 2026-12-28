@@ -355,14 +355,14 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
 |---|---|
 | Parameter | `:name`, 또는 `${name} (SQL text)` |
 | Label | 대화상자에 보일 이름(비우면 이름) |
-| Type | Text, Number, Date(`yyyy-mm-dd`), Date and time(`yyyy-mm-dd hh:mm[:ss]`), Boolean, Choice list, Lookup query |
+| Type | Text, Number, Date(`yyyy-mm-dd`), Date and time(`yyyy-mm-dd hh:mm[:ss[.fff]]`), Boolean, Choice list, Lookup query |
 | Default | 기본값(처음 실행할 때 채움) |
 | Required | 비우면 실행하지 않음 |
 | Choices / lookup | Choice list는 `a|b|c`, Lookup query는 대상 연결에서 실행하는 SQL로 첫 열이 값, 둘째 열(있으면)이 그 값의 이름 |
 
 날짜 형식(`QueryLibraryParameter.toJdbcValue`, 실행·예약·기록에서 연 실행이 모두 씀):
 
-- Date는 `yyyy-mm-dd`. Date and time은 그 뒤에 빈칸이나 `T`와 `hh:mm[:ss]`를 붙일 수 있고, 시각이 없으면 00:00:00이다. `24:00`은 다음 날 00:00이다.
+- Date는 `yyyy-mm-dd`. Date and time은 그 뒤에 빈칸이나 `T`와 `hh:mm[:ss]`를 붙일 수 있고, 시각이 없으면 00:00:00이다. 초 뒤에 소수 초를 아홉 자리까지 쓸 수 있다. `24:00`은 다음 날 00:00이다.
 - 달력에 없는 날짜(`2026-02-30`, `2026-02-30 10:00`)는 두 형식 모두 거절한다. 가까운 날짜로 바꾸면 사용자가 쓰지 않은 날의 결과가 나오기 때문이다.
   예약이나 기록에 이미 저장된 그런 값도 실행할 때 오류가 된다.
 
@@ -384,7 +384,7 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
 - **한 줄:** 표시 이름(필수면 `*`), 형식에 맞는 입력, 형식 힌트. 글자·숫자·날짜는 입력란, Boolean·Choice는 콤보, Lookup은 편집할 수 있는 콤보.
   `${name}`은 "SQL text" 표시. 저장된 값이 Boolean·Choice의 목록에 없으면 목록에 더해 보인다(보이지 않은 채 빈 값으로 바뀌지 않음).
 - **날짜 고르기:** 날짜 칸 안의 단추나 Alt+Down으로 결과 표와 같은 선택 창(`ResultSetDateTimePicker`)을 연다. 고른 값은 입력하는 글자와 같은 형식
-  (`yyyy-mm-dd`, `yyyy-mm-dd hh:mm:ss`)으로 칸에 쓰므로 검사·바인딩·기억은 직접 입력한 값과 같다. 칸의 글자가 날짜가 아니면 지금 시각으로 열고, 취소하면 글자를 그대로 둔다.
+  (`yyyy-mm-dd`, `yyyy-mm-dd hh:mm:ss`, 소수 초는 칸에 있던 시각을 그대로 둘 때만)으로 칸에 쓰므로 검사·바인딩·기억은 직접 입력한 값과 같다. 칸의 글자가 날짜가 아니면 지금 시각으로 열고, 취소하면 글자를 그대로 둔다.
 - **조회 목록의 이름:** 조회 쿼리의 둘째 열을 목록에서 값 옆에, 그리고 칸 옆에 지금 값의 이름으로 보인다. 셋째 열부터는 쓰지 않는다.
   바인딩·기억·저장하는 것은 언제나 첫 열의 글자이고 목록에 없는 값도 입력할 수 있다. 같은 값이 여러 행이면 모두 보이고, 직접 입력한 값의 이름은 첫 행의 것이다.
   목록에서 고른 값은 첫 열의 글자 그대로다(2026-12-26). 입력한 글자는 앞뒤 빈칸을 빼되, 빈칸만 다른 항목이 목록에 있으면 그 항목의 값을 쓴다. Oracle의 CHAR 열은 값을
@@ -902,3 +902,4 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
 - 2026-12-27 세이브포인트가 없는 서버의 열린 트랜잭션에서는 매개변수의 형식을 묻지 않음(작업 764, `chromite/task-764-no-savepoint-servers`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 앱의 시간대에 없는 시각과 1582년에 건너뛴 날짜를 옮기지 않고 바인딩함(작업 1008, [missing-times.md](missing-times.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 SQLite의 날짜 매개변수를 밀리초 대신 글로 보냄(작업 1017, [sqlite-date-text.md](sqlite-date-text.md) "쿼리의 날짜 매개변수"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 날짜와 시각 매개변수가 소수 초를 받음(작업 1017). 전에는 `2026-06-01 10:20:30.5`를 `runLibraryQuery`만 받고 대화상자와 예약은 거절했다. 회귀 테스트는 실행하지 않았다.
