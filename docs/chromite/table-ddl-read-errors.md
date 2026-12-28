@@ -1114,3 +1114,5 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 테이블의 키 목록과 DDL
 - 2026-12-29 참조 키를 찾지 못한 PostgreSQL 외래 키도 참조 테이블과 열을 알면 DDL에 씀(`SQLForeignKeyManager`, 작업 1167, `chromite/task-1167-fk-referenced-columns`,
   [generic-keys.md](generic-keys.md) "외래 키의 참조 열"). 전에는 키와 다른 순서로 가리키는 외래 키가 있는 테이블의 DDL이 멈췄다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 테이블이 읽지 못한 열·키·외래 키·인덱스를 한 줄 주석으로 쓰고, 열 일부가 빠진 키와 인덱스의 문장은 쓰지 않음(`SQLTableManager.addUnreadParts`, 작업 1083,
+  `chromite/task-1083-unread-parts`, [unread-table-parts.md](unread-table-parts.md)). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 DDL.

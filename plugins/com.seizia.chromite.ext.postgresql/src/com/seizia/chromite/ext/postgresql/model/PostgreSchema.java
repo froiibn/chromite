@@ -101,6 +101,7 @@ import java.util.stream.Collectors;
  *   docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  * - 2026-12-29 Chromite: {@link #isRelationNameUsed} (작업 1122, docs/chromite/swing-table-designer.md
  *   "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-29 Chromite: 읽지 못한 열과 제약, 모델에 없는 열을 쓰는 키와 인덱스를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -1280,6 +1281,7 @@ public class PostgreSchema implements
                 return table.createTableColumn(session.getProgressMonitor(), PostgreSchema.this, dbResult);
             } catch (DBException e) {
                 log.warn("Error reading attribute info", e);
+                noteUnreadChild(table, JDBCUtils.safeGetString(dbResult, "attname"), e);
                 return null;
             }
         }
@@ -1342,6 +1344,7 @@ public class PostgreSchema implements
             String type = JDBCUtils.safeGetString(resultSet, "contype");
             if (type == null) {
                 log.warn("Null constraint type");
+                noteUnread(table, DBSPartiallyRead.Part.CONSTRAINT, childName, "the server gives no constraint type");
                 return null;
             }
             DBSEntityConstraintType constraintType;
@@ -1371,6 +1374,7 @@ public class PostgreSchema implements
                     break;
                 default:
                     log.warn("Unsupported PG constraint type: " + type);
+                    noteUnread(table, DBSPartiallyRead.Part.CONSTRAINT, childName, "unknown constraint type '" + type + "'");
                     return null;
             }
             try {
@@ -1381,6 +1385,11 @@ public class PostgreSchema implements
                 }
             } catch (DBException e) {
                 log.error(e);
+                noteUnread(
+                    table,
+                    constraintType == DBSEntityConstraintType.FOREIGN_KEY ? DBSPartiallyRead.Part.FOREIGN_KEY : DBSPartiallyRead.Part.CONSTRAINT,
+                    childName,
+                    CommonUtils.notEmpty(e.getMessage()));
                 return null;
             }
         }
@@ -1422,10 +1431,13 @@ public class PostgreSchema implements
                     final PostgreTableColumn refAttr = PostgreUtils.getAttributeByNum(refAttributes, keyRefNumbers[i].intValue());
                     if (attr == null) {
                         log.warn("Bad foreign key attribute index: " + colNumber);
-                        continue;
+                        noteMissingColumn(constraint, table, "#" + colNumber);
                     }
                     if (refAttr == null) {
                         log.warn("Bad reference table '" + refTable + "' attribute index: " + colNumber);
+                        noteMissingColumn(constraint, refTable, "#" + keyRefNumbers[i]);
+                    }
+                    if (attr == null || refAttr == null) {
                         continue;
                     }
                     PostgreTableForeignKeyColumn cCol = new PostgreTableForeignKeyColumn(foreignKey, attr, i, refAttr);
@@ -1443,6 +1455,7 @@ public class PostgreSchema implements
                     PostgreAttribute<?> attr = PostgreUtils.getAttributeByNum(attributes, colNumber.intValue());
                     if (attr == null) {
                         log.warn("Bad constraint attribute index: " + colNumber);
+                        noteMissingColumn(constraint, table, "#" + colNumber);
                         continue;
                     }
                     PostgreTableConstraintColumn cCol = new PostgreTableConstraintColumn(constraint, attr, i);
@@ -1581,6 +1594,7 @@ public class PostgreSchema implements
                         attrExpression = JDBCUtils.queryString(session, "select pg_catalog.pg_get_indexdef(?, ?, true)", object.getObjectId(), i + 1);
                     } else {
                         log.warn("Bad index attribute index: " + colNumber);
+                        noteMissingColumn(object, parent, "#" + colNumber);
                     }
                 }
                 // The included columns have neither options nor an operator class

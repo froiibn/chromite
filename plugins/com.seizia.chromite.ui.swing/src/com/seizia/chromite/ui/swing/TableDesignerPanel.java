@@ -40,6 +40,7 @@ import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSPartiallyRead;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
@@ -130,6 +131,7 @@ import java.util.Set;
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  * - 2026-12-28 열·키·인덱스를 저장하지 않은 새 이름으로 보임({@link #getName}). 저장이 중간에 멈추면 서버의 지금 이름과 남은 새 이름을 알림
  *   (작업 1127·1080, docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
+ * - 2026-12-29 읽지 못한 열·키·인덱스를 안내 줄에 보임 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -564,8 +566,9 @@ final class TableDesignerPanel extends JPanel {
     }
 
     /**
-     * Why the designer does not act on the table now, or null: the table is gone, its connection is closed, pending changes
-     * were made on the objects of a connection closed since, or on an object the model has replaced (584). A new table is
+     * What the user has to know about the table now, or null. Why the designer does not act on it: the table is gone, its
+     * connection is closed, pending changes were made on the objects of a connection closed since, or on an object the model has
+     * replaced (584). Or, without that, which columns, keys and indexes it lacks because they could not be read. A new table is
      * never found again (it is not in the database): its pending changes are what the notice is about.
      */
     @Nullable
@@ -587,6 +590,11 @@ final class TableDesignerPanel extends JPanel {
         DBNDatabaseNode tableNode = node;
         if (session.isDirty() && tableNode != null && !tableNode.isDisposed() && tableNode.getObject() != table) {
             return NLS.bind(ToolsMessages.designer_error_table_replaced, table.getName());
+        }
+        List<DBSPartiallyRead.UnreadPart> unreadParts = DBSPartiallyRead.of(table);
+        if (!unreadParts.isEmpty()) {
+            return NLS.bind(ToolsMessages.designer_notice_unread,
+                String.join(", ", unreadParts.stream().map(DBSPartiallyRead.UnreadPart::name).distinct().toList())); //$NON-NLS-1$
         }
         return null;
     }

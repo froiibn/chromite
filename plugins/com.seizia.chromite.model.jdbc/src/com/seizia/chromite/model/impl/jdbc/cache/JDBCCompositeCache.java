@@ -30,10 +30,14 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.impl.jdbc.struct.JDBCTable;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSPartiallyRead;
 import com.seizia.chromite.model.struct.cache.AbstractObjectCache;
 import com.seizia.chromite.model.struct.cache.DBSCompositeCache;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
 
@@ -55,6 +59,8 @@ import java.util.*;
  *   (앱 변경 323, docs/chromite/model-fixes.md "성공한 빈 읽기")
  * - 2026-12-26 Chromite: 소유자 전체를 읽을 때 이름이 같은 다른 부모에 행을 준 부모는 빈 목록으로 두지 않고 스스로 읽게 함. Oracle의
  *   구체화된 뷰에 제약 조건과 인덱스가 없었다(작업 758, docs/chromite/oracle-materialized-view-names.md)
+ * - 2026-12-29 Chromite: 목록보다 새로운 열을 쓰는 키와 인덱스는 그 테이블의 새 열을 한 번 읽은 뒤 다시 읽고, 그래도 열이 없으면 테이블에
+ *   적음({@link #readIncomplete}, {@link DBSPartiallyRead}) (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public abstract class JDBCCompositeCache<
     OWNER extends DBSObject,
@@ -73,6 +79,8 @@ public abstract class JDBCCompositeCache<
     private final Object objectColumnName;
 
     private final Map<PARENT, List<OBJECT>> objectCache = new LinkedHashMap<>();
+    // The tables and the columns of them that the row being read refers to in vain. Each object is new, so of one thread only
+    private final Map<OBJECT, Map<JDBCTable<?, ?>, String>> missingColumns = Collections.synchronizedMap(new IdentityHashMap<>());
 
     protected JDBCCompositeCache(
         JDBCStructCache<OWNER,?,?> parentCache,
@@ -298,7 +306,15 @@ public abstract class JDBCCompositeCache<
         }
 
         Map<PARENT, Map<String, ObjectInfo>> parentObjectMap = new LinkedHashMap<>();
+        Map<PARENT, Map<OBJECT, Map<JDBCTable<?, ?>, String>>> incomplete = new LinkedHashMap<>();
         boolean readNotSupported = false;
+        for (DBSObject parent : forParent != null ? List.of(forParent) : parentCache.getCachedObjects()) {
+            synchronized (objectCache) {
+                if (parent instanceof JDBCTable<?, ?> table && !objectCache.containsKey(parent)) {
+                    table.clearUnreadParts(this);
+                }
+            }
+        }
 
         // Load index columns
         DBPDataSource dataSource = owner.getDataSource();
@@ -312,78 +328,14 @@ public abstract class JDBCCompositeCache<
                 JDBCResultSet dbResult = dbStat.getResultSet();
                 if (dbResult != null)
                     try {
-                        while (dbResult.next()) {
-                            if (monitor.isCanceled()) {
-                                return;
-                            }
-                            String parentName = forParent != null ?
-                                forParent.getName() :
-                                (parentColumnName instanceof Number ?
-                                    JDBCUtils.safeGetString(dbResult, ((Number) parentColumnName).intValue()) :
-                                    JDBCUtils.safeGetStringTrimmed(dbResult, parentColumnName.toString()));
-                            String objectName = objectColumnName instanceof Number ?
-                                JDBCUtils.safeGetString(dbResult, ((Number) objectColumnName).intValue()) :
-                                JDBCUtils.safeGetStringTrimmed(dbResult, objectColumnName.toString());
-
-                            if (CommonUtils.isEmpty(objectName)) {
-                                // Use default name
-                                objectName = getDefaultObjectName(dbResult, parentName);
-                            }
-
-                            if (forParent == null && CommonUtils.isEmpty(parentName)) {
-                                // No parent - can't evaluate it
-                                log.debug("Empty parent name in " + this);
-                                continue;
-                            }
-
-                            PARENT parent = forParent;
-                            if (parent == null) {
-                                parent = parentCache.getObject(monitor, owner, parentName, parentType);
-                                if (parent == null) {
-                                    log.debug("Object '" + objectName + "' owner '" + parentName + "' not found");
-                                    continue;
-                                }
-                            }
-                            synchronized (objectCache) {
-                                if (objectCache.containsKey(parent)) {
-                                    // Already cached
-                                    continue;
-                                }
-                            }
-                            // Add to map
-                            Map<String, ObjectInfo> objectMap = parentObjectMap.computeIfAbsent(parent, k -> new TreeMap<>());
-
-                            ObjectInfo objectInfo = objectMap.get(objectName);
-                            if (objectInfo == null) {
-                                OBJECT object = fetchObject(session, owner, parent, objectName, dbResult);
-                                if (object == null || !isValidObject(monitor, owner, object)) {
-                                    // Can't fetch object
-                                    continue;
-                                }
-                                objectName = object.getName();
-                                objectInfo = new ObjectInfo(object);
-                                objectMap.put(objectName, objectInfo);
-                            }
-                            ROW_REF[] rowRef = fetchObjectRow(session, parent, objectInfo.object, dbResult);
-                            if (rowRef == null || rowRef.length == 0) {
-                                if (!isEmptyObjectRowsAllowed()) {
-                                    // At least one of rows is broken.
-                                    // So entire object is broken, let's just skip it.
-                                    objectInfo.broken = true;
-                                    //log.debug("Object '" + objectName + "' metadata corrupted - NULL child returned");
-                                }
-                                continue;
-                            }
-                            for (ROW_REF row : rowRef) {
-                                if (row != null) {
-                                    objectInfo.rows.add(row);
-                                }
-                            }
+                        if (!readRows(monitor, session, owner, forParent, dbResult, parentObjectMap, incomplete)) {
+                            return;
                         }
                     } finally {
                         dbResult.close();
                     }
             }
+            readIncomplete(monitor, session, owner, parentObjectMap, incomplete);
         } catch (SQLException ex) {
             if (JDBCUtils.isFeatureNotSupportedError(dataSource, ex)) {
                 log.debug("Error reading cache " + getClass().getSimpleName() + ", feature not supported: " + ex.getMessage());
@@ -480,6 +432,166 @@ public abstract class JDBCCompositeCache<
             }
         }
 
+    }
+
+    /**
+     * @param incomplete gets the objects with a column that the model doesn't have, and the tables with the names of these columns
+     * @return false when canceled
+     */
+    private boolean readRows(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull JDBCSession session,
+        @NotNull OWNER owner,
+        @Nullable PARENT forParent,
+        @NotNull JDBCResultSet dbResult,
+        @NotNull Map<PARENT, Map<String, ObjectInfo>> parentObjectMap,
+        @NotNull Map<PARENT, Map<OBJECT, Map<JDBCTable<?, ?>, String>>> incomplete
+    ) throws SQLException, DBException {
+        while (dbResult.next()) {
+            if (monitor.isCanceled()) {
+                return false;
+            }
+            String parentName = forParent != null ?
+                forParent.getName() :
+                (parentColumnName instanceof Number ?
+                    JDBCUtils.safeGetString(dbResult, ((Number) parentColumnName).intValue()) :
+                    JDBCUtils.safeGetStringTrimmed(dbResult, parentColumnName.toString()));
+            String objectName = objectColumnName instanceof Number ?
+                JDBCUtils.safeGetString(dbResult, ((Number) objectColumnName).intValue()) :
+                JDBCUtils.safeGetStringTrimmed(dbResult, objectColumnName.toString());
+
+            if (CommonUtils.isEmpty(objectName)) {
+                // Use default name
+                objectName = getDefaultObjectName(dbResult, parentName);
+            }
+
+            if (forParent == null && CommonUtils.isEmpty(parentName)) {
+                // No parent - can't evaluate it
+                log.debug("Empty parent name in " + this);
+                continue;
+            }
+
+            PARENT parent = forParent;
+            if (parent == null) {
+                parent = parentCache.getObject(monitor, owner, parentName, parentType);
+                if (parent == null) {
+                    log.debug("Object '" + objectName + "' owner '" + parentName + "' not found");
+                    continue;
+                }
+            }
+            synchronized (objectCache) {
+                if (objectCache.containsKey(parent)) {
+                    // Already cached
+                    continue;
+                }
+            }
+            // Add to map
+            Map<String, ObjectInfo> objectMap = parentObjectMap.computeIfAbsent(parent, k -> new TreeMap<>());
+
+            ObjectInfo objectInfo = objectMap.get(objectName);
+            if (objectInfo == null) {
+                OBJECT object = fetchObject(session, owner, parent, objectName, dbResult);
+                if (object == null || !isValidObject(monitor, owner, object)) {
+                    // Can't fetch object
+                    continue;
+                }
+                objectName = object.getName();
+                objectInfo = new ObjectInfo(object);
+                objectMap.put(objectName, objectInfo);
+            }
+            ROW_REF[] rowRef = fetchObjectRow(session, parent, objectInfo.object, dbResult);
+            Map<JDBCTable<?, ?>, String> tables = missingColumns.remove(objectInfo.object);
+            if (tables != null) {
+                incomplete.computeIfAbsent(parent, k -> new IdentityHashMap<>())
+                    .computeIfAbsent(objectInfo.object, k -> new IdentityHashMap<>()).putAll(tables);
+            }
+            if (rowRef == null || rowRef.length == 0) {
+                if (!isEmptyObjectRowsAllowed()) {
+                    // At least one of rows is broken.
+                    // So entire object is broken, let's just skip it.
+                    objectInfo.broken = true;
+                    //log.debug("Object '" + objectName + "' metadata corrupted - NULL child returned");
+                }
+                continue;
+            }
+            for (ROW_REF row : rowRef) {
+                if (row != null) {
+                    objectInfo.rows.add(row);
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The columns were read before the keys and indexes, so another connection may have added both in between: reads the new
+     * columns and then the objects of the table again. What still has no column is noted as unread ({@link DBSPartiallyRead}).
+     */
+    private void readIncomplete(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull JDBCSession session,
+        @NotNull OWNER owner,
+        @NotNull Map<PARENT, Map<String, ObjectInfo>> parentObjectMap,
+        @NotNull Map<PARENT, Map<OBJECT, Map<JDBCTable<?, ?>, String>>> incomplete
+    ) {
+        for (Map.Entry<PARENT, Map<OBJECT, Map<JDBCTable<?, ?>, String>>> entry : incomplete.entrySet()) {
+            PARENT parent = entry.getKey();
+            Map<OBJECT, Map<JDBCTable<?, ?>, String>> objects = entry.getValue();
+            Map<JDBCTable<?, ?>, String> tables = new IdentityHashMap<>();
+            objects.values().forEach(tables::putAll);
+            boolean columnsAdded = false;
+            for (JDBCTable<?, ?> table : tables.keySet()) {
+                columnsAdded |= table.readNewColumns(session);
+            }
+            if (columnsAdded && !monitor.isCanceled()) {
+                Map<PARENT, Map<String, ObjectInfo>> newObjectMap = new HashMap<>();
+                Map<PARENT, Map<OBJECT, Map<JDBCTable<?, ?>, String>>> stillIncomplete = new HashMap<>();
+                try (JDBCStatement dbStat = prepareObjectsStatement(session, owner, parent)) {
+                    dbStat.executeStatement();
+                    try (JDBCResultSet dbResult = dbStat.getResultSet()) {
+                        if (dbResult != null && readRows(monitor, session, owner, parent, dbResult, newObjectMap, stillIncomplete)) {
+                            parentObjectMap.put(parent, newObjectMap.getOrDefault(parent, new TreeMap<>()));
+                            objects = stillIncomplete.getOrDefault(parent, Map.of());
+                        }
+                    }
+                } catch (SQLException | DBException e) {
+                    log.debug("Can't read the objects of " + parent.getName() + " with its new columns", e);
+                }
+            }
+            objects.values().forEach(columns -> columns.forEach(JDBCTable::addMissingColumn));
+            for (OBJECT object : objects.keySet()) {
+                noteUnread(
+                    parent,
+                    object instanceof DBSTableIndex ? DBSPartiallyRead.Part.INDEX
+                        : object instanceof DBSEntityAssociation ? DBSPartiallyRead.Part.FOREIGN_KEY
+                        : DBSPartiallyRead.Part.CONSTRAINT,
+                    object.getName(),
+                    "a column it uses was not found");
+            }
+        }
+    }
+
+    /**
+     * For {@link #fetchObjectRow}: the object uses a column of the table that the model doesn't have.
+     *
+     * @param column what the server says of the column, its name or its number
+     */
+    protected final void noteMissingColumn(@NotNull OBJECT object, @NotNull JDBCTable<?, ?> table, @NotNull String column) {
+        missingColumns.computeIfAbsent(object, k -> new IdentityHashMap<>()).put(table, column);
+    }
+
+    /**
+     * Notes an object that {@link #fetchObject} leaves out because it can't be read. The others are still listed.
+     */
+    protected final void noteUnread(
+        @NotNull PARENT parent,
+        @NotNull DBSPartiallyRead.Part part,
+        @NotNull String name,
+        @NotNull String reason
+    ) {
+        if (parent instanceof JDBCTable<?, ?> table) {
+            table.addUnreadPart(this, new DBSPartiallyRead.UnreadPart(part, name, reason));
+        }
     }
 
     protected String getDefaultObjectName(JDBCResultSet dbResult, String parentName) {

@@ -62,6 +62,7 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.model.struct.DBSPartiallyRead;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import com.seizia.chromite.model.struct.DBStructUtils;
@@ -308,6 +309,8 @@ import java.util.regex.Pattern;
  *   "다른 스키마의 테이블을 가리키는 외래 키")
  * - 2026-12-29 새 테이블과 새 열이 받지 않는 CHECK를 주석으로 알림({@link #noteChecks}): 말없이 빠졌다 (작업 1154,
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-29 읽지 못한 열·키·인덱스가 있는 테이블: 비교할 수 없는 것은 문장 대신 주석, 열을 읽지 못한 새 테이블은 만들지 않음 (작업 1083,
+ *   docs/chromite/unread-table-parts.md)
  */
 public final class SchemaScriptGenerator {
 
@@ -666,7 +669,7 @@ public final class SchemaScriptGenerator {
                 continue;
             }
             for (SchemaCompareItem child : item.getChildren()) {
-                if (child.isSelected() && child.getStatus() != SchemaCompareItem.Status.ONLY_IN_SOURCE && changesTable(child)) {
+                if (isScripted(child) && child.getStatus() != SchemaCompareItem.Status.ONLY_IN_SOURCE && changesTable(child)) {
                     tables.add(item.getTarget());
                     break;
                 }
@@ -692,6 +695,13 @@ public final class SchemaScriptGenerator {
         }
         defineCollation(lookup, targetColumn.getParentObject(), (DBSEntityAttribute) item.getSource(), new ArrayList<>());
         return !String.valueOf(SchemaComparer.getCollationName(targetColumn)).equalsIgnoreCase(SchemaComparer.getCollationName(lookup));
+    }
+
+    /**
+     * Whether the script has a statement for the item, not only a comment that its object was left alone.
+     */
+    private static boolean isScripted(@NotNull SchemaCompareItem item) {
+        return item.isSelected() && !item.isUnread();
     }
 
     private static boolean changesTable(@NotNull SchemaCompareItem child) {
@@ -759,6 +769,13 @@ public final class SchemaScriptGenerator {
     // Items
 
     private void addItem(@NotNull SchemaCompareItem item) throws DBException {
+        if (item.isUnread() && item.getParent() != null
+            && item.getParent().getDifferences().stream().anyMatch(d -> d.property() == SchemaCompareItem.Property.UNREAD)) {
+            DBSObject object = item.getTarget() != null ? item.getTarget() : requireSource(item);
+            columns.add(comment(NLS.bind(SchemaCompareMessages.script_object_held, item.getKind() == SchemaCompareItem.Kind.COLUMN
+                ? getNoteName(object.getParentObject()) + "." + object.getName() : getNoteName(object)))); //$NON-NLS-1$
+            return;
+        }
         if (item.isUnread()) {
             if (item.getTarget() != null && heldForeignKeys.contains(item.getTarget())) {
                 return;
@@ -930,7 +947,11 @@ public final class SchemaScriptGenerator {
     private void noteTableDifferences(@NotNull SchemaCompareItem item) throws DBException {
         String table = getNoteName(requireTarget(item));
         for (SchemaCompareItem.Difference difference : item.getDifferences()) {
-            if (difference.property() == SchemaCompareItem.Property.CHECK) {
+            if (difference.property() == SchemaCompareItem.Property.UNREAD) {
+                columns.add(comment(NLS.bind(SchemaCompareMessages.script_table_unread, new Object[]{table,
+                    CommonUtils.isEmpty(difference.sourceValue()) ? "-" : difference.sourceValue(), //$NON-NLS-1$
+                    CommonUtils.isEmpty(difference.targetValue()) ? "-" : difference.targetValue()}))); //$NON-NLS-1$
+            } else if (difference.property() == SchemaCompareItem.Property.CHECK) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_table, table, CLAUSE_CHECK)));
             } else if (difference.property() == SchemaCompareItem.Property.DEFINITION) {
                 columns.add(comment(NLS.bind(SchemaCompareMessages.script_table_definition_differs, table)));
@@ -1295,6 +1316,15 @@ public final class SchemaScriptGenerator {
             createTables.add(comment(NLS.bind(SchemaCompareMessages.script_table_name_internal, getFullName(sourceTable))));
             return;
         }
+        List<DBSPartiallyRead.UnreadPart> unreadParts = SchemaComparer.readUnreadParts(monitor, sourceTable);
+        if (!unreadParts.isEmpty()) {
+            boolean columnsUnread = unreadParts.stream().anyMatch(part -> part.part() == DBSPartiallyRead.Part.COLUMN);
+            createTables.add(comment(NLS.bind(columnsUnread ? SchemaCompareMessages.script_table_not_created_unread
+                : SchemaCompareMessages.script_table_created_unread, getFullName(sourceTable), SchemaComparer.getNames(unreadParts))));
+            if (columnsUnread) {
+                return;
+            }
+        }
         Class<? extends DBSObject> tableClass = target.getPrimaryChildType(monitor);
         SQLObjectEditor<DBSEntity, DBSObject> tableManager = tableClass == null ? null : getManager(tableClass, SQLObjectEditor.class);
         SQLObjectEditor<DBSEntityAttribute, DBSEntity> columnManager = tableClass == null ? null : getColumnManager(tableClass);
@@ -1366,7 +1396,9 @@ public final class SchemaScriptGenerator {
         setAutoGenerationLater(table, pending);
         createTableObjects(sourceTable, qualifiedName);
         for (DBSEntityAssociation foreignKey : SchemaComparer.getForeignKeys(monitor, sourceTable)) {
-            addNew(foreignKey, addForeignKeys, addForeignKey(qualifiedName, sourceTable, foreignKey));
+            if (!DBSPartiallyRead.isUnread(sourceTable, DBSPartiallyRead.Part.FOREIGN_KEY, foreignKey)) {
+                addNew(foreignKey, addForeignKeys, addForeignKey(qualifiedName, sourceTable, foreignKey));
+            }
         }
     }
 
@@ -1448,6 +1480,9 @@ public final class SchemaScriptGenerator {
             made.add(newTable.sourceTable());
             Set<String> usedNames = new HashSet<>();
             for (DBSEntityAssociation key : SchemaComparer.getForeignKeys(monitor, newTable.sourceTable())) {
+                if (DBSPartiallyRead.isUnread(newTable.sourceTable(), DBSPartiallyRead.Part.FOREIGN_KEY, key)) {
+                    continue;
+                }
                 boolean later = newTables.containsKey(key.getAssociatedEntity()) && !made.contains(key.getAssociatedEntity());
                 if (later && !isSQLite() || !defineForeignKey(newTable, key, usedNames)) {
                     newTable.notes().add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getNoteName(key))));
@@ -2418,7 +2453,7 @@ public final class SchemaScriptGenerator {
                 return false;
             }
             case OBSTACLE_COMPUTED_COLUMN -> {
-                return tableItem.getChildren().stream().anyMatch(child -> child.isSelected() && child.getKind() == SchemaCompareItem.Kind.COLUMN
+                return tableItem.getChildren().stream().anyMatch(child -> isScripted(child) && child.getKind() == SchemaCompareItem.Kind.COLUMN
                     && child.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET && requireTarget(child).getName().equalsIgnoreCase(name));
             }
             case OBSTACLE_VIEW, OBSTACLE_FUNCTION -> {
@@ -2548,7 +2583,7 @@ public final class SchemaScriptGenerator {
     private Set<DBSObject> getDroppedIndexes(@NotNull SchemaCompareItem item) throws DBException {
         Set<DBSObject> dropped = Collections.newSetFromMap(new IdentityHashMap<>());
         for (SchemaCompareItem child : item.getChildren()) {
-            if (!child.isSelected() || child.getTarget() == null) {
+            if (!isScripted(child) || child.getTarget() == null) {
                 continue;
             }
             boolean changed = child.getStatus() == SchemaCompareItem.Status.DIFFERENT;
@@ -3325,7 +3360,7 @@ public final class SchemaScriptGenerator {
                 }
             }
             for (SchemaCompareItem child : item.getChildren()) {
-                if (!child.isSelected() || child.getTarget() == null || child.getStatus() == SchemaCompareItem.Status.ONLY_IN_SOURCE
+                if (!isScripted(child) || child.getTarget() == null || child.getStatus() == SchemaCompareItem.Status.ONLY_IN_SOURCE
                     || keptColumns.containsKey(child.getTarget())) {
                     continue;
                 }
@@ -3387,7 +3422,8 @@ public final class SchemaScriptGenerator {
                 drop(SchemaCompareItem.Kind.FOREIGN_KEY, key);
                 continue;
             }
-            if (key.getAssociatedEntity() == null) {
+            if (key.getAssociatedEntity() == null
+                || DBSPartiallyRead.isUnread(key.getParentObject(), DBSPartiallyRead.Part.FOREIGN_KEY, key)) {
                 // It could not be made again: it stays, and the server refuses the change if the key is in its way
                 heldForeignKeys.add(key);
                 dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_held, getNoteName(key))));

@@ -934,3 +934,5 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너에서 이름을 바꾼 저장.
 - 2026-12-29 Oracle의 `NUMBER`, `DECIMAL`, `FLOAT`를 적은 대로 만듦(작업 1168, `chromite/task-1168-oracle-number`, 위 "Oracle의 NUMBER"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: Oracle 테이블 디자이너, 스키마 비교와 데이터 전송이 만드는 Oracle 열, 같은 코드를 쓰는 YashanDB(서버가 없어서 확인하지 못했다).
+- 2026-12-29 작업 1083(`chromite/task-1083-unread-parts`): 테이블에서 읽지 못한 열·키·외래 키·인덱스를 안내 줄에 보임([unread-table-parts.md](unread-table-parts.md)).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 안내 줄.
