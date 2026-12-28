@@ -1747,13 +1747,32 @@ NULL 300행, 열 200개 300행, 열 1,020개 70행, 자동 생성 열 옮기기(
 - 확인
   - PostgreSQL `json`, MySQL `json`, SQL Server `xml`, Oracle `clob`, SQLite의 글을 PostgreSQL, MariaDB, SQL Server, Oracle, SQLite의 이진 열로 보내 길이와 끝 바이트를 맞췄다.
     1~4바이트 글자, 60,000바이트와 100,000바이트의 글, 빈 글, NULL이다. Oracle은 빈 글을 NULL로 저장한다.
-  - SQL Server끼리와 Oracle끼리 같은 연결 안에서는 서버가 형식이 맞지 않는다고 거절한다. 잘리지 않는다.
   - XML을 새 테이블로: MySQL, MariaDB, SQL Server(원본이 Oracle), SQLite.
   - 결과 격자의 파일 불러오기와 위 행 복사, CSV 가져오기, Agent의 `copyTable`은 이 길을 쓰지 않는다. 고치기 전에도 잘리지 않았다.
   - CSV, JSON, 텍스트, XML, DbUnit 내보내기의 Base64와 16진수(DbUnit은 Base64만, 텍스트는 SQLite에서만).
 - 남은 것
   - `content.hex.encoding`을 UTF-8이 아닌 것으로 바꾸면 그 문자 집합에 없는 글자는 이진 열에 `?`로 들어가고 알리지 않는다.
   - 길이를 받아야 하는 드라이버는 실제 드라이버가 아니라 같은 오류를 내는 가짜 문장으로 확인했다.
+
+### 다른 DB의 글은 글의 바이트 (작업 1012)
+
+- 규칙: 원본 DB의 글자 열(`varchar`, `text`, CLOB)을 이진 열에 넣으면 그 글의 UTF-8 바이트를 저장한다. 모든 대상에서 같다. 16진수로 보이는 글도 글이다.
+
+  | 대상 열 | 전 | 지금 |
+  |---|---|---|
+  | SQL Server `varbinary`, `binary`, `image` | '12'가 `0x12`, '0x12'도 `0x12`. 'abc'와 한글에서 복사가 멈춤 | `0x3132`, 글자의 바이트 |
+  | Oracle `BLOB` | 'abc'가 `0ABC`, '12'가 `0x12`. '0x12'와 한글은 거절(ORA-01465) | 글자의 바이트 |
+  | PostgreSQL `bytea`, MySQL·MariaDB `BLOB`, SQLite `BLOB`, Oracle `RAW` | 글자의 바이트. 'é'는 한 바이트 `E9`. 한글에서 복사가 멈춤 | 글자의 바이트. 'é'는 `C3A9` |
+  | 같은 연결 안의 긴 글(Oracle `CLOB`, SQL Server `nvarchar(max)`) | 서버가 거절 | 글자의 바이트 |
+  | PostgreSQL 대량 로드(`COPY`) | 모든 이진 값이 글 `decode('…','hex')`가 됨. 원본이 `bytea`여도 같다 | 같은 바이트 |
+
+- 원인: 값 처리기는 글을 사용자가 격자에 친 것으로 보고, 격자가 이진 값을 보이는 형식으로 읽는다. SQL Server의 형식은 16진수이고 Oracle은 서버가 16진수로 읽는다. 원본이 DB인지는 전송만 안다.
+- 고침: `DatabaseTransferConsumer.getTextBytes`가 글을 바이트로 바꿔 처리기에 넘긴다. `PostgreCopyLoader`는 `bytea`를 `COPY`가 읽는 `\x…`로 쓴다.
+- 파일(CSV)의 글은 바꾸지 않는다. 내보낸 파일에는 바이트가 글로 들어 있다.
+- 글이 그 형식의 값인 열은 전과 같다: SQL Server `uniqueidentifier`, `hierarchyid`, `geography`와 기하 형식. SQL Server는 `hierarchyid`에 아무 바이트나 저장하고 읽지 못한다.
+- 저장된 작업: SQL Server와 Oracle `BLOB`에 16진수 글을 넣던 작업은 결과가 달라진다. 원본 쿼리에서 바이트로 바꿔야 한다(PostgreSQL `decode(열, 'hex')`). 다른 대상은 ASCII가 아닌 글자만 달라진다.
+- 확인: PostgreSQL, SQL Server, Oracle, MySQL, MariaDB, SQLite의 짧은 글과 긴 글 열 열 가지를 이진 열 열한 가지로. 'abc', '12', '0x12', '0abc', '한글', 'DEADBEEF', 빈 글, NULL.
+  한 행씩, 묶음, 여러 행 INSERT, 값을 글자로 쓰기, PostgreSQL 대량 로드. Oracle은 빈 글을 NULL로 저장한다.
 
 ## 이진 열과 CLOB에 넣는 수 (2026-12-28, 작업 992)
 
@@ -1776,7 +1795,6 @@ NULL 300행, 열 200개 300행, 열 1,020개 70행, 자동 생성 열 옮기기(
   - PostgreSQL `bytea`, `text`. MySQL과 MariaDB `LONGBLOB`, `LONGTEXT`. Oracle `BLOB`, `CLOB`, `RAW`, `VARCHAR2`
   - `numeric(30,10)`은 SQL Server `varbinary(100)`에 리터럴, 여러 행, 대량 방식으로도 넣었다.
 - 수가 아닌 값은 이 고침의 대상이 아니고 전과 같다. `boolean`과 날짜는 글로 가고, SQL Server `varbinary`, Oracle `BLOB`·`RAW`, PostgreSQL `bytea`는 이를 거절한다.
-- 남은 것: 다른 DB의 `varchar` 값을 SQL Server `varbinary`에 넣으면 16진수로 읽는다. `'12'`는 `0x12`가 되고 `'abc'`는 거절된다. 처리기는 이 글을 사용자가 격자에 친 16진수와 구별하지 못한다.
 
 ## upstream 대비 변경점
 
@@ -2159,3 +2177,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   영향받을 수 있는 기능: 수를 글자 열, 이진 열, CLOB으로 옮기는 데이터 전송. 특히 SQL Server와 Oracle 대상, 지수가 있는 소수
 - 2026-12-28 SQL Server `time`과 `datetime2`의 소수 초를 지킴(작업 1001, `chromite/task-1001-exact-times`), [exact-times.md](exact-times.md). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `time` 열이 있는 데이터 전송, 값을 글자로 쓰는 `datetime2`
 - 2026-12-28 위 "가져온 행"의 한계를 고쳐 씀: PostgreSQL `timestamp`·`timestamptz`는 결함 434부터 소수 초와 오프셋을 다 쓴다(작업 1009). 코드는 바꾸지 않았다.
+- 2026-12-28 다른 DB의 글을 모든 대상의 이진 열에 그 글의 바이트로 넣고, PostgreSQL 대량 로드가 `bytea`에 바이트를 넣음(작업 1012, `chromite/task-1012-text-into-binary`), 위 "다른 DB의 글은 글의 바이트".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 글자 열을 이진 열로 옮기는 데이터 전송. 특히 SQL Server와 Oracle `BLOB` 대상, PostgreSQL 대량 로드
