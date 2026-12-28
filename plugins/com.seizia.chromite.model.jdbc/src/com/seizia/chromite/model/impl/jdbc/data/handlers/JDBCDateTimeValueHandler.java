@@ -88,6 +88,10 @@ import java.util.regex.Pattern;
  *   (task 1001, docs/chromite/exact-times.md).
  * - 2026-12-28 Chromite: 24:00:00 of PostgreSQL is refused for a column of times unless the handler of the database binds it.
  *   It was stored as 23:59:59 (task 1018, docs/chromite/exact-times.md).
+ * - 2026-12-28 Chromite: a time that the JVM's zone skips is refused in a column of instants also when typed. It was stored an
+ *   hour later (task 977, docs/chromite/date-input.md "순간을 담는 열").
+ * - 2026-12-28 Chromite: the SQL literal of an instant has all digits and its offset as +09:00. It was the display text, cut to
+ *   milliseconds and refused by H2. One before 1582 is bound as it is: H2 stored another day (task 977, the same section).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -110,6 +114,10 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         .appendPattern("uuuu-MM-dd ")
         .append(EXACT_TIME_FORMAT)
         .toFormatter();
+    private static final DateTimeFormatter EXACT_OFFSET_TIMESTAMP_FORMAT = new DateTimeFormatterBuilder()
+        .append(EXACT_TIMESTAMP_FORMAT)
+        .appendOffset("+HH:MM", "+00:00")
+        .toFormatter();
     private static final int NANOS_IN_MILLI = 1_000_000;
 
     // How a server and its driver write a time, without the fraction
@@ -128,7 +136,7 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         if (value instanceof Date || value instanceof LocalDate || value instanceof LocalDateTime) {
             LocalDateTime wallTime = getMissingTime(value);
             if (wallTime != null) {
-                return getMissingTimeValue(type, wallTime, validateValue);
+                return getMissingTimeValue(type, wallTime);
             }
             return switch (type.getTypeID()) {
                 case Types.TIME, Types.TIME_WITH_TIMEZONE -> getTimeValue(value);
@@ -137,7 +145,7 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             };
         }
         if (object instanceof String && value instanceof OffsetDateTime dateTime && type.getTypeID() == Types.TIMESTAMP) {
-            // Typed in a pattern with a zone: the column has the value of the driver, not an offset
+            // Typed: the column has the value of the driver, not an offset
             return DateTimeDataFormatter.toTimestamp(dateTime);
         }
         if (!validateValue && value instanceof String text && type.getTypeID() == Types.TIMESTAMP) {
@@ -343,16 +351,13 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
     /**
      * The value of a column for a wall time that java.util.Date does not have. A column of instants has no such time in the zone
      * of the JVM either.
-     *
-     * @param typed whether the user typed it, and sees what becomes of it
      */
     @NotNull
-    protected Object getMissingTimeValue(@NotNull DBSTypedObject type, @NotNull LocalDateTime dateTime, boolean typed) {
+    protected Object getMissingTimeValue(@NotNull DBSTypedObject type, @NotNull LocalDateTime dateTime) {
         return switch (type.getTypeID()) {
             case Types.TIME, Types.TIME_WITH_TIMEZONE -> getTimeValue(dateTime);
             case Types.DATE -> DateTimeDataFormatter.isInJavaCalendar(dateTime.toLocalDate()) ? getDateValue(dateTime) : dateTime.toLocalDate();
-            default -> isWallTime(type) ? dateTime
-                : typed ? Timestamp.valueOf(dateTime) : new RefusedText(SERVER_TEXT_FORMAT.format(dateTime));
+            default -> isWallTime(type) ? dateTime : new RefusedText(SERVER_TEXT_FORMAT.format(dateTime));
         };
     }
 
@@ -450,7 +455,15 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                         dbStat.setDate(index + 1, getDateValue(value));
                         break;
                     default:
-                        dbStat.setTimestamp(index + 1, getTimestampValue(value));
+                        Timestamp timestamp = getTimestampValue(value);
+                        if (type.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE && value instanceof OffsetDateTime dateTime
+                            && !dateTime.toInstant().equals(timestamp.toInstant())
+                        ) {
+                            // Before 1582 a Timestamp has the date but not the instant, and H2 takes its instant
+                            dbStat.setObject(index + 1, dateTime);
+                        } else {
+                            dbStat.setTimestamp(index + 1, timestamp);
+                        }
                         break;
                 }
             }
@@ -485,6 +498,10 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             } else if (value instanceof OffsetTime offsetTime) {
                 // A java.sql.Time has neither the offset nor the fraction: '10:11:12.5+09:00' keeps the value
                 return SQLUtils.quoteString(column, NATIVE_OFFSET_TIME_FORMAT.format(offsetTime));
+            } else if (value instanceof OffsetDateTime dateTime && isInstant(column)) {
+                // The display format has milliseconds and an offset like +0900, which H2 refuses
+                return SQLUtils.quoteString(
+                    column, EXACT_OFFSET_TIMESTAMP_FORMAT.format(DateTimeDataFormatter.toWholeMinuteOffset(dateTime)));
             }
             if (value instanceof Date) {
                 Format nativeFormat = getNativeValueFormat(column);

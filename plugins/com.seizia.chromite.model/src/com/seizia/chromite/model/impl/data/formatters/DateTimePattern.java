@@ -181,7 +181,7 @@ public final class DateTimePattern {
     @NotNull
     private List<DateTimeFormatter> createTolerantReaders(boolean bc) {
         List<String> patterns = getPatternAndShorterOnes(pattern);
-        if (isDayOrMonthFirst(pattern) && findLetter(pattern, ZONE_LETTERS) < 0) {
+        if (isDayOrMonthFirst(pattern) && !hasZone(pattern)) {
             // The year first names one date only, but SQL Server reads it as year, day, month if the login's language has the day first
             patterns.addAll(getPatternAndShorterOnes(YEAR_FIRST_PATTERN));
         }
@@ -290,6 +290,13 @@ public final class DateTimePattern {
             }
         }
         return result.toString();
+    }
+
+    /**
+     * Whether a pattern writes a time zone or an offset.
+     */
+    public static boolean hasZone(@Nullable String pattern) {
+        return pattern != null && findLetter(pattern, ZONE_LETTERS) >= 0;
     }
 
     private static boolean isLetter(char c) {

@@ -29,6 +29,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -94,6 +95,8 @@ import java.util.Date;
  * - 2026-12-28 Chromite: the texts of a year after 9999 have no plus sign, which the server refuses, and a domain
  *   over timestamptz has the offset of its base type (task 1063,
  *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
+ * - 2026-12-28 Chromite: a typed text without an offset is an instant of the zone that the app names also in the form with a T
+ *   (task 977, docs/chromite/date-input.md "순간을 담는 열").
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -164,11 +167,15 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
         if (object instanceof String text && (session == null || !session.isUseNativeDateTimeFormat())) {
+            OffsetDateTime instant = validateValue ? readTypedInstant(type, text) : null;
+            if (instant != null) {
+                return DateTimeDataFormatter.toTimestamp(instant);
+            }
             // An array element (not validated) is the server's text, the user types the text of the shown zone
             ZoneId zone = validateValue && getFormatter(type) instanceof DateTimeDataFormatter formatter ? formatter.getZone() : null;
             Object value = parseServerText(type, text.trim(), zone);
             if (value instanceof LocalDateTime dateTime) {
-                return getMissingTimeValue(type, dateTime, validateValue);
+                return getMissingTimeValue(type, dateTime);
             }
             if (value != null) {
                 return value;
@@ -334,6 +341,20 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static boolean isTimestampWithTimeZone(@NotNull DBSTypedObject type) {
         return type.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE
             || PostgreConstants.TYPE_TIMESTAMPTZ.equals(PostgreUtils.getValueTypeName(type));
+    }
+
+    @Override
+    protected boolean isInstant(@NotNull DBSTypedObject type) {
+        return isTimestampWithTimeZone(type);
+    }
+
+    /**
+     * The column is shown with the offsets of java.util.Date, of which the driver makes its values.
+     */
+    @Nullable
+    @Override
+    public OffsetDateTime toInstant(@NotNull LocalDateTime wallTime, @NotNull ZoneId zone) {
+        return InstantReader.toInstant(wallTime, zone);
     }
 
     @Override

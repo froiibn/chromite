@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -40,6 +41,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.sql.Time;
 import java.sql.Types;
+import java.time.ZoneId;
 import java.util.Calendar;
 import java.util.Date;
 
@@ -59,6 +61,8 @@ import java.util.Date;
  * - 2026-12-28 PostgreSQL의 24:00:00을 그대로 저장. 23:59:59로 저장됐다(작업 1018, docs/chromite/exact-times.md).
  * - 2026-12-28 그 달에 없는 날({@code ALLOW_INVALID_DATES}의 {@code 2026-02-31})도 글자로. 2026-03-03으로 보이고 복사됐다(작업 1113,
  *   docs/chromite/mysql-zero-dates.md).
+ * - 2026-12-28 옵션에 타임스탬프의 시간대가 있으면 TIMESTAMP에 입력한 {@code 2026-06-01T10:20:30}도 그 시간대의 시각으로 읽음
+ *   ({@link #getTypedZone}, 작업 977, docs/chromite/date-input.md "순간을 담는 열").
  */
 public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
@@ -154,6 +158,17 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
             return text;
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
+    }
+
+    /**
+     * The driver and the server exchange a TIMESTAMP as a wall time of the session's zone, and it is shown as that. Only a zone of
+     * the options makes another time of it.
+     */
+    @Nullable
+    @Override
+    protected ZoneId getTypedZone(@NotNull DBSTypedObject type) {
+        return MySQLConstants.TYPE_TIMESTAMP.equalsIgnoreCase(type.getTypeName())
+            && getFormatter(type) instanceof DateTimeDataFormatter formatter ? formatter.getZone() : null;
     }
 
     @Override

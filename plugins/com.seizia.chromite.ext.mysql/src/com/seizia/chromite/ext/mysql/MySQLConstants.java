@@ -238,6 +238,7 @@ public class MySQLConstants {
     public static final String TYPE_GEOGRAPHY = "geography";
     public static final String TYPE_GEOGRAPHYPOINT = "geographypoint";
 
+    public static final String TYPE_TIMESTAMP = "timestamp";
     public static final String TYPE_YEAR = "year";
     public static final String TYPE_ENUM = "enum";
     public static final String TYPE_SET = "set";

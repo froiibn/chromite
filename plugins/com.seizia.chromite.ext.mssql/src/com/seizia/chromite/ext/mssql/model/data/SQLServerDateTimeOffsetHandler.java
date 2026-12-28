@@ -29,6 +29,7 @@ import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
@@ -39,7 +40,9 @@ import org.jkiss.utils.BeanUtils;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.text.ParseException;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -67,6 +70,8 @@ import java.time.format.DateTimeFormatter;
  * - 2026-12-28 Chromite: the offset is added to the date that the server has, not in the calendar of java.util.Date:
  *   1582-10-05 08:00 +09:00 was shown and copied as 10-15 (task 1028, docs/chromite/offset-seconds.md).
  * - 2026-12-28 Chromite: the driver's own text of such a value is corrected too ({@link #toServerText(String, Object)}, task 1028).
+ * - 2026-12-28 Chromite: a typed text without an offset is one of the zone that the app names, the server read it in UTC (task 977,
+ *   docs/chromite/date-input.md "순간을 담는 열").
  */
 public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
     private static final Log log = Log.getLog(JDBCStringValueHandler.class);
@@ -77,6 +82,15 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
 
     public SQLServerDateTimeOffsetHandler(DBDFormatSettings formatSettings) {
         super(formatSettings);
+    }
+
+    /**
+     * With the offsets of java.util.Date, which are whole minutes before 1900 too: the server has no others.
+     */
+    @Nullable
+    @Override
+    public OffsetDateTime toInstant(@NotNull LocalDateTime wallTime, @NotNull ZoneId zone) {
+        return InstantReader.toInstant(wallTime, zone);
     }
 
     @Override
@@ -161,6 +175,10 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
             if (session.isUseNativeDateTimeFormat()) {
                 // The driver's text (all seven fractional digits) is bound as it is, as DateTimeCustomValueHandler does
                 return text;
+            }
+            OffsetDateTime instant = validateValue ? readTypedInstant(type, text) : null;
+            if (instant != null) {
+                return instant;
             }
             DBDDataFormatter formatter = getFormatter(type);
             try {
