@@ -68,6 +68,21 @@ public class TableCache extends JDBCStructLookupCache<GenericStructContainer, Ge
         return dataSource.getMetaModel().prepareTableLoadStatement(session, owner, object, objectName);
     }
 
+    @Override
+    protected boolean isSignRead(@NotNull GenericStructContainer owner, int objectCount) {
+        return dataSource.getMetaModel().isTableSignRead();
+    }
+
+    @NotNull
+    @Override
+    protected JDBCStatement prepareSignStatement(
+        @NotNull JDBCSession session,
+        @NotNull GenericStructContainer owner,
+        @Nullable String objectName
+    ) throws SQLException {
+        return dataSource.getMetaModel().prepareTableSignStatement(session, owner, objectName);
+    }
+
     @Nullable
     @Override
     protected GenericTableBase fetchObject(

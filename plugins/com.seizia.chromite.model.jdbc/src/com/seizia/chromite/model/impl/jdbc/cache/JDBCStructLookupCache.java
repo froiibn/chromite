@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.jdbc.cache;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
+import com.seizia.chromite.Log;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPNamedObject2;
@@ -33,12 +34,16 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Struct cache with ability to load/search single object by name.
@@ -73,17 +78,24 @@ import java.util.Set;
  *   docs/chromite/swing-grid-editing.md "다른 연결이 만든 테이블의 결과").
  * - 2026-12-28 Chromite: {@link #getServerId}: a driver can give the number of its objects to {@link #isSameOnServer} only
  *   (Oracle, task 1111, the same document).
+ * - 2026-12-28 Chromite: a sign of each object is read with the list where the server has no number for it ({@link #isSignRead},
+ *   {@link #findChangedOnServer}): MySQL, MariaDB and SQLite dropped another table that had got the name since (task 1112, the
+ *   same document).
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
     implements JDBCObjectLookup<OWNER, OBJECT>
 {
+    private static final Log log = Log.getLog(JDBCStructLookupCache.class);
+
     /**
      * From this many objects on, one read of the whole list replaces a read of each object ({@link #findNotSameOnServer}).
      */
     private static final int MIN_OBJECTS_FOR_LIST = 10;
 
     private final Set<String> missingNames = new HashSet<>();
+    // The signs of the objects when they were read ({@link #isSignRead}); an entry goes with its object
+    private final Map<OBJECT, String> signs = Collections.synchronizedMap(new WeakHashMap<>());
 
     public JDBCStructLookupCache(Object objectNameColumn) {
         super(objectNameColumn);
@@ -101,7 +113,11 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
             return null;
         }
         if (isFullyCached() || missingNames.contains(name)) {
-            return readMissingObject(monitor, owner, name, limited -> reloadObject(limited, owner, null, name));
+            OBJECT newObject = readMissingObject(monitor, owner, name, limited -> reloadObject(limited, owner, null, name));
+            if (newObject != null && !signs.containsKey(newObject)) {
+                refreshSign(monitor, owner, newObject);
+            }
+            return newObject;
         }
         // Now cache just one object
         OBJECT object = reloadObject(monitor, owner, null, name);
@@ -153,9 +169,112 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
             removeObject(object, false);
             return null;
         }
+        refreshSign(monitor, owner, object);
         return object;
     }
 
+    @Override
+    protected void invalidateObjects(DBRProgressMonitor monitor, OWNER owner, Iterator<OBJECT> objectIter) throws DBException {
+        super.invalidateObjects(monitor, owner, objectIter);
+        // An object read before keeps the sign it was read with
+        List<OBJECT> newObjects = getCachedObjects().stream().filter(object -> !signs.containsKey(object)).toList();
+        if (!newObjects.isEmpty()) {
+            Map<String, String> currentSigns = readSigns(monitor, owner, null);
+            for (OBJECT object : newObjects) {
+                setSign(object, currentSigns.get(object.getName()));
+            }
+        }
+    }
+
+    /**
+     * Reads the sign of an object again: after a change of the object by the application itself. An object that is gone from
+     * the cache, dropped maybe, has none.
+     */
+    public void refreshSign(@NotNull DBRProgressMonitor monitor, @NotNull OWNER owner, @NotNull OBJECT object) {
+        setSign(object, getCachedObjects().contains(object) ? readSigns(monitor, owner, object.getName()).get(object.getName()) : null);
+    }
+
+    private void setSign(@NotNull OBJECT object, @Nullable String sign) {
+        if (sign == null) {
+            signs.remove(object);
+        } else {
+            signs.put(object, sign);
+        }
+    }
+
+    /**
+     * The objects that were changed on the server, or replaced by another one of their name, since they were read. Only what
+     * has a sign ({@link #isSignRead}) can be told; an object without one, or whose sign can't be read now, counts as unchanged.
+     */
+    @NotNull
+    public List<OBJECT> findChangedOnServer(@NotNull DBRProgressMonitor monitor, @NotNull OWNER owner, @NotNull Collection<OBJECT> objects) {
+        List<OBJECT> changedObjects = new ArrayList<>();
+        List<OBJECT> signedObjects = objects.stream().filter(signs::containsKey).toList();
+        Map<String, String> currentSigns = signedObjects.size() < MIN_OBJECTS_FOR_LIST ? null : readSigns(monitor, owner, null);
+        for (OBJECT object : signedObjects) {
+            String name = object.getName();
+            String sign = signs.get(object);
+            String currentSign = (currentSigns == null ? readSigns(monitor, owner, name) : currentSigns).get(name);
+            if (sign != null && currentSign != null && !currentSign.equals(sign)) {
+                changedObjects.add(object);
+            }
+        }
+        return changedObjects;
+    }
+
+    /**
+     * Whether the server gives each object a sign, for the objects without a number ({@link #getServerId}): a text that
+     * differs once another object has the name. It may differ after a change of the object too.
+     *
+     * @param objectCount how many objects are asked for: it may take too long for many
+     */
+    protected boolean isSignRead(@NotNull OWNER owner, int objectCount) {
+        return false;
+    }
+
+    /**
+     * The names and the signs of the objects.
+     *
+     * @param objectName null for all objects
+     */
+    @NotNull
+    protected JDBCStatement prepareSignStatement(@NotNull JDBCSession session, @NotNull OWNER owner, @Nullable String objectName)
+        throws SQLException {
+        throw new SQLException("Signs of the objects are not supported");
+    }
+
+    /**
+     * Never throws: without the signs the list is as good as before. A name that comes twice has none.
+     */
+    @NotNull
+    private Map<String, String> readSigns(@NotNull DBRProgressMonitor monitor, @NotNull OWNER owner, @Nullable String objectName) {
+        DBPDataSource dataSource = owner.getDataSource();
+        if (dataSource == null || !owner.isPersisted() || monitor.isCanceled() || monitor.isForceCacheUsage()
+            || !isSignRead(owner, objectName == null ? getCachedObjects().size() : 1)
+            || !dataSource.getContainer().isExtraMetadataReadEnabled()) {
+            return Map.of();
+        }
+        Map<String, String> result = new HashMap<>();
+        Set<String> repeatedNames = new HashSet<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Read signs of objects in " + owner.getName());
+             JDBCStatement dbStat = prepareSignStatement(session, owner, objectName)) {
+            dbStat.executeStatement();
+            try (JDBCResultSet dbResult = dbStat.getResultSet()) {
+                while (dbResult != null && dbResult.next()) {
+                    String name = dbResult.getString(1);
+                    String sign = dbResult.getString(2);
+                    if (sign != null && result.put(name, sign) != null) {
+                        repeatedNames.add(name);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Can't read the signs of the objects in " + owner.getName() + ": " + e.getMessage());
+            return Map.of();
+        }
+        result.keySet().removeAll(repeatedNames);
+        return result;
+    }
 
     /**
      * Whether the object the server has now under a name is the one that was read: the same id where the objects have one

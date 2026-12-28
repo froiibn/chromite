@@ -73,6 +73,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   새로 고치면 없어진 것으로 보였다 (작업 1117, docs/chromite/model-fixes.md "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름")
  * - 2026-12-29 외래 키가 가리키는데 목록에 없는 테이블을 서버에서 읽음({@link TableCache#readReferencedTable}). 다른 데이터베이스의 새 테이블을 가리키는 키가 참조
  *   테이블 없이 남아 Schema Compare가 대상의 키를 지웠다 (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
+ * - 2026-12-28 {@link TableCache}: 목록과 함께 테이블마다 만든 시각({@code CREATE_TIME})을 읽음. 객체 번호가 없어, 이름을 넘겨받은 다른 테이블을
+ *   삭제할 수 있었다 (작업 1112, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -597,6 +599,10 @@ public class MySQLCatalog implements
 
     public static class TableCache extends JDBCStructLookupCache<MySQLCatalog, MySQLTableBase, MySQLTableColumn> {
 
+        // MariaDB and MySQL before 8 open each table for its creation time
+        private static final int MAX_OPENED_TABLES = 2000;
+        private static final int SIGN_TIMEOUT_SECONDS = 10;
+
         // The names of referenced tables that the server was asked for in vain since the list was read. The user may have no
         // right to see such a table: a foreign key must not cost a query each time it is read
         private final Set<String> unreadReferences = ConcurrentHashMap.newKeySet();
@@ -634,6 +640,30 @@ public class MySQLCatalog implements
         public void clearCache() {
             super.clearCache();
             unreadReferences.clear();
+        }
+
+        @Override
+        protected boolean isSignRead(@NotNull MySQLCatalog owner, int objectCount) {
+            MySQLDataSource dataSource = owner.getDataSource();
+            return objectCount <= MAX_OPENED_TABLES || !dataSource.isMariaDBServer() && dataSource.isServerVersionAtLeast(8, 0);
+        }
+
+        @NotNull
+        @Override
+        protected JDBCStatement prepareSignStatement(
+            @NotNull JDBCSession session,
+            @NotNull MySQLCatalog owner,
+            @Nullable String objectName
+        ) throws SQLException {
+            JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT TABLE_NAME, UNIX_TIMESTAMP(CREATE_TIME) FROM " + MySQLConstants.META_TABLE_TABLES
+                    + " WHERE TABLE_SCHEMA = ?" + (objectName == null ? "" : " AND TABLE_NAME = ?"));
+            dbStat.setQueryTimeout(SIGN_TIMEOUT_SECONDS);
+            dbStat.setString(1, owner.getName());
+            if (objectName != null) {
+                dbStat.setString(2, objectName);
+            }
+            return dbStat;
         }
 
         @NotNull

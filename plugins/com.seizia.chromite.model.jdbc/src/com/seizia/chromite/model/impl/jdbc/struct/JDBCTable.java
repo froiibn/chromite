@@ -88,6 +88,7 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-table-designer.md "저장할 테이블을 서버에 묻기")
  * - 2026-12-28 {@link #findNotSameOnServer}: 저장할 이름 바꾸기가 없는 여러 테이블을 이미 읽은 열로 물음 (작업 1093,
  *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
+ * - 2026-12-28 {@link #findChangedOnServer}: 객체 번호가 없는 DB에서 읽은 뒤 바뀐 테이블을 찾음 (작업 1112, 같은 문서)
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -168,6 +169,40 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
             }
         }
         return null;
+    }
+
+    /**
+     * The tables that changed on the server, or were replaced, since they were read
+     * ({@link JDBCStructLookupCache#findChangedOnServer}); none if the server doesn't tell.
+     */
+    @NotNull
+    @SuppressWarnings("unchecked")
+    public static List<DBSEntity> findChangedOnServer(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull Collection<? extends JDBCTable<?, ?>> tables
+    ) {
+        Map<JDBCStructLookupCache<DBSObject, DBSEntity, ?>, List<DBSEntity>> tablesByCache = new IdentityHashMap<>();
+        for (JDBCTable<?, ?> table : tables) {
+            if (table.getCache() instanceof JDBCStructLookupCache<?, ?, ?> cache) {
+                tablesByCache.computeIfAbsent((JDBCStructLookupCache<DBSObject, DBSEntity, ?>) cache, key -> new ArrayList<>()).add(table);
+            }
+        }
+        List<DBSEntity> changedTables = new ArrayList<>();
+        for (var entry : tablesByCache.entrySet()) {
+            DBSObject container = ((JDBCTable<?, ?>) entry.getValue().getFirst()).getContainer();
+            changedTables.addAll(entry.getKey().findChangedOnServer(monitor, container, entry.getValue()));
+        }
+        return changedTables;
+    }
+
+    /**
+     * After a change by the application itself: what {@link #findChangedOnServer} compares with is read again.
+     */
+    @SuppressWarnings("unchecked")
+    public void refreshServerSign(@NotNull DBRProgressMonitor monitor) {
+        if (getCache() instanceof JDBCStructLookupCache<?, ?, ?> cache) {
+            ((JDBCStructLookupCache<CONTAINER, DBSEntity, ?>) cache).refreshSign(monitor, getContainer(), this);
+        }
     }
 
     @NotNull
