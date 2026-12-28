@@ -231,6 +231,8 @@ import java.util.regex.Pattern;
  *   "읽지 못한 것과 없는 것")
  * - 2026-12-28 MySQL과 MariaDB가 같은 기본값을 다르게 적은 글을 같게 봄({@link #MYSQL_DEFAULT_PART}): 스크립트를 실행해도 차이가 남았다
  *   (작업 1138, docs/chromite/schema-compare.md "MySQL과 MariaDB의 기본값")
+ * - 2026-12-28 MySQL과 MariaDB 열의 ON UPDATE CURRENT_TIMESTAMP를 비교함({@link #readOnUpdate}): 사라져도 같다고 나왔다 (작업 1140,
+ *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 ON UPDATE")
  */
 public final class SchemaComparer {
 
@@ -271,6 +273,12 @@ public final class SchemaComparer {
      * and its expression. Copied to a new column in the same database type.
      */
     static final List<String> GENERATED_COLUMN_PROPERTIES = List.of("extraInfo", "genExpression"); //$NON-NLS-1$ //$NON-NLS-2$
+    /**
+     * The column property of the MySQL driver with the attributes that have no property of their own, and the ON UPDATE clause
+     * in it. MySQL writes {@code CURRENT_TIMESTAMP}, MariaDB {@code current_timestamp()}, both the digits of the column's type.
+     */
+    static final String PROP_EXTRA_INFO = "extraInfo"; //$NON-NLS-1$
+    static final Pattern ON_UPDATE = Pattern.compile("\\bon update current_timestamp(?:\\((\\d*)\\))?", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     /**
      * Column properties of the drivers that have the expression of a generated column (SQLite, PostgreSQL, MySQL and MariaDB,
      * SQL Server, Oracle). Between database types it is only named, as it is in the source's SQL.
@@ -1052,6 +1060,12 @@ public final class SchemaComparer {
             if (compareDefault && !normalizeDefault(sourceText).equals(normalizeDefault(targetText))) {
                 child.addDifference(SchemaCompareItem.Property.DEFAULT, sourceDefault, targetDefault);
             }
+            // Another database type has nothing to compare it with. A new column gets a note of it
+            String sourceOnUpdate = sameDialect ? readOnUpdate(monitor, sourceColumn) : null;
+            String targetOnUpdate = sameDialect ? readOnUpdate(monitor, targetColumn) : null;
+            if (!Objects.equals(sourceOnUpdate, targetOnUpdate)) {
+                child.addDifference(SchemaCompareItem.Property.ON_UPDATE, sourceOnUpdate, targetOnUpdate);
+            }
             Generation sourceExpression = sameDialect ? readGeneration(sourceColumn) : null;
             Generation targetExpression = sameDialect ? readGeneration(targetColumn) : null;
             // A computed column is no identity, though some drivers count it as auto-generated
@@ -1418,6 +1432,20 @@ public final class SchemaComparer {
             }
         }
         return null;
+    }
+
+    /**
+     * What a MySQL or MariaDB column gets when another one of the row changes, in the text that both servers take, or null.
+     */
+    @Nullable
+    static String readOnUpdate(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
+        if (!SchemaScriptGenerator.DIALECT_MYSQL.equals(column.getDataSource().getSQLDialect().getDialectId())
+            || !(readProperty(monitor, column, List.of(PROP_EXTRA_INFO)) instanceof String extra)) {
+            return null;
+        }
+        Matcher matcher = ON_UPDATE.matcher(extra);
+        return !matcher.find() ? null
+            : CommonUtils.isEmpty(matcher.group(1)) ? "CURRENT_TIMESTAMP" : "CURRENT_TIMESTAMP(" + matcher.group(1) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**

@@ -1552,7 +1552,21 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   - 서버가 식을 다른 모양으로 저장하면 다시 비교할 때 차이로 남는다: `lower(…)`(MariaDB `lcase(…)`), `(case when 1 = 1 …)`(MySQL `(1 = 1)`), `(!1)`(MySQL `(0 = 1)`), MySQL `DATETIME(3) DEFAULT (now())`(MariaDB `current_timestamp(3)`).
   - 대상에 없는 함수는 서버가 거절한다.
   - MySQL의 식에 역슬래시가 든 글자가 있으면(`_utf8mb4'it\'s'`) MariaDB 11.8이 거절한다(1064).
-  - 열의 `ON UPDATE CURRENT_TIMESTAMP`는 비교하지도 옮기지도 않는다.
+
+### MySQL과 MariaDB의 ON UPDATE (2026-12-28, 작업 1140)
+
+- 증상(26.4.4까지): 열의 `ON UPDATE CURRENT_TIMESTAMP`를 비교하지 않았다. 새 테이블과 새 열에서는 말없이 빠졌고, 다시 비교하면 같다고 나왔다. 행을 고쳐도 시각이 바뀌지 않는데 알 수 없었다.
+- 고침
+  - 비교: 열의 차이 "갱신 시"로 보인다(`SchemaCompareItem.Property.ON_UPDATE`). 드라이버의 열 속성 `extraInfo`에서 읽고, 서버마다 다른 글(`CURRENT_TIMESTAMP`, `current_timestamp()`)을 하나로 맞춘다.
+  - 스크립트: 새 테이블, 새 열, 바꾸는 열에 원본과 같이 쓴다. 원본에 없으면 대상에서 뺀다. 형식의 자릿수가 바뀌면 함께 바꾼다. 전에는 자릿수가 맞지 않아 MySQL이 거절했다(1294).
+  - 다른 성질만 바꾸는 열에는 대상의 `ON UPDATE`를 그대로 다시 쓴다(전과 같다).
+  - 다른 종류의 DB로 가면 새 열에 주석을 쓴다: "t.c: ON UPDATE CURRENT_TIMESTAMP은(는) 복사하지 않았습니다(대상의 열에는 이 옵션이 없습니다). 필요하면 트리거를 쓰세요." 트리거를 대신 만들지는 않는다.
+    이미 있는 열은 견줄 것이 없어 차이로 보이지 않는다.
+- MariaDB는 열의 속성을 쉼표로 나눠 알려 준다(`on update current_timestamp(), INVISIBLE`). 이 글을 그대로 문장에 써서 그런 열은 무엇을 바꿔도 거절되었다(1064). 열 관리자가 쉼표를 빼고 쓴다.
+- 확인: MariaDB 11.8과 MySQL 8.4 사이의 네 방향에서 새 테이블 7개, 새 열 7개, 바꾸는 열 10개를 실행하고 다시 비교했다. PostgreSQL과는 두 방향으로 확인했다.
+- 남은 것
+  - `INVISIBLE`은 비교하지도 옮기지도 않는다.
+  - 다른 종류의 DB에서 와서 대상 열의 형식을 바꿀 때 `ON UPDATE`의 자릿수는 따라 바뀌지 않는다. 자릿수가 맞지 않으면 서버가 문장을 거절하고(1294) 열은 그대로 남는다.
 
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
@@ -1919,3 +1933,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   바뀌는 열"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류 DB 사이의 스키마 비교 스크립트.
 - 2026-12-28 다른 종류의 DB에 만드는 열이 원본의 값을 거절하지 않는 형식이 됨. Oracle `JSON`에 길이를 쓰지 않음(작업 903, `chromite/task-903-2-refused`,
   [swing-data-transfer.md](swing-data-transfer.md) "대상이 거절하던 형식"). 전에 만든 테이블은 형식의 차이로 나온다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 작업 1140(`chromite/task-1140-on-update-timestamp`): MySQL·MariaDB 열의 `ON UPDATE CURRENT_TIMESTAMP`를 비교하고 옮김(위 "MySQL과 MariaDB의 ON UPDATE"). `cmp.simple`, `ui.swing`(차이의 이름), `ext.mysql`(열 문장의 쉼표).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB가 원본이나 대상인 스키마 비교, MariaDB의 열 저장.

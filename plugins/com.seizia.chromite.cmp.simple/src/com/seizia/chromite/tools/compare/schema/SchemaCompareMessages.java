@@ -47,6 +47,7 @@ import org.eclipse.osgi.util.NLS;
  *   원본과 달라지거나 바뀔 때의 주석 (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  * - 2026-12-28 {@code error_*}: 비교를 멈추는 오류. {@code script_foreign_key_filtered}: 필터가 가린 테이블을 참조하는 외래 키를 만들지 않는다는
  *   주석 (작업 1073, docs/chromite/schema-compare.md "읽지 못한 것과 없는 것")
+ * - 2026-12-28 {@code script_on_update_not_copied} (작업 1140, 같은 문서)
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -82,6 +83,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_other_database;
     public static String script_no_definition;
     public static String script_default_not_copied;
+    public static String script_on_update_not_copied;
     public static String script_auto_generated_not_set;
     public static String script_auto_increment_no_key;
     public static String script_column_computed;

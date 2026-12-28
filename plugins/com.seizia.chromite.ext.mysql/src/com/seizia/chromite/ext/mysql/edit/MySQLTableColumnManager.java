@@ -88,6 +88,8 @@ import java.util.regex.Pattern;
  *   경고만 한다. 열이 좁아지는 스크립트에는 주석을 씀 (작업 1071, docs/chromite/mysql-narrowed-columns.md)
  * - 2026-12-28 Chromite: MariaDB에서 NOT NULL인 열에 DEFAULT NULL을 쓰지 않음. 기본값이 없는 열을 NOT NULL로 바꾸는 저장이 늘 실패했다
  *   (작업 1102, docs/chromite/model-fixes.md "MySQL·MariaDB 열의 기본값")
+ * - 2026-12-28 Chromite: MariaDB가 열의 속성 사이에 둔 쉼표를 쓰지 않음: ON UPDATE가 있는 INVISIBLE 열은 무엇을 바꿔도 거절되었다 (작업 1140,
+ *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 ON UPDATE")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -158,7 +160,8 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
 //                // Do not add "DEFAULT_GENERATED" to the statement. It caused MySQLSyntaxErrorException. See #10797
 //            }
             else {
-                sql.append(" ").append(extraInfo); //$NON-NLS-1$
+                // MariaDB lists the attributes with commas, "on update current_timestamp(), INVISIBLE", and takes them without
+                sql.append(" ").append(extraInfo.replace(",", "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
         }
     };

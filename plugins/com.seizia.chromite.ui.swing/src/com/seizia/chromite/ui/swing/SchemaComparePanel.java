@@ -115,6 +115,7 @@ import java.util.Objects;
  * - 2026-12-28 인덱스 조건 차이의 이름 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  * - 2026-12-28 필터나 "테이블과 뷰만 표시" 때문에 비교하지 않은 것을 상태 줄에 알림 (작업 1073, docs/chromite/schema-compare.md
  *   "읽지 못한 것과 없는 것")
+ * - 2026-12-28 MySQL과 MariaDB 열의 ON UPDATE 차이의 이름 (작업 1140, docs/chromite/schema-compare.md "MySQL과 MariaDB의 ON UPDATE")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -651,6 +652,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case COLLATION -> CompareMessages.compare_property_collation;
             case NULLABLE -> CompareMessages.compare_property_nullable;
             case DEFAULT -> CompareMessages.compare_property_default;
+            case ON_UPDATE -> CompareMessages.compare_property_update_rule;
             case AUTO_GENERATED -> CompareMessages.compare_property_auto_generated;
             case EXPRESSION -> CompareMessages.compare_property_expression;
             case CHECK -> CompareMessages.compare_property_check;
