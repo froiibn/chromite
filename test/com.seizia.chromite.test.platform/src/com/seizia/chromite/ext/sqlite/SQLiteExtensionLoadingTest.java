@@ -33,6 +33,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Properties;
+import java.util.function.UnaryOperator;
 
 public class SQLiteExtensionLoadingTest {
     private static final String URL = "jdbc:sqlite::memory:";
@@ -350,9 +351,9 @@ public class SQLiteExtensionLoadingTest {
 
     @NotNull
     private SQLiteExtensionPermissionStore store() throws ReflectiveOperationException {
-        var constructor = SQLiteExtensionPermissionStore.class.getDeclaredConstructor(Path.class);
+        var constructor = SQLiteExtensionPermissionStore.class.getDeclaredConstructor(Path.class, UnaryOperator.class);
         constructor.setAccessible(true);
-        return constructor.newInstance(directory.resolve("permissions.json"));
+        return constructor.newInstance(directory.resolve("permissions.json"), UnaryOperator.identity());
     }
 
     @NotNull

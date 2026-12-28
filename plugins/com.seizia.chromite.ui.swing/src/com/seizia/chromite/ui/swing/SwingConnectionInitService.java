@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.data.json.JSONUtils;
+import com.seizia.chromite.model.preferences.ApprovalFingerprint;
 import com.seizia.chromite.model.preferences.ConfirmedActionsStore;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ui.UIServiceConnectionInit;
@@ -26,7 +27,6 @@ import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import org.jkiss.utils.SecurityUtils;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,9 +41,10 @@ import java.util.Map;
  * D-db-specific.md K4). 그래서 같은 서비스를 {@code plugin.xml}의 {@code com.seizia.chromite.service} 확장으로 등록한다.
  * <ul>
  *     <li>묻기: {@link ExecutionApprovalDialog}(셸 명령 승인 #99와 같은 모양, 기본 단추는 취소).</li>
- *     <li>기억: 허용하면 SWT처럼 그 연결(프로젝트·연결 ID·드라이버)·URL·SQL 묶음을 SHA-256 키로 전역 설정 파일
- *     {@value #APPROVALS_FILE_NAME}에 기록한다. 파일 이름과 키 계산이 SWT와 같아 SWT에서 허용한 것은 다시 묻지 않는다.
- *     SQL이나 URL이 하나라도 바뀌면 키가 달라져 다시 묻는다.</li>
+ *     <li>기억: 허용하면 SWT처럼 그 연결(프로젝트·연결 ID·드라이버)·URL·SQL 묶음의 지문을 전역 설정 파일
+ *     {@value #APPROVALS_FILE_NAME}에 기록한다. SQL이나 URL이 하나라도 바뀌면 지문이 달라져 다시 묻는다. URL에 비밀번호가 있을 수 있어
+ *     지문은 보안 저장소의 키로 만든다({@link ApprovalFingerprint}). 보안 저장소를 쓸 수 없으면 기억하지 않고 매번 묻는다.
+ *     키 없이 만든 예전 항목은 더 쓰지 않으므로 처음 확인할 때 모두 지운다.</li>
  *     <li>취소하면 거짓을 돌려주고 모델이 연결을 멈춘다("not approved. Connection cancelled"). 아무것도 실행되지 않는다.</li>
  *     <li>헤드리스 모드에서는 묻지 않고 거부한다(SWT와 같음).</li>
  * </ul>
@@ -52,13 +53,16 @@ import java.util.Map;
  * - 2026-11-08 최초 작성 (docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  * - 2026-11-12 예약 실행({@link UnattendedRuns})에서는 묻지 않음: 기억한 승인만 쓰고, 없으면 실행이 실패한다(앱 변경 #104,
  *   docs/chromite/task-scheduling.md "무인 실행")
+ * - 2026-12-29 기록하는 지문을 보안 저장소의 키로 만듦. 예전 항목은 지우고 한 번 다시 묻는다
+ *   (작업 1185, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  */
 public class SwingConnectionInitService implements UIServiceConnectionInit {
 
     private static final Log log = Log.getLog(SwingConnectionInitService.class);
 
-    // The same file as the SWT product's UIServiceConnectionInitImpl, so that its approvals still count
     private static final String APPROVALS_FILE_NAME = "confirmed_connection_init_scripts.json"; //$NON-NLS-1$
+    // Tells the entries from those of earlier versions, whose fingerprint has no key
+    private static final String FINGERPRINT_PREFIX = "hmac:"; //$NON-NLS-1$
     private static final Object APPROVALS_LOCK = new Object();
 
     @Override
@@ -76,7 +80,8 @@ public class SwingConnectionInitService implements UIServiceConnectionInit {
         String key = approvalKey(container, url, approvedScripts);
         try {
             synchronized (APPROVALS_LOCK) {
-                if (approvals.contains(key)) {
+                approvals.removeIf(action -> !action.startsWith(FINGERPRINT_PREFIX));
+                if (key != null && approvals.contains(key)) {
                     return true;
                 }
             }
@@ -103,9 +108,10 @@ public class SwingConnectionInitService implements UIServiceConnectionInit {
             LifecycleMessages.approval_allow_connect,
             context,
             execution,
-            LifecycleMessages.init_approval_remember_note,
-            LifecycleMessages.approval_cancel_note);
-        if (approved) {
+            key != null
+                ? new String[]{LifecycleMessages.init_approval_remember_note, LifecycleMessages.approval_cancel_note}
+                : new String[]{LifecycleMessages.approval_cancel_note});
+        if (approved && key != null) {
             try {
                 synchronized (APPROVALS_LOCK) {
                     approvals.add(key);
@@ -119,16 +125,19 @@ public class SwingConnectionInitService implements UIServiceConnectionInit {
     }
 
     /**
-     * The approval key of the SWT product's {@code UIServiceConnectionInitImpl}: the same connection, driver, URL and SQL.
+     * The entry for the same connection, driver, URL and SQL.
+     *
+     * @return null if approvals can't be remembered
      */
-    @NotNull
+    @Nullable
     private static String approvalKey(@NotNull DBPDataSourceContainer container, @Nullable String url, @NotNull List<String> scripts) {
-        return SecurityUtils.sha256Hex(JSONUtils.GSON.toJson(new Object[]{
+        String fingerprint = ApprovalFingerprint.of(JSONUtils.GSON.toJson(new Object[]{
             container.getProject().getAbsolutePath().toAbsolutePath().normalize().toString(),
             container.getId(),
             container.getDriver().getFullId(),
             url,
             scripts
         }));
+        return fingerprint == null ? null : FINGERPRINT_PREFIX + fingerprint;
     }
 }

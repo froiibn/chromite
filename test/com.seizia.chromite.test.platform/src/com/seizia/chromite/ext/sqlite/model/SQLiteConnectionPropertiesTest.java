@@ -44,6 +44,7 @@ import org.mockito.Mockito;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Properties;
+import java.util.function.UnaryOperator;
 
 @Isolated
 public class SQLiteConnectionPropertiesTest {
@@ -63,9 +64,10 @@ public class SQLiteConnectionPropertiesTest {
         DBPPlatform platform = Mockito.mock(DBPPlatform.class, Mockito.RETURNS_DEEP_STUBS);
         Mockito.when(platform.getApplication().isHeadlessMode()).thenReturn(true);
         Mockito.when(platform.getApplication().isMultiuser()).thenReturn(true);
-        var constructor = SQLiteExtensionPermissionStore.class.getDeclaredConstructor(Path.class);
+        var constructor = SQLiteExtensionPermissionStore.class.getDeclaredConstructor(Path.class, UnaryOperator.class);
         constructor.setAccessible(true);
-        SQLiteExtensionPermissionStore permissions = constructor.newInstance(directory.resolve("permissions.json"));
+        SQLiteExtensionPermissionStore permissions = constructor.newInstance(
+            directory.resolve("permissions.json"), UnaryOperator.identity());
         ServiceRegistry services = Mockito.mock(ServiceRegistry.class);
         try (var workbench = new StaticFieldOverride(DBWorkbench.class, "platform", platform);
              var registry = new StaticFieldOverride(ServiceRegistry.class, "instance", services);

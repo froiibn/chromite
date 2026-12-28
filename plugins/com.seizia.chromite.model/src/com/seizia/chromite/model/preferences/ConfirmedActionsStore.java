@@ -31,7 +31,14 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Predicate;
 
+/**
+ * A file that remembers what the user approved, one text for each approval.
+ *
+ * 변경 이력:
+ * - 2026-12-29 {@link #removeIf}: 더 쓰지 않는 예전 형식의 항목을 지움(작업 1185, docs/chromite/connection-lifecycle.md)
+ */
 public final class ConfirmedActionsStore {
     private static final Log log = Log.getLog(ConfirmedActionsStore.class);
 
@@ -52,6 +59,13 @@ public final class ConfirmedActionsStore {
             save(actions);
         }
         return changed;
+    }
+
+    public synchronized void removeIf(@NotNull Predicate<String> filter) throws DBException {
+        Set<String> actions = load();
+        if (actions.removeIf(filter)) {
+            save(actions);
+        }
     }
 
     public synchronized void replaceWithPrefix(@NotNull String prefix, @Nullable String action) throws DBException {
