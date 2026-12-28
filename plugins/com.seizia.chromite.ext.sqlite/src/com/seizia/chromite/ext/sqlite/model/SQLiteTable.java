@@ -20,7 +20,10 @@ package com.seizia.chromite.ext.sqlite.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.*;
+import com.seizia.chromite.ext.sqlite.SQLiteUtils;
+import com.seizia.chromite.ext.sqlite.edit.SQLiteTableDefinition;
 import com.seizia.chromite.ext.sqlite.internal.SQLiteMessages;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject2;
@@ -37,6 +40,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraint;
 
 import java.sql.SQLException;
@@ -44,7 +48,19 @@ import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+/**
+ * SQLite table
+ *
+ * 설계: CHECK, STRICT·WITHOUT ROWID, 열의 선언한 형식과 생성 식은 pragma에 없거나 드라이버가 빼므로 SQLite가 저장한 글에서 읽는다
+ * ({@link #readDefinition}). 스키마 비교만 쓰는 숨은 속성이고, 묻는 때에 테이블마다 한 번 읽는다.
+ *
+ * 변경 이력:
+ * - 2026-12-28 저장된 정의의 것을 숨은 속성으로 알려 줌: 스키마 비교가 그 차이를 보인다 (작업 960,
+ *   docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
+ */
 public class SQLiteTable extends GenericTable implements DBDPseudoAttributeContainer,DBPNamedObject2 {
+
+    private static final Log log = Log.getLog(SQLiteTable.class);
 
     private static final DBDPseudoAttribute PSEUDO_ATTR_ROWID = new DBDPseudoAttribute(
         DBDPseudoAttributeType.ROWID,
@@ -70,6 +86,11 @@ public class SQLiteTable extends GenericTable implements DBDPseudoAttributeConta
     private DBDPseudoAttribute[] allPseudoAttributes = null;
 
     private boolean hasStrictTyping;
+
+    // Null for a table that has none (a virtual table, a table of SQLite itself) and until it is read
+    @Nullable
+    private SQLiteTableDefinition definition;
+    private boolean definitionRead;
 
     public SQLiteTable(GenericStructContainer container, @Nullable String tableName, @Nullable String tableType, @Nullable JDBCResultSet dbResult) {
         super(container, tableName, tableType, dbResult);
@@ -183,6 +204,51 @@ public class SQLiteTable extends GenericTable implements DBDPseudoAttributeConta
 
     public void setHasStrictTyping(boolean hasStrictTyping) {
         this.hasStrictTyping = hasStrictTyping;
+    }
+
+    /**
+     * The options of the table (STRICT, WITHOUT ROWID), empty for none; null when the definition is not known.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getTableOptions(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLiteTableDefinition stored = readDefinition(monitor);
+        return stored == null ? null : String.join(", ", stored.getOptions());
+    }
+
+    /**
+     * The conditions of the table's own CHECK constraints; those of a column belong to {@link SQLiteTableColumn}. Null when the
+     * definition is not known.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public List<String> getCheckConditions(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLiteTableDefinition stored = readDefinition(monitor);
+        return stored == null ? null : stored.getChecks(null);
+    }
+
+    /**
+     * The definition that SQLite stored, read once.
+     */
+    @Nullable
+    SQLiteTableDefinition readDefinition(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!definitionRead && isPersisted() && !isView()) {
+            String text = SQLiteUtils.readMasterDefinition(monitor, this, SQLiteObjectType.table, getName(), this);
+            boolean virtual = SQLiteTableDefinition.isVirtualTable(text);
+            definition = virtual ? null : SQLiteTableDefinition.parse(text);
+            if (definition == null && !virtual && !text.isEmpty()) {
+                log.warn("The stored definition of table '" + getName() + "' is not understood");
+            }
+            definitionRead = true;
+        }
+        return definition;
+    }
+
+    @Override
+    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        definition = null;
+        definitionRead = false;
+        return super.refreshObject(monitor);
     }
 
     @SuppressWarnings("unchecked")

@@ -54,6 +54,8 @@ import java.util.regex.Pattern;
  *   달라졌다. SQLite의 pragma에 없어 저장된 정의에서 읽고({@link #readCollations}), 묻는 때에만 읽는다 (작업 884,
  *   docs/chromite/schema-compare.md "PostgreSQL과 SQLite의 열 정렬 규칙")
  * - 2026-12-28 형식 없는 열과 ANY로 선언한 열을 구별함({@link #isKeepingValues}) (작업 960, docs/chromite/sqlite-untyped-columns.md)
+ * - 2026-12-28 선언한 형식, 생성 식, CHECK를 숨은 속성으로 알려 줌: 스키마 비교가 그 차이를 보인다 (작업 960,
+ *   docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
  */
 public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObject2, DBSAttributeValueGuard, DBSAttributeCollation {
 
@@ -174,6 +176,51 @@ public class SQLiteTableColumn extends GenericTableColumn implements DBPNamedObj
 
     public void setKeepingValues(boolean keepingValues) {
         this.keepingValues = keepingValues;
+    }
+
+    /**
+     * The type with its length, as it is declared: {@code DECIMAL(10,2)}. The model has it without the length. Empty for a
+     * column without a type, null when the table's definition is not known.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getDeclaredType(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLiteTableDefinition definition = readDefinition(monitor);
+        return definition == null ? null : definition.getDeclaredType(getName());
+    }
+
+    /**
+     * The expression of a generated column, null for another column.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getGenerationExpression(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLiteTableDefinition definition = readDefinition(monitor);
+        return definition == null ? null : definition.getGenerationExpression(getName());
+    }
+
+    /**
+     * Whether SQLite stores the values of a generated column (STORED) or computes them when it reads the row (VIRTUAL).
+     */
+    @Property(hidden = true)
+    public boolean isGenerationStored(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLiteTableDefinition definition = readDefinition(monitor);
+        return definition != null && definition.isStoredColumn(getName());
+    }
+
+    /**
+     * The conditions of the CHECK constraints in the column's definition, null when the table's definition is not known.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public List<String> getCheckConditions(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLiteTableDefinition definition = readDefinition(monitor);
+        return definition == null ? null : definition.getChecks(getName());
+    }
+
+    @Nullable
+    private SQLiteTableDefinition readDefinition(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return isPersisted() && getTable() instanceof SQLiteTable table ? table.readDefinition(monitor) : null;
     }
 
     // Not a property

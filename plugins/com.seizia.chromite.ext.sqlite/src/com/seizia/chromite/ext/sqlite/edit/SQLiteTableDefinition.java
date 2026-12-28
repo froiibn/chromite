@@ -48,8 +48,14 @@ import java.util.Map;
  *   "PostgreSQL과 SQLite의 열 정렬 규칙")
  * - 2026-12-28 다른 DB에 같은 테이블이나 열을 만들 글을 줌({@link #withName}, {@link #withoutForeignKeys}, {@link #withoutCollation},
  *   {@link #getAddedColumn}) (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
+ * - 2026-12-28 pragma가 알려 주지 않는 것을 읽음({@link #getOptions}, {@link #getChecks}, {@link #getDeclaredType},
+ *   {@link #getGenerationExpression}): 스키마 비교가 있는 테이블의 차이를 보인다 (작업 960, 같은 문서 "SQLite에서 알리기만 하는 차이")
  */
 public final class SQLiteTableDefinition {
+
+    // What can follow the type in a column definition
+    private static final List<String> COLUMN_CLAUSES = List.of("CONSTRAINT", "PRIMARY", "NOT", "NULL", "UNIQUE", "CHECK", "DEFAULT",
+        "COLLATE", "REFERENCES", "GENERATED", "AS");
 
     private enum Kind { SPACE, COMMENT, WORD, QUOTED, STRING, PUNCT }
 
@@ -98,7 +104,7 @@ public final class SQLiteTableDefinition {
     /**
      * Whether the text is a {@code CREATE VIRTUAL TABLE} statement.
      */
-    static boolean isVirtualTable(@NotNull String text) {
+    public static boolean isVirtualTable(@NotNull String text) {
         SQLiteTableDefinition definition = new SQLiteTableDefinition(text);
         definition.addTokens();
         return definition.isWord(0, "CREATE") && definition.isWord(1, "VIRTUAL");
@@ -164,6 +170,114 @@ public final class SQLiteTableDefinition {
             }
         }
         return collations;
+    }
+
+    /**
+     * The options after the column list (STRICT, WITHOUT ROWID), in upper case and in the order of the alphabet.
+     */
+    @NotNull
+    public List<String> getOptions() {
+        List<String> options = new ArrayList<>();
+        for (int i = closeIndex + 1; i < tokens.size(); i++) {
+            if (isWord(i, "WITHOUT")) {
+                i++;
+                options.add("WITHOUT " + identifier(i).toUpperCase(Locale.ENGLISH));
+            } else if (tokens.get(i).kind() == Kind.WORD) {
+                options.add(tokenText(i).toUpperCase(Locale.ENGLISH));
+            }
+        }
+        options.sort(null);
+        return options;
+    }
+
+    /**
+     * The conditions of the CHECK constraints in the definition of this column, or of the table's own ones.
+     *
+     * @param column null for the table's own constraints
+     */
+    @NotNull
+    public List<String> getChecks(@Nullable String column) {
+        List<String> checks = new ArrayList<>();
+        for (Item item : items) {
+            boolean tableConstraint = isTableConstraintStart(item.first());
+            if (column == null ? !tableConstraint : tableConstraint || !column.equalsIgnoreCase(identifier(item.first()))) {
+                continue;
+            }
+            for (int k = item.first(); k <= item.last(); k++) {
+                if (isPunct(k, '(')) {
+                    int close = matchingClose(k);
+                    if (isWord(k - 1, "CHECK")) {
+                        checks.add(getLine(k + 1, close - 1));
+                    }
+                    k = close;
+                }
+            }
+        }
+        return checks;
+    }
+
+    /**
+     * The type of this column as it is declared, with its length: {@code VARCHAR(5)}.
+     *
+     * @return an empty text for a column without a type, null if there is no such column
+     */
+    @Nullable
+    public String getDeclaredType(@NotNull String column) {
+        Item item = findColumn(column);
+        if (item == null) {
+            return null;
+        }
+        StringBuilder type = new StringBuilder();
+        for (int k = item.first() + 1; k <= item.last(); k++) {
+            if (isPunct(k, '(')) {
+                if (!type.isEmpty()) {
+                    type.append(getLine(k, matchingClose(k)));
+                }
+                break;
+            }
+            if (tokens.get(k).kind() == Kind.WORD && COLUMN_CLAUSES.contains(tokenText(k).toUpperCase(Locale.ENGLISH))) {
+                break;
+            }
+            type.append(type.isEmpty() ? "" : " ").append(identifier(k));
+        }
+        return type.toString();
+    }
+
+    /**
+     * The expression that computes the values of this column.
+     *
+     * @return null for a column that is not a generated one
+     */
+    @Nullable
+    public String getGenerationExpression(@NotNull String column) {
+        Item item = findColumn(column);
+        if (item != null) {
+            for (int k = item.first() + 1; k <= item.last(); k++) {
+                if (isPunct(k, '(')) {
+                    int close = matchingClose(k);
+                    if (isWord(k - 1, "AS")) {
+                        return getLine(k + 1, close - 1);
+                    }
+                    k = close;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The text of these tokens on one line, without the comments between them.
+     */
+    @NotNull
+    private String getLine(int first, int last) {
+        StringBuilder line = new StringBuilder();
+        for (int i = first; i <= last; i++) {
+            if (i > first && tokens.get(i).start() > tokens.get(i - 1).end()) {
+                line.append(' ');
+            }
+            line.append(tokenText(i));
+        }
+        return line.toString();
     }
 
     /**
@@ -311,7 +425,7 @@ public final class SQLiteTableDefinition {
     /**
      * Whether the values of this column are computed and stored: SQLite adds only VIRTUAL ones to a saved table.
      */
-    boolean isStoredColumn(@NotNull String column) {
+    public boolean isStoredColumn(@NotNull String column) {
         Item item = findColumn(column);
         if (item != null) {
             for (int k = item.first() + 1; k <= item.last(); k++) {

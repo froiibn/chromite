@@ -41,6 +41,8 @@ import java.util.List;
  *   ({@link #isOwnSelected})을 추가했다. 전에는 설명만 다른 객체가 같다고 나왔다 (작업 607, docs/chromite/schema-compare.md "설명")
  * - 2026-12-27 열의 정렬 규칙(COLLATION) 차이를 추가했다. MySQL·MariaDB에서는 문자 집합도 이것이 정한다
  *   (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
+ * - 2026-12-28 생성 열의 식(EXPRESSION), CHECK, 테이블 옵션(OPTIONS) 차이를 추가했다: SQLite의 저장된 정의에서 읽고, 스크립트는
+ *   주석만 쓴다 (작업 960, docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
  */
 public final class SchemaCompareItem {
 
@@ -72,6 +74,18 @@ public final class SchemaCompareItem {
         NULLABLE,
         DEFAULT,
         AUTO_GENERATED,
+        /**
+         * The expression of a generated column.
+         */
+        EXPRESSION,
+        /**
+         * The conditions of a table's CHECK constraints that the other table does not have.
+         */
+        CHECK,
+        /**
+         * Table options (SQLite STRICT, WITHOUT ROWID).
+         */
+        OPTIONS,
         COLUMNS,
         UNIQUE,
         REFERENCE,
