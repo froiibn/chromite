@@ -92,6 +92,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   (작업 852, docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  * - 2026-12-27 {@link #discoverErrorType}: SQLSTATE 23000을 고유 키 위반으로 보지 않음. NOT NULL, CHECK, 외래 키 위반도 이 값이다. 23000만 주는
  *   DB는 자기 오류 번호로 답한다 (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-28 {@link #isRefusedDuringRead}: 열린 결과 옆에서 거절될 수 있는 문장인지 데이터 원본이 답함 (작업 999, docs/chromite/transactions.md
+ *   "앱의 읽기를 기다리는 문장")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -1032,6 +1034,16 @@ public abstract class JDBCDataSource extends AbstractDataSource
     @NotNull
     public JDBCResultReading getResultReading(@Nullable Statement statement) throws SQLException {
         return JDBCResultReading.SHARED;
+    }
+
+    /**
+     * Whether the database may refuse the statement while a result of another session is open on the same connection. Such a
+     * statement first waits for the reads of the app itself ({@link JDBCExecutionContext#statementExecuteStarted}).
+     *
+     * @param query the text, or null if the caller does not know it
+     */
+    protected boolean isRefusedDuringRead(@Nullable String query) {
+        return false;
     }
 
     /**

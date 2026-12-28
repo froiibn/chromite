@@ -80,6 +80,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * JDBCExecutionContext.
@@ -204,6 +205,8 @@ import java.util.regex.Pattern;
  *   Roll Back할 수 있는 것처럼 보였다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
  * - 2026-12-28 {@link #transactionEndedByStatement}: 입력한 COMMIT 뒤 SQL Server에는 드라이버의 커밋을 보내지 않고 트랜잭션이 남았는지 물음.
  *   드라이버의 커밋이 중첩 BEGIN TRAN의 바깥 트랜잭션까지 묻지 않고 커밋했다 (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
+ * - 2026-12-28 {@link #awaitAppReads}: 열린 결과가 있으면 데이터베이스가 거절하는 문장(SQLite의 DROP TABLE)이 앱의 짧은 읽기를 기다림. 개체 창이
+ *   목록을 읽는 동안 테이블 지우기가 "database table is locked"로 실패했다 (작업 999, docs/chromite/transactions.md "앱의 읽기를 기다리는 문장")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -228,6 +231,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private static final int PROBE_WAIT_SECONDS = 5;
     // Longest wait of the UI thread for the connection another session holds, whose work may need this thread
     private static final int UI_HOLD_WAIT_SECONDS = 5;
+    // Longest wait for one open read of the app (awaitAppReads), of all statements together, and longest wait of one statement
+    private static final int APP_READ_WAIT_SECONDS = 5;
+    // The reader may start to wait for a lock of the waiting thread only later
+    private static final long APP_READ_CHECK_MS = 50;
     private static final String SAVEPOINT_WORD = "SAVEPOINT"; //$NON-NLS-1$
     // SET [SESSION | @@]autocommit = 0, SET AUTOCOMMIT FALSE, ALTER SESSION SET AUTOCOMMIT = FALSE
     private static final Pattern SET_AUTO_COMMIT = Pattern.compile(
@@ -277,6 +284,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private final List<Waiter> waiters = new ArrayList<>();
     // Results that are not read to their end, by the statement that has them. Guarded by connectionLock
     private final List<OpenResult> openResults = new ArrayList<>();
+    // Calls of DatabaseMetaData that run now, in which the driver reads results of its own. Only awaitAppReads looks at them
+    private final List<OpenResult> metadataCalls = new ArrayList<>();
     // Cancels that would reach another session's read, sent when it ends (cancelCall). Guarded by connectionLock, which the
     // cancel's check takes while it holds the gate; the other order never happens
     private final List<HeldCancel> heldCancels = new ArrayList<>();
@@ -1746,6 +1755,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         // Its session was canceled, or the result or the connection is closing: the read ends, and no longer holds the cancels
         // of other sessions
         boolean stopped;
+        // When the first statement began to wait for this read of the app (awaitAppReads), System.nanoTime; null if none did
+        @Nullable
+        Long firstAwaited;
 
         OpenResult(@NotNull Object statement, @NotNull DBCSession session, @NotNull JDBCResultReading reading) {
             this.statement = statement;
@@ -1784,7 +1796,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * <p>
      * It also waits while another session reads a result that the driver can't keep apart from another statement
      * ({@link JDBCResultReading#EXCLUSIVE}), and a statement the user runs first receives the results that the driver would
-     * otherwise receive inside its execute call ({@link JDBCResultReading#RECEIVED_BY_NEXT}).
+     * otherwise receive inside its execute call ({@link JDBCResultReading#RECEIVED_BY_NEXT}). A statement that the database may
+     * refuse beside an open result waits for the reads of the app itself, for a limited time ({@link #awaitAppReads}).
      *
      * @throws SQLException the wait was canceled, or the connection was closed; the statement did not run
      */
@@ -1792,6 +1805,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         connectionLock.lock();
         try {
             awaitOtherSessions(session);
+            awaitAppReads(stmt, session);
             checkUndeliveredCancel(stmt, session);
             PendingEnd pending = pendingEnd;
             if (pending != null && pending.session() != session) {
@@ -1974,6 +1988,97 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             }
         }
         waiter.check();
+    }
+
+    /**
+     * Waits until the app has read its lists and properties to their end, if the database may refuse the statement beside an
+     * open result ({@link JDBCDataSource#isRefusedDuringRead}). Such a read takes milliseconds; a result of the user's or of an
+     * export may stay open for long and is not waited for.
+     * <p>
+     * The wait may only help: after its time, and at once where the reader may need this thread or session to go on or a
+     * transaction that a typed BEGIN began is open, the statement runs and gets the answer of the database. The time counts for
+     * the read, so a read that stays open delays a script once and not at each statement.
+     */
+    // Called holding connectionLock, which it holds at the end without a statement of another session on the connection
+    private void awaitAppReads(@NotNull Object stmt, @NotNull DBCSession session) throws SQLException {
+        if (findAppRead(session) == null || EventQueue.isDispatchThread() || isUsedBy(session)
+            || !isRefusedDuringRead(stmt)
+        ) {
+            return;
+        }
+        // The record has locks of its own
+        connectionLock.unlock();
+        boolean begun;
+        try {
+            begun = !Boolean.FALSE.equals(autoCommit) && QMUtils.getTransactionState(this).isOpen();
+        } finally {
+            connectionLock.lock();
+        }
+        // Another session's statement may have started meanwhile; its result is then a read to wait for
+        awaitOtherSessions(session);
+        if (begun) {
+            return;
+        }
+        Waiter waiter = new Waiter(session);
+        waiters.add(waiter);
+        boolean interrupted = false;
+        long waitTime = TimeUnit.SECONDS.toNanos(APP_READ_WAIT_SECONDS);
+        long start = System.nanoTime();
+        try {
+            while (!waiter.canceled && !waiter.disconnected && System.nanoTime() - start < waitTime) {
+                OpenResult read = findAppRead(session);
+                if (read == null) {
+                    break;
+                }
+                if (read.firstAwaited == null) {
+                    read.firstAwaited = System.nanoTime();
+                }
+                if (isBlockedHere(read.thread)) {
+                    break;
+                }
+                try {
+                    connectionFree.await(APP_READ_CHECK_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    // As in awaitOtherSessions
+                    interrupted = true;
+                }
+                if (isUsedByOtherSession(session, Set.of())) {
+                    // The reader's next statement, whose result is then a read to wait for
+                    awaitOtherSessions(session);
+                }
+            }
+        } finally {
+            waiters.remove(waiter);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        waiter.check();
+        awaitOtherSessions(session);
+    }
+
+    private boolean isRefusedDuringRead(@NotNull Object stmt) {
+        return dataSource.isRefusedDuringRead(stmt instanceof DBCStatement statement ? statement.getQueryString() : null);
+    }
+
+    // An open result of the app's own reads in another session, unless a statement has waited its time for it. Called holding
+    // connectionLock
+    @Nullable
+    private OpenResult findAppRead(@NotNull DBCSession session) {
+        return Stream.concat(openResults.stream(), metadataCalls.stream())
+            .filter(read -> read.session.getPurpose() == DBCExecutionPurpose.META && isOfOther(read, session)
+                && (read.firstAwaited == null
+                    || System.nanoTime() - read.firstAwaited < TimeUnit.SECONDS.toNanos(APP_READ_WAIT_SECONDS)))
+            .findFirst()
+            .orElse(null);
+    }
+
+    // Whether the session or this thread keeps the connection (holdConnection), executes on it or reads an own result: the
+    // next statement of a reader would wait for it. Called holding connectionLock
+    private boolean isUsedBy(@NotNull DBCSession session) {
+        Thread current = Thread.currentThread();
+        return executingStatements.stream().anyMatch(executing -> executing.session() == session || executing.thread() == current)
+            || openResults.stream().anyMatch(result -> result.session == session || result.thread == current);
     }
 
     // A statement of another session executes, or its result is still coming, other than one of this thread (a session that
@@ -2279,12 +2384,49 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         try {
             openResults.removeIf(result -> result.statement == stmt);
             if (reading != JDBCResultReading.RECEIVED && connection != null) {
-                openResults.add(new OpenResult(stmt, session, reading));
+                OpenResult opened = new OpenResult(stmt, session, reading);
+                // One read together with the call that gave the result
+                metadataCalls.stream().filter(call -> call.statement == stmt).forEach(call -> opened.firstAwaited = call.firstAwaited);
+                openResults.add(opened);
                 while (reading == JDBCResultReading.EXCLUSIVE && !directCalls.isEmpty()) {
                     // The driver would make the statement wait for that call too
                     connectionFree.awaitUninterruptibly();
                 }
             }
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    /**
+     * The session calls a method of {@link java.sql.DatabaseMetaData} that gives a result. The driver may run several statements
+     * inside it. {@link #metadataCallEnded} follows, after {@link #resultOpened} if there is a result.
+     * <p>
+     * It waits for a statement of another session that the database may refuse because of these ({@link #awaitAppReads}): the
+     * driver would make the call wait too, but only once that statement has reached the database.
+     *
+     * @param stmt what stands for the statement of the result
+     */
+    public void metadataCallStarted(@NotNull Object stmt, @NotNull DBCSession session) {
+        connectionLock.lock();
+        try {
+            while (executingStatements.stream().anyMatch(executing -> executing.session() != session
+                && executing.thread() != Thread.currentThread() && !(executing.statement() instanceof ConnectionHold)
+                && isRefusedDuringRead(executing.statement()))
+            ) {
+                connectionFree.awaitUninterruptibly();
+            }
+            metadataCalls.add(new OpenResult(stmt, session, JDBCResultReading.SHARED));
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    public void metadataCallEnded(@NotNull Object stmt) {
+        connectionLock.lock();
+        try {
+            metadataCalls.removeIf(call -> call.statement == stmt);
+            connectionFree.signalAll();
         } finally {
             connectionLock.unlock();
         }
