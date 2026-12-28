@@ -854,3 +854,5 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
 - 2026-12-28 작업 1101(`chromite/task-1101-pending-table-rename`): 테이블의 새 이름을 저장까지 디자이너에만 두고 저장의 마지막에 바꿈(위 "테이블의 새 이름은 저장까지 디자이너에만"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 테이블 디자이너의 저장과 스크립트, 탐색기의 Rename.
 - 2026-12-28 MySQL·MariaDB에서 줄이는 열에 들어가지 않는 값이 있으면 저장을 첫 문장 전에 거절함(작업 1071, [mysql-narrowed-columns.md](mysql-narrowed-columns.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 SQL Server의 글자 열을 `datetime2`, `time`, `datetimeoffset`으로 바꿀 때 자릿수 0이 붙지 않음(작업 903, [schema-compare.md](schema-compare.md) "바꾸는 열의 크기").
+  전에는 소수 초를 말없이 잃었다. 회귀 테스트는 실행하지 않았다.
