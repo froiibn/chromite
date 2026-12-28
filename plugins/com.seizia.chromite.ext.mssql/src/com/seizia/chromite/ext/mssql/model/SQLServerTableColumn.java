@@ -79,6 +79,8 @@ import java.util.Set;
  *   (작업 968, docs/chromite/bc-dates.md "다른 달력의 날짜")
  * - 2026-12-28 Chromite: 서버가 열 변경을 거절하게 만드는 것을 숨은 속성으로 알려 줌({@link #getAlterObstacles}): 스키마 비교가 거절될 열을
  *   바꾸지 않고 인덱스를 남긴다 (작업 1040, docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
+ * - 2026-12-28 Chromite: ALTER COLUMN에 다시 쓰지 않으면 서버가 말없이 지우는 성질을 읽음({@link #readRepeatedAttributes}): 가림(MASKED)이
+ *   지워지면 보면 안 되는 사용자에게 값이 보인다 (작업 1072, docs/chromite/schema-compare.md "SQL Server 열이 지키는 성질")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -138,6 +140,16 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
         public long getLastValue() {
             return lastValue;
         }
+    }
+
+    /**
+     * What a column loses without a word when {@code ALTER COLUMN} doesn't repeat it. The collation is not here: it is read
+     * with the column.
+     *
+     * @param xmlSchema       the argument of the xml type, such as {@code DOCUMENT [dbo].[orders]}
+     * @param maskingFunction as the body of a string literal: the server keeps it with its quotes doubled
+     */
+    public record RepeatedAttributes(@Nullable String xmlSchema, boolean sparse, @Nullable String maskingFunction) {
     }
 
     public static class IdentityInfoValidator implements IPropertyCacheValidator<SQLServerTableColumn> {
@@ -578,8 +590,61 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     }
 
     /**
+     * Reads the attributes from the server each time: they are not in the model, and an old value would remove or change a
+     * mask. Fails when the column has one that can't be read. By the column's id: a column renamed in the same save has its new
+     * name here already, which the server doesn't know yet or another column has.
+     */
+    @NotNull
+    public RepeatedAttributes readRepeatedAttributes(@NotNull DBRProgressMonitor monitor) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read column attributes")) {
+            boolean sparse;
+            boolean masked;
+            boolean document;
+            long xmlCollectionId;
+            // All columns: those of later server versions are not there in an earlier one
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT * FROM " + getSystemTableName("columns") + " WHERE object_id = ? AND column_id = ?")) {
+                dbStat.setLong(1, getTable().getObjectId());
+                dbStat.setLong(2, getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    if (!dbResult.next()) {
+                        throw new DBException("Can't read the attributes of the column " + getName());
+                    }
+                    sparse = JDBCUtils.safeGetBoolean(dbResult, "is_sparse");
+                    masked = JDBCUtils.safeGetBoolean(dbResult, "is_masked");
+                    document = JDBCUtils.safeGetBoolean(dbResult, "is_xml_document");
+                    xmlCollectionId = JDBCUtils.safeGetLong(dbResult, "xml_collection_id");
+                }
+            }
+            String maskingFunction = null;
+            if (masked) {
+                maskingFunction = JDBCUtils.queryString(session,
+                    "SELECT masking_function FROM " + getSystemTableName("masked_columns") + " WHERE object_id = ? AND column_id = ?",
+                    getTable().getObjectId(), getObjectId());
+                if (CommonUtils.isEmpty(maskingFunction)) {
+                    throw new DBException("Can't read the masking function of the column " + getName());
+                }
+            }
+            String xmlSchema = null;
+            if (xmlCollectionId != 0) {
+                xmlSchema = JDBCUtils.queryString(session,
+                    "SELECT QUOTENAME(s.name) + '.' + QUOTENAME(x.name) FROM " + getSystemTableName("xml_schema_collections") + " x JOIN "
+                        + getSystemTableName("schemas") + " s ON s.schema_id = x.schema_id WHERE x.xml_collection_id = ?",
+                    xmlCollectionId);
+                if (CommonUtils.isEmpty(xmlSchema)) {
+                    throw new DBException("Can't read the XML schema collection of the column " + getName());
+                }
+                xmlSchema = (document ? "DOCUMENT " : "") + xmlSchema;
+            }
+            return new RepeatedAttributes(xmlSchema, sparse, maskingFunction);
+        } catch (SQLException e) {
+            throw new DBCException("Error reading the column attributes", e);
+        }
+    }
+
+    /**
      * What can make the server refuse an {@code ALTER COLUMN} of this column, indexes aside, by kind with the names: what uses
-     * the column, and what the column or its table is (without names). Whether it does depends on the change; the DEFAULT
+     * the column, and what the column or its table is (without names, but with the function of a mask). Whether it does depends on the change; the DEFAULT
      * constraint isn't here, as the column's own statements drop and make it again. A change also reaches the history table of
      * a system-versioned table, so what uses the column there counts too, its indexes included. Schema Compare reads it by
      * this name. {@code sql_dependencies} rather than its successor, which only db_owner can read by default.
@@ -588,6 +653,12 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     @Property(hidden = true)
     public Map<String, List<String>> getAlterObstacles(@NotNull DBRProgressMonitor monitor) throws DBException {
         Map<String, List<String>> obstacles = new LinkedHashMap<>();
+        // Written again with the change, which the new type or NOT NULL may not take
+        RepeatedAttributes repeated = readRepeatedAttributes(monitor);
+        addObstacle(obstacles, repeated.sparse(), "SPARSE");
+        if (repeated.maskingFunction() != null) {
+            obstacles.put("MASKED", List.of(repeated.maskingFunction()));
+        }
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read what uses the column")) {
             long tableId = getTable().getObjectId();
             // All columns: those of later server versions are not there in an earlier one

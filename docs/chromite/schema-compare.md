@@ -1437,6 +1437,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 | `ROWGUIDCOL`, `rowversion`, 기간 열(`GENERATED ALWAYS`), 이력 테이블, 열 집합, 암호화된 열 | 없음 |
 | `IDENTITY` | 정수 형식과 소수 자릿수가 0인 `numeric`. NULL 허용은 안 됨 |
 | 원장(ledger) 테이블 | NULL 허용, `varchar`·`nvarchar`·`varbinary`의 길이 |
+| `SPARSE`, 가림 함수(`MASKED`) | 아래 "SQL Server 열이 지키는 성질" |
 
   기본값 제약 조건은 열을 바꾸는 문장이 지웠다가 다시 만들고, 자동으로 만든 통계, 트리거, 프로시저, `SCHEMABINDING`이 없는 뷰, 규칙(`sp_bindrule`)은 막지 않는다. 시스템 버전 테이블은 변경이 이력 테이블에도
   적용되므로 이력 테이블에서 열을 쓰는 것도 본다.
@@ -1450,10 +1451,43 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - ALTER가 데이터 때문에 실패하면(값이 새 길이보다 길 때): 쿼리 창은 기본 설정에서 그 문장에서 멈추고 뒤의 `CREATE INDEX`를 실행하지 않는다. 옵션이 "건너뛰고 계속"이면 끝까지 실행되어 인덱스가 다시 생긴다.
   멈춘 뒤 다시 비교하면 원본에도 있는 인덱스는 "원본에만 있음"으로 나와 스크립트가 만들지만, 대상에만 있던 인덱스는 나오지 않는다. 그래서 주석이 `CREATE INDEX`를 실행하라고 한다.
 - 다시 만든 인덱스는 `sys.indexes`와 `sys.index_columns`에서 전과 같다. `fill_factor`만 0(지정 안 함)이 100이 되고, 서버는 둘을 같게 다룬다.
-- 남은 것: `ALTER COLUMN`에 `SPARSE`와 `MASKED`를 쓰지 않아, 형식이나 NULL 허용을 바꾸면 열이 그 성질을 잃는다. 서버는 거부하지 않는다.
 - 확인: SQL Server 2022에서 테이블 11개의 인덱스로 필터, 포함 열, 내림차순, 채우기 비율, `IGNORE_DUP_KEY`, 파일 그룹, 파티션 구성표, 잠금 옵션, 특수 문자 이름, 외래 키가 참조하는 인덱스를 다시 만들고 카탈로그를
   전후로 비교했다. PostgreSQL을 원본으로도 실행했다. 표의 이유마다 열을 바꾸는
   문장을 실행하고, 스크립트가 열과 인덱스를 남기는 것을 확인했다. 전체 텍스트 인덱스와 `FILESTREAM` 열은 시험 서버에 없어 늘 거부된다고 본다. 메모리 최적화 테이블과 사용자 정의 형식은 실행하지 않았다.
+
+### SQL Server 열이 지키는 성질 (2026-12-28, 작업 1072)
+
+- 증상: 속성이나 스키마 비교에서 열의 형식, 길이, NULL 허용을 바꾸면 열의 동적 데이터 가림(`MASKED`)과 `SPARSE`가 말없이 없어졌다. 가림이 없어지면 보면 안 되는 사용자에게 실제 값이 보인다.
+- 원인: `ALTER COLUMN`은 문장에 쓰지 않은 성질을 지우고 오류나 경고를 내지 않는다. 문장은 형식, 정렬 규칙, NULL 허용만 썼다.
+
+| 열의 성질 | 쓰지 않은 `ALTER COLUMN` 뒤 (서버에서 확인) | 앱 |
+|---|---|---|
+| `MASKED`, `SPARSE` | 없어짐. 시스템 버전 테이블이면 이력 테이블에서도 없어짐 | 다시 씀 |
+| `xml`의 스키마 컬렉션과 `DOCUMENT` | 없어짐 | 새 형식도 `xml`이면 다시 씀 |
+| 정렬 규칙 | 데이터베이스의 것으로 바뀜 | 전부터 씀 |
+| `NOT NULL` | NULL 허용이 됨 | 전부터 씀 |
+| `IDENTITY`와 `NOT FOR REPLICATION`, 규칙과 기본값(`sp_bindrule`, `sp_bindefault`), 확장 속성, 민감도 분류, 테이블의 압축 | 그대로 | |
+| `ROWGUIDCOL`, 계산 열(`PERSISTED`), 암호화된 열 | 서버가 변경을 거부함 | 스키마 비교는 주석, 속성은 서버의 오류 |
+
+- 구조: `SQLServerTableColumn.readRepeatedAttributes`가 문장을 만들 때마다 서버에서 읽는다. 모델에 둔 옛 값으로 쓰면 그 사이에 바뀐 가림을 되돌린다. 열은 이름이
+  아니라 번호(`column_id`)로 찾는다. 이름을 함께 바꾸는 저장에서는 모델의 열이 서버가 아직 모르거나 다른 열이 쓰던 새 이름을 이미 갖는다. `SQLServerTableColumnManager`의 `XmlSchemaModifier`와 `AttributesModifier`가
+  `ALTER COLUMN`에만 쓴다. 순서는 형식, `COLLATE`, `SPARSE`, `MASKED`, `NULL`이고 다른 순서는 문법 오류다.
+- 가림 함수는 `sys.masked_columns`의 글을 그대로 쓴다. 서버가 작은따옴표를 둘로 쓴 채 두므로 다시 둘로 쓰면 가림의 글이 달라진다.
+- 열에 가림이 있는데 함수를 읽지 못하면 문장을 만들지 않는다. 속성은 오류를 보이고, 스키마 비교는 이유를 주석으로 쓴다.
+- 새 형식이나 `NOT NULL`이 성질을 받지 않으면 서버가 문장을 거부하므로 잃는 것은 없다. 스키마 비교는 인덱스를 지우기 전에 알아야 하므로 `getAlterObstacles`가 두 성질을 알리고 `SQLServerColumnChange`가 답한다.
+
+| 성질 | 새 형식 (서버에서 확인) |
+|---|---|
+| `default()` | 모든 형식 |
+| `email()`, `partial(…)` | 문자 형식만 |
+| `random(a, b)` | 두 끝이 드는 숫자 형식만. 정수 형식은 소수점이 없을 때만 |
+| `datetime("Y")` | 날짜 형식. `Y`, `M`, `D`는 `time`이, `h`, `m`, `s`는 `date`가 받지 않음 |
+| `SPARSE` | `text`, `ntext`, `image`, `geography`, `geometry`, `rowversion`과 `NOT NULL`은 안 됨 |
+
+  사용자 정의 형식은 기본 형식을 모르므로 `default()`가 아니면 안 된다고 본다.
+- 확인: SQL Server 2022에서 표의 성질마다 스크립트와 속성의 저장을 실행하고 `sys.columns`와 `sys.masked_columns`를 전후로 비교했다. 받지 않는 변경은 열과 인덱스가 그대로였다. 이름과 길이를 한 번에
+  바꾸는 저장과 다른 열이 쓰던 이름으로 바꾸는 저장도 실행했다. 함수를 읽지 못하는 계정은 시험하지 않았다.
+- 남은 것: `CREATE TABLE`과 DDL 탭은 이 성질들을 쓰지 않는다.
 
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
@@ -1759,3 +1793,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `DBStructUtils`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB와의 스키마 비교, 다른 종류의 DB로 새 테이블이나 열을 만드는 데이터 옮기기
 - 2026-12-28 작업 1040(`chromite/task-1040-remake-indexes`): SQL Server에서 인덱스가 쓰는 열은 인덱스를 지우고 바꾼 뒤 다시 만들고, 그럴 수 없으면 열을 바꾸지 않고 알림(위 "인덱스가 있는 열 바꾸기"). `cmp.simple`, `ext.mssql`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 대상이 SQL Server인 스키마 비교(열, 인덱스, 외래 키).
+- 2026-12-28 작업 1072(`chromite/task-1072-keep-column-attributes`): SQL Server 열을 바꾸는 문장이 `MASKED`, `SPARSE`, XML 스키마 컬렉션을 지킴(위 "SQL Server 열이 지키는 성질"). `ext.mssql`, `cmp.simple`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 열의 속성과 테이블 디자이너의 저장, 대상이 SQL Server인 스키마 비교.
