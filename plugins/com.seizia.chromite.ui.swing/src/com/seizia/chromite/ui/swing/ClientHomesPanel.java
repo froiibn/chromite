@@ -50,6 +50,7 @@ import java.util.Map;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-driver-manager.md "Local Client")
  * - 2026-12-25 내려받는 클라이언트를 거르던 검사를 지움: 그런 클라이언트의 정의가 없어졌다(작업 714,
  *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
+ * - 2026-12-29 네트워크 경로의 클라이언트는 고르기만 해서는 열어 보지 않음 (작업 1177, docs/chromite/settings-transfer.md "네트워크 경로")
  */
 final class ClientHomesPanel extends JPanel {
 
@@ -244,6 +245,10 @@ final class ClientHomesPanel extends JPanel {
             productReader = null;
         }
         if (home == null) {
+            return;
+        }
+        if (NetworkPaths.isNetwork(home.location().getPath().getPath())) {
+            productField.setText(DriverManagerMessages.driverlib_state_network);
             return;
         }
         // The client manager may run the client tool to read its version

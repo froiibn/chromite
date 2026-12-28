@@ -77,7 +77,7 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
 
     private static final String PROP_DRIVERS_LOCATION = "DRIVERS_LOCATION";
 
-    private static final String LICENSE_ACCEPT_KEY = "driver.license.accept.";
+    public static final String LICENSE_ACCEPT_KEY = "driver.license.accept.";
 
     public static final DriverDescriptor NULL_DRIVER = new DriverDescriptor("NULL");
 

@@ -23,9 +23,13 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConfigurationController;
+import com.seizia.chromite.model.connection.DBPCompanyPolicy;
+import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
 import com.seizia.chromite.registry.driver.DriverDescriptorSerializerLegacy;
+import com.seizia.chromite.registry.driver.DriverLibraryBundle;
+import com.seizia.chromite.registry.driver.DriverLibraryMavenArtifact;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.DefaultScope;
@@ -86,12 +90,16 @@ import java.util.zip.ZipOutputStream;
  *     바꾼 기본 드라이버만 담는다. 이 PC에 내려받은 jar 위치({@code <file>})는 빼서 가져온 PC가 다시 찾게 한다. 가져오기는 같은 직렬화기의
  *     파서로 실행 중인 레지스트리에 드라이버마다 합친다(바꾸기는 기본값으로 되돌리거나 사용자 드라이버를 비운 뒤 읽음). 그래서 연결이 쥔 드라이버
  *     객체가 그대로이고, 나중에 레지스트리가 저장해도 가져온 값이 남는다.</li>
+ *     <li>무엇이 이 PC의 보호를 약하게 하는지는 화면 쪽이 정하고 {@link Change#warn}으로 표시한다. 그 판단에 쓰는 사실(설정 키, 연결 유형의 차이,
+ *     드라이버의 새 경로)은 여기서 준다. 드라이버 요소는 파서가 읽는 모양만 남기므로({@link #stripDriver}) 미리 보기에 없는 것은 적용되지 않는다.</li>
  *     <li>모든 바꿈은 먼저 {@link SettingsBackup}에 이전 값을 적고 저장한 뒤 한다(되돌리기).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/settings-transfer.md)
  * - 2026-12-28 {@link #loadDriver}: 가져온 복사한 드라이버가 원본의 설정을 받음(작업 954, docs/chromite/driver-copies.md)
+ * - 2026-12-29 {@link Change#warn}: 직접 골라야 가져오는 항목. 드라이버의 라이브러리와 클라이언트 경로를 미리 보기에 보임
+ *   (작업 1177, docs/chromite/settings-transfer.md "직접 골라야 하는 항목")
  */
 public final class SettingsTransfer {
 
@@ -129,6 +137,12 @@ public final class SettingsTransfer {
     static final Pattern SECRET_NAME = Pattern.compile(
         "(?i)(password|passwd|passphrase|pwd|secret|token|api[-_.]?key|credential|private[-_.]?key)"); //$NON-NLS-1$
     private static final Pattern NOT_SECRET_VALUE = Pattern.compile("(?i)true|false|-?\\d+(\\.\\d+)?"); //$NON-NLS-1$
+
+    /**
+     * What a {@code <driver>} element may have in it.
+     */
+    private static final Set<String> DRIVER_ELEMENTS = Set.of(
+        RegistryConstants.TAG_LIBRARY, RegistryConstants.TAG_CLIENT_HOME, RegistryConstants.TAG_PARAMETER, RegistryConstants.TAG_PROPERTY);
 
     /**
      * Parts of a settings file, chosen when it is exported.
@@ -219,14 +233,15 @@ public final class SettingsTransfer {
         @NotNull
         private final Section section;
         @NotNull
-        private final String name;
+        private String name;
         @NotNull
         private final Kind kind;
         private final boolean existsHere;
         @Nullable
-        private final String current;
+        private String current;
         @Nullable
-        private final String imported;
+        private String imported;
+        private boolean warning;
         private final boolean keepBothAllowed;
         @NotNull
         private final Blocker blocker;
@@ -293,6 +308,26 @@ public final class SettingsTransfer {
         @Nullable
         public String getImported() {
             return imported;
+        }
+
+        /**
+         * Marks an item that must not come in unnoticed: it weakens a protection of this computer, or files the file names
+         * would run here. It is skipped unless the user chooses it.
+         *
+         * @param name     what the item is, for the user
+         * @param current  value here, for the user
+         * @param imported value of the file, for the user
+         */
+        public void warn(@NotNull String name, @Nullable String current, @Nullable String imported) {
+            this.warning = true;
+            this.name = name;
+            this.current = current;
+            this.imported = imported;
+            this.action = Action.SKIP;
+        }
+
+        public boolean isWarning() {
+            return warning;
         }
 
         @NotNull
@@ -667,6 +702,14 @@ public final class SettingsTransfer {
     }
 
     /**
+     * The preference key of an item, or null if it is something else.
+     */
+    @Nullable
+    public static String getPreferenceKey(@NotNull Change change) {
+        return change.target instanceof PreferenceTarget target ? target.key() : null;
+    }
+
+    /**
      * Records the values that the chosen preference changes replace.
      */
     public static void backupPreferences(@NotNull List<Change> changes, @NotNull SettingsBackup backup) {
@@ -812,6 +855,37 @@ public final class SettingsTransfer {
         return changes;
     }
 
+    /**
+     * A connection type here and what the file makes of it.
+     *
+     * @param current  the user's own values, without those of the company
+     * @param imported null if the file does not have the type: connections of that type get the default one
+     */
+    public record ConnectionTypeChange(@NotNull DBPConnectionType current, @Nullable DBPConnectionType imported) {
+    }
+
+    /**
+     * The connection types of this computer against those of the item; empty for an item that is not the connection types.
+     */
+    @NotNull
+    public static List<ConnectionTypeChange> getConnectionTypeChanges(@NotNull Change change) throws DBException {
+        if (!(change.target instanceof ConfigTarget target) || !target.file().name().equals(RegistryConstants.CONNECTION_TYPES_FILE_NAME)) {
+            return List.of();
+        }
+        Map<String, DBPConnectionType> imported;
+        try {
+            imported = DataSourceProviderRegistry.readConnectionTypes(target.content());
+        } catch (XMLException | IOException e) {
+            throw invalid("The connection types cannot be read", e);
+        }
+        return DBPCompanyPolicy.getCurrent().getUserTypes(DataSourceProviderRegistry.getInstance().getConnectionTypes()).stream()
+            .map(type -> {
+                DBPConnectionType importedType = imported.get(type.getId());
+                return new ConnectionTypeChange(type, importedType == null ? null : importedType.withoutPolicy());
+            })
+            .toList();
+    }
+
     public static void backupConfigFiles(@NotNull List<Change> changes, @NotNull SettingsBackup backup) throws DBException {
         for (Change change : changes) {
             if (change.isApplied() && change.target instanceof ConfigTarget target) {
@@ -860,9 +934,11 @@ public final class SettingsTransfer {
 
     /**
      * A driver to merge: the {@code <driver>} element of the file and its state here.
+     *
+     * @param newPaths files and folders the driver of the file uses and the driver here does not
      */
     private record DriverTarget(@NotNull String providerId, @NotNull String driverId, @NotNull String xml, @NotNull DriverState state,
-                                @Nullable String currentXml) {
+                                @Nullable String currentXml, @NotNull List<String> newPaths) {
     }
 
     /**
@@ -899,12 +975,14 @@ public final class SettingsTransfer {
         Document fileDocument = parseXml(data);
         // The drivers changed here, in the same form as the file
         Map<String, String> localDrivers = new HashMap<>();
+        Map<String, List<String>> localLibraries = new HashMap<>();
         Document localDocument = serializeDrivers();
         for (Element providerElement : XMLUtils.getChildElementList(localDocument.getDocumentElement(), RegistryConstants.TAG_PROVIDER)) {
             for (Element driverElement : XMLUtils.getChildElementList(providerElement, RegistryConstants.TAG_DRIVER)) {
                 stripDriver(driverElement);
-                localDrivers.put(providerElement.getAttribute(RegistryConstants.ATTR_ID) + "/" + driverElement.getAttribute(RegistryConstants.ATTR_ID), //$NON-NLS-1$
-                    toXml(driverElement, false));
+                String fullId = providerElement.getAttribute(RegistryConstants.ATTR_ID) + "/" + driverElement.getAttribute(RegistryConstants.ATTR_ID); //$NON-NLS-1$
+                localDrivers.put(fullId, toXml(driverElement, false));
+                localLibraries.put(fullId, getAddedLibraries(driverElement));
             }
         }
         DataSourceProviderRegistry registry = DataSourceProviderRegistry.getInstance();
@@ -928,22 +1006,59 @@ public final class SettingsTransfer {
                     continue;
                 }
                 String currentXml = localDrivers.get(providerId + "/" + driverId); //$NON-NLS-1$
+                List<String> currentLibraries = localLibraries.getOrDefault(providerId + "/" + driverId, List.of()); //$NON-NLS-1$
+                List<String> libraries = getAddedLibraries(driverElement);
+                String current = String.join(", ", currentLibraries); //$NON-NLS-1$
+                String imported = String.join(", ", libraries); //$NON-NLS-1$
+                // The paths are only compared as text: looking at one can already send this computer's login to another one
+                List<String> newPaths = libraries.stream()
+                    .filter(path -> !path.startsWith(DriverLibraryMavenArtifact.PATH_PREFIX) && !path.startsWith(DriverLibraryBundle.PATH_PREFIX))
+                    .filter(path -> !currentLibraries.contains(path))
+                    .toList();
                 if (driver == null) {
-                    changes.add(new Change(Section.DRIVERS, name, Kind.NEW, false, null, null, false, Blocker.NONE,
-                        new DriverTarget(providerId, driverId, xml, DriverState.ABSENT, null)));
+                    changes.add(new Change(Section.DRIVERS, name, Kind.NEW, false, null, imported, false, Blocker.NONE,
+                        new DriverTarget(providerId, driverId, xml, DriverState.ABSENT, null, newPaths)));
                 } else if (currentXml == null) {
                     // A driver whose library files were only downloaded on the other computer has its default settings
                     if (!xml.equals(serializeDefaultDriver((DriverDescriptor) driver))) {
-                        changes.add(new Change(Section.DRIVERS, name, Kind.NEW, true, null, null, false, Blocker.NONE,
-                            new DriverTarget(providerId, driverId, xml, DriverState.DEFAULT, null)));
+                        changes.add(new Change(Section.DRIVERS, name, Kind.NEW, true, current, imported, false, Blocker.NONE,
+                            new DriverTarget(providerId, driverId, xml, DriverState.DEFAULT, null, newPaths)));
                     }
                 } else if (!currentXml.equals(xml)) {
-                    changes.add(new Change(Section.DRIVERS, name, Kind.CONFLICT, true, null, null, false, Blocker.NONE,
-                        new DriverTarget(providerId, driverId, xml, DriverState.MODIFIED, currentXml)));
+                    changes.add(new Change(Section.DRIVERS, name, Kind.CONFLICT, true, current, imported, false, Blocker.NONE,
+                        new DriverTarget(providerId, driverId, xml, DriverState.MODIFIED, currentXml, newPaths)));
                 }
             }
         }
         return changes;
+    }
+
+    /**
+     * The libraries added to a driver and its client folders, as they are written in the element.
+     */
+    @NotNull
+    private static List<String> getAddedLibraries(@NotNull Element driverElement) {
+        List<String> result = new ArrayList<>();
+        for (Element library : XMLUtils.getChildElementList(driverElement, RegistryConstants.TAG_LIBRARY)) {
+            // The parser takes one that is not custom only if the driver has it already
+            if (CommonUtils.getBoolean(library.getAttribute(RegistryConstants.ATTR_CUSTOM), true)) {
+                result.add(library.getAttribute(RegistryConstants.ATTR_PATH));
+            }
+        }
+        for (Element home : XMLUtils.getChildElementList(driverElement, RegistryConstants.TAG_CLIENT_HOME)) {
+            // As the parser reads it: the ID is the folder if there is no path
+            result.add(home.hasAttribute(RegistryConstants.ATTR_PATH)
+                ? home.getAttribute(RegistryConstants.ATTR_PATH) : home.getAttribute(RegistryConstants.ATTR_ID));
+        }
+        return result;
+    }
+
+    /**
+     * Files and folders a driver of the file uses and the driver here does not; empty for an item that is not a driver.
+     */
+    @NotNull
+    public static List<String> getNewDriverPaths(@NotNull Change change) {
+        return change.target instanceof DriverTarget target ? target.newPaths() : List.of();
     }
 
     public static void backupDrivers(@NotNull List<Change> changes, @NotNull SettingsBackup backup) {
@@ -1057,14 +1172,20 @@ public final class SettingsTransfer {
 
     /**
      * Removes what must not leave this computer: resolved local jar files, and properties and parameters that look like secrets.
+     * Other elements are removed too: the parser reads its elements at any depth, and the preview only those of the driver itself.
      *
      * @return the number of secret-looking values removed
      */
     private static int stripDriver(@NotNull Element driverElement) {
         int secrets = 0;
-        for (Element library : XMLUtils.getChildElementList(driverElement, RegistryConstants.TAG_LIBRARY)) {
-            for (Element file : XMLUtils.getChildElementList(library, RegistryConstants.TAG_FILE)) {
-                library.removeChild(file);
+        for (Element element : XMLUtils.getChildElementList(driverElement)) {
+            if (!DRIVER_ELEMENTS.contains(element.getTagName())) {
+                driverElement.removeChild(element);
+                continue;
+            }
+            // The files of a library
+            while (element.getFirstChild() != null) {
+                element.removeChild(element.getFirstChild());
             }
         }
         for (String tag : new String[]{RegistryConstants.TAG_PROPERTY, RegistryConstants.TAG_PARAMETER}) {

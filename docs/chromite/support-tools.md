@@ -47,7 +47,7 @@ Help 메뉴의 순서는 세 명령, 구분선, About이다. macOS에서는 Abou
 | `contents.txt` | 이 목록과 거른 방법 |
 | `system.txt` | 제품 이름·버전(빌드 한정자 포함)·빌드 시각, 운영체제와 아키텍처, Java 버전·공급자·VM, 로캘·시간대·파일 인코딩, 프로세서 수, 힙(사용·확정·최대), 물리 메모리(전체·여유), 화면 크기·위치·배율, 프로젝트·연결·지금 연결된 연결의 수, JVM 인수(`-D` 값은 평범한 값일 때만) |
 | `bundles.txt` | OSGi 번들의 이름, 버전, 상태 |
-| `drivers.txt` | 연결이 쓰는 드라이버와 사용자가 추가한 드라이버: ID, 이름, 드라이버 클래스, 쓰는 연결 수, 라이브러리(Maven 좌표 또는 파일 이름만, 종류, 꺼짐, 파일 있음·없음) |
+| `drivers.txt` | 연결이 쓰는 드라이버와 사용자가 추가한 드라이버: ID, 이름, 드라이버 클래스, 쓰는 연결 수, 라이브러리(Maven 좌표 또는 파일 이름만, 종류, 꺼짐, 파일 있음·없음, 네트워크 경로는 확인하지 않음) |
 | `settings.txt` | Chromite 번들(`com.seizia.chromite*`)의 사용자 설정 키와 값 |
 | `logs/.log` | Eclipse 플랫폼 로그(있을 때) |
 | `logs/chromite-debug*.log` | 회전된 디버그 로그(오래된 것부터)와 지금 디버그 로그 |
@@ -180,3 +180,4 @@ IP 주소 선호([platform-startup.md](platform-startup.md))는 작업 공간을
 - 2026-12-15 최초 작성: Help 메뉴의 진단 정보 모으기, 기록 지우기, 설정 초기화(앱 변경 388, `chromite/port-support-tools`, SWT 이식 P38,
   결정 D16·D17·D18).
 - 2026-12-26 작업 718(`chromite/task-718-undo-script`): 기록 지우기에 되돌리기 스크립트([undo-script.md](undo-script.md)).
+- 2026-12-29 작업 1177(`chromite/task-1177-settings-file-protection`): 진단 정보가 네트워크 경로의 드라이버 파일을 열어 보지 않음. 회귀 테스트는 실행하지 않았다.

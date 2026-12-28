@@ -102,6 +102,7 @@ import java.util.zip.ZipOutputStream;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 388, docs/chromite/support-tools.md)
+ * - 2026-12-29 네트워크 경로의 라이브러리는 열어 보지 않음 (작업 1177, docs/chromite/settings-transfer.md "네트워크 경로")
  */
 final class DiagnosticBundle {
 
@@ -343,9 +344,10 @@ final class DiagnosticBundle {
                 // A Maven artifact names itself; a local file only by its name (its folder is a local path)
                 String shown = path.startsWith("maven:") ? path //$NON-NLS-1$
                     : path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
-                Path local = library.getLocalFile();
+                boolean network = NetworkPaths.isNetwork(path);
+                Path local = network ? null : library.getLocalFile();
                 line(text, "  library: " + filter.clean(shown) + " [" + library.getType() + (library.isDisabled() ? ", disabled" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                    + (local != null && Files.exists(local) ? ", present" : ", missing") + "]"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + (network ? ", network path, not checked" : local != null && Files.exists(local) ? ", present" : ", missing") + "]"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             }
         }
         if (drivers.isEmpty()) {

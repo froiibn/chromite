@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBIcon;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.connection.DBPDriverDependencies;
 import com.seizia.chromite.model.connection.DBPDriverLibrary;
@@ -26,6 +27,7 @@ import com.seizia.chromite.registry.driver.DriverUtils;
 import com.seizia.chromite.ui.swing.internal.DriverManagerMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
@@ -52,6 +54,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-driver-manager.md "라이브러리 정보")
+ * - 2026-12-29 네트워크 경로의 라이브러리는 열어 보지 않음 (작업 1177, docs/chromite/settings-transfer.md "네트워크 경로")
  */
 final class DriverLibraryDetailsDialog extends JDialog {
 
@@ -75,7 +78,7 @@ final class DriverLibraryDetailsDialog extends JDialog {
         addInfo(info, row++, DriverManagerMessages.driverdeps_library, library.getDisplayName());
         addInfo(info, row++, DriverManagerMessages.driverdeps_path, library.getPath());
         addInfo(info, row++, DriverManagerMessages.driverdeps_version, CommonUtils.notEmpty(library.getVersion()));
-        Path localFile = library.getLocalFile();
+        Path localFile = getFile(library);
         addInfo(info, row, DriverManagerMessages.driverdeps_file, localFile == null ? "" : localFile.toAbsolutePath().toString()); //$NON-NLS-1$
 
         tree.setRootVisible(false);
@@ -154,6 +157,11 @@ final class DriverLibraryDetailsDialog extends JDialog {
         panel.add(field, c);
     }
 
+    @Nullable
+    private static Path getFile(@NotNull DBPDriverLibrary library) {
+        return NetworkPaths.isNetwork(library.getPath()) ? null : library.getLocalFile();
+    }
+
     /**
      * Resolves the dependency tree in a progress dialog; a partial tree is shown with the error.
      */
@@ -212,14 +220,16 @@ final class DriverLibraryDetailsDialog extends JDialog {
             super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, hasFocus);
             if (((DefaultMutableTreeNode) value).getUserObject() instanceof DBPDriverDependencies.DependencyNode node) {
                 DBPDriverLibrary dependency = node.library;
-                setIcon(NodeIcons.getIcon(dependency.getIcon()));
+                boolean network = NetworkPaths.isNetwork(dependency.getPath());
+                // The icon of a local library looks at the file
+                setIcon(NodeIcons.getIcon(network ? DBIcon.JAR : dependency.getIcon()));
                 StringBuilder text = new StringBuilder(dependency.getDisplayName());
                 if (!CommonUtils.isEmpty(dependency.getVersion())) {
                     text.append(" [").append(dependency.getVersion()).append(']'); //$NON-NLS-1$
                 }
-                text.append("  ").append(getState(node)); //$NON-NLS-1$
+                text.append("  ").append(network ? DriverManagerMessages.driverlib_state_network : getState(node)); //$NON-NLS-1$
                 setText(text.toString());
-                Path file = dependency.getLocalFile();
+                Path file = getFile(dependency);
                 setToolTipText(file == null ? null : file.toAbsolutePath().toString());
             }
             return this;

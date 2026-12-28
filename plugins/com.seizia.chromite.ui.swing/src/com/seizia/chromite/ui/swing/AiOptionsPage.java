@@ -1085,6 +1085,22 @@ final class AiOptionsPage extends JPanel {
     // @ai command
 
     /**
+     * The statement kind of an {@code @ai} rule's preference key.
+     */
+    @NotNull
+    static String describeStatementKind(@NotNull String key) {
+        return CommandRulesTab.describeKind(key).replace(":", ""); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * What an {@code @ai} rule does, as its combo box says it.
+     */
+    @NotNull
+    static String describeStatementRule(@NotNull AIQueryConfirmationRule rule) {
+        return CommandRulesTab.describeRule(rule);
+    }
+
+    /**
      * What the model asks before it runs the SQL an {@code @ai} command of a script generated: one rule per statement kind.
      */
     private static final class CommandRulesTab extends JPanel implements OptionsSaving.Part {

@@ -47,6 +47,7 @@ import java.awt.*;
  * 변경 이력:
  * - 2026-12-15 최초 작성: 끝내기 질문, 드라이버 다운로드의 "다시 묻지 않음", Options의 되돌리기
  *   (앱 변경 384, 결정 D8·D9, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
+ * - 2026-12-29 {@link #isAskingAnswer}: 설정 파일의 답도 같은 규칙으로 읽음 (작업 1177, docs/chromite/settings-transfer.md)
  */
 final class ConfirmationAnswers {
 
@@ -71,7 +72,13 @@ final class ConfirmationAnswers {
      * Whether the question of this key is asked (no answer remembered).
      */
     static boolean isAsking(@NotNull String key) {
-        String value = getPreferences().getString(key);
+        return isAskingAnswer(getPreferences().getString(key));
+    }
+
+    /**
+     * Whether a question with this stored answer is asked.
+     */
+    static boolean isAskingAnswer(@Nullable String value) {
         return !ALWAYS.equals(value) && !NEVER.equals(value);
     }
 

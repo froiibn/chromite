@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.util.UIScale;
+import com.seizia.chromite.model.DBIcon;
 import com.seizia.chromite.registry.SettingsTransfer.Action;
 import com.seizia.chromite.registry.SettingsTransfer.Change;
 import com.seizia.chromite.registry.SettingsTransfer.Kind;
@@ -44,6 +45,8 @@ import java.util.List;
  *     중에서 고르고, "모든 충돌에"로 한 번에 정할 수 있다. 쿼리 창에 열린 스크립트, 읽기 전용 폴더의 쿼리는 바꾸기를 고를 수 없다.</li>
  *     <li>설정 값은 여기 값과 파일의 값을 보인다(비밀은 파일에 없다). 연결은 이 표에 넣지 않고, 파일에 있으면 "이어서 연결도 가져오기"를
  *     보인다: #108의 암호 묻기와 연결 미리 보기가 이어진다.</li>
+ *     <li>이 컴퓨터의 보호를 약하게 하거나 함께 실행될 파일을 가져오는 항목({@link Change#isWarning()})은 경고 아이콘을 달고 "건너뛰기"로 시작한다.
+ *     "모든 충돌에"의 바꾸기도 이 항목은 바꾸지 않는다. 사용자가 그 항목을 하나씩 골라야만 가져온다.</li>
  *     <li>가져오기는 지금 설정을 바꿀 수 있으므로 취소가 기본 단추이고 처음 포커스를 갖는다(docs/chromite/swing-frontend.md "실행 확인의 기본 단추").</li>
  * </ul>
  *
@@ -52,6 +55,7 @@ import java.util.List;
  * - 2026-11-13 스크립트를 가져오지 않는다는 안내를 HTML 라벨 대신 경고 아이콘과 {@link WrappingNote}로: Swing 줄 바꿈이 한국어 낱말
  *   가운데서 끊을 수 있었다(앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-11-13 아이콘과 안내를 {@link WrappingNote#withIcon}으로 세로 가운데에 맞춤: 한 줄 안내가 아이콘 가운데보다 위에 있었다(#90 검토)
+ * - 2026-12-29 직접 골라야 하는 항목의 경고 표시, 값의 도구 설명 (작업 1177, docs/chromite/settings-transfer.md "직접 골라야 하는 항목")
  */
 final class SettingsImportDialog extends JDialog {
 
@@ -95,6 +99,7 @@ final class SettingsImportDialog extends JDialog {
         table.getColumnModel().getColumn(COLUMN_HERE).setPreferredWidth(UIScale.scale(130));
         table.getColumnModel().getColumn(COLUMN_FILE).setPreferredWidth(UIScale.scale(130));
         table.getColumnModel().getColumn(COLUMN_ACTION).setPreferredWidth(UIScale.scale(110));
+        table.setDefaultRenderer(Object.class, new ValueRenderer());
         table.getColumnModel().getColumn(COLUMN_ACTION).setCellRenderer(new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
@@ -209,8 +214,9 @@ final class SettingsImportDialog extends JDialog {
             return;
         }
         for (Change change : changes) {
-            // An item that cannot take the action (Replace of an open script, Keep both of a setting) keeps its own
-            if (change.getKind() == Kind.CONFLICT) {
+            // An item that cannot take the action (Replace of an open script, Keep both of a setting) keeps its own.
+            // One with a warning is replaced only by a choice of its own
+            if (change.getKind() == Kind.CONFLICT && (!change.isWarning() || action == Action.SKIP)) {
                 change.setAction(action);
             }
         }
@@ -264,6 +270,23 @@ final class SettingsImportDialog extends JDialog {
                 ? SettingsTransferMessages.settings_status_conflict
                 : change.isExistsHere() ? SettingsTransferMessages.settings_status_default : SettingsTransferMessages.settings_status_new;
         };
+    }
+
+    /**
+     * The warning mark of an item, and the whole of a long value in the tool tip.
+     */
+    private final class ValueRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+            super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            Change change = changes.get(table.convertRowIndexToModel(row));
+            int modelColumn = table.convertColumnIndexToModel(column);
+            boolean marked = modelColumn == COLUMN_ITEM && change.isWarning();
+            setIcon(marked ? NodeIcons.getIcon(DBIcon.STATUS_WARNING) : null);
+            setToolTipText(marked ? change.getName() + "\n" + SettingsImportWarnings.getReason(change) //$NON-NLS-1$
+                : value == null || value.toString().isEmpty() ? null : value.toString());
+            return this;
+        }
     }
 
     private final class ChangesModel extends AbstractTableModel {

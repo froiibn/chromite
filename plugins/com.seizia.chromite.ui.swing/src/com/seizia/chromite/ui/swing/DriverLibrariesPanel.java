@@ -96,6 +96,8 @@ import java.util.stream.Stream;
  *   (docs/chromite/swing-driver-manager.md, docs/chromite/drivers.md "로컬 파일 우선")
  * - 2026-12-15 라이브러리 파일 내보내기({@link #exportFiles}, 앱 변경 399, docs/chromite/swing-driver-manager.md "라이브러리 파일 내보내기")
  * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
+ * - 2026-12-29 네트워크 경로의 라이브러리는 화면을 그리려고 열어 보지 않고 "확인하지 않음"으로 보임
+ *   (작업 1177, docs/chromite/settings-transfer.md "네트워크 경로")
  */
 final class DriverLibrariesPanel extends JPanel {
 
@@ -109,7 +111,11 @@ final class DriverLibrariesPanel extends JPanel {
         /**
          * A predefined downloadable library not used because a user-added local library has the driver class.
          */
-        REPLACED
+        REPLACED,
+        /**
+         * On another computer: looking at the file would sign in there, and only a connection may do that.
+         */
+        NETWORK
     }
 
     /**
@@ -267,7 +273,7 @@ final class DriverLibrariesPanel extends JPanel {
         localDriverClass = hasLocalDriverClass();
         for (DBPDriverLibrary library : libraries) {
             State state = getState(driver, library, localDriverClass);
-            hasFiles |= state == State.BUNDLED || state == State.LOCAL || state == State.DOWNLOADED;
+            hasFiles |= state == State.BUNDLED || state == State.LOCAL || state == State.DOWNLOADED || state == State.NETWORK;
             hasDownloads |= library.isDownloadable() && state != State.REPLACED;
         }
         // Same conditions as DriverEditDialog.changeLibContent / changeLibSelection
@@ -287,7 +293,8 @@ final class DriverLibrariesPanel extends JPanel {
      * Whether a user-added local library of the list has the class name of the form (the model rule, before saving).
      */
     private boolean hasLocalDriverClass() {
-        return DriverLoaderDescriptor.hasCustomLocalDriverClass(host.getDriverClassName(), libraries);
+        return DriverLoaderDescriptor.hasCustomLocalDriverClass(host.getDriverClassName(),
+            libraries.stream().filter(library -> !NetworkPaths.isNetwork(library.getPath())).toList());
     }
 
     @NotNull
@@ -598,7 +605,7 @@ final class DriverLibrariesPanel extends JPanel {
     @Nullable
     private static Path getFile(@Nullable Object value) {
         if (value instanceof DBPDriverLibrary library) {
-            return library.getLocalFile();
+            return NetworkPaths.isNetwork(library.getPath()) ? null : library.getLocalFile();
         } else if (value instanceof DriverFileInfo fileInfo) {
             return fileInfo.getFile();
         }
@@ -627,6 +634,9 @@ final class DriverLibrariesPanel extends JPanel {
             }
             return State.DOWNLOADED;
         }
+        if (NetworkPaths.isNetwork(library.getPath())) {
+            return State.NETWORK;
+        }
         Path localFile = library.getLocalFile();
         if (localFile == null || !Files.exists(localFile)) {
             return State.MISSING;
@@ -648,6 +658,7 @@ final class DriverLibrariesPanel extends JPanel {
                 ? DriverManagerMessages.driverlib_state_not_downloaded_offline : DriverManagerMessages.driverlib_state_not_downloaded;
             case MISSING -> DriverManagerMessages.driverlib_state_missing;
             case REPLACED -> DriverManagerMessages.driverlib_state_replaced;
+            case NETWORK -> DriverManagerMessages.driverlib_state_network;
         };
     }
 
@@ -675,12 +686,13 @@ final class DriverLibrariesPanel extends JPanel {
             Object userObject = ((DefaultMutableTreeNode) value).getUserObject();
             Path file = getFile(userObject);
             if (userObject instanceof DBPDriverLibrary library) {
-                setIcon(NodeIcons.getIcon(library.getIcon()));
+                State state = getState(host.getDriver(), library, localDriverClass);
+                // The icon of a local library looks at the file
+                setIcon(NodeIcons.getIcon(state == State.NETWORK ? DBIcon.JAR : library.getIcon()));
                 StringBuilder name = new StringBuilder(library.getDisplayName());
                 if (library.getPreferredVersion() != null) {
                     name.append(" [").append(library.getPreferredVersion()).append(']'); //$NON-NLS-1$
                 }
-                State state = getState(host.getDriver(), library, localDriverClass);
                 String stateText = getStateText(state);
                 if (library.isOptional()) {
                     stateText += ", " + DriverManagerMessages.driverlib_optional; //$NON-NLS-1$
