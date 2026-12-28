@@ -136,7 +136,7 @@ public final class StoredRowKey {
             if (rounded.isEmpty()) {
                 return new Result(Match.NOT_ROUNDED, key, names);
             }
-            // Rows with the same stored key are no reason to refuse: the user may have chosen a key that several rows share
+            // Rows with the same stored key are one answer here: that a key means several rows is found by the save's own check
             StringBuilder query = new StringBuilder("SELECT DISTINCT ").append(columns).append(" FROM ")
                 .append(DBUtils.getObjectFullName(entity, DBPEvaluationContext.DML));
             SQLUtils.appendQueryConditions(entity.getDataSource(), query, null, new DBDDataFilter(constraints));

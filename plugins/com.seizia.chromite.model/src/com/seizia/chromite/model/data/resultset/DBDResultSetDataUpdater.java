@@ -24,6 +24,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.data.messages.DataMessages;
 import com.seizia.chromite.model.edit.DBEPersistAction;
@@ -121,9 +122,14 @@ import java.util.StringJoiner;
  *   똑같이 보이는 다른 행이 바뀌거나 지워졌다 (작업 931, 같은 문서 "FLOAT 키로 찾는 행")
  * - 2026-12-28 처리기가 소수를 잘라 보낼 값은 저장하지 않음({@link #checkWrittenValues}). 정수 열에 넣은 2.7이 알림 없이 2로 저장되었다
  *   (작업 981, 같은 문서 "정수 열에 넣은 소수")
+ * - 2026-12-28 한 행을 고치거나 지우는 문장이 여러 행을 바꾸었으면 저장을 실패로 끝내고 되돌림({@link #checkChangedRows}). 앱이 고유하다고 아는
+ *   키와 가상 키는 세지 않으므로, 그 키가 여러 행에 맞으면 모두 바뀌고 저장되었다고 했다. 되돌릴 수 없는 곳에서는 첫 문장 앞에서 행 수를 셈
+ *   ({@link #checkLastingChanges}) (작업 1032, 같은 문서 "여러 행을 바꾼 저장")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
+
+    private static final int MAX_SHOWN_KEY_LENGTH = 100;
 
     public record ExecutionResult(@Nullable Throwable error) {
         public boolean isSuccess() {
@@ -381,7 +387,9 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         DBSDataManipulator dataManipulator = getDataManipulator(rowIdentifier.getEntity());
         boolean supportsRI = dataManipulator.getDataSource().getInfo().supportsReferentialIntegrity();
         boolean countMisleading = isCountMisleading(monitor, rowIdentifier.getEntity());
-        rowsReadBeforeDelete = countMisleading || deletedRows.size() > 1 && isDeletingOwnRows(monitor, rowIdentifier.getEntity());
+        // Several rows may have the key that a user chose, and where the triggers are not known the count does not tell it
+        rowsReadBeforeDelete = countMisleading || deletedRows.size() > 1 && isDeletingOwnRows(monitor, rowIdentifier.getEntity())
+            || rowIdentifier.getUniqueKey() instanceof DBVEntityConstraint && !isWithoutTriggers(monitor, rowIdentifier.getEntity());
 
         for (R row : deletedRows) {
             loadFinalRowValues(row);
@@ -406,8 +414,8 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     /**
      * A unique index or constraint of the database other than the primary key, or also the primary key when statements on
      * the table reach rows it does not cover, when it does not hold for one row ({@link DBSEntityConstraint#canMatchSeveralRows})
-     * or when a value of it is NULL (SQLite takes several NULLs in a primary key). The columns of a virtual key are the user's
-     * choice, and several rows may share them.
+     * or when a value of it is NULL (SQLite takes several NULLs in a primary key). Any other key, a virtual one too, is checked by
+     * the rows its statement changed ({@link #checkChangedRows}).
      */
     private static boolean isKeyChecked(
         @NotNull DBRProgressMonitor monitor,
@@ -449,6 +457,32 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         } catch (DBException e) {
             log.debug("Can't read the triggers of " + entity.getName(), e);
             return true;
+        }
+    }
+
+    /**
+     * Whether a count of changed rows says nothing of the rows that the key matches: other statements may run in place of one on
+     * the entity, and a view may show one row of its table several times.
+     */
+    private static boolean isCountReplaced(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) {
+        try {
+            return isReplaceable(monitor, entity)
+                || entity instanceof DBSDataManipulator manipulator && manipulator.isRowChangeReplaced(monitor);
+        } catch (DBException e) {
+            log.debug("Can't read what replaces a change of " + entity.getName(), e);
+            return true;
+        }
+    }
+
+    /**
+     * Whether the table is known to have no triggers: a driver may add the rows a trigger changed to the count.
+     */
+    private static boolean isWithoutTriggers(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity entity) {
+        try {
+            return entity instanceof DBSTable table && table.getTriggers(monitor) instanceof List<?> triggers && triggers.isEmpty();
+        } catch (DBException e) {
+            log.debug("Can't read the triggers of " + entity.getName(), e);
+            return false;
         }
     }
 
@@ -508,6 +542,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 statement.getKeyAttributes().addAll(delete.keys());
                 statement.setCascade(true);
                 statement.setKeyChecked(delete.keyChecked());
+                statement.setForSeveralRows(delete.forSeveralRows());
             }
             statement.setScriptComment(delete.comment());
             result.add(statement);
@@ -655,20 +690,24 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             }
         }
         try {
+            Set<DBDDataStatementInfo> foundRows = Set.of();
             if (!generateScript) {
                 try {
                     findStoredKeys(session);
+                    checkLastingChanges(session);
                     if (monitor.isCanceled()) {
                         return cancelStatements(session, false);
                     }
                     beforeStatements(session);
+                    if (rowsReadBeforeDelete) {
+                        foundRows = findRowsToDelete(session);
+                    }
                 } catch (DBException | RuntimeException e) {
                     DBException keyError = findKeyError(session);
                     rollbackChanges(session, false);
                     return keyError == null ? e : keyError;
                 }
             }
-            Set<DBDDataStatementInfo> foundRows = generateScript || !rowsReadBeforeDelete ? Set.of() : findRowsToDelete(session);
             for (DBDDataStatementInfo statement : deleteStatements) {
                 if (monitor.isCanceled()) {
                     return cancelStatements(session, generateScript);
@@ -689,6 +728,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                         Object[] attributes = new Object[statement.getKeyAttributes().size()];
                         DBCStatistics bs = extractDataAndProcessBatch(session, options, statement, batch, attributes, generateScript);
                         if (bs != null) {
+                            checkChangedRows(session, statement, bs.getRowsUpdated());
                             // The delete of a child row says nothing of the result row it was found under
                             finishStatement(statement, bs, deleteStats, statement.isCascade() ? DBDDataStatementInfo.Result.SAVED
                                 : new SavedRowCheck(session, storedRowKey, statement, bs.getRowsUpdated())
@@ -757,6 +797,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                         }
                         DBCStatistics bs = extractDataAndProcessBatch(session, options, statement, batch, attributes, generateScript);
                         if (bs != null) {
+                            checkChangedRows(session, statement, bs.getRowsUpdated());
                             finishStatement(statement, bs, updateStats,
                                 new SavedRowCheck(session, storedRowKey, statement, bs.getRowsUpdated()).checkUpdate());
                         }
@@ -849,17 +890,91 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     }
 
     /**
-     * The rows to delete that are there before the first DELETE.
+     * The rows to delete that are there before the first DELETE. Fails when a key matches several rows: the count of the
+     * DELETE may not tell it on such a table.
      */
     @NotNull
-    private Set<DBDDataStatementInfo> findRowsToDelete(@NotNull DBCSession session) {
+    private Set<DBDDataStatementInfo> findRowsToDelete(@NotNull DBCSession session) throws DBException {
         Set<DBDDataStatementInfo> found = new HashSet<>();
         for (DBDDataStatementInfo statement : deleteStatements) {
-            if (!statement.isCascade() && new SavedRowCheck(session, storedRowKey, statement, -1).isRowFound()) {
+            int rows = statement.isCascade() ? 0 : new SavedRowCheck(session, storedRowKey, statement, -1).countFoundRows();
+            if (rows > 1 && !isCountReplaced(session.getProgressMonitor(), statement.getEntity())) {
+                throw createKeyError(DataMessages.controls_resultset_key_not_unique, statement,
+                    Math.max(rows, countRows(session, statement, statement.getKeyAttributes())));
+            }
+            if (rows > 0) {
                 found.add(statement);
             }
         }
         return found;
+    }
+
+    /**
+     * Fails the save when a statement for one row changed several, which undoes them. The count is read after the statement, so
+     * that a save sends nothing more than its statements.
+     *
+     * @param changedRows as the driver told them, below zero when it did not
+     */
+    private void checkChangedRows(
+        @NotNull DBCSession session,
+        @NotNull DBDDataStatementInfo statement,
+        long changedRows
+    ) throws DBException {
+        DBRProgressMonitor monitor = session.getProgressMonitor();
+        if (changedRows <= 1 || statement.isForSeveralRows() || isCountReplaced(monitor, statement.getEntity())) {
+            return;
+        }
+        long rows = changedRows;
+        if (!isWithoutTriggers(monitor, statement.getEntity())) {
+            // The count may have the rows of a trigger: the rows with the key tell. Deleted ones were read before
+            rows = statement.getUpdateAttributes().isEmpty() ? 0
+                : countRows(session, statement, SavedRowCheck.getKeyAfterUpdate(statement));
+            if (rows <= 1) {
+                return;
+            }
+        }
+        throw createKeyError(
+            canRollBack(session, statement)
+                ? DataMessages.controls_resultset_key_not_unique : DataMessages.controls_resultset_key_not_unique_kept,
+            statement, rows);
+    }
+
+    /**
+     * Whether a failure of the save undoes the statement ({@link #rollbackChanges}).
+     */
+    private boolean canRollBack(@NotNull DBCSession session, @NotNull DBDDataStatementInfo statement) {
+        if (!inTransaction || savepoint == null && !ownTransaction || !session.getDataSource().getInfo().supportsTransactions()) {
+            return false;
+        }
+        try {
+            return !(statement.getEntity() instanceof DBSDataManipulator manipulator)
+                || manipulator.canRollBackRows(session.getProgressMonitor());
+        } catch (DBException e) {
+            log.debug("Can't find out whether changes of " + statement.getEntity().getName() + " can be undone", e);
+            return false;
+        }
+    }
+
+    /**
+     * Counts the rows of the keys before the first statement where changed rows can't be undone: there the count of changed
+     * rows ({@link #checkChangedRows}) comes too late.
+     */
+    private void checkLastingChanges(@NotNull DBCSession session) throws DBException {
+        for (List<T> statements : List.of(deleteStatements, updateStatements)) {
+            for (T statement : statements) {
+                if (session.getProgressMonitor().isCanceled()) {
+                    return;
+                }
+                if (statement.isKeyChecked() || statement.isForSeveralRows() || canRollBack(session, statement)
+                    || isCountReplaced(session.getProgressMonitor(), statement.getEntity())) {
+                    continue;
+                }
+                DBException keyError = checkKey(session, statement);
+                if (keyError != null) {
+                    throw keyError;
+                }
+            }
+        }
     }
 
     /**
@@ -996,29 +1111,42 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
      */
     @Nullable
     private DBException checkKey(@NotNull DBCSession session, @NotNull DBDDataStatementInfo statement) throws DBException {
+        long count = countRows(session, statement, statement.getKeyAttributes());
+        return count > 1 ? createKeyError(DataMessages.controls_resultset_key_not_unique, statement, count) : null;
+    }
+
+    /**
+     * The rows of the statement's table that have the key, below zero when they can't be counted.
+     */
+    private long countRows(
+        @NotNull DBCSession session,
+        @NotNull DBDDataStatementInfo statement,
+        @NotNull List<DBDAttributeValue> key
+    ) throws DBException {
         if (!(statement.getEntity() instanceof DBSDataContainer container)
             || !container.isFeatureSupported(DBSDataContainer.FEATURE_DATA_COUNT)) {
-            return null;
+            return -1;
         }
-        StringJoiner keyColumns = new StringJoiner(", ");
-        for (DBDAttributeValue key : statement.getKeyAttributes()) {
-            keyColumns.add(key.getAttribute().getName());
-        }
-        long count;
         try (
             DBCSession countSession = session.getExecutionContext().openSession(
                 session.getProgressMonitor(), DBCExecutionPurpose.UTIL, "Check the key of the row to change")
         ) {
-            count = container.countData(
+            return container.countData(
                 new AbstractExecutionSource(container, session.getExecutionContext(), this),
-                countSession, new DBDDataFilter(SavedRowCheck.createConstraints(statement.getKeyAttributes())),
+                countSession, new DBDDataFilter(SavedRowCheck.createConstraints(key)),
                 DBSDataContainer.FLAG_NONE);
         }
-        if (count > 1) {
-            return new DBCException(NLS.bind(DataMessages.controls_resultset_key_not_unique,
-                new Object[]{count, statement.getEntity().getName(), keyColumns}));
+    }
+
+    @NotNull
+    private static DBCException createKeyError(@NotNull String message, @NotNull DBDDataStatementInfo statement, long rows) {
+        // With the values: a save may have several rows
+        StringJoiner key = new StringJoiner(", ");
+        for (DBDAttributeValue value : statement.getKeyAttributes()) {
+            key.add(value.getAttribute().getName() + " = " + CommonUtils.truncateString(
+                DBValueFormatting.getDefaultValueDisplayString(value.getValue(), DBDDisplayFormat.UI), MAX_SHOWN_KEY_LENGTH));
         }
-        return null;
+        return new DBCException(NLS.bind(message, new Object[]{rows, statement.getEntity().getName(), key}));
     }
 
     private void processStatementError(@NotNull DBDDataStatementInfo statement, @NotNull DBCSession session, boolean generateScript) {

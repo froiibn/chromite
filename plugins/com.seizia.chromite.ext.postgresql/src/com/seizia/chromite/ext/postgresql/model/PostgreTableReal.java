@@ -59,6 +59,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: supports the attached object options (defect 529, docs/chromite/table-list-ddl.md).
+ * - 2026-12-28 Chromite: tells that an INSTEAD rule replaces changes of rows ({@link #isRowChangeReplaced}; task 1032,
+ *   docs/chromite/swing-grid-editing.md "여러 행을 바꾼 저장").
  */
 public abstract class PostgreTableReal extends PostgreTableBase implements DBPObjectStatistics
 {
@@ -260,6 +262,11 @@ public abstract class PostgreTableReal extends PostgreTableBase implements DBPOb
         throws DBException
     {
         return ruleCache != null ? ruleCache.getAllObjects(monitor, this) : Collections.emptyList();
+    }
+
+    @Override
+    public boolean isRowChangeReplaced(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return getRules(monitor).stream().anyMatch(PostgreRule::isInstead);
     }
 
     @Override

@@ -27,6 +27,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatistics;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.util.List;
 import java.util.Map;
@@ -47,6 +48,8 @@ import java.util.Map;
  *   알아야 한다 (작업 820, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-27 Chromite: {@link ExecuteBatch#takeAppliedStatistics}. 실패한 실행에서 들어가 남은 행을 호출자가 셀 수 있도록
  *   (작업 921, docs/chromite/swing-data-transfer.md "넣은 행의 수")
+ * - 2026-12-28 Chromite: {@link #canRollBackRows}, {@link #isRowChangeReplaced}. 저장 엔진이 드라이버를 모른 채, 한 행의 저장이 여러 행을 바꾸었는지를
+ *   행 수로 보아도 되는지와 되돌릴 수 있는지를 알아야 한다 (작업 1032, docs/chromite/swing-grid-editing.md "여러 행을 바꾼 저장")
  */
 public interface DBSDataManipulator extends DBSDataContainer {
 
@@ -164,5 +167,21 @@ public interface DBSDataManipulator extends DBSDataContainer {
         @NotNull DBCSession session,
         @NotNull DBCExecutionSource source)
         throws DBException;
+
+    /**
+     * Whether a rollback undoes changed rows of the table. Not so for a table whose storage has no transactions in a
+     * database that has them (MySQL MyISAM), and not when it is not known: the rollback of such a table reports no error.
+     */
+    default boolean canRollBackRows(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return true;
+    }
+
+    /**
+     * Whether the server may run other statements in place of one that changes rows of the table (PostgreSQL rules), so that
+     * the count of changed rows is theirs.
+     */
+    default boolean isRowChangeReplaced(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return false;
+    }
 
 }
