@@ -23,6 +23,7 @@ import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPNamedObject2;
+import com.seizia.chromite.model.DBPObjectWithLongId;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -32,6 +33,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 
 import java.sql.SQLException;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -60,6 +62,8 @@ import java.util.Set;
  *   docs/chromite/navigator-refresh-dropped-object.md).
  * - 2026-12-28 Chromite: an object from before the cache was cleared is found by its unique name, which is the key of the cache
  *   (task 986, the same document).
+ * - 2026-12-28 Chromite: {@link #isSameOnServer} asks the server for an object without changing the cache: a save has pending
+ *   changes on the cached object (task 1087, docs/chromite/swing-table-designer.md "저장할 테이블을 서버에 묻기").
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
@@ -134,6 +138,47 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         return object;
     }
 
+
+    /**
+     * Whether the object the server has now under a name is the one that was read: the same id where the objects have one
+     * (SQL Server, PostgreSQL). Elsewhere the server tells nothing that survives an ALTER, so an object that still has all
+     * the given children counts as the same. The cache stays as it is.
+     *
+     * @param object     the object as it was read
+     * @param name       its name on the server, which a pending rename has already changed in the object
+     * @param childNames names of the children it was read with
+     */
+    public boolean isSameOnServer(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OWNER owner,
+        @NotNull OBJECT object,
+        @NotNull String name,
+        @NotNull Collection<String> childNames
+    ) throws DBException {
+        OBJECT current = reloadObject(monitor, owner, null, name);
+        if (current == null) {
+            return false;
+        }
+        if (object instanceof DBPObjectWithLongId oldId && current instanceof DBPObjectWithLongId newId && oldId.getObjectId() != 0) {
+            return oldId.getObjectId() == newId.getObjectId();
+        }
+        Set<String> currentNames = new HashSet<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Read children of '" + name + "'");
+             JDBCStatement dbStat = prepareChildrenStatement(session, owner, current)) {
+            dbStat.executeStatement();
+            try (JDBCResultSet dbResult = dbStat.getResultSet()) {
+                while (dbResult != null && dbResult.next()) {
+                    CHILD child = fetchChild(session, owner, current, dbResult);
+                    if (child != null) {
+                        currentNames.add(child.getName());
+                    }
+                }
+            }
+        } catch (SQLException ex) {
+            throw new DBDatabaseException("Error loading object metadata from database", ex, owner.getDataSource());
+        }
+        return currentNames.containsAll(childNames);
+    }
 
     protected OBJECT reloadObject(@NotNull DBRProgressMonitor monitor, @NotNull OWNER owner, @Nullable OBJECT object, @Nullable String objectName)
         throws DBException

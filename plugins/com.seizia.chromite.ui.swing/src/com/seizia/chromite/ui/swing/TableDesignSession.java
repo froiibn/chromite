@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.model.impl.jdbc.struct.JDBCTable;
 import com.seizia.chromite.ui.swing.design.TableDesignerDriver;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.osgi.util.NLS;
@@ -80,10 +81,12 @@ import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -152,6 +155,9 @@ import java.util.Set;
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@link #isStoppedStatementUnknown}: 롤백한 저장의 문장은 적용되었는지 알 수 없다고 하지 않음
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-28 저장 전 검사가 테이블의 스키마·데이터베이스가 새로 읽혔는지도 보고, 서버의 지금 테이블이 그 테이블인지 물음({@link #checkSaveTarget}).
+ *   옛 부모에게 물어서, 이름이 바뀐 테이블의 옛 이름을 가진 다른 테이블을 바꿀 수 있었다 (작업 1087, docs/chromite/swing-table-designer.md
+ *   "저장할 테이블을 서버에 묻기")
  */
 final class TableDesignSession {
 
@@ -210,6 +216,10 @@ final class TableDesignSession {
      * The table was created by this session and has not been saved yet.
      */
     private boolean newTable;
+    /**
+     * Names on the server of the table and columns with a pending rename: the rename changes the objects at once.
+     */
+    private final Map<DBSObject, String> renamedFrom = new IdentityHashMap<>();
 
     private TableDesignSession(@NotNull DBCExecutionContext executionContext, @NotNull DBSEntity table, boolean newTable,
                                @NotNull DBECommandContext commandContext) throws DBException {
@@ -225,6 +235,7 @@ final class TableDesignSession {
     private void bind(@NotNull DBCExecutionContext executionContext, @NotNull DBSEntity table, @NotNull DBECommandContext commandContext) {
         this.executionContext = executionContext;
         this.commandContext = commandContext;
+        this.renamedFrom.clear();
         this.table = table;
         this.propertySource = new PropertySourceEditable(commandContext, table, table);
         this.propertyFilter = new DataSourcePropertyFilter(table.getDataSource());
@@ -365,9 +376,10 @@ final class TableDesignSession {
     /**
      * Refuses a save when the table is no longer the object the model has: its connection was closed after the changes were
      * made (also a new table, whose changes would run on the closed connection's context), or for a saved table a refresh
-     * of its folder or schema read a new object while changes were pending, or the table was dropped. That old object keeps
-     * the name it was read with, which another object may have now (the table was renamed, another one created), and the
-     * statements name the table by it. A rename of the table itself (Object Explorer, this designer) renames this object.
+     * of its folder, schema, database or connection read new objects while changes were pending, or the table was dropped.
+     * That old object keeps the name it was read with, which another object may have now (the table was renamed, another one
+     * created), and the statements name the table by it. Nobody may have refreshed anything since, so the server is asked
+     * too. A rename of the table itself (Object Explorer, this designer) renames this object.
      */
     void checkSaveTarget(@NotNull DBRProgressMonitor monitor) throws DBException {
         if (!isCurrent()) {
@@ -380,6 +392,42 @@ final class TableDesignSession {
         if (!(table.getParentObject() instanceof DBSObjectContainer container) || container.getChild(monitor, table.getName()) != table) {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_table_replaced, table.getName()));
         }
+        // A replaced schema still gives its own old table: each container has to be the one its own container has
+        for (DBSObject object = table.getParentObject(); object != null; object = object.getParentObject()) {
+            if (object.getParentObject() instanceof DBSObjectContainer parent) {
+                DBSObject current = parent.getChild(monitor, object.getName());
+                if (current != null && current != object) {
+                    throw new DBException(NLS.bind(ToolsMessages.designer_error_table_replaced, table.getName()));
+                }
+            }
+        }
+        if (table instanceof JDBCTable<?, ?> jdbcTable && !isSameOnServer(monitor, jdbcTable)) {
+            throw new DBException(NLS.bind(ToolsMessages.designer_error_table_not_same, getServerName(table)));
+        }
+    }
+
+    private boolean isSameOnServer(@NotNull DBRProgressMonitor monitor, @NotNull JDBCTable<?, ?> jdbcTable) throws DBException {
+        List<String> columnNames = new ArrayList<>();
+        for (DBSEntityAttribute column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
+            if (column.isPersisted()) {
+                columnNames.add(getServerName(column));
+            }
+        }
+        boolean[] same = new boolean[1];
+        // Only reads: after a lost connection it asks again
+        DBExecUtils.tryExecuteRecover(monitor, jdbcTable.getDataSource(), param -> {
+            try {
+                same[0] = jdbcTable.isSameOnServer(monitor, getServerName(table), columnNames);
+            } catch (DBException e) {
+                throw new InvocationTargetException(e);
+            }
+        });
+        return same[0];
+    }
+
+    @NotNull
+    private String getServerName(@NotNull DBSObject object) {
+        return renamedFrom.getOrDefault(object, object.getName());
     }
 
     boolean isNewTable() {
@@ -542,7 +590,9 @@ final class TableDesignSession {
             // The same case rule as a new object's name (the property's transformer)
             Object newName = property.getValueTransformer() == null ? normalized : property.getValueTransformer().transform(object, normalized);
             if (newName instanceof String name && !name.isEmpty() && !name.equals(object.getName())) {
+                String oldName = object.getName();
                 renamer.renameObject(commandContext, object, new HashMap<>(), name);
+                renamedFrom.putIfAbsent(object, oldName);
             }
             return;
         }
@@ -1117,6 +1167,7 @@ final class TableDesignSession {
             // A read with the canceled monitor may be cut short
             String notAppliedScript = generateScript(monitor.isCanceled() ? new VoidProgressMonitor() : monitor, applied);
             commandContext.resetChanges(true);
+            renamedFrom.clear();
             throw new PartialSaveException(appliedScript, notAppliedScript,
                 isStoppedStatementUnknown(), e);
         }
@@ -1194,6 +1245,7 @@ final class TableDesignSession {
      */
     private void readFromDatabase(@NotNull DBRProgressMonitor monitor, boolean isNewObject) throws DBException {
         newTable = false;
+        renamedFrom.clear();
         if (table instanceof DBPStatefulObject statefulObject) {
             try {
                 statefulObject.refreshObjectState(monitor);
@@ -1216,5 +1268,6 @@ final class TableDesignSession {
      */
     void revert() {
         commandContext.resetChanges(true);
+        renamedFrom.clear();
     }
 }

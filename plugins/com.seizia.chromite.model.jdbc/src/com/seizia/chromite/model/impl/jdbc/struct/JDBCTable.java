@@ -36,6 +36,7 @@ import com.seizia.chromite.model.impl.data.ExecuteInsertBatchImpl;
 import com.seizia.chromite.model.impl.jdbc.JDBCSQLDialect;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCStructCache;
+import com.seizia.chromite.model.impl.jdbc.cache.JDBCStructLookupCache;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
 import com.seizia.chromite.model.impl.struct.AbstractTable;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -82,6 +83,8 @@ import java.util.stream.Collectors;
  *   (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 키 값 목록의 앞쪽 키 열도 서버에 있는 열의 이름으로 쌈 (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는
  *   이름")
+ * - 2026-12-28 {@link #isSameOnServer}: 저장할 변경이 있는 테이블이 서버에서도 그 테이블인지 물음 (작업 1087,
+ *   docs/chromite/swing-table-designer.md "저장할 테이블을 서버에 묻기")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -110,6 +113,20 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
     }
 
     public abstract JDBCStructCache<CONTAINER, ? extends DBSEntity, ? extends DBSEntityAttribute> getCache();
+
+    /**
+     * Whether the table the server has now under a name is this one ({@link JDBCStructLookupCache#isSameOnServer}). True when
+     * the tables of this database can't be read one by one.
+     *
+     * @param name        name on the server, which a pending rename has already changed in this object
+     * @param columnNames names on the server of the columns this table was read with
+     */
+    @SuppressWarnings("unchecked")
+    public boolean isSameOnServer(@NotNull DBRProgressMonitor monitor, @NotNull String name, @NotNull Collection<String> columnNames)
+        throws DBException {
+        return !(getCache() instanceof JDBCStructLookupCache<?, ?, ?> cache)
+            || ((JDBCStructLookupCache<CONTAINER, DBSEntity, ?>) cache).isSameOnServer(monitor, getContainer(), this, name, columnNames);
+    }
 
     @NotNull
     @Property(viewable = true, editable = true, valueTransformer = DBObjectNameCaseTransformer.class, order = 1)
