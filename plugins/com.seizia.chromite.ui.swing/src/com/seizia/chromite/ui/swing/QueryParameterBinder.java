@@ -43,6 +43,7 @@ import com.seizia.chromite.model.impl.SimpleTypedObject;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCPreparedStatementImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.RelativeDate;
 import com.seizia.chromite.model.sql.SQLParametersProviderBase;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryParameter;
@@ -151,10 +152,14 @@ import java.util.function.Supplier;
  *   (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  * - 2026-12-28 9999년 뒤의 날짜도 그런 해가 있는 DB에만 보냄: MySQL과 MariaDB는 NULL로 읽었다
  *   (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
+ * - 2026-12-28 상대 날짜({@code yesterday})를 만들 때 한 번 날짜로 바꿈: 결과를 다시 읽거나 자정을 넘겨도 같은 기간이다. 작업에 저장할 때는
+ *   말을 남김 (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
     private static final Log log = Log.getLog(QueryParameterBinder.class);
+    // yyyy-MM-dd
+    private static final int DATE_LENGTH = 10;
 
     /**
      * Values bound to the {@code ?} markers of one rewritten query, in order; kept as the query's data.
@@ -171,8 +176,10 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     ) {
     }
 
-    // Lower-case name -> value as typed
+    // Lower-case name -> value as typed, but for a relative date the date
     private final Map<String, String> values = new LinkedHashMap<>();
+    // Lower-case name -> relative date as typed
+    private final Map<String, String> relativeDates = new LinkedHashMap<>();
     private final Map<String, QueryLibraryParameter> definitions = new LinkedHashMap<>();
     @Nullable
     private final String database;
@@ -199,7 +206,13 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     ) {
         values.forEach((name, value) -> this.values.put(name.toLowerCase(Locale.ROOT), value));
         for (QueryLibraryParameter parameter : definitions) {
-            this.definitions.put(parameter.getName().toLowerCase(Locale.ROOT), parameter.copy());
+            String key = parameter.getName().toLowerCase(Locale.ROOT);
+            this.definitions.put(key, parameter.copy());
+            String value = this.values.get(key);
+            if (parameter.isDate() && RelativeDate.isRelative(value)) {
+                this.relativeDates.put(key, value);
+                this.values.put(key, RelativeDate.resolve(value));
+            }
         }
         this.database = database;
         this.schema = schema;
@@ -378,7 +391,17 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
         }
         QueryLibraryParameter definition = definitions.get(key);
         Object value = definition != null ? definition.toJdbcValue(values.get(key)) : CommonUtils.nullIfEmpty(values.get(key));
-        return value == null ? "" : toSql(dataSource, value); //$NON-NLS-1$
+        if (value == null) {
+            return ""; //$NON-NLS-1$
+        }
+        String sql = toSql(dataSource, value);
+        String relativeDate = relativeDates.get(key);
+        if (relativeDate == null) {
+            return sql;
+        }
+        String date = values.get(key).substring(0, DATE_LENGTH);
+        // SQLite with a date class: its number is no date that a run could replace. No value, so that the task fails and says so
+        return sql.contains(date) ? sql.replace(date, RelativeDate.getMark(relativeDate)) : null;
     }
 
     /**

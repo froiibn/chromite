@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.sql.RelativeDate;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -63,6 +64,8 @@ import java.util.Map;
  *   (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
  * - 2026-12-28 9999년 뒤의 연도를 부호 없이 쓰고 읽음: {@code 12026-01-01}을 날짜가 아니라고 했고, 달력과 SQL 글자가 서버가 읽지 못하는
  *   {@code +12026-01-01}을 썼다 (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
+ * - 2026-12-28 날짜 대신 {@code yesterday}, {@code first day of last month}를 받음: 예약과 저장한 값이 돌 때마다 그날의 기간을 읽게 함
+ *   (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
  */
 final class QueryLibraryParameter {
 
@@ -191,6 +194,13 @@ final class QueryLibraryParameter {
         this.type = type;
     }
 
+    /**
+     * Whether the values are dates, so that {@link RelativeDate} is one too.
+     */
+    boolean isDate() {
+        return type == Type.DATE || type == Type.DATETIME;
+    }
+
     @Nullable
     String getDefaultValue() {
         return defaultValue;
@@ -284,7 +294,7 @@ final class QueryLibraryParameter {
         if (CommonUtils.isEmpty(value)) {
             return null;
         }
-        String text = value.trim();
+        String text = isDate() ? RelativeDate.resolve(value.trim()) : value.trim();
         return switch (type) {
             case NUMBER -> {
                 BigDecimal number;

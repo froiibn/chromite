@@ -533,6 +533,13 @@ public class ToolsMessages extends NLS {
     public static String param_dialog_hint_number;
     public static String param_dialog_hint_date;
     public static String param_dialog_hint_datetime;
+    public static String param_day_today;
+    public static String param_day_yesterday;
+    public static String param_day_days_ago;
+    public static String param_day_this_month_first;
+    public static String param_day_last_month_first;
+    public static String param_day_last_month_last;
+    public static String param_day_this_year_first;
     public static String param_dialog_loading;
     public static String param_dialog_error_values;
     public static String param_dialog_error_shared_transaction;
