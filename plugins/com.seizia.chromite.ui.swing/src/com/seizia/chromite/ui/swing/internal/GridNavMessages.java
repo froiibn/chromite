@@ -47,6 +47,7 @@ public class GridNavMessages extends NLS {
     public static String gridnav_no_referencing;
     public static String gridnav_reading_links;
     public static String gridnav_select_rows;
+    public static String gridnav_no_related;
     public static String gridnav_action_navigate;
     public static String gridnav_action_read_again;
     public static String gridnav_title_referenced;

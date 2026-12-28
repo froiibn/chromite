@@ -56,6 +56,7 @@ import java.util.function.Consumer;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-grid-navigation.md "참조 패널")
+ * - 2026-12-29 고른 행의 키에 모두 NULL이 있으면 읽지 않고 문구를 보임 (작업 1178, 같은 문서 "NULL이 있는 키")
  */
 final class ResultSetReferencesPanel extends JPanel {
 
@@ -216,19 +217,25 @@ final class ResultSetReferencesPanel extends JPanel {
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 ResultSetGrid.Fetched[] result = new ResultSetGrid.Fetched[1];
+                boolean related = true;
                 Throwable error = null;
                 try {
                     DBDReferenceNavigation navigation = ResultSetReferences.resolve(monitor, link.association(), link.referencing(),
                         selected.model(), selected.rows());
-                    DBSDataContainer target = (DBSDataContainer) navigation.getTargetEntity();
-                    ResultSetGridReceiver receiver = new ResultSetGridReceiver(target, fetched -> result[0] = fetched);
-                    ResultSetViewerPanel.readData(monitor, context, target, receiver, navigation.getTargetFilter(), 0,
-                        segmentSize > 0 ? segmentSize : -1, this);
+                    if (navigation == null) {
+                        related = false;
+                    } else {
+                        DBSDataContainer target = (DBSDataContainer) navigation.getTargetEntity();
+                        ResultSetGridReceiver receiver = new ResultSetGridReceiver(target, fetched -> result[0] = fetched);
+                        ResultSetViewerPanel.readData(monitor, context, target, receiver, navigation.getTargetFilter(), 0,
+                            segmentSize > 0 ? segmentSize : -1, this);
+                    }
                 } catch (Throwable e) {
                     error = e;
                 }
+                boolean hasRelated = related;
                 Throwable readError = error;
-                SwingUtilities.invokeLater(() -> showResult(number, result[0], readError));
+                SwingUtilities.invokeLater(() -> showResult(number, hasRelated, result[0], readError));
                 return Status.OK_STATUS;
             }
         }.schedule();
@@ -249,11 +256,15 @@ final class ResultSetReferencesPanel extends JPanel {
         scheduleRefresh();
     }
 
-    private void showResult(int number, @Nullable ResultSetGrid.Fetched fetched, @Nullable Throwable error) {
+    private void showResult(int number, boolean related, @Nullable ResultSetGrid.Fetched fetched, @Nullable Throwable error) {
         if (number != readNumber || !isDisplayable()) {
             if (fetched != null) {
                 ResultSetViewerPanel.releaseContents(fetched.source().cellValues());
             }
+            return;
+        }
+        if (!related) {
+            showMessage(GridNavMessages.gridnav_no_related);
             return;
         }
         if (error != null || fetched == null) {

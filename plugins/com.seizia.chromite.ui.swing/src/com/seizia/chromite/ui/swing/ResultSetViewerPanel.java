@@ -272,6 +272,8 @@ import java.util.function.Consumer;
  * - 2026-12-28 16진수로 편집과 파일로 저장을 이진 값이 든 칸이면 어느 열에서나 쓰고, 그 칸에는 파일을 바이트로 불러옴: 형식 없는
  *   SQLite 열에는 16진수로 편집이 없었고 불러온 이진 파일이 글자로 풀려 저장되었다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
  * - 2026-12-28 가상 열 식의 미리 보기가 표가 갖고 있지 않은 값을 NULL이 아니라 오류로 봄 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-29 키가 NULL인 행에서 외래 키를 따라가면 결과를 바꾸지 않고 상태 줄에 까닭을 보임 (작업 1178, docs/chromite/swing-grid-navigation.md
+ *   "NULL이 있는 키")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -2742,10 +2744,10 @@ final class ResultSetViewerPanel extends JPanel {
 
     /**
      * A read job body (job thread): reads the rows, giving what was read to {@code received}, and returns the EDT work
-     * that shows them.
+     * that shows them. Null: rows with NULL in the key of a foreign key have no related rows, nothing was read.
      */
     private interface ReadTask {
-        @NotNull
+        @Nullable
         Consumer<ResultSetGrid.Fetched> run(@NotNull DBRProgressMonitor monitor, @NotNull Consumer<ResultSetGrid.Fetched> received) throws Exception;
     }
 
@@ -2776,7 +2778,7 @@ final class ResultSetViewerPanel extends JPanel {
     private static final class ReadOutcome {
         @Nullable
         volatile ResultSetGrid.Fetched read;
-        // The EDT work that shows the rows; null if the read failed
+        // The EDT work that shows the rows; null if the read failed or there was nothing to read (ReadTask)
         @Nullable
         volatile Consumer<ResultSetGrid.Fetched> show;
         @Nullable
@@ -2837,6 +2839,8 @@ final class ResultSetViewerPanel extends JPanel {
         }
         if (shown) {
             show.accept(read);
+        } else if (show == null) {
+            statusMessage = GridNavMessages.gridnav_no_related;
         }
         updateStatus();
     }
@@ -3204,6 +3208,9 @@ final class ResultSetViewerPanel extends JPanel {
         long segmentSize = fetched.source().segmentSize();
         startRead("Navigate foreign key", context, (monitor, received) -> {
             DBDReferenceNavigation navigation = ResultSetReferences.resolve(monitor, association, referencing, selected.model(), selected.rows());
+            if (navigation == null) {
+                return null;
+            }
             DBSDataContainer target = (DBSDataContainer) navigation.getTargetEntity();
             ResultSetGridReceiver receiver = new ResultSetGridReceiver(target, received);
             readData(monitor, context, target, receiver, navigation.getTargetFilter(), 0, segmentSize > 0 ? segmentSize : -1, this);

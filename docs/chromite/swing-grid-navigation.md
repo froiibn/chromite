@@ -80,6 +80,15 @@ SWT: `ResultSetViewer.navigateAssociation`·`navigateReference`(기준 커밋 `2
   새로 따라가면 앞으로 갈 기록은 지운다(브라우저와 같음). 기록의 LOB 값은 뷰어를 닫거나 기록에서 지울 때 놓아 준다.
   상태 줄에 지금 테이블과 따라온 키("→ public.customers (fk_orders_customer)", 거꾸로 따라왔으면 ←)를 보인다. 열 배치는 테이블마다 처음부터다.
 
+#### NULL이 있는 키 (2026-12-29, 작업 1178)
+
+- 증상(26.4.4까지): 키 열에 NULL이 있는 행에서 따라가면 필터가 `IS NULL`이 되어, NULL을 받는 고유 키에서는 관계없는 행이 보였다(`u`가 NULL인 행에서 `WHERE u IS NULL`, `(5, NULL)`에서 `b = 5 AND d IS NULL`).
+  여러 행을 고르면 그 행들이 맞는 행 사이에 섞였다. 참조되는 행, 참조하는 행, 참조 패널, 가상 외래 키가 모두 같았다. 기본 키를 가리키는 외래 키는 조건에 맞는 행이 없어 빈 결과가 나왔다.
+- 규칙: 외래 키는 키 열에 모두 값이 있는 행만 잇는다. 여러 열 가운데 하나라도 NULL이면 서버가 검사하지 않고(MATCH SIMPLE), PostgreSQL의 MATCH FULL은 모두 NULL인 것만 받으므로 결과가 같다.
+- 고침: `DBDReferenceUtils`가 키에 NULL이 있는 행을 필터에서 뺀다. 남은 행이 없으면 대상을 주지 않고, 화면은 서버에 묻지 않는다. 따라가기는 지금 결과를 그대로 두고 상태 줄에, 참조 패널은 패널 안에
+  "관련 행 없음: 키가 NULL입니다."를 보인다.
+- 저장하지 않은 값은 화면에 보이는 값으로 본다. 칸을 NULL로 바꾸면 관련 행이 없고, NULL에 값을 넣으면 그 값의 행으로 간다. 따라갈 곳이 없으면 변경을 버리겠다고 답했어도 버리지 않는다(버리는 것은 다른 결과로 떠날 때다).
+
 ### 참조 패널 (B-R7)
 
 SWT: `ReferencesPanel`, `ReferencesResultsContainer`.
@@ -389,3 +398,5 @@ SWT: `GoToErrorAction`, `ErrorPresentation`.
   `chromite/defect-489-record-view-align`, 위 "텍스트 보기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1172(`chromite/task-1172-fk-column-pairs`): 참조되는 행·참조하는 행이 외래 키 자신의 열 짝을 씀. 키의 열을 다른 순서로 가리키는 외래 키에서 다른 행을 열었다([generic-keys.md](generic-keys.md) "외래 키의 참조 열").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 외래 키 따라가기, 참조 패널
+- 2026-12-29 작업 1178(`chromite/task-1178-null-foreign-key`): 키에 NULL이 있는 행은 외래 키로 아무 행과도 이어지지 않음(위 "NULL이 있는 키"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 참조되는 행·참조하는 행, 참조 패널, 가상 외래 키 따라가기
