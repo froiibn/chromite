@@ -91,6 +91,8 @@ import java.util.*;
  *   docs/chromite/schema-compare.md "ALTER TABLE이 없는 대상의 키")
  * - 2026-12-28 Chromite: 키의 열은 드라이버가 준 이름 그대로 먼저 찾음. 언제나 따옴표를 벗겨, 이름이 따옴표째 {@code "v"}인 열 대신 열
  *   {@code v}가 키가 되거나 그 열이 빠졌다 (작업 964, docs/chromite/generic-keys.md)
+ * - 2026-12-29 Chromite: {@link #getConstraintIndexNames} 추가: 제약이 만든 인덱스를 Schema Compare가 인덱스로 보지 않게 함 (작업 1097,
+ *   docs/chromite/schema-compare.md "H2가 제약 조건으로 만든 인덱스")
  */
 public class GenericMetaModel {
 
@@ -1057,6 +1059,16 @@ public class GenericMetaModel {
      */
     public boolean isKeyIndex(@NotNull GenericTableIndex index) {
         return false;
+    }
+
+    /**
+     * The names of the indexes that the database made for constraints of the table, those of foreign keys too. For databases
+     * that list the constraints apart from these indexes and give the two different names: such an index can't be dropped, and
+     * making the constraint makes it again.
+     */
+    @NotNull
+    public Set<String> getConstraintIndexNames(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableBase table) throws DBException {
+        return Set.of();
     }
 
     public boolean isView(@NotNull String tableType) {

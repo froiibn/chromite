@@ -19,6 +19,7 @@ package com.seizia.chromite.tools.compare.schema;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericProcedure;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
+import com.seizia.chromite.ext.generic.model.GenericTableBase;
 import com.seizia.chromite.ext.generic.model.GenericTableIndex;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
@@ -250,6 +251,8 @@ import java.util.stream.Stream;
  *   docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  * - 2026-12-29 CHECK 제약 조건의 차이를 보임({@link #compareCheckConstraints}). 전에는 SQLite끼리만 비교하고 그 말이 없었다 (작업 1154,
  *   docs/chromite/schema-compare.md "CHECK 제약 조건")
+ * - 2026-12-29 H2가 제약으로 만든 인덱스를 인덱스로 보지 않음({@link #getConstraintIndexNames}): 끝까지 "대상에만 있음"으로 남았다 (작업 1097,
+ *   docs/chromite/schema-compare.md "H2가 제약 조건으로 만든 인덱스")
  */
 public final class SchemaComparer {
 
@@ -851,7 +854,7 @@ public final class SchemaComparer {
             item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
         } else {
             // The names a user gave them, which index hints use: matched by name only, so a renamed index is a difference
-            compareIndexes(item, getViewIndexes(monitor, sourceView), getViewIndexes(monitor, targetView),
+            compareIndexes(item, getViewIndexes(monitor, sourceView), getViewIndexes(monitor, targetView), Set.of(),
                 List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT)), true);
         }
         compareDescription(item, sourceView, targetView);
@@ -2327,14 +2330,18 @@ public final class SchemaComparer {
 
     /**
      * The table's indexes without those of its primary key and unique constraints (they are created with the key), whether
-     * they have the key's name or one of the database's ({@link #isKeyIndex}).
+     * they have the key's name or one of the database's ({@link #isKeyIndex}, {@link #getConstraintIndexNames}).
+     *
+     * @param sameDialect also without those the database made for foreign keys. Another database gets them: it may make none
      */
     @NotNull
     static List<DBSTableIndex> getIndexes(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSEntity table,
-        @NotNull DBSTable rdbTable
+        @NotNull DBSTable rdbTable,
+        boolean sameDialect
     ) throws DBException {
+        Set<String> madeNames = getConstraintIndexNames(monitor, table);
         Set<String> constraintNames = new HashSet<>();
         for (DBSEntityConstraint constraint : CommonUtils.safeCollection(table.getConstraints(monitor))) {
             if (!(constraint instanceof DBSTableIndex)) {
@@ -2345,11 +2352,20 @@ public final class SchemaComparer {
         Collection<? extends DBSTableIndex> all = rdbTable.getIndexes(monitor);
         for (DBSTableIndex index : CommonUtils.safeCollection(all)) {
             if (!index.isPrimary() && !DBUtils.isHiddenObject(index) && !constraintNames.contains(index.getName().toLowerCase(Locale.ROOT))
-                && !isKeyIndex(index)) {
+                && !isKeyIndex(index) && !(madeNames.contains(index.getName()) && (sameDialect || index.isUnique()))) {
                 indexes.add(index);
             }
         }
         return indexes;
+    }
+
+    /**
+     * The indexes that the database made for constraints and names in its own way (H2 {@code PRIMARY_KEY_5}).
+     */
+    @NotNull
+    private static Set<String> getConstraintIndexNames(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        return table instanceof GenericTableBase genericTable
+            ? genericTable.getDataSource().getMetaModel().getConstraintIndexNames(monitor, genericTable) : Set.of();
     }
 
     /**
@@ -2550,8 +2566,8 @@ public final class SchemaComparer {
         @NotNull DBSTable sourceRdb,
         @NotNull DBSTable targetRdb
     ) throws DBException {
-        List<DBSTableIndex> sourceIndexes = getIndexes(monitor, sourceTable, sourceRdb);
-        List<DBSTableIndex> targetIndexes = getIndexes(monitor, targetTable, targetRdb);
+        List<DBSTableIndex> sourceIndexes = getIndexes(monitor, sourceTable, sourceRdb, sameDialect);
+        List<DBSTableIndex> targetIndexes = getIndexes(monitor, targetTable, targetRdb, sameDialect);
         Map<DBSTableIndex, String> signatures = new IdentityHashMap<>();
         for (DBSTableIndex index : sourceIndexes) {
             signatures.put(index, getIndexSignature(index, true));
@@ -2559,7 +2575,7 @@ public final class SchemaComparer {
         for (DBSTableIndex index : targetIndexes) {
             signatures.put(index, getIndexSignature(index, false));
         }
-        compareIndexes(item, sourceIndexes, targetIndexes,
+        compareIndexes(item, sourceIndexes, targetIndexes, getConstraintIndexNames(monitor, targetTable),
             List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT), signatures::get), false);
     }
 
@@ -2573,6 +2589,7 @@ public final class SchemaComparer {
         @NotNull SchemaCompareItem item,
         @NotNull List<DBSTableIndex> sourceIndexes,
         @NotNull List<DBSTableIndex> targetIndexes,
+        @NotNull Set<String> madeInTarget,
         @NotNull List<Function<DBSTableIndex, String>> keys,
         boolean compareType
     ) throws DBException {
@@ -2586,6 +2603,10 @@ public final class SchemaComparer {
                 continue;
             }
             if (sourceIndex == null) {
+                if (madeInTarget.contains(targetIndex.getName())) {
+                    // The one of a foreign key. It goes with the key
+                    continue;
+                }
                 item.addChild(new SchemaCompareItem(SchemaCompareItem.Kind.INDEX, targetIndex.getName(),
                     SchemaCompareItem.Status.ONLY_IN_TARGET, null, targetIndex));
                 continue;

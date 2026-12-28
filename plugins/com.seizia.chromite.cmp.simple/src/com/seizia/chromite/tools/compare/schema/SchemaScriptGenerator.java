@@ -1393,7 +1393,7 @@ public final class SchemaScriptGenerator {
      */
     private void createTableObjects(@NotNull DBSEntity sourceTable, @NotNull String qualifiedName) throws DBException {
         if (sourceTable instanceof DBSTable sourceRdb) {
-            for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb)) {
+            for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb, result.isSameDialect())) {
                 noteDescription(index, addTableIndex(qualifiedName, sourceTable, index));
             }
             for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, sourceRdb)) {
