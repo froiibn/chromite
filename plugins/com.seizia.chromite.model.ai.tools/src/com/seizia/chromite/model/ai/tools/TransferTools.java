@@ -60,6 +60,7 @@ import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.sql.Connection;
@@ -147,6 +148,8 @@ import java.util.Set;
  *   docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
  * - 2026-12-28 {@code copyTable}이 MySQL과 MariaDB의 기하를 SQL Server의 {@code geometry}·{@code geography} 열로 옮김 (작업 1108, docs/chromite/ai-agent.md
  *   "SQL Server의 기하 열")
+ * - 2026-12-28 {@code exportData}와 {@code importCsv}가 틀린 인자를 묻기 전에 거절함({@link #checkExport}) (작업 1110, docs/chromite/ai-agent.md
+ *   "묻기 전에 거절하는 인자")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -184,18 +187,13 @@ public class TransferTools extends AgentTool
         DBPDataSourceContainer container = requireConnection(context);
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         DbFamily family = DbFamily.of(container);
-        String format = AgentArgs.getString(args, "fileFormat") == null ? "csv" : AgentArgs.getString(args, "fileFormat").toLowerCase(Locale.ROOT);
-        if (!format.equals("csv") && !format.equals("json") && !format.equals("xlsx")) {
-            throw new AIToolArgumentException("Argument 'fileFormat' must be csv, json or xlsx");
-        }
+        checkExport(dataSource, args);
+        String format = exportFormat(args);
         Path file = outputFile(args);
         int maxRows = maxRows(args);
         String delimiter = AgentArgs.getString(args, "delimiter") == null ? "," : AgentArgs.getString(args, "delimiter");
         String sqlArg = AgentArgs.getString(args, "sql");
         String table = AgentArgs.getString(args, "table");
-        if ((sqlArg == null) == (table == null)) {
-            throw new AIToolArgumentException("Pass either 'sql' or 'table'");
-        }
         long[] written = new long[1];
         CellCuts cuts = new CellCuts();
         FileTime oldTime = lastModified(file);
@@ -203,7 +201,6 @@ public class TransferTools extends AgentTool
             AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
                 String sql = sqlArg != null ? AgentSqlClassifier.stripTrailingDelimiter(dataSource, sqlArg)
                     : "SELECT * FROM " + AgentNames.resolve(connection, family, table).quoted(dataSource);
-                QueryTools.requireReadOnly(dataSource, sql, "exportData");
                 try (Statement statement = connection.createStatement()) {
                     statement.setMaxRows(maxRows + 1);
                     statement.setFetchSize(1000);
@@ -263,6 +260,34 @@ public class TransferTools extends AgentTool
             // size is informational
         }
         return json;
+    }
+
+    @NotNull
+    private static String exportFormat(@NotNull Map<String, Object> args) {
+        String format = AgentArgs.getString(args, "fileFormat");
+        return format == null ? "csv" : format.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * What an export refuses for the text of its arguments alone, before the user is asked and again when it runs. Not
+     * whether the file or its folder exists ({@link #outputFile}): the model wrote the path, and Windows signs in to the
+     * host of a network path to look, which must not happen before the user agreed. The refusal would also tell the model
+     * which files exist.
+     *
+     * @param dataSource null while the connection is not connected: the dialect is needed to read the statement
+     */
+    private static void checkExport(@Nullable DBPDataSource dataSource, @NotNull Map<String, Object> args) throws AIToolArgumentException {
+        if (!List.of("csv", "json", "xlsx").contains(exportFormat(args))) {
+            throw new AIToolArgumentException("Argument 'fileFormat' must be csv, json or xlsx");
+        }
+        absoluteFile(args);
+        String sql = AgentArgs.getString(args, "sql");
+        if ((sql == null) == (AgentArgs.getString(args, "table") == null)) {
+            throw new AIToolArgumentException("Pass either 'sql' or 'table'");
+        }
+        if (sql != null && dataSource != null) {
+            QueryTools.requireReadOnly(dataSource, AgentSqlClassifier.stripTrailingDelimiter(dataSource, sql), "exportData");
+        }
     }
 
     @Nullable
@@ -468,19 +493,42 @@ public class TransferTools extends AgentTool
     // ------------------------------------------------------------------ import
 
     @NotNull
-    private static JsonElement importCsv(@NotNull AIToolCallContext context, @NotNull Map<String, Object> args) throws DBException {
-        DBPDataSourceContainer container = requireConnection(context);
-        DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
-        DbFamily family = DbFamily.of(container);
-        Path file = Path.of(AgentArgs.require(args, "file"));
-        if (!file.isAbsolute() || !Files.isRegularFile(file)) {
+    private static Path importFile(@NotNull Map<String, Object> args) throws AIToolArgumentException {
+        Path file = absoluteFile(args);
+        if (!Files.isRegularFile(file)) {
             throw new AIToolArgumentException("Argument 'file' must be the absolute path of an existing CSV file");
         }
+        return file;
+    }
+
+    @NotNull
+    private static Charset importEncoding(@NotNull Map<String, Object> args) throws AIToolArgumentException {
+        String encoding = AgentArgs.getString(args, "encoding");
+        try {
+            return encoding == null ? StandardCharsets.UTF_8 : Charset.forName(encoding);
+        } catch (IllegalArgumentException e) {
+            throw new AIToolArgumentException("Argument 'encoding' names no character set known here: " + encoding +
+                " (known are UTF-8, UTF-16LE, windows-1252, EUC-KR and others)");
+        }
+    }
+
+    @NotNull
+    private static String importDelimiter(@NotNull Map<String, Object> args) throws AIToolArgumentException {
         String delimiter = AgentArgs.getString(args, "delimiter") == null ? "," : AgentArgs.getString(args, "delimiter");
         if (delimiter.length() != 1) {
             throw new AIToolArgumentException("Argument 'delimiter' must be one character");
         }
-        Charset charset = Charset.forName(AgentArgs.getString(args, "encoding") == null ? "UTF-8" : AgentArgs.getString(args, "encoding"));
+        return delimiter;
+    }
+
+    @NotNull
+    private static JsonElement importCsv(@NotNull AIToolCallContext context, @NotNull Map<String, Object> args) throws DBException {
+        DBPDataSourceContainer container = requireConnection(context);
+        DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
+        DbFamily family = DbFamily.of(container);
+        Path file = importFile(args);
+        String delimiter = importDelimiter(args);
+        Charset charset = importEncoding(args);
         int maxRows = maxRows(args);
         List<List<String>> records;
         try (BufferedReader reader = Files.newBufferedReader(file, charset)) {
@@ -927,12 +975,26 @@ public class TransferTools extends AgentTool
 
     // ------------------------------------------------------------------ helpers
 
+    /**
+     * The path of the call, judged by its text: this does not touch the file system.
+     */
     @NotNull
-    private static Path outputFile(@NotNull Map<String, Object> args) throws AIToolArgumentException {
-        Path file = Path.of(AgentArgs.require(args, "file"));
+    private static Path absoluteFile(@NotNull Map<String, Object> args) throws AIToolArgumentException {
+        Path file;
+        try {
+            file = Path.of(AgentArgs.require(args, "file"));
+        } catch (InvalidPathException e) {
+            throw new AIToolArgumentException("Argument 'file' is not a valid path: " + e.getMessage());
+        }
         if (!file.isAbsolute()) {
             throw new AIToolArgumentException("Argument 'file' must be an absolute path");
         }
+        return file;
+    }
+
+    @NotNull
+    private static Path outputFile(@NotNull Map<String, Object> args) throws AIToolArgumentException {
+        Path file = absoluteFile(args);
         if (Files.exists(file) && !AgentArgs.getBoolean(args, "overwrite", false)) {
             throw new AIToolArgumentException("File " + file + " exists; pass overwrite=true to replace it");
         }
@@ -946,7 +1008,8 @@ public class TransferTools extends AgentTool
         return Math.max(1, Math.min(MAX_ROWS, AgentArgs.getInt(args, AgentLimits.PARAM_LIMIT, DEFAULT_MAX_ROWS)));
     }
 
-    // The class is the tool's: the classifier only refuses what a shared session does not take, before the question (classify)
+    // The class is the tool's: the classifier only refuses, before the question, what a shared session does not take and what
+    // the arguments alone show to be wrong (classify)
     @NotNull
     @Override
     public AIToolAccess getHighestAccess(@NotNull AIFunctionDescriptor tool) {
@@ -958,7 +1021,13 @@ public class TransferTools extends AgentTool
     public AIToolAccess classify(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         String toolId = context.getTool().getId();
         DBPDataSourceContainer source = null;
-        if (toolId.equals("exportData")) {
+        if (toolId.equals("importCsv")) {
+            // Not whether the file exists: see checkExport
+            absoluteFile(arguments);
+            importDelimiter(arguments);
+            importEncoding(arguments);
+        } else if (toolId.equals("exportData")) {
+            checkExport(context.getDataSource(), arguments);
             source = context.getConnection();
         } else if (toolId.equals("copyTable")) {
             String sourceName = AgentArgs.getString(arguments, "sourceConnection");

@@ -105,6 +105,8 @@ import java.util.TreeMap;
  *   (작업 1028, docs/chromite/offset-seconds.md)
  * - 2026-12-28 insertRows·updateRows가 서버가 말없이 바꿔 저장한 값을 거절함({@link MySQLWriteCheck}, {@link AgentValues#checkTextLength}): strict가
  *   아닌 MySQL·MariaDB에서 잘린 글과 999.99가 된 수를 성공이라고 답했다 (작업 1067, docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
+ * - 2026-12-28 {@code insertRows}, {@code updateRows}, {@code deleteRows}가 형식이 틀린 인자를 묻기 전에 거절함({@link #getPreview}) (작업 1110, docs/chromite/ai-agent.md
+ *   "묻기 전에 거절하는 인자")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -507,9 +509,6 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             int rowNumber = 0;
             for (JsonElement r : rows) {
                 rowNumber++;
-                if (!r.isJsonObject()) {
-                    throw new AIToolArgumentException("Each row must be a JSON object of column: value");
-                }
                 checkTextLengths(r.getAsJsonObject(), columns, rowNumber);
             }
             int count = 0;
@@ -621,10 +620,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
     ) throws DBException {
         String table = AgentArgs.require(args, "table");
         JsonArray keys = keysArgument(args);
-        JsonElement valuesArg = delete ? null : AgentArgs.getJson(args, "values");
-        if (!delete && (valuesArg == null || !valuesArg.isJsonObject() || valuesArg.getAsJsonObject().isEmpty())) {
-            throw new AIToolArgumentException("Argument 'values' must be a JSON object of column: new value");
-        }
+        JsonElement valuesArg = delete ? null : valuesArgument(args);
         int changed = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.ATOMIC, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String quoted = name.quoted(dataSource);
@@ -934,7 +930,21 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         if (rows.getAsJsonArray().size() > 10_000) {
             throw new AIToolArgumentException("At most 10000 rows per call; use importCsv for more");
         }
+        for (JsonElement row : rows.getAsJsonArray()) {
+            if (!row.isJsonObject()) {
+                throw new AIToolArgumentException("Each row must be a JSON object of column: value");
+            }
+        }
         return rows.getAsJsonArray();
+    }
+
+    @NotNull
+    private static JsonElement valuesArgument(@NotNull Map<String, Object> args) throws AIToolArgumentException {
+        JsonElement values = AgentArgs.getJson(args, "values");
+        if (values == null || !values.isJsonObject() || values.getAsJsonObject().isEmpty()) {
+            throw new AIToolArgumentException("Argument 'values' must be a JSON object of column: new value");
+        }
+        return values;
     }
 
     @NotNull
@@ -961,8 +971,17 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
 
     @Nullable
     @Override
-    public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
+    public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         String toolId = context.getTool().getId();
+        // Arguments that the call would refuse are refused before the question
+        if (toolId.equals("insertRows")) {
+            rowsArgument(arguments);
+        } else if (toolId.equals("updateRows") || toolId.equals("deleteRows")) {
+            keysArgument(arguments);
+            if (toolId.equals("updateRows")) {
+                valuesArgument(arguments);
+            }
+        }
         String table = AgentArgs.getString(arguments, "table");
         return switch (toolId) {
             case "insertRows" -> "INSERT INTO " + table + " rows: " + arguments.get("rows");

@@ -526,9 +526,9 @@ public class QueryTools extends AgentTool
         // keep them even in the read-only call's transaction (app change #93)
         boolean unsafe = check != null && AgentSqlClassifier.foreignStatementWord(dataSource, sql) != null;
         if (unsafe) {
-            json.addProperty("serverNote", "Not checked on the server: the text holds a word (COMMIT, ROLLBACK, BEGIN, SAVE, " +
-                "EXEC, NOEXEC, PARSEONLY) with which the check itself could run or keep statements. Validate one plain statement " +
-                "at a time.");
+            json.addProperty("serverNote", "Not checked on the server: the text holds a second statement or a word (COMMIT, " +
+                "ROLLBACK, BEGIN, SAVE, EXEC, NOEXEC, PARSEONLY) with which the check itself could run or keep statements. " +
+                "Validate one plain statement at a time.");
         }
         if (check != null && !unsafe && mayHoldAnother(family, sql)) {
             unsafe = true;
