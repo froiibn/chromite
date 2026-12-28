@@ -28,6 +28,7 @@ import com.seizia.chromite.model.impl.sql.BaseInsertMethod;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
+import com.seizia.chromite.model.struct.DBSAttributeValueGuard;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBStructUtils;
@@ -145,6 +146,12 @@ public class ExecuteInsertBatchImpl extends ExecuteBatchImpl {
             }
         }
         return paramIndex;
+    }
+
+    @NotNull
+    @Override
+    protected DBSAttributeValueGuard.NullUse getNullUse() {
+        return DBSAttributeValueGuard.NullUse.LEFT_OUT;
     }
 
     @Override

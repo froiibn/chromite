@@ -16,8 +16,10 @@
  */
 package com.seizia.chromite.model.struct;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
 
 /**
  * A column whose server may store another value than the one it is given, without an error.
@@ -27,11 +29,36 @@ import com.seizia.chromite.model.exec.DBCException;
  *
  * 변경 이력:
  * - 2026-12-27 만듦 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
+ * - 2026-12-28 쓰는 세션을 아는 확인을 따로 받음({@link #getSessionGuard}): MySQL이 무엇을 저장하는지는 세션의 설정에도 달려 있다 (작업 1091, 같은 문서
+ *   "sql_mode에 달린 값")
  */
 public interface DBSAttributeValueGuard {
+
+    /**
+     * What a statement does with a value that is NULL.
+     */
+    enum NullUse {
+        /** An INSERT without the column: the server puts its default there */
+        LEFT_OUT,
+        /** An INSERT that sends the NULL */
+        INSERTED,
+        /** An UPDATE that sends the NULL */
+        UPDATED
+    }
 
     /**
      * @throws DBCException when the server would store another value
      */
     void checkWrittenValue(@Nullable Object value) throws DBCException;
+
+    /**
+     * Asked once for each batch.
+     *
+     * @param session writes the values of the batch, also usable to ask the server for its settings
+     * @return the check for the values of this batch
+     */
+    @NotNull
+    default DBSAttributeValueGuard getSessionGuard(@NotNull DBCSession session, @NotNull NullUse nullUse) {
+        return this;
+    }
 }

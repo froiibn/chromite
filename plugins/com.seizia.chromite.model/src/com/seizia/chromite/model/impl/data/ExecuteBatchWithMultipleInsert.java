@@ -27,6 +27,7 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
+import com.seizia.chromite.model.struct.DBSAttributeValueGuard;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import org.jkiss.utils.CommonUtils;
@@ -71,6 +72,12 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
         super(attributes, keysReceiver, reuseStatement, session, source, table, false);
         this.source = source;
         this.table = table;
+    }
+
+    @NotNull
+    @Override
+    protected DBSAttributeValueGuard.NullUse getNullUse() {
+        return DBSAttributeValueGuard.NullUse.INSERTED;
     }
 
     @Override

@@ -30,6 +30,7 @@ import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.gis.GisAttribute;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
@@ -50,6 +51,7 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.ResultSet;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -83,6 +85,8 @@ import java.util.Map;
  * - 2026-12-28 숫자 열에 넣는 숫자가 아닌 글자도 거절함: 그런 서버는 앞의 숫자만 저장한다 (작업 952, 같은 문서 "숫자 뒤에 남는 글자")
  * - 2026-12-28 다른 형식의 열도 바꿔 저장될 값을 거절함({@link MySQLValueCheck}). 거절하기 전에 열의 형식이 그대로인지 서버에 물음: 열을
  *   넓힌 뒤에도 전에 연 그리드가 거절했다 (작업 1081, 같은 문서 "MySQL·MariaDB가 바꿔 저장하는 값")
+ * - 2026-12-28 세션의 sql_mode에 달린 값도 거절함({@link MySQLSessionValueCheck}): 달력에 없는 날짜, NOT NULL 열의 NULL (작업 1091, 같은 문서
+ *   "sql_mode에 달린 값")
  * - 2026-12-28 기원전 날짜를 거절함: 서기 날짜로 저장되었다 (작업 968, docs/chromite/bc-dates.md "다른 달력의 날짜")
  */
 public class MySQLTableColumn
@@ -284,6 +288,19 @@ public class MySQLTableColumn
         if (refusal != null && !isTypeChanged()) {
             throw refusal;
         }
+    }
+
+    @NotNull
+    @Override
+    public DBSAttributeValueGuard getSessionGuard(@NotNull DBCSession session, @NotNull NullUse nullUse) {
+        return new MySQLSessionValueCheck(this, session, nullUse);
+    }
+
+    /**
+     * Whether a session without the strict sql_mode may store another date. The answer needs its sql_mode.
+     */
+    boolean isDateChanged(@NotNull Object value, @NotNull Collection<String> modes) {
+        return fullTypeName != null && getValueCheck(fullTypeName).isDateChanged(value, modes);
     }
 
     @Nullable
