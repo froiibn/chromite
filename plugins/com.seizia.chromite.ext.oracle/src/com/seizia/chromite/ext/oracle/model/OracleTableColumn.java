@@ -78,6 +78,9 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: the full type name has the digits of TIMESTAMP(n) and of both INTERVAL types, and is read with them
  *   ({@link #getTypeWithDigits}). They stand inside the name, so a copy got TIMESTAMP(6) and INTERVAL DAY TO SECOND(0) and lost
  *   the rest of the fraction without a word (task 1143, docs/chromite/swing-data-transfer.md "Oracle의 자릿수가 이름 안에 있는 형식").
+ * - 2026-12-29 Chromite: {@link #setTypeName} sets the data type of a schema's type too. A new column had its name only, and Schema
+ *   Compare left out tables with XMLTYPE, SDO_GEOMETRY or an object type as "type not in the target" (task 1152,
+ *   docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식").
  */
 public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBSTypedObjectExt3, DBPHiddenObject, DBPNamedObject2, DBSTypedObjectExt4<OracleDataType>, DBPObjectWithLazyDescription, DBSDescriptionEditable,
@@ -278,6 +281,13 @@ public class OracleTableColumn extends JDBCTableColumn<OracleTableBase> implemen
         if (getDataSource().resolveDataType(new VoidProgressMonitor(), typeName) == null) {
             throw new DBException("Bad data type name " + typeName);
         }
+    }
+
+    @Override
+    public void setTypeName(@NotNull String typeName) throws DBException {
+        super.setTypeName(typeName);
+        // The generic code knows the built-in types only
+        this.type = getDataSource().resolveDataType(new VoidProgressMonitor(), typeName);
     }
 
     @Nullable

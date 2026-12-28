@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.oracle.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.oracle.model.OracleConstants;
 import com.seizia.chromite.ext.oracle.model.OracleDataType;
 import com.seizia.chromite.ext.oracle.model.OracleTableBase;
 import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
@@ -30,10 +31,12 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.edit.prop.DBECommandComposite;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
@@ -41,6 +44,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Oracle table column manager
@@ -56,11 +60,22 @@ import java.util.Map;
  *   적혀 ORA-30670·ORA-30665로 실패했다 (docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  * - 2026-12-29 자릿수가 이름 안에 있는 형식(TIMESTAMP(n), INTERVAL)은 열이 만든 선언을 씀({@link OracleTableColumn#getTypeWithDigits}).
  *   전에는 저장된 INTERVAL 열만 자릿수를 썼다 (작업 1143, docs/chromite/swing-data-transfer.md "Oracle의 자릿수가 이름 안에 있는 형식")
+ * - 2026-12-29 LOB과 스키마에 속한 형식의 열을 MODIFY할 때 바뀌지 않은 형식은 적지 않음. Oracle이 NOT NULL이나 기본값만 바꾸는 문장도
+ *   거절했다 (작업 1152, docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식")
  */
 public class OracleTableColumnManager extends SQLTableColumnManager<OracleTableColumn, OracleTableBase>
     implements DBEObjectRenamer<OracleTableColumn> {
 
+    // Besides the types of a schema (XMLTYPE, object types)
+    private static final Set<String> TYPES_REFUSED_IN_MODIFY = Set.of("CLOB", "NCLOB", "BLOB", OracleConstants.TYPE_NAME_BFILE); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
     protected final ColumnModifier<OracleTableColumn> OracleDataTypeModifier = (monitor, column, sql, command) -> {
+        if (column.isPersisted() && command instanceof DBECommandComposite<?, ?> change && !change.hasProperty("fullTypeName") && //$NON-NLS-1$
+            (column.getTypeName().indexOf(SQLConstants.STRUCT_SEPARATOR) > 0 || TYPES_REFUSED_IN_MODIFY.contains(column.getTypeName()))
+        ) {
+            // MODIFY takes the type a column has for other types only (ORA-22859, ORA-22296), and doesn't need it
+            return;
+        }
         String typeWithDigits = column.getTypeWithDigits();
         if (typeWithDigits != null) {
             sql.append(' ').append(typeWithDigits);

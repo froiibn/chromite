@@ -129,6 +129,8 @@ import java.util.Set;
  *   added spaces (task 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
  * - 2026-12-28 Chromite: MySQL YEAR is NUMBER(4), TIMESTAMP refused its values. JSON has no length: the server refuses every one
  *   (ORA-03077) (task 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
+ * - 2026-12-29 Chromite: a type of a schema gets no length ({@link #getColumnTypeModifiers}). SYS.XMLTYPE(2000) and
+ *   SYS.ANYDATA(3752) were refused, ORA-03060 (task 1152, docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -692,6 +694,11 @@ public class OracleSQLDialect extends JDBCSQLDialect
 
     @Override
     public String getColumnTypeModifiers(@NotNull DBPDataSource dataSource, @NotNull DBSTypedObject column, @NotNull String typeName, @NotNull DBPDataKind dataKind) {
+        if (typeName.indexOf(SQLConstants.STRUCT_SEPARATOR) > 0) {
+            // A type of a schema (SYS.XMLTYPE, MDSYS.SDO_GEOMETRY, object types): the length that the catalog gives is that of the
+            // stored value, and Oracle refuses SYS.XMLTYPE(2000)
+            return "";
+        }
         Integer scale;
         switch (typeName) {
             case OracleConstants.TYPE_NUMBER:
