@@ -73,6 +73,8 @@ import java.util.TimeZone;
  * - 2026-12-28 Chromite: tells the java.util dates that may stand for a time they can't have ({@link #isMovedTime})
  *   (task 983, docs/chromite/missing-times.md).
  * - 2026-12-28 Chromite: {@link #toLocalDateTime} keeps all digits of a time of day (task 1001, docs/chromite/exact-times.md).
+ * - 2026-12-28 Chromite: {@link #toTimestamp} takes a day that java.util.Date does not have in UTC. It became another instant
+ *   (task 1028, docs/chromite/offset-seconds.md).
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -92,6 +94,7 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     private static final long MOVED_DAYS_START = -12_219_400_000_000L;
     private static final long MOVED_DAYS_END = -12_218_300_000_000L;
     private static final int SKIPPED_DAYS = 10;
+    private static final LocalDate FIRST_SKIPPED_DAY = LocalDate.of(1582, 10, 5);
     private static final long DAY = 86_400_000L;
 
     private String pattern;
@@ -297,6 +300,11 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
      */
     @NotNull
     public static Timestamp toTimestamp(@NotNull OffsetDateTime dateTime) {
+        LocalDate day = dateTime.toLocalDate();
+        if (!day.isBefore(FIRST_SKIPPED_DAY) && day.isBefore(FIRST_SKIPPED_DAY.plusDays(SKIPPED_DAYS))) {
+            // 1582-10-14 12:00 -14:00 is 10-15 in UTC, which the calendar has
+            dateTime = dateTime.withOffsetSameInstant(ZoneOffset.UTC);
+        }
         Calendar utc = new GregorianCalendar(TimeZone.getTimeZone(ZoneOffset.UTC));
         utc.clear();
         // Year 0 and below are the years BC

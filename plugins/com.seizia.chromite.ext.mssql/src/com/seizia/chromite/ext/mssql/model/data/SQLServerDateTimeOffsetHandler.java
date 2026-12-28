@@ -36,6 +36,7 @@ import org.jkiss.utils.BeanUtils;
 import java.sql.Timestamp;
 import java.text.ParseException;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
@@ -59,6 +60,8 @@ import java.time.format.DateTimeFormatter;
  *   docs/chromite/date-input.md).
  * - 2026-12-28 Chromite: a value before 1582 is read with the date that the server has. It was shown days later, and a copy
  *   stored that (task 948, docs/chromite/offset-seconds.md).
+ * - 2026-12-28 Chromite: the offset is added to the date that the server has, not in the calendar of java.util.Date:
+ *   1582-10-05 08:00 +09:00 was shown and copied as 10-15 (task 1028, docs/chromite/offset-seconds.md).
  */
 public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
     private static final Log log = Log.getLog(JDBCStringValueHandler.class);
@@ -91,8 +94,9 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
                     log.debug("Extracted timestamp is null");
                     return null;
                 }
-                // The driver makes the Timestamp in the calendar of java.util.Date
-                return DateTimeDataFormatter.toOffsetDateTime(timestamp, offset * 60_000);
+                // The driver gives the server's date in UTC to the calendar of java.util.Date, which has other days before and
+                // after it than the server
+                return DateTimeDataFormatter.toOffsetDateTime(timestamp, 0).withOffsetSameInstant(ZoneOffset.ofTotalSeconds(offset * 60));
             } catch (Throwable e) {
                 log.debug("error extracting datetimeoffset timestamp", e);
             }
