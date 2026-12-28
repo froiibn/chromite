@@ -58,6 +58,8 @@ import java.util.Date;
  * - 2026-12-28 Chromite: a typed text without an offset is one of the zone that the options show timestamps in (task 941,
  *   docs/chromite/date-input.md).
  * - 2026-12-28 Chromite: a wrapped NULL is NULL, it was refused (task 980, docs/chromite/swing-data-transfer.md "기하 값").
+ * - 2026-12-28 Chromite: a text as servers write it, 2026-06-01 10:20:30.1234567 +03:00, is read; it was refused (task 974,
+ *   docs/chromite/date-input.md).
  */
 public abstract class TemporalAccessorValueHandler extends BaseValueHandler implements DBDValueHandlerConfigurable {
 
@@ -100,7 +102,9 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
             } catch (ParseException e) {
                 // Try to parse with standard date/time formats
                 try {
-                    return ZonedDateTime.parse((CharSequence) object);
+                    // Servers write 2026-06-01 10:20:30.1234567 +03:00
+                    return ZonedDateTime.parse(
+                        isZonedType(type) ? strValue.trim().replaceFirst(" ", "T").replaceFirst(" (?=[+-])", "") : strValue);
                 } catch (Exception e1) {
                     log.debug("Can't parse string value [" + strValue + "] to date/time value", e);
                     return object;

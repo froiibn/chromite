@@ -304,7 +304,8 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             return value;
         }
         String exact = value instanceof LocalDateTime wallTime ? SERVER_TEXT_FORMAT.format(wallTime) : value.toString();
-        return exact + text.substring(exact.length());
+        // A text without seconds is shorter
+        return text.length() > exact.length() ? exact + text.substring(exact.length()) : exact;
     }
 
     /**

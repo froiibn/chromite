@@ -74,11 +74,12 @@ import java.util.TimeZone;
  * - 2026-12-28 JVM 시간대에 없는 시각(서머타임이 건너뛴 02:30)을 UTC 달력으로 묶음({@link #bindMissingTime}) (작업 983,
  *   docs/chromite/missing-times.md)
  * - 2026-12-28 드라이버가 다른 날로 보내는 시간대가 있는 값은 보내지 않음 (작업 1034, docs/chromite/bc-dates.md "드라이버가 읽지 못하는 날짜")
+ * - 2026-12-28 리터럴에 소수 초 아홉 자리를 씀. TIMESTAMP(9)의 값이 여섯 자리로 잘렸다 (작업 974, docs/chromite/date-input.md)
  * - 2026-12-28 없는 날짜의 글을 서버에 보내 거절하게 함. java.sql의 valueOf는 2월 30일을 3월 2일로 읽는다 (작업 941, docs/chromite/date-input.md)
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
-    private static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_FORMAT = ThreadLocal.withInitial(() -> new ExtendedDateFormat("'TIMESTAMP '''yyyy-MM-dd HH:mm:ss.ffffff''"));
+    private static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_FORMAT = ThreadLocal.withInitial(() -> new ExtendedDateFormat("'TIMESTAMP '''yyyy-MM-dd HH:mm:ss.fffffffff''"));
     private static final ThreadLocal<SimpleDateFormat> DEFAULT_DATE_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("'DATE '''yyyy-MM-dd''"));
     private static final ThreadLocal<SimpleDateFormat> DEFAULT_TIME_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("'TIME '''HH:mm:ss.SSS''"));
 
