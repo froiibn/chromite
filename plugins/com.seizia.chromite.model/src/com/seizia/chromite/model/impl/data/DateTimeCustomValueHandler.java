@@ -31,10 +31,16 @@ import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.impl.data.formatters.DefaultDataFormatter;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.model.struct.DBStructUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.Types;
 import java.text.ParseException;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.Date;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -43,11 +49,14 @@ import java.util.regex.Pattern;
  * 설계: a text that the display pattern does not read goes to the server as it is. The server reads more formats (now, infinity,
  * ISO dates), and refuses what is no date. Two kinds of text don't go there, because servers read another date into them: a
  * day and a month as numbers if the pattern has the day or the month first, and a time of day without a date, which SQL Server
- * puts on 1900-01-01 and MySQL reads as year, month and day.
+ * puts on 1900-01-01 and MySQL reads as year, month and day. A typed text without an offset does not go there for a column of
+ * instants either: every server has another zone for it ({@link InstantReader}).
  *
  * 변경 이력:
  * - 2026-12-28 Chromite: 앱이 형식 밖의 글을 스스로 읽지 않음({@code new Date(String)}). 27/12/2026이 2028년 3월 12일로 저장되었다
  *   (작업 941, docs/chromite/date-input.md)
+ * - 2026-12-28 Chromite: 순간을 담는 열에 입력한 시간대 없는 글을 앱이 정한 시간대로 읽음. 서버마다 다른 순간이 되었다 (작업 977, 같은 문서
+ *   "순간을 담는 열")
  */
 public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler implements DBDValueHandlerConfigurable {
 
@@ -94,6 +103,10 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
                 // Do not use formatter for native format
                 return object;
             }
+            OffsetDateTime instant = validateValue ? readTypedInstant(type, strValue) : null;
+            if (instant != null) {
+                return instant;
+            }
 
             try {
                 DBDDataFormatter dateFormatter = getFormatter(type);
@@ -107,6 +120,46 @@ public abstract class DateTimeCustomValueHandler extends DateTimeValueHandler im
             //log.warn("Unrecognized type '" + object.getClass().getName() + "' - can't convert to date/time value");
             return super.getValueFromObject(session, type, object, copy, validateValue);
         }
+    }
+
+    /**
+     * The instant of a typed text without an offset, null if the text or the column has none.
+     */
+    @Nullable
+    protected OffsetDateTime readTypedInstant(@NotNull DBSTypedObject type, @NotNull String text) throws DBCException {
+        return InstantReader.readTyped(text, type, getFormatter(type), getTypedZone(type), this::toInstant);
+    }
+
+    /**
+     * The instant that the column shows as this wall time in the zone, null if the zone skips it. With the offset of java.time, as in
+     * the OffsetDateTime of a driver: java.util.Date has others before 1900.
+     */
+    @Nullable
+    public OffsetDateTime toInstant(@NotNull LocalDateTime wallTime, @NotNull ZoneId zone) {
+        return InstantReader.toInstant(wallTime, zone) == null ? null : wallTime.atZone(zone).toOffsetDateTime();
+    }
+
+    /**
+     * The time zone of a typed text without an offset: the one that the column is shown in, so that a time means what the cell
+     * shows. A type that keeps an offset is shown with it, there it is the app's zone.
+     *
+     * @return null if the text goes into the column as it is: the column holds no instants, or the server tells the zone
+     */
+    @Nullable
+    protected ZoneId getTypedZone(@NotNull DBSTypedObject type) {
+        return isInstant(type) ? InstantReader.getShownZone(getFormatter(type)) : null;
+    }
+
+    /**
+     * Whether a column holds instants that are shown with the offset of each value or in the app's zone. Some types are shown in the
+     * zone of the session (TIMESTAMP WITH LOCAL TIME ZONE of Exasol) or of the column (DateTime('UTC') of ClickHouse): there the
+     * server reads a text without an offset as the time that the cell shows.
+     */
+    protected boolean isInstant(@NotNull DBSTypedObject type) {
+        String name = CommonUtils.notEmpty(type.getTypeName()).toLowerCase(Locale.ENGLISH);
+        return DBStructUtils.isTimestampWithTimeZone(type)
+            && (name.startsWith("timestamp") || name.equals("datetimeoffset"))
+            && !name.contains("local time zone");
     }
 
     /**

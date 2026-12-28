@@ -38,6 +38,7 @@ import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.time.ExtendedDateFormat;
 
@@ -76,6 +77,8 @@ import java.util.TimeZone;
  * - 2026-12-28 드라이버가 다른 날로 보내는 시간대가 있는 값은 보내지 않음 (작업 1034, docs/chromite/bc-dates.md "드라이버가 읽지 못하는 날짜")
  * - 2026-12-28 리터럴에 소수 초 아홉 자리를 씀. TIMESTAMP(9)의 값이 여섯 자리로 잘렸다 (작업 974, docs/chromite/date-input.md)
  * - 2026-12-28 없는 날짜의 글을 서버에 보내 거절하게 함. java.sql의 valueOf는 2월 30일을 3월 2일로 읽는다 (작업 941, docs/chromite/date-input.md)
+ * - 2026-12-28 서머타임이 건너뛴 시각을 WITH LOCAL TIME ZONE 열에 입력하면 거절함. 한 시간 뒤가 되었다 (작업 977, docs/chromite/date-input.md
+ *   "순간을 담는 열")
  */
 public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
 
@@ -145,6 +148,12 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
             return DateTimeDataFormatter.toTimestamp(dateTime);
         }
         return value;
+    }
+
+    @Override
+    protected boolean isInstant(@NotNull DBSTypedObject type) {
+        // The values of WITH LOCAL TIME ZONE are shown in the app's zone, not in the session's
+        return DBStructUtils.isTimestampWithTimeZone(type);
     }
 
     @NotNull
@@ -234,13 +243,6 @@ public class OracleTimestampValueHandler extends JDBCDateTimeValueHandler {
         } catch (SQLException e) {
             throw new DBCException(ModelMessages.model_jdbc_exception_could_not_bind_statement_parameter, e);
         }
-    }
-
-    @NotNull
-    @Override
-    protected Object getMissingTimeValue(@NotNull DBSTypedObject type, @NotNull LocalDateTime dateTime, boolean typed) {
-        // In a column of instants a typed 02:30 becomes 03:30, but a day that Oracle does not have is refused as in the others
-        return super.getMissingTimeValue(type, dateTime, typed && OracleTimestampConverter.isOracleDate(dateTime, type.getTypeID()));
     }
 
     /**

@@ -31,10 +31,12 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.data.formatters.DefaultDataFormatter;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.model.struct.DBStructUtils;
 
 import java.sql.Timestamp;
 import java.text.ParseException;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAccessor;
@@ -57,6 +59,8 @@ import java.util.Date;
  *   docs/chromite/swing-data-transfer.md "값이 될 수 없는 것").
  * - 2026-12-28 Chromite: a typed text without an offset is one of the zone that the options show timestamps in (task 941,
  *   docs/chromite/date-input.md).
+ * - 2026-12-28 Chromite: also one in the form of a server (2026-06-01T10:20:30), and without such a zone in the options it is one of
+ *   the app's zone. It was refused (task 977, docs/chromite/date-input.md "순간을 담는 열").
  * - 2026-12-28 Chromite: a wrapped NULL is NULL, it was refused (task 980, docs/chromite/swing-data-transfer.md "기하 값").
  * - 2026-12-28 Chromite: a text as servers write it, 2026-06-01 10:20:30.1234567 +03:00, is read; it was refused (task 974,
  *   docs/chromite/date-input.md).
@@ -93,12 +97,12 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
             return object;
         } else if (object instanceof String) {
             String strValue = (String)object;
+            OffsetDateTime instant = validateValue ? InstantReader.readTyped(strValue, type, getFormatter(type), getTypedZone(type), InstantReader::toInstant) : null;
+            if (instant != null) {
+                return instant;
+            }
             try {
-                boolean zonedType = isZonedType(type);
-                DBDDataFormatter dateFormatter = getFormatter(type);
-                Object value = dateFormatter.parseValue(strValue, zonedType ? ZonedDateTime.class : LocalDateTime.class);
-                // Only what the user types is a text of the shown zone; a value without a zone is shown as it is
-                return validateValue && zonedType && dateFormatter instanceof DateTimeDataFormatter zoned ? zoned.toInstantInZone(value) : value;
+                return getFormatter(type).parseValue(strValue, isZonedType(type) ? ZonedDateTime.class : LocalDateTime.class);
             } catch (ParseException e) {
                 // Try to parse with standard date/time formats
                 try {
@@ -118,6 +122,18 @@ public abstract class TemporalAccessorValueHandler extends BaseValueHandler impl
         } else {
             throw DBValueFormatting.getNotBoundError(object, type);
         }
+    }
+
+    /**
+     * The time zone of a typed text without an offset: the one that the column is shown in, so that a time means what the cell
+     * shows. A type that keeps an offset is shown with it, there it is the app's zone.
+     *
+     * @return null if the text goes into the column as it is: the column holds no instants, or the server tells the zone
+     */
+    @Nullable
+    protected ZoneId getTypedZone(@NotNull DBSTypedObject type) {
+        return isZonedType(type) && DBStructUtils.isTimestampWithTimeZone(type) ?
+            InstantReader.getShownZone(getFormatter(type)) : null;
     }
 
     @NotNull
