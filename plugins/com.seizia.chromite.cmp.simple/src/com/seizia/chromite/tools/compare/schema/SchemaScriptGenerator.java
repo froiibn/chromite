@@ -275,6 +275,8 @@ import java.util.regex.Pattern;
  *   (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  * - 2026-12-28 다른 종류의 DB의 생성 열은 보통 열로 만들고 원본의 식을 주석으로 씀: SQLite와 PostgreSQL의 생성 열이 대상에서 IDENTITY나
  *   AUTO_INCREMENT가 되었고, 다른 DB의 것은 말없이 보통 열이 되었다 (작업 1030, docs/chromite/schema-compare.md "생성 열과 다른 종류의 DB")
+ * - 2026-12-28 다른 종류의 DB에 기본 키 열을 NOT NULL로 쓰고, NULL을 받던 SQLite 키 열이면 주석을 씀: NULL인 키 열은 대상이 거절했다
+ *   (작업 1044, docs/chromite/schema-compare.md "SQLite의 NULL을 받는 키 열")
  */
 public final class SchemaScriptGenerator {
 
@@ -1406,7 +1408,8 @@ public final class SchemaScriptGenerator {
                 typed2.setPrecision(sourceColumn.getPrecision());
                 typed2.setScale(sourceColumn.getScale());
             }
-            typed2.setRequired(sourceColumn.isRequired());
+            typed2.setRequired(isRequired(sourceColumn));
+            noteNullInKey(table, sourceColumn, notes);
         }
         defineCollation(column, table, sourceColumn, notes);
         String defaultValue = getTargetDefault(table, sourceColumn, notes);
@@ -1530,6 +1533,26 @@ public final class SchemaScriptGenerator {
                     properties.setPropertyValue(monitor, column, optionProperty, option.getValue());
                 }
             }
+        }
+    }
+
+    /**
+     * Whether the target column is NOT NULL: like the source's, and for another database type each column of the primary key.
+     */
+    private boolean isRequired(@NotNull DBSEntityAttribute sourceColumn) throws DBException {
+        return sourceColumn.isRequired() || !result.isSameDialect() && SchemaComparer.isPrimaryKeyColumn(monitor, sourceColumn);
+    }
+
+    /**
+     * Says that the target refuses rows the source can have: those with NULL in a key column.
+     */
+    private void noteNullInKey(
+        @NotNull DBSEntity table,
+        @NotNull DBSEntityAttribute sourceColumn,
+        @NotNull List<DBEPersistAction> notes
+    ) throws DBException {
+        if (!result.isSameDialect() && SchemaComparer.isNullInKey(monitor, sourceColumn)) {
+            notes.add(comment(NLS.bind(SchemaCompareMessages.script_key_column_null, table.getName() + "." + sourceColumn.getName()))); //$NON-NLS-1$
         }
     }
 
@@ -1693,8 +1716,9 @@ public final class SchemaScriptGenerator {
                 }
                 case COLLATION -> changeCollation(properties, sourceColumn, targetColumn, notes);
                 case NULLABLE -> {
-                    setProperty(properties, targetColumn, PROP_REQUIRED, sourceColumn.isRequired());
+                    setProperty(properties, targetColumn, PROP_REQUIRED, isRequired(sourceColumn));
                     changedClauses.add(CLAUSE_NOT_NULL);
+                    noteNullInKey(targetColumn.getParentObject(), sourceColumn, notes);
                 }
                 case DEFAULT -> {
                     String defaultValue = getTargetDefault(targetColumn.getParentObject(), sourceColumn, notes);

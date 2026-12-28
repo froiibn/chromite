@@ -70,6 +70,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_default_not_copied;
     public static String script_auto_generated_not_set;
     public static String script_column_computed;
+    public static String script_key_column_null;
     public static String script_type_not_found;
     public static String script_type_not_found_table;
     public static String script_type_not_found_object;

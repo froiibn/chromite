@@ -1317,6 +1317,18 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: SQLite에서 PostgreSQL·SQL Server·MySQL·Oracle로(기본 키, 여러 열의 기본 키가 있는 WITHOUT ROWID, UNIQUE 둘, 인덱스, 외래 키) 스크립트를 실행하고 다시 비교했다. PostgreSQL은 차이가 남지 않는다.
   나머지 셋은 길이가 없는 문자 열(`nvarchar(MAX)`, `LONGTEXT`, `CLOB`)에 UNIQUE와 인덱스를 만들지 못한다. 다른 원본과 SQLite끼리의 결과는 고치기 전과 같다.
 
+### SQLite의 NULL을 받는 키 열 (2026-12-28, 작업 1044)
+
+- 증상: SQLite의 `id INTEGER PRIMARY KEY`(NOT NULL을 쓰지 않음)가 다른 종류의 DB로 가는 스크립트에서 NULL 열이 되었다. PostgreSQL과 SQL Server는 NULL인 IDENTITY 열을 거절해 테이블이 만들어지지 않았고,
+  MySQL은 AUTO_INCREMENT를 붙이지 못했다. 이미 있는 테이블과 비교하면 키 열의 NOT NULL을 없애는 문장이 나왔다.
+- 원인: SQLite는 NOT NULL을 쓰지 않은 키 열을 NULL이라고 알려 준다. 다른 DB의 키 열은 늘 NOT NULL이다.
+- 고침: 다른 종류의 DB와는 기본 키의 모든 열을 NOT NULL로 비교하고 쓴다(`SchemaComparer.isPrimaryKeyColumn`).
+- 주석: SQLite는 rowid가 아닌 키(`code TEXT PRIMARY KEY`, 여러 열의 키)에 실제로 NULL을 받는다. 대상은 그런 행을 거부하므로 열마다 주석을 쓴다(`isNullInKey`). rowid인 키는 NULL을 담지 않고
+  따로 인덱스가 없어, 키의 인덱스가 있는지로 가른다.
+- 남은 것: `id INTEGER PRIMARY KEY UNIQUE`처럼 rowid인 키에 UNIQUE를 또 쓰면 인덱스가 생겨, NULL을 담지 않는데도 주석이 나온다. SQLite끼리의 비교는 전과 같다.
+- 확인: SQLite에서 PostgreSQL·SQL Server·MySQL·Oracle로 rowid인 키, rowid가 아닌 키, 두 열의 키를 새 테이블, 키가 있는 테이블, 키가 없는 테이블에 비교해 스크립트를 실행했다. 거절된 문장이 없고, 새 테이블은
+  다시 비교해도 NULL 차이가 없다. 거꾸로 이 넷에서 SQLite로는, NULL을 받는 키만 차이로 남는다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1609,3 +1621,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(자동 생성 열, 기본값).
 - 2026-12-28 작업 1039(`chromite/task-1039-key-indexes`): SQLite가 키로 만든 인덱스를 대상과 상관없이 키로 읽음(위 "SQLite가 키로 만든 인덱스"). `cmp.simple`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite와 다른 종류의 DB 사이의 스키마 비교.
+- 2026-12-28 작업 1044(`chromite/task-1044-key-not-null`): 다른 종류의 DB와는 기본 키 열을 NOT NULL로 비교하고 씀(위 "SQLite의 NULL을 받는 키 열"). `cmp.simple`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(기본 키가 있는 테이블).
