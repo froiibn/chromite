@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPNamedObject;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
 import org.jkiss.utils.CommonUtils;
@@ -42,6 +43,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -63,6 +65,8 @@ import java.util.stream.Stream;
  *   ({@link #getContentWidth}): 데이터 형식 칸 편집기가 "char(80)"처럼 앞을 가렸다(앱 변경 #78, docs/chromite/swing-table-designer.md "열 폭과 편집기")
  * - 2026-12-15 PK 확인란은 기본 키를 지금 만들 수 있을 때만 편집({@code TableDesignSession.canChangePrimaryKey}): ALTER TABLE이 없는
  *   DB(SQLite)의 저장된 테이블에서는 키를 보이기만 함(앱 변경 395, P07)
+ * - 2026-12-28 개체를 디자이너의 이름으로 보임: 저장하지 않은 새 이름은 모델에 없음 (작업 1127,
+ *   docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  */
 final class DesignerTable extends JTable {
 
@@ -104,11 +108,16 @@ final class DesignerTable extends JTable {
     }
 
     private final BindingModel model;
+    private final Function<DBSObject, String> names;
     private final DefaultTableCellRenderer textRenderer = new TextRenderer();
 
-    DesignerTable(@NotNull BindingModel model) {
+    /**
+     * @param names the name an object is shown with
+     */
+    DesignerTable(@NotNull BindingModel model, @NotNull Function<DBSObject, String> names) {
         super(model);
         this.model = model;
+        this.names = names;
         setRowHeight(UIScale.scale(ROW_HEIGHT));
         setShowVerticalLines(true);
         setShowHorizontalLines(false);
@@ -251,18 +260,29 @@ final class DesignerTable extends JTable {
      * Display text of a property value, as the Properties window shows it.
      */
     @NotNull
-    static String formatValue(@Nullable Object value) {
+    private String formatValue(@Nullable Object value) {
+        return formatValue(value, names);
+    }
+
+    @NotNull
+    private static String formatValue(@Nullable Object value, @NotNull Function<DBSObject, String> names) {
         if (value == null) {
             return "";
+        }
+        if (value instanceof DBSEntityAttributeRef reference && reference.getAttribute() != null) {
+            return CommonUtils.notEmpty(names.apply(reference.getAttribute()));
+        }
+        if (value instanceof DBSObject object) {
+            return CommonUtils.notEmpty(names.apply(object));
         }
         if (value instanceof DBPNamedObject namedObject) {
             return CommonUtils.notEmpty(namedObject.getName());
         }
         if (value instanceof Object[] array) {
-            return Stream.of(array).map(DesignerTable::formatValue).collect(Collectors.joining(", ")); //$NON-NLS-1$
+            return Stream.of(array).map(item -> formatValue(item, names)).collect(Collectors.joining(", ")); //$NON-NLS-1$
         }
         if (value instanceof Collection<?> collection) {
-            return collection.stream().map(DesignerTable::formatValue).collect(Collectors.joining(", ")); //$NON-NLS-1$
+            return collection.stream().map(item -> formatValue(item, names)).collect(Collectors.joining(", ")); //$NON-NLS-1$
         }
         return CommonUtils.notEmpty(DBValueFormatting.getDefaultValueDisplayString(value, DBDDisplayFormat.UI));
     }
@@ -550,6 +570,6 @@ final class DesignerTable extends JTable {
      * An edit that leaves the shown text as it was is not a change (the text editor returns a string for numbers).
      */
     private static boolean sameValue(@Nullable Object oldValue, @Nullable Object newValue) {
-        return oldValue == newValue || formatValue(oldValue).equals(formatValue(newValue));
+        return oldValue == newValue || formatValue(oldValue, DBSObject::getName).equals(formatValue(newValue, DBSObject::getName));
     }
 }

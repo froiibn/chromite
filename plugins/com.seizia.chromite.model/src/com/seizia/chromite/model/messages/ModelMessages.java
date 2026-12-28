@@ -51,6 +51,8 @@ import org.eclipse.osgi.util.NLS;
  *   문구 추가 (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-28 트랜잭션이 끝난 뒤 수동 커밋으로 되돌리지 못했을 때의 글(model_jdbc_exception_manual_commit_lost) 추가
  *   (작업 978, docs/chromite/transactions.md "입력한 BEGIN이 끝난 뒤의 수동 커밋")
+ * - 2026-12-28 새 이름과 함께 저장할 수 없는 변경의 글(error_save_old_name, error_save_rename_first, error_save_temporary_name) 추가
+ *   (작업 1127, docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
@@ -58,6 +60,9 @@ public class ModelMessages extends NLS {
     public static String error_not_connected_to_database;
     public static String error_save_connection_lost;
     public static String error_save_manual_commit;
+    public static String error_save_old_name;
+    public static String error_save_rename_first;
+    public static String error_save_temporary_name;
     public static String error_commit_unanswered;
     public static String error_default_database_not_found;
     public static String error_default_schema_not_found;

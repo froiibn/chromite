@@ -42,12 +42,14 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.data.SQLBatchResultStatement;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 
 import java.sql.Time;
 import java.time.LocalDateTime;
@@ -137,6 +139,8 @@ import java.util.function.UnaryOperator;
  *   (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 만든 문장을 정하지 못한 배치 결과는 열을 묶지 않음({@code DBExecUtils.bindAttributes}가 드라이버의 테이블 이름만으로는
  *   묶지 않는다) (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ * - 2026-12-28 편집할 결과와 함께 테이블의 열 전체를 넘김: 저장할 때 열의 이름이 다른 열의 것이 되었는지 결과의 열만으로는 모른다
+ *   (작업 1127, docs/chromite/swing-grid-editing.md "읽은 뒤 바뀐 열")
  * - 2026-12-28 읽지 못한 칸을 글이 아니라 {@link ResultSetGrid.ErrorCell}로 둠 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetGridReceiver implements DBDDataReceiver {
@@ -367,7 +371,7 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
         if (segmentBindings != null) {
             // The next rows of a result: its columns are bound already, and its viewer keeps the edit model
             computeVirtualColumns();
-            deliver(session.getExecutionContext(), null, null, false, null);
+            deliver(session.getExecutionContext(), null, null, false, null, List.of());
             return;
         }
         Throwable bindError = null;
@@ -390,13 +394,26 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
             || ResultSetEditModel.appliesEditing(context, bindings, unreadableColumns, lobColumns, bindError);
         // ENUM columns edit through a combo box; reading their values may query the type catalog, so here in the job
         String[][] enumValues = readOnlyReason == null ? ResultSetEnumValues.read(session.getProgressMonitor(), bindings) : null;
-        deliver(context, readOnlyReason == null ? context : null, readOnlyReason, editingApplies, enumValues);
+        List<DBSEntityAttribute> tableColumns = readOnlyReason == null ? readTableColumns(session.getProgressMonitor()) : List.of();
+        deliver(context, readOnlyReason == null ? context : null, readOnlyReason, editingApplies, enumValues, tableColumns);
+    }
+
+    @NotNull
+    private List<DBSEntityAttribute> readTableColumns(@NotNull DBRProgressMonitor monitor) {
+        DBSEntity table = DBExecUtils.detectSingleSourceTable(bindings);
+        try {
+            List<? extends DBSEntityAttribute> columns = table == null ? null : table.getAttributes(monitor);
+            return columns == null ? List.of() : List.copyOf(columns);
+        } catch (DBException e) {
+            log.debug("Can't read the columns of " + table.getName(), e);
+            return List.of();
+        }
     }
 
     @Override
     public void close() {
         // fetchEnd is not called when the statement fails after fetchStart; show what was fetched
-        deliver(null, null, EditorMessages.editor_grid_fetch_incomplete, false, null);
+        deliver(null, null, EditorMessages.editor_grid_fetch_incomplete, false, null, List.of());
     }
 
     /**
@@ -458,13 +475,15 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
      * @param readOnlyReason why the result is read-only, or null if it is editable
      * @param editingApplies the result is editable by what it is ({@link ResultSetEditModel#appliesEditing})
      * @param enumValues     allowed values of the ENUM columns of an editable result, or null
+     * @param tableColumns   all columns of the table of an editable result, or empty
      */
     private void deliver(
         @Nullable DBCExecutionContext context,
         @Nullable DBCExecutionContext editContext,
         @Nullable String readOnlyReason,
         boolean editingApplies,
-        @Nullable String[][] enumValues
+        @Nullable String[][] enumValues,
+        @NotNull List<DBSEntityAttribute> tableColumns
     ) {
         if (delivered || bindings == null) {
             return;
@@ -486,7 +505,7 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
         ResultSetGrid.Data data = new ResultSetGrid.Data(columns, numeric, List.copyOf(rows), Collections.unmodifiableList(values),
             bindings, truncated);
         ResultSetEditModel editModel = editContext == null ? null
-            : new ResultSetEditModel(editContext, dataContainer, bindings, unreadableColumns, lobColumns, rawValues, rows, enumValues);
+            : new ResultSetEditModel(editContext, dataContainer, bindings, unreadableColumns, lobColumns, rawValues, rows, enumValues, tableColumns);
         rawValues.clear();
         // A fetch that did not complete can't be read again whatever the connection does
         ResultSetSource.Blocker blocker = context == null ? new ResultSetSource.Blocker(EditorMessages.editor_grid_fetch_incomplete, false)

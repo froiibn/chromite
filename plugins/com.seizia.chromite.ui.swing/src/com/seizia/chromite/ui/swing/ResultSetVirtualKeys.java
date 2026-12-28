@@ -250,7 +250,8 @@ final class ResultSetVirtualKeys {
             DBWorkbench.getPlatformUI().showError(GridNavMessages.gridnav_vfk_title, GridNavMessages.gridnav_vfk_reading_tables, e);
             return false;
         }
-        DesignerDialogs.ForeignKeySpec spec = DesignerDialogs.editForeignKey(parent, GridNavMessages.gridnav_vfk_title, entity, columns, tables, true);
+        DesignerDialogs.ForeignKeySpec spec = DesignerDialogs.editForeignKey(parent, GridNavMessages.gridnav_vfk_title, entity, columns,
+            DBSObject::getName, tables, true);
         if (spec == null) {
             return false;
         }

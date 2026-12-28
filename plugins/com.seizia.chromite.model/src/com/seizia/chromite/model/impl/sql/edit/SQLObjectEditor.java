@@ -36,6 +36,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableWithProgress;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.cache.DBSCompositeCache;
@@ -46,6 +47,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +68,11 @@ import java.util.Map;
  * - 2026-12-28 Chromite: 저장까지 모델이 서버의 이름을 지키는 이름 바꾸기({@link DBEObjectRenamer#OPTION_RENAME_LAST}). 저장하지 않은 새 이름이
  *   모델에 있으면 앱의 다른 곳이 없는 테이블이나 그 이름의 다른 테이블을 읽는다 (작업 1101, docs/chromite/swing-table-designer.md
  *   "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-28 Chromite: 이름을 맞바꾸는 저장이 임시 이름을 거칠 수 있게 이름 바꾸기를 나눔({@code ObjectRenameCommand.getRenameActions},
+ *   {@code setNameInModel}). 새 개체는 같은 저장이 이름을 바꾸는 개체의 옛 이름을 받을 수 있음 (작업 1127·1080, 같은 문서
+ *   "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
+ * - 2026-12-28 Chromite: 저장이 지운 열은 저장된 개체가 아님({@code ObjectDeleteCommand.updateModel}). 열려 있는 결과 표가 그 이름을 받은 다른 열에
+ *   쓰지 않게 함 (작업 1127, docs/chromite/swing-grid-editing.md "읽은 뒤 바뀐 열")
  */
 public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
         extends AbstractObjectManager<OBJECT_TYPE>
@@ -536,11 +543,17 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
                         cachedObjects = objectsCache.getCachedObjects();
                     }
                     OBJECT_TYPE cachedObject = DBUtils.findObject(cachedObjects, objectName);
-                    if (cachedObject != null && cachedObject != newObject && cachedObject.isPersisted()) {
+                    if (cachedObject != null && cachedObject != newObject && cachedObject.isPersisted()
+                        && !isRenamed(cachedObject, options)) {
                         throw new DBException(DBUtils.getObjectTypeName(cachedObject) + " '" + objectName + "' already exists");
                     }
                 }
             }
+        }
+
+        // The same save gives the object that has the name another one first
+        private static boolean isRenamed(@NotNull DBSObject object, @NotNull Map<String, Object> options) {
+            return options.get(DBEObjectRenamer.OPTION_RENAMED_OBJECTS) instanceof Map<?, ?> renamed && renamed.containsKey(object);
         }
 
         @Nullable
@@ -619,6 +632,10 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
             if (cache != null) {
                 cache.removeObject(object, false);
             }
+            if (object instanceof DBSEntityAttribute && object instanceof DBPSaveableObject column) {
+                // Open results still hold the column, and another one may have its name now
+                column.setPersisted(false);
+            }
         }
 
         @Override
@@ -648,6 +665,8 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
             return isRunLast() ? getObject().getName() : oldName;
         }
 
+        @NotNull
+        @Override
         public String getNewName() {
             return newName;
         }
@@ -672,6 +691,31 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
             List<DBEPersistAction> actions = new ArrayList<>();
             addObjectRenameActions(monitor, executionContext, actions, this, options);
             return actions.toArray(new DBEPersistAction[0]);
+        }
+
+        @NotNull
+        @Override
+        public DBEPersistAction[] getRenameActions(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull DBCExecutionContext executionContext,
+            @NotNull Map<String, Object> options,
+            @NotNull String fromName,
+            @NotNull String toName
+        ) throws DBException {
+            // Not run last: such a command takes the present name of the object as the old one
+            ObjectRenameCommand step = new ObjectRenameCommand(getObject(), getTitle(), Map.of(), toName);
+            step.oldName = fromName;
+            return CommonUtils.notNull(step.getPersistActions(monitor, executionContext, options), new DBEPersistAction[0]);
+        }
+
+        @NotNull
+        @Override
+        public Collection<String> getSiblingNames() {
+            DBSObjectCache<? extends DBSObject, OBJECT_TYPE> cache = getObjectsCache(getObject());
+            Collection<OBJECT_TYPE> siblings = cache == null ? List.of()
+                : cache instanceof DBSCompositeCache compositeCache ? compositeCache.getCachedObjects(getObject().getParentObject())
+                : cache.getCachedObjects();
+            return CommonUtils.safeCollection(siblings).stream().map(DBSObject::getName).toList();
         }
 
         @Nullable
@@ -712,15 +756,16 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         public void updateModel() {
             super.updateModel();
             if (isRunLast() && !getOldName().equals(getNameOnServer())) {
-                setModelName();
+                setNameInModel(newName);
             }
         }
 
-        private void setModelName() {
+        @Override
+        public void setNameInModel(@NotNull String name) {
             OBJECT_TYPE object = getObject();
             if (object instanceof DBPNamedObject2 namedObject) {
                 String previousName = getOldName();
-                String serverName = getNameOnServer();
+                String serverName = getServerName(object, name);
                 namedObject.setName(serverName);
 
                 // Update cache
@@ -731,7 +776,7 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
 
                 Map<String, Object> eventOptions = new LinkedHashMap<>(options);
                 eventOptions.put(DBEObjectRenamer.PROP_OLD_NAME, previousName);
-                eventOptions.put(DBEObjectRenamer.PROP_NEW_NAME, newName);
+                eventOptions.put(DBEObjectRenamer.PROP_NEW_NAME, name);
 
                 DBUtils.fireObjectUpdate(object, eventOptions, DBPEvent.RENAME);
             }
@@ -748,7 +793,7 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         @Override
         public void redoCommand(@NotNull ObjectRenameCommand command) {
             if (!command.isRunLast()) {
-                command.setModelName();
+                command.setNameInModel(command.getNewName());
             }
         }
 

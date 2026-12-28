@@ -2713,7 +2713,7 @@ final class ResultSetViewerPanel extends JPanel {
         ResultSetEditModel oldModel = fetched.editModel();
         ResultSetEditModel editModel = oldModel == null ? null
             : new ResultSetEditModel(oldModel.getExecutionContext(), oldModel.getDataContainer(), old.bindings(), unreadable,
-                oldModel.getLobColumns(), values, display, oldModel.getEnumValues());
+                oldModel.getLobColumns(), values, display, oldModel.getEnumValues(), oldModel.getTableColumns());
         ResultSetSource newSource = new ResultSetSource(source.dataContainer(), source.context(), source.segmentSize(),
             source.requeryBlocker(), source.requeryBlockedByConnection(), unreadable, source.lobColumns(), List.copyOf(cells));
         fetched = new ResultSetGrid.Fetched(data, editModel, fetched.readOnlyReason(), fetched.editingApplies(), newSource, fetched.exportQuery());

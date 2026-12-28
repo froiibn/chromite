@@ -24,6 +24,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
@@ -73,6 +74,8 @@ import com.seizia.chromite.model.struct.DBSDocumentContainer;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSManipulationType;
 import com.seizia.chromite.runtime.jobs.DataSourceJob;
@@ -85,6 +88,7 @@ import javax.swing.*;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -212,6 +216,8 @@ import java.util.stream.Stream;
  *   커밋해, 커밋했다는 변경이 뒤의 Roll Back으로 사라졌다 (docs/chromite/transactions.md "중첩 트랜잭션의 커밋")
  * - 2026-12-28 되돌리기 스크립트를 만들 수 없어 멈춘 저장이 그렇다고 말하고, 끌 확인란의 이름을 알림. 이유만 보여 문장이 거절된 것으로 읽혔고,
  *   다시 저장해도 같은 자리에서 멈췄다 (작업 1118, docs/chromite/undo-script.md "저장의 결과와 파일")
+ * - 2026-12-28 행을 읽은 뒤 테이블의 열이 바뀌었으면 저장하지 않음({@link #checkTableColumns}). 탐색기에서 테이블을 새로 고친 뒤 두 열의 이름을
+ *   맞바꾸면 열려 있던 결과 표가 다른 열이나 다른 행에 썼다 (작업 1127, docs/chromite/swing-grid-editing.md "읽은 뒤 바뀐 열")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -399,6 +405,88 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     @NotNull
     SQLUndoScript.ChildRows getUndoChildRows() {
         return undoChildRows;
+    }
+
+    @Override
+    public void prepareStatements(@NotNull DBRProgressMonitor monitor, @NotNull ResultSetSaveSettings settings) throws DBException {
+        checkTableColumns(monitor);
+        super.prepareStatements(monitor, settings);
+    }
+
+    /**
+     * Refuses the save when a column name of the grid may be another column's now. A rename follows into the grid as long as
+     * the grid and the model share the column objects. Then a column the model has no longer is a dropped one, or one that the
+     * table designer will drop, and matters only when another column took its name. When the table was read again in between,
+     * the grid has objects of its own with the names of that time, and a rename since then didn't reach them. The columns of the
+     * grid alone don't tell it: the other name of a swap may be of a column that wasn't read. So all columns that the table had
+     * then, but for the dropped ones, have to be its first columns now, by name and in the same order.
+     */
+    private void checkTableColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
+        DBSEntity table = model.getSingleSource();
+        if (table == null) {
+            return;
+        }
+        if (!(findInModel(monitor, table) instanceof DBSEntity current)) {
+            log.debug("Can't check the columns of the results: table '" + table.getName() + "' isn't in the model");
+            return;
+        }
+        List<? extends DBSEntityAttribute> columns = current.getAttributes(monitor);
+        if (CommonUtils.isEmpty(columns)) {
+            return;
+        }
+        List<DBSEntityAttribute> gridColumns = Arrays.stream(model.getAttributes())
+            .filter(binding -> !binding.isPseudoAttribute() && binding.getEntityAttribute() != null
+                && binding.getRowIdentifier() != null && binding.getRowIdentifier().getEntity() == table)
+            .map(DBDAttributeBinding::getEntityAttribute)
+            .distinct()
+            .toList();
+        boolean shared = gridColumns.stream().anyMatch(gridColumn -> isIn(columns, gridColumn));
+        boolean droppedNameTaken = gridColumns.stream()
+            .filter(gridColumn -> !isIn(columns, gridColumn) && (shared || !gridColumn.isPersisted()))
+            .anyMatch(gridColumn -> DBUtils.findObject(columns, gridColumn.getName()) != null);
+        List<DBSEntityAttribute> oldColumns = model.getTableColumns().isEmpty() ? gridColumns : model.getTableColumns();
+        if (droppedNameTaken || !shared && !isStartOf(oldColumns, columns)) {
+            throw new DBException(NLS.bind(EditorMessages.editor_grid_table_columns_changed, table.getName()));
+        }
+    }
+
+    /**
+     * Whether the columns the table had, without the dropped ones, are its first columns now. The position may be lower than
+     * then, where the server numbers the columns again after a drop. A higher one is of another column of the name.
+     */
+    private static boolean isStartOf(
+        @NotNull List<DBSEntityAttribute> oldColumns,
+        @NotNull List<? extends DBSEntityAttribute> columns
+    ) {
+        List<DBSEntityAttribute> remaining = oldColumns.stream()
+            .filter(DBSEntityAttribute::isPersisted)
+            .sorted(Comparator.comparingInt(DBSEntityAttribute::getOrdinalPosition))
+            .toList();
+        if (remaining.size() > columns.size()) {
+            return false;
+        }
+        for (int i = 0; i < remaining.size(); i++) {
+            DBSEntityAttribute column = columns.get(i);
+            if (!column.getName().equals(remaining.get(i).getName()) || column.getOrdinalPosition() > remaining.get(i).getOrdinalPosition()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isIn(@NotNull List<? extends DBSEntityAttribute> columns, @NotNull DBSEntityAttribute gridColumn) {
+        return columns.stream().anyMatch(column -> column == gridColumn);
+    }
+
+    /**
+     * The object that the model has now in the place of this one, maybe the same, or null.
+     */
+    @Nullable
+    private static DBSObject findInModel(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
+        DBSObject parent = object.getParentObject();
+        Object container = parent == null || parent instanceof DBPDataSource || parent instanceof DBPDataSourceContainer
+            ? object.getDataSource() : findInModel(monitor, parent);
+        return container instanceof DBSObjectContainer objects ? objects.getChild(monitor, object.getName()) : null;
     }
 
     /**

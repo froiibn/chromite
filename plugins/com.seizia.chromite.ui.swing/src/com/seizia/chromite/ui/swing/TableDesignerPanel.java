@@ -128,6 +128,8 @@ import java.util.Set;
  *   (작업 844, docs/chromite/swing-table-designer.md "저장이 중간에 실패할 때")
  * - 2026-12-27 취소된 문장이 적용되었는지 모르면 하나뿐이어도 그렇다고 알림
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-28 열·키·인덱스를 저장하지 않은 새 이름으로 보임({@link #getName}). 저장이 중간에 멈추면 서버의 지금 이름과 남은 새 이름을 알림
+ *   (작업 1127·1080, docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -242,7 +244,7 @@ final class TableDesignerPanel extends JPanel {
         @NotNull Map<DBSObject, SheetData> sheets,
         @NotNull Set<DBPObject> editedObjects,
         @Nullable ObjectPropertyDescriptor nameProperty,
-        @Nullable String pendingName,
+        @NotNull Map<DBPObject, String> pendingNames,
         boolean dirty
     ) {
     }
@@ -389,8 +391,8 @@ final class TableDesignerPanel extends JPanel {
     }
 
     @NotNull
-    private static DesignerTable createSheetTable(@NotNull DesignerTable.SheetModel model) {
-        DesignerTable table = new DesignerTable(model);
+    private DesignerTable createSheetTable(@NotNull DesignerTable.SheetModel model) {
+        DesignerTable table = new DesignerTable(model, this::getName);
         table.getColumnModel().getColumn(0).setPreferredWidth(180);
         table.getColumnModel().getColumn(1).setPreferredWidth(320);
         return table;
@@ -409,13 +411,19 @@ final class TableDesignerPanel extends JPanel {
     }
 
     /**
-     * The table's name as the designer shows it: the new one while its rename is not saved
-     * ({@link TableDesignSession#getTableName}).
+     * The name of an object as the designer shows it: the new one while its rename is not saved
+     * ({@link TableDesignSession#getName}).
      */
     @NotNull
-    private String getTableName() {
+    private String getName(@NotNull DBSObject object) {
         Snapshot current = snapshot;
-        return current != null && current.pendingName() != null ? current.pendingName() : session.getTable().getName();
+        String newName = current == null ? null : current.pendingNames().get(object);
+        return newName == null ? CommonUtils.notEmpty(object.getName()) : newName;
+    }
+
+    @NotNull
+    private String getTableName() {
+        return getName(session.getTable());
     }
 
     /**
@@ -477,7 +485,7 @@ final class TableDesignerPanel extends JPanel {
         }
         SheetData tableSheet = readSheet(monitor, session, session.getTable());
         ObjectPropertyDescriptor nameProperty = tableSheet.properties().stream().filter(ObjectPropertyDescriptor::isNameProperty).findFirst().orElse(null);
-        return new Snapshot(sections, tableSheet, sheets, session.getEditedObjects(), nameProperty, session.getPendingName(),
+        return new Snapshot(sections, tableSheet, sheets, session.getEditedObjects(), nameProperty, session.getPendingNames(),
             session.isDirty());
     }
 
@@ -793,7 +801,7 @@ final class TableDesignerPanel extends JPanel {
             DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_add_key, null, e);
             return;
         }
-        TableDesignSession.KeySpec spec = DesignerDialogs.editKey(this, getColumns(), types, names);
+        TableDesignSession.KeySpec spec = DesignerDialogs.editKey(this, getColumns(), this::getName, types, names);
         if (spec != null) {
             run(ToolsMessages.designer_add_key, monitor -> views.get(TableDesignSession.Section.KEYS).select(session.createKey(monitor, spec)));
         }
@@ -815,7 +823,7 @@ final class TableDesignerPanel extends JPanel {
             DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_add_index, null, e);
             return;
         }
-        DesignerDialogs.IndexSpec spec = DesignerDialogs.editIndex(this, columns, names);
+        DesignerDialogs.IndexSpec spec = DesignerDialogs.editIndex(this, columns, this::getName, names);
         if (spec != null) {
             run(ToolsMessages.designer_add_index, monitor -> views.get(TableDesignSession.Section.INDEXES)
                 .select(session.createIndex(monitor, spec.name(), spec.unique(), spec.columns())));
@@ -830,7 +838,7 @@ final class TableDesignerPanel extends JPanel {
             DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_add_foreign_key, null, e);
             return;
         }
-        DesignerDialogs.ForeignKeySpec spec = DesignerDialogs.editForeignKey(this, session.getTable(), getColumns(), referenceTables);
+        DesignerDialogs.ForeignKeySpec spec = DesignerDialogs.editForeignKey(this, session.getTable(), getColumns(), this::getName, referenceTables);
         if (spec != null) {
             run(ToolsMessages.designer_add_foreign_key, monitor -> views.get(TableDesignSession.Section.FOREIGN_KEYS).select(session.createForeignKey(
                 monitor, spec.name(), spec.referencedKey(), spec.deleteRule(), spec.updateRule(), spec.columns())));
@@ -842,7 +850,7 @@ final class TableDesignerPanel extends JPanel {
         if (object == null || !session.canDelete(object)) {
             return;
         }
-        run(NLS.bind(ToolsMessages.designer_progress_delete, object.getName()), monitor -> session.delete(object));
+        run(NLS.bind(ToolsMessages.designer_progress_delete, getName(object)), monitor -> session.delete(object));
     }
 
     //////////////////////////////////////////////////////////
@@ -924,7 +932,7 @@ final class TableDesignerPanel extends JPanel {
             if (session.isDirty()) {
                 // Canceled before a statement was applied, as far as is known: the changes stay pending
                 if (session.isStoppedStatementUnknown()) {
-                    ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, "", script, true); //$NON-NLS-1$
+                    ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, "", script, true, ""); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 reload();
                 return false;
@@ -936,15 +944,12 @@ final class TableDesignerPanel extends JPanel {
             // Part of the script is in the database: say which part, then show the table as the database has it
             if (ErrorText.isUserCancel(e.getCause())) {
                 ScriptPreviewDialog.showCanceled(this, ToolsMessages.designer_save, e.getAppliedScript(), e.getNotAppliedScript(),
-                    e.isAnswerLost());
+                    e.isAnswerLost(), describeKeptNames(e));
             } else {
                 String message = NLS.bind(
                     e.isAnswerLost() ? ToolsMessages.designer_error_save_partial_lost : ToolsMessages.designer_error_save_partial,
                     new Object[]{getTableName(), e.getAppliedScript().strip(), e.getNotAppliedScript().strip()});
-                if (e.getKeptName() != null) {
-                    message += "\n\n" + NLS.bind(ToolsMessages.designer_error_save_name_kept, e.getKeptName()); //$NON-NLS-1$
-                }
-                SwingPlatformUI.showPartialError(ToolsMessages.designer_save, null, message, e.getCause());
+                SwingPlatformUI.showPartialError(ToolsMessages.designer_save, null, message + describeKeptNames(e), e.getCause());
             }
             reload(session::readSaved);
             return false;
@@ -953,6 +958,12 @@ final class TableDesignerPanel extends JPanel {
             reload();
             return false;
         }
+    }
+
+    @NotNull
+    private static String describeKeptNames(@NotNull TableDesignSession.PartialSaveException e) {
+        return e.getKeptNames().isEmpty() ? ""
+            : "\n\n" + NLS.bind(ToolsMessages.designer_error_save_name_kept, e.getKeptNames()); //$NON-NLS-1$
     }
 
     /**
@@ -1062,7 +1073,7 @@ final class TableDesignerPanel extends JPanel {
             this.section = section;
             gridModel = new DesignerTable.GridModel(session, editHandler,
                 section == TableDesignSession.Section.COLUMNS && session.canEditPrimaryKey());
-            grid = new DesignerTable(gridModel);
+            grid = new DesignerTable(gridModel, TableDesignerPanel.this::getName);
             grid.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
             sheetModel = new DesignerTable.SheetModel(session, editHandler);
 
@@ -1193,7 +1204,7 @@ final class TableDesignerPanel extends JPanel {
                 sheetTitle.setText(ToolsMessages.designer_sheet_properties);
             } else {
                 sheetModel.setContent(object, data.properties(), data.values());
-                sheetTitle.setText(getSheetTitle() + " - " + object.getName());
+                sheetTitle.setText(getSheetTitle() + " - " + TableDesignerPanel.this.getName(object));
             }
             deleteAction.setEnabled(object != null && session.canDelete(object));
         }

@@ -34,7 +34,6 @@ import com.seizia.chromite.model.DBPStatefulObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
-import com.seizia.chromite.model.edit.DBECommandRename;
 import com.seizia.chromite.model.edit.DBEObjectMaker;
 import com.seizia.chromite.model.edit.DBEObjectManager;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
@@ -89,12 +88,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 테이블 디자이너의 편집 세션(UI 없음): 한 테이블의 열·키·외래 키·인덱스를 바꾸는 명령을 모아 두었다가 스크립트로 보여 주고 저장한다.
@@ -103,7 +102,8 @@ import java.util.Set;
  * <ul>
  *     <li>명령 묶음은 {@link DBECommandContext}다. SWT는 편집기 입력({@code DatabaseEditorInput})이 연결의 기본 실행 문맥
  *     ({@code DBUtils.getDefaultContext(object, false)})으로 {@code SimpleCommandContext(context, false)}를 만든다.
- *     그 클래스는 SWT 명령 서비스를 새로 고치는 것만 더한 것이라, 여기서는 {@link AbstractCommandContext}를 바로 쓴다.</li>
+ *     그 클래스는 SWT 명령 서비스를 새로 고치는 것만 더한 것이라, 여기서는 {@link AbstractCommandContext}에
+ *     디자이너에서 적은 식의 이름을 아는 것만 더한 {@link DesignerCommandContext}를 쓴다.</li>
  *     <li>속성 편집은 SWT 목록 편집({@code ItemListControl.CellEditingSupport} → {@code NodeListPropertySource})처럼
  *     모델 계층의 {@link PropertySourceEditable#setPropertyValue}로 한다. 이 메서드가 객체 관리자의 속성 처리기로 명령을 만들고
  *     같은 객체·속성의 연속 편집은 한 명령으로 합친다. 그래서 드라이버마다 다른 속성(형식, ID, 기본값 등)을 공통 코드로 편집한다.</li>
@@ -161,9 +161,12 @@ import java.util.Set;
  * - 2026-12-28 저장 전 검사가 테이블의 스키마·데이터베이스가 새로 읽혔는지도 보고, 서버의 지금 테이블이 그 테이블인지 물음({@link #checkSaveTarget}).
  *   옛 부모에게 물어서, 이름이 바뀐 테이블의 옛 이름을 가진 다른 테이블을 바꿀 수 있었다 (작업 1087, docs/chromite/swing-table-designer.md
  *   "저장할 테이블을 서버에 묻기")
- * - 2026-12-28 테이블의 새 이름은 저장까지 이 세션에만 있음({@link #getTableName}). 저장하지 않은 이름을 모델에 넣으면 DDL 탭, 결과 표, 내보내기, Agent가
+ * - 2026-12-28 테이블의 새 이름은 저장까지 이 세션에만 있음({@link #getName}). 저장하지 않은 이름을 모델에 넣으면 DDL 탭, 결과 표, 내보내기, Agent가
  *   그 이름을 가진 다른 테이블을 읽었다. 이름 바꾸기는 저장의 마지막 문장이고, 첫 문장 전에 그 이름이 비었는지 봄({@link #checkNewName})
  *   (작업 1101, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-28 열·키·인덱스의 새 이름도 저장까지 이 세션에만 있음. 두 열의 이름을 맞바꾼 채 저장하지 않으면 열려 있던 결과 표가 다른 열이나 다른 행에
+ *   썼다. 저장이 중간에 멈추면 남은 새 이름을 서버의 지금 이름에서 이어 감({@link KeptName}) (작업 1127·1080, 같은 문서
+ *   "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  */
 final class TableDesignSession {
 
@@ -211,7 +214,7 @@ final class TableDesignSession {
      * when the table is opened again on the connection opened again ({@link #reopen}).
      */
     private DBCExecutionContext executionContext;
-    private DBECommandContext commandContext;
+    private DesignerCommandContext commandContext;
     /**
      * One editable property source for all rows, like the SWT list ({@code NodeListPropertySource}): it merges consecutive
      * edits of the same property into one command.
@@ -227,19 +230,23 @@ final class TableDesignSession {
      */
     private boolean newTable;
     /**
-     * Names on the server of the columns, keys and indexes with a pending rename: the rename changes these objects at once.
-     * The table keeps its name until the save ({@link #getTableName}).
+     * The new names that a save applied in part did not reach: pending again when the table is read ({@link #readSaved}).
      */
-    private final Map<DBSObject, String> renamedFrom = new IdentityHashMap<>();
+    private List<KeptName> keptNames = List.of();
+
     /**
-     * The new name of the table that a save applied in part did not reach: pending again when the table is read
-     * ({@link #readSaved}).
+     * @param section null for the table itself
+     * @param name    the name on the server, which may be a temporary one
      */
-    @Nullable
-    private String keptName;
+    private record KeptName(@Nullable Section section, @NotNull String name, @NotNull String newName) {
+        @Override
+        public String toString() {
+            return name + " \u2192 " + newName; //$NON-NLS-1$
+        }
+    }
 
     private TableDesignSession(@NotNull DBCExecutionContext executionContext, @NotNull DBSEntity table, boolean newTable,
-                               @NotNull DBECommandContext commandContext) throws DBException {
+                               @NotNull DesignerCommandContext commandContext) throws DBException {
         this.newTable = newTable;
         bind(executionContext, table, commandContext);
         DBEStructEditor<?> tableManager = DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(table.getClass(), DBEStructEditor.class);
@@ -249,11 +256,10 @@ final class TableDesignSession {
         this.childTypes = tableManager.getChildTypes();
     }
 
-    private void bind(@NotNull DBCExecutionContext executionContext, @NotNull DBSEntity table, @NotNull DBECommandContext commandContext) {
+    private void bind(@NotNull DBCExecutionContext executionContext, @NotNull DBSEntity table, @NotNull DesignerCommandContext commandContext) {
         this.executionContext = executionContext;
         this.commandContext = commandContext;
-        this.renamedFrom.clear();
-        this.keptName = null;
+        this.keptNames = List.of();
         this.table = table;
         this.propertySource = new PropertySourceEditable(commandContext, table, table);
         this.propertyFilter = new DataSourcePropertyFilter(table.getDataSource());
@@ -266,7 +272,7 @@ final class TableDesignSession {
     @NotNull
     static TableDesignSession open(@NotNull DBSEntity table) throws DBException {
         DBCExecutionContext executionContext = getExecutionContext(table);
-        return new TableDesignSession(executionContext, table, false, createCommandContext(executionContext));
+        return new TableDesignSession(executionContext, table, false, new DesignerCommandContext(executionContext));
     }
 
     /**
@@ -287,7 +293,7 @@ final class TableDesignSession {
             folder.getChildren(monitor);
         }
         DBCExecutionContext executionContext = getExecutionContext(container);
-        DBECommandContext commandContext = createCommandContext(executionContext);
+        DesignerCommandContext commandContext = new DesignerCommandContext(executionContext);
         Map<String, Object> options = new HashMap<>();
         options.put(DBEObjectManager.OPTION_CONTAINER, folder);
         options.put(DBEObjectManager.OPTION_OBJECT_TYPE, tableClass);
@@ -333,12 +339,6 @@ final class TableDesignSession {
     }
 
     @NotNull
-    private static DBECommandContext createCommandContext(@NotNull DBCExecutionContext executionContext) {
-        return new AbstractCommandContext(executionContext, false) {
-        };
-    }
-
-    @NotNull
     private static String getDriverName(@NotNull DBSObject object) {
         DBPDataSourceContainer container = object.getDataSource() == null ? null : object.getDataSource().getContainer();
         return container == null ? ToolsMessages.designer_this_connection : container.getDriver().getName();
@@ -359,26 +359,22 @@ final class TableDesignSession {
     }
 
     /**
-     * The name of the table as the designer shows it: the new one while its rename is pending. The table itself keeps the
-     * name it has on the server until the save has renamed it, because the rest of the application reads the table by it.
+     * The name of the table or of one of its columns, keys or indexes as the designer shows it: the new one while its rename is
+     * pending. The object itself keeps the name it has on the server until the save has renamed it, because the rest of the
+     * application (open result grids too) names it on the server by that.
      */
     @NotNull
-    String getTableName() {
-        String newName = getPendingName();
-        return newName == null ? table.getName() : newName;
+    String getName(@NotNull DBSObject object) {
+        String newName = getPendingNames().get(object);
+        return newName == null ? CommonUtils.notEmpty(object.getName()) : newName;
     }
 
     /**
-     * The new name of the table that is not saved yet, or null.
+     * The new names that are not saved yet, by object (identity).
      */
-    @Nullable
-    String getPendingName() {
-        for (DBECommand<?> command : commandContext.getFinalCommands()) {
-            if (command.getObject() == table && command instanceof DBECommandRename rename && rename.isRunLast()) {
-                return rename.getNameOnServer();
-            }
-        }
-        return null;
+    @NotNull
+    Map<DBPObject, String> getPendingNames() {
+        return commandContext.getPendingNames();
     }
 
     /**
@@ -401,7 +397,7 @@ final class TableDesignSession {
             return;
         }
         DBCExecutionContext context = getExecutionContext(object);
-        bind(context, object, createCommandContext(context));
+        bind(context, object, new DesignerCommandContext(context));
     }
 
     /**
@@ -445,7 +441,30 @@ final class TableDesignSession {
         if (table instanceof JDBCTable<?, ?> jdbcTable && !isSameOnServer(monitor, jdbcTable)) {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_table_not_same, table.getName()));
         }
+        checkNewChildNames(monitor);
         checkNewName(monitor);
+    }
+
+    /**
+     * Refuses the save when two columns, keys or indexes of the table would get the same name: the renames are the last
+     * statements, and the server would refuse them after the others were applied.
+     */
+    private void checkNewChildNames(@NotNull DBRProgressMonitor monitor) throws DBException {
+        Map<DBPObject, String> pendingNames = getPendingNames();
+        if (pendingNames.isEmpty()) {
+            return;
+        }
+        boolean ignoreCase = table.getDataSource().getSQLDialect().useCaseInsensitiveNameLookup();
+        for (Section section : Section.values()) {
+            Map<String, DBSObject> objects = new HashMap<>();
+            for (DBSObject object : readObjects(monitor, section)) {
+                String name = getName(object);
+                DBSObject other = objects.put(ignoreCase ? name.toLowerCase(Locale.ENGLISH) : name, object);
+                if (other != null && (pendingNames.containsKey(object) || pendingNames.containsKey(other))) {
+                    throw new DBException(NLS.bind(ToolsMessages.designer_error_name_taken, name, table.getName()));
+                }
+            }
+        }
     }
 
     /**
@@ -453,14 +472,14 @@ final class TableDesignSession {
      * and the server would refuse it after the others were applied. When the server gives no answer the save goes on.
      */
     private void checkNewName(@NotNull DBRProgressMonitor monitor) throws DBException {
-        String newName = getPendingName();
+        String newName = getPendingNames().get(table);
         DBSObject container = table.getParentObject();
-        if (newName == null || newName.equals(table.getName()) || container == null) {
+        if (newName == null || container == null) {
             return;
         }
-        for (DBECommand<?> command : commandContext.getFinalCommands()) {
-            if ((command.getObject() instanceof DBSTableIndex || command.getObject() instanceof DBSEntityConstraint)
-                && getServerName((DBSObject) command.getObject()).equalsIgnoreCase(newName)) {
+        for (DBPObject object : commandContext.getEditedObjects()) {
+            if ((object instanceof DBSTableIndex || object instanceof DBSEntityConstraint)
+                && newName.equalsIgnoreCase(((DBSObject) object).getName())) {
                 // The same save may free this name
                 return;
             }
@@ -506,7 +525,7 @@ final class TableDesignSession {
         List<String> columnNames = new ArrayList<>();
         for (DBSEntityAttribute column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
             if (column.isPersisted()) {
-                columnNames.add(getServerName(column));
+                columnNames.add(column.getName());
             }
         }
         boolean[] same = new boolean[1];
@@ -519,11 +538,6 @@ final class TableDesignSession {
             }
         });
         return same[0];
-    }
-
-    @NotNull
-    private String getServerName(@NotNull DBSObject object) {
-        return renamedFrom.getOrDefault(object, object.getName());
     }
 
     boolean isNewTable() {
@@ -660,8 +674,8 @@ final class TableDesignSession {
         if (!property.getDeclaringClass().isInstance(object)) {
             return null;
         }
-        if (object == table && property.isNameProperty()) {
-            return getTableName();
+        if (property.isNameProperty() && getPendingNames().containsKey(object)) {
+            return getName(object);
         }
         return propertySource.getPropertyValue(monitor, object, property, true);
     }
@@ -688,24 +702,18 @@ final class TableDesignSession {
         if (renamer != null) {
             // The same case rule as a new object's name (the property's transformer)
             Object newName = property.getValueTransformer() == null ? normalized : property.getValueTransformer().transform(object, normalized);
-            if (newName instanceof String name && !name.isEmpty() && !name.equals(object == table ? getTableName() : object.getName())) {
-                if (object == table) {
-                    renameTable(renamer, name);
-                } else {
-                    String oldName = object.getName();
-                    renamer.renameObject(commandContext, object, new HashMap<>(), name);
-                    renamedFrom.putIfAbsent(object, oldName);
-                }
+            if (newName instanceof String name && !name.isEmpty() && !name.equals(getName(object))) {
+                rename(renamer, object, name);
             }
             return;
         }
         propertySource.setPropertyValue(monitor, object, property, normalized);
     }
 
-    private void renameTable(@NotNull DBEObjectRenamer<DBSObject> renamer, @NotNull String newName) throws DBException {
+    private void rename(@NotNull DBEObjectRenamer<DBSObject> renamer, @NotNull DBSObject object, @NotNull String newName) throws DBException {
         Map<String, Object> options = new HashMap<>();
         options.put(DBEObjectRenamer.OPTION_RENAME_LAST, true);
-        renamer.renameObject(commandContext, table, options, newName);
+        renamer.renameObject(commandContext, object, options, newName);
     }
 
     /**
@@ -782,7 +790,14 @@ final class TableDesignSession {
      */
     @NotNull
     DBSObject createColumn(@NotNull DBRProgressMonitor monitor) throws DBException {
-        return createChild(monitor, getRequiredChildType(Section.COLUMNS));
+        DBSObject column = createChild(monitor, getRequiredChildType(Section.COLUMNS));
+        // The manager doesn't know the new names that are not saved yet
+        if (getPendingNames().values().stream().anyMatch(name -> name.equalsIgnoreCase(column.getName()))
+            && column instanceof DBPNamedObject2 named) {
+            named.setName(makeUniqueName(monitor, Section.COLUMNS, column.getName()));
+            recache(column);
+        }
+        return column;
     }
 
     void delete(@NotNull DBSObject object) throws DBException {
@@ -871,14 +886,14 @@ final class TableDesignSession {
     String suggestKeyName(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityConstraintType type) throws DBException {
         String suffix = type == DBSEntityConstraintType.PRIMARY_KEY ? "_pk" //$NON-NLS-1$
             : type == DBSEntityConstraintType.CHECK ? "_check" : "_unique"; //$NON-NLS-1$ //$NON-NLS-2$
-        return makeUniqueName(monitor, Section.KEYS, getTableName() + suffix);
+        return makeUniqueName(monitor, Section.KEYS, getName(table) + suffix);
     }
 
     @NotNull
     String suggestIndexName(@NotNull DBRProgressMonitor monitor, @Nullable DBSEntityAttribute firstColumn) throws DBException {
         // As the SWT index configurators: table, first column, "_idx"
         return makeUniqueName(monitor, Section.INDEXES,
-            getTableName() + (firstColumn == null ? "" : "_" + firstColumn.getName()) + "_idx"); //$NON-NLS-1$ //$NON-NLS-2$
+            getName(table) + (firstColumn == null ? "" : "_" + getName(firstColumn)) + "_idx"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @NotNull
@@ -886,6 +901,7 @@ final class TableDesignSession {
         String base = DBObjectNameCaseTransformer.transformName(table.getDataSource(), baseName);
         Set<String> names = new HashSet<>();
         for (DBSObject object : readObjects(monitor, section)) {
+            names.add(getName(object).toLowerCase(Locale.ENGLISH));
             names.add(object.getName().toLowerCase(Locale.ENGLISH));
         }
         String name = base;
@@ -938,6 +954,7 @@ final class TableDesignSession {
                     throw new DBException(ToolsMessages.designer_error_check_empty);
                 }
                 driver.setCheckExpression(constraint, spec.expression());
+                commandContext.setCheckExpression(constraint, spec.expression());
             } else if (constraint instanceof AbstractTableConstraint<?, ?> tableConstraint) {
                 // EditAttributePage.createConstrainForColumn
                 tableConstraint.setConstraintType(spec.type());
@@ -1156,7 +1173,7 @@ final class TableDesignSession {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_key_not_supported,
                 DBSEntityConstraintType.PRIMARY_KEY.getLocalizedName(), getDriverName(table)));
         }
-        String keyName = primaryKey.getName();
+        String keyName = getName(primaryKey);
         delete(primaryKey);
         if (!keyColumns.isEmpty()) {
             createKey(monitor, new KeySpec(keyName, DBSEntityConstraintType.PRIMARY_KEY, keyColumns, null), primaryKey);
@@ -1205,7 +1222,7 @@ final class TableDesignSession {
         Collection<? extends DBECommand<?>> commands = commandContext.getFinalCommands();
         StringBuilder script = new StringBuilder();
         monitor.beginTask(ToolsMessages.designer_progress_generate_script, commands.size());
-        Map<String, Object> validateOptions = new HashMap<>();
+        Map<String, Object> validateOptions = commandContext.createValidateOptions();
         for (DBECommand<?> command : commands) {
             monitor.subTask(command.getTitle());
             command.validateCommand(monitor, validateOptions);
@@ -1238,8 +1255,8 @@ final class TableDesignSession {
 
     /**
      * Executes the pending changes ({@code EntityEditor.saveCommandContext}) and reads the table again from the database.
-     * When the save fails or is canceled after some statements were applied, the rest is discarded, except the table's new
-     * name, and {@link PartialSaveException} tells both parts; the caller tells the user and then reads the table again
+     * When the save fails or is canceled after some statements were applied, the rest is discarded, except the new
+     * names, and {@link PartialSaveException} tells both parts; the caller tells the user and then reads the table again
      * ({@link #readSaved}). Without an applied statement the changes stay pending. A table that is no longer the model's
      * object is refused first ({@link #checkSaveTarget}).
      */
@@ -1263,7 +1280,7 @@ final class TableDesignSession {
             DBExecUtils.tryExecuteReconnectOnly(monitor, executionContext.getDataSource(), param ->
                 commandContext.saveChanges(monitor, createSaveOptions()));
         } catch (DBException e) {
-            List<DBEPersistAction> applied = ((AbstractCommandContext) commandContext).getAppliedActions();
+            List<DBEPersistAction> applied = commandContext.getAppliedActions();
             if (applied.isEmpty()) {
                 // Nothing reached the database: the changes stay pending, to be corrected and saved again
                 throw e;
@@ -1275,12 +1292,13 @@ final class TableDesignSession {
             String appliedScript = SQLUtils.generateScript(table.getDataSource(), applied.toArray(new DBEPersistAction[0]), false);
             // A read with the canceled monitor may be cut short
             String notAppliedScript = generateScript(monitor.isCanceled() ? new VoidProgressMonitor() : monitor, applied);
-            // The rename is the last statement: it was applied only if everything was. It may have been when its answer was lost
+            // When the answer was lost, nobody knows which name the object has now: only what is read again tells it
             boolean answerLost = isStoppedStatementUnknown();
-            keptName = answerLost ? null : getPendingName();
+            keptNames = answerLost ? List.of() : getPendingNames().entrySet().stream()
+                .map(entry -> new KeptName(getSection(entry.getKey()), ((DBSObject) entry.getKey()).getName(), entry.getValue())).toList();
             commandContext.resetChanges(true);
-            renamedFrom.clear();
-            throw new PartialSaveException(appliedScript, notAppliedScript, answerLost, keptName, e);
+            throw new PartialSaveException(appliedScript, notAppliedScript, answerLost,
+                keptNames.stream().map(KeptName::toString).collect(Collectors.joining(", ")), e); //$NON-NLS-1$
         }
         checkReadCanceled(monitor);
         readFromDatabase(monitor, isNewObject);
@@ -1290,7 +1308,7 @@ final class TableDesignSession {
      * Whether the statement at which the last save ended may be applied although it is not among the applied ones.
      */
     boolean isStoppedStatementUnknown() {
-        return ((AbstractCommandContext) commandContext).isStoppedStatementUnknown();
+        return commandContext.isStoppedStatementUnknown();
     }
 
     /**
@@ -1306,51 +1324,63 @@ final class TableDesignSession {
 
     /**
      * Reads the table again from the database after a save that told no more than its end: applied in part, or canceled when
-     * everything was saved. The table's new name that the save did not reach is pending again.
+     * everything was saved. The new names that the save did not reach are pending again.
      */
     @SuppressWarnings("unchecked")
     void readSaved(@NotNull DBRProgressMonitor monitor) throws DBException {
-        String newName = keptName;
+        List<KeptName> names = keptNames;
         readFromDatabase(monitor, true);
-        keptName = null;
-        DBEObjectRenamer<DBSObject> renamer = newName == null ? null
-            : DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(table.getClass(), DBEObjectRenamer.class);
-        if (renamer != null) {
-            renameTable(renamer, newName);
+        keptNames = List.of();
+        for (KeptName kept : names) {
+            DBSObject object = kept.section() == null ? table : readObjects(monitor, kept.section()).stream()
+                .filter(o -> kept.name().equals(o.getName())).findFirst().orElse(null);
+            DBEObjectRenamer<DBSObject> renamer = object == null ? null
+                : DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(object.getClass(), DBEObjectRenamer.class);
+            if (renamer != null) {
+                rename(renamer, object, kept.newName());
+            }
         }
     }
 
+    @Nullable
+    private Section getSection(@NotNull DBPObject object) {
+        return object == table ? null
+            : object instanceof DBSEntityAttribute ? Section.COLUMNS
+            : object instanceof DBSTableForeignKey ? Section.FOREIGN_KEYS
+            : object instanceof DBSTableIndex ? Section.INDEXES
+            : Section.KEYS;
+    }
+
     /**
-     * A save that failed or was canceled after some of its statements were applied. The rest was discarded, except the table's
-     * new name; the table is still the one before the save until {@link #readSaved}.
+     * A save that failed or was canceled after some of its statements were applied. The rest was discarded, except the
+     * new names; the table is still the one before the save until {@link #readSaved}.
      */
     static final class PartialSaveException extends DBException {
         private final String appliedScript;
         private final String notAppliedScript;
         private final boolean answerLost;
-        @Nullable
-        private final String keptName;
+        private final String keptNames;
 
         PartialSaveException(
             @NotNull String appliedScript,
             @NotNull String notAppliedScript,
             boolean answerLost,
-            @Nullable String keptName,
+            @NotNull String keptNames,
             @NotNull DBException cause
         ) {
             super(cause.getMessage(), cause);
             this.appliedScript = appliedScript;
             this.notAppliedScript = notAppliedScript;
             this.answerLost = answerLost;
-            this.keptName = keptName;
+            this.keptNames = keptNames;
         }
 
         /**
-         * The table's new name that stays pending, or null.
+         * The names on the server and the new names that stay pending, or empty.
          */
-        @Nullable
-        String getKeptName() {
-            return keptName;
+        @NotNull
+        String getKeptNames() {
+            return keptNames;
         }
 
         /**
@@ -1376,7 +1406,6 @@ final class TableDesignSession {
      */
     private void readFromDatabase(@NotNull DBRProgressMonitor monitor, boolean isNewObject) throws DBException {
         newTable = false;
-        renamedFrom.clear();
         if (table instanceof DBPStatefulObject statefulObject) {
             try {
                 statefulObject.refreshObjectState(monitor);
@@ -1399,7 +1428,6 @@ final class TableDesignSession {
      */
     void revert() {
         commandContext.resetChanges(true);
-        renamedFrom.clear();
-        keptName = null;
+        keptNames = List.of();
     }
 }

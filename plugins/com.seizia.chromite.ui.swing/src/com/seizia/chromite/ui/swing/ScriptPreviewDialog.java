@@ -76,6 +76,8 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-security.md "일부만 적용된 뒤")
  * - 2026-12-27 {@link #showCanceled}: 취소된 문장이 적용되었는지 모를 때의 글
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-28 {@link #showCanceled}: 스크립트 아래에 덧붙이는 글 (작업 1127,
+ *   docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -366,11 +368,25 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String notAppliedScript,
         boolean unknown
     ) {
+        showCanceled(owner, title, appliedScript, notAppliedScript, unknown, "");
+    }
+
+    /**
+     * @param note shown below the scripts, or empty
+     */
+    static void showCanceled(
+        @NotNull Component owner,
+        @NotNull String title,
+        @NotNull String appliedScript,
+        @NotNull String notAppliedScript,
+        boolean unknown,
+        @NotNull String note
+    ) {
         String message = appliedScript.isBlank()
             ? NLS.bind(ToolsMessages.script_canceled_lost, notAppliedScript.strip())
             : NLS.bind(unknown ? ToolsMessages.script_canceled_partial_lost : ToolsMessages.script_canceled_partial,
                 appliedScript.strip(), notAppliedScript.strip());
-        JOptionPane.showMessageDialog(owner, SwingPlatformUI.createMessageComponent(message), title, JOptionPane.WARNING_MESSAGE);
+        JOptionPane.showMessageDialog(owner, SwingPlatformUI.createMessageComponent(message + note), title, JOptionPane.WARNING_MESSAGE);
     }
 
     /**
