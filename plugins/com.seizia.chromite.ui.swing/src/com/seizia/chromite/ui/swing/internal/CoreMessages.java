@@ -362,6 +362,7 @@ public class CoreMessages extends NLS {
 
     public static String about_version;
     public static String about_open_in_browser;
+    public static String about_licenses;
 
     public static String app_error_init;
     public static String app_cant_lock_title;
