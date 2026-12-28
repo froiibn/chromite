@@ -56,6 +56,38 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.4.4">
+    <h2>26.4.4</h2>
+    <div class="body">
+      <p>This version fixes safety problems of Chromite Agent. If you use Chromite Agent, please update. It also fixes cases in which the result grid, data transfer, the table designer and Object Explorer used a wrong value or a wrong table. Where data saved by an earlier version needs a look, the item says “To check”.</p>
+      <ul>
+        <li>Safety · Read tools of Chromite Agent: tools that run without asking could change data or touch files. That is fixed. In H2, a function in a query could read or write files on your computer, and a statement hidden behind a comment could run. In SQL Server, a statement written directly after a number (<code>1eDELETE …</code>) was not recognized, so it could change data and commit. In PostgreSQL, the tool that checks SQL could run a second statement. In PostgreSQL, MySQL and MariaDB, a query could hide another statement when the session setting for backslashes in strings was not the default; that is closed too. In H2, SQLite, DuckDB and similar databases, only queries that call functions known to read run without asking now. If a query calls a function of your own, the read tools refuse it and the other tools ask you first.</li>
+        <li>Safety · Read-only connections and write hours on SQL Server: a statement written directly after a number (<code>SELECT 1eDELETE …</code>) was not stopped. That is fixed, and the question before dangerous statements recognizes such statements too.</li>
+        <li>Safety · Backup and restore by Chromite Agent: the file at the path chosen by the AI was looked at before you were asked. With a network path, your Windows sign-in data could reach that server. Chromite now looks only after you allow it.</li>
+        <li>Safety · Question before dangerous statements: <code>UPDATE</code> and <code>DELETE</code> without <code>WHERE</code>, <code>TRUNCATE</code> and <code>DROP</code> are now also asked inside blocks (SQL Server, Oracle, <code>DO</code> of PostgreSQL) and in T-SQL written without <code>;</code>.</li>
+        <li>Safety · Object Explorer: when a table was renamed elsewhere and another one now has its name, Chromite asks the server whether it is still the same table before it drops or renames it. In MySQL, MariaDB and SQLite it can't tell yet for tables whose columns you haven't opened.</li>
+        <li>Safety · Table designer: between renaming a table and saving, the result grid, the DDL tab and exports read a table that didn't exist, or another one that already had the new name. That is fixed. If the new name is taken, you are told before anything is saved. The rename is the last step of a save, so the sequence of a <code>serial</code> column and unnamed defaults added in the same save are named after the old table name.</li>
+        <li>Safety · Typed manual commit: in windows with both “Smart commit” and “Return to auto-commit after commit or rollback” turned on, <code>SET autocommit = 0</code> and <code>SET IMPLICIT_TRANSACTIONS ON</code> were undone after the next commit or rollback. That is fixed.</li>
+        <li>Changed · PostgreSQL bulk load: after an error, no row is stored. Before, some rows could be stored, or stored twice. To check: the target tables of bulk loads that ended with an error in 26.4.3 or earlier.</li>
+        <li>Changed · Binary values in CSV files: values marked as hexadecimal, such as <code>0x6162</code> and <code>x'6162'</code>, are imported as those bytes in every database. <code>\x6162</code>, as PostgreSQL writes it, is read too. The new import setting “Binary values” lets you choose the format yourself. Choose <code>text</code> to store such values as they are written.</li>
+        <li>Changed · Escape character of CSV files: it is empty by default for new imports, so the backslash in a value such as <code>C:\temp</code> is kept. Enter <code>\</code> for files made with <code>INTO OUTFILE</code> of MySQL. Saved tasks stay as they are. The export setting “Characters escape”, which had no effect, is gone.</li>
+        <li>Changed · MySQL and MariaDB without a strict <code>sql_mode</code>: dates that don't exist and <code>NULL</code> for a <code>NOT NULL</code> column are refused instead of being stored as another value. Making a column shorter is refused if a value doesn't fit. A new row in the result grid is refused if a <code>NOT NULL</code> column without a default is left empty.</li>
+        <li>Changed · Chromite Agent on SQLite: several statements in one call are refused. Before, only the first one ran and the call ended as a success.</li>
+        <li>Changed · Company policy: a rule for a driver now also applies to copies of that driver.</li>
+        <li>Fix · <code>geometry</code> and <code>geography</code> of SQL Server: rows with such columns can be saved, duplicated and copied to another table. A value whose SRID would change is refused. To check: <code>STSrid</code> of shapes copied from another database into a <code>geography</code> column with 26.4.3 or earlier.</li>
+        <li>Fix · Manual commit on SQL Server: a query on a table hung for good, and could not be rolled back, after an uncommitted <code>ALTER TABLE</code>, <code>CREATE INDEX</code> or <code>CREATE TABLE</code> of that table. That is fixed. Until you commit, the result is read-only, and Object Explorer shows an error after one second for lists that are locked.</li>
+        <li>Fix · MySQL and MariaDB: reading two lists at the same time could fail, and a table with <code>_</code> in its name could show the engine and comment of another table with a similar name. That is fixed. A stored day that its month doesn't have, such as <code>2026-02-31</code>, is shown as it is stored, not as a day in March.</li>
+        <li>Fix · Bit columns of PostgreSQL: copying into a domain over a bit type changed the bits, and an empty <code>varbit</code> became <code>NULL</code>. That is fixed.</li>
+        <li>Fix · Data tools of Chromite Agent: dates with a zero part (<code>2026-00-10</code>) were read as another day, so in MySQL and MariaDB tables with such a date in the key another row could be meant. That is fixed. Wrong requests are refused before you are asked.</li>
+        <li>Fix · Query results of a table that another program or connection has just created can be edited without a refresh.</li>
+        <li>Fix · When the result grid can't save because no undo script can be made, the message says so and names the check box to clear. A saved import task shows its settings on the first page.</li>
+        <li>Fix · Speed: scripts that run thousands of statements without a commit are faster. 20,000 <code>INSERT</code> statements on H2 took 110 seconds and now take 12.</li>
+        <li>Added · The About window shows the list of the third-party components that ship with Chromite and their licenses.</li>
+        <li>Known issues: if you swap the names of two columns in the table designer and edit an open result before you save the designer, another column or row can be changed. Save the designer and refresh the result first. In PostgreSQL, MySQL, MariaDB, Oracle and SQL Server, the functions that a query of Chromite Agent calls are not checked yet, so use an account there that is no administrator and can't write.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.4.3">
     <h2>26.4.3</h2>
     <div class="body">
