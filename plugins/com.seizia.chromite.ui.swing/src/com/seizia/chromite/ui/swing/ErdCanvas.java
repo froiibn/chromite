@@ -52,6 +52,7 @@ import java.util.List;
  * - 2026-11-09 Ctrl+클릭 선택·Ctrl+휠 확대를 플랫폼 명령 키로({@link UiKeys#isCommandDown}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md)
  * - 2026-12-15 접근성 역할(캔버스)과 이름("ER 다이어그램"): 없던 접근성 정보(앱 변경 415, P27, docs/chromite/swing-frontend.md
  *   "아이콘 단추의 접근성 이름")
+ * - 2026-12-29 확인란과 관계선을 누르는 것을 {@link Listener}로 알림: 쿼리 디자이너가 씀 (docs/chromite/query-designer.md)
  */
 final class ErdCanvas extends JComponent implements Scrollable, Accessible {
 
@@ -71,6 +72,30 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
         void layoutChanged();
 
         void zoomChanged();
+
+        /**
+         * The check box of a column, or of the header (null), was pressed ({@link ErdRenderer.Marks}).
+         */
+        default void checkBoxPressed(@NotNull ErdDiagramModel.Entity entity, @Nullable ErdDiagramModel.Column column) {
+        }
+
+        default void linkPressed(@NotNull ErdDiagramModel.Link link) {
+        }
+
+        /**
+         * @return false to ask for the menu of the empty space instead
+         */
+        default boolean linkPopupRequested(@NotNull MouseEvent event, @NotNull ErdDiagramModel.Link link) {
+            return false;
+        }
+
+        /**
+         * The tool tip of the text on a line ({@link ErdRenderer.Marks#getJoinText}), or null for the line's own.
+         */
+        @Nullable
+        default String getJoinToolTip(@NotNull ErdDiagramModel.Link link) {
+            return null;
+        }
     }
 
     private final ErdRenderer renderer;
@@ -334,6 +359,12 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
         // Ctrl+click on Windows, Command-click on macOS (where Ctrl+click is the right click)
         boolean toggle = UiKeys.isCommandDown(e);
         if (SwingUtilities.isLeftMouseButton(e) && entity != null) {
+            Point2D d = toDiagram(e.getPoint());
+            int row = renderer.checkBoxAt(entity, d.getX(), d.getY());
+            if (row != ErdRenderer.NO_ROW) {
+                listener.checkBoxPressed(entity, row == ErdRenderer.HEADER_ROW ? null : renderer.visibleColumns(entity).get(row));
+                return;
+            }
             if (toggle) {
                 if (!selected.remove(entity)) {
                     selected.add(entity);
@@ -352,6 +383,10 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
             dragMoved = false;
             repaint();
         } else if (SwingUtilities.isLeftMouseButton(e) || SwingUtilities.isMiddleMouseButton(e)) {
+            ErdDiagramModel.Link link = SwingUtilities.isLeftMouseButton(e) ? linkAt(e.getPoint()) : null;
+            if (link != null) {
+                listener.linkPressed(link);
+            }
             if (!toggle && SwingUtilities.isLeftMouseButton(e) && !selected.isEmpty()) {
                 selected.clear();
                 repaint();
@@ -419,6 +454,10 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
             selected.add(entity);
             repaint();
         }
+        ErdDiagramModel.Link link = entity == null ? linkAt(e.getPoint()) : null;
+        if (link != null && listener.linkPopupRequested(e, link)) {
+            return;
+        }
         listener.popupRequested(e, entity);
     }
 
@@ -435,12 +474,17 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
         }
     }
 
-    private void updateHover(@NotNull Point p) {
-        ErdDiagramModel.Link link = null;
-        if (model != null && entityAt(p) == null) {
-            Point2D d = toDiagram(p);
-            link = renderer.linkAt(model.links, order, d.getX(), d.getY(), HIT_TOLERANCE / Math.min(1, zoom));
+    @Nullable
+    private ErdDiagramModel.Link linkAt(@NotNull Point p) {
+        if (model == null) {
+            return null;
         }
+        Point2D d = toDiagram(p);
+        return renderer.linkAt(model.links, order, d.getX(), d.getY(), HIT_TOLERANCE / Math.min(1, zoom));
+    }
+
+    private void updateHover(@NotNull Point p) {
+        ErdDiagramModel.Link link = entityAt(p) == null ? linkAt(p) : null;
         if (link != hoverLink) {
             hoverLink = link;
             repaint();
@@ -457,8 +501,13 @@ final class ErdCanvas extends JComponent implements Scrollable, Accessible {
             return entity.fullName;
         }
         Point2D d = toDiagram(e.getPoint());
-        ErdDiagramModel.Link link = renderer.linkAt(model.links, order, d.getX(), d.getY(), HIT_TOLERANCE / Math.min(1, zoom));
-        if (link == null) {
+        ErdDiagramModel.Link link = renderer.joinTextAt(model.links, order, d.getX(), d.getY());
+        String joinToolTip = link != null ? listener.getJoinToolTip(link) : null;
+        if (joinToolTip != null) {
+            return joinToolTip;
+        }
+        link = linkAt(e.getPoint());
+        if (link == null || link.sourceColumns().isEmpty()) {
             return null;
         }
         return NLS.bind(ErdMessages.erd_link_tooltip, new Object[]{

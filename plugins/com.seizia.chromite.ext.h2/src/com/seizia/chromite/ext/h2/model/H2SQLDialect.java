@@ -31,6 +31,7 @@ import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.formatters.BinaryFormatterHexString;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLJoinKind;
 import com.seizia.chromite.model.sql.SQLScriptVariableScope;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -47,6 +48,7 @@ import java.util.EnumSet;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.Set;
 
 /**
  * H2 dialect
@@ -69,6 +71,7 @@ import java.util.regex.Pattern;
  *   (작업 1196, docs/chromite/swing-result-generate-sql.md "H2의 기하 값")
  * - 2026-12-29 Chromite: 다른 DB의 uuid를 UUID로 만듦: INTERVAL YEAR, CHARACTER(16), 거절되는 UUID(36)이 되었다 (작업 903,
  *   docs/chromite/swing-data-transfer.md "도메인과 uuid")
+ * - 2026-12-29 Chromite: {@link #getJoinKinds}: RIGHT JOIN이 있고 FULL JOIN이 없음 (docs/chromite/query-designer.md)
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -112,6 +115,12 @@ public class H2SQLDialect extends GenericSQLDialect {
     @Override
     public boolean supportsAliasInSelect() {
         return true;
+    }
+
+    @NotNull
+    @Override
+    public Set<SQLJoinKind> getJoinKinds() {
+        return EnumSet.complementOf(EnumSet.of(SQLJoinKind.FULL));
     }
 
     @NotNull

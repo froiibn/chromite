@@ -25,7 +25,9 @@ import java.awt.font.FontRenderContext;
 import java.awt.geom.*;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -47,6 +49,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-erd.md)
+ * - 2026-12-29 쿼리 디자이너의 표시({@link Marks}): 열과 머리글의 확인란, 까마귀발 대신 조인 종류, 고르지 않은 외래 키는 점선
+ *   (docs/chromite/query-designer.md)
  */
 final class ErdRenderer {
 
@@ -58,6 +62,30 @@ final class ErdRenderer {
         KEYS,
         NONE
     }
+
+    /**
+     * What the query designer shows on the same boxes and lines: check boxes of the columns and the joins.
+     */
+    interface Marks {
+        boolean isChecked(@NotNull ErdDiagramModel.Entity entity, @NotNull ErdDiagramModel.Column column);
+
+        /**
+         * The text on a line, or null for a key that joins nothing (a dashed line).
+         */
+        @Nullable
+        String getJoinText(@NotNull ErdDiagramModel.Link link);
+
+        /**
+         * Whether the text on a line has the warning color.
+         */
+        boolean isWarning(@NotNull ErdDiagramModel.Link link);
+    }
+
+    /**
+     * {@link #checkBoxAt}: the check box of the header (all columns).
+     */
+    static final int HEADER_ROW = -1;
+    static final int NO_ROW = -2;
 
     static final int HEADER_HEIGHT = 30;
     static final int ROW_HEIGHT = 22;
@@ -76,6 +104,17 @@ final class ErdRenderer {
      * Distance of a detour corridor from the boxes it passes.
      */
     private static final int CORRIDOR_GAP = 14;
+    private static final int CHECK_SIZE = 14;
+    /**
+     * Less than {@link #ROW_HEIGHT}, so that the texts of two foreign keys in adjacent rows are apart.
+     */
+    private static final int JOIN_TEXT_HEIGHT = 18;
+    private static final int JOIN_TEXT_GAP = 6;
+    /**
+     * Width a check box takes before the icon of its row.
+     */
+    private static final int CHECK_WIDTH = CHECK_SIZE + 8;
+    private static final float[] DASHES = {6, 5};
     private static final int GRID_STEP = 20;
     private static final String NOT_NULL = " NOT NULL"; //$NON-NLS-1$
 
@@ -83,12 +122,14 @@ final class ErdRenderer {
 
     ColumnMode columnMode = ColumnMode.ALL;
     boolean showTypes = true;
+    @Nullable
+    Marks marks;
 
     /**
      * Theme colors, read when painting.
      */
     record Palette(Color canvas, Color grid, Color box, Color border, Color header, Color text, Color secondary,
-                   Color line, Color accent) {
+                   Color line, Color accent, Color warning) {
         @NotNull
         static Palette current() {
             Color text = color("Label.foreground", Color.BLACK); //$NON-NLS-1$
@@ -102,7 +143,8 @@ final class ErdRenderer {
                 text,
                 secondary,
                 secondary,
-                color("Component.focusColor", Color.BLUE)); //$NON-NLS-1$
+                color("Component.focusColor", Color.BLUE), //$NON-NLS-1$
+                color("Chromite.status.warningForeground", Color.ORANGE)); //$NON-NLS-1$
         }
 
         @NotNull
@@ -141,7 +183,7 @@ final class ErdRenderer {
         Font titleFont = titleFont();
         for (ErdDiagramModel.Entity entity : entities) {
             List<ErdDiagramModel.Column> columns = visibleColumns(entity);
-            double width = PAD_X + ICON_SIZE + ICON_GAP + textWidth(titleFont, entity.title) + PAD_X;
+            double width = PAD_X + checkWidth() + ICON_SIZE + ICON_GAP + textWidth(titleFont, entity.title) + PAD_X;
             double nameWidth = 0;
             double typeWidth = 0;
             for (ErdDiagramModel.Column column : columns) {
@@ -151,7 +193,7 @@ final class ErdRenderer {
                 }
             }
             if (!columns.isEmpty()) {
-                width = Math.max(width, PAD_X + ICON_SIZE + ICON_GAP + nameWidth + (showTypes ? TYPE_GAP + typeWidth : 0) + PAD_X);
+                width = Math.max(width, PAD_X + checkWidth() + ICON_SIZE + ICON_GAP + nameWidth + (showTypes ? TYPE_GAP + typeWidth : 0) + PAD_X);
             }
             entity.width = (int) Math.ceil(Math.max(MIN_WIDTH, width));
             entity.height = HEADER_HEIGHT + (columns.isEmpty() ? 0 : columns.size() * ROW_HEIGHT + 2 * ROWS_PADDING);
@@ -200,6 +242,15 @@ final class ErdRenderer {
         for (ErdDiagramModel.Link link : highlighted) {
             paintLink(painter, palette, link, order, palette.accent(), link == hoverLink ? 2f : 1.5f);
         }
+        joinTexts(links, order).forEach((link, box) -> {
+            boolean warning = marks.isWarning(link);
+            Font font = textFont();
+            RoundRectangle2D shape = new RoundRectangle2D.Double(box.getX(), box.getY(), box.getWidth(), box.getHeight(), ARC, ARC);
+            painter.fill(shape, palette.canvas());
+            painter.stroke(shape, warning ? palette.warning() : highlighted.contains(link) ? palette.accent() : palette.line(), 1f);
+            painter.text(marks.getJoinText(link), box.getX() + PAD_X, baseline(font, box.getY(), box.getHeight()), font,
+                warning ? palette.warning() : palette.text());
+        });
         for (ErdDiagramModel.Entity entity : order) {
             if (clip == null || clip.intersects(entity.x - 2, entity.y - 2, entity.width + 4, entity.height + 4)) {
                 paintEntity(painter, palette, entity, selected.contains(entity));
@@ -248,11 +299,16 @@ final class ErdRenderer {
         }
         Font titleFont = titleFont();
         Font textFont = textFont();
-        painter.icon(entity.view ? "view" : "table", x + PAD_X, y + (HEADER_HEIGHT - ICON_SIZE) / 2.0); //$NON-NLS-1$ //$NON-NLS-2$
-        painter.text(entity.title, x + PAD_X + ICON_SIZE + ICON_GAP, baseline(titleFont, y, HEADER_HEIGHT), titleFont, palette.text());
+        double iconX = x + PAD_X + checkWidth();
+        if (marks != null && !entity.columns.isEmpty()) {
+            long checked = entity.columns.stream().filter(column -> marks.isChecked(entity, column)).count();
+            paintCheckBox(painter, palette, x + PAD_X, y + (HEADER_HEIGHT - CHECK_SIZE) / 2.0, checked > 0, checked == entity.columns.size());
+        }
+        painter.icon(entity.view ? "view" : "table", iconX, y + (HEADER_HEIGHT - ICON_SIZE) / 2.0); //$NON-NLS-1$ //$NON-NLS-2$
+        painter.text(entity.title, iconX + ICON_SIZE + ICON_GAP, baseline(titleFont, y, HEADER_HEIGHT), titleFont, palette.text());
 
         List<ErdDiagramModel.Column> columns = visibleColumns(entity);
-        double nameX = x + PAD_X + ICON_SIZE + ICON_GAP;
+        double nameX = iconX + ICON_SIZE + ICON_GAP;
         double typeX = nameX;
         if (showTypes) {
             for (ErdDiagramModel.Column column : columns) {
@@ -263,7 +319,11 @@ final class ErdRenderer {
             ErdDiagramModel.Column column = columns.get(i);
             double rowY = rowTop(entity, i);
             String iconId = column.primaryKey() ? "column-pk" : column.foreignKey() ? "column-fk" : "column"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            painter.icon(iconId, x + PAD_X, rowY + (ROW_HEIGHT - ICON_SIZE) / 2.0);
+            if (marks != null) {
+                boolean checked = marks.isChecked(entity, column);
+                paintCheckBox(painter, palette, x + PAD_X, rowY + (ROW_HEIGHT - CHECK_SIZE) / 2.0, checked, checked);
+            }
+            painter.icon(iconId, iconX, rowY + (ROW_HEIGHT - ICON_SIZE) / 2.0);
             double base = baseline(textFont, rowY, ROW_HEIGHT);
             painter.text(column.name(), nameX, base, textFont, palette.text());
             if (showTypes) {
@@ -275,6 +335,33 @@ final class ErdRenderer {
         painter.stroke(box, borderColor, selected ? 2f : 1f);
     }
 
+    private int checkWidth() {
+        return marks != null ? CHECK_WIDTH : 0;
+    }
+
+    /**
+     * @param checked something is checked
+     * @param all     a check mark, else a dash (some of the columns)
+     */
+    private static void paintCheckBox(@NotNull ErdPainter painter, @NotNull Palette palette, double x, double y, boolean checked, boolean all) {
+        RoundRectangle2D box = new RoundRectangle2D.Double(x, y, CHECK_SIZE, CHECK_SIZE, 6, 6);
+        if (!checked) {
+            painter.stroke(box, palette.secondary(), 1f);
+            return;
+        }
+        painter.fill(box, palette.accent());
+        Path2D mark = new Path2D.Double();
+        if (all) {
+            mark.moveTo(x + 3.5, y + 7.5);
+            mark.lineTo(x + 6, y + 10);
+            mark.lineTo(x + 10.5, y + 4.5);
+        } else {
+            mark.moveTo(x + 4, y + 7);
+            mark.lineTo(x + 10, y + 7);
+        }
+        painter.stroke(mark, palette.box(), 1.8f);
+    }
+
     private void paintLink(@NotNull ErdPainter painter, @NotNull Palette palette, @NotNull ErdDiagramModel.Link link,
                            @NotNull List<ErdDiagramModel.Entity> boxes, @NotNull Color color, float width) {
         double[] pts = route(link, boxes);
@@ -283,10 +370,76 @@ final class ErdRenderer {
         for (int i = 2; i < pts.length; i += 2) {
             line.lineTo(pts[i], pts[i + 1]);
         }
+        if (marks != null) {
+            if (marks.getJoinText(link) == null) {
+                painter.fill(new BasicStroke(width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, DASHES, 0).createStrokedShape(line), color);
+            } else {
+                painter.stroke(line, color, width);
+            }
+            return;
+        }
         painter.stroke(line, color, width);
         int n = pts.length;
         paintEnd(painter, palette, link.sourceEnd(), pts[0], pts[1], pts[2], pts[3], color, width);
         paintEnd(painter, palette, link.targetEnd(), pts[n - 2], pts[n - 1], pts[n - 4], pts[n - 3], color, width);
+    }
+
+    /**
+     * The places of the texts on the lines ({@link Marks#getJoinText}). Lines of several foreign keys between two tables share
+     * a part of their way, so a text starts at the foreign key's column, where its line is alone, and moves along the line
+     * until it covers no box and no other text.
+     */
+    @NotNull
+    private Map<ErdDiagramModel.Link, Rectangle2D> joinTexts(@NotNull List<ErdDiagramModel.Link> links,
+                                                             @NotNull List<ErdDiagramModel.Entity> boxes) {
+        Map<ErdDiagramModel.Link, Rectangle2D> texts = new LinkedHashMap<>();
+        if (marks == null) {
+            return texts;
+        }
+        for (ErdDiagramModel.Link link : links) {
+            String text = marks.getJoinText(link);
+            if (text == null) {
+                continue;
+            }
+            double width = textWidth(textFont(), text) + 2 * PAD_X;
+            double[] pts = route(link, boxes);
+            Rectangle2D first = null;
+            Rectangle2D free = null;
+            // How far along the current part of the line the next place is
+            double at = width / 2 + JOIN_TEXT_GAP;
+            for (int i = 0; i + 3 < pts.length && free == null; i += 2) {
+                double length = Math.hypot(pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]);
+                for (; at <= length && free == null; at += JOIN_TEXT_GAP) {
+                    double x = pts[i] + (pts[i + 2] - pts[i]) * at / length;
+                    double y = pts[i + 1] + (pts[i + 3] - pts[i + 1]) * at / length;
+                    Rectangle2D place = new Rectangle2D.Double(x - width / 2, y - JOIN_TEXT_HEIGHT / 2.0, width, JOIN_TEXT_HEIGHT);
+                    first = first == null ? place : first;
+                    if (texts.values().stream().noneMatch(place::intersects)
+                        && boxes.stream().noneMatch(box -> place.intersects(box.x, box.y, box.width, box.height))) {
+                        free = place;
+                    }
+                }
+                at -= length;
+            }
+            if (first == null) {
+                first = new Rectangle2D.Double(pts[0] - width / 2, pts[1] - JOIN_TEXT_HEIGHT / 2.0, width, JOIN_TEXT_HEIGHT);
+            }
+            texts.put(link, free != null ? free : first);
+        }
+        return texts;
+    }
+
+    /**
+     * The line whose text is at a point, or null.
+     */
+    @Nullable
+    ErdDiagramModel.Link joinTextAt(@NotNull List<ErdDiagramModel.Link> links, @NotNull List<ErdDiagramModel.Entity> boxes, double x, double y) {
+        for (Map.Entry<ErdDiagramModel.Link, Rectangle2D> text : joinTexts(links, boxes).entrySet()) {
+            if (text.getValue().contains(x, y)) {
+                return text.getKey();
+            }
+        }
+        return null;
     }
 
     /**
@@ -456,6 +609,20 @@ final class ErdRenderer {
     }
 
     /**
+     * The row of a box whose check box is at a point: the index of the visible column, {@link #HEADER_ROW} or {@link #NO_ROW}.
+     */
+    int checkBoxAt(@NotNull ErdDiagramModel.Entity entity, double x, double y) {
+        if (marks == null || x < entity.x || x >= entity.x + PAD_X + CHECK_WIDTH) {
+            return NO_ROW;
+        }
+        if (y < entity.y + HEADER_HEIGHT) {
+            return HEADER_ROW;
+        }
+        int row = (int) Math.floor((y - rowTop(entity, 0)) / ROW_HEIGHT);
+        return row >= 0 && row < visibleColumns(entity).size() ? row : NO_ROW;
+    }
+
+    /**
      * The topmost box at a point, or null.
      */
     @Nullable
@@ -475,7 +642,10 @@ final class ErdRenderer {
     @Nullable
     ErdDiagramModel.Link linkAt(@NotNull List<ErdDiagramModel.Link> links, @NotNull List<ErdDiagramModel.Entity> boxes,
                                 double x, double y, double tolerance) {
-        ErdDiagramModel.Link best = null;
+        ErdDiagramModel.Link best = joinTextAt(links, boxes, x, y);
+        if (best != null) {
+            return best;
+        }
         double bestDistance = tolerance;
         for (ErdDiagramModel.Link link : links) {
             double[] pts = route(link, boxes);

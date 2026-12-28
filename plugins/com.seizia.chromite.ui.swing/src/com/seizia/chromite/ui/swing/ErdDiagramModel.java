@@ -58,6 +58,7 @@ import java.util.*;
  * - 2026-11-06 최초 작성 (docs/chromite/swing-erd.md)
  * - 2026-12-20 저장한 배치의 열쇠를 읽을 때의 이름으로 둠({@link Entity#getLayoutKey}). 전에는 그때그때 객체의 이름을 읽어, 모델이 이름을 바꾼 뒤
  *   열쇠가 제목·부모 이름과 어긋났다 (결함 595, docs/chromite/swing-erd.md "이름을 바꾸면")
+ * - 2026-12-29 고른 테이블만 읽음({@link #loadTables}): 쿼리 디자이너가 같은 상자와 외래 키를 씀 (docs/chromite/query-designer.md)
  */
 final class ErdDiagramModel {
 
@@ -163,7 +164,7 @@ final class ErdDiagramModel {
     @Nullable
     final String savedState;
 
-    private ErdDiagramModel(@NotNull DBSObject root, @NotNull List<Entity> entities, @NotNull List<Link> links,
+    ErdDiagramModel(@NotNull DBSObject root, @NotNull List<Entity> entities, @NotNull List<Link> links,
                             @NotNull List<String> errors, @Nullable String savedState) {
         this.root = root;
         this.entities = entities;
@@ -201,6 +202,22 @@ final class ErdDiagramModel {
     static ErdDiagramModel load(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject root) throws DBException {
         ERDDiagram diagram = new ERDDiagram(root, root.getName(), new ERDContentProviderDefault());
         Collection<DBSEntity> tables = ERDUtils.collectDatabaseTables(monitor, root, diagram, true, false);
+        return load(monitor, diagram, root, tables, true, ErdDiagramState.read(root));
+    }
+
+    /**
+     * Reads tables and the foreign keys between them, without the cardinality of the keys. Reads database metadata: call
+     * in a job.
+     */
+    @NotNull
+    static ErdDiagramModel loadTables(@NotNull DBRProgressMonitor monitor, @NotNull List<DBSEntity> tables) throws DBException {
+        DBSObject root = tables.getFirst();
+        return load(monitor, new ERDDiagram(root, root.getName(), new ERDContentProviderDefault()), root, tables, false, null);
+    }
+
+    @NotNull
+    private static ErdDiagramModel load(@NotNull DBRProgressMonitor monitor, @NotNull ERDDiagram diagram, @NotNull DBSObject root,
+                                        @NotNull Collection<DBSEntity> tables, boolean cardinality, @Nullable String savedState) throws DBException {
         diagram.fillEntities(monitor, tables, root);
 
         Map<ERDEntity, Entity> entityMap = new IdentityHashMap<>();
@@ -227,12 +244,12 @@ final class ErdDiagramModel {
                 if (source == null || target == null) {
                     continue;
                 }
-                links.add(makeLink(monitor, association, source, target));
+                links.add(makeLink(monitor, association, source, target, cardinality));
             }
         }
         links.sort(Comparator.comparing((Link l) -> l.source().title).thenComparing(Link::name));
 
-        return new ErdDiagramModel(root, entities, links, new ArrayList<>(diagram.getErrorMessages()), ErdDiagramState.read(root));
+        return new ErdDiagramModel(root, entities, links, new ArrayList<>(diagram.getErrorMessages()), savedState);
     }
 
     @NotNull
@@ -273,7 +290,7 @@ final class ErdDiagramModel {
 
     @NotNull
     private static Link makeLink(@NotNull DBRProgressMonitor monitor, @NotNull ERDAssociation association,
-                                 @NotNull Entity source, @NotNull Entity target) {
+                                 @NotNull Entity source, @NotNull Entity target, boolean cardinality) {
         DBSEntityAssociation fk = association.getObject();
         List<String> sourceColumns = association.getSourceAttributes().stream().map(ERDEntityAttribute::getName).toList();
         List<String> targetColumns = association.getTargetAttributes().stream().map(ERDEntityAttribute::getName).toList();
@@ -283,7 +300,7 @@ final class ErdDiagramModel {
         if (constraintType == DBSEntityConstraintType.PRIMARY_KEY) {
             // CrowsFootDiagramNotation: a key-to-key association is 0..1 on the source side
             sourceEnd = End.ZERO_OR_ONE;
-        } else {
+        } else if (cardinality) {
             try {
                 if (source.object instanceof DBSTable && !association.getSourceAttributes().isEmpty()) {
                     List<DBSEntityAttribute> attributes = association.getSourceAttributes().stream().map(ERDEntityAttribute::getObject).toList();

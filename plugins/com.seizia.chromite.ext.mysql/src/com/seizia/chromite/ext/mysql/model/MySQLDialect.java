@@ -142,6 +142,8 @@ import java.util.regex.Pattern;
  *   보였다(작업 1165, docs/chromite/idle-transactions.md "커밋하는 다른 문장").
  * - 2026-12-29 Chromite: {@link #readReportedCommitMode}, {@link #readCommitMode}: 문장이나 프로시저가 바꾼 커밋 방식을 서버의 상태 비트로 안다.
  *   MySQL에서 {@code SET autocommit = 1} 뒤에도 창이 수동 커밋으로 보였다(작업 1188, docs/chromite/transactions.md "MySQL이 알리는 커밋 방식").
+ * - 2026-12-29 Chromite: {@link #getJoinKinds}: MySQL과 MariaDB에는 RIGHT JOIN이 있고 FULL JOIN이 없다. MariaDB 드라이버는 FULL JOIN이 있다고
+ *   답한다(docs/chromite/query-designer.md).
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -1226,5 +1228,11 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             return "CHARACTER SET latin1";
         }
         return null;
+    }
+
+    @NotNull
+    @Override
+    public Set<SQLJoinKind> getJoinKinds() {
+        return EnumSet.complementOf(EnumSet.of(SQLJoinKind.FULL));
     }
 }
