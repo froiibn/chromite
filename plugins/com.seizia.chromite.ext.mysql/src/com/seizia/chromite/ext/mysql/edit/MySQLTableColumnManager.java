@@ -50,6 +50,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
@@ -85,6 +86,8 @@ import java.util.regex.Pattern;
  *   NO_BACKSLASH_ESCAPES인 세션에는 쓰지 않음({@link #checkBackslashEscapes}) (작업 845, docs/chromite/mysql-generated-columns.md)
  * - 2026-12-28 Chromite: 새 정의에 들어가지 않는 값이 있으면 저장의 첫 문장 전에 거절함({@link #checkBeforeSave}). strict가 아닌 서버는 값을 바꾸고
  *   경고만 한다. 열이 좁아지는 스크립트에는 주석을 씀 (작업 1071, docs/chromite/mysql-narrowed-columns.md)
+ * - 2026-12-28 Chromite: MariaDB에서 NOT NULL인 열에 DEFAULT NULL을 쓰지 않음. 기본값이 없는 열을 NOT NULL로 바꾸는 저장이 늘 실패했다
+ *   (작업 1102, docs/chromite/model-fixes.md "MySQL·MariaDB 열의 기본값")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -125,6 +128,17 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         if (column.getDataKind() == DBPDataKind.STRING && column.getCollation() != null) {
             sql.append(" COLLATE ").append(column.getCollation().getName()); //$NON-NLS-1$
         }
+    };
+
+    private final ColumnModifier<MySQLTableColumn> MySQLDefaultModifier = (monitor, column, sql, command) -> {
+        // MariaDB reports the default NULL for a column that may be NULL and has no other, and refuses it for one that is NOT
+        // NULL. MySQL reports nothing
+        if (column.isRequired() && column.getDataSource().isMariaDBServer() &&
+            SQLConstants.NULL_VALUE.equalsIgnoreCase(column.getDefaultValue())
+        ) {
+            return;
+        }
+        DefaultModifier.appendModifier(monitor, column, sql, command);
     };
 
 	private final ColumnModifier<MySQLTableColumn> ExtraInfoModifier = (monitor, column, sql, command) -> {
@@ -168,7 +182,9 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
                 column.getDataSource().isMariaDBServer() ? NotNullModifier : NullNotNullModifier
             };
         }
-        return new ColumnModifier[] {MySQLDataTypeModifier, CharsetModifier, CollationModifier, DefaultModifier, ExtraInfoModifier, NullNotNullModifier};
+        return new ColumnModifier[] {
+            MySQLDataTypeModifier, CharsetModifier, CollationModifier, MySQLDefaultModifier, ExtraInfoModifier, NullNotNullModifier
+        };
     }
 
     @Override

@@ -3998,6 +3998,14 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 확인: 시험 서버에서 PostgreSQL 49·50·126노드의 계획이 보이고 127노드는 위 오류였다. SQL Server는 열 45·120개의 예상 계획, 60개의 실제 계획이 보이고 125개는 위 오류와 결과 표였다. 고치기 전에 읽던 계획의
   노드와 Agent의 결과는 같다(SQL Server 문장 3개, PostgreSQL 문장 3개). DOCTYPE, 외부 DTD, 외부·매개변수·내부 엔티티가 든 문서는 전과 후 모두 거절하고 요청을 보내지 않았다.
 
+## MySQL·MariaDB 열의 기본값 (2026-12-28, 작업 1102)
+
+### MariaDB의 `DEFAULT NULL NOT NULL`
+
+- 증상: MariaDB에서 기본값이 없는 열을 `NOT NULL`로 바꾸면 늘 `Invalid default value`로 실패했다. 스키마 비교의 스크립트도 같았다.
+- 원인: MariaDB는 기본값이 없는 NULL 허용 열의 기본값을 `NULL`이라는 글로 알려 준다. 앱이 그 글을 새 정의에 그대로 써서 `DEFAULT NULL NOT NULL`이 되었다. MySQL은 아무것도 알려 주지 않는다.
+- 고침: `MySQLTableColumnManager`가 MariaDB에서 `NOT NULL`인 열에는 기본값 `NULL`을 쓰지 않는다. NULL을 허용하는 열의 문장은 그대로다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4537,3 +4545,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   영향받을 수 있는 기능: MySQL·MariaDB·TiDB·OceanBase의 테이블 속성, 테이블 새로 고침, 테이블 디자이너, Schema Compare, 그리드 저장의 롤백 안내
 - 2026-12-28 "깊은 XML 계획"(작업 1135, `chromite/task-1135-plan-depth`): PostgreSQL과 SQL Server의 깊은 계획을 읽고, 더 깊으면 알아볼 수 있는 글로 알림. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 예상 계획과 직접 친 `EXPLAIN (FORMAT XML)`, SQL Server 예상·실제 계획, Agent의 SQL Server 계획 도구
+- 2026-12-28 "MySQL·MariaDB 열의 기본값"(작업 1102, `chromite/task-1102-not-null-default`): MariaDB에서 기본값이 없는 열을 NOT NULL로 바꿀 수 있음. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MariaDB 열의 속성, 테이블 디자이너, 스키마 비교의 스크립트
