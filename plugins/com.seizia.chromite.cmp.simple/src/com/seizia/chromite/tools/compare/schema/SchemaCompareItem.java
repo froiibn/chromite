@@ -46,6 +46,7 @@ import java.util.List;
  * - 2026-12-28 부분 인덱스의 조건(CONDITION) 차이를 추가했다 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  * - 2026-12-28 MySQL과 MariaDB의 ON UPDATE 차이(ON_UPDATE)를 추가했다 (작업 1140, 같은 문서)
  * - 2026-12-29 MySQL과 MariaDB의 INVISIBLE 차이(VISIBILITY)를 추가했다 (작업 1145, 같은 문서)
+ * - 2026-12-29 읽지 못해 비교할 수 없는 외래 키({@link #isUnread}) (작업 1146, docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  */
 public final class SchemaCompareItem {
 
@@ -135,6 +136,7 @@ public final class SchemaCompareItem {
     private final List<SchemaCompareItem> children = new ArrayList<>();
     private final List<Difference> differences = new ArrayList<>();
     private boolean selected;
+    private boolean unread;
 
     SchemaCompareItem(@NotNull Kind kind, @NotNull String name, @NotNull Status status, @Nullable DBSObject source, @Nullable DBSObject target) {
         this.kind = kind;
@@ -211,6 +213,18 @@ public final class SchemaCompareItem {
         for (SchemaCompareItem child : children) {
             child.setSelected(selected);
         }
+    }
+
+    /**
+     * True for a foreign key that can't be compared, since one of the sides has it, or another key of the table that may be
+     * the same, without the table it references: the script leaves the target's keys as they are and says so.
+     */
+    public boolean isUnread() {
+        return unread;
+    }
+
+    void setUnread() {
+        unread = true;
     }
 
     void addChild(@NotNull SchemaCompareItem child) {

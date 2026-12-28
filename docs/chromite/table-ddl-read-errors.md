@@ -40,6 +40,7 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 | `ui.swing` | `SourceScripts.renderScript` | Schema Compare 스크립트·Modify·새 개체 틀을 쿼리 창 글로 이을 때 문장 뒤의 `;`(MySQL 복합 동작은 `$$`). SQL Server는 `GO` 줄이라 해당 없음 |
 | `ext.mssql` | `SQLServerIndexManager.addObjectCreateActions` | SQL Server 인덱스 문은 이 관리자가 스스로 쓴다(DB에서 읽은 인덱스는 서버의 정의 글, 정의 글이 없으면 모델로). DB에서 읽은 인덱스의 정의 글을 읽지 못하거나, 모델로 쓸 때 키 열이 없거나 열 캐시에 없는 열이 있으면 `SQLIndexManager`와 같은 꼴의 주석(`-- Index 이름: 이유`)을 쓴다. 이유는 서버 오류면 `SQL Error [번호] [SQLSTATE]: 글`, 열이 없으면 `no columns to write (columns not read yet; refresh the table)`. 인덱스 바꾸기(지우고 다시 만듦)는 같은 경우 지우기 전에 오류로 멈춘다 |
 | `ext.mssql` | `SQLServerSchema.UniqueConstraintCache`, `ForeignKeyCache` | 키의 인덱스, 외래 키가 참조하는 스키마·테이블·키의 인덱스를 찾지 못해도 키·외래 키를 빼지 않는다. 키는 인덱스(열) 없이, 외래 키는 참조 키와 열 없이 두어 DDL이 `ColumnsReadException`으로 멈춘다 |
+| `ext.postgresql` | `PostgreTableForeignKey` | 참조하는 테이블을 찾지 못해도 외래 키를 빼지 않는다. SQL Server처럼 열 없이 남아 DDL이 오류로 알린다([schema-compare.md](schema-compare.md) "다른 스키마의 테이블을 가리키는 외래 키"). |
 | `ext.mssql` | `SQLServerTableColumnManager.IdentityModifier`, `SQLServerExternalTableManager.appendTableModifiers` | IDENTITY의 시작값·증가값, 외부 테이블의 `WITH (…)`을 읽지 못하면 `ColumnsReadException.carry`로 선언을 멈춘다(`Can't read the identity of 열 in 테이블`, `Can't read the external table options of 테이블 in 스키마`) |
 | `ext.mssql` | `SQLServerDataType.getObjectDefinitionText` | 테이블 형식의 정의를 읽지 못하거나 그 개체를 스키마의 개체 목록에서 찾지 못하면 오류를 올린다(DDL 탭의 오류 글, DDL 보기·Generate SQL ▸ DDL의 오류 창). 아래 "SQL Server 테이블 형식" |
 | `ext.mysql` | `MySQLTrigger`, `MySQLSequence`, `MySQLProcedure`, `MySQLView`, `MySQLCatalog`, `MySQLTableBase.getDDL` | MySQL·MariaDB 트리거·시퀀스·프로시저·함수·뷰·데이터베이스·표의 정의(`SHOW CREATE …`)를 읽지 못하거나 서버가 행을 주지 않으면 정의 필드를 비운 채(뷰는 읽기를 마친 표시 없이) 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다(아래 "MySQL·MariaDB 개체의 정의") |
@@ -1109,3 +1110,5 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
 - 2026-12-22 CUBRID 뷰의 정의 읽기 오류를 올리고 행이 없으면 "definition not found" 오류(`CubridMetaModel.getViewDDL`, 결함 689,
   `chromite/defect-689-cubrid-read-failures`). "남은 것"에서 그 항목을 뺌. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 뷰의 DDL 탭·
   DDL 보기·Generate SQL ▸ DDL·Modify의 정의 글
+- 2026-12-29 PostgreSQL 외래 키가 참조하는 테이블을 찾지 못해도 키를 빼지 않음(`PostgreTableForeignKey`, 작업 1146, `chromite/task-1146-other-schema-keys`).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 테이블의 키 목록과 DDL

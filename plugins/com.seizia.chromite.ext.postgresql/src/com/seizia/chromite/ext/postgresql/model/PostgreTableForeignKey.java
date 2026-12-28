@@ -40,6 +40,13 @@ import java.util.List;
 
 /**
  * PostgreTableForeignKey
+ * <p>
+ * 설계: 참조하는 테이블을 찾지 못해도 외래 키를 빼지 않고 참조 테이블과 열이 없는 채로 둔다. 빠진 키는 서버에 없는 키와 가릴 수 없어, Schema Compare가 대상의 같은
+ * 키를 "대상에만 있음"으로 보이고 지우는 문장을 썼다. SQL Server의 외래 키와 같다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-29 Chromite: 목록을 읽은 뒤에 만든 참조 테이블을 서버에서 읽고, 그래도 없으면 키를 둠 (작업 1146,
+ *   docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  */
 public class PostgreTableForeignKey extends PostgreTableConstraintBase<PostgreTableForeignKeyColumn> implements DBSTableForeignKeyEditable
 {
@@ -68,6 +75,7 @@ public class PostgreTableForeignKey extends PostgreTableConstraintBase<PostgreTa
     private DBSForeignKeyModifyRule updateRule;
     private DBSForeignKeyModifyRule deleteRule;
     private DBSEntityConstraint refConstraint;
+    @Nullable
     private PostgreTableBase refTable;
     private List<PostgreTableForeignKeyColumn> columns = new ArrayList<>();
 
@@ -97,9 +105,10 @@ public class PostgreTableForeignKey extends PostgreTableConstraintBase<PostgreTa
         refTable = table.getDatabase().findTable(
             monitor,
             refSchemaId,
-            refTableId);
+            refTableId,
+            JDBCUtils.safeGetString(resultSet, "reftabrelname"));
         if (refTable == null) {
-            throw new DBException("Reference table " + refTableId + " not found");
+            log.warn("Reference table " + refTableId + " of foreign key '" + name + "' not found");
         }
     }
 
@@ -199,6 +208,9 @@ public class PostgreTableForeignKey extends PostgreTableConstraintBase<PostgreTa
         columns.addAll((Collection<? extends PostgreTableForeignKeyColumn>) children);
 
         final List<PostgreAttribute> lst = new ArrayList<>(children.size());
+        if (refTable == null) {
+            return;
+        }
         for (PostgreTableConstraintColumn c : children) {
             lst.add(((PostgreTableForeignKeyColumn)c).getReferencedColumn());
         }

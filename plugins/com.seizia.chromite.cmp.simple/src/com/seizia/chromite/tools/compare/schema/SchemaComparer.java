@@ -241,6 +241,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 INVISIBLE 열")
  * - 2026-12-29 MariaDB의 JSON 열을 LONGTEXT가 아니라 JSON으로 비교함({@link #isMariaDBJson}): MySQL의 JSON과 끝없이 달랐다 (작업 1147,
  *   docs/chromite/schema-compare.md "MariaDB의 JSON 열")
+ * - 2026-12-29 참조하는 테이블을 읽지 못한 외래 키를 다른 키로 보지 않음({@link SchemaCompareItem#isUnread}). 대상의 키를 지우는 문장이 나왔다 (작업 1146,
+ *   docs/chromite/schema-compare.md "다른 스키마의 테이블을 가리키는 외래 키")
  */
 public final class SchemaComparer {
 
@@ -1991,6 +1993,13 @@ public final class SchemaComparer {
     private void compareForeignKeys(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
         List<Pair<DBSEntityAssociation>> pairs = match(getForeignKeys(monitor, sourceTable), getForeignKeys(monitor, targetTable),
             List.of(this::getForeignKeySignature, k -> k.getName().toLowerCase(Locale.ROOT)));
+        // A key without a pair may be one of the other side's that wasn't read, under another name
+        boolean sourceUnread = false;
+        boolean targetUnread = false;
+        for (Pair<DBSEntityAssociation> pair : pairs) {
+            sourceUnread |= pair.target() == null && isUnread(Objects.requireNonNull(pair.source()));
+            targetUnread |= pair.source() == null && isUnread(Objects.requireNonNull(pair.target()));
+        }
         for (Pair<DBSEntityAssociation> pair : pairs) {
             DBSEntityAssociation sourceKey = pair.source();
             DBSEntityAssociation targetKey = pair.target();
@@ -2000,19 +2009,34 @@ public final class SchemaComparer {
                 continue;
             }
             if (targetKey == null) {
-                item.addChild(new SchemaCompareItem(SchemaCompareItem.Kind.FOREIGN_KEY, Objects.requireNonNull(sourceKey).getName(),
-                    SchemaCompareItem.Status.ONLY_IN_SOURCE, sourceKey, null));
+                SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.FOREIGN_KEY, Objects.requireNonNull(sourceKey).getName(),
+                    SchemaCompareItem.Status.ONLY_IN_SOURCE, sourceKey, null);
+                if (targetUnread || isUnread(sourceKey)) {
+                    child.setUnread();
+                }
+                item.addChild(child);
                 continue;
             }
             if (sourceKey == null) {
-                item.addChild(new SchemaCompareItem(SchemaCompareItem.Kind.FOREIGN_KEY, targetKey.getName(),
-                    SchemaCompareItem.Status.ONLY_IN_TARGET, null, targetKey));
+                SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.FOREIGN_KEY, targetKey.getName(),
+                    SchemaCompareItem.Status.ONLY_IN_TARGET, null, targetKey);
+                if (sourceUnread || isUnread(targetKey)) {
+                    child.setUnread();
+                }
+                item.addChild(child);
                 continue;
             }
             SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.FOREIGN_KEY, targetKey.getName(),
                 SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
             String sourceSignature = getForeignKeySignature(sourceKey);
             String targetSignature = getForeignKeySignature(targetKey);
+            if ((isUnread(sourceKey) || isUnread(targetKey))
+                && !isToFilteredTable(sourceSide, sourceKey) && !isToFilteredTable(targetSide, targetKey)) {
+                child.addDifference(SchemaCompareItem.Property.REFERENCE, sourceSignature, targetSignature);
+                child.setUnread();
+                item.addChild(child);
+                continue;
+            }
             if (!sourceSignature.equals(targetSignature)
                 && !isToFilteredTable(sourceSide, sourceKey) && !isToFilteredTable(targetSide, targetKey)) {
                 child.addDifference(SchemaCompareItem.Property.REFERENCE, sourceSignature, targetSignature);
@@ -2028,6 +2052,14 @@ public final class SchemaComparer {
                 item.addChild(child);
             }
         }
+    }
+
+    /**
+     * Whether the model has the key without the table it references: a table of another schema that is newer than the list read
+     * there, or that the user has no right to see.
+     */
+    private static boolean isUnread(@NotNull DBSEntityAssociation key) {
+        return key.getAssociatedEntity() == null;
     }
 
     /**

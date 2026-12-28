@@ -304,6 +304,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 INVISIBLE 열")
  * - 2026-12-29 MariaDB의 JSON 열을 JSON으로 만들고, 대상의 JSON 열이 다른 형식이 되면 JSON의 CHECK를 뺌({@link #dropJsonCheck}) (작업 1147,
  *   docs/chromite/schema-compare.md "MariaDB의 JSON 열")
+ * - 2026-12-29 읽지 못한 외래 키는 문장 대신 주석({@link SchemaCompareItem#isUnread}) (작업 1146, docs/chromite/schema-compare.md
+ *   "다른 스키마의 테이블을 가리키는 외래 키")
  */
 public final class SchemaScriptGenerator {
 
@@ -601,6 +603,10 @@ public final class SchemaScriptGenerator {
      */
     private final Map<DBSObject, DBEPersistAction> keptColumns = new IdentityHashMap<>();
     private final Map<DBSObject, Map<DBSTableIndex, String>> remadeIndexes = new IdentityHashMap<>();
+    /**
+     * Foreign keys of the target in the way of a change that stay, since their referenced table wasn't read.
+     */
+    private final Set<DBSObject> heldForeignKeys = Collections.newSetFromMap(new IdentityHashMap<>());
 
     private SchemaScriptGenerator(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         this.monitor = monitor;
@@ -751,6 +757,14 @@ public final class SchemaScriptGenerator {
     // Items
 
     private void addItem(@NotNull SchemaCompareItem item) throws DBException {
+        if (item.isUnread()) {
+            if (item.getTarget() != null && heldForeignKeys.contains(item.getTarget())) {
+                return;
+            }
+            addForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_unread,
+                getNoteName(item.getTarget() != null ? item.getTarget() : requireSource(item)))));
+            return;
+        }
         switch (item.getStatus()) {
             case ONLY_IN_TARGET -> drop(item.getKind(), requireTarget(item));
             case ONLY_IN_SOURCE -> create(item);
@@ -2465,7 +2479,8 @@ public final class SchemaScriptGenerator {
             SchemaCompareItem item = findForeignKeyItem(key);
             DBSEntity owner = key.getParentObject();
             DBSEntity referenced = key.getAssociatedEntity();
-            if (owner == null || referenced == null || item != null && item.isSelected() && item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {
+            if (owner == null || referenced == null || item != null && item.isSelected() && !item.isUnread()
+                && item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {
                 continue;
             }
             List<String> columns = SchemaComparer.getColumnNames(monitor, key);
@@ -3134,7 +3149,7 @@ public final class SchemaScriptGenerator {
         }
         DBSEntity referenced = key.getAssociatedEntity();
         if (referenced == null) {
-            return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(key)));
+            return comment(NLS.bind(SchemaCompareMessages.script_foreign_key_unread, getNoteName(key)));
         }
         if (result.isFilteredTable(referenced)) {
             return comment(NLS.bind(SchemaCompareMessages.script_foreign_key_filtered, getNoteName(key), referenced.getName()));
@@ -3235,9 +3250,10 @@ public final class SchemaScriptGenerator {
      * under it (SQL Server 3725, 3723, 3726, 5074; PostgreSQL "other objects depend on it"; MariaDB 1553, 1451, 1832,
      * 1833), and the script never writes CASCADE. Read here, before the items' drops change the model.
      * <ul>
-     *     <li>A foreign key whose own item is selected is left to it: the item drops it and, when it differs, makes the
-     *     source's. One whose table the script drops is dropped here (the tables go after the keys) and not made again; a
-     *     self-reference of a dropped table goes with it.</li>
+     *     <li>A foreign key whose own item is selected is left to it (unless it wasn't read, see
+     *     {@link SchemaCompareItem#isUnread}): the item drops it and, when it differs, makes the source's. One whose table
+     *     the script drops is dropped here (the tables go after the keys) and not made again; a self-reference of a dropped
+     *     table goes with it.</li>
      *     <li>Made again from the source's definition when its item has one (the target's may not fit the new key), from
      *     its own definition when the source has it the same (no item) or what it depends on is made again. Otherwise (it
      *     depends on something dropped for good and is not in the source) a comment says it is not made again.</li>
@@ -3340,7 +3356,7 @@ public final class SchemaScriptGenerator {
         for (Map.Entry<String, DBSEntityAssociation> entry : dependent.entrySet()) {
             DBSEntityAssociation key = entry.getValue();
             SchemaCompareItem keyItem = foreignKeyItems.get(entry.getKey());
-            if (keyItem != null && keyItem.isSelected()) {
+            if (keyItem != null && keyItem.isSelected() && !keyItem.isUnread()) {
                 continue;
             }
             SchemaCompareItem tableItem = key.getParentObject() == null ? null : tableItems.get(getTableId(key.getParentObject()));
@@ -3349,15 +3365,21 @@ public final class SchemaScriptGenerator {
                 drop(SchemaCompareItem.Kind.FOREIGN_KEY, key);
                 continue;
             }
+            if (key.getAssociatedEntity() == null) {
+                // It could not be made again: it stays, and the server refuses the change if the key is in its way
+                heldForeignKeys.add(key);
+                dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_held, getNoteName(key))));
+                continue;
+            }
             DBEPersistAction action = null;
             if (keysInCreateTable) {
                 dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_not_remade, getNoteName(key))));
-            } else if (keyItem != null && keyItem.getSource() instanceof DBSEntityAssociation sourceKey
+            } else if (keyItem != null && !keyItem.isUnread() && keyItem.getSource() instanceof DBSEntityAssociation sourceKey
                 && noteForeignKeyNotIndexable(getSourceTable(keyItem), sourceKey, false) == null) {
                 action = addForeignKey(getTargetTableName(keyItem), getSourceTable(keyItem), sourceKey);
             } else if (remade.get(entry.getKey()) || keyItem == null && !onlyInTarget && isInTarget(key.getParentObject())
                 || keyItem != null && keyItem.getSource() != null) {
-                // The last one: the target can't have the source's key (noteNotIndexable), and its own stays
+                // The last one: the target can't have the source's key (noteNotIndexable), or the source's wasn't read; its own stays
                 action = addOwnForeignKey(key);
             } else {
                 dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_not_remade, getFullName(key))));
