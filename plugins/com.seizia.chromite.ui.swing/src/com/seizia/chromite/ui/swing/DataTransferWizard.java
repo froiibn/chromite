@@ -42,12 +42,12 @@ import com.seizia.chromite.model.task.DBTTaskType;
 import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.tools.transfer.DTConstants;
+import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.DataTransferPipe;
 import com.seizia.chromite.tools.transfer.DataTransferSettings;
 import com.seizia.chromite.tools.transfer.DataTransferState;
 import com.seizia.chromite.tools.transfer.IDataTransferConsumer;
 import com.seizia.chromite.tools.transfer.IDataTransferProducer;
-import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.task.DTSavedTasks;
 import com.seizia.chromite.tools.transfer.task.DTTaskHandlerTransfer;
 import org.jkiss.utils.CommonUtils;
@@ -119,6 +119,7 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  * - 2026-12-27 드라이버가 수를 답하지 않은 문장이 있으면 행 칸에 "≥ N". 읽은 행 수나 덜 센 수가 넣은 수로 보였다 (작업 921,
  *   docs/chromite/swing-data-transfer.md "넣은 행의 수")
+ * - 2026-12-28 끝난 파일의 메시지 칸이 오류라 NULL로 쓴 칸의 수를 말함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -845,7 +846,7 @@ abstract class DataTransferWizard extends JDialog {
             row.rows = rows >= 0 ? String.valueOf(rows) : state == PipeState.SUCCESS ? "0" : "";
         }
         if (state == PipeState.SUCCESS) {
-            row.message = CommonUtils.notEmpty(DatabaseTransferConsumer.describeRowsLeftOut(List.of(row.pipe)));
+            row.message = CommonUtils.notEmpty(DTUtils.describeLosses(List.of(row.pipe)));
             try {
                 String result = describeResult(row.pipe);
                 if (result != null) {

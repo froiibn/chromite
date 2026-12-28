@@ -18,7 +18,9 @@
 
 package com.seizia.chromite.tools.transfer.stream;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -28,6 +30,10 @@ import java.io.IOException;
 
 /**
  * IStreamDataExporter
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 파일에 쓰지 않는 열을 물을 수 있게 함({@link #isColumnWritten}) (작업 1026,
+ *   docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 public interface IStreamDataExporter extends IDataTransferProcessor {
 
@@ -39,6 +45,13 @@ public interface IStreamDataExporter extends IDataTransferProcessor {
 
     void exportRow(DBCSession session, DBCResultSet resultSet, Object[] row)
         throws DBException, IOException;
+
+    /**
+     * Whether the rows of the file have this column.
+     */
+    default boolean isColumnWritten(@NotNull DBDAttributeBinding column) {
+        return true;
+    }
 
     void exportFooter(DBRProgressMonitor monitor)
         throws DBException, IOException;

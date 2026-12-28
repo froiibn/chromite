@@ -28,6 +28,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatistics;
+import com.seizia.chromite.model.impl.data.DBDValueError;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.impl.local.LocalResultSet;
 import com.seizia.chromite.model.impl.local.LocalStatement;
@@ -71,6 +72,7 @@ import java.util.Map;
  * - 2026-12-15 최초 작성: 마법사에서 가져온 행·선택한 행·열만 내보내기 (앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
  * - 2026-12-15 칸의 값 객체와 이진 칸의 바이트를 먼저 씀: 숫자·불리언·날짜 밖의 값이 표시 글자로 나가 bytea·varbinary가 SQL INSERT에서
  *   깨진 글자가 됐다(앱 변경 411 검토, PostgreSQL·SQL Server에서 다시 실행한 내보내기와 비교)
+ * - 2026-12-28 오류를 보이는 칸을 그 글이 아니라 오류로 넘김 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer {
 
@@ -219,6 +221,10 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
         Object display = data.rows().get(row)[column];
         if (display == ResultSetGrid.NULL_VALUE) {
             return null;
+        }
+        if (display instanceof ResultSetGrid.ErrorCell cell) {
+            // The export writes NULL and says so in its result
+            return new DBDValueError(new DBException(cell.error()));
         }
         ResultSetCellContent content = partialContents.get(ResultSetGrid.cellKey(row, column));
         if (content != null) {

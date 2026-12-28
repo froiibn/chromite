@@ -271,6 +271,7 @@ import java.util.function.Consumer;
  *   (작업 992, docs/chromite/sqlite-untyped-columns.md "값의 저장 종류")
  * - 2026-12-28 16진수로 편집과 파일로 저장을 이진 값이 든 칸이면 어느 열에서나 쓰고, 그 칸에는 파일을 바이트로 불러옴: 형식 없는
  *   SQLite 열에는 16진수로 편집이 없었고 불러온 이진 파일이 글자로 풀려 저장되었다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
+ * - 2026-12-28 가상 열 식의 미리 보기가 표가 갖고 있지 않은 값을 NULL이 아니라 오류로 봄 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -3706,8 +3707,8 @@ final class ResultSetViewerPanel extends JPanel {
     }
 
     /**
-     * The values of the selected row (else the first), by binding, for the expression preview; LOB contents are
-     * not values the expression sees (NULL, as when the column is calculated).
+     * The values of the selected row (else the first), by binding, for the expression preview, as when the column is calculated:
+     * an error where the grid does not hold the value ({@link ResultSetVirtualColumns#getExpressionValue}).
      */
     @Nullable
     private Object[] getPreviewRow(@NotNull JTable table) {
@@ -3718,10 +3719,13 @@ final class ResultSetViewerPanel extends JPanel {
         if (row >= table.getRowCount()) {
             row = 0;
         }
-        Object[] values = new Object[fetched.data().bindings().length];
+        DBDAttributeBinding[] bindings = fetched.data().bindings();
+        Object[] values = new Object[bindings.length];
         for (int column = 0; column < values.length; column++) {
             Object value = getCellValue(row, column);
-            values[column] = value instanceof ResultSetCellContent || value instanceof ResultSetCursorView.Snapshot ? null : value;
+            boolean shownOnly = value instanceof ResultSetCellContent || value instanceof ResultSetCursorView.Snapshot;
+            values[column] = ResultSetVirtualColumns.getExpressionValue(bindings[column], shownOnly ? null : value, value,
+                getDisplayValue(row, column));
         }
         return values;
     }

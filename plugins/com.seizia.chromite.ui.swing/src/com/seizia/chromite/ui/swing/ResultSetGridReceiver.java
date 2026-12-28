@@ -17,7 +17,6 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
-import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -138,6 +137,7 @@ import java.util.function.UnaryOperator;
  *   (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 만든 문장을 정하지 못한 배치 결과는 열을 묶지 않음({@code DBExecUtils.bindAttributes}가 드라이버의 테이블 이름만으로는
  *   묶지 않는다) (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ * - 2026-12-28 읽지 못한 칸을 글이 아니라 {@link ResultSetGrid.ErrorCell}로 둠 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetGridReceiver implements DBDDataReceiver {
 
@@ -320,7 +320,7 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
                     cells[i] = value;
                 }
             } catch (Throwable e) {
-                row[i] = NLS.bind(EditorMessages.editor_grid_cell_error, ErrorText.describeLine(e));
+                row[i] = new ResultSetGrid.ErrorCell(ErrorText.describeLine(e));
                 unreadableColumns[i] = true;
                 if (failedColumns.add(i)) {
                     log.warn("Can't read column '" + binding.getName() + "' value", e);

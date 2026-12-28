@@ -16,13 +16,13 @@
  */
 package com.seizia.chromite.ui.swing;
 
-import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.GridVirtualMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.apache.commons.jexl3.JexlExpression;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
@@ -35,6 +35,7 @@ import com.seizia.chromite.model.data.DBDAttributeConstraint;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.DBDValueError;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
@@ -69,8 +70,9 @@ import java.util.Locale;
  *     <li>열은 그 테이블 하나에서 온 결과마다 붙는다(테이블 데이터와 그 테이블만 읽는 쿼리). 모델은 데이터 컨테이너가 테이블일 때만 가상 열을 붙이므로
  *     ({@link DBUtils#injectAndFilterAttributeBindings}: 쿼리는 쿼리마다 메모리에만 있는 가상 엔터티를 씀), 쿼리 결과는 열을 테이블에 묶은 뒤
  *     ({@code DBExecUtils.bindAttributes}) 단일 원본 테이블의 가상 열을 여기서 붙인다({@link #appendTableColumns}).</li>
- *     <li>값은 행을 읽은 뒤 계산한다({@link #computeRow}, 모델 {@link DBUtils#getAttributeValue}: 식 오류는 그 칸에 문구로). 결과 집합에는 없는 열이라
- *     값을 읽지 않는다. LOB처럼 읽은 뒤 놓아 주는 값은 식에서 NULL이다. 서로를 가리키는 식은 스택이 넘치므로 그 칸에 오류를 넣는다.</li>
+ *     <li>값은 행을 읽은 뒤 계산한다({@link #computeRow}, 모델 {@link DBUtils#getAttributeValue}). 결과 집합에는 없는 열이라 값을 읽지 않는다.
+ *     결과는 값이나 NULL이나 오류이고, 오류는 칸에 보이기만 하고 값으로 두지 않는다. 표가 다 읽어 두지 않은 LOB, 이진 값, 커서를 쓰는 식도
+ *     오류다({@link #getExpressionValue}): NULL로 치면 있는 값을 없는 값으로 계산한다. 테이블을 다시 읽는 내보내기는 그 값으로 계산한다.</li>
  *     <li>편집되지 않는다: 바인딩에 행 식별자가 없어 편집 모델이 읽기 전용 열로 두고, 저장 엔진은 INSERT·UPDATE에서 뺀다
  *     ({@code DBDResultSetDataUpdater.isVirtualColumn}). 서버에 없는 열이라 필터를 걸 수 없고, 정렬은 표 안에서만 한다
  *     (다시 읽는 필터에서는 빼낸다, {@link #withoutVirtualColumns}).</li>
@@ -82,6 +84,8 @@ import java.util.Locale;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-saved-filters-virtual-columns.md "가상 열")
  * - 2026-12-21 식 미리 보기 값(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-28 오류를 값으로 두지 않고, 표가 갖고 있지 않은 값을 쓰는 식을 NULL이 아니라 오류로 함. 스택이 넘치는 식은 모델이 먼저 멈춘다
+ *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetVirtualColumns {
 
@@ -148,44 +152,69 @@ final class ResultSetVirtualColumns {
      * Calculates the virtual columns of a row: the value (for the value panel, sorting and aggregates) and the display
      * string. The other columns' values must be in {@code values} already.
      *
-     * @param cells the row's cell values, or null
+     * @param cells the row's cell values
      */
     static void computeRow(
         @NotNull DBDAttributeBinding[] bindings,
         @NotNull Object[] values,
         @NotNull Object[] display,
-        @Nullable Object[] cells
+        @NotNull Object[] cells
     ) {
+        Object[] expressionRow = new Object[bindings.length];
+        for (int i = 0; i < bindings.length; i++) {
+            if (!bindings[i].isCustom()) {
+                expressionRow[i] = getExpressionValue(bindings[i], values[i], cells[i], display[i]);
+            }
+        }
         for (int i = 0; i < bindings.length; i++) {
             DBDAttributeBinding binding = bindings[i];
             if (!binding.isCustom()) {
                 continue;
             }
-            Object value;
+            Object value = DBUtils.getAttributeValue(binding, bindings, expressionRow);
             String error = null;
-            try {
-                value = DBUtils.getAttributeValue(binding, bindings, values);
-            } catch (StackOverflowError e) {
-                // Expressions that refer to each other
-                value = null;
-                error = "Recursive virtual column expression"; //$NON-NLS-1$
-            }
             if (value instanceof DBDValueError valueError) {
                 value = null;
                 error = valueError.getErrorTitle();
             }
             values[i] = value;
-            if (cells != null) {
-                cells[i] = value;
-            }
+            cells[i] = value;
             if (error != null) {
-                display[i] = NLS.bind(EditorMessages.editor_grid_cell_error, error);
+                display[i] = new ResultSetGrid.ErrorCell(error);
             } else if (DBUtils.isNullValue(value)) {
                 display[i] = ResultSetGrid.NULL_VALUE;
             } else {
                 display[i] = binding.getValueRenderer().getValueDisplayString(binding, value, DBDDisplayFormat.UI);
             }
         }
+    }
+
+    /**
+     * The value of a column for an expression: an error where the grid does not hold the value or could not read it.
+     *
+     * @param value   the value the grid keeps, or null
+     * @param cell    the cell value: also the contents and geometries that are not among the values
+     * @param display what the cell shows
+     */
+    @Nullable
+    static Object getExpressionValue(
+        @NotNull DBDAttributeBinding binding,
+        @Nullable Object value,
+        @Nullable Object cell,
+        @Nullable Object display
+    ) {
+        if (value != null || display == null || display == ResultSetGrid.NULL_VALUE) {
+            return value;
+        }
+        if (cell instanceof DBGeometry) {
+            return cell;
+        }
+        String text = cell instanceof ResultSetCellContent content ? content.getCompleteText(display.toString()) : null;
+        if (text != null) {
+            return text;
+        }
+        return new DBDValueError(new DBException(display instanceof ResultSetGrid.ErrorCell errorCell ? errorCell.error()
+            : NLS.bind(GridVirtualMessages.gridvirt_column_value_not_loaded, binding.getLabel())));
     }
 
     /**
@@ -230,7 +259,7 @@ final class ResultSetVirtualColumns {
      * Add Virtual Column / Edit Virtual Column: name, type and expression, with a preview on a row of the result.
      *
      * @param existing   the virtual column to edit, or null to add one
-     * @param previewRow the values of the row the preview is calculated on (by binding), or null
+     * @param previewRow the values of the row the preview is calculated on (by binding, {@link #getExpressionValue}), or null
      * @return whether the column was saved (the result should be read again)
      */
     static boolean edit(
@@ -431,11 +460,9 @@ final class ResultSetVirtualColumns {
         if (previewRow == null) {
             return GridVirtualMessages.gridvirt_column_preview_none;
         }
-        Object value;
-        try {
-            value = DBVUtils.evaluateDataExpression(entity, bindings, previewRow, parsed, name);
-        } catch (StackOverflowError e) {
-            return NLS.bind(GridVirtualMessages.gridvirt_column_expression_invalid, "recursion"); //$NON-NLS-1$
+        Object value = DBVUtils.evaluateDataExpression(entity, bindings, previewRow, parsed, name);
+        if (value instanceof DBDValueError error) {
+            return new ResultSetGrid.ErrorCell(error.getErrorTitle()).toString();
         }
         return value == null ? "NULL" : GeneralUtils.truncateText(String.valueOf(value), 200); //$NON-NLS-1$
     }

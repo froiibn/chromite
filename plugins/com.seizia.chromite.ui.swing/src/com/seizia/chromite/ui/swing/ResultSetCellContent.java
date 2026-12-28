@@ -78,6 +78,7 @@ import java.nio.file.Path;
  *   DB만 가진 LOB는 null (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  * - 2026-12-21 값 패널이 읽는 LOB 글({@link #MAX_LOAD_SIZE}자)과 칸의 앞부분({@link #readPreview})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음: 자른 곳 뒤 한 자를 더 읽어 정함(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-28 {@link #toCopyValue}를 행 복제와 위·아래 행 값 복사도 씀 (작업 975, docs/chromite/swing-grid-editing.md "복사하지 못한 값")
+ * - 2026-12-28 메모리에 다 있는 글을 가상 열의 식에 줌({@link #getCompleteText}) (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 final class ResultSetCellContent {
 
@@ -236,6 +237,20 @@ final class ResultSetCellContent {
             return null;
         }
         return result.bytes();
+    }
+
+    /**
+     * The whole text of a text content that is in memory, or null. Reading it does not query the database.
+     *
+     * @param shown what the cell shows
+     */
+    @Nullable
+    String getCompleteText(@NotNull String shown) {
+        Loaded result = loaded;
+        if (result != null) {
+            return result.truncated() ? null : result.text();
+        }
+        return !partial && isText() ? shown : null;
     }
 
     @NotNull

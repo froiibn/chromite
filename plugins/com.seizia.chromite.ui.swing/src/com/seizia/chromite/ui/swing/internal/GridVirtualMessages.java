@@ -27,6 +27,8 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 저장한 필터, 최근 필터, 가상 열 (docs/chromite/swing-saved-filters-virtual-columns.md)
+ * - 2026-12-28 표가 갖고 있지 않은 값을 쓰는 식의 오류(gridvirt_column_value_not_loaded) 추가, 식 도움말의 NULL 설명을 바꿈
+ *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 public class GridVirtualMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.GridVirtualMessages"; //$NON-NLS-1$
@@ -79,6 +81,7 @@ public class GridVirtualMessages extends NLS {
     public static String gridvirt_column_name_exists;
     public static String gridvirt_column_expression_required;
     public static String gridvirt_column_expression_invalid;
+    public static String gridvirt_column_value_not_loaded;
     public static String gridvirt_column_remove_title;
     public static String gridvirt_column_remove_confirm;
     public static String gridvirt_column_remove_button;

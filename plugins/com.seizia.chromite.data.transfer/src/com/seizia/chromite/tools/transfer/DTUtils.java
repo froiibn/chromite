@@ -40,11 +40,13 @@ import com.seizia.chromite.model.sql.exec.SQLQueryRecovery;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskInfoCollector;
+import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.registry.DataTransferProcessorDescriptor;
 import com.seizia.chromite.tools.transfer.serialize.DTObjectSerializer;
 import com.seizia.chromite.tools.transfer.serialize.SerializerContext;
 import com.seizia.chromite.tools.transfer.serialize.SerializerRegistry;
+import com.seizia.chromite.tools.transfer.stream.StreamTransferConsumer;
 import org.jkiss.utils.CommonUtils;
 
 import java.lang.reflect.InvocationTargetException;
@@ -59,6 +61,7 @@ import java.util.*;
  * - 2026-11-12 Chromite: 쿼리의 메타데이터를 읽으려고 쿼리를 실행할 때({@link #getAttributes}), 연결이 끊기면 읽기만 하는 쿼리만 다시
  *   실행한다({@code SQLQueryRecovery.canReadAgain}, 앱 변경 #86, docs/chromite/transactions.md "연결이 끊긴 쿼리")
  * - 2026-12-26 Chromite: 그 실행이 실패해도 결과 창의 열린 트랜잭션이 중단되지 않게 저장점을 둠 (작업 759, docs/chromite/transactions.md "앱이 보낸 문장의 실패")
+ * - 2026-12-28 Chromite: 전송의 결과에 적는, 옮기지 못한 것의 글({@link #describeLosses})에 오류라 NULL로 쓴 칸을 더함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 public class DTUtils {
 
@@ -449,6 +452,40 @@ public class DTUtils {
             return file;
         }
         return null;
+    }
+
+    /**
+     * What a transfer that succeeded did not carry over, for its result: rows left out ({@link DatabaseTransferConsumer#describeRowsLeftOut})
+     * and cells written as NULL because of an error.
+     *
+     * @return null when there is nothing to say
+     */
+    @Nullable
+    public static String describeLosses(@NotNull List<DataTransferPipe> pipes) {
+        Map<String, Long> errorCells = new LinkedHashMap<>();
+        for (DataTransferPipe pipe : pipes) {
+            if (pipe.getConsumer() instanceof StreamTransferConsumer consumer) {
+                String source = pipes.size() > 1 && pipe.getProducer() != null ? pipe.getProducer().getObjectName() + "." : "";
+                consumer.getErrorCells().forEach((column, cells) -> errorCells.merge(source + column, cells, Long::sum));
+            }
+        }
+        String rows = DatabaseTransferConsumer.describeRowsLeftOut(pipes);
+        String cells = describeErrorCells(errorCells);
+        return rows == null ? cells : cells == null ? rows : rows + ", " + cells;
+    }
+
+    /**
+     * @param errorCells the numbers of the cells by column name
+     * @return null when there are none
+     */
+    @Nullable
+    public static String describeErrorCells(@NotNull Map<String, Long> errorCells) {
+        if (errorCells.isEmpty()) {
+            return null;
+        }
+        StringJoiner columns = new StringJoiner(", ");
+        errorCells.forEach((column, cells) -> columns.add(column + " (" + cells + ")"));
+        return NLS.bind(DTMessages.stream_transfer_consumer_error_cells, columns);
     }
 
     private static class MetadataReceiver implements DBDDataReceiver {

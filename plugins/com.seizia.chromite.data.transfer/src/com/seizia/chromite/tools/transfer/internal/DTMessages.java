@@ -46,6 +46,8 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 INSERT 변형이 넣지 않은 행의 수(database_transfer_consumer_left_out, _partial) 추가
  *   (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-28 오류라 NULL로 쓴 칸의 수(stream_transfer_consumer_error_cells) 추가
+ *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -108,6 +110,7 @@ public class DTMessages extends NLS {
     public static String stream_transfer_consumer_no_space;
     public static String stream_transfer_consumer_cannot_read_value;
     public static String stream_transfer_consumer_no_result_set;
+    public static String stream_transfer_consumer_error_cells;
 
     public static String data_transfer_task_handler_unexpected_error_title;
     public static String data_transfer_task_handler_unexpected_error_message;
