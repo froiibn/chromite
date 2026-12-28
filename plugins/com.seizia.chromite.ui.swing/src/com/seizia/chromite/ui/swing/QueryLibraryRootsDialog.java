@@ -44,6 +44,7 @@ import java.util.List;
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
  * - 2026-11-07 ④ 공유: 쿼리 파일에 비밀번호·토큰을 넣지 않는다는 안내(공유 루트는 폴더에 접근하는 모든 사람이 읽음)
  *   (docs/chromite/swing-query-library.md "공유")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class QueryLibraryRootsDialog extends JDialog {
 
@@ -103,10 +104,10 @@ final class QueryLibraryRootsDialog extends JDialog {
         tableButtons.add(removeButton);
         tableButtons.add(defaultButton);
 
-        JLabel hint = new JLabel(ToolsMessages.library_roots_hint);
+        JLabel hint = new JLabel(UiHtml.own(ToolsMessages.library_roots_hint));
         hint.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
         // Shared roots are read by everyone with access to the folder: say what never goes into a query file
-        JLabel secretsNote = new JLabel(ToolsMessages.library_roots_secrets_note, UiIcons.get("warning"), SwingConstants.LEADING); //$NON-NLS-1$
+        JLabel secretsNote = new JLabel(UiHtml.own(ToolsMessages.library_roots_secrets_note), UiIcons.get("warning"), SwingConstants.LEADING); //$NON-NLS-1$
         secretsNote.setIconTextGap(6);
         JPanel notes = new JPanel(new BorderLayout(0, 6));
         notes.add(hint, BorderLayout.NORTH);

@@ -75,6 +75,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-dashboard.md)
  * - 2026-12-15 카드 메뉴에 큰 창으로 보기, 이미지 복사, PNG로 저장을 더함 (앱 변경 364, docs/chromite/swing-dashboard.md)
  * - 2026-12-27 카드의 둥글기를 12에서 컨트롤의 둥글기(8)로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class DashboardPanel extends JPanel {
 
@@ -676,7 +677,7 @@ final class DashboardPanel extends JPanel {
             // The title is cut in a narrow card: the tool tip has it in full, with the description
             String description = DashboardLabels.getDescription(entry.item);
             title.setToolTipText(description.isEmpty() ? titleText
-                : "<html><b>" + escapeHtml(titleText) + "</b><br>" + escapeHtml(description) + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                : UiHtml.own("<html><b>" + escapeHtml(titleText) + "</b><br>" + escapeHtml(description) + "</html>")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             Action optionsAction = new AbstractAction(DashboardMessages.dashboard_card_options_tip) {
                 @Override
                 public void actionPerformed(ActionEvent e) {

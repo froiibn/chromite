@@ -142,6 +142,7 @@ import java.util.function.Supplier;
  *   단추 옆 한 줄 글이라 기본 크기에서도 말줄임표로 잘렸다 (결함 419 검토)
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 행을 지우지 않는 복사도 실행 전에 물음(대상 연결의 이름)
  *   (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class DatabaseCopyPages {
 
@@ -889,8 +890,8 @@ final class DatabaseCopyPages {
 
         private void updateNote() {
             DBSObjectContainer container = getChosenContainer();
-            destinationNote.setText("<html>" + (container == null ? DbCopyMessages.destination_note_none //$NON-NLS-1$
-                : NLS.bind(DbCopyMessages.destination_note, escape(DBUtils.getObjectFullName(container, DBPEvaluationContext.UI)))) + "</html>"); //$NON-NLS-1$
+            destinationNote.setText(UiHtml.own("<html>" + (container == null ? DbCopyMessages.destination_note_none //$NON-NLS-1$
+                : NLS.bind(DbCopyMessages.destination_note, escape(DBUtils.getObjectFullName(container, DBPEvaluationContext.UI)))) + "</html>")); //$NON-NLS-1$
         }
 
         @NotNull
@@ -1865,8 +1866,8 @@ final class DatabaseCopyPages {
                 referentialIntegrityCheck.setSelected(false);
                 referentialIntegrityCheck.setToolTipText(DbCopyMessages.load_disable_integrity_unsupported);
             } else {
-                referentialIntegrityCheck.setToolTipText("<html>" + escape(DbCopyMessages.load_disable_integrity_tip) + "<br>" //$NON-NLS-1$ //$NON-NLS-2$
-                    + escape(String.join("\n", statements)).replace("\n", "<br>") + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                referentialIntegrityCheck.setToolTipText(UiHtml.own("<html>" + escape(DbCopyMessages.load_disable_integrity_tip) + "<br>" //$NON-NLS-1$ //$NON-NLS-2$
+                    + escape(String.join("\n", statements)).replace("\n", "<br>") + "</html>")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             }
         }
 

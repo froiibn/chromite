@@ -78,6 +78,7 @@ import java.util.function.Supplier;
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  * - 2026-12-28 {@link #showCanceled}: 스크립트 아래에 덧붙이는 글 (작업 1127,
  *   docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -137,7 +138,7 @@ final class ScriptPreviewDialog extends JDialog {
 
         // Headers of several lines: the save confirmation (connection, row counts), Object Explorer changes (DDL commit note)
         JLabel headerLabel = new JLabel(header.indexOf('\n') >= 0
-            ? "<html>" + CommonUtils.escapeHtml(header) + "</html>" //$NON-NLS-1$ //$NON-NLS-2$
+            ? UiHtml.own("<html>" + CommonUtils.escapeHtml(header) + "</html>") //$NON-NLS-1$ //$NON-NLS-2$
             : header);
         headerLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
 

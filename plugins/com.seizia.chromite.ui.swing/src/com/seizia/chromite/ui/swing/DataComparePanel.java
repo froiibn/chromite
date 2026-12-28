@@ -91,6 +91,7 @@ import java.util.stream.Collectors;
  * - 2026-12-27 최초 작성 (작업 833, docs/chromite/data-compare.md)
  * - 2026-12-27 스크립트 생성, 좁은 창에서 고르는 칸을 두 줄로 둠 (작업 833)
  * - 2026-12-27 스키마의 여러 테이블이나 모든 테이블을 한 번에 비교함 (작업 833)
+ * - 2026-12-29 라벨마다 HTML을 끄던 줄을 지움: {@link ChromiteTextUI}가 앱 전체에서 끔 (작업 1157, docs/chromite/outside-text.md)
  */
 final class DataComparePanel extends JPanel implements ToolDocument {
 
@@ -332,9 +333,6 @@ final class DataComparePanel extends JPanel implements ToolDocument {
         split.setResizeWeight(0.55);
         split.setBorder(BorderFactory.createEmptyBorder());
 
-        for (JLabel label : List.of(noteLabel, statusLabel)) {
-            label.putClientProperty("html.disable", Boolean.TRUE); //$NON-NLS-1$
-        }
         noteLabel.setVisible(false);
         noteLabel.setIcon(UiIcons.get("info")); //$NON-NLS-1$
         noteLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, UIScale.scale(4), 0));
@@ -989,7 +987,6 @@ final class DataComparePanel extends JPanel implements ToolDocument {
             super(new BorderLayout(0, 0));
             setOpaque(false);
             check.setOpaque(false);
-            label.putClientProperty("html.disable", Boolean.TRUE); //$NON-NLS-1$
             add(check, BorderLayout.WEST);
             add(label, BorderLayout.CENTER);
         }
@@ -1059,10 +1056,6 @@ final class DataComparePanel extends JPanel implements ToolDocument {
     }
 
     private static final class ValueRenderer extends DefaultTableCellRenderer {
-
-        ValueRenderer() {
-            putClientProperty("html.disable", Boolean.TRUE); //$NON-NLS-1$
-        }
 
         @Override
         public Component getTableCellRendererComponent(JTable table, Object value, boolean selected, boolean focused, int row, int column) {

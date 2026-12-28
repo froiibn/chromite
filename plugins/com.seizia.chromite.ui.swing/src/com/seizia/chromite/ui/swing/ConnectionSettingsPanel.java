@@ -173,6 +173,7 @@ import java.util.function.Supplier;
  *   사용자의 값은 따로 두었다가 저장한다 (작업 738, docs/chromite/company-policy.md)
  * - 2026-12-26 회사가 주는 연결은 로그인, 개체 탐색기 보기, 로컬 클라이언트만 바꾸고 그것만 저장한다. 나머지는 보이되 잠근다
  *   (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -1555,7 +1556,7 @@ final class ConnectionSettingsPanel extends JPanel {
         for (DBPDataSourcePermission permission : applied) {
             tip.append("<br>• ").append(permission.getLabel()); //$NON-NLS-1$
         }
-        restrictionsButton.setToolTipText(tip.append("</html>").toString()); //$NON-NLS-1$
+        restrictionsButton.setToolTipText(UiHtml.own(tip.append("</html>").toString())); //$NON-NLS-1$
     }
 
     /**

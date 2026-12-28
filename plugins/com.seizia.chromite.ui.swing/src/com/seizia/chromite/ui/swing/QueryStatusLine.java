@@ -125,6 +125,7 @@ import java.util.regex.Pattern;
  * - 2026-12-05 {@link #isShowingState}: 알림을 지우기 전에 그 사이 다른 글이 대신했는지 봄(Ctrl+클릭의 "찾지 못했습니다", 앱 변경 257,
  *   docs/chromite/swing-sql-editor-ergonomics.md)
  * - 2026-12-27 열린 트랜잭션 칸의 도구 설명이 열린 커서도 보임 (작업 769, docs/chromite/idle-transactions.md)
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class QueryStatusLine extends JPanel {
 
@@ -367,7 +368,7 @@ final class QueryStatusLine extends JPanel {
         if (transactionAction != null) {
             tip.append("<br>").append(CommonUtils.escapeHtml(EditorMessages.editor_status_commit_setting_tip)); //$NON-NLS-1$
         }
-        setSegment(transactionLabel, text, tip.append("</html>").toString()); //$NON-NLS-1$
+        setSegment(transactionLabel, text, UiHtml.own(tip.append("</html>").toString())); //$NON-NLS-1$
         transactionLabel.setIcon(UiIcons.statusDot(autoCommit ? UiIcons.Status.CONNECTED : UiIcons.Status.ERROR));
     }
 
@@ -442,7 +443,7 @@ final class QueryStatusLine extends JPanel {
             tip.append("<br>").append(CommonUtils.escapeHtml(transaction.isReadOnly() //$NON-NLS-1$
                 ? EditorMessages.editor_status_txn_tip_click_read_only : EditorMessages.editor_status_txn_tip_click));
         }
-        setSegment(openTransactionLabel, text, tip.append("</html>").toString()); //$NON-NLS-1$
+        setSegment(openTransactionLabel, text, UiHtml.own(tip.append("</html>").toString())); //$NON-NLS-1$
         openTransactionLabel.setIcon(UiIcons.statusDot(transaction.isReadOnly() ? UiIcons.Status.QUIET : UiIcons.Status.WARNING));
     }
 

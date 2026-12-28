@@ -174,4 +174,5 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [support-tools.md](support-tools.md) | Help 메뉴의 지원 도구: 진단 정보 모으기(담는 파일, 빼는 것, 로그·값 거르기, zip 하나에만 저장), 다음 시작 때 설정 초기화(백업 먼저, 되돌리는 파일과 두는 키), 기록 지우기(쿼리 기록·최근 파일·연결 기록 고르기) |
 | [credential-storage.md](credential-storage.md) | 저장된 비밀번호의 OS 보안 저장소(Windows DPAPI, macOS 키체인) 이전: 연결 자격 증명과 작업 공간 비밀(전역 네트워크 프로필, 프록시, Maven), Chromite 전용 저장 파일과 범위, 시작할 때 이전(중간에 죽어도 안전), 저장 실패 표시, 옮기지 않은 것 |
 | [password-handling.md](password-handling.md) | 암호를 넣는 SQL과 화면: 드라이버별 암호 따옴표(Oracle·YashanDB·Exasol·HANA 암호 바꾸기, Oracle 새 스키마), 암호가 든 문장의 쿼리 관리자 기록 끄기(Mimer·Exasol CONNECTION·CUBRID), Exasol LDAP·Kerberos 작은따옴표와 New Connection…, Swing 속성 표의 암호 가리기 |
+| [outside-text.md](outside-text.md) | 밖에서 온 글(값, 이름, 서버 메시지, 파일, 모델의 글)은 글자 그대로: HTML로 읽지 않게 하는 UI와 앱의 HTML 표시(`UiHtml.own`), HTML 문서를 보이는 컴포넌트 |
 | [history-cleanup.md](history-cleanup.md) | 이력 정리(2026-11-17): 그때까지의 이력을 커밋 하나로 합치고 기본 브랜치를 `command`로 바꾼 이유와 절차, 남긴 것(릴리스 태그, 저작권 표시), 옛 이력을 찾는 방법 |

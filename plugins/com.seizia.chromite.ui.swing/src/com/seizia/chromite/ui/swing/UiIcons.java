@@ -87,6 +87,7 @@ import java.util.Map;
  * - 2026-12-15 화면 낭독기용 이름: 아이콘 단추와 {@link #createActionToggleButton}의 접근성 이름이 동작의 이름(도구 설명에서 단축키를 뺀 것)
  *   (앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  * - 2026-12-27 아이콘 단추의 둥글기를 {@link UiSizes#ICON_BUTTON_STYLE}로 옮김(값은 그대로) (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-29 단축키를 HTML 도구 설명 안에 넣는 것은 앱의 HTML({@link UiHtml#isOwn})일 때만 (작업 1157, docs/chromite/outside-text.md)
  */
 final class UiIcons {
 
@@ -367,7 +368,7 @@ final class UiIcons {
 
     /**
      * A tool tip with the shortcut text after it ("Hide Results (Ctrl+R)", "⌘R" on macOS), unless it already names it.
-     * An HTML tool tip gets it before its end tag.
+     * An HTML tool tip of the app gets it before its end tag.
      */
     @NotNull
     static String withShortcut(@NotNull String tip, @NotNull KeyStroke key) {
@@ -375,10 +376,10 @@ final class UiIcons {
         if (tip.contains(keyText)) {
             return tip;
         }
-        String end = "</html>"; //$NON-NLS-1$
-        int endIndex = tip.regionMatches(true, 0, "<html>", 0, 6) ? tip.toLowerCase().lastIndexOf(end) : -1; //$NON-NLS-1$
+        int endIndex = UiHtml.isOwn(tip) ? tip.lastIndexOf("</html>") : -1; //$NON-NLS-1$
         if (endIndex >= 0) {
-            return tip.substring(0, endIndex) + NLS.bind(CoreMessages.common_tip_shortcut, "", keyText) + tip.substring(endIndex); //$NON-NLS-1$
+            return UiHtml.own(
+                tip.substring(0, endIndex) + NLS.bind(CoreMessages.common_tip_shortcut, "", keyText) + tip.substring(endIndex)); //$NON-NLS-1$
         }
         return NLS.bind(CoreMessages.common_tip_shortcut, tip, keyText);
     }

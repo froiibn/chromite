@@ -84,6 +84,7 @@ import java.util.function.Supplier;
  *   처음 값은 이름의 대소문자를 가리지 않고 찾음(앱 변경 728, 같은 문서 "조회 목록 읽기", "입력 폼")
  * - 2026-12-26 콤보 글 칸의 리스너를 테마를 바꿀 때 다시 붙이지 않음: 칸이 그대로 남는다({@link ChromiteComboBoxUI}, 작업 734)
  * - 2026-12-28 날짜 칸에 상대 날짜의 목록 (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
+ * - 2026-12-29 라벨마다 HTML을 끄던 줄을 지움: {@link ChromiteTextUI}가 앱 전체에서 끔 (작업 1157, docs/chromite/outside-text.md)
  */
 final class QueryParameterForm extends JPanel {
 
@@ -737,7 +738,6 @@ final class QueryParameterForm extends JPanel {
 
         NameLabel() {
             putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
-            disableHtml(this);
         }
 
         void setNames(@NotNull List<QueryParameterLookup.Value> values) {
@@ -763,10 +763,6 @@ final class QueryParameterForm extends JPanel {
         @Nullable
         private String name;
         private boolean selected;
-
-        LookupRenderer() {
-            disableHtml(this);
-        }
 
         void setValues(@NotNull JComponent combo, @NotNull List<QueryParameterLookup.Value> values) {
             valueWidth = Math.min(getWidestText(combo, values.stream().map(QueryParameterLookup.Value::toString).toList()), UIScale.scale(MAX_ALIGNED_VALUE_WIDTH));
@@ -817,12 +813,5 @@ final class QueryParameterForm extends JPanel {
     private static int getWidestText(@NotNull JComponent component, @NotNull List<String> texts) {
         FontMetrics metrics = component.getFontMetrics(component.getFont());
         return texts.stream().mapToInt(metrics::stringWidth).max().orElse(0);
-    }
-
-    /**
-     * Values and names come from a database: one that starts with an html tag is shown as it is.
-     */
-    private static void disableHtml(@NotNull JLabel label) {
-        label.putClientProperty("html.disable", Boolean.TRUE); //$NON-NLS-1$
     }
 }

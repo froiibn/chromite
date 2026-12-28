@@ -182,6 +182,7 @@ import java.util.TreeMap;
  *   (docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  * - 2026-12-28 저장된 작업이나 {@code @export}에서 형식을 바꿔도 그 설정이 새 내보내기의 기본값이 되지 않음 (작업 1069,
  *   docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class DataExportWizard extends DataTransferWizard {
 
@@ -1554,7 +1555,7 @@ final class DataExportWizard extends DataTransferWizard {
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
             super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
             if (value instanceof SchemaGroup group) {
-                setText("<html><b>" + escape(group.schema.getName()) + "</b></html>"); //$NON-NLS-1$ //$NON-NLS-2$
+                setText(UiHtml.own("<html><b>" + escape(group.schema.getName()) + "</b></html>")); //$NON-NLS-1$ //$NON-NLS-2$
                 setIcon(NodeIcons.getIcon(DBValueFormatting.getObjectImage(group.schema)));
                 setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 0));
             } else if (value instanceof DBSObject object) {
@@ -1587,13 +1588,13 @@ final class DataExportWizard extends DataTransferWizard {
                 public Component getListCellRendererComponent(JList<?> l, Object value, int index, boolean isSelected, boolean cellHasFocus) {
                     super.getListCellRendererComponent(l, value, index, isSelected, cellHasFocus);
                     if (value instanceof DataTransferProcessorDescriptor descriptor) {
-                        setText("<html><b>" + escape(descriptor.getName()) + "</b>&nbsp;&nbsp;" + escape(CommonUtils.notEmpty(descriptor.getDescription()))
-                            + "</html>");
+                        setText(UiHtml.own("<html><b>" + escape(descriptor.getName()) + "</b>&nbsp;&nbsp;"
+                            + escape(CommonUtils.notEmpty(descriptor.getDescription())) + "</html>"));
                         setIcon(NodeIcons.getIcon(descriptor.getIcon()));
                         setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
                     } else if (value == DATABASE_TARGET) {
-                        setText("<html><b>" + escape(DbCopyMessages.format_database) + "</b>&nbsp;&nbsp;" + escape(DbCopyMessages.format_database_description)
-                            + "</html>");
+                        setText(UiHtml.own("<html><b>" + escape(DbCopyMessages.format_database) + "</b>&nbsp;&nbsp;"
+                            + escape(DbCopyMessages.format_database_description) + "</html>"));
                         setIcon(NodeIcons.getIcon(DBIcon.TREE_DATABASE));
                         setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
                     }

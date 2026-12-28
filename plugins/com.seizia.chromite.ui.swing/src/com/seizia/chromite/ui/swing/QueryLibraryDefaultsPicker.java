@@ -77,6 +77,7 @@ import java.util.function.Supplier;
  *   ({@link ChromiteComboBoxUI}, 작업 734)
  * - 2026-12-26 SQL 스크립트 작업 대화상자도 씀: 빈 칸의 뜻이 달라 도구 설명을 부르는 쪽이 줌 (작업 742, docs/chromite/swing-database-tasks.md
  *   "스크립트가 도는 세션과 DB")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class QueryLibraryDefaultsPicker {
 
@@ -398,7 +399,7 @@ final class QueryLibraryDefaultsPicker {
         } else {
             note = ToolsMessages.library_editor_list_target;
         }
-        return "<html>" + CommonUtils.escapeHtml(tip) + "<br>" + CommonUtils.escapeHtml(note) + "</html>"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return UiHtml.own("<html>" + CommonUtils.escapeHtml(tip) + "<br>" + CommonUtils.escapeHtml(note) + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @NotNull

@@ -41,6 +41,7 @@ import java.awt.*;
  * - 2026-11-08 최초 작성: 테마를 바꾸면 숨겨진 탭 단추의 도구 설명이 사라지던 문제 (docs/chromite/swing-followup-fixes.md "작은 화면 수정")
  * - 2026-12-19 {@link #isCloseButtonAt}을 문서 탭 UI({@code MainFrame.IslandTabbedPaneUI})에서 옮겨 옴: 결과 탭 끌기도 씀(앱 변경 448, P44,
  *   docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
+ * - 2026-12-29 탭 제목을 HTML로 읽지 않음: 파일·개체·연결 이름이 들어감 (작업 1157, docs/chromite/outside-text.md)
  */
 public class ChromiteTabbedPaneUI extends FlatTabbedPaneUI {
 
@@ -57,6 +58,13 @@ public class ChromiteTabbedPaneUI extends FlatTabbedPaneUI {
     static void install(UIDefaults defaults) {
         defaults.put("TabbedPaneUI", ChromiteTabbedPaneUI.class.getName()); //$NON-NLS-1$
         defaults.put(ChromiteTabbedPaneUI.class.getName(), ChromiteTabbedPaneUI.class);
+    }
+
+    @Override
+    public void installUI(JComponent c) {
+        // Titles are names of files, objects and connections (UiHtml)
+        UiHtml.disable(c);
+        super.installUI(c);
     }
 
     @Override

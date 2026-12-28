@@ -520,6 +520,7 @@ import java.util.regex.Pattern;
  * - 2026-12-28 지금 문장의 번호({@link #getStatementNumber})를 문장마다 스크립트의 모든 문장을 훑어 세지 않음 (작업 1052)
  * - 2026-12-28 직접 친 EXPLAIN의 결과에 든 계획을 Execution plan 탭에도 보임({@link ExplainResultReceiver}) (작업 1130,
  *   docs/chromite/swing-sql-editor-plus.md "직접 친 EXPLAIN의 계획")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1017,9 +1018,9 @@ final class SqlEditorPanel extends JPanel {
         String connection = dataSourceContainer == null ? EditorMessages.editor_sql_tip_not_connected
             : NLS.bind(EditorMessages.editor_sql_tip_connection, dataSourceContainer.getName(), QueryStatusLine.describeServerDetails(dataSourceContainer));
         String sessionId = getServerSessionId();
-        return "<html>" + CommonUtils.escapeHtml(location) + "<br>" + CommonUtils.escapeHtml(connection) //$NON-NLS-1$ //$NON-NLS-2$
+        return UiHtml.own("<html>" + CommonUtils.escapeHtml(location) + "<br>" + CommonUtils.escapeHtml(connection) //$NON-NLS-1$ //$NON-NLS-2$
             + (sessionId != null ? "<br>" + CommonUtils.escapeHtml(NLS.bind(EditorMessages.editor_sql_tip_session_id, sessionId)) : "") //$NON-NLS-1$ //$NON-NLS-2$
-            + "</html>"; //$NON-NLS-1$
+            + "</html>"); //$NON-NLS-1$
     }
 
     /**
