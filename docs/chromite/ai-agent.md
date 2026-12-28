@@ -4475,7 +4475,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - `runLibraryQuery`도 같다. `runScript`는 전부터 문장을 하나씩 보내므로 그대로 쓸 수 있다.
 - 다른 도구는 전부터 두 번째 문장을 거절한다: `runReadOnlySql`, `explainQuery`, `getActualPlan`, `comparePlans`, `whatIfIndex`, `exportData`, `sampleRows`, `countRows`, `compareQueryResults`, `changeSchema`.
 - 확인: 위 표의 여섯 DB는 빌드한 앱에서 실행기로 불렀다(자동 커밋). SQLite는 수동 커밋과 끊긴 연결에서도 불렀다. H2는 드라이버만 따로 불러 확인했고 앱에서는 확인하지 못했다.
-- 남은 것: `exportData`와 `changeSchema`는 두 번째 문장을 확인 질문 뒤에 거절한다. `validateSql`은 작업 1114에서 거절하거나 문장 수를 알리게 했다(아래 "validateSql이 실행하던 문장").
+- `exportData`는 두 번째 문장을 확인 질문 뒤에 거절했다(작업 1110에서 고침, 아래 "묻기 전에 거절하는 인자"). `changeSchema`는 전부터 묻기 전에 거절한다. `validateSql`은 작업 1114에서 거절하거나 문장 수를 알리게 했다(아래 "validateSql이 실행하던 문장").
 
 ## SQL Server의 기하 열 (작업 1108, 2026-12-28)
 
@@ -4526,7 +4526,28 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 달라진 것: `EXPLAIN`이 알리던 테이블 권한 오류는 `PREPARE`가 알리지 않는다.
 - 남은 것: PostgreSQL에서 Agent의 트랜잭션이 열려 있을 때 틀린 문장을 확인하면, 서버가 그 트랜잭션을 오류 상태로 만든다(전과 같다). `explainQuery`는 `EXPLAIN`을 쓰므로 위의 파생 테이블과 `IMMUTABLE` 함수가 돈다.
 
+## 묻기 전에 거절하는 인자 (작업 1110, 2026-12-28)
+
+- 증상: 인자만 보아도 실행할 수 없는 호출을 사용자에게 먼저 묻고, 허락을 받은 뒤에 거절했다.
+- 원인: 이 검사들이 도구의 실행 부분에만 있었다. 실행기는 질문 전에 분류(`classify`)와 미리 보기(`getPreview`)만 부른다.
+- 고침: 글만 보고 아는 검사를 질문 전에도 한다.
+
+  | 도구 | 묻기 전에 거절하는 것 |
+  | --- | --- |
+  | `exportData` | 문장이 둘 이상이거나 읽기가 아닌 `sql`, 틀린 `fileFormat`, 절대 경로가 아닌 `file`, `sql`과 `table`을 함께 쓰거나 둘 다 없음 |
+  | `importCsv` | 절대 경로가 아닌 `file`, 한 글자가 아닌 `delimiter`, 모르는 `encoding` |
+  | `insertRows`, `updateRows`, `deleteRows` | 형식이 틀린 `rows`, `key`, `values` |
+
+- 파일이나 폴더가 있는지는 질문 뒤에만 본다. 경로는 모델이 쓴 글이고, Windows는 `\\host\share\x.csv` 같은 경로를 보기만 해도 그 컴퓨터에 사용자의 계정으로 로그인한다.
+  모델의 문맥에 끼어든 글이 묻지도 않고 이것을 일으킬 수 있고, 거절하는 글이 어떤 파일이 있는지도 알려 준다. `Path.of`와 `isAbsolute`는 디스크를 보지 않는다.
+- 연결하지 않은 연결에서는 `exportData`의 `sql`만 질문 뒤에 판단한다. 방언을 알아야 문장을 셀 수 있고, 실행기는 묻고 나서 연결한다. `runSql`도 같다.
+- 남은 것(질문 뒤에 거절): DB에 물어야 아는 것. 없는 테이블이나 열(`insertRows`, `importCsv`, `copyTable`, `exportData`의 `table`), 고유 키를 덮지 않는 `updateRows`·`deleteRows`의 `key`, `importCsv`의 빈 파일.
+  `startAgentJob`·`stopAgentJob`의 작업 상태(이미 실행 중, 단계 없음, SQL Server Agent가 멈춤)도 질문 뒤에 거절한다.
+- 함께 고침: `validateSql`이 서버에서 확인하지 않은 까닭에 낱말만 적고 둘째 문장을 적지 않아, 뒤에 `DELETE`나 `CREATE`가 온 글에는 맞지 않았다. 이제 `a second statement or a word (COMMIT, …)`라고 한다.
+
 ## 변경 이력
+- 2026-12-28 작업 1110(`chromite/task-1110-refuse-before-asking`): `exportData`, `importCsv`, `insertRows`, `updateRows`, `deleteRows`가 틀린 인자를 묻기 전에 거절함(위 "묻기 전에 거절하는 인자").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 다섯 도구의 확인 질문.
 - 2026-12-28 작업 1114(`chromite/task-1114-validate-runs-nothing`): `validateSql`이 PostgreSQL에서 둘째 문장부터 실행하고 커밋하던 것을 고침(위 "validateSql이 실행하던 문장").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `validateSql`, `runSql`과 `runLibraryQuery`의 문장 수 검사(코드만 옮김).
 - 2026-12-28 작업 1108(`chromite/task-1108-agent-geometry`): SQL Server의 `geometry`·`geography` 열에 NULL과 바이트를 넣고, MySQL과 MariaDB의 기하를 옮김(위 "SQL Server의 기하 열").
