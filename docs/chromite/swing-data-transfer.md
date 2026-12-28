@@ -2623,6 +2623,22 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 스키마 비교는 전에 앱이 H2에 만든 `DOUBLE` 열을 `DECFLOAT | DOUBLE PRECISION`으로 보여 준다. 이미 만든 복사본의 값은 돌아오지 않는다.
 - 그대로 둔 것: Agent의 `copyTable`은 자기 표를 쓴다(작업 904). DB2와 Firebird는 서버가 없어 확인하지 못했다.
 
+### Oracle의 INTEGER
+
+- 증상(2026-12-29, 작업 1206): 26.5.0까지의 앱은 Oracle `INTEGER`, `SMALLINT`, `DECIMAL`, `NUMBER(*,0)` 열을 MySQL과 MariaDB에서는 `DOUBLE`, SQL Server에서는 `float`으로 만들었다.
+  키 123456789012345678과 123456789012345679가 같은 값이 되었다. 기본 키면 중복으로 멈추고, 다른 열이면 말없이 바뀌었다.
+- 원인: 카탈로그는 이 열의 정밀도를 비우고 소수 자릿수 0만 말한다. 앱은 정밀도가 없으면 소수점의 자리가 값마다 다른 `NUMBER`로 보았다. 같은 열을 쿼리로 읽으면 드라이버가
+  38자리라고 말해서 쿼리 결과의 복사는 전부터 `NUMERIC(38,0)`이었다.
+- 고침: 열이 스스로 자릿수를 말한다(`DBSEntityAttribute.getImpliedPrecision`, `OracleTableColumn`은 38). `DBStructUtils.mapTargetDataType`은 대상의 소수 형식이 그만큼 담을 때
+  `NUMERIC(38,0)`으로 만든다. `NUMBER(*,2)`도 같은 길로 `NUMERIC(38,2)`가 된다. 38자리를 담지 못하는 대상(DB2는 31자리, 코드로만 봄)은 전처럼 `DOUBLE`이다.
+  - "정밀도가 없고 소수 자릿수가 0"이라는 것만으로는 정하지 않는다. 소수가 있는 수에도 0을 말하는 드라이버가 있다.
+  - PostgreSQL `numeric`, H2 `DECFLOAT`, SQLite `NUMERIC`은 그대로다. 38자리보다 긴 값도 받는다.
+- Oracle은 이 열에 38자리보다 긴 값도 넣게 해 준다(1E100도 들어간다). MySQL, MariaDB, SQL Server로 가는 복사는 그런 값에서 거절하고 멈춘다. 전에는 약 16자리로 줄여 넣었다.
+- 스키마 비교는 전에 앱이 만든 열을 `NUMERIC(38,0) | double`(SQL Server는 `numeric(38,0) | float`)로 보여 준다. 스크립트가 형식을 고쳐도 이미 줄어든 값은 돌아오지 않는다.
+- 알려진 한계: MySQL과 MariaDB는 소수 형식의 열에 `AUTO_INCREMENT`를 받지 않는다. Oracle의 `INTEGER` 식별 열을 스키마 비교로 만들면 키까지 만들어지고 자동 증가를 거는 문장이
+  거절된다(1063). `NUMBER(10)` 식별 열은 전부터 그랬다. MariaDB는 `DOUBLE`에는 받으므로 `INTEGER` 식별 열은 전에 만들어졌다.
+- 그대로 둔 것: `NUMBER(*,-2)`처럼 소수 자릿수가 음수인 열은 `DOUBLE`이다. Agent의 `copyTable`은 자기 표를 쓴다(작업 904).
+
 ### 도메인과 uuid
 
 - 증상(26.5.0까지, 작업 903의 셋째): PostgreSQL 도메인 열을 다른 종류의 DB로 복사하거나 스키마 비교로 만들면 바탕 형식의 열과 다른 형식이 되었다.
@@ -3122,3 +3138,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   MySQL, MariaDB, SQL Server는 아직 약 16자리만 담는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2와 주고받는 테이블 복사와 스키마 비교, DB2·Firebird의 `DECFLOAT` 열
 - 2026-12-29 작업 1197(`chromite/task-1197-unread-quick-exports`): 표 메뉴의 CSV·Excel 내보내기와 Excel에서 열기가 읽지 않은 LOB의 칸 수를 알림("가져온 행 내보내기"의 "읽지 않은 값").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 표 메뉴의 CSV·Excel 내보내기, Excel에서 열기, 쿼리 기록 내보내기, 데이터 내보내기 마법사의 결과 알림
+- 2026-12-29 Oracle `INTEGER`와 `NUMBER(*,s)` 열을 MySQL, MariaDB, SQL Server에서 `DOUBLE` 대신 38자리 소수 형식으로 만듦(작업 1206, `chromite/task-1206-oracle-integer`, 위 "Oracle의 INTEGER").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle에서 다른 DB로 가는 테이블 복사와 스키마 비교

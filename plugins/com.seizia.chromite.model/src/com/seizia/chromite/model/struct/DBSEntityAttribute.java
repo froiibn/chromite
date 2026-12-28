@@ -24,6 +24,7 @@ import org.jkiss.code.Nullable;
  *
  * Change history:
  * - 2026-12-29 Chromite: {@link #getDomainBaseColumn} (task 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
+ * - 2026-12-29 Chromite: {@link #getImpliedPrecision} (task 1206, docs/chromite/swing-data-transfer.md "Oracle의 INTEGER")
  */
 public interface DBSEntityAttribute extends DBSEntityElement, DBSAttributeBase {
 
@@ -37,6 +38,17 @@ public interface DBSEntityAttribute extends DBSEntityElement, DBSAttributeBase {
      */
     @Nullable
     default DBSEntityAttribute getDomainBaseColumn() {
+        return null;
+    }
+
+    /**
+     * The digits of a decimal column that is declared with its scale only: Oracle INTEGER, which is NUMBER(*,0). A scale of 0 next to
+     * a missing precision doesn't say so by itself, since drivers give it for numbers with any decimals too.
+     *
+     * @return null if the column has a precision, or if its decimals are not fixed
+     */
+    @Nullable
+    default Integer getImpliedPrecision() {
         return null;
     }
 
