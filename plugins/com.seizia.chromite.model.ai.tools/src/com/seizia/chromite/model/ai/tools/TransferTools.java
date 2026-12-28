@@ -158,6 +158,8 @@ import java.util.Set;
  *   "확인 요청의 줄")
  * - 2026-12-28 {@code copyTable}이 여러 비트의 열을 숫자 열에 그 비트의 수로 넣음: 1010이 십진수 1010이 되었다 (작업 1115,
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
+ * - 2026-12-29 {@code exportData}, {@code importCsv}, {@code copyTable}의 확인 요청이 테이블을 문장이 쓸 이름으로, DB와 함께 보임({@link AgentNames#describeTable})
+ *   (작업 1216, docs/chromite/ai-agent.md "호출의 DB와 드라이버")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard,
@@ -1124,19 +1126,28 @@ public class TransferTools extends AgentTool
                 String file = AgentArgs.requireLine(arguments, "file");
                 String sql = AgentArgs.getString(arguments, "sql");
                 if (sql == null) {
-                    yield "Export " + AgentArgs.requireLine(arguments, "table") + " to " + file;
+                    yield "Export " + AgentNames.describeTable(context.getMonitor(), requireConnection(context),
+                        AgentArgs.getString(arguments, "database"), AgentArgs.requireLine(arguments, "table")) + " to " + file;
                 }
                 // Above the SQL: what stands after it could be the SQL's own text
                 yield (context.getJudgedSource() instanceof AgentSqlClassifier.Verdict verdict ? verdict.askedBecause() : "") +
                     "-- Export to " + file + "\n" + sql;
             }
-            case "importCsv" -> "Import " + AgentArgs.requireLine(arguments, "file") + " into " + AgentArgs.requireLine(arguments, "table");
+            case "importCsv" -> {
+                String file = AgentArgs.requireLine(arguments, "file");
+                yield "Import " + file + " into " + AgentNames.describeTarget(context,
+                    AgentArgs.getString(arguments, "database"), AgentArgs.requireLine(arguments, "table"));
+            }
             case "copyTable" -> {
                 String table = AgentArgs.requireLine(arguments, "table");
                 String source = AgentArgs.getLine(arguments, "sourceConnection");
                 String target = AgentArgs.getLine(arguments, "targetTable");
-                yield "Copy " + table + " from " + (source == null ? "the same connection" : source) +
-                    " into " + (target == null ? table : target) +
+                String from = AgentNames.describeTable(context.getMonitor(),
+                    source == null ? requireConnection(context) : AIToolConnections.find(source),
+                    AgentArgs.getString(arguments, "sourceDatabase"), table);
+                String into = AgentNames.describeTarget(context, AgentArgs.getString(arguments, "database"),
+                    target == null ? table : target);
+                yield "Copy " + from + " from " + (source == null ? "the same connection" : source) + " into " + into +
                     (AgentArgs.getBoolean(arguments, "createTarget", false) ? " (creates the table)" : "");
             }
             default -> null;
