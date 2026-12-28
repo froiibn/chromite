@@ -10,7 +10,8 @@ Require-Bundle: com.seizia.chromite.model;visibility:=reexport,
  com.seizia.chromite.model.sql,
  com.seizia.chromite.ext.generic,
  com.seizia.chromite.model.lsm,
- com.seizia.chromite.registry
+ com.seizia.chromite.registry,
+ com.seizia.chromite.data.gis
 Export-Package: com.seizia.chromite.ext.mssql,
  com.seizia.chromite.ext.mssql.auth,
  com.seizia.chromite.ext.mssql.edit.generic,

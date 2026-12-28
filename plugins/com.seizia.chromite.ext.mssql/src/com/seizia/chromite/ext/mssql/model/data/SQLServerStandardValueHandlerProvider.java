@@ -35,6 +35,8 @@ import java.sql.Types;
  * - 2026-12-27 {@code float}에 {@link SQLServerFloatValueHandler}를 줌 (작업 922)
  * - 2026-12-28 날짜와 시각에 {@link SQLServerDateTimeValueHandler}를 줌 (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 {@code time}에 {@link SQLServerTimeValueHandler}를 줌 (작업 1001, docs/chromite/exact-times.md)
+ * - 2026-12-28 {@code geometry}와 {@code geography}에 {@link SQLServerSpatialValueHandler}를 줌 (작업 1056,
+ *   docs/chromite/swing-data-transfer.md "SQL Server의 기하 열")
  */
 public class SQLServerStandardValueHandlerProvider extends JDBCStandardValueHandlerProvider {
 
@@ -50,6 +52,8 @@ public class SQLServerStandardValueHandlerProvider extends JDBCStandardValueHand
             return SQLServerMoneyValueHandler.INSTANCE;
         } else if (typeName.equals(SQLServerConstants.TYPE_SQL_VARIANT)) {
             return SQLServerSQLVariantValueHandler.INSTANCE;
+        } else if (typeName.equals(SQLServerConstants.TYPE_GEOMETRY) || typeName.equals(SQLServerConstants.TYPE_GEOGRAPHY)) {
+            return SQLServerSpatialValueHandler.INSTANCE;
         } else if (typeName.equals(SQLServerConstants.TYPE_DATETIMEOFFSET)) {
             return new SQLServerDateTimeOffsetHandler(preferences);
         } else if (typedObject.getTypeID() == Types.TIMESTAMP || typedObject.getTypeID() == Types.DATE) {

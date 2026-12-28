@@ -92,8 +92,8 @@ ResultSetViewerPanel (결과 하나)
   같은 이유로 처리기가 바뀐 LOB 열도 값 패널이 남긴 내용을 보인다.
 - **"Filter by Value"에는 넣지 않는다:** 전에는 기하 칸의 값이 없어 IS NULL·IS NOT NULL만 나왔다. 남긴 기하를 `=` 필터 값으로 쓰면 DB마다 기하 비교 규칙이 달라
   (PostGIS `=`는 버전에 따라 경계 상자 비교) 동작이 바뀌므로 지금처럼 둔다.
-- **SQL Server:** 모델에 SQL Server 공간 값 처리기가 없고, Microsoft JDBC 드라이버는 `geometry`/`geography`를 바이트 배열로 준다. 모델에 값 처리기를 더하면
-  표 표시·편집·저장·내보내기가 함께 바뀌므로, 공간 보기에서만 바이트를 읽는다(`SqlServerSpatialReader`). 연결이 `SQLServerDataSource`이고 열 형식 이름이
+- **SQL Server:** Microsoft JDBC 드라이버는 `geometry`/`geography`를 바이트 배열로 주고, 모델의 값 처리기(`SQLServerSpatialValueHandler`)도 바이트로 다룬다. 표 표시·편집·저장·내보내기는
+  바이트를 바꾸지 않아야 하므로, 공간 보기에서만 바이트를 읽는다(`SqlServerSpatialReader`). 연결이 `SQLServerDataSource`이고 열 형식 이름이
   `geometry`/`geography`인 열이 대상이다.
   - 형식: SRID(4바이트), 버전 1·2, 속성(Z, M, 단일 점, 단일 선분), 점 배열, Z·M 배열(그리지 않음), 도형(figure), 모양(shape, 부모 번호로 묶음). 버전 2의 곡선은
     `data.gis`의 `CircularArc`로 직선으로 나눈다(사분원당 약 32조각, `WKGUtils.linearize`와 같은 허용 오차).
