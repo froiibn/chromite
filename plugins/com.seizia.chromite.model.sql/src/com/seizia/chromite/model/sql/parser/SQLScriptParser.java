@@ -133,6 +133,10 @@ import java.util.regex.Pattern;
  *   안의 {@code DO}는 머리가 아니다(SAP HANA). 전에는 반복문이 있는 본문이 뒤의 문장까지 삼켰다. 루틴 밖의 복합문은
  *   {@link #findCompoundEnd}가 끝까지 읽는다(MariaDB)
  *   (작업 978, docs/chromite/swing-query-commands.md "본문 안의 END IF와 MariaDB의 단독 복합문")
+ * - 2026-12-29 Chromite: 블록 낱말이 이름이나 절인 것이 확실하면({@code DROP TABLE IF EXISTS}, 열 이름 {@code loop}, {@code FOR UPDATE},
+ *   {@code AS begin}) 블록을 열지 않음({@link #isNoBlockWord}). 전에는 그 문장부터 스크립트 끝까지가 한 문장이 되었다. 확실하지 않으면 전처럼
+ *   연다: 본문이 {@code ;}마다 나뉘면 그 문장이 조건 없이 따로 실행된다
+ *   (작업 1156, docs/chromite/swing-query-commands.md "이름이나 절인 블록 낱말")
  */
 public class SQLScriptParser {
 
@@ -157,7 +161,17 @@ public class SQLScriptParser {
     private static final Set<String> BEFORE_STATEMENT = Set.of("THEN", "ELSE", "DO", "LOOP");
 
     // The statements of a procedural language that end with END and the same word
-    private static final Set<String> STATEMENTS_WITH_END = Set.of("IF", "LOOP", "WHILE", "FOR", "REPEAT");
+    private static final String KEYWORD_IF = "IF";
+    private static final String KEYWORD_FOR = "FOR";
+    private static final Set<String> STATEMENTS_WITH_END = Set.of(KEYWORD_IF, "LOOP", "WHILE", KEYWORD_FOR, "REPEAT");
+    // A name or an expression follows them, no statement (isNoBlockWord)
+    private static final Set<String> SIGNS_BEFORE_OPERAND = Set.of("=", ":=", ",", "(");
+    private static final Set<String> WORDS_BEFORE_OPERAND = Set.of(
+        "SELECT", "DISTINCT", "FROM", "JOIN", "WHERE", "AND", "OR", "BY", "HAVING", "SET", "INTO");
+    private static final Set<String> SIGNS_AFTER_ALIAS = Set.of(",", ")");
+    private static final Set<String> AFTER_LAST_ALIAS = Set.of("FROM", "INTO", END_OF_STATEMENT);
+    private static final Set<String> STATEMENTS_WITH_ALIAS = Set.of("SELECT", "INSERT", "UPDATE", "DELETE");
+    private static final Set<String> AFTER_FOR_OF_LOOP = Set.of("SELECT", "WITH", "VALUES", "(");
     // The header word of an anonymous block of SAP HANA, and the word before the body of WHILE and FOR
     private static final String KEYWORD_DO = "DO";
 
@@ -258,6 +272,12 @@ public class SQLScriptParser {
         ModuleDefinitionReader moduleReader = context.getSyntaxManager().getBatchDelimiters().length > 0
             ? new ModuleDefinitionReader() : null;
         boolean inModule = false;
+        // In upper case, without comments
+        String lastToken = END_OF_STATEMENT;
+        // After the statement's prefix, null until it is read
+        String firstToken = null;
+        // The IF of this statement's IF EXISTS opened no block: the dialect's predicate has none to end (BigQuery)
+        boolean isIfWithoutBlock = false;
         // A dialect predicate closed the header block a predicate had opened, with no BEGIN, or ended the statement with no
         // block open: a routine without a body (a call specification, a function implemented by a type). Its rest is not a
         // declaration section, so the next delimiter ends it
@@ -325,10 +345,27 @@ public class SQLScriptParser {
                 if (tokenLength > 0 && !token.isWhitespace()) {
                     if (prefixStatementStart != statementStart) {
                         prefixStatementStart = statementStart;
+                        firstToken = null;
                         int window = Math.min(STATEMENT_PREFIX_WINDOW, document.getLength() - statementStart);
                         statementPrefixEnd = statementStart + (window > 0 ? dialect.getStatementPrefixLength(document.get(statementStart, window)) : 0);
                     }
                     inStatementPrefix = tokenOffset < statementPrefixEnd;
+                    boolean isBlockWord = tokenType == SQLTokenType.T_BLOCK_BEGIN || tokenType == SQLTokenType.T_BLOCK_END
+                        || tokenType == SQLTokenType.T_BLOCK_HEADER;
+                    if (isBlockWord && isAfterDot(document, tokenOffset)) {
+                        tokenType = SQLTokenType.T_KEYWORD;
+                    } else if ((tokenType == SQLTokenType.T_BLOCK_BEGIN || tokenType == SQLTokenType.T_BLOCK_END) && !isTransactSql
+                        && !isWord(document, tokenOffset, tokenLength, SQLConstants.KEYWORD_CASE)
+                        && isNoBlockWord(ruleScanner, document, tokenOffset, tokenLength, endPos, firstToken, lastToken)) {
+                        isIfWithoutBlock |= isWord(document, tokenOffset, tokenLength, KEYWORD_IF);
+                        tokenType = SQLTokenType.T_KEYWORD;
+                    }
+                    if (tokenType != SQLTokenType.T_COMMENT) {
+                        lastToken = document.get(tokenOffset, tokenLength).toUpperCase(Locale.ENGLISH);
+                        if (firstToken == null && !inStatementPrefix) {
+                            firstToken = lastToken;
+                        }
+                    }
                 }
                 // The body of a block toggle (PostgreSQL $$ … $$ read as code) is a string for the server: its words, such as
                 // the END of a PL/pgSQL body, are not the statement's and must not meet the dialect's block rules
@@ -355,6 +392,9 @@ public class SQLScriptParser {
                             ruleScanner.setRange(document, tokenEnd, endPos - tokenEnd);
                         }
                     }
+                }
+                if (isDelimiter) {
+                    isIfWithoutBlock = false;
                 }
                 lastTokenLineFeeds = 0;
                 if (curBlock != null && (isBatchSeparator || token.isEOF())) {
@@ -545,6 +585,10 @@ public class SQLScriptParser {
                 if (isPredicateEvaluationEnabled && !token.isEOF() && newTokenCaptured) {
                     newTokenCaptured = false;
                     SQLParserActionKind actionKind = predicateEvaluator.evaluatePredicates();
+                    if (actionKind == SQLParserActionKind.END_BLOCK && isIfWithoutBlock) {
+                        actionKind = null;
+                        isIfWithoutBlock = false;
+                    }
                     if (actionKind == SQLParserActionKind.COMPOUND_STATEMENT && !isDelimiter) {
                         int end = findCompoundEnd(ruleScanner, document, statementStart, endPos, null);
                         // Without an end it goes to the end of the script, as any block
@@ -1200,6 +1244,59 @@ public class SQLScriptParser {
             b = b.parent;
         }
         return b;
+    }
+
+    /**
+     * Whether a block word of the dialect certainly opens or ends no block: it is a name there (a column, an alias) or begins a
+     * clause (IF EXISTS, FOR UPDATE). In doubt it is a block word. Then the rest of the script goes to the server with the
+     * statement and fails as a whole, while a body split at its delimiters would run without its condition. The start of the
+     * statement alone doesn't tell: a forgotten delimiter may be between it and a block.
+     *
+     * @param firstToken the first token of the statement in upper case, null before it
+     * @param lastToken  the token before the word in upper case, without comments
+     */
+    private static boolean isNoBlockWord(
+        @NotNull TPRuleBasedScanner scanner,
+        @NotNull IDocument document,
+        int offset,
+        int length,
+        int endPos,
+        @Nullable String firstToken,
+        @NotNull String lastToken
+    ) throws BadLocationException {
+        if (SIGNS_BEFORE_OPERAND.contains(lastToken) || WORDS_BEFORE_OPERAND.contains(lastToken)) {
+            return true;
+        }
+        int end = offset + length;
+        scanner.setRange(document, end, endPos - end);
+        boolean isNoBlock = false;
+        if (lastToken.equals("AS")) {
+            // a AS begin, or a AS begin FROM t. The AS of a routine has a statement after its BEGIN, and FROM starts one for some
+            String next = nextWord(scanner, document);
+            isNoBlock = SIGNS_AFTER_ALIAS.contains(next)
+                || firstToken != null && STATEMENTS_WITH_ALIAS.contains(firstToken) && AFTER_LAST_ALIAS.contains(next);
+        } else if (isWord(document, offset, length, KEYWORD_FOR)) {
+            // FOR UPDATE, FOR EACH ROW, FOR SYSTEM_TIME AS OF, SUBSTRING(a FROM 1 FOR 2). A loop is FOR r IN, FOR r AS or, as
+            // far as is known, FOR and its query
+            String first = nextWord(scanner, document);
+            String second = first.isEmpty() ? first : nextWord(scanner, document);
+            isNoBlock = !AFTER_FOR_OF_LOOP.contains(first) && !second.equals("IN")
+                && (!second.equals("AS") || nextWord(scanner, document).equals("OF"));
+        } else if (isWord(document, offset, length, KEYWORD_IF)) {
+            String word = nextWord(scanner, document);
+            if (word.equals("NOT")) {
+                word = nextWord(scanner, document);
+            }
+            // IF EXISTS (SELECT ...) is a condition
+            isNoBlock = word.equals("EXISTS") && !nextWord(scanner, document).equals("(");
+        }
+        scanner.setRange(document, end, endPos - end);
+        return isNoBlock;
+    }
+
+    // t.loop. 1..loop is a range
+    private static boolean isAfterDot(@NotNull IDocument document, int offset) throws BadLocationException {
+        return offset > 0 && document.getChar(offset - 1) == '.' && (offset == 1 || document.getChar(offset - 2) != '.');
     }
 
     private static boolean isWord(@NotNull IDocument document, int offset, int length, @NotNull String word) throws BadLocationException {

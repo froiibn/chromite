@@ -2157,6 +2157,7 @@ MySQL 8.4(Connector/J 9.7), MariaDB(MariaDB 드라이버), MySQL 드라이버로
 
 - MySQL 5용 드라이버는 상태 비트를 주지 않아, 프로시저 안의 `SET autocommit`은 보이지 않는다. 이 드라이버로는 확인하지 못했다.
 - TiDB, OceanBase, Doris, StarRocks는 확인하지 못했다(서버 없음).
+- MariaDB에서 Agent가 자기 세션의 호출을 문장 계층으로 보낸 실패한 `CALL`로 끝내면, 그 프로시저가 바꾼 방식을 문맥이 모를 수 있다. Agent가 사용자의 글을 그렇게 보내는 곳은 찾지 못했다.
 - 드라이버가 결과를 다 읽기 전에는 그 뒤 문장의 상태 비트가 오지 않는다. 결과를 닫을 때 본다.
 
 ### 입력한 IMPLICIT_TRANSACTIONS (2026-12-28, 작업 998, `chromite/task-998-implicit-transactions`)

@@ -823,8 +823,47 @@ Outline과 코드 접기는 연결 없이도 되는 자기 나누기(`SqlFoldPar
 **확인하지 못한 것:** DB2, SAP HANA, Mimer, Altibase, Vertica, Dameng, Snowflake, Firebird 등은 서버가 없어 나누기만 비교했다. MariaDB의 `sql_mode=ORACLE`에서 쓰는 블록(`BEGIN … END;`, `DECLARE …`)은
 한 문장으로 읽지 않는다. 회귀 테스트는 실행하지 않았다.
 
-**남은 것:** 이름표의 콜론을 앞에서만 띄우면(`l1 :LOOP`) `LOOP`를 매개변수로 묻는다. 가장 바깥의 이름표(`l1: LOOP …`)는 MariaDB가 받지 않는 문법이라 전처럼 `;`마다 나뉜다. 방언이 블록으로 세는 낱말이 다른 뜻으로 쓰이면 뒤의 문장까지 한 글로 보낸다: `DROP TABLE IF EXISTS t;`(SAP HANA, Mimer), 함수 `IF(…)`(SAP HANA, Mimer, Dameng, Snowflake, BigQuery),
-이름이 `loop`인 열(Oracle, Altibase, Vertica, YashanDB, Dameng, BigQuery).
+**남은 것:** 이름표의 콜론을 앞에서만 띄우면(`l1 :LOOP`) `LOOP`를 매개변수로 묻는다. 가장 바깥의 이름표(`l1: LOOP …`)는 MariaDB가 받지 않는 문법이라 전처럼 `;`마다 나뉜다. 방언이 블록으로 세는 낱말이 다른 뜻으로 쓰이는 경우는 아래 "이름이나 절인 블록 낱말".
+
+### 이름이나 절인 블록 낱말 (2026-12-29)
+
+**결함(작업 1156, 26.5.0까지):** 방언이 블록으로 세는 낱말이 이름이나 절로 쓰이면 블록이 열린 것으로 읽어, 스크립트의 나머지가 한 글로 서버에 갔다. 서버가 글 전체를 거절하므로 실행되거나 잃는 것은
+없지만, 바른 스크립트를 실행할 수 없었다.
+
+| 글 | 방언 |
+|---|---|
+| 이름이 `loop`인 열과 별칭(`SELECT loop FROM t;`) | Oracle(ORA-03405), Altibase, YashanDB, Dameng, Vertica, BigQuery |
+| `SELECT a AS begin FROM t;` | `BEGIN`이 블록인 대부분의 방언 |
+| `t.case` | `CASE`를 블록으로 세는 방언 |
+| `DROP TABLE IF EXISTS t;`, `CREATE TABLE IF NOT EXISTS …` | SAP HANA, Mimer, Dameng, BigQuery |
+| 함수 `IF(…)` | SAP HANA, Mimer, Dameng, Snowflake, BigQuery |
+| `FOR UPDATE`, `FOR EACH ROW`, `FOR SYSTEM_TIME AS OF`, `SUBSTRING(a FROM 1 FOR 2)`, `CREATE SYNONYM s FOR t` | SAP HANA, BigQuery |
+
+**고친 것(`SQLScriptParser.isNoBlockWord`, `isAfterDot`):** 블록 낱말이 이름이나 절인 것이 확실한 자리에서만 블록으로 세지 않는다.
+
+- 이름이나 식만 올 수 있는 자리: `=`, `:=`, `,`, `(`와 `SELECT`, `FROM`, `WHERE`, `AND`, `BY`, `SET`, `INTO` 등의 바로 뒤, 점 바로 뒤(`1..loop`의 점 두 개는 범위)
+- `AS` 뒤의 낱말 다음에 `,`나 `)`가 올 때, 또는 `SELECT`, `INSERT`, `UPDATE`, `DELETE`로 시작한 문장에서 `FROM`, `INTO`나 문장의 끝이 올 때. 루틴의 `AS BEGIN`은 그대로 블록이다
+- `IF [NOT] EXISTS` 뒤에 괄호가 없을 때. `IF EXISTS (SELECT …)`는 조건이다
+- `FOR` 뒤가 반복문의 꼴(`FOR r IN`, `FOR r AS`, 조회나 괄호)이 아닐 때
+- 여는 낱말과 닫는 `END`에 같은 규칙을 쓴다. 여는 쪽에만 쓰면 `SELECT begin, end FROM t`의 `end`가 바깥 블록을 닫는다
+
+**의심스러우면 전처럼 블록이다.** 나누지 않은 글은 서버가 통째로 거절하지만, 잘못 나눈 본문은 안의 문장이 조건 없이 실행된다. 그래서 문장이 시작될 수 있는 자리(`THEN`, `ELSE`, `DO`, `LOOP`, `BEGIN`, 루틴의
+`AS`·`IS`, 이름표, 핸들러, 트리거와 루틴의 머리 뒤)는 고치지 않았고, 문장의 첫 낱말이라는 것만으로도 판단하지 않는다(구분자를 빠뜨린 앞 문장일 수 있음). T-SQL과 Sybase, `CASE`는 이 규칙에서 뺐다.
+
+**확인 (2026-12-29, 이 브랜치 빌드):**
+
+- 방언 44개에 글 501개를 규칙을 켜고 끄며 나누어 전과 비교: 44,088개 읽기 중 662개, 글 71개가 달라졌다. 모두 위 낱말이 든 글이고, 그 방언의 문법에 맞는 루틴 본문은 모두 한 조각이다.
+- Oracle 서버의 쿼리 창: 이름이 `loop`인 열을 쓰는 `INSERT`, `SELECT`, `UPDATE`, 하위 조회 뒤의 문장이 전에는 ORA-03405로 함께 거절됐고 지금은 차례로 실행된다. 같은 열을 읽는 `FOR r IN (SELECT loop …) LOOP`와 돌지
+  않는 `IF`가 든 블록은 한 문장으로 실행된다.
+
+**확인하지 못한 것:** SAP HANA, Mimer, Dameng, Snowflake, BigQuery, Vertica, Altibase, YashanDB는 서버가 없어 나누기만 비교했다. 회귀 테스트는 실행하지 않았다.
+
+**남은 것:**
+
+- 전처럼 나머지를 한 글로 보낸다: `AS` 없는 별칭(`SELECT id loop FROM t`), `WHEN`이나 비교 기호 뒤의 이름(`CASE WHEN loop = 1`), `DROP TABLE loop`, `ALTER TABLE t ADD loop INT`, 본문의
+  `DECLARE CURSOR c FOR SELECT`.
+- SAP HANA와 BigQuery 연결에 그 DB의 문법이 아닌 글을 쓰면 더 나뉜다: PL/SQL의 `DECLARE CURSOR c IS SELECT … FOR UPDATE; … BEGIN … END;`는 선언부가 나뉘고(`FOR UPDATE`가 없으면 전에도 그랬다. `BEGIN … END`는 한 조각),
+  SAP HANA에서 `… FOR UPDATE` 뒤에 구분자 없이 쓴 단독 `LOOP … END LOOP`는 `;`마다 나뉜다.
 
 ### SQLite 스크립트 나누기: 트리거 본문 (2026-12-27)
 
@@ -1089,3 +1128,5 @@ MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
   실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, 쓰기 허용 시간, SQL 스크립트 작업, Agent
 - 2026-12-29 본문 안의 `END IF` 등이 바깥 블록을 닫지 않고, MariaDB의 루틴 밖 복합문을 한 문장으로 읽음(작업 978, `chromite/task-978b-block-ends`, "본문 안의 END IF와 MariaDB의 단독 복합문"). 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, 쓰기 허용 시간, SQL 스크립트 작업, Agent
+- 2026-12-29 이름이나 절로 쓰인 블록 낱말(`loop` 열, `IF EXISTS`, `FOR UPDATE` 등)이 뒤의 문장을 삼키지 않음(작업 1156, `chromite/task-1156-block-words`, "이름이나 절인 블록 낱말"). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: T-SQL을 뺀 모든 DB의 스크립트 실행, 현재 문장, 커서부터, 이전·다음 문장, 위험한 문 질문, 읽기 전용 판단, SQL 스크립트 작업, Agent
