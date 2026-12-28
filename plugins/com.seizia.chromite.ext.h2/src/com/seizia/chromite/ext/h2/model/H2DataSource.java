@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.GenericExecutionContext;
 import com.seizia.chromite.ext.h2.util.H2InitScriptValidator;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
@@ -46,6 +47,8 @@ import java.util.function.Predicate;
  *
  * 변경 이력:
  * - 2026-12-28 Chromite: 글자 형식의 최대 길이를 알림 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
+ * - 2026-12-29 Chromite: H2 2.x가 형식 목록에 넣지 않는 DECIMAL, DEC, NUMBER를 수로 앎({@link #resolveDataKind}). 새 DECIMAL(12,2) 열이
+ *   자릿수 없는 DECIMAL이 되어 소수를 말없이 잃었음 (작업 1151, docs/chromite/swing-data-transfer.md "H2의 DECIMAL")
  */
 public class H2DataSource extends GenericDataSource {
 
@@ -131,6 +134,16 @@ public class H2DataSource extends GenericDataSource {
                 }
             }
         };
+    }
+
+    /**
+     * H2 2.x names a column DECIMAL as it was declared, but its type list has NUMERIC only. A new column takes the kind of its
+     * type from the list and is text otherwise, so it was written without its digits, and DECIMAL alone is DECIMAL(100000,0) there.
+     */
+    @NotNull
+    @Override
+    public DBPDataKind resolveDataKind(@NotNull String typeName, int valueType) {
+        return H2SQLDialect.isDecimalName(typeName) ? DBPDataKind.NUMERIC : super.resolveDataKind(typeName, valueType);
     }
 
     @Override
