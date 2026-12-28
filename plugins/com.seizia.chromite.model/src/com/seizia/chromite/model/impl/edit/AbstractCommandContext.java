@@ -65,6 +65,8 @@ import java.util.*;
  * - 2026-12-28 개체의 이름 바꾸기를 하위 개체의 명령보다 먼저 실행함({@link #moveRenamesBeforeChildren}). 하위 개체의 문장은 이미 새 이름을 써서,
  *   열을 더한 뒤 이름을 바꾸면 저장이 실패하거나 그 이름의 다른 테이블을 바꾸었다 (작업 1092, docs/chromite/swing-table-designer.md
  *   "이름 바꾸기와 다른 변경의 순서")
+ * - 2026-12-28 저장의 첫 문장 전에 모든 명령을 객체 관리자에게 물음({@link DBEObjectManager#checkBeforeSave}). 거절하면 아무 문장도 보내지 않고 변경은
+ *   그대로 남는다 (작업 1071, docs/chromite/mysql-narrowed-columns.md)
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -182,7 +184,10 @@ public abstract class AbstractCommandContext implements DBECommandContext {
 
         boolean rollbackFailed = false;
         boolean undone = false;
+        boolean checked = false;
         try {
+            checkCommands(monitor);
+            checked = true;
             executeCommands(monitor, options, useAutoCommit ? null : txnManager);
 
             // Clear commands. We can't undo after save
@@ -202,7 +207,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                     rollbackFailed = true;
                 }
             }
-            stoppedStatementUnknown = !undone && DBExecUtils.isStatementAnswerLost(executionContext.getDataSource(), e);
+            stoppedStatementUnknown = checked && !undone && DBExecUtils.isStatementAnswerLost(executionContext.getDataSource(), e);
             if (rollbackFailed && oldAutoCommit != useAutoCommit && !txnManager.restoreLostSessionMode(oldAutoCommit)) {
                 // The session keeps manual commit: switching to auto-commit would commit what could not be rolled back
                 throw new DBException(ModelMessages.error_save_manual_commit, e);
@@ -213,6 +218,33 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                 if (oldAutoCommit != useAutoCommit && !rollbackFailed) {
                     txnManager.restoreAutoCommit(monitor, oldAutoCommit);
                 }
+            }
+        }
+    }
+
+    /**
+     * In the transaction mode of the save, so that what the checks read ends with it.
+     */
+    private void checkCommands(@NotNull DBRProgressMonitor monitor) throws DBException {
+        Map<DBECommand<?>, CommandQueue> saved = new LinkedHashMap<>();
+        for (CommandQueue queue : getCommandQueues()) {
+            for (CommandInfo cmd : queue.commands) {
+                while (cmd.mergedBy != null) {
+                    cmd = cmd.mergedBy;
+                }
+                saved.putIfAbsent(cmd.command, queue);
+            }
+        }
+        List<DBECommand<?>> savedCommands = List.copyOf(saved.keySet());
+        for (Map.Entry<DBECommand<?>, CommandQueue> entry : saved.entrySet()) {
+            if (monitor.isCanceled()) {
+                // Noticed before the first statement
+                return;
+            }
+            try {
+                entry.getValue().objectManager.checkBeforeSave(monitor, executionContext, entry.getKey(), savedCommands);
+            } catch (DBException e) {
+                throw DBExecUtils.isCanceledByUser(monitor, executionContext.getDataSource(), e) ? createCancelError(e) : e;
             }
         }
     }

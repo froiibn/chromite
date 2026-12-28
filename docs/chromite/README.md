@@ -115,6 +115,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [mysql-server-kind.md](mysql-server-kind.md) | MySQL 계열에서 드라이버와 서버를 따로 묻기: MariaDB 드라이버로 연결한 MySQL 8을 MySQL로 봄. 서버를 알아보는 방법, 프로토콜만 맞춘 서버, 만료된 암호 |
 | [mysql-generated-columns.md](mysql-generated-columns.md) | MySQL·MariaDB 생성 열의 선언: VIRTUAL·STORED의 식을 읽고 다시 씀, MySQL이 바꿔 적은 식 되돌리기, 옮기기, Schema Compare |
 | [mysql-zero-dates.md](mysql-zero-dates.md) | MySQL·MariaDB의 0이 든 날짜(`0000-00-00`, `2026-00-10`): 서버가 준 글자 그대로 읽고 쓰기, 다른 DB로 옮길 때, 드라이버 속성 |
+| [mysql-narrowed-columns.md](mysql-narrowed-columns.md) | MySQL·MariaDB에서 열을 줄일 때 들어가지 않는 값: strict가 아닌 서버가 값을 바꾸기 전에 저장을 거절함, 저장의 첫 문장 전에 묻는 자리(`checkBeforeSave`), 스크립트의 주석 |
 | [bc-dates.md](bc-dates.md) | 기원전 날짜(PostgreSQL, Oracle): 글 뒤의 ` BC`, DB별 SQL 리터럴, 확인한 일과 한계 |
 | [offset-seconds.md](offset-seconds.md) | 초가 있는 시간대 오프셋(1908년 전 서울의 `+08:27:52`)과 1582년 전 날짜: 글로 쓰고 읽기, DB별로 보내는 글, 확인한 일과 한계 |
 | [missing-times.md](missing-times.md) | Java에 없는 시각(서머타임이 건너뛴 02:30, 1582년 10월 5~14일): 읽기, 행 찾기, 복사, 드라이버가 모를 때의 거절, 한계 |

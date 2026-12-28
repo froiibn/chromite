@@ -22,25 +22,32 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.mysql.MySQLMessages;
+import com.seizia.chromite.ext.mysql.model.MySQLNarrowedColumn;
 import com.seizia.chromite.ext.mysql.model.MySQLTable;
 import com.seizia.chromite.ext.mysql.model.MySQLTableBase;
 import com.seizia.chromite.ext.mysql.model.MySQLTableColumn;
 import com.seizia.chromite.ext.mysql.model.MySQLTableConstraint;
+import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPOrderedObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEObjectReorderer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.edit.prop.DBECommandDeleteObject;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableColumnManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -49,6 +56,7 @@ import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraint;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -57,6 +65,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -74,6 +83,8 @@ import java.util.regex.Pattern;
  *   (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
  * - 2026-12-27 Chromite: 생성 열의 선언에 STORED의 식을 쓰고, MariaDB가 받지 않는 NULL을 뺌. 그래서 생성 열도 옮길 수 있음. 식에 역슬래시가 있으면
  *   NO_BACKSLASH_ESCAPES인 세션에는 쓰지 않음({@link #checkBackslashEscapes}) (작업 845, docs/chromite/mysql-generated-columns.md)
+ * - 2026-12-28 Chromite: 새 정의에 들어가지 않는 값이 있으면 저장의 첫 문장 전에 거절함({@link #checkBeforeSave}). strict가 아닌 서버는 값을 바꾸고
+ *   경고만 한다. 열이 좁아지는 스크립트에는 주석을 씀 (작업 1071, docs/chromite/mysql-narrowed-columns.md)
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -85,6 +96,9 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     // it refuses itself.)
     private static final Pattern BACKSLASH = Pattern.compile(
         "[\\\\\\x00\\n\\r\\x1A]|\\b(?:X'|0x)(?:[0-9A-F]{2})*?(?:5C|00|0A|0D|1A)", Pattern.CASE_INSENSITIVE);
+
+    private static final Set<String> REDEFINING_PROPERTIES = Set.of(
+        "fullTypeName", "charset", DBConstants.PROP_ID_TYPE_NAME, DBConstants.PROP_ID_MAX_LENGTH, DBConstants.PROP_ID_REQUIRED); //$NON-NLS-1$ //$NON-NLS-2$
 
     private final ColumnModifier<MySQLTableColumn> MySQLDataTypeModifier = (monitor, column, sql, command) -> {
         sql.append(' ');
@@ -252,6 +266,93 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         }
     }
 
+    /**
+     * Asks the server once per column for a value that the new definition can't hold.
+     */
+    @Override
+    public void checkBeforeSave(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull DBECommand<MySQLTableColumn> command,
+        @NotNull List<DBECommand<?>> commands
+    ) throws DBException {
+        MySQLTableColumn column = command.getObject();
+        MySQLTableBase table = column.getTable();
+        if (!column.isPersisted() || !table.isPersisted() || !(table instanceof MySQLTable) || !MySQLNarrowedColumn.isSupported(column)) {
+            return;
+        }
+        String tableName = table.getName();
+        String columnName = column.getName();
+        boolean asked = false;
+        for (DBECommand<?> other : commands) {
+            if (other.getObject() != column && other.getObject() != table) {
+                continue;
+            }
+            if (other instanceof DBECommandDeleteObject<?>) {
+                return;
+            }
+            // The rename of the same save has changed the model already, but not the server
+            if (other instanceof SQLObjectEditor<?, ?>.ObjectRenameCommand rename) {
+                if (other.getObject() == column) {
+                    columnName = rename.getOldName();
+                } else {
+                    tableName = rename.getOldName();
+                }
+            }
+            if (other == command) {
+                asked = true;
+            } else if (!asked && other.getObject() == column) {
+                return;
+            }
+        }
+        try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Check the values of the column")) {
+            MySQLNarrowedColumn narrowed = MySQLNarrowedColumn.read(session, column, tableName, columnName, getTypeText(monitor, column));
+            if (narrowed != null) {
+                narrowed.checkRows(session);
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, executionContext.getDataSource());
+        }
+    }
+
+    @NotNull
+    private String getTypeText(@NotNull DBRProgressMonitor monitor, @NotNull MySQLTableColumn column) {
+        StringBuilder type = new StringBuilder();
+        MySQLDataTypeModifier.appendModifier(monitor, column, type, null);
+        return type.toString();
+    }
+
+    /**
+     * For a script, which can run in any session: the save itself checks the rows ({@link #checkBeforeSave}).
+     *
+     * @param columnName the name the server has for the column when the statement runs
+     * @param redefined  whether the statement is there for a change that can lose values. It counts for a column that isn't
+     *                   found by its name: a statement before this one in the script may give it the name
+     */
+    private void addNarrowingComment(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull MySQLTableColumn column,
+        @NotNull String columnName,
+        boolean redefined
+    ) {
+        if (column.isGeneratedAlways()) {
+            return;
+        }
+        try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Read the type of the column")) {
+            MySQLNarrowedColumn narrowed = MySQLNarrowedColumn.read(
+                session, column, column.getTable().getName(), columnName, getTypeText(monitor, column));
+            if (narrowed == null ? !redefined : !narrowed.isNarrower()) {
+                return;
+            }
+        } catch (Exception e) {
+            log.debug("Can't read the type of column " + columnName, e);
+        }
+        actions.add(new SQLDatabasePersistActionComment(
+            column.getDataSource(), NLS.bind(MySQLMessages.narrowed_column_comment, column.getName())));
+    }
+
     @Override
     protected void addObjectCreateActions(
         @NotNull DBRProgressMonitor monitor,
@@ -269,6 +370,8 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     {
         final MySQLTableColumn column = command.getObject();
         checkBackslashEscapes(monitor, executionContext, column);
+        addNarrowingComment(monitor, executionContext, actionList, column, column.getName(),
+            REDEFINING_PROPERTIES.stream().anyMatch(command::hasProperty));
 
         actionList.add(
             new SQLDatabasePersistAction(
@@ -286,6 +389,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     {
         final MySQLTableColumn column = command.getObject();
         checkBackslashEscapes(monitor, executionContext, column);
+        addNarrowingComment(monitor, executionContext, actions, column, command.getOldName(), false);
 
         actions.add(
             new SQLDatabasePersistAction(

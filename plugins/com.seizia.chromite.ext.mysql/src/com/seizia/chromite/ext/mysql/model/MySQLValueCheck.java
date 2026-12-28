@@ -51,9 +51,9 @@ import java.util.regex.Pattern;
 final class MySQLValueCheck {
 
     // MariaDB and MySQL list it even when it is turned off, other servers with MySQL's protocol don't
-    private static final String SERVER_ENGINE = "PERFORMANCE_SCHEMA"; //$NON-NLS-1$
+    static final String SERVER_ENGINE = "PERFORMANCE_SCHEMA"; //$NON-NLS-1$
 
-    private static final Pattern TYPE = Pattern.compile("([a-z]+)(?:\\s*\\(\\s*(\\d+)\\s*(?:,\\s*(\\d+)\\s*)?\\))?.*", Pattern.DOTALL); //$NON-NLS-1$
+    static final Pattern TYPE = Pattern.compile("([a-z]+)(?:\\s*\\(\\s*(\\d+)\\s*(?:,\\s*(\\d+)\\s*)?\\))?.*", Pattern.DOTALL); //$NON-NLS-1$
     private static final Pattern DATE = Pattern.compile(
         "(\\d{4})-(\\d{1,2})-(\\d{1,2})(?:[ T](\\d{1,2}):(\\d{1,2}):(\\d{1,2})(?:\\.\\d*)?)?"); //$NON-NLS-1$
     private static final Pattern TIME = Pattern.compile("-?(\\d{1,9}):(\\d{1,2}):(\\d{1,2})(?:\\.\\d*)?"); //$NON-NLS-1$
