@@ -46,6 +46,19 @@ public class QueryDesignerMessages extends NLS {
     public static String qd_problem_not_joined;
     public static String qd_problem_mixed_kinds;
     public static String qd_problem_kind_not_supported;
+    public static String qd_problem_no_column;
+    public static String qd_problem_sort_not_selected;
+    public static String qd_problem_condition;
+    public static String qd_row_limit_unknown;
+    public static String qd_column;
+    public static String qd_label;
+    public static String qd_output;
+    public static String qd_sort;
+    public static String qd_sort_position;
+    public static String qd_sort_ascending;
+    public static String qd_sort_descending;
+    public static String qd_group;
+    public static String qd_end_value;
 
     static {
         // initialize resource bundle

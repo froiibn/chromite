@@ -497,7 +497,7 @@ final class ResultSetSavedFilters {
             return;
         }
         if (stored.get(KEY_POPUP) instanceof Map<?, ?> popup) {
-            ResultSetColumnFilterPopup.Op op = CommonUtils.valueOf(ResultSetColumnFilterPopup.Op.class,
+            ColumnCondition.Op op = CommonUtils.valueOf(ColumnCondition.Op.class,
                 CommonUtils.toString(popup.get(KEY_POPUP_OP)), null);
             if (op != null) {
                 constraint.setOption(ResultSetColumnFilterPopup.OPTION_CONDITION, new ResultSetColumnFilterPopup.Condition(op,

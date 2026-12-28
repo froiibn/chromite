@@ -281,8 +281,11 @@ final class ObjectScripts {
         return result;
     }
 
+    /**
+     * The statement with the data source's row limit, or as it is when there is none.
+     */
     @NotNull
-    private static String applyRowLimit(@Nullable DBPDataSource dataSource, @NotNull String sql, long maxRows) {
+    static String applyRowLimit(@Nullable DBPDataSource dataSource, @NotNull String sql, long maxRows) {
         DBCQueryTransformProvider provider = DBUtils.getAdapter(DBCQueryTransformProvider.class, dataSource);
         DBCQueryTransformer transformer = null;
         if (provider != null) {

@@ -16,14 +16,19 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.ui.swing.internal.GridFilterMessages;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDAttributeConstraint;
+import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLJoinKind;
@@ -33,8 +38,11 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
+import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -51,10 +59,14 @@ import java.util.Map;
  *     않으므로 상자를 옮기거나 열을 골라도 서버에 가는 것이 없고, 연결이 닫혀도 화면이 그대로다.</li>
  *     <li>선은 두 상자 사이에 쓸 수 있는 외래 키다. 두 테이블 사이에 외래 키가 하나뿐이면 처음부터 잇고, 여럿이면 어느 것인지 짐작하지 않고
  *     점선으로 둔다. 같은 테이블을 한 번 더 넣으면 새 상자는 언제나 점선이다.</li>
+ *     <li>조건은 결과 그리드의 열 필터와 같은 연산자와 값 처리로 쓴다({@link ColumnCondition}). 값을 친 때 한 번 SQL로 바꾸어 둔다.</li>
+ *     <li>행 수 제한은 "상위 1000개 행 선택"과 같은 문법이다. 작은 문장에 걸어 보고 글과 자리만 가져온다({@link #readLimitForm}): 변환기가 문장을
+ *     다시 쓰면(TOP) 줄 나눔이 없어지고, 값이나 이름에 LIMIT 같은 낱말이 있으면 제한이 빠진다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (docs/chromite/query-designer.md)
+ * - 2026-12-29 별칭, 조건, 정렬, 그룹, DISTINCT, 행 수 제한 (docs/chromite/query-designer.md "열 표")
  */
 final class QueryDesignerModel {
 
@@ -65,12 +77,90 @@ final class QueryDesignerModel {
      */
     static final int MAX_TABLES = 30;
 
+    private static final String LIMIT_PROBE = "SELECT "; //$NON-NLS-1$
+    private static final String LIMIT_PROBE_END = " x FROM t ORDER BY x"; //$NON-NLS-1$
+    private static final String LIMIT_MARK = "1234567"; //$NON-NLS-1$
+    /**
+     * A number with a larger exponent would be written as a text of that many digits.
+     */
+    private static final int MAX_SCALE = 100;
+    private static final List<ColumnCondition.Op> NUMBER_OPERATORS = List.of(ColumnCondition.Op.EQUALS, ColumnCondition.Op.NOT_EQUALS,
+        ColumnCondition.Op.GREATER, ColumnCondition.Op.GREATER_EQUALS, ColumnCondition.Op.LESS, ColumnCondition.Op.LESS_EQUALS,
+        ColumnCondition.Op.BETWEEN, ColumnCondition.Op.IS_NULL, ColumnCondition.Op.IS_NOT_NULL);
+
     /**
      * What a table is in SQL, read once.
      *
-     * @param columns the names in SQL by the names shown
+     * @param columns    the names in SQL by the names shown
+     * @param attributes the columns by the names shown: their types, for conditions
      */
-    private record Table(@NotNull ErdDiagramModel.Entity entity, @NotNull String name, @NotNull Map<String, String> columns) {
+    private record Table(@NotNull ErdDiagramModel.Entity entity, @NotNull String name, @NotNull Map<String, String> columns,
+                         @NotNull Map<String, DBSEntityAttribute> attributes) {
+    }
+
+    /**
+     * How the server limits the rows of a statement: one of the two texts, with {@link #LIMIT_MARK} for the number.
+     */
+    private record LimitForm(@Nullable String beforeColumns, @Nullable String atEnd) {
+    }
+
+    /**
+     * A line of the column grid: what the statement does with a column.
+     */
+    static final class Line {
+        private final ErdDiagramModel.Entity entity;
+        private final ErdDiagramModel.Column column;
+        private final SQLSelectBuilder.Field field;
+        private String label = ""; //$NON-NLS-1$
+        @Nullable
+        private ColumnCondition.Op operator;
+        private String value = ""; //$NON-NLS-1$
+        private String endValue = ""; //$NON-NLS-1$
+        @Nullable
+        private String error;
+
+        private Line(@NotNull ErdDiagramModel.Entity entity, @NotNull ErdDiagramModel.Column column, @NotNull SQLSelectBuilder.Field field) {
+            this.entity = entity;
+            this.column = column;
+            this.field = field;
+        }
+
+        boolean isOutput() {
+            return field.isSelected();
+        }
+
+        @NotNull
+        String getLabel() {
+            return label;
+        }
+
+        @Nullable
+        SQLSelectBuilder.Sort getSort() {
+            return field.getSort();
+        }
+
+        @Nullable
+        ColumnCondition.Op getOperator() {
+            return operator;
+        }
+
+        @NotNull
+        String getValue() {
+            return value;
+        }
+
+        @NotNull
+        String getEndValue() {
+            return endValue;
+        }
+
+        /**
+         * Why the condition can't be written, or null.
+         */
+        @Nullable
+        String getError() {
+            return error;
+        }
     }
 
     private final DBPDataSourceContainer dataSource;
@@ -85,6 +175,12 @@ final class QueryDesignerModel {
      * The joined lines; a line of the diagram that is not here is only offered.
      */
     private final Map<ErdDiagramModel.Link, SQLSelectBuilder.Join> joins = new HashMap<>();
+    /**
+     * The lines of the column grid, in the order of the output.
+     */
+    private final List<Line> lines = new ArrayList<>();
+    @Nullable
+    private final LimitForm limitForm;
     private ErdDiagramModel diagram;
     private SQLSelectBuilder.Result result;
 
@@ -93,6 +189,7 @@ final class QueryDesignerModel {
         this.dataSource = dataSource.getContainer();
         this.builder = new SQLSelectBuilder(dataSource.getSQLDialect().getJoinKinds());
         this.keys = keys;
+        this.limitForm = readLimitForm(dataSource);
         this.diagram = new ErdDiagramModel(root, new ArrayList<>(), List.of(), List.of(), null);
         for (Table table : tables) {
             addBox(table);
@@ -135,10 +232,12 @@ final class QueryDesignerModel {
         List<Table> tables = new ArrayList<>();
         for (ErdDiagramModel.Entity entity : read.entities) {
             Map<String, String> columns = new HashMap<>();
+            Map<String, DBSEntityAttribute> attributes = new HashMap<>();
             for (DBSEntityAttribute attribute : CommonUtils.safeCollection(entity.object.getAttributes(monitor))) {
                 columns.put(attribute.getName(), DBUtils.getQuotedIdentifier(attribute));
+                attributes.put(attribute.getName(), attribute);
             }
-            tables.add(new Table(entity, DBUtils.getObjectFullName(entity.object, DBPEvaluationContext.DML), columns));
+            tables.add(new Table(entity, DBUtils.getObjectFullName(entity.object, DBPEvaluationContext.DML), columns, attributes));
         }
         // The FROM clause has the order of the selection, not of the names
         tables.sort(Comparator.comparingInt(table -> objects.indexOf(table.entity.object)));
@@ -194,6 +293,7 @@ final class QueryDesignerModel {
         builder.removeSource(sources.remove(entity));
         tables.remove(entity);
         joins.keySet().removeIf(link -> link.source() == entity || link.target() == entity);
+        lines.removeIf(line -> line.entity == entity);
         diagram.entities.remove(entity);
         updateLinks();
         update();
@@ -216,21 +316,331 @@ final class QueryDesignerModel {
     // Columns
 
     boolean isSelected(@NotNull ErdDiagramModel.Entity entity, @NotNull ErdDiagramModel.Column column) {
-        return builder.hasColumn(sources.get(entity), getColumn(entity, column.name()));
+        return lines.stream().anyMatch(line -> line.entity == entity && line.column == column && line.isOutput());
     }
 
     /**
+     * Puts a column in the output or takes it out. A line that is taken out goes, unless it sorts or has a condition.
+     *
      * @param column the column, or null for all columns of the table: all are selected unless they are already
      */
     void toggle(@NotNull ErdDiagramModel.Entity entity, @Nullable ErdDiagramModel.Column column) {
         List<ErdDiagramModel.Column> columns = column != null ? List.of(column) : entity.columns;
         boolean select = !columns.stream().allMatch(item -> isSelected(entity, item));
         for (ErdDiagramModel.Column item : columns) {
-            if (!select || !isSelected(entity, item)) {
-                builder.setColumn(sources.get(entity), getColumn(entity, item.name()), select);
+            List<Line> own = lines.stream().filter(line -> line.entity == entity && line.column == item).toList();
+            if (!select) {
+                for (Line line : own) {
+                    line.field.setSelected(false);
+                    if (line.getSort() == null && line.operator == null) {
+                        lines.remove(line);
+                        builder.removeField(line.field);
+                    }
+                }
+            } else if (own.isEmpty()) {
+                addLine(entity, item, null).field.setSelected(true);
+            } else if (!isSelected(entity, item)) {
+                own.getFirst().field.setSelected(true);
             }
         }
         update();
+    }
+
+    //////////////////////////////////////////////////////////
+    // Lines of the column grid
+
+    @NotNull
+    List<Line> getLines() {
+        return lines;
+    }
+
+    @NotNull
+    private Line addLine(@NotNull ErdDiagramModel.Entity entity, @NotNull ErdDiagramModel.Column column, @Nullable Line after) {
+        Line line = new Line(entity, column,
+            builder.addField(sources.get(entity), getColumn(entity, column.name()), after != null ? after.field : null));
+        lines.add(after != null ? lines.indexOf(after) + 1 : lines.size(), line);
+        return line;
+    }
+
+    /**
+     * Another line of the same column, for a second function or condition.
+     */
+    void addAgain(@NotNull Line line) {
+        addLine(line.entity, line.column, line).field.setSelected(true);
+        update();
+    }
+
+    void remove(@NotNull Line line) {
+        lines.remove(line);
+        builder.removeField(line.field);
+        update();
+    }
+
+    @NotNull
+    String getName(@NotNull Line line) {
+        return getAlias(line.entity) + '.' + line.column.name();
+    }
+
+    void setOutput(@NotNull Line line, boolean output) {
+        line.field.setSelected(output);
+        update();
+    }
+
+    void setLabel(@NotNull Line line, @NotNull String label) {
+        line.label = label.trim();
+        line.field.setLabel(line.label.isEmpty() ? null : quoteLabel(line.label));
+        update();
+    }
+
+    /**
+     * A typed name as an identifier. {@link DBUtils#getQuotedIdentifier} takes a text between quotes as it is, so a text such
+     * as {@code "a", b "c"} would be more than a name.
+     */
+    @NotNull
+    private String quoteLabel(@NotNull String label) {
+        SQLDialect dialect = diagram.root.getDataSource().getSQLDialect();
+        String name = CommonUtils.notEmpty(dialect.getUnquotedIdentifier(label));
+        if (name.isEmpty()) {
+            // Two quotes only
+            name = label;
+        }
+        if (!dialect.isQuotedIdentifier(name) && !dialect.mustBeQuoted(name, true)) {
+            return name;
+        }
+        String[][] quotes = dialect.getIdentifierQuoteStrings();
+        String[] quote = ArrayUtils.isEmpty(quotes) ? BasicSQLDialect.DEFAULT_IDENTIFIER_QUOTES[0] : quotes[0];
+        return quote[0] + name.replace(quote[1], quote[1] + quote[1]) + quote[1];
+    }
+
+    void setSort(@NotNull Line line, @Nullable SQLSelectBuilder.Sort sort) {
+        builder.setSort(line.field, sort);
+        update();
+    }
+
+    /**
+     * The place in the ORDER BY clause from 1, or 0.
+     */
+    int getSortPosition(@NotNull Line line) {
+        return builder.getSortPosition(line.field) + 1;
+    }
+
+    int getSortCount() {
+        return builder.getSortCount();
+    }
+
+    void setSortPosition(@NotNull Line line, int position) {
+        builder.setSortPosition(line.field, position - 1);
+        update();
+    }
+
+    /**
+     * What the column is in the statement, also when it is grouped only because of another line.
+     */
+    @Nullable
+    SQLSelectBuilder.Group getGroup(@NotNull Line line) {
+        return builder.getGroup(line.field);
+    }
+
+    /**
+     * The groups a line can have; null among them for none.
+     */
+    @NotNull
+    List<SQLSelectBuilder.Group> getGroups(@NotNull Line line) {
+        DBSEntityAttribute attribute = getAttribute(line);
+        List<SQLSelectBuilder.Group> groups = new ArrayList<>();
+        SQLSelectBuilder.Group chosen = line.field.getChosenGroup();
+        line.field.setGroup(null);
+        if (builder.getGroup(line.field) == null) {
+            groups.add(null);
+        }
+        line.field.setGroup(chosen);
+        groups.add(SQLSelectBuilder.Group.GROUP_BY);
+        groups.add(SQLSelectBuilder.Group.COUNT);
+        if (createCondition(attribute).getOperators().contains(ColumnCondition.Op.EQUALS)) {
+            groups.add(SQLSelectBuilder.Group.COUNT_DISTINCT);
+        }
+        // The model takes bits for numbers, but SQL Server has no function of them
+        switch (attribute.getTypeID() == Types.BIT ? DBPDataKind.BOOLEAN : attribute.getDataKind()) {
+            case NUMERIC -> groups.addAll(List.of(SQLSelectBuilder.Group.SUM, SQLSelectBuilder.Group.AVG,
+                SQLSelectBuilder.Group.MIN, SQLSelectBuilder.Group.MAX));
+            case STRING, DATETIME -> groups.addAll(List.of(SQLSelectBuilder.Group.MIN, SQLSelectBuilder.Group.MAX));
+            default -> {
+                // No order
+            }
+        }
+        return groups;
+    }
+
+    void setGroup(@NotNull Line line, @Nullable SQLSelectBuilder.Group group) {
+        line.field.setGroup(group);
+        if (line.operator != null && !getOperators(line).contains(line.operator)) {
+            line.operator = null;
+        }
+        updateCondition(line);
+        update();
+    }
+
+    /**
+     * The operators of the column filter for the column's type, or for numbers when the line is a function that gives one.
+     */
+    @NotNull
+    List<ColumnCondition.Op> getOperators(@NotNull Line line) {
+        return isNumberFunction(line) ? NUMBER_OPERATORS : createCondition(getAttribute(line)).getOperators();
+    }
+
+    /**
+     * Sets the condition of a line.
+     *
+     * @param operator null for no condition
+     */
+    void setCondition(@NotNull Line line, @Nullable ColumnCondition.Op operator, @NotNull String value, @NotNull String endValue) {
+        line.operator = operator;
+        line.value = value;
+        line.endValue = endValue;
+        updateCondition(line);
+        update();
+    }
+
+    /**
+     * The rows of outer joins that a line's condition drops.
+     */
+    @NotNull
+    List<SQLSelectBuilder.LostRows> getLostRows(@NotNull Line line) {
+        return result.lostRowsOfFields().getOrDefault(line.field, List.of());
+    }
+
+    /**
+     * The name of the column of the statement's problem.
+     */
+    @Nullable
+    String getProblemColumn() {
+        return lines.stream().filter(line -> line.field == result.field()).map(this::getName).findFirst().orElse(null);
+    }
+
+    /**
+     * The first line whose condition can't be written.
+     */
+    @Nullable
+    Line getInvalidLine() {
+        return lines.stream().filter(line -> line.error != null).findFirst().orElse(null);
+    }
+
+    private void updateCondition(@NotNull Line line) {
+        String condition = null;
+        line.error = null;
+        if (line.operator != null) {
+            try {
+                condition = isNumberFunction(line) ? makeNumberCondition(line, line.operator) : makeCondition(line, line.operator);
+            } catch (ColumnCondition.InvalidInput e) {
+                line.error = e.getMessage();
+            }
+        }
+        line.field.setCondition(condition, line.operator != ColumnCondition.Op.IS_NULL);
+    }
+
+    /**
+     * The condition as the result grid's column filter writes it.
+     */
+    @NotNull
+    private String makeCondition(@NotNull Line line, @NotNull ColumnCondition.Op operator) throws ColumnCondition.InvalidInput {
+        DBSEntityAttribute attribute = getAttribute(line);
+        SQLDialect dialect = attribute.getDataSource().getSQLDialect();
+        DBDAttributeConstraint constraint = new DBDAttributeConstraint(attribute, 0);
+        createCondition(attribute).apply(constraint, operator,
+            ColumnCondition.Operand.typed(line.value), ColumnCondition.Operand.typed(line.endValue));
+        String name = dialect.getTypeCastClause(attribute, line.field.getExpression(), true, true);
+        return name + ' ' + dialect.getQueryGenerator().getConstraintCondition(attribute.getDataSource(), constraint, name, true);
+    }
+
+    @NotNull
+    private static String makeNumberCondition(@NotNull Line line, @NotNull ColumnCondition.Op operator) throws ColumnCondition.InvalidInput {
+        String name = line.field.getExpression();
+        if (operator == ColumnCondition.Op.BETWEEN) {
+            return name + " BETWEEN " + toNumber(line.value) + " AND " + toNumber(line.endValue); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String text = name + ' ' + operator.operator.getExpression();
+        return operator.arguments == 0 ? text : text + ' ' + toNumber(line.value);
+    }
+
+    @NotNull
+    private static String toNumber(@NotNull String text) throws ColumnCondition.InvalidInput {
+        if (text.isBlank()) {
+            throw new ColumnCondition.InvalidInput(GridFilterMessages.gridfilter_value_required);
+        }
+        try {
+            BigDecimal number = new BigDecimal(text.trim());
+            if (Math.abs(number.scale()) <= MAX_SCALE) {
+                return number.toPlainString();
+            }
+        } catch (NumberFormatException e) {
+            // Refused below
+        }
+        throw new ColumnCondition.InvalidInput(NLS.bind(GridFilterMessages.gridfilter_value_invalid, text.trim()));
+    }
+
+    /**
+     * Whether a line is a function that gives a number whatever the column's type is.
+     */
+    private boolean isNumberFunction(@NotNull Line line) {
+        return switch (line.field.getChosenGroup()) {
+            case COUNT, COUNT_DISTINCT, SUM, AVG -> true;
+            case null, default -> false;
+        };
+    }
+
+    @NotNull
+    private DBSEntityAttribute getAttribute(@NotNull Line line) {
+        return tables.get(line.entity).attributes.get(line.column.name());
+    }
+
+    @NotNull
+    private ColumnCondition createCondition(@NotNull DBSEntityAttribute attribute) {
+        return new ColumnCondition(attribute.getDataSource(), DBUtils.getDefaultContext(dataSource.getDataSource(), true), attribute,
+            DBUtils.findValueHandler(attribute.getDataSource(), attribute));
+    }
+
+    //////////////////////////////////////////////////////////
+    // Options
+
+    void setDistinct(boolean distinct) {
+        builder.setDistinct(distinct);
+        update();
+    }
+
+    boolean hasLimit() {
+        return limitForm != null;
+    }
+
+    /**
+     * @param rows the most rows, or 0 for all
+     */
+    void setLimit(long rows) {
+        LimitForm form = rows > 0 ? limitForm : null;
+        builder.setLimit(form != null ? setLimit(form.beforeColumns, rows) : null, form != null ? setLimit(form.atEnd, rows) : null);
+        update();
+    }
+
+    @Nullable
+    private static String setLimit(@Nullable String text, long rows) {
+        return text != null ? text.replace(LIMIT_MARK, String.valueOf(rows)) : null;
+    }
+
+    /**
+     * Learns the limit's text and place from a small sorted statement: a limit after the columns' sort is at its end, or
+     * right after SELECT. Another form (a condition on the row number, which is applied before the sort) is none.
+     */
+    @Nullable
+    private static LimitForm readLimitForm(@NotNull DBPDataSource dataSource) {
+        String limited = SQLUtils.removeQueryDelimiter(dataSource.getSQLDialect(),
+            ObjectScripts.applyRowLimit(dataSource, LIMIT_PROBE + LIMIT_PROBE_END, Long.parseLong(LIMIT_MARK)).trim());
+        if (!limited.contains(LIMIT_MARK)) {
+            return null;
+        }
+        if (limited.startsWith(LIMIT_PROBE + LIMIT_PROBE_END)) {
+            return new LimitForm(null, limited.substring(LIMIT_PROBE.length() + LIMIT_PROBE_END.length()).trim());
+        }
+        return limited.startsWith(LIMIT_PROBE) && limited.endsWith(LIMIT_PROBE_END)
+            ? new LimitForm(limited.substring(LIMIT_PROBE.length(), limited.length() - LIMIT_PROBE_END.length()).trim(), null) : null;
     }
 
     @NotNull
@@ -387,6 +797,8 @@ final class QueryDesignerModel {
     }
 
     private void update() {
+        // A value typed without a connection becomes a condition once there is one
+        lines.stream().filter(line -> line.error != null).forEach(this::updateCondition);
         result = builder.build();
     }
 }

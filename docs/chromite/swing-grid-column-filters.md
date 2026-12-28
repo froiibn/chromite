@@ -32,6 +32,7 @@ ResultSetViewerPanel (결과 하나)
 |---|---|---|
 | `ResultSetHeaderRenderer` (ui.swing) | 새 | Look and Feel 머리글 렌더러를 감싸 열 아이콘을 넣고, 안쪽 테두리로 오른쪽 끝에 깔때기·정렬 아이콘을 그린다. 누른 자리(이름·필터·정렬) 계산, 마우스 올림 바탕 |
 | `ResultSetColumnFilterPopup` (ui.swing) | 새 | 열 필터 팝업: 값 목록(서버), 조건, 적용·지우기. 열 제약(`DBDAttributeConstraint`)을 만든다 |
+| `ColumnCondition` (ui.swing) | 새 | 형식에 맞는 연산자와, 칸의 글자로 조건 만들기. [쿼리 디자이너](query-designer.md)와 같이 쓴다 |
 | `SQLQueryColumnValues` (model.sql) | 새 | 결과 쿼리를 감싼 `GROUP BY`로 열의 서로 다른 값과 행 수를 읽는다(다른 열 필터·검색어 반영, 저장점) |
 | `GridFilterMessages` (+ `_ko`) | 새 | 이 기능의 화면 문구 |
 | `SQLSemanticProcessor` (model) | 변경 | 드라이버가 결과 열의 테이블 이름을 주지 않을 때(SQL Server) 바인딩이 묶은 테이블로 필터를 원래 SELECT에 넣음(아래 "SQL Server 열 필터") |
@@ -96,7 +97,7 @@ ResultSetViewerPanel (결과 하나)
   조건도 다시 걸린다(빈 칸이지만 채운 글자이므로 "값을 입력하십시오."가 아님). 연산자만 바꿔도(≠, 포함 등) 같은 글자다. 칸에 치면(보이는 글자를 다시 쳐도)
   친 글자가 조건이다. 인자가 없는 조건(IS NULL)의 팝업 글자는 칸을 채우지 않으므로 그 뒤 =로 바꾸면 값을 묻는다. 팝업 글자(옵션)에 줄바꿈·공백이 남으므로
   다시 열어도 같다. 저장한 필터의 값과 팝업 글자는 한 줄 칸을 거치지 않고 JSON에 그대로 들어간다(`ResultSetSavedFilters.encodeScalar`, 코드로 확인).
-  연산자 조건(Filter by Value, 팝업의 =·≠·>·≥·<·≤)으로 채운 칸은 치기 전까지 글자가 아니라 그 조건의 **값**이다(결함 490, `ResultSetColumnFilterPopup.parseValue`).
+  연산자 조건(Filter by Value, 팝업의 =·≠·>·≥·<·≤)으로 채운 칸은 치기 전까지 글자가 아니라 그 조건의 **값**이다(결함 490, `ColumnCondition.parseValue`).
   칸 편집기가 고치지 않은 글자의 값을 그대로 두는 것과 같다. 글자를 값 처리기로 다시 읽으면 같은 값이 되지 않는 형식이 있기 때문이다: 텍스트 이진 표시 형식은
   제어 바이트를 공백으로 보이고, 16진수로 건 조건을 텍스트 형식에서 다시 열면 칸의 16진수 글자가 그 글자들의 바이트로 읽혔다.
 - **친 글자**(결함 480): 문자열 열의 값은 글자 그대로라 친 글자의 앞뒤 공백·탭도 값이다(` x `로 거르면 ` x `인 행). 공백만 친 칸도 값이고 빈 칸만 값이 없다
@@ -837,3 +838,4 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
   있는 기능: 열 필터의 값 목록, 같은 연결을 쓰는 다른 문장의 기다림
 - 2026-12-28 별칭이 있는 열의 필터가 말없이 다른 행을 보이던 것을 고침(작업 967, `chromite/task-967-filter-names`, "별칭이 있는 열"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: 열 필터 팝업과 Filter by Value, 머리글 정렬, 값 목록과 그룹 패널, 행 수 세기, 외래 키 이동의 조건, 저장한 필터·최근 필터, 필터가 걸린 결과의 내보내기
+- 2026-12-29 연산자와 값 처리를 `ColumnCondition`으로 나눔: 쿼리 디자이너의 조건과 같이 쓴다. 만드는 조건은 같다
