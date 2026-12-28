@@ -72,6 +72,8 @@ import java.util.regex.Pattern;
  *   (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
  * - 2026-12-28 {@link #checkStatementsFound}: 글이 있는데 문장이 없는 스크립트는 오류. 보는 사람이 없는 작업이 아무것도 실행하지 않고 성공으로 끝날 수
  *   있었다 (작업 978, docs/chromite/swing-database-tasks.md "문장을 찾지 못한 스크립트")
+ * - 2026-12-28 변수를 선언한 배치는 작업도 통째로 보냄({@link WholeBatch}): 변수는 배치 안에서만 살아, 다음 문장이 "Must declare the scalar
+ *   variable"로 실패했다. 다른 배치는 그대로 문장마다 (작업 970, docs/chromite/swing-database-tasks.md "변수를 선언한 배치")
  */
 public final class SQLScriptBatches {
 
@@ -79,6 +81,9 @@ public final class SQLScriptBatches {
      * {@code GO 3}: the batch is executed three times, as in SSMS / sqlcmd.
      */
     private static final Pattern REPEAT_COUNT_PATTERN = Pattern.compile("^\\S+\\s+(\\d+)\\s*$");
+    private static final String KEYWORD_DECLARE = "DECLARE"; //$NON-NLS-1$
+    // Most batches have no such word: they are not read
+    private static final Pattern DECLARE_PATTERN = Pattern.compile(KEYWORD_DECLARE, Pattern.CASE_INSENSITIVE);
     private static final Log log = Log.getLog(SQLScriptBatches.class);
 
     private SQLScriptBatches() {
@@ -129,8 +134,20 @@ public final class SQLScriptBatches {
     }
 
     /**
+     * A batch that a task sends whole although it sends the others statement by statement: the server goes on after most
+     * errors in it, which the task has to say.
+     */
+    static final class WholeBatch extends SQLQuery {
+
+        private WholeBatch(@NotNull SQLQuery batch) {
+            super(batch.getDataSource(), batch.getText(), batch);
+        }
+    }
+
+    /**
      * What an SQL script task sends, one element after the other: the statements, so that an error stops the ones after it
-     * and each is checked on its own. {@code GO n} repeats the elements of its batch.
+     * and each is checked on its own. Only a batch that declares a variable is one element ({@link WholeBatch}), as the
+     * variable ends with what is sent. {@code GO n} repeats the elements of its batch.
      */
     @NotNull
     public static List<SQLScriptElement> extractTaskQueries(@NotNull DBPDataSource dataSource, @NotNull String text) {
@@ -142,20 +159,58 @@ public final class SQLScriptBatches {
         int batchStart = 0;
         for (SQLScriptElement element : SQLScriptParser.extractScriptQueries(context, 0, text.length(), true, false, true, true)) {
             if (element instanceof SQLBatchDelimiterElement delimiter) {
+                joinDeclaringBatch(context, result, batchStart);
                 List<SQLScriptElement> batch = List.copyOf(result.subList(batchStart, result.size()));
                 for (int i = getRepeatCount(delimiter); i > 1; i--) {
                     result.addAll(batch);
                 }
                 batchStart = result.size();
-            } else {
+            } else if (element instanceof SQLQuery) {
                 result.add(element);
-                if (!(element instanceof SQLQuery)) {
-                    // Control command: runs once, between the batches before and after it
-                    batchStart = result.size();
-                }
+            } else {
+                // Control command: runs once, between the batches before and after it
+                joinDeclaringBatch(context, result, batchStart);
+                result.add(element);
+                batchStart = result.size();
             }
         }
+        joinDeclaringBatch(context, result, batchStart);
         return result;
+    }
+
+    /**
+     * Joins the queries from {@code batchStart} on if one of them declares a variable. Not with a procedure, a function or a
+     * trigger: its definition has to be the first statement of what is sent, and the variables in it are its own.
+     */
+    private static void joinDeclaringBatch(@NotNull SQLParserContext context, @NotNull List<SQLScriptElement> elements, int batchStart) {
+        List<SQLScriptElement> batch = elements.subList(batchStart, elements.size());
+        if (batch.isEmpty()) {
+            return;
+        }
+        SQLQuery whole = mergeQueries(context, batch.stream().map(SQLQuery.class::cast).toList());
+        if (declaresVariable(context, whole.getText())
+            && !SQLScriptParser.hasModuleDefinition(context, whole.getOffset(), whole.getOffset() + whole.getLength())) {
+            batch.clear();
+            elements.add(new WholeBatch(whole));
+        }
+    }
+
+    // DECLARE @name, but not DECLARE name CURSOR: such a cursor stays open for the next batch
+    private static boolean declaresVariable(@NotNull SQLParserContext context, @NotNull String text) {
+        DBPDataSource dataSource = context.getDataSource();
+        if (dataSource == null || !DECLARE_PATTERN.matcher(text).find()) {
+            return false;
+        }
+        List<SQLReadOnlyCheck.CodeToken> tokens = SQLReadOnlyCheck.getCodeTokens(dataSource, context.getSyntaxManager(), text);
+        for (int i = 1; i < tokens.size(); i++) {
+            SQLReadOnlyCheck.CodeToken word = tokens.get(i - 1);
+            SQLReadOnlyCheck.CodeToken name = tokens.get(i);
+            if (word.name() && !word.quoted() && word.text().equalsIgnoreCase(KEYWORD_DECLARE)
+                && name.name() && !name.quoted() && name.text().startsWith("@")) { //$NON-NLS-1$
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

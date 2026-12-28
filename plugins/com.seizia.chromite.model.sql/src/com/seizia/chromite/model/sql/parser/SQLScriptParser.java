@@ -126,6 +126,8 @@ import java.util.regex.Pattern;
  *   말없이 버렸다. 트랜잭션을 시작하는 {@code BEGIN}({@link #isTransactionStart})은 블록이 아니라 한 문장이다. {@code BEGIN;}만 쓰면 {@code BEGIN}이
  *   빠져 뒤의 {@code ROLLBACK}이 아무것도 되돌리지 못했다. T-SQL과 PL/SQL의 {@code BEGIN;}은 블록이다
  *   (작업 978, docs/chromite/swing-query-commands.md "닫히지 않은 블록과 트랜잭션의 BEGIN")
+ * - 2026-12-28 Chromite: {@link #hasModuleDefinition}: 정의가 있는 배치는 스크립트 작업이 묶어 보내면 안 되므로, 정의를 아는 규칙을 한 곳에 둔 채 묻게 함
+ *   (작업 970, docs/chromite/swing-database-tasks.md "변수를 선언한 배치")
  */
 public class SQLScriptParser {
 
@@ -825,6 +827,27 @@ public class SQLScriptParser {
                 return true;
             }
         } while (reader.isReading());
+        return false;
+    }
+
+    /**
+     * Whether a procedure, a function or a trigger is defined between the offsets, which must be of one batch.
+     */
+    public static boolean hasModuleDefinition(@NotNull SQLParserContext context, int from, int to) {
+        IDocument document = context.getDocument();
+        IDocumentPartitioner partitioner = document instanceof IDocumentExtension3
+            ? ((IDocumentExtension3) document).getDocumentPartitioner(SQLParserPartitions.SQL_PARTITIONING)
+            : null;
+        Matcher matcher = MODULE_START.matcher(document.get()).region(from, to);
+        try {
+            while (matcher.find()) {
+                if (isDefaultPartition(partitioner, matcher.start()) && isModuleDefinition(context, matcher.start())) {
+                    return true;
+                }
+            }
+        } catch (BadLocationException e) {
+            throw new IllegalStateException("Range " + from + ".." + to + " is outside of the script", e);
+        }
         return false;
     }
 
