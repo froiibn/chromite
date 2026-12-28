@@ -114,6 +114,7 @@ import java.util.regex.Pattern;
  *   읽던 것(8.0.2)도 고침 (작업 938, docs/chromite/performance-report.md)
  * - 2026-12-28 {@link CatalogCache}: 기본 데이터베이스만 보이는 연결이 그 이름 그대로 찾음. LIKE여서 app_1이 app21도 보였다 (작업 986,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-28 {@link #isMetadataReadWhole}: 앱의 목록을 실행할 때 한 번에 받음 (작업 1089, docs/chromite/transactions.md)
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -1029,6 +1030,14 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
     @NotNull
     public MySQLCatalog createCatalogInstance(@NotNull MySQLDataSource owner, @NotNull JDBCResultSet resultSet) {
         return new MySQLCatalog(owner, resultSet);
+    }
+
+    /**
+     * The MariaDB driver would stream the lists of the app ({@link #getResultReading}). Connector/J receives them whole anyway.
+     */
+    @Override
+    public boolean isMetadataReadWhole() {
+        return true;
     }
 
     /**
