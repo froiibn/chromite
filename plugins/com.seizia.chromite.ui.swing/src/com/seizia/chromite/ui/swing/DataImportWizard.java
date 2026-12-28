@@ -121,6 +121,7 @@ import java.util.Set;
  * - 2026-12-26 쓰기 전에 연결 이름을 입력하게 하는 연결 유형이면 비우지 않는 가져오기도 실행 전에 물음 (작업 721, docs/chromite/production-protection.md)
  * - 2026-12-28 미리 보기를 가져오기와 같은 {@link ImportFileReader}로 읽어, 인코딩이 맞지 않으면 같은 오류를 보임 (작업 1078,
  *   docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
+ * - 2026-12-28 저장된 작업을 고친 파일 설정이 새 가져오기의 기본값이 되지 않음 (작업 1069, docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
  */
 final class DataImportWizard extends DataTransferWizard {
 
@@ -134,6 +135,11 @@ final class DataImportWizard extends DataTransferWizard {
      * File format properties edited in this session, by processor id.
      */
     private static final Map<String, Map<String, Object>> processorPropertiesHistory = new HashMap<>();
+    /**
+     * Those this wizard reads and writes: a copy when it edits a saved task, whose options do not
+     * become the defaults of a new import.
+     */
+    private Map<String, Map<String, Object>> editedProperties = processorPropertiesHistory;
     @Nullable
     private static Path lastDirectory;
 
@@ -371,6 +377,7 @@ final class DataImportWizard extends DataTransferWizard {
         wizard.multiRowSpinner.setValue(Math.max(2, loadedConsumer.getMultiRowInsertBatch()));
         wizard.disableBatchesCheck.setSelected(loadedConsumer.isDisableUsingBatches());
         wizard.setSavedTask(task);
+        wizard.editedProperties = new HashMap<>(processorPropertiesHistory);
         wizard.open();
         return true;
     }
@@ -445,11 +452,11 @@ final class DataImportWizard extends DataTransferWizard {
     private void setImporter(@NotNull DataTransferProcessorDescriptor descriptor) {
         if (importer != null && importerProperties != null) {
             propertiesTable.stopEditing();
-            processorPropertiesHistory.put(importer.getId(), new HashMap<>(importerProperties.getPropertyValues()));
+            editedProperties.put(importer.getId(), new HashMap<>(importerProperties.getPropertyValues()));
         }
         importer = descriptor;
         importerProperties = new PropertySourceCustom(descriptor.getProperties(),
-            processorPropertiesHistory.getOrDefault(descriptor.getId(), Map.of()));
+            editedProperties.getOrDefault(descriptor.getId(), Map.of()));
         // Same as the SWT wizard's pipe page: the producer node and its processor
         settings.selectProducer(producerNode, descriptor, true);
         mapping = null;
@@ -517,7 +524,7 @@ final class DataImportWizard extends DataTransferWizard {
         consumerSettings.setUseMultiRowInsert(multiRowCheck.isSelected());
         consumerSettings.setMultiRowInsertBatch(((Number) multiRowSpinner.getValue()).intValue());
         consumerSettings.setDisableUsingBatches(disableBatchesCheck.isSelected());
-        processorPropertiesHistory.put(importer.getId(), new HashMap<>(importerProperties.getPropertyValues()));
+        editedProperties.put(importer.getId(), new HashMap<>(importerProperties.getPropertyValues()));
         return settings;
     }
 
