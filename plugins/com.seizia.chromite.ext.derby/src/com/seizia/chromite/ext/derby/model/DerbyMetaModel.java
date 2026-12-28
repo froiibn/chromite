@@ -52,6 +52,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-28 Chromite: 키의 열을 다 찾지 못하면 찾은 열만으로 키를 만들지 않음({@code ConstraintKeysCache}, 작업 964,
  *   docs/chromite/generic-keys.md)
+ * - 2026-12-29 Chromite: 키 열의 번호를 테이블이 아니라 키에서의 자리로 줌. 키 캐시가 이 번호로 늘어놓아 열이 테이블의 순서로 나왔다 (작업 1153,
+ *   docs/chromite/generic-keys.md "키 열의 순서")
  */
 public class DerbyMetaModel extends GenericMetaModel
 {
@@ -194,7 +196,7 @@ public class DerbyMetaModel extends GenericMetaModel
                     if (!CommonUtils.isEmpty(attributes)) {
                         for (GenericTableColumn genericTableColumn : attributes) {
                             if (genericTableColumn.getOrdinalPosition() == pos) {
-                                GenericTableConstraintColumn constraintColumn = new GenericTableConstraintColumn(object, genericTableColumn, pos);
+                                GenericTableConstraintColumn constraintColumn = new GenericTableConstraintColumn(object, genericTableColumn, derbyConstraintColumns.size());
                                 derbyConstraintColumns.add(constraintColumn);
                             }
                         }

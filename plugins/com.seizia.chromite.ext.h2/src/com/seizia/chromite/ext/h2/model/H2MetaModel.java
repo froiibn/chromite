@@ -73,6 +73,9 @@ import java.util.Set;
  *   docs/chromite/generic-keys.md)
  * - 2026-12-29 Chromite: 제약이 만든 인덱스의 이름을 테이블마다 한 번에 읽음({@link #getConstraintIndexNames}): Schema Compare가 그 인덱스를
  *   "대상에만 있음"으로 보였다 (작업 1097, docs/chromite/schema-compare.md "H2가 제약 조건으로 만든 인덱스")
+ * - 2026-12-29 Chromite: 키의 열을 키에 적힌 순서로 읽음({@code KEY_COLUMN_USAGE.ORDINAL_POSITION}, 1.x는
+ *   {@code COLUMN_LIST}). 순서 없는 보기나 테이블의 열 번호를 써서 {@code PRIMARY KEY (C, A)}가 {@code (A, C)}로 나왔다 (작업 1153,
+ *   docs/chromite/generic-keys.md "키 열의 순서")
  */
 public class H2MetaModel extends GenericMetaModel {
     public H2MetaModel() {
@@ -244,14 +247,26 @@ public class H2MetaModel extends GenericMetaModel {
             return dbStat;
         } else {
             JDBCPreparedStatement dbStat;
-            dbStat = session.prepareStatement("SELECT tc.*, tc.CONSTRAINT_NAME AS PK_NAME, ccu.COLUMN_NAME, cc.CHECK_CLAUSE AS CHECK_EXPRESSION FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc LEFT JOIN\n" +
+            String tableCondition = forParent != null ? " AND tc.TABLE_NAME = ?" : "";
+            // CONSTRAINT_COLUMN_USAGE has the columns of a CHECK, but no order. The order of a key's columns is in KEY_COLUMN_USAGE.
+            // Apart, as each join of these views reads all constraints again for every row
+            dbStat = session.prepareStatement(
+                "SELECT tc.*, tc.CONSTRAINT_NAME AS PK_NAME, kcu.COLUMN_NAME, kcu.ORDINAL_POSITION AS KEY_SEQ, NULL AS CHECK_EXPRESSION\n" +
+                "FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc LEFT JOIN\n" +
+                "INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu ON tc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME\n" +
+                "WHERE tc.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE') AND tc.CONSTRAINT_SCHEMA = ?" + tableCondition + "\n" +
+                "UNION ALL\n" +
+                "SELECT tc.*, tc.CONSTRAINT_NAME, ccu.COLUMN_NAME, 0, cc.CHECK_CLAUSE\n" +
+                "FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc LEFT JOIN\n" +
                 "INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE ccu ON tc.CONSTRAINT_SCHEMA = ccu.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = ccu.CONSTRAINT_NAME\n" +
                 "LEFT JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME\n" +
-                "WHERE tc.CONSTRAINT_TYPE NOT IN ('REFERENTIAL', 'FOREIGN KEY') AND tc.CONSTRAINT_SCHEMA = ?"
-                + (forParent != null ? "AND tc.TABLE_NAME = ?" : ""));
-            dbStat.setString(1, owner.getName());
-            if (forParent != null) {
-                dbStat.setString(2, forParent.getName());
+                "WHERE tc.CONSTRAINT_TYPE NOT IN ('REFERENTIAL', 'FOREIGN KEY', 'PRIMARY KEY', 'UNIQUE') AND tc.CONSTRAINT_SCHEMA = ?" + tableCondition);
+            int index = 1;
+            for (int part = 0; part < 2; part++) {
+                dbStat.setString(index++, owner.getName());
+                if (forParent != null) {
+                    dbStat.setString(index++, forParent.getName());
+                }
             }
             return dbStat;
         }
@@ -317,7 +332,7 @@ public class H2MetaModel extends GenericMetaModel {
         Optional<? extends GenericTableColumn> match = attributes.stream().filter(item -> DBUtils.getUnQuotedIdentifier(dataSource, item.getName()).equals(columnList)).findFirst();
         if (match.isPresent()) {
             GenericTableColumn tableColumn = match.get();
-            constraintColumns.add(new GenericTableConstraintColumn(object, tableColumn, tableColumn.getOrdinalPosition()));
+            constraintColumns.add(new GenericTableConstraintColumn(object, tableColumn, constraintColumns.size()));
         }
     }
 
