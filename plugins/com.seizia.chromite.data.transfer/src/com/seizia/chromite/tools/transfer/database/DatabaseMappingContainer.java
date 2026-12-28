@@ -54,10 +54,14 @@ import java.util.*;
  * 변경 이력:
  * - 2026-11-07 Chromite: {@link #getTargetFullName()}이 이름 필드 대신 {@link #getTargetName()}을 씀. 기존 테이블로 보낼 때는
  *   이름 필드가 비어 전송 오류의 대상이 {@code 'schema.null'}로 나왔다 (docs/chromite/swing-followup-fixes.md "전송 대상 이름")
+ * - 2026-12-28 Chromite: 새 열이 있으면 SQLite 원본 테이블의 키를 대응을 정한 뒤에 읽어 둠({@link #readSourceKeys}). 마법사가 화면 스레드에서
+ *   형식을 보일 때 읽지 않게 한다 (작업 1060, docs/chromite/sqlite-text-length.md)
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
     private static final Log log = Log.getLog(DatabaseMappingContainer.class);
+
+    private static final String SQLITE_DIALECT_ID = "sqlite"; //$NON-NLS-1$
 
     private final DatabaseConsumerSettings consumerSettings;
     private final DBSDataContainer source;
@@ -114,10 +118,6 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
         return mappingType;
     }
 
-    public void refreshMappingType(DBRRunnableContext context, DatabaseMappingType mappingType, boolean forceRefresh) throws DBException {
-        refreshMappingType(new VoidProgressMonitor(), mappingType, forceRefresh, false);
-    }
-
     public void refreshMappingType(
         DBRProgressMonitor monitor,
         DatabaseMappingType mappingType,
@@ -133,10 +133,43 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
         boolean forceRefresh,
         boolean updateAttributesNames
     ) throws DBException {
+        updateAttributesMappingTypes(monitor, forceRefresh, updateAttributesNames);
+        readSourceKeys(monitor);
+    }
+
+    private void updateAttributesMappingTypes(
+        @NotNull DBRProgressMonitor monitor,
+        boolean forceRefresh,
+        boolean updateAttributesNames
+    ) throws DBException {
         final Collection<DatabaseMappingAttribute> mappings = getAttributeMappings(monitor);
         if (!CommonUtils.isEmpty(mappings)) {
             for (DatabaseMappingAttribute attr : mappings) {
                 attr.updateMappingType(monitor, forceRefresh, updateAttributesNames);
+            }
+        }
+    }
+
+    /**
+     * The type of a new column can depend on the keys of its SQLite table (MySQL and MariaDB have a limit for a row). The table
+     * keeps them once they are read, and the wizards, which show the types on the UI thread, find them. When they can't be read,
+     * the type is chosen without them.
+     */
+    private void readSourceKeys(@NotNull DBRProgressMonitor monitor) {
+        Set<DBSEntity> tables = new HashSet<>();
+        for (DatabaseMappingAttribute attribute : attributeMappings) {
+            DBSEntityAttribute column = attribute.getMappingType() == DatabaseMappingType.create ? attribute.getSourceTableColumn() : null;
+            if (column != null && column.getDataSource() != null &&
+                SQLITE_DIALECT_ID.equals(column.getDataSource().getSQLDialect().getDialectId())
+            ) {
+                tables.add(column.getParentObject());
+            }
+        }
+        for (DBSEntity table : tables) {
+            try {
+                DBStructUtils.getKeyColumns(monitor, table);
+            } catch (DBException e) {
+                log.debug("Can't read the keys of " + table.getName(), e);
             }
         }
     }
@@ -359,7 +392,9 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
                 } else if (target == null && newMappingType == DatabaseMappingType.existing) {
                     newMappingType = DatabaseMappingType.create;
                 }
-                refreshMappingType(context, newMappingType, false);
+                mappingType = newMappingType;
+                // The keys are read below: a column without a match by name can still get an existing one from its settings
+                updateAttributesMappingTypes(new VoidProgressMonitor(), false, false);
 
             } catch (Exception e) {
                 log.error(e);
@@ -381,6 +416,7 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
                 }
             }
         }
+        readSourceKeys(new VoidProgressMonitor());
         rawChangedPropertiesMap = JSONUtils.getObject(settings, "changedProperties");
         consumerSettings.loadContainerExtraSettings(this, settings);
     }

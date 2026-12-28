@@ -74,6 +74,7 @@ import java.util.Map;
  *   docs/chromite/date-input.md)
  * - 2026-12-28 Chromite: 행에 있는지 알 수 없는 시각({@link DBDUncertainTime})이 키인 문장을 거절함 (작업 983,
  *   docs/chromite/missing-times.md)
+ * - 2026-12-28 Chromite: 대상 열보다 긴 글자({@link TooLongText})를 거절함 (작업 1060, docs/chromite/sqlite-text-length.md)
 */
 public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatch {
 
@@ -358,6 +359,9 @@ public abstract class ExecuteBatchImpl implements DBSDataManipulator.ExecuteBatc
             if (rowValues[i] instanceof DateTimeCustomValueHandler.RefusedText refused) {
                 // Binding refuses it too, but a statement with literals binds nothing
                 throw DBValueFormatting.getNotBoundError(refused, attributes[i]);
+            }
+            if (rowValues[i] instanceof TooLongText refused) {
+                throw DBValueFormatting.getTooLongError(refused.text(), attributes[i]);
             }
             if (i >= getWrittenAttributeCount()) {
                 DBDUncertainTime.checkKeyValue(attributes[i], rowValues[i]);

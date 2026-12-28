@@ -105,6 +105,9 @@ import java.util.stream.Stream;
  * - 2026-12-28 Chromite: {@link #mapTargetDataType} gives a text without a length (SQL Server varchar(MAX)) the target's text
  *   type instead of varchar(100) or character, which refused longer values (task 1054, docs/chromite/schema-compare.md
  *   "길이 없는 문자 형식").
+ * - 2026-12-28 Chromite: {@link #mapTargetDataType} gives a varying text no type that pads it (SQLite CHAR(5), which pads
+ *   nothing; VARCHAR(5) in H2 became CHARACTER(5)), and one longer than the target's limit the text type instead of the limit
+ *   (task 1060, docs/chromite/sqlite-text-length.md).
  */
 public final class DBStructUtils {
 
@@ -142,6 +145,10 @@ public final class DBStructUtils {
     private static final int DEFAULT_VARCHAR_LENGTH = 100;
     // Without a length these hold one character, or the server refuses the column
     private static final Set<String> TEXT_TYPES_WITH_LENGTH = Set.of("char", "character", "nchar", VARCHAR_DATA_TYPE, VARCHAR2_DATA_TYPE);
+    // These fill a shorter text up with spaces
+    private static final Set<String> PADDED_TEXT_TYPES = Set.of("char", "character", "nchar");
+    private static final List<String> VARYING_TEXT_TYPES = List.of(VARCHAR_DATA_TYPE, VARCHAR2_DATA_TYPE, "character varying");
+    private static final Set<String> OTHER_TEXT_TYPES_WITH_LENGTH = Set.of("nvarchar", "nvarchar2", "bpchar");
     // Where no type is named "text"
     private static final List<String> LONG_TEXT_TYPES = List.of("clob", "character large object", "long varchar", "longvarchar");
 
@@ -813,12 +820,25 @@ public final class DBStructUtils {
                     typeName = dataType.getTypeName();
                 }
             }
-            if (addModifiers && isTextWithoutLength(srcTypedObject) && TEXT_TYPES_WITH_LENGTH.contains(typeName.toLowerCase(Locale.ENGLISH))) {
+            if (addModifiers && (isTextWithoutLength(srcTypedObject) || isLongerThanTargetTexts(srcTypedObject, objectContainer)) &&
+                TEXT_TYPES_WITH_LENGTH.contains(typeName.toLowerCase(Locale.ENGLISH))
+            ) {
                 DBSDataType textType = findLongTextType(dataTypeProvider);
                 if (textType != null) {
                     typeName = textType.getTypeName();
                     typeNameLower = typeName.toLowerCase(Locale.ENGLISH);
                     dataKind = textType.getDataKind();
+                }
+            }
+            if (isVaryingText(srcTypedObject) && PADDED_TEXT_TYPES.contains(typeName.toLowerCase(Locale.ENGLISH))) {
+                for (String varyingName : VARYING_TEXT_TYPES) {
+                    DBSDataType varyingType = dataTypeProvider.getLocalDataType(varyingName);
+                    if (varyingType != null) {
+                        typeName = varyingType.getTypeName();
+                        typeNameLower = typeName.toLowerCase(Locale.ENGLISH);
+                        dataKind = varyingType.getDataKind();
+                        break;
+                    }
                 }
             }
         }
@@ -845,6 +865,55 @@ public final class DBStructUtils {
     private static boolean isTextWithoutLength(@NotNull DBSTypedObject type) {
         long maxLength = type.getMaxLength();
         return type.getDataKind() == DBPDataKind.STRING && (maxLength <= 0 || maxLength == Integer.MAX_VALUE || maxLength == Long.MAX_VALUE);
+    }
+
+    /**
+     * Whether no text of more characters than {@link DBSTypedObject#getMaxLength} fits a column of the type. By the names of the
+     * types that take a length: the length of the other texts has another meaning or none (uuid, enum). It may count bytes
+     * (SQL Server varchar, Oracle VARCHAR2(5 BYTE)), and no character takes less than one.
+     */
+    public static boolean isTextWithLength(@NotNull DBSTypedObject type) {
+        String typeName = SQLUtils.stripColumnTypeModifiers(type.getTypeName()).trim().toLowerCase(Locale.ENGLISH);
+        return type.getDataKind() == DBPDataKind.STRING && type.getMaxLength() > 0 &&
+            (PADDED_TEXT_TYPES.contains(typeName) || VARYING_TEXT_TYPES.contains(typeName) || OTHER_TEXT_TYPES_WITH_LENGTH.contains(typeName));
+    }
+
+    /**
+     * By the type the driver tells: SQLite's is VARCHAR for CHAR(5) too.
+     */
+    private static boolean isVaryingText(@NotNull DBSTypedObject type) {
+        return type.getDataKind() == DBPDataKind.STRING && switch (type.getTypeID()) {
+            case Types.VARCHAR, Types.NVARCHAR, Types.LONGVARCHAR, Types.LONGNVARCHAR -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * @return the columns of the primary, unique and foreign keys and of the indexes
+     */
+    @NotNull
+    public static Set<DBSEntityAttribute> getKeyColumns(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntity table) throws DBException {
+        List<Object> keys = new ArrayList<>(CommonUtils.safeCollection(table.getConstraints(monitor)));
+        keys.addAll(CommonUtils.safeCollection(table.getAssociations(monitor)));
+        if (table instanceof DBSTable withIndexes) {
+            keys.addAll(CommonUtils.safeCollection(withIndexes.getIndexes(monitor)));
+        }
+        Set<DBSEntityAttribute> columns = new HashSet<>();
+        for (Object key : keys) {
+            if (key instanceof DBSEntityReferrer referrer) {
+                for (DBSEntityAttributeRef ref : CommonUtils.safeCollection(referrer.getAttributeReferences(monitor))) {
+                    columns.add(ref.getAttribute());
+                }
+            }
+        }
+        return columns;
+    }
+
+    private static boolean isLongerThanTargetTexts(@NotNull DBSTypedObject type, @NotNull DBSObject target) {
+        DBPDataSource dataSource = target.getDataSource();
+        return type.getDataKind() == DBPDataKind.STRING && dataSource != null
+            && dataSource.getDataSourceFeature(DBPDataSource.FEATURE_MAX_STRING_LENGTH) instanceof Number limit
+            && limit.longValue() > 0 && type.getMaxLength() > limit.longValue();
     }
 
     /**

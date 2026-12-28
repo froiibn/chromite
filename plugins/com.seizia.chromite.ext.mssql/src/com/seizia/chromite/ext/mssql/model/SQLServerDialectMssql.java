@@ -83,6 +83,8 @@ import java.util.regex.Pattern;
  *   (task 1038, docs/chromite/sqlserver-server-kind.md).
  * - 2026-12-28 Chromite: {@link #commitMayLeaveTransaction}, {@link #isOpenAfterCommit}: a typed COMMIT no longer commits the outer transaction of a nested one
  *   (docs/chromite/transactions.md "중첩 트랜잭션의 커밋").
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: a CHAR(5) of SQLite, which pads nothing, becomes nvarchar(5)
+ *   (task 1060, docs/chromite/sqlite-text-length.md).
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -354,9 +356,9 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
             return SQLServerConstants.TYPE_VARBINARY + MAX_LENGTH_MODIFIER;
         }
         if (sourceTypedObject.getDataKind() == DBPDataKind.STRING) {
-            boolean fixedLength = typeID == Types.CHAR || typeID == Types.NCHAR
-                || typeName.equals(SQLServerConstants.TYPE_CHAR) || typeName.equals(SQLServerConstants.TYPE_NCHAR)
-                || typeName.equals("bpchar") || typeName.equals("character");
+            boolean fixedLength = typeID == Types.CHAR || typeID == Types.NCHAR || typeID != Types.VARCHAR
+                && (typeName.equals(SQLServerConstants.TYPE_CHAR) || typeName.equals(SQLServerConstants.TYPE_NCHAR)
+                || typeName.equals("bpchar") || typeName.equals("character"));
             long maxLength = sourceTypedObject.getMaxLength();
             if (maxLength > 0 && maxLength <= MAX_NCHAR_LENGTH) {
                 return (fixedLength ? SQLServerConstants.TYPE_NCHAR : SQLServerConstants.TYPE_NVARCHAR) + "(" + maxLength + ")";

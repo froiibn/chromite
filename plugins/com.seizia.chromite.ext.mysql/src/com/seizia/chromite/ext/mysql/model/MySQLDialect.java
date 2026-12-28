@@ -19,6 +19,8 @@ package com.seizia.chromite.ext.mysql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
@@ -35,6 +37,8 @@ import com.seizia.chromite.model.impl.data.formatters.BinaryFormatterHexNative;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.impl.jdbc.JDBCSQLDialect;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import com.seizia.chromite.model.sql.*;
 import com.seizia.chromite.model.sql.parser.SQLParserActionKind;
@@ -44,6 +48,8 @@ import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateNode
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateSet;
 import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicatesCondition;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
+import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
@@ -108,9 +114,13 @@ import java.util.regex.Pattern;
  *   TiDB와 OceanBase는 확인하지 못해 그대로다(작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름").
  * - 2026-12-28 Chromite: 키 값의 글({@link #getRowKeyOperand})을 읽어 둔 열이 아니라 결과의 형식으로 정한다. FLOAT에서 DOUBLE로 바뀐 열의 키 0.1이
  *   0.10000000149011612가 되어, 저장 뒤 그 행을 다시 읽으면 다른 행의 값이 보였다(작업 966, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행").
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: SQLite 테이블의 글자 열을 길이대로 만들면 한 행의 한도(65535바이트)를 넘을 때는 키와
+ *   인덱스의 열만 길이대로, 나머지는 LONGTEXT로 만든다. 서버가 테이블을 만들지 않는다(작업 1060, docs/chromite/sqlite-text-length.md).
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
+
+    private static final Log log = Log.getLog(MySQLDialect.class);
 
     // Target types of convertExternalDataType
     private static final String TYPE_NAME_UUID = "UUID";
@@ -123,6 +133,12 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     // VARCHAR holds 65535 bytes, that is 16383 utf8mb4 characters; VARBINARY holds 65535 bytes
     private static final long MAX_VARCHAR_CHARACTERS = 16383;
     private static final long MAX_VARBINARY_LENGTH = 65535;
+    // The columns of a row together, LONGTEXT and LONGBLOB with their pointers only
+    private static final long MAX_ROW_LENGTH = 65535;
+    private static final int MAX_CHARACTER_BYTES = 4;
+    // More than a column without a length of its own takes: a pointer, a number, a time, and the bit for NULL
+    private static final int OTHER_COLUMN_BYTES = 13;
+    private static final String SQLITE_DIALECT_ID = "sqlite"; //$NON-NLS-1$
 
     // The generic 0x… literal, but an empty value is X'': 0x without digits is no MySQL literal (an unknown column)
     private static final String EMPTY_BINARY_LITERAL = "X''";
@@ -876,7 +892,9 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         }
         long maxLength = sourceTypedObject.getMaxLength();
         DBPDataKind dataKind = sourceTypedObject.getDataKind();
-        if (dataKind == DBPDataKind.STRING && (maxLength <= 0 || maxLength > MAX_VARCHAR_CHARACTERS)) {
+        if (dataKind == DBPDataKind.STRING && (maxLength <= 0 || maxLength > MAX_VARCHAR_CHARACTERS ||
+            SQLITE_DIALECT_ID.equals(sourceDialect.getDialectId()) && !isLengthFittingRow(sourceTypedObject))
+        ) {
             // PostgreSQL text, SQL Server nvarchar(max)/ntext: TEXT would cut values longer than 64 KB
             return TYPE_NAME_LONGTEXT;
         }
@@ -885,6 +903,48 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             return TYPE_NAME_LONGBLOB;
         }
         return null;
+    }
+
+    /**
+     * Whether the column can keep its length in a row of the new table. When all columns together can't, only those of keys and
+     * indexes keep it, which can't be made on a LONGTEXT. SQLite only: its lengths cost nothing there, so they are often
+     * generous. A table of a server that is too wide here is still refused by the server. A character counts the most bytes any
+     * character set takes, not the target's: the type then depends on the source alone, and a copied table compares as equal.
+     */
+    private static boolean isLengthFittingRow(@NotNull DBSTypedObject sourceColumn) {
+        DBSTypedObject column = sourceColumn instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : sourceColumn;
+        if (!(column instanceof DBSEntityAttribute attribute)) {
+            return true;
+        }
+        DBSEntity table = attribute.getParentObject();
+        DBRProgressMonitor monitor = new VoidProgressMonitor();
+        try {
+            // Read already, with this column
+            Collection<? extends DBSEntityAttribute> columns = CommonUtils.safeCollection(table.getAttributes(monitor));
+            if (getRowLength(columns, null) <= MAX_ROW_LENGTH) {
+                return true;
+            }
+            Set<DBSEntityAttribute> keyColumns = DBStructUtils.getKeyColumns(monitor, table);
+            return keyColumns.contains(attribute) && getRowLength(columns, keyColumns) <= MAX_ROW_LENGTH;
+        } catch (DBException e) {
+            log.debug("Can't read the columns and keys of " + table.getName(), e);
+            return false;
+        }
+    }
+
+    private static long getRowLength(
+        @NotNull Collection<? extends DBSEntityAttribute> columns,
+        @Nullable Set<DBSEntityAttribute> columnsWithLength
+    ) {
+        long rowLength = 0;
+        for (DBSEntityAttribute column : columns) {
+            rowLength += OTHER_COLUMN_BYTES;
+            long length = column.getDataKind() == DBPDataKind.STRING ? column.getMaxLength() : 0;
+            if (length > 0 && length <= MAX_VARCHAR_CHARACTERS && (columnsWithLength == null || columnsWithLength.contains(column))) {
+                rowLength += length * MAX_CHARACTER_BYTES;
+            }
+        }
+        return rowLength;
     }
 
     private static boolean hasLocalDataType(@Nullable DBPDataTypeProvider typeProvider, @NotNull String typeName) {

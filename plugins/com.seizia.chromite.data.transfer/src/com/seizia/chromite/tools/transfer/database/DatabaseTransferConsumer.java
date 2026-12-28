@@ -33,6 +33,7 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
+import com.seizia.chromite.model.impl.data.TooLongText;
 import com.seizia.chromite.model.impl.struct.AbstractAttribute;
 import com.seizia.chromite.model.meta.DBSerializable;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -146,6 +147,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/sqlite-type-mapping.md)
  * - 2026-12-28 다른 DB의 글을 이진 열에 그 글의 바이트로 넣음({@link #getTextBytes}). SQL Server와 Oracle BLOB에서 '12'가 0x12가 되었다
  *   (작업 1012, docs/chromite/swing-data-transfer.md "이진 열에 넣는 글")
+ * - 2026-12-28 원본 열이 선언한 길이보다 긴 글자(SQLite)가 대상 열에도 들어가지 않으면 거절함({@link #refuseTooLongText}). 서버에 따라 말없이
+ *   잘렸다 (작업 1060, docs/chromite/sqlite-text-length.md)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -539,6 +542,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             }
         }
 
+        for (ColumnMapping column : columnMappings) {
+            if (column != null && column.targetIndex >= 0) {
+                rowValues[column.targetIndex] = refuseTooLongText(column, rowValues[column.targetIndex]);
+            }
+        }
+
         if (bulkLoadManager != null) {
             bulkLoadManager.addRow(targetSession, rowValues);
         } else {
@@ -550,6 +559,32 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         //session.getProgressMonitor().worked(1);
 
         insertBatch(false);
+    }
+
+    /**
+     * Only for a text longer than its own column declares, which no other database than SQLite has. What fits its column but not
+     * the target's is left to the server, which takes the padding of a CHAR(10) into a VARCHAR(5) by the SQL standard. So is
+     * every target without a length of texts: the model tells 16 for a uniqueidentifier. Between two databases of one dialect
+     * the target keeps such a text as the source does.
+     */
+    @Nullable
+    private Object refuseTooLongText(@NotNull ColumnMapping column, @Nullable Object value) throws DBCException {
+        DBSAttributeBase target = column.targetAttr.getTarget();
+        DBSEntityAttribute source = column.sourceAttr.getEntityAttribute();
+        if (!(value instanceof String text) || target == null || source == null ||
+            !DBStructUtils.isTextWithLength(target) || source.getMaxLength() <= 0 ||
+            source.getDataSource().getSQLDialect().getClass() == targetContext.getDataSource().getSQLDialect().getClass()
+        ) {
+            return value;
+        }
+        long maxLength = Math.max(source.getMaxLength(), target.getMaxLength());
+        if (text.length() <= maxLength || text.codePointCount(0, text.length()) <= maxLength) {
+            return value;
+        }
+        if (bulkLoadManager != null) {
+            throw DBValueFormatting.getTooLongError(text, target);
+        }
+        return new TooLongText(text);
     }
 
     /**

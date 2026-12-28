@@ -54,6 +54,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -77,6 +78,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: 기본 키({@link #prepareUniqueConstraintsLoadStatement})의 열도 pragma로 읽음. {@code PRIMARY KEY (id, "a,b")}가
  *   {@code (id)}로 읽혀 한 행을 고치면 id가 같은 다른 행도 바뀌었다 (작업 964, docs/chromite/sqlite-metadata.md)
  * - 2026-12-28 인덱스를 {@link SQLiteTableIndex}로 만듦: 저장된 글의 조건과 식 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
+ * - 2026-12-28 글자 열의 선언한 길이를 읽음({@link #hasDeclaredLength}): VARCHAR(5)가 길이 없는 열로 다른 DB에 갔다 (작업 1060,
+ *   docs/chromite/sqlite-text-length.md)
  */
 public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(SQLiteMetaModel.class);
@@ -86,6 +89,8 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
      */
     private static final String KEY_INDEX_PREFIX = "sqlite_autoindex_";
     private static final Pattern TYPE_WITH_LENGTH_PATTERN = Pattern.compile("(.+)\\s*\\(([0-9]+)\\)");
+    // What the bundled driver gives for a type without a length
+    private static final long DRIVER_NO_LENGTH = 2_000_000_000;
 
     public SQLiteMetaModel() {
         super();
@@ -577,6 +582,8 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
         if (matcher.matches()) {
             typeName = matcher.group(1);
             columnSize = charLength = Integer.parseInt(matcher.group(2));
+        } else if (dbResult != null && hasDeclaredLength(table, typeName, columnSize)) {
+            charLength = columnSize;
         } else {
             columnSize = charLength = -1;
         }
@@ -586,6 +593,15 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
         column.setKeepingValues(dbResult != null && (CommonUtils.isEmpty(JDBCUtils.safeGetString(dbResult, JDBCConstants.TYPE_NAME))
             || table instanceof SQLiteTable sqliteTable && sqliteTable.isHasStrictTyping()));
         return column;
+    }
+
+    /**
+     * The bundled driver takes the length out of the type's name and gives it as the size. What the drivers of LibSQL and
+     * Cloudflare D1 give there is not known, and of the other types the number is no length (INT(5)) or has no meaning.
+     */
+    private static boolean hasDeclaredLength(@NotNull GenericTableBase table, @NotNull String typeName, long columnSize) {
+        return columnSize > 0 && columnSize < DRIVER_NO_LENGTH && typeName.toUpperCase(Locale.ENGLISH).contains("CHAR")
+            && SQLiteSQLDialect.isXerialDriver(table.getDataSource());
     }
 
     @NotNull
