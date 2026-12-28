@@ -17,7 +17,9 @@
  */
 package com.seizia.chromite.tools.transfer.stream.importer;
 
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBFetchProgress;
@@ -33,6 +35,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.tools.transfer.IDataTransferConsumer;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferUtils;
+import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.stream.*;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
@@ -53,6 +56,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-28 Chromite: 고른 인코딩의 글이 아닌 파일은 오류로 끝남({@link ImportFileReader}). 읽지 못한 바이트가 U+FFFD로 저장되었다
  *   (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
+ * - 2026-12-28 Chromite: 이스케이프 문자가 있을 때 끝나지 않는 따옴표의 오류가 그 설정을 가리킴 (작업 1069,
+ *   docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
  */
 public class DataImporterCSV extends StreamImporterAbstract {
     private static final Log log = Log.getLog(DataImporterCSV.class);
@@ -190,9 +195,27 @@ public class DataImporterCSV extends StreamImporterAbstract {
         return new ImportFileReader(inputStream, entityMapping.getInputFile(), encoding);
     }
 
+    /**
+     * With an escape character, a quoted value that ends in it has no end: its closing quote is taken for a part of the value.
+     */
+    @Nullable
+    private static String[] readRecord(@NotNull CSVReader csvReader) throws IOException {
+        try {
+            return csvReader.readNext();
+        } catch (ImportFileReader.FormatException e) {
+            throw e;
+        } catch (IOException e) {
+            String escape = csvReader.getParser().getEscape();
+            if (!csvReader.getParser().isPending() || escape.equals(String.valueOf(CSVParser.NULL_CHARACTER))) {
+                throw e;
+            }
+            throw new ImportFileReader.FormatException(NLS.bind(DTMessages.stream_import_unterminated_quote, e.getMessage(), escape));
+        }
+    }
+
     private String[] getNextLine(CSVReader csvReader) throws IOException {
         while (true) {
-            String[] line = csvReader.readNext();
+            String[] line = readRecord(csvReader);
             if (line == null) {
                 return null;
             }
@@ -236,7 +259,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
                                 if (monitor.isCanceled()) {
                                     break;
                                 }
-                                String[] line = csvReader.readNext();
+                                String[] line = readRecord(csvReader);
                                 if (line == null) {
                                     if (csvReader.getParser().isPending()) {
                                         throw new IOException("Un-terminated quote sequence was detected");

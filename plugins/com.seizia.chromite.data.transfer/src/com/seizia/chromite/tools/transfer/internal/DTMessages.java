@@ -116,6 +116,7 @@ public class DTMessages extends NLS {
     public static String stream_import_bytes_not_in_encoding;
     public static String stream_import_other_byte_order_mark;
     public static String stream_import_unknown_encoding;
+    public static String stream_import_unterminated_quote;
 
     public static String data_transfer_task_handler_source_not_read;
     public static String data_transfer_task_handler_source_not_found;
