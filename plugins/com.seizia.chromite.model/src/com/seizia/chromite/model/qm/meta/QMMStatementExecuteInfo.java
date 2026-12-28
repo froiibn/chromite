@@ -21,6 +21,7 @@ package com.seizia.chromite.model.qm.meta;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.qm.QMStatementClassifier;
 import com.seizia.chromite.model.sql.SQLDialect;
 import org.jkiss.utils.CommonUtils;
 
@@ -38,12 +39,17 @@ import java.sql.SQLException;
 * - 2026-12-06 {@link #setLateError}: 실행 호출이 끝난 뒤 드라이버가 알린 오류(행을 읽다가, 다음 결과로 넘어가다가)를 실행 오류처럼 기록한다.
 *   전에는 실행이 끝날 때 OK로 닫힌 뒤 그 오류가 기록되지 않아 SQL Server {@code SELECT 1/0}이 OK로 남았다
 *   (앱 변경 286, docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
+* - 2026-12-28 {@link #getTextTraits}: 글의 분류를 한 번만 함. 트랜잭션 상태를 읽을 때마다 열린 트랜잭션의 모든 문장을 다시 분류해 수동 커밋의
+*   긴 스크립트가 느렸다 (작업 1099, docs/chromite/idle-transactions.md "문장 분류")
 */
 public class QMMStatementExecuteInfo extends QMMObject {
 
     private final QMMStatementInfo statement;
     private QMMTransactionSavepointInfo savepoint;
     private final String queryString;
+    // Null until asked for the first time. No lock: threads that ask together get the same immutable object
+    @Nullable
+    private transient QMStatementClassifier.Traits textTraits;
 
     private long fetchRowCount;
     private long updateRowCount = -1;
@@ -203,6 +209,21 @@ public class QMMStatementExecuteInfo extends QMMObject {
     public String getQueryString()
     {
         return queryString;
+    }
+
+    /**
+     * What the statement's text says ({@link QMStatementClassifier#classify}), judged once: the text never changes, and
+     * the transaction state asks about every statement of the transaction each time it is read.
+     */
+    @NotNull
+    public QMStatementClassifier.Traits getTextTraits()
+    {
+        QMStatementClassifier.Traits traits = textTraits;
+        if (traits == null) {
+            traits = QMStatementClassifier.classify(queryString);
+            textTraits = traits;
+        }
+        return traits;
     }
 
     public long getFetchRowCount() {

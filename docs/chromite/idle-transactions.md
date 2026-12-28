@@ -120,6 +120,9 @@ DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 
 - 잠그는 읽기: `FOR UPDATE`/`FOR SHARE` 등, `LOCK IN SHARE MODE`, `LOCK [TABLE]`, SQL Server 잠금 테이블 힌트(`UPDLOCK`, `HOLDLOCK`, `XLOCK`, `TABLOCK[X]`, `PAGLOCK`,
   `SERIALIZABLE`, `REPEATABLEREAD`).
 - 데이터 변경: 위 데이터 변경 문장 수가 1 이상.
+- 글의 분류는 글에만 달려 있고(방언이나 설정을 보지 않는다) 기록된 문장의 글은 바뀌지 않는다. 그래서 문장이 처음 물을 때의 결과를 기억한다
+  (`QMMStatementExecuteInfo.getTextTraits`, 2026-12-28, 작업 1099). 트랜잭션 상태는 문장마다 여러 곳(오류 복구, 상태 줄, 유휴 감시)이 읽고, 읽을 때마다 열린 트랜잭션의 문장을 최대
+  1,000개까지 훑는다. 그때마다 다시 분류하면 수동 커밋의 긴 스크립트에서 분류가 실행보다 오래 걸린다. 실패나 변경 행 수처럼 나중에 정해지는 것은 기억하지 않고 읽을 때 본다.
 
 #### SQL Server
 
@@ -872,3 +875,5 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
 - 2026-12-27 "앱의 내부 읽기가 연 트랜잭션"에서 MariaDB와 Oracle의 실행 계획이 창에 트랜잭션을 남기는 것을 그대로 둔다던 설명을 고침: 이제 계획기가 끝낸다(작업 783,
   `chromite/task-783-plan-leftover-transaction`, [transactions.md](transactions.md) "앱이 통째로 롤백해도 되는 트랜잭션"). 회귀 테스트는 실행하지 않았다
 - 2026-12-28 `commitOrRollback`이 SQL Server에서만 커밋을 되풀이함(`chromite/nested-commit`, [transactions.md](transactions.md) "중첩 트랜잭션의 커밋"). 함께 쓰는 세션에서 다른 창이 막 시작한 트랜잭션을 커밋할 수 있었다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 "문장 분류": 기록된 문장이 글의 분류를 기억함(작업 1099, `chromite/task-1099-statement-traits`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션 상태를 보는
+  모든 곳(상태 줄, 열린 트랜잭션 목록, 닫기·끊기·끝내기 질문, 유휴 알림, 오류 복구)

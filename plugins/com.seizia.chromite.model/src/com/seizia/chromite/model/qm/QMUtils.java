@@ -122,6 +122,7 @@ import java.util.function.Consumer;
  *   docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
  * - 2026-12-28 {@link #addTransactionStateListener}: 쿼리 창이 같은 세션의 다른 작업이 바꾼 상태를 곧바로 보이게 (작업 993,
  *   docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
+ * - 2026-12-28 {@link #getTransactionState}: 문장의 글을 읽을 때마다 다시 분류하지 않고 문장이 기억한 분류를 씀(작업 1099)
  */
 public class QMUtils {
 
@@ -295,7 +296,7 @@ public class QMUtils {
             }
             if (!ended) {
                 walked.add(exec);
-                Boolean control = QMStatementClassifier.getTransactionControl(exec.getQueryString());
+                Boolean control = exec.getTextTraits().transactionControl();
                 if (Boolean.TRUE.equals(control)) {
                     begun = walked.copy();
                     begunInAutoCommit = exec.getSavepoint() == null;
@@ -705,11 +706,12 @@ public class QMUtils {
 
         void add(@NotNull QMMStatementExecuteInfo exec) {
             count++;
-            if (exec.isTransactional() && !QMStatementClassifier.isSessionStatement(exec.getQueryString())) {
+            QMStatementClassifier.Traits text = exec.getTextTraits();
+            if (exec.isTransactional() && !text.sessionStatement()) {
                 updates++;
             }
-            lockingRead |= QMStatementClassifier.isLockingRead(exec.getQueryString());
-            if (QMStatementClassifier.isSetting(exec.getQueryString())) {
+            lockingRead |= text.lockingRead();
+            if (text.setting()) {
                 settings++;
             }
             if (last == 0) {
