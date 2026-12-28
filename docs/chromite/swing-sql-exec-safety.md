@@ -1142,6 +1142,7 @@ MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰�
   - `BACKUP … COPY_ONLY`: 백업 파일을 쓰고 백업 기록을 남긴다 → 거절. MariaDB `BACKUP STAGE`·`LOCK`은 잠금 → 보냄.
   - MySQL `SET RESOURCE GROUP … FOR 스레드`: 다른 스레드 → 거절. FOR 없이 자기 스레드 → 보냄.
   - `SELECT … INTO OUTFILE`·`DUMPFILE`, PostgreSQL `COPY … TO '파일'`: 서버에 파일을 쓰지만 데이터·개체·설정을 바꾸지 않고 서버의 읽기 전용도 받는다 → 전처럼 보냄.
+    사용자 결정(2026-12-28): 서버에 파일만 쓰는 문장은 읽기 전용 연결에서 계속 보낸다. 파일을 올리고 받는 `PUT`·`GET`도 같다.
 - **함께 배포하는 다른 방언.** 판단은 방언 속성과 드라이버 ID를 보지 않으므로 같은 머리 말 규칙이 Hive·Spark·Impala, DuckDB, ClickHouse, Snowflake, Trino,
   DB2, H2, HSQLDB, SQLite, Derby, Informix, Vertica, Exasol, HANA, Teradata, Athena, BigQuery, Firebird, Altibase, Greenplum, TiDB, Generic에도 쓰인다.
   각 방언의 문장 목록(제조사 문서)으로 새 낱말과 규칙을 다시 보았다. 서버로는 확인하지 않았다(문서로만 정함).
@@ -2453,6 +2454,19 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 SQL Server·PostgreSQL·Oracle의 쿼리 창에서 취소하면 행이 그대로이고, SQL Server·PostgreSQL에서 실행하면 지워진다. 5 MB INSERT 스크립트를 판단하는 시간은 전과 후의 차이가
 잴 때마다의 차이보다 작다. 회귀 테스트는 실행하지 않았다.
 
+## 수에 붙여 쓴 문장 (2026-12-28, 작업 1129)
+
+SQL Server는 수 바로 뒤에서 문장을 새로 시작한다. `SELECT 1eDELETE FROM t`는 SELECT와 DELETE이고, `SELECT 0xUPDATE t SET …`은 SELECT와 UPDATE다. `e`나 `0x` 뒤에 숫자가 없어도 수로 읽는다.
+두 판단은 `eDELETE`를 한 낱말로 보았다. 그래서 이런 글은 읽기 전용 연결과 쓰기 허용 시간 밖에서도 보내졌고, WHERE 없는 DELETE도 묻지 않았다.
+
+- 수의 끝을 서버처럼 찾는다(`SQLReadOnlyCheck.numberEnd`). 읽기 전용 연결의 거절과 쓰기 허용 시간(`hasWritingNextHead`), 실행 전 질문(`SQLQuestionedStatements`)이 함께 쓴다.
+- `1.DELETE`의 점은 이름의 점이 아니다. `t.delete`는 전처럼 이름이다.
+- T-SQL 계열만 바뀌었다. 다른 방언은 구분자 없이 문장을 이어 쓸 수 없다.
+
+확인: SQL Server가 실제로 실행한 글 46개 중 다른 문장을 숨긴 `EXEC` 2개(전부터 보내는 문장)를 뺀 44개를 모두 바꾸는 문장으로 본다.
+`SELECT 1eDELETE …`와 `SELECT 0xUPDATE …`를 쿼리 창과 SQL 스크립트 작업에서 실행하면 읽기 전용 연결과 허용 시간 밖에서 거절하고 행이 그대로다. 보통 연결에서는 WHERE 없는 `SELECT 1eDELETE FROM t`를 묻는다.
+회귀 테스트는 실행하지 않았다.
+
 ## 남은 것
 
 - **두 파서가 모두 DROP으로 읽지 못하는 문장.** 파서 확인에서 DROP으로 시작하는 문장은 모두 찾았지만(위 표), 앞에 다른 키워드가 붙는 방언 문법
@@ -2678,3 +2692,5 @@ SQL Server·PostgreSQL·Oracle의 쿼리 창에서 취소하면 행이 그대로
   저장된 SQL 도구 작업(TRUNCATE, 통계, VACUUM 등)의 실행과 취소.
 - 2026-12-28 작업 987(`chromite/task-987-dangerous-in-blocks`): 블록 안의 문장과 구분자 없이 이어 쓴 T-SQL의 다음 문장도 위험한 문이면 물음(`SQLQuestionedStatements`), 위 "블록 안의 문장과 이어 쓴 T-SQL 문장".
   전에는 묻지 않고 실행되었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 실행과 `@include`의 위험한 문 확인, 바뀔 행 미리 보기
+- 2026-12-28 작업 1129(`chromite/task-1129-hidden-statements`): 수에 바로 붙여 쓴 T-SQL 문장도 찾음(위 "수에 붙여 쓴 문장"). 파일만 쓰는 문장을 보내는 사용자 결정을 적음(위 "DBCC와 서버 명령").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 계열 연결의 읽기 전용 거절, 쓰기 허용 시간, 위험한 문 확인.

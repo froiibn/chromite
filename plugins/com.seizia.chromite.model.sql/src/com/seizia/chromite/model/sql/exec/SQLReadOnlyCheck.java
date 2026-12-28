@@ -229,6 +229,8 @@ import java.util.regex.Pattern;
  *   그 안의 쓰기와 WHERE 없는 DELETE를 몰랐다 (작업 978, docs/chromite/swing-query-commands.md "닫히지 않은 블록과 트랜잭션의 BEGIN")
  * - 2026-12-28 블록의 문장에 글 안의 자리를 더하고({@link BlockStatement}) 글을 읽는 도우미를 패키지 안에 엶: 실행 전 질문
  *   ({@link SQLQuestionedStatements})이 같은 눈으로 블록 안과 이어 쓴 문장을 찾는다. 이 판단은 같다 (작업 987)
+ * - 2026-12-28 T-SQL의 수 바로 뒤에 붙여 쓴 문장도 찾음({@link #numberEnd}): {@code SELECT 1eDELETE FROM t}를 한 낱말로 보아 읽기 전용 SQL Server
+ *   연결과 쓰기 허용 시간 밖에서 실행했다 (작업 1129, docs/chromite/swing-sql-exec-safety.md "수에 붙여 쓴 문장")
  */
 public final class SQLReadOnlyCheck {
 
@@ -1987,6 +1989,7 @@ public final class SQLReadOnlyCheck {
      * not heads and do not end the scan, so a statement inside them, or after them, is judged by the same heads as one
      * written after the first statement outside a block (user decision 2026-12-12; until then the scan stopped at BEGIN,
      * IF and WHILE and their statements were sent). A text that starts with such a word is judged from its second word on.
+     * A number ends where the server ends it ({@link #numberEnd}), so a statement written right after one is found.
      * Strings stay unjudged: what {@code EXEC('…')} or {@code sp_executesql} runs and what a called procedure does are
      * sent (user decision 2026-12-02).
      */
@@ -2023,6 +2026,9 @@ public final class SQLReadOnlyCheck {
                 i++;
             } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
                 i = quotedEnd(text, i);
+                previous = ""; //$NON-NLS-1$
+            } else if (isNumberStart(text, i)) {
+                i = numberEnd(text, i);
                 previous = ""; //$NON-NLS-1$
             } else if (isWordStart(c)) {
                 int end = wordEnd(text, i);
@@ -2548,7 +2554,65 @@ public final class SQLReadOnlyCheck {
      * Whether the word from {@code start} to {@code end} is a part of a qualified name (a dot right before or after it).
      */
     static boolean isNamePart(@NotNull String text, int start, int end) {
-        return start > 0 && text.charAt(start - 1) == '.' || end < text.length() && text.charAt(end) == '.';
+        return start > 0 && text.charAt(start - 1) == '.' && !endsNumber(text, start - 1) || end < text.length() && text.charAt(end) == '.';
+    }
+
+    // The dot of 1. or $1., not of a name
+    private static boolean endsNumber(@NotNull String text, int dot) {
+        int i = dot;
+        while (i > 0 && isDigit(text.charAt(i - 1))) {
+            i--;
+        }
+        boolean digits = i < dot;
+        if (i > 0 && text.charAt(i - 1) == '$') {
+            i--;
+        }
+        return digits && (i == 0 || !Character.isLetterOrDigit(text.charAt(i - 1)) && "_$#@.]\"".indexOf(text.charAt(i - 1)) < 0); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether a T-SQL number or amount of money starts at {@code from}, which is not inside a word.
+     */
+    static boolean isNumberStart(@NotNull String text, int from) {
+        return isDigit(text.charAt(from)) || text.charAt(from) == '$' && isDigit(charAt(text, from + 1));
+    }
+
+    /**
+     * The end of the T-SQL number starting at {@code from}, as far as the server reads it. It needs no digit after the
+     * {@code e} or the {@code 0x}, and no blank before the next statement: {@code SELECT 1eDELETE FROM t} is a SELECT and a
+     * DELETE, {@code SELECT 0xUPDATE t SET …} a SELECT and an UPDATE.
+     */
+    static int numberEnd(@NotNull String text, int from) {
+        int i = from;
+        if (text.charAt(i) == '0' && (charAt(text, i + 1) | 0x20) == 'x') {
+            i += 2;
+            while (charAt(text, i) < 0x80 && Character.digit(charAt(text, i), 16) >= 0) {
+                i++;
+            }
+            return i;
+        }
+        boolean money = text.charAt(i) == '$';
+        i = digitsEnd(text, money ? i + 1 : i);
+        if (charAt(text, i) == '.') {
+            i = digitsEnd(text, i + 1);
+        }
+        if (!money && (charAt(text, i) | 0x20) == 'e') {
+            i++;
+            i = digitsEnd(text, charAt(text, i) == '+' || charAt(text, i) == '-' ? i + 1 : i);
+        }
+        return i;
+    }
+
+    private static int digitsEnd(@NotNull String text, int from) {
+        int i = from;
+        while (isDigit(charAt(text, i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
     }
 
     /**

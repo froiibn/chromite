@@ -49,6 +49,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 987, docs/chromite/swing-sql-exec-safety.md "블록 안의 문장과 이어 쓴 T-SQL 문장")
+ * - 2026-12-28 T-SQL의 수 바로 뒤에 붙여 쓴 문장({@code SELECT 1eDELETE FROM t})도 찾음 (작업 1129,
+ *   docs/chromite/swing-sql-exec-safety.md "수에 붙여 쓴 문장")
  */
 public final class SQLQuestionedStatements {
 
@@ -166,13 +168,14 @@ public final class SQLQuestionedStatements {
     }
 
     /**
-     * Whether one of {@link #QUESTIONED_WORDS} starts at a word start from {@code from} on, wherever it stands.
+     * Whether one of {@link #QUESTIONED_WORDS} starts at a word start from {@code from} on, wherever it stands, or after a
+     * character that may end a number ({@link SQLReadOnlyCheck#numberEnd}).
      */
     private static boolean hasQuestionedWord(@NotNull String text, int from) {
         for (int i = from; i < text.length(); i++) {
             char c = text.charAt(i);
             if (c != 'D' && c != 'd' && c != 'U' && c != 'u' && c != 'T' && c != 't'
-                || i > 0 && Character.isLetterOrDigit(text.charAt(i - 1))) {
+                || i > 0 && Character.isLetter(text.charAt(i - 1)) && "abcdefxABCDEFX".indexOf(text.charAt(i - 1)) < 0) { //$NON-NLS-1$
                 continue;
             }
             for (String word : QUESTIONED_WORDS) {
@@ -226,6 +229,8 @@ public final class SQLQuestionedStatements {
             String word = ""; //$NON-NLS-1$
             if (c == '\'' || c == '"' || c == '`' || c == '[') {
                 end = SQLReadOnlyCheck.quotedEnd(text, i);
+            } else if (!ends && SQLReadOnlyCheck.isNumberStart(text, i)) {
+                end = SQLReadOnlyCheck.numberEnd(text, i);
             } else if (!ends && SQLReadOnlyCheck.isWordStart(c)) {
                 end = SQLReadOnlyCheck.wordEnd(text, i);
                 if (depth == 0 && !SQLReadOnlyCheck.isNamePart(text, i, end)) {
