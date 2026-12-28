@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
@@ -132,6 +133,10 @@ import java.util.regex.Pattern;
  *   (작업 1160, docs/chromite/swing-data-transfer.md "MySQL 쿼리 결과의 소수 초").
  * - 2026-12-29 Chromite: {@link #isQuotedNameText}: 큰따옴표의 이름은 {@code ANSI_QUOTES}가 없는 세션에서 글이다(작업 1047,
  *   docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지").
+ * - 2026-12-29 Chromite: {@link #getFamilyTypeName}: MySQL, MariaDB, TiDB, OceanBase 사이의 새 열은 원본의 형식을 그대로 쓴다. 이름만 옮겨 ENUM(3),
+ *   MEDIUMTEXT(255) 같은 틀린 글이 되고, 부호 없는 BIGINT는 BIGINT, JSON은 VARCHAR(100)이 되었다. 쿼리 결과의 식도 같은 제품 안에서 틀렸다
+ *   ({@link #getTypeNameWithDigits}): DECIMAL(10,2) UNSIGNED가 DECIMAL UNSIGNED가 되어 소수가 말없이 사라졌다 (작업 1179,
+ *   docs/chromite/swing-data-transfer.md "MySQL 계열 서버 사이의 형식").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -162,6 +167,8 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     // More than a column without a length of its own takes: a pointer, a number, a time, and the bit for NULL
     private static final int OTHER_COLUMN_BYTES = 13;
     private static final String SQLITE_DIALECT_ID = "sqlite"; //$NON-NLS-1$
+    // The others don't have them
+    private static final Set<String> MARIADB_TYPES = Set.of(MySQLConstants.TYPE_UUID, "inet4", "inet6");
 
     // The generic 0x… literal, but an empty value is X'': 0x without digits is no MySQL literal (an unknown column)
     private static final String EMPTY_BINARY_LITERAL = "X''";
@@ -888,7 +895,8 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     }
 
     /**
-     * The digits of the fraction of a second for a column of a query result. A column of a table has them in its own full name.
+     * The digits of the fraction of a second for a column of a query result, and for a new column also the types the drivers don't
+     * name as the server takes them. A column of a table has all this in its own full name.
      */
     @Nullable
     @Override
@@ -898,7 +906,7 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         }
         int lengthBeforeFraction = getLengthBeforeFraction(typedObject);
         if (lengthBeforeFraction == 0) {
-            return null;
+            return newColumn ? getNewColumnTypeName(typedObject) : null;
         }
         int digits = CommonUtils.toInt(typedObject.getScale());
         if (digits <= 0) {
@@ -912,6 +920,21 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         return digits <= 0 ? null : typedObject.getTypeName() + "(" + Math.min(digits, MAX_FRACTION_DIGITS) + ")";
     }
 
+    @Nullable
+    private static String getNewColumnTypeName(@NotNull DBSTypedObject queryColumn) {
+        String typeName = queryColumn.getTypeName().toUpperCase(Locale.ENGLISH);
+        return switch (typeName) {
+            // The drivers give a length, which the server refuses for these
+            case "TINYTEXT", "MEDIUMTEXT", TYPE_NAME_LONGTEXT -> typeName;
+            // Not in the type lists of all drivers, or as another kind of value: they became TIMESTAMP and VARCHAR(100)
+            case "YEAR", TYPE_NAME_JSON -> typeName;
+            // DECIMAL UNSIGNED alone is DECIMAL(10,0)
+            case "DECIMAL UNSIGNED" -> CommonUtils.toInt(queryColumn.getPrecision()) <= 0 ? null :
+                TYPE_NAME_DECIMAL + "(" + queryColumn.getPrecision() + "," + CommonUtils.toInt(queryColumn.getScale()) + ") UNSIGNED";
+            default -> MySQLUtils.isSpatialDataType(typeName) ? typeName : null;
+        };
+    }
+
     /**
      * 0 for a type that has no fraction of a second.
      */
@@ -920,6 +943,31 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             case "DATETIME", "TIMESTAMP" -> DATETIME_LENGTH_BEFORE_FRACTION;
             case "TIME" -> TIME_LENGTH_BEFORE_FRACTION;
             default -> 0;
+        };
+    }
+
+    /**
+     * Between MySQL, MariaDB, TiDB and OceanBase, which write their types the same way. The search by name would leave out what
+     * follows the name (UNSIGNED, the values of an ENUM) and add lengths.
+     */
+    @Nullable
+    private String getFamilyTypeName(@NotNull DBSTypedObject source) {
+        DBSTypedObject queryColumn = source instanceof DBCAttributeMetaData ? source :
+            source instanceof DBDAttributeBinding binding && binding.getEntityAttribute() == null ? binding.getMetaAttribute() : null;
+        if (queryColumn == null) {
+            return source.getFullTypeName();
+        }
+        String typeName = getTypeNameWithDigits(queryColumn, true);
+        if (typeName != null) {
+            return typeName;
+        }
+        // The search by name cuts texts to the length in the type list of the driver: 255 with Connector/J
+        long length = queryColumn.getMaxLength();
+        return length <= 0 ? null : switch (queryColumn.getTypeName().toUpperCase(Locale.ENGLISH)) {
+            case "CHAR", TYPE_NAME_VARCHAR -> length > MAX_VARCHAR_CHARACTERS ? TYPE_NAME_LONGTEXT :
+                queryColumn.getTypeName() + "(" + length + ")";
+            case "TEXT" -> queryColumn.getTypeName() + "(" + length + ")";
+            default -> null;
         };
     }
 
@@ -934,11 +982,10 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         if (converted != null) {
             return converted;
         }
-        if (sourceDialect instanceof MySQLDialect) {
-            // Between MySQL and TiDB, whose types have the same names: the name alone would leave the digits out
-            return getLengthBeforeFraction(sourceTypedObject) > 0 ? sourceTypedObject.getFullTypeName() : null;
-        }
         String typeName = SQLUtils.stripColumnTypeModifiers(CommonUtils.notEmpty(sourceTypedObject.getTypeName())).toLowerCase(Locale.ENGLISH);
+        if (sourceDialect instanceof MySQLDialect && !MARIADB_TYPES.contains(typeName)) {
+            return getFamilyTypeName(sourceTypedObject);
+        }
         int typeID = sourceTypedObject.getTypeID();
         switch (typeName) {
             case MySQLConstants.TYPE_UUID:
