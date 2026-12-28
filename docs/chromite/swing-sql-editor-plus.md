@@ -573,6 +573,9 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 - 저장은 작업 공간 `.metadata/chromite-query-history.jsonl`에 기록마다 JSON 한 줄 덧붙이기다. 실행할 때마다 파일 전체를 다시 쓰지 않고,
   비정상 종료되어도 그때까지 남는다. 처음 읽을 때 보관 기간이 지난 기록과 깨진 줄을 빼고 다시 쓴다. 20,000개를 넘으면 오래된 조회부터 버리고, 변경은 100,000개까지 남긴다
   (아래 "쿼리 창 밖의 변경"의 "한도").
+- 파일은 기록마다 열고 닫지 않고 열어 둔다(작업 1107). 연 지 1초가 지났으면 다음 기록이 닫고 다시 연다. 다음 기록이 없으면 앱을 끝낼 때까지 열려 있다. 여는 데 드는 시간이 기록 하나의 거의 전부였다(잰 값: 기록 하나에 152~272 µs에서 22~45 µs, SQLite 연결, 2,000개씩 네 번). 줄마다 바로 쓰므로 Agent의 `getEditorHistory`는 방금 끝난 문장도 읽고,
+  앱이 비정상 종료되어도 잃는 줄이 없다. 열려 있는 동안에도 다른 프로그램이 지우거나 이름을 바꿀 수 있다. 그 뒤 1초까지의 기록은 지운(옮긴) 파일로 가고, 그 다음부터 새 파일에 쓴다. 파일을 다시 쓰기 전(한도, Clear, 보관 기간)과 앱을 끝낼 때 닫는다.
+  쓰지 못하면(디스크 가득 참) 로그에 적고 쓰다 만 줄을 지운다. 문장의 실행은 그대로고, 다음 기록이 다시 연다. 작업 공간은 한 프로세스만 열 수 있으므로 두 Chromite가 같은 파일에 쓰지 않는다.
 - 보관 기간: Tools > Options > General > Query History "Keep history" (일, 기본 30, 0이면 기록하지 않음). 이 번들의 설정 저장소 키 `sqlEditor.history.retentionDays`.
 - Query History 창: 모달이 아닌 창 하나. 찾기(문장·연결·DB, 대소문자 무시), 연결, 기간(Today, Last 7 days, Last 30 days, All, Choose dates…), Changes only로 거르고,
   두 번 누르기·Enter·Open in Editor는 기록의 연결로 새 쿼리 창에 문장을 넣고, Execute는 넣고 실행한다. 연결을 지웠으면 연결 없이 연다.
@@ -1053,3 +1056,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   Clear History, 쿼리 창의 실행, 설정을 켰을 때 결과 표 저장·개체 변경·작업·도구, Chromite Agent의 도구 실행, 저장점을 쓰는 데이터 전송.
 - 2026-12-27 SQL Server 계획 설정을 켜는 문장이 취소돼도 끔(작업 855, `chromite/task-855-session-move-search`), 위 "예상 계획(SQL Server)". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server 예상 계획과 실제 계획, 계획을 켜는 동안의 Stop.
+- 2026-12-28 쿼리 기록의 파일을 기록 사이에 열어 두고(연 지 1초가 지나면 다음 기록이 다시 엶), 쓰다 만 줄을 지움(작업 1107, `chromite/task-1107a-history-file`), "쿼리 기록". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 쿼리 기록의 저장, 한도와 Clear History, Chromite Agent의 `getEditorHistory`.

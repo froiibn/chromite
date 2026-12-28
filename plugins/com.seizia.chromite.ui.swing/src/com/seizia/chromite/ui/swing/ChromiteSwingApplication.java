@@ -692,6 +692,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
         } catch (Throwable e) {
             log.error("Error disposing platform", e);
         } finally {
+            QueryHistory.close();
             mainFrame = null;
             log.debug(GeneralUtils.getProductName() + " (Swing) shutdown completed");
             stopDebugWriter();
