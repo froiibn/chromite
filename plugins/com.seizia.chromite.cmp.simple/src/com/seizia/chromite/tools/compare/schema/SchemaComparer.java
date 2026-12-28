@@ -224,6 +224,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "대상에 없는 외래 키 규칙")
  * - 2026-12-28 인덱스의 포함 열을 키 열과 따로 비교함({@link #getIncludedColumns}). 키 열로 보여, 포함 열이 키 열이 된 유니크 인덱스가 같다고 나왔다
  *   (작업 1053, docs/chromite/schema-compare.md "인덱스의 포함 열")
+ * - 2026-12-28 인덱스를 지웠다가 정의로 다시 만들 때 잃는 것과 열 변경을 막는 것을 드라이버에게 물음({@link #getRemakeObstacles},
+ *   {@link #getAlterObstacles}) (작업 1040,
+ *   docs/chromite/schema-compare.md "인덱스가 있는 열 바꾸기")
  */
 public final class SchemaComparer {
 
@@ -269,6 +272,8 @@ public final class SchemaComparer {
     private static final String PROP_INDEX_PARTS = "keyParts"; //$NON-NLS-1$
     private static final String PROP_INDEX_EXPRESSIONS = "keyExpressions"; //$NON-NLS-1$
     private static final String PROP_INDEX_COLUMN_INCLUDED = "included"; //$NON-NLS-1$
+    private static final String PROP_INDEX_REMAKE_OBSTACLES = "remakeObstacles"; //$NON-NLS-1$
+    private static final String PROP_COLUMN_ALTER_OBSTACLES = "alterObstacles"; //$NON-NLS-1$
     /**
      * Hidden table property of the drivers that says a table is an internal one of another table (SQLite).
      */
@@ -1986,6 +1991,29 @@ public final class SchemaComparer {
             case "postgresql" -> dataSource.getInfo().getDatabaseVersion().getMajor() >= 11; //$NON-NLS-1$
             default -> false;
         };
+    }
+
+    /**
+     * What an index loses, or why the database refuses, when it is dropped and made again from its definition
+     * ({@link #PROP_INDEX_REMAKE_OBSTACLES}: SQL Server). Empty when nothing.
+     */
+    @NotNull
+    static List<String> getRemakeObstacles(@NotNull DBRProgressMonitor monitor, @NotNull DBSTableIndex index) throws DBException {
+        ObjectPropertyDescriptor property = findHiddenProperty(null, index, PROP_INDEX_REMAKE_OBSTACLES);
+        return property != null && readHiddenValue(monitor, index, property) instanceof List<?> obstacles
+            ? obstacles.stream().map(String::valueOf).toList() : List.of();
+    }
+
+    /**
+     * What can keep the database from changing a column, by kind, with the names of what uses it
+     * ({@link #PROP_COLUMN_ALTER_OBSTACLES}: SQL Server). Empty when nothing.
+     */
+    @NotNull
+    @SuppressWarnings("unchecked")
+    static Map<String, List<String>> getAlterObstacles(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
+        ObjectPropertyDescriptor property = findHiddenProperty(null, column, PROP_COLUMN_ALTER_OBSTACLES);
+        return property != null && readHiddenValue(monitor, column, property) instanceof Map<?, ?> obstacles
+            ? (Map<String, List<String>>) obstacles : Map.of();
     }
 
     /**

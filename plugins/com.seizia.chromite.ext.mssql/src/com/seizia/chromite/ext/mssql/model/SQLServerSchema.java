@@ -891,7 +891,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
     static class IndexCache extends JDBCCompositeCache<SQLServerSchema, SQLServerTableBase, SQLServerTableIndex, SQLServerTableIndexColumn> {
         private static final int INDEX_TYPE_HEAP = 0;
         private static final int INDEX_TYPE_CLUSTERED_ROWSTORE = 1;
-        private static final int INDEX_TYPE_NONCLUSTERED_ROWSTORE = 2;
+        static final int INDEX_TYPE_NONCLUSTERED_ROWSTORE = 2;
         // The kinds whose CREATE statement has its own form (SQLServerTableIndex reads their definitions)
         static final int INDEX_TYPE_XML = 3;
         static final int INDEX_TYPE_SPATIAL = 4;
