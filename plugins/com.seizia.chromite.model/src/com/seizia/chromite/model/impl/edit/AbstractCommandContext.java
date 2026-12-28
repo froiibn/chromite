@@ -28,7 +28,6 @@ import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
-import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.ArrayUtils;
@@ -62,13 +61,13 @@ import java.util.*;
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 {@link #isStoppedStatementUnknown}: 롤백한 저장의 문장은 드라이버가 답을 받지 못했어도 적용되지 않은 것임을 화면이 알 수 있게 함
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
- * - 2026-12-28 개체의 이름 바꾸기를 하위 개체의 명령보다 먼저 실행함({@link #moveRenamesBeforeChildren}). 하위 개체의 문장은 이미 새 이름을 써서,
- *   열을 더한 뒤 이름을 바꾸면 저장이 실패하거나 그 이름의 다른 테이블을 바꾸었다 (작업 1092, docs/chromite/swing-table-designer.md
- *   "이름 바꾸기와 다른 변경의 순서")
  * - 2026-12-28 저장의 첫 문장 전에 모든 명령을 객체 관리자에게 물음({@link DBEObjectManager#checkBeforeSave}). 거절하면 아무 문장도 보내지 않고 변경은
  *   그대로 남는다 (작업 1071, docs/chromite/mysql-narrowed-columns.md)
- * - 2026-12-28 {@link DBECommandRename#isRunLast}인 이름 바꾸기는 다른 모든 명령 뒤에 실행함({@link #moveLastRenames}). 모델이 저장까지 서버의 이름을
- *   지키므로 다른 문장은 모두 옛 이름을 쓴다 (작업 1101, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-28 {@link DBECommandRename#isRunLast}인 이름 바꾸기는 다른 모든 명령 뒤에 실행함. 모델이 저장까지 서버의 이름을 지키므로 다른 문장은 모두
+ *   옛 이름을 쓴다 (작업 1101, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-28 그 이름 바꾸기들의 차례를 이름으로 정하고, 이름을 맞바꾸면 임시 이름을 거침({@link LastRenames}). 한 번에 저장할 수 없는 변경은 첫 문장
+ *   전에 거절함({@link #createValidateOptions}). 디자이너의 이름 바꾸기가 모두 저장의 끝으로 가서, 이름 바꾸기를 하위 개체의 명령보다 앞에 두던 규칙
+ *   (작업 1092)은 지움 (작업 1127·1080, docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -78,6 +77,8 @@ public abstract class AbstractCommandContext implements DBECommandContext {
     private final List<CommandInfo> commands = new ArrayList<>();
     private final List<CommandInfo> undidCommands = new ArrayList<>();
     private List<CommandQueue> commandQueues;
+    // Of the command queues
+    private LastRenames lastRenames;
     // The statements saves applied to the database since the last completed save (committed, or run without a transaction)
     private final List<DBEPersistAction> appliedActions = new ArrayList<>();
     private boolean stoppedStatementUnknown;
@@ -158,7 +159,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
 
         // Validate commands
         {
-            Map<String, Object> validateOptions = new HashMap<>();
+            Map<String, Object> validateOptions = createValidateOptions();
             for (CommandQueue queue : getCommandQueues()) {
                 for (CommandInfo cmd : queue.commands) {
                     cmd.command.validateCommand(monitor, validateOptions);
@@ -225,6 +226,45 @@ public abstract class AbstractCommandContext implements DBECommandContext {
     }
 
     /**
+     * The options to validate the commands of this context with, before their statements are shown or run.
+     *
+     * @throws DBException the changes can't be saved together
+     */
+    @NotNull
+    public Map<String, Object> createValidateOptions() throws DBException {
+        synchronized (commands) {
+            getCommandQueues();
+            if (lastRenames.getConflict() != null) {
+                throw new DBException(lastRenames.getConflict());
+            }
+            Map<String, Object> options = new HashMap<>();
+            options.put(DBEObjectRenamer.OPTION_RENAMED_OBJECTS, lastRenames.getNewNames());
+            return options;
+        }
+    }
+
+    /**
+     * The new names of the objects that keep their names in the model until the save has renamed them, by object (identity).
+     */
+    @NotNull
+    public Map<DBPObject, String> getPendingNames() {
+        synchronized (commands) {
+            getCommandQueues();
+            return lastRenames.getNewNames();
+        }
+    }
+
+    /**
+     * Whether SQL text that the user typed, and that the statements of the command contain, uses a column of this name. The
+     * user means the columns as they are named when the save is done.
+     *
+     * @param certain only where the name can't be anything else than a column
+     */
+    protected boolean isNameTyped(@NotNull DBECommand<?> command, @NotNull String name, boolean certain) {
+        return false;
+    }
+
+    /**
      * In the transaction mode of the save, so that what the checks read ends with it.
      */
     private void checkCommands(@NotNull DBRProgressMonitor monitor) throws DBException {
@@ -234,7 +274,12 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                 while (cmd.mergedBy != null) {
                     cmd = cmd.mergedBy;
                 }
-                saved.putIfAbsent(cmd.command, queue);
+                if (cmd.command instanceof RenameCycleCommand cycle) {
+                    // The manager knows only the renames in it
+                    cycle.getRenames().forEach(rename -> saved.putIfAbsent((DBECommand<?>) rename, queue));
+                } else {
+                    saved.putIfAbsent(cmd.command, queue);
+                }
             }
         }
         List<DBECommand<?>> savedCommands = List.copyOf(saved.keySet());
@@ -337,6 +382,9 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                                                 && action.getType() != DBEPersistAction.ActionType.FINALIZER) {
                                                 appliedActions.add(action);
                                             }
+                                        }
+                                        if (cmd.command instanceof RenameCycleCommand cycle) {
+                                            cycle.applyToModel(commandApplied);
                                         }
                                     }
                                     throw error;
@@ -531,7 +579,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
         final List<CommandQueue> queues = getCommandQueues();
         List<DBPObject> result = new ArrayList<>(queues.size());
         for (CommandQueue queue : queues) {
-            // A renamed object may have two queues (moveRenamesBeforeChildren)
+            // A renamed object may have two queues (LastRenames)
             if (result.stream().noneMatch(object -> object == queue.getObject())) {
                 result.add(queue.getObject());
             }
@@ -872,73 +920,13 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                 }
             }
         }
-        if (!atomic) {
-            moveRenamesBeforeChildren(commandQueues);
-        }
-        moveLastRenames(commandQueues);
+        lastRenames = LastRenames.arrange(this, commandQueues);
 
         return commandQueues;
     }
 
-    /**
-     * Puts the renames whose object keeps its old name in the model until the save has renamed it after all other commands,
-     * which name the object by that name. A rename merged into another one runs in its place, so it moves too.
-     */
-    private static void moveLastRenames(@NotNull List<CommandQueue> queues) {
-        for (CommandQueue queue : List.copyOf(queues)) {
-            CommandQueue renameQueue = new CommandQueue(queue.objectManager, null, queue.getObject());
-            for (CommandInfo cmd : List.copyOf(queue.commands)) {
-                if (getMergeTarget(cmd).command instanceof DBECommandRename rename && rename.isRunLast()) {
-                    queue.commands.remove(cmd);
-                    renameQueue.commands.add(cmd);
-                }
-            }
-            if (!renameQueue.commands.isEmpty()) {
-                queues.add(renameQueue);
-            }
-        }
-    }
-
-    /**
-     * Puts the rename of an object before the first command of an object below it (a table's before those of its columns,
-     * keys and indexes), and the rename of its own parent before that. The model has the new name as soon as the rename is
-     * added, and the statements are made only when they are shown or run, so each of them names the object by its new name:
-     * before the rename that name is unknown to the server, or belongs to another object. Every other command keeps its
-     * place. In an atomic context the model gets the new name after the save, so this doesn't apply there.
-     */
-    private static void moveRenamesBeforeChildren(@NotNull List<CommandQueue> queues) {
-        for (CommandQueue queue : List.copyOf(queues)) {
-            List<CommandInfo> renames = new ArrayList<>();
-            for (CommandInfo cmd : queue.commands) {
-                if (cmd.mergedBy == null && cmd.command instanceof DBECommandRename rename && !rename.isRunLast()) {
-                    renames.add(cmd);
-                }
-            }
-            if (renames.isEmpty()) {
-                continue;
-            }
-            for (int i = 0; i < queues.indexOf(queue); i++) {
-                if (isBelow(queues.get(i).getObject(), queue.getObject())) {
-                    CommandQueue renameQueue = new CommandQueue(queue.objectManager, null, queue.getObject());
-                    renameQueue.commands.addAll(renames);
-                    queue.commands.removeAll(renames);
-                    queues.add(i, renameQueue);
-                    break;
-                }
-            }
-        }
-    }
-
-    private static boolean isBelow(@NotNull DBPObject object, @NotNull DBPObject parent) {
-        DBSObject current = object instanceof DBSObject child ? child.getParentObject() : null;
-        while (current != null && current != parent) {
-            current = current.getParentObject();
-        }
-        return current != null;
-    }
-
     @NotNull
-    private static CommandInfo getMergeTarget(@NotNull CommandInfo info) {
+    static CommandInfo getMergeTarget(@NotNull CommandInfo info) {
         while (info.mergedBy != null) {
             info = info.mergedBy;
         }
@@ -995,14 +983,14 @@ public abstract class AbstractCommandContext implements DBECommandContext {
         }
     }
 
-    private static class CommandQueue extends AbstractCollection<DBECommand<DBPObject>> implements DBECommandQueue<DBPObject> {
+    static class CommandQueue extends AbstractCollection<DBECommand<DBPObject>> implements DBECommandQueue<DBPObject> {
         private final CommandQueue parent;
         private List<DBECommandQueue> subQueues;
         private final DBPObject object;
-        private final DBEObjectManager objectManager;
-        private List<CommandInfo> commands = new ArrayList<>();
+        final DBEObjectManager objectManager;
+        List<CommandInfo> commands = new ArrayList<>();
 
-        private CommandQueue(@NotNull DBEObjectManager objectManager, @Nullable CommandQueue parent, @NotNull DBPObject object) {
+        CommandQueue(@NotNull DBEObjectManager objectManager, @Nullable CommandQueue parent, @NotNull DBPObject object) {
             this.parent = parent;
             this.object = object;
             this.objectManager = objectManager;

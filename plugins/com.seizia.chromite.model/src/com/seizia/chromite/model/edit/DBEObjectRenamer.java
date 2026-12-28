@@ -30,6 +30,7 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-28 Chromite: {@link #OPTION_RENAME_LAST} (작업 1101, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
+ * - 2026-12-28 Chromite: {@link #OPTION_RENAMED_OBJECTS} (작업 1127, 같은 문서)
  */
 public interface DBEObjectRenamer<OBJECT_TYPE extends DBSObject> extends DBEObjectManager<OBJECT_TYPE> {
 
@@ -40,6 +41,11 @@ public interface DBEObjectRenamer<OBJECT_TYPE extends DBSObject> extends DBEObje
      * save. For an object that the rest of the application reads by its name while the rename is pending.
      */
     String OPTION_RENAME_LAST = "renameLast";
+    /**
+     * Option of {@link DBECommand#validateCommand}: a map whose keys are the objects the same save renames last. They give up
+     * the names they still have in the model.
+     */
+    String OPTION_RENAMED_OBJECTS = "renamedObjects";
 
     /**
      * Describes object

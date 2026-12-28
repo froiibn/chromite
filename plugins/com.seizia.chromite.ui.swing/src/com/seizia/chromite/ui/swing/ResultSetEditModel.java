@@ -52,6 +52,7 @@ import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import org.jkiss.utils.CommonUtils;
@@ -136,6 +137,7 @@ import java.util.Set;
  *   "복사하지 못한 값")
  * - 2026-12-28 {@link #toDisplay}: 이진 값으로 읽은 열의 바이트를 저장하거나 복제한 뒤에도 처음 읽을 때처럼 보임. 형식 없는 SQLite 열의 0xFF가
  *   다른 글자로 바뀌어 보였다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
+ * - 2026-12-28 행을 읽을 때 테이블에 있던 열을 기억함({@link #getTableColumns}) (작업 1127, docs/chromite/swing-grid-editing.md "읽은 뒤 바뀐 열")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -283,6 +285,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
     private final DBDAttributeBinding[] bindings;
     private final List<DBDAttributeBinding> visibleBindings;
     private final DBSEntity singleSource;
+    private final List<DBSEntityAttribute> tableColumns;
     private final boolean[] editableColumns;
     private final boolean[] contentColumns;
     /**
@@ -316,6 +319,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
      * @param lobColumns        columns whose fetched values were LOB value objects ({@code DBDContent}), even when the
      *                          column's table handler is a string handler (MySQL/MariaDB {@code TEXT}, {@code JSON})
      * @param enumValues        allowed values of ENUM columns, by column ({@link ResultSetEnumValues}), or null
+     * @param tableColumns      all columns of the table when the rows were read ({@link #getTableColumns})
      */
     ResultSetEditModel(
         @NotNull DBCExecutionContext executionContext,
@@ -325,13 +329,15 @@ final class ResultSetEditModel implements DBDResultSetModel {
         @NotNull boolean[] lobColumns,
         @NotNull List<Object[]> values,
         @NotNull List<Object[]> display,
-        @Nullable String[][] enumValues
+        @Nullable String[][] enumValues,
+        @NotNull List<DBSEntityAttribute> tableColumns
     ) {
         this.executionContext = executionContext;
         this.dataContainer = dataContainer;
         this.bindings = bindings;
         this.visibleBindings = List.of(bindings);
         this.singleSource = DBExecUtils.detectSingleSourceTable(bindings);
+        this.tableColumns = tableColumns;
         this.editableColumns = new boolean[bindings.length];
         this.contentColumns = new boolean[bindings.length];
         this.dialogOnlyColumns = new boolean[bindings.length];
@@ -612,6 +618,15 @@ final class ResultSetEditModel implements DBDResultSetModel {
     @Override
     public DBSEntity getSingleSource() {
         return singleSource;
+    }
+
+    /**
+     * All columns that the single source had in the model when the rows were read, also those that are not in the result:
+     * the save finds out with them whether a name is another column's now. Empty if they couldn't be read.
+     */
+    @NotNull
+    List<DBSEntityAttribute> getTableColumns() {
+        return tableColumns;
     }
 
     //////////////////////////////////////////////////////////

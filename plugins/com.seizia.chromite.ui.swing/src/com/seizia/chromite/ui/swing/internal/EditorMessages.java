@@ -103,6 +103,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-27 결과 표 저장의 되돌리기 스크립트 {@code editor_grid_undo_*} (작업 766)
  * - 2026-12-27 멈춘 문장이 적용되었을 수 있을 때 {@code editor_sql_canceled_unknown}
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-28 {@code editor_grid_table_columns_changed} (작업 1127, docs/chromite/swing-grid-editing.md "읽은 뒤 바뀐 열")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -537,6 +538,7 @@ public class EditorMessages extends NLS {
     public static String editor_grid_reason_key_unreadable;
     public static String editor_grid_reason_no_data_changes;
     public static String editor_grid_reason_no_editable_columns;
+    public static String editor_grid_table_columns_changed;
     public static String editor_grid_update_in_progress;
     public static String editor_grid_undo_different;
     public static String editor_grid_undo_missing;

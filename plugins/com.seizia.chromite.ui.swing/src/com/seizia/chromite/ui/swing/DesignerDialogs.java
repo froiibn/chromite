@@ -30,6 +30,7 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.model.virtual.DBVEntity;
@@ -47,6 +48,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -68,6 +70,8 @@ import java.util.function.Supplier;
  *   (docs/chromite/swing-grid-navigation.md "가상 키")
  * - 2026-11-16 {@link #showDialog}: 대화상자가 주인 창 가운데에 뜨고(전에는 넘겨받은 컴포넌트 가운데: Object Explorer에서는 탐색기 패널 위),
  *   폼 너비가 {@link #MIN_FORM_WIDTH} 이상이다(앱 변경 #132, docs/chromite/swing-create-objects.md "대화상자 크기와 위치")
+ * - 2026-12-28 열과 키를 부르는 쪽이 주는 이름으로 보임: 저장하지 않은 새 이름은 모델에 없음 (작업 1127,
+ *   docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  */
 final class DesignerDialogs {
 
@@ -105,10 +109,12 @@ final class DesignerDialogs {
     // Key
 
     /**
-     * @param names suggested names by key type
+     * @param columnNames the name a column is shown with
+     * @param names       suggested names by key type
      */
     @Nullable
     static TableDesignSession.KeySpec editKey(@NotNull Component owner, @NotNull List<DBSEntityAttribute> columns,
+                                              @NotNull Function<DBSObject, String> columnNames,
                                               @NotNull List<DBSEntityConstraintType> types, @NotNull Map<DBSEntityConstraintType, String> names) {
         JTextField nameField = new JTextField(24);
         JComboBox<DBSEntityConstraintType> typeCombo = new JComboBox<>(types.toArray(new DBSEntityConstraintType[0]));
@@ -119,7 +125,7 @@ final class DesignerDialogs {
                     index, isSelected, cellHasFocus);
             }
         });
-        ColumnChoiceModel columnModel = new ColumnChoiceModel(columns, false);
+        ColumnChoiceModel columnModel = new ColumnChoiceModel(columns, columnNames, false);
         JTable columnTable = createChoiceTable(columnModel);
         JTextArea expressionArea = new JTextArea(4, 40);
         expressionArea.setLineWrap(true);
@@ -179,13 +185,15 @@ final class DesignerDialogs {
     // Index
 
     /**
-     * @param names suggested index names by first column ({@code null} key: no column yet)
+     * @param columnNames the name a column is shown with
+     * @param names       suggested index names by first column ({@code null} key: no column yet)
      */
     @Nullable
-    static IndexSpec editIndex(@NotNull Component owner, @NotNull List<DBSEntityAttribute> columns, @NotNull Map<DBSEntityAttribute, String> names) {
+    static IndexSpec editIndex(@NotNull Component owner, @NotNull List<DBSEntityAttribute> columns,
+                               @NotNull Function<DBSObject, String> columnNames, @NotNull Map<DBSEntityAttribute, String> names) {
         JTextField nameField = new JTextField(names.get(null), 24);
         JCheckBox uniqueCheck = new JCheckBox(ToolsMessages.designer_dialog_unique);
-        ColumnChoiceModel columnModel = new ColumnChoiceModel(columns, true);
+        ColumnChoiceModel columnModel = new ColumnChoiceModel(columns, columnNames, true);
         columnModel.addTableModelListener(e -> {
             // The suggested name follows the first column until the user types another name
             List<DBSEntityAttribute> chosen = columnModel.getChosen();
@@ -228,17 +236,19 @@ final class DesignerDialogs {
 
     @Nullable
     static ForeignKeySpec editForeignKey(@NotNull Component owner, @NotNull DBSEntity table, @NotNull List<DBSEntityAttribute> columns,
-                                         @NotNull List<DBSEntity> referenceTables) {
-        return editForeignKey(owner, ToolsMessages.designer_add_foreign_key, table, columns, referenceTables, false);
+                                         @NotNull Function<DBSObject, String> names, @NotNull List<DBSEntity> referenceTables) {
+        return editForeignKey(owner, ToolsMessages.designer_add_foreign_key, table, columns, names, referenceTables, false);
     }
 
     /**
+     * @param names   the name a table, key or column is shown with
      * @param virtual a virtual foreign key of the result grid ({@code DBVEntityForeignKey}): no name and no rules (the
      *                model keeps neither), and the referenced table's keys include its virtual unique keys
      */
     @Nullable
     static ForeignKeySpec editForeignKey(@NotNull Component owner, @NotNull String title, @NotNull DBSEntity table,
-                                         @NotNull List<DBSEntityAttribute> columns, @NotNull List<DBSEntity> referenceTables, boolean virtual) {
+                                         @NotNull List<DBSEntityAttribute> columns, @NotNull Function<DBSObject, String> names,
+                                         @NotNull List<DBSEntity> referenceTables, boolean virtual) {
         JTextField nameField = new JTextField(24);
         nameField.setToolTipText(ToolsMessages.designer_dialog_generated_name_tip);
         JComboBox<DBSEntity> tableCombo = new JComboBox<>(referenceTables.toArray(new DBSEntity[0]));
@@ -254,13 +264,13 @@ final class DesignerDialogs {
             @Override
             public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
                 return super.getListCellRendererComponent(list, value instanceof DBSEntityConstraint key
-                    ? key.getName() + " (" + key.getConstraintType().getLocalizedName() + ")" : ToolsMessages.designer_dialog_no_unique_key,
+                    ? names.apply(key) + " (" + key.getConstraintType().getLocalizedName() + ")" : ToolsMessages.designer_dialog_no_unique_key,
                     index, isSelected, cellHasFocus);
             }
         });
         JComboBox<DBSForeignKeyModifyRule> deleteCombo = createRuleCombo();
         JComboBox<DBSForeignKeyModifyRule> updateCombo = createRuleCombo();
-        MappingModel mappingModel = new MappingModel();
+        MappingModel mappingModel = new MappingModel(names);
         JTable mappingTable = new JTable(mappingModel);
         mappingTable.setRowHeight(24);
         mappingTable.getTableHeader().setReorderingAllowed(false);
@@ -272,7 +282,7 @@ final class DesignerDialogs {
         ownCombo.setRenderer(new DefaultListCellRenderer() {
             @Override
             public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
-                return super.getListCellRendererComponent(list, value instanceof DBSEntityAttribute a ? a.getName() : value, index, isSelected, cellHasFocus);
+                return super.getListCellRendererComponent(list, value instanceof DBSEntityAttribute a ? names.apply(a) : value, index, isSelected, cellHasFocus);
             }
         });
         mappingTable.getColumnModel().getColumn(1).setCellEditor(new DefaultCellEditor(ownCombo));
@@ -497,11 +507,13 @@ final class DesignerDialogs {
 
         private final List<DBSEntityAttribute> columns;
         private final boolean withOrder;
+        private final Function<DBSObject, String> names;
         private final List<DBSEntityAttribute> chosen = new ArrayList<>();
         private final Map<DBSEntityAttribute, String> orders = new HashMap<>();
 
-        ColumnChoiceModel(@NotNull List<DBSEntityAttribute> columns, boolean withOrder) {
+        ColumnChoiceModel(@NotNull List<DBSEntityAttribute> columns, @NotNull Function<DBSObject, String> names, boolean withOrder) {
             this.columns = columns;
+            this.names = names;
             this.withOrder = withOrder;
         }
 
@@ -546,7 +558,7 @@ final class DesignerDialogs {
             return switch (column) {
                 case 0 -> position >= 0;
                 case 1 -> position >= 0 ? String.valueOf(position + 1) : "";
-                case 2 -> attribute.getName();
+                case 2 -> names.apply(attribute);
                 default -> orders.getOrDefault(attribute, ASC);
             };
         }
@@ -579,19 +591,24 @@ final class DesignerDialogs {
     private static final class MappingModel extends AbstractTableModel {
         static final String NONE = "(choose)"; //$NON-NLS-1$
 
+        private final Function<DBSObject, String> names;
         private List<DBSEntityAttribute> referencedColumns = List.of();
         private final List<Object> ownColumns = new ArrayList<>();
+
+        MappingModel(@NotNull Function<DBSObject, String> names) {
+            this.names = names;
+        }
 
         void setReferencedColumns(@NotNull List<DBSEntityAttribute> referenced, @NotNull List<DBSEntityAttribute> candidates) {
             referencedColumns = referenced;
             ownColumns.clear();
             for (DBSEntityAttribute refColumn : referenced) {
                 // Preselect "<table>_<column>" (customer_id for customer.id), else a column of the same name in another table
-                String prefixed = refColumn.getParentObject().getName() + "_" + refColumn.getName(); //$NON-NLS-1$
-                Object match = candidates.stream().filter(c -> c.getName().equalsIgnoreCase(prefixed)).findFirst()
+                String prefixed = refColumn.getParentObject().getName() + "_" + names.apply(refColumn); //$NON-NLS-1$
+                Object match = candidates.stream().filter(c -> names.apply(c).equalsIgnoreCase(prefixed)).findFirst()
                     .map(Object.class::cast)
                     .orElseGet(() -> candidates.stream()
-                        .filter(c -> c.getName().equalsIgnoreCase(refColumn.getName()) && c.getParentObject() != refColumn.getParentObject())
+                        .filter(c -> names.apply(c).equalsIgnoreCase(names.apply(refColumn)) && c.getParentObject() != refColumn.getParentObject())
                         .findFirst().map(Object.class::cast).orElse(NONE));
                 ownColumns.add(match);
             }
@@ -634,10 +651,10 @@ final class DesignerDialogs {
         @Override
         public Object getValueAt(int row, int column) {
             if (column == 0) {
-                return referencedColumns.get(row).getName();
+                return names.apply(referencedColumns.get(row));
             }
             Object own = ownColumns.get(row);
-            return own instanceof DBSEntityAttribute attribute ? attribute.getName() : own;
+            return own instanceof DBSEntityAttribute attribute ? names.apply(attribute) : own;
         }
 
         @Override
