@@ -176,6 +176,10 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
  * - 2026-12-28 바이트의 형식을 말하지 않는 글이 이진 열로 가면 거절함({@link #getFileBytes}, {@link #findBinaryColumn}). DB마다 글자나 16진수로
  *   다르게 읽었다 (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
+ * - 2026-12-28 서버에 아직 트랜잭션이 없는데 끝난 것으로 보지 않음: MySQL과 MariaDB는 첫 문장이 트랜잭션을 연다. 앱이 파일의 처음 두 행을 거절하면
+ *   모두 건너뛰기가 넣기를 멈췄다. 스스로 커밋하는 TRUNCATE도 되돌렸다고 하지 않음({@link #hasNoTransaction}) (작업 1123,
+ *   docs/chromite/swing-data-transfer.md "오류가 트랜잭션을 끝내는 DB의 건너뛰기")
+ * - 2026-12-28 트랜잭션이 없는 테이블(MyISAM)은 트랜잭션 없이 넣음({@link #canRollBackRows}). 묶음의 첫 실행이 실패하면 앞의 행이 두 번 들어갔다 (같은 작업)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -355,7 +359,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             }
             try {
                 targetObject.truncateData(targetSession, executionSource);
-                truncateUncommitted = true;
+                truncateUncommitted = !hasNoTransaction();
                 truncated = true;
             } catch (DBCFeatureNotSupportedException e) {
                 log.warn("Table '" + targetObject.getName() + "' doesn't support truncate operation");
@@ -943,6 +947,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     retryInsert = false;
                     // Set before the last try (manual commit): rolling back to it undoes that try only
                     DBCSavepoint[] savepoint = {null};
+                    // None after a skip of the last rows: nothing is sent then, and MySQL begins no transaction
+                    boolean sending = executeBatch.getRowCount() > 0;
                     try {
                         if (manualCommit && !truncateUncommitted && !executedUncommitted) {
                             // The load transaction holds nothing but this execution's rows: a recovery that rolls it back
@@ -962,7 +968,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                             // the transaction, a reconnect would lose them
                             executeInsert(manualCommit ? loadTxnManager : null, savepoint, options);
                         }
-                        if (manualCommit) {
+                        if (manualCommit && sending) {
                             executedUncommitted = true;
                         }
                     } catch (Throwable e) {
@@ -1302,6 +1308,15 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
+     * Whether the database says that the load session is in no transaction: an error ended it, none has begun, or the last
+     * statement committed itself (TRUNCATE in MySQL and Oracle). False when the database can't be asked.
+     */
+    private boolean hasNoTransaction() {
+        DBCServerTransaction server = targetSession.getExecutionContext() instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
+        return server != null && server.kind() == DBCServerTransaction.Kind.NONE;
+    }
+
+    /**
      * After a failed insert execution of a manual-commit load, before Retry or Skip: makes the load transaction hold
      * exactly the rows inserted before that execution. Skip assumed that a failed statement undoes only itself, but in
      * some databases an error ends the whole transaction (PostgreSQL aborts it and its COMMIT becomes a rollback,
@@ -1329,8 +1344,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         @NotNull Throwable error
     ) throws DBCException {
         if (savepoint != null) {
-            DBCServerTransaction server = targetSession.getExecutionContext() instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
-            if (server != null && server.kind() == DBCServerTransaction.Kind.NONE) {
+            if (hasNoTransaction()) {
                 log.debug("The load transaction ended with the failed insert");
             } else {
                 try {
@@ -1431,7 +1445,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(targetSession.getExecutionContext());
             if (txnManager != null && txnManager.isSupportsTransactions()) {
                 oldAutoCommit = txnManager.isAutoCommit();
-                if (settings.isUseTransactions()) {
+                if (settings.isUseTransactions() && canRollBackRows(monitor)) {
                     if (oldAutoCommit) {
                         txnManager.setAutoCommit(monitor, false);
                     }
@@ -1441,6 +1455,20 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * The rows of a table without transactions (MySQL MyISAM) stay whatever the load transaction does: rolled back to a savepoint
+     * they would be inserted twice. Such a table is loaded as with "use transactions" off.
+     */
+    private boolean canRollBackRows(@NotNull DBRProgressMonitor monitor) {
+        DBSDataManipulator targetObject = getTargetObject();
+        try {
+            return targetObject == null || targetObject.canRollBackRows(monitor);
+        } catch (DBException e) {
+            log.debug("Can't read whether '" + targetObject.getName() + "' has transactions", e);
+            return true;
         }
     }
 
