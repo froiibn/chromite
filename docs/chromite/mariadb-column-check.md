@@ -45,7 +45,7 @@ ALTER TABLE shop.item MODIFY COLUMN price int(11) DEFAULT NULL NULL COMMENT 'KRW
 
 ## 남은 것
 
-- 스키마 비교는 CHECK를 비교하지도 새 테이블과 새 열에 옮기지도 않는다([schema-compare.md](schema-compare.md)).
+- 스키마 비교는 CHECK를 새 테이블과 새 열에 옮기지 않는다. 스크립트의 주석으로 알린다([schema-compare.md](schema-compare.md) "CHECK 제약 조건").
 - `RENAME COLUMN` 뒤에는 개체 탐색기의 제약 조건 폴더에 CHECK가 옛 열 이름으로 보인다. 서버가 그렇게 알려 준다.
 
 ## 변경 이력
