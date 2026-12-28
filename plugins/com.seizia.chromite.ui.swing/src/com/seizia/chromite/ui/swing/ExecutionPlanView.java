@@ -62,6 +62,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 
 /**
  * Execution plan tab of a query window: the plans in three views (graphical, tree, raw), with the selected node's
@@ -127,6 +128,8 @@ import java.util.Set;
  * - 2026-12-21 세 보기의 노드 목록은 모델의 {@link DBCPlanUtils}로({@link #NODE_OPTIONS}): 결함 646이 같은 null 건너뛰기를 모델에 두어 이 클래스의
  *   사본을 지움(결함 647, docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  * - 2026-12-21 계획 나무의 쿼리 첫 줄(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-28 머리 글이 실제 계획과 예상 계획을 따로 셈: 직접 친 EXPLAIN은 한 스크립트에서 둘 다 줄 수 있다 (작업 1130,
+ *   docs/chromite/swing-sql-editor-plus.md "직접 친 EXPLAIN의 계획")
  */
 final class ExecutionPlanView {
 
@@ -625,18 +628,29 @@ final class ExecutionPlanView {
     }
 
     private void updateHeader() {
-        boolean actual = entries.stream().anyMatch(Entry::actual);
         long failed = entries.stream().filter(e -> e.plan() == null).count();
-        // A plan can hold several statements (a SQL Server batch has one plan with a root node per statement)
-        long statements = failed;
+        long actual = 0;
+        long estimated = 0;
         for (Entry entry : entries) {
-            if (entry.plan() != null) {
-                statements += Math.max(1, DBCPlanUtils.getRootNodes(entry.plan(), NODE_OPTIONS).size());
+            // A plan can hold several statements (a SQL Server batch has one plan with a root node per statement)
+            int statements = entry.plan() == null ? 1 : Math.max(1, DBCPlanUtils.getRootNodes(entry.plan(), NODE_OPTIONS).size());
+            if (entry.actual()) {
+                actual += statements;
+            } else {
+                estimated += statements;
             }
         }
-        String text = NLS.bind(actual
-            ? statements == 1 ? EditorMessages.editor_plan_header_actual_one : EditorMessages.editor_plan_header_actual_many
-            : statements == 1 ? EditorMessages.editor_plan_header_estimated_one : EditorMessages.editor_plan_header_estimated_many, statements);
+        // Both kinds: a script with EXPLAIN and EXPLAIN ANALYZE statements
+        StringJoiner kinds = new StringJoiner(", "); //$NON-NLS-1$
+        if (actual > 0) {
+            kinds.add(NLS.bind(actual == 1
+                ? EditorMessages.editor_plan_header_actual_one : EditorMessages.editor_plan_header_actual_many, actual));
+        }
+        if (estimated > 0) {
+            kinds.add(NLS.bind(estimated == 1
+                ? EditorMessages.editor_plan_header_estimated_one : EditorMessages.editor_plan_header_estimated_many, estimated));
+        }
+        String text = kinds.toString();
         if (failed > 0) {
             text = NLS.bind(EditorMessages.editor_plan_header_failed, text, failed);
         }

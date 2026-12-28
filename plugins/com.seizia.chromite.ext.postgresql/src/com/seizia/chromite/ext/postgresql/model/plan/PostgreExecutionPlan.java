@@ -87,12 +87,13 @@ import java.util.Set;
  *   보내지 않음 (작업 764, docs/chromite/transactions.md "저장점이 없는 서버")
  * - 2026-12-27 계획이 끝날 때까지 다른 세션의 문장을 기다리게 함. EXPLAIN과 롤백 사이에 사용자가 같은 세션에서 실행한 문장이 함께 롤백됐다
  *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
+ * - 2026-12-28 TEXT 계획의 화살표와 계획이 아닌 줄을 패키지에 엶: {@link PostgreExplainResultReader}도 씀 (작업 1130)
  */
 public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
     private static final Log log = Log.getLog(PostgreExecutionPlan.class);
 
-    private static final String NODE_PREFIX = "->  ";
+    static final String NODE_PREFIX = "->  ";
     private static final String PROP_PREFIX = "  ";
 
     private static final String NO_PLAN_MESSAGE = "The server returned no execution plan";
@@ -104,7 +105,7 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
      * nothing, a NOTIFY that a rule makes, any other utility statement. The XML format writes no Query element for them
      * (nothing, {@code <Notify />}, {@code <Utility-Statement />}).
      */
-    private static final Set<String> NO_PLAN_LINES = Set.of(
+    static final Set<String> NO_PLAN_LINES = Set.of(
         "Query rewrites to nothing",
         "NOTIFY",
         "Utility statements have no plan structure");

@@ -134,6 +134,7 @@ import java.util.function.IntConsumer;
  * - 2026-12-27 결과 표를 저장한 뒤의 되돌리기 스크립트도 같은 링크로 알림 (작업 766)
  * - 2026-12-28 Messages에 밀린 글을 한 번에 넣음({@link TextPaneAppender}): 문장이 많은 스크립트에서 화면이 멈췄다 (작업 1052,
  *   docs/chromite/swing-frontend.md "Results / Messages")
+ * - 2026-12-28 {@link #markPlanUnread}의 점을 직접 친 EXPLAIN의 계획에도 씀. 예상 계획일 수 있어 도구 설명에서 "실제"를 뺌 (작업 1130)
  */
 final class QueryResultsView {
 
@@ -1006,8 +1007,9 @@ final class QueryResultsView {
     }
 
     /**
-     * A run with Include Actual Execution Plan ended: the Execution plan tab gets a dot while it is not in front, as in
-     * SSMS the results stay in front. The dot says whether the plan came or the tab says why it did not.
+     * A run gave the Execution plan tab a plan (Include Actual Execution Plan, a typed EXPLAIN): the tab gets a dot while
+     * it is not in front, as in SSMS the results stay in front. The dot says whether the plan came or the tab says why it
+     * did not.
      */
     void markPlanUnread(boolean planShown) {
         if (tabs.getSelectedComponent() != planComponent) {

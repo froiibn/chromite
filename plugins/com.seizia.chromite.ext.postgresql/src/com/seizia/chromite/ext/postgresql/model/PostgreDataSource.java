@@ -30,6 +30,7 @@ import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerType;
 import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreJdbcFactory;
 import com.seizia.chromite.ext.postgresql.model.net.PostgreSSLClientKeyManager;
+import com.seizia.chromite.ext.postgresql.model.plan.PostgreExplainResultReader;
 import com.seizia.chromite.ext.postgresql.model.plan.PostgreQueryPlaner;
 import com.seizia.chromite.ext.postgresql.model.session.PostgreSessionManager;
 import com.seizia.chromite.model.*;
@@ -51,6 +52,7 @@ import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLState;
+import com.seizia.chromite.model.sql.exec.SQLPlanResultReader;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.cache.SimpleObjectCache;
 import com.seizia.chromite.registry.timezone.TimezoneRegistry;
@@ -93,6 +95,7 @@ import java.util.regex.Pattern;
  *   자동 커밋으로 풀리지 않으므로 넣지 않는다(앱 변경 #268, docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
  * - 2026-12-26 {@link #getResultReading}: 커서로 읽는 결과만 취소를 미룬다 (작업 746, docs/chromite/transactions.md
  *   "다른 세션이 결과를 읽는 동안")
+ * - 2026-12-28 직접 친 EXPLAIN의 결과에서 계획을 읽는 어댑터({@link PostgreExplainResultReader}) (작업 1130)
  */
 public class PostgreDataSource extends JDBCDataSource implements DBSInstanceContainer, DBPAdaptable,
     DBPObjectStatisticsCollector {
@@ -785,6 +788,8 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
             return adapter.cast(new PostgreSessionManager(this));
         } else if (adapter == DBCQueryPlanner.class) {
             return adapter.cast(new PostgreQueryPlaner(this));
+        } else if (adapter == SQLPlanResultReader.class) {
+            return adapter.cast(new PostgreExplainResultReader(this));
         } else if (adapter == DBSDataBulkLoader.class) {
             if (getServerType().supportsCopyFromStdIn()) {
                 return adapter.cast(new PostgreCopyLoader(this));
