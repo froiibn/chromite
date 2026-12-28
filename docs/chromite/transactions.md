@@ -3064,6 +3064,67 @@ FROM의 테이블 값 함수는 문장의 글로 알아보므로 이 읽기와 �
 - Azure Synapse, Babelfish, Fabric은 서버가 없어 확인하지 못했다. 서버가 `SET LOCK_TIMEOUT`을 거절하면 전처럼 한도 없이 기다린다.
 - 회귀 테스트는 실행하지 않았다.
 
+### 첫 질의 전의 트랜잭션 (2026-12-29, 작업 1139, `chromite/task-1139-first-query`)
+
+#### 문제
+
+26.5.0까지 PostgreSQL 쿼리 창에서 `BEGIN` 뒤의 `SET TRANSACTION ISOLATION LEVEL …`이 "must be called before any query"(25001)로 거절되고 트랜잭션이 중단되었다. psql에서는 된다.
+수동 커밋에서는 첫 `SET TRANSACTION`은 되고 두 번째가 같은 오류로 끝났다. Chromite Agent의 `runSql`과 `runScript`도 같았다.
+`BEGIN ISOLATION LEVEL REPEATABLE READ` 뒤에 다른 세션이 커밋한 행은 창의 첫 질의에 보이지 않았다. psql에서는 보인다.
+
+원인은 앱의 읽기다. PostgreSQL은 앱이 보낸 `SELECT`도 트랜잭션의 첫 질의로 세고 스냅숏을 잡는다. 저장점으로 되돌려도 그대로다. 사용자의 문장이 끝날 때마다 앱이 보낸 것은 다음과 같다.
+
+| 보낸 것 | 무엇을 위해 | 지금 (첫 질의 전) |
+|---|---|---|
+| `pg_settings`의 `reset_val` | 세션이 시작할 때의 `search_path` | 세션을 열 때 한 번만 읽음 |
+| `SELECT current_schema(),session_user` | 창이 보이는 기본 스키마 | 보내지 않음. `search_path`·역할을 바꾸는 `SET`·`RESET` 뒤에만 `SHOW`로 읽음 |
+| 저장점 안의 `pg_locks`·`pg_cursors` 질의 | 트랜잭션이 무엇을 쥐고 있나(상태 줄, 닫기 질문, 유휴 감시, Agent) | 보내지 않음. 보낸 문장에서 안 것으로 답함 |
+
+Agent가 호출마다 읽는 `SHOW search_path`는 스냅숏을 잡지 않아 그대로 둔다.
+
+첫 번째 읽기는 `statement_timeout`이 아주 짧은 세션에서 시간 초과로 끊겨 사용자의 트랜잭션을 중단시키기도 했다. 앱의 읽기라 창은 아무 말도 하지 않았고, 뒤의 `COMMIT`이 롤백이 되었다.
+
+#### 규칙
+
+`JDBCTransactionStart`(드라이버 연결마다 하나)가 "아직 질의를 실행하지 않은 트랜잭션"과 그것이 쥔 것을 기억한다. 그동안 `JDBCTransactionProbe.probe`는 묻지 않고 그 답을 준다.
+
+- **트랜잭션이 없다는 말은 하지 않는다.** 그것은 전처럼 드라이버의 프로토콜 상태(`IDLE`)만 말한다. 중단된 트랜잭션(`FAILED`)도 전과 같다.
+- **시작**: 앱이 아는 문장 하나가 프로토콜 상태를 `IDLE`에서 `OPEN`으로 바꾼 때만. 드라이버가 첫 문장 앞에 `BEGIN`을 보내는 수동 커밋도 같다. 이미 열려 있던 트랜잭션은 모르는 것이라 묻는다.
+- **아는 문장**(`PostgreDialect.readBeforeFirstQuery`): 서버가 스냅숏 없이 실행하는 `BEGIN`, `START TRANSACTION`, `SET`, `RESET`, `SHOW`, `SAVEPOINT`, `RELEASE`, `LOCK`, `LISTEN`, `UNLISTEN`, `NOTIFY`. 한 글에 문장이 하나일 때만이다.
+  `BEGIN`·`START TRANSACTION`·`SET TRANSACTION`은 "명시적으로 시작함", `LOCK`은 "잠금"으로 답하므로 창 닫기와 연결 끊기는 전처럼 묻는다.
+- **끝**: 그 밖의 모든 문장, 오류, 저장점까지의 롤백, 커밋과 롤백, 커밋 방식 바꾸기, 다시 연결(새 연결이다), 그리고 문장의 층을 거치지 않는 것(드라이버의 메타데이터 호출, 매개변수 형식 묻기, `COPY`, Agent의 읽기 도구).
+  끝난 뒤에는 전처럼 서버에 묻는다. 한 연결에 두 문장이 겹쳐 보내지면 둘 다 모르는 것으로 센다.
+- **PostgreSQL 자신(Timescale, Google Cloud SQL 포함)만** 한다. 같은 방언을 쓰는 다른 서버는 전에도 상태를 묻지 않았고, 어떤 명령이 스냅숏을 잡는지 확인하지 못했다.
+
+첫 질의 뒤에 남은 `SELECT current_schema(),session_user`는 저장점 안에서 보낸다. 실패해도 사용자의 트랜잭션은 중단되지 않는다.
+
+#### 확인한 결과 (PostgreSQL 17, 시험 서버, 스크래치 작업 공간, 서버로 가는 문장을 기록함)
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `BEGIN`, `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`(한 번에, 따로) | 25001, 중단됨 | 됨, `serializable` |
+| 이어서 `SET TRANSACTION READ ONLY, DEFERRABLE` | 중단됨 | 됨 |
+| 수동 커밋에서 `SET TRANSACTION` 두 번, `SET` 뒤의 `SET TRANSACTION` | 두 번째가 25001 | 됨 |
+| `BEGIN ISOLATION LEVEL REPEATABLE READ`(또는 수동 커밋의 `SET TRANSACTION`), 다른 세션이 1행을 커밋, 첫 `count(*)` | 0 | 1 |
+| 다른 세션이 내보낸 스냅숏으로 `SET TRANSACTION SNAPSHOT`, 그 세션 뒤에 커밋된 행 | 25001 | 됨, 그 행은 보이지 않음 |
+| `BEGIN`, `SET LOCAL search_path`, `SET TRANSACTION …` | 25001 | 됨. 창은 바꾼 스키마를 보임 |
+| Agent의 `runSql` 여러 번, `runScript` 한 번으로 같은 순서(자동 커밋, `runSql`은 수동 커밋도) | 25001 | 됨. 결과는 트랜잭션이 열려 있다고 말함 |
+| `BEGIN`, `INSERT`, `SET LOCAL statement_timeout = 1`, `COMMIT` | 말없이 중단, 저장되지 않음 | 저장됨 |
+| `BEGIN`, `LOCK TABLE` 뒤 상태 줄, 유휴 알림, 창 닫기, 연결 끊기 | 열린 트랜잭션, 알림, 물음(창 닫기는 재지 않음) | 같음, 창 닫기도 물음 |
+| 단일 연결에서 `BEGIN` 뒤 Object Explorer가 테이블을 읽음 | 재지 않음 | 그 뒤는 서버에 묻고, `SET TRANSACTION … DEFERRABLE`은 25001 |
+| `BEGIN` 뒤 연결이 끊김 | 재지 않음 | 새 세션은 트랜잭션 없음, 다시 `BEGIN`과 `SET TRANSACTION`이 됨 |
+
+수동 커밋에서 `SET TRANSACTION`만 실행한 창의 상태 줄은 "조회 트랜잭션 · 스냅숏 유지"에서 "열린 트랜잭션"으로 바뀌었고, 창을 닫으면 묻는다. 전에 보이던 스냅숏은 앱의 질의가 잡은 것이었다.
+
+#### 한계
+
+- 단일 연결에서는 Object Explorer, 자동완성, 디자이너, DDL 탭의 읽기도 사용자의 트랜잭션에서 돈다. `BEGIN`과 첫 질의 사이에 읽으면 그것이 첫 질의가 된다.
+- 첫 질의 전에 `search_path`를 바꾸면 창은 경로에서 존재하는 첫 스키마를 보인다. 사용 권한이 없는 스키마면 첫 질의 뒤에 바로잡힌다. 스키마 목록을 아직 읽지 않았으면 전의 스키마를 보인다.
+- 한 글에 문장이 여럿이거나 문자열에 `;`가 든 `SET`처럼 앱이 확신하지 못하는 글 뒤에는 전처럼 서버에 묻는다. 그것이 첫 질의가 된다.
+- Agent의 호출이 `search_path`를 바꾸면(`SET LOCAL`도) 앱은 다음 호출 전에 되돌린다([ai-agent.md](ai-agent.md) "호출이 시작하는 DB와 스키마"). 그 문장이 첫 질의라서 다음 호출의 `SET TRANSACTION ISOLATION LEVEL`은 거절된다. `runScript` 한 번에 함께 보내면 된다.
+- 서버의 설정 파일이나 역할의 기본 `search_path`가 바뀌면 이미 열린 세션은 다시 연결할 때까지 전의 시작 경로를 쓴다.
+- `COPY`와 매개변수 형식 묻기가 기억을 지우는 것은 코드로만 확인했다. 다른 PostgreSQL 계열 서버는 없어 확인하지 못했다.
+
 ## 기록과 서버가 다를 때 (2026-12-08, 앱 변경 287·289·302·305·306, `chromite/transaction-record-follows-server`)
 
 앱은 연결의 트랜잭션을 두 곳에 둔다. 쿼리 관리자 기록(`QMMConnectionInfo`·`QMMTransactionInfo`: 트랜잭션 로그의 행, `QMUtils.isTransactionActive`)은 앱이
@@ -3681,3 +3742,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   영향받을 수 있는 기능: SQL Server에서 트랜잭션이 열려 있는 동안의 Object Explorer·개체 창·자동완성 읽기, 결과의 편집, 테이블 복사와 가져오기의 대상 만들기.
 - 2026-12-29 MySQL과 MariaDB에서 문장, 프로시저, 초기 SQL이 바꾼 커밋 방식을 창이 따름(작업 1188, `chromite/task-1188-mysql-commit-mode`, "MySQL이 알리는 커밋 방식"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB와 같은 드라이버를 쓰는 DB의 커밋 방식 표시와 전환, 트랜잭션 상태와 닫기·끊기의 질문, 스마트 커밋, SQL 스크립트 작업, Chromite Agent의 호출.
+- 2026-12-29 PostgreSQL에서 `BEGIN` 뒤의 `SET TRANSACTION`이 거절되지 않고, 스냅숏을 사용자의 첫 질의가 잡음(작업 1139, `chromite/task-1139-first-query`, "첫 질의 전의 트랜잭션"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL 쿼리 창의 기본 스키마 표시와 열린 트랜잭션 표시, 창 닫기·연결 끊기의 질문, 유휴 트랜잭션 알림, Chromite Agent의 `transactionOpen`, 모든 DB의 문장 실행과 커밋·롤백(기억을 지우는 자리).

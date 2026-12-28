@@ -52,6 +52,10 @@ import java.util.regex.Pattern;
 
 /**
  * PostgreServerRedshift
+ *
+ * 변경 이력:
+ * - 2026-12-29 {@link #isStartSearchPathQuery}: 이 서버의 질의는 세션의 지금 경로라 매번 읽음 (작업 1139,
+ *   docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public class PostgreServerRedshift extends PostgreServerExtensionBase implements DBPErrorAssistant {
 
@@ -295,6 +299,11 @@ public class PostgreServerRedshift extends PostgreServerExtensionBase implements
     @Override
     public String getSearchPathQuery() {
         return "SHOW search_path";
+    }
+
+    @Override
+    public boolean isStartSearchPathQuery() {
+        return false;
     }
 
     @Override

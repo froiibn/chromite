@@ -42,6 +42,8 @@ import java.util.List;
  * - 2026-12-20 Chromite: the mocked database has its schema list ({@code schemaCache}): the context reads the current schema
  *   from that list, also one created after the list was read (app change #79), and finds the default schema there by name
  *   (app change #170) (task 608, docs/chromite/swing-sql-editor-session-ui.md).
+ * - 2026-12-29 Chromite: the mocked session belongs to the context, as a real one does: the read of the defaults asks it
+ *   whether an error would abort the transaction (task 1139, docs/chromite/transactions.md).
  */
 public class PostgreExecutionContextTest extends ChromiteUnitTest {
     @Mock
@@ -90,6 +92,7 @@ public class PostgreExecutionContextTest extends ChromiteUnitTest {
         context = Mockito.spy(new PostgreExecutionContext(database, "Context defaults test"));
         Mockito.doReturn(session).when(context).openSession(
             ArgumentMatchers.eq(monitor), ArgumentMatchers.eq(DBCExecutionPurpose.META), ArgumentMatchers.anyString());
+        Mockito.when(session.getExecutionContext()).thenReturn(context);
     }
 
     @Test

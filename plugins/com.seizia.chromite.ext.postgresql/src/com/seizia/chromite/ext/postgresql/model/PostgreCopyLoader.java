@@ -28,6 +28,7 @@ import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSDataBulkLoader;
 import com.seizia.chromite.model.struct.DBSDataContainer;
@@ -72,6 +73,8 @@ import java.util.stream.Collectors;
  *   열을 잃었다 (작업 1063, docs/chromite/swing-data-transfer.md "대량 로드의 열")
  * - 2026-12-28 Chromite: 임시 파일을 끝까지 쓰지 못하면 COPY를 보내지 않고 오류로 끝냄. 파일은 실패하거나 취소해도 닫고 지움
  *   (작업 1096, docs/chromite/swing-data-transfer.md "대량 로드의 오류")
+ * - 2026-12-29 Chromite: COPY가 {@link JDBCTransactionStart}를 지움: 문장의 층을 거치지 않는 쓰기 (작업 1139,
+ *   docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.BulkLoadManager {
 
@@ -227,6 +230,7 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
         try {
             Object rowCount;
             try (Reader csvReader = Files.newBufferedReader(csvFile, StandardCharsets.UTF_8)) {
+                JDBCTransactionStart.forget(((JDBCSession) session).getOriginal());
                 rowCount = copyInMethod.invoke(copyManager, queryText, csvReader, copyBufferSize);
             }
 

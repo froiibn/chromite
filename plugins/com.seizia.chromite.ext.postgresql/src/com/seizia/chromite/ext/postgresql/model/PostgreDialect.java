@@ -38,6 +38,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCSQLDialect;
@@ -68,6 +69,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * PostgreSQL dialect
@@ -124,6 +126,9 @@ import java.util.*;
  *   bytea (task 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
  * - 2026-12-28 Chromite: MySQL YEAR is int2, timestamp refused its values. Oracle SDO_GEOMETRY is text without PostGIS, not
  *   varchar(100) (task 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
+ * - 2026-12-29 Chromite: {@link #readBeforeFirstQuery}: {@link #probeTransaction} and the read of the current schema were the
+ *   first query of the user's transaction, so SET TRANSACTION ISOLATION LEVEL after BEGIN was refused and the snapshot of
+ *   REPEATABLE READ was too early (task 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -155,6 +160,15 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
             + " AND NOT (l.mode IN ('AccessShareLock', 'SIReadLock') AND l.locktype IN ('relation', 'page', 'tuple')))," //$NON-NLS-1$
             + " EXISTS (SELECT 1 FROM pg_catalog.pg_cursors c WHERE c.name !~ '^(C_[0-9]+)?$'" //$NON-NLS-1$
             + " AND c.creation_time >= pg_catalog.transaction_timestamp())"; //$NON-NLS-1$
+    private static final Pattern BEGINNING =
+        Pattern.compile("(?:BEGIN|START\\s+TRANSACTION|SET\\s+TRANSACTION)\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    private static final Pattern LOCKING = Pattern.compile("LOCK\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    private static final Pattern SETTING = Pattern.compile(
+        "(?:SET|RESET|SHOW|SAVEPOINT|RELEASE|LISTEN|UNLISTEN|NOTIFY)\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    // A setting that decides the current schema or user
+    private static final Pattern PLACE_SETTING = Pattern.compile(
+        "^(?:SET|RESET)\\b.*(?:search_path|\\bschema\\b|\\brole\\b|\\bauthorization\\b|\\ball\\b)", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final String PROBE_SAVEPOINT = "chromite_txn_probe"; //$NON-NLS-1$
 
     @NotNull
@@ -312,6 +326,61 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
     private static String readProtocolState(@NotNull Connection connection) throws ReflectiveOperationException {
         Object value = connection.getClass().getMethod("getTransactionState").invoke(connection); //$NON-NLS-1$
         return value == null ? null : value.toString();
+    }
+
+    // PostgreSQL runs these without a snapshot. Any other statement, more than one, and ROLLBACK TO are not judged
+    @Nullable
+    @Override
+    public JDBCTransactionStart.Step readBeforeFirstQuery(@NotNull DBPDataSource dataSource, @NotNull String query) {
+        if (!isPostgreSQLServer(dataSource)) {
+            return null;
+        }
+        String text = getSingleStatement(query);
+        if (text == null) {
+            return null;
+        }
+        if (BEGINNING.matcher(text).lookingAt()) {
+            return new JDBCTransactionStart.Step(EnumSet.of(DBCServerTransaction.Hold.EXPLICIT), false);
+        }
+        if (LOCKING.matcher(text).lookingAt()) {
+            return new JDBCTransactionStart.Step(EnumSet.of(DBCServerTransaction.Hold.LOCKS), false);
+        }
+        if (SETTING.matcher(text).lookingAt()) {
+            return new JDBCTransactionStart.Step(
+                EnumSet.noneOf(DBCServerTransaction.Hold.class), PLACE_SETTING.matcher(text).find());
+        }
+        return null;
+    }
+
+    // The text without the comments before it and the ';' after it; null when it may be more than one statement
+    @Nullable
+    private static String getSingleStatement(@NotNull String query) {
+        String text = query.strip();
+        while (text.endsWith(";")) { //$NON-NLS-1$
+            text = text.substring(0, text.length() - 1).stripTrailing();
+        }
+        if (text.indexOf(';') >= 0) {
+            return null;
+        }
+        while (true) {
+            int end;
+            if (text.startsWith("--")) { //$NON-NLS-1$
+                end = text.indexOf('\n');
+            } else if (text.startsWith("/*")) { //$NON-NLS-1$
+                end = text.indexOf("*/"); //$NON-NLS-1$
+                int nested = text.indexOf("/*", 2); //$NON-NLS-1$
+                if (nested >= 0 && nested < end) {
+                    return null;
+                }
+                end = end < 0 ? end : end + 1;
+            } else {
+                return text;
+            }
+            if (end < 0) {
+                return null;
+            }
+            text = text.substring(end + 1).stripLeading();
+        }
     }
 
     // The answer the protocol state gives by itself; null for OPEN (the locks decide) and anything unknown

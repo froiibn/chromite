@@ -43,6 +43,8 @@ import java.util.Map;
  *   (결함 567, docs/chromite/postgresql-schema-ddl.md "serial로 읽는 열")
  * - 2026-12-26 {@link #supportsMaterializedViewDataChanges}: 구체화된 뷰가 행 변경을 받는지를 서버 형식이 답함
  *   (작업 761, docs/chromite/materialized-view-data-changes.md)
+ * - 2026-12-29 {@link #isStartSearchPathQuery}: 세션이 시작할 때의 경로는 한 번만 읽음 (작업 1139,
+ *   docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public interface PostgreServerExtension {
     @NotNull
@@ -128,6 +130,13 @@ public interface PostgreServerExtension {
     @NotNull
     default String getSearchPathQuery() {
         return "SELECT reset_val FROM pg_settings WHERE name = 'search_path'";
+    }
+
+    /**
+     * Whether {@link #getSearchPathQuery} reads the path the session started with, which one read is enough for.
+     */
+    default boolean isStartSearchPathQuery() {
+        return true;
     }
 
     boolean supportsRelationSizeCalc();

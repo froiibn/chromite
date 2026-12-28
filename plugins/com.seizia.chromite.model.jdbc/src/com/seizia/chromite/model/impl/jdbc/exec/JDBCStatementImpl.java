@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionStart;
 import com.seizia.chromite.model.impl.AbstractStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCResultReading;
@@ -94,6 +95,8 @@ import java.util.List;
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-28 {@link #close}: 문장이 바꾼 커밋 방식을 서버에 물음 (작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  * - 2026-12-28 앱의 목록을 한 번에 받는 DB에서는 메타데이터 읽기의 페치 크기를 두지 않음({@link #setFetchSize}) (작업 1089, docs/chromite/transactions.md)
+ * - 2026-12-29 보내는 문장을 {@link JDBCTransactionStart}에 알림: 첫 질의 전의 트랜잭션을 앱의 질의 없이 앎
+ *   (작업 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -122,6 +125,11 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     // The number and thread of the last such call: a cancel held for one call must not reach a later one
     private volatile int driverCallNumber;
     private volatile Thread driverCallThread;
+    // The running statement, for what the transaction holds before its first query
+    @Nullable
+    private JDBCTransactionStart.Sending transactionStart;
+    // Statements of a batch are not known by the query text
+    private boolean batched;
     // The last execute returned a result set
     private boolean hasResult;
     // The result of the statement itself, not its generated keys or a cursor value
@@ -552,12 +560,17 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         resultOpened();
         // Read after the wait: another session's statement on the connection may have aborted or ended the transaction
         this.startedAborted = isTransactionAborted();
+        this.transactionStart = startSending();
         this.driverCallStarted();
         // Set only inside the tracked call: a session cancel that is being sent never sees this thread
         this.connection.setBlockThread(Thread.currentThread());
     }
 
     protected void afterExecute() {
+        if (transactionStart != null) {
+            transactionStart.ended(executeError == null);
+            transactionStart = null;
+        }
         if (!hasResult) {
             resultClosed();
         }
@@ -594,6 +607,18 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     private boolean isCommitStatement() {
         String queryString = getQueryString();
         return queryString != null && new SQLQuery(connection.getDataSource(), queryString).getType() == SQLQueryType.COMMIT;
+    }
+
+    @Nullable
+    private JDBCTransactionStart.Sending startSending() {
+        try {
+            return JDBCTransactionStart.sending(
+                connection.getDataSource(), connection.getOriginal(), batched ? null : getQueryString());
+        } catch (Throwable e) {
+            // Without its connection the statement fails too
+            log.debug("Can't follow the start of the transaction: " + e.getMessage());
+            return null;
+        }
     }
 
     private boolean isTransactionAborted() {
@@ -1032,6 +1057,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
     @Override
     public void addBatch(String sql) throws SQLException {
+        batched = true;
         getOriginal().addBatch(sql);
     }
 

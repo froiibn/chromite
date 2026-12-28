@@ -54,6 +54,8 @@ import java.sql.SQLFeatureNotSupportedException;
  *   {@code IMPLICIT_TRANSACTIONS})을 서버에 물음 (작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  * - 2026-12-29 {@link #readReportedCommitMode}: MySQL 서버가 답마다 알리는 커밋 방식을 묻지 않고 읽음 (작업 1188,
  *   docs/chromite/transactions.md "MySQL이 알리는 커밋 방식")
+ * - 2026-12-29 {@link #readBeforeFirstQuery}: 첫 질의 전의 트랜잭션에는 묻지 않고 보낸 문장에서 안 것으로 답함({@link JDBCTransactionStart}). 묻는
+ *   질의가 사용자의 첫 질의가 되었다 (작업 1139, docs/chromite/transactions.md "첫 질의 전의 트랜잭션")
  */
 public interface JDBCTransactionProbe {
 
@@ -142,6 +144,18 @@ public interface JDBCTransactionProbe {
     }
 
     /**
+     * What a statement adds to a transaction that has run no query yet, if it runs none itself ({@link JDBCTransactionStart}).
+     * No round trip. Must not throw.
+     *
+     * @param query the whole text sent
+     * @return null when it may run a query, or it is not known
+     */
+    @Nullable
+    default JDBCTransactionStart.Step readBeforeFirstQuery(@NotNull DBPDataSource dataSource, @NotNull String query) {
+        return null;
+    }
+
+    /**
      * {@link #readDriverTransaction} through the data source's dialect, without throwing.
      *
      * @return the answer, or null when the dialect or the driver cannot tell
@@ -187,6 +201,11 @@ public interface JDBCTransactionProbe {
         SQLDialect dialect = dataSource.getSQLDialect();
         if (!(dialect instanceof JDBCTransactionProbe probe)) {
             return null;
+        }
+        JDBCTransactionStart start = JDBCTransactionStart.get(dataSource, connection);
+        if (start != null) {
+            // The question would be the transaction's first query
+            return start.getServerTransaction();
         }
         try {
             return probe.probeTransaction(dataSource, connection);
