@@ -72,6 +72,7 @@ import java.util.stream.Collectors;
  * - 2026-12-27 Chromite: 오래 열린 트랜잭션 알림({@link DBPConnectionType#isAlertLongTransactions})과 분, 세션 한도 알림
  *   ({@link DBPConnectionType#isAlertSessionLimit})과 비율도 같은 방식 (작업 816)
  * - 2026-12-28 Chromite: 디스크 공간 알림({@link DBPConnectionType#isAlertDiskSpace})과 비율도 같은 방식 (작업 816)
+ * - 2026-12-28 Chromite: 복사한 드라이버가 원본의 설정을 받음 (작업 954, docs/chromite/driver-copies.md)
  */
 public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry {
     private static final Log log = Log.getLog(DataSourceProviderRegistry.class);
@@ -382,6 +383,15 @@ public class DataSourceProviderRegistry implements DBPDataSourceProviderRegistry
 
         // Set provider properties to drivers
         dataSourceProviders.forEach(DataSourceProviderDescriptor::setDriverProviderProperties);
+
+        // The copies need the replacements and the provider properties of the drivers they were made from
+        for (DataSourceProviderDescriptor provider : dataSourceProviders) {
+            for (DBPDriver driver : provider.getDrivers()) {
+                if (driver instanceof DriverDescriptor descriptor) {
+                    descriptor.restoreFromSource();
+                }
+            }
+        }
 
         int driverCount = 0;
         int customDriverCount = 0;

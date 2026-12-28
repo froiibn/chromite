@@ -69,6 +69,8 @@ import java.util.stream.Stream;
  * - 2026-12-25 {@link #getNativeClientLocations()}: 사용자가 더한 폴더만 준다. DBeaver 서버에서 내려받던 클라이언트의 정의를 지웠다
  *   (작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  * - 2026-12-25 파일 원본 설정({@code ui.drivers.sources})을 읽던 메서드를 지움(작업 716, docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일")
+ * - 2026-12-28 복사한 드라이버가 원본을 기억하고({@link #getSourceDriverId()}), {@code drivers.xml}에 없는 원본의 설정을 다시 받음
+ *   ({@link #restoreFromSource()}): 다시 시작하면 잃었다(작업 954, docs/chromite/driver-copies.md)
  */
 public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
     private static final Log log = Log.getLog(DriverDescriptor.class);
@@ -94,6 +96,8 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
 
     private final DataSourceProviderDescriptor providerDescriptor;
     private final String id;
+    @Nullable
+    private String sourceDriverId;
     private DBPDataSourceType dataSourceType;
     private String category;
     private final List<String> categories;
@@ -195,6 +199,7 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
         super(providerDescriptor.getPluginId());
         this.providerDescriptor = providerDescriptor;
         this.id = id;
+        this.sourceDriverId = copyFrom == null ? "" : copyFrom.isCustom() ? copyFrom.sourceDriverId : copyFrom.getId();
         this.custom = true;
         this.useURLTemplate = true;
         this.customEndpointInformation = false;
@@ -244,39 +249,25 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
     }
 
     public void applyFrom(@NotNull DriverDescriptor copyFrom) {
+        applySettingsNotStored(copyFrom);
         this.category = copyFrom.category;
         this.name = copyFrom.name;
         this.description = copyFrom.description;
         this.driverClassName = copyFrom.driverClassName;
-        this.driverDefaultHost = copyFrom.driverDefaultHost;
         this.driverDefaultPort = copyFrom.driverDefaultPort;
         this.driverDefaultDatabase = copyFrom.driverDefaultDatabase;
         this.driverDefaultServer = copyFrom.driverDefaultServer;
         this.driverDefaultUser = copyFrom.driverDefaultUser;
         this.sampleURL = copyFrom.sampleURL;
-        this.dialectId = copyFrom.dialectId;
-
-        this.webURL = copyFrom.webURL;
-        this.propertiesWebURL = copyFrom.webURL;
-        this.databaseDocumentationSuffixURL = copyFrom.databaseDocumentationSuffixURL;
         this.embedded = copyFrom.embedded;
         this.propagateDriverProperties = copyFrom.propagateDriverProperties;
-        this.singleConnection = copyFrom.singleConnection;
         this.threadSafe = copyFrom.threadSafe;
-        this.clientRequired = copyFrom.clientRequired;
-        this.supportsDriverProperties = copyFrom.supportsDriverProperties;
         this.anonymousAccess = copyFrom.anonymousAccess;
         this.allowsEmptyPassword = copyFrom.allowsEmptyPassword;
-        this.licenseRequired = copyFrom.licenseRequired;
         this.customDriverLoader = copyFrom.customDriverLoader;
-        this.useURLTemplate = copyFrom.useURLTemplate;
-        this.customEndpointInformation = copyFrom.customEndpointInformation;
         this.instantiable = copyFrom.instantiable;
         this.promoted = copyFrom.promoted;
         this.nativeClientHomes.addAll(copyFrom.nativeClientHomes);
-        for (DriverFileSource fs : copyFrom.fileSources) {
-            this.fileSources.add(new DriverFileSource(fs));
-        }
         for (DBPDriverLibrary library : copyFrom.getDriverLibraries()) {
             if (library instanceof DriverLibraryAbstract dla) {
                 getDriverLibraries().add(dla.copyLibrary(this));
@@ -284,19 +275,107 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
                 getDriverLibraries().add(library);
             }
         }
-        this.mainPropertyDescriptors.addAll(copyFrom.mainPropertyDescriptors);
-        this.providerPropertyDescriptors.addAll(copyFrom.providerPropertyDescriptors);
-
-        this.defaultParameters.putAll(copyFrom.defaultParameters);
         this.customParameters.putAll(copyFrom.customParameters);
-
-        this.defaultConnectionProperties.putAll(copyFrom.defaultConnectionProperties);
         this.customConnectionProperties.putAll(copyFrom.customConnectionProperties);
-        this.configurationTypes.addAll(copyFrom.configurationTypes);
-        this.supportedPageFields.addAll(copyFrom.supportedPageFields);
         this.supportsDistributedMode = copyFrom.supportsDistributedMode;
-        this.notAvailableDriver = copyFrom.notAvailableDriver;
-        this.stub = copyFrom.stub;
+    }
+
+    /**
+     * The settings that only plugin.xml has: the user can't change them and drivers.xml does not store them.
+     */
+    private void applySettingsNotStored(@NotNull DriverDescriptor source) {
+        this.driverDefaultHost = source.driverDefaultHost;
+        this.dialectId = source.dialectId;
+        this.webURL = source.webURL;
+        this.propertiesWebURL = source.propertiesWebURL;
+        this.databaseDocumentationSuffixURL = source.databaseDocumentationSuffixURL;
+        this.singleConnection = source.singleConnection;
+        this.clientRequired = source.clientRequired;
+        this.supportsDriverProperties = source.supportsDriverProperties;
+        this.licenseRequired = source.licenseRequired;
+        this.useURLTemplate = source.useURLTemplate;
+        this.customEndpointInformation = source.customEndpointInformation;
+        this.fileSources.clear();
+        for (DriverFileSource fs : source.fileSources) {
+            this.fileSources.add(new DriverFileSource(fs));
+        }
+        this.mainPropertyDescriptors.clear();
+        this.mainPropertyDescriptors.addAll(source.mainPropertyDescriptors);
+        this.providerPropertyDescriptors.addAll(source.providerPropertyDescriptors);
+        this.defaultParameters.putAll(source.defaultParameters);
+        this.defaultConnectionProperties.putAll(source.defaultConnectionProperties);
+        this.configurationTypes = new HashSet<>(source.configurationTypes);
+        this.supportedPageFields = new HashSet<>(source.supportedPageFields);
+        this.notAvailableDriver = source.notAvailableDriver;
+        this.stub = source.stub;
+    }
+
+    /**
+     * The ID of the built-in driver this one was copied from, also through other copies. Empty if it was not copied, null if
+     * drivers.xml does not say it: an older version wrote the driver.
+     */
+    @Nullable
+    public String getSourceDriverId() {
+        return sourceDriverId;
+    }
+
+    void setSourceDriverId(@Nullable String sourceDriverId) {
+        this.sourceDriverId = sourceDriverId;
+    }
+
+    /**
+     * Gives a copy read from drivers.xml the settings of its source that the file does not store. The file has all others, so
+     * what it leaves out was empty in the copy. Needs all drivers and their replacements.
+     */
+    public void restoreFromSource() {
+        if (!custom) {
+            return;
+        }
+        if (sourceDriverId == null) {
+            DriverDescriptor found = findSourceDriver();
+            sourceDriverId = found == null ? "" : found.getId();
+            if (found != null) {
+                log.info("Driver '" + name + "' (" + getFullId() + ") is taken for a copy of '" + found.getFullId() + "'");
+            }
+        }
+        DriverDescriptor source = getSourceDriver();
+        if (source != null) {
+            applySettingsNotStored(source);
+            this.iconPlain = source.iconPlain;
+            this.iconBig = source.iconBig;
+            makeIconExtensions();
+        } else if (!sourceDriverId.isEmpty()) {
+            log.debug("Driver '" + sourceDriverId + "' not found, the source of the copy '" + getFullId() + "'");
+        }
+    }
+
+    /**
+     * The built-in driver that a copy of an older version was made from, if exactly one has its class and URL.
+     */
+    @Nullable
+    private DriverDescriptor findSourceDriver() {
+        if (CommonUtils.isEmpty(driverClassName)) {
+            return null;
+        }
+        DriverDescriptor found = null;
+        for (DBPDriver driver : providerDescriptor.getDrivers()) {
+            if (driver instanceof DriverDescriptor candidate && !candidate.custom && candidate.replacedBy == null
+                && driverClassName.equals(candidate.origClassName)
+                && CommonUtils.notEmpty(sampleURL).equals(CommonUtils.notEmpty(candidate.origSampleURL))
+            ) {
+                if (found != null) {
+                    return null;
+                }
+                found = candidate;
+            }
+        }
+        return found;
+    }
+
+    @Nullable
+    private DriverDescriptor getSourceDriver() {
+        return !CommonUtils.isEmpty(sourceDriverId)
+            && providerDescriptor.getDriver(sourceDriverId) instanceof DriverDescriptor source && !source.custom ? source : null;
     }
 
     // Predefined driver constructor
@@ -1653,7 +1732,11 @@ public class DriverDescriptor extends AbstractDescriptor implements DBPDriver {
                 return true;
             }
         }
-        return false;
+        if (driverId.equals(sourceDriverId)) {
+            return true;
+        }
+        DriverDescriptor source = getSourceDriver();
+        return source != null && source.matchesId(driverId);
     }
 
     @Override

@@ -50,6 +50,8 @@ import java.util.stream.Collectors;
  *   전에는 이미 있는 라이브러리에만 읽어서, 사용자가 추가한 Maven 아티팩트는 다시 시작하면 이 옵션을 잃었다(docs/chromite/swing-driver-manager.md).
  * - 2026-12-25 드라이버에서 뺀 {@code repo:/} 라이브러리를 같은 파일의 로컬 항목에서도 뺌(작업 714, docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일").
  * - 2026-12-25 저장된 {@code repo:/} 경로를 로컬 경로로 읽음(작업 716, 같은 절).
+ * - 2026-12-28 복사한 드라이버의 원본({@code copyOf})과 원본의 기본값과 같은 연결 속성도 쓰고, 분류({@code categories})를 읽음
+ *   (작업 954, docs/chromite/driver-copies.md).
  */
 public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer {
 
@@ -131,6 +133,10 @@ public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer
                 xml.addAttribute(RegistryConstants.ATTR_CUSTOM_DRIVER_LOADER, driver.isCustomDriverLoader());
             }
             xml.addAttribute(RegistryConstants.ATTR_CUSTOM, driver.isCustom());
+            if (driver.isCustom() && driver.getSourceDriverId() != null) {
+                // Written empty too: without it the driver is one of an older version, whose source is looked for
+                xml.addAttribute(RegistryConstants.ATTR_COPY_OF, driver.getSourceDriverId());
+            }
             if (driver.isEmbedded()) {
                 xml.addAttribute(RegistryConstants.ATTR_EMBEDDED, driver.isEmbedded());
             }
@@ -267,7 +273,10 @@ public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer
 
             // Properties
             for (Map.Entry<String, Object> propEntry : driver.getConnectionProperties().entrySet()) {
-                if (!CommonUtils.equalObjects(propEntry.getValue(), driver.getDefaultConnectionProperties().get(propEntry.getKey()))) {
+                if (driver.isCustom()
+                    || !CommonUtils.equalObjects(propEntry.getValue(), driver.getDefaultConnectionProperties().get(propEntry.getKey()))
+                ) {
+                    // All of a custom driver: one that is not in the file was removed by the user
                     try (XMLBuilder.Element ignored1 = xml.startElement(RegistryConstants.TAG_PROPERTY)) {
                         xml.addAttribute(RegistryConstants.ATTR_NAME, propEntry.getKey());
                         xml.addAttribute(RegistryConstants.ATTR_VALUE, CommonUtils.toString(propEntry.getValue()));
@@ -338,11 +347,20 @@ public class DriverDescriptorSerializerLegacy extends DriverDescriptorSerializer
                     }
                     if (curDriver == null) {
                         curDriver = new DriverDescriptor(curProvider, idAttr);
+                        curDriver.setSourceDriverId(null);
                         curProvider.addDriver(curDriver);
                     } else if (DBWorkbench.isDistributed() || DBWorkbench.getPlatform().getApplication().isMultiuser()) {
                         curDriver.resetDriverInstance();
                     }
 
+                    if (curDriver.isCustom()) {
+                        String sourceDriverId = attributes.getValue(RegistryConstants.ATTR_COPY_OF);
+                        if (sourceDriverId != null) {
+                            curDriver.setSourceDriverId(sourceDriverId);
+                        }
+                        curDriver.setCategories(List.of(
+                            CommonUtils.split(attributes.getValue(RegistryConstants.ATTR_CATEGORIES), ",")));
+                    }
                     if (providedDrivers || curProvider.isDriversManageable()) {
                         String category = attributes.getValue(RegistryConstants.ATTR_CATEGORY);
                         if (!CommonUtils.isEmpty(category)) {
