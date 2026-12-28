@@ -174,6 +174,8 @@ import java.util.regex.Pattern;
  *   읽었다 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
  * - 2026-12-28 대상 테이블을 만들다 오류가 나면 적용한 문장과 남은 문장을 말함. 빈 테이블이 말없이 남았다 (작업 1128,
  *   docs/chromite/swing-data-transfer.md "대상 테이블을 만들다 취소하면")
+ * - 2026-12-28 바이트의 형식을 말하지 않는 글이 이진 열로 가면 거절함({@link #getFileBytes}, {@link #findBinaryColumn}). DB마다 글자나 16진수로
+ *   다르게 읽었다 (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -562,7 +564,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     // An empty cell of a file has no value. Bit strings are numeric to the model, and one of no bits is a value
                     attrValue = null;
                 } else if (attrValue instanceof String text && takesTextBytes(column, targetType)) {
-                    attrValue = getFileBytes(targetType, text);
+                    attrValue = getFileBytes(column, targetType, text);
                 }
                 if (attrValue instanceof RefusedValue) {
                     // For the batch, which can skip the row
@@ -736,21 +738,55 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
      * A binary column whose bytes the value handler takes as they are. The types of FORMED_BINARY_TYPES have a form of their own.
      */
     private static boolean takesTextBytes(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType) {
-        return isBinary(targetType) && !isBinary(column.sourceAttr)
-            && column.targetValueHandler instanceof DBDContentValueHandler
-            && !FORMED_BINARY_TYPES.contains(CommonUtils.notEmpty(targetType.getTypeName()).toLowerCase(Locale.ENGLISH));
+        return !isBinary(column.sourceAttr) && takesBytes(targetType, column.targetValueHandler);
+    }
+
+    private static boolean takesBytes(@NotNull DBSTypedObject type, @Nullable DBDValueHandler valueHandler) {
+        return isBinary(type)
+            && valueHandler instanceof DBDContentValueHandler
+            && !FORMED_BINARY_TYPES.contains(CommonUtils.notEmpty(type.getTypeName()).toLowerCase(Locale.ENGLISH));
     }
 
     /**
-     * @return the bytes, or the text itself when nothing tells what bytes it means: the value handler of the target decides
+     * The binary target column of a column of a file, known before the target is created or emptied.
+     *
+     * @return null if the texts of the source column don't become bytes, or if the type of the new column is not known yet
      */
+    @Nullable
+    public BinaryColumn findBinaryColumn(@NotNull DBRProgressMonitor monitor, @NotNull DBSAttributeBase sourceAttr) throws DBException {
+        DatabaseMappingAttribute mapping = containerMapping == null ? null : containerMapping.getAttributeMapping(sourceAttr);
+        DBSObjectContainer container = settings == null ? null : settings.getContainer();
+        DBPDataSource dataSource = container == null ? null : container.getDataSource();
+        if (mapping == null || !mapping.getMappingType().isValid() || dataSource == null) {
+            return null;
+        }
+        DBSTypedObject type = mapping.getMappingType() == DatabaseMappingType.existing ? mapping.getTarget()
+            : DBUtils.resolveDataType(monitor, dataSource, SQLUtils.stripColumnTypeModifiers(mapping.getTargetType(dataSource, false)));
+        return type != null && takesBytes(type, DBUtils.findValueHandler(dataSource, type))
+            ? new BinaryColumn(mapping.getTargetName(), type) : null;
+    }
+
+    /**
+     * @param type the column, or the type of a column that is created later
+     */
+    public record BinaryColumn(@NotNull String name, @NotNull DBSTypedObject type) {
+    }
+
     @NotNull
-    private Object getFileBytes(@NotNull DBSTypedObject targetType, @NotNull String text) throws DBCException {
+    private Object getFileBytes(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType, @NotNull String text) throws DBCException {
         BinaryTextFormat format = binaryTextFormat != null || BinaryTextFormat.getMarkedDigits(text) == null
             ? binaryTextFormat
             : BinaryTextFormat.HEX;
         if (format == null) {
-            return text;
+            if (text.isEmpty()) {
+                return text;
+            }
+            // Only where the import could not tell it before the load (DataImporterCSV.checkImport)
+            DBCException error = BinaryTextFormat.getUnmarkedError(rowsExported + 1, column.targetAttr.getTargetName(), targetType, text);
+            if (bulkLoadManager != null) {
+                throw error;
+            }
+            return new RefusedValue(text, error);
         }
         try {
             return format.toBytes(text);

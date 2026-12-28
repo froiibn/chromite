@@ -38,6 +38,18 @@ public interface IStreamDataImporter extends IDataTransferProcessor {
     @NotNull
     List<StreamDataImporterColumnInfo> readColumnsInfo(StreamEntityMapping entityMapping, @NotNull InputStream inputStream) throws DBException;
 
+    /**
+     * Checks the file before the target is created, changed or emptied.
+     *
+     * @throws DBException the file has a value that the target can't take as the settings are
+     */
+    default void checkImport(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull InputStream inputStream,
+        @NotNull IDataTransferConsumer<?, ?> consumer
+    ) throws DBException {
+    }
+
     void runImport(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSource streamDataSource,

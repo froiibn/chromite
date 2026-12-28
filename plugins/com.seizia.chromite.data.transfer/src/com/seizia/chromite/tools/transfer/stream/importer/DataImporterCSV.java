@@ -47,6 +47,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -58,6 +59,8 @@ import java.util.Map;
  *   (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  * - 2026-12-28 Chromite: 이스케이프 문자가 있을 때 끝나지 않는 따옴표의 오류가 그 설정을 가리킴 (작업 1069,
  *   docs/chromite/swing-data-transfer.md "CSV의 역슬래시")
+ * - 2026-12-28 Chromite: 이진 열로 가는 글에 16진수 표시도 설정도 없으면 대상을 만들거나 비우기 전에 거절함({@link #checkImport})
+ *   (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
  */
 public class DataImporterCSV extends StreamImporterAbstract {
     private static final Log log = Log.getLog(DataImporterCSV.class);
@@ -224,6 +227,56 @@ public class DataImporterCSV extends StreamImporterAbstract {
                 continue;
             }
             return line;
+        }
+    }
+
+    /**
+     * A text for a binary column that does not say what bytes it means needs the setting "Binary values". The file is read for
+     * this only if there is such a column and no setting.
+     */
+    @Override
+    public void checkImport(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull InputStream inputStream,
+        @NotNull IDataTransferConsumer<?, ?> consumer
+    ) throws DBException {
+        StreamEntityMapping entityMapping = getSite().getSourceObject();
+        Map<String, Object> properties = getSite().getProcessorProperties();
+        if (!(consumer instanceof DatabaseTransferConsumer target)
+            || BinaryTextFormat.fromId(CommonUtils.toString(properties.get(PROP_BINARY_VALUES))) != null
+        ) {
+            return;
+        }
+        Map<Integer, DatabaseTransferConsumer.BinaryColumn> columns = new LinkedHashMap<>();
+        for (int i = 0; i < entityMapping.getStreamColumns().size(); i++) {
+            DatabaseTransferConsumer.BinaryColumn column = target.findBinaryColumn(monitor, entityMapping.getStreamColumns().get(i));
+            if (column != null) {
+                columns.put(i, column);
+            }
+        }
+        if (columns.isEmpty()) {
+            return;
+        }
+        boolean trimWhitespaces = CommonUtils.getBoolean(properties.get(PROP_TRIM_WHITESPACES), false);
+        String nullValueMark = CommonUtils.toString(properties.get(PROP_NULL_STRING));
+        try (Reader reader = openFileReader(inputStream, entityMapping, properties)) {
+            try (CSVReader csvReader = openCSVReader(reader, properties)) {
+                // The header is row 0
+                long row = getHeaderPosition(properties) == HeaderPosition.none ? 1 : 0;
+                for (String[] line = getNextLine(csvReader); line != null && !monitor.isCanceled(); line = getNextLine(csvReader), row++) {
+                    for (Map.Entry<Integer, DatabaseTransferConsumer.BinaryColumn> column : columns.entrySet()) {
+                        String text = row == 0 || column.getKey() >= line.length ? null : line[column.getKey()];
+                        if (text != null && trimWhitespaces) {
+                            text = text.trim();
+                        }
+                        if (!CommonUtils.isEmpty(text) && !text.equals(nullValueMark) && BinaryTextFormat.getMarkedDigits(text) == null) {
+                            throw BinaryTextFormat.getUnmarkedError(row, column.getValue().name(), column.getValue().type(), text);
+                        }
+                    }
+                }
+            }
+        } catch (IOException e) {
+            throw new DBException(e instanceof ImportFileReader.FormatException ? e.getMessage() : "IO error reading CSV: " + e.getMessage(), e);
         }
     }
 

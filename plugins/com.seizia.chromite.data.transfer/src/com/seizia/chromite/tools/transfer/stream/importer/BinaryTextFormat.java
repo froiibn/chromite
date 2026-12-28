@@ -16,7 +16,12 @@
  */
 package com.seizia.chromite.tools.transfer.stream.importer;
 
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.data.formatters.BinaryFormatterHex;
+import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.tools.transfer.internal.DTMessages;
+import com.seizia.chromite.utils.GeneralUtils;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -27,10 +32,12 @@ import java.util.Base64;
  * How a file writes the values of binary columns: the import setting "Binary values".
  *
  * 설계: 파일의 글이 무슨 바이트인지는 파일만 안다. 대상 DB나 격자의 이진 값 설정으로 정하면 같은 파일이 DB마다 다른 값이 된다. 16진수라고 표시한 글은 설정이
- * 없어도 바이트로 읽는다. Base64와 글은 그 표시와 같은 글자를 가질 수 있으므로("0x61"은 옳은 Base64다) 고르면 그 형식으로만 읽는다.
+ * 없어도 바이트로 읽는다. Base64와 글은 그 표시와 같은 글자를 가질 수 있으므로("0x61"은 옳은 Base64다) 고르면 그 형식으로만 읽는다. 표시도
+ * 설정도 없는 글은 거절한다: 대상 DB마다 글자나 16진수로 다르게 읽는다.
  *
  * 변경 이력:
  * - 2026-12-28 만듦 (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
+ * - 2026-12-28 표시도 설정도 없는 글의 거절({@link #getUnmarkedError}) (같은 작업)
  */
 public enum BinaryTextFormat {
     HEX("hex") {
@@ -59,6 +66,8 @@ public enum BinaryTextFormat {
 
     // The CSV files of PostgreSQL itself (COPY, psql)
     private static final String POSTGRE_MARK = "\\x"; //$NON-NLS-1$
+
+    private static final int MAX_SHOWN_TEXT = 50;
 
     private static final String[][] HEX_MARKS = {
         {"0x", ""}, //$NON-NLS-1$ //$NON-NLS-2$
@@ -95,6 +104,17 @@ public enum BinaryTextFormat {
             }
         }
         return null;
+    }
+
+    /**
+     * The refusal of a text that has no mark while the setting is not set.
+     *
+     * @param row the number of the row in the file, without the header
+     */
+    @NotNull
+    public static DBCException getUnmarkedError(long row, @NotNull String column, @NotNull DBSTypedObject type, @NotNull String text) {
+        return new DBCException(NLS.bind(DTMessages.database_transfer_consumer_binary_text_unmarked, new Object[]{
+            String.valueOf(row), column, type.getTypeName(), GeneralUtils.truncateText(text, MAX_SHOWN_TEXT)}));
     }
 
     /**
