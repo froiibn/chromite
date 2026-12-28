@@ -156,6 +156,7 @@ import java.util.regex.Pattern;
  *   "좁은 마법사의 체크 상자 글")
  * - 2026-12-26 회사 정책이 Chromite Agent를 끄면 그 페이지를 넣지 않음 (작업 739, docs/chromite/company-policy.md)
  * - 2026-12-27 테마 단추 셋은 아이콘 단추의 둥글기로, 그 묶음의 바탕은 컨트롤의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-29 설정 검색이 태그를 지우는 글을 앱의 HTML({@link UiHtml#isOwn})로 한정 (작업 1157, docs/chromite/outside-text.md)
  */
 final class OptionsDialog extends JDialog {
 
@@ -788,7 +789,7 @@ final class OptionsDialog extends JDialog {
      */
     @NotNull
     private static String normalize(@NotNull String text) {
-        if (text.regionMatches(true, 0, "<html>", 0, 6)) { //$NON-NLS-1$
+        if (UiHtml.isOwn(text)) {
             text = HTML_TAG.matcher(text).replaceAll(" ") //$NON-NLS-1$
                 .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
         }

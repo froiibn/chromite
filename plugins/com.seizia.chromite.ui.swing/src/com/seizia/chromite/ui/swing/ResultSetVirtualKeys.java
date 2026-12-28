@@ -71,6 +71,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-grid-navigation.md "가상 키")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ResultSetVirtualKeys {
 
@@ -147,7 +148,8 @@ final class ResultSetVirtualKeys {
         enable.run();
 
         JPanel panel = new JPanel(new BorderLayout(0, 8));
-        JLabel intro = new JLabel(NLS.bind(GridNavMessages.gridnav_vkey_intro, escape(DBUtils.getObjectFullName(entity, DBPEvaluationContext.UI))));
+        JLabel intro = new JLabel(UiHtml.own(
+            NLS.bind(GridNavMessages.gridnav_vkey_intro, escape(DBUtils.getObjectFullName(entity, DBPEvaluationContext.UI)))));
         panel.add(intro, BorderLayout.NORTH);
         JPanel choices = new JPanel(new BorderLayout(0, 4));
         choices.add(allButton, BorderLayout.NORTH);

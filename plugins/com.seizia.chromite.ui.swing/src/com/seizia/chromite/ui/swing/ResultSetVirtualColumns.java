@@ -86,6 +86,7 @@ import java.util.Locale;
  * - 2026-12-21 식 미리 보기 값(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-28 오류를 값으로 두지 않고, 표가 갖고 있지 않은 값을 쓰는 식을 NULL이 아니라 오류로 함. 스택이 넘치는 식은 모델이 먼저 멈춘다
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ResultSetVirtualColumns {
 
@@ -337,11 +338,12 @@ final class ResultSetVirtualColumns {
         insertPanel.add(columnCombo);
         insertPanel.add(insertButton);
         addRow(form, gc, row++, null, insertPanel);
-        addRow(form, gc, row++, null, new JLabel(GridVirtualMessages.gridvirt_column_expression_help));
+        addRow(form, gc, row++, null, new JLabel(UiHtml.own(GridVirtualMessages.gridvirt_column_expression_help)));
         addRow(form, gc, row, GridVirtualMessages.gridvirt_column_preview, previewLabel);
 
         JPanel panel = new JPanel(new BorderLayout(0, 8));
-        panel.add(new JLabel(NLS.bind(GridVirtualMessages.gridvirt_column_intro, escape(DBUtils.getObjectFullName(entity, DBPEvaluationContext.UI)))),
+        panel.add(new JLabel(UiHtml.own(
+            NLS.bind(GridVirtualMessages.gridvirt_column_intro, escape(DBUtils.getObjectFullName(entity, DBPEvaluationContext.UI))))),
             BorderLayout.NORTH);
         panel.add(form, BorderLayout.CENTER);
 

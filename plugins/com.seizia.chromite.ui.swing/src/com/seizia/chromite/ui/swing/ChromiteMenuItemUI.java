@@ -38,6 +38,7 @@ import java.awt.*;
  *
  * 변경 이력:
  * - 2026-12-02 최초 작성 (앱 변경 #222: 메뉴에 "Ctrl+Slash"로 보임, docs/chromite/shortcuts.md "단축키 글자")
+ * - 2026-12-29 항목의 글을 HTML로 읽지 않음: 연결·개체·파일 이름이 들어감 (작업 1157, docs/chromite/outside-text.md)
  */
 public class ChromiteMenuItemUI extends FlatMenuItemUI {
 
@@ -58,6 +59,12 @@ public class ChromiteMenuItemUI extends FlatMenuItemUI {
     }
 
     @Override
+    public void installUI(JComponent c) {
+        UiHtml.disable(c);
+        super.installUI(c);
+    }
+
+    @Override
     protected FlatMenuItemRenderer createRenderer() {
         return new Renderer(menuItem, checkIcon, arrowIcon, acceleratorFont, acceleratorDelimiter);
     }
@@ -69,6 +76,12 @@ public class ChromiteMenuItemUI extends FlatMenuItemUI {
 
         public static ComponentUI createUI(JComponent c) {
             return new CheckBox();
+        }
+
+        @Override
+        public void installUI(JComponent c) {
+            UiHtml.disable(c);
+            super.installUI(c);
         }
 
         @Override
@@ -84,6 +97,12 @@ public class ChromiteMenuItemUI extends FlatMenuItemUI {
 
         public static ComponentUI createUI(JComponent c) {
             return new RadioButton();
+        }
+
+        @Override
+        public void installUI(JComponent c) {
+            UiHtml.disable(c);
+            super.installUI(c);
         }
 
         @Override

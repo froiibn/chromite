@@ -107,6 +107,8 @@ import java.util.Objects;
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
  * - 2026-12-26 저장은 SQL에 표식이 남은 매개변수의 정의를 지우지 않음. 조회 목록을 실행할 DB/스키마에서 읽음(머리말이 비면 창의 것)
  *   (앱 변경 728, docs/chromite/swing-query-library.md "찾기", "조회 목록 읽기")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임. 저장 충돌 안내에 넣는 이름을 이스케이프 (작업 1157,
+ *   docs/chromite/outside-text.md)
  */
 final class QueryLibraryEditor implements SqlEditorExtension {
 
@@ -515,7 +517,8 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         } catch (IOException e) {
             updated = "?"; //$NON-NLS-1$
         }
-        int answer = JOptionPane.showOptionDialog(editor, NLS.bind(ToolsMessages.library_conflict_message, current.getName(), updated),
+        int answer = JOptionPane.showOptionDialog(editor, UiHtml.own(NLS.bind(
+                ToolsMessages.library_conflict_message, CommonUtils.escapeHtml(current.getName()), updated)),
             ToolsMessages.library_conflict_title, JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[2]);
         if (answer == 1) {
             reload(current);

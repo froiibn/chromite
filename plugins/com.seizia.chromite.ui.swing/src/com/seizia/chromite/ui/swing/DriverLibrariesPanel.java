@@ -95,6 +95,7 @@ import java.util.stream.Stream;
  * - 2026-11-08 Maven 아티팩트 추가·편집, 라이브러리 정보(의존성 트리), 로컬 파일 우선 상태 "사용 안 함"
  *   (docs/chromite/swing-driver-manager.md, docs/chromite/drivers.md "로컬 파일 우선")
  * - 2026-12-15 라이브러리 파일 내보내기({@link #exportFiles}, 앱 변경 399, docs/chromite/swing-driver-manager.md "라이브러리 파일 내보내기")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class DriverLibrariesPanel extends JPanel {
 
@@ -689,7 +690,7 @@ final class DriverLibrariesPanel extends JPanel {
                     : UIManager.getColor("Label.disabledForeground"); //$NON-NLS-1$
                 String stateHtml = stateColor == null ? escape(stateText)
                     : "<font color='" + String.format("#%06x", stateColor.getRGB() & 0xffffff) + "'>" + escape(stateText) + "</font>"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                setText("<html>" + escape(name.toString()) + "&nbsp;&nbsp;" + stateHtml + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                setText(UiHtml.own("<html>" + escape(name.toString()) + "&nbsp;&nbsp;" + stateHtml + "</html>")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             } else if (userObject instanceof DriverFileInfo fileInfo) {
                 setIcon(NodeIcons.getIcon(fileInfo.getType() == DBPDriverLibrary.FileType.license ? DBIcon.TYPE_TEXT : DBIcon.JAR));
                 setText(fileInfo.toString());

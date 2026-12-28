@@ -85,6 +85,7 @@ import java.util.stream.Stream;
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-11-17 오른쪽 클릭 메뉴: Rename·Delete는 루트가 아닌 폴더·스크립트에서만 보임({@link ContextMenus}, 앱 변경 #141, docs/chromite/context-menus.md)
  * - 2026-12-15 오른쪽 클릭 메뉴에 Open Containing Folder(스크립트·폴더를 파일 관리자에서 표시, 앱 변경 366, docs/chromite/swing-scripts-explorer.md)
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ScriptsPanel extends JPanel {
 
@@ -658,8 +659,8 @@ final class ScriptsPanel extends JPanel {
                         secondaryText = ScriptsMessages.scripts_tree_link_missing;
                         linkTip = ScriptsMessages.scripts_tip_link_missing;
                     }
-                    setToolTipText("<html>" + CommonUtils.escapeHtml(entry.path.toString()) //$NON-NLS-1$
-                        + (linkTip != null ? "<br>" + CommonUtils.escapeHtml(linkTip) : "") + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    setToolTipText(UiHtml.own("<html>" + CommonUtils.escapeHtml(entry.path.toString()) //$NON-NLS-1$
+                        + (linkTip != null ? "<br>" + CommonUtils.escapeHtml(linkTip) : "") + "</html>")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 }
             } else {
                 // No active project

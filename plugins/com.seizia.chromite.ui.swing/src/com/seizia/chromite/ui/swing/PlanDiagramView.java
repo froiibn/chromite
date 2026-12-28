@@ -71,6 +71,7 @@ import java.util.List;
  *   "아이콘 단추의 접근성 이름")
  * - 2026-12-21 도구 설명의 긴 값(600자)과 너비에 맞춘 노드 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-27 연산자 상자의 둥글기를 10에서 컨트롤의 둥글기(8)로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class PlanDiagramView extends JComponent implements Scrollable, Accessible {
 
@@ -548,7 +549,7 @@ final class PlanDiagramView extends JComponent implements Scrollable, Accessible
         for (String warning : op.warnings) {
             html.append("<br>&#9888; ").append(escape(abbreviate(warning))); //$NON-NLS-1$
         }
-        return html.append("</html>").toString(); //$NON-NLS-1$
+        return UiHtml.own(html.append("</html>").toString()); //$NON-NLS-1$
     }
 
     @NotNull

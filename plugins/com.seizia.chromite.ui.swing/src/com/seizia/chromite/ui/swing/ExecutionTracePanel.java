@@ -84,6 +84,7 @@ import java.util.function.IntFunction;
  * - 2026-12-02 원본의 CRLF만 {@code \n}으로 바꿔 넣음(앱 변경 #223): CR이 문서에 남아 End가 CR 뒤에 섰다. 홀로 있는 CR은 두는데,
  *   서버(SQL Server, PostgreSQL)가 줄로 세지 않아 바꾸면 XE의 줄 번호가 문서의 줄과 어긋난다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-26 시작 대화상자에 연결을 넘김: 연결 이름을 입력하는 줄(그런 연결 유형에서만) (작업 721, docs/chromite/production-protection.md)
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ExecutionTracePanel extends JPanel implements ToolDocument {
 
@@ -810,7 +811,7 @@ final class ExecutionTracePanel extends JPanel implements ToolDocument {
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
             super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
             String text = fullText.apply(table.convertRowIndexToModel(row));
-            setToolTipText(text.isEmpty() ? null : "<html><pre>" + escapeHtml(text) + "</pre></html>"); //$NON-NLS-1$ //$NON-NLS-2$
+            setToolTipText(text.isEmpty() ? null : UiHtml.own("<html><pre>" + escapeHtml(text) + "</pre></html>")); //$NON-NLS-1$ //$NON-NLS-2$
             return this;
         }
 

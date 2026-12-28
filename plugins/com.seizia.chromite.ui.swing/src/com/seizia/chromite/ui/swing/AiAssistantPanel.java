@@ -152,6 +152,7 @@ import java.util.Set;
  * - 2026-12-27 도구 카드의 되돌리기 스크립트 링크({@link Host#openUndoScript}) (작업 767, docs/chromite/undo-script.md "Chromite Agent")
  * - 2026-12-27 쿼리 창의 문장을 묻는 글에서 그 문장의 비밀번호를 가림 (결함 811, docs/chromite/ai-agent.md "문장에 적힌 비밀번호 가리기")
  * - 2026-12-27 플레이북 "성능 점검" (작업 899, docs/chromite/performance-report.md "Agent")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -1672,7 +1673,7 @@ final class AiAssistantPanel extends JPanel {
         if (entry.getLabel() != null) {
             // A playbook: the label; the full prompt is in the tool tip
             JLabel label = new JLabel(entry.getLabel());
-            label.setToolTipText("<html><pre>" + CommonUtils.escapeHtml(entry.getText()) + "</pre></html>"); //$NON-NLS-1$ //$NON-NLS-2$
+            label.setToolTipText(UiHtml.own("<html><pre>" + CommonUtils.escapeHtml(entry.getText()) + "</pre></html>")); //$NON-NLS-1$ //$NON-NLS-2$
             text = label;
         } else {
             // The prompt may hold SQL in a code block ("Ask Chromite Agent"): shown like the answers, with Copy and Open in Query Window

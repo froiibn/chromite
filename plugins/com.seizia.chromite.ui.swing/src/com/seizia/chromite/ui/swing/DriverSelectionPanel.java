@@ -69,6 +69,7 @@ import java.util.stream.Collectors;
  *   (docs/chromite/swing-l10n.md "남은 한국어 문구 정리")
  * - 2026-12-15 {@link DriverRenderer}를 패키지에 공개: JDBC URL로 새 연결의 드라이버 목록이 같은 모양으로 보임(앱 변경 399,
  *   docs/chromite/swing-frontend.md "JDBC URL로 새 연결")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class DriverSelectionPanel extends JPanel {
 
@@ -297,7 +298,7 @@ final class DriverSelectionPanel extends JPanel {
                     Color dimmed = isSelected ? null : UIManager.getColor("Label.disabledForeground"); //$NON-NLS-1$
                     String categoryText = dimmed == null ? escape(category)
                         : "<font color='" + String.format("#%06x", dimmed.getRGB() & 0xffffff) + "'>" + escape(category) + "</font>"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                    setText("<html>" + escape(driver.getName()) + "&nbsp;&nbsp;" + categoryText + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    setText(UiHtml.own("<html>" + escape(driver.getName()) + "&nbsp;&nbsp;" + categoryText + "</html>")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 }
                 setToolTipText(CommonUtils.isEmpty(driver.getDescription()) ? driver.getFullName() : driver.getDescription());
                 setBorder(BorderFactory.createEmptyBorder(3, 4, 3, 4));

@@ -113,6 +113,8 @@ import java.util.Set;
  *   ({@link QueryLibraryGit#isTracked}, 앱 변경 245, docs/chromite/swing-query-library.md "Git 루트")
  * - 2026-12-26 Schedule… 대화상자에 루트가 읽기 전용인지 알림: 정의를 저장하지 않으므로 값 검사가 확인을 막지 않게 함(앱 변경 719)
  * - 2026-12-26 일정을 읽을 수 없는 쿼리에 경고 점과 까닭(보조 글자, 도구 설명)을 보임(결함 725)
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임. 가져오기 충돌 안내에 넣는 이름을 이스케이프 (작업 1157,
+ *   docs/chromite/outside-text.md)
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -1055,8 +1057,9 @@ final class QueryLibraryPanel extends JPanel {
             if (choice == null) {
                 JCheckBox allBox = new JCheckBox(NLS.bind(ToolsMessages.library_import_clash_all, clashes));
                 JPanel message = new JPanel(new BorderLayout(0, 8));
-                message.add(new JLabel(NLS.bind(existingReadOnly ? ToolsMessages.library_import_clash_read_only : ToolsMessages.library_import_clash,
-                    entry.item().getName(), existing)), BorderLayout.CENTER);
+                message.add(new JLabel(UiHtml.own(NLS.bind(
+                    existingReadOnly ? ToolsMessages.library_import_clash_read_only : ToolsMessages.library_import_clash,
+                    CommonUtils.escapeHtml(entry.item().getName()), CommonUtils.escapeHtml(existing.toString())))), BorderLayout.CENTER);
                 if (clashes > 0) {
                     message.add(allBox, BorderLayout.SOUTH);
                 }
@@ -1693,10 +1696,10 @@ final class QueryLibraryPanel extends JPanel {
                 setIcon(conflict || problem != null ? UiIcons.withStatusDot(icon, UiIcons.Status.WARNING)
                     : item.getId() != null && QueryLibraryState.hasAlert(item) ? UiIcons.withStatusDot(icon, UiIcons.Status.ERROR) : icon);
                 String description = item.getDescription();
-                setToolTipText("<html>" + (description != null ? CommonUtils.escapeHtml(description) + "<br>" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                setToolTipText(UiHtml.own("<html>" + (description != null ? CommonUtils.escapeHtml(description) + "<br>" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + CommonUtils.escapeHtml(String.valueOf(item.getFile()))
                     + (conflict ? "<br>" + CommonUtils.escapeHtml(ToolsMessages.library_tree_conflict_tip) : "") //$NON-NLS-1$ //$NON-NLS-2$
-                    + (problem != null ? "<br>" + CommonUtils.escapeHtml(problem) : "") + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + (problem != null ? "<br>" + CommonUtils.escapeHtml(problem) : "") + "</html>")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 if (conflict) {
                     secondaryText = ToolsMessages.library_tree_conflict;
                 } else if (item.getTargetMode() == QueryLibraryItem.TargetMode.CONNECTION) {

@@ -61,6 +61,7 @@ import java.util.function.Supplier;
  * - 2026-11-12 최초 작성 (docs/chromite/text-compare.md)
  * - 2026-11-23 별도 창의 쿼리 창도 목록·켜짐·처음 값·다시 읽기에 넣음, 활성 창은 탭 선택 대신 메인 창의 활성 문서, 고르기 창은 그 창 위에
  *   (앱 변경 #176, docs/chromite/swing-frontend.md "쿼리 창을 별도 창으로")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class TextCompareCommand {
 
@@ -180,8 +181,8 @@ final class TextCompareCommand {
         action.setEnabled(enabled);
         // The reason on its own line below the name (app change #103)
         action.putValue(Action.SHORT_DESCRIPTION, enabled ? null
-            : "<html>" + CommonUtils.escapeHtml(UiIcons.getTipName(action)) + "<br>" //$NON-NLS-1$ //$NON-NLS-2$
-                + CommonUtils.escapeHtml(TextCompareMessages.textcompare_disabled) + "</html>"); //$NON-NLS-1$
+            : UiHtml.own("<html>" + CommonUtils.escapeHtml(UiIcons.getTipName(action)) + "<br>" //$NON-NLS-1$ //$NON-NLS-2$
+                + CommonUtils.escapeHtml(TextCompareMessages.textcompare_disabled) + "</html>")); //$NON-NLS-1$
     }
 
     private void run() {

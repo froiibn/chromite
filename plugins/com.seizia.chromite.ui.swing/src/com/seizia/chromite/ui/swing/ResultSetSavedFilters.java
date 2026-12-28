@@ -83,6 +83,7 @@ import java.util.Objects;
  * - 2026-12-21 메뉴·꼬리표의 필터 글({@link #shorten})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  * - 2026-12-28 저장한 이름(테이블 열)을 결과 열의 이름과 견주어 별칭이 있는 열의 조건이 빠지거나 다른 열에 붙던 것을 고침. 별칭도 저장함
  *   (작업 967, docs/chromite/swing-grid-column-filters.md "별칭이 있는 열")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class ResultSetSavedFilters {
 
@@ -202,7 +203,8 @@ final class ResultSetSavedFilters {
         List<Entry> saved = getSaved(entity);
         JTextField nameField = new JTextField(makeDefaultName(saved), 28);
         JPanel panel = new JPanel(new BorderLayout(0, 8));
-        panel.add(new JLabel(NLS.bind(GridVirtualMessages.gridvirt_filters_save_intro, escape(DBUtils.getObjectFullName(entity, DBPEvaluationContext.UI)))),
+        panel.add(new JLabel(UiHtml.own(
+            NLS.bind(GridVirtualMessages.gridvirt_filters_save_intro, escape(DBUtils.getObjectFullName(entity, DBPEvaluationContext.UI))))),
             BorderLayout.NORTH);
         JPanel nameRow = new JPanel(new BorderLayout(6, 0));
         nameRow.add(new JLabel(GridVirtualMessages.gridvirt_filters_name), BorderLayout.WEST);

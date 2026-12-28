@@ -47,6 +47,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "2단계")
+ * - 2026-12-29 앱의 HTML 글을 {@link UiHtml#own}으로 표시: 표시하지 않은 글은 {@code <html>}로 시작해도 글자 그대로 보임 (작업 1157, docs/chromite/outside-text.md)
  */
 final class QueryLibraryThresholdsDialog extends JDialog {
 
@@ -94,7 +95,7 @@ final class QueryLibraryThresholdsDialog extends JDialog {
         table.getColumnModel().getColumn(0).setPreferredWidth(140);
         table.getColumnModel().getColumn(4).setPreferredWidth(160);
 
-        JLabel help = new JLabel("<html>" + CommonUtils.escapeHtml(AiMessages.ai_thresholds_help).replace("\n", "<br>") + "</html>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        JLabel help = new JLabel(UiHtml.own("<html>" + CommonUtils.escapeHtml(AiMessages.ai_thresholds_help).replace("\n", "<br>") + "</html>")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         help.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
 
         JButton addButton = new JButton(AiMessages.ai_thresholds_add);
