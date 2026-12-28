@@ -92,6 +92,9 @@ import java.util.regex.Pattern;
  *   hour later (task 977, docs/chromite/date-input.md "순간을 담는 열").
  * - 2026-12-28 Chromite: the SQL literal of an instant has all digits and its offset as +09:00. It was the display text, cut to
  *   milliseconds and refused by H2. One before 1582 is bound as it is: H2 stored another day (task 977, the same section).
+ * - 2026-12-28 Chromite: every value with an offset that goes into a TIMESTAMP column becomes the Timestamp of its instant, not
+ *   only a typed one: a bulk load wrote the display text, without microseconds. A value that is read stays as the driver gives it
+ *   (task 977, docs/chromite/date-input.md "파일과 글 열의 글").
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -144,9 +147,9 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                 default -> getTimestampValue(value);
             };
         }
-        if (object instanceof String && value instanceof OffsetDateTime dateTime && type.getTypeID() == Types.TIMESTAMP) {
-            // Typed: the column has the value of the driver, not an offset
-            return DateTimeDataFormatter.toTimestamp(dateTime);
+        if (hasOffset(value) && type.getTypeID() == Types.TIMESTAMP) {
+            // The column has the value of the driver, not an offset
+            return getTimestampValue(value);
         }
         if (!validateValue && value instanceof String text && type.getTypeID() == Types.TIMESTAMP) {
             // A time of day that the source keeps as text (MariaDB TIME, which may exceed 24 hours) going to a
@@ -187,7 +190,9 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                         yield readMovedTime(dbResults, type, index + 1, dbResults.getDate(index + 1));
                     }
                     default -> {
-                        Object value = getValueFromObject(session, type, dbResults.getObject(index + 1), false, false);
+                        Object object = dbResults.getObject(index + 1);
+                        // The cell shows the offset, also in a column that the driver calls a TIMESTAMP
+                        Object value = hasOffset(object) ? object : getValueFromObject(session, type, object, false, false);
                         yield readMovedTime(dbResults, type, index + 1, value);
                     }
                 };
@@ -226,6 +231,10 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             }
             throw new DBCException(e, session.getExecutionContext());
         }
+    }
+
+    private static boolean hasOffset(@Nullable Object value) {
+        return value instanceof OffsetDateTime || value instanceof ZonedDateTime;
     }
 
     /**

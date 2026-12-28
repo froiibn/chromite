@@ -29,12 +29,15 @@ import com.seizia.chromite.model.data.DBDBitStringValueHandler;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentValueHandler;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
+import com.seizia.chromite.model.data.DBDInstantValueHandler;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
+import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.RefusedValue;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.struct.AbstractAttribute;
 import com.seizia.chromite.model.meta.DBSerializable;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -70,6 +73,9 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -164,6 +170,8 @@ import java.util.regex.Pattern;
  *   값이 되었다 (작업 1007, docs/chromite/swing-data-transfer.md "가져온 이진 값")
  * - 2026-12-28 비트 형식이 바탕인 도메인도 비트 열로 봄({@link #isBitString}). '1010'이 '10'이 되었다 (작업 1105,
  *   docs/chromite/swing-data-transfer.md "비트 형식이 바탕인 도메인")
+ * - 2026-12-28 파일과 글 열의 시간대 없는 시각을 순간을 담는 열에 넣을 때 앱이 순간을 정함({@link #getInstant}). SQL Server는 +00:00으로
+ *   읽었다 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -241,6 +249,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         public int targetIndex = -1;
         public IDataTransferAttributeTransformer valueTransformer;
         public Map<String, Object> valueTransformerProperties;
+        // Of a text without an offset, null if the target takes it as it is
+        @Nullable
+        public ZoneId textZone;
 
         private final boolean sourceBits;
 
@@ -420,6 +431,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             }
             columnMapping.sourceValueHandler = columnMapping.sourceAttr.getValueHandler();
             columnMapping.targetValueHandler = DBUtils.findValueHandler(targetContext.getDataSource(), targetAttr);
+            if (columnMapping.targetValueHandler instanceof DBDInstantValueHandler handler) {
+                columnMapping.textZone = handler.getTextZone(targetAttr, null);
+            }
             columnMapping.targetIndex = targetAttributes.size();
 
             columnMappings[i] = columnMapping;
@@ -534,6 +548,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     }
                 }
                 attrValue = checkDateText(column, targetType, attrValue);
+                if (column.textZone != null) {
+                    attrValue = getInstant(column, targetType, attrValue, session.getDataSource() instanceof StreamDataSource);
+                }
                 if (!(session.getDataSource() instanceof StreamDataSource)) {
                     attrValue = getTextBytes(column, targetType, attrValue);
                 } else if (targetType.getDataKind() == DBPDataKind.NUMERIC && "".equals(attrValue)) { //$NON-NLS-1$
@@ -649,6 +666,36 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw DBValueFormatting.getNotBoundError(result, targetType);
         }
         return result;
+    }
+
+    /**
+     * The instant of a time without an offset, for a column of instants. The servers read such a text in different zones.
+     *
+     * @param file whether a LocalDateTime is the text of a file, not the value of a column without a zone
+     * @return the value itself if it is no such time
+     */
+    @Nullable
+    private Object getInstant(
+        @NotNull ColumnMapping column,
+        @NotNull DBSTypedObject targetType,
+        @Nullable Object value,
+        boolean file
+    ) throws DBCException {
+        LocalDateTime wallTime = value instanceof String text ? InstantReader.readWallTime(text)
+            : file && value instanceof LocalDateTime dateTime ? dateTime : null;
+        if (wallTime == null) {
+            return value;
+        }
+        OffsetDateTime instant = ((DBDInstantValueHandler) column.targetValueHandler).toInstant(wallTime, column.textZone);
+        if (instant != null) {
+            return instant;
+        }
+        String text = DateTimeDataFormatter.toText(value);
+        DBCException error = InstantReader.getMissingTimeError(text, targetType, column.textZone);
+        if (bulkLoadManager != null) {
+            throw error;
+        }
+        return new RefusedValue(text, error);
     }
 
     /**

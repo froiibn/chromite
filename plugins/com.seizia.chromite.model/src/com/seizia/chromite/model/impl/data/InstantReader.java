@@ -18,8 +18,10 @@ package com.seizia.chromite.model.impl.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDataFormatter;
+import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
@@ -57,6 +59,8 @@ import java.util.regex.Pattern;
  */
 public final class InstantReader {
 
+    private static final Log log = Log.getLog(InstantReader.class);
+
     // Not a DateTimePattern: that one leaves a time that java.util.Date does not have to the server
     private static final DateTimeFormatter SERVER_FORMAT = new DateTimeFormatterBuilder()
         .appendValue(ChronoField.YEAR, 4)
@@ -85,12 +89,26 @@ public final class InstantReader {
     }
 
     /**
+     * The time zone in which the options show timestamps, null if they are shown in the app's zone.
+     */
+    @Nullable
+    public static ZoneId getOptionsZone(@NotNull DBDFormatSettings settings) {
+        try {
+            return settings.getDataFormatterProfile().createFormatter(DBDDataFormatter.TYPE_NAME_TIMESTAMP, null)
+                instanceof DateTimeDataFormatter formatter ? formatter.getZone() : null;
+        } catch (Exception e) {
+            log.error("Can't read the time zone of timestamps", e);
+            return null;
+        }
+    }
+
+    /**
      * Reads a date, or a date and time with a space or a T between them. A date alone is its start.
      *
      * @return null if the text is anything else, such as a time with an offset or infinity
      */
     @Nullable
-    static LocalDateTime readWallTime(@NotNull String text) {
+    public static LocalDateTime readWallTime(@NotNull String text) {
         String serverText = ISO_SEPARATOR.matcher(text.strip()).replaceFirst(" ");
         ParsePosition position = new ParsePosition(0);
         // Asked for every value of a file, and most exceptions of parse would tell of another form
@@ -179,7 +197,7 @@ public final class InstantReader {
      * The refusal of a time for which {@link #toInstant} has no instant.
      */
     @NotNull
-    private static DBCException getMissingTimeError(@NotNull String text, @NotNull DBSTypedObject type, @NotNull ZoneId zone) {
+    public static DBCException getMissingTimeError(@NotNull String text, @NotNull DBSTypedObject type, @NotNull ZoneId zone) {
         return new DBCException(DBValueFormatting.getNotBoundError(text, type).getMessage() + ": " + zone + " has no such time");
     }
 }

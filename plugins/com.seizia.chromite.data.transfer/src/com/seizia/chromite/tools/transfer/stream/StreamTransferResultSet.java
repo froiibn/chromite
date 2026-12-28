@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDValueMeta;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.data.DateTimeCustomValueHandler;
+import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.data.formatters.DateTimePattern;
 import com.seizia.chromite.model.impl.local.LocalResultSetColumn;
@@ -35,13 +36,16 @@ import java.sql.Timestamp;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalQueries;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -56,6 +60,10 @@ import java.util.stream.Collectors;
  * - 2026-12-28 java.util.Date에 없는 시각(서머타임이 건너뛴 02:30)을 LocalDateTime으로 넘김. 한 시간 뒤의 시각으로 들어갔다
  *   (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 시간대가 있는 형식으로 읽은 시각의 소수 자리를 모두 넘김. 밀리초 아래가 버려졌다 (작업 974, docs/chromite/date-input.md)
+ * - 2026-12-28 순간을 담는 열의 시각은 파일에 적힌 그대로 넘김({@link #setWallTimeColumn}): 시간대는 소비자가 정한다 (작업 977,
+ *   docs/chromite/date-input.md "순간을 담는 열")
+ * - 2026-12-28 가져오기 설정의 시간대를 파일에 적힌 시각의 시간대로 읽음. 앱의 시간대에서 그 시간대로, 거꾸로 옮겼다 (작업 977, 같은 문서
+ *   "파일의 시간대")
  */
 public class StreamTransferResultSet implements DBCResultSet {
 
@@ -69,7 +77,9 @@ public class StreamTransferResultSet implements DBCResultSet {
     private Object[] streamRow;
     private final List<StreamDataImporterColumnInfo> attributeMappings;
     private DateTimePattern dateTimeFormat;
-    private ZoneId dateTimeZoneId;
+    // Of the times without an offset in the file, null if not told
+    private ZoneId fileZone;
+    private final Set<StreamDataImporterColumnInfo> wallTimeColumns = new HashSet<>();
 
     public StreamTransferResultSet(@NotNull DBCSession session, @NotNull DBCStatement statement, @NotNull StreamEntityMapping entityMapping) {
         this.session = session;
@@ -106,22 +116,34 @@ public class StreamTransferResultSet implements DBCResultSet {
         StreamDataImporterColumnInfo attr = this.attributeMappings.get(index);
 
         Object value = streamRow[index];
-        if (value != null && dateTimeFormat != null && attr.getDataKind() == DBPDataKind.DATETIME && !(value instanceof Date)) {
+        if (value != null && (dateTimeFormat != null || fileZone != null)
+            && attr.getDataKind() == DBPDataKind.DATETIME && !(value instanceof Date)
+        ) {
             // Convert string to timestamp
             String strValue = CommonUtils.toString(value);
             if (CommonUtils.isEmptyTrimmed(strValue)) {
                 return null;
             }
-            try {
-                TemporalAccessor ta = dateTimeFormat.parse(strValue, temporal -> temporal);
-                Timestamp zonedTimestamp = toZonedTimestamp(ta);
-                value = zonedTimestamp != null ? zonedTimestamp : toLocalTimestamp(ta);
-            } catch (Exception e) {
-                if (dateTimeFormat.isConfusable(strValue)) {
-                    return new DateTimeCustomValueHandler.RefusedText(strValue);
+            boolean wallTime = wallTimeColumns.contains(attr);
+            if (dateTimeFormat != null) {
+                try {
+                    TemporalAccessor ta = dateTimeFormat.parse(strValue, temporal -> temporal);
+                    Timestamp zonedTimestamp = toZonedTimestamp(ta);
+                    return zonedTimestamp != null ? zonedTimestamp : toLocalTimestamp(ta, strValue, wallTime);
+                } catch (Exception e) {
+                    if (dateTimeFormat.isConfusable(strValue)) {
+                        return new DateTimeCustomValueHandler.RefusedText(strValue);
+                    }
+                    // Can't parse. Ignore format then
+                    log.debug("Error parsing datetime string: " + e.getMessage());
                 }
-                // Can't parse. Ignore format then
-                log.debug("Error parsing datetime string: " + e.getMessage());
+            }
+            if (fileZone != null && !wallTime && strValue.indexOf(':') >= 0) {
+                // The server would read the time as one without a zone. A date alone stays the same day
+                LocalDateTime dateTime = InstantReader.readWallTime(strValue);
+                if (dateTime != null) {
+                    return toFileInstant(dateTime, strValue);
+                }
             }
         }
 
@@ -147,27 +169,35 @@ public class StreamTransferResultSet implements DBCResultSet {
     }
 
     /**
-     * @return a Timestamp, or a LocalDateTime for a time that java.util.Date does not have
+     * @param wallTime whether the consumer needs the time as it is in the file
+     * @return a Timestamp, a LocalDateTime for a time that java.util.Date does not have, or the text to refuse
      */
     @NotNull
-    private Object toLocalTimestamp(@NotNull TemporalAccessor ta) {
+    private Object toLocalTimestamp(@NotNull TemporalAccessor ta, @NotNull String text, boolean wallTime) {
         if (!ta.isSupported(ChronoField.NANO_OF_SECOND)) {
             log.debug("No time present in datetime string, defaulting to the start of the day");
             // In every zone the same day: moved to another zone it could become the day before
-            return toTimestamp(LocalDate.from(ta).atStartOfDay());
+            LocalDateTime start = LocalDate.from(ta).atStartOfDay();
+            return wallTime ? start : toTimestamp(start);
         }
         LocalDateTime localDT = LocalDateTime.from(ta);
-        if (dateTimeZoneId != null) {
-            // Shift LocalDateTime to specified zone
-            // https://stackoverflow.com/questions/42280454/changing-localdatetime-based-on-time-difference-in-current-time-zone-vs-eastern
-            localDT = localDT
-                .atZone(ZoneId.systemDefault())
-                .withZoneSameInstant(dateTimeZoneId)
-                .toLocalDateTime();
+        if (fileZone != null && !wallTime) {
+            return toFileInstant(localDT, text);
         }
         // We use java.sql.Timestamp.valueOf because classic date/time conversion turns "pre-historic" Gregorian
         // dates into incorrect SQL timestamps (in Julian calendar). E.g. 0001-01-01->0001-01-03
-        return toTimestamp(localDT);
+        return wallTime ? localDT : toTimestamp(localDT);
+    }
+
+    /**
+     * The instant of a time without an offset in the zone of the file, as a time with an offset gets it.
+     *
+     * @return the text to refuse if the zone skips this time
+     */
+    @NotNull
+    private Object toFileInstant(@NotNull LocalDateTime dateTime, @NotNull String text) {
+        OffsetDateTime instant = InstantReader.toInstant(dateTime, fileZone);
+        return instant == null ? new DateTimeCustomValueHandler.RefusedText(text) : DateTimeDataFormatter.toTimestamp(instant);
     }
 
     @NotNull
@@ -216,16 +246,18 @@ public class StreamTransferResultSet implements DBCResultSet {
 
     }
 
-    public void setDateTimeFormat(DateTimePattern dateTimeFormat, ZoneId dateTimeZoneId) {
+    /**
+     * Gives the times without an offset of a column as LocalDateTime: a Timestamp is an instant already.
+     */
+    public void setWallTimeColumn(@NotNull StreamDataImporterColumnInfo column) {
+        wallTimeColumns.add(column);
+    }
+
+    /**
+     * @param fileZone the zone of the times without an offset in the file
+     */
+    public void setDateTimeFormat(@Nullable DateTimePattern dateTimeFormat, @Nullable ZoneId fileZone) {
         this.dateTimeFormat = dateTimeFormat;
-        this.dateTimeZoneId = dateTimeZoneId;
-        if (this.dateTimeFormat != null && this.dateTimeZoneId != null) {
-            // Set zone to the format.
-            // FIXME: it looks like a good idea but in fact iti s not. We can't convert ZonedDateTime into
-            // FIXME: proper SQL timestamp for pre-historic (pre-Gregorian) dates.
-            // FIXME: so we will shift LocalDateTime in getAttributeValue instead
-            // FIXME: https://stackoverflow.com/questions/23975205/why-does-converting-java-dates-before-1582-to-localdate-with-instant-give-a-diff
-            //this.dateTimeFormat = this.dateTimeFormat.withZone(dateTimeZoneId);
-        }
+        this.fileZone = fileZone;
     }
 }
