@@ -72,6 +72,7 @@ mvn -B -fae verify -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing *>
 | | `PostgreDialectBitMappingTest` (ext.postgresql.test) | 다른 DB의 한 비트 BIT → boolean, 여러 비트와 PostgreSQL 원본은 그대로 | 앱 |
 | | `OracleMaxStringSizeTest` (ext.oracle.test) | `MAX_STRING_SIZE` 읽기(EXTENDED → 32767, STANDARD·행 없음·권한 없음 → 4000), 한도에서 VARCHAR2/CLOB | 앱 |
 | | `TinyNumberFormattingTest` (model.test) | 작은 값 지수 표기 기본값, -2.5E-300이 -0이 되지 않음, 편집 값·SQL의 원래 표기는 반올림될 때만 지수 | 단독 |
+| 메타데이터 | `KeyColumnOrderTest` (test.platform) | 여러 열의 기본 키와 UNIQUE를 적힌 순서로 읽음: H2 2.x(조회문이 키에서의 자리를 읽는지), H2 1.x(`COLUMN_LIST`), Derby(`baseColumnPositions`). 그런 키를 가리키는 외래 키의 열 짝. 서버의 답은 흉내 냄 ([generic-keys.md](generic-keys.md) "키 열의 순서") | 단독 |
 | 자동완성 | `CallStatementTargetTest` (test.platform) | CALL/EXEC 대상: 기본은 프로시저만, SQL Server는 스칼라 함수(FN, FS)도, 표 값 함수는 아님 | 단독 |
 | | `CallStatementNameResolutionTest` (model.sql.test) | `CALL app.`의 빈 이름 조각이 객체 찾기에 가지 않음(NPE), 이름 원천이 CALL | 앱 |
 | Chromite Agent | `AIAgentToolSelectionTest` (model.ai.tools.test) | 연결 없는 대화는 모두, 다른 DB 종류의 도구 제외, 읽기 전용 연결의 DB 쓰기·운영 연결의 쓰기 도구 차단, 파일 쓰기 도구는 읽기 전용 연결에서도 보냄 | 앱 |
@@ -361,3 +362,4 @@ Docker 시험 DB가 필요한 테스트는 없다.
   인수 형식(결함 468), AI HTTP 클라이언트 닫기가 진행 중인 응답을 모두 끝냄(2026-11-08), 자동완성 시험 연결의 드라이버(앱 변경 246).
   결과: 테스트 플러그인 2387개 중 실패 0, 건너뜀 25
 - 2026-12-28 오래된 테스트 34개를 고침(작업 953). 위 "2026-12-28 오래된 테스트를 고친 실행"
+- 2026-12-29 `KeyColumnOrderTest`(작업 1186, `chromite/task-1186-key-order-tests`): 여러 열 키의 순서(작업 1153)
