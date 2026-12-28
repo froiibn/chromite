@@ -4211,7 +4211,7 @@ origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공
 | PostgreSQL `time` `24:00:00` | `00:00:00` | 그대로(PostgreSQL·MySQL·MariaDB). 다른 대상은 거절 |
 | MySQL·MariaDB `YEAR` 2007 | `2007-01-01` | 2007 |
 | 빈 글 | NULL | 빈 글. 이진 열에는 0바이트(SQLite는 빈 글, 작업 1003). Oracle은 빈 글을 NULL로 저장한다 |
-| 이진 열로 가는 글(작업 1012) | Oracle은 16진수로 읽어 '12'가 `0x12`. PostgreSQL·SQL Server는 거절 | 그 글의 UTF-8 바이트. `hierarchyid`처럼 고유한 글이 있는 형식은 전과 같다 |
+| 이진 열로 가는 글(작업 1012) | Oracle은 16진수로 읽어 '12'가 `0x12`. PostgreSQL·SQL Server는 거절 | 그 글의 UTF-8 바이트. 수는 그 숫자 글의 바이트다(12는 `0x3132`, SQLite의 `BLOB` 열에는 수 그대로). `hierarchyid`처럼 고유한 글이 있는 형식은 전과 같다 |
 | 글 열에 넣는 0시 | `2024-02-29 00:00:00.0` | `2024-02-29 00:00:00` |
 | PostgreSQL `money` | 천 단위 쉼표가 있으면 오류 | 서버가 쓰는 글 `$1,234.56`. 다른 DB에는 글 열을 만듦 |
 | MySQL·MariaDB에 만드는 시각 열 | `DATETIME`, `TIME`: 소수 초를 버리거나 반올림 | `DATETIME(6)`, `TIME(6)`. 같은 DB에서는 원본의 자릿수 |
@@ -4400,7 +4400,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - 2026-12-28 작업 1010(`chromite/task-1010-agent-shared-transaction`): "단일 연결" 연결에서 사용자의 열린 트랜잭션을 끝내거나 커밋 방식을 바꾸는 에이전트의 글을 실행 전에 거절함(위 "공유 세션의
   트랜잭션을 끝내는 글"). `model.ai.tools`의 `SharedSessionRules`(새 클래스), `AgentSql`, `AgentSqlClassifier`, `QueryTools`, `DdlTools`, `LibraryTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: "단일 연결" 연결의 `runSql`, `runScript`, `runLibraryQuery`, `changeSchema`, `copyTable`(채팅과 MCP)
-- 2026-12-28 작업 1012(`chromite/task-1012-text-into-binary`): `copyTable`이 다른 테이블의 글을 이진 열에 그 글의 바이트로 넣음(위 "복사하고 내보내는 값"). `model.ai.tools`의 `AgentValues`, `TransferTools`.
+- 2026-12-28 작업 1012(`chromite/task-1012-text-into-binary`, `chromite/task-1012-agent-numbers`): `copyTable`이 다른 테이블의 글과 수를 이진 열에 그 글과 숫자의 바이트로 넣음(위 "복사하고 내보내는 값"). `model.ai.tools`의 `AgentValues`, `TransferTools`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `copyTable`(채팅과 MCP)
 - 2026-12-28 작업 1042(`chromite/task-1042-years-after-9999`): `runLibraryQuery`의 날짜 매개변수가 `12026-01-01`을 받고, 9999년 뒤가 없는 DB의 매개변수와 날짜 열에는 보내지 않음([bc-dates.md](bc-dates.md) "9999년 뒤의 연도"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runLibraryQuery`, 날짜 열에 쓰는 도구
 - 2026-12-28 작업 1035(`chromite/task-1035-bc-parameters`): `runLibraryQuery`의 날짜 매개변수가 기원전 연도를 ` BC`로 받고, 날짜 열에 쓰는 도구가 0년도 거절함([bc-dates.md](bc-dates.md) "쿼리 매개변수"). 회귀 테스트는 실행하지 않았다.

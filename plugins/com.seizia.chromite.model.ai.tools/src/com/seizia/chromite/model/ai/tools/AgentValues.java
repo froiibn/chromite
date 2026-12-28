@@ -136,7 +136,7 @@ import java.util.regex.Pattern;
  *   와 MySQL·MariaDB·SQL Server·Oracle의 날짜 열): {@code runLibraryQuery}의 비교가 NULL이 되었다 (작업 1042, docs/chromite/bc-dates.md
  *   "9999년 뒤의 연도")
  * - 2026-12-28 {@code copyTable}이 다른 DB의 글을 이진 열에 그 글의 바이트로 넣음({@link #getTextBytes}): Oracle에서 '12'가 0x12가 되고
- *   PostgreSQL과 SQL Server는 거절했다 (작업 1012, docs/chromite/ai-agent.md "복사하고 내보내는 값")
+ *   PostgreSQL과 SQL Server는 거절했다. 수도 그 숫자 글의 바이트로 넣음 (작업 1012, docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
 final class AgentValues {
 
@@ -526,15 +526,25 @@ final class AgentValues {
     }
 
     /**
-     * What a text of another table means for the column. For a binary one it is the bytes of the text: Oracle would read
-     * hexadecimal digits, PostgreSQL and SQL Server would refuse it.
+     * What a text or a number of another table means for the column. For a binary one it is the bytes of the text or of the
+     * number's digits: Oracle would read hexadecimal digits, PostgreSQL and SQL Server would refuse it.
      *
-     * @return the bytes, or the text for a column that is not binary, for a type that has texts of its own and between SQLite
-     *     databases, whose binary columns can hold texts
+     * @return the bytes, or the value for a column that is not binary, for a type that has texts of its own, between SQLite
+     *     databases, whose binary columns can hold texts, and a number for any SQLite column, which can hold it as such
      */
-    @NotNull
-    static Object getTextBytes(@NotNull String text, @NotNull ColumnType type) {
-        return !holdsBytes(type) || type.shown() || type.ownText() ? text : text.getBytes(StandardCharsets.UTF_8);
+    @Nullable
+    static Object getTextBytes(@Nullable Object value, @NotNull ColumnType type) {
+        if (!holdsBytes(type) || type.shown() || type.ownText()) {
+            return value;
+        }
+        if (value instanceof String text) {
+            return text.getBytes(StandardCharsets.UTF_8);
+        }
+        if (value instanceof Number number && type.sqliteType() == null) {
+            String digits = number instanceof BigDecimal decimal ? decimal.toPlainString() : number.toString();
+            return digits.getBytes(StandardCharsets.UTF_8);
+        }
+        return value;
     }
 
     /**
