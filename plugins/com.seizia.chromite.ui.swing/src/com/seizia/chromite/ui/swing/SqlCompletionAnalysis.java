@@ -145,6 +145,8 @@ import java.util.stream.Collectors;
  *   긴 본문에서 시간이 두 배였다 (작업 888)
  * - 2026-12-28 배치가 있는 방언(T-SQL)의 모듈에서는 본문 앞쪽의 {@code DECLARE}도 스크립트 변수로 읽고, 커서 앞에 {@code BEGIN}이 없으면 모듈 전체를
  *   분석하지 않음: 커서 문장이 모듈 전체가 되었는데, 문법은 {@code BEGIN} 없는 본문에서 이름을 읽지 못하고 3,000줄에 20초가 들었다 (작업 963)
+ * - 2026-12-29 배치가 있는 방언의 모듈은 {@code BEGIN}이 있어도 전체를 분석하지 않음: 2,000줄에 4~8초가 들었다. 매개변수는 머리에서 읽어
+ *   변수처럼 제안한다 (작업 984, docs/chromite/swing-sql-completion.md "본문 안의 문장")
  */
 final class SqlCompletionAnalysis {
 
@@ -272,7 +274,8 @@ final class SqlCompletionAnalysis {
             ? SqlProceduralBlockText.findInnerStatement(parserContext, query, offset) : null;
         SQLScriptElement activeQuery = block != null ? block.query() : inner != null ? inner.query() : editorQuery;
         // The names of the body itself come from the whole statement below: tracking them here reads the body once more. Not in
-        // a dialect with batches: a module may have no block, and the grammar reads no name in such a body
+        // a dialect with batches: there the heading and the DECLAREs before the statement are read for them, as a module may
+        // have no block and is often long
         boolean batches = parserContext.getSyntaxManager().getBatchDelimiters().length > 0;
         SQLScriptElement variablesQuery = wholeBlock || batches ? activeQuery : editorQuery;
         Result result = analyze(
@@ -281,11 +284,11 @@ final class SqlCompletionAnalysis {
             return result;
         }
         if (batches && !inner.inBlock()) {
-            // The whole module would add nothing, and the time to read a body without a block grows with the square of its length
             return result;
         }
+        SQLScriptElement wholeQuery = batches ? SqlProceduralBlockText.asBlock(parserContext, inner) : editorQuery;
         Result whole = analyze(
-            monitor, parserContext, completionContext, executionContext, editorQuery, variablesQuery, null, contentType, request);
+            monitor, parserContext, completionContext, executionContext, wholeQuery, variablesQuery, null, contentType, request);
         if (whole == null) {
             return null;
         }
@@ -293,7 +296,8 @@ final class SqlCompletionAnalysis {
             // Statements without a ";" between them (T-SQL), or the condition of an IF before the statement
             return whole;
         }
-        // The parameters and variables of the body are declared outside the statement at the caret
+        // The parameters and variables of the body are declared outside the statement at the caret (T-SQL: also in the same
+        // text before it, without a ";")
         Set<String> names = result.proposals().stream().map(Proposal::getDisplayString).collect(Collectors.toSet());
         for (Proposal proposal : whole.proposals()) {
             if (proposal.getItemKind() == SQLQueryCompletionItemKind.LOCAL_VARIABLE && names.add(proposal.getDisplayString())) {
@@ -698,8 +702,8 @@ final class SqlCompletionAnalysis {
         int length
     ) {
         SQLScriptVariablesTracker tracker = SQLScriptVariablesTracker.create(scope);
-        // A statement inside a T-SQL module: the script around is what stands around the module, and the statements of its body
-        // before this one declare their names as statements of a script do
+        // A statement inside a T-SQL module: the script around is what stands around the module, and its parameters and the
+        // statements of its body before this one declare their names as statements of a script do
         SQLQuery module = parserContext.getSyntaxManager().getBatchDelimiters().length > 0
             && SQLScriptParser.extractQueryAtPos(parserContext, query.getOffset(), false) instanceof SQLQuery around
             && around.getOffset() < query.getOffset() ? around : null;
@@ -713,6 +717,10 @@ final class SqlCompletionAnalysis {
             }
         }
         if (module != null) {
+            SQLQuery parameters = SqlProceduralBlockText.findHeading(parserContext, module).parameters();
+            if (parameters != null) {
+                relevantElements.add(parameters);
+            }
             relevantElements.addAll(SqlProceduralBlockText.findInnerStatement(parserContext, module, query.getOffset()).declarations());
         }
         if (tracker.usesReconciledElements()) {
