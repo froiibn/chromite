@@ -239,6 +239,8 @@ import java.util.regex.Pattern;
  *   열을 모두 NULL로 알린다 (작업 1144, docs/chromite/schema-compare.md "기본값 NULL")
  * - 2026-12-29 MySQL과 MariaDB 열의 INVISIBLE을 비교함({@link #isInvisible}): 사라져도 같다고 나왔다 (작업 1145,
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 INVISIBLE 열")
+ * - 2026-12-29 MariaDB의 JSON 열을 LONGTEXT가 아니라 JSON으로 비교함({@link #isMariaDBJson}): MySQL의 JSON과 끝없이 달랐다 (작업 1147,
+ *   docs/chromite/schema-compare.md "MariaDB의 JSON 열")
  */
 public final class SchemaComparer {
 
@@ -290,6 +292,14 @@ public final class SchemaComparer {
      * in it. MySQL writes {@code CURRENT_TIMESTAMP}, MariaDB {@code current_timestamp()}, both the digits of the column's type.
      */
     static final String PROP_EXTRA_INFO = "extraInfo"; //$NON-NLS-1$
+    // The names in a CHECK of MariaDB, and a word that is no function, which is a name only in a text without quotes
+    private static final Pattern NAME_IN_CHECK = Pattern.compile("`((?:[^`]|``)+)`|\"((?:[^\"]|\"\")+)\"|\\b(\\w+)\\b(?!\\s*\\()"); //$NON-NLS-1$
+    private static final Pattern TEXT_IN_CHECK = Pattern.compile("'[^'\\\\]*+(?:(?:\\\\.|'')[^'\\\\]*+)*+'", Pattern.DOTALL); //$NON-NLS-1$
+    // What MariaDB makes of the type JSON
+    private static final Pattern JSON_CHECK = Pattern.compile("json_valid\\((?:`(?:[^`]|``)+`|\"(?:[^\"]|\"\")+\"|\\w+)\\)"); //$NON-NLS-1$
+    private static final String JSON_BASE_TYPE = "longtext"; //$NON-NLS-1$
+    private static final String JSON_COLLATION = "utf8mb4_bin"; //$NON-NLS-1$
+    static final String TYPE_JSON = "json"; //$NON-NLS-1$
     static final Pattern INVISIBLE = Pattern.compile("\\s*,?\\s*\\bINVISIBLE\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     static final Pattern ON_UPDATE = Pattern.compile("\\bon update current_timestamp(?:\\((\\d*)\\))?", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     /**
@@ -317,6 +327,7 @@ public final class SchemaComparer {
      * has none of these differences.
      */
     private static final String PROP_TABLE_OPTIONS = "tableOptions"; //$NON-NLS-1$
+    private static final String PROP_CHECK_CLAUSE = "checkClause"; //$NON-NLS-1$
     private static final String PROP_CHECK_CONDITIONS = "checkConditions"; //$NON-NLS-1$
     private static final String PROP_DECLARED_TYPE = "declaredType"; //$NON-NLS-1$
     private static final String PROP_GENERATION_EXPRESSION = "generationExpression"; //$NON-NLS-1$
@@ -1021,7 +1032,8 @@ public final class SchemaComparer {
             SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.COLUMN, targetColumn.getName(),
                 SchemaCompareItem.Status.DIFFERENT, sourceColumn, targetColumn);
             String sourceType = getTargetType(sourceColumn);
-            String targetType = targetColumn.getFullTypeName();
+            String targetType = (sameDialect || TYPE_JSON.equalsIgnoreCase(sourceType)) && isMariaDBJson(monitor, targetColumn)
+                ? TYPE_JSON : targetColumn.getFullTypeName();
             String sourceSchemaType = sameDialect ? getSchemaTypeName(sourceColumn) : null;
             String targetSchemaType = sameDialect ? getSchemaTypeName(targetColumn) : null;
             Object sourceDeclared = sameDialect ? readHiddenProperty(sourceColumn, PROP_DECLARED_TYPE) : null;
@@ -1224,8 +1236,50 @@ public final class SchemaComparer {
      * data transfer maps it to.
      */
     @NotNull
-    private String getTargetType(@NotNull DBSEntityAttribute sourceColumn) {
-        return sameDialect ? sourceColumn.getFullTypeName() : DBStructUtils.mapTargetDataType(target, sourceColumn, true);
+    private String getTargetType(@NotNull DBSEntityAttribute sourceColumn) throws DBException {
+        if (!sameDialect) {
+            return DBStructUtils.mapTargetDataType(target, sourceColumn, true);
+        }
+        return isMariaDBJson(monitor, sourceColumn) ? TYPE_JSON : sourceColumn.getFullTypeName();
+    }
+
+    /**
+     * Whether a column is what MariaDB makes of the type JSON: a LONGTEXT with a collation and a CHECK of its own. With another
+     * CHECK too it is none: a JSON column of the other database would lose that one. On MySQL such a column is no JSON either:
+     * it has the type.
+     */
+    static boolean isMariaDBJson(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) throws DBException {
+        if (!JSON_BASE_TYPE.equalsIgnoreCase(column.getFullTypeName()) || !JSON_COLLATION.equalsIgnoreCase(getCollationName(column))
+            || !SchemaScriptGenerator.DIALECT_MYSQL.equals(column.getDataSource().getSQLDialect().getDialectId())
+            || !SchemaScriptGenerator.isMariaDB(column.getDataSource())) {
+            return false;
+        }
+        boolean json = false;
+        for (DBSEntityConstraint constraint : CommonUtils.safeCollection(column.getParentObject().getConstraints(monitor))) {
+            if (constraint.getConstraintType() == DBSEntityConstraintType.CHECK
+                && readProperty(monitor, constraint, List.of(PROP_CHECK_CLAUSE)) instanceof String clause
+                && isNameUsed(clause, column.getName())) {
+                if (!JSON_CHECK.matcher(clause).matches()) {
+                    return false;
+                }
+                json = true;
+            }
+        }
+        return json;
+    }
+
+    /**
+     * Whether a CHECK of MariaDB reads a column. The name of the constraint doesn't tell it: MariaDB keeps the old one
+     * when the column is renamed.
+     */
+    private static boolean isNameUsed(@NotNull String clause, @NotNull String name) {
+        String text = TEXT_IN_CHECK.matcher(clause).replaceAll("''"); //$NON-NLS-1$
+        // The session's settings decide how the server writes the names
+        boolean quoted = text.contains("`") || text.contains("\""); //$NON-NLS-1$ //$NON-NLS-2$
+        return NAME_IN_CHECK.matcher(text).results().anyMatch(match ->
+            match.group(1) != null ? match.group(1).replace("``", "`").equalsIgnoreCase(name) //$NON-NLS-1$ //$NON-NLS-2$
+                : match.group(2) != null ? match.group(2).replace("\"\"", "\"").equalsIgnoreCase(name) //$NON-NLS-1$ //$NON-NLS-2$
+                : !quoted && match.group(3).equalsIgnoreCase(name));
     }
 
     /**
