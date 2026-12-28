@@ -539,8 +539,8 @@ public class TransferTools extends AgentTool
                         } else if (csv && value instanceof String s) {
                             // Another table gives its bytes as such, a CSV file as text
                             value = AgentValues.parseBytes(s, type);
-                        } else if (value instanceof String s) {
-                            value = AgentValues.getTextBytes(s, type);
+                        } else if (!csv) {
+                            value = AgentValues.getTextBytes(value, type);
                         }
                         AgentValues.bind(statement, i + 1, value, type);
                     }
