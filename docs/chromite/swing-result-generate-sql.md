@@ -236,6 +236,18 @@ H2도 `0x01`을 정수로 읽는다. 내보낸 INSERT를 실행하면 `VARBINARY
   Spanner, StarRocks, Teradata, TiDB Lake, Timeplus, 일반(generic) 드라이버.
 - SQL Server도 이 형식을 물려받으며 `0x…`가 맞다.
 
+## H2의 기하 값 (2026-12-29, 작업 1196)
+
+SQL 내보내기와 SQL 생성이 H2의 `GEOMETRY` 값을 `POINT (1 2)`로, 따옴표 없이 썼다(26.5.0까지). H2는 함수로 읽고 거절했다(90022). 따옴표만 넣으면 실행되지만 값이 달라진다. 화면의 글에는 Z와 M,
+SRID가 없고, 형식에 SRID가 있는 열(`GEOMETRY(POINT, 4326)`)은 SRID가 없는 값을 거절한다.
+
+- **고침:** `H2SQLDialect.escapeScriptValue`가 기하 값을 H2가 저장하는 형식(SRID, Z, M이 든 WKB)의 이진 값 `x'0020000001000010E6…'`로 쓴다. H2의 `SCRIPT`도 바이트로 쓴다. WKT 글은 좌표를 소수점 아래 16자리에서
+  반올림하므로 쓰지 않았다.
+- **같은 글을 쓰는 곳:** SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송. H2GIS는 이 방언을 쓰고, 따옴표는 있지만 SRID가 없는 글을 썼다. 이제 같은 이진 값이다.
+- 결과 표, CSV, JSON의 글은 그대로다. H2에서는 Z, M, SRID가 보이지 않는다.
+
+확인(H2 2.2.220): 점, SRID가 있는 다각형, Z, M, ZM, 모음, 빈 점, 소수점 아래 18자리 좌표를 내보내고 실행했다. 저장된 값이 모두 원본과 같다(전에는 모두 거절). H2 1.4, 2.1, 2.4와 H2GIS는 실행하지 않았다.
+
 ## MySQL의 기하 값과 좌표 순서 (2026-12-28, 작업 995)
 
 MySQL 8은 WKT 글의 좌표를 좌표계가 정한 순서로 읽는다. 4326을 비롯한 지리 좌표계는 대부분 위도가 먼저다. 앱은 경도를 먼저 쓰므로 위도 37.5, 경도 12인 점을
@@ -509,3 +521,5 @@ Oracle의 글자 리터럴 하나는 4,000**바이트**까지다(ORA-01704). `XM
   영향받을 수 있는 기능: SQL 생성(결과 행), Copy As SQL INSERT
 - 2026-12-28 Oracle의 긴 글을 4,000바이트씩 나누고 `XMLTYPE`을 씀(작업 1055, `chromite/task-1055-oracle-xmltype`, "Oracle의 긴 글과 XML"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle의 SQL 생성, Copy As SQL INSERT, SQL 내보내기
+- 2026-12-29 "H2의 기하 값"(작업 1196, `chromite/task-1196-h2-geometry-literals`): H2의 기하 값을 따옴표 없는 글 대신 SRID, Z, M이 든 이진 값으로 씀. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: H2·H2GIS의 기하 열의 SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송.

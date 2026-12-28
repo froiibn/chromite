@@ -27,6 +27,7 @@ import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.formatters.BinaryFormatterHexString;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.sql.SQLDialect;
@@ -35,8 +36,14 @@ import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import org.jkiss.utils.CommonUtils;
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.io.ByteOrderValues;
+import org.locationtech.jts.io.Ordinate;
+import org.locationtech.jts.io.WKBWriter;
 
 import java.sql.Types;
+import java.util.EnumSet;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -58,6 +65,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 Chromite: TIMESTAMP, 시간대가 있는 시각, INTERVAL, 배열의 자릿수를 씀({@link #getTypeNameWithDigits}). 다른 DB의 7~9자리 시각도 그
  *   자릿수로 만듦. TIMESTAMP(9)가 6자리가 되어 값이 오류 없이 반올림되었다 (작업 1161, docs/chromite/swing-data-transfer.md
  *   "H2의 자릿수가 이름 안에 있는 형식")
+ * - 2026-12-29 Chromite: 기하 값을 이진 값으로 씀({@link #escapeScriptValue}). 따옴표 없는 글이라 H2가 거절했고, H2GIS의 글에는 SRID가 없었음
+ *   (작업 1196, docs/chromite/swing-result-generate-sql.md "H2의 기하 값")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -106,6 +115,37 @@ public class H2SQLDialect extends GenericSQLDialect {
     @Override
     public MultiValueInsertMode getDefaultMultiValueInsertMode() {
         return MultiValueInsertMode.GROUP_ROWS;
+    }
+
+    @NotNull
+    @Override
+    public String escapeScriptValue(DBSTypedObject attribute, @NotNull Object value, @NotNull String strValue) {
+        Geometry geometry = value instanceof DBGeometry dbGeometry ? dbGeometry.getGeometry() : value instanceof Geometry g ? g : null;
+        if (geometry == null) {
+            return super.escapeScriptValue(attribute, value, strValue);
+        }
+        // Bytes, as in H2's own SCRIPT: JTS writes a text without the SRID and rounds the coordinates
+        byte[] bytes = getExtendedWKB(geometry);
+        return getNativeBinaryFormatter().toString(bytes, 0, bytes.length);
+    }
+
+    /**
+     * The form H2 stores: WKB with the SRID and the Z and M that the geometry has.
+     */
+    @NotNull
+    private static byte[] getExtendedWKB(@NotNull Geometry geometry) {
+        EnumSet<Ordinate> ordinates = Ordinate.createXY();
+        for (Coordinate coordinate : geometry.getCoordinates()) {
+            if (!Double.isNaN(coordinate.getZ())) {
+                ordinates.add(Ordinate.Z);
+            }
+            if (!Double.isNaN(coordinate.getM())) {
+                ordinates.add(Ordinate.M);
+            }
+        }
+        WKBWriter writer = new WKBWriter(ordinates.size(), ByteOrderValues.BIG_ENDIAN, geometry.getSRID() != 0);
+        writer.setOutputOrdinates(ordinates);
+        return writer.write(geometry);
     }
 
     @Nullable
