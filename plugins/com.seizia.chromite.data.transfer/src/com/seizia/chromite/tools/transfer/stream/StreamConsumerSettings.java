@@ -51,6 +51,8 @@ import java.util.Map;
  * - 2026-12-27 Chromite: "실패하면 파일 삭제" 처리기와 그 옵션(deleteFileInCaseOfFail)을 지움. 실패한 내보내기는 이제 파일을 남기지 않음
  *   ({@link ExportFile}). 저장된 설정에 남은 것은 읽을 때 뺌 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼
  *   보이지 않음")
+ * - 2026-12-28 Chromite: 새 내보내기의 이진 값 인코딩을 16진수로 함: 글로 쓰면 글이 아닌 바이트를 잃는다. 값이 없는 저장된 작업은 전처럼 글
+ *   (작업 1007, docs/chromite/swing-data-transfer.md "내보낸 이진 값")
  */
 public class StreamConsumerSettings implements IDataTransferConsumerSettings {
 
@@ -164,7 +166,7 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
     private static final String BLOB_FILE_CONFLICT_BEHAVIOR = "blobFileConflictBehavior"; //$NON-NLS-1$
 
     private LobExtractType lobExtractType = LobExtractType.INLINE;
-    private LobEncoding lobEncoding = LobEncoding.BINARY;
+    private LobEncoding lobEncoding = LobEncoding.HEX;
 
     private String outputFolder = System.getProperty(StandardConstants.ENV_USER_HOME);
     private String outputFilePattern = GeneralUtils.variablePattern(StreamTransferConsumer.VARIABLE_TABLE) + "_" + GeneralUtils.variablePattern(StreamTransferConsumer.VARIABLE_TIMESTAMP);
@@ -359,6 +361,7 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
         @NotNull Map<String, Object> settings
     ) {
         lobExtractType = CommonUtils.valueOf(LobExtractType.class, CommonUtils.toString(settings.get("lobExtractType")), LobExtractType.INLINE);
+        // A task saved without it was made when BINARY was the default
         lobEncoding = CommonUtils.valueOf(LobEncoding.class, CommonUtils.toString(settings.get("lobEncoding")), LobEncoding.BINARY);
 
         outputFolder = CommonUtils.toString(settings.get("outputFolder"), outputFolder);

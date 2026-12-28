@@ -172,6 +172,7 @@ import java.util.Set;
  *   그곳의 같은 이름 테이블을 내보냈다 (작업 741, docs/chromite/swing-sql-editor-plus.md "결과가 나온 DB에서만 다시 읽기")
  * - 2026-12-27 출력 페이지의 "내보내기에 실패하면 파일 삭제"를 뺌: 실패한 내보내기는 이제 파일을 남기지 않음. {@code @export}의 그 옵션은 받기만
  *   함 (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ * - 2026-12-28 이진 값의 인코딩은 16진수가 먼저 골라져 있음 (작업 1007, docs/chromite/swing-data-transfer.md "내보낸 이진 값")
  */
 final class DataExportWizard extends DataTransferWizard {
 
@@ -1524,7 +1525,7 @@ final class DataExportWizard extends DataTransferWizard {
                     return this;
                 }
             });
-            lobEncodingCombo.setSelectedItem(StreamConsumerSettings.LobEncoding.BINARY);
+            lobEncodingCombo.setSelectedItem(new StreamConsumerSettings().getLobEncoding());
             lobExtractCombo.addActionListener(e -> lobEncodingCombo.setEnabled(
                 lobExtractCombo.getSelectedItem() == StreamConsumerSettings.LobExtractType.INLINE));
             profileCombo.addItem(null);
