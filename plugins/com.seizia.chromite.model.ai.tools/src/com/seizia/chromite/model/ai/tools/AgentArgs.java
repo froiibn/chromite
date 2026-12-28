@@ -28,6 +28,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Reads tool arguments. Models send numbers as strings and lists as JSON or comma-separated text; all are accepted.
@@ -36,10 +37,26 @@ import java.util.Map;
  * - 2026-11-07 최초 작성
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  * - 2026-12-27 {@link #getCount}: 틀린 값을 기본값으로 바꾸지 않고 인수 오류로 답함 (작업 807)
+ * - 2026-12-28 {@link #isNetworkPath}: 다른 컴퓨터로 갈 수 있는 경로, {@link #requireLine}: 확인 요청에 줄을 더할 수 없는 값
+ *   (작업 1120, docs/chromite/ai-agent.md "묻기 전에 보지 않는 경로")
  */
 public final class AgentArgs {
 
+    // Two slashes of either kind (a host's share, a device, a \\?\ path), the \??\ form of the last, or a URL
+    private static final Pattern NETWORK_PATH = Pattern.compile("([\\\\/]{2}|\\\\\\?\\?|[A-Za-z][A-Za-z0-9+.-]+:[\\\\/]{2}).*", Pattern.DOTALL);
+
+    // Control characters, line and paragraph separators, and the marks that turn the direction of the text after them
+    private static final Pattern CONTROL_CHARACTER = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}\\u202A-\\u202E\\u2066-\\u2069]");
+
     private AgentArgs() {
+    }
+
+    /**
+     * Whether a path that the model wrote may lead to another computer, by its text. Only looking at such a path makes
+     * Windows sign in to that computer, so no tool may do it before the user agreed. A mapped drive is not recognized.
+     */
+    public static boolean isNetworkPath(@NotNull String path) {
+        return NETWORK_PATH.matcher(path.strip()).matches();
     }
 
     @Nullable
@@ -57,6 +74,19 @@ public final class AgentArgs {
         String value = getString(args, name);
         if (value == null) {
             throw new AIToolArgumentException("Argument '" + name + "' is required");
+        }
+        return value;
+    }
+
+    /**
+     * {@link #require} for a value that the question to the user shows on a line of its own: a line break in it would let
+     * the model write further lines of the question.
+     */
+    @NotNull
+    public static String requireLine(@NotNull Map<String, Object> args, @NotNull String name) throws AIToolArgumentException {
+        String value = require(args, name);
+        if (CONTROL_CHARACTER.matcher(value).find()) {
+            throw new AIToolArgumentException("Argument '" + name + "' holds a line break or control character");
         }
         return value;
     }
