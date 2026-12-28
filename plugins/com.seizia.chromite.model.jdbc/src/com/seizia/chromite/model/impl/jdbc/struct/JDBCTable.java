@@ -50,6 +50,7 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.model.struct.*;
+import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.virtual.DBVEntity;
 import com.seizia.chromite.model.virtual.DBVUtils;
 import org.jkiss.utils.ArrayUtils;
@@ -85,6 +86,8 @@ import java.util.stream.Collectors;
  *   이름")
  * - 2026-12-28 {@link #isSameOnServer}: 저장할 변경이 있는 테이블이 서버에서도 그 테이블인지 물음 (작업 1087,
  *   docs/chromite/swing-table-designer.md "저장할 테이블을 서버에 묻기")
+ * - 2026-12-28 {@link #findNotSameOnServer}: 저장할 이름 바꾸기가 없는 여러 테이블을 이미 읽은 열로 물음 (작업 1093,
+ *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -126,6 +129,45 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
         throws DBException {
         return !(getCache() instanceof JDBCStructLookupCache<?, ?, ?> cache)
             || ((JDBCStructLookupCache<CONTAINER, DBSEntity, ?>) cache).isSameOnServer(monitor, getContainer(), this, name, columnNames);
+    }
+
+    /**
+     * The first of the tables that is another one or gone on the server ({@link JDBCStructLookupCache#findNotSameOnServer}),
+     * for tables without a pending rename; null if there is none. Columns that were not read before are not read for it: by
+     * now they may be those of another table.
+     */
+    @Nullable
+    @SuppressWarnings("unchecked")
+    public static DBSEntity findNotSameOnServer(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull Collection<? extends JDBCTable<?, ?>> tables
+    ) throws DBException {
+        // Each schema has its own cache
+        Map<JDBCStructLookupCache<DBSObject, DBSEntity, DBSEntityAttribute>, Map<DBSEntity, List<String>>> tablesByCache =
+            new IdentityHashMap<>();
+        for (JDBCTable<?, ?> table : tables) {
+            if (table.getCache() instanceof JDBCStructLookupCache<?, ?, ?> tableCache) {
+                var cache = (JDBCStructLookupCache<DBSObject, DBSEntity, DBSEntityAttribute>) tableCache;
+                List<String> columnNames = new ArrayList<>();
+                DBSObjectCache<DBSEntity, DBSEntityAttribute> columns = cache.getChildrenCache(table);
+                if (columns.isFullyCached()) {
+                    for (DBSEntityAttribute column : columns.getCachedObjects()) {
+                        if (column.isPersisted()) {
+                            columnNames.add(column.getName());
+                        }
+                    }
+                }
+                tablesByCache.computeIfAbsent(cache, key -> new IdentityHashMap<>()).put(table, columnNames);
+            }
+        }
+        for (var entry : tablesByCache.entrySet()) {
+            DBSObject container = ((JDBCTable<?, ?>) entry.getValue().keySet().iterator().next()).getContainer();
+            DBSEntity table = entry.getKey().findNotSameOnServer(monitor, container, entry.getValue());
+            if (table != null) {
+                return table;
+            }
+        }
+        return null;
     }
 
     @NotNull

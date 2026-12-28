@@ -741,7 +741,8 @@ PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.index
 - 확인: SQL Server 2022, PostgreSQL, MySQL 8.4, MariaDB 11.8, Oracle, SQLite에서 새로 고침(없음, 스키마, 데이터베이스, 연결)마다 이름이 바뀐 테이블, 지우고 다시 만든 테이블, 디자이너와
   탐색기의 이름 바꾸기, 다른 곳에서 더하거나 지운 열로 저장하고 카탈로그를 봄.
 - 남은 것: MySQL, MariaDB, Oracle, SQLite에서 열 이름이 모두 같은 다른 테이블은 가려내지 못한다. 검사와 첫 문장 사이에 바뀐 것도 막지 못한다. 테이블을 하나씩 읽을 수 없는 DB는
-  1만 본다.
+  1만 본다. 이름으로 찾지 못하면 목록 전체에서 한 번 더 찾는다(작업 1093,
+  [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "바꿀 테이블을 서버에 묻기").
 
 ## 이름 바꾸기와 다른 변경의 순서 (작업 1092, 2026-12-28)
 

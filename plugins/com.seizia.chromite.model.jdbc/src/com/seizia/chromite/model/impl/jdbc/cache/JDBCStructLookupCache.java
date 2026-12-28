@@ -34,8 +34,10 @@ import com.seizia.chromite.model.struct.DBSObject;
 
 import java.sql.SQLException;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -64,11 +66,19 @@ import java.util.Set;
  *   (task 986, the same document).
  * - 2026-12-28 Chromite: {@link #isSameOnServer} asks the server for an object without changing the cache: a save has pending
  *   changes on the cached object (task 1087, docs/chromite/swing-table-designer.md "저장할 테이블을 서버에 묻기").
+ * - 2026-12-28 Chromite: {@link #isSameOnServer} doesn't take a driver that can't find an object by its name for a missing
+ *   object: it looks in the whole list too, and an object of another list can't be asked for. Otherwise every change of such an
+ *   object would be refused (task 1093, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기").
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
     implements JDBCObjectLookup<OWNER, OBJECT>
 {
+    /**
+     * From this many objects on, one read of the whole list replaces a read of each object ({@link #findNotSameOnServer}).
+     */
+    private static final int MIN_OBJECTS_FOR_LIST = 10;
+
     private final Set<String> missingNames = new HashSet<>();
 
     public JDBCStructLookupCache(Object objectNameColumn) {
@@ -142,11 +152,11 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
     /**
      * Whether the object the server has now under a name is the one that was read: the same id where the objects have one
      * (SQL Server, PostgreSQL). Elsewhere the server tells nothing that survives an ALTER, so an object that still has all
-     * the given children counts as the same. The cache stays as it is.
+     * the given children counts as the same, and so does one whose children can't be read. The cache stays as it is.
      *
      * @param object     the object as it was read
      * @param name       its name on the server, which a pending rename has already changed in the object
-     * @param childNames names of the children it was read with
+     * @param childNames names of the children it was read with; none if they were not read
      */
     public boolean isSameOnServer(
         @NotNull DBRProgressMonitor monitor,
@@ -157,13 +167,60 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
     ) throws DBException {
         OBJECT current = reloadObject(monitor, owner, null, name);
         if (current == null) {
-            return false;
+            // The name goes as a pattern to some drivers, which may not take the escaped one
+            current = findInList(monitor, owner, Map.of(name, object)).get(name);
         }
-        if (object instanceof DBPObjectWithLongId oldId && current instanceof DBPObjectWithLongId newId && oldId.getObjectId() != 0) {
-            return oldId.getObjectId() == newId.getObjectId();
+        return current == null ? !isCached(object) : isSame(monitor, owner, object, current, childNames);
+    }
+
+    /**
+     * {@link #isSameOnServer} for objects without a pending rename; the list is read only once for many.
+     *
+     * @param objects the objects as they were read, with the names of the children they were read with
+     * @return the first object that is another one or gone on the server; null if all are the same
+     */
+    @Nullable
+    public OBJECT findNotSameOnServer(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OWNER owner,
+        @NotNull Map<OBJECT, ? extends Collection<String>> objects
+    ) throws DBException {
+        Map<String, OBJECT> currentObjects = Map.of();
+        if (objects.size() >= MIN_OBJECTS_FOR_LIST) {
+            Map<String, OBJECT> objectsByName = new HashMap<>();
+            for (OBJECT object : objects.keySet()) {
+                objectsByName.put(object.getName(), object);
+            }
+            currentObjects = findInList(monitor, owner, objectsByName);
+        }
+        for (Map.Entry<OBJECT, ? extends Collection<String>> entry : objects.entrySet()) {
+            OBJECT object = entry.getKey();
+            OBJECT current = currentObjects.get(object.getName());
+            // The list may leave it out (an object filter)
+            if (!(current == null
+                ? isSameOnServer(monitor, owner, object, object.getName(), entry.getValue())
+                : isSame(monitor, owner, object, current, entry.getValue()))) {
+                return object;
+            }
+        }
+        return null;
+    }
+
+    private boolean isSame(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OWNER owner,
+        @NotNull OBJECT object,
+        @NotNull OBJECT current,
+        @NotNull Collection<String> childNames
+    ) throws DBException {
+        if (object instanceof DBPObjectWithLongId oldId && current instanceof DBPObjectWithLongId && oldId.getObjectId() != 0) {
+            return isSameId(object, current);
+        }
+        if (childNames.isEmpty()) {
+            return true;
         }
         Set<String> currentNames = new HashSet<>();
-        try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Read children of '" + name + "'");
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Read children of '" + current.getName() + "'");
              JDBCStatement dbStat = prepareChildrenStatement(session, owner, current)) {
             dbStat.executeStatement();
             try (JDBCResultSet dbResult = dbStat.getResultSet()) {
@@ -177,7 +234,41 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         } catch (SQLException ex) {
             throw new DBDatabaseException("Error loading object metadata from database", ex, owner.getDataSource());
         }
-        return currentNames.containsAll(childNames);
+        return currentNames.isEmpty() || currentNames.containsAll(childNames);
+    }
+
+    private boolean isSameId(@NotNull OBJECT object, @NotNull OBJECT current) {
+        return object instanceof DBPObjectWithLongId oldId && current instanceof DBPObjectWithLongId newId
+            && oldId.getObjectId() == newId.getObjectId();
+    }
+
+    /**
+     * Reads the whole list for the objects with exactly these names; of several (temporary tables of other sessions) the one
+     * with the id of the given object.
+     */
+    @NotNull
+    private Map<String, OBJECT> findInList(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull OWNER owner,
+        @NotNull Map<String, OBJECT> objectsByName
+    ) throws DBException {
+        Map<String, OBJECT> found = new HashMap<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Look for objects in " + owner.getName());
+             JDBCStatement dbStat = prepareLookupStatement(session, owner, null, null)) {
+            dbStat.executeStatement();
+            try (JDBCResultSet dbResult = dbStat.getResultSet()) {
+                while (dbResult != null && dbResult.next()) {
+                    OBJECT current = fetchObject(session, owner, dbResult);
+                    OBJECT object = current == null ? null : objectsByName.get(current.getName());
+                    if (object != null && (!found.containsKey(current.getName()) || isSameId(object, current))) {
+                        found.put(current.getName(), current);
+                    }
+                }
+            }
+        } catch (SQLException ex) {
+            throw new DBDatabaseException("Error loading object metadata from database", ex, owner.getDataSource());
+        }
+        return found;
     }
 
     protected OBJECT reloadObject(@NotNull DBRProgressMonitor monitor, @NotNull OWNER owner, @Nullable OBJECT object, @Nullable String objectName)
