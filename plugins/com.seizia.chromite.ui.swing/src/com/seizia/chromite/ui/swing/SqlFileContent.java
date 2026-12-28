@@ -57,6 +57,8 @@ import java.nio.file.Path;
  *   편집기 문서에 들어가고, 저장한 파일의 줄바꿈이 {@code \r\r\n}이나 CRLF·LF 섞임이 됐다 (docs/chromite/swing-sql-editor-plus.md "SQL 서식과 편집 명령")
  * - 2026-12-02 {@link #fromEditorText}: 작업 단계·이벤트 본문처럼 서버 글을 고쳐 돌려보내는 대화상자가 원래 글의 줄바꿈으로 되돌림(앱 변경 #223).
  *   고치지 않은 글은 원래 글 그대로라 서버에 바뀐 것이 없다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ * - 2026-12-28 읽는 규칙을 {@link #decode}로 나눔: 결과 칸에 불러오는 글 파일도 같은 규칙으로 읽는다. 시스템 문자 집합이 UTF-8이면 "UTF-8도 UTF-8도
+ *   아니다" 대신 올바른 UTF-8이 아니라고 알린다 (작업 1061, docs/chromite/swing-grid-editing.md "글 파일의 문자 집합")
  */
 record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bom, @NotNull String lineSeparator) {
 
@@ -108,6 +110,30 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
      */
     @NotNull
     static SqlFileContent parse(@NotNull byte[] bytes) throws IOException {
+        Decoded decoded = decode(bytes);
+        String text = decoded.text();
+        String lineSeparator = System.lineSeparator();
+        int lineBreak = text.indexOf('\n');
+        if (lineBreak >= 0) {
+            lineSeparator = lineBreak > 0 && text.charAt(lineBreak - 1) == '\r' ? "\r\n" : "\n";
+        }
+        return new SqlFileContent(text, decoded.charset(), decoded.bom(), lineSeparator);
+    }
+
+    /**
+     * Text of a file with its line breaks as they are, without the byte order mark.
+     */
+    record Decoded(@NotNull String text, @NotNull Charset charset, boolean bom) {
+    }
+
+    /**
+     * Decodes a text file: the byte order mark decides, else UTF-8, else the system's native encoding. Never with
+     * replacement characters.
+     *
+     * @throws IOException the bytes are not text in that encoding
+     */
+    @NotNull
+    static Decoded decode(@NotNull byte[] bytes) throws IOException {
         Charset charset;
         int bomLength;
         if (startsWith(bytes, UTF8_BOM)) {
@@ -127,23 +153,19 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
         try {
             text = decode(bytes, bomLength, charset);
         } catch (CharacterCodingException e) {
-            if (bomLength > 0) {
+            Charset nativeCharset = getNativeCharset();
+            if (bomLength > 0 || nativeCharset.equals(charset)) {
                 throw new IOException(NLS.bind(CoreMessages.sql_file_invalid_text, charset.displayName()), e);
             }
             // No BOM and not UTF-8: a legacy file in the system's native encoding
-            charset = getNativeCharset();
+            charset = nativeCharset;
             try {
                 text = decode(bytes, 0, charset);
             } catch (CharacterCodingException e2) {
                 throw new IOException(NLS.bind(CoreMessages.sql_file_neither, charset.displayName()), e2);
             }
         }
-        String lineSeparator = System.lineSeparator();
-        int lineBreak = text.indexOf('\n');
-        if (lineBreak >= 0) {
-            lineSeparator = lineBreak > 0 && text.charAt(lineBreak - 1) == '\r' ? "\r\n" : "\n";
-        }
-        return new SqlFileContent(text, charset, bomLength > 0, lineSeparator);
+        return new Decoded(text, charset, bomLength > 0);
     }
 
     /**

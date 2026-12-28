@@ -30,10 +30,15 @@ import javax.swing.*;
 import java.awt.*;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -49,12 +54,15 @@ import java.util.List;
  *     <li>저장 감지는 1초마다 파일의 수정 시각과 크기를 보는 방식이다(WatchService는 폴더 단위이고 편집기마다 저장 방식이 달라 같은 결과를
  *     얻으려면 어차피 다시 확인해야 한다). 바뀐 뒤 한 번 더 같은 상태면(쓰기가 끝남) 파일을 읽어 셀에 넣는다. 셀에 넣는 일은 파일 불러오기와
  *     같은 길이라({@link Target#apply}, 열의 값 처리기) 저장·저장하고 커밋 규칙이 그대로다. 셀 값을 바꿀 뿐 DB는 저장할 때 바뀐다.</li>
+ *     <li>고치지 않고 저장한 파일은 셀에 넣지 않는다(쓴 내용과 비교, {@link Watch#unchanged}). 넣으면 CLOB 칸이 바뀐 것으로 남고, 첫 글자가 U+FEFF인 값은
+ *     BOM으로 떼어진다. 거절된 파일(문자 집합을 모름)은 계속 지켜보므로 UTF-8로 다시 저장하면 된다.</li>
  *     <li>결과 뷰어가 표를 새로 만들거나(다시 실행, 정렬·필터·다음 페이지. 저장 뒤 행 다시 읽기는 같은 표라 계속됨) 행이 없어지거나 결과 창을 닫으면
  *     ({@link Target#isAlive}, {@link #stopAll}) 지켜보기를 멈추고 임시 파일을 지운다. 읽기 전용 셀은 열기만 하고 지켜보지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 외부 편집기 (docs/chromite/swing-value-editors.md)
+ * - 2026-12-28 고치지 않고 저장한 파일은 셀에 넣지 않음 (작업 1061, docs/chromite/swing-value-editors.md "외부 편집기")
  */
 final class ResultSetExternalEditor {
 
@@ -108,12 +116,18 @@ final class ResultSetExternalEditor {
         Stamp applied;
         @Nullable
         Stamp pending;
+        /**
+         * The digest of the file as the app wrote it, or null once a changed file is in the cell.
+         */
+        @Nullable
+        byte[] unchanged;
 
         Watch(@NotNull Path file, boolean text, @NotNull Target target) {
             this.file = file;
             this.text = text;
             this.target = target;
             this.applied = Stamp.of(file);
+            this.unchanged = digest(file);
         }
     }
 
@@ -134,7 +148,7 @@ final class ResultSetExternalEditor {
     /**
      * Writes a cell's value to a file, opens it in the default application and, for an editable cell, watches it.
      *
-     * @param text   the value is text (written and read as UTF-8) rather than bytes
+     * @param text   the value is text (written as UTF-8) rather than bytes
      * @param target where saved changes go, or null for a read-only cell (opened only)
      */
     void open(
@@ -237,16 +251,33 @@ final class ResultSetExternalEditor {
     }
 
     private static void apply(@NotNull Watch watch) {
+        if (watch.unchanged != null && Arrays.equals(watch.unchanged, digest(watch.file))) {
+            return;
+        }
         String error;
         try {
             error = watch.target.apply(ResultSetLobFiles.read(new VoidProgressMonitor(), watch.file, watch.text));
         } catch (DBException e) {
             error = ErrorText.describeLine(e);
         }
+        if (error == null) {
+            watch.unchanged = null;
+        }
         String name = watch.file.getFileName().toString();
         watch.target.showStatus(error == null
             ? NLS.bind(ValueEditMessages.valueedit_external_applied, name)
             : NLS.bind(ValueEditMessages.valueedit_external_cant_apply, name, error));
+    }
+
+    @Nullable
+    private static byte[] digest(@NotNull Path file) {
+        try (DigestInputStream in = new DigestInputStream(Files.newInputStream(file), MessageDigest.getInstance("SHA-256"))) { //$NON-NLS-1$
+            in.transferTo(OutputStream.nullOutputStream());
+            return in.getMessageDigest().digest();
+        } catch (IOException | NoSuchAlgorithmException e) {
+            log.debug("Can't compare " + file, e); //$NON-NLS-1$
+            return null;
+        }
     }
 
     private void stop(@NotNull Watch watch) {
