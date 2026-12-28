@@ -49,6 +49,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoField;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAccessor;
 import java.util.Date;
 
@@ -84,6 +85,8 @@ import java.util.Date;
  *   docs/chromite/date-input.md).
  * - 2026-12-28 Chromite: a wall time that java.util.Date does not have keeps its time, in arrays and texts too (task 983,
  *   docs/chromite/missing-times.md).
+ * - 2026-12-28 Chromite: a time of another database keeps its fraction, bound and in SQL (task 1001,
+ *   docs/chromite/exact-times.md).
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -300,11 +303,19 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                 log.debug("No PostgreSQL date for " + date, e);
             }
         } else if (value instanceof java.sql.Time time) {
-            return SERVER_TIME_FORMAT.format(time.toLocalTime());
+            return SERVER_TIME_FORMAT.format(toServerTime(time));
         } else if (value instanceof String text) {
             return text;
         }
         return getValueDisplayString(type, value, DBDDisplayFormat.EDIT);
+    }
+
+    /**
+     * The server rounds a longer fraction, and makes 24:00:00 of 23:59:59.9999999.
+     */
+    @NotNull
+    private static LocalTime toServerTime(@NotNull java.sql.Time time) {
+        return DBDExactTime.toLocalTime(time).truncatedTo(ChronoUnit.MICROS);
     }
 
     // The driver reports timestamptz as Types.TIMESTAMP
@@ -382,6 +393,8 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
         // setTime takes a java.sql.Time, which has neither the fraction nor the offset: the server reads the text exactly
         if (value instanceof LocalTime localTime) {
             value = SERVER_TIME_FORMAT.format(localTime);
+        } else if (value instanceof DBDExactTime time) {
+            value = SERVER_TIME_FORMAT.format(toServerTime(time));
         } else if (value instanceof OffsetTime offsetTime) {
             value = SERVER_OFFSET_TIME_FORMAT.format(offsetTime);
         }
@@ -402,6 +415,9 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
         if (format == DBDDisplayFormat.NATIVE) {
+            if (value instanceof java.sql.Time time) {
+                value = toServerTime(time);
+            }
             if (value instanceof DBDOffsetEndOfDayValue endOfDay) {
                 return "'" + TIME_END_OF_DAY_STRING + endOfDay.getOffset() + "'";
             } else if (value instanceof DBDEndOfDayValue) {

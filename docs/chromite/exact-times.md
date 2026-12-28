@@ -18,6 +18,7 @@
 - **값의 형식:** `DBDExactTime`(model). `java.sql.Time`이면서 `LocalTime`을 함께 갖는다. SQL Server의 `time` 열은 모든 값이 이 형식이다.
 - **읽기와 보내기:** `SQLServerTimeValueHandler`. `getObject(열, LocalTime.class)`로 읽고 7자리 글로 묶는다.
 - **다른 데이터베이스로 복사:** `JDBCDateTimeValueHandler.getTimeValue`가 `LocalTime`(PostgreSQL의 값), `Timestamp`에서도 `DBDExactTime`을 만든다. 데이터베이스마다 `bindTime`이 보내는 방법을 정하고, 기본은 전처럼 `setTime`이다.
+- **MySQL, MariaDB, PostgreSQL:** 6자리 글로 묶는다(`MySQLDateTimeValueHandler`, `PostgreDateTimeValueHandler`). 두 서버의 `datetime(6)`도 SQL 글자에 모든 자리를 쓴다.
 - **SQL 글자:** `JDBCDateTimeValueHandler.getExactLiteral`. 기본 형식이 값을 다 쓰지 못할 때만 쓴다. 저장 미리보기, SQL 생성, Copy As SQL, 값으로 거는 필터, 글자로 넣는 전송이 모두 이 길이다.
 - **비교:** `DBUtils.compareDataValues`.
 
@@ -58,9 +59,10 @@
 
 - SQL Server 안에서 7행(열은 `time(0)`, `time(3)`, `time(6)`, `time(7)`, `datetime2(7)`, `datetimeoffset(7)`, `datetime`)을 다섯 방법(일괄, 여러 행, 한 행씩, 글자, 여러 행의 글자)으로 복사: 다른 값 0개. 전에는 6행 가운데 매개 변수로 `time(7)` 5개, `time(6)` 3개, 글자로 `time(3)` 3개, `time(6)` 3개, `time(7)` 5개, `datetime2(7)` 4개가 달랐다.
 - `time(0)`~`time(7)` 여덟 열에 7자리 값 9개를 매개 변수와 글자로 넣고 `CAST`와 비교: 다른 값 0개.
+- SQL Server, PostgreSQL, MySQL, MariaDB 사이의 열두 방향, 매개 변수와 글자로 6자리 값 5개씩: 모두 그대로다. 전에는 SQL Server에서 밀리초만, PostgreSQL에서 초만 남았다.
 - 키가 `time(3)`, `time(7)`, 가상 키인 표에서 고치기와 지우기, 키를 100나노초 바꾸기: 그 행만 바뀐다. SQL 생성의 `WHERE`가 찾는 행: 0개 → 1개.
 - 100,000행 읽기: 28~81ms → 61~115ms(7번씩). 처음 한 번을 빼면 61~80ms다.
 
 ## 변경 이력
 
-- 2026-12-28: 처음 작성(작업 1001). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server `time`·`datetime2` 열의 표, 편집과 저장, 정렬, 필터, SQL 생성, Copy As SQL, 내보내기, 데이터 전송. 다른 데이터베이스에서 `time` 열로 가는 데이터 전송.
+- 2026-12-28: 처음 작성(작업 1001). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server `time`·`datetime2` 열의 표, 편집과 저장, 정렬, 필터, SQL 생성, Copy As SQL, 내보내기, 데이터 전송. 다른 데이터베이스에서 `time` 열로 가는 데이터 전송. MySQL·MariaDB·PostgreSQL의 `time` 열로 가는 전송, MySQL·MariaDB `datetime(6)`의 SQL 글자.

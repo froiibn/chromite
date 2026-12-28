@@ -414,8 +414,6 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
   - Oracle 객체끼리의 같음 비교는 형식에 MAP·ORDER 메서드가 있어야 한다(`ORA-22950`). 키 없는 테이블의 DELETE·SELECT … =처럼 객체 열이 WHERE에 들어가는
     문장은 생성자로 써도 그런 형식에서는 실행되지 않는다.
 - 결과 칸의 SQL 값(결함 431)에서 확인했지만 고치지 않은 것(같은 변환이라 SQL 생성도 같다):
-  - 날짜·시각의 소수 초가 밀리초에서 잘린다: MySQL·MariaDB datetime(6).
-    Oracle은 방언의 TIMESTAMP 리터럴이라 그대로다.
   - Oracle BINARY_DOUBLE의 큰 값(1.5E300)은 NUMBER 리터럴의 범위를 넘어 `ORA-01426`이다(`1.5E300D`가 필요).
   - Oracle은 빈 문자열이 NULL이라 빈 CLOB·BLOB은 `''`로 써도 NULL이 된다(`EMPTY_CLOB()`·`EMPTY_BLOB()`가 필요).  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
 - SQLite의 형식 없는 열(작업 990에서 확인): SQL 생성과 Copy As SQL이 이진 값을 글자 `'x''0102'''`로, 숫자 7을 `'7'`로 쓴다. 이 열은 넣은 값을 그대로 두므로 형식이 달라진다.
@@ -470,5 +468,5 @@ SELECT와 Copy As SQL IN의 목록도 두 행을 찾았다.
   영향받을 수 있는 기능: MySQL·MariaDB 기하 열의 SQL 내보내기, SQL 생성, Copy As SQL, 리터럴로 넣는 데이터 전송.
 - 2026-12-28 "H2의 이진 값"(작업 991, `chromite/task-991-h2-binary-literals`): H2의 이진 값을 정수로 읽히는 `0x…` 대신 `x'…'`로 씀. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: H2·H2GIS의 SQL 내보내기, SQL 생성, Copy As SQL, 이진 값의 필터, 리터럴로 넣는 데이터 전송.
-- 2026-12-28 SQL Server `time`과 `datetime2`의 소수 초를 다 씀(작업 1001, [exact-times.md](exact-times.md)). `23:59:59.9999999`인 행의 문장이 `00:00:00`인 행을 가리켰다. 회귀 테스트는 실행하지 않았다.
-  영향받을 수 있는 기능: SQL Server의 SQL 생성, Copy As SQL, 저장 미리보기, 필터, 리터럴로 넣는 데이터 전송.
+- 2026-12-28 SQL Server `time`과 `datetime2`, MySQL·MariaDB `datetime(6)`의 소수 초를 다 씀(작업 1001, [exact-times.md](exact-times.md)). `23:59:59.9999999`인 행의 문장이 `00:00:00`인 행을 가리켰다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL Server, MySQL, MariaDB의 SQL 생성, Copy As SQL, 저장 미리보기, 필터, 리터럴로 넣는 데이터 전송.

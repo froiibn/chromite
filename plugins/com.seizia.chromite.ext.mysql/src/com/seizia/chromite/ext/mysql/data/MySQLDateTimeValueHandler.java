@@ -21,6 +21,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLUtils;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDExactTime;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
@@ -35,6 +37,7 @@ import com.seizia.chromite.utils.ContentUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.sql.Time;
 import java.sql.Types;
 import java.util.Calendar;
 import java.util.Date;
@@ -50,10 +53,14 @@ import java.util.Date;
  * - 2026-12-27 월이나 일만 0인 날짜와 0000년의 날짜를 글자로. MariaDB 드라이버가 {@code 2026-00-10}을 2025-12-10으로 바꿨다. 모두 0인 날짜도
  *   글자로: 따로 만든 표식 값은 다른 DB에 1970-01-01로 들어갔고, DATETIME(6)에서는 NULL이 됐다. Connector/J도 형식 설정과 상관없이 같은 글자를
  *   준다(작업 906, docs/chromite/mysql-zero-dates.md).
+ * - 2026-12-28 다른 DB에서 온 시각과 SQL 글에 밀리초보다 작은 자리도 씀. 시각의 SQL 글에는 소수 초가 아예 없었다(작업 1001,
+ *   docs/chromite/exact-times.md).
  */
 public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
 
     private static final String ZERO_DATE_STRING = "0000-00-00";
+    // The most digits of a fraction. MySQL rounds a longer text, MariaDB cuts it
+    private static final int TIME_DIGITS = 6;
 
     public MySQLDateTimeValueHandler(DBDFormatSettings formatSettings)
     {
@@ -140,6 +147,24 @@ public class MySQLDateTimeValueHandler extends JDBCDateTimeValueHandler {
             return text;
         }
         return super.getValueFromObject(session, type, object, copy, validateValue);
+    }
+
+    @Override
+    protected void bindTime(@NotNull DBCSession session, @NotNull JDBCPreparedStatement statement, int parameter, @NotNull Time value)
+        throws SQLException {
+        if (value instanceof DBDExactTime) {
+            // The drivers send the milliseconds of a java.sql.Time
+            statement.setString(parameter, getExactTimeText(value, TIME_DIGITS));
+        } else {
+            super.bindTime(session, statement, parameter, value);
+        }
+    }
+
+    @NotNull
+    @Override
+    public String getValueDisplayString(@NotNull DBSTypedObject column, @Nullable Object value, @NotNull DBDDisplayFormat format) {
+        String literal = format == DBDDisplayFormat.NATIVE ? getExactLiteral(column, value, TIME_DIGITS) : null;
+        return literal != null ? literal : super.getValueDisplayString(column, value, format);
     }
 
     /**
