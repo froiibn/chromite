@@ -30,6 +30,7 @@ import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.gis.GisAttribute;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -39,6 +40,7 @@ import com.seizia.chromite.model.meta.IPropertyValueListProvider;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
@@ -79,6 +81,8 @@ import java.util.Map;
  * - 2026-12-27 정수와 비트 열에 들어가지 않는 수를 거절함({@link #checkWrittenValue}). 서버는 strict 모드가 아니거나 INSERT IGNORE이면 가장
  *   가까운 값을 말없이 저장한다 (작업 937, docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 숫자 열에 넣는 숫자가 아닌 글자도 거절함: 그런 서버는 앞의 숫자만 저장한다 (작업 952, 같은 문서 "숫자 뒤에 남는 글자")
+ * - 2026-12-28 다른 형식의 열도 바꿔 저장될 값을 거절함({@link MySQLValueCheck}). 거절하기 전에 열의 형식이 그대로인지 서버에 물음: 열을
+ *   넓힌 뒤에도 전에 연 그리드가 거절했다 (작업 1081, 같은 문서 "MySQL·MariaDB가 바꿔 저장하는 값")
  * - 2026-12-28 기원전 날짜를 거절함: 서기 날짜로 저장되었다 (작업 968, docs/chromite/bc-dates.md "다른 달력의 날짜")
  */
 public class MySQLTableColumn
@@ -125,6 +129,9 @@ public class MySQLTableColumn
 
     private String fullTypeName;
     private List<String> enumValues;
+    // Of the present type
+    @Nullable
+    private MySQLValueCheck valueCheck;
 
     public MySQLTableColumn(MySQLTableBase table)
     {
@@ -273,23 +280,60 @@ public class MySQLTableColumn
      */
     @Override
     public void checkWrittenValue(@Nullable Object value) throws DBCException {
+        DBCException refusal = value == null ? null : getRefusal(value);
+        if (refusal != null && !isTypeChanged()) {
+            throw refusal;
+        }
+    }
+
+    @Nullable
+    private DBCException getRefusal(@NotNull Object value) throws DBCException {
         if (value instanceof Number number && MySQLUtils.isOutOfRange(
             number,
             CommonUtils.notEmpty(getTypeName()),
             CommonUtils.notEmpty(fullTypeName).toLowerCase(Locale.ENGLISH).contains("unsigned"),
             CommonUtils.toInt(getPrecision(), 1))
         ) {
-            throw DBValueFormatting.getOutOfRangeError(value, getName(), this);
+            return DBValueFormatting.getOutOfRangeError(value, getName(), this);
         }
         // The value handler of a number column leaves only what is no number as text, except the bits of a BIT(n)
         if (value instanceof String && getDataKind() == DBPDataKind.NUMERIC &&
             (getTypeID() != Types.BIT || CommonUtils.toInt(getPrecision(), 1) <= 1)
         ) {
-            throw DBValueFormatting.getNotBoundError(value, this);
+            return DBValueFormatting.getNotBoundError(value, this);
         }
-        if (value != null && getTypeID() != Types.TIME && getDataKind() == DBPDataKind.DATETIME && !DateTimeDataFormatter.isGregorianDay(value)) {
-            throw DBValueFormatting.getOtherCalendarError(value, this);
+        if (getTypeID() != Types.TIME && getDataKind() == DBPDataKind.DATETIME && !DateTimeDataFormatter.isGregorianDay(value)) {
+            return DBValueFormatting.getOtherCalendarError(value, this);
         }
+        return fullTypeName == null ? null : getValueCheck(fullTypeName).getRefusal(this, value);
+    }
+
+    /**
+     * A grid keeps the columns it was read with. A user whose value was refused can widen the column and save again, so before a
+     * refusal the server is asked whether the column still has the type and the character set.
+     */
+    private boolean isTypeChanged() {
+        try (JDBCSession session = DBUtils.openMetaSession(new VoidProgressMonitor(), this, "Read the type of the column")) {
+            String type = JDBCUtils.queryString(
+                session,
+                "SELECT CONCAT(COLUMN_TYPE, ' ', COALESCE(COLLATION_NAME, '')) FROM information_schema.COLUMNS " + //$NON-NLS-1$
+                    "WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND COLUMN_NAME=?", //$NON-NLS-1$
+                getTable().getContainer().getName(), getTable().getName(), getName());
+            return type != null && !type.equals(fullTypeName + " " + (collation == null ? "" : collation.getName()));
+        } catch (Exception e) {
+            log.debug("Error reading the type of the column", e);
+            return false;
+        }
+    }
+
+    @NotNull
+    private MySQLValueCheck getValueCheck(@NotNull String type) {
+        MySQLValueCheck check = valueCheck;
+        if (check == null || !check.isOf(type)) {
+            check = new MySQLValueCheck(type);
+            valueCheck = check;
+        }
+        return check;
     }
 
     /**
@@ -299,7 +343,7 @@ public class MySQLTableColumn
      * Ctrl+Z, non-ASCII). The labels are the values the server stores: the result grid's ENUM list and SET check boxes
      * compare them with stored values and write them as the new value.
      */
-    private static List<String> parseEnumValues(String typeName) {
+    static List<String> parseEnumValues(String typeName) {
         List<String> values = new ArrayList<>();
         StringBuilder value = new StringBuilder();
         int pos = 0;

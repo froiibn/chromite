@@ -1752,7 +1752,7 @@ aborted it at the error"라고 적어, 커밋할 수 있는 트랜잭션을 롤�
 - 트리거가 바꾼 값: strict가 아니면 서버가 트리거 안에서 자른 값에 경고를 내지 않는다(`SET NEW.v`, 다른 테이블의 `INSERT`).
 - `DATETIME`의 소수 초와 `DECIMAL`의 소수 자리는 모든 모드에서 열에 맞춰 반올림하거나 자른다.
 - 고정 길이 열(`CHAR(5)`)에 넣은 글의 끝 빈칸은 전처럼 남지 않는다. 그 형식은 빈칸을 구별하지 않는다.
-- `runSql`과 `runScript`의 문장은 사용자가 쓴 SQL이라 거절하지 않는다. 데이터 전송과 표의 저장은 작업 1081에서 다룬다.
+- `runSql`과 `runScript`의 문장은 사용자가 쓴 SQL이라 거절하지 않는다. 데이터 전송과 표의 저장은 [swing-data-transfer.md](swing-data-transfer.md) "MySQL·MariaDB가 바꿔 저장하는 값"에서 다룬다.
 
 ### 감사 기록
 
