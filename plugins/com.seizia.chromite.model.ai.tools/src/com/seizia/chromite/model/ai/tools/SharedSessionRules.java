@@ -54,6 +54,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1010, docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  * - 2026-12-28 {@link #isTransactionAtRisk}, {@link #isGuardable} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
+ * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  */
 final class SharedSessionRules {
 
@@ -151,7 +152,7 @@ final class SharedSessionRules {
         }
         DBPDataSource dataSource = context.getDataSource();
         for (String text : texts) {
-            for (String part : QueryTools.splitScript(dataSource, text)) {
+            for (String part : AgentSqlClassifier.readings(dataSource, text).stream().flatMap(List::stream).toList()) {
                 List<Word> words = AgentSqlClassifier.scanExecuted(dataSource, part);
                 boolean guardable = switch (word(words, 0)) {
                     case "COMMIT", "ROLLBACK", "END", "ABORT", "SAVEPOINT", "RELEASE" -> false;
@@ -202,7 +203,8 @@ final class SharedSessionRules {
     }
 
     /**
-     * What in the texts of one call the shared session does not take, or null. A mode change goes before an end.
+     * What in the texts of one call the shared session does not take, or null. A mode change goes before an end. Every way in
+     * which the server may read a text counts ({@link AgentSqlClassifier#otherReadings}).
      *
      * @param texts what the call sends, text by text (for SQL Server whole batches: a procedure's body belongs to its CREATE)
      */
@@ -213,21 +215,67 @@ final class SharedSessionRules {
         Set<String> savepoints = new HashSet<>();
         Finding end = null;
         for (String text : texts) {
-            List<String> parts = family == DbFamily.SQLSERVER ? List.of(text) : QueryTools.splitScript(dataSource, text);
+            Set<String> before = Set.copyOf(savepoints);
+            List<String> parts = statements(dataSource, family, text);
             for (String part : parts) {
-                List<Word> words = AgentSqlClassifier.scanExecuted(dataSource, part);
-                Finding finding = family == DbFamily.SQLSERVER
-                    ? findInBatch(words, savepoints)
-                    : findInStatement(context, family, words, savepoints);
-                if (finding != null && finding.kind() == Kind.MODE) {
-                    return finding;
-                }
-                if (end == null) {
-                    end = finding;
-                }
+                Set<String> beforePart = Set.copyOf(savepoints);
+                end = stronger(end, findInText(context, family, List.of(part), savepoints));
+                end = stronger(end, findInOtherReadings(context, family, part, beforePart, savepoints));
+            }
+            if (parts.size() > 1) {
+                end = stronger(end, findInOtherReadings(context, family, text, before, savepoints));
             }
         }
         return end;
+    }
+
+    @NotNull
+    private static List<String> statements(@NotNull DBPDataSource dataSource, @NotNull DbFamily family, @NotNull String text) {
+        return family == DbFamily.SQLSERVER ? List.of(text) : QueryTools.splitScript(dataSource, text);
+    }
+
+    @Nullable
+    private static Finding stronger(@Nullable Finding first, @Nullable Finding second) {
+        return first == null || second != null && second.kind() == Kind.MODE && first.kind() != Kind.MODE ? second : first;
+    }
+
+    /**
+     * @param before     the savepoints before the text
+     * @param savepoints those after it; only the ones that every reading sets stay
+     */
+    @Nullable
+    private static Finding findInOtherReadings(
+        @NotNull DBCExecutionContext context,
+        @NotNull DbFamily family,
+        @NotNull String text,
+        @NotNull Set<String> before,
+        @NotNull Set<String> savepoints
+    ) {
+        DBPDataSource dataSource = context.getDataSource();
+        Finding result = null;
+        for (String reading : AgentSqlClassifier.otherReadings(dataSource, text)) {
+            Set<String> own = new HashSet<>(before);
+            result = stronger(result, findInText(context, family, statements(dataSource, family, reading), own));
+            savepoints.retainAll(own);
+        }
+        return result;
+    }
+
+    @Nullable
+    private static Finding findInText(
+        @NotNull DBCExecutionContext context,
+        @NotNull DbFamily family,
+        @NotNull List<String> parts,
+        @NotNull Set<String> savepoints
+    ) {
+        Finding result = null;
+        for (String part : parts) {
+            List<Word> words = AgentSqlClassifier.scanExecuted(context.getDataSource(), part);
+            result = stronger(result, family == DbFamily.SQLSERVER
+                ? findInBatch(words, savepoints)
+                : findInStatement(context, family, words, savepoints));
+        }
+        return result;
     }
 
     // T-SQL needs no ';' between statements, and its COMMIT, ROLLBACK, SAVE and SET are reserved words: a bare one is a statement

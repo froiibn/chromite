@@ -46,12 +46,13 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1121)
+ * - 2026-12-28 다섯 서버의 읽기 판정도 {@link #hidesStatement}와 {@link #calls}를 씀 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  */
 final class FunctionCalls {
 
     static final String EXECUTED_COMMENT_REASON = "it has a comment that the server may run as part of it (/*! ... */)";
 
-    private static final String HIDDEN_STATEMENT_REASON =
+    static final String HIDDEN_STATEMENT_REASON =
         "databases read its comments or quotes differently, and one of them may find another statement in it";
 
     // A comment whose content some servers run
@@ -156,13 +157,37 @@ final class FunctionCalls {
         if (readings.refusal() != null) {
             return readings.refusal();
         }
+        if (hidesStatement(readings)) {
+            return HIDDEN_STATEMENT_REASON;
+        }
         for (List<Token> tokens : readings.tokens()) {
-            String reason = hidesStatement(tokens, readings.tokens().getFirst()) ? HIDDEN_STATEMENT_REASON : findUnlisted(lists, tokens);
+            String reason = findUnlisted(lists, tokens);
             if (reason != null) {
                 return reason;
             }
         }
         return null;
+    }
+
+    /**
+     * Whether one of the readings has another statement.
+     */
+    static boolean hidesStatement(@NotNull SqlReadings readings) {
+        return readings.tokens().stream().anyMatch(tokens -> hidesStatement(tokens, readings.tokens().getFirst()));
+    }
+
+    /**
+     * Whether one of the readings calls the function, also with a schema or in quotes.
+     */
+    static boolean calls(@NotNull SqlReadings readings, @NotNull String function) {
+        for (List<Token> tokens : readings.tokens()) {
+            for (int k = 0; k < tokens.size(); k++) {
+                if (tokens.get(k).isName() && tokens.get(k).text().equalsIgnoreCase(function) && isSign(tokens, k + 1, "(")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

@@ -39,6 +39,7 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-12-27 최초 작성 (작업 830)
+ * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  */
 final class ScriptTransaction {
 
@@ -74,6 +75,7 @@ final class ScriptTransaction {
         List<String> words = AgentSqlClassifier.words(dataSource, statement);
         if (begins(words) || ends(words) || commitsImplicitly(statement)
             || !autoCommit && !open && words.stream().anyMatch(DDL_WORDS::contains)
+            || AgentSqlClassifier.hiddenStatement(dataSource, statement) != null
         ) {
             open = isOpenNow();
         } else if (!autoCommit && changedRows(result)) {
@@ -90,7 +92,8 @@ final class ScriptTransaction {
      */
     boolean endedAtError(@NotNull String statement, @NotNull JsonObject result) {
         List<String> words = AgentSqlClassifier.words(dataSource, statement);
-        boolean commits = words.contains("COMMIT") || commitsImplicitly(statement);
+        boolean commits = words.contains("COMMIT") || commitsImplicitly(statement)
+            || AgentSqlClassifier.hiddenStatement(dataSource, statement) != null;
         // With a ROLLBACK beside the COMMIT it is the usual CATCH block, which rolls back at the error
         boolean openBefore = open ? !commits || words.contains("ROLLBACK")
             : !commits && (begins(words) || !autoCommit && changedRows(result));

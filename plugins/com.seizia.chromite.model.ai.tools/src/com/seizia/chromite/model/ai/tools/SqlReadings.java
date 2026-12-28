@@ -16,12 +16,18 @@
  */
 package com.seizia.chromite.model.ai.tools;
 
+import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
+import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
+import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
+import com.seizia.chromite.model.DBPDataSource;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,14 +40,20 @@ import java.util.regex.Pattern;
  * 글에 있으면 그 표시를 읽는 방법을 모두 준다. 따옴표가 닫히지 않거나 문장이 기호로 시작하는 방법은
  * 서버에서도 문법 오류라 뺀다. 방법으로 나눌 수 없는 글(주석이 끝나는
  * 자리가 DB마다 다른 줄 바꿈, 수에 붙은 이름 등)은 거절한다: 보통 쓰는 글에는 거의 없고, 틀리게 읽으면 호출이 숨는다.
+ * 서버를 알면({@link Server}) 그 서버의 규칙만 쓰고, 세션의 설정이 정하는 것(PostgreSQL standard_conforming_strings, MySQL·MariaDB sql_mode)만
+ * 두 가지로 읽는다. 글에서 뜻을 모르는 것이 하나라도 나오면 거절한다: SQL Server는 {@code 1eDELETE}를 수와 문장으로 읽는데, 붙여 쓴 모양의
+ * 목록으로는 다 막지 못한다.
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1121)
+ * - 2026-12-28 서버의 규칙으로 읽는 {@link Server}와 {@link #plain} (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
  *
- * @param tokens  the readings, not empty without a refusal
+ * @param tokens  the readings; not empty without a refusal
+ * @param plain   the readings as texts without comments and the content of strings, so that every reader finds the same words in
+ *                them; equal ones once. A number ends before a letter that follows it
  * @param refusal why the text can't be read, as the end of a sentence about it, or null
  */
-record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable String refusal) {
+record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @NotNull List<String> plain, @Nullable String refusal) {
 
     /**
      * The marks that databases read differently, with the text that shows that one may be there.
@@ -71,14 +83,85 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
         }
     }
 
+    /**
+     * The servers whose rules are known, with the marks they always read so and the ones that a setting of the session decides.
+     */
+    enum Server {
+        /** Any other database, and one that only speaks the protocol of these: every mark is doubtful */
+        ANY(Set.of(), EnumSet.allOf(Reading.class)),
+        SQLSERVER(Set.of(Reading.NESTED_COMMENT, Reading.BRACKET_NAME), Set.of()),
+        // $tag$…$tag$ too (ServerReader); standard_conforming_strings
+        POSTGRESQL(Set.of(Reading.NESTED_COMMENT), Set.of(Reading.ESCAPE_IN_STRING)),
+        // sql_mode NO_BACKSLASH_ESCAPES, and ANSI_QUOTES for "…"
+        MYSQL(Set.of(Reading.HASH_COMMENT, Reading.DASH_NEEDS_BLANK), Set.of(Reading.ESCAPE_IN_STRING, Reading.ESCAPE_IN_DOUBLE_QUOTES)),
+        // MariaDB read 5--3 as 5 and a comment with sql_mode ORACLE
+        MARIADB(Set.of(Reading.HASH_COMMENT), Set.of(Reading.DASH_NEEDS_BLANK, Reading.ESCAPE_IN_STRING, Reading.ESCAPE_IN_DOUBLE_QUOTES)),
+        ORACLE(Set.of(), Set.of());
+
+        private final Set<Reading> always;
+        private final Set<Reading> doubtful;
+
+        Server(@NotNull Set<Reading> always, @NotNull Set<Reading> doubtful) {
+            this.always = always;
+            this.doubtful = doubtful;
+        }
+
+        /**
+         * The server of a connected database, by what it and the driver say. A product that only speaks the protocol of one
+         * of these and says so is ANY; one that does not (Babelfish) can't be told.
+         */
+        @NotNull
+        static Server of(@NotNull DBPDataSource dataSource) {
+            String product = lower(dataSource.getInfo().getDatabaseProductName());
+            String version = lower(dataSource.getInfo().getDatabaseProductVersion());
+            return switch (DbFamily.of(dataSource.getContainer())) {
+                case SQLSERVER -> product.contains("microsoft sql server") ? SQLSERVER : ANY;
+                case POSTGRESQL -> dataSource instanceof PostgreDataSource postgres
+                    && postgres.getServerType() instanceof PostgreServerPostgreSQL
+                    && POSTGRESQL_VERSION.matcher(lower(postgres.getServerVersion())).matches() ? POSTGRESQL : ANY;
+                case MYSQL -> dataSource instanceof MySQLDataSource && !OTHER_MYSQL.matcher(product + " " + version).find() ? MYSQL : ANY;
+                case MARIADB -> dataSource instanceof MySQLDataSource && !OTHER_MYSQL.matcher(product + " " + version).find() ? MARIADB : ANY;
+                case ORACLE -> product.equals("oracle") ? ORACLE : ANY;
+                case OTHER -> ANY;
+            };
+        }
+
+        @NotNull
+        private static String lower(@Nullable String text) {
+            return text == null ? "" : text.toLowerCase(Locale.ROOT);
+        }
+    }
+
+    // version() of PostgreSQL itself: Redshift, CockroachDB, Greenplum, YugabyteDB and others name themselves in it
+    private static final Pattern POSTGRESQL_VERSION = Pattern.compile(
+        "(?s)postgresql \\d(?!.*(redshift|cockroach|greenplum|yugabyte|-yb-|materialize|risingwave|crate|opengauss|gaussdb|vertica)).*");
+    private static final Pattern OTHER_MYSQL = Pattern.compile(
+        "tidb|oceanbase|starrocks|doris|singlestore|memsql|vitess|clickhouse|polardb|sphinx|manticore");
+
+    // SQL Server: the pseudo columns that start with $; any other $ there is a number (money), and a word right after it another word
+    private static final Pattern DOLLAR_COLUMN = Pattern.compile("(?i)\\$(IDENTITY|ROWGUID|ACTION|PARTITION|NODE_ID|EDGE_ID|FROM_ID|TO_ID)");
+    private static final Pattern PLAIN_NUMBER = Pattern.compile("0[xX][0-9a-fA-F]+|\\d+(\\.\\d*)?([eE][+-]?\\d+)?");
+    // As far as SQL Server reads one: 1e, 0x and $ are numbers there
+    private static final Pattern LONGEST_NUMBER = Pattern.compile("0[xX][0-9a-fA-F]*|\\d+(\\.\\d*)?([eE]([+-]?\\d+)?)?");
+    private static final String KNOWN_SIGNS = "()[]{},;.:?+-*/%=<>!&|^~@#$";
+    private static final String NOT_UNDERSTOOD =
+        "it has a character, or a word directly after a number, string or name, that may start another statement";
+
     // Every mark doubles the readings
     private static final int MAX_DOUBTFUL = 8;
 
     private static final String DOLLAR_TAG = "\\$[^\\s$\'\"`]*\\$";
     private static final Pattern DOLLAR_TAG_START = Pattern.compile(DOLLAR_TAG);
+    // PostgreSQL's own: $1+$2 has none
+    private static final Pattern POSTGRESQL_DOLLAR_TAG = Pattern.compile("\\$([\\p{L}_][\\p{L}\\p{N}_]*)?\\$");
+    private static final Pattern OTHER_QUOTE = Pattern.compile("(?i)n?q");
+    private static final Pattern EXECUTED_COMMENT = Pattern.compile("(?i)/\\*M?!");
+    private static final Pattern UNICODE_PREFIX = Pattern.compile("(?i)(?<!\\w)U&\\z");
+    // E'…' in PostgreSQL
+    private static final Set<Reading> ESCAPES = Set.of(Reading.ESCAPE_IN_STRING);
     private static final Pattern OTHER_DELIMITER = Pattern.compile("(?i)(?<!\\w)n?q\'");
     // A string with a prefix that changes what a backslash means in it
-    private static final Pattern PREFIXED_STRING = Pattern.compile("(?i)(?<!\\w)(?:e|r|br|rb)[\'\"]");
+    private static final Pattern PREFIXED_STRING = Pattern.compile("(?i)(?<!\\w)(?:e|r|b|x|br|rb|u&)[\'\"]");
 
     private static final Pattern NUMBER = Pattern.compile(
         "0[xX][0-9a-fA-F_]+|0[bBoO][0-7_]+|\\d[\\d_]*(?:\\.[\\d_]*)?(?:[eE][+-]?\\d+)?(?:(?:BD|[LDFSY])(?!\\w))?", Pattern.CASE_INSENSITIVE);
@@ -118,13 +201,60 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
         }
     }
 
+    /**
+     * The readings of a server. With a refusal they still tell what the text may hold, unless a quote is not closed.
+     */
+    @NotNull
+    static SqlReadings of(@NotNull Server server, @NotNull String sql) {
+        if (server == Server.ANY) {
+            return of(sql);
+        }
+        List<Reading> doubtful = new ArrayList<>();
+        for (Reading reading : server.doubtful) {
+            if (reading.sign.matcher(sql).find()) {
+                doubtful.add(reading);
+            }
+        }
+        List<List<Token>> all = new ArrayList<>();
+        List<String> plain = new ArrayList<>();
+        String refusal = null;
+        boolean closed = false;
+        for (int choice = 0; choice < 1 << doubtful.size(); choice++) {
+            Set<Reading> readings = EnumSet.noneOf(Reading.class);
+            readings.addAll(server.always);
+            for (int i = 0; i < doubtful.size(); i++) {
+                if ((choice & 1 << i) != 0) {
+                    readings.add(doubtful.get(i));
+                }
+            }
+            ServerReader reader = new ServerReader(server, readings, sql);
+            reader.read();
+            // A quote that is not closed is a syntax error, but the PostgreSQL driver sends what stands before a ';' by itself
+            boolean sent = reader.closed || server == Server.POSTGRESQL && reader.tokens.stream().anyMatch(token -> token.is(";"));
+            if (!sent || reader.tokens.isEmpty()) {
+                continue;
+            }
+            closed |= reader.closed;
+            all.add(reader.tokens);
+            // Mostly the same: a backslash inside a string changes nothing outside it
+            String text = reader.plain.toString();
+            if (!plain.contains(text)) {
+                plain.add(text);
+            }
+            if (reader.refusal != null) {
+                refusal = reader.refusal;
+            }
+        }
+        return new SqlReadings(all, plain, !closed ? "its quotes or comments are not closed" : refusal);
+    }
+
     @NotNull
     static SqlReadings of(@NotNull String sql) {
         if (hasDoubtfulCharacter(sql)) {
             return refuse("it has a line break or character that databases read differently");
         }
         if (OTHER_DELIMITER.matcher(sql).find() || sql.indexOf('\\') >= 0 && PREFIXED_STRING.matcher(sql).find()) {
-            return refuse("it has a string that databases read differently (q'...', or a backslash next to an E'...' or R'...' string)");
+            return refuse("it has a string that databases read differently (q'...', or a backslash and a string with a prefix, such as E'...')");
         }
         List<Reading> doubtful = new ArrayList<>();
         for (Reading reading : Reading.values()) {
@@ -136,6 +266,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
             return refuse("it has too many marks that databases read differently (comments, quotes, backslashes, brackets)");
         }
         List<List<Token>> all = new ArrayList<>();
+        List<String> plain = new ArrayList<>();
         for (int choice = 0; choice < 1 << doubtful.size(); choice++) {
             Set<Reading> readings = EnumSet.noneOf(Reading.class);
             for (int i = 0; i < doubtful.size(); i++) {
@@ -144,15 +275,21 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
                 }
             }
             try {
-                List<Token> tokens = read(sql, readings);
-                if (tokens != null && startsStatement(tokens)) {
+                List<Token> tokens = new ArrayList<>();
+                if (!read(sql, readings, tokens)) {
+                    // Mostly a syntax error, but a driver may send what stands before a ';' by itself
+                    if (startsStatement(tokens) && tokens.stream().anyMatch(token -> token.is(";"))) {
+                        return refuse("its quotes may end elsewhere, and what follows may be another statement");
+                    }
+                } else if (startsStatement(tokens)) {
                     all.add(tokens);
+                    plain.add(plainText(tokens));
                 }
             } catch (UnreadableException e) {
                 return refuse(e.getMessage());
             }
         }
-        return all.isEmpty() ? refuse("its quotes or comments are not closed") : new SqlReadings(all, null);
+        return all.isEmpty() ? refuse("its quotes or comments are not closed") : new SqlReadings(all, plain, null);
     }
 
     // A text that starts with a comment has a reading that starts with its mark: a syntax error in every database
@@ -166,7 +303,235 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
 
     @NotNull
     private static SqlReadings refuse(@NotNull String reason) {
-        return new SqlReadings(List.of(), reason);
+        return new SqlReadings(List.of(), List.of(), reason);
+    }
+
+    @NotNull
+    private static String plainText(@NotNull List<Token> tokens) {
+        StringBuilder text = new StringBuilder();
+        for (int k = 0; k < tokens.size(); k++) {
+            // Signs stay together (<=, ::)
+            if (k > 0 && (tokens.get(k).kind() != Kind.SIGN || tokens.get(k - 1).kind() != Kind.SIGN)) {
+                text.append(' ');
+            }
+            text.append(plainToken(tokens.get(k)));
+        }
+        return text.toString();
+    }
+
+    @NotNull
+    private static String plainToken(@NotNull Token token) {
+        return switch (token.kind()) {
+            case STRING -> "'x'";
+            case DOUBLE_QUOTED, QUOTED -> "\"x\"";
+            default -> token.text();
+        };
+    }
+
+    /**
+     * Reads a text by the rules of a known server and notes the first thing in it that those rules don't explain.
+     */
+    private static final class ServerReader {
+        private final Server server;
+        private final Set<Reading> readings;
+        private final String sql;
+        private final List<Token> tokens = new ArrayList<>();
+        private final StringBuilder plain = new StringBuilder();
+        private String refusal;
+        private boolean closed = true;
+        // The last string was an E'…' or went on from one
+        private boolean escapeString;
+
+        private ServerReader(@NotNull Server server, @NotNull Set<Reading> readings, @NotNull String sql) {
+            this.server = server;
+            this.readings = readings;
+            this.sql = sql;
+        }
+
+        /**
+         * Reads up to the end or to a quote that is not closed ({@link #closed})
+         */
+        private void read() {
+            int length = sql.length();
+            for (int k = 0; k < length; k++) {
+                char c = sql.charAt(k);
+                // The ends of a line that are none everywhere, or that a driver changes, also in a comment or a string
+                if (c == '\r' && (k + 1 == length || sql.charAt(k + 1) != '\n') || c == '\u2028' || c == '\u2029'
+                    || Character.isISOControl(c) && c != '\r' && c != '\n' && c != '\t') {
+                    refusal = "it has a line break or control character that databases read differently";
+                }
+            }
+            int i = 0;
+            while (i < length) {
+                char c = sql.charAt(i);
+                if (isBlank(c)) {
+                    plain.append(c);
+                    i++;
+                } else if (runsComments() && EXECUTED_COMMENT.matcher(sql).region(i, length).lookingAt()) {
+                    // The server runs what is in it, or not, by its version
+                    refuse();
+                    i = sql.indexOf('!', i) + 1;
+                    while (i < length && sql.charAt(i) >= '0' && sql.charAt(i) <= '9') {
+                        i++;
+                    }
+                    plain.append(' ');
+                } else if (runsComments() && sql.startsWith("*/", i)) {
+                    i += 2;
+                    plain.append(' ');
+                } else if (isLineComment(sql, i, readings)) {
+                    int end = sql.indexOf('\n', i);
+                    i = end < 0 ? length : end;
+                } else if (sql.startsWith("/*", i)) {
+                    i = commentEnd(sql, i, readings.contains(Reading.NESTED_COMMENT));
+                    plain.append(' ');
+                } else if (c == '\'' || c == '"' || isNameQuote(c)) {
+                    // PostgreSQL: a string that goes on in the next line keeps the rule of its first part, E'a' and then '\''
+                    escapeString = isEscapeString(i)
+                        || escapeString && c == '\'' && !tokens.isEmpty() && tokens.getLast().kind() == Kind.STRING;
+                    int end = quoteEnd(sql, i, escapeString ? ESCAPES : readings);
+                    if (end < 0) {
+                        closed = false;
+                        return;
+                    }
+                    if (c == '"' && server == Server.POSTGRESQL && UNICODE_PREFIX.matcher(sql.substring(Math.max(0, i - 3), i)).find()) {
+                        // U&"…" may spell any name
+                        refuse();
+                    }
+                    add(c == '\'' ? Kind.STRING : c == '"' ? Kind.DOUBLE_QUOTED : Kind.QUOTED, sql.substring(i + 1, end - 1), end);
+                    i = end;
+                } else if (c == '$' && server == Server.POSTGRESQL && dollarTag(POSTGRESQL_DOLLAR_TAG, sql, i) != null) {
+                    String tag = dollarTag(POSTGRESQL_DOLLAR_TAG, sql, i);
+                    int end = sql.indexOf(tag, i + tag.length());
+                    if (end < 0) {
+                        closed = false;
+                        return;
+                    }
+                    add(Kind.STRING, sql.substring(i + tag.length(), end), end + tag.length());
+                    i = end + tag.length();
+                } else if (c >= '0' && c <= '9') {
+                    i = readNumber(i);
+                } else if (isWordStart(i)) {
+                    int end = i + 1;
+                    while (end < length && isWordPart(sql.charAt(end))) {
+                        end++;
+                    }
+                    String word = sql.substring(i, end);
+                    if (server == Server.ORACLE && end < length && sql.charAt(end) == '\'' && OTHER_QUOTE.matcher(word).matches()) {
+                        end = readOtherQuote(end);
+                        if (end < 0) {
+                            closed = false;
+                            return;
+                        }
+                    } else {
+                        addWord(word);
+                    }
+                    i = end;
+                } else {
+                    if (KNOWN_SIGNS.indexOf(c) < 0 || c == '$' && !isParameter(i)) {
+                        refuse();
+                    }
+                    // SQL Server's money sign is a number by itself
+                    plain.append(c);
+                    if (c == '$' || KNOWN_SIGNS.indexOf(c) < 0) {
+                        plain.append(' ');
+                    }
+                    tokens.add(new Token(Kind.SIGN, String.valueOf(c)));
+                    i++;
+                }
+            }
+        }
+
+        private boolean runsComments() {
+            return server == Server.MYSQL || server == Server.MARIADB;
+        }
+
+        private void refuse() {
+            if (refusal == null) {
+                refusal = NOT_UNDERSTOOD;
+            }
+        }
+
+        // No server needs a blank after a string or a quoted name, so a word there may be another statement's first
+        private void add(@NotNull Kind kind, @NotNull String text, int end) {
+            Token token = new Token(kind, text);
+            tokens.add(token);
+            plain.append(' ').append(plainToken(token)).append(' ');
+            if (end < sql.length() && isWordPart(sql.charAt(end))) {
+                refuse();
+            }
+        }
+
+        private void addWord(@NotNull String word) {
+            boolean ascii = word.chars().allMatch(c -> c < 0x80);
+            // Wide letters and the like, which a server may take for the plain ones
+            if (!ascii && (!Normalizer.isNormalized(word, Normalizer.Form.NFKC)
+                || word.chars().anyMatch(c -> c >= 0x80 && (Character.toUpperCase(c) < 0x80 || Character.toLowerCase(c) < 0x80)))) {
+                refuse();
+            }
+            tokens.add(new Token(ascii ? Kind.WORD : Kind.OTHER_WORD, word));
+            plain.append(word);
+        }
+
+        private int readNumber(int start) {
+            Matcher number = PLAIN_NUMBER.matcher(sql).region(start, sql.length());
+            int end = number.lookingAt() ? number.end() : start + 1;
+            if (end < sql.length() && isWordPart(sql.charAt(end))) {
+                refuse();
+                Matcher longest = LONGEST_NUMBER.matcher(sql).region(start, sql.length());
+                end = longest.lookingAt() ? longest.end() : end;
+            }
+            tokens.add(new Token(Kind.WORD, sql.substring(start, end)));
+            plain.append(sql, start, end);
+            if (end < sql.length() && isWordPart(sql.charAt(end))) {
+                plain.append(' ');
+            }
+            return end;
+        }
+
+        // q'[…]' from the quote on
+        private int readOtherQuote(int quote) {
+            if (quote + 1 == sql.length()) {
+                return -1;
+            }
+            char open = sql.charAt(quote + 1);
+            int pair = "[{(<".indexOf(open);
+            int end = sql.indexOf((pair < 0 ? open : "]})>".charAt(pair)) + "'", quote + 2);
+            if (end < 0) {
+                return -1;
+            }
+            add(Kind.STRING, sql.substring(quote + 2, end), end + 2);
+            return end + 2;
+        }
+
+        // PostgreSQL E'…' has the escapes with every setting
+        private boolean isEscapeString(int quote) {
+            return server == Server.POSTGRESQL && sql.charAt(quote) == '\'' && quote > 0 && (sql.charAt(quote - 1) | 0x20) == 'e'
+                && (quote == 1 || !isWordPart(sql.charAt(quote - 2)));
+        }
+
+        private boolean isNameQuote(char c) {
+            return c == '[' && readings.contains(Reading.BRACKET_NAME) || c == '`' && runsComments();
+        }
+
+        private boolean isWordStart(int i) {
+            char c = sql.charAt(i);
+            return switch (c) {
+                case '$' -> server == Server.SQLSERVER && DOLLAR_COLUMN.matcher(sql).region(i, sql.length()).lookingAt();
+                case '#' -> server == Server.SQLSERVER;
+                default -> Character.isLetter(c) || c == '_' || Character.isSurrogate(c);
+            };
+        }
+
+        private boolean isWordPart(char c) {
+            return Character.isLetterOrDigit(c) || c == '_' || c == '$' || Character.isSurrogate(c)
+                || c == '#' && (server == Server.SQLSERVER || server == Server.ORACLE)
+                || c == '@' && server == Server.SQLSERVER;
+        }
+
+        // $1, and in SQL Server an amount of money
+        private boolean isParameter(int i) {
+            return i + 1 < sql.length() && sql.charAt(i + 1) >= '0' && sql.charAt(i + 1) <= '9';
+        }
     }
 
     /**
@@ -190,11 +555,12 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
     }
 
     /**
-     * The tokens of the text without its comments, or null when a quote is not closed.
+     * Reads the tokens of the text without its comments.
+     *
+     * @return false when a quote is not closed; the tokens are those before it
      */
-    @Nullable
-    private static List<Token> read(@NotNull String sql, @NotNull Set<Reading> readings) throws UnreadableException {
-        List<Token> tokens = new ArrayList<>();
+    private static boolean read(@NotNull String sql, @NotNull Set<Reading> readings, @NotNull List<Token> tokens)
+        throws UnreadableException {
         int length = sql.length();
         int i = 0;
         while (i < length) {
@@ -209,21 +575,24 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
             } else if (c == '{' && readings.contains(Reading.BRACE_COMMENT)) {
                 int end = sql.indexOf('}', i);
                 if (end < 0) {
-                    return null;
+                    return false;
                 }
                 i = end + 1;
             } else if (c == '\'' || c == '"' || c == '`' || c == '[' && readings.contains(Reading.BRACKET_NAME)) {
+                if (sql.indexOf('\\') >= 0 && !tokens.isEmpty() && tokens.getLast().is("@")) {
+                    throw new UnreadableException("it has a backslash and a quoted variable name, which databases read differently");
+                }
                 int end = quoteEnd(sql, i, readings);
                 if (end < 0) {
-                    return null;
+                    return false;
                 }
                 tokens.add(new Token(c == '\'' ? Kind.STRING : c == '"' ? Kind.DOUBLE_QUOTED : Kind.QUOTED, sql.substring(i + 1, end - 1)));
                 i = end;
-            } else if (c == '$' && readings.contains(Reading.DOLLAR_QUOTE) && dollarTag(sql, i) != null) {
-                String tag = dollarTag(sql, i);
+            } else if (c == '$' && readings.contains(Reading.DOLLAR_QUOTE) && dollarTag(DOLLAR_TAG_START, sql, i) != null) {
+                String tag = dollarTag(DOLLAR_TAG_START, sql, i);
                 int end = sql.indexOf(tag, i + tag.length());
                 if (end < 0) {
-                    return null;
+                    return false;
                 }
                 tokens.add(new Token(Kind.STRING, sql.substring(i + tag.length(), end)));
                 i = end + tag.length();
@@ -247,7 +616,7 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
                 i++;
             }
         }
-        return tokens;
+        return true;
     }
 
     @NotNull
@@ -275,12 +644,17 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
     private static boolean isLineComment(@NotNull String sql, int i, @NotNull Set<Reading> readings) {
         return switch (sql.charAt(i)) {
             case '-' -> sql.startsWith("--", i)
-                && (!readings.contains(Reading.DASH_NEEDS_BLANK) || i + 2 == sql.length() || Character.isWhitespace(sql.charAt(i + 2)));
+                && (!readings.contains(Reading.DASH_NEEDS_BLANK) || i + 2 == sql.length() || isBlank(sql.charAt(i + 2)));
             case '/' -> readings.contains(Reading.SLASH_COMMENT) && sql.startsWith("//", i);
             case '#' -> readings.contains(Reading.HASH_COMMENT);
             case '%' -> readings.contains(Reading.PERCENT_COMMENT);
             default -> false;
         };
+    }
+
+    // The blanks of every database
+    private static boolean isBlank(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
     }
 
     // A comment that is not closed goes to the end, as SQLite reads it
@@ -330,8 +704,8 @@ record SqlReadings(@NotNull List<List<SqlReadings.Token>> tokens, @Nullable Stri
     }
 
     @Nullable
-    private static String dollarTag(@NotNull String sql, int start) {
-        Matcher matcher = DOLLAR_TAG_START.matcher(sql).region(start, sql.length());
+    private static String dollarTag(@NotNull Pattern tag, @NotNull String sql, int start) {
+        Matcher matcher = tag.matcher(sql).region(start, sql.length());
         return matcher.lookingAt() ? matcher.group() : null;
     }
 
