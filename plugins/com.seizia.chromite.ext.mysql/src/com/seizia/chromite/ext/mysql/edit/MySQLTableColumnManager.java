@@ -90,6 +90,8 @@ import java.util.regex.Pattern;
  *   (작업 1102, docs/chromite/model-fixes.md "MySQL·MariaDB 열의 기본값")
  * - 2026-12-28 Chromite: MariaDB가 열의 속성 사이에 둔 쉼표를 쓰지 않음: ON UPDATE가 있는 INVISIBLE 열은 무엇을 바꿔도 거절되었다 (작업 1140,
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 ON UPDATE")
+ * - 2026-12-28 Chromite: JSON, UUID, INET4, INET6으로 바꾸는 열에 옛 형식의 문자 집합과 정렬 규칙을 쓰지 않음: MariaDB가 거절했다 (작업 1141,
+ *   docs/chromite/schema-compare.md "MySQL의 JSON 열을 MariaDB로")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -101,6 +103,9 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     // it refuses itself.)
     private static final Pattern BACKSLASH = Pattern.compile(
         "[\\\\\\x00\\n\\r\\x1A]|\\b(?:X'|0x)(?:[0-9A-F]{2})*?(?:5C|00|0A|0D|1A)", Pattern.CASE_INSENSITIVE);
+
+    // Types of text to the model that take no CHARACTER SET. A column that becomes one still has the one of its old type
+    private static final Pattern TYPE_WITHOUT_CHARSET = Pattern.compile("(?:json|uuid|inet[46])\\b.*", Pattern.CASE_INSENSITIVE);
 
     private static final Set<String> REDEFINING_PROPERTIES = Set.of(
         "fullTypeName", "charset", DBConstants.PROP_ID_TYPE_NAME, DBConstants.PROP_ID_MAX_LENGTH, DBConstants.PROP_ID_REQUIRED); //$NON-NLS-1$ //$NON-NLS-2$
@@ -121,13 +126,13 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     };
 
     private final ColumnModifier<MySQLTableColumn> CharsetModifier = (monitor, column, sql, command) -> {
-        if (column.getDataKind() == DBPDataKind.STRING && column.getCharset() != null) {
+        if (takesCharset(column) && column.getCharset() != null) {
             sql.append(" CHARACTER SET ").append(column.getCharset().getName()); //$NON-NLS-1$
         }
     };
 
     private final ColumnModifier<MySQLTableColumn> CollationModifier = (monitor, column, sql, command) -> {
-        if (column.getDataKind() == DBPDataKind.STRING && column.getCollation() != null) {
+        if (takesCharset(column) && column.getCollation() != null) {
             sql.append(" COLLATE ").append(column.getCollation().getName()); //$NON-NLS-1$
         }
     };
@@ -166,6 +171,10 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         }
     };
 
+
+    private static boolean takesCharset(@NotNull MySQLTableColumn column) {
+        return column.getDataKind() == DBPDataKind.STRING && !TYPE_WITHOUT_CHARSET.matcher(column.getFullTypeName()).matches();
+    }
 
     @Nullable
     @Override

@@ -1568,6 +1568,15 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   - `INVISIBLE`은 비교하지도 옮기지도 않는다.
   - 다른 종류의 DB에서 와서 대상 열의 형식을 바꿀 때 `ON UPDATE`의 자릿수는 따라 바뀌지 않는다. 자릿수가 맞지 않으면 서버가 문장을 거절하고(1294) 열은 그대로 남는다.
 
+### MySQL의 JSON 열을 MariaDB로 (2026-12-28, 작업 1141)
+
+- 증상(26.4.4까지): MariaDB에 있는 열을 `JSON`으로 바꾸는 문장을 MariaDB가 거절했다(1064): `MODIFY COLUMN c json CHARACTER SET latin1 COLLATE …`.
+- 원인: 열의 형식을 바꿔도 모델에는 옛 형식의 문자 집합과 정렬 규칙이 남고, 열 관리자가 글자 형식이면 언제나 썼다. MariaDB 드라이버는 `JSON`, `INET4`, `INET6`도 글자로 본다.
+- 고침: `MySQLTableColumnManager`가 문자 집합을 받지 않는 형식(`JSON`, `UUID`, `INET4`, `INET6`)에는 둘 다 쓰지 않는다. 테이블 디자이너에서 바꿀 때도 같다.
+- `NCHAR`, `NATIONAL VARCHAR`, `CHAR BYTE`로 바꾸면 전처럼 서버가 거절한다. 문자 집합까지 정하는 형식이라 열의 것과 어긋난다. 디자이너에서 `VARCHAR`와 문자 집합을 고르면 된다.
+- 확인: MySQL 8.4 → MariaDB 11.8과 MySQL 8.4끼리 `JSON` 열 세 가지(NULL, 식 기본값, `NOT NULL`)를 `LONGTEXT`와 `VARCHAR` 열에, 두 서버의 디자이너에서 형식 19가지를 실행했다.
+- 남은 것: MariaDB의 `JSON`은 `LONGTEXT`와 `CHECK (json_valid(…))`이다. 그래서 스크립트를 실행한 뒤에도 형식이 `json`과 `longtext`로 다르다고 나온다. 다시 실행해도 열은 그대로다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1935,3 +1944,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   [swing-data-transfer.md](swing-data-transfer.md) "대상이 거절하던 형식"). 전에 만든 테이블은 형식의 차이로 나온다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1140(`chromite/task-1140-on-update-timestamp`): MySQL·MariaDB 열의 `ON UPDATE CURRENT_TIMESTAMP`를 비교하고 옮김(위 "MySQL과 MariaDB의 ON UPDATE"). `cmp.simple`, `ui.swing`(차이의 이름), `ext.mysql`(열 문장의 쉼표).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB가 원본이나 대상인 스키마 비교, MariaDB의 열 저장.
+- 2026-12-28 작업 1141(`chromite/task-1141-json-charset`): MariaDB의 열을 `JSON` 등으로 바꿀 때 문자 집합을 쓰지 않음(위 "MySQL의 JSON 열을 MariaDB로"). `ext.mysql`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 열 만들기와 바꾸기.
