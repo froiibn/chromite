@@ -287,6 +287,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   "한 글에 든 여러 문장")
  * - 2026-12-28 SQLite에서 행을 바꾸지 않은 문장은 0행이라고 답함. 앞 문장의 수를 답했다 (작업 1090, docs/chromite/model-fixes.md
  *   "SQLite의 행 수")
+ * - 2026-12-28 {@link #catalog}: 조회를 판단하기 전에 같은 자리의 세션에서 이름이 함수인지 물음. {@link Runner#isErrorKept}는 그 물음의
+ *   실패가 열린 트랜잭션을 망칠 수 있는지 답함 (작업 1121, docs/chromite/ai-agent.md "괄호 없는 호출")
  */
 public final class AgentSql {
 
@@ -754,6 +756,18 @@ public final class AgentSql {
     ) throws DBException {
         CallPlace place = CallPlace.of(container, database);
         return run(monitor, container, place.database(), place.schema(), place.source(), mode, work);
+    }
+
+    /**
+     * Asks the catalog where a call with this database runs, before the call is judged.
+     */
+    @NotNull
+    static BareCalls.Catalog catalog(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSourceContainer container,
+        @Nullable String database
+    ) {
+        return query -> run(monitor, container, database, Mode.METADATA, query);
     }
 
     /**
@@ -2444,6 +2458,14 @@ public final class AgentSql {
         @NotNull
         public DBRProgressMonitor getMonitor() {
             return monitor;
+        }
+
+        /**
+         * Whether the state that an error leaves in the transaction outlasts the call: no rollback of the call's own ends it.
+         */
+        boolean isErrorKept() throws SQLException {
+            return agentContext.pending
+                || !agentContext.isolated && (!session.getOriginal().getAutoCommit() || QMUtils.getTransactionState(context).isOpen());
         }
 
         /**

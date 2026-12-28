@@ -76,6 +76,8 @@ import java.util.Map;
  * - 2026-12-28 {@code alterColumnType}이 호출에 없는 열의 성질을 지키거나 거절함({@link ColumnTypeChange}): 가림, 정렬 규칙, NOT NULL, DEFAULT,
  *   AUTO_INCREMENT, 설명 등을 서버가 말없이 지웠다 (작업 1077, docs/chromite/ai-agent.md "열 형식 바꾸기")
  * - 2026-12-28 {@code alterColumnType}이 MySQL과 MariaDB에서 값이 바뀔 행이 있으면 거절함({@link ColumnTypeChange#checkRows}) (작업 1104, 같은 문서)
+ * - 2026-12-28 createView의 조회는 부르는 함수를 보지 않음: 실행하지 않고 사용자가 뷰를 확인한다
+ *   (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  */
 public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -280,7 +282,8 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
     ) throws SQLException, AIToolArgumentException {
         AgentNames.QName view = name(connection, family, args, "view");
         String select = AgentSqlClassifier.stripTrailingDelimiter(dataSource, AgentArgs.require(args, "select"));
-        QueryTools.requireReadOnly(dataSource, select, "createView");
+        // The user confirms the view, and what its query calls runs when someone reads it
+        QueryTools.requireReadOnly(AgentSqlClassifier.classifyQuery(dataSource, select), "createView");
         boolean replace = AgentArgs.getBoolean(args, "replace", false);
         String create = !replace ? "CREATE VIEW " : family == DbFamily.SQLSERVER ? "CREATE OR ALTER VIEW " : "CREATE OR REPLACE VIEW ";
         return create + view.quoted(dataSource) + " AS\n" + select;

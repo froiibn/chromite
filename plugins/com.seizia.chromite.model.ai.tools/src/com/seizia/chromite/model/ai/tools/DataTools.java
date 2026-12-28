@@ -109,6 +109,7 @@ import java.util.TreeMap;
  *   "묻기 전에 거절하는 인자")
  * - 2026-12-28 profileColumns도 테이블 이름이 파일로 읽히는지 봄
  *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
+ * - 2026-12-28 다섯 서버의 조회와 조건이 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -157,7 +158,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String sql = SQLScriptParser.fixLineFeeds(
                 dataSource, "SELECT * FROM " + name.quoted(dataSource) + where(args) + orderBy(args));
-            QueryTools.requireReadOnly(dataSource, sql, "sampleRows");
+            QueryTools.requireReadOnly(dataSource, sql, "sampleRows", BareCalls.Catalog.of(connection, runner));
             JsonObject members = new JsonObject();
             members.addProperty("table", name.display());
             return runner.queryPage(connection, sql, Math.max(0, AgentArgs.getInt(args, "offset", 0)), limits, objects, members);
@@ -177,7 +178,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String sql = SQLScriptParser.fixLineFeeds(dataSource, "SELECT COUNT(*) FROM " + name.quoted(dataSource) + where(args));
-            QueryTools.requireReadOnly(dataSource, sql, "countRows");
+            QueryTools.requireReadOnly(dataSource, sql, "countRows", BareCalls.Catalog.of(connection, runner));
             JsonObject rows = runner.query(connection, sql, null, new AgentLimits(1, 100, AgentLimits.DEFAULT_BYTES), false);
             JsonObject json = new JsonObject();
             json.addProperty("table", name.display());
@@ -202,7 +203,7 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String from = name.quoted(dataSource);
             // Some databases read a file for a table name that they don't know
-            QueryTools.requireReadOnly(dataSource, "SELECT * FROM " + from, "profileColumns");
+            QueryTools.requireReadOnly(dataSource, "SELECT * FROM " + from, "profileColumns", BareCalls.Catalog.of(connection, runner));
             AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
             List<String> selected = new ArrayList<>();
             if (wanted.isEmpty()) {
@@ -285,13 +286,15 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         DBPDataSourceContainer other = otherName == null ? container : AIToolConnections.find(otherName);
         DBPDataSource otherSource = AgentSql.connect(context.getMonitor(), other);
         String sqlB = AgentSqlClassifier.stripTrailingDelimiter(otherSource, rawB);
-        QueryTools.requireReadOnly(dataSource, sqlA, "compareQueryResults");
-        QueryTools.requireReadOnly(otherSource, sqlB, "compareQueryResults");
+        String database = AgentArgs.getString(args, "database");
+        String databaseB = AgentArgs.getString(args, "databaseB");
+        QueryTools.requireReadOnly(dataSource, sqlA, "compareQueryResults", AgentSql.catalog(context.getMonitor(), container, database));
+        QueryTools.requireReadOnly(otherSource, sqlB, "compareQueryResults", AgentSql.catalog(context.getMonitor(), other, databaseB));
         int maxRows = Math.max(1, Math.min(100_000, AgentArgs.getInt(args, AgentLimits.PARAM_LIMIT, 10_000)));
         AgentLimits limits = new AgentLimits(maxRows, COMPARE_CELL_CHARS, Integer.MAX_VALUE);
-        JsonObject a = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.READ_ONLY,
+        JsonObject a = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY,
             (connection, runner) -> runner.queryPage(connection, sqlA, 0, limits, true));
-        JsonObject b = AgentSql.run(context.getMonitor(), other, AgentArgs.getString(args, "databaseB"), AgentSql.Mode.READ_ONLY,
+        JsonObject b = AgentSql.run(context.getMonitor(), other, databaseB, AgentSql.Mode.READ_ONLY,
             (connection, runner) -> runner.queryPage(connection, sqlB, 0, limits, true));
         List<String> keyColumns = AgentArgs.getList(args, "keyColumns");
         JsonObject json = new JsonObject();

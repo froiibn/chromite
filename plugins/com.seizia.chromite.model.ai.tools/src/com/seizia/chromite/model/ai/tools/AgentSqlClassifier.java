@@ -36,6 +36,7 @@ import com.seizia.chromite.model.text.parser.TPRuleBasedScanner;
 import com.seizia.chromite.model.text.parser.TPToken;
 import com.seizia.chromite.model.text.parser.TPTokenDefault;
 import com.seizia.chromite.runtime.DBWorkbench;
+import org.jkiss.dbeaver.DBException;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -133,6 +134,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 다섯 서버에서 서버가 읽을 수 있는 방법을 모두 봄({@link #readings}): SQL Server가 {@code 1eDELETE}를 수와 문장으로,
  *   standard_conforming_strings나 NO_BACKSLASH_ESCAPES가 바뀐 세션이 따옴표를 달리 읽어, 읽기로 판정한 글 안의 문장이 실행되고 커밋됐다.
  *   PostgreSQL set_config는 읽기가 아님 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
+ * - 2026-12-28 다섯 서버에서도 목록에 있는 함수만 부르는 조회가 읽기({@link #classify}). 괄호 없이 부르는 함수는 {@link BareCalls}가 서버에
+ *   물음. 뷰가 될 조회는 {@link #classifyQuery}로 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  */
 public final class AgentSqlClassifier {
 
@@ -654,20 +657,68 @@ public final class AgentSqlClassifier {
      * @param type     parsed statement type (UNKNOWN when the parser failed)
      * @param reason   why it is not read-only (null when it is)
      * @param unlisted the statement is proved to be a query, and only what it calls or hides makes it no read
+     * @param hidden   {@code unlisted}, and not for what it calls: the server may find another statement in it
      */
-    public record Verdict(boolean readOnly, @NotNull SQLQueryType type, @Nullable String reason, boolean unlisted) {
+    public record Verdict(boolean readOnly, @NotNull SQLQueryType type, @Nullable String reason, boolean unlisted, boolean hidden) {
         Verdict(boolean readOnly, @NotNull SQLQueryType type, @Nullable String reason) {
-            this(readOnly, type, reason, false);
+            this(readOnly, type, reason, false, false);
+        }
+
+        /**
+         * The first line of the question about a statement that would be a read but for what it calls or hides, or an empty
+         * text: the SQL alone does not tell the user why a SELECT is asked.
+         */
+        @NotNull
+        String askedBecause() {
+            return unlisted ? AgentSqlClassifier.askedBecause(reason) : "";
         }
     }
 
     /**
-     * The verdict for one statement: read-only when {@link #proveRead} proves it and the read-only check of every other
-     * path that sends SQL ({@link SQLReadOnlyCheck#hasWritingStatement}) does not call it a change. That check only takes a
-     * read away: a statement it finds nothing in keeps the verdict of {@link #proveRead}.
+     * The verdict for one statement: read-only when {@link #classifyQuery} calls it a query, and it calls only functions
+     * that are known to only read.
+     *
+     * @param catalog asks the server whether a name is a function that the text calls without parentheses ({@link BareCalls});
+     *                null when there is no session to ask: a PostgreSQL or Oracle text with such a name is then no read
+     * @throws DBException the session was lost
      */
     @NotNull
-    public static Verdict classify(@Nullable DBPDataSource dataSource, @NotNull String sql) {
+    static Verdict classify(@Nullable DBPDataSource dataSource, @NotNull String sql, @Nullable BareCalls.Catalog catalog) throws DBException {
+        List<SqlReadings> reads = new ArrayList<>();
+        Verdict verdict = classifyCalls(dataSource, sql, reads);
+        String reason = dataSource == null ? null : BareCalls.find(SqlReadings.Server.of(dataSource), reads, catalog);
+        return reason == null ? verdict : new Verdict(false, verdict.type(), reason, true, false);
+    }
+
+    /**
+     * The verdict with the calls that have parentheses.
+     *
+     * @param reads takes the text when it is a read of a known server so far: {@link BareCalls} is still to be asked
+     */
+    @NotNull
+    private static Verdict classifyCalls(@Nullable DBPDataSource dataSource, @NotNull String sql, @NotNull List<SqlReadings> reads) {
+        Verdict verdict = classifyQuery(dataSource, sql);
+        SqlReadings.Server server = dataSource == null ? SqlReadings.Server.ANY : SqlReadings.Server.of(dataSource);
+        if (!verdict.readOnly() || server == SqlReadings.Server.ANY) {
+            return verdict;
+        }
+        SqlReadings readings = SqlReadings.of(server, stripTrailingDelimiter(dataSource, sql));
+        String reason = FunctionCalls.findUnlisted(server, readings);
+        if (reason != null) {
+            return new Verdict(false, verdict.type(), reason, true, false);
+        }
+        reads.add(readings);
+        return verdict;
+    }
+
+    /**
+     * Whether the statement is one query that changes nothing itself: {@link #proveRead} proves it, the read-only check of every
+     * other path that sends SQL ({@link SQLReadOnlyCheck#hasWritingStatement}) does not call it a change, and no other reading of
+     * the text has another statement. That check only takes a read away: a statement it finds nothing in keeps the verdict of
+     * {@link #proveRead}. What the query calls on one of the known servers is not looked at: for a text that becomes a view, not run.
+     */
+    @NotNull
+    static Verdict classifyQuery(@Nullable DBPDataSource dataSource, @NotNull String sql) {
         String text = stripTrailingDelimiter(dataSource, sql);
         Verdict verdict = proveRead(dataSource, text);
         if (!verdict.readOnly() || dataSource == null) {
@@ -681,24 +732,28 @@ public final class AgentSqlClassifier {
                 "advances or sets a sequence (NEXT VALUE FOR, nextval, setval, name.NEXTVAL), which no rollback undoes; a sequence's " +
                 "current value or the catalog reads it");
         }
-        String reason;
         SqlReadings readings = serverReadings(dataSource, text);
-        if (readings == null) {
-            // No read-only transaction stops anything here, and a rollback undoes no file and no other connection
-            reason = FunctionCalls.findUnlisted(ReadFunctions.of(dataSource), text);
-        } else if (readings.refusal() != null) {
-            reason = readings.refusal();
-        } else if (FunctionCalls.hidesStatement(readings)) {
-            reason = FunctionCalls.HIDDEN_STATEMENT_REASON;
-        } else if (DbFamily.of(dataSource.getContainer()) == DbFamily.POSTGRESQL && FunctionCalls.calls(readings, "set_config")) {
-            // It outlasts the call in a session with an open transaction, and changes how the server reads the next text
-            reason = "it calls set_config, which changes a setting of the session";
-        } else if (dataSource.getSQLDialect().getExecutableCommentPrefixes().length > 0 && FunctionCalls.hasExecutedComment(text)) {
-            reason = FunctionCalls.EXECUTED_COMMENT_REASON;
-        } else {
-            reason = null;
+        // A product that only speaks the protocol of a known server has functions of its own
+        boolean unknown = readings == null || SqlReadings.Server.of(dataSource) == SqlReadings.Server.ANY;
+        if (unknown) {
+            readings = SqlReadings.of(text);
         }
-        return reason == null ? verdict : new Verdict(false, verdict.type(), reason, true);
+        String hidden = null;
+        if (FunctionCalls.hasExecutedComment(text)
+            && (unknown || dataSource.getSQLDialect().getExecutableCommentPrefixes().length > 0)
+        ) {
+            hidden = FunctionCalls.EXECUTED_COMMENT_REASON;
+        } else if (readings.refusal() != null) {
+            hidden = readings.refusal();
+        } else if (FunctionCalls.hidesStatement(readings)) {
+            hidden = FunctionCalls.HIDDEN_STATEMENT_REASON;
+        }
+        if (hidden != null) {
+            return new Verdict(false, verdict.type(), hidden, true, true);
+        }
+        // No read-only transaction stops anything on an unknown product, and a rollback undoes no file and no other connection
+        String reason = unknown ? FunctionCalls.findUnlisted(ReadFunctions.of(dataSource), readings) : null;
+        return reason == null ? verdict : new Verdict(false, verdict.type(), reason, true, false);
     }
 
     /**
@@ -706,15 +761,23 @@ public final class AgentSqlClassifier {
      * Verdict#unlisted}): the SQL alone does not tell the user why a SELECT is asked. Empty for all other statements.
      */
     @NotNull
-    static String askedBecause(@Nullable DBPDataSource dataSource, @NotNull List<String> statements) {
+    static String askedBecause(@Nullable DBPDataSource dataSource, @NotNull List<String> statements, @Nullable BareCalls.Catalog catalog)
+        throws DBException {
         Set<String> reasons = new LinkedHashSet<>();
+        List<SqlReadings> reads = new ArrayList<>();
         for (String statement : statements) {
-            Verdict verdict = classify(dataSource, statement);
-            if (verdict.unlisted()) {
-                reasons.add("-- Asked because " + verdict.reason() + "\n");
-            }
+            reasons.add(classifyCalls(dataSource, statement, reads).askedBecause());
+        }
+        String reason = dataSource == null ? null : BareCalls.find(SqlReadings.Server.of(dataSource), reads, catalog);
+        if (reason != null) {
+            reasons.add(askedBecause(reason));
         }
         return String.join("", reasons);
+    }
+
+    @NotNull
+    private static String askedBecause(@NotNull String reason) {
+        return "-- Asked because " + reason + "\n";
     }
 
     /**
@@ -784,7 +847,8 @@ public final class AgentSqlClassifier {
      * ({@link #readings}).
      */
     @NotNull
-    public static AIToolAccess access(@Nullable DBPDataSource dataSource, @NotNull String sql) {
+    static AIToolAccess access(@Nullable DBPDataSource dataSource, @NotNull String sql, @Nullable BareCalls.Catalog catalog)
+        throws DBException {
         String text = stripTrailingDelimiter(dataSource, sql);
         if (isDangerous(dataSource, text)) {
             return AIToolAccess.DANGEROUS;
@@ -800,7 +864,7 @@ public final class AgentSqlClassifier {
                 }
             }
         }
-        return classify(dataSource, text).readOnly() ? AIToolAccess.READ : AIToolAccess.WRITE;
+        return classify(dataSource, text, catalog).readOnly() ? AIToolAccess.READ : AIToolAccess.WRITE;
     }
 
     private static boolean isDangerous(@Nullable DBPDataSource dataSource, @NotNull String text) {
