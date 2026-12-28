@@ -43,7 +43,8 @@ import java.util.Set;
  *     ({@link #isHead})는 뺀다.</li>
  *     <li>PL/SQL 익명 블록과 PostgreSQL의 {@code DO}: {@link SQLReadOnlyCheck#getBlockStatements}가 자른 문장이다.</li>
  *     <li>정의(CREATE·ALTER PROCEDURE, FUNCTION, TRIGGER)는 실행해도 행이 바뀌지 않으므로 그 본문은 보지 않는다.</li>
- *     <li>세션에만 있는 개체({@code #t}, {@code @t})만 바꾸는 문장은 여기서 자르지 않는다. 혼자 쓴 문장은 전처럼 묻는다.</li>
+ *     <li>세션에만 있는 개체({@code #t}, {@code @t})만 바꾸는 문장은 여기서 자르지 않는다. 혼자 쓴 문장은 임시 테이블({@code #t})만 지우거나 비우는
+ *     것({@link #losesOnlyTemporaryTables})을 묻지 않고, 나머지는 전처럼 묻는다(사용자 결정 2026-12-28).</li>
  *     <li>동적 SQL의 문자열, 부르는 프로시저, MERGE의 동작은 보지 않는다.</li>
  * </ul>
  *
@@ -51,6 +52,8 @@ import java.util.Set;
  * - 2026-12-28 최초 작성 (작업 987, docs/chromite/swing-sql-exec-safety.md "블록 안의 문장과 이어 쓴 T-SQL 문장")
  * - 2026-12-28 T-SQL의 수 바로 뒤에 붙여 쓴 문장({@code SELECT 1eDELETE FROM t})도 찾음 (작업 1129,
  *   docs/chromite/swing-sql-exec-safety.md "수에 붙여 쓴 문장")
+ * - 2026-12-28 {@link #losesOnlyTemporaryTables}: 세션의 임시 표만 지우거나 비우는 문장은 묻지 않음 (작업 987의 뒤,
+ *   docs/chromite/swing-sql-exec-safety.md "임시 표만 지우거나 비우는 문장")
  */
 public final class SQLQuestionedStatements {
 
@@ -133,6 +136,34 @@ public final class SQLQuestionedStatements {
             }
         }
         return reader.candidates;
+    }
+
+    /**
+     * Whether a T-SQL statement drops local temporary tables ({@code #t}) or takes rows out of one, and touches no table other
+     * sessions see ({@code ##t}, {@code DROP TABLE #t, t}): the session made them, and they end with it. Other statements after
+     * it in the same text are candidates of their own.
+     */
+    public static boolean losesOnlyTemporaryTables(@NotNull SQLDialect dialect, @NotNull String text) {
+        if (!SQLReadOnlyCheck.isTransactSql(dialect)) {
+            return false;
+        }
+        int start = SQLReadOnlyCheck.skipSpaceAndComments(text, dialect.getStatementPrefixLength(text));
+        String word = SQLReadOnlyCheck.nextWord(text, start);
+        if (word.equals(WITH)) {
+            start = SQLReadOnlyCheck.getCteStatementStart(text, SQLReadOnlyCheck.wordEnd(text, start), null);
+            word = start < 0 ? "" : SQLReadOnlyCheck.nextWord(text, start); //$NON-NLS-1$
+        }
+        return switch (word) {
+            case TRUNCATE, DROP -> SQLReadOnlyCheck.writesOnlySessionLocal(text, start, 0, SQLReadOnlyCheck.getRedefinedNames(text));
+            case DELETE -> {
+                String statement = text.substring(SQLReadOnlyCheck.skipSpaceAndComments(text, start));
+                int table = changedTableStart(statement);
+                // Not a table variable (@t)
+                yield table >= 0 && SQLReadOnlyCheck.charAt(statement, table) != '@'
+                    && SQLReadOnlyCheck.sessionLocalNameEnd(statement, table, SQLReadOnlyCheck.getRedefinedNames(text)) >= 0;
+            }
+            default -> false;
+        };
     }
 
     private void addElement(@NotNull SQLScriptElement element) {
@@ -344,16 +375,25 @@ public final class SQLQuestionedStatements {
      * ({@code UPDATE a SET … FROM #t a}). In {@code DELETE t FROM t JOIN #x …} the target is the table itself.
      */
     private static boolean changesSessionLocalByAlias(@NotNull String statement, @NotNull Set<String> redefined) {
+        int table = changedTableStart(statement);
+        return table >= 0 && SQLReadOnlyCheck.sessionLocalNameEnd(statement, table, redefined) >= 0;
+    }
+
+    /**
+     * Where the name of the table starts that a T-SQL DELETE or UPDATE changes: in the FROM list when its target is an alias
+     * from there, otherwise the target. -1 for another statement or without a name.
+     */
+    private static int changedTableStart(@NotNull String statement) {
         int end = SQLReadOnlyCheck.wordEnd(statement, 0);
         String word = statement.substring(0, end).toUpperCase(Locale.ENGLISH);
         if (!word.equals(DELETE) && !word.equals(UPDATE)) {
-            return false;
+            return -1;
         }
         int target = SQLReadOnlyCheck.skipSpaceAndComments(statement,
             SQLReadOnlyCheck.afterOptionalWord(statement, SQLReadOnlyCheck.afterTop(statement, end), "FROM")); //$NON-NLS-1$
         int targetEnd = SQLReadOnlyCheck.qualifiedNameEnd(statement, target);
         if (targetEnd < 0) {
-            return false;
+            return -1;
         }
         String alias = unquote(statement.substring(target, targetEnd));
         boolean tableList = false;
@@ -382,11 +422,11 @@ public final class SQLQuestionedStatements {
             int aliasEnd = SQLReadOnlyCheck.qualifiedNameEnd(statement, aliasStart);
             if (aliasEnd >= 0 && !NOT_ALIASES.contains(SQLReadOnlyCheck.nextWord(statement, aliasStart))
                 && unquote(statement.substring(aliasStart, aliasEnd)).equalsIgnoreCase(alias)) {
-                return SQLReadOnlyCheck.sessionLocalNameEnd(statement, i, redefined) >= 0;
+                return SQLReadOnlyCheck.skipSpaceAndComments(statement, i);
             }
             i = nameEnd;
         }
-        return false;
+        return target;
     }
 
     @NotNull
