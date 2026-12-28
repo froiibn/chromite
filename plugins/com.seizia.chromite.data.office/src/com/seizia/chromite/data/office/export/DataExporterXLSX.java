@@ -97,6 +97,8 @@ import java.util.*;
  *   없앰(작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  * - 2026-12-28 Chromite: java.util.Date에 없는 시각도 날짜 칸으로 씀. 엑셀의 날짜에는 시간대가 없다
  *   (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 Chromite: 결과 표가 가진 LOB 값(로컬 결과 집합)은 다른 형식처럼 놓지 않음 (작업 1024, docs/chromite/model-fixes.md
+ *   "내보내기가 LOB 값을 놓는 때")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -547,7 +549,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                         cell.setCellValue(BINARY_FIXED);
                     }
                 } finally {
-                    content.release();
+                    DTUtils.closeContents(resultSet, content);
                 }
             } else if (row[i] instanceof Boolean) {
 

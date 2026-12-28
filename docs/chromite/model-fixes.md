@@ -2992,7 +2992,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   - `StreamTransferConsumer.fetchRow`는 행에서 읽은 LOB 값을 모아 두고, 형식에 넘기지 않은 값을 행을 쓴 뒤에 놓는다. 행이 실패하면 모두 놓는다. 넘긴 값은 전처럼 형식이 놓는다: TXT는 여러 행을 모아 나중에 쓴다.
   - 한 행의 두 열이 같은 값이면 둘째 열에는 사본(`cloneValue`)을 넘긴다.
   - SQL 형식은 쓰지 않는 열(생성된 열, 가상 열)의 값도 놓는다.
-- 결과 표의 값: 로컬 결과 집합(`DBCResultSet.FEATURE_NAME_LOCAL`)의 값은 그것을 채운 쪽의 것이라 놓지 않는다(`DTUtils.closeContents`). TXT 형식만 놓고 있어서 함께 고쳤다. "가져온 행 내보내기"는 DB에서
+- 결과 표의 값: 로컬 결과 집합(`DBCResultSet.FEATURE_NAME_LOCAL`)의 값은 그것을 채운 쪽의 것이라 놓지 않는다(`DTUtils.closeContents`). TXT와 XLSX 형식만 놓고 있어서 함께 고쳤다(XLSX는 작업 1024). "가져온 행 내보내기"는 DB에서
   읽어야 하는 LOB 값 객체를 넘기지 않으므로(`ResultSetFetchedRows`) 앱에서 드러난 적은 없다.
 - 확인: Oracle(`BLOB`, `CLOB`)과, 값이 메모리에 있는 PostgreSQL, SQLite.
 
@@ -4477,6 +4477,8 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   못함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Exasol 실행 계획, Altibase 계열의 예상 계획과 실제 계획.
 - 2026-12-27 "취소되거나 실패한 계획의 세션 설정"에 Oracle을 더함(작업 927, `chromite/task-927-oracle-statistics-level`): `statistics_level`을 켜기가 실패해도 되돌림. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: Oracle 실제 계획.
+- 2026-12-28 "내보내기가 LOB 값을 놓는 때"(작업 1024, `chromite/task-1023-virtual-columns-twice`): XLSX 내보내기가 결과 표의 LOB 값을 놓지 않음. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: XLSX 내보내기
 - 2026-12-28 "내보내기가 LOB 값을 놓는 때"(작업 1016, `chromite/task-1016-lob-temp-files`): 파일 내보내기가 큰 LOB 값의 임시 파일을 남기지 않고, 다른 열의 LOB 값을 쓰는 가상 열이 비지 않음.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: LOB 열이 있는 파일 내보내기(모든 형식)
 - 2026-12-28 "TXT 내보내기의 이진 LOB을 읽는 때"(작업 1005, `chromite/task-1005-txt-lob`): Oracle `BLOB`이 있는 테이블의 TXT 내보내기가 실패하지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: TXT 내보내기
