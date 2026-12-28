@@ -45,8 +45,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Bulk loader based on CopyManager
@@ -58,13 +60,16 @@ import java.util.Map;
  * //            );
  *
  * 설계: COPY는 SQL이 아니라 값을 읽는다. 그래서 칸에는 SQL 글(NATIVE)이 아니라 배열의 요소와 같은 값의 글
- * ({@link PostgreArrayValueHandler#getServerText})을 쓴다.
+ * ({@link PostgreArrayValueHandler#getServerText})을 쓴다. COPY에는 넣을 열의 목록을 준다: 목록이 없으면 서버가 테이블의 모든 열을
+ * 기다린다.
  *
  * 변경 이력:
  * - 2026-12-28 Chromite: bytea 값을 COPY가 읽는 16진수 글로 씀. 함수를 부르는 SQL 글(decode(…))의 글자가 값으로 저장되었다
  *   (작업 1012, docs/chromite/swing-data-transfer.md "이진 열에 넣는 글")
  * - 2026-12-28 Chromite: 모든 형식을 값의 글로 씀. XML이 글자 "[XML]"로 저장되었다 (작업 1063, docs/chromite/swing-data-transfer.md
  *   "PostgreSQL 값의 글")
+ * - 2026-12-28 Chromite: 짝지은 열만 이름으로 보내고, 테이블이 가진 열 목록을 바꾸지 않음. 일부 열만 짝지으면 실패했고, 테이블이 시스템
+ *   열을 잃었다 (작업 1063, docs/chromite/swing-data-transfer.md "대량 로드의 열")
  */
 public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.BulkLoadManager {
 
@@ -77,7 +82,7 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
     private Writer csvWriter;
     private Path csvFile;
 
-    private AttrMapping[] mappings;
+    private List<AttrMapping> mappings;
 
     private int copyBufferSize = 100 * 1024;
 
@@ -134,19 +139,12 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
                 copyBufferSize
                 );
 
-            List<? extends PostgreTableColumn> tableAttrs = CommonUtils.safeList(table.getAttributes(session.getProgressMonitor()));
-            tableAttrs.removeIf(a -> a.getOrdinalPosition() < 0);
-            mappings = new AttrMapping[tableAttrs.size()];
-
-            for (int i = 0; i < tableAttrs.size(); i++) {
-                PostgreTableColumn attr = tableAttrs.get(i);
-                DBDValueHandler valueHandler = DBUtils.findValueHandler(session, attr);
-                AttrMapping mapping = new AttrMapping(
-                    attr,
-                    valueHandler,
-                    ArrayUtils.indexOf(attributes, attr)
-                );
-                mappings[i] = mapping;
+            mappings = new ArrayList<>();
+            for (PostgreTableColumn attr : CommonUtils.safeList(table.getAttributes(session.getProgressMonitor()))) {
+                int srcPos = ArrayUtils.indexOf(attributes, attr);
+                if (srcPos >= 0) {
+                    mappings.add(new AttrMapping(attr, DBUtils.findValueHandler(session, attr), srcPos));
+                }
             }
         } catch (Exception e) {
             throw new DBCException("Can't instantiate CopyManager", e);
@@ -159,21 +157,19 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
         StringBuilder line = new StringBuilder();
         boolean hasCell = false;
         for (AttrMapping mapping : mappings) {
-            if (mapping.srcPos >= 0) {
-                if (hasCell) {
-                    line.append(",");
-                }
-                Object srcValue = attributeValues[mapping.srcPos];
-                if (!DBUtils.isNullValue(srcValue)) {
-                    if (srcValue instanceof Number) {
-                        line.append(srcValue);
-                    } else {
-                        line.append(convertStringValueToCell(
-                            PostgreArrayValueHandler.getServerText(mapping.tableAttr, mapping.valueHandler, srcValue)));
-                    }
-                }
-                hasCell = true;
+            if (hasCell) {
+                line.append(",");
             }
+            Object srcValue = attributeValues[mapping.srcPos];
+            if (!DBUtils.isNullValue(srcValue)) {
+                if (srcValue instanceof Number) {
+                    line.append(srcValue);
+                } else {
+                    line.append(convertStringValueToCell(
+                        PostgreArrayValueHandler.getServerText(mapping.tableAttr, mapping.valueHandler, srcValue)));
+                }
+            }
+            hasCell = true;
         }
         line.append("\n");
         try {
@@ -214,7 +210,8 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
 
         session.getProgressMonitor().subTask("Copy into " + tableFQN);
 
-        String queryText = "COPY " + tableFQN + " FROM STDIN (FORMAT CSV, ESCAPE E'\\\\')";
+        String columns = mappings.stream().map(mapping -> DBUtils.getQuotedIdentifier(mapping.tableAttr)).collect(Collectors.joining(","));
+        String queryText = "COPY " + tableFQN + " (" + columns + ") FROM STDIN (FORMAT CSV, ESCAPE E'\\\\')";
 
         try {
             Object rowCount;
