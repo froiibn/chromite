@@ -23,11 +23,21 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-11-07 SWT 프런트엔드 삭제로 쓰는 곳이 없어진 문구 삭제(docs/chromite/swt-removal.md)
  * - 2026-11-12 SSL 서버 인증서 확인에 CA 인증서가 없을 때의 안내(앱 변경 #81)
+ * - 2026-12-28 좁아진 열에 들어가지 않는 값의 안내(작업 1071)
  */
 public class MySQLMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ext.mysql.MySQLMessages";
 
     public static String exception_direct_database_rename;
+    public static String narrowed_column_character;
+    public static String narrowed_column_comment;
+    public static String narrowed_column_label;
+    public static String narrowed_column_null;
+    public static String narrowed_column_out_of_range;
+    public static String narrowed_column_progress;
+    public static String narrowed_column_refused;
+    public static String narrowed_column_refused_any_mode;
+    public static String narrowed_column_too_long;
     public static String ssl_verify_without_ca;
 
     static {
