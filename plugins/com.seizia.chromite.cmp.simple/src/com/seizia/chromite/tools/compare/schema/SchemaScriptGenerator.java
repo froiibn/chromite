@@ -298,6 +298,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 ON UPDATE")
  * - 2026-12-29 다른 종류의 DB로 옮길 때 기본값 NULL에 "복사하지 않았다"는 주석을 쓰지 않고, 대상에만 있는 기본값을 지움 (작업 1144,
  *   docs/chromite/schema-compare.md "기본값 NULL")
+ * - 2026-12-29 새 테이블과 새 열에 원본의 설명을 씀({@link #describeNew}). 그 밖의 새 개체는 설명 없이 만들어진다고 주석을 씀({@link #noteDescription}):
+ *   말없이 빠져 두 번째 비교에서야 나왔다 (작업 1145, docs/chromite/schema-compare.md "새 개체의 설명")
  */
 public final class SchemaScriptGenerator {
 
@@ -550,6 +552,10 @@ public final class SchemaScriptGenerator {
      */
     private final List<DBEPersistAction> descriptions = new ArrayList<>();
     /**
+     * Whether the source describes a new object and the target database takes no description of it: one comment for them all.
+     */
+    private boolean descriptionsLost;
+    /**
      * Source table definitions read for key names (null when a table has none), so a table is read once.
      */
     private final Map<DBSEntity, String> tableDefinitions = new HashMap<>();
@@ -719,6 +725,9 @@ public final class SchemaScriptGenerator {
             addDependentIndexes, addForeignKeys, createCode, descriptions)) {
             actions.addAll(phase);
         }
+        if (descriptionsLost) {
+            actions.add(comment(SchemaCompareMessages.script_descriptions_not_copied));
+        }
         return actions;
     }
 
@@ -785,12 +794,13 @@ public final class SchemaScriptGenerator {
             case SEQUENCE -> createFromDefinition(source, sequences);
             case TRIGGER -> createFromDefinition(source, createCode);
             case COLUMN -> addColumn(getTargetTable(item), (DBSEntityAttribute) source);
-            case PRIMARY_KEY -> getKeyPhase((DBSEntityConstraint) source)
-                .add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY));
-            case UNIQUE_KEY -> getKeyPhase((DBSEntityConstraint) source)
-                .add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE));
-            case FOREIGN_KEY -> addForeignKeys.add(addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source));
-            case INDEX -> addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
+            case PRIMARY_KEY -> addNew(source, getKeyPhase((DBSEntityConstraint) source),
+                addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY));
+            case UNIQUE_KEY -> addNew(source, getKeyPhase((DBSEntityConstraint) source),
+                addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE));
+            case FOREIGN_KEY -> addNew(source, addForeignKeys,
+                addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source));
+            case INDEX -> noteDescription(source, addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source));
         }
     }
 
@@ -976,6 +986,84 @@ public final class SchemaScriptGenerator {
             }
         }
         return false;
+    }
+
+    /**
+     * MySQL has the description of a column in its declaration. A statement for it alone would repeat the declaration.
+     */
+    private boolean isDescribedInDeclaration(@NotNull DBSObject object) {
+        return result.isSameDialect() && object instanceof DBSEntityAttribute
+            && DIALECT_MYSQL.equals(targetDataSource.getSQLDialect().getDialectId());
+    }
+
+    private void describeNewTable(
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSEntity table,
+        @NotNull Map<String, DBSEntityAttribute> newColumns
+    ) throws DBException {
+        describeNew(table, table, sourceTable);
+        for (DBSEntityAttribute sourceColumn : SchemaComparer.getColumns(monitor, sourceTable)) {
+            DBSEntityAttribute column = newColumns.get(sourceColumn.getName());
+            if (column != null) {
+                describeNew(table, column, sourceColumn);
+            }
+        }
+    }
+
+    /**
+     * Describes a new table or a new column like the source's, with the statement for one that exists: in a CREATE TABLE only
+     * some of the managers write the descriptions of the columns.
+     */
+    private void describeNew(@NotNull DBSEntity table, @NotNull DBSObject object, @NotNull DBSObject source) throws DBException {
+        String description = isDescribedInDeclaration(object) ? null : SchemaComparer.readDescription(monitor, source);
+        if (description == null) {
+            return;
+        }
+        if (!result.isSameDialect()) {
+            descriptionsLost = true;
+            return;
+        }
+        List<DBPSaveableObject> marked = new ArrayList<>();
+        try {
+            markPersisted(table, marked);
+            markPersisted(object, marked);
+            DBECommandContext context = newContext();
+            if (setDescription(new PropertySourceEditable(context, object, object), object, description)) {
+                render(context, new HashMap<>(), descriptions);
+            } else {
+                descriptionsLost = true;
+            }
+        } finally {
+            for (DBPSaveableObject saveable : marked) {
+                saveable.setPersisted(false);
+            }
+        }
+    }
+
+    private void addNew(@NotNull DBSObject source, @NotNull List<DBEPersistAction> phase, @NotNull DBEPersistAction action) throws DBException {
+        phase.add(action);
+        noteDescription(source, action);
+    }
+
+    /**
+     * Says that a new object is made without the source's description: the script has only the text that makes it, and no
+     * object of the target to describe. Not when the text has the description (MySQL routines).
+     */
+    private void noteDescription(@NotNull DBSObject source, @NotNull DBEPersistAction action) throws DBException {
+        if (action.getType() == DBEPersistAction.ActionType.COMMENT
+            // The header of the trigger, not a description
+            || source instanceof DBSTrigger && DIALECT_ORACLE.equals(source.getDataSource().getSQLDialect().getDialectId())) {
+            return;
+        }
+        String description = SchemaComparer.readDescription(monitor, source);
+        if (description == null || action.getScript().contains(SQLUtils.quoteString(source, description))) {
+            return;
+        }
+        if (result.isSameDialect()) {
+            descriptions.add(comment(NLS.bind(SchemaCompareMessages.script_description_not_set, getNoteName(source))));
+        } else {
+            descriptionsLost = true;
+        }
     }
 
     @NotNull
@@ -1238,23 +1326,25 @@ public final class SchemaScriptGenerator {
             NewTable newTable = new NewTable(sourceTable, table, context, options, newColumns, notes, pending);
             defineKeys(newTable);
             newTables.put(sourceTable, newTable);
+            describeNewTable(sourceTable, table, newColumns);
             createTableObjects(sourceTable, qualifiedName);
             return;
         }
         render(context, options, createTables);
         createTables.addAll(notes);
+        describeNewTable(sourceTable, table, newColumns);
 
         DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, sourceTable);
         if (primaryKey != null) {
-            getKeyPhase(primaryKey).add(addKey(qualifiedName, sourceTable, primaryKey, CLAUSE_PRIMARY_KEY));
+            addNew(primaryKey, getKeyPhase(primaryKey), addKey(qualifiedName, sourceTable, primaryKey, CLAUSE_PRIMARY_KEY));
         }
         for (DBSEntityConstraint uniqueKey : SchemaComparer.getUniqueKeys(monitor, sourceTable)) {
-            getKeyPhase(uniqueKey).add(addKey(qualifiedName, sourceTable, uniqueKey, CLAUSE_UNIQUE));
+            addNew(uniqueKey, getKeyPhase(uniqueKey), addKey(qualifiedName, sourceTable, uniqueKey, CLAUSE_UNIQUE));
         }
         setAutoGenerationLater(table, pending);
         createTableObjects(sourceTable, qualifiedName);
         for (DBSEntityAssociation foreignKey : SchemaComparer.getForeignKeys(monitor, sourceTable)) {
-            addForeignKeys.add(addForeignKey(qualifiedName, sourceTable, foreignKey));
+            addNew(foreignKey, addForeignKeys, addForeignKey(qualifiedName, sourceTable, foreignKey));
         }
     }
 
@@ -1264,7 +1354,7 @@ public final class SchemaScriptGenerator {
     private void createTableObjects(@NotNull DBSEntity sourceTable, @NotNull String qualifiedName) throws DBException {
         if (sourceTable instanceof DBSTable sourceRdb) {
             for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb)) {
-                addTableIndex(qualifiedName, sourceTable, index);
+                noteDescription(index, addTableIndex(qualifiedName, sourceTable, index));
             }
             for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, sourceRdb)) {
                 createFromDefinition(trigger, createCode);
@@ -1510,6 +1600,7 @@ public final class SchemaScriptGenerator {
         }
         render(context, options, columns);
         columns.addAll(notes);
+        describeNew(targetTable, column, sourceColumn);
         setAutoGenerationLater(targetTable, pending);
     }
 
@@ -1571,6 +1662,10 @@ public final class SchemaScriptGenerator {
                 notes.add(comment(NLS.bind(SchemaCompareMessages.script_on_update_not_copied,
                     table.getName() + "." + sourceColumn.getName(), CLAUSE_ON_UPDATE.strip() + " " + onUpdate))); //$NON-NLS-1$ //$NON-NLS-2$
             }
+        }
+        String description = isDescribedInDeclaration(column) ? SchemaComparer.readDescription(monitor, sourceColumn) : null;
+        if (description != null) {
+            setDescription(new PropertySourceEditable(context, column, column), column, description);
         }
         defineAutoGeneration(context, column, table, sourceColumn, notes, pending);
         return true;
@@ -3540,7 +3635,7 @@ public final class SchemaScriptGenerator {
             return;
         }
         // Complex: a body with its own delimiters (the query window keeps it in one statement)
-        phase.add(new SQLDatabasePersistAction("Create " + source.getName(), names.remap(definition), !(source instanceof DBSSequence))); //$NON-NLS-1$
+        addNew(source, phase, new SQLDatabasePersistAction("Create " + source.getName(), names.remap(definition), !(source instanceof DBSSequence))); //$NON-NLS-1$
     }
 
     /**
