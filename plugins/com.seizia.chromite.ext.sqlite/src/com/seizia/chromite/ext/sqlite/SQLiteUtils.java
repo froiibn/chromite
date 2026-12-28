@@ -84,8 +84,16 @@ import java.util.regex.Pattern;
  *   적은 것도 봄. 드라이버에 맡기는 {@code java.time}의 시각은 그 시각 그대로 줌: 옛 날짜가 지방시의 차이만큼 옮겨졌다
  *   (작업 1017, 같은 문서 "쿼리의 날짜 매개변수")
  * - 2026-12-28 {@link #readIndexDefinitions} (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
+ * - 2026-12-28 {@link #getChangedRows}: 행을 바꾸지 않는 문장은 0행. 드라이버는 앞 문장의 수를 준다 (작업 1090, docs/chromite/model-fixes.md
+ *   "SQLite의 행 수")
  */
 public class SQLiteUtils {
+
+    /** A statement whose row count is its own, after any comments: of WITH and any of these behind it */
+    private static final Pattern COUNTS_ROWS = Pattern.compile(
+        "(?:\\s++|--[^\\n]*+\\n|/\\*.*?\\*/)*+(?:INSERT|REPLACE|UPDATE|DELETE|WITH)\\b", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
 
     public static final CompositeObjectId DRIVER_REFERENCE = new CompositeObjectId("sqlite", "sqlite_jdbc");
     // SQLite reserves names with this prefix (any letter case) for its own objects
@@ -342,5 +350,16 @@ public class SQLiteUtils {
         if (DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(table.getClass()) instanceof SQLiteTableManager tableManager) {
             tableManager.addRecreateCommand(commandContext, table, sourceCommand, foreignKey, created);
         }
+    }
+
+    /**
+     * The rows a statement changed. SQLite keeps the count of the last INSERT, UPDATE or DELETE of the connection, and the
+     * bundled driver gives it for every later statement too: a DROP TABLE seemed to change the rows of the INSERT before it.
+     *
+     * @param query the text of the statement, or null if the caller does not know it
+     * @param count what the driver says; a negative one stays, it stands for no count at all
+     */
+    public static long getChangedRows(@Nullable String query, long count) {
+        return count > 0 && query != null && !COUNTS_ROWS.matcher(query).lookingAt() ? 0 : count;
     }
 }

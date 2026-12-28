@@ -3953,6 +3953,17 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 확인: MySQL 8.4, MariaDB 11.8, PostgreSQL, SQL Server, SQLite에서 `x`와 `"x"`(서버마다 역따옴표, 대괄호도), 열 `v`와 `"v"`를 함께 두고 삭제, DDL, 외래 키, 그리드 편집, 필터, 정렬, 새로 고침, 내보내기를
   고치기 전과 뒤에 돌렸다. 고친 뒤에는 가리킨 객체만 바뀌었다. 따옴표로 싸서 친 이름으로 테이블과 열을 만들고, 이름을 바꾸고, 지웠다. Oracle의 문장은 전과 같다.
 
+## SQLite의 행 수 (2026-12-28, 작업 1090)
+
+- 증상: SQLite에서 행 두 개를 넣은 뒤 `CREATE TABLE`이나 `DROP TABLE`을 실행하면 메시지가 "(2 rows affected)"였다. 스크립트 작업의 로그와 쿼리 기록, Agent의 `runSql`도 같은 수를 말했다.
+- 원인: SQLite의 `sqlite3_changes`는 연결에서 마지막으로 실행한 `INSERT`, `UPDATE`, `DELETE`의 행 수를 다른 문장 뒤에도 그대로 준다. 함께 넣은 드라이버는 그 수를 문장의 행 수로 답한다.
+- 재 보니 행을 바꾸지 않는 문장은 모두 앞 문장의 수를 말했다: 테이블·인덱스·뷰를 만들고 지우기, `CREATE TABLE … AS SELECT`, `ALTER`, `PRAGMA`, `BEGIN`, `COMMIT`, `SAVEPOINT`, `RELEASE`, `ANALYZE`, `REINDEX`, `VACUUM`.
+- 고침: `SQLiteUtils.getChangedRows`. 주석을 건너뛴 첫 단어가 `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, `WITH`인 문장만 드라이버의 수를 쓰고 나머지는 0이다. 새 연결에서 드라이버가 답하는 수와 같다.
+  - 앱의 문장은 `SQLiteJdbcFactory`가 만드는 문장 객체에서 고친다. 행 수를 읽는 곳이 여럿이기 때문이다.
+  - Agent는 드라이버의 문장을 바로 쓰므로 `AgentSql`에서 같은 메서드를 부른다.
+  - LibSQL과 Cloudflare D1은 드라이버가 달라 앱의 문장은 그대로다.
+- 확인: 위 문장들을 행을 바꾼 뒤에 실행해 모두 0행이고, `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, `WITH … INSERT`, 주석 뒤의 `DELETE`는 맞는 수였다. 쿼리 창(문장 하나와 스크립트), 스크립트 작업, `runSql`에서 보았다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4486,3 +4497,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   지움. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 "따옴표로 싸인 것처럼 보이는 이름"(작업 869, `chromite/task-869-quoted-looking-name`): 서버에 있는 객체의 이름이 따옴표로 시작하고 끝나도 그 객체를 가리킴. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: MySQL, MariaDB, PostgreSQL, SQL Server, SQLite에서 객체 이름이 든 모든 문장, 따옴표로 싸서 친 이름으로 만들기와 이름 바꾸기
+- 2026-12-28 "SQLite의 행 수"(작업 1090, `chromite/task-1090-sqlite-counts`): 행을 바꾸지 않는 문장이 앞 문장의 행 수를 말하지 않게 함. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQLite에서 쿼리 창의 메시지, 스크립트 작업의 로그, 쿼리 기록과 트랜잭션 기록의 행 수, Agent의 `updateCounts`
