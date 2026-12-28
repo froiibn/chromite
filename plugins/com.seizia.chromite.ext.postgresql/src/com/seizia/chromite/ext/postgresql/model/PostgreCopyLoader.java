@@ -19,8 +19,10 @@ package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
@@ -32,6 +34,7 @@ import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSDataBulkLoader;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.ContentUtils;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -45,6 +48,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -56,10 +60,16 @@ import java.util.Map;
  * //                "COPY table1 FROM STDIN (FORMAT csv)",
  * //                new BufferedReader(new FileReader("data.csv"))
  * //            );
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: bytea 값을 COPY가 읽는 16진수 글로 씀. 함수를 부르는 SQL 글(decode(…))의 글자가 값으로 저장되었다
+ *   (작업 1012, docs/chromite/swing-data-transfer.md "이진 열에 넣는 글")
  */
 public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.BulkLoadManager {
 
     private static final Log log = Log.getLog(PostgreCopyLoader.class);
+
+    private static final String BYTEA_HEX_PREFIX = "\\x"; //$NON-NLS-1$
 
     private final PostgreDataSource dataSource;
     private PostgreTableReal table;
@@ -158,6 +168,10 @@ public class PostgreCopyLoader implements DBSDataBulkLoader, DBSDataBulkLoader.B
                 if (!DBUtils.isNullValue(srcValue)) {
                     if (srcValue instanceof Number) {
                         line.append(srcValue);
+                    } else if (srcValue instanceof DBDContent content && PostgreConstants.TYPE_BYTEA.equals(mapping.tableAttr.getTypeName())) {
+                        // COPY takes values, and the native format of bytes is a call of a function
+                        byte[] bytes = ContentUtils.getContentBinaryValue(session.getProgressMonitor(), content);
+                        line.append(convertStringValueToCell(BYTEA_HEX_PREFIX + HexFormat.of().formatHex(bytes)));
                     } else {
                         String strValue = mapping.valueHandler.getValueDisplayString(
                             mapping.tableAttr, srcValue, DBDDisplayFormat.NATIVE);

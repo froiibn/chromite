@@ -42,6 +42,7 @@ import org.jkiss.utils.CommonUtils;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
@@ -134,6 +135,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 9999년 뒤의 연도를 읽는 곳을 {@link DateTimeDataFormatter#toIsoText}로 옮기고, 그런 해가 없는 DB에 보내지 않음({@link #bindDate}
  *   와 MySQL·MariaDB·SQL Server·Oracle의 날짜 열): {@code runLibraryQuery}의 비교가 NULL이 되었다 (작업 1042, docs/chromite/bc-dates.md
  *   "9999년 뒤의 연도")
+ * - 2026-12-28 {@code copyTable}이 다른 DB의 글을 이진 열에 그 글의 바이트로 넣음({@link #getTextBytes}): Oracle에서 '12'가 0x12가 되고
+ *   PostgreSQL과 SQL Server는 거절했다 (작업 1012, docs/chromite/ai-agent.md "복사하고 내보내는 값")
  */
 final class AgentValues {
 
@@ -520,6 +523,18 @@ final class AgentValues {
             return text;
         }
         throw notBytes(text, "Give bytes");
+    }
+
+    /**
+     * What a text of another table means for the column. For a binary one it is the bytes of the text: Oracle would read
+     * hexadecimal digits, PostgreSQL and SQL Server would refuse it.
+     *
+     * @return the bytes, or the text for a column that is not binary, for a type that has texts of its own and between SQLite
+     *     databases, whose binary columns can hold texts
+     */
+    @NotNull
+    static Object getTextBytes(@NotNull String text, @NotNull ColumnType type) {
+        return !holdsBytes(type) || type.shown() || type.ownText() ? text : text.getBytes(StandardCharsets.UTF_8);
     }
 
     /**

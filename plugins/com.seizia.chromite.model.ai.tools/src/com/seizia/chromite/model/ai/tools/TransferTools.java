@@ -136,6 +136,8 @@ import java.util.Map;
  *   (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 "단일 연결" 연결에서 {@code copyTable}의 {@code createTarget}이 사용자의 열린 트랜잭션을 끝낼 호출을 묻기 전에 거절함({@link SharedSessionRules}) (작업 1010,
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
+ * - 2026-12-28 {@code copyTable}이 다른 테이블의 글을 이진 열에 그 글의 바이트로 넣음 (작업 1012, docs/chromite/ai-agent.md
+ *   "복사하고 내보내는 값")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -537,6 +539,8 @@ public class TransferTools extends AgentTool
                         } else if (csv && value instanceof String s) {
                             // Another table gives its bytes as such, a CSV file as text
                             value = AgentValues.parseBytes(s, type);
+                        } else if (value instanceof String s) {
+                            value = AgentValues.getTextBytes(s, type);
                         }
                         AgentValues.bind(statement, i + 1, value, type);
                     }

@@ -26,6 +26,7 @@ import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDContentValueHandler;
 import com.seizia.chromite.model.data.DBDInsertReplaceMethod;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.edit.DBEPersistAction;
@@ -56,12 +57,14 @@ import com.seizia.chromite.tools.transfer.*;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.registry.DataTransferEventProcessorDescriptor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
+import com.seizia.chromite.tools.transfer.stream.model.StreamDataSource;
 import com.seizia.chromite.utils.ContentUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
@@ -141,6 +144,8 @@ import java.util.regex.Pattern;
  *   그 날짜로 들어감 (작업 941, docs/chromite/date-input.md)
  * - 2026-12-28 대상의 값 처리기가 긴 글을 글로 바꾼 뒤 원본의 값을 놓음: 큰 값의 임시 파일이 남는다 (작업 971,
  *   docs/chromite/sqlite-type-mapping.md)
+ * - 2026-12-28 다른 DB의 글을 이진 열에 그 글의 바이트로 넣음({@link #getTextBytes}). SQL Server와 Oracle BLOB에서 '12'가 0x12가 되었다
+ *   (작업 1012, docs/chromite/swing-data-transfer.md "이진 열에 넣는 글")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -150,6 +155,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     public static final String NODE_ID = "databaseTransferConsumer";
     private static final Set<String> BIT_STRING_TYPES = Set.of("bit", "varbit", "bit varying");
     private static final Pattern BIT_STRING = Pattern.compile("[01]+");
+    // Binary types of SQL Server whose bytes have a form of their own. It stores other bytes in a hierarchyid and can't read them
+    private static final Set<String> FORMED_BINARY_TYPES = Set.of("hierarchyid", "geography");
     // Well above the longest number a column can be declared for (PostgreSQL's numeric: 1000 digits). Drivers and servers
     // put the whole text into their error
     private static final int MAX_LONG_TEXT_LENGTH = 2000;
@@ -493,6 +500,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                     }
                 }
                 attrValue = checkDateText(column, targetType, attrValue);
+                if (!(session.getDataSource() instanceof StreamDataSource)) {
+                    attrValue = getTextBytes(column, targetType, attrValue);
+                }
                 rowValues[column.targetIndex] = column.targetValueHandler.getValueFromObject(
                     targetSession,
                     targetType,
@@ -563,6 +573,51 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw DBValueFormatting.getNotBoundError(result, targetType);
         }
         return result;
+    }
+
+    /**
+     * A text of a database column goes into a binary column as its bytes. The value handlers take a text for one that the user
+     * typed in the grid, and SQL Server and Oracle read that as hexadecimal digits. A file has its bytes as text too.
+     *
+     * @return the bytes, or the value itself where no text goes into a binary column
+     */
+    @Nullable
+    private Object getTextBytes(@NotNull ColumnMapping column, @NotNull DBSTypedObject targetType, @Nullable Object value) throws DBCException {
+        if (!isBinary(targetType) || isBinary(column.sourceAttr)
+            || !(column.targetValueHandler instanceof DBDContentValueHandler)
+            || FORMED_BINARY_TYPES.contains(CommonUtils.notEmpty(targetType.getTypeName()).toLowerCase(Locale.ENGLISH))) {
+            return value;
+        }
+        if (value instanceof String text) {
+            return text.getBytes(StandardCharsets.UTF_8);
+        }
+        if (value instanceof DBDContent content && !content.isNull() && content.getDataSource() == targetSession.getDataSource()
+            && ContentUtils.isTextContent(content)
+        ) {
+            // The value handler moves the data of another data source into content of the target type, but keeps that of its own
+            DBDContent bytes = (DBDContent) column.targetValueHandler.getValueFromObject(targetSession, targetType, null, false, false);
+            try {
+                bytes.updateContents(targetSession.getProgressMonitor(), content.getContents(targetSession.getProgressMonitor()));
+            } catch (DBException e) {
+                throw new DBCException("Error reading the text for a binary column", e);
+            }
+            return bytes;
+        }
+        return value;
+    }
+
+    /**
+     * SQL Server gives its uniqueidentifier, whose values are texts, the number of a binary type.
+     */
+    private static boolean isBinary(@NotNull DBSTypedObject type) {
+        return switch (type.getDataKind()) {
+            case BINARY -> true;
+            case CONTENT -> switch (type.getTypeID()) {
+                case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> true;
+                default -> false;
+            };
+            default -> false;
+        };
     }
 
     private static boolean isPlainValue(@NotNull DBSTypedObject type) {
