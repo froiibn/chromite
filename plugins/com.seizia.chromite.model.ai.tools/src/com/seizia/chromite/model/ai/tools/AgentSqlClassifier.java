@@ -38,6 +38,7 @@ import com.seizia.chromite.model.text.parser.TPTokenDefault;
 import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -125,6 +126,9 @@ import java.util.regex.Pattern;
  *   MariaDB·Oracle·SQLite에서 모든 행이 바뀌었다 (작업 860, docs/chromite/model-fixes.md "원문을 보내는 길의 홀로 있는 CR")
  * - 2026-12-28 {@link #scan}이 낱말 앞의 구분자({@link Word#separator})도 알림: {@link SharedSessionRules}가 한 글 안의 문장 시작을 찾음
  *   (작업 1010, docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
+ * - 2026-12-28 읽기로 증명한 조회도, 읽기 전용 트랜잭션이 없는 DB에서 목록 밖의 함수({@link ReadFunctions})를 부르거나 파일을 읽으면, MySQL·MariaDB에서
+ *   서버가 실행하는 주석이 있으면 읽기가 아님({@link #askedBecause}). H2에서 읽기 도구가 묻지 않고 파일을 쓰고 덮어썼다
+ *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  */
 public final class AgentSqlClassifier {
 
@@ -481,7 +485,7 @@ public final class AgentSqlClassifier {
      * The first statement word ({@link #STATEMENT_WORDS}) after the first word of the text, or null.
      */
     @Nullable
-    private static String statementWordAfterFirst(@NotNull List<String> words) {
+    static String statementWordAfterFirst(@NotNull List<String> words) {
         boolean show = !words.isEmpty() && words.getFirst().equals("SHOW");
         for (int i = 1; i < words.size(); i++) {
             // The read-only commands that contain a statement word in a fixed place (SHOW CREATE TABLE, SHOW CHARACTER SET):
@@ -585,8 +589,12 @@ public final class AgentSqlClassifier {
      * @param readOnly provably read-only
      * @param type     parsed statement type (UNKNOWN when the parser failed)
      * @param reason   why it is not read-only (null when it is)
+     * @param unlisted the statement is proved to be a query, and only what it calls or hides makes it no read
      */
-    public record Verdict(boolean readOnly, @NotNull SQLQueryType type, @Nullable String reason) {
+    public record Verdict(boolean readOnly, @NotNull SQLQueryType type, @Nullable String reason, boolean unlisted) {
+        Verdict(boolean readOnly, @NotNull SQLQueryType type, @Nullable String reason) {
+            this(readOnly, type, reason, false);
+        }
     }
 
     /**
@@ -609,7 +617,30 @@ public final class AgentSqlClassifier {
                 "advances or sets a sequence (NEXT VALUE FOR, nextval, setval, name.NEXTVAL), which no rollback undoes; a sequence's " +
                 "current value or the catalog reads it");
         }
-        return verdict;
+        String reason = null;
+        if (DbFamily.of(dataSource.getContainer()) == DbFamily.OTHER) {
+            // No read-only transaction stops anything here, and a rollback undoes no file and no other connection
+            reason = FunctionCalls.findUnlisted(ReadFunctions.of(dataSource), text);
+        } else if (dataSource.getSQLDialect().getExecutableCommentPrefixes().length > 0 && FunctionCalls.hasExecutedComment(text)) {
+            reason = FunctionCalls.EXECUTED_COMMENT_REASON;
+        }
+        return reason == null ? verdict : new Verdict(false, verdict.type(), reason, true);
+    }
+
+    /**
+     * The first lines of the question about statements that would be reads but for what they call or hide ({@link
+     * Verdict#unlisted}): the SQL alone does not tell the user why a SELECT is asked. Empty for all other statements.
+     */
+    @NotNull
+    static String askedBecause(@Nullable DBPDataSource dataSource, @NotNull List<String> statements) {
+        Set<String> reasons = new LinkedHashSet<>();
+        for (String statement : statements) {
+            Verdict verdict = classify(dataSource, statement);
+            if (verdict.unlisted()) {
+                reasons.add("-- Asked because " + verdict.reason() + "\n");
+            }
+        }
+        return String.join("", reasons);
     }
 
     /**

@@ -138,6 +138,8 @@ import java.util.regex.Pattern;
  *   들어가 지움 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  * - 2026-12-27 {@link #unmeasured}: 연결하기 전의 MariaDB 드라이버 연결은 MySQL 서버일 수 있어 두 서버 모두 측정하지 않는 문장만 거절함 (작업 824)
+ * - 2026-12-28 드라이버 계획기로 묻는 확인 요청이 조회를 묻는 까닭도 적음
+ *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -1087,7 +1089,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             if (estimate && container != null && plannedRolledBack(DbFamily.of(container), context.getDataSource(), sql)) {
                 preview.append(PLANNED_ROLLED_BACK_PREVIEW);
             } else if (estimate && container != null && plannerMayExecute(DbFamily.of(container), context.getDataSource(), sql)) {
-                preview.append(DRIVER_PLANNED_PREVIEW);
+                preview.append(AgentSqlClassifier.askedBecause(context.getDataSource(), List.of(sql))).append(DRIVER_PLANNED_PREVIEW);
             }
             preview.append(sql);
         }
