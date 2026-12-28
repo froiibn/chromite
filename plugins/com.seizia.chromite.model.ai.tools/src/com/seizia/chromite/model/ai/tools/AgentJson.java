@@ -25,6 +25,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeOffsetHandler;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
+import com.seizia.chromite.ext.mysql.MySQLUtils;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AISecretMask;
@@ -107,6 +108,8 @@ import java.util.regex.Pattern;
  *   (작업 983, docs/chromite/missing-times.md)
  * - 2026-12-28 SQL Server {@code datetimeoffset}의 1582년 전 값을 그리드처럼 서버의 날짜로 읽음: 드라이버의 글은 다른 날이거나 없는 윤일이라
  *   {@code copyTable}이 실패했다 (작업 1028, docs/chromite/offset-seconds.md)
+ * - 2026-12-28 MySQL·MariaDB의 0이 든 날짜와 그 달에 없는 날을 서버의 글로 읽음({@link #readObject}): {@code 2026-00-10}이 2025-12-10으로,
+ *   {@code 0000-00-00}이 NULL로 나갔다 (작업 1113, docs/chromite/mysql-zero-dates.md)
  */
 public final class AgentJson {
 
@@ -610,6 +613,7 @@ public final class AgentJson {
      *     <li>a time: java.sql.Time has no fraction, no offset and no more than a day (MySQL's 100:20:30 became 04:20:30);</li>
      *     <li>XML, whose object has no text of the value, and PostgreSQL's money, which its driver can't read as a number;</li>
      *     <li>MySQL's JSON, which the driver gives as bytes;</li>
+     *     <li>MySQL's dates that no calendar has: the drivers give another day, NULL or an error;</li>
      *     <li>SQL Server's datetimeoffset, whose object writes some dates of 1582 and before as other days;</li>
      *     <li>a wall time that the JVM's zone skips, in the form of the other times of its column. The driver's object is another
      *     time, and the MySQL driver fails on such a date.</li>
@@ -634,6 +638,12 @@ public final class AgentJson {
             default -> {
                 if (sqlType == Types.DOUBLE && PostgreConstants.TYPE_MONEY.equals(rs.getMetaData().getColumnTypeName(index))) {
                     return rs.getString(index);
+                }
+                if ((sqlType == Types.DATE || sqlType == Types.TIMESTAMP) && AgentValues.isMySQL(rs.getStatement().getConnection())) {
+                    String text = rs.getString(index);
+                    if (MySQLUtils.isNoCalendarDate(text)) {
+                        return text;
+                    }
                 }
                 Object value;
                 try {

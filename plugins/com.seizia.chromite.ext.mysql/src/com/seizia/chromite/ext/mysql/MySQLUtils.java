@@ -19,6 +19,7 @@
 package com.seizia.chromite.ext.mysql;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.model.connection.DBPDriver;
@@ -39,7 +40,10 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.time.YearMonth;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * MySQL utils
@@ -51,9 +55,13 @@ import java.util.*;
  * - 2026-12-27 {@link #isOutOfRange}: 정수와 비트 열의 범위. 모델의 열과 Agent의 쓰기 도구가 함께 쓴다 (작업 937,
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 {@link #isAxisOrderSupported}: WKT의 좌표 순서를 받는 서버 (작업 995, docs/chromite/swing-result-generate-sql.md)
+ * - 2026-12-28 {@link #isNoCalendarDate}: 0이 든 날짜와 그 달에 없는 날. 그리드와 Agent가 함께 쓴다 (작업 1113, docs/chromite/mysql-zero-dates.md)
  */
 public class MySQLUtils {
     private static final Log log = Log.getLog(MySQLUtils.class);
+
+    // The server writes the dates of a DATE, DATETIME and TIMESTAMP so
+    private static final Pattern DATE_START = Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})(?!\\d)"); //$NON-NLS-1$
 
     private static final String COLUMN_POSTFIX_PRIV = "_priv";
     private static final Map<String, Integer> typeMap = new HashMap<>();
@@ -168,6 +176,24 @@ public class MySQLUtils {
     public static boolean isMariaDB(DBPDriver driver) {
         return MySQLConstants.DRIVER_CLASS_MARIA_DB.equals(
                 driver.getDriverClassName());
+    }
+
+    /**
+     * Whether a date in the server's form is one that no calendar has, so that no Java date is equal to it: the year, the month
+     * or the day is zero, or the month has no such day (2026-02-31, which the server keeps with ALLOW_INVALID_DATES).
+     */
+    public static boolean isNoCalendarDate(@Nullable String text) {
+        if (text == null) {
+            return false;
+        }
+        Matcher date = DATE_START.matcher(text);
+        if (!date.lookingAt()) {
+            return false;
+        }
+        int year = Integer.parseInt(date.group(1));
+        int month = Integer.parseInt(date.group(2));
+        int day = Integer.parseInt(date.group(3));
+        return year == 0 || month == 0 || day == 0 || month <= 12 && day > YearMonth.of(year, month).lengthOfMonth();
     }
 
     public static boolean isAlterUSerSupported(MySQLDataSource dataSource) {
