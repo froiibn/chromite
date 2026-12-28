@@ -44,6 +44,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Transaction Log: the statements of the current transaction of an execution context (Query &gt; Transaction Log, the
@@ -55,8 +56,9 @@ import java.util.Map;
  *     상태 줄의 "문장 N개"와 유휴 트랜잭션 감시가 세는 문장과 같은 기준이다(메타데이터 읽기·내부 작업 제외, SELECT 포함).
  *     SWT는 기본으로 데이터를 바꾸는 문장만 보였지만 Chromite는 수동 커밋에서 SELECT도 트랜잭션을 연 것으로 보므로(잠금·스냅숏) 모두 보인다.</li>
  *     <li>열: 시각(문장 시작), 종류(SQL의 첫 키워드), SQL(한 줄로, 전체는 아래 미리 보기), 걸린 시간, 행(바꾼 행 또는 읽은 행), 결과(성공·오류·실행 중).</li>
- *     <li>모달이 아니고 문맥마다 하나다. 쿼리 관리자 기록은 메모리에 있어 1초마다 다시 읽어도 부담이 없다. 그래서 다른 쿼리 창에서
- *     실행하거나 커밋·롤백해도 창이 따라온다. 고른 문장은 같은 문장이면 그대로 둔다.</li>
+ *     <li>모달이 아니고 문맥마다 하나다. 쿼리 관리자 기록은 메모리에 있어 1초마다, 그리고 그 문맥의 트랜잭션 상태가 바뀌면 곧바로
+ *     다시 읽어도({@link QMUtils#addTransactionStateListener}) 부담이 없다. 그래서 다른 쿼리 창에서 실행하거나 커밋·롤백해도 창이 따라온다.
+ *     고른 문장과 그 미리 보기의 자리는 같은 문장이면 그대로 둔다.</li>
  *     <li>커밋·롤백 단추는 두지 않는다(SWT와 같음). 끝내기는 Query 메뉴, 상태 줄, 열린 트랜잭션 목록이 같은 경로로 한다.</li>
  *     <li>지난 트랜잭션 보이기(SWT "Show previous transactions"): 켜면 그 문맥의 최근 트랜잭션 {@value #MAX_PREVIOUS_TRANSACTIONS}개의 문장을 같은 기준으로
  *     보이고({@link QMUtils#getRecentTransactionStatements}), 트랜잭션 열에 각 문장의 트랜잭션이 어떻게 끝났는지(커밋·롤백과 그 시각, 아직 열림)를 적는다.
@@ -75,6 +77,8 @@ import java.util.Map;
  * - 2026-12-27 {@link #getEndText}: 답이 오지 않은 커밋을 롤백으로 보이지 않음 (작업 803,
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 시각·종류·걸린 시간·트랜잭션 열이 기본 창 크기에서 글을 자르지 않게 넓히고 그만큼 SQL 열을 줄임 (docs/chromite/transactions.md "트랜잭션 로그")
+ * - 2026-12-28 상태가 바뀌면 곧바로 다시 읽고, 다시 읽는 동안 미리 보기를 비우지 않음. 전에는 1초마다 미리 보기의 선택과 스크롤이 처음으로 돌아갔다
+ *   (작업 1051, docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
  */
 final class TransactionLogDialog extends JDialog {
 
@@ -100,6 +104,11 @@ final class TransactionLogDialog extends JDialog {
     private final JTable table = new JTable(model);
     private final SqlEditorPanel.SqlTextArea preview = new SqlEditorPanel.SqlTextArea();
     private final Timer timer = new Timer(1000, e -> reload());
+    // One reload for all changes of the delay, as in the query window
+    private final Timer changeTimer = new Timer(SqlEditorPanel.TRANSACTION_CHANGE_DELAY_MS, e -> reload());
+    private final Consumer<DBCExecutionContext> transactionStateListener = this::transactionStateChanged;
+    // The table drops its selection when the rows are set again: not the user's doing
+    private boolean reloading;
 
     private TransactionLogDialog(@Nullable Window owner, @NotNull DBCExecutionContext context) {
         super(owner, NLS.bind(EditorMessages.editor_txn_log_title, context.getDataSource().getContainer().getName()), ModalityType.MODELESS);
@@ -125,7 +134,7 @@ final class TransactionLogDialog extends JDialog {
         table.getTableHeader().setReorderingAllowed(false);
         applyColumnWidths();
         table.getSelectionModel().addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) {
+            if (!e.getValueIsAdjusting() && !reloading) {
                 showSelected();
             }
         });
@@ -155,6 +164,8 @@ final class TransactionLogDialog extends JDialog {
 
         reload();
         timer.start();
+        changeTimer.setRepeats(false);
+        QMUtils.addTransactionStateListener(transactionStateListener);
         setSize(UIScale.scale(1000), UIScale.scale(520));
         setLocationRelativeTo(owner);
     }
@@ -185,6 +196,8 @@ final class TransactionLogDialog extends JDialog {
     @Override
     public void dispose() {
         timer.stop();
+        QMUtils.removeTransactionStateListener(transactionStateListener);
+        changeTimer.stop();
         dialogs.remove(context, this);
         super.dispose();
     }
@@ -211,14 +224,25 @@ final class TransactionLogDialog extends JDialog {
             summaryLabel.setText(EditorMessages.editor_txn_log_none);
         }
         QMMStatementExecuteInfo selected = getSelected();
-        model.setStatements(previousBox.isSelected()
-            ? QMUtils.getRecentTransactionStatements(context, MAX_PREVIOUS_TRANSACTIONS, MAX_PREVIOUS_STATEMENTS)
-            : QMUtils.getTransactionStatements(context));
-        int index = selected == null ? -1 : model.indexOf(selected);
-        if (index >= 0) {
-            table.getSelectionModel().setSelectionInterval(index, index);
-        } else {
-            showSelected();
+        reloading = true;
+        try {
+            model.setStatements(previousBox.isSelected()
+                ? QMUtils.getRecentTransactionStatements(context, MAX_PREVIOUS_TRANSACTIONS, MAX_PREVIOUS_STATEMENTS)
+                : QMUtils.getTransactionStatements(context));
+            int index = selected == null ? -1 : model.indexOf(selected);
+            if (index >= 0) {
+                table.getSelectionModel().setSelectionInterval(index, index);
+            }
+        } finally {
+            reloading = false;
+        }
+        showSelected();
+    }
+
+    // Any thread
+    private void transactionStateChanged(@NotNull DBCExecutionContext changed) {
+        if (changed == context) {
+            changeTimer.start();
         }
     }
 

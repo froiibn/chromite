@@ -43,6 +43,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Tools &gt; Open Transactions: the execution contexts of all connections that hold an open transaction, with Commit,
@@ -58,13 +59,17 @@ import java.util.List;
  *     <li>Commit / Roll Back은 고른 행이 보여 준 트랜잭션만 끝낸다({@link SwingIdleTransactionService#endTransaction}: 상태 줄·Query 메뉴·유휴 알림과 같은 경로).
  *     그 사이 다른 트랜잭션이 시작되었거나 문장이 실행 중이면 아무것도 하지 않고 알린다. 사용자가 행을 골라 누르는 동작이므로 따로 묻지 않는다
  *     (상태 줄 메뉴와 같은 확인 규칙). 실행 중인 행은 단추가 꺼진다.</li>
- *     <li>모달이 아니고 하나만 연다. 쿼리 관리자 기록만 읽으므로(드라이버 호출 없음) 1초마다 다시 채운다. 고른 행은 같은 문맥이면 그대로 둔다.</li>
+ *     <li>모달이 아니고 하나만 연다. 쿼리 관리자 기록만 읽으므로(드라이버 호출 없음) 1초마다, 그리고 트랜잭션 상태가 바뀌면 곧바로 다시 채운다
+ *     ({@link QMUtils#addTransactionStateListener}). 고른 행은 같은 문맥이면 그대로 둔다. 고른 트랜잭션이 끝나면 다른 행을 고르지 않는다:
+ *     누르려던 Commit·Roll Back이 다른 트랜잭션을 끝내게 된다.</li>
  *     <li>도구 창이 아니라 대화상자다: 가끔 여는 점검 화면이고, 도킹 배치 저장(ToolWindowDocking)을 늘리지 않는다.</li>
  *     <li>Chromite Agent·MCP 도구의 격리 세션은 쿼리 관리자를 거치지 않아 보이지 않는다(설명 문구에 적음). 끝낼 때는 {@code ExitTransactionCheck}가 묻는다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/transactions.md)
+ * - 2026-12-28 상태가 바뀌면 곧바로 다시 채우고, 다시 채우는 동안 단추를 끄지 않으며, 고른 트랜잭션이 끝나도 다른 행을 고르지 않음. 전에는 1초마다
+ *   Commit·Roll Back이 꺼졌다 켜져 키보드 초점이 다른 단추로 갔다 (작업 1051, docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
  */
 final class OpenTransactionsDialog extends JDialog {
 
@@ -84,6 +89,11 @@ final class OpenTransactionsDialog extends JDialog {
     private final JButton rollbackButton = new JButton(EditorMessages.editor_status_txn_rollback, UiIcons.get("rollback")); //$NON-NLS-1$
     private final JButton logButton = new JButton(EditorMessages.editor_status_txn_log);
     private final Timer timer = new Timer(1000, e -> reload());
+    // One reload for all changes of the delay, as in the query window
+    private final Timer changeTimer = new Timer(SqlEditorPanel.TRANSACTION_CHANGE_DELAY_MS, e -> reload());
+    private final Consumer<DBCExecutionContext> transactionStateListener = context -> changeTimer.start();
+    // The table drops its selection when the rows are set again: not the user's doing
+    private boolean reloading;
 
     private OpenTransactionsDialog(@NotNull Frame owner) {
         super(owner, EditorMessages.editor_txn_list_title, false);
@@ -100,7 +110,7 @@ final class OpenTransactionsDialog extends JDialog {
             table.getColumnModel().getColumn(i).setPreferredWidth(UIScale.scale(widths[i]));
         }
         table.getSelectionModel().addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) {
+            if (!e.getValueIsAdjusting() && !reloading) {
                 updateButtons();
             }
         });
@@ -135,6 +145,8 @@ final class OpenTransactionsDialog extends JDialog {
 
         reload();
         timer.start();
+        changeTimer.setRepeats(false);
+        QMUtils.addTransactionStateListener(transactionStateListener);
         setSize(UIScale.scale(900), UIScale.scale(380));
         setLocationRelativeTo(owner);
     }
@@ -153,6 +165,8 @@ final class OpenTransactionsDialog extends JDialog {
     @Override
     public void dispose() {
         timer.stop();
+        QMUtils.removeTransactionStateListener(transactionStateListener);
+        changeTimer.stop();
         if (instance == this) {
             instance = null;
         }
@@ -182,17 +196,24 @@ final class OpenTransactionsDialog extends JDialog {
                 }
             }
         }
-        model.setEntries(entries);
+        boolean wasEmpty = model.entries.isEmpty();
         int index = -1;
         for (int i = 0; selected != null && i < entries.size(); i++) {
             if (entries.get(i).context() == selected.context()) {
                 index = i;
             }
         }
-        if (index >= 0) {
-            table.getSelectionModel().setSelectionInterval(index, index);
-        } else if (!entries.isEmpty()) {
-            table.getSelectionModel().setSelectionInterval(0, 0);
+        if (index < 0 && wasEmpty && !entries.isEmpty()) {
+            index = 0;
+        }
+        reloading = true;
+        try {
+            model.setEntries(entries);
+            if (index >= 0) {
+                table.getSelectionModel().setSelectionInterval(index, index);
+            }
+        } finally {
+            reloading = false;
         }
         countLabel.setText(entries.isEmpty() ? EditorMessages.editor_txn_list_empty : ""); //$NON-NLS-1$
         updateButtons();

@@ -618,7 +618,7 @@ final class SqlEditorPanel extends JPanel {
     }
 
     private static final String NOT_AVAILABLE = "< N/A >"; //$NON-NLS-1$
-    private static final int TRANSACTION_CHANGE_DELAY_MS = 50;
+    static final int TRANSACTION_CHANGE_DELAY_MS = 50;
     /**
      * Words of a text that starts as a query or data change and may still move the session ({@link #isPlainDataStatement}).
      */
