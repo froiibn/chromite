@@ -91,6 +91,7 @@ import java.util.zip.ZipOutputStream;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/settings-transfer.md)
+ * - 2026-12-28 {@link #loadDriver}: 가져온 복사한 드라이버가 원본의 설정을 받음(작업 954, docs/chromite/driver-copies.md)
  */
 public final class SettingsTransfer {
 
@@ -993,6 +994,7 @@ public final class SettingsTransfer {
             throw new DBException("Cannot read the settings of driver " + driverId, e);
         }
         if (provider.getDriver(driverId) instanceof DriverDescriptor driver) {
+            driver.restoreFromSource();
             driver.resetDriverInstance();
         }
     }

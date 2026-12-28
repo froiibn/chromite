@@ -37,6 +37,9 @@ import java.util.Set;
 
 /**
  * DBPDriver
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: {@link #matchesId}가 복사한 드라이버의 원본에도 맞음(작업 954, docs/chromite/driver-copies.md)
  */
 public interface DBPDriver extends DBPNamedObject, DBPDriverLibraryProvider {
 
@@ -262,7 +265,7 @@ public interface DBPDriver extends DBPNamedObject, DBPDriverLibraryProvider {
     }
 
     /**
-     * Compare driverId to this driver and its replacements
+     * Compare driverId to this driver, its replacements and, for a copy, the driver it was copied from
      */
     boolean matchesId(@NotNull String driverId);
 

@@ -29,6 +29,7 @@ package com.seizia.chromite.registry;
  * - 2026-12-26 연결 유형의 쓰기 허용 시간과 새 연결 읽기 전용 속성 이름 (작업 722, docs/chromite/production-protection.md)
  * - 2026-12-27 연결 유형의 차단된 세션, 오래 열린 트랜잭션, 세션 한도 알림 속성 이름 (작업 816, docs/chromite/server-alerts.md)
  * - 2026-12-28 연결 유형의 디스크 공간 알림 속성 이름 (작업 816)
+ * - 2026-12-28 복사한 드라이버의 원본 속성 이름 (작업 954, docs/chromite/driver-copies.md)
  */
 public class RegistryConstants {
 
@@ -68,6 +69,7 @@ public class RegistryConstants {
     public static final String ATTR_CATEGORIES = "categories"; //$NON-NLS-1$
     public static final String ATTR_DISABLED = "disabled"; //$NON-NLS-1$
     public static final String ATTR_CUSTOM = "custom"; //$NON-NLS-1$
+    public static final String ATTR_COPY_OF = "copyOf"; //$NON-NLS-1$
     public static final String ATTR_NAME = "name"; //$NON-NLS-1$
     public static final String ATTR_VALUE = "value"; //$NON-NLS-1$
     public static final String ATTR_ALIAS = "alias"; //$NON-NLS-1$
