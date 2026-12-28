@@ -21,6 +21,7 @@ package com.seizia.chromite.model.edit.prop;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPObject;
+import com.seizia.chromite.model.DBPPersistedObject;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 
@@ -28,6 +29,12 @@ import java.util.Map;
 
 /**
  * Delete object command
+ *
+ * 설계: 같은 저장에서 만든 개체를 지우면 두 명령이 서로를 없앤다. 서버에 있는 개체를 고치거나 이름을 바꾼 뒤 지우면 앞의 명령만 없어지고 삭제가 남는다.
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 서버에 있는 개체의 삭제는 앞의 명령을 받아들임({@link #merge}). 앞의 명령과 함께 없어져, 열을 고치고 지운 저장이 아무 문장 없이
+ *   성공했다고 했다 (작업 1103, docs/chromite/swing-table-designer.md "고친 열을 지우기")
  */
 public abstract class DBECommandDeleteObject<OBJECT_TYPE extends DBPObject> extends DBECommandAbstract<OBJECT_TYPE> {
 
@@ -38,12 +45,16 @@ public abstract class DBECommandDeleteObject<OBJECT_TYPE extends DBPObject> exte
         super(object, title);
     }
 
+    /**
+     * Null, which cancels both commands, for an object that is not saved yet. The delete of a saved object takes the place of
+     * the previous command ({@code AbstractCommandContext}).
+     */
     @Nullable
     @Override
     public DBECommand<?> merge(@Nullable DBECommand<?> prevCommand, @NotNull Map<Object, Object> userParams)
     {
         if (prevCommand != null && prevCommand.getObject() == getObject()) {
-            return null;
+            return getObject() instanceof DBPPersistedObject object && object.isPersisted() ? this : null;
         }
         return this;
     }

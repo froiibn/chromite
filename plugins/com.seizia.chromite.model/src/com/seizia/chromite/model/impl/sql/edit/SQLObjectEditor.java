@@ -73,6 +73,8 @@ import java.util.Map;
  *   "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
  * - 2026-12-28 Chromite: 저장이 지운 열은 저장된 개체가 아님({@code ObjectDeleteCommand.updateModel}). 열려 있는 결과 표가 그 이름을 받은 다른 열에
  *   쓰지 않게 함 (작업 1127, docs/chromite/swing-grid-editing.md "읽은 뒤 바뀐 열")
+ * - 2026-12-28 Chromite: 이번 저장에서 만든 개체의 삭제는 생성 명령을 보고 앎({@code ObjectDeleteCommand.merge}) (작업 1103, docs/chromite/swing-table-designer.md
+ *   "고친 열을 지우기")
  */
 public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
         extends AbstractObjectManager<OBJECT_TYPE>
@@ -636,6 +638,13 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
                 // Open results still hold the column, and another one may have its name now
                 column.setPersisted(false);
             }
+        }
+
+        @Nullable
+        @Override
+        public DBECommand<?> merge(@Nullable DBECommand<?> prevCommand, @NotNull Map<Object, Object> userParams) {
+            // Some types say they are persisted before they are (a CHECK constraint of SQL Server)
+            return prevCommand instanceof SQLObjectEditor<?, ?>.ObjectCreateCommand ? null : super.merge(prevCommand, userParams);
         }
 
         @Override

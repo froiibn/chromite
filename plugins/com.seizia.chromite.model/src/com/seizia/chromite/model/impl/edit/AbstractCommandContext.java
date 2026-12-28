@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.*;
+import com.seizia.chromite.model.edit.prop.DBECommandDeleteObject;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -68,6 +69,7 @@ import java.util.*;
  * - 2026-12-28 그 이름 바꾸기들의 차례를 이름으로 정하고, 이름을 맞바꾸면 임시 이름을 거침({@link LastRenames}). 한 번에 저장할 수 없는 변경은 첫 문장
  *   전에 거절함({@link #createValidateOptions}). 디자이너의 이름 바꾸기가 모두 저장의 끝으로 가서, 이름 바꾸기를 하위 개체의 명령보다 앞에 두던 규칙
  *   (작업 1092)은 지움 (작업 1127·1080, docs/chromite/swing-table-designer.md "열·키·인덱스의 새 이름도 저장까지 디자이너에만")
+ * - 2026-12-28 서버에 있는 개체를 고친 뒤 지우면 삭제만 남음 (작업 1103, docs/chromite/swing-table-designer.md "고친 열을 지우기")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -850,6 +852,10 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                             skipCommand = true;
                         } else if (result != lastCommand.command) {
                             break;
+                        } else if (result instanceof DBECommandDeleteObject<?>) {
+                            // What was changed before the drop needs no statement
+                            mergedCommands.remove(firstCommand);
+                            firstCommand.mergedBy = lastCommand;
                         }
                     }
                     if (skipCommand) {
