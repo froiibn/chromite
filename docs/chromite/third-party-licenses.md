@@ -19,12 +19,14 @@ JDBC 드라이버의 조사와 내장 결정은 [driver-licenses.md](driver-lice
 - Windows 설치 프로그램은 제품 폴더의 최상위 이름으로 지울 목록(`files.nsh`)을 만들므로 `NOTICE`와 `LICENSE.md`도 업그레이드와 제거에서 지워진다
   ([distribution.md](distribution.md) "업그레이드(제자리)와 되돌리기").
 - 내장 런타임의 글은 `jre/legal/`에 있다([runtime.md](runtime.md)).
+- 앱에서는 Help > About Chromite의 링크 "서드파티 라이선스"(`AboutDialog`)가 설치 폴더의 `NOTICE`를 읽기 전용 창에 보인다. 파일이 없으면 찾은 경로를 알린다.
 
 ## 설계 결정과 이유
 
 - **목록은 `NOTICE` 하나다.** 목록을 따로 두면 두 곳이 달라진다.
 - **글은 그 버전의 태그에서 고치지 않고 가져온다.** 저작권 줄이 글 안에 있고 버전마다 다를 수 있다. 가져온 곳은 `NOTICE` 끝의 표에 적는다.
 - **jar 안에 글이 있으면 다시 넣지 않는다.** 목록에 jar 안의 위치를 적는다.
+- **앱이 `NOTICE`를 직접 보인다.** 확장자가 없는 파일은 Windows에 열 프로그램이 정해져 있지 않다. 인터넷도 필요 없다.
 - **CTS(LGPL 3)는 묶음 폴더의 `lib/`에 따로 있는 jar다.** 목록에 쓴다는 사실, 소스 주소, LGPL 3과 GPL 3 글의 위치를 적는다.
 
 ## 라이브러리를 더하거나 바꿀 때
@@ -46,3 +48,4 @@ JDBC 드라이버의 조사와 내장 결정은 [driver-licenses.md](driver-lice
 - 2026-12-28 처음 작성(작업 965, `chromite/task-965-third-party-licenses`): 글이 없던 ANTLR, JTS, CTS, wkg, curvesapi, libffi, ASM의 글과 sshj·junixsocket의
   `NOTICE`, EPL 2.0을 넣고 `NOTICE`에 목록을 더함. 두 제품(Windows x64, macOS arm64)의 폴더에 파일이 들어간 것을 확인함. 설치 프로그램은 실행하지 않았다.
   회귀 테스트는 실행하지 않았다.
+- 2026-12-28 About 창에 목록을 여는 링크를 더함(작업 965, `chromite/task-965-about-licenses`). 회귀 테스트는 실행하지 않았다.
