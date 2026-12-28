@@ -28,6 +28,7 @@ import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.ArrayUtils;
@@ -61,6 +62,9 @@ import java.util.*;
  *   docs/chromite/swing-table-designer.md "저장을 취소할 때")
  * - 2026-12-27 {@link #isStoppedStatementUnknown}: 롤백한 저장의 문장은 드라이버가 답을 받지 못했어도 적용되지 않은 것임을 화면이 알 수 있게 함
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-28 개체의 이름 바꾸기를 하위 개체의 명령보다 먼저 실행함({@link #moveRenamesBeforeChildren}). 하위 개체의 문장은 이미 새 이름을 써서,
+ *   열을 더한 뒤 이름을 바꾸면 저장이 실패하거나 그 이름의 다른 테이블을 바꾸었다 (작업 1092, docs/chromite/swing-table-designer.md
+ *   "이름 바꾸기와 다른 변경의 순서")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -493,7 +497,10 @@ public abstract class AbstractCommandContext implements DBECommandContext {
         final List<CommandQueue> queues = getCommandQueues();
         List<DBPObject> result = new ArrayList<>(queues.size());
         for (CommandQueue queue : queues) {
-            result.add(queue.getObject());
+            // A renamed object may have two queues (moveRenamesBeforeChildren)
+            if (result.stream().noneMatch(object -> object == queue.getObject())) {
+                result.add(queue.getObject());
+            }
         }
         return result;
     }
@@ -831,9 +838,49 @@ public abstract class AbstractCommandContext implements DBECommandContext {
                 }
             }
         }
-
+        if (!atomic) {
+            moveRenamesBeforeChildren(commandQueues);
+        }
 
         return commandQueues;
+    }
+
+    /**
+     * Puts the rename of an object before the first command of an object below it (a table's before those of its columns,
+     * keys and indexes), and the rename of its own parent before that. The model has the new name as soon as the rename is
+     * added, and the statements are made only when they are shown or run, so each of them names the object by its new name:
+     * before the rename that name is unknown to the server, or belongs to another object. Every other command keeps its
+     * place. In an atomic context the model gets the new name after the save, so this doesn't apply there.
+     */
+    private static void moveRenamesBeforeChildren(@NotNull List<CommandQueue> queues) {
+        for (CommandQueue queue : List.copyOf(queues)) {
+            List<CommandInfo> renames = new ArrayList<>();
+            for (CommandInfo cmd : queue.commands) {
+                if (cmd.mergedBy == null && cmd.command instanceof DBECommandRename) {
+                    renames.add(cmd);
+                }
+            }
+            if (renames.isEmpty()) {
+                continue;
+            }
+            for (int i = 0; i < queues.indexOf(queue); i++) {
+                if (isBelow(queues.get(i).getObject(), queue.getObject())) {
+                    CommandQueue renameQueue = new CommandQueue(queue.objectManager, null, queue.getObject());
+                    renameQueue.commands.addAll(renames);
+                    queue.commands.removeAll(renames);
+                    queues.add(i, renameQueue);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static boolean isBelow(@NotNull DBPObject object, @NotNull DBPObject parent) {
+        DBSObject current = object instanceof DBSObject child ? child.getParentObject() : null;
+        while (current != null && current != parent) {
+            current = current.getParentObject();
+        }
+        return current != null;
     }
 
     @NotNull
