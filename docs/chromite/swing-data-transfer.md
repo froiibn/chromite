@@ -1956,6 +1956,21 @@ strict 모드가 아니거나 `INSERT IGNORE`이면 서버는 열에 들어가�
 속도: SQLite에서 100,000행, 8열(`VARCHAR`, `TEXT`, `latin1`, `DECIMAL`, `DATETIME`, `ENUM`, `SET`)을 네 번씩 옮겼다. 전에는 MySQL 21~28초, MariaDB 7~14초,
 지금은 MySQL 25~31초, MariaDB 8~10초로 같은 전송끼리의 차이 안에 있다. 확인만 따로 재면 800,000개 값에 0.3~0.5초다.
 
+## 최대 형식 길이 (2026-12-28, 작업 1088)
+
+### H2와 SQLite의 긴 열
+
+"최대 형식 길이"의 기본값(32767)이 이 두 대상의 긴 형식을 가리고 있었다. H2와 SQLite가 자기 한도를 직접 알린다.
+
+| 대상 | 글자의 한도(`FEATURE_MAX_STRING_LENGTH`) | 더 긴 원본 열 |
+|---|---|---|
+| H2 | 서버가 알리는 `CHARACTER VARYING`의 길이(2.1.210까지 1,048,576, 그 뒤 1,000,000,000) | `H2SQLDialect.convertExternalDataType`: 1,048,576보다 길면 `CHARACTER LARGE OBJECT`, `BINARY LARGE OBJECT`(1.x는 `CLOB`, `BLOB`) |
+| SQLite | 1,000,000,000(`SQLITE_MAX_LENGTH`의 기본값) | 길이 없이 씀. `longtext(4294967295)`가 아니라 `longtext` |
+
+- H2의 버전과 관계없이 1,048,576을 쓰는 까닭: H2 2.x의 모든 버전이 받는 길이이고, H2는 `VARCHAR`와 `VARBINARY`를 메모리에 둔다.
+- 길이를 아는 LOB은 길이도 쓴다. MySQL `MEDIUMTEXT`는 `CHARACTER LARGE OBJECT(16777215)`가 된다. 새 테이블을 만드는 문장이 원본의 길이를 붙이므로, 형식에 길이가 없으면 스키마 비교가 방금 만든 열을 늘 다르다고 했다.
+- 스키마 비교도 같은 형식을 쓴다. 전에 만든 H2 테이블의 `CHARACTER VARYING(16777215)` 열은 이제 형식의 차이로 나온다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -2354,3 +2369,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   위 "PostgreSQL 값의 글". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 DB의 데이터 전송과 CSV 가져오기, 배열과 복합 칸의 편집과 값 패널, 도메인 열의 격자, SQL 생성과 SQL 내보내기
 - 2026-12-28 PostgreSQL 대량 로드가 짝지은 열만 보내고, 앱이 가진 열 목록을 바꾸지 않음(작업 1063, `chromite/task-1063b-copy-columns`), 위 "대량 로드의 열". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 계열 DB로 보내는 대량 로드
+- 2026-12-28 H2와 SQLite가 글자의 한도를 알리고, 다른 DB의 긴 글자·이진 열이 H2에서 CLOB·BLOB이 됨(작업 1088, `chromite/task-1088-max-type-length`, 위 "최대 형식 길이").
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: H2와 SQLite로 만드는 새 테이블(데이터 전송, 스키마 비교)

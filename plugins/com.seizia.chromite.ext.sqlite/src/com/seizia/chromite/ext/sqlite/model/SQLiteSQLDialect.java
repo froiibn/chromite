@@ -81,6 +81,8 @@ import java.util.regex.Pattern;
  *   (작업 869, docs/chromite/model-fixes.md "따옴표로 싸인 것처럼 보이는 이름")
  * - 2026-12-28 {@link #getNativeBinaryFormatter}: SQL 글의 이진 값을 {@code x'0102'}로 씀. 물려받은 {@code 0x0102}는 SQLite에서 정수라
  *   내보낸 INSERT가 258을 저장했다 (작업 990, docs/chromite/swing-result-generate-sql.md "SQLite의 이진 값")
+ * - 2026-12-28 {@link #getColumnTypeModifiers}: SQLite의 글보다 긴 길이는 쓰지 않음(MySQL LONGTEXT의 4294967295, 작업 1088,
+ *   docs/chromite/swing-data-transfer.md "최대 형식 길이")
  */
 public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransactionRestore {
 
@@ -171,6 +173,7 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
     /**
      * No length for texts and dates: SQLite has none, and that of the source can be another one (bytes of a UUID, characters of
      * a shown date). None for a number without a precision either: the generic rule would take the bytes of an Oracle NUMBER.
+     * None longer than any text of SQLite.
      */
     @Nullable
     @Override
@@ -182,7 +185,8 @@ public class SQLiteSQLDialect extends GenericSQLDialect implements JDBCTransacti
     ) {
         String name = typeName.toUpperCase(Locale.ENGLISH);
         boolean plain = TYPES_WITHOUT_LENGTH.contains(name)
-            || SQLiteAffinity.NUMERIC.name().equals(name) && CommonUtils.toInt(column.getPrecision()) <= 0;
+            || SQLiteAffinity.NUMERIC.name().equals(name) && CommonUtils.toInt(column.getPrecision()) <= 0
+            || dataKind == DBPDataKind.STRING && column.getMaxLength() > SQLiteDataSource.MAX_TEXT_LENGTH;
         return plain ? null
             : super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
     }

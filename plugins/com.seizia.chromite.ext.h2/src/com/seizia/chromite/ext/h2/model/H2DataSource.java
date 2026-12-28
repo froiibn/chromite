@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.GenericExecutionContext;
 import com.seizia.chromite.ext.h2.util.H2InitScriptValidator;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.exec.DBCException;
@@ -31,6 +32,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCConnectionImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ui.UIServiceConnectionInit;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -41,6 +43,9 @@ import java.util.function.Predicate;
 
 /**
  * H2 datasource
+ *
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 글자 형식의 최대 길이를 알림 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
  */
 public class H2DataSource extends GenericDataSource {
 
@@ -126,6 +131,19 @@ public class H2DataSource extends GenericDataSource {
                 }
             }
         };
+    }
+
+    @Override
+    public Object getDataSourceFeature(String featureId) {
+        if (DBPDataSource.FEATURE_MAX_STRING_LENGTH.equals(featureId)) {
+            // As the server tells it: 1048576 up to 2.1.210, 1000000000 later, no limit in 1.x, which has the other name
+            DBSDataType textType = getLocalDataType("CHARACTER VARYING"); //$NON-NLS-1$
+            if (textType == null) {
+                textType = getLocalDataType("VARCHAR"); //$NON-NLS-1$
+            }
+            return textType == null || textType.getMaxLength() <= 0 ? null : textType.getMaxLength();
+        }
+        return super.getDataSourceFeature(featureId);
     }
 
     @NotNull
