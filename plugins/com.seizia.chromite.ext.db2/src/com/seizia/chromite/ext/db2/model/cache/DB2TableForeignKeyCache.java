@@ -37,6 +37,9 @@ import java.util.List;
  * Cache for DB2 Table Foreign Keys
  * 
  * @author Denis Forveille
+ *
+ * 변경 이력:
+ * - 2026-12-29 모델에 없는 열을 쓰는 키를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public final class DB2TableForeignKeyCache extends JDBCCompositeCache<DB2Schema, DB2Table, DB2TableForeignKey, DB2TableForeignKeyColumn> {
 
@@ -124,6 +127,7 @@ public final class DB2TableForeignKeyCache extends JDBCCompositeCache<DB2Schema,
         if (tableColumn == null) {
             log.debug("DB2TableForeignKeyCache : Column '" + colName + "' not found in table '" + db2Table.getFullyQualifiedName(DBPEvaluationContext.UI)
                 + "' ??");
+            noteMissingColumn(object, db2Table, colName);
             return null;
         } else {
             return new DB2TableForeignKeyColumn[] {

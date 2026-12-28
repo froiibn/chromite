@@ -39,6 +39,9 @@ import java.util.List;
  * Cache for DB2 Table Unique Keys
  * 
  * @author Denis Forveille
+ *
+ * 변경 이력:
+ * - 2026-12-29 모델에 없는 열을 쓰는 키를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public final class DB2TableUniqueKeyCache extends JDBCCompositeCache<DB2Schema, DB2Table, DB2TableUniqueKey, DB2TableKeyColumn> {
 
@@ -127,6 +130,7 @@ public final class DB2TableUniqueKeyCache extends JDBCCompositeCache<DB2Schema, 
         DB2TableColumn tableColumn = db2Table.getAttribute(session.getProgressMonitor(), colName);
         if (tableColumn == null) {
             log.debug("Column '" + colName + "' not found in table '" + db2Table.getFullyQualifiedName(DBPEvaluationContext.UI) + "' ??");
+            noteMissingColumn(object, db2Table, colName);
             return null;
         } else {
             return new DB2TableKeyColumn[] {

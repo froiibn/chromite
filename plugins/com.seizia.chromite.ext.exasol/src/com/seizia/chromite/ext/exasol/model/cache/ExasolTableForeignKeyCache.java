@@ -35,6 +35,9 @@ import java.util.List;
 
 /**
  * @author Karl
+ *
+ * 변경 이력:
+ * - 2026-12-29 모델에 없는 열을 쓰는 키를 테이블에 적음 (작업 1083, docs/chromite/unread-table-parts.md)
  */
 public final class ExasolTableForeignKeyCache
     extends JDBCCompositeCache<ExasolSchema, ExasolTable, ExasolTableForeignKey, ExasolTableForeignKeyColumn> {
@@ -152,6 +155,7 @@ public final class ExasolTableForeignKeyCache
         ExasolTableColumn tableColumn = table.getAttribute(session.getProgressMonitor(), colName);
         if (tableColumn == null) {
             log.error("ExasolTableForeignKeyCache : Column '" + colName + "' not found in table '" + table.getFullyQualifiedName(DBPEvaluationContext.UI) + "' ??");
+            noteMissingColumn(object, table, colName);
             return null;
         }
         ExasolTable refTable = object.getReferencedConstraint() == null ? null : object.getReferencedConstraint().getTable();
@@ -163,6 +167,7 @@ public final class ExasolTableForeignKeyCache
         ExasolTableColumn refColumn = refTable.getAttribute(session.getProgressMonitor(), refColName);
         if (refColumn == null) {
             log.error("ExasolTableForeignKeyCache : RefColumn '" + refColName + "' not found in table '" + table.getFullyQualifiedName(DBPEvaluationContext.UI) + "' ??");
+            noteMissingColumn(object, refTable, refColName);
             return null;
         }
 

@@ -13,7 +13,7 @@
   - `JDBCStructCache.noteUnreadChild`: 드라이버가 읽지 못해 뺀 열.
   - `JDBCCompositeCache.noteUnread`: 드라이버가 읽지 못해 뺀 제약, 외래 키, 인덱스.
   - `JDBCCompositeCache.noteMissingColumn`: 모델에 없는 열을 쓰는 키나 인덱스.
-- 적는 드라이버: PostgreSQL 계열, MySQL·MariaDB, SQL Server, Oracle, SQLite를 포함한 generic. 나머지는 전처럼 말없이 뺀다.
+- 적는 드라이버: PostgreSQL 계열, MySQL·MariaDB, SQL Server, Oracle, SQLite를 포함한 generic, DB2, Exasol, YashanDB. 나머지는 전처럼 말없이 뺀다.
 
 드라이버마다 다른 점:
 
@@ -74,6 +74,7 @@
 - 다른 드라이버: MySQL 8.4, MariaDB 11.8, SQL Server 2022, Oracle, SQLite에서 같은 일을 했다. 새 열이 더해지고, 다시 읽기를 이미 쓴 뒤에는 빠진 것이 적힌다. Oracle은 목록을 읽은 뒤 만든 식 인덱스도 온전하다.
 - 읽지 못한 것이 있는 테이블: MySQL 서버 전체 958개와 SQL Server `master`의 724개에서 0개. MariaDB는 시스템 데이터베이스 셋과 작은 하나의 226개에서 0개(외래 키는 작은 하나에서만 읽음). Oracle은 일곱 스키마
   (`SYS`는 빼고) 854개에서 5개이고, 모두 객체 열의 속성에 만든 인덱스다.
+- DB2, Exasol, YashanDB는 서버가 없어 실행하지 않았다.
 - 회귀 테스트는 실행하지 않았다.
 
 ## upstream 대비 변경점
@@ -82,6 +83,7 @@ DBeaver는 읽지 못한 행을 로그에만 남긴다. `DBSPartiallyRead`와 �
 
 ## 변경 이력
 
+- 2026-12-29 DB2, Exasol, YashanDB도 적음. 서버가 없어 실행하지 않았다 (작업 1083, `chromite/task-1083-unread-parts-2b`).
 - 2026-12-29 PostgreSQL 밖의 드라이버도 적음, Oracle이 목록에 없는 참조 테이블을 읽음 (작업 1083, `chromite/task-1083-unread-parts-2`).
   영향받을 수 있는 기능: 그 드라이버들의 키·인덱스 목록, Schema Compare, 테이블 DDL.
 - 2026-12-29 최초 작성 (작업 1083, `chromite/task-1083-unread-parts`): 공용 캐시, PostgreSQL, Schema Compare, 테이블 DDL, 테이블 디자이너.
