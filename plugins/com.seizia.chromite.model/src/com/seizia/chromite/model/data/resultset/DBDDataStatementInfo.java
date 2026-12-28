@@ -40,6 +40,7 @@ import java.util.List;
  * - 2026-12-27 실행했는지 대신 저장된 것으로 아는지를 남김({@link Result}). 아무 행도 바꾸지 않은 문장도 실행된 것이라 저장으로 보였다
  *   (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  * - 2026-12-28 여러 행을 지우는 것이 맞는 문장을 표시함({@link #isForSeveralRows}) (작업 1032, 같은 문서 "여러 행을 바꾼 저장")
+ * - 2026-12-29 INSERT가 싣는 NULL이 사용자의 값인지를 표시함({@link #isNullsWritten}) (작업 1194, 같은 문서 "새 행의 NULL")
  */
 public class DBDDataStatementInfo {
 
@@ -67,6 +68,7 @@ public class DBDDataStatementInfo {
     private boolean cascade;
     private boolean keyChecked;
     private boolean forSeveralRows;
+    private boolean nullsWritten;
     @Nullable
     private String scriptComment;
 
@@ -198,6 +200,18 @@ public class DBDDataStatementInfo {
 
     public void setForSeveralRows(boolean forSeveralRows) {
         this.forSeveralRows = forSeveralRows;
+    }
+
+    /**
+     * The NULLs of an INSERT are values of the new row ({@link DBSDataManipulator#OPTION_WRITE_NULLS}); the columns without a
+     * value are not among its attributes.
+     */
+    public boolean isNullsWritten() {
+        return nullsWritten;
+    }
+
+    public void setNullsWritten(boolean nullsWritten) {
+        this.nullsWritten = nullsWritten;
     }
 
     /**

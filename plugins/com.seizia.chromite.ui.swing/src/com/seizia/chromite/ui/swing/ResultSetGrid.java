@@ -280,6 +280,8 @@ import java.util.stream.IntStream;
  *   열을 저장 확인이나 저장 뒤 메시지에 적음 (작업 975, docs/chromite/swing-grid-editing.md "복사하지 못한 값")
  * - 2026-12-28 오류를 보이는 칸을 값과 구별되는 {@link ErrorCell}로 두고 복사할 때 NULL로 바꿈. 오류 글이 값으로 복사되었다
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-29 목록 편집기를 고르지 않고 떠나면 칸을 그대로 둠. 새 행의 값 없는 칸이 NULL을 넣은 칸이 된다 (작업 1194,
+ *   docs/chromite/swing-grid-editing.md "새 행의 NULL")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -3145,12 +3147,14 @@ final class ResultSetGrid extends JPanel {
         @Nullable
         private EditedValue value;
         private boolean filling;
+        private boolean picked;
 
         ChoiceCellEditor() {
             // Arrow keys move in the list without selecting (no action event); Enter or a click selects and ends the edit
             combo.putClientProperty("JComboBox.isTableCellEditor", Boolean.TRUE); //$NON-NLS-1$
             combo.addActionListener(e -> {
                 if (!filling) {
+                    picked = true;
                     stopCellEditing();
                 }
             });
@@ -3174,6 +3178,7 @@ final class ResultSetGrid extends JPanel {
             DBDAttributeBinding binding = data.bindings()[modelColumn];
             Object current = editModel.getRow(table.convertRowIndexToModel(row)).values[modelColumn];
             value = null;
+            picked = false;
             filling = true;
             try {
                 combo.removeAllItems();
@@ -3225,7 +3230,8 @@ final class ResultSetGrid extends JPanel {
 
         @Override
         public boolean stopCellEditing() {
-            if (combo.getSelectedItem() instanceof Choice choice) {
+            // Left without a pick, the list still shows the value the cell has, or NULL for a new row's cell without one
+            if (picked && combo.getSelectedItem() instanceof Choice choice) {
                 try {
                     value = new EditedValue(choice.value() == null ? null : editModel.parseObject(modelColumn, choice.value()));
                 } catch (DBCException e) {
