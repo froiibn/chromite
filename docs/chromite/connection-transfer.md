@@ -18,8 +18,8 @@
 | 시작하는 곳 | 메뉴 | 처음 고른 것 |
 |---|---|---|
 | File 메뉴 | Import Connections > From a Chromite File… / From Another Tool…, Export Connections… | 내보내기: 모든 연결 |
-| Registered Servers, 서버의 메뉴 | Export Connections… | 그 서버만 |
-| Registered Servers, 그룹의 메뉴 | Export Connections… | 그 그룹과 그 안의 모든 그룹·서버 |
+| Registered Servers, 서버의 메뉴 | Import Connections… / Export Connections… | 가져오기: 그 서버의 그룹 안으로. 내보내기: 그 서버만 |
+| Registered Servers, 그룹의 메뉴 | Import Connections… / Export Connections… | 가져오기: 그 그룹 안으로. 내보내기: 그 그룹과 그 안의 모든 그룹·서버 |
 | Registered Servers, 빈 곳의 메뉴 | Import Connections… / Export Connections… | 내보내기: 모든 연결 |
 
 내보내기 대화상자에서 그룹·서버를 체크로 고른다(그룹을 체크하면 그 아래 전부). "Include passwords"는 기본으로 켜져 있고, 켜면
@@ -134,6 +134,21 @@
 - 충돌이 없는 연결은 파일의 ID 그대로 가져온다.
 - 네트워크 프로필은 같은 이름이 이미 있으면 기존 것을 두고 결과에 적는다.
 - 새 연결 종류는 전역 연결 종류에 더하고 저장한다.
+- Registered Servers에서 가져오면 가져온 연결의 그룹을 펼치고 첫 연결을 고른다(새 서버 등록과 같다).
+
+### 그룹 안으로 가져오기
+
+Registered Servers의 그룹이나 서버의 메뉴에서 시작한 가져오기는 그 그룹(서버면 그 서버의 그룹) 안으로 들어간다. 파일의 그룹은 그 그룹의
+하위 그룹이 되고, 그룹이 없는 연결은 그 그룹에 바로 들어간다. 최상위에 있는 서버, 빈 곳의 메뉴, File 메뉴에서는 파일의 그룹 그대로다.
+
+이유: 같은 메뉴의 New Server Registration…과 New Subgroup…이 그 그룹 안에 만든다. 가져오기만 최상위에 만들면 고른 그룹이 아무 뜻이 없다.
+
+- 파일을 읽은 뒤, 미리 보기 전에 자리를 옮긴다(`ConnectionTransfer.setTargetFolder`). 그래서 미리 보기의 그룹 칸이 실제로 들어갈 자리이고, "그룹에 같은 이름"도 그 자리에서 본다. 파일 형식은 그대로다.
+- 같은 ID의 연결이 다른 그룹에 있으면 "같은 연결"이다. "바꾸기"는 전과 같이 ID를 지키고 미리 보기에 보이는 그룹으로 옮긴다. "건너뛰기"는 있던 자리에 둔다.
+- 그룹을 내보낸 파일을 그 그룹에 다시 가져오면 같은 이름의 하위 그룹(`A/A`)이 자리가 된다. 이름이 같다고 합치지 않는다: 하위 그룹이 상위 그룹과 이름이 같은 경우와 가릴 수 없다.
+- 파일의 그룹 가운데 그 안의 연결을 모두 건너뛴 것은 만들지 않는다. 연결은 다른 자리에 그대로 있으므로 빈 그룹만 하나 더 생긴다. 파일에서부터 비어 있던 그룹은 만든다.
+- 고른 그룹의 설명은 바뀌지 않는다. 새로 만드는 하위 그룹에는 파일의 설명이 들어간다.
+- 회사 정책이 주는 연결이 있는 그룹에도 가져올 수 있다. 그 그룹에는 사용자가 자기 연결과 그룹을 만들 수 있기 때문이다([company-policy.md](company-policy.md) "사용자에게 보이는 것").
 - **트랜잭션:** 가져오기는 세션을 건드리지 않는다. 연결 중인 연결은 바꾸지 않으므로 커밋·롤백 질문(공통 규칙의 트랜잭션 안전 규칙)이 생길 일이 없다.
 - 잘못된 암호, 바뀐 파일, 형식이 다른 파일은 미리 보기 전에 멈춘다. 레지스트리는 바뀌지 않는다.
 
@@ -610,6 +625,8 @@ OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에�
 
 ## 변경 이력
 
+- 2026-12-29 Registered Servers의 서버와 그룹의 메뉴에 연결 가져오기(작업 1159, `chromite/task-1159-registered-servers-import`): 그 그룹 안으로 가져오고, 가져온 연결의 그룹을 펼친다.
+  회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 연결 가져오기, 설정 가져오기와 되돌리기).
 - 2026-12-28 가져올 때 새로 만드는 그룹에 파일의 설명을 넣음(작업 950, `chromite/task-950-group-descriptions`). Chromite 연결 파일과 설정 가져오기에서도 빠지고 있었다. 이미 있는 그룹의 설명은 바꾸지 않는다.
   회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 연결 가져오기, 설정 가져오기와 되돌리기).
 - 2026-12-28 다른 도구에서 가져오기에 `data-sources.json`(작업 945, `chromite/task-945-import-data-sources`): `DataSourcesFileImport`, 이름 규칙을 `LegacyNameMigration`에서 `LegacyNames`로 옮겨 함께 씀. 회귀 테스트는 실행하지 않았다.

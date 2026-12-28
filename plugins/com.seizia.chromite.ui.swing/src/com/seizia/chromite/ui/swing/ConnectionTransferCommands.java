@@ -57,6 +57,7 @@ import java.awt.*;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -96,6 +97,7 @@ import java.util.Map;
  *   (앱 변경 409, docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
  * - 2026-12-28 SQL Server Management Studio와 HeidiSQL을 원본 도구 목록에 더함. 내보낸 파일이라 정해진 폴더가 없다 (작업 944)
  * - 2026-12-28 {@code data-sources.json}을 목록에 더함. 제품 이름을 쓰지 않고 시작 폴더도 정하지 않는다 (작업 945)
+ * - 2026-12-29 Chromite 파일을 고른 그룹 안으로 가져오고, 가져온 연결의 ID를 돌려줌 (작업 1159)
  */
 final class ConnectionTransferCommands {
 
@@ -140,26 +142,44 @@ final class ConnectionTransferCommands {
 
     /**
      * Import Connections: the file, its passphrase, the preview, then the import.
+     *
+     * @param folder the group that takes the connections and groups of the file; null puts them where the file has them
+     * @return the IDs of the connections that were added or replaced
      */
-    static void importConnections(@NotNull Component parent) {
+    @NotNull
+    static List<String> importConnections(@NotNull Component parent, @Nullable DBPDataSourceFolder folder) {
         DBPDataSourceRegistry registry = getRegistry(parent, ConnectionTransferMessages.transfer_import_title);
         if (registry == null) {
-            return;
+            return List.of();
         }
         Path file = chooseOpenFile(parent);
         if (file == null) {
-            return;
+            return List.of();
         }
         ConnectionTransfer.ImportFile importFile = readFile(parent, registry, file);
         if (importFile == null) {
-            return;
+            return List.of();
+        }
+        if (folder != null) {
+            try {
+                ConnectionTransfer.setTargetFolder(importFile, folder);
+            } catch (DBException e) {
+                showReadProblem(parent, e);
+                return List.of();
+            }
         }
         if (importFile.getEntries().isEmpty()) {
             JOptionPane.showMessageDialog(getWindow(parent), ConnectionTransferMessages.transfer_import_empty,
                 ConnectionTransferMessages.transfer_import_title, JOptionPane.INFORMATION_MESSAGE);
-            return;
+            return List.of();
         }
-        previewAndImport(parent, registry, file, importFile);
+        ConnectionTransfer.ImportResult result = previewAndImport(parent, registry, file, importFile);
+        if (result == null) {
+            return List.of();
+        }
+        List<String> ids = new ArrayList<>(result.getImportedIds());
+        ids.addAll(result.getReplacedIds());
+        return ids;
     }
 
     /**
@@ -204,9 +224,10 @@ final class ConnectionTransferCommands {
     }
 
     /**
-     * The preview (conflicts and their actions), the import, then what it did.
+     * The preview (conflicts and their actions), the import, then what it did; null when canceled or failed.
      */
-    private static void previewAndImport(
+    @Nullable
+    private static ConnectionTransfer.ImportResult previewAndImport(
         @NotNull Component parent,
         @NotNull DBPDataSourceRegistry registry,
         @NotNull Path file,
@@ -214,19 +235,20 @@ final class ConnectionTransferCommands {
     ) {
         Map<String, ConnectionTransfer.ConflictAction> actions = ConnectionImportDialog.open(parent, file.getFileName().toString(), importFile);
         if (actions == null) {
-            return;
+            return null;
         }
         ConnectionTransfer.ImportResult result;
         try {
             result = ConnectionTransfer.importConnections(new VoidProgressMonitor(), registry, importFile, actions);
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_import_title, ConnectionTransferMessages.transfer_import_failed, e);
-            return;
+            return null;
         } finally {
             // New folders appear in the navigator and Registered Servers
             RegisteredServerCommands.updateConfig(registry);
         }
         showImportResult(parent, registry, result);
+        return result;
     }
 
     /**

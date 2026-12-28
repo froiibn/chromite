@@ -3567,7 +3567,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         fileMenu.addSeparator();
         JMenu importConnectionsMenu = new JMenu(ConnectionTransferMessages.transfer_menu_import_group);
         JMenuItem importConnectionsItem = new JMenuItem(ConnectionTransferMessages.transfer_menu_import_file);
-        importConnectionsItem.addActionListener(e -> ConnectionTransferCommands.importConnections(this));
+        importConnectionsItem.addActionListener(e -> ConnectionTransferCommands.importConnections(this, null));
         importConnectionsMenu.add(importConnectionsItem);
         JMenuItem importOtherToolItem = new JMenuItem(ConnectionTransferMessages.transfer_menu_import_other);
         importOtherToolItem.addActionListener(e -> ConnectionTransferCommands.importFromOtherTool(this));

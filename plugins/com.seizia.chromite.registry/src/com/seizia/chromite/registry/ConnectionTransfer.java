@@ -79,6 +79,7 @@ import java.util.function.Predicate;
  * - 2026-12-26 회사 정책의 연결은 내보내지 않고, 가져온 연결로 바꾸지 않음 (작업 740, docs/chromite/company-policy.md)
  * - 2026-12-28 파일에 URL이 없는 연결은 호스트·포트·데이터베이스로 만듦 (작업 945)
  * - 2026-12-28 새로 만드는 그룹에 파일의 설명을 넣음. 이미 있는 그룹은 그대로 둔다 (작업 950)
+ * - 2026-12-29 그룹 안으로 가져오기({@link #setTargetFolder}): 파일의 그룹이 그 그룹의 하위 그룹이 된다 (작업 1159)
  */
 public final class ConnectionTransfer {
 
@@ -141,7 +142,7 @@ public final class ConnectionTransfer {
         private final String driverName;
         private final boolean driverMissing;
         @Nullable
-        private final String folderPath;
+        private String folderPath;
         private final boolean hasPassword;
         @Nullable
         private final String unrecognizedType;
@@ -201,7 +202,7 @@ public final class ConnectionTransfer {
         }
 
         /**
-         * Folder path ("a/b"), or null at the top level.
+         * Path of the folder the connection goes into ("a/b"), or null at the top level.
          */
         @Nullable
         public String getFolderPath() {
@@ -266,6 +267,10 @@ public final class ConnectionTransfer {
          */
         @NotNull
         private final Map<String, DriverDescriptor> pendingDrivers;
+        /**
+         * The folders of the file are put into another one ({@link #setTargetFolder}).
+         */
+        private boolean intoFolder;
 
         private ImportFile(
             boolean secrets,
@@ -733,6 +738,29 @@ public final class ConnectionTransfer {
     }
 
     /**
+     * Puts everything in the file into a folder: the folders of the file become its subfolders, connections without a folder
+     * go directly into it. Conflicts are checked again for the new places. Nothing is changed in the registry.
+     */
+    public static void setTargetFolder(@NotNull ImportFile importFile, @NotNull DBPDataSourceFolder folder) throws DBException {
+        String targetPath = folder.getFolderPath();
+        JsonObject connectionsJson = Objects.requireNonNull(getObject(importFile.configuration, CFG_CONNECTIONS));
+        for (ImportEntry entry : importFile.entries) {
+            entry.folderPath = entry.folderPath == null ? targetPath : targetPath + "/" + entry.folderPath; //$NON-NLS-1$
+            Objects.requireNonNull(getObject(connectionsJson, entry.id)).addProperty(RegistryConstants.ATTR_FOLDER, entry.folderPath);
+        }
+        JsonObject foldersJson = getObject(importFile.configuration, CFG_FOLDERS);
+        if (foldersJson != null) {
+            JsonObject movedJson = new JsonObject();
+            for (String folderPath : foldersJson.keySet()) {
+                movedJson.add(targetPath + "/" + folderPath, foldersJson.get(folderPath)); //$NON-NLS-1$
+            }
+            importFile.configuration.add(CFG_FOLDERS, movedJson);
+        }
+        importFile.intoFolder = true;
+        updateConflicts(getRegistry(folder.getDataSourceRegistry()), importFile);
+    }
+
+    /**
      * Imports the connections of a file. Connections without a conflict are always imported; for a conflict the action
      * comes from {@code actions} (by entry ID; missing means skip). Conflicts are checked again here, so a connection
      * added or connected since the preview is handled safely.
@@ -826,6 +854,10 @@ public final class ConnectionTransfer {
                     existingPaths.add(folder.getFolderPath());
                 }
                 for (String folderPath : foldersJson.keySet()) {
+                    if (importFile.intoFolder && hasOnlySkipped(importFile, folderPath, plan.keySet())) {
+                        // Its connections stay where they are; here it would be an empty copy of their folder
+                        continue;
+                    }
                     DataSourceFolder folder = registry.findFolderByPath(folderPath, true, null);
                     JsonObject folderJson = getObject(foldersJson, folderPath);
                     if (folderJson != null && !existingPaths.contains(folderPath)) {
@@ -938,6 +970,22 @@ public final class ConnectionTransfer {
             entry.conflict = byName == null ? ConflictKind.NONE : ConflictKind.SAME_NAME;
             entry.existing = byName;
         }
+    }
+
+    /**
+     * True if the file has connections in the folder or its subfolders and none of them is imported.
+     */
+    private static boolean hasOnlySkipped(@NotNull ImportFile importFile, @NotNull String folderPath, @NotNull Set<String> importedIds) {
+        boolean skipped = false;
+        for (ImportEntry entry : importFile.entries) {
+            if (entry.folderPath != null && (entry.folderPath + "/").startsWith(folderPath + "/")) { //$NON-NLS-1$ //$NON-NLS-2$
+                if (importedIds.contains(entry.id)) {
+                    return false;
+                }
+                skipped = true;
+            }
+        }
+        return skipped;
     }
 
     @Nullable
