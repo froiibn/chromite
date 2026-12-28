@@ -323,7 +323,7 @@ public class DataImporterCSV extends StreamImporterAbstract {
                             ? e.getMessage()
                             : "IO error reading CSV: " + e.getMessage();
                         throw consumer instanceof DatabaseTransferConsumer target
-                            ? target.stopAfterSourceError(message, e)
+                            ? target.stopLoad(message, e)
                             : new DBException(message, e);
                     }
                 }

@@ -168,6 +168,7 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_txn_before;
     public static String database_transfer_consumer_rolled_back_title;
     public static String database_transfer_consumer_rolled_back;
+    public static String database_transfer_consumer_rolled_back_all;
     public static String database_transfer_consumer_rolled_back_truncate;
     public static String database_transfer_consumer_rolled_back_rows;
     public static String database_transfer_consumer_rollback_failed;
@@ -180,8 +181,10 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_in_doubt_truncate;
     public static String database_transfer_consumer_txn_ended;
     public static String database_transfer_producer_read_failed;
+    public static String database_transfer_producer_bulk_read_failed;
     public static String database_transfer_consumer_rows_kept;
     public static String database_transfer_consumer_no_rows_kept;
+    public static String database_transfer_consumer_truncate_kept;
     public static String database_transfer_producer_user_work_undone;
 
     public static String data_exporter_xlsx_cells_cut_title;

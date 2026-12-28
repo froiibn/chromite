@@ -113,6 +113,8 @@ import java.util.Map;
  *   docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
  * - 2026-12-27 행이 없는 원본의 통계는 읽은 행을 0으로 둠. 통계를 더할 때 0이 버려져 읽지 않은 것과 같았다 (작업 896,
  *   docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
+ * - 2026-12-28 대량 로드는 읽기가 끝까지 된 뒤에 끝냄({@link DeliveryCounter#readRows}). 중간에 실패한 읽기의 행도 보냈다 (작업 1096,
+ *   docs/chromite/swing-data-transfer.md "대량 로드의 오류")
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -311,6 +313,7 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                         log.warn("Can't read the auto-commit state", e);
                     }
                     AbstractExecutionSource transferSource = new AbstractExecutionSource(dataContainer, context, consumer);
+                    long rowFlags = readFlags;
                     if (!selectiveExportFromUI && (newConnection || forceDataReadTransactions) && !userTransaction) {
                         // Turn off auto-commit in source DB
                         // Auto-commit has to be turned off because some drivers allows to read LOBs and
@@ -379,16 +382,16 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                         if (!extractInSegments) {
                             checkCanceled(monitor);
                             // Just do it in single query
-                            producerStatistics.accumulate(dataContainer.readData(
+                            producerStatistics.accumulate(delivered.readRows(session, () -> dataContainer.readData(
                                 transferSource,
                                 session,
                                 delivered,
                                 dataFilter,
                                 -1,
                                 maxRows,
-                                readFlags,
+                                rowFlags,
                                 settings.getFetchSize()
-                            ));
+                            )));
                             checkCanceled(monitor);
                         } else {
                             // Read all data by segments
@@ -396,8 +399,9 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                             int segmentSize = settings.getSegmentSize();
                             for (; ; ) {
                                 checkCanceled(monitor);
-                                DBCStatistics statistics = dataContainer.readData(
-                                    transferSource, session, delivered, dataFilter, offset, segmentSize, readFlags, settings.getFetchSize());
+                                long segmentOffset = offset;
+                                DBCStatistics statistics = delivered.readRows(session, () -> dataContainer.readData(
+                                    transferSource, session, delivered, dataFilter, segmentOffset, segmentSize, rowFlags, settings.getFetchSize()));
                                 checkCanceled(monitor);
                                 // The last segment is not full: its rows count too
                                 producerStatistics.accumulate(statistics);
@@ -479,7 +483,9 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                     log.debug("Reading " + getObjectName() + " failed after " + delivered.rows + " rows were handed over: not read again");
                     DBExecUtils.preventRecovery();
                     // A file keeps no rows of a failed export: the source's own error says it all
-                    if (!delivered.consumerFailed && !monitor.isCanceled() && !(consumer instanceof StreamTransferConsumer)) {
+                    if (!delivered.consumerFailed && !delivered.bulkLoadStopped && !monitor.isCanceled()
+                        && !(consumer instanceof StreamTransferConsumer)
+                    ) {
                         throw DatabaseTransferConsumer.stopException(NLS.bind(DTMessages.database_transfer_producer_read_failed,
                             new Object[]{getObjectName(), delivered.rows, e.getMessage()}), e);
                     }
@@ -489,17 +495,55 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
         });
     }
 
+    private interface RowsRead {
+        @NotNull
+        DBCStatistics run() throws DBException;
+    }
+
     /**
      * Counts the rows a read hands to the consumer, for the recovery to know whether the read may be repeated.
+     * Ends a bulk load after the read ({@link #readRows}): the statement closes, and with it the receiver, also when the read
+     * failed, and the consumer can't tell the two apart. A bulk load would send the rows of a cut read.
      */
-    private static final class DeliveryCounter implements DBDDataReceiver {
+    private final class DeliveryCounter implements DBDDataReceiver {
         private final DBDDataReceiver consumer;
         private long rows;
         // The consumer failed (its own error is told as it is); otherwise a failed read is the source's
         private boolean consumerFailed;
+        // A failed read ended a bulk load: the error says what stays in the table
+        private boolean bulkLoadStopped;
+        // Set when the read of a bulk load closed
+        private DBCResultSet bulkLoadRows;
 
         DeliveryCounter(@NotNull DBDDataReceiver consumer) {
             this.consumer = consumer;
+        }
+
+        @NotNull
+        DBCStatistics readRows(@NotNull DBCSession session, @NotNull RowsRead read) throws DBException {
+            bulkLoadRows = null;
+            try {
+                DBCStatistics statistics = read.run();
+                if (bulkLoadRows != null) {
+                    endConsumer(session, bulkLoadRows);
+                }
+                return statistics;
+            } catch (DBException e) {
+                if (isBulkLoad() && !consumerFailed && rows > 0 && !session.getProgressMonitor().isCanceled()) {
+                    bulkLoadStopped = true;
+                    throw ((DatabaseTransferConsumer) consumer).stopLoad(
+                        NLS.bind(DTMessages.database_transfer_producer_bulk_read_failed, getObjectName(), e.getMessage()), e);
+                }
+                throw e;
+            } finally {
+                if (isBulkLoad()) {
+                    consumer.close();
+                }
+            }
+        }
+
+        private boolean isBulkLoad() {
+            return consumer instanceof DatabaseTransferConsumer target && target.isBulkLoad();
         }
 
         @Override
@@ -520,6 +564,14 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
 
         @Override
         public void fetchEnd(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBException {
+            if (isBulkLoad()) {
+                bulkLoadRows = resultSet;
+                return;
+            }
+            endConsumer(session, resultSet);
+        }
+
+        private void endConsumer(@NotNull DBCSession session, @NotNull DBCResultSet resultSet) throws DBException {
             try {
                 consumer.fetchEnd(session, resultSet);
             } catch (Throwable e) {
@@ -530,7 +582,9 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
 
         @Override
         public void close() throws DBException {
-            consumer.close();
+            if (!isBulkLoad()) {
+                consumer.close();
+            }
         }
 
         @NotNull
