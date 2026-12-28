@@ -37,6 +37,7 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  * - 2026-12-20 Chromite: {@link #SQL_SERVER_2022_VERSION_MAJOR}. 클러스터형 columnstore 인덱스의 정렬 열({@code ORDER})은 2022부터
  *   카탈로그에 있다 (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
  * - 2026-12-27 Chromite: 고유 키 위반의 오류 번호 2627, 2601 (작업 915, docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
+ * - 2026-12-28 Chromite: {@link #PROP_SEND_TIME_AS_DATETIME}, {@link #TIME_DIGITS} (작업 1001, docs/chromite/exact-times.md)
  */
 public class SQLServerConstants {
 
@@ -80,6 +81,8 @@ public class SQLServerConstants {
 
     public static final String TYPE_DATE = "date";
     public static final String TYPE_TIME = "time";
+    // The most digits of the fraction of time and datetime2, in a literal too
+    public static final int TIME_DIGITS = 7;
     public static final String TYPE_DATETIME = "datetime";
     public static final String TYPE_DATETIME2 = "datetime2";
     public static final String TYPE_SMALLDATETIME = "smalldatetime";
@@ -126,6 +129,7 @@ public class SQLServerConstants {
     public static final String PROP_CONNECTION_INTEGRATED_SECURITY = "integratedSecurity";
     public static final String PROP_CONNECTION_AUTHENTICATION = "authentication";
     public static final String PROP_CONNECTION_AUTHENTICATION_SCHEME = "authenticationScheme";
+    public static final String PROP_SEND_TIME_AS_DATETIME = "sendTimeAsDatetime";
 
     public static final String PROP_DOMAIN = "domain";
 

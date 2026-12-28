@@ -84,6 +84,8 @@ import java.util.regex.Pattern;
  *   1582) stays a LocalDateTime or LocalDate, read, shown, bound and in SQL. It became 03:30, and a save by such a key changed
  *   the row of 03:30 (task 983, docs/chromite/missing-times.md).
  * - 2026-12-28 Chromite: a wrapped NULL is NULL, it was refused (task 980, docs/chromite/swing-data-transfer.md "기하 값").
+ * - 2026-12-28 Chromite: a time of day made of another value keeps its fraction, a LocalTime of PostgreSQL lost it
+ *   (task 1001, docs/chromite/exact-times.md).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -98,6 +100,15 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
         .appendOffset("+HH:MM", "+00:00")
         .toFormatter();
+    private static final DateTimeFormatter EXACT_TIME_FORMAT = new DateTimeFormatterBuilder()
+        .appendPattern("HH:mm:ss")
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .toFormatter();
+    private static final DateTimeFormatter EXACT_TIMESTAMP_FORMAT = new DateTimeFormatterBuilder()
+        .appendPattern("uuuu-MM-dd ")
+        .append(EXACT_TIME_FORMAT)
+        .toFormatter();
+    private static final int NANOS_IN_MILLI = 1_000_000;
 
     // How a server and its driver write a time, without the fraction
     private static final DateTimeFormatter SERVER_TEXT_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
@@ -353,6 +364,54 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
     }
 
     /**
+     * Binds a time of day.
+     */
+    protected void bindTime(@NotNull DBCSession session, @NotNull JDBCPreparedStatement statement, int parameter, @NotNull java.sql.Time value)
+        throws SQLException {
+        statement.setTime(parameter, value);
+    }
+
+    /**
+     * Cuts the digits that a server doesn't read. They are never rounded: 23:59:59.9999999 would become 24:00:00.
+     */
+    @NotNull
+    private static Temporal cutFraction(@NotNull Temporal time, int digits) {
+        int nanos = time.get(ChronoField.NANO_OF_SECOND);
+        return time.with(ChronoField.NANO_OF_SECOND, nanos - nanos % (int) Math.pow(10, 9 - digits));
+    }
+
+    /**
+     * The text of a time of day as a server reads it.
+     *
+     * @param digits the most digits of the fraction that the server reads
+     */
+    @NotNull
+    protected static String getExactTimeText(@NotNull java.sql.Time value, int digits) {
+        return EXACT_TIME_FORMAT.format(cutFraction(DBDExactTime.toLocalTime(value), digits));
+    }
+
+    /**
+     * The SQL literal of a time of day with a fraction, or of a timestamp with more than milliseconds.
+     *
+     * @param digits the most digits of the fraction that the server reads
+     * @return null if the default formats write the whole value
+     */
+    @Nullable
+    protected static String getExactLiteral(@NotNull DBSTypedObject type, @Nullable Object value, int digits) {
+        if (type.getTypeID() == Types.TIME && (value instanceof Date || value instanceof LocalTime)) {
+            java.sql.Time time = getTimeValue(value);
+            return DBDExactTime.toLocalTime(time).getNano() == 0 ? null : "'" + getExactTimeText(time, digits) + "'";
+        }
+        if (type.getTypeID() == Types.TIMESTAMP && (value instanceof Timestamp || value instanceof LocalDateTime)) {
+            LocalDateTime time = value instanceof LocalDateTime dateTime ? dateTime : DateTimeDataFormatter.toLocalDateTime((Date) value);
+            if (time.getNano() % NANOS_IN_MILLI != 0) {
+                return "'" + EXACT_TIMESTAMP_FORMAT.format(cutFraction(time, digits)) + "'";
+            }
+        }
+        return null;
+    }
+
+    /**
      * Allow to read datatime from LocalTime object
      */
     protected boolean isReadDateAsObject() {
@@ -382,7 +441,7 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
                 switch (type.getTypeID()) {
                     case Types.TIME:
                     case Types.TIME_WITH_TIMEZONE:
-                        dbStat.setTime(index + 1, getTimeValue(value));
+                        bindTime(session, dbStat, index + 1, getTimeValue(value));
                         break;
                     case Types.DATE:
                         dbStat.setDate(index + 1, getDateValue(value));
@@ -488,16 +547,18 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
     protected static java.sql.Time getTimeValue(Object value) {
         if (value instanceof java.sql.Time time) {
             return time;
+        } else if (value instanceof Timestamp timestamp && timestamp.getNanos() % NANOS_IN_MILLI != 0) {
+            return new DBDExactTime(DateTimeDataFormatter.toLocalDateTime(timestamp).toLocalTime());
         } else if (value instanceof Date date) {
             return new java.sql.Time(date.getTime());
         } else if (value instanceof LocalDate localDate) {
             return java.sql.Time.valueOf(localDate.atStartOfDay().toLocalTime());
         } else if (value instanceof LocalDateTime localDateTime) {
-            return java.sql.Time.valueOf(localDateTime.toLocalTime());
+            return new DBDExactTime(localDateTime.toLocalTime());
         } else if (value instanceof LocalTime localTime) {
-            return java.sql.Time.valueOf(localTime);
+            return new DBDExactTime(localTime);
         } else if (value instanceof OffsetTime offsetTime) {
-            return java.sql.Time.valueOf(offsetTime.toLocalTime());
+            return new DBDExactTime(offsetTime.toLocalTime());
         } else if (value instanceof DBDEndOfDayValue) {
             return java.sql.Time.valueOf(LocalTime.MAX);
         }  else if (value != null) {
@@ -528,6 +589,8 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
     protected static java.sql.Timestamp getTimestampValue(Object value) {
         if (value instanceof Timestamp timestamp) {
             return timestamp;
+        } else if (value instanceof DBDExactTime time) {
+            return Timestamp.valueOf(time.toLocalTime().atDate(LocalDate.EPOCH));
         } else if (value instanceof Date date) {
             return new Timestamp(date.getTime());
         } else if (value instanceof LocalDate localDate) {

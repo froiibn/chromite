@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.data.formatters;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.data.DBDDataFormatter;
+import com.seizia.chromite.model.data.DBDExactTime;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.time.ExtendedDateFormat;
@@ -71,6 +72,7 @@ import java.util.TimeZone;
  *   (task 968, docs/chromite/bc-dates.md "다른 달력의 날짜").
  * - 2026-12-28 Chromite: tells the java.util dates that may stand for a time they can't have ({@link #isMovedTime})
  *   (task 983, docs/chromite/missing-times.md).
+ * - 2026-12-28 Chromite: {@link #toLocalDateTime} keeps all digits of a time of day (task 1001, docs/chromite/exact-times.md).
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -181,7 +183,11 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
             calendar.get(Calendar.HOUR_OF_DAY),
             calendar.get(Calendar.MINUTE),
             calendar.get(Calendar.SECOND),
-            date instanceof Timestamp timestamp ? timestamp.getNanos() : calendar.get(Calendar.MILLISECOND) * 1_000_000);
+            switch (date) {
+                case Timestamp timestamp -> timestamp.getNanos();
+                case DBDExactTime time -> time.toLocalTime().getNano();
+                default -> calendar.get(Calendar.MILLISECOND) * 1_000_000;
+            });
     }
 
     /**
