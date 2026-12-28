@@ -36,6 +36,7 @@ import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
+import com.seizia.chromite.model.exec.jdbc.JDBCFactory;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCRemoteInstance;
 import com.seizia.chromite.model.impl.jdbc.JDBCResultReading;
@@ -79,6 +80,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #isRefusedDuringRead}: 열린 결과가 있으면 SQLite가 거절하는 문장은 앱의 읽기를 기다림 (작업 999, docs/chromite/transactions.md
  *   "앱의 읽기를 기다리는 문장")
  * - 2026-12-28 {@link #getDataSourceFeature}: 글자의 최대 길이를 알림 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
+ * - 2026-12-28 {@link #createJdbcFactory}: 행을 바꾸지 않은 문장이 앞 문장의 행 수를 말하지 않게 함 (작업 1090, docs/chromite/model-fixes.md
+ *   "SQLite의 행 수")
  */
 public class SQLiteDataSource extends GenericDataSource {
 
@@ -189,6 +192,12 @@ public class SQLiteDataSource extends GenericDataSource {
     protected boolean isRefusedDuringRead(@Nullable String query) {
         return SQLiteSQLDialect.isXerialDriver(this)
             && (query == null || !RUNS_DURING_READ.matcher(query).matches());
+    }
+
+    @NotNull
+    @Override
+    protected JDBCFactory createJdbcFactory() {
+        return SQLiteSQLDialect.isXerialDriver(this) ? new SQLiteJdbcFactory() : super.createJdbcFactory();
     }
 
     @Override

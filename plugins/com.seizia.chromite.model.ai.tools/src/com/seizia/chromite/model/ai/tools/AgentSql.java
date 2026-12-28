@@ -26,6 +26,8 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.postgresql.model.PostgreExecutionContext;
 import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreParameterTypes;
+import com.seizia.chromite.ext.sqlite.SQLiteUtils;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPErrorAssistant;
@@ -284,6 +286,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   "서버가 바꿔 저장한 값")
  * - 2026-12-28 {@link #refuseSeveralStatements}: 드라이버가 첫 문장의 결과만 주는 DB에서 여러 문장이 든 글을 거절함 (작업 1109, docs/chromite/ai-agent.md
  *   "한 글에 든 여러 문장")
+ * - 2026-12-28 SQLite에서 행을 바꾸지 않은 문장은 0행이라고 답함. 앞 문장의 수를 답했다 (작업 1090, docs/chromite/model-fixes.md
+ *   "SQLite의 행 수")
  */
 public final class AgentSql {
 
@@ -2554,7 +2558,9 @@ public final class AgentSql {
                             if (count == -1) {
                                 break;
                             }
-                            report.count(count);
+                            // Not a statement of the app's, which knows this by itself
+                            report.count(context.getDataSource() instanceof SQLiteDataSource
+                                ? (int) SQLiteUtils.getChangedRows(sql, count) : count);
                         }
                         isResultSet = nextResult(statement, report);
                     }
