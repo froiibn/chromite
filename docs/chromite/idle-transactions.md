@@ -27,7 +27,7 @@
 | 자동 롤백 | `com.seizia.chromite.model` | `runtime.jobs.EndIdleTransactionsJob` |
 | UI 서비스 인터페이스 | `com.seizia.chromite.model` | `runtime.ui.UIServiceIdleTransactions` |
 | UI 서비스 구현(알림, 롤백 알림) | `com.seizia.chromite.ui.swing` | `SwingIdleTransactionService` (`plugin.xml`의 `com.seizia.chromite.service` 확장으로 등록) |
-| 상태 줄 표시 | `com.seizia.chromite.ui.swing` | `QueryStatusLine`(칸), `SqlEditorPanel`(1초 타이머, 커밋·롤백) |
+| 상태 줄 표시 | `com.seizia.chromite.ui.swing` | `QueryStatusLine`(칸), `SqlEditorPanel`(1초 타이머와 상태 변화 알림, 커밋·롤백) |
 | 조회만 한 트랜잭션 끝내기(2026-11-09) | `model`, `ext.postgresql`, `ext.mysql`, `registry`, `ui.swing` | `DBCServerTransaction.readsOnly`, `QMTransactionState.isReadOnly`, `IdleTransactionMonitor.endReadOnlyTransaction`·`endReadOnlyAfterWork`, `QMTransactionTracker`(자동으로 끝내기 호출, 끝낸 시각), `DBPConnectionType.autoEndReadOnlyTransactions`, `SwingIdleTransactionService.endReadOnlyTransaction`, `ConnectionTypesPage` |
 | 남는 알림 | `com.seizia.chromite.ui.swing` | `NotificationToast.showWithActions` |
 | 설정 | `com.seizia.chromite.model`, `registry`, `ui.swing` | `DBPConnectionConfiguration`, `DataSourceSerializerModern`, `ConnectionSettingsPanel` |

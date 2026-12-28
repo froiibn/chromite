@@ -57,6 +57,7 @@ import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Query Manager utils
@@ -119,6 +120,8 @@ import java.util.Set;
  *   (작업 803, docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 {@link #isTransactionAnswerPending}: 쿼리 기록이 문장 앞의 답으로 그 문장의 트랜잭션을 정하지 않게 (작업 810,
  *   docs/chromite/swing-sql-editor-plus.md "쿼리 창 밖의 변경")
+ * - 2026-12-28 {@link #addTransactionStateListener}: 쿼리 창이 같은 세션의 다른 작업이 바꾼 상태를 곧바로 보이게 (작업 993,
+ *   docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
  */
 public class QMUtils {
 
@@ -385,6 +388,24 @@ public class QMUtils {
         }
         return new QMTransactionState(execCount, updateCount, txnMode, txnStartTime, lastExecTime, executing,
             status, holds.isEmpty() ? Set.of() : Collections.unmodifiableSet(holds), serverChecked, readOnly, nothingToLose);
+    }
+
+    /**
+     * Adds a listener told the context whose {@link #getTransactionState} may have changed
+     * ({@link QMTransactionTracker#addStateListener}). Any thread; it must return at once.
+     */
+    public static void addTransactionStateListener(@NotNull Consumer<DBCExecutionContext> listener) {
+        QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
+        if (tracker != null) {
+            tracker.addStateListener(listener);
+        }
+    }
+
+    public static void removeTransactionStateListener(@NotNull Consumer<DBCExecutionContext> listener) {
+        QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
+        if (tracker != null) {
+            tracker.removeStateListener(listener);
+        }
     }
 
     /**

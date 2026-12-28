@@ -514,6 +514,8 @@ import java.util.regex.Pattern;
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
  * - 2026-12-27 오류의 줄 찾기를 {@link SQLErrorPosition}으로 옮김: SQL 스크립트 작업이 같은 줄을 알림 (작업 928,
  *   docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-28 에이전트나 같은 세션의 다른 창이 바꾼 트랜잭션을 1초 시계를 기다리지 않고 보임({@link #transactionStateChanged}). 전에는 그동안
+ *   Commit·Roll Back이 꺼져 있었다 (작업 993, docs/chromite/transactions.md "다른 곳의 작업이 곧바로 보임")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -616,6 +618,7 @@ final class SqlEditorPanel extends JPanel {
     }
 
     private static final String NOT_AVAILABLE = "< N/A >"; //$NON-NLS-1$
+    private static final int TRANSACTION_CHANGE_DELAY_MS = 50;
     /**
      * Words of a text that starts as a query or data change and may still move the session ({@link #isPlainDataStatement}).
      */
@@ -754,11 +757,18 @@ final class SqlEditorPanel extends JPanel {
     private final QueryStatusLine statusLine = new QueryStatusLine();
     private final Timer elapsedTimer;
     private final Timer transactionTimer;
+    // Work outside this window's runs (the Chromite Agent, another window of the session) changed the transaction: shown
+    // once for all changes of the delay. Starting it again while it waits does nothing, so a running load can't put it off
+    private final Timer transactionChangeTimer;
+    private final Consumer<DBCExecutionContext> transactionStateListener = this::transactionStateChanged;
     /**
      * The open transaction the status line shows (EDT only), null when there is none.
      */
     @Nullable
     private QMTransactionState openTransaction;
+    // The open transaction at the last refreshOpenTransaction, which reads the session again after its end
+    @Nullable
+    private QMTransactionState checkedTransaction;
     // The commit mode (manual = true) the query manager last reported for the window's session, or null
     @Nullable
     private Boolean shownTransactionMode;
@@ -925,6 +935,9 @@ final class SqlEditorPanel extends JPanel {
             refreshSessionId();
         });
         transactionTimer.start();
+        transactionChangeTimer = new Timer(TRANSACTION_CHANGE_DELAY_MS, e -> showOpenTransaction());
+        transactionChangeTimer.setRepeats(false);
+        QMUtils.addTransactionStateListener(transactionStateListener);
         statusLine.setOpenTransactionActions(new QueryStatusLine.OpenTransactionActions() {
             @Override
             public void end(@NotNull QMTransactionState transaction, boolean commit) {
@@ -1660,6 +1673,8 @@ final class SqlEditorPanel extends JPanel {
         elapsedTimer.stop();
         tabSpinner.stop();
         transactionTimer.stop();
+        QMUtils.removeTransactionStateListener(transactionStateListener);
+        transactionChangeTimer.stop();
         metadataRefresh.clear();
         windowContext.release();
     }
@@ -4396,11 +4411,10 @@ final class SqlEditorPanel extends JPanel {
         statusLine.setSessions(context == null ? null
             : NLS.bind(windowContext.getOwn(dataSourceContainer) != null ? EditorMessages.editor_status_session_own
                 : EditorMessages.editor_status_session_shared, QueryWindowContext.countSessions(context.getDataSource())));
-        QMTransactionState transaction = context == null ? null : QMUtils.getTransactionState(context);
-        QMTransactionState shown = transaction != null && transaction.isOpen() ? transaction : null;
-        QMTransactionState previous = openTransaction;
-        openTransaction = shown;
-        statusLine.setOpenTransaction(shown, shown == null && context != null ? QMUtils.getReadOnlyEndTime(context) : 0);
+        showOpenTransaction();
+        QMTransactionState shown = openTransaction;
+        QMTransactionState previous = checkedTransaction;
+        checkedTransaction = shown;
         if (shown == null && execution == null) {
             // DDL of the window's runs is visible to Object Explorer's metadata session once it is committed
             metadataRefresh.refreshPending();
@@ -4411,6 +4425,29 @@ final class SqlEditorPanel extends JPanel {
                 refreshSchemas();
             }
         }
+    }
+
+    /**
+     * The transaction state of a session changed (any thread, {@link QMUtils#addTransactionStateListener}).
+     */
+    private void transactionStateChanged(@NotNull DBCExecutionContext context) {
+        if (windowContext.get(context.getDataSource().getContainer()) == context) {
+            transactionChangeTimer.start();
+        }
+    }
+
+    /**
+     * The part of {@link #refreshOpenTransaction} that only shows the known state: also run right after a change outside
+     * this window's runs. What asks the server after a transaction's end waits for the clock, so that such changes add no
+     * requests.
+     */
+    private void showOpenTransaction() {
+        DBCExecutionContext context = getExecutionContext();
+        QMTransactionState transaction = context == null ? null : QMUtils.getTransactionState(context);
+        QMTransactionState shown = transaction != null && transaction.isOpen() ? transaction : null;
+        QMTransactionState previous = openTransaction;
+        openTransaction = shown;
+        statusLine.setOpenTransaction(shown, shown == null && context != null ? QMUtils.getReadOnlyEndTime(context) : 0);
         if (previous == null ? shown != null
             : shown == null || previous.getTransactionStartTime() != shown.getTransactionStartTime() || previous.isExecuting() != shown.isExecuting()) {
             host.executionStateChanged(this);
