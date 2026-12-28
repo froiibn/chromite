@@ -38,7 +38,8 @@ public enum BinaryTextFormat {
         @Override
         public byte[] toBytes(@NotNull String text) {
             String digits = getMarkedDigits(text);
-            return BinaryFormatterHex.INSTANCE.toBytes(digits == null ? text : digits);
+            // The prefix keeps "0x" from being skipped a second time
+            return BinaryFormatterHex.INSTANCE.toBytes(digits == null ? text : "0x" + digits); //$NON-NLS-1$
         }
     },
     BASE64("base64") {
@@ -56,8 +57,12 @@ public enum BinaryTextFormat {
         }
     };
 
+    // The CSV files of PostgreSQL itself (COPY, psql)
+    private static final String POSTGRE_MARK = "\\x"; //$NON-NLS-1$
+
     private static final String[][] HEX_MARKS = {
         {"0x", ""}, //$NON-NLS-1$ //$NON-NLS-2$
+        {POSTGRE_MARK, ""}, //$NON-NLS-1$
         {"x'", "'"}, //$NON-NLS-1$ //$NON-NLS-2$
         {"decode('", "','hex')"}, //$NON-NLS-1$ //$NON-NLS-2$
     };
@@ -93,9 +98,11 @@ public enum BinaryTextFormat {
     }
 
     /**
-     * The digits of a text that says it is hexadecimal, as the CSV export writes binary values ("Hex" and "Native").
+     * The digits of a text that says it is hexadecimal, as the CSV export writes binary values ("Hex" and "Native") and as
+     * PostgreSQL does.
      *
-     * @return null for any other text, also for one with the mark and other characters than digits
+     * @return null for any other text, also for one with the mark and other characters than digits. Only after PostgreSQL's mark
+     *     they are returned, and are refused as digits: that server takes such a text for a damaged value too
      */
     @Nullable
     public static String getMarkedDigits(@NotNull String text) {
@@ -105,7 +112,8 @@ public enum BinaryTextFormat {
                 text.regionMatches(true, end, mark[1], 0, mark[1].length())
             ) {
                 String digits = text.substring(mark[0].length(), end);
-                return digits.chars().allMatch(c -> c < 128 && Character.digit(c, 16) >= 0) ? digits : null;
+                return mark[0].equals(POSTGRE_MARK) || digits.chars().allMatch(c -> c < 128 && Character.digit(c, 16) >= 0) ?
+                    digits : null;
             }
         }
         return null;
