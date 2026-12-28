@@ -87,6 +87,7 @@ import java.util.Set;
  *   다시 불렀다. 그 사이 세션이 다시 열리면(연결 확인 작업) 허용 목록 밖의 문장도 다시 보내질 수 있었다 (검토에서 고침)
  * - 2026-12-26 {@link #canRunAgain}이 글 전체를 봄: 첫 문장만 보아 SQL Server 배치 {@code SELECT …; DELETE …}가 연결이 끊긴 뒤 통째로 다시
  *   실행될 수 있었다. 판단은 연결이 끊긴 뒤에만 함 (작업 724, docs/chromite/swing-sql-exec-safety.md "읽기만 하는 글의 증명")
+ * - 2026-12-28 파서 없이 증명된 INSERT·UPDATE·DELETE는 파싱하지 않음 (작업 1107)
  */
 public final class SQLQueryRecovery {
 
@@ -224,6 +225,9 @@ public final class SQLQueryRecovery {
      * {@code shouldRecoverQuery}), also not after an aborted transaction.
      */
     private static boolean isSingleWrite(@NotNull SQLQuery query) {
+        if (query.isPlainChange()) {
+            return true;
+        }
         Statement statement = query.getStatement();
         return statement instanceof Insert || statement instanceof Delete || statement instanceof Update
             || (statement instanceof PlainSelect select && !CommonUtils.isEmpty(select.getIntoTables()));

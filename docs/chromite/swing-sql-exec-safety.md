@@ -2466,6 +2466,35 @@ SQL Server는 수 바로 뒤에서 문장을 새로 시작한다. `SELECT 1eDELE
 확인: SQL Server가 실제로 실행한 글 46개 중 다른 문장을 숨긴 `EXEC` 2개(전부터 보내는 문장)를 뺀 44개를 모두 바꾸는 문장으로 본다.
 `SELECT 1eDELETE …`와 `SELECT 0xUPDATE …`를 쿼리 창과 SQL 스크립트 작업에서 실행하면 읽기 전용 연결과 허용 시간 밖에서 거절하고 행이 그대로다. 보통 연결에서는 WHERE 없는 `SELECT 1eDELETE FROM t`를 묻는다.
 회귀 테스트는 실행하지 않았다.
+## 파서 없이 종류를 아는 문장 (2026-12-28, 작업 1107)
+
+실행 전 질문과 실행은 문장마다 파서를 돌렸다. 문장이 수만 개인 스크립트는 거의 모두 `INSERT … VALUES`와 WHERE가 있는 UPDATE·DELETE인데, 그 종류 하나를 알려고 문장마다
+0.1 ms쯤을 썼다. 이제 `SQLPlainChangeScan`(model)이 그 흔한 모양을 글자를 한 번 훑어 알아보고, `SQLQuery`가 종류와 위험 판단을 파싱 없이 답한다.
+
+| 잰 것 | 전 | 후 |
+|---|---|---|
+| 5 MB의 `UPDATE t SET a = 1 WHERE id = n;` 134,503개를 판단(SQL Server) | 13.1초 | 0.12초 |
+| 같은 글, `;` 없음(문장으로 자른 뒤 판단) | 13.5초 | 0.12초 |
+| 5 MB의 `DELETE #t WHERE id = n;` 153,595개를 판단 | 13.8초 | 같음(`#`은 읽지 않는다) |
+| INSERT 20,000개 실행, 질문 켬(SQLite) | 8.5~8.9초 | 4.9~5.2초 |
+| INSERT 20,000개 실행, 질문 끔(SQLite) | 6.1~6.3초 | 4.7~5.9초 |
+| WHERE가 있는 UPDATE 5,000개 실행, 질문 켬 / 끔(SQLite) | 2.2초 / 1.4~1.5초 | 1.1~1.4초 / 0.9~1.2초 |
+| 한 배치로 보낸 INSERT 20,000개, 질문 켬 / 끔(SQL Server) | 10.3초 / 4.4초 | 7.9~9.3초 / 5.3~5.5초 |
+
+서버가 멀어 문장 하나에 수십 ms가 걸리면 실행 시간은 통신이 정하고 차이는 보이지 않는다(PostgreSQL, INSERT 1,000개에 33초).
+
+- **답은 "INSERT·UPDATE·DELETE 하나다"뿐이다.** SELECT나 읽기, "쓰기가 아니다"라고는 말하지 않는다. 모르면 전처럼 파서가 정한다. 그래서 읽기 전용 검사는 이 답으로 느슨해질 수 없다.
+- **UPDATE와 DELETE는 그 문장의 WHERE까지 증명한다.** 식은 피연산자와 연산자가 번갈아 와야 하므로 끝난 식 뒤의 낱말은 무엇이든 증명을 깬다. `UPDATE t SET a = 1 DELETE FROM u WHERE x = 1`의
+  WHERE는 첫 문장의 것이 아니다. WITH, OUTPUT, RETURNING, `ON CONFLICT`, `ON DUPLICATE KEY`, `INSERT … SELECT`, 하위 쿼리, 테이블 여럿, `CASE`, 끝의 `;` 뒤의 글은 모두 파서로 간다.
+- **DB마다 다르게 읽는 글은 파서로 간다.** 주석, 문자열 안의 백슬래시와 `${`, 숫자·문자열·따옴표 이름에 바로 붙은 글자, `$ @ # : ? {`, ASCII 밖의 이름과 빈칸, 방언에 없는 이름 따옴표.
+- **답은 부른 순서와 무관하다.** 이미 파싱한 문장에도 증명이 먼저다(`SQLQuery.isPlainChange`). 단일 원본 테이블, 개체 작업, 파싱한 문장이 필요한 코드는 전처럼 파서를 부른다.
+- **파서가 읽지 못하지만 증명된 글이 있다**(`WHERE a = 1 IN (1, 2)`, 방언의 이름을 예약어로 보는 `UPDATE low_priority SET …`). 종류가 UNKNOWN이던 문장이 INSERT·UPDATE·DELETE가 된다.
+  - 읽기 전용 검사: 쓰기인 것은 같다. `isMutatingStatement`도 증명을 먼저 본다. 이 글은 파서로는 "바꾸지 않음"이 되고 첫 낱말 검사는 UNKNOWN만 보므로, 그러지 않으면 읽기로 새어 나간다.
+  - Chromite Agent: 권한 분류(WRITE)는 같다. `validateSql`은 종류를 알려 주고 PostgreSQL·MySQL·MariaDB에서 PREPARE로 확인한다. AI 채팅의 실행 확인은 "그 밖" 대신 "DML" 설정을 따른다.
+  - 실행: 행 수 제한을 걸지 않고, 실행 뒤 세션의 기본 데이터베이스를 다시 읽지 않는다. 서버가 트랜잭션을 중단했을 때(25P02) 쿼리 창이 다시 실행하지 않는다(파서가 읽는 INSERT·UPDATE·DELETE와 같다).
+
+파서의 답과 비교했다(SQL Server, PostgreSQL, Oracle, MariaDB, SQLite의 방언, MySQL 방언, 방언 없음): 글 40만 개씩(작업 987과 1129의 글, 스크립트 150개, 만든 글)에서 증명된 서로 다른 글이
+약 32,000개였고 종류와 판단이 다른 것은 없었다. 약 340개는 파서가 읽지 못했다. SQL Server, PostgreSQL, MariaDB, Oracle에서 증명된 글 20,000개씩의 읽기 전용 검사, 질문, Agent의 분류도 모두 같았다.
 
 ## 남은 것
 
@@ -2694,3 +2723,5 @@ SQL Server는 수 바로 뒤에서 문장을 새로 시작한다. `SELECT 1eDELE
   전에는 묻지 않고 실행되었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 실행과 `@include`의 위험한 문 확인, 바뀔 행 미리 보기
 - 2026-12-28 작업 1129(`chromite/task-1129-hidden-statements`): 수에 바로 붙여 쓴 T-SQL 문장도 찾음(위 "수에 붙여 쓴 문장"). 파일만 쓰는 문장을 보내는 사용자 결정을 적음(위 "DBCC와 서버 명령").
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 계열 연결의 읽기 전용 거절, 쓰기 허용 시간, 위험한 문 확인.
+- 2026-12-28 작업 1107(`chromite/task-1107b-plain-change-scan`): 흔한 모양의 INSERT·UPDATE·DELETE는 종류와 위험 판단에 파서를 돌리지 않음(`SQLPlainChangeScan`), 위 "파서 없이 종류를 아는 문장".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창과 작업의 스크립트 실행, 위험한 문 확인, 읽기 전용 검사, Chromite Agent의 문장 분류와 `validateSql`.

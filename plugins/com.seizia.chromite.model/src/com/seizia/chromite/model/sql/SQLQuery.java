@@ -58,6 +58,7 @@ import com.seizia.chromite.model.exec.DBCAttributeMetaData;
 import com.seizia.chromite.model.exec.DBCEntityMetaData;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.sql.parser.SQLMissingWhereFinder;
+import com.seizia.chromite.model.sql.parser.SQLPlainChangeScan;
 import com.seizia.chromite.model.sql.parser.SQLSemanticProcessor;
 import org.jkiss.utils.CommonUtils;
 
@@ -88,6 +89,8 @@ import java.util.regex.Pattern;
  *   {@code DELETE FROM a FROM …} 등이 확인 없이 모든 짝의 행을 지웠다 (작업 775, docs/chromite/swing-sql-exec-safety.md)
  * - 2026-12-27 {@link #hasOpenBlock}: 스크립트가 끝날 때까지 블록이나 괄호가 닫히지 않은 문장 (작업 862,
  *   docs/chromite/swing-query-commands.md "SQLite 스크립트 나누기")
+ * - 2026-12-28 {@link #isPlainChange}: 흔한 모양의 INSERT·UPDATE·DELETE는 종류와 위험 판단에 파서를 돌리지 않음. 긴 스크립트에서 문장마다
+ *   파서를 돌리는 시간이 컸다 (작업 1107, docs/chromite/swing-sql-exec-safety.md "파서 없이 종류를 아는 문장")
  */
 public class SQLQuery implements SQLScriptElement {
 
@@ -117,6 +120,9 @@ public class SQLQuery implements SQLScriptElement {
 
     private Throwable parseError;
     private boolean parsed = false;
+    private boolean scanned = false;
+    @Nullable
+    private SQLQueryType plainChange;
     @NotNull
     private SQLQueryType type;
     private Statement statement;
@@ -545,6 +551,9 @@ public class SQLQuery implements SQLScriptElement {
      * @return true is this query is a plain select
      */
     public boolean isPlainSelect() {
+        if (isPlainChange()) {
+            return false;
+        }
         parseQuery();
         if (statement instanceof PlainSelect plainSelect) {
             return CommonUtils.isEmpty(plainSelect.getIntoTables()) &&
@@ -740,8 +749,24 @@ public class SQLQuery implements SQLScriptElement {
         this.originalRepresentsOneStatement = true;
     }
 
+    /**
+     * Whether the text is proven to be one INSERT, or one UPDATE or DELETE with its own WHERE, without parsing it
+     * ({@link SQLPlainChangeScan}). False means only that this is not known. The kind and the danger flags ask this first,
+     * also when the text is parsed already: their answers must not depend on what was called before.
+     */
+    public boolean isPlainChange() {
+        if (!scanned) {
+            scanned = true;
+            plainChange = SQLPlainChangeScan.find(dataSource == null ? null : dataSource.getSQLDialect(), text);
+        }
+        return plainChange != null;
+    }
+
     @NotNull
     public SQLQueryType getType() {
+        if (isPlainChange()) {
+            return plainChange;
+        }
         parseQuery();
         return type;
     }
@@ -845,6 +870,9 @@ public class SQLQuery implements SQLScriptElement {
      */
     @Nullable
     public SQLQueryType getDeleteUpdateWithoutWhere() {
+        if (isPlainChange()) {
+            return null;
+        }
         parseQuery();
         if (parseError != null && !CommonUtils.isEmpty(text)) {
             return SQLMissingWhereFinder.find(dataSource == null ? null : dataSource.getSQLDialect(), text.substring(statementPrefixLength));
@@ -887,11 +915,17 @@ public class SQLQuery implements SQLScriptElement {
      * implicitly, so it cannot be rolled back.
      */
     public boolean isTruncate() {
+        if (isPlainChange()) {
+            return false;
+        }
         parseQuery();
         return classifiedStatement instanceof Truncate;
     }
 
     public boolean isDropDangerous() {
+        if (isPlainChange()) {
+            return false;
+        }
         parseQuery();
         return objectOperation != null && objectOperation.operation() == SQLObjectOperation.Operation.DROP || classifiedStatement != null &&
             classifiedStatement instanceof Drop dropStatement &&
@@ -911,6 +945,10 @@ public class SQLQuery implements SQLScriptElement {
     }
 
     public boolean isMutatingStatement() {
+        if (isPlainChange()) {
+            // Not only quicker: the parser can't read every text that is proven, and that must not make it a read
+            return true;
+        }
         parseQuery();
         if (classifiedStatement instanceof Select) {
             SelectMutationVisitor visitor = new SelectMutationVisitor();
@@ -932,6 +970,8 @@ public class SQLQuery implements SQLScriptElement {
 
     private void resetParsedState() {
         parsed = false;
+        scanned = false;
+        plainChange = null;
         parseError = null;
         type = SQLQueryType.UNKNOWN;
         statement = null;
