@@ -95,6 +95,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: a domain has the data kind of its base type, as it has its type ID, also when it is not read with
  *   the list of its schema and through another domain. A domain over bytea was no binary type (task 1063,
  *   docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
+ * - 2026-12-29 Chromite: the caller gives the schema of the type that is read, which the list of schemas need not have (task 1187,
+ *   docs/chromite/postgresql-unlisted-types.md).
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -122,6 +124,11 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
     };
 
     private static final String TYPE_ANY = "any";
+
+    /**
+     * What format_type gives for an OID that is no type.
+     */
+    static final String UNKNOWN_TYPE_NAME = "???";
 
     /**
      * Catalog types whose bare name in SQL is not the type: {@code char} is character(1) and {@code any} is a reserved word.
@@ -1190,20 +1197,15 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
         this.description = description;
     }
 
-    public static PostgreDataType readDataType(@NotNull JDBCSession session, @NotNull PostgreDatabase database, @NotNull JDBCResultSet dbResult, boolean skipTables) throws SQLException, DBException
+    public static PostgreDataType readDataType(@NotNull JDBCSession session, @NotNull PostgreSchema dataTypeSchema, @NotNull JDBCResultSet dbResult, boolean skipTables) throws SQLException, DBException
     {
-        long schemaId = JDBCUtils.safeGetLong(dbResult, "typnamespace");
-        PostgreSchema dataTypeSchema = database.getSchema(session.getProgressMonitor(), schemaId);
-        if (dataTypeSchema == null) {
-            return null;
-        }
         long typeId = JDBCUtils.safeGetLong(dbResult, "oid"); //$NON-NLS-1$
         String name = JDBCUtils.safeGetString(dbResult, "typname"); //$NON-NLS-1$
         if (CommonUtils.isEmpty(name)) {
             log.debug("Empty name for data type " + typeId);
             return null;
         }
-        boolean readAllTypes = database.getDataSource().supportReadingAllDataTypes();
+        boolean readAllTypes = dataTypeSchema.getDataSource().supportReadingAllDataTypes();
         if (!readAllTypes && skipTables) {
             String relKind = JDBCUtils.safeGetString(dbResult, "relkind"); //$NON-NLS-1$
             if (relKind != null) {

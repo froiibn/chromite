@@ -51,7 +51,9 @@ import org.jkiss.utils.LongKeyMap;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * PostgreDatabase
@@ -76,6 +78,8 @@ import java.util.*;
  *   docs/chromite/navigator-refresh-dropped-object.md)
  * - 2026-12-28 {@link #cacheDataTypes}와 {@link #getDataType}이 읽은 도메인도 스키마의 목록으로 읽을 때처럼 바탕 형식의 번호와 종류를
  *   가짐 (작업 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글")
+ * - 2026-12-29 스키마 목록에 없는 스키마의 형식도 읽음({@link #getTypeSchema}, {@link #readDataType}): 필터가 가린 스키마의 형식을 쓰는 열이
+ *   varchar가 되었다 (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  */
 public class PostgreDatabase extends JDBCRemoteInstance
     implements
@@ -123,6 +127,12 @@ public class PostgreDatabase extends JDBCRemoteInstance
     private final CollationCache collationCache = new CollationCache();
     public final TablespaceCache tablespaceCache = new TablespaceCache();
     private final LongKeyMap<PostgreDataType> dataTypeCache = new LongKeyMap<>();
+    // Until the types are read again: schemas of types that the list of schemas doesn't have, by OID, the schema names asked for
+    // in vain, the OIDs of types that could not be read, and the types known by their name only
+    private final Map<Long, PostgreSchema> unlistedSchemas = new ConcurrentHashMap<>();
+    private final Set<String> missingSchemaNames = ConcurrentHashMap.newKeySet();
+    private final Set<Long> unreadTypes = ConcurrentHashMap.newKeySet();
+    private final Map<NamedTypeKey, PostgreDataType> namedTypes = new ConcurrentHashMap<>();
     public final JobCache jobCache = new JobCache();
     public final JobClassCache jobClassCache = new JobClassCache();
     @Nullable
@@ -791,6 +801,10 @@ public class PostgreDatabase extends JDBCRemoteInstance
                 dataTypeCache.clear();
                 enumValueCache.clearCache();
             }
+            unlistedSchemas.clear();
+            missingSchemaNames.clear();
+            unreadTypes.clear();
+            namedTypes.clear();
             // Cache data types
 
             PostgreDataSource postgreDataSource = getDataSource();
@@ -819,7 +833,9 @@ public class PostgreDatabase extends JDBCRemoteInstance
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                         Set<PostgreSchema> schemaList = new HashSet<>();
                         while (dbResult.next()) {
-                            PostgreDataType dataType = PostgreDataType.readDataType(session, this, dbResult, !readAllTypes);
+                            PostgreSchema typeSchema = getSchema(monitor, JDBCUtils.safeGetLong(dbResult, "typnamespace"));
+                            PostgreDataType dataType = typeSchema == null ? null :
+                                PostgreDataType.readDataType(session, typeSchema, dbResult, !readAllTypes);
                             if (dataType != null) {
                                 PostgreSchema schema = dataType.getParentObject();
                                 schemaList.add(schema);
@@ -908,6 +924,93 @@ public class PostgreDatabase extends JDBCRemoteInstance
             }
         }
         return null;
+    }
+
+    /**
+     * The schema of a data type. One that the list of schemas doesn't have (a filter hides it, another connection made it since
+     * the list was read, it is a temporary or another utility schema) is read and kept apart, so the list stays as it is. Its
+     * types are read with it, as those of the listed schemas are: read later they would replace the ones already found by OID.
+     * While they are read, another thread or a type they are based on gets the schema without them.
+     */
+    @Nullable
+    PostgreSchema getTypeSchema(@NotNull DBRProgressMonitor monitor, long schemaId) throws DBException {
+        PostgreSchema schema = getSchema(monitor, schemaId);
+        if (schema == null) {
+            schema = unlistedSchemas.get(schemaId);
+        }
+        return schema != null ? schema : readUnlistedSchema(monitor, "oid", schemaId);
+    }
+
+    /**
+     * {@link #getTypeSchema(DBRProgressMonitor, long)} by the schema's name.
+     */
+    @Nullable
+    public PostgreSchema getTypeSchema(@NotNull DBRProgressMonitor monitor, @NotNull String schemaName) throws DBException {
+        PostgreSchema schema = getSchema(monitor, schemaName);
+        if (schema != null) {
+            return schema;
+        }
+        for (PostgreSchema unlisted : unlistedSchemas.values()) {
+            if (unlisted.getName().equals(schemaName)) {
+                return unlisted;
+            }
+        }
+        if (missingSchemaNames.contains(schemaName)) {
+            return null;
+        }
+        schema = readUnlistedSchema(monitor, "nspname", schemaName);
+        if (schema == null) {
+            missingSchemaNames.add(schemaName);
+        }
+        return schema;
+    }
+
+    @Nullable
+    private PostgreSchema readUnlistedSchema(@NotNull DBRProgressMonitor monitor, @NotNull String keyColumn, @NotNull Object key)
+        throws DBException {
+        try (JDBCSession session = openTypeSession(monitor, "Read the schema of a data type");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT n.oid,n.* FROM pg_catalog.pg_namespace n WHERE n." + keyColumn + "=?")) {
+            dbStat.setObject(1, key);
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                String schemaName = dbResult.next() ? JDBCUtils.safeGetString(dbResult, "nspname") : null;
+                if (schemaName == null) {
+                    return null;
+                }
+                PostgreSchema schema = createSchemaImpl(this, schemaName, dbResult);
+                // Known before its types are read: a domain asks for its base type, which can be one of the same schema or of
+                // another unlisted schema that has a domain over a type of this one
+                PostgreSchema known = unlistedSchemas.putIfAbsent(schema.getObjectId(), schema);
+                if (known != null) {
+                    return known;
+                }
+                try {
+                    schema.getDataTypeCache().getAllObjects(monitor, schema);
+                } finally {
+                    if (!schema.getDataTypeCache().isFullyCached()) {
+                        unlistedSchemas.remove(schema.getObjectId(), schema);
+                    }
+                }
+                if (!schema.getDataTypeCache().isFullyCached()) {
+                    throw new DBException("Data types of schema " + schemaName + " were not read");
+                }
+                return schema;
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+    }
+
+    /**
+     * A session to read a type that the lists don't have. In a transaction that an error aborted the server answers nothing.
+     */
+    @NotNull
+    JDBCSession openTypeSession(@NotNull DBRProgressMonitor monitor, @NotNull String title) throws DBException {
+        JDBCExecutionContext context = getDefaultContext(monitor, true);
+        if (context.isTransactionAborted()) {
+            throw new DBException("Data types can't be read: an error aborted the transaction");
+        }
+        return context.openSession(monitor, DBCExecutionPurpose.META, title);
     }
 
     public PostgreSchema createSchemaImpl(@NotNull PostgreDatabase owner, @NotNull String name, @NotNull JDBCResultSet resultSet) throws SQLException {
@@ -1052,6 +1155,20 @@ public class PostgreDatabase extends JDBCRemoteInstance
                 return dataType;
             }
         }
+        for (PostgreSchema schema : unlistedSchemas.values()) {
+            dataType = schema.getDataTypeCache().getDataType(typeId);
+            if (dataType != null) {
+                // The thread that reads the schema may not have come to this domain yet
+                dataType.resolveValueTypeFromBaseType(monitor);
+                synchronized (dataTypeCache) {
+                    dataTypeCache.put(typeId, dataType);
+                }
+                return dataType;
+            }
+        }
+        if (unreadTypes.contains(typeId)) {
+            return null;
+        }
         // Type not found. Let's resolve it
         try {
             dataType = PostgreDataTypeCache.resolveDataType(monitor, this, typeId);
@@ -1063,8 +1180,46 @@ public class PostgreDatabase extends JDBCRemoteInstance
             return dataType;
         } catch (Exception e) {
             log.debug("Can't resolve data type " + typeId, e);
+            if (!monitor.isCanceled() && !getDefaultContext(monitor, true).isTransactionAborted()) {
+                unreadTypes.add(typeId);
+            }
             return null;
         }
+    }
+
+    /**
+     * The type of a column or a parameter. When its row can't be read, it is a type that has only the server's text for it, with
+     * the modifier: another type in its place would end up in the scripts. Its values are read and written as text.
+     *
+     * @throws DBException when the server doesn't give the text either
+     */
+    @NotNull
+    PostgreDataType readDataType(@NotNull DBRProgressMonitor monitor, long typeId, int typeMod) throws DBException {
+        PostgreDataType dataType = getDataType(monitor, typeId);
+        if (dataType != null) {
+            return dataType;
+        }
+        NamedTypeKey key = new NamedTypeKey(typeId, typeMod);
+        dataType = namedTypes.get(key);
+        if (dataType == null) {
+            String typeName;
+            try (JDBCSession session = openTypeSession(monitor, "Read data type name")) {
+                typeName = JDBCUtils.queryString(session, "SELECT pg_catalog.format_type(?, ?)", typeId, typeMod);
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, getDataSource());
+            }
+            // The catalog schema, since the text has the schema already
+            PostgreSchema catalogSchema = getTypeSchema(monitor, PostgreConstants.CATALOG_SCHEMA_NAME);
+            if (CommonUtils.isEmpty(typeName) || typeName.startsWith(PostgreDataType.UNKNOWN_TYPE_NAME) || catalogSchema == null) {
+                throw new DBException("Data type " + typeId + " not found");
+            }
+            dataType = new PostgreDataType(catalogSchema, Types.VARCHAR, typeName);
+            namedTypes.put(key, dataType);
+        }
+        return dataType;
+    }
+
+    private record NamedTypeKey(long typeId, int typeMod) {
     }
 
     @Nullable
@@ -1094,7 +1249,7 @@ public class PostgreDatabase extends JDBCRemoteInstance
         PostgreExecutionContext metaContext = getMetaContext();
         List<String> searchPath = metaContext == null ? List.of(PostgreConstants.CATALOG_SCHEMA_NAME) : metaContext.computeSearchPath();
         for (String schemaName : searchPath) {
-            final PostgreSchema schema = schemaCache.getCachedObject(schemaName);
+            final PostgreSchema schema = getSearchPathSchema(monitor, schemaName);
             if (schema != null) {
                 final PostgreDataType dataType = schema.getDataTypeCache().getCachedObject(typeName);
                 if (dataType != null) {
@@ -1119,7 +1274,7 @@ public class PostgreDatabase extends JDBCRemoteInstance
 
         // Type not found. Let's resolve it
         try {
-            PostgreDataType dataType = PostgreDataTypeCache.resolveDataType(monitor, this, typeName);
+            PostgreDataType dataType = PostgreDataTypeCache.resolveDataType(monitor, this, null, typeName);
             dataType.resolveValueTypeFromBaseType(monitor);
             dataType.getParentObject().getDataTypeCache().cacheObject(dataType);
             synchronized (dataTypeCache) {
@@ -1132,6 +1287,44 @@ public class PostgreDatabase extends JDBCRemoteInstance
             }
             return null;
         }
+    }
+
+    /**
+     * A schema of the search path, whose types a name without a schema can mean, also one that the list doesn't have.
+     */
+    @Nullable
+    private PostgreSchema getSearchPathSchema(@Nullable DBRProgressMonitor monitor, @NotNull String schemaName) {
+        PostgreSchema schema = schemaCache.getCachedObject(schemaName);
+        if (schema != null || monitor == null || monitor.isForceCacheUsage()) {
+            return schema;
+        }
+        try {
+            return getTypeSchema(monitor, schemaName);
+        } catch (DBException e) {
+            log.debug("Can't read schema '" + schemaName + "' of the search path", e);
+            return null;
+        }
+    }
+
+    /**
+     * A type by its schema and name. Arrays of composites and the row types of tables are not in the schema's list of types.
+     */
+    @Nullable
+    public PostgreDataType getDataType(@NotNull DBRProgressMonitor monitor, @NotNull PostgreSchema schema, @NotNull String typeName)
+        throws DBException {
+        PostgreDataType dataType = schema.getDataTypeCache().getObject(monitor, schema, typeName);
+        if (dataType != null || monitor.isForceCacheUsage()) {
+            return dataType;
+        }
+        try {
+            dataType = PostgreDataTypeCache.resolveDataType(monitor, this, schema, typeName);
+        } catch (Exception e) {
+            log.debug("Can't resolve data type '" + typeName + "' in schema '" + schema.getName() + "'", e);
+            return null;
+        }
+        dataType.resolveValueTypeFromBaseType(monitor);
+        schema.getDataTypeCache().cacheObject(dataType);
+        return dataType;
     }
 
     /////////////////////////////////////////////////////////////////////////////////////

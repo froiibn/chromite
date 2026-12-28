@@ -47,6 +47,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -125,6 +126,9 @@ import java.util.stream.Collectors;
  * - 2026-12-20 Chromite: the delimiter after the definition and the comment of an aggregate that could not be read are methods of
  *   their own ({@link #getDefinitionEnd}, {@link #makeAggregateReadErrorComment}) so that the KingbaseES routine writes a failed
  *   aggregate read by the same rule; the PostgreSQL text is the same (defect 534, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-29 Chromite: a parameter whose type can't be read stays, without its type ({@link #readParameterType}); it was left
+ *   out, so the signature was that of another routine, which Schema Compare dropped (task 1187,
+ *   docs/chromite/postgresql-unlisted-types.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -260,12 +264,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             String[] argModes = PostgreUtils.safeGetStringArray(dbResult, "proargmodes");
 
             for (int i = 0; i < allArgTypes.length; i++) {
-                final long paramType = allArgTypes[i].longValue();
-                final PostgreDataType dataType = container.getDatabase().getDataType(monitor, paramType);
-                if (dataType == null) {
-                    log.warn("Parameter data type [" + paramType + "] not found");
-                    continue;
-                }
+                final PostgreDataType dataType = readParameterType(monitor, allArgTypes[i].longValue());
                 //String paramName = argNames == null || argNames.length < inArg
                 String paramName = argNames == null || argNames.length < allArgTypes.length ? "$" + (i + 1) : argNames[i];
                 ArgumentMode mode = ArgumentMode.i;
@@ -290,12 +289,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
 
             if (!ArrayUtils.isEmpty(inArgTypes)) {
                 for (int i = 0; i < inArgTypes.length; i++) {
-                    Long paramType = inArgTypes[i];
-                    final PostgreDataType dataType = container.getDatabase().getDataType(monitor, paramType.intValue());
-                    if (dataType == null) {
-                        log.warn("Parameter data type [" + paramType + "] not found");
-                        continue;
-                    }
+                    final PostgreDataType dataType = readParameterType(monitor, inArgTypes[i]);
                     //String paramName = argNames == null || argNames.length < inArg
                     //String paramName = "$" + (i + 1);
                     String paramName = argNames == null || argNames.length < inArgTypes.length ? "$" + (i + 1) : argNames[i];
@@ -415,6 +409,20 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                     kind = PostgreProcedureKind.f;
                 }
             }
+        }
+    }
+
+    /**
+     * A type that can't be read stands as {@link PostgreDataType#UNKNOWN_TYPE_NAME}: without the parameter the signature would be
+     * that of another routine of the name.
+     */
+    @NotNull
+    private PostgreDataType readParameterType(@NotNull DBRProgressMonitor monitor, long typeId) {
+        try {
+            return container.getDatabase().readDataType(monitor, typeId, -1);
+        } catch (DBException e) {
+            log.warn("Can't read parameter type " + typeId + " of " + getName(), e);
+            return new PostgreDataType(container, Types.OTHER, PostgreDataType.UNKNOWN_TYPE_NAME);
         }
     }
 

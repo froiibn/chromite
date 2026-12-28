@@ -78,6 +78,8 @@ import java.util.function.Function;
  * - 2026-12-28 속성에 친 char와 char(5)는 character({@link #getCatalogTypeName}): 1바이트 형식 "char"로 읽어 값의 첫 글자만 남거나 문법
  *   오류가 났다 (작업 1070, docs/chromite/postgresql-column-type-change.md)
  * - 2026-12-29 {@link #setDomainBaseType} (작업 903, docs/chromite/swing-data-transfer.md "도메인과 uuid")
+ * - 2026-12-29 찾지 못한 형식 대신 varchar를 쓰지 않음({@link PostgreDatabase#readDataType}): DDL과 비교 스크립트가 열을 varchar로 만들거나 바꿨다
+ *   (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
@@ -207,26 +209,19 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
             }
         }
         //setDefaultValue(defaultValue);
-        dataType = getTable().getDatabase().getDataType(monitor, typeId);
-        if (dataType == null) {
-            log.error("Attribute data type '" + typeId + "' not found. Use " + PostgreConstants.TYPE_VARCHAR);
-            dataType = getTable().getDatabase().getDataType(monitor, PostgreConstants.TYPE_VARCHAR);
-        } else {
-            // TODO: [#2824] Perhaps we should just use type names declared in pg_catalog
-            // Replacing them with "convenient" types names migh cause some issues
-            if (false && dataType.getCanonicalName() != null && dataSource.isServerVersionAtLeast(9, 6)) {
-                // se canonical type names. But only for PG >= 9.6 (because I can't test with earlier versions)
-                PostgreDataType canonicalType = getTable().getDatabase().getDataType(monitor, dataType.getCanonicalName());
-                if (canonicalType != null) {
-                    this.dataType = canonicalType;
-                }
+        typeMod = JDBCUtils.safeGetInt(dbResult, "atttypmod");
+        dataType = getTable().getDatabase().readDataType(monitor, typeId, typeMod);
+        // TODO: [#2824] Perhaps we should just use type names declared in pg_catalog
+        // Replacing them with "convenient" types names migh cause some issues
+        if (false && dataType.getCanonicalName() != null && dataSource.isServerVersionAtLeast(9, 6)) {
+            // se canonical type names. But only for PG >= 9.6 (because I can't test with earlier versions)
+            PostgreDataType canonicalType = getTable().getDatabase().getDataType(monitor, dataType.getCanonicalName());
+            if (canonicalType != null) {
+                this.dataType = canonicalType;
             }
         }
-        if (dataType != null) {
-            //setTypeName(dataType.getTypeName());
-            setValueType(dataType.getTypeID());
-        }
-        typeMod = JDBCUtils.safeGetInt(dbResult, "atttypmod");
+        //setTypeName(dataType.getTypeName());
+        setValueType(dataType.getTypeID());
         this.description = JDBCUtils.safeGetString(dbResult, "description");
         this.arrayDim = JDBCUtils.safeGetInt(dbResult, "attndims");
         this.inheritorsCount = JDBCUtils.safeGetInt(dbResult, "attinhcount");

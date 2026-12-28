@@ -13,6 +13,7 @@
   - `JDBCStructCache.noteUnreadChild`: 드라이버가 읽지 못해 뺀 열.
   - `JDBCCompositeCache.noteUnread`: 드라이버가 읽지 못해 뺀 제약, 외래 키, 인덱스.
   - `JDBCCompositeCache.noteMissingColumn`: 모델에 없는 열을 쓰는 키나 인덱스.
+- PostgreSQL 계열에서 형식을 읽지 못한 열도 여기에 든다. 형식의 스키마가 목록에 없는 것만으로는 그렇게 되지 않는다([postgresql-unlisted-types.md](postgresql-unlisted-types.md)).
 - 적는 드라이버: PostgreSQL 계열, MySQL·MariaDB, SQL Server, Oracle, SQLite를 포함한 generic, DB2, Exasol, YashanDB. 나머지는 전처럼 말없이 뺀다.
 
 드라이버마다 다른 점:
@@ -83,6 +84,7 @@ DBeaver는 읽지 못한 행을 로그에만 남긴다. `DBSPartiallyRead`와 �
 
 ## 변경 이력
 
+- 2026-12-29 PostgreSQL 계열에서 형식을 읽지 못한 열을 `varchar`로 두지 않고 적음 (작업 1187, `chromite/task-1187-unlisted-column-types`).
 - 2026-12-29 DB2, Exasol, YashanDB도 적음. 서버가 없어 실행하지 않았다 (작업 1083, `chromite/task-1083-unread-parts-2b`).
 - 2026-12-29 PostgreSQL 밖의 드라이버도 적음, Oracle이 목록에 없는 참조 테이블을 읽음 (작업 1083, `chromite/task-1083-unread-parts-2`).
   영향받을 수 있는 기능: 그 드라이버들의 키·인덱스 목록, Schema Compare, 테이블 DDL.
