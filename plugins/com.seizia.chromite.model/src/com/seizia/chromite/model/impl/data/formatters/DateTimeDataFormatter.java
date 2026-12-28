@@ -78,6 +78,8 @@ import java.util.regex.Pattern;
  *   (task 1028, docs/chromite/offset-seconds.md).
  * - 2026-12-28 Chromite: reads a typed year BC for all that use java.time ({@link #toIsoText}, from the Agent tools); a year 0 is
  *   refused as one with a sign (task 1035, docs/chromite/bc-dates.md).
+ * - 2026-12-28 Chromite: {@link #toIsoText} reads years after 9999 as PostgreSQL writes them (12026-01-01), and
+ *   {@link #isAfterYear9999} tells them for the servers that have none (task 1042, docs/chromite/bc-dates.md).
  */
 public class DateTimeDataFormatter implements DBDDataFormatter {
 
@@ -91,6 +93,8 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
 
     private static final Pattern ERA_YEAR = Pattern.compile("(?!0000)\\d{4}-");
     private static final String YEAR_ZERO = "0000-";
+    private static final Pattern LONG_YEAR = Pattern.compile("[1-9]\\d{4,}-");
+    private static final int LAST_COMMON_YEAR = 9999;
     // BC in another place or form (B.C., BCE), which the parts read after a date would lose
     private static final Pattern OTHER_ERA = Pattern.compile("(?i)(?<![a-z])B\\.?C");
     // Some days into the year 1 in every time zone: a quick test before the calendar's
@@ -144,6 +148,17 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     }
 
     /**
+     * Whether a date or date and time is after the year 9999, the last one of most servers.
+     */
+    public static boolean isAfterYear9999(@Nullable Object value) {
+        if (value instanceof Date date) {
+            return date.getTime() > 0 && toCalendar(date).get(Calendar.YEAR) > LAST_COMMON_YEAR;
+        }
+        return value instanceof TemporalAccessor temporal && temporal.isSupported(ChronoField.YEAR)
+            && temporal.get(ChronoField.YEAR) > LAST_COMMON_YEAR;
+    }
+
+    /**
      * Whether a date is 29 February. java.util.Date has more of them than java.time: it has the Julian calendar before 1582.
      */
     public static boolean isLeapDay(@Nullable Object value) {
@@ -181,6 +196,7 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
     /**
      * The text of a typed date as ISO 8601 has it, for java.time: 0044-03-15 BC becomes -0043-03-15. Other forms of such a year are
      * refused: a year with a sign is 44 BC in an Oracle literal (-0044) and 45 BC in ISO 8601, and only ISO 8601 has a year 0.
+     * A year of more than four digits gets the plus that java.time wants and no server writes.
      */
     @NotNull
     public static String toIsoText(@NotNull String text) {
@@ -192,7 +208,7 @@ public class DateTimeDataFormatter implements DBDDataFormatter {
             throw new DateTimeParseException("A year BC is written as 0044-03-15 BC", text, 0);
         }
         if (!bc) {
-            return text;
+            return LONG_YEAR.matcher(text).lookingAt() ? "+" + text : text;
         }
         int year = 1 - Integer.parseInt(date.substring(0, 4));
         return (year == 0 ? "0000" : String.format("%05d", year)) + date.substring(4);

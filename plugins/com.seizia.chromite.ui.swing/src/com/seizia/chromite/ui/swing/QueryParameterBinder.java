@@ -149,6 +149,8 @@ import java.util.function.Supplier;
  * - 2026-12-28 SQLite에 날짜를 밀리초 대신 SQLite의 글로 보냄: 글로 담긴 날짜를 찾지 못했다 (작업 1017, docs/chromite/sqlite-date-text.md)
  * - 2026-12-28 기원전 날짜의 SQL 글자가 서기 날짜가 되지 않고, 시대를 지킨다고 확인한 DB에만 보냄
  *   (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
+ * - 2026-12-28 9999년 뒤의 날짜도 그런 해가 있는 DB에만 보냄: MySQL과 MariaDB는 NULL로 읽었다
+ *   (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -456,7 +458,7 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
                 } catch (IllegalArgumentException e) {
                     throw new DBException(NLS.bind(ToolsMessages.param_error_value, marker.text(), ErrorText.describeLine(e)));
                 }
-                if (boundValue != null && DateTimeDataFormatter.isBC(boundValue) && !isUsableBC(query.getDataSource(), boundValue)) {
+                if (!isUsableDate(query.getDataSource(), boundValue)) {
                     throw new DBException(NLS.bind(
                         ToolsMessages.param_error_value,
                         marker.text(),
@@ -480,12 +482,17 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     }
 
     /**
-     * Whether a date BC stays the same day on its way to the server. Most drivers drop the era or have no such years, so only the
-     * databases that are known to keep it get one.
+     * Whether a date stays the same day on its way to the server; true for what is no date. Most drivers drop the era of a date
+     * BC, and most servers end at the year 9999: MySQL makes NULL of a later date. So only the databases that are known to keep
+     * such a date get one.
      */
-    private static boolean isUsableBC(@Nullable DBPDataSource dataSource, @NotNull Object value) {
+    private static boolean isUsableDate(@Nullable DBPDataSource dataSource, @Nullable Object value) {
+        boolean bc = DateTimeDataFormatter.isBC(value);
+        if (!bc && !DateTimeDataFormatter.isAfterYear9999(value)) {
+            return true;
+        }
         return dataSource instanceof PostgreDataSource || dataSource instanceof SQLiteDataSource
-            || dataSource instanceof OracleDataSource && OracleTimestampConverter.isOracleDate(value, Types.TIMESTAMP);
+            || bc && dataSource instanceof OracleDataSource && OracleTimestampConverter.isOracleDate(value, Types.TIMESTAMP);
     }
 
     /**

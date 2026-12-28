@@ -102,6 +102,7 @@ import java.util.regex.Pattern;
  * - 2026-12-27 {@code runLibraryQuery}의 DDL이 MySQL/MariaDB·Oracle에서 열린 에이전트 트랜잭션을 커밋하기 전에 물음
  *   ({@link #findPendingTransactions}) (작업 817, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  * - 2026-12-28 날짜 매개변수가 {@code 0044-03-15 BC}를 받고 부호가 있는 연도와 0년을 거절함 (작업 1035, docs/chromite/bc-dates.md "쿼리 매개변수")
+ * - 2026-12-28 날짜 매개변수가 {@code 12026-01-01}도 받음 (작업 1042, docs/chromite/bc-dates.md "9999년 뒤의 연도")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
