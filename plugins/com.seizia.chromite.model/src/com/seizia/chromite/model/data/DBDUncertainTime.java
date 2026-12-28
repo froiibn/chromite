@@ -23,6 +23,8 @@ import org.jkiss.code.Nullable;
 
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 
 /**
  * A date or time as the driver gave it, of which nobody can tell whether the row has it. The driver makes the same value of a
@@ -35,8 +37,15 @@ import java.sql.Timestamp;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 SQL Server {@code datetimeoffset}의 1582년 10월도 키로 받지 않음({@link #isUncertain}): {@link OffsetDateTime}은 상속할 수 없어 값과
+ *   열의 형식으로 앎 (작업 1028, docs/chromite/offset-seconds.md)
  */
 public interface DBDUncertainTime {
+
+    /** The only type whose driver gives a date of 5 to 14 October 1582 in UTC as the one ten days later, with an offset */
+    String DATETIMEOFFSET = "datetimeoffset";
+    Instant MOVED_DAYS_START = Instant.parse("1582-10-15T00:00:00Z");
+    Instant MOVED_DAYS_END = Instant.parse("1582-10-25T00:00:00Z");
 
     /**
      * A value of a column with a time.
@@ -58,12 +67,24 @@ public interface DBDUncertainTime {
     }
 
     /**
+     * Whether nobody can tell if the row has this value of a datetimeoffset.
+     */
+    static boolean isUncertain(@Nullable String typeName, @NotNull OffsetDateTime value) {
+        Instant instant = value.toInstant();
+        return DATETIMEOFFSET.equalsIgnoreCase(typeName) && !instant.isBefore(MOVED_DAYS_START) && instant.isBefore(MOVED_DAYS_END);
+    }
+
+    /**
      * @throws DBCException the value may be the one of another row
      */
     static void checkKeyValue(@NotNull DBSAttributeBase column, @Nullable Object value) throws DBCException {
         if (value instanceof DBDUncertainTime) {
             throw new DBCException("The row can't be found by column '" + column.getName() + "': the driver gives " + value +
                 " also for a time that the time zone of this computer skips, so it may be another row");
+        }
+        if (value instanceof OffsetDateTime dateTime && isUncertain(column.getTypeName(), dateTime)) {
+            throw new DBCException("The row can't be found by column '" + column.getName() + "': the driver gives " + value +
+                " also for the date ten days earlier, so it may be another row");
         }
     }
 }

@@ -70,14 +70,18 @@ SQL Server의 값을 PostgreSQL, MariaDB, MySQL로 복사한 것은 두 오류�
 - 오프셋의 초를 버리는 글자를 쓴 형식과 26.4.1까지 내보낸 파일(`+0827`)에는 52초가 없다. 다시 읽어도 52초 다른 시각이 되고, 앱이 되살릴 수 없다.
 - SQL Server `datetimeoffset`의 1582년 10월 5일부터 14일까지(UTC)는 10일 뒤로 보인다. 드라이버가 그렇게 주고, 그 값은 10일 뒤의 진짜 값과 같아서 구별할 수 없다.
   `getString`, `getObject(열, OffsetDateTime.class)`, `getObject(열, LocalDateTime.class)`도 같은 값을 준다.
-  오프셋을 더한 날짜가 아니라 UTC의 날짜로 정해진다: `1582-10-04 23:30 -01:00`(UTC로 10월 5일)은 `1582-10-14 23:30 -01:00`으로 보인다. Oracle의 같은 날짜는 SQL Server로는
-  그대로 가고, PostgreSQL, MariaDB, MySQL로는 10일 뒤가 된다. Oracle로는 거절한다([bc-dates.md](bc-dates.md)). Oracle은 1582-10-15의 이른 시각도 UTC로 14일이면 10월 5일로 주므로
+  오프셋을 더한 날짜가 아니라 UTC의 날짜로 정해진다: `1582-10-04 23:30 -01:00`(UTC로 10월 5일)은 `1582-10-14 23:30 -01:00`으로 보인다.
+  그래서 키가 이 열인 행은 값의 UTC 날짜가 1582년 10월 15일부터 24일까지면 고치거나 지우지 못한다: 10일 앞의 행일 수 있다. 저장, 행으로 만드는 SQL, Agent의 `updateRows`와 `deleteRows`가 이유와 함께 거절한다
+  (`DBDUncertainTime.checkKeyValue`, `DataTools.checkKeyTimes`). 진짜 그 날짜의 행도 마찬가지이므로 다른 키를 쓰거나 열을 글로 바꿔 비교하는 SQL을 쓴다. 복사와 내보내기는 보이는 날짜로 나간다.
+- Oracle의 같은 날짜는 SQL Server로는 그대로 가고, PostgreSQL, MariaDB, MySQL로는 10일 뒤가 된다. Oracle로는 거절한다([bc-dates.md](bc-dates.md)). Oracle은 1582-10-15의 이른 시각도 UTC로 14일이면 10월 5일로 주므로
   그 값도 거절된다.
 - 율리우스력에만 있는 윤일(1500-02-29)이 되는 시각은 가까운 다른 오프셋으로 보인다(Oracle의 `1500-03-01 05:00 +09:00`은 `1500-02-28 23:00 +03:00`). 같은 순간이다. 앱의 시간대에서 그 윤일이면 PostgreSQL, MariaDB,
   MySQL이 거절한다.
 
 ## 변경 이력
 
+- 2026-12-28: `datetimeoffset` 키의 값이 다른 행의 것일 수 있으면 저장을 거절함. 1582-10-10의 행을 고치면 10-20의 행이 바뀌었다. 드라이버의 글을 그대로 보이는 설정과 Agent의 도구도 1582년 전 값을 서버의 날짜로 읽음
+  (작업 1028). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `datetimeoffset`이 키인 표의 저장과 삭제, Agent의 행 도구, `copyTable`, 결과 내보내기.
 - 2026-12-28: SQL Server `datetimeoffset`에서 UTC의 날짜와 오프셋을 더한 날짜가 1582년 10월의 건너뛴 날이나 율리우스력의 윤일을 사이에 둔 값을 바르게 읽고, `1582-10-14 12:00 -14:00`처럼 UTC의 날짜가 있는 값을 오프셋 없는 열로 복사해도 같은 순간을 지킴(작업 1028). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: 1582년 전 `datetimeoffset` 값의 표, 편집, 내보내기, 복사.
 - 2026-12-28: SQL Server `datetimeoffset`의 1582년 전 값이 며칠 다른 날짜로 보이고 저장되던 것과, Oracle의 그런 값을 PostgreSQL, MariaDB, MySQL로 복사하면 밀리던 것을 고침(작업 948). 회귀 테스트는 실행하지 않았다. 영향받을 수

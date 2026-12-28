@@ -23,9 +23,12 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.data.DBDDataFormatter;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
+import com.seizia.chromite.model.data.DBDUncertainTime;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCResultSet;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCDateTimeValueHandler;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
@@ -33,6 +36,7 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.BeanUtils;
 
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.text.ParseException;
 import java.time.OffsetDateTime;
@@ -62,18 +66,82 @@ import java.time.format.DateTimeFormatter;
  *   stored that (task 948, docs/chromite/offset-seconds.md).
  * - 2026-12-28 Chromite: the offset is added to the date that the server has, not in the calendar of java.util.Date:
  *   1582-10-05 08:00 +09:00 was shown and copied as 10-15 (task 1028, docs/chromite/offset-seconds.md).
+ * - 2026-12-28 Chromite: the driver's own text of such a value is corrected too ({@link #toServerText(String, Object)}, task 1028).
  */
 public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
     private static final Log log = Log.getLog(JDBCStringValueHandler.class);
+
+    private static final DateTimeFormatter SERVER_TEXT_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
+    // The java.util.Date calendar has the server's days again, whatever the offset
+    private static final String LAST_OTHER_DAY = "1582-10-26";
 
     public SQLServerDateTimeOffsetHandler(DBDFormatSettings formatSettings) {
         super(formatSettings);
     }
 
+    @Override
+    public Object fetchValueObject(
+        @NotNull DBCSession session,
+        @NotNull DBCResultSet resultSet,
+        @NotNull DBSTypedObject type,
+        int index
+    ) throws DBCException {
+        Object value = super.fetchValueObject(session, resultSet, type, index);
+        if (value instanceof String text && isOtherDay(text) && resultSet instanceof JDBCResultSet dbResults) {
+            try {
+                Object object = dbResults.getObject(index + 1);
+                OffsetDateTime dateTime = toOffsetDateTime(object);
+                // As a value, not as a text, so that it is refused as a key
+                return dateTime != null && DBDUncertainTime.isUncertain(type.getTypeName(), dateTime) ? dateTime : toServerText(text, object);
+            } catch (SQLException e) {
+                log.debug("Can't read a datetimeoffset as an object", e);
+            }
+        }
+        return value;
+    }
+
+    /**
+     * The driver's text of a datetimeoffset with the date that the server has.
+     *
+     * @param value the driver's object of the same value
+     */
+    @NotNull
+    public static String toServerText(@NotNull String text, @Nullable Object value) {
+        OffsetDateTime dateTime = isOtherDay(text) ? toOffsetDateTime(value) : null;
+        String exact = dateTime == null ? "" : SERVER_TEXT_FORMAT.format(dateTime);
+        return exact + text.substring(exact.length());
+    }
+
+    /**
+     * Whether the driver's text may name another day than the server has.
+     */
+    private static boolean isOtherDay(@NotNull String text) {
+        return text.compareTo(LAST_OTHER_DAY) < 0;
+    }
+
     /**
      * {@link <a href="https://learn.microsoft.com/en-us/sql/connect/jdbc/reference/datetimeoffset-members?view=sql-server-ver16">...</a>}
      * custom SQL Server type
+     *
+     * @return null if the value is not of this type
      */
+    @Nullable
+    private static OffsetDateTime toOffsetDateTime(@Nullable Object value) {
+        if (value == null || !value.getClass().getName().equals("microsoft.sql.DateTimeOffset")) {
+            return null;
+        }
+        try {
+            Timestamp timestamp = (Timestamp) BeanUtils.invokeObjectMethod(value, "getTimestamp");
+            int offset = (int) BeanUtils.invokeObjectMethod(value, "getMinutesOffset");
+            // The driver gives the server's date in UTC to the calendar of java.util.Date, which has other days before and
+            // after it than the server
+            return DateTimeDataFormatter.toOffsetDateTime(timestamp, 0).withOffsetSameInstant(ZoneOffset.ofTotalSeconds(offset * 60));
+        } catch (Throwable e) {
+            log.debug("error extracting datetimeoffset timestamp", e);
+            return null;
+        }
+    }
+
     @Override
     public Object getValueFromObject(
         @NotNull DBCSession session,
@@ -82,24 +150,9 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
         boolean copy,
         boolean validateValue
     ) throws DBCException {
-        if (
-            object != null
-            && object.getClass().getName().equals("microsoft.sql.DateTimeOffset")
-            && !formatSettings.isUseNativeDateTimeFormat()
-        ) {
-            try {
-                Timestamp timestamp = (Timestamp) BeanUtils.invokeObjectMethod(object, "getTimestamp");
-                int offset = (int) BeanUtils.invokeObjectMethod(object, "getMinutesOffset");
-                if (timestamp == null) {
-                    log.debug("Extracted timestamp is null");
-                    return null;
-                }
-                // The driver gives the server's date in UTC to the calendar of java.util.Date, which has other days before and
-                // after it than the server
-                return DateTimeDataFormatter.toOffsetDateTime(timestamp, 0).withOffsetSameInstant(ZoneOffset.ofTotalSeconds(offset * 60));
-            } catch (Throwable e) {
-                log.debug("error extracting datetimeoffset timestamp", e);
-            }
+        OffsetDateTime dateTime = formatSettings.isUseNativeDateTimeFormat() ? null : toOffsetDateTime(object);
+        if (dateTime != null) {
+            return dateTime;
         }
         if (object instanceof String text) {
             if (text.isEmpty()) {

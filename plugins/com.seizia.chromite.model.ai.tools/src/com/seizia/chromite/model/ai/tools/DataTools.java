@@ -101,7 +101,8 @@ import java.util.TreeMap;
  * - 2026-12-28 compareQueryResults가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음({@link #compare}). 키마다 마지막 행만
  *   비교해서, 없어진 행이 있어도 {@code equal: true}였다 (작업 962, docs/chromite/ai-agent.md "결과 비교")
  * - 2026-12-28 드라이버가 정확히 말하지 못하는 시각을 키로 받으면 거절함({@link #checkKeyTimes}): 다른 행의 시각일 수 있다
- *   (작업 983, docs/chromite/missing-times.md)
+ *   (작업 983, docs/chromite/missing-times.md). SQL Server {@code datetimeoffset}의 1582년 10월도 거절함
+ *   (작업 1028, docs/chromite/offset-seconds.md)
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -815,7 +816,8 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
 
     /**
      * Refuses a key with a time of which the driver can't tell whether the row has it ({@link DBDUncertainTime}): the model may
-     * have read 03:30 from the row of 02:30. Only the driver knows, so the key of the row is read again.
+     * have read 03:30 from the row of 02:30. Only the driver knows, so the key of the row is read again. It never knows a
+     * datetimeoffset of October 1582.
      */
     private static void checkKeyTimes(
         @NotNull Connection connection,
@@ -839,10 +841,12 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
                 }
                 runner.track(statement, true);
                 try (ResultSet rs = statement.executeQuery()) {
-                    if (rs.next() && AgentJson.readObject(rs, 1, rs.getMetaData().getColumnType(1)) instanceof DBDUncertainTime) {
+                    if (rs.next() && (type.jdbcType() == AgentJson.SQL_SERVER_DATETIMEOFFSET
+                        || AgentJson.readObject(rs, 1, rs.getMetaData().getColumnType(1)) instanceof DBDUncertainTime)) {
                         // With the state of the transaction: an earlier key of the call may have changed its row
                         throw new AgentSql.PartialResultException("The key's value of the column " + e.getKey() +
-                            " may be of another row: this driver gives it also for a time that the app's time zone skips. " +
+                            " may be of another row: this driver gives it also for " + (type.jdbcType() == AgentJson.SQL_SERVER_DATETIMEOFFSET
+                                ? "the date ten days earlier. " : "a time that the app's time zone skips. ") +
                             "Nothing was changed for this key. Use another unique key of the table. If there is none, " +
                             "compare the column as text in SQL and use runSql.",
                             null, new JsonObject());
