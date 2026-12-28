@@ -133,6 +133,8 @@ import java.util.Set;
  *   SYS.ANYDATA(3752) were refused, ORA-03060 (task 1152, docs/chromite/schema-compare.md "Oracle의 스키마에 속한 형식").
  * - 2026-12-29 Chromite: {@link #getTypeNameWithDigits} for columns of tables and query results, and a new
  *   column for a text of a query result counts its length in characters (task 1150, docs/chromite/swing-data-transfer.md "Oracle 쿼리 결과의 형식").
+ * - 2026-12-29 Chromite: {@link #getColumnTypeModifiers} writes (*,2) and FLOAT(20) as typed (task 1168,
+ *   docs/chromite/swing-table-designer.md "Oracle의 NUMBER").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -700,6 +702,9 @@ public class OracleSQLDialect extends JDBCSQLDialect
             // A type of a schema (SYS.XMLTYPE, MDSYS.SDO_GEOMETRY, object types): the length that the catalog gives is that of the
             // stored value, and Oracle refuses SYS.XMLTYPE(2000)
             return "";
+        }
+        if (column instanceof OracleTableColumn oracleColumn && oracleColumn.getTypedDigits() != null) {
+            return oracleColumn.getTypedDigits();
         }
         Integer scale;
         switch (typeName) {
