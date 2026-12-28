@@ -119,6 +119,8 @@ import java.util.TreeSet;
  *   부모의 자식 행까지 지울 수 있었다 (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-28 반올림되어 보이는 열은 저장된 값으로 바꿔 자식 행을 찾음({@link StoredRowKey}). 똑같이 보이는 다른 행의 자식 행을 지울 수 있었다
  *   (작업 931, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
+ * - 2026-12-28 키 없는 자식 테이블의 문을 표시함({@link PlannedDelete#forSeveralRows}): 여러 행을 바꾼 저장은 실패하는데 이 문은 여러 행이 맞는 답이다
+ *   (작업 1032, docs/chromite/swing-grid-editing.md "여러 행을 바꾼 저장")
  */
 final class DeleteCascadePlanner {
 
@@ -132,6 +134,7 @@ final class DeleteCascadePlanner {
      * @param entity    the table of a child row
      * @param keys      the WHERE columns and values of a child row's statement
      * @param keyChecked the keys are a unique key of the child table that may match several rows
+     * @param forSeveralRows the child table has no key: the keys are the foreign key's, of all the child rows
      * @param comment   comment line before the statement in a script, or null
      */
     record PlannedDelete(
@@ -140,6 +143,7 @@ final class DeleteCascadePlanner {
         @Nullable DBSEntity entity,
         @NotNull List<DBDAttributeValue> keys,
         boolean keyChecked,
+        boolean forSeveralRows,
         @Nullable String comment
     ) {
     }
@@ -492,9 +496,10 @@ final class DeleteCascadePlanner {
                 }
                 lastGroup = group;
                 // Only a child row found by its unique key has the values that were read
-                boolean keyChecked = node.rootIndex < 0 && !node.values.isEmpty() && !isOneRowKey(monitor, node);
-                result.add(new PlannedDelete(
-                    node.rootIndex, node.rootRow, node.rootIndex >= 0 ? null : node.entity, node.keys, keyChecked, comment));
+                boolean forSeveralRows = node.rootIndex < 0 && node.values.isEmpty();
+                boolean keyChecked = node.rootIndex < 0 && !forSeveralRows && !isOneRowKey(monitor, node);
+                result.add(new PlannedDelete(node.rootIndex, node.rootRow, node.rootIndex >= 0 ? null : node.entity, node.keys,
+                    keyChecked, forSeveralRows, comment));
                 for (Node parent : node.parents) {
                     int left = waiting.merge(parent, -1, Integer::sum);
                     if (left == 0) {

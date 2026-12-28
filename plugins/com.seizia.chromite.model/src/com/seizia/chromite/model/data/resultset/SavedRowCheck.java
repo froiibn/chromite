@@ -70,6 +70,8 @@ import java.util.StringJoiner;
  * - 2026-12-27 최초 작성 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  * - 2026-12-28 반올림되어 보이는 열은 저장된 값을 보낸 값과 비교함({@link #readStoredAsSent}). MySQL·MariaDB의 FLOAT을 똑같이 보이는 값으로
  *   고치면 저장되었는데 저장되지 않았다고 했다 (작업 961, 같은 문서 같은 절)
+ * - 2026-12-28 지우기 전에 키의 행이 있는지 대신 수를 알림({@link #countFoundRows}), 고친 뒤의 키를 저장 엔진도 씀
+ *   ({@link #getKeyAfterUpdate}) (작업 1032, 같은 문서 "여러 행을 바꾼 저장")
  */
 final class SavedRowCheck {
 
@@ -120,9 +122,7 @@ final class SavedRowCheck {
             // server made of it (rounded, padded, set by a trigger)
             return row.asSent ? Result.SAVED : row.asLoaded ? notSaved() : undecided(changedRows != 0);
         }
-        List<DBDAttributeValue> newKey = key.stream()
-            .map(value -> sent.stream().filter(s -> s.getAttribute() == value.getAttribute()).findFirst().orElse(value))
-            .toList();
+        List<DBDAttributeValue> newKey = getKeyAfterUpdate(statement);
         if (newKey.equals(key)) {
             return changedRows > 0 ? Result.UNKNOWN : notSaved();
         }
@@ -173,11 +173,22 @@ final class SavedRowCheck {
     }
 
     /**
-     * Whether a row has the key of the statement.
+     * The rows that have the key of the statement: none also when they can't be read, and two when there are more.
      */
-    boolean isRowFound() {
+    int countFoundRows() {
         Found row = read(statement.getKeyAttributes(), List.of(), List.of());
-        return row != null && row.rows > 0;
+        return row == null ? 0 : row.rows;
+    }
+
+    /**
+     * The key of the row that an UPDATE changed, which is another one when it changed key columns.
+     */
+    @NotNull
+    static List<DBDAttributeValue> getKeyAfterUpdate(@NotNull DBDDataStatementInfo statement) {
+        return statement.getKeyAttributes().stream()
+            .map(value -> statement.getUpdateAttributes().stream()
+                .filter(sent -> sent.getAttribute() == value.getAttribute()).findFirst().orElse(value))
+            .toList();
     }
 
     private boolean isCountTrusted() {

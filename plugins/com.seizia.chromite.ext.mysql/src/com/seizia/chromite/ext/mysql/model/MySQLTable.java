@@ -57,6 +57,8 @@ import java.util.*;
  * - 2026-12-20 키가 아닌 인덱스를 가리키는 외래 키의 대신 만든 참조 키를 외래 키마다 따로 두고 그 외래 키가 참조하는 열을 모두 넣음.
  *   전에는 첫 열만 넣어 {@code c3(x, y) → p3(x, y)}의 참조 키가 {@code (x)}였고, MySQL Connector/J(키 이름을 알려 주지 않음)에서는 같은 테이블을
  *   가리키는 외래 키들이 한 키를 나눠 가졌다 (결함 618, docs/chromite/schema-compare.md "외래 키의 참조 열")
+ * - 2026-12-28 트랜잭션이 없는 엔진(MyISAM, Aria, MEMORY)과 모르는 엔진의 행은 롤백되지 않는다고 알림({@link #canRollBackRows}) (작업 1032,
+ *   docs/chromite/swing-grid-editing.md "여러 행을 바꾼 저장")
  */
 public class MySQLTable extends MySQLTableBase
     implements DBPObjectStatistics, DBPReferentialIntegrityController, DBSPartitionContainer, DBSEntityConstrainable, DBSDescriptionEditable
@@ -393,6 +395,12 @@ public class MySQLTable extends MySQLTableBase
     public DBSObjectCache<MySQLTable, MySQLTableForeignKey> getForeignKeyCache()
     {
         return foreignKeys;
+    }
+
+    @Override
+    public boolean canRollBackRows(@NotNull DBRProgressMonitor monitor) throws DBException {
+        MySQLEngine engine = getAdditionalInfo(monitor).getEngine();
+        return engine != null && engine.isSupportsTransactions();
     }
 
     @Nullable

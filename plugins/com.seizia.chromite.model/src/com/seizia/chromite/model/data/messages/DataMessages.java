@@ -44,6 +44,7 @@ public class DataMessages extends NLS {
     public static String controls_resultset_value_column_changed;
     public static String controls_resultset_value_no_integer;
     public static String controls_resultset_key_not_unique;
+    public static String controls_resultset_key_not_unique_kept;
 
     static {
         // initialize resource bundle

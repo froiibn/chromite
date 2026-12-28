@@ -39,6 +39,7 @@ import java.util.List;
  * - 2026-12-27 {@link #isKeyChecked} 설명: 값이 NULL이거나 DB가 한 행을 보장하지 않는 기본 키도 확인함 (작업 828)
  * - 2026-12-27 실행했는지 대신 저장된 것으로 아는지를 남김({@link Result}). 아무 행도 바꾸지 않은 문장도 실행된 것이라 저장으로 보였다
  *   (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
+ * - 2026-12-28 여러 행을 지우는 것이 맞는 문장을 표시함({@link #isForSeveralRows}) (작업 1032, 같은 문서 "여러 행을 바꾼 저장")
  */
 public class DBDDataStatementInfo {
 
@@ -65,6 +66,7 @@ public class DBDDataStatementInfo {
     private boolean keysRequired;
     private boolean cascade;
     private boolean keyChecked;
+    private boolean forSeveralRows;
     @Nullable
     private String scriptComment;
 
@@ -185,6 +187,17 @@ public class DBDDataStatementInfo {
 
     public void setKeyChecked(boolean keyChecked) {
         this.keyChecked = keyChecked;
+    }
+
+    /**
+     * The statement deletes child rows of a table without a key, all of them at once by the columns of the foreign key.
+     */
+    public boolean isForSeveralRows() {
+        return forSeveralRows;
+    }
+
+    public void setForSeveralRows(boolean forSeveralRows) {
+        this.forSeveralRows = forSeveralRows;
     }
 
     /**
