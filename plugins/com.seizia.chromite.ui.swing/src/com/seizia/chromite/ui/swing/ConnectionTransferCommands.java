@@ -30,6 +30,7 @@ import com.seizia.chromite.registry.ConnectionTransferException;
 import com.seizia.chromite.registry.ConnectionTransferFile;
 import com.seizia.chromite.registry.CsvConnectionReader;
 import com.seizia.chromite.registry.DataGripConnectionReader;
+import com.seizia.chromite.registry.DataSourceRegistry;
 import com.seizia.chromite.registry.DataSourcesFileImport;
 import com.seizia.chromite.registry.DbVisualizerConnectionReader;
 import com.seizia.chromite.registry.ForeignConnectionImport;
@@ -99,6 +100,7 @@ import java.util.Map;
  * - 2026-12-28 {@code data-sources.json}을 목록에 더함. 제품 이름을 쓰지 않고 시작 폴더도 정하지 않는다 (작업 945)
  * - 2026-12-29 Chromite 파일을 고른 그룹 안으로 가져오고, 가져온 연결의 ID를 돌려줌 (작업 1159)
  * - 2026-12-29 들어갈 그룹은 미리 보기의 처음 값이 되고 거기서 바꿈. 다른 도구에서 가져오기도 가져온 연결의 ID를 돌려줌 (작업 1162)
+ * - 2026-12-29 읽을 수 없어 내보내지 못한 연결을 결과에 적음 (작업 1203, docs/chromite/connection-files.md)
  */
 final class ConnectionTransferCommands {
 
@@ -130,7 +132,9 @@ final class ConnectionTransferCommands {
             }
             int count = ProgressDialog.runTask(ConnectionTransferMessages.transfer_export_progress,
                 monitor -> ConnectionTransfer.exportConnections(monitor, registry, connections, folders, passphrase, file));
-            JOptionPane.showMessageDialog(getWindow(parent), NLS.bind(ConnectionTransferMessages.transfer_export_done, count, file),
+            StringBuilder message = new StringBuilder(NLS.bind(ConnectionTransferMessages.transfer_export_done, count, file));
+            appendDamaged(message, registry);
+            JOptionPane.showMessageDialog(getWindow(parent), message.toString(),
                 ConnectionTransferMessages.transfer_export_title, JOptionPane.INFORMATION_MESSAGE);
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(ConnectionTransferMessages.transfer_export_title, ConnectionTransferMessages.transfer_export_failed, e);
@@ -138,6 +142,15 @@ final class ConnectionTransferCommands {
             if (passphrase != null) {
                 Arrays.fill(passphrase, '\0');
             }
+        }
+    }
+
+    /**
+     * The connections that can't be read are in no list, so nobody sees that an export has them not.
+     */
+    static void appendDamaged(@NotNull StringBuilder message, @NotNull DBPDataSourceRegistry registry) {
+        if (registry instanceof DataSourceRegistry<?> files) {
+            appendList(message, ConnectionTransferMessages.transfer_export_damaged, files.getDamagedConnectionNames());
         }
     }
 

@@ -20,6 +20,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -42,6 +43,7 @@ import com.seizia.chromite.model.net.DBWNetworkProfile;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.secret.DBSSecretController;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
+import com.seizia.chromite.registry.internal.RegistryMessages;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
@@ -93,6 +95,8 @@ import java.util.function.Predicate;
  * - 2026-12-29 가져온 연결을 끝에 한 번 저장({@link DataSourceRegistry#saveTogether}) (작업 1173)
  * - 2026-12-29 연결이 실행하는 명령과 초기화 SQL({@link ImportEntry#getCommands}, {@link ImportEntry#getInitQueries}): 저장 파일을 읽을 때와 같은
  *   규칙으로 읽는다 (작업 1174, docs/chromite/connection-transfer.md "연결할 때 실행하는 것")
+ * - 2026-12-29 가져오기는 고른 연결을 모두 가져오거나 하나도 가져오지 않음: 등록하기 전에 모두 살피고, 거부하면 드라이버와 연결 유형도 남기지 않음.
+ *   손상된 연결의 ID는 가져온 연결에 주지 않음 (작업 1203, docs/chromite/connection-files.md)
  */
 public final class ConnectionTransfer {
 
@@ -849,10 +853,8 @@ public final class ConnectionTransfer {
         DataSourceProviderRegistry providers = DataSourceProviderRegistry.getInstance();
         List<ImportEntry> entries = new ArrayList<>();
         for (String id : connectionsJson.keySet()) {
-            JsonObject connectionJson = getObject(connectionsJson, id);
-            if (connectionJson == null) {
-                continue;
-            }
+            // One that is no object is shown too: importing it tells that it is damaged
+            JsonObject connectionJson = Objects.requireNonNullElseGet(getObject(connectionsJson, id), JsonObject::new);
             JsonObject cfgJson = getObject(connectionJson, CFG_CONFIGURATION);
             String providerId = CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_PROVIDER));
             String driverId = CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_DRIVER));
@@ -865,7 +867,7 @@ public final class ConnectionTransfer {
             boolean driverMissing = driver == null || driver.isTemporary();
             ImportEntry entry = new ImportEntry(
                 id,
-                CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_NAME)),
+                connectionJson.isEmpty() ? DamagedConnection.toLine(id) : CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_NAME)),
                 cfgJson == null ? "" : getAddress(cfgJson),
                 driverMissing ? driverId : driver.getName(),
                 driverMissing,
@@ -1032,6 +1034,32 @@ public final class ConnectionTransfer {
     }
 
     /**
+     * Refuses an import that would be done by halves, before anything is changed: all chosen connections are imported or none.
+     */
+    public static void checkImport(
+        @NotNull DBPDataSourceRegistry target,
+        @NotNull ImportFile importFile,
+        @NotNull Map<String, ConflictAction> actions
+    ) throws DBException {
+        DataSourceRegistry<?> registry = getRegistry(target);
+        registry.checkCanSave();
+        updateConflicts(registry, importFile);
+        JsonObject connectionsJson = getObject(importFile.configuration, CFG_CONNECTIONS);
+        List<String> names = new ArrayList<>();
+        for (ImportEntry entry : importFile.entries) {
+            boolean skipped = !entry.chosen || entry.conflict != ConflictKind.NONE
+                && actions.getOrDefault(entry.id, ConflictAction.SKIP) == ConflictAction.SKIP;
+            if (!skipped && connectionsJson != null && DamagedConnection.isDamaged(
+                DataSourceSerializerModern.CONFIG_GSON.fromJson(connectionsJson.get(entry.id), Object.class))) {
+                names.add(DamagedConnection.toName(entry.name, entry.id));
+            }
+        }
+        if (!names.isEmpty()) {
+            throw new DBException(NLS.bind(RegistryMessages.connections_import_damaged, DataSourceRegistry.joinNames(names)));
+        }
+    }
+
+    /**
      * Imports the connections of a file, or the chosen ones ({@link #setPlacement}). Connections without a conflict are always
      * imported; for a conflict the action comes from {@code actions} (by entry ID; missing means skip). Conflicts are checked
      * again here, so a connection added or connected since the preview is handled safely.
@@ -1043,8 +1071,8 @@ public final class ConnectionTransfer {
         @NotNull ImportFile importFile,
         @NotNull Map<String, ConflictAction> actions
     ) throws DBException {
+        checkImport(target, importFile, actions);
         DataSourceRegistry<?> registry = getRegistry(target);
-        updateConflicts(registry, importFile);
         ImportResult result = new ImportResult();
 
         Map<String, ConflictAction> plan = new LinkedHashMap<>();
@@ -1086,13 +1114,14 @@ public final class ConnectionTransfer {
             }
         }
         retainKeys(getObject(configuration, CFG_CONNECTION_TYPES), usedTypes::contains);
-        registerPendingDrivers(importFile, connectionsJson);
-        boolean newConnectionTypes = false;
+        Map<String, Set<String>> newDrivers = getNewDrivers(connectionsJson);
+        boolean driversAdded = registerPendingDrivers(importFile, connectionsJson);
+        Set<String> newConnectionTypes = new HashSet<>();
         JsonObject typesJson = getObject(configuration, CFG_CONNECTION_TYPES);
         if (typesJson != null) {
             for (String typeId : typesJson.keySet()) {
                 if (DataSourceProviderRegistry.getInstance().getConnectionType(typeId, null) == null) {
-                    newConnectionTypes = true;
+                    newConnectionTypes.add(typeId);
                 }
             }
         }
@@ -1106,11 +1135,15 @@ public final class ConnectionTransfer {
         DataSourceParseResults parseResults = new DataSourceParseResults();
         try {
             new DataSourceSerializerModern<>(scratch).parseDataSources(manager.storage, manager, parseResults, null);
-        } catch (IOException e) {
+        } catch (DBException | IOException | RuntimeException e) {
+            removeNew(newDrivers, newConnectionTypes);
             throw invalidContent(e);
         } finally {
             Arrays.fill(data, (byte) 0);
             manager.setData(null);
+        }
+        if (driversAdded) {
+            DataSourceProviderRegistry.getInstance().saveDrivers();
         }
 
         try (DataSourceRegistry<?>.CombinedSave ignored = registry.saveTogether()) {
@@ -1183,6 +1216,9 @@ public final class ConnectionTransfer {
                     result.copied++;
                     result.importedIds.add(copy.getId());
                 } else {
+                    if (registry.isUnread(copy.getId())) {
+                        copy.setId(DataSourceDescriptor.generateNewId(copy.getDriver()));
+                    }
                     if (action == ConflictAction.REPLACE && entry != null
                         && findByName(registry, copy.getName(), entry.folderPath) != null) {
                         copy.setName(getUniqueName(registry, entry, newNames));
@@ -1199,7 +1235,7 @@ public final class ConnectionTransfer {
                 }
                 monitor.worked(1);
             }
-            if (newConnectionTypes) {
+            if (!newConnectionTypes.isEmpty()) {
                 DataSourceProviderRegistry.getInstance().saveConnectionTypes();
             }
         } finally {
@@ -1231,12 +1267,50 @@ public final class ConnectionTransfer {
     }
 
     /**
-     * Registers (and saves) the pending drivers that the connections to import use; drivers of skipped connections are not created.
+     * The drivers of these connections that are not registered, by provider.
      */
-    private static void registerPendingDrivers(@NotNull ImportFile importFile, @NotNull JsonObject connectionsJson) throws DBException {
-        if (importFile.pendingDrivers.isEmpty()) {
-            return;
+    @NotNull
+    private static Map<String, Set<String>> getNewDrivers(@NotNull JsonObject connectionsJson) {
+        Map<String, Set<String>> result = new HashMap<>();
+        for (String id : connectionsJson.keySet()) {
+            JsonObject connectionJson = Objects.requireNonNull(getObject(connectionsJson, id));
+            String providerId = CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_PROVIDER));
+            String driverId = CommonUtils.notEmpty(getString(connectionJson, RegistryConstants.ATTR_DRIVER));
+            DataSourceProviderDescriptor provider = DataSourceProviderRegistry.getInstance().getDataSourceProvider(providerId);
+            if (provider != null && provider.getOriginalDriver(driverId) == null) {
+                result.computeIfAbsent(providerId, key -> new HashSet<>()).add(driverId);
+            }
         }
+        return result;
+    }
+
+    /**
+     * Takes back the drivers and connection types that reading the connections of a refused import registered.
+     */
+    private static void removeNew(@NotNull Map<String, Set<String>> drivers, @NotNull Set<String> connectionTypes) {
+        DataSourceProviderRegistry providers = DataSourceProviderRegistry.getInstance();
+        drivers.forEach((providerId, driverIds) -> {
+            DataSourceProviderDescriptor provider = Objects.requireNonNull(providers.getDataSourceProvider(providerId));
+            for (String driverId : driverIds) {
+                if (provider.getOriginalDriver(driverId) instanceof DriverDescriptor driver) {
+                    provider.removeDriver(driver);
+                }
+            }
+        });
+        for (String typeId : connectionTypes) {
+            DBPConnectionType type = providers.getConnectionType(typeId, null);
+            if (type != null) {
+                providers.removeConnectionType(type);
+            }
+        }
+    }
+
+    /**
+     * Registers the pending drivers that the connections to import use; drivers of skipped connections are not created.
+     *
+     * @return whether there was one, which has to be saved then
+     */
+    private static boolean registerPendingDrivers(@NotNull ImportFile importFile, @NotNull JsonObject connectionsJson) {
         boolean added = false;
         for (String id : connectionsJson.keySet()) {
             JsonObject connectionJson = Objects.requireNonNull(getObject(connectionsJson, id));
@@ -1249,9 +1323,7 @@ public final class ConnectionTransfer {
             pending.getProviderDescriptor().addDriver(pending);
             added = true;
         }
-        if (added) {
-            DataSourceProviderRegistry.getInstance().saveDrivers();
-        }
+        return added;
     }
 
     private static void updateConflicts(@NotNull DataSourceRegistry<?> registry, @NotNull ImportFile importFile) {

@@ -21,7 +21,10 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.net.DBWNetworkProfile;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class DataSourceParseResults {
@@ -33,4 +36,7 @@ public class DataSourceParseResults {
     public final Set<DBPDataSourceFolder> removedFolders = new LinkedHashSet<>();
     public final Set<DBWNetworkProfile> updatedProfiles = new LinkedHashSet<>();
     public final Set<DBWNetworkProfile> removedProfiles = new LinkedHashSet<>();
+    // By storage ID: the connections that can't be read, and the content of the file they are in
+    final Map<String, List<DamagedConnection>> damagedConnections = new HashMap<>();
+    final Map<String, String> damagedContents = new HashMap<>();
 }

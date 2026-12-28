@@ -45,6 +45,9 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,6 +65,7 @@ import java.util.Objects;
  *
  * 변경 이력:
  * - 2026-12-26 최초 작성 (작업 740, docs/chromite/company-policy.md "회사가 주는 연결")
+ * - 2026-12-29 사용자의 몫을 읽지 못하면 다음 저장이 덮어쓰기 전에 옆에 남김 (작업 1203, docs/chromite/connection-files.md)
  */
 final class CompanyPolicyConnections extends DataSourceConfigurationManagerNIO {
 
@@ -121,6 +125,7 @@ final class CompanyPolicyConnections extends DataSourceConfigurationManagerNIO {
     @NotNull
     private final Map<String, DBPCompanyPolicy.ConnectionOptions> connections;
     private final Storage storage = new Storage();
+    private boolean userPartDamaged;
 
     private CompanyPolicyConnections(@NotNull DBPProject project, @NotNull DBPCompanyPolicy policy) {
         super(project);
@@ -224,17 +229,32 @@ final class CompanyPolicyConnections extends DataSourceConfigurationManagerNIO {
         try (InputStream stream = super.readConfiguration(FILE_NAME, null)) {
             if (stream != null) {
                 try (Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-                    return JSONUtils.parseMap(GSON, reader);
+                    Map<String, Object> userPart = JSONUtils.parseMap(GSON, reader);
+                    if (!isMapOfMaps(userPart.get(KEY_CONNECTIONS)) || !isMapOfMaps(userPart.get(KEY_VIRTUAL_MODELS))) {
+                        throw new JsonParseException("Not a file of connections");
+                    }
+                    userPartDamaged = false;
+                    return userPart;
                 }
             }
         } catch (JsonParseException e) {
-            // The connections themselves do not depend on it
+            // The connections themselves do not depend on it. The next save writes a new one and keeps this one beside it
+            userPartDamaged = true;
             log.error("Can't read " + FILE_NAME, e);
         }
         return new LinkedHashMap<>();
     }
 
+    private static boolean isMapOfMaps(@Nullable Object value) {
+        return value == null || value instanceof Map<?, ?> map && map.values().stream().allMatch(Map.class::isInstance);
+    }
+
     private void writeUserPart(@NotNull Map<String, Object> userPart) throws IOException {
+        Path file = project.getMetadataFolder(false).resolve(FILE_NAME);
+        if (userPartDamaged && Files.exists(file)) {
+            Files.copy(file, file.resolveSibling(FILE_NAME + ".damaged"), StandardCopyOption.REPLACE_EXISTING); //$NON-NLS-1$
+        }
+        userPartDamaged = false;
         userPart.values().removeIf(value -> value instanceof Map<?, ?> map && map.isEmpty());
         super.writeConfiguration(FILE_NAME, userPart.isEmpty() ? null : GSON.toJson(userPart).getBytes(StandardCharsets.UTF_8));
     }
