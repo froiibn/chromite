@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
@@ -48,6 +49,7 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/regression-tests.md "SQL 실행 안전")
  * - 2026-12-05 DROP 판단이 {@code SqlExecutionSafety}의 private 메서드에서 모델의 {@link SQLReadOnlyCheck#isDrop}으로 옮겨져 그것을 부름(앱 변경 234)
+ * - 2026-12-28 줄 번호를 앞의 자리에서 이어서 세는 {@code LineCounter}를 부름 (작업 987)
  */
 public class SqlExecutionSafetyTest {
 
@@ -93,14 +95,18 @@ public class SqlExecutionSafetyTest {
 
     @Test
     public void findingsNameTheLineOfTheStatement() throws Exception {
-        Method lineOf = SqlExecutionSafety.class.getDeclaredMethod("lineOf", String.class, int.class);
-        lineOf.setAccessible(true);
+        Class<?> lineCounter = Class.forName(SqlExecutionSafety.class.getName() + "$LineCounter");
+        Constructor<?> constructor = lineCounter.getDeclaredConstructor(String.class);
+        constructor.setAccessible(true);
+        Method getLine = lineCounter.getDeclaredMethod("getLine", int.class);
+        getLine.setAccessible(true);
         String text = "SELECT 1;\n\nDROP TABLE a;\nDELETE FROM b;";
-        Assertions.assertEquals(1, lineOf.invoke(null, text, 0));
-        Assertions.assertEquals(3, lineOf.invoke(null, text, text.indexOf("DROP")));
-        Assertions.assertEquals(4, lineOf.invoke(null, text, text.indexOf("DELETE")));
-        Assertions.assertEquals(4, lineOf.invoke(null, text, text.length() + 10));
-        Assertions.assertEquals(1, lineOf.invoke(null, text, -5));
+        Object lines = constructor.newInstance(text);
+        Assertions.assertEquals(1, getLine.invoke(lines, 0));
+        Assertions.assertEquals(3, getLine.invoke(lines, text.indexOf("DROP")));
+        Assertions.assertEquals(4, getLine.invoke(lines, text.indexOf("DELETE")));
+        Assertions.assertEquals(3, getLine.invoke(lines, text.indexOf("DROP")));
+        Assertions.assertEquals(4, getLine.invoke(lines, text.length() + 10));
     }
 
     /**

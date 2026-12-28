@@ -2431,7 +2431,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 | `DO $$ … $$`, `DO '…'`(plpgsql) | PostgreSQL | 묻지 않음 | 물음 |
 | `CREATE`·`ALTER` `PROCEDURE`·`FUNCTION`·`TRIGGER`의 본문 | 모두 | 묻지 않음 | 같음(실행해도 행이 바뀌지 않는다) |
 
-- **질문은 실행마다 하나다.** 문장마다 한 줄이고, 줄 번호는 그 문장이 있는 줄이다. 같은 문장이 두 번 나오지 않는다.
+- **질문은 실행마다 하나다.** 문장마다 한 줄이고, 줄 번호는 그 문장이 있는 줄이다. 같은 문장이 두 번 나오지 않는다. 줄은 앞의 문장에서 이어서 센다(`LineCounter`): 물을 문장이 수만 개인
+  스크립트에서 매번 처음부터 세면 시간이 문장 수의 제곱으로 는다.
 - **T-SQL은 예약된 낱말로 자른다.** 괄호, 이름, 문자열, 주석 밖의 예약된 낱말이 문장의 머리다. 파서는 이어 쓴 글을 읽지 못하고, 긴 스크립트에서도 글자를 한 번만 훑어야 한다.
   머리가 아닌 자리는 뺀다: `UPDATE STATISTICS`, `IF UPDATE(열)`, `FOR UPDATE`, `ON DELETE CASCADE`, MERGE의 `THEN DELETE`, `GRANT DELETE ON`, `ALTER TABLE … DROP COLUMN`.
 - **세션에만 있는 개체는 묻지 않는다.** 블록 안이나 첫 문장 뒤에서 `#t`, `@t`만 지우거나 바꾸는 문장은 묻지 않는다(`IF OBJECT_ID('tempdb..#x') IS NOT NULL DROP TABLE #x`).
