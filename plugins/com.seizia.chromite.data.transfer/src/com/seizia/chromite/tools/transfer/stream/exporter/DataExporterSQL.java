@@ -30,7 +30,6 @@ import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQueryContainer;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.parser.SQLIdentifierDetector;
-import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.tools.transfer.DTConstants;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.stream.IAppendableDataExporter;
@@ -55,12 +54,17 @@ import java.util.Map;
  * 쓰지 않는다. 결과 메타데이터가 자동 생성으로 알리지 않는 열(Oracle 가상 열)도 빠져야 파일이 그대로 실행된다. 옵션을 켜면 사용자가 그 값을
  * 원하는 것(IDENTITY_INSERT, OVERRIDING SYSTEM VALUE를 더하는 이전 등)이므로 전처럼 모두 쓴다. 여기서 빼면 내보내기에서 값이 사라진다.
  * SQL 생성 메뉴는 실행할 글을 만들므로 그런 열을 늘 뺀다(그쪽 옵션은 "빼기"다).
+ * 원본의 방언이 여러 행을 INSERT ALL로 넣는다고 하면(Oracle) 문장당 행 수를 따르지 않고 행마다 문장 하나를 쓴다. INSERT ALL을 대신 쓰지 않는 것은
+ * 그 문장의 모든 행이 시퀀스 값 하나를 함께 써서, 뺀 identity 키가 겹치기 때문이다(ORA-00001). 아무 말도 하지 않는 방언에는 설정을 따른다: 받는 DB도 있고,
+ * 행마다 문장 하나면 문장마다 작업이나 새 버전을 만드는 DB(Hive, Doris)에서 파일이 끝까지 실행되지 않을 수 있다.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: 옵션이 꺼져 있으면 데이터베이스가 만드는 열도 뺌. 결과 메타데이터가 Oracle 가상 열을 자동 생성으로 알리지 않아 기본
  *   설정의 내보내기가 ORA-54013으로 실패했다. 옵션을 켜면 전과 같음 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
  * - 2026-12-27 Chromite: LOB 값을 쓰다 난 오류를 로그로만 남기지 않고 내보내기의 오류로 냄. 값이 빠진 INSERT 문장이 성공한 파일에 남았다
  *   (작업 892, docs/chromite/swing-data-transfer.md "실패한 내보내기는 다 된 것처럼 보이지 않음")
+ * - 2026-12-28 Chromite: 여러 행을 INSERT ALL로 넣는 방언(Oracle)에는 행마다 INSERT 하나를 씀. 기본 설정의 파일이 실행되지 않았다
+ *   (작업 1065, docs/chromite/swing-data-transfer.md "SQL 내보내기의 문장당 행 수")
  * - 2026-12-28 Chromite: 쓰지 않는 열의 LOB 값도 놓음 (작업 1016, docs/chromite/model-fixes.md "내보내기가 LOB 값을 놓는 때")
  */
 public class DataExporterSQL extends StreamExporterAbstract implements IAppendableDataExporter {
@@ -160,13 +164,6 @@ public class DataExporterSQL extends StreamExporterAbstract implements IAppendab
         rowDelimiter = GeneralUtils.getDefaultLineSeparator();
         dialect = SQLUtils.getDialectFromObject(site.getSource());
 
-        if (properties.containsKey(DBSDataManipulator.OPTION_USE_CURRENT_DIALECT_SETTINGS)) {
-            boolean useDBDefaultValueMode = CommonUtils.toBoolean(properties.get(DBSDataManipulator.OPTION_USE_CURRENT_DIALECT_SETTINGS));
-            if (useDBDefaultValueMode && getDefaultMultiValueInsertMode() != SQLDialect.MultiValueInsertMode.GROUP_ROWS) {
-                rowsInStatement = 1;
-            }
-        }
-
         String keywordCase = CommonUtils.toString(properties.get(PROP_KEYWORD_CASE));
         if (keywordCase.equals(CASE_LOWER)) {
             identifierCase = DBPIdentifierCase.LOWER;
@@ -184,6 +181,12 @@ public class DataExporterSQL extends StreamExporterAbstract implements IAppendab
         }
 
         insertKeyword = InsertKeyword.fromValue(CommonUtils.toString(properties.get(PROP_UPSERT)));
+        if (insertKeyword == InsertKeyword.INSERT && dialect.getDefaultMultiValueInsertMode() == SQLDialect.MultiValueInsertMode.INSERT_ALL) {
+            // The source's database takes several rows another way than after VALUES. A dialect that says nothing
+            // (NOT_SUPPORTED) may take them. The other keywords are chosen for the database that reads the file, which may be
+            // another one
+            rowsInStatement = 1;
+        }
         onConflictExpression = CommonUtils.toString(properties.get(PROP_ON_CONFLICT));
     }
 
@@ -464,13 +467,4 @@ public class DataExporterSQL extends StreamExporterAbstract implements IAppendab
     public boolean shouldTruncateOutputFileBeforeExport() {
         return false;
     }
-    
-    private SQLDialect.MultiValueInsertMode getDefaultMultiValueInsertMode() {
-        SQLDialect.MultiValueInsertMode insertMode = SQLDialect.MultiValueInsertMode.NOT_SUPPORTED;
-        if (dialect != null && rowsInStatement != 1) {
-            insertMode = dialect.getDefaultMultiValueInsertMode();
-        }
-        return insertMode;
-    }
-
 }

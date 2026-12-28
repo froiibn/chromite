@@ -394,8 +394,8 @@ Oracle의 글자 리터럴 하나는 4,000**바이트**까지다(ORA-01704). `XM
 
 - 바이트는 DB의 문자 집합으로 센다. 앱은 어느 문자 집합에서도 모자라지 않게 가장 큰 수로 센다(한글 3, 그림 문자 6). 두 단위로 된 글자를 조각 사이에서 자르지 않는다.
 - 나누는 일은 `OracleCLOBValueHandler` 한 곳이 한다. SQL 생성과 복사는 `getValueLiteral`, 내보내기는 `writeStreamValue`로 온다.
-- **남은 점.** SQL 내보내기의 기본은 INSERT 하나에 10행이다. 여러 행의 `VALUES`는 Oracle 23ai부터 되지만, `XMLTYPE` 열이 있으면 26ai도 거절한다(ORA-01465, ORA-12899. `XMLTYPE(…)`, `XMLPARSE(…)`, 보통 글자 모두).
-  서버의 한계라 값을 다르게 써서 풀 수 없다. "문장당 행 수"를 1로 하거나 INSERT 키워드를 `INSERT ALL`로 고르면 그대로 실행된다.
+- 여러 행의 `VALUES`는 Oracle 23ai부터 되지만, `XMLTYPE` 열이 있으면 26ai도 거절한다(ORA-01465, ORA-12899. `XMLTYPE(…)`, `XMLPARSE(…)`, 보통 글자 모두). 값을 다르게 써서 풀 수 없어서 SQL 내보내기는 Oracle에
+  행마다 INSERT 하나를 쓴다(작업 1065, [swing-data-transfer.md](swing-data-transfer.md) "SQL 내보내기의 문장당 행 수").
 
 ## upstream 대비 변경점
 
