@@ -45,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
+import java.util.function.Consumer;
 
 /**
  * SQLScriptProcessor
@@ -93,6 +94,8 @@ import java.util.StringJoiner;
  *   문장이 실패해도 그 뒤 문장이 실행됐다. {@code GO n}이 되풀이하는 문장은 매개변수 값을 넣기 전에 원래 글로 되돌림
  *   (작업 963, docs/chromite/swing-database-tasks.md "SQL Server 스크립트의 배치")
  * - 2026-12-28 글이 있는데 문장을 찾지 못한 포함한 파일은 실패 (작업 978, 같은 문서 "문장을 찾지 못한 스크립트")
+ * - 2026-12-28 통째로 보낸 배치({@link SQLScriptBatches.WholeBatch})는 로그에 그렇다고 쓰고, 문장마다의 행 수와 오류를 순서대로 씀. 오류 뒤의
+ *   문장이 실행되었을 수 있어서다. 가져온 행 수는 결과 집합 여럿의 합이다. 전에는 마지막 것만 셌다 (작업 970, 같은 문서 "변수를 선언한 배치")
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -375,7 +378,7 @@ public class SQLScriptProcessor {
             scriptContext = includedScript.getScriptContext();
             includedSource = new IncludedSource(includedScript, null);
             try {
-                // The command splits its file for the query window: whole batches, which an error does not stop
+                // The command splits its file for the query window: whole batches, also those that need not be
                 List<SQLScriptElement> elements = SQLReadOnlyCheck.isTransactSql(session.getDataSource().getSQLDialect())
                     ? SQLScriptBatches.extractTaskQueries(session.getDataSource(), includedScript.getText())
                     : includedScript.getScriptElements();
@@ -435,6 +438,9 @@ public class SQLScriptProcessor {
                 }
                 scriptContext.clearStatementContext();
             }
+            if (lastError != null && sqlQuery instanceof SQLScriptBatches.WholeBatch && !session.getProgressMonitor().isCanceled()) {
+                log.warn(STAT_LOG_PREFIX + "The batch was sent as one: its statements after an error may have run");
+            }
         }
 
         return lastError == null || errorHandling == SQLScriptErrorHandling.IGNORE;
@@ -493,16 +499,25 @@ public class SQLScriptProcessor {
             maxRows
         );
         DBExecUtils.setStatementFetchSize(statement, 0, maxRows, fetchSize);
+        boolean wholeBatch = sqlQuery instanceof SQLScriptBatches.WholeBatch;
+        Consumer<Throwable> addError = error -> {
+            statementErrors.add(error);
+            if (wholeBatch) {
+                // Its place among the row counts. Only the message: the error itself is logged when the results are read
+                log.debug(STAT_LOG_PREFIX + "Failed: " + error.getMessage());
+            }
+        };
 
         // Execute statement
         try {
-            log.debug(STAT_LOG_PREFIX + "Execute query\n" + sqlQuery.getText());
+            log.debug(STAT_LOG_PREFIX + (wholeBatch ? "Execute batch as one, because it declares a variable\n" : "Execute query\n")
+                + sqlQuery.getText());
             boolean hasResultSet;
             try {
                 hasResultSet = statement.executeStatement();
             } catch (DBCException e) {
                 // The first statement of a batch failed and the later ones may still have run (SQL Server)
-                hasResultSet = SQLBatchErrors.resumeAfterExecuteError(session, statement, e, statementErrors::add);
+                hasResultSet = SQLBatchErrors.resumeAfterExecuteError(session, statement, e, addError);
             }
 
             statistics.addExecuteTime(System.currentTimeMillis() - startTime);
@@ -525,7 +540,7 @@ public class SQLScriptProcessor {
                                 if (!SQLBatchErrors.canReadPast(session, e)) {
                                     throw e;
                                 }
-                                statementErrors.add(e);
+                                addError.accept(e);
                             }
                         }
                     }
@@ -535,6 +550,9 @@ public class SQLScriptProcessor {
                         updateCount = statement.getUpdateRowCount();
                         if (updateCount >= 0) {
                             statistics.addRowsUpdated(updateCount);
+                            if (wholeBatch) {
+                                log.debug(STAT_LOG_PREFIX + "Updated " + updateCount + " row(s)");
+                            }
                         }
                     } catch (DBCException e) {
                         // In some cases we can't read update count
@@ -550,7 +568,7 @@ public class SQLScriptProcessor {
 
                 if (session.getDataSource().getInfo().supportsMultipleResults()) {
                     // An error of a later statement of the batch fails the query; the results after it are still read
-                    hasResultSet = SQLBatchErrors.nextResults(session, statement, statementErrors::add);
+                    hasResultSet = SQLBatchErrors.nextResults(session, statement, addError);
                     updateCount = hasResultSet ? -1 : 0;
                 } else {
                     break;
@@ -610,7 +628,8 @@ public class SQLScriptProcessor {
             statistics.addFetchTime(System.currentTimeMillis() - fetchStartTime);
         }
 
-        statistics.setRowsFetched(fetchProgress.getRowCount());
+        // A batch may have several result sets
+        statistics.setRowsFetched(Math.max(0, statistics.getRowsFetched()) + fetchProgress.getRowCount());
         monitor.subTask(fetchProgress.getRowCount() + " rows fetched");
 
         return true;
