@@ -26,6 +26,7 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (docs/chromite/query-designer.md)
+ * - 2026-12-29 쿼리 창의 문장 열기와 적용 (docs/chromite/query-designer.md "쿼리 창의 문장")
  */
 public class QueryDesignerMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.QueryDesignerMessages"; //$NON-NLS-1$
@@ -64,6 +65,16 @@ public class QueryDesignerMessages extends NLS {
     public static String qd_sort_descending;
     public static String qd_group;
     public static String qd_end_value;
+    public static String qd_apply;
+    public static String qd_apply_tip;
+    public static String qd_refused;
+    public static String qd_column_of_several_tables;
+    public static String qd_apply_closed;
+    public static String qd_apply_other_connection;
+    public static String qd_apply_other_database;
+    public static String qd_apply_running;
+    public static String qd_apply_read_only;
+    public static String qd_apply_changed;
 
     static {
         // initialize resource bundle

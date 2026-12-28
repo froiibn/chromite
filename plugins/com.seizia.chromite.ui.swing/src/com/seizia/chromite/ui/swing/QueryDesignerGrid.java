@@ -49,6 +49,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (docs/chromite/query-designer.md "열 표")
+ * - 2026-12-29 읽은 문장의 식과 조건 줄: 통째로 보이고 고치지 않음 (docs/chromite/query-designer.md "쿼리 창의 문장")
  */
 final class QueryDesignerGrid extends JTable {
 
@@ -125,20 +126,22 @@ final class QueryDesignerGrid extends JTable {
         removeAction.putValue(Action.ACCELERATOR_KEY, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0));
         getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "remove"); //$NON-NLS-1$
         getActionMap().put("remove", removeAction); //$NON-NLS-1$
-        JPopupMenu menu = new JPopupMenu() {
-            @Override
-            public void show(Component invoker, int x, int y) {
-                if (getSelectedRowCount() > 0) {
-                    super.show(invoker, x, y);
-                }
-            }
-        };
-        menu.add(new AbstractAction(QueryDesignerMessages.qd_add_again) {
+        Action addAgainAction = new AbstractAction(QueryDesignerMessages.qd_add_again) {
             @Override
             public void actionPerformed(ActionEvent e) {
                 change(() -> getSelectedLines().forEach(model::addAgain));
             }
-        });
+        };
+        JPopupMenu menu = new JPopupMenu() {
+            @Override
+            public void show(Component invoker, int x, int y) {
+                if (getSelectedRowCount() > 0) {
+                    addAgainAction.setEnabled(getSelectedLines().stream().noneMatch(QueryDesignerModel.Line::isExpression));
+                    super.show(invoker, x, y);
+                }
+            }
+        };
+        menu.add(addAgainAction);
         menu.add(removeAction);
         setComponentPopupMenu(menu);
     }
@@ -222,7 +225,8 @@ final class QueryDesignerGrid extends JTable {
 
     @Override
     public TableCellRenderer getCellRenderer(int row, int column) {
-        return column == Column.OUTPUT.ordinal() ? getDefaultRenderer(Boolean.class) : new TextRenderer();
+        return column == Column.OUTPUT.ordinal() && !model.getLines().get(row).isCondition()
+            ? getDefaultRenderer(Boolean.class) : new TextRenderer();
     }
 
     @Override
@@ -304,11 +308,11 @@ final class QueryDesignerGrid extends JTable {
             return switch (Column.values()[column]) {
                 case NAME -> model.getName(line);
                 case LABEL -> line.getLabel();
-                case OUTPUT -> line.isOutput();
+                case OUTPUT -> line.isCondition() ? null : line.isOutput();
                 case SORT -> line.getSort();
                 case SORT_POSITION -> line.getSort() != null ? model.getSortPosition(line) : null;
                 case GROUP -> model.getGroup(line);
-                case OPERATOR -> line.getOperator();
+                case OPERATOR -> line.isCondition() ? model.getClause(line) : line.getOperator();
                 case VALUE -> getArguments(line) > 0 ? line.getValue() : ""; //$NON-NLS-1$
                 case END_VALUE -> getArguments(line) > 1 ? line.getEndValue() : ""; //$NON-NLS-1$
             };
@@ -320,10 +324,11 @@ final class QueryDesignerGrid extends JTable {
             return switch (Column.values()[column]) {
                 case NAME -> false;
                 case LABEL -> line.isOutput();
+                case OUTPUT, SORT -> !line.isCondition();
                 case SORT_POSITION -> line.getSort() != null;
+                case GROUP, OPERATOR -> !line.isExpression();
                 case VALUE -> getArguments(line) > 0;
                 case END_VALUE -> getArguments(line) > 1;
-                default -> true;
             };
         }
 
@@ -356,7 +361,10 @@ final class QueryDesignerGrid extends JTable {
             QueryDesignerModel.Line line = model.getLines().get(row);
             String color = null;
             String toolTip = getText();
-            if (column >= Column.OPERATOR.ordinal() && line.getOperator() != null && isCellEditable(row, column)) {
+            if (column == Column.NAME.ordinal() && line.isExpression() && line.getError() != null) {
+                color = "Chromite.status.error"; //$NON-NLS-1$
+                toolTip = line.getError();
+            } else if (column >= Column.OPERATOR.ordinal() && line.getOperator() != null && isCellEditable(row, column)) {
                 List<SQLSelectBuilder.LostRows> lostRows = model.getLostRows(line);
                 if (line.getError() != null) {
                     color = "Chromite.status.error"; //$NON-NLS-1$
