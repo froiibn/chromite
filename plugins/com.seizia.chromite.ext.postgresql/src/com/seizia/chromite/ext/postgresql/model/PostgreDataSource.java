@@ -26,6 +26,8 @@ import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreDataSourceProvider;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
+import com.seizia.chromite.ext.postgresql.model.data.PostgreArrayValueHandler;
+import com.seizia.chromite.ext.postgresql.model.data.PostgreStructValueHandler;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerType;
 import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreJdbcFactory;
@@ -39,12 +41,15 @@ import com.seizia.chromite.model.admin.sessions.DBAServerSessionManager;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.connection.DBPDriverConfigurationType;
+import com.seizia.chromite.model.data.DBDCollection;
+import com.seizia.chromite.model.data.DBDComplexValue;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.exec.jdbc.*;
 import com.seizia.chromite.model.exec.output.DBCServerOutputReader;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlanner;
 import com.seizia.chromite.model.impl.jdbc.*;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectLookupCache;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeStatic;
 import com.seizia.chromite.model.impl.net.SSLHandlerTrustStoreImpl;
 import com.seizia.chromite.model.impl.sql.QueryTransformerLimit;
 import com.seizia.chromite.model.meta.ForTest;
@@ -96,6 +101,8 @@ import java.util.regex.Pattern;
  * - 2026-12-26 {@link #getResultReading}: 커서로 읽는 결과만 취소를 미룬다 (작업 746, docs/chromite/transactions.md
  *   "다른 세션이 결과를 읽는 동안")
  * - 2026-12-28 직접 친 EXPLAIN의 결과에서 계획을 읽는 어댑터({@link PostgreExplainResultReader}) (작업 1130)
+ * - 2026-12-29 {@link #getServerText}: 글자 열에 넣는 배열과 복합 값의 글 (작업 1199, docs/chromite/swing-data-transfer.md
+ *   "글자 열에 넣는 배열과 복합 값")
  */
 public class PostgreDataSource extends JDBCDataSource implements DBSInstanceContainer, DBPAdaptable,
     DBPObjectStatisticsCollector {
@@ -1098,6 +1105,17 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
     @Override
     protected JDBCFactory createJdbcFactory() {
         return new PostgreJdbcFactory();
+    }
+
+    @Nullable
+    @Override
+    public String getServerText(@NotNull DBDComplexValue value) throws DBCException {
+        if (value instanceof DBDCollection collection && collection.getComponentType() instanceof PostgreDataType elementType) {
+            return PostgreArrayValueHandler.getServerText(elementType, PostgreArrayValueHandler.INSTANCE, collection);
+        }
+        // A record without a type of its own keeps the server's text
+        return value instanceof JDBCCompositeStatic composite
+            ? PostgreArrayValueHandler.getServerText(composite.getDataType(), PostgreStructValueHandler.INSTANCE, composite) : null;
     }
 
     @NotNull

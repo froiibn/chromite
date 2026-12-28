@@ -20,6 +20,9 @@ package com.seizia.chromite.model.impl.jdbc.data.handlers;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBValueFormatting;
+import com.seizia.chromite.model.data.DBDCollection;
+import com.seizia.chromite.model.data.DBDComplexValue;
+import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCResultSet;
@@ -30,7 +33,9 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.BaseValueHandler;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.messages.ModelMessages;
+import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 
 import java.math.BigDecimal;
@@ -43,6 +48,8 @@ import java.sql.SQLException;
  * - 2026-12-28 Chromite: 글자로 저장할 값의 글자를 정하는 {@link #getTextForm}. 글자로 나타낼 수 없는 값은 Java 객체 이름이 저장되었다
  *   (작업 980, docs/chromite/swing-data-transfer.md "기하 값")
  * - 2026-12-28 Chromite: 소수의 글자에 지수를 쓰지 않음(1E+10) (작업 992, 같은 문서 "이진 열과 CLOB에 넣는 수")
+ * - 2026-12-29 Chromite: 배열과 복합 값은 원본 DB의 글({@link JDBCDataSource#getServerText}). 앱의 글 {@code {'a','b'}}가 저장되었다
+ *   (작업 1199, 같은 문서 "글자 열에 넣는 배열과 복합 값")
  */
 public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
 
@@ -89,6 +96,17 @@ public abstract class JDBCAbstractValueHandler extends BaseValueHandler {
      */
     @NotNull
     protected static String getTextForm(@NotNull Object value, @NotNull DBSTypedObject type) throws DBCException {
+        if (value instanceof DBDComplexValue complex) {
+            // Of the database the value comes from, which may be another one than the column's
+            DBSDataType valueType = complex instanceof DBDCollection collection ? collection.getComponentType()
+                : complex instanceof DBDComposite composite ? composite.getDataType() : null;
+            if (valueType != null && valueType.getDataSource() instanceof JDBCDataSource dataSource) {
+                String serverText = dataSource.getServerText(complex);
+                if (serverText != null) {
+                    return serverText;
+                }
+            }
+        }
         // A decimal as its digits, without an exponent
         String text = value instanceof BigDecimal number ? number.toPlainString() : DateTimeDataFormatter.toText(value);
         Object rawValue = value instanceof DBDValue wrapped ? wrapped.getRawValue() : null;

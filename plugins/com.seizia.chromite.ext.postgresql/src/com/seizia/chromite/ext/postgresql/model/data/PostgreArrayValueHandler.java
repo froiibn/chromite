@@ -74,6 +74,8 @@ import java.util.StringJoiner;
  *   composites. A money element is quoted: {"$1,234.56"} became two elements. Dates and times in the SQL text have no quotes of
  *   their own. An array whose first number is not 1 ({@link PostgreBoundedCollection}) was one element of text[] with the whole
  *   text of the array. {@link #getServerText} for COPY (task 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
+ * - 2026-12-29 Chromite: true and false are t and f in the server's text and the SQL text, as the server writes them (task 1199,
+ *   the same document, "글자 열에 넣는 배열과 복합 값").
  */
 public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
     public static final PostgreArrayValueHandler INSTANCE = new PostgreArrayValueHandler();
@@ -273,6 +275,10 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
     ) {
         if (format != DBDDisplayFormat.UI && handler instanceof PostgreDateTimeValueHandler dateTimeHandler) {
             return dateTimeHandler.getServerText(type, value);
+        }
+        if (format == DBDDisplayFormat.NATIVE && value instanceof Boolean flag) {
+            // The server reads other words too, but a text column gets this text, and the server's own has these
+            return flag ? "t" : "f"; //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (value instanceof DBDContent content) {
             try {

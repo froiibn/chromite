@@ -82,7 +82,7 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  * and the parameter of a saved row all use it, so a saved row holds what the generated SQL would write. The grid text (UI)
  * and the edit text (EDIT) are quoted the same way, each attribute in the text {@link PostgreArrayValueHandler#getElementText}
  * gives: in the grid the text it is edited with, in the edit text the server's text, which is read back to the same
- * attribute values when one attribute is changed. The edit text also quotes a line break, as the server's text does.
+ * attribute values when one attribute is changed.
  * Composite text is split into attributes by the server's record rules ({@link PostgreValueParser#parseRecordFields}),
  * which keep every character of a member, CR included.
  *
@@ -112,6 +112,8 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  *   same session meanwhile was undone with a failed lookup (task 799, docs/chromite/transactions.md).
  * - 2026-12-28 Chromite: a composite of another kind (as a ClickHouse tuple) is refused. No parameter was set for it, so a batch
  *   stored the value of the row before (task 947, docs/chromite/swing-data-transfer.md "읽지 못한 값이 앞 행의 값이 되던 것").
+ * - 2026-12-29 Chromite: a member with white space is quoted in every format, as the server's text has it: {@code (5,"b c")}
+ *   (task 1199, docs/chromite/swing-data-transfer.md "글자 열에 넣는 배열과 복합 값").
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -461,11 +463,8 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         // every fraction digit of a time
         final String string = PostgreArrayValueHandler.getElementText(type, handler, value, format);
 
-        // Every text is quoted as the server quotes it, or a comma in a member reads as the separator between members.
-        // The edit text quotes a line break as the server's text does, so it shows inside the member's quotes. Both
-        // forms read back the same (the server and PostgreValueParser.parseRecordFields keep an unquoted line break), so
-        // the SQL text does not quote it
-        if (isQuotingRequired(string) || (format == DBDDisplayFormat.EDIT && (string.indexOf('\n') >= 0 || string.indexOf('\r') >= 0))) {
+        // Every text is quoted as the server quotes it, or a comma in a member reads as the separator between members
+        if (isQuotingRequired(string)) {
             // Inside quotes a backslash escapes the next character: doubled as the server writes it, or it is lost
             return '"' + string.replace("\\", "\\\\").replace("\"", "\"\"") + '"';
         }
@@ -488,6 +487,13 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
                 case '"':
                 case ',':
                 case '\\':
+                // White space needs no quotes to be read back, but a text column gets this text, and the server's has them
+                case ' ':
+                case '\t':
+                case '\n':
+                case '\u000B':
+                case '\f':
+                case '\r':
                     return true;
                 default:
                     break;
