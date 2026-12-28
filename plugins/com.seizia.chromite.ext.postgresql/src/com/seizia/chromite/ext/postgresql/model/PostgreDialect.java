@@ -119,6 +119,9 @@ import java.util.*;
  *   것처럼 보이는 이름").
  * - 2026-12-28 Chromite: {@link #escapeScriptValue} quotes the bits of a domain like those of its base type; they were a number,
  *   which the server refuses (task 1063, docs/chromite/swing-data-transfer.md "PostgreSQL 값의 글").
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: types only the source has no longer change their values without a
+ *   message: Oracle ROWID was oid and its values NULL, SQL Server money was rounded to the two decimals of money, H2 CLOB was
+ *   bytea (task 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1612,6 +1615,19 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
             // A one-bit BIT (SQL Server bit, MySQL BIT(1)) is a true/false value; the name search found PostgreSQL bit,
             // which is a bit string
             localDataType = PostgreConstants.TYPE_BOOLEAN;
+        }
+        if (localDataType == null && !(sourceDialect instanceof PostgreDialect)) {
+            String moneyModifiers = DBStructUtils.getMoneyModifiers(sourceTypedObject);
+            Integer textLength = DBStructUtils.getForeignTextLength(sourceTypedObject, targetTypeProvider);
+            if (moneyModifiers != null) {
+                localDataType = TYPE_NUMERIC;
+                dataTypeModifies = moneyModifiers.substring(1, moneyModifiers.length() - 1);
+            } else if (textLength != null && textLength > 0) {
+                localDataType = PostgreConstants.TYPE_VARCHAR;
+                dataTypeModifies = String.valueOf(textLength);
+            } else if (textLength != null || sourceTypedObject.getTypeID() == Types.CLOB) {
+                localDataType = PostgreConstants.TYPE_TEXT;
+            }
         }
         if (localDataType == null && DBStructUtils.isTimestamp(sourceTypedObject)) {
             // Oracle DATE (has a time part) and SQL Server datetimeoffset are not known by name

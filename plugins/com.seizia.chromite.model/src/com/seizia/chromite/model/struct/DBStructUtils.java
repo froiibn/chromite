@@ -108,10 +108,17 @@ import java.util.stream.Stream;
  * - 2026-12-28 Chromite: {@link #mapTargetDataType} gives a varying text no type that pads it (SQLite CHAR(5), which pads
  *   nothing; VARCHAR(5) in H2 became CHARACTER(5)), and one longer than the target's limit the text type instead of the limit
  *   (task 1060, docs/chromite/sqlite-text-length.md).
+ * - 2026-12-28 Chromite: {@link #getForeignTextLength} and {@link #getMoneyModifiers} for the type converters of the dialects: the
+ *   types that only the source has became numbers, dates, oid or rounded columns, and the values changed without a message.
+ *   An unsigned BIGINT takes the target's bigint, which refuses what it can't hold; the name search found PostgreSQL's int4,
+ *   which refused everything over 2147483647 (task 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
  */
 public final class DBStructUtils {
 
     private static final Log log = Log.getLog(DBStructUtils.class);
+
+    // PostgreSQL's money doesn't tell its decimals (0 to 4 in the locales); all its digits together are 19 at most
+    private static final String MONEY_MODIFIERS_ANY_SCALE = "(23,4)";
 
     // Value range ranks of integer and floating point types. A larger rank holds every value of a smaller one
     // within the same group (integers below FLOAT_RANK_BASE, floating point types above it).
@@ -960,8 +967,8 @@ public final class DBStructUtils {
         };
         if (rank != RANK_NONE && rank < FLOAT_RANK_BASE
             && CommonUtils.notEmpty(fullTypeName).toLowerCase(Locale.ENGLISH).contains(UNSIGNED_MODIFIER)) {
-            // An unsigned integer needs the next signed type (MySQL INT UNSIGNED holds 4294967295)
-            rank++;
+            // An unsigned integer needs the next signed type (MySQL INT UNSIGNED holds 4294967295). None is wider than BIGINT
+            rank = Math.min(rank + 1, RANK_BIGINT);
         }
         return rank;
     }
@@ -1051,6 +1058,62 @@ public final class DBStructUtils {
      */
     public static boolean isTimestamp(@NotNull DBSTypedObject type) {
         return type.getDataKind() == DBPDataKind.DATETIME && (type.getTypeID() == Types.TIMESTAMP || isTimestampWithTimeZone(type));
+    }
+
+    /**
+     * The length of the text column that holds every value of a type whose values other databases can only keep as text. The
+     * type converter of the target's dialect chooses the text type: here only the length is known.
+     *
+     * @return the most characters a value has, 0 if that isn't known (the target's type for texts of any length is needed),
+     *     null for a type that isn't one of these
+     */
+    @Nullable
+    public static Integer getForeignTextLength(@NotNull DBSTypedObject source, @Nullable DBPDataTypeProvider targetTypeProvider) {
+        String typeName = SQLUtils.stripColumnTypeModifiers(CommonUtils.notEmpty(source.getTypeName())).toLowerCase(Locale.ENGLISH);
+        switch (typeName) {
+            case "timetz", "time with time zone":
+                // 23:59:59.999999+15:59:59
+                return targetTypeProvider != null && targetTypeProvider.getLocalDataType(typeName) != null ? null : 24;
+            case "rowid":
+                return 18;
+            case "urowid", "tsvector", "tsquery":
+                return 0;
+            case "bit", "varbit":
+                if (source.getTypeID() == Types.BIT) {
+                    // A number in MySQL, a true or false value in SQL Server
+                    return null;
+                }
+                // PostgreSQL: a string of 0 and 1
+                long length = source.getMaxLength();
+                return length > 0 && length < Integer.MAX_VALUE ? (int) length : 0;
+        }
+        return switch (source.getDataKind()) {
+            case ARRAY, STRUCT -> 0;
+            default -> null;
+        };
+    }
+
+    /**
+     * Precision and scale, in parentheses, of the decimal column that holds every value of a money type, null for another type.
+     * The types of the same name differ: SQL Server's has four decimals, PostgreSQL's as many as the server's lc_monetary says.
+     */
+    @Nullable
+    public static String getMoneyModifiers(@NotNull DBSTypedObject source) {
+        String typeName = CommonUtils.notEmpty(source.getTypeName()).toLowerCase(Locale.ENGLISH);
+        if (!typeName.equals("money") && !typeName.equals("smallmoney")) {
+            return null;
+        }
+        int precision = CommonUtils.toInt(source.getPrecision());
+        return precision > 0 ? "(" + precision + "," + CommonUtils.toInt(source.getScale()) + ")" : MONEY_MODIFIERS_ANY_SCALE;
+    }
+
+    /**
+     * Whether the values of a character type that the driver reports as fixed differ in length: MySQL reports ENUM and SET as
+     * CHAR. A type that pads would add spaces to them.
+     */
+    public static boolean isEnumOrSet(@NotNull DBSTypedObject type) {
+        String typeName = SQLUtils.stripColumnTypeModifiers(CommonUtils.notEmpty(type.getTypeName())).toLowerCase(Locale.ENGLISH);
+        return type.getDataKind() == DBPDataKind.STRING && (typeName.equals("enum") || typeName.equals("set"));
     }
 
     /**

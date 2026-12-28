@@ -118,6 +118,9 @@ import java.util.regex.Pattern;
  *   인덱스의 열만 길이대로, 나머지는 LONGTEXT로 만든다. 서버가 테이블을 만들지 않는다(작업 1060, docs/chromite/sqlite-text-length.md).
  * - 2026-12-28 Chromite: {@link #getSchemaExistQuery}: 이름을 패턴이 아니라 그대로 견준다(작업 1117, docs/chromite/model-fixes.md
  *   "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름").
+ * - 2026-12-28 Chromite: {@link #convertExternalDataType}: 다른 DB에만 있는 형식의 값이 말없이 바뀌지 않게 한다. Oracle RAW는 BINARY가 되어
+ *   뒤에 0이 붙고, XML은 LONGBLOB이 되어 끝이 잘리고, money는 FLOAT가 되어 반올림되고, 비트열과 timetz는 수와 날짜가 되고, TIME은 소수 초를
+ *   잃었다(작업 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -131,7 +134,11 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     private static final String TYPE_NAME_LONGTEXT = "LONGTEXT";
     private static final String TYPE_NAME_LONGBLOB = "LONGBLOB";
     private static final String TYPE_NAME_DATETIME_MICROS = "DATETIME(6)";
+    private static final String TYPE_NAME_TIME_MICROS = "TIME(6)";
     private static final String TYPE_NAME_SMALLINT = "SMALLINT";
+    private static final String TYPE_NAME_DECIMAL = "DECIMAL";
+    private static final String TYPE_NAME_VARCHAR = "VARCHAR";
+    private static final String TYPE_NAME_VARBINARY = "VARBINARY";
     // VARCHAR holds 65535 bytes, that is 16383 utf8mb4 characters; VARBINARY holds 65535 bytes
     private static final long MAX_VARCHAR_CHARACTERS = 16383;
     private static final long MAX_VARBINARY_LENGTH = 65535;
@@ -873,10 +880,21 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
                 return hasLocalDataType(targetTypeProvider, MySQLConstants.TYPE_JSON) ? TYPE_NAME_JSON : TYPE_NAME_LONGTEXT;
             case "clob":
             case "nclob":
+            case "xml":
+            case "xmltype":
+            case "sys.xmltype":
                 return TYPE_NAME_LONGTEXT;
             case "blob":
                 // Oracle reports the LOB locator length (4000) as the BLOB length
                 return TYPE_NAME_LONGBLOB;
+        }
+        String moneyModifiers = DBStructUtils.getMoneyModifiers(sourceTypedObject);
+        if (moneyModifiers != null) {
+            return TYPE_NAME_DECIMAL + moneyModifiers;
+        }
+        Integer textLength = DBStructUtils.getForeignTextLength(sourceTypedObject, targetTypeProvider);
+        if (textLength != null) {
+            return textLength > 0 && textLength <= MAX_VARCHAR_CHARACTERS ? TYPE_NAME_VARCHAR + "(" + textLength + ")" : TYPE_NAME_LONGTEXT;
         }
         if (typeID == Types.CLOB || typeID == Types.NCLOB) {
             return TYPE_NAME_LONGTEXT;
@@ -887,6 +905,10 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         if (DBStructUtils.isTimestamp(sourceTypedObject)) {
             // MySQL TIMESTAMP covers 1970..2038 only. The offset of a zoned value is not kept (MySQL has no such type).
             return TYPE_NAME_DATETIME_MICROS;
+        }
+        if (typeID == Types.TIME) {
+            // TIME without a precision rounds to seconds
+            return TYPE_NAME_TIME_MICROS;
         }
         if (typeID == Types.TINYINT) {
             // SQL Server tinyint is unsigned (0..255), MySQL TINYINT is signed
@@ -903,6 +925,10 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
         if (dataKind == DBPDataKind.BINARY && (maxLength <= 0 || maxLength > MAX_VARBINARY_LENGTH)) {
             // PostgreSQL bytea, SQL Server varbinary(max): BINARY/VARBINARY without a length is BINARY(1) or invalid
             return TYPE_NAME_LONGBLOB;
+        }
+        if (dataKind == DBPDataKind.BINARY && typeID != Types.BINARY) {
+            // Of any length up to the maximum (Oracle RAW, H2 BINARY VARYING): BINARY would add zeros
+            return TYPE_NAME_VARBINARY + "(" + maxLength + ")";
         }
         return null;
     }

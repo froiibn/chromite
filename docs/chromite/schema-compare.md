@@ -1567,10 +1567,9 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
   100자가 넘는 값은 서버가 거부한다. 원본의 이름을 그대로 쓰지 않은 이유: SQL Server가 거부되지 않고 `varchar`(한 글자)로 만들어졌다.
 - 원본보다 좁거나 뜻이 바뀌는 기본 형식: 위의 형식과 배열·Oracle 객체는 `varchar(100)`, 이진 형식은 PostgreSQL에서 길이 없는 `bytea`, MySQL의 공간 형식도 PostGIS가 없으면 `bytea`(SQL Server는 `varbinary`).
 - 남은 것 (데이터 옮기기는 전부터 같다. 형식을 정하는 곳이 DB별 방언이라 따로 다룬다)
-  - 알리지 않고 값이 달라진다: Oracle `RAW(10)` → MySQL·MariaDB `BINARY(10)`은 뒤를 0으로 채운다. SQL Server의 `varchar(100)`은 서버의 코드 페이지라 배열 안의 `가`가 `?`가 된다.
-    Oracle `ROWID` → PostgreSQL `oid`는 NULL이 된다.
-  - 만들어지지만 값을 받지 않는다(옮길 때 오류): `year`와 PostgreSQL `interval` → 날짜·시각 형식, MySQL 공간 형식 → `bytea`·`varbinary`, `ROWID` → MySQL `BINARY`·SQL Server
-    `uniqueidentifier`. SQL Server `hierarchyid` → MySQL `BINARY(892)`는 CREATE가 거부된다.
+  - 알리지 않고 값이 달라지던 형식(`RAW`, 배열, `ROWID` 등)은 작업 903에서 고쳤다([swing-data-transfer.md](swing-data-transfer.md) "원본에만 있는 형식"). 배열과 Oracle 객체는
+    이제 긴 글이다. 전에 만든 테이블은 형식이 다르다고 나온다.
+  - 만들어지지만 값을 받지 않는다(옮길 때 오류): `year`와 PostgreSQL `interval` → 날짜·시각 형식, MySQL 공간 형식 → `bytea`·`varbinary`. SQL Server `hierarchyid` → MySQL `BINARY(892)`는 CREATE가 거부된다.
 - 확인: MySQL 8.4, MariaDB 11.8, SQL Server 2022, PostgreSQL, Oracle 26ai의 18방향에서 형식마다 두 길의 답이 같다(571개). 첫 네 DB에서 만든 테이블을 14방향으로
   비교해 스크립트를 실행하면 거부되는 문장이 없다. 달라진 형식의 값을 같은 형식의 열로 옮겨 읽었고, 위에 적은 것 말고는 원본과 같다. `cid`·`xid`·`tid`는 값을 옮겨 보지 않았다.
 
@@ -1888,3 +1887,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `cmp.simple`, `ext.mysql`(`YEAR`의 기본값에 따옴표를 붙이지 않음). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB의 스키마 비교, MySQL `YEAR` 열의 속성.
 - 2026-12-28 다른 종류의 DB와 비교해 바꾸는 열이 목록과 같은 크기로 쓰임(작업 903, `chromite/task-903-0-compare-length`, 위 "바꾸는 열의 크기"). 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: SQL Server가 대상인 스키마 비교, 테이블 디자이너의 SQL Server 열 형식 바꾸기.
+- 2026-12-28 다른 종류의 DB에 만드는 열이 원본의 값을 모두 담는 형식이 됨(작업 903, `chromite/task-903-1-silent`, [swing-data-transfer.md](swing-data-transfer.md) "원본에만 있는
+  형식"). 전에 만든 테이블은 형식의 차이로 나온다. 회귀 테스트는 실행하지 않았다.

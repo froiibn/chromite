@@ -1471,7 +1471,7 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - 원인과 고침: 읽은 비트 글자를 쓸 때 십진수로 풀었다. 이제 비트로 읽는다([swing-grid-editing.md](swing-grid-editing.md) "비트 칸에 친 값").
 - CSV의 `BIT(n)` 열은 `101`, `b'101'`, `0b101`을 받는다. `5`처럼 비트가 아닌 글자는 거절하고 다른 삽입 오류와 같은 대화 상자를 보인다. 전에는 십진수 `5`가 5로 들어갔으므로, 십진수로 쓴 CSV는 비트로 바꿔야 한다.
 - 확인(서버에서 읽음): MySQL과 MariaDB 안에서와 서로 사이, PostgreSQL `bit(64)`·`bit(8)`로, SQL Server `varchar`로, PostgreSQL `bit(64)`에서 `BIT(64)`로, `BIGINT UNSIGNED`(최댓값 포함)에서 `BIT(64)`로, 내보낸 CSV를 다시 가져오기.
-- SQL Server와 PostgreSQL `bit(n)`의 기본 형식은 작업 903에서 다룬다.
+- PostgreSQL `bit(n)`에서 만드는 새 열의 형식은 아래 "원본에만 있는 형식"에 있다.
 
 ### 비트 열을 숫자 열로 (작업 933)
 
@@ -2228,6 +2228,54 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
 - 길이를 아는 LOB은 길이도 쓴다. MySQL `MEDIUMTEXT`는 `CHARACTER LARGE OBJECT(16777215)`가 된다. 새 테이블을 만드는 문장이 원본의 길이를 붙이므로, 형식에 길이가 없으면 스키마 비교가 방금 만든 열을 늘 다르다고 했다.
 - 스키마 비교도 같은 형식을 쓴다. 전에 만든 H2 테이블의 `CHARACTER VARYING(16777215)` 열은 이제 형식의 차이로 나온다.
 
+## 원본에만 있는 형식 (2026-12-28, 작업 903)
+
+- 증상: 다른 종류 DB로 새 테이블을 만들어 옮기면, 대상에 없는 형식의 값이 알리지 않고 바뀌었다. 형식이 이름이나 데이터 종류로 골라져 원본의 모든 값을 담지 못했다.
+- 고침: 형식마다 원본의 모든 값을 담는 형식을 대상 방언의 `convertExternalDataType`이 정한다. 그런 형식이 없으면 글로 둔다. 글의 길이는 원본 형식의 것이고, 알 수 없으면
+  대상의 가장 긴 글 형식이다(`DBStructUtils.getForeignTextLength`, `getMoneyModifiers`). 같은 종류 DB 사이와 MySQL·MariaDB 사이는 그대로다.
+
+| 원본 | 전에 일어난 일 | 새 열 |
+|---|---|---|
+| Oracle `RAW(n)`, H2 `BINARY VARYING(n)` | MySQL·MariaDB `BINARY(n)`이 뒤를 0으로 채움 | `VARBINARY(n)` |
+| Oracle `ROWID`, `UROWID` | PostgreSQL `oid`, MySQL `BINARY`, SQL Server `uniqueidentifier`가 되어 거절되거나 NULL | 글 18자, `UROWID`는 긴 글. SQLite는 전부터 `TEXT` |
+| PostgreSQL `bit(n)`, `varbit` | 실수가 되어 앞의 0과 53비트를 넘는 자리를 잃음 | 글 n자, 길이가 없으면 긴 글 |
+| PostgreSQL `timetz`, H2 `TIME WITH TIME ZONE` | 1970-01-01의 날짜시각이 되어 시간대를 잃음 | 글 24자(`23:59:59.999999+15:59:59`). H2의 시간대는 아래 "남은 것" |
+| 배열, 행 형식, `tsvector`, `tsquery`, Oracle 객체 형식 | SQL Server `varchar(100)`에서 `가`가 `?`. 다른 곳은 100자가 넘으면 거절 | 긴 글 |
+| SQL Server `money`, `smallmoney` | MySQL·MariaDB `FLOAT`가 여섯 자리로 반올림. PostgreSQL `money`는 소수 둘째 자리까지 | 십진수 `(19,4)`, `(10,4)` |
+| PostgreSQL `money` | `BIGINT`나 `DECIMAL`이 되어 거절. SQL Server `money`는 큰 값을 거절 | 십진수 `(23,4)`: 소수 자리가 서버의 `lc_monetary`에 달려 있어 앞 19자리, 뒤 4자리 |
+| `TIME` | MySQL·MariaDB와 H2의 `TIME`은 초로 반올림(`23:59:59.999999`가 `24:00:00`) | `TIME(6)` |
+| XML | MySQL·MariaDB `LONGBLOB`에서 끝이 잘림. Oracle XMLTYPE은 SQL Server `varbinary(2000)`에서 읽을 수 없는 글. H2 `BLOB` | `LONGTEXT`, SQL Server `xml`, H2 `CLOB` |
+| MySQL·MariaDB `ENUM`, `SET` | SQL Server `nchar`, Oracle `CHAR`, H2 `CHARACTER`가 뒤에 빈칸을 붙임 | 가변 길이 글. 길이는 가장 긴 값 |
+| MySQL·MariaDB `BIGINT UNSIGNED` | PostgreSQL `int4`. 21억이 넘으면 거절 | `bigint` |
+| Oracle `DATE` | H2 `DATE`가 시각을 잃음 | `TIMESTAMP` |
+| 시간대가 있는 날짜시각 | H2 `TIMESTAMP`가 시간대를 잃음 | `TIMESTAMP WITH TIME ZONE` |
+| H2 `CLOB`, PostgreSQL `json`·`jsonb`, Oracle `NCLOB`·`JSON` | PostgreSQL `bytea`, Oracle `BLOB`, H2 `BLOB`인 이진 열 | 긴 글. JSON 열이 있는 대상은 전과 같이 JSON |
+
+- 긴 글은 MySQL·MariaDB `LONGTEXT`, SQL Server `nvarchar(MAX)`(비트는 `varchar(MAX)`), PostgreSQL `text`, Oracle과 H2 `CLOB`이다.
+- PostgreSQL에서 `BIGINT UNSIGNED`를 `numeric(20)`으로 하지 않은 까닭: 자동 증가 열은 `smallint`, `integer`, `bigint`여야 하고, `numeric` 열은 `bigint` 키를 가리키는 외래 키가 될 수
+  없다. 9223372036854775807이 넘는 값은 서버가 거절하므로 말없이 바뀌지 않는다. 그런 값이 있으면 매핑에서 `numeric(20)`을 고른다.
+- PostgreSQL `money`의 값은 새 형식에서도 아직 거절된다. 드라이버가 수가 아니라 `$12.34`라는 글로 주기 때문이다(작업 909). SQLite는 글로 받는다.
+- H2의 `CLOB`에는 원본 열에 길이가 있으면 `(1073741823)`을 쓴다. 길이가 없는 형식에는 새 테이블의 문장이 원본 열의 길이를 붙이는데, Oracle `JSON`은 8200, 객체 형식은 1이라 값이
+  거절된다. H2의 `TIME`은 이제 소수 자릿수를 보인다. 전에는 `TIME(6)` 열이 `TIME`으로 보이고 새 테이블에도 그렇게 쓰였다.
+- 문자 집합은 다른 글과 같다(위 "새 열의 문자 집합과 정렬 규칙"): `latin1` 데이터베이스에 만드는 `LONGTEXT`는 `가`를 거절한다. 전에 `LONGBLOB`이던 XML도 이제 그렇다.
+- **달라지는 점**: 배열·행 형식·`tsvector`·`UROWID`·길이 없는 비트열이 키인 테이블은 이제 MySQL·MariaDB, SQL Server, Oracle, H2에서 키가 만들어지지 않는다. 긴 글 형식은 그 서버들에서 키가 될 수 없다. 전에는
+  100자까지 담는 열이 키가 되고 더 긴 값이 거절되었다. 매핑에서 길이가 있는 형식(예: `VARCHAR(200)`)을 고르면 된다. PostgreSQL과 SQLite는 긴 글도 키가 된다.
+  서버의 오류와 실행한 문장이 나오고 행은 하나도 들어가지 않는다. 키 앞에 만든 빈 테이블은 남는다. 스키마 비교는 그런 키를 만들지 않고 주석을 쓴다.
+- JSON은 대상에 JSON 열이 있으면 전과 같이 JSON이다. 그 서버가 값을 바꿀 수 있다. 큰 수나 되풀이된 키가 있으면 매핑에서 `LONGTEXT`나 `CLOB`을 고른다.
+  - MySQL 8.4: 17자리가 넘는 수는 배정밀도로 줄고(`12345678901234567890.123456789` → `1.2345678901234567e19`), 되풀이된 키는 마지막 것만 남는다. `1e400`과 100단계가
+    넘는 깊이는 거절한다.
+  - Oracle: 50자리 수는 39자리쯤으로 줄고 `1e400`은 글 `"Inf"`가 된다. 되풀이된 키는 거절한다.
+- 저장한 전송 작업은 저장할 때의 형식을 그대로 쓴다. Agent의 `copyTable`이 만드는 테이블은 자기 표(`TransferTools.targetType`)를 써서 그대로다(작업 904).
+- 스키마 비교도 같은 형식을 쓴다. 전에 만든 테이블은 형식이 다르다고 나온다. 그 열의 값은 이미 바뀌어 있으므로, 형식만 고치는 스크립트로는 돌아오지 않는다. 다시 옮긴다.
+  - 전에 만든 테이블에 그 스크립트를 실행하면(형식마다 값을 넣고 확인) MySQL·MariaDB는 숫자의 글을 그대로 남긴다. 다만 비트였던 수 `129`는 `129`라는 글이 되고 새로 옮긴 행은
+    `10000001`이다. Oracle은 값이 있는 열을 거절하고(ORA-01439, ORA-22858), H2는 드라이버가 열 형식을 바꾸지 못해 주석만 쓴다.
+  - SQL Server는 실수를 글로 바꾸면 여섯 자리로 줄이고(`123456789` → `1.23457e+008`) `datetime`은 초를 버린다. 스크립트를 실행하지 말고 새 열이나 새 테이블에 다시 옮긴다.
+- 남은 것
+  - 소수 초는 대상의 여섯 자리까지다. SQL Server `datetime2(7)`·`time(7)`의 일곱째 자리와 Oracle `TIMESTAMP(9)`의 뒤 세 자리는 말없이 잘리거나 반올림된다. 받는 형식이 더
+    긴 자릿수를 가질 때는(Oracle `TIMESTAMP(9)`, H2 `TIMESTAMP(9)`, SQL Server `datetime2(7)`) 매핑에서 그 형식을 고른다.
+  - H2 `TIME WITH TIME ZONE`의 값은 앱이 이 PC의 시간대로 바꾼 시각으로 읽어, 글에 시간대가 없다(`23:59:59+09:30`이 `23:29:59`). 전에도 같았다.
+  - 만들어지지만 값을 받지 않는 형식(`YEAR`, `interval`, `inet`, `oid`, `sql_variant` 등)과 도메인, `uuid`, SQLite 대상은 같은 작업의 다음 변경에서 다룬다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -2649,3 +2697,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   영향받을 수 있는 기능: PostgreSQL 비트 열과 그 도메인의 데이터 복사
 - 2026-12-28 MySQL·MariaDB에서 세션의 `sql_mode`에 달린 값을 거절함(작업 1091, `chromite/task-1091-sql-mode-values`, 위 "sql_mode에 달린 값"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB로 보내는 데이터 전송과 저장된 작업, CSV 가져오기, 그리드 편집. 묶음 실행(`ExecuteBatchImpl`)은 모든 DB가 쓴다
+- 2026-12-28 다른 종류의 DB에 만드는 새 열이 원본의 값을 알림 없이 바꾸지 않음(작업 903, `chromite/task-903-1-silent`, 위 "원본에만 있는 형식"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 다른 종류 DB 사이의 데이터 전송(새 테이블)과 스키마 비교. 저장한 작업은 저장할 때의 형식을 쓴다
