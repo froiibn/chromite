@@ -122,6 +122,7 @@ import java.util.stream.Stream;
  * - 2026-12-29 Chromite: {@link #mapTargetDataType} maps a column of a domain as one of its base type ({@link #resolveDomain}). The
  *   name of a domain says nothing: numbers became floats, money a BIGINT and dates timestamps (task 903,
  *   docs/chromite/swing-data-transfer.md "도메인과 uuid").
+ * - 2026-12-29 Chromite: {@link #copyDigits} is the one place that gives a new column the digits of its source (task 914).
  */
 public final class DBStructUtils {
 
@@ -1019,6 +1020,17 @@ public final class DBStructUtils {
 
     private static boolean isDecimalWithoutPrecision(@NotNull DBSTypedObject type) {
         return (type.getTypeID() == Types.NUMERIC || type.getTypeID() == Types.DECIMAL) && CommonUtils.toInt(type.getPrecision()) <= 0;
+    }
+
+    /**
+     * Gives a new column the digits of its source, for a target type that was found without them.
+     *
+     * @param maxLength the length of the source as the mapping has it
+     */
+    public static void copyDigits(@NotNull DBSTypedObject source, long maxLength, @NotNull DBSTypedObjectExt2 newColumn) {
+        newColumn.setMaxLength(maxLength);
+        newColumn.setPrecision(source.getPrecision());
+        newColumn.setScale(source.getScale());
     }
 
     private static boolean isSameRankGroup(int rank1, int rank2) {

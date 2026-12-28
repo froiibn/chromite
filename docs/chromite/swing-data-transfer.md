@@ -3090,3 +3090,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL에서 다른 DB로 가는 복사와 스키마 비교, H2의 `UUID` 열
 - 2026-12-29 소수 열이 `Infinity`를 받음(작업 914, `chromite/task-914-unscaled-numbers`, 위 "소수 열의 Infinity"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 소수 열의 칸 편집, 붙여 넣기,
   CSV 가져오기, 데이터 전송
+- 2026-12-29 새 열에 원본의 길이와 자릿수를 옮기는 곳을 `DBStructUtils.copyDigits` 하나로 함(작업 914, `chromite/task-914-unscaled-numbers`). 데이터 옮기기와 스키마 비교가 같은 코드를 따로 갖고 있었다. 동작은
+  바뀌지 않는다. 회귀 테스트는 실행하지 않았다

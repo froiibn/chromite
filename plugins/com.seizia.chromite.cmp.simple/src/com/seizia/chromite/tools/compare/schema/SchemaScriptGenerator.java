@@ -314,6 +314,7 @@ import java.util.regex.Pattern;
  * - 2026-12-29 저장된 값이 바뀌는 열을 볼 때 도메인을 바탕 형식으로 봄({@link #keepStoredValues}) (작업 903, docs/chromite/swing-data-transfer.md
  *   "도메인과 uuid")
  * - 2026-12-29 매개변수 형식을 읽지 못한 이름의 루틴은 문장 대신 주석 (작업 1187, docs/chromite/postgresql-unlisted-types.md)
+ * - 2026-12-29 새 열에 원본의 자릿수를 옮기는 규칙을 데이터 옮기기와 함께 씀({@link DBStructUtils#copyDigits}) (작업 914)
  */
 public final class SchemaScriptGenerator {
 
@@ -1719,9 +1720,7 @@ public final class SchemaScriptGenerator {
         }
         if (column instanceof DBSTypedObjectExt2 typed2) {
             if (!modifiersSet) {
-                typed2.setMaxLength(sourceColumn.getMaxLength());
-                typed2.setPrecision(sourceColumn.getPrecision());
-                typed2.setScale(sourceColumn.getScale());
+                DBStructUtils.copyDigits(sourceColumn, sourceColumn.getMaxLength(), typed2);
             }
             typed2.setRequired(isRequired(sourceColumn));
             noteNullInKey(table, sourceColumn, notes);
