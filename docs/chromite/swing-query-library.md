@@ -415,7 +415,7 @@ PostgreSQL은 DB마다 서버 세션이 따로라, 머리말 Database가 창의 
   (사용자가 `'text'`처럼 따옴표까지 입력). 네이티브 바인딩은 Firebird `EXECUTE BLOCK`(`FireBirdStatementProducer`)뿐이다.
 - **Query Library의 방식:** 남이 만든 쿼리에 값만 넣는 용도라 글자 치환은 SQL 주입과 따옴표 실수를 부른다. 그래서
   1. 준비 Job에서 `QueryParameterBinder.prepare`가 파서가 찾은 `:name` 자리를 `?`로 바꾸고, 형식에 맞는 Java 값(`QueryLibraryParameter.toJdbcValue`: `String`, `Integer`/`Long`/`BigDecimal`,
-     `java.sql.Date`, `Timestamp`, `Boolean`, 빈 값 = SQL NULL)을 쿼리의 데이터(`SQLQuery.setData`)로 붙인다. 같은 이름이 여러 번 나오면 자리마다 같은 값이다.
+     `java.sql.Date`, `Timestamp`, `Boolean`, 빈 값 = SQL NULL. `java.sql`에 없는 날짜는 `LocalDate`, `LocalDateTime`: [missing-times.md](missing-times.md) "Query Library의 날짜 매개변수")을 쿼리의 데이터(`SQLQuery.setData`)로 붙인다. 같은 이름이 여러 번 나오면 자리마다 같은 값이다.
   2. 엔진(`SQLQueryExecuteJob.executeStatement`)이 `handler.hasBoundParameters`가 참인 쿼리는 `DBCStatementType.QUERY`(JDBC `PreparedStatement`)로 만들고
      `handler.bindParameters` → `PreparedStatement.setObject/setNull`로 바인딩한다. 바꾼 쿼리는 매개변수 목록이 없으므로 엔진의 글자 치환(`fillQueryParameters`)은 아무것도 하지 않는다.
   - 소수점 없이 쓴 수는 `Integer`(범위를 넘으면 `Long`)로 바인딩한다. PostgreSQL의 `make_interval(mins => ?)`처럼 정수만 받는 함수에 `BigDecimal`(numeric)은 맞지 않기 때문이다.
@@ -900,3 +900,4 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
   (작업 743, [ai-agent.md](ai-agent.md) "Query Library 매개변수"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-26 작업 742(`chromite/task-742-script-task-database`): 세션을 머리말 DB로 옮기고 확인하는 코드를 `SessionPlace`로 옮겨 SQL 스크립트 작업과 함께 씀. 동작은 같다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-27 세이브포인트가 없는 서버의 열린 트랜잭션에서는 매개변수의 형식을 묻지 않음(작업 764, `chromite/task-764-no-savepoint-servers`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-28 앱의 시간대에 없는 시각과 1582년에 건너뛴 날짜를 옮기지 않고 바인딩함(작업 1008, [missing-times.md](missing-times.md)). 회귀 테스트는 실행하지 않았다.

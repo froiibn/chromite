@@ -59,6 +59,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.Temporal;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -118,6 +119,8 @@ import java.util.regex.Pattern;
  *   못했다 (작업 1006, docs/chromite/ai-agent.md "SQLite의 섞인 열")
  * - 2026-12-28 {@code copyTable}의 빈 글을 이진 열과 {@code sql_variant}에도 넣음({@link #takesEmptyText}): NULL이 되었다 (작업 1003,
  *   docs/chromite/ai-agent.md "복사하고 내보내는 값")
+ * - 2026-12-28 열이 정해지지 않은 날짜 매개변수를 묶음({@link #bindDate}): Oracle에 {@code LocalDate}는 정오로, {@code LocalDateTime}은
+ *   같은 시각과 다른 값으로 가서 {@code runLibraryQuery}가 행을 찾지 못했다 (작업 1008, docs/chromite/missing-times.md)
  */
 final class AgentValues {
 
@@ -710,16 +713,46 @@ final class AgentValues {
         @NotNull ColumnType type
     ) throws SQLException {
         if (type.oracle()) {
-            checkOracleDate(time);
-            statement.setTimestamp(
-                index,
-                DateTimeDataFormatter.toTimestamp(time.atOffset(ZoneOffset.UTC)),
-                Calendar.getInstance(TimeZone.getTimeZone(ZoneOffset.UTC)));
+            bindOracleTime(statement, index, time);
         } else if (type.sqlServer()) {
             SQLServerDateTimeValueHandler.bindWallTime(statement, index, time);
         } else {
             statement.setObject(index, time);
         }
+    }
+
+    /**
+     * Binds a date of a statement that names no column for it.
+     *
+     * @param value a LocalDate or a LocalDateTime
+     */
+    static void bindDate(
+        @NotNull PreparedStatement statement,
+        int index,
+        @NotNull Temporal value,
+        @NotNull DbFamily family
+    ) throws SQLException {
+        if (family == DbFamily.ORACLE) {
+            if (value instanceof LocalDate date) {
+                // The driver sends a LocalDate as noon of its day
+                checkOracleDate(date.atStartOfDay());
+                statement.setDate(index, java.sql.Date.valueOf(date));
+            } else {
+                bindOracleTime(statement, index, (LocalDateTime) value);
+            }
+        } else if (family == DbFamily.SQLSERVER) {
+            SQLServerDateTimeValueHandler.bindWallTime(statement, index, value);
+        } else {
+            statement.setObject(index, value);
+        }
+    }
+
+    private static void bindOracleTime(@NotNull PreparedStatement statement, int index, @NotNull LocalDateTime time) throws SQLException {
+        checkOracleDate(time);
+        statement.setTimestamp(
+            index,
+            DateTimeDataFormatter.toTimestamp(time.atOffset(ZoneOffset.UTC)),
+            Calendar.getInstance(TimeZone.getTimeZone(ZoneOffset.UTC)));
     }
 
     // Oracle counts other years BC as leap years (4 BC, not 5 BC), and its driver would store a day that is no date

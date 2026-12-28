@@ -46,6 +46,7 @@ import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.qm.QMUtils;
@@ -73,6 +74,7 @@ import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -258,6 +260,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   (작업 910, docs/chromite/ai-agent.md "취소된 스크립트")
  * - 2026-12-28 공유 세션에서 {@code SET autocommit}이 바꾼 방식을 사용자의 창이 따름({@link JDBCExecutionContext#takeTypedCommitMode}). 창은 자동 커밋을
  *   보이는데 세션은 수동 커밋이어서, 사용자의 다음 변경이 커밋되지 않은 채 보이지 않았다 (작업 988, docs/chromite/transactions.md "입력한 SET autocommit")
+ * - 2026-12-28 Query Library의 날짜 매개변수를 {@link AgentValues#bindDate}로 묶고, {@code java.sql}에 없는 날짜를 옮기지 않음
+ *   (작업 1008, docs/chromite/missing-times.md)
  */
 public final class AgentSql {
 
@@ -2577,7 +2581,7 @@ public final class AgentSql {
             return statement;
         }
 
-        private static void bindValue(@NotNull PreparedStatement statement, int index, @Nullable Object value) throws SQLException {
+        private void bindValue(@NotNull PreparedStatement statement, int index, @Nullable Object value) throws SQLException {
             if (value instanceof NullValue typed) {
                 statement.setNull(index + 1, typed.sqlType());
             } else if (value == null) {
@@ -2588,16 +2592,25 @@ public final class AgentSql {
                 statement.setInt(index + 1, n);
             } else if (value instanceof String s) {
                 statement.setString(index + 1, s);
+            } else if (value instanceof LocalDate || value instanceof LocalDateTime) {
+                Temporal date = (Temporal) value;
+                if (matchTypes && context.getDataSource() instanceof PostgreDataSource) {
+                    PostgreParameterTypes.bindDate(statement, index, date);
+                } else {
+                    AgentValues.bindDate(statement, index + 1, date, DbFamily.of(container));
+                }
             } else {
                 statement.setObject(index + 1, value);
             }
         }
 
-        // pgjdbc sends the java.time values with a type, which a date the server reads by its place must not have
+        // pgjdbc sends the java.time values with a type, which a date the server reads by its place must not have. A date
+        // that java.sql does not have stays: it is bound without a type by itself (bindValue)
         @Nullable
         private static Object toDriverDate(@Nullable Object value) {
-            return value instanceof LocalDate date ? java.sql.Date.valueOf(date)
-                : value instanceof LocalDateTime time ? java.sql.Timestamp.valueOf(time) : value;
+            return value instanceof LocalDate date && DateTimeDataFormatter.isInJavaCalendar(date) ? java.sql.Date.valueOf(date)
+                : value instanceof LocalDateTime time && DateTimeDataFormatter.isInJavaCalendar(time) ? java.sql.Timestamp.valueOf(time)
+                : value;
         }
 
         @NotNull
@@ -2605,10 +2618,14 @@ public final class AgentSql {
             if (value == null || value instanceof String) {
                 return PostgreParameterTypes.Kind.TEXT;
             }
-            if (value instanceof java.sql.Date || value instanceof NullValue date && date.sqlType() == java.sql.Types.DATE) {
+            if (value instanceof java.sql.Date || value instanceof LocalDate
+                || value instanceof NullValue date && date.sqlType() == java.sql.Types.DATE
+            ) {
                 return PostgreParameterTypes.Kind.DATE;
             }
-            if (value instanceof java.sql.Timestamp || value instanceof NullValue time && time.sqlType() == java.sql.Types.TIMESTAMP) {
+            if (value instanceof java.sql.Timestamp || value instanceof LocalDateTime
+                || value instanceof NullValue time && time.sqlType() == java.sql.Types.TIMESTAMP
+            ) {
                 return PostgreParameterTypes.Kind.DATETIME;
             }
             return PostgreParameterTypes.Kind.OTHER;

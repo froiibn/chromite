@@ -31,6 +31,8 @@
   결과 표에 받아 둔 행으로 만드는 XLSX도 같다. 그 행에 이 시각을 남기는 곳은 `ResultSetGridReceiver.isKeptValue`다.
 - **Agent 도구:** `AgentJson.readObject`가 칸을 그리드와 같은 `JDBCDateTimeValueHandler.readMovedTime`으로 읽고, 같은 열의 다른 시각과 같은 모양의 글로 준다. 조회, 내보내기, `copyTable`이 모두 이것을 거친다.
   SQL Server로 보낼 때도 그리드와 같은 `SQLServerDateTimeValueHandler.bindWallTime`을 쓴다. MySQL의 드라이버는 `date`가 이런 날이면 실패하므로 `LocalDate`로 읽는다.
+- **Query Library의 날짜 매개변수:** 앱(`QueryLibraryParameter.toJdbcValue`)은 이런 날짜만 `LocalDateTime`과 `LocalDate`로 두고, 그리드와 같은 값 처리기로 보낸다(`QueryParameterBinder.bindMissingDate`).
+  Agent의 `runLibraryQuery`는 `AgentValues.bindDate`로 보낸다. PostgreSQL에는 둘 다 다른 날짜처럼 형식 없는 글로 보낸다(`PostgreParameterTypes.bindDate`).
 
 ## 글이 증거가 되는 때
 
@@ -79,6 +81,21 @@ SQLite는 날짜를 글로 담으므로 모든 시각이 그대로 간다. CSV�
 - 드라이버가 모르는 시각(`DBDUncertainTime`)을 `updateRows`와 `deleteRows`의 키로 주면 거절한다(`DataTools.checkKeyTimes`). 모델은 글만 돌려주므로 그 행의 키 열을 다시 읽어야 알 수 있다.
   키가 건너뛴 시간의 바로 뒤이거나 1582년 10월 15~24일일 때만 읽는다.
 
+## Query Library의 날짜 매개변수
+
+쿼리 창의 대화상자, 예약 실행, 기록에서 다시 실행, `runLibraryQuery`, `runMonitoringChecks`가 같다. 저장한 내보내기 작업에는 같은 날짜가 SQL 리터럴로 들어간다.
+
+| 비교하는 열 | 02:30 | `1582-10-10` |
+|---|---|---|
+| 시간대 없는 열 | 그대로 | 그대로, Oracle은 거절 |
+| PostgreSQL `timestamptz` | 서버가 세션의 시간대로 읽음(03:30의 순간) | 서버가 읽음 |
+| SQL Server `datetimeoffset` | 서버가 `+00:00`으로 읽음 | 서버가 읽음 |
+| Oracle 시간대가 있는 `TIMESTAMP` | 서버가 거절(ORA-01878) | 거절 |
+
+- SQL Server에는 1582년 10월을 글로 보내므로, 그 값을 `DATEADD`에 바로 넣거나 `datetime` 열과 비교하면 서버가 오류를 낸다. `CAST(:ts AS datetime2)`로 쓰면 된다.
+- SQLite에는 날짜 형식이 없다. 앱은 모든 날짜를 밀리초로 보내므로 02:30은 03:30과 같은 순간이다.
+- Oracle 드라이버는 `LocalDate`를 그날 정오로 보내고, `LocalDateTime`은 소수 초가 없어도 같은 시각과 다르게 비교되는 값으로 보낸다. 그래서 Agent는 Oracle에 `setDate`와 UTC 달력의 `setTimestamp`를 쓴다.
+
 ## 파일로 내보내기
 
 | 형식 | Java에 없는 시각 |
@@ -119,6 +136,9 @@ PostgreSQL, MariaDB, MySQL, SQL Server, Oracle이다(Oracle에는 `1582-10-10`�
 | 같은 키를 Oracle에 | `10-20` 행이 바뀌고 지워짐 | 거절 |
 | Agent의 `copyTable`(서버 다섯과 SQLite) | `03:30`, `10-20` | 그대로 |
 | Agent로 `02:30`을 `timestamptz`, Oracle 시간대가 있는 `TIMESTAMP`에 | `03:30`의 순간 | 거절 |
+| 쿼리 창의 매개변수 02:30(서버 다섯), `1582-10-10`(Oracle 말고 넷) | `03:30`, `10-20`의 행 | 그 행 |
+| `runLibraryQuery`의 매개변수: PostgreSQL 02:30과 `1582-10-10`, SQL Server `1582-10-10` | `03:30`, `10-20`의 행 | 그 행 |
+| `runLibraryQuery`의 보통 날짜와 시각을 Oracle의 열과 `=`, `BETWEEN`으로 비교 | 0행 | 그 행 |
 
 `LocalDateTime`을 주지 않고 글도 옮기는 드라이버는 PostgreSQL 드라이버의 두 메서드를 바꿔 끼워 확인했다: 저장, 삭제, SQL 생성이 거절되고 서버의 두 행은 그대로다.
 Agent의 키 확인도 같은 방법으로 `checkKeyTimes`를 직접 불러 확인했다: `03:30`과 `10-20`은 거절, 다른 시각은 통과.
@@ -135,12 +155,12 @@ Agent의 키 확인도 같은 방법으로 `checkKeyTimes`를 직접 불러 확�
 - 차트는 이 시각의 점을 그리지 않고, 그 칸에는 달력 단추가 없다.
 - CSV를 가져올 때 파일의 시간대를 고르면 글을 먼저 앱의 시간대의 시각으로 읽으므로, 앱의 시간대에 없는 02:30은 03:30에서 바뀐다.
 - Agent 도구가 읽는 PostgreSQL 배열의 요소는 드라이버의 `Timestamp`라서 02:30이 03:30으로 보인다.
-- Query Library의 날짜 매개변수는 아직 옮겨진다. 앱의 창은 `java.sql`의 값을 만들고(`QueryLibraryParameter`), Agent의 `runLibraryQuery`는 PostgreSQL에 그런 값을 보내 02:30이 03:30이 된다.
-  `runLibraryQuery`가 SQL Server에 보내는 `1582-10-10`은 `10-20`이 된다.
+- 매개변수 대화상자의 달력은 02:30을 고를 수 없어 03:30을 칸에 쓴다. 칸에는 02:30을 입력할 수 있다.
 - 드라이버가 모르는 시각을 Agent 도구는 표시 없이 드라이버의 글로 보인다. 키로 줄 때만 거절한다.
 
 ## 변경 이력
 
+- 2026-12-28: Query Library의 날짜 매개변수가 이 시각을 옮기지 않고, `runLibraryQuery`의 날짜 매개변수가 Oracle에서 행을 찾음(작업 1008). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜 매개변수가 있는 Query Library 쿼리의 실행, 예약, 기록에서 다시 실행, 저장한 내보내기 작업, `runLibraryQuery`, `runMonitoringChecks`.
 - 2026-12-28: 결과 표에 받아 둔 행으로 만드는 XLSX에서도 이 시각이 날짜 칸이 됨(작업 983). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 표의 "Excel(XLSX)로 내보내기"와 "Excel에서 열기", 읽기 전용 결과의 열 정렬.
 - 2026-12-28: Agent 도구가 이 시각을 옮기지 않고 읽고 넣고, 모르는 키와 오프셋 없는 순간을 거절함(작업 983). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜와 시각 열을 읽고 쓰는 Agent 도구(`runSql`, `sampleRows`, `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `exportData`, `copyTable`, `runLibraryQuery`의 결과).
 - 2026-12-28: CSV에서 읽은 시각도 그대로 두고, 내보내기가 이 시각을 날짜로 다룸(작업 983). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 날짜 형식을 정한 CSV 가져오기, CSV·XLSX·JSON·소스 코드·DbUnit 내보내기의 날짜 열.

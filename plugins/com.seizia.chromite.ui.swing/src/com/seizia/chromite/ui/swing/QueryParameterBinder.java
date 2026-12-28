@@ -22,8 +22,10 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.postgresql.model.jdbc.PostgreParameterTypes;
 import com.seizia.chromite.model.DBPContextProvider;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
@@ -31,7 +33,9 @@ import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
+import com.seizia.chromite.model.impl.SimpleTypedObject;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCPreparedStatementImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLParametersProviderBase;
@@ -44,6 +48,7 @@ import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.registry.SQLQueryParameterRegistry;
 import com.seizia.chromite.model.struct.DBSInstance;
+import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.SwingUtilities;
@@ -52,7 +57,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -131,6 +140,7 @@ import java.util.function.Supplier;
  *   (작업 743, docs/chromite/ai-agent.md "Query Library 매개변수")
  * - 2026-12-27 {@link #getParameterSql}: 바인딩한 값을 SQL 글자로. 저장된 내보내기 작업의 변수는 SQL 글자라, 형식을 잃지 않도록 서버의
  *   리터럴로 저장함 (작업 895, docs/chromite/swing-database-tasks.md "작업 변수")
+ * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각을 옮기지 않음 (작업 1008, docs/chromite/missing-times.md)
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -228,7 +238,12 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
         }
         try {
             for (int i = 0; i < bound.values().size(); i++) {
-                bindValue(prepared, i, bound.values().get(i), bound.types().get(i));
+                Object value = bound.values().get(i);
+                if (value instanceof Temporal date && !(statement.getSession().getDataSource() instanceof PostgreDataSource)) {
+                    bindMissingDate(statement, prepared, i, date);
+                } else {
+                    bindValue(prepared, i, value, bound.types().get(i));
+                }
             }
             if (statement instanceof JDBCPreparedStatementImpl<?> wrapper) {
                 PostgreParameterTypes.adjust(statement.getSession(),
@@ -250,6 +265,46 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
         };
     }
 
+    /**
+     * Binds a date that java.util.Date does not have as the result grid does: the servers need it in different ways.
+     */
+    private static void bindMissingDate(
+        @NotNull DBCStatement statement,
+        @NotNull PreparedStatement prepared,
+        int index,
+        @NotNull Temporal value
+    ) throws DBCException, SQLException {
+        DBCSession session = statement.getSession();
+        if ("sqlite".equals(session.getDataSource().getSQLDialect().getDialectId())) { //$NON-NLS-1$
+            // Bound as milliseconds like the other dates
+            prepared.setObject(index + 1, toSqlDate(value));
+            return;
+        }
+        boolean withTime = value instanceof LocalDateTime;
+        DBSTypedObject type = new SimpleTypedObject(withTime ? "TIMESTAMP" : "DATE") { //$NON-NLS-1$ //$NON-NLS-2$
+            @Override
+            public int getTypeID() {
+                return withTime ? Types.TIMESTAMP : Types.DATE;
+            }
+
+            @NotNull
+            @Override
+            public DBPDataKind getDataKind() {
+                return DBPDataKind.DATETIME;
+            }
+        };
+        DBUtils.findValueHandler(session, type).bindValueObject(session, statement, type, index, value);
+    }
+
+    /**
+     * A date as java.sql value; one that java.util.Date does not have is moved.
+     */
+    @NotNull
+    static java.util.Date toSqlDate(@NotNull Object value) {
+        return value instanceof LocalDateTime dateTime ? Timestamp.valueOf(dateTime)
+            : value instanceof LocalDate date ? java.sql.Date.valueOf(date) : (java.util.Date) value;
+    }
+
     private static void bindValue(
         @NotNull PreparedStatement statement,
         int index,
@@ -258,6 +313,8 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
     ) throws SQLException {
         if (value == null) {
             statement.setNull(index + 1, toSqlType(type));
+        } else if (value instanceof Temporal date) {
+            PostgreParameterTypes.bindDate(statement, index, date);
         } else {
             statement.setObject(index + 1, value);
         }
@@ -333,18 +390,21 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
                 case "sqlserver", "oracle", "sqlite" -> flag ? "1" : "0"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
                 default -> flag ? "TRUE" : "FALSE"; //$NON-NLS-1$ //$NON-NLS-2$
             };
-            case java.util.Date date -> {
-                boolean withTime = date instanceof java.sql.Timestamp;
-                String text = QueryLibraryParameter.formatDate(date);
-                yield switch (dialect) {
-                    // It has no date literal; the T makes the text mean the same under every DATEFORMAT
-                    case "sqlserver" -> "CAST('" + text.replace(' ', 'T') + "' AS " + (withTime ? "datetime2" : "date") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-                    // It has no date type: the driver binds milliseconds
-                    case "sqlite" -> String.valueOf(date.getTime()); //$NON-NLS-1$
-                    default -> (withTime ? "TIMESTAMP '" : "DATE '") + text + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                };
-            }
+            case java.util.Date date -> toDateSql(dialect, date, date instanceof Timestamp);
+            case Temporal date -> toDateSql(dialect, date, date instanceof LocalDateTime);
             default -> SQLUtils.quoteString(dataSource, value.toString());
+        };
+    }
+
+    @NotNull
+    private static String toDateSql(@NotNull String dialect, @NotNull Object date, boolean withTime) {
+        String text = QueryLibraryParameter.formatDate(date);
+        return switch (dialect) {
+            // It has no date literal; the T makes the text mean the same under every DATEFORMAT
+            case "sqlserver" -> "CAST('" + text.replace(' ', 'T') + "' AS " + (withTime ? "datetime2" : "date") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            // It has no date type: the driver binds milliseconds
+            case "sqlite" -> String.valueOf(toSqlDate(date).getTime()); //$NON-NLS-1$
+            default -> (withTime ? "TIMESTAMP '" : "DATE '") + text + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         };
     }
 

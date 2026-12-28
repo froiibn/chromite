@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -52,6 +53,7 @@ import java.util.Map;
  *   (앱 변경 720, docs/chromite/swing-query-library.md "정의 (Parameters…)")
  * - 2026-12-26 숫자 {@code 10.0}을 정수로 바꾸지 않음(소수점이 있으면 소수: {@code :n / 4}가 2가 되던 문제). 이름은 대소문자를 가리지 않고 값을
  *   찾고 바꿈({@link #findValue}, {@link #putValue}) (앱 변경 728, 같은 문서 "찾기", "매개변수 바인딩")
+ * - 2026-12-28 {@code java.util.Date}에 없는 날짜와 시각을 옮기지 않음 (작업 1008, docs/chromite/missing-times.md)
  */
 final class QueryLibraryParameter {
 
@@ -251,7 +253,8 @@ final class QueryLibraryParameter {
 
     /**
      * The value to bind: {@link String}, {@link Integer}/{@link Long}/{@link BigDecimal}, {@link java.sql.Date},
-     * {@link java.sql.Timestamp} or {@link Boolean}; null for an empty value (bound as SQL NULL).
+     * {@link java.sql.Timestamp} or {@link Boolean}; null for an empty value (bound as SQL NULL). A date that java.util.Date does
+     * not have is a {@link LocalDate} or a {@link LocalDateTime}: java.sql would move it.
      *
      * @throws IllegalArgumentException the value does not fit the type
      */
@@ -283,7 +286,8 @@ final class QueryLibraryParameter {
             }
             case DATE -> {
                 try {
-                    yield java.sql.Date.valueOf(LocalDate.parse(text));
+                    LocalDate date = LocalDate.parse(text);
+                    yield DateTimeDataFormatter.isInJavaCalendar(date) ? java.sql.Date.valueOf(date) : date;
                 } catch (DateTimeParseException e) {
                     throw new IllegalArgumentException(NLS.bind(ToolsMessages.param_error_date, value));
                 }
@@ -292,7 +296,8 @@ final class QueryLibraryParameter {
                 try {
                     // The leading date, as strict as the DATE type
                     DateTimeFormatter.ISO_LOCAL_DATE.parse(text, new ParsePosition(0));
-                    yield java.sql.Timestamp.valueOf(LocalDateTime.parse(text, DATE_TIME_FORMAT));
+                    LocalDateTime dateTime = LocalDateTime.parse(text, DATE_TIME_FORMAT);
+                    yield DateTimeDataFormatter.isInJavaCalendar(dateTime) ? java.sql.Timestamp.valueOf(dateTime) : dateTime;
                 } catch (DateTimeParseException e) {
                     throw new IllegalArgumentException(NLS.bind(ToolsMessages.param_error_datetime, value));
                 }
@@ -311,8 +316,9 @@ final class QueryLibraryParameter {
      * {@link #toJdbcValue} reads.
      */
     @NotNull
-    static String formatDate(@NotNull java.util.Date date) {
+    static String formatDate(@NotNull Object date) {
         return date instanceof java.sql.Timestamp timestamp ? timestamp.toLocalDateTime().format(PICKED_DATE_TIME_FORMAT)
-            : ((java.sql.Date) date).toLocalDate().toString();
+            : date instanceof LocalDateTime dateTime ? dateTime.format(PICKED_DATE_TIME_FORMAT)
+            : date instanceof java.sql.Date day ? day.toLocalDate().toString() : date.toString();
     }
 }

@@ -381,7 +381,8 @@ final class QueryParameterForm extends JPanel {
     ) {
         Date start = null;
         try {
-            start = (Date) parameter.toJdbcValue(field.getText().trim());
+            Object value = parameter.toJdbcValue(field.getText().trim());
+            start = value == null ? null : QueryParameterBinder.toSqlDate(value);
         } catch (IllegalArgumentException e) {
             // Not a date: the picker starts at the current date and time
         }

@@ -4287,6 +4287,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 1008(`chromite/task-1008-parameters`): `runLibraryQuery`의 날짜 매개변수가 Oracle에서 행을 찾고, 앱의 시간대에 없는 시각을 옮기지 않음([missing-times.md](missing-times.md)
+  "Query Library의 날짜 매개변수"). 전에는 Oracle의 `ts = :ts`가 오류 없이 0행이었다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `runLibraryQuery`, `runMonitoringChecks`.
 - 2026-12-28 작업 983(`chromite/task-983-agent`): 앱의 시간대에 없는 시각을 옮기지 않음(위 "시간대가 있는 시각", [missing-times.md](missing-times.md)). `AgentJson`, `AgentValues`, `DataTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 962(`chromite/task-962-compare-repeated-keys`): `compareQueryResults`가 같은 키의 행을 모두 비교하고, 다 비교하지 못했으면 같다고 답하지 않음(위 "결과 비교"). `model.ai.tools`의 `DataTools`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: `compareQueryResults`(채팅과 MCP)
