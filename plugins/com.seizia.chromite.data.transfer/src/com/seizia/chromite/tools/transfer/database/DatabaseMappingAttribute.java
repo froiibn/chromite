@@ -343,10 +343,12 @@ public class DatabaseMappingAttribute implements DatabaseMappingObject {
             // Internal error?
             return DBConstants.DEFAULT_DATATYPE_NAMES[0];
         } else {
-            return DBStructUtils.mapTargetDataType(
-                targetDataSource,
-                targetDataSource == null ? source : MappedSourceColumn.of(source, targetDataSource),
-                addModifiers);
+            DBSAttributeBase mappedColumn = targetDataSource == null ? source : MappedSourceColumn.of(source, targetDataSource);
+            DBSEntityAttribute tableColumn = getSourceTableColumn();
+            if (tableColumn != null && parent.hasUnreadKeys(tableColumn.getParentObject())) {
+                mappedColumn = MappedSourceColumn.withUnreadKeys(mappedColumn, tableColumn);
+            }
+            return DBStructUtils.mapTargetDataType(targetDataSource, mappedColumn, addModifiers);
         }
     }
 

@@ -56,6 +56,7 @@ import java.util.*;
  *   이름 필드가 비어 전송 오류의 대상이 {@code 'schema.null'}로 나왔다 (docs/chromite/swing-followup-fixes.md "전송 대상 이름")
  * - 2026-12-28 Chromite: 새 열이 있으면 SQLite 원본 테이블의 키를 대응을 정한 뒤에 읽어 둠({@link #readSourceKeys}). 마법사가 화면 스레드에서
  *   형식을 보일 때 읽지 않게 한다 (작업 1060, docs/chromite/sqlite-text-length.md)
+ * - 2026-12-28 Chromite: 키를 읽지 못한 테이블을 기억함({@link #hasUnreadKeys}). 전에는 화면 스레드가 형식마다 다시 읽었다 (작업 1098)
  */
 public class DatabaseMappingContainer implements DatabaseMappingObject {
 
@@ -72,6 +73,8 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
     private Map<DBPPropertyDescriptor, Object> changedPropertiesMap;
     private Map<String, Object> rawChangedPropertiesMap; // For tasks with empty container
     private Object extraMappingState;
+    // Read again only by the next readSourceKeys. The types are asked for on the UI thread
+    private volatile Set<DBSEntity> tablesWithUnreadKeys = Set.of();
 
     public DatabaseMappingContainer(DatabaseConsumerSettings consumerSettings, DBSDataContainer source) {
         this.consumerSettings = consumerSettings;
@@ -165,13 +168,23 @@ public class DatabaseMappingContainer implements DatabaseMappingObject {
                 tables.add(column.getParentObject());
             }
         }
+        Set<DBSEntity> unread = new HashSet<>();
         for (DBSEntity table : tables) {
             try {
                 DBStructUtils.getKeyColumns(monitor, table);
             } catch (DBException e) {
                 log.debug("Can't read the keys of " + table.getName(), e);
+                unread.add(table);
             }
         }
+        tablesWithUnreadKeys = unread;
+    }
+
+    /**
+     * @return true if the last try to read the keys of the source table failed. Another one can wait seconds for a locked file
+     */
+    boolean hasUnreadKeys(@NotNull DBSEntity table) {
+        return tablesWithUnreadKeys.contains(table);
     }
 
     void setMappingType(DatabaseMappingType mappingType) {
