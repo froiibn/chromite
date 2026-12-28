@@ -383,7 +383,7 @@
             <parameter name="primaryKey" type="string" description="createTable: comma-separated primary key columns"/>
             <parameter name="action" type="string" validValues="addColumn,dropColumn,renameColumn,alterColumnType" description="alterTable: the change"/>
             <parameter name="column" type="string" description="alterTable: column"/>
-            <parameter name="columnType" type="string" description="alterTable addColumn, alterColumnType: column type"/>
+            <parameter name="columnType" type="string" description="alterTable addColumn, alterColumnType: column type; alterColumnType keeps the rest of the column (NOT NULL, default, collation, comment, mask)"/>
             <parameter name="nullable" type="boolean" description="alterTable: nullable"/>
             <parameter name="default" type="string" description="alterTable addColumn: default value or expression"/>
             <parameter name="newName" type="string" description="alterTable renameColumn: new name"/>
@@ -407,7 +407,7 @@
             <parameter name="primaryKey" type="string" description="createTable: comma-separated primary key columns"/>
             <parameter name="action" type="string" validValues="addColumn,dropColumn,renameColumn,alterColumnType" description="alterTable: the change"/>
             <parameter name="column" type="string" description="alterTable: column"/>
-            <parameter name="columnType" type="string" description="alterTable addColumn, alterColumnType: column type"/>
+            <parameter name="columnType" type="string" description="alterTable addColumn, alterColumnType: column type; alterColumnType keeps the rest of the column (NOT NULL, default, collation, comment, mask)"/>
             <parameter name="nullable" type="boolean" description="alterTable: nullable"/>
             <parameter name="default" type="string" description="alterTable addColumn: default value or expression"/>
             <parameter name="newName" type="string" description="alterTable renameColumn: new name"/>

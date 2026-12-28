@@ -1168,7 +1168,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 `changeSchema`는 실행 전 확인 요청에 만든 DDL을 그대로 보여 준다(`AIToolPreviewProvider`). 분류는 호출마다 작업으로 정한다(`DdlTools.classify`):
 `dropTable`·`dropView`·`dropIndex`는 DANGEROUS, 나머지는 WRITE(모르는 작업은 DANGEROUS). `dropIndex`는 26.1.0 전에 WRITE였다(`runSql`은 모든 DROP을 DANGEROUS로
 본다). 미리 보기는 READ 도구 `previewDdl`로 따로 둔다(아래 "도구 정리"). 프로시저 다시 쓰기 같은 임의 DDL은 `runSql`·`runScript`로 적용하고
-확인 요청에 문장 전체가 보인다.
+확인 요청에 문장 전체가 보인다. `alterColumnType`은 호출에 없는 열의 성질을 지킨다(아래 "열 형식 바꾸기").
 
 ### 전송 (`agent.transfer`)
 
@@ -4394,7 +4394,33 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   `restoreDatabase`처럼 먼저 연결 종류를 확인해 묻기 전에 거절한다. MySQL 8 서버와 mysqldump 8은 이 PC에 없어 MariaDB로만 확인했다.
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
+## 열 형식 바꾸기 (작업 1077, 2026-12-28)
+
+- 증상: `changeSchema`의 `alterColumnType`이 형식만 적은 문장을 보냈다. 서버는 그 문장에 없는 것을 말없이 지웠고, 답에는 성공이라고만 나왔다. 가림이 지워지면 보면 안 되는
+  사용자에게 값이 보인다.
+- 규칙(`ColumnTypeChange`): 호출이 말하지 않은 것은 그대로 둔다. 서버에서 열을 읽어 문장에 다시 쓰고, 읽을 수 없거나 새 형식과 함께 쓸 수 없으면 실행 전에 거절하며 무엇을 잃는지
+  적는다. 지킨 것은 확인 요청과 답의 `sql`에 보인다.
+
+  | DB | 전에 지워지던 것 | 다시 쓰는 방법 |
+  | --- | --- | --- |
+  | SQL Server | `NOT NULL`, 정렬 규칙, `SPARSE`, 가림(`MASKED`), XML 스키마 컬렉션 | `sys.columns`와 `sys.masked_columns`를 읽음 |
+  | MySQL, MariaDB | 열 정의 전체: `NOT NULL`, `DEFAULT`, `ON UPDATE`, `AUTO_INCREMENT`, `COMMENT`, 문자 집합, 생성 식, `INVISIBLE`, SRID, MariaDB의 열 `CHECK`와 `COMPRESSED` | `SHOW CREATE TABLE`의 열 줄에서 형식만 바꿈 |
+  | PostgreSQL | 정렬 규칙, `STORAGE`, `COMPRESSION` | `pg_attribute`를 읽음 |
+  | Oracle | 길이의 단위: `VARCHAR2(20 CHAR)`이 `VARCHAR2(40)` 바이트가 됨 | 열의 단위를 붙임. 단위를 바꾸려면 `VARCHAR2(40 BYTE)`처럼 적는다 |
+
+- 거절하는 것: SQL Server의 `SPARSE` 열을 `NOT NULL`로, 데이터베이스와 다른 정렬 규칙의 열을 `sysname` 같은 별칭 형식으로, Always Encrypted 열. MySQL에서 글자 값 `DEFAULT`가 있는 열을
+  `TEXT`·`BLOB`·`JSON`·공간 형식으로(식으로 쓴 `DEFAULT ('')`는 된다). MariaDB에서 `REF_SYSTEM_ID`가 있는 열을 공간이 아닌 형식으로. 없는 열.
+- 형식의 일부로 보아 지키지 않는 것: 글자가 아닌 형식에서 문자 집합과 정렬 규칙, `UNSIGNED`·`ZEROFILL`, xml이 아닌 형식에서 XML 스키마.
+- `CURRENT_TIMESTAMP`의 자릿수는 새 형식의 것으로 바꾼다. 서버가 형식과 다른 자릿수를 거절한다.
+- MySQL과 MariaDB의 `sql_mode`: 필드 옵션을 숨기는 모드(`NO_FIELD_OPTIONS` 등)에서는 거절한다. 문장은 메타데이터 세션에서 만들고 다른 세션에서 실행하므로, 두 세션이 다르게 읽을 글
+  (`NO_BACKSLASH_ESCAPES`의 역슬래시, `ANSI_QUOTES`의 큰따옴표)이 있으면 거절한다.
+- SQL Server의 계산 열이나 `DEFAULT` 제약이 있는 열처럼 서버가 스스로 거절하는 것은 그대로 서버의 오류가 답이다. 이때 지워지는 것은 없다.
+- 확인: SQL Server 2022, MySQL 8.4, MariaDB 11.8, PostgreSQL, Oracle 26ai에서 열의 카탈로그 정보를 실행 전후로 비교했다. 확인하지 못한 것: Always Encrypted, Oracle 열의 정렬 규칙과 암호화.
+- 남은 것: 위 네 종류가 아닌 DB는 형식만 적은 문장을 그대로 보낸다.
+
 ## 변경 이력
+- 2026-12-28 작업 1077(`chromite/task-1077-agent-alter-type`): `alterColumnType`이 호출에 없는 열의 성질을 지키거나 거절함(위 "열 형식 바꾸기"). Oracle 길이의 단위를
+  형식에 적을 수 있음(`VARCHAR2(40 CHAR)`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 작업 1068(`chromite/task-1068-shared-database-session`): "단일 연결" 연결에서 세션이 아직 없는 PostgreSQL DB를 부른 호출이 실패하고, 앱을 다시 시작할 때까지 그 DB의 모든 호출이 실패하던 것을 고침(위 "공유 세션의 DB·스키마"). `AgentSql.open`. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: "단일 연결" 연결의 Agent 호출이 세션을 처음 쓸 때
 - 2026-12-28 작업 1062(`chromite/task-1062-shared-transaction-state`): 공유 세션의 `transactionOpen`이 호출마다 적은 표시 대신 그 호출의 세션 상태를 읽음. 전에는 사용자가 커밋한 뒤에도 다른 `database`로 부른 호출이 열린 트랜잭션이 있다고 답했다. 사용자의 트랜잭션이 호출
