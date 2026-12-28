@@ -2273,7 +2273,36 @@ strict 모드의 서버에는 전과 똑같이 보낸다.
   - 소수 초는 대상의 여섯 자리까지다. SQL Server `datetime2(7)`·`time(7)`의 일곱째 자리와 Oracle `TIMESTAMP(9)`의 뒤 세 자리는 말없이 잘리거나 반올림된다. 받는 형식이 더
     긴 자릿수를 가질 때는(Oracle `TIMESTAMP(9)`, H2 `TIMESTAMP(9)`, SQL Server `datetime2(7)`) 매핑에서 그 형식을 고른다.
   - H2 `TIME WITH TIME ZONE`의 값은 앱이 이 PC의 시간대로 바꾼 시각으로 읽어, 글에 시간대가 없다(`23:59:59+09:30`이 `23:29:59`). 전에도 같았다.
-  - 만들어지지만 값을 받지 않는 형식(`YEAR`, `interval`, `inet`, `oid`, `sql_variant` 등)과 도메인, `uuid`, SQLite 대상은 같은 작업의 다음 변경에서 다룬다.
+  - 도메인, `uuid`, SQLite 대상은 같은 작업의 다음 변경에서 다룬다.
+
+### 대상이 거절하던 형식
+
+- 증상: 새 열이 만들어지지만 원본의 값을 받지 않거나, `CREATE TABLE`이 거절되었다. 값이 말없이 바뀌지는 않지만 매핑에서 형식을 손으로 고쳐야 했다.
+- 고침: 위와 같은 규칙으로 같은 곳에서 정한다.
+
+| 원본 | 전에 일어난 일 | 새 열 |
+|---|---|---|
+| MySQL·MariaDB `YEAR` | 날짜시각 열이 되어 수 `2024`를 거절 | `smallint`, PostgreSQL `int2`, Oracle `NUMBER(4)` |
+| MySQL·MariaDB `bit(n)`, n > 1 | SQL Server가 `bit(8)`을 거절 | SQL Server `varchar(n)`. 다른 곳은 그대로 |
+| MySQL·MariaDB `BIGINT UNSIGNED` | SQL Server `bigint`가 9223372036854775807이 넘는 값을 거절 | SQL Server `decimal(20,0)`. IDENTITY와 외래 키에도 쓸 수 있다 |
+| MySQL `JSON` | H2 `JSON`에는 앱이 값을 넣지 못함 | H2 `CLOB` |
+| MariaDB `INET4`, `INET6` | 100자까지의 글, H2는 `INTERVAL YEAR` | 글 15자, 45자 |
+| PostgreSQL `interval` | 날짜시각 열이 되어 거절 | 글 100자 |
+| PostgreSQL `inet`·`cidr`, `macaddr`, `macaddr8`, `"char"`, `xid`·`cid`, `xid8`, `tid`, `pg_lsn` | 100자까지의 글, H2는 `INTERVAL YEAR` | 글 49, 17, 23, 4, 10, 20, 18, 17자 |
+| PostgreSQL `oid` | 21억이 넘으면 거절 | `bigint`, Oracle `INTEGER` |
+| PostgreSQL 범위 형식, `point`·`polygon` 등 기하 형식 | 100자가 넘으면 거절, MySQL의 같은 이름 형식은 모든 값을 거절 | 긴 글 |
+| SQL Server `sql_variant`, Oracle `VECTOR` | 100자가 넘으면 거절, H2는 `INTERVAL YEAR` | 긴 글. `VECTOR` 열이 있는 대상은 그대로 |
+| Oracle `INTERVAL` | 글 5자, 11자. 더 길면 거절 | 글 13자(`-999999999-11`), 29자(`-999999999 23:59:59.999999999`) |
+| Oracle `SDO_GEOMETRY` | PostGIS가 없는 PostgreSQL에서 100자까지의 글 | `text` |
+| SQL Server `binary(n)`, n > 255, `hierarchyid` | MySQL·MariaDB가 `BINARY(300)`을 거절 | `VARBINARY(n)` |
+| H2 `BINARY VARYING(n)` | 이진 열의 길이를 모두 합쳐 65,535바이트가 넘으면 MySQL·MariaDB가 테이블을 거절 | 그때 3,072바이트가 넘는 열은 `LONGBLOB`. 키가 될 수 있는 짧은 열은 길이를 지킨다 |
+| SQL Server `tinyint` | H2 `TINYINT`가 127이 넘는 값을 거절 | H2 `SMALLINT` |
+| Oracle `JSON`, H2 `JSON` | Oracle에 `JSON(8200)`으로 쓰여 거절(ORA-03077) | Oracle `JSON`. Oracle에서 Oracle로 옮길 때도 같다 |
+
+- 글의 길이는 형식의 규칙에서 센 가장 긴 값이다. `interval`은 서버의 출력 형식 가운데 가장 긴 것이 92자다.
+- **달라지는 점**: 범위 형식과 `sql_variant`가 키인 테이블은 MySQL·MariaDB, SQL Server, Oracle, H2에서 키가 만들어지지 않는다. 까닭과 방법은 위의 배열과 같다.
+- MySQL·MariaDB의 공간 형식은 그대로다. 앱이 읽는 글에는 SRID가 없고 좌표의 순서도 저장된 것과 다를 수 있어서(`POINT(1 2)`, SRID 4326이 `POINT (2 1)`), 긴 글 열을 만들지 않는다.
+- 새 열은 맞지만 앱이 아직 값을 넣지 못하는 것: H2 `JSON`을 MySQL `JSON`(3144)과 PostgreSQL `jsonb`(42804)에. 매핑에서 `LONGTEXT`, `text`를 고른다.
 
 ## upstream 대비 변경점
 
@@ -2698,3 +2727,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   영향받을 수 있는 기능: MySQL·MariaDB로 보내는 데이터 전송과 저장된 작업, CSV 가져오기, 그리드 편집. 묶음 실행(`ExecuteBatchImpl`)은 모든 DB가 쓴다
 - 2026-12-28 다른 종류의 DB에 만드는 새 열이 원본의 값을 알림 없이 바꾸지 않음(작업 903, `chromite/task-903-1-silent`, 위 "원본에만 있는 형식"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 다른 종류 DB 사이의 데이터 전송(새 테이블)과 스키마 비교. 저장한 작업은 저장할 때의 형식을 쓴다
+- 2026-12-28 다른 종류의 DB에 만드는 새 열이 원본의 값을 거절하지 않음(작업 903, `chromite/task-903-2-refused`, 위 "대상이 거절하던 형식"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 앞 항목과 같고, Oracle `JSON` 열의 형식 표시(길이 `(8200)`이 없어짐)와 그 열이 있는 테이블의 복사·비교

@@ -1328,7 +1328,7 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 
   MySQL, MariaDB, SQL Server, Oracle, SQLite 대상은 전부터 길이를 지어내지 않았다(`LONGTEXT`, `nvarchar(MAX)`, `CLOB`, `TEXT`).
 - 이미 `varchar(100)`으로 만든 테이블을 원본과 다시 비교하면 이제 형식의 차이로 나온다.
-- 남은 것: 문자 형식이 아닌 원본(배열, `inet`, `sql_variant`)의 `varchar(100)`(위 "대상에 없는 형식"). Redshift의 `text`는 서버가 `varchar(256)`으로 만든다.
+- 남은 것: Redshift의 `text`는 서버가 `varchar(256)`으로 만든다.
 
 ### SQLite가 키로 만든 인덱스 (2026-12-28, 작업 1039)
 
@@ -1569,7 +1569,8 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 남은 것 (데이터 옮기기는 전부터 같다. 형식을 정하는 곳이 DB별 방언이라 따로 다룬다)
   - 알리지 않고 값이 달라지던 형식(`RAW`, 배열, `ROWID` 등)은 작업 903에서 고쳤다([swing-data-transfer.md](swing-data-transfer.md) "원본에만 있는 형식"). 배열과 Oracle 객체는
     이제 긴 글이다. 전에 만든 테이블은 형식이 다르다고 나온다.
-  - 만들어지지만 값을 받지 않는다(옮길 때 오류): `year`와 PostgreSQL `interval` → 날짜·시각 형식, MySQL 공간 형식 → `bytea`·`varbinary`. SQL Server `hierarchyid` → MySQL `BINARY(892)`는 CREATE가 거부된다.
+  - 만들어지지만 값을 받지 않던 형식(`year`, `interval`)과 거부되던 `hierarchyid`, 글 100자가 되던 `inet`·범위·`sql_variant` 등도 작업 903에서 고쳤다(같은 문서 "대상이 거절하던 형식").
+    MySQL 공간 형식 → `bytea`·`varbinary`는 아직 값을 받지 않는다(옮길 때 오류).
 - 확인: MySQL 8.4, MariaDB 11.8, SQL Server 2022, PostgreSQL, Oracle 26ai의 18방향에서 형식마다 두 길의 답이 같다(571개). 첫 네 DB에서 만든 테이블을 14방향으로
   비교해 스크립트를 실행하면 거부되는 문장이 없다. 달라진 형식의 값을 같은 형식의 열로 옮겨 읽었고, 위에 적은 것 말고는 원본과 같다. `cid`·`xid`·`tid`는 값을 옮겨 보지 않았다.
 
@@ -1916,3 +1917,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   형식"). 전에 만든 테이블은 형식의 차이로 나온다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 다른 종류의 DB와 비교해 글로 바꾸는 열의 저장된 값을 서버가 말없이 바꾸면 `ALTER` 대신 주석을 씀(작업 903, `chromite/task-903-1b-kept-values`, 위 "저장된 값이
   바뀌는 열"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류 DB 사이의 스키마 비교 스크립트.
+- 2026-12-28 다른 종류의 DB에 만드는 열이 원본의 값을 거절하지 않는 형식이 됨. Oracle `JSON`에 길이를 쓰지 않음(작업 903, `chromite/task-903-2-refused`,
+  [swing-data-transfer.md](swing-data-transfer.md) "대상이 거절하던 형식"). 전에 만든 테이블은 형식의 차이로 나온다. 회귀 테스트는 실행하지 않았다.

@@ -121,6 +121,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: {@link #convertExternalDataType}: 다른 DB에만 있는 형식의 값이 말없이 바뀌지 않게 한다. Oracle RAW는 BINARY가 되어
  *   뒤에 0이 붙고, XML은 LONGBLOB이 되어 끝이 잘리고, money는 FLOAT가 되어 반올림되고, 비트열과 timetz는 수와 날짜가 되고, TIME은 소수 초를
  *   잃었다(작업 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
+ * - 2026-12-28 Chromite: 255바이트가 넘는 고정 길이 이진 형식은 VARBINARY로 만들고, 이진 열을 모두 합쳐 한 행에 들어가지 않으면 긴 것은
+ *   LONGBLOB으로 만든다. 서버가 CREATE TABLE을 거절했다(작업 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -142,6 +144,9 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     // VARCHAR holds 65535 bytes, that is 16383 utf8mb4 characters; VARBINARY holds 65535 bytes
     private static final long MAX_VARCHAR_CHARACTERS = 16383;
     private static final long MAX_VARBINARY_LENGTH = 65535;
+    private static final long MAX_BINARY_LENGTH = 255;
+    // A longer column can't be in a key
+    private static final long MAX_KEY_LENGTH = 3072;
     // The columns of a row together, LONGTEXT and LONGBLOB with their pointers only
     private static final long MAX_ROW_LENGTH = 65535;
     private static final int MAX_CHARACTER_BYTES = 4;
@@ -926,8 +931,12 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             // PostgreSQL bytea, SQL Server varbinary(max): BINARY/VARBINARY without a length is BINARY(1) or invalid
             return TYPE_NAME_LONGBLOB;
         }
-        if (dataKind == DBPDataKind.BINARY && typeID != Types.BINARY) {
-            // Of any length up to the maximum (Oracle RAW, H2 BINARY VARYING): BINARY would add zeros
+        if (dataKind == DBPDataKind.BINARY && maxLength > MAX_KEY_LENGTH && !areBinariesFittingRow(sourceTypedObject)) {
+            return TYPE_NAME_LONGBLOB;
+        }
+        if (dataKind == DBPDataKind.BINARY && (typeID != Types.BINARY || maxLength > MAX_BINARY_LENGTH)) {
+            // Of any length up to the maximum (Oracle RAW, H2 BINARY VARYING): BINARY would add zeros. Also SQL Server
+            // binary(300) and hierarchyid, which are too long for BINARY
             return TYPE_NAME_VARBINARY + "(" + maxLength + ")";
         }
         return null;
@@ -958,6 +967,27 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
             log.debug("Can't read the columns and keys of " + table.getName(), e);
             return false;
         }
+    }
+
+    /**
+     * Whether the binary columns of the new table can all keep their lengths: the server refuses a longer row (1118).
+     */
+    private static boolean areBinariesFittingRow(@NotNull DBSTypedObject sourceColumn) {
+        DBSTypedObject column = sourceColumn instanceof DBDAttributeBinding binding ? binding.getEntityAttribute() : sourceColumn;
+        if (!(column instanceof DBSEntityAttribute attribute)) {
+            return sourceColumn.getMaxLength() + OTHER_COLUMN_BYTES <= MAX_ROW_LENGTH;
+        }
+        long rowLength = 0;
+        try {
+            for (DBSEntityAttribute other : CommonUtils.safeCollection(attribute.getParentObject().getAttributes(new VoidProgressMonitor()))) {
+                long length = other.getDataKind() == DBPDataKind.BINARY ? other.getMaxLength() : 0;
+                rowLength += OTHER_COLUMN_BYTES + (length > 0 && length <= MAX_VARBINARY_LENGTH ? length : 0);
+            }
+        } catch (DBException e) {
+            log.debug("Can't read the columns of " + attribute.getParentObject().getName(), e);
+            return false;
+        }
+        return rowLength <= MAX_ROW_LENGTH;
     }
 
     private static long getRowLength(

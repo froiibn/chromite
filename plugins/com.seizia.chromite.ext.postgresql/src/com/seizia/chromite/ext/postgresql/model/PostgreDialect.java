@@ -122,6 +122,8 @@ import java.util.*;
  * - 2026-12-28 Chromite: {@link #convertExternalDataType}: types only the source has no longer change their values without a
  *   message: Oracle ROWID was oid and its values NULL, SQL Server money was rounded to the two decimals of money, H2 CLOB was
  *   bytea (task 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
+ * - 2026-12-28 Chromite: MySQL YEAR is int2, timestamp refused its values. Oracle SDO_GEOMETRY is text without PostGIS, not
+ *   varchar(100) (task 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1587,7 +1589,7 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
             case "geometry":
             case "sdo_geometry":
             case "mdsys.sdo_geometry":
-                localDataType = "geometry";
+                localDataType = PostgreConstants.TYPE_GEOMETRY;
                 break;
             case "number":
                 localDataType = "numeric";
@@ -1609,6 +1611,15 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
                 // Character LOBs are CONTENT, which the generic search maps to bytea
                 localDataType = PostgreConstants.TYPE_TEXT;
                 break;
+            case "year":
+                // MySQL reads it as a number
+                localDataType = PostgreConstants.TYPE_INT2;
+                break;
+        }
+        if (PostgreConstants.TYPE_GEOMETRY.equals(localDataType) && targetTypeProvider != null
+            && targetTypeProvider.getLocalDataType(PostgreConstants.TYPE_GEOMETRY) == null) {
+            // No PostGIS here
+            localDataType = null;
         }
         if (localDataType == null && sourceTypedObject.getTypeID() == Types.BIT && CommonUtils.toInt(sourceTypedObject.getPrecision()) <= 1
             && !(sourceDialect instanceof PostgreDialect)) {

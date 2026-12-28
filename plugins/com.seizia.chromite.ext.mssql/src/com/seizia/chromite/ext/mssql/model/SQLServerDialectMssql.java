@@ -91,6 +91,8 @@ import java.util.regex.Pattern;
  *   message: arrays and rows were varchar(100), which made '?' of Korean text, bit strings float, timetz a date, Oracle XMLTYPE
  *   garbled varbinary, and MySQL ENUM and SET nchar, which added spaces (task 903, docs/chromite/swing-data-transfer.md
  *   "원본에만 있는 형식").
+ * - 2026-12-28 Chromite: MySQL YEAR is smallint (datetime refused its values), bit(n) varchar(n) (the server refuses bit(8)) and
+ *   BIGINT UNSIGNED decimal(20,0) (task 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -359,6 +361,10 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
         return true;
     }
 
+    private static boolean isUnsigned(@NotNull DBSTypedObject type) {
+        return CommonUtils.notEmpty(type.getFullTypeName()).toLowerCase(Locale.ENGLISH).contains("unsigned");
+    }
+
     @Nullable
     @Override
     public String convertExternalDataType(
@@ -388,6 +394,17 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
             case "xmltype":
             case "sys.xmltype":
                 return SQLServerConstants.TYPE_XML;
+            case "year":
+                // MySQL reads it as a number
+                return SQLServerConstants.TYPE_SMALLINT;
+        }
+        if (typeID == Types.BIT && CommonUtils.toInt(sourceTypedObject.getPrecision()) > 1) {
+            // MySQL bit(n), which has its digits as the precision. The type of the same name here is a single one
+            return SQLServerConstants.TYPE_VARCHAR + "(" + sourceTypedObject.getPrecision() + ")";
+        }
+        if (typeID == Types.BIGINT && isUnsigned(sourceTypedObject)) {
+            // Its 20 digits, in a type that an identity column and a foreign key can have too
+            return SQLServerConstants.TYPE_DECIMAL + "(20,0)";
         }
         String moneyModifiers = DBStructUtils.getMoneyModifiers(sourceTypedObject);
         if (moneyModifiers != null) {
@@ -413,7 +430,7 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
             return DBStructUtils.isTimestampWithTimeZone(sourceTypedObject) ?
                 SQLServerConstants.TYPE_DATETIMEOFFSET : SQLServerConstants.TYPE_DATETIME2;
         }
-        if (typeID == Types.TINYINT && !CommonUtils.notEmpty(sourceTypedObject.getFullTypeName()).toLowerCase(Locale.ENGLISH).contains("unsigned")) {
+        if (typeID == Types.TINYINT && !isUnsigned(sourceTypedObject)) {
             // SQL Server tinyint is unsigned (0..255), a signed TINYINT of other databases goes down to -128
             return SQLServerConstants.TYPE_SMALLINT;
         }

@@ -49,6 +49,8 @@ import java.util.Locale;
  * - 2026-12-28 Chromite: 다른 DB에만 있는 형식의 값이 말없이 바뀌지 않게 함. Oracle DATE는 시각을, TIME은 소수 초를, timestamptz는 시간대를
  *   잃고, 비트열은 수가 되고, ENUM과 SET에는 빈칸이 붙었다. XML과 JSON은 이진 열이 되었다 (작업 903, docs/chromite/swing-data-transfer.md
  *   "원본에만 있는 형식")
+ * - 2026-12-28 Chromite: MySQL YEAR와 SQL Server tinyint(0~255)는 SMALLINT. TIMESTAMP와 TINYINT가 값을 거절했다 (작업 903,
+ *   docs/chromite/swing-data-transfer.md "대상이 거절하던 형식")
  */
 public class H2SQLDialect extends GenericSQLDialect {
 
@@ -57,6 +59,7 @@ public class H2SQLDialect extends GenericSQLDialect {
     // More characters than a value of any other database here has
     private static final int MAX_TEXT_LENGTH = 1073741823;
     private static final String TYPE_TIME = "TIME";
+    private static final String SQLSERVER_DIALECT_ID = "sqlserver"; //$NON-NLS-1$
 
     @NotNull
     @Override
@@ -94,7 +97,7 @@ public class H2SQLDialect extends GenericSQLDialect {
         if (converted != null || sourceDialect instanceof H2SQLDialect || targetTypeProvider == null) {
             return converted;
         }
-        String foreignType = getTypeOfForeignType(sourceTypedObject, targetTypeProvider);
+        String foreignType = getTypeOfForeignType(sourceDialect, sourceTypedObject, targetTypeProvider);
         long maxLength = sourceTypedObject.getMaxLength();
         if (foreignType != null || maxLength <= MAX_VARYING_LENGTH) {
             return foreignType;
@@ -119,7 +122,11 @@ public class H2SQLDialect extends GenericSQLDialect {
      * The type for a type whose values the type of the same name or kind would change without a message.
      */
     @Nullable
-    private static String getTypeOfForeignType(@NotNull DBSTypedObject source, @NotNull DBPDataTypeProvider targetTypeProvider) {
+    private static String getTypeOfForeignType(
+        @NotNull SQLDialect sourceDialect,
+        @NotNull DBSTypedObject source,
+        @NotNull DBPDataTypeProvider targetTypeProvider
+    ) {
         String moneyModifiers = DBStructUtils.getMoneyModifiers(source);
         if (moneyModifiers != null) {
             return addModifiers(getLocalTypeName(targetTypeProvider, "NUMERIC", "DECIMAL"), moneyModifiers);
@@ -139,6 +146,10 @@ public class H2SQLDialect extends GenericSQLDialect {
             typeName.equals("json") || typeName.equals("jsonb"))
         ) {
             return getLongTextType(source, targetTypeProvider);
+        }
+        if (typeName.equals("year") || typeName.equals("tinyint") && SQLSERVER_DIALECT_ID.equals(sourceDialect.getDialectId())) {
+            // MySQL reads YEAR as a number. SQL Server's tinyint goes up to 255
+            return getLocalTypeName(targetTypeProvider, "SMALLINT");
         }
         if (source.getTypeID() == Types.TIME) {
             // TIME without a precision rounds to seconds
