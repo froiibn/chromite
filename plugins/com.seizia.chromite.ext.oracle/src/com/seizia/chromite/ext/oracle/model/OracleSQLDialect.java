@@ -127,6 +127,8 @@ import java.util.Set;
  * - 2026-12-28 Chromite: {@link #convertExternalDataType}: types only the source has no longer change their values without a
  *   message: SQL Server money was REAL, bit strings a number, timetz a date, H2 CLOB a BLOB, and MySQL ENUM and SET CHAR, which
  *   added spaces (task 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
+ * - 2026-12-28 Chromite: MySQL YEAR is NUMBER(4), TIMESTAMP refused its values. JSON has no length: the server refuses every one
+ *   (ORA-03077) (task 903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -741,6 +743,7 @@ public class OracleSQLDialect extends JDBCSQLDialect
             case OracleConstants.TYPE_LONG_RAW:
             case OracleConstants.TYPE_OCTET:
             case OracleConstants.TYPE_INTERVAL_YEAR_MONTH:
+            case OracleConstants.TYPE_NAME_JSON:
                 // Don't add modifiers to these types
                 return "";
         }
@@ -783,6 +786,15 @@ public class OracleSQLDialect extends JDBCSQLDialect
             case "UNIQUEIDENTIFIER":
                 localDataType = OracleConstants.TYPE_NAME_VARCHAR2;
                 dataTypeModifies = String.valueOf(UUID_TEXT_LENGTH);
+                break;
+            case "OID":
+                // PostgreSQL's 4 bytes without a sign, which INTEGER holds here as every other integer
+                localDataType = "INTEGER";
+                break;
+            case "YEAR":
+                // MySQL reads it as a number
+                localDataType = OracleConstants.TYPE_NUMBER;
+                dataTypeModifies = "4";
                 break;
         }
         if (localDataType == null && !(sourceDialect instanceof OracleSQLDialect)) {

@@ -112,6 +112,9 @@ import java.util.stream.Stream;
  *   types that only the source has became numbers, dates, oid or rounded columns, and the values changed without a message.
  *   An unsigned BIGINT takes the target's bigint, which refuses what it can't hold; the name search found PostgreSQL's int4,
  *   which refused everything over 2147483647 (task 903, docs/chromite/swing-data-transfer.md "원본에만 있는 형식").
+ * - 2026-12-28 Chromite: {@link #getForeignTextLength} also for the types that became varchar(100) or a date the target refused
+ *   values in: PostgreSQL interval, inet, xid, ranges and geometric types, sql_variant, VECTOR. PostgreSQL oid is a bigint (task
+ *   903, docs/chromite/swing-data-transfer.md "대상이 거절하던 형식").
  */
 public final class DBStructUtils {
 
@@ -119,6 +122,8 @@ public final class DBStructUtils {
 
     // PostgreSQL's money doesn't tell its decimals (0 to 4 in the locales); all its digits together are 19 at most
     private static final String MONEY_MODIFIERS_ANY_SCALE = "(23,4)";
+    private static final String TYPE_NAME_OID = "oid";
+    private static final String MYSQL_DIALECT_ID = "mysql"; //$NON-NLS-1$
 
     // Value range ranks of integer and floating point types. A larger rank holds every value of a smaller one
     // within the same group (integers below FLOAT_RANK_BASE, floating point types above it).
@@ -965,6 +970,10 @@ public final class DBStructUtils {
             }
             default -> RANK_NONE;
         };
+        if (TYPE_NAME_OID.equals(fullTypeName)) {
+            // PostgreSQL reports its unsigned object number of 4 bytes as INTEGER
+            return RANK_BIGINT;
+        }
         if (rank != RANK_NONE && rank < FLOAT_RANK_BASE
             && CommonUtils.notEmpty(fullTypeName).toLowerCase(Locale.ENGLISH).contains(UNSIGNED_MODIFIER)) {
             // An unsigned integer needs the next signed type (MySQL INT UNSIGNED holds 4294967295). None is wider than BIGINT
@@ -1070,7 +1079,57 @@ public final class DBStructUtils {
     @Nullable
     public static Integer getForeignTextLength(@NotNull DBSTypedObject source, @Nullable DBPDataTypeProvider targetTypeProvider) {
         String typeName = SQLUtils.stripColumnTypeModifiers(CommonUtils.notEmpty(source.getTypeName())).toLowerCase(Locale.ENGLISH);
+        if (typeName.startsWith("interval")) {
+            if (source.getDataKind() == DBPDataKind.STRING) {
+                // Oracle, the most digits: -999999999-11 and -999999999 23:59:59.999999999
+                return typeName.startsWith("interval year") ? 13 : 29;
+            }
+            // PostgreSQL, 92 at most in the longest of its output styles, and H2
+            return 100;
+        }
         switch (typeName) {
+            case "uuid", "geometry", "geography", "linestring", "multipoint", "multilinestring", "multipolygon", "geometrycollection",
+                 "geomcollection":
+                // Not a text everywhere. The text of a geometry has no SRID: a refused value is better than a stored one
+                return null;
+            case "point", "polygon":
+                if (source instanceof DBSObject object && object.getDataSource() != null
+                    && MYSQL_DIALECT_ID.equals(object.getDataSource().getSQLDialect().getDialectId())
+                ) {
+                    // A geometry. The types of PostgreSQL with these names are only numbers
+                    return null;
+                }
+                break;
+            case "vector":
+                DBSDataType targetType = targetTypeProvider == null ? null : targetTypeProvider.getLocalDataType(typeName);
+                if (targetType != null && DBPDataKind.canConsume(source.getDataKind(), targetType.getDataKind())) {
+                    return null;
+                }
+                break;
+            case "char", "\"char\"":
+                if (source.getDataKind() == DBPDataKind.OBJECT) {
+                    // PostgreSQL "char": one byte, written as \377 above ASCII
+                    return 4;
+                }
+                break;
+            case "inet", "cidr":
+                // An IPv6 address with an IPv4 tail and a prefix length
+                return 49;
+            case "inet6":
+                return 45;
+            case "inet4":
+                return 15;
+            case "macaddr", "pg_lsn":
+                return 17;
+            case "macaddr8":
+                return 23;
+            case "xid", "cid":
+                return 10;
+            case "xid8":
+                return 20;
+            case "tid":
+                // (4294967295,65535)
+                return 18;
             case "timetz", "time with time zone":
                 // 23:59:59.999999+15:59:59
                 return targetTypeProvider != null && targetTypeProvider.getLocalDataType(typeName) != null ? null : 24;
@@ -1088,7 +1147,7 @@ public final class DBStructUtils {
                 return length > 0 && length < Integer.MAX_VALUE ? (int) length : 0;
         }
         return switch (source.getDataKind()) {
-            case ARRAY, STRUCT -> 0;
+            case ARRAY, STRUCT, OBJECT -> 0;
             default -> null;
         };
     }
