@@ -182,7 +182,8 @@ SWT 명령과 단축키(`ui.editors.data/plugin.xml`, 기준 커밋 `263b8ddb45`
 **남은 점.**
 
 - SQL Server `geometry`·`geography`가 든 새 행은 전과 같이 저장되지 않는다("binding not supported", 저장 전체를 롤백). 드라이버에 넘기는 방식의 문제로, 복제와 관계없다.
-- Oracle `XMLTYPE` 열은 데이터 사전이 가상 열이라고 답해서 앱이 생성 열로 다룬다. 그래서 고칠 수 없고 INSERT에도 들어가지 않으며, 여기서도 세지 않는다. 복제한 행의 그 칸은 알림 없이 비어 있다.
+- Oracle `XMLTYPE`과 중첩 테이블 열은 앱이 생성 열로 잘못 다뤄, 복제한 행의 그 칸이 알림 없이 비어 있었다. 작업 1055부터 다른 열과 같다: 읽지 않은 `XMLTYPE`은 표시하고 열 이름을 알린다
+  (아래 "Oracle의 XMLTYPE과 중첩 테이블").
 
 ### 붙여넣기 (B-R16)
 
@@ -850,9 +851,50 @@ Oracle 가상 열(ORA-54017)도 같았다.
   | PostgreSQL | 생성 열(`attgenerated`), `GENERATED ALWAYS AS IDENTITY` (`OVERRIDING SYSTEM VALUE`는 그리드가 쓰지 않음) | serial, `BY DEFAULT` identity |
   | MySQL·MariaDB | `EXTRA`가 `VIRTUAL GENERATED`·`STORED GENERATED` (`DEFAULT_GENERATED`는 식 기본값이라 아님) | `AUTO_INCREMENT` |
   | SQL Server | 계산 열, rowversion(`timestamp`), IDENTITY(`IDENTITY_INSERT`는 그리드가 쓰지 않고, UPDATE는 늘 거절) | 없음 |
-  | Oracle | 가상 열(`ALL_TAB_COLS.VIRTUAL_COLUMN`, 이제 읽음), `GENERATED ALWAYS AS IDENTITY` | `BY DEFAULT [ON NULL]` identity |
+  | Oracle | 가상 열(`ALL_TAB_COLS.VIRTUAL_COLUMN`, `XMLTYPE`과 중첩 테이블은 아님: 아래 작업 1055), `GENERATED ALWAYS AS IDENTITY` | `BY DEFAULT [ON NULL]` identity |
 
 **확인:** 아래 "확인 (2026-12-19, 결함 460)".
+
+### Oracle의 XMLTYPE과 중첩 테이블 (2026-12-28, 작업 1055)
+
+**문제.** Oracle의 `XMLTYPE` 열은 그리드에서 고칠 수 없었고, 앱이 만드는 INSERT와 UPDATE에서 말없이 빠졌다. 행 복제, SQL 생성, Copy As SQL INSERT, SQL 내보내기, 되돌리기 스크립트가 모두 그랬다.
+지운 행을 되돌리는 스크립트는 "행을 되돌렸다"고 하면서 XML을 NULL로 남겼다. 중첩 테이블 열도 같았다.
+
+**원인.** 데이터 사전(`ALL_TAB_COLS`)의 `VIRTUAL_COLUMN`은 "계산하는 열"이 아니라 "자기 자리에 저장하지 않는 열"이라는 뜻이다. `XMLTYPE`과 중첩 테이블의 값은 숨긴 열이나 다른 테이블에 있어서 `YES`다.
+앱은 이것을 가상 열(`GENERATED ALWAYS AS (식) VIRTUAL`)로 읽었다.
+
+Oracle 26ai에서 읽은 값:
+
+| 열 | `VIRTUAL_COLUMN` | `DATA_TYPE_OWNER` | `SEGMENT_COLUMN_ID` | `DATA_DEFAULT` |
+|---|---|---|---|---|
+| `XMLTYPE`(CLOB, 이진, 개체 관계형 저장) | YES | SYS 또는 PUBLIC | 없음 | 기본값이 있을 때만 |
+| 중첩 테이블 | YES | 형식의 소유자 | 없음 | 기본값이 있을 때만 |
+| 개체 형식, VARRAY, REF, ANYDATA, `SDO_GEOMETRY` | NO | 형식의 소유자 | 있음 | 기본값이 있을 때만 |
+| 진짜 가상 열(숫자, 글, 보이지 않는 열) | YES | 없음 | 없음 | 식 |
+
+**규칙.** 형식의 이름이 아니라 **`VIRTUAL_COLUMN`이 `YES`이고 `DATA_TYPE_OWNER`가 비어 있으면** 가상 열이다. `SEGMENT_COLUMN_ID`는 둘 다 없고, `DATA_DEFAULT`는 기본값이 있는 `XMLTYPE`에도 있어 가르지 못한다.
+개체 형식, VARRAY, `XMLTYPE`을 주는 가상 열은 서버가 거절한다(ORA-54003, ORA-54004). 가상 열은 전과 같이 읽기 전용이고 INSERT에서 빠진다.
+
+Oracle 11g는 문서로만 확인했다. 두 열은 11g의 `ALL_TAB_COLS`에도 있다. 11g의 CREATE TABLE 문서는 가상 열이 Oracle 제공 형식이나 사용자 형식일 수 없다고 하면서 같은 쪽에서 `XMLType`은 된다고도 쓴다. 그런 열이
+정말 있다면 앱은 쓸 수 있는 열로 보고, 서버가 값을 거절한다. 값이 말없이 사라지지는 않는다.
+
+**값을 쓰는 방법.**
+
+- 파라미터는 값의 글로 그 연결의 `XMLType`을 만들어 넘긴다(`OracleContentXML.bindXml`). 다른 연결에서 읽은 객체를 그대로 넘기면 ORA-17004였고, 그래서 Oracle에서 Oracle의 있는 테이블로 복사하지 못했다.
+  바이트로 만들면 서버가 XML 선언의 인코딩으로 읽어, `encoding="EUC-KR"`이라고 적힌 글의 한글이 깨질 수 있다.
+- 서버가 받지 않는 XML은 저장이 실패하고 서버의 이유를 보인다. 저장은 롤백되고 변경은 그리드에 남는다.
+- SQL 글에서는 [swing-result-generate-sql.md](swing-result-generate-sql.md) "Oracle의 긴 글과 XML".
+
+| 경로 | 전 | 후 |
+|---|---|---|
+| 그리드에서 고치기, 파일에서 불러오기 | 안 됨 | 됨(5KB, 40KB, 5.2MB, 한글, NULL) |
+| 행 복제 | `XMLTYPE`과 중첩 테이블이 말없이 NULL | 중첩 테이블은 복사. `XMLTYPE`은 값 패널 등에서 읽었으면 복사, 아니면 표시하고 열 이름을 알림 |
+| SQL 생성, Copy As SQL INSERT, SQL 내보내기 | 열이 말없이 빠짐 | 들어감. 복사는 읽지 않은 값을 주석으로 남김 |
+| 테이블 복사, Oracle에서 Oracle의 있는 테이블 | ORA-17004로 실패 | 됨 |
+| 테이블 복사, PostgreSQL에서 Oracle, Oracle에서 PostgreSQL | 됨 | 됨 |
+| 되돌리기 스크립트 | 말없이 열이 빠짐 | 만들지 않고 열 이름을 알림([undo-script.md](undo-script.md)) |
+| 스키마 비교 | 기본값이 있는 `XMLTYPE`을 "원본이 계산하는 열"이라고 알림 | 기본값을 복사하지 않았다고 알림 |
+| Agent의 insertRows, updateRows | 됨 | 됨 |
 
 ### 실패한 저장의 롤백 (2026-12-06, 앱 변경 290)
 
@@ -1578,3 +1620,5 @@ INSERT가 두 번 들어간다. 같은 글이 롤백이 실패했을 때, 그리
 - 2026-12-28 작업 1032(`chromite/task-1032-several-rows`): 한 행을 바꾸는 문장이 여러 행을 바꾸면 저장이 실패하고 되돌림. 되돌릴 수 없는 곳에서는 문장 앞에서 셈("여러 행을 바꾼 저장").
   `DBDResultSetDataUpdater`, `SavedRowCheck`, `DeleteCascadePlanner`, `DBSDataManipulator`(`canRollBackRows`, `isRowChangeReplaced`), `MySQLTable`, `PostgreTableReal`. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 모든 DB의 결과 표 저장(가상 키, 트리거가 있는 테이블, 뷰, 자식 행과 함께 지우기), MyISAM 같은 트랜잭션 없는 엔진의 저장
+- 2026-12-28 작업 1055(`chromite/task-1055-oracle-xmltype`): Oracle의 `XMLTYPE`과 중첩 테이블 열을 가상 열로 보지 않음("Oracle의 XMLTYPE과 중첩 테이블"). `OracleTableColumn`, `OracleContentXML`,
+  `OracleXMLValueHandler`, `SQLUndoTableOracle`, `SQLDataCompareOracle`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle의 그리드 저장과 행 복제, 테이블 복사, 스키마 비교, 되돌리기 스크립트, 데이터 비교

@@ -55,6 +55,7 @@ import java.util.function.Predicate;
  * 변경 이력:
  * - 2026-12-27 최초 작성 (docs/chromite/data-compare.md)
  * - 2026-12-27 스크립트({@link SQLDataCompareScript}): 형식마다 받는 값, 쓸 수 있는 열
+ * - 2026-12-28 {@code XMLTYPE}과 중첩 테이블 열을 쓸 수 있는 열로 봄: NOT NULL이면 INSERT를 만들지 않는다 (작업 1055)
  */
 final class SQLDataCompareOracle extends SQLDataCompareDialect {
 
@@ -171,7 +172,9 @@ final class SQLDataCompareOracle extends SQLDataCompareDialect {
             .forEach(row -> always.add(row[0]));
         Map<String, Writing> writings = new HashMap<>();
         for (String[] row : reader.read("SELECT COLUMN_NAME, CASE WHEN NULLABLE = 'N' AND DEFAULT_LENGTH IS NULL THEN 1 ELSE 0 END"
-            + " FROM ALL_TAB_COLS WHERE OWNER = ? AND TABLE_NAME = ? AND USER_GENERATED = 'YES' AND VIRTUAL_COLUMN = 'NO'", table.parts)) {
+            + " FROM ALL_TAB_COLS WHERE OWNER = ? AND TABLE_NAME = ? AND USER_GENERATED = 'YES' AND (VIRTUAL_COLUMN = 'NO' OR DATA_TYPE_OWNER IS NOT NULL)",
+            table.parts)) {
+            // XMLTYPE and nested table columns are marked as virtual, see SQLUndoTableOracle
             boolean written = !always.contains(row[0]);
             writings.put(row[0], new Writing(SQLUndoTable.isTrue(row[1]), written, written));
         }

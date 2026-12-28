@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.oracle.data;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.oracle.model.OracleConstants;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.exec.DBCException;
@@ -27,18 +28,23 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
-import com.seizia.chromite.model.impl.jdbc.data.JDBCContentXML;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.MimeTypes;
 import org.jkiss.utils.CommonUtils;
 
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
+import java.io.Writer;
 import java.sql.SQLException;
 import java.sql.SQLXML;
 
 /**
  * XML type support
+ * <p>
+ * 변경 이력:
+ * - 2026-12-28 Chromite: 값의 글로 이 연결의 XMLType을 만들어 바인딩함({@link OracleContentXML#bindXml}). 다른 연결에서 읽은 값은 ORA-17004로,
+ *   글을 이미 읽은 다른 드라이버의 값은 NullPointerException으로 실패했다. 긴 값의 SQL 리터럴은 {@code XMLTYPE(…)}으로 감쌈
+ *   (작업 1055, docs/chromite/swing-grid-editing.md "Oracle의 XMLTYPE과 중첩 테이블")
  */
 public class OracleXMLValueHandler extends OracleCLOBValueHandler {
 
@@ -95,28 +101,33 @@ public class OracleXMLValueHandler extends OracleCLOBValueHandler {
 
     @Override
     protected void bindParameter(@NotNull JDBCSession session, @NotNull JDBCPreparedStatement statement, @NotNull DBSTypedObject paramType, int paramIndex, Object value) throws DBCException, SQLException {
-        if (value instanceof OracleContentXML) {
-            super.bindParameter(session, statement, paramType, paramIndex, value);
-        } else if (value instanceof JDBCContentXML) {
-            if (((JDBCContentXML) value).isNull()) {
-                statement.setNull(paramIndex, java.sql.Types.SQLXML, paramType.getTypeName());
-            } else {
-                // XML content from some other driver?
-                SQLXML xmlValue = ((JDBCContentXML) value).getRawValue();
-                Object xmlObject = OracleContentXML.createXmlObject(session, xmlValue.getBinaryStream());
-                statement.setObject(paramIndex, xmlObject );
-            }
+        if (value instanceof DBDContent content) {
+            OracleContentXML.bindXml(session, statement, paramType, paramIndex, content);
+        } else if (DBUtils.isNullValue(value)) {
+            statement.setNull(paramIndex, java.sql.Types.SQLXML, paramType.getTypeName());
         } else {
-            if (DBUtils.isNullValue(value)) {
-                statement.setNull(paramIndex, java.sql.Types.SQLXML, paramType.getTypeName());
-            } else {
-                // XML content from some other driver?
-                String strValue = CommonUtils.toString(value);
-                Object xmlObject = OracleContentXML.createXmlObject(
-                    session, new ByteArrayInputStream(strValue.getBytes(StandardCharsets.UTF_8)));
-                statement.setObject(paramIndex, xmlObject );
-            }
+            statement.setObject(paramIndex, OracleContentXML.createXmlObject(session, CommonUtils.toString(value)));
         }
+    }
+
+    /**
+     * XMLTYPE takes the text literal of a CLOB only through its constructor (ORA-00932).
+     */
+    @Override
+    public void writeStreamValue(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPDataSource dataSource,
+        @NotNull DBSTypedObject type,
+        @NotNull DBDContent object,
+        @NotNull Writer writer
+    ) throws DBCException, IOException {
+        if (object.isNull()) {
+            writer.write("NULL");
+            return;
+        }
+        writer.write("XMLTYPE(");
+        super.writeStreamValue(monitor, dataSource, type, object, writer);
+        writer.write(")");
     }
 
     @Override

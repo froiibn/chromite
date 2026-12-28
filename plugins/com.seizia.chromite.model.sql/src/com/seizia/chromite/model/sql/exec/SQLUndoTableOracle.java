@@ -67,6 +67,8 @@ import java.util.regex.Pattern;
  * - 2026-12-27 테이블을 가리키는 외래 키를 읽음. 카탈로그 질의에 이름을 매개변수로 넘김 (작업 768)
  * - 2026-12-27 첫 행만 확인하던 가린 값을 모든 행에서 확인함. NULL을 따로 묻지 않음. 인덱스로 구성한 테이블의 ROWID를 읽음 (작업 850)
  * - 2026-12-27 거절의 이유를 {@link SQLUndoRefusedException.Reason}으로도 알림. 글은 그대로다 (작업 833)
+ * - 2026-12-28 {@code XMLTYPE}과 중첩 테이블 열을 가상 열로 보지 않음. 지운 행의 스크립트가 이 열을 말없이 빼서 값이 NULL로 돌아왔다. 값을 읽을 길이 없는
+ *   형식이므로 이제 거절한다 (작업 1055, docs/chromite/undo-script.md)
  */
 final class SQLUndoTableOracle extends SQLUndoTable {
 
@@ -163,7 +165,9 @@ final class SQLUndoTableOracle extends SQLUndoTable {
             String quoted = quoteName(row[0]);
             Codec codec = row[1] == null || row[2] != null ? null : getCodec(quoted, row[1]);
             types.put(row[0], CommonUtils.notEmpty(row[1]));
-            columns.add(new Column(row[0], quoted, "NO".equals(row[3]), false, codec == null ? null : codec.masked()));
+            // XMLTYPE and nested table columns are marked as virtual too, but no virtual column has a type with an owner
+            boolean written = "NO".equals(row[3]) || row[2] != null;
+            columns.add(new Column(row[0], quoted, written, false, codec == null ? null : codec.masked()));
         }
         // Joins of these views for the keys, the nullable columns and the parents took seconds
         KeyNames names = new KeyNames();
