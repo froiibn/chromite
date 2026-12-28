@@ -277,6 +277,8 @@ import java.util.regex.Pattern;
  *   AUTO_INCREMENT가 되었고, 다른 DB의 것은 말없이 보통 열이 되었다 (작업 1030, docs/chromite/schema-compare.md "생성 열과 다른 종류의 DB")
  * - 2026-12-28 다른 종류의 DB에 기본 키 열을 NOT NULL로 쓰고, NULL을 받던 SQLite 키 열이면 주석을 씀: NULL인 키 열은 대상이 거절했다
  *   (작업 1044, docs/chromite/schema-compare.md "SQLite의 NULL을 받는 키 열")
+ * - 2026-12-28 다른 종류의 DB가 갖지 못하는 외래 키 규칙은 NO ACTION으로 만들고, 뜻이 달라지면 주석을 씀: 서버가 외래 키를 거절했다
+ *   (작업 1048, docs/chromite/schema-compare.md "대상에 없는 외래 키 규칙")
  */
 public final class SchemaScriptGenerator {
 
@@ -314,6 +316,8 @@ public final class SchemaScriptGenerator {
     private static final String SUFFIX_UNIQUE_KEY = "_uk"; //$NON-NLS-1$
     private static final String SUFFIX_FOREIGN_KEY = "_fk"; //$NON-NLS-1$
     private static final String CLAUSE_NOT_NULL = "NOT NULL"; //$NON-NLS-1$
+    private static final String CLAUSE_ON_DELETE = " ON DELETE "; //$NON-NLS-1$
+    private static final String CLAUSE_ON_UPDATE = " ON UPDATE "; //$NON-NLS-1$
     private static final String CLAUSE_DEFAULT = "DEFAULT"; //$NON-NLS-1$
     private static final String CLAUSE_GENERATED = "GENERATED ALWAYS AS"; //$NON-NLS-1$
     private static final String CLAUSE_CHECK = "CHECK"; //$NON-NLS-1$
@@ -2127,8 +2131,29 @@ public final class SchemaScriptGenerator {
         }
         StringBuilder sql = new StringBuilder("ALTER TABLE ").append(tableName).append(" ADD "); //$NON-NLS-1$ //$NON-NLS-2$
         appendConstraintName(sql, sourceTable, key);
+        noteLostRules(sourceTable, key);
         return addForeignKey(sql, getTargetColumnList(sourceTable, SchemaComparer.getColumnNames(monitor, key)), getTargetTableName(referenced),
             getTargetColumnList(referenced, SchemaComparer.getReferencedColumnNames(monitor, key)), key);
+    }
+
+    /**
+     * Says before the statement which rules of the source the key doesn't get ({@link SchemaComparer#getTargetRule}).
+     */
+    private void noteLostRules(@NotNull DBSEntity sourceTable, @NotNull DBSEntityAssociation key) throws DBException {
+        if (!(key instanceof DBSTableForeignKey foreignKey)) {
+            return;
+        }
+        StringBuilder lost = new StringBuilder();
+        if (!SchemaComparer.isSameRule(foreignKey.getDeleteRule(), SchemaComparer.getTargetRule(targetDataSource, foreignKey, true))) {
+            appendRule(lost, CLAUSE_ON_DELETE, foreignKey.getDeleteRule());
+        }
+        if (!SchemaComparer.isSameRule(foreignKey.getUpdateRule(), SchemaComparer.getTargetRule(targetDataSource, foreignKey, false))) {
+            appendRule(lost, CLAUSE_ON_UPDATE, foreignKey.getUpdateRule());
+        }
+        if (!lost.isEmpty()) {
+            String name = sourceTable.getName() + " (" + String.join(", ", SchemaComparer.getColumnNames(monitor, key)) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            addForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_rule_lost, name, lost.toString().trim())));
+        }
     }
 
     /**
@@ -2153,7 +2178,7 @@ public final class SchemaScriptGenerator {
     }
 
     @NotNull
-    private static DBEPersistAction addForeignKey(
+    private DBEPersistAction addForeignKey(
         @NotNull StringBuilder sql,
         @NotNull String columns,
         @NotNull String referencedTable,
@@ -2163,8 +2188,8 @@ public final class SchemaScriptGenerator {
         sql.append("FOREIGN KEY (").append(columns).append(") REFERENCES ").append(referencedTable) //$NON-NLS-1$ //$NON-NLS-2$
             .append(" (").append(referencedColumns).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
         if (key instanceof DBSTableForeignKey foreignKey) {
-            appendRule(sql, " ON DELETE ", foreignKey.getDeleteRule()); //$NON-NLS-1$
-            appendRule(sql, " ON UPDATE ", foreignKey.getUpdateRule()); //$NON-NLS-1$
+            appendRule(sql, CLAUSE_ON_DELETE, SchemaComparer.getTargetRule(targetDataSource, foreignKey, true));
+            appendRule(sql, CLAUSE_ON_UPDATE, SchemaComparer.getTargetRule(targetDataSource, foreignKey, false));
         }
         return new SQLDatabasePersistAction("Add foreign key", sql.toString()); //$NON-NLS-1$
     }

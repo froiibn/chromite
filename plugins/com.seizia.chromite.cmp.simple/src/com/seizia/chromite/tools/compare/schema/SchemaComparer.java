@@ -220,6 +220,8 @@ import java.util.regex.Pattern;
  *   따로 만들거나, 정의가 없다는 오류로 끝났다 (작업 1039, docs/chromite/schema-compare.md "SQLite가 키로 만든 인덱스")
  * - 2026-12-28 다른 종류의 DB와 비교할 때 기본 키 열을 NOT NULL로 봄({@link #isPrimaryKeyColumn}): SQLite는 INTEGER PRIMARY KEY를 NULL이라고 알려 줌
  *   (작업 1044, docs/chromite/schema-compare.md "SQLite의 NULL을 받는 키 열")
+ * - 2026-12-28 다른 종류의 DB가 갖지 못하는 외래 키 규칙은 NO ACTION으로 봄({@link #getTargetRule}) (작업 1048,
+ *   docs/chromite/schema-compare.md "대상에 없는 외래 키 규칙")
  */
 public final class SchemaComparer {
 
@@ -1822,8 +1824,10 @@ public final class SchemaComparer {
                 child.addDifference(SchemaCompareItem.Property.REFERENCE, sourceSignature, targetSignature);
             }
             if (sourceKey instanceof DBSTableForeignKey sourceFk && targetKey instanceof DBSTableForeignKey targetFk) {
-                compareRule(child, SchemaCompareItem.Property.DELETE_RULE, sourceFk.getDeleteRule(), targetFk.getDeleteRule());
-                compareRule(child, SchemaCompareItem.Property.UPDATE_RULE, sourceFk.getUpdateRule(), targetFk.getUpdateRule());
+                compareRule(child, SchemaCompareItem.Property.DELETE_RULE, sourceFk.getDeleteRule(), targetFk.getDeleteRule(),
+                    getTargetRule(targetFk.getDataSource(), sourceFk, true));
+                compareRule(child, SchemaCompareItem.Property.UPDATE_RULE, sourceFk.getUpdateRule(), targetFk.getUpdateRule(),
+                    getTargetRule(targetFk.getDataSource(), sourceFk, false));
             }
             compareDescription(child, sourceKey, targetKey);
             if (!child.getDifferences().isEmpty()) {
@@ -1832,20 +1836,58 @@ public final class SchemaComparer {
         }
     }
 
+    /**
+     * The rule a foreign key like the source's gets in the target. In the same database type it is the source's. Another one
+     * may not have it, or refuse it for this key, and then does nothing on its own (NO ACTION): it refuses to delete or change
+     * a referenced row, which loses no data.
+     * <ul>
+     *     <li>Oracle has ON DELETE CASCADE and SET NULL only, and no ON UPDATE.</li>
+     *     <li>SQL Server has no RESTRICT, and takes no rule for a table that references itself (1785).</li>
+     *     <li>MySQL and MariaDB take SET DEFAULT, but InnoDB refuses the change of the referenced row then.</li>
+     * </ul>
+     */
+    @Nullable
+    static DBSForeignKeyModifyRule getTargetRule(@Nullable DBPDataSource target, @NotNull DBSTableForeignKey sourceKey, boolean onDelete) {
+        DBSForeignKeyModifyRule rule = onDelete ? sourceKey.getDeleteRule() : sourceKey.getUpdateRule();
+        DBPDataSource source = sourceKey.getDataSource();
+        if (rule == null || source == null || target == null || source.getClass() == target.getClass()) {
+            return rule;
+        }
+        String id = ruleId(rule);
+        boolean noAction = id.equals(ruleId(DBSForeignKeyModifyRule.NO_ACTION));
+        boolean taken = switch (target.getSQLDialect().getDialectId()) {
+            case "oracle" -> onDelete && (id.equals(DBSForeignKeyModifyRule.CASCADE.getId()) //$NON-NLS-1$
+                || id.equals(DBSForeignKeyModifyRule.SET_NULL.getId()));
+            case "sqlserver" -> !noAction && sourceKey.getAssociatedEntity() != sourceKey.getParentObject(); //$NON-NLS-1$
+            case "mysql" -> !id.equals(DBSForeignKeyModifyRule.SET_DEFAULT.getId()); //$NON-NLS-1$
+            default -> true;
+        };
+        return taken ? rule : DBSForeignKeyModifyRule.NO_ACTION;
+    }
+
+    /**
+     * Whether two rules do the same ({@link #ruleId}).
+     */
+    static boolean isSameRule(@Nullable DBSForeignKeyModifyRule rule, @Nullable DBSForeignKeyModifyRule other) {
+        return ruleId(rule).equals(ruleId(other));
+    }
+
     private static void compareRule(
         @NotNull SchemaCompareItem item,
         @NotNull SchemaCompareItem.Property property,
         @Nullable DBSForeignKeyModifyRule sourceRule,
-        @Nullable DBSForeignKeyModifyRule targetRule
+        @Nullable DBSForeignKeyModifyRule targetRule,
+        @Nullable DBSForeignKeyModifyRule takenRule
     ) {
-        // RESTRICT and NO ACTION behave the same unless checks are deferred; databases report either one
-        String sourceText = ruleId(sourceRule);
-        String targetText = ruleId(targetRule);
-        if (!sourceText.equals(targetText)) {
+        // A rule the target can't have would be listed at every compare
+        if (!isSameRule(sourceRule, targetRule) && !isSameRule(takenRule, targetRule)) {
             item.addDifference(property, sourceRule == null ? null : sourceRule.getName(), targetRule == null ? null : targetRule.getName());
         }
     }
 
+    /**
+     * RESTRICT and NO ACTION behave the same unless checks are deferred; databases report either one.
+     */
     @NotNull
     private static String ruleId(@Nullable DBSForeignKeyModifyRule rule) {
         if (rule == null || "UNKNOWN".equals(rule.getId()) || "RESTRICT".equals(rule.getId())) { //$NON-NLS-1$ //$NON-NLS-2$

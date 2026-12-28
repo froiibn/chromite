@@ -1329,6 +1329,24 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: SQLite에서 PostgreSQL·SQL Server·MySQL·Oracle로 rowid인 키, rowid가 아닌 키, 두 열의 키를 새 테이블, 키가 있는 테이블, 키가 없는 테이블에 비교해 스크립트를 실행했다. 거절된 문장이 없고, 새 테이블은
   다시 비교해도 NULL 차이가 없다. 거꾸로 이 넷에서 SQLite로는, NULL을 받는 키만 차이로 남는다.
 
+### 대상에 없는 외래 키 규칙 (2026-12-28, 작업 1048)
+
+- 증상: 다른 종류의 DB로 가는 스크립트가 외래 키의 규칙을 원본대로 써서 대상이 거절했고, 외래 키가 만들어지지 않았다. MySQL은 규칙이 없는 키도 RESTRICT로 알려 주므로 SQL Server와 Oracle로는
+  외래 키가 하나도 만들어지지 않았다.
+- 고침: 대상이 쓰지 못하는 규칙은 NO ACTION으로 만든다(`SchemaComparer.getTargetRule`). 대상이 참조되는 행의 변경을 거부할 뿐 데이터를 잃지 않는다.
+
+| 대상 | 쓰지 못하는 규칙 |
+| --- | --- |
+| SQL Server | `RESTRICT`, 자기 테이블을 참조하는 키의 모든 규칙(1785) |
+| Oracle | `ON UPDATE` 전부, `ON DELETE RESTRICT`·`NO ACTION`(안 쓰면 같은 뜻)·`SET DEFAULT` |
+| MySQL·MariaDB | `SET DEFAULT`. 문장은 받지만 InnoDB는 기본값을 넣지 않고 변경을 거부한다 |
+
+- 주석: 뜻이 달라지는 규칙(`CASCADE`, `SET NULL`, `SET DEFAULT`)만 알린다. RESTRICT와 NO ACTION은 검사를 미루지 않는 한 같아서 알리지 않는다.
+- 비교: 대상이 가질 수 없는 규칙은 대상이 NO ACTION이면 같다고 본다. 아니면 비교할 때마다 외래 키를 지우고 다시 만든다.
+- 남은 것: SQL Server는 한 테이블에 CASCADE 같은 규칙이 두 길로 닿으면 거절하고(1785), NOT NULL 열의 SET NULL도 거절한다(1761). 스크립트는 이를 미리 알지 못한다. 다른 드라이버의 DB는 전과 같다.
+- 확인: SQLite·PostgreSQL·MySQL·SQL Server·Oracle 사이의 모든 쌍에서 두 방향(DELETE, UPDATE)의 다섯 규칙(원본이 받는 것만)과 자기 테이블을 참조하는 키를 만들어 스크립트를 실행하고 다시 비교했다.
+  SQL Server가 거절하는 1785(한 테이블에 CASCADE가 여러 길)만 남는다. 규칙이 다른 외래 키가 이미 있는 경우는 PostgreSQL에서 MySQL·Oracle로 봤다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1623,3 +1641,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite와 다른 종류의 DB 사이의 스키마 비교.
 - 2026-12-28 작업 1044(`chromite/task-1044-key-not-null`): 다른 종류의 DB와는 기본 키 열을 NOT NULL로 비교하고 씀(위 "SQLite의 NULL을 받는 키 열"). `cmp.simple`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(기본 키가 있는 테이블).
+- 2026-12-28 작업 1048(`chromite/task-1048-foreign-key-rules`): 다른 종류의 DB가 쓰지 못하는 외래 키 규칙을 NO ACTION으로 만들고 비교함(위 "대상에 없는 외래 키 규칙"). `cmp.simple`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(외래 키).
