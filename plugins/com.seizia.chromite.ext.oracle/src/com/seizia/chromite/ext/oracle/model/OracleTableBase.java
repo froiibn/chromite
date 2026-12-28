@@ -55,6 +55,9 @@ import java.util.*;
  *   columns, for their icons (task 757, docs/chromite/column-key-icons.md).
  * - 2026-12-26 Chromite: {@link #getSupportedFeatures}: a materialized view that is not FOR UPDATE, and the table that holds its
  *   rows, take no data changes (task 760, docs/chromite/oracle-materialized-view-names.md).
+ * - 2026-12-28 Chromite: {@link #getObjectId}: tells a table from another one that took its name. Not a DBPObjectWithLongId: the
+ *   number would become part of the navigator node's id, which saved virtual foreign keys refer to (task 1111,
+ *   docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기").
  */
 public abstract class OracleTableBase extends JDBCTable<OracleDataSource, OracleSchema>
     implements DBPNamedObject2, DBPRefreshableObject, OracleStatefulObject, DBPObjectWithLazyDescription, DBSEntityConstrainable, DBSDescriptionEditable,
@@ -98,6 +101,7 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
     private boolean readOnlyMaterializedView;
     private Date created;
     private Date lastDDLTime;
+    private long objectId;
     private String comment;
 
     protected OracleTableBase(OracleSchema schema, String name, boolean persisted)
@@ -112,6 +116,7 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
         this.valid = OracleConstants.RESULT_STATUS_VALID.equals(JDBCUtils.safeGetString(dbResult, OracleConstants.COLUMN_STATUS));
         this.created = JDBCUtils.safeGetTimestamp(dbResult, OracleConstants.COLUMN_CREATED);
         this.lastDDLTime = JDBCUtils.safeGetTimestamp(dbResult, OracleConstants.COLUMN_LAST_DDL_TIME);
+        this.objectId = JDBCUtils.safeGetLong(dbResult, OracleConstants.COLUMN_OBJECT_ID);
         // Null for other tables and views
         this.readOnlyMaterializedView =
             OracleConstants.RESULT_NO_VALUE.equals(JDBCUtils.safeGetString(dbResult, OracleConstants.COLUMN_MVIEW_UPDATABLE));
@@ -171,6 +176,14 @@ public abstract class OracleTableBase extends JDBCTable<OracleDataSource, Oracle
     @Property(viewable = true, order = 14, visibleIf = OracleTableNotPartitionPropertyValidator.class)
     public Date getLastDDLTime() {
         return lastDDLTime;
+    }
+
+    /**
+     * The number of the object on the server, which an ALTER and a rename keep; 0 for a new table, a partition and where the
+     * table list was read without it (the connection's alternative table query).
+     */
+    long getObjectId() {
+        return objectId;
     }
 
     @NotNull

@@ -69,6 +69,8 @@ import java.util.Set;
  * - 2026-12-28 Chromite: {@link #isSameOnServer} doesn't take a driver that can't find an object by its name for a missing
  *   object: it looks in the whole list too, and an object of another list can't be asked for. Otherwise every change of such an
  *   object would be refused (task 1093, docs/chromite/swing-explorer-object-actions.md "바꿀 테이블을 서버에 묻기").
+ * - 2026-12-28 Chromite: {@link #getServerId}: a driver can give the number of its objects to {@link #isSameOnServer} only
+ *   (Oracle, task 1111, the same document).
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
@@ -151,8 +153,9 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
 
     /**
      * Whether the object the server has now under a name is the one that was read: the same id where the objects have one
-     * (SQL Server, PostgreSQL). Elsewhere the server tells nothing that survives an ALTER, so an object that still has all
-     * the given children counts as the same, and so does one whose children can't be read. The cache stays as it is.
+     * ({@link #getServerId}: SQL Server, PostgreSQL, Oracle). Elsewhere the server tells nothing that survives an ALTER, so
+     * an object that still has all the given children counts as the same, and so does one whose children can't be read. The
+     * cache stays as it is.
      *
      * @param object     the object as it was read
      * @param name       its name on the server, which a pending rename has already changed in the object
@@ -165,7 +168,10 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         @NotNull String name,
         @NotNull Collection<String> childNames
     ) throws DBException {
-        OBJECT current = reloadObject(monitor, owner, null, name);
+        // With the object the lookup can tell its kind: a materialized view of Oracle and its table have the same name
+        OBJECT current = name.equals(object.getName())
+            ? reloadObject(monitor, owner, object, null)
+            : reloadObject(monitor, owner, null, name);
         if (current == null) {
             // The name goes as a pattern to some drivers, which may not take the escaped one
             current = findInList(monitor, owner, Map.of(name, object)).get(name);
@@ -213,8 +219,8 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         @NotNull OBJECT current,
         @NotNull Collection<String> childNames
     ) throws DBException {
-        if (object instanceof DBPObjectWithLongId oldId && current instanceof DBPObjectWithLongId && oldId.getObjectId() != 0) {
-            return isSameId(object, current);
+        if (getServerId(object) != 0 && getServerId(current) != 0) {
+            return getServerId(object) == getServerId(current);
         }
         if (childNames.isEmpty()) {
             return true;
@@ -237,9 +243,11 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         return currentNames.isEmpty() || currentNames.containsAll(childNames);
     }
 
-    private boolean isSameId(@NotNull OBJECT object, @NotNull OBJECT current) {
-        return object instanceof DBPObjectWithLongId oldId && current instanceof DBPObjectWithLongId newId
-            && oldId.getObjectId() == newId.getObjectId();
+    /**
+     * The number the server keeps for the object through an ALTER and a rename; 0 if it has none or it was not read.
+     */
+    protected long getServerId(@NotNull OBJECT object) {
+        return object instanceof DBPObjectWithLongId numbered ? numbered.getObjectId() : 0;
     }
 
     /**
@@ -260,7 +268,8 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
                 while (dbResult != null && dbResult.next()) {
                     OBJECT current = fetchObject(session, owner, dbResult);
                     OBJECT object = current == null ? null : objectsByName.get(current.getName());
-                    if (object != null && (!found.containsKey(current.getName()) || isSameId(object, current))) {
+                    if (object != null && (!found.containsKey(current.getName())
+                        || getServerId(object) != 0 && getServerId(object) == getServerId(current))) {
                         found.put(current.getName(), current);
                     }
                 }
