@@ -21,6 +21,8 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDAttributeBindingMeta;
+import com.seizia.chromite.model.data.DBDAttributeFilter;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.data.DBDValue;
@@ -31,6 +33,7 @@ import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.impl.data.DBDValueError;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.impl.local.LocalResultSet;
+import com.seizia.chromite.model.impl.local.LocalResultSetColumn;
 import com.seizia.chromite.model.impl.local.LocalStatement;
 import com.seizia.chromite.model.sql.SQLQueryContainer;
 import com.seizia.chromite.model.sql.SQLScriptContext;
@@ -64,6 +67,8 @@ import java.util.Map;
  *     SQL INSERT가 깨지고 CSV·XLSX의 값도 달라져 바이트를 먼저 쓴다. 날짜·시각은 표가 읽은 값 객체라, 서버 글자를 그대로 쓰는 SQL 형식의
  *     "원래 날짜 형식"과는 다르다(소수 자리, 시간대; 문서의 "값" 한계).</li>
  *     <li>열은 결과 집합의 열 바인딩을 형식으로 쓴다. 그래서 내보내기의 값 처리기가 원래 열 형식으로 정해진다.</li>
+ *     <li>내보내기가 만든 열 바인딩에 표가 아는 테이블 열을 다시 붙인다({@link #filterAttributeBindings}). 로컬 결과 집합에는 테이블이 없어 모델이
+ *     스스로 붙이지 못한다. SQL 형식은 이것으로 서버가 받지 않는 열(가상 열, 생성 열)을 INSERT에서 뺀다.</li>
  *     <li>행·열은 내보내기를 연 때의 표 내용이다(편집 중인 값 포함, {@link ResultSetGrid#getCurrentData}). 표가 그 뒤에 바뀌어도 이 사본을 쓴다.</li>
  *     <li>나머지(이름, 쿼리, 실행 문맥)는 쿼리 컨테이너를 따른다. 파일 이름의 {@code ${table}}과 진행 페이지의 원본 이름이 쿼리를 다시 실행할 때와 같다.</li>
  * </ul>
@@ -73,8 +78,10 @@ import java.util.Map;
  * - 2026-12-15 칸의 값 객체와 이진 칸의 바이트를 먼저 씀: 숫자·불리언·날짜 밖의 값이 표시 글자로 나가 bytea·varbinary가 SQL INSERT에서
  *   깨진 글자가 됐다(앱 변경 411 검토, PostgreSQL·SQL Server에서 다시 실행한 내보내기와 비교)
  * - 2026-12-28 오류를 보이는 칸을 그 글이 아니라 오류로 넘김 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-29 표가 아는 테이블 열·가상 열을 내보내기의 열에 다시 붙임({@link #filterAttributeBindings}): SQL 형식이 가상 열과 서버가 만드는 열을
+ *   INSERT에 써서 서버가 거절했다 (작업 1085, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
  */
-final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer {
+final class ResultSetFetchedRows implements DBDAttributeFilter, SQLQueryContainer {
 
     private static final Log log = Log.getLog(ResultSetFetchedRows.class);
 
@@ -175,13 +182,13 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
         long startTime = System.currentTimeMillis();
         // An empty text: the statement is local, it is not a query of the database (SWT ResultSetDataContainer)
         LocalStatement statement = new LocalStatement(session, ""); //$NON-NLS-1$
-        LocalResultSet<LocalStatement> resultSet = new LocalResultSet<>(session, statement);
+        FetchedResultSet resultSet = new FetchedResultSet(session, statement);
         try {
             DBDAttributeBinding[] bindings = data.bindings();
             for (int column : columns) {
                 String label = data.columns()[column];
                 if (column < bindings.length) {
-                    resultSet.addColumn(label, bindings[column]);
+                    resultSet.addGridColumn(label, bindings[column]);
                 } else {
                     resultSet.addColumn(label, DBPDataKind.STRING);
                 }
@@ -202,6 +209,26 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
         }
         statistics.setExecuteTime(System.currentTimeMillis() - startTime);
         return statistics;
+    }
+
+    /**
+     * Gives the columns of the export the table columns, virtual columns and pseudo columns of the grid's.
+     */
+    @NotNull
+    @Override
+    public DBDAttributeBinding[] filterAttributeBindings(@NotNull DBDAttributeBinding[] attributes) {
+        for (DBDAttributeBinding attribute : attributes) {
+            if (attribute.getTopParent() instanceof DBDAttributeBindingMeta binding
+                && binding.getMetaAttribute() instanceof FetchedColumn column
+            ) {
+                // The value handler stays: it is of the grid's column already
+                binding.setEntityAttribute(column.binding.getEntityAttribute(), false);
+                if (column.binding instanceof DBDAttributeBindingMeta source) {
+                    binding.setPseudoAttribute(source.getPseudoAttribute());
+                }
+            }
+        }
+        return attributes;
     }
 
     @Override
@@ -310,5 +337,32 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
     @Override
     public DBCExecutionContext getExecutionContext() {
         return queryContainer.getExecutionContext();
+    }
+
+    private static final class FetchedResultSet extends LocalResultSet<LocalStatement> {
+        FetchedResultSet(@NotNull DBCSession session, @NotNull LocalStatement statement) {
+            super(session, statement);
+        }
+
+        void addGridColumn(@NotNull String label, @NotNull DBDAttributeBinding binding) {
+            addColumn(new FetchedColumn(this, getColumnCount(), label, binding));
+        }
+    }
+
+    /**
+     * A column of the export that knows its column in the grid.
+     */
+    private static final class FetchedColumn extends LocalResultSetColumn {
+        private final DBDAttributeBinding binding;
+
+        FetchedColumn(@NotNull FetchedResultSet resultSet, int index, @NotNull String label, @NotNull DBDAttributeBinding binding) {
+            super(resultSet, index, label, binding);
+            this.binding = binding;
+        }
+
+        @Override
+        public boolean isAutoGenerated() {
+            return binding.isAutoGenerated();
+        }
     }
 }
