@@ -577,7 +577,7 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
   - TEXT는 `explain.c`가 쓰는 자리에 꼭 맞는 줄만 읽는다. 따옴표가 줄 끝에서 닫히지 않는 줄(줄바꿈이 든 이름이나 글), 모르는 줄, 수치가 일부 노드에만 있는 계획은 거절한다.
   - CTE 이름은 서버가 따옴표 없이 쓰므로, `CTE` 줄이 있는 계획은 문장에 노드처럼 보이는 줄이나 `U&"`가 있으면 거절한다.
   - 규칙으로 문장 하나가 계획 여러 개가 되면 TEXT는 거절하고, JSON·XML은 뿌리 여러 개로 보인다.
-  - 100노드보다 깊은 계획은 거절한다. XML은 JDK의 요소 깊이 한도(100) 때문에 50노드 깊이부터 거절된다. XML 읽기는 DOCTYPE을 거절하고 아무것도 불러오지 않는다.
+  - 100노드보다 깊은 계획은 거절한다([model-fixes.md](model-fixes.md) "깊은 XML 계획"). XML 읽기는 DOCTYPE을 거절하고 아무것도 불러오지 않는다.
   - YAML은 읽지 않는다. 결과 표만 나온다.
 
 | 실행 | 계획 탭 |
@@ -1113,5 +1113,6 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   영향받을 수 있는 기능: 쿼리 기록의 저장, 한도와 Clear History, Chromite Agent의 `getEditorHistory`.
 - 2026-12-28 PostgreSQL에서 직접 친 EXPLAIN의 계획을 실행 계획 탭에도 보임(작업 1130, `chromite/task-1130-typed-explain-analyze`), 위 "직접 친 EXPLAIN의 계획". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 쿼리 창의 결과 받기, 실행 계획 탭의 머리말과 점(SQL Server·Oracle·Altibase 실제 계획 포함).
+- 2026-12-28 직접 친 `EXPLAIN (FORMAT XML)`도 100노드 깊이까지 읽음(작업 1135, `chromite/task-1135-plan-depth`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위와 같음.
 - 2026-12-28 쿼리 기록의 깨진 바이트는 그 줄에서만 잃고, 다 읽지 못한 파일은 다시 쓰지 않음(작업 1133, `chromite/task-1133-damaged-history`), "쿼리 기록". 전에는 글자 하나가 잘려도 기록
   전체가 비어 보였고, 한도나 보관 기간으로 파일을 다시 쓸 때 모두 사라졌다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 기록의 읽기, 한도, 보관 기간, Clear History, `getEditorHistory`.

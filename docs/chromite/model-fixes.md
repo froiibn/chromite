@@ -3980,6 +3980,24 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 비용은 같다. 테이블 2,000개인 데이터베이스에서 테이블 하나의 상태를 읽는 시간은 두 방법 모두 MySQL 약 60ms, MariaDB 약 40ms다.
 - 그대로인 것: 검색(`MySQLStructureAssistant`)의 `LIKE`는 사용자가 친 패턴이다. 개체 필터의 `_`는 서버와 앱이 모두 한 글자로 읽는다.
 
+## 깊은 XML 계획 (2026-12-28, 작업 1135)
+
+- 증상: 겹침이 깊은 문장의 실행 계획이 오류였다(26.4.4까지). PostgreSQL의 예상 계획(Ctrl+L)은 50노드 깊이부터, SQL Server의 예상 계획과 실제 계획은 열 40여 개를 `+`로 이은 식부터,
+  Chromite Agent의 SQL Server 계획 도구도 같은 곳부터였다. 오류는 JDK 속성 이름이 든 파서의 글이었다.
+- 원인: JDK의 XML 파서는 요소가 100단계보다 깊은 문서를 거절한다(`jdk.xml.maxElementDepth`). 계획은 노드와 식이 하나 겹칠 때마다 요소가 둘씩 깊어진다.
+- 고침: 계획을 읽는 곳은 모두 `DBCPlanUtils.parsePlanXml(문서, 깊이)`를 쓴다. 한도는 부르는 쪽이 넘기고 그 파서에만 적용된다. 시스템 속성과 `deps/`의 `XMLUtils`는 그대로여서 다른 XML의 한도는 100이다.
+  DOCTYPE을 거절하고 외부 엔티티를 불러오지 않는 것도 전과 같다.
+
+| 읽는 곳 | 한도(요소) | 까닭 |
+|---|---|---|
+| PostgreSQL 예상 계획(`PostgreExecutionPlan`), 직접 친 `EXPLAIN (FORMAT XML)`(`PostgreExplainResultReader`) | 255(126노드) | 계획 파일은 JSON이고, 이를 다시 읽는 Gson이 255단계까지 읽는다. 더 깊은 계획은 저장해도 열 수 없다. 직접 친 EXPLAIN은 100노드에서 거절한다 |
+| SQL Server 예상·실제 계획(`SQLServerExecutionPlan`) | 255(`+`로 이은 열 121개) | 노드와 식을 재귀로 훑는다. 한도를 더 올리면 깊은 문서가 스택을 넘칠 수 있다 |
+| Chromite Agent의 SQL Server 계획 도구(`PlanParser`) | 255 | 계획 탭이 보이는 계획과 같게 |
+
+- 더 깊은 계획은 "The execution plan is nested too deeply to show"로 알린다. 실제 계획을 켠 실행의 결과 표는 그대로 나온다.
+- 확인: 시험 서버에서 PostgreSQL 49·50·126노드의 계획이 보이고 127노드는 위 오류였다. SQL Server는 열 45·120개의 예상 계획, 60개의 실제 계획이 보이고 125개는 위 오류와 결과 표였다. 고치기 전에 읽던 계획의
+  노드와 Agent의 결과는 같다(SQL Server 문장 3개, PostgreSQL 문장 3개). DOCTYPE, 외부 DTD, 외부·매개변수·내부 엔티티가 든 문서는 전과 후 모두 거절하고 요청을 보내지 않았다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4517,3 +4535,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   영향받을 수 있는 기능: SQLite에서 쿼리 창의 메시지, 스크립트 작업의 로그, 쿼리 기록과 트랜잭션 기록의 행 수, Agent의 `updateCounts`
 - 2026-12-28 "MySQL·MariaDB의 패턴으로 읽히는 테이블 이름"(작업 1117, `chromite/task-1117-mysql-table-status`): 테이블 하나의 상태와 목록을 이름이 같은 행에서만 읽음. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB·TiDB·OceanBase의 테이블 속성, 테이블 새로 고침, 테이블 디자이너, Schema Compare, 그리드 저장의 롤백 안내
+- 2026-12-28 "깊은 XML 계획"(작업 1135, `chromite/task-1135-plan-depth`): PostgreSQL과 SQL Server의 깊은 계획을 읽고, 더 깊으면 알아볼 수 있는 글로 알림. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL 예상 계획과 직접 친 `EXPLAIN (FORMAT XML)`, SQL Server 예상·실제 계획, Agent의 SQL Server 계획 도구

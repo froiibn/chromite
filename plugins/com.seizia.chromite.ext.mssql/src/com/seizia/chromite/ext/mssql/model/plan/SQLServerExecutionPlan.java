@@ -20,12 +20,12 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.exec.plan.DBCPlanSourceFormat;
+import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlan;
 import org.jkiss.utils.CommonUtils;
-import org.jkiss.utils.xml.XMLException;
-import org.jkiss.utils.xml.XMLUtils;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
+import org.xml.sax.InputSource;
 
 import java.io.StringReader;
 import java.util.ArrayList;
@@ -52,8 +52,13 @@ import java.util.StringJoiner;
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-sql-editor-plus.md)
  * - 2026-11-07 경고·누락 인덱스·예상 실행 수를 읽고 키 조회를 "Key Lookup"으로 (docs/chromite/swing-sql-editor-plus.md "실행 계획 세 보기")
+ * - 2026-12-28 식이 40번 넘게 겹친 계획도 읽음({@link #MAX_XML_DEPTH}): 열 45개를 +로 이은 SELECT의 계획이 오류였다 (작업 1135,
+ *   docs/chromite/model-fixes.md "깊은 XML 계획")
  */
 public class SQLServerExecutionPlan extends AbstractExecutionPlan {
+
+    // Two elements for each operator and each nested expression; collectOperators and scanOperatorElement walk them recursively
+    private static final int MAX_XML_DEPTH = 255;
 
     private final String query;
     private final String planXml;
@@ -73,12 +78,7 @@ public class SQLServerExecutionPlan extends AbstractExecutionPlan {
      */
     @NotNull
     public static SQLServerExecutionPlan parse(@Nullable String query, @NotNull String planXml) throws DBException {
-        Element root;
-        try {
-            root = XMLUtils.parseDocument(new StringReader(planXml)).getDocumentElement();
-        } catch (XMLException e) {
-            throw new DBException("Can't parse the showplan XML", e);
-        }
+        Element root = DBCPlanUtils.parsePlanXml(new InputSource(new StringReader(planXml)), MAX_XML_DEPTH).getDocumentElement();
         List<SQLServerPlanNode> statements = new ArrayList<>();
         collectStatements(root, statements);
         double batchCost = 0;

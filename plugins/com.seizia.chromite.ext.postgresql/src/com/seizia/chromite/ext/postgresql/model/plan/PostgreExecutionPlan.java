@@ -33,6 +33,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanSourceFormat;
+import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlannerConfiguration;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlan;
 import com.seizia.chromite.model.qm.QMUtils;
@@ -40,10 +41,10 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import org.jkiss.utils.CommonUtils;
-import org.jkiss.utils.xml.XMLException;
 import org.jkiss.utils.xml.XMLUtils;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.xml.sax.InputSource;
 
 import java.sql.SQLException;
 import java.sql.SQLXML;
@@ -88,6 +89,7 @@ import java.util.Set;
  * - 2026-12-27 계획이 끝날 때까지 다른 세션의 문장을 기다리게 함. EXPLAIN과 롤백 사이에 사용자가 같은 세션에서 실행한 문장이 함께 롤백됐다
  *   (작업 782, docs/chromite/transactions.md "묻고 롤백하기를 한 동작으로")
  * - 2026-12-28 TEXT 계획의 화살표와 계획이 아닌 줄을 패키지에 엶: {@link PostgreExplainResultReader}도 씀 (작업 1130)
+ * - 2026-12-28 노드가 50개 넘게 겹친 계획도 읽음({@link #MAX_XML_DEPTH}) (작업 1135, docs/chromite/model-fixes.md "깊은 XML 계획")
  */
 public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
@@ -95,6 +97,9 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
     static final String NODE_PREFIX = "->  ";
     private static final String PROP_PREFIX = "  ";
+
+    // Two elements for each node: a plan of 126 nodes, the deepest that a plan file can be read back with (Gson nests 255 levels)
+    static final int MAX_XML_DEPTH = 255;
 
     private static final String NO_PLAN_MESSAGE = "The server returned no execution plan";
     private static final String CHANGE_REFUSED_MESSAGE =
@@ -263,8 +268,6 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
                             planText = planXML.getString();
                         }
                     }
-                } catch (XMLException e) {
-                    throw new DBCException("Can't parse plan XML", e);
                 }
                 if (CommonUtils.isEmpty(rootNodes)) {
                     throw new DBCException(getNoPlanMessage(dbStat, planLines));
@@ -356,9 +359,9 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
         return said.isEmpty() ? NO_PLAN_MESSAGE : NO_PLAN_MESSAGE + ": " + String.join("; ", said);
     }
 
-    private void parsePlanXML(DBCSession session, SQLXML planXML) throws SQLException, XMLException {
+    private void parsePlanXML(DBCSession session, SQLXML planXML) throws SQLException, DBCException {
         rootNodes = new ArrayList<>();
-        Document planDocument = XMLUtils.parseDocument(planXML.getBinaryStream());
+        Document planDocument = DBCPlanUtils.parsePlanXml(new InputSource(planXML.getBinaryStream()), MAX_XML_DEPTH);
         Element queryElement = XMLUtils.getChildElement(planDocument.getDocumentElement(), "Query");
         for (Element planElement : XMLUtils.getChildElementList(queryElement, "Plan")) {
             rootNodes.add(new PostgrePlanNodeXML(session.getDataSource(), null, planElement));
