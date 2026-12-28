@@ -36,6 +36,8 @@ import java.io.IOException;
  *   docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 Chromite: 결과의 열이 어느 테이블의 어떤 열인지 쓰는 형식을 물을 수 있게 함({@link #usesTableColumns}) (작업 1169,
  *   docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
+ * - 2026-12-29 Chromite: 읽지 않은 값을 스스로 쓰는 형식을 물을 수 있게 함({@link #writesUnreadValues}) (작업 1190,
+ *   docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 public interface IStreamDataExporter extends IDataTransferProcessor {
 
@@ -60,6 +62,13 @@ public interface IStreamDataExporter extends IDataTransferProcessor {
      * Oracle), that can take reading the metadata of the tables.
      */
     default boolean usesTableColumns() {
+        return false;
+    }
+
+    /**
+     * Whether the rows may have an {@link UnreadValue}. Other formats get its text.
+     */
+    default boolean writesUnreadValues() {
         return false;
     }
 

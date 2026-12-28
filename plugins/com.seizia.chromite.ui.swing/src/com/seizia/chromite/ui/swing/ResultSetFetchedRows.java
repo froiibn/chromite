@@ -23,6 +23,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingMeta;
 import com.seizia.chromite.model.data.DBDAttributeFilter;
+import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.data.DBDValue;
@@ -31,7 +32,6 @@ import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.impl.data.DBDValueError;
-import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.impl.local.LocalResultSet;
 import com.seizia.chromite.model.impl.local.LocalResultSetColumn;
 import com.seizia.chromite.model.impl.local.LocalStatement;
@@ -40,6 +40,7 @@ import com.seizia.chromite.model.sql.SQLScriptContext;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.tools.transfer.stream.UnreadValue;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -60,9 +61,9 @@ import java.util.Map;
  *     이 클래스다. 플래그가 있으면 DB에 문장을 보내지 않고 표의 행을 로컬 결과 집합({@link LocalResultSet})으로 넘긴다. 플래그가 없으면
  *     쿼리 컨테이너가 쿼리를 다시 실행한다(마법사는 이 경우에 이 클래스를 쓰지 않는다).</li>
  *     <li>값: NULL은 null, LOB 칸이 값의 일부만 보이면 DB 없이 얻을 수 있는 전문({@link ResultSetCellContent#readFullText}, CSV 내보내기와 같음),
- *     메모리에 다 있는 이진 값(PostgreSQL bytea, SQL Server varbinary)은 그 바이트({@link ResultSetCellContent#getCompleteBytes}),
- *     그 밖에는 칸의 값 객체({@link ResultSetGrid.Host#getCellValue}: 드라이버가 읽은 값이나 표에서 고친 값, 배열 그대로)다.
- *     값 객체가 없는 칸(DB 연결을 쥐는 LOB 같은 값 객체는 결과 집합을 닫을 때 놓아 줌, 표 수신기 {@code ResultSetGridReceiver})은 표가 따로
+ *     앱이 다 가진 이진 값(PostgreSQL bytea, SQL Server varbinary, 값 패널이 읽은 BLOB)은 그 바이트({@link ResultSetCellContent#toCopyValue}),
+ *     DB만 가진 LOB(읽지 않았거나 앞부분만 읽음)는 {@link UnreadValue}, 그 밖에는 칸의 값 객체({@link ResultSetGrid.Host#getCellValue}: 드라이버가
+ *     읽은 값이나 표에서 고친 값, 배열 그대로)다. 값 객체가 없는 칸은 표가 따로
  *     남기는 숫자·불리언·날짜({@link ResultSetGrid.Data#values()}), 그것도 없으면 표의 표시 글자다. 이진 값을 표시 글자로 내보내면
  *     SQL INSERT가 깨지고 CSV·XLSX의 값도 달라져 바이트를 먼저 쓴다. 날짜·시각은 표가 읽은 값 객체라, 서버 글자를 그대로 쓰는 SQL 형식의
  *     "원래 날짜 형식"과는 다르다(소수 자리, 시간대; 문서의 "값" 한계).</li>
@@ -80,6 +81,8 @@ import java.util.Map;
  * - 2026-12-28 오류를 보이는 칸을 그 글이 아니라 오류로 넘김 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 표가 아는 테이블 열·가상 열을 내보내기의 열에 다시 붙임({@link #filterAttributeBindings}): SQL 형식이 가상 열과 서버가 만드는 열을
  *   INSERT에 써서 서버가 거절했다 (작업 1085, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
+ * - 2026-12-29 읽지 않은 LOB를 화면의 글이 아니라 {@link UnreadValue}로 넘기고, 표에서 고친 LOB는 그 값으로 넘김: 서버가 {@code [XML]}이라는 글을
+ *   값으로 저장했다 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 final class ResultSetFetchedRows implements DBDAttributeFilter, SQLQueryContainer {
 
@@ -265,11 +268,16 @@ final class ResultSetFetchedRows implements DBDAttributeFilter, SQLQueryContaine
             }
         }
         Object value = cellValues.get(row)[column];
-        if (value instanceof ResultSetCellContent cell && cell.getCompleteBytes() != null) {
-            // A content value as the export reads it from the database; the exporter releases it
-            return new JDBCContentBytes(context, cell.getCompleteBytes());
+        if (value instanceof ResultSetCellContent cell) {
+            String text = cell.getCompleteText(display.toString());
+            if (text != null) {
+                return text;
+            }
+            DBDContent read = cell.toCopyValue(context, null);
+            return read != null ? read : new UnreadValue(display.toString());
         }
-        if (value != null && !(value instanceof ResultSetCellContent) && !(value instanceof DBDValue && !ResultSetGridReceiver.isComplexValue(value))) {
+        // A LOB set in the grid is content too; the export doesn't release the values of a local result set
+        if (value != null && (value instanceof DBDContent || !(value instanceof DBDValue) || ResultSetGridReceiver.isComplexValue(value))) {
             return value;
         }
         Object[] kept = data.values().get(row);

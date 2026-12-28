@@ -36,6 +36,7 @@ import com.seizia.chromite.tools.transfer.DTConstants;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.stream.IAppendableDataExporter;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
+import com.seizia.chromite.tools.transfer.stream.UnreadValue;
 import com.seizia.chromite.utils.ContentUtils;
 import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
@@ -79,6 +80,7 @@ import java.util.*;
  *   여러 테이블을 읽는 쿼리에서는 서버가 만드는 열도 씀 (작업 1169, docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
  * - 2026-12-29 Chromite: 별칭 대신 테이블 열의 이름을 씀({@link #getColumnName}). 드라이버마다 달랐고, 이름을 바꿔 읽은 두 열의 값이 서로
  *   바뀌어 들어갔다 (작업 1182, docs/chromite/swing-data-transfer.md "SQL 내보내기의 열 이름")
+ * - 2026-12-29 Chromite: 읽지 않은 값의 자리에 화면의 글 대신 주석을 씀 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 public class DataExporterSQL extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -204,6 +206,11 @@ public class DataExporterSQL extends StreamExporterAbstract implements IAppendab
 
     @Override
     public boolean usesTableColumns() {
+        return true;
+    }
+
+    @Override
+    public boolean writesUnreadValues() {
         return true;
     }
 
@@ -409,6 +416,8 @@ public class DataExporterSQL extends StreamExporterAbstract implements IAppendab
             if (DBUtils.isNullValue(value)) {
                 // just skip it
                 out.write(SQLConstants.NULL_VALUE);
+            } else if (value instanceof UnreadValue unread) {
+                out.write(UnreadValue.toSQLComment(column.getFullTypeName(), unread.text()));
             } else if (row[i] instanceof DBDContent) {
                 DBDContent content = (DBDContent) row[i];
                 try {

@@ -105,6 +105,8 @@ import java.util.zip.ZipOutputStream;
  *   docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
  * - 2026-12-29 테이블 열을 쓰는 형식에는 드라이버가 테이블을 알리지 않는 열도 테이블 열에 이음 (작업 1169,
  *   docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
+ * - 2026-12-29 가져온 행에서 표가 읽지 않은 값을 열마다 셈({@link #getUnreadCells}). SQL 형식이 화면의 글을 값으로 썼다 (작업 1190,
+ *   docs/chromite/swing-data-transfer.md "읽지 않은 값")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -187,6 +189,7 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
     private long fetchedRows;
     // By column name, in the order they were met
     private final Map<String, Long> errorCells = new LinkedHashMap<>();
+    private final Map<String, Long> unreadCells = new LinkedHashMap<>();
     private TransferParameters parameters;
 
     private final List<Path> outputFiles = new ArrayList<>();
@@ -273,6 +276,14 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                     }
                     value = null;
                 }
+                if (value instanceof UnreadValue unread) {
+                    if (processor.isColumnWritten(column)) {
+                        unreadCells.merge(column.getLabel(), 1L, Long::sum);
+                    }
+                    if (!processor.writesUnreadValues()) {
+                        value = unread.text();
+                    }
+                }
                 if (value instanceof DBDContent content) {
                     // It can also be a part of a structure
                     contents.add(content);
@@ -333,6 +344,14 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
     @NotNull
     public Map<String, Long> getErrorCells() {
         return Collections.unmodifiableMap(errorCells);
+    }
+
+    /**
+     * The cells whose values the result grid had not read ({@link UnreadValue}), by column name.
+     */
+    @NotNull
+    public Map<String, Long> getUnreadCells() {
+        return Collections.unmodifiableMap(unreadCells);
     }
 
     private void checkWritten() throws DBCException {
