@@ -1131,8 +1131,8 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 | 드라이버가 문장을 쓰지 않는 NOT NULL·DEFAULT 변경 | 주석 `script_cannot_change_column`(전에는 말없이 빠짐) |
 
 - 키 이름: 관리자는 언제나 이름을 쓴다. 같은 종류 DB에서 정의가 선언한 이름은 그대로, 나머지는 `<테이블>_pk`, `_uk`, `_fk`(둘째부터 번호)다.
-- SQLite의 UNIQUE 읽기: 드라이버는 UNIQUE 제약을 `sqlite_autoindex_…` 인덱스로만 알려 준다. 대상이 이런 DB일 때만 비교기가 그 인덱스를 UNIQUE로 읽는다
-  (`GenericMetaModel.isKeyIndex`). 원본이 SQLite이고 대상이 다른 DB인 비교는 전과 같다.
+- SQLite의 UNIQUE 읽기: 드라이버는 UNIQUE 제약을 `sqlite_autoindex_…` 인덱스로만 알려 준다. 비교기는 그 인덱스를 UNIQUE로 읽는다
+  (`GenericMetaModel.isKeyIndex`, 아래 "SQLite가 키로 만든 인덱스").
 - 하지 않은 것: 있는 테이블을 새로 만들어 키를 더하기(만들기·복사·이름 바꾸기)는 새 기능이다.
 - 확인: PostgreSQL·SQL Server·MariaDB·Oracle·SQLite 원본(기본 키, 복합 키, UNIQUE, 고유 인덱스, 외래 키와 그 규칙, 자기 참조, 서로 참조, identity)을 빈 SQLite 파일과 일부만
   채운 파일에 비교해 10개 스크립트를 만들고 쿼리 창에서 실행했다. 고치기 전에는 SQLite가 문장의 44~70 %를 거절했고(예: PostgreSQL → 빈 파일 32개 중 20개) 이제 거절이 없다.
@@ -1307,6 +1307,15 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 데이터 전송이 만드는 테이블은 자동 생성을 옮기지 않으므로 전부터 보통 열이다.
 - 남은 것: 이 속성이 없는 드라이버의 생성 열은 전과 같다.
 - 확인: SQLite·PostgreSQL·MySQL·SQL Server·Oracle을 원본으로, 이 다섯을 대상으로(Oracle 대상은 SQLite에서 오는 것만) 새 테이블의 스크립트를 실행하고 다시 비교했다. 더하는 열과 이미 있는 보통 열은 SQLite → PostgreSQL로 봤다.
+
+### SQLite가 키로 만든 인덱스 (2026-12-28, 작업 1039)
+
+- 증상: SQLite에서 다른 종류의 DB로 가는 스크립트가 기본 키와 따로 `CREATE UNIQUE INDEX sqlite_autoindex_…`를 만들었고, 원본의 UNIQUE 제약은 그 인덱스로만 나왔다. 정의 글이 없는 이 인덱스 때문에
+  스크립트 전체가 "definition not found" 오류로 끝나기도 했다.
+- 원인: 비교기는 대상이 SQLite일 때만 이 인덱스를 키로 읽었다.
+- 고침: 대상과 상관없이 키로 읽는다(`SchemaComparer.getUniqueKeys`, `getIndexes`). UNIQUE 제약은 대상에서 이름 없는 `UNIQUE (…)`가 되고, 기본 키의 인덱스는 나오지 않는다.
+- 확인: SQLite에서 PostgreSQL·SQL Server·MySQL·Oracle로(기본 키, 여러 열의 기본 키가 있는 WITHOUT ROWID, UNIQUE 둘, 인덱스, 외래 키) 스크립트를 실행하고 다시 비교했다. PostgreSQL은 차이가 남지 않는다.
+  나머지 셋은 길이가 없는 문자 열(`nvarchar(MAX)`, `LONGTEXT`, `CLOB`)에 UNIQUE와 인덱스를 만들지 못한다. 다른 원본과 SQLite끼리의 결과는 고치기 전과 같다.
 
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
@@ -1598,3 +1607,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `ext.sqlite`·`ext.mssql`·`cmp.simple`·`ui.swing`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 인덱스가 있는 테이블의 스키마 비교(모든 DB), SQLite 인덱스 만들기·지우기와 CREATE 문.
 - 2026-12-28 작업 1030(`chromite/task-1030-generated-columns`): 다른 종류의 DB에 생성 열을 자동 생성 없이 만들고 식을 주석으로 씀(위 "생성 열과 다른 종류의 DB"). `cmp.simple`·`ext.oracle`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(자동 생성 열, 기본값).
+- 2026-12-28 작업 1039(`chromite/task-1039-key-indexes`): SQLite가 키로 만든 인덱스를 대상과 상관없이 키로 읽음(위 "SQLite가 키로 만든 인덱스"). `cmp.simple`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite와 다른 종류의 DB 사이의 스키마 비교.

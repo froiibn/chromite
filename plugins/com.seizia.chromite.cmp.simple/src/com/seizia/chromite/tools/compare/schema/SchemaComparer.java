@@ -30,7 +30,6 @@ import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBPSystemObject;
 import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.impl.sql.edit.struct.SQLCreateTableKeys;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNModel;
@@ -217,6 +216,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 부분 인덱스의 조건을 비교하고({@link #getIndexCondition}), SQLite 인덱스의 식과 정렬 규칙도 비교함({@link #getIndexParts}):
  *   전에는 같다고 나왔다 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  * - 2026-12-28 다른 종류의 DB와 비교할 때 생성 열을 자동 생성(identity)으로 보지 않음({@link #readComputedExpression}) (작업 1030, docs/chromite/schema-compare.md "생성 열과 다른 종류의 DB")
+ * - 2026-12-28 DB가 키로 만든 인덱스({@link #isKeyIndex})를 대상이 무엇이든 그 키로 읽음: SQLite에서 다른 DB로 가는 스크립트가 sqlite_autoindex_…를
+ *   따로 만들거나, 정의가 없다는 오류로 끝났다 (작업 1039, docs/chromite/schema-compare.md "SQLite가 키로 만든 인덱스")
  */
 public final class SchemaComparer {
 
@@ -329,11 +330,6 @@ public final class SchemaComparer {
     private final DBSObjectContainer target;
     private final boolean sameDialect;
     private final SchemaNameMapper nameMapper;
-    /**
-     * The target takes keys in CREATE TABLE only ({@link SQLCreateTableKeys}): the indexes a database makes for its keys are
-     * read as those keys ({@link #isKeyIndex}), as the script can neither make nor drop them.
-     */
-    private final boolean keysInCreateTable;
     private final Map<DBSEntity, DBSEntity> tablePairs = new IdentityHashMap<>();
     /**
      * Routines of a generic model whose server tells the routines of one name apart by their argument types, with their
@@ -351,7 +347,6 @@ public final class SchemaComparer {
         DBPDataSource targetDataSource = target.getDataSource();
         this.sameDialect = sourceDataSource != null && targetDataSource != null && sourceDataSource.getClass() == targetDataSource.getClass();
         this.nameMapper = new SchemaNameMapper(source, target, sameDialect);
-        this.keysInCreateTable = targetDataSource != null && SQLCreateTableKeys.isRequired(targetDataSource);
     }
 
     /**
@@ -1668,16 +1663,14 @@ public final class SchemaComparer {
 
     /**
      * The table's UNIQUE constraints. A driver that lists a unique index among the constraints (the index object itself)
-     * leaves it to the indexes, which compare it already.
-     *
-     * @param keyIndexes also the indexes the database made for unique keys ({@link #isKeyIndex}): SQLite's driver lists its
-     *                   UNIQUE constraints as those indexes only. The primary key's index is the one with its columns.
+     * leaves it to the indexes, which compare it already. The indexes the database made for unique keys ({@link #isKeyIndex})
+     * are keys: SQLite's driver lists its UNIQUE constraints as those indexes only. The primary key's index is the one with
+     * its columns.
      */
     @NotNull
     static List<DBSEntityConstraint> getUniqueKeys(
         @NotNull DBRProgressMonitor monitor,
-        @NotNull DBSEntity table,
-        boolean keyIndexes
+        @NotNull DBSEntity table
     ) throws DBException {
         List<DBSEntityConstraint> keys = new ArrayList<>();
         for (DBSEntityConstraint constraint : CommonUtils.safeCollection(table.getConstraints(monitor))) {
@@ -1686,7 +1679,7 @@ public final class SchemaComparer {
                 keys.add(constraint);
             }
         }
-        if (keyIndexes && table instanceof DBSTable rdbTable) {
+        if (table instanceof DBSTable rdbTable) {
             List<String> primaryColumns = getColumnNames(monitor, getPrimaryKey(monitor, table));
             for (DBSTableIndex index : CommonUtils.safeCollection(rdbTable.getIndexes(monitor))) {
                 if (isKeyIndex(index) && !getColumnNames(monitor, index).equals(primaryColumns)) {
@@ -1713,8 +1706,8 @@ public final class SchemaComparer {
     }
 
     private void compareUniqueKeys(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
-        List<Pair<DBSEntityConstraint>> pairs = match(getUniqueKeys(monitor, sourceTable, keysInCreateTable),
-            getUniqueKeys(monitor, targetTable, keysInCreateTable),
+        List<Pair<DBSEntityConstraint>> pairs = match(getUniqueKeys(monitor, sourceTable),
+            getUniqueKeys(monitor, targetTable),
             List.of(this::getKeySignature, k -> k.getName().toLowerCase(Locale.ROOT)));
         for (Pair<DBSEntityConstraint> pair : pairs) {
             DBSEntityConstraint sourceKey = pair.source();
@@ -1830,16 +1823,14 @@ public final class SchemaComparer {
     }
 
     /**
-     * The table's indexes without those of its primary key and unique constraints (they are created with the key).
-     *
-     * @param keyIndexes also without the indexes {@link #getUniqueKeys} reads as keys and the primary key's
+     * The table's indexes without those of its primary key and unique constraints (they are created with the key), whether
+     * they have the key's name or one of the database's ({@link #isKeyIndex}).
      */
     @NotNull
     static List<DBSTableIndex> getIndexes(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBSEntity table,
-        @NotNull DBSTable rdbTable,
-        boolean keyIndexes
+        @NotNull DBSTable rdbTable
     ) throws DBException {
         Set<String> constraintNames = new HashSet<>();
         for (DBSEntityConstraint constraint : CommonUtils.safeCollection(table.getConstraints(monitor))) {
@@ -1851,7 +1842,7 @@ public final class SchemaComparer {
         Collection<? extends DBSTableIndex> all = rdbTable.getIndexes(monitor);
         for (DBSTableIndex index : CommonUtils.safeCollection(all)) {
             if (!index.isPrimary() && !DBUtils.isHiddenObject(index) && !constraintNames.contains(index.getName().toLowerCase(Locale.ROOT))
-                && !(keyIndexes && isKeyIndex(index))) {
+                && !isKeyIndex(index)) {
                 indexes.add(index);
             }
         }
@@ -1985,8 +1976,8 @@ public final class SchemaComparer {
         @NotNull DBSTable sourceRdb,
         @NotNull DBSTable targetRdb
     ) throws DBException {
-        List<DBSTableIndex> sourceIndexes = getIndexes(monitor, sourceTable, sourceRdb, keysInCreateTable);
-        List<DBSTableIndex> targetIndexes = getIndexes(monitor, targetTable, targetRdb, keysInCreateTable);
+        List<DBSTableIndex> sourceIndexes = getIndexes(monitor, sourceTable, sourceRdb);
+        List<DBSTableIndex> targetIndexes = getIndexes(monitor, targetTable, targetRdb);
         Map<DBSTableIndex, String> signatures = new IdentityHashMap<>();
         for (DBSTableIndex index : sourceIndexes) {
             signatures.put(index, getIndexSignature(index, true));
