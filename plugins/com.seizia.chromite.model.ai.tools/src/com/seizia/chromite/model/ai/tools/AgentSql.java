@@ -62,7 +62,6 @@ import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
-import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsPreview;
 import com.seizia.chromite.model.sql.exec.SQLAffectedRowsQuery;
 import com.seizia.chromite.model.sql.exec.SQLBatchErrors;
@@ -478,10 +477,7 @@ public final class AgentSql {
         if (dataSource == null || dataSource.getInfo().supportsMultipleResults()) {
             return;
         }
-        // Some dialects split a comment after the last delimiter off as an element of its own
-        long statements = QueryTools.splitScript(dataSource, sql).stream()
-            .filter(statement -> !SQLUtils.stripComments(dataSource.getSQLDialect(), statement).isBlank())
-            .count();
+        int statements = QueryTools.findStatements(dataSource, sql).size();
         if (statements > 1 && !isEveryStatementAnswered(monitor, dataSource)) {
             throw new AIToolArgumentException("The text holds " + statements + " statements, and the driver of this database " +
                 "answers for the first one only. None of them was executed: send them one at a time, or all together with runScript");

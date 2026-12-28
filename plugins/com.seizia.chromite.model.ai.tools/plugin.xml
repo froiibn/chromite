@@ -286,7 +286,7 @@
         </function>
         <function id="validateSql" name="%tool.validateSql.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.QueryTools"
-            description="Checks one statement without running it: parse errors, statement type, readOnly and the access class the agent applies, plus a server check of syntax and names (SQL Server SET NOEXEC; PostgreSQL/MySQL EXPLAIN for SELECT, INSERT, UPDATE, DELETE; not for a MariaDB/MySQL data change, which they plan only outside a read-only transaction: explainQuery asks for that). Use before proposing or running SQL you wrote. Not a plan: use explainQuery.">
+            description="Checks one statement without running it: parse errors, statement type, readOnly and the access class the agent applies, plus a server check of syntax and names (SQL Server SET NOEXEC; PostgreSQL, MySQL and MariaDB PREPARE for SELECT, INSERT, UPDATE, DELETE; not for a MariaDB/MySQL data change, which they take only outside a read-only transaction: explainQuery asks for that). PostgreSQL, MySQL and MariaDB take one statement; SQL Server checks a batch of several as a whole. Use before proposing or running SQL you wrote. Not a plan: use explainQuery.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="sql" type="string" required="true" description="One statement"/>
