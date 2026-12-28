@@ -38,6 +38,7 @@ import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSPartiallyRead;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureParameterKind;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
@@ -129,10 +130,12 @@ import java.util.stream.Collectors;
  * - 2026-12-29 Chromite: a parameter whose type can't be read stays, without its type ({@link #readParameterType}); it was left
  *   out, so the signature was that of another routine, which Schema Compare dropped (task 1187,
  *   docs/chromite/postgresql-unlisted-types.md).
+ * - 2026-12-29 Chromite: tells which parameters' types are unread ({@link #getUnreadParts}), so that Schema Compare drops no
+ *   routine by an unsure signature (task 1187, same document).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
-        DBPOverloadedObject, DBPNamedObject2, DBPRefreshableObject, DBPScriptObjectExt2 {
+        DBPOverloadedObject, DBPNamedObject2, DBPRefreshableObject, DBPScriptObjectExt2, DBSPartiallyRead {
     private static final Log log = Log.getLog(PostgreProcedure.class);
     private static final String MISSING_AGGREGATE_FUNCTION = "-";
     private static final String PARALLEL_SAFE_CODE = "s";
@@ -232,6 +235,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
     protected Object acl;
     protected String overloadedName;
     protected List<PostgreProcedureParameter> params = new ArrayList<>();
+    private List<UnreadPart> unreadParts = List.of();
 
     public PostgreProcedure(PostgreSchema schema) {
         super(schema, false);
@@ -264,7 +268,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             String[] argModes = PostgreUtils.safeGetStringArray(dbResult, "proargmodes");
 
             for (int i = 0; i < allArgTypes.length; i++) {
-                final PostgreDataType dataType = readParameterType(monitor, allArgTypes[i].longValue());
+                final PostgreDataType dataType = readParameterType(monitor, i + 1, allArgTypes[i].longValue());
                 //String paramName = argNames == null || argNames.length < inArg
                 String paramName = argNames == null || argNames.length < allArgTypes.length ? "$" + (i + 1) : argNames[i];
                 ArgumentMode mode = ArgumentMode.i;
@@ -289,7 +293,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
 
             if (!ArrayUtils.isEmpty(inArgTypes)) {
                 for (int i = 0; i < inArgTypes.length; i++) {
-                    final PostgreDataType dataType = readParameterType(monitor, inArgTypes[i]);
+                    final PostgreDataType dataType = readParameterType(monitor, i + 1, inArgTypes[i]);
                     //String paramName = argNames == null || argNames.length < inArg
                     //String paramName = "$" + (i + 1);
                     String paramName = argNames == null || argNames.length < inArgTypes.length ? "$" + (i + 1) : argNames[i];
@@ -417,13 +421,31 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
      * that of another routine of the name.
      */
     @NotNull
-    private PostgreDataType readParameterType(@NotNull DBRProgressMonitor monitor, long typeId) {
+    private PostgreDataType readParameterType(@NotNull DBRProgressMonitor monitor, int position, long typeId) {
         try {
-            return container.getDatabase().readDataType(monitor, typeId, -1);
+            PostgreDataType dataType = container.getDatabase().readDataType(monitor, typeId, -1);
+            if (dataType.getObjectId() == 0) {
+                // Only its name is known, and not as the other types' names are written: the signatures can't be compared
+                noteUnreadParameter(position, "Data type " + dataType.getName() + " can't be read");
+            }
+            return dataType;
         } catch (DBException e) {
             log.warn("Can't read parameter type " + typeId + " of " + getName(), e);
-            return new PostgreDataType(container, Types.OTHER, PostgreDataType.UNKNOWN_TYPE_NAME);
+            noteUnreadParameter(position, CommonUtils.notEmpty(e.getMessage()));
+            return new PostgreDataType(
+                Objects.requireNonNullElse(getDatabase().getCatalogSchema(), container), Types.OTHER, PostgreDataType.UNKNOWN_TYPE_NAME);
         }
+    }
+
+    private void noteUnreadParameter(int position, @NotNull String reason) {
+        unreadParts = new ArrayList<>(unreadParts);
+        unreadParts.add(new UnreadPart(Part.PARAMETER, "$" + position, reason));
+    }
+
+    @NotNull
+    @Override
+    public List<UnreadPart> getUnreadParts() {
+        return unreadParts;
     }
 
     @NotNull

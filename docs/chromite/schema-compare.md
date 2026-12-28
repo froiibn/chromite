@@ -2106,3 +2106,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   테이블 복사와 스키마 비교, Oracle 테이블 디자이너. 같은 코드를 쓰는 YashanDB는 서버가 없어서 확인하지 못했다.
 - 2026-12-29 작업 1083(`chromite/task-1083-unread-parts`): 한쪽이 읽지 못한 열·키·외래 키·인덱스를 없는 것으로 보지 않고 문장 대신 주석을 씀. 테이블의 목록을 모두 읽은 뒤에
   비교함([unread-table-parts.md](unread-table-parts.md)). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교의 결과와 스크립트.
+- 2026-12-29 작업 1187(`chromite/task-1187-unlisted-column-types`): 매개변수 형식을 읽지 못한 루틴과 이름이 같은 루틴은 문장 대신 주석을 씀([postgresql-unlisted-types.md](postgresql-unlisted-types.md)).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교의 루틴.

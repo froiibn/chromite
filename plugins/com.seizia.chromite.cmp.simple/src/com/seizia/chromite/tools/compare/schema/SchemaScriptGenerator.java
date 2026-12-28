@@ -313,6 +313,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/unread-table-parts.md)
  * - 2026-12-29 저장된 값이 바뀌는 열을 볼 때 도메인을 바탕 형식으로 봄({@link #keepStoredValues}) (작업 903, docs/chromite/swing-data-transfer.md
  *   "도메인과 uuid")
+ * - 2026-12-29 매개변수 형식을 읽지 못한 이름의 루틴은 문장 대신 주석 (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  */
 public final class SchemaScriptGenerator {
 
@@ -780,6 +781,10 @@ public final class SchemaScriptGenerator {
         }
         if (item.isUnread()) {
             if (item.getTarget() != null && heldForeignKeys.contains(item.getTarget())) {
+                return;
+            }
+            if (item.getKind() == SchemaCompareItem.Kind.ROUTINE) {
+                createCode.add(comment(NLS.bind(SchemaCompareMessages.script_routine_unread, item.getName())));
                 return;
             }
             addForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_unread,

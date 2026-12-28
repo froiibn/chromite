@@ -22,13 +22,15 @@ import org.jkiss.code.Nullable;
 import java.util.List;
 
 /**
- * A table that knows which of its columns, keys and indexes the server listed and the model has not, or not completely.
+ * A table that knows which of its columns, keys and indexes the server listed and the model has not, or not completely; a routine
+ * that knows the same of its parameters.
  *
  * 설계: 한 행을 읽지 못해도 나머지는 보여야 하므로 목록 읽기는 실패하지 않는다. 대신 빠진 것을 테이블에 적어, 없는 것과 읽지 못한 것을 가려야
  * 하는 곳(Schema Compare, DDL, 테이블 디자이너)이 묻는다. 목록마다 따로 묻지 않도록 테이블이 모두 답한다.
  *
  * 변경 이력:
  * - 2026-12-29 최초 작성 (작업 1083, docs/chromite/unread-table-parts.md)
+ * - 2026-12-29 루틴의 매개변수도 답함 (작업 1187, docs/chromite/postgresql-unlisted-types.md)
  */
 public interface DBSPartiallyRead {
 
@@ -37,7 +39,9 @@ public interface DBSPartiallyRead {
         /** A primary or unique key, or another constraint that is no foreign key */
         CONSTRAINT("Constraint"), //$NON-NLS-1$
         FOREIGN_KEY("Foreign key"), //$NON-NLS-1$
-        INDEX("Index"); //$NON-NLS-1$
+        INDEX("Index"), //$NON-NLS-1$
+        /** A parameter of a routine, whose type is unknown: the routine's signature is not that of the server */
+        PARAMETER("Parameter"); //$NON-NLS-1$
 
         private final String label;
 

@@ -9,6 +9,7 @@
 ## 구조
 
 - `DBSPartiallyRead`(`com.seizia.chromite.model`): 테이블이 읽지 못한 것(`UnreadPart`: 종류, 이름, 이유)을 답한다. `JDBCTable`이 구현하므로 JDBC 드라이버의 테이블이 모두 답한다.
+- PostgreSQL 계열의 루틴도 읽지 못한 매개변수를 이것으로 답한다([postgresql-unlisted-types.md](postgresql-unlisted-types.md)).
 - 적는 곳은 목록을 읽는 캐시다. 캐시가 목록을 다시 읽으면 그 캐시가 적은 것을 지우고 다시 적는다.
   - `JDBCStructCache.noteUnreadChild`: 드라이버가 읽지 못해 뺀 열.
   - `JDBCCompositeCache.noteUnread`: 드라이버가 읽지 못해 뺀 제약, 외래 키, 인덱스.
