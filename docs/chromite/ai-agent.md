@@ -3909,6 +3909,9 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 > database in a query window; getCurrentDatabase shows the session's database and schema.
 
 - `acquire`는 격리 문맥에만 `applyPlace`를 부른다. 공유 세션의 스키마를 바꾸는 길은 없다.
+- **세션이 아직 없는 DB**(작업 1068): PostgreSQL "모든 데이터베이스 표시" 연결은 DB마다 공유 세션이 따로이고, 그 DB를 처음 쓸 때 열린다. 에이전트가 먼저 부르면 `AgentSql.open`이 쿼리 창·Object Explorer와 같은 길(`DBSInstanceLazy.checkInstanceConnection`)로
+  연다. 그래서 커밋 방식, 읽기 전용, 부트스트랩 문장이 같고, 뒤에 여는 창이 그 세션을 함께 쓴다. 열 수 없으면 서버의 이유를 답하고 다음 호출이 다시 연다. 세션이 없는 연결(다시 여는 중)의 문맥은 풀에 넣지 않는다.
+  세션이 없는 DB에는 사용자의 트랜잭션도 없으므로 `findSharedContext`가 null이면 거절할 것도 물을 것도 없다.
 - `setCurrentDatabase`는 공유 세션에서 아무것도 저장하지 않는다(남은 값도 지움). 같은 규칙으로 값을 검사하고(`"setCurrentDatabase's arguments"`), 통과하면 `getCurrentDatabase`를
   돌려준다. 저장해 두고 뒤 호출에서 거절하는 방식은 쓰지 않았다: 사용자가 쿼리 창에서 DB를 바꾸면 이후 모든 호출이 거절되고, 설정한 것으로 보인 값이 실제로는 쓰이지 않는 것과 같다.
 - `getCurrentDatabase`는 공유 세션이면 `sharedSession: true`와 `note`를 붙인다.
@@ -4392,6 +4395,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-28 작업 1068(`chromite/task-1068-shared-database-session`): "단일 연결" 연결에서 세션이 아직 없는 PostgreSQL DB를 부른 호출이 실패하고, 앱을 다시 시작할 때까지 그 DB의 모든 호출이 실패하던 것을 고침(위 "공유 세션의 DB·스키마"). `AgentSql.open`. 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: "단일 연결" 연결의 Agent 호출이 세션을 처음 쓸 때
 - 2026-12-28 작업 1062(`chromite/task-1062-shared-transaction-state`): 공유 세션의 `transactionOpen`이 호출마다 적은 표시 대신 그 호출의 세션 상태를 읽음. 전에는 사용자가 커밋한 뒤에도 다른 `database`로 부른 호출이 열린 트랜잭션이 있다고 답했다. 사용자의 트랜잭션이 호출
   중에 끝났으면 결과가 말함(위 "결과가 말하는 트랜잭션"). `model.ai.tools`의 `AgentSql`, `QueryTools`, `DataTools`, `DdlTools`, `LibraryTools`, `TransferTools`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: "단일 연결" 연결의 쓰기 도구가 돌려주는 결과
 - 2026-12-28 작업 1010(`chromite/task-1010-agent-statement-guard`): 공유 세션에서 실패한 에이전트의 문장이 사용자의 트랜잭션을 잃게 하지 않음(위 "공유 세션에서 실패한 문장"). PostgreSQL은 저장점으로 지키고, 지킬 수 없으면 허용
