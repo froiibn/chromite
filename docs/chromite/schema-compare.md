@@ -1994,3 +1994,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   안에 있는 형식"). 전에는 새 테이블의 열이 `TIMESTAMP(6)`, `INTERVAL DAY TO SECOND(0)`이 되었다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-29 작업 1145(`chromite/task-1145-invisible-columns`): MySQL과 MariaDB의 `INVISIBLE` 열을 비교하고 옮김(위 "MySQL과 MariaDB의 INVISIBLE 열"). `cmp.simple`, `ui.swing`(차이의 이름).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB가 원본이나 대상인 스키마 비교.
+- 2026-12-29 작업 1149(`chromite/task-1149-column-check`): 대상 MariaDB 열의 `MODIFY COLUMN`이 열의 CHECK를 지키게 함([mariadb-column-check.md](mariadb-column-check.md)). 회귀 테스트는 실행하지 않았다.

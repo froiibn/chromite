@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.MySQLMessages;
+import com.seizia.chromite.ext.mysql.model.MySQLColumnCheck;
 import com.seizia.chromite.ext.mysql.model.MySQLNarrowedColumn;
 import com.seizia.chromite.ext.mysql.model.MySQLTable;
 import com.seizia.chromite.ext.mysql.model.MySQLTableBase;
@@ -40,8 +41,10 @@ import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEObjectReorderer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.prop.DBECommandDeleteObject;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
@@ -92,6 +95,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "MySQL과 MariaDB의 ON UPDATE")
  * - 2026-12-28 Chromite: JSON, UUID, INET4, INET6으로 바꾸는 열에 옛 형식의 문자 집합과 정렬 규칙을 쓰지 않음: MariaDB가 거절했다 (작업 1141,
  *   docs/chromite/schema-compare.md "MySQL의 JSON 열을 MariaDB로")
+ * - 2026-12-29 Chromite: MariaDB 열의 CHECK를 MODIFY와 CHANGE에 다시 씀({@link MySQLColumnCheck}): 서버가 말없이 지웠다. 읽지 못하면 문장 대신 주석을
+ *   쓰고 저장은 거절함. MariaDB 10.5부터 이름은 RENAME COLUMN으로 바꿈 (작업 1149, docs/chromite/mariadb-column-check.md)
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -278,9 +283,17 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         @NotNull MySQLTableColumn column
     ) throws DBException {
         String expression = column.getGenExpression();
-        if (!column.isGeneratedAlways() || expression == null || !BACKSLASH.matcher(expression).find()) {
-            return;
+        if (column.isGeneratedAlways() && expression != null && BACKSLASH.matcher(expression).find()) {
+            requireBackslashEscapes(monitor, executionContext, "The expression of the generated column " + column.getName(), "the values");
         }
+    }
+
+    private static void requireBackslashEscapes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull String owner,
+        @NotNull String changed
+    ) throws DBException {
         String mode;
         try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Read sql_mode")) {
             mode = JDBCUtils.queryString(session, "SELECT @@sql_mode"); //$NON-NLS-1$
@@ -288,14 +301,14 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
             throw new DBDatabaseException(e, executionContext.getDataSource());
         }
         if (mode != null && mode.contains("NO_BACKSLASH_ESCAPES")) { //$NON-NLS-1$
-            throw new DBException("The expression of the generated column " + column.getName() + " has a backslash or a control "
+            throw new DBException(owner + " has a backslash or a control "
                 + "character, and the sql_mode of this session has NO_BACKSLASH_ESCAPES. The server would read the expression "
-                + "differently and change the values. Remove NO_BACKSLASH_ESCAPES from the sql_mode and try again.");
+                + "differently and change " + changed + ". Remove NO_BACKSLASH_ESCAPES from the sql_mode and try again.");
         }
     }
 
     /**
-     * Asks the server once per column for a value that the new definition can't hold.
+     * Asks the server once per column for a value that the new definition can't hold, and for a CHECK that can't be repeated.
      */
     @Override
     public void checkBeforeSave(
@@ -311,6 +324,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         }
         String tableName = table.getName();
         String columnName = column.getName();
+        String newName = null;
         boolean asked = false;
         for (DBECommand<?> other : commands) {
             if (other.getObject() != column && other.getObject() != table) {
@@ -323,6 +337,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
             if (other instanceof SQLObjectEditor<?, ?>.ObjectRenameCommand rename) {
                 if (other.getObject() == column) {
                     columnName = rename.getOldName();
+                    newName = rename.getNewName();
                 } else {
                     tableName = rename.getOldName();
                 }
@@ -341,6 +356,104 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
         } catch (SQLException e) {
             throw new DBDatabaseException(e, executionContext.getDataSource());
         }
+        if (newName != null && !isRenameColumnSupported(column)) {
+            getRenamedCheckClause(monitor, executionContext, column, tableName, columnName, newName);
+        } else if (!(command instanceof SQLObjectEditor<?, ?>.ObjectRenameCommand)) {
+            readCheck(monitor, executionContext, column, tableName, columnName);
+        }
+    }
+
+    // MySQL 8 has it too, but refuses to rename a column in a CHECK either way
+    private static boolean isRenameColumnSupported(@NotNull MySQLTableColumn column) {
+        return column.getDataSource().isMariaDBServer() && column.getDataSource().isServerVersionAtLeast(10, 5);
+    }
+
+    /**
+     * The CHECK of a MariaDB column, which the statement that changes the column has to repeat.
+     *
+     * @param tableName  the name of the table on the server
+     * @param columnName the name of the column on the server
+     * @return null if there is nothing to repeat
+     * @throws DBException the statement might drop a CHECK, or change it
+     */
+    @Nullable
+    private static MySQLColumnCheck readCheck(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull MySQLTableColumn column,
+        @NotNull String tableName,
+        @NotNull String columnName
+    ) throws DBException {
+        // Before 10.2 the server reads a CHECK and forgets it
+        if (!column.isPersisted() || !column.getDataSource().isMariaDBServer() || !column.getDataSource().isServerVersionAtLeast(10, 2)) {
+            return null;
+        }
+        MySQLColumnCheck check;
+        try (JDBCSession session = (JDBCSession) executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Read the CHECK of the column")) {
+            check = MySQLColumnCheck.read(session, column.getTable().getContainer().getName(), tableName, columnName);
+        } catch (SQLException e) {
+            throw new DBException(NLS.bind(MySQLMessages.column_check_unread, columnName, e.getMessage()), e);
+        }
+        if (check == null) {
+            if (column.isAutoGenerated()) {
+                // A script makes the column first and numbers it last. The server allows no CHECK on such a column
+                return null;
+            }
+            throw new DBException(NLS.bind(MySQLMessages.column_check_unread, columnName, MySQLMessages.column_check_no_column));
+        }
+        if (check.getClause().indexOf('\\') >= 0) {
+            requireBackslashEscapes(monitor, executionContext, "The CHECK of the column " + columnName, "the rule");
+        }
+        return check;
+    }
+
+    @NotNull
+    private static String getCheckClause(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull MySQLTableColumn column
+    ) throws DBException {
+        MySQLColumnCheck check = readCheck(monitor, executionContext, column, column.getTable().getName(), column.getName());
+        return check == null ? "" : check.getClause(); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private static String getRenamedCheckClause(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull MySQLTableColumn column,
+        @NotNull String tableName,
+        @NotNull String oldName,
+        @NotNull String newName
+    ) throws DBException {
+        // The model has the new name already, or the one on the server. That is not the old name for columns that take each
+        // other's names: their statements are made before the first one runs, and one of them renames a temporary name
+        String serverName = column.getName().equals(newName) ? oldName : column.getName();
+        MySQLColumnCheck check = readCheck(monitor, executionContext, column, tableName, serverName);
+        if (check == null) {
+            return ""; //$NON-NLS-1$
+        }
+        if (check.isOtherColumnUsed(serverName) && column.getTable().getCachedAttributes().stream()
+            .anyMatch(c -> c != column && c.getName().equalsIgnoreCase(newName))
+        ) {
+            throw new DBException("The CHECK of the column " + serverName + " reads another column, and the names of the columns are "
+                + "exchanged. Rename them one after the other.");
+        }
+        return check.rename(serverName, newName).getClause();
+    }
+
+    /**
+     * In place of a statement that would lose a part of the column: a comment in a script, an error in a save.
+     */
+    @NotNull
+    private static DBEPersistAction makeRefusal(@NotNull MySQLTableColumn column, @NotNull DBException reason) {
+        String comment = SQLDatabasePersistActionComment.makeReadErrorComment(column.getDataSource(), null, reason).getScript();
+        return new SQLDatabasePersistAction("Change column", comment) { //$NON-NLS-1$
+            @Override
+            public void beforeExecute(@NotNull DBCSession session) throws DBCException {
+                throw new DBCException(reason.getMessage(), reason);
+            }
+        };
     }
 
     @NotNull
@@ -398,13 +511,20 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     {
         final MySQLTableColumn column = command.getObject();
         checkBackslashEscapes(monitor, executionContext, column);
+        String check;
+        try {
+            check = getCheckClause(monitor, executionContext, column);
+        } catch (DBException e) {
+            actionList.add(makeRefusal(column, e));
+            return;
+        }
         addNarrowingComment(monitor, executionContext, actionList, column, column.getName(),
             REDEFINING_PROPERTIES.stream().anyMatch(command::hasProperty));
 
         actionList.add(
             new SQLDatabasePersistAction(
                 "Modify column",
-                "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " MODIFY COLUMN " + getNestedDeclaration(monitor, column.getTable(), command, options))); //$NON-NLS-1$ //$NON-NLS-2$
+                "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " MODIFY COLUMN " + getNestedDeclaration(monitor, column.getTable(), command, options) + check)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Override
@@ -416,7 +536,26 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     protected void addObjectRenameActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectRenameCommand command, @NotNull Map<String, Object> options) throws DBException
     {
         final MySQLTableColumn column = command.getObject();
+        if (isRenameColumnSupported(column)) {
+            // CHANGE defines the column anew, and its CHECK with it. This leaves both to the server, which also puts the new
+            // name into the CHECK
+            actions.add(
+                new SQLDatabasePersistAction(
+                    "Rename column",
+                    "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " RENAME COLUMN " + //$NON-NLS-1$ //$NON-NLS-2$
+                        DBUtils.getQuotedIdentifier(column.getDataSource(), command.getOldName()) + " TO " + //$NON-NLS-1$
+                        DBUtils.getQuotedIdentifier(column.getDataSource(), command.getNewName())));
+            return;
+        }
         checkBackslashEscapes(monitor, executionContext, column);
+        String check;
+        try {
+            check = getRenamedCheckClause(
+                monitor, executionContext, column, column.getTable().getName(), command.getOldName(), command.getNewName());
+        } catch (DBException e) {
+            actions.add(makeRefusal(column, e));
+            return;
+        }
         addNarrowingComment(monitor, executionContext, actions, column, command.getOldName(), false);
 
         actions.add(
@@ -424,7 +563,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
                 "Rename column",
                 "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " CHANGE " +
                     DBUtils.getQuotedIdentifier(column.getDataSource(), command.getOldName()) + " " +
-                    getNestedDeclaration(monitor, column.getTable(), command, options)));
+                    getNestedDeclaration(monitor, column.getTable(), command, options) + check));
     }
 
     @Override
@@ -440,13 +579,20 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
             log.error("Column " + column.getName() + " is not among the reordered columns");
             return;
         }
+        String check;
+        try {
+            check = getCheckClause(monitor, executionContext, column);
+        } catch (DBException e) {
+            actions.add(makeRefusal(column, e));
+            return;
+        }
         String order = index == 0 ? "FIRST" : "AFTER " + DBUtils.getQuotedIdentifier((DBSObject) siblings.get(index - 1));
         actions.add(
             new SQLDatabasePersistAction(
                 "Reorder column",
                 "ALTER TABLE " + column.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " CHANGE " +
                     DBUtils.getQuotedIdentifier(command.getObject()) + " " +
-                    getNestedDeclaration(monitor, column.getTable(), command, options) + " " + order));
+                    getNestedDeclaration(monitor, column.getTable(), command, options) + check + " " + order));
     }
 
     ///////////////////////////////////////////////
