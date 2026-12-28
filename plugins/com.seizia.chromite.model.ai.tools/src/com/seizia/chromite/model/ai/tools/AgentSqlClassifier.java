@@ -143,6 +143,8 @@ import java.util.regex.Pattern;
  * - 2026-12-29 위험 판정이 블록 안의 문장도 봄({@link #hasDangerousInnerStatement}). THEN이나 DO 바로 뒤의 WHERE 없는
  *   DELETE·UPDATE와 문자열로 쓴 PostgreSQL {@code DO '…'} 안의 문장이 WRITE여서 허용 규칙에서 묻지 않고 실행됐다 (작업 1155,
  *   docs/chromite/ai-agent.md "블록 안의 위험한 문장")
+ * - 2026-12-29 {@link #implicitCommit}이 MariaDB 복합문 안의 문장도 봄({@link #withInnerStatements}). 안의 DDL이 에이전트의 커밋하지 않은
+ *   변경을 묻지 않고 확정했다 (작업 978, docs/chromite/ai-agent.md "암묵적 커밋 앞의 질문")
  */
 public final class AgentSqlClassifier {
 
@@ -591,15 +593,38 @@ public final class AgentSqlClassifier {
     }
 
     /**
-     * Whether the server commits the open transaction at the statement, told from its first words as the server reads them:
-     * comments and a statement prefix are skipped, the content of a comment the server runs is read. What a procedure, a
-     * block or dynamic SQL does is not in the text.
+     * Whether the server commits the open transaction at the statement or at one inside it ({@link #withInnerStatements}), told
+     * from its first words as the server reads them: comments and a statement prefix are skipped, the content of a comment the
+     * server runs is read. What a procedure, a PL/SQL block or dynamic SQL does is not looked into.
      *
      * @param family MySQL, MariaDB or Oracle
      */
     @NotNull
     static ImplicitCommit implicitCommit(@NotNull DBPDataSource dataSource, @NotNull DbFamily family, @NotNull String statement) {
-        return implicitCommit(family, scanExecuted(dataSource, statement).stream().map(Word::text).toList());
+        ImplicitCommit result = ImplicitCommit.NONE;
+        for (String part : withInnerStatements(dataSource, statement)) {
+            ImplicitCommit commit = implicitCommit(family, scanExecuted(dataSource, part).stream().map(Word::text).toList());
+            if (commit.compareTo(result) > 0) {
+                result = commit;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * The statement, and after it the statements that the server may run from inside it when it is a block outside of any
+     * routine (MariaDB {@code IF … END IF}, {@code BEGIN NOT ATOMIC … END}).
+     */
+    @NotNull
+    static List<String> withInnerStatements(@NotNull DBPDataSource dataSource, @NotNull String statement) {
+        List<String> result = new ArrayList<>(List.of(statement));
+        for (SQLReadOnlyCheck.Statement part : SQLReadOnlyCheck.getStatements(
+            dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), SQLScriptParser.parseScript(dataSource, statement))) {
+            if (part.inner()) {
+                result.add(part.query().getText());
+            }
+        }
+        return result;
     }
 
     /**

@@ -115,7 +115,8 @@
 
 DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 있으면 DB의 답으로 정하고 문장 글자의 힌트를 해석하지 않는다.
 
-- 명시적 시작: `BEGIN`(단독), `BEGIN TRAN[SACTION]`/`WORK`/PostgreSQL·SQLite 옵션, `START TRANSACTION`. PL/SQL·T-SQL 블록의 `BEGIN … END`, `BEGIN TRY`는 아니다.
+- 명시적 시작: `BEGIN`(단독), `BEGIN TRAN[SACTION]`/`WORK`/PostgreSQL·SQLite 옵션, `START TRANSACTION`. PL/SQL·T-SQL 블록의 `BEGIN … END`, `BEGIN TRY`와
+  MariaDB의 `BEGIN NOT ATOMIC … END`는 아니다.
   새것부터 거슬러 올라가 처음 만나는 트랜잭션 제어 문장이 시작이면 열린 것이고, `COMMIT`·`ROLLBACK`(저장점으로 롤백은 제외)·`END`면 끝난 것이다.
 - 잠그는 읽기: `FOR UPDATE`/`FOR SHARE` 등, `LOCK IN SHARE MODE`, `LOCK [TABLE]`, SQL Server 잠금 테이블 힌트(`UPDLOCK`, `HOLDLOCK`, `XLOCK`, `TABLOCK[X]`, `PAGLOCK`,
   `SERIALIZABLE`, `REPEATABLEREAD`).
@@ -877,3 +878,5 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
 - 2026-12-28 `commitOrRollback`이 SQL Server에서만 커밋을 되풀이함(`chromite/nested-commit`, [transactions.md](transactions.md) "중첩 트랜잭션의 커밋"). 함께 쓰는 세션에서 다른 창이 막 시작한 트랜잭션을 커밋할 수 있었다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-28 "문장 분류": 기록된 문장이 글의 분류를 기억함(작업 1099, `chromite/task-1099-statement-traits`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 트랜잭션 상태를 보는
   모든 곳(상태 줄, 열린 트랜잭션 목록, 닫기·끊기·끝내기 질문, 유휴 알림, 오류 복구)
+- 2026-12-29 "문장 분류": MariaDB의 `BEGIN NOT ATOMIC`을 명시적 시작으로 보지 않음(작업 978, `chromite/task-978b-block-ends`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB
+  연결의 트랜잭션 상태(상태 줄, 닫기·끊기 질문, 유휴 알림).

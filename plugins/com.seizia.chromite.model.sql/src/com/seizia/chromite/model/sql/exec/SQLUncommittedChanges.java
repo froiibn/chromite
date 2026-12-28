@@ -66,6 +66,8 @@ import java.util.Set;
  *     <li>커밋은 방언의 커밋 낱말({@link SQLDialect#getTransactionCommitKeywords})과 쿼리 관리자의 분류({@link QMUtils#getTransactionControl},
  *     PostgreSQL·SQLite의 END)로 찾는다. T-SQL은 문장 사이에 구분자가 없어도 되고 COMMIT이 예약어라서 배치 안 어디에 있든 센다. 조건 안의
  *     커밋도 센다: 실제로 커밋했는지는 끝에서 서버가 답한다.</li>
+ *     <li>블록 안의 문장(MariaDB의 {@code IF … END IF}, {@code BEGIN NOT ATOMIC … END})은 돌지 않을 수 있다. 그래서 안의 변경은 "틀림없이
+ *     잃는다"의 근거가 아니고, 안의 커밋은 앞의 변경을 저장했을 수도 있으나 저장했다는 증거는 아니다.</li>
  *     <li>DDL이 스스로 커밋하는 서버(호출자가 드라이버에 물음)에서 DDL은 자기와 앞의 변경을 저장한다.</li>
  *     <li>끝에서는 쿼리 관리자가 합친 상태가 아니라 서버의 답({@link DBCTransactionProbe})을 직접 본다. 합친 상태는 묻지 못한 것(질의가 없는 DB,
  *     권한 없음)을 문장의 첫 낱말로 채워, 함수를 부르는 SELECT 뒤에는 "모름", CALL 뒤에는 늘 "변경"이 된다. 서버가 모르면 글에서 해롭지 않음이
@@ -80,6 +82,7 @@ import java.util.Set;
  *   docs/chromite/transactions.md "드라이버가 만든 취소")
  * - 2026-12-27 {@link #mayChange}: 자기 트랜잭션 상태를 따로 아는 Chromite Agent가 그 판단만 씀 (작업 907, docs/chromite/ai-agent.md
  *   "답 없이 끝난 문장")
+ * - 2026-12-29 MariaDB 블록 안의 커밋과 변경을 돌지 않을 수도 있는 것으로 봄 (작업 978, docs/chromite/swing-query-library.md "예약 실행")
  */
 public final class SQLUncommittedChanges {
 
@@ -114,7 +117,7 @@ public final class SQLUncommittedChanges {
 
     /**
      * Whether the elements, run in manual-commit mode, certainly leave a change uncommitted: a statement that changes data
-     * or objects with nothing after it that may commit.
+     * or objects outside of any block, with nothing after it that may commit.
      *
      * @param ddlCommits the database commits a DDL statement at once, with the changes before it
      */
@@ -133,13 +136,16 @@ public final class SQLUncommittedChanges {
             if (!rest.isBlank()) {
                 SQLQuery last = committed < 0 ? query : new SQLQuery(dataSource, rest);
                 for (Statement statement : SQLReadOnlyCheck.getStatements(dataSource, syntaxManager, List.of(last)).reversed()) {
+                    if (statement.inner() && isCommit(dataSource, syntaxManager, statement.query())) {
+                        return false;
+                    }
                     if (!SQLReadOnlyCheck.isWriting(dataSource, syntaxManager, statement.query())) {
                         continue;
                     }
                     if (ddlCommits && isDdl(statement.query())) {
                         return false;
                     }
-                    if (statement.query().isMutatingStatement() || statement.query().isTruncate()) {
+                    if (!statement.inner() && (statement.query().isMutatingStatement() || statement.query().isTruncate())) {
                         return true;
                     }
                 }
@@ -249,7 +255,7 @@ public final class SQLUncommittedChanges {
         boolean nested = SQLReadOnlyCheck.isTransactSql(dataSource.getSQLDialect())
             && statements.stream().anyMatch(statement -> Boolean.TRUE.equals(QMUtils.getTransactionControl(statement.query().getText())));
         for (Statement statement : statements.reversed()) {
-            if (!nested && isCommit(dataSource, syntaxManager, statement.query())) {
+            if (!nested && !statement.inner() && isCommit(dataSource, syntaxManager, statement.query())) {
                 return true;
             }
             if (!(ddlCommits && isDdl(statement.query())) && !isHarmless(dataSource, syntaxManager, statement.query())) {
@@ -259,7 +265,11 @@ public final class SQLUncommittedChanges {
         return true;
     }
 
+    // For the statements of a list with those inside a block after it (SQLReadOnlyCheck.getStatements)
     private static boolean isHarmless(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
+        if (query.isCompound()) {
+            return true;
+        }
         if (SQLReadOnlyCheck.isWriting(dataSource, syntaxManager, query)) {
             return false;
         }

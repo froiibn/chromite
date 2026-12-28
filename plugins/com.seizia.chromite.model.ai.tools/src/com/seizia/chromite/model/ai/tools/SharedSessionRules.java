@@ -55,6 +55,8 @@ import java.util.Set;
  * - 2026-12-28 최초 작성 (작업 1010, docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  * - 2026-12-28 {@link #isTransactionAtRisk}, {@link #isGuardable} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  * - 2026-12-28 서버가 달리 읽을 수 있는 글에 숨은 문장도 봄 (작업 1129, docs/chromite/ai-agent.md "숨은 문장")
+ * - 2026-12-29 MariaDB 블록의 처리기({@code DECLARE … HANDLER FOR})가 실행하는 DDL과 SET도 봄 (작업 978, docs/chromite/ai-agent.md
+ *   "공유 세션의 트랜잭션을 끝내는 글")
  */
 final class SharedSessionRules {
 
@@ -270,10 +272,15 @@ final class SharedSessionRules {
     ) {
         Finding result = null;
         for (String part : parts) {
-            List<Word> words = AgentSqlClassifier.scanExecuted(context.getDataSource(), part);
-            result = stronger(result, family == DbFamily.SQLSERVER
-                ? findInBatch(words, savepoints)
-                : findInStatement(context, family, words, savepoints));
+            DBPDataSource dataSource = context.getDataSource();
+            if (family == DbFamily.SQLSERVER) {
+                result = stronger(result, findInBatch(AgentSqlClassifier.scanExecuted(dataSource, part), savepoints));
+                continue;
+            }
+            // In a block the words alone don't tell where the statement of a DECLARE … HANDLER FOR condition starts
+            for (String statement : AgentSqlClassifier.withInnerStatements(dataSource, part)) {
+                result = stronger(result, findInStatement(context, family, AgentSqlClassifier.scanExecuted(dataSource, statement), savepoints));
+            }
         }
         return result;
     }
