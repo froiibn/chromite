@@ -35,6 +35,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
+import com.seizia.chromite.model.data.DBDUncertainTime;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import org.jkiss.utils.CommonUtils;
 
@@ -124,6 +125,8 @@ import java.util.regex.Pattern;
  *   같은 시각과 다른 값으로 가서 {@code runLibraryQuery}가 행을 찾지 못했다 (작업 1008, docs/chromite/missing-times.md)
  * - 2026-12-28 {@link #bindDate}가 SQLite에 {@code T} 대신 빈칸이 든 글을 보냄: 앱과 SQLite가 쓴 시각을 찾지 못했다 (작업 1017,
  *   docs/chromite/sqlite-date-text.md "쿼리의 날짜 매개변수")
+ * - 2026-12-28 SQL Server {@code datetimeoffset}의 1582년 10월도 다른 행의 값일 수 있는 키로 봄({@link #mayBeMoved}) (작업 1028,
+ *   docs/chromite/offset-seconds.md)
  */
 final class AgentValues {
 
@@ -820,13 +823,20 @@ final class AgentValues {
      * the row of the other time.
      */
     static boolean mayBeMoved(@Nullable Object value, @NotNull ColumnType type) {
-        if (type.sqliteType() != null || type.jdbcType() != Types.DATE && type.jdbcType() != Types.TIMESTAMP
+        boolean offset = type.jdbcType() == AgentJson.SQL_SERVER_DATETIMEOFFSET;
+        if (type.sqliteType() != null || type.jdbcType() != Types.DATE && type.jdbcType() != Types.TIMESTAMP && !offset
             || !(value instanceof JsonElement json) || json.isJsonNull()
         ) {
             return false;
         }
         try {
-            LocalDateTime time = parseTime(getText(json)).local();
+            ZonedTime zoned = parseTime(getText(json));
+            LocalDateTime time = zoned.local();
+            if (offset) {
+                // The server reads a text without an offset in UTC
+                return DBDUncertainTime.isUncertain(
+                    DBDUncertainTime.DATETIMEOFFSET, time.atZone(zoned.zone() == null ? ZoneOffset.UTC : zoned.zone()).toOffsetDateTime());
+            }
             return DateTimeDataFormatter.isInJavaCalendar(time) && DateTimeDataFormatter.isMovedTime(Timestamp.valueOf(time));
         } catch (DateTimeException e) {
             // Such as infinity

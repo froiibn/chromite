@@ -23,6 +23,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeOffsetHandler;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.model.ai.AITextUtils;
@@ -104,6 +105,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 앱의 시간대에 없는 시각(서머타임이 건너뛴 02:30, 1582년 10월 10일)을 그리드와 같은 방법으로 읽음({@link #readObject}): 03:30으로
  *   읽어, 모델이 그 값을 키로 돌려주면 03:30 행이 바뀌었다. MySQL의 {@code date}가 그런 날이면 질의 전체가 실패했다
  *   (작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 SQL Server {@code datetimeoffset}의 1582년 전 값을 그리드처럼 서버의 날짜로 읽음: 드라이버의 글은 다른 날이거나 없는 윤일이라
+ *   {@code copyTable}이 실패했다 (작업 1028, docs/chromite/offset-seconds.md)
  */
 public final class AgentJson {
 
@@ -113,6 +116,8 @@ public final class AgentJson {
     static final int ORACLE_BINARY_DOUBLE = 101;
     static final int ORACLE_TIMESTAMPTZ = -101;
     static final int ORACLE_TIMESTAMPLTZ = -102;
+    // microsoft.sql.Types.DATETIMEOFFSET
+    static final int SQL_SERVER_DATETIMEOFFSET = -155;
     // org.postgresql.PGStatement.DATE_POSITIVE_INFINITY / DATE_NEGATIVE_INFINITY, the milliseconds of an infinite date or timestamp
     private static final long POSTGRESQL_INFINITY = 9223372036825200000L;
     private static final long POSTGRESQL_NEGATIVE_INFINITY = -9223372036832400000L;
@@ -605,6 +610,7 @@ public final class AgentJson {
      *     <li>a time: java.sql.Time has no fraction, no offset and no more than a day (MySQL's 100:20:30 became 04:20:30);</li>
      *     <li>XML, whose object has no text of the value, and PostgreSQL's money, which its driver can't read as a number;</li>
      *     <li>MySQL's JSON, which the driver gives as bytes;</li>
+     *     <li>SQL Server's datetimeoffset, whose object writes some dates of 1582 and before as other days;</li>
      *     <li>a wall time that the JVM's zone skips, in the form of the other times of its column. The driver's object is another
      *     time, and the MySQL driver fails on such a date.</li>
      * </ul>
@@ -663,6 +669,9 @@ public final class AgentJson {
                 ) {
                     Object exact = JDBCDateTimeValueHandler.readMovedTime(rs, index, date);
                     return exact instanceof Date ? exact : DateTimeDataFormatter.toText(exact);
+                }
+                if (value != null && sqlType == SQL_SERVER_DATETIMEOFFSET) {
+                    return SQLServerDateTimeOffsetHandler.toServerText(value.toString(), value);
                 }
                 return value != null && value.getClass().getName().equals(ORACLE_TIMESTAMP_CLASS) ? withEra(value.toString(), false) : value;
             }
