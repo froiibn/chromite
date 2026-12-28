@@ -40,6 +40,7 @@ import com.seizia.chromite.model.ai.agent.AIToolPolicy;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
+import com.seizia.chromite.model.sql.RelativeDate;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryParameter;
 import com.seizia.chromite.model.sql.SQLScriptElement;
@@ -113,6 +114,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 다섯 서버의 조회가 부르는 함수도 봄 (작업 1121, docs/chromite/ai-agent.md "다섯 서버의 함수")
  * - 2026-12-29 확인 요청에서 머리말의 값과 매개변수를 한 줄로 보임 (작업 1124, docs/chromite/ai-agent.md "확인 요청의 줄")
  * - 2026-12-29 에이전트의 트랜잭션이 없어진 뒤의 첫 쓰기를 거절함 (작업 1116, docs/chromite/ai-agent.md "열린 트랜잭션 안의 읽기")
+ * - 2026-12-29 날짜 매개변수가 앱처럼 {@code yesterday}, {@code first day of last month}도 받음: 정의의 기본값일 수 있다
+ *   (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -553,7 +556,7 @@ public class LibraryTools extends AgentTool
         String trimmed = text.trim();
         if (type.equals("date") || type.equals("datetime")) {
             try {
-                trimmed = DateTimeDataFormatter.toIsoText(trimmed);
+                trimmed = DateTimeDataFormatter.toIsoText(RelativeDate.resolve(trimmed));
             } catch (DateTimeParseException e) {
                 throw new AIToolArgumentException("Parameter '" + name + "': " + e.getMessage() + ", not " + text);
             }

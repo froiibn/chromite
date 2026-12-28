@@ -91,7 +91,7 @@ final class QueryParameterLookup extends AbstractJob {
         @Nullable
         private final String name;
 
-        private Value(@NotNull String value, @Nullable String name) {
+        Value(@NotNull String value, @Nullable String name) {
             this.value = value;
             this.name = name;
         }

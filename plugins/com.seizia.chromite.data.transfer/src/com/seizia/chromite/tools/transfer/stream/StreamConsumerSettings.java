@@ -185,6 +185,9 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
     private boolean compressResults = false;
     private boolean splitOutFiles = false;
     private long maxOutFileSize = 10 * 1000 * 1000;
+    // The same query can be exported twice. Two SQLQueryDataContainers of the same text are equal, and this map (like the
+    // export wizard's) keeps both only because that class has no hashCode. One added there would merge them. An
+    // IdentityHashMap would lose the order that getMappingKey counts in.
     private final Map<DBSDataContainer, StreamMappingContainer> dataMappings = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> eventProcessors = new HashMap<>();
 

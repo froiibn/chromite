@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.sql.RelativeDate;
 import com.seizia.chromite.ui.swing.internal.GridEditMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.osgi.util.NLS;
@@ -39,6 +40,7 @@ import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -57,6 +59,7 @@ import java.util.function.Supplier;
  *     SQL에 그대로 들어가는 줄({@link Field#sqlText})은 "SQL text"로 표시한다. 이름의 도구 설명은 SQL에 쓴 표식이다.</li>
  *     <li>날짜 칸은 결과 표의 날짜 칸처럼 칸 안의 달력 단추와 Alt+↓로 {@link ResultSetDateTimePicker}를 연다. 고른 값은 입력하는 글자와 같은
  *     형식({@link QueryLibraryParameter#formatDate})으로 칸에 쓴다. 값은 언제나 칸의 글자 하나라서 직접 입력과 검사, 기억이 같다.</li>
+ *     <li>날짜 칸의 목록은 상대 날짜({@link RelativeDate})다. 칸에는 말이 남고, 그 말이 오늘 뜻하는 날짜가 칸 옆에 보인다.</li>
  *     <li>콤보에 있는 값만 고를 수 있는 형식(참/거짓, 선택 목록)도 처음 값이 목록에 없으면 목록에 더한다. 저장된 값이 보이지 않은 채
  *     빈 값으로 바뀌지 않게 하기 위해서다.</li>
  *     <li>조회 쿼리의 첫 열은 값, 둘째 열은 있으면 그 값의 이름이다. 이름은 목록과 칸 옆에 보이기만 하고 입력, 바인딩, 저장은 언제나 첫 열의
@@ -80,11 +83,14 @@ import java.util.function.Supplier;
  * - 2026-12-26 조회 목록 읽기를 {@link QueryParameterLookup}으로 옮김(자기 세션, 행 수 제한, 닫으면 취소). 목록 항목의 값은 빈칸까지 그대로 쓰고,
  *   처음 값은 이름의 대소문자를 가리지 않고 찾음(앱 변경 728, 같은 문서 "조회 목록 읽기", "입력 폼")
  * - 2026-12-26 콤보 글 칸의 리스너를 테마를 바꿀 때 다시 붙이지 않음: 칸이 그대로 남는다({@link ChromiteComboBoxUI}, 작업 734)
+ * - 2026-12-28 날짜 칸에 상대 날짜의 목록 (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
  */
 final class QueryParameterForm extends JPanel {
 
     private static final int LOOKUP_WIDTH = 200;
     private static final int LOOKUP_MIN_WIDTH = 80;
+    // The longest relative date, the calendar button and the date beside the field
+    private static final int DATE_WIDTH = 300;
     private static final String PICK_DATE = "chromite.pickDate"; //$NON-NLS-1$
 
     /**
@@ -300,7 +306,7 @@ final class QueryParameterForm extends JPanel {
         }
         rows.add(row);
         listenToInput(row);
-        if (row.input instanceof LookupCombo combo && parameter.getLookupSql() != null) {
+        if (lookup && row.input instanceof LookupCombo combo && parameter.getLookupSql() != null) {
             combo.addPopupMenuListener(new LookupPopupListener(row, combo));
             if (!scheduled) {
                 readLookup(row, combo);
@@ -323,17 +329,17 @@ final class QueryParameterForm extends JPanel {
                 items.addAll(parameter.getChoices());
                 return createCombo(items, initial);
             }
+            case DATE -> {
+                return createDateCombo(parameter, initial, "yyyy-mm-dd", ResultSetDateTimePicker.Kind.DATE); //$NON-NLS-1$
+            }
+            case DATETIME -> {
+                return createDateCombo(parameter, initial, "yyyy-mm-dd hh:mm:ss", ResultSetDateTimePicker.Kind.TIMESTAMP); //$NON-NLS-1$
+            }
             default -> {
                 JTextField field = new JTextField(initial, 24);
                 if (parameter.getType() == QueryLibraryParameter.Type.NUMBER) {
                     // A decimal with its sign, written plainly (toJdbcValue reads it); the initial value stays as it is
                     NumberInputFilter.install(field, true, true);
-                } else if (parameter.getType() == QueryLibraryParameter.Type.DATE) {
-                    field.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "yyyy-mm-dd"); //$NON-NLS-1$
-                    installDatePicker(field, parameter, ResultSetDateTimePicker.Kind.DATE);
-                } else if (parameter.getType() == QueryLibraryParameter.Type.DATETIME) {
-                    field.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "yyyy-mm-dd hh:mm:ss"); //$NON-NLS-1$
-                    installDatePicker(field, parameter, ResultSetDateTimePicker.Kind.TIMESTAMP);
                 }
                 return field;
             }
@@ -347,6 +353,19 @@ final class QueryParameterForm extends JPanel {
             combo.addItem(initial);
         }
         combo.setSelectedItem(initial);
+        return combo;
+    }
+
+    @NotNull
+    private static JComponent createDateCombo(
+        @NotNull QueryLibraryParameter parameter,
+        @NotNull String initial,
+        @NotNull String placeholder,
+        @NotNull ResultSetDateTimePicker.Kind kind
+    ) {
+        DateCombo combo = new DateCombo(initial);
+        combo.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, placeholder);
+        installDatePicker((JTextField) combo.getEditor().getEditorComponent(), parameter, kind);
         return combo;
     }
 
@@ -562,10 +581,10 @@ final class QueryParameterForm extends JPanel {
      * The field of a lookup parameter: any value can be typed, the list shows the values with their names. Its width does
      * not follow the list, so the form keeps its layout when the list arrives.
      */
-    private static final class LookupCombo extends JComboBox<Object> {
+    private static class LookupCombo extends JComboBox<Object> {
         private final LookupRenderer nameRenderer = new LookupRenderer();
         // Beside the field, in the field's place of the form
-        private final NameLabel nameLabel = new NameLabel();
+        final NameLabel nameLabel = new NameLabel();
         private final JPanel cell = new JPanel(new BorderLayout(UIScale.scale(6), 0)) {
             @Override
             public Dimension getPreferredSize() {
@@ -663,6 +682,50 @@ final class QueryParameterForm extends JPanel {
             String name = item != null ? item.getName() : null;
             nameLabel.setText(name);
             nameLabel.setToolTipText(name);
+        }
+    }
+
+    /**
+     * The field of a date parameter: a date or a relative one, which the list offers. The date it stands for today is
+     * beside the field.
+     */
+    private static final class DateCombo extends LookupCombo {
+        DateCombo(@NotNull String initial) {
+            super(initial);
+            setMaximumRowCount(RelativeDate.COMMON_DAYS.size());
+            setValues(RelativeDate.COMMON_DAYS.stream().map(day -> new QueryParameterLookup.Value(day, describe(day))).toList(), initial);
+            nameLabel.setNames(List.of(new QueryParameterLookup.Value("", LocalDate.now().toString()))); //$NON-NLS-1$
+            showName(initial);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(UIScale.scale(DATE_WIDTH), super.getPreferredSize().height);
+        }
+
+        @Override
+        void showName(@NotNull String text) {
+            boolean relative = RelativeDate.isRelative(text);
+            nameLabel.setText(relative ? RelativeDate.resolve(RelativeDate.getDay(text)) : null);
+            nameLabel.setVisible(relative);
+        }
+
+        /**
+         * The day in the language of the user interface, if it is not the one of the day itself, and its date.
+         */
+        @NotNull
+        private static String describe(@NotNull String day) {
+            String name = switch (day) {
+                case "today" -> ToolsMessages.param_day_today; //$NON-NLS-1$
+                case "yesterday" -> ToolsMessages.param_day_yesterday; //$NON-NLS-1$
+                case "first day of this month" -> ToolsMessages.param_day_this_month_first; //$NON-NLS-1$
+                case "first day of last month" -> ToolsMessages.param_day_last_month_first; //$NON-NLS-1$
+                case "last day of last month" -> ToolsMessages.param_day_last_month_last; //$NON-NLS-1$
+                case "first day of this year" -> ToolsMessages.param_day_this_year_first; //$NON-NLS-1$
+                default -> NLS.bind(ToolsMessages.param_day_days_ago, day.substring(0, day.indexOf(' ')));
+            };
+            String date = RelativeDate.resolve(day);
+            return name.equals(day) ? date : name + ", " + date; //$NON-NLS-1$
         }
     }
 

@@ -66,6 +66,8 @@ import java.util.function.Supplier;
  * - 2026-12-27 {@link #fillQueryParameters}: 물을 수 없는 실행(매개변수 제공자가 없는 저장된 작업)도 값을 쿼리 창과 같은 곳(바깥 스크립트, 연결의 변수)에서
  *   찾고, 그래도 값이 없는 매개변수는 그 이름으로 실패. 전에는 조용히 NULL이 들어가 빈 파일이 성공으로 끝났다. 저장할 값은
  *   {@link #getScriptValue} (작업 895, docs/chromite/swing-database-tasks.md "값이 없는 매개변수")
+ * - 2026-12-28 {@link #setVariables}: 저장한 작업의 변수에 든 상대 날짜({@code DATE '{yesterday}'})를 도는 날의 날짜로 바꿈
+ *   (로드맵 8, docs/chromite/swing-query-library.md "상대 날짜")
  */
 public class SQLScriptContext implements DBCScriptContext {
 
@@ -228,10 +230,14 @@ public class SQLScriptContext implements DBCScriptContext {
         return new ArrayList<>(variables.values());
     }
 
+    /**
+     * Sets the stored variables of a task. A day in braces in them ({@link RelativeDate#resolveMarks}) becomes its date.
+     */
     public void setVariables(Map<String, Object> variables) {
         this.variables.clear();
         for (Map.Entry<String, Object> ve : variables.entrySet()) {
-            VariableInfo v = new VariableInfo(ve.getKey(), ve.getValue(), VariableType.VARIABLE);
+            Object value = ve.getValue() instanceof String text ? RelativeDate.resolveMarks(text) : ve.getValue();
+            VariableInfo v = new VariableInfo(ve.getKey(), value, VariableType.VARIABLE);
             VariableInfo ov = this.variables.put(
                 getNormalizedVarName(ve.getKey()),
                 v);
