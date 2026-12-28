@@ -19,7 +19,9 @@ package com.seizia.chromite.ext.oracle.data;
 
 import org.jkiss.code.NotNull;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCContentValueHandler;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -29,7 +31,11 @@ import java.io.IOException;
 import java.io.Writer;
 
 /**
- * CLOB handler
+ * BLOB handler
+ *
+ * 변경 이력:
+ * - 2026-12-29 Chromite: SQL 내보내기가 {@code HEXTORAW(''0A0B'')}로 따옴표를 두 겹 쓰지 않음(ORA-00907). 빈 값은 {@code EMPTY_BLOB()}
+ *   (작업 1181, docs/chromite/swing-data-transfer.md "Oracle SQL 내보내기의 BLOB과 INTERVAL")
  */
 public class OracleBLOBValueHandler extends JDBCContentValueHandler {
 
@@ -37,12 +43,19 @@ public class OracleBLOBValueHandler extends JDBCContentValueHandler {
 
     @Override
     public void writeStreamValue(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSource dataSource, @NotNull DBSTypedObject type, @NotNull DBDContent object, @NotNull Writer writer) throws DBCException, IOException {
-        if (!object.isNull()) {
-            writer.write("HEXTORAW('");
+        DBDContentStorage contents = object.getContents(monitor);
+        if (DBUtils.isNullValue(contents)) {
+            writer.write("NULL");
+            return;
         }
+        if (contents.getContentLength() == 0) {
+            // Oracle reads '' as NULL
+            writer.write("EMPTY_BLOB()");
+            return;
+        }
+        // The native binary formatter of Oracle writes the quotes
+        writer.write("HEXTORAW(");
         super.writeStreamValue(monitor, dataSource, type, object, writer);
-        if (!object.isNull()) {
-            writer.write("')");
-        }
+        writer.write(")");
     }
 }

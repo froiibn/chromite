@@ -1356,7 +1356,7 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
         }
 
         @Override
-        public void writeBinaryText(@NotNull DBDContentStorage cs, @NotNull Writer textWriter) throws IOException {
+        public void writeBinaryText(@NotNull DBDContentStorage cs, @NotNull Writer textWriter, boolean escaped) throws IOException {
             try (final InputStream stream = cs.getContentStream()) {
                 final DBPDataSource dataSource = dataContainer.getDataSource();
                 switch (settings.getLobEncoding()) {
@@ -1399,8 +1399,7 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                                 break;
                             }
                             String content = new String(readBuffer, 0, count);
-                            String contentAfterEscaping = JSONUtils.escapeJsonString(content);
-                            textWriter.write(contentAfterEscaping);
+                            textWriter.write(escaped ? JSONUtils.escapeJsonString(content) : content);
                         }
                     }
                     break;

@@ -42,6 +42,8 @@ import java.util.Map;
  *   (결함 673, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB 열 너비와 LOB 글의 역슬래시")
  * - 2026-12-28 Chromite: getTargetName 추가: 여러 결과를 한 통합 문서에 쓸 때의 시트 이름 (로드맵 8,
  *   docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
+ * - 2026-12-29 Chromite: writeBinaryText에 이스케이프하지 않은 글을 받는 길을 추가. PHP의 문자열은 이스케이프가 JSON과 다르다 (작업 1181,
+ *   docs/chromite/swing-data-transfer.md "PHP 내보내기의 문자열")
  */
 public interface IStreamDataExporterSite {
 
@@ -78,6 +80,14 @@ public interface IStreamDataExporterSite {
      * A site that writes no binary data as text does not support it.
      */
     default void writeBinaryText(@NotNull DBDContentStorage cs, @NotNull Writer writer) throws IOException {
+        writeBinaryText(cs, writer, true);
+    }
+
+    /**
+     * @param escaped true: the BINARY encoding writes its characters as in a JSON string; false: as they are, for a format
+     *                with escapes of its own
+     */
+    default void writeBinaryText(@NotNull DBDContentStorage cs, @NotNull Writer writer, boolean escaped) throws IOException {
         throw new UnsupportedOperationException("The export site writes no binary data as text"); //$NON-NLS-1$
     }
 
