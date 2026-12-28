@@ -76,6 +76,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
+import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -87,6 +88,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -208,6 +210,8 @@ import java.util.regex.Pattern;
  *   (작업 881, docs/chromite/schema-compare.md "열의 문자 집합과 정렬 규칙")
  * - 2026-12-28 SQLite의 sqlite_sequence 행은 AUTOINCREMENT 열의 것이므로 시퀀스로 비교하지 않음: 스크립트가 SQLite에 없는 DROP SEQUENCE를 썼다
  *   (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
+ * - 2026-12-28 두 SQLite 테이블의 CHECK, 옵션, 선언한 형식의 길이, 생성 식을 비교함({@link #compareStoredDefinitions}): 전에는
+ *   같다고 나왔다 (작업 960, docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
  */
 public final class SchemaComparer {
 
@@ -239,6 +243,15 @@ public final class SchemaComparer {
      * and its expression. Copied to a new column in the same database type.
      */
     static final List<String> GENERATED_COLUMN_PROPERTIES = List.of("extraInfo", "genExpression"); //$NON-NLS-1$ //$NON-NLS-2$
+    /**
+     * Hidden properties of the drivers that read a definition the server only gives as a text (SQLite). A driver without them
+     * has none of these differences.
+     */
+    private static final String PROP_TABLE_OPTIONS = "tableOptions"; //$NON-NLS-1$
+    private static final String PROP_CHECK_CONDITIONS = "checkConditions"; //$NON-NLS-1$
+    private static final String PROP_DECLARED_TYPE = "declaredType"; //$NON-NLS-1$
+    private static final String PROP_GENERATION_EXPRESSION = "generationExpression"; //$NON-NLS-1$
+    private static final String PROP_GENERATION_STORED = "generationStored"; //$NON-NLS-1$
     /**
      * Sequence property of the drivers that names the column whose definition makes the sequence (Oracle, PostgreSQL).
      */
@@ -272,7 +285,24 @@ public final class SchemaComparer {
     private record Pair<T>(@Nullable T source, @Nullable T target) {
     }
 
+    /**
+     * The expression of a generated column and whether its values are stored.
+     */
+    private record Generation(@NotNull String expression, boolean stored) {
+
+        boolean isSame(@NotNull Generation other) {
+            return stored == other.stored && normalizeExpression(expression).equals(normalizeExpression(other.expression));
+        }
+
+        @NotNull
+        String getText() {
+            return "(" + expression + ")" + (stored ? " STORED" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+    }
+
     private final DBRProgressMonitor monitor;
+    // The driver properties by class and id: finding them walks all methods of a class, too slow for each column
+    private final Map<Class<?>, Map<String, ObjectPropertyDescriptor>> classProperties = new HashMap<>();
     private final DBSObjectContainer source;
     private final DBSObjectContainer target;
     private final boolean sameDialect;
@@ -858,6 +888,9 @@ public final class SchemaComparer {
     private void compareTable(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
         compareDescription(item, sourceTable, targetTable);
         compareColumns(item, sourceTable, targetTable);
+        if (sameDialect) {
+            compareStoredDefinitions(item, sourceTable, targetTable);
+        }
         comparePrimaryKeys(item, sourceTable, targetTable);
         compareUniqueKeys(item, sourceTable, targetTable);
         compareForeignKeys(item, sourceTable, targetTable);
@@ -903,7 +936,13 @@ public final class SchemaComparer {
             String targetType = targetColumn.getFullTypeName();
             String sourceSchemaType = sameDialect ? getSchemaTypeName(sourceColumn) : null;
             String targetSchemaType = sameDialect ? getSchemaTypeName(targetColumn) : null;
-            if (sourceSchemaType == null && targetSchemaType == null) {
+            Object sourceDeclared = sameDialect ? readHiddenProperty(sourceColumn, PROP_DECLARED_TYPE) : null;
+            Object targetDeclared = sameDialect ? readHiddenProperty(targetColumn, PROP_DECLARED_TYPE) : null;
+            if (sourceDeclared != null && targetDeclared != null) {
+                if (!normalizeType(sourceDeclared.toString()).equals(normalizeType(targetDeclared.toString()))) {
+                    child.addDifference(SchemaCompareItem.Property.TYPE, sourceDeclared.toString(), targetDeclared.toString());
+                }
+            } else if (sourceSchemaType == null && targetSchemaType == null) {
                 if (!isSameType(sourceType, targetType)) {
                     child.addDifference(SchemaCompareItem.Property.TYPE,
                         sameDialect ? sourceType : sourceColumn.getFullTypeName() + " → " + sourceType, targetType); //$NON-NLS-1$
@@ -935,9 +974,16 @@ public final class SchemaComparer {
                 .equals(normalizeDefault(targetDefault == null ? null : nameMapper.unqualify(targetDefault)))) {
                 child.addDifference(SchemaCompareItem.Property.DEFAULT, sourceDefault, targetDefault);
             }
+            Generation sourceExpression = sameDialect ? readGeneration(sourceColumn) : null;
+            Generation targetExpression = sameDialect ? readGeneration(targetColumn) : null;
             String sourceGeneration = getAutoGenerationText(sourceColumn);
             String targetGeneration = getAutoGenerationText(targetColumn);
-            if (!sourceGeneration.equals(targetGeneration)) {
+            if (sourceExpression != null || targetExpression != null) {
+                if (sourceExpression == null || targetExpression == null || !sourceExpression.isSame(targetExpression)) {
+                    child.addDifference(SchemaCompareItem.Property.EXPRESSION, sourceExpression == null ? null : sourceExpression.getText(),
+                        targetExpression == null ? null : targetExpression.getText());
+                }
+            } else if (!sourceGeneration.equals(targetGeneration)) {
                 child.addDifference(SchemaCompareItem.Property.AUTO_GENERATED, sourceGeneration, targetGeneration);
             }
             compareDescription(child, sourceColumn, targetColumn);
@@ -945,6 +991,87 @@ public final class SchemaComparer {
                 item.addChild(child);
             }
         }
+    }
+
+    /**
+     * Compares what a driver reads from the text of the table's definition (the {@link #PROP_TABLE_OPTIONS} and the CHECK
+     * constraints). A text the driver can read on one side only is a difference of its own: a virtual table of SQLite, or a
+     * text it does not understand.
+     */
+    private void compareStoredDefinitions(
+        @NotNull SchemaCompareItem item,
+        @NotNull DBSEntity sourceTable,
+        @NotNull DBSEntity targetTable
+    ) throws DBException {
+        Object sourceOptions = readHiddenProperty(sourceTable, PROP_TABLE_OPTIONS);
+        Object targetOptions = readHiddenProperty(targetTable, PROP_TABLE_OPTIONS);
+        if (sourceOptions == null && targetOptions == null) {
+            return;
+        }
+        if (sourceOptions == null || targetOptions == null) {
+            item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
+            return;
+        }
+        compareChecks(item, sourceTable, targetTable);
+        if (!sourceOptions.equals(targetOptions)) {
+            item.addDifference(SchemaCompareItem.Property.OPTIONS, sourceOptions.toString(), targetOptions.toString());
+        }
+    }
+
+    /**
+     * Compares the CHECK constraints of a table, those of its columns with them: SQLite takes either place for the same. The
+     * ones of a column that is only on one side go with that column. The names are not compared, as for the keys.
+     */
+    private void compareChecks(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
+        List<String> sourceChecks = getChecks(sourceTable, targetTable);
+        List<String> targetChecks = getChecks(targetTable, sourceTable);
+        for (Iterator<String> checks = sourceChecks.iterator(); checks.hasNext(); ) {
+            String normalized = normalizeExpression(checks.next());
+            for (int i = 0; i < targetChecks.size(); i++) {
+                if (normalizeExpression(targetChecks.get(i)).equals(normalized)) {
+                    targetChecks.remove(i);
+                    checks.remove();
+                    break;
+                }
+            }
+        }
+        if (!sourceChecks.isEmpty() || !targetChecks.isEmpty()) {
+            item.addDifference(SchemaCompareItem.Property.CHECK, String.join(", ", sourceChecks), String.join(", ", targetChecks)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @NotNull
+    private List<String> getChecks(@NotNull DBSEntity table, @NotNull DBSEntity otherTable) throws DBException {
+        List<String> checks = new ArrayList<>(readChecks(table));
+        Set<String> otherColumns = new HashSet<>();
+        for (DBSEntityAttribute column : getColumns(monitor, otherTable)) {
+            otherColumns.add(column.getName().toLowerCase(Locale.ROOT));
+        }
+        for (DBSEntityAttribute column : getColumns(monitor, table)) {
+            if (otherColumns.contains(column.getName().toLowerCase(Locale.ROOT))) {
+                checks.addAll(readChecks(column));
+            }
+        }
+        return checks;
+    }
+
+    @NotNull
+    private List<String> readChecks(@NotNull DBSObject object) throws DBException {
+        List<String> checks = new ArrayList<>();
+        if (readHiddenProperty(object, PROP_CHECK_CONDITIONS) instanceof List<?> conditions) {
+            conditions.forEach(condition -> checks.add(condition.toString()));
+        }
+        return checks;
+    }
+
+    /**
+     * How the server computes the values of a generated column, or null for another column and for drivers that don't say it.
+     */
+    @Nullable
+    private Generation readGeneration(@NotNull DBSEntityAttribute column) throws DBException {
+        Object expression = readHiddenProperty(column, PROP_GENERATION_EXPRESSION);
+        return expression == null ? null
+            : new Generation(expression.toString(), Boolean.TRUE.equals(readHiddenProperty(column, PROP_GENERATION_STORED)));
     }
 
     /**
@@ -1136,7 +1263,7 @@ public final class SchemaComparer {
     static Map<String, Object> readAutoGenerationOptions(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column) {
         Map<String, Object> options = new LinkedHashMap<>();
         for (String id : AUTO_GENERATION_OPTION_PROPERTIES) {
-            if (findAutoGenerationOption(null, column, id) instanceof ObjectPropertyDescriptor property) {
+            if (findHiddenProperty(null, column, id) instanceof ObjectPropertyDescriptor property) {
                 try {
                     options.put(id, property.readValue(column, monitor, false));
                 } catch (Exception e) {
@@ -1148,18 +1275,18 @@ public final class SchemaComparer {
     }
 
     /**
-     * The column class's property of one of the {@link #AUTO_GENERATION_OPTION_PROPERTIES}, or null. Read from the
-     * annotations because the drivers hide these properties (they are no column of the property views), and a
-     * {@link PropertyCollector} leaves hidden properties out of the list it finds properties in.
+     * The property of the object's class with this id, or null. Read from the annotations because the drivers hide some
+     * properties (they are no column of the property views), and a {@link PropertyCollector} leaves hidden properties out of
+     * the list it finds properties in.
      */
     @Nullable
-    static ObjectPropertyDescriptor findAutoGenerationOption(
+    static ObjectPropertyDescriptor findHiddenProperty(
         @Nullable DBPPropertySource source,
-        @NotNull DBSEntityAttribute column,
+        @NotNull DBSObject object,
         @NotNull String id
     ) {
-        Class<?> columnClass = ObjectAttributeDescriptor.getObjectClass(column);
-        for (ObjectPropertyDescriptor property : ObjectAttributeDescriptor.extractAnnotations(source, columnClass, null, null, false)) {
+        Class<?> objectClass = ObjectAttributeDescriptor.getObjectClass(object);
+        for (ObjectPropertyDescriptor property : ObjectAttributeDescriptor.extractAnnotations(source, objectClass, null, null, false)) {
             if (property.getId().equals(id)) {
                 return property;
             }
@@ -1185,6 +1312,38 @@ public final class SchemaComparer {
             }
         }
         return null;
+    }
+
+    /**
+     * The value of a driver property that is not shown (as {@link #findHiddenProperty} finds it), or null if the object's
+     * class has none.
+     *
+     * @throws DBException the read failed: the objects can't be called the same then
+     */
+    @Nullable
+    private Object readHiddenProperty(@NotNull DBSObject object, @NotNull String id) throws DBException {
+        ObjectPropertyDescriptor property = classProperties.computeIfAbsent(ObjectAttributeDescriptor.getObjectClass(object), type -> {
+            Map<String, ObjectPropertyDescriptor> properties = new HashMap<>();
+            for (ObjectPropertyDescriptor descriptor : ObjectAttributeDescriptor.extractAnnotations(null, type, null, null, false)) {
+                properties.put(descriptor.getId(), descriptor);
+            }
+            return properties;
+        }).get(id);
+        if (property == null) {
+            return null;
+        }
+        try {
+            return property.readValue(object, monitor, false);
+        } catch (InvocationTargetException | IllegalAccessException e) {
+            // The read of a lazy property puts the driver's error into exceptions without a message, one a DBException
+            Throwable reason = e;
+            while (reason.getCause() != null
+                && (reason instanceof InvocationTargetException || reason.getCause() instanceof InvocationTargetException)) {
+                reason = reason.getCause();
+            }
+            throw reason instanceof DBException exception ? exception
+                : new DBException("Can't read " + id + " of " + object.getName(), reason); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     @NotNull
@@ -1242,6 +1401,57 @@ public final class SchemaComparer {
             return ""; //$NON-NLS-1$
         }
         return text.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * An expression without what only its form has: white space, letter case outside quotes and outer parentheses. The
+     * parentheses of a part of it stay, taking them away can change what it means.
+     */
+    @NotNull
+    private static String normalizeExpression(@Nullable String text) {
+        StringBuilder normalized = new StringBuilder();
+        // The same text with a quote in place of all characters in quotes: a parenthesis there is none
+        StringBuilder mask = new StringBuilder();
+        char quote = 0;
+        boolean space = false;
+        for (char c : CommonUtils.notEmpty(text).toCharArray()) {
+            if (quote != 0) {
+                normalized.append(c);
+                mask.append('"');
+                if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (Character.isWhitespace(c)) {
+                space = true;
+                continue;
+            }
+            if (space && !normalized.isEmpty() && isWordCharacter(c) && isWordCharacter(mask.charAt(mask.length() - 1))) {
+                normalized.append(' ');
+                mask.append(' ');
+            }
+            space = false;
+            if (c == '\'' || c == '"' || c == '`' || c == '[') {
+                quote = c == '[' ? ']' : c;
+                normalized.append(c);
+                mask.append('"');
+            } else {
+                normalized.append(Character.toLowerCase(c));
+                mask.append(c);
+            }
+        }
+        int start = 0;
+        int end = mask.length();
+        while (end - start >= 2 && mask.charAt(start) == '(' && mask.charAt(end - 1) == ')' && isWrapped(mask.substring(start, end))) {
+            start++;
+            end--;
+        }
+        return normalized.substring(start, end);
+    }
+
+    private static boolean isWordCharacter(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '$';
     }
 
     /**
