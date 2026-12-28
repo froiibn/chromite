@@ -36,6 +36,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -119,6 +120,8 @@ import java.util.Locale;
  * - 2026-12-15 이미지 확대·축소·실제 크기·맞추기, 커서 값 보기. 머리글 제목의 도구 설명이 전체 글(좁은 패널에서 확대 단추가 제목을 줄임)
  *   (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  * - 2026-12-27 글 칸은 초점을 받기 전에는 캐럿을 보이지 않음(작업 791, docs/chromite/ai-agent.md "초점 없는 편집 영역의 캐럿")
+ * - 2026-12-29 배열과 구조체 안의 긴 이진 값은 표의 짧은 글을 읽기 전용으로 보임: 한 줄로 긴 글에서 앱이 멈췄다
+ *   (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  */
 final class ResultSetValuePanel extends JPanel {
 
@@ -503,6 +506,7 @@ final class ResultSetValuePanel extends JPanel {
         String contentType = "";
         long length = -1;
         boolean truncated = false;
+        boolean cut = false;
         if (value instanceof ResultSetCellContent content) {
             ResultSetCellContent.Loaded loaded = content.load(monitor);
             bytes = loaded.bytes();
@@ -521,19 +525,23 @@ final class ResultSetValuePanel extends JPanel {
             return new Rendered(Kind.TEXT, snapshot.toText(), SyntaxConstants.SYNTAX_STYLE_NONE, null,
                 snapshot.error() == null ? snapshot.describeRows() : "", false, null, false); //$NON-NLS-1$
         } else if (value != null) {
-            text = binding.getValueHandler().getValueDisplayString(binding, value, DBDDisplayFormat.EDIT);
+            cut = DBValueFormatting.isDisplayedInPart(value);
+            // The edit text of an array or a structure has the whole bytes in one line, too long for the text area
+            text = binding.getValueHandler().getValueDisplayString(binding, value, cut ? DBDDisplayFormat.UI : DBDDisplayFormat.EDIT);
         } else {
             // A value known by its display string only (arrays, structures, read errors)
             text = cell.display() == null ? "" : cell.display().toString();
         }
         boolean textValue = bytes == null;
         // A LOB read in part can't be edited here: the rest would be lost
-        boolean editable = cell.editable() && textValue && !truncated;
+        boolean editable = cell.editable() && textValue && !truncated && !cut;
         String size = bytes != null
             ? NLS.bind(EditorMessages.editor_value_bytes, String.format("%,d", length >= 0 ? length : bytes.length)) //$NON-NLS-1$
             : NLS.bind(EditorMessages.editor_value_chars, String.format("%,d", length >= 0 ? length : text.length())); //$NON-NLS-1$
         String info = size + (contentType.isEmpty() ? "" : " · " + contentType);
-        String warning = truncated ? NLS.bind(EditorMessages.editor_value_showing_first, String.format("%,d", ResultSetCellContent.MAX_LOAD_SIZE)) : null; //$NON-NLS-1$
+        String warning = truncated ? NLS.bind(EditorMessages.editor_value_showing_first, String.format("%,d", ResultSetCellContent.MAX_LOAD_SIZE)) //$NON-NLS-1$
+            : cut ? NLS.bind(EditorMessages.editor_value_showing_first_bytes, String.format("%,d", DBValueFormatting.MAX_DISPLAYED_BYTES)) //$NON-NLS-1$
+            : null;
 
         Mode effective = mode;
         if (mode == Mode.AUTO) {

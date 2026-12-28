@@ -32,6 +32,7 @@ import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.impl.data.DBDValueError;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.impl.local.LocalResultSet;
 import com.seizia.chromite.model.impl.local.LocalResultSetColumn;
 import com.seizia.chromite.model.impl.local.LocalStatement;
@@ -83,6 +84,7 @@ import java.util.Map;
  *   INSERT에 써서 서버가 거절했다 (작업 1085, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
  * - 2026-12-29 읽지 않은 LOB를 화면의 글이 아니라 {@link UnreadValue}로 넘기고, 표에서 고친 LOB는 그 값으로 넘김: 서버가 {@code [XML]}이라는 글을
  *   값으로 저장했다 (작업 1190, docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 읽지 않은 LOB가 든 배열·구조체도 {@link UnreadValue}로, 표에서 넣은 이진 값은 그 바이트로 넘김 (작업 1209, 같은 문서 "잘린 글")
  */
 final class ResultSetFetchedRows implements DBDAttributeFilter, SQLQueryContainer {
 
@@ -96,7 +98,7 @@ final class ResultSetFetchedRows implements DBDAttributeFilter, SQLQueryContaine
      */
     private final List<Object[]> cellValues;
     /**
-     * LOB cells that show only part of their value, by {@link ResultSetGrid#cellKey}.
+     * The cells whose text is not their whole value ({@link ResultSetGrid#getExportContents}), by {@link ResultSetGrid#cellKey}.
      */
     private final Map<Long, ResultSetCellContent> partialContents;
     private final int[] selectedRows;
@@ -256,8 +258,9 @@ final class ResultSetFetchedRows implements DBDAttributeFilter, SQLQueryContaine
             // The export writes NULL and says so in its result
             return new DBDValueError(new DBException(cell.error()));
         }
+        Object value = cellValues.get(row)[column];
         ResultSetCellContent content = partialContents.get(ResultSetGrid.cellKey(row, column));
-        if (content != null) {
+        if (content != null && !content.isValueWhole() && !(value instanceof DBDContent)) {
             try {
                 String text = content.readFullText();
                 if (text != null) {
@@ -266,8 +269,9 @@ final class ResultSetFetchedRows implements DBDAttributeFilter, SQLQueryContaine
             } catch (IOException e) {
                 log.debug("Can't read the whole text of a cell", e);
             }
+            byte[] bytes = content.getBytesInMemory();
+            return bytes != null ? new JDBCContentBytes(context, bytes) : new UnreadValue(display.toString());
         }
-        Object value = cellValues.get(row)[column];
         if (value instanceof ResultSetCellContent cell) {
             String text = cell.getCompleteText(display.toString());
             if (text != null) {

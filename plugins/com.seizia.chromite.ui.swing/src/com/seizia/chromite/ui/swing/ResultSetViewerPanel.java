@@ -42,6 +42,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
@@ -50,6 +51,7 @@ import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFilter;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDReferenceNavigation;
 import com.seizia.chromite.model.data.DBDResultSetModel;
 import com.seizia.chromite.model.data.DBDValueRow;
@@ -274,6 +276,7 @@ import java.util.function.Consumer;
  * - 2026-12-28 가상 열 식의 미리 보기가 표가 갖고 있지 않은 값을 NULL이 아니라 오류로 봄 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 키가 NULL인 행에서 외래 키를 따라가면 결과를 바꾸지 않고 상태 줄에 까닭을 보임 (작업 1178, docs/chromite/swing-grid-navigation.md
  *   "NULL이 있는 키")
+ * - 2026-12-29 값 전체가 아닌 칸의 내용을 내보내기에 줌(표의 {@code Host.getExportContent}) (작업 1209, docs/chromite/swing-data-transfer.md "잘린 글")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -494,6 +497,29 @@ final class ResultSetViewerPanel extends JPanel {
                 // The LOB content the receiver kept, unless the cell got another value in the grid (panel, file)
                 return column < ResultSetViewerPanel.this.fetched.data().bindings().length
                     && getCellValue(row, column) instanceof ResultSetCellContent content && content.isPartial() ? content : null;
+            }
+
+            @Nullable
+            @Override
+            public ResultSetCellContent getExportContent(int row, int column) {
+                Object value = getCellValue(row, column);
+                if (ResultSetCellContent.hasUnreadPart(value) && ResultSetGridReceiver.isComplexValue(value)) {
+                    return ResultSetCellContent.UNREAD;
+                }
+                DBPDataSource dataSource = getDataSource();
+                ResultSetCellContent content = value instanceof ResultSetCellContent fetchedContent ? fetchedContent
+                    : value instanceof DBDContent set && !DBUtils.isNullValue(set) ? ResultSetCellContent.capture(set)
+                    : value instanceof byte[] bytes && dataSource != null && isLobColumn(column, false) ? ResultSetCellContent.ofBytes(bytes, dataSource)
+                    : DBValueFormatting.isDisplayedInPart(value) ? ResultSetCellContent.ofWholeText(() -> getWholeText(column, value))
+                    : null;
+                return content != null && content.isPartial() ? content : null;
+            }
+
+            @NotNull
+            private String getWholeText(int column, @NotNull Object value) {
+                DBDAttributeBinding binding = ResultSetViewerPanel.this.fetched.data().bindings()[column];
+                return DBValueFormatting.getWholeDisplayString(
+                    value, binding.getValueRenderer().getValueDisplayString(binding, value, DBDDisplayFormat.UI));
             }
 
             @Nullable
@@ -1644,7 +1670,8 @@ final class ResultSetViewerPanel extends JPanel {
      */
     private boolean isTextEditable(int row, int column) {
         ResultSetEditModel editModel = fetched.editModel();
-        return isCellEditable(row, column) && (!editModel.isContentColumn(column) || editModel.isTextContentColumn(column));
+        return isCellEditable(row, column) && (!editModel.isContentColumn(column) || editModel.isTextContentColumn(column))
+            && !DBValueFormatting.isDisplayedInPart(getCellValue(row, column));
     }
 
     /**
@@ -1881,7 +1908,8 @@ final class ResultSetViewerPanel extends JPanel {
             text = true;
             Object display = getDisplayValue(cell[0], column);
             String cellText = editable ? editModel.getEditText(cell[0], column)
-                : display == null || display == ResultSetGrid.NULL_VALUE ? "" : display.toString(); //$NON-NLS-1$
+                : display == null || display == ResultSetGrid.NULL_VALUE ? "" //$NON-NLS-1$
+                : DBValueFormatting.getWholeDisplayString(value, display.toString());
             writer = (monitor, file) -> ResultSetLobFiles.writeLoaded(cellText, null, file);
         }
         ResultSetExternalEditor.Target target = null;

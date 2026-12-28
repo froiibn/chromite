@@ -22,13 +22,16 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ModelPreferences;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
+import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDContentCached;
 import com.seizia.chromite.model.data.DBDContentStorage;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCComposite;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentChars;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentLOB;
@@ -42,6 +45,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.function.Supplier;
 
 /**
  * 결과 칸 하나의 LOB 내용(값 패널용). 수신기가 Job 스레드에서 만든다({@link ResultSetGridReceiver}).
@@ -81,6 +86,8 @@ import java.nio.file.Path;
  * - 2026-12-28 메모리에 다 있는 글을 가상 열의 식에 줌({@link #getCompleteText}) (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 DB만 가진 내용인지({@link #isUnread}): 빠른 CSV·Excel 내보내기가 화면의 글을 쓴 칸을 알림 (작업 1197,
  *   docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 파일에 쓸 바이트({@link #getBytesInMemory}), 표에서 넣은 바이트({@link #ofBytes}), 처리기가 없는 바이트의 글({@link #ofWholeText}), 읽지 않은 LOB가 든 배열과 구조체({@link #UNREAD}).
+ *   {@code isUnread}는 지움: 내보내기가 쓰면서 셈 (작업 1209, 같은 문서 "잘린 글")
  */
 final class ResultSetCellContent {
 
@@ -102,6 +109,11 @@ final class ResultSetCellContent {
     record Loaded(@Nullable byte[] bytes, @Nullable String text, long length, boolean truncated) {
     }
 
+    /**
+     * A cell whose text has the placeholder of a LOB that was not read, inside an array or a structure.
+     */
+    static final ResultSetCellContent UNREAD = new ResultSetCellContent("", null, null, true); //$NON-NLS-1$
+
     @NotNull
     private final String contentType;
     @Nullable
@@ -109,6 +121,11 @@ final class ResultSetCellContent {
     @Nullable
     private volatile Loaded loaded;
     private final boolean partial;
+    /**
+     * Makes the text for files of a value that the app has, one cell at a time: it may be long.
+     */
+    @Nullable
+    private Supplier<String> wholeText;
 
     private ResultSetCellContent(@NotNull String contentType, @Nullable DBDContent liveContent, @Nullable Loaded loaded, boolean partial) {
         this.contentType = contentType;
@@ -150,15 +167,62 @@ final class ResultSetCellContent {
     }
 
     /**
+     * The content of a binary cell that was set in the grid as bytes.
+     */
+    @NotNull
+    static ResultSetCellContent ofBytes(@NotNull byte[] bytes, @NotNull DBPDataSource dataSource) {
+        return new ResultSetCellContent("", null, new Loaded(bytes, null, bytes.length, false), bytes.length > getBinaryDisplayLength(dataSource)); //$NON-NLS-1$
+    }
+
+    /**
+     * The content of a cell whose value is displayed in part ({@link DBValueFormatting#isDisplayedInPart}).
+     */
+    @NotNull
+    static ResultSetCellContent ofWholeText(@NotNull Supplier<String> text) {
+        ResultSetCellContent content = new ResultSetCellContent("", null, null, true); //$NON-NLS-1$
+        content.wholeText = text;
+        return content;
+    }
+
+    /**
+     * Whether only the text of the cell is cut: its value object is the whole value.
+     */
+    boolean isValueWhole() {
+        return wholeText != null;
+    }
+
+    /**
+     * Whether the text of an array or a structure has the placeholder of a LOB that was not read.
+     */
+    static boolean hasUnreadPart(@Nullable Object value) {
+        if (DBUtils.isNullValue(value)) {
+            return false;
+        }
+        if (value instanceof JDBCContentLOB lob) {
+            return !(lob.getLoadedContents() instanceof DBDContentCached);
+        }
+        if (value instanceof DBDCollection collection) {
+            for (int i = 0; i < collection.getItemCount(); i++) {
+                if (hasUnreadPart(collection.getItem(i))) {
+                    return true;
+                }
+            }
+        } else if (value instanceof JDBCComposite composite && composite.getValues() != null) {
+            return Arrays.stream(composite.getValues()).anyMatch(ResultSetCellContent::hasUnreadPart);
+        }
+        return false;
+    }
+
+    /**
      * Whether the display string of binary content shows only its first bytes: the grid's display format cuts it at
      * {@code resultset.binary.stringMaxLength} ({@link DBValueFormatting#formatBinaryString}).
      */
     private static boolean isBinaryCut(@NotNull DBDContent content, @NotNull byte[] bytes) {
-        return bytes.length > getBinaryDisplayLength(content);
+        return bytes.length > getBinaryDisplayLength(content.getDataSource());
     }
 
-    private static int getBinaryDisplayLength(@NotNull DBDContent content) {
-        return content.getDataSource().getContainer().getPreferenceStore().getInt(ModelPreferences.RESULT_SET_BINARY_STRING_MAX_LEN);
+    private static int getBinaryDisplayLength(@NotNull DBPDataSource dataSource) {
+        return dataSource.getContainer().getPreferenceStore().getInt(ModelPreferences.RESULT_SET_BINARY_STRING_MAX_LEN);
     }
 
     /**
@@ -170,20 +234,21 @@ final class ResultSetCellContent {
     }
 
     /**
-     * Whether only the database has the whole content: a LOB not read, or read in part by the value panel. Those are the
-     * cells that the export of the fetched rows gives as {@link com.seizia.chromite.tools.transfer.stream.UnreadValue}.
+     * The whole binary content when it is in memory: given by the driver, held by the model, set in the grid or read
+     * completely by the value panel. Null for a text, and for content in a temporary file or not read.
      */
-    boolean isUnread() {
+    @Nullable
+    byte[] getBytesInMemory() {
         Loaded result = loaded;
-        if (!partial || result != null) {
-            return result != null && result.truncated();
+        if (result != null) {
+            return result.truncated() ? null : result.bytes();
         }
         DBDContent content;
         synchronized (this) {
             content = liveContent;
         }
-        DBDContentStorage storage = content instanceof JDBCContentLOB lob ? lob.getLoadedContents() : null;
-        return storage == null || !isText() && !(storage instanceof DBDContentCached cached && cached.getCachedValue() instanceof byte[]);
+        return content instanceof JDBCContentLOB lob && lob.getLoadedContents() instanceof DBDContentCached cached
+            && cached.getCachedValue() instanceof byte[] bytes ? bytes : null;
     }
 
     /**
@@ -227,7 +292,7 @@ final class ResultSetCellContent {
                 }
             }
             // One byte more than the display format shows, so that it marks the rest
-            int limit = getBinaryDisplayLength(content) + 1;
+            int limit = getBinaryDisplayLength(content.getDataSource()) + 1;
             try (InputStream in = storage.getContentStream()) {
                 return DBValueFormatting.formatBinaryString(content.getDataSource(), in.readNBytes(limit), DBDDisplayFormat.UI);
             }
@@ -362,6 +427,9 @@ final class ResultSetCellContent {
      */
     @Nullable
     String readFullText() throws IOException {
+        if (wholeText != null) {
+            return wholeText.get();
+        }
         if (!partial || !isText()) {
             return null;
         }
@@ -434,16 +502,9 @@ final class ResultSetCellContent {
         if (isText()) {
             return wholeText == null ? null : new JDBCContentChars(context, wholeText);
         }
-        DBDContent content;
-        synchronized (this) {
-            content = liveContent;
-        }
-        // Binary content the model holds in memory; one in a temporary file or not read is the database's
-        DBDContentStorage storage = content instanceof JDBCContentLOB lob ? lob.getLoadedContents() : null;
-        if (storage instanceof DBDContentCached cached && cached.getCachedValue() instanceof byte[] bytes) {
-            return new JDBCContentBytes(context, bytes);
-        }
-        return null;
+        // Binary content in a temporary file or not read is the database's
+        byte[] bytes = getBytesInMemory();
+        return bytes == null ? null : new JDBCContentBytes(context, bytes);
     }
 
     /**

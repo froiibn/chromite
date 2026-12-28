@@ -35,6 +35,7 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.DTUtils;
 import com.seizia.chromite.tools.transfer.stream.ExportFile;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
+import com.seizia.chromite.utils.GeneralUtils;
 
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -45,6 +46,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -85,8 +88,9 @@ import java.util.stream.Stream;
  *     (파일에도 {@code deleteOnExit}).
  *     열기에 실패하면(.xlsx에 연결된 앱이 없음 등) 파일을 바로 지우고 오류 창에 운영체제의 이유를 보인다. 열기는 프로그램이 뜨는 동안 기다리지
  *     않도록 따로 스레드에서 부른다({@link ResultSetExternalEditor}와 같음).</li>
- *     <li>LOB 칸: CSV는 칸 글자가 값의 일부(앞부분·자리 표시)인 LOB를 DB 없이 얻을 수 있으면 전문으로 쓴다({@link ResultSetCellContent#readFullText}, 쓰는 동안 한 칸씩 읽음).
- *     XLSX는 칸 글자 그대로다: 엑셀 칸 하나는 32,767자까지라 전문(최대 1,000,000자)을 넣을 수 없다.</li>
+ *     <li>LOB 칸: 칸 글자가 값의 일부(앞부분·자리 표시)이면 DB 없이 얻을 수 있는 값 전체를 쓴다. 글은 {@link ResultSetCellContent#readFullText}(쓰는 동안 한 칸씩 읽음),
+ *     이진 값은 내보내기 마법사의 기본 형식인 {@code 0x…}다. 값의 앞부분에 {@code ...}이 붙은 글은 진짜 값처럼 보이기 때문이다. XLSX는 엑셀 칸 하나에 드는 32,767자까지만
+ *     넘기고({@link #getXlsxText}) 자르기와 그 알림은 엔진이 한다. DB만 가진 값은 칸 글자를 쓰고, 쓴 곳에서 센 수를 끝난 뒤 알린다({@link Losses}).</li>
  *     <li>쿼리 기록의 내보내기({@link QueryHistoryExport})도 같은 저장 대화상자와 쓰기를 쓴다. 파일을 고른 뒤 작업 스레드에서 행을 만들고({@link DataReader}),
  *     가져온 행 안내 대신 자기 안내를 준다.</li>
  * </ul>
@@ -112,6 +116,8 @@ import java.util.stream.Stream;
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-29 읽지 않은 LOB의 칸 수도 끝난 뒤 알림. {@code [XML]} 같은 화면의 글이 말없이 파일에 쓰였다
  *   (작업 1197, docs/chromite/swing-data-transfer.md "읽지 않은 값")
+ * - 2026-12-29 XLSX도 LOB의 전문을 쓰고, 길어서 잘려 보이는 이진 값을 CSV와 XLSX에 {@code 0x…}로 씀. {@code abab...}이 값처럼 파일에 쓰였다.
+ *   읽지 않은 값은 쓰면서 셈 (작업 1209, 같은 문서 "잘린 글")
  */
 final class ResultSetExport {
 
@@ -128,6 +134,10 @@ final class ResultSetExport {
     private static final String XLSX_PROP_HEADER = "header"; //$NON-NLS-1$
     private static final String XLSX_HEADER_LABEL = "label"; //$NON-NLS-1$
     private static final String XLSX_HEADER_NONE = "none"; //$NON-NLS-1$
+
+    private static final int XLSX_MAX_CELL_CHARACTERS = 32767;
+
+    private static final String BINARY_PREFIX = "0x"; //$NON-NLS-1$
 
     private static final String RESULTS_NAME = "Results"; //$NON-NLS-1$
 
@@ -163,12 +173,13 @@ final class ResultSetExport {
     }
 
     /**
-     * Asks for the file and options, then writes the fetched rows as CSV. LOB cells that show only part of their value
-     * ({@code fullTexts}, by {@link ResultSetGrid#cellKey}) are written whole when their text is available without the
-     * database ({@link ResultSetCellContent#readFullText}).
+     * Asks for the file and options, then writes the fetched rows as CSV.
+     *
+     * @param contents the cells whose text is not their whole value ({@link ResultSetGrid#getExportContents}): they are
+     *                 written whole when their value is available without the database
      */
-    static void exportCsv(@NotNull Component parent, @NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> fullTexts) {
-        exportCsv(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, fullTexts);
+    static void exportCsv(@NotNull Component parent, @NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> contents) {
+        exportCsv(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, contents);
     }
 
     /**
@@ -182,7 +193,7 @@ final class ResultSetExport {
         @NotNull String name,
         @NotNull JComponent note,
         @NotNull DataReader reader,
-        @NotNull Map<Long, ResultSetCellContent> fullTexts
+        @NotNull Map<Long, ResultSetCellContent> contents
     ) {
         JCheckBox headersCheck = new JCheckBox(EditorMessages.editor_export_include_headers, lastIncludeHeaders);
         JComboBox<String> delimiterCombo = new JComboBox<>(DELIMITER_LABELS);
@@ -217,11 +228,8 @@ final class ResultSetExport {
         CsvOptions csvOptions = new CsvOptions(lastIncludeHeaders, DELIMITERS[lastDelimiter], lastBom, lastEscapeFormulas);
         Path target = file;
         try {
-            reportLosses(EditorMessages.editor_export_csv_title, ProgressDialog.runTask(EditorMessages.editor_export_csv_title, monitor -> {
-                ResultSetGrid.Data data = reader.read(monitor);
-                writeCsv(monitor, target, data, csvOptions, fullTexts);
-                return data;
-            }), fullTexts);
+            reportLosses(EditorMessages.editor_export_csv_title, ProgressDialog.runTask(EditorMessages.editor_export_csv_title,
+                monitor -> writeCsv(monitor, target, reader.read(monitor), csvOptions, contents)));
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
         } catch (DBException e) {
@@ -299,14 +307,14 @@ final class ResultSetExport {
     /**
      * Asks for the file and options, then writes the fetched rows as an Excel workbook.
      *
-     * @param partialContents the LOB cells that show only part of their value, by {@link ResultSetGrid#cellKey}
+     * @param contents as in {@link #exportCsv}
      */
     static void exportXlsx(
         @NotNull Component parent,
         @NotNull ResultSetGrid.Data data,
-        @NotNull Map<Long, ResultSetCellContent> partialContents
+        @NotNull Map<Long, ResultSetCellContent> contents
     ) {
-        exportXlsx(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, partialContents);
+        exportXlsx(parent, RESULTS_NAME, createFetchedRowsNote(data), monitor -> data, contents);
     }
 
     /**
@@ -320,7 +328,7 @@ final class ResultSetExport {
         @NotNull String name,
         @NotNull JComponent note,
         @NotNull DataReader reader,
-        @NotNull Map<Long, ResultSetCellContent> partialContents
+        @NotNull Map<Long, ResultSetCellContent> contents
     ) {
         JCheckBox headersCheck = new JCheckBox(EditorMessages.editor_export_include_headers, lastXlsxHeaders);
         JPanel options = new JPanel(new GridBagLayout());
@@ -340,11 +348,8 @@ final class ResultSetExport {
         lastXlsxHeaders = headersCheck.isSelected();
         boolean headers = lastXlsxHeaders;
         try {
-            reportLosses(EditorMessages.editor_export_xlsx_title, ProgressDialog.runTask(EditorMessages.editor_export_xlsx_title, monitor -> {
-                ResultSetGrid.Data data = reader.read(monitor);
-                writeXlsx(monitor, file, data, headers);
-                return data;
-            }), partialContents);
+            reportLosses(EditorMessages.editor_export_xlsx_title, ProgressDialog.runTask(EditorMessages.editor_export_xlsx_title,
+                monitor -> writeXlsx(monitor, file, reader.read(monitor), headers, contents)));
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
         } catch (DBException e) {
@@ -352,30 +357,8 @@ final class ResultSetExport {
         }
     }
 
-    /**
-     * Tells which cells of the file are NULL because the grid shows an error there, and which have the grid's text
-     * ("[CLOB]") because the value was not read.
-     */
-    private static void reportLosses(
-        @NotNull String title,
-        @NotNull ResultSetGrid.Data data,
-        @NotNull Map<Long, ResultSetCellContent> partialContents
-    ) {
-        Map<String, Long> errorCells = new LinkedHashMap<>();
-        Map<String, Long> unreadCells = new LinkedHashMap<>();
-        for (int rowIndex = 0; rowIndex < data.rows().size(); rowIndex++) {
-            Object[] row = data.rows().get(rowIndex);
-            for (int i = 0; i < row.length; i++) {
-                if (row[i] instanceof ResultSetGrid.ErrorCell) {
-                    errorCells.merge(data.columns()[i], 1L, Long::sum);
-                }
-                ResultSetCellContent content = partialContents.get(ResultSetGrid.cellKey(rowIndex, i));
-                if (content != null && content.isUnread()) {
-                    unreadCells.merge(data.columns()[i], 1L, Long::sum);
-                }
-            }
-        }
-        String text = Stream.of(DTUtils.describeErrorCells(errorCells), DTUtils.describeUnreadCells(unreadCells))
+    private static void reportLosses(@NotNull String title, @NotNull Losses losses) {
+        String text = Stream.of(DTUtils.describeErrorCells(losses.errorCells), DTUtils.describeUnreadCells(losses.unreadCells))
             .filter(Objects::nonNull)
             .collect(Collectors.joining(", ")); //$NON-NLS-1$
         if (!text.isEmpty()) {
@@ -394,21 +377,20 @@ final class ResultSetExport {
      * Writes the fetched rows as an Excel workbook to a new file of the platform's temporary folder and opens it in the
      * default application for .xlsx files.
      *
-     * @param partialContents as in {@link #exportXlsx}
+     * @param contents as in {@link #exportCsv}
      */
-    static void openXlsx(@NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> partialContents) {
-        Path file;
+    static void openXlsx(@NotNull ResultSetGrid.Data data, @NotNull Map<Long, ResultSetCellContent> contents) {
+        Map.Entry<Path, Losses> written;
         try {
-            file = ProgressDialog.runTask(EditorMessages.editor_grid_open_xlsx, monitor -> {
+            written = ProgressDialog.runTask(EditorMessages.editor_grid_open_xlsx, monitor -> {
                 Path created = createOpenFile(monitor);
                 try {
-                    writeXlsx(monitor, created, data, true);
+                    return Map.entry(created, writeXlsx(monitor, created, data, true, contents));
                 } catch (DBException e) {
                     // The empty file that took the name
                     created.toFile().delete();
                     throw e;
                 }
-                return created;
             });
         } catch (DBInterruptedException e) {
             // Canceled: the partial file was removed
@@ -417,7 +399,8 @@ final class ResultSetExport {
             DBWorkbench.getPlatformUI().showError(EditorMessages.editor_grid_open_xlsx, null, e);
             return;
         }
-        reportLosses(EditorMessages.editor_grid_open_xlsx, data, partialContents);
+        Path file = written.getKey();
+        reportLosses(EditorMessages.editor_grid_open_xlsx, written.getValue());
         file.toFile().deleteOnExit();
         Thread thread = new Thread(() -> {
             try {
@@ -457,12 +440,15 @@ final class ResultSetExport {
         }
     }
 
-    private static void writeXlsx(
+    @NotNull
+    private static Losses writeXlsx(
         @NotNull DBRProgressMonitor monitor,
         @NotNull Path file,
         @NotNull ResultSetGrid.Data data,
-        boolean headers
+        boolean headers,
+        @NotNull Map<Long, ResultSetCellContent> contents
     ) throws DBException {
+        Losses losses = new Losses();
         List<Object[]> rows = data.rows();
         monitor.beginTask(NLS.bind(EditorMessages.editor_export_task, rows.size(), file.getFileName()), rows.size());
         Map<String, Object> properties = DataExporterXLSX.getDefaultProperties();
@@ -470,9 +456,10 @@ final class ResultSetExport {
         try (ExportFile exportFile = ExportFile.open(file, false)) {
             // Closed before the commit: the stream writes its last bytes then
             try (OutputStream out = new BufferedOutputStream(exportFile.openStream(false))) {
-                writeXlsxRows(monitor, out, file, data, properties);
+                writeXlsxRows(monitor, out, file, data, properties, contents, losses);
             }
             exportFile.commit();
+            return losses;
         } catch (IOException e) {
             throw ExportFile.createError(file, e);
         } finally {
@@ -485,7 +472,9 @@ final class ResultSetExport {
         @NotNull OutputStream out,
         @NotNull Path file,
         @NotNull ResultSetGrid.Data data,
-        @NotNull Map<String, Object> properties
+        @NotNull Map<String, Object> properties,
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull Losses losses
     ) throws DBException, IOException {
         List<Object[]> rows = data.rows();
         GridXlsxExporter exporter = new GridXlsxExporter();
@@ -494,7 +483,7 @@ final class ResultSetExport {
             // No session: the header has no column descriptions and the values hold no LOB content
             exporter.exportHeader(null);
             for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
-                exporter.exportRow(null, null, getExportValues(data, rowIndex));
+                exporter.exportRow(null, null, getExportValues(data, rowIndex, contents, losses));
                 if ((rowIndex + 1) % PROGRESS_STEP == 0) {
                     if (monitor.isCanceled()) {
                         throw new DBInterruptedException("Export canceled");
@@ -511,10 +500,15 @@ final class ResultSetExport {
 
     /**
      * Values of one row for the XLSX exporter: the kept original value (number, boolean, date) where there is one,
-     * null for NULL and errors, otherwise the display string of the grid.
+     * null for NULL and errors, otherwise the display string of the grid, or the value where that is only a part of it.
      */
     @NotNull
-    private static Object[] getExportValues(@NotNull ResultSetGrid.Data data, int rowIndex) {
+    private static Object[] getExportValues(
+        @NotNull ResultSetGrid.Data data,
+        int rowIndex,
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull Losses losses
+    ) throws IOException {
         Object[] displayRow = data.rows().get(rowIndex);
         Object[] kept = data.values().get(rowIndex);
         Object[] values = new Object[displayRow.length];
@@ -522,15 +516,68 @@ final class ResultSetExport {
             Object display = displayRow[i];
             if (kept != null && kept[i] != null) {
                 values[i] = kept[i];
-            } else if (hasValue(display)) {
-                values[i] = display.toString();
+            } else if (hasValue(display, data.columns()[i], losses)) {
+                ResultSetCellContent content = contents.get(ResultSetGrid.cellKey(rowIndex, i));
+                String text = content == null ? null : getXlsxText(content);
+                if (content != null && text == null) {
+                    losses.addUnread(data.columns()[i]);
+                }
+                values[i] = text == null ? display.toString() : text;
             }
         }
         return values;
     }
 
-    private static boolean hasValue(@Nullable Object display) {
-        return display != null && display != ResultSetGrid.NULL_VALUE && !(display instanceof ResultSetGrid.ErrorCell);
+    /**
+     * The value of a cell whose text is not its whole value, or null when only the database has it. A longer value than an
+     * Excel cell holds has one character too many, for which the exporter cuts it and tells so: the texts of a whole row are
+     * in memory at once.
+     */
+    @Nullable
+    private static String getXlsxText(@NotNull ResultSetCellContent content) throws IOException {
+        String text = getFullText(content);
+        if (text != null) {
+            return text.substring(0, Math.min(text.length(), XLSX_MAX_CELL_CHARACTERS + 1));
+        }
+        byte[] bytes = content.getBytesInMemory();
+        if (bytes == null) {
+            return null;
+        }
+        StringWriter hex = new StringWriter();
+        writeBinary(hex, bytes, Math.min(bytes.length, XLSX_MAX_CELL_CHARACTERS / 2));
+        return hex.toString();
+    }
+
+    /**
+     * Writes bytes as the export wizard does by default.
+     */
+    private static void writeBinary(@NotNull Writer writer, @NotNull byte[] bytes, int length) throws IOException {
+        writer.write(BINARY_PREFIX);
+        GeneralUtils.writeBytesAsHex(writer, bytes, 0, length);
+    }
+
+    /**
+     * Whether the cell has a value to write; an error, which has none, is counted.
+     */
+    private static boolean hasValue(@Nullable Object display, @NotNull String column, @NotNull Losses losses) {
+        if (display instanceof ResultSetGrid.ErrorCell) {
+            losses.errorCells.merge(column, 1L, Long::sum);
+            return false;
+        }
+        return display != null && display != ResultSetGrid.NULL_VALUE;
+    }
+
+    /**
+     * The cells of the file without their value, by column: NULL because the grid shows an error there, or the grid's text
+     * ("[CLOB]", or a beginning) because the value was not read. Told after the export.
+     */
+    private static final class Losses {
+        private final Map<String, Long> errorCells = new LinkedHashMap<>();
+        private final Map<String, Long> unreadCells = new LinkedHashMap<>();
+
+        private void addUnread(@NotNull String column) {
+            unreadCells.merge(column, 1L, Long::sum);
+        }
     }
 
     /**
@@ -627,10 +674,7 @@ final class ResultSetExport {
      * text is written then, as the grid shows it).
      */
     @Nullable
-    private static String getFullText(@Nullable ResultSetCellContent content) {
-        if (content == null) {
-            return null;
-        }
+    private static String getFullText(@NotNull ResultSetCellContent content) {
         try {
             return content.readFullText();
         } catch (IOException e) {
@@ -639,21 +683,24 @@ final class ResultSetExport {
         }
     }
 
-    private static void writeCsv(
+    @NotNull
+    private static Losses writeCsv(
         @NotNull DBRProgressMonitor monitor,
         @NotNull Path file,
         @NotNull ResultSetGrid.Data data,
         @NotNull CsvOptions options,
-        @NotNull Map<Long, ResultSetCellContent> fullTexts
+        @NotNull Map<Long, ResultSetCellContent> contents
     ) throws DBException {
+        Losses losses = new Losses();
         List<Object[]> rows = data.rows();
         monitor.beginTask(NLS.bind(EditorMessages.editor_export_task, rows.size(), file.getFileName()), rows.size());
         try (ExportFile exportFile = ExportFile.open(file, false)) {
             // Closed before the commit: the writer writes its last characters then
             try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(exportFile.openStream(false), StandardCharsets.UTF_8))) {
-                writeCsvRows(monitor, writer, data, options, fullTexts);
+                writeCsvRows(monitor, writer, data, options, contents, losses);
             }
             exportFile.commit();
+            return losses;
         } catch (IOException e) {
             throw ExportFile.createError(file, e);
         } finally {
@@ -666,7 +713,8 @@ final class ResultSetExport {
         @NotNull BufferedWriter writer,
         @NotNull ResultSetGrid.Data data,
         @NotNull CsvOptions options,
-        @NotNull Map<Long, ResultSetCellContent> fullTexts
+        @NotNull Map<Long, ResultSetCellContent> contents,
+        @NotNull Losses losses
     ) throws DBException, IOException {
         List<Object[]> rows = data.rows();
         if (options.bom()) {
@@ -689,10 +737,19 @@ final class ResultSetExport {
                     writer.write(options.delimiter());
                 }
                 Object value = row[i];
-                if (!hasValue(value)) {
+                if (!hasValue(value, data.columns()[i], losses)) {
                     continue;
                 }
-                String text = getFullText(fullTexts.get(ResultSetGrid.cellKey(rowIndex, i)));
+                ResultSetCellContent content = contents.get(ResultSetGrid.cellKey(rowIndex, i));
+                String text = content == null ? null : getFullText(content);
+                if (content != null && text == null) {
+                    byte[] bytes = content.getBytesInMemory();
+                    if (bytes != null) {
+                        writeBinary(writer, bytes, bytes.length);
+                        continue;
+                    }
+                    losses.addUnread(data.columns()[i]);
+                }
                 if (text == null) {
                     text = value.toString();
                 }
