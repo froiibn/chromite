@@ -67,6 +67,8 @@ import java.util.*;
  *   "이름 바꾸기와 다른 변경의 순서")
  * - 2026-12-28 저장의 첫 문장 전에 모든 명령을 객체 관리자에게 물음({@link DBEObjectManager#checkBeforeSave}). 거절하면 아무 문장도 보내지 않고 변경은
  *   그대로 남는다 (작업 1071, docs/chromite/mysql-narrowed-columns.md)
+ * - 2026-12-28 {@link DBECommandRename#isRunLast}인 이름 바꾸기는 다른 모든 명령 뒤에 실행함({@link #moveLastRenames}). 모델이 저장까지 서버의 이름을
+ *   지키므로 다른 문장은 모두 옛 이름을 쓴다 (작업 1101, docs/chromite/swing-table-designer.md "테이블의 새 이름은 저장까지 디자이너에만")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -864,7 +866,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
         for (CommandQueue queue : commandQueues) {
             int headIndex = 0;
             for (CommandInfo cmd : new ArrayList<>(queue.commands)) {
-                if (cmd.mergedBy == null && cmd.command instanceof DBECommandRename) {
+                if (cmd.mergedBy == null && cmd.command instanceof DBECommandRename rename && !rename.isRunLast()) {
                     queue.commands.remove(cmd);
                     queue.commands.add(headIndex++, cmd);
                 }
@@ -873,8 +875,28 @@ public abstract class AbstractCommandContext implements DBECommandContext {
         if (!atomic) {
             moveRenamesBeforeChildren(commandQueues);
         }
+        moveLastRenames(commandQueues);
 
         return commandQueues;
+    }
+
+    /**
+     * Puts the renames whose object keeps its old name in the model until the save has renamed it after all other commands,
+     * which name the object by that name. A rename merged into another one runs in its place, so it moves too.
+     */
+    private static void moveLastRenames(@NotNull List<CommandQueue> queues) {
+        for (CommandQueue queue : List.copyOf(queues)) {
+            CommandQueue renameQueue = new CommandQueue(queue.objectManager, null, queue.getObject());
+            for (CommandInfo cmd : List.copyOf(queue.commands)) {
+                if (getMergeTarget(cmd).command instanceof DBECommandRename rename && rename.isRunLast()) {
+                    queue.commands.remove(cmd);
+                    renameQueue.commands.add(cmd);
+                }
+            }
+            if (!renameQueue.commands.isEmpty()) {
+                queues.add(renameQueue);
+            }
+        }
     }
 
     /**
@@ -888,7 +910,7 @@ public abstract class AbstractCommandContext implements DBECommandContext {
         for (CommandQueue queue : List.copyOf(queues)) {
             List<CommandInfo> renames = new ArrayList<>();
             for (CommandInfo cmd : queue.commands) {
-                if (cmd.mergedBy == null && cmd.command instanceof DBECommandRename) {
+                if (cmd.mergedBy == null && cmd.command instanceof DBECommandRename rename && !rename.isRunLast()) {
                     renames.add(cmd);
                 }
             }

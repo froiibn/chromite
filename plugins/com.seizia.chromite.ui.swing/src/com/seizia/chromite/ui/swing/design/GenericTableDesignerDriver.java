@@ -23,6 +23,7 @@ import com.seizia.chromite.ext.generic.model.GenericTableForeignKeyColumnTable;
 import com.seizia.chromite.ext.generic.model.GenericTableIndex;
 import com.seizia.chromite.ext.generic.model.GenericTableIndexColumn;
 import com.seizia.chromite.ext.generic.model.GenericUniqueKey;
+import com.seizia.chromite.ext.sqlite.model.SQLiteSQLDialect;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
@@ -70,6 +71,8 @@ import java.util.List;
  * - 2026-12-15 최초 작성: Generic 계열 인덱스·외래 키(앱 변경 395, P07, docs/chromite/swing-table-designer.md)
  * - 2026-12-16 CHECK 제약: 메타 모델이 CHECK를 지원하는 Generic 계열 드라이버(작업 427, P07, docs/chromite/swing-table-designer.md
  *   "Generic 계열 CHECK 제약")
+ * - 2026-12-28 SQLite는 테이블 이름의 대소문자를 가리지 않음 (작업 1101, docs/chromite/swing-table-designer.md
+ *   "테이블의 새 이름은 저장까지 디자이너에만")
  */
 public final class GenericTableDesignerDriver implements TableDesignerDriver, IAdapterFactory {
 
@@ -99,6 +102,13 @@ public final class GenericTableDesignerDriver implements TableDesignerDriver, IA
         }
         key.setConstraintType(DBSEntityConstraintType.CHECK);
         checkConstraint.setCheckConstraintDefinition(expression);
+    }
+
+    @Override
+    public boolean isTableNameTaken(@NotNull DBSEntity table, @NotNull String foundName, @NotNull String newName) {
+        // SQLite ignores case, and refuses a new name that differs from the table's own only in case
+        return table.getDataSource().getSQLDialect() instanceof SQLiteSQLDialect ? foundName.equalsIgnoreCase(newName)
+            : TableDesignerDriver.super.isTableNameTaken(table, foundName, newName);
     }
 
     @NotNull

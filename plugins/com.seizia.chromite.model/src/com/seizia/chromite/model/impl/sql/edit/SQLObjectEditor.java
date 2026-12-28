@@ -63,6 +63,9 @@ import java.util.Map;
  * - 2026-12-28 Chromite: {@link #getServerName}: 따옴표로 싸서 친 이름은 객체가 서버에 있게 되면 따옴표를 벗김. 서버에 있는 객체의 이름은
  *   따옴표까지 이름으로 읽힌다. 이름을 문자열 값으로 쓰는 관리자는 친 그대로 둔다 (작업 869, docs/chromite/model-fixes.md
  *   "따옴표로 싸인 것처럼 보이는 이름")
+ * - 2026-12-28 Chromite: 저장까지 모델이 서버의 이름을 지키는 이름 바꾸기({@link DBEObjectRenamer#OPTION_RENAME_LAST}). 저장하지 않은 새 이름이
+ *   모델에 있으면 앱의 다른 곳이 없는 테이블이나 그 이름의 다른 테이블을 읽는다 (작업 1101, docs/chromite/swing-table-designer.md
+ *   "테이블의 새 이름은 저장까지 디자이너에만")
  */
 public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
         extends AbstractObjectManager<OBJECT_TYPE>
@@ -641,17 +644,29 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         }
 
         public String getOldName() {
-            return oldName;
+            // Until the save the object may still be renamed elsewhere
+            return isRunLast() ? getObject().getName() : oldName;
         }
 
         public String getNewName() {
             return newName;
         }
 
+        @Override
+        public boolean isRunLast() {
+            return CommonUtils.getOption(options, DBEObjectRenamer.OPTION_RENAME_LAST);
+        }
+
+        @NotNull
+        @Override
+        public String getNameOnServer() {
+            return getServerName(getObject(), newName);
+        }
+
         @Nullable
         @Override
         public DBEPersistAction[] getPersistActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull Map<String, Object> options) throws DBException {
-            if (CommonUtils.equalObjects(oldName, newName)) {
+            if (CommonUtils.equalObjects(getOldName(), newName)) {
                 return new DBEPersistAction[0];
             }
             List<DBEPersistAction> actions = new ArrayList<>();
@@ -694,6 +709,35 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         }
 
         @Override
+        public void updateModel() {
+            super.updateModel();
+            if (isRunLast() && !getOldName().equals(getNameOnServer())) {
+                setModelName();
+            }
+        }
+
+        private void setModelName() {
+            OBJECT_TYPE object = getObject();
+            if (object instanceof DBPNamedObject2 namedObject) {
+                String previousName = getOldName();
+                String serverName = getNameOnServer();
+                namedObject.setName(serverName);
+
+                // Update cache
+                DBSObjectCache<? extends DBSObject, OBJECT_TYPE> cache = getObjectsCache(object);
+                if (cache != null) {
+                    cache.renameObject(object, previousName, serverName);
+                }
+
+                Map<String, Object> eventOptions = new LinkedHashMap<>(options);
+                eventOptions.put(DBEObjectRenamer.PROP_OLD_NAME, previousName);
+                eventOptions.put(DBEObjectRenamer.PROP_NEW_NAME, newName);
+
+                DBUtils.fireObjectUpdate(object, eventOptions, DBPEvent.RENAME);
+            }
+        }
+
+        @Override
         public String toString() {
             return "CMD:RenameObject:" + getObject();
         }
@@ -703,27 +747,14 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
 
         @Override
         public void redoCommand(@NotNull ObjectRenameCommand command) {
-            if (command.getObject() instanceof DBPNamedObject2) {
-                String newName = getServerName(command.getObject(), command.newName);
-                ((DBPNamedObject2) command.getObject()).setName(newName);
-
-                // Update cache
-                DBSObjectCache<? extends DBSObject, OBJECT_TYPE> cache = getObjectsCache(command.getObject());
-                if (cache != null) {
-                    cache.renameObject(command.getObject(), command.getOldName(), newName);
-                }
-
-                Map<String, Object> options = new LinkedHashMap<>(command.getOptions());
-                options.put(DBEObjectRenamer.PROP_OLD_NAME, command.getOldName());
-                options.put(DBEObjectRenamer.PROP_NEW_NAME, command.getNewName());
-
-                DBUtils.fireObjectUpdate(command.getObject(), options, DBPEvent.RENAME);
+            if (!command.isRunLast()) {
+                command.setModelName();
             }
         }
 
         @Override
         public void undoCommand(@NotNull ObjectRenameCommand command) {
-            if (command.getObject() instanceof DBPNamedObject2) {
+            if (!command.isRunLast() && command.getObject() instanceof DBPNamedObject2) {
                 ((DBPNamedObject2) command.getObject()).setName(command.oldName);
 
                 // Update cache
