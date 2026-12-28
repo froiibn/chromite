@@ -18,18 +18,26 @@ package com.seizia.chromite.tools.transfer.database;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
+import com.seizia.chromite.model.struct.DBSEntityConstraint;
+import com.seizia.chromite.model.struct.DBSEntityType;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.tools.transfer.DTConstants;
 import com.seizia.chromite.tools.transfer.internal.DTActivator;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -43,6 +51,8 @@ import java.util.regex.Pattern;
  * <p>
  * 변경 이력:
  * - 2026-12-28 처음 만듦 (작업 1088, docs/chromite/swing-data-transfer.md "최대 형식 길이")
+ * - 2026-12-28 {@link #withUnreadKeys}: 읽지 못한 키를 형식마다 다시 읽지 않음. 화면 스레드가 열마다 3초씩 멈췄다 (작업 1098,
+ *   docs/chromite/sqlite-text-length.md)
  */
 public final class MappedSourceColumn implements DBSEntityAttribute {
 
@@ -55,10 +65,12 @@ public final class MappedSourceColumn implements DBSEntityAttribute {
 
     private final DBSEntityAttribute column;
     private final long maxLength;
+    private final DBSEntity table;
 
-    private MappedSourceColumn(@NotNull DBSEntityAttribute column, long maxLength) {
+    private MappedSourceColumn(@NotNull DBSEntityAttribute column, long maxLength, @NotNull DBSEntity table) {
         this.column = column;
         this.maxLength = maxLength;
+        this.table = table;
     }
 
     /**
@@ -83,7 +95,7 @@ public final class MappedSourceColumn implements DBSEntityAttribute {
         }
         long limit = getUserLimit(target);
         if (limit != NO_LIMIT) {
-            return column.getMaxLength() > limit ? new MappedSourceColumn(column, limit) : source;
+            return column.getMaxLength() > limit ? new MappedSourceColumn(column, limit, column.getParentObject()) : source;
         }
         DBPDataSource sourceDataSource = column.getDataSource();
         if (column.getMaxLength() <= DTConstants.DEFAULT_MAX_TYPE_LENGTH ||
@@ -96,7 +108,22 @@ public final class MappedSourceColumn implements DBSEntityAttribute {
         DBPDataTypeProvider typeProvider = DBUtils.getParentOfType(DBPDataTypeProvider.class, target);
         boolean longText = column.getDataKind() == DBPDataKind.STRING && typeProvider != null
             && DBStructUtils.findLongTextType(typeProvider) != null;
-        return new MappedSourceColumn(column, longText ? NO_LENGTH : DTConstants.DEFAULT_MAX_TYPE_LENGTH);
+        return new MappedSourceColumn(column, longText ? NO_LENGTH : DTConstants.DEFAULT_MAX_TYPE_LENGTH, column.getParentObject());
+    }
+
+    /**
+     * The mapped column, whose table refuses at once to read its keys. A text only: the types of others don't depend on the keys.
+     *
+     * @param mappedColumn what {@link #of} gave
+     * @param tableColumn  the column of the table behind it
+     */
+    @NotNull
+    static DBSAttributeBase withUnreadKeys(@NotNull DBSAttributeBase mappedColumn, @NotNull DBSEntityAttribute tableColumn) {
+        if (tableColumn.getDataKind() != DBPDataKind.STRING) {
+            return mappedColumn;
+        }
+        long maxLength = mappedColumn instanceof MappedSourceColumn mapped ? mapped.maxLength : tableColumn.getMaxLength();
+        return new MappedSourceColumn(tableColumn, maxLength, new TableWithUnreadKeys(tableColumn.getParentObject()));
     }
 
     private static boolean hasLength(@NotNull DBPDataKind dataKind) {
@@ -199,7 +226,7 @@ public final class MappedSourceColumn implements DBSEntityAttribute {
     @NotNull
     @Override
     public DBSEntity getParentObject() {
-        return column.getParentObject();
+        return table;
     }
 
     @Override
@@ -223,5 +250,77 @@ public final class MappedSourceColumn implements DBSEntityAttribute {
     @Override
     public String toString() {
         return column + " (" + maxLength + ")";
+    }
+
+    /**
+     * The source table, without another try to read what could not be read.
+     */
+    private record TableWithUnreadKeys(@NotNull DBSEntity table) implements DBSEntity {
+
+        @NotNull
+        private static DBException createError() {
+            return new DBException("The keys of the table could not be read before");
+        }
+
+        @Override
+        public Collection<? extends DBSEntityConstraint> getConstraints(@NotNull DBRProgressMonitor monitor) throws DBException {
+            throw createError();
+        }
+
+        @Override
+        public Collection<? extends DBSEntityAssociation> getAssociations(@NotNull DBRProgressMonitor monitor) throws DBException {
+            throw createError();
+        }
+
+        @Override
+        public Collection<? extends DBSEntityAssociation> getReferences(@NotNull DBRProgressMonitor monitor) throws DBException {
+            throw createError();
+        }
+
+        @NotNull
+        @Override
+        public DBSEntityType getEntityType() {
+            return table.getEntityType();
+        }
+
+        @Nullable
+        @Override
+        public List<? extends DBSEntityAttribute> getAttributes(@NotNull DBRProgressMonitor monitor) throws DBException {
+            return table.getAttributes(monitor);
+        }
+
+        @Nullable
+        @Override
+        public DBSEntityAttribute getAttribute(@NotNull DBRProgressMonitor monitor, @NotNull String attributeName) throws DBException {
+            return table.getAttribute(monitor, attributeName);
+        }
+
+        @NotNull
+        @Override
+        public String getName() {
+            return table.getName();
+        }
+
+        @Nullable
+        @Override
+        public String getDescription() {
+            return table.getDescription();
+        }
+
+        @Override
+        public boolean isPersisted() {
+            return table.isPersisted();
+        }
+
+        @Nullable
+        @Override
+        public DBSObject getParentObject() {
+            return table.getParentObject();
+        }
+
+        @Override
+        public DBPDataSource getDataSource() {
+            return table.getDataSource();
+        }
     }
 }

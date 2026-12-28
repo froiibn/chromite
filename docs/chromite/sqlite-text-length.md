@@ -35,7 +35,10 @@ SQLite의 `VARCHAR(5)`는 다른 DB로 갈 때 길이를 잃었다. 새 열이 P
   - 데이터 옮기기 마법사는 형식을 화면 스레드에서 보여 준다. 그래서 새 열이 있으면 대응을 정하는 배경 작업(`DatabaseMappingContainer.readSourceKeys`)이 SQLite 원본 테이블의 키와 인덱스를 먼저 읽어 둔다. 읽은 것은 원본
     테이블이 갖고 있다. 읽지 못하면 대응은 그대로 두고 키를 모르는 채로 형식을 고른다(한도를 넘는 테이블의 글자 열은 `LONGTEXT`).
   - 이때 형식을 미리 구하지 않는 까닭: 저장된 작업을 되살릴 때 이름이 다른 열은 저장된 대응이 적용되기 전에 잠시 새 열이 된다. 형식을 구하다 오류가 나면 작업의 열 대응이 모두 사라진다. 그래서 저장된 대응을 적용한 뒤에 키만 읽는다.
-  - 키를 읽지 못하면(다른 프로그램이 파일을 배타적으로 잠근 때) 화면 스레드가 글자 열마다 다시 읽으려 하고, 그때마다 SQLite의 기다리는 시간만큼 멈춘다.
+  - 키를 읽지 못하면(다른 프로그램이 파일을 배타적으로 잠근 때) 그것을 대응이 기억하고, 형식을 보일 때 다시 읽지 않는다(`DatabaseMappingContainer.hasUnreadKeys`, 작업 1098). 전에는 화면 스레드가
+    한도를 넘는 테이블의 글자 열마다 3초씩 기다렸다. 글자 열 21개에서 화면이 67초 멈췄고 지금은 멈추지 않는다. 다음에 대응을 정할 때 배경에서 다시 읽는다.
+    - 모델이나 MySQL 방언에 두지 않은 까닭: 스키마 비교는 키를 읽어야 하고, 잠금이 풀린 뒤에도 못 읽은 것으로 남으면 안 된다. 그래서 대응이 원본 테이블 대신 키 읽기를 바로 거절하는 테이블을 준다
+      (`MappedSourceColumn.withUnreadKeys`).
 
 ## 선언보다 긴 값
 
@@ -75,3 +78,5 @@ SQLite의 `VARCHAR(5)`는 다른 DB로 갈 때 길이를 잃었다. 새 열이 P
 
 - 2026-12-28 처음 만듦(작업 1060, `chromite/task-1060-sqlite-length`). `model`(`DBStructUtils`, `DBValueFormatting`, `ExecuteBatchImpl`, `TooLongText`), `data.transfer`, `ext.sqlite`, `ext.mysql`, `ext.mssql`, `ext.oracle`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite에서 다른 DB로 가는 데이터 옮기기와 스키마 비교, SQLite의 열 속성과 DDL, 다른 DB에서 H2로 만드는 글자 열
+- 2026-12-28 읽지 못한 키를 형식마다 다시 읽지 않음(작업 1098, `chromite/task-1098-unread-keys`). `data.transfer`(`DatabaseMappingContainer`, `DatabaseMappingAttribute`, `MappedSourceColumn`).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 잠긴 SQLite 파일에서 다른 DB의 새 테이블로 옮기기
