@@ -23,6 +23,7 @@ import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanSourceFormat;
+import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlan;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLPlanResultReader;
@@ -30,9 +31,9 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
-import org.jkiss.utils.xml.XMLException;
 import org.jkiss.utils.xml.XMLUtils;
 import org.w3c.dom.Element;
+import org.xml.sax.InputSource;
 
 import java.io.StringReader;
 import java.util.ArrayDeque;
@@ -54,6 +55,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-28 최초 작성 (작업 1130, docs/chromite/swing-sql-editor-plus.md "직접 친 EXPLAIN의 계획")
+ * - 2026-12-28 XML도 JSON처럼 {@value #MAX_DEPTH}노드 깊이까지 읽음 (작업 1135)
  */
 public class PostgreExplainResultReader implements SQLPlanResultReader {
 
@@ -123,14 +125,10 @@ public class PostgreExplainResultReader implements SQLPlanResultReader {
     @NotNull
     private List<PostgrePlanNodeBase<?>> readXml(@NotNull String text) throws DBException {
         List<PostgrePlanNodeBase<?>> roots = new ArrayList<>();
-        try {
-            // Refuses a DOCTYPE and loads nothing
-            Element explain = XMLUtils.parseDocument(new StringReader(text)).getDocumentElement();
-            for (Element statement : XMLUtils.getChildElementList(explain)) {
-                roots.add(new PostgrePlanNodeXML(dataSource, null, XMLUtils.getChildElement(statement, "Plan")));
-            }
-        } catch (XMLException e) {
-            throw new DBException("Can't parse plan XML", e);
+        Element explain = DBCPlanUtils.parsePlanXml(
+            new InputSource(new StringReader(text)), PostgreExecutionPlan.MAX_XML_DEPTH).getDocumentElement();
+        for (Element statement : XMLUtils.getChildElementList(explain)) {
+            roots.add(new PostgrePlanNodeXML(dataSource, null, XMLUtils.getChildElement(statement, "Plan")));
         }
         return roots;
     }

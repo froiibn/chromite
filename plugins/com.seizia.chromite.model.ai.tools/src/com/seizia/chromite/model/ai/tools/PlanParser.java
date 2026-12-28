@@ -21,6 +21,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
+import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -63,10 +64,13 @@ import java.util.function.UnaryOperator;
  * - 2026-11-08 Oracle 계획 행 해석({@link #parseOracle}): 예상 계획(PlanTools에서 옮김)과 실제 계획(last_* 실행 통계), 전체 테이블 스캔 소견
  * - 2026-12-27 글이 없는 오류를 결과에 말로 적음({@link AIToolExecutor#getMessage}): "null"이라고 적었다 (작업 777)
  * - 2026-12-27 캐시된 계획이 인용하는 문장의 글을 바꾸는 {@link #parseSqlServer(String, UnaryOperator)} (작업 899)
+ * - 2026-12-28 식이 40번 넘게 겹친 SQL Server 계획도 읽음({@link #parseShowplan}) (작업 1135, docs/chromite/model-fixes.md "깊은 XML 계획")
  */
 public final class PlanParser {
 
     private static final int HOTSPOTS = 10;
+    // Two elements for each operator and each nested expression, as the plan tab reads (SQLServerExecutionPlan)
+    private static final int MAX_SHOWPLAN_DEPTH = 255;
     // The attributes of a showplan that quote the statement or its parameter values
     private static final List<String> STATEMENT_ATTRIBUTES = List.of(
         "StatementText", "ScalarString", "Expression", "ConstValue", "ParameterCompiledValue", "ParameterRuntimeValue");
@@ -82,7 +86,7 @@ public final class PlanParser {
      */
     @NotNull
     public static JsonObject parseSqlServer(@NotNull String xml) throws DBException {
-        return parseSqlServer(parseXml(xml));
+        return parseSqlServer(parseShowplan(xml));
     }
 
     /**
@@ -91,7 +95,7 @@ public final class PlanParser {
      */
     @NotNull
     static JsonObject parseSqlServer(@NotNull String xml, @NotNull UnaryOperator<String> statementTexts) throws DBException {
-        Document document = parseXml(xml);
+        Document document = parseShowplan(xml);
         for (Element element : descendants(document.getDocumentElement(), "*")) {
             for (String name : STATEMENT_ATTRIBUTES) {
                 String value = attr(element, name);
@@ -101,6 +105,11 @@ public final class PlanParser {
             }
         }
         return parseSqlServer(document);
+    }
+
+    @NotNull
+    private static Document parseShowplan(@NotNull String xml) throws DBException {
+        return DBCPlanUtils.parsePlanXml(new InputSource(new StringReader(xml)), MAX_SHOWPLAN_DEPTH);
     }
 
     @NotNull
