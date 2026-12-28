@@ -90,6 +90,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 기원전 날짜를 거절함: 서기 날짜로 저장되었다 (작업 968, docs/chromite/bc-dates.md "다른 달력의 날짜")
  * - 2026-12-28 기본값을 서버가 알려 주는 방식에 맞게 읽음({@link #getDefaultText}): 글자 NULL이 사라지고 {@code (uuid())}가 글자 'uuid()'가 되었다. 열의
  *   주석만 고쳐도 그랬다 (작업 1102, docs/chromite/model-fixes.md "MySQL·MariaDB 열의 기본값")
+ * - 2026-12-28 YEAR의 기본값에 따옴표를 붙이지 않음: MariaDB의 같은 기본값과 다르게 보였다 (작업 1138, docs/chromite/schema-compare.md
+ *   "MySQL과 MariaDB의 기본값")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
@@ -287,7 +289,8 @@ public class MySQLTableColumn
         return switch (getDataKind()) {
             // Also a text like NULL, 'a' with its quotes or uuid(): it is the value itself
             case STRING -> SQLUtils.quoteString(getDataSource(), value);
-            case DATETIME -> !value.isEmpty() && Character.isDigit(value.charAt(0)) ? "'" + value + "'" : value;
+            // The digits of a YEAR alone are a number, as MariaDB gives it too
+            case DATETIME -> !value.isEmpty() && Character.isDigit(value.charAt(0)) && !CommonUtils.isInt(value) ? "'" + value + "'" : value;
             default -> value;
         };
     }

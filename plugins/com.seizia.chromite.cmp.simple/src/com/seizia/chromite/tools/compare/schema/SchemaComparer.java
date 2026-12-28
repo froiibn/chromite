@@ -94,6 +94,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -228,6 +229,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 컨테이너를 이름으로 다시 찾고({@link SchemaCompareSide}), 어느 한쪽에서 가려진 객체는 비교하지 않음({@link #isLeftOut}). 전에는
  *   원본에서 읽지 못한 객체가 "대상에만"으로 나와 스크립트가 대상의 것을 지웠다 (작업 1073, docs/chromite/schema-compare.md
  *   "읽지 못한 것과 없는 것")
+ * - 2026-12-28 MySQL과 MariaDB가 같은 기본값을 다르게 적은 글을 같게 봄({@link #MYSQL_DEFAULT_PART}): 스크립트를 실행해도 차이가 남았다
+ *   (작업 1138, docs/chromite/schema-compare.md "MySQL과 MariaDB의 기본값")
  */
 public final class SchemaComparer {
 
@@ -242,6 +245,15 @@ public final class SchemaComparer {
      * PostgreSQL casts in defaults ({@code 'a'::character varying}, {@code '{}'::integer[]}).
      */
     private static final Pattern CAST = Pattern.compile("::\"?[A-Za-z_][\\w ]*\"?(\\([^)]*\\))?(\\[])*"); //$NON-NLS-1$
+    /**
+     * The parts of a default that MySQL and MariaDB write each in its own way: the character set of a text (MySQL
+     * {@code _utf8mb4'a'}), bytes (MySQL {@code 0x4E}, MariaDB {@code x'4e'}) and the present time (MySQL
+     * {@code CURRENT_TIMESTAMP} alone and {@code now()} in an expression, MariaDB {@code current_timestamp()}). A quoted text
+     * is matched whole, so that nothing in it counts.
+     */
+    private static final Pattern MYSQL_DEFAULT_PART = Pattern.compile(
+        "\\b_utf8mb4(?=')|\\bx'(?<bytes>[0-9a-f]*)'|\\b(?:now(?=\\()|current_timestamp\\b)(?:\\((?<digits>\\d*)\\))?|'[^'\\\\]*+(?:(?:\\\\.|'')[^'\\\\]*+)*+'", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern LITERAL = Pattern.compile("-?\\d+(\\.\\d+)?|'([^']|'')*'"); //$NON-NLS-1$
     /**
      * Column properties of the drivers that say a column's auto-generation, the specific one first: SQL Server and
@@ -1031,8 +1043,13 @@ public final class SchemaComparer {
                 && sourceComputed == null && targetComputed == null
                 && (CommonUtils.isEmptyTrimmed(sourceDefault) || toLiteral(sourceDefault) != null);
             String targetDefault = targetColumn.getDefaultValue();
-            if (compareDefault && !normalizeDefault(sourceDefault == null ? null : nameMapper.unqualify(nameMapper.remap(sourceDefault)))
-                .equals(normalizeDefault(targetDefault == null ? null : nameMapper.unqualify(targetDefault)))) {
+            String sourceText = sourceDefault == null ? null : nameMapper.unqualify(nameMapper.remap(sourceDefault));
+            String targetText = targetDefault == null ? null : nameMapper.unqualify(targetDefault);
+            if (sameDialect && SchemaScriptGenerator.DIALECT_MYSQL.equals(targetColumn.getDataSource().getSQLDialect().getDialectId())) {
+                sourceText = unifyMySQLDefault(sourceText);
+                targetText = unifyMySQLDefault(targetText);
+            }
+            if (compareDefault && !normalizeDefault(sourceText).equals(normalizeDefault(targetText))) {
                 child.addDifference(SchemaCompareItem.Property.DEFAULT, sourceDefault, targetDefault);
             }
             Generation sourceExpression = sameDialect ? readGeneration(sourceColumn) : null;
@@ -1483,6 +1500,21 @@ public final class SchemaComparer {
         return LITERAL.matcher(text).matches() ? text : null;
     }
 
+    @Nullable
+    private static String unifyMySQLDefault(@Nullable String value) {
+        return value == null ? null : MYSQL_DEFAULT_PART.matcher(value).replaceAll(part -> {
+            String text = part.group();
+            if (text.charAt(0) == '_') {
+                return ""; //$NON-NLS-1$
+            }
+            if (part.group("bytes") != null) { //$NON-NLS-1$
+                return "0x" + part.group("bytes"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return text.charAt(0) == '\'' ? Matcher.quoteReplacement(text)
+                : "current_timestamp(" + CommonUtils.notEmpty(part.group("digits")) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        });
+    }
+
     /**
      * A default without the parts databases add around the same value: outer parentheses (SQL Server {@code ((0))}),
      * PostgreSQL casts, a national string prefix ({@code N'a'}), spaces and letter case.
@@ -1560,7 +1592,7 @@ public final class SchemaComparer {
     /**
      * True when the first parenthesis closes at the last character (not "(a) + (b)").
      */
-    private static boolean isWrapped(@NotNull String text) {
+    static boolean isWrapped(@NotNull String text) {
         int depth = 0;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
