@@ -35,6 +35,7 @@ import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLImplicitCommit;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.SQLScriptElement;
@@ -68,6 +69,9 @@ import java.util.Set;
  *     커밋도 센다: 실제로 커밋했는지는 끝에서 서버가 답한다.</li>
  *     <li>블록 안의 문장(MariaDB의 {@code IF … END IF}, {@code BEGIN NOT ATOMIC … END})은 돌지 않을 수 있다. 그래서 안의 변경은 "틀림없이
  *     잃는다"의 근거가 아니고, 안의 커밋은 앞의 변경을 저장했을 수도 있으나 저장했다는 증거는 아니다.</li>
+ *     <li>글에서 커밋이 보이지 않아도 커밋할 수 있는 문장이 있다: 프로시저 호출, 동적 SQL, PL/SQL 블록, {@code FLUSH}, 그리고 방언이 아는
+ *     {@code START TRANSACTION}·{@code LOCK TABLES}({@link SQLDialect#getImplicitCommit}). 그 뒤에서만 앞의 변경을 "틀림없이 잃는다"고 하지 않고, 보낸 뒤
+ *     서버의 답으로 정한다.</li>
  *     <li>DDL이 스스로 커밋하는 서버(호출자가 드라이버에 물음)에서 DDL은 자기와 앞의 변경을 저장한다.</li>
  *     <li>끝에서는 쿼리 관리자가 합친 상태가 아니라 서버의 답({@link DBCTransactionProbe})을 직접 본다. 합친 상태는 묻지 못한 것(질의가 없는 DB,
  *     권한 없음)을 문장의 첫 낱말로 채워, 함수를 부르는 SELECT 뒤에는 "모름", CALL 뒤에는 늘 "변경"이 된다. 서버가 모르면 글에서 해롭지 않음이
@@ -83,10 +87,15 @@ import java.util.Set;
  * - 2026-12-27 {@link #mayChange}: 자기 트랜잭션 상태를 따로 아는 Chromite Agent가 그 판단만 씀 (작업 907, docs/chromite/ai-agent.md
  *   "답 없이 끝난 문장")
  * - 2026-12-29 MariaDB 블록 안의 커밋과 변경을 돌지 않을 수도 있는 것으로 봄 (작업 978, docs/chromite/swing-query-library.md "예약 실행")
+ * - 2026-12-29 {@link #mayCommitUnseen}: START TRANSACTION, 프로시저 호출, PL/SQL 블록 뒤에서는 앞의 변경을 틀림없이 잃는다고 하지 않음. 저장될
+ *   예약 쿼리가 실행되지 않았다 (작업 1166, docs/chromite/swing-query-library.md "예약 실행")
  */
 public final class SQLUncommittedChanges {
 
     private static final Log log = Log.getLog(SQLUncommittedChanges.class);
+
+    // MySQL and H2: SET AUTOCOMMIT, also @@session.autocommit
+    private static final String AUTOCOMMIT = "AUTOCOMMIT"; //$NON-NLS-1$
 
     // 1 when the transaction logged changes outside tempdb, or keeps the lock of a change on a tempdb object that is neither
     // temporary nor the server's own. NOLOCK: the catalog rows of other sessions' new temporary tables must not block this
@@ -136,7 +145,8 @@ public final class SQLUncommittedChanges {
             if (!rest.isBlank()) {
                 SQLQuery last = committed < 0 ? query : new SQLQuery(dataSource, rest);
                 for (Statement statement : SQLReadOnlyCheck.getStatements(dataSource, syntaxManager, List.of(last)).reversed()) {
-                    if (statement.inner() && isCommit(dataSource, syntaxManager, statement.query())) {
+                    if (statement.inner() && isCommit(dataSource, syntaxManager, statement.query())
+                        || mayCommitUnseen(dataSource, syntaxManager, statement.query())) {
                         return false;
                     }
                     if (!SQLReadOnlyCheck.isWriting(dataSource, syntaxManager, statement.query())) {
@@ -197,7 +207,8 @@ public final class SQLUncommittedChanges {
     ) throws DBCException {
         DBCServerTransaction server = context instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
         DBCServerTransaction.Kind kind = server == null ? DBCServerTransaction.Kind.FAILED : server.kind();
-        if (kind == DBCServerTransaction.Kind.NONE || kind == DBCServerTransaction.Kind.EMPTY || server != null && server.readsOnly()) {
+        if (kind == DBCServerTransaction.Kind.NONE || kind == DBCServerTransaction.Kind.EMPTY
+            || server != null && (server.readsOnly() || server.noChanges())) {
             return Result.NONE;
         }
         DBPDataSource dataSource = context.getDataSource();
@@ -255,7 +266,8 @@ public final class SQLUncommittedChanges {
         boolean nested = SQLReadOnlyCheck.isTransactSql(dataSource.getSQLDialect())
             && statements.stream().anyMatch(statement -> Boolean.TRUE.equals(QMUtils.getTransactionControl(statement.query().getText())));
         for (Statement statement : statements.reversed()) {
-            if (!nested && !statement.inner() && isCommit(dataSource, syntaxManager, statement.query())) {
+            if (!nested && !statement.inner() && (isCommit(dataSource, syntaxManager, statement.query())
+                || dataSource.getSQLDialect().getImplicitCommit(dataSource, statement.query().getText()) != SQLImplicitCommit.NONE)) {
                 return true;
             }
             if (!(ddlCommits && isDdl(statement.query())) && !isHarmless(dataSource, syntaxManager, statement.query())) {
@@ -303,6 +315,19 @@ public final class SQLUncommittedChanges {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the statement may commit although it is no COMMIT: one that the dialect knows, or one that is neither a query
+     * nor a plain change and does not show that it is harmless, such as a call or a block, whose code is not known, or a
+     * change of the commit mode. DDL is not among them: the driver tells whether that commits.
+     */
+    private static boolean mayCommitUnseen(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
+        return dataSource.getSQLDialect().getImplicitCommit(dataSource, query.getText()) != SQLImplicitCommit.NONE
+            || query.getType() == SQLQueryType.UNKNOWN && !query.isMutatingStatement() && !query.isTruncate()
+            && (!isHarmless(dataSource, syntaxManager, query)
+            || SQLReadOnlyCheck.getCodeTokens(dataSource, syntaxManager, query.getText()).stream()
+                .anyMatch(token -> token.text().toUpperCase(Locale.ENGLISH).endsWith(AUTOCOMMIT)));
     }
 
     private static boolean isDdl(@NotNull SQLQuery query) {
