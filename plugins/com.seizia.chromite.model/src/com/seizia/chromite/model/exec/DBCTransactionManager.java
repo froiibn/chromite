@@ -47,6 +47,8 @@ import org.jkiss.dbeaver.DBException;
  * - 2026-12-28 {@link #isStatementEndReported}: 트랜잭션이 열린 채 입력한 문장이 자동 커밋을 켰으면, 그 트랜잭션을 끝낸 문장도 알림
  *   (작업 998, docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  * - 2026-12-27 {@link #isDdlCommitting}: 반만 실행된 저장이 롤백되는지 앎 (작업 837, docs/chromite/swing-table-designer.md "저장을 취소할 때")
+ * - 2026-12-28 {@link #isManualCommitTyped}: 스마트 커밋이 입력한 글이 정한 수동 커밋을 자기가 바꾼 것과 구별함
+ *   (작업 1043, docs/chromite/connection-lifecycle.md "입력한 커밋 방식")
  */
 public interface DBCTransactionManager {
     DBPTransactionIsolation getTransactionIsolation() throws DBCException;
@@ -56,6 +58,18 @@ public interface DBCTransactionManager {
     boolean isAutoCommit() throws DBCException;
 
     void setAutoCommit(@NotNull DBRProgressMonitor monitor, boolean autoCommit) throws DBCException;
+
+    /**
+     * Whether the session is in manual commit because a text said so ({@code SET autocommit = 0}, SQL Server
+     * {@code SET IMPLICIT_TRANSACTIONS ON}), also when it was in manual commit already. Smart commit then doesn't return it
+     * to auto-commit. False again after the app switched the mode ({@link #setAutoCommit}).
+     * <p>
+     * A failed text counts: a SET before the error in it may have run, and a session that stays in manual commit makes
+     * nothing final that the user did not commit.
+     */
+    default boolean isManualCommitTyped() {
+        return false;
+    }
 
     /**
      * Returns to the commit mode that was there before a command changed it for its own work. When the session is lost it

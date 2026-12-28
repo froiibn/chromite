@@ -59,6 +59,8 @@ import java.util.regex.Pattern;
  *     <li>되돌릴 세션: 스마트 커밋이 바꾼 세션만 기억한다(쿼리 창 문장 전에 자동 커밋이었고 끝난 뒤 수동 커밋). 업스트림
  *     {@code recoverSmartCommit}은 켜져 있으면 모든 커밋·롤백 뒤 자동 커밋으로 바꿔서, 처음부터 수동 커밋인 연결도 커밋 한 번에 자동 커밋이
  *     되었다. 결과 표 저장이 잠시 자동 커밋을 끄는 것도 스마트 커밋으로 오인하지 않는다.</li>
+ *     <li>수동 커밋을 입력한 글이 정했으면(MariaDB {@code SET autocommit = 0}, SQL Server {@code SET IMPLICIT_TRANSACTIONS ON}, 공유 세션에서는
+ *     스크립트 작업의 글도) 그것이 이긴다. 스마트 커밋이 먼저 바꾼 세션이어도 잊는다({@link #isManualCommitTyped}).</li>
  *     <li>되돌리기(트랜잭션 안전 규칙): 커밋·롤백 기록을 받으면 Job에서, 그 세션에 열린 트랜잭션이 없고 실행 중이 아닐 때만 자동 커밋으로 바꾼다.
  *     그 사이 새 문장이 트랜잭션을 열었으면 바꾸지 않고 다음 커밋·롤백을 기다린다(자동 커밋으로 바꾸면 JDBC가 그 트랜잭션을 묻지 않고 커밋한다).</li>
  *     <li>쿼리 창에 친 COMMIT·ROLLBACK은 그 문장을 실행한 작업 스레드에서 바로 되돌린다({@link #afterStatement}). 위의 Job은 실행 작업이 끝나기
@@ -75,6 +77,8 @@ import java.util.regex.Pattern;
  *   (작업 733, docs/chromite/connection-lifecycle.md "친 COMMIT과 ROLLBACK")
  * - 2026-12-28 {@link #isAutoCommit}: 기록된 커밋 방식만 읽음. 전에는 문장마다 열린 트랜잭션의 문장을 다시 세어 수동 커밋의 긴 스크립트가
  *   느렸다 (작업 1052)
+ * - 2026-12-28 입력한 글이 정한 수동 커밋을 자동 커밋으로 되돌리지 않음({@link #isManualCommitTyped}): 스마트 커밋이 바꾼 것과 구별하지 못했다
+ *   (작업 1043, docs/chromite/connection-lifecycle.md "입력한 커밋 방식")
  */
 final class SmartCommit {
 
@@ -121,15 +125,17 @@ final class SmartCommit {
 
     /**
      * After a query window statement with smart commit on, failed ones too (job thread, the statement is closed):
-     * remembers the session when the statement switched it from auto-commit to manual commit, and returns a remembered
-     * session to auto-commit when the text ended the transaction itself.
+     * remembers the session when the statement switched it from auto-commit to manual commit, forgets it when the text set
+     * manual commit itself, and returns a remembered session to auto-commit when the text ended the transaction itself.
      *
      * @param text          the text that ran
      * @param wasAutoCommit the session's mode before the statement ({@link #isAutoCommit})
      */
     static void afterStatement(@NotNull DBCSession session, @NotNull String text, boolean wasAutoCommit) {
         DBCExecutionContext context = session.getExecutionContext();
-        if (wasAutoCommit && !isAutoCommit(context)) {
+        if (isManualCommitTyped(context)) {
+            switched.remove(context);
+        } else if (wasAutoCommit && !isAutoCommit(context)) {
             if (handlerRegistered.compareAndSet(false, true)) {
                 QMUtils.registerHandler(new RecoverHandler());
             }
@@ -142,6 +148,11 @@ final class SmartCommit {
             && hasNoTransaction(context)) {
             returnToAutoCommit(session.getProgressMonitor(), context);
         }
+    }
+
+    private static boolean isManualCommitTyped(@NotNull DBCExecutionContext context) {
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        return txnManager != null && txnManager.isManualCommitTyped();
     }
 
     // END alone is COMMIT in PostgreSQL and SQLite; elsewhere in a text it closes a block or a CASE
@@ -181,8 +192,8 @@ final class SmartCommit {
             return;
         }
         DBPDataSourceContainer container = context.getDataSource().getContainer();
-        if (!isRecoverEnabled(container)) {
-            // Stays in manual commit until it is reconnected
+        if (!isRecoverEnabled(container) || isManualCommitTyped(context)) {
+            // Stays in manual commit. A script task in the shared session may have set it: no window statement ran since
             switched.remove(context);
             return;
         }

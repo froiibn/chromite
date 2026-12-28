@@ -19,6 +19,8 @@ package com.seizia.chromite.model.impl.jdbc;
 
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.jface.text.Document;
+import org.eclipse.jface.text.rules.IToken;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -41,10 +43,14 @@ import com.seizia.chromite.model.runtime.BlockCanceler;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLPartitionScanner;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.exec.SQLTransactionEnds;
+import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
+import com.seizia.chromite.model.sql.parser.SQLRuleManager;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.TransactionRecoveryGuard;
@@ -212,6 +218,8 @@ import java.util.stream.Stream;
  *   docs/chromite/transactions.md "입력한 IMPLICIT_TRANSACTIONS")
  * - 2026-12-28 기다림을 포기하기 전에 상대가 아직 읽는지(쥐는지) 다시 봄({@link #awaitOtherSessions}). 이미 끝난 읽기를 두고 문장을 거절했다 (작업 1089,
  *   docs/chromite/transactions.md "목록을 읽는 두 스레드")
+ * - 2026-12-28 {@link #isManualCommitTyped}: 지금의 수동 커밋을 입력한 글이 정했는지 기억함. 스마트 커밋이 입력한 방식을 자기가 바꾼 것으로 보고
+ *   커밋 뒤에 자동 커밋으로 되돌렸다 (작업 1043, docs/chromite/connection-lifecycle.md "입력한 커밋 방식")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -244,6 +252,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // SET [SESSION | @@]autocommit = 0, SET AUTOCOMMIT FALSE, ALTER SESSION SET AUTOCOMMIT = FALSE
     private static final Pattern SET_AUTO_COMMIT = Pattern.compile(
         "\\bSET\\b[^;]{0,200}?\\bAUTOCOMMIT\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    // MySQL reads "..." as a string, the scanner as a quoted name
+    private static final Set<String> NOT_CODE = Set.of(SQLParserPartitions.CONTENT_TYPE_SQL_STRING,
+        SQLParserPartitions.CONTENT_TYPE_SQL_QUOTED, SQLParserPartitions.CONTENT_TYPE_SQL_COMMENT,
+        SQLParserPartitions.CONTENT_TYPE_SQL_MULTILINE_COMMENT);
 
     private volatile Connection connection;
     // The server's number of the session of this connection (JDBCServerSessionIdReader), read once when it opens
@@ -257,6 +269,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private volatile ModeBefore modeBefore;
     // A text may have set the commit mode on the server, and the server could not be asked yet (followServerCommitMode)
     private volatile boolean serverModeUnread;
+    // Whether a text set the commit mode after the app last switched it (isManualCommitTyped)
+    private volatile boolean commitModeTyped;
     // The server has another commit mode than the driver says, because a transaction is open that the driver's switch could end
     private volatile boolean driverModeBehind;
     private volatile Integer transactionIsolationLevel;
@@ -843,6 +857,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         try {
             switchDriverCommitMode(dbCon, autoCommit);
             Boolean driverMode = readDriverMode(dbCon);
+            commitModeTyped = false;
             // The switch succeeded: a driver that can't say its mode is in the one it was given
             commitModeSwitched(dbCon, driverMode == null ? autoCommit : driverMode);
         } catch (SQLException e) {
@@ -3006,6 +3021,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      */
     @Nullable
     public Boolean takeTypedCommitMode(@NotNull Object stmt, @Nullable String query, @Nullable Throwable error) {
+        if (setsCommitMode(query)) {
+            commitModeTyped = true;
+        }
         ModeBefore before = modeBefore;
         Connection dbCon = this.connection;
         if (before == null || before.statement() != stmt) {
@@ -3024,6 +3042,37 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             recordTransactionEnd(before.session(), before.session().isLoggingEnabled(), true);
         }
         return driverMode;
+    }
+
+    @Override
+    public boolean isManualCommitTyped() {
+        return commitModeTyped && Boolean.FALSE.equals(autoCommit);
+    }
+
+    // In the code of the text: the words in a comment or a string set nothing
+    private boolean setsCommitMode(@Nullable String query) {
+        if (query == null || !hasCommitModeWords(query)) {
+            return false;
+        }
+        String text = SQLUtils.getExecutedText(dataSource.getSQLDialect(), query);
+        StringBuilder code = new StringBuilder(text);
+        SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
+        SQLRuleManager ruleManager = new SQLRuleManager(syntaxManager);
+        ruleManager.loadRules(dataSource, true);
+        SQLPartitionScanner scanner = new SQLPartitionScanner(dataSource, syntaxManager.getDialect(), ruleManager);
+        scanner.setRange(new Document(text), 0, text.length());
+        for (IToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
+            if (token.getData() instanceof String type && NOT_CODE.contains(type)) {
+                int start = scanner.getTokenOffset();
+                int end = start + scanner.getTokenLength();
+                code.replace(start, end, " ".repeat(end - start)); //$NON-NLS-1$
+            }
+        }
+        return hasCommitModeWords(code.toString());
+    }
+
+    private boolean hasCommitModeWords(@NotNull String text) {
+        return maySetAutoCommit(text) || dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe && probe.maySetCommitMode(text);
     }
 
     private static boolean maySetAutoCommit(@Nullable String query) {

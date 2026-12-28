@@ -132,6 +132,8 @@ import java.util.function.UnaryOperator;
  * - 2026-12-28 {@link #bindAttributes}: 쿼리의 결과 열은 {@link ResultColumnTables}가 증명한 테이블 열에만 잇는다. 드라이버의 테이블
  *   이름과 결과 열의 이름만 맞으면 이어서, 하위 쿼리·CTE·자기 조인에서 별칭이 가린 다른 열이나 다른 행을 고치고 지웠다
  *   (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
+ * - 2026-12-28 {@link #returnToAutoCommit}: 실패한 글이 스스로 수동 커밋을 정했으면 되돌리지 않음
+ *   (작업 1043, docs/chromite/connection-lifecycle.md "입력한 커밋 방식")
  */
 public class DBExecUtils {
 
@@ -760,11 +762,13 @@ public class DBExecUtils {
      * procedure keeps its changes, SQL Server keeps the rows when only a trigger's RAISERROR failed, and SQLite the rows
      * before a conflict resolved by FAIL. So the database is asked, with a server round trip. One that can't be asked is
      * judged by the query manager's record.
+     * <p>
+     * Not either when the text set manual commit itself: that is the user's choice.
      */
     public static void returnToAutoCommit(@NotNull DBCSession session) throws DBCException {
         DBCExecutionContext context = session.getExecutionContext();
         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
-        if (txnManager == null) {
+        if (txnManager == null || txnManager.isManualCommitTyped()) {
             return;
         }
         QMTransactionState state = QMUtils.refreshTransactionState(context);
