@@ -86,6 +86,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 Chromite: a wrapped NULL is NULL, it was refused (task 980, docs/chromite/swing-data-transfer.md "기하 값").
  * - 2026-12-28 Chromite: a time of day made of another value keeps its fraction, a LocalTime of PostgreSQL lost it
  *   (task 1001, docs/chromite/exact-times.md).
+ * - 2026-12-28 Chromite: 24:00:00 of PostgreSQL is refused for a column of times unless the handler of the database binds it.
+ *   It was stored as 23:59:59 (task 1018, docs/chromite/exact-times.md).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -560,8 +562,9 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
         } else if (value instanceof OffsetTime offsetTime) {
             return new DBDExactTime(offsetTime.toLocalTime());
         } else if (value instanceof DBDEndOfDayValue) {
-            return java.sql.Time.valueOf(LocalTime.MAX);
-        }  else if (value != null) {
+            // java.sql.Time has no 24:00:00: valueOf makes 00:00:00 of its text, and 23:59:59 is another time too
+            throw new IllegalArgumentException("java.sql.Time can't hold " + value);
+        } else if (value != null) {
             return java.sql.Time.valueOf(value.toString());
         } else {
             return null;
