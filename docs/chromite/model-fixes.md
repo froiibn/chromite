@@ -4038,6 +4038,14 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
 - 고침: 그 표시를 지웠다. 테이블마다의 표시는 `MySQLTable.fetchAdditionalInfo`가 따로 한다.
 - 확인: MySQL 8.4와 MariaDB 11.8에서, 데이터베이스를 원본으로 복사한 뒤의 문자 집합과 새 테이블의 문장을 고치기 전과 뒤에 봤다(뒤는 MySQL).
 
+## MySQL 8의 GEOMETRYCOLLECTION (2026-12-29, 작업 1179)
+
+- 증상: MySQL 8은 `GEOMETRYCOLLECTION` 열의 형식을 `geomcollection`이라고 알려 준다. 앱은 이 이름을 공간 형식으로 알지 못했다. 다른 DB의 새 테이블로 옮기면 좌표계 번호(SRID) 없는 글이 되고,
+  MariaDB로 옮기는 `CREATE TABLE`은 거절되었다(MariaDB에는 그 이름이 없다). 스키마 비교는 MySQL과 MariaDB의 같은 열을 다르다고 했다. 26.5.0까지의 앱에 있다.
+- 고침: 열을 읽을 때 `geometrycollection`으로 바꾼다(`MySQLUtils.getCommonTypeName`). MySQL의 모든 버전과 MariaDB가 이 이름을 받는다. 형식을 아는 곳마다 새 이름을 더하는 대신 읽는 곳
+  하나를 고쳤다. 열의 속성에는 이 이름이 보이고, 테이블의 DDL은 서버가 준 글 그대로다.
+- 확인: MySQL 8.4의 열을 MariaDB 11.8과 새 MySQL 테이블로 옮기고, 그리드에서 읽었다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -4582,3 +4590,5 @@ SQL Server 세션의 문맥(`SQLServerExecutionContext`)은 현재 데이터베�
   영향받을 수 있는 기능: MySQL·MariaDB 열의 속성, 테이블 디자이너, 열 만들기와 이름 바꾸기, 스키마 비교의 결과와 스크립트
 - 2026-12-29 데이터베이스의 테이블을 한꺼번에 읽은 뒤에도 MySQL·MariaDB 데이터베이스의 문자 집합과 정렬 규칙을 읽음(작업 1179, `chromite/task-1179-mysql-family-types`, 위 "MySQL·MariaDB
   데이터베이스의 문자 집합이 비는 문제"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL 계열 데이터베이스의 속성, 새 테이블의 문장
+- 2026-12-29 MySQL 8의 `geomcollection`을 `geometrycollection`으로 읽음(작업 1179, `chromite/task-1179-mysql-family-types`, 위 "MySQL 8의 GEOMETRYCOLLECTION"). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: MySQL 8의 기하 모음 열을 읽는 그리드, 데이터 전송, 스키마 비교

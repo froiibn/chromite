@@ -56,6 +56,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-data-transfer.md "정수 열에 들어가지 않는 수")
  * - 2026-12-28 {@link #isAxisOrderSupported}: WKT의 좌표 순서를 받는 서버 (작업 995, docs/chromite/swing-result-generate-sql.md)
  * - 2026-12-28 {@link #isNoCalendarDate}: 0이 든 날짜와 그 달에 없는 날. 그리드와 Agent가 함께 쓴다 (작업 1113, docs/chromite/mysql-zero-dates.md)
+ * - 2026-12-29 {@link #getCommonTypeName}: MySQL 8의 {@code geomcollection} (작업 1179, docs/chromite/model-fixes.md "MySQL 8의 GEOMETRYCOLLECTION")
  */
 public class MySQLUtils {
     private static final Log log = Log.getLog(MySQLUtils.class);
@@ -215,6 +216,14 @@ public class MySQLUtils {
      */
     public static boolean isAxisOrderSupported(@NotNull MySQLDataSource dataSource) {
         return !dataSource.isMariaDBServer() && dataSource.isServerVersionAtLeast(8, 0);
+    }
+
+    /**
+     * MySQL 8 says geomcollection for what it said before, and what MariaDB says and takes only. It takes both itself.
+     */
+    @Nullable
+    public static String getCommonTypeName(@Nullable String serverTypeName) {
+        return MySQLConstants.TYPE_GEOMCOLLECTION.equalsIgnoreCase(serverTypeName) ? MySQLConstants.TYPE_GEOMETRYCOLLECTION : serverTypeName;
     }
 
     /**
