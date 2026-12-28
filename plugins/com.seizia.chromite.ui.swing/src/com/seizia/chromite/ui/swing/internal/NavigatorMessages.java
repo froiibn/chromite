@@ -87,6 +87,7 @@ public class NavigatorMessages extends NLS {
     public static String navigator_change_txn_message;
     public static String navigator_change_txn_error;
     public static String navigator_change_no_script;
+    public static String navigator_change_table_not_same;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, NavigatorMessages.class);

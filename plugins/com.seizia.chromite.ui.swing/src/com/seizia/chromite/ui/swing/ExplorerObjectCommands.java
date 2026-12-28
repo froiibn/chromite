@@ -40,6 +40,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
+import com.seizia.chromite.model.impl.jdbc.struct.JDBCTable;
 import com.seizia.chromite.model.navigator.DBNContainer;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseItem;
@@ -51,6 +52,7 @@ import com.seizia.chromite.model.runtime.LocalCacheProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.registry.SQLGeneratorDescriptor;
+import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSInstance;
@@ -82,6 +84,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -230,6 +233,9 @@ import java.util.function.Supplier;
  *   docs/chromite/transactions.md "답이 오지 않은 커밋")
  * - 2026-12-27 취소된 문장이 적용되었는지 모르면 하나뿐이어도 그렇다고 알림
  *   (작업 894, docs/chromite/transactions.md "드라이버가 만든 취소")
+ * - 2026-12-28 {@link #runChange}가 문장을 보내기 전에 테이블이 서버에서도 그 테이블인지 물음({@link #checkTablesOnServer}). 다른 곳에서 이름을
+ *   바꾼 테이블을 옛 이름으로 지우면 그 이름의 다른 테이블이 지워졌다 (작업 1093, docs/chromite/swing-explorer-object-actions.md
+ *   "바꿀 테이블을 서버에 묻기")
  */
 final class ExplorerObjectCommands {
 
@@ -1320,6 +1326,7 @@ final class ExplorerObjectCommands {
         int[] saved = new int[1];
         try {
             ProgressDialog.runTask(NavigatorMessages.navigator_change_execute_progress, monitor -> {
+                checkTablesOnServer(monitor, prepared.changes(), current);
                 for (Change change : prepared.changes()) {
                     current[0] = change.object();
                     DBPDataSource dataSource = change.context().getExecutionContext().getDataSource();
@@ -1360,6 +1367,58 @@ final class ExplorerObjectCommands {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Job thread, before the first statement: refuses the changes if one of the changed tables, or the table of a changed
+     * child, is no longer that table on the server ({@link JDBCTable#findNotSameOnServer}). The statements
+     * name it by the name it was read with, which another table may have by now. All tables are asked for first, so that
+     * nothing is changed when one is refused.
+     *
+     * @param current gets the object of the refused change, for the error
+     */
+    private static void checkTablesOnServer(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull List<Change> changes,
+        @NotNull DBSObject[] current
+    ) throws DBException {
+        // Several changes may be of one table
+        Map<JDBCTable<?, ?>, DBSObject> objects = new IdentityHashMap<>();
+        for (Change change : changes) {
+            JDBCTable<?, ?> table = getSavedTable(change.object());
+            if (table != null) {
+                objects.putIfAbsent(table, change.object());
+            }
+        }
+        if (objects.isEmpty()) {
+            return;
+        }
+        DBSEntity[] notSame = new DBSEntity[1];
+        // Only reads: after a lost connection it asks again
+        DBExecUtils.tryExecuteRecover(monitor, changes.getFirst().context().getExecutionContext().getDataSource(), param -> {
+            try {
+                notSame[0] = JDBCTable.findNotSameOnServer(monitor, objects.keySet());
+            } catch (DBException e) {
+                throw new InvocationTargetException(e);
+            }
+        });
+        if (notSame[0] != null) {
+            current[0] = objects.get(notSame[0]);
+            throw new DBException(NLS.bind(NavigatorMessages.navigator_change_table_not_same, notSame[0].getName()));
+        }
+    }
+
+    /**
+     * The object itself or the closest object above it that is a table the server has; null for other objects and new tables.
+     */
+    @Nullable
+    private static JDBCTable<?, ?> getSavedTable(@NotNull DBSObject object) {
+        for (DBSObject parent = object; parent != null; parent = parent.getParentObject()) {
+            if (parent instanceof JDBCTable<?, ?> table && table.isPersisted()) {
+                return table;
+            }
+        }
+        return null;
     }
 
     /**
