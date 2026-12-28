@@ -115,7 +115,7 @@ public class StreamProducerSettings implements IDataTransferSettings {
             try (InputStream is = Files.newInputStream(entityMapping.getInputFile())) {
                 return pendingEntityMappings.addAll(importer.readEntitiesInfo(entityMapping, is));
             } catch (Exception e) {
-                settings.getState().addError(e);
+                settings.getState().addSourceError(e);
                 log.error("IO error while reading entities from stream", e);
             } finally {
                 monitor.done();
@@ -143,7 +143,7 @@ public class StreamProducerSettings implements IDataTransferSettings {
             );
         } catch (DBException e) {
             log.warn("Exception during of updating producer settings", e);
-            dataTransferSettings.getState().addError(e);
+            dataTransferSettings.getState().addSourceError(e);
         }
     }
 

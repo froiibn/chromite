@@ -48,6 +48,8 @@ import org.eclipse.osgi.util.NLS;
  *   (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
  * - 2026-12-28 오류라 NULL로 쓴 칸의 수(stream_transfer_consumer_error_cells) 추가
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
+ * - 2026-12-28 가져올 파일의 인코딩 오류(stream_import_*), 원본을 읽지 못한 작업, 오류 뒤 테이블에 남은 행의 문구 추가
+ *   (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -111,7 +113,12 @@ public class DTMessages extends NLS {
     public static String stream_transfer_consumer_cannot_read_value;
     public static String stream_transfer_consumer_no_result_set;
     public static String stream_transfer_consumer_error_cells;
+    public static String stream_import_bytes_not_in_encoding;
+    public static String stream_import_other_byte_order_mark;
+    public static String stream_import_unknown_encoding;
 
+    public static String data_transfer_task_handler_source_not_read;
+    public static String data_transfer_task_handler_source_not_found;
     public static String data_transfer_task_handler_unexpected_error_title;
     public static String data_transfer_task_handler_unexpected_error_message;
     public static String data_transfer_task_handler_resoring_referential_integrity_unexpected_error_title;
@@ -172,6 +179,8 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_in_doubt_truncate;
     public static String database_transfer_consumer_txn_ended;
     public static String database_transfer_producer_read_failed;
+    public static String database_transfer_consumer_rows_kept;
+    public static String database_transfer_consumer_no_rows_kept;
     public static String database_transfer_producer_user_work_undone;
 
     public static String data_exporter_xlsx_cells_cut_title;

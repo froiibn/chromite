@@ -46,6 +46,8 @@ import com.seizia.chromite.tools.transfer.registry.DataTransferEventProcessorDes
 import com.seizia.chromite.tools.transfer.registry.DataTransferRegistry;
 import com.seizia.chromite.tools.transfer.stream.StreamConsumerSettings;
 import com.seizia.chromite.tools.transfer.stream.StreamTransferConsumer;
+import com.seizia.chromite.utils.GeneralUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.io.PrintStream;
 import java.lang.reflect.InvocationTargetException;
@@ -70,6 +72,8 @@ import java.util.Map;
  * - 2026-12-27 저장된 작업의 결과 글이 건너뛴 중복 행의 수를 말함 (작업 915,
  *   docs/chromite/swing-data-transfer.md "고유 키를 어기는 행만 건너뛰기")
  * - 2026-12-27 INSERT 변형이 넣지 않은 행의 수도 말함 (작업 919, docs/chromite/swing-data-transfer.md "INSERT 변형이 넣지 않은 행")
+ * - 2026-12-28 원본을 찾거나 읽지 못한 저장된 작업은 대상을 바꾸기 전에 끝남({@link #checkSources}). 전에는 대상에 테이블이나 열을 만든 뒤에
+ *   실패했다 (작업 1078, docs/chromite/swing-data-transfer.md "가져올 파일의 인코딩")
  * - 2026-12-27 행이 하나도 없던 전송의 결과 글이 읽은 행 0을 말함 (작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
  * - 2026-12-28 계산하지 못해 NULL로 쓴 칸의 수도 말함 (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  */
@@ -120,6 +124,7 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
         } catch (InterruptedException | OperationCanceledException e) {
             throw new DBInterruptedException("Data transfer was canceled", e);
         }
+        checkSources(settings[0]);
         executeWithSettings(runnableContext, task, locale, log, logStream, listener, settings[0]);
 
         DBTTaskRunStatus status = DBTTaskRunStatus.makeStatisticsStatus(totalStatistics);
@@ -164,6 +169,31 @@ public class DTTaskHandlerTransfer implements DBTTaskHandler, DBTTaskInfoCollect
                 runnableContext,
                 settings.getDataPipes().subList(0, indexOfLastPipeWithDisabledReferentialIntegrity + 1)
             );
+        }
+    }
+
+    /**
+     * Before the target is prepared, which creates, changes or empties it. One source that can't be read stops all of them.
+     *
+     * @throws DBException a source of the task is gone or can't be read
+     */
+    private static void checkSources(@NotNull DataTransferSettings settings) throws DBException {
+        Throwable error = settings.getState().getSourceError();
+        if (error != null) {
+            // The result of a task keeps only the text of this error
+            String message = GeneralUtils.getExceptionMessage(error);
+            String cause = GeneralUtils.getExceptionMessage(CommonUtils.getRootCause(error));
+            if (!message.contains(cause)) {
+                message += ": " + cause;
+            }
+            throw new DBException(NLS.bind(DTMessages.data_transfer_task_handler_source_not_read, message), error);
+        }
+        for (DataTransferPipe pipe : settings.getDataPipes()) {
+            IDataTransferProducer<?> producer = pipe.getProducer();
+            if (producer != null && !producer.isConfigurationComplete()) {
+                // The table is gone: it is looked up without an error
+                throw new DBException(NLS.bind(DTMessages.data_transfer_task_handler_source_not_found, producer.getObjectName()));
+            }
         }
     }
 

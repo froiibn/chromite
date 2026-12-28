@@ -1064,6 +1064,25 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
+     * Stops the load after a source that could not be read to its end: the rows held are not inserted any more, and those not
+     * committed yet are rolled back when the consumer closes, as after a failed insert.
+     *
+     * @param message what is wrong with the source
+     * @return the error, saying which rows of this run stay in the table
+     */
+    @NotNull
+    public DBCException stopAfterSourceError(@NotNull String message, @NotNull Throwable error) throws DBCException {
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(targetSession.getExecutionContext());
+        boolean writtenAtOnce = bulkLoadManager == null && (txnManager == null || !txnManager.isSupportsTransactions() || txnManager.isAutoCommit());
+        long lastRow = writtenAtOnce ? rowsExported - executeBatch.getRowCount() : rowsCommitted;
+        long rowsKept = lastRow - (writtenAtOnce ? rowsSkipped : rowsSkippedCommitted);
+        insertStopped = true;
+        return stopException(message + " " + (rowsKept == 0
+            ? NLS.bind(DTMessages.database_transfer_consumer_no_rows_kept, getTargetName())
+            : NLS.bind(DTMessages.database_transfer_consumer_rows_kept, new Object[]{rowsKept, getTargetName(), lastRow})), error);
+    }
+
+    /**
      * A savepoint before an insert execution of a manual-commit load, or null when the server or the driver has none. The driver is
      * asked by trying, as result set saves and the transfer producer do: {@code supportsSavepoints()} of JDBC data sources
      * is always false (upstream). The column value read ({@code SQLQueryColumnValues}) does not ask it either: it tries a
@@ -1168,7 +1187,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             if (!canceled && !insertStopped && rowsExported > 0) {
                 insertBatch(true);
             }
-            if (!canceled && bulkLoadManager != null) {
+            if (!canceled && !insertStopped && bulkLoadManager != null) {
                 // (commits the load)
                 try {
                     bulkLoadManager.finishBulkLoad(targetSession);
