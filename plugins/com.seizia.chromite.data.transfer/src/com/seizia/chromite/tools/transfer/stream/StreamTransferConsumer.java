@@ -103,6 +103,8 @@ import java.util.zip.ZipOutputStream;
  *   (작업 1026, docs/chromite/swing-saved-filters-virtual-columns.md "식의 결과")
  * - 2026-12-28 원본에 준 이름을 파일 이름의 {@code ${table}}과 시트 이름에 씀 (로드맵 8,
  *   docs/chromite/swing-data-transfer.md "여러 결과 내보내기")
+ * - 2026-12-29 테이블 열을 쓰는 형식에는 드라이버가 테이블을 알리지 않는 열도 테이블 열에 이음 (작업 1169,
+ *   docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -212,7 +214,7 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
             // These have the virtual columns already
             columnBindings = dataContainer instanceof DBDAttributeFilter filter ? filter.filterAttributeBindings(columnMetas) : columnMetas;
         } else {
-            columnBindings = DTUtils.makeLeafAttributeBindings(session, dataContainer, resultSet);
+            columnBindings = DTUtils.makeLeafAttributeBindings(session, dataContainer, resultSet, processor.usesTableColumns());
         }
 
         final StreamMappingContainer mapping = settings.getDataMapping(dataContainer);

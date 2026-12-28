@@ -283,7 +283,7 @@ identity, MySQL·MariaDB 생성 열, SQL Server 계산 열·rowversion·IDENTITY
 | 결과 MERGE(`SQLGeneratorMergeFromData`), 탐색기 MERGE(`SQLGeneratorMerge`) | UPDATE SET과 INSERT(ON의 키는 그대로 씀) |
 | 결과 중복 키 INSERT(`SQLGeneratorInsertReplaceFromData`) | 열 목록과 값, 방식의 갱신 절(`ON CONFLICT … DO UPDATE SET`, `ON DUPLICATE KEY UPDATE`) |
 | PostgreSQL INSERT ON CONFLICT(`SQLGeneratorInsertOnConflict`) | DO UPDATE SET(INSERT 열 목록은 전부터 자동 생성 열을 뺌. 결함 475부터 SET도 INSERT 열 목록처럼 자동 생성 열을 모두 뺌, [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 틀이 실행되도록") |
-| SQL 내보내기(`DataExporterSQL`) | 열 목록과 값("생성된 열 포함"이 꺼져 있을 때만) |
+| SQL 내보내기(`DataExporterSQL`) | 열 목록과 값("생성된 열 포함"이 꺼져 있고 쿼리가 테이블 하나를 읽을 때만, [swing-data-transfer.md](swing-data-transfer.md) "SQL 내보내기가 빼는 열") |
 
 - 다른 열은 전과 같다. 보통 열과 값을 받는 자동 생성 열(serial, BY DEFAULT identity, AUTO_INCREMENT)은 전처럼 쓰고, "자동 생성 열 빼기"
   (Options &gt; Editor &gt; Generate SQL)는 이제 그런 열에만 작용한다.

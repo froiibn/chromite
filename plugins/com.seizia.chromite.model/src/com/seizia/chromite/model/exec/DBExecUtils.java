@@ -134,6 +134,8 @@ import java.util.function.UnaryOperator;
  *   (작업 1021, docs/chromite/swing-grid-editing.md "결과 열이 어느 테이블의 열인지")
  * - 2026-12-28 {@link #returnToAutoCommit}: 실패한 글이 스스로 수동 커밋을 정했으면 되돌리지 않음
  *   (작업 1043, docs/chromite/connection-lifecycle.md "입력한 커밋 방식")
+ * - 2026-12-29 {@link #bindAttributes(DBCSession, DBSEntity, DBCResultSet, DBDAttributeBinding[], boolean)}: 데이터 전송이 드라이버가
+ *   테이블을 알리지 않는 열도 이을지 정함. SQL 내보내기만 잇는다 (작업 1169, docs/chromite/swing-data-transfer.md "SQL 내보내기가 빼는 열")
  */
 public class DBExecUtils {
 
@@ -1178,7 +1180,25 @@ public class DBExecUtils {
         @NotNull DBDAttributeBinding[] bindings,
         @Nullable List<Object[]> rows
     ) throws DBException {
-        bindAttributes(session, sourceEntity, resultSet, bindings, rows, UnaryOperator.identity());
+        bindAttributes(session, sourceEntity, resultSet, bindings, rows, UnaryOperator.identity(), false);
+    }
+
+    /**
+     * Binds the columns that a data transfer reads, as {@link #bindAttributes(DBCSession, DBSEntity, DBCResultSet,
+     * DBDAttributeBinding[], List)}.
+     *
+     * @param unreportedColumns whether to bind the columns of a query for which the driver names no table (SQL Server,
+     *                          Oracle), too. Not for a table copy: its new table takes over what a table column has beyond
+     *                          its type, such as identity.
+     */
+    public static void bindAttributes(
+        @NotNull DBCSession session,
+        @Nullable DBSEntity sourceEntity,
+        @NotNull DBCResultSet resultSet,
+        @NotNull DBDAttributeBinding[] bindings,
+        boolean unreportedColumns
+    ) throws DBException {
+        bindAttributes(session, sourceEntity, resultSet, bindings, null, UnaryOperator.identity(), unreportedColumns);
     }
 
     /**
@@ -1201,6 +1221,18 @@ public class DBExecUtils {
         @NotNull DBDAttributeBinding[] bindings,
         @Nullable List<Object[]> rows,
         @NotNull UnaryOperator<SQLQuery> resultQuery
+    ) throws DBException {
+        bindAttributes(session, sourceEntity, resultSet, bindings, rows, resultQuery, false);
+    }
+
+    private static void bindAttributes(
+        @NotNull DBCSession session,
+        @Nullable DBSEntity sourceEntity,
+        @Nullable DBCResultSet resultSet,
+        @NotNull DBDAttributeBinding[] bindings,
+        @Nullable List<Object[]> rows,
+        @NotNull UnaryOperator<SQLQuery> resultQuery,
+        boolean unreportedColumns
     ) throws DBException {
         DBRProgressMonitor monitor = session.getProgressMonitor();
         DBPDataSource dataSource = session.getDataSource();
@@ -1233,14 +1265,13 @@ public class DBExecUtils {
                                 mdMonitor, session.getExecutionContext(), sqlQuery, resultSet.getMeta().getAttributes());
                         }
                     } else if (!CommonUtils.isEmpty(sourceStatement.getQueryString())) {
-                        // A data transfer reads a query without telling it. Only columns with a table of the driver: a new
-                        // table takes over what the table column has beyond its type (identity)
+                        // A data transfer reads a query without telling it
                         List<? extends DBCAttributeMetaData> columns = resultSet.getMeta().getAttributes();
-                        if (columns.stream().anyMatch(column -> column.getEntityMetaData() != null)) {
+                        if (unreportedColumns || columns.stream().anyMatch(column -> column.getEntityMetaData() != null)) {
                             tableColumns = ResultColumnTables.find(
                                 mdMonitor, session.getExecutionContext(), new SQLQuery(dataSource, sourceStatement.getQueryString()), columns);
                             for (int i = 0; i < tableColumns.length; i++) {
-                                if (columns.get(i).getEntityMetaData() == null) {
+                                if (!unreportedColumns && columns.get(i).getEntityMetaData() == null) {
                                     tableColumns[i] = null;
                                 }
                             }
