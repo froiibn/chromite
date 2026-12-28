@@ -38,6 +38,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Reader;
 import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -61,6 +63,8 @@ import java.util.Locale;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: LOB 파일 불러오기·저장 (docs/chromite/swing-grid-editing.md "LOB 파일")
+ * - 2026-12-28 글과 바이트를 다 받는 칸(형식 없는 SQLite 열)에는 UTF-8이 아닌 파일을 바이트로 줌({@link #readTextOrBytes}): 글자로 풀려 다른
+ *   바이트로 저장되었다 (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
  */
 final class ResultSetLobFiles {
 
@@ -156,13 +160,29 @@ final class ResultSetLobFiles {
         } catch (IOException e) {
             throw new DBException(NLS.bind(GridEditMessages.gridedit_lob_cant_load, file), e);
         }
-        if (!text) {
+        return text ? decodeText(bytes) : bytes;
+    }
+
+    /**
+     * Reads a file for a cell that takes text and bytes alike: text when the file is UTF-8, else its bytes, which decoded as
+     * text would be stored as other bytes.
+     */
+    @NotNull
+    static Object readTextOrBytes(@NotNull DBRProgressMonitor monitor, @NotNull Path file) throws DBException {
+        byte[] bytes = (byte[]) read(monitor, file, false);
+        try {
+            StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes));
+        } catch (CharacterCodingException e) {
             return bytes;
         }
-        if (bytes.length >= UTF8_BOM.length && Arrays.equals(bytes, 0, UTF8_BOM.length, UTF8_BOM, 0, UTF8_BOM.length)) {
-            return new String(bytes, UTF8_BOM.length, bytes.length - UTF8_BOM.length, StandardCharsets.UTF_8);
-        }
-        return new String(bytes, StandardCharsets.UTF_8);
+        return decodeText(bytes);
+    }
+
+    @NotNull
+    private static String decodeText(@NotNull byte[] bytes) {
+        int start = bytes.length >= UTF8_BOM.length && Arrays.equals(bytes, 0, UTF8_BOM.length, UTF8_BOM, 0, UTF8_BOM.length)
+            ? UTF8_BOM.length : 0;
+        return new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
     }
 
     /**

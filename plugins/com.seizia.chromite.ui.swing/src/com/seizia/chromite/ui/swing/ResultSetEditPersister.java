@@ -31,7 +31,6 @@ import com.seizia.chromite.model.data.DBDAttributeConstraint;
 import com.seizia.chromite.model.data.DBDAttributeValue;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataReceiver;
-import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDPseudoAttribute;
 import com.seizia.chromite.model.data.DBDPseudoAttributeContainer;
 import com.seizia.chromite.model.data.DBDPseudoAttributeType;
@@ -204,6 +203,8 @@ import java.util.stream.Stream;
  *   커밋을 하지 않는다 (작업 930, docs/chromite/swing-grid-editing.md "행을 바꾸지 못한 저장")
  * - 2026-12-28 저장한 행을 다시 읽을 때 반올림되어 보이는 키를 저장된 값으로 바꿈({@link StoredRowKey}). 똑같이 보이는 다른 행의 값이 표에
  *   들어왔다 (작업 931, docs/chromite/swing-grid-editing.md "FLOAT 키로 찾는 행")
+ * - 2026-12-28 저장 뒤 다시 읽은 값의 글자를 {@link ResultSetEditModel#toDisplay}로 만듦: 형식 없는 SQLite 열의 바이트가 다른 글자로 바뀌어 보였다
+ *   (작업 1014, docs/chromite/sqlite-untyped-columns.md "격자의 이진 값 칸")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -1193,7 +1194,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                             constraint.setRowKey(true);
                             constraints.add(constraint);
                         }
-                        DisplayRowReceiver receiver = new DisplayRowReceiver(bindings);
+                        DisplayRowReceiver receiver = new DisplayRowReceiver(model, bindings);
                         dataContainer.readData(
                             source, session, receiver, new DBDDataFilter(constraints), 0, 0, DBSDataContainer.FLAG_REFRESH, 0);
                         // Several rows: the key does not identify the row (or a join repeats it), so none is known to be it
@@ -1219,13 +1220,15 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
      * calculated from the new values.
      */
     private static final class DisplayRowReceiver extends RowDataReceiver {
+        private final ResultSetEditModel model;
         private final DBDAttributeBinding[] allBindings;
         Object[] display;
         int rowCount;
 
-        DisplayRowReceiver(@NotNull DBDAttributeBinding[] bindings) {
+        DisplayRowReceiver(@NotNull ResultSetEditModel model, @NotNull DBDAttributeBinding[] bindings) {
             // The virtual columns come after the result set's columns
             super(Arrays.copyOf(bindings, ResultSetVirtualColumns.getReadCount(bindings)));
+            this.model = model;
             this.allBindings = bindings;
         }
 
@@ -1237,9 +1240,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             for (int i = 0; i < curAttributes.length; i++) {
                 Object value = rowValues[i];
                 DBDAttributeBinding binding = curAttributes[i];
-                display[i] = DBUtils.isNullValue(value)
-                    ? ResultSetGrid.NULL_VALUE
-                    : binding.getValueRenderer().getValueDisplayString(binding, value, DBDDisplayFormat.UI);
+                display[i] = model.toDisplay(i, value);
                 // Arrays and composites stay: the grid edits them (as ResultSetGridReceiver keeps them)
                 if ((value instanceof DBDValue && !ResultSetGridReceiver.isComplexValue(value)) || binding.getDataKind() == DBPDataKind.CONTENT) {
                     DBUtils.releaseValue(value);
