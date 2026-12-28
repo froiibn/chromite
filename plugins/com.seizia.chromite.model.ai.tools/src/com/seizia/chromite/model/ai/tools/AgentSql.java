@@ -278,6 +278,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   것이 없다"고만 답해 사용자의 변경을 잃은 것을 알 수 없었다 (작업 1062)
  * - 2026-12-28 "단일 연결" 연결에서 세션이 아직 없는 PostgreSQL DB를 부르면 그 DB의 세션을 먼저 엶({@link #open}). 전에는 빈 문맥이 풀에 남아,
  *   앱을 다시 시작할 때까지 그 DB의 모든 호출이 실패했다 (작업 1068, docs/chromite/ai-agent.md "공유 세션의 DB·스키마")
+ * - 2026-12-28 서버가 값을 바꿔 저장해서 멈춘 호출의 안내가 어느 행이 남았는지 말함({@link WrittenRows}) (작업 1067, docs/chromite/ai-agent.md
+ *   "서버가 바꿔 저장한 값")
  */
 public final class AgentSql {
 
@@ -1024,6 +1026,15 @@ public final class AgentSql {
             note = "The transaction that was open in the user's session (the shared session of this connection, which the query windows " +
                 "also use) has ended at this call's error: the server rolled it back, or the SQL ended it. The user's uncommitted " +
                 "changes are lost unless the SQL committed them. Tell the user, and check the data before running anything again.";
+        } else if (failure.writtenRows != null && (pending || !pendingBefore)) {
+            boolean ownTransaction = isolated && autoCommit;
+            note = describeWrittenRows(failure.writtenRows, ownTransaction, autoCommit && !pending && !sharedOpen) +
+                (pending
+                    ? " The agent's transaction is open and not committed. Ask the user, then call commitTransaction or rollbackTransaction " +
+                        "(both ask the user to confirm)."
+                    : !isolated && sharedOpen
+                    ? " The transaction that is open in the shared session, which the user's query windows also use, is otherwise as it was."
+                    : "");
         } else if (!isolated && sharedOpen) {
             note = sharedError == SharedError.CALL_UNDONE
                 ? "Nothing this call did was kept: the application undid it at the error. The transaction that is open in the shared " +
@@ -1072,6 +1083,47 @@ public final class AgentSql {
     }
 
     /**
+     * @param ownTransaction the call ran in a transaction of its own, which was rolled back
+     * @param committed      the server committed each statement of the call
+     */
+    @NotNull
+    private static String describeWrittenRows(@NotNull WrittenRows written, boolean ownTransaction, boolean committed) {
+        String rows = Character.toUpperCase(written.rows().charAt(0)) + written.rows().substring(1);
+        boolean several = written.rows().startsWith("rows"); //$NON-NLS-1$
+        String stay = several ? "stay" : "stays";
+        if (Boolean.FALSE.equals(written.transactional())) {
+            return "Nothing could be taken back: " + written.table() + " has no transactions (engine " + written.engine() + "). " + rows +
+                " of this call " + stay + " in it, with the changed values. Tell the user.";
+        }
+        if (ownTransaction || written.undone()) {
+            return written.transactional() != null
+                ? "Nothing this call did was kept: the application took its rows back."
+                : "The application took back the rows of this call, unless the engine of " + written.table() +
+                    " has no transactions (such as MyISAM). Check the data before running anything again.";
+        }
+        return rows + " of this call " + (committed
+            ? (several ? "are" : "is") + " committed and " + stay + ", with the changed values: this session commits every statement at once"
+            : stay + " in the open transaction, with the changed values") + ". Tell the user.";
+    }
+
+    /**
+     * The rows of a call that had been written when it was found that the server stored other values than the given ones.
+     *
+     * @param rows          their numbers in the call, in words
+     * @param engine        the table's engine, null if the server does not tell it
+     * @param transactional whether the engine can roll back, null if the server does not tell it
+     * @param undone        the application rolled back to a savepoint before the call's first row
+     */
+    record WrittenRows(
+        @NotNull String table,
+        @NotNull String rows,
+        @Nullable String engine,
+        @Nullable Boolean transactional,
+        boolean undone
+    ) {
+    }
+
+    /**
      * The result a failed call carries ({@link PartialResultException}) somewhere in an exception chain, or null.
      */
     @Nullable
@@ -1095,6 +1147,17 @@ public final class AgentSql {
         private final boolean oneExecution;
         // The tool did not go on (it refused, or the script was canceled between two statements); no statement failed
         private final boolean refusal;
+        // What the server had stored already when the tool found it wrong
+        @Nullable
+        private final transient WrittenRows writtenRows;
+
+        PartialResultException(@NotNull String message, @NotNull SQLException error, @NotNull WrittenRows writtenRows) {
+            super(message, error);
+            this.result = new JsonObject();
+            this.oneExecution = false;
+            this.refusal = false;
+            this.writtenRows = writtenRows;
+        }
 
         PartialResultException(
             @NotNull String message,
@@ -1106,6 +1169,7 @@ public final class AgentSql {
             this.result = result;
             this.oneExecution = oneExecution;
             this.refusal = false;
+            this.writtenRows = null;
         }
 
         /**
@@ -1116,6 +1180,7 @@ public final class AgentSql {
             this.result = result;
             this.oneExecution = false;
             this.refusal = true;
+            this.writtenRows = null;
         }
 
         @NotNull

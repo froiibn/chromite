@@ -66,7 +66,7 @@ SQLite의 `VARCHAR(5)`는 다른 DB로 갈 때 길이를 잃었다. 새 열이 P
 ## 남은 것
 
 - 전에 `LONGTEXT`로 만든 테이블에 스키마 비교의 스크립트를 실행하면 열이 짧아진다. 긴 값이 있으면 PostgreSQL, SQL Server, Oracle은 거절하고, strict 모드가 아닌 MySQL은 말없이 자른다(다른 원본도 같다).
-- strict 모드가 아닌 MySQL과 MariaDB는 이미 있는 테이블의 열보다 긴 값도 말없이 자른다. 원본 열이 길이를 선언하지 않았거나(형식 없는 SQLite 열) 선언한 길이 안의 값이면 앱이 거절하지 않는다. 작업 1067에서 다룬다.
+- strict 모드가 아닌 MySQL과 MariaDB는 이미 있는 테이블의 열보다 긴 값도 말없이 자른다. 원본 열이 길이를 선언하지 않았거나(형식 없는 SQLite 열) 선언한 길이 안의 값이면 앱이 거절하지 않는다. Agent의 도구는 거절한다([ai-agent.md](ai-agent.md) "서버가 바꿔 저장한 값"). 데이터 전송은 작업 1081에서 다룬다.
 - 길이를 갖는 글자 형식이 아닌데 서버가 말없이 자르는 열: PostgreSQL `name`(63바이트)과 `"char"`(첫 글자), strict 모드가 아닌 MySQL·MariaDB의 `TINYTEXT`와 `TEXT`.
 - 키의 바이트 제한은 보지 않는다. `VARCHAR(1000) PRIMARY KEY`는 MySQL과 MariaDB가 거절한다(3072바이트).
 - 행의 한도는 SQLite 원본만 본다. 다른 원본의 넓은 테이블은 전과 같이 서버가 거절한다.

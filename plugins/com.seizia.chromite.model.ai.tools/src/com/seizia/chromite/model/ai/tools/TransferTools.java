@@ -71,9 +71,11 @@ import java.sql.Types;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Transfer tools: export a query or table to CSV/JSON/XLSX, import a CSV into a table, copy a table between connections.
@@ -138,12 +140,17 @@ import java.util.Map;
  *   docs/chromite/ai-agent.md "공유 세션의 트랜잭션을 끝내는 글")
  * - 2026-12-28 {@code copyTable}이 다른 테이블의 글을 이진 열에 그 글의 바이트로 넣음 (작업 1012, docs/chromite/ai-agent.md
  *   "복사하고 내보내는 값")
+ * - 2026-12-28 {@code importCsv}와 {@code copyTable}이 서버가 말없이 바꿔 저장한 값을 거절함({@link #insertChecked},
+ *   {@link AgentValues#checkTextLength}): strict가 아닌 MySQL·MariaDB에서 잘린 글과 999.99가 된 수를 성공이라고 답했다 (작업 1067,
+ *   docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
  */
 public class TransferTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
 
     private static final int DEFAULT_MAX_ROWS = 100_000;
     private static final int MAX_ROWS = 1_000_000;
+    // A number of 65 digits, a date or the quotes of a text, with the parameter's place in the statement
+    private static final int VALUE_SIZE = 80;
     // Excel cells hold at most 32767 characters (UTF-16 units: POI refuses a longer text)
     private static final int XLSX_MAX_CELL_CHARACTERS = 32767;
     // firstCutColumn and the note: a label can be as long as a cell text (a SQLite expression column is named by its text)
@@ -489,13 +496,12 @@ public class TransferTools extends AgentTool
         int inserted = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.ATOMIC,
             (connection, runner) -> {
                 AgentNames.QName name = AgentNames.resolve(connection, family, table);
-                String quoted = name.quoted(dataSource);
                 AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
                 List<String> targetColumns = new ArrayList<>();
                 for (String h : header) {
                     targetColumns.add(columns.column(h.trim()));
                 }
-                return insertBatch(connection, runner, dataSource, quoted, columns, targetColumns, data, true);
+                return insertBatch(connection, runner, dataSource, name, columns, targetColumns, data, Set.of(), true);
             });
         JsonObject json = new JsonObject();
         json.addProperty("inserted", inserted);
@@ -508,17 +514,34 @@ public class TransferTools extends AgentTool
         @NotNull Connection connection,
         @NotNull AgentSql.Runner runner,
         @NotNull DBPDataSource dataSource,
-        @NotNull String quotedTable,
+        @NotNull AgentNames.QName table,
         @NotNull AgentValues.TableColumns columns,
         @NotNull List<String> targetColumns,
         @NotNull List<? extends List<?>> rows,
+        @NotNull Set<Integer> paddedColumns,
         boolean csv
-    ) throws SQLException {
-        StringBuilder sql = new StringBuilder("INSERT INTO ").append(quotedTable).append(" (");
+    ) throws SQLException, AIToolArgumentException {
+        for (int r = 0; r < rows.size(); r++) {
+            List<?> row = rows.get(r);
+            for (int i = 0; i < Math.min(targetColumns.size(), row.size()); i++) {
+                String column = targetColumns.get(i);
+                AgentValues.checkTextLength(row.get(i), column, columns.type(column), r + 1, paddedColumns.contains(i));
+            }
+        }
+        StringBuilder sql = new StringBuilder("INSERT INTO ").append(table.quoted(dataSource)).append(" (");
         for (int i = 0; i < targetColumns.size(); i++) {
             sql.append(i > 0 ? ", " : "").append(DBUtils.getQuotedIdentifier(dataSource, targetColumns.get(i)));
         }
-        sql.append(") VALUES (").append("?, ".repeat(targetColumns.size() - 1)).append("?)");
+        String rowValues = "(" + "?, ".repeat(targetColumns.size() - 1) + "?)";
+        sql.append(") VALUES ").append(rowValues);
+        // The server rounds a decimal, and cuts the padding of a source column, with a note
+        int noteColumns = paddedColumns.size() + (int) targetColumns.stream()
+            .filter(column -> columns.type(column).jdbcType() == Types.DECIMAL).count();
+        try (MySQLWriteCheck check = MySQLWriteCheck.begin(connection, runner, dataSource, table, columns, noteColumns)) {
+            if (check != null) {
+                return insertChecked(connection, runner, check, sql.toString(), rowValues, columns, targetColumns, rows, csv);
+            }
+        }
         int inserted = 0;
         // The driver can't read a batch whose trigger returns result sets, and one statement for each row takes far longer than a
         // batch. So the first row goes alone and shows whether a trigger returns one
@@ -531,19 +554,7 @@ public class TransferTools extends AgentTool
                     if (runner.getMonitor().isCanceled()) {
                         throw new SQLException("Canceled");
                     }
-                    for (int i = 0; i < targetColumns.size(); i++) {
-                        Object value = i < row.size() ? row.get(i) : null;
-                        AgentValues.ColumnType type = columns.type(targetColumns.get(i));
-                        if (value instanceof String s && s.isEmpty() && (csv || !AgentValues.takesEmptyText(type))) {
-                            value = null;
-                        } else if (csv && value instanceof String s) {
-                            // Another table gives its bytes as such, a CSV file as text
-                            value = AgentValues.parseBytes(s, type);
-                        } else if (!csv) {
-                            value = AgentValues.getTextBytes(value, type);
-                        }
-                        AgentValues.bind(statement, i + 1, value, type);
-                    }
+                    bindRow(statement, 0, row, columns, targetColumns, csv);
                     if (single) {
                         DataTools.RowChange change = DataTools.executeRowChange(dataSource, statement);
                         inserted += change.count();
@@ -564,6 +575,85 @@ public class TransferTools extends AgentTool
             }
         }
         return inserted;
+    }
+
+    /**
+     * Several rows in each INSERT, so that all their warnings can be read ({@link MySQLWriteCheck}).
+     */
+    private static int insertChecked(
+        @NotNull Connection connection,
+        @NotNull AgentSql.Runner runner,
+        @NotNull MySQLWriteCheck check,
+        @NotNull String insertOne,
+        @NotNull String rowValues,
+        @NotNull AgentValues.TableColumns columns,
+        @NotNull List<String> targetColumns,
+        @NotNull List<? extends List<?>> rows,
+        boolean csv
+    ) throws SQLException {
+        int inserted = 0;
+        int rowsPerStatement = check.getRowsPerStatement(targetColumns.size());
+        int first = 0;
+        while (first < rows.size()) {
+            if (runner.getMonitor().isCanceled()) {
+                throw new SQLException("Canceled");
+            }
+            int end = first + 1;
+            long size = getSize(rows.get(first));
+            while (end < rows.size() && end - first < rowsPerStatement &&
+                (size += getSize(rows.get(end))) <= check.getMaxStatementSize()
+            ) {
+                end++;
+            }
+            try (PreparedStatement statement = connection.prepareStatement(insertOne + (", " + rowValues).repeat(end - first - 1))) {
+                for (int r = first; r < end; r++) {
+                    bindRow(statement, (r - first) * targetColumns.size(), rows.get(r), columns, targetColumns, csv);
+                }
+                runner.track(statement, true);
+                try {
+                    inserted += statement.executeUpdate();
+                    check.check(first + 1, end);
+                } finally {
+                    runner.track(statement, false);
+                }
+            }
+            first = end;
+        }
+        return inserted;
+    }
+
+    /**
+     * The most bytes the values can take in a statement: four for each character, two for each byte written as hexadecimal digits.
+     */
+    private static long getSize(@NotNull List<?> row) {
+        long size = 0;
+        for (Object value : row) {
+            size += VALUE_SIZE + (value instanceof byte[] bytes ? 2L * bytes.length : value instanceof String text ? 4L * text.length() : 0);
+        }
+        return size;
+    }
+
+    private static void bindRow(
+        @NotNull PreparedStatement statement,
+        int offset,
+        @NotNull List<?> row,
+        @NotNull AgentValues.TableColumns columns,
+        @NotNull List<String> targetColumns,
+        boolean csv
+    ) throws SQLException {
+        for (int i = 0; i < targetColumns.size(); i++) {
+            Object value = i < row.size() ? row.get(i) : null;
+            AgentValues.ColumnType type = columns.type(targetColumns.get(i));
+            if (value instanceof String s && s.isEmpty() && (csv || !AgentValues.takesEmptyText(type))) {
+                value = null;
+            } else if (csv && value instanceof String s) {
+                // Another table gives its bytes as such, a CSV file as text
+                value = AgentValues.parseBytes(s, type);
+            } else if (!csv) {
+                value = AgentValues.getTextBytes(value, type);
+            }
+            AgentValues.bind(statement, offset + i + 1, value, type);
+        }
     }
 
     private static int sum(@NotNull int[] counts) {
@@ -593,6 +683,8 @@ public class TransferTools extends AgentTool
         List<String> columnNames = new ArrayList<>();
         List<String> createColumns = new ArrayList<>();
         List<List<Object>> rows = new ArrayList<>();
+        // The columns whose texts the source fills up with spaces
+        Set<Integer> paddedColumns = new HashSet<>();
         boolean[] truncated = new boolean[1];
         AgentSql.run(context.getMonitor(), source, AgentArgs.getString(args, "sourceDatabase"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName sourceQName = AgentNames.resolve(connection, sourceFamily, sourceTable);
@@ -609,6 +701,10 @@ public class TransferTools extends AgentTool
                     for (int i = 1; i <= meta.getColumnCount(); i++) {
                         String declaredType = declaredTypes.get(meta.getColumnName(i));
                         columnNames.add(meta.getColumnName(i));
+                        int type = meta.getColumnType(i);
+                        if ((type == Types.CHAR || type == Types.NCHAR) && !(sourceDs instanceof SQLiteDataSource)) {
+                            paddedColumns.add(i - 1);
+                        }
                         createColumns.add(DBUtils.getQuotedIdentifier(targetDs, meta.getColumnName(i)) + " " +
                             (declaredType != null ? declaredType : targetType(meta, i, sourceFamily, targetFamily)) +
                             (meta.isNullable(i) == ResultSetMetaData.columnNoNulls ? " NOT NULL" : ""));
@@ -667,7 +763,7 @@ public class TransferTools extends AgentTool
                 for (String column : columnNames) {
                     targetColumns.add(columns.column(column));
                 }
-                return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, quoted, columns, targetColumns, rows, false);
+                return rows.isEmpty() ? 0 : insertBatch(connection, runner, targetDs, name, columns, targetColumns, rows, paddedColumns, false);
             });
         } catch (DBException e) {
             throw createdTable[0] == null ? e : describeCreatedTable(e, createdTable[0], createUnanswered[0], targetFamily);
