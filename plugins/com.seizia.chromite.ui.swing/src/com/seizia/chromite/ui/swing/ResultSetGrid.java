@@ -486,8 +486,9 @@ final class ResultSetGrid extends JPanel {
         }
 
         /**
-         * As {@link #getPartialContent}, and also for a LOB set in the grid and for an array or a structure with a LOB that was
-         * not read ({@link ResultSetCellContent#UNREAD}): the cells whose text an export must not write as their value.
+         * As {@link #getPartialContent}, and also for every binary value, for a LOB set in the grid and for an array or a structure
+         * with a LOB that was not read ({@link ResultSetCellContent#UNREAD}): the cells whose text an export must not write as
+         * their value.
          */
         @Nullable
         default ResultSetCellContent getExportContent(int row, int column) {
@@ -1017,7 +1018,7 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
-     * The contents of every cell whose text is not its whole value, for the exports of the fetched rows, which read them
+     * The contents of every cell whose text is not its value, for the exports of the fetched rows, which read them
      * one cell at a time while they write (so that only one cell's text is in memory at once).
      */
     @NotNull
