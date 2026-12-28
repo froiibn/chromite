@@ -214,6 +214,8 @@ import java.util.regex.Pattern;
  *   같다고 나왔다 (작업 960, docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
  * - 2026-12-28 SQLite 가상 테이블의 내부 테이블을 비교하지 않음: 대상에만 있는 것을 골라 지우면 남아 있는 가상 테이블이 깨졌다
  *   (작업 1031, docs/chromite/schema-compare.md "SQLite 가상 테이블의 내부 테이블")
+ * - 2026-12-28 부분 인덱스의 조건을 비교하고({@link #getIndexCondition}), SQLite 인덱스의 식과 정렬 규칙도 비교함({@link #getIndexParts}):
+ *   전에는 같다고 나왔다 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  */
 public final class SchemaComparer {
 
@@ -245,6 +247,13 @@ public final class SchemaComparer {
      * and its expression. Copied to a new column in the same database type.
      */
     static final List<String> GENERATED_COLUMN_PROPERTIES = List.of("extraInfo", "genExpression"); //$NON-NLS-1$ //$NON-NLS-2$
+    /**
+     * Index properties of the drivers: the condition of a partial index (PostgreSQL, SQL Server, SQLite), and the columns and
+     * expressions of an index whose columns the model does not have all, with a list that says which are expressions (SQLite).
+     */
+    private static final String PROP_INDEX_CONDITION = "predicateExpression"; //$NON-NLS-1$
+    private static final String PROP_INDEX_PARTS = "keyParts"; //$NON-NLS-1$
+    private static final String PROP_INDEX_EXPRESSIONS = "keyExpressions"; //$NON-NLS-1$
     /**
      * Hidden table property of the drivers that says a table is an internal one of another table (SQLite).
      */
@@ -1842,13 +1851,92 @@ public final class SchemaComparer {
         return columns;
     }
 
+    /**
+     * The condition of a partial index ({@link #PROP_INDEX_CONDITION}), null for an index of all rows.
+     */
+    @Nullable
+    static String getIndexCondition(@NotNull DBRProgressMonitor monitor, @NotNull DBSTableIndex index) throws DBException {
+        ObjectPropertyDescriptor property = findHiddenProperty(null, index, PROP_INDEX_CONDITION);
+        return property == null ? null : toCondition(readHiddenValue(monitor, index, property));
+    }
+
+    @Nullable
+    private static String toCondition(@Nullable Object value) {
+        return value == null || CommonUtils.isEmptyTrimmed(value.toString()) ? null : value.toString();
+    }
+
+    /**
+     * Whether the index has an expression that is not among its columns in the model (SQLite).
+     */
+    static boolean hasUnknownParts(@NotNull DBRProgressMonitor monitor, @NotNull DBSTableIndex index) throws DBException {
+        ObjectPropertyDescriptor property = findHiddenProperty(null, index, PROP_INDEX_PARTS);
+        return property != null && readHiddenValue(monitor, index, property) instanceof List<?> parts
+            && parts.size() != getIndexColumns(monitor, index).size();
+    }
+
+    /**
+     * The columns of an index as they are shown: with its expressions and collations if {@link #usesIndexParts}.
+     */
     @NotNull
-    private String getIndexSignature(@NotNull DBSTableIndex index) {
-        try {
-            return ((index.isUnique() ? "unique:" : "") + String.join(",", getIndexColumns(monitor, index))).toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        } catch (DBException e) {
-            log.debug("Can't read index " + index.getName(), e); //$NON-NLS-1$
-            return index.getName();
+    private List<String> getIndexParts(@NotNull DBSTableIndex index) throws DBException {
+        return usesIndexParts(index) && readHiddenProperty(index, PROP_INDEX_PARTS) instanceof List<?> parts
+            ? parts.stream().map(String::valueOf).toList() : getIndexColumns(monitor, index);
+    }
+
+    /**
+     * Whether the driver has the index's expressions and collations apart from its columns and they are to be used. Between
+     * database types only when the model lacks an expression, as the other side names no collations.
+     */
+    private boolean usesIndexParts(@NotNull DBSTableIndex index) throws DBException {
+        return readHiddenProperty(index, PROP_INDEX_PARTS) instanceof List<?> parts
+            && (sameDialect || parts.size() != getIndexColumns(monitor, index).size());
+    }
+
+    /**
+     * The columns of an index as they are compared: names in lower case, expressions without their formatting. An expression
+     * is marked, as a column can have the name {@code a - b}.
+     */
+    @NotNull
+    private String getIndexKey(@NotNull DBSTableIndex index) throws DBException {
+        List<String> parts = getIndexParts(index);
+        List<?> expressions = usesIndexParts(index) && readHiddenProperty(index, PROP_INDEX_EXPRESSIONS) instanceof List<?> list ? list : List.of();
+        List<String> keys = new ArrayList<>();
+        for (int i = 0; i < parts.size(); i++) {
+            boolean expression = i < expressions.size() && Boolean.TRUE.equals(expressions.get(i));
+            keys.add(expression ? "\0" + normalizeExpression(parts.get(i)) : parts.get(i).toLowerCase(Locale.ROOT)); //$NON-NLS-1$
+        }
+        return String.join(", ", keys); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private String getIndexSignature(@NotNull DBSTableIndex index, boolean source) throws DBException {
+        String signature = (index.isUnique() ? "unique:" : "") + getIndexKey(index); //$NON-NLS-1$ //$NON-NLS-2$
+        String condition = sameDialect ? getComparedCondition(index, source) : null;
+        return condition == null ? signature : signature + " where " + condition; //$NON-NLS-1$
+    }
+
+    /**
+     * The condition of an index without its formatting and with the target's names, null for an index of all rows.
+     */
+    @Nullable
+    private String getComparedCondition(@NotNull DBSTableIndex index, boolean source) throws DBException {
+        String condition = toCondition(readHiddenProperty(index, PROP_INDEX_CONDITION));
+        return condition == null ? null : normalizeExpression(nameMapper.unqualify(source ? nameMapper.remap(condition) : condition));
+    }
+
+    /**
+     * Compares the conditions of two indexes. Between database types only whether there is one: each writes its own text.
+     */
+    private void compareConditions(
+        @NotNull SchemaCompareItem child,
+        @NotNull DBSTableIndex sourceIndex,
+        @NotNull DBSTableIndex targetIndex
+    ) throws DBException {
+        String sourceCondition = getComparedCondition(sourceIndex, true);
+        String targetCondition = getComparedCondition(targetIndex, false);
+        if (sameDialect ? !Objects.equals(sourceCondition, targetCondition) : (sourceCondition == null) != (targetCondition == null)) {
+            child.addDifference(SchemaCompareItem.Property.CONDITION,
+                toCondition(readHiddenProperty(sourceIndex, PROP_INDEX_CONDITION)), toCondition(readHiddenProperty(targetIndex, PROP_INDEX_CONDITION)));
         }
     }
 
@@ -1859,9 +1947,17 @@ public final class SchemaComparer {
         @NotNull DBSTable sourceRdb,
         @NotNull DBSTable targetRdb
     ) throws DBException {
-        compareIndexes(item, getIndexes(monitor, sourceTable, sourceRdb, keysInCreateTable),
-            getIndexes(monitor, targetTable, targetRdb, keysInCreateTable),
-            List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT), this::getIndexSignature), false);
+        List<DBSTableIndex> sourceIndexes = getIndexes(monitor, sourceTable, sourceRdb, keysInCreateTable);
+        List<DBSTableIndex> targetIndexes = getIndexes(monitor, targetTable, targetRdb, keysInCreateTable);
+        Map<DBSTableIndex, String> signatures = new IdentityHashMap<>();
+        for (DBSTableIndex index : sourceIndexes) {
+            signatures.put(index, getIndexSignature(index, true));
+        }
+        for (DBSTableIndex index : targetIndexes) {
+            signatures.put(index, getIndexSignature(index, false));
+        }
+        compareIndexes(item, sourceIndexes, targetIndexes,
+            List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT), signatures::get), false);
     }
 
     /**
@@ -1900,11 +1996,12 @@ public final class SchemaComparer {
                 : isClustered(sourceIndex) != isClustered(targetIndex)) {
                 child.addDifference(SchemaCompareItem.Property.TYPE, getIndexTypeName(sourceIndex), getIndexTypeName(targetIndex));
             }
-            String sourceColumns = String.join(", ", getIndexColumns(monitor, sourceIndex)); //$NON-NLS-1$
-            String targetColumns = String.join(", ", getIndexColumns(monitor, targetIndex)); //$NON-NLS-1$
-            if (!sourceColumns.equalsIgnoreCase(targetColumns)) {
+            String sourceColumns = String.join(", ", getIndexParts(sourceIndex)); //$NON-NLS-1$
+            String targetColumns = String.join(", ", getIndexParts(targetIndex)); //$NON-NLS-1$
+            if (!getIndexKey(sourceIndex).equals(getIndexKey(targetIndex))) {
                 child.addDifference(SchemaCompareItem.Property.COLUMNS, sourceColumns, targetColumns);
             }
+            compareConditions(child, sourceIndex, targetIndex);
             compareDescription(child, sourceIndex, targetIndex);
             if (!child.getDifferences().isEmpty()) {
                 item.addChild(child);

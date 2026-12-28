@@ -81,6 +81,8 @@ import java.util.TreeMap;
  * - 2026-12-27 Chromite: 꺼진 인덱스는 여러 행에 맞을 수 있는 키라고 알림({@link #canMatchSeveralRows})
  *   (작업 828, docs/chromite/swing-grid-editing.md "키가 한 행을 가리키지 않을 때")
  * - 2026-12-28 Chromite: Babelfish인지를 드라이버가 아니라 서버의 답으로 (작업 954, docs/chromite/sqlserver-server-kind.md)
+ * - 2026-12-28 Chromite: 필터된 인덱스의 조건을 숨은 속성으로 알려 줌({@link #getPredicateExpression}): 스키마 비교가 조건만 다른 인덱스를
+ *   같다고 하고, 다른 종류의 DB에는 조건 없이 만들었다 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -93,6 +95,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     private String ddl;
     private boolean isColumnStore;
     private boolean disabled;
+    private String filterDefinition;
     // sys.indexes.type: the kind of index, whose definition has the form of its kind (readIndexDefinition)
     private int serverIndexType;
     // sys.xml_indexes.using_xml_index_id: the primary XML index a secondary XML index is made on, 0 for other indexes
@@ -151,6 +154,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
         this.unique = JDBCUtils.safeGetInt(dbResult, "is_unique") != 0;
         this.primary = JDBCUtils.safeGetInt(dbResult, "is_primary_key") != 0;
         this.disabled = JDBCUtils.safeGetInt(dbResult, "is_disabled") != 0;
+        this.filterDefinition = JDBCUtils.safeGetString(dbResult, "filter_definition");
         this.indexComment = JDBCUtils.safeGetString(dbResult, "description");
     }
 
@@ -188,6 +192,15 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     @Property(viewable = true, order = 7)
     public boolean isColumnStore() {
         return isColumnStore;
+    }
+
+    /**
+     * The condition of a filtered index, null for an index of all rows. Schema Compare reads it by this name.
+     */
+    @Nullable
+    @Property(hidden = true)
+    public String getPredicateExpression() {
+        return filterDefinition;
     }
 
     /**

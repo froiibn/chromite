@@ -271,6 +271,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
  * - 2026-12-28 대상에서 가상 테이블의 내부 테이블이 쓰는 이름의 테이블은 주석만 씀: 비교가 내부 테이블을 빼므로 원본에만 있는 것으로 나온다
  *   (작업 1031, docs/chromite/schema-compare.md "SQLite 가상 테이블의 내부 테이블")
+ * - 2026-12-28 다른 종류의 DB에는 조건이나 식이 있는 인덱스를 만들지 않고 주석을 씀, 만들 수 없는 인덱스로 바꿀 때 대상의 인덱스를 지우지 않음
+ *   (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  */
 public final class SchemaScriptGenerator {
 
@@ -738,8 +740,13 @@ public final class SchemaScriptGenerator {
                     addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source)));
             }
             case INDEX -> {
-                drop(item.getKind(), target);
                 DBEPersistAction action = addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
+                if (action.getType() == DBEPersistAction.ActionType.COMMENT) {
+                    // The target's index stays: without it the table would be left with neither
+                    changeDescription(item, null);
+                    return;
+                }
+                drop(item.getKind(), target);
                 changeDescription(item, new Replacement(action.getScript(), true));
             }
             default -> throw new IllegalStateException("Unexpected item " + item);
@@ -2385,6 +2392,15 @@ public final class SchemaScriptGenerator {
             if (definition != null && definition.regionMatches(true, 0, "CREATE", 0, 6)) { //$NON-NLS-1$
                 return new SQLDatabasePersistAction("Create index", names.remap(definition)); //$NON-NLS-1$
             }
+        }
+        String condition = SchemaComparer.getIndexCondition(monitor, index);
+        if (condition != null) {
+            // Without it the index takes other rows, and a unique one refuses rows of the source
+            return comment(NLS.bind(index.isUnique() ? SchemaCompareMessages.script_unique_index_condition : SchemaCompareMessages.script_index_condition,
+                getFullName(index), condition.replaceAll("\\s+", " "))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (SchemaComparer.hasUnknownParts(monitor, index)) {
+            return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(index)));
         }
         List<String> parts = new ArrayList<>();
         for (DBSTableIndexColumn column : CommonUtils.safeCollection(index.getAttributeReferences(monitor))) {

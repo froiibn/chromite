@@ -28,6 +28,7 @@ public class SQLiteMessages {
     public static String table_rebuild_key_not_found;
     public static String table_rebuild_unsupported;
     public static String table_definition_not_copied;
+    public static String index_of_key;
     public static String table_virtual_not_created;
     public static String column_stored_not_added;
 

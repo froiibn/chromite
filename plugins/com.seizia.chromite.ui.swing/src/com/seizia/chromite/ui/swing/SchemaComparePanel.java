@@ -112,6 +112,7 @@ import java.util.Objects;
  * - 2026-12-27 데이터베이스도 스키마도 없는 연결(SQLite)에서 열면 원본이 비어 있던 것을 고침: 연결 노드의 개체는 데이터 소스가 아니라
  *   연결 정보인데 데이터 소스인지 물었다 (작업 833, docs/chromite/schema-compare.md "화면")
  * - 2026-12-28 생성 식, CHECK, 테이블 옵션 차이의 이름 (작업 960, docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
+ * - 2026-12-28 인덱스 조건 차이의 이름 (작업 1029, docs/chromite/schema-compare.md "인덱스의 조건")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -636,6 +637,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case AUTO_GENERATED -> CompareMessages.compare_property_auto_generated;
             case EXPRESSION -> CompareMessages.compare_property_expression;
             case CHECK -> CompareMessages.compare_property_check;
+            case CONDITION -> CompareMessages.compare_property_condition;
             case OPTIONS -> CompareMessages.compare_property_options;
             case COLUMNS -> CompareMessages.compare_property_columns;
             case UNIQUE -> CompareMessages.compare_property_unique;
