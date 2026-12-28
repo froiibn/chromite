@@ -145,6 +145,8 @@ import java.util.regex.Pattern;
  *   "한 글에 든 여러 문장")
  * - 2026-12-28 {@code validateSql}이 PostgreSQL·MySQL·MariaDB에서 여러 문장이 든 글을 거절하고 {@code EXPLAIN} 대신 {@code PREPARE}로 확인함({@link #serverCheck}): PostgreSQL에서
  *   둘째 문장부터 실행했고, {@code END}가 있으면 읽기 전용 트랜잭션 밖에서 쓰고 커밋했다 (작업 1114, docs/chromite/ai-agent.md "validateSql이 실행하던 문장")
+ * - 2026-12-28 runSql·runScript의 확인 요청이 조회를 묻는 까닭을 첫 줄에 적음({@link AgentSqlClassifier#askedBecause})
+ *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  */
 public class QueryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard, AIToolRowChange.Provider {
@@ -202,7 +204,8 @@ public class QueryTools extends AgentTool
         AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, sql);
         if (!verdict.readOnly()) {
             throw new AIToolArgumentException(tool + " runs only statements that are provably read-only, and " + verdict.reason() +
-                ". Rewrite it as a single SELECT, or use runSql (WRITE: the user confirms it).");
+                (verdict.unlisted() ? ". Leave that out" : ". Rewrite it as a single SELECT") +
+                ", or use runSql (WRITE: the user confirms it).");
         }
     }
 
@@ -799,7 +802,9 @@ public class QueryTools extends AgentTool
     @Override
     public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
         Object sql = arguments.containsKey("script") ? arguments.get("script") : arguments.get("sql");
-        return sql == null ? null : sql.toString();
+        DBPDataSource dataSource = dataSourceOrNull(context);
+        return sql == null ? null
+            : AgentSqlClassifier.askedBecause(dataSource, statements(context, arguments, dataSource)) + sql;
     }
 
     /**

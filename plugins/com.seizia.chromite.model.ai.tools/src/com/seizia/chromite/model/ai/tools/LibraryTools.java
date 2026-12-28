@@ -108,6 +108,8 @@ import java.util.regex.Pattern;
  * - 2026-12-28 {@link #isTransactionAtRisk} (작업 1010, docs/chromite/ai-agent.md "공유 세션에서 실패한 문장")
  * - 2026-12-28 {@code runLibraryQuery}도 여러 문장이 든 쿼리를 SQLite와 H2에서 거절함 (작업 1109, docs/chromite/ai-agent.md
  *   "한 글에 든 여러 문장")
+ * - 2026-12-28 runLibraryQuery의 확인 요청이 조회를 묻는 까닭을 첫 줄에 적음
+ *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  */
 public class LibraryTools extends AgentTool
     implements AIToolAccessClassifier, AIToolOtherConnections, AIToolPreviewProvider, AIToolTransactionGuard {
@@ -630,7 +632,8 @@ public class LibraryTools extends AgentTool
             return null;
         }
         LibraryReader.Item item = judgedItem(context, arguments);
-        StringBuilder preview = new StringBuilder("-- ").append(item.name()).append('\n');
+        StringBuilder preview = new StringBuilder(AgentSqlClassifier.askedBecause(target(context, item).getDataSource(), List.of(item.sql())))
+            .append("-- ").append(item.name()).append('\n');
         if (item.database() != null) {
             preview.append("-- database: ").append(item.database()).append('\n');
         }

@@ -107,6 +107,8 @@ import java.util.TreeMap;
  *   아닌 MySQL·MariaDB에서 잘린 글과 999.99가 된 수를 성공이라고 답했다 (작업 1067, docs/chromite/ai-agent.md "서버가 바꿔 저장한 값")
  * - 2026-12-28 {@code insertRows}, {@code updateRows}, {@code deleteRows}가 형식이 틀린 인자를 묻기 전에 거절함({@link #getPreview}) (작업 1110, docs/chromite/ai-agent.md
  *   "묻기 전에 거절하는 인자")
+ * - 2026-12-28 profileColumns도 테이블 이름이 파일로 읽히는지 봄
+ *   (작업 1121, docs/chromite/ai-agent.md "읽기에서 부를 수 있는 함수")
  */
 public class DataTools extends AgentTool implements AIToolOtherConnections, AIToolPreviewProvider {
 
@@ -199,6 +201,8 @@ public class DataTools extends AgentTool implements AIToolOtherConnections, AITo
         return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String from = name.quoted(dataSource);
+            // Some databases read a file for a table name that they don't know
+            QueryTools.requireReadOnly(dataSource, "SELECT * FROM " + from, "profileColumns");
             AgentValues.TableColumns columns = AgentValues.columns(connection, dataSource, name);
             List<String> selected = new ArrayList<>();
             if (wanted.isEmpty()) {
