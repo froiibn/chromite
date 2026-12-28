@@ -1574,7 +1574,22 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 고침: `MySQLTableColumnManager`가 문자 집합을 받지 않는 형식(`JSON`, `UUID`, `INET4`, `INET6`)에는 둘 다 쓰지 않는다. 테이블 디자이너에서 바꿀 때도 같다.
 - `NCHAR`, `NATIONAL VARCHAR`, `CHAR BYTE`로 바꾸면 전처럼 서버가 거절한다. 문자 집합까지 정하는 형식이라 열의 것과 어긋난다. 디자이너에서 `VARCHAR`와 문자 집합을 고르면 된다.
 - 확인: MySQL 8.4 → MariaDB 11.8과 MySQL 8.4끼리 `JSON` 열 세 가지(NULL, 식 기본값, `NOT NULL`)를 `LONGTEXT`와 `VARCHAR` 열에, 두 서버의 디자이너에서 형식 19가지를 실행했다.
-- 남은 것: MariaDB의 `JSON`은 `LONGTEXT`와 `CHECK (json_valid(…))`이다. 그래서 스크립트를 실행한 뒤에도 형식이 `json`과 `longtext`로 다르다고 나온다. 다시 실행해도 열은 그대로다.
+- MariaDB의 `JSON`은 `LONGTEXT`와 `CHECK (json_valid(…))`이다. 두 형식을 견주는 방법은 아래 "MariaDB의 JSON 열"에 있다.
+
+### MariaDB의 JSON 열 (2026-12-29, 작업 1147)
+
+- 증상(26.4.4까지): MariaDB의 JSON 열이 MySQL에서 `longtext`가 되었고, 이미 `json`인 MySQL의 열도 `longtext`로 바꾸려 했다. MySQL의 `json`을 MariaDB로 옮기면 스크립트를 실행한 뒤에도 형식이 다르다고 나왔다.
+- 원인: MariaDB에는 JSON 형식이 없다. `JSON`이라고 쓰면 `LONGTEXT`(utf8mb4_bin)와 `CHECK (json_valid(열))`을 만들고 형식을 `longtext`라고 알려 준다.
+- 고침: MariaDB의 `LONGTEXT` 열이 utf8mb4_bin이고 그 열을 읽는 CHECK가 모두 `json_valid(열)`이면 `json`으로 본다(`SchemaComparer.isMariaDBJson`). 비교, 새 테이블, 새 열, 바꾸는 열이 같다. MariaDB끼리도 새 JSON 열이 JSON으로 간다.
+  - 다른 CHECK가 하나라도 그 열을 읽으면 `longtext`로 둔다.
+  - MySQL의 `LONGTEXT`는 같은 CHECK가 있어도 `longtext`다. MySQL에는 `json` 형식이 따로 있다.
+  - 대상의 JSON 열을 다른 형식으로 바꾸면 문장에서 `json_valid`를 뺀다(`SchemaScriptGenerator.dropJsonCheck`). 열 관리자는 열의 CHECK를 다시 쓴다([mariadb-column-check.md](mariadb-column-check.md)). 남기면 열이 계속 JSON이다.
+- CHECK는 비교가 키를 읽을 때 드라이버가 함께 읽은 것을 쓴다. 질의가 늘지 않는다. 제약 조건의 이름으로는 열을 찾지 않는다: MariaDB는 열의 이름을 바꾼 뒤에도 옛 이름을 알려 준다.
+- 확인: MariaDB 11.8과 MySQL 8.4 사이의 네 방향에서 새 테이블, 새 열, 바꾸는 열을 실행하고 다시 비교했다. JSON의 차이가 남지 않는다. 이름을 바꾼 JSON 열, 역따옴표와 한글이 든 이름, 다른 열의 CHECK에 열 이름이 글자로만 든 경우를 포함한다.
+- 남은 것
+  - 대상의 `LONGTEXT` 열에 다른 CHECK가 있으면 JSON으로 바꿔도 차이가 남는다. 열 자신의 CHECK이면 서버가 `json_valid`를 더하지도 않는다. 그 CHECK를 지우고 다시 비교하면 된다.
+  - 새 테이블과 새 열의 CHECK는 옮기지 않으므로, 다른 CHECK도 있는 MariaDB의 JSON 열은 CHECK 없는 `LONGTEXT`가 된다.
+  - 다른 종류의 DB와는 전과 같다. PostgreSQL의 `json`은 MariaDB에서 `LONGTEXT`가 된다.
 
 ### 기본값의 글자 (2026-12-29, 작업 1142)
 
@@ -1995,3 +2010,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-29 작업 1145(`chromite/task-1145-invisible-columns`): MySQL과 MariaDB의 `INVISIBLE` 열을 비교하고 옮김(위 "MySQL과 MariaDB의 INVISIBLE 열"). `cmp.simple`, `ui.swing`(차이의 이름).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB가 원본이나 대상인 스키마 비교.
 - 2026-12-29 작업 1149(`chromite/task-1149-column-check`): 대상 MariaDB 열의 `MODIFY COLUMN`이 열의 CHECK를 지키게 함([mariadb-column-check.md](mariadb-column-check.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-29 작업 1147(`chromite/task-1147-mariadb-json`): MariaDB의 JSON 열을 `json`으로 비교하고 만듦(위 "MariaDB의 JSON 열"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL과 MariaDB의 스키마 비교(형식의 차이, 새 테이블과 열, `MODIFY COLUMN`).
