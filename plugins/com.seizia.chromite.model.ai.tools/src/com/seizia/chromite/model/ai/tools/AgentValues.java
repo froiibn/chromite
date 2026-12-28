@@ -24,6 +24,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
+import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeOffsetHandler;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerDateTimeValueHandler;
 import com.seizia.chromite.ext.mssql.model.data.SQLServerSpatialValueHandler;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
@@ -40,6 +41,7 @@ import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.data.DBDUncertainTime;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.gis.DBGeometry;
+import com.seizia.chromite.model.impl.data.InstantReader;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import org.jkiss.utils.CommonUtils;
 import org.locationtech.jts.io.ParseException;
@@ -154,6 +156,8 @@ import java.util.regex.Pattern;
  *   "SQL Server의 기하 열")
  * - 2026-12-28 MySQL·MariaDB의 0이 든 날짜와 그 달에 없는 날을 글 그대로 보냄: 읽은 값을 키로 돌려줄 수 있어야 한다. 서버가 다른 날짜로 저장하면
  *   {@link MySQLWriteCheck}가 거절한다 (작업 1113, docs/chromite/mysql-zero-dates.md)
+ * - 2026-12-28 SQL Server {@code datetimeoffset}에 주는 오프셋 없는 글도 앱의 시간대로 읽음: 서버가 +00:00으로 읽었다. 두 번 있는 시각은
+ *   앞의 순간 (작업 977, docs/chromite/date-input.md "순간을 담는 열")
  */
 final class AgentValues {
 
@@ -602,6 +606,11 @@ final class AgentValues {
                     bindTimestamp(statement, index, instant ? toSessionTime(statement.getConnection(), toOffsetDateTime(time)) : time.local(), type);
                 }
                 case Types.TIMESTAMP_WITH_TIMEZONE -> statement.setObject(index, toOffsetDateTime(parseTime(text, type)));
+                case AgentJson.SQL_SERVER_DATETIMEOFFSET -> {
+                    LocalDateTime time = InstantReader.readWallTime(text);
+                    statement.setString(index,
+                        time == null ? text : SQLServerDateTimeOffsetHandler.toServerText(toOffsetDateTime(new ZonedTime(time, null))));
+                }
                 case AgentJson.ORACLE_TIMESTAMPTZ, AgentJson.ORACLE_TIMESTAMPLTZ -> bindOracleInstant(statement, index, parseTime(text, type), sqlType);
                 case Types.OTHER -> statement.setObject(index, text, Types.OTHER);
                 default -> statement.setString(index, text);
@@ -1018,9 +1027,8 @@ final class AgentValues {
             ZonedTime zoned = parseTime(getText(json));
             LocalDateTime time = zoned.local();
             if (offset) {
-                // The server reads a text without an offset in UTC
                 return DBDUncertainTime.isUncertain(
-                    DBDUncertainTime.DATETIMEOFFSET, time.atZone(zoned.zone() == null ? ZoneOffset.UTC : zoned.zone()).toOffsetDateTime());
+                    DBDUncertainTime.DATETIMEOFFSET, time.atZone(zoned.zone() == null ? ZoneId.systemDefault() : zoned.zone()).toOffsetDateTime());
             }
             return DateTimeDataFormatter.isInJavaCalendar(time) && DateTimeDataFormatter.isMovedTime(Timestamp.valueOf(time));
         } catch (DateTimeException e) {
@@ -1084,7 +1092,8 @@ final class AgentValues {
 
     /**
      * A time without a zone is one of the JVM's zone, in which the read tools show the values of columns with a time zone. One
-     * that this zone skips is refused: the model would not see that another time was stored.
+     * that this zone skips is refused: the model would not see that another time was stored. One that it has twice is the earlier
+     * instant, as in the grid.
      */
     @NotNull
     private static OffsetDateTime toOffsetDateTime(@NotNull ZonedTime time) {
@@ -1097,11 +1106,12 @@ final class AgentValues {
                 return dateTime;
             }
         }
-        if (!DateTimeDataFormatter.isInJavaCalendar(time.local())) {
+        OffsetDateTime instant = InstantReader.toInstant(time.local(), ZoneId.systemDefault());
+        if (instant == null) {
             throw new DateTimeException(ZoneId.systemDefault() + ", the time zone of the app, has no such local time; " +
                 "give it with an offset, as in 2026-03-08 02:30:00+00:00");
         }
-        return DateTimeDataFormatter.toOffsetDateTime(Timestamp.valueOf(time.local()));
+        return instant;
     }
 
     /**

@@ -243,7 +243,7 @@ public class SQLServerDateTimeOffsetHandler extends JDBCDateTimeValueHandler {
      * The offset of a datetimeoffset has no seconds, and the server refuses a text that has them.
      */
     @NotNull
-    private static String toServerText(@NotNull OffsetDateTime dateTime) {
+    public static String toServerText(@NotNull OffsetDateTime dateTime) {
         return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(DateTimeDataFormatter.toWholeMinuteOffset(dateTime));
     }
 }
