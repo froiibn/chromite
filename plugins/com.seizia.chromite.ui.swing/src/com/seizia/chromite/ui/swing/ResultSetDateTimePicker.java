@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDExactTime;
 import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 
 import javax.swing.*;
@@ -56,8 +57,8 @@ import java.util.Locale;
  *     SWT도 달력 방식에서 {@code Date}를 값 처리기에 넘긴다. 그래서 값 처리기가 {@code Date}를 다루는 열이고 지금 값이 NULL이거나 {@code Date}일 때만
  *     연다({@link #supports}). 시간대가 있는 형식을 따로 다루는 처리기(예: SQL Server {@code datetimeoffset})나 원래 형식 그대로 보이기 설정의
  *     글자 값은 글자로 고친다.</li>
- *     <li>열 형식으로 보이는 칸을 정한다: {@code DATE}는 날짜만, {@code TIME}은 시각만, 그 밖에는 둘 다. 초 단위까지 고르며, 시각을 바꾸지 않으면
- *     원래 값의 소수 초를 남긴다(편집해도 정밀도가 줄지 않게).</li>
+ *     <li>열 형식으로 보이는 칸을 정한다: {@code DATE}는 날짜만, {@code TIME}은 시각만, 그 밖에는 둘 다. 초 단위까지 고르며, 아무것도 바꾸지 않고
+ *     확인하면 값이 그대로이고, 시각을 바꾸지 않으면 소수 초를 남긴다.</li>
  *     <li>주의 첫 요일과 요일·달 이름은 OS 지역 설정을 따른다.</li>
  * </ul>
  *
@@ -66,6 +67,8 @@ import java.util.Locale;
  * - 2026-12-15 ‹·› 단추의 화면 낭독기용 이름은 도구 설명의 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  * - 2026-12-27 ‹·› 단추를 아이콘 단추의 둥글기로 (작업 778, docs/chromite/design-spec.md "모서리 토큰")
  * - 2026-12-27 기원전 날짜는 기원전에서 시작하고 달 이름에 시대를 붙임 (작업 912, docs/chromite/bc-dates.md)
+ * - 2026-12-28 시각만 있는 열도 시각을 바꾸지 않으면 소수 초를 남김. 확인만 눌러도 잘려 저장됐다. 바꾸지 않은 시점은
+ *   원래 값 그대로 돌려줌: 시계를 되돌리는 시간대의 시각이 한 시간 다른 시점이 됐다 (작업 1019, docs/chromite/exact-times.md)
  */
 final class ResultSetDateTimePicker extends JDialog {
 
@@ -78,6 +81,8 @@ final class ResultSetDateTimePicker extends JDialog {
     private final Kind kind;
     @Nullable
     private final Date initial;
+    private final LocalDateTime start;
+    private final LocalTime startShown;
     private final JLabel monthLabel = new JLabel("", SwingConstants.CENTER);
     private final JPanel daysPanel = new JPanel(new GridLayout(0, 7, 2, 2));
     private final JSpinner timeSpinner;
@@ -90,7 +95,7 @@ final class ResultSetDateTimePicker extends JDialog {
         super(owner, GridEditMessages.gridedit_pick_title, ModalityType.APPLICATION_MODAL);
         this.kind = kind;
         this.initial = initial;
-        LocalDateTime start = initial != null ? toLocalDateTime(initial) : LocalDateTime.now().withNano(0);
+        start = initial != null ? toLocalDateTime(initial) : LocalDateTime.now().withNano(0);
         selectedDate = start.toLocalDate();
         shownMonth = YearMonth.from(selectedDate);
 
@@ -102,6 +107,7 @@ final class ResultSetDateTimePicker extends JDialog {
         SpinnerDateModel timeModel = new SpinnerDateModel(Date.from(start.atZone(ZoneId.systemDefault()).toInstant()), null, null, Calendar.SECOND);
         timeSpinner = new JSpinner(timeModel);
         timeSpinner.setEditor(new JSpinner.DateEditor(timeSpinner, "HH:mm:ss")); //$NON-NLS-1$
+        startShown = getShownTime();
         if (kind != Kind.DATE) {
             JPanel timeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
             timeRow.add(new JLabel(GridEditMessages.gridedit_pick_time));
@@ -270,19 +276,23 @@ final class ResultSetDateTimePicker extends JDialog {
 
     @NotNull
     private Date makeValue() {
-        LocalTime time = LocalDateTime.ofInstant(((Date) timeSpinner.getValue()).toInstant(), ZoneId.systemDefault()).toLocalTime().withNano(0);
+        LocalTime time = getShownTime();
+        if (time.equals(startShown)) {
+            // The time was not changed: keep the fraction of a second
+            time = start.toLocalTime();
+        }
+        LocalDateTime picked = LocalDateTime.of(selectedDate, time);
         return switch (kind) {
             case DATE -> java.sql.Date.valueOf(selectedDate);
-            case TIME -> Time.valueOf(time);
-            case TIMESTAMP -> {
-                LocalDateTime picked = LocalDateTime.of(selectedDate, time);
-                if (initial != null && toLocalDateTime(initial).toLocalTime().withNano(0).equals(time)) {
-                    // The time was not changed: keep the fraction of a second
-                    picked = picked.withNano(toLocalDateTime(initial).getNano());
-                }
-                yield Timestamp.valueOf(picked);
-            }
+            case TIME -> new DBDExactTime(time);
+            // Where the clock goes back, two instants have the same wall time: a value that was not changed stays the same instant
+            case TIMESTAMP -> initial instanceof Timestamp && picked.equals(start) ? initial : Timestamp.valueOf(picked);
         };
+    }
+
+    @NotNull
+    private LocalTime getShownTime() {
+        return LocalDateTime.ofInstant(((Date) timeSpinner.getValue()).toInstant(), ZoneId.systemDefault()).toLocalTime().withNano(0);
     }
 
     @NotNull
@@ -294,7 +304,7 @@ final class ResultSetDateTimePicker extends JDialog {
             return DateTimeDataFormatter.toLocalDateTime(sqlDate).toLocalDate().atStartOfDay();
         }
         if (date instanceof Time sqlTime) {
-            return LocalDate.now().atTime(sqlTime.toLocalTime());
+            return LocalDate.now().atTime(DBDExactTime.toLocalTime(sqlTime));
         }
         return LocalDateTime.ofInstant(Instant.ofEpochMilli(date.getTime()), ZoneId.systemDefault());
     }
