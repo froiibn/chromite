@@ -39,6 +39,7 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-27 Chromite: 시트의 모양을 정함(작업 896, docs/chromite/swing-data-transfer.md "읽기 좋은 Excel 파일")
+ * - 2026-12-28 Chromite: 머리글 위의 제목 행. 행 번호는 세지 않는다(로드맵 8, 같은 절)
  */
 public class Worksheet {
 
@@ -51,13 +52,14 @@ public class Worksheet {
     private static final int WIDTH_BOOLEAN = 5;
     private static final short FORMAT_GENERAL = (short) BuiltinFormats.getBuiltinFormat("General");
     // POI's unit of a column width: 1/256 of a character
-    private static final int WIDTH_UNIT = 256;
+    static final int WIDTH_UNIT = 256;
 
     private Sheet sh;
     private final XSSFSheet xssfSheet;
     private final Object columnVal;
     private final int firstRow;
     private int currentRow;
+    private int titleRows;
     private int headerRows;
     private int columnCount;
     private final Map<Integer, Integer> columnWidths = new HashMap<>();
@@ -98,6 +100,18 @@ public class Worksheet {
 
     private boolean isNew() {
         return firstRow == 0;
+    }
+
+    /**
+     * The row just written is the title above the header.
+     */
+    void setTitle() {
+        titleRows++;
+        incRow();
+    }
+
+    int getTitleRows() {
+        return titleRows;
     }
 
     /**
