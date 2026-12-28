@@ -212,6 +212,8 @@ import java.util.regex.Pattern;
  *   (작업 960, docs/chromite/schema-compare.md "SQLite의 저장된 정의")
  * - 2026-12-28 두 SQLite 테이블의 CHECK, 옵션, 선언한 형식의 길이, 생성 식을 비교함({@link #compareStoredDefinitions}): 전에는
  *   같다고 나왔다 (작업 960, docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
+ * - 2026-12-28 SQLite 가상 테이블의 내부 테이블을 비교하지 않음: 대상에만 있는 것을 골라 지우면 남아 있는 가상 테이블이 깨졌다
+ *   (작업 1031, docs/chromite/schema-compare.md "SQLite 가상 테이블의 내부 테이블")
  */
 public final class SchemaComparer {
 
@@ -243,6 +245,10 @@ public final class SchemaComparer {
      * and its expression. Copied to a new column in the same database type.
      */
     static final List<String> GENERATED_COLUMN_PROPERTIES = List.of("extraInfo", "genExpression"); //$NON-NLS-1$ //$NON-NLS-2$
+    /**
+     * Hidden table property of the drivers that says a table is an internal one of another table (SQLite).
+     */
+    private static final String PROP_SHADOW_TABLE = "shadowTable"; //$NON-NLS-1$
     /**
      * Hidden properties of the drivers that read a definition the server only gives as a text (SQLite). A driver without them
      * has none of these differences.
@@ -454,8 +460,12 @@ public final class SchemaComparer {
         @Nullable DBSObject object,
         @NotNull Map<SchemaCompareItem.Kind, List<DBSObject>> objects,
         @NotNull Set<DBSObject> seen
-    ) {
+    ) throws DBException {
         SchemaCompareItem.Kind kind = classify(object);
+        // The internal tables of a virtual table (SQLite) are made and dropped with it: dropping one alone breaks it
+        if (kind == SchemaCompareItem.Kind.TABLE && Boolean.TRUE.equals(readHiddenProperty(object, PROP_SHADOW_TABLE))) {
+            return;
+        }
         if (kind != null && !isHidden(object) && !(kind == SchemaCompareItem.Kind.SEQUENCE && isColumnSequence(object)) && seen.add(object)) {
             objects.get(kind).add(object);
         }
@@ -1329,9 +1339,23 @@ public final class SchemaComparer {
             }
             return properties;
         }).get(id);
-        if (property == null) {
-            return null;
-        }
+        return property == null ? null : readHiddenValue(monitor, object, property);
+    }
+
+    /**
+     * Whether a table is an internal one of a virtual table (SQLite), which the compare leaves out.
+     */
+    static boolean isShadowTable(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject table) throws DBException {
+        ObjectPropertyDescriptor property = findHiddenProperty(null, table, PROP_SHADOW_TABLE);
+        return property != null && Boolean.TRUE.equals(readHiddenValue(monitor, table, property));
+    }
+
+    @Nullable
+    private static Object readHiddenValue(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObject object,
+        @NotNull ObjectPropertyDescriptor property
+    ) throws DBException {
         try {
             return property.readValue(object, monitor, false);
         } catch (InvocationTargetException | IllegalAccessException e) {
@@ -1342,7 +1366,7 @@ public final class SchemaComparer {
                 reason = reason.getCause();
             }
             throw reason instanceof DBException exception ? exception
-                : new DBException("Can't read " + id + " of " + object.getName(), reason); //$NON-NLS-1$ //$NON-NLS-2$
+                : new DBException("Can't read " + property.getId() + " of " + object.getName(), reason); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

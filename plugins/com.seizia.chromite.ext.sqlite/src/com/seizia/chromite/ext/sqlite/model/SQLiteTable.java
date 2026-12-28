@@ -57,6 +57,7 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-12-28 저장된 정의의 것을 숨은 속성으로 알려 줌: 스키마 비교가 그 차이를 보인다 (작업 960,
  *   docs/chromite/schema-compare.md "SQLite에서 알리기만 하는 차이")
+ * - 2026-12-28 가상 테이블의 내부 테이블인지 알려 줌({@link #isShadowTable}) (작업 1031, 같은 문서 "SQLite 가상 테이블의 내부 테이블")
  */
 public class SQLiteTable extends GenericTable implements DBDPseudoAttributeContainer,DBPNamedObject2 {
 
@@ -86,6 +87,7 @@ public class SQLiteTable extends GenericTable implements DBDPseudoAttributeConta
     private DBDPseudoAttribute[] allPseudoAttributes = null;
 
     private boolean hasStrictTyping;
+    private final boolean shadowTable;
 
     // Null for a table that has none (a virtual table, a table of SQLite itself) and until it is read
     @Nullable
@@ -98,6 +100,10 @@ public class SQLiteTable extends GenericTable implements DBDPseudoAttributeConta
             this.getDataSource() instanceof SQLiteDataSource dataSource &&
             dataSource.supportsStrictTyping() &&
             JDBCUtils.safeGetBoolean(dbResult, "STRICT"); //$NON-NLS-1$
+        shadowTable = dbResult != null &&
+            this.getDataSource() instanceof SQLiteDataSource sqliteDataSource &&
+            sqliteDataSource.supportsStrictTyping() &&
+            JDBCUtils.safeGetBoolean(dbResult, "SHADOW"); //$NON-NLS-1$
     }
 
     @Override
@@ -204,6 +210,15 @@ public class SQLiteTable extends GenericTable implements DBDPseudoAttributeConta
 
     public void setHasStrictTyping(boolean hasStrictTyping) {
         this.hasStrictTyping = hasStrictTyping;
+    }
+
+    /**
+     * Whether this is an internal table of a virtual table (fts5: {@code docs_content}), which SQLite makes and drops with the
+     * virtual table. SQLite says it since 3.37; before, such a table looks like any other.
+     */
+    @Property(hidden = true)
+    public boolean isShadowTable() {
+        return shadowTable;
     }
 
     /**

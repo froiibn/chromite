@@ -126,7 +126,8 @@ public class SQLiteMetaModel extends GenericMetaModel implements DBCQueryTransfo
                 NULL AS TYPE_NAME,
                 NULL AS SELF_REFERENCING_COL_NAME,
                 NULL AS REF_GENERATION,
-                INFOS.STRICT AS STRICT
+                INFOS.STRICT AS STRICT,
+                INFOS.TYPE = 'shadow' AS SHADOW
             FROM
                 (
                 SELECT
