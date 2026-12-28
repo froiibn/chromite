@@ -279,6 +279,8 @@ import java.util.regex.Pattern;
  *   (작업 1044, docs/chromite/schema-compare.md "SQLite의 NULL을 받는 키 열")
  * - 2026-12-28 다른 종류의 DB가 갖지 못하는 외래 키 규칙은 NO ACTION으로 만들고, 뜻이 달라지면 주석을 씀: 서버가 외래 키를 거절했다
  *   (작업 1048, docs/chromite/schema-compare.md "대상에 없는 외래 키 규칙")
+ * - 2026-12-28 다른 종류의 DB로 가는 인덱스에서 포함 열을 키 열로 쓰지 않음: 유니크 인덱스가 원본이 거절하는 행을 받았다 (작업 1053,
+ *   docs/chromite/schema-compare.md "인덱스의 포함 열")
  */
 public final class SchemaScriptGenerator {
 
@@ -754,6 +756,7 @@ public final class SchemaScriptGenerator {
                     changeDescription(item, null);
                     return;
                 }
+                noteUniqueIndexKeys((DBSTableIndex) source, (DBSTableIndex) target);
                 drop(item.getKind(), target);
                 changeDescription(item, new Replacement(action.getScript(), true));
             }
@@ -2451,8 +2454,44 @@ public final class SchemaScriptGenerator {
         DBEPersistAction action = createIndex(tableName, sourceTable, index);
         List<DBEPersistAction> phase = SchemaComparer.isClustered(index) ? addClusteredIndexes
             : index.getBaseIndex(monitor) != null ? addDependentIndexes : addIndexes;
+        if (!result.isSameDialect() && action.getType() != DBEPersistAction.ActionType.COMMENT && !SchemaComparer.hasIncludedColumns(targetDataSource)) {
+            List<String> included = SchemaComparer.getIncludedColumns(monitor, index).stream().map(DBSObject::getName).toList();
+            if (!included.isEmpty()) {
+                phase.add(comment(NLS.bind(SchemaCompareMessages.script_index_included_columns,
+                    sourceTable.getName() + "." + index.getName(), String.join(", ", included)))); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
         phase.add(action);
         return action;
+    }
+
+    /**
+     * Says before the drop of a changed index that the target may hold rows its unique index refuses: the target's index allows
+     * them, as one that has the source's included columns among its keys. The index can't be made then, and the old one is gone.
+     */
+    private void noteUniqueIndexKeys(@NotNull DBSTableIndex source, @NotNull DBSTableIndex target) throws DBException {
+        if (result.isSameDialect() || !source.isUnique()) {
+            return;
+        }
+        List<String> sourceKeys = getIndexKeys(source);
+        if (!target.isUnique() || !toLowerCase(sourceKeys).containsAll(toLowerCase(getIndexKeys(target)))) {
+            dropIndexes.add(comment(NLS.bind(SchemaCompareMessages.script_unique_index_keys, getFullName(target), String.join(", ", sourceKeys)))); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The names of an index's columns without the included ones.
+     */
+    @NotNull
+    private List<String> getIndexKeys(@NotNull DBSTableIndex index) throws DBException {
+        List<DBSTableIndexColumn> included = SchemaComparer.getIncludedColumns(monitor, index);
+        List<String> keys = new ArrayList<>();
+        for (DBSTableIndexColumn column : CommonUtils.safeCollection(index.getAttributeReferences(monitor))) {
+            if (!included.contains(column)) {
+                keys.add(column.getName());
+            }
+        }
+        return keys;
     }
 
     @NotNull
@@ -2473,17 +2512,26 @@ public final class SchemaScriptGenerator {
             return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(index)));
         }
         List<String> parts = new ArrayList<>();
+        List<String> included = new ArrayList<>();
+        List<DBSTableIndexColumn> includedColumns = SchemaComparer.getIncludedColumns(monitor, index);
         for (DBSTableIndexColumn column : CommonUtils.safeCollection(index.getAttributeReferences(monitor))) {
             if (column.getAttribute() == null) {
                 // An expression: only its own database's definition can say it
                 return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(index)));
             }
             String part = getTargetColumnList(sourceTable, List.of(column.getAttribute().getName()));
-            parts.add(column.isAscending() ? part : part + " DESC"); //$NON-NLS-1$
+            if (includedColumns.contains(column)) {
+                included.add(part);
+            } else {
+                parts.add(column.isAscending() ? part : part + " DESC"); //$NON-NLS-1$
+            }
         }
         String sql = "CREATE " + (index.isUnique() ? "UNIQUE " : "") + "INDEX " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + DBUtils.getQuotedIdentifier(targetDataSource, names.getTargetName(index.getName()))
             + " ON " + tableName + " (" + String.join(", ", parts) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        if (!included.isEmpty() && SchemaComparer.hasIncludedColumns(targetDataSource)) {
+            sql += " INCLUDE (" + String.join(", ", included) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
         return new SQLDatabasePersistAction("Create index", sql); //$NON-NLS-1$
     }
 

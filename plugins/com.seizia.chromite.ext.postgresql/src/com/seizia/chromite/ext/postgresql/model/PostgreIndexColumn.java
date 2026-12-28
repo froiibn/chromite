@@ -25,7 +25,12 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 /**
- * GenericIndexColumn
+ * A column of an index: a key column, or an included one ({@code INCLUDE}, PostgreSQL 11), which {@code pg_index.indkey} lists
+ * after the keys.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-28 Chromite: says whether the column is included ({@link #isIncluded}). Schema Compare made it a key column in another
+ *   database type (작업 1053, docs/chromite/schema-compare.md "인덱스의 포함 열")
  */
 public class PostgreIndexColumn extends AbstractTableIndexColumn
 {
@@ -36,7 +41,11 @@ public class PostgreIndexColumn extends AbstractTableIndexColumn
     private boolean ascending;
     private long opClass;
     private boolean nullable;
+    private boolean included;
 
+    /**
+     * A key column.
+     */
     public PostgreIndexColumn(
             PostgreIndex index,
             PostgreAttribute tableColumn,
@@ -46,6 +55,19 @@ public class PostgreIndexColumn extends AbstractTableIndexColumn
             long opClass,
             boolean nullable)
     {
+        this(index, tableColumn, expression, ordinalPosition, ascending, opClass, nullable, false);
+    }
+
+    PostgreIndexColumn(
+            PostgreIndex index,
+            PostgreAttribute tableColumn,
+            String expression,
+            int ordinalPosition,
+            boolean ascending,
+            long opClass,
+            boolean nullable,
+            boolean included)
+    {
         this.index = index;
         this.tableColumn = tableColumn;
         this.expression = expression;
@@ -53,6 +75,7 @@ public class PostgreIndexColumn extends AbstractTableIndexColumn
         this.ascending = ascending;
         this.opClass = opClass;
         this.nullable = nullable;
+        this.included = included;
     }
 
     public PostgreIndexColumn(DBRProgressMonitor monitor, PostgreIndex index, PostgreIndexColumn srcColumn) throws DBException {
@@ -64,6 +87,7 @@ public class PostgreIndexColumn extends AbstractTableIndexColumn
         this.ascending = srcColumn.ascending;
         this.opClass = srcColumn.opClass;
         this.nullable = srcColumn.nullable;
+        this.included = srcColumn.included;
     }
 
     @NotNull
@@ -107,6 +131,14 @@ public class PostgreIndexColumn extends AbstractTableIndexColumn
     public boolean isNullable()
     {
         return nullable;
+    }
+
+    /**
+     * Whether the column is stored with the index and is no key of it. Schema Compare reads it by this name.
+     */
+    @Property(hidden = true)
+    public boolean isIncluded() {
+        return included;
     }
 
     @Property(viewable = true, order = 6)

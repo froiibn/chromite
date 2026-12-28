@@ -1347,6 +1347,20 @@ MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있
 - 확인: SQLite·PostgreSQL·MySQL·SQL Server·Oracle 사이의 모든 쌍에서 두 방향(DELETE, UPDATE)의 다섯 규칙(원본이 받는 것만)과 자기 테이블을 참조하는 키를 만들어 스크립트를 실행하고 다시 비교했다.
   SQL Server가 거절하는 1785(한 테이블에 CASCADE가 여러 길)만 남는다. 규칙이 다른 외래 키가 이미 있는 경우는 PostgreSQL에서 MySQL·Oracle로 봤다.
 
+### 인덱스의 포함 열 (2026-12-28, 작업 1053)
+
+- 증상: 다른 종류의 DB로 가는 스크립트가 인덱스의 포함 열(SQL Server, PostgreSQL의 `INCLUDE`)을 키 열로 썼다. `UNIQUE (id) INCLUDE (b)`가 `UNIQUE (id, b)`가 되어, 원본이 거절하는 중복 `id`를
+  대상이 받았고 다음 비교는 두 인덱스가 같다고 했다.
+- 읽기: 포함 열인지는 인덱스 열의 `included` 속성으로 안다(`SchemaComparer.getIncludedColumns`). SQL Server는 전부터 있었고, PostgreSQL은 `pg_index.indnkeyatts`(11 이상)로 채운다
+  (`PostgreIndexColumn.isIncluded`, 화면에는 보이지 않음). 전에는 포함 열이 있으면 키 열의 `DESC`도 잃었다. 포함 열만 있는 인덱스(SQL Server columnstore)는 그 열이 곧 인덱스의 열이라 전과 같다.
+- 쓰기: SQL Server와 PostgreSQL 11 이상에는 `INCLUDE (…)`를 쓴다. 다른 대상에는 포함 열을 빼고 만들고 인덱스마다 주석 한 줄을 쓴다. 유일성과 결과는 같고 테이블을 더 읽을 수 있다.
+- 비교: 포함 열을 키 열과 따로 비교한다(`a DESC, INCLUDE (b, c)`). 포함 열을 가질 수 없는 대상과는 키 열만 비교한다. 같은 제품에서도 한쪽에서는 키, 다른 쪽에서는 포함 열인 차이가 이제 보인다.
+- 전 스크립트가 만든 대상: 포함 열이 키가 된 인덱스는 다르다고 나오고 다시 만들어진다. 대상에 겹치는 값이 있으면 DROP 뒤의 `CREATE UNIQUE INDEX`가 거부되어 인덱스 없이 남으므로, DROP 앞의 주석이 확인할 열을 알린다.
+- 남은 것: 포함 열이 있는 다른 DB(DB2 등)는 드라이버가 구별해 주지 않아 전과 같다.
+- 남은 것: MySQL은 유니크 인덱스를 키로 읽어 주므로, 전 스크립트가 만든 유니크 인덱스는 비교할 때마다 `DROP KEY`와 `CREATE UNIQUE INDEX`로 다시 만들어지고 위의 DROP 앞 주석이 붙지 않는다.
+- 확인: PostgreSQL과 SQL Server에서 서로와 MySQL·Oracle·SQLite로, 새 테이블, 전 스크립트가 만든 인덱스가 있는 대상, 거기에 `id`가 겹치는 행까지 있는 대상을 실행하고 다시 비교했다. 겹치는 행이 있으면
+  모든 대상에서 유니크 인덱스만 원본에만 있는 것으로 남는다. 만든 유니크 인덱스는 겹치는 `id`를 거부한다(SQLite에는 넣어 보지 않았다). PostgreSQL끼리, SQL Server끼리의 스크립트는 전과 같다.
+
 ### 대상에 없는 형식 (2026-12-27, 작업 887)
 
 - 증상: 다른 종류 DB로 만드는 스크립트에서 대상이 이름을 모르는 형식이 엉뚱한 형식이 되었다. MySQL `char(5)`·`ENUM`·`SET`·`varbinary`가 PostgreSQL `oidvector(n)`,
@@ -1643,3 +1657,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(기본 키가 있는 테이블).
 - 2026-12-28 작업 1048(`chromite/task-1048-foreign-key-rules`): 다른 종류의 DB가 쓰지 못하는 외래 키 규칙을 NO ACTION으로 만들고 비교함(위 "대상에 없는 외래 키 규칙"). `cmp.simple`.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다른 종류의 DB 사이의 스키마 비교(외래 키).
+- 2026-12-28 작업 1053(`chromite/task-1053-include-columns`): 인덱스의 포함 열을 키 열로 쓰지 않고 따로 쓰고 비교함(위 "인덱스의 포함 열"). `cmp.simple`, `ext.postgresql`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 스키마 비교(인덱스).
