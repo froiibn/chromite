@@ -33,6 +33,11 @@ import java.io.PrintWriter;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Abstract Exporter
@@ -40,10 +45,21 @@ import java.time.format.DateTimeFormatter;
  * 변경 이력:
  * - 2026-12-28 Chromite: java.util.Date에 없는 시각을 날짜로 알아보고 ISO 글로 쓰는 메서드를 둠. 내보내기 여럿이 날짜를
  *   {@code instanceof Date}로 가린다(작업 983, docs/chromite/missing-times.md)
+ * - 2026-12-28 Chromite: 이 시각의 밀리초보다 작은 자리도 쓰고, 화면 형식이 줄인 소수 초를 채우는 메서드를 둠
+ *   (작업 1025, docs/chromite/exact-times.md)
  */
 public abstract class StreamExporterAbstract implements IStreamDataExporter {
 
-    private static final DateTimeFormatter ISO_WALL_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS");
+    private static final DateTimeFormatter ISO_WALL_TIME = new DateTimeFormatterBuilder()
+        .appendPattern("uuuu-MM-dd'T'HH:mm:ss")
+        .appendFraction(ChronoField.NANO_OF_SECOND, 3, 9, true)
+        .toFormatter();
+    // Nothing when there is no fraction
+    private static final DateTimeFormatter FRACTION = new DateTimeFormatterBuilder()
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .toFormatter();
+    // The fraction in the text of a time, or the place for it
+    private static final Pattern TEXT_FRACTION = Pattern.compile("(?<=\\d:\\d\\d:\\d\\d)(\\.\\d+)?(?!\\d)");
 
     private IStreamDataExporterSite site;
     private DBDDisplayFormat exportFormat;
@@ -103,6 +119,21 @@ public abstract class StreamExporterAbstract implements IStreamDataExporter {
     @NotNull
     protected static String formatMissingTime(@NotNull Object value) {
         return value instanceof LocalDateTime dateTime ? ISO_WALL_TIME.format(dateTime) : value.toString();
+    }
+
+    /**
+     * The display text of a time that is no java.util.Date, with the digits of the fraction that the format leaves out. These
+     * values are not written in the ISO form: files exported before have them in the display format.
+     */
+    @NotNull
+    protected String getExactDisplayString(@NotNull DBDAttributeBinding column, @NotNull TemporalAccessor value) {
+        String text = getValueDisplayString(column, value);
+        String fraction = value.isSupported(ChronoField.NANO_OF_SECOND) ? FRACTION.format(value) : "";
+        Matcher matcher = TEXT_FRACTION.matcher(text);
+        if (fraction.isEmpty() || !matcher.find() || matcher.end() - matcher.start() >= fraction.length()) {
+            return text;
+        }
+        return text.substring(0, matcher.start()) + fraction + text.substring(matcher.end());
     }
 
 }

@@ -33,6 +33,8 @@ import java.net.URI;
 import java.sql.Timestamp;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalQueries;
 import java.util.*;
@@ -43,6 +45,7 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-19 DataDam 토큰만 읽던 {@code parseJwtClaims()}를 지움(작업 507, docs/chromite/datadam-removal.md)
  * - 2026-12-28 {@link #formatDate}: 하루 중 시각을 UTC의 순간이 아니라 그 시각 그대로 씀(작업 1009, docs/chromite/exact-times.md)
+ * - 2026-12-28 {@link #formatDate}: 밀리초보다 작은 자리도 씀(작업 1025, docs/chromite/exact-times.md)
  */
 public class JSONUtils {
 
@@ -50,8 +53,13 @@ public class JSONUtils {
     public static final String EMPTY_INDENT = "";
     private static final Log log = Log.getLog(JSONUtils.class);
 
-    private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter
-        .ofPattern("yyyy-MM-dd['T'HH:mm:ss['.'SSS]['Z']]")
+    // Always milliseconds, the digits below them only when there are some
+    private static final DateTimeFormatter DATE_TIME_FORMATTER = new DateTimeFormatterBuilder()
+        .appendPattern("yyyy-MM-dd['T'HH:mm:ss")
+        .optionalStart().appendFraction(ChronoField.NANO_OF_SECOND, 3, 9, true).optionalEnd()
+        .appendPattern("['Z']")
+        .optionalEnd()
+        .toFormatter()
         .withZone(ZoneId.of("UTC"));
     public static final Type MAP_TYPE_TOKEN = new TypeToken<Map<String, Object>>() {}.getType();
     public static final Type LIST_TYPE_TOKEN = TypeToken.getParameterized(List.class, MAP_TYPE_TOKEN).getType();
