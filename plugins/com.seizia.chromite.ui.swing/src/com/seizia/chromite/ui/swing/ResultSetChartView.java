@@ -20,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.impl.data.formatters.DateTimeDataFormatter;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -27,6 +28,10 @@ import org.jkiss.code.Nullable;
 
 import javax.swing.*;
 import java.awt.*;
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
@@ -45,7 +50,9 @@ import java.util.Set;
  *     행을 둘 이상 골랐으면 고른 행만 그린다. 칸 하나만 골랐으면 결과 전체: 숫자가 아닌 첫 열이 가로축(없으면 행 번호), 숫자 열이 값이다.
  *     가로축이 날짜·숫자면 선, 아니면 막대로 시작한다.</li>
  *     <li>값 열은 8개까지 고른다(대시보드와 같은 검증된 8색, 색을 돌려 쓰지 않음). 원형은 첫 값 열 하나만 그린다.</li>
- *     <li>선 차트에서 가로축 열이 숫자·날짜이고 모든 행에 값이 있으면 값에 비례한 위치(가로축 값 순서)로, 아니면 행 순서의 범주로 그린다.</li>
+ *     <li>선 차트에서 가로축 열이 숫자·날짜이고 모든 행에 값이 있으면 값에 비례한 위치(가로축 값 순서)로, 아니면 행 순서의 범주로 그린다.
+ *     앱의 시간대에 없는 시각(서머타임이 건너뛴 02:30)은 순간이 아니라서 epoch 밀리초에 자리가 없다. 그런 시각이 하나라도 있으면 가로축 전체를
+ *     시계의 시각으로 놓는다({@link #toWallTime}).</li>
  *     <li>PNG는 화면에 보이는 크기와 배율 그대로 저장한다(마우스 강조는 빼고). 숫자 표 대신 그림만 남으므로 값은 표나 내보내기로 본다.</li>
  * </ul>
  * EDT에서만 쓴다.
@@ -55,6 +62,8 @@ import java.util.Set;
  * - 2026-11-12 차트 종류 단추(선·막대·원)의 좌우 여백을 {@link UiSizes#TEXT_TOOL_BUTTON_STYLE}로: 아이콘 단추 여백(4)이라 눌린 바탕과 글자 사이가 거의 없었다
  *   (앱 변경 #71 e, docs/chromite/design-spec.md "치수 토큰")
  * - 2026-12-15 PNG 저장 대화상자·쓰기를 대시보드 차트와 같이 쓰는 {@link ChartImages}로 옮김 (앱 변경 364, docs/chromite/swing-dashboard.md)
+ * - 2026-12-28 가로축에 앱의 시간대에 없는 시각이 있어도 비례한 위치로 그림: 그런 시각 하나 때문에 행 순서의 범주가 되었다
+ *   (작업 1015, docs/chromite/missing-times.md)
  */
 final class ResultSetChartView extends JPanel {
 
@@ -346,12 +355,15 @@ final class ResultSetChartView extends JPanel {
         // A proportional X axis for a line over numbers or dates that every row has
         double[] xValues = null;
         boolean timeAxis = false;
+        boolean wallTimes = false;
         if (type == ResultSetChart.Type.LINE && x != ROW_NUMBER) {
             timeAxis = bindings[x].getDataKind() == DBPDataKind.DATETIME;
+            wallTimes = timeAxis && Arrays.stream(rows).anyMatch(row -> isMissingTime(source.getValue(row, x)));
             if (timeAxis || source.getNumericColumns()[x]) {
                 xValues = new double[rows.length];
                 for (int i = 0; i < rows.length && xValues != null; i++) {
-                    double value = toNumber(source.getValue(rows[i], x));
+                    Object cell = source.getValue(rows[i], x);
+                    double value = wallTimes ? toWallTime(cell) : toNumber(cell);
                     if (Double.isNaN(value)) {
                         xValues = null;
                     } else {
@@ -412,7 +424,32 @@ final class ResultSetChartView extends JPanel {
             }
         }
         String xTitle = x == ROW_NUMBER ? EditorMessages.editor_chart_row_number : names[x];
-        return new ResultSetChart.Data(type, xTitle, labels, xValues, timeAxis && xValues != null, series);
+        return new ResultSetChart.Data(type, xTitle, labels, xValues, timeAxis && xValues != null, wallTimes, series);
+    }
+
+    private static boolean isMissingTime(@Nullable Object value) {
+        return value instanceof LocalDateTime dateTime && !DateTimeDataFormatter.isInJavaCalendar(dateTime)
+            || value instanceof LocalDate date && !DateTimeDataFormatter.isInJavaCalendar(date);
+    }
+
+    /**
+     * The time that the clock shows, in milliseconds as if it were UTC, which skips no hour and no day.
+     */
+    private static double toWallTime(@Nullable Object value) {
+        LocalDateTime time;
+        if (value instanceof Date date) {
+            try {
+                time = DateTimeDataFormatter.toLocalDateTime(date);
+            } catch (DateTimeException e) {
+                // A leap day that only the Julian calendar has
+                return Double.NaN;
+            }
+        } else if (isMissingTime(value)) {
+            time = value instanceof LocalDate day ? day.atStartOfDay() : (LocalDateTime) value;
+        } else {
+            return Double.NaN;
+        }
+        return time.toInstant(ZoneOffset.UTC).toEpochMilli();
     }
 
     /**
