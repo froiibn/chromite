@@ -18,6 +18,7 @@ package com.seizia.chromite.model.ai.tools;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.ext.mysql.model.MySQLNarrowedColumn;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -49,14 +50,18 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-12-28 새로 만듦 (작업 1077, docs/chromite/ai-agent.md "열 형식 바꾸기")
+ * - 2026-12-28 MySQL과 MariaDB가 값을 바꿔 저장할 행이 있으면 거절함({@link #checkRows}): 서버는 경고만 하고 도구는 성공이라고 답했다 (작업 1104,
+ *   docs/chromite/mysql-narrowed-columns.md)
  */
 final class ColumnTypeChange {
 
     // The check of the type lets it through
     private static final Pattern NULLABILITY = Pattern.compile("(?i) (not +)?null$");
-    private static final Pattern COLLATE = Pattern.compile("(?i)\\b(collate|character set) \\w+");
+    private static final Pattern COLLATE = Pattern.compile("(?i)\\b(collate|character set) (\\w+)");
     private static final Pattern SQLSERVER_TEXT = Pattern.compile("n?(var)?char|n?text|(national )?char(acter)?( varying)?|national text");
     private static final Pattern MYSQL_TEXT = Pattern.compile("(var)?char|character( varying)?|(tiny|medium|long)?text");
+    // Their character set is UTF-8, whatever the table has
+    private static final Pattern MYSQL_NATIONAL_TEXT = Pattern.compile("national .*|n(var)?char.*");
     private static final Pattern MYSQL_SPATIAL = Pattern.compile(
         "geometry|point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection|geomcollection");
     // MySQL takes only an expression as the DEFAULT of these
@@ -132,6 +137,68 @@ final class ColumnTypeChange {
             throw new AIToolArgumentException("The session's sql_mode has NO_BACKSLASH_ESCAPES, which changes the backslashes in the column's "
                 + "DEFAULT or COMMENT. Nothing was run.");
         }
+    }
+
+    /**
+     * Refuses a change with which MySQL or MariaDB would store something else for a row and only warn. Asked in the session
+     * that runs the statement: its sql_mode decides. The refusal names the column and the type, and no value of a row: the
+     * user was asked about a change, not about showing data to the model.
+     */
+    static void checkRows(
+        @NotNull AgentSql.Runner runner,
+        @NotNull Connection connection,
+        @NotNull DBPDataSource dataSource,
+        @NotNull DbFamily family,
+        @NotNull AgentNames.QName table,
+        @NotNull String column,
+        @NotNull String type,
+        @Nullable Boolean nullable
+    ) throws SQLException, AIToolArgumentException {
+        if (family != DbFamily.MYSQL && family != DbFamily.MARIADB) {
+            return;
+        }
+        ColumnTypeChange change = new ColumnTypeChange(connection, dataSource, table, column, type, nullable);
+        String schema = table.catalog() != null ? table.catalog() : connection.getCatalog();
+        if (schema == null) {
+            return;
+        }
+        boolean begins = !connection.getAutoCommit() && !AgentSql.isTransactionOpen(dataSource, connection);
+        boolean required = Boolean.FALSE.equals(change.nullable);
+        MySQLNarrowedColumn narrowed = MySQLNarrowedColumn.read(
+            runner.getSession(), family == DbFamily.MARIADB, schema, table.name(), column, change.type, change.getMySQLCharset(schema), required);
+        if (narrowed != null && narrowed.hasLosingRow(runner.getSession())) {
+            if (begins) {
+                // The transaction of our reading alone, which would keep the table locked
+                connection.rollback();
+            }
+            throw new AIToolArgumentException("Column '" + column + "' of " + table.display() + " has at least one value that "
+                + change.type + (required ? " NOT NULL" : "") + " can't hold. With the sql_mode of this session the server would store "
+                + "something else and report success. Nothing was run: tell the user.");
+        }
+    }
+
+    /**
+     * The character set of the column after the change, null for the one of the table.
+     */
+    @Nullable
+    private String getMySQLCharset(@NotNull String schema) throws SQLException {
+        String collation = null;
+        Matcher named = COLLATE.matcher(type);
+        while (named.find()) {
+            if (!named.group(1).equalsIgnoreCase("collate")) {
+                return named.group(2).toLowerCase(Locale.ROOT);
+            }
+            collation = named.group(2);
+        }
+        if (collation != null) {
+            return queryString("SELECT CHARACTER_SET_NAME FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ?", collation);
+        }
+        if (MYSQL_NATIONAL_TEXT.matcher(typeName).matches()) {
+            return "utf8mb3";
+        }
+        return !MYSQL_TEXT.matcher(typeName).matches() ? null : queryString(
+            "SELECT CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+            schema, table.name(), column);
     }
 
     @NotNull

@@ -21,6 +21,7 @@ v 열: VARCHAR(5)에 넣기에 너무 긴 값이 있습니다. 예: abcdefgh
 | `AbstractCommandContext.checkCommands` (model) | 저장의 첫 문장 전에, 저장에 남는 명령마다 한 번 부름 |
 | `MySQLTableColumnManager` (ext.mysql) | 서버에 있는 이름을 찾아 물음. 스크립트에는 주석을 씀 |
 | `MySQLNarrowedColumn` (ext.mysql) | 서버의 지금 정의와 새 정의를 비교하고, 바뀔 행을 찾는 조건을 만들어 물음 |
+| `ColumnTypeChange.checkRows` (model.ai.tools) | Agent의 `alterColumnType`이 같은 것을 물음 |
 
 ## 설계 결정
 
@@ -36,6 +37,16 @@ v 열: VARCHAR(5)에 넣기에 너무 긴 값이 있습니다. 예: abcdefgh
 - **저장과 같은 트랜잭션 모드에서 묻는다.** 거절하면 저장이 실패했을 때와 같은 길로 끝나서, 확인이 연 트랜잭션도 함께 끝나고 커밋 모드가 돌아온다.
 - **예로 든 값은 창에만 나온다.** 로그는 예외를 `toString`으로 쓰므로 거절의 예외는 `toString`에서 값을 `?`로 쓴다.
 - **두 서버에서만 묻는다.** 엔진 목록에 `PERFORMANCE_SCHEMA`가 있는 MySQL과 MariaDB. 프로토콜만 맞춘 서버가 값을 어떻게 다루는지 모른다. 그런 서버에는 주석만 쓴다.
+
+## Agent의 열 형식 바꾸기 (작업 1104)
+
+- 증상(26.4.4까지): `changeSchema`의 `alterColumnType`은 strict가 아닌 세션에서 값을 자른 뒤 `executed: true`로 답했다. 서버의 경고만 `messages`에 있었다.
+- 고침: 문장을 실행할 세션에서 같은 확인을 먼저 하고, 바뀔 행이 있으면 거절한다. `sql_mode`는 세션마다 다르므로 문장을 만든 메타데이터 세션에서는 묻지 않는다.
+- 거절하는 글에는 열, 테이블, 형식만 있고 값은 없다(`hasLosingRow`). 사용자는 형식을 바꾸라고 했지 데이터를 모델에 보이라고 하지 않았다.
+- 테이블 디자이너와 달리 모델의 열이 없어서 서버가 알려 주는 것만으로 비교한다. 문자 집합은 새 형식의 글(`CHARACTER SET`, `COLLATE`), 지금 열, 테이블의 차례로 정한다.
+- 수동 커밋이고 앞에 열린 트랜잭션이 없었으면 확인이 연 읽기 트랜잭션만 롤백하고 거절한다. 남겨 두면 다른 세션이 그 테이블을 바꾸지 못한다. 열려 있던 트랜잭션은 그대로 둔다.
+- `previewDdl`은 문장만 만들고 행을 확인하지 않는다.
+- 남은 것: 확인하지 않는 변경("거절하지 않는 것")에서 서버의 경고는 전처럼 `messages`로 모델에 간다. 서버가 쓴 글이라 값이 들어 있기도 하다(`Truncated incorrect INTEGER value: 'abc'`).
 
 ## 거절하는 값
 
@@ -89,3 +100,5 @@ ALTER TABLE db.t MODIFY COLUMN v VARCHAR(5) …
 
 - 2026-12-28 처음 만듦(작업 1071, `chromite/task-1071-narrowed-columns`). `model`(`DBEObjectManager`, `AbstractCommandContext`), `ext.mysql`(`MySQLNarrowedColumn`, `MySQLTableColumnManager`, `MySQLValueCheck`, 문구).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 테이블 디자이너 저장과 개체 탐색기의 이름 바꾸기·옮기기(저장의 첫 문장 전에 새로 부르는 곳), MySQL·MariaDB의 열 바꾸기 스크립트
+- 2026-12-28 Agent의 `alterColumnType`도 확인함(작업 1104, `chromite/task-1104-agent-narrowed-column`, 위 "Agent의 열 형식 바꾸기"). `ext.mysql`(`MySQLNarrowedColumn`을 모델의 열 없이도 만들 수 있게 나눔), `model.ai.tools`.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB에서 Agent의 열 형식 바꾸기, 테이블 디자이너의 열 저장과 스크립트의 주석
